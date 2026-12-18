@@ -44,6 +44,7 @@ export default function ApiHost({ providerId, onRequestModelPullGuide }: ApiHost
     apiHost,
     setApiHost,
     providerApiHost: topology.primaryBaseUrl,
+    providerAnthropicHost: topology.anthropicBaseUrl,
     anthropicApiHost,
     setAnthropicApiHost,
     apiVersion,

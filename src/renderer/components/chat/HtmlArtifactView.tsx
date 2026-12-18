@@ -1,9 +1,10 @@
-import { Check, Code2, Compass, DownloadIcon, Eye, Maximize2, ShieldAlert, ZoomIn, ZoomOut } from 'lucide-react'
+import { Code2, Compass, DownloadIcon, Eye, Maximize2, ShieldAlert, ZoomIn, ZoomOut } from 'lucide-react'
 import { memo, type RefObject, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Button, Tooltip } from '@cherrystudio/ui'
 import { cn } from '@cherrystudio/ui/lib/utils'
+import { usePreference } from '@data/hooks/usePreference'
 import { loggerService } from '@logger'
 import {
   useHtmlArtifactPopupContext,
@@ -16,6 +17,7 @@ import {
   useScrollRuntimeBoundary
 } from '@renderer/components/chat/messages/list/ScrollOwnershipContext'
 import type { HtmlArtifactKind } from '@renderer/components/chat/messages/markdown/plugins/remarkHtmlArtifact'
+import { HtmlArtifactCopyButton } from '@renderer/components/CodeBlockView/HtmlArtifactCopyButton'
 import {
   getMaxPreviewHeight,
   htmlArtifactPreviewRequiresInteractive,
@@ -25,9 +27,7 @@ import {
 } from '@renderer/components/CodeBlockView/HtmlArtifactPreviewSurface'
 import HtmlPreviewFrame, { HTML_PREVIEW_RESTRICTED_CSP } from '@renderer/components/CodeBlockView/HtmlPreviewFrame'
 import CodeViewer from '@renderer/components/CodeViewer'
-import CopyIcon from '@renderer/components/icons/CopyIcon'
 import { FileIcon } from '@renderer/components/icons/FileIcon'
-import { useTemporaryValue } from '@renderer/hooks/useTemporaryValue'
 import { ipcApi } from '@renderer/ipc'
 import { toast } from '@renderer/services/toast'
 import { formatErrorMessageWithPrefix } from '@renderer/utils/error'
@@ -444,10 +444,12 @@ const HtmlArtifactViewContent = memo(function HtmlArtifactViewContent({
   const { t } = useTranslation()
   const popupContext = useHtmlArtifactPopupContext()
   const { syncPopup } = popupContext
-  const [viewMode, setViewMode] = useState<'preview' | 'code'>('preview')
+  const [defaultView] = usePreference('chat.code.html_artifact.default_view')
+  const [localViewMode, setViewMode] = useState<typeof defaultView | null>(null)
+  const viewMode = localViewMode ?? defaultView
+  const [hasRequestedPreview, setHasRequestedPreview] = useState(false)
   const [zoom, setZoom] = useState(DEFAULT_ZOOM)
   const [previewHeight, setPreviewHeight] = useState(INITIAL_PREVIEW_HEIGHT)
-  const [copied, setCopiedTemporarily] = useTemporaryValue(false)
   const hasContent = html.trim().length > 0
   const previewHtml = useStreamingPacedHtml(html, isStreaming)
   const requiresUserConsent = useMemo(
@@ -458,14 +460,16 @@ const HtmlArtifactViewContent = memo(function HtmlArtifactViewContent({
   const isInteractivePreviewApproved = requiresUserConsent && approvedInteractiveHtml === html
   const isPreviewBlocked = requiresUserConsent && !isInteractivePreviewApproved
   const isPopupOpen = !isStreaming && popupContext.popupSession?.artifactId === artifactId
-  const showCode = !isStreaming && viewMode === 'code'
+  const showCode = (isStreaming ? defaultView : viewMode) === 'code'
+  const shouldMountPreview = !isPreviewBlocked && (!showCode || (hasRequestedPreview && !isStreaming))
   const completedSurfaceHeight = showCode ? Math.max(INITIAL_PREVIEW_HEIGHT, previewHeight) : previewHeight
   const surfaceHeight = isStreaming
     ? Math.min(MAX_STREAMING_PREVIEW_HEIGHT, completedSurfaceHeight)
     : completedSurfaceHeight
   const toggleLabel = t(showCode ? 'html_artifacts.preview' : 'html_artifacts.code')
   const handleToggle = () => {
-    setViewMode((current) => (current === 'preview' ? 'code' : 'preview'))
+    if (!showCode) setHasRequestedPreview(true)
+    setViewMode(showCode ? 'preview' : 'code')
   }
   const handleZoomOut = () => {
     setZoom((current) => Math.max(MIN_ZOOM, current - ZOOM_STEP))
@@ -488,6 +492,7 @@ const HtmlArtifactViewContent = memo(function HtmlArtifactViewContent({
       onSave,
       editable,
       kind,
+      initialViewMode: viewMode,
       zoom
     })
   }
@@ -514,18 +519,6 @@ const HtmlArtifactViewContent = memo(function HtmlArtifactViewContent({
     }
   }
 
-  const handleCopySource = async () => {
-    try {
-      await navigator.clipboard.writeText(html)
-      toast.success(t('code_block.copy.success'))
-      setCopiedTemporarily(true)
-    } catch (error) {
-      logger.error('Failed to copy HTML artifact source', error as Error)
-      toast.error(t('code_block.copy.failed'))
-      setCopiedTemporarily(false)
-    }
-  }
-
   useLayoutEffect(() => {
     syncPopup({
       artifactId,
@@ -537,15 +530,31 @@ const HtmlArtifactViewContent = memo(function HtmlArtifactViewContent({
     })
   }, [artifactId, editable, html, kind, onSave, syncPopup, title])
 
-  if (isPreviewBlocked && !isPopupOpen) {
+  const copyButton = <HtmlArtifactCopyButton source={html} className="size-6 text-muted-foreground" />
+
+  if (!showCode && isPreviewBlocked && !isPopupOpen) {
     return (
-      <div data-testid="html-artifact-view" className="w-full">
+      <div data-testid="html-artifact-view" className="flex w-full items-center gap-1">
         <HtmlArtifactConsentCard
           title={title}
           description={t('html_artifacts.interactive_preview.description')}
           actionLabel={t('html_artifacts.interactive_preview.action')}
           onAccept={handleApproveInteractivePreview}
         />
+        <div className="flex shrink-0 items-center gap-0.5">
+          {copyButton}
+          <Tooltip content={toggleLabel} delay={500}>
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon-sm"
+              className="size-6 text-muted-foreground"
+              aria-label={toggleLabel}
+              onClick={() => setViewMode('code')}>
+              <Code2 className="size-3" />
+            </Button>
+          </Tooltip>
+        </div>
       </div>
     )
   }
@@ -558,14 +567,16 @@ const HtmlArtifactViewContent = memo(function HtmlArtifactViewContent({
           className="group relative w-full overflow-hidden rounded-lg"
           style={{ height: surfaceHeight }}>
           <div className="relative h-full min-h-0 overflow-hidden bg-background">
-            <div className={cn('h-full min-h-0', showCode && 'hidden')} aria-hidden={showCode || undefined}>
-              {requiresUserConsent ? (
-                // Not paced: the webview may only ever load the exact bytes the user consented to.
-                <InteractiveHtmlPreview html={html} title={title} zoom={zoom} onHeightChange={setPreviewHeight} />
-              ) : (
-                <AdaptiveHtmlPreview html={previewHtml} title={title} zoom={zoom} onHeightChange={setPreviewHeight} />
-              )}
-            </div>
+            {shouldMountPreview && (
+              <div className={cn('h-full min-h-0', showCode && 'hidden')} aria-hidden={showCode || undefined}>
+                {requiresUserConsent ? (
+                  // Not paced: the webview may only ever load the exact bytes the user consented to.
+                  <InteractiveHtmlPreview html={html} title={title} zoom={zoom} onHeightChange={setPreviewHeight} />
+                ) : (
+                  <AdaptiveHtmlPreview html={previewHtml} title={title} zoom={zoom} onHeightChange={setPreviewHeight} />
+                )}
+              </div>
+            )}
             {showCode && (
               <div className="h-full min-h-0">
                 <CodeViewer value={html} language="html" height="100%" expanded={false} className="h-full" />
@@ -642,33 +653,18 @@ const HtmlArtifactViewContent = memo(function HtmlArtifactViewContent({
                   <DownloadIcon className="size-3" />
                 </Button>
               </Tooltip>
-              {showCode && (
-                <Tooltip content={t('code_block.copy.source')} delay={500}>
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="icon-sm"
-                    className="size-6 text-muted-foreground"
-                    aria-label={t('code_block.copy.source')}
-                    disabled={!hasContent}
-                    onClick={handleCopySource}>
-                    {copied ? <Check className="lucide-custom size-3 text-success" /> : <CopyIcon className="size-3" />}
-                  </Button>
-                </Tooltip>
-              )}
-              {!showCode && (
-                <Tooltip content={t('common.maximize')} delay={500}>
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="icon-sm"
-                    className="size-6 text-muted-foreground"
-                    aria-label={t('common.maximize')}
-                    onClick={handleOpenPopup}>
-                    <Maximize2 className="size-3" />
-                  </Button>
-                </Tooltip>
-              )}
+              {copyButton}
+              <Tooltip content={t('common.maximize')} delay={500}>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon-sm"
+                  className="size-6 text-muted-foreground"
+                  aria-label={t('common.maximize')}
+                  onClick={handleOpenPopup}>
+                  <Maximize2 className="size-3" />
+                </Button>
+              </Tooltip>
               <span className="h-3.5 w-px bg-border-subtle" />
               <Tooltip content={toggleLabel} delay={500}>
                 <Button

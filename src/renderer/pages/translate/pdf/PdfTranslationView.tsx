@@ -530,10 +530,10 @@ const PdfPane = ({
   <section
     className={
       bordered
-        ? 'flex min-h-0 min-w-0 flex-col border-border-muted border-t lg:border-t-0 lg:border-l'
+        ? 'flex min-h-0 min-w-0 flex-col border-border border-t-[0.5px] lg:border-t-0 lg:border-l-[0.5px]'
         : 'flex min-h-0 min-w-0 flex-col'
     }>
-    <div className="flex min-h-10 shrink-0 items-center gap-3 border-border-muted border-b px-3 py-1.5">{header}</div>
+    <div className="flex min-h-10 shrink-0 items-center gap-3 border-border border-b-[0.5px] px-3 py-1.5">{header}</div>
     <div className="min-h-0 flex-1">{children}</div>
   </section>
 )

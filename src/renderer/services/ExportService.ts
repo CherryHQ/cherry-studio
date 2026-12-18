@@ -25,7 +25,7 @@ import type {
 import type { Topic } from '@renderer/types/topic'
 import { fetchMessagesSummary } from '@renderer/utils/aiGeneration'
 import { getTitleFromString, messagesToPlainText, processCitations } from '@renderer/utils/export'
-import { removeSpecialCharactersForFileName } from '@renderer/utils/file'
+import { readTextFile, removeSpecialCharactersForFileName } from '@renderer/utils/file'
 import {
   captureScrollableAsBlob as captureScrollableAsBlobUtil,
   captureScrollableAsDataUrl as captureScrollableAsDataUrlUtil
@@ -44,6 +44,7 @@ import { getTopicMessages } from '@renderer/utils/message/getTopicMessages'
 import type { ContentHash } from '@shared/data/types/file'
 import type { OutputFor } from '@shared/ipc/types'
 import { AbsoluteFilePathSchema, type FileVersion } from '@shared/types/file'
+import { isCherryIpAvatar } from '@shared/utils/cherryIpAvatar'
 import { createFilePathHandle, FILE_NAME_MAX_LENGTH } from '@shared/utils/file'
 import { clampSurrogateBoundary } from '@shared/utils/text'
 
@@ -227,7 +228,7 @@ const getRoleText = async (
     return '🤖 System'
   } else {
     // Prefer the frozen producing author (survives rename/delete); fall back to the generic label.
-    const emoji = author?.emoji || '🤖'
+    const emoji = author?.emoji && !isCherryIpAvatar(author.emoji) ? author.emoji : '🤖'
     const authorLabel = author?.name || 'Assistant'
     let assistantText = `${emoji} `
     if (showModelNameInMarkdown && modelName) {
@@ -1636,7 +1637,7 @@ interface NoteExportOptions {
 
 export const exportNote = async ({ node, platform }: NoteExportOptions): Promise<void> => {
   try {
-    const content = await window.api.file.readExternal(node.externalPath)
+    const content = await readTextFile(node.externalPath)
 
     switch (platform) {
       case 'copyImage':

@@ -52,7 +52,7 @@ export function AgentDetailsCustomize({
         alignOffset={-8}
         className="w-58 max-w-[calc(100vw_-_24px)] p-1.5"
         aria-labelledby={titleId}>
-        <div id={titleId} className="px-2 py-1 text-xs font-medium text-muted-foreground">
+        <div id={titleId} className="px-2 py-1.5 text-sm font-medium text-popover-foreground">
           {t('agent.right_pane.details.customize')}
         </div>
         <div className="max-h-[min(60vh,24rem)] overflow-y-auto overscroll-contain">
@@ -68,12 +68,12 @@ export function AgentDetailsCustomize({
             renderItem={(item, _index, { dragging, dragHandleProps }) => {
               const switchId = `${switchIdPrefix}-${item.id}`
               return (
-                <div className="group/row flex min-h-8 items-center gap-1.5 rounded-md py-1 ps-1.25 pe-2 transition-colors duration-100 ease-out hover:bg-accent">
+                <div className="group/row flex min-h-9 items-center gap-1.5 rounded-md py-1 ps-1.25 pe-2">
                   <button
                     type="button"
                     {...dragHandleProps}
                     data-dragging={dragging ? 'true' : 'false'}
-                    className="flex size-5 shrink-0 cursor-grab touch-none items-center justify-center rounded-sm text-foreground-tertiary transition-colors duration-100 ease-out outline-none group-hover/row:text-muted-foreground hover:text-foreground focus-visible:bg-accent focus-visible:text-foreground active:cursor-grabbing data-[dragging=true]:cursor-grabbing data-[dragging=true]:text-foreground"
+                    className="flex size-5 shrink-0 cursor-grab touch-none items-center justify-center rounded-sm text-foreground-tertiary transition-colors duration-100 ease-out group-hover/row:text-muted-foreground hover:text-foreground focus-visible:bg-accent focus-visible:text-foreground active:cursor-grabbing data-[dragging=true]:cursor-grabbing data-[dragging=true]:text-foreground"
                     aria-label={t('chat.input.toolbar.drag_handle', { name: item.label })}>
                     <GripVertical className="size-3.5" />
                   </button>

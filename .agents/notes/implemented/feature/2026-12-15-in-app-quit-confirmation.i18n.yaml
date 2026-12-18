@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write .agents/notes/implemented/feature/2026-12-15-in-app-quit-confirmation.md
+2026-12-15-in-app-quit-confirmation.md: 6be14705afb7a12a03d2d0326533b6b655463c93
+2026-12-15-in-app-quit-confirmation.zh.md: 2c30c4d8e6cd0c9c1cee49a722c25e4e9a224b60

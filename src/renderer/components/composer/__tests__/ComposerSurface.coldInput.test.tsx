@@ -28,11 +28,16 @@ vi.mock('@renderer/components/QuickPanel', () => {
     open: vi.fn(),
     updateList: vi.fn()
   }
-  return { QuickPanelView: () => null, useQuickPanel: () => panel }
+  return {
+    QuickPanelView: () => null,
+    useQuickPanel: () => panel,
+    useQuickPanelSession: () => ({ ...panel, getSnapshot: () => panel })
+  }
 })
 
 vi.mock('../ComposerToolRuntime', () => ({
   ComposerToolFooterActionsSync: () => null,
+  useComposerToolDispatch: () => ({ triggers: { getFooterActions: () => [] } }),
   ComposerToolMenu: () => null,
   useComposerPinnedTools: () => []
 }))
@@ -137,6 +142,22 @@ async function flushFrame() {
   })
 }
 
+it('turns off agent suggestions without filling the draft', async () => {
+  MockUsePreferenceUtils.setPreferenceValue('agent.input.suggestions.enabled', true)
+  render(<Harness suggestion="Run the tests." />)
+  await userEvent.setup().click(screen.getByRole('switch'))
+  expect(MockUsePreferenceUtils.getPreferenceValue('agent.input.suggestions.enabled')).toBe(false)
+  expect(screen.getByLabelText('Stored draft')).toBeEmptyDOMElement()
+})
+
+it('fills the cold draft when clicking Tab', async () => {
+  render(<Harness suggestion="Run the tests." />)
+  await userEvent.setup().click(screen.getByRole('button', { name: 'Tab' }))
+  expect(screen.getByLabelText('Stored draft')).toHaveTextContent('Run the tests.')
+  fireEvent.change(screen.getByRole('textbox', { name: 'Painting prompt' }), { target: { value: '' } })
+  expect(screen.getByRole('button', { name: 'Tab' })).toBeVisible()
+})
+
 it.each([
   ['Tab', 'ltr'],
   ['ArrowRight', 'ltr'],
@@ -152,6 +173,8 @@ it.each([
   await user.keyboard(`{${key}}`)
   expect(screen.getByLabelText('Stored draft')).toHaveTextContent('Run the tests.')
   expect(send).not.toHaveBeenCalled()
+  fireEvent.change(fallback, { target: { value: '' } })
+  expect(screen.getByRole('button', { name: 'Tab' })).toBeVisible()
 })
 
 it('focuses the real editor before the next frame and retains its first typed character', async () => {
@@ -234,7 +257,7 @@ it('applies a Markdown preview toggle to an editor that is already mounted', asy
   expect(screen.getByLabelText('Stored draft').textContent).toBe('**bold**')
 })
 
-it('accepts a rich-editor suggestion literally and leaves it editable without sending', async () => {
+it.each(['keyboard', 'click'])('accepts a rich-editor suggestion literally by %s without sending', async (method) => {
   const user = userEvent.setup()
   const send = vi.fn()
   const suggestion = 'Explain <button> and **bold**.'
@@ -245,7 +268,8 @@ it('accepts a rich-editor suggestion literally and leaves it editable without se
   await waitFor(() => expect(screen.queryByRole('textbox', { name: 'Painting prompt' })).not.toBeInTheDocument())
   const editor = view.container.querySelector<HTMLElement>('[data-ui~="part:composer-input"] [contenteditable="true"]')!
   expect(editor).toHaveFocus()
-  await user.keyboard('{Tab}')
+  if (method === 'click') await user.click(screen.getByRole('button', { name: 'Tab' }))
+  else await user.keyboard('{Tab}')
   await flushFrame()
   expect(screen.getByLabelText('Stored draft').textContent).toBe(suggestion)
   expect(editor.textContent).toBe(suggestion)
@@ -253,6 +277,10 @@ it('accepts a rich-editor suggestion literally and leaves it editable without se
   await user.keyboard('K')
   await flushFrame()
   expect(screen.getByLabelText('Stored draft').textContent).toBe(`${suggestion}K`)
+  await user.keyboard('{Control>}a{/Control}{Backspace}')
+  await flushFrame()
+  expect(screen.getByLabelText('Stored draft')).toBeEmptyDOMElement()
+  expect(screen.getByRole('button', { name: 'Tab' })).toBeVisible()
 })
 
 it('dismisses on Escape and does not accept while an IME is composing', async () => {

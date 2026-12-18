@@ -316,7 +316,7 @@ export async function parseSkillMetadata(
   skillFolderPath: string,
   sourcePath: string,
   category: string,
-  options: { calculateSize?: boolean } = {}
+  options: { calculateSize?: boolean; fallbackName?: string } = {}
 ): Promise<PluginMetadata> {
   // Input validation
   if (!skillFolderPath || !path.isAbsolute(skillFolderPath)) {
@@ -397,7 +397,7 @@ export async function parseSkillMetadata(
 
   // Validate and sanitize name
   const rawName = toString(data.name)
-  const name = rawName && rawName.trim() ? rawName.trim() : folderName
+  const name = rawName && rawName.trim() ? rawName.trim() : options.fallbackName || folderName
   const slug = toString(data.slug)
 
   // Validate and sanitize description

@@ -19,9 +19,6 @@ const values: AgentCreateValues = {
 const defaultSettings: AgentCreateSettings = {
   languageMode: 'inherit',
   languageCustom: '',
-  heartbeatEnabled: false,
-  heartbeatInterval: 30,
-  heartbeatTimeoutMinutes: 2,
   envVarsText: ''
 }
 
@@ -70,9 +67,6 @@ describe('buildCreateAgentCommand', () => {
       agentSettings: {
         languageMode: 'custom',
         languageCustom: '日本語',
-        heartbeatEnabled: true,
-        heartbeatInterval: 45,
-        heartbeatTimeoutMinutes: 10,
         envVarsText: 'API_KEY=secret\n\nQUERY=a=b'
       }
     })
@@ -82,9 +76,6 @@ describe('buildCreateAgentCommand', () => {
       avatar: '🤖',
       permission_mode: 'auto',
       language: '日本語',
-      heartbeat_enabled: true,
-      heartbeat_interval: 45,
-      heartbeat_timeout_minutes: 10,
       env_vars: { API_KEY: 'secret', QUERY: 'a=b' }
     })
   })

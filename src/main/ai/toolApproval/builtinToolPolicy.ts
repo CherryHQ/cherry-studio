@@ -1,4 +1,5 @@
 import { mcpServerService } from '@data/services/McpServerService'
+import { buildCherryBuiltinMcpToolName, buildRawMcpToolName } from '@shared/ai/tools/cherryToolIdentity'
 import { resolveMcpSourceSkillAccess } from '@shared/ai/tools/mcpSourcePolicy'
 import type { AgentPermissionMode } from '@shared/data/api/schemas/agents'
 
@@ -89,10 +90,10 @@ export function resolveMcpSkillToolAccess(runtimeName: string, input: Readonly<R
 
 /** Standard MCP runtime name used by Claude Code and legacy bridged identities. */
 export function toMcpRuntimeName(ref: Pick<BuiltinToolPolicyEntry, 'serverName' | 'toolName'>): string {
-  return `mcp__${ref.serverName}__${ref.toolName}`
+  return buildRawMcpToolName(ref.serverName, ref.toolName)
 }
 
 /** Convenience for the non-policy citation call site. */
 export function toCherryBuiltinRuntimeName(toolName: string): string {
-  return toMcpRuntimeName({ serverName: 'cherry-tools', toolName })
+  return buildCherryBuiltinMcpToolName(toolName)
 }

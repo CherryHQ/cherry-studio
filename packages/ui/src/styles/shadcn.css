@@ -30,7 +30,8 @@
   /* Controls */
   --border: var(--cs-border);
   --input: var(--cs-input);
-  --ring: var(--cs-ring);
+  /* Focus follows the user's theme color; the lightness cap keeps any sRGB theme color at 4:1 or more on white. */
+  --ring: oklch(from var(--primary) min(l, 0.55) c h);
 
   /* Charts: adjacent series, and every series against the first, stay apart under simulated protan
      and deutan vision (OKLab ΔE×100 ≥ 8). Recheck the palette before reordering or adding a color. */
@@ -59,6 +60,8 @@
 
 .dark {
   /* Existing `--cs-*` semantic providers switch mode independently. */
+  /* The lightness floor keeps any sRGB theme color at 3.38:1 or more on #181818. */
+  --ring: oklch(from var(--primary) max(l, 0.6) c h);
   --chart-1: oklch(0.64 0.11 250);
   --chart-2: oklch(0.7 0.11 75);
   --chart-3: oklch(0.54 0.11 315);

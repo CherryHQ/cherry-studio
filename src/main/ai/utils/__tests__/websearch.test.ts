@@ -363,6 +363,17 @@ describe('moonshot formula credentials', () => {
 })
 
 describe('preset-derived (copied) providers deliver like their preset', () => {
+  it('emits the Perplexity web search tool for the preset and its copy', () => {
+    expect(
+      [preset('perplexity'), copyOf('perplexity')].map((provider) =>
+        getWebSearchParams(
+          model({ id: `${provider.id}::perplexity/sonar`, providerId: provider.id, apiModelId: 'perplexity/sonar' }),
+          provider
+        )
+      )
+    ).toEqual([{ tools: [{ type: 'web_search' }] }, { tools: [{ type: 'web_search' }] }])
+  })
+
   it('emits the zhipu marker for a copied Zhipu provider', () => {
     const params = getWebSearchParams(
       model({ id: 'user-copy-1::glm-5', providerId: 'user-copy-1', apiModelId: 'glm-5' }),
@@ -395,6 +406,40 @@ describe('getWebSearchParams (zhipu chat)', () => {
     const params = getWebSearchParams(
       model({ id: 'zhipu::glm-5', providerId: 'zhipu', apiModelId: 'glm-5' }),
       preset('zhipu')
+    )
+    expect(params).toEqual({
+      web_search: { enable: true, search_engine: 'search_pro', search_result: true }
+    })
+  })
+})
+
+describe('getWebSearchParams (zai global chat)', () => {
+  it('emits search_pro_jina for the global endpoint, not the domestic search_pro', () => {
+    const zaiPreset = { id: 'zai', presetProviderId: 'zhipu' } as Provider
+    const params = getWebSearchParams(
+      model({ id: 'zai::glm-5-3', providerId: 'zai', apiModelId: 'glm-5-3' }),
+      zaiPreset
+    )
+    expect(params).toEqual({
+      web_search: { enable: true, search_engine: 'search_pro_jina', search_result: true }
+    })
+  })
+
+  it.each(['glm-5-3-flash', 'glm-5-3-flashx', 'glm-5-4'])(
+    'emits the global engine for newly eligible %s',
+    (apiModelId) => {
+      const zaiPreset = { id: 'zai', presetProviderId: 'zhipu' } as Provider
+      const params = getWebSearchParams(model({ id: `zai::${apiModelId}`, providerId: 'zai', apiModelId }), zaiPreset)
+      expect(params).toEqual({
+        web_search: { enable: true, search_engine: 'search_pro_jina', search_result: true }
+      })
+    }
+  )
+
+  it('keeps the domestic engine for a copied Zhipu provider', () => {
+    const params = getWebSearchParams(
+      model({ id: 'user-copy-1::glm-5', providerId: 'user-copy-1', apiModelId: 'glm-5' }),
+      copyOf('zhipu')
     )
     expect(params).toEqual({
       web_search: { enable: true, search_engine: 'search_pro', search_result: true }

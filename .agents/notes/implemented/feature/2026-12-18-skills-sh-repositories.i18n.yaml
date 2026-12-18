@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write .agents/notes/implemented/feature/2026-12-18-skills-sh-repositories.md
+2026-12-18-skills-sh-repositories.md: 49161b69206258a290283e38898e8462d4f9755d
+2026-12-18-skills-sh-repositories.zh.md: 67a8faefe1a8e49aa3c2f667a84474e76ab364f9

@@ -198,8 +198,7 @@ describe('DurableBackend retired resource reclamation', () => {
     directory = await realpath(tempDir('durable-retired'))
     vi.mocked(application.getPath).mockImplementation((key, file) => {
       const dir = join(directory, key)
-      if (key !== 'external.pi.settings_file' && key !== 'feature.agents.pi.sessions')
-        mkdirSync(dir, { recursive: true })
+      if (key !== 'feature.agents.pi.sessions') mkdirSync(dir, { recursive: true })
       return file ? join(dir, file) : dir
     })
 
@@ -365,7 +364,9 @@ describe('DurableBackend retired resource reclamation', () => {
     const registry = owner['registry']
     const baselineExtensions = registry.snapshot().installed().length
     const extensionsPerRoot = createdDesktops[0].desktop.registry.snapshot().installed().length
-    expect(baselineExtensions).toBe(extensionsPerRoot * 2)
+    // One shared backend-level extension (`cherry.media-tasks`) lives on `owner['registry']` alongside per-root extensions.
+    expect(baselineExtensions).toBe(extensionsPerRoot * 2 + 1)
+    expect(registry.snapshot().extension('cherry.media-tasks')).toBeDefined()
 
     let activePrimary = primary
     let activePrimaryDesktop = createdDesktops[0]

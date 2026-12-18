@@ -17,7 +17,7 @@ const MessageGroupSettings: FC = () => {
   return (
     <Popover>
       <PopoverTrigger asChild>
-        <Settings className="ml-1.5 cursor-pointer" size={16} />
+        <Settings className="ml-1.5 size-3.5 cursor-pointer text-muted-foreground hover:text-foreground focus-visible:text-foreground" />
       </PopoverTrigger>
       <PopoverContent className="w-80 p-2" align="end">
         <div>

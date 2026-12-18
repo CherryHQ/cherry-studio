@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event'
 import i18n from 'i18next'
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 
-import { buildToolResponseFromPart } from '@renderer/components/chat/messages/tools/toolResponse'
+import { projectToolCall } from '@renderer/components/chat/messages/tools/model/projectToolCall'
 import { invalidateCachedMessageUiStates } from '@renderer/services/messageUiStateCache'
 import type { CherryMessagePart } from '@shared/data/types/message'
 
@@ -134,16 +134,14 @@ describe('Agent navigate card', () => {
       callProviderMetadata: { cherry: { tool: providerMetadata } },
       output: { content: 'Navigate link created: /settings/provider?id=provider-1', metadata: providerMetadata }
     } as CherryMessagePart
-    expect(buildToolResponseFromPart(part)?.tool.type).toBe('provider')
+    expect(projectToolCall(part)?.identity.toolType).toBe('provider')
     const { navigateToRoute } = setup([part, textPart])
     const history = screen.getByTestId('completed-process-trigger')
     expect(history).toHaveAttribute('aria-expanded', 'false')
     expect(screen.queryByRole('button', { name: buttonName })).not.toBeInTheDocument()
     await user.click(history)
     const content = screen.getByTestId('tool-history-content')
-    const toolGroup = await within(content).findByRole('button', { name: /Used an extension/ })
-    expect(toolGroup).toHaveAttribute('aria-expanded', 'false')
-    await user.click(toolGroup)
+    expect(within(content).queryByRole('button', { name: /Used an extension/ })).not.toBeInTheDocument()
     const button = await within(content).findByRole('button', { name: buttonName })
     expect(button).toBeVisible()
     expect(screen.getAllByRole('button', { name: buttonName })).toHaveLength(1)

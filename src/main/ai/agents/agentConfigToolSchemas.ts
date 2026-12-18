@@ -32,15 +32,7 @@ const settingsShape = {
     .optional()
     .describe(
       'Reply language: "inherit" follows the global setting, "off" removes the constraint, anything else is a language label such as "English" or "中文".'
-    ),
-  heartbeat: z
-    .strictObject({
-      enabled: z.boolean().optional(),
-      intervalMinutes: z.number().int().positive().optional(),
-      timeoutMinutes: z.number().int().positive().optional()
-    })
-    .optional()
-    .describe('Periodic heartbeat check.')
+    )
 }
 
 const createAgent = z.strictObject({

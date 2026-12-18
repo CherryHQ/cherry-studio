@@ -360,6 +360,7 @@ export default function ModelSyncPreviewPanel(props: ModelSyncPreviewPanelProps)
       itemContainerStyle={{ height: 44 }}
       overscan={5}
       isSticky={(index) => virtualRows[index]?.type === 'group'}
+      stickyItemBackground="var(--popover)"
       getItemKey={(index) => virtualRows[index]?.key ?? index}>
       {(row) => {
         if (row.type === 'group') {

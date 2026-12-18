@@ -1,4 +1,4 @@
-import { MockUseDataApiUtils } from '@test-mocks/renderer/useDataApi'
+import { mockUseQuery, MockUseDataApiUtils } from '@test-mocks/renderer/useDataApi'
 import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { createInstance } from 'i18next'
@@ -7,7 +7,7 @@ import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import en from '@renderer/i18n/locales/en-us.json'
 import { DataApiErrorFactory } from '@shared/data/api/errors'
-import type { ScheduledTaskListItem } from '@shared/data/api/schemas/agents'
+import type { ScheduledTaskDetail } from '@shared/data/api/schemas/agents'
 
 vi.unmock('@cherrystudio/ui')
 
@@ -24,7 +24,7 @@ beforeAll(async () => {
   await i18n.init({ lng: 'en', resources: { en: { translation: en } }, keySeparator: false })
 })
 
-function scheduledTask(overrides: Partial<ScheduledTaskListItem> = {}): ScheduledTaskListItem {
+function scheduledTask(overrides: Partial<ScheduledTaskDetail> = {}): ScheduledTaskDetail {
   return {
     id: 'task-1',
     agentId: 'agent-1',
@@ -43,11 +43,12 @@ function scheduledTask(overrides: Partial<ScheduledTaskListItem> = {}): Schedule
     createdAt: '2026-10-16T06:40:55.806Z',
     updatedAt: '2026-10-16T06:40:55.808Z',
     runSummary: null,
+    recentOutcomes: { completed: 0, failed: 0, missed: 0 },
     ...overrides
   }
 }
 
-function setTask(task: ScheduledTaskListItem) {
+function setTask(task: ScheduledTaskDetail) {
   MockUseDataApiUtils.mockQueryResult('/agent-tasks/:taskId', { data: task })
 }
 
@@ -122,13 +123,44 @@ describe('ScheduledTaskToolInline', () => {
 
   it('requires confirmation before deleting from the menu', async () => {
     const user = userEvent.setup()
+    const defaultQuery = mockUseQuery.getMockImplementation()!
+    mockUseQuery.mockImplementation((queryPath, options) => {
+      if (queryPath === '/agent-tasks/:taskId') {
+        return {
+          data: scheduledTask(),
+          isLoading: false,
+          isRefreshing: false,
+          error: undefined,
+          refetch: vi.fn(),
+          mutate: vi.fn()
+        }
+      }
+      if (queryPath === '/agent-tasks/:taskId/related-conversations') {
+        return {
+          data: { count: 2 },
+          isLoading: false,
+          isRefreshing: false,
+          error: undefined,
+          refetch: vi.fn(),
+          mutate: vi.fn()
+        }
+      }
+      return defaultQuery(queryPath, options)
+    })
     renderCard()
     await user.click(screen.getByRole('button', { name: 'More' }))
     await user.click(screen.getByRole('menuitem', { name: en['agent.tasks.delete.label'] }))
     expect(request).not.toHaveBeenCalled()
     const dialog = await screen.findByRole('dialog')
+    const checkbox = within(dialog).getByRole('checkbox')
+    expect(checkbox).not.toBeChecked()
+    await user.click(checkbox)
     await user.click(within(dialog).getByRole('button', { name: en['agent.tasks.delete.label'] }))
-    expect(request).toHaveBeenCalledWith('ai.agent.task.delete', { agentId: 'agent-1', taskId: 'task-1' })
+    expect(request).toHaveBeenCalledWith('ai.agent.task.delete', {
+      agentId: 'agent-1',
+      taskId: 'task-1',
+      deleteConversations: true
+    })
   })
 
   it('removes all actions after deletion even with a cached task', () => {

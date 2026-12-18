@@ -29,11 +29,16 @@ const mocks = vi.hoisted(() => ({
   getAppLanguage: vi.fn(),
   getProxyEnvironment: vi.fn(),
   getClaudeCodeLoginShellEnvironment: vi.fn(),
-  getTurnTrustedNotifyChannels: vi.fn()
+  getTurnTrustedNotifyChannels: vi.fn(),
+  isRunSession: vi.fn()
 }))
 
 vi.mock('@data/services/AgentSessionService', () => ({
   agentSessionService: { getById: mocks.getSessionById }
+}))
+
+vi.mock('@data/services/AgentTaskRunService', () => ({
+  agentTaskRunService: { isRunSession: mocks.isRunSession }
 }))
 
 vi.mock('@data/services/AgentService', () => ({
@@ -120,6 +125,7 @@ const {
   buildClaudeCodeWarmQueryRequestForAgentSession,
   deriveConnectionConfig
 } = await import('../agentSessionWarmup')
+const { TASK_RUN_RESULT_JSON_SCHEMA } = await import('@main/ai/agents/taskRunResult')
 
 function resolveTestEffectiveEndpoint(provider: Provider, model: Model, preferredEndpointType?: EndpointType) {
   const preferred =
@@ -242,6 +248,25 @@ describe('buildClaudeCodeQueryRequestForAgentSession resume-token precedence', (
     ).toBe(false)
     mocks.preferenceGet.mockReturnValue(false)
     expect((await buildClaudeCodeWarmQueryRequestForAgentSession('session-1'))?.options.promptSuggestions).toBe(false)
+  })
+
+  // AC6: a task run session ends with a schema-checked result; other sessions keep free text.
+  it('enforces the task run result schema on cold and warm queries of a run session only', async () => {
+    mocks.isRunSession.mockReturnValue(false)
+    expect((await buildClaudeCodeQueryRequestForAgentSession('session-1'))?.options.outputFormat).toBeUndefined()
+    const before = await deriveConnectionConfig('session-1')
+
+    mocks.isRunSession.mockReturnValue(true)
+    for (const request of [
+      await buildClaudeCodeQueryRequestForAgentSession('session-1'),
+      await buildClaudeCodeWarmQueryRequestForAgentSession('session-1')
+    ]) {
+      expect(request?.options.outputFormat).toEqual({ type: 'json_schema', schema: TASK_RUN_RESULT_JSON_SCHEMA })
+    }
+    const after = await deriveConnectionConfig('session-1')
+    if (!before.ok || !after.ok) throw new Error('expected connection configs')
+    expect(after.config.rebuildSignature).not.toBe(before.config.rebuildSignature)
+    expect(mocks.isRunSession).toHaveBeenCalledWith('session-1')
   })
 
   it('passes the connection rebuild signature into the warm query request', async () => {
@@ -401,15 +426,15 @@ describe('buildClaudeCodeQueryRequestForAgentSession resume-token precedence', (
     expect(denied).not.toEqual(expect.arrayContaining([expect.stringMatching(/^(PATH|HOME):/)]))
   })
 
-  it('strips ENABLE_TOOL_SEARCH when the connection model rejects dynamically-loaded tools', async () => {
-    // The settings builder force-enables ToolSearch for every agent; the route must undo that for
-    // models whose provider rejects dynamic tool declarations (Kimi non-K3 → tokenization failed).
+  it('forces ENABLE_TOOL_SEARCH=false when the connection model rejects dynamically-loaded tools', async () => {
+    // Kimi non-K3 rejects dynamic tool declarations; explicit false prevents the CLI default
+    // from enabling search when the variable is absent.
     mocks.buildSessionSettings.mockResolvedValue({ env: { ENABLE_TOOL_SEARCH: 'auto' } })
     mocks.getModelByKey.mockReturnValue({ id: 'model-1', apiModelId: 'kimi-for-coding', contextWindow: 262_144 })
 
     const request = await buildClaudeCodeQueryRequestForAgentSession('session-1')
 
-    expect(request?.settings.env).not.toHaveProperty('ENABLE_TOOL_SEARCH')
+    expect(request?.settings.env).toMatchObject({ ENABLE_TOOL_SEARCH: 'false' })
   })
 
   it('keeps ENABLE_TOOL_SEARCH for models that accept dynamically-loaded tools', async () => {
@@ -434,7 +459,21 @@ describe('buildClaudeCodeQueryRequestForAgentSession resume-token precedence', (
     const request = await buildClaudeCodeQueryRequestForAgentSession('session-1', undefined, 'provider-1::model-2')
 
     expect(request?.settings.env).toMatchObject({ ANTHROPIC_MODEL: 'provider-1:kimi-for-coding' })
-    expect(request?.settings.env).not.toHaveProperty('ENABLE_TOOL_SEARCH')
+    expect(request?.settings.env).toMatchObject({ ENABLE_TOOL_SEARCH: 'false' })
+  })
+
+  it('preserves an explicit ENABLE_TOOL_SEARCH=false through model routing', async () => {
+    // Explicit off is the user-side remedy when deferral breaks; routing must not delete it
+    // back to the CLI enabled default (absent) on incompatible models (#26728).
+    mocks.buildSessionSettings.mockResolvedValue({
+      env: { ENABLE_TOOL_SEARCH: 'false' },
+      disallowedTools: []
+    })
+    mocks.getModelByKey.mockReturnValue({ id: 'model-1', apiModelId: 'kimi-for-coding', contextWindow: 262_144 })
+
+    const request = await buildClaudeCodeQueryRequestForAgentSession('session-1')
+
+    expect(request?.settings.env).toMatchObject({ ENABLE_TOOL_SEARCH: 'false' })
   })
 
   it('captures the baseline from the same agent snapshot that materializes the request', async () => {
@@ -670,6 +709,8 @@ describe('buildClaudeCodeQueryRequestForAgentSession resume-token precedence', (
       false,
       [],
       'standard',
+      true,
+      undefined,
       true
     )
     expect(request?.settings.env).toMatchObject({
@@ -685,11 +726,103 @@ describe('buildClaudeCodeQueryRequestForAgentSession resume-token precedence', (
       false,
       [],
       'standard',
+      true,
+      undefined,
       true
     )
     expect(current.ok).toBe(true)
     if (!request || !current.ok) throw new Error('expected request and current config')
     expect(request.connectionConfig.rebuildSignature).toBe(current.config.rebuildSignature)
+  })
+
+  it('keeps the target Session primary and configured Plan/Small aliases for headless delivery', async () => {
+    mocks.preferenceGet.mockImplementation((key) => (key === 'agent.input.suggestions.enabled' ? true : undefined))
+    mocks.getModelByKey.mockImplementation((_providerId: string, modelId: string) => ({
+      id: modelId,
+      apiModelId: `${modelId}-api`
+    }))
+    mocks.getAgent.mockReturnValue({
+      id: 'agent-1',
+      model: 'provider-1::model-X',
+      planModel: 'provider-1::model-P',
+      smallModel: 'provider-1::model-S'
+    })
+    mocks.getSessionById.mockReturnValue({
+      id: 'session-1',
+      agentId: 'agent-1',
+      model: 'provider-1::model-Y',
+      workspace: { type: 'user', path: '/workspace/project' }
+    })
+
+    const request = await buildClaudeCodeQueryRequestForAgentSession(
+      'session-1',
+      undefined,
+      'provider-1::model-Y',
+      'default',
+      false,
+      [],
+      'standard',
+      true,
+      undefined,
+      false
+    )
+    expect(request?.settings.env).toMatchObject({
+      ANTHROPIC_MODEL: 'provider-1:model-Y-api',
+      ANTHROPIC_DEFAULT_OPUS_MODEL: 'provider-1:model-Y-api',
+      ANTHROPIC_DEFAULT_SONNET_MODEL: 'provider-1:model-P-api',
+      ANTHROPIC_DEFAULT_HAIKU_MODEL: 'provider-1:model-S-api'
+    })
+    expect(request?.options.promptSuggestions).toBe(false)
+    const current = await deriveConnectionConfig(
+      'session-1',
+      'provider-1::model-Y',
+      'default',
+      false,
+      [],
+      'standard',
+      true,
+      undefined,
+      false
+    )
+    if (!request || !current.ok) throw new Error('expected request and current config')
+    expect(request.connectionConfig.rebuildSignature).toBe(current.config.rebuildSignature)
+
+    mocks.getSessionById.mockReturnValue({
+      id: 'session-1',
+      agentId: 'agent-1',
+      model: 'provider-1::model-X',
+      workspace: { type: 'user', path: '/workspace/project' }
+    })
+    const stale = await buildClaudeCodeQueryRequestForAgentSession(
+      'session-1',
+      undefined,
+      'provider-1::model-Y',
+      'default',
+      false,
+      [],
+      'standard',
+      true,
+      undefined,
+      false
+    )
+    expect(stale?.settings.env).toMatchObject({
+      ANTHROPIC_MODEL: 'provider-1:model-Y-api',
+      ANTHROPIC_DEFAULT_SONNET_MODEL: 'provider-1:model-Y-api',
+      ANTHROPIC_DEFAULT_HAIKU_MODEL: 'provider-1:model-Y-api'
+    })
+    const staleConfig = await deriveConnectionConfig(
+      'session-1',
+      'provider-1::model-Y',
+      'default',
+      false,
+      [],
+      'standard',
+      true,
+      undefined,
+      false
+    )
+    if (!stale || !staleConfig.ok) throw new Error('expected stale request and config')
+    expect(stale.connectionConfig.rebuildSignature).toBe(staleConfig.config.rebuildSignature)
   })
 
   it('pins aliases to the captured default when an interactive turn captured it before a session switch (inv_d81d8d063f588b6a)', async () => {

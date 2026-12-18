@@ -1,4 +1,4 @@
-import { Check, ExternalLink, Loader2, Plus } from 'lucide-react'
+import { ExternalLink, Loader2 } from 'lucide-react'
 import type React from 'react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -16,6 +16,7 @@ import { toCreateMcpServerDto } from '@renderer/utils/mcpServerDraft'
 import { cn } from '@renderer/utils/style'
 import type { McpServer } from '@shared/data/types/mcpServer'
 
+import { MarketplaceCardAction } from './MarketplaceComponents'
 import type { ProviderConfig } from './providers/config'
 
 const logger = loggerService.withContext('MarketplaceMcpProvider')
@@ -172,7 +173,7 @@ const MarketplaceMcpProvider: React.FC<Props> = ({ provider, existingServers }) 
             href={provider.apiKeyUrl}
             onClick={openProviderLink}
             onAuxClick={openProviderLink}
-            className="mt-3.5 inline-flex items-center text-xs text-link hover:underline">
+            className="mt-3.5 inline-flex items-center text-xs text-link hover:underline focus-visible:underline focus-visible:outline-hidden">
             {t('settings.provider.get_api_key')}
           </a>
         )}
@@ -208,13 +209,13 @@ const MarketplaceMcpProvider: React.FC<Props> = ({ provider, existingServers }) 
                   const isAlreadyAdded = existingServers.some((existing) => isSameMcpServerCandidate(existing, server))
                   const isAdding = adding.has(server.id)
                   return (
-                    <Button
+                    <MarketplaceCardAction
+                      label={t(isAlreadyAdded ? 'marketplace.added' : 'common.add')}
+                      done={isAlreadyAdded}
                       disabled={isAlreadyAdded || isAdding}
                       aria-busy={isAdding}
                       aria-label={t(isAlreadyAdded ? 'marketplace.added' : 'common.add') + ': ' + server.name}
-                      variant="ghost"
-                      size="icon-sm"
-                      className="ml-2.5 size-7 min-h-7 shadow-none"
+                      className="ml-2.5 disabled:opacity-100"
                       onClick={async () => {
                         if (!isAlreadyAdded && !pending.current.has(server.id)) {
                           pending.current.add(server.id)
@@ -230,14 +231,8 @@ const MarketplaceMcpProvider: React.FC<Props> = ({ provider, existingServers }) 
                           }
                         }
                       }}>
-                      {isAdding ? (
-                        <Loader2 size={12} className="animate-spin" />
-                      ) : isAlreadyAdded ? (
-                        <Check size={12} />
-                      ) : (
-                        <Plus size={12} />
-                      )}
-                    </Button>
+                      {isAdding ? <Loader2 className="animate-spin" /> : undefined}
+                    </MarketplaceCardAction>
                   )
                 })()}
               </ServerItem>

@@ -10,6 +10,8 @@ import {
 } from '@cherrystudio/agent-runtime-acp/v1'
 import { runUsageCommand, type LaunchSpec, type SpawnStdio } from '@cherrystudio/agent-runtime/stdio'
 
+import { projectOpenCodeToolCall } from './tools'
+
 export const openCodeModelProfile = jsonModelField('opencode-config', 'model')
 export const kiloModelProfile = jsonModelField('kilo-config', 'model')
 
@@ -36,6 +38,7 @@ const describeOpenCodeCommand: NonNullable<AcpHarnessSession['describeCommand']>
 const kiloMessageCommands = new Set(['handoff', 'init', 'review'])
 
 export const kiloAcpAdapter: AcpHarnessAdapter = {
+  projectToolCall: projectOpenCodeToolCall,
   bind: () => ({
     describeCommand: ({ name }) => {
       if (name === 'compact') return { argsAsMessage: true }
@@ -46,6 +49,7 @@ export const kiloAcpAdapter: AcpHarnessAdapter = {
 }
 
 export const openCodeAcpAdapter: AcpHarnessAdapter = {
+  projectToolCall: projectOpenCodeToolCall,
   bind({ agent, sessionId, initializeMetadata }) {
     const steering = initializeMetadata?.steering
     if (!steering || typeof steering !== 'object' || !('supported' in steering) || steering.supported !== true)

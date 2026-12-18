@@ -8,6 +8,7 @@ import { agentSessionTable } from '@data/db/schemas/agentSession'
 import { agentProviderService } from '@data/services/AgentProviderService'
 import { agentSessionMessageService } from '@data/services/AgentSessionMessageService'
 import { agentSessionService } from '@data/services/AgentSessionService'
+import { agentWorkspaceEnvironmentService } from '@data/services/AgentWorkspaceEnvironmentService'
 import { agentWorkspaceService } from '@data/services/AgentWorkspaceService'
 import { AgentSessionDeliveryService } from '@main/ai/agentSession/AgentSessionDeliveryService'
 import { LocalRuntimeDriver } from '@main/ai/runtime/LocalRuntimeDriver'
@@ -179,5 +180,30 @@ describe('agent_delegate project and admission contract', () => {
     expect(first.workspace.type).toBe('system')
     expect(second.workspace.type).toBe('system')
     expect(first.workspace.id).not.toBe(second.workspace.id)
+  })
+
+  it('binds session_create to the calling isolated session active environmentId', async () => {
+    const parentWorkspaceId = context.workspaceSource.type === 'user' ? context.workspaceSource.workspaceId : ''
+    const environment = dbh.db.transaction((tx) => {
+      const env = agentWorkspaceEnvironmentService.createTx(tx, {
+        workspaceId: parentWorkspaceId,
+        path: '/tmp/delegate-caller-project-worktree',
+        name: 'worktree',
+        pluginId: 'builtin.vcs',
+        provisionerId: 'worktree'
+      })
+      agentSessionService.setEnvironmentTx(tx, context.sessionId, env.id)
+      return env
+    })
+
+    const created = await callBuiltinTool(createServer, 'session_create', {
+      message: 'Continue in same worktree'
+    })
+    expect(created.isError, toolText(created)).not.toBe(true)
+    const receipt = JSON.parse(toolText(created))
+    const newSession = agentSessionService.getById(receipt.sessionId)
+    expect(newSession.workspaceId).toBe(parentWorkspaceId)
+    expect(newSession.environmentId).toBe(environment.id)
+    expect(newSession.environment?.path).toBe('/tmp/delegate-caller-project-worktree')
   })
 })

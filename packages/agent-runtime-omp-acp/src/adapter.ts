@@ -1,6 +1,8 @@
 import { acpConfigRecord, type AcpYamlModelProfile } from '@cherrystudio/agent-runtime-acp/profile'
 import type { AcpHarnessAdapter } from '@cherrystudio/agent-runtime-acp/v1'
 
+import { projectOmpToolCall } from './tools'
+
 export const ompModelProfile: AcpYamlModelProfile<'omp-settings'> = {
   format: 'yaml',
   target: 'omp-settings',
@@ -26,6 +28,7 @@ export const ompModelProfile: AcpYamlModelProfile<'omp-settings'> = {
 const ompMessageCommands = new Set(['annotate', 'commit', 'force', 'green', 'init', 'ratchet', 'review'])
 
 export const ompAcpAdapter: AcpHarnessAdapter = {
+  projectToolCall: projectOmpToolCall,
   bind: ({ agent, sessionId, initializeMetadata }) => {
     const steering = acpConfigRecord(initializeMetadata?.steering)
     return {

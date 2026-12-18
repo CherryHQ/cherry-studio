@@ -263,6 +263,19 @@ describe('AskUserQuestionComposer', () => {
     expect(screen.getByRole('button', { name: /Pino$/ })).toBeInTheDocument()
   })
 
+  it('limits numbered shortcuts to the focused, expanded decision', () => {
+    const onRespond = vi.fn()
+    render(<AskUserQuestionComposer request={makeRequest()} onRespond={onRespond} />)
+    const shortcut = { altKey: true, code: 'Digit1' }
+    fireEvent.keyDown(document.body, shortcut)
+    const field = screen.getByRole('textbox')
+    fireEvent.keyDown(field, { ...shortcut, isComposing: true })
+    expect(screen.getByRole('heading', { name: 'Choose logger' })).toBeVisible()
+    fireEvent.keyDown(field, shortcut)
+    expect(screen.queryByRole('heading', { name: 'Choose logger' })).toBeNull()
+    expect(onRespond).not.toHaveBeenCalled()
+  })
+
   it('keeps Space and Enter toggling a multi-select option without submitting', async () => {
     const user = userEvent.setup()
     const onRespond = vi.fn().mockResolvedValue(undefined)
@@ -292,29 +305,15 @@ describe('AskUserQuestionComposer', () => {
     )
   })
 
-  it('bounds the complete panel to the stage and lets only the option list shrink', () => {
-    const stage = document.createElement('div')
-    stage.setAttribute('data-composer-stage', '')
-    Object.defineProperty(stage, 'clientHeight', { value: 512, configurable: true })
-    document.body.appendChild(stage)
-    render(<AskUserQuestionComposer request={makeRequest()} onRespond={vi.fn()} />, { container: stage })
-
-    const headingRow = screen.getByRole('heading', { name: 'Choose logger' }).parentElement!
-    const card = headingRow.parentElement!
-    const list = screen.getByRole('button', { name: /Winston/ }).parentElement!
-    const answerRow = screen.getByRole('button', { name: 'Skip' }).parentElement!
-
-    // The complete-panel bound must leave the heading and growing answer outside the shrinking
-    // list; when those fixed regions exhaust the budget, the panel scrolls and the list keeps
-    // a readable floor instead of collapsing.
-    expect(card.style.maxHeight).toBe('512px')
-    expect(card).toHaveClass('flex', 'min-h-0', 'flex-col', 'overflow-y-auto', 'overscroll-contain')
-    expect(card).not.toHaveClass('overflow-hidden')
-    expect(list).toHaveClass('min-h-24', 'flex-auto', 'overflow-y-auto')
-    expect(list).not.toHaveClass('min-h-0')
-    expect(list).not.toHaveClass('max-h-[50vh]')
-    expect(headingRow).toHaveClass('shrink-0')
-    expect(answerRow).toHaveClass('shrink-0')
+  it('keeps the answer available when collapsing the question and restores the question', () => {
+    render(<AskUserQuestionComposer request={makeRequest()} onRespond={vi.fn()} />)
+    const field = screen.getByRole('textbox')
+    fireEvent.change(field, { target: { value: 'keep this answer' } })
+    fireEvent.click(screen.getByRole('button', { name: 'common.collapse' }))
+    expect(screen.queryByRole('heading', { name: 'Choose logger' })).toBeNull()
+    expect(field).toHaveValue('keep this answer')
+    fireEvent.click(screen.getByRole('button', { name: 'common.expand' }))
+    expect(screen.getByRole('heading', { name: 'Choose logger' })).toBeVisible()
   })
 
   it('subtracts the root computed padding from the stage height budget', () => {
@@ -333,7 +332,9 @@ describe('AskUserQuestionComposer', () => {
       root.style.paddingBottom = '18px'
       fireEvent.resize(window)
 
-      const card = screen.getByRole('heading', { name: 'Choose logger' }).parentElement!.parentElement!
+      const card = screen
+        .getByRole('heading', { name: 'Choose logger' })
+        .closest<HTMLElement>('[data-composer-decision]')!
       // Root padding shares the stage budget with the card, keeping the heading inside the stage.
       expect(card.style.maxHeight).toBe('494px')
     } finally {
@@ -341,11 +342,13 @@ describe('AskUserQuestionComposer', () => {
     }
   })
 
-  it('leaves the panel unbounded when there is no measurable stage', () => {
+  it('limits the panel to the viewport when there is no measurable stage', () => {
     render(<AskUserQuestionComposer request={makeRequest()} onRespond={vi.fn()} />)
 
-    const card = screen.getByRole('heading', { name: 'Choose logger' }).parentElement!.parentElement!
-    expect(card.style.maxHeight).toBe('')
+    const card = screen
+      .getByRole('heading', { name: 'Choose logger' })
+      .closest<HTMLElement>('[data-composer-decision]')!
+    expect(card.style.maxHeight).toBe('75vh')
   })
 
   it('auto advances after option selection and submits a custom input as an answer option', async () => {

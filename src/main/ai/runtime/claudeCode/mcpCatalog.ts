@@ -15,9 +15,10 @@ import {
   type LinkedChannelSnapshot,
   type McpServerSnapshotMap
 } from '@main/ai/runtime/agentMcpServers'
+import { resolveMcpConnector } from '@shared/ai/tools/mcpConnector'
 import { toCamelCase } from '@shared/ai/tools/mcpToolName'
 import type { AgentEntity } from '@shared/data/api/schemas/agents'
-import type { AgentSessionEntity } from '@shared/data/api/schemas/agentSessions'
+import { type AgentSessionEntity, getSessionWorkingDirectory } from '@shared/data/api/schemas/agentSessions'
 import type { McpServer } from '@shared/data/types/mcpServer'
 import type { UniqueModelId } from '@shared/data/types/model'
 import type { McpTool } from '@shared/types/mcp'
@@ -32,7 +33,7 @@ export function buildMcpServers(
   mountedServers: ReadonlySet<string>,
   mcpServerSnapshots?: McpServerSnapshotMap,
   linkedChannelSnapshot?: LinkedChannelSnapshot,
-  agentDataPath = session.workspace.path,
+  agentDataPath = getSessionWorkingDirectory(session),
   selectedKnowledgeBaseIds: readonly string[] = [],
   notificationContext?: AgentNotificationContext,
   effectiveModelId?: UniqueModelId | null
@@ -79,7 +80,9 @@ function addMcpToolMetadataAliases(
   server: McpServer,
   tool: McpTool
 ): void {
+  const connector = resolveMcpConnector(server)
   const metadata: McpToolDisplayMetadata = {
+    ...(connector && { connector }),
     type: 'mcp',
     serverId: server.id,
     serverName: server.name,

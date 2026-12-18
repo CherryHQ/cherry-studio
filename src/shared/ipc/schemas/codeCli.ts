@@ -1,7 +1,7 @@
 import * as z from 'zod'
 
+import { CLI_CONFIG_TARGET_IDS, FILE_CONFIGURED_CLI_TOOL_IDS } from '@shared/cliConfig'
 import { CodeCli } from '@shared/types/codeCli'
-import { CLI_CONFIG_TARGET_IDS, FILE_CONFIGURED_CLI_TOOL_IDS } from '@shared/utils/cliConfig'
 
 import { defineRoute } from '../define'
 import { operationResultSchema } from './common'

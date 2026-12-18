@@ -2,14 +2,17 @@ import { stat } from 'node:fs/promises'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
 import { application } from '@application'
+import { loggerService } from '@logger'
 import { materializeNativeFilePart } from '@main/ai/messages/fileProcessor'
 import { t } from '@main/i18n'
 import type { FileUIPart } from '@shared/data/types/message'
-import { readCherryMeta } from '@shared/data/types/uiParts'
+import { isScheduledRunReportPart, readCherryMeta } from '@shared/data/types/uiParts'
 import { parseDataUrl } from '@shared/utils/dataUrl'
 
-import { appendAgentAttachmentPaths, withAgentContext } from './agentUserContent'
+import { appendAgentAttachmentPaths, withAgentContext, wrapAgentSessionDeliveryContent } from './agentUserContent'
 import type { AgentRuntimeUserInput } from './types'
+
+const logger = loggerService.withContext('ai:localContent')
 
 export type LocalContent = { type: 'text'; text: string } | { type: 'image'; mimeType: string; data: string }
 
@@ -49,6 +52,10 @@ export async function buildLocalPromptContent(
     if (part.type === 'data-knowledge-scope') continue
     if (part.type === 'text') {
       textParts.push(part.text)
+      continue
+    }
+    if (isScheduledRunReportPart(part)) {
+      textParts.push(part.data.report)
       continue
     }
     if (part.type !== 'file') {
@@ -112,7 +119,10 @@ export async function buildLocalPromptContent(
     attachments.push({ filename: part.filename, path: readablePath })
   }
 
-  const combinedText = appendAgentAttachmentPaths(textParts.join('\n'), attachments)
+  const combinedText = wrapAgentSessionDeliveryContent(
+    message,
+    appendAgentAttachmentPaths(textParts.join('\n'), attachments)
+  )
   const content: LocalPromptBlock[] = []
   if (combinedText.length > 0 || (textParts.length > 0 && mediaBlocks.length === 0)) {
     content.push({ type: 'text', text: combinedText })
@@ -126,11 +136,28 @@ async function verifyLocalFile(filePath: string): Promise<string | undefined> {
   return metadata?.isFile() ? filePath : undefined
 }
 
+// A pasted attachment's write can still be in flight when the send arrives
+// (#26967): the read then fails or returns partial bytes and the turn aborts
+// with `attachment.unavailable` even though the file lands about a second
+// later. Retry the inline briefly before giving up.
+const INLINE_RETRY_DELAYS_MS = [150, 300, 600]
+
 async function tryInlineFileContent(part: FileUIPart): Promise<{ mimeType: string; data: string } | null> {
-  const materialized = await materializeNativeFilePart(part)
-  const parsed = materialized?.url ? parseDataUrl(materialized.url) : null
-  if (!parsed?.isBase64 || !parsed.data) return null
-  return { mimeType: parsed.mediaType ?? part.mediaType, data: parsed.data }
+  for (let attempt = 0; ; attempt++) {
+    const materialized = await materializeNativeFilePart(part)
+    const parsed = materialized?.url ? parseDataUrl(materialized.url) : null
+    if (parsed?.isBase64 && parsed.data) {
+      return { mimeType: parsed.mediaType ?? part.mediaType, data: parsed.data }
+    }
+    const delayMs = INLINE_RETRY_DELAYS_MS[attempt]
+    if (delayMs === undefined) return null
+    logger.debug('Attachment inline failed; retrying in case the write is still in flight', {
+      filename: part.filename,
+      attempt: attempt + 1,
+      delayMs
+    })
+    await new Promise((resolve) => setTimeout(resolve, delayMs))
+  }
 }
 
 export function localFilePath(part: FileUIPart): string | undefined {

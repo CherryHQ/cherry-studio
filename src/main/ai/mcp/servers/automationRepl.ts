@@ -7,12 +7,12 @@ import { agentSessionService } from '@data/services/AgentSessionService'
 import { loggerService } from '@logger'
 import { resolveAgentCapabilities, resolveAutomationAccess } from '@main/ai/agents/builtin/builtinAgentCapabilities'
 import {
-  automationReplDescription,
   automationReplInput,
   automationReplResetInput,
   buildAutomationReplDescription
 } from '@main/ai/tools/automationRepl'
-import type { AutomationRun } from '@main/services/automation'
+import type { AutomationAccess, AutomationRun } from '@main/services/automation'
+import { buildAgentSessionTopicId } from '@shared/ai/agentSessionTopic'
 
 const logger = loggerService.withContext('AutomationReplAdapter')
 
@@ -46,13 +46,24 @@ export function createAutomationReplController(
     ownerId: agentId,
     label: `${agentService.getAgent(agentId)?.name ?? agentId} · ${sessionId.slice(0, 8)}`
   }
-  const description = options?.browserOnly
-    ? buildAutomationReplDescription({ browser: true, computer: false })
-    : automationReplDescription
-  let run: AutomationRun | undefined
+  let active: { id: string; run: AutomationRun } | undefined
   let finishing = Promise.resolve()
   let closed = false
-  const access = () => {
+  const capabilities = (
+    agent = agentService.getAgent(agentId),
+    channelLinked = Boolean(agentChannelService.findBySessionId(sessionId))
+  ) => {
+    const browserEnabled = application.get('PreferenceService').get('app.browser.agent_control.enabled')
+    if (options?.browserOnly)
+      return { browser: browserEnabled && (options.isBrowserAllowed?.() ?? true), computer: false }
+    if (!agent) return { browser: false, computer: false }
+    return resolveAutomationAccess(agent, {
+      channelLinked,
+      browserEnabled,
+      computerUseEnabled: application.get('PreferenceService').get('app.computer_use.agent_control.enabled')
+    })
+  }
+  const access = (): AutomationAccess => {
     const agent = agentService.getAgent(agentId)
     if (
       closed ||
@@ -64,20 +75,20 @@ export function createAutomationReplController(
     ) {
       throw new Error('Automation requires an active local Agent task')
     }
-    const browserEnabled = application.get('PreferenceService').get('app.browser.agent_control.enabled')
-    if (options?.browserOnly) {
-      return {
-        browser: browserEnabled && (options.isBrowserAllowed ? options.isBrowserAllowed() : true),
-        computer: false,
-        browserReadOnly: Boolean(options.isReadOnly?.())
-      }
-    }
+    const allowed = capabilities(agent, false)
+    if (options?.browserOnly) return { ...allowed, browserReadOnly: Boolean(options.isReadOnly?.()) }
+    if (!allowed.computer) return allowed
     return {
-      ...resolveAutomationAccess(agent, {
-        channelLinked: false,
-        browserEnabled,
-        computerUseEnabled: application.get('PreferenceService').get('app.computer_use.agent_control.enabled')
-      }),
+      ...allowed,
+      traceOperation: (runId, attributes) => {
+        // A row roll keeps the run but moves its stream to the successor reply.
+        if (active?.id !== runId) return
+        const replyId = runtime.getLiveAssistantMessageId(sessionId)
+        if (replyId)
+          application
+            .get('AiStreamManager')
+            .recordComputerOperation(buildAgentSessionTopicId(sessionId), replyId, attributes)
+      },
       computerApproval: {
         bypass: agent.configuration?.permission_mode === 'bypassPermissions',
         windowId: runtime.getMcpInteractionHost(sessionId)?.windowId
@@ -85,8 +96,8 @@ export function createAutomationReplController(
     }
   }
   const finish = () => {
-    const previous = run
-    run = undefined
+    const previous = active?.run
+    active = undefined
     const cleanup = previous?.finish()
     finishing = Promise.all([finishing, cleanup])
       .then(() => {})
@@ -101,8 +112,11 @@ export function createAutomationReplController(
   const currentRun = async () => {
     await finishing
     access()
-    run ??= service.beginRun(owner, runtime.getLiveAssistantMessageId(sessionId)!, access)
-    return run
+    if (!active) {
+      const id = runtime.getLiveAssistantMessageId(sessionId)!
+      active = { id, run: service.beginRun(owner, id, access) }
+    }
+    return active.run
   }
   let cleanup: Promise<void> | undefined
   const dispose = () => {
@@ -116,6 +130,7 @@ export function createAutomationReplController(
   }
   const createServer = (): McpServer => {
     const server = new McpServer({ name: 'automation', version: '1.0.0' })
+    const description = buildAutomationReplDescription(capabilities())
     server.registerTool('js', { description, inputSchema: automationReplInput }, async ({ code }, context) =>
       toMcpResult(await (await currentRun()).execute(code, context.mcpReq.signal))
     )

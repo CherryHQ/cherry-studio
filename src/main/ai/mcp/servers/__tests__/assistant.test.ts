@@ -646,3 +646,61 @@ describe('diagnose doctor', () => {
     expect(JSON.parse(text)).toEqual({ status: 'busy', runId: 'r9' })
   })
 })
+
+describe('diagnose logs and errors', () => {
+  function writeLogFile(name: string, lineCount: number, body: string): void {
+    const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'cherry-assistant-logs-'))
+    temporaryDirectories.push(directory)
+    const lines = Array.from({ length: lineCount }, (_, i) => `entry-${String(i).padStart(6, '0')} ${body}\n`)
+    fs.writeFileSync(path.join(directory, name), lines.join(''), 'utf-8')
+    mocks.applicationGetPath.mockImplementation((key: string) => (key === 'app.logs' ? directory : '/mock/unrelated'))
+  }
+
+  it('reads the newest app shard by rotation order, not by modification time', async () => {
+    const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'cherry-assistant-logs-'))
+    temporaryDirectories.push(directory)
+    const shards = [
+      ['app.2026-12-04.log', 3_000],
+      ['app.2026-12-05.log', 3_000],
+      ['app.2026-12-05.2.log', 1_000],
+      ['app.2026-12-05.10.log', 1_000],
+      ['app-error.2026-12-05.11.log', 2_000]
+    ] as const
+    for (const [name, mtime] of shards) {
+      fs.writeFileSync(path.join(directory, name), `${name}\n`)
+      fs.utimesSync(path.join(directory, name), mtime, mtime)
+    }
+    mocks.applicationGetPath.mockImplementation((key: string) => (key === 'app.logs' ? directory : '/mock/unrelated'))
+
+    const text = toolResultText(await callTool('diagnose', { action: 'logs' }))
+
+    expect(text).toBe('=== app.2026-12-05.10.log (last 1 lines) ===\napp.2026-12-05.10.log')
+  })
+
+  it('returns only whole lines from the end of a log larger than the read window', async () => {
+    writeLogFile('app.2026-12-05.log', 400, 'INFO ' + 'x'.repeat(1984))
+
+    const text = toolResultText(await callTool('diagnose', { action: 'logs', lines: 500 }))
+    const [header, ...lines] = text.split('\n')
+
+    expect(lines.length).toBeGreaterThan(0)
+    expect(lines.length).toBeLessThan(400)
+    expect(header).toBe(`=== app.2026-12-05.log (last ${lines.length} lines) ===`)
+    expect(lines.every((line) => /^entry-\d{6} INFO x{1984}$/.test(line))).toBe(true)
+    expect(lines.at(-1)).toMatch(/^entry-000399 /)
+  })
+
+  it('reports only whole error lines when the scan reaches the read window edge', async () => {
+    writeLogFile('app-error.2026-12-05.log', 200, 'y'.repeat(8003) + ' ERROR')
+
+    const text = toolResultText(await callTool('diagnose', { action: 'errors', lines: 200 }))
+    const [, ...entries] = text.split('\n')
+
+    expect(entries.length).toBeGreaterThan(0)
+    expect(entries.length).toBeLessThan(200)
+    expect(entries.every((entry) => /^\[app-error\.2026-12-05\.log\] entry-\d{6} y{8003} ERROR$/.test(entry))).toBe(
+      true
+    )
+    expect(entries.at(-1)).toMatch(/entry-000199 /)
+  })
+})

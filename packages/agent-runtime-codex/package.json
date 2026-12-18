@@ -21,10 +21,14 @@
     "./launcher": {
       "types": "./dist/launcher.d.mts",
       "default": "./dist/launcher.mjs"
+    },
+    "./tools": {
+      "types": "./dist/tools.d.mts",
+      "default": "./dist/tools.mjs"
     }
   },
   "scripts": {
-    "build": "tsdown src/session.ts src/appServerClient.ts src/cli.ts src/launcher.ts --format esm --dts --clean",
+    "build": "tsdown src/session.ts src/appServerClient.ts src/cli.ts src/launcher.ts src/tools.ts --format esm --dts --clean",
     "generate:protocol": "node scripts/generate-protocol.mjs && pnpm --workspace-root exec oxfmt --write packages/agent-runtime-codex/src/protocol.ts",
     "typecheck": "pnpm --workspace-root exec tsrs --noEmit -p packages/agent-runtime-codex/tsconfig.json"
   },

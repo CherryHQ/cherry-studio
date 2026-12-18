@@ -15,6 +15,8 @@ user cannot tell what the agent is trying to achieve and loses trust in a long r
 
 ## Decision
 
+The [tool timeline proposal](../../proposed/feature/2026-12-18-tool-timeline-and-composer.md) revisits the guessed row title only. This decision still governs how intent is collected and preserved.
+
 When a Pi or Pi Durable agent runs a DeepSeek model, every tool call carries an optional `intent` argument: one short
 sentence, in the user's language, saying why the call is being made. The renderer shows it the way other models'
 narration reads: a line of text above the tool row.

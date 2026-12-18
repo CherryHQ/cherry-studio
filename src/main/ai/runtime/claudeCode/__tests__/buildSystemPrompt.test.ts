@@ -53,6 +53,9 @@ vi.mock('node:fs', async (importOriginal) => {
   }
 })
 
+// Plugin workspace context has its own suite; no plugins are registered here.
+vi.mock('@main/ai/agents/prompt/pluginContext', () => ({ collectAgentPluginContext: async () => undefined }))
+
 vi.mock('@application', () => ({
   application: { get: mockApplicationGet, getPath: mockGetPath }
 }))

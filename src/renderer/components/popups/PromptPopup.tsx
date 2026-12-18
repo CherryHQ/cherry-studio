@@ -104,11 +104,11 @@ const PromptPopupContainer: React.FC<Props> = ({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent closeOnOverlayClick={false} className="sm:max-w-[520px]">
+      <DialogContent closeOnOverlayClick={false} size="compact">
         <DialogHeader>
           <DialogTitle>{title}</DialogTitle>
         </DialogHeader>
-        <Box className="mb-2">{message}</Box>
+        {message && <Box className="text-[13px] leading-5 wrap-anywhere text-muted-foreground">{message}</Box>}
         <div className="relative">
           <Textarea.Input
             autoFocus
@@ -143,7 +143,9 @@ const PromptPopupContainer: React.FC<Props> = ({
           <Button variant="outline" onClick={onCancel}>
             {t('common.cancel')}
           </Button>
-          <Button onClick={onOk}>{t('common.confirm')}</Button>
+          <Button variant="emphasis" onClick={onOk}>
+            {t('common.confirm')}
+          </Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>

@@ -6,6 +6,18 @@
 
 - Include a package-local MIT license file.
 
+## 0.1.16
+
+### Patch Changes
+
+- [#27171](https://github.com/CherryHQ/cherry-studio/pull/27171) [`d0ed2b2`](https://github.com/CherryHQ/cherry-studio/commit/d0ed2b2418f02e1d570ca23458a204e9e2591de8) Thanks [@VIOLETee0](https://github.com/VIOLETee0)! - Generate unique Gemini parallel `toolCallId` values in `createCherryIn` instead of using a same-millisecond `Date.now()` fallback.
+
+- [#24571](https://github.com/CherryHQ/cherry-studio/pull/24571) [`1fa4611`](https://github.com/CherryHQ/cherry-studio/commit/1fa4611dbb5ad63a71de45b3086f9963d8ec29a0) Thanks [@kangfenmao](https://github.com/kangfenmao)! - Keep exact paid and free provider offers separate and refresh the verified Qwen4 Max and Nemotron 3.5 Lightning catalog entries.
+  
+  Add verified CherryIN prices, model endpoints, and limits, including exact free routes and per-image billing.
+  
+  Use the published CherryIN fixed and context-tier prices for their exact routes. Preserve image usage metadata per provider call and include Gemini tool prompt tokens in the input count. Route Gemini chat and image generation with their exact CherryIN IDs.
+
 ## 0.1.15
 
 ### Patch Changes

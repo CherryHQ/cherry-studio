@@ -13,6 +13,7 @@ import { createOutputTail, killProcessTree } from '@main/utils/processRunner'
 import {
   type ClaudeCodeProcessDiagnostics,
   createClaudeCodeProcessDiagnostics,
+  getExitStatusName,
   recordClaudeCodeProcessExit,
   recordClaudeCodeSpawnError,
   resetClaudeCodeProcessDiagnostics
@@ -50,6 +51,7 @@ function logClaudeCodeProcessFailure(diagnostics: ClaudeCodeProcessDiagnostics):
     reference: diagnostics.reference,
     category: diagnostics.category,
     exitCode: diagnostics.exitCode,
+    exitStatusName: diagnostics.exitCode !== undefined ? getExitStatusName(diagnostics.exitCode) : undefined,
     exitSignal: diagnostics.exitSignal,
     spawnFailed: diagnostics.spawnFailed
   })
@@ -91,6 +93,8 @@ class ManagedClaudeCodeProcess implements SpawnedProcess {
       this.deliverExit()
     })
     child.once('exit', (code, signal) => {
+      if (code !== null) diagnostics.exitCode = code
+      if (signal !== null) diagnostics.exitSignal = signal
       this.pendingExit = { code, signal }
       if (this.stderrClosed) return this.deliverExit()
       this.drainTimer = setTimeout(() => {

@@ -140,6 +140,7 @@ type ChildThreadState = {
   seenItems: Map<string, string>
   polling?: ReturnType<typeof setInterval>
   reading?: boolean
+  hydratePending?: boolean
 }
 
 function mapCollabAgentStatus(status: unknown): CodexSubagentStatus {
@@ -616,33 +617,42 @@ export class CodexSession {
     }
     if (!child.polling && !this.options.signal.aborted) {
       child.polling = setInterval(() => {
-        void this.hydrateChildThread(child.threadId)
+        void this.hydrateChildThread(child.threadId, false)
       }, SUBAGENT_POLL_INTERVAL_MS)
       child.polling.unref?.()
     }
     void this.hydrateChildThread(child.threadId)
   }
 
-  private async hydrateChildThread(threadId: string) {
+  private async hydrateChildThread(threadId: string, queueIfReading = true) {
     const child = this.childThreads.get(threadId)
-    if (!child || child.reading || this.options.signal.aborted) return
+    if (!child || this.options.signal.aborted) return
+    if (child.reading) {
+      if (queueIfReading) child.hydratePending = true
+      return
+    }
     child.reading = true
     try {
-      const { thread } = await this.client.request('thread/read', { threadId, includeTurns: true })
-      if (this.options.signal.aborted || this.childThreads.get(threadId) !== child) return
-      for (const turn of thread.turns) {
-        const turnDone = turn.status !== undefined && turn.status !== 'inProgress'
-        for (const item of turn.items) {
-          const itemStatus = typeof item.status === 'string' ? item.status : undefined
-          const complete = turnDone || (itemStatus !== undefined && itemStatus !== 'inProgress')
-          const snapshot = `${complete ? 'done' : 'live'}:${JSON.stringify(item)}`
-          if (child.seenItems.get(item.id) === snapshot) continue
-          child.seenItems.set(item.id, snapshot)
-          this.host.emit({ type: 'subagent-item', threadId, item, complete })
+      do {
+        child.hydratePending = false
+        try {
+          const { thread } = await this.client.request('thread/read', { threadId, includeTurns: true })
+          if (this.options.signal.aborted || this.childThreads.get(threadId) !== child) return
+          for (const turn of thread.turns) {
+            const turnDone = turn.status !== undefined && turn.status !== 'inProgress'
+            for (const item of turn.items) {
+              const itemStatus = typeof item.status === 'string' ? item.status : undefined
+              const complete = turnDone || (itemStatus !== undefined && itemStatus !== 'inProgress')
+              const snapshot = `${complete ? 'done' : 'live'}:${JSON.stringify(item)}`
+              if (child.seenItems.get(item.id) === snapshot) continue
+              child.seenItems.set(item.id, snapshot)
+              this.host.emit({ type: 'subagent-item', threadId, item, complete })
+            }
+          }
+        } catch {
+          // Child threads may not have materialized a rollout immediately on creation.
         }
-      }
-    } catch {
-      // Child threads may not have materialized a rollout immediately on creation.
+      } while (child.hydratePending && !this.options.signal.aborted && this.childThreads.get(threadId) === child)
     } finally {
       child.reading = false
     }
@@ -1086,7 +1096,9 @@ export class CodexSession {
           input,
           ...(this.options.headless ? UNATTENDED_TURN_MODE : mode ? CODEX_TURN_MODE_PARAMS[mode] : {}),
           ...(approvalsReviewer && { approvalsReviewer }),
-          ...(this.effortOverride && { effort: this.effortOverride })
+          ...(this.effortOverride && { effort: this.effortOverride }),
+          ...(this.options.outputSchema !== undefined &&
+            !commandFeedback && { outputSchema: this.options.outputSchema })
         },
         ({ turn: native }) => this.bindTurn(turn, native.id)
       )
@@ -1101,6 +1113,7 @@ export class CodexSession {
       name: 'clear',
       aliases: ['new'],
       description: 'Start a new conversation with empty context',
+      requiresIdle: true,
       async run(session, turn) {
         await session.client.request('thread/start', session.thread.params, ({ thread }) =>
           session.switchThread(turn, thread.id, 'Started a new conversation with empty context.')
@@ -1291,13 +1304,14 @@ export class CodexSession {
   static listBuiltinCommands(session?: CodexSession): CodexCommand[] {
     return CodexSession.registry
       .filter((cmd) => !cmd.available || (session && cmd.available(session)))
-      .map(({ name, aliases, description, argumentHint, subcommands, goalStatus, submitAsMessage }) => ({
+      .map(({ name, aliases, description, argumentHint, subcommands, goalStatus, requiresIdle, submitAsMessage }) => ({
         name,
         description,
         argumentHint: argumentHint ?? '',
         ...(aliases && { aliases: [...aliases] }),
         ...(subcommands && { subcommands: [...subcommands] }),
         ...(goalStatus && { goalStatus }),
+        ...(requiresIdle && { requiresIdle }),
         ...(submitAsMessage && { submitAsMessage }),
         builtin: true
       }))

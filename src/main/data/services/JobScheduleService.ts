@@ -238,6 +238,17 @@ export class JobScheduleService {
     return result.changes > 0
   }
 
+  /**
+   * Transactional metadata checkpoint write for schedule owners (e.g. externally
+   * driven triggers). `silent: true` updates only `metadata` without bumping
+   * `updatedAt` or logging on high-frequency cursor/occurrence checkpoints.
+   */
+  setMetadataTx(tx: DbOrTx, id: string, metadata: Record<string, unknown>, opts?: { silent?: boolean }): boolean {
+    const patch: Partial<InsertJobScheduleRow> = opts?.silent ? { metadata } : { metadata, updatedAt: Date.now() }
+    const result = tx.update(jobScheduleTable).set(patch).where(eq(jobScheduleTable.id, id)).run()
+    return result.changes > 0
+  }
+
   setEnabled(id: string, enabled: boolean): boolean {
     return this.setEnabledTx(application.get('DbService').getDb(), id, enabled)
   }

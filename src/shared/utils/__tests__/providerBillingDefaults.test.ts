@@ -5,7 +5,11 @@ import { ProviderSchema } from '@shared/data/types/provider'
 import { BillingResolutionSchema, ProviderBillingSchema } from '@shared/data/types/providerBilling'
 
 import { resolveProviderBilling } from '../providerBilling'
-import { getDefaultProviderBilling } from '../providerBillingDefaults'
+import {
+  getCherryInOneHourCacheWriteMultiplier,
+  getCherryInPublishedOneHourCacheWriteMultiplier,
+  getDefaultProviderBilling
+} from '../providerBillingDefaults'
 import { computeLanguageCost, createAiUsagePricingSnapshot } from '../usagePricing'
 
 const provider = ProviderSchema.parse({
@@ -102,5 +106,117 @@ describe('DeepSeek official billing defaults', () => {
     }
     expect(getDefaultProviderBilling(provider, model, 'https://api.deepseek.com/anthropic')).toEqual(billing)
     expect(getDefaultProviderBilling(provider, { ...model, endpointTypes: ['anthropic-messages'] })).toEqual(billing)
+  })
+})
+
+describe('CherryIN production weekday billing defaults', () => {
+  const cherryInProvider = { ...provider, id: 'cherryin', endpointConfigs: undefined }
+  const cherryInModel = { ...model, apiModelId: 'agent/deepseek-v4-flash', pricing: undefined }
+  const baseUrl = 'https://open.cherryin.net/v1'
+
+  it.each([
+    ['agent/deepseek-v4-flash', 0.3, 1.2, 0.006],
+    ['agent/deepseek-v4-pro', 1.35, 4.05, 0.045],
+    ['deepseek-v4.1-flash', 0.3, 1.2, 0.006],
+    ['deepseek/deepseek-flash', 0.3, 1.2, 0.006],
+    ['deepseek/deepseek-v4-flash', 0.3, 1.2, 0.006],
+    ['deepseek/deepseek-v4-flash-vision-exp', 0.3, 1.2, 0.006],
+    ['deepseek/deepseek-v4-pro', 1.35, 4.05, 0.045],
+    ['deepseek/deepseek-v4.1-flash-1017', 0.3, 1.2, 0.006]
+  ])('prices %s on weekdays and weekends using the advertised schedule', (apiModelId, input, output, cacheRead) => {
+    const billing = getDefaultProviderBilling(cherryInProvider, { ...cherryInModel, apiModelId }, baseUrl)
+    for (const [date, multiplier] of [
+      ['2026-11-16T01:00:00Z', 1],
+      ['2026-11-16T04:00:00Z', 0.5],
+      ['2026-11-16T06:00:00Z', 1],
+      ['2026-11-16T10:00:00Z', 0.5],
+      ['2026-11-14T01:00:00Z', 0.5]
+    ] as const) {
+      expect(resolveProviderBilling(undefined, billing, apiModelId, new Date(date)).pricing).toMatchObject({
+        input: { currency: 'USD', perMillionTokens: input * multiplier },
+        output: { currency: 'USD', perMillionTokens: output * multiplier },
+        cacheRead: { currency: 'USD', perMillionTokens: cacheRead * multiplier }
+      })
+    }
+  })
+
+  it('leaves custom prices, nonproduction relays and the free variant alone', () => {
+    expect(
+      getDefaultProviderBilling(cherryInProvider, { ...cherryInModel, hasCustomPricing: true }, baseUrl)
+    ).toBeUndefined()
+    expect(getDefaultProviderBilling(cherryInProvider, cherryInModel, 'https://open.cherryin.dev')).toBeUndefined()
+    expect(
+      getDefaultProviderBilling(
+        cherryInProvider,
+        { ...cherryInModel, apiModelId: 'deepseek/deepseek-v3.2(free)' },
+        baseUrl
+      )
+    ).toBeUndefined()
+  })
+
+  it.each([
+    ['anthropic/claude-haiku-5.5', 1.6],
+    ['moonshotai/kimi-k3.1-pro', 2],
+    ['moonshotai/kimi-k3.1-pro-highspeed', 2]
+  ] as const)('shares the published one-hour multiplier for %s with usage billing', (id, multiplier) => {
+    expect(getCherryInPublishedOneHourCacheWriteMultiplier(id)).toBe(multiplier)
+    expect(getCherryInOneHourCacheWriteMultiplier(id)).toBe(multiplier)
+  })
+
+  it.each(['agent/deepseek-v4-flash', 'openai/gpt-image-1', 'unknown'])(
+    'keeps unpublished one-hour rates for %s out of previews',
+    (id) => {
+      expect(getCherryInPublishedOneHourCacheWriteMultiplier(id)).toBeUndefined()
+      expect(getCherryInOneHourCacheWriteMultiplier(id)).toBe(1.6)
+    }
+  )
+
+  it('scales published writes for saved and scheduled multipliers while honoring explicit prices', () => {
+    const apiModelId = 'moonshotai/kimi-k3.1-pro'
+    const defaults = getDefaultProviderBilling(cherryInProvider, { ...cherryInModel, apiModelId }, baseUrl)
+    const unknown = { currency: 'USD' as const, perMillionTokens: null }
+    const catalog = { input: unknown, output: unknown, cacheRead: unknown, cacheWrite: unknown, inputTokenTiers: [] }
+    const override = { ...model.pricing!, cacheWrite: { currency: 'USD' as const, perMillionTokens: 7 } }
+    const saved = ProviderBillingSchema.parse({
+      defaultMultiplier: 3,
+      timeZone: '+08:00',
+      scheduleEnabled: true,
+      periods: [
+        { id: 'peak', name: 'Peak', start: '09:00', end: '12:00', mode: 'multiplier', multiplier: 2 },
+        {
+          id: 'fixed',
+          name: 'Fixed',
+          start: '12:00',
+          end: '14:00',
+          mode: 'prices',
+          models: [{ modelId: apiModelId, pricing: override }]
+        }
+      ]
+    })
+    const resolveAt = (time: string) =>
+      resolveProviderBilling(catalog, saved, apiModelId, new Date(`2026-11-16T${time}:00+08:00`), defaults)
+    expect(resolveAt('08:00').pricing?.cacheWrite?.perMillionTokens).toBe(6)
+    expect(resolveAt('09:00').pricing?.cacheWrite?.perMillionTokens).toBe(4)
+    expect(resolveAt('12:00')).toMatchObject({ billing: { mode: 'prices' }, pricing: override })
+  })
+
+  it('uses the published cache-duration rates without applying peak or off-peak discounts', () => {
+    const apiModelId = 'moonshotai/kimi-k3.1-pro'
+    const durationModel = { ...cherryInModel, apiModelId }
+    const billing = getDefaultProviderBilling(cherryInProvider, durationModel, baseUrl)
+
+    for (const date of ['2026-11-16T01:00:00Z', '2026-11-16T04:00:00Z']) {
+      const resolved = resolveProviderBilling(undefined, billing, apiModelId, new Date(date))
+      expect(resolved.billing).toMatchObject({
+        multiplier: 1,
+        reason: 'default',
+        ruleVersion: '2026-11-26-cache-duration'
+      })
+      expect(resolved.pricing?.cacheWrite?.perMillionTokens).toBe(2)
+    }
+    expect(
+      getDefaultProviderBilling(cherryInProvider, { ...durationModel, hasCustomPricing: true }, baseUrl)
+    ).toBeUndefined()
+    expect(getDefaultProviderBilling(cherryInProvider, durationModel, 'https://open.cherryin.dev')).toBeUndefined()
   })
 })

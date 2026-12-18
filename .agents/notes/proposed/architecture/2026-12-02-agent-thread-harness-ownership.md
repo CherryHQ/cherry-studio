@@ -212,10 +212,11 @@ All runtime transitions — imported history continuation, retired `pi`/`dsh` co
 
 Reassignment across `claude-code`, `pi-durable`, and `local` Agents/providers uses lazy database cutover plus immediate post-cutover storage reclamation:
 
-1. **On `PATCH /agent-sessions/:sessionId` (and internal `agentSessionService.update` / [AgentLifecycleService](../../../../src/main/ai/agents/AgentLifecycleService.ts) `reassignSession`):**
+1. **On the `ai.agent.session.reassign` IpcApi command ([AgentLifecycleService](../../../../src/main/ai/agents/AgentLifecycleService.ts) `reassignSession`, which writes through `agentSessionService.update`):**
+   - `PATCH /agent-sessions/:sessionId` rejects `agentId`: closing live runtime connections is a non-data side effect and must not ride on a DataApi write.
    - Acquire the Session lock, verify the Session has no unsettled active runs, queued inputs, or in-flight deliveries, and close live runtime connections whose runtime (or `local` provider) no longer matches the target Agent.
    - Allow updating `agentId` across all Agents (`pi-durable`, `claude-code`, `local`) even when the Session already has messages; clear incompatible `agent_session.model` overrides when `type` or provider changes.
-   - **Do NOT mutate `agent_session_context`, `agent_session_context_checkpoint`, or `agent_session_message` during `PATCH`.** Switching back before sending resumes the prior `active` context losslessly, and if the target runtime fails to initialize or submit the first turn, the prior harness thread remains untouched.
+   - **Do NOT mutate `agent_session_context`, `agent_session_context_checkpoint`, or `agent_session_message` during reassignment.** Switching back before sending resumes the prior `active` context losslessly, and if the target runtime fails to initialize or submit the first turn, the prior harness thread remains untouched.
 2. **On the first real turn after a runtime/provider switch:**
    - `resolveExecutionTransition` returns `create_fresh(handoffCutoffMessageId = branchHead)`.
    - Main creates `H2` (`status = 'pending'`, `handoffStatus = 'pending'`, `handoffCutoffMessageId = branchHead`), persists the new user input with `contextId = H2.id`, and supplies reference history from `readSessionHistory(sessionId, H2.handoffCutoffMessageId)` to the target driver.

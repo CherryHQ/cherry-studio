@@ -383,4 +383,69 @@ describe('useMainWindowNavigation', () => {
     expect(event.defaultPrevented).toBe(false)
     expect(mocks.openTab).not.toHaveBeenCalled()
   })
+
+  it('reuses a single /app/marketplace tab and preserves sub-view on bare Extensions clicks', () => {
+    mocks.tabs = [{ id: 'ext-1', type: 'route', url: '/app/marketplace/plugins', title: 'extensions.title' }]
+    render(<MainWindowNavigationHarness />)
+
+    window.dispatchEvent(
+      new CustomEvent(OPEN_MAIN_ROUTE_EVENT, { cancelable: true, detail: { path: '/app/marketplace' } })
+    )
+    expect(mocks.setActiveTab).toHaveBeenCalledWith('ext-1')
+    expect(mocks.openTab).not.toHaveBeenCalled()
+    expect(mocks.updateTab).not.toHaveBeenCalled()
+
+    window.dispatchEvent(
+      new CustomEvent(OPEN_MAIN_ROUTE_EVENT, { cancelable: true, detail: { path: '/app/marketplace/mcp' } })
+    )
+    expect(mocks.openTab).not.toHaveBeenCalled()
+    expect(mocks.updateTab).toHaveBeenCalledWith('ext-1', {
+      url: '/app/marketplace/mcp',
+      lastAccessTime: expect.any(Number)
+    })
+  })
+
+  it('redirects legacy /settings/{mcp,skills,plugins} requests into the Extensions tab without touching Settings', () => {
+    mocks.tabs = [{ id: 'settings-1', type: 'route', url: '/settings/provider', title: 'settings.title' }]
+    mocks.openTab.mockReturnValue('ext-new')
+    const { rerender } = render(<MainWindowNavigationHarness />)
+
+    window.dispatchEvent(
+      new CustomEvent(OPEN_MAIN_ROUTE_EVENT, { cancelable: true, detail: { path: '/settings/mcp/servers' } })
+    )
+    expect(mocks.openTab).toHaveBeenCalledWith('/app/marketplace/mcp')
+    expect(mocks.updateTab).not.toHaveBeenCalled()
+
+    mocks.tabs = [
+      ...mocks.tabs,
+      { id: 'ext-new', type: 'route', url: '/app/marketplace/mcp', title: 'extensions.title' }
+    ]
+    rerender(<MainWindowNavigationHarness />)
+
+    window.dispatchEvent(
+      new CustomEvent(OPEN_MAIN_ROUTE_EVENT, { cancelable: true, detail: { path: '/settings/skills/s1?scope=system' } })
+    )
+    expect(mocks.updateTab).toHaveBeenCalledWith('ext-new', {
+      url: '/app/marketplace/skills/s1?scope=system',
+      lastAccessTime: expect.any(Number)
+    })
+
+    window.dispatchEvent(
+      new CustomEvent(OPEN_MAIN_ROUTE_EVENT, { cancelable: true, detail: { path: '/settings/plugins/p1' } })
+    )
+    expect(mocks.updateTab).toHaveBeenCalledWith('ext-new', {
+      url: '/app/marketplace/plugins/p1',
+      lastAccessTime: expect.any(Number)
+    })
+  })
+
+  it('migrates persisted legacy /settings/mcp tabs on mount into /app/marketplace/*', () => {
+    mocks.tabs = [{ id: 'ext-legacy', type: 'route', url: '/settings/mcp/servers', title: 'Settings' }]
+    render(<MainWindowNavigationHarness />)
+
+    expect(mocks.updateTab).toHaveBeenCalledWith('ext-legacy', {
+      url: '/app/marketplace/mcp',
+      title: 'extensions.title'
+    })
+  })
 })

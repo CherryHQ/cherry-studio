@@ -17,7 +17,7 @@ import { startMockChatServer } from '../../../helpers/http/mockChatServer'
 import { test, expect } from '../fixture'
 import { openAttachmentPicker, sendChatMarker, submitChatMarker } from '../helpers/chat'
 import { selectSidebarApp } from '../helpers/navigation'
-import { closeSettings, openSettingsSection } from '../helpers/settings'
+import { closeSettings, openSettingsSection, openWebSearchProviderConfiguration } from '../helpers/settings'
 import { revealVirtualized } from '../helpers/virtualList'
 import { chatEfficiency } from '../scenarios/chatEfficiency'
 import { chatImageGeneration } from '../scenarios/chatImageGeneration'
@@ -163,9 +163,11 @@ test(...caseDefinition('MP-09'), async ({ app, mainWindow: page }, testInfo) => 
     const expand = group.getByRole('button', { name: 'Expand', exact: true })
     if (await expand.isVisible()) await expand.click()
     await chat.getByTestId('topic-list-row').filter({ hasText: topicName }).click()
-    await expect(page.getByRole('button', { name: 'Selected models', exact: true })).toContainText(
-      'MP-09 real provider'
-    )
+    // Since #27155 the compact composer trigger shows only the model name; the full
+    // "model | provider" label lives in the trigger's title attribute.
+    await expect(
+      page.getByRole('button', { name: 'Selected models', exact: true }).locator('span[title]').first()
+    ).toHaveAttribute('title', /MP-09 real provider/)
     const composer = chat.locator('[data-ui~="chat.composer"]')
     const editor = composer.locator('[contenteditable="true"]').first()
     const fileToken = (name: string) => composer.locator('[data-composer-token-kind="file"]').filter({ hasText: name })
@@ -304,19 +306,22 @@ test(...caseDefinition('MP-10'), async ({ app, mainWindow }, testInfo) => {
     await writeFile(path, await captureMaskedScreenshot(page, getSensitiveConfigValues()))
     await testInfo.attach(name, { path, contentType: 'image/png' })
   }
-  const searchSection = () => page.getByRole('region', { name: 'Search service provider', exact: true })
-  const fetchSection = () => page.getByRole('region', { name: 'URL fetch provider', exact: true })
   const selectProvider = async (section: 'search' | 'fetch', name: string) => {
-    const region = section === 'search' ? searchSection() : fetchSection()
+    const region = await openWebSearchProviderConfiguration(page, section)
     await region.getByRole('combobox').click()
     await page.getByRole('option', { name, exact: true }).click()
+    await expect(region.getByRole('combobox')).toHaveText(name)
+  }
+  const expectProvider = async (section: 'search' | 'fetch', name: string) => {
+    const region = await openWebSearchProviderConfiguration(page, section)
     await expect(region.getByRole('combobox')).toHaveText(name)
   }
   const providerId = `regression-mp10-${Date.now()}`
   let assistantId: string | undefined
   try {
     await openSettingsSection(page, 'Web Search')
-    await searchSection().getByRole('combobox').click()
+    const searchSection = await openWebSearchProviderConfiguration(page, 'search')
+    await searchSection.getByRole('combobox').click()
     const options = page.getByRole('option')
     const actualProviders = await options.allTextContents()
     await screenshot('MP-10 actual search provider list')
@@ -348,21 +353,20 @@ test(...caseDefinition('MP-10'), async ({ app, mainWindow }, testInfo) => {
     })
     await screenshot('MP-10 scrolled search provider list')
     await page.getByRole('option', { name: 'DuckDuckGo', exact: true }).click()
-    await searchSection()
-      .getByRole('img', { name: /No API key required/i })
-      .hover()
+    await searchSection.getByRole('img', { name: /No API key required/i }).hover()
     await expect(page.getByRole('tooltip')).toContainText('No API key required')
     expect(await page.evaluate(() => window.api.preference.get('chat.web_search.default_fetch_urls_provider'))).toBe(
       preferences.fetch
     )
-    await expect(searchSection().getByPlaceholder('API Key', { exact: true })).toHaveCount(0)
-    await expect(searchSection().getByRole('button', { name: 'Check', exact: true })).toHaveCount(0)
+    await expect(searchSection.getByPlaceholder('API Key', { exact: true })).toHaveCount(0)
+    await expect(searchSection.getByRole('button', { name: 'Check', exact: true })).toHaveCount(0)
     await screenshot('MP-10 key-free DuckDuckGo settings')
 
     await selectProvider('fetch', 'fetch')
-    await expect(searchSection().getByRole('combobox')).toHaveText('DuckDuckGo')
+    await expectProvider('search', 'DuckDuckGo')
     await selectProvider('search', 'Tavily')
-    await expect(fetchSection().getByRole('combobox')).toHaveText('fetch')
+    await expectProvider('fetch', 'fetch')
+    await openWebSearchProviderConfiguration(page, 'search')
     await page.evaluate(async () => {
       const overrides = await window.api.preference.get('chat.web_search.provider_overrides')
       await window.api.preference.set('chat.web_search.provider_overrides', {
@@ -370,15 +374,15 @@ test(...caseDefinition('MP-10'), async ({ app, mainWindow }, testInfo) => {
         tavily: { ...overrides.tavily, apiKeys: [] }
       })
     })
-    await expect(searchSection().getByPlaceholder('API Key', { exact: true })).toHaveValue('')
-    await searchSection().getByRole('button', { name: 'Check', exact: true }).click()
+    await expect(searchSection.getByPlaceholder('API Key', { exact: true })).toHaveValue('')
+    await searchSection.getByRole('button', { name: 'Check', exact: true }).click()
     await expect(page.getByText(/Verification failed:.*API key/i).last()).toBeVisible({ timeout: 60_000 })
     await screenshot('MP-10 readable missing API key error')
     await selectProvider('search', 'DuckDuckGo')
     await page.reload()
     await openSettingsSection(page, 'Web Search')
-    await expect(searchSection().getByRole('combobox')).toHaveText('DuckDuckGo')
-    await expect(fetchSection().getByRole('combobox')).toHaveText('fetch')
+    await expectProvider('search', 'DuckDuckGo')
+    await expectProvider('fetch', 'fetch')
     await screenshot('MP-10 independently saved providers')
     await closeSettings(page)
 
@@ -531,8 +535,8 @@ test(...caseDefinition('MP-10'), async ({ app, mainWindow }, testInfo) => {
 
     page = await app.restart()
     await openSettingsSection(page, 'Web Search')
-    await expect(searchSection().getByRole('combobox')).toHaveText('DuckDuckGo')
-    await expect(fetchSection().getByRole('combobox')).toHaveText('fetch')
+    await expectProvider('search', 'DuckDuckGo')
+    await expectProvider('fetch', 'fetch')
     expect(
       await page.evaluate(async () => [
         await window.api.preference.get('chat.web_search.default_search_keywords_provider'),

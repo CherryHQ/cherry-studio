@@ -13,6 +13,7 @@ import { listPiSessionSkillSources } from '@main/ai/skills/piSessionSkills'
 import { skillService } from '@main/ai/skills/SkillService'
 import { findSkillMdPath } from '@main/utils/markdownParser'
 import type { AgentSessionMessageEntity } from '@shared/data/api/schemas/agentSessionMessages'
+import { getSessionWorkingDirectory } from '@shared/data/api/schemas/agentSessions'
 
 import { resolveLinkedNotifyChannel } from '../linkedNotifyChannel'
 import { expandComposerSkillChips, type SkillChipDescriptorResolver, withRuntimeSkillPrompt } from '../skillCommands'
@@ -56,7 +57,7 @@ async function createPiSkillChipResolver(sessionId: string): Promise<SkillChipDe
 export async function listPiSkillCommands({ agent, session }: RuntimeCommandContext): Promise<RuntimeSkillCommand[]> {
   if (agent.type === 'pi-durable' && resolveAgentCapabilities(agent).environment === 'sealed') return []
 
-  const cwd = session.workspace.path
+  const cwd = getSessionWorkingDirectory(session)
   const { enabledSkills, workspaceSkillPaths } = await listPiSessionSkillSources(
     agent,
     session,

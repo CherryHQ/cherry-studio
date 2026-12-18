@@ -41,13 +41,32 @@ describe('getAgentBuiltinTools', () => {
     }
   )
 
-  it.each([['pi-durable', ['read', 'bash', 'edit', 'write', 'tool_search', 'codemode'], 8]] as const)(
-    'preserves native %s rows and their order on macOS',
-    (runtime, nativeIds, boundTotal) => {
-      expect(getAgentBuiltinTools(runtime, false).map((tool) => tool.id)).toEqual(nativeIds)
-      expect(getAgentBuiltinTools(runtime, true)).toHaveLength(boundTotal)
-    }
-  )
+  it.each([
+    [
+      'pi-durable',
+      [
+        'read',
+        'bash',
+        'terminal_open',
+        'terminal_send',
+        'terminal_list',
+        'terminal_signal',
+        'terminal_read',
+        'terminal_close',
+        'shell_task_list',
+        'shell_task_read',
+        'shell_task_stop',
+        'edit',
+        'write',
+        'tool_search',
+        'codemode'
+      ],
+      17
+    ]
+  ] as const)('preserves native %s rows and their order on macOS', (runtime, nativeIds, boundTotal) => {
+    expect(getAgentBuiltinTools(runtime, false).map((tool) => tool.id)).toEqual(nativeIds)
+    expect(getAgentBuiltinTools(runtime, true)).toHaveLength(boundTotal)
+  })
 
   it.each(['darwin', 'linux', 'win32'])('platform-gates Pi PowerShell on %s', (os) => {
     platform.current = os

@@ -1,4 +1,13 @@
-import React, { createContext, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import React, {
+  createContext,
+  useCallback,
+  useDeferredValue,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState
+} from 'react'
 
 import type {
   QuickPanelCallBackOptions,
@@ -15,6 +24,25 @@ import type {
 } from './types'
 const QuickPanelContext = createContext<QuickPanelContextType | null>(null)
 
+// Tool data depends on which panel is open, never on the list it publishes.
+type QuickPanelSession = Pick<
+  QuickPanelContextType,
+  | 'isVisible'
+  | 'symbol'
+  | 'queryAnchor'
+  | 'triggerInfo'
+  | 'parentPanel'
+  | 'initialSearchText'
+  | 'open'
+  | 'updateList'
+  | 'setFillToAvailableHeight'
+> & {
+  /** Event handlers need the latest committed list and actions, including during a deferred open. */
+  getSnapshot: () => QuickPanelContextType
+}
+
+export const QuickPanelSessionContext = createContext<QuickPanelSession | null>(null)
+
 type RegisteredKeyDownHandler = {
   generation: number
   handler: QuickPanelKeyDownHandler
@@ -26,7 +54,7 @@ export const QuickPanelProvider: React.FC<React.PropsWithChildren> = ({ children
 
   const [list, setList] = useState<QuickPanelListItem[]>([])
   const [footerActions, setFooterActions] = useState<QuickPanelFooterAction[]>([])
-  const [title, setTitle] = useState<string | undefined>()
+  const [{ title, footerTitle }, setTitles] = useState<Pick<QuickPanelOpenOptions, 'title' | 'footerTitle'>>({})
   const [defaultIndex, setDefaultIndex] = useState<number>(-1)
   const [pageSize, setPageSize] = useState<number>(7)
   const [multiple, setMultiple] = useState<boolean>(false)
@@ -102,7 +130,9 @@ export const QuickPanelProvider: React.FC<React.PropsWithChildren> = ({ children
   )
 
   const updateFooterActions = useCallback((actions: QuickPanelFooterAction[]) => {
-    setFooterActions(actions)
+    setFooterActions((previous) =>
+      previous.length === actions.length && previous.every((action, i) => action === actions[i]) ? previous : actions
+    )
   }, [])
 
   const clearPanelState = useCallback(() => {
@@ -113,7 +143,7 @@ export const QuickPanelProvider: React.FC<React.PropsWithChildren> = ({ children
     setAfterAction(undefined)
     setFilterFn(undefined)
     setSortFn(undefined)
-    setTitle(undefined)
+    setTitles({})
     setSymbol('')
     setDefaultIndex(-1)
     setTriggerInfo(undefined)
@@ -135,7 +165,7 @@ export const QuickPanelProvider: React.FC<React.PropsWithChildren> = ({ children
 
       panelGenerationRef.current += 1
       setLastCloseAction(undefined)
-      setTitle(options.title)
+      setTitles({ title: options.title, footerTitle: options.footerTitle })
       setList(ensureListItemIds(options.list))
       setFooterActions(options.footerActions ?? [])
       const nextDefaultIndex = typeof options.defaultIndex === 'number' ? Math.max(-1, options.defaultIndex) : -1
@@ -233,6 +263,7 @@ export const QuickPanelProvider: React.FC<React.PropsWithChildren> = ({ children
       list,
       footerActions,
       title,
+      footerTitle,
       defaultIndex,
       pageSize,
       multiple,
@@ -270,6 +301,7 @@ export const QuickPanelProvider: React.FC<React.PropsWithChildren> = ({ children
       list,
       footerActions,
       title,
+      footerTitle,
       defaultIndex,
       pageSize,
       multiple,
@@ -291,9 +323,31 @@ export const QuickPanelProvider: React.FC<React.PropsWithChildren> = ({ children
     ]
   )
 
-  contextRef.current = value
+  useLayoutEffect(() => {
+    contextRef.current = value
+  }, [value])
+  const getSnapshot = useCallback(() => contextRef.current!, [])
+  const inactive = useMemo(
+    () => ({ isVisible: false, symbol: '', getSnapshot, open, updateList, setFillToAvailableHeight }),
+    [getSnapshot, open, updateList]
+  )
+  const session = useMemo(
+    () =>
+      isVisible
+        ? { ...inactive, isVisible, symbol, queryAnchor, triggerInfo, parentPanel, initialSearchText }
+        : inactive,
+    [inactive, isVisible, symbol, queryAnchor, triggerInfo, parentPanel, initialSearchText]
+  )
 
-  return <QuickPanelContext value={value}>{children}</QuickPanelContext>
+  // Let the view paint its existing items before enabling data sources. A switch or
+  // dismissal must retire the previous session immediately so it can't publish stale items.
+  const isDeferredVisible = useDeferredValue(isVisible)
+  const shouldDeferOpen = !isDeferredVisible && triggerInfo?.type === 'button' && !parentPanel
+  return (
+    <QuickPanelContext value={value}>
+      <QuickPanelSessionContext value={shouldDeferOpen ? inactive : session}>{children}</QuickPanelSessionContext>
+    </QuickPanelContext>
+  )
 }
 
 export { QuickPanelContext }

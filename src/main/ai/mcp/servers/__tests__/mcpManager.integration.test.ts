@@ -25,7 +25,7 @@ describe('mcp manager integration', () => {
     vi.useRealTimers()
   })
 
-  it('persists one shared definition for identical installs by two agents and an agent retry', async () => {
+  it.each([undefined, '/work/app'])('reuses one definition across agents and retries with cwd %s', async (cwd) => {
     dbh.db
       .insert(userProviderTable)
       .values({ providerId: 'anthropic', name: 'anthropic', orderKey: generateOrderKeyBetween(null, null) })
@@ -72,6 +72,7 @@ describe('mcp manager integration', () => {
     vi.setSystemTime(new Date('2025-01-01T00:00:00Z'))
     const first = await call(clientA, args)
     const initial = dbh.db.select().from(mcpServerTable).where(eq(mcpServerTable.name, 'shared')).all()[0]
+    if (cwd) mcpServerService.update(initial.id, { cwd })
     vi.setSystemTime(new Date('2025-01-02T00:00:00Z'))
     const second = await call(clientB, args)
     const third = await call(clientB, args)
@@ -84,6 +85,7 @@ describe('mcp manager integration', () => {
     expect(JSON.stringify(third.content)).toContain('already registered')
     expect(rows[0]).toMatchObject({
       id: initial.id,
+      cwd: cwd ?? null,
       installedAt: initial.installedAt,
       installSource: 'ai_assisted',
       isActive: false,

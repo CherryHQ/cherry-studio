@@ -4,6 +4,7 @@ import { knowledgeBaseService } from '@data/services/KnowledgeBaseService'
 import { knowledgeItemService } from '@data/services/KnowledgeItemService'
 import { loggerService } from '@logger'
 import type { JobContext, JobHandler, JobSettledEvent } from '@main/core/job/types'
+import { t } from '@main/i18n'
 import { ACTIVE_JOB_STATUSES, type JobSnapshot } from '@shared/data/api/schemas/jobs'
 import {
   KNOWLEDGE_ITEM_ERROR_INDEXING_INTERRUPTED,
@@ -25,6 +26,7 @@ import { deleteKnowledgeItemVectors } from '../pipeline/vectorstore/vectorCleanu
 import { knowledgeQueueName, reportKnowledgeProgress, toKnowledgeBaseId, toKnowledgeItemId } from '../types'
 import type { KnowledgeReindexSubtreePayload } from './jobTypes'
 import { directoryCopyProgressCacheKey } from './utils/directoryCopyProgress'
+import { assertReindexDirectorySafe } from './utils/directoryRebuildSafety'
 import { narrowKnowledgeJobInput } from './utils/jobInput'
 import { resolveLiveKnowledgeRoots } from './utils/liveItem'
 
@@ -107,6 +109,10 @@ export function createReindexSubtreeJobHandler(
           return { roots: [], skippedDeleting: false, skippedMissingSource: missingSourceRootIds.length }
         }
 
+        for (const root of rebuildableRoots) {
+          assertReindexDirectorySafe(root, knowledgeItemService.getSubtreeItems(baseId, [root.id]))
+        }
+
         // Activate every root before anything destructive runs. `completed` is the one status no
         // recovery path revisits — not `onSettled`, not the boot sweep — so a root left there while
         // its bytes are replaced or its vectors deleted would keep claiming an index it no longer has.
@@ -149,6 +155,11 @@ export function createReindexSubtreeJobHandler(
             jobId: ctx.jobId
           })
           return { roots: [], skippedDeleting: true, skippedMissingSource: 0 }
+        }
+
+        // Recheck under the reset lock: an add may have landed after activation.
+        for (const root of rebuildableRoots) {
+          assertReindexDirectorySafe(root, knowledgeItemService.getSubtreeItems(baseId, [root.id]))
         }
 
         const rebuildableRootIds = rebuildableRoots.map((item) => item.id)
@@ -215,7 +226,7 @@ export function createReindexSubtreeJobHandler(
           // scheduling failure keeps its diagnostic message.
           const failError = ctx.signal.aborted
             ? KNOWLEDGE_ITEM_ERROR_INDEXING_INTERRUPTED
-            : `Failed to schedule reindex after reset: ${message}`
+            : t('knowledge.reindex.schedule_failed', { message })
           knowledgeItemService.setSubtreeStatus(baseId, unscheduledRootIds, 'failed', {
             error: failError
           })

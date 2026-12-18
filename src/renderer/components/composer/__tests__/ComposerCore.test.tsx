@@ -4,6 +4,8 @@ import { describe, expect, it, vi } from 'vitest'
 
 import { ComposerContextProvider, type ComposerOverride } from '../ComposerContext'
 import ComposerCore from '../ComposerCore'
+import { ComposerTools } from '../ComposerSurfaceFrame'
+import { DecisionDock } from '../variants/shared/DecisionDock'
 
 function StatefulComposer({ onMount, onUnmount }: { onMount: () => void; onUnmount: () => void }) {
   const [text, setText] = useState('')
@@ -51,6 +53,44 @@ function renderComposer(overrides: readonly ComposerOverride[], onMount: () => v
 }
 
 describe('ComposerCore', () => {
+  it('keeps both groups of normal tools inert only during a decision and restores the send action', () => {
+    const decision: ComposerOverride = {
+      id: 'permission',
+      render: () => (
+        <DecisionDock title="Permission" actions={<button type="button">Deny</button>}>
+          Run command?
+        </DecisionDock>
+      )
+    }
+    function composer(overrides: ComposerOverride[]) {
+      const left = <button type="button">Attach</button>
+      const accessory = <button type="button">Model</button>
+      return (
+        <ComposerContextProvider value={{ overrides }}>
+          <ComposerCore
+            fallback={
+              <ComposerTools left={left} accessory={accessory}>
+                {left}
+                {accessory}
+                <button type="button">Send</button>
+              </ComposerTools>
+            }
+          />
+        </ComposerContextProvider>
+      )
+    }
+    const view = render(composer([decision]))
+    for (const label of ['Attach', 'Model']) {
+      const tool = screen.getByText(label)
+      expect(tool.closest('[inert]')).toHaveAttribute('aria-disabled', 'true')
+      expect(tool.closest('[aria-hidden=true]')).toBeNull()
+    }
+    expect(screen.queryByText('Send')).toBeNull()
+    expect(screen.getByText('Deny').closest('[inert]')).toBeNull()
+    view.rerender(composer([]))
+    for (const label of ['Attach', 'Model', 'Send']) expect(screen.getByText(label).closest('[inert]')).toBeNull()
+  })
+
   it('keeps the primary composer instance and editor state mounted across approval overrides', () => {
     const onMount = vi.fn()
     const onUnmount = vi.fn()

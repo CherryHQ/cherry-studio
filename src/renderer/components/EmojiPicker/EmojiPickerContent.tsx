@@ -161,7 +161,7 @@ const EmojiPickerContent: FC<EmojiPickerProps> = ({ onEmojiClick }) => {
   }
 
   return (
-    <div className="h-88 max-h-[min(22rem,calc(100vh-6rem))] w-80 max-w-[calc(100vw-2rem)] rounded-lg bg-popover text-popover-foreground">
+    <div className="h-88 max-h-[min(22rem,calc(100vh-6rem))] w-80 max-w-[min(100%,calc(100vw-2rem))] rounded-lg bg-popover text-popover-foreground">
       <EmojiPickerReact
         autoFocusSearch
         categories={categories}

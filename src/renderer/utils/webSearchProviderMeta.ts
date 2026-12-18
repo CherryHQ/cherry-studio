@@ -150,8 +150,9 @@ export function getWebSearchProviderDescriptionKey(providerId: WebSearchProvider
   return WEB_SEARCH_PROVIDER_DISPLAY_META[providerId].descriptionKey
 }
 
-export function getWebSearchProviderIconRef(providerId: WebSearchProviderId): IconRef | undefined {
-  return WEB_SEARCH_PROVIDER_DISPLAY_META[providerId].iconRef
+export function getWebSearchProviderIconRef(providerId: string): IconRef | undefined {
+  if (!Object.hasOwn(WEB_SEARCH_PROVIDER_DISPLAY_META, providerId)) return undefined
+  return WEB_SEARCH_PROVIDER_DISPLAY_META[providerId as WebSearchProviderId].iconRef
 }
 
 export function getWebSearchProviderOfficialWebsite(providerId: WebSearchProviderId): string | undefined {
@@ -165,7 +166,7 @@ export function getWebSearchProviderApiKeyWebsite(providerId: WebSearchProviderI
 export function getWebSearchCapabilityTitleKey(capability: WebSearchCapability): string {
   if (capability === 'fetchUrls') return 'settings.tool.websearch.fetch_urls_provider'
   if (capability === 'searchImages') return 'settings.tool.websearch.search_images_provider'
-  return 'settings.tool.websearch.search_provider'
+  return 'settings.tool.websearch.keyword_search'
 }
 
 export function createWebSearchMenuEntry(

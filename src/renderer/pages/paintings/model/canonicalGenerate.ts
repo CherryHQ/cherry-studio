@@ -1,13 +1,18 @@
 import { buildParamsSchema } from '@cherrystudio/provider-registry'
+import { ipcApi } from '@renderer/ipc'
 import { type FileMetadata } from '@renderer/types/file'
 import { normalizeImageSize } from '@shared/ai/imageSize'
 import { createPaintingGenerateError } from '@shared/ai/paintingGenerateError'
 import { isSeedream5xTargetModel, sanitizeSeedreamImageParams } from '@shared/ai/seedreamImageContract'
 import type { ImageGenerationMode, ImageGenerationSupport } from '@shared/data/types/model'
 import { FILE_TYPE } from '@shared/types/file'
-import { getFileTypeByExt } from '@shared/utils/file'
+import { createFileEntryHandle, getFileTypeByExt } from '@shared/utils/file'
 
+import { isOptionsConfigItem } from '../form/baseConfigItem'
+import { imageGenerationToFields } from '../form/imageGenerationToFields'
+import { SIZE_PREVIEW_KEYS } from '../form/paintingSize'
 import { checkProviderEnabled } from '../utils/checkProviderEnabled'
+import { supportsMaskedEditing } from '../utils/paintingMask'
 import { validateSeedreamPaintingParams } from '../utils/validateSeedreamPaintingParams'
 import { validateSeedreamPaintingProvider } from '../utils/validateSeedreamPaintingProvider'
 import { generatePainting } from './generatePainting'
@@ -24,7 +29,21 @@ function bytesToDataUrl(bytes: Uint8Array, mime: string): string {
   return `data:${mime || 'image/png'};base64,${btoa(binary)}`
 }
 
+export interface PaintingGenerationResult {
+  files: FileMetadata[]
+  requestedSize?: string
+}
+
+function requestedSizeFromParams(params: Record<string, unknown>): string | undefined {
+  for (const key of SIZE_PREVIEW_KEYS) {
+    const value = params[key]
+    if (typeof value === 'string' && value.trim() && value !== 'auto' && value !== 'custom') return value
+  }
+  return undefined
+}
+
 export interface CanonicalGenerateOptions<T extends PaintingData> {
+  model?: GenerateInput['model']
   /**
    * Throw a vendor-specific validation error before the generate call
    * fires. Use for cross-field rules that can't fit a single resolver.
@@ -58,12 +77,13 @@ export interface CanonicalGenerateOptions<T extends PaintingData> {
  * mapping — the renderer stays vendor-agnostic.
  *
  * Empty / undefined / empty-string entries are dropped here (and again in main)
- * so the server applies its own default, except for explicit Seedream 5.5 defaults.
+ * so the server applies its own default, except for the Paintings size selection
+ * and explicit Seedream 5.5 defaults.
  */
 export async function canonicalGenerate<T extends PaintingData>(
   input: GenerateInput<T>,
   options: CanonicalGenerateOptions<T> = {}
-): Promise<FileMetadata[]> {
+): Promise<PaintingGenerationResult> {
   const { painting, provider, abortController } = input
 
   validateSeedreamPaintingProvider(painting.model, provider)
@@ -105,6 +125,10 @@ export async function canonicalGenerate<T extends PaintingData>(
   // 1. Validate / coerce raw form params through the central catalog. Soft-fail:
   //    a bad / legacy value must never break submit, so fall back to raw params.
   const rawParams = { ...painting.params }
+  if (rawParams.size === undefined || rawParams.size === null || rawParams.size === '') {
+    const sizeField = imageGenerationToFields(options.support, { mode }).find((field) => field.key === 'size')
+    if (sizeField && isOptionsConfigItem(sizeField)) rawParams.size = sizeField.initialValue
+  }
   const outputFormat = options.support?.modes?.[mode]?.supports?.outputFormat
   // A generation draft can retain GIF after references select a static-only edit adapter.
   if (rawParams.outputFormat === 'gif' && outputFormat?.type === 'enum' && !outputFormat.options.includes('gif')) {
@@ -167,25 +191,33 @@ export async function canonicalGenerate<T extends PaintingData>(
     inputImageFiles.length > 0
       ? await Promise.all(
           inputImageFiles.map(async (entry) => {
-            const onDiskName = `${entry.id}${entry.ext ? `.${entry.ext}` : ''}`
-            const { data, mime } = await window.api.file.binaryImage(onDiskName)
-            return bytesToDataUrl(new Uint8Array(data), mime)
+            const { content, mime } = await ipcApi.request('file.read', {
+              handle: createFileEntryHandle(entry.id),
+              options: { mode: 'full', encoding: 'binary' }
+            })
+            return bytesToDataUrl(content, mime)
           })
         )
       : undefined
 
   // A mask only applies to an edit of the first input image.
-  const mask = mode === 'edit' && inputImageFiles.length > 0 ? painting.maskDataUrl : undefined
+  const mask =
+    mode === 'edit' && inputImageFiles.length > 0 && supportsMaskedEditing(modelId, provider, options.model)
+      ? painting.maskDataUrl
+      : undefined
 
-  return generatePainting({
+  const submittedParams = isSeedream5xTargetModel(modelId) ? sanitizeSeedreamImageParams(paramValues) : paramValues
+  const requestedSize = requestedSizeFromParams(submittedParams)
+  const files = await generatePainting({
     provider,
     signal: abortController.signal,
     modelId,
     prompt,
     ...(options.mode && { mode: options.mode }),
-    paramValues: isSeedream5xTargetModel(modelId) ? sanitizeSeedreamImageParams(paramValues) : paramValues,
+    paramValues: submittedParams,
     ...(painting.requestTimeoutMs && { requestTimeoutMs: painting.requestTimeoutMs }),
     ...(inputImages && { inputImages }),
     ...(mask && { mask })
   })
+  return { files, requestedSize }
 }

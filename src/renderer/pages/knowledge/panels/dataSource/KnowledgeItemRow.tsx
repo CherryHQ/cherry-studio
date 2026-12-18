@@ -5,7 +5,7 @@ import { useTranslation } from 'react-i18next'
 
 import { Checkbox, NormalTooltip } from '@cherrystudio/ui'
 import { cn } from '@cherrystudio/ui/lib/utils'
-import { CommandContextMenu, type CommandContextMenuExtraItem } from '@renderer/components/command'
+import { CommandContextMenu, type MenuAction } from '@renderer/components/command'
 import { useSharedCacheValue } from '@renderer/data/hooks/useCache'
 import KnowledgeRowActionsMenu from '@renderer/pages/knowledge/components/KnowledgeRowActionsMenu'
 import { toast } from '@renderer/services/toast'
@@ -15,7 +15,11 @@ import { formatRelativeTime } from '@renderer/utils/time'
 import type { KnowledgeItem } from '@shared/data/types/knowledge'
 
 import { KNOWLEDGE_ITEM_ROW_GRID, knowledgeDataSourceCheckboxClassName } from './styles'
-import { type DataSourceStatusViewModel, dataSourceTypeDisplayConfig } from './utils/models'
+import {
+  type DataSourceStatusViewModel,
+  dataSourceTypeDisplayConfig,
+  resolveDataSourceStatusViewModel
+} from './utils/models'
 import { canReindexKnowledgeItem, toKnowledgeItemRowViewModel } from './utils/selectors'
 
 export interface KnowledgeItemRowProps {
@@ -114,6 +118,26 @@ const KnowledgeItemStatusBadge = ({
   return content
 }
 
+const DirectoryStatus = ({
+  itemId,
+  ...statusProps
+}: Parameters<typeof KnowledgeItemStatusBadge>[0] & { itemId: string }) => {
+  const { t } = useTranslation()
+  const blocked = useSharedCacheValue(`knowledge.item.reindex_blocked.${itemId}` as const)
+  if (!blocked) return <KnowledgeItemStatusBadge {...statusProps} />
+
+  const reason = t('knowledge.reindex.directory_blocked')
+  const status = resolveDataSourceStatusViewModel('failed')
+  return (
+    <div className="min-w-0">
+      <KnowledgeItemStatusBadge status={status} failureReason={reason} statusText={t(status.labelKey)} />
+      <div className="line-clamp-1 text-xs text-error" title={reason}>
+        {reason}
+      </div>
+    </div>
+  )
+}
+
 const KnowledgeItemRow = ({
   item,
   selected,
@@ -130,6 +154,7 @@ const KnowledgeItemRow = ({
   } = useTranslation()
   const { icon, status, title } = toKnowledgeItemRowViewModel(item, language)
   const Icon = icon.icon
+  const Status = item.type === 'directory' ? DirectoryStatus : KnowledgeItemStatusBadge
   const failureReason = item.status === 'failed' ? getKnowledgeItemFailureReason(item, t) : null
   const canReindex = canReindexKnowledgeItem(item)
   const canViewChunks = item.status === 'completed'
@@ -144,18 +169,18 @@ const KnowledgeItemRow = ({
 
   // Row actions, surfaced via the whole-row right-click menu (replacing the old per-row more
   // button). Same shape the navigator's KnowledgeBaseRow uses, so presentation stays consistent.
-  const contextMenuItems = useMemo<CommandContextMenuExtraItem[]>(() => {
-    const items: CommandContextMenuExtraItem[] = []
+  const contextMenuItems = useMemo<MenuAction[]>(() => {
+    const items: MenuAction[] = []
 
     // Notes have no external source to preview — their original text opens via the row's primary
     // click — so the "preview original" action only applies to files, URLs, and directories.
     if (item.type !== 'note') {
       items.push({
-        type: 'item',
+        type: 'command',
         id: 'preview-source',
         label: t('knowledge.data_source.actions.preview_source'),
         icon: <BookOpen className="size-3.5" />,
-        onSelect: () => {
+        run: () => {
           void Promise.resolve(onPreviewSource()).catch((error) => {
             toast.error(formatErrorMessageWithPrefix(error, t('knowledge.data_source.preview.failed')))
           })
@@ -165,21 +190,21 @@ const KnowledgeItemRow = ({
 
     if (canViewChunks) {
       items.push({
-        type: 'item',
+        type: 'command',
         id: 'view-chunks',
         label: t('knowledge.data_source.actions.view_chunks'),
         icon: <Eye className="size-3.5" />,
-        onSelect: onViewChunks
+        run: onViewChunks
       })
     }
 
     if (canReindex) {
       items.push({
-        type: 'item',
+        type: 'command',
         id: 'reindex',
         label: t('knowledge.data_source.actions.reindex'),
         icon: <RefreshCw className="size-3.5" />,
-        onSelect: () => {
+        run: () => {
           void Promise.resolve(onReindex()).catch((error) => {
             toast.error(formatErrorMessageWithPrefix(error, t('knowledge.data_source.reindex_failed')))
           })
@@ -189,12 +214,12 @@ const KnowledgeItemRow = ({
 
     items.push({ type: 'separator' })
     items.push({
-      type: 'item',
+      type: 'command',
       id: 'delete',
       label: t('knowledge.data_source.actions.delete'),
       icon: <Trash2 className="size-3.5" />,
       destructive: true,
-      onSelect: () => {
+      run: () => {
         void Promise.resolve(onDelete()).catch((error) => {
           toast.error(formatErrorMessageWithPrefix(error, t('knowledge.data_source.delete_failed')))
         })
@@ -217,7 +242,7 @@ const KnowledgeItemRow = ({
   }
 
   return (
-    <CommandContextMenu location="webcontents.context" extraItems={contextMenuItems}>
+    <CommandContextMenu location="resource.context" target={{ resourceId: item.id }} contributions={contextMenuItems}>
       <div
         role="row"
         data-state={selected ? 'selected' : undefined}
@@ -228,7 +253,7 @@ const KnowledgeItemRow = ({
         className={cn(
           KNOWLEDGE_ITEM_ROW_GRID,
           'group/row rounded-md px-2.5 py-1.5 transition-[color]',
-          canActivate && 'cursor-pointer focus-visible:bg-muted focus-visible:outline-none',
+          canActivate && 'cursor-pointer focus-visible:bg-muted',
           // Match the navigator base rows: hover highlight for any row, solid selected background
           // for the checked one.
           selected ? 'bg-muted' : 'hover:bg-muted'
@@ -263,7 +288,8 @@ const KnowledgeItemRow = ({
           {typeLabel}
         </div>
         <div role="gridcell">
-          <KnowledgeItemStatusBadge
+          <Status
+            itemId={item.id}
             status={status}
             failureReason={failureReason}
             statusText={
@@ -283,7 +309,7 @@ const KnowledgeItemRow = ({
           {updatedAt}
         </div>
         <div role="gridcell" className="flex items-center justify-center" onClick={(event) => event.stopPropagation()}>
-          <KnowledgeRowActionsMenu items={contextMenuItems} />
+          <KnowledgeRowActionsMenu resourceId={item.id} items={contextMenuItems} />
         </div>
       </div>
     </CommandContextMenu>

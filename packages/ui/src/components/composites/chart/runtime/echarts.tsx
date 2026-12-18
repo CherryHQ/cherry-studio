@@ -19,9 +19,23 @@ interface EchartsProps {
   loadingLabel: string | undefined
   loadingTextColor: string
   onClick?: (params: ChartClickParams) => void
+  onLegendAllDeselectedChange?: (allDeselected: boolean) => void
   onTimelineChange?: (currentIndex: number) => void
   option: EChartsCoreOption
   timelineIndex?: number
+}
+
+function isPieLegendAllDeselected(instance: EChartsType): boolean {
+  const { series, legend } = instance.getOption() as {
+    series?: { data?: unknown[] }[]
+    legend?: { selected?: Record<string, boolean> }[]
+  }
+  const data = series?.[0]?.data ?? []
+  const names = data.flatMap((item) =>
+    typeof item === 'object' && item !== null && 'name' in item && typeof item.name === 'string' ? [item.name] : []
+  )
+  const selected = legend?.[0]?.selected
+  return names.length > 0 && names.every((name) => selected?.[name] === false)
 }
 
 export function Echarts({
@@ -33,6 +47,7 @@ export function Echarts({
   loadingLabel,
   loadingTextColor,
   onClick,
+  onLegendAllDeselectedChange,
   onTimelineChange,
   option,
   timelineIndex
@@ -44,6 +59,8 @@ export function Echarts({
   onClickRef.current = onClick
   const onTimelineChangeRef = useRef(onTimelineChange)
   onTimelineChangeRef.current = onTimelineChange
+  const onLegendAllDeselectedChangeRef = useRef(onLegendAllDeselectedChange)
+  onLegendAllDeselectedChangeRef.current = onLegendAllDeselectedChange
   const timelineIndexRef = useRef(timelineIndex)
   timelineIndexRef.current = timelineIndex
 
@@ -78,10 +95,35 @@ export function Echarts({
       ) {
         timelineIndexRef.current = params.currentIndex
         onTimelineChangeRef.current?.(params.currentIndex)
+        onLegendAllDeselectedChangeRef.current?.(isPieLegendAllDeselected(instance))
       }
+    }
+    // Legend selection changes arrive under a different event name per action:
+    // clicks dispatch legendToggleSelect (legendselectchanged), while the
+    // programmatic select actions have their own events. All carry the
+    // selected map.
+    const LEGEND_SELECT_EVENTS = [
+      'legendselectchanged',
+      'legendselected',
+      'legendunselected',
+      'legendselectall',
+      'legendinverseselect'
+    ]
+    const handleLegendSelectChanged = (params: unknown) => {
+      const handler = onLegendAllDeselectedChangeRef.current
+      if (!handler) return
+      const selected =
+        typeof params === 'object' && params !== null && 'selected' in params
+          ? (params as { selected?: Record<string, boolean> }).selected
+          : undefined
+      const names = Object.keys(selected ?? {})
+      handler(names.length > 0 && names.every((name) => !selected?.[name]))
     }
     instance.on?.('click', handleClick)
     instance.on?.('timelinechanged', handleTimelineChanged)
+    for (const event of LEGEND_SELECT_EVENTS) {
+      instance.on?.(event, handleLegendSelectChanged)
+    }
     let hasSized = container.clientWidth > 0 && container.clientHeight > 0
     const resizeObserver = new ResizeObserver(() => {
       if (container.clientWidth === 0 || container.clientHeight === 0) return
@@ -96,6 +138,9 @@ export function Echarts({
     return () => {
       instance.off?.('click', handleClick)
       instance.off?.('timelinechanged', handleTimelineChanged)
+      for (const event of LEGEND_SELECT_EVENTS) {
+        instance.off?.(event, handleLegendSelectChanged)
+      }
       resizeObserver.disconnect()
       instance.dispose()
       instanceRef.current = null
@@ -103,7 +148,8 @@ export function Echarts({
   }, [])
 
   useEffect(() => {
-    if (loading) return
+    const instance = instanceRef.current
+    if (!instance || loading) return
 
     const aria = { enabled: true, label: { description: ariaLabel } }
     const nextOption: EChartsCoreOption = option.baseOption
@@ -117,7 +163,8 @@ export function Echarts({
         : ['series', 'dataZoom', 'timeline', 'grid', 'xAxis', 'yAxis', 'legend']
     }
     appliedOptionRef.current = { option: nextOption, settings }
-    instanceRef.current?.setOption(nextOption, settings)
+    instance.setOption(nextOption, settings)
+    onLegendAllDeselectedChangeRef.current?.(isPieLegendAllDeselected(instance))
   }, [ariaLabel, loading, option])
 
   useEffect(() => {

@@ -1,4 +1,4 @@
-import { ArrowRight, ChevronDown, CircleHelp, Globe2, Loader2, Settings2 } from 'lucide-react'
+import { ArrowRight, ChevronDown, CircleHelp, Globe2, Settings2 } from 'lucide-react'
 import type { FC } from 'react'
 import React, { Suspense, useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -11,10 +11,12 @@ import { toMessageListItem } from '@renderer/components/chat/messages/utils/mess
 import { CodeBlockWrapLinesContext } from '@renderer/components/CodeBlockView/wrapLinesContext'
 import CopyButton from '@renderer/components/CopyButton'
 import LanguageSelect from '@renderer/components/LanguageSelect'
+import { translation, StreamStyleContext, StreamWait } from '@renderer/components/StreamText'
 import { detectLanguageOrUnknown, useDetectLang, useLanguages, useTranslate } from '@renderer/hooks/translate'
 import { useDefaultModel } from '@renderer/hooks/useModel'
 import { cn } from '@renderer/utils/style'
 import { pickBidirectionalTarget, UNKNOWN_LANG_CODE } from '@renderer/utils/translate'
+import { DefaultPreferences } from '@shared/data/preference/preferenceSchemas'
 import type { SelectionActionItem, TranslateLangCode } from '@shared/data/preference/preferenceTypes'
 import { BUILTIN_LANGUAGE } from '@shared/data/presets/translateLanguages'
 import type { CherryMessagePart } from '@shared/data/types/message'
@@ -35,13 +37,13 @@ const ActionResultContent = React.lazy(importActionResultContent)
 interface Props {
   action: SelectionActionItem
   sourceEntityId: string
-  scrollToBottom: () => void
 }
 
 const logger = loggerService.withContext('ActionTranslate')
+const logSaveLanguageError = (error: unknown) => logger.warn('Failed to save the translate language', error as Error)
 const TRANSLATION_MESSAGE_ID = 'selection-translation-result'
 const TRANSLATION_TOPIC_ID = 'selection-translation'
-const ActionTranslate: FC<Props> = ({ action, sourceEntityId, scrollToBottom }) => {
+const ActionTranslate: FC<Props> = ({ action, sourceEntityId }) => {
   const { t } = useTranslation()
   const selectedText = action.selectedText
 
@@ -65,6 +67,13 @@ const ActionTranslate: FC<Props> = ({ action, sourceEntityId, scrollToBottom }) 
         alter: 'feature.translate.action.alter_lang'
       })
       .then(setSavedLangCodes)
+      .catch((error) => {
+        logger.error('Failed to read the saved translate language pair; using defaults', error as Error)
+        setSavedLangCodes({
+          preferred: DefaultPreferences.default['feature.translate.action.preferred_lang'],
+          alter: DefaultPreferences.default['feature.translate.action.alter_lang']
+        })
+      })
   }, [])
 
   const [targetLanguage, setTargetLanguage] = useState<TranslateLanguage>(
@@ -163,13 +172,12 @@ const ActionTranslate: FC<Props> = ({ action, sourceEntityId, scrollToBottom }) 
     onResponse: (text) => {
       setIsPreparing(false)
       setContent(text)
-      scrollToBottom?.()
     }
   })
 
   const translationParts = useMemo<CherryMessagePart[]>(
-    () => (content ? [{ type: 'text', text: content }] : []),
-    [content]
+    () => (content ? [{ type: 'text', text: content, state: isTranslating ? 'streaming' : 'done' }] : []),
+    [content, isTranslating]
   )
 
   const partsMap = useMemo<Record<string, CherryMessagePart[]>>(
@@ -262,8 +270,12 @@ const ActionTranslate: FC<Props> = ({ action, sourceEntityId, scrollToBottom }) 
       targetLangRef.current = newTargetLanguage
       setAlterLanguage(newAlterLanguage)
 
-      void preferenceService.set('feature.translate.action.preferred_lang', newTargetLanguage.langCode)
-      void preferenceService.set('feature.translate.action.alter_lang', newAlterLanguage.langCode)
+      preferenceService
+        .set('feature.translate.action.preferred_lang', newTargetLanguage.langCode)
+        .catch(logSaveLanguageError)
+      preferenceService
+        .set('feature.translate.action.alter_lang', newAlterLanguage.langCode)
+        .catch(logSaveLanguageError)
     },
     [initialized]
   )
@@ -282,7 +294,7 @@ const ActionTranslate: FC<Props> = ({ action, sourceEntityId, scrollToBottom }) 
         // New language is different from both, update target
         setTargetLanguage(newLang)
         targetLangRef.current = newLang
-        void preferenceService.set('feature.translate.action.preferred_lang', newLang.langCode)
+        preferenceService.set('feature.translate.action.preferred_lang', newLang.langCode).catch(logSaveLanguageError)
       }
     },
     [initialized, getLanguage, targetLanguage.langCode, alterLanguage.langCode]
@@ -428,15 +440,17 @@ const ActionTranslate: FC<Props> = ({ action, sourceEntityId, scrollToBottom }) 
           </div>
         )}
         <div className="mt-4 w-full min-w-0 max-w-full whitespace-pre-wrap break-words">
-          {(isDetecting || isPreparing) && <Loader2 className="size-4 animate-spin text-muted-foreground" />}
+          {(isDetecting || isPreparing) && <StreamWait />}
           {content && (
-            <Suspense fallback={<Loader2 className="size-4 animate-spin text-muted-foreground" />}>
+            <Suspense fallback={<StreamWait />}>
               <CodeBlockWrapLinesContext value={true}>
-                <ActionResultContent
-                  key={latestAssistantMessage.id}
-                  message={latestAssistantMessage}
-                  partsByMessageId={partsMap}
-                />
+                <StreamStyleContext value={translation}>
+                  <ActionResultContent
+                    key={latestAssistantMessage.id}
+                    message={latestAssistantMessage}
+                    partsByMessageId={partsMap}
+                  />
+                </StreamStyleContext>
               </CodeBlockWrapLinesContext>
             </Suspense>
           )}

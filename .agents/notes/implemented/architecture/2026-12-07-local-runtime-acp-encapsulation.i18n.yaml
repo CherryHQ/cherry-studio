@@ -1,5 +1,5 @@
 # Bilingual-pair consistency record (docs/dev/i18n/README.md).
 # After editing either side, update its counterpart and re-record with:
 #   pnpm docs:check-pairing --write .agents/notes/implemented/architecture/2026-12-07-local-runtime-acp-encapsulation.md
-2026-12-07-local-runtime-acp-encapsulation.md: 320ef7a2dc04ff5c43ba2190c48d771e453992a4
-2026-12-07-local-runtime-acp-encapsulation.zh.md: aecd6f5cf6bf10227df0dc1c36ead74e2a8e897b
+2026-12-07-local-runtime-acp-encapsulation.md: 2cf0fa2a2889da1a56d24beafb74af041c100036
+2026-12-07-local-runtime-acp-encapsulation.zh.md: aebb30a30676550f3d7ce1e54b2af86d3d04b395

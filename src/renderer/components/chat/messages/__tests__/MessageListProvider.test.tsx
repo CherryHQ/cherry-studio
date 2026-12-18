@@ -1,10 +1,16 @@
-import { renderHook } from '@testing-library/react'
-import type { ReactNode } from 'react'
+import { render, renderHook } from '@testing-library/react'
+import React, { type ReactNode } from 'react'
 import { describe, expect, it } from 'vitest'
 
 import type { CherryMessagePart } from '@shared/data/types/message'
 
-import { MessageListProvider, useMessagePriorCitationParts } from '../MessageListProvider'
+import {
+  MessageListProvider,
+  useMessagePriorCitationParts,
+  useOptionalIsAgentToolFlowActive,
+  useOptionalMessageListActions,
+  useOptionalMessageListTopicId
+} from '../MessageListProvider'
 import { defaultMessageRenderConfig, type MessageListItem, type MessageListProviderValue } from '../types'
 
 const item = (id: string): MessageListItem => ({
@@ -101,5 +107,84 @@ describe('useMessagePriorCitationParts', () => {
 
   it('returns an empty array outside a provider', () => {
     expect(renderHook(() => useMessagePriorCitationParts('m1')).result.current).toEqual([])
+  })
+})
+
+describe('MessageListProvider context isolation', () => {
+  it('keeps topicId subscribers isolated from activeTurnStatus changes and actions isolated from active-flow toggles', () => {
+    let topicRenders = 0
+    let actionsRenders = 0
+    let flowRenders = 0
+    let latestActions: MessageListProviderValue['actions'] | undefined
+
+    const TopicConsumer = React.memo(function TopicConsumer() {
+      topicRenders += 1
+      const topicId = useOptionalMessageListTopicId()
+      return <span data-testid="topic-id">{topicId}</span>
+    })
+    const ActionsConsumer = React.memo(function ActionsConsumer() {
+      actionsRenders += 1
+      latestActions = useOptionalMessageListActions()
+      return null
+    })
+    const FlowConsumer = React.memo(function FlowConsumer() {
+      flowRenders += 1
+      const isFlowActive = useOptionalIsAgentToolFlowActive()
+      return <span data-testid="flow-active">{String(isFlowActive?.('call-1') ?? false)}</span>
+    })
+
+    const actions = { openAgentToolFlow: () => {} }
+    const baseState: MessageListProviderValue['state'] = {
+      topic: { id: 'topic-isolated', name: 'Topic' } as MessageListProviderValue['state']['topic'],
+      messages: [item('m1')],
+      partsByMessageId: {},
+      messageNavigation: 'none',
+      estimateSize: 400,
+      overscan: 0,
+      loadOlderDelayMs: 0,
+      loadingResetDelayMs: 0,
+      renderConfig: defaultMessageRenderConfig,
+      isAgentToolFlowActive: (id) => id === 'call-1'
+    }
+    const meta = { selectionLayer: false }
+    const tree = (
+      <>
+        <TopicConsumer />
+        <ActionsConsumer />
+        <FlowConsumer />
+      </>
+    )
+
+    const { rerender, getByTestId } = render(
+      <MessageListProvider value={{ state: baseState, actions, meta }}>{tree}</MessageListProvider>
+    )
+
+    expect(topicRenders).toBe(1)
+    expect(actionsRenders).toBe(1)
+    expect(flowRenders).toBe(1)
+    expect(getByTestId('topic-id')).toHaveTextContent('topic-isolated')
+    expect(getByTestId('flow-active')).toHaveTextContent('true')
+
+    // Changing activeTurnStatus / isAgentToolFlowActive must NOT re-render TopicConsumer or ActionsConsumer.
+    rerender(
+      <MessageListProvider
+        value={{
+          state: {
+            ...baseState,
+            activeTurnStatus: () => null,
+            isAgentToolFlowActive: (id) => id === 'call-2'
+          },
+          actions,
+          meta
+        }}>
+        {tree}
+      </MessageListProvider>
+    )
+
+    expect(topicRenders).toBe(1)
+    expect(actionsRenders).toBe(1)
+    expect(flowRenders).toBe(2)
+    expect(latestActions).toBe(actions)
+    expect(getByTestId('flow-active')).toHaveTextContent('false')
   })
 })

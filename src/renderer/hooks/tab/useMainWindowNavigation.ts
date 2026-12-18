@@ -4,6 +4,12 @@ import { useWindowInitData } from '@renderer/hooks/useWindowInitData'
 import i18n from '@renderer/i18n/resolver'
 import { ipcApi, useIpcOn } from '@renderer/ipc'
 import { OPEN_MAIN_ROUTE_EVENT, type OpenMainRouteEvent } from '@renderer/services/mainWindowNavigation'
+import {
+  EXTENSIONS_ROUTE_PREFIX,
+  isExtensionsPath,
+  redirectLegacyExtensionsPath
+} from '@renderer/utils/extensionsRoute'
+import { getDefaultRouteTitle } from '@renderer/utils/routeTitle'
 import { isSettingsPath, normalizeSettingsPath, type SettingsPath } from '@shared/data/types/settingsPath'
 import type { MainWindowInitData } from '@shared/types/mainWindow'
 
@@ -130,17 +136,63 @@ export function useMainWindowNavigation() {
     )
   }, [tabs, activeTabId, openSettingsRoute, updateTab, closeTabs, setActiveTab])
   const pendingNotesTabIdRef = useRef<string | null>(null)
+  const pendingExtensionsTabIdRef = useRef<string | null>(null)
   useEffect(() => {
     pendingNotesTabIdRef.current = null
+    pendingExtensionsTabIdRef.current = null
   }, [tabs])
+  useEffect(() => {
+    const legacyExtTabs = tabs.filter(
+      (tab) => tab.type === 'route' && redirectLegacyExtensionsPath(tab.url) !== tab.url
+    )
+    if (!legacyExtTabs.length) return
+    const activeLegacy = legacyExtTabs.find((tab) => tab.id === activeTabId)
+    const primaryLegacy = activeLegacy ?? legacyExtTabs[0]
+    const nextUrl = redirectLegacyExtensionsPath(primaryLegacy.url)
+    const existingExt = tabs.find((tab) => tab.type === 'route' && isExtensionsPath(tab.url))
+    if (!existingExt) {
+      updateTab(primaryLegacy.id, {
+        url: nextUrl,
+        title: getDefaultRouteTitle(nextUrl),
+        icon: undefined
+      })
+      const extraIds = legacyExtTabs.filter((tab) => tab.id !== primaryLegacy.id).map((tab) => tab.id)
+      if (extraIds.length > 0) {
+        closeTabs(extraIds, activeLegacy ? primaryLegacy.id : activeTabId)
+      }
+      return
+    }
+    if (activeLegacy) {
+      updateTab(existingExt.id, {
+        url: nextUrl,
+        title: getDefaultRouteTitle(nextUrl),
+        icon: undefined
+      })
+    }
+    closeTabs(
+      legacyExtTabs.map((tab) => tab.id),
+      activeLegacy ? existingExt.id : activeTabId
+    )
+  }, [tabs, activeTabId, updateTab, closeTabs])
   const initData = useWindowInitData<MainWindowInitData>()
   const handledNavigationRequestIdRef = useRef<number | null>(null)
 
   const handleRoute = useCallback(
     (requestedPath: string) => {
-      const to = redirectLegacyCodePath(requestedPath)
+      const to = redirectLegacyExtensionsPath(redirectLegacyCodePath(requestedPath))
       if (isSettingsPath(to)) {
         openSettingsRoute(to)
+      } else if (isExtensionsPath(to)) {
+        const extensionsTab = tabs.find((tab) => tab.type === 'route' && isExtensionsPath(tab.url))
+        const extensionsTabId = extensionsTab?.id ?? pendingExtensionsTabIdRef.current
+        if (extensionsTabId) {
+          if (to !== EXTENSIONS_ROUTE_PREFIX) {
+            updateTab(extensionsTabId, { url: to, lastAccessTime: Date.now() })
+          }
+          setActiveTab(extensionsTabId)
+        } else {
+          pendingExtensionsTabIdRef.current = openTab(to)
+        }
       } else if (to.split('?')[0] === '/app/notes') {
         const notesTab = tabs.find((tab) => tab.type === 'route' && tab.url.split('?')[0] === '/app/notes')
         const notesTabId = notesTab?.id ?? pendingNotesTabIdRef.current

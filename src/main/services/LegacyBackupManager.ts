@@ -389,20 +389,25 @@ class BackupManager {
         const jobManager = application.get('JobManager')
         const agentJobs = application.get('AgentJobsService')
         const artifactBackfill = application.get('ArtifactBackfillService')
+        const mcpTaskService = application.get('McpTaskService')
+        const mcpEvents = application.get('McpEventSubscriptionService')
         const writerHolds: Array<{ dispose(): void }> = []
         try {
           writerHolds.push(aiStreamManager.pause(quiesceReason))
           writerHolds.push(agentLifecycle.pauseExecution(quiesceReason))
-          writerHolds.push(agentJobs.pause(quiesceReason))
           writerHolds.push(jobManager.pause(quiesceReason))
           writerHolds.push(artifactBackfill.pause())
+          writerHolds.push(mcpTaskService.pause(quiesceReason))
+          writerHolds.push(mcpEvents.pause(quiesceReason))
 
           const writerVerdicts = await Promise.all([
             agentJobs.drainInFlight({ timeoutMs: QUIESCE_TIMEOUT_MS }),
             aiStreamManager.drainInFlight({ timeoutMs: QUIESCE_TIMEOUT_MS }),
             agentLifecycle.drainInFlight({ timeoutMs: QUIESCE_TIMEOUT_MS }),
             jobManager.drainInFlight({ timeoutMs: QUIESCE_TIMEOUT_MS }),
-            artifactBackfill.drainInFlight({ timeoutMs: QUIESCE_TIMEOUT_MS })
+            artifactBackfill.drainInFlight({ timeoutMs: QUIESCE_TIMEOUT_MS }),
+            mcpTaskService.drainInFlight({ timeoutMs: QUIESCE_TIMEOUT_MS }),
+            mcpEvents.drainInFlight({ timeoutMs: QUIESCE_TIMEOUT_MS })
           ])
           signal?.throwIfAborted()
           this.assertWritersDrained(writerVerdicts)
@@ -962,28 +967,33 @@ class BackupManager {
 
       const jobManager = application.get('JobManager')
       const agentJobs = application.get('AgentJobsService')
-      const heartbeatHold = agentJobs.pause('backup restore: stage promotion journal')
       const quiesceHold = jobManager.pause('backup restore: stage promotion journal')
       const agentLifecycle = application.get('AgentLifecycleService')
       const agentIngressHold = agentLifecycle.pauseIngress('backup restore')
       const writerHolds: Array<{ dispose(): void }> = []
       try {
-        const [heartbeatVerdict] = await Promise.all([
+        const [agentJobsVerdict] = await Promise.all([
           agentJobs.drainInFlight({ timeoutMs: QUIESCE_TIMEOUT_MS }),
           this.assertJobsDrained(jobManager)
         ])
-        this.assertWritersDrained([heartbeatVerdict])
+        this.assertWritersDrained([agentJobsVerdict])
         this.assertWritersDrained([await agentLifecycle.drainIngress({ timeoutMs: QUIESCE_TIMEOUT_MS })])
         const aiStreamManager = application.get('AiStreamManager')
         const artifactBackfill = application.get('ArtifactBackfillService')
+        const mcpTaskService = application.get('McpTaskService')
+        const mcpEvents = application.get('McpEventSubscriptionService')
         writerHolds.push(aiStreamManager.pause('backup restore'))
         writerHolds.push(agentLifecycle.pauseExecution('backup restore'))
         writerHolds.push(artifactBackfill.pause())
+        writerHolds.push(mcpTaskService.pause('backup restore'))
+        writerHolds.push(mcpEvents.pause('backup restore'))
         this.assertWritersDrained(
           await Promise.all([
             aiStreamManager.drainInFlight({ timeoutMs: QUIESCE_TIMEOUT_MS }),
             agentLifecycle.drainInFlight({ timeoutMs: QUIESCE_TIMEOUT_MS }),
-            artifactBackfill.drainInFlight({ timeoutMs: QUIESCE_TIMEOUT_MS })
+            artifactBackfill.drainInFlight({ timeoutMs: QUIESCE_TIMEOUT_MS }),
+            mcpTaskService.drainInFlight({ timeoutMs: QUIESCE_TIMEOUT_MS }),
+            mcpEvents.drainInFlight({ timeoutMs: QUIESCE_TIMEOUT_MS })
           ])
         )
         this.assertNoActiveDataWriters()
@@ -1014,7 +1024,6 @@ class BackupManager {
           for (const hold of writerHolds.reverse()) hold.dispose()
           agentIngressHold.dispose()
           quiesceHold.dispose()
-          heartbeatHold.dispose()
         }
       }
     } catch (error) {

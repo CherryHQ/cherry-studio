@@ -217,7 +217,7 @@ const MinimalToolbar: FC<Props> = ({
   )
 
   return (
-    <div className="flex h-8.75 shrink-0 items-center gap-2 bg-background px-3">
+    <div className="flex h-8.75 shrink-0 items-center gap-2 px-3">
       <div className="flex shrink-0 items-center gap-2">
         <div className="flex items-center gap-0.5">
           <Tooltip content={t('miniApp.popup.goBack')} placement="bottom">
@@ -279,7 +279,7 @@ const MinimalToolbar: FC<Props> = ({
             autoComplete="off"
             autoCorrect="off"
             spellCheck={false}
-            className="text-muted-foreground h-7 rounded-md border-input bg-background px-2.5 text-xs shadow-none focus-visible:text-foreground"
+            className="text-muted-foreground h-7 rounded-md border-input bg-transparent px-2.5 text-xs shadow-none focus-visible:text-foreground dark:bg-transparent"
           />
         </form>
       )}

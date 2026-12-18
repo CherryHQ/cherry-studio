@@ -6,6 +6,12 @@
 
 - Change the package license from AGPL-3.0-only to MIT and update the README license statement.
 
+## 0.9.2
+
+### Patch Changes
+
+- [#28055](https://github.com/CherryHQ/cherry-studio/pull/28055) [`63c76c8`](https://github.com/CherryHQ/cherry-studio/commit/63c76c84aef7aed0be4e2b614dc453232521eab7) Thanks [@ericlelele](https://github.com/ericlelele)! - Allow Querit Search and Contents success responses to omit optional `error_msg` and `query_context` fields while strictly rejecting non-200 `error_code` payloads as provider errors even when auxiliary error fields are malformed.
+
 ## 0.9.1
 
 ### Patch Changes

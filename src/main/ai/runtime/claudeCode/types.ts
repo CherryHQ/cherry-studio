@@ -1,11 +1,13 @@
 import type { Options } from '@anthropic-ai/claude-agent-sdk'
 
 import type { ClaudeAgentToolPolicySnapshot } from '@main/ai/tools/adapters/claudeCode/agentTools'
+import { type McpConnector } from '@shared/ai/tools/mcpConnector'
 
 import type { AgentRuntimeToolApprovalRequest } from '../types'
 
 export type McpToolDisplayMetadata = {
   type: 'mcp'
+  connector?: McpConnector
   serverId: string
   serverName: string
   name: string

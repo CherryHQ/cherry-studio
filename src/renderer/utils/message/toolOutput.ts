@@ -13,6 +13,7 @@ import { isMcpContentBlock } from '@shared/utils/mcp'
 export type ToolType = 'mcp' | 'builtin' | 'provider'
 
 export type ToolMetadata = {
+  connector?: string
   description?: string
   name?: string
   serverId?: string

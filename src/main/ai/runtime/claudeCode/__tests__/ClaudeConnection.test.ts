@@ -16,6 +16,8 @@ import { agentProviderService } from '@data/services/AgentProviderService'
 import { agentSessionMessageService as messages } from '@data/services/AgentSessionMessageService'
 import { bindLocalContext, localContext, type LocalLaunchTarget } from '@main/ai/agentSession/localContext'
 import { toolApprovalRegistry } from '@main/ai/toolApproval/ToolApprovalRegistry'
+import { t } from '@main/i18n'
+import * as processRunner from '@main/utils/processRunner'
 import type { LocalAgentConfiguration } from '@shared/ai/localAgent'
 
 import { assistantMessage, wireProcess } from '../../../../../../packages/agent-runtime-claude-code/tests/wireFixture'
@@ -65,6 +67,7 @@ afterEach(async () => {
   for (const cleanup of cleanups.splice(0).reverse()) await cleanup()
   runtimeLaunch.options = undefined
   MockApplicationUtils.resetServices()
+  vi.restoreAllMocks()
   vi.resetAllMocks()
 })
 
@@ -91,8 +94,25 @@ async function transport() {
 
 const config: LocalAgentConfiguration = { presetId: 'claude', enabled: true, args: [], env: {}, nativeModel: 'sonnet' }
 
-async function session(headless = false, resumeToken?: string) {
+async function session({
+  headless = false,
+  resumeToken,
+  bindModel
+}: { headless?: boolean; resumeToken?: string; bindModel?: boolean } = {}) {
   const test = await transport()
+  if (bindModel) {
+    vi.mocked(resolveClaudeLaunch).mockResolvedValue({
+      ...test.launch,
+      modelBinding: {
+        model: 'sonnet',
+        settingsEnv: { ANTHROPIC_AUTH_TOKEN: 'scoped-model-secret' },
+        args: [],
+        files: {},
+        env: {},
+        dispose: async () => {}
+      }
+    })
+  }
   const workspaceId = randomUUID()
   const sessionId = randomUUID()
   db.db
@@ -210,7 +230,7 @@ it('keeps a background result separate from the submitted turn and surfaces its 
 
 it('opens the transcript from the selected profile and resumes its original session ID', async () => {
   const id = randomUUID()
-  const { options, events, connection, input, wire } = await session(false, id)
+  const { options, events, connection, input, wire } = await session({ resumeToken: id })
   expect(options.resume).toBe(id)
   expect(options.sessionId).toBeUndefined()
   await expect
@@ -229,7 +249,7 @@ it('opens the transcript from the selected profile and resumes its original sess
 })
 
 it('keeps scheduled execution read-only and fails a turn denied by the CLI', async () => {
-  const { options, events, connection, input, wire } = await session(true)
+  const { options, events, connection, input, wire } = await session({ headless: true })
   expect(options).toMatchObject({
     permissionMode: 'dontAsk',
     settingSources: [],
@@ -301,17 +321,45 @@ it('applies session permissions and effort on the active query and still asks in
   expect(spawn).toHaveBeenCalledTimes(1)
 })
 
-it('binds browser permissions to the session mode and releases its lease', async () => {
+function provideBrowserLease() {
   const dispose = vi.fn(async () => {})
   vi.mocked(acquireLocalAgentBrowserLease).mockResolvedValue({
     url: 'http://localhost/mcp',
     token: 'test',
-    headers: { Authorization: 'Bearer test' },
+    headers: { Authorization: 'Bearer browser-lease-secret' },
     dispose
   })
-  const { connection, options } = await session()
+  return dispose
+}
+
+it('keeps Cherry model credentials off the command line on the first compatible CLI', async () => {
+  vi.spyOn(processRunner, 'executeCommand').mockResolvedValueOnce('2.1.327 (Claude Code)')
+  const { wire, spawn, connection } = await session({ bindModel: true })
+  await connection.setMode('claude-mode', 'plan')
+  expect(wire.initialSettings).toMatchObject({ env: { ANTHROPIC_AUTH_TOKEN: 'scoped-model-secret' } })
+  expect(spawn.mock.calls[0][0].args.join(' ')).not.toContain('scoped-model-secret')
+})
+
+it.each([
+  { version: '2.1.325', minimum: '2.1.326', model: false, browser: true },
+  { version: '2.1.326', minimum: '2.1.327', model: true, browser: true },
+  { version: 'unknown', minimum: '2.1.327', model: true, browser: false }
+])('requires $minimum before sending credentials to CLI $version', async ({ version, minimum, model, browser }) => {
+  vi.spyOn(processRunner, 'executeCommand').mockResolvedValueOnce(version)
+  if (browser) provideBrowserLease()
+  await expect(session({ bindModel: model })).rejects.toThrow(
+    t('local_agent.runtime_required', { runtime: 'Claude Code', version: minimum })
+  )
+  expect(db.db.select().from(agentSessionContextTable).all()).toEqual([])
+})
+
+it('binds browser permissions to the session mode and releases its lease', async () => {
+  vi.spyOn(processRunner, 'executeCommand').mockResolvedValueOnce('2.1.326 (Claude Code)')
+  const dispose = provideBrowserLease()
+  const { connection, options, spawn } = await session()
   const browser = vi.mocked(acquireLocalAgentBrowserLease).mock.calls[0][0]
   expect(options.mcpServers?.automation).toMatchObject({ type: 'http', url: 'http://localhost/mcp' })
+  expect(spawn.mock.calls[0][0].args.join(' ')).not.toContain('browser-lease-secret')
   expect(browser.isReadOnly()).toBe(false)
   await connection.setMode('claude-mode', 'plan')
   expect(browser.isReadOnly()).toBe(true)
@@ -329,4 +377,41 @@ it('reads the initialization catalog without submitting a prompt or creating a t
   expect(spawn.mock.calls[0][0].args).toContain('--no-session-persistence')
   expect(db.db.select().from(agentSessionContextTable).all()).toEqual([])
   expect(spawn.mock.calls[0][0].env.CLAUDE_CONFIG_DIR).toBe(launch.env.CLAUDE_CONFIG_DIR)
+})
+
+it('preserves requiresIdle only on builtin commands when SDK pushes commands_changed', async () => {
+  const { wire, options, events } = await session()
+  wire.send({
+    type: 'system',
+    subtype: 'commands_changed',
+    uuid: randomUUID(),
+    session_id: options.sessionId!,
+    commands: [
+      { name: 'clear', description: 'Shadowed non-builtin clear', argumentHint: '', builtin: false },
+      { name: 'clear', description: 'Clear conversation', argumentHint: '', builtin: true },
+      { name: 'compact', description: 'Compact conversation', argumentHint: '', builtin: true },
+      { name: 'deploy', description: 'Custom deploy command', argumentHint: '' }
+    ]
+  })
+  await expect.poll(() => events.filter((event) => event.type === 'supported-commands')).toHaveLength(1)
+  const firstPush = events.find((event) => event.type === 'supported-commands')!
+  expect(firstPush.commands).toEqual([
+    { name: 'clear', description: 'Clear conversation', argumentHint: '', builtin: true, requiresIdle: true },
+    { name: 'compact', description: 'Compact conversation', argumentHint: '', builtin: true },
+    { name: 'deploy', description: 'Custom deploy command', argumentHint: '' }
+  ])
+
+  wire.send({
+    type: 'system',
+    subtype: 'commands_changed',
+    uuid: randomUUID(),
+    session_id: options.sessionId!,
+    commands: [{ name: 'clear', description: 'Project skill clear', argumentHint: '', builtin: false }]
+  })
+  await expect.poll(() => events.filter((event) => event.type === 'supported-commands')).toHaveLength(2)
+  const secondPush = events.filter((event) => event.type === 'supported-commands')[1]
+  expect(secondPush.commands).toEqual([
+    { name: 'clear', description: 'Project skill clear', argumentHint: '', builtin: false }
+  ])
+  expect(secondPush.commands[0]?.requiresIdle).toBeUndefined()
 })

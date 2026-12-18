@@ -37,7 +37,8 @@ it('dispatches one validated platform and retains the machine-readable verdict a
 it('keeps unrelated workflow diagnostics blocking the CI gate', () => {
   const ci = parse(readFileSync(resolve(__dirname, '../../../../.github/workflows/ci.yml'), 'utf8'))
   const lint = ci.jobs.changes.steps.find((step: { name?: string }) => step.name === 'Lint GitHub Actions workflows')
-  expect(lint.with?.args ?? '').not.toContain('-ignore')
+  expect(lint.run).toContain('actionlint" -color')
+  expect(lint.run).not.toContain('-ignore')
   const config = parse(readFileSync(resolve(__dirname, '../../../../.github/actionlint.yaml'), 'utf8'))
   expect(Object.keys(config.paths).sort()).toEqual([
     '.github/workflows/backport-release-fixes.yml',

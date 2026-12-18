@@ -1,0 +1,236 @@
+import * as fs from 'node:fs'
+import * as os from 'node:os'
+import * as path from 'node:path'
+
+import JSZip from 'jszip'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+import type * as MarkdownParserModule from '@main/utils/markdownParser'
+import { findAllSkillDirectories, findSkillMdPath, parseSkillMetadata } from '@main/utils/markdownParser'
+
+vi.mock('@main/utils/markdownParser', async (importOriginal) => ({
+  ...(await importOriginal<typeof MarkdownParserModule>()),
+  parseSkillMetadata: vi.fn(),
+  findAllSkillDirectories: vi.fn().mockResolvedValue([]),
+  findSkillMdPath: vi.fn()
+}))
+
+import * as skillInstallArchive from '../skillInstallArchive'
+
+describe('skillInstallArchive', () => {
+  const tempDirs: string[] = []
+
+  async function createTempDir(prefix: string): Promise<string> {
+    const dir = await fs.promises.mkdtemp(path.join(os.tmpdir(), prefix))
+    tempDirs.push(dir)
+    return dir
+  }
+
+  beforeEach(() => {
+    vi.mocked(findSkillMdPath).mockReset()
+    vi.mocked(findAllSkillDirectories).mockReset().mockResolvedValue([])
+    vi.mocked(parseSkillMetadata).mockReset()
+  })
+
+  afterEach(async () => {
+    await Promise.all(tempDirs.splice(0).map((dir) => fs.promises.rm(dir, { recursive: true, force: true })))
+  })
+
+  describe('limits and resolution', () => {
+    it('rejects archives with more entries than extraction allows, reporting the archive total', async () => {
+      const root = await createTempDir('skill-zip-limit-')
+      const zipPath = path.join(root, 'over-limit.zip')
+      const extractDir = path.join(root, 'extract')
+      const zip = new JSZip()
+      for (let index = 0; index < 60_000; index++) zip.file(`${index}.txt`, Buffer.alloc(0))
+      await fs.promises.writeFile(zipPath, await zip.generateAsync({ type: 'nodebuffer' }))
+
+      // 60000, not the 50001 a scan that stopped at the entry crossing the ceiling would report.
+      await expect(skillInstallArchive.extractZip(zipPath, extractDir)).rejects.toThrow(
+        'Skill archive contains 60000 entries, over the 50000-entry limit'
+      )
+    })
+
+    it('refuses a skill directory over the per-skill size limit, reporting its real size', async () => {
+      const skillDir = await createTempDir('skill-oversized-')
+      // 110 MiB across 110 files: a scan that stopped at the file crossing the ceiling would report
+      // 105906176 (the 101st file), not what the directory actually holds.
+      for (let index = 0; index < 110; index++) {
+        await fs.promises.writeFile(path.join(skillDir, `${index}.bin`), Buffer.alloc(1024 * 1024))
+      }
+
+      await expect(skillInstallArchive.assertSkillDirectoryWithinLimits(skillDir)).rejects.toThrow(
+        'Skill holds 115343360 bytes, over the 104857600-byte limit'
+      )
+    })
+
+    it('accepts a skill directory with more than the previous 2,000-file ceiling', async () => {
+      const skillDir = await createTempDir('skill-many-files-')
+      await fs.promises.writeFile(path.join(skillDir, 'SKILL.md'), '---\nname: many\n---\n')
+      for (let index = 0; index < 2_500; index++) {
+        await fs.promises.writeFile(path.join(skillDir, `${index}.txt`), '')
+      }
+
+      await expect(skillInstallArchive.assertSkillDirectoryWithinLimits(skillDir)).resolves.toBeUndefined()
+    })
+
+    it.each([
+      ['outside the clone', async () => createTempDir('skill-external-')],
+      [
+        'at another directory in the same clone',
+        async (repoDir: string) => {
+          const other = path.join(repoDir, 'other-skill')
+          await fs.promises.mkdir(other, { recursive: true })
+          return other
+        }
+      ]
+    ])('rejects a selected skill directory that is a symlink pointing %s', async (_case, createTarget) => {
+      // Containment alone cannot catch the in-repo case: the target stays inside the clone, so the
+      // user would silently install a different skill than the URL named.
+      const repoDir = await createTempDir('skill-repo-')
+      const targetDir = await createTarget(repoDir)
+      await fs.promises.writeFile(path.join(targetDir, 'SKILL.md'), '# target')
+      await fs.promises.symlink(targetDir, path.join(repoDir, 'linked'), 'dir')
+      vi.mocked(findSkillMdPath).mockResolvedValue(path.join(targetDir, 'SKILL.md'))
+
+      await expect(skillInstallArchive.resolveSkillDirectory(repoDir, null, 'linked')).rejects.toThrow(
+        'passes through a symlink'
+      )
+    })
+
+    it('accepts an in-repository directory whose name starts with two dots', async () => {
+      const repoDir = await createTempDir('skill-repo-')
+      const skillDir = path.join(repoDir, '..archive')
+      await fs.promises.mkdir(skillDir, { recursive: true })
+      await fs.promises.writeFile(path.join(skillDir, 'SKILL.md'), '# archive')
+      vi.mocked(findSkillMdPath).mockResolvedValue(path.join(skillDir, 'SKILL.md'))
+
+      await expect(skillInstallArchive.resolveSkillDirectory(repoDir, null, '..archive')).resolves.toBe(
+        await fs.promises.realpath(skillDir)
+      )
+    })
+
+    it('fails closed when an explicit skills.sh target is not present', async () => {
+      const repoDir = await createTempDir('skill-repo-')
+      const otherSkill = path.join(repoDir, 'other-skill')
+      await fs.promises.mkdir(otherSkill, { recursive: true })
+      await fs.promises.writeFile(path.join(otherSkill, 'SKILL.md'), '# other')
+      vi.mocked(findAllSkillDirectories).mockResolvedValue([{ folderPath: otherSkill, sourcePath: 'other-skill' }])
+      vi.mocked(parseSkillMetadata).mockResolvedValue({ name: 'other-skill' } as never)
+
+      await expect(skillInstallArchive.resolveSkillDirectory(repoDir, 'requested-skill', null)).rejects.toThrow(
+        'No SKILL.md found for the specified skill: requested-skill'
+      )
+    })
+
+    it('selects the unique skills.sh candidate whose metadata name matches the reviewed skill id', async () => {
+      const repoDir = await createTempDir('skill-repo-')
+      const first = path.join(repoDir, 'first', 'shared-name')
+      const second = path.join(repoDir, 'second', 'shared-name')
+      await Promise.all([fs.promises.mkdir(first, { recursive: true }), fs.promises.mkdir(second, { recursive: true })])
+      await Promise.all([
+        fs.promises.writeFile(path.join(first, 'SKILL.md'), '# first'),
+        fs.promises.writeFile(path.join(second, 'SKILL.md'), '# second')
+      ])
+      vi.mocked(findAllSkillDirectories).mockResolvedValue([
+        { folderPath: first, sourcePath: 'first/shared-name' },
+        { folderPath: second, sourcePath: 'second/shared-name' }
+      ])
+      vi.mocked(parseSkillMetadata).mockImplementation(async (skillPath) => {
+        return { name: skillPath === second ? 'reviewed-skill' : 'another-skill' } as never
+      })
+      vi.mocked(findSkillMdPath).mockImplementation(async (directory) => path.join(directory, 'SKILL.md'))
+
+      await expect(skillInstallArchive.resolveSkillDirectory(repoDir, 'reviewed-skill', null)).resolves.toBe(
+        await fs.promises.realpath(second)
+      )
+    })
+
+    it('rejects skills.sh candidates only when multiple descriptors claim the reviewed skill id', async () => {
+      const repoDir = await createTempDir('skill-repo-')
+      const first = path.join(repoDir, 'first', 'shared-name')
+      const second = path.join(repoDir, 'second', 'shared-name')
+      vi.mocked(findAllSkillDirectories).mockResolvedValue([
+        { folderPath: first, sourcePath: 'first/shared-name' },
+        { folderPath: second, sourcePath: 'second/shared-name' }
+      ])
+      vi.mocked(parseSkillMetadata).mockResolvedValue({ name: 'reviewed-skill' } as never)
+
+      await expect(skillInstallArchive.resolveSkillDirectory(repoDir, 'reviewed-skill', null)).rejects.toThrow(
+        'Multiple SKILL.md files declare the specified skill: reviewed-skill'
+      )
+    })
+  })
+
+  describe('extractZip (zip-slip guard)', () => {
+    it('rejects entries that escape the destination dir before extracting', async () => {
+      const zipDir = await createTempDir('skill-zipslip-')
+      const destDir = await createTempDir('skill-dest-')
+      const zip = new JSZip()
+      zip.file('SKILL.md', Buffer.from('---\nname: x\n---\n'))
+      zip.file('../../../evil-slip-marker.sh', Buffer.from('pwn'))
+      const zipPath = path.join(zipDir, 'skill.zip')
+      await fs.promises.writeFile(zipPath, await zip.generateAsync({ type: 'nodebuffer' }))
+
+      // node-stream-zip rejects malicious names itself ('Malicious entry') and the
+      // explicit guard is defense-in-depth — either layer rejecting satisfies the contract.
+      await expect(skillInstallArchive.extractZip(zipPath, destDir)).rejects.toThrow(/zip-slip|Malicious entry/)
+
+      // Nothing was written — not the safe entry, and no marker escaped beside destDir.
+      expect(fs.existsSync(path.join(destDir, 'SKILL.md'))).toBe(false)
+      expect(fs.existsSync(path.join(destDir, '..', 'evil-slip-marker.sh'))).toBe(false)
+    })
+
+    it('extracts a well-formed skill zip', async () => {
+      const zipDir = await createTempDir('skill-zip-ok-')
+      const destDir = await createTempDir('skill-dest-')
+      const zip = new JSZip()
+      zip.file('SKILL.md', Buffer.from('---\nname: x\n---\n'))
+      zip.file('nested/helper.md', Buffer.from('# helper'))
+      const zipPath = path.join(zipDir, 'skill.zip')
+      await fs.promises.writeFile(zipPath, await zip.generateAsync({ type: 'nodebuffer' }))
+
+      await skillInstallArchive.extractZip(zipPath, destDir)
+      await expect(fs.promises.readFile(path.join(destDir, 'SKILL.md'), 'utf-8')).resolves.toContain('name: x')
+    })
+  })
+
+  describe('extractZip (case and Unicode collisions)', () => {
+    // On a case- or normalization-insensitive filesystem these entries land on one path, so the
+    // installed content would depend on the platform and on entry order.
+    it.each([
+      ['a file differing only in case', ['skill/scripts/setup.sh', 'skill/Scripts/setup.sh']],
+      ['a directory entry differing only in case', ['Docs/', 'docs/guide.md']],
+      ['names differing only in Unicode composition', ['caf\u00e9/SKILL.md', 'cafe\u0301/SKILL.md']]
+    ])('rejects %s before extracting anything', async (_case, entryNames) => {
+      const zipDir = await createTempDir('skill-zip-collide-')
+      const destDir = await createTempDir('skill-dest-')
+      const zip = new JSZip()
+      for (const name of entryNames) zip.file(name, Buffer.from(name.endsWith('/') ? '' : `# ${name}`))
+      const zipPath = path.join(zipDir, 'skill.zip')
+      await fs.promises.writeFile(zipPath, await zip.generateAsync({ type: 'nodebuffer' }))
+
+      await expect(skillInstallArchive.extractZip(zipPath, destDir)).rejects.toThrow('collide')
+      await expect(fs.promises.readdir(destDir)).resolves.toEqual([])
+    })
+
+    it('checks a deeply nested entry name in linear time', () => {
+      const deepName = Array.from({ length: 20_000 }, () => 'a').join('/')
+
+      expect(() => skillInstallArchive.assertNoFoldedPathCollisions([deepName, `${deepName}/b`])).not.toThrow()
+    })
+
+    it('extracts same-named files that live in different directories', async () => {
+      const zipDir = await createTempDir('skill-zip-ok-')
+      const destDir = await createTempDir('skill-dest-')
+      const zip = new JSZip()
+      zip.file('README.md', Buffer.from('# root'))
+      zip.file('docs/readme.md', Buffer.from('# docs'))
+      const zipPath = path.join(zipDir, 'skill.zip')
+      await fs.promises.writeFile(zipPath, await zip.generateAsync({ type: 'nodebuffer' }))
+
+      await skillInstallArchive.extractZip(zipPath, destDir)
+      await expect(fs.promises.readFile(path.join(destDir, 'docs', 'readme.md'), 'utf-8')).resolves.toBe('# docs')
+    })
+  })
+})

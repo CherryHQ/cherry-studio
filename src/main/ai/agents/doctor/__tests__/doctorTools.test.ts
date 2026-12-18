@@ -30,7 +30,7 @@ vi.mock('@application', async () => {
       requestWrite: mocks.requestWrite,
       reportBindingForSession: mocks.reportBinding,
       reportForSession: vi.fn(),
-      incidentForSession: () => undefined
+      incidentForSession: vi.fn()
     },
     NetworkService: { diagnoseEndpoint: mocks.diagnoseEndpoint }
   } as never)
@@ -317,6 +317,42 @@ describe('doctor server binding', () => {
 })
 
 describe('doctor session tool', () => {
+  it('keeps readable session logs when a legacy shard cannot be read (#27625)', async () => {
+    const logs = path.join(userData, 'logs')
+    fs.mkdirSync(logs, { recursive: true })
+    const legacy = path.join(logs, 'app.2026-10-09.log.1')
+    const current = path.join(logs, 'app.2026-10-09.1.log')
+    fs.writeFileSync(legacy, JSON.stringify({ sessionId: 'session-1', message: 'legacy marker', timestamp: '01' }))
+    fs.writeFileSync(current, JSON.stringify({ sessionId: 'session-1', message: 'current marker', timestamp: '02' }))
+    const binding = vi.mocked(application.get('DoctorAgentService').incidentForSession)
+    binding.mockReturnValue({ topicId: 'agent-session:session-1', messageId: 'msg-1' })
+    const client = await connect()
+    const readLogs = () => client.callTool({ name: 'session', arguments: { action: 'logs' } })
+    try {
+      const control = await readLogs()
+      expect(JSON.parse(text(control))).toMatchObject({
+        count: 2,
+        entries: [{ message: 'legacy marker' }, { message: 'current marker' }]
+      })
+      // A directory at the shard path fails to read even where chmod cannot revoke access.
+      fs.unlinkSync(legacy)
+      fs.mkdirSync(legacy)
+      const result = await readLogs()
+      expect(result.isError).not.toBe(true)
+      expect(JSON.parse(text(result))).toMatchObject({
+        count: 1,
+        skippedFileCount: 1,
+        entries: [{ message: 'current marker' }]
+      })
+      expect(text(result)).not.toContain(userData)
+    } finally {
+      binding.mockReset()
+      fs.rmSync(legacy, { recursive: true, force: true })
+      fs.unlinkSync(current)
+      await client.close()
+    }
+  })
+
   it('refuses to read any conversation when the analysis was not opened from a failed message', async () => {
     const client = await connect()
     const result = await client.callTool({ name: 'session', arguments: { action: 'overview' } })

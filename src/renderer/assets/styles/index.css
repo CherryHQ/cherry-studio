@@ -14,7 +14,6 @@
 @import './font.css';
 @import './markdown.css' layer(app);
 @import './scrollbar.css' layer(app);
-@import './container.css' layer(app);
 @import './animation.css' layer(app);
 @import './richtext.css' layer(app);
 @import './responsive.css' layer(app);
@@ -46,9 +45,6 @@
 }
 
 @layer app {
-  *:focus {
-    outline-style: none;
-  }
   * {
     -webkit-tap-highlight-color: transparent;
   }
@@ -185,15 +181,6 @@
     .message-header-info-wrap {
     flex-direction: row-reverse;
     text-align: right;
-  }
-
-  :is(.bubble.messages-container, .bubble .messages-container):not(.multi-select-mode)
-    .message-user
-    .message-content-container {
-    border-radius: 10px;
-    padding: 10px 16px 10px 16px;
-    background-color: var(--chat-user);
-    align-self: self-end;
   }
 
   :is(.bubble.messages-container, .bubble .messages-container):not(.multi-select-mode) .message-user .MessageFooter {

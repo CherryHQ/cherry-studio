@@ -1,33 +1,14 @@
-import {
-  BookOpen,
-  BrainCircuit,
-  Car,
-  CodeXml,
-  Database,
-  ExternalLink,
-  Folder,
-  Globe,
-  Loader2,
-  NotebookPen,
-  PackagePlus,
-  Plus,
-  Search,
-  SearchCode,
-  Settings2,
-  Workflow,
-  Wrench
-} from 'lucide-react'
-import type { LucideIcon } from 'lucide-react'
-import { useLayoutEffect, useRef, useState } from 'react'
+import { ExternalLink, Loader2, Plus, Settings2 } from 'lucide-react'
+import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Badge, Button, Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle } from '@cherrystudio/ui'
-import { getIconDisplayConfig } from '@renderer/components/icons/iconDisplayConfig'
+import { BuiltinMcpIcon } from '@renderer/components/extensions/BuiltinMcpIcon'
 import { ProviderAvatarPrimitive } from '@renderer/components/ProviderAvatar'
 import type { useBuiltinMcpCatalog } from '@renderer/hooks/useBuiltinMcpCatalog'
 import { useExitPresence } from '@renderer/hooks/useExitPresence'
 import { getBuiltInMcpServerDescriptionLabelKey } from '@renderer/i18n/label'
-import { openSettingsTab } from '@renderer/services/mainWindowNavigation'
+import { openRoute } from '@renderer/services/mainWindowNavigation'
 import { toast } from '@renderer/services/toast'
 import { openExternalWebsite } from '@renderer/services/website'
 import { formatErrorMessageWithPrefix } from '@renderer/utils/error'
@@ -53,45 +34,20 @@ import {
 import MarketplaceMcpProvider from './MarketplaceMcpProvider'
 import { providers as providerConfigs } from './providers/config'
 
-const builtinMcpIcons: Partial<Record<McpServerPreset['name'], LucideIcon>> = {
-  [BuiltinMcpServerNames.flomo]: NotebookPen,
-  [BuiltinMcpServerNames.qveris]: SearchCode,
-  [BuiltinMcpServerNames.mcpAutoInstall]: PackagePlus,
-  [BuiltinMcpServerNames.sequentialThinking]: Workflow,
-  [BuiltinMcpServerNames.fetch]: Globe,
-  [BuiltinMcpServerNames.memory]: BrainCircuit,
-  [BuiltinMcpServerNames.filesystem]: Folder,
-  [BuiltinMcpServerNames.braveSearch]: Search,
-  [BuiltinMcpServerNames.difyKnowledge]: BookOpen,
-  [BuiltinMcpServerNames.python]: CodeXml,
-  [BuiltinMcpServerNames.didiMcp]: Car,
-  [BuiltinMcpServerNames.nowledgeMem]: Database
-}
-
-function BuiltinMcpIcon({ name, large = false }: { name: McpServerPreset['name']; large?: boolean }) {
-  const Icon = builtinMcpIcons[name] ?? Wrench
-  const displayConfig = getIconDisplayConfig('mini-app', 'mcp')
+function McpSourceIcon({ logo, name }: { logo: string; name: string }) {
+  // Same 40px tile as the featured MCP icons, with the logo filling it.
   return (
     <span
       aria-hidden="true"
-      className={`flex shrink-0 items-center justify-center overflow-hidden bg-muted text-foreground ${large ? 'size-14' : 'size-10'}`}
-      style={{ borderRadius: displayConfig?.borderRadius }}>
-      <Icon className={large ? 'size-10' : 'size-7'} strokeWidth={1.75} />
-    </span>
-  )
-}
-
-function McpSourceIcon({ logo, name }: { logo: string; name: string }) {
-  return (
-    <span aria-hidden="true" className="shrink-0">
+      className="flex size-10 shrink-0 items-center justify-center overflow-hidden rounded-xl bg-muted">
       <ProviderAvatarPrimitive
         providerId={name}
         providerName={name}
         logo={logo}
         size={40}
-        className="rounded-lg"
+        className="rounded-none"
         displayContext="toolbar"
-        artworkSize={32}
+        artworkSize={40}
       />
     </span>
   )
@@ -126,14 +82,23 @@ export function MarketplaceMcp({
   const selectedProvider = providerConfigs.find((provider) => provider.key === providerKey)
   const providerPresence = useExitPresence(selectedProvider ?? null)
   const keyword = query.trim().toLocaleLowerCase()
-  const description = (server: McpServerPreset) => t(getBuiltInMcpServerDescriptionLabelKey(server.name))
+  const description = useCallback(
+    (server: McpServerPreset) => t(getBuiltInMcpServerDescriptionLabelKey(server.name)),
+    [t]
+  )
   const matches = (values: string[]) => values.join(' ').toLocaleLowerCase().includes(keyword)
-  const presets = catalog.presets.filter((preset) => matches([preset.name, description(preset)]))
-  const visible = (preview ? presets.slice(0, 6) : presets).map((preset) => ({ ...preset, id: preset.name }))
+  const visible = useMemo(() => {
+    const matched = keyword
+      ? catalog.presets.filter((preset) =>
+          [preset.name, description(preset)].join(' ').toLocaleLowerCase().includes(keyword)
+        )
+      : catalog.presets
+    return (preview ? matched.slice(0, 6) : matched).map((preset) => ({ ...preset, id: preset.name }))
+  }, [catalog.presets, description, keyword, preview])
   const busy = selected ? catalog.adding.has(selected.name) : false
   const configure = (id: string) => {
     setSelected(null)
-    openSettingsTab(`/settings/mcp/settings/${id}`)
+    openRoute(`/app/marketplace/mcp/${encodeURIComponent(id)}`)
   }
   const add = async (preset: McpServerPreset) => {
     const existing = catalog.findInstalled(preset)
@@ -149,28 +114,31 @@ export function MarketplaceMcp({
       toast.error(formatErrorMessageWithPrefix(error, t('settings.mcp.addError')))
     }
   }
-  const action = (preset: McpServerPreset, full = false) => {
-    const installed = catalog.findInstalled(preset)
+  const action = (preset: McpServerPreset, installed: ReturnType<typeof catalog.findInstalled>, full = false) => {
     const adding = catalog.adding.has(preset.name)
     const label = t(installed ? 'marketplace.configure' : 'common.add')
-    const Action = full ? Button : MarketplaceCardAction
-    return (
-      <Action
-        size={full ? 'sm' : 'icon-sm'}
-        aria-busy={adding}
-        aria-label={label + ': ' + preset.name}
-        title={label}
-        disabled={catalog.isLoading || Boolean(catalog.error) || adding}
-        onClick={() => void add(preset)}>
-        {adding ? (
-          <Loader2 className="size-4 animate-spin" />
-        ) : installed ? (
-          <Settings2 className="size-4" />
-        ) : (
-          <Plus className="size-4" />
-        )}
-        {full ? label : null}
-      </Action>
+    const icon = adding ? (
+      <Loader2 className="size-4 animate-spin" />
+    ) : installed ? (
+      <Settings2 className="size-4" />
+    ) : (
+      <Plus className="size-4" />
+    )
+    const props = {
+      'aria-busy': adding,
+      'aria-label': label + ': ' + preset.name,
+      disabled: catalog.isLoading || Boolean(catalog.error) || adding,
+      onClick: () => void add(preset)
+    }
+    return full ? (
+      <Button size="sm" {...props}>
+        {icon}
+        {label}
+      </Button>
+    ) : (
+      <MarketplaceCardAction label={label} {...props}>
+        {icon}
+      </MarketplaceCardAction>
     )
   }
   if (moreSources) {
@@ -181,7 +149,7 @@ export function MarketplaceMcp({
         <Dialog open={Boolean(selectedProvider) && active} onOpenChange={(open) => !open && onProviderChange()}>
           {providerPresence.value ? (
             <DialogContent
-              className="flex max-h-[90vh] flex-col gap-0 overflow-hidden p-0"
+              className="flex max-h-[calc(100dvh-2rem)] flex-col gap-0 overflow-hidden p-0"
               showCloseButton={false}
               onCloseAutoFocus={(event) => {
                 event.preventDefault()
@@ -190,7 +158,7 @@ export function MarketplaceMcp({
               <DialogTitle className="sr-only">{getProviderDisplayName(providerPresence.value, t)}</DialogTitle>
               <DialogDescription className="sr-only">{t('settings.mcp.providers')}</DialogDescription>
               <MarketplaceMcpProvider provider={providerPresence.value} existingServers={catalog.mcpServers} />
-              <DialogFooter className="shrink-0 border-t border-border-subtle px-6 py-3">
+              <DialogFooter className="border-t border-border-subtle px-5 py-3.5">
                 <Button variant="outline" onClick={() => onProviderChange()}>
                   {t('common.close')}
                 </Button>
@@ -201,7 +169,7 @@ export function MarketplaceMcp({
         <MarketplaceLoadState empty={!providers.length && !markets.length} />
         {providers.length ? (
           <section className="mb-7">
-            <h2 className="mb-3 text-sm font-medium">{t('settings.mcp.providers')}</h2>
+            <h2 className="px-3 pb-3 text-sm font-medium">{t('settings.mcp.providers')}</h2>
             <MarketplaceGrid
               items={providers.map((provider) => ({ ...provider, id: provider.key }))}
               renderItem={(provider) => (
@@ -214,17 +182,15 @@ export function MarketplaceMcp({
                     onProviderChange(provider.key)
                   }}
                   action={
-                    <Button
-                      size="icon-sm"
-                      variant="ghost"
+                    <MarketplaceCardAction
+                      label={t('marketplace.configure')}
                       aria-label={t('marketplace.configure') + ': ' + getProviderDisplayName(provider, t)}
                       onClick={(event) => {
                         trigger.current = event.currentTarget
                         onProviderChange(provider.key)
-                      }}
-                      className="text-muted-foreground">
-                      <Settings2 className="size-4" />
-                    </Button>
+                      }}>
+                      <Settings2 />
+                    </MarketplaceCardAction>
                   }
                 />
               )}
@@ -233,7 +199,7 @@ export function MarketplaceMcp({
         ) : null}
         {markets.length ? (
           <section>
-            <h2 className="mb-3 text-sm font-medium">{t('settings.mcp.marketplaces')}</h2>
+            <h2 className="px-3 pb-3 text-sm font-medium">{t('settings.mcp.marketplaces')}</h2>
             <MarketplaceGrid
               items={markets.map((market) => ({ ...market, id: market.url }))}
               renderItem={(market) => {
@@ -244,14 +210,12 @@ export function MarketplaceMcp({
                     icon={<McpSourceIcon logo={market.logo} name={market.name} />}
                     onOpen={() => openExternalWebsite(market.url)}
                     action={
-                      <Button
-                        size="icon-sm"
-                        variant="ghost"
+                      <MarketplaceCardAction
+                        label={t('marketplace.open_website')}
                         aria-label={t('marketplace.open_website') + ': ' + market.name}
-                        onClick={() => openExternalWebsite(market.url)}
-                        className="text-muted-foreground">
-                        <ExternalLink className="size-4" />
-                      </Button>
+                        onClick={() => openExternalWebsite(market.url)}>
+                        <ExternalLink />
+                      </MarketplaceCardAction>
                     }
                   />
                 )
@@ -280,15 +244,8 @@ export function MarketplaceMcp({
               trigger.current = event.currentTarget
               setSelected(preset)
             }}
-            action={action(preset)}>
-            {catalog.findInstalled(preset) ? (
-              <span className="mt-1 block text-xs font-normal text-success">{t('marketplace.added')}</span>
-            ) : preset.shouldConfig ? (
-              <span className="mt-1 block text-xs font-normal text-foreground-tertiary">
-                {t('settings.mcp.requiresConfig')}
-              </span>
-            ) : null}
-          </MarketplaceCard>
+            action={action(preset, catalog.findInstalled(preset))}
+          />
         )}
       />
       <Dialog
@@ -307,7 +264,6 @@ export function MarketplaceMcp({
           {selected ? (
             <>
               <MarketplaceDetailHeader
-                curated
                 name={selected.name}
                 description={description(selected)}
                 type={t('marketplace.type.mcp')}
@@ -346,7 +302,7 @@ export function MarketplaceMcp({
                 ) : (
                   <span />
                 )}
-                {action(selected, true)}
+                {action(selected, catalog.findInstalled(selected), true)}
               </MarketplaceDetailFooter>
             </>
           ) : null}

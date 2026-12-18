@@ -171,12 +171,21 @@ export function webLookupModelOutput(
 
 function mapResponse(response: WebSearchResponse): WebSearchOutput {
   const prefix = newCitePrefix()
-  return response.results.map((result, index) => ({
-    id: citeId(prefix, index),
-    title: result.title,
-    url: result.url,
-    content: result.content
-  }))
+  return response.results.map((result, index) => {
+    // Partial batches lose positional alignment. Record the request slot without copying a signed URL.
+    const sourceUrlIndex =
+      response.capability === 'fetchUrls' && result.sourceInput !== result.url
+        ? response.inputs.indexOf(result.sourceInput)
+        : -1
+    return {
+      id: citeId(prefix, index),
+      ...(response.providerId && !response.providerIds?.length && { webProviderId: response.providerId }),
+      ...(sourceUrlIndex >= 0 && { sourceUrlIndex }),
+      title: result.title,
+      url: result.url,
+      content: result.content
+    }
+  })
 }
 
 export async function searchWeb(query: string, signal?: AbortSignal): Promise<WebLookupResult> {

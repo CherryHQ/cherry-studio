@@ -35,9 +35,9 @@ Don't import the whole batch first. Pick the document most likely to expose prob
 {% step %}
 ### 2. Configure processing
 
-Open **Settings → Document Processing**, choose a parsing service from the dropdown (such as MinerU), and fill in its **API Key** and **API Base URL**. OCR is configured separately under **Settings → OCR**. Local options may need a model download first.
+Open **Settings → Tools → Doc Parsing**, choose a parsing service from the dropdown (such as MinerU), and fill in its **API Key** and **API Base URL**. OCR is configured separately under **Settings → Tools → OCR**. Local options may need a model download first.
 
-<figure><img src="../../../assets/e7fe10ad7dca83a677e85832.webp" alt="Document Processing settings with MinerU selected and API Key and API Base URL fields"><figcaption><p>Get the service you'll use working first, then choose the processor back in the knowledge base.</p></figcaption></figure>
+<figure><img src="../../../assets/e7fe10ad7dca83a677e85832.webp" alt="Doc Parsing settings with MinerU selected and API Key and API Base URL fields"><figcaption><p>Get the service you'll use working first, then choose the processor back in the knowledge base.</p></figcaption></figure>
 {% endstep %}
 
 {% step %}

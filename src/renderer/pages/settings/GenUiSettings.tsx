@@ -8,13 +8,16 @@ import { HelpTooltip, Switch } from '@cherrystudio/ui'
 import { GenUiRenderer } from '@cherrystudio/ui/gen-ui'
 import { usePreference } from '@data/hooks/usePreference'
 import {
+  SettingDivider,
   SettingGroup,
   SettingRow,
   SettingRowTitle,
   SettingsContentColumn,
-  SettingsPageHeader,
-  SettingTitle
+  SettingsPageHeader
 } from '@renderer/components/SettingsPrimitives'
+import { cn } from '@renderer/utils/style'
+
+import { settingsFlatDividerClassName, settingsFlatGroupClassName } from './settingsStyles'
 
 export function GenUiSettings() {
   const { t } = useTranslation()
@@ -22,8 +25,8 @@ export function GenUiSettings() {
 
   return (
     <SettingsContentColumn>
-      <SettingsPageHeader title={t('settings.genUi.title')} description={t('settings.genUi.description')} />
-      <SettingGroup>
+      <SettingsPageHeader title={t('settings.genUi.title')} help={t('settings.genUi.description')} />
+      <SettingGroup variant="plain" className={cn(settingsFlatGroupClassName, 'mt-6')}>
         <SettingRow className="flex-nowrap">
           <div className="min-w-0 flex-1">
             <SettingRowTitle className="flex items-center gap-1.5">
@@ -41,9 +44,13 @@ export function GenUiSettings() {
             onCheckedChange={(value) => void setEnabled(value)}
           />
         </SettingRow>
+        <SettingDivider className={settingsFlatDividerClassName} />
       </SettingGroup>
-      <SettingGroup>
-        <SettingTitle>{t('common.preview')}</SettingTitle>
+      <SettingGroup
+        variant="plain"
+        className={settingsFlatGroupClassName}
+        role="region"
+        aria-label={t('common.preview')}>
         <ConversationPreview />
       </SettingGroup>
     </SettingsContentColumn>
@@ -56,7 +63,7 @@ function ConversationPreview() {
   const input = useMemo(() => previewInput(t, i18n.language), [t, i18n.language])
 
   return (
-    <div className="flex flex-col gap-4 py-1 text-sm">
+    <div className="flex flex-col gap-4 rounded-xl border border-border p-4 text-sm">
       <div className="flex justify-end">
         <p className="max-w-[85%] rounded-[10px] bg-muted px-4 py-2.5">{t('settings.genUi.preview.prompt')}</p>
       </div>

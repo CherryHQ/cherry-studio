@@ -8,13 +8,15 @@ export type ToolCategory = 'read' | 'edit' | 'meta' | 'other'
 export type ApprovalHostFacts = {
   readonly category: ToolCategory
   readonly disabled: boolean
+  /** Host explicitly authorizes unattended execution under the auto-mode baseline for this call. */
+  readonly allowUnattended?: boolean
   readonly autoApproved: boolean
   readonly approvalRequired: boolean
   readonly nonBypassable: boolean
   readonly withinAllowedRoots: boolean
   /** Why the SQLite guard blocks this call, when it does. */
   readonly sqliteGuard?: string
-  /** Arguments after the host's rtk rewrite, when it rewrote them. */
+  /** Rewritten tool arguments supplied by the host, when it rewrote them. */
   readonly rewrittenArgs?: JsonValue
   /** A summary of the global-install command the host's detector found in the call; absent when it found none. */
   readonly globalInstall?: string

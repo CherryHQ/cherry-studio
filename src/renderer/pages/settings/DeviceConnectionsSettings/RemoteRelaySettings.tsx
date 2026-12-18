@@ -21,6 +21,7 @@ import {
 import { useSharedCacheValue } from '@data/hooks/useCache'
 import { SettingTitleExternalLink } from '@renderer/components/SettingsPrimitives'
 import { useCherryAccountSession } from '@renderer/hooks/useCherryAccountSession'
+import { settingsSelectContentClassName } from '@renderer/pages/settings/settingsStyles'
 import { startCherryCloudSubscription } from '@renderer/services/cherryCloudSubscription'
 
 import type { PairingPath, useRelayPreferences } from './useRelayPreferences'
@@ -59,6 +60,7 @@ export function RemoteRelaySettings({
     isSaving
   } = preferences
   const isOfficial = path === 'official'
+  const identityFailure = useSharedCacheValue('feature.remote_access.identity_failure')
   const runtime = useSharedCacheValue('feature.remote_access.relay_status')?.status
   const {
     status: account,
@@ -116,14 +118,15 @@ export function RemoteRelaySettings({
       <SelectTrigger id="device-connection-method" className="w-full">
         <SelectValue />
       </SelectTrigger>
-      <SelectContent align="end" position="popper">
+      <SelectContent className={settingsSelectContentClassName} align="end" position="popper">
         <SelectItem value="official">{t('deviceConnections.relay.title')}</SelectItem>
         <SelectItem value="custom">{t('deviceConnections.relay.customize')}</SelectItem>
       </SelectContent>
     </Select>
   )
 
-  const showStatus = (isOfficial || enabled) && status !== 'sign_in_required'
+  const showStatus =
+    !(identityFailure && status === 'unavailable') && (isOfficial || enabled) && status !== 'sign_in_required'
   const relayStatus = showStatus ? (
     <span aria-live="polite" className="text-sm text-muted-foreground">
       {isAccountLoading ? t('common.loading') : t(STATUS_MESSAGES[status])}
@@ -143,10 +146,15 @@ export function RemoteRelaySettings({
       ) : isReady && (isOfficial || isSavedAddress) ? (
         <Button size="lg" onClick={onScan}>
           {t('deviceConnections.setup.scan_action')}
-          <ArrowRight />
+          <ArrowRight className="size-4 rtl:rotate-180" />
         </Button>
       ) : path === 'relay' && (!isSavedAddress || !enabled) ? (
-        <Button size="lg" type="submit" form="pairing-relay-form" disabled={isSaving || (!address.trim() && !origin)}>
+        <Button
+          size="lg"
+          variant={!address.trim() && origin ? 'outline' : 'default'}
+          type="submit"
+          form="pairing-relay-form"
+          disabled={isSaving || (!address.trim() && !origin)}>
           {t(
             isSavedAddress
               ? 'deviceConnections.relay.connect'
@@ -211,7 +219,7 @@ export function RemoteRelaySettings({
               <FieldLabel htmlFor="remote-relay-origin">{t('deviceConnections.relay.address')}</FieldLabel>
               <SettingTitleExternalLink
                 href="https://github.com/CherryHQ/cherry-studio-relay-server#readme"
-                className="gap-1 text-xs">
+                className="gap-1 text-xs focus-visible:underline focus-visible:outline-hidden">
                 {t('deviceConnections.relay.setup_guide')}
                 <ArrowUpRight aria-hidden="true" className="size-3.5" />
               </SettingTitleExternalLink>

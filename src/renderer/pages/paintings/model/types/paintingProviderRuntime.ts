@@ -7,6 +7,7 @@ export interface PaintingProviderRuntime {
   name: string
   presetProviderId?: string
   defaultChatEndpoint?: Provider['defaultChatEndpoint']
+  endpointConfigs?: Provider['endpointConfigs']
   isEnabled: boolean
   apiHost: string
   getApiKey: () => Promise<string>
@@ -86,6 +87,7 @@ export function createPaintingProviderRuntime(
     name: provider?.name || providerId,
     presetProviderId: provider?.presetProviderId,
     defaultChatEndpoint: provider?.defaultChatEndpoint,
+    endpointConfigs: provider?.endpointConfigs,
     isEnabled: provider?.isEnabled ?? false,
     apiHost: resolvePaintingApiHost(provider, presetEndpointConfigs),
     getApiKey: async () => apiKey

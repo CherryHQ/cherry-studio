@@ -1,6 +1,6 @@
 # Claude Code agent runtime
 
-`createClaudeCodeRuntime` adapts Claude Agent SDK 0.3.311 to the common
+`createClaudeCodeRuntime` adapts Claude Agent SDK to the common
 [runtime contract](../agent-runtime/README.md). A runtime owns one configured
 backend and one Query per native root session. Each Query has one event reader;
 root and child accesses subscribe to its independently normalized threads.
@@ -31,6 +31,8 @@ the connection without model input, optionally taking exclusive ownership of a
 matching SDK `WarmQuery` and its process-exit Promise. The host must match its
 captured configuration and credentials. Command and model discovery, permission mode, session effort and reading the settings the CLI
 loaded use the same live Query. Clearing the effort override restores the model default. The runtime owns the Query iterator.
+Native init reports the effective permission mode. Live changes require the SDK to confirm the requested mode.
+Tagged warnings, plugin load issues and lost writes produce diagnostics independently of turn completion.
 
 `claudeThread(backendId, sessionId, agentId?)` constructs a reference from established
 native identity. Hosts store the opaque `Thread.id`; they do not parse its encoding.
@@ -118,7 +120,7 @@ revision. The feed closes an observer with a gap when more than 1,000 of its pen
 Slow or failing consumers cannot block native execution. After stopping production, hosts await
 `Observation.drain()` before final archive persistence, then detach and release. `runtime.settled()`
 joins native input and background occupancy without closing the SDK; the desktop backup barrier
-then joins observation and child archive writes. The repository's SDK 0.3.311 patch forwards existing
+then joins observation and child archive writes. The repository's SDK patch forwards existing
 host-only `session_state_changed` events to the iterator, preserving SDK state bookkeeping and CLI
 behavior. Native idle releases background occupancy; a missing idle fact cannot become successful
 quiescence. Confirmed shutdown joins the source reader and final observation delivery. `stop()` alone

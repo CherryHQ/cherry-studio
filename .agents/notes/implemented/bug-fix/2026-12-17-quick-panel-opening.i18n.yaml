@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write .agents/notes/implemented/bug-fix/2026-12-17-quick-panel-opening.md
+2026-12-17-quick-panel-opening.md: d6b07fdd89266322e292a8d17d9207e75154ce2e
+2026-12-17-quick-panel-opening.zh.md: 9bf2ad45ad0308f1549cce82b3c3616747708805

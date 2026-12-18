@@ -1,6 +1,12 @@
 import { useMemo } from 'react'
 
+import { useProviders } from '@renderer/hooks/useProvider'
 import { anyFileExt } from '@renderer/utils/file'
+import {
+  acceptsOpenAIResponsesAudioFile,
+  OPENAI_RESPONSES_AUDIO_EXTENSIONS,
+  usesOpenAIResponsesAudio
+} from '@shared/ai/nativeAudio'
 import type { Model } from '@shared/data/types/model'
 import { archiveExts, audioExts, documentExts, imageExts, textExts, videoExts } from '@shared/utils/file'
 import { isAudioModel, isVideoModel } from '@shared/utils/model'
@@ -9,6 +15,7 @@ export interface ComposerFileCapabilities {
   canAddImageFile: boolean
   canAddTextFile: boolean
   supportedExts: string[]
+  acceptsFile: (file: { ext: string; size: number }) => boolean
 }
 
 interface ComposerFileCapabilitiesArgs {
@@ -53,8 +60,18 @@ export function useComposerFileCapabilities(args: ComposerFileCapabilitiesArgs):
 export function useComposerFileCapabilities(
   input: Model | undefined | ComposerFileCapabilitiesArgs
 ): ComposerFileCapabilities {
+  const { providers } = useProviders()
   const isChatSurface = isMultiModelArgs(input)
   const { models, fallbackModel } = isChatSurface ? input : { models: EMPTY_MODELS, fallbackModel: input }
+
+  const selectedModels = models.length ? models : fallbackModel ? [fallbackModel] : []
+  const astraProviders = selectedModels.flatMap((model) => {
+    const provider = providers.find((candidate) => candidate.id === model.providerId)
+    return usesOpenAIResponsesAudio(model, provider) ? [provider?.presetProviderId ?? model.providerId] : []
+  })
+  const restrictedAudio = astraProviders.length > 0
+  // AiHubMix accepts Astra audio, but its Files API cannot host Responses video.
+  const restrictedVideo = astraProviders.includes('aihubmix')
 
   return useMemo(() => {
     // Agent reads attachments from disk by path → all file types, any active model.
@@ -63,6 +80,7 @@ export function useComposerFileCapabilities(
       // The modality lists stay for callers that read them as a catalog (dialog
       // filters, image-paste detection); `anyFileExt` is what lifts the filter.
       return {
+        acceptsFile: () => enabled,
         canAddImageFile: enabled,
         canAddTextFile: enabled,
         supportedExts: enabled ? [...ALL_FILE_EXTS, anyFileExt] : []
@@ -72,17 +90,22 @@ export function useComposerFileCapabilities(
     const supports = (predicate: (model: Model) => boolean) =>
       models.length > 0 ? models.every(predicate) : fallbackModel ? predicate(fallbackModel) : false
     const audio = supports(MEDIA_INPUT_PREDICATES.audio)
-    const video = supports(MEDIA_INPUT_PREDICATES.video)
+    const video = !restrictedVideo && supports(MEDIA_INPUT_PREDICATES.video)
     return {
+      acceptsFile: (file) =>
+        !(restrictedVideo && videoExts.includes(file.ext.toLowerCase())) &&
+        (!restrictedAudio ||
+          !audioExts.includes(file.ext.toLowerCase()) ||
+          acceptsOpenAIResponsesAudioFile(file.ext, file.size)),
       canAddImageFile: true,
       canAddTextFile: true,
       supportedExts: [
         ...imageExts,
-        ...(audio ? audioExts : []),
+        ...(audio ? (restrictedAudio ? OPENAI_RESPONSES_AUDIO_EXTENSIONS : audioExts) : []),
         ...(video ? videoExts : []),
         ...documentExts,
         ...textExts
       ]
     }
-  }, [isChatSurface, models, fallbackModel])
+  }, [isChatSurface, models, fallbackModel, restrictedAudio, restrictedVideo])
 }

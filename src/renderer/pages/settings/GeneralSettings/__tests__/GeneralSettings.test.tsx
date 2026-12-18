@@ -220,6 +220,36 @@ describe('GeneralSettings', () => {
     ).toBeInTheDocument()
   })
 
+  it('turns off prompt prediction from its General search result', async () => {
+    const { entries } = await import('../general.search')
+    const entry = entries.find(({ titleKey }) => titleKey === 'agent.input.suggestions.label')
+    MockUsePreferenceUtils.setPreferenceValue('agent.input.suggestions.enabled', true)
+    render(<GeneralSettings />)
+    const row = document.getElementById(`setting-general-${entry?.anchorId}`)
+    expect(row).toBeVisible()
+    const toggle = within(row!).getByRole('switch', { name: 'agent.input.suggestions.label' })
+    expect(toggle).toBeChecked()
+    await userEvent.setup().click(toggle)
+    expect(MockUsePreferenceUtils.getPreferenceValue('agent.input.suggestions.enabled')).toBe(false)
+  })
+
+  it('opens developer tools from its search target in General with developer mode off', async () => {
+    const user = userEvent.setup()
+    const { entries } = await import('../general.search')
+    render(<GeneralSettings />)
+
+    const actionRow = (anchorId: string) => {
+      expect(entries).toContainEqual(
+        expect.objectContaining({ anchorId, groupKey: 'settings.general.sections.developer' })
+      )
+      const row = document.getElementById(`setting-general-${anchorId}`)
+      expect(row).toBeVisible()
+      return within(row!)
+    }
+    await user.click(actionRow('debug-tools').getByRole('button', { name: 'settings.about.debug.open' }))
+    expect(ipcRequestMock).toHaveBeenCalledWith('system.toggle_dev_tools')
+  })
+
   it('only exposes local automation after developer mode is enabled', async () => {
     const user = userEvent.setup()
     const { rerender } = render(<GeneralSettings />)
@@ -457,12 +487,14 @@ describe('GeneralSettings', () => {
       'chat.retry.enabled': true,
       'chat.retry.max_attempts': 3,
       'chat.retry.backoff_enabled': true,
-      'chat.retry.fallback_model_ids': ['openai::gpt-4o']
+      'chat.retry.fallback_model_ids': ['openai::gpt-4o'],
+      'image.retry.max_attempts': 4
     })
 
     render(<GeneralSettings />)
 
     expect(screen.getByLabelText('settings.models.retry.max_attempts')).toHaveValue('3')
+    expect(screen.getByLabelText('settings.models.retry.image_max_attempts')).toHaveValue('4')
     expect(screen.getByLabelText('settings.models.retry.backoff')).toBeInTheDocument()
     expect(screen.getByText('settings.models.retry.fallback_models_count')).toBeInTheDocument()
 
@@ -846,6 +878,8 @@ describe('GeneralSettings', () => {
     fireEvent.pointerDown(proxyModeTrigger)
     fireEvent.click(proxyModeTrigger)
     fireEvent.click(await screen.findByRole('option', { name: 'settings.proxy.mode.none' }))
+    // Radix restores focus asynchronously after the menu closes.
+    await waitFor(() => expect(proxyModeTrigger).toHaveFocus())
     expect(screen.queryByText('settings.proxy.test.success')).not.toBeInTheDocument()
   })
 })

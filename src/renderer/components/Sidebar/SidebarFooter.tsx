@@ -2,6 +2,8 @@ import { Columns2 } from 'lucide-react'
 import React from 'react'
 
 import { Button } from '@cherrystudio/ui'
+import { isMac, isWin } from '@renderer/utils/platform'
+import { cn } from '@renderer/utils/style'
 
 import { UserAvatar } from './primitives'
 import { SidebarTooltip } from './Tooltip'
@@ -36,17 +38,19 @@ type FooterProps = Omit<SidebarFooterProps, 'layout' | 'actions' | 'userAction' 
 }
 
 function IconFooter({ user, userAction, actions, extensionsLabel, onExtensionsClick, renderUserTrigger }: FooterProps) {
+  const buttonClassName = cn('shell-navigation-item rounded-full', isMac ? 'size-9' : 'size-8.5')
   const userButton = user ? (
     <Button
       type="button"
       variant="ghost"
       aria-label={user.name}
       size="icon"
-      className="shell-navigation-item rounded-full"
+      className={buttonClassName}
       onClick={user.onClick}>
       <UserAvatar user={user} className="size-6.5" />
     </Button>
   ) : null
+  const userTrigger = userButton ? (renderUserTrigger?.(userButton) ?? userButton) : null
 
   return (
     <div className="flex flex-col items-center gap-1 px-1.5 pt-2 pb-2.5 [-webkit-app-region:no-drag]">
@@ -58,16 +62,14 @@ function IconFooter({ user, userAction, actions, extensionsLabel, onExtensionsCl
             aria-label={extensionsLabel}
             onClick={onExtensionsClick}
             size="icon"
-            className="shell-navigation-item size-9 rounded-full">
-            <Columns2 className="size-4.5" strokeWidth={1.6} />
+            className={buttonClassName}>
+            <Columns2 className={isMac ? 'size-4.5' : 'size-4.25'} strokeWidth={1.6} />
           </Button>
         </SidebarTooltip>
       )}
       {actions}
       {userAction}
-      {userButton && user ? (
-        <SidebarTooltip content={user.name}>{renderUserTrigger?.(userButton) ?? userButton}</SidebarTooltip>
-      ) : null}
+      {user && userTrigger && !isWin ? <SidebarTooltip content={user.name}>{userTrigger}</SidebarTooltip> : userTrigger}
     </div>
   )
 }

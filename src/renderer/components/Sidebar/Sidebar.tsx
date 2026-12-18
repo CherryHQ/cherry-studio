@@ -1,28 +1,33 @@
 import '../layout/ShellNavigation.css'
-import { ChevronDown, Search } from 'lucide-react'
+import { Search } from 'lucide-react'
 import React, { useCallback, useEffect, useRef, useState } from 'react'
 
-import { Button, Separator, Tooltip } from '@cherrystudio/ui'
+import { Button } from '@cherrystudio/ui'
+import { useExitPresence } from '@renderer/hooks/useExitPresence'
 import { useLeadingWindowControlsOverlay } from '@renderer/hooks/useLeadingWindowControlsOverlay'
 import useMacTransparentWindow from '@renderer/hooks/useMacTransparentWindow'
 import { isMac } from '@renderer/utils/platform'
 import { cn } from '@renderer/utils/style'
 
-import { getSidebarDisplayWidth, getSidebarLayout } from './constants'
-import { UserAvatar } from './primitives'
+import { getSidebarDisplayWidthCss, getSidebarLayout } from './constants'
 import { SidebarFooter, type SidebarFooterActions } from './SidebarFooter'
 import { SidebarList } from './SidebarList'
 import { SidebarTooltip } from './Tooltip'
 import type { ResolvedSidebarEntry, SidebarUser } from './types'
 import { useSidebarResize } from './useSidebarResize'
 
+const FLOATING_SIDEBAR_ANIMATION_MS = 200
+const SIDEBAR_TOP_PADDING = 'pt-[var(--shell-content-inset,0.375rem)]'
+
 export interface SidebarProps {
   width: number
   setWidth: (width: number) => void
   entries: ResolvedSidebarEntry[]
+  fixedEntry?: ResolvedSidebarEntry
   emptyHint?: string
   user?: SidebarUser
   isFloating?: boolean
+  floatingOpen?: boolean
   isFullscreen?: boolean
   searchLabel?: string
   extensionsLabel?: string
@@ -30,6 +35,7 @@ export interface SidebarProps {
   userAction?: SidebarFooterActions
   onHoverChange?: (visible: boolean) => void
   onResizePreview?: (width: number | null) => void
+  onResizeCollapse?: (previousWidth: number) => void
   onSearchClick?: () => void
   onExtensionsClick?: () => void
   renderUserTrigger?: (trigger: React.ReactElement) => React.ReactElement
@@ -41,9 +47,11 @@ export function Sidebar({
   width,
   setWidth,
   entries,
+  fixedEntry,
   emptyHint,
   user,
   isFloating = false,
+  floatingOpen = true,
   isFullscreen = false,
   searchLabel = '',
   extensionsLabel = '',
@@ -51,6 +59,7 @@ export function Sidebar({
   userAction,
   onHoverChange,
   onResizePreview,
+  onResizeCollapse,
   onSearchClick,
   onExtensionsClick,
   renderUserTrigger,
@@ -59,17 +68,18 @@ export function Sidebar({
 }: SidebarProps) {
   const isMacTransparentWindow = useMacTransparentWindow()
   const hasLeadingWindowControls = useLeadingWindowControlsOverlay()
-  const { sidebarRef, startResizing } = useSidebarResize(width, setWidth, onResizePreview)
+  const { sidebarRef, startResizing } = useSidebarResize(width, setWidth, onResizePreview, onResizeCollapse)
+  const { isPresent: floatingPresent } = useExitPresence(
+    isFloating && floatingOpen ? true : null,
+    FLOATING_SIDEBAR_ANIMATION_MS
+  )
   const hoverTimeout = useRef<ReturnType<typeof setTimeout> | null>(null)
   const [contextMenuOpen, setContextMenuOpen] = useState(false)
   const contextMenuOpenRef = useRef(false)
   const footerOverlayOpenRef = useRef(false)
   const floatingPointerInsideRef = useRef(false)
   const layout = getSidebarLayout(width)
-  const showUserInFooter = isMac && !isFullscreen
-  const showFooter = Boolean(
-    extensionsLabel || onExtensionsClick || actions || userAction || (showUserInFooter && user)
-  )
+  const showFooter = Boolean(extensionsLabel || onExtensionsClick || actions || userAction || user)
   const showSearch = Boolean(onSearchClick)
 
   const handleDismiss = useCallback(() => {
@@ -85,10 +95,10 @@ export function Sidebar({
 
   const scheduleHoverDismiss = useCallback(() => {
     clearHoverDismiss()
-    hoverTimeout.current = setTimeout(handleDismiss, 300)
-  }, [clearHoverDismiss, handleDismiss])
+    if (floatingOpen) hoverTimeout.current = setTimeout(handleDismiss, 300)
+  }, [clearHoverDismiss, floatingOpen, handleDismiss])
 
-  useEffect(() => clearHoverDismiss, [clearHoverDismiss])
+  useEffect(() => clearHoverDismiss, [clearHoverDismiss, floatingOpen])
 
   const handleContextMenuOpenChange = useCallback(
     (open: boolean) => {
@@ -123,6 +133,8 @@ export function Sidebar({
     [clearHoverDismiss, isFloating, scheduleHoverDismiss]
   )
 
+  if (isFloating && !floatingPresent) return null
+
   const listProps = {
     entries,
     onReorder: onEntriesReorder,
@@ -130,14 +142,28 @@ export function Sidebar({
   }
   const windowDragClassName = contextMenuOpen ? '[-webkit-app-region:no-drag]' : '[-webkit-app-region:drag]'
   const contentLayout = isFloating ? 'full' : layout
-  const showHeaderDivider = !showUserInFooter && contentLayout === 'icon' && (isFullscreen || !hasLeadingWindowControls)
   const emptyState =
     entries.length === 0 && contentLayout === 'full' && emptyHint ? (
       <p className="px-4 py-3 text-xs text-muted-foreground [-webkit-app-region:no-drag]">{emptyHint}</p>
     ) : null
+  const shortcutsContent = contentLayout !== 'hidden' && (
+    <>
+      <SidebarList layout={contentLayout} {...listProps} />
+      {fixedEntry && (
+        <div className={cn(entries.length > 0 && (contentLayout === 'icon' ? 'mt-1' : 'mt-0.5'))}>
+          <SidebarList
+            layout={contentLayout}
+            entries={[fixedEntry]}
+            onContextMenuOpenChange={handleContextMenuOpenChange}
+          />
+        </div>
+      )}
+      {emptyState}
+    </>
+  )
 
   const footerProps = {
-    user: showUserInFooter ? user : undefined,
+    user,
     renderUserTrigger,
     userAction,
     actions,
@@ -145,60 +171,26 @@ export function Sidebar({
     onExtensionsClick,
     onOverlayOpenChange: handleFooterOverlayOpenChange
   }
-  const userButton = user ? (
-    <Button
-      variant="ghost"
-      aria-label={user.name}
-      onClick={user.onClick}
-      className={cn(
-        'flex min-w-0 max-w-full items-center gap-2 [-webkit-app-region:no-drag]',
-        contentLayout === 'full'
-          ? 'shell-navigation-item h-9 w-full justify-start rounded-full px-2 text-left'
-          : 'rounded-lg p-0 text-sidebar-foreground hover:bg-transparent hover:text-sidebar-foreground'
-      )}>
-      <span
-        className={cn(
-          'flex shrink-0 items-center justify-center overflow-hidden rounded-lg *:h-full *:w-full',
-          contentLayout === 'full' ? 'size-6' : 'size-7.5'
-        )}>
-        <UserAvatar user={user} className="h-full w-full" />
-      </span>
-      {contentLayout === 'full' && (
-        <>
-          <span className="min-w-0 flex-1 truncate text-[13px] text-sidebar-foreground">{user.name}</span>
-          <ChevronDown className="size-3.5 shrink-0 text-muted-foreground" strokeWidth={1.6} />
-        </>
-      )}
-    </Button>
-  ) : null
-  const header =
-    !showUserInFooter && user && userButton ? (
-      <div
-        className={cn(
-          'relative flex shrink-0',
-          showHeaderDivider && 'mb-2',
-          contentLayout === 'icon' ? 'h-11 items-center' : 'h-12 items-center',
-          contentLayout === 'full' ? 'px-2' : 'justify-center'
-        )}>
-        <Tooltip content={user.name} placement="right" delay={400} fullWidthTrigger={contentLayout === 'full'}>
-          {renderUserTrigger?.(userButton) ?? userButton}
-        </Tooltip>
-        {showHeaderDivider && (
-          <Separator className="absolute top-full left-1/2 -translate-x-1/2 data-[orientation=horizontal]:w-4" />
-        )}
-      </div>
-    ) : null
 
   // --- Floating sidebar ---
   if (isFloating) {
     return (
-      <div className="fixed inset-0 z-40" onClick={handleDismiss}>
+      <div
+        className={cn('fixed inset-0 z-40', !floatingOpen && 'motion-reduce:hidden')}
+        inert={!floatingOpen}
+        onClick={handleDismiss}>
         <div
           className={cn(
-            'shell-navigation slide-in-from-left-2 fixed top-0 bottom-0 left-0 flex w-43.5 animate-in select-none flex-col rounded-r-sm rounded-br-2xl bg-sidebar shadow-2xl backdrop-blur-2xl backdrop-saturate-150 duration-200',
+            'shell-navigation fixed top-0 bottom-0 left-0 flex w-43.5 select-none flex-col rounded-r-[12px] bg-sidebar shadow-lg shadow-black/15 backdrop-blur-2xl backdrop-saturate-150 dark:shadow-black/25 motion-reduce:animate-none',
+            floatingOpen
+              ? 'animate-in slide-in-from-left-2'
+              : 'animate-out fill-mode-forwards fade-out-0 slide-out-to-left-full',
             '[-webkit-app-region:no-drag]',
-            (showUserInFooter || hasLeadingWindowControls) && 'pt-[env(titlebar-area-height)]'
+            (isMac && !isFullscreen) || hasLeadingWindowControls
+              ? 'pt-[env(titlebar-area-height)]'
+              : !isMac && SIDEBAR_TOP_PADDING
           )}
+          style={{ animationDuration: `${FLOATING_SIDEBAR_ANIMATION_MS}ms` }}
           onClick={(event) => event.stopPropagation()}
           onMouseLeave={() => {
             floatingPointerInsideRef.current = false
@@ -210,7 +202,6 @@ export function Sidebar({
             floatingPointerInsideRef.current = true
             clearHoverDismiss()
           }}>
-          {header}
           {showSearch && (
             <div className="px-3 py-2">
               <Button
@@ -228,10 +219,7 @@ export function Sidebar({
             </div>
           )}
 
-          <div className="min-h-0 flex-1 overflow-y-auto py-1 [&::-webkit-scrollbar]:hidden">
-            <SidebarList layout="full" {...listProps} />
-            {emptyState}
-          </div>
+          <div className="min-h-0 flex-1 overflow-y-auto py-1 [&::-webkit-scrollbar]:hidden">{shortcutsContent}</div>
 
           {showFooter && (
             <div className="shrink-0">
@@ -270,18 +258,15 @@ export function Sidebar({
   }
 
   // --- Visible sidebar (icon / full) ---
-  const actualWidth = getSidebarDisplayWidth(width)
-
   return (
     <div
       ref={sidebarRef}
-      style={{ width: actualWidth }}
+      style={{ width: getSidebarDisplayWidthCss(width) }}
       className={cn(
         'shell-navigation group/sidebar relative z-20 flex h-full shrink-0 select-none flex-col',
         windowDragClassName,
-        isMacTransparentWindow ? 'bg-transparent' : 'bg-sidebar'
+        isMacTransparentWindow ? 'bg-transparent' : 'shell-navigation-surface'
       )}>
-      {header}
       {/* Search */}
       {showSearch &&
         (layout === 'full' ? (
@@ -305,7 +290,10 @@ export function Sidebar({
                 size="icon"
                 aria-label={searchLabel}
                 onClick={onSearchClick}
-                className="flex h-9 w-9 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent/60 hover:text-foreground">
+                className={cn(
+                  'flex items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent/60 hover:text-foreground',
+                  isMac ? 'size-9' : 'size-8.5'
+                )}>
                 <Search size={16} strokeWidth={1.6} />
               </Button>
             </SidebarTooltip>
@@ -314,9 +302,13 @@ export function Sidebar({
 
       {/* Content */}
       <div
-        className={cn('min-h-0 flex-1 overflow-y-auto pb-1 [&::-webkit-scrollbar]:hidden', showUserInFooter && 'pt-1')}>
-        <SidebarList layout={layout} {...listProps} />
-        {emptyState}
+        className={cn(
+          'min-h-0 flex-1 overflow-y-auto pb-1 [&::-webkit-scrollbar]:hidden',
+          isMac && (isFullscreen ? 'pt-(--shell-tab-top)' : 'pt-1'),
+          // Keep the focus halo inside the scroll clip while aligning the first icon with the tab bar.
+          isMac && !isFullscreen && layout === 'icon' && '-mt-1'
+        )}>
+        {shortcutsContent}
       </div>
 
       {/* Footer */}

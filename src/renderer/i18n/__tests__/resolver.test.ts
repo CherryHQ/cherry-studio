@@ -107,6 +107,27 @@ describe('renderer i18n plural forms', () => {
   })
 
   it.each([
+    [1, '1 file is not supported'],
+    [2, '2 files are not supported']
+  ])('formats the English rejection for count %i', async (count, message) => {
+    await i18n.changeLanguage('en-US')
+    expect(i18n.t('chat.input.file_not_supported_count', { count })).toBe(message)
+  })
+
+  it.each(['ru-RU', 'pl-PL', 'cs-CZ', 'ro-RO'])(
+    'counts unsupported files in %s without falling back to English',
+    async (language) => {
+      await i18n.changeLanguage(language)
+      const key = 'chat.input.file_not_supported_count'
+      for (const count of [1, 2, 5, 25]) {
+        const text = i18n.t(key, { count })
+        expect(text).toContain(String(count))
+        expect(text).not.toBe(i18n.t(key, { count, lng: 'en-US' }))
+      }
+    }
+  )
+
+  it.each([
     ['ru-RU', 2],
     ['ru-RU', 5],
     ['ro-RO', 2],
