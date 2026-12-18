@@ -29,6 +29,7 @@ import { resolvePluginSkillFolderName } from '@main/utils/skillNaming'
 import type { McpServer } from '@shared/data/types/mcpServer'
 import { pluginRequestSchemas } from '@shared/ipc/schemas/plugin'
 
+import type { PrepareOfficialPlugin } from '../package/official/OfficialActivation'
 import { PluginManagerService } from '../PluginManagerService'
 import { preparePluginSkillsProjection } from '../projection/skillProjector'
 import { officialFixture } from './officialFixture'
@@ -217,7 +218,10 @@ describe('PluginManagerService (SQLite integration)', () => {
 
   async function officialInstall() {
     const fixture = await officialFixture()
-    manager.configureOfficialPlugins(fixture.client())
+    manager.configureOfficialPlugins(fixture.client(), async () => ({
+      publish: vi.fn(),
+      dispose: vi.fn(async () => {})
+    }))
     await manager.refreshOfficialCatalog()
     const preview = await manager.previewOfficialInstall(fixture.id, '1.0.0', 'first')
     const confirm = () => manager.confirmOfficialInstall(preview.previewId, 'first', preview.capabilityDigest)
@@ -286,6 +290,165 @@ describe('PluginManagerService (SQLite integration)', () => {
     await expect(confirm()).rejects.toThrow('occupied')
     expect(pluginStorageService.listKv(id)).toHaveLength(1)
     expect(pluginInstallationService.getById(id)).toBeNull()
+  })
+
+  async function approvedUpdate(enabled = true) {
+    const fixture = await officialInstall()
+    const { id } = fixture
+    await fixture.confirm()
+    if (enabled) await manager.setEnabled(id, true)
+    const update = await manager.previewOfficialInstall(id, '1.1.0', 'first')
+    await manager.confirmOfficialInstall(update.previewId, 'first', update.capabilityDigest)
+    const root = application.getPath('feature.plugins.packages', id)
+    const file = path.join(root, 'pending.json')
+    const restart = async (prepare: PrepareOfficialPlugin) => {
+      await manager._doStop()
+      BaseService.resetInstances()
+      manager = new PluginManagerService()
+      manager.configureOfficialPlugins(fixture.client(), prepare)
+      await manager._doInit()
+    }
+    return { ...fixture, root, file, update, restart }
+  }
+
+  it('prepares one candidate on restart and publishes only after the row switches, then drains on revocation', async () => {
+    const { restart, id, root, preview, update, publish, releases } = await approvedUpdate()
+    expect(await manager.pendingOfficialVersion(id)).toBe('1.1.0')
+    expect(pluginInstallationService.getById(id)?.digest).toBe(preview.digest)
+    const events: string[] = []
+    const dispose = vi.fn(async () => {})
+    await restart(async (pkg) => {
+      events.push('prepare ' + pkg.release.version + ' over ' + pluginInstallationService.getById(id)?.version)
+      return { publish: () => events.push('publish ' + pluginInstallationService.getById(id)?.version), dispose }
+    })
+    try {
+      expect(events).toEqual(['prepare 1.1.0 over 1.0.0', 'publish 1.1.0'])
+      expect(fs.readdirSync(root)).toEqual([update.digest])
+      expect(manager.listPlugins().find((item) => item.id === id)?.runtimeState).toBe('active')
+      await publish(2, { revocations: [{ pluginId: id, sha256: releases[1].sha256 }] })
+      await manager.refreshOfficialCatalog()
+      expect(dispose).toHaveBeenCalledOnce()
+      expect(manager.listPlugins().find((item) => item.id === id)?.runtimeState).toBe('faulted')
+      await expect(manager.setEnabled(id, true)).rejects.toThrow('unavailable')
+    } finally {
+      await manager._doStop()
+    }
+  })
+
+  it('defers disabled trials and keeps the old digest when private preparation fails', async () => {
+    const { id, root, restart, preview } = await approvedUpdate(false)
+    const prepare = vi.fn(async () => {
+      throw new Error('window health failed')
+    })
+    await restart(prepare)
+    try {
+      expect(prepare).not.toHaveBeenCalled()
+      expect(await manager.pendingOfficialVersion(id)).toBe('1.1.0')
+      await expect(manager.setEnabled(id, true)).rejects.toThrow('window health failed')
+      expect(prepare).toHaveBeenCalledOnce()
+      expect(pluginInstallationService.getById(id)).toMatchObject({
+        digest: preview.digest,
+        installState: 'installed-disabled'
+      })
+      expect(fs.readdirSync(root)).toEqual([preview.digest])
+    } finally {
+      await manager._doStop()
+    }
+  })
+
+  it('recovers an interrupted private trial offline using the committed base only', async () => {
+    const { root, file, restart, preview, fetch } = await approvedUpdate()
+    const descriptor = JSON.parse(fs.readFileSync(file, 'utf8'))
+    fs.writeFileSync(file, JSON.stringify({ ...descriptor, phase: 'trial' }))
+    fetch.mockRejectedValueOnce(new Error('offline'))
+    const published: string[] = []
+    await restart(async (pkg) => ({
+      publish: () => {
+        published.push(pkg.release.version)
+      },
+      dispose: async () => {}
+    }))
+    try {
+      expect(published).toEqual(['1.0.0'])
+      expect(fs.readdirSync(root)).toEqual([preview.digest])
+    } finally {
+      await manager._doStop()
+    }
+  })
+
+  it('keeps a committed version after publication fails and completes interrupted cleanup on restart', async () => {
+    const { root, file, restart, id, update } = await approvedUpdate()
+    const descriptor = JSON.parse(fs.readFileSync(file, 'utf8'))
+    const dispose = vi.fn(async () => {})
+    await restart(async () => ({
+      publish: () => {
+        throw new Error('publish failed')
+      },
+      dispose
+    }))
+    try {
+      expect(dispose).toHaveBeenCalledOnce()
+      expect(pluginInstallationService.getById(id)?.digest).toBe(update.digest)
+      fs.writeFileSync(file, JSON.stringify({ ...descriptor, phase: 'trial' }))
+      const published: string[] = []
+      await restart(async (pkg) => ({
+        publish: () => {
+          published.push(pkg.release.version)
+        },
+        dispose: async () => {}
+      }))
+      expect(published).toEqual(['1.1.0'])
+      expect(fs.readdirSync(root)).toEqual([update.digest])
+    } finally {
+      await manager._doStop()
+    }
+  })
+
+  it('rechecks staged bytes after private preparation and disposes unpublished work', async () => {
+    const { root, id, preview, update, restart } = await approvedUpdate()
+    const publish = vi.fn()
+    const dispose = vi.fn(async () => {})
+    await restart(async () => {
+      fs.appendFileSync(path.join(root, update.digest, 'package.cherry'), 'changed')
+      return { publish, dispose }
+    })
+    try {
+      expect(publish).not.toHaveBeenCalled()
+      expect(dispose).toHaveBeenCalledOnce()
+      expect(pluginInstallationService.getById(id)?.digest).toBe(preview.digest)
+    } finally {
+      await manager._doStop()
+    }
+  })
+
+  it('keeps one approved candidate, rejects downgrade and removes pending files on uninstall', async () => {
+    const { id, root } = await approvedUpdate()
+    await expect(manager.previewOfficialInstall(id, '1.0.0', 'first')).rejects.toThrow('newer')
+    const replacement = await manager.previewOfficialInstall(id, '1.2.0', 'second')
+    await expect(
+      manager.confirmOfficialInstall(replacement.previewId, 'second', replacement.capabilityDigest)
+    ).rejects.toThrow('already pending')
+    expect(await manager.pendingOfficialVersion(id)).toBe('1.1.0')
+    await manager.uninstall(id)
+    expect(fs.existsSync(root)).toBe(false)
+    expect(await manager.pendingOfficialVersion(id)).toBeNull()
+  })
+
+  it('commits disable before teardown and refuses a second live registration until cleanup succeeds', async () => {
+    const { restart, id } = await approvedUpdate()
+    const dispose = vi.fn(async () => {}).mockRejectedValueOnce(new Error('busy'))
+    await restart(async () => ({ publish: vi.fn(), dispose }))
+    try {
+      await expect(manager.setEnabled(id, false)).rejects.toThrow('busy')
+      expect(pluginInstallationService.getById(id)?.installState).toBe('installed-disabled')
+      await expect(manager.setEnabled(id, true)).rejects.toThrow('draining')
+      const disabled = await manager.setEnabled(id, false)
+      expect(disabled.runtimeState).toBe('dormant')
+      expect(disabled.revision).toBeGreaterThan(0)
+      expect(dispose).toHaveBeenCalledTimes(2)
+    } finally {
+      await manager._doStop()
+    }
   })
 
   it.each(['second shutdown', 'skill mirror', 'installation delete'])(
