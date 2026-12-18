@@ -6082,6 +6082,7 @@
   "settings.mcp.events.detail.scope_agent": "Dauerhafter Auslöser",
   "settings.mcp.events.pause": "Pausieren",
   "settings.mcp.events.resume": "Fortsetzen",
+  "settings.mcp.events.resume_expired": "Dieser Ereignisauslöser ist abgelaufen und kann nicht fortgesetzt werden.",
   "settings.mcp.events.resume_failed": "Der Ereignisauslöser konnte nicht fortgesetzt werden.",
   "settings.mcp.events.resume_failed_check_server": "Der Auslöser konnte nicht fortgesetzt werden. Prüfen Sie, ob der MCP-Server „{{serverName}}“ aktiviert und verfügbar ist.",
   "settings.mcp.events.resume_server_disabled": "Aktivieren Sie den MCP-Server „{{serverName}}“, bevor Sie diesen Auslöser fortsetzen.",

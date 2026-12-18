@@ -6082,6 +6082,7 @@
   "settings.mcp.events.detail.scope_agent": "Μόνιμο έναυσμα",
   "settings.mcp.events.pause": "Παύση",
   "settings.mcp.events.resume": "Συνέχιση",
+  "settings.mcp.events.resume_expired": "Αυτό το έναυσμα συμβάντων έχει λήξει και δεν μπορεί να συνεχιστεί.",
   "settings.mcp.events.resume_failed": "Αποτυχία συνέχισης του εναύσματος συμβάντων.",
   "settings.mcp.events.resume_failed_check_server": "Δεν ήταν δυνατή η συνέχιση. Βεβαιωθείτε ότι ο διακομιστής MCP «{{serverName}}» είναι ενεργοποιημένος και διαθέσιμος.",
   "settings.mcp.events.resume_server_disabled": "Ενεργοποιήστε τον διακομιστή MCP «{{serverName}}» πριν συνεχίσετε αυτό το έναυσμα.",

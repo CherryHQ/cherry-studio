@@ -6087,6 +6087,7 @@
   "settings.mcp.events.detail.scope_agent": "Declanșator permanent",
   "settings.mcp.events.pause": "Pauză",
   "settings.mcp.events.resume": "Reia",
+  "settings.mcp.events.resume_expired": "Acest declanșator de evenimente a expirat și nu poate fi reluat.",
   "settings.mcp.events.resume_failed": "Nu s-a putut relua declanșatorul de evenimente.",
   "settings.mcp.events.resume_failed_check_server": "Nu s-a putut relua declanșatorul. Verifică dacă serverul MCP „{{serverName}}” este activat și disponibil.",
   "settings.mcp.events.resume_server_disabled": "Activează serverul MCP „{{serverName}}” înainte de a relua acest declanșator.",

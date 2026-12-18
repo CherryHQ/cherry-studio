@@ -6087,6 +6087,7 @@
   "settings.mcp.events.detail.scope_agent": "Trvalý spouštěč",
   "settings.mcp.events.pause": "Pozastavit",
   "settings.mcp.events.resume": "Obnovit",
+  "settings.mcp.events.resume_expired": "Platnost tohoto spouštěče událostí vypršela a nelze jej obnovit.",
   "settings.mcp.events.resume_failed": "Spouštěč událostí se nepodařilo obnovit.",
   "settings.mcp.events.resume_failed_check_server": "Spouštěč nelze obnovit. Zkontrolujte, zda je server MCP „{{serverName}}“ povolený a dostupný.",
   "settings.mcp.events.resume_server_disabled": "Před obnovením spouštěče povolte server MCP „{{serverName}}“.",

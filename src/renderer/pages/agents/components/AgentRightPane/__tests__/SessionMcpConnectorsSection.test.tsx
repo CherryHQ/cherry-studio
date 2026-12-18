@@ -179,6 +179,26 @@ describe('SessionMcpConnectorsSection', () => {
     expect(screen.getByText(reason)).toBeVisible()
   })
 
+  it.each(['cherry-events', 'srv-1'])('warns about expiry before server availability for %s', async (serverId) => {
+    const user = userEvent.setup()
+    server.isActive = false
+    vi.spyOn(ipcApi, 'request').mockResolvedValue(false)
+    renderWatches(
+      makeWatch({
+        status: 'paused',
+        serverId,
+        eventName: 'terminal.exited',
+        lifecycle: 'ttl',
+        expiresAt: Date.now() - 1000
+      })
+    )
+    await user.click(screen.getByRole('button', { name: /Resume|恢复/ }))
+    expect(vi.mocked(toast.warning).mock.calls).toEqual([
+      [expect.stringMatching(/has expired and cannot be resumed|已过期，无法恢复/)]
+    ])
+    expect(vi.mocked(toast.success).mock.calls).toHaveLength(0)
+  })
+
   it('reports a resume IPC error and allows retry', async () => {
     const user = userEvent.setup()
     vi.spyOn(ipcApi, 'request').mockRejectedValue(new Error('IPC unavailable'))

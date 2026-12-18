@@ -6082,6 +6082,7 @@
   "settings.mcp.events.detail.scope_agent": "ตัวกระตุ้นถาวร",
   "settings.mcp.events.pause": "หยุดชั่วคราว",
   "settings.mcp.events.resume": "ทำต่อ",
+  "settings.mcp.events.resume_expired": "ทริกเกอร์เหตุการณ์นี้หมดอายุแล้วและไม่สามารถกลับมาใช้งานได้",
   "settings.mcp.events.resume_failed": "ไม่สามารถกลับมาใช้ทริกเกอร์เหตุการณ์ได้",
   "settings.mcp.events.resume_failed_check_server": "ไม่สามารถกลับมาใช้ทริกเกอร์ได้ โปรดตรวจสอบว่าเซิร์ฟเวอร์ MCP “{{serverName}}” เปิดใช้งานอยู่และพร้อมใช้งาน",
   "settings.mcp.events.resume_server_disabled": "โปรดเปิดใช้งานเซิร์ฟเวอร์ MCP “{{serverName}}” ก่อนกลับมาใช้ทริกเกอร์นี้",

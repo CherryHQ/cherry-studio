@@ -6082,6 +6082,7 @@
   "settings.mcp.events.detail.scope_agent": "Acionador permanente",
   "settings.mcp.events.pause": "Pausar",
   "settings.mcp.events.resume": "Retomar",
+  "settings.mcp.events.resume_expired": "Este acionador de eventos expirou e não pode ser retomado.",
   "settings.mcp.events.resume_failed": "Não foi possível retomar o acionador de eventos.",
   "settings.mcp.events.resume_failed_check_server": "Não foi possível retomar o acionador. Verifique se o servidor MCP «{{serverName}}» está ativado e disponível.",
   "settings.mcp.events.resume_server_disabled": "Ative o servidor MCP «{{serverName}}» antes de retomar este acionador.",

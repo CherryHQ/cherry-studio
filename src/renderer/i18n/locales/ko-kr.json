@@ -6082,6 +6082,7 @@
   "settings.mcp.events.detail.scope_agent": "상시 트리거",
   "settings.mcp.events.pause": "일시중지",
   "settings.mcp.events.resume": "재개",
+  "settings.mcp.events.resume_expired": "이 이벤트 트리거는 만료되어 재개할 수 없습니다.",
   "settings.mcp.events.resume_failed": "이벤트 트리거를 재개하지 못했습니다.",
   "settings.mcp.events.resume_failed_check_server": "트리거를 재개할 수 없습니다. MCP 서버 ‘{{serverName}}’이 활성화되어 있고 사용 가능한지 확인하세요.",
   "settings.mcp.events.resume_server_disabled": "이 트리거를 재개하려면 먼저 MCP 서버 ‘{{serverName}}’을 활성화하세요.",

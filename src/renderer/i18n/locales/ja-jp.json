@@ -6082,6 +6082,7 @@
   "settings.mcp.events.detail.scope_agent": "常駐トリガー",
   "settings.mcp.events.pause": "一時停止",
   "settings.mcp.events.resume": "再開",
+  "settings.mcp.events.resume_expired": "このイベントトリガーは有効期限が切れているため、再開できません。",
   "settings.mcp.events.resume_failed": "イベントトリガーの再開に失敗しました。",
   "settings.mcp.events.resume_failed_check_server": "トリガーを再開できませんでした。MCP サーバー「{{serverName}}」が有効で利用可能か確認してください。",
   "settings.mcp.events.resume_server_disabled": "このトリガーを再開する前に、MCP サーバー「{{serverName}}」を有効にしてください。",
