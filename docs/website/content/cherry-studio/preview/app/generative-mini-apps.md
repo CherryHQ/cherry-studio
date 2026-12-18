@@ -299,7 +299,7 @@ Rename-Item ..\my-writer.zip my-writer.miniapp
 ## 参考资料
 
 * [Cherry Studio MiniApps 开发文档与社区列表](https://github.com/CherryHQ/cherry-studio-miniapps/blob/main/README.zh-CN.md)
-* [MiniApp 官方参考文档](https://github.com/CherryHQ/cherry-studio/tree/main/docs/references/mini-app)
-* [清单格式](https://github.com/CherryHQ/cherry-studio/blob/main/docs/references/mini-app/manifest.md)
-* [能力接口](https://github.com/CherryHQ/cherry-studio/blob/main/docs/references/mini-app/capabilities.md)
-* [打包、更新与卸载](https://github.com/CherryHQ/cherry-studio/blob/main/docs/references/mini-app/packaging.md)
+* [MiniApp 官方参考文档](https://github.com/CherryHQ/cherry-studio/tree/main/docs/dev/references/mini-app)
+* [清单格式](https://github.com/CherryHQ/cherry-studio/blob/main/docs/dev/references/mini-app/manifest.md)
+* [能力接口](https://github.com/CherryHQ/cherry-studio/blob/main/docs/dev/references/mini-app/capabilities.md)
+* [打包、更新与卸载](https://github.com/CherryHQ/cherry-studio/blob/main/docs/dev/references/mini-app/packaging.md)
