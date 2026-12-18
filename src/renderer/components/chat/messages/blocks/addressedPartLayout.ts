@@ -7,7 +7,7 @@ import type { PlaceholderStatus } from './PlaceholderBlock'
 import {
   digestToolItem,
   hasToolIntent,
-  isExploreFoldableTool,
+  explorationKind,
   mergeToolGroupDigest,
   type ToolGroupDigest
 } from './toolGroupDigest'
@@ -15,13 +15,6 @@ import {
 export interface AddressedEntry {
   key: string
   part: CherryMessagePart
-}
-export interface ToolFold {
-  key: string
-  title?: string
-  first: ToolRenderItem
-  last: ToolRenderItem
-  items: Range<ToolRenderItem>
 }
 export type ProcessDisplayUnit =
   | { kind: 'entry'; key: string; entry: AddressedEntry }
@@ -38,15 +31,8 @@ export interface HistoryRun {
   kind: 'process' | 'content' | 'images' | 'video' | 'barrier'
   entries: Range<AddressedEntry>
   end: AddressedEntry
-  toolCount?: number
-  startsWithTool?: boolean
-  firstTool?: ToolRenderItem
-  lastTool?: ToolRenderItem
-  waiting?: ToolRenderItem
-  running?: ToolRenderItem
   hasIntent?: boolean
-  digest?: ToolGroupDigest
-  folds?: Runs<ToolFold>
+  hasReasoning?: boolean
   displayUnits?: Runs<ProcessDisplayUnit>
 }
 export type HistorySection =
@@ -55,6 +41,7 @@ export type HistorySection =
       kind: 'process'
       runs: Runs<HistoryRun>
       hasUnsettledPart: boolean
+      reasoningRuns: number
       digest?: ToolGroupDigest
       lastThinkingEntry?: AddressedEntry
     }
@@ -73,13 +60,13 @@ export interface PartLayout {
   status?: PlaceholderStatus
 }
 
-export function joinToolFolds(left: ToolFold, right: ToolFold): ToolFold | undefined {
-  if (!left.title || left.title !== right.title) return
-  return { ...left, last: right.last, items: concat(left.items, right.items)! }
-}
-
 function joinDisplayUnits(left: ProcessDisplayUnit, right: ProcessDisplayUnit): ProcessDisplayUnit | undefined {
-  if (left.kind !== 'explore-fold' || right.kind !== 'explore-fold') return
+  if (
+    left.kind !== 'explore-fold' ||
+    right.kind !== 'explore-fold' ||
+    !!left.digest.webCount !== !!right.digest.webCount
+  )
+    return
   return {
     kind: 'explore-fold',
     key: left.key,
@@ -112,34 +99,33 @@ function joinHistory(left: HistoryRun, right: HistoryRun): HistoryRun | undefine
     ...left,
     entries: concat(left.entries, right.entries)!,
     end: right.end,
-    toolCount: (left.toolCount ?? 0) + (right.toolCount ?? 0),
-    firstTool: left.firstTool ?? right.firstTool,
-    lastTool: right.lastTool ?? left.lastTool,
-    waiting: right.waiting ?? left.waiting,
-    running: right.running ?? left.running,
     hasIntent: left.hasIntent || right.hasIntent,
-    digest: mergeOptionalDigest(left.digest, right.digest),
-    folds: joinRuns(
-      left.folds,
-      right.folds,
-      right.startsWithTool && left.end.key === left.lastTool?.id ? joinToolFolds : () => undefined
-    ),
+    hasReasoning: left.hasReasoning || right.hasReasoning,
     displayUnits: joinRuns(left.displayUnits, right.displayUnits, joinDisplayUnits)
   }
 }
 
 const joinSections = (a?: Runs<HistorySection>, b?: Runs<HistorySection>) =>
-  joinRuns(a, b, (left, right) =>
-    left.kind === 'process' && right.kind === 'process'
-      ? {
-          ...left,
-          runs: joinRuns(left.runs, right.runs, joinHistory)!,
-          hasUnsettledPart: left.hasUnsettledPart || right.hasUnsettledPart,
-          digest: mergeOptionalDigest(left.digest, right.digest),
-          lastThinkingEntry: right.lastThinkingEntry
-        }
-      : undefined
-  )
+  joinRuns(a, b, (left, right) => {
+    if (left.kind !== 'process' || right.kind !== 'process') return
+    const end = left.runs.last ?? left.runs.first
+    const start = right.runs.first
+    let reasoningRuns = left.reasoningRuns + right.reasoningRuns
+    // A newly joined intent hides reasoning only within its own uninterrupted run.
+    if (end.kind === 'process' && start.kind === 'process') {
+      const visible = (run: HistoryRun) => Number(run.hasReasoning && !run.hasIntent)
+      reasoningRuns -= visible(end) + visible(start)
+      if ((end.hasReasoning || start.hasReasoning) && !end.hasIntent && !start.hasIntent) reasoningRuns++
+    }
+    return {
+      ...left,
+      runs: joinRuns(left.runs, right.runs, joinHistory)!,
+      reasoningRuns,
+      hasUnsettledPart: left.hasUnsettledPart || right.hasUnsettledPart,
+      digest: mergeOptionalDigest(left.digest, right.digest),
+      lastThinkingEntry: right.lastThinkingEntry
+    }
+  })
 
 export const EMPTY_LAYOUT: PartLayout = {}
 
@@ -172,16 +158,14 @@ export function layoutPart(
   kind: HistoryRun['kind'],
   keepInline: boolean,
   tool?: ToolRenderItem,
-  intentTitle?: string,
   sealAsProcess = false
 ): PartLayout {
   const { key, part } = entry
   const entries = single(key, entry)
   const hasUnsettledPart = isUnsettledProcessPart(part, tool)
   const digest = tool ? digestToolItem(tool) : undefined
-  const fold = tool && { key, title: intentTitle, first: tool, last: tool, items: single(key, tool) }
   const displayUnit: ProcessDisplayUnit =
-    tool && isExploreFoldableTool(tool, hasToolIntent)
+    tool && explorationKind(tool)
       ? { kind: 'explore-fold', key, digest: digest!, first: tool, last: tool, items: single(key, tool) }
       : { kind: 'entry', key, entry }
   const run: HistoryRun = {
@@ -189,15 +173,8 @@ export function layoutPart(
     kind,
     entries,
     end: entry,
-    toolCount: tool ? 1 : 0,
-    startsWithTool: !!tool,
-    firstTool: tool,
-    lastTool: tool,
-    waiting: tool && 'state' in part && part.state === 'approval-requested' ? tool : undefined,
-    running: hasUnsettledPart ? tool : undefined,
-    hasIntent: !!intentTitle,
-    digest,
-    folds: fold ? { first: fold } : undefined,
+    hasIntent: tool && hasToolIntent(tool),
+    hasReasoning: part.type === 'reasoning',
     displayUnits: { first: displayUnit }
   }
   const process = kind === 'process' || sealAsProcess
@@ -208,6 +185,7 @@ export function layoutPart(
         kind: 'process',
         runs: { first: run },
         hasUnsettledPart,
+        reasoningRuns: part.type === 'reasoning' ? 1 : 0,
         digest,
         lastThinkingEntry: part.type === 'reasoning' ? entry : undefined
       }

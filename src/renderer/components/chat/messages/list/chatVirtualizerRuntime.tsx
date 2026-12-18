@@ -405,7 +405,8 @@ export function useChatVirtualizerRuntime<T>({
       const el = scrollerRef.current
       const handle = vlistHandleRef.current
       if (!el || !handle) return
-      const semantic = resolveSemanticAnchor(preferredAnchor)
+      const trigger = preferredAnchor?.querySelector<HTMLElement>('[aria-expanded]')
+      const semantic = resolveSemanticAnchor(trigger ?? preferredAnchor)
       const visibleIndex = handle.findItemIndex(el.scrollTop)
       const fallbackIndex = Math.min(Math.max(visibleIndex, 0), itemsRef.current.length - 1)
       const semanticIndex = semantic ? findDataIndexByKey(semantic.itemKey) : -1
@@ -417,11 +418,17 @@ export function useChatVirtualizerRuntime<T>({
       }
       const scrollerTop = el.getBoundingClientRect().top
       const element = semantic?.element ?? null
+      // Reserve one row below a newly opened trigger. Never recenter a reader's viewport.
+      let top = element ? element.getBoundingClientRect().top - scrollerTop : null
+      if (top !== null && trigger?.getAttribute('aria-expanded') === 'false') {
+        const available = el.clientHeight - trigger.getBoundingClientRect().height - 36
+        top = Math.min(top, Math.max(0, available))
+      }
       freezeAnchorRef.current = {
         itemKey,
         offsetInItem: el.scrollTop - (Math.max(0, topPadding) + handle.getItemOffset(itemIndex)),
         element,
-        elementViewportTop: element ? element.getBoundingClientRect().top - scrollerTop : null
+        elementViewportTop: top
       }
     },
     [findDataIndexByKey, getDataKeyAtIndex, resolveSemanticAnchor, topPadding]

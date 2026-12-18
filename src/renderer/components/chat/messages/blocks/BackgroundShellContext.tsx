@@ -9,6 +9,8 @@ import type { CherryMessagePart } from '@shared/data/types/message'
 
 import { readCachedCherryCallMeta } from '../tools/model/cherryMetaCache'
 
+export const BackgroundActivityContext = createContext(false)
+
 const empty = new Set<string>()
 export const BackgroundShellContext = createContext<ReadonlySet<string>>(empty)
 

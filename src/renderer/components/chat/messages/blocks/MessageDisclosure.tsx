@@ -66,10 +66,7 @@ function Root({
           if (expanded === undefined) setUncontrolledExpanded(next)
           onExpandedChange?.(next)
         },
-        {
-          enterReadingMode: next,
-          ...(settleAfterMs !== undefined && { settleAfterMs })
-        }
+        { settleAfterMs }
       )
     },
     [expanded, onExpandedChange, setUncontrolledExpanded, settleAfterMs, withScrollAnchor]
