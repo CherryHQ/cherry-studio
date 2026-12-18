@@ -267,7 +267,11 @@ export async function prepareDurableDesktop(
       shellEnv
     })
     const rootExtensions = installed.filter((extension) => extension.name !== childDesktopName)
+    const reserveTokens = agent.configuration?.compaction_reserve_tokens
+    // Omission would keep the previous override on a reopened conversation.
+    const compaction = reserveTokens === undefined ? null : { reserveTokens }
     const agentConfig: AgentChange = {
+      compaction,
       extensions: rootExtensions,
       tools: { remove: disabledTools },
       cwd,
@@ -285,6 +289,7 @@ export async function prepareDurableDesktop(
     // An isolated child task's parent reads only its final text and never sees a drawn UI. A child that inherits
     // the parent's config keeps the tool, and piApprovalFacts denies its call instead.
     const childAgentConfig: AgentChange = {
+      compaction,
       extensions: installed.filter(
         (extension) => extension.name !== rootDesktopName && extension.name !== taskResultName
       ),

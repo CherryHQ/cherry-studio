@@ -45,6 +45,7 @@ import { AgentAvatarPicker } from '../components/AgentAvatarPicker'
 import { getPromptBlockTitleKey, AgentPromptField } from '../components/AgentPromptField'
 import { getAgentBuiltinTools } from '../components/builtinTools'
 import { BuiltinToolsField } from '../components/BuiltinToolsField'
+import { CompactionReserveField } from '../components/CompactionReserveField'
 import {
   EditDialogPageShell,
   EditIdentityHeader,
@@ -85,6 +86,7 @@ type AgentEditFormValues = {
   skillIds: string[]
   disabledTools: string[]
   permissionMode: string
+  compactionReserveTokens: number | null
   envVarsText: string
   languageMode: AgentLanguageMode
   languageCustom: string
@@ -125,6 +127,7 @@ function defaultValuesForAgent(resource: AgentDetail): AgentEditFormValues {
     skillIds: [...form.skillIds],
     disabledTools: [...form.disabledTools],
     permissionMode: form.permissionMode,
+    compactionReserveTokens: form.compactionReserveTokens,
     envVarsText: form.envVarsText,
     languageMode: form.languageMode,
     languageCustom: form.languageCustom,
@@ -157,6 +160,7 @@ function buildAgentFormState(baseline: AgentFormState, values: AgentEditFormValu
     skillIds: [...values.skillIds],
     disabledTools: [...values.disabledTools],
     permissionMode: values.permissionMode,
+    compactionReserveTokens: values.compactionReserveTokens,
     envVarsText: values.envVarsText,
     languageMode: values.languageMode,
     languageCustom: values.languageCustom,
@@ -192,6 +196,8 @@ function advanceAgentFormBaseline(
   if (configuration) {
     if (hasOwn(configuration, 'avatar')) next.avatar = submitted.avatar
     if (hasOwn(configuration, 'permission_mode')) next.permissionMode = submitted.permissionMode
+    if (hasOwn(configuration, 'compaction_reserve_tokens'))
+      next.compactionReserveTokens = submitted.compactionReserveTokens
     if (hasOwn(configuration, 'env_vars')) next.envVarsText = submitted.envVarsText
     if (hasOwn(configuration, 'language')) {
       next.languageMode = submitted.languageMode
@@ -741,9 +747,9 @@ function AgentSettingsCards({
   onOpen: (page: EditPage) => void
 }) {
   const { t } = useTranslation()
-  const [disabledTools, knowledgeBaseIds, skillIds, mcps, instructions] = useWatch({
+  const [disabledTools, knowledgeBaseIds, skillIds, mcps, instructions, modelId] = useWatch({
     control: form.control,
-    name: ['disabledTools', 'knowledgeBaseIds', 'skillIds', 'mcps', 'instructions']
+    name: ['disabledTools', 'knowledgeBaseIds', 'skillIds', 'mcps', 'instructions', 'modelId']
   })
   const { bases } = useKnowledgeBases()
   const { mcpServers } = useMcpServers()
@@ -852,6 +858,15 @@ function AgentSettingsCards({
         <SettingsRow label={memoryLabel}>
           <SettingsLinkButton label={memoryLabel} onClick={() => onOpen('memory')} />
         </SettingsRow>
+        {agent.type === 'pi-durable' && (
+          <FormField
+            control={form.control}
+            name="compactionReserveTokens"
+            render={({ field }) => (
+              <CompactionReserveField modelId={modelId} value={field.value} onChange={field.onChange} />
+            )}
+          />
+        )}
         <EnvVarsRow form={form} />
       </SettingsSection>
     </div>

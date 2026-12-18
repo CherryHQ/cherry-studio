@@ -102,6 +102,7 @@ function getDefaultValues(
     languageMode: 'inherit',
     languageCustom: '',
     claudeCodeNativePromptEnabled: true,
+    compactionReserveTokens: null,
     envVarsText: '',
     ...initialValues
   }
@@ -528,6 +529,9 @@ export function ResourceCreateWizard({
         languageCustom: values.languageCustom,
         ...(values.agentType === 'claude-code' && !values.claudeCodeNativePromptEnabled
           ? { claudeCodeNativePromptEnabled: false }
+          : {}),
+        ...(values.agentType === 'pi-durable' && values.compactionReserveTokens != null
+          ? { compactionReserveTokens: values.compactionReserveTokens }
           : {}),
         envVarsText: values.envVarsText
       }

@@ -46,6 +46,12 @@ host services. Host calls resolve the native ownership tree to a product root. M
 
 Outside a sandbox, shell calls use the [terminal adapter](../terminal/README.md) through the native execution environment. Executable-and-argv calls remain literal; filesystem operations keep the original environment. The adapter preserves per-stream UTF-8 decoding, cancellation, actual exit results and full-output spill files. Bash background receipts and persistent terminals remain distinct from completed fresh commands.
 
+An Agent can set `configuration.compaction_reserve_tokens` for its root conversations and both
+subagent modes. Clearing it sends `compaction: null` on reconfiguration, restoring the native
+default of 16,384 tokens even on a reopened conversation. The blocking threshold is the model
+context window minus the reserve. Increasing the reserve also advances background compaction.
+Small reserves limit the summary output budget. Task reuse keeps its separate percentage check.
+
 ## Telemetry
 
 The backend supplies Pi's native `HarnessOptions.telemetry`. Durable owns submission and task-phase

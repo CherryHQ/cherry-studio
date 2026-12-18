@@ -5,6 +5,7 @@ import { useTranslation } from 'react-i18next'
 import { FormControl, FormField, FormItem, FormLabel, Textarea } from '@cherrystudio/ui'
 import { cn } from '@cherrystudio/ui/lib/utils'
 import { AgentPromptField } from '@renderer/components/resourceCatalog/dialogs/components/AgentPromptField'
+import { CompactionReserveField } from '@renderer/components/resourceCatalog/dialogs/components/CompactionReserveField'
 import { settingsPillClassName } from '@renderer/components/resourceCatalog/dialogs/components/EditDialogPages'
 import { ReplyLanguageSelect } from '@renderer/components/resourceCatalog/dialogs/components/ReplyLanguageSelect'
 import { type AgentCreateSettings, normalizeAgentLanguageInput } from '@shared/ai/agentForm'
@@ -16,7 +17,7 @@ type AdvancedStepProps = {
   portalContainer: HTMLElement | null
 }
 
-/** Agent's last step: System Prompt, reply language, and env vars. */
+/** Agent's last step: advanced settings. */
 export function AdvancedStep({ form, portalContainer }: AdvancedStepProps) {
   const { t } = useTranslation()
   const [replyLanguageDraft, setReplyLanguageDraft] = useState<string>()
@@ -84,6 +85,15 @@ export function AdvancedStep({ form, portalContainer }: AdvancedStepProps) {
           triggerClassName={cn(settingsPillClassName, 'w-auto')}
         />
       </div>
+      {agentType === 'pi-durable' && (
+        <FormField
+          control={form.control}
+          name="compactionReserveTokens"
+          render={({ field }) => (
+            <CompactionReserveField modelId={modelId} value={field.value ?? null} onChange={field.onChange} />
+          )}
+        />
+      )}
       <FormField
         control={form.control}
         name="envVarsText"

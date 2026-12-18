@@ -28,6 +28,19 @@ function createAgent(overrides: Partial<AgentEntity> = {}): AgentEntity {
   }
 }
 
+it('diffs the compaction reserve including zero and explicit reset', () => {
+  const form = buildInitialAgentFormState(
+    createAgent({ type: 'pi-durable', configuration: { compaction_reserve_tokens: 32000 } })
+  )
+  expect(form.compactionReserveTokens).toBe(32000)
+  expect(diffAgentUpdate(form, form)).toBeNull()
+  for (const compactionReserveTokens of [0, null]) {
+    expect(diffAgentUpdate(form, { ...form, compactionReserveTokens })?.dto.configuration).toEqual({
+      compaction_reserve_tokens: compactionReserveTokens
+    })
+  }
+})
+
 describe('buildInitialAgentFormState', () => {
   it('copies AgentBase fields to form state', () => {
     const agent = createAgent({
