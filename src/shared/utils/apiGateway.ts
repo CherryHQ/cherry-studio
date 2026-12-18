@@ -71,7 +71,9 @@ export function slugifyGatewayProviderSegment(input: string): string {
  * The suffix is a pure function of the owner, so adding, disabling, or
  * renaming a sibling never reassigns the address, and no two UUID providers
  * can collide. Renaming the provider itself changes the name part; the
- * legacy raw `providerId:apiModelId` address keeps routing regardless.
+ * legacy raw `providerId:apiModelId` address keeps routing regardless, and
+ * resolvers additionally accept a stale name prefix via
+ * {@link findGatewayProviderIdByReadableSegmentOwner}.
  */
 export function getGatewayProviderSlug(provider: {
   id: string
@@ -116,6 +118,53 @@ export function buildGatewayProviderSlugMap(
     if (!isUuidLikeProviderId(provider.id)) map.set(provider.id, claim(provider.id))
   }
   return map
+}
+
+/**
+ * Find the provider id encoded by a readable segment's owner suffix — the
+ * part after the last {@link GATEWAY_PROVIDER_SLUG_SEPARATOR}, which
+ * {@link getGatewayProviderSlug} emits as the owner's full id without
+ * dashes. The name prefix before it is advisory only: after the provider is
+ * renamed, a previously advertised (or in-flight session) address carries a
+ * stale prefix, but the full-id suffix still identifies exactly one owner.
+ * Callers must try the current slug-map allocation first — a segment the
+ * map currently assigns to another provider (only possible for a raw id
+ * restored from a pre-validation database, since creation rejects `~`)
+ * keeps that owner. Returns `undefined` for segments without a full
+ * dashless-UUID suffix, so unclaimed `~` segments never resolve by guessing.
+ */
+export function findGatewayProviderIdByReadableSegmentOwner(
+  segment: string,
+  providerIds: Iterable<string>
+): string | undefined {
+  const sepIdx = segment.lastIndexOf(GATEWAY_PROVIDER_SLUG_SEPARATOR)
+  if (sepIdx <= 0) return undefined
+  const ownerSuffix = segment.slice(sepIdx + 1).toLowerCase()
+  if (!/^[0-9a-f]{32}$/.test(ownerSuffix)) return undefined
+  for (const providerId of providerIds) {
+    if (isUuidLikeProviderId(providerId) && providerId.replace(/-/g, '').toLowerCase() === ownerSuffix) {
+      return providerId
+    }
+  }
+  return undefined
+}
+
+/**
+ * Provider segment for the legacy (rename-invariant) gateway address of a
+ * provider, given the current slug allocation. Normally the raw provider
+ * id itself. The one exception mirrors the catalog's `legacyId` rule: when
+ * another provider's allocated slug equals this raw id (a restored
+ * pre-validation raw id colliding with a readable slug), the raw segment
+ * would resolve to that other provider, so the provider's own allocated
+ * slug is used instead. Long-lived internal consumers (DeepSeek Harness
+ * sessions) address models through this segment so a provider rename can
+ * never strand a running session on an address nobody advertises anymore.
+ */
+export function getGatewayLegacyProviderSegment(providerId: string, slugMap: Map<string, string>): string {
+  for (const [ownerId, slug] of slugMap) {
+    if (slug === providerId && ownerId !== providerId) return slugMap.get(providerId) ?? providerId
+  }
+  return providerId
 }
 
 /**

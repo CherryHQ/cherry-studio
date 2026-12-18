@@ -531,11 +531,63 @@ describe('api gateway model listing', () => {
       ).resolves.toMatchObject({ providerId: uuidProviderId, uniqueModelId: uuidModel.id })
     })
 
-    it('never emits "@" (hostname) in a gateway id', async () => {
+    // Fault evidence: renaming a UUID provider changes its advertised slug
+    // (`mlx-serve~<uuid>` → `studio~<uuid>`), but an address saved or already
+    // in flight under the old name must keep routing to the same owner — the
+    // suffix is the owner's full id, so the stale name prefix is advisory.
+    it('resolves a readable address saved before its provider was renamed', async () => {
+      const renamedProviders = [
+        { id: uuidProviderId, name: 'Studio', isEnabled: true },
+        { id: 'openai', name: 'OpenAI', isEnabled: true }
+      ]
+      mocks.listProviders.mockImplementation((query?: { enabled?: boolean }) => {
+        if (query?.enabled === undefined) return [...renamedProviders]
+        return renamedProviders.filter((provider) => provider.isEnabled === query.enabled)
+      })
+      mocks.listIdentities.mockImplementation(() => [...renamedProviders])
+      mocks.getProvider.mockImplementation((providerId: string) => {
+        const found = renamedProviders.find((provider) => provider.id === providerId)
+        if (found) return found
+        throw new Error(`Unknown provider ${providerId}`)
+      })
+
+      const catalog = await getGatewayModelCatalog()
+      expect(catalog.find(({ model }) => model.providerId === uuidProviderId)?.apiModel.id).toBe(
+        'studio~fae1d7524c88412092424968c74847b2:Qwen3-32B'
+      )
+      // The pre-rename spelling still resolves to the same provider and model.
+      await expect(
+        resolveGatewayModelAddress('mlx-serve~fae1d7524c88412092424968c74847b2:Qwen3-32B')
+      ).resolves.toMatchObject({ providerId: uuidProviderId, uniqueModelId: uuidModel.id })
+    })
+
+    // Only the generated provider segment is guaranteed free of "@": native
+    // api model ids keep their own punctuation verbatim after the first ":"
+    // (e.g. Vertex AI's `claude-fable-5@default`), and such ids must still
+    // list and round-trip. A hostname-like "@host" can therefore only ever
+    // have come from the provider segment, which is slugified.
+    it('never emits "@" in a provider segment, but preserves "@" in a native model id', async () => {
+      const atModel = {
+        ...uuidModel,
+        id: `${uuidProviderId}::claude-fable-5@default`,
+        apiModelId: 'claude-fable-5@default'
+      }
+      mocks.listModels.mockImplementation(({ providerId }: { providerId: string }) => {
+        if (providerId === uuidProviderId) return [atModel]
+        return [
+          { id: 'openai::gpt-4o', providerId: 'openai', apiModelId: 'gpt-4o', ownedBy: 'OpenAI', capabilities: [] }
+        ]
+      })
+
       const response = await getModels()
       for (const model of response.data) {
-        expect(model.id).not.toContain('@')
+        expect(model.id.split(':')[0]).not.toContain('@')
       }
+      const listed = response.data.map((model) => model.id)
+      expect(listed).toContain('mlx-serve~fae1d7524c88412092424968c74847b2:claude-fable-5@default')
+      await expect(
+        resolveGatewayModelAddress('mlx-serve~fae1d7524c88412092424968c74847b2:claude-fable-5@default')
+      ).resolves.toMatchObject({ providerId: uuidProviderId, uniqueModelId: atModel.id })
     })
   })
 })

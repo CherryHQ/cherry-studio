@@ -8,7 +8,9 @@ import { type Model, parseUniqueModelId, type UniqueModelId } from '@shared/data
 import type { Provider } from '@shared/data/types/provider'
 import {
   buildGatewayProviderSlugMap,
+  findGatewayProviderIdByReadableSegmentOwner,
   formatGatewayModelId,
+  getGatewayLegacyProviderSegment,
   isGatewayReadableProviderSegment,
   parseGatewayModelAddress
 } from '@shared/utils/apiGateway'
@@ -152,7 +154,12 @@ function legacyModelAddress(model: Model, apiModelId: string): string | undefine
   }
 }
 
-/** Look up a readable slug in the map built from every stored provider identity. */
+/**
+ * Look up a readable slug in the map built from every stored provider identity.
+ * The current allocation wins; only when it does not claim the segment does
+ * the owner-suffix fallback apply (the name prefix may be stale after the
+ * owner was renamed — see `findGatewayProviderIdByReadableSegmentOwner`).
+ */
 function resolveProviderBySlug(providerSegment: string): Provider | undefined {
   let slugMap: Map<string, string>
   try {
@@ -160,25 +167,26 @@ function resolveProviderBySlug(providerSegment: string): Provider | undefined {
   } catch {
     return undefined
   }
-  for (const [providerId, slug] of slugMap) {
-    if (slug !== providerSegment) continue
-    try {
-      return providerService.getByProviderId(providerId)
-    } catch {
-      return undefined
-    }
+  const found = [...slugMap].find(([, slug]) => slug === providerSegment)
+  const ownerId = found?.[0] ?? findGatewayProviderIdByReadableSegmentOwner(providerSegment, slugMap.keys())
+  if (!ownerId) return undefined
+  try {
+    return providerService.getByProviderId(ownerId)
+  } catch {
+    return undefined
   }
-  return undefined
 }
 
 /**
  * Resolve a provider segment (raw id or readable slug) to its real provider record.
  * Marked segments (readable slugs, identified by the reserved `~` separator)
- * resolve ONLY through the slug map — the single allocation authority. An
- * exact-lookup fallthrough would bypass the map's claim decisions whenever
- * the map misses (e.g. the identity projection failed), letting a raw
- * provider id equal to a readable slug win a segment the map never assigned
- * to it. Unmarked segments keep exact lookup first and fall back to the map.
+ * resolve ONLY through the slug map — the single allocation authority —
+ * plus its owner-suffix fallback for a stale name prefix after a rename.
+ * An exact-lookup fallthrough would bypass the map's claim decisions
+ * whenever the map misses (e.g. the identity projection failed), letting a
+ * raw provider id equal to a readable slug win a segment the map never
+ * assigned to it. Unmarked segments keep exact lookup first and fall back
+ * to the map.
  */
 function resolveProviderBySegment(providerSegment: string): Provider {
   if (isGatewayReadableProviderSegment(providerSegment)) {
@@ -265,7 +273,6 @@ export async function getGatewayModelCatalog(): Promise<
       : null
     const models = await listAllAvailableModels(providers)
     const slugMap = buildGatewayProviderSlugMap(getSlugIdentities(providers))
-    const slugOwners = new Map([...slugMap].map(([providerId, slug]) => [slug, providerId]))
 
     // Deduplicate by the human-readable gateway id ("providerSlug:apiModelId").
     // The legacy opaque address ("providerId:apiModelId") stays routable as an
@@ -299,10 +306,14 @@ export async function getGatewayModelCatalog(): Promise<
       // In a restored pre-validation database a claimant's raw id can equal
       // another provider's readable slug; that legacy address then resolves
       // to the slug owner, not this model, so expose the readable address.
-      const legacyAddress = legacyModelAddress(model, apiModelId)
-      const legacyOwner = slugOwners.get(model.providerId)
+      // `getGatewayLegacyProviderSegment` is the single rule for when the
+      // raw segment still identifies this provider (shared with internal
+      // consumers such as DeepSeek Harness session addressing).
+      const advertisedSegment = slugMap.get(model.providerId) ?? model.providerId
       const legacyId =
-        legacyAddress && (legacyOwner === undefined || legacyOwner === model.providerId) ? legacyAddress : apiModel.id
+        getGatewayLegacyProviderSegment(model.providerId, slugMap) === advertisedSegment
+          ? apiModel.id
+          : (legacyModelAddress(model, apiModelId) ?? apiModel.id)
       if (!uniqueModels.has(apiModel.id)) {
         uniqueModels.set(apiModel.id, { apiModel, name: model.name, model, legacyId })
       }

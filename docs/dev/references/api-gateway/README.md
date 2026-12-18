@@ -257,11 +257,16 @@ separator and the owner's full id for manually added (UUID) providers (e.g.
 `12345678-…:model`). `~` is reserved — provider creation rejects ids containing
 it — so a later provider can never claim an advertised readable slug as its raw
 id, and the slug (a pure function of its owner) never moves when providers are
-added or disabled. The legacy opaque `providerId:apiModelId` address remains
+added or disabled. Renaming a provider changes the name prefix of newly
+advertised slugs, but a readable address saved before the rename keeps routing
+to the same owner: the segment's full-id suffix identifies the owner regardless
+of prefix. The legacy opaque `providerId:apiModelId` address likewise remains
 routable as an alias and stays stable for persistence, so existing clients keep
-working. Provider segments never contain `:` or `@` (native model ids keep
-their own punctuation after the first `:`), and the machine hostname never
-appears in the id.
+working; long-lived internal DeepSeek Harness sessions address models in this
+legacy form (matching their patch catalog) rather than the readable slug, so a
+rename cannot strand a running session. Provider segments never contain `:` or
+`@` (native model ids keep their own punctuation after the first `:`), and the
+machine hostname never appears in the id.
 
 Agent-specific routes share authentication, model resolution and protocol conversion
 with the standard gateway routes. The Grok Build route requests reasoning effort

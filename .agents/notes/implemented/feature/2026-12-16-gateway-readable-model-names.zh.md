@@ -14,7 +14,8 @@ Status: implemented
 
 - 稳定的 registry id 原样通过（`openai:gpt-4o`），内置地址永不变化。
 - 不透明 UUID（手动添加）服务商解析为 slug 化名称、保留分隔符 `~` 与去掉连字符的完整归属 id（`Work Provider` → `work-provider~fae1d7524c88412092424968c74847b2:Qwen3-32B`）。完整 id 后缀对每个服务商唯一，可读 slug 之间不会冲突。
-- `~` 是保留命名空间：服务商创建（API schema 与 `ProviderService.create`）拒绝包含 `~` 的 id，后续创建的服务商永远无法把已公布的可读 slug 认领为自己的原始 id。在恢复的旧数据库中若原始 id 与可读 slug 相同（校验引入前），slug 映射优先认领可读 slug（原始服务商加后缀），解析器对含 `~` 的分段仅经 slug 映射解析（永不精确查找，原始 id 认领者永不会赢得映射未分配给它的分段），且此类认领者在目录中的 `legacyId` 回退为其可读地址而非有歧义的原始分段——两种情况下已公布地址的归属都不变。
+- `~` 是保留命名空间：服务商创建（API schema 与 `ProviderService.create`）拒绝包含 `~` 的 id，后续创建的服务商永远无法把已公布的可读 slug 认领为自己的原始 id。在恢复的旧数据库中若原始 id 与可读 slug 相同（校验引入前），slug 映射优先认领可读 slug（原始服务商加后缀），解析器对含 `~` 的分段仅经 slug 映射解析（永不精确查找，原始 id 认领者永不会赢得映射未分配给它的分段），且此类认领者在目录中的 `legacyId` 回退为其可读地址而非有歧义的原始分段——两种情况下已公布地址的归属都不变。当 slug 映射完全未认领某个 `~` 分段时，解析器（及 DeepSeek Harness 选择器）回退到分段的归属后缀（服务商完整 id），使服务商改名前已保存的可读地址仍路由到同一归属；无完整 UUID 后缀的分段仍被拒绝。
+- 长生命周期的 DeepSeek Harness 会话在内部以旧版形式寻址模型（启动目标、凭据范围、经目录 `legacyId` 写入的补丁目录、live 切换目标），从不用可读 slug：服务商改名不会使运行中的会话失效，也不会破坏 live 切换的精确匹配。可读 slug 仍是外部 `/v1/models` 的拼写；其他内部消费者本就使用旧版形式。
 - 目录与解析器通过窄投影（仅 id/名称/preset）使用同一全量服务商集合（含已禁用）构建 slug 映射，每请求不再水合全部服务商。
 - 旧版不透明 `providerId:apiModelId` 地址作为别名永久可路由；`resolveGatewayModelAddress` 接受两种分段并始终解析到真实服务商记录。响应对象回显客户端请求的分段（可读或旧版）加规范模型 id。
 - 服务商分段永不包含 `:` 或 `@`（原生模型 id 在第一个 `:` 之后保留其自身标点），hostname 永不出现在 id 中。`api_gateway.models` 额外暴露 `legacyId`（相同时省略），以便 UI 仍能通过之前复制的 id 找到模型。
@@ -22,15 +23,15 @@ Status: implemented
 
 ## 备选方案
 
-逐模型用户自定义显示名已推迟：它需要 schema 与迁移，而服务商 slug 已解决报告的不透明问题。`provider/model` 的 `/` 分隔形式被否决，因为 `/` 已出现在 apiModelId 中（Fireworks、Antigravity 路径），且各方言都按首个 `:` 切分地址。按服务商持久化 slug 已推迟：保留分隔符命名空间（创建服务商时强制）使确定性 slug 无需迁移即不可认领。DeepSeek Harness 网关目标使用与目录相同的可读 slug，保证 live 切换精确匹配；其余内部与文件型消费者继续写旧版地址，该地址依然有效。
+逐模型用户自定义显示名已推迟：它需要 schema 与迁移，而服务商 slug 已解决报告的不透明问题。`provider/model` 的 `/` 分隔形式被否决，因为 `/` 已出现在 apiModelId 中（Fireworks、Antigravity 路径），且各方言都按首个 `:` 切分地址。按服务商持久化 slug 已推迟：保留分隔符命名空间（创建服务商时强制）使确定性 slug 无需迁移即不可认领。DeepSeek Harness 网关目标与其补丁目录使用旧版地址（而非可读 slug），保证 live 切换精确匹配且运行中的会话在服务商改名后仍有效；其余内部与文件型消费者同样写旧版地址，该地址依然有效。
 
 ## 后果
 
-服务商改名会改变其可读 id，复制过旧可读 id 的客户端需重新复制；旧版 UUID 地址继续有效。内置地址与之前字节一致。模型 id 不暴露 hostname；hostname 仅保留在配对/LAN 负载中。
+服务商改名会改变新公布可读 id 的名称前缀；此前复制的可读 id 仍通过完整 id 后缀路由到同一归属，旧版 UUID 地址继续有效。内置地址与之前字节一致。模型 id 不暴露 hostname；hostname 仅保留在配对/LAN 负载中。
 
 ## 验证
 
-- AC1 — `src/main/features/apiGateway/utils/__tests__/models.test.ts`（5 个 `#27432` 用例）：UUID 服务商展示为 `mlx-serve~fae1d7524c88412092424968c74847b2:Qwen3-32B` 且 `legacyId` 为 `<uuid>:Qwen3-32B`；两种形式解析到同一模型；后续服务商原始 id 与已公布可读 slug 相同时，目录与解析阶段 slug 仍归原服务商（认领者加后缀并可通过该后缀访问，其 `legacyId` 为加后缀地址），slug 映射未认领的 `~` 分段被拒绝而非精确匹配认领者原始 id；所有 id 均不含 `@`。
+- AC1 — `src/main/features/apiGateway/utils/__tests__/models.test.ts`（6 个 `#27432` 用例）：UUID 服务商展示为 `mlx-serve~fae1d7524c88412092424968c74847b2:Qwen3-32B` 且 `legacyId` 为 `<uuid>:Qwen3-32B`；两种形式解析到同一模型；后续服务商原始 id 与已公布可读 slug 相同时，目录与解析阶段 slug 仍归原服务商（认领者加后缀并可通过该后缀访问，其 `legacyId` 为加后缀地址），slug 映射未认领且无完整 UUID 归属后缀的 `~` 分段被拒绝而非精确匹配认领者原始 id；服务商改名前已保存的可读地址仍解析到同一归属；所有公布的服务商分段均不含 `@`，而含 `@` 的原生模型 id（例如 `claude-fable-5@default`）原样保留并可往返解析。DeepSeek Harness 的 UUID 服务商启动用例锁定了原生模型、凭据范围与补丁目录统一采用改名不变的旧版地址；渲染层选择器用例识别改名前的会话分段。
 - AC2 — `src/shared/utils/__tests__/apiGateway.test.ts`（slug 用例）：UUID 识别、slug 安全性（不含 `:`/`@`）、稳定 id 原样通过、完整归属后缀绑定、可读分段识别、后续服务商认领 slug 与新增排序靠前兄弟时 slug 不移动、首个冒号解析。`providers` schema 用例拒绝新服务商 id 中的 `~`；`ProviderService.create` 用例在服务边界拒绝并覆盖 `listProviderIdentities`。
 - 回归 — `routes.integration.test.ts` + `ApiGatewayService.test.ts` + `proxyStream.parse.test.ts` + `anthropicAgent.integration.test.ts`：205 项通过；`models.test.ts` + `ProviderService.create.test.ts` + `DeepSeekHarnessService.test.ts`：85 项通过；shared 套件：31 项通过；`ApiGatewayPanel.test.tsx`：7 项通过；`gatewayModel.test.ts`：7 项通过；DeepSeek IPC handler + create 套件：13 项通过。`typecheck:node` 与 `typecheck:web`：干净。
 - `pnpm docs:check`、`pnpm i18n:check` 与相关文件的 `oxlint`：干净。未运行 Electron smoke（见 PR 说明的缺口）。
