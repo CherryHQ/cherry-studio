@@ -1,5 +1,5 @@
 import { MockUseDataApiUtils } from '@test-mocks/renderer/useDataApi'
-import { render, screen, waitFor } from '@testing-library/react'
+import { act, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { createInstance } from 'i18next'
 import { I18nextProvider } from 'react-i18next'
@@ -51,7 +51,13 @@ function run(id: string, values: Partial<AgentTaskRunListItem>): AgentTaskRunLis
   }
 }
 
-function runList(items: AgentTaskRunListItem[], showTask: boolean, instance = i18n) {
+function runList(
+  items: AgentTaskRunListItem[],
+  showTask: boolean,
+  instance = i18n,
+  onViewProcess = vi.fn(),
+  onViewConversation = vi.fn()
+) {
   return (
     <I18nextProvider i18n={instance}>
       <TaskRunList
@@ -63,8 +69,8 @@ function runList(items: AgentTaskRunListItem[], showTask: boolean, instance = i1
         loading={false}
         onRetry={vi.fn()}
         onLoadMore={vi.fn()}
-        onViewConversation={vi.fn()}
-        onViewProcess={vi.fn()}
+        onViewConversation={onViewConversation}
+        onViewProcess={onViewProcess}
       />
     </I18nextProvider>
   )
@@ -185,6 +191,64 @@ it.each(['silent', 'relayed'])('reveals a clipped %s summary on keyboard focus a
   if (kind === 'relayed') expect(onViewConversation).toHaveBeenCalledWith(item, 'conv')
   else expect(onViewConversation).not.toHaveBeenCalled()
   expect(item.result).toBe(summary)
+})
+
+it.each(['process', 'conversation', 'silent'])('keeps the focused %s run across summary resizes', async (kind) => {
+  const user = userEvent.setup()
+  const summary = 'Checked the scheduled reports and archived completed items. '.repeat(3).trim()
+  const item = run('first', {
+    result: summary,
+    sessionId: kind === 'silent' ? null : 'session',
+    ...(kind === 'conversation' && { report: 'relayed', reportSessionId: 'conv' })
+  })
+  const next = run('next', { sessionId: 'next-session', startedAt: '2026-01-01T00:00:00Z' })
+  const onViewProcess = vi.fn()
+  const onViewConversation = vi.fn()
+  let scrollHeight = 60
+  let resize: () => void
+  using height = vi.spyOn(Element.prototype, 'clientHeight', 'get')
+  using scroll = vi.spyOn(Element.prototype, 'scrollHeight', 'get')
+  const BaseObserver = ResizeObserver
+  using observer = vi.spyOn(globalThis, 'ResizeObserver')
+  height.mockReturnValue(40)
+  scroll.mockImplementation(function (this: Element) {
+    return this.textContent === summary ? scrollHeight : 20
+  })
+  observer.mockImplementation(
+    class extends BaseObserver {
+      constructor(private callback: ResizeObserverCallback) {
+        super(callback)
+      }
+      observe(target: Element) {
+        if (target.textContent === summary) resize = () => this.callback([], this)
+      }
+    }
+  )
+  render(runList([item, next], true, i18n, onViewProcess, onViewConversation))
+  await user.tab()
+  const row = document.activeElement
+  expect(row).toHaveTextContent(summary)
+  expect((await screen.findByRole('tooltip')).textContent).toBe(summary)
+
+  for (const size of [40, 60, 40]) {
+    scrollHeight = size
+    act(() => resize())
+    expect.soft(row).toHaveFocus()
+    if (kind !== 'silent') {
+      await user.keyboard('{Enter}')
+      if (kind === 'conversation') expect(onViewConversation).toHaveBeenCalledWith(item, 'conv')
+      else expect(onViewProcess).toHaveBeenCalledWith(item)
+      onViewConversation.mockClear()
+      onViewProcess.mockClear()
+    }
+    if (size === 40) await waitFor(() => expect(screen.queryByRole('tooltip')).not.toBeInTheDocument())
+  }
+
+  await user.keyboard('{ArrowDown}')
+  const nextButton = screen.getByRole('button', { name: /next/ })
+  expect(nextButton).toHaveFocus()
+  await user.keyboard('{Home}')
+  expect(kind === 'silent' ? nextButton : row).toHaveFocus()
 })
 
 // Tabbing through up to 500 rows to reach Load more was the failure this guards against.

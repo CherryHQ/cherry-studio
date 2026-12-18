@@ -211,6 +211,8 @@ function TaskRunRow({
   )
 
   const showDetail = !!detail && truncated
+  // Keep a focused silent row in the group until focus moves away, even if the summary now fits.
+  const [silentFocused, setSilentFocused] = useState(false)
   const row = open ? (
     <Button
       variant="ghost"
@@ -219,18 +221,24 @@ function TaskRunRow({
       {content}
     </Button>
   ) : (
-    <div className="flex items-start gap-2.5 rounded-lg px-2.5 py-2 focus-visible:bg-resource-list-row-hover">
+    <div
+      className="flex items-start gap-2.5 rounded-lg px-2.5 py-2 focus-visible:bg-resource-list-row-hover"
+      onFocus={() => setSilentFocused(true)}
+      onBlur={(event) => {
+        if (document.activeElement !== event.currentTarget) setSilentFocused(false)
+      }}>
       {content}
     </div>
   )
 
   return (
     <div ref={ref} className={cn('flex flex-col rounded-lg transition-colors duration-700', flash && 'bg-primary/10')}>
-      {open || showDetail ? (
+      {open || showDetail || silentFocused ? (
         <Tooltip
           asChild
           content={detail}
-          isDisabled={!showDetail}
+          // Disabling the tooltip remounts its trigger and drops keyboard focus.
+          isOpen={showDetail ? undefined : false}
           placement="bottom-start"
           className="max-h-60 max-w-md overflow-y-auto whitespace-pre-wrap break-words">
           <RovingFocusGroup.Item asChild focusable>
