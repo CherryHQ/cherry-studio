@@ -15,6 +15,7 @@ export const managementPlugin = {
   skills: ['cherry-agent-management'],
   runtimeOnly: true,
   hostMcp: {
+    interactiveOnly: true,
     promptTools: ['create_agent', 'create_assistant', 'update_agent'],
     name: CHERRY_MCP_SERVER.ASSISTANT,
     tools: ['create_agent', 'create_assistant', 'update_agent']

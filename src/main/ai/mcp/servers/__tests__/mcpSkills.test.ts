@@ -3,23 +3,24 @@ import { serveStdio } from '@modelcontextprotocol/server/stdio'
 import { setupTestDatabase } from '@test-helpers/db'
 import { connectMcpTestClient } from '@test-helpers/mcp/client'
 import { createMcpSkillsFixture } from '@test-helpers/mcpSkills'
-import { callKeyOf, createPiTestGate } from '@test-helpers/piTestSupport'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import * as z from 'zod'
 
 import { application } from '@application'
+import { callKeyOf, createPiTestGate } from '@test-helpers/piTestSupport'
 import { agentTable } from '@data/db/schemas/agent'
 import { agentMcpServerTable } from '@data/db/schemas/assistantRelations'
 import { agentService } from '@data/services/AgentService'
+import { sessionToolAccess } from '@data/services/McpAccessService'
 import { mcpServerService } from '@data/services/McpServerService'
 import { ClientMcpConnection } from '@main/ai/mcp/connections/ClientMcpConnection'
 import type { McpConnection } from '@main/ai/mcp/connections/McpConnection'
 import { McpCatalogService } from '@main/ai/mcp/McpCatalogService'
 import { McpRuntimeService } from '@main/ai/mcp/McpRuntimeService'
-import { evaluateClaudeToolGuards } from '@main/ai/runtime/claudeCode/guardRules'
+import { CLAUDE_TOOL_GUARD_RULES, claudeMcpAccess } from '@main/ai/runtime/claudeCode/guardRules'
 import { createPiInteractionPorts } from '@main/ai/runtime/piDurable/piBehaviorHost'
-import { listBuiltinToolPolicies, toMcpRuntimeName } from '@main/ai/toolApproval/builtinToolPolicy'
 import { toolApprovalRegistry } from '@main/ai/toolApproval/ToolApprovalRegistry'
+import { evaluateToolGuards } from '@main/ai/toolApproval/toolGuards'
 import { BaseService } from '@main/core/lifecycle'
 import type { AgentPermissionMode } from '@shared/data/api/schemas/agents'
 import type { McpSkillPermission } from '@shared/data/types/mcpServer'
@@ -123,10 +124,7 @@ describe('remote skills MCP tools', () => {
         getPermissionMode: () => mode,
         getInteractionState: () => ({ currentTurn: 'interactive', userResponse: 'stream' }),
         isDisabled: () => false,
-        autoApprovedTools: new Set(listBuiltinToolPolicies({ approval: 'auto' }).map(toMcpRuntimeName)),
-        approvalRequiredTools: new Set(listBuiltinToolPolicies({ approval: 'required' }).map(toMcpRuntimeName)),
-        nonBypassableApprovalTools: new Set(),
-        delegationTools: new Set()
+        getMcpAccess: (name, input) => sessionToolAccess('skills', name.replace(/^mcp__skills__/, ''), input)
       },
       toolCallIdentity: async () => ({ toolCallId: 'read' }),
       emit: (event) => {
@@ -161,21 +159,21 @@ describe('remote skills MCP tools', () => {
       expect(mcpServerService.getById(serverId).skillPermissions).toEqual({ [fixture.uri]: permission })
       for (const mode of ['default', 'auto', 'bypassPermissions'] as const) {
         for (const name of ['mcp__skills__load_mcp_skill', 'mcp__skills__read_mcp_skill_file']) {
-          const decision = await evaluateClaudeToolGuards(
-            {
-              toolName: name,
-              input: { server_id: serverId, skill_uri: fixture.uri },
-              permissionMode: mode,
-              builtinRole: undefined,
-              mountedServers: new Set(['skills']),
-              pluginDirectories: new Map(),
-              cwd: '/tmp',
-              agentDataPath: '/tmp/agent',
-              isDisabled: () => false,
-              interaction: { currentTurn: 'interactive', userResponse: 'stream' }
-            },
-            () => undefined
-          )
+          const input = { server_id: serverId, skill_uri: fixture.uri }
+          const mountedServers = new Set(['skills'])
+          const decision = await evaluateToolGuards(CLAUDE_TOOL_GUARD_RULES, {
+            toolName: name,
+            input,
+            mcpAccess: claudeMcpAccess(name, mountedServers, input),
+            permissionMode: mode,
+            builtinRole: undefined,
+            mountedServers,
+            pluginDirectories: new Map(),
+            cwd: '/tmp',
+            agentDataPath: '/tmp/agent',
+            isDisabled: () => false,
+            interaction: { currentTurn: 'interactive', userResponse: 'stream' }
+          })
           expect(decision?.effect).toBe(
             permission === 'disabled'
               ? 'deny'

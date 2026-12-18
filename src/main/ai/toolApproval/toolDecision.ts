@@ -8,12 +8,12 @@ type ToolCategory = 'read' | 'edit' | 'meta' | 'other'
 /** C10, C11: what the host knows about one call. */
 export type ApprovalHostFacts = {
   readonly category: ToolCategory
-  readonly mcp?: McpSourceToolAccess
+  readonly mcp?: McpSourceToolAccess & { readOnly?: boolean }
   readonly readOnly?: boolean
   readonly disabled: boolean
   readonly autoApproved: boolean
   readonly approvalRequired: boolean
-  readonly nonBypassable: boolean
+  readonly nonBypassable?: boolean
   readonly withinAllowedRoots: boolean
   /** Why the SQLite guard blocks this call, when it does. */
   readonly sqliteGuard?: string
@@ -113,7 +113,7 @@ export function decideApproval(
         host.autoApproved ||
         mode === 'auto' ||
         (interaction.currentTurn === 'headless' && interaction.autoApproveHeadlessTools === true),
-      readOnly: host.readOnly,
+      readOnly: host.mcp.readOnly ?? host.readOnly,
       explicitAsk: host.approvalRequired
     })
   const autoAllowed = host.autoApproved && !host.approvalRequired

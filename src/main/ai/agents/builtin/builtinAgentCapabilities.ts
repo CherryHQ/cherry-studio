@@ -12,7 +12,6 @@
  */
 import { GEN_UI_TOOL_NAME } from '@cherrystudio/gen-ui-protocol'
 import { type AssistantToolName, DEFAULT_ASSISTANT_TOOL_NAMES } from '@main/ai/toolApproval/assistantToolNames'
-import { CHERRY_MCP_SERVER } from '@main/ai/toolApproval/builtinToolPolicy'
 import type { SandboxOverlay } from '@main/ai/toolApproval/sandboxPolicy'
 import {
   isCherryToolEnabled,
@@ -27,6 +26,7 @@ import { getAgentConfigToolKind } from '@shared/ai/agentConfigToolKind'
 import { BROWSER_TOOL_GROUP } from '@shared/ai/browserTools'
 import { BUILTIN_AGENT_ROLE, type BuiltinAgentRole, isProtectedBuiltinAgentRole } from '@shared/ai/builtinAgent'
 import { COMPUTER_USE_TOOL_GROUP } from '@shared/ai/computerUseTools'
+import { CHERRY_MCP_SERVER } from '@shared/ai/tools/cherryToolIdentity'
 import { AGENT_TYPES, type AgentEntity, type AgentType } from '@shared/data/api/schemas/agents'
 
 /**

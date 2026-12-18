@@ -550,7 +550,7 @@ export function registerAgentManagement(
       {
         title: 'Update configuration',
         description:
-          'Change your own settings: avatar, description, instructions, model, permission mode, skills, knowledge bases, MCP servers, built-in tools, reply language. Pass only the fields to change; the user approves every call.',
+          'Change your own settings: avatar, description, instructions, model, permission mode, skills, knowledge bases, MCP servers, built-in tools, reply language. Pass only the fields to change.',
         inputSchema: SelfUpdateToolInputSchema,
         outputSchema: AgentConfigToolOutputSchema
       },

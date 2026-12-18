@@ -5,10 +5,10 @@ import { mcpServerHandlers } from '@data/api/handlers/mcpServers'
 import { mcpToolTable } from '@data/db/schemas/mcpTool'
 import { agentGlobalSkillService } from '@data/services/AgentGlobalSkillService'
 import { builtinPluginService } from '@data/services/BuiltinPluginService'
+import { sessionToolAccess } from '@data/services/McpAccessService'
 import { mcpServerService } from '@data/services/McpServerService'
 import { pluginComponentService } from '@data/services/PluginComponentService'
 import { pluginInstallationService } from '@data/services/PluginInstallationService'
-import { findBuiltinToolPolicy } from '@main/ai/toolApproval/builtinToolPolicy'
 import { initializeBuiltinPlugins } from '@main/services/plugins/builtinAgentPlugins'
 import type { ComponentChange, McpComponentAccess } from '@shared/data/api/schemas/mcpServers'
 
@@ -74,7 +74,7 @@ describe('built-in plugin presets', () => {
     const restored = await patch({ kind: 'server', server, enabled: true })
     expect(restored.disabledSkills).toEqual(['cherry-knowledge-base'])
     expect(restored.servers[server].toolSettings.kb_manage.autoApprove).toBe(true)
-    expect(findBuiltinToolPolicy('mcp__cherry-tools__kb_manage', new Set([server]))?.approval).toBe('auto')
+    expect(sessionToolAccess('cherry-tools', 'kb_manage')?.approval).toBe('auto')
     expect(mcpServerService.list({}).items).toHaveLength(0)
     await patch({ ...approval, value: null })
     await patch({ kind: 'skill', name: 'cherry-knowledge-base', enabled: true })
@@ -92,7 +92,7 @@ describe('built-in plugin presets', () => {
       disabledServers: ['mcp'],
       tools: { hostMcp: { update_agent: { autoApprove: true } } }
     })
-    expect(findBuiltinToolPolicy('mcp__assistant__update_agent', new Set(['assistant']))?.approval).toBe('auto')
+    expect(sessionToolAccess('assistant', 'update_agent')?.approval).toBe('auto')
     await endpoint.PATCH({ params: { ...params, id: owner }, body: { ...change, value: null } })
     expect((await read(owner)).servers.assistant.toolSettings.update_agent.autoApprove).toBe(false)
   })

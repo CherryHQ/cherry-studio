@@ -11,6 +11,7 @@ import { skillService } from '@main/ai/skills/SkillService'
 import { t } from '@main/i18n'
 import { withComponentPreferences } from '@main/services/plugins/builtin/mcpPreferences'
 import { assertPluginEnabled, skillManagerPlugin, isBuiltinEnabled } from '@main/services/plugins/builtinAgentPlugins'
+import { remoteSkillTools } from '@shared/ai/tools/mcpSourcePolicy'
 import { resolveMcpSourceSkillAccess } from '@shared/ai/tools/mcpSourcePolicy'
 import { buildGithubSkillResult, searchSkillMarketplaces } from '@shared/utils/skillMarketplace'
 
@@ -204,7 +205,7 @@ export function createSkillsServer(agentId: string, sessionId?: string): McpServ
       return { entry, content: file }
     }
     server.registerTool(
-      'list_mcp_skills',
+      remoteSkillTools.list,
       {
         title: 'List MCP skills',
         description:
@@ -254,7 +255,7 @@ export function createSkillsServer(agentId: string, sessionId?: string): McpServ
       }
     )
     server.registerTool(
-      'load_mcp_skill',
+      remoteSkillTools.load,
       {
         title: 'Load MCP skill',
         description:
@@ -267,7 +268,7 @@ export function createSkillsServer(agentId: string, sessionId?: string): McpServ
       }
     )
     server.registerTool(
-      'read_mcp_skill_file',
+      remoteSkillTools.read,
       {
         title: 'Read MCP skill file',
         description:

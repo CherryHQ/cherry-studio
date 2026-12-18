@@ -1,7 +1,7 @@
 /**
  * The Claude Code guard table — every cross-cutting conduct rule the runtime enforces on the
- * PreToolUse plane, in one place. Adding cross-cutting policy means adding a row here; fixed
- * per-tool approval belongs to the structured builtin-tool policy registry, and a rule that only
+ * PreToolUse plane, in one place. Adding cross-cutting policy means adding a row here; per-tool
+ * approval comes from the mounted MCP settings, and a rule that only
  * one Agent needs belongs to that Agent (see `builtinAgentGuardRules`).
  *
  * Severity-sorted: deny rules precede ask rules so the fold in `evaluateToolGuards` surfaces the
@@ -16,14 +16,9 @@
 import path from 'node:path'
 
 import { isGenUiToolName } from '@cherrystudio/gen-ui-protocol'
+import { sessionToolAccess, sessionToolNames } from '@data/services/McpAccessService'
 import { BUILTIN_AGENT_TOOL_GUARD_RULES } from '@main/ai/agents/builtin/builtinAgentGuardRules'
 import { resolveBrowserToolPermission } from '@main/ai/toolApproval/browserToolPolicy'
-import {
-  findBuiltinToolPolicy,
-  listBuiltinToolPolicies,
-  resolveDelegationApproval,
-  toMcpRuntimeName
-} from '@main/ai/toolApproval/builtinToolPolicy'
 import {
   type CommandCheck,
   checkCommand,
@@ -31,13 +26,11 @@ import {
   isReadOnlyCommand
 } from '@main/ai/toolApproval/commandPolicy'
 import { detectGlobalInstall, detectMiseMutation } from '@main/ai/toolApproval/dependencyGuard'
-import { decideCatalogTool } from '@main/ai/toolApproval/mcpAccess'
 import {
   isAllowedInReadonlyEventTurn,
   READONLY_EVENT_TURN_BLOCK_REASON
 } from '@main/ai/toolApproval/readonlyEventPolicy'
 import {
-  evaluateToolGuards,
   type GuardHit,
   SANDBOX_ESCAPE_GUARD_RULE,
   type ToolGuardContext,
@@ -47,7 +40,8 @@ import { evaluateUserDataSqliteGuard, USER_DATA_SQLITE_GUARD_REASON } from '@mai
 import { GEN_UI_SUBAGENT_DENIAL } from '@main/ai/tools/genUi'
 import { t } from '@main/i18n'
 import { claudeToolRequiresUserInteraction } from '@shared/ai/claudecode/toolRegistry'
-import type { Tool } from '@shared/ai/tool'
+import { buildRawMcpToolName } from '@shared/ai/tools/cherryToolIdentity'
+import { parseFunctionCallToolName } from '@shared/ai/tools/mcpToolName'
 import { imageExts } from '@shared/utils/file'
 
 import { BASH_NO_PROGRESS_HARD_THRESHOLD } from './bashNoProgress'
@@ -65,13 +59,6 @@ export const SHELL_PLAN_DENIAL =
 export const CLAUDE_FILE_WRITE_TOOLS: ReadonlySet<string> = new Set(['Edit', 'MultiEdit', 'NotebookEdit', 'Write'])
 export const GLOBAL_INSTALL_UNATTENDED_DENIAL =
   'Global package installation requires approval and cannot run without a responder. Retry interactively or use Full Access.'
-/**
- * Session-delegation twin of {@link HEADLESS_INTERACTIVE_TOOL_DENIAL}: tells delivered Agents the
- * call did not run under the one-hop interactive-turn ceiling and points completion replies at
- * normal assistant output.
- */
-export const CROSS_SESSION_DELEGATION_HEADLESS_DENIAL =
-  'Cross-Session delegation (session_send, session_create, agent_delegate) requires an interactive user turn and is denied in delivery-, channel-, or scheduled-triggered turns. The tool call did not run; do not retry it in this turn. If this turn was started by a delivery with reply policy "completion", your final assistant output is returned to the sender automatically — write your answer as normal output instead.'
 export const WORKSPACE_PATH_FIELDS = {
   Edit: 'file_path',
   Glob: 'path',
@@ -82,14 +69,25 @@ export const WORKSPACE_PATH_FIELDS = {
   Write: 'file_path'
 } as const
 
-/**
- * Runtime boundary format for the snapshot's auto-allow exceptions. The maintained source is the
- * structured policy registry; an entry counts only while its MCP server is mounted.
- */
-export function approvalRequiredRuntimeNames(mountedServers: ReadonlySet<string>): readonly string[] {
-  return listBuiltinToolPolicies({ mountedServers })
-    .filter(({ approval }) => approval !== 'auto')
-    .map(toMcpRuntimeName)
+export function claudeMcpAccess(
+  runtimeName: string,
+  mountedServers: ReadonlySet<string>,
+  input?: Readonly<Record<string, unknown>>
+) {
+  const parts = parseFunctionCallToolName(runtimeName)
+  if (!parts || !mountedServers.has(parts.serverPart)) return undefined
+  return sessionToolAccess(parts.serverPart, parts.toolPart, input)
+}
+
+// The SDK needs explicit names: a prefix would silently allow future tools.
+export function claudeMcpToolNames(mountedServers: ReadonlySet<string>) {
+  const auto: string[] = [],
+    prompt: string[] = []
+  for (const [server, name] of sessionToolNames(mountedServers)) {
+    const access = sessionToolAccess(server, name)
+    if (access?.enabled) (access.approval === 'auto' ? auto : prompt).push(buildRawMcpToolName(server, name))
+  }
+  return { auto, prompt }
 }
 
 function shellCommand(ctx: ToolGuardContext): string | undefined {
@@ -158,11 +156,6 @@ const bashRepeatWithoutProgress = (ctx: ToolGuardContext): GuardHit | null => {
   // Hard tier only: the soft tier (a one-shot warning at BASH_NO_PROGRESS_THRESHOLD) lives in the
   // hook plane, the same split as skill-dependency's deny/advisory halves.
   return run !== undefined && run >= BASH_NO_PROGRESS_HARD_THRESHOLD ? { evidence: String(run) } : null
-}
-
-const matchesRequiredApproval = (ctx: ToolGuardContext, bypassApproval: 'lift' | 'enforce'): GuardHit | null => {
-  const policy = findBuiltinToolPolicy(ctx.toolName, ctx.mountedServers, ctx.input)
-  return policy?.approval === 'required' && policy.bypassApproval === bypassApproval ? {} : null
 }
 
 /** Claude Code's shell tools; on Windows it may run PowerShell instead of Git Bash. */
@@ -241,7 +234,9 @@ const CROSS_CUTTING_TOOL_GUARD_RULES: readonly ToolGuardRule[] = [
   {
     id: 'disabled-tool',
     bypassBehavior: 'enforce',
-    match: { when: (ctx) => (ctx.isDisabled(ctx.toolName) ? {} : null) },
+    match: {
+      when: (ctx) => (ctx.isDisabled(ctx.toolName) || ctx.mcpAccess?.enabled === false ? {} : null)
+    },
     effect: 'deny',
     reason: (_hit, ctx) => `The ${ctx.toolName} tool is disabled for this agent.`
   },
@@ -347,35 +342,18 @@ const CROSS_CUTTING_TOOL_GUARD_RULES: readonly ToolGuardRule[] = [
     reason: 'AskUserQuestion requires a live user response.'
   },
   {
-    id: 'delegation-approval',
-    bypassBehavior: 'enforce',
+    id: 'interactive-mcp-only',
     match: {
-      when: (ctx) =>
-        findBuiltinToolPolicy(ctx.toolName, ctx.mountedServers)?.approval === 'delegation' &&
-        resolveDelegationApproval(ctx.permissionMode, ctx.interaction) !== 'allow'
-          ? {}
-          : null
+      when: (ctx) => (ctx.mcpAccess?.interactiveOnly ? {} : null)
     },
-    effect: 'ask',
-    reason: (_hit, ctx) => `The ${ctx.toolName} tool requires approval in this permission mode.`,
-    // Delegation cannot be answered by "proceed without asking the user".
-    headless: { predicate: 'either', reason: CROSS_SESSION_DELEGATION_HEADLESS_DENIAL }
+    headless: { predicate: 'either', reason: HEADLESS_INTERACTIVE_TOOL_DENIAL }
   },
   {
-    id: 'non-bypassable-approval',
-    bypassBehavior: 'enforce',
-    match: { when: (ctx) => matchesRequiredApproval(ctx, 'enforce') },
-    effect: 'ask',
-    reason: (_hit, ctx) => `The ${ctx.toolName} tool requires live per-call user approval.`,
-    headless: { predicate: 'responder-unavailable', reason: HEADLESS_INTERACTIVE_TOOL_DENIAL }
-  },
-  {
-    // The explicit per-call approval list (kb_manage / generate_image / cli_install + mounted
-    // assistant tools). The snapshot's auto-allow exceptions come from the same registry entries, so
-    // acceptEdits / default safe-tools never auto-pierce it; bypassPermissions is the one opt-out.
     id: 'approval-required',
     bypassBehavior: 'skipInteractiveEffect',
-    match: { when: (ctx) => matchesRequiredApproval(ctx, 'lift') },
+    match: {
+      when: (ctx) => (ctx.mcpAccess?.approval === 'prompt' ? {} : null)
+    },
     effect: 'ask',
     reason: (_hit, ctx) => `The ${ctx.toolName} tool requires per-call user approval.`,
     headless: {
@@ -406,20 +384,3 @@ export const CLAUDE_TOOL_GUARD_RULES: readonly ToolGuardRule[] = [
   ...CROSS_CUTTING_TOOL_GUARD_RULES,
   ...BUILTIN_AGENT_TOOL_GUARD_RULES
 ]
-
-/** Claude can skip canUseTool. Apply the same live MCP decision at the hook boundary. */
-export async function evaluateClaudeToolGuards(ctx: ToolGuardContext, resolve: (toolName: string) => Tool | undefined) {
-  const guard = await evaluateToolGuards(CLAUDE_TOOL_GUARD_RULES, ctx)
-  if (guard?.effect === 'deny') return guard
-  const source = decideCatalogTool(
-    resolve(ctx.toolName),
-    ctx.toolName,
-    ctx.input ?? {},
-    ctx.permissionMode,
-    ctx.interaction
-  )
-  if (source?.kind === 'block') return { effect: 'deny' as const, ruleId: 'mcp-access', reason: source.reason }
-  if (source?.kind === 'ask')
-    return { effect: 'ask' as const, ruleId: 'mcp-access', reason: 'This MCP tool requires approval.' }
-  return guard
-}

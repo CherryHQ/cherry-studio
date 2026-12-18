@@ -2,18 +2,17 @@ import { realpath } from 'node:fs/promises'
 import path from 'node:path'
 
 import { application } from '@application'
+import type { ApprovalHostFacts } from '@main/ai/toolApproval/toolDecision'
 import type { JsonValue } from '@cherrystudio/agent-runtime'
 import { isGenUiToolName } from '@cherrystudio/gen-ui-protocol'
 import { BUILTIN_AGENT_TOOL_GUARD_RULES } from '@main/ai/agents/builtin/builtinAgentGuardRules'
 import { resolveBrowserToolPermission } from '@main/ai/toolApproval/browserToolPolicy'
 import { checkCommand, commandContextChangedReason } from '@main/ai/toolApproval/commandPolicy'
 import { detectGlobalInstall, detectMiseMutation } from '@main/ai/toolApproval/dependencyGuard'
-import { resolveMcpSkillToolAccess } from '@main/ai/toolApproval/mcpAccess'
 import {
   isAllowedInReadonlyEventTurn,
   READONLY_EVENT_TURN_BLOCK_REASON
 } from '@main/ai/toolApproval/readonlyEventPolicy'
-import type { ApprovalHostFacts } from '@main/ai/toolApproval/toolDecision'
 import type { ToolGuardInteractionState } from '@main/ai/toolApproval/toolGuards'
 import { evaluateToolGuards, runsInSandbox, SANDBOX_ESCAPE_GUARD_RULE } from '@main/ai/toolApproval/toolGuards'
 import { evaluateUserDataSqliteGuard, normalizePiNativePathInput } from '@main/ai/toolApproval/userDataSqliteGuard'
@@ -33,15 +32,17 @@ export interface PiApprovalContext {
   getInteractionState(): ToolGuardInteractionState
   getPermissionMode(): AgentPermissionMode | undefined
   isDisabled(toolName: string): boolean
-  autoApprovedTools: ReadonlySet<string>
-  approvalRequiredTools: ReadonlySet<string>
-  nonBypassableApprovalTools: ReadonlySet<string>
-  delegationTools: ReadonlySet<string>
   builtinRole?: string
-  getExternalMcpAccess?(toolName: string): McpSourceToolAccess | undefined
+  getMcpAccess?(
+    name: string,
+    input: Readonly<Record<string, unknown>>
+  ): (McpSourceToolAccess & { interactiveOnly?: boolean; external?: boolean }) | undefined
   /** Contained `bash` calls run in the connection's shell sandbox. */
   sandboxed?: boolean
 }
+
+export const MCP_MANUAL_APPROVAL_UNATTENDED_DENIAL =
+  'This MCP tool requires manual approval in MCP settings and cannot run in an unattended turn. Turn on Auto Approve for this tool in MCP settings so unattended runs can use it when the agent permission mode allows, or retry interactively.'
 
 const BEHAVIOR_META_TOOLS = new Set([
   'AskUserQuestion',
@@ -54,7 +55,7 @@ const BEHAVIOR_META_TOOLS = new Set([
   'stop_subagent'
 ])
 
-/** Gather environment facts; Main evaluates them against live session restrictions. */
+/** Gather environment facts; the shared behavior gate decides whether the call may run. */
 export async function readPiApprovalFacts(
   ctx: PiApprovalContext,
   name: string,
@@ -70,6 +71,7 @@ export async function readPiApprovalFacts(
       : 'other'
   const interaction = ctx.getInteractionState()
   const mode = ctx.getPermissionMode() ?? 'default'
+  const access = ctx.getMcpAccess?.(name, input)
   const terminal =
     name === 'terminal_send' && typeof input.terminal_id === 'string'
       ? application
@@ -87,6 +89,7 @@ export async function readPiApprovalFacts(
   const disabled =
     ctx.isDisabled(name) ||
     browser === 'deny' ||
+    access?.enabled === false ||
     (name === 'terminal_send' &&
       ((!terminalCommand && !blockInput) ||
         !terminal ||
@@ -141,6 +144,9 @@ export async function readPiApprovalFacts(
     readonlyEventTurn && !isAllowedInReadonlyEventTurn(name, category) ? READONLY_EVENT_TURN_BLOCK_REASON : undefined
   const mandatoryBlock =
     readonlyEventBlock ??
+    (access?.interactiveOnly && (interaction.currentTurn === 'headless' || interaction.userResponse === 'unavailable')
+      ? 'This MCP tool requires an interactive user turn.'
+      : undefined) ??
     (call.fromSubagent && isGenUiToolName(name)
       ? GEN_UI_SUBAGENT_DENIAL
       : commandPolicy?.effect === 'deny'
@@ -148,16 +154,13 @@ export async function readPiApprovalFacts(
         : guard?.effect === 'deny'
           ? guard.reason
           : undefined)
-  const skillAccess = resolveMcpSkillToolAccess(name, input)
-  const mcp = skillAccess ?? ctx.getExternalMcpAccess?.(name)
   const policyAsk = commandPolicy?.effect === 'ask'
   return {
     category,
     disabled,
-    ...(mcp && { mcp, readOnly: !!skillAccess }),
-    autoApproved: !!skillAccess || browser === 'allow' || ctx.autoApprovedTools.has(name),
-    approvalRequired: (!skillAccess && ctx.approvalRequiredTools.has(name)) || policyAsk || guard?.effect === 'ask',
-    nonBypassable: ctx.nonBypassableApprovalTools.has(name),
+    ...(access && { mcp: access }),
+    autoApproved: browser === 'allow' || (!access?.external && access?.approval === 'auto'),
+    approvalRequired: policyAsk || guard?.effect === 'ask',
     withinAllowedRoots:
       (category === 'read' || category === 'edit') &&
       (await isToolPathInsideAllowedRoots(
@@ -188,14 +191,6 @@ export async function readPiApprovalFacts(
             context: commandPolicy.context,
             changedReason: commandContextChangedReason()
           }
-        }
-      : {}),
-    ...(ctx.delegationTools.has(name)
-      ? {
-          delegation:
-            interaction.currentTurn === 'headless' || interaction.userResponse === 'unavailable'
-              ? ('unattended' as const)
-              : ('interactive' as const)
         }
       : {})
   }

@@ -4,11 +4,19 @@ import { agentGlobalSkillService } from '@data/services/AgentGlobalSkillService'
 import { builtinPluginService } from '@data/services/BuiltinPluginService'
 import { mcpServerService } from '@data/services/McpServerService'
 import {
+  allowsBuiltinComponent,
   builtinServerKey,
   builtinToolDefaults,
   builtinAgentPlugins,
   pluginAutoApproval
 } from '@main/services/plugins/builtinAgentPlugins'
+import { MCP_TASK_TOOL_NAMES } from '@shared/ai/builtinTools'
+import { CHERRY_MCP_SERVER } from '@shared/ai/tools/cherryToolIdentity'
+import {
+  remoteSkillTools,
+  resolveMcpSourceSkillAccess,
+  type McpSourceToolAccess
+} from '@shared/ai/tools/mcpSourcePolicy'
 import { DataApiErrorFactory } from '@shared/data/api/errors'
 import type { ComponentChange, McpComponentAccess } from '@shared/data/api/schemas/mcpServers'
 
@@ -93,5 +101,43 @@ export function resolveMcpAccess(source: string, id: string, change?: ComponentC
         ]
       })
     )
+  }
+}
+
+export function* sessionToolNames(mounted: ReadonlySet<string>) {
+  for (const { serverName, toolName } of builtinToolDefaults.values()) {
+    if (mounted.has(serverName)) yield [serverName, toolName] as const
+  }
+  if (mounted.has(CHERRY_MCP_SERVER.CHERRY_TOOLS))
+    for (const name of MCP_TASK_TOOL_NAMES) yield [CHERRY_MCP_SERVER.CHERRY_TOOLS, name] as const
+  if (mounted.has(CHERRY_MCP_SERVER.SKILLS))
+    for (const name of Object.values(remoteSkillTools)) yield [CHERRY_MCP_SERVER.SKILLS, name] as const
+}
+
+// Host tasks and remote skill reads have no owning plugin. Reads are scoped to a URI.
+export function sessionToolAccess(
+  server: string,
+  name: string,
+  input?: Readonly<Record<string, unknown>>
+): (McpSourceToolAccess & { interactiveOnly?: boolean }) | undefined {
+  if (server === CHERRY_MCP_SERVER.SKILLS) {
+    if (name === remoteSkillTools.list) return { enabled: true, approval: 'auto' }
+    if (name === remoteSkillTools.load || name === remoteSkillTools.read) {
+      if (typeof input?.server_id !== 'string' || typeof input.skill_uri !== 'string')
+        return { enabled: true, approval: 'prompt' }
+      const source = mcpServerService.findByIdOrName(input.server_id)
+      return source?.id === input.server_id && source.isActive
+        ? resolveMcpSourceSkillAccess(source, input.skill_uri)
+        : { enabled: false, approval: 'prompt' }
+    }
+  }
+  if (server === CHERRY_MCP_SERVER.CHERRY_TOOLS && MCP_TASK_TOOL_NAMES.some((tool) => tool === name))
+    return { enabled: true, approval: 'auto' }
+  const preset = builtinToolDefaults.get(server + '/' + name)
+  if (!preset) return undefined
+  return {
+    enabled: allowsBuiltinComponent(server, name),
+    approval: pluginAutoApproval(server, name) ? 'auto' : 'prompt',
+    interactiveOnly: preset.interactiveOnly
   }
 }

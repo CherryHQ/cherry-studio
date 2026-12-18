@@ -18,6 +18,7 @@ export const collaborationPlugin = {
   skills: ['cherry-agent-collaboration'],
   runtimeOnly: true,
   mcp: {
+    interactiveOnly: true,
     promptTools: [SESSION_CREATE_TOOL_NAME, AGENT_DELEGATE_TOOL_NAME, SESSION_SEND_TOOL_NAME],
     register: 'registerAgentCollaboration',
     name: CHERRY_MCP_SERVER.CHERRY_TOOLS,

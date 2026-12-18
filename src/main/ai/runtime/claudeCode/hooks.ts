@@ -15,18 +15,13 @@ import type { HookCallback, HookJSONOutput } from '@anthropic-ai/claude-agent-sd
 
 import { application } from '@application'
 import { loggerService } from '@logger'
-import {
-  CHERRY_MCP_SERVER,
-  findBuiltinToolPolicy,
-  resolveDelegationApproval,
-  toMcpRuntimeName
-} from '@main/ai/toolApproval/builtinToolPolicy'
-import { runsInSandbox } from '@main/ai/toolApproval/toolGuards'
+import { evaluateToolGuards, runsInSandbox } from '@main/ai/toolApproval/toolGuards'
 import { MOVE_TO_TRASH_TOOL_NAME } from '@main/ai/tools/moveToTrash'
 import { SAVE_ATTACHMENT_TOOL_NAME } from '@main/ai/tools/saveAttachment'
+import { CHERRY_MCP_SERVER, buildRawMcpToolName } from '@shared/ai/tools/cherryToolIdentity'
 
 import { BASH_NO_PROGRESS_HARD_THRESHOLD, BASH_NO_PROGRESS_THRESHOLD, BASH_RUN_BREAK_TOOLS } from './bashNoProgress'
-import { evaluateClaudeToolGuards } from './guardRules'
+import { CLAUDE_TOOL_GUARD_RULES, claudeMcpAccess } from './guardRules'
 import { createClaudeCodeIdentityHooks } from './identityHooks'
 import { sandboxEscapeGuidance } from './sandboxSettings'
 import { checkSkillRuntimeDependencies, SKILL_TOOL_NAME } from './skillDependencies'
@@ -39,8 +34,8 @@ const EXIT_PLAN_MODE_TOOL_NAME = 'ExitPlanMode'
 // the native edit tools, plus the assistant-files MCP tools (referenced by runtime name).
 const RUN_BREAK_TOOLS: ReadonlySet<string> = new Set([
   ...BASH_RUN_BREAK_TOOLS,
-  toMcpRuntimeName({ serverName: CHERRY_MCP_SERVER.ASSISTANT_FILES, toolName: SAVE_ATTACHMENT_TOOL_NAME }),
-  toMcpRuntimeName({ serverName: CHERRY_MCP_SERVER.ASSISTANT_FILES, toolName: MOVE_TO_TRASH_TOOL_NAME })
+  buildRawMcpToolName(CHERRY_MCP_SERVER.ASSISTANT_FILES, SAVE_ATTACHMENT_TOOL_NAME),
+  buildRawMcpToolName(CHERRY_MCP_SERVER.ASSISTANT_FILES, MOVE_TO_TRASH_TOOL_NAME)
 ])
 
 const sessionState = () => application.get('ClaudeCodeSessionStateService')
@@ -96,27 +91,25 @@ export function buildClaudeCodeHooks(ctx: ClaudeCodeHookContext): ClaudeCodeSett
     }
     const permissionMode = snapshot.getPermissionMode()
     const interaction = application.get('AgentSessionRuntimeService').getInteractionState(sessionId)
-    const decision = await evaluateClaudeToolGuards(
-      {
-        toolName,
-        input: toolInput,
-        permissionMode,
-        builtinRole: ctx.builtinRole,
-        mountedServers: ctx.mountedServers,
-        pluginDirectories: ctx.pluginDirectories,
-        cwd,
-        agentDataPath,
-        skillRoots: ctx.skillRoots,
-        signal: options?.signal,
-        supportsImages: ctx.supportsImages,
-        interaction,
-        fromSubagent: input.agent_id !== undefined,
-        sandboxed: ctx.sandboxed,
-        isDisabled: (name) => snapshot.isDisabled(name),
-        bashNoProgressRun: (command) => sessionState().getBashNoProgressRun(sessionId, command, input.agent_id)
-      },
-      (name) => snapshot.resolve(name)
-    )
+    const decision = await evaluateToolGuards(CLAUDE_TOOL_GUARD_RULES, {
+      toolName,
+      input: toolInput,
+      permissionMode,
+      builtinRole: ctx.builtinRole,
+      mountedServers: ctx.mountedServers,
+      mcpAccess: claudeMcpAccess(toolName, ctx.mountedServers, toolInput),
+      pluginDirectories: ctx.pluginDirectories,
+      cwd,
+      agentDataPath,
+      skillRoots: ctx.skillRoots,
+      signal: options?.signal,
+      supportsImages: ctx.supportsImages,
+      interaction,
+      fromSubagent: input.agent_id !== undefined,
+      sandboxed: ctx.sandboxed,
+      isDisabled: (name) => snapshot.isDisabled(name),
+      bashNoProgressRun: (command) => sessionState().getBashNoProgressRun(sessionId, command, input.agent_id)
+    })
     if (snapshot.permissionModePending || snapshot.getPermissionMode() !== permissionMode) {
       return {
         hookSpecificOutput: {
@@ -139,12 +132,6 @@ export function buildClaudeCodeHooks(ctx: ClaudeCodeHookContext): ClaudeCodeSett
         : {}
     }
     if (!decision) {
-      if (
-        findBuiltinToolPolicy(toolName, ctx.mountedServers)?.approval === 'delegation' &&
-        resolveDelegationApproval(snapshot.getPermissionMode(), interaction) === 'allow'
-      ) {
-        return { hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'allow' } }
-      }
       // Soft tier of the bash-repeat-no-progress guard (the hard deny is the guard rule): the
       // first call past the soft threshold is allowed with a one-shot warning so the model can
       // self-correct; exactly-at-threshold fires it once, before the run grows past it.

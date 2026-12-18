@@ -1,10 +1,10 @@
 import { createHash } from 'node:crypto'
 
-import { CHERRY_MCP_SERVER, toCherryBuiltinRuntimeName } from '@main/ai/toolApproval/builtinToolPolicy'
 import { t } from '@main/i18n'
 import { KB_LIST_TOOL_NAME, KB_READ_TOOL_NAME, KB_SEARCH_TOOL_NAME } from '@shared/ai/builtinTools'
 import { normalizePiDisabledToolId } from '@shared/ai/piBuiltinTools'
 import { LEGACY_DSH_TOOL_PREFIX } from '@shared/ai/retiredAgentRuntime'
+import { CHERRY_MCP_SERVER, buildCherryBuiltinMcpToolName } from '@shared/ai/tools/cherryToolIdentity'
 import { buildFunctionCallToolName } from '@shared/ai/tools/mcpToolName'
 
 export function resolvePiDisabledTools(
@@ -48,6 +48,6 @@ export function isPiToolDisabled(
     disabledTools.has(`${LEGACY_DSH_TOOL_PREFIX}${serverNamedTool}`) ||
     (serverId === CHERRY_MCP_SERVER.CHERRY_TOOLS &&
       (tool.name === KB_LIST_TOOL_NAME || tool.name === KB_READ_TOOL_NAME) &&
-      disabledTools.has(toCherryBuiltinRuntimeName(KB_SEARCH_TOOL_NAME)))
+      disabledTools.has(buildCherryBuiltinMcpToolName(KB_SEARCH_TOOL_NAME)))
   )
 }

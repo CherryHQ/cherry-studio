@@ -153,7 +153,13 @@ export function enabledRoleSkills(names: readonly string[] = []) {
 type BuiltinPlugin = (typeof builtinAgentPlugins)[number]
 type PluginWithMcp = Extract<BuiltinPlugin, { mcp: unknown }>
 const owners = new Map<string, PluginWithMcp[]>()
-type ToolPreset = { serverName: string; toolName: string; autoApprove: boolean; owner: string }
+type ToolPreset = {
+  serverName: string
+  toolName: string
+  autoApprove: boolean
+  owner: string
+  interactiveOnly: boolean
+}
 const defaults = new Map<string, ToolPreset>()
 export const builtinToolDefaults: ReadonlyMap<string, ToolPreset> = defaults
 const components = new Map<string, string>()
@@ -162,14 +168,20 @@ for (const plugin of builtinAgentPlugins) {
   if (!('mcp' in plugin)) continue
   for (const endpoint of [plugin.mcp, ...('hostMcp' in plugin ? [plugin.hostMcp] : [])]) {
     components.set(plugin.id + '/' + endpoint.name, endpoint === plugin.mcp ? 'mcp' : 'hostMcp')
+    const interactiveOnly = 'interactiveOnly' in endpoint && endpoint.interactiveOnly
     for (const tool of endpoint.tools) {
       const key = endpoint.name + '/' + tool
       const autoApprove = !('promptTools' in endpoint && endpoint.promptTools.some((name) => name === tool))
       const owner = 'sharedApprovalWith' in endpoint ? endpoint.sharedApprovalWith : plugin.id
       const previous = defaults.get(key)
-      if (previous && (previous.autoApprove !== autoApprove || previous.owner !== owner))
+      if (
+        previous &&
+        (previous.autoApprove !== autoApprove ||
+          previous.owner !== owner ||
+          previous.interactiveOnly !== interactiveOnly)
+      )
         throw new Error('Conflicting tool preset for ' + key)
-      defaults.set(key, { serverName: endpoint.name, toolName: tool, autoApprove, owner })
+      defaults.set(key, { serverName: endpoint.name, toolName: tool, autoApprove, owner, interactiveOnly })
       owners.set(key, [...(owners.get(key) ?? []), plugin])
     }
   }
