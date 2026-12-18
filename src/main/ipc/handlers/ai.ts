@@ -17,11 +17,13 @@ import { createBuiltinAssistantSession } from '@main/ai/agents/createBuiltinAssi
 import { createBuiltinSkillSession } from '@main/ai/agents/createBuiltinSkillSession'
 import { createBuiltinSupportSession } from '@main/ai/agents/createBuiltinSupportSession'
 import { childTimelines } from '@main/ai/agentSession/childTimelines'
+import { assertOrdinarySessionTopic, assertSessionAccess, ordinarySessionAccess } from '@main/ai/agentSession/paAccess'
 import { readToolResult } from '@main/ai/messages/toolResultRead'
 import { generateProfileStarters } from '@main/ai/profileStarters'
 import { AgentSessionForkError } from '@main/ai/runtime/fork'
 import { checkLocalAgent, listLocalAgentModels, readLocalAgentAccount } from '@main/ai/runtime/LocalRuntimeDriver'
 import { AiStreamAdmissionError, type MainDispatchRequest } from '@main/ai/streamManager'
+import { toolApprovalRegistry } from '@main/ai/toolApproval/ToolApprovalRegistry'
 import { openRequestPath } from '@main/services/file'
 import { protectLocalAgentEnvironment, resolveLocalAgentCredentials } from '@main/services/localAgentCredentials'
 import { detectLocalAgents, openLocalAgentTerminal, selectLocalAgentModel } from '@main/services/localRuntime'
@@ -74,6 +76,10 @@ async function exposeAiStreamAdmission<T>(op: () => Promise<T>): Promise<T> {
     }
     throw error
   }
+}
+
+function assertOrdinarySession(sessionId: string): void {
+  assertSessionAccess(sessionId, ordinarySessionAccess)
 }
 
 /**
@@ -179,17 +185,27 @@ async function exposeAgentSessionArchiveError<T>(operation: () => T | Promise<T>
 }
 
 export const aiHandlers: IpcHandlersFor<typeof aiRequestSchemas> = {
-  'ai.agent.delegation.read': async ({ originSessionId, requestId }) =>
-    application.get('AgentDelegationService').read(originSessionId, requestId),
-  'ai.agent.delegation.cancel': ({ originSessionId, requestId }) =>
-    application.get('AgentDelegationService').cancel(originSessionId, requestId),
+  'ai.agent.delegation.read': async ({ originSessionId, requestId }) => {
+    assertOrdinarySession(originSessionId)
+    return application.get('AgentDelegationService').read(originSessionId, requestId)
+  },
+  'ai.agent.delegation.cancel': ({ originSessionId, requestId }) => {
+    assertOrdinarySession(originSessionId)
+    return application.get('AgentDelegationService').cancel(originSessionId, requestId)
+  },
   'ai.agent.delegation.respond': async ({ originSessionId, requestId, approvalId, ...decision }, { senderId }) => {
     if (!senderId) return false
+    assertOrdinarySession(originSessionId)
     return application.get('AgentDelegationService').respond(originSessionId, requestId, approvalId, decision)
   },
-  'ai.agent.session.predict_prompt': (input) => application.get('AgentSessionRuntimeService').predictPrompt(input),
-  'ai.agent.session.abort_prediction': async ({ sessionId, requestId }) =>
-    application.get('AgentSessionRuntimeService').abortPromptPrediction(sessionId, requestId),
+  'ai.agent.session.predict_prompt': (input) => {
+    assertOrdinarySession(input.sessionId)
+    return application.get('AgentSessionRuntimeService').predictPrompt(input)
+  },
+  'ai.agent.session.abort_prediction': async ({ sessionId, requestId }) => {
+    assertOrdinarySession(sessionId)
+    return application.get('AgentSessionRuntimeService').abortPromptPrediction(sessionId, requestId)
+  },
   'ai.agent.import.prepare': async () => {
     const result = await dialog.showOpenDialog({
       properties: ['openFile'],
@@ -205,6 +221,8 @@ export const aiHandlers: IpcHandlersFor<typeof aiRequestSchemas> = {
   'ai.projection.attach': ({ target, subscriptionId }, { senderId }) => {
     const sender = senderWebContents(senderId)
     if (!sender || senderId === null) throw new Error('Projection subscription requires a window')
+    if (target.kind === 'topic') assertOrdinarySessionTopic(target.topicId)
+    else assertOrdinarySession(target.sessionId)
     const send = (update: ProjectionNotification) =>
       application.get('IpcApiService').send(senderId, 'ai.projection.changed', { subscriptionId, update })
     return target.kind === 'topic'
@@ -217,8 +235,10 @@ export const aiHandlers: IpcHandlersFor<typeof aiRequestSchemas> = {
     if (target.kind === 'topic') application.get('AiStreamManager').detachProjection(sender, subscriptionId)
     else childTimelines.subscriptions.detach(sender, subscriptionId)
   },
-  'ai.agent.child.message': ({ sessionId, contextId, text }) =>
-    application.get('AgentSessionRuntimeService').messageChild(sessionId, contextId, text),
+  'ai.agent.child.message': ({ sessionId, contextId, text }) => {
+    assertOrdinarySession(sessionId)
+    return application.get('AgentSessionRuntimeService').messageChild(sessionId, contextId, text)
+  },
   'ai.claude_code.binary.status': async () => application.get('ClaudeCodeBinaryService').getStatus(),
   'ai.claude_code.binary.ensure': async () => application.get('ClaudeCodeBinaryService').ensure(),
   'ai.claude_code.binary.retry': async () => application.get('ClaudeCodeBinaryService').ensure(true),
@@ -263,12 +283,14 @@ export const aiHandlers: IpcHandlersFor<typeof aiRequestSchemas> = {
     if (!senderId) throw new Error('ai.stream.open requires a managed window')
     const wc = senderWebContents(senderId)
     if (!wc) throw new Error('ai.stream.open requires a managed window')
+    assertOrdinarySessionTopic(request.topicId)
     const dispatchRequest: MainDispatchRequest = { ...request, interactionWindowId: senderId }
     return exposeAiStreamAdmission(() => application.get('AiStreamManager').dispatchCommand(dispatchRequest))
   },
   'ai.stream.attach': async (request, { senderId }) => {
     const wc = senderWebContents(senderId)
     if (!wc) throw new Error('ai.stream.attach requires a managed window')
+    assertOrdinarySessionTopic(request.topicId)
     return application.get('AiStreamManager').attach(wc, request)
   },
   'ai.stream.detach': async (request, { senderId }) => {
@@ -277,55 +299,79 @@ export const aiHandlers: IpcHandlersFor<typeof aiRequestSchemas> = {
     if (wc) application.get('AiStreamManager').detach(wc, request)
   },
   'ai.stream.abort': async ({ topicId }) => {
+    assertOrdinarySessionTopic(topicId)
     await application.get('AiStreamManager').abortAndDrain(topicId, 'user-requested')
   },
 
   // ── Composer follow-up queue — main memory is the authority; windows are editors/viewers. ──
   'ai.followups.enqueue': async (input, { senderId }) => {
     if (!senderId) throw new Error('ai.followups.enqueue requires a managed window')
+    assertOrdinarySessionTopic(input.topicId)
     return application.get('ComposerFollowupQueueService').enqueue(input, senderId)
   },
   'ai.followups.remove': async ({ topicId, id }, { senderId }) => {
     if (!senderId) throw new Error('ai.followups.remove requires a managed window')
+    assertOrdinarySessionTopic(topicId)
     return application.get('ComposerFollowupQueueService').remove(topicId, id)
   },
   'ai.followups.reorder': async ({ topicId, before, after }, { senderId }) => {
     if (!senderId) throw new Error('ai.followups.reorder requires a managed window')
+    assertOrdinarySessionTopic(topicId)
     return application.get('ComposerFollowupQueueService').reorder(topicId, before, after)
   },
   'ai.followups.set_paused': async ({ topicId, paused }, { senderId }) => {
     if (!senderId) throw new Error('ai.followups.set_paused requires a managed window')
+    assertOrdinarySessionTopic(topicId)
     return application.get('ComposerFollowupQueueService').setPaused(topicId, paused)
   },
   'ai.followups.send': ({ topicId, id }, { senderId }) => {
     if (!senderId) throw new Error('ai.followups.send requires a managed window')
+    assertOrdinarySessionTopic(topicId)
     return application.get('ComposerFollowupQueueService').send(topicId, id)
   },
   'ai.followups.begin_edit': async ({ topicId, id, outgoing }, { senderId }) => {
     if (!senderId) throw new Error('ai.followups.begin_edit requires a managed window')
+    assertOrdinarySessionTopic(topicId)
     return application.get('ComposerFollowupQueueService').beginEdit(topicId, id, senderId, outgoing)
   },
   'ai.followups.release_edit': async ({ topicId, id, consume }, { senderId }) => {
     if (!senderId) throw new Error('ai.followups.release_edit requires a managed window')
+    assertOrdinarySessionTopic(topicId)
     return application.get('ComposerFollowupQueueService').releaseEdit(topicId, id, senderId, { consume })
   },
 
   // ── Tool calls — deferred output lookup + approval decisions. ──
-  'ai.tool.get_result': readToolResult,
+  'ai.tool.get_result': (request) => {
+    assertOrdinarySessionTopic(request.topicId)
+    return readToolResult(request)
+  },
   // The continuation dispatch streams to the caller window, so it needs that window's WebContents.
-  'ai.tool.respond_approval': (payload, { senderId }) =>
-    application.get('AiService').respondToolApproval(payload, senderWebContents(senderId)),
+  'ai.tool.respond_approval': (payload, { senderId }) => {
+    const pending = toolApprovalRegistry.peek(payload.approvalId)
+    if (pending) assertOrdinarySession(pending.sessionId)
+    if (payload.topicId) assertOrdinarySessionTopic(payload.topicId)
+    return application.get('AiService').respondToolApproval(payload, senderWebContents(senderId))
+  },
 
   // ── Agent creation + session warm-connection lifecycle. ──
-  'ai.local_agents.select_session_model': ({ sessionId, modelId }) =>
-    application.get('AgentSessionRuntimeService').selectLocalSessionModel(sessionId, modelId),
-  'ai.local_agents.set_config_option': ({ sessionId, configId, value }) =>
-    application.get('AgentSessionRuntimeService').setLocalConfigOption(sessionId, configId, value),
-  'ai.local_agents.set_thought_level': ({ sessionId, configId, value, modelId }) =>
-    application.get('AgentSessionRuntimeService').setLocalThoughtLevel(sessionId, configId, value, modelId),
-  'ai.local_agents.session_info': async ({ sessionId }) =>
-    application.get('AgentSessionRuntimeService').getLocalSessionView(sessionId),
+  'ai.local_agents.select_session_model': ({ sessionId, modelId }) => {
+    assertOrdinarySession(sessionId)
+    return application.get('AgentSessionRuntimeService').selectLocalSessionModel(sessionId, modelId)
+  },
+  'ai.local_agents.set_config_option': ({ sessionId, configId, value }) => {
+    assertOrdinarySession(sessionId)
+    return application.get('AgentSessionRuntimeService').setLocalConfigOption(sessionId, configId, value)
+  },
+  'ai.local_agents.set_thought_level': ({ sessionId, configId, value, modelId }) => {
+    assertOrdinarySession(sessionId)
+    return application.get('AgentSessionRuntimeService').setLocalThoughtLevel(sessionId, configId, value, modelId)
+  },
+  'ai.local_agents.session_info': async ({ sessionId }) => {
+    assertOrdinarySession(sessionId)
+    return application.get('AgentSessionRuntimeService').getLocalSessionView(sessionId)
+  },
   'ai.local_agents.set_session_interactive': async ({ sessionId, active }, { senderId }) => {
+    assertOrdinarySession(sessionId)
     if (senderId)
       await application.get('AgentSessionRuntimeService').setLocalSessionInteractive(senderId, sessionId, active)
   },
@@ -433,8 +479,10 @@ export const aiHandlers: IpcHandlersFor<typeof aiRequestSchemas> = {
       ...(result.deletedSessionIds ? { deletedSessionIds: result.deletedSessionIds } : {})
     }
   },
-  'ai.agent.attachment_selections.list': ({ sessionId }) =>
-    application.get('AttachmentPresenceService').list(sessionId),
+  'ai.agent.attachment_selections.list': ({ sessionId }) => {
+    assertOrdinarySession(sessionId)
+    return application.get('AttachmentPresenceService').list(sessionId)
+  },
   'ai.agent.sessions.delete': ({ agentId }) =>
     exposeAgentSessionArchiveError(() => application.get('AgentLifecycleService').archiveAgentSessions(agentId)),
   'ai.agent.support_session.create': async () => ({ sessionId: createBuiltinSupportSession().id }),
@@ -450,6 +498,7 @@ export const aiHandlers: IpcHandlersFor<typeof aiRequestSchemas> = {
   },
   'ai.agent.skill_session.create': async ({ skillId }) => ({ sessionId: createBuiltinSkillSession(skillId).id }),
   'ai.agent.session.commands': async ({ sessionId, refresh }) => {
+    assertOrdinarySession(sessionId)
     if (refresh) await application.get('AgentSessionRuntimeService').refreshSessionCommands(sessionId)
   },
   'ai.agent.session.delete': async ({ sessionIds, permanent }) => {
@@ -493,6 +542,7 @@ export const aiHandlers: IpcHandlersFor<typeof aiRequestSchemas> = {
     application.get('AgentSessionRuntimeService').cancelSessionFork(operationId),
   'ai.agent.session.fork': async ({ sourceSessionId, messageId, targetEnvironment, operationId }) => {
     try {
+      assertOrdinarySession(sourceSessionId)
       return {
         sessionId: await application
           .get('AgentSessionRuntimeService')
@@ -503,7 +553,9 @@ export const aiHandlers: IpcHandlersFor<typeof aiRequestSchemas> = {
       const failure =
         error instanceof AgentSessionForkError || error instanceof AgentSessionForkSourceError
           ? error.reason
-          : undefined
+          : isDataApiResourceNotFoundError(error, 'Session')
+            ? 'source_missing'
+            : undefined
       const reason = isAgentSessionForkFailureReason(failure) ? failure : 'operation_failed'
       throw new IpcError(aiErrorCodes.AI_AGENT_SESSION_FORK_FAILED, reason, { reason })
     }
@@ -517,11 +569,16 @@ export const aiHandlers: IpcHandlersFor<typeof aiRequestSchemas> = {
   'ai.agent.workspace.delete': ({ workspaceId }) =>
     application.get('AgentLifecycleService').deleteWorkspace(workspaceId),
 
-  'ai.agent.session.edit_target': ({ sessionId, messageId }) =>
-    exposeAiStreamAdmission(() => application.get('AgentSessionRuntimeService').getEditTarget(sessionId, messageId)),
+  'ai.agent.session.edit_target': ({ sessionId, messageId }) => {
+    assertOrdinarySession(sessionId)
+    return exposeAiStreamAdmission(() =>
+      application.get('AgentSessionRuntimeService').getEditTarget(sessionId, messageId)
+    )
+  },
   'ai.agent.session.change_followups': async ({ topicId, change }, { senderId }) => {
     const sender = senderWebContents(senderId)
     if (!sender || sender.isDestroyed()) return false
+    assertOrdinarySessionTopic(topicId)
     const editor = 'token' in change ? followupEditOwner(sender) : undefined
     return exposeAiStreamAdmission(() =>
       application.get('AgentSessionRuntimeService').changeFollowups(topicId, change, editor)
@@ -531,6 +588,7 @@ export const aiHandlers: IpcHandlersFor<typeof aiRequestSchemas> = {
     exposeAiStreamAdmission(async () => {
       const wc = senderWebContents(senderId)
       if (!senderId || !wc) throw new Error('Edit and resend requires a managed window')
+      assertOrdinarySession(sessionId)
       try {
         return await application.get('AiStreamManager').dispatchCommand({
           ...input,
@@ -552,20 +610,30 @@ export const aiHandlers: IpcHandlersFor<typeof aiRequestSchemas> = {
     }),
 
   // ── Agent session runtime queries & commands. ──
-  'ai.agent.session.compact': ({ sessionId, generation, instructions }) =>
-    application.get('AgentSessionRuntimeService').compactSession(sessionId, generation, instructions),
-  'ai.agent.session.refresh_goal': ({ sessionId }) =>
-    application.get('AgentSessionRuntimeService').refreshSessionGoal(sessionId),
-  'ai.agent.session.run_slash_command': ({ sessionId, text, generation, commandName, contextId }, { senderId }) =>
-    application
+  'ai.agent.session.compact': ({ sessionId, generation, instructions }) => {
+    assertOrdinarySession(sessionId)
+    return application.get('AgentSessionRuntimeService').compactSession(sessionId, generation, instructions)
+  },
+  'ai.agent.session.refresh_goal': ({ sessionId }) => {
+    assertOrdinarySession(sessionId)
+    return application.get('AgentSessionRuntimeService').refreshSessionGoal(sessionId)
+  },
+  'ai.agent.session.run_slash_command': ({ sessionId, text, generation, commandName, contextId }, { senderId }) => {
+    assertOrdinarySession(sessionId)
+    return application
       .get('AgentSessionRuntimeService')
-      .runSlashCommand(sessionId, text, generation, senderId ?? undefined, commandName, contextId),
+      .runSlashCommand(sessionId, text, generation, senderId ?? undefined, commandName, contextId)
+  },
   'ai.agent.session.refresh_context_usage': async ({ sessionId }) => {
+    assertOrdinarySession(sessionId)
     application.get('AgentSessionRuntimeService').refreshContextUsageOnDemand(sessionId)
   },
-  'ai.agent.session.stop_background_task': ({ sessionId, taskId }) =>
-    application.get('AgentSessionRuntimeService').stopBackgroundTask(sessionId, taskId),
+  'ai.agent.session.stop_background_task': ({ sessionId, taskId }) => {
+    assertOrdinarySession(sessionId)
+    return application.get('AgentSessionRuntimeService').stopBackgroundTask(sessionId, taskId)
+  },
   'ai.agent.session.open_path': async ({ sessionId, path }) => {
+    assertOrdinarySession(sessionId)
     const workspacePath = getSessionWorkingDirectory(agentSessionService.getById(sessionId))
     await openRequestPath(path, AbsoluteFilePathSchema.safeParse(workspacePath).data, {
       channel: 'ai.agent.session.open_path'

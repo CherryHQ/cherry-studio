@@ -43,6 +43,7 @@ import type { ModelSchemas } from './models'
 import type { NoteSchemas } from './notes'
 import type { NotificationSchemas } from './notifications'
 import type { PaintingsSchemas } from './paintings'
+import type { PersonalAssistantSchemas } from './personalAssistant'
 import type { PinSchemas } from './pins'
 import type { PromptSchemas } from './prompts'
 import type { ProviderSchemas } from './providers'
@@ -85,6 +86,7 @@ export type ApiSchemas = AssertValidSchemas<
     TagSchemas &
     PromptSchemas &
     GroupSchemas &
+    PersonalAssistantSchemas &
     PinSchemas &
     AgentSchemas &
     ArtifactSchemas &

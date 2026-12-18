@@ -414,6 +414,11 @@ including concurrency preconditions, is part of its idempotency identity.
 | `agent.interactions.respond` | `{ commandId, sessionId, interactionId, expectedRevision, expectedExecutionId, inputDigest, response }`; legacy `decision` also accepted | `CommandReceipt` |
 | `agent.commands.get` | `{ commandId }` | `CommandReceipt` |
 
+Personal Assistant coordinator and worker sessions stay outside remote session
+discovery. Direct session, message and part reads apply the same
+[session visibility rules](agent-session-runtime.md#background-sessions-and-conversation-navigation).
+An ordinary conversation remains available even when the same Agent also runs a worker.
+
 The optional session-list `taskId` filter reads task-owned conversations independently
 of retained run history. It intersects with Agent/workspace filters and preserves
 visibility and pinned-first pagination. See [Task queries](../../../../packages/remote-protocol/README.md#task-queries)

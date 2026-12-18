@@ -28,7 +28,11 @@ import { application } from '@application'
 import { isAcceptedToolPart } from '@cherrystudio/agent-runtime'
 import { notifyDataApiDataChange } from '@data/dataApiDataChange'
 import { agentTable } from '@data/db/schemas/agent'
-import { agentSessionTable as sessionTable } from '@data/db/schemas/agentSession'
+import {
+  agentSessionTable as sessionTable,
+  ordinarySessionPurposeFilter,
+  visibleConversationFilter
+} from '@data/db/schemas/agentSession'
 import {
   type AgentSessionContextRow,
   type AgentSessionContextRuntimeKind,
@@ -2111,8 +2115,8 @@ export class AgentSessionMessageService {
         // Pin join order when streaming without FTS MATCH so SQLite walks agent_session_message_created_at_id_idx and early-exits.
         const sessionJoin =
           !hasIndexedFts && !query.sessionId
-            ? sql`CROSS JOIN agent_session s ON s.id = sm.session_id`
-            : sql`JOIN agent_session s ON s.id = sm.session_id`
+            ? sql`CROSS JOIN agent_session ON agent_session.id = sm.session_id`
+            : sql`JOIN agent_session ON agent_session.id = sm.session_id`
 
         // Reports show only as markers, so search leaves them and their forked copies out.
         return db.all<SessionMessageSearchRow>(sql`
@@ -2120,17 +2124,17 @@ export class AgentSessionMessageService {
             sm.id AS "rowId",
             sm.searchable_text AS "searchableText",
             sm.session_id AS "sessionId",
-            s.name AS "sessionName",
-            s.agent_id AS "agentId",
+            agent_session.name AS "sessionName",
+            agent_session.agent_id AS "agentId",
             a.name AS "agentName",
             sm.role,
             sm.created_at AS "createdAt"
           FROM agent_session_message sm
           ${ftsJoin}
           ${sessionJoin}
-          LEFT JOIN agent a ON a.id = s.agent_id
-          WHERE s.type = 'conversation' AND sm.searchable_text != ''
-            AND s.deleted_at IS NULL
+          LEFT JOIN agent a ON a.id = agent_session.agent_id
+          WHERE ${visibleConversationFilter} AND sm.searchable_text != ''
+            AND agent_session.deleted_at IS NULL
             AND json_extract(sm.data, '$.stagedFollowup') IS NULL
             AND ${messageSessionCondition}
             AND ${createdAtCondition}
@@ -2161,9 +2165,9 @@ export class AgentSessionMessageService {
   searchRanked(query: RankedSessionMessageSearchInput): SessionMessageContentSearchItem[] {
     const database = application.get('DbService').getDb()
     const limit = Math.min(Math.max(Math.trunc(query.limit ?? 20), 1), 100)
-    const agentCondition = query.agentId ? sql`s.agent_id = ${query.agentId}` : sql`1 = 1`
+    const agentCondition = query.agentId ? sql`agent_session.agent_id = ${query.agentId}` : sql`1 = 1`
     const addressableCondition = query.addressableOnly
-      ? sql`s.agent_id IS NOT NULL AND a.id IS NOT NULL AND a.deleted_at IS NULL`
+      ? sql`agent_session.agent_id IS NOT NULL AND a.id IS NOT NULL AND a.deleted_at IS NULL`
       : sql`1 = 1`
     const matchQuery = toFtsMatchQuery(query.q)
     const snippetTerms = [...extractMatchTerms(query.q), ...extractShortTerms(query.q)]
@@ -2197,17 +2201,17 @@ export class AgentSessionMessageService {
           sm.id AS "rowId",
           sm.searchable_text AS "searchableText",
           sm.session_id AS "sessionId",
-          s.name AS "sessionName",
-          s.agent_id AS "agentId",
+          agent_session.name AS "sessionName",
+          agent_session.agent_id AS "agentId",
           a.name AS "agentName",
           sm.role,
           sm.created_at AS "createdAt"
         FROM agent_session_message_fts
         JOIN agent_session_message sm ON sm.fts_rowid = agent_session_message_fts.rowid
-        JOIN agent_session s ON s.id = sm.session_id
-        LEFT JOIN agent a ON a.id = s.agent_id
-        WHERE s.type = 'conversation' AND agent_session_message_fts MATCH ${matchQuery}
-          AND s.deleted_at IS NULL
+        JOIN agent_session ON agent_session.id = sm.session_id
+        LEFT JOIN agent a ON a.id = agent_session.agent_id
+        WHERE ${visibleConversationFilter} AND agent_session_message_fts MATCH ${matchQuery}
+          AND agent_session.deleted_at IS NULL
           AND json_extract(sm.data, '$.stagedFollowup') IS NULL
           AND ${agentCondition}
           AND ${addressableCondition}
@@ -2226,18 +2230,18 @@ export class AgentSessionMessageService {
             sm.id AS "rowId",
             sm.searchable_text AS "searchableText",
             sm.session_id AS "sessionId",
-            s.name AS "sessionName",
-            s.agent_id AS "agentId",
+            agent_session.name AS "sessionName",
+            agent_session.agent_id AS "agentId",
             a.name AS "agentName",
             sm.role,
             sm.created_at AS "createdAt",
             bm25(agent_session_message_fts) AS "rankScore"
           FROM agent_session_message_fts
           JOIN agent_session_message sm ON sm.fts_rowid = agent_session_message_fts.rowid
-          JOIN agent_session s ON s.id = sm.session_id
-          LEFT JOIN agent a ON a.id = s.agent_id
-          WHERE s.type = 'conversation' AND agent_session_message_fts MATCH ${matchQuery}
-            AND s.deleted_at IS NULL
+          JOIN agent_session ON agent_session.id = sm.session_id
+          LEFT JOIN agent a ON a.id = agent_session.agent_id
+          WHERE ${visibleConversationFilter} AND agent_session_message_fts MATCH ${matchQuery}
+            AND agent_session.deleted_at IS NULL
             AND json_extract(sm.data, '$.stagedFollowup') IS NULL
             AND ${agentCondition}
             AND ${addressableCondition}
@@ -2270,17 +2274,17 @@ export class AgentSessionMessageService {
             sm.id AS "rowId",
             sm.searchable_text AS "searchableText",
             sm.session_id AS "sessionId",
-            s.name AS "sessionName",
-            s.agent_id AS "agentId",
+            agent_session.name AS "sessionName",
+            agent_session.agent_id AS "agentId",
             a.name AS "agentName",
             sm.role,
             sm.created_at AS "createdAt",
             length(sm.searchable_text) AS "textLen"
           FROM agent_session_message sm
-          JOIN agent_session s ON s.id = sm.session_id
-          LEFT JOIN agent a ON a.id = s.agent_id
-          WHERE s.type = 'conversation' AND ${agentCondition}
-            AND s.deleted_at IS NULL
+          JOIN agent_session ON agent_session.id = sm.session_id
+          LEFT JOIN agent a ON a.id = agent_session.agent_id
+          WHERE ${visibleConversationFilter} AND ${agentCondition}
+            AND agent_session.deleted_at IS NULL
             AND json_extract(sm.data, '$.stagedFollowup') IS NULL
             AND ${addressableCondition}
             AND ${sql.join(conditions, sql` AND `)}
@@ -4128,7 +4132,9 @@ export class AgentSessionMessageService {
       .select({ agentId: sessionTable.agentId, agentName: agentTable.name, sessionName: sessionTable.name })
       .from(sessionTable)
       .leftJoin(agentTable, and(eq(sessionTable.agentId, agentTable.id), isNull(agentTable.deletedAt)))
-      .where(and(eq(sessionTable.id, input.senderSessionId), isNull(sessionTable.deletedAt)))
+      .where(
+        and(eq(sessionTable.id, input.senderSessionId), ordinarySessionPurposeFilter, isNull(sessionTable.deletedAt))
+      )
       .limit(1)
       .all()
     if (!sender || sender.agentId !== input.senderAgentId || sender.agentName === null) {
@@ -4141,7 +4147,9 @@ export class AgentSessionMessageService {
     const [receiverSession] = tx
       .select({ agentId: sessionTable.agentId, sessionName: sessionTable.name })
       .from(sessionTable)
-      .where(and(eq(sessionTable.id, input.receiverSessionId), isNull(sessionTable.deletedAt)))
+      .where(
+        and(eq(sessionTable.id, input.receiverSessionId), ordinarySessionPurposeFilter, isNull(sessionTable.deletedAt))
+      )
       .limit(1)
       .all()
     if (!receiverSession) {

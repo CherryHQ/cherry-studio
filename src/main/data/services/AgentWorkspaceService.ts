@@ -6,7 +6,7 @@ import { v4 as uuidv4 } from 'uuid'
 import { application } from '@application'
 import { notifyDataApiDataChange } from '@data/dataApiDataChange'
 import { agentChannelTable } from '@data/db/schemas/agentChannel'
-import { agentSessionTable as sessionsTable } from '@data/db/schemas/agentSession'
+import { agentSessionTable as sessionsTable, ordinarySessionPurposeFilter } from '@data/db/schemas/agentSession'
 import { type AgentWorkspaceRow, agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
 import { jobScheduleTable } from '@data/db/schemas/job'
 import { defaultHandlersFor, withSqliteErrors } from '@data/db/sqliteErrors'
@@ -200,12 +200,12 @@ export class AgentWorkspaceService {
     const [{ total: sessionTotal }] = db
       .select({ total: count() })
       .from(sessionsTable)
-      .where(eq(sessionsTable.workspaceId, id))
+      .where(and(eq(sessionsTable.workspaceId, id), ordinarySessionPurposeFilter))
       .all()
     const sessions = db
       .select({ id: sessionsTable.id, name: sessionsTable.name })
       .from(sessionsTable)
-      .where(eq(sessionsTable.workspaceId, id))
+      .where(and(eq(sessionsTable.workspaceId, id), ordinarySessionPurposeFilter))
       .orderBy(desc(sessionsTable.lastActivityAt), asc(sessionsTable.id))
       .limit(AGENT_WORKSPACE_REFERENCE_PREVIEW_LIMIT)
       .all()
