@@ -13,7 +13,7 @@ import { agentTable } from '@data/db/schemas/agent'
 import { agentGlobalSkillTable } from '@data/db/schemas/agentGlobalSkill'
 import { agentSkillTable } from '@data/db/schemas/agentSkill'
 import { agentMcpServerTable } from '@data/db/schemas/assistantRelations'
-import { builtinPluginTable } from '@data/db/schemas/builtinPlugin'
+import { pluginTable } from '@data/db/schemas/plugin'
 import { agentGlobalSkillService } from '@data/services/AgentGlobalSkillService'
 import { builtinPluginService } from '@data/services/BuiltinPluginService'
 import { mcpServerService } from '@data/services/McpServerService'
@@ -592,7 +592,9 @@ describe('PluginManagerService (SQLite integration)', () => {
       expect(agentGlobalSkillService.getById(computer.id)?.isGlobalEnabled).toBe(false)
       await set('chat.gen_ui.enabled', true)
       await vi.waitFor(() => expect(registry.getRuntime('builtin.gen-ui').runtimeState).toBe('active'))
-      expect(await manager.getCatalogItem('builtin.gen-ui')).toMatchObject({ mcpServers: [{ key: 'render_ui' }] })
+      expect(await manager.getCatalogItem('builtin.gen-ui')).toMatchObject({
+        mcpServers: [{ key: 'mcp', tools: ['render_ui'] }]
+      })
       await manager.setEnabled('builtin.gen-ui', false)
       expect(values.get('chat.gen_ui.enabled')).toBe(false)
     } finally {
@@ -765,7 +767,7 @@ describe('PluginManagerService (SQLite integration)', () => {
     const saved = () =>
       dbh.db
         .select()
-        .from(builtinPluginTable)
+        .from(pluginTable)
         .all()
         .find((row) => row.id === id)?.enabled
     await manager._doInit()
@@ -1952,10 +1954,7 @@ describe('PluginManagerService (SQLite integration)', () => {
       orderKey: 'a0'
     })
 
-    const rawById = async (id: string) => {
-      const rows = await dbh.db.select().from(agentGlobalSkillTable)
-      return rows.find((r) => r.id === id)?.isEnabled
-    }
+    const rawById = (id: string) => pluginComponentService.getByTarget('skill', id)?.enabled
     const effectiveById = (id: string) => ({
       fromGet: agentGlobalSkillService.getById(id)?.isGlobalEnabled,
       fromList: agentGlobalSkillService.list().find((s) => s.id === id)?.isGlobalEnabled
@@ -1969,16 +1968,16 @@ describe('PluginManagerService (SQLite integration)', () => {
     expect(skillB).toBeDefined()
 
     // 1. Fresh install -> both skills raw true, effective true, both in list({ agentId })
-    expect(await rawById(skillA.id)).toBe(true)
-    expect(await rawById(skillB.id)).toBe(true)
+    expect(rawById(skillA.id)).toBe(true)
+    expect(rawById(skillB.id)).toBe(true)
     expect(effectiveById(skillA.id)).toEqual({ fromGet: true, fromList: true })
     expect(effectiveById(skillB.id)).toEqual({ fromGet: true, fromList: true })
     expect(agentSkillIds()).toEqual(expect.arrayContaining([skillA.id, skillB.id]))
 
     // 2. Individually disable A -> A raw false, effective false, absent from list({ agentId }); B unchanged
     agentGlobalSkillService.updateGlobalEnabled(skillA.id, false)
-    expect(await rawById(skillA.id)).toBe(false)
-    expect(await rawById(skillB.id)).toBe(true)
+    expect(rawById(skillA.id)).toBe(false)
+    expect(rawById(skillB.id)).toBe(true)
     expect(effectiveById(skillA.id)).toEqual({ fromGet: false, fromList: false })
     expect(effectiveById(skillB.id)).toEqual({ fromGet: true, fromList: true })
     expect(agentSkillIds()).not.toContain(skillA.id)
@@ -1986,8 +1985,8 @@ describe('PluginManagerService (SQLite integration)', () => {
 
     // 3. Disable parent plugin -> raw unchanged (false / true), both effective false, neither in list({ agentId })
     await manager.setEnabled('acme-tools', false)
-    expect(await rawById(skillA.id)).toBe(false)
-    expect(await rawById(skillB.id)).toBe(true)
+    expect(rawById(skillA.id)).toBe(false)
+    expect(rawById(skillB.id)).toBe(true)
     expect(effectiveById(skillA.id)).toEqual({ fromGet: false, fromList: false })
     expect(effectiveById(skillB.id)).toEqual({ fromGet: false, fromList: false })
     expect(agentSkillIds()).not.toContain(skillA.id)
@@ -1995,8 +1994,8 @@ describe('PluginManagerService (SQLite integration)', () => {
 
     // 4. Re-enable parent plugin -> A stays raw false / effective false / absent; B raw true / effective true / present
     await manager.setEnabled('acme-tools', true)
-    expect(await rawById(skillA.id)).toBe(false)
-    expect(await rawById(skillB.id)).toBe(true)
+    expect(rawById(skillA.id)).toBe(false)
+    expect(rawById(skillB.id)).toBe(true)
     expect(effectiveById(skillA.id)).toEqual({ fromGet: false, fromList: false })
     expect(effectiveById(skillB.id)).toEqual({ fromGet: true, fromList: true })
     expect(agentSkillIds()).not.toContain(skillA.id)
@@ -2005,22 +2004,22 @@ describe('PluginManagerService (SQLite integration)', () => {
     // 5. While parent disabled, disable B, then re-enable -> B raw false, effective false, absent
     await manager.setEnabled('acme-tools', false)
     agentGlobalSkillService.updateGlobalEnabled(skillB.id, false)
-    expect(await rawById(skillB.id)).toBe(false)
+    expect(rawById(skillB.id)).toBe(false)
     expect(effectiveById(skillB.id)).toEqual({ fromGet: false, fromList: false })
     expect(agentSkillIds()).not.toContain(skillB.id)
     await manager.setEnabled('acme-tools', true)
-    expect(await rawById(skillB.id)).toBe(false)
+    expect(rawById(skillB.id)).toBe(false)
     expect(effectiveById(skillB.id)).toEqual({ fromGet: false, fromList: false })
     expect(agentSkillIds()).not.toContain(skillB.id)
 
     // 6. While parent disabled, re-enable A, then re-enable parent -> A raw true, effective true, present
     await manager.setEnabled('acme-tools', false)
     agentGlobalSkillService.updateGlobalEnabled(skillA.id, true)
-    expect(await rawById(skillA.id)).toBe(true)
+    expect(rawById(skillA.id)).toBe(true)
     expect(effectiveById(skillA.id)).toEqual({ fromGet: false, fromList: false })
     expect(agentSkillIds()).not.toContain(skillA.id)
     await manager.setEnabled('acme-tools', true)
-    expect(await rawById(skillA.id)).toBe(true)
+    expect(rawById(skillA.id)).toBe(true)
     expect(effectiveById(skillA.id)).toEqual({ fromGet: true, fromList: true })
     expect(agentSkillIds()).toContain(skillA.id)
 
@@ -2037,9 +2036,9 @@ describe('PluginManagerService (SQLite integration)', () => {
     const skillC = v2Skills.find((s) => s.name === 'acme-audit')!
     expect(skillC).toBeDefined()
 
-    expect(await rawById(skillA.id)).toBe(true)
-    expect(await rawById(skillB.id)).toBe(false)
-    expect(await rawById(skillC.id)).toBe(true)
+    expect(rawById(skillA.id)).toBe(true)
+    expect(rawById(skillB.id)).toBe(false)
+    expect(rawById(skillC.id)).toBe(true)
     expect(effectiveById(skillA.id)).toEqual({ fromGet: false, fromList: false })
     expect(effectiveById(skillB.id)).toEqual({ fromGet: false, fromList: false })
     expect(effectiveById(skillC.id)).toEqual({ fromGet: false, fromList: false })
@@ -2048,9 +2047,9 @@ describe('PluginManagerService (SQLite integration)', () => {
     expect(agentSkillIds()).not.toContain(skillC.id)
 
     await manager.setEnabled('acme-tools', true)
-    expect(await rawById(skillA.id)).toBe(true)
-    expect(await rawById(skillB.id)).toBe(false)
-    expect(await rawById(skillC.id)).toBe(true)
+    expect(rawById(skillA.id)).toBe(true)
+    expect(rawById(skillB.id)).toBe(false)
+    expect(rawById(skillC.id)).toBe(true)
     expect(effectiveById(skillA.id)).toEqual({ fromGet: true, fromList: true })
     expect(effectiveById(skillB.id)).toEqual({ fromGet: false, fromList: false })
     expect(effectiveById(skillC.id)).toEqual({ fromGet: true, fromList: true })

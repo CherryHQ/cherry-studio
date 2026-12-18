@@ -1,12 +1,19 @@
 import { and, asc, eq } from 'drizzle-orm'
 
 import { application } from '@application'
+import { agentGlobalSkillTable } from '@data/db/schemas/agentGlobalSkill'
+import { mcpServerTable } from '@data/db/schemas/mcpServer'
 import {
   type PluginComponentKind,
   type PluginComponentRow,
   pluginComponentTable
 } from '@data/db/schemas/pluginComponent'
 import type { DbOrTx } from '@data/db/types'
+
+// Private role skills and temporarily absent bundled resources have no global skill row.
+export function bundledSkillTarget(pluginId: string, key: string) {
+  return pluginId + '/skill/' + key
+}
 
 export interface UpsertPluginComponentInput {
   readonly pluginId: string
@@ -176,9 +183,24 @@ export class PluginComponentService {
       return updated
     }
 
+    const enabled =
+      input.kind === 'mcp'
+        ? tx
+            .select({ enabled: mcpServerTable.isActive })
+            .from(mcpServerTable)
+            .where(eq(mcpServerTable.id, input.targetId))
+            .get()?.enabled
+        : input.kind === 'skill'
+          ? tx
+              .select({ enabled: agentGlobalSkillTable.isEnabled })
+              .from(agentGlobalSkillTable)
+              .where(eq(agentGlobalSkillTable.id, input.targetId))
+              .get()?.enabled
+          : undefined
     const [inserted] = tx
       .insert(pluginComponentTable)
       .values({
+        enabled,
         pluginId: input.pluginId,
         kind: input.kind,
         componentKey: input.componentKey,
@@ -220,6 +242,16 @@ export class PluginComponentService {
         targetId: entry.targetId,
         relativePath: entry.relativePath
       })
+    )
+  }
+
+  setEnabledByTargetTx(tx: DbOrTx, kind: PluginComponentKind, targetId: string, enabled: boolean) {
+    return (
+      tx
+        .update(pluginComponentTable)
+        .set({ enabled })
+        .where(and(eq(pluginComponentTable.kind, kind), eq(pluginComponentTable.targetId, targetId)))
+        .run().changes > 0
     )
   }
 

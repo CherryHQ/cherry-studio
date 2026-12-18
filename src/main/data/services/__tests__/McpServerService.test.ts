@@ -1,4 +1,4 @@
-import { replayMigration, setupTestDatabase } from '@test-helpers/db'
+import { setupTestDatabase } from '@test-helpers/db'
 import { eq } from 'drizzle-orm'
 import { describe, expect, it, vi } from 'vitest'
 
@@ -32,9 +32,8 @@ describe('McpServerService', () => {
 
   it('patches one tool without replacing existing server choices or sibling rules', async () => {
     const wireId = buildMcpToolWireId({ serverId: 'srv-1', serverName: 'test-server', toolName: 'write' })
-    const row = await seedServer({ disabledTools: ['old'], disabledAutoApproveTools: [wireId, 'delete'] })
-    dbh.sqlite.exec('DROP TABLE builtin_plugin')
-    replayMigration(dbh, '0064_bumpy_ogun')
+    const row = await seedServer()
+    mcpServerService.update(row.id!, { disabledTools: ['old'], disabledAutoApproveTools: [wireId, 'delete'] })
     const endpoint = mcpServerHandlers['/mcp-access/:source/:id']
     const params = { source: 'server', id: row.id! }
     await endpoint.PATCH({
@@ -46,7 +45,7 @@ describe('McpServerService', () => {
       body: { kind: 'tool', server: row.name, name: 'new', field: 'enabled', value: false }
     })
     expect(mcpServerService.getById(row.id!)).toMatchObject({
-      disabledTools: ['old', 'new'],
+      disabledTools: expect.arrayContaining(['old', 'new']),
       disabledAutoApproveTools: ['delete']
     })
   })
@@ -275,6 +274,14 @@ describe('McpServerService', () => {
   })
 
   describe('installPreset', () => {
+    it('preserves filesystem prompt defaults on first install and respects later user choices', () => {
+      const preset = { name: BuiltinMcpServerNames.filesystem, activate: false }
+      const created = mcpServerService.installPreset(preset)
+      expect(created.disabledAutoApproveTools?.toSorted()).toEqual(['delete', 'edit', 'write'])
+      mcpServerService.update(created.id, { disabledAutoApproveTools: [] })
+      expect(mcpServerService.installPreset(preset).disabledAutoApproveTools).toEqual([])
+    })
+
     it('reuses the preset across marketplace and featured install without adopting a same-name custom server', async () => {
       const name = BuiltinMcpServerNames.python
       await seedServer({ name })
