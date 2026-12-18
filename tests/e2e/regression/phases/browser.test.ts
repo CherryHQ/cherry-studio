@@ -15,6 +15,7 @@ import { captureMaskedScreenshot } from '../../../../scripts/e2e/regression/scre
 import { expect, test } from '../fixture'
 import { selectSidebarApp } from '../helpers/navigation'
 import { openSettingsSection } from '../helpers/settings'
+import { conversationLinkRouting } from '../scenarios/conversationLinkRouting'
 
 test(...caseDefinition('MP-122'), async ({ mainWindow: page }, testInfo) => {
   const attachScreenshot = async (name: string) => {
@@ -416,4 +417,9 @@ test(...caseDefinition('MP-125'), async ({ mainWindow: page }, testInfo) => {
   } finally {
     if (server.listening) await stop()
   }
+})
+
+test(...caseDefinition('MP-124'), async ({ app, mainWindow: page }, testInfo) => {
+  test.setTimeout(240_000)
+  await conversationLinkRouting(app, page, testInfo)
 })

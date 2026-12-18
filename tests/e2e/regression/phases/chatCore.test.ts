@@ -22,6 +22,7 @@ import { revealVirtualized } from '../helpers/virtualList'
 import { chatEfficiency } from '../scenarios/chatEfficiency'
 import { chatImageGeneration } from '../scenarios/chatImageGeneration'
 import { codeBlockToolbar } from '../scenarios/codeBlockToolbar'
+import { deleteMessageBranch } from '../scenarios/deleteMessageBranch'
 import { documentAttachments } from '../scenarios/documentAttachments'
 import { dragDropPasteAttachments } from '../scenarios/dragDropPasteAttachments'
 import { imageAttachments } from '../scenarios/imageAttachments'
@@ -33,6 +34,7 @@ import { messageTokenDetails } from '../scenarios/messageTokenDetails'
 import { polishPrompt } from '../scenarios/polishPrompt'
 import { searchAndFetch } from '../scenarios/searchAndFetch'
 import { searchChatMessages } from '../scenarios/searchChatMessages'
+import { textSelectionToolbar } from '../scenarios/textSelectionToolbar'
 
 test(...caseDefinition('MP-09'), async ({ app, mainWindow: page }, testInfo) => {
   test.setTimeout(6 * 60_000)
@@ -888,4 +890,13 @@ test(...caseDefinition('MP-39'), async ({ app, mainWindow }, testInfo) => {
 
 test(...caseDefinition('MP-40'), async ({ app, mainWindow }, testInfo) => {
   await codeBlockToolbar(app, mainWindow, testInfo)
+})
+
+test(...caseDefinition('MP-149'), async ({ app, mainWindow }, testInfo) => {
+  await textSelectionToolbar(app, mainWindow, testInfo)
+})
+
+test(...caseDefinition('MP-160'), async ({ app, mainWindow }, testInfo) => {
+  test.setTimeout(6 * 60_000)
+  await deleteMessageBranch(app, mainWindow, testInfo)
 })
