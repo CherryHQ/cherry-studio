@@ -1,4 +1,4 @@
-import { ChevronRight, Download, Loader2, Trash2 } from 'lucide-react'
+import { Check, ChevronRight, Loader2, Plus, Trash2 } from 'lucide-react'
 import { memo, type MouseEvent, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
@@ -86,14 +86,14 @@ const MarketplaceSkillCard = memo(function MarketplaceSkillCard({
     <MarketplaceCard
       name={name}
       description={description}
-      icon={<MarketplaceSkillIcon skill={skill} name={name} />}
+      icon={<MarketplaceSkillIcon skill={skill} />}
       onOpen={(event) => onOpen(skill, event)}
       action={
         <>
           <MarketplaceCardAction
-            label={complete ? uninstallLabel : installLabel}
-            done={complete}
+            className={complete ? 'hover:bg-destructive/10 hover:text-destructive' : undefined}
             aria-label={(complete ? uninstallLabel : installLabel) + ': ' + name}
+            title={complete ? uninstallLabel : installLabel}
             disabled={installDisabled}
             aria-busy={busy}
             onClick={(event) => {
@@ -101,13 +101,19 @@ const MarketplaceSkillCard = memo(function MarketplaceSkillCard({
               else if (!skill.subscription && skill.isCollection) onOpen(skill, event)
               else onInstall(skill)
             }}>
-            {busy ? <Loader2 className="animate-spin" /> : undefined}
+            {busy ? (
+              <Loader2 className="size-4 animate-spin" />
+            ) : complete ? (
+              <Check className="size-4" />
+            ) : (
+              <Plus className="size-4" />
+            )}
           </MarketplaceCardAction>
           {count > 0 && !complete ? (
             <MarketplaceCardAction
               className="hover:bg-destructive/10 hover:text-destructive"
-              label={uninstallLabel}
               aria-label={uninstallLabel + ': ' + name}
+              title={uninstallLabel}
               disabled={uninstallDisabled}
               onClick={() => onRequestUninstall(skill)}>
               <Trash2 className="size-4" />
@@ -122,13 +128,7 @@ const MarketplaceSkillCard = memo(function MarketplaceSkillCard({
             total: skill.membersKnown ? skill.members.length : '—'
           })}
         </span>
-      ) : (
-        <span className="mt-1 flex min-w-0 items-center gap-1 text-xs font-normal text-foreground-tertiary">
-          {skill.author ? <span className="mr-2.5 truncate">{skill.author}</span> : null}
-          <Download className="size-3 shrink-0" aria-hidden />
-          {(skill.downloads ?? 0).toLocaleString(language)}
-        </span>
-      )}
+      ) : null}
     </MarketplaceCard>
   )
 })
@@ -137,18 +137,12 @@ export function MarketplaceSkills({
   market,
   query,
   category = '',
-  categoryOf = (domain) => domain,
-  categoryOrder,
   preview = false,
   active
 }: {
   market: ReturnType<typeof useMarketplace>
   query: string
   category?: string
-  /** Maps a skill domain to the category it is listed under. */
-  categoryOf?: (domain: string) => string
-  /** Section order; sections follow the catalog order when omitted. */
-  categoryOrder?: readonly string[]
   preview?: boolean
   active: boolean
 }) {
@@ -320,30 +314,24 @@ export function MarketplaceSkills({
     return preparedSkills
       .filter(
         ({ skill, haystack }) =>
-          (preview || !category || categoryOf(skill.domain) === category) && (!search || haystack.includes(search))
+          (preview || !category || skill.domain === category) && (!search || haystack.includes(search))
       )
       .map(({ skill }) => skill)
-  }, [preparedSkills, query, category, categoryOf, preview])
+  }, [preparedSkills, query, category, preview])
   const sections = useMemo(() => {
     if (preview) return [{ key: '', title: undefined, items: filtered.slice(0, 6) }]
-    // The selected category pill already names the list, so it needs no heading.
-    if (category) return [{ key: category, title: undefined, items: filtered }]
-    const grouped = new Map<string, MarketplaceSkill[]>(categoryOrder?.map((key) => [key, []]))
+    const grouped = new Map<string, MarketplaceSkill[]>()
     for (const skill of filtered) {
-      const key = categoryOf(skill.domain)
-      const group = grouped.get(key) ?? []
+      const group = grouped.get(skill.domain) ?? []
       group.push(skill)
-      grouped.set(key, group)
+      grouped.set(skill.domain, group)
     }
-    return [...grouped]
-      .filter(([, skills]) => skills.length > 0)
-      .map(([domain, skills]) => ({
-        key: domain,
-        title: domain ? (MARKETPLACE_CATEGORY_KEYS[domain] ? t(MARKETPLACE_CATEGORY_KEYS[domain]) : domain) : undefined,
-        count: skills.length,
-        items: groupPackages(skills)
-      }))
-  }, [category, categoryOf, categoryOrder, filtered, preview, t])
+    return [...grouped].map(([domain, skills]) => ({
+      key: domain,
+      title: domain ? (MARKETPLACE_CATEGORY_KEYS[domain] ? t(MARKETPLACE_CATEGORY_KEYS[domain]) : domain) : undefined,
+      items: groupPackages(skills)
+    }))
+  }, [filtered, preview, t])
   const group = groupId
     ? sections.flatMap((s) => s.items).find((s): s is CuratedGroup => 'packages' in s && s.id === groupId)
     : undefined

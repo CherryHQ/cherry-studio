@@ -48,7 +48,7 @@ describe('McpServerCard', () => {
 
     render(<McpServerCard server={server} onEdit={vi.fn()} />)
 
-    expect(await screen.findByText(/\b1\.2\.3$/)).toBeInTheDocument()
+    expect(await screen.findByText('1.2.3')).toBeInTheDocument()
     expect(mocks.request).toHaveBeenCalledWith('mcp.server.get_version', { serverId: 'oauth-server', connect: false })
   })
 
@@ -58,11 +58,11 @@ describe('McpServerCard', () => {
     const server: McpServer = { id: 'plugin-server', name: 'Plugin', type: 'stdio', isActive: true }
 
     const { rerender } = render(<McpServerCard server={server} onEdit={vi.fn()} />)
-    expect(await screen.findByText(/\b1\.0\.0$/)).toBeInTheDocument()
+    expect(await screen.findByText('1.0.0')).toBeInTheDocument()
 
     mocks.runtimeStatus = { state: 'connected', lastCheckedAt: 200, lastError: undefined }
     rerender(<McpServerCard server={server} onEdit={vi.fn()} />)
-    expect(await screen.findByText(/\b1\.1\.0$/)).toBeInTheDocument()
+    expect(await screen.findByText('1.1.0')).toBeInTheDocument()
   })
 
   it('renders an explicit Sign in button when authRequired is set without triggering row navigation', async () => {

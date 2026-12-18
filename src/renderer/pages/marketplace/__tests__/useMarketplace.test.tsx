@@ -73,6 +73,7 @@ it('shows persisted skills immediately, refreshes them, and reuses the result wi
   const first = renderHook(() => useMarketplace(), { wrapper })
   expect(first.result.current.catalog.data).toEqual([skill])
   expect(first.result.current.catalog.isLoading).toBe(false)
+  expect(first.result.current.curatedCount).toBe(1)
 
   const updated = { ...skill, downloads: 25 }
   await act(async () => {

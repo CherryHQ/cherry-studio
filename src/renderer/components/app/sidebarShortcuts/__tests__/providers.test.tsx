@@ -90,7 +90,7 @@ describe('core sidebar shortcut providers', () => {
     expect(app.isActive?.(target, { url: '/app/usage' })).toBe(true)
   })
 
-  it('resolves the marketplace shortcut as Extensions with Plug icon and /app/marketplace* tab reuse', async () => {
+  it('resolves the marketplace shortcut as Extensions with Blocks icon and /app/marketplace* tab reuse', async () => {
     const app = provider('core.app')
     const target = createSidebarShortcutTarget('core.app', 'marketplace')
     expect(app.validate(target)).toBe(true)
@@ -120,7 +120,7 @@ describe('core sidebar shortcut providers', () => {
     expect(filesCall.matchesTab('/app/files')).toBe(false)
 
     const outline = render(<SidebarIcon icon="marketplace" size={16} />)
-    expect(outline.container.querySelector('svg.lucide-plug')).toBeInTheDocument()
+    expect(outline.container.querySelector('svg.lucide-blocks')).toBeInTheDocument()
 
     const active = render(<SidebarIcon icon="marketplace" active size={16} />)
     const activeSvg = active.container.querySelector('svg')!

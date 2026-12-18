@@ -1,4 +1,4 @@
-import { ExternalLink, Loader2 } from 'lucide-react'
+import { Check, ExternalLink, Loader2, Plus } from 'lucide-react'
 import type React from 'react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -16,7 +16,6 @@ import { toCreateMcpServerDto } from '@renderer/utils/mcpServerDraft'
 import { cn } from '@renderer/utils/style'
 import type { McpServer } from '@shared/data/types/mcpServer'
 
-import { MarketplaceCardAction } from './MarketplaceComponents'
 import type { ProviderConfig } from './providers/config'
 
 const logger = loggerService.withContext('MarketplaceMcpProvider')
@@ -209,13 +208,13 @@ const MarketplaceMcpProvider: React.FC<Props> = ({ provider, existingServers }) 
                   const isAlreadyAdded = existingServers.some((existing) => isSameMcpServerCandidate(existing, server))
                   const isAdding = adding.has(server.id)
                   return (
-                    <MarketplaceCardAction
-                      label={t(isAlreadyAdded ? 'marketplace.added' : 'common.add')}
-                      done={isAlreadyAdded}
+                    <Button
                       disabled={isAlreadyAdded || isAdding}
                       aria-busy={isAdding}
                       aria-label={t(isAlreadyAdded ? 'marketplace.added' : 'common.add') + ': ' + server.name}
-                      className="ml-2.5 disabled:opacity-100"
+                      variant="ghost"
+                      size="icon-sm"
+                      className="ml-2.5 size-7 min-h-7 shadow-none"
                       onClick={async () => {
                         if (!isAlreadyAdded && !pending.current.has(server.id)) {
                           pending.current.add(server.id)
@@ -231,8 +230,14 @@ const MarketplaceMcpProvider: React.FC<Props> = ({ provider, existingServers }) 
                           }
                         }
                       }}>
-                      {isAdding ? <Loader2 className="animate-spin" /> : undefined}
-                    </MarketplaceCardAction>
+                      {isAdding ? (
+                        <Loader2 size={12} className="animate-spin" />
+                      ) : isAlreadyAdded ? (
+                        <Check size={12} />
+                      ) : (
+                        <Plus size={12} />
+                      )}
+                    </Button>
                   )
                 })()}
               </ServerItem>
