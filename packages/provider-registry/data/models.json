@@ -13702,6 +13702,26 @@
       }
     },
     {
+      "capabilities": ["function-call", "reasoning", "image-recognition", "video-recognition"],
+      "contextWindow": 1048576,
+      "family": "longcat",
+      "id": "longcat-2-6-flash-preview",
+      "inputModalities": ["text", "image", "video"],
+      "maxOutputTokens": 262144,
+      "metadata": {},
+      "name": "LongCat-2.6-Flash-Preview",
+      "outputModalities": ["text"],
+      "ownedBy": "meituan",
+      "reasoning": {
+        "controls": [
+          {
+            "kind": "toggle"
+          }
+        ],
+        "supportedEfforts": ["none", "auto"]
+      }
+    },
+    {
       "capabilities": ["function-call"],
       "contextWindow": 128000,
       "family": "llama",
@@ -26913,5 +26933,5 @@
       "ownedBy": "zhipu"
     }
   ],
-  "version": "c9103e6270ffe265"
+  "version": "2e8b7bb3e3ad0980"
 }

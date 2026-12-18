@@ -15,7 +15,7 @@ import { makeProvider } from '../../__tests__/fixtures/provider'
 import { resolveNativeFileSupport } from '../../runtime/aiSdk/params/nativeFileSupport'
 import { buildResolvedReasoningProviderOptions } from '../../utils/options'
 import { resolveReasoningInvocation } from '../../utils/reasoningSerializers'
-import { resolveAiSdkProviderId, resolveEndpointProviderOptionsKey } from '../endpoint'
+import { resolveAiSdkProviderId, resolveEffectiveEndpoint, resolveEndpointProviderOptionsKey } from '../endpoint'
 
 const data = new URL('../../../../../packages/provider-registry/data/', import.meta.url)
 const registry = new RegistryLoader({
@@ -37,10 +37,24 @@ const cases: [EndpointType, ReasoningEffortOption][] = [
   ['openai-responses', 'xhigh']
 ]
 
-describe('LongCat 2.5 SDK requests', () => {
-  it.each(cases)('sends %s with %s reasoning, an image and a tool', async (endpoint, selection) => {
+const previewId = 'LongCat-2.6-Flash-Preview'
+const requests: [string, EndpointType, ReasoningEffortOption][] = [
+  ...cases.map(([endpoint, selection]): [string, EndpointType, ReasoningEffortOption] => [
+    'LongCat-2.5',
+    endpoint,
+    selection
+  ]),
+  [previewId, 'openai-chat-completions', 'none'],
+  [previewId, 'openai-chat-completions', 'auto'],
+  [previewId, 'anthropic-messages', 'none'],
+  [previewId, 'anthropic-messages', 'auto'],
+  [previewId, 'openai-responses', 'default']
+]
+
+describe('LongCat SDK requests', () => {
+  it.each(requests)('sends %s over %s with reasoning %s and a tool', async (apiModelId, endpoint, selection) => {
     const provider = registry.findProvider('longcat')!
-    const offer = registry.findOverride('longcat', 'LongCat-2.5')!
+    const offer = registry.findOverride('longcat', apiModelId)!
     const config = provider.endpointConfigs?.[endpoint]
     assert(config)
     assert(config.baseUrl)
@@ -49,11 +63,23 @@ describe('LongCat 2.5 SDK requests', () => {
       format: config.reasoningFormat,
       contract: offer.reasoningContracts?.[endpoint]
     })
-    const model = mergePresetModel(registry.findModel('LongCat-2.5')!, offer, 'longcat', profile.wire, profile.support)
+    const model = mergePresetModel(registry.findModel(apiModelId)!, offer, 'longcat', profile.wire, profile.support)
+    assert(model.apiModelId)
+    const previewResponses = apiModelId === previewId && endpoint === 'openai-responses'
+    if (apiModelId === previewId) {
+      expect(model.inputModalities).toEqual(['text', 'image'])
+      expect(model.capabilities).not.toContain('video-recognition')
+    }
     if (endpoint !== 'openai-responses') {
       expect(model.reasoning?.selectableEfforts).toEqual(['none', 'auto'])
+    } else if (previewResponses) {
+      expect(model.reasoning?.selectableEfforts).toEqual([])
     }
     const runtimeProvider = makeProvider({ id: 'longcat', endpointConfigs: provider.endpointConfigs })
+    expect(resolveEffectiveEndpoint(runtimeProvider, model, endpoint)).toMatchObject({
+      endpointType: endpoint,
+      baseUrl: config.baseUrl
+    })
     const aiSdkProviderId = resolveAiSdkProviderId(runtimeProvider, endpoint)
     const namespace = resolveEndpointProviderOptionsKey(runtimeProvider, {
       endpointType: endpoint,
@@ -85,7 +111,7 @@ describe('LongCat 2.5 SDK requests', () => {
               id: 'msg_test',
               type: 'message',
               role: 'assistant',
-              model: 'LongCat-2.5',
+              model: apiModelId,
               content: [{ type: 'text', text: 'ok' }],
               stop_reason: 'end_turn',
               stop_sequence: null,
@@ -97,7 +123,7 @@ describe('LongCat 2.5 SDK requests', () => {
                 object: 'response',
                 created_at: 0,
                 status: 'completed',
-                model: 'LongCat-2.5',
+                model: apiModelId,
                 output: [
                   {
                     id: 'msg_test',
@@ -113,7 +139,7 @@ describe('LongCat 2.5 SDK requests', () => {
                 id: 'chat_test',
                 object: 'chat.completion',
                 created: 0,
-                model: 'LongCat-2.5',
+                model: apiModelId,
                 choices: [{ index: 0, message: { role: 'assistant', content: 'ok' }, finish_reason: 'stop' }],
                 usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 }
               }
@@ -122,34 +148,45 @@ describe('LongCat 2.5 SDK requests', () => {
     const settings = { apiKey: 'test', baseURL: `${config.baseUrl}/v1`, fetch }
     const sdkModel =
       endpoint === 'anthropic-messages'
-        ? createAnthropic(settings)('LongCat-2.5')
+        ? createAnthropic(settings)(model.apiModelId)
         : endpoint === 'openai-responses'
-          ? createOpenAI(settings).responses('LongCat-2.5')
-          : createOpenAICompatible({ ...settings, name: namespace })('LongCat-2.5')
+          ? createOpenAI(settings).responses(model.apiModelId)
+          : createOpenAICompatible({ ...settings, name: namespace })(model.apiModelId)
     await sdkModel.doGenerate({
       prompt: [
         {
           role: 'user',
-          content: [
-            { type: 'text', text: 'Describe the image' },
-            { type: 'file', mediaType: 'image/png', data: new Uint8Array([1, 2, 3]) }
-          ]
+          content: previewResponses
+            ? [{ type: 'text', text: 'What is the weather?' }]
+            : [
+                { type: 'text', text: 'Describe the image' },
+                { type: 'file', mediaType: 'image/png', data: new Uint8Array([1, 2, 3]) }
+              ]
         }
       ],
       tools: [{ type: 'function', name: 'get_weather', inputSchema: { type: 'object', properties: {} } }],
       maxOutputTokens: 128,
       providerOptions: { [namespace]: options }
     })
-    expect(requestBody.model).toBe('LongCat-2.5')
+    expect(requestBody.model).toBe(apiModelId)
     if (endpoint === 'openai-responses') {
       expect(requestUrl).toBe('https://api.longcat.chat/openai/v1/responses')
-      expect(requestBody).toMatchObject({
-        reasoning: { effort: selection === 'auto' ? 'medium' : selection },
-        input: [
-          { content: expect.arrayContaining([{ type: 'input_image', image_url: 'data:image/png;base64,AQID' }]) }
-        ],
-        tools: [{ name: 'get_weather' }]
-      })
+      expect(requestBody.tools).toMatchObject([{ type: 'function', name: 'get_weather' }])
+      if (previewResponses) {
+        expect(requestBody).not.toHaveProperty('reasoning')
+        expect(requestBody.input).toMatchObject([
+          { role: 'user', content: [{ type: 'input_text', text: 'What is the weather?' }] }
+        ])
+      } else {
+        expect(requestBody).toMatchObject({
+          reasoning: { effort: selection === 'auto' ? 'medium' : selection },
+          input: [
+            {
+              content: expect.arrayContaining([{ type: 'input_image', image_url: 'data:image/png;base64,AQID' }])
+            }
+          ]
+        })
+      }
     } else if (endpoint === 'anthropic-messages') {
       expect(requestUrl).toBe('https://api.longcat.chat/anthropic/v1/messages')
       expect(requestBody.thinking).toMatchObject({ type: selection === 'none' ? 'disabled' : 'enabled' })
@@ -168,7 +205,9 @@ describe('LongCat 2.5 SDK requests', () => {
       expect(requestBody.thinking).toEqual({ type: selection === 'none' ? 'disabled' : 'enabled' })
       expect(requestBody).toMatchObject({
         messages: [
-          { content: expect.arrayContaining([{ type: 'image_url', image_url: { url: 'data:image/png;base64,AQID' } }]) }
+          {
+            content: expect.arrayContaining([{ type: 'image_url', image_url: { url: 'data:image/png;base64,AQID' } }])
+          }
         ],
         tools: [{ function: { name: 'get_weather' } }]
       })

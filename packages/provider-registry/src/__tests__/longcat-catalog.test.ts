@@ -6,10 +6,13 @@ import { createRegistry } from '../registry'
 
 const registry = createRegistry(bundledCatalog)
 
-describe('stable LongCat 2.5 catalog', () => {
-  it('exposes the official multimodal model with the documented limits and fixed temperature', () => {
-    expect(registry.findModel('LongCat-2.5')).toMatchObject({
-      id: 'longcat-2-5',
+describe('LongCat catalog', () => {
+  it.each([
+    ['LongCat-2.5', 'longcat-2-5'],
+    ['LongCat-2.6-Flash-Preview', 'longcat-2-6-flash-preview']
+  ])('catalogs %s with the documented model capabilities and limits', (apiModelId, id) => {
+    expect(registry.findModel(apiModelId)).toMatchObject({
+      id,
       ownedBy: 'meituan',
       contextWindow: 1_048_576,
       maxOutputTokens: 262_144,
@@ -18,6 +21,9 @@ describe('stable LongCat 2.5 catalog', () => {
       capabilities: expect.arrayContaining(['function-call', 'reasoning', 'image-recognition', 'video-recognition']),
       reasoning: { controls: [{ kind: 'toggle' }] }
     })
+  })
+
+  it('offers the stable model with its Responses reasoning controls', () => {
     expect(registry.findOverride('longcat', 'LongCat-2.5')).toMatchObject({
       apiModelId: 'LongCat-2.5',
       endpointTypes: ['openai-chat-completions', 'anthropic-messages', 'openai-responses'],
@@ -30,9 +36,25 @@ describe('stable LongCat 2.5 catalog', () => {
     })
   })
 
-  it.each(['LongCat-2.5', 'longcat-2-5', 'meituan/LongCat-2.5'])(
-    'recognizes the stable model thinking switch for custom-provider ID %s',
-    (id) => expect(inferReasoningControls(id)).toEqual([{ kind: 'toggle' }])
+  it('offers the preview on all three chat endpoints', () => {
+    expect(registry.findOverride('longcat', 'LongCat-2.6-Flash-Preview')).toMatchObject({
+      apiModelId: 'LongCat-2.6-Flash-Preview',
+      endpointTypes: ['openai-chat-completions', 'anthropic-messages', 'openai-responses'],
+      capabilities: { remove: ['video-recognition'] },
+      inputModalities: ['text', 'image'],
+      parameterSupport: { temperature: { supported: false } }
+    })
+  })
+
+  it.each([
+    'LongCat-2.5',
+    'longcat-2-5',
+    'meituan/LongCat-2.5',
+    'LongCat-2.6-Flash-Preview',
+    'longcat-2-6-flash-preview',
+    'meituan/LongCat-2.6-Flash-Preview'
+  ])('recognizes the thinking switch for custom-provider ID %s', (id) =>
+    expect(inferReasoningControls(id)).toEqual([{ kind: 'toggle' }])
   )
 
   it('preserves LongCat 2.0 limits and endpoints', () => {

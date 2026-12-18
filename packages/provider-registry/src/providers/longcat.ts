@@ -41,6 +41,18 @@ export default defineProvider({
   },
   overrides: [
     {
+      modelId: 'longcat-2-6-flash-preview',
+      apiModelId: 'LongCat-2.6-Flash-Preview',
+      endpointTypes: ['openai-chat-completions', 'anthropic-messages', 'openai-responses'],
+      capabilities: { remove: ['video-recognition'] },
+      inputModalities: ['text', 'image'],
+      parameterSupport: { temperature: { supported: false } },
+      reasoningContracts: {
+        // The preview's Responses API does not document a reasoning request control.
+        'openai-responses': { support: { controls: [] }, wire: { disabled: true } }
+      }
+    },
+    {
       modelId: 'longcat-2-5',
       apiModelId: 'LongCat-2.5',
       endpointTypes: ['openai-chat-completions', 'anthropic-messages', 'openai-responses'],
