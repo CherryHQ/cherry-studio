@@ -419,6 +419,14 @@ export const getModelSupportedVerbosity = (model: Model | undefined | null): (st
 // Section 2 — Model-ID Utilities (name normalization + legacy delegates)
 // ═════════════════════════════════════════════════════════════════════════════
 
+/** Only a blank translation preference follows the chat default, even if an explicit model becomes unavailable. */
+export function resolveTranslateModelId(
+  preferred: string | null | undefined,
+  fallback: string | null | undefined
+): string | null {
+  return preferred?.trim() || fallback?.trim() || null
+}
+
 // ---------------------------------------------------------------------------
 // Name extraction utilities
 // ---------------------------------------------------------------------------

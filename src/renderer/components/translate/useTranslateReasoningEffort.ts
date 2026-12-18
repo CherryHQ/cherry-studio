@@ -23,11 +23,14 @@ import { useModelById } from '@renderer/hooks/useModel'
 import { deriveThinkingOptions } from '@shared/ai/reasoning'
 import { isUniqueModelId } from '@shared/data/types/model'
 import type { ReasoningEffortOption } from '@shared/types/aiSdk'
+import { resolveTranslateModelId } from '@shared/utils/model'
 
 const logger = loggerService.withContext('useTranslateReasoningEffort')
 
 export function useTranslateReasoningEffort() {
-  const [modelId] = usePreference('feature.translate.model_id')
+  const [translateModelId] = usePreference('feature.translate.model_id')
+  const [defaultModelId] = usePreference('chat.default_model_id')
+  const modelId = resolveTranslateModelId(translateModelId, defaultModelId)
   const { model, error } = useModelById(modelId && isUniqueModelId(modelId) ? modelId : null)
   const [effort, setEffort] = usePreference('feature.translate.reasoning_effort')
 
