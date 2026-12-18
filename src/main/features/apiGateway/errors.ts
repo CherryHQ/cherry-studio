@@ -6,7 +6,7 @@ import { ElysiaCustomStatusResponse, type ErrorHandler, ValidationError } from '
 import { loggerService } from '@logger'
 import { getTerminalModelError } from '@main/ai/utils/retryError'
 import { isDev } from '@main/core/platform'
-import { getSafeProviderErrorMessage, PROXY_413_ERROR_MESSAGE } from '@shared/ai/providerError'
+import { getSafeProviderErrorMessage, ProviderToolSchemaError, PROXY_413_ERROR_MESSAGE } from '@shared/ai/providerError'
 import { DataApiError } from '@shared/data/api/errors'
 import type { SerializedError } from '@shared/types/error'
 import { GROK_SESSION_SUMMARY_PATH } from '@shared/utils/apiGateway'
@@ -60,7 +60,9 @@ export function internalGatewayError(error: unknown, fallback: SerializedError):
   const api = APICallError.isInstance(error) ? error : undefined
   const nonJsonProxy413 = isNonJsonProxy413Error(api)
   let body: Record<string, unknown>
-  if (nonJsonProxy413) {
+  if (error instanceof ProviderToolSchemaError) {
+    body = { error: { message: error.message, type: 'invalid_request_error' } }
+  } else if (nonJsonProxy413) {
     body = { message: PROXY_413_ERROR_MESSAGE }
   } else {
     try {
@@ -69,7 +71,7 @@ export function internalGatewayError(error: unknown, fallback: SerializedError):
       body = record(api?.data) ?? (api?.responseBody ? { message: api.responseBody } : {})
     }
   }
-  const cause = error.cause instanceof Error ? error.cause : undefined
+  const cause = !(error instanceof ProviderToolSchemaError) && error.cause instanceof Error ? error.cause : undefined
   const causeCode = record(cause)?.code
   const headers = Object.fromEntries(
     Object.entries(api?.responseHeaders ?? {}).filter(([name]) =>

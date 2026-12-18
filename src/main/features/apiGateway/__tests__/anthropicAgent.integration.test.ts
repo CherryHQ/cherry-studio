@@ -528,6 +528,77 @@ describe('internal Anthropic agent through the production gateway and SDK', () =
     }
   })
 
+  it('recovers a Work turn when the upstream rejects tools[9] beyond twelve levels', async () => {
+    const model = 'depth-limited'
+    addModel(model, ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS)
+    const shallow = { type: 'object', properties: { query: { type: 'string' } }, required: ['query'] }
+    let deep = shallow as Record<string, unknown>
+    for (let i = 0; i < 7; i++) deep = { type: 'object', properties: { child: deep } }
+    const names = [
+      ...Array.from({ length: 9 }, (_, i) => 'lookup' + i),
+      'mcp__docs__search',
+      'mcp__cherry_tools__render_ui'
+    ]
+    const sent: Array<Array<{ function: { name: string; parameters: unknown } }>> = []
+    function depth(value: unknown): number {
+      return value && typeof value === 'object' ? 1 + Math.max(0, ...Object.values(value).map(depth)) : 0
+    }
+    mocks.transport.mockImplementation(async (_url, init) => {
+      const tools: (typeof sent)[number] = JSON.parse(String(init?.body)).tools
+      sent.push(tools)
+      const index = tools.findIndex((tool) => depth(tool.function.parameters) > 12)
+      if (index >= 0) {
+        return Response.json(
+          {
+            error: {
+              message: `Invalid request: tools[${index}].function.parameters nests deeper than the limit of 12 levels`,
+              type: 'invalid_request_error'
+            }
+          },
+          { status: 400 }
+        )
+      }
+      const chunk = {
+        id: 'depth-result',
+        object: 'chat.completion.chunk',
+        created: 1,
+        model,
+        choices: [{ index: 0, delta: { content: 'Recovered answer' }, finish_reason: 'stop' }]
+      }
+      return new Response(`data: ${JSON.stringify(chunk)}\n\ndata: [DONE]\n\n`, {
+        headers: { 'content-type': 'text/event-stream' }
+      })
+    })
+    const transport = createGatewayObjectTransports({
+      agentContext: {
+        agentSessionId: mocks.sessionId,
+        reasoningEffort: 'default',
+        fastMode: false,
+        resolveUsage: () => undefined
+      }
+    })['openai-completions']
+    const response = await transport(
+      {
+        model: `wire:${model}`,
+        messages: [{ role: 'user', content: 'Hello' }],
+        tools: names.map((name, i) => ({
+          type: 'function' as const,
+          function: { name, parameters: i < 9 ? shallow : deep }
+        })),
+        stream: true
+      },
+      {}
+    )
+    const events = await Array.fromAsync(response.events)
+    expect(JSON.stringify(events)).toContain('Recovered answer')
+    expect(sent).toHaveLength(2)
+    expect(depth(sent[0][9].function.parameters)).toBeGreaterThan(12)
+    expect(sent[1].map((tool) => tool.function.name)).toEqual(names)
+    expect(JSON.stringify(sent[1].slice(0, 9))).toBe(JSON.stringify(sent[0].slice(0, 9)))
+    expect(sent[1][0].function.parameters).toEqual(shallow)
+    for (const tool of sent[1]) expect(depth(tool.function.parameters)).toBeLessThanOrEqual(12)
+  })
+
   it('streams a non-strict tool with an oversized maxLength through the CherryIN Chat Completions gateway', async () => {
     const model = 'cherryin-chat-model'
     addModel(model, ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS)

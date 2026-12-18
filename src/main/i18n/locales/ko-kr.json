@@ -81,6 +81,7 @@
   "agent.session.workspace_status.unsupported_type": "지원되지 않는 워크스페이스 유형입니다: {{type}}",
   "agent.task.converted_heartbeat_name": "{{agentName}} 하트비트",
   "agent.tools.to_markdown.unsupported_windows_arm64": "내장 문서 변환기에 Windows ARM64용 네이티브 빌드가 없어 이 플랫폼에서는 to_markdown을 지원하지 않습니다. 의존성을 다시 설치해도 이 제한은 해결되지 않습니다.",
+  "ai.tool_schema.depth_skipped_message": "{{tool}}의 매개변수가 너무 깊게 중첩되어 제공업체가 거부했습니다. 이 도구 없이 대화를 계속합니다.",
   "ai.tool_schema.skipped_message": "Gemini에서 다음 도구의 스키마 참조를 사용할 수 없습니다: {{tools}}. 해당 도구 없이 대화를 계속합니다.",
   "ai.tool_schema.skipped_title": "일부 도구를 사용할 수 없습니다",
   "apiGateway.docs.description": "OpenAI, Anthropic 및 Gemini와 호환되는 Cherry Studio HTTP API와 Cherry 전용 엔드포인트(모델, 지식 베이스)",

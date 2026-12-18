@@ -36,6 +36,17 @@ export class ProviderContextOverflowError extends APICallError {
   readonly providerErrorCategory = 'context_length'
 }
 
+export class ProviderToolSchemaError extends APICallError {
+  constructor(
+    error: APICallError,
+    readonly toolName: string,
+    readonly mcpServerName?: string
+  ) {
+    const identity = mcpServerName ? mcpServerName + ' / ' + toolName : toolName
+    super({ ...error, cause: error.cause, message: getSafeProviderErrorMessage(error) + ' (' + identity + ')' })
+  }
+}
+
 const SAFE_AI_SDK_STRING_FIELDS = [
   'statusText',
   'parameter',
@@ -387,7 +398,7 @@ function serializeNestedProviderErrorAtDepth(value: unknown, depth: number): Ser
     const safeMessage = getSafeProviderErrorMessage(value)
     const frame = framedMessagePayload(value.message)
     const diagnostic = apiResponseDiagnostic(value, depth)
-    const message = diagnostic ?? safeMessage
+    const message = value instanceof ProviderToolSchemaError ? value.message : (diagnostic ?? safeMessage)
     const category =
       value instanceof ProviderContextOverflowError
         ? value.providerErrorCategory
