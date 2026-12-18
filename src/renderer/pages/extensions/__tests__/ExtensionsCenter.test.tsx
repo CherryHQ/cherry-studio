@@ -59,7 +59,8 @@ vi.mock('@cherrystudio/ui', async (importOriginal) => importOriginal())
 vi.mock('@tanstack/react-router', () => ({
   Outlet: () => <div data-testid="extensions-outlet">outlet</div>,
   useLocation: () => ({ pathname: mocks.pathname }),
-  useNavigate: () => mocks.navigate
+  useNavigate: () => mocks.navigate,
+  useSearch: () => ({})
 }))
 
 vi.mock('@data/DataApiService', () => ({ dataApiService: { patch: mocks.patch } }))
@@ -145,6 +146,7 @@ import { AddCustomMcpDialog } from '@renderer/components/extensions/AddCustomMcp
 import { ExtensionsAddMenu } from '@renderer/components/extensions/ExtensionsAddMenu'
 import { ExtensionsProvider, useExtensionsContext } from '@renderer/components/extensions/ExtensionsContext'
 import { InstallExtensionDialog } from '@renderer/components/extensions/InstallExtensionDialog'
+import { BUILTIN_MCP_CATALOG_SIZE } from '@renderer/hooks/useBuiltinMcpCatalog'
 import { safeValidateMcpConfig } from '@renderer/types/mcp'
 
 import { ExtensionsLayout } from '../ExtensionsLayout'
@@ -263,6 +265,14 @@ describe('ExtensionsLayout and ExtensionsSettingsPopover', () => {
 
     await user.click(within(nav).getByRole('button', { name: /^(ModelContextProtocol\s+)?MCP\s+2$/ }))
     expect(mocks.navigate).toHaveBeenCalledWith({ to: '/app/marketplace/mcp' })
+
+    // Discover types live in the sidebar, next to the matching My Extensions rows.
+    const discoverMcp = new RegExp(`^(ModelContextProtocol\\s+)?MCP\\s+${BUILTIN_MCP_CATALOG_SIZE}$`)
+    await user.click(within(nav).getByRole('button', { name: discoverMcp }))
+    expect(mocks.navigate).toHaveBeenCalledWith({ to: '/app/marketplace', search: { type: 'mcp' } })
+
+    await user.click(within(nav).getByRole('button', { name: /^Agents\s+0$/ }))
+    expect(mocks.navigate).toHaveBeenCalledWith({ to: '/app/marketplace/agents' })
 
     await user.click(within(nav).getByRole('button', { name: 'Sources' }))
     expect(mocks.navigate).toHaveBeenCalledWith({ to: '/app/marketplace/sources' })

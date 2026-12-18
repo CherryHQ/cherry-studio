@@ -117,6 +117,7 @@
       "/settings/usage",
       "/settings/voice",
       "/settings/websearch",
+      "/app/marketplace/agents",
       "/app/marketplace/scan",
       "/app/marketplace/sources",
       "/app/mini-app/$appId",

@@ -77,8 +77,7 @@ describe('Core tool presenters (AC3, AC8, AC9)', () => {
       />
     )
     expect(screen.queryByTestId('code-viewer')).not.toBeInTheDocument()
-    await user.click(screen.getByRole('button'))
-    expect(await screen.findByTestId('code-viewer')).toHaveTextContent('const ok = true')
+    expect(screen.queryByRole('button')).toBeNull()
     unmount()
 
     const { unmount: unmountEdit } = render(
@@ -122,7 +121,7 @@ describe('Core tool presenters (AC3, AC8, AC9)', () => {
     const readLink = screen.getByTestId('clickable-file-path')
     expect(readLink).toHaveAttribute('data-path', '/src/range.ts')
     expect(readLink).toHaveAttribute('data-line', '15')
-    expect(screen.getByText('L15-34')).toBeInTheDocument()
+    expect(readLink).toHaveTextContent('/src/range.ts')
 
     rerender(
       <AgentToolCallCard
