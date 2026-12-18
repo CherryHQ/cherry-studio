@@ -89,7 +89,7 @@ export const MarketplaceCard = memo(function MarketplaceCard({
     return (
       <div
         data-testid="marketplace-card"
-        className="relative isolate flex h-full min-h-20 min-w-0 items-center gap-3 rounded-xl p-3 transition-colors hover:bg-accent/50 focus-within:bg-accent/50 has-[[data-marketplace-card-trigger]:focus-visible]:outline-3">
+        className="relative isolate flex h-full min-w-0 items-center gap-3 rounded-xl px-3 py-2.5 transition-colors hover:bg-accent focus-within:bg-accent has-[[data-marketplace-card-trigger]:focus-visible]:outline-3">
         {icon}
         <div className="min-w-0 flex-1">
           <Button
@@ -117,10 +117,10 @@ export const MarketplaceCard = memo(function MarketplaceCard({
   return (
     <div
       data-testid="marketplace-card"
-      className="flex h-full min-w-0 items-center gap-2 rounded-xl pr-3 transition-colors hover:bg-accent/50 focus-within:bg-accent/50">
+      className="flex h-full min-w-0 items-center gap-2 rounded-xl pr-3 transition-colors hover:bg-accent focus-within:bg-accent">
       <Button
         variant="ghost"
-        className="h-auto min-h-20 min-w-0 flex-1 justify-start gap-3 rounded-xl p-3 text-left hover:bg-transparent"
+        className="h-auto min-w-0 flex-1 justify-start gap-3 rounded-xl px-3 py-2.5 text-left hover:bg-transparent"
         onClick={onOpen}>
         {icon}
         <div className="min-w-0 flex-1">
