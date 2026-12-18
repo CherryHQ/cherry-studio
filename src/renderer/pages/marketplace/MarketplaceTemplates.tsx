@@ -32,7 +32,7 @@ function CopyDescriptionButton({ item, detail = false }: { item: MarketplaceTemp
   const copyText = item.description.trim() ? item.description : item.prompt
   if (!copyText.trim()) return detail ? <span /> : null
 
-  const copyLabel = t('marketplace.copy_description')
+  const copyLabel = t(item.description.trim() ? 'marketplace.copy_description' : 'marketplace.copy_instructions')
   const title = copied ? t('common.copied') : copyLabel
   const icon = copied ? <Check className="lucide-custom size-4 text-success" /> : <Copy className="size-4" />
 

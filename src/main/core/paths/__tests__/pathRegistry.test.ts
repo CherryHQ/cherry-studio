@@ -435,6 +435,15 @@ describe('buildPathRegistry', () => {
     )
     expect(shouldAutoEnsure('feature.cli.antigravity.settings.file')).toBe(true)
   })
+
+  it('registers builtin plugin user asset roots under cherry.home without auto-creating them', () => {
+    const registry = buildPathRegistry()
+
+    expect(registry['feature.plugins.user_assets.worktrees']).toBe(path.join(registry['cherry.home'], 'worktrees'))
+    expect(registry['feature.plugins.user_assets.repos']).toBe(path.join(registry['cherry.home'], 'repos'))
+    expect(shouldAutoEnsure('feature.plugins.user_assets.worktrees')).toBe(false)
+    expect(shouldAutoEnsure('feature.plugins.user_assets.repos')).toBe(false)
+  })
 })
 
 describe('pathRegistry.shouldAutoEnsure', () => {

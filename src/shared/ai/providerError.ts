@@ -1,3 +1,4 @@
+import { GatewayError } from '@ai-sdk/gateway'
 import { AISDKError, APICallError, EmptyResponseBodyError, JSONParseError, RetryError, TypeValidationError } from 'ai'
 
 import type { SerializedError } from '../types/error'
@@ -113,9 +114,15 @@ function parseProviderJson(value: string): unknown {
   const prefix = DATA_OBJECT_PREFIX.exec(value)
   if (!prefix) return JSON.parse(value)
   const frame = value.slice(prefix[0].length).trimEnd().replace(TRAILING_SSE_DONE_FRAME, '').trimEnd()
-  // Decoding unrelated frames could turn validation messages mentioning timeout into network errors.
-  if (!isDashScopeModerationError(frame.toLowerCase())) return null
-  return JSON.parse(frame)
+  // Historical diagnostics must not promote an unrelated validation message into a network error.
+  const parsed = JSON.parse(frame)
+  const { payload, error, detail, detailError, messages } = providerPayloadFields(parsed)
+  const codes = [payload, error, detail, detailError].flatMap((entry) => [entry?.code, entry?.type])
+  return [...codes, ...messages].some(
+    (field) => typeof field === 'string' && isDashScopeModerationError(field.toLowerCase())
+  )
+    ? parsed
+    : null
 }
 
 function providerPayloadFields(value: object) {
@@ -401,6 +408,19 @@ function serializeNestedProviderErrorAtDepth(value: unknown, depth: number): Ser
       responseBody: null,
       isRetryable: value.isRetryable,
       data: null
+    }
+  }
+  if (GatewayError.isInstance(value)) {
+    return {
+      name: getSafeProviderErrorMessage({ message: value.name }),
+      message: getSafeProviderErrorMessage({ message: value.message }),
+      statusCode:
+        Number.isInteger(value.statusCode) && value.statusCode >= 100 && value.statusCode <= 599
+          ? value.statusCode
+          : null,
+      isRetryable: value.isRetryable,
+      stack: null,
+      cause: null
     }
   }
   if (AISDKError.isInstance(value)) return serializeNestedAiSdkError(value, depth)

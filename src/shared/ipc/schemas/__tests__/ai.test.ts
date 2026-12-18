@@ -307,6 +307,21 @@ describe('composer follow-up queue IPC schemas', () => {
     )
   })
 
+  it('preserves the original reasoning choice separately from the queued request effort', () => {
+    const input = {
+      topicId: 'topic-1',
+      draft: validDraft,
+      payload: { ...validPayload, reasoningEffort: 'low', reasoningEffortSelection: 'default' }
+    }
+    expect(enqueue.parse(input).payload).toMatchObject({
+      reasoningEffort: 'low',
+      reasoningEffortSelection: 'default'
+    })
+    expect(
+      enqueue.safeParse({ ...input, payload: { ...input.payload, reasoningEffortSelection: 'turbo' } }).success
+    ).toBe(false)
+  })
+
   it('rejects a malformed outgoing edit before main can change the queue', () => {
     const outgoing = { id, draft: validDraft, payload: { ...validPayload, userMessageParts: null } }
     expect(beginEdit.safeParse({ topicId: 'topic-1', id, outgoing }).success).toBe(false)

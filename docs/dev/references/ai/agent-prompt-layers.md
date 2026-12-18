@@ -70,6 +70,11 @@ section names no tool. It appears when the session can reach `web_search` or
 `web_fetch` and has no linked channel, whatever the Inline UI switch says.
 
 Pi and Pi Durable send the current workspace path in a `<cwd>` section.
+Pi Durable also sends the user's local date, weekday and time zone in a
+`<current_date>` section, to roots and isolated subagents. The harness sends a
+section again only when its value changes, so the date patches at most once a
+day. On a provider without mid-conversation system messages, that patch
+rewrites the system prompt, and the conversation's prompt cache rebuilds once.
 
 Plugins add workspace context through `agentContextProviderHook`
 (`@cherrystudio/plugin-sdk/server/agent`). `buildAgentPrompt` collects it for

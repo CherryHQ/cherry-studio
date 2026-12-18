@@ -337,6 +337,8 @@ export async function buildAgentParams(input: BuildAgentParamsInput): Promise<Bu
                 throw new Error('Conversation owner changed')
               const settings = assistantDataService.getById(assistant.id).settings
               return {
+                traceOperation: (runId, attributes) =>
+                  application.get('AiStreamManager').recordComputerOperation(topicId, runId, attributes),
                 computerApproval: { bypass: false, windowId: request.interactionWindowId },
                 browser:
                   toolSignals?.browserEnabled === true &&

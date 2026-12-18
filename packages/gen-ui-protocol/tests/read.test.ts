@@ -2,13 +2,17 @@ import { describe, expect, it } from 'vitest'
 
 import { buildGenUiView, composeGenUiMessage } from '../src'
 
-function view(elements: unknown[]) {
+function view(elements: unknown[] | string) {
   const built = buildGenUiView({ elements })
   if (!built) throw new Error('Nothing renders')
   return built
 }
 
 describe('lenient reading', () => {
+  it.each(['not json', '{}'])('renders nothing for a malformed or non-array elements string: %s', (elements) => {
+    expect(buildGenUiView({ elements })).toBeUndefined()
+  })
+
   it('fills defaults and keeps the written values', () => {
     const { elements } = view([{ id: 'a', type: 'Stack', props: { gap: 'lg' }, children: [] }])
     expect(elements.a).toEqual({ id: 'a', type: 'Stack', props: { direction: 'vertical', gap: 'lg' }, children: [] })
@@ -37,15 +41,17 @@ describe('lenient reading', () => {
     expect(elements.t.props).toEqual({ columns: [{ key: 'a', label: 'A' }], rows: [{ a: 1 }] })
   })
 
-  it('renders the children of an unknown container in place and skips an unknown leaf', () => {
-    const built = view([
+  it.each(['array', 'encoded array'])('keeps readable children and ignores unknown components in an %s', (format) => {
+    const input = [
       { id: 'root', type: 'Stack', props: {}, children: ['future', 'video', 'after'] },
       { id: 'future', type: 'Carousel', props: { speed: 'fast' }, children: ['one', 'two'] },
-      { id: 'one', type: 'Text', props: { text: 'One' } },
+      { id: 'one', type: 'Text', props: { text: 'One', futureStyle: true } },
       { id: 'two', type: 'Text', props: { text: 'Two' } },
       { id: 'video', type: 'Video', props: { src: 'clip.mp4' } },
       { id: 'after', type: 'Divider', props: {} }
-    ])
+    ]
+    const built = view(format === 'array' ? input : JSON.stringify(input))
+    expect(built.elements.one.props).toMatchObject({ text: 'One' })
     expect(built.root).toBe('root')
     expect(built.elements.root.children).toEqual(['one', 'two', 'after'])
     expect(Object.keys(built.elements).sort()).toEqual(['after', 'one', 'root', 'two'])

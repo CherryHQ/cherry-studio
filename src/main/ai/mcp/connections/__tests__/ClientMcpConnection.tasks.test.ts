@@ -1,4 +1,9 @@
-import { InMemoryTransport, ProtocolError, type ClientCapabilities } from '@modelcontextprotocol/client'
+import {
+  InMemoryTransport,
+  isJSONRPCRequest,
+  ProtocolError,
+  type ClientCapabilities
+} from '@modelcontextprotocol/client'
 import { McpServer } from '@modelcontextprotocol/server'
 import { serveStdio } from '@modelcontextprotocol/server/stdio'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -57,7 +62,7 @@ describe('ClientMcpConnection MCP Tasks support', () => {
       await serverHandle.close()
       store.close()
     })
-    return { connection, store, events }
+    return { connection, store, events, peer }
   }
 
   it('drives a task through input_required (elicitation, roots, sampling) and validates outputSchema', async () => {
@@ -719,5 +724,105 @@ describe('ClientMcpConnection MCP Tasks support', () => {
     expect(delayedFinish).toMatchObject({ content: [{ type: 'text', text: 'delayed-ack-complete' }] })
     expect(updateSpy).toHaveBeenCalledTimes(1)
     expect(getSpy.mock.calls.length).toBeGreaterThanOrEqual(3)
+  })
+
+  async function expectRejectsBeforeDeadline(promise: Promise<unknown>, label: string): Promise<unknown> {
+    let timer: ReturnType<typeof setTimeout> | undefined
+    try {
+      const rejection = await Promise.race([
+        promise.then(
+          () => {
+            throw new Error(`${label} unexpectedly resolved`)
+          },
+          (error: unknown) => error
+        ),
+        new Promise<never>((_, reject) => {
+          timer = setTimeout(() => reject(new Error(`${label} did not abort before 500ms deadline`)), 500)
+        })
+      ])
+      expect(rejection).toBeInstanceOf(Error)
+      return rejection
+    } finally {
+      if (timer) clearTimeout(timer)
+    }
+  }
+
+  it('honors withRequestContext maxTotalTimeoutMs in getTask, updateTask, and cancelTask', async () => {
+    const { connection, peer } = await connectModernWithTasks(() => {})
+    const heldMethods = new Set(['tasks/get', 'tasks/update', 'tasks/cancel'])
+    const originalOnMessage = peer.onmessage
+    peer.onmessage = (message, extra) => {
+      if (isJSONRPCRequest(message) && heldMethods.has(message.method)) {
+        return
+      }
+      return originalOnMessage?.(message, extra)
+    }
+
+    const opts = () => ({
+      signal: new AbortController().signal,
+      timeoutMs: 30_000,
+      maxTotalTimeoutMs: 50
+    })
+
+    await expectRejectsBeforeDeadline(connection.getTask('task-1', opts()), 'getTask')
+    await expectRejectsBeforeDeadline(
+      connection.updateTask('task-1', { confirm: { action: 'accept' } }, opts()),
+      'updateTask'
+    )
+    await expectRejectsBeforeDeadline(connection.cancelTask('task-1', opts()), 'cancelTask')
+  })
+
+  it('aborts callTool task polling immediately on connection.close() without calling cancelTask', async () => {
+    let markTaskCreated!: () => void
+    const taskCreated = new Promise<void>((resolve) => {
+      markTaskCreated = resolve
+    })
+    const { connection } = await connectModernWithTasks((server, tasks) => {
+      server.registerTool('slow_poll_job', { inputSchema: z.object({}) }, async (_args, ctx) => {
+        const { result } = tasks.createTask(ctx, { pollIntervalMs: 30_000, ttlMs: 60_000 })
+        markTaskCreated()
+        return result as never
+      })
+    })
+
+    const cancelSpy = vi.spyOn(connection, 'cancelTask')
+    const pending = connection.callTool(
+      'slow_poll_job',
+      {},
+      { signal: new AbortController().signal, timeoutMs: 60_000 }
+    )
+    await taskCreated
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    await connection.close()
+
+    await expectRejectsBeforeDeadline(pending, 'callTool polling')
+    expect(cancelSpy).not.toHaveBeenCalled()
+  })
+
+  it('does not send cancelTask when forwardRequest task polling aborts due to connection.close()', async () => {
+    let markTaskCreated!: () => void
+    const taskCreated = new Promise<void>((resolve) => {
+      markTaskCreated = resolve
+    })
+    const { connection } = await connectModernWithTasks((server, tasks) => {
+      server.registerTool('gateway_slow_poll', { inputSchema: z.object({}) }, async (_args, ctx) => {
+        const { result } = tasks.createTask(ctx, { pollIntervalMs: 30_000, ttlMs: 60_000 })
+        markTaskCreated()
+        return result as never
+      })
+    })
+
+    const cancelSpy = vi.spyOn(connection, 'cancelTask')
+    const pending = connection.forwardRequest(
+      'tools/call',
+      { name: 'gateway_slow_poll', arguments: {} },
+      { capabilities: {}, signal: new AbortController().signal, timeoutMs: 60_000 }
+    )
+    await taskCreated
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    await connection.close()
+
+    await expectRejectsBeforeDeadline(pending, 'forwardRequest polling')
+    expect(cancelSpy).not.toHaveBeenCalled()
   })
 })

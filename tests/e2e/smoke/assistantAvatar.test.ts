@@ -281,7 +281,7 @@ test('persists an uploaded assistant avatar and freezes past message avatars aft
     .getByRole('button', { name: 'Confirm', exact: true })
     .click()
   await expectDecodedImage(picker.locator('img'))
-  await expect(removeImage(dialog)).toBeHidden()
+  await expect(page.getByRole('button', { name: 'Upload image', exact: true })).toBeHidden()
   const uploaded = await readAssistant(page, assistant.name)
   expect(uploaded.avatarFileId).toMatch(/^[0-9a-z]{8}-[0-9a-z]{4}-[0-9a-z]{4}-[0-9a-z]{4}-[0-9a-z]{12}$/i)
   expect(uploaded.avatarSrc).toMatch(/^file:\/\/\/.+/)

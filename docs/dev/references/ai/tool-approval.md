@@ -332,7 +332,7 @@ existing SDK and workspace rules.
 
 Pi Durable checks the calling root's own turn for `cron` mutations. External
 channels and other headless turns without the grant can use `cron list`
-but cannot create, update, or remove scheduled tasks through `cron`. This applies
+but cannot create, update, pause, resume, or remove scheduled tasks through `cron`. This applies
 even when the channel uses Full Access.
 
 ## Persistent decisions

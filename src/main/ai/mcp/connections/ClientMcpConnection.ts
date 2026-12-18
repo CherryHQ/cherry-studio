@@ -633,9 +633,9 @@ export class ClientMcpConnection implements McpConnection {
   }
 
   public async getTask(taskId: string, options?: McpRequestOptions): Promise<DetailedTask> {
-    return this.withRequestContext(options, () =>
+    return this.withRequestContext(options, (signal) =>
       this.tasksExtension.getTask(taskId, this.paramsWithLogLevel({ _meta: {} })._meta, {
-        signal: options?.signal,
+        signal,
         timeout: options?.timeoutMs
       })
     )
@@ -646,18 +646,18 @@ export class ClientMcpConnection implements McpConnection {
     inputResponses: Record<string, unknown>,
     options?: McpRequestOptions
   ): Promise<void> {
-    await this.withRequestContext(options, () =>
+    await this.withRequestContext(options, (signal) =>
       this.tasksExtension.updateTask(taskId, inputResponses, this.paramsWithLogLevel({ _meta: {} })._meta, {
-        signal: options?.signal,
+        signal,
         timeout: options?.timeoutMs
       })
     )
   }
 
   public async cancelTask(taskId: string, options?: McpRequestOptions): Promise<void> {
-    await this.withRequestContext(options, () =>
+    await this.withRequestContext(options, (signal) =>
       this.tasksExtension.cancelTask(taskId, this.paramsWithLogLevel({ _meta: {} })._meta, {
-        signal: options?.signal,
+        signal,
         timeout: options?.timeoutMs
       })
     )
@@ -712,19 +712,20 @@ export class ClientMcpConnection implements McpConnection {
     let deadline = initialTask.ttlMs !== null ? Date.now() + initialTask.ttlMs : undefined
     let firstPoll = initialTask.status !== 'input_required'
     const fulfilledKeys = new Map<string, string>(initialFulfilledKeys)
+    const pollSignal = AbortSignal.any([this.subscriptionAbort.signal, options.signal])
 
     try {
       while (true) {
-        options.signal.throwIfAborted()
+        pollSignal.throwIfAborted()
         if (firstPoll) {
           firstPoll = false
-          await delay(normalizePollIntervalMs(currentPollIntervalMs), undefined, { signal: options.signal })
+          await delay(normalizePollIntervalMs(currentPollIntervalMs), undefined, { signal: pollSignal })
         }
         if (deadline !== undefined && Date.now() > deadline) {
           throw new Error(`MCP task ${initialTask.taskId} exceeded TTL`)
         }
         const detailed = await this.getTask(initialTask.taskId, {
-          signal: options.signal,
+          signal: pollSignal,
           timeoutMs: options.timeoutMs,
           interactionContext: options.interactionContext
         })
@@ -747,7 +748,7 @@ export class ClientMcpConnection implements McpConnection {
             unfulfilledSignatures.set(key, signature)
           }
           if (Object.keys(unfulfilled).length === 0) {
-            await delay(normalizePollIntervalMs(currentPollIntervalMs), undefined, { signal: options.signal })
+            await delay(normalizePollIntervalMs(currentPollIntervalMs), undefined, { signal: pollSignal })
             continue
           }
           if (bridgeInputRequired) {
@@ -768,22 +769,22 @@ export class ClientMcpConnection implements McpConnection {
               inputRequests: unfulfilled as InputRequiredResult['inputRequests']
             }
           }
-          const responses = await this.fulfillTaskInputRequests(unfulfilled, options)
+          const responses = await this.fulfillTaskInputRequests(unfulfilled, { ...options, signal: pollSignal })
           await this.updateTask(initialTask.taskId, responses, {
-            signal: options.signal,
+            signal: pollSignal,
             timeoutMs: options.timeoutMs,
             interactionContext: options.interactionContext
           })
           for (const [key, signature] of unfulfilledSignatures) {
             fulfilledKeys.set(key, signature)
           }
-          await delay(normalizePollIntervalMs(currentPollIntervalMs), undefined, { signal: options.signal })
+          await delay(normalizePollIntervalMs(currentPollIntervalMs), undefined, { signal: pollSignal })
           continue
         }
         fulfilledKeys.clear()
         if (detailed.status === 'completed') {
           const parsed = CallToolResultSchema.parse(detailed.result)
-          await this.validateToolResultOutput(toolName, parsed, options.signal, toolDefinition)
+          await this.validateToolResultOutput(toolName, parsed, pollSignal, toolDefinition)
           return parsed
         }
         if (detailed.status === 'failed') {
@@ -793,10 +794,10 @@ export class ClientMcpConnection implements McpConnection {
           throw new DOMException(detailed.statusMessage ?? 'MCP task was cancelled', 'AbortError')
         }
 
-        await delay(normalizePollIntervalMs(currentPollIntervalMs), undefined, { signal: options.signal })
+        await delay(normalizePollIntervalMs(currentPollIntervalMs), undefined, { signal: pollSignal })
       }
     } catch (error) {
-      if (options.signal.aborted) {
+      if (options.signal.aborted && !this.subscriptionAbort.signal.aborted) {
         void this.cancelTask(initialTask.taskId, {
           signal: AbortSignal.timeout(5_000),
           timeoutMs: 5_000

@@ -905,8 +905,7 @@ describe('Agent fork publication', () => {
     })
     expect(dbh.db.select().from(agentSessionTable).where(eq(agentSessionTable.id, runId)).get()).toMatchObject({
       type: 'background',
-      taskId,
-      isTaskReuseTarget: false
+      taskId
     })
     expect(agentSessionMessageService.listSessionMessages(runId).items[0].data.parts?.[0]).toEqual({
       type: 'text',
@@ -1026,6 +1025,54 @@ describe('Agent fork publication', () => {
       { type: 'data-agent-session-fork', data: { sourceSessionId: sessionId } }
     ])
     expect(agentSessionMessageService.getSessionMessage(sessionId, messageId).data.parts).toEqual(parts)
+  })
+
+  // Catches a forked conversation losing a task run's report part once its delivery envelope is dropped.
+  it('keeps the report marker part of a relayed task run report in the forked copy', async () => {
+    const scheduledRun = { taskId: 'task-1', taskName: 'Digest', runId: 'run-1', firedAt: '2026-12-14T08:00:00.000Z' }
+    const reportPart = {
+      type: 'data-scheduled-run-report' as const,
+      data: { ...scheduledRun, report: 'PR #12 needs review.' }
+    }
+    const report = agentSessionMessageService.saveMessage({
+      sessionId,
+      message: { role: 'user', status: 'success', data: { parts: [reportPart] } }
+    })
+    dbh.db
+      .update(agentSessionMessageTable)
+      .set({
+        delivery: {
+          version: 1,
+          scheduledRun,
+          sender: { agentId: 'agent', sessionId: 'run-session' },
+          receiver: { agentId: 'agent', sessionId },
+          replyPolicy: 'none',
+          sourceMessageId: null,
+          outcome: 'success',
+          error: null,
+          statusAt: new Date().toISOString()
+        },
+        deliveryStatus: 'consumed'
+      })
+      .where(eq(agentSessionMessageTable.id, report.id))
+      .run()
+    const relay = agentSessionMessageService.saveMessage({
+      sessionId,
+      nativeContextId: dbh.db
+        .select()
+        .from(agentSessionMessageTable)
+        .where(eq(agentSessionMessageTable.id, messageId))
+        .get()!.contextId!,
+      nativeThreadId: 'native-parent',
+      runtimeAnchor: { checkpoint: durableCheckpoint('2') },
+      message: { role: 'assistant', status: 'success', data: { parts: [{ type: 'text', text: 'Relayed' }] } }
+    })
+
+    const childId = await new AgentSessionForkOperations().fork(sessionId, relay.id)
+
+    const copy = agentSessionMessageService.listSessionMessages(childId).items.find((item) => item.role === 'user')!
+    expect(copy.delivery).toBeNull()
+    expect(copy.data.parts).toEqual([reportPart])
   })
 
   // Editing must never append the replacement to the old native prompt or partially delete a turn.
