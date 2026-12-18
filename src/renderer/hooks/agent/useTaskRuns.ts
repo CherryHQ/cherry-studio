@@ -68,10 +68,18 @@ export function useTaskRunAttention(enabled = true) {
   return data
 }
 
-/** A conversation's bound task, with the task's run in progress if there is one. */
+/** A conversation's bound task, with its active run (queued or running), if any. */
 export type TaskConversation = {
   task: ScheduledTaskEntity
   run?: AgentTaskRunAttention['running'][number]
+}
+
+export function isTaskRunRunning(run: TaskConversation['run']): run is { taskId: string; startedAt: string } {
+  return Boolean(run?.startedAt)
+}
+
+export function isTaskRunQueued(run: TaskConversation['run']): boolean {
+  return Boolean(run && !run.startedAt)
 }
 
 /** The tasks bound to each conversation, keyed by conversation id; several tasks can bind one conversation. */

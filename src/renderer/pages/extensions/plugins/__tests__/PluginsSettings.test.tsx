@@ -1144,8 +1144,7 @@ describe('PluginsSettings lifecycle sync and Clear Data', () => {
       params: { pluginId: 'alpha-tools' }
     })
 
-    fireEvent.click(screen.getByRole('button', { name: /(search|搜索)/i }))
-    const searchInput = await screen.findByRole('searchbox')
+    const searchInput = screen.getByRole('textbox', { name: /(search plugins|搜索插件)/i })
     fireEvent.change(searchInput, { target: { value: 'Beta' } })
 
     await waitFor(() => {
@@ -1215,7 +1214,6 @@ describe('PluginsSettings lifecycle sync and Clear Data', () => {
 
   it('filters out standalone single-skill wrappers, hides synthetic v0.0.0, and supports search without component tabs', async () => {
     const registry = new UiPluginRegistry()
-    const user = userEvent.setup()
     vi.mocked(ipcApi.request).mockImplementation((async (route: string) => {
       if (route === 'plugin.catalog') {
         return [
@@ -1305,8 +1303,7 @@ describe('PluginsSettings lifecycle sync and Clear Data', () => {
     expect(screen.getByText('v1.2.0')).toBeInTheDocument()
 
     // Search yielding empty filtered state
-    await user.click(screen.getByRole('button', { name: /(search|搜索)/i }))
-    const searchInput = await screen.findByRole('searchbox')
+    const searchInput = screen.getByRole('textbox', { name: /(search plugins|搜索插件)/i })
     fireEvent.change(searchInput, { target: { value: 'nonexistent-keyword' } })
     await waitFor(() => {
       expect(screen.queryByRole('button', { name: 'DXT Server' })).not.toBeInTheDocument()
