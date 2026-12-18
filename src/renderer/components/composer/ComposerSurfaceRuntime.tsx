@@ -89,7 +89,7 @@ import {
 } from './composerPaste'
 import { createComposerEditorPreset } from './composerPreset'
 import { ComposerPromptSuggestion } from './ComposerPromptSuggestion'
-import { ComposerSurfaceFrame } from './ComposerSurfaceFrame'
+import { ComposerSurfaceFrame, ComposerTools } from './ComposerSurfaceFrame'
 import { createComposerTokenContent } from './composerTokenMarkers'
 import { COMPOSER_TOKEN_NODE_NAME, type ComposerTokenRenderer } from './ComposerTokenNode'
 import {
@@ -2719,6 +2719,7 @@ export default function ComposerSurfaceRuntime({
         </div>
         {/* Keep the trailing actions container mounted at one child index across compact transitions so
             stateful composer controls (e.g. model pickers) preserve open popovers instead of remounting. */}
+
         <div
           data-ui="part:composer-actions"
           data-composer-actions=""
@@ -2728,25 +2729,27 @@ export default function ComposerSurfaceRuntime({
               ? 'flex shrink-0 flex-row items-center gap-1'
               : 'relative z-2 flex h-10 shrink-0 flex-row justify-between gap-4 px-2 py-1.25'
           }>
-          {isCompact ? null : (
-            <div
-              data-composer-fit-group=""
-              className="-m-[3px] flex min-w-0 flex-1 items-center overflow-hidden p-[3px]">
-              {leftControls}
+          <ComposerTools left={leftControls} accessory={sendAccessoryElement}>
+            {isCompact ? null : (
+              <div
+                data-composer-fit-group=""
+                className="-m-[3px] flex min-w-0 flex-1 items-center overflow-hidden p-[3px]">
+                {leftControls}
+              </div>
+            )}
+            <div className={cn('flex flex-row items-center gap-1', isCompact ? 'shrink-0' : 'min-w-0 shrink')}>
+              {isCompact ? compactControls : null}
+              <div
+                data-composer-fit-group=""
+                className={cn(
+                  'flex items-center gap-1',
+                  isCompact ? 'shrink-0' : '-m-[3px] min-w-0 shrink overflow-hidden p-[3px]'
+                )}>
+                {sendAccessoryElement}
+              </div>
+              <div className="flex shrink-0 items-center">{primaryAction}</div>
             </div>
-          )}
-          <div className={cn('flex flex-row items-center gap-1', isCompact ? 'shrink-0' : 'min-w-0 shrink')}>
-            {isCompact ? compactControls : null}
-            <div
-              data-composer-fit-group=""
-              className={cn(
-                'flex items-center gap-1',
-                isCompact ? 'shrink-0' : '-m-[3px] min-w-0 shrink overflow-hidden p-[3px]'
-              )}>
-              {sendAccessoryElement}
-            </div>
-            <div className="flex shrink-0 items-center">{primaryAction}</div>
-          </div>
+          </ComposerTools>
         </div>
       </div>
     </ComposerSurfaceFrame>

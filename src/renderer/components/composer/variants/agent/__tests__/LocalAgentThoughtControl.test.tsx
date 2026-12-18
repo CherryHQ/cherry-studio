@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -33,7 +33,7 @@ const claudeSelection: RuntimeEffortControl = {
 }
 
 describe('LocalAgentThoughtControl', () => {
-  it('clears a native override from the inline default marker while keeping the middle grade selectable', async () => {
+  it('clears a native override from the list while keeping the middle grade selectable', async () => {
     const user = userEvent.setup()
     vi.mocked(ipcApi.request).mockResolvedValue(null)
     render(
@@ -44,7 +44,7 @@ describe('LocalAgentThoughtControl', () => {
       />
     )
     await user.click(screen.getByRole('button', { name: '响应设置' }))
-    await user.click(screen.getByRole('button', { name: '中 默认' }))
+    await user.click(screen.getByRole('radio', { name: '默认' }))
     await waitFor(() =>
       expect(ipcApi.request).toHaveBeenLastCalledWith('ai.local_agents.set_thought_level', {
         sessionId: 'session-claude',
@@ -53,8 +53,7 @@ describe('LocalAgentThoughtControl', () => {
         value: 'default'
       })
     )
-    screen.getByRole('slider', { name: '强度' }).focus()
-    await user.keyboard('{Home}{ArrowRight}')
+    await user.click(screen.getByRole('radio', { name: '中' }))
     await waitFor(() =>
       expect(ipcApi.request).toHaveBeenLastCalledWith('ai.local_agents.set_thought_level', {
         sessionId: 'session-claude',
@@ -65,47 +64,7 @@ describe('LocalAgentThoughtControl', () => {
     )
   })
 
-  it('restores the native default through the slider marker', async () => {
-    const user = userEvent.setup()
-    vi.mocked(ipcApi.request).mockResolvedValue(null)
-
-    render(<LocalAgentThoughtControl sessionId="session-claude" selection={claudeSelection} disabled={false} />)
-
-    const trigger = screen.getByRole('button', { name: '响应设置' })
-    expect(trigger).toHaveTextContent('默认')
-
-    await user.click(trigger)
-    expect(screen.getByTestId('model-speed-effort-label')).toHaveTextContent('默认')
-    expect(screen.getByText('更快')).toBeVisible()
-    expect(screen.getByText('更智能')).toBeVisible()
-    expect(screen.queryByRole('button', { name: '默认' })).not.toBeInTheDocument()
-
-    const slider = screen.getByRole('slider', { name: '强度' })
-    slider.focus()
-    await user.keyboard('{ArrowRight}')
-
-    await waitFor(() =>
-      expect(ipcApi.request).toHaveBeenCalledWith('ai.local_agents.set_thought_level', {
-        sessionId: 'session-claude',
-        configId: 'claude-effort',
-        modelId: 'sonnet',
-        value: 'high'
-      })
-    )
-    expect(screen.getByTestId('model-speed-effort-label')).toHaveTextContent('高')
-
-    await user.click(screen.getByRole('button', { name: '中 默认' }))
-    await waitFor(() =>
-      expect(ipcApi.request).toHaveBeenCalledWith('ai.local_agents.set_thought_level', {
-        sessionId: 'session-claude',
-        configId: 'claude-effort',
-        modelId: 'sonnet',
-        value: 'default'
-      })
-    )
-  })
-
-  it('coalesces rapid slider changes and rolls back with toast on IPC error', async () => {
+  it('coalesces rapid effort changes and rolls back with toast on IPC error', async () => {
     const user = userEvent.setup()
     let resolveFirst!: (value: unknown) => void
     let callCount = 0
@@ -138,13 +97,11 @@ describe('LocalAgentThoughtControl', () => {
     )
 
     await user.click(screen.getByRole('button', { name: '响应设置' }))
-    const slider = screen.getByRole('slider', { name: '强度' })
-    slider.focus()
-    await user.keyboard('{ArrowRight}')
-    await user.keyboard('{ArrowRight}')
-    await user.keyboard('{ArrowRight}')
+    await user.click(screen.getByRole('radio', { name: '中' }))
+    await user.click(screen.getByRole('radio', { name: '高' }))
+    await user.click(screen.getByRole('radio', { name: '极高' }))
 
-    expect(screen.getByTestId('model-speed-effort-label')).toHaveTextContent('极高')
+    expect(screen.getByRole('radio', { name: '极高' })).toBeChecked()
     expect(ipcApi.request).toHaveBeenCalledTimes(1)
 
     resolveFirst(null)
@@ -156,7 +113,7 @@ describe('LocalAgentThoughtControl', () => {
       })
     )
     await waitFor(() => expect(toast.error).toHaveBeenCalledWith('network failed'))
-    expect(screen.getByTestId('model-speed-effort-label')).toHaveTextContent('低')
+    expect(screen.getByRole('radio', { name: '低' })).toBeChecked()
   })
 
   it('uses the same effort action for ACP and Pi legacy controls', async () => {
@@ -181,7 +138,7 @@ describe('LocalAgentThoughtControl', () => {
     )
 
     await user.click(screen.getByRole('button', { name: '响应设置' }))
-    await user.click(screen.getByRole('button', { name: '关闭' }))
+    await user.click(screen.getByRole('radio', { name: '关闭' }))
     await waitFor(() =>
       expect(ipcApi.request).toHaveBeenCalledWith('ai.local_agents.set_thought_level', {
         sessionId: 'session-acp',
@@ -211,7 +168,7 @@ describe('LocalAgentThoughtControl', () => {
     )
 
     await user.click(screen.getByRole('button', { name: '响应设置' }))
-    await user.click(screen.getByRole('button', { name: '关闭' }))
+    await user.click(screen.getByRole('radio', { name: '关闭' }))
     await waitFor(() =>
       expect(ipcApi.request).toHaveBeenCalledWith('ai.local_agents.set_thought_level', {
         sessionId: 'session-pi',
@@ -221,7 +178,7 @@ describe('LocalAgentThoughtControl', () => {
     )
   })
 
-  it('uses radio options for two-level controls and prevents edits while disabled', async () => {
+  it('prevents edits on a disabled two-level list', async () => {
     const user = userEvent.setup()
     vi.mocked(ipcApi.request).mockResolvedValue(null)
 
@@ -243,7 +200,8 @@ describe('LocalAgentThoughtControl', () => {
 
     await user.click(screen.getByRole('button', { name: '响应设置' }))
     expect(screen.getByRole('status')).toHaveTextContent('生成结束且连接就绪后可修改。')
-    fireEvent.click(screen.getByRole('radio', { name: '关闭' }))
+    expect(screen.getByRole('radio', { name: '关闭' })).toBeDisabled()
+    await user.click(screen.getByRole('radio', { name: '关闭' }))
     expect(ipcApi.request).not.toHaveBeenCalled()
   })
 })

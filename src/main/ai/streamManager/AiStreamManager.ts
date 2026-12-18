@@ -1085,6 +1085,8 @@ export class AiStreamManager extends BaseService {
    */
   streamPrompt(input: {
     streamId: string
+    /** Stable across gateway calls even outside an active agent turn. */
+    conversationId?: string
     uniqueModelId: UniqueModelId
     /** Trusted caller's admitted model snapshot, including its selected wire endpoint. */
     resolvedModel?: AsInProcess<AiStreamRequest>['resolvedModel']
@@ -1121,7 +1123,7 @@ export class AiStreamManager extends BaseService {
     const request: ManagedAiStreamRequest = {
       // A trusted Agent SDK call belongs to its agent session; anything else is its own conversation.
       conversation: {
-        id: input.usageContext ? input.usageContext.agentSessionId : input.streamId,
+        id: input.conversationId ?? input.usageContext?.agentSessionId ?? input.streamId,
         topicId: input.streamId
       },
       trigger: 'submit-message',

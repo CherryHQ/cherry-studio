@@ -24,6 +24,7 @@ import { agentSessionMessageService } from '@data/services/AgentSessionMessageSe
 import { fileEntryService } from '@data/services/FileEntryService'
 import { messageService } from '@data/services/MessageService'
 import { registerMcpToolResources } from '@main/ai/messages/mcpToolResources'
+import { resolveToolResultMediaCapabilities } from '@main/ai/messages/messageCapabilities'
 import { toModelMessages } from '@main/ai/messages/messageRules'
 import { DEFAULT_UPSTREAM_BODY_LIMIT, outboundMediaBudgetFor } from '@main/ai/messages/outboundMediaBudget'
 import { readToolResultImage } from '@main/ai/messages/toolResultImageResources'
@@ -750,5 +751,183 @@ describe('toolMediaStore', () => {
     const serializedTight = JSON.stringify(tightMessages)
     expect(serializedTight).toContain('media omitted from this request to fit budget')
     expect(serializedTight).toContain(`"data":"${b64}"`)
+  })
+
+  it('hydrates persisted image_ref for OpenAI/Ollama vision models while keeping tool-unsupported audio_ref unhydrated', async () => {
+    const b64 = PNG_BYTES.toString('base64')
+    const audioB64 = Buffer.from('ID3mock-audio').toString('base64')
+    const [part1] = await externalizeToolOutputMediaInParts([
+      {
+        type: 'tool-mcp_shot',
+        toolCallId: 'call_hist',
+        state: 'output-available',
+        input: { path: '/tmp/hist.png' },
+        output: {
+          content: [
+            { type: 'image', mimeType: 'image/png', data: b64 },
+            { type: 'audio', mimeType: 'audio/mpeg', data: audioB64 }
+          ]
+        }
+      }
+    ])
+    const [part2] = await externalizeToolOutputMediaInParts([
+      {
+        type: 'tool-mcp_shot',
+        toolCallId: 'call_recent',
+        state: 'output-available',
+        input: { path: '/tmp/recent.png' },
+        output: { content: [{ type: 'image', mimeType: 'image/png', data: b64 }] }
+      }
+    ])
+
+    const messages: UIMessage[] = [
+      { id: 'u0', role: 'user', parts: [{ type: 'text', text: 'turn 1' }] },
+      { id: 'a0', role: 'assistant', parts: [part1] },
+      { id: 'u1', role: 'user', parts: [{ type: 'text', text: 'turn 2' }] },
+      { id: 'a1', role: 'assistant', parts: [part2] },
+      { id: 'u2', role: 'user', parts: [{ type: 'text', text: 'compare both' }] }
+    ]
+    const tools = {
+      mcp_shot: tool({
+        inputSchema: z.object({}),
+        toModelOutput: ({ output }) => mcpResultToModelOutput(output)
+      })
+    }
+
+    const modelCaps = { image: true, audio: true, video: false }
+    const openaiToolCaps = resolveToolResultMediaCapabilities(modelCaps, 'openai')
+    const routedUsers = (list: Awaited<ReturnType<typeof toModelMessages>>) =>
+      list.filter(
+        (m) =>
+          m.role === 'user' &&
+          (m.providerOptions as { cherry?: { toolResultMedia?: boolean } } | undefined)?.cherry?.toolResultMedia ===
+            true
+      )
+
+    // 1. Within budget on OpenAI/Ollama wire -> hydrates image_ref for relocation while keeping audio_ref unhydrated
+    const routedMessages = await toModelMessages(messages, modelCaps, tools, openaiToolCaps, {
+      mediaBudget: {
+        bodyLimit: DEFAULT_UPSTREAM_BODY_LIMIT,
+        budget: outboundMediaBudgetFor(DEFAULT_UPSTREAM_BODY_LIMIT)
+      }
+    })
+    const syntheticUsers = routedUsers(routedMessages)
+    expect(syntheticUsers).toHaveLength(2)
+    expect(syntheticUsers[0].content).toEqual([
+      { type: 'text', text: '[tool-result attachment call_id="call_hist" image=1]' },
+      { type: 'image', image: b64, mediaType: 'image/png' }
+    ])
+    expect(syntheticUsers[1].content).toEqual([
+      { type: 'text', text: '[tool-result attachment call_id="call_recent" image=1]' },
+      { type: 'image', image: b64, mediaType: 'image/png' }
+    ])
+    const serializedRouted = JSON.stringify(routedMessages)
+    expect(serializedRouted).not.toContain('[Image: image/png')
+    expect(serializedRouted).not.toContain(audioB64)
+    expect(serializedRouted).toContain('[Audio: audio/mpeg — the model cannot see this content]')
+
+    // 2. Over budget on OpenAI/Ollama wire -> omits oldest image_ref and relocates remaining recent image_ref
+    const tightBudget = {
+      bodyLimit: DEFAULT_UPSTREAM_BODY_LIMIT,
+      budget: { ...outboundMediaBudgetFor(DEFAULT_UPSTREAM_BODY_LIMIT), highImages: 1, targetImages: 1, stepImages: 1 }
+    }
+    const tightMessages = await toModelMessages(messages, modelCaps, tools, openaiToolCaps, {
+      mediaBudget: tightBudget
+    })
+    const tightUsers = routedUsers(tightMessages)
+    expect(tightUsers).toHaveLength(1)
+    expect(tightUsers[0].content).toEqual([
+      { type: 'text', text: '[tool-result attachment call_id="call_recent" image=1]' },
+      { type: 'image', image: b64, mediaType: 'image/png' }
+    ])
+    expect(JSON.stringify(tightMessages)).toContain('media omitted from this request to fit budget')
+
+    // 3. Non-vision model on OpenAI/Ollama wire -> never hydrates or relocates image_ref
+    const nonVisionMessages = await toModelMessages(
+      messages,
+      { image: false, audio: false, video: false },
+      tools,
+      openaiToolCaps
+    )
+    expect(routedUsers(nonVisionMessages)).toHaveLength(0)
+    const serializedNonVision = JSON.stringify(nonVisionMessages)
+    expect(serializedNonVision).not.toContain(b64)
+    expect(serializedNonVision).toContain('[Image: image/png — the model cannot see this content]')
+  })
+
+  it('safely relocates or gates hydrated tool images on OpenAI/Ollama wires even when the historical tool is absent', async () => {
+    const b64 = PNG_BYTES.toString('base64')
+    const [part] = await externalizeToolOutputMediaInParts([
+      {
+        type: 'tool-mcp_disabled_shot',
+        toolCallId: 'call_disabled',
+        state: 'output-available',
+        input: { path: '/tmp/disabled.png' },
+        output: { content: [{ type: 'image', mimeType: 'image/png', data: b64 }] }
+      }
+    ])
+
+    const messages: UIMessage[] = [
+      { id: 'u0', role: 'user', parts: [{ type: 'text', text: 'take a screenshot' }] },
+      { id: 'a0', role: 'assistant', parts: [part] },
+      { id: 'u1', role: 'user', parts: [{ type: 'text', text: 'what is in that screenshot?' }] }
+    ]
+
+    const modelCaps = { image: true, audio: false, video: false }
+    const openaiToolCaps = resolveToolResultMediaCapabilities(modelCaps, 'openai')
+    const routedMessages = await toModelMessages(messages, modelCaps, undefined, openaiToolCaps, {
+      mediaBudget: {
+        bodyLimit: DEFAULT_UPSTREAM_BODY_LIMIT,
+        budget: outboundMediaBudgetFor(DEFAULT_UPSTREAM_BODY_LIMIT)
+      }
+    })
+
+    const toolMessages = routedMessages.filter((m) => m.role === 'tool')
+    expect(toolMessages).toHaveLength(1)
+    expect(JSON.stringify(toolMessages)).not.toContain(b64)
+    expect(JSON.stringify(toolMessages)).toContain('attached in the following user message')
+
+    const syntheticUsers = routedMessages.filter(
+      (m) =>
+        m.role === 'user' &&
+        (m.providerOptions as { cherry?: { toolResultMedia?: boolean } } | undefined)?.cherry?.toolResultMedia === true
+    )
+    expect(syntheticUsers).toHaveLength(1)
+    expect(syntheticUsers[0].content).toEqual([
+      { type: 'text', text: '[tool-result attachment call_id="call_disabled" image=1]' },
+      { type: 'image', image: b64, mediaType: 'image/png' }
+    ])
+
+    const nonVisionMessages = await toModelMessages(messages, { image: false, audio: false, video: false }, undefined, {
+      image: false,
+      audio: false,
+      video: false
+    })
+    expect(JSON.stringify(nonVisionMessages)).not.toContain(b64)
+    expect(JSON.stringify(nonVisionMessages)).toContain('"type":"image_ref"')
+
+    const inlineNonVisionMessages = await toModelMessages(
+      [
+        { id: 'u0', role: 'user', parts: [{ type: 'text', text: 'take a screenshot' }] },
+        {
+          id: 'a0',
+          role: 'assistant',
+          parts: [
+            {
+              type: 'tool-mcp_disabled_shot',
+              toolCallId: 'call_inline_disabled',
+              state: 'output-available',
+              input: {},
+              output: { content: [{ type: 'image', mimeType: 'image/png', data: b64 }] }
+            }
+          ]
+        }
+      ],
+      { image: false, audio: false, video: false },
+      undefined,
+      { image: false, audio: false, video: false }
+    )
+    expect(JSON.stringify(inlineNonVisionMessages)).not.toContain(b64)
+    expect(JSON.stringify(inlineNonVisionMessages)).toContain('image attachment omitted')
   })
 })

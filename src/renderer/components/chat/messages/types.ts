@@ -472,7 +472,11 @@ export interface MessageListActions {
   notifyError?: (message: string) => void
   previewFile?: (target: MessageAttachmentTarget) => void | Promise<void>
   abortTool?: (toolId: string) => boolean | Promise<boolean>
-  subscribeToolProgress?: (toolId: string, onProgress: (progress: number) => void) => void | (() => void)
+  subscribeToolProgress?: (
+    toolId: string,
+    onProgress: (progress: number) => void,
+    topicId?: string
+  ) => void | (() => void)
   respondToolApproval?: (input: MessageToolApprovalInput) => void | Promise<void>
   diagnoseMessageError?: (
     input: MessageErrorDiagnosisInput

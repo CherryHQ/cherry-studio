@@ -91,9 +91,9 @@ function Composer({
 
 const getPlusButton = () => within(screen.getByRole('toolbar', { name: 'Tools' })).getByRole('button')
 
-// Tiptap focuses the editor on the next animation frame after the menu opens.
-function waitForEditorFocus(container: HTMLElement) {
-  return waitFor(() => expect(container.querySelector('[contenteditable=true]')).toHaveFocus())
+async function waitForEditorFocus() {
+  // TipTap returns focus to the editor on the next animation frame.
+  await waitFor(() => expect(document.activeElement).toHaveAttribute('contenteditable', 'true'))
 }
 
 function focusEditor(container: HTMLElement) {
@@ -238,7 +238,7 @@ it('hides the Tab suggestion as soon as the menu takes over the key', async () =
     if (panel && !panel.hasAttribute('inert') && screen.queryByText(suggestion)) hasOverlappingHints = true
   }
 
-  const { container } = render(
+  render(
     <Profiler id="composer" onRender={checkHints}>
       {createFixture(select, { promptSuggestion: suggestion })}
     </Profiler>
@@ -246,8 +246,8 @@ it('hides the Tab suggestion as soon as the menu takes over the key', async () =
   expect(screen.getByText(suggestion)).toBeVisible()
   await user.click(getPlusButton())
   expect(screen.getByText('Alpha')).toBeVisible()
-  await waitForEditorFocus(container)
   expect(hasOverlappingHints).toBe(false)
+  await waitForEditorFocus()
   await user.keyboard('{Tab}')
   expect(select).toHaveBeenCalledExactlyOnceWith('Alpha')
 })
@@ -256,9 +256,9 @@ it('keeps keyboard focus but replaces a changed action with the same label while
   const user = userEvent.setup()
   const previous = vi.fn()
   const next = vi.fn()
-  const { container, rerender } = render(createFixture(previous))
+  const { rerender } = render(createFixture(previous))
   await user.click(getPlusButton())
-  await waitForEditorFocus(container)
+  await waitForEditorFocus()
   await user.keyboard('{ArrowDown}')
   rerender(createFixture(next, { version: 2 }))
   await user.keyboard('{Enter}')
@@ -333,12 +333,12 @@ it('reveals an offscreen submenu selection at the same index as its parent', asy
     label: `Tool ${index + 1}`,
     submenu: index === targetIndex ? submenu : undefined
   }))
-  const { container } = render(createFixture(select, { tools, hasAgentCommands: false }))
+  render(createFixture(select, { tools, hasAgentCommands: false }))
   await user.click(getPlusButton())
-  await waitForEditorFocus(container)
   const panel = within(screen.getByTestId('quick-panel'))
   const viewport = mockViewportScroll()
 
+  await waitForEditorFocus()
   await user.keyboard('{ArrowDown}'.repeat(targetIndex))
   expect(panel.getByRole('button', { current: true })).toHaveTextContent(`Tool ${targetIndex + 1}`)
   await user.keyboard('{Enter}')

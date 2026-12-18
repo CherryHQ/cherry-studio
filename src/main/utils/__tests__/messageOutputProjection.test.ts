@@ -44,6 +44,7 @@ const largeAgentWebSearch = {
   content: [
     {
       id: '70536f0b-1',
+      webProviderId: 'tavily',
       title: 'Entertainment news',
       url: 'https://example.com/news',
       content: 'x'.repeat(DEFER_TOOL_OUTPUT_BYTES + 1)
@@ -206,6 +207,15 @@ describe('message tool-output projection', () => {
     if (!deferred) expect(projected.output).toBe(output)
   })
 
+  it('keeps a redirected page associated with its input in a deferred fetch preview', () => {
+    const fetch = {
+      metadata: { ...largeAgentWebSearch.metadata, name: 'web_fetch' },
+      content: [{ ...largeAgentWebSearch.content[0], sourceUrlIndex: 1 }]
+    }
+    const projected = projectMessagePartForRenderer(partWith(fetch), TOPIC_ID, MESSAGE_ID)
+    expect(projected).toMatchObject({ output: { skeleton: { content: [{ sourceUrlIndex: 1 }] } } })
+  })
+
   it('keeps a bounded citation skeleton for an oversized agent lookup', () => {
     const projected = projectMessagePartForRenderer(partWith(largeAgentWebSearch), TOPIC_ID, MESSAGE_ID) as unknown as {
       output: {
@@ -216,7 +226,7 @@ describe('message tool-output projection', () => {
       }
     }
 
-    expect(projected.output.skeleton?.content[0]).toMatchObject({ id: '70536f0b-1' })
+    expect(projected.output.skeleton?.content[0]).toMatchObject({ id: '70536f0b-1', webProviderId: 'tavily' })
     expect(projected.output.skeleton?.content[0].content.length).toBeLessThan(
       largeAgentWebSearch.content[0].content.length
     )

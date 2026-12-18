@@ -22,7 +22,6 @@ import {
   isGlobalSearchSelectionForTab
 } from '@renderer/components/GlobalSearch/globalSearchSelectionEvents'
 import HistoryRecordsView from '@renderer/components/history/HistoryRecordsView'
-import { ConversationResourceView } from '@renderer/components/resourceCatalog/conversation'
 import { usePersistCache } from '@renderer/data/hooks/useCache'
 import { useInvalidateCache } from '@renderer/data/hooks/useDataApi'
 import { resolveTemplate } from '@renderer/data/utils/dataApiPath'
@@ -37,6 +36,7 @@ import { useConversationLocateRequest } from '@renderer/hooks/useConversationLoc
 import { useConversationShellPaneState } from '@renderer/hooks/useConversationShellPaneState'
 import { useIsMinimalHome } from '@renderer/hooks/useMinimalMode'
 import { EVENT_NAMES, EventEmitter } from '@renderer/services/EventService'
+import { openRoute } from '@renderer/services/mainWindowNavigation'
 import type { ResourceListRevealPayload } from '@renderer/services/resourceListRevealEvents'
 import { toast } from '@renderer/services/toast'
 import type { AppRouter } from '@renderer/types/router'
@@ -83,8 +83,9 @@ import { useAgentConversationBootstrap } from './useAgentConversationBootstrap'
 
 const logger = loggerService.withContext('AgentPage')
 const agentsRouteApi = getRouteApi('/app/agents')
-type AgentConversationResourceKind = 'agent'
-const AGENT_CONVERSATION_RESOURCE_KINDS = ['agent'] as const satisfies readonly AgentConversationResourceKind[]
+// Agents are managed from Extensions, so the center surface only hosts history records.
+const AGENT_CONVERSATION_RESOURCE_KINDS: readonly never[] = []
+const openAgentsManagement = () => openRoute('/app/marketplace/agents')
 
 function isUserWorkspaceSession(session: AgentSessionEntity | null | undefined): boolean {
   return !!session?.workspaceId && session.workspace?.type !== 'system'
@@ -356,19 +357,15 @@ const AgentPage = () => {
   }, [missingAgentSelection, visibleSession?.id])
   const conversationResourcesEnabled = !isWindowFrame
   const {
-    activeResourceKind,
     closeSurface,
     historyActive: historyRecordsActive,
-    toggleHistory: toggleHistoryRecords,
-    toggleResource
-  } = useConversationCenterSurface<AgentConversationResourceKind>({
+    toggleHistory: toggleHistoryRecords
+  } = useConversationCenterSurface<never>({
     conversationKey: resourceConversationKey,
     disabled: !conversationResourcesEnabled,
     resourceKinds: AGENT_CONVERSATION_RESOURCE_KINDS
   })
-  const toggleAgentResourceView = useCallback(() => toggleResource('agent'), [toggleResource])
-  const manageAgentsActive = activeResourceKind === 'agent'
-  const onManageAgents = conversationResourcesEnabled ? toggleAgentResourceView : undefined
+  const onManageAgents = conversationResourcesEnabled ? openAgentsManagement : undefined
   // All non-dormant tabs mount at once (Activity keep-alive), so each agent tab runs its
   // own AgentPage.
   const clearSessionRevealRequestAfterPaint = useCallback((requestId: number) => {
@@ -671,11 +668,6 @@ const AgentPage = () => {
       }
     },
     [activateSession, pendingSessionDefaults, resolveEmptySession, t]
-  )
-
-  const handleOpenAgentChatFromLibrary = useCallback(
-    (agentId: string) => void handleAgentConversationSelect(agentId),
-    [handleAgentConversationSelect]
   )
 
   const requestSessionNavigation = useCallback(
@@ -1086,7 +1078,6 @@ const AgentPage = () => {
         }}
         onCreateSession={handleCreateSessionForAgent}
         onShowMissingAgentSelection={showMissingAgentSelection}
-        manageAgentsActive={manageAgentsActive}
         onManageAgents={onManageAgents}
         onActiveAgentDeleted={handleActiveAgentDeleted}
       />
@@ -1108,7 +1099,6 @@ const AgentPage = () => {
         onShowMissingAgentSelection={showMissingAgentSelection}
         onSetPanePosition={isWindowFrame || minimalMode ? undefined : setSessionListPosition}
         panePosition="left"
-        manageAgentsActive={manageAgentsActive}
         onManageAgents={onManageAgents}
         onLocalPermanentDeletePendingChange={onLocalPermanentDeletePendingChange}
         setActiveSessionId={setActiveSessionAndClearTransient}
@@ -1139,23 +1129,6 @@ const AgentPage = () => {
           )
         }
       : null
-  const resourceCenter = useMemo(
-    () =>
-      activeResourceKind
-        ? {
-            className: 'relative bg-transparent',
-            hideLeftPane: true,
-            content: (
-              <ConversationResourceView
-                kind={activeResourceKind}
-                onOpenAgentChat={handleOpenAgentChatFromLibrary}
-                toolbarLeading={<ConversationBackButton onClick={closeSurface} />}
-              />
-            )
-          }
-        : null,
-    [activeResourceKind, closeSurface, handleOpenAgentChatFromLibrary]
-  )
   const historyRecordsCenter = historyRecordsActive
     ? {
         className: 'relative bg-transparent',
@@ -1174,7 +1147,6 @@ const AgentPage = () => {
         )
       }
     : null
-  const centerSurface = historyRecordsCenter ?? resourceCenter
 
   return (
     <>
@@ -1190,7 +1162,7 @@ const AgentPage = () => {
       <Container>
         <div className="flex min-w-0 flex-1 shrink flex-row overflow-hidden">
           <AgentChat
-            centerSurface={centerSurface}
+            centerSurface={historyRecordsCenter}
             conversationBootstrap={conversationBootstrap}
             pane={pane}
             paneOpen={shellPaneOpen}
