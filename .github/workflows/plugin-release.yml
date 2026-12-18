@@ -1,0 +1,124 @@
+name: Publish official GitHub plugin
+
+on:
+  workflow_dispatch:
+    inputs:
+      operation:
+        type: choice
+        options: [append, renew, revoke, floor]
+        required: true
+        description: Publish this main commit, renew expiry, revoke a digest or raise the version floor
+      bootstrap:
+        type: boolean
+        default: false
+        description: First append to a pre-provisioned catalog branch with no catalog.json
+      plugin_id:
+        type: string
+        description: Plugin ID for revoke or floor
+      value:
+        type: string
+        description: Archive SHA-256 for revoke or published version for floor
+
+permissions:
+  contents: read
+concurrency:
+  group: official-plugin-publication
+  cancel-in-progress: false
+
+env:
+  PLUGIN_NATIVE_PUBLIC_KEY: ${{ vars.PLUGIN_NATIVE_PUBLIC_KEY }}
+  PLUGIN_CATALOG_PUBLIC_KEY: ${{ vars.PLUGIN_CATALOG_PUBLIC_KEY }}
+
+jobs:
+  build:
+    if: github.repository == 'CherryHQ/cherry-studio' && github.ref == 'refs/heads/main' && github.ref_protected && inputs.operation == 'append'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-validation
+      - name: Build from the dispatched commit and compare independent archives
+        run: |
+          for run in a b; do
+            pnpm plugin:build plugins/github "$RUNNER_TEMP/build-$run"
+            pnpm plugin:pack "$RUNNER_TEMP/build-$run" "$RUNNER_TEMP/pack-$run"
+          done
+          cmp "$RUNNER_TEMP/pack-a/"*.cherry "$RUNNER_TEMP/pack-b/"*.cherry
+      - uses: actions/upload-artifact@v7
+        with:
+          name: unsigned-github
+          path: ${{ runner.temp }}/pack-a/*.cherry
+          if-no-files-found: error
+          overwrite: true
+
+  native:
+    needs: build
+    environment: official-plugin-native
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-validation
+        with:
+          build-workspace: "false"
+      - uses: actions/download-artifact@v8
+        with:
+          name: unsigned-github
+          path: ${{ runner.temp }}/package
+      - name: Sign only the inspected package inventory
+        env:
+          PLUGIN_SIGNING_KEY: ${{ secrets.PLUGIN_NATIVE_SIGNING_KEY }}
+        run: node --import tsx scripts/official-plugins/release.ts sign "$RUNNER_TEMP/package/"*.cherry "$GITHUB_SHA"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: signed-github
+          path: ${{ runner.temp }}/package/*.cherry*
+          if-no-files-found: error
+          overwrite: true
+
+  publish:
+    needs: native
+    if: >-
+      always() && !cancelled() && github.repository == 'CherryHQ/cherry-studio' &&
+      github.ref == 'refs/heads/main' && github.ref_protected &&
+      ((inputs.operation == 'append' && needs.native.result == 'success') ||
+      (inputs.operation != 'append' && needs.native.result == 'skipped'))
+    environment: official-plugin-catalog
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      ACTION: ${{ inputs.operation }}
+      BOOTSTRAP: ${{ inputs.bootstrap }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-validation
+        with:
+          build-workspace: "false"
+      - name: Read the current public catalog at a fixed commit
+        run: bash scripts/official-plugins/publish.sh prepare
+      - uses: actions/download-artifact@v8
+        if: inputs.operation == 'append'
+        with:
+          name: signed-github
+          path: ${{ runner.temp }}/package
+      - name: Verify draft and anonymously download published assets
+        if: inputs.operation == 'append'
+        env:
+          GH_TOKEN: ${{ secrets.PLUGIN_DISTRIBUTION_TOKEN }}
+        run: bash scripts/official-plugins/publish.sh assets "$RUNNER_TEMP/package/"*.cherry
+      - name: Sign the next catalog after verifying the previous checkpoint
+        env:
+          PLUGIN_SIGNING_KEY: ${{ secrets.PLUGIN_CATALOG_SIGNING_KEY }}
+          PLUGIN_ID: ${{ inputs.plugin_id }}
+          VALUE: ${{ inputs.value }}
+        run: bash scripts/official-plugins/publish.sh sign
+      - name: Fast-forward catalog and verify the public snapshot
+        env:
+          GH_TOKEN: ${{ secrets.PLUGIN_DISTRIBUTION_TOKEN }}
+        run: bash scripts/official-plugins/publish.sh push
