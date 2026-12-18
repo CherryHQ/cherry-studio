@@ -1373,6 +1373,8 @@
   "chat.settings.code_image_tools.tip": "Activer les outils de prévisualisation pour les images rendues des blocs de code tels que mermaid",
   "chat.settings.code_theme.cherry_default": "Cherry (par défaut)",
   "chat.settings.code_wrappable": "Blocs de code avec retours à la ligne",
+  "chat.settings.html_artifact_default_view.label": "Vue par défaut des artefacts HTML",
+  "chat.settings.html_artifact_default_view.tip": "Choisissez Code pour charger l’aperçu uniquement à la demande.",
   "chat.settings.show_line_numbers": "Afficher les numéros de ligne",
   "chat.settings.thought_auto_collapse.label": "Pliage automatique du contenu de la pensée",
   "chat.settings.thought_auto_collapse.tip": "Replier le contenu du raisonnement par défaut dès le début",

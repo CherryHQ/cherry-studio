@@ -1401,6 +1401,8 @@
   "chat.settings.code_image_tools.tip": "Włącz narzędzia podglądu dla obrazów renderowanych z bloków kodu, takich jak mermaid",
   "chat.settings.code_theme.cherry_default": "Cherry (domyślny)",
   "chat.settings.code_wrappable": "Zawijanie wierszy w blokach kodu",
+  "chat.settings.html_artifact_default_view.label": "Domyślny widok artefaktów HTML",
+  "chat.settings.html_artifact_default_view.tip": "Wybierz Kod, aby wczytywać podgląd tylko na żądanie.",
   "chat.settings.show_line_numbers": "Pokaż numery linii w kodzie",
   "chat.settings.thought_auto_collapse.label": "Zwiń treść przemyśleń",
   "chat.settings.thought_auto_collapse.tip": "Domyślnie pokazuj tok rozumowania w formie zwiniętej od samego początku",

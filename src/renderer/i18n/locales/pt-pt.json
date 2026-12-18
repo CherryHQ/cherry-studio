@@ -1373,6 +1373,8 @@
   "chat.settings.code_image_tools.tip": "Ativar ferramentas de visualização para imagens renderizadas de blocos de código como mermaid",
   "chat.settings.code_theme.cherry_default": "Cherry (predefinido)",
   "chat.settings.code_wrappable": "Bloco de código com quebra de linha",
+  "chat.settings.html_artifact_default_view.label": "Vista predefinida dos artefactos HTML",
+  "chat.settings.html_artifact_default_view.tip": "Selecione Código para carregar a pré-visualização apenas quando a solicitar.",
   "chat.settings.show_line_numbers": "Exibir números de linha no código",
   "chat.settings.thought_auto_collapse.label": "Conteúdo de pensamento colapsado automaticamente",
   "chat.settings.thought_auto_collapse.tip": "Manter o raciocínio recolhido por predefinição desde o início",

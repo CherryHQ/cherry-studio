@@ -1373,6 +1373,8 @@
   "chat.settings.code_image_tools.tip": "mermaid gibi kod bloklarından oluşturulan görseller için önizleme araçlarını etkinleştirir",
   "chat.settings.code_theme.cherry_default": "Cherry (varsayılan)",
   "chat.settings.code_wrappable": "Kod bloğunda satır kaydırma",
+  "chat.settings.html_artifact_default_view.label": "HTML yapıtlarının varsayılan görünümü",
+  "chat.settings.html_artifact_default_view.tip": "Önizlemeyi yalnızca istediğinizde yüklemek için Kod seçeneğini belirleyin.",
   "chat.settings.show_line_numbers": "Kodda satır numaralarını göster",
   "chat.settings.thought_auto_collapse.label": "Düşünce İçeriğini Daralt",
   "chat.settings.thought_auto_collapse.tip": "Akıl yürütme içeriğini başlangıçtan itibaren varsayılan olarak daraltılmış göster",

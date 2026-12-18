@@ -1373,6 +1373,8 @@
   "chat.settings.code_image_tools.tip": "mermaid などのコードブロックから生成された画像に対してプレビューツールを有効にする",
   "chat.settings.code_theme.cherry_default": "Cherry（デフォルト）",
   "chat.settings.code_wrappable": "コードブロック折り返し",
+  "chat.settings.html_artifact_default_view.label": "HTML アーティファクトの既定の表示",
+  "chat.settings.html_artifact_default_view.tip": "「コード」を選ぶと、プレビューを開いたときだけ読み込まれます。",
   "chat.settings.show_line_numbers": "コードに行番号を表示",
   "chat.settings.thought_auto_collapse.label": "思考内容を自動的に折りたたむ",
   "chat.settings.thought_auto_collapse.tip": "推論の開始時から既定で推論内容を折りたたみます",

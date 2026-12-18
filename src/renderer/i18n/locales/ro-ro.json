@@ -1376,6 +1376,8 @@
   "chat.settings.code_image_tools.tip": "Activează instrumentele de previzualizare pentru imaginile randate din blocuri de cod, cum ar fi mermaid",
   "chat.settings.code_theme.cherry_default": "Cherry (implicit)",
   "chat.settings.code_wrappable": "Încadrare text în blocul de cod",
+  "chat.settings.html_artifact_default_view.label": "Vizualizarea implicită a artefactelor HTML",
+  "chat.settings.html_artifact_default_view.tip": "Alegeți Cod pentru a încărca previzualizarea doar la cerere.",
   "chat.settings.show_line_numbers": "Afișează numerele liniilor de cod",
   "chat.settings.thought_auto_collapse.label": "Restrânge conținutul gândirii",
   "chat.settings.thought_auto_collapse.tip": "Afișează conținutul raționamentului restrâns în mod implicit încă de la început",
