@@ -19,7 +19,6 @@ import {
   useExtensionsContext
 } from '@renderer/components/extensions/ExtensionsContext'
 import { McpLogo } from '@renderer/components/icons/SvgIcon'
-import { getSkillSourceAvatarUrl } from '@renderer/components/resourceCatalog/catalog/MarketplaceSkillIcon'
 import {
   settingsSubmenuDividerClassName,
   settingsSubmenuHeaderClassName,
@@ -28,10 +27,11 @@ import {
 } from '@renderer/components/settingsLayoutStyles'
 import { SettingsSubmenuItem } from '@renderer/components/SettingsSubmenuItem'
 import useMacTransparentWindow from '@renderer/hooks/useMacTransparentWindow'
+import { useMarketplaceCounts } from '@renderer/hooks/useMarketplaceCounts'
 import { SkillLauncherProvider } from '@renderer/hooks/useSkillLauncher'
-import { useMarketplaceCounts } from '@renderer/pages/marketplace/useMarketplaceCounts'
 import { openExternalWebsite } from '@renderer/services/website'
 import type { MarketplaceResourceType, MarketplaceView } from '@renderer/types/marketplace'
+import { getSkillSourceAvatarUrl } from '@renderer/utils/skillSourceAvatar'
 import { cn } from '@renderer/utils/style'
 
 import { ExtensionsSettingsPopover } from './ExtensionsSettingsPopover'
