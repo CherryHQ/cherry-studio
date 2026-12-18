@@ -16,7 +16,7 @@ import { useAgents } from '@renderer/hooks/agent/useAgent'
 import { useAgentSessionStreamStatuses } from '@renderer/hooks/agent/useAgentSessionStreamStatuses'
 import { useAgentSessionStreamTopic } from '@renderer/hooks/agent/useAgentSessionStreamTopic'
 import { useUpdateSession } from '@renderer/hooks/agent/useSession'
-import { useBoundTasks } from '@renderer/hooks/agent/useTaskRuns'
+import { resolveStillBoundTasks, useBoundTasks } from '@renderer/hooks/agent/useTaskRuns'
 import { useDeleteTask } from '@renderer/hooks/agent/useTasks'
 import { useResolvedCommand } from '@renderer/hooks/command'
 import { useAgentSessionsSource } from '@renderer/hooks/resourceViewSources'
@@ -32,7 +32,7 @@ import {
 import { toast } from '@renderer/services/toast'
 import { getAgentAvatarFromConfiguration } from '@renderer/utils/agent'
 import { type SessionListItem, sortSessionsForDisplayGroups } from '@renderer/utils/chat/sessionListHelpers'
-import { getErrorMessage } from '@renderer/utils/error'
+import { formatErrorMessageWithPrefix, getErrorMessage } from '@renderer/utils/error'
 import { matchesSearchText } from '@renderer/utils/pinyin'
 import { pickNeighbourAfterRemoval } from '@renderer/utils/resourceEntity'
 import { AGENT_SESSION_STREAM_TOPIC_CACHE_KEY } from '@shared/ai/agentSessionStreamTopic'
@@ -213,6 +213,13 @@ const AgentHistoryRecords = ({
         deleteBoundTask = choice.deleteTask
       }
 
+      let stillBoundTasks
+      try {
+        stillBoundTasks = deleteBoundTask ? await resolveStillBoundTasks(id, tasks) : []
+      } catch (error) {
+        toast.error(formatErrorMessageWithPrefix(error, t('agent.session.delete.error.failed')))
+        return
+      }
       const success = await deleteSession(id)
       if (!success) return
 
@@ -238,7 +245,7 @@ const AgentHistoryRecords = ({
             refresh: reload
           })
       })
-      if (deleteBoundTask) for (const task of tasks) await deleteTask(task.agentId, task.id)
+      for (const task of stillBoundTasks) await deleteTask(task.agentId, task.id)
     },
     [
       activeRecordId,
@@ -287,6 +294,7 @@ const AgentHistoryRecords = ({
             // notification can arrive before the IPC reply and is not user navigation.
             onLocalPermanentDeletePendingChange?.(id)
             try {
+              const stillBoundTasks = deleteBoundTask ? await resolveStillBoundTasks(id, tasks) : []
               const outcome = await deleteSessionWithOutcome(id, { permanent: true, showFeedback: false })
               if (outcome.status !== 'succeeded') {
                 await reload().catch((refreshError) => {
@@ -300,7 +308,7 @@ const AgentHistoryRecords = ({
                     : t('recycle_bin.delete.stale')
                 )
               }
-              if (deleteBoundTask) for (const task of tasks) await deleteTask(task.agentId, task.id)
+              for (const task of stillBoundTasks) await deleteTask(task.agentId, task.id)
 
               const activeId = activeRecordIdRef.current
               const clearedDuringDelete = activeId == null && wasActiveAtStart

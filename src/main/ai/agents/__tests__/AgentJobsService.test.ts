@@ -1686,6 +1686,38 @@ describe('AgentJobsService', () => {
         .run()
     }
 
+    it.each([false, true])(
+      'keeps a rebound task and its runs when removing the old session (permanent=%s)',
+      async (permanent) => {
+        const conversation = (name: string) =>
+          agentSessionService.create({ agentId: AGENT_ID, name, workspace: { type: 'system' } })
+        const old = conversation('Original')
+        const next = conversation('Next')
+        const create = (name: string) =>
+          service.createTask(AGENT_ID, { ...form, name, reuseSession: true, reuseSessionId: old.id })
+        const moved = create('Daily')
+        const staying = create('Weekly')
+        seedRun('prior', moved.id)
+        const runs = () => agentTaskService.listAllRuns({ taskId: moved.id, limit: 10 }).runs
+        const before = runs()
+        expect(before).toMatchObject([{ id: 'prior' }])
+        expect(service.updateTask(AGENT_ID, moved.id, { reuseSessionId: next.id })?.reuseSessionId).toBe(next.id)
+        expect(
+          agentTaskService
+            .listBoundTasks()
+            .filter((task) => task.reuseSessionId === old.id)
+            .map((task) => task.id)
+        ).toEqual([staying.id])
+        expect(
+          agentSessionService.deleteByIdsWithImpact([old.id], { permanent, targetState: 'active' }).deletedIds
+        ).toEqual([old.id])
+        expect(await service.deleteTask(AGENT_ID, staying.id)).toBe(true)
+        expect(agentTaskService.getTaskDetail(staying.id)).toBeNull()
+        expect(agentTaskService.getTaskDetail(moved.id)?.reuseSessionId).toBe(next.id)
+        expect(runs()).toEqual(before)
+      }
+    )
+
     // Catches a deleted task leaving run sessions or records behind, failing on a run still stopping, or taking report conversations.
     it('deletes a task with its run sessions, records and links and keeps its conversations (AC17)', async () => {
       const task = service.createTask(AGENT_ID, form)

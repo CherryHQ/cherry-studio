@@ -2125,6 +2125,59 @@ describe('Sessions', () => {
       ])
     })
 
+    it.each([false, true])(
+      'only deletes confirmed tasks still bound after rebind (permanent=%s)',
+      async (permanent) => {
+        const original = { id: 'daily', agentId: 'agent-1', name: 'Daily' }
+        const staying = { ...original, id: 'weekly', name: 'Weekly' }
+        boundConversationMocks.boundTasks.set('session-a', [original, staying])
+        using get = vi
+          .spyOn(dataApiService, 'get')
+          .mockResolvedValue([original, staying].map((task) => ({ ...task, reuseSessionId: 'session-a' })))
+        const choice = Promise.withResolvers<{ deleteTask: boolean }>()
+        boundConversationMocks.archivePopup.show.mockReturnValue(choice.promise)
+        render(<SessionsForTest />)
+        if (permanent) await openPermanentDelete('Alpha session')
+        else {
+          deleteSessionRow(screen.getByText('Alpha session').closest('[role="option"]') as HTMLElement)
+          await vi.waitFor(() => expect(boundConversationMocks.archivePopup.show).toHaveBeenCalled())
+        }
+        expect(get).not.toHaveBeenCalledWith('/agent-task-conversations')
+        get.mockResolvedValue([
+          { ...original, reuseSessionId: 'session-b' },
+          { ...staying, reuseSessionId: 'session-a' },
+          { ...original, id: 'new', reuseSessionId: 'session-a' }
+        ])
+        if (permanent) {
+          await act(async () => permanentDeletePopupMocks.show.mock.calls.at(-1)![0].action(true))
+        } else {
+          choice.resolve({ deleteTask: true })
+        }
+        await vi.waitFor(() =>
+          expect(dataApiMocks.ipcRequest).toHaveBeenCalledWith('ai.agent.task.delete', {
+            agentId: 'agent-1',
+            taskId: 'weekly'
+          })
+        )
+        expect(dataApiMocks.ipcRequest.mock.calls.filter(([route]) => route === 'ai.agent.task.delete')).toHaveLength(1)
+        expect(get).toHaveBeenCalledWith('/agent-task-conversations')
+        expect(get).toHaveBeenCalledBefore(
+          permanent ? sessionDataMocks.deleteSessionWithOutcome : sessionDataMocks.deleteSession
+        )
+      }
+    )
+
+    it('aborts archive when binding verification fails', async () => {
+      using get = vi.spyOn(dataApiService, 'get').mockRejectedValue(new Error('bindings unavailable'))
+      boundConversationMocks.archivePopup.show.mockResolvedValue({ deleteTask: true })
+      render(<SessionsForTest />)
+      deleteSessionRow(screen.getByText('Alpha session').closest('[role="option"]') as HTMLElement)
+      await vi.waitFor(() => expect(toast.error).toHaveBeenCalledWith(expect.stringContaining('bindings unavailable')))
+      expect(get).toHaveBeenCalledWith('/agent-task-conversations')
+      expect(sessionDataMocks.deleteSession).not.toHaveBeenCalled()
+      expect(dataApiMocks.ipcRequest).not.toHaveBeenCalledWith('ai.agent.task.delete', expect.anything())
+    })
+
     it('archives nothing when the user cancels the choice', async () => {
       render(<SessionsForTest />)
       deleteSessionRow(screen.getByText('Alpha session').closest('[role="option"]') as HTMLElement)
@@ -2142,6 +2195,9 @@ describe('Sessions', () => {
       { deleteTask: false, taskDeletes: 0 },
       { deleteTask: true, taskDeletes: 1 }
     ])('archives it and deletes its task only when chosen ($deleteTask)', async ({ deleteTask, taskDeletes }) => {
+      using get = vi
+        .spyOn(dataApiService, 'get')
+        .mockResolvedValue([{ id: 'task-daily', agentId: 'agent-1', reuseSessionId: 'session-a' }])
       boundConversationMocks.archivePopup.show.mockResolvedValue({ deleteTask })
       render(<SessionsForTest />)
       deleteSessionRow(screen.getByText('Alpha session').closest('[role="option"]') as HTMLElement)
@@ -2152,6 +2208,7 @@ describe('Sessions', () => {
           taskDeletes
         )
       )
+      if (!deleteTask) expect(get).not.toHaveBeenCalledWith('/agent-task-conversations')
       if (deleteTask) {
         expect(dataApiMocks.ipcRequest).toHaveBeenCalledWith('ai.agent.task.delete', {
           agentId: 'agent-1',
@@ -3481,6 +3538,11 @@ describe('Sessions', () => {
       { id: 'task-daily', agentId: 'agent-1', name: 'Daily digest' },
       { id: 'task-weekly', agentId: 'agent-1', name: 'Weekly review' }
     ])
+    using get = vi
+      .spyOn(dataApiService, 'get')
+      .mockResolvedValue(
+        boundConversationMocks.boundTasks.get('session-b')!.map((task) => ({ ...task, reuseSessionId: 'session-b' }))
+      )
     permanentDeletePopupMocks.show.mockImplementation(
       async (params: { action: (deleteBoundTask: boolean) => Promise<void> }) => {
         await params.action(true)
@@ -3491,6 +3553,7 @@ describe('Sessions', () => {
 
     await openPermanentDelete('Beta session')
 
+    expect(get).toHaveBeenCalledWith('/agent-task-conversations')
     expect(permanentDeletePopupMocks.show).toHaveBeenCalledWith(
       expect.objectContaining({
         kind: 'conversation',

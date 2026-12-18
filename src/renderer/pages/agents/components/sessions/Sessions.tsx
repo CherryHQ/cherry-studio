@@ -45,7 +45,7 @@ import { useDataChange, useInvalidateCache, useMutation, useQuery } from '@rende
 import { usePreference } from '@renderer/data/hooks/usePreference'
 import { useAgents } from '@renderer/hooks/agent/useAgent'
 import { useUpdateSession } from '@renderer/hooks/agent/useSession'
-import { useBoundTasks } from '@renderer/hooks/agent/useTaskRuns'
+import { resolveStillBoundTasks, useBoundTasks } from '@renderer/hooks/agent/useTaskRuns'
 import { useDeleteTask } from '@renderer/hooks/agent/useTasks'
 import { useResolvedCommand } from '@renderer/hooks/command'
 import type { AgentSessionsSource } from '@renderer/hooks/resourceViewSources'
@@ -672,18 +672,28 @@ const Sessions = ({
   const handleDeleteSession = useCallback(
     async (id: string) => {
       const tasks = boundTasks.get(id) ?? []
-      let tasksToDelete: readonly ScheduledTaskEntity[] = []
+      let candidateTasksToDelete: readonly ScheduledTaskEntity[] = []
       if (tasks.length > 0) {
         const choice = await boundConversationArchivePopup.show({
           conversationName: sessionItemsRef.current.find((session) => session.id === id)?.name || t('common.unnamed'),
           taskNames: tasks.map((task) => task.name)
         })
         if (!choice) return
-        if (choice.deleteTask) tasksToDelete = tasks
+        if (choice.deleteTask) candidateTasksToDelete = tasks
       }
       const { deletedSession, replacement, wasActive, preservesFileWorkspace } = planSessionRemoval(id)
 
       const performDelete = async () => {
+        let stillBoundTasks
+        try {
+          stillBoundTasks = candidateTasksToDelete.length
+            ? await resolveStillBoundTasks(id, candidateTasksToDelete)
+            : []
+        } catch (error) {
+          toast.error(formatErrorMessageWithPrefix(error, t('agent.session.delete.error.failed')))
+          if (replacement && wasActive && activeSessionIdRef.current === replacement.id) setActiveSessionId(id)
+          return
+        }
         const success = await deleteSession(id)
         if (!success) {
           if (replacement && wasActive && activeSessionIdRef.current === replacement.id) setActiveSessionId(id)
@@ -704,7 +714,7 @@ const Sessions = ({
               refresh: reload
             })
         })
-        for (const task of tasksToDelete) await deleteTask(task.agentId, task.id)
+        for (const task of stillBoundTasks) await deleteTask(task.agentId, task.id)
       }
 
       // Switch away from the URL-bound session before deletion so its invalidation cannot trigger
@@ -739,7 +749,7 @@ const Sessions = ({
   )
 
   const runPermanentDelete = useCallback(
-    async (id: string, tasksToDelete: readonly ScheduledTaskEntity[] = []) => {
+    async (id: string, candidateTasksToDelete: readonly ScheduledTaskEntity[] = []) => {
       const latest = sessionItemsRef.current.find((session) => session.id === id)
       if (!latest) {
         await reload().catch(() => undefined)
@@ -753,6 +763,9 @@ const Sessions = ({
       // notification can arrive before the IPC reply, which is not user navigation.
       onLocalPermanentDeletePendingChange?.(id)
       try {
+        const stillBoundTasks = candidateTasksToDelete.length
+          ? await resolveStillBoundTasks(id, candidateTasksToDelete)
+          : []
         const outcome = await deleteSessionWithOutcome(id, { permanent: true, showFeedback: false })
         if (outcome.status === 'failed') {
           await reload().catch(() => undefined)
@@ -762,7 +775,7 @@ const Sessions = ({
           await reload().catch(() => undefined)
           throw new Error(t('recycle_bin.delete.stale'))
         }
-        for (const task of tasksToDelete) await deleteTask(task.agentId, task.id)
+        for (const task of stillBoundTasks) await deleteTask(task.agentId, task.id)
         // Tabs close inside deleteSessionWithOutcome only when this id was actually deleted.
         // Invalidation can clear the current id while the user is still on the deleted session.
         const current = activeSessionIdRef.current

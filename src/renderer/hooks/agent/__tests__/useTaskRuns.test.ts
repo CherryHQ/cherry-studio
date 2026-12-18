@@ -5,7 +5,7 @@ import { dataApiService } from '@data/DataApiService'
 import { createSWRTestWrapper } from '@renderer/data/hooks/__tests__/testUtils'
 import type { DataApiDataChangeEffect } from '@shared/data/api/types'
 
-import { useTaskConversations, useTaskRuns } from '../useTaskRuns'
+import { resolveStillBoundTasks, useTaskConversations, useTaskRuns } from '../useTaskRuns'
 
 vi.unmock('@data/hooks/useDataApi')
 
@@ -159,5 +159,32 @@ describe('useTaskConversations', () => {
     })
 
     expect(getCalls.filter((path) => path === '/agent-task-runs/attention')).toHaveLength(1)
+  })
+})
+
+describe('resolveStillBoundTasks', () => {
+  const task = { id: 'daily', agentId: 'agent' }
+
+  it('skips the read without confirmed tasks', async () => {
+    const get = vi.spyOn(dataApiService, 'get')
+    expect(await resolveStillBoundTasks('old', [])).toEqual([])
+    expect(get).not.toHaveBeenCalled()
+  })
+
+  it('excludes moved, unbound, removed and newly added tasks by identity', async () => {
+    const staying = { ...task, reuseSessionId: 'old' }
+    vi.spyOn(dataApiService, 'get').mockResolvedValue([
+      staying,
+      { ...task, id: 'moved', reuseSessionId: 'other' },
+      { ...task, id: 'unbound', reuseSessionId: null },
+      { ...staying, id: 'new' }
+    ])
+    const confirmed = ['daily', 'moved', 'unbound', 'removed'].map((id) => ({ ...task, id }))
+    expect(await resolveStillBoundTasks('old', confirmed)).toEqual([staying])
+  })
+
+  it('propagates a failed read instead of returning stale candidates', async () => {
+    vi.spyOn(dataApiService, 'get').mockRejectedValue(new Error('offline'))
+    await expect(resolveStillBoundTasks('old', [task])).rejects.toThrow('offline')
   })
 })
