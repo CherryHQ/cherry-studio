@@ -13,7 +13,9 @@ Restrict the release environments to protected `main` and require release approv
 | `official-plugin-catalog` environment | Secret `PLUGIN_CATALOG_SIGNING_KEY` for catalog signing |
 | Repository variables | `PLUGIN_NATIVE_PUBLIC_KEY` and `PLUGIN_CATALOG_PUBLIC_KEY`, the matching Ed25519 public keys |
 
-The schema workflow uses only the distribution credential. For signed releases, supply PEM keys and confirm that the intended host pins the matching public keys. Keep test keys out of these environments. Exercise revocation and key rotation before production rollout.
+The schema workflow uses only the distribution credential. For signed releases, supply PEM keys. Both protected jobs run `node --import tsx scripts/official-plugins/release.ts verify-pins` against the [host public keys](../../src/main/features/plugins/package/official/trust.ts) before signing or publishing. To replay the check locally, export the two public variables. No private key is needed.
+
+If either role differs, stop publication and verify the approved host revision and the repository variables. Changing variables alone cannot rotate host trust. Keep test keys out of these environments. Exercise authorized rotation and revocation before production rollout.
 
 ## Publish schemas
 

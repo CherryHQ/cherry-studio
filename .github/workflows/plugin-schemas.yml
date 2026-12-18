@@ -23,6 +23,8 @@ on:
       - src/main/features/plugins/__tests__/officialManifest.test.ts
       - src/main/features/plugins/__tests__/officialArchive.test.ts
       - src/main/features/plugins/__tests__/officialTrust.test.ts
+      - src/main/features/plugins/__tests__/officialDownload.test.ts
+      - src/main/features/plugins/__tests__/officialFixture.ts
       - package.json
       - pnpm-lock.yaml
 
@@ -40,7 +42,7 @@ jobs:
       - uses: ./.github/actions/setup-validation
       - name: Check offline validation
         run: |
-          pnpm exec vitest run src/main/features/plugins/__tests__/{officialManifest,officialArchive,officialTrust}.test.ts scripts/official-plugins/{schemas,package,build,release}.test.ts
+          pnpm exec vitest run src/main/features/plugins/__tests__/{officialManifest,officialArchive,officialTrust,officialDownload}.test.ts scripts/official-plugins/{schemas,package,build,release}.test.ts
       - name: Load the workspace GitHub package against the host SDK
         run: pnpm exec vitest run plugins/github/tests/officialPackage.test.ts
       - name: Compare independent unsigned GitHub packages
