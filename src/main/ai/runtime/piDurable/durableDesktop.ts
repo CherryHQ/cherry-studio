@@ -9,7 +9,6 @@ import { personalAssistantService } from '@data/services/PersonalAssistantServic
 import { providerService } from '@data/services/ProviderService'
 import { ensureAgentDataDirectory } from '@main/ai/agents/agentDataDirectory'
 import { resolveAgentCapabilities, resolveMountedMcpServers } from '@main/ai/agents/builtin/builtinAgentCapabilities'
-import { isPaSchedulingEnabled } from '@main/ai/agents/paScheduleAvailability'
 import { PA_SCHEDULE_DELIVERY_TOOL } from '@main/ai/agents/paScheduleSettlement'
 import { createTrustedTurn, mayDispatchScheduledWork } from '@main/ai/agentSession/paAccess'
 import { buildMcpToolWireId } from '@main/ai/mcp/mcpToolId'
@@ -79,9 +78,6 @@ export async function prepareDurableDesktop(
   const initializing = input.managedScheduleInitialization === true
   const waking = input.managedScheduleWake === true
   const restricted = initializing || waking
-  const schedules = isPaSchedulingEnabled()
-  if ((restricted || input.managedSchedule) && !schedules)
-    throw new Error('Managed schedules are unavailable in this profile')
   if (!isUniqueModelId(input.modelId)) throw new Error('Provider model required')
   const discovery = await capturePiConnectionSnapshot(
     input.sessionId,
@@ -369,7 +365,7 @@ export async function prepareDurableDesktop(
       registry.install(createCodemodeExtension({ sandbox: new CodemodeSandbox(), models: false }))
       registry.install(createToolSearchExtension())
       registry.install(mcp.extension)
-      if (schedules && durableRoot) {
+      if (durableRoot) {
         registry.install(createPaObservationTools(native, durableRoot, approval, false))
         registry.install(createPaScheduleDeliveryTools(native, durableRoot, approval, scheduledNoticeScope))
         registry.install(createPaScheduleStatusTool(native, durableRoot))

@@ -10,7 +10,6 @@ import { readMaterialSourcePartsTx } from '@data/services/assistantMaterials'
 import { readProjectTx } from '@data/services/assistantProjects'
 import { jobScheduleService as schedules } from '@data/services/JobScheduleService'
 import { personalAssistantService as pa } from '@data/services/PersonalAssistantService'
-import { isPaSchedulingEnabled } from '@main/ai/agents/paScheduleAvailability'
 import { selectedProjectTx } from '@main/ai/agentSession/coordinatorProjects'
 import { assertCoordinatorTurn, type TrustedTurn } from '@main/ai/agentSession/paAccess'
 import { readPaPlanSourceTx } from '@main/ai/messages/coordinatorAttachments'
@@ -177,7 +176,6 @@ export function rearmPaPlanTx(tx: DbOrTx, schedule: JobScheduleSnapshot, now: nu
 }
 
 export function savePaPlan(origin: TrustedTurn, request: PlanInput): PlanCardData {
-  if (!isPaSchedulingEnabled()) unavailable()
   assertCoordinatorTurn(origin, { interactiveOnly: true })
   const input = PlanInputSchema.parse(request)
   const trigger = scheduleTrigger(input)

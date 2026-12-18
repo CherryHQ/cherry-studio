@@ -29,7 +29,7 @@ export const personalAssistantHandlers: HandlersFor<PersonalAssistantSchemas> = 
   '/pa/conversation': {
     GET: async () => ({
       ...publications.conversation(),
-      ...(application.getExisting('AgentJobsService')?.isPaSchedulingEnabled() && { schedulingEnabled: true as const })
+      ...(application.getExisting('AgentJobsService') && { schedulingEnabled: true as const })
     })
   },
   '/pa/works': { GET: async ({ query }) => publications.works(ProjectQuerySchema.parse(query ?? {}).workspaceId) },
@@ -43,7 +43,7 @@ export const personalAssistantHandlers: HandlersFor<PersonalAssistantSchemas> = 
       const { linked } = LinkConversationSchema.parse(body)
       personalAssistantService.setLinkedSession(params.sessionId, linked)
       const effects: DataApiDataChangeEffect[] = [{ endpoint: '/pa/links', kind: 'membership' }]
-      if (!linked && application.getExisting('AgentJobsService')?.isPaSchedulingEnabled()) {
+      if (!linked && application.getExisting('AgentJobsService')) {
         effects.push({ endpoint: '/pa/schedules', kind: 'projection' })
       }
       notifyDataApiDataChange(effects)

@@ -37,8 +37,6 @@ import { runtimeDriverRegistry } from '@main/ai/runtime/registry'
 import { BUILTIN_AGENT_ROLE } from '@shared/ai/builtinAgent'
 import type { PaPlan } from '@shared/data/api/schemas/paSchedules'
 
-vi.mock('@main/ai/agents/paScheduleAvailability', () => ({ isPaSchedulingEnabled: () => true }))
-
 describe('private schedule coordinator receipts', () => {
   const dbh = setupTestDatabase()
   const runId = 'managed-run'
@@ -114,7 +112,6 @@ describe('private schedule coordinator receipts', () => {
     contexts.activateContext(branch.contextId, '1')
     messages.bindInputContextTx(dbh.db, sessionId, inputId, branch.contextId)
     MockApplicationUtils.setService('AgentJobsService', {
-      isPaSchedulingEnabled: () => true,
       requireScheduledScopeTx,
       readManagedScheduleTx
     })

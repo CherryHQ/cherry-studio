@@ -20,8 +20,6 @@ import { AgentJobsService } from '../AgentJobsService'
 import { changePaScheduleTx, expireUnacceptedOnceTx, recoverPaSchedule } from '../paScheduleRecovery'
 import { registerRunTx } from '../paScheduleRuns'
 
-vi.mock('../paScheduleAvailability', () => ({ isPaSchedulingEnabled: () => true }))
-
 describe('managed schedule recovery', () => {
   const dbh = setupTestDatabase()
   const friday = Date.parse('2026-12-11T01:00:00Z')
@@ -144,6 +142,25 @@ describe('managed schedule recovery', () => {
     expect(runId).toBeTruthy()
     expect(fire()).toBe(runId)
     expect(dbh.db.select().from(jobTable).all()).toHaveLength(1)
+  })
+
+  it('does not relabel overdue cron batches when the plan pauses before recovery catches up', () => {
+    const { make, find, audit, clock } = managedFixture()
+    const plan = make('minutes', { kind: 'cron', expr: '* * * * *', timezone: 'Asia/Shanghai' }, saturday)
+    const pause = saturday + 2050 * 60_000
+    const resume = pause + 2 * 60_000
+    const change = (action: 'pause' | 'resume', now: number) =>
+      dbh.db.transaction((tx) => changePaScheduleTx(tx, { id: plan.id, expectedRevision: 1, action }, () => true, now))
+    clock.mockReturnValue(pause)
+    change('pause', pause)
+    clock.mockReturnValue(resume)
+    change('resume', resume)
+    for (let i = 0; i < 3; i++) recoverPaSchedule(find(plan.id), resume)
+    expect(find(plan.id).nextRun).toEqual(new Date(resume).toISOString())
+    const rows = audit(plan.id)
+    expect(rows.reduce((n, row) => n + row.missedCount!, 0)).toBe(2052)
+    expect(rows.filter((row) => row.scheduledAt < pause).every((row) => row.reasonCode === null)).toBe(true)
+    expect(dbh.db.select().from(jobTable).all()).toEqual([])
   })
 
   it('keeps an accepted run and original sessions but expires a once never handed off', () => {

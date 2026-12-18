@@ -11,7 +11,6 @@ import { findProjectTx } from '@data/services/assistantProjects'
 import { jobScheduleService as schedules } from '@data/services/JobScheduleService'
 import { retireManagedScheduleContextsTx } from '@data/services/managedScheduleContext'
 import { personalAssistantService as pa } from '@data/services/PersonalAssistantService'
-import { isPaSchedulingEnabled } from '@main/ai/agents/paScheduleAvailability'
 import { publishCoordinatorEvent } from '@main/ai/agentSession/coordinatorEvents'
 import { DataApiErrorFactory } from '@shared/data/api/errors'
 import type { JobScheduleSnapshot, TimeTrigger } from '@shared/data/api/schemas/jobs'
@@ -23,7 +22,7 @@ import { verifyPaPlanTx } from './paSchedulePolicy'
 import { nextPaScheduleOccurrence, registerRunTx } from './paScheduleRuns'
 
 type ProjectState = ProjectScope['state']
-type MissReason = 'project-paused' | 'project-archived' | 'plan-paused' | 'app-not-running' | 'authority-unavailable'
+type PauseWindow = { until: number; reason: 'project-paused' | 'project-archived' | 'plan-paused' | null }
 
 const MAX_CRON_OCCURRENCES_PER_PASS = 1024
 const processStartedAt = Math.floor(Date.now() - process.uptime() * 1000)
@@ -38,11 +37,12 @@ function protectedSchedule(tx: DbOrTx, planId: string) {
 
 export function readPaPlanProjectSuspension(
   tx: DbOrTx,
-  plan: PaPlan
+  plan: PaPlan,
+  previous?: { workspaceId: string; state: ProjectState }
 ): 'project-paused' | 'project-archived' | undefined {
   for (const workspaceId of new Set([plan.workspaceId, plan.targetWorkspaceId])) {
     if (!workspaceId) continue
-    const state = findProjectTx(tx, workspaceId)?.state
+    const state = previous?.workspaceId === workspaceId ? previous.state : findProjectTx(tx, workspaceId)?.state
     if (state === 'archived') return 'project-archived'
     if (state === 'paused') return 'project-paused'
   }
@@ -70,7 +70,7 @@ function recordMissesTx(
   tx: DbOrTx,
   row: NonNullable<ReturnType<typeof protectedSchedule>>,
   until: number,
-  reason: MissReason
+  reason: PauseWindow['reason'] | 'authority-unavailable'
 ): boolean {
   const { schedule, trigger, plan } = row
   if (schedule.nextRun === null) return false
@@ -99,20 +99,46 @@ function recordMissesTx(
   return true
 }
 
+function pendingPauseWindow(schedule: JobScheduleSnapshot): PauseWindow | undefined {
+  const pending = schedule.metadata.paPauseWindow
+  if (!pending || typeof pending !== 'object' || !('until' in pending) || !('reason' in pending)) return
+  const { until, reason } = pending
+  if (
+    typeof until === 'number' &&
+    (reason === null || reason === 'plan-paused' || reason === 'project-paused' || reason === 'project-archived')
+  )
+    return { until, reason }
+  return undefined
+}
+
 function finishPauseWindowTx(
   tx: DbOrTx,
   row: NonNullable<ReturnType<typeof protectedSchedule>>,
-  until: number,
-  reason: MissReason
+  window: PauseWindow
 ): boolean {
-  const changed = recordMissesTx(tx, row, until, reason)
+  const first = pendingPauseWindow(row.schedule) ?? window
+  const changed = recordMissesTx(tx, row, first.until, first.reason)
   const saved = schedules.getByIdTx(tx, row.schedule.id)
   if (!saved) return changed
   const metadata = { ...saved.metadata }
-  if (saved.nextRun !== null && Date.parse(saved.nextRun) < until) metadata.paPauseWindow = { until, reason }
-  else delete metadata.paPauseWindow
+  const next = saved.nextRun === null ? Infinity : Date.parse(saved.nextRun)
+  if (next < window.until) {
+    // Keep one bounded cron checkpoint. A backlog spanning different states has no single proven cause.
+    const mixed = next < first.until && first.reason !== window.reason
+    metadata.paPauseWindow = mixed ? { until: window.until, reason: null } : window
+  } else delete metadata.paPauseWindow
   if (metadata.paPauseWindow || saved.metadata.paPauseWindow) schedules.setMetadataTx(tx, saved.id, metadata)
   return changed
+}
+
+/** Close the old calendar before disabling it, including a pause triggered by the failure limit. */
+export function pausePaScheduleTx(tx: DbOrTx, id: string, now: number): void {
+  const row = protectedSchedule(tx, id)
+  if (!row?.schedule.enabled) return
+  finishPauseWindowTx(tx, row, { until: now, reason: readPaPlanProjectSuspension(tx, row.plan) ?? null })
+  const next = schedules.getByIdTx(tx, id)?.nextRun
+  schedules.setEnabledTx(tx, id, false)
+  if (next) schedules.setNextRunTx(tx, id, Date.parse(next))
 }
 
 /** Used by JobManager before arming or doing generic overdue recovery. */
@@ -132,16 +158,9 @@ export function recoverPaSchedule(schedule: JobScheduleSnapshot, now: number): b
       )
       .run()
     let changed = cancelled.changes > 0
-    const pending = row.schedule.metadata.paPauseWindow
-    if (
-      pending &&
-      typeof pending === 'object' &&
-      'until' in pending &&
-      typeof pending.until === 'number' &&
-      'reason' in pending &&
-      (pending.reason === 'plan-paused' || pending.reason === 'project-paused' || pending.reason === 'project-archived')
-    ) {
-      changed = finishPauseWindowTx(tx, row, pending.until, pending.reason) || changed
+    const pending = pendingPauseWindow(row.schedule)
+    if (pending) {
+      changed = finishPauseWindowTx(tx, row, pending) || changed
       const saved = protectedSchedule(tx, schedule.id)
       if (!saved || saved.schedule.metadata.paPauseWindow) return { allowed: false, changed }
     }
@@ -149,7 +168,8 @@ export function recoverPaSchedule(schedule: JobScheduleSnapshot, now: number): b
     if (!current) return { allowed: false, changed }
     const state = readPaPlanProjectSuspension(tx, current.plan)
     const allowed = !state && verifyPaPlanTx(tx, current.schedule, current.plan)
-    const missed = recordMissesTx(tx, current, now, state ?? (allowed ? 'app-not-running' : 'authority-unavailable'))
+    // The cursor alone cannot distinguish a failed registration from time spent offline.
+    const missed = recordMissesTx(tx, current, now, state ?? (allowed ? null : 'authority-unavailable'))
     return { allowed, changed: changed || missed }
   })
   if (result.changed) notifyPaPlanCards(schedule.id)
@@ -190,14 +210,14 @@ export function updateProjectPlanTimersTx(
   next: ProjectState,
   now: number
 ): string[] {
-  if (!isPaSchedulingEnabled() || previous === next) return []
+  if (previous === next) return []
   const ids = relatedPlanIdsTx(tx, workspaceId)
-  if (previous !== 'active') {
-    for (const id of ids) {
-      const row = protectedSchedule(tx, id)
-      if (row?.schedule.enabled)
-        finishPauseWindowTx(tx, row, now, previous === 'paused' ? 'project-paused' : 'project-archived')
-    }
+  for (const id of ids) {
+    const row = protectedSchedule(tx, id)
+    if (!row?.schedule.enabled) continue
+    // The project writer has already updated this scope. Other scopes still have their previous state.
+    const reason = readPaPlanProjectSuspension(tx, row.plan, { workspaceId, state: previous }) ?? null
+    finishPauseWindowTx(tx, row, { until: now, reason })
   }
   return ids
 }
@@ -225,7 +245,15 @@ export function syncRecoveredProjectPlans(ids: readonly string[]): void {
   for (const id of ids) recoverPlan(id, now, true)
 }
 
+export function reconcilePaHandoffs(jobId?: string): void {
+  const changed = application
+    .get('DbService')
+    .withWriteTx((tx) => agentTaskRunService.reconcileManagedHandoffsTx(tx, jobId))
+  for (const id of changed) notifyPaPlanCards(id)
+}
+
 export function recoverPaPlans(now = Date.now()): void {
+  reconcilePaHandoffs()
   const db = application.get('DbService').getDb()
   const ids = db
     .select({ id: schedulesTable.id })
@@ -354,7 +382,6 @@ export function changePaScheduleTx(
   authorized: (plan: PaPlan) => boolean,
   now: number
 ): void {
-  if (!isPaSchedulingEnabled()) throw DataApiErrorFactory.notFound('Plan', input.id)
   const row = protectedSchedule(tx, input.id)
   if (!row || !authorized(row.plan)) throw DataApiErrorFactory.notFound('Plan', input.id)
   const { schedule, plan } = row
@@ -375,15 +402,12 @@ export function changePaScheduleTx(
     return
   }
   if (input.action === 'pause') {
-    if (!schedule.enabled) return
-    schedules.setEnabledTx(tx, schedule.id, false)
-    schedules.setNextRunTx(tx, schedule.id, schedule.nextRun === null ? null : Date.parse(schedule.nextRun))
-    return
+    return pausePaScheduleTx(tx, schedule.id, now)
   }
   if (!verifyPaPlanTx(tx, schedule, plan)) throw DataApiErrorFactory.notFound('Plan authorization')
   if (input.action === 'resume') {
     if (schedule.enabled) return
-    finishPauseWindowTx(tx, row, now, 'plan-paused')
+    finishPauseWindowTx(tx, row, { until: now, reason: 'plan-paused' })
     const metadata = { ...schedules.getByIdTx(tx, schedule.id)?.metadata }
     if (metadata.circuitBreakerPaused === true) {
       delete metadata.paExecutionFailures

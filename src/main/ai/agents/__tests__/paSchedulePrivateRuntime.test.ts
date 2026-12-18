@@ -8,6 +8,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { application } from '@application'
 import { agentTable } from '@data/db/schemas/agent'
 import { agentTaskRunTable } from '@data/db/schemas/agentTaskRun'
+import { userModelTable } from '@data/db/schemas/userModel'
+import { userProviderTable } from '@data/db/schemas/userProvider'
 import { agentSessionContextService as contexts } from '@data/services/AgentSessionContextService'
 import { agentSessionMessageService as messages } from '@data/services/AgentSessionMessageService'
 import { getAgentSessionHead } from '@data/services/agentSessionMessageTree'
@@ -15,7 +17,6 @@ import { agentTaskRunService as runs } from '@data/services/AgentTaskRunService'
 import { jobScheduleService as schedules } from '@data/services/JobScheduleService'
 import { reserveManagedScheduleContextTx } from '@data/services/managedScheduleContext'
 import { assertScheduledReservationTx, reconcileManagedScheduleTurn } from '@main/ai/agents/paScheduleAdmission'
-import { isPaSchedulingEnabled } from '@main/ai/agents/paScheduleAvailability'
 import {
   assertOwnerScheduleWakeTx,
   claimOwnerScheduleWakeTx,
@@ -26,6 +27,7 @@ import {
 import { changePaScheduleTx } from '@main/ai/agents/paScheduleRecovery'
 import { requireScheduledScopeTx } from '@main/ai/agents/paScheduleRuns'
 import { reconcileOwnerScheduleWake } from '@main/ai/agents/paScheduleWake'
+import { AgentSessionDeliveryService } from '@main/ai/agentSession/AgentSessionDeliveryService'
 import { AgentSessionRuntimeService } from '@main/ai/agentSession/AgentSessionRuntimeService'
 import { dispatchWork } from '@main/ai/agentSession/coordinatorDispatch'
 import { readSessionHistory } from '@main/ai/agentSession/sessionHistory'
@@ -33,10 +35,10 @@ import { prepareDurableBranch } from '@main/ai/runtime/piDurable/durableContext'
 import { assertRecordedScheduleReply, requireScheduleRoot } from '@main/ai/runtime/piDurable/managedScheduleRoot'
 import { PiDurableRuntimeDriver } from '@main/ai/runtime/piDurable/PiDurableRuntimeDriver'
 import { runtimeDriverRegistry } from '@main/ai/runtime/registry'
+import { AiStreamManager } from '@main/ai/streamManager/AiStreamManager'
 import { BaseService } from '@main/core/lifecycle/BaseService'
+import { buildAgentSessionTopicId } from '@shared/ai/agentSessionTopic'
 import type { PaPlan } from '@shared/data/api/schemas/paSchedules'
-
-vi.mock('@main/ai/agents/paScheduleAvailability', () => ({ isPaSchedulingEnabled: vi.fn(() => true) }))
 
 describe('private scheduled execution and work-owner wake', () => {
   const dbh = setupTestDatabase()
@@ -45,7 +47,6 @@ describe('private scheduled execution and work-owner wake', () => {
 
   afterEach(() => {
     vi.restoreAllMocks()
-    vi.mocked(isPaSchedulingEnabled).mockReset()
     BaseService.resetInstances()
     runtimeDriverRegistry.clearForTest()
     MockApplicationUtils.resetServices()
@@ -204,7 +205,7 @@ describe('private scheduled execution and work-owner wake', () => {
       expect(() => assertRecordedScheduleReply(request, bound)).not.toThrow()
       expect(() => assertRecordedScheduleReply(request, { ...bound, durableStoreId: randomUUID() })).toThrow()
     }
-    expect(await reconcileManagedScheduleTurn(sessionId, listener)).toBe(false)
+    expect(await reconcileManagedScheduleTurn(sessionId, listener, () => true)).toBe(false)
     expect(runs.hasRunningManagedPlanTx(dbh.db, task.id)).toBe(false)
     expect(messages.getSessionMessage(sessionId, request.managedSchedule.assistantMessageId).status).toBe('paused')
     expect(runs.getManagedRunTx(dbh.db, runId)).toMatchObject({
@@ -223,11 +224,11 @@ describe('private scheduled execution and work-owner wake', () => {
     bind(request)
     const runtime = idleRuntime()
     schedules.setEnabled(task.id, false)
-    expect(await reconcileManagedScheduleTurn(sessionId, listener)).toBe(false)
+    expect(await reconcileManagedScheduleTurn(sessionId, listener, () => true)).toBe(false)
     expect(runtime.resumeBoundScheduleInput).not.toHaveBeenCalled()
     expect(runs.hasRunningManagedPlanTx(dbh.db, task.id)).toBe(true)
     schedules.setEnabled(task.id, true)
-    expect(await reconcileManagedScheduleTurn(sessionId, listener)).toBe(true)
+    expect(await reconcileManagedScheduleTurn(sessionId, listener, () => false)).toBe(true)
     expect(runtime.resumeBoundScheduleInput).toHaveBeenCalledExactlyOnceWith(
       sessionId,
       request.managedSchedule.inputMessageId,
@@ -239,6 +240,88 @@ describe('private scheduled execution and work-owner wake', () => {
       assistantMessageId: request.managedSchedule.assistantMessageId
     })
   })
+
+  it.each(['execution', 'wake', 'restart'] as const)(
+    'preserves user priority before replaying an unbound reservation (%s)',
+    async (kind) => {
+      const { executor, work } = await seed()
+      const execution = reserve(executor.sessionId)
+      if (kind === 'wake') {
+        bind(execution)
+        finish(execution)
+      }
+      const { sessionId, managedSchedule } = kind === 'wake' ? reserve(work.sessionId, true) : execution
+      const queued =
+        kind === 'restart'
+          ? messages.saveMessage({
+              sessionId,
+              coordinatorInput: {},
+              message: { role: 'user', status: 'success', data: { parts: [{ type: 'text', text: 'Resume me first' }] } }
+            })
+          : undefined
+      dbh.db.insert(userProviderTable).values({ providerId: 'test', name: 'Test', orderKey: 'a0' }).run()
+      dbh.db
+        .insert(userModelTable)
+        .values({
+          id: 'test::model',
+          providerId: 'test',
+          modelId: 'model',
+          name: 'Test',
+          capabilities: [],
+          supportsStreaming: true,
+          orderKey: 'a0'
+        })
+        .run()
+      dbh.db.update(agentTable).set({ model: 'test::model' }).run()
+      const manager = new AiStreamManager()
+      const runtime = new AgentSessionRuntimeService()
+      const delivery = new AgentSessionDeliveryService()
+      MockApplicationUtils.setService('AgentSessionRuntimeService', runtime)
+      MockApplicationUtils.setService('AiStreamManager', manager)
+      MockApplicationUtils.setService('AgentSessionDeliveryService', delivery)
+      const topic = buildAgentSessionTopicId(sessionId)
+      const foreground = vi.spyOn(manager, 'hasPendingSessionUser').mockReturnValue(false)
+      vi.spyOn(manager, 'hasLiveStream').mockImplementation((id) => id !== topic)
+      vi.spyOn(manager, 'send').mockReturnValue({ mode: 'started', activeExecutions: [] })
+      const beginTurn = vi.spyOn(runtime, 'beginTurn').mockImplementation((turn) => ({
+        turnId: turn.assistantMessageId,
+        listeners: [],
+        abortController: new AbortController()
+      }))
+      const prepare = vi.spyOn(runtime, 'prepareBranch').mockResolvedValue(undefined)
+      if (!queued)
+        prepare.mockImplementationOnce(async () => {
+          foreground.mockImplementation((id) => id === topic)
+        })
+      vi.spyOn(runtime, 'whenStartupRecoverySettles').mockResolvedValue()
+      await manager._doInit()
+      await delivery._doInit()
+      try {
+        await delivery._doAllReady()
+        await delivery.drainSessionQueues([executor.sessionId, work.sessionId])
+        expect(prepare).toHaveBeenCalled()
+        const started = beginTurn.mock.calls.map(([turn]) => turn.userMessage?.id)
+        expect(started).not.toContain(managedSchedule.inputMessageId)
+        expect(started).not.toContain(work.deliveryId)
+        expect(started).toEqual(queued ? [queued.id] : [])
+        foreground.mockReturnValue(false)
+        delivery.kick(sessionId)
+        await delivery.drainSessionQueues([sessionId])
+        expect(beginTurn).toHaveBeenCalledTimes(started.length + 1)
+        expect(beginTurn).toHaveBeenLastCalledWith(
+          expect.objectContaining({
+            sessionId,
+            managedScheduleRunId: runId,
+            assistantMessageId: managedSchedule.assistantMessageId,
+            userMessage: expect.objectContaining({ id: managedSchedule.inputMessageId })
+          })
+        )
+      } finally {
+        await delivery._doStop()
+        await manager._doStop()
+      }
+    }
+  )
 
   it('resumes only the reserved native store behind a ready user input', async () => {
     BaseService.resetInstances()
@@ -313,7 +396,7 @@ describe('private scheduled execution and work-owner wake', () => {
     schedules.setEnabled(other.id, false)
     schedules.setEnabled(task.id, true)
     const runtime = idleRuntime()
-    expect(await reconcileOwnerScheduleWake(work.sessionId, listener)).toBe(true)
+    expect(await reconcileOwnerScheduleWake(work.sessionId, listener, () => false)).toBe(true)
     expect(runtime.resumeBoundScheduleInput).toHaveBeenCalledExactlyOnceWith(
       work.sessionId,
       first.managedSchedule.inputMessageId,
@@ -324,7 +407,7 @@ describe('private scheduled execution and work-owner wake', () => {
     schedules.setEnabled(other.id, true)
     bind(second)
     runtime.resumeBoundScheduleInput.mockClear()
-    expect(await reconcileOwnerScheduleWake(work.sessionId, listener)).toBe(true)
+    expect(await reconcileOwnerScheduleWake(work.sessionId, listener, () => false)).toBe(true)
     expect(runtime.resumeBoundScheduleInput).toHaveBeenCalledExactlyOnceWith(
       work.sessionId,
       second.managedSchedule.inputMessageId,
@@ -340,23 +423,23 @@ describe('private scheduled execution and work-owner wake', () => {
     const wake = reserve(work.sessionId, true)
     idleRuntime()
     schedules.setEnabled(task.id, false)
-    expect(await reconcileOwnerScheduleWake(work.sessionId, listener)).toBe(false)
+    expect(await reconcileOwnerScheduleWake(work.sessionId, listener, () => true)).toBe(false)
     expect(pendingOwnerScheduleWakesTx(dbh.db, work.sessionId)).toEqual([wake.managedSchedule])
     schedules.setEnabled(task.id, true)
     expect(requireScheduleRoot(wake).sessionId).toBe(work.sessionId)
   })
 
   it('keeps a retry on the original input and rejects that execution after handoff to the owner', async () => {
-    const { executor, work } = await seed()
+    const { executor, work, task } = await seed()
     expect(() => requireScheduledScopeTx(dbh.db, work.sessionId, runId)).toThrow()
     const request = reserve(executor.sessionId)
     const root = bind(request)
     const replay = () => requireScheduleRoot(request, root, true)
     expect(replay().id).toBe(root.id)
     expect(() => reserve(executor.sessionId)).toThrow()
-    vi.mocked(isPaSchedulingEnabled).mockReturnValue(false)
+    schedules.setEnabled(task.id, false)
     expect(replay).toThrow(/not found/i)
-    vi.mocked(isPaSchedulingEnabled).mockReturnValue(true)
+    schedules.setEnabled(task.id, true)
     expect(() => requireScheduleRoot(request, { ...root, durableStoreId: randomUUID() }, true)).toThrow(
       /different native root/i
     )

@@ -38,8 +38,6 @@ import { fileRequestSchemas } from '@shared/ipc/schemas/file'
 import { AbsoluteFilePathSchema } from '@shared/types/file'
 import { toFileUrl } from '@shared/utils/file'
 
-vi.mock('@main/ai/agents/paScheduleAvailability', () => ({ isPaSchedulingEnabled: () => true }))
-
 const router = new IpcRouter(aiRequestSchemas, aiHandlers)
 const fileRouter = new IpcRouter(fileRequestSchemas, fileHandlers)
 const window = { senderId: 'pa-window' }

@@ -15,7 +15,6 @@ import { coordinatorService } from '../../agentSession/CoordinatorService'
 import { eligibleScheduledRunTx, handoffRun, readScheduledTurnTx } from '../paScheduleAdmission'
 import { verifyPaPlanTx } from '../paSchedulePolicy'
 
-vi.mock('../paScheduleAvailability', () => ({ isPaSchedulingEnabled: () => true }))
 vi.mock('../paSchedulePolicy', () => ({ verifyPaPlanTx: vi.fn() }))
 
 // The one-shot must belong to this process or admission correctly expires it.
@@ -103,8 +102,8 @@ describe('managed schedule admission', () => {
   }
 
   it('ranks one target consistently by earliest ready deadline and preserves a waiting P0', async () => {
-    seedRun('p2')
-    await handoffRun('p2')
+    const taskId = seedRun('p2')
+    await handoffRun('p2', taskId)
     expect(coordinatorService.nextBackgroundInputTx(dbh.db, target)?.ref).toBe('p2')
     expect(
       [1_000, 28_000, 25_000].map(
@@ -118,13 +117,17 @@ describe('managed schedule admission', () => {
   it('retains each planned fire but only lets one run of a plan claim a reply at a time', async () => {
     const taskId = seedRun('first-run')
     seedRun('second-run', taskId, readyAt + 1000)
-    await Promise.all([handoffRun('first-run'), handoffRun('first-run'), handoffRun('second-run')])
+    await Promise.all([
+      handoffRun('first-run', taskId),
+      handoffRun('first-run', taskId),
+      handoffRun('second-run', taskId)
+    ])
     expect(runs.listManagedRunsForTargetTx(dbh.db, target, 'queued').map(({ id }) => id)).toEqual([
       'first-run',
       'second-run'
     ])
     const first = runs.getManagedRunTx(dbh.db, 'first-run')!
-    await handoffRun(first.id)
+    await handoffRun(first.id, taskId)
     expect(runs.getManagedRunTx(dbh.db, first.id)).toMatchObject({ createdAt: readyAt, handoffAt: first.handoffAt })
     expect(
       application
@@ -158,8 +161,10 @@ describe('managed schedule admission', () => {
 
   it('authenticates only the reserved turn and rejects a revoked plan before native submission', async () => {
     const id = 'run-1'
-    seedRun(id)
-    await handoffRun(id)
+    const taskId = seedRun(id)
+    await expect(handoffRun(id, 'different-plan')).rejects.toThrow()
+    expect(eligibleScheduledRunTx(dbh.db, target)).toBeNull()
+    await handoffRun(id, taskId)
     application.get('DbService').withWriteTx((tx) =>
       runs.claimManagedRunTx(
         tx,

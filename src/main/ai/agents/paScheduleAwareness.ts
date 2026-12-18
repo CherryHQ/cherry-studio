@@ -17,7 +17,6 @@ import { assistantPublicationService as publications } from '@data/services/Assi
 import { assistantWorkService as works } from '@data/services/AssistantWorkService'
 import { jobScheduleService } from '@data/services/JobScheduleService'
 import { personalAssistantService as pa } from '@data/services/PersonalAssistantService'
-import { isPaSchedulingEnabled } from '@main/ai/agents/paScheduleAvailability'
 import { DataApiErrorFactory, ErrorCode, isDataApiError } from '@shared/data/api/errors'
 import { type PaPlan, readPaPlan } from '@shared/data/api/schemas/paSchedules'
 
@@ -204,7 +203,6 @@ function claimTx(tx: DbOrTx, run: AgentTaskRunRow, inputId: string) {
 
 /** Called once on a fresh native submission, while the Product input owns its reply. */
 export function claimNextTurnScheduleAwareness(input: OwnerInput) {
-  if (!isPaSchedulingEnabled()) return
   const db = application.get('DbService')
   db.withWriteTx((tx) => {
     if (!ownerAgentTx(tx, input.sessionId)) return
@@ -226,7 +224,6 @@ export function claimNextTurnScheduleAwareness(input: OwnerInput) {
 
 /** Read the committed status for this root input. Generation never selects a pending run. */
 export function readOwnerScheduleAwareness(sessionId: string, inputId: string, contextId: string): ScheduleRunStatus[] {
-  if (!isPaSchedulingEnabled()) return []
   const tx = application.get('DbService').getDb()
   const source = tx
     .select({
@@ -402,7 +399,6 @@ export function wakeSettledOwner(run: AgentTaskRunRow) {
 
 /** A native rejection proves the private SR never entered the original transcript. */
 export function releaseUnsubmittedScheduleAwareness(sessionId: string, inputId: string) {
-  if (!isPaSchedulingEnabled()) return
   const db = application.get('DbService')
   db.withWriteTx((tx) => {
     const source = tx
@@ -424,7 +420,6 @@ export function releaseUnsubmittedScheduleAwareness(sessionId: string, inputId: 
 
 /** Historical private wake replies must stay out of inherited child requests. */
 export function isOwnerScheduleWakeInput(sessionId: string, inputId: string, contextId: string): boolean {
-  if (!isPaSchedulingEnabled()) return false
   const tx = application.get('DbService').getDb()
   return Boolean(
     tx

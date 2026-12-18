@@ -17,7 +17,6 @@ import { createAgent } from '@main/ai/agents/createAgent'
 import { createBuiltinAssistantSession } from '@main/ai/agents/createBuiltinAssistantSession'
 import { createBuiltinSkillSession } from '@main/ai/agents/createBuiltinSkillSession'
 import { createBuiltinSupportSession } from '@main/ai/agents/createBuiltinSupportSession'
-import { isPaSchedulingEnabled } from '@main/ai/agents/paScheduleAvailability'
 import { applyPaPlanChange } from '@main/ai/agents/paScheduleManagement'
 import { childTimelines } from '@main/ai/agentSession/childTimelines'
 import { createManagedProject } from '@main/ai/agentSession/coordinatorProjects'
@@ -322,7 +321,6 @@ export const aiHandlers: IpcHandlersFor<typeof aiRequestSchemas> = {
   },
   'ai.pa.schedule.change': async (input, { senderId }) => {
     const { sender } = requirePersonalAssistantSender(senderId)
-    if (!isPaSchedulingEnabled()) throw new IpcError(IpcErrorCode.ROUTE_NOT_FOUND)
     try {
       return applyPaPlanChange(
         input,
@@ -341,7 +339,6 @@ export const aiHandlers: IpcHandlersFor<typeof aiRequestSchemas> = {
   },
   'ai.personal_assistant.workspace_file.select': async ({ workspaceId }, { senderId }) => {
     requirePersonalAssistantSender(senderId)
-    if (!isPaSchedulingEnabled()) throw new IpcError(IpcErrorCode.INTERNAL)
     return selectPersonalAssistantWorkspaceFile(workspaceId, senderId).catch(() => {
       throw new IpcError(IpcErrorCode.INTERNAL)
     })
@@ -380,8 +377,7 @@ export const aiHandlers: IpcHandlersFor<typeof aiRequestSchemas> = {
         }
         const ids = userMessageParts.flatMap((part) => (part.type === 'workspace-file' ? [part.id] : []))
         if (ids.length) {
-          if (!isPaSchedulingEnabled() || selection.workRef)
-            return { mode: 'blocked', reason: 'attachment-unavailable' }
+          if (selection.workRef) return { mode: 'blocked', reason: 'attachment-unavailable' }
           workspaceFiles = claimPersonalAssistantWorkspaceFiles(windowId, selection.workspaceId, ids)
         }
       } catch {

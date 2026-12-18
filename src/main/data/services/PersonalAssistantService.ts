@@ -177,7 +177,7 @@ class PersonalAssistantService {
     if (update?.renamed) effects.push(...update.effects)
     if (resumed) application.getExisting('AgentSessionDeliveryService')?.kick()
     if (scheduleIds.length) jobs?.syncRecoveredProjectPlans(scheduleIds)
-    if (jobs?.isPaSchedulingEnabled() && (update?.renamed || scheduleIds.length > 0))
+    if (jobs && (update?.renamed || scheduleIds.length > 0))
       effects.push({
         endpoint: '/pa/schedules',
         kind: 'projection',
@@ -511,7 +511,7 @@ class PersonalAssistantService {
 
     const jobs = application.getExisting('AgentJobsService')
     const project = saved.workspaceId && findProjectTx(tx, saved.workspaceId)
-    if (!jobs?.isPaSchedulingEnabled() || !schedule.enabled || (project && project.state !== 'active'))
+    if (!jobs || !schedule.enabled || (project && project.state !== 'active'))
       throw DataApiErrorFactory.resourceLocked('Schedule', run.taskId, 'schedule or project paused')
     const plan = jobs.readManagedScheduleTx(tx, run)
     const scope = plan && jobs.requireScheduledScopeTx(tx, sessionId, run.id)

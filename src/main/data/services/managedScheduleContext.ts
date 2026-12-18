@@ -264,7 +264,7 @@ export function managedCoordinatorAnchorTx(tx: DbOrTx, sessionId: string, anchor
     const task = jobScheduleService.getByIdTx(tx, run.taskId)
     const plan = task && readPaPlan(task.metadata)
     if (
-      !jobs?.isPaSchedulingEnabled() ||
+      !jobs ||
       run.status !== 'running' ||
       plan?.execution !== 'coordinate' ||
       root.status !== 'active' ||

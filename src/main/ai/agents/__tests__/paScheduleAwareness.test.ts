@@ -2,7 +2,7 @@ import { insertAgentSessionMessages, setupTestDatabase } from '@test-helpers/db'
 import { seedCoordinatorTurn } from '@test-helpers/db/coordinatorTurn'
 import { MockApplicationUtils } from '@test-mocks/main/application'
 import { eq } from 'drizzle-orm'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it } from 'vitest'
 
 import { application } from '@application'
 import { agentSessionMessageTable as messages } from '@data/db/schemas/agentSessionMessage'
@@ -21,8 +21,6 @@ import {
   pendingOwnerScheduleWakesTx,
   readOwnerScheduleAwareness
 } from '../paScheduleAwareness'
-
-vi.mock('../paScheduleAvailability', () => ({ isPaSchedulingEnabled: () => true }))
 
 describe('scheduled run owner awareness', () => {
   const dbh = setupTestDatabase()

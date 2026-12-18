@@ -4,7 +4,6 @@ import { agentTaskRunService } from '@data/services/AgentTaskRunService'
 import { findProjectTx } from '@data/services/assistantProjects'
 import { jobScheduleService } from '@data/services/JobScheduleService'
 import { personalAssistantService as pa } from '@data/services/PersonalAssistantService'
-import { isPaSchedulingEnabled } from '@main/ai/agents/paScheduleAvailability'
 import { DataApiErrorFactory } from '@shared/data/api/errors'
 import { type JobScheduleSnapshot, triggersEqual } from '@shared/data/api/schemas/jobs'
 import { type PaPlan, type PlanCardData, type PlanChangeInput, readPaPlan } from '@shared/data/api/schemas/paSchedules'
@@ -25,7 +24,6 @@ function scopeAllowsPlanTx(tx: DbOrTx, plan: PaPlan, requestedWorkspaceId?: stri
 }
 
 export function listPaPlansTx(tx: DbOrTx, workspaceId?: string): PlanCardData[] {
-  if (!isPaSchedulingEnabled()) return []
   if (workspaceId !== undefined && !findProjectTx(tx, workspaceId))
     throw DataApiErrorFactory.notFound('Project', workspaceId)
   return jobScheduleService.listAllTx(tx, { type: 'agent.task' }).flatMap((schedule) => {
@@ -37,7 +35,6 @@ export function listPaPlansTx(tx: DbOrTx, workspaceId?: string): PlanCardData[] 
 }
 
 export function listPaPlans(workspaceId?: string): PlanCardData[] {
-  if (!isPaSchedulingEnabled()) return []
   return listPaPlansTx(application.get('DbService').getDb(), workspaceId)
 }
 
@@ -76,7 +73,6 @@ export function applyPaPlanChange(
   input: PlanChangeInput,
   authorize: (tx: DbOrTx, plan: PaPlan) => boolean
 ): PlanCardData | null {
-  if (!isPaSchedulingEnabled()) throw DataApiErrorFactory.notFound('Personal Assistant schedules')
   const db = application.get('DbService')
   const now = Date.now()
   const result = db.withWriteTx((tx) => {

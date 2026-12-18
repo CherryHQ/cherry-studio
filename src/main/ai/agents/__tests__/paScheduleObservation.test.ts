@@ -33,8 +33,6 @@ import {
 } from '../paScheduleObservation'
 import { flushScheduledPublications } from '../paScheduleSettlement'
 
-vi.mock('../paScheduleAvailability', () => ({ isPaSchedulingEnabled: () => true }))
-
 describe('PA scheduled observations', () => {
   const fixture = setupTestDatabase()
   let directory: string | undefined

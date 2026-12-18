@@ -5,7 +5,6 @@ import type { DbOrTx } from '@data/db/types'
 import { assistantPublicationService as publications } from '@data/services/AssistantPublicationService'
 import { assistantWorkService } from '@data/services/AssistantWorkService'
 import { personalAssistantService } from '@data/services/PersonalAssistantService'
-import { isPaSchedulingEnabled } from '@main/ai/agents/paScheduleAvailability'
 import { extractAgentSessionId, isAgentSessionTopic } from '@shared/ai/agentSessionTopic'
 import { DataApiErrorFactory, ErrorCode, isDataApiError } from '@shared/data/api/errors'
 
@@ -276,7 +275,7 @@ export function assertCoordinatorTurn(turn: TrustedTurn, options?: { interactive
 
 /** Recheck the immutable native-turn evidence against the current persisted schedule authorization. */
 export function readScheduledCoordinateTx(tx: DbOrTx, origin: TrustedTurn) {
-  if (!origin.scheduledRun || !isPaSchedulingEnabled()) throw DataApiErrorFactory.notFound('Scheduled coordinator')
+  if (!origin.scheduledRun) throw DataApiErrorFactory.notFound('Scheduled coordinator')
   assertCoordinatorTurn(origin)
   const source = personalAssistantService.readScheduledWorkSourceTx(tx, origin.sessionId, origin.sourceRef)
   if (!source || source.run.id !== origin.scheduledRun.id || source.run.assistantMessageId !== origin.turnRef)

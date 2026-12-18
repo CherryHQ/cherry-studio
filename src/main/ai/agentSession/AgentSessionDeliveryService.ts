@@ -13,7 +13,6 @@ import {
   registerDueForScheduleTarget,
   startManagedScheduleTurn
 } from '@main/ai/agents/paScheduleAdmission'
-import { isPaSchedulingEnabled } from '@main/ai/agents/paScheduleAvailability'
 import { ownerScheduleWakeTargetsTx } from '@main/ai/agents/paScheduleAwareness'
 import { flushScheduledPublications, settleReadyPaReminder } from '@main/ai/agents/paScheduleSettlement'
 import { reconcileOwnerScheduleWake, startOwnerScheduleWake } from '@main/ai/agents/paScheduleWake'
@@ -107,7 +106,7 @@ export class AgentSessionDeliveryService extends BaseService {
     this.registerDisposable(
       runtime.onTurnTerminal((event) => {
         if (event.boundary === 'row-roll') return
-        if (isPaSchedulingEnabled() && finishManagedScheduleTurn(event)) {
+        if (finishManagedScheduleTurn(event)) {
           this.kick(event.sessionId)
           return
         }
@@ -202,12 +201,10 @@ export class AgentSessionDeliveryService extends BaseService {
         agentSessionMessageService.listRecoverableSessionDeliveries().map((message) => message.sessionId)
       )
       if (this.coordinatorId) targets.add(this.coordinatorId)
-      if (isPaSchedulingEnabled()) {
-        const db = application.get('DbService').getDb()
-        for (const target of agentTaskRunService.listManagedRunTargetsTx(db)) targets.add(target)
-        for (const target of agentTaskRunService.pendingManagedReportTargetsTx(db)) targets.add(target)
-        for (const target of ownerScheduleWakeTargetsTx(db)) targets.add(target)
-      }
+      const db = application.get('DbService').getDb()
+      for (const target of agentTaskRunService.listManagedRunTargetsTx(db)) targets.add(target)
+      for (const target of agentTaskRunService.pendingManagedReportTargetsTx(db)) targets.add(target)
+      for (const target of ownerScheduleWakeTargetsTx(db)) targets.add(target)
       for (const targetSessionId of targets) this.kick(targetSessionId)
       return
     }
@@ -308,7 +305,7 @@ export class AgentSessionDeliveryService extends BaseService {
         this.suppressedSessionIds.add(sessionId)
         return
       }
-      const schedulesReady = this.recoveryReady && isPaSchedulingEnabled()
+      const schedulesReady = this.recoveryReady
       if (schedulesReady) {
         if (!runtime.isSessionBusy(sessionId) && !manager.hasLiveStream(buildAgentSessionTopicId(sessionId))) {
           await registerDueForScheduleTarget(sessionId)
@@ -318,8 +315,15 @@ export class AgentSessionDeliveryService extends BaseService {
       }
       if (await this.reconcileCompletedDelivery(sessionId)) return
       const subscriber = new AgentSessionDeliverySubscriber(sessionId)
-      if (schedulesReady && (await reconcileManagedScheduleTurn(sessionId, subscriber))) return
-      if (schedulesReady && (await reconcileOwnerScheduleWake(sessionId, subscriber))) return
+      if (schedulesReady) {
+        const canReplay = (tx: DbOrTx) =>
+          !this.isShuttingDown &&
+          !this.isWriteQuiesced &&
+          !manager.isWriteQuiesced &&
+          !coordinatorService.hasPriorityUserTx(tx, sessionId)
+        if (await reconcileManagedScheduleTurn(sessionId, subscriber, canReplay)) return
+        if (await reconcileOwnerScheduleWake(sessionId, subscriber, canReplay)) return
+      }
       if (sessionId === this.coordinatorId && (await coordinatorService.recover(sessionId, subscriber))) return
       const db = application.get('DbService').getDb()
       const next = this.nextAcceptedDeliveryTx(db, sessionId)

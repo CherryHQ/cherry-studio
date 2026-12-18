@@ -97,6 +97,8 @@ Use the ordinary JobManager path unless a domain must commit its own receipt and
 
 For Personal Assistant plans, `registerRunTx` rechecks the current plan, target and branch. A synchronous write transaction inserts the job, records the run and conditionally advances the persisted occurrence. A rollback removes all three effects. A replay resolves the previous run ID even after job cleanup. Dispatch starts after commit. Generic run-now and catch-up commands leave these plans to their owner.
 
+Only the dispatched `agent.task` handler can record the handoff. It checks the job and plan identity and preserves the first `handoffAt`. The managed job allows one retry of this local step. An accepted run remains available to the target even if the job subsequently fails. Before acceptance, a matching failed or cancelled job closes the queued run. Startup and periodic recovery repeat that check if `onSettled` was lost. Ordinary model jobs keep their existing single attempt.
+
 JobManager calls `recoverSchedule` before arming a handler-owned schedule. The handler can account for missed occurrences and return `false` to leave the schedule unarmed. Long calendar waits use bounded timer steps and re-read the current occurrence before registration.
 
 ## Enqueue observer (`onEnqueued`)

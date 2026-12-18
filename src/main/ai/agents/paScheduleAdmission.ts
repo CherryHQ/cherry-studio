@@ -6,7 +6,7 @@ import { agentTaskRunService as runs } from '@data/services/AgentTaskRunService'
 import { jobScheduleService } from '@data/services/JobScheduleService'
 import { isDataApiError, DataApiErrorFactory, ErrorCode } from '@shared/data/api/errors'
 import type { AgentSessionMessageEntity } from '@shared/data/api/schemas/agentSessionMessages'
-import { type PaPlan, readPaPlan } from '@shared/data/api/schemas/paSchedules'
+import type { PaPlan } from '@shared/data/api/schemas/paSchedules'
 
 import type { AgentSessionTurnTerminalEvent } from '../agentSession/AgentSessionRuntimeService'
 import { publishCoordinatorEvent } from '../agentSession/coordinatorEvents'
@@ -22,13 +22,15 @@ import { settleRunTx } from './paScheduleSettlement'
 export { readScheduledTurnTx }
 
 /** Commit the original run's acceptance independently of the target's availability. */
-export async function handoffRun(runId: string): Promise<void> {
+export async function handoffRun(runId: string, taskId: string): Promise<void> {
   const target = application.get('DbService').withWriteTx((tx) => {
     const run = runs.getManagedRunTx(tx, runId)
-    if (!run?.targetSessionId || run.jobId !== runId) throw DataApiErrorFactory.notFound('Schedule run')
+    if (!run?.targetSessionId || run.jobId !== runId || run.taskId !== taskId)
+      throw DataApiErrorFactory.notFound('Schedule run')
     if (run.status !== 'queued') return null
+    if (run.handoffAt !== null) return { targetSessionId: run.targetSessionId }
     if (expireUnacceptedOnceTx(tx, run)) return { taskId: run.taskId }
-    runs.acceptManagedHandoffTx(tx, runId, Date.now())
+    if (!runs.acceptManagedHandoffTx(tx, runId, Date.now())) throw new Error('Managed handoff was not recorded')
     return { targetSessionId: run.targetSessionId }
   })
   if (!target) return
@@ -39,16 +41,8 @@ export async function handoffRun(runId: string): Promise<void> {
 
 export async function registerDueForScheduleTarget(sessionId: string, now = Date.now()): Promise<void> {
   const db = application.get('DbService').getDb()
-  for (const schedule of runs.listDueManagedSchedulesByTargetTx(db, sessionId, now)) {
-    const plan = readPaPlan(schedule.metadata)
-    if (
-      !plan ||
-      schedule.nextRun === null ||
-      !application.get('JobManager').tryRegisterOwnedScheduleFireById(schedule.id, now)
-    )
-      continue
-    const run = runs.findManagedRunTx(db, schedule.id, { revision: plan.revision, scheduledAt: schedule.nextRun })
-    if (run) await handoffRun(run.id)
+  for (const { id } of runs.listDueManagedSchedulesByTargetTx(db, sessionId, now)) {
+    application.get('JobManager').tryRegisterOwnedScheduleFireById(id, now)
   }
 }
 
@@ -225,9 +219,13 @@ export function finishManagedScheduleTurn(event: AgentSessionTurnTerminalEvent):
 }
 
 /** Wait for native recovery when the original input already has a binding. */
-export async function reconcileManagedScheduleTurn(sessionId: string, subscriber: StreamListener): Promise<boolean> {
+export async function reconcileManagedScheduleTurn(
+  sessionId: string,
+  subscriber: StreamListener,
+  canReplay: (tx: DbOrTx) => boolean
+): Promise<boolean> {
   for (const run of runs.listManagedRunsForTargetTx(application.get('DbService').getDb(), sessionId, 'running')) {
-    if (await reconcileExecution(run, sessionId, subscriber)) return true
+    if (await reconcileExecution(run, sessionId, subscriber, canReplay)) return true
   }
   return false
 }
@@ -235,7 +233,8 @@ export async function reconcileManagedScheduleTurn(sessionId: string, subscriber
 async function reconcileExecution(
   run: AgentTaskRunRow,
   sessionId: string,
-  subscriber: StreamListener
+  subscriber: StreamListener,
+  canReplay: (tx: DbOrTx) => boolean
 ): Promise<boolean> {
   const runtime = application.get('AgentSessionRuntimeService')
   if (!run?.assistantMessageId || !run.inputMessageId) return false
@@ -272,10 +271,11 @@ async function reconcileExecution(
   }
 
   const db = application.get('DbService').getDb()
+  if (!canReplay(db)) return false
   const plan = readManagedScheduleTx(db, run)
   if (!plan?.targetAgentId) return false
   const replay = { inputMessageId, assistantMessageId }
-  await startAgentSessionRun({
+  const result = await startAgentSessionRun({
     sessionId,
     userParts: [],
     listeners: [subscriber],
@@ -286,9 +286,10 @@ async function reconcileExecution(
     trustedNotifyChannels: [],
     requireIdle: { expectedAgentId: plan.targetAgentId },
     beforePersist: (tx) => {
-      if (!tx) throw DataApiErrorFactory.resourceLocked('Schedule run', run.id, 'unavailable transaction')
+      if (!tx || !canReplay(tx))
+        throw DataApiErrorFactory.resourceLocked('Schedule run', run.id, 'a higher priority input')
       assertScheduledReservationTx(tx, sessionId, run.id, replay)
     }
   })
-  return true
+  return result.mode === 'started'
 }

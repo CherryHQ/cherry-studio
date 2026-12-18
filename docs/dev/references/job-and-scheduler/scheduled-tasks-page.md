@@ -16,7 +16,6 @@ sources:
   - src/main/data/services/AgentTaskService.ts
   - src/main/data/services/AgentTaskRunService.ts
   - src/main/data/services/NotificationRecordService.ts
-  - src/main/ai/agents/paScheduleAvailability.ts
   - src/main/ai/agents/paScheduleManagement.ts
   - src/main/data/api/handlers/paSchedules.ts
   - src/renderer/pages/personalAssistant/PlanCard.tsx
@@ -45,7 +44,7 @@ Each task row shows its name, followed by its owning Agent and schedule. The sec
 
 The header shows the current view's title. Recent runs adds a filter: All, Completed, or Failed and missed. Completed keeps every completed run, whether or not it sent a message. A task's header offers Run now, Pause or Resume, Edit, and Delete under More. Below it, a card shows the Agent, the next run or why there is none, and counts of the outcomes of runs fired in the last 7 days. The counts come from the run audit, not from the runs the list has loaded. A task that uses an existing conversation links to it in Work, or says that its first run creates it. Selecting a task or collapsing a group does not start an execution.
 
-Lists tell conversations apart by session type alone. A task's bound conversation, the conversations its reports reached, and the per-run conversations of earlier versions are listed with the Agent's topics and take part in recent-topic restoration; only background run sessions stay out. A task links every conversation it bound or reported into (`agent_task_conversation`), and several tasks can bind one conversation. A task stops binding a conversation when reuse is turned off, its workspace changes, or the conversation moves to another Agent or is archived; the conversation keeps its link, so remote session discovery by task still finds it. An archived conversation leaves the list like any other and returns unbound when restored. Deleting a task removes its links. Restoring a conversation from the Recycle Bin does not recreate a task or change its historical run records.
+Task-linked conversations appear with the Agent's ordinary topics and can be restored as recent topics. Background runs and private Personal Assistant sessions stay out of these lists. Several tasks can bind one conversation through `agent_task_conversation`. Turning off reuse, changing workspace, reassigning the conversation or archiving it ends that binding. Only conversations where the task delivered a report or ran directly keep a historical link. Deleting the task removes those links. Restoring a conversation from the Recycle Bin preserves its history without recreating a binding or a task.
 
 ## Runs, reports, and run process
 
@@ -78,7 +77,9 @@ Creation, pause, resume, explicit execution, editing, and deletion use the exist
 
 The [remote Task API](../../../../packages/remote-protocol/README.md#task-queries) reads these same business owners through an independent public schema. Its run status preserves queued work and pending cancellation, while desktop logs retain their existing presentation. No second task store is maintained.
 
-Personal Assistant plan execution is available only in an [explicitly isolated development profile](../../contrib/development.md#start). The profile supports linking a single Workspace file as a live source from an active project in Personal Assistant.
+Personal Assistant can schedule work in the desktop app. The user can select a single file from an active project's Workspace as a live source. Main checks the selected file and the project's binding again before reading it.
+
+For a one-time plan with no next fire, the card checks the recorded run for that occurrence. A pending run stays active. A completed run and a missed occurrence have distinct states. A failed run or an advanced clock without a matching run appears blocked. A manual run or an initial observation cannot stand in for the scheduled occurrence. Reopening the app does not resend it.
 
 Ask Personal Assistant to schedule a reminder, check or delegated task. Open **Plans** to inspect saved instructions, execution target, time zone and delivery settings. Select a project to narrow the list. You can edit timing, pause, resume, run now or remove a plan, subject to the actions on the current card. A run request acknowledges acceptance. Check running, queued and missed counts separately. Removing a plan keeps its conversation and earlier deliveries.
 
