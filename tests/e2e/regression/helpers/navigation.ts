@@ -167,8 +167,8 @@ export async function openMarketplace(page: Page): Promise<Locator> {
 
 export function extensionsNavigation(page: Page): Locator {
   return page
-    .locator('[data-ui~="extensions.view"]:visible')
     .getByRole('complementary', { name: 'Extensions', exact: true })
+    .and(page.locator('[data-ui~="extensions.navigation"]:visible'))
 }
 
 async function openAccountMenu(page: Page): Promise<Locator> {

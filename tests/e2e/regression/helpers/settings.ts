@@ -12,9 +12,9 @@ export async function openUsage(page: Page): Promise<void> {
 async function openExtensionSection(page: Page, section: 'MCP' | 'Skills'): Promise<Locator> {
   const extensions = page.locator('[data-ui~="extensions.view"]:visible')
   if (!(await extensions.isVisible())) await openMarketplace(page)
-  // Discover precedes My Extensions, whose buttons repeat the labels with their own counts.
-  const buttons = extensionsNavigation(page).getByRole('button', { name: new RegExp(`^${section}(?: \\d+)?$`) })
-  await buttons.nth(1).click()
+  await extensionsNavigation(page)
+    .getByRole('button', { name: new RegExp(`^${section}(?: \\d+)?$`) })
+    .click()
   await expect(extensions.getByTestId('marketplace-page')).toBeHidden()
   await expect(extensions.getByRole('heading', { name: section, exact: true })).toBeVisible()
   await expect(extensions.getByRole('button', { name: 'Add', exact: true })).toBeVisible()
