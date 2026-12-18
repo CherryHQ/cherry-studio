@@ -17,6 +17,21 @@ import type {
   SystemSkillCandidate
 } from '@shared/types/skill'
 
+export function useSkillMemberSelection() {
+  const [selected, setSelected] = useState(new Set<string>())
+  function toggle(ids: string[], checked: boolean) {
+    setSelected((previous) => {
+      const next = new Set(previous)
+      for (const id of ids) {
+        if (checked) next.add(id)
+        else next.delete(id)
+      }
+      return next
+    })
+  }
+  return { selected, toggle }
+}
+
 export function useSkillRepository(source: { registry: RepositorySkillRegistry; repository: string } | null) {
   return useSWR(
     source ? (['skill.marketplace.scan_repo', source.registry, source.repository.toLowerCase()] as const) : null,
