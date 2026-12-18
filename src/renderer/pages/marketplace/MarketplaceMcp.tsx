@@ -28,7 +28,6 @@ import braveLogo from '@renderer/assets/images/mcp/brave.svg'
 import didiLogo from '@renderer/assets/images/mcp/didi.svg'
 import qverisLogo from '@renderer/assets/images/mcp/qveris.webp'
 import FallbackFavicon from '@renderer/components/icons/FallbackFavicon'
-import { getIconDisplayConfig } from '@renderer/components/icons/iconDisplayConfig'
 import { ProviderAvatarPrimitive } from '@renderer/components/ProviderAvatar'
 import type { useBuiltinMcpCatalog } from '@renderer/hooks/useBuiltinMcpCatalog'
 import { useExitPresence } from '@renderer/hooks/useExitPresence'
@@ -89,7 +88,6 @@ const builtinMcpBrandFaviconHosts: Partial<Record<McpServerPreset['name'], strin
 
 function BuiltinMcpIcon({ name, large = false }: { name: McpServerPreset['name']; large?: boolean }) {
   const Icon = builtinMcpIcons[name] ?? Wrench
-  const displayConfig = getIconDisplayConfig('mini-app', 'mcp')
   const brandAsset = builtinMcpBrandAssets[name]
   const brandHost = builtinMcpBrandFaviconHosts[name]
   const glyph =
@@ -111,20 +109,18 @@ function BuiltinMcpIcon({ name, large = false }: { name: McpServerPreset['name']
   return (
     <span
       aria-hidden="true"
-      className={`flex shrink-0 items-center justify-center overflow-hidden bg-muted text-foreground ${large ? 'size-14' : 'size-10'}`}
-      style={{ borderRadius: displayConfig?.borderRadius }}>
+      className={`flex shrink-0 items-center justify-center overflow-hidden rounded-xl bg-muted text-foreground ${large ? 'size-14' : 'size-10'}`}>
       {glyph}
     </span>
   )
 }
 
 function McpSourceIcon({ logo, name }: { logo: string; name: string }) {
-  // Same 40px tile and radius as the featured MCP icons, with the logo filling it.
+  // Same 40px tile as the featured MCP icons, with the logo filling it.
   return (
     <span
       aria-hidden="true"
-      className="flex size-10 shrink-0 items-center justify-center overflow-hidden bg-muted"
-      style={{ borderRadius: getIconDisplayConfig('mini-app', 'mcp')?.borderRadius }}>
+      className="flex size-10 shrink-0 items-center justify-center overflow-hidden rounded-xl bg-muted">
       <ProviderAvatarPrimitive
         providerId={name}
         providerName={name}
