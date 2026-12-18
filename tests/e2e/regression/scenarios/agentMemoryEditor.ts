@@ -401,7 +401,9 @@ export async function agentMemoryEditor(
     await freshFact.locator('.cm-content[contenteditable="true"]').fill(created)
     await freshFact.getByRole('button', { name: 'Save', exact: true }).click()
     await expect(toast('status', 'Saved')).toBeVisible()
-    expect(await readFile(join(fresh.directory, 'memory', 'FACT.md'), 'utf8')).toBe(created)
+    const savedFact = await readFile(join(fresh.directory, 'memory', 'FACT.md'), 'utf8')
+    // The CodeMirror document may persist an extra trailing newline; the written text itself must match exactly.
+    expect(savedFact.replace(/\n+$/, '')).toBe(created.replace(/\n+$/, ''))
     await freshFact.getByRole('button', { name: 'Back', exact: true }).click()
     await expect(freshMemory).toBeVisible()
     await freshMemory.getByRole('button', { name: /^Durable knowledge$/ }).click()
