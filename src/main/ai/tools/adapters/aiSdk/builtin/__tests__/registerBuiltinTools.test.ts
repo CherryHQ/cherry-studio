@@ -1,8 +1,5 @@
+import { MockMainPreferenceServiceUtils } from '@test-mocks/main/PreferenceService'
 import { describe, expect, it, vi } from 'vitest'
-
-vi.mock('@application', () => ({
-  application: { get: () => ({ search: () => [] }) }
-}))
 
 import { READ_FILE_TOOL_NAME } from '@shared/ai/builtinTools'
 
@@ -10,6 +7,36 @@ import { ToolRegistry } from '../../registry'
 import { registerBuiltinTools } from '../registerBuiltinTools'
 
 describe('registerBuiltinTools', () => {
+  it('refreshes the chat tool set and never defers tools that require approval', () => {
+    const reg = new ToolRegistry()
+    registerBuiltinTools(reg)
+    const select = () =>
+      reg.selectActive({ mcpToolIds: new Set(), hasAnyKnowledgeBase: true, knowledgeBaseIds: ['docs'] })
+    const previous = select()
+    try {
+      MockMainPreferenceServiceUtils.setPreferenceValue('feature.plugins.disabled_components', [
+        'builtin.knowledge-base/mcp/cherry-tools/kb_read',
+        'builtin.knowledge-base/ask/cherry-tools/kb_search'
+      ])
+      for (const name of ['kb_read', 'kb_search']) {
+        const stale = previous.find((entry) => entry.name === name)!
+        expect(() => stale.tool.execute!({}, { toolCallId: 'test', messages: [] })).toThrow(
+          /disabled or requires new approval/
+        )
+      }
+      expect(select().some((entry) => entry.name === 'kb_read')).toBe(false)
+      expect(select().find((entry) => entry.name === 'kb_search')).toMatchObject({
+        defer: 'never',
+        tool: { needsApproval: true }
+      })
+      expect(select().find((entry) => entry.name === 'kb_manage')?.tool.needsApproval).toBe(true)
+    } finally {
+      MockMainPreferenceServiceUtils.setPreferenceValue('feature.plugins.disabled_components', [])
+    }
+    expect(select().some((entry) => entry.name === 'kb_read')).toBe(true)
+    expect(select().find((entry) => entry.name === 'kb_search')?.tool.needsApproval).toBeFalsy()
+  })
+
   it('registers shared automation tools once even when both surfaces contribute them', () => {
     const reg = new ToolRegistry()
     const register = vi.spyOn(reg, 'register')

@@ -19,6 +19,7 @@ import {
   saveAttachmentInputSchema,
   saveAttachmentToWorkspace
 } from '@main/ai/tools/saveAttachment'
+import { withComponentPreferences } from '@main/services/plugins/builtin/mcpPreferences'
 import { assertPluginEnabled, assistantFilesPlugin } from '@main/services/plugins/builtinAgentPlugins'
 import { isAbortError } from '@main/utils/error'
 import { READ_FILE_TOOL_NAME, readFileInputSchema } from '@shared/ai/builtinTools'
@@ -100,5 +101,5 @@ export function createAssistantFileToolsServer(context: AssistantFileToolContext
       )
   )
 
-  return server
+  return withComponentPreferences(server, 'assistant-files')
 }

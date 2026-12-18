@@ -1,3 +1,4 @@
+import { MockUsePreferenceUtils } from '@test-mocks/renderer/usePreference'
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import i18n from 'i18next'
@@ -408,6 +409,49 @@ describe('PluginsSettings lifecycle sync and Clear Data', () => {
     } finally {
       bridge.dispose()
     }
+  })
+
+  it('retains individual tool choices through server toggles and locks mandatory approval', async () => {
+    MockUsePreferenceUtils.setPreferenceValue('feature.plugins.disabled_components', [])
+    const id = 'builtin.knowledge-base'
+    const item = {
+      id,
+      version: '1.0.0',
+      builtin: true,
+      source: 'builtin',
+      installState: 'installed-enabled',
+      runtimeState: 'active',
+      generation: 1,
+      display: { displayName: 'Knowledge Base' },
+      skills: [{ id: 'cherry-knowledge-base', name: 'cherry-knowledge-base', relativeDir: 'cherry-knowledge-base' }],
+      mcpServers: [
+        {
+          key: 'kb_list',
+          name: 'cherry-tools',
+          type: 'inMemory',
+          sourceFile: id,
+          tools: ['kb_list', 'kb_manage'],
+          autoApproveTools: ['kb_list']
+        }
+      ]
+    }
+    vi.mocked(ipcApi.request).mockImplementation((async (route: string) =>
+      route === 'plugin.get' ? item : route === 'plugin.catalog' ? [item] : undefined) as typeof ipcApi.request)
+    render(<PluginSettingsDetail pluginId={id} registry={new UiPluginRegistry()} />)
+    const user = userEvent.setup()
+    const server = await screen.findByRole('switch', { name: 'Knowledge Base · cherry-tools' })
+    const tool = () => screen.getByRole('switch', { name: /enable.*kb_list/i })
+    expect(screen.getByRole('switch', { name: /auto approve.*kb_manage/i })).toBeDisabled()
+    await user.click(tool())
+    await waitFor(() => expect(tool()).not.toBeChecked())
+    await user.click(server)
+    await waitFor(() => expect(server).not.toBeChecked())
+    expect(tool()).toBeDisabled()
+    await user.click(server)
+    await waitFor(() => expect(tool()).toBeEnabled())
+    expect(tool()).not.toBeChecked()
+    await user.click(tool())
+    await waitFor(() => expect(tool()).toBeChecked())
   })
 
   it('confirms Clear Data, invokes plugin.clear_data, purges UI persist cache, and reloads settings', async () => {

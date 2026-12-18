@@ -22,6 +22,7 @@ import {
   allowsBuiltinSkill,
   builtinAgentPlugins,
   builtinSkillOwner,
+  isSkillDisabled,
   isBuiltinEnabled
 } from '@main/services/plugins/builtinAgentPlugins'
 import { DataApiErrorFactory } from '@shared/data/api/errors'
@@ -436,7 +437,7 @@ export class AgentGlobalSkillService {
       contentHash: row.contentHash,
       isGlobalEnabled:
         row.isEnabled &&
-        (!owner || isBuiltinEnabled(owner.id)) &&
+        (!owner || (isBuiltinEnabled(owner.id) && !isSkillDisabled(owner.id, row.folderName.toLowerCase()))) &&
         (installation == null || installation.installState === 'installed-enabled'),
       mirrorEnabled: row.mirrorEnabled,
       isEnabled: false,

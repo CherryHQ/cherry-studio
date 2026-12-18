@@ -25,6 +25,12 @@ Each bundled Agent plugin declares its tools, skills, instructions and adapter k
 `builtin/<name>/plugin.ts`. Add the declaration to the appropriate group in
 [builtinAgentPlugins.ts](builtinAgentPlugins.ts). Keep bundled skill paths and tool names stable across upgrades.
 
+The plugin owns the settings for its contribution to a shared MCP server.
+For example, disabling Knowledge Base on `cherry-tools` leaves Web Search available.
+`feature.plugins.disabled_components` stores exceptions by plugin for skills,
+servers, individual tools and auto-approval. A parent switch preserves child choices.
+For a shared tool, an active owner that requires review takes precedence.
+
 Keep executable factories separate from catalog imports. Bind new factories in
 [builtin/aiSdk.ts](builtin/aiSdk.ts), [builtin/cherryTools.ts](builtin/cherryTools.ts)
 or [builtin/sessionMcpTools.ts](builtin/sessionMcpTools.ts) for the relevant runtime.
