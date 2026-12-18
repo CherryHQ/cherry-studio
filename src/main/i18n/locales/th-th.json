@@ -271,6 +271,8 @@
   "dialog.legacy_upgrade.quit": "ออก",
   "dialog.legacy_upgrade.retry": "ลองอีกครั้ง",
   "dialog.legacy_upgrade.title": "ต้องย้ายข้อมูลก่อนอัปเกรด",
+  "dialog.login_attribution.detail": "{{provider}} จะเชื่อมกลุ่มทดลองกับบัญชีนี้เพื่อวัดยอดชำระและคืนเงินใน 30 วันแรกหลังเข้ากลุ่ม ส่งเฉพาะยอดรวมของกลุ่มไปยัง Analytics การปฏิเสธไม่จำกัดสิทธิ์ ถอนความยินยอมโดยปิดการเก็บข้อมูลในการตั้งค่าความเป็นส่วนตัว",
+  "dialog.login_attribution.message": "อนุญาตให้ {{provider}} วิเคราะห์การชำระเงินหลังการแนะนำไหม",
   "dialog.mini_app_export": "ส่งออกจาก {{name}}",
   "dialog.open_file": "เปิดไฟล์",
   "dialog.pdf_files": "ไฟล์ PDF",

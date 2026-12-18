@@ -271,6 +271,8 @@
   "dialog.legacy_upgrade.quit": "結束",
   "dialog.legacy_upgrade.retry": "重試",
   "dialog.legacy_upgrade.title": "升級前需要遷移資料",
+  "dialog.login_attribution.detail": "{{provider}} 會在服務內將實驗分組與目前帳號關聯，統計入組後 30 天內的實付與退款金額。實驗中心只接收分組彙總。不同意不影響使用，可在「隱私設定」關閉資料收集以撤回。",
+  "dialog.login_attribution.message": "允許 {{provider}} 統計本次引導的付費成效嗎？",
   "dialog.mini_app_export": "從 {{name}} 匯出",
   "dialog.open_file": "開啟檔案",
   "dialog.pdf_files": "PDF 檔案",

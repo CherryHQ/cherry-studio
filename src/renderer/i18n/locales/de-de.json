@@ -4044,7 +4044,7 @@
   "onboarding.cloud.no_available_models": "Für dieses Konto sind keine Modelle verfügbar. Richten Sie einen anderen Anbieter ein, um fortzufahren.",
   "onboarding.privacy.accept_and_continue": "Zustimmen und fortfahren",
   "onboarding.privacy.accept_policy": "Der Datenschutzerklärung zustimmen",
-  "onboarding.privacy.experiment": "Fehler- und Nutzungsstatistiken erlauben und die Installations-ID zur Auswertung des Einstiegs mit Anmeldungen, Aktivitäten und Zahlungen verknüpfen? Die Nutzung ist auch ohne Zustimmung möglich.",
+  "onboarding.privacy.experiment": "Erlaube uns, Nutzungsstatistiken und Fehlerberichte zu erfassen, um die App zu verbessern.",
   "onboarding.privacy.notice": "Ich habe die folgende Erklärung gelesen und stimme ihr zu:",
   "onboarding.privacy.period": "",
   "onboarding.privacy.policy": "Datenschutzerklärung",

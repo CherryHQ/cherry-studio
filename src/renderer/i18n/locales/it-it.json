@@ -4044,7 +4044,7 @@
   "onboarding.cloud.no_available_models": "Nessun modello disponibile per questo account. Configura un altro fornitore per continuare.",
   "onboarding.privacy.accept_and_continue": "Accetta e continua",
   "onboarding.privacy.accept_policy": "Accetta l'informativa sulla privacy",
-  "onboarding.privacy.experiment": "Vuoi consentire le statistiche su errori e utilizzo e collegare l’ID di installazione ad accessi, attività e pagamenti per valutare la configurazione iniziale? Puoi rifiutare e continuare.",
+  "onboarding.privacy.experiment": "Consenti la raccolta di statistiche di utilizzo e segnalazioni di errori per aiutarci a migliorare l’app.",
   "onboarding.privacy.notice": "Ho letto e accetto:",
   "onboarding.privacy.period": ".",
   "onboarding.privacy.policy": "Informativa sulla privacy",

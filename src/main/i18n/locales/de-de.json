@@ -271,6 +271,8 @@
   "dialog.legacy_upgrade.quit": "Beenden",
   "dialog.legacy_upgrade.retry": "Erneut versuchen",
   "dialog.legacy_upgrade.title": "Datenmigration vor dem Upgrade erforderlich",
+  "dialog.login_attribution.detail": "{{provider}} verknüpft die Testgruppe mit diesem Konto, um Zahlungen und Erstattungen für 30 Tage ab Aufnahme auszuwerten. Analytics erhält nur Gruppensummen. Ablehnen schränkt den Zugriff nicht ein. Zum Widerruf die Datenerfassung im Datenschutz deaktivieren.",
+  "dialog.login_attribution.message": "Darf {{provider}} Zahlungen nach dem Einstieg auswerten?",
   "dialog.mini_app_export": "Exportieren aus {{name}}",
   "dialog.open_file": "Datei öffnen",
   "dialog.pdf_files": "PDF-Dateien",

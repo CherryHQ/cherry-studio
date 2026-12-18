@@ -2,6 +2,7 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
+import { dialog } from 'electron'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { LATEST_PRIVACY_POLICY_VERSION } from '@shared/utils/constants'
@@ -12,6 +13,7 @@ const ctx = vi.hoisted(() => ({
   client: '550e8400-e29b-41d4-a716-446655440000',
   file: '',
   fresh: true,
+  attribution: false,
   consent: false
 }))
 vi.mock('@application', async () => {
@@ -42,11 +44,13 @@ const server = vi.fn(async (url: string, init: RequestInit) => {
   const data = JSON.parse(String(init.body))
   if (url.endsWith('/enroll'))
     return Response.json({
+      attribution: ctx.attribution,
       experiment: remote.experiment,
       assignment_id: data.assignment_id,
       assigned_at: new Date().toISOString(),
       arm: loginBucket(remote.experiment, 'arm', ctx.client) < 5000 ? 'A' : 'B'
     })
+  if (url.endsWith('/ticket')) return Response.json({ ticket: 'source-specific' })
   return Response.json({ success: true })
 })
 let dir: string
@@ -54,6 +58,7 @@ beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), 'login-test-'))
   ctx.file = join(dir, 'state.json')
   ctx.consent = false
+  ctx.attribution = false
   ctx.fresh = true
   ctx.client = '550e8400-e29b-41d4-a716-446655440000'
   remote.state = 'running'
@@ -64,11 +69,56 @@ beforeEach(() => {
   vi.stubGlobal('fetch', server)
 })
 afterEach(() => {
+  vi.restoreAllMocks()
   vi.unstubAllGlobals()
   vi.unstubAllEnvs()
   rmSync(dir, { recursive: true, force: true })
 })
 describe('login experiment', () => {
+  it.each(['cherryai', 'cherryin'] as const)(
+    'only sends a consented %s ticket, regardless of initial route',
+    async (source) => {
+      ctx.attribution = true
+      const prompt = vi.spyOn(dialog, 'showMessageBox').mockResolvedValue({ response: 1, checkboxChecked: false })
+      const client = new LoginExperiment()
+      const send = vi.fn(async () => new Response())
+      await client.decide('prepare')
+      ctx.consent = true
+      await client.decide('accept')
+      await client.offerAttribution(source, send)
+      await client.offerAttribution(source, send)
+      expect(prompt).toHaveBeenCalledTimes(1)
+      expect(send).toHaveBeenCalledTimes(1)
+      expect(send).toHaveBeenCalledWith('source-specific', expect.any(AbortSignal))
+      expect(JSON.parse(String(server.mock.calls[2][1].body))).toEqual({
+        assignment_id: expect.any(String),
+        source,
+        consent_version: 'login-attribution-v1'
+      })
+      ctx.consent = false
+      client.syncConsent(false)
+      await client.offerAttribution(source === 'cherryai' ? 'cherryin' : 'cherryai', send)
+      expect(prompt).toHaveBeenCalledTimes(1)
+    }
+  )
+  it('does not issue tickets on refusal or a withdrawal while deciding', async () => {
+    ctx.attribution = true
+    vi.spyOn(dialog, 'showMessageBox')
+      .mockResolvedValueOnce({ response: 0, checkboxChecked: false })
+      .mockImplementationOnce(async () => {
+        ctx.consent = false
+        return { response: 1, checkboxChecked: false }
+      })
+    const client = new LoginExperiment()
+    await client.decide('prepare')
+    ctx.consent = true
+    await client.decide('accept')
+    const send = vi.fn()
+    await client.offerAttribution('cherryin', send)
+    await client.offerAttribution('cherryai', send)
+    expect(send).not.toHaveBeenCalled()
+    expect(server).toHaveBeenCalledTimes(2)
+  })
   it('skips configuration altogether on upgrades and when the build flag is off', async () => {
     vi.stubEnv('MAIN_VITE_LOGIN_EXPERIMENT', 'false')
     expect(await new LoginExperiment().decide('prepare')).toBe('outside')
@@ -85,6 +135,39 @@ describe('login experiment', () => {
     expect(await first.decide('accept')).toBe('cherryin')
     const original = JSON.parse(String(server.mock.calls[1][1].body))
     expect(JSON.parse(String(server.mock.calls[2][1].body))).toEqual({ ...original, recover_only: true })
+  })
+  it('permits only withdrawals after an upgrade disables the experiment', async () => {
+    const client = new LoginExperiment()
+    await client.decide('prepare')
+    ctx.consent = true
+    await client.decide('accept')
+    server.mockRejectedValueOnce(new Error('offline'))
+    client.track('activated')
+    vi.stubEnv('MAIN_VITE_LOGIN_EXPERIMENT', 'false')
+    const upgraded = new LoginExperiment()
+    upgraded.syncConsent(true)
+    expect(server).toHaveBeenCalledTimes(3)
+    ctx.consent = false
+    upgraded.syncConsent(false)
+    expect(server).toHaveBeenCalledTimes(4)
+    expect(JSON.parse(String(server.mock.calls[3][1].body))).toEqual({
+      assignment_id: JSON.parse(String(server.mock.calls[1][1].body)).assignment_id,
+      withdraw: true
+    })
+  })
+  it('persists cancellation after losing both enrollment responses and retries on restart', async () => {
+    const client = new LoginExperiment()
+    await client.decide('prepare')
+    ctx.consent = true
+    for (let i = 0; i < 3; i++) server.mockRejectedValueOnce(new Error('offline'))
+    expect(await client.decide('accept')).toBe('outside')
+    new LoginExperiment().syncConsent(true)
+    expect(server).toHaveBeenCalledTimes(5)
+    expect(server.mock.calls[3][1].body).toBe(server.mock.calls[4][1].body)
+    expect(JSON.parse(String(server.mock.calls[4][1].body))).toEqual({
+      assignment_id: JSON.parse(String(server.mock.calls[1][1].body)).assignment_id,
+      withdraw: true
+    })
   })
   it('matches the shared Go hash vector and never resamples outside installs', async () => {
     expect(loginBucket(remote.experiment, 'admission', ctx.client)).toBe(5602)

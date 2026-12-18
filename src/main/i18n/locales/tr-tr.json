@@ -271,6 +271,8 @@
   "dialog.legacy_upgrade.quit": "Çıkış",
   "dialog.legacy_upgrade.retry": "Yeniden dene",
   "dialog.legacy_upgrade.title": "Yükseltme için veri geçişi gerekiyor",
+  "dialog.login_attribution.detail": "{{provider}} gruba katıldıktan sonraki 30 günlük ödeme ve iadeleri ölçmek için deney grubunu bu hesapla eşleştirir. Analytics yalnız grup toplamlarını alır. Ret erişimi etkilemez. Onayı geri çekmek için gizlilik ayarlarında veri toplamayı kapatın.",
+  "dialog.login_attribution.message": "{{provider}} başlangıç sonrası ödemeleri inceleyebilsin mi?",
   "dialog.mini_app_export": "{{name}} üzerinden dışa aktar",
   "dialog.open_file": "Dosya Aç",
   "dialog.pdf_files": "PDF Dosyaları",

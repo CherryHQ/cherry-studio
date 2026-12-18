@@ -271,6 +271,8 @@
   "dialog.legacy_upgrade.quit": "Thoát",
   "dialog.legacy_upgrade.retry": "Thử lại",
   "dialog.legacy_upgrade.title": "Cần chuyển đổi dữ liệu trước khi nâng cấp",
+  "dialog.login_attribution.detail": "{{provider}} liên kết nhóm thử nghiệm với tài khoản này để thống kê số tiền thanh toán và hoàn trả trong 30 ngày từ khi tham gia. Analytics chỉ nhận tổng theo nhóm. Từ chối không ảnh hưởng quyền truy cập. Tắt thu thập dữ liệu trong cài đặt quyền riêng tư để rút lại đồng ý.",
+  "dialog.login_attribution.message": "Cho phép {{provider}} phân tích thanh toán sau hướng dẫn ban đầu?",
   "dialog.mini_app_export": "Xuất từ {{name}}",
   "dialog.open_file": "Mở tệp",
   "dialog.pdf_files": "Tệp PDF",

@@ -4044,7 +4044,7 @@
   "onboarding.cloud.no_available_models": "当前账户没有可用模型，请配置其他服务商后继续。",
   "onboarding.privacy.accept_and_continue": "同意并继续",
   "onboarding.privacy.accept_policy": "同意隐私协议",
-  "onboarding.privacy.experiment": "是否同意发送错误报告和使用统计，并将本次安装标识与登录、使用和付款记录关联，用于评估新手引导？拒绝后仍可正常使用。",
+  "onboarding.privacy.experiment": "允许收集使用统计和错误报告，帮助我们改进产品。",
   "onboarding.privacy.notice": "我已阅读并同意",
   "onboarding.privacy.period": "",
   "onboarding.privacy.policy": "隐私协议",

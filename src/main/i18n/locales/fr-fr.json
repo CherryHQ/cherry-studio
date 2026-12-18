@@ -271,6 +271,8 @@
   "dialog.legacy_upgrade.quit": "Quitter",
   "dialog.legacy_upgrade.retry": "Réessayer",
   "dialog.legacy_upgrade.title": "Migration des données requise",
+  "dialog.login_attribution.detail": "{{provider}} associe le groupe de test à ce compte pour mesurer les paiements et remboursements pendant 30 jours à compter de l’inclusion. Analytics ne reçoit que les totaux par groupe. Le refus ne limite pas l’accès. Pour retirer votre accord, désactivez la collecte dans Confidentialité.",
+  "dialog.login_attribution.message": "Autoriser {{provider}} à analyser les paiements après la prise en main ?",
   "dialog.mini_app_export": "Exporter depuis {{name}}",
   "dialog.open_file": "Ouvrir le fichier",
   "dialog.pdf_files": "Fichiers PDF",

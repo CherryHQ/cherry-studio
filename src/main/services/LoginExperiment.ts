@@ -1,10 +1,11 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 
-import { app } from 'electron'
+import { app, dialog } from 'electron'
 import * as z from 'zod'
 
 import { application } from '@application'
+import { t } from '@main/i18n'
 import { isDataCollectionConsented } from '@main/utils/privacyConsent'
 import { getClientId } from '@main/utils/systemInfo'
 
@@ -18,6 +19,7 @@ const config = z.object({
 const assignment = z.object({
   experiment,
   arm: z.enum(['A', 'B']),
+  attribution: z.boolean().optional(),
   assigned_at: z.iso.datetime({ offset: true }),
   assignment_id: z.uuidv4()
 })
@@ -72,7 +74,9 @@ export class LoginExperiment {
     return application.getPath('app.userdata', 'login-experiment-v1.json')
   }
   private get base() {
-    if (import.meta.env.MAIN_VITE_LOGIN_EXPERIMENT !== 'true') return null
+    return import.meta.env.MAIN_VITE_LOGIN_EXPERIMENT === 'true' ? this.endpoint : null
+  }
+  private get endpoint() {
     return app.isPackaged
       ? 'https://analytics.cherry-ai.com/api/experiments/login'
       : 'http://127.0.0.1:39843/api/experiments/login'
@@ -89,7 +93,7 @@ export class LoginExperiment {
     this.state = state
   }
   private async request(path: string, body?: unknown) {
-    const response = await fetch(this.base + '/' + path, {
+    const response = await fetch(this.endpoint + '/' + path, {
       method: body ? 'POST' : 'GET',
       credentials: 'omit',
       redirect: 'error',
@@ -154,6 +158,7 @@ export class LoginExperiment {
       version: app.getVersion(),
       platform: process.platform,
       revision: remote.revision,
+      usage_notice: 'login-usage-20261218',
       consented: true
     }
     let result: z.infer<typeof assignment>
@@ -166,7 +171,14 @@ export class LoginExperiment {
         void this.flush()
         return 'outside'
       }
-      result = assignment.parse(await this.request('enroll', { ...body, recover_only: true }))
+      try {
+        result = assignment.parse(await this.request('enroll', { ...body, recover_only: true }))
+      } catch {
+        // Neither response arrived. Keep only the cancellation until the server acknowledges it.
+        this.save({ status: 'withdraw', id })
+        void this.flush()
+        return 'outside'
+      }
       if (result.assignment_id !== id) return 'outside'
       this.save({ status: 'assigned', client, assignment: result, offset: 0, seen: [], events: [] })
       if (!consented()) {
@@ -194,7 +206,6 @@ export class LoginExperiment {
     return result.experiment === 'login-ab-v1' && arm === 'B' ? 'cherryai' : 'cherryin'
   }
   syncConsent(enabled: boolean) {
-    if (!this.base) return
     try {
       const state = this.load()
       if (
@@ -205,7 +216,8 @@ export class LoginExperiment {
         this.controller = new AbortController()
         this.save({ status: 'withdraw', id: state.assignment.assignment_id })
       }
-      void this.flush()
+      // Upgrades that turn off recruitment must still honor existing withdrawals.
+      if (this.base || this.hasWithdrawal()) void this.flush()
     } catch {
       /* Corrupt local state cannot enable an experiment. */
     }
@@ -235,6 +247,52 @@ export class LoginExperiment {
       /* Telemetry must never interrupt login or message delivery. */
     }
   }
+  // Ask independently after either provider login, including a later login on the other route.
+  async offerAttribution(
+    source: 'cherryai' | 'cherryin',
+    send: (ticket: string, signal: AbortSignal) => Promise<Response>
+  ) {
+    try {
+      if (!this.base) return
+      const s = this.load()
+      if (s?.status !== 'assigned' || !s.assignment.attribution) return
+      const current = () => {
+        const state = this.state
+        return (
+          state?.status === 'assigned' &&
+          state.assignment.assignment_id === s.assignment.assignment_id &&
+          state.client === application.get('PreferenceService').get('app.user.id') &&
+          consented() &&
+          Date.now() + state.offset < Date.parse(state.assignment.assigned_at) + 30 * day
+        )
+      }
+      const marker = 'attribution/' + source
+      if (!current() || s.seen.includes(marker)) return
+      this.save({ ...s, seen: [...s.seen, marker] })
+      const provider = source === 'cherryai' ? 'CherryAI' : 'CherryIN'
+      const { response } = await dialog.showMessageBox({
+        type: 'question',
+        buttons: [t('remote.interaction.decline'), t('remote.interaction.allow')],
+        defaultId: 0,
+        cancelId: 0,
+        message: t('dialog.login_attribution.message', { provider }),
+        detail: t('dialog.login_attribution.detail', { provider })
+      })
+      if (response !== 1 || !current()) return
+      const { ticket } = z.object({ ticket: z.string().min(1).max(512) }).parse(
+        await this.request('ticket', {
+          assignment_id: s.assignment.assignment_id,
+          source,
+          consent_version: 'login-attribution-v1'
+        })
+      )
+      if (!current()) return
+      await send(ticket, AbortSignal.any([this.controller.signal, AbortSignal.timeout(5000)]))
+    } catch {
+      // Optional measurement must never interrupt sign-in or expose credentials in logs.
+    }
+  }
+
   private hasWithdrawal() {
     return this.state?.status === 'withdraw'
   }

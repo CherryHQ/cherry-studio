@@ -271,6 +271,8 @@
   "dialog.legacy_upgrade.quit": "Quit",
   "dialog.legacy_upgrade.retry": "Retry",
   "dialog.legacy_upgrade.title": "Upgrade requires migration",
+  "dialog.login_attribution.detail": "{{provider}} links your experiment group to this account to measure payments and refunds for the first 30 days after enrollment. Only group totals go to Analytics. Declining won’t affect access. Turn off data collection in Privacy settings to withdraw.",
+  "dialog.login_attribution.message": "Allow {{provider}} to measure payments after onboarding?",
   "dialog.mini_app_export": "Export from {{name}}",
   "dialog.open_file": "Open File",
   "dialog.pdf_files": "PDF Files",

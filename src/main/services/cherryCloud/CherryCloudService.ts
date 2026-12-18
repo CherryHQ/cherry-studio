@@ -637,6 +637,22 @@ export class CherryCloudService extends BaseService {
           })
         })
       void this.syncEntitledModels().catch(() => undefined)
+      if (import.meta.env.MAIN_VITE_LOGIN_EXPERIMENT === 'true' && getAccountEdition(session.apiOrigin) === 'cn') {
+        void Promise.resolve()
+          .then(() =>
+            application.get('AnalyticsService').loginExperiment.offerAttribution('cherryai', async (ticket, signal) => {
+              if (this.cloudState.session?.sessionId !== session.sessionId) throw new Error('Session changed')
+              return this.authenticatedFetch('/api/v1/account/login-experiment', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ ticket }),
+                signal,
+                redirect: 'error'
+              })
+            })
+          )
+          .catch(() => undefined)
+      }
       return session.accountId
     } catch (error) {
       this.failAuthorization(pending, error)
