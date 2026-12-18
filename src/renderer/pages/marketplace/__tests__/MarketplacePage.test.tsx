@@ -105,7 +105,7 @@ it('loads the agent catalogs only when the Agents page opens', async () => {
   expect(await screen.findByText('Task Planner')).toBeVisible()
 })
 
-it('filters curated skills by category and search while keeping categories available', async () => {
+it('ranks curated skill categories, folds small ones into Other, and filters by category and search', async () => {
   const user = userEvent.setup()
   MockUsePreferenceUtils.setPreferenceValue('ui.marketplace.skill_sources', [
     { id: 'team', name: 'Team skills', url: 'https://example.com/skills.zip', kind: 'zip' }
@@ -131,21 +131,38 @@ it('filters curated skills by category and search while keeping categories avail
     membersKnown: false,
     isCollection: false
   }
-  marketplaceState.data = [
-    base,
-    {
+  const fillers = (domain: string, count: number) =>
+    Array.from({ length: count }, (_, index) => ({
       ...base,
-      id: 'dev',
-      name: { en: 'Code helper', zh: null },
-      domain: 'Developer Tools'
-    },
+      id: `${domain}-${index}`,
+      name: { en: `${domain} filler ${index}`, zh: null },
+      description: { en: 'Extra', zh: null },
+      domain
+    }))
+  marketplaceState.data = [
+    { ...base, id: 'legal', name: { en: 'Contract helper', zh: null }, domain: 'Legal' },
+    ...fillers('Product & Planning', 4),
+    { ...base, id: 'plan', name: { en: 'Roadmap helper', zh: null }, domain: 'Product & Planning' },
+    { ...base, id: 'dev', name: { en: 'Code helper', zh: null }, domain: 'Developer Tools' },
+    ...fillers('Developer Tools', 5),
+    base,
+    ...fillers('Documentation', 6),
     { ...base, id: 'web', name: { en: 'Website helper', zh: null }, domain: 'Web Development' },
-    { ...base, id: 'plan', name: { en: 'Roadmap helper', zh: null }, domain: 'Product & Planning' }
+    ...fillers('Web Development', 4)
   ]
   const router = await renderMarketplace()
   expect(await screen.findByRole('heading', { name: 'Skills' })).toBeVisible()
   const categories = within(screen.getByRole('group', { name: 'Categories' }))
+  expect(
+    categories
+      .getAllByRole('button')
+      .filter((button) => button.hasAttribute('aria-pressed'))
+      .map((button) => button.textContent)
+  ).toEqual(['All', 'Documentation', 'Developer Tools', 'Product & Planning', 'Web Development', 'Other'])
   expect(categories.getByRole('button', { name: 'All' })).toHaveAttribute('aria-pressed', 'true')
+  await user.click(categories.getByRole('button', { name: 'Other' }))
+  expect(screen.getByRole('button', { name: /Contract helper Read files/ })).toBeVisible()
+  expect(screen.queryByRole('button', { name: /Document helper Read files/ })).not.toBeInTheDocument()
   await user.click(categories.getByRole('button', { name: 'Documentation' }))
   expect(screen.getByRole('button', { name: /Document helper Read files/ })).toBeVisible()
   expect(screen.queryByRole('button', { name: /Code helper Read files/ })).not.toBeInTheDocument()
@@ -159,10 +176,12 @@ it('filters curated skills by category and search while keeping categories avail
   expect(screen.getByRole('button', { name: /Document helper Read files/ })).toBeVisible()
   expect(screen.getByRole('button', { name: /Code helper Read files/ })).toBeVisible()
   await user.click(categories.getByRole('button', { name: 'Developer Tools' }))
-  await user.click(screen.getByRole('button', { name: 'Team skills' }))
+  await user.click(categories.getByRole('button', { name: 'Skill source: Picks' }))
+  await user.click(screen.getByRole('menuitemradio', { name: 'Team skills' }))
   expect(screen.queryByRole('group', { name: 'Categories' })).not.toBeInTheDocument()
   expect(screen.getByRole('button', { name: /Document helper Read files/ })).toBeVisible()
-  await user.click(screen.getByRole('button', { name: 'Picks' }))
+  await user.click(screen.getByRole('button', { name: 'Skill source: Team skills' }))
+  await user.click(screen.getByRole('menuitemradio', { name: 'Picks' }))
   expect(screen.queryByRole('button', { name: /Document helper Read files/ })).not.toBeInTheDocument()
   await act(async () => {
     await i18next.changeLanguage('zh-CN')
@@ -199,18 +218,18 @@ it('follows the route for the resource type and MCP source', async () => {
   await router.load()
   render(<RouterProvider router={router} />)
   expect(await screen.findByRole('heading', { name: 'MCP' })).toBeVisible()
-  expect(screen.getByRole('button', { name: 'More sources' })).toHaveAttribute('aria-pressed', 'true')
+  expect(screen.getByRole('tab', { name: 'More sources' })).toHaveAttribute('aria-selected', 'true')
 
-  await user.click(screen.getByRole('button', { name: 'Picks' }))
+  await user.click(screen.getByRole('tab', { name: 'Picks' }))
   await waitFor(() => expect(router.state.location.search).toEqual({ mcpView: 'curated' }))
   await act(async () => {
     await router.navigate({ to: '/app/marketplace', search: { mcpView: 'sources' } })
   })
-  expect(screen.getByRole('button', { name: 'More sources' })).toHaveAttribute('aria-pressed', 'true')
+  expect(screen.getByRole('tab', { name: 'More sources' })).toHaveAttribute('aria-selected', 'true')
 
   await act(async () => {
     await router.navigate({ to: '/app/marketplace', search: { type: 'skill', source: 'skills.sh' } })
   })
   expect(screen.getByRole('heading', { name: 'Skills' })).toBeVisible()
-  expect(screen.getByRole('button', { name: 'skills.sh' })).toHaveAttribute('aria-pressed', 'true')
+  expect(screen.getByRole('button', { name: 'Skill source: skills.sh' })).toBeVisible()
 })
