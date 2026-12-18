@@ -894,6 +894,33 @@ describe('AgentTaskRunService', () => {
     expect(agentTaskRunService.countOutcomesSince(taskId, since)).toEqual({ completed: 2, failed: 2, missed: 9 })
   })
 
+  it.each([
+    [28, 0],
+    [25, 1],
+    [null, 0]
+  ] as const)(
+    'counts ten-day misses using the last fire (%s days ago) or creation before the first run',
+    (days, expected) => {
+      const day = 86_400_000
+      const now = Date.now()
+      const taskId = seedTask()
+      jobScheduleService.update(taskId, { trigger: { kind: 'interval', ms: 10 * day } })
+      const createdAt = now - (days === null ? 28 : 35) * day
+      dbh.db.update(jobScheduleTable).set({ createdAt }).where(eq(jobScheduleTable.id, taskId)).run()
+      dbh.db.transaction((tx) =>
+        agentTaskRunService.recordMissedTx(tx, {
+          taskId,
+          agentId: 'agent-1',
+          missedCount: 2,
+          lastFireAt: days === null ? null : now - days * day,
+          detectedAt: now
+        })
+      )
+
+      expect(agentTaskRunService.countOutcomesSince(taskId, now - 7 * day).missed).toBe(expected)
+    }
+  )
+
   // Catches a long offline stretch, noticed inside the window, counting fires that were due before it.
   it.each([
     ['interval', { kind: 'interval', ms: 24 * 60 * 60_000 }],

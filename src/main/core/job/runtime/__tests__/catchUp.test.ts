@@ -6,7 +6,7 @@
 
 import { describe, expect, it } from 'vitest'
 
-import { computeCatchUpAction, MAX_COUNTED_MISSED_FIRES } from '@main/core/job/runtime/catchUp'
+import { computeCatchUpAction, countFiresBetween, MAX_COUNTED_MISSED_FIRES } from '@main/core/job/runtime/catchUp'
 import type { JobHandler } from '@main/core/job/types'
 import type { JobScheduleSnapshot } from '@shared/data/api/schemas/jobs'
 
@@ -211,5 +211,46 @@ describe('computeCatchUpAction — missedCount', () => {
     expect(computeCatchUpAction(schedule, handlerWithMissed(), NOW).missEvent?.missedCount).toBe(
       MAX_COUNTED_MISSED_FIRES
     )
+  })
+})
+
+describe('countFiresBetween', () => {
+  const day = 86_400_000
+  const interval = { kind: 'interval', ms: 10 * day } as const
+  const since = NOW - 7 * day
+
+  it.each([
+    [28, 0],
+    [25, 1]
+  ])('counts actual fires after %i days offline', (days, expected) => {
+    expect(countFiresBetween(interval, since, NOW, 2, NOW - days * day)).toBe(expected)
+  })
+
+  it('includes both endpoints and excludes a fire one millisecond before the window', () => {
+    const first = NOW - interval.ms
+    const anchor = first - interval.ms
+    expect(countFiresBetween(interval, first, NOW, 2, anchor)).toBe(2)
+    expect(countFiresBetween(interval, first + 1, NOW, 2, anchor)).toBe(1)
+    expect(countFiresBetween(interval, first, NOW - 1, 1, anchor)).toBe(1)
+  })
+
+  it('caps the fires inside the window even after a longer outage than the detection cap', () => {
+    expect(countFiresBetween({ kind: 'interval', ms: 60_000 }, since, NOW, 10_000, NOW - 30 * day)).toBe(10_000)
+  })
+
+  it('uses the window capacity when the anchor is missing or cannot explain both misses', () => {
+    expect(countFiresBetween(interval, since, NOW, 2)).toBe(1)
+    expect(countFiresBetween(interval, since, NOW, 2, NOW - 18 * day)).toBe(1)
+    expect(countFiresBetween({ kind: 'interval', ms: 0 }, since, NOW, 2)).toBe(0)
+  })
+
+  it('keeps calendar and external triggers independent of the interval anchor', () => {
+    const midnight = Date.UTC(2026, 0, 1)
+    expect(
+      countFiresBetween({ kind: 'cron', expr: '0 0 * * *', timezone: 'UTC' }, midnight, midnight + day, 3, NOW)
+    ).toBe(2)
+    expect(countFiresBetween({ kind: 'once', at: since }, since, NOW, 2, NOW)).toBe(1)
+    expect(countFiresBetween({ kind: 'once', at: since - 1 }, since, NOW, 2, NOW)).toBe(0)
+    expect(countFiresBetween({ kind: 'external', driver: 'test', config: {} }, since, NOW, 2, NOW)).toBe(0)
   })
 })

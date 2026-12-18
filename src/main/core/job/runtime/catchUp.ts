@@ -108,12 +108,30 @@ function countMissedFires(schedule: JobScheduleSnapshot, lastRunMs: number | nul
 }
 
 /**
- * How many of a trigger's fires fall in `[fromMs, toMs]`, at most `limit`. An interval's phase is
- * unknown here, so it counts the most fires that range can hold.
+ * Counts fires in the inclusive window, capped at the number recorded at detection.
+ * For intervals the anchor is the last fire, or creation time before the first run.
  */
-export function countFiresBetween(trigger: Trigger, fromMs: number, toMs: number, limit: number): number {
+export function countFiresBetween(
+  trigger: Trigger,
+  fromMs: number,
+  toMs: number,
+  limit: number,
+  intervalAnchorMs?: number
+): number {
   if (toMs < fromMs || limit <= 0) return 0
-  if (trigger.kind === 'interval') return Math.min(limit, Math.floor((toMs - fromMs) / trigger.ms) + 1)
+  if (trigger.kind === 'interval') {
+    if (trigger.ms <= 0) return 0
+    if (intervalAnchorMs !== undefined && Number.isFinite(intervalAnchorMs)) {
+      const nMax = Math.floor((toMs - intervalAnchorMs) / trigger.ms)
+      if (nMax >= limit) {
+        const nMin =
+          fromMs <= intervalAnchorMs + trigger.ms ? 1 : Math.floor((fromMs - intervalAnchorMs - 1) / trigger.ms) + 1
+        return Math.min(limit, Math.max(0, nMax - nMin + 1))
+      }
+    }
+    // A manual run can move the anchor too late to explain the misses. Keep the previous upper bound.
+    return Math.min(limit, Math.floor((toMs - fromMs) / trigger.ms) + 1)
+  }
   if (trigger.kind === 'once') return trigger.at >= fromMs && trigger.at <= toMs ? Math.min(limit, 1) : 0
   if (trigger.kind === 'external') return 0
   let cron: Cron | null = null

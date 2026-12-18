@@ -162,7 +162,7 @@ async function openPage({
       </Wrapper>
     </I18nextProvider>
   )
-  return { router, tasks }
+  return { router, tasks, runs }
 }
 
 it('combines paused and missed tasks into one paginated group while keeping other pages independent', async () => {
@@ -240,6 +240,18 @@ it('shows the stored result or failure of runs whose conversations are gone, as 
     'failure sentinel\n<script>plain text</script>'
   )
   expect(main.querySelector('script')).toBeNull()
+})
+
+it.each([0, 1])('shows both detected misses when %i fall in the last seven days', async (missed) => {
+  const { router, tasks, runs } = await openPage({ recentOutcomes: { completed: 0, failed: 0, missed } })
+  const taskId = 'active-0'
+  tasks.find((item) => item.id === taskId)!.trigger = { kind: 'interval', ms: 10 * 86_400_000 }
+  runs.push(run('detection', { scheduleId: taskId, status: 'missed', trigger: 'missed', missedCount: 2 }))
+  await act(async () => router.navigate({ to: '/app/scheduled-tasks', search: { taskId } }))
+  const main = within(screen.getByRole('main'))
+  expect(await main.findByText('Missed (2)')).toBeVisible()
+  if (missed) expect(main.getByText('Last 7 days: 1 missed')).toBeVisible()
+  else expect(main.queryByText(/Last 7 days/)).not.toBeInTheDocument()
 })
 
 // Counting the loaded runs instead would report 1 completed and 1 failed here.

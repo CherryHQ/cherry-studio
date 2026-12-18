@@ -346,6 +346,33 @@ describe('AgentTaskService active-Agent read contract', () => {
     })
   })
 
+  it.each([
+    [28, 0],
+    [25, 1]
+  ])('limits task detail to recent misses but keeps both in history after %i days offline', async (days, missed) => {
+    const day = 86_400_000
+    const now = Date.now()
+    seedAgent('owner')
+    const taskId = seedTask('ten-day', 'owner')
+    jobScheduleService.update(taskId, { trigger: { kind: 'interval', ms: 10 * day } })
+    const id = dbh.db.transaction((tx) =>
+      agentTaskRunService.recordMissedTx(tx, {
+        taskId,
+        agentId: 'owner',
+        missedCount: 2,
+        lastFireAt: now - days * day,
+        detectedAt: now
+      })
+    )
+
+    const detection = { id, status: 'missed', missedCount: 2 }
+    expect(agentTaskService.listAllRuns({ taskId, limit: 50 }).runs).toMatchObject([detection])
+    expect(agentTaskService.getTaskLogs(taskId).logs).toMatchObject([detection])
+    const detail = await agentHandlers['/agent-tasks/:taskId'].GET({ params: { taskId } })
+    expect(detail).toMatchObject({ recentOutcomes: { missed } })
+    expect(agentTaskService.getTaskDetail(taskId)?.recentOutcomes.missed).toBe(missed)
+  })
+
   // Catches a missed fire reaching remote clients, whose published schema has no status for it.
   it('keeps missed fires out of the remote run list but in the desktop log', () => {
     seedAgent('owner')

@@ -797,15 +797,22 @@ export class AgentTaskRunService {
     const sum = (...statuses: AgentTaskRunRow['status'][]) =>
       rows.reduce((total, row) => (statuses.includes(row.status) ? total + row.total : total), 0)
     // A missed record is dated when the app noticed it, and its fires can start before the window.
-    const trigger = jobScheduleService.getById(taskId)?.trigger
+    const schedule = jobScheduleService.getById(taskId)
+    const trigger = schedule?.trigger
+    const createdMs = schedule ? Date.parse(schedule.createdAt) : Number.NaN
     const missed = db
-      .select({ missedCount: agentTaskRunTable.missedCount, detectedAt: agentTaskRunTable.scheduledAt })
+      .select({
+        missedCount: agentTaskRunTable.missedCount,
+        detectedAt: agentTaskRunTable.scheduledAt,
+        lastFireAt: agentTaskRunTable.lastFireAt
+      })
       .from(agentTaskRunTable)
       .where(and(inWindow, eq(agentTaskRunTable.status, 'missed')))
       .all()
       .reduce((total, record) => {
         const fires = record.missedCount ?? 1
-        return total + (trigger ? countFiresBetween(trigger, since, record.detectedAt, fires) : fires)
+        const anchorMs = record.lastFireAt ?? (Number.isFinite(createdMs) ? createdMs : undefined)
+        return total + (trigger ? countFiresBetween(trigger, since, record.detectedAt, fires, anchorMs) : fires)
       }, 0)
     return { completed: sum('completed'), failed: sum('failed', 'interrupted'), missed }
   }
