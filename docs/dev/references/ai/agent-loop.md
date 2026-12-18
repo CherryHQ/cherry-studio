@@ -17,8 +17,19 @@ internal observers) into a single `AgentLoopHooks` object with deterministic
 ordering, then bridges one streaming pass to a `ReadableStream<UIMessageChunk>`
 with a stable id for the first emitted message.
 
-The stream is **single-pass**: `Agent.stream` runs the AI SDK stream exactly
-once and pipes it through. There is no mid-stream message injection — steering
+The stream is **single-pass with one pre-output transport exception**: `Agent.stream`
+runs the AI SDK stream once and pipes it through, except when a recoverable
+transport failure (for example an upstream HTTP/2 stream cut) aborts before any
+semantic output was forwarded — framing chunks (`start`, `start-step`) do not
+count — the loop re-runs the execution exactly once and emits
+`data-retry` `retrying`/`settled` around the second attempt. The retry reuses
+the first attempt's response ID so the second `start` does not fork a duplicate
+message. Once semantic output (text/reasoning deltas, tool calls/outputs,
+sources, files) was forwarded, no second attempt runs and partial output is
+preserved. Caller-owned requests (`contextOwner: 'caller'`, used by gateway
+object transports for Pi) do not retry here: transport recovery is owned by the
+Harness/object layer (`onModelTransportFailure`), and retrying here as well
+would double budgeted attempts. There is no mid-stream message injection — steering
 a chat turn is handled upstream by queueing a steer, yielding at a step
 boundary, and chaining a continuation (see
 [Stream Manager](./stream-manager.md#steering)).
@@ -133,8 +144,10 @@ see [Agent Session Runtime](./agent-session-runtime.md#live-follow-up).
   stream. Clean cancellation calls `onAbort` (not `onError`) so per-run
   resources and analytics can finalize.
 - Thrown errors are caught and routed through `onError`. Returning
-  `'retry'` is reserved for a future implementation — today the loop
-  logs and aborts. Call-level retry/fallback lives one layer below at the
+  `'retry'` from `onError` is reserved for a future implementation — today the loop
+  logs and aborts, and is distinct from the automatic pre-output transport retry
+  above (which runs before `onError`, without hook involvement, only when no
+  semantic output was forwarded). Call-level retry/fallback lives one layer below at the
   model wrapper — see [Model Retry & Fallback](./model-retry.md).
 - Trusted local tools can return a structured terminal failure (`terminal:
   true`, `retryable: false`). A generic process-local provenance marker

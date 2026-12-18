@@ -1,3 +1,4 @@
+import { UnsupportedFunctionalityError } from '@ai-sdk/provider'
 import { MockApplicationUtils } from '@test-mocks/main/application'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -505,5 +506,120 @@ describe('createGatewayObjectTransports (tool-input-error & file startup commitm
       await expect(collectEvents(response.events)).rejects.toThrow()
       expect(listener.isAlive?.()).toBe(false)
     }
+  })
+
+  it('retries an upstream HTTP/2 startup failure once and returns content on the second attempt', async () => {
+    const retryEvents: Array<{ state: string; attempt?: number }> = []
+    const retryContext = {
+      ...agentContext,
+      onRetryEvent: (event: { state: string; attempt?: number }) => retryEvents.push(event)
+    }
+    const transports = createGatewayObjectTransports({ agentContext: retryContext })
+    const pending = transports['openai-completions']({ model: 'openai:gpt-4', messages: [], stream: true }, {})
+
+    await vi.waitFor(() => expect(captured.listener).toBeDefined())
+    const first = captured.listener!
+    captured.listener = undefined
+    const upstream = new Error('Upstream HTTP/2 stream failed')
+    await first.onError({ status: 'error', error: serializeError(upstream) } as never, upstream)
+
+    await vi.waitFor(() => expect(captured.listener).toBeDefined())
+    const second = captured.listener!
+    second.onChunk({ type: 'text-delta', id: 't1', delta: 'hello' })
+    await second.onDone({} as never)
+
+    const response = await waitStartup(pending as Promise<{ status: number; events: AsyncIterable<unknown> }>)
+    expect(response.status).toBe(200)
+    expect(JSON.stringify(await collectEvents(response.events))).toContain('hello')
+    expect(mockStreamPrompt).toHaveBeenCalledTimes(2)
+    expect(retryEvents).toEqual([expect.objectContaining({ state: 'retrying', attempt: 2 }), { state: 'settled' }])
+  })
+
+  it('settles the outer retry status when a recoverable first failure is followed by a terminal second failure', async () => {
+    const retryEvents: Array<{ state: string; attempt?: number }> = []
+    const retryContext = {
+      ...agentContext,
+      onRetryEvent: (event: { state: string; attempt?: number }) => retryEvents.push(event)
+    }
+    const transports = createGatewayObjectTransports({ agentContext: retryContext })
+    const pending = transports['openai-completions']({ model: 'openai:gpt-4', messages: [], stream: true }, {})
+    const settled = pending.then(
+      (value) => ({ value }),
+      (error: unknown) => ({ error })
+    )
+
+    await vi.waitFor(() => expect(captured.listener).toBeDefined())
+    const first = captured.listener!
+    captured.listener = undefined
+    await first.onError(
+      { status: 'error', error: serializeError(new Error('Upstream HTTP/2 stream failed')) } as never,
+      new Error('Upstream HTTP/2 stream failed')
+    )
+
+    await vi.waitFor(() => expect(captured.listener).toBeDefined())
+    const second = captured.listener!
+    const terminal = new Error('terminal boom')
+    await second.onError({ status: 'error', error: serializeError(terminal) } as never, terminal)
+
+    const result = await settled
+    expect('error' in result).toBe(true)
+    expect(mockStreamPrompt).toHaveBeenCalledTimes(2)
+    // The outer `retrying` must settle even though the second startup failed
+    // without an inner retry event, so a Pi child never keeps displaying retry.
+    expect(retryEvents).toEqual([expect.objectContaining({ state: 'retrying', attempt: 2 }), { state: 'settled' }])
+  })
+
+  it('anthropic-messages emits message_start before retry content when the first attempt fails after start', async () => {
+    const transports = createGatewayObjectTransports({ agentContext })
+    const pending = transports['anthropic-messages'](
+      { model: 'openai:gpt-4', max_tokens: 1024, messages: [], stream: true },
+      {}
+    )
+
+    await vi.waitFor(() => expect(captured.listener).toBeDefined())
+    const first = captured.listener!
+    captured.listener = undefined
+    // `start` consumes the first adapter's lazy opening state, then the
+    // upstream HTTP/2 stream fails before any semantic output.
+    first.onChunk({ type: 'start' })
+    const upstream = new Error('Upstream HTTP/2 stream failed')
+    await first.onError({ status: 'error', error: serializeError(upstream) } as never, upstream)
+
+    await vi.waitFor(() => expect(captured.listener).toBeDefined())
+    const second = captured.listener!
+    second.onChunk({ type: 'text-delta', id: 't1', delta: 'hello' })
+    await second.onDone({} as never)
+
+    const response = await waitStartup(pending as Promise<{ status: number; events: AsyncIterable<unknown> }>)
+    expect(response.status).toBe(200)
+    const body = JSON.stringify(await collectEvents(response.events))
+    expect(mockStreamPrompt).toHaveBeenCalledTimes(2)
+    // The retry runs on a fresh adapter, so its opening frames are emitted
+    // again and `message_start` still precedes the retried content.
+    expect(body.indexOf('"type":"message_start"')).toBeGreaterThanOrEqual(0)
+    expect(body.indexOf('"type":"message_start"')).toBeLessThan(body.indexOf('hello'))
+  })
+
+  it('returns a causeless capability error unchanged without making it its own cause', async () => {
+    const transports = createGatewayObjectTransports({ agentContext })
+    const pending = transports['anthropic-messages'](
+      { model: 'openai:gpt-4', max_tokens: 1024, messages: [], stream: true },
+      {}
+    )
+    const settled = pending.then(
+      (value) => ({ value }),
+      (error: unknown) => ({ error })
+    )
+
+    await vi.waitFor(() => expect(captured.listener).toBeDefined())
+    const capability = new UnsupportedFunctionalityError({ functionality: 'test capability' })
+    await captured.listener!.onError({ status: 'error', error: serializeError(capability) } as never, capability)
+
+    const result = await settled
+    expect('error' in result).toBe(true)
+    // The capability error passes through `objectGatewayError` unchanged; it
+    // must keep its identity and stay cause-less instead of becoming its own cause.
+    expect((result as { error: unknown }).error).toBe(capability)
+    expect((capability as { cause?: unknown }).cause).toBeUndefined()
   })
 })
