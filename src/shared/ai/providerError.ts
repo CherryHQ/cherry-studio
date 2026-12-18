@@ -110,19 +110,38 @@ function validationIssueText(...containers: Array<Record<string, unknown> | null
 const DATA_OBJECT_PREFIX = /^\s*data:[ \t]*(?=\{)/
 const TRAILING_SSE_DONE_FRAME = /(?:\r\n|\r|\n)[ \t]*data:[ \t]*\[DONE\]$/
 
+function pickCurrentErrorFields(entry: Record<string, unknown> | null): Record<string, unknown> | undefined {
+  if (!entry) return undefined
+  const picked: Record<string, unknown> = {}
+  for (const key of ['code', 'type', 'message', 'msg'] as const) {
+    if (typeof entry[key] === 'string') picked[key] = entry[key]
+  }
+  return Object.keys(picked).length > 0 ? picked : undefined
+}
+
 function parseProviderJson(value: string): unknown {
   const prefix = DATA_OBJECT_PREFIX.exec(value)
   if (!prefix) return JSON.parse(value)
   const frame = value.slice(prefix[0].length).trimEnd().replace(TRAILING_SSE_DONE_FRAME, '').trimEnd()
-  // Historical diagnostics must not promote an unrelated validation message into a network error.
+  // Project only current error fields so neither historical diagnostics nor message-embedded codes trigger SSE decoding.
   const parsed = JSON.parse(frame)
-  const { payload, error, detail, detailError, messages } = providerPayloadFields(parsed)
-  const codes = [payload, error, detail, detailError].flatMap((entry) => [entry?.code, entry?.type])
-  return [...codes, ...messages].some(
-    (field) => typeof field === 'string' && isDashScopeModerationError(field.toLowerCase())
-  )
-    ? parsed
-    : null
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null
+  const { payload, error, detail, detailError } = providerPayloadFields(parsed)
+  const pickedError = pickCurrentErrorFields(error)
+  const pickedDetailBase = pickCurrentErrorFields(detail)
+  const pickedDetailError = pickCurrentErrorFields(detailError)
+  const pickedDetail =
+    detail && (pickedDetailBase || pickedDetailError)
+      ? { ...pickedDetailBase, ...(pickedDetailError ? { error: pickedDetailError } : {}) }
+      : undefined
+  const currentFields = {
+    ...pickCurrentErrorFields(payload),
+    ...(typeof payload.detail === 'string' ? { detail: payload.detail } : {}),
+    ...(typeof payload.error === 'string' ? { error: payload.error } : {}),
+    ...(pickedError ? { error: pickedError } : {}),
+    ...(pickedDetail ? { detail: pickedDetail } : {})
+  }
+  return isDashScopeModerationError(JSON.stringify(currentFields).toLowerCase()) ? parsed : null
 }
 
 function providerPayloadFields(value: object) {
@@ -377,11 +396,13 @@ function serializeNestedProviderErrorAtDepth(value: unknown, depth: number): Ser
               payloadText(value.responseBody),
               payloadText(value.data),
               providerPayloadText(value.message),
-              providerErrorCodes(value.responseBody),
-              providerErrorCodes(value.data),
-              payloadText(frame),
-              providerErrorCodes(frame)
-            ].join('\n'),
+              payloadText(frame)
+            ]
+              .filter(Boolean)
+              .join('\n'),
+            codes: [providerErrorCodes(value.responseBody), providerErrorCodes(value.data), providerErrorCodes(frame)]
+              .filter(Boolean)
+              .join('\n'),
             status: value.statusCode
           })
     const structuredCodeCategory = classifyProviderErrorCodes(value)

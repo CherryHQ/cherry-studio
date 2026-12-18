@@ -30,7 +30,8 @@ export type ResourceCatalogViewProps = {
   title?: ReactNode
   description?: ReactNode
   headerActions?: ReactNode
-  addActions?: ReactNode
+  /** Replaces the add button; the function form receives the catalog's own create action. */
+  addActions?: ReactNode | ((actions: { create: () => void }) => ReactNode)
   toolbarFooter?: ReactNode
   filterResource?: (resource: ResourceItem) => boolean
   splitSecondarySection?: {
@@ -38,6 +39,8 @@ export type ResourceCatalogViewProps = {
     predicate: (resource: ResourceItem) => boolean
   }
   onManagePlugin?: (pluginId?: string) => void
+  /** Placeholder for the settings search field. */
+  searchPlaceholder?: string
 }
 
 export function ResourceCatalogView({
@@ -56,7 +59,8 @@ export function ResourceCatalogView({
   toolbarFooter,
   filterResource,
   splitSecondarySection,
-  onManagePlugin
+  onManagePlugin,
+  searchPlaceholder
 }: ResourceCatalogViewProps) {
   const { t } = useTranslation()
   const { resourceError, refetch, gridProps, dialogs } = useResourceCatalogController(resourceType, {
@@ -122,11 +126,21 @@ export function ResourceCatalogView({
             resources={visibleResources}
             hasHiddenResources={hasHiddenResources}
             headerActions={headerActions}
-            addActions={addActions}
+            addActions={
+              typeof addActions === 'function'
+                ? addActions({ create: () => gridProps.onCreate(resourceType) })
+                : addActions
+            }
             toolbarFooter={toolbarFooter}
             splitSecondarySection={splitSecondarySection}
             onOpenSystemSkills={resourceType === 'skill' ? gridProps.onOpenSystemSkills : undefined}
             onManagePlugin={onManagePlugin}
+            onStartChat={
+              variant === 'settings' && resourceType === 'agent' && onOpenAgentChat
+                ? (resource) => onOpenAgentChat(resource.id)
+                : undefined
+            }
+            searchPlaceholder={searchPlaceholder}
             toolbarLeading={toolbarLeading}
             variant={variant}
             title={title}
