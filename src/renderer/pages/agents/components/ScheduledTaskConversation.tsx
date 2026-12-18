@@ -68,7 +68,7 @@ export function TaskConversationStatus({
         />
       )}
       {icon}
-      <span className="truncate text-foreground-tertiary">{text}</span>
+      <span className="truncate text-foreground-tertiary dark:text-inherit">{text}</span>
     </span>
   )
 }
