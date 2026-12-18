@@ -2144,8 +2144,11 @@ const Sessions = ({
       <SessionHoverPreviewGroup enabled={dataEnabled}>
         <SessionListBody
           activeSessionId={activeSessionId}
+          agentById={agentById}
+          agentIconType={assistantIconType}
           channelTypeMap={channelTypeMap}
           customGroupTargets={customGroupTargets}
+          defaultModelId={defaultModelId}
           displayMode={displayMode}
           error={listError}
           isDraggable={isDraggableMode}

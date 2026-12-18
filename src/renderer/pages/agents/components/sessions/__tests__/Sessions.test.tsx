@@ -5708,4 +5708,65 @@ describe('Sessions', () => {
       expect(toast.success).not.toHaveBeenCalledWith('Saved')
     })
   })
+
+  it('shows per-row agent logos only in workdir display mode', () => {
+    agentDataMocks.useAgents.mockReturnValue({
+      agents: [
+        {
+          id: 'agent-a',
+          name: 'Antigravity',
+          model: null,
+          localRuntime: { presetId: 'antigravity-acp', cliId: 'antigravity-cli', transport: 'acp' }
+        },
+        {
+          id: 'agent-b',
+          name: 'Helper',
+          model: null,
+          configuration: { avatar: '🦊' }
+        }
+      ],
+      isLoading: false,
+      error: undefined
+    })
+    setupSessions({
+      sessions: [
+        createSession({
+          id: 'session-workdir',
+          name: 'Workspace session',
+          agentId: 'agent-a',
+          workspaceId: 'ws-a',
+          workspace: makeWorkspace('/Users/jd/project-a', { id: 'ws-a', name: 'Project A Workspace', orderKey: 'a' }),
+          orderKey: 'a'
+        }),
+        createSession({
+          id: 'session-task',
+          name: 'System task session',
+          agentId: 'agent-b',
+          workspaceId: 'ws-sys',
+          workspace: makeWorkspace('/internal/system', { id: 'ws-sys', type: 'system' }),
+          orderKey: 'b'
+        })
+      ]
+    })
+
+    preferenceMocks.values.set('agent.session.display_mode', 'workdir')
+    const workdirView = render(<SessionsForTest />)
+
+    const workdirRow = screen.getByText('Workspace session').closest('[role="option"]') as HTMLElement
+    const taskRow = screen.getByText('System task session').closest('[role="option"]') as HTMLElement
+    expect(
+      within(workdirRow).getByTestId('agent-session-agent-icon').querySelector('[data-slot="cli-icon"]')
+    ).toBeInTheDocument()
+    expect(within(taskRow).getByTestId('agent-session-agent-icon')).toHaveTextContent('🦊')
+    workdirView.unmount()
+
+    preferenceMocks.values.set('agent.session.display_mode', 'agent')
+    const agentView = render(<SessionsForTest />)
+    expect(screen.queryByTestId('agent-session-agent-icon')).not.toBeInTheDocument()
+    agentView.unmount()
+
+    preferenceMocks.values.set('agent.session.display_mode', 'time')
+    render(<SessionsForTest />)
+    expect(screen.queryByTestId('agent-session-agent-icon')).not.toBeInTheDocument()
+  })
 })
