@@ -75,7 +75,7 @@ describe('MessageWebSearchToolTitle', () => {
     expect(screen.queryByRole('button')).not.toBeInTheDocument()
   })
 
-  it('shows the query in the header and renders each result as a link with favicon and domain', async () => {
+  it('shows the query in the header and renders each result as a link with a local rank and domain', async () => {
     render(
       <MessageWebSearchToolTitle
         view={createWebSearchView({
@@ -97,6 +97,20 @@ describe('MessageWebSearchToolTitle', () => {
     expect(link).toHaveAttribute('href', 'https://www.cherry-ai.com/blog')
 
     expect(screen.getByText('cherry-ai.com')).toBeInTheDocument()
+    expect(screen.queryByTestId('favicon')).toBeNull()
+  })
+
+  it('groups exact duplicates without changing citation targets or exposing tracking parameters', () => {
+    const url = 'https://example.org/doc?token=hidden'
+    const rawOutput = [
+      { id: 1, url, title: 'Docs', content: 'Useful extract' },
+      { id: 2, url, title: 'Repeated', content: 'Copy' }
+    ]
+    render(<MessageWebSearchToolTitle view={createWebSearchView({ rawOutput })} />)
+    fireEvent.click(screen.getByRole('button'))
+    expect(screen.getByRole('link')).toHaveAttribute('href', url)
+    expect(screen.getByText('Useful extract')).toBeVisible()
+    expect(screen.queryByText(/hidden/)).toBeNull()
   })
 })
 
@@ -152,7 +166,7 @@ describe('MessageWebSearchToolTitle — provider-executed Responses actions', ()
       />
     )
 
-    expect(screen.getByText('https://example.com/news')).toBeInTheDocument()
+    expect(screen.getByText('example.com/news')).toBeInTheDocument()
     expect(screen.getByText('Searched by the model')).toBeInTheDocument()
   })
 })

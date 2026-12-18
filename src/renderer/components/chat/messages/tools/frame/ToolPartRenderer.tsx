@@ -13,6 +13,7 @@ import { type ToolApprovalOutcome as ToolApprovalOutcomeValue, type ToolCallView
 import { MessageGenerateImageToolTitle } from '../painting/MessageGenerateImage'
 import { resolveToolRoute } from '../registry/resolveToolRoute'
 import { ToolApprovalOutcome } from '../shared/ToolApprovalOutcome'
+import { ToolIdentity } from '../shared/ToolIdentity'
 import { DeniedToolTarget } from '../ToolHeader'
 import { useToolCallPreview } from '../useToolCallPreview'
 import { MessageWebSearchToolTitle } from '../webSearch/MessageWebSearch'
@@ -92,7 +93,7 @@ const ToolPartRenderer = React.memo(function ToolPartRenderer({ view }: ToolPart
         data-testid="tool-call-denied-row"
         header={
           <div className="flex min-w-0 items-center gap-1.5">
-            <span className="truncate font-medium text-foreground">{view.identity.displayName}</span>
+            <ToolIdentity identity={view.identity} label={view.identity.displayName} />
             {route.kind === 'agent-tool' && <DeniedToolTarget view={view} />}
             <ToolStatusBadge phase="denied" />
           </div>
@@ -114,7 +115,7 @@ const ToolPartRenderer = React.memo(function ToolPartRenderer({ view }: ToolPart
         data-testid="tool-call-aborted-row"
         header={
           <div className="flex min-w-0 items-center gap-1.5">
-            <span className="truncate font-medium text-foreground">{getAbortedDisplayLabel(view)}</span>
+            <ToolIdentity identity={view.identity} label={getAbortedDisplayLabel(view)} />
             <ToolStatusBadge phase="aborted" showLabel />
           </div>
         }

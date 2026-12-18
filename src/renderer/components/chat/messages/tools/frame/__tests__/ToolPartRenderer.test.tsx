@@ -149,6 +149,24 @@ beforeAll(() => {
 })
 
 describe('ToolPartRenderer', () => {
+  it('opens each fetched page separately and never prints credentials, query values or JSON receipts', async () => {
+    const url = 'https://example.org/doc?secret=hidden'
+    const view = buildView({
+      type: 'tool-web_fetch',
+      toolName: 'web_fetch',
+      toolCallId: 'fetch',
+      state: 'output-available',
+      input: { urls: [url, 'https://second.example/'] },
+      output: [{ id: 1, title: 'Reference', url, content: 'Short extract' }]
+    })
+    render(<ToolPartRenderer view={view} />)
+    await userEvent.setup().click(await screen.findByRole('button', {}, { timeout: 8000 }))
+    expect(await screen.findByText('Short extract')).toBeVisible()
+    expect(screen.getByRole('link', { name: /Reference/ })).toHaveAttribute('href', url)
+    expect(screen.getByText(/second.example/)).toBeVisible()
+    expect(screen.queryByText(/hidden/)).toBeNull()
+  })
+
   it.each(FAMILY_PARTS)('renders null while awaiting-approval for $family', ({ part }) => {
     const view = buildView({
       ...part,
