@@ -3,6 +3,8 @@ import { isSerializedAiSdkRetryError, isSerializedAiSdkToolCallRepairError } fro
 import { getExitStatusName } from '@shared/ai/claudeCodeExitStatus'
 import {
   classifyProviderErrorCodes,
+  getProviderClassificationMessage,
+  getProviderErrorCodes,
   getSafeProviderErrorMessage,
   isAutoToolChoiceUnsupported
 } from '@shared/ai/providerError'
@@ -452,7 +454,14 @@ export function classifyError(error?: SerializedError, providerId?: string): Err
 
   const category = resolveProviderCategory(
     classifyErrorCategory({
-      text: [error.message ?? '', responseBodyText, dataText].filter(Boolean).join('\n'),
+      text: [
+        getProviderClassificationMessage(error.message ?? ''),
+        responseBodyText,
+        dataText,
+        getProviderErrorCodes(error)
+      ]
+        .filter(Boolean)
+        .join('\n'),
       status: numStatus,
       finishReason: String(errorBag.finishReason ?? '')
     })

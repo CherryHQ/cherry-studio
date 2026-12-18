@@ -62,6 +62,19 @@ function makeCopiedRetry(
 }
 
 describe('classifyError', () => {
+  it.each([
+    ['400:', 'validation_error'],
+    ['400:', undefined],
+    ['API Error: 400', 'validation_error']
+  ])('keeps Work settings recovery for %s with type %s and a rejected frame', (prefix, type) => {
+    const message = 'data: {"error":{"message":"Invalid parameter: temperature"}}'
+    const body = JSON.stringify({ error: { type, code: 'bad_request', message } })
+    expect(classifyError(makeError({ message: `${prefix} ${body}` }), 'dashscope')).toMatchObject({
+      category: 'bad_request',
+      navTarget: '/settings/provider?id=dashscope'
+    })
+  })
+
   it('identifies only a 400 with the complete auto tool choice configuration error', () => {
     const message = "'AUTO' tool choice requires --enable-auto-tool-choice and --tool-call-parser to be set"
     const key = 'error.diagnosis.auto_tool_choice_unsupported'

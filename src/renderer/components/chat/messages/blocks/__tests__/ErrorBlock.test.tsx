@@ -1526,7 +1526,7 @@ required service tier.`
   })
 
   describe('DashScope errors', () => {
-    function renderRejection(detail: string, source: 'Work' | 'Chat' = 'Work') {
+    function renderRejection(detail: string, source: 'Work' | 'Chat' = 'Work', type = 'invalid_request_error') {
       mocks.actions = { navigateErrorTarget: vi.fn() }
       for (const key of [
         'error.diagnosis.content',
@@ -1537,7 +1537,7 @@ required service tier.`
       }
       mocks.translations.set('HTTP 400', enUS['error.http.400'])
       const model = { id: 'qwen4-max', name: 'Qwen4 Max', provider: 'dashscope' }
-      const error = { message: detail, type: 'invalid_request_error', code: 'bad_request' }
+      const error = { message: detail, type, code: 'bad_request' }
       const rejection =
         source === 'Work'
           ? new Error(`400: ${JSON.stringify({ message: detail, error })}`)
@@ -1565,11 +1565,49 @@ required service tier.`
       const frame = `data: ${body}`
       renderRejection(frame + suffix, source)
 
+      expectModerationGuidance(sentence)
+    })
+
+    function expectModerationGuidance(sentence: string) {
       expect(screen.getByText(enUS['error.diagnosis.content'])).toBeVisible()
       expect(screen.getByText(sentence)).toBeVisible()
       expect(screen.queryByText(enUS['error.diagnosis.bad_request'])).not.toBeInTheDocument()
       expect(screen.queryByText(enUS['error.http.400'], { exact: false })).not.toBeInTheDocument()
       expect(screen.queryByRole('button', { name: enUS['error.diagnosis.go_to_settings'] })).not.toBeInTheDocument()
+    }
+
+    describe.each(['Chat', 'Work'] as const)('%s SSE errors', (source) => {
+      const reason = 'Request declined.'
+      const frame = `data: ${JSON.stringify({ error: { code: 'data_inspection_failed', message: reason } })}`
+      it.each([`event: error\n${frame}`, `${frame}\n\n: keep-alive`, frame.replace('"code":', '"code":\ndata: ')])(
+        'shows the moderation reason and input guidance for %j',
+        (event) => {
+          renderRejection(`${event}\n\ndata: [DONE]`, source)
+
+          expectModerationGuidance(reason)
+        }
+      )
+
+      it('hides private data in a rejected multi-event frame', () => {
+        renderRejection('data: {\n:heartbeat\ndata: "prompt":"private"}\n\ndata: ping', source)
+        expect(screen.getByText(enUS['error.diagnosis.bad_request'])).toBeVisible()
+        expect(screen.queryByText(/private/)).not.toBeInTheDocument()
+      })
+
+      it('keeps settings recovery when a validation frame mentions timeout', () => {
+        renderRejection(
+          'event: error\ndata: {\n:heartbeat\ndata: "error":{"message":"Invalid parameter: timeout"}}\n\ndata: [DONE]',
+          source
+        )
+        expect(screen.getByText(enUS['error.diagnosis.bad_request'])).toBeVisible()
+        expect(screen.getByRole('button', { name: enUS['error.diagnosis.go_to_settings'] })).toBeVisible()
+      })
+    })
+
+    it('keeps settings recovery for a Work validation frame with a custom error type', () => {
+      renderRejection('data: {"error":{"message":"Invalid parameter: temperature"}}', 'Work', 'validation_error')
+      expect(screen.getByText(enUS['error.diagnosis.bad_request'])).toBeVisible()
+      expect(screen.getByRole('button', { name: enUS['error.diagnosis.go_to_settings'] })).toBeVisible()
     })
 
     it('keeps settings recovery for a non-moderation frame ending in DONE', () => {
