@@ -8,7 +8,7 @@ Status: proposed
 
 Cherry Cloud 以前在服务端路由一个名为 `auto` 的目录模型，并在 `/v1/models` 里用 `is_default` 标出推荐模型。Cloud API #333 把这两样都删掉了，改为提供 `GET /v1/auto-model/policy`：客户端拿到一个虚拟的 Auto 入口和每种任务档位下按顺序排好的真实模型，每轮自己选真实模型、在首个 token 之前重试，并记录实际作答的模型。协议见 Cloud API 仓库的 `docs/protocol/auto-model-policy.md`。
 
-桌面端目前没有客户端路由。[订阅生效时采用 Cherry Cloud 目录默认模型](../../implemented/feature/2026-12-07-cloud-default-model-on-subscription.md)仍读取 `is_default`，服务端改动上线后就找不到默认模型；默认模型是 `cherryai-subscription::auto` 的用户，请求会发给服务端已经不再路由的模型。
+桌面端目前没有客户端路由。[订阅生效时采用 Cherry Cloud 目录默认模型](../../implemented/feature/2026-12-07-cloud-default-model-on-subscription.md)仍读取 `is_default`，服务端改动上线后就找不到默认模型。默认模型是 `cherryai-subscription::auto` 的用户，在下次目录刷新后会发现它已下架，只能另选模型，也没有地方再提供 Auto。
 
 ## Proposal
 
@@ -17,10 +17,10 @@ Cherry Cloud 以前在服务端路由一个名为 `auto` 的目录模型，并�
 - **虚拟入口。** 策略开启时，模型同步保留一条 `cherryai-subscription::auto` 模型记录。消息通过外键引用模型，所以虚拟入口需要这条记录。记录的名称、说明和能力标签来自 `auto_model`：能力取所有候选模型的并集，上下文窗口和输出上限取最大值。选择器把它和其他 Cherry Cloud 模型列在一起。只有在用户还没选过模型的地方，`auto_model.is_default` 才会让它默认选中。
 - **每轮选模型（主进程）。** 解析出的模型是 Auto 记录时，AiService 在发送前先生成本轮计划：
   - *档位。* Agent 轮次和要执行工具的轮次用 `agent`，翻译用 `translate`，快捷助手用 `quick`（没有时回落到 `chat`），其余都用 `chat`。档位缺失时回落到 `default_profile`。
-  - *硬性筛选。* 候选模型必须支持本轮需要的全部能力：图片、文件、函数调用，用户要求思考时还要支持推理。估算的输入加输出 token 不能超过它的上下文窗口，端点类型也必须是客户端支持的。
+  - *硬性筛选。* 候选模型必须支持本轮需要的全部能力：图片、文件、函数调用，用户要求思考时还要支持推理。它的 `max_output_tokens` 必须不小于本轮请求的输出 token，估算的输入加请求的输出不能超过它的上下文窗口，端点类型也必须是客户端支持的。兜底模型也按同样条件筛选。
   - *排序。* 先排同时满足自身规则（上下文范围、必需能力、`when_reasoning`）的候选，再排其余可调用的候选，最后是 `fallback_model_ids` 里当前目录能解析、账号也能调用的模型。
   - *会话粘性。* 某个会话在某个模型上成功作答后，只要策略允许（`upgrade_only` 或 `conversation`），之后继续优先用这个模型，保住提示词缓存的前缀。开启 `reset_on_policy_revision_change` 时，`(scope, plan_id, revision)` 一变就丢掉这个偏好。这份记录是可丢弃的 Cache 状态，按会话区分。
-- **回退。** 第一次尝试用的是主模型，其余交给 `createRetryableWrap` 现有的跨模型回退，总次数以 `fallback.max_attempts` 为上限。只在还没有生成任何内容、且错误类型在 `retry_on_errors` 里时才回退。先按 Cherry 错误码分类；只有响应不带错误码时，才按上游 5xx 或超时处理。400、401、403、409、426 和用户取消都直接停止，不回退。遇到限流时按 `Retry-After` 等待，不换模型。每次尝试都使用新的请求 ID 和幂等键。
+- **回退。** 按计划顺序逐个尝试，总次数以 `fallback.max_attempts` 为上限。每次尝试的流外面套一道首字闸门，在第一个生成内容到达前先不往下传：生成内容指文本、可显示的思考片段、工具调用数据，或完整的非流式结果；响应头、心跳、空增量、角色声明和只含用量的帧都不算。在此之前，请求失败或流被拒绝都可以换下一次尝试。一旦有生成内容传了出去，这次尝试就锁定：之后的任何错误，包括读流时被拒绝，都在这次尝试上结束本轮并保留已输出的内容，绝不换模型。闸门不依赖 `createRetryableWrap` 的跨模型回退，因为流本身被拒绝时它可能在内容已经传给调用方之后重试；但复用它的错误分类和按次记录用量。只有错误类型在 `retry_on_errors` 里时才回退。先按 Cherry 错误码分类；只有响应不带错误码时，才按上游 5xx 或超时处理。400、401、403、409、426 和用户取消都直接停止，不回退。遇到限流时按 `Retry-After` 等待，不换模型。每次尝试都使用新的请求 ID 和幂等键。
 - **显示。** 选中 Auto 时，输入框显示 `auto_model.display_name`。助手消息在快照和统计里记录实际生成它的模型，消息头显示这个模型，旁边是本轮开始时的 Auto 名称。Token、首字时间、生成速度和费用估算都按实际模型计算。首个 token 之前换模型时，占位处提示「正在改用 {model}」。所有尝试都失败时，消息显示最终错误，草稿保留。
 - **订阅生效时的默认模型。** 改为读取策略里的 `auto_model.is_default`，不再读目录的 `is_default`；按现有规则把由 Cherry 提供的默认模型切到 Auto 记录。
 - **Agent。** 只有通过 AiService 和内置网关发送的运行时才提供 Auto，外部 CLI 智能体继续使用真实模型。
@@ -30,7 +30,7 @@ Cherry Cloud 以前在服务端路由一个名为 `auto` 的目录模型，并�
 
 - **保留服务端别名 `auto`。** 服务端已经在 #333 中删除了它；而且别名既显示不了实际作答的模型，也做不了客户端的能力检查。
 - **只在用户选中 Auto 时解析一次。** 这样会失去按轮次的能力、上下文和健康度路由，也失去首个 token 前的回退。
-- **另写一套回退循环。** `createRetryableWrap` 已经只在首个内容块之前回退，并且每次尝试单独记录用量。再写一套会重复处理计费和流。
+- **直接用 `createRetryableWrap` 的跨模型回退。** 它按次记录用量，但流先输出文本再被拒绝时，仍可能换另一个模型重试，造成内容混杂和重复计费。Auto 的尝试循环加上首字闸门，同时复用它的错误分类和用量记录。
 - **把会话粘性存进数据库。** 丢了也只是一次提示词缓存未命中，用 Cache 就够了。
 
 ## Acceptance criteria
@@ -38,8 +38,8 @@ Cherry Cloud 以前在服务端路由一个名为 `auto` 的目录模型，并�
 - AC1 — 已登录和未登录时，客户端都用正确的签名拉取策略，在 `refresh_interval_seconds` 内按身份复用结果，登录、退出或套餐变化后立即重拉，并按协议处理 401、409 `REQUEST_REPLAYED`、网络错误和 `Retry-After`（verification: unit）
 - AC2 — `enabled: false`、不支持的 `schema_version` 或 `router_mode`、以及 404，都会隐藏 Auto 入口并清除该身份的 Auto 会话粘性，已选的真实模型和草稿不受影响（verification: unit）
 - AC3 — 策略开启时，模型选择器列出 Auto，显示服务端的 `display_name`、说明和能力标签；只有在没有选过模型的地方，`auto_model.is_default` 才会让它默认选中（verification: renderer）
-- AC4 — 对话、Agent、翻译和快捷助手轮次中，Auto 在对应档位里选第一个满足能力、推理、上下文和端点要求的候选，其次是放宽规则后的候选，最后是能解析的兜底模型（verification: unit）
-- AC5 — 还没有生成内容时出错，只有错误类型在配置里、且次数没超过 `max_attempts` 时才回退到下一次尝试；400、401、403、409、426 和取消直接停止，首个 token 之后的内容从不换模型（verification: unit）
+- AC4 — 对话、Agent、翻译和快捷助手轮次中，Auto 在对应档位里选第一个满足能力、推理、输出上限、上下文和端点要求的候选，其次是放宽规则后的候选，最后是能解析且满足同样要求的兜底模型（verification: unit）
+- AC5 — 还没有生成内容时出错，只有错误类型在配置里、且次数没超过 `max_attempts` 时才回退到下一次尝试；400、401、403、409、426 和取消直接停止；一旦有生成内容传出，之后的任何错误（包括先输出文本、随后流被拒绝）都不换模型（verification: unit）
 - AC6 — `upgrade_only`、`conversation`、`none` 三种粘性和 `reset_on_policy_revision_change` 的行为与协议伪代码一致（verification: unit）
 - AC7 — Auto 轮次的助手消息显示实际作答的模型和 Auto 名称；token、首字时间、生成速度和费用按实际模型计算，回退之后也是如此（verification: renderer）
 - AC8 — 付费套餐生效时，默认模型采用策略里的 `auto_model.is_default`，代码中不再读取目录的 `is_default`（verification: unit）
