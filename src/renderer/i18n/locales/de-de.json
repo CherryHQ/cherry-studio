@@ -592,6 +592,7 @@
   "agent.tasks.run": "Ausführen",
   "agent.tasks.runMode.conversation.label": "Sitzung",
   "agent.tasks.runMode.conversation.new": "Beim ersten Lauf anlegen",
+  "agent.tasks.runMode.conversation.unavailable": "Diese Unterhaltung ist nicht mehr verfügbar. Wählen Sie eine andere Unterhaltung oder beginnen Sie eine neue.",
   "agent.tasks.runMode.existing.description": "Jeder Lauf sendet sein Ergebnis an dieselbe Sitzung",
   "agent.tasks.runMode.existing.label": "Bestehende Sitzung verwenden",
   "agent.tasks.runMode.hint": "Der Agent kann Sie nur benachrichtigen, wenn die Aufgabe Fortschritte hat, die Ihre Aufmerksamkeit brauchen, und Sie sonst nicht stören. Beschreiben Sie im Prompt, in welchen Fällen Sie benachrichtigt werden möchten.",

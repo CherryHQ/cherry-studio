@@ -592,6 +592,7 @@
   "agent.tasks.run": "執行",
   "agent.tasks.runMode.conversation.label": "工作階段",
   "agent.tasks.runMode.conversation.new": "首次執行時新建",
+  "agent.tasks.runMode.conversation.unavailable": "此對話已無法使用。請選擇其他對話或建立新對話。",
   "agent.tasks.runMode.existing.description": "每次執行時將結果傳送到同一個工作階段",
   "agent.tasks.runMode.existing.label": "使用現有工作階段",
   "agent.tasks.runMode.hint": "智慧體可以僅在任務有需要你關注的進展時通知你，在沒有需要你關注的情況時則不打擾你。請在提示詞中說明哪些情況需要通知你。",

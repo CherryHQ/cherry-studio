@@ -592,6 +592,7 @@
   "agent.tasks.run": "Spustit",
   "agent.tasks.runMode.conversation.label": "Relace",
   "agent.tasks.runMode.conversation.new": "Vytvořit při prvním spuštění",
+  "agent.tasks.runMode.conversation.unavailable": "Tato konverzace již není dostupná. Vyberte jinou konverzaci nebo začněte novou.",
   "agent.tasks.runMode.existing.description": "Při každém spuštění pošle výsledek do stejné relace",
   "agent.tasks.runMode.existing.label": "Použít existující relaci",
   "agent.tasks.runMode.hint": "Agent vás může upozornit jen tehdy, když úloha má pokrok vyžadující vaši pozornost, a jinak vás nerušit. V promptu popište, v jakých případech chcete být upozorněni.",

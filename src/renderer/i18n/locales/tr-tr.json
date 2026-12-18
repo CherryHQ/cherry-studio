@@ -592,6 +592,7 @@
   "agent.tasks.run": "Çalıştır",
   "agent.tasks.runMode.conversation.label": "Oturum",
   "agent.tasks.runMode.conversation.new": "İlk çalıştırmada oluştur",
+  "agent.tasks.runMode.conversation.unavailable": "Bu görüşme artık kullanılamıyor. Başka bir görüşme seçin veya yeni bir görüşme başlatın.",
   "agent.tasks.runMode.existing.description": "Her çalıştırma sonucunu aynı oturuma gönderir",
   "agent.tasks.runMode.existing.label": "Mevcut oturumu kullan",
   "agent.tasks.runMode.hint": "Ajan, yalnızca görevde ilgilenmeniz gereken bir gelişme olduğunda sizi bilgilendirebilir ve öyle bir şey olmadığında sizi rahatsız etmez. Hangi durumlarda bilgilendirilmek istediğinizi istemde belirtin.",
