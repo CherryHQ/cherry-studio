@@ -244,6 +244,66 @@ describe('WorkspaceEnvironmentComposerBar', () => {
     expect(onClear).toHaveBeenCalledWith(null)
   })
 
+  // Catches Checkbox unchecking on an isolated session failing to clear the active environment.
+  it('clears an isolated environment when unchecking the single-provisioner checkbox', async () => {
+    const isolatedSession: AgentSessionEntity = {
+      ...baseSession,
+      environmentId: existingEnvironment.id,
+      environment: existingEnvironment
+    }
+    const onSelectEnvironment = vi.fn()
+    render(
+      <Harness session={isolatedSession} registry={new UiPluginRegistry()} onSelectEnvironment={onSelectEnvironment} />
+    )
+
+    const checkbox = await screen.findByRole('checkbox', { name: 'New copy' })
+    expect(checkbox).toBeChecked()
+    await userEvent.click(checkbox)
+    expect(onSelectEnvironment).toHaveBeenCalledWith(null)
+  })
+
+  // Catches leadingControl disappearing when the session uses the system workspace.
+  it('renders leadingControl without provisioner or branch controls when using system workspace', async () => {
+    const systemSession: AgentSessionEntity = {
+      ...baseSession,
+      workspaceId: 'sys-ws',
+      workspace: {
+        ...baseSession.workspace,
+        id: 'sys-ws',
+        type: 'system'
+      }
+    }
+    const registry = new UiPluginRegistry()
+    registry.registerPlugin(
+      defineUiPlugin({
+        id: 'vcs',
+        setup(ctx) {
+          ctx.slots.register(agentWorkspaceInlineStatusSlot, {
+            id: 'status',
+            component: () => <span data-testid="inline-status">branch</span>
+          })
+        }
+      })
+    )
+    render(
+      <WorkspaceEnvironmentComposerBar
+        session={systemSession}
+        leadingControl={<button type="button">Choose folder</button>}
+        pendingProvision={null}
+        onPendingProvisionChange={vi.fn()}
+        onSelectEnvironment={vi.fn()}
+        operationId={null}
+        progress={null}
+        onCancelProvision={vi.fn()}
+        registry={registry}
+      />
+    )
+
+    expect(screen.getByRole('button', { name: 'Choose folder' })).toBeInTheDocument()
+    expect(screen.queryByRole('checkbox')).not.toBeInTheDocument()
+    expect(screen.queryByTestId('inline-status')).not.toBeInTheDocument()
+  })
+
   // Catches inline status slot receiving parent path instead of environment path when isolated.
   it('passes the active environment path and isIsolated flag to inline status slot', async () => {
     const registry = new UiPluginRegistry()

@@ -67,6 +67,7 @@ import { AGENT_RUNTIME_CAPABILITIES } from '@shared/ai/agentRuntimeCapabilities'
 import { claudeToolRequiresUserInteraction } from '@shared/ai/claudecode/toolRegistry'
 import type { AgentEntity } from '@shared/data/api/schemas/agents'
 import { type AgentSessionEntity, getSessionWorkingDirectory } from '@shared/data/api/schemas/agentSessions'
+import type { AgentWorkspaceType } from '@shared/data/api/schemas/agentWorkspaces'
 import type { InstalledSkill } from '@shared/data/api/schemas/skills'
 import type { UniqueModelId } from '@shared/data/types/model'
 import type { Provider } from '@shared/data/types/provider'
@@ -290,7 +291,8 @@ export async function buildClaudeCodeSessionSettings(
     options?.promptModelName,
     linkedChannelSnapshot !== null,
     skillRoots,
-    sandboxPolicy !== undefined
+    sandboxPolicy !== undefined,
+    session.workspace?.type
   )
 
   // 6. MCP servers (session + built-in)
@@ -976,11 +978,13 @@ export async function buildSystemPrompt(
   promptModelName?: string | null,
   channelLinked = false,
   skillRoots: readonly string[] = [],
-  sandboxed = false
+  sandboxed = false,
+  workspaceType?: AgentWorkspaceType
 ): Promise<ClaudeCodeSettings['systemPrompt']> {
   const prompt = await buildClaudeAgentPrompt({
     agent,
     cwd,
+    workspaceType,
     agentDataPath,
     knowledgeBaseIds,
     disallowedTools,
@@ -1013,6 +1017,7 @@ export async function buildSystemPrompt(
 export function buildClaudeAgentPrompt({
   agent,
   cwd,
+  workspaceType,
   agentDataPath,
   knowledgeBaseIds = agent.knowledgeBaseIds ?? [],
   disallowedTools = resolveDisallowedTools({ disabledTools: agent.disabledTools }, { cwd }),
@@ -1027,6 +1032,7 @@ export function buildClaudeAgentPrompt({
     'type' | 'name' | 'instructions' | 'configuration' | 'modelName' | 'disabledTools' | 'knowledgeBaseIds'
   >
   cwd: string
+  workspaceType?: AgentWorkspaceType
   agentDataPath: string
   knowledgeBaseIds?: readonly string[]
   disallowedTools?: readonly string[]
@@ -1046,6 +1052,7 @@ export function buildClaudeAgentPrompt({
   ].join('\n')
   return buildAgentPrompt({
     workspacePath: cwd,
+    workspaceType,
     agentDataPath,
     agent,
     channelLinked,

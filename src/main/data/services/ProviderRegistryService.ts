@@ -1026,7 +1026,8 @@ class ProviderRegistryService {
     return result
   }
 
-  private getEffectiveProviderContext(providerId: string): ReasoningProviderContext {
+  /** Resolve effective provider context once so batch callers can reuse it across `resolveModel` calls. */
+  getEffectiveProviderContext(providerId: string): ReasoningProviderContext {
     const registryProvider = this.findRegistryProvider(providerId)
     try {
       const provider = getDataService('ProviderService').getByProviderId(providerId)

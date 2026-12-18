@@ -35,6 +35,7 @@ describe('2026-07-28 Tasks extension', () => {
     withClientExtension?: boolean
     withServerExtension?: boolean
     store?: InMemoryTaskStore
+    setupExtraTools?: (server: McpServer, serverTasks: TasksServerExtension) => void
   }) {
     const store = options?.store ?? new InMemoryTaskStore()
     const serverTasks = new TasksServerExtension(store)
@@ -107,6 +108,7 @@ describe('2026-07-28 Tasks extension', () => {
           return result as never
         }
       )
+      options?.setupExtraTools?.(server, serverTasks)
       return server
     }
 
@@ -258,5 +260,143 @@ describe('2026-07-28 Tasks extension', () => {
     expect(requestSpy).toHaveBeenCalledTimes(2)
     expect((capturedOptions[0]?.headers as Record<string, string>)?.['Mcp-Param-OldTenant']).toBe('acme')
     expect((capturedOptions[1]?.headers as Record<string, string>)?.['Mcp-Param-Tenant']).toBe('acme')
+  })
+
+  it('ignores late handle.cancel() and handle mutations after TTL expiration', async () => {
+    const store = new InMemoryTaskStore()
+    const { result, handle } = store.create({ ttlMs: 10 })
+    await new Promise((resolve) => setTimeout(resolve, 25))
+
+    expect(() => handle.cancel('late cancel')).not.toThrow()
+    expect(() => handle.updateProgress('late progress')).not.toThrow()
+    expect(() => handle.complete({ ok: true })).not.toThrow()
+    expect(() => handle.fail({ code: ProtocolErrorCode.InternalError, message: 'late fail' })).not.toThrow()
+    expect(handle.signal.aborted).toBe(true)
+    expect(() => store.get(result.taskId)).toThrowError(ProtocolError)
+  })
+
+  it('avoids unhandled rejections when runAsTaskIfSupported work aborts after TTL expiration', async () => {
+    let workerSettledResolve!: () => void
+    const workerSettled = new Promise<void>((resolve) => {
+      workerSettledResolve = resolve
+    })
+    const { clientTasks } = await setupPair({
+      setupExtraTools: (server, serverTasks) => {
+        server.registerTool(
+          'delayed_abort_task',
+          { description: 'Waits past TTL after abort', inputSchema: z.object({}) },
+          async (_args, ctx) =>
+            serverTasks.runAsTaskIfSupported(ctx, { ttlMs: 25 }, async (taskHandle) => {
+              await new Promise<void>((resolve) => {
+                taskHandle!.signal.addEventListener('abort', () => resolve(), { once: true })
+              })
+              await new Promise((resolve) => setTimeout(resolve, 45))
+              workerSettledResolve()
+              throw new DOMException('Cancelled after TTL', 'AbortError')
+            }) as never
+        )
+      }
+    })
+
+    const unhandled: unknown[] = []
+    const onUnhandled = (reason: unknown) => {
+      unhandled.push(reason)
+    }
+    process.on('unhandledRejection', onUnhandled)
+    try {
+      const outcome = await clientTasks.callToolOrTask({ name: 'delayed_abort_task', arguments: {} })
+      expect(outcome.kind).toBe('task')
+      if (outcome.kind !== 'task') throw new Error('Expected task outcome')
+
+      await clientTasks.cancelTask(outcome.task.taskId)
+      await workerSettled
+      await new Promise((resolve) => setTimeout(resolve, 15))
+      expect(unhandled).toEqual([])
+    } finally {
+      process.off('unhandledRejection', onUnhandled)
+    }
+  })
+
+  it('rejects handle.requestInput() immediately when closed or expired instead of hanging', async () => {
+    const raceRequestInput = (taskHandle: ReturnType<InMemoryTaskStore['create']>['handle']) =>
+      Promise.race([
+        taskHandle.requestInput({ confirm: {} }).then(
+          () => 'resolved' as const,
+          (error: unknown) => (error instanceof Error ? error.message : String(error))
+        ),
+        new Promise<'hung'>((resolve) => setTimeout(() => resolve('hung'), 100))
+      ])
+
+    const closedStore = new InMemoryTaskStore()
+    const { handle: closedHandle } = closedStore.create({ ttlMs: 30_000 })
+    closedStore.close()
+
+    const expiredStore = new InMemoryTaskStore()
+    const { handle: expiredHandle } = expiredStore.create({ ttlMs: 10 })
+    await new Promise((resolve) => setTimeout(resolve, 25))
+
+    const [closedOutcome, expiredOutcome] = await Promise.all([
+      raceRequestInput(closedHandle),
+      raceRequestInput(expiredHandle)
+    ])
+    expect(closedOutcome).toMatch(/no longer active/i)
+    expect(expiredOutcome).toMatch(/expired/i)
+    expect(expiredHandle.signal.aborted).toBe(true)
+  })
+
+  it('clears records before aborting tasks on close() and handles re-entrant cancel on expired tasks', async () => {
+    const store = new InMemoryTaskStore()
+    const taskA = store.create({ ttlMs: 40 })
+    const taskB = store.create({ ttlMs: 30_000 })
+    let listenerError: unknown
+    let taskBVisibleDuringAbort = false
+    taskA.handle.signal.addEventListener('abort', () => {
+      try {
+        store.get(taskB.result.taskId)
+        taskBVisibleDuringAbort = true
+      } catch {
+        taskBVisibleDuringAbort = false
+      }
+      try {
+        taskA.handle.cancel('re-entrant')
+      } catch (error) {
+        listenerError = error
+      }
+    })
+
+    await new Promise((resolve) => setTimeout(resolve, 60))
+
+    expect(() => store.close()).not.toThrow()
+    expect(listenerError).toBeUndefined()
+    expect(taskBVisibleDuringAbort).toBe(false)
+    expect(taskA.handle.signal.aborted).toBe(true)
+    expect(taskB.handle.signal.aborted).toBe(true)
+    expect(() => store.get(taskB.result.taskId)).toThrowError(ProtocolError)
+  })
+
+  it('marks the task as failed when runAsTaskIfSupported work throws synchronously', async () => {
+    const { clientTasks } = await setupPair({
+      setupExtraTools: (server, serverTasks) => {
+        server.registerTool(
+          'sync_throw_task',
+          { description: 'Throws synchronously', inputSchema: z.object({}) },
+          async (_args, ctx) =>
+            serverTasks.runAsTaskIfSupported(ctx, { ttlMs: 30_000 }, () => {
+              throw new Error('sync boom')
+            }) as never
+        )
+      }
+    })
+
+    const outcome = await clientTasks.callToolOrTask({ name: 'sync_throw_task', arguments: {} })
+    expect(outcome.kind).toBe('task')
+    if (outcome.kind !== 'task') throw new Error('Expected task outcome')
+    expect(outcome.task.status).toBe('failed')
+
+    const detailed = await clientTasks.getTask(outcome.task.taskId)
+    expect(detailed).toMatchObject({
+      status: 'failed',
+      error: { code: ProtocolErrorCode.InternalError, message: 'sync boom' }
+    })
   })
 })

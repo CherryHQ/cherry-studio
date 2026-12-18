@@ -1,4 +1,4 @@
-import { Bot, ChevronDown, CircleSlash, Folder } from 'lucide-react'
+import { Bot, ChevronDown, CircleSlash } from 'lucide-react'
 import {
   type ComponentType,
   type FC,
@@ -16,6 +16,7 @@ import {
   Alert,
   Button,
   Combobox,
+  ControlRow,
   DateTimePicker,
   Dialog,
   DialogContent,
@@ -24,6 +25,7 @@ import {
   DialogHeader,
   DialogTitle,
   Field,
+  FieldDescription,
   FieldError,
   FieldGroup,
   FieldLabel,
@@ -32,7 +34,8 @@ import {
   InputGroupAddon,
   InputGroupInput,
   InputGroupText,
-  ItemDescription,
+  RadioGroup,
+  RadioGroupItem,
   RowFlex,
   ScrollArea,
   Select,
@@ -40,18 +43,20 @@ import {
   SelectGroup,
   SelectItem,
   SelectTrigger,
-  SelectValue,
-  Switch
+  SelectValue
 } from '@cherrystudio/ui'
 import { DiscardChangesDialog } from '@renderer/components/DiscardChangesDialog'
 import PromptEditorField from '@renderer/components/PromptEditorField'
 import { PromptPolishActions } from '@renderer/components/resourceCatalog/dialogs/components/PromptPolishActions'
 import type { AgentSelectorSingleIdProps } from '@renderer/components/resourceCatalog/selectors'
+import { WorkspaceIcon } from '@renderer/components/resourceCatalog/WorkspaceIcon'
 import { WorkspaceSelector } from '@renderer/components/resourceCatalog/WorkspaceSelector'
 import { useDataChange, useQuery } from '@renderer/data/hooks/useDataApi'
 import { useChannels } from '@renderer/hooks/agent/useChannels'
 import { cn } from '@renderer/utils/style'
 import type { AgentChannelEntity } from '@shared/data/api/schemas/agentChannels'
+import type { AgentType } from '@shared/data/api/schemas/agents'
+import type { AgentSessionEntity } from '@shared/data/api/schemas/agentSessions'
 import { AGENT_WORKSPACE_TYPE } from '@shared/data/api/schemas/agentWorkspaces'
 import type { ScheduledTaskEntity } from '@shared/data/types/agent'
 import type { AgentTaskForm, AgentTaskPatch } from '@shared/ipc/schemas/ai'
@@ -95,7 +100,8 @@ const TASK_PROMPT_POLISH_SYSTEM_PROMPT = [
   'Return only the polished task prompt with no explanation, wrapper, or code fence.'
 ].join('\n')
 
-export type AgentInfo = { id: string; name: string }
+/** `type` lets the form state the empty-context fallback of runtimes that cannot fork. */
+export type AgentInfo = { id: string; name: string; type?: AgentType }
 export type ChannelInfo = {
   id: string
   agentId?: string | null
@@ -401,29 +407,91 @@ const TaskChannelSelector: FC<{
   )
 }
 
-const TaskSessionReuseField: FC<{
+const NEW_CONVERSATION = '__new__'
+
+/** The Agent's conversations a task can report to, including ones other tasks report to. */
+const TaskConversationPicker: FC<{
+  agentId: string | null
+  value: string | null
+  disabled?: boolean
+  onChange: (session: AgentSessionEntity | null) => void
+}> = ({ agentId, value, disabled, onChange }) => {
+  const { t } = useTranslation()
+  // Another Agent's conversations cannot be bound, so none show while the chosen Agent's load.
+  const { data: sessions } = useQuery('/agent-sessions', {
+    query: { agentId: agentId ?? '', limit: 200 },
+    enabled: !!agentId,
+    swrOptions: { keepPreviousData: false }
+  })
+  const items = sessions?.items ?? []
+
+  return (
+    <Select
+      value={value ?? NEW_CONVERSATION}
+      disabled={disabled || !agentId}
+      onValueChange={(next) =>
+        onChange(next === NEW_CONVERSATION ? null : (items.find((session) => session.id === next) ?? null))
+      }>
+      <SelectTrigger className="w-full" aria-label={t('agent.tasks.runMode.conversation.label')}>
+        <SelectValue />
+      </SelectTrigger>
+      <SelectContent className="max-h-[min(20rem,var(--radix-select-content-available-height))]">
+        <SelectItem value={NEW_CONVERSATION}>{t('agent.tasks.runMode.conversation.new')}</SelectItem>
+        {items.map((session) => (
+          <SelectItem key={session.id} value={session.id}>
+            {session.name || t('common.unnamed')}
+          </SelectItem>
+        ))}
+      </SelectContent>
+    </Select>
+  )
+}
+
+const TaskRunModeField: FC<{
   value: boolean
   onChange: (value: boolean) => void
   disabled?: boolean
-}> = ({ value, onChange, disabled }) => {
+  /** The conversation picker shown while the existing session option is chosen. */
+  conversationPicker: ReactNode
+}> = ({ value, onChange, disabled, conversationPicker }) => {
   const { t } = useTranslation()
+  const labelId = useId()
+  const options = [
+    {
+      value: 'existing',
+      label: t('agent.tasks.runMode.existing.label'),
+      description: t('agent.tasks.runMode.existing.description')
+    },
+    { value: 'new', label: t('agent.tasks.runMode.new.label'), description: t('agent.tasks.runMode.new.description') }
+  ] as const
 
   return (
     <Field>
-      <RowFlex className="items-center justify-between gap-3">
-        <div className="min-w-0">
-          <FieldLabel htmlFor="task-form-reuse-session">{t('agent.tasks.reuseSession.label')}</FieldLabel>
-          <ItemDescription>{t('agent.tasks.reuseSession.description')}</ItemDescription>
-        </div>
-        <Switch
-          id="task-form-reuse-session"
-          className="shrink-0"
-          checked={value}
-          disabled={disabled}
-          onCheckedChange={onChange}
-        />
-      </RowFlex>
-      {value && <Alert type="warning" showIcon description={t('agent.tasks.reuseSession.warning')} />}
+      <FieldLabel id={labelId}>{t('agent.tasks.runMode.label')}</FieldLabel>
+      <RadioGroup
+        aria-labelledby={labelId}
+        value={value ? 'existing' : 'new'}
+        disabled={disabled}
+        onValueChange={(next) => onChange(next === 'existing')}
+        className="grid-cols-2 gap-2">
+        {options.map((option) => (
+          <ControlRow
+            key={option.value}
+            control={<RadioGroupItem value={option.value} size="sm" />}
+            className={cn(
+              'gap-2.5 rounded-lg border border-border px-3 py-2.5',
+              'has-[[data-state=checked]]:border-foreground',
+              disabled && 'opacity-60'
+            )}>
+            <span className="min-w-0">
+              <span className="block font-medium">{option.label}</span>
+              <span className="block text-muted-foreground text-xs">{option.description}</span>
+            </span>
+          </ControlRow>
+        ))}
+      </RadioGroup>
+      {value && conversationPicker}
+      <FieldDescription>{t('agent.tasks.runMode.hint')}</FieldDescription>
     </Field>
   )
 }
@@ -466,6 +534,7 @@ export const TaskFormDialog: FC<TaskFormDialogProps> = (props) => {
   const [channelIds, setChannelIds] = useState<string[]>([])
   const [workspaceId, setWorkspaceId] = useState<string | null>(null)
   const [reuseSession, setReuseSession] = useState(false)
+  const [reuseSessionId, setReuseSessionId] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
   const [submitted, setSubmitted] = useState(false)
   const [promptPreviewKey, setPromptPreviewKey] = useState(0)
@@ -490,6 +559,7 @@ export const TaskFormDialog: FC<TaskFormDialogProps> = (props) => {
       setChannelIds(draft?.channelIds ?? [])
       setWorkspaceId(draft?.workspaceId ?? null)
       setReuseSession(draft?.reuseSession ?? false)
+      setReuseSessionId(draft?.reuseSessionId ?? null)
       setSaving(false)
       setSubmitted(false)
       setConfirmDiscard(false)
@@ -512,11 +582,14 @@ export const TaskFormDialog: FC<TaskFormDialogProps> = (props) => {
     )
   }, [agentId, availableChannels, channelsReady])
 
+  const boundToConversation = reuseSession && reuseSessionId !== null
   const isSystemWorkspace = workspaceId === null
   const selectedAgent = agents.find((agent) => agent.id === agentId)
+  const selectedWorkspace =
+    !isSystemWorkspace && workspaceId ? workspaces?.find((workspace) => workspace.id === workspaceId) : undefined
   const workspaceLabel = isSystemWorkspace
     ? t('agent.session.workspace_selector.no_project')
-    : (workspaces?.find((workspace) => workspace.id === workspaceId)?.name ?? workspaceId)
+    : (selectedWorkspace?.name ?? workspaceId)
   const trigger = useMemo(() => formStateToTrigger(schedule), [schedule])
   const unchangedExistingSchedule =
     props.task !== undefined &&
@@ -532,6 +605,7 @@ export const TaskFormDialog: FC<TaskFormDialogProps> = (props) => {
     !stringArraysEqual(channelIds, initialDraft?.channelIds ?? []) ||
     workspaceId !== (initialDraft?.workspaceId ?? null) ||
     reuseSession !== (initialDraft?.reuseSession ?? false) ||
+    reuseSessionId !== (initialDraft?.reuseSessionId ?? null) ||
     polishing
   const requestClose = () => {
     if (saving) return
@@ -564,6 +638,7 @@ export const TaskFormDialog: FC<TaskFormDialogProps> = (props) => {
         }
         if (workspaceId !== initialDraft.workspaceId) updates.workspace = workspace
         if (reuseSession !== initialDraft.reuseSession) updates.reuseSession = reuseSession
+        if (reuseSession && reuseSessionId !== initialDraft.reuseSessionId) updates.reuseSessionId = reuseSessionId
         if (!stringArraysEqual(channelIds, initialDraft.channelIds)) updates.channelIds = channelIds
         if (!scheduleInputsEqual(schedule, initialDraft.schedule)) {
           const nextTrigger = preserveCompatibleTriggerMetadata(props.task.trigger, resolvedTrigger)
@@ -579,6 +654,7 @@ export const TaskFormDialog: FC<TaskFormDialogProps> = (props) => {
           workspace,
           timeoutMinutes,
           reuseSession,
+          ...(reuseSession && reuseSessionId ? { reuseSessionId } : {}),
           channelIds: channelIds.length > 0 ? channelIds : undefined
         })
       }
@@ -586,7 +662,19 @@ export const TaskFormDialog: FC<TaskFormDialogProps> = (props) => {
     } finally {
       setSaving(false)
     }
-  }, [agentId, channelIds, name, onOpenChange, prompt, props, reuseSession, schedule, resolvedTrigger, workspaceId])
+  }, [
+    agentId,
+    channelIds,
+    name,
+    onOpenChange,
+    prompt,
+    props,
+    reuseSession,
+    reuseSessionId,
+    schedule,
+    resolvedTrigger,
+    workspaceId
+  ])
 
   const agentTrigger = (
     <Button
@@ -667,6 +755,7 @@ export const TaskFormDialog: FC<TaskFormDialogProps> = (props) => {
                     onChange={(nextAgentId) => {
                       setAgentId(nextAgentId)
                       setChannelIds([])
+                      setReuseSessionId(null)
                     }}
                     align="start"
                     mountStrategy="lazy-keep"
@@ -677,17 +766,25 @@ export const TaskFormDialog: FC<TaskFormDialogProps> = (props) => {
                 )}
                 <WorkspaceSelector
                   value={workspaceId}
-                  onChange={setWorkspaceId}
-                  disabled={saving}
+                  onChange={(nextWorkspaceId) => {
+                    setWorkspaceId(nextWorkspaceId)
+                    // A chosen conversation works in its own workspace, so another workspace leaves it.
+                    setReuseSessionId(null)
+                  }}
+                  disabled={saving || boundToConversation}
                   align="start"
                   trigger={
                     <Button
                       type="button"
                       variant="ghost"
                       size="sm"
-                      disabled={saving}
+                      disabled={saving || boundToConversation}
                       aria-label={t('agent.session.display.workdir')}>
-                      {isSystemWorkspace ? <CircleSlash size={14} /> : <Folder size={14} />}
+                      {isSystemWorkspace ? (
+                        <CircleSlash size={14} />
+                      ) : (
+                        <WorkspaceIcon icon={selectedWorkspace?.icon} size={14} />
+                      )}
                       <span>{workspaceLabel}</span>
                       <ChevronDown size={14} />
                     </Button>
@@ -706,7 +803,25 @@ export const TaskFormDialog: FC<TaskFormDialogProps> = (props) => {
               onChange={setSchedule}
             />
 
-            <TaskSessionReuseField value={reuseSession} disabled={saving} onChange={setReuseSession} />
+            <TaskRunModeField
+              value={reuseSession}
+              disabled={saving}
+              onChange={setReuseSession}
+              conversationPicker={
+                <TaskConversationPicker
+                  agentId={agentId}
+                  value={reuseSessionId}
+                  disabled={saving}
+                  onChange={(session) => {
+                    setReuseSessionId(session?.id ?? null)
+                    // The run works where the chosen conversation works.
+                    if (session) {
+                      setWorkspaceId(session.workspace.type === AGENT_WORKSPACE_TYPE.USER ? session.workspaceId : null)
+                    }
+                  }}
+                />
+              }
+            />
 
             <TaskChannelSelector
               channels={availableChannels}

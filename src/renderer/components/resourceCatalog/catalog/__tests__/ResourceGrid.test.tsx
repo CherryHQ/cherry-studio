@@ -22,8 +22,17 @@ const { deleteGroupMock, updateGroupMock, updateAssistantMock, updateSkillGlobal
     updateSkillGlobalEnabledMock: vi.fn(),
     extensionsContextMock: {
       value: {
-        localStandaloneSkillWrapperIds: new Set(['qa-skill-1215']),
-        standaloneSkillWrapperIds: new Set(['cherryin-writer-1a2b3c4d', 'qa-skill-1215'])
+        localStandaloneSkillWrapperIds: new Set([
+          'qa-skill-1215',
+          'skill-mcv-origin-deadbeef',
+          'skill-system-mcv-origin-deadbeef'
+        ]),
+        standaloneSkillWrapperIds: new Set([
+          'cherryin-writer-1a2b3c4d',
+          'qa-skill-1215',
+          'skill-mcv-origin-deadbeef',
+          'skill-system-mcv-origin-deadbeef'
+        ])
       }
     }
   }))
@@ -869,13 +878,16 @@ describe('ResourceGrid card actions', () => {
     expect(screen.queryByText('1.2.3')).not.toBeInTheDocument()
   })
 
-  it('labels a local standalone skill by its catalog origin in the settings list', () => {
-    const skill = createSkillResource()
-    skill.raw = { ...skill.raw, source: 'plugin', sourcePluginId: 'qa-skill-1215' }
-    render(<ResourceCard resource={skill} variant="settings" {...getResourceCardProps()} />)
+  it.each(['qa-skill-1215', 'skill-mcv-origin-deadbeef', 'skill-system-mcv-origin-deadbeef'])(
+    'labels local standalone skill %s by its catalog origin in the settings list',
+    (id) => {
+      const skill = createSkillResource()
+      skill.raw = { ...skill.raw, source: 'plugin', sourcePluginId: id, namespace: id }
+      render(<ResourceCard resource={skill} variant="settings" {...getResourceCardProps()} />)
 
-    expect(screen.getByText('本地')).toBeVisible()
-  })
+      expect(screen.getByText('本地')).toBeVisible()
+    }
+  )
 
   it('keeps Try Now and More visible on every settings Skill card', async () => {
     const user = userEvent.setup()
