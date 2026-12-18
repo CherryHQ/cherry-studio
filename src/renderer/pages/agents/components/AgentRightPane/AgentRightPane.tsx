@@ -1,5 +1,5 @@
 import { ArrowLeft, Bot, GitBranch } from 'lucide-react'
-import type { ReactNode } from 'react'
+import type { ComponentProps, ReactNode } from 'react'
 import {
   Activity,
   createContext,
@@ -1661,6 +1661,14 @@ function AgentRightPaneStateProvider({
   )
 }
 
+function AgentWorkbenchTerminalPane({
+  group,
+  ...props
+}: ComponentProps<typeof TerminalPane> & { group: WorkbenchDockGroup }) {
+  const workbench = useAgentWorkbench()
+  return <TerminalPane {...props} onNewTerminal={() => workbench.openNewTerminalInGroup(group)} />
+}
+
 function AgentWorkbenchRenderBridge({
   scope,
   pluginCapabilities,
@@ -1716,7 +1724,8 @@ function AgentWorkbenchRenderBridge({
         case 'cleanup':
           return sessionId ? (
             <Suspense fallback={null}>
-              <TerminalPane
+              <AgentWorkbenchTerminalPane
+                group={group}
                 sessionId={sessionId}
                 active={active}
                 resourceId={tab.kind === 'terminal' ? tab.id : null}
