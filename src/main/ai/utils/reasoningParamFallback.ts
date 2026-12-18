@@ -186,7 +186,7 @@ const EXPLICIT_NON_REASONING_PATTERNS = [
 
 const BARE_NON_REASONING_PATTERNS = [
   new RegExp(
-    String.raw`\b(?:${REJECTED_WORD}|missing|failed[ \t]+to[ \t]+parse)[ \t]+${PARAM_TOKEN}(?=$|[^\w \t]|[ \t]+(?:value|for|in|of|on|at|with)\b)`,
+    String.raw`\b(?:${REJECTED_WORD}|missing|failed[ \t]+to[ \t]+parse)[ \t]+${PARAM_TOKEN}(?=$|[^\w \t]|[ \t]+(?:value|type|schema|format|input|option|content|syntax|structure|payload|for|in|of|on|at|with)\b)`,
     'gi'
   ),
   new RegExp(`${PARAM_TOKEN}(?:${PARAM_PREDICATE}|[ \t]+must[ \t]+be\\b)`, 'gi')
@@ -230,6 +230,7 @@ function isErrorObject(value: unknown): boolean {
 
 function scanEmbeddedJsonEnvelopes(text: string) {
   const envelopes: unknown[] = []
+  const rawEnvelopes: string[] = []
   const ends = new Map<number, number>()
   const budget = { remaining: Math.max(text.length * 2, 1024) }
   let attempts = 0
@@ -241,7 +242,7 @@ function scanEmbeddedJsonEnvelopes(text: string) {
       continue
     }
     const quoteEnd = findQuoteEnd(text, i, ends, budget)
-    if (budget.remaining <= 0) return { envelopes, surrounding, aborted: true }
+    if (budget.remaining <= 0) return { envelopes, rawEnvelopes, surrounding, aborted: true }
     if (quoteEnd !== -1) {
       i = quoteEnd
       continue
@@ -249,13 +250,14 @@ function scanEmbeddedJsonEnvelopes(text: string) {
     if (!isJsonCandidate(text, i)) continue
 
     // Fail closed when embedded JSON exceeds the scan limit so unrelated rejections are never missed.
-    if (++attempts > 8) return { envelopes, surrounding, aborted: true }
+    if (++attempts > 8) return { envelopes, rawEnvelopes, surrounding, aborted: true }
     const end = findJsonContainerEnd(text, i, budget)
-    if (budget.remaining <= 0) return { envelopes, surrounding, aborted: true }
+    if (budget.remaining <= 0) return { envelopes, rawEnvelopes, surrounding, aborted: true }
     if (end === -1) continue
+    const slice = text.slice(i, end + 1)
     let value: unknown
     try {
-      value = JSON.parse(text.slice(i, end + 1))
+      value = JSON.parse(slice)
     } catch {
       continue
     }
@@ -263,26 +265,54 @@ function scanEmbeddedJsonEnvelopes(text: string) {
     segStart = end + 1
     if (Array.isArray(value) ? value.length > 0 && value.every(isErrorObject) : isErrorObject(value)) {
       envelopes.push(value)
+      rawEnvelopes.push(slice.trim(), JSON.stringify(value))
     }
     i = end
   }
   surrounding.push(text.slice(segStart))
-  return { envelopes, surrounding, aborted: false }
+  return { envelopes, rawEnvelopes, surrounding, aborted: false }
 }
 
-function isReasoningText(text: string, depth: number, remainingKeys: ReadonlySet<string>): boolean {
+const QUOTED_DIAGNOSTIC_PREFIX =
+  /^(?:(?:(?:upstream|provider|gateway|backend|api|proxy|remote|server|http(?:\/\d+(?:\.\d+)?)?\s+\d{3}|[45]\d{2})\s+)*(?:error|bad\s+request|failure|failed|message|detail|response)(?:\s+(?:from|by|at)\s+\w+)?(?:\s*\([^()\r\n]*\))?\s*[:-]\s*)?/i
+
+function unwrapQuotedDiagnostic(text: string): string | undefined {
+  const trimmed = text.trim()
+  const prefixMatch = QUOTED_DIAGNOSTIC_PREFIX.exec(trimmed)
+  const openIndex = prefixMatch?.[0].length ?? 0
+  const open = trimmed[openIndex]
+  if (!open || !QUOTE_PAIRS.has(open)) return undefined
+
+  const closeIndex = findQuoteEnd(trimmed, openIndex, new Map(), { remaining: Math.max(trimmed.length * 2, 1024) })
+  if (closeIndex === -1 || !/^[.\s]*$/.test(trimmed.slice(closeIndex + 1))) return undefined
+
+  let inner = trimmed.slice(openIndex + 1, closeIndex)
+  if (open === '"' || open === "'") {
+    inner = inner.replace(new RegExp(String.raw`\\(${open}|\\)`, 'g'), '$1')
+  }
+  // Never unwrap serialized JSON echoed inside quotes as a plain diagnostic sentence.
+  if (!inner.trim() || isJsonCandidate(inner.trimStart(), 0)) return undefined
+  return inner
+}
+
+function isReasoningText(
+  text: string,
+  depth: number,
+  remainingKeys: ReadonlySet<string>,
+  remainingValues: ReadonlySet<string>
+): boolean {
   if (depth < MAX_ENVELOPE_DEPTH && (text.includes('{') || text.includes('['))) {
-    const { envelopes, surrounding, aborted } = scanEmbeddedJsonEnvelopes(text)
+    const { envelopes, rawEnvelopes, surrounding, aborted } = scanEmbeddedJsonEnvelopes(text)
     if (aborted) return false
     if (envelopes.length > 0) {
+      if (rawEnvelopes.some((raw) => remainingValues.has(raw))) return false
       const context = maskQuotedMultiWordSpans(surrounding.join('\n'))
       if (context === undefined || blamesNonReasoningParam(context, remainingKeys, true)) return false
-      return envelopes.every((env) => isReasoningEnvelope(env, depth + 1, remainingKeys))
+      return envelopes.every((env) => isReasoningEnvelope(env, depth + 1, remainingKeys, remainingValues))
     }
   }
-  // Only unwrap a complete upstream diagnostic with a quoted field, never an echoed value or JSON.
-  const upstream = /^Upstream error: "('[\w.]+' [a-z ]+)\.?"$/i.exec(text)?.[1]
-  const sanitized = maskQuotedMultiWordSpans(upstream ?? text)
+  const unwrapped = unwrapQuotedDiagnostic(text)
+  const sanitized = maskQuotedMultiWordSpans(unwrapped ?? text)
   if (!sanitized || blamesNonReasoningParam(sanitized, remainingKeys, false)) return false
   return isReasoningMessage(sanitized)
 }
@@ -324,29 +354,40 @@ function nonEmptyString(value: unknown): string | undefined {
  * word. Message-only envelopes qualify when rejection wording directly identifies
  * the complete field as its subject.
  */
-function isReasoningRejection(errorText: string, remainingKeys: ReadonlySet<string>): boolean {
+function isReasoningRejection(
+  errorText: string,
+  remainingKeys: ReadonlySet<string>,
+  remainingValues: ReadonlySet<string>
+): boolean {
   let envelope: unknown
   try {
     envelope = JSON.parse(errorText)
   } catch {
-    return isReasoningText(errorText, 0, remainingKeys)
+    return isReasoningText(errorText, 0, remainingKeys, remainingValues)
   }
-  return isReasoningEnvelope(envelope, 0, remainingKeys)
+  return isReasoningEnvelope(envelope, 0, remainingKeys, remainingValues)
 }
 
-function isReasoningEnvelope(value: unknown, depth: number, remainingKeys: ReadonlySet<string>): boolean {
+function isReasoningEnvelope(
+  value: unknown,
+  depth: number,
+  remainingKeys: ReadonlySet<string>,
+  remainingValues: ReadonlySet<string>
+): boolean {
   if (depth > MAX_ENVELOPE_DEPTH) return false
-  if (typeof value === 'string') return isReasoningText(value, depth, remainingKeys)
+  if (typeof value === 'string') return isReasoningText(value, depth, remainingKeys, remainingValues)
   if (Array.isArray(value)) {
     // A mixed validation failure would still fail after stripping reasoning fields.
-    return value.length > 0 && value.every((entry) => isReasoningEnvelope(entry, depth + 1, remainingKeys))
+    return (
+      value.length > 0 && value.every((entry) => isReasoningEnvelope(entry, depth + 1, remainingKeys, remainingValues))
+    )
   }
   if (!value || typeof value !== 'object') return false
 
   const obj = value as Record<string, unknown>
   const error = obj.error
   if (Array.isArray(error) ? error.length > 0 : (error && typeof error === 'object') || nonEmptyString(error)) {
-    return isReasoningEnvelope(error, depth + 1, remainingKeys)
+    return isReasoningEnvelope(error, depth + 1, remainingKeys, remainingValues)
   }
 
   const param = nonEmptyString(obj.param) ?? nonEmptyString(obj.parameter)
@@ -368,10 +409,38 @@ function isReasoningEnvelope(value: unknown, depth: number, remainingKeys: Reado
 
   // Only inspect diagnostic fields; values such as FastAPI's input can echo arbitrary request text.
   const message = nonEmptyString(obj.message) ?? nonEmptyString(obj.detail) ?? nonEmptyString(obj.msg)
-  if (message !== undefined) return isReasoningText(message, depth, remainingKeys)
-  if (Array.isArray(obj.detail)) return isReasoningEnvelope(obj.detail, depth + 1, remainingKeys)
-  if (Array.isArray(obj.errors)) return isReasoningEnvelope(obj.errors, depth + 1, remainingKeys)
+  if (message !== undefined) return isReasoningText(message, depth, remainingKeys, remainingValues)
+  if (Array.isArray(obj.detail)) return isReasoningEnvelope(obj.detail, depth + 1, remainingKeys, remainingValues)
+  if (Array.isArray(obj.errors)) return isReasoningEnvelope(obj.errors, depth + 1, remainingKeys, remainingValues)
   return false
+}
+
+function collectRemainingJsonValues(value: unknown, out: Set<string>, depth = 0): void {
+  if (depth > 3 || out.size >= 64) return
+  if (typeof value === 'string') {
+    const trimmed = value.trim()
+    if (!trimmed || !isJsonCandidate(trimmed, 0)) return
+    out.add(trimmed)
+    try {
+      out.add(JSON.stringify(JSON.parse(trimmed)))
+    } catch {
+      // Keep raw trimmed string when it is not valid JSON.
+    }
+    return
+  }
+  if (Array.isArray(value)) {
+    for (const entry of value) {
+      if (out.size >= 64) return
+      collectRemainingJsonValues(entry, out, depth + 1)
+    }
+    return
+  }
+  if (value && typeof value === 'object') {
+    for (const entry of Object.values(value)) {
+      if (out.size >= 64) return
+      collectRemainingJsonValues(entry, out, depth + 1)
+    }
+  }
 }
 
 /**
@@ -381,9 +450,12 @@ function isReasoningEnvelope(value: unknown, depth: number, remainingKeys: Reado
  * no reasoning field.
  * The stripped body also drops `reasoning.encrypted_content` from `include`.
  */
-function stripReasoningFields(
-  body: BodyInit | null | undefined
-): { body: string; stripped: string[]; remainingKeys: ReadonlySet<string> } | null {
+function stripReasoningFields(body: BodyInit | null | undefined): {
+  body: string
+  stripped: string[]
+  remainingKeys: ReadonlySet<string>
+  remainingValues: ReadonlySet<string>
+} | null {
   if (typeof body !== 'string') return null
 
   let parsed: unknown
@@ -407,7 +479,12 @@ function stripReasoningFields(
     }
   }
   const remainingKeys = new Set(Object.keys(record).map((key) => key.toLowerCase()))
-  return { body: JSON.stringify(record), stripped: present, remainingKeys }
+  const remainingValues = new Set<string>()
+  for (const [key, entry] of Object.entries(record)) {
+    if (key.toLowerCase() === 'messages') continue
+    collectRemainingJsonValues(entry, remainingValues)
+  }
+  return { body: JSON.stringify(record), stripped: present, remainingKeys, remainingValues }
 }
 
 /**
@@ -430,7 +507,7 @@ export function withReasoningParamFallback(baseFetch: FetchLike): FetchLike {
     } catch {
       return response
     }
-    if (!isReasoningRejection(errorText, stripped.remainingKeys)) return response
+    if (!isReasoningRejection(errorText, stripped.remainingKeys, stripped.remainingValues)) return response
 
     logger.warn('Endpoint rejected reasoning parameters; retrying once without them', {
       status: response.status,

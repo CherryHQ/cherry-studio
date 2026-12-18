@@ -747,6 +747,46 @@ describe('withReasoningParamFallback', () => {
             }
           ]
         }
+      },
+      {
+        label: 'upstream quoted diagnostic enclosing non-reasoning parameter echo',
+        requestBody: {
+          model: 'reasoning',
+          reasoning_effort: 'medium',
+          response_format: 'invalid'
+        },
+        responseBody: {
+          error: {
+            message:
+              'Upstream error: "Invalid value for \'response_format\': \\"The \'reasoning_effort\' parameter is not supported\\""'
+          }
+        }
+      },
+      {
+        label: 'noun-first aspect blame echoing serialized structured error in response_format',
+        requestBody: {
+          model: 'reasoning',
+          reasoning_effort: 'medium',
+          response_format: '{"error":{"param":"reasoning_effort"}}'
+        },
+        responseBody: {
+          error: {
+            message: 'Invalid response_format type: {"error":{"param":"reasoning_effort"}}'
+          }
+        }
+      },
+      {
+        label: 'generic rejection echoing serialized structured error matching surviving request value',
+        requestBody: {
+          model: 'reasoning',
+          reasoning_effort: 'medium',
+          response_format: '{"error":{"param":"reasoning_effort"}}'
+        },
+        responseBody: {
+          error: {
+            message: 'Rejected value: {"error":{"param":"reasoning_effort"}}'
+          }
+        }
       }
     ])('preserves original 400 and performs one fetch for $label', async ({ requestBody, responseBody }) => {
       const original = jsonResponse(400, responseBody)
@@ -815,6 +855,24 @@ describe('withReasoningParamFallback', () => {
             )}`,
             type: 'api_error',
             code: 'provider_response_error'
+          }
+        }
+      },
+      {
+        label: 'Upstream error quoting a full diagnostic sentence with leading article',
+        requestBody: { model: 'gpt-6-luna', reasoning_effort: 'medium' },
+        responseBody: {
+          error: {
+            message: 'Upstream error: "The \'reasoning_effort\' parameter is not supported."'
+          }
+        }
+      },
+      {
+        label: 'Error prefix quoting a complete reasoning diagnostic',
+        requestBody: { model: 'gpt-6-luna', reasoning_effort: 'medium' },
+        responseBody: {
+          error: {
+            message: 'Error: "\'reasoning_effort\' parameter is not supported."'
           }
         }
       }
