@@ -150,6 +150,7 @@ export const QuickPanelView = React.memo(function QuickPanelView({ inputAdapter 
   const inputTriggerConsumedRef = useRef(false)
   const inputQueryConsumedRef = useRef(false)
   const prevPanelGenerationRef = useRef<number | undefined>(undefined)
+  const openedWithPlaceholderRef = useRef(false)
   // Outgoing panel's flag: open() overwrites ctx.consumeQueryOnDismiss before layout runs.
   const prevConsumeQueryOnDismissRef = useRef(false)
   const inputTriggerSymbol = ctx.triggerInfo?.originalText?.slice(0, 1)
@@ -311,6 +312,8 @@ export const QuickPanelView = React.memo(function QuickPanelView({ inputAdapter 
       }
       inputQueryConsumedRef.current = false
       prevPanelGenerationRef.current = panelGeneration
+      openedWithPlaceholderRef.current =
+        ctx.triggerInfo?.type === 'button' && list.length === 1 && list[0].disabled === true && !list[0].action
     }
     prevConsumeQueryOnDismissRef.current = Boolean(ctx.consumeQueryOnDismiss)
 
@@ -833,6 +836,17 @@ export const QuickPanelView = React.memo(function QuickPanelView({ inputAdapter 
           const isFooterAction = activeIndex >= list.length
           if ((!isCollapsed || isFooterAction) && activeItem) {
             handleItemAction(activeItem, 'enter', isFooterAction)
+          } else if (
+            activeIndex === -1 &&
+            isMouseOver &&
+            openedWithPlaceholderRef.current &&
+            !hasSearch &&
+            !ctx.multiple &&
+            list.length === 1 &&
+            list[0].action
+          ) {
+            // A sole loaded row can be confirmed even while mouse mode has no keyboard selection.
+            handleItemAction(list[0], 'enter')
           }
           return true
         }
@@ -890,7 +904,17 @@ export const QuickPanelView = React.memo(function QuickPanelView({ inputAdapter 
 
       return false
     },
-    [activeIndex, ctx, footerActions, list, navigationItems, handleItemAction, handleClose, activeSearchQuery]
+    [
+      activeIndex,
+      ctx,
+      footerActions,
+      list,
+      navigationItems,
+      handleItemAction,
+      handleClose,
+      activeSearchQuery,
+      isMouseOver
+    ]
   )
 
   useLayoutEffect(() => {

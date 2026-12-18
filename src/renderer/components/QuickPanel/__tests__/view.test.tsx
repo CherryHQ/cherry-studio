@@ -1525,6 +1525,53 @@ describe('QuickPanelView', () => {
     expect(add).not.toHaveBeenCalled()
   })
 
+  it.each([
+    { noteCount: 1, confirmations: 1 },
+    { noteCount: 2, confirmations: 0 }
+  ])(
+    'confirms $confirmations notes on the first Tab after $noteCount notes load in mouse mode',
+    async ({ noteCount, confirmations }) => {
+      const user = userEvent.setup()
+      const attachNote = vi.fn()
+      const manageNotes = vi.fn()
+      let quickPanel: QuickPanelContextType | undefined
+
+      render(
+        <QuickPanelProvider>
+          <CaptureQuickPanel onCapture={(context) => (quickPanel = context)} />
+          <PanelHarness
+            captureDispatch={vi.fn()}
+            title="Reference Note"
+            items={[{ id: 'pending', label: 'Loading notes', icon: null, disabled: true }]}
+          />
+        </QuickPanelProvider>
+      )
+
+      await screen.findByText('Loading notes')
+      await user.hover(screen.getByTestId('quick-panel-body'))
+      act(() => {
+        quickPanel?.updateFooterActions([
+          { id: 'manage', label: 'Manage Notes', ariaLabel: 'Manage Notes', icon: null, action: manageNotes }
+        ])
+        quickPanel?.updateList(
+          Array.from({ length: noteCount }, (_, index) => ({
+            label: `Note ${index + 1}`,
+            icon: null,
+            action: attachNote
+          }))
+        )
+      })
+
+      await screen.findByRole('button', { name: 'Note 1' })
+      act(() => {
+        quickPanel?.dispatchKeyDown(createKeyDownEvent('Tab').event)
+      })
+
+      expect(attachNote).toHaveBeenCalledTimes(confirmations)
+      expect(manageNotes).not.toHaveBeenCalled()
+    }
+  )
+
   it('keeps the active footer action selected when results load', async () => {
     const footerAction = vi.fn()
     const rowAction = vi.fn()
