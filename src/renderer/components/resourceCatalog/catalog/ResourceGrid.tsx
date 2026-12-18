@@ -699,7 +699,7 @@ function ResourceGridLoadingState({
               : undefined
           }>
           <div className="flex items-center gap-3">
-            <Skeleton className={isSettings ? 'size-8 rounded-lg' : 'size-10 rounded-lg'} />
+            <Skeleton className={isSettings ? 'size-10 rounded-xl' : 'size-10 rounded-lg'} />
             <div className="min-w-0 flex-1 space-y-2">
               <Skeleton className="h-4 w-2/3" />
               <Skeleton className="h-3 w-full" />

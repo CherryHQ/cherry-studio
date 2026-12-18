@@ -107,20 +107,20 @@ const PluginCatalogRow = memo(function PluginCatalogRow({
           alt={title}
           loading="lazy"
           decoding="async"
-          className="size-8 shrink-0 rounded-lg object-contain"
+          className="size-10 shrink-0 rounded-xl object-contain"
         />
       ) : (
-        <div className="flex size-8 shrink-0 items-center justify-center rounded-lg border border-border-subtle bg-background text-muted-foreground">
+        <div className="flex size-10 shrink-0 items-center justify-center rounded-xl border border-border-subtle bg-background text-muted-foreground">
           {pluginIcon ? (
             <PluginIcon
               icon={pluginIcon.icon}
               svgIcon={pluginIcon.svgIcon}
               prefer="svgIcon"
-              size={18}
-              className="size-4.5 rounded object-contain"
+              size={24}
+              className="size-6 rounded-md object-contain"
             />
           ) : (
-            <Blocks className="size-4" aria-hidden />
+            <Blocks className="size-5" aria-hidden />
           )}
         </div>
       )}

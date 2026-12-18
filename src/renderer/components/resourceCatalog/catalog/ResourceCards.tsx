@@ -125,23 +125,23 @@ export function ResourceCard({
         onClick={() => onEdit(r)}
         onKeyDown={(e) => activateCardOnKeyDown(e, () => onEdit(r))}>
         {r.type !== 'skill' ? (
-          <div className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-secondary text-base text-secondary-foreground">
+          <div className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-secondary text-xl text-secondary-foreground">
             <AssistantAvatarImage
               src={r.avatarSrc}
               alt={r.name}
-              className="size-8 rounded-lg object-cover"
+              className="size-10 rounded-xl object-cover"
               fallback={r.avatar}
             />
           </div>
         ) : isBuiltinSkill || avatarUrl ? (
-          <Avatar className="size-8 shrink-0 rounded-lg border border-border-subtle" aria-hidden="true">
+          <Avatar className="size-10 shrink-0 rounded-xl border border-border-subtle" aria-hidden="true">
             <AvatarImage src={isBuiltinSkill ? AppLogo : avatarUrl!} alt="" />
             <AvatarFallback className="rounded-[inherit] bg-background text-sm font-medium text-muted-foreground">
               {getMonogram(r.name)}
             </AvatarFallback>
           </Avatar>
         ) : (
-          <MarketplaceSkillIcon skill={{ icon: null, sourceUrl: null }} name={r.name} size="sm" />
+          <MarketplaceSkillIcon skill={{ icon: null, sourceUrl: null }} name={r.name} />
         )}
         <div className="min-w-0 flex-1">
           <div className="flex min-w-0 items-center gap-1.5">

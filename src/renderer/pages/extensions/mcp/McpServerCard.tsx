@@ -308,7 +308,7 @@ const ServerNameText = ({ className, ...props }: React.ComponentPropsWithoutRef<
 )
 
 const ServerLogo = ({ className, ...props }: React.ComponentPropsWithoutRef<'img'>) => (
-  <img className={cn('size-8 shrink-0 rounded-lg object-cover', className)} {...props} />
+  <img className={cn('size-10 shrink-0 rounded-xl object-cover', className)} {...props} />
 )
 
 const ToolbarWrapper = ({ className, ...props }: React.ComponentPropsWithoutRef<'div'>) => (
