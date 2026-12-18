@@ -6,6 +6,7 @@ import {
   Badge,
   Button,
   EmptyState,
+  ScrollArea,
   Skeleton,
   Tabs,
   TabsContent,
@@ -25,7 +26,7 @@ import {
 } from '@renderer/components/extensions/ExtensionsList'
 import { PluginInstallReviewDialog } from '@renderer/components/extensions/PluginInstallReviewDialog'
 import { CliIcon } from '@renderer/components/icons/CliIcon'
-import { SettingRowTitle, SettingsContentColumn, SettingsPageHeader } from '@renderer/components/SettingsPrimitives'
+import { SettingRowTitle, SettingsContentBody, SettingsPageHeader } from '@renderer/components/SettingsPrimitives'
 import { useMcpServers } from '@renderer/hooks/useMcpServer'
 import { useInvalidateSkills, useSystemSkills } from '@renderer/hooks/useSkills'
 import { ipcApi } from '@renderer/ipc'
@@ -461,7 +462,10 @@ export function ExtensionsScanPage() {
   const combinedErrors = [pluginsError, skillsError, mcpError].filter(Boolean)
 
   return (
-    <SettingsContentColumn width="wide">
+    <SettingsContentBody
+      width="wide"
+      className="min-h-0 flex-1 overflow-hidden"
+      innerClassName="flex min-h-0 flex-1 flex-col">
       <SettingsPageHeader
         title={t('extensions.sources.scan_local_button')}
         description={t('extensions.scan.description')}
@@ -485,22 +489,24 @@ export function ExtensionsScanPage() {
         </div>
       )}
 
-      <div className="px-4">
-        <Tabs
-          variant="line"
-          value={activeTab}
-          onValueChange={(value) => setActiveTab(value as ScanCategoryTab)}
-          className="gap-0">
-          <TabsList className={cn(extensionsPillTabsListClassName, 'mb-3')}>
-            {tabs.map((tab) => (
-              <TabsTrigger key={tab.key} value={tab.key} className={cn(extensionsPillTabClassName, 'gap-1.5')}>
-                <span>{tab.label}</span>
-                <span className="text-foreground-tertiary tabular-nums">{tab.count}</span>
-              </TabsTrigger>
-            ))}
-          </TabsList>
+      <Tabs
+        variant="line"
+        value={activeTab}
+        onValueChange={(value) => setActiveTab(value as ScanCategoryTab)}
+        className="min-h-0 flex-1 gap-0">
+        <TabsList className={cn(extensionsPillTabsListClassName, 'mx-4 mb-3')}>
+          {tabs.map((tab) => (
+            <TabsTrigger key={tab.key} value={tab.key} className={cn(extensionsPillTabClassName, 'gap-1.5')}>
+              <span>{tab.label}</span>
+              <span className="text-foreground-tertiary tabular-nums">{tab.count}</span>
+            </TabsTrigger>
+          ))}
+        </TabsList>
 
-          <TabsContent value={activeTab} className="@container mt-0">
+        <TabsContent value={activeTab} className="mt-0 flex min-h-0 flex-col">
+          <ScrollArea
+            className="-mt-[3px] min-h-0 flex-1"
+            contentProps={{ className: '@container px-4 pt-[3px] pb-4' }}>
             {active.loading && active.count === 0 ? (
               <div className="flex flex-col gap-3">
                 <Skeleton className="h-14 w-full rounded-xl" />
@@ -586,9 +592,9 @@ export function ExtensionsScanPage() {
                 ))}
               </ScanCategoryList>
             )}
-          </TabsContent>
-        </Tabs>
-      </div>
+          </ScrollArea>
+        </TabsContent>
+      </Tabs>
 
       <PluginInstallReviewDialog
         open={Boolean(pendingPluginReview)}
@@ -597,6 +603,6 @@ export function ExtensionsScanPage() {
         onConfirm={() => void handleConfirmPluginReview()}
         onCancel={handleCancelPluginReview}
       />
-    </SettingsContentColumn>
+    </SettingsContentBody>
   )
 }
