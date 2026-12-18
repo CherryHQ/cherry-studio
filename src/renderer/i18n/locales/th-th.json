@@ -373,6 +373,8 @@
   "agent.right_pane.info.workflows": "เวิร์กโฟลว์",
   "agent.right_pane.overview.in_progress": "กำลังดำเนินการ",
   "agent.right_pane.overview.pending": "รอดำเนินการ",
+  "agent.right_pane.overview.quota_resets_in": "รีเซ็ตใน {{duration}}",
+  "agent.right_pane.overview.quota_resetting_soon": "กำลังจะรีเซ็ต",
   "agent.right_pane.overview.quota_weekly": "7 วัน",
   "agent.right_pane.overview.show_all": "แสดงทั้งหมด",
   "agent.right_pane.overview.show_less": "แสดงน้อยลง",

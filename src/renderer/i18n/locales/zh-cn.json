@@ -373,6 +373,8 @@
   "agent.right_pane.info.workflows": "工作流",
   "agent.right_pane.overview.in_progress": "进行中",
   "agent.right_pane.overview.pending": "待处理",
+  "agent.right_pane.overview.quota_resets_in": "{{duration}}后重置",
+  "agent.right_pane.overview.quota_resetting_soon": "即将重置",
   "agent.right_pane.overview.quota_weekly": "周",
   "agent.right_pane.overview.show_all": "查看全部",
   "agent.right_pane.overview.show_less": "收起",
