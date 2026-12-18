@@ -46,6 +46,23 @@ const klingManualApprovalTools = [
   'voice_delete'
 ] as const
 
+// Require confirmation before Sprites spends credits, writes to an ad account or starts a job. Read-only tools
+// (research, analyze, reports, task status) stay automatic.
+const spritesManualApprovalTools = [
+  'change',
+  'launch',
+  'optimize',
+  'create_creative',
+  'create_seo_page',
+  'create_aeo_content',
+  'write_seo_blog_post',
+  'linkedin_ads_campaign',
+  'linkedin_abm_campaign',
+  'run_task',
+  'schedule_task',
+  'cancel_task'
+] as const
+
 export const PRESET_MCP_SERVERS = freezePresets([
   {
     name: BuiltinMcpServerNames.flomo,
@@ -199,6 +216,17 @@ export const PRESET_MCP_SERVERS = freezePresets([
     disabledAutoApproveTools: [...klingManualApprovalTools],
     isActive: false,
     provider: 'Kling AI',
+    installSource: 'builtin',
+    isTrusted: true
+  },
+  {
+    name: BuiltinMcpServerNames.sprites,
+    reference: 'https://www.sprites.ai/mcp',
+    type: 'streamableHttp',
+    baseUrl: 'https://mcp.sprites.ai/mcp',
+    disabledAutoApproveTools: [...spritesManualApprovalTools],
+    isActive: false,
+    provider: 'Sprites',
     installSource: 'builtin',
     isTrusted: true
   }

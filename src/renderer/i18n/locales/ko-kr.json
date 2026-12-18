@@ -6002,6 +6002,7 @@
   "settings.mcp.builtinServersDescriptions.python": "안전한 샌드박스 환경에서 Python 코드를 실행합니다. Pyodide로 Python을 실행하며 대부분의 표준 라이브러리와 과학 계산 패키지를 지원합니다",
   "settings.mcp.builtinServersDescriptions.qveris": "QVeris에 연결하여 AI 에이전트 기능을 검색, 검사, 호출합니다. 브라우저에서 OAuth로 로그인하거나 대체 인증 수단으로 QVERIS_API_KEY를 설정하세요.",
   "settings.mcp.builtinServersDescriptions.sequentialthinking": "구조화된 사고 과정을 통해 동적이고 성찰적인 문제 해결 도구를 제공하는 MCP 서버 구현입니다",
+  "settings.mcp.builtinServersDescriptions.sprites": "Sprites 계정으로 로그인하여 Google, Meta, Microsoft, LinkedIn, TikTok, Reddit 광고를 만들고 운영하세요. 모든 변경은 승인 후에 적용됩니다.",
   "settings.mcp.command": "명령",
   "settings.mcp.copyLogs": "로그 복사",
   "settings.mcp.customRegistryPlaceholder": "사설 레지스트리 URL 입력. 예: https://npm.company.com",

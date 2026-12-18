@@ -6002,6 +6002,7 @@
   "settings.mcp.builtinServersDescriptions.python": "Execute Python code in a secure sandbox environment. Run Python with Pyodide, supporting most standard libraries and scientific computing packages",
   "settings.mcp.builtinServersDescriptions.qveris": "Connect to QVeris to discover, inspect, and call AI-agent capabilities. Sign in through OAuth in your browser, or configure QVERIS_API_KEY as an API key fallback.",
   "settings.mcp.builtinServersDescriptions.sequentialthinking": "A MCP server implementation that provides tools for dynamic and reflective problem solving through structured thinking processes",
+  "settings.mcp.builtinServersDescriptions.sprites": "Sign in with a Sprites account to make and run ads on Google, Meta, Microsoft, LinkedIn, TikTok and Reddit. Every change waits for your approval.",
   "settings.mcp.command": "Command",
   "settings.mcp.copyLogs": "Copy logs",
   "settings.mcp.customRegistryPlaceholder": "Enter private registry URL, e.g.: https://npm.company.com",

@@ -77,6 +77,19 @@ describe('PRESET_MCP_SERVERS', () => {
     }
   )
 
+  it('keeps Sprites opt-in on its hosted OAuth endpoint and prompts before ad-account writes or credit spend', () => {
+    const server = preset(BuiltinMcpServerNames.sprites)!
+    expect(server).toMatchObject({ type: 'streamableHttp', baseUrl: 'https://mcp.sprites.ai/mcp', isActive: false })
+    expect(server.env).toBeUndefined()
+    const installed = { ...server, id: 'sprites', isActive: true }
+    for (const tool of ['change', 'launch', 'optimize', 'create_creative', 'run_task', 'schedule_task']) {
+      expect(resolveMcpSourceToolAccess(installed, { name: tool })).toEqual({ enabled: true, approval: 'prompt' })
+    }
+    for (const tool of ['research', 'analyze', 'task_status']) {
+      expect(resolveMcpSourceToolAccess(installed, { name: tool })).toEqual({ enabled: true, approval: 'auto' })
+    }
+  })
+
   it('gives every non in-memory preset what it needs to connect', () => {
     // The seeder copies these fields onto installed rows, so a preset missing them
     // would migrate a working server into an unconnectable one.

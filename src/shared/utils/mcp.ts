@@ -11,6 +11,7 @@ export const BuiltinMcpServerNames = {
   qveris: '@cherry/qveris',
   kling: '@cherry/kling',
   klingCn: '@cherry/kling-cn',
+  sprites: '@cherry/sprites',
   mcpAutoInstall: '@cherry/mcp-auto-install',
   memory: '@cherry/memory',
   sequentialThinking: '@cherry/sequentialthinking',
@@ -33,8 +34,15 @@ export const isBuiltinMcpServerName = (name: string): name is BuiltinMcpServerNa
   return BuiltinMcpServerNamesArray.some((n) => n === name)
 }
 
+// Hosted presets that only exist as remote streamable HTTP servers, never as in-process implementations.
+const httpOnlyBuiltinMcpServerNames: readonly BuiltinMcpServerName[] = [
+  BuiltinMcpServerNames.kling,
+  BuiltinMcpServerNames.klingCn,
+  BuiltinMcpServerNames.sprites
+]
+
 export const isInMemoryBuiltinMcpServerName = (name: string): name is BuiltinMcpServerName => {
-  return isBuiltinMcpServerName(name) && name !== BuiltinMcpServerNames.kling && name !== BuiltinMcpServerNames.klingCn
+  return isBuiltinMcpServerName(name) && !httpOnlyBuiltinMcpServerNames.some((n) => n === name)
 }
 
 export type BuiltinMcpServer = McpServer & {
