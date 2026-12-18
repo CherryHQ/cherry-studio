@@ -287,6 +287,19 @@ interface AgentRightPaneMeta {
   onModelChange?: (model: Model) => void
 }
 
+function resolvePluginWorkspaceScope(
+  meta: Pick<AgentRightPaneMeta, 'workspaceId' | 'workspacePath' | 'workspaceType'>
+): Pick<AgentSessionScope, 'workspaceId' | 'workspacePath'> {
+  // System sessions are private sandboxes, not user projects; hide workspace identity from project plugins.
+  if (meta.workspaceType === AGENT_WORKSPACE_TYPE.SYSTEM) {
+    return { workspaceId: null, workspacePath: null }
+  }
+  return {
+    workspaceId: meta.workspaceId ?? null,
+    workspacePath: meta.workspacePath ?? null
+  }
+}
+
 interface AgentRightPaneRuntime {
   previewParts: MessagePartRows
   messages: CherryUIMessage[]
@@ -1518,8 +1531,7 @@ function AgentRightPaneStateProvider({
     if (!panelScope.meta.sessionId) return null
     return {
       sessionId: panelScope.meta.sessionId,
-      workspaceId: panelScope.meta.workspaceId ?? null,
-      workspacePath: panelScope.meta.workspacePath ?? null,
+      ...resolvePluginWorkspaceScope(panelScope.meta),
       isStreaming: panelScope.isStreaming
     }
   }, [])
@@ -2049,11 +2061,14 @@ function AgentChangesRightPanel({
   const pluginScope = useMemo<AgentSessionScope>(
     () => ({
       sessionId: sessionId ?? '',
-      workspaceId: scope.meta.workspaceId ?? null,
-      workspacePath: workspacePath ?? null,
+      ...resolvePluginWorkspaceScope({
+        workspaceId: scope.meta.workspaceId,
+        workspacePath,
+        workspaceType: scope.meta.workspaceType
+      }),
       isStreaming: scope.isStreaming
     }),
-    [scope.isStreaming, scope.meta.workspaceId, sessionId, workspacePath]
+    [scope.isStreaming, scope.meta.workspaceId, scope.meta.workspaceType, sessionId, workspacePath]
   )
 
   const insertDiffLineComment = useCallback(

@@ -113,6 +113,7 @@ import {
   type UpdateAgentDto
 } from '@shared/data/api/schemas/agents'
 import { getSessionWorkingDirectory } from '@shared/data/api/schemas/agentSessions'
+import { AGENT_WORKSPACE_TYPE } from '@shared/data/api/schemas/agentWorkspaces'
 import type { AgentSessionMessageEntity } from '@shared/data/types/agent'
 import type { CherryMessagePart, CherryUIMessage, MessageSnapshot } from '@shared/data/types/message'
 import {
@@ -4931,6 +4932,8 @@ export class AgentSessionRuntimeService extends BaseService {
     try {
       const session = agentSessionService.getById(sessionId)
       if (!session?.workspace && !session?.environment) return undefined
+      // System sessions use a private sandbox rather than a user project; keep project turn hooks out of it.
+      if (session.workspace?.type === AGENT_WORKSPACE_TYPE.SYSTEM) return undefined
       return getSessionWorkingDirectory(session) || undefined
     } catch {
       return undefined
