@@ -7,7 +7,12 @@ import { application } from '@application'
 import { agentService } from '@data/services/AgentService'
 import { mcpServerService } from '@data/services/McpServerService'
 import { loggerService } from '@logger'
-import { resolveAgentCapabilities, resolveAgentMcpToolExposure } from '@main/ai/agents/builtin/builtinAgentCapabilities'
+import {
+  resolveAgentCapabilities,
+  resolveAgentMcpToolExposure,
+  resolveMountedMcpServers,
+  resolveAutomationAccess
+} from '@main/ai/agents/builtin/builtinAgentCapabilities'
 import { createMcpBridgeServer } from '@main/ai/mcp/createMcpBridgeServer'
 import { createAgentMemoryServer } from '@main/ai/mcp/servers/agentMemory'
 import { createAssistantServer } from '@main/ai/mcp/servers/assistant'
@@ -18,7 +23,14 @@ import { createDoctorServer } from '@main/ai/mcp/servers/doctor'
 import { createMcpManagerServer } from '@main/ai/mcp/servers/mcpManager'
 import { createSkillsServer } from '@main/ai/mcp/servers/skills'
 import { resolveKnowledgeBaseScope } from '@main/ai/utils/knowledgeScope'
-import { genUiPlugin } from '@main/services/plugins/builtinAgentPlugins'
+import {
+  genUiPlugin,
+  automationPreferences,
+  builtinAgentPlugins,
+  isBuiltinEnabled,
+  allowsMcpTool,
+  resolveCherryMcp
+} from '@main/services/plugins/builtinAgentPlugins'
 import { buildAgentSessionTopicId } from '@shared/ai/agentSessionTopic'
 import { CHERRY_MCP_SERVER } from '@shared/ai/tools/cherryToolIdentity'
 import type { AgentEntity } from '@shared/data/api/schemas/agents'
@@ -48,14 +60,45 @@ export type McpServerSnapshotMap = ReadonlyMap<string, McpServerEntity | undefin
 export { resolveLinkedNotifyChannel, type LinkedChannelSnapshot, type NotifyChannel } from './linkedNotifyChannel'
 
 export interface AgentNotificationContext {
-  /**
-   * Never read directly — it is hashed into the connection rebuild signature so that binding or
-   * unbinding a Session's channel rebuilds the connection (channel-linked sessions mount a
-   * different MCP server set). Dropping it silently strands a session on the wrong tool surface.
-   */
+  // Channel binding changes which servers a session can mount, even when recipients stay the same.
   sourceChannel: NotifyChannel | null
   channels: readonly NotifyChannel[]
   allowAnyOwnedChannel: boolean
+}
+
+// Rebuild only for contributions visible to this session. Approval is read again on each call.
+export function builtinMcpContext(
+  agent: AgentEntity,
+  knowledgeBaseIds: readonly string[],
+  notification: AgentNotificationContext
+) {
+  const channelLinked = notification.sourceChannel !== null
+  const options = { channelLinked, ...automationPreferences() }
+  const mounted = resolveMountedMcpServers(agent, options)
+  const automation = resolveAutomationAccess(agent, options)
+  const exposure = resolveAgentMcpToolExposure(agent, {
+    channelLinked,
+    genUiEnabled: application.get('PreferenceService').get(genUiPlugin.preference)
+  })
+  const context = resolveCherryMcp(
+    { ...exposure, disabledTools: agent.disabledTools },
+    resolveAgentCapabilities(agent).allKnowledgeBases || knowledgeBaseIds.length > 0,
+    notification.channels.length > 0
+  )
+  for (const plugin of builtinAgentPlugins) {
+    if ('surface' in plugin && !automation[plugin.surface]) continue
+    for (const server of plugin.mcpServers) {
+      if (server.name === CHERRY_MCP_SERVER.CHERRY_TOOLS || !mounted.has(server.name) || !isBuiltinEnabled(plugin.id))
+        continue
+      const names = server.tools.filter(
+        (name) =>
+          allowsMcpTool(server, name, agent.disabledTools) &&
+          (server.name !== CHERRY_MCP_SERVER.ASSISTANT || exposure.hostTools?.some((tool) => tool === name))
+      )
+      if (names.length) context.tools[plugin.id + '/' + server.key] = names
+    }
+  }
+  return context
 }
 
 /** Build the complete MCP server set exposed by an agent session, independent of runtime transport. */

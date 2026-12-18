@@ -1,16 +1,12 @@
-import path from 'node:path'
-
 import type { PromptSection } from '@earendil-works/pi-durable'
 
 import { application } from '@application'
 import { resolveAgentCapabilities } from '@main/ai/agents/builtin/builtinAgentCapabilities'
-import {
-  getBuiltinAgentPluginDirectory,
-  loadBuiltinAgentDefinition
-} from '@main/ai/agents/builtin/BuiltinAgentProvisioner'
 import { collectAgentPluginContext } from '@main/ai/agents/prompt/pluginContext'
 import { PromptBuilder } from '@main/ai/agents/prompt/promptContext'
-import { enabledRoleSkills, allowsServerPlugin, doctorPlugin } from '@main/services/plugins/builtinAgentPlugins'
+import { piRoleSkillPaths } from '@main/ai/skills/piSessionSkills'
+import { doctorMcp } from '@main/services/plugins/builtin/doctor/plugin'
+import { allowsServerPlugin, doctorPlugin } from '@main/services/plugins/builtinAgentPlugins'
 import { isEditablePromptSection } from '@shared/ai/agentPromptSections'
 import type { AgentEntity } from '@shared/data/api/schemas/agents'
 import { AGENT_WORKSPACE_TYPE, type AgentWorkspaceType } from '@shared/data/api/schemas/agentWorkspaces'
@@ -78,20 +74,15 @@ export async function buildDurablePrompt(pi: PiSdk, options: DurablePromptOption
     options.mcpInstructions,
     !options.channelLinked &&
     capabilities.hostTools?.doctor &&
-    allowsServerPlugin(doctorPlugin, [...options.disabledTools])
-      ? doctorPlugin.mcp.instructions()
+    allowsServerPlugin(doctorPlugin, doctorMcp, [...options.disabledTools])
+      ? doctorMcp.instructions()
       : undefined
   ]
     .filter(Boolean)
     .join('\n\n')
   const sealed = capabilities.environment === 'sealed'
   const isSystemWorkspace = options.workspaceType === AGENT_WORKSPACE_TYPE.SYSTEM
-  const role = agent.configuration?.builtin_role
-  const pluginDir = role && getBuiltinAgentPluginDirectory(role)
-  const bundledSkills =
-    role && pluginDir
-      ? enabledRoleSkills(loadBuiltinAgentDefinition(role)?.skills).map((name) => path.join(pluginDir, 'skills', name))
-      : []
+  const bundledSkills = piRoleSkillPaths(agent)
   const skillPaths = sealed ? bundledSkills : [...bundledSkills, ...options.skillPaths]
   const skills = pi.loadSkills({ cwd, agentDir, skillPaths, includeDefaults: false })
   const builder = new PromptBuilder()

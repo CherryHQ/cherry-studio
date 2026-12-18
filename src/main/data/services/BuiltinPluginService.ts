@@ -117,12 +117,6 @@ class BuiltinPluginService {
     return this.states.get(id) ?? { enabled: true, components: {} }
   }
 
-  signature() {
-    return [...this.states]
-      .filter(([, state]) => Object.keys(state.components).length)
-      .map(([id, state]) => [id, state.components])
-  }
-
   update(id: string, change: Change) {
     const state = application.get('DbService').withWriteTx((tx) => {
       if (change.kind === 'plugin') {

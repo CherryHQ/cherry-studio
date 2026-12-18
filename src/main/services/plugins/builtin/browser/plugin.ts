@@ -10,5 +10,5 @@ export const browserPlugin = {
   preference: 'app.browser.agent_control.enabled',
   skills: ['cherry-browser'],
   runtimeOnly: true,
-  mcp: { name: CHERRY_MCP_SERVER.AUTOMATION, tools: ['js', 'reset'] }
+  mcpServers: [{ key: 'mcp', name: CHERRY_MCP_SERVER.AUTOMATION, tools: ['js', 'reset'] }]
 } as const

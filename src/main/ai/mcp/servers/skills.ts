@@ -10,6 +10,7 @@ import { skillRelativePath, skillRoot, verifyMcpSkillFile } from '@main/ai/skill
 import { skillService } from '@main/ai/skills/SkillService'
 import { t } from '@main/i18n'
 import { withComponentPreferences } from '@main/services/plugins/builtin/mcpPreferences'
+import { skillManagerMcp } from '@main/services/plugins/builtin/skillManager/plugin'
 import { assertPluginEnabled, skillManagerPlugin, isBuiltinEnabled } from '@main/services/plugins/builtinAgentPlugins'
 import { remoteSkillTools } from '@shared/ai/tools/mcpSourcePolicy'
 import { resolveMcpSourceSkillAccess } from '@shared/ai/tools/mcpSourcePolicy'
@@ -38,7 +39,7 @@ function registerMarketplaceTools(server: McpServer, agentId: string) {
   const issuedInstallSources = new Set<string>()
 
   server.registerTool(
-    skillManagerPlugin.mcp.tools[0],
+    skillManagerMcp.tools[0],
     {
       title: 'Search skills',
       description:
@@ -98,7 +99,7 @@ function registerMarketplaceTools(server: McpServer, agentId: string) {
   )
 
   server.registerTool(
-    skillManagerPlugin.mcp.tools[1],
+    skillManagerMcp.tools[1],
     {
       title: 'Install skill',
       description:
@@ -145,7 +146,7 @@ function registerMarketplaceTools(server: McpServer, agentId: string) {
 }
 
 export function createSkillsServer(agentId: string, sessionId?: string): McpServer {
-  const server = new McpServer({ name: skillManagerPlugin.mcp.name, version: '1.0.0' })
+  const server = new McpServer({ name: skillManagerMcp.name, version: '1.0.0' })
   if (isBuiltinEnabled(skillManagerPlugin.id)) registerMarketplaceTools(server, agentId)
   if (sessionId) {
     const identity = {
@@ -289,5 +290,5 @@ export function createSkillsServer(agentId: string, sessionId?: string): McpServ
     )
   }
 
-  return withComponentPreferences(server, skillManagerPlugin.mcp.name)
+  return withComponentPreferences(server, skillManagerMcp.name)
 }

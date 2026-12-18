@@ -2783,6 +2783,32 @@ describe('buildClaudeCodeSessionSettings', () => {
     expect(settings.allowedTools).toContain('mcp__cherry-tools__web_search')
   })
 
+  it('rechecks approval on a warm connection even for an initially allowed tool', async () => {
+    mocks.getAgent.mockReturnValue({
+      id: 'agent-1',
+      type: 'claude-code',
+      model: 'anthropic::claude-sonnet',
+      mcps: [],
+      disabledTools: [],
+      configuration: {}
+    })
+    const settings = await buildClaudeCodeSessionSettings(
+      { id: 'session-1', agentId: 'agent-1', workspace: { type: 'user', path: '/workspace/project' } } as never,
+      {} as never
+    )
+    const tool = 'mcp__cherry-tools__web_search'
+    expect(settings.allowedTools).toContain(tool)
+    const guard = settings.hooks?.PreToolUse?.flatMap((group) => group.hooks).find(
+      (hook) => hook.name === 'toolGuardHook'
+    )
+    const invoke = () =>
+      guard?.({ hook_event_name: 'PreToolUse', tool_name: tool, tool_input: {} } as never, 'tool-use-1', {} as never)
+    mockBuiltinPlugins([], { 'builtin.web-search': { tools: { mcp: { web_search: { autoApprove: false } } } } })
+    expect(await invoke()).toMatchObject({ hookSpecificOutput: { permissionDecision: 'ask' } })
+    mockBuiltinPlugins([])
+    expect(await invoke()).toEqual({})
+  })
+
   // The kb_* tools are exposed from the resolved scope, so an unbound Agent still gets them from the
   // frozen composer selection alone — the guidance has to follow, or those results never get cited.
 

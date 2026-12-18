@@ -12,6 +12,7 @@ import { assertAgentDataDirectory } from '@main/ai/agents/agentDataDirectory'
 import { withAgentMemoryFileLock } from '@main/ai/agents/agentMemoryFileLock'
 import { isWin } from '@main/core/platform'
 import { withComponentPreferences } from '@main/services/plugins/builtin/mcpPreferences'
+import { memoryMcp } from '@main/services/plugins/builtin/memory/plugin'
 import { assertPluginEnabled, memoryPlugin } from '@main/services/plugins/builtinAgentPlugins'
 
 const logger = loggerService.withContext('McpServer:AgentMemory')
@@ -208,13 +209,13 @@ const MemoryInputSchema = z
 
 export function createAgentMemoryServer(ctx: MemoryToolContext): McpServer {
   const server = new McpServer(
-    { name: memoryPlugin.mcp.name, version: '1.0.0' },
+    { name: memoryMcp.name, version: '1.0.0' },
     {
-      instructions: ctx.instructions ?? memoryPlugin.mcp.instructions(ctx.agentDataPath)
+      instructions: ctx.instructions ?? memoryMcp.instructions(ctx.agentDataPath)
     }
   )
   server.registerTool(
-    memoryPlugin.mcp.tools[0],
+    memoryMcp.tools[0],
     {
       title: 'Manage memory',
       description:
@@ -232,5 +233,5 @@ export function createAgentMemoryServer(ctx: MemoryToolContext): McpServer {
       return { content: [{ type: 'text', text }] }
     }
   )
-  return withComponentPreferences(server, memoryPlugin.mcp.name)
+  return withComponentPreferences(server, memoryMcp.name)
 }

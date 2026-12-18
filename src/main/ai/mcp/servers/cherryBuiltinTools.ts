@@ -11,13 +11,10 @@ import { type KnowledgeToolsContext, hasKnowledgeAccess } from '@main/ai/mcp/ser
 import { cherryToolProviders } from '@main/services/plugins/builtin/cherryTools'
 import { withComponentPreferences } from '@main/services/plugins/builtin/mcpPreferences'
 import {
-  allowsMcpTool,
   builtinMcpGuidance,
-  sessionMcpPlugins,
-  sessionMcpInstructions,
+  resolveCherryMcp,
   enabledCherryToolPlugins
 } from '@main/services/plugins/builtinAgentPlugins'
-import { AGENT_CREATE_TOOL_NAME, ASSISTANT_CREATE_TOOL_NAME, CONFIG_UPDATE_TOOL_NAME } from '@shared/ai/builtinTools'
 
 export type CherryToolsOptions = AutonomyToolsContext &
   KnowledgeToolsContext &
@@ -28,31 +25,21 @@ export type CherryToolsOptions = AutonomyToolsContext &
   }
 
 function cherryToolInstructions(options: CherryToolsOptions, knowledgeAvailable: boolean) {
-  const base = sessionMcpInstructions(
-    options.disabledTools,
+  const { tools, instructions } = resolveCherryMcp(
+    options,
     knowledgeAvailable,
     options.trustedNotifyChannels.length > 0
   )
   if (options.resolvedGuidance !== undefined)
-    return [base, options.resolvedGuidance].filter(Boolean).join('\n\n') || undefined
-  const available = new Set<string>(
-    [
-      ...sessionMcpPlugins(options.disabledTools, options.genUiEnabled, options.trustedNotifyChannels.length > 0),
-      ...enabledCherryToolPlugins(options.disabledTools, knowledgeAvailable)
-    ].flatMap(({ mcp }) => mcp.tools.filter((tool) => allowsMcpTool(mcp, tool, options.disabledTools)))
-  )
-  if (!options.resourceCreateEnabled) {
-    available.delete(AGENT_CREATE_TOOL_NAME)
-    available.delete(ASSISTANT_CREATE_TOOL_NAME)
-  }
-  if (!options.selfConfigEnabled) available.delete(CONFIG_UPDATE_TOOL_NAME)
+    return [instructions, options.resolvedGuidance].filter(Boolean).join('\n\n') || undefined
+  const available = new Set(Object.values(tools).flat())
   const guidance = builtinMcpGuidance({
     referenceTool: (server, tool) => (server === 'cherry-tools' && available.has(tool) ? tool : undefined),
     channelLinked: options.channelLinked,
     includeKnowledgeCitations: knowledgeAvailable,
     genUiTool: available.has(GEN_UI_TOOL_NAME) ? GEN_UI_TOOL_NAME : undefined
   })
-  return [base, ...guidance.map(([, , text]) => text)].filter(Boolean).join('\n\n') || undefined
+  return [instructions, ...guidance.map(([, , text]) => text)].filter(Boolean).join('\n\n') || undefined
 }
 
 const sharedCherryBuiltinTaskStore = new InMemoryTaskStore()

@@ -9,5 +9,6 @@ export const codeMatePlugin = {
   id: 'builtin.code-mate',
   displayName: 'Code Mate',
   skills: cliSkills.map(({ folder }) => folder),
+  mcpServers: [],
   runtimeOnly: false
 } as const

@@ -25,6 +25,7 @@ import {
 } from '@main/ai/agents/agentConfigToolSchemas'
 import { type AssistantToolName, DEFAULT_ASSISTANT_TOOL_NAMES } from '@main/ai/toolApproval/assistantToolNames'
 import { compareLogFileNames, type LogFileName, parseLogFileName } from '@main/core/logger/logFileName'
+import { feedbackMcp } from '@main/services/plugins/builtin/feedback/plugin'
 import { withComponentPreferences } from '@main/services/plugins/builtin/mcpPreferences'
 import {
   managementPlugin,
@@ -764,7 +765,7 @@ export function createAssistantServer(
   const server = new McpServer(
     { name: 'assistant', version: '1.0.0' },
     {
-      instructions: names.has('prepare_diagnostic_report') ? feedbackPlugin.mcp.instructions : undefined
+      instructions: names.has('prepare_diagnostic_report') ? feedbackMcp.instructions : undefined
     }
   )
   for (const name of names) ASSISTANT_TOOLS[name](server, defaultModel)

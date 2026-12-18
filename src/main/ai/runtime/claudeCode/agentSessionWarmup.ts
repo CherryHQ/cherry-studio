@@ -22,6 +22,7 @@ import {
 } from '@main/ai/constants'
 import {
   type AgentNotificationContext,
+  builtinMcpContext,
   resolveAgentNotificationContext,
   resolveLinkedNotifyChannel
 } from '@main/ai/runtime/agentMcpServers'
@@ -29,13 +30,6 @@ import { getEffectiveAgentLanguage } from '@main/ai/utils/agentLanguage'
 import { resolveKnowledgeBaseScope } from '@main/ai/utils/knowledgeScope'
 import { encodeReasoningInvocation, resolveReasoningInvocation } from '@main/ai/utils/reasoningSerializers'
 import { createAiUsageCaptureContext, resolveUsageFreeQuota } from '@main/ai/utils/usageCapture'
-import {
-  automationPreferences,
-  genUiPlugin,
-  sessionMcpInstructions,
-  enabledServerPluginIds,
-  builtinComponentSignature
-} from '@main/services/plugins/builtinAgentPlugins'
 import {
   createAgentProxyEnvironmentFingerprint,
   isAgentProxyEnvironmentKey,
@@ -442,6 +436,7 @@ async function deriveConnectionConfigFromSnapshot(
     materialized ?? (await buildClaudeSkillScope(agent, cwd, notificationContext.sourceChannel !== null))
   const proxyEnvironmentFingerprint =
     materialized?.proxyEnvironmentFingerprint ?? (await deriveAgentProxyEnvironmentFingerprint(agent, routeFacts))
+  const knowledgeBaseIds = resolveKnowledgeBaseScope(agent.knowledgeBaseIds, selectedKnowledgeBaseIds)
   const rebuildFacts = {
     promptSuggestions: !headless && application.get('PreferenceService').get('agent.input.suggestions.enabled'),
     modelId: uniqueModelId,
@@ -472,11 +467,7 @@ async function deriveConnectionConfigFromSnapshot(
       materialized?.promptModelName !== undefined
         ? materialized.promptModelName
         : resolvePromptModelName(uniqueModelId, agent),
-    ...automationPreferences(),
-    enabledServerPlugins: enabledServerPluginIds(),
-    builtinComponentSignature: builtinComponentSignature(),
-    sessionMcpInstructions: sessionMcpInstructions(agent.disabledTools, true, notificationContext.channels.length > 0),
-    genUiEnabled: application.get('PreferenceService').get(genUiPlugin.preference),
+    builtinMcp: builtinMcpContext(agent, knowledgeBaseIds, notificationContext),
     builtinRole: agent.configuration?.builtin_role ?? null,
     bootstrapCompleted: agent.configuration?.bootstrap_completed ?? null,
     skills: [...skills].sort(),
@@ -487,7 +478,7 @@ async function deriveConnectionConfigFromSnapshot(
     proxyEnvironment: proxyEnvironmentFingerprint,
     disabledTools: [...(agent.disabledTools ?? [])].sort(),
     hideFileWriteTools: agent.configuration?.permission_mode === 'plan',
-    knowledgeBaseIds: resolveKnowledgeBaseScope(agent.knowledgeBaseIds, selectedKnowledgeBaseIds),
+    knowledgeBaseIds,
     mcp: materialized?.mcp ?? deriveMcpDefinitionFacts(agent.mcps),
     notificationContext
   }

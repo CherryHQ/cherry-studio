@@ -7,25 +7,18 @@ import { agentTaskRunService } from '@data/services/AgentTaskRunService'
 import { mcpServerService } from '@data/services/McpServerService'
 import { modelService } from '@data/services/ModelService'
 import { providerService } from '@data/services/ProviderService'
-import { resolveAgentCapabilities } from '@main/ai/agents/builtin/builtinAgentCapabilities'
 import { buildMcpInstructionsContext } from '@main/ai/mcp/serverInstructions'
 import {
   type McpServerSnapshotMap,
   type NotifyChannel,
+  builtinMcpContext,
   resolveAgentNotificationContext,
   resolveLinkedNotifyChannel
 } from '@main/ai/runtime/agentMcpServers'
-import { listPiSessionSkillSources } from '@main/ai/skills/piSessionSkills'
+import { listPiSessionSkillSources, piRoleSkillPaths } from '@main/ai/skills/piSessionSkills'
 import { skillService } from '@main/ai/skills/SkillService'
 import { getEffectiveAgentLanguage } from '@main/ai/utils/agentLanguage'
 import { resolveKnowledgeBaseScope } from '@main/ai/utils/knowledgeScope'
-import {
-  automationPreferences,
-  genUiPlugin,
-  sessionMcpInstructions,
-  enabledServerPluginIds,
-  builtinComponentSignature
-} from '@main/services/plugins/builtinAgentPlugins'
 import type { AgentEntity } from '@shared/data/api/schemas/agents'
 import type { AgentSessionEntity } from '@shared/data/api/schemas/agentSessions'
 import { type Model, parseUniqueModelId, type UniqueModelId } from '@shared/data/types/model'
@@ -103,13 +96,10 @@ export async function capturePiConnectionSnapshot(
   const catalog = application.get('McpCatalogService')
   const knowledgeBaseIds = resolveKnowledgeBaseScope(agent.knowledgeBaseIds, selectedKnowledgeBaseIds)
   const notificationContext = resolveAgentNotificationContext(sessionId, agent.id, linkedChannel)
+  const builtin = builtinMcpContext(agent, knowledgeBaseIds, notificationContext)
   const mcpInstructions =
     [
-      sessionMcpInstructions(
-        agent.disabledTools,
-        resolveAgentCapabilities(agent).allKnowledgeBases || knowledgeBaseIds.length > 0,
-        notificationContext.channels.length > 0
-      ),
+      builtin.instructions,
       buildMcpInstructionsContext(mcpServers.flatMap((server) => ('id' in server ? [server.id] : [])))
     ]
       .filter(Boolean)
@@ -139,17 +129,16 @@ export async function capturePiConnectionSnapshot(
           provider,
           model,
           apiKeys,
+          roleSkills: piRoleSkillPaths(agent),
           enabledSkills,
           workspaceSkillPaths,
-          mcpServers,
+          // The filtered catalog below captures enablement. Keep live approval choices out of the key.
+          mcpServers: mcpServers.map((server) => ('id' in server ? { ...server, toolSettings: undefined } : server)),
           mcpTools,
           mcpInstructions,
           linkedChannel,
           notificationContext,
-          ...automationPreferences(),
-          enabledServerPlugins: enabledServerPluginIds(),
-          builtinComponentSignature: builtinComponentSignature(),
-          genUiEnabled: application.get('PreferenceService').get(genUiPlugin.preference),
+          builtinTools: builtin.tools,
           knowledgeBaseIds,
           effectiveLanguage,
           modelTransport: 'gateway-objects'

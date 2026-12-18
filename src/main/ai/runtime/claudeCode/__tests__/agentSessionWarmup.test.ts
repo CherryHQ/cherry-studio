@@ -2031,6 +2031,22 @@ describe('deriveConnectionConfig', () => {
     ).toEqual(['language'])
   })
 
+  it('reuses a warm session for live approval changes but rebuilds for tool changes', async () => {
+    const signature = async () => (await deriveSignature()).rebuildSignature
+    const before = await signature()
+    mockBuiltinPlugins([], { 'builtin.web-search': { tools: { mcp: { web_search: { autoApprove: false } } } } })
+    expect(await signature()).toBe(before)
+    mockBuiltinPlugins([], { 'builtin.web-search': { tools: { mcp: { web_search: { enabled: false } } } } })
+    expect(await signature()).not.toBe(before)
+  })
+
+  it('ignores changes to unmounted knowledge and doctor tools', async () => {
+    const signature = async () => (await deriveSignature()).rebuildSignature
+    const before = await signature()
+    mockBuiltinPlugins(['builtin.cherry-doctor', 'builtin.knowledge-base'])
+    expect(await signature()).toBe(before)
+  })
+
   it.each(['builtin.artifacts', 'builtin.schedules'])('rebuilds a warm connection when %s is disabled', async (id) => {
     const enabled = await deriveSignature()
     mockBuiltinPlugins([id])
@@ -2045,11 +2061,7 @@ describe('deriveConnectionConfig', () => {
     mocks.preferenceGet.mockImplementation((key: string) => (key === 'chat.gen_ui.enabled' ? false : undefined))
     const off = await deriveSignature()
 
-    expect(
-      Object.keys(on.rebuildFactFingerprints).filter(
-        (name) => on.rebuildFactFingerprints[name] !== off.rebuildFactFingerprints[name]
-      )
-    ).toEqual(['genUiEnabled'])
+    expect(on.rebuildSignature).not.toBe(off.rebuildSignature)
   })
 
   it('picks up a lower task threshold on the next warm connection reconcile', async () => {
