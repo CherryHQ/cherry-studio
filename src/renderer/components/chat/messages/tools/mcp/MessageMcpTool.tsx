@@ -1,12 +1,13 @@
 import { ShieldCheck } from 'lucide-react'
 import type { ComponentPropsWithoutRef, FC } from 'react'
-import { memo, useEffect, useMemo, useRef, useState } from 'react'
+import { memo, use, useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Button, CircularProgress, Flex, Tooltip } from '@cherrystudio/ui'
 import { dataApiService } from '@data/DataApiService'
 import { useDataChange, useQuery } from '@data/hooks/useDataApi'
 import { loggerService } from '@logger'
+import { McpComposerContext } from '@renderer/components/mcp/McpComposerContext'
 import { McpTaskRespondDialog } from '@renderer/components/mcp/McpTaskRespondDialog'
 import { useCodeStyle } from '@renderer/hooks/useCodeStyle'
 import { useTimer } from '@renderer/hooks/useTimer'
@@ -74,6 +75,8 @@ const DetachedMcpTaskRow: FC<{ initial: DetachedMcpTaskRef }> = ({ initial }) =>
   useDataChange('/mcp-tasks/:id', () => void refetch(), {
     routeParams: { id: initial.taskId }
   })
+  const host = use(McpComposerContext)
+  const topicId = useOptionalMessageListTopicId()
   const [reviewDetail, setReviewDetail] = useState<McpTaskDetail | null>(null)
   const [busy, setBusy] = useState(false)
 
@@ -85,7 +88,12 @@ const DetachedMcpTaskRow: FC<{ initial: DetachedMcpTaskRef }> = ({ initial }) =>
     setBusy(true)
     try {
       const fresh = await dataApiService.get(`/mcp-tasks/${initial.taskId}`)
-      if (fresh && fresh.status === 'input_required') setReviewDetail(fresh)
+      if (!fresh || fresh.status !== 'input_required' || fresh.id !== initial.taskId) return
+      if (host && fresh.topicId && fresh.questionDigest) {
+        if (fresh.topicId === topicId) host.requestTask(fresh)
+        return
+      }
+      setReviewDetail(fresh)
     } catch (error) {
       logger.warn('Failed to inspect detached MCP task', error as Error)
     } finally {
