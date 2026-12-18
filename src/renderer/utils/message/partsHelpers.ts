@@ -9,6 +9,7 @@
  */
 
 import type { CherryMessagePart } from '@shared/data/types/message'
+import { hasRenderableAnswer as hasSharedRenderableAnswer } from '@shared/data/types/uiParts'
 import type { TranslationPartData } from '@shared/data/types/uiParts'
 
 /**
@@ -48,6 +49,17 @@ export function getReasoningFromParts(parts: CherryMessagePart[]): string {
  */
 export function hasTextParts(parts: CherryMessagePart[]): boolean {
   return parts.some((p) => p.type === 'text' && p.text.trim().length > 0)
+}
+
+/**
+ * Whether parts carry a user-visible answer (#19314). Delegates to the shared
+ * owner (`@shared/data/types/uiParts`) so the renderer retry eligibility
+ * matches the main-side guard and transactional reset. Non-empty text or any
+ * non-reasoning tool/file/visible-data part counts; reasoning alone and
+ * `step-start` / `source-*` / hidden `data-*` markers do not.
+ */
+export function hasRenderableAnswerParts(parts: CherryMessagePart[] | undefined): boolean {
+  return hasSharedRenderableAnswer(parts)
 }
 
 /**

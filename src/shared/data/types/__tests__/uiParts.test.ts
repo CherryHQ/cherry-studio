@@ -12,7 +12,9 @@ import {
   type DiagnosisResult,
   getKnowledgeBaseIdsFromParts,
   hasClearContextPart,
+  hasRenderableAnswer,
   isBlankUserTurn,
+  isReasoningWithoutAnswer,
   KnowledgeScopePartDataSchema,
   readCherryMeta,
   withCherryMeta,
@@ -176,6 +178,40 @@ describe('blank user turns', () => {
     expect(isBlankUserTurn({ role: 'assistant', status: 'success', parts: [] })).toBe(false)
     expect(isBlankUserTurn({ role: 'user', status: 'pending', parts: [] })).toBe(false)
     expect(isBlankUserTurn({ role: 'user', status: 'success', parts: [{ type: 'text' }] })).toBe(false)
+  })
+})
+
+describe('hasRenderableAnswer / isReasoningWithoutAnswer (#19314, #25868)', () => {
+  const part = (type: string, extra: Record<string, unknown> = {}): CherryMessagePart =>
+    ({ type, ...extra }) as unknown as CherryMessagePart
+
+  it('treats non-empty text as an answer', () => {
+    expect(hasRenderableAnswer([part('text', { text: 'answer' })])).toBe(true)
+  })
+
+  it('treats reasoning-only, empty and hidden-marker turns as blank', () => {
+    expect(hasRenderableAnswer([part('reasoning', { text: 'thought' })])).toBe(false)
+    expect(hasRenderableAnswer([])).toBe(false)
+    expect(hasRenderableAnswer(undefined)).toBe(false)
+    expect(hasRenderableAnswer([part('step-start')])).toBe(false)
+    expect(hasRenderableAnswer([part('source-url'), part('source-document')])).toBe(false)
+    expect(
+      hasRenderableAnswer([part('reasoning', { text: 'thought' }), part('step-start'), part('text', { text: '  ' })])
+    ).toBe(false)
+  })
+
+  it('treats tool and file parts as visible progress', () => {
+    expect(hasRenderableAnswer([part('tool-search'), part('reasoning', { text: 'thought' })])).toBe(true)
+    expect(hasRenderableAnswer([part('file')])).toBe(true)
+  })
+
+  it('detects reasoning-without-answer', () => {
+    expect(isReasoningWithoutAnswer([part('reasoning', { text: 'thought' })])).toBe(true)
+    expect(isReasoningWithoutAnswer([part('reasoning', { text: 'thought' }), part('step-start')])).toBe(true)
+    expect(isReasoningWithoutAnswer([part('reasoning', { text: 'thought' }), part('text', { text: 'answer' })])).toBe(
+      false
+    )
+    expect(isReasoningWithoutAnswer([part('text', { text: '' })])).toBe(false)
   })
 })
 
