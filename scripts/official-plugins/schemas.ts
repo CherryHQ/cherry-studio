@@ -1,58 +1,17 @@
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 
-import * as z from 'zod'
-
 import {
-  engines,
+  catalogSchema,
   extensionId,
   extensionSchema,
   namespace,
   nativeEntries,
   officialFieldsSchema,
-  pluginName,
-  releaseVersion,
   rootSchema,
   schemaBase
 } from '../../src/main/features/plugins/package/official/contracts'
 import { parseOfficialManifest } from '../../src/main/features/plugins/package/official/manifest'
-
-const digest = z.string().regex(/^[a-f0-9]{64}$/)
-const id = pluginName.meta({ allOf: [rootSchema.properties.name] })
-
-// The catalog describes the signed payload. Key selection and signature verification belong to the release verifier.
-const catalog = z.strictObject({
-  sequence: z.int().positive(),
-  expiresAt: z.int().positive().describe('UTC Unix time in seconds'),
-  releases: z.array(
-    z.strictObject({
-      pluginId: id,
-      version: releaseVersion,
-      channel: z.enum(['stable', 'preview']),
-      sourceSha: z.string().regex(/^[0-9a-f]{40}$/),
-      platform: z.enum([
-        'universal',
-        'darwin-arm64',
-        'darwin-x64',
-        'linux-x64',
-        'linux-arm64',
-        'win32-x64',
-        'win32-arm64'
-      ]),
-      engines,
-      capabilityDigest: digest,
-      assetUrl: z
-        .string()
-        .regex(
-          /^https:\/\/github\.com\/CherryHQ\/cherry-studio-plugins\/releases\/download\/cherry\.[a-z0-9.-]+-v[0-9][a-zA-Z0-9.-]*\/cherry\.[a-z0-9.-]+-[0-9][a-zA-Z0-9.-]*\.cherry$/
-        ),
-      length: z.int().positive(),
-      sha256: digest
-    })
-  ),
-  minimumSafeVersions: z.record(id, releaseVersion),
-  revocations: z.array(z.strictObject({ pluginId: id, sha256: digest }))
-})
 
 const baseExtension = {
   $schema: extensionId,
@@ -86,7 +45,7 @@ export function generateSchemas(): Map<string, string> {
   const files = {
     'extension.schema.json': extensionSchema,
     'plugin.schema.json': plugin,
-    'catalog.schema.json': { ...z.toJSONSchema(catalog, { io: 'input' }), $id: `${schemaBase}/catalog.schema.json` },
+    'catalog.schema.json': { ...catalogSchema, $id: `${schemaBase}/catalog.schema.json` },
     'examples/minimal.json': sample
   }
   const contents = Object.entries(files).map(([path, value]) => [path, JSON.stringify(value, null, 2) + '\n'] as const)
