@@ -16,6 +16,8 @@ Reuse existing skill rows and per-agent choices across upgrades. Resolve effecti
 
 Browser control, Computer Use and Gen UI each retain their existing setting. The plugin catalog and settings pages read and write the same preference so upgrades preserve user choices. Browser and computer control share the automation server and declare separate skills and tool groups. Gen UI remains subject to session and channel restrictions.
 
+Stable SQLite preset identities own built-in component settings by key. Main merges defaults with user overrides and exposes tool settings through DataApi. Session tools stay out of the external connection list. Drop the two unreleased plugin preference keys.
+
 ## Alternatives considered
 
 A separate scheduling endpoint would require migrating tool identities. Installing bundled code as an external archive would duplicate app resources and lose session context.
@@ -41,7 +43,9 @@ A separate scheduling endpoint would require migrating tool identities. Installi
 - AC17 — Each built-in declares its skills, tools and adapters. The host registers shared config and automation providers once, preserving tool identities, request authorization and resource paths. (verification: catalog, MCP, AI SDK)
 - AC18 — Plugin details independently disable bundled skills, MCP components and tools while retaining child preferences. External plugins keep installed server settings. (verification: PluginsSettings, Electron)
 - AC19 — Subsequent turns omit disabled tools and their guidance. Existing connections refuse disabled calls. Shared config and automation retain the other plugin’s authorized scope. (verification: cherryBuiltinTools, cherryAutonomyTools, automationRepl)
-- AC20 — Users can turn off default auto-approval. Claude, Pi and chat retain mandatory review and never grant broader authority through user preferences. (verification: builtinToolPolicy, registerBuiltinTools)
+- AC20 — Users can switch tool auto-approval in either direction while data scope and unattended authorization still apply. (verification: builtinToolPolicy, registerBuiltinTools)
+- AC21 — SQLite persists built-in plugin and component choices. Overrides survive preset updates and reset restores inheritance. (verification: BuiltinPluginService)
+- AC22 — Built-in and external MCP share a tool access API. Existing external settings survive and built-in tools mount once. (verification: McpServerService, PluginsSettings)
 
 ## Risks
 
