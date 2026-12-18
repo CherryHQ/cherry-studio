@@ -242,7 +242,7 @@ describe('knowledgeHandlers', () => {
 
   describe('/knowledge-bases/:id/items', () => {
     it('should pass cursor and type/group filters to knowledge item listing', async () => {
-      listKnowledgeItemsMock.mockResolvedValueOnce({
+      listKnowledgeItemsMock.mockReturnValueOnce({
         items: [],
         total: 0,
         nextCursor: undefined
@@ -267,7 +267,7 @@ describe('knowledgeHandlers', () => {
     })
 
     it('should pass null groupId root filters to knowledge item listing', async () => {
-      listKnowledgeItemsMock.mockResolvedValueOnce({
+      listKnowledgeItemsMock.mockReturnValueOnce({
         items: [],
         total: 0,
         nextCursor: undefined
@@ -325,7 +325,7 @@ describe('knowledgeHandlers', () => {
 
   describe('/knowledge-items/:id', () => {
     it('should delegate GET with the item id', async () => {
-      getKnowledgeItemByIdMock.mockResolvedValueOnce({ id: 'item-1' })
+      getKnowledgeItemByIdMock.mockReturnValueOnce({ id: 'item-1' })
 
       await expect(knowledgeHandlers['/knowledge-items/:id'].GET({ params: { id: 'item-1' } })).resolves.toEqual({
         id: 'item-1'
