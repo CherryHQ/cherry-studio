@@ -87,6 +87,7 @@ import {
   approvalRequiredRuntimeNames,
   ASK_USER_QUESTION_TOOL_NAME,
   CLAUDE_FILE_WRITE_TOOLS,
+  CROSS_SESSION_DELEGATION_HEADLESS_DENIAL,
   FILE_WRITE_PLAN_DENIAL,
   GLOBAL_INSTALL_PLAN_DENIAL,
   GLOBAL_INSTALL_UNATTENDED_DENIAL,
@@ -643,7 +644,7 @@ async function buildToolPermissions(
       if (delegationApproval === 'deny') {
         return {
           kind: 'deny' as const,
-          result: { behavior: 'deny', message: HEADLESS_INTERACTIVE_TOOL_DENIAL } satisfies PermissionResult
+          result: { behavior: 'deny', message: CROSS_SESSION_DELEGATION_HEADLESS_DENIAL } satisfies PermissionResult
         }
       }
       // Ordinary delegation is approved by PreToolUse. Reaching this callback means the SDK still
