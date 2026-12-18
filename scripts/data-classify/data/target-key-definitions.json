@@ -286,6 +286,13 @@
       "description": "Keep intermediate assistant text in the response lane while tools and reasoning remain folded (v2 new feature, no v1 source)"
     },
     {
+      "targetKey": "chat.message.show_header",
+      "type": "boolean",
+      "defaultValue": true,
+      "status": "classified",
+      "description": "Show the avatar, name, model and time above assistant messages (v2 new feature, no v1 source)"
+    },
+    {
       "targetKey": "chat.web_search.default_search_keywords_provider",
       "type": "PreferenceTypes.WebSearchProviderId",
       "defaultValue": "exa-mcp",

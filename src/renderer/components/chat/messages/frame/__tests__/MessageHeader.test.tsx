@@ -148,6 +148,24 @@ describe('MessageHeader', () => {
     expect(tool).toHaveFocus()
   })
 
+  it('drops only the avatar and name when the author is hidden', () => {
+    const message = createMessage('assistant', {
+      model: { id: 'gpt-5', name: 'GPT-5', provider: 'openai' },
+      messageSnapshot: { id: 'agent', name: 'Run author', emoji: '🐱' }
+    })
+    const props = { message, showModelIdentity: true, isGroupContextMessage: true, contentSlot: 'Reply' }
+    const { container, rerender } = render(<MessageHeader {...props} />)
+    expect(screen.getByText('Run author')).toBeVisible()
+    expect(screen.getAllByText('🐱')[0]).toBeVisible()
+
+    rerender(<MessageHeader {...props} showAuthor={false} />)
+    expect(screen.queryByText('Run author')).not.toBeInTheDocument()
+    expect(screen.queryByText('🐱')).not.toBeInTheDocument()
+    expect(screen.getByText('GPT-5')).toBeVisible()
+    expect(container.querySelector('.lucide-sparkle')).toBeInTheDocument()
+    expect(screen.getByText('Reply')).toBeVisible()
+  })
+
   it('updates historical author avatars and restores the snapshot after deletion', () => {
     const message = createMessage('assistant', {
       messageSnapshot: { id: 'agent-1', name: 'Original name', emoji: '🎓' }

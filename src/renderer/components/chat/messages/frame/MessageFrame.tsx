@@ -143,6 +143,13 @@ const MessageItemContent: FC<Omit<Props, 'messageParts'>> = ({
       : null
   const isUserBubbleMessage =
     messageStyle === 'bubble' && isUserMessage && !isMultiSelectMode && !isDeliveredAgentMessage && !mcpWakeup
+  const isAuthorHidden =
+    !renderConfig.showMessageHeader &&
+    messageStyle === 'bubble' &&
+    (isAssistantMessage || (isUserMessage && isMultiSelectMode))
+  // Side-by-side replies and selection still need the model, and deliveries their sender, to tell messages apart.
+  const isHeaderHidden =
+    isAuthorHidden && (isUserMessage ? !message.delivery : !isMultiSelectMode && !(isGrouped && showModelIdentity))
   const showAssistantFooterActions = showMenuBar && isAssistantMessage && message.isRunBoundary !== false
   const showUserFooterActions = showMenuBar && !isAssistantMessage && !isMultiSelectMode && !isUserBubbleMessage
   const keepAssistantFooterVisible = isLatestAssistantMessage || isMessageMenuOpen
@@ -398,8 +405,9 @@ const MessageItemContent: FC<Omit<Props, 'messageParts'>> = ({
           model={model}
           key={model ? createUniqueModelId(model.provider, model.id) : ''}
           isGroupContextMessage={isGroupContextMessage}
-          showModelIdentity={showModelIdentity}
-          showHeader={message.showHeader}
+          showModelIdentity={showModelIdentity || isAuthorHidden}
+          showHeader={isHeaderHidden ? false : message.showHeader}
+          showAuthor={!isAuthorHidden}
           contentSlot={plainMessageContent}
           footerSlot={userFooter ?? assistantFooter}
         />

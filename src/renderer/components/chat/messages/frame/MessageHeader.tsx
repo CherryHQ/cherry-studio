@@ -35,6 +35,8 @@ interface Props {
   isGroupContextMessage?: boolean
   showModelIdentity?: boolean
   showHeader?: boolean
+  /** Off drops the avatar column and the author name. The model, badges, and context mark stay in the header. */
+  showAuthor?: boolean
   actionsSlot?: ReactNode
   contentSlot?: ReactNode
   footerSlot?: ReactNode
@@ -156,6 +158,7 @@ const MessageHeader: FC<Props> = memo(
     isGroupContextMessage,
     showModelIdentity = false,
     showHeader = true,
+    showAuthor = true,
     actionsSlot,
     contentSlot,
     footerSlot
@@ -256,7 +259,7 @@ const MessageHeader: FC<Props> = memo(
     return (
       <div
         className={`${showHeader ? 'message-header' : 'message-continuation'} group/header relative flex gap-2.5 ${hasBodySlot ? 'mb-0 items-start' : 'mb-2 items-center'}`}>
-        {!showHeader ? (
+        {!showAuthor ? null : !showHeader ? (
           <span aria-hidden className="w-9 shrink-0" />
         ) : message.role === 'system' ? (
           <MessageAvatarFrame className="bg-muted text-muted-foreground">
@@ -277,13 +280,15 @@ const MessageHeader: FC<Props> = memo(
           className={hasBodySlot ? 'message-body-column flex min-h-0 min-w-0 flex-1 flex-col' : 'flex min-w-0 flex-1'}>
           {showHeader && (
             <div key="identity" className="flex w-full min-w-0 items-center gap-1.5">
-              <span
-                className="truncate text-[14.5px] leading-5 font-semibold"
-                style={{
-                  color: isBubbleStyle && theme === 'dark' ? 'white' : 'var(--foreground)'
-                }}>
-                {username}
-              </span>
+              {showAuthor && (
+                <span
+                  className="truncate text-[14.5px] leading-5 font-semibold"
+                  style={{
+                    color: isBubbleStyle && theme === 'dark' ? 'white' : 'var(--foreground)'
+                  }}>
+                  {username}
+                </span>
+              )}
               {!isAssistantMessage && delivery && <AgentSessionDeliveryBadge delivery={delivery} />}
               {isAssistantMessage && message.turnOrigin?.kind === 'goal-round' && (
                 <GoalRoundBadge round={message.turnOrigin.round} />
@@ -325,7 +330,7 @@ const MessageHeader: FC<Props> = memo(
           {contentSlot && (
             <div
               key="body"
-              className={`message-body-content min-h-0 max-w-full min-w-0 flex-1 ${showHeader ? 'mt-2' : ''}`}>
+              className={`message-body-content min-h-0 max-w-full min-w-0 flex-1 ${showHeader ? 'mt-2' : isMultiSelectMode ? 'pr-8' : ''}`}>
               {contentSlot}
             </div>
           )}

@@ -65,14 +65,24 @@ const mocks = vi.hoisted(() => ({
     </div>
   )),
   MessageErrorBoundary: vi.fn(({ children }: { children: ReactNode }) => <>{children}</>),
-  MessageHeader: vi.fn(({ contentSlot, footerSlot }: ComponentProps<typeof MessageHeaderComponent>) => (
-    <div className="message-header">
-      <div className="message-body-column">
-        {contentSlot && <div className="message-body-content">{contentSlot}</div>}
-        {footerSlot && <div className="message-footer-slot">{footerSlot}</div>}
+  MessageHeader: vi.fn(
+    ({
+      contentSlot,
+      footerSlot,
+      showHeader = true,
+      showAuthor = true,
+      showModelIdentity
+    }: ComponentProps<typeof MessageHeaderComponent>) => (
+      <div className="message-header">
+        {showHeader && showAuthor && <div data-testid="message-author" />}
+        {showHeader && showModelIdentity && <div data-testid="message-model" />}
+        <div className="message-body-column">
+          {contentSlot && <div className="message-body-content">{contentSlot}</div>}
+          {footerSlot && <div className="message-footer-slot">{footerSlot}</div>}
+        </div>
       </div>
-    </div>
-  )),
+    )
+  ),
   MessageMenuBar: vi.fn((props: ComponentProps<typeof MessageMenuBarComponent>) => (
     <div className="message-menubar" data-message-id={props.message.id}>
       menubar
@@ -236,6 +246,7 @@ vi.mock('../MessageListProvider', () => ({
       thoughtAutoCollapse: true,
       mathEnableSingleDollar: false,
       showMessageOutline: settings.showMessageOutline,
+      showMessageHeader: settings.showMessageHeader ?? true,
       multiModelMessageStyle: settings.multiModelMessageStyle,
       multiModelGridColumns: settings.gridColumns,
       multiModelGridPopoverTrigger: settings.gridPopoverTrigger
@@ -314,6 +325,15 @@ const setElementSize = (
       writable: true
     })
   }
+}
+
+interface HeaderCase {
+  messageStyle?: 'bubble' | 'plain'
+  replies: number
+  layout?: 'fold' | 'horizontal' | 'vertical'
+  selecting?: boolean
+  authors: number
+  models: number
 }
 
 describe('MessageGroup', () => {
@@ -400,6 +420,36 @@ describe('MessageGroup', () => {
     mocks.messageListSelection.mockReturnValue(undefined)
     rerender(<MessageGroup messages={messages} partsByMessageId={parts} captureMode />)
     expect(screen.getAllByTestId('message-parts-content')).toHaveLength(2)
+  })
+
+  it.each<[string, HeaderCase]>([
+    ['a single reply', { replies: 1, authors: 0, models: 0 }],
+    ['a plain-style reply', { messageStyle: 'plain', replies: 1, authors: 1, models: 1 }],
+    ['folded model replies', { replies: 2, layout: 'fold', authors: 0, models: 0 }],
+    ['side-by-side model replies', { replies: 2, authors: 0, models: 2 }],
+    ['stacked model replies', { replies: 2, layout: 'vertical', authors: 0, models: 2 }],
+    ['a selectable reply', { replies: 1, selecting: true, authors: 0, models: 1 }],
+    ['selectable folded replies', { replies: 2, layout: 'fold', selecting: true, authors: 0, models: 2 }],
+    ['a selectable plain-style reply', { messageStyle: 'plain', replies: 1, selecting: true, authors: 1, models: 1 }]
+  ])('with message headers off, identifies %s', (_name, headerCase) => {
+    const { messageStyle = 'bubble', replies, layout = 'horizontal', selecting = false, authors, models } = headerCase
+    mocks.settings.mockReturnValue({
+      ...mocks.settings(),
+      messageStyle,
+      multiModelMessageStyle: layout,
+      showMessageHeader: false
+    })
+    mocks.messageListSelection.mockReturnValue({ isMultiSelectMode: selecting, selectedMessageIds: [] })
+
+    render(
+      <MessageGroup
+        messages={Array.from({ length: replies }, (_, index) => createMessage(`reply-${index}`, index, layout))}
+      />
+    )
+
+    expect(screen.getAllByTestId('message-parts-content')).toHaveLength(replies)
+    expect(screen.queryAllByTestId('message-author')).toHaveLength(authors)
+    expect(screen.queryAllByTestId('message-model')).toHaveLength(models)
   })
 
   it('renders a clear-context divider and routes clicks through the injected action', () => {
