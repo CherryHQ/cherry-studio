@@ -1,4 +1,4 @@
-import { Blocks, Bot, Code2, Import, Loader2, RefreshCw, Terminal, Wind } from 'lucide-react'
+import { Blocks, Bot, Check, Code2, Import, Loader2, RefreshCw, Terminal, Wind } from 'lucide-react'
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
@@ -151,6 +151,8 @@ interface ScanCandidateRowProps {
   description?: string
   detailPath?: string
   warningNote?: string
+  /** Shows a faint check instead of the import action. */
+  imported?: boolean
   statusBadge?: string | null
   importing: boolean
   disabled?: boolean
@@ -166,12 +168,14 @@ function ScanCandidateRow({
   description,
   detailPath,
   warningNote,
+  imported = false,
   statusBadge,
   importing,
   disabled,
   importLabel,
   onImport
 }: ScanCandidateRowProps) {
+  const { t } = useTranslation()
   return (
     <div
       role="listitem"
@@ -190,7 +194,16 @@ function ScanCandidateRow({
         </div>
       </div>
 
-      {statusBadge ? (
+      {imported ? (
+        <Tooltip content={t('library.system_skill.imported')} asChild>
+          <span
+            role="img"
+            aria-label={t('library.system_skill.imported')}
+            className="flex size-7 shrink-0 items-center justify-center text-foreground-tertiary">
+            <Check className="size-4" aria-hidden />
+          </span>
+        </Tooltip>
+      ) : statusBadge ? (
         <Badge
           variant="secondary"
           className="shrink-0 border-0 bg-secondary px-2 py-0.5 text-xs font-normal text-muted-foreground">
@@ -529,7 +542,7 @@ export function ExtensionsScanPage() {
                     sources={plugin.placements.map((placement) => placement.sourceName)}
                     description={plugin.description}
                     detailPath={plugin.directoryPath}
-                    statusBadge={plugin.status === 'installed' ? t('library.system_skill.imported') : null}
+                    imported={plugin.status === 'installed'}
                     importing={importingPluginId === plugin.id}
                     disabled={importingPluginId !== null || pendingPluginReview !== null || confirmingPluginReview}
                     importLabel={t('library.system_skill.import')}
@@ -540,12 +553,6 @@ export function ExtensionsScanPage() {
             ) : activeTab === 'skills' ? (
               <ScanCategoryList title={t('settings.skills.title')}>
                 {skills.map((skill) => {
-                  const statusLabel =
-                    skill.status === 'conflict'
-                      ? t('library.system_skill.conflict')
-                      : skill.status !== 'available'
-                        ? t('library.system_skill.imported')
-                        : null
                   return (
                     <ScanCandidateRow
                       key={skill.id}
@@ -558,7 +565,8 @@ export function ExtensionsScanPage() {
                       sources={skill.placements.map((placement) => placement.sourceName)}
                       description={skill.description}
                       detailPath={skill.directoryPath}
-                      statusBadge={statusLabel}
+                      imported={skill.status !== 'available' && skill.status !== 'conflict'}
+                      statusBadge={skill.status === 'conflict' ? t('library.system_skill.conflict') : null}
                       importing={importingSkillIds.has(skill.id)}
                       importLabel={t('library.system_skill.import')}
                       onImport={() => void handleImportSkill(skill)}
@@ -583,7 +591,7 @@ export function ExtensionsScanPage() {
                           })
                         : undefined
                     }
-                    statusBadge={candidate.status === 'installed' ? t('library.system_skill.imported') : null}
+                    imported={candidate.status === 'installed'}
                     importing={importingMcpIds.has(candidate.id)}
                     importLabel={t('library.system_skill.import')}
                     onImport={() => void handleImportMcp(candidate)}
