@@ -22,6 +22,8 @@ Host-submitted PowerShell commands capture their final status inside `Invoke-Exp
 
 PowerShell reports the prompt boundary before PSReadLine starts reading. Whole-command admission waits for a separate, prompt-fenced readiness marker from the native `PowerShell.OnIdle` event after PSReadLine verifies an empty editor buffer. This event runs after the reader's idle timeout, not a Host sleep. A late readiness marker cannot clear a user edit or authorize a different prompt. The original prompt marker still anchors the terminal's visible prompt correctly.
 
+At each prompt, Bash, zsh and PowerShell report an empty job table when they can verify one. PowerShell ignores completed, failed and stopped jobs. The close action uses this snapshot until the next prompt. Jobs that finish in the meantime can still trigger confirmation. Detached processes outside the shell's job table are invisible to this check.
+
 Verified prompt, cwd and command markers carry a per-process nonce and sequence. The Host removes those markers before capture and VT parsing. ANSI colors are emitted by the shell and applications, parsed by Ghostty and drawn by Canvas.
 
 Zsh preexec and PowerShell's console-read-line hook also report complete command text as bounded base64 metadata. PowerShell delegates to the existing `PSConsoleHostReadLine` function and observes its accepted result, including commands omitted from history. Invalid UTF-8, malformed encoding or over-limit metadata leaves that command unavailable for Run again. Bash commands submitted through the Host retain their admitted text; interactive Bash command text remains unavailable rather than being inferred from `BASH_COMMAND` or screen contents. These hooks do not replace the user's editor or syntax highlighting.
