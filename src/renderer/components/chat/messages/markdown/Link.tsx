@@ -99,6 +99,19 @@ function MarkdownFileLink({
   )
 }
 
+function parseNavigationHref(href: string): { path: string; query?: Record<string, string> } {
+  const queryIndex = href.indexOf('?')
+  if (queryIndex === -1) return { path: href }
+
+  const path = href.slice(0, queryIndex)
+  const rawSearch = href.slice(queryIndex + 1)
+  const hashIndex = rawSearch.indexOf('#')
+  const search = hashIndex === -1 ? rawSearch : rawSearch.slice(0, hashIndex)
+  const params = search ? new URLSearchParams(search) : null
+  const query = params && params.size > 0 ? Object.fromEntries(params) : undefined
+  return { path, query }
+}
+
 const Link: React.FC<LinkProps> = (props) => {
   const openExternalUrl = useOptionalMarkdownActions()?.openExternalUrl
   const citationData = useMemo(() => {
@@ -124,11 +137,7 @@ const Link: React.FC<LinkProps> = (props) => {
   }
 
   if (props.href && isKnownNavigationPath(props.href)) {
-    const index = props.href.indexOf('?')
-    const path = index === -1 ? props.href : props.href.slice(0, index)
-    const search = index === -1 ? '' : props.href.slice(index + 1)
-    const query = search ? Object.fromEntries(new URLSearchParams(search)) : undefined
-    return <NavigateToolInline input={{ path, query }}>{props.children}</NavigateToolInline>
+    return <NavigateToolInline input={parseNavigationHref(props.href)}>{props.children}</NavigateToolInline>
   }
 
   // 包含<sup>标签表示是一个引用链接。
