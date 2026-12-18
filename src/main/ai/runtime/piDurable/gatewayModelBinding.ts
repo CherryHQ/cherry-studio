@@ -5,11 +5,18 @@ import type { ModelRuntime } from '@earendil-works/pi-coding-agent'
 
 import { application } from '@application'
 import { loggerService } from '@logger'
+import {
+  autoAgentConversationId,
+  isCherryCloudAutoAddress,
+  measureAutoTurnBody,
+  routeCherryCloudAutoTurn
+} from '@main/ai/cherryCloudAuto/autoTurn'
 import { getPiTraceContext } from '@main/ai/observability'
 import type { RecoverableModelTransportFailure } from '@main/ai/runtime/aiSdk'
+import type { GatewayAutoAttempt } from '@main/features/apiGateway/gatewayRequest'
 import { resolveGatewayModelAddress } from '@main/features/apiGateway/utils/models'
 import { isPiCompatibleModel, mapEndpointToPiApi } from '@shared/ai/piModelCompatibility'
-import { ENDPOINT_TYPE, MODALITY, type Model, MODEL_CAPABILITY } from '@shared/data/types/model'
+import { ENDPOINT_TYPE, MODALITY, type Model, MODEL_CAPABILITY, parseUniqueModelId } from '@shared/data/types/model'
 import type { Provider } from '@shared/data/types/provider'
 import type { RetryPartData } from '@shared/data/types/uiParts'
 import { formatGatewayModelId } from '@shared/utils/apiGateway'
@@ -32,6 +39,15 @@ import {
 
 const OBJECT_TRANSPORT_API_KEY = 'cherry-object-transport'
 
+type PiStreamSimple = NonNullable<Parameters<ModelRuntime['registerProvider']>[1]['streamSimple']>
+type BindingInput = Pick<AgentRuntimeConnectInput, 'sessionId' | 'reasoningEffort' | 'serviceTier' | 'fastMode'>
+interface BindingOptions {
+  nativeProviders?: readonly [string, ...string[]]
+  transportFailures?: WeakMap<AssistantMessage, RecoverableModelTransportFailure>
+  /** The Cherry Cloud Auto attempt every call of this binding reports to. */
+  autoAttempt?: GatewayAutoAttempt
+}
+
 /**
  * Size that `read` fits file images to before they enter the transcript. Every later turn replays them, so
  * pi's 4.5 MiB default fills a 32 MiB gateway body in about seven reads. Tightened to 1 MiB raw (~1.33 MiB
@@ -48,16 +64,13 @@ export const PI_TOOL_IMAGE_RESIZE = {
 
 /** Native Pi protocols target Cherry's internal gateway; Cherry retains provider credentials and billing. */
 export async function createPiGatewayModelBinding(
-  input: Pick<AgentRuntimeConnectInput, 'sessionId' | 'reasoningEffort' | 'serviceTier' | 'fastMode'>,
+  input: BindingInput,
   provider: Provider,
   model: Model,
   onUsage?: (usage: Usage, nativeSessionId: string | undefined, responseId?: string) => void,
   sharedModels?: ModelRuntime,
   onRetry?: (event: RetryPartData, nativeSessionId: string) => void,
-  bindingOptions?: {
-    nativeProviders?: readonly [string, ...string[]]
-    transportFailures?: WeakMap<AssistantMessage, RecoverableModelTransportFailure>
-  }
+  bindingOptions?: BindingOptions
 ): Promise<{
   modelRuntime: ModelRuntime
   model: NonNullable<ReturnType<ModelRuntime['getModel']>>
@@ -79,7 +92,7 @@ export async function createPiGatewayModelBinding(
   const adapterFamily = endpointType ? provider.endpointConfigs?.[endpointType]?.adapterFamily : undefined
   const api = mapEndpointToPiApi(endpointType, adapterFamily) ?? 'openai-completions'
   const gateway = application.get('ApiGatewayService')
-  const { nativeProviders, transportFailures } = bindingOptions ?? {}
+  const { nativeProviders, transportFailures, autoAttempt } = bindingOptions ?? {}
   const modelId = formatGatewayModelId(provider.id, getRawModelId(model))
   const modalities: ('text' | 'image')[] = ['text']
   if (
@@ -146,6 +159,19 @@ export async function createPiGatewayModelBinding(
             ? needsPlainToolReasoning(target.endpoint.endpointType, target.current.model)
             : true
           const pending = getPendingPiReplay(context, { targetRequiresPlainReasoning })
+          // A pending tool continuation stays on the real model that started it.
+          if (!pending && isCherryCloudAutoAddress(model.id)) {
+            await streamCherryCloudAuto({
+              input,
+              context,
+              options,
+              output,
+              modelRuntime,
+              onRetry,
+              ...(transportFailures && { transportFailures })
+            })
+            return
+          }
           if (pending && pending.model !== model.id) {
             const origin = await resolveGatewayModelAddress(pending.model, true).catch(() => {
               throw new ToolContinuationRouteError()
@@ -178,6 +204,7 @@ export async function createPiGatewayModelBinding(
             objectTransports: gateway.createAgentObjectTransports({
               ...input,
               replayRouteId: routeId,
+              autoAttempt,
               ...(model.api === 'google-generative-ai' && {
                 omitGeminiSignaturesFor: getForeignPiToolOrdinals(context, routeId)
               }),
@@ -254,4 +281,77 @@ export async function createPiGatewayModelBinding(
   const registered = modelRuntime.getModel(providerName, modelId)
   if (!registered) throw new Error(`Pi gateway model ${modelId} was not registered`)
   return { modelRuntime, model: registered, ...(onRetry && { onRetry }) }
+}
+
+/**
+ * Answers one Pi step under Cherry Cloud Auto: binds the routed real model for the step, so replay routes and
+ * signatures follow the model that actually answers, and moves to the next model when the gateway reports a
+ * failure before the first content that the policy moves on from.
+ */
+async function streamCherryCloudAuto(args: {
+  input: BindingInput
+  context: Parameters<PiStreamSimple>[1]
+  options: Parameters<PiStreamSimple>[2]
+  output: ReturnType<PiStreamSimple>
+  modelRuntime: ModelRuntime
+  onRetry?: (event: RetryPartData, nativeSessionId: string) => void
+  transportFailures?: WeakMap<AssistantMessage, RecoverableModelTransportFailure>
+}): Promise<void> {
+  const route = await routeCherryCloudAutoTurn({
+    conversationId: autoAgentConversationId(args.input.sessionId),
+    agent: true,
+    content: measureAutoTurnBody(args.context),
+    usesTools: args.context.messages.some((message) => message.role === 'system' && !!message.toolsAdded?.length),
+    reasoningEffort: args.input.reasoningEffort,
+    maxOutputTokens: args.options?.maxTokens
+  })
+  const attempts = [route.uniqueModelId, ...route.fallbackModelIds]
+  for (const [index, uniqueModelId] of attempts.entries()) {
+    const { providerId, modelId } = parseUniqueModelId(uniqueModelId)
+    const target = await resolveGatewayModelAddress(formatGatewayModelId(providerId, modelId), true)
+    let switched = false
+    const binding = await createPiGatewayModelBinding(
+      args.input,
+      target.provider,
+      target.model,
+      undefined,
+      args.modelRuntime,
+      args.onRetry,
+      {
+        ...(args.transportFailures && { transportFailures: args.transportFailures }),
+        autoAttempt: {
+          canSwitch: (failure) => {
+            switched = index < attempts.length - 1 && route.shouldSwitchModel(failure)
+            return switched
+          },
+          started: () => route.commit(uniqueModelId)
+        }
+      }
+    )
+    const stream = binding.modelRuntime.streamSimple(binding.model, args.context, args.options)
+    // Hold events until the attempt either answers or is abandoned, so a switched attempt leaves no trace.
+    const held: Parameters<ReturnType<PiStreamSimple>['push']>[0][] = []
+    let flowing = false
+    for await (const event of stream) {
+      if (flowing) {
+        args.output.push(event)
+        continue
+      }
+      if (switched) break
+      held.push(event)
+      if (event.type === 'start') continue
+      flowing = true
+      for (const heldEvent of held) args.output.push(heldEvent)
+    }
+    if (switched) {
+      loggerService.withContext('PiGatewayModelBinding').info('Cherry Cloud Auto moves a Pi step to the next model', {
+        sessionId: args.input.sessionId,
+        failedModel: uniqueModelId,
+        nextModel: attempts[index + 1]
+      })
+      continue
+    }
+    args.output.end(await stream.result())
+    return
+  }
 }

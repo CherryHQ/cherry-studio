@@ -32,7 +32,20 @@ export interface AgentGatewayContext {
   fastMode: boolean
   onRetryEvent?: (event: RetryPartData) => void
   onModelTransportFailure?: (failure: RecoverableModelTransportFailure) => void
+  /** The Cherry Cloud Auto attempt this step belongs to, when the Agent routed Auto itself. */
+  autoAttempt?: GatewayAutoAttempt
   resolveUsage(responseId: string): InProcessUsageContext | undefined
+}
+
+/** How one gateway start reports on its Cherry Cloud Auto attempt. */
+export interface GatewayAutoAttempt {
+  /**
+   * Whether a failure before the first content moves to the next model. `modelAddress` is the model the step
+   * actually called, which a pinned tool continuation can make differ from the routed one.
+   */
+  canSwitch(failure: unknown, modelAddress: string): boolean
+  /** Records the model that started answering. */
+  started(modelAddress: string): void
 }
 
 /**

@@ -14,6 +14,8 @@ import { CHERRY_CLOUD_PROVIDER_ID } from '@shared/data/presets/cherryai'
 import { createUniqueModelId, ENDPOINT_TYPE, parseUniqueModelId, type UniqueModelId } from '@shared/data/types/model'
 import type { CherryCloudAutoProfile } from '@shared/ipc/schemas/cherryCloud'
 import type { ReasoningEffortOption } from '@shared/types/aiSdk'
+import { formatGatewayModelId } from '@shared/utils/apiGateway'
+import { stripClaudeContextMarker } from '@shared/utils/model'
 
 import { autoChoiceStore } from './choiceStore'
 import { createAutoFirstContentGate, shouldAutoFallBack } from './fallback'
@@ -22,18 +24,41 @@ import { type AutoModelSpec, type AutoReasoning, buildAutoTurnPlan, nextAutoChoi
 /** The virtual model a user selects for Auto; it never reaches the Cloud API. */
 export const CHERRY_CLOUD_AUTO_MODEL_ID = createUniqueModelId(CHERRY_CLOUD_PROVIDER_ID, 'auto')
 
+const AUTO_GATEWAY_ADDRESS = formatGatewayModelId(CHERRY_CLOUD_PROVIDER_ID, 'auto')
+
+/** Whether a gateway address (`providerId:apiModelId`, optionally with Claude Code's context marker) names Auto. */
+export function isCherryCloudAutoAddress(address: string): boolean {
+  return stripClaudeContextMarker(address) === AUTO_GATEWAY_ADDRESS
+}
+
+/** The stickiness key of an Agent session, kept apart from chat topic ids. */
+export function autoAgentConversationId(agentSessionId: string): string {
+  return `agent-session:${agentSessionId}`
+}
+
+const IMAGE_NODE_TYPES = new Set(['image', 'image_url', 'input_image'])
+// Shorter strings are text even when they look like base64; longer base64 or data URLs are media bytes.
+const MEDIA_STRING_MIN_LENGTH = 1_000
+const BASE64 = /^[A-Za-z0-9+/=\s]+$/
+
 const SUPPORTED_ENDPOINTS: ReadonlySet<string> = new Set([
   ENDPOINT_TYPE.ANTHROPIC_MESSAGES,
   ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS
 ])
 
+/** The size and media of what a turn sends, as far as routing needs it. */
+export interface AutoTurnContent {
+  /** Estimated input tokens. */
+  inputTokens: number
+  sendsImages: boolean
+}
+
 export interface AutoTurnInput {
+  /** Keys the conversation's stickiness; distinct namespaces must not collide. */
   conversationId: string
   /** `agent` for agent turns; otherwise derived from whether the turn runs tools. */
   agent: boolean
-  /** UI messages or model messages, as the request carries them. */
-  messages: ReadonlyArray<unknown> | undefined
-  prompt: string | undefined
+  content: AutoTurnContent
   usesTools: boolean
   reasoningEffort: ReasoningEffortOption | undefined
   maxOutputTokens: number | undefined
@@ -46,6 +71,8 @@ export interface AutoTurnRoute {
   fallbackModelIds: UniqueModelId[]
   /** Whether a failed attempt may move to the next model under the policy. */
   shouldSwitchModel: (error: unknown) => boolean
+  /** Records the model that answered as the conversation's Auto choice. */
+  commit: (uniqueModelId: UniqueModelId) => void
   /** Locks an attempt at its first content and records it as the conversation's Auto choice. */
   wrapAttempt: (model: LanguageModelV3, uniqueModelId: UniqueModelId) => LanguageModelV3
 }
@@ -74,6 +101,43 @@ function partTokens(part: MessagePart): number {
   if (typeof part.text === 'string') return tokenxTokenizer.count(part.text)
   const payload = [part.input, part.output].filter((value) => value !== undefined)
   return payload.length ? tokenxTokenizer.count(JSON.stringify(payload)) : 0
+}
+
+/** Measures UI or model messages plus an optional prompt, leaving media bytes out. */
+export function measureAutoTurnMessages(
+  messages: ReadonlyArray<unknown> | undefined,
+  prompt: string | undefined
+): AutoTurnContent {
+  const parts = (messages ?? []).flatMap(partsOf)
+  return {
+    inputTokens: parts.reduce((total, part) => total + partTokens(part), 0) + tokenxTokenizer.count(prompt ?? ''),
+    sendsImages: parts.some(isImagePart)
+  }
+}
+
+function isImageNode(node: Record<string, unknown>): boolean {
+  if (typeof node.type === 'string' && IMAGE_NODE_TYPES.has(node.type)) return true
+  // Gemini inline data carries no type, only a MIME type.
+  return typeof node.mimeType === 'string' && node.mimeType.startsWith('image/')
+}
+
+/**
+ * Measures a wire request body or an agent context in any dialect, including system prompt and tool
+ * definitions, without media bytes.
+ */
+export function measureAutoTurnBody(params: unknown): AutoTurnContent {
+  let sendsImages = false
+  const text = JSON.stringify(params, (_key, value: unknown) => {
+    if (typeof value === 'string') {
+      const media = value.length > MEDIA_STRING_MIN_LENGTH && (value.startsWith('data:') || BASE64.test(value))
+      return media ? '' : value
+    }
+    if (value && typeof value === 'object' && !Array.isArray(value) && isImageNode(value as Record<string, unknown>)) {
+      sendsImages = true
+    }
+    return value
+  })
+  return { inputTokens: tokenxTokenizer.count(text ?? ''), sendsImages }
 }
 
 function reasoningNeed(effort: ReasoningEffortOption | undefined): AutoReasoning {
@@ -123,19 +187,16 @@ export async function routeCherryCloudAutoTurn(input: AutoTurnInput): Promise<Au
 
   const identity = service.getCurrentScopeId()
   const entitled = new Set<string>(sync.entitledModelIds)
-  const messages = input.messages ?? []
-  const parts = messages.flatMap(partsOf)
   const plan = buildAutoTurnPlan(
     policy,
     {
       profile: profileFor(input),
-      sendsImages: parts.some(isImagePart),
+      sendsImages: input.content.sendsImages,
       // Other attachments go as text when a model cannot read them natively, so they add no hard need.
       sendsFiles: false,
       usesTools: input.usesTools,
       reasoning: reasoningNeed(input.reasoningEffort),
-      inputTokens:
-        parts.reduce((total, part) => total + partTokens(part), 0) + tokenxTokenizer.count(input.prompt ?? ''),
+      inputTokens: input.content.inputTokens,
       maxOutputTokens: input.maxOutputTokens
     },
     {
@@ -148,21 +209,19 @@ export async function routeCherryCloudAutoTurn(input: AutoTurnInput): Promise<Au
   const [first, ...rest] = plan.attempts.map((modelId) => createUniqueModelId(CHERRY_CLOUD_PROVIDER_ID, modelId))
   if (!first) throw new ModelUnavailableError('No Cherry Cloud Auto model meets this request')
 
+  const commit = (uniqueModelId: UniqueModelId) =>
+    autoChoiceStore.set(
+      identity,
+      input.conversationId,
+      nextAutoChoice(policy, plan, parseUniqueModelId(uniqueModelId).modelId)
+    )
   return {
     uniqueModelId: first,
     fallbackModelIds: rest,
     shouldSwitchModel: (error) => shouldAutoFallBack(policy, error),
+    commit,
     wrapAttempt: (model, uniqueModelId) =>
-      wrapLanguageModel({
-        model,
-        middleware: createAutoFirstContentGate(() =>
-          autoChoiceStore.set(
-            identity,
-            input.conversationId,
-            nextAutoChoice(policy, plan, parseUniqueModelId(uniqueModelId).modelId)
-          )
-        )
-      })
+      wrapLanguageModel({ model, middleware: createAutoFirstContentGate(() => commit(uniqueModelId)) })
   }
 }
 

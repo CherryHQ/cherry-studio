@@ -470,6 +470,35 @@ If a Responses upstream explicitly rejects the `developer` role with HTTP
 same route and credential. Startup instructions move to `instructions` and
 text reminders follow the corresponding tool results as user content.
 
+### Cherry Cloud Auto for Agent sessions
+
+An Agent session may address the virtual model `cherryai-subscription:auto`.
+The gateway routes it only for internal requests that carry an Agent session.
+Other clients get the usual 400 for a model the gateway cannot route. The
+policy, plan and stickiness live in `src/main/ai/cherryCloudAuto`, and the
+stickiness key is the Agent session.
+
+- **Claude Code (HTTP).** `runGatewayAutoAttempts` (`autoRouting.ts`) plans the
+  step and runs `processMessage` once per routed model, each time with that
+  model as `modelString`. Every attempt is prepared from scratch, because the
+  converted request, provider options and output clamp depend on the model.
+  An attempt that fails before commitment may move to the next model. The
+  failure must be a kind the policy lists, and the step must not be pinned to
+  another model by a tool continuation. An attempt that moves on keeps the
+  request slot and does not call `onError`. Claude Code replay records the
+  model that answered, so a later continuation pins to that model.
+- **Pi (object transport).** Pi computes the replay route before it calls the
+  gateway, and that route includes the wire model id. Pi therefore routes in its
+  own model binding (`piDurable/gatewayModelBinding.ts`). Each step binds the
+  routed real model, as a pending tool continuation already does. The step
+  passes `AgentGatewayContext.autoAttempt`. When that attempt reports a failure
+  before commitment that the policy moves on from, `openObjectMessage` rejects
+  with `AutoAttemptSwitch`. Pi then drops that attempt's events and binds the
+  next model.
+
+After commitment, nothing moves to another model. External CLI runtimes and
+OpenClaw write a real model into their launch configuration and never send Auto.
+
 ## Adapter system
 
 Two independent dialect axes, chosen by `inputFormat` / `outputFormat`:

@@ -10,6 +10,7 @@ import { serializeError } from '@main/ai/utils/serializeError'
 import { RetryPartDataSchema } from '@shared/data/types/uiParts'
 
 import { type IStreamAdapter, StreamAdapterFactory, type StreamAdapterOptions } from './adapters'
+import { AutoAttemptSwitch, type GatewayAutoAttempt, runGatewayAutoAttempts } from './autoRouting'
 import { objectGatewayError } from './errors'
 import type { AgentGatewayContext, MessageConfig } from './gatewayRequest'
 import { gatewayPromptOptions, prepareGatewayMessage } from './prepareGatewayMessage'
@@ -178,7 +179,11 @@ async function processObjectMessage<T>(
           config.timeoutMs
         )
   try {
-    return await openObjectMessage({ ...config, signal }, createAdapter)
+    return await runGatewayAutoAttempts(
+      { ...config, signal },
+      (attemptConfig, attempt) => openObjectMessage(attemptConfig, createAdapter, attempt),
+      (error) => objectGatewayError(error, serializeError(error), config.outputFormat ?? 'anthropic')
+    )
   } finally {
     if (timeout !== undefined) clearTimeout(timeout)
   }
@@ -186,7 +191,8 @@ async function processObjectMessage<T>(
 
 async function openObjectMessage<T>(
   config: ObjectMessageConfig,
-  createAdapter: (options: StreamAdapterOptions) => IStreamAdapter<T>
+  createAdapter: (options: StreamAdapterOptions) => IStreamAdapter<T>,
+  attempt?: GatewayAutoAttempt
 ): Promise<ObjectTransportResponse<T>> {
   config.signal?.throwIfAborted()
   const request = await prepareGatewayMessage({ ...config, streaming: true }).catch((error: unknown) => {
@@ -292,7 +298,12 @@ async function openObjectMessage<T>(
         fail(error)
       }
     },
-    onError: (result, error) => fail(objectGatewayError(error, result.error, request.outputFormat)),
+    onError: (result, error) =>
+      fail(
+        !started && attempt?.canSwitch(error ?? result.error, request.modelAddress)
+          ? new AutoAttemptSwitch(error ?? result.error)
+          : objectGatewayError(error, result.error, request.outputFormat)
+      ),
     onPaused: () => fail(streamInterruptedError()),
     isAlive: () => !closed
   }
@@ -314,6 +325,7 @@ async function openObjectMessage<T>(
     await stream.cancel()
     throw error
   }
+  attempt?.started(request.modelAddress)
   return {
     status: 200,
     headers: new Headers(),
