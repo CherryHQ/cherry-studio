@@ -19,8 +19,7 @@ import {
 } from '@cherrystudio/ui'
 import { usePreference } from '@data/hooks/usePreference'
 import EnvironmentDependencies from '@renderer/components/dependencies/EnvironmentDependencies'
-import { settingsFlatDividerClassName } from '@renderer/components/settingsLayoutStyles'
-import { SettingDivider, SettingRow, SettingTitle } from '@renderer/components/SettingsPrimitives'
+import { SettingRow, SettingTitle } from '@renderer/components/SettingsPrimitives'
 import { useMcpServers } from '@renderer/hooks/useMcpServer'
 import { ipcApi, useIpcOn } from '@renderer/ipc'
 import { toast } from '@renderer/services/toast'
@@ -29,7 +28,7 @@ import type { BinaryToolSnapshot } from '@shared/types/binary'
 
 const RUNTIME_TOOL_NAMES = ['uv', 'bun'] as const
 const runtimeChipClassName =
-  'flex h-6 items-center gap-1 rounded-md border border-border-subtle px-2 font-mono text-xs text-foreground'
+  'flex h-6 items-center gap-1 rounded-md bg-foreground/5 px-2 font-mono text-xs text-foreground'
 
 export function ExtensionsSettingsPopover() {
   const { t } = useTranslation()
@@ -138,8 +137,7 @@ export function ExtensionsSettingsPopover() {
           align="start"
           collisionPadding={16}
           className="flex w-84 max-w-[calc(100vw-2rem)] flex-col gap-0 p-4">
-          <SettingTitle>{t('extensions.settings.title')}</SettingTitle>
-          <SettingDivider className={settingsFlatDividerClassName} />
+          <SettingTitle className="mb-3">{t('extensions.settings.title')}</SettingTitle>
 
           <SettingRow className="flex-nowrap gap-3">
             <div className="flex min-w-0 items-center gap-1">
@@ -160,7 +158,7 @@ export function ExtensionsSettingsPopover() {
             </div>
             <Button
               type="button"
-              variant="outline"
+              variant="secondary"
               size="sm"
               className="h-7 shrink-0 gap-1.5"
               onClick={() => {
@@ -198,9 +196,7 @@ export function ExtensionsSettingsPopover() {
             <div className={runtimeChipClassName}>npx</div>
           </div>
 
-          <SettingDivider className={settingsFlatDividerClassName} />
-
-          <SettingRow className="flex-nowrap gap-3">
+          <SettingRow className="mt-4 flex-nowrap gap-3">
             <div className="min-w-0 flex-1">
               <div className="flex items-center gap-1.5">
                 <span id={exportLabelId} className="truncate text-xs font-medium text-foreground">
@@ -221,13 +217,11 @@ export function ExtensionsSettingsPopover() {
             />
           </SettingRow>
 
-          <SettingDivider className={settingsFlatDividerClassName} />
-
-          <SettingRow className="flex-nowrap gap-3">
+          <SettingRow className="mt-4 flex-nowrap gap-3">
             <span className="min-w-0 truncate text-xs font-medium text-foreground">{t('settings.mcp.shortTitle')}</span>
             <Button
               type="button"
-              variant="outline"
+              variant="secondary"
               size="sm"
               className="h-7 shrink-0 gap-1.5"
               disabled={exportingMcp || !mcpServers.some(isExportableMcpServer)}
