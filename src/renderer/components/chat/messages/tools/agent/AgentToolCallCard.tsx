@@ -25,9 +25,10 @@ import {
   type ToolInput,
   type ToolOutput
 } from '../shared/agentToolTypes'
-import { ClickableFilePath, FILE_ACTION_CLASS } from '../shared/ClickableFilePath'
+import { ClickableFilePath } from '../shared/ClickableFilePath'
 import { DeferredToolDetails } from '../shared/DeferredToolDetails'
 import { type ToolStatus, ToolStatusIndicator } from '../shared/GenericTools'
+import { TOOL_ACTION_CLASS } from '../shared/toolActionStyles'
 import { extractToolErrorText } from '../toolError'
 import { useToolOutputReference } from '../useToolCallPreview'
 import { AgentFileDiffView } from './AgentFileDiffView'
@@ -232,7 +233,7 @@ export function AgentToolCallCard({
           event.stopPropagation()
           if (toolCallId) actions?.openDiffReview?.({ kind: 'tool-call', toolCallId, filePath: change.filePath })
         }}
-        className={`inline-flex shrink-0 items-center gap-1 leading-4 tabular-nums ${FILE_ACTION_CLASS}`}>
+        className={`inline-flex shrink-0 items-center gap-1 leading-4 tabular-nums ${TOOL_ACTION_CLASS}`}>
         {added || removed ? (
           <>
             {added > 0 && <span className="text-success">+{added}</span>}
