@@ -267,7 +267,7 @@ export function AgentToolCallCard({
       <>
         {changes.map((change) => (
           <div key={change.filePath} className="flex items-center gap-2">
-            <ClickableFilePath compact path={change.filePath} interactive={change.changeKind !== 'deleted'} />
+            <ClickableFilePath path={change.filePath} interactive={change.changeKind !== 'deleted'} />
             {diffAction(change)}
           </div>
         ))}
