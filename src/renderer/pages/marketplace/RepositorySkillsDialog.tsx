@@ -1,12 +1,9 @@
-import { Check, Download, Loader2 } from 'lucide-react'
+import { Check, ChevronRight, Download, Loader2 } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import useSWR from 'swr'
 
-import { Button, Checkbox, Dialog, Input } from '@cherrystudio/ui'
-import type { useSkillInstall } from '@renderer/hooks/useSkills'
-import { ipcApi } from '@renderer/ipc'
-import type { SkillSearchResult } from '@shared/types/skill'
+import { Button, Checkbox, Dialog, Input, Skeleton } from '@cherrystudio/ui'
+import { useSkillRepository, type useSkillInstall } from '@renderer/hooks/useSkills'
 
 import {
   MarketplaceDetailBody,
@@ -15,13 +12,8 @@ import {
   MarketplaceDetailHeader
 } from './MarketplaceComponents'
 import { MarketplaceSkillIcon } from './MarketplaceSkillIcon'
+import { repositoryMembers, type RepositoryGroup } from './registrySkills'
 
-export type DisplayRegistryItem = SkillSearchResult & {
-  readonly id: string
-  readonly supported: boolean
-}
-
-export type RepositoryGroup = { id: string; repository: string; members: DisplayRegistryItem[] }
 type Props = Pick<ReturnType<typeof useSkillInstall>, 'installRepository' | 'isInstalling'> & {
   group: RepositoryGroup
   installed: Set<string>
@@ -47,29 +39,17 @@ export function RepositorySkillsDialog({
   const [completed, setCompleted] = useState(new Set<string>())
   const [failures, setFailures] = useState(new Map<string, string>())
   const [busy, setBusy] = useState(false)
-  const { data, error, isValidating, mutate } = useSWR(
-    ['skill.marketplace.scan_repo', group.id] as const,
-    ([, repository]) => ipcApi.request('skill.marketplace.scan_repo', { repository }),
-    { dedupingInterval: 60000, revalidateOnFocus: false, revalidateOnReconnect: false, shouldRetryOnError: false }
-  )
-  const members = useMemo(() => {
-    const known = group.members.map(({ name, installSource, downloads }) => ({ name, installSource, downloads }))
-    const ids = new Set(known.map((m) => m.installSource.split('/').at(-1)))
-    return [
-      ...known,
-      ...(data ?? [])
-        .filter((name) => !ids.has(name))
-        .map((name) => ({ name, installSource: 'skills.sh:' + group.repository + '/' + name, downloads: 0 }))
-    ]
-  }, [group, data])
+  const [expanded, setExpanded] = useState<string | null>(null)
+  const { data, error, isValidating, mutate } = useSkillRepository(group)
+  const members = useMemo(() => repositoryMembers(group, data), [group, data])
   const filter = query.trim().toLowerCase()
-  const visible = members.filter((m) => m.name.toLowerCase().includes(filter))
-  const added = (id: string) => installed.has(id) || completed.has(id)
-  const available = visible.filter((m) => !added(m.installSource) && !isInstalling(m.installSource))
-  const all = available.length > 0 && available.every((m) => selected.has(m.installSource))
-  const picks = members.filter(
-    (m) => selected.has(m.installSource) && !added(m.installSource) && !isInstalling(m.installSource)
+  const visible = members.filter(
+    (m) => m.name.toLowerCase().includes(filter) || m.directory?.toLowerCase().includes(filter)
   )
+  const added = (key: string) => installed.has(key) || completed.has(key)
+  const available = visible.filter((m) => !added(m.key) && !isInstalling(m.installSource))
+  const all = available.length > 0 && available.every((m) => selected.has(m.installSource))
+  const picks = members.filter((m) => selected.has(m.installSource) && !added(m.key) && !isInstalling(m.installSource))
   function toggle(ids: string[], checked: boolean) {
     setSelected((previous) => {
       const next = new Set(previous)
@@ -86,12 +66,15 @@ export function RepositorySkillsDialog({
     try {
       const ids = picks.map((item) => item.installSource)
       const errors = await installRepository(ids)
-      const successes = ids.filter((id) => !errors.has(id))
-      setCompleted((previous) => new Set([...previous, ...successes]))
-      toggle(successes, false)
+      const successes = picks.filter((item) => !errors.has(item.installSource))
+      setCompleted((previous) => new Set([...previous, ...successes.map((item) => item.key)]))
+      toggle(
+        successes.map((item) => item.installSource),
+        false
+      )
       setFailures((previous) => {
         const next = new Map(previous)
-        for (const id of successes) next.delete(id)
+        for (const item of successes) next.delete(item.installSource)
         for (const [id, error] of errors) next.set(id, error)
         return next
       })
@@ -115,7 +98,7 @@ export function RepositorySkillsDialog({
         <MarketplaceDetailHeader
           name={group.repository}
           description={t('marketplace.included_skills', { total: members.length })}
-          type="skills.sh"
+          type={group.registry}
           icon={<MarketplaceSkillIcon large skill={{ icon: null, sourceUrl: group.members[0].sourceUrl }} />}>
           <div className="mt-1 flex items-center gap-2 text-xs text-muted-foreground">
             {t('marketplace.included_skills', { total: members.length })}
@@ -151,39 +134,72 @@ export function RepositorySkillsDialog({
                 {t('library.skill_marketplace.no_results_title')}
               </p>
             )}
-            {visible.map(({ installSource: id, name, downloads }) => (
-              <label key={id} className="flex min-h-10 items-center gap-3 rounded-lg px-2 py-2 hover:bg-accent/50">
-                {added(id) ? (
-                  <Check className="size-4 text-muted-foreground" />
-                ) : (
-                  <Checkbox
-                    aria-label={name}
-                    checked={selected.has(id)}
-                    disabled={busy || unavailable || isInstalling(id)}
-                    onCheckedChange={(checked) => toggle([id], checked === true)}
-                  />
-                )}
-                <span className="min-w-0 flex-1 break-words text-sm">
-                  {name}
-                  {failures.has(id) && (
-                    <span role="alert" className="block text-xs text-error">
-                      {failures.get(id)}
-                    </span>
+            {visible.map(({ key, installSource: id, name, downloads, directory, description }) => (
+              <div
+                key={id}
+                className="rounded-lg hover:bg-accent/50 data-[expanded=true]:bg-background-subtle"
+                data-expanded={expanded === id}>
+                <div className="flex min-h-10 items-center gap-3 px-2">
+                  {added(key) ? (
+                    <Check className="size-4 text-muted-foreground" />
+                  ) : (
+                    <Checkbox
+                      aria-label={directory ? name + ' · ' + directory : name}
+                      checked={selected.has(id)}
+                      disabled={busy || unavailable || isInstalling(id)}
+                      onCheckedChange={(checked) => toggle([id], checked === true)}
+                    />
                   )}
-                </span>
-                <span className="flex items-center gap-1 text-xs text-muted-foreground">
-                  {added(id) ? (
-                    t('settings.skills.installed')
-                  ) : isInstalling(id) ? (
-                    <Loader2 className="size-4 animate-spin" />
-                  ) : downloads > 0 ? (
-                    <>
-                      <Download className="size-3" />
-                      {downloads.toLocaleString(i18n.language)}
-                    </>
-                  ) : null}
-                </span>
-              </label>
+                  <button
+                    type="button"
+                    aria-expanded={expanded === id}
+                    onClick={() => setExpanded(expanded === id ? null : id)}
+                    className="flex min-h-10 min-w-0 flex-1 items-center gap-2 rounded-md py-2 text-left focus-visible:ring-2 focus-visible:ring-ring">
+                    <span className="min-w-0 flex-1 break-words text-sm">
+                      {name}
+                      {directory && <span className="block break-all text-xs text-muted-foreground">{directory}</span>}
+                      {failures.has(id) && (
+                        <span role="alert" className="block text-xs text-error">
+                          {failures.get(id)}
+                        </span>
+                      )}
+                    </span>
+                    <span className="flex items-center gap-1 text-xs text-muted-foreground">
+                      {added(key) ? (
+                        t('settings.skills.installed')
+                      ) : isInstalling(id) ? (
+                        <Loader2 className="size-4 animate-spin" />
+                      ) : downloads > 0 ? (
+                        <>
+                          <Download className="size-3" />
+                          {downloads.toLocaleString(i18n.language)}
+                        </>
+                      ) : null}
+                    </span>
+                    <ChevronRight
+                      aria-hidden
+                      className="size-4 shrink-0 text-muted-foreground in-aria-expanded:rotate-90"
+                    />
+                  </button>
+                </div>
+                {expanded === id &&
+                  (description ? (
+                    <p className="pr-6 pb-3 pl-9 text-[13px] leading-5 whitespace-pre-wrap wrap-anywhere text-muted-foreground">
+                      {description}
+                    </p>
+                  ) : isValidating ? (
+                    <div role="status" aria-label={t('common.loading')} className="space-y-2 pr-6 pb-3 pl-9">
+                      <Skeleton className="h-3 w-full" />
+                      <Skeleton className="h-3 w-2/3" />
+                    </div>
+                  ) : (
+                    !error && (
+                      <p className="pb-3 pl-9 text-xs text-muted-foreground">
+                        {t('library.skill_detail.no_description')}
+                      </p>
+                    )
+                  ))}
+              </div>
             ))}
           </div>
         </MarketplaceDetailBody>
@@ -201,7 +217,7 @@ export function RepositorySkillsDialog({
           </Button>
           <Button disabled={!picks.length || busy || unavailable} onClick={() => void submit()}>
             {busy && <Loader2 className="size-4 animate-spin" />}
-            {t('marketplace.install_now')} ({picks.length})
+            {t('marketplace.install_now')} ({busy ? selected.size : picks.length})
           </Button>
         </MarketplaceDetailFooter>
       </MarketplaceDetailContent>

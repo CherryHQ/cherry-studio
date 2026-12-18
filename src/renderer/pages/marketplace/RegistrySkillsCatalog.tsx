@@ -7,55 +7,27 @@ import useSWRInfinite from 'swr/infinite'
 
 import { EmptyState, Skeleton } from '@cherrystudio/ui'
 import { useExitPresence } from '@renderer/hooks/useExitPresence'
-import { useInstalledSkills, useSkillInstall } from '@renderer/hooks/useSkills'
+import { useInstalledSkills, useSkillInstall, useSkillRepository } from '@renderer/hooks/useSkills'
 import { toast } from '@renderer/services/toast'
 import { loadSkillRegistryPage, searchSkills } from '@renderer/utils/skillSearch'
-import type { SkillSearchResult } from '@shared/types/skill'
+import type { RepositorySkillRegistry, SkillSearchResult } from '@shared/types/skill'
 import type { MarketplaceSkill } from '@shared/types/skillMarketplace'
-import { isSkillsShPart, parseSkillSourceUrl } from '@shared/utils/skillMarketplace'
+import { parseRepositorySkillSource, parseSkillSourceUrl } from '@shared/utils/skillMarketplace'
 
 import { MarketplaceCard, MarketplaceCardAction, MarketplaceGrid, MarketplaceLoadState } from './MarketplaceComponents'
 import { MarketplaceSkillDialog } from './MarketplaceSkillDialog'
 import { MarketplaceSkillIcon } from './MarketplaceSkillIcon'
-import { RepositorySkillsDialog, type RepositoryGroup, type DisplayRegistryItem } from './RepositorySkillsDialog'
+import {
+  catalogEntries,
+  skillKey,
+  type DisplayRegistryItem,
+  type RegistryEntry,
+  type RepositoryGroup,
+  type SkillRegistrySource
+} from './registrySkills'
+import { RepositorySkillsDialog } from './RepositorySkillsDialog'
 
-export const SKILL_REGISTRY_SOURCES = ['skills.sh', 'claude-plugins.dev', 'clawhub.ai'] as const
-export type SkillRegistrySource = (typeof SKILL_REGISTRY_SOURCES)[number]
 const DISPLAY_PAGE_SIZE = 30
-
-type Entry = DisplayRegistryItem | RepositoryGroup
-
-function catalogEntries(items: SkillSearchResult[]): Entry[] {
-  const entries: Entry[] = []
-  const groups = new Map<string, RepositoryGroup>()
-  const seen = new Set<string>()
-  for (const item of items) {
-    const parsed = parseSkillSourceUrl(item.sourceUrl ?? '')
-    const supported = parsed?.installSource === item.installSource
-    const display = { ...item, id: item.installSource, supported }
-    if (item.sourceRegistry !== 'skills.sh') {
-      if (!seen.has(item.installSource)) entries.push(display)
-      seen.add(item.installSource)
-      continue
-    }
-    if (!supported) continue
-    const [owner, repo, name] = item.installSource.slice('skills.sh:'.length).split('/')
-    if (!isSkillsShPart(name)) continue
-    const repository = owner + '/' + repo
-    const key = repository.toLowerCase()
-    const id = key + '/' + name
-    if (seen.has(id)) continue
-    seen.add(id)
-    let group = groups.get(key)
-    if (!group) {
-      group = { id: key, repository, members: [] }
-      groups.set(key, group)
-      entries.push(group)
-    }
-    group.members.push(display)
-  }
-  return entries.map((entry) => ('members' in entry && entry.members.length === 1 ? entry.members[0] : entry))
-}
 
 function RegistrySkeleton({ count }: { count: number }) {
   const { t } = useTranslation()
@@ -168,8 +140,7 @@ export function RegistrySkillsCatalog({
       active && !keyword && !isSearchOnlySource && (!previous || previous.hasMore)
         ? ['skill.registry', source, page === 0 ? 0 : previous.nextCursor]
         : null,
-    ([, registry, cursor]: [string, 'skills.sh' | 'claude-plugins.dev', number]) =>
-      loadSkillRegistryPage(registry, cursor),
+    ([, registry, cursor]: [string, RepositorySkillRegistry, number]) => loadSkillRegistryPage(registry, cursor),
     { revalidateOnFocus: false, revalidateFirstPage: false, shouldRetryOnError: false }
   )
   const { data, error, isLoading, isValidating, size, setSize, mutate } = ranking
@@ -187,7 +158,7 @@ export function RegistrySkillsCatalog({
       new Set(
         installed.skills.flatMap((skill) => {
           const parsed = skill.sourceUrl ? parseSkillSourceUrl(skill.sourceUrl) : null
-          return parsed ? [parsed.installSource] : []
+          return parsed ? [skillKey(parsed.installSource)] : []
         })
       ),
     [installed.skills]
@@ -257,21 +228,23 @@ export function RegistrySkillsCatalog({
   }, [active, keyword, isSearchOnlySource, error, isLoading, isValidating, visibleCount, ranked.length, hasMore])
 
   const add = useCallback(
-    async (item: SkillSearchResult) => {
+    async (item: SkillSearchResult, fromCheckout = false) => {
       if (pending.current.has(item.installSource)) return
       pending.current.add(item.installSource)
       try {
-        const result = await install(item.installSource)
-        if (result.skill) {
+        const failure = fromCheckout
+          ? (await installRepository([item.installSource])).get(item.installSource)
+          : await install(item.installSource).then((result) => (result.skill ? undefined : (result.error ?? '')))
+        if (failure === undefined) {
           toast.success(t('settings.skills.installSuccess', { name: item.name }))
         } else {
-          toast.error(result.error || t('settings.skills.installFailed', { name: item.name }))
+          toast.error(failure || t('settings.skills.installFailed', { name: item.name }))
         }
       } finally {
         pending.current.delete(item.installSource)
       }
     },
-    [install, t]
+    [install, installRepository, t]
   )
 
   const handleOpen = useCallback((item: DisplayRegistryItem, event: MouseEvent<HTMLButtonElement>) => {
@@ -290,7 +263,7 @@ export function RegistrySkillsCatalog({
   const addedLabel = t('marketplace.added')
 
   const renderRegistryItem = useCallback(
-    (item: Entry) =>
+    (item: RegistryEntry) =>
       'members' in item ? (
         <MarketplaceCard
           name={item.repository}
@@ -316,7 +289,7 @@ export function RegistrySkillsCatalog({
       ) : (
         <RegistrySkillCard
           item={item}
-          added={installedSources.has(item.installSource)}
+          added={installedSources.has(item.id)}
           busy={isInstalling(item.installSource)}
           installedUnavailable={installedUnavailable}
           language={i18n.language}
@@ -361,11 +334,23 @@ export function RegistrySkillsCatalog({
           .slice(0, 2)
           .join('/')
       : null
+  const scanSource =
+    repository && displayedSelection && !displayedSelection.description
+      ? parseRepositorySkillSource(displayedSelection.installSource)
+      : null
+  const scan = useSkillRepository(scanSource)
+  const descriptor = scanSource && scan.data?.find((member) => skillKey(member.installSource) === scanSource.key)
   const selectedSkill: MarketplaceSkill | null = displayedSelection
     ? {
         id: displayedSelection.installSource,
         name: { en: displayedSelection.name, zh: null },
-        description: { en: displayedSelection.description || '', zh: null },
+        description: {
+          en:
+            displayedSelection.description ||
+            descriptor?.description ||
+            (scanSource && scan.data ? t('library.skill_detail.no_description') : ''),
+          zh: null
+        },
         domain: '—',
         author: displayedSelection.author || '',
         version: '',
@@ -384,7 +369,9 @@ export function RegistrySkillsCatalog({
         isCollection: false
       }
     : null
-  const selectedInstalled = displayedSelection ? installedSources.has(displayedSelection.installSource) : false
+  const selectedInstalled = displayedSelection
+    ? installedSources.has(skillKey(displayedSelection.installSource))
+    : false
   const selectedBusy = displayedSelection ? isInstalling(displayedSelection.installSource) : false
 
   return (
@@ -446,6 +433,8 @@ export function RegistrySkillsCatalog({
       <MarketplaceSkillDialog
         skill={selectedSkill}
         fetchDetail={false}
+        descriptionLoading={scan.isLoading}
+        retryDescription={scan.error && !scan.isValidating && !scan.data ? () => void scan.mutate() : undefined}
         open={Boolean(selected) && active}
         onOpenChange={(open) => {
           if (!open) setSelected(null)
@@ -456,7 +445,7 @@ export function RegistrySkillsCatalog({
         installedLoading={installed.loading || Boolean(installed.error)}
         failures={[]}
         onInstall={() => {
-          if (selected) void add(selected)
+          if (selected) void add(selected, Boolean(scanSource && !scan.error))
         }}
       />
     </div>

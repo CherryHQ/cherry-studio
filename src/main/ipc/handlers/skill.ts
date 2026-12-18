@@ -88,10 +88,10 @@ export const skillHandlers: IpcHandlersFor<typeof skillRequestSchemas> = {
   'skill.export': ({ skillId }) => skillService.exportArchive(skillId),
   'skill.marketplace.list': (input) => listMarketplaceSkills(input),
   'skill.marketplace.detail': ({ id }) => getMarketplaceSkill(id, true),
-  'skill.marketplace.scan_repo': ({ repository }) =>
-    application.get('PluginManagerService').scanSkillsShRepository(repository),
+  'skill.marketplace.scan_repo': ({ repository, registry }) =>
+    application.get('PluginManagerService').scanSkillRepository(repository, registry),
   'skill.marketplace.install_repo': ({ installSources }) =>
-    application.get('PluginManagerService').installSkillsShBatch(installSources),
+    application.get('PluginManagerService').installRepositorySkills(installSources),
   'skill.marketplace.install': ({ id }) => application.get('PluginManagerService').installMarketplaceSkill(id),
   'skill.install': ({ installSource }) =>
     toSkillResult(

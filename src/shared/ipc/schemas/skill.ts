@@ -4,6 +4,7 @@ import { AbsoluteFilePathSchema } from '@shared/types/file'
 import {
   type InstalledSkill,
   type LocalSkill,
+  RepositorySkillRegistrySchema,
   type SkillCatalogEntry,
   SkillRemoteUpdateCheckSchema,
   type SkillResult,
@@ -65,8 +66,8 @@ export const skillRequestSchemas = {
     output: z.custom<MarketplaceSkillDetail>()
   }),
   'skill.marketplace.scan_repo': defineRoute({
-    input: z.object({ repository: z.string() }),
-    output: z.array(z.string())
+    input: z.object({ repository: z.string(), registry: RepositorySkillRegistrySchema }),
+    output: z.array(z.object({ name: z.string(), description: z.string().optional(), installSource: z.string() }))
   }),
   'skill.marketplace.install_repo': defineRoute({
     input: z.object({ installSources: z.array(z.string()).min(1) }),
