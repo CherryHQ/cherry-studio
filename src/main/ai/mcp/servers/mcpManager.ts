@@ -4,6 +4,7 @@ import * as z from 'zod'
 import { agentService } from '@data/services/AgentService'
 import { mcpServerService } from '@data/services/McpServerService'
 import { loggerService } from '@logger'
+import { mcpManagerMcp } from '@main/services/plugins/builtin/mcpManager/plugin'
 import { withComponentPreferences } from '@main/services/plugins/builtin/mcpPreferences'
 import { assertPluginEnabled, mcpManagerPlugin } from '@main/services/plugins/builtinAgentPlugins'
 import { CreateMcpServerSchema } from '@shared/data/api/schemas/mcpServers'
@@ -77,9 +78,9 @@ const InstallMcpServerInputSchema = z
  * run in the same synchronous execution segment without an await.
  */
 export function createMcpManagerServer(agentId: string): McpServer {
-  const server = new McpServer({ name: mcpManagerPlugin.mcp.name, version: '1.0.0' })
+  const server = new McpServer({ name: mcpManagerMcp.name, version: '1.0.0' })
   server.registerTool(
-    mcpManagerPlugin.mcp.tools[0],
+    mcpManagerMcp.tools[0],
     { title: 'Install MCP server', description: INSTALL_TOOL_DESCRIPTION, inputSchema: InstallMcpServerInputSchema },
     async ({ activate = false, ...config }) => {
       assertPluginEnabled(mcpManagerPlugin)
@@ -222,5 +223,5 @@ export function createMcpManagerServer(agentId: string): McpServer {
       }
     }
   )
-  return withComponentPreferences(server, mcpManagerPlugin.mcp.name)
+  return withComponentPreferences(server, mcpManagerMcp.name)
 }

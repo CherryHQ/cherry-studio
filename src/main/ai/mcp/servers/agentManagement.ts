@@ -29,6 +29,8 @@ import {
   updateAgentChannelAndWaitForQr
 } from '@main/ai/channels'
 import type { TasksServerExtension } from '@main/ai/mcp/extensions/tasks'
+import { managementMcp } from '@main/services/plugins/builtin/agentManagement/plugin'
+import { onboardingMcp } from '@main/services/plugins/builtin/onboarding/plugin'
 import {
   assertPluginEnabled,
   isBuiltinEnabled,
@@ -111,8 +113,8 @@ const CHANNEL_CONFIG_SCHEMAS: Record<string, { required: string[]; optional: str
   }
 }
 
-const managementActions = managementPlugin.mcp.actions
-const onboardingActions = onboardingPlugin.mcp.actions
+const managementActions = managementMcp.actions
+const onboardingActions = onboardingMcp.actions
 const ConfigInputSchema = z.object({
   action: z.enum([...managementActions, ...onboardingActions]).describe('The action to perform'),
   type: z
@@ -523,7 +525,7 @@ export function registerAgentManagement(
   const onboarding = isPluginToolEnabled(onboardingPlugin, CONFIG_TOOL_NAME)
   if (
     (management || onboarding) &&
-    allowsMcpTool(management ? managementPlugin.mcp : onboardingPlugin.mcp, CONFIG_TOOL_NAME, ctx.disabledTools)
+    allowsMcpTool(management ? managementMcp : onboardingMcp, CONFIG_TOOL_NAME, ctx.disabledTools)
   ) {
     const description = [
       management && 'Inspect agent status, rename the agent or manage channels.',

@@ -13,6 +13,10 @@
 import { GEN_UI_TOOL_NAME } from '@cherrystudio/gen-ui-protocol'
 import { type AssistantToolName, DEFAULT_ASSISTANT_TOOL_NAMES } from '@main/ai/toolApproval/assistantToolNames'
 import type { SandboxOverlay } from '@main/ai/toolApproval/sandboxPolicy'
+import { assistantFilesMcp } from '@main/services/plugins/builtin/assistantFiles/plugin'
+import { doctorMcp } from '@main/services/plugins/builtin/doctor/plugin'
+import { mcpManagerMcp } from '@main/services/plugins/builtin/mcpManager/plugin'
+import { memoryMcp } from '@main/services/plugins/builtin/memory/plugin'
 import {
   builtinToolAccess,
   isAssistantToolEnabled,
@@ -196,23 +200,24 @@ export function resolveMountedMcpServers(
   }
 ): ReadonlySet<string> {
   const mounted = new Set<string>([CHERRY_MCP_SERVER.CHERRY_TOOLS])
-  if (allowsServerPlugin(memoryPlugin, agent.disabledTools)) mounted.add(memoryPlugin.mcp.name)
+  if (allowsServerPlugin(memoryPlugin, memoryMcp, agent.disabledTools)) mounted.add(memoryMcp.name)
   if (resolveAgentCapabilities(agent).environment === 'open') {
     const automation = resolveAutomationAccess(agent, { channelLinked, browserEnabled, computerUseEnabled })
     if (automation.browser || automation.computer) mounted.add(CHERRY_MCP_SERVER.AUTOMATION)
     // Selected MCP workflows still use this transport when marketplace installation is off.
     mounted.add(CHERRY_MCP_SERVER.SKILLS)
     // Registering an MCP server writes to the user's environment, so it rides the same axis as skills.
-    if (allowsServerPlugin(mcpManagerPlugin, agent.disabledTools)) mounted.add(mcpManagerPlugin.mcp.name)
+    if (allowsServerPlugin(mcpManagerPlugin, mcpManagerMcp, agent.disabledTools)) mounted.add(mcpManagerMcp.name)
   }
   const host = resolveHostTools(agent, { channelLinked })
   if (host) {
     const hostTools = resolveAgentCapabilities(agent).hostTools
     const names = host.tools ?? DEFAULT_ASSISTANT_TOOL_NAMES
     if (names.some(isAssistantToolEnabled)) mounted.add(CHERRY_MCP_SERVER.ASSISTANT)
-    if (hostTools?.files !== false && allowsServerPlugin(assistantFilesPlugin, agent.disabledTools))
-      mounted.add(assistantFilesPlugin.mcp.name)
-    if (hostTools?.doctor && allowsServerPlugin(doctorPlugin, agent.disabledTools)) mounted.add(doctorPlugin.mcp.name)
+    if (hostTools?.files !== false && allowsServerPlugin(assistantFilesPlugin, assistantFilesMcp, agent.disabledTools))
+      mounted.add(assistantFilesMcp.name)
+    if (hostTools?.doctor && allowsServerPlugin(doctorPlugin, doctorMcp, agent.disabledTools))
+      mounted.add(doctorMcp.name)
   }
   return mounted
 }

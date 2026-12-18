@@ -25,6 +25,12 @@ Each bundled Agent plugin declares its tools, skills, instructions and adapter k
 `builtin/<name>/plugin.ts`. Add the declaration to the appropriate group in
 [builtinAgentPlugins.ts](builtinAgentPlugins.ts). Keep bundled skill paths and tool names stable across upgrades.
 
+Declare each MCP contribution in `mcpServers` with a stable `key`. Registration,
+settings and runtime filtering use that key regardless of array order. Keep
+workflows in skills and parameter details in tool descriptions. Use the
+`instructions` callback for behavior that depends on a particular tool.
+It receives a predicate over the tools available in the current session.
+
 The plugin owns the settings for its contribution to a shared MCP server.
 For example, disabling Knowledge Base on `cherry-tools` leaves Web Search available.
 Bundled and installed plugins share `plugin` and `plugin_component` rows.

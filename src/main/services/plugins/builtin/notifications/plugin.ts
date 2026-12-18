@@ -6,11 +6,13 @@ export const notificationsPlugin = {
   displayName: 'Notifications',
   skills: ['cherry-notifications'],
   runtimeOnly: true,
-  mcp: {
-    register: 'registerNotifications',
-    name: CHERRY_MCP_SERVER.CHERRY_TOOLS,
-    tools: [NOTIFY_TOOL_NAME],
-    instructions:
-      'Use notify only for requested delivery to recipients granted for this turn. Check cherry-notifications before sending files.'
-  }
+  mcpServers: [
+    {
+      key: 'mcp',
+      register: 'registerNotifications',
+      name: CHERRY_MCP_SERVER.CHERRY_TOOLS,
+      tools: [NOTIFY_TOOL_NAME],
+      instructions: 'Use notify only for requested delivery to recipients granted for this turn.'
+    }
+  ]
 } as const

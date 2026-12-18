@@ -13,6 +13,7 @@ import { buildMcpInstructionsContext } from '@main/ai/mcp/serverInstructions'
 import { collectMcpToolResources } from '@main/ai/messages/mcpToolResources'
 import { resolveKnowledgeBaseScope } from '@main/ai/utils/knowledgeScope'
 import type { AutomationRun } from '@main/services/automation'
+import { knowledgeMcp } from '@main/services/plugins/builtin/knowledgeBase/plugin'
 import {
   browserPlugin,
   isPluginToolEnabled,
@@ -587,8 +588,7 @@ async function resolveRequestToolSignals(
       request.conversation.topicId && !request.oneShot && assistant && isPluginToolEnabled(genUiPlugin, 'render_ui')
     ),
     hasAnyKnowledgeBase:
-      knowledgePlugin.mcp.tools.some((name) => isPluginToolEnabled(knowledgePlugin, name)) &&
-      resolveHasAnyKnowledgeBase()
+      knowledgeMcp.tools.some((name) => isPluginToolEnabled(knowledgePlugin, name)) && resolveHasAnyKnowledgeBase()
   }
 }
 

@@ -13,22 +13,23 @@ export const webPlugin = {
   displayName: 'Web Search',
   skills: ['cherry-web-search'],
   runtimeOnly: true,
-  mcp: {
-    register: 'registerWebTools',
-    name: CHERRY_MCP_SERVER.CHERRY_TOOLS,
-    tools: lookups,
-    citations: lookups,
-    guidance: {
-      key: 'pictures',
-      render: ({ referenceTool, channelLinked, webSearchEnabled }: GuidanceContext) =>
-        !channelLinked &&
-        (webSearchEnabled || lookups.some((tool) => referenceTool?.(CHERRY_MCP_SERVER.CHERRY_TOOLS, tool)))
-          ? PICTURE_INSTRUCTIONS
-          : undefined
-    },
-    instructions:
-      'Use web_search for public sources and web_fetch for selected pages. See cherry-web-search for research workflows.'
-  }
+  mcpServers: [
+    {
+      key: 'mcp',
+      register: 'registerWebTools',
+      name: CHERRY_MCP_SERVER.CHERRY_TOOLS,
+      tools: lookups,
+      citations: lookups,
+      guidance: {
+        key: 'pictures',
+        render: ({ referenceTool, channelLinked, webSearchEnabled }: GuidanceContext) =>
+          !channelLinked &&
+          (webSearchEnabled || lookups.some((tool) => referenceTool?.(CHERRY_MCP_SERVER.CHERRY_TOOLS, tool)))
+            ? PICTURE_INSTRUCTIONS
+            : undefined
+      }
+    }
+  ]
 } as const
 
 function buildWebSearchDateContext(now: Date): string {

@@ -6,6 +6,7 @@ import { agentSessionService } from '@data/services/AgentSessionService'
 import { type AgentTaskRunRecord, agentTaskRunService } from '@data/services/AgentTaskRunService'
 import { agentTaskService as taskService } from '@data/services/AgentTaskService'
 import { loggerService } from '@logger'
+import { schedulesMcp } from '@main/services/plugins/builtin/schedules/plugin'
 import { isBuiltinEnabled, schedules } from '@main/services/plugins/builtinAgentPlugins'
 import type { ScheduledTaskEntity } from '@shared/data/api/schemas/agents'
 import { AgentTaskRunStatusSchema } from '@shared/data/api/schemas/agentTaskRuns'
@@ -347,7 +348,7 @@ async function runCron(ctx: ScheduleContext, args: CronInput): Promise<CallToolR
 
 export function registerScheduleTools(server: McpServer, ctx: ScheduleContext) {
   server.registerTool(
-    schedules.mcp.tools[0],
+    schedulesMcp.tools[0],
     { title: 'Manage schedules', description: CRON_DESCRIPTION, inputSchema: CronInputSchema },
     (args) => {
       if (!isBuiltinEnabled(schedules.id)) throw new Error('Schedules plugin disabled')

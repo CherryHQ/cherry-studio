@@ -839,6 +839,7 @@ describe('createCherryToolsServer tool registration', () => {
     expect(instructions).toContain('## Inline UI')
     expect(instructions).toContain('agent_create')
     expect(instructions).not.toContain('assistant_create')
+    expect(instructions).not.toContain('tools available in this session')
     expect(instructions?.match(/## Reporting deliverables/g)).toHaveLength(1)
     const linked = await connect(true)
     expect(linked).not.toContain('## Pictures')

@@ -20,7 +20,6 @@ import {
   codeMatePlugin,
   builtinAgentPlugins,
   initializeBuiltinPlugins,
-  builtinServerKey,
   builtinPreference,
   isBuiltinEnabled
 } from '@main/services/plugins/builtinAgentPlugins'
@@ -290,15 +289,13 @@ function builtinCatalogItem(mod: ServerPluginModule): PluginCatalogItem {
         ? [...skills, ...plugin.roleSkills.map((name) => ({ id: name, name, relativeDir: name }))]
         : skills,
     mcpServers:
-      plugin && 'mcp' in plugin
-        ? [plugin.mcp, ...('hostMcp' in plugin ? [plugin.hostMcp] : [])].map((mcp) => ({
-            key: builtinServerKey(mod.id, mcp.name),
-            tools: [...mcp.tools],
-            name: mcp.name,
-            type: 'inMemory' as const,
-            sourceFile: mod.id
-          }))
-        : [],
+      plugin?.mcpServers.map((mcp) => ({
+        key: mcp.key,
+        tools: [...mcp.tools],
+        name: mcp.name,
+        type: 'inMemory' as const,
+        sourceFile: mod.id
+      })) ?? [],
     diagnostics: []
   }
 }

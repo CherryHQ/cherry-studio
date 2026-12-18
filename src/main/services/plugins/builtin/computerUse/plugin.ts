@@ -10,5 +10,7 @@ export const computerUsePlugin = {
   preference: 'app.computer_use.agent_control.enabled',
   skills: ['cherry-computer'],
   runtimeOnly: true,
-  mcp: { sharedApprovalWith: 'builtin.browser', name: CHERRY_MCP_SERVER.AUTOMATION, tools: ['js', 'reset'] }
+  mcpServers: [
+    { key: 'mcp', sharedApprovalWith: 'builtin.browser', name: CHERRY_MCP_SERVER.AUTOMATION, tools: ['js', 'reset'] }
+  ]
 } as const

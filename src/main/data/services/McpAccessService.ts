@@ -40,7 +40,7 @@ export function resolveMcpAccess(source: string, id: string, change?: ComponentC
   }
   const plugin = source === 'builtin' && builtinAgentPlugins.find((p) => p.id === id)
   if (!plugin) throw DataApiErrorFactory.notFound('BuiltinPlugin', id)
-  const endpoints = 'mcp' in plugin ? [plugin.mcp, ...('hostMcp' in plugin ? [plugin.hostMcp] : [])] : []
+  const endpoints = plugin.mcpServers
   if (change) {
     const valid =
       change.kind === 'skill'
@@ -83,8 +83,7 @@ export function resolveMcpAccess(source: string, id: string, change?: ComponentC
   return {
     disabledSkills: data.disabledSkills ?? [],
     servers: Object.fromEntries(
-      endpoints.map(({ name, tools }) => {
-        const key = builtinServerKey(id, name)
+      endpoints.map(({ key, name, tools }) => {
         return [
           name,
           {

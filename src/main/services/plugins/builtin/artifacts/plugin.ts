@@ -9,14 +9,17 @@ export const artifactsPlugin = {
   displayName: 'Artifacts',
   skills: [],
   runtimeOnly: true,
-  mcp: {
-    register: 'registerArtifacts',
-    name: CHERRY_MCP_SERVER.CHERRY_TOOLS,
-    tools: [REPORT_ARTIFACTS_TOOL_NAME],
-    guidance: {
-      key: 'report_artifacts',
-      render: ({ referenceTool, toolCallHint }: GuidanceContext) =>
-        referenceTool && buildArtifactReportingInstructions(referenceTool, toolCallHint)
+  mcpServers: [
+    {
+      key: 'mcp',
+      register: 'registerArtifacts',
+      name: CHERRY_MCP_SERVER.CHERRY_TOOLS,
+      tools: [REPORT_ARTIFACTS_TOOL_NAME],
+      guidance: {
+        key: 'report_artifacts',
+        render: ({ referenceTool, toolCallHint }: GuidanceContext) =>
+          referenceTool && buildArtifactReportingInstructions(referenceTool, toolCallHint)
+      }
     }
-  }
+  ]
 } as const

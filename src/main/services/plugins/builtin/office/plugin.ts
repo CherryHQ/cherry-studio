@@ -6,11 +6,13 @@ export const office = {
   displayName: 'Office',
   skills: ['office-transform'],
   runtimeOnly: false,
-  mcp: {
-    register: 'registerDocumentTools',
-    name: CHERRY_MCP_SERVER.CHERRY_TOOLS,
-    tools: [TO_MARKDOWN_TOOL_NAME],
-    instructions:
-      'Use to_markdown for reading local documents. Use office-transform when the user needs an edited or extracted file.'
-  }
+  mcpServers: [
+    {
+      key: 'mcp',
+      register: 'registerDocumentTools',
+      name: CHERRY_MCP_SERVER.CHERRY_TOOLS,
+      tools: [TO_MARKDOWN_TOOL_NAME],
+      instructions: 'Use to_markdown to read local documents.'
+    }
+  ]
 } as const

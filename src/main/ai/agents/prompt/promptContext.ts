@@ -4,6 +4,8 @@ import path from 'node:path'
 
 import { application } from '@application'
 import { loggerService } from '@logger'
+import { memoryMcp } from '@main/services/plugins/builtin/memory/plugin'
+import { onboardingMcp } from '@main/services/plugins/builtin/onboarding/plugin'
 import {
   isPluginToolEnabled,
   memoryPlugin,
@@ -140,7 +142,7 @@ export class PromptBuilder {
       isPluginToolEnabled(onboardingPlugin, 'config') &&
       (await this.shouldRunBootstrap(agentDataPath, config))
     const bootstrap = needsBootstrap
-      ? onboardingPlugin.mcp.bootstrap(
+      ? onboardingMcp.bootstrap(
           hasUserInstructions,
           agentName,
           configTool,
@@ -154,7 +156,7 @@ export class PromptBuilder {
     }
 
     const memories =
-      memoryAvailable && isPluginToolEnabled(memoryPlugin, 'memory') ? memoryPlugin.mcp.instructions(agentDataPath) : ''
+      memoryAvailable && isPluginToolEnabled(memoryPlugin, 'memory') ? memoryMcp.instructions(agentDataPath) : ''
     if (memories) contextParts.push(memories)
 
     return { base, context: contextParts.join('\n\n'), bootstrap, memories }

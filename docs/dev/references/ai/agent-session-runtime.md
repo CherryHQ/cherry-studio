@@ -1213,9 +1213,10 @@ Allowed in v1:
   and omitted, preserving the existing best-effort MCP availability contract; a
   duplicate normalized tool identity is different — it makes approval/routing
   ambiguous, so startup closes all bridge clients and fails materialization.
-  The approval extension still distinguishes Cherry-owned
-  safe tools, Cherry tools that always require approval, and third-party MCP
-  tools; `disabledTools` hard-blocks every class.
+  The approval extension reads the current approval preference for each mounted
+  tool. A change to approval alone takes effect on the next call. Changes to
+  exposed tools, MCP instructions or available role skills rebuild the connection.
+  Agent restrictions and resource authorization still apply.
 - New Pi agents start in `auto`. Reads and writes inside canonical selected roots can run
   automatically. Shell invocations use the shared [command policy](./tool-approval.md#shell-command-policy):
   ordinary commands run without a first-use Shell grant; risk matches and incomplete analysis

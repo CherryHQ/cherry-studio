@@ -4,7 +4,7 @@ import { isErrorAttempt, type LanguageModel, type Retryable } from 'ai-retry'
 import { isPlainObject } from 'es-toolkit'
 
 import { GEN_UI_TOOL_NAME } from '@main/ai/tools/genUi'
-import { genUiPlugin } from '@main/services/plugins/builtinAgentPlugins'
+import { genUiMcp } from '@main/services/plugins/builtin/genUi/plugin'
 import { FS_READ_TOOL_NAME } from '@shared/ai/builtinTools'
 import { getSafeProviderErrorMessage, isAutoToolChoiceUnsupported } from '@shared/ai/providerError'
 import { ENDPOINT_TYPE, type Model } from '@shared/data/types/model'
@@ -24,7 +24,7 @@ function withoutInlineUi(prompt: LanguageModelV3Prompt): LanguageModelV3Prompt {
   const system = prompt[index]
   if (system?.role !== 'system') return prompt
   const sections = system.content.split('\n\n')
-  const guidance = genUiPlugin.mcp.guidance.render({ genUiTool: '`' + GEN_UI_TOOL_NAME + '`' })
+  const guidance = genUiMcp.guidance.render({ genUiTool: '`' + GEN_UI_TOOL_NAME + '`' })
   if (!guidance) return prompt
   const section = sections.lastIndexOf(guidance)
   if (section < 0) return prompt
