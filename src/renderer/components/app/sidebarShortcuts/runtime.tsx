@@ -12,17 +12,23 @@ import {
 
 import { useQuery, useDataChange } from '@renderer/data/hooks/useDataApi'
 import { useTabs } from '@renderer/hooks/tab'
+import i18n from '@renderer/i18n/resolver'
+import { ipcApi } from '@renderer/ipc'
+import { openRoute } from '@renderer/services/mainWindowNavigation'
+import { toast } from '@renderer/services/toast'
 import { findConversationTab } from '@renderer/utils/conversationNavigation'
-import { miniAppIdFromTabUrl } from '@renderer/utils/miniAppKeepAlive'
 import { getSidebarApp, tabBelongsToApp } from '@renderer/utils/sidebar'
 import type { SidebarShortcutItem, SidebarShortcutTarget } from '@shared/data/preference/preferenceTypes'
 import { createSidebarShortcutId } from '@shared/data/preference/preferenceTypes'
+import { isSettingsPath } from '@shared/data/types/settingsPath'
 
+import { LAUNCHPAD_URL, openLaunchpadInNewTab, openLaunchpadInTab } from '../../layout/launchpadTab'
 import type { SidebarShortcutRegistry } from './registry'
 import type {
   SidebarActivationGateway,
   ResolvedShortcut,
   SidebarNavigationSnapshot,
+  SidebarOpenMode,
   SidebarShortcutProvider,
   SidebarShortcutResolution
 } from './types'
@@ -271,43 +277,60 @@ export function useSidebarActivationGateway(): SidebarActivationGateway {
   const { activeTab, tabs, openTab, setActiveTab, updateTab } = useTabs()
 
   const openWorkspace = useCallback<SidebarActivationGateway['openWorkspace']>(
-    (destination, options) => {
-      if (!options?.inNewTab) {
+    (destination, mode = 'current') => {
+      const newTabUrl = destination.newTabUrl ?? destination.url
+      if (mode === 'new-window') {
+        void ipcApi
+          .request('tab.detach', {
+            id: crypto.randomUUID(),
+            url: newTabUrl,
+            title: destination.title,
+            icon: destination.icon,
+            metadata: destination.metadata,
+            type: 'route'
+          })
+          .catch(() => toast.error(i18n.t('common.error')))
+        return
+      }
+      if (mode === 'current') {
+        if (destination.url === LAUNCHPAD_URL) {
+          if (activeTab?.isPinned && activeTab.url !== LAUNCHPAD_URL) openLaunchpadInNewTab(destination.title, openTab)
+          else openLaunchpadInTab(activeTab, destination.title, updateTab)
+          return
+        }
+        if (isSettingsPath(destination.url)) {
+          openRoute(destination.url)
+          return
+        }
         if (activeTab && destination.matchesCurrent?.(activeTab.url)) return
-        if (activeTab && destination.conversation && findConversationTab([activeTab], destination.conversation)) return
         const existing = destination.conversation
-          ? findConversationTab(tabs, destination.conversation)
+          ? (activeTab && findConversationTab([activeTab], destination.conversation)) ||
+            findConversationTab(tabs, destination.conversation)
           : tabs.find(
               (tab) => tab.type === 'route' && (destination.matchesTab?.(tab.url) ?? tab.url === destination.url)
             )
         if (existing) {
-          setActiveTab(existing.id)
+          if (destination.metadata) {
+            updateTab(existing.id, { metadata: { ...existing.metadata, ...destination.metadata } })
+          }
+          if (existing.id !== activeTab?.id) setActiveTab(existing.id)
           return
         }
         if (activeTab && !activeTab.isPinned) {
-          if (miniAppIdFromTabUrl(activeTab.url)) {
-            // Keep this tab alive for the WebView pool, so the destination gets its own tab. Reuse was
-            // already resolved above for destinations that declare an identity.
-            openTab(destination.url, {
-              forceNew: true,
-              title: destination.title,
-              icon: destination.icon
-            })
-            return
-          }
           updateTab(activeTab.id, {
             url: destination.url,
             title: destination.title,
             icon: destination.icon,
-            metadata: undefined
+            metadata: destination.metadata ?? {}
           })
           return
         }
       }
-      openTab(destination.url, {
+      openTab(newTabUrl, {
         forceNew: true,
         title: destination.title,
-        icon: destination.icon
+        icon: destination.icon,
+        metadata: destination.metadata
       })
     },
     [activeTab, openTab, setActiveTab, tabs, updateTab]
@@ -339,10 +362,10 @@ export function useSidebarShortcutActivation() {
       provider: SidebarShortcutProvider,
       target: SidebarShortcutTarget,
       resource: ResolvedShortcut,
-      inNewTab = false
+      mode: SidebarOpenMode = 'current'
     ) => {
       const request = new AbortController()
-      if (!inNewTab) {
+      if (mode === 'current') {
         pending.current?.abort()
         pending.current = request
       }
@@ -357,7 +380,7 @@ export function useSidebarShortcutActivation() {
                 title: resource.label,
                 icon: resource.tabIcon ?? destination.icon
               },
-              { inNewTab }
+              mode
             )
           }
         })

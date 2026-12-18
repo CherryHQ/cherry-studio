@@ -1,12 +1,16 @@
 import { Loader, type LucideIcon } from 'lucide-react'
 import type { FC } from 'react'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { Fragment, useEffect, useMemo, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { useTranslation } from 'react-i18next'
 
-import { Button, Checkbox, EmptyState } from '@cherrystudio/ui'
+import { Button, Checkbox, EmptyState, ItemGroup } from '@cherrystudio/ui'
 import { loggerService } from '@logger'
+import { SettingDivider, SettingRow } from '@renderer/components/SettingsPrimitives'
+import { settingsFlatDividerClassName } from '@renderer/pages/settings/settingsStyles'
 import { toast } from '@renderer/services/toast'
+import { cn } from '@renderer/utils/style'
+import type { ArchiveDomain } from '@shared/data/api/schemas/archives'
 
 import type { ArchiveBatchOutcome, ArchiveItem } from './archive'
 import ArchiveItemRow from './ArchiveItemRow'
@@ -15,6 +19,8 @@ const logger = loggerService.withContext('ArchiveSection')
 
 export interface PendingPermanentDelete {
   items: ArchiveItem[]
+  /** Domains present in `items`; the confirmation states what deleting each one removes. */
+  domains: ArchiveDomain[]
   run: (items: ArchiveItem[]) => Promise<ArchiveBatchOutcome>
   fileEntryIds?: string[]
 }
@@ -33,6 +39,8 @@ export type ArchiveSectionPagination =
     }
 
 interface ArchiveSectionProps {
+  /** Omitted by the mixed "All" section, which supplies domains per request. */
+  domain?: ArchiveDomain
   icon?: LucideIcon
   items: ArchiveItem[]
   isLoading: boolean
@@ -54,6 +62,7 @@ interface ArchiveSectionProps {
 }
 
 const ArchiveSection: FC<ArchiveSectionProps> = ({
+  domain,
   icon,
   items,
   isLoading,
@@ -76,7 +85,6 @@ const ArchiveSection: FC<ArchiveSectionProps> = ({
   const { t } = useTranslation()
   const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set())
   const [isBatchActionPending, setIsBatchActionPending] = useState(false)
-  const mountedRef = useRef(true)
   const itemIds = useMemo(() => new Set(items.map((item) => item.id)), [items])
   const selectedItems = useMemo(() => items.filter((item) => selectedIds.has(item.id)), [items, selectedIds])
   const isSectionBusy = pendingRestoreId !== null || isBatchActionPending || isPermanentDeleting
@@ -86,13 +94,6 @@ const ArchiveSection: FC<ArchiveSectionProps> = ({
   useEffect(() => {
     onBatchAvailabilityChange?.(canBatchManage)
   }, [canBatchManage, onBatchAvailabilityChange])
-
-  useEffect(
-    () => () => {
-      mountedRef.current = false
-    },
-    []
-  )
 
   useEffect(() => {
     setSelectedIds((current) => {
@@ -106,7 +107,7 @@ const ArchiveSection: FC<ArchiveSectionProps> = ({
   }, [isBatchMode])
 
   const applyOutcome = (outcome: ArchiveBatchOutcome) => {
-    if (!mountedRef.current || outcome.succeeded.length === 0) return
+    if (outcome.succeeded.length === 0) return
     setSelectedIds((current) => {
       const next = new Set(current)
       for (const id of outcome.succeeded) next.delete(id)
@@ -152,7 +153,7 @@ const ArchiveSection: FC<ArchiveSectionProps> = ({
       logger.error('batch restore failed', error as Error)
       toast.error(t('settings.data.trash.restore.error'))
     } finally {
-      if (mountedRef.current) setIsBatchActionPending(false)
+      setIsBatchActionPending(false)
     }
   }
 
@@ -160,9 +161,10 @@ const ArchiveSection: FC<ArchiveSectionProps> = ({
     if (targets.length === 0) return
     onRequestDelete({
       items: targets,
+      domains: domain ? [domain] : [],
       fileEntryIds: includeFileReferencePreview ? targets.map((item) => item.id) : undefined,
       run: async (confirmedItems) => {
-        if (mountedRef.current) setIsBatchActionPending(true)
+        setIsBatchActionPending(true)
         try {
           const outcome = isBatch
             ? await onPermanentDeleteMany(confirmedItems)
@@ -171,7 +173,7 @@ const ArchiveSection: FC<ArchiveSectionProps> = ({
           if (isBatch) showBatchOutcome('permanent_delete', outcome)
           return outcome
         } finally {
-          if (mountedRef.current) setIsBatchActionPending(false)
+          setIsBatchActionPending(false)
         }
       }
     })
@@ -183,8 +185,8 @@ const ArchiveSection: FC<ArchiveSectionProps> = ({
   const isBatchActionDisabled = selectedItems.length === 0 || isLoading || Boolean(error) || isSectionBusy
 
   const batchToolbar = (
-    <div className="flex min-h-8 flex-wrap items-center justify-between gap-3 py-2">
-      <div className="flex items-center gap-2">
+    <SettingRow className="gap-x-3">
+      <div className="flex flex-wrap items-center gap-2">
         <Checkbox
           checked={selectedItems.length === 0 ? false : selectedItems.length === items.length ? true : 'indeterminate'}
           disabled={items.length === 0 || isLoading || Boolean(error) || isSectionBusy}
@@ -192,30 +194,40 @@ const ArchiveSection: FC<ArchiveSectionProps> = ({
           onCheckedChange={(checked) => setSelectedIds(checked === true ? new Set(itemIds) : new Set())}
         />
         {!isLoading && !error && selectedItems.length > 0 && (
-          <span className="text-muted-foreground text-sm">
+          <span className="text-sm text-muted-foreground">
             {t('settings.data.trash.selection.count', { count: selectedItems.length })}
           </span>
         )}
+        {selectedItems.length > 0 && (
+          <Button
+            variant="ghost"
+            size="sm"
+            className="h-8 text-muted-foreground"
+            disabled={isBatchActionDisabled}
+            onClick={() => setSelectedIds(new Set())}>
+            {t('settings.data.trash.selection.clear')}
+          </Button>
+        )}
       </div>
       <div className="ms-auto flex flex-wrap items-center justify-end gap-2">
-        <Button variant="outline" size="sm" disabled={isBatchActionDisabled} onClick={handleRestoreSelected}>
+        <Button
+          variant="outline"
+          size="sm"
+          className="h-8"
+          disabled={isBatchActionDisabled}
+          onClick={handleRestoreSelected}>
           {t('settings.data.trash.restore.selected', { count: selectedItems.length })}
         </Button>
         <Button
           variant="outline"
           size="sm"
-          className="text-destructive"
+          className="h-8 text-destructive"
           disabled={isBatchActionDisabled}
           onClick={() => requestPermanentDelete(selectedItems, true)}>
           {t('settings.data.trash.permanent_delete.selected', { count: selectedItems.length })}
         </Button>
-        {selectedItems.length > 0 && (
-          <Button variant="ghost" size="sm" disabled={isBatchActionDisabled} onClick={() => setSelectedIds(new Set())}>
-            {t('settings.data.trash.selection.clear')}
-          </Button>
-        )}
       </div>
-    </div>
+    </SettingRow>
   )
 
   return (
@@ -226,60 +238,79 @@ const ArchiveSection: FC<ArchiveSectionProps> = ({
           <Loader size={16} className="animate-spin text-muted-foreground" />
         </div>
       ) : error ? (
-        <div className="flex items-center gap-2">
-          <span className="text-destructive text-sm">{t('settings.data.trash.error.load')}</span>
-          <Button variant="outline" size="sm" onClick={onRetry}>
+        <SettingRow className="py-2">
+          <span className="text-sm text-destructive">{t('settings.data.trash.error.load')}</span>
+          <Button variant="outline" size="sm" className="ml-auto h-8" onClick={onRetry}>
             {t('common.retry')}
           </Button>
-        </div>
+        </SettingRow>
       ) : (
         <>
           {items.length === 0 ? (
             <EmptyState title={t('settings.data.trash.empty.section')} />
           ) : (
-            <div>
-              {items.map((item) => (
-                <ArchiveItemRow
-                  key={item.id}
-                  icon={icon}
-                  item={item}
-                  retentionDays={retentionDays}
-                  isRestoring={pendingRestoreId === item.id}
-                  showSelection={isBatchMode}
-                  selected={selectedIds.has(item.id)}
-                  onSelectedChange={(selected) =>
-                    setSelectedIds((current) => {
-                      const next = new Set(current)
-                      if (selected) next.add(item.id)
-                      else next.delete(item.id)
-                      return next
-                    })
-                  }
-                  // One mutation instance backs every row, so a second in-flight action would
-                  // share and clobber its state — freeze the whole section until this one lands.
-                  isSectionBusy={isSectionBusy}
-                  onRestore={onRestore}
-                  onDelete={(target) => requestPermanentDelete([target], false)}
-                />
+            <ItemGroup>
+              {items.map((item, index) => (
+                <Fragment key={item.id}>
+                  {index > 0 && (
+                    <SettingDivider className={cn(settingsFlatDividerClassName, 'my-0')} aria-hidden="true" />
+                  )}
+                  <ArchiveItemRow
+                    icon={icon}
+                    item={item}
+                    retentionDays={retentionDays}
+                    isRestoring={pendingRestoreId === item.id}
+                    showSelection={isBatchMode}
+                    selected={selectedIds.has(item.id)}
+                    onSelectedChange={(selected) =>
+                      setSelectedIds((current) => {
+                        const next = new Set(current)
+                        if (selected) next.add(item.id)
+                        else next.delete(item.id)
+                        return next
+                      })
+                    }
+                    // One mutation instance backs every row, so a second in-flight action would
+                    // share and clobber its state — freeze the whole section until this one lands.
+                    isSectionBusy={isSectionBusy}
+                    onRestore={onRestore}
+                    onDelete={(target) => requestPermanentDelete([target], false)}
+                  />
+                </Fragment>
               ))}
-            </div>
+            </ItemGroup>
           )}
           {pagination?.kind === 'cursor' && items.length > 0 && pagination.hasMore && (
             <div className="flex items-center justify-center">
-              <Button variant="ghost" size="sm" loading={pagination.isLoadingMore} onClick={pagination.onLoadMore}>
+              <Button
+                variant="ghost"
+                size="sm"
+                className="h-8"
+                loading={pagination.isLoadingMore}
+                onClick={pagination.onLoadMore}>
                 {t('settings.data.trash.load_more')}
               </Button>
             </div>
           )}
           {showOffsetControls && pagination?.kind === 'offset' && (
             <div className="flex items-center justify-center gap-2">
-              <Button variant="ghost" size="sm" disabled={!pagination.hasPrev} onClick={pagination.onPrevPage}>
+              <Button
+                variant="ghost"
+                size="sm"
+                className="h-8"
+                disabled={!pagination.hasPrev}
+                onClick={pagination.onPrevPage}>
                 {t('settings.data.trash.page_prev')}
               </Button>
-              <span className="text-muted-foreground text-xs">
+              <span className="text-xs text-muted-foreground">
                 {pagination.page}/{Math.max(pagination.totalPages, pagination.page)}
               </span>
-              <Button variant="ghost" size="sm" disabled={!pagination.hasNext} onClick={pagination.onNextPage}>
+              <Button
+                variant="ghost"
+                size="sm"
+                className="h-8"
+                disabled={!pagination.hasNext}
+                onClick={pagination.onNextPage}>
                 {t('settings.data.trash.page_next')}
               </Button>
             </div>

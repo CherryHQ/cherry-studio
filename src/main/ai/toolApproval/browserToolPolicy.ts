@@ -1,5 +1,6 @@
 import { application } from '@application'
 import { BROWSER_TOOL_NAMES, browserToolFromRuntimeName } from '@main/ai/mcp/browserTools'
+import { buildRawMcpToolName, CHERRY_MCP_SERVER } from '@shared/ai/tools/cherryToolIdentity'
 
 import type { BuiltinToolPolicyEntry } from './builtinToolPolicyRegistry'
 
@@ -10,17 +11,14 @@ export function resolveBrowserToolPermission(runtimeName: string) {
   return preferences.get('app.browser.agent_control.enabled') ? 'allow' : 'deny'
 }
 
-export function getAutoApprovedBrowserTools(): string[] {
-  return application.get('PreferenceService').get('app.browser.agent_control.enabled')
-    ? BROWSER_TOOL_NAMES.map((name) => `mcp__browser__${name}`)
-    : []
-}
-
 export function listBrowserToolPolicies(): BuiltinToolPolicyEntry[] {
   return BROWSER_TOOL_NAMES.map((name) => ({
-    serverName: 'browser',
+    serverName: CHERRY_MCP_SERVER.BROWSER,
     toolName: name,
-    approval: resolveBrowserToolPermission(`mcp__browser__${name}`) === 'allow' ? 'auto' : 'required',
+    approval:
+      resolveBrowserToolPermission(buildRawMcpToolName(CHERRY_MCP_SERVER.BROWSER, name)) === 'allow'
+        ? 'auto'
+        : 'required',
     bypassApproval: 'lift'
   }))
 }

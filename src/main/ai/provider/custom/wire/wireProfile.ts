@@ -1,5 +1,3 @@
-import type { JSONValue } from 'ai'
-
 /**
  * Per-provider declaration of the NON-native vendor body params (the
  * `negative_prompt` / `quality` / … fields that ride in the request body).
@@ -14,6 +12,8 @@ import type { JSONValue } from 'ai'
  * {@link WireRegistration} (`dualOpenAI` / `passthrough`) + the adapter
  * (`buildVendorProviderOptions`).
  */
+import type { JSONValue } from 'ai'
+
 import type { CanonicalParamKey } from '@shared/data/types/model'
 
 import { normalizeAspectRatio } from '../../../utils/aiSdkNativeBindings'
@@ -58,13 +58,24 @@ export const DIFFUSION_WIRE_PROFILE: WireProfile = {
 }
 
 /**
- * OpenAI image family (gpt-image / dall-e / newapi / cherryin / azure / …).
+ * OpenAI image family (gpt-image / dall-e / cherryin / azure / …).
  * Reproduces `openaiImageBody` — the OpenAI image-body fields only; no `seed`
  * (OpenAI's own model rejects it, and aggregators that accept it keep their own
  * profile). Dual-keyed under `openai` + the provider id by the registry.
  */
 export const OPENAI_WIRE_PROFILE: WireProfile = {
-  forward: ['quality', 'background', 'moderation', 'style']
+  forward: ['quality', 'background', 'moderation', 'style', 'complexity'],
+  fields: {
+    outputFormat: { to: 'outputFormat' },
+    frameCount: {
+      contribute: (value, all): Record<string, JSONValue> =>
+        all.outputFormat === 'gif' ? { frameCount: value as JSONValue } : {}
+    },
+    frameDurationMs: {
+      contribute: (value, all): Record<string, JSONValue> =>
+        all.outputFormat === 'gif' ? { frameDurationMs: value as JSONValue } : {}
+    }
+  }
 }
 
 /**
@@ -141,6 +152,22 @@ const imageResolutionImageConfigRule: WireRule = {
   contribute: (v): Record<string, JSONValue> => (typeof v === 'string' ? { imageConfig: { imageSize: v } } : {})
 }
 
+/** `background` → google `imageConfig.background` (Nano Banana 3). `'auto'` is the
+ *  server default, so it contributes nothing. */
+const backgroundImageConfigRule: WireRule = {
+  contribute: (v): Record<string, JSONValue> => {
+    if (v === 'transparent') return { imageConfig: { background: 'TRANSPARENT' } }
+    if (v === 'opaque') return { imageConfig: { background: 'OPAQUE' } }
+    return {}
+  }
+}
+
+/** `outputFormat: 'svg'` → google `imageConfig.task: 'SVG_LAYERING'` (Nano Banana 3
+ *  returns the layered SVG alongside a raster image). Other formats contribute nothing. */
+const outputFormatImageConfigRule: WireRule = {
+  contribute: (v): Record<string, JSONValue> => (v === 'svg' ? { imageConfig: { task: 'SVG_LAYERING' } } : {})
+}
+
 /**
  * Google native image family (`@ai-sdk/google` gemini-image / Imagen).
  * Reproduces the `google` emitter: a flat lowercased `personGeneration` (the
@@ -159,7 +186,9 @@ export const GOOGLE_WIRE_PROFILE: WireProfile = {
     // Gemini image models expose `imageResolution` (1K/2K/4K); Imagen/legacy expose
     // `size`. Both land in `imageConfig.imageSize`. (A model exposes one or the other.)
     imageResolution: imageResolutionImageConfigRule,
-    size: { contribute: (v) => ({ imageConfig: { imageSize: v as JSONValue } }) }
+    size: { contribute: (v) => ({ imageConfig: { imageSize: v as JSONValue } }) },
+    background: backgroundImageConfigRule,
+    outputFormat: outputFormatImageConfigRule
   }
 }
 
@@ -181,7 +210,9 @@ export const DMXAPI_WIRE_PROFILE: WireProfile = {
 export const DMXAPI_GOOGLE_PROFILE: WireProfile = {
   fields: {
     aspectRatio: aspectRatioImageConfigRule,
-    imageResolution: imageResolutionImageConfigRule
+    imageResolution: imageResolutionImageConfigRule,
+    background: backgroundImageConfigRule,
+    outputFormat: outputFormatImageConfigRule
   }
 }
 
@@ -249,7 +280,12 @@ export const WIRE_REGISTRY: Record<string, WireRegistration> = {
   // our providerId variant), so deliver under 'cherryin' here too — mirroring
   // google-vertex → vertex below.
   'cherryin-chat': { profile: OPENAI_WIRE_PROFILE, dualOpenAI: true, key: 'cherryin', passthrough: true },
-  newapi: { profile: OPENAI_WIRE_PROFILE, dualOpenAI: true },
+  newapi: {
+    profile: {
+      forward: [...(OPENAI_WIRE_PROFILE.forward ?? []), ...(DIFFUSION_WIRE_PROFILE.forward ?? [])]
+    },
+    passthrough: true
+  },
   google: { profile: GOOGLE_WIRE_PROFILE },
   // Vertex reuses the google body but delivers under `vertex` (the key the
   // @ai-sdk/google-vertex image model reads), NOT the `google-vertex` provider id.

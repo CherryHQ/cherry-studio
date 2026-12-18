@@ -1,9 +1,2 @@
-/src/main/ai/ @DeJeune
-/src/main/features/fileProcessing/ @eeee0717
-/src/main/features/knowledge/ @eeee0717
-
-/src/shared/ai/ @DeJeune
-
-/packages/ui/ @kangfenmao
-
-/docs/references/ai/ @DeJeune
+/src/main/core/ @kangfenmao @DeJeune
+/migrations/ @kangfenmao @DeJeune

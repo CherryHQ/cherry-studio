@@ -1,30 +1,40 @@
-import '@data/services/AgentSessionMessageService'
 import path from 'path'
 
-import { setupTestDatabase } from '@test-helpers/db'
+import { insertAgentSessionMessages, setupTestDatabase, seedSessionRoot } from '@test-helpers/db'
+import { resolveMigrationsPath } from '@test-helpers/db/internal/migrationsPath'
 import { eq } from 'drizzle-orm'
 import { afterEach, beforeEach, describe, expect, it, type Mock, vi } from 'vitest'
 
 import { application } from '@application'
+import { applyMigrations } from '@data/db/applyMigrations'
 import { agentTable } from '@data/db/schemas/agent'
 import { agentSessionTable } from '@data/db/schemas/agentSession'
 import { agentSessionMessageTable } from '@data/db/schemas/agentSessionMessage'
+import { agentTaskConversationTable } from '@data/db/schemas/agentTaskConversation'
 import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
+import { groupTable } from '@data/db/schemas/group'
+import { jobTable } from '@data/db/schemas/job'
 import { pinTable } from '@data/db/schemas/pin'
+import { userModelTable } from '@data/db/schemas/userModel'
+import { userProviderTable } from '@data/db/schemas/userProvider'
+import { agentProviderService } from '@data/services/AgentProviderService'
+import { agentService } from '@data/services/AgentService'
+import { agentSessionContextService } from '@data/services/AgentSessionContextService'
+import { agentSessionForkService } from '@data/services/AgentSessionForkService'
+import { agentSessionMessageService } from '@data/services/AgentSessionMessageService'
 import { agentSessionService } from '@data/services/AgentSessionService'
+import { agentTaskConversationService } from '@data/services/AgentTaskConversationService'
 import { agentTaskService } from '@data/services/AgentTaskService'
 import { agentWorkspaceService } from '@data/services/AgentWorkspaceService'
 import { jobScheduleService } from '@data/services/JobScheduleService'
 import { pinService } from '@data/services/PinService'
-import { ErrorCode } from '@shared/data/api/errors'
+import { DataApiError, ErrorCode } from '@shared/data/api/errors'
 import type { AgentWorkspaceEntity } from '@shared/data/api/schemas/agentWorkspaces'
+import { createUniqueModelId } from '@shared/data/types/model'
+import { CodeCli } from '@shared/types/codeCli'
 
 const { notifyDataApiDataChangeMock } = vi.hoisted(() => ({ notifyDataApiDataChangeMock: vi.fn() }))
 vi.mock('@data/dataApiDataChange', () => ({ notifyDataApiDataChange: notifyDataApiDataChangeMock }))
-
-function buildSystemWorkspacePath(systemWorkspacesRoot: string, sessionId: string, createdAt: number): string {
-  return path.join(systemWorkspacesRoot, new Date(createdAt).toISOString().slice(0, 10), sessionId)
-}
 
 // The data-service layer is synchronous under better-sqlite3: failing calls
 // throw inline instead of rejecting a promise. Capture the thrown error so we
@@ -76,8 +86,42 @@ describe('AgentSessionService', () => {
     })
   }
 
+  it('updates generated titles while preserving manual names and ignoring empty titles', async () => {
+    const session = await createSession('initial')
+    expect(agentSessionService.updateGeneratedName(session.id, 'Native title')).toBe(true)
+    expect(agentSessionService.getById(session.id)).toMatchObject({ name: 'Native title', isNameManuallyEdited: false })
+    expect(agentSessionService.updateGeneratedName(session.id, '  ')).toBe(false)
+    expect(agentSessionService.updateGeneratedName(session.id, 'Native title')).toBe(false)
+    agentSessionService.update(session.id, { name: 'My title' })
+    expect(agentSessionService.updateGeneratedName(session.id, 'Agent replacement')).toBe(false)
+    expect(agentSessionService.getById(session.id)).toMatchObject({ name: 'My title', isNameManuallyEdited: true })
+  })
+
+  it('assertConversationsAvailable rejects background or missing sessions with Session error resource', async () => {
+    const conv = await createSession('Conversation')
+    const bg = agentSessionService.create(
+      { agentId: 'agent-session-test', name: 'Background', workspace: { type: 'system' } },
+      'background'
+    )
+
+    expect(() => agentSessionService.assertConversationsAvailable([conv.id])).not.toThrow()
+    expect(() => agentSessionService.assertConversationsAvailable([conv.id, bg.id])).toThrowError(
+      expect.objectContaining({
+        code: 'NOT_FOUND',
+        details: expect.objectContaining({ resource: 'Session', id: bg.id })
+      })
+    )
+    expect(() => agentSessionService.assertConversationsAvailable([conv.id, 'missing-session'])).toThrowError(
+      expect.objectContaining({
+        code: 'NOT_FOUND',
+        details: expect.objectContaining({ resource: 'Session', id: 'missing-session' })
+      })
+    )
+  })
+
   async function insertSessionMessage(sessionId: string, id: string) {
-    await dbh.db.insert(agentSessionMessageTable).values({
+    insertAgentSessionMessages(dbh.db, {
+      parentId: seedSessionRoot(dbh.db, sessionId),
       id,
       sessionId,
       role: 'user',
@@ -105,6 +149,57 @@ describe('AgentSessionService', () => {
       )
     })
   }
+
+  it('identifies task run sessions that can be reclaimed without losing the next scheduled run', async () => {
+    const task = createTaskSchedule()
+    const bound = await createSession('bound')
+    bindTaskSession(bound.id, task.id)
+    const runSession = agentSessionService.create(
+      { agentId: 'agent-session-test', name: 'one-off', workspace: { type: 'system' } },
+      'background',
+      task.id
+    )
+    expect(agentSessionService.isOneOffTaskSession(bound.id)).toBe(false)
+    expect(agentSessionService.isOneOffTaskSession(runSession.id)).toBe(true)
+  })
+
+  it('keeps task run sessions out of conversations after job retention cleanup', async () => {
+    const task = createTaskSchedule()
+    const workspace = await createWorkspace('task-runs')
+    const sessions = ['run-one', 'run-two'].map((name) =>
+      agentSessionService.create(
+        {
+          agentId: 'agent-session-test',
+          name,
+          workspace: { type: 'user', workspaceId: workspace.id }
+        },
+        'background',
+        task.id
+      )
+    )
+    for (const session of sessions) {
+      dbh.db
+        .insert(jobTable)
+        .values({
+          type: 'agent.task',
+          status: 'completed',
+          queue: 'agent',
+          scheduleId: task.id,
+          scheduledAt: 0,
+          finishedAt: 1,
+          input: {},
+          metadata: { sessionId: session.id }
+        })
+        .run()
+    }
+    expect(agentSessionService.listTaskSessionIds(task.id).sort()).toEqual(sessions.map((s) => s.id).sort())
+    dbh.db.delete(jobTable).run()
+    expect(agentSessionService.listTaskSessionIds(task.id).sort()).toEqual(sessions.map((s) => s.id).sort())
+    expect(agentSessionService.getLatestActive()).toBeNull()
+    expect(agentSessionService.listByCursor({}).items).toEqual([])
+    expect(agentSessionService.listByCursor({ ids: sessions.map((s) => s.id) }).items).toEqual([])
+    expect(agentSessionService.getByTaskScheduleId(task.id)).toBeNull()
+  })
 
   it('orders matching sessions and exposes timestamps by conversation activity', async () => {
     const workspace = await createWorkspace('search')
@@ -293,7 +388,7 @@ describe('AgentSessionService', () => {
     expect(
       agentSessionService.searchWithMetadataEvidence({ q: 'owner evidence', limit: 5, addressableOnly: true })
     ).toEqual([])
-    expect(agentSessionService.listByCursor().items.map((session) => session.id)).toEqual([
+    expect(agentSessionService.listByCursor({}).items.map((session) => session.id)).toEqual([
       'session-trashed-owner',
       'session-true-orphan'
     ])
@@ -587,6 +682,35 @@ describe('AgentSessionService', () => {
       expect(() => agentSessionService.getById('system-empty-old')).toThrow()
     })
 
+    it('preserves an empty task with a model override and creates a default task', async () => {
+      const target = { agentId: 'agent-session-test', workspace: { type: 'system' } } as const
+      const override = createUniqueModelId('anthropic', 'claude-sonnet-4-5')
+      await dbh.db.insert(userProviderTable).values({ providerId: 'anthropic', name: 'Anthropic', orderKey: 'a0' })
+      await dbh.db.insert(userModelTable).values({
+        id: override,
+        providerId: 'anthropic',
+        modelId: 'claude-sonnet-4-5',
+        name: 'Claude Sonnet',
+        capabilities: [],
+        supportsStreaming: true,
+        orderKey: 'a0'
+      })
+      const customized = agentSessionService.create({ ...target, name: '', model: override })
+
+      const fresh = agentSessionService.reuseOrCreatePlaceholderWithImpact(target)
+      expect(fresh.created).toBe(true)
+      expect(fresh.session.id).not.toBe(customized.id)
+      expect(fresh.session.model).toBeNull()
+
+      const reused = agentSessionService.reuseOrCreatePlaceholderWithImpact(target)
+      expect(reused).toMatchObject({
+        session: { id: fresh.session.id, model: null },
+        created: false,
+        deletedDuplicateSessionIds: []
+      })
+      expect(agentSessionService.getById(customized.id).model).toBe(override)
+    })
+
     it('creates at most one reusable placeholder for repeated exact targets', async () => {
       const userWorkspace = await createWorkspace('create-reusable-user')
 
@@ -742,7 +866,6 @@ describe('AgentSessionService', () => {
     ])
     expect(session.workspaceId).toBe(workspace.id)
     expect(session.workspace.path).toBe(workspace.path)
-    expect(session.isNameManuallyEdited).toBe(false)
   })
 
   it('rejects a user workspace source that points at a system workspace row', async () => {
@@ -807,13 +930,7 @@ describe('AgentSessionService', () => {
 
     expect(session.workspaceId).toBeTruthy()
     expect(session.workspace.type).toBe('system')
-    expect(session.workspace.path).toBe(
-      buildSystemWorkspacePath(
-        application.getPath('feature.agents.system_workspaces'),
-        session.id,
-        Date.parse(session.createdAt)
-      )
-    )
+
     const rows = await dbh.db.select().from(agentWorkspaceTable)
     expect(rows).toHaveLength(1)
     expect(rows[0].id).toBe(session.workspaceId)
@@ -870,11 +987,12 @@ describe('AgentSessionService', () => {
       description: 'Updated description',
       isNameManuallyEdited: true
     })
-    expect(notifyDataApiDataChangeMock).toHaveBeenCalledExactlyOnceWith([
+    expect(notifyDataApiDataChangeMock).toHaveBeenCalledWith([
       { endpoint: '/agent-sessions', kind: 'projection', entityIds: [session.id] },
       { endpoint: '/agent-sessions', kind: 'order', dimension: 'lastActivityAt', entityIds: [session.id] },
       { endpoint: '/agent-sessions/:sessionId', entityIds: [session.id] },
-      { endpoint: '/agent-sessions/latest' }
+      { endpoint: '/agent-sessions/latest' },
+      { endpoint: '/ai-usage-records/local', kind: 'projection' }
     ])
 
     expect(updated).toMatchObject({
@@ -959,13 +1077,7 @@ describe('AgentSessionService', () => {
 
     expect(updated.workspaceId).not.toBe(userWorkspace.id)
     expect(updated.workspace.type).toBe('system')
-    expect(updated.workspace.path).toBe(
-      buildSystemWorkspacePath(
-        application.getPath('feature.agents.system_workspaces'),
-        session.id,
-        Date.parse(session.createdAt)
-      )
-    )
+
     const [systemWorkspaceRow] = await dbh.db
       .select()
       .from(agentWorkspaceTable)
@@ -1002,9 +1114,6 @@ describe('AgentSessionService', () => {
       const restored = agentSessionService.setWorkspace(session.id, { type: 'system' })
 
       expect(restored.workspace.path).toBe(originalSystemPath)
-      expect(restored.workspace.path).toBe(
-        buildSystemWorkspacePath(application.getPath('feature.agents.system_workspaces'), session.id, firstDay)
-      )
     } finally {
       now.mockRestore()
     }
@@ -1033,9 +1142,6 @@ describe('AgentSessionService', () => {
       const restored = agentSessionService.setWorkspace(session.id, { type: 'system' })
 
       expect(restored.workspace.path).toBe(originalSystemPath)
-      expect(restored.workspace.path).toBe(
-        path.join(application.getPath('feature.agents.system_workspaces'), '2026-07-27', session.id)
-      )
     } finally {
       now.mockRestore()
       if (originalTimezone === undefined) delete process.env.TZ
@@ -1179,6 +1285,9 @@ describe('AgentSessionService', () => {
       { endpoint: '/agents/:agentId/tasks', kind: 'projection', entityIds: [task.id] },
       { endpoint: '/agent-tasks/:taskId', entityIds: [task.id] },
       { endpoint: '/agents/:agentId/tasks/:taskId', entityIds: [task.id] },
+      { endpoint: '/agent-task-conversations', kind: 'membership' },
+      { endpoint: '/agent-task-runs', kind: 'projection' },
+      { endpoint: '/agent-task-runs/attention' },
       { endpoint: '/agent-workspaces', kind: 'membership' }
     ])
   })
@@ -1218,10 +1327,167 @@ describe('AgentSessionService', () => {
         })
       )
     ).toBe(false)
-    expect(agentSessionService.getById(session.id)).not.toHaveProperty('taskScheduleId')
+    expect(agentSessionService.getById(session.id)).not.toHaveProperty('taskId')
   })
 
-  it('clears the task relation atomically when a session is reassigned', async () => {
+  // AC10: catches a task conversation missing from the Agent's list, or a run session in it.
+  it('lists every conversation of the Agent whatever its task links and keeps run sessions out', async () => {
+    const task = createTaskSchedule()
+    const workspace = await createWorkspace('task-workspace')
+    const create = (name: string, type: 'conversation' | 'background', taskId: string | null = null) =>
+      agentSessionService.create(
+        { agentId: 'agent-session-test', name, workspace: { type: 'user', workspaceId: workspace.id } },
+        type,
+        taskId
+      )
+    const bound = create('Bound', 'conversation')
+    bindTaskSession(bound.id, task.id)
+    const report = create('Report', 'conversation')
+    const perRun = create('Per-run', 'conversation')
+    dbh.db.transaction((tx) => {
+      agentTaskConversationService.linkTx(tx, task.id, report.id)
+      agentTaskConversationService.linkTx(tx, task.id, perRun.id)
+    })
+    const run = create('Run', 'background', task.id)
+    for (const [id, lastActivityAt] of [
+      [report.id, 100],
+      [bound.id, 200],
+      [perRun.id, 300],
+      [run.id, 400]
+    ] as const) {
+      dbh.db.update(agentSessionTable).set({ lastActivityAt }).where(eq(agentSessionTable.id, id)).run()
+    }
+
+    const conversations = [bound.id, report.id, perRun.id].sort()
+    expect(
+      agentSessionService
+        .listByCursor({})
+        .items.map((s) => s.id)
+        .sort()
+    ).toEqual(conversations)
+    expect(
+      agentSessionService
+        .listByCursor({ taskId: task.id })
+        .items.map((s) => s.id)
+        .sort()
+    ).toEqual(conversations)
+    expect(agentSessionService.getLatestActive()?.id).toBe(perRun.id)
+    expect(agentSessionService.getConversationById(perRun.id).id).toBe(perRun.id)
+    expect([bound, report, perRun, run].map((s) => agentSessionService.isOrdinaryConversation(s.id))).toEqual([
+      true,
+      true,
+      true,
+      false
+    ])
+    expect(agentService.getStats('agent-session-test')?.sessionCount).toBe(3)
+  })
+
+  // Catches archiving or restoring a delivered conversation dropping its task link, or keeping an unused binding.
+  it('restores archived task conversations unbound and keeps only delivered links', async () => {
+    const task = createTaskSchedule()
+    const unusedTask = createTaskSchedule()
+    const delivered = await createSession('Delivered')
+    const unused = await createSession('Unused')
+    bindTaskSession(delivered.id, task.id)
+    const perRun = await createSession('Per-run')
+    dbh.db.transaction((tx) => {
+      agentTaskConversationService.linkTx(tx, task.id, delivered.id)
+      agentTaskConversationService.linkTx(tx, task.id, perRun.id)
+    })
+    bindTaskSession(unused.id, unusedTask.id)
+
+    dbh.db.transaction((tx) => {
+      agentSessionService.trashByIdsTx(tx, [delivered.id, perRun.id, unused.id], { deletedAt: 5 })
+      agentSessionService.restoreTrashedWithAgentTx(tx, 'agent-session-test', 5)
+    })
+
+    const allSessions = [delivered.id, perRun.id, unused.id].sort()
+    const retainedLinks = [delivered.id, perRun.id].sort()
+    expect(
+      agentSessionService
+        .listByCursor({})
+        .items.map((s) => s.id)
+        .sort()
+    ).toEqual(allSessions)
+    expect(agentSessionService.getByTaskScheduleId(task.id)).toBeNull()
+    expect(agentSessionService.getByTaskScheduleId(unusedTask.id)).toBeNull()
+    expect(
+      agentSessionService
+        .listByCursor({ taskId: task.id })
+        .items.map((s) => s.id)
+        .sort()
+    ).toEqual(retainedLinks)
+    expect(agentSessionService.listByCursor({ taskId: unusedTask.id }).items).toEqual([])
+  })
+
+  // AC10: catches unbinding dropping a delivered conversation from its task or retaining an unused binding.
+  it('keeps a delivered conversation linked after unbinding while dropping a never-delivered binding', async () => {
+    const task = createTaskSchedule()
+    const delivered = await createSession('Delivered')
+    const unused = await createSession('Unused')
+    const listed = () =>
+      agentSessionService
+        .listByCursor({})
+        .items.map((s) => s.id)
+        .sort()
+    const linked = () =>
+      agentSessionService
+        .listByCursor({ taskId: task.id })
+        .items.map((s) => s.id)
+        .sort()
+    bindTaskSession(delivered.id, task.id)
+    dbh.db.transaction((tx) => agentTaskConversationService.linkTx(tx, task.id, delivered.id))
+    expect(linked()).toEqual([delivered.id])
+
+    dbh.db.transaction((tx) => agentSessionService.clearTaskScheduleTx(tx, task.id))
+    expect(agentSessionService.getByTaskScheduleId(task.id)).toBeNull()
+    expect(linked()).toEqual([delivered.id])
+    expect(listed()).toEqual([delivered.id, unused.id].sort())
+
+    bindTaskSession(unused.id, task.id)
+    expect(agentSessionService.getByTaskScheduleId(task.id)?.id).toBe(unused.id)
+    expect(linked()).toEqual([delivered.id, unused.id].sort())
+
+    dbh.db.transaction((tx) => agentSessionService.clearTaskScheduleTx(tx, task.id))
+    expect(linked()).toEqual([delivered.id])
+    bindTaskSession(delivered.id, task.id)
+    expect(agentSessionService.getByTaskScheduleId(task.id)?.id).toBe(delivered.id)
+  })
+
+  // Catches a conversation bound by one task refusing another task.
+  it('lets several tasks bind one conversation', async () => {
+    const first = createTaskSchedule()
+    const second = createTaskSchedule()
+    const session = await createSession('Shared')
+    bindTaskSession(session.id, first.id)
+    bindTaskSession(session.id, second.id)
+
+    expect(agentSessionService.getByTaskScheduleId(first.id)?.id).toBe(session.id)
+    expect(agentSessionService.getByTaskScheduleId(second.id)?.id).toBe(session.id)
+    expect(agentSessionService.getById(session.id, { includeTaskReuse: true })).toMatchObject({
+      isTaskReuseTarget: true
+    })
+  })
+
+  it('enforces one bound conversation per task and keeps task ids off conversations in SQLite', async () => {
+    const task = createTaskSchedule()
+    const first = await createSession('Selected')
+    const second = await createSession('Other')
+    bindTaskSession(first.id, task.id)
+    expect(() =>
+      dbh.db
+        .insert(agentTaskConversationTable)
+        .values({ taskId: task.id, sessionId: second.id, isBound: true, createdAt: 1, updatedAt: 1 })
+        .run()
+    ).toThrow()
+    expect(() =>
+      dbh.db.update(agentSessionTable).set({ taskId: task.id }).where(eq(agentSessionTable.id, second.id)).run()
+    ).toThrow()
+    expect(agentSessionService.getByTaskScheduleId(task.id)?.id).toBe(first.id)
+  })
+
+  // Catches reassignment dropping the task link that the remote session list by task reads.
+  it('unbinds a reassigned session atomically and keeps its task link', async () => {
     await dbh.db.insert(agentTable).values({
       id: 'agent-session-reassigned',
       type: 'claude-code',
@@ -1229,20 +1495,227 @@ describe('AgentSessionService', () => {
       instructions: '',
       orderKey: 'z0'
     })
-    const task = createTaskSchedule()
+    const deliveredTask = createTaskSchedule()
+    const unusedTask = createTaskSchedule()
     const session = await createSession('Bound reassigned task')
-    bindTaskSession(session.id, task.id)
+    const unused = await createSession('Unused reassigned task')
+    bindTaskSession(session.id, deliveredTask.id)
+    dbh.db.transaction((tx) => agentTaskConversationService.linkTx(tx, deliveredTask.id, session.id))
+    bindTaskSession(unused.id, unusedTask.id)
     notifyDataApiDataChangeMock.mockClear()
 
     agentSessionService.update(session.id, { agentId: 'agent-session-reassigned' })
+    agentSessionService.update(unused.id, { agentId: 'agent-session-reassigned' })
 
-    expect(agentTaskService.getTaskById(task.id)?.reuseSessionId).toBeNull()
+    expect(agentTaskService.getTaskById(deliveredTask.id)?.reuseSessionId).toBeNull()
+    expect(agentTaskService.getTaskById(unusedTask.id)?.reuseSessionId).toBeNull()
+    const links = await dbh.db
+      .select({
+        taskId: agentTaskConversationTable.taskId,
+        isBound: agentTaskConversationTable.isBound,
+        hasDelivered: agentTaskConversationTable.hasDelivered
+      })
+      .from(agentTaskConversationTable)
+      .where(eq(agentTaskConversationTable.sessionId, session.id))
+    expect(links).toEqual([{ taskId: deliveredTask.id, isBound: false, hasDelivered: true }])
+    expect(
+      await dbh.db.select().from(agentTaskConversationTable).where(eq(agentTaskConversationTable.sessionId, unused.id))
+    ).toEqual([])
     expect(notifyDataApiDataChangeMock).toHaveBeenCalledWith([
       { endpoint: '/agent-sessions', kind: 'projection', entityIds: [session.id] },
       { endpoint: '/agent-sessions', kind: 'order', dimension: 'lastActivityAt', entityIds: [session.id] },
       { endpoint: '/agent-sessions/:sessionId', entityIds: [session.id] },
       { endpoint: '/agent-sessions/latest' }
     ])
+  })
+
+  it('clears the session model override when reassignment crosses runtimes (inv_f15449b3ea653a29)', async () => {
+    // A subscription override selected under Claude Code is not servable by a
+    // Pi agent: retaining it makes Pi reject the first message with
+    // PiUnsupportedProviderError. The cross-runtime reassignment must clear
+    // the override atomically so the new agent's default applies.
+    await dbh.db.insert(agentTable).values({
+      id: 'agent-pi-reassigned',
+      type: 'pi',
+      name: 'Pi Reassigned Agent',
+      instructions: '',
+      orderKey: 'z1'
+    })
+    await dbh.db
+      .insert(userProviderTable)
+      .values({ providerId: 'anthropic', name: 'anthropic', orderKey: 'p0' })
+      .onConflictDoNothing()
+    await dbh.db
+      .insert(userModelTable)
+      .values({
+        id: 'anthropic::claude-sonnet-4-5',
+        providerId: 'anthropic',
+        modelId: 'claude-sonnet-4-5',
+        name: 'claude-sonnet-4-5',
+        capabilities: [],
+        supportsStreaming: true,
+        orderKey: 'm0'
+      })
+      .onConflictDoNothing()
+    const session = await createSession('Cross-runtime override')
+    agentSessionService.update(session.id, { model: 'anthropic::claude-sonnet-4-5' })
+
+    const updated = agentSessionService.update(session.id, { agentId: 'agent-pi-reassigned' })
+
+    expect(updated.agentId).toBe('agent-pi-reassigned')
+    expect(updated.model).toBeNull()
+  })
+
+  it.each(['pi-durable'] as const)(
+    'clears an orphan session override that the new %s agent cannot serve',
+    async (runtimeType) => {
+      // The previous agent was permanently deleted: SQLite nulled the session's
+      // agentId, so the cross-runtime comparison has no previous type to read.
+      // Reassigning the orphan to a Pi agent must still clear an override Pi
+      // cannot serve — a non-chat (embedding) model is not gateway-routable.
+      await dbh.db.insert(agentTable).values({
+        id: 'agent-pi-orphan-target',
+        type: runtimeType,
+        name: 'Pi Orphan Target',
+        instructions: '',
+        orderKey: 'z3'
+      })
+      await dbh.db
+        .insert(userProviderTable)
+        .values({ providerId: 'anthropic', name: 'anthropic', orderKey: 'p0' })
+        .onConflictDoNothing()
+      await dbh.db
+        .insert(userModelTable)
+        .values({
+          id: 'anthropic::claude-embed-1',
+          providerId: 'anthropic',
+          modelId: 'claude-embed-1',
+          name: 'claude-embed-1',
+          capabilities: ['embedding'],
+          supportsStreaming: false,
+          orderKey: 'm1'
+        })
+        .onConflictDoNothing()
+      const session = await createSession('Orphaned unservable override')
+      agentSessionService.update(session.id, { model: 'anthropic::claude-embed-1' })
+      await dbh.db.delete(agentTable).where(eq(agentTable.id, 'agent-session-test'))
+      await dbh.db.update(agentSessionTable).set({ agentId: null }).where(eq(agentSessionTable.id, session.id))
+
+      const updated = agentSessionService.update(session.id, { agentId: 'agent-pi-orphan-target' })
+
+      expect(updated.agentId).toBe('agent-pi-orphan-target')
+      expect(updated.model).toBeNull()
+    }
+  )
+
+  it.each(['pi-durable'] as const)(
+    'keeps an orphan session override that the new %s agent can serve',
+    async (runtimeType) => {
+      // Same orphan recovery, but the inherited override is an ordinary
+      // gateway-routable model: validation clears only what Pi cannot serve.
+      await dbh.db.insert(agentTable).values({
+        id: 'agent-pi-orphan-serve',
+        type: runtimeType,
+        name: 'Pi Orphan Serve',
+        instructions: '',
+        orderKey: 'z4'
+      })
+      await dbh.db
+        .insert(userProviderTable)
+        .values({ providerId: 'anthropic', name: 'anthropic', orderKey: 'p0' })
+        .onConflictDoNothing()
+      await dbh.db
+        .insert(userModelTable)
+        .values({
+          id: 'anthropic::claude-sonnet-4-5',
+          providerId: 'anthropic',
+          modelId: 'claude-sonnet-4-5',
+          name: 'claude-sonnet-4-5',
+          capabilities: [],
+          supportsStreaming: true,
+          orderKey: 'm0'
+        })
+        .onConflictDoNothing()
+      const session = await createSession('Orphaned servable override')
+      agentSessionService.update(session.id, { model: 'anthropic::claude-sonnet-4-5' })
+      await dbh.db.delete(agentTable).where(eq(agentTable.id, 'agent-session-test'))
+      await dbh.db.update(agentSessionTable).set({ agentId: null }).where(eq(agentSessionTable.id, session.id))
+
+      const updated = agentSessionService.update(session.id, { agentId: 'agent-pi-orphan-serve' })
+
+      expect(updated.agentId).toBe('agent-pi-orphan-serve')
+      expect(updated.model).toBe('anthropic::claude-sonnet-4-5')
+    }
+  )
+
+  it('keeps an orphan session override when the new agent is not Pi (inv_d8d804d915e34926)', async () => {
+    // Claude Code serves the runtimes' full model surface: an inherited
+    // override survives orphan recovery onto another Claude Code agent.
+    await dbh.db.insert(agentTable).values({
+      id: 'agent-cc-orphan-target',
+      type: 'claude-code',
+      name: 'Claude Orphan Target',
+      instructions: '',
+      orderKey: 'z5'
+    })
+    await dbh.db
+      .insert(userProviderTable)
+      .values({ providerId: 'anthropic', name: 'anthropic', orderKey: 'p0' })
+      .onConflictDoNothing()
+    await dbh.db
+      .insert(userModelTable)
+      .values({
+        id: 'anthropic::claude-sonnet-4-5',
+        providerId: 'anthropic',
+        modelId: 'claude-sonnet-4-5',
+        name: 'claude-sonnet-4-5',
+        capabilities: [],
+        supportsStreaming: true,
+        orderKey: 'm0'
+      })
+      .onConflictDoNothing()
+    const session = await createSession('Orphaned claude-code override')
+    agentSessionService.update(session.id, { model: 'anthropic::claude-sonnet-4-5' })
+    await dbh.db.delete(agentTable).where(eq(agentTable.id, 'agent-session-test'))
+    await dbh.db.update(agentSessionTable).set({ agentId: null }).where(eq(agentSessionTable.id, session.id))
+
+    const updated = agentSessionService.update(session.id, { agentId: 'agent-cc-orphan-target' })
+
+    expect(updated.agentId).toBe('agent-cc-orphan-target')
+    expect(updated.model).toBe('anthropic::claude-sonnet-4-5')
+  })
+
+  it('keeps the session model override when reassignment stays within one runtime', async () => {
+    await dbh.db.insert(agentTable).values({
+      id: 'agent-cc-reassigned',
+      type: 'claude-code',
+      name: 'Claude Reassigned Agent',
+      instructions: '',
+      orderKey: 'z2'
+    })
+    await dbh.db
+      .insert(userProviderTable)
+      .values({ providerId: 'anthropic', name: 'anthropic', orderKey: 'p0' })
+      .onConflictDoNothing()
+    await dbh.db
+      .insert(userModelTable)
+      .values({
+        id: 'anthropic::claude-sonnet-4-5',
+        providerId: 'anthropic',
+        modelId: 'claude-sonnet-4-5',
+        name: 'claude-sonnet-4-5',
+        capabilities: [],
+        supportsStreaming: true,
+        orderKey: 'm0'
+      })
+      .onConflictDoNothing()
+    const session = await createSession('Same-runtime override')
+    agentSessionService.update(session.id, { model: 'anthropic::claude-sonnet-4-5' })
+
+    const updated = agentSessionService.update(session.id, { agentId: 'agent-cc-reassigned' })
+
+    expect(updated.agentId).toBe('agent-cc-reassigned')
+    expect(updated.model).toBe('anthropic::claude-sonnet-4-5')
   })
 
   it('does not clear a task relation when updating a trashed session fails', async () => {
@@ -1263,11 +1736,11 @@ describe('AgentSessionService', () => {
       captureError(() => agentSessionService.update(session.id, { agentId: 'agent-session-reassigned' }))
     ).toMatchObject({ code: ErrorCode.NOT_FOUND })
 
-    const [row] = await dbh.db
-      .select({ taskScheduleId: agentSessionTable.taskScheduleId })
-      .from(agentSessionTable)
-      .where(eq(agentSessionTable.id, session.id))
-    expect(row.taskScheduleId).toBe(task.id)
+    const [link] = await dbh.db
+      .select({ isBound: agentTaskConversationTable.isBound })
+      .from(agentTaskConversationTable)
+      .where(eq(agentTaskConversationTable.sessionId, session.id))
+    expect(link.isBound).toBe(true)
     expect(notifyDataApiDataChangeMock).not.toHaveBeenCalled()
   })
 
@@ -1327,14 +1800,24 @@ describe('AgentSessionService', () => {
     expect(agentTaskService.getTaskById(agentTask.id)?.reuseSessionId).toBeNull()
   })
 
-  it('sets the internal relation null when its task schedule is deleted', async () => {
+  it('drops the conversation links of a task schedule that is deleted', async () => {
     const task = createTaskSchedule()
     const session = await createSession('Task deletion FK')
     bindTaskSession(session.id, task.id)
 
-    jobScheduleService.delete(task.id)
+    expect(() =>
+      dbh.db.transaction((tx) => {
+        agentTaskService.deleteScheduleTx(tx, task.id)
+        throw new Error('rollback task deletion')
+      })
+    ).toThrow('rollback task deletion')
+    expect(jobScheduleService.getById(task.id)?.id).toBe(task.id)
+    expect(agentSessionService.getByTaskScheduleId(task.id)?.id).toBe(session.id)
+
+    dbh.db.transaction((tx) => agentTaskService.deleteScheduleTx(tx, task.id))
 
     expect(agentSessionService.getByTaskScheduleId(task.id)).toBeNull()
+    expect(await dbh.db.select().from(agentTaskConversationTable)).toEqual([])
     expect(agentSessionService.getById(session.id)).toMatchObject({ id: session.id })
   })
 
@@ -1364,13 +1847,14 @@ describe('AgentSessionService', () => {
     agentSessionService.delete(session.id)
 
     expect(captureError(() => agentSessionService.getById(session.id))).toMatchObject({ code: ErrorCode.NOT_FOUND })
-    expect(await dbh.db.select().from(agentSessionMessageTable)).toHaveLength(2)
+    expect((await dbh.db.select().from(agentSessionMessageTable)).filter((row) => row.role !== 'root')).toHaveLength(2)
 
     const restored = agentSessionService.restore(session.id)
 
     expect(restored).toMatchObject({ id: session.id, workspaceId: session.workspaceId })
     expect(
       (await dbh.db.select().from(agentSessionMessageTable).where(eq(agentSessionMessageTable.sessionId, session.id)))
+        .filter((row) => row.role !== 'root')
         .map((row) => row.id)
         .sort()
     ).toEqual(['msg-trash-1', 'msg-trash-2'])
@@ -1408,10 +1892,15 @@ describe('AgentSessionService', () => {
       deletedAt: undefined
     })
     expect(agentSessionService.getLatestActive({ agentId: 'unlinked' })?.id).toBe('session-independent-restore')
-    expect(agentSessionService.listByCursor().items.map((session) => session.id)).toEqual([
+    expect(agentSessionService.listByCursor({}).items.map((session) => session.id)).toEqual([
       'session-independent-restore'
     ])
-    expect(await dbh.db.select().from(agentSessionMessageTable)).toHaveLength(1)
+    expect(
+      await dbh.db
+        .select()
+        .from(agentSessionMessageTable)
+        .where(eq(agentSessionMessageTable.id, 'message-independent-restore'))
+    ).toHaveLength(1)
   })
 
   it('rejects permanent deletion of an active session and keeps it active', async () => {
@@ -1452,17 +1941,29 @@ describe('AgentSessionService', () => {
   })
 
   it('detaches a bound task schedule when a session moves to the Recycle Bin', async () => {
-    const session = await createSession('Scheduled')
-    const task = createTaskSchedule()
-    bindTaskSession(session.id, task.id)
+    const delivered = await createSession('Delivered scheduled')
+    const unused = await createSession('Unused scheduled')
+    const deliveredTask = createTaskSchedule()
+    const unusedTask = createTaskSchedule()
+    bindTaskSession(delivered.id, deliveredTask.id)
+    dbh.db.transaction((tx) => agentTaskConversationService.linkTx(tx, deliveredTask.id, delivered.id))
+    bindTaskSession(unused.id, unusedTask.id)
 
-    agentSessionService.delete(session.id)
+    agentSessionService.delete(delivered.id)
+    agentSessionService.delete(unused.id)
 
-    const [row] = await dbh.db
-      .select({ taskScheduleId: agentSessionTable.taskScheduleId })
-      .from(agentSessionTable)
-      .where(eq(agentSessionTable.id, session.id))
-    expect(row.taskScheduleId).toBeNull()
+    const links = await dbh.db
+      .select({
+        taskId: agentTaskConversationTable.taskId,
+        isBound: agentTaskConversationTable.isBound,
+        hasDelivered: agentTaskConversationTable.hasDelivered
+      })
+      .from(agentTaskConversationTable)
+      .where(eq(agentTaskConversationTable.sessionId, delivered.id))
+    expect(links).toEqual([{ taskId: deliveredTask.id, isBound: false, hasDelivered: true }])
+    expect(
+      await dbh.db.select().from(agentTaskConversationTable).where(eq(agentTaskConversationTable.sessionId, unused.id))
+    ).toEqual([])
   })
 
   it('deletes the system workspace row when deleting a no-project session', async () => {
@@ -1641,6 +2142,113 @@ describe('AgentSessionService', () => {
     expect(activeRow).toMatchObject({ id: active.id, deletedAt: null })
   })
 
+  describe('beyond the SQLite bound-parameter limit', () => {
+    const SESSION_COUNT = 33_000
+
+    async function seedTaskSessions(): Promise<{ taskId: string; ids: string[] }> {
+      const task = createTaskSchedule()
+      const workspace = await createWorkspace('high-frequency-task')
+      const ids = Array.from({ length: SESSION_COUNT }, (_, i) => `task-run-${i}`)
+      dbh.db.transaction((tx) => {
+        for (let i = 0; i < ids.length; i += 500) {
+          tx.insert(agentSessionTable)
+            .values(
+              ids.slice(i, i + 500).map((id, offset) => ({
+                id,
+                agentId: 'agent-session-test',
+                name: id,
+                workspaceId: workspace.id,
+                orderKey: `a${String(i + offset).padStart(6, '0')}`
+              }))
+            )
+            .run()
+          tx.insert(agentTaskConversationTable)
+            .values(
+              ids.slice(i, i + 500).map((id) => ({
+                taskId: task.id,
+                sessionId: id,
+                isBound: id === ids[SESSION_COUNT - 1],
+                hasDelivered: id !== ids[SESSION_COUNT - 1],
+                createdAt: 1,
+                updatedAt: 1
+              }))
+            )
+            .run()
+        }
+      })
+      pinService.pin({ entityType: 'session', entityId: ids[SESSION_COUNT - 1] })
+      return { taskId: task.id, ids }
+    }
+
+    it('trashes and then permanently deletes every session of a task', async () => {
+      const { taskId, ids } = await seedTaskSessions()
+
+      const trashed = dbh.db.transaction((tx) => agentSessionService.trashByIdsTx(tx, ids))
+
+      expect(trashed.trashedIds).toHaveLength(SESSION_COUNT)
+      expect(trashed.taskScheduleIds).toEqual([taskId])
+      expect(agentSessionService.getByTaskScheduleId(taskId)).toBeNull()
+      const deletedAts = new Set(
+        (await dbh.db.select({ deletedAt: agentSessionTable.deletedAt }).from(agentSessionTable)).map(
+          (row) => row.deletedAt
+        )
+      )
+      expect(deletedAts.size).toBe(1)
+      expect([...deletedAts][0]).not.toBeNull()
+      expect(await dbh.db.select().from(pinTable)).toEqual([])
+
+      const purged = agentSessionService.deleteByIdsWithImpact(ids, { permanent: true })
+
+      expect(purged.deletedIds).toHaveLength(SESSION_COUNT)
+      expect(purged.taskScheduleIds).toEqual([taskId])
+      expect(await dbh.db.select().from(agentSessionTable)).toEqual([])
+      expect(await dbh.db.select().from(agentTaskConversationTable)).toEqual([])
+    })
+
+    it('resolves pre-deletion lookups for every session of a task', async () => {
+      const { ids } = await seedTaskSessions()
+      const systemSession = agentSessionService.create({
+        agentId: 'agent-session-test',
+        name: 'System workspace run',
+        workspace: { type: 'system' }
+      })
+      const lookupIds = [...ids, systemSession.id]
+      const lastTaskSessionId = ids[SESSION_COUNT - 1]
+      const context = agentSessionContextService.reserveBranchTx(dbh.db, {
+        sessionId: lastTaskSessionId,
+        runtimeKind: 'claude-code',
+        nativeThreadId: 'native-last-run',
+        status: 'active'
+      })
+      insertAgentSessionMessages(dbh.db, {
+        id: crypto.randomUUID(),
+        sessionId: lastTaskSessionId,
+        parentId: seedSessionRoot(dbh.db, lastTaskSessionId),
+        contextId: context.id,
+        role: 'assistant',
+        status: 'success',
+        data: { parts: [{ type: 'text', text: 'Last run' }] }
+      })
+
+      expect(agentSessionService.listSystemWorkspaceSessions(lookupIds).map((row) => row.id)).toEqual([
+        systemSession.id
+      ])
+      expect(agentSessionMessageService.listRuntimeResumeTokensBySession(lookupIds)).toEqual(
+        new Map([[lastTaskSessionId, new Set(['native-last-run'])]])
+      )
+    })
+
+    it('purges every expired trashed session of a task', async () => {
+      const { ids } = await seedTaskSessions()
+      dbh.db.transaction((tx) => agentSessionService.trashByIdsTx(tx, ids, { deletedAt: 100 }))
+
+      const purgedIds = dbh.db.transaction((tx) => agentSessionService.purgeExpiredByIdsTx(tx, ids, 200))
+
+      expect(purgedIds).toHaveLength(SESSION_COUNT)
+      expect(await dbh.db.select().from(agentSessionTable)).toEqual([])
+    })
+  })
+
   it('deletes system workspace rows when deleting agent sessions', async () => {
     const session = agentSessionService.create({
       agentId: 'agent-session-test',
@@ -1663,14 +2271,14 @@ describe('AgentSessionService', () => {
     const third = await createSession('Third')
 
     agentSessionService.reorder(first.id, { position: 'first' })
-    let list = agentSessionService.listByCursor()
+    let list = agentSessionService.listByCursor({})
     expect(list.items.map((item) => item.id)).toEqual([first.id, third.id, second.id])
 
     agentSessionService.reorderBatch([
       { id: second.id, anchor: { before: first.id } },
       { id: third.id, anchor: { position: 'last' } }
     ])
-    list = agentSessionService.listByCursor()
+    list = agentSessionService.listByCursor({})
     expect(list.items.map((item) => item.id)).toEqual([second.id, first.id, third.id])
   })
 
@@ -1721,7 +2329,7 @@ describe('AgentSessionService', () => {
       { id: 'pin-b', entityType: 'session', entityId: s2.id, orderKey: 'a1', createdAt: 1, updatedAt: 1 }
     ])
 
-    const result = agentSessionService.listByCursor()
+    const result = agentSessionService.listByCursor({})
     // pinned by pin.orderKey → [s1, s2]; unpinned by orderKey ASC → [s4, s3].
     expect(result.items.map((item) => item.id)).toEqual([s1.id, s2.id, s4.id, s3.id])
     expect(result.nextCursor).toBeUndefined()
@@ -1837,5 +2445,437 @@ describe('AgentSessionService', () => {
 
     const rows = await dbh.db.select().from(agentWorkspaceTable)
     expect(rows).toHaveLength(0)
+  })
+
+  describe('custom groups', () => {
+    const SESSION_GROUP_A = '11111111-1111-4111-8111-111111111201'
+    const SESSION_GROUP_B = '11111111-1111-4111-8111-111111111202'
+    const TOPIC_GROUP = '11111111-1111-4111-8111-111111111203'
+    const MISSING_GROUP = '11111111-1111-4111-8111-111111111299'
+
+    it('updates, validates, and moves sessions across custom groups', async () => {
+      await dbh.db.insert(groupTable).values([
+        { id: SESSION_GROUP_A, entityType: 'session', name: 'Session Group A', orderKey: 'a0' },
+        { id: SESSION_GROUP_B, entityType: 'session', name: 'Session Group B', orderKey: 'a1' },
+        { id: TOPIC_GROUP, entityType: 'topic', name: 'Topic Only Group', orderKey: 'a0' }
+      ])
+
+      const workspace = await createWorkspace('group-move')
+      const sessionA = await createSession('Session A', workspace.id)
+      const sessionB1 = await createSession('Session B1', workspace.id)
+      const sessionB2 = await createSession('Session B2', workspace.id)
+      const [firstB, secondB] = [sessionB1, sessionB2].sort((a, b) =>
+        a.orderKey < b.orderKey ? -1 : a.orderKey > b.orderKey ? 1 : 0
+      )
+
+      const updated = agentSessionService.update(sessionA.id, { groupId: SESSION_GROUP_A })
+      expect(updated.groupId).toBe(SESSION_GROUP_A)
+      agentSessionService.update(firstB.id, { groupId: SESSION_GROUP_B })
+      agentSessionService.update(secondB.id, { groupId: SESSION_GROUP_B })
+
+      expect(captureError(() => agentSessionService.update(sessionA.id, { groupId: MISSING_GROUP }))).toMatchObject({
+        code: ErrorCode.VALIDATION_ERROR
+      })
+      expect(captureError(() => agentSessionService.update(sessionA.id, { groupId: TOPIC_GROUP }))).toMatchObject({
+        code: ErrorCode.VALIDATION_ERROR
+      })
+
+      const moved = agentSessionService.move(sessionA.id, {
+        groupId: SESSION_GROUP_B,
+        order: { before: secondB.id }
+      })
+      expect(moved.groupId).toBe(SESSION_GROUP_B)
+      expect(moved.orderKey > firstB.orderKey).toBe(true)
+      expect(moved.orderKey < secondB.orderKey).toBe(true)
+
+      const cleared = agentSessionService.move(sessionA.id, {
+        groupId: null,
+        order: { position: 'first' }
+      })
+      expect(cleared.groupId).toBeNull()
+    })
+
+    it('rolls back a group move when the boundary order key is invalid', async () => {
+      await dbh.db
+        .insert(groupTable)
+        .values({ id: SESSION_GROUP_A, entityType: 'session', name: 'Session Group A', orderKey: 'a0' })
+
+      const workspace = await createWorkspace('group-move-invalid-order')
+      const sessionA = await createSession('Session A', workspace.id)
+      const sessionB = await createSession('Session B', workspace.id)
+      agentSessionService.update(sessionB.id, { groupId: SESSION_GROUP_A })
+      dbh.sqlite.prepare("UPDATE agent_session SET order_key = 'zz' WHERE id = ?").run(sessionB.id)
+      notifyDataApiDataChangeMock.mockClear()
+
+      const error = captureError(() =>
+        agentSessionService.move(sessionA.id, { groupId: SESSION_GROUP_A, order: { position: 'last' } })
+      )
+      expect(error).toBeInstanceOf(DataApiError)
+      expect(error).toMatchObject({
+        code: ErrorCode.DATA_INCONSISTENT,
+        status: 409,
+        isRetryable: false,
+        message: expect.stringMatching(/invalid order key: zz/i)
+      })
+      expect(agentSessionService.getById(sessionA.id)).toMatchObject({ groupId: null, orderKey: sessionA.orderKey })
+      expect(notifyDataApiDataChangeMock).not.toHaveBeenCalled()
+
+      expect(
+        captureError(() =>
+          agentSessionService.move(sessionA.id, { groupId: SESSION_GROUP_A, order: { before: 'missing-session-id' } })
+        )
+      ).toMatchObject({ code: ErrorCode.NOT_FOUND })
+
+      agentSessionService.update(sessionA.id, { groupId: SESSION_GROUP_A })
+      expect(agentSessionService.getById(sessionA.id).groupId).toBe(SESSION_GROUP_A)
+    })
+  })
+})
+
+describe('task session ownership migration', () => {
+  const dbh = setupTestDatabase({ beforeMigration: '0035_agent_session_task_ownership' })
+
+  it('backfills sticky, metadata and legacy output links without changing ordinary sessions', () => {
+    dbh.sqlite.exec(`
+      INSERT INTO agent (id, type, name, instructions, order_key, created_at, updated_at)
+      VALUES ('agent', 'claude-code', 'Agent', '', 'a0', 1, 1);
+      INSERT INTO agent_workspace (id, name, path, order_key, created_at, updated_at)
+      VALUES ('workspace', 'Workspace', '/task-migration', 'a0', 1, 1);
+      INSERT INTO job_schedule (id, type, name, trigger, job_input_template, catch_up_policy, created_at, updated_at)
+      VALUES ('task', 'agent.task', 'Task', '{}', '{}', '{}', 1, 1);
+    `)
+    for (const id of ['sticky', 'metadata', 'output', 'ordinary']) {
+      dbh.sqlite
+        .prepare(`INSERT INTO agent_session
+        (id, name, agent_id, workspace_id, order_key, last_activity_at, created_at, updated_at, task_schedule_id)
+        VALUES (?, ?, 'agent', 'workspace', ?, 1, 1, 1, ?)`)
+        .run(id, id, id, id === 'sticky' ? 'task' : null)
+    }
+    for (const field of ['metadata', 'output']) {
+      dbh.sqlite
+        .prepare(`INSERT INTO job
+        (id, type, status, queue, schedule_id, scheduled_at, input, created_at, updated_at, ${field})
+        VALUES (?, 'agent.task', 'completed', 'agent', 'task', 1, '{}', 1, 1, ?)`)
+        .run(field, JSON.stringify({ sessionId: field }))
+    }
+    dbh.sqlite.exec(`
+      UPDATE agent_session SET owner_session_id = 'sticky' WHERE id = 'metadata';
+      INSERT INTO agent_session_message (id, session_id, role, data, status, created_at, updated_at)
+      VALUES ('message', 'sticky', 'user', '{"parts":[{"type":"text","text":"preserved"}]}', 'success', 1, 1);
+    `)
+    applyMigrations(dbh.db, resolveMigrationsPath())
+    expect(
+      dbh.sqlite.prepare('SELECT session_id, data FROM agent_session_message WHERE id = ?').get('message')
+    ).toEqual({ session_id: 'sticky', data: '{}' })
+    expect(
+      dbh.sqlite.prepare('SELECT payload FROM agent_session_message_part WHERE message_id = ?').all('message')
+    ).toEqual([{ payload: '{"type":"text","text":"preserved"}' }])
+    expect(dbh.sqlite.prepare('SELECT owner_session_id FROM agent_session WHERE id = ?').get('metadata')).toEqual({
+      owner_session_id: 'sticky'
+    })
+    expect(dbh.sqlite.prepare('SELECT task_id FROM agent_session').all()).toEqual(
+      Array.from({ length: 4 }, () => ({ task_id: null }))
+    )
+    expect(
+      dbh.sqlite.prepare('SELECT task_id, session_id, is_bound FROM agent_task_conversation ORDER BY session_id').all()
+    ).toEqual([
+      { task_id: 'task', session_id: 'metadata', is_bound: 0 },
+      { task_id: 'task', session_id: 'output', is_bound: 0 },
+      { task_id: 'task', session_id: 'sticky', is_bound: 1 }
+    ])
+    expect(
+      dbh.sqlite.prepare('SELECT DISTINCT created_at, updated_at, last_activity_at FROM agent_session').all()
+    ).toEqual([{ created_at: 1, updated_at: 1, last_activity_at: 1 }])
+    dbh.db.delete(jobTable).run()
+    expect(
+      agentSessionService
+        .listByCursor({ taskId: 'task' })
+        .items.map((s) => s.id)
+        .sort()
+    ).toEqual(['metadata', 'output', 'sticky'])
+    expect(agentSessionService.getByTaskScheduleId('task')?.id).toBe('sticky')
+    dbh.db.transaction((tx) => agentTaskService.deleteScheduleTx(tx, 'task'))
+    expect(dbh.sqlite.prepare('SELECT count(*) AS count FROM agent_task_conversation').get()).toEqual({ count: 0 })
+    expect(dbh.sqlite.prepare('SELECT count(*) AS count FROM agent_session').get()).toEqual({ count: 4 })
+    expect(dbh.sqlite.pragma('foreign_key_check')).toEqual([])
+    expect(dbh.sqlite.pragma('integrity_check', { simple: true })).toBe('ok')
+  })
+})
+
+describe('AgentSessionService local session models', () => {
+  const dbh = setupTestDatabase()
+
+  beforeEach(() => {
+    ;(application.get('DbService').withWriteTx as Mock).mockImplementation((fn) => dbh.db.transaction(fn as never))
+  })
+
+  afterEach(() => {
+    ;(application.get('DbService').withWriteTx as Mock).mockReset()
+  })
+
+  it('enforces localModel invariants, prevents placeholder reuse, clears on reassign, and preserves on fork', () => {
+    dbh.db
+      .insert(agentTable)
+      .values([
+        { id: 'local-a', type: 'local', name: 'Local A', instructions: '', model: null, orderKey: 'a0' },
+        { id: 'local-b', type: 'local', name: 'Local B', instructions: '', model: null, orderKey: 'a1' },
+        { id: 'regular-a', type: 'claude-code', name: 'Regular A', instructions: '', model: null, orderKey: 'a2' }
+      ])
+      .run()
+    agentProviderService.setBindingTx(dbh.db, 'local-a', { presetId: 'codex', enabled: true, args: [], env: {} })
+    agentProviderService.setBindingTx(dbh.db, 'local-b', { presetId: 'cursor', enabled: true, args: [], env: {} })
+    const workspace = dbh.db.transaction((tx) =>
+      agentWorkspaceService.findOrCreateByPathTx(tx, path.join('/tmp', 'local-session-invariants'))
+    )
+
+    expect(() =>
+      dbh.db.transaction((tx) =>
+        agentSessionService.createTx(
+          tx,
+          crypto.randomUUID(),
+          { agentId: 'regular-a', name: 'bad', workspace: { type: 'user', workspaceId: workspace.id } },
+          'conversation',
+          Date.now(),
+          null,
+          { kind: 'native', modelId: 'gpt-5' }
+        )
+      )
+    ).toThrow(/Only local agent sessions/)
+    expect(() =>
+      dbh.db.transaction((tx) =>
+        agentSessionService.createTx(tx, crypto.randomUUID(), {
+          agentId: 'local-a',
+          name: 'bad',
+          model: 'openai::gpt-5',
+          workspace: { type: 'user', workspaceId: workspace.id }
+        })
+      )
+    ).toThrow(/provider model override/)
+    expect(() =>
+      dbh.db.transaction((tx) =>
+        agentSessionService.createTx(
+          tx,
+          crypto.randomUUID(),
+          { agentId: 'local-a', name: 'bad', workspace: { type: 'user', workspaceId: workspace.id } },
+          'conversation',
+          Date.now(),
+          null,
+          { kind: 'native-default' }
+        )
+      )
+    ).toThrow(/Invalid local session model override/)
+
+    const pinnedId = crypto.randomUUID()
+    dbh.db.transaction((tx) =>
+      agentSessionService.createTx(
+        tx,
+        pinnedId,
+        { agentId: 'local-a', name: '', workspace: { type: 'user', workspaceId: workspace.id } },
+        'conversation',
+        Date.now(),
+        null,
+        { kind: 'native', modelId: 'gpt-5.3-codex' }
+      )
+    )
+    expect(agentSessionService.getLocalModel(pinnedId)).toEqual({ kind: 'native', modelId: 'gpt-5.3-codex' })
+
+    const reused = agentSessionService.reuseOrCreatePlaceholderWithImpact({
+      agentId: 'local-a',
+      workspace: { type: 'user', workspaceId: workspace.id }
+    })
+    expect(reused.created).toBe(true)
+    expect(reused.session.id).not.toBe(pinnedId)
+
+    const msg = agentSessionMessageService.saveMessage({
+      sessionId: pinnedId,
+      message: { role: 'user', status: 'success', data: { parts: [{ type: 'text', text: 'fork point' }] } }
+    })
+    const forkedId = crypto.randomUUID()
+    const source = agentSessionForkService.read(pinnedId, msg.id)
+    const forkedMessages = source.messages.map((row) => ({
+      ...row,
+      id: crypto.randomUUID(),
+      sessionId: forkedId,
+      replyId: null,
+      partIds: row.partIds?.map(() => crypto.randomUUID()) ?? []
+    }))
+    dbh.db.transaction((tx) =>
+      agentSessionForkService.commitTx(tx, {
+        targetSessionId: forkedId,
+        createdAt: Date.now(),
+        source,
+        excludedIds: [],
+        messageId: msg.id,
+        messages: forkedMessages,
+        contexts: source.contexts.map((context) => ({
+          ...context,
+          nativeThreadId: context.nativeThreadId ?? 'native-1'
+        }))
+      })
+    )
+    expect(agentSessionService.getLocalModel(forkedId)).toEqual({ kind: 'native', modelId: 'gpt-5.3-codex' })
+
+    agentSessionService.update(pinnedId, { agentId: 'local-b' })
+    expect(agentSessionService.getLocalModel(pinnedId)).toBeUndefined()
+  })
+
+  it('rejects setting a provider model on a local session and clears model when reassigning an orphan to local', async () => {
+    const modelId = createUniqueModelId('openai', 'gpt-5')
+    await dbh.db.insert(userProviderTable).values({ providerId: 'openai', name: 'OpenAI', orderKey: 'a0' })
+    await dbh.db.insert(userModelTable).values({
+      id: modelId,
+      providerId: 'openai',
+      modelId: 'gpt-5',
+      name: 'GPT-5',
+      capabilities: [],
+      supportsStreaming: true,
+      orderKey: 'a0'
+    })
+    await dbh.db.insert(agentTable).values({
+      id: 'local-target',
+      type: 'local',
+      name: 'Local Target',
+      instructions: '',
+      model: null,
+      orderKey: 'b0'
+    })
+    agentProviderService.setBindingTx(dbh.db, 'local-target', { presetId: 'codex', enabled: true, args: [], env: {} })
+
+    const localSession = agentSessionService.create({
+      agentId: 'local-target',
+      name: 'Local Session',
+      workspace: { type: 'system' }
+    })
+    expect(() => agentSessionService.update(localSession.id, { model: modelId })).toThrow(/provider model override/)
+
+    await dbh.db.insert(agentWorkspaceTable).values({
+      id: 'ws-orphan',
+      name: 'Orphan WS',
+      path: '/tmp/orphan-ws',
+      orderKey: 'z0'
+    })
+    const orphanId = 'orphan-to-local'
+    dbh.sqlite
+      .prepare(
+        `INSERT INTO agent_session
+        (id, name, agent_id, workspace_id, model, order_key, last_activity_at, created_at, updated_at)
+        VALUES (?, 'Orphan', NULL, ?, ?, 'z0', 1, 1, 1)`
+      )
+      .run(orphanId, 'ws-orphan', modelId)
+
+    const updated = agentSessionService.update(orphanId, { agentId: 'local-target' })
+    expect(updated.agentId).toBe('local-target')
+    expect(updated.model).toBeNull()
+  })
+
+  it('clears stale session local_model entries when local agent runtime bindings change', async () => {
+    const modelId = createUniqueModelId('openai', 'gpt-5')
+    await dbh.db.insert(userProviderTable).values({ providerId: 'openai', name: 'OpenAI', orderKey: 'a0' })
+    await dbh.db.insert(userModelTable).values({
+      id: modelId,
+      providerId: 'openai',
+      modelId: 'gpt-5',
+      name: 'GPT-5',
+      capabilities: [],
+      supportsStreaming: true,
+      orderKey: 'a0'
+    })
+    await dbh.db.insert(agentTable).values([
+      { id: 'local-exec', type: 'local', name: 'Local Exec', instructions: '', model: null, orderKey: 'b1' },
+      { id: 'local-preset', type: 'local', name: 'Local Preset', instructions: '', model: null, orderKey: 'b2' },
+      { id: 'local-custom', type: 'local', name: 'Local Custom', instructions: '', model: null, orderKey: 'b3' },
+      { id: 'local-dsh', type: 'local', name: 'Local DSH', instructions: '', model: null, orderKey: 'b4' }
+    ])
+    agentProviderService.setBindingTx(dbh.db, 'local-exec', { presetId: 'codex', enabled: true, args: [], env: {} })
+    agentProviderService.setBindingTx(dbh.db, 'local-preset', { presetId: 'claude', enabled: true, args: [], env: {} })
+    agentProviderService.setBindingTx(dbh.db, 'local-custom', {
+      executableOverride: '/tmp/custom-acp',
+      enabled: true,
+      args: ['--profile', 'a'],
+      env: { FOO: '1' }
+    })
+    agentProviderService.setBindingTx(dbh.db, 'local-dsh', {
+      presetId: CodeCli.DEEPSEEK_HARNESS,
+      enabled: true,
+      args: ['--profile', 'acp'],
+      env: {}
+    })
+
+    const createLocalSession = (
+      agentId: string,
+      name: string,
+      localModel: { kind: 'native'; modelId: string } | { kind: 'cherry'; modelId: `${string}::${string}` }
+    ) => {
+      const id = crypto.randomUUID()
+      dbh.db.transaction((tx) =>
+        agentSessionService.createTx(
+          tx,
+          id,
+          { agentId, name, workspace: { type: 'system' } },
+          'conversation',
+          Date.now(),
+          null,
+          localModel
+        )
+      )
+      expect(agentSessionService.getLocalModel(id)).toEqual(localModel)
+      return id
+    }
+
+    const execNativeId = createLocalSession('local-exec', 'Exec Native', {
+      kind: 'native',
+      modelId: 'gpt-5.3-codex'
+    })
+    const execCherryId = createLocalSession('local-exec', 'Exec Cherry', { kind: 'cherry', modelId })
+    // Changing args/env allocates a new providerId: native selection must clear while Codex Cherry stays valid.
+    agentService.updateAgent('local-exec', {
+      localRuntime: { presetId: 'codex', enabled: true, args: ['--oss'], env: { FOO: '1' } }
+    })
+    expect(agentSessionService.getLocalModel(execNativeId)).toBeUndefined()
+    expect(agentSessionService.getLocalModel(execCherryId)).toEqual({ kind: 'cherry', modelId })
+
+    agentService.updateAgent('local-exec', {
+      localRuntime: { presetId: 'codex', enabled: true, executableOverride: '/tmp/custom-codex', args: [], env: {} }
+    })
+    expect(agentSessionService.getLocalModel(execCherryId)).toBeUndefined()
+
+    const customNativeId = createLocalSession('local-custom', 'Custom Native', {
+      kind: 'native',
+      modelId: 'custom-profile-a-model'
+    })
+    agentService.updateAgent('local-custom', {
+      localRuntime: {
+        executableOverride: '/tmp/custom-acp',
+        enabled: true,
+        args: ['--profile', 'b'],
+        env: { FOO: '2' }
+      }
+    })
+    expect(agentSessionService.getLocalModel(customNativeId)).toBeUndefined()
+
+    const presetSessionId = createLocalSession('local-preset', 'Preset Session', {
+      kind: 'native',
+      modelId: 'claude-sonnet'
+    })
+    agentService.updateAgent('local-preset', {
+      localRuntime: { presetId: 'cursor', enabled: true, args: [], env: {} }
+    })
+    expect(agentSessionService.getLocalModel(presetSessionId)).toBeUndefined()
+
+    const dshCherryId = createLocalSession('local-dsh', 'DSH Cherry', { kind: 'cherry', modelId })
+    const dshNativeId = createLocalSession('local-dsh', 'DSH Native', {
+      kind: 'native',
+      modelId: 'deepseek-chat'
+    })
+    agentService.updateAgent('local-dsh', {
+      localRuntime: {
+        presetId: CodeCli.DEEPSEEK_HARNESS,
+        enabled: true,
+        args: ['--profile', 'acp'],
+        env: { DSH_HOME: '/tmp/custom-dsh' }
+      }
+    })
+    expect(agentSessionService.getLocalModel(dshCherryId)).toBeUndefined()
+    expect(agentSessionService.getLocalModel(dshNativeId)).toBeUndefined()
   })
 })

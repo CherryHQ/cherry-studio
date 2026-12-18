@@ -1,34 +1,18 @@
 import { act, render, waitFor } from '@testing-library/react'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { ToolLauncherApi } from '@renderer/components/composer/tools/types'
-import { FILE_TYPE, type FileMetadata } from '@renderer/types/file'
-import type { ComposerAttachment } from '@renderer/utils/message/composerAttachment'
-import type { AbsoluteFilePath } from '@shared/types/file'
+import i18n from '@renderer/i18n/resolver'
+import { toast } from '@renderer/services/toast'
+import { type FileMetadata } from '@renderer/types/file'
+import { filterSupportedFiles } from '@renderer/utils/file'
+import { FILE_TYPE } from '@shared/types/file'
+import { textExts } from '@shared/utils/file'
 
 import { AttachmentToolRuntime } from '../AttachmentButton'
 
 vi.mock('@renderer/utils/file', () => ({
   filterSupportedFiles: vi.fn(async (files) => files)
-}))
-
-const t = (key: string, options?: { lng?: string; defaultValue?: string }) => {
-  const englishTranslations: Record<string, string> = {
-    'chat.input.upload.attachment': 'Upload attachment',
-    'chat.input.upload.document_only': 'Documents only',
-    'chat.input.upload.image_not_supported': 'This model does not support image uploads. Documents only.'
-  }
-
-  if (options?.lng === 'en-US') return englishTranslations[key] ?? options.defaultValue ?? key
-  return key
-}
-
-vi.mock('react-i18next', () => ({
-  initReactI18next: {
-    type: '3rdParty',
-    init: vi.fn()
-  },
-  useTranslation: () => ({ t })
 }))
 
 const createLauncherApi = (): ToolLauncherApi => ({
@@ -49,6 +33,14 @@ const selectedFile: FileMetadata = {
 }
 
 describe('AttachmentToolRuntime', () => {
+  beforeAll(async () => {
+    const originalLanguage = i18n.language
+    await i18n.changeLanguage('en-US')
+    return async () => {
+      await i18n.changeLanguage(originalLanguage)
+    }
+  })
+
   beforeEach(() => {
     vi.clearAllMocks()
     window.api = {
@@ -66,72 +58,40 @@ describe('AttachmentToolRuntime', () => {
     restoreRequestAnimationFrame = undefined
   })
 
-  it('keeps document-only support as a suffix and tooltip instead of a long label', async () => {
+  it.each([
+    [1, '1 file is not supported'],
+    [2, '2 files are not supported']
+  ])('reports unsupported picker files for count %i', async (count, message) => {
     const launcher = createLauncherApi()
+    const setFiles = vi.fn()
+    const videos = Array.from({ length: count }, (_, i) => ({
+      ...selectedFile,
+      id: String(i),
+      name: `clip-${i}.mp4`,
+      origin_name: `clip-${i}.mp4`,
+      path: `/tmp/clip-${i}.mp4`,
+      ext: '.mp4',
+      type: FILE_TYPE.VIDEO
+    }))
+    vi.mocked(window.api.file.select).mockResolvedValueOnce(videos)
+    vi.mocked(filterSupportedFiles).mockResolvedValueOnce([])
 
     render(
       <AttachmentToolRuntime
         launcher={launcher}
-        couldAddImageFile={false}
-        extensions={['.txt']}
+        couldAddImageFile
+        extensions={textExts}
         files={[]}
-        setFiles={vi.fn()}
+        setFiles={setFiles}
       />
     )
-
-    await waitFor(() => expect(launcher.registerLaunchers).toHaveBeenCalled())
-
     const [attachmentLauncher] = vi.mocked(launcher.registerLaunchers).mock.calls[0][0]
-
-    expect(attachmentLauncher).toMatchObject({
-      id: 'attachment',
-      sources: ['popover'],
-      label: 'chat.input.upload.attachment',
-      searchAliases: expect.arrayContaining(['Upload attachment']),
-      suffix: 'chat.input.upload.document_only',
-      tooltip: 'chat.input.upload.image_not_supported'
+    await act(async () => {
+      attachmentLauncher.action?.({ source: 'popover', quickPanel: {} as never })
     })
-  })
 
-  it('keeps the attachment launcher registered when files change', async () => {
-    const launcher = createLauncherApi()
-    const setFiles = vi.fn()
-    const initialFiles: ComposerAttachment[] = []
-    const extensions = ['.txt']
-
-    const view = render(
-      <AttachmentToolRuntime
-        launcher={launcher}
-        couldAddImageFile
-        extensions={extensions}
-        files={initialFiles}
-        setFiles={setFiles}
-      />
-    )
-
-    await waitFor(() => expect(launcher.registerLaunchers).toHaveBeenCalledTimes(1))
-
-    view.rerender(
-      <AttachmentToolRuntime
-        launcher={launcher}
-        couldAddImageFile
-        extensions={extensions}
-        files={[
-          {
-            fileTokenSourceId: 'existing',
-            path: '/tmp/existing.txt' as AbsoluteFilePath,
-            name: 'existing.txt',
-            origin_name: 'existing.txt',
-            ext: '.txt',
-            size: 1,
-            type: FILE_TYPE.TEXT
-          }
-        ]}
-        setFiles={setFiles}
-      />
-    )
-
-    expect(launcher.registerLaunchers).toHaveBeenCalledTimes(1)
+    expect(toast.info).toHaveBeenCalledWith(message)
+    expect(setFiles).not.toHaveBeenCalled()
   })
 
   it('appends selected files with a functional state update', async () => {

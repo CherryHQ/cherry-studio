@@ -16,8 +16,8 @@ export interface DiagnosticTimeRange {
 }
 
 export interface SourceIdentity {
-  readonly dev: number
-  readonly ino: number
+  readonly dev: bigint
+  readonly ino: bigint
   readonly modifiedAt: number
   readonly size: number
 }
@@ -30,6 +30,7 @@ export interface SourceCandidate {
   readonly latestAt: number
   readonly malformedLineCount: number
   readonly sourcePath: AbsoluteFilePath
+  readonly excludeVerboseLogs?: boolean
 }
 
 export interface SourceCollection {

@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write .agents/notes/implemented/feature/2026-11-11-subscription-public-gateway.md
+2026-11-11-subscription-public-gateway.md: a34d89ad34653451ce5b528dc5f836f343f3dd6c
+2026-11-11-subscription-public-gateway.zh.md: 9f48d246080f43184e1100056b6d8c679c6bdcdd

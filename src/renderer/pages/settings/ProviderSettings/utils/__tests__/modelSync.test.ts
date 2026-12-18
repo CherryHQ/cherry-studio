@@ -1,14 +1,13 @@
 import { mockRendererLoggerService } from '@test-mocks/RendererLoggerService'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { createRegistry } from '@cherrystudio/provider-registry'
+import { getModelDisplayTags } from '@renderer/utils/model/tags'
 import { ENDPOINT_TYPE, MODEL_CAPABILITY } from '@shared/data/types/model'
 
-import {
-  fetchProviderCatalogModels,
-  fetchResolvedProviderModels,
-  resolveCreateModelEndpointTypes,
-  toCreateModelDto
-} from '../modelSync'
+import { bundledCatalog } from '../../../../../../../packages/provider-registry/src/bundled-catalog'
+import { calculateModelListDerivedState } from '../../ModelList/modelListDerivedState'
+import { fetchResolvedProviderModels, resolveCreateModelEndpointTypes, toCreateModelDto } from '../modelSync'
 
 const { dataApiGetMock } = vi.hoisted(() => ({ dataApiGetMock: vi.fn() }))
 
@@ -28,10 +27,54 @@ vi.mock('@renderer/ipc', () => ({
 beforeEach(() => {
   vi.clearAllMocks()
   dataApiGetMock.mockResolvedValue([])
-  listModelsMock.mockResolvedValue([])
+  listModelsMock.mockResolvedValue({ models: [] })
 })
 
 describe('fetchResolvedProviderModels', () => {
+  it('separates NVIDIA embeddings from text in the sync drawer after catalog enrichment', async () => {
+    const nemotronIds = ['nvidia/nemotron-3.5-embed-1b', 'nvidia/nemotron-3.5-embed-8b']
+    const embeddingIds = [
+      'nvidia/embed-qa-4',
+      'nvidia/nv-embedqa-mistral-7b-v2',
+      'snowflake/arctic-embed-l',
+      'nvidia/llama-3.2-nv-embedqa-1b-v1',
+      ...nemotronIds,
+      'nvidia/llama-3.2-nemoretriever-1b-vlm-embed-v1',
+      'nvidia/nvclip'
+    ]
+    const chatId = 'nvidia/nemotron-3-super-120b-a12b'
+    const ids = [...embeddingIds, chatId]
+    const registry = createRegistry(bundledCatalog)
+    listModelsMock.mockResolvedValueOnce({
+      models: ids.map((apiModelId) => ({
+        providerId: 'nvidia',
+        apiModelId,
+        name: apiModelId,
+        capabilities: []
+      }))
+    })
+    dataApiGetMock.mockResolvedValueOnce(ids.map((apiModelId) => ({ ...registry.findModel(apiModelId), apiModelId })))
+
+    const { models } = await fetchResolvedProviderModels('nvidia')
+    const tab = (selectedFilter: 'embedding' | 'text') =>
+      calculateModelListDerivedState({
+        models,
+        searchText: '',
+        selectedFilter,
+        failedModelIds: new Set()
+      })
+    const embeddings = tab('embedding')
+    expect(embeddings.capabilityModelCounts).toMatchObject({ embedding: 8, text: 1, image: 0 })
+    expect(embeddings.filteredModels.map((model) => model.apiModelId)).toEqual(embeddingIds)
+    for (const model of embeddings.filteredModels) {
+      if (model.apiModelId && nemotronIds.includes(model.apiModelId)) {
+        expect.soft(model.inputModalities).toEqual(['text', 'image'])
+        expect.soft(getModelDisplayTags(model)).toEqual(expect.arrayContaining(['image-recognition', 'embedding']))
+      }
+    }
+    expect(tab('text').filteredModels.map((model) => model.apiModelId)).toEqual([chatId])
+  })
+
   it('throws when upstream model listing fails instead of returning an empty list', async () => {
     const apiKey = 'sk-should-not-reach-logs'
     const loggerErrorSpy = vi.spyOn(mockRendererLoggerService, 'error').mockImplementation(() => {})
@@ -55,15 +98,17 @@ describe('fetchResolvedProviderModels', () => {
   })
 
   it('keeps endpoint types returned by the provider when registry metadata also has endpoint types', async () => {
-    listModelsMock.mockResolvedValueOnce([
-      {
-        id: 'new-api::agent/deepseek-v3.2',
-        providerId: 'new-api',
-        apiModelId: 'agent/deepseek-v3.2',
-        name: 'agent/deepseek-v3.2',
-        endpointTypes: [ENDPOINT_TYPE.ANTHROPIC_MESSAGES]
-      }
-    ])
+    listModelsMock.mockResolvedValueOnce({
+      models: [
+        {
+          id: 'new-api::agent/deepseek-v3.2',
+          providerId: 'new-api',
+          apiModelId: 'agent/deepseek-v3.2',
+          name: 'agent/deepseek-v3.2',
+          endpointTypes: [ENDPOINT_TYPE.ANTHROPIC_MESSAGES]
+        }
+      ]
+    })
     dataApiGetMock.mockResolvedValueOnce([
       {
         id: 'new-api::agent/deepseek-v3.2',
@@ -74,7 +119,7 @@ describe('fetchResolvedProviderModels', () => {
       }
     ])
 
-    const models = await fetchResolvedProviderModels('new-api')
+    const { models } = await fetchResolvedProviderModels('new-api')
 
     expect(models[0]).toMatchObject({
       name: 'DeepSeek V3.2',
@@ -83,15 +128,17 @@ describe('fetchResolvedProviderModels', () => {
   })
 
   it('uses registry reasoning controls while preserving discovered thinking support', async () => {
-    listModelsMock.mockResolvedValueOnce([
-      {
-        id: 'ollama::qwen3:32b',
-        providerId: 'ollama',
-        apiModelId: 'qwen3:32b',
-        name: 'qwen3:32b',
-        capabilities: [MODEL_CAPABILITY.REASONING]
-      }
-    ])
+    listModelsMock.mockResolvedValueOnce({
+      models: [
+        {
+          id: 'ollama::qwen3:32b',
+          providerId: 'ollama',
+          apiModelId: 'qwen3:32b',
+          name: 'qwen3:32b',
+          capabilities: [MODEL_CAPABILITY.REASONING]
+        }
+      ]
+    })
     dataApiGetMock.mockResolvedValueOnce([
       {
         id: 'ollama::qwen3:32b',
@@ -107,9 +154,12 @@ describe('fetchResolvedProviderModels', () => {
       }
     ])
 
-    const [model] = await fetchResolvedProviderModels('ollama')
+    const {
+      models: [model]
+    } = await fetchResolvedProviderModels('ollama')
 
     expect(model).toMatchObject({
+      name: 'Qwen3 32B',
       presetModelId: 'qwen3-32b',
       capabilities: [MODEL_CAPABILITY.FUNCTION_CALL, MODEL_CAPABILITY.REASONING],
       reasoning: {
@@ -120,14 +170,16 @@ describe('fetchResolvedProviderModels', () => {
   })
 
   it('uses the resolved friendly name when the provider only echoes the raw id', async () => {
-    listModelsMock.mockResolvedValueOnce([
-      {
-        id: 'dashscope::qwen1.5-1.8b-chat',
-        providerId: 'dashscope',
-        apiModelId: 'qwen1.5-1.8b-chat',
-        name: 'qwen1.5-1.8b-chat'
-      }
-    ])
+    listModelsMock.mockResolvedValueOnce({
+      models: [
+        {
+          id: 'dashscope::qwen1.5-1.8b-chat',
+          providerId: 'dashscope',
+          apiModelId: 'qwen1.5-1.8b-chat',
+          name: 'qwen1.5-1.8b-chat'
+        }
+      ]
+    })
     dataApiGetMock.mockResolvedValueOnce([
       {
         id: 'dashscope::qwen1.5-1.8b-chat',
@@ -137,44 +189,38 @@ describe('fetchResolvedProviderModels', () => {
       }
     ])
 
-    const models = await fetchResolvedProviderModels('dashscope')
+    const { models } = await fetchResolvedProviderModels('dashscope')
 
     expect(models[0].name).toBe('Qwen1.5 1.8b Chat')
   })
 
-  it('keeps a provider display name for an unmatched custom model', async () => {
-    listModelsMock.mockResolvedValueOnce([
-      {
-        id: 'custom::custom-model',
-        providerId: 'custom',
-        apiModelId: 'custom-model',
-        name: 'Provider Display Name'
-      }
-    ])
+  it.each([
+    { kind: 'custom', presetModelId: undefined },
+    { kind: 'preset', presetModelId: 'custom-model' }
+  ])('keeps a provider display name for a $kind model', async ({ presetModelId }) => {
+    listModelsMock.mockResolvedValueOnce({
+      models: [
+        {
+          id: 'custom::custom-model',
+          providerId: 'custom',
+          apiModelId: 'custom-model',
+          name: 'Provider Display Name'
+        }
+      ]
+    })
     dataApiGetMock.mockResolvedValueOnce([
       {
         id: 'custom::custom-model',
         providerId: 'custom',
         apiModelId: 'custom-model',
+        presetModelId,
         name: 'Custom Model'
       }
     ])
 
-    const models = await fetchResolvedProviderModels('custom')
+    const { models } = await fetchResolvedProviderModels('custom')
 
     expect(models[0].name).toBe('Provider Display Name')
-  })
-})
-
-describe('fetchProviderCatalogModels', () => {
-  it('reads models from the canonical provider preset projection', async () => {
-    const models = [{ id: 'openai::gpt-4o', providerId: 'openai', name: 'GPT-4o' }]
-    dataApiGetMock.mockResolvedValueOnce({ models })
-
-    await expect(fetchProviderCatalogModels('openai')).resolves.toBe(models)
-    expect(dataApiGetMock).toHaveBeenCalledWith('/providers/openai/preset', {
-      query: { fields: 'models' }
-    })
   })
 })
 
@@ -336,5 +382,27 @@ describe('toCreateModelDto', () => {
     })
 
     expect(dto.capabilities).toBeUndefined()
+  })
+})
+
+it('preserves fetched Poe routing through registry enrichment and the create DTO', async () => {
+  const row = {
+    id: 'poe::perplexity-adv-deep-research',
+    providerId: 'poe',
+    apiModelId: 'perplexity-adv-deep-research',
+    name: 'perplexity-adv-deep-research'
+  }
+  listModelsMock.mockResolvedValueOnce({ models: [{ ...row, endpointTypes: [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS] }] })
+  dataApiGetMock.mockResolvedValueOnce([
+    { ...row, name: 'Perplexity research', endpointTypes: [ENDPOINT_TYPE.OPENAI_RESPONSES] }
+  ])
+  const {
+    models: [model]
+  } = await fetchResolvedProviderModels('poe')
+  expect(model.endpointTypes).toEqual([ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS])
+  expect(toCreateModelDto('poe', model)).toMatchObject({
+    providerId: 'poe',
+    modelId: row.apiModelId,
+    endpointTypes: [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]
   })
 })

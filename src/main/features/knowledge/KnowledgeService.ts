@@ -1,5 +1,5 @@
 import { application } from '@application'
-import { KeyedMutex } from '@main/core/concurrency/KeyedMutex'
+import { internalEventRegistry } from '@main/ai/mcp/events/internalEventRegistry'
 import { BaseService, DependsOn, Injectable, Phase, ServicePhase } from '@main/core/lifecycle'
 import type { UpdateKnowledgeBaseDto } from '@shared/data/api/schemas/knowledges'
 import type {
@@ -15,9 +15,11 @@ import type {
   RestoreKnowledgeBaseResult
 } from '@shared/data/types/knowledge'
 import type { AbsoluteFilePath } from '@shared/types/file'
+import { KeyedMutex } from '@shared/utils/async'
 
 import { KnowledgeBaseAdminService } from './base/KnowledgeBaseAdminService'
 import type { OrphanBaseArtifactsInspection } from './base/orphanBaseArtifacts'
+import { FileProcessingWaitManager } from './ingestion/FileProcessingWaitManager'
 import { KnowledgeIngestionService } from './ingestion/KnowledgeIngestionService'
 import type {
   KnowledgeConceptContent,
@@ -28,11 +30,18 @@ import type {
 import { KnowledgeConceptService } from './query/KnowledgeConceptService'
 import { KnowledgeQueryService } from './query/KnowledgeQueryService'
 import { createCheckFileProcessingResultJobHandler } from './tasks/checkFileProcessingResultJobHandler'
+import { createCopySourcesJobHandler } from './tasks/copySourcesJobHandler'
 import { createDeleteSubtreeJobHandler } from './tasks/deleteSubtreeJobHandler'
 import { createIndexDocumentsJobHandler } from './tasks/indexDocumentsJobHandler'
 import { createPrepareRootJobHandler } from './tasks/prepareRootJobHandler'
 import { createReindexSubtreeJobHandler } from './tasks/reindexSubtreeJobHandler'
 import type { KnowledgeBaseDiscoveryOptions, KnowledgeBaseDiscoveryPage } from './types'
+
+declare module '@main/ai/mcp/events/internalEventRegistry' {
+  interface CherryInternalEventRegistry {
+    'knowledge.index_ready': { baseId: string; itemId: string; name?: string }
+  }
+}
 
 /**
  * Facade of the knowledge feature: registers the job handlers, runs boot-time
@@ -42,29 +51,55 @@ import type { KnowledgeBaseDiscoveryOptions, KnowledgeBaseDiscoveryPage } from '
  */
 @Injectable('KnowledgeService')
 @ServicePhase(Phase.WhenReady)
-@DependsOn(['KnowledgeVectorStoreService', 'JobManager', 'FileProcessingService', 'WebSearchService'])
+@DependsOn(['KnowledgeVectorStoreService', 'JobManager', 'FileProcessingService'])
 export class KnowledgeService extends BaseService {
   private readonly knowledgeLockManager = new KeyedMutex()
-  private readonly ingestionService = new KnowledgeIngestionService(this.knowledgeLockManager)
-  private readonly baseAdmin = new KnowledgeBaseAdminService(this.knowledgeLockManager, this.ingestionService)
+  private readonly fileProcessingWaits = new FileProcessingWaitManager()
+  private readonly ingestionService = new KnowledgeIngestionService(this.knowledgeLockManager, this.fileProcessingWaits)
+  private readonly baseAdmin = new KnowledgeBaseAdminService(
+    this.knowledgeLockManager,
+    this.ingestionService,
+    this.fileProcessingWaits
+  )
   private readonly queryService = new KnowledgeQueryService()
   private readonly conceptService = new KnowledgeConceptService(this.ingestionService)
 
   protected onInit(): void {
     const jobManager = application.get('JobManager')
+    const indexReadyPublisher = internalEventRegistry.registerEvent({
+      name: 'knowledge.index_ready',
+      title: 'Knowledge Base Item Indexed',
+      description: 'Emitted when a knowledge base document finishes processing and is ready to query.',
+      delivery: ['push', 'poll'],
+      defaultPollIntervalMs: 2_000
+    })
+    this.registerDisposable(indexReadyPublisher)
+    jobManager.registerHandler(
+      'knowledge.copy-sources',
+      createCopySourcesJobHandler(this.knowledgeLockManager, this.ingestionService)
+    )
     jobManager.registerHandler(
       'knowledge.prepare-root',
       createPrepareRootJobHandler(this.knowledgeLockManager, this.ingestionService)
     )
-    jobManager.registerHandler('knowledge.index-documents', createIndexDocumentsJobHandler(this.knowledgeLockManager))
+    jobManager.registerHandler(
+      'knowledge.index-documents',
+      createIndexDocumentsJobHandler(this.knowledgeLockManager, (payload) => indexReadyPublisher.emit(payload))
+    )
     jobManager.registerHandler(
       'knowledge.check-file-processing-result',
       createCheckFileProcessingResultJobHandler(this.knowledgeLockManager, this.ingestionService)
     )
-    jobManager.registerHandler('knowledge.delete-subtree', createDeleteSubtreeJobHandler(this.knowledgeLockManager))
+    jobManager.registerHandler(
+      'knowledge.delete-subtree',
+      createDeleteSubtreeJobHandler(this.knowledgeLockManager, this.fileProcessingWaits)
+    )
     jobManager.registerHandler(
       'knowledge.reindex-subtree',
-      createReindexSubtreeJobHandler(this.knowledgeLockManager, this.ingestionService)
+      createReindexSubtreeJobHandler(this.knowledgeLockManager, this.ingestionService, this.fileProcessingWaits)
+    )
+    this.registerDisposable(
+      application.get('FileProcessingService').onDidChangeTask((task) => this.fileProcessingWaits.mirrorProgress(task))
     )
   }
 

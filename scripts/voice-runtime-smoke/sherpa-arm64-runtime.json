@@ -1,0 +1,8 @@
+{
+  "version": "2.0.3",
+  "sourceRevision": "38016c6e0622e90bf417c35e8b47e0eb805af417",
+  "sdkSha256": "9a5cf7347efb3850eaeb678706bce867a5442d27be02170b60013c9d1afe7240",
+  "runtimeRevision": 1,
+  "cmakeJsVersion": "8.0.0",
+  "nodeAddonApiVersion": "8.3.0"
+}

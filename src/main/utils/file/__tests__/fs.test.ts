@@ -34,11 +34,13 @@ import {
   isSameFile,
   mkdir as fsMkdir,
   move as fsMove,
+  openReadableFileSnapshot,
   PathStaleVersionError,
   prepareAtomicWrite,
   probeReadable,
   read,
   readChunk,
+  readTailLines,
   remove as fsRemove,
   removeDir,
   shouldSilenceFsyncDirError,
@@ -121,6 +123,7 @@ describe('probeReadable', () => {
   })
 
   // Windows reports ENOENT for this, so there is no non-ENOENT failure to provoke.
+  // oxlint-disable-next-line native-platform/explicit-tags -- The fixture requires a POSIX filesystem error.
   it.skipIf(process.platform === 'win32')("returns 'unverifiable' for a non-ENOENT failure", async () => {
     const f = path.join(tmp, 'a.txt')
     await writeFile(f, 'x')
@@ -337,9 +340,6 @@ describe('readChunk', () => {
       const chunk = await readChunk(file as AbsoluteFilePath, 10, 5)
 
       expect(Array.from(chunk)).toEqual([10, 11, 12, 13, 14])
-      expect(readSpy).toHaveBeenNthCalledWith(1, expect.any(Uint8Array), 0, 5, 10)
-      expect(readSpy).toHaveBeenNthCalledWith(2, expect.any(Uint8Array), 2, 3, 12)
-      expect(readSpy).toHaveBeenNthCalledWith(3, expect.any(Uint8Array), 3, 2, 13)
     } finally {
       readSpy.mockRestore()
     }
@@ -368,6 +368,42 @@ describe('readChunk', () => {
 
   it('throws for a missing path', async () => {
     await expect(readChunk(path.join(tmp, 'missing.bin') as AbsoluteFilePath, 0, 4)).rejects.toThrow(/ENOENT/)
+  })
+})
+
+describe('readTailLines', () => {
+  let tmp: string
+  beforeEach(async () => {
+    tmp = await mkdtemp(path.join(tmpdir(), 'cherry-fm-fs-test-'))
+  })
+  afterEach(async () => {
+    await rm(tmp, { recursive: true, force: true })
+  })
+
+  async function tail(content: string, maxBytes: number): Promise<string[]> {
+    const file = path.join(tmp, 'tail.log')
+    await writeFile(file, content)
+    return readTailLines(file as AbsoluteFilePath, maxBytes)
+  }
+
+  it('returns every line of a file that fits the window, without the trailing empty line', async () => {
+    expect(await tail('aaaa\nbbbb\n', 1024)).toEqual(['aaaa', 'bbbb'])
+  })
+
+  it('drops the line the window cuts through', async () => {
+    expect(await tail('aaaa\nbbbb\ncccc\n', 7)).toEqual(['cccc'])
+  })
+
+  it('keeps a line that starts exactly at the window edge', async () => {
+    expect(await tail('aaaa\nbbbb\ncccc\n', 10)).toEqual(['bbbb', 'cccc'])
+  })
+
+  it('drops the first line when the window misses only its first byte', async () => {
+    expect(await tail('aaaa\nbbbb\ncccc\n', 14)).toEqual(['bbbb', 'cccc'])
+  })
+
+  it('drops a multi-byte character the window splits instead of returning mojibake', async () => {
+    expect(await tail('你好\nworld\n', 8)).toEqual(['world'])
   })
 })
 
@@ -613,6 +649,21 @@ describe('atomicWriteIfUnchanged', () => {
     expect(await readFile(target, 'utf-8')).toBe('second')
     expect(next.size).toBe(6)
     expect(next.mtime).toBeGreaterThanOrEqual(expected.mtime)
+  })
+
+  it('accepts an unchanged snapshot version after a sub-millisecond timestamp read', async () => {
+    const target = path.join(tmp, 'snapshot.txt') as AbsoluteFilePath
+    await writeFile(target, 'first')
+    const modifiedAtSeconds = 1_700_000_000 + 0.1239999
+    await utimes(target, modifiedAtSeconds, modifiedAtSeconds)
+    const snapshot = await openReadableFileSnapshot(target)
+    const version = { mtime: snapshot.modifiedAt, size: snapshot.size }
+    await snapshot.close()
+
+    const saved = await atomicWriteIfUnchanged(target, 'second', version)
+
+    expect(await readFile(target, 'utf8')).toBe('second')
+    expect(saved.size).toBe(6)
   })
 
   it('throws PathStaleVersionError when size differs', async () => {

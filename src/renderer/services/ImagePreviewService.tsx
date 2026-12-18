@@ -17,12 +17,20 @@ import {
   imageInputToPreviewUrl,
   type ImagePreviewOptions
 } from '@renderer/utils/image'
+import { isWin } from '@renderer/utils/platform'
 
 const logger = loggerService.withContext('ImagePreviewService')
 
-type PreviewProps = { src: string } & PopupInjectedProps<void>
+type PreviewSource = { src: string; mediaType?: string }
+type PreviewProps = PreviewSource & PopupInjectedProps<void>
 
-const ImagePreviewContainer: React.FC<PreviewProps> = ({ src, open, resolve }) => {
+function getPreviewMediaType(input: ImageInput, options: ImagePreviewOptions): string | undefined {
+  if (input instanceof SVGElement) return options.format === 'svg' ? 'image/svg+xml' : undefined
+  if (input instanceof Blob) return input.type.trim() || undefined
+  return undefined
+}
+
+const ImagePreviewContainer: React.FC<PreviewProps> = ({ src, mediaType, open, resolve }) => {
   const { t } = useTranslation()
   const labels = useMemo<Partial<ImagePreviewLabels>>(
     () => ({
@@ -81,7 +89,8 @@ const ImagePreviewContainer: React.FC<PreviewProps> = ({ src, open, resolve }) =
   return (
     <ImagePreviewDialog
       actions={contextActions}
-      items={[{ id: src, src }]}
+      className={isWin ? '[--image-preview-titlebar-height:env(titlebar-area-height,0px)]' : undefined}
+      items={[{ id: src, src, ...(mediaType ? { mediaType } : {}) }]}
       labels={labels}
       onOpenChange={handleVisibleChange}
       open={open}
@@ -89,7 +98,7 @@ const ImagePreviewContainer: React.FC<PreviewProps> = ({ src, open, resolve }) =
   )
 }
 
-const imagePreviewPopup = createPopup<{ src: string }, void>(ImagePreviewContainer, { dismissResult: undefined })
+const imagePreviewPopup = createPopup<PreviewSource, void>(ImagePreviewContainer, { dismissResult: undefined })
 
 export type { ImageInput, ImagePreviewOptions }
 
@@ -102,7 +111,8 @@ export class ImagePreviewService {
   static async show(input: ImageInput, options: ImagePreviewOptions = {}): Promise<void> {
     try {
       const src = await imageInputToPreviewUrl(input, options)
-      await imagePreviewPopup.show({ src })
+      const mediaType = getPreviewMediaType(input, options)
+      await imagePreviewPopup.show(mediaType ? { src, mediaType } : { src })
     } catch (error) {
       logger.error('Failed to show image preview:', error as Error)
       throw error

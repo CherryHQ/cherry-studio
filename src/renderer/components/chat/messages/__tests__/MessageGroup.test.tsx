@@ -1,15 +1,33 @@
-import { act, createEvent, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { MockCacheUtils } from '@test-mocks/renderer/CacheService'
+import { act, createEvent, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import type { ComponentProps, ReactNode } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
+import type * as CherryUi from '@cherrystudio/ui'
 import { TabIdContext } from '@renderer/hooks/tab'
+import { getCachedMessageUiState, updateCachedMessageUiState } from '@renderer/services/messageUiStateCache'
+import { PartOverrides } from '@renderer/utils/message/messagePartRows'
 import type { MultiModelMessageStyle } from '@shared/data/preference/preferenceTypes'
 import type { CherryMessagePart } from '@shared/data/types/message'
 import type { Model } from '@shared/data/types/model'
+import { createScheduledRunReportPart } from '@shared/data/types/uiParts'
 
 import type MessageHeaderComponent from '../frame/MessageHeader'
 import type MessageMenuBarComponent from '../frame/MessageMenuBar'
+import type * as ScrollOwnershipContextModule from '../list/ScrollOwnershipContext'
 import type { MessageGroupRuntime, MessageListItem } from '../types'
+
+vi.mock('@cherrystudio/ui', async (importOriginal) => {
+  const actual = await importOriginal<typeof CherryUi>()
+  return {
+    ...actual,
+    PopoverContent: ({ children }: { children: ReactNode }) => <div>{children}</div>,
+    Tooltip: ({ children }: { children: ReactNode }) => <>{children}</>
+  }
+})
+vi.mock('@renderer/components/SelectionContextMenu', () => ({
+  default: ({ children }: { children: ReactNode }) => <>{children}</>
+}))
 
 const mocks = vi.hoisted(() => ({
   editMessage: vi.fn(),
@@ -38,7 +56,10 @@ const mocks = vi.hoisted(() => ({
     <div
       data-testid="message-parts-content"
       data-message-id={messageId}
-      data-part-text={parts[0]?.type === 'text' ? parts[0].text : ''}
+      data-part-text={parts.find((part) => part.type === 'text')?.text ?? ''}
+      data-tool-outputs={JSON.stringify(
+        parts.filter((part) => part.type === 'dynamic-tool').map((part) => part.output)
+      )}
       style={{ minHeight: 600 }}>
       Long message content
     </div>
@@ -55,6 +76,7 @@ const mocks = vi.hoisted(() => ({
   MessageMenuBar: vi.fn((props: ComponentProps<typeof MessageMenuBarComponent>) => (
     <div className="message-menubar" data-message-id={props.message.id}>
       menubar
+      {props.aiDisclaimer && <span>{props.aiDisclaimer}</span>}
     </div>
   )),
   MessageOutline: vi.fn(() => null),
@@ -71,12 +93,6 @@ vi.mock('@logger', () => ({
       warn: vi.fn(),
       info: vi.fn()
     })
-  }
-}))
-
-vi.mock('@data/CacheService', () => ({
-  cacheService: {
-    get: vi.fn(() => undefined)
   }
 }))
 
@@ -195,10 +211,14 @@ vi.mock('../list/MessageGroupMenuBar', () => ({
   default: mocks.MessageGroupMenuBar
 }))
 
-vi.mock('../list/ScrollOwnershipContext', () => ({
-  useScrollRuntimeBoundary: () => ({ getScrollContainer: () => null, scrollByWheel: mocks.scrollByWheel }),
-  useScrollRuntimeNavigation: () => () => false
-}))
+vi.mock('../list/ScrollOwnershipContext', async () => {
+  const actual = await vi.importActual<typeof ScrollOwnershipContextModule>('../list/ScrollOwnershipContext')
+  return {
+    ...actual,
+    useScrollRuntimeBoundary: () => ({ getScrollContainer: () => null, scrollByWheel: mocks.scrollByWheel }),
+    useScrollRuntimeNavigation: () => () => false
+  }
+})
 
 vi.mock('../MessageListProvider', () => ({
   useMessageListActions: () => mocks.messageListActions(),
@@ -283,6 +303,7 @@ const setElementSize = (
     clientWidth: number
     scrollHeight: number
     scrollLeft: number
+    scrollTop: number
     scrollWidth: number
   }>
 ) => {
@@ -295,14 +316,10 @@ const setElementSize = (
   }
 }
 
-const expectEveryMessageHeaderToShowModelIdentity = (expected: boolean) => {
-  expect(mocks.MessageHeader.mock.calls.length).toBeGreaterThan(0)
-  expect(mocks.MessageHeader.mock.calls.every(([props]) => props.showModelIdentity === expected)).toBe(true)
-}
-
 describe('MessageGroup', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    MockCacheUtils.resetMocks()
     mocks.settings.mockReturnValue({
       multiModelMessageStyle: 'horizontal',
       gridColumns: 2,
@@ -322,6 +339,67 @@ describe('MessageGroup', () => {
     mocks.messageListEditingId.mockReturnValue(null)
     mocks.messageListUiSelectors.mockReturnValue({})
     mocks.scrollByWheel.mockReturnValue(false)
+  })
+
+  it('renders one process body while preserving member lookup, multi-selection and capture', () => {
+    const messages = ['call', 'result'].map((id, index) => ({
+      ...createMessage(id, index, 'vertical'),
+      isImportedHistory: true,
+      historicalProcessGroupId: 'result'
+    }))
+    const parts = Object.fromEntries(
+      messages.map((message) => [
+        message.id,
+        [
+          {
+            type: 'dynamic-tool' as const,
+            toolName: 'historical_tool',
+            toolCallId: message.id,
+            state: 'output-available' as const,
+            input: {},
+            output: message.id
+          }
+        ]
+      ])
+    )
+    const elements = new Map<string, HTMLElement | null>()
+    const sparse = new PartOverrides(
+      parts,
+      new Map([['result', [...parts.result, { type: 'text', text: 'Final answer' }]]])
+    )
+    const registerMessageElement = (id: string, element: HTMLElement | null) => {
+      elements.set(id, element)
+    }
+    const { rerender } = render(
+      <MessageGroup
+        messages={messages.map((message) => ({ ...message }))}
+        partsByMessageId={sparse}
+        isLatestAssistantGroup
+        aiDisclaimer="AI-generated content"
+        registerMessageElement={registerMessageElement}
+      />
+    )
+    expect(screen.getAllByTestId('message-parts-content')).toHaveLength(1)
+    expect(screen.getByTestId('message-parts-content')).toHaveAttribute('data-tool-outputs', '["call","result"]')
+    expect(screen.getByTestId('message-parts-content')).toHaveAttribute('data-part-text', 'Final answer')
+    expect(screen.getByText('AI-generated content')).toBeVisible()
+    expect(screen.queryByText('menubar')).not.toBeInTheDocument()
+    expect(elements.get('call')).toBeInstanceOf(HTMLElement)
+    expect(elements.get('result')).toBe(elements.get('call'))
+    expect(screen.queryByText('menu')).toBeNull()
+    mocks.messageListSelection.mockReturnValue({ isMultiSelectMode: true, selectedMessageIds: [] })
+    rerender(
+      <MessageGroup
+        messages={messages.map((message) => ({ ...message }))}
+        partsByMessageId={parts}
+        registerMessageElement={registerMessageElement}
+      />
+    )
+    expect(screen.getAllByTestId('message-parts-content')).toHaveLength(2)
+    expect(elements.get('result')).not.toBe(elements.get('call'))
+    mocks.messageListSelection.mockReturnValue(undefined)
+    rerender(<MessageGroup messages={messages} partsByMessageId={parts} captureMode />)
+    expect(screen.getAllByTestId('message-parts-content')).toHaveLength(2)
   })
 
   it('renders a clear-context divider and routes clicks through the injected action', () => {
@@ -436,37 +514,6 @@ describe('MessageGroup', () => {
     })
   })
 
-  it('shows the snapshot model identity for a single assistant reply', () => {
-    const messages = [createMessage('msg-1', 0, 'fold')]
-
-    render(<MessageGroup messages={messages} />)
-
-    expectEveryMessageHeaderToShowModelIdentity(true)
-  })
-
-  it.each(['vertical', 'grid'] as const)(
-    'always shows each model identity in %s multi-model layout',
-    (multiModelMessageStyle) => {
-      mocks.settings.mockReturnValue({
-        multiModelMessageStyle,
-        gridColumns: 2,
-        gridPopoverTrigger: 'click',
-        messageFont: 'system',
-        fontSize: 14,
-        messageStyle: 'plain',
-        showMessageOutline: false
-      })
-      const messages = [
-        createMessage('msg-1', 0, multiModelMessageStyle),
-        createMessage('msg-2', 1, multiModelMessageStyle)
-      ]
-
-      render(<MessageGroup messages={messages} />)
-
-      expectEveryMessageHeaderToShowModelIdentity(true)
-    }
-  )
-
   it('uses the injected runtime for grouped message navigation', () => {
     let runtime: { locateMessage: (messageId: string) => void } | undefined
     const bindMessageGroupRuntime = vi.fn(
@@ -503,29 +550,6 @@ describe('MessageGroup', () => {
     }
   })
 
-  it('uses two equal columns across the full width in grid layout', () => {
-    mocks.settings.mockReturnValue({
-      multiModelMessageStyle: 'grid',
-      gridColumns: 5,
-      gridPopoverTrigger: 'click',
-      messageFont: 'system',
-      fontSize: 14,
-      messageStyle: 'plain',
-      showMessageOutline: false
-    })
-    const messages = [
-      createMessage('msg-1', 0, 'grid'),
-      createMessage('msg-2', 1, 'grid'),
-      createMessage('msg-3', 2, 'grid')
-    ]
-
-    const { container } = render(<MessageGroup messages={messages} />)
-
-    const grid = container.querySelector('[data-ui="chat.message.group"] > .grid') as HTMLElement
-    expect(grid).toHaveClass('w-full')
-    expect(grid.style.gridTemplateColumns).toBe('repeat(2, minmax(0, 1fr))')
-  })
-
   it('makes every grid popover scroll owner keyboard-focusable', () => {
     mocks.settings.mockReturnValue({
       multiModelMessageStyle: 'grid',
@@ -545,46 +569,6 @@ describe('MessageGroup', () => {
     popoverScrollOwners.forEach((scrollOwner) => expect(scrollOwner).toHaveAttribute('tabindex', '0'))
   })
 
-  it('keeps model identity in the existing selector for fold layout', () => {
-    mocks.settings.mockReturnValue({
-      multiModelMessageStyle: 'fold',
-      gridColumns: 2,
-      gridPopoverTrigger: 'click',
-      messageFont: 'system',
-      fontSize: 14,
-      messageStyle: 'plain',
-      showMessageOutline: false
-    })
-    const messages = [createMessage('msg-1', 0, 'fold'), createMessage('msg-2', 1, 'fold')]
-
-    render(<MessageGroup messages={messages} />)
-
-    expectEveryMessageHeaderToShowModelIdentity(false)
-  })
-
-  it('keeps model identity visible while selecting messages in a multi-model layout', () => {
-    mocks.messageListSelection.mockReturnValue({ isMultiSelectMode: true, selectedMessageIds: [] })
-    const messages = [createMessage('msg-1', 0, 'vertical'), createMessage('msg-2', 1, 'vertical')]
-
-    render(<MessageGroup messages={messages} />)
-
-    expectEveryMessageHeaderToShowModelIdentity(true)
-  })
-
-  it('renders assistant content inside the message body column', () => {
-    const messages = [createMessage('msg-1', 0, 'vertical')]
-
-    const { container } = render(<MessageGroup messages={messages} />)
-
-    const contentContainer = container.querySelector('#message-msg-1 .message-content-container') as HTMLElement
-    const bodyColumn = container.querySelector('#message-msg-1 .message-body-column')
-
-    expect(contentContainer).toHaveAttribute('data-ui', expect.stringContaining('part:message-content'))
-    expect(contentContainer.closest('.message-body-column')).toBe(bodyColumn)
-    expect(contentContainer.style.marginLeft).toBe('')
-    expect(contentContainer.style.width).toBe('')
-  })
-
   it('keeps ordinary message content out of the keyboard tab order', () => {
     const messages = [createMessage('msg-1', 0, 'vertical')]
 
@@ -592,6 +576,13 @@ describe('MessageGroup', () => {
 
     const contentContainer = container.querySelector('#message-msg-1 .message-content-container')
     expect(contentContainer).not.toHaveAttribute('tabindex')
+  })
+
+  it.each(['bubble', 'plain'])('keeps a user message footer visible in %s mode', (messageStyle) => {
+    mocks.settings.mockReturnValue({ ...mocks.settings(), messageStyle })
+    const messages = [{ ...createMessage('msg-1', 0, 'vertical'), role: 'user' as const }]
+    render(<MessageGroup messages={messages} messageFooter={{ messageId: 'msg-1', content: 'Workspace ready' }} />)
+    expect(screen.getByText('Workspace ready')).toBeVisible()
   })
 
   it('keeps bubble-style user message content out of the keyboard tab order', () => {
@@ -611,7 +602,7 @@ describe('MessageGroup', () => {
     expect(container.querySelector('#message-msg-1 .message-content-container')).not.toHaveAttribute('tabindex')
   })
 
-  it('renders sent attachments outside the user bubble', () => {
+  it('renders sent images outside the user bubble without hoisting non-image files', () => {
     mocks.settings.mockReturnValue({
       multiModelMessageStyle: 'fold',
       gridColumns: 2,
@@ -664,16 +655,156 @@ describe('MessageGroup', () => {
 
     const bubble = container.querySelector('#message-msg-1 .message-content-container')
     const imageBlock = screen.getByTestId('hoisted-image-block')
-    const attachment = screen.getByTestId('hoisted-attachment')
     expect(imageBlock).toHaveAttribute('data-images', '["file:///tmp/photo.png"]')
     expect(bubble?.contains(imageBlock)).toBe(false)
-    expect(bubble?.contains(attachment)).toBe(false)
-    // The card is handed a handle, never a path it assembled: Main resolves it, and the
-    // decode happens once so "%20" never reaches fs.
-    expect(attachment).toHaveAttribute(
-      'data-handle',
-      JSON.stringify({ kind: 'path', path: '/tmp/Application Support/report.pdf' })
+    expect(screen.queryByTestId('hoisted-attachment')).toBeNull()
+  })
+
+  // Stop withdrew the second message before the agent received it; it must not read as sent.
+  it('marks a withdrawn user message as not sent and offers to resend or edit it', () => {
+    const resendUnsentMessage = vi.fn()
+    const editUnsentMessage = vi.fn()
+    mocks.messageListActions.mockReturnValue({ resendUnsentMessage, editUnsentMessage })
+    mocks.settings.mockReturnValue({
+      multiModelMessageStyle: 'fold',
+      gridColumns: 2,
+      gridPopoverTrigger: 'click',
+      messageFont: 'system',
+      fontSize: 14,
+      messageStyle: 'bubble',
+      showMessageOutline: false
+    })
+    const sent = { ...createMessage('msg-1', 0, 'vertical'), role: 'user' as const }
+    const withdrawn = { ...createMessage('msg-2', 1, 'vertical'), role: 'user' as const, status: 'paused' as const }
+
+    render(<MessageGroup messages={[sent, withdrawn]} />)
+
+    expect(screen.getAllByText('agent.unsent_message.label')).toHaveLength(1)
+    fireEvent.click(screen.getByRole('button', { name: 'agent.unsent_message.resend' }))
+    fireEvent.click(screen.getByRole('button', { name: 'agent.unsent_message.edit' }))
+    expect(resendUnsentMessage).toHaveBeenCalledWith(withdrawn)
+    expect(editUnsentMessage).toHaveBeenCalledWith(withdrawn)
+  })
+
+  it('restores the outside file card when preview or open exists without a right-pane file preview', () => {
+    const previewFile = vi.fn()
+    mocks.messageListActions.mockReturnValue({
+      previewFile,
+      openFile: vi.fn()
+    })
+    mocks.settings.mockReturnValue({
+      multiModelMessageStyle: 'fold',
+      gridColumns: 2,
+      gridPopoverTrigger: 'click',
+      messageFont: 'system',
+      fontSize: 14,
+      messageStyle: 'bubble',
+      showMessageOutline: false
+    })
+    const messages = [{ ...createMessage('msg-1', 0, 'vertical'), role: 'user' as const }]
+
+    const { container } = render(
+      <MessageGroup
+        messages={messages}
+        partsByMessageId={{
+          'msg-1': [
+            {
+              type: 'text',
+              text: 'look at this',
+              providerMetadata: {
+                cherry: {
+                  composer: {
+                    version: 1,
+                    tokens: [
+                      {
+                        id: 'file:doc-1',
+                        kind: 'file',
+                        label: 'report.pdf',
+                        index: 0,
+                        textOffset: 0,
+                        payload: { origin_name: 'report.pdf', ext: '.pdf', size: 2048 }
+                      }
+                    ]
+                  }
+                }
+              }
+            },
+            {
+              type: 'file',
+              url: 'file:///tmp/Application%20Support/report.pdf',
+              mediaType: 'application/pdf',
+              filename: 'report.pdf',
+              providerMetadata: { cherry: { fileTokenSourceId: 'doc-1' } }
+            }
+          ] as CherryMessagePart[]
+        }}
+      />
     )
+
+    const bubble = container.querySelector('#message-msg-1 .message-content-container')
+    const attachment = screen.getByTestId('hoisted-attachment')
+    expect(attachment).toHaveTextContent('report.pdf')
+    expect(attachment.getAttribute('data-handle')).toContain('report.pdf')
+    expect(bubble?.contains(attachment)).toBe(false)
+  })
+
+  it('keeps the file card outside the bubble when right-pane preview is available', () => {
+    mocks.messageListActions.mockReturnValue({
+      previewInputFile: vi.fn()
+    })
+    mocks.settings.mockReturnValue({
+      multiModelMessageStyle: 'fold',
+      gridColumns: 2,
+      gridPopoverTrigger: 'click',
+      messageFont: 'system',
+      fontSize: 14,
+      messageStyle: 'bubble',
+      showMessageOutline: false
+    })
+    const messages = [{ ...createMessage('msg-1', 0, 'vertical'), role: 'user' as const }]
+
+    render(
+      <MessageGroup
+        messages={messages}
+        partsByMessageId={{
+          'msg-1': [
+            {
+              type: 'text',
+              text: 'look at this',
+              providerMetadata: {
+                cherry: {
+                  composer: {
+                    version: 1,
+                    tokens: [
+                      {
+                        id: 'file:doc-1',
+                        kind: 'file',
+                        label: 'report.pdf',
+                        index: 0,
+                        textOffset: 0
+                      }
+                    ]
+                  }
+                }
+              }
+            },
+            {
+              type: 'file',
+              url: 'file:///tmp/report.pdf',
+              mediaType: 'application/pdf',
+              filename: 'report.pdf',
+              providerMetadata: { cherry: { fileTokenSourceId: 'doc-1' } }
+            }
+          ] as CherryMessagePart[]
+        }}
+      />
+    )
+
+    const attachment = screen.getByTestId('hoisted-attachment')
+    expect(attachment).toHaveTextContent('report.pdf')
+    const bubble = document.querySelector('[data-ui~="part:message-content"]')
+    expect(bubble).not.toBeNull()
+    expect(bubble?.contains(attachment)).toBe(false)
   })
 
   it('renders adapter-owned tail content only after its target assistant message', () => {
@@ -704,56 +835,31 @@ describe('MessageGroup', () => {
     expect(container.querySelectorAll('[data-testid="message-tail"]')).toHaveLength(1)
   })
 
-  it('renders assistant footer actions in the same message body column as content', () => {
-    const messages = [createMessage('msg-1', 0, 'vertical')]
+  it('places the disclaimer only in the selected reply footer and clears it when a newer turn starts', () => {
+    const messages = [
+      { ...createMessage('model-a', 0, 'horizontal'), isActiveBranch: true },
+      createMessage('model-b', 1, 'horizontal')
+    ]
+    const { container, rerender } = render(<MessageGroup messages={messages} isLatestAssistantGroup />)
+    rerender(<MessageGroup messages={messages} isLatestAssistantGroup aiDisclaimer="AI-generated content" />)
+    expect(container.querySelector('#message-model-a .message-footer-slot')).toContainElement(
+      screen.getByText('AI-generated content')
+    )
 
-    const { container } = render(<MessageGroup messages={messages} />)
-
-    const contentContainer = container.querySelector('#message-msg-1 .message-content-container') as HTMLElement
-    const footer = container.querySelector('#message-msg-1 .MessageFooter') as HTMLElement
-
-    expect(footer.closest('.message-body-column')).toBe(contentContainer.closest('.message-body-column'))
+    rerender(<MessageGroup messages={messages} />)
+    expect(screen.queryByText('AI-generated content')).not.toBeInTheDocument()
   })
 
-  it('keeps the latest assistant footer visible', () => {
-    const messages = [createMessage('msg-1', 0, 'vertical')]
-
-    const { container } = render(<MessageGroup isLatestAssistantGroup messages={messages} />)
-
-    const footer = container.querySelector('#message-msg-1 .MessageFooter')
-
-    expect(footer).toHaveClass('opacity-100')
-    expect(footer).not.toHaveClass('opacity-0')
-  })
-
-  it('reveals historical assistant footers on hover or keyboard focus', () => {
-    const messages = [createMessage('msg-1', 0, 'vertical')]
-
-    const { container } = render(<MessageGroup isLatestAssistantGroup={false} messages={messages} />)
-
-    const footer = container.querySelector('#message-msg-1 .MessageFooter')
-
-    expect(footer).toHaveClass('opacity-0', 'group-hover/message:opacity-100', 'focus-within:opacity-100')
-    expect(footer).not.toHaveClass('opacity-100')
-  })
-
-  it('keeps vertical scrolling inside the message content area for horizontal layout', () => {
+  it('makes horizontal message content keyboard focusable', () => {
     const messages = [createMessage('msg-1', 0, 'horizontal'), createMessage('msg-2', 1, 'horizontal')]
 
     const { container } = render(<MessageGroup messages={messages} />)
 
-    const outerWrapper = document.getElementById('message-msg-1')
-    expect(outerWrapper).not.toBeNull()
-    expect(getComputedStyle(outerWrapper!).overflowY).toBe('visible')
-
-    const contentContainer = container.querySelector('#message-msg-1 .message-content-container')
+    const contentContainer = container.querySelector(
+      '#message-msg-1 .message-content-container [data-slot=scroll-area-viewport]'
+    )
     expect(contentContainer).not.toBeNull()
-    expect(getComputedStyle(contentContainer as HTMLElement).overflowY).toBe('auto')
     expect(contentContainer).toHaveAttribute('tabindex', '0')
-
-    const horizontalGroup = outerWrapper!.parentElement as HTMLElement
-    expect(getComputedStyle(horizontalGroup).overflowX).toBe('auto')
-    expect(getComputedStyle(horizontalGroup).overflowY).toBe('hidden')
   })
 
   it('lets vertical wheel input on non-content areas bubble to the outer chat scroll in horizontal layout', () => {
@@ -767,8 +873,8 @@ describe('MessageGroup', () => {
     )
 
     const outerWrapper = container.querySelector('#message-msg-1') as HTMLElement
-    const horizontalGroup = outerWrapper.parentElement as HTMLElement
-    const contentContainers = container.querySelectorAll('.message-content-container')
+    const horizontalGroup = outerWrapper.closest('[data-slot=scroll-area-viewport]') as HTMLElement
+    const contentContainers = container.querySelectorAll('.message-content-container [data-slot=scroll-area-viewport]')
 
     expect(horizontalGroup).not.toBeNull()
     expect(contentContainers).toHaveLength(2)
@@ -799,7 +905,7 @@ describe('MessageGroup', () => {
     )
 
     const outerWrapper = container.querySelector('#message-msg-1') as HTMLElement
-    const horizontalGroup = outerWrapper.parentElement as HTMLElement
+    const horizontalGroup = outerWrapper.closest('[data-slot=scroll-area-viewport]') as HTMLElement
     setElementSize(horizontalGroup, {
       clientWidth: 500,
       scrollLeft: 0,
@@ -815,13 +921,164 @@ describe('MessageGroup', () => {
     expect(horizontalGroup.scrollLeft).toBe(0)
   })
 
+  // #20090: nested column top + overflow-y:hidden group must not trap upward wheel.
+  it('forwards upward wheel from a top-boundary message column to the outer scroll runtime', () => {
+    const parentWheel = vi.fn()
+    mocks.scrollByWheel.mockReturnValue(true)
+    const messages = [createMessage('msg-1', 0, 'horizontal'), createMessage('msg-2', 1, 'horizontal')]
+
+    const { container } = render(
+      <div onWheel={parentWheel}>
+        <MessageGroup messages={messages} />
+      </div>
+    )
+
+    const contentContainer = container.querySelector(
+      '#message-msg-1 .message-content-container [data-slot=scroll-area-viewport]'
+    ) as HTMLElement
+    setElementSize(contentContainer, {
+      clientHeight: 300,
+      scrollHeight: 600,
+      scrollTop: 0
+    })
+
+    const wheelEvent = createEvent.wheel(contentContainer, { deltaX: 0, deltaY: -120 })
+    fireEvent(contentContainer, wheelEvent)
+
+    expect(mocks.scrollByWheel).toHaveBeenCalledWith(-120)
+    expect(wheelEvent.defaultPrevented).toBe(true)
+    expect(parentWheel).not.toHaveBeenCalled()
+  })
+
+  it('pans the horizontal model row for dominant-horizontal wheels at a column boundary', () => {
+    mocks.scrollByWheel.mockReturnValue(true)
+    const messages = [createMessage('msg-1', 0, 'horizontal'), createMessage('msg-2', 1, 'horizontal')]
+
+    const { container } = render(<MessageGroup messages={messages} />)
+
+    const outerWrapper = container.querySelector('#message-msg-1') as HTMLElement
+    const horizontalGroup = outerWrapper.closest('[data-slot=scroll-area-viewport]') as HTMLElement
+    const contentContainer = container.querySelector(
+      '#message-msg-1 .message-content-container [data-slot=scroll-area-viewport]'
+    ) as HTMLElement
+    setElementSize(horizontalGroup, {
+      clientWidth: 500,
+      scrollLeft: 0,
+      scrollWidth: 1000
+    })
+    setElementSize(contentContainer, {
+      clientHeight: 300,
+      scrollHeight: 600,
+      scrollTop: 0
+    })
+
+    const wheelEvent = createEvent.wheel(contentContainer, { deltaX: 160, deltaY: -4 })
+    fireEvent(contentContainer, wheelEvent)
+
+    expect(mocks.scrollByWheel).not.toHaveBeenCalled()
+    expect(wheelEvent.defaultPrevented).toBe(true)
+    expect(horizontalGroup.scrollLeft).toBe(160)
+  })
+
+  it.each([
+    { wheel: { deltaX: 120 }, direction: 'ltr', start: 0, edge: 200, rowAfter: 280, manual: false },
+    { wheel: { deltaY: 120, shiftKey: true }, direction: 'ltr', start: 0, edge: 200, rowAfter: 280, manual: true },
+    { wheel: { deltaX: -120 }, direction: 'rtl', start: 0, edge: -200, rowAfter: 40, manual: false }
+  ])(
+    'scrolls overflowing math first for $direction wheel $wheel',
+    ({ wheel, direction, start, edge, rowAfter, manual }) => {
+      const messages = [createMessage('msg-1', 0, 'horizontal'), createMessage('msg-2', 1, 'horizontal')]
+      const { container } = render(<MessageGroup messages={messages} />)
+      const column = container.querySelector('#message-msg-1 .message-content-container') as HTMLElement
+      const row = container.querySelector('#message-msg-1')?.closest('[data-slot=scroll-area-viewport]') as HTMLElement
+      const viewport = column.querySelector('[data-slot=scroll-area-viewport]') as HTMLElement
+      setElementSize(viewport, { clientHeight: 300, scrollHeight: 600, scrollTop: 140 })
+      viewport.style.overflowY = 'auto'
+      const formula = document.createElement('span')
+      formula.style.overflowX = 'auto'
+      formula.style.direction = direction
+      const formulaBody = document.createElement('span')
+      formula.append(formulaBody)
+      viewport.append(formula)
+      setElementSize(row, { clientWidth: 500, scrollLeft: 160, scrollWidth: 1000 })
+      setElementSize(formula, { clientWidth: 200, scrollLeft: start, scrollWidth: 400 })
+
+      const innerWheel = createEvent.wheel(formulaBody, wheel)
+      fireEvent(formulaBody, innerWheel)
+
+      expect(innerWheel.defaultPrevented).toBe(manual)
+      expect(row.scrollLeft).toBe(160)
+      expect(formula.scrollLeft).toBe(manual ? 120 : start)
+
+      formula.scrollLeft = edge
+      const boundaryWheel = createEvent.wheel(formulaBody, wheel)
+      fireEvent(formulaBody, boundaryWheel)
+
+      expect(boundaryWheel.defaultPrevented).toBe(true)
+      expect(row.scrollLeft).toBe(rowAfter)
+    }
+  )
+
+  it('keeps upward wheel inside a message column while that column can still scroll', () => {
+    const parentWheel = vi.fn()
+    mocks.scrollByWheel.mockReturnValue(true)
+    const messages = [createMessage('msg-1', 0, 'horizontal'), createMessage('msg-2', 1, 'horizontal')]
+
+    const { container } = render(
+      <div onWheel={parentWheel}>
+        <MessageGroup messages={messages} />
+      </div>
+    )
+
+    const contentContainer = container.querySelector(
+      '#message-msg-1 .message-content-container [data-slot=scroll-area-viewport]'
+    ) as HTMLElement
+    setElementSize(contentContainer, {
+      clientHeight: 300,
+      scrollHeight: 600,
+      scrollTop: 140
+    })
+
+    const wheelEvent = createEvent.wheel(contentContainer, { deltaX: 0, deltaY: -120 })
+    fireEvent(contentContainer, wheelEvent)
+
+    expect(mocks.scrollByWheel).not.toHaveBeenCalled()
+    expect(wheelEvent.defaultPrevented).toBe(false)
+  })
+
+  it('normalizes Windows line-mode wheel deltas before forwarding from a column boundary', () => {
+    mocks.scrollByWheel.mockReturnValue(true)
+    const messages = [createMessage('msg-1', 0, 'horizontal'), createMessage('msg-2', 1, 'horizontal')]
+
+    const { container } = render(<MessageGroup messages={messages} />)
+
+    const contentContainer = container.querySelector(
+      '#message-msg-1 .message-content-container [data-slot=scroll-area-viewport]'
+    ) as HTMLElement
+    setElementSize(contentContainer, {
+      clientHeight: 300,
+      scrollHeight: 600,
+      scrollTop: 0
+    })
+
+    const wheelEvent = createEvent.wheel(contentContainer, {
+      deltaMode: WheelEvent.DOM_DELTA_LINE,
+      deltaX: 0,
+      deltaY: -3
+    })
+    fireEvent(contentContainer, wheelEvent)
+
+    expect(mocks.scrollByWheel).toHaveBeenCalledWith(-48)
+    expect(wheelEvent.defaultPrevented).toBe(true)
+  })
+
   it('supports horizontal wheel scrolling on non-content areas in horizontal layout', () => {
     const messages = [createMessage('msg-1', 0, 'horizontal'), createMessage('msg-2', 1, 'horizontal')]
 
     const { container } = render(<MessageGroup messages={messages} />)
 
     const outerWrapper = container.querySelector('#message-msg-1') as HTMLElement
-    const horizontalGroup = outerWrapper.parentElement as HTMLElement
+    const horizontalGroup = outerWrapper.closest('[data-slot=scroll-area-viewport]') as HTMLElement
     expect(horizontalGroup).not.toBeNull()
 
     setElementSize(horizontalGroup, {
@@ -847,7 +1104,7 @@ describe('MessageGroup', () => {
     )
 
     const outerWrapper = container.querySelector('#message-msg-1') as HTMLElement
-    const horizontalGroup = outerWrapper.parentElement as HTMLElement
+    const horizontalGroup = outerWrapper.closest('[data-slot=scroll-area-viewport]') as HTMLElement
     setElementSize(horizontalGroup, {
       clientWidth: 500,
       scrollLeft: 500,
@@ -878,26 +1135,6 @@ describe('MessageGroup', () => {
     } finally {
       addEventListenerSpy.mockRestore()
     }
-  })
-
-  it('preserves visible content overflow for non-horizontal layouts', () => {
-    mocks.settings.mockReturnValue({
-      multiModelMessageStyle: 'vertical',
-      gridColumns: 2,
-      gridPopoverTrigger: 'click',
-      messageFont: 'system',
-      fontSize: 14,
-      messageStyle: 'plain',
-      showMessageOutline: false
-    })
-
-    const messages = [createMessage('msg-1', 0, 'vertical'), createMessage('msg-2', 1, 'vertical')]
-
-    const { container } = render(<MessageGroup messages={messages} />)
-
-    const contentContainer = container.querySelector('#message-msg-1 .message-content-container')
-    expect(contentContainer).not.toBeNull()
-    expect(getComputedStyle(contentContainer as HTMLElement).overflowY).toBe('visible')
   })
 
   it('does not update message UI state from capture mode renders', async () => {
@@ -939,14 +1176,12 @@ describe('MessageGroup', () => {
 
     const messageElement = container.querySelector('#message-user-editing-1 .message')
 
-    expect(mocks.MessageContent).toHaveBeenCalled()
     expect(messageElement).toHaveAttribute('aria-disabled', 'true')
-    expect(container).not.toHaveTextContent('chat.message.editing_current')
-    expect(container.querySelector('#message-user-editing-1 .message-editing-hint')).toBeNull()
+
     expect(container.querySelector('#message-user-editing-1 .message-menubar')).toBeNull()
   })
 
-  it('passes locked mentioned models into the editing snapshot', async () => {
+  it.each([1, 2])('passes the historical models into the editing snapshot (count %i)', async (count) => {
     const startEditing = vi.fn()
     let runtime: { startEditing: () => void } | undefined
     mocks.messageListActions.mockReturnValue({
@@ -991,7 +1226,7 @@ describe('MessageGroup', () => {
 
     render(
       <MessageGroup
-        directAssistantModelsByUserId={new Map([['user-1', lockedMentionedModels]])}
+        directAssistantModelsByUserId={new Map([['user-1', lockedMentionedModels.slice(0, count)]])}
         messages={[userMessage]}
       />
     )
@@ -1008,10 +1243,10 @@ describe('MessageGroup', () => {
         lockedMentionedModels: [
           expect.objectContaining({ id: 'provider-a::model-a', name: 'Model A', providerId: 'provider-a' }),
           expect.objectContaining({ id: 'provider-b::model-b', name: 'Model B', providerId: 'provider-b' })
-        ]
+        ].slice(0, count)
       })
     )
-    expect(startEditing.mock.calls[0][2].lockedMentionedModels).toHaveLength(2)
+    expect(startEditing.mock.calls[0][2].lockedMentionedModels).toHaveLength(count)
   })
 
   it('does not start editing an assistant reply while its translation is active', async () => {
@@ -1065,12 +1300,16 @@ describe('MessageGroup', () => {
     const messageElement = container.querySelector('#message-user-bubble-editing-1 .message')
 
     expect(messageElement).toHaveAttribute('aria-disabled', 'true')
-    expect(container).not.toHaveTextContent('chat.message.editing_current')
-    expect(container.querySelector('#message-user-bubble-editing-1 .message-editing-hint')).toBeNull()
+
     expect(container.querySelector('#message-user-bubble-editing-1 .message-menubar')).toBeNull()
   })
 
-  it('shows delivery attribution for bubble-style user messages', () => {
+  it('renders delivered user messages as left-aligned collapsible IncomingAgentMessage in bubble mode', () => {
+    const navigateToRoute = vi.fn()
+    mocks.messageListActions.mockReturnValue({
+      navigateToRoute,
+      updateMessageUiState: vi.fn()
+    })
     mocks.settings.mockReturnValue({
       multiModelMessageStyle: 'vertical',
       gridColumns: 2,
@@ -1101,9 +1340,282 @@ describe('MessageGroup', () => {
       }
     } as MessageListItem & { index: number; multiModelMessageStyle: MultiModelMessageStyle }
 
-    render(<MessageGroup messages={[message]} />)
+    const { container } = render(<MessageGroup messages={[message]} />)
 
-    expect(screen.getByTestId('agent-session-delivery-badge')).toHaveTextContent('consumed')
+    const messageElement = container.querySelector('#message-delivered-user-1 .message')
+    expect(messageElement).toHaveClass('message-delivered')
+    expect(messageElement).not.toHaveClass('message-user')
+
+    const card = screen.getByTestId('delivered-agent-message')
+    expect(screen.queryByTestId('agent-session-delivery-badge')).not.toBeInTheDocument()
+    const trigger = within(card).getByRole('button', { expanded: false })
+    expect(trigger).toHaveTextContent('agent.session_delivery.from')
+    expect(screen.queryByTestId('message-parts-content')).not.toBeInTheDocument()
+
+    fireEvent.click(within(card).getByRole('button', { name: 'message.tools.sessionCreate.open' }))
+    expect(navigateToRoute).toHaveBeenCalledWith({ path: '/app/agents', query: { sessionId: 'sender' } })
+    expect(trigger).toHaveAttribute('aria-expanded', 'false')
+
+    fireEvent.click(trigger)
+    expect(trigger).toHaveAttribute('aria-expanded', 'true')
+    expect(screen.getByTestId('message-parts-content')).toBeVisible()
+  })
+
+  // AC4: a run's report is written for the Agent; the user sees a collapsed marker linked to the run record and can expand it.
+  it.each([
+    ['consumed', 'success', false, false],
+    ['failed', 'failed', true, false],
+    ['consumed', 'success', false, true]
+  ] as const)(
+    'renders a %s/%s scheduled run report collapsed by default and expands on click (failed: %s, multi-select: %s)',
+    (status, outcome, failed, multiSelect) => {
+      if (multiSelect) mocks.messageListSelection.mockReturnValue({ isMultiSelectMode: true, selectedMessageIds: [] })
+      const navigateToRoute = vi.fn()
+      mocks.messageListActions.mockReturnValue({ navigateToRoute, updateMessageUiState: vi.fn() })
+      mocks.settings.mockReturnValue({
+        multiModelMessageStyle: 'vertical',
+        gridColumns: 2,
+        gridPopoverTrigger: 'click',
+        messageFont: 'system',
+        fontSize: 14,
+        messageStyle: 'bubble',
+        showMessageOutline: false
+      })
+      const scheduledRun = {
+        taskId: 'task-1',
+        taskName: 'Digest',
+        runId: 'run-1',
+        firedAt: '2026-12-14T08:00:00.000Z'
+      }
+      const message = {
+        ...createMessage('report-1', 0, 'vertical'),
+        role: 'user',
+        presentation: 'marker',
+        delivery: {
+          version: 1,
+          scheduledRun,
+          sender: { agentId: 'agent-a', sessionId: 'run-session' },
+          receiver: { agentId: 'agent-a', sessionId: 'bound' },
+          // A runtime can retitle the run session during the run; the marker names the task.
+          senderSnapshot: { agentName: 'Agent A', sessionName: 'Checking open PRs' },
+          receiverSnapshot: { agentName: 'Agent A', sessionName: 'Bound' },
+          replyPolicy: 'none',
+          turnRef: null,
+          sourceMessageId: null,
+          outcome,
+          error: failed ? { code: 'TARGET_UNAVAILABLE', message: 'No model' } : null,
+          statusAt: new Date().toISOString(),
+          status,
+          inReplyTo: null
+        }
+      } as MessageListItem & { index: number; multiModelMessageStyle: MultiModelMessageStyle }
+
+      render(
+        <MessageGroup
+          messages={[message]}
+          partsByMessageId={{
+            'report-1': [createScheduledRunReportPart({ ...scheduledRun, report: 'PR #12 needs your review.' })]
+          }}
+        />
+      )
+
+      expect(screen.queryByText(/PR #12 needs your review/)).not.toBeInTheDocument()
+      const marker = screen.getByTestId('scheduled-run-report-marker')
+      expect(marker).toHaveTextContent('agent.session_delivery.scheduled_run.label Digest')
+      expect(screen.queryByTestId('delivered-agent-message')).not.toBeInTheDocument()
+      expect(screen.queryByTestId('message-parts-content')).not.toBeInTheDocument()
+      expect(within(marker).queryByText('agent.session_delivery.status.failed') !== null).toBe(failed)
+
+      // Multi-select mode takes clicks for selection.
+      if (multiSelect) return
+
+      const trigger = within(marker).getByRole('button', { expanded: false })
+      fireEvent.click(trigger)
+      expect(trigger).toHaveAttribute('aria-expanded', 'true')
+      const content = screen.getByTestId('scheduled-run-report-content')
+      expect(content).toBeVisible()
+      expect(within(content).getByText(/PR #12 needs your review/)).toBeInTheDocument()
+      if (failed) {
+        expect(within(content).getByText('No model')).toBeInTheDocument()
+      }
+
+      fireEvent.click(within(marker).getByRole('button', { name: 'agent.session_delivery.scheduled_run.open' }))
+      expect(navigateToRoute).toHaveBeenCalledWith({
+        path: '/app/scheduled-tasks',
+        query: { taskId: 'task-1', runId: 'run-1' }
+      })
+    }
+  )
+
+  // Catches a forked copy of a report, which has no delivery, falling back to showing the report text.
+  it('renders a forked copy of a scheduled run report collapsed and expands on click', () => {
+    mocks.settings.mockReturnValue({
+      multiModelMessageStyle: 'vertical',
+      gridColumns: 2,
+      gridPopoverTrigger: 'click',
+      messageFont: 'system',
+      fontSize: 14,
+      messageStyle: 'bubble',
+      showMessageOutline: false
+    })
+    const scheduledRun = { taskId: 'task-1', taskName: 'Digest', runId: 'run-1', firedAt: '2026-12-14T08:00:00.000Z' }
+    const message = {
+      ...createMessage('report-copy', 0, 'vertical'),
+      role: 'user',
+      presentation: 'marker',
+      scheduledRunReport: scheduledRun
+    } as MessageListItem & { index: number; multiModelMessageStyle: MultiModelMessageStyle }
+
+    render(
+      <MessageGroup
+        messages={[message]}
+        partsByMessageId={{
+          'report-copy': [createScheduledRunReportPart({ ...scheduledRun, report: 'PR #12 needs your review.' })]
+        }}
+      />
+    )
+
+    expect(screen.queryByText(/PR #12 needs your review/)).not.toBeInTheDocument()
+    const marker = screen.getByTestId('scheduled-run-report-marker')
+    expect(marker).toHaveTextContent('agent.session_delivery.scheduled_run.label Digest')
+    fireEvent.click(within(marker).getByRole('button', { expanded: false }))
+    expect(screen.getByTestId('scheduled-run-report-content')).toHaveTextContent('PR #12 needs your review.')
+  })
+
+  it.each([
+    ['failed', 'failed', 'agent.session_delivery.status.failed'],
+    ['consumed', 'failed', 'agent.session_delivery.execution_failed'],
+    ['consumed', 'interrupted', 'agent.session_delivery.execution_interrupted']
+  ] as const)('distinguishes %s delivery from %s execution in the expanded message', (status, outcome, label) => {
+    mocks.settings.mockReturnValue({
+      multiModelMessageStyle: 'vertical',
+      gridColumns: 2,
+      gridPopoverTrigger: 'click',
+      messageFont: 'system',
+      fontSize: 14,
+      messageStyle: 'bubble',
+      showMessageOutline: false
+    })
+    const message = {
+      ...createMessage('delivered-user-failed', 0, 'vertical'),
+      role: 'user',
+      delivery: {
+        version: 1,
+        sender: { agentId: 'agent-a', sessionId: 'sender-2' },
+        receiver: { agentId: 'agent-b', sessionId: 'target' },
+        senderSnapshot: { agentName: 'Agent A', sessionName: 'Sender' },
+        receiverSnapshot: { agentName: 'Agent B', sessionName: 'Target' },
+        replyPolicy: 'none',
+        turnRef: null,
+        sourceMessageId: null,
+        outcome,
+        error: { message: 'Delivery timed out' },
+        statusAt: new Date().toISOString(),
+        status,
+        inReplyTo: null
+      }
+    } as MessageListItem & { index: number; multiModelMessageStyle: MultiModelMessageStyle }
+
+    const { container } = render(<MessageGroup messages={[message]} />)
+
+    const messageElement = container.querySelector('#message-delivered-user-failed .message')
+    expect(messageElement).toHaveClass('message-delivered')
+    expect(messageElement).not.toHaveClass('message-user')
+
+    const card = screen.getByTestId('delivered-agent-message')
+    const trigger = within(card).getByRole('button', { expanded: true })
+    expect(within(trigger).getByText(label)).toBeVisible()
+    expect(screen.getByTestId('message-parts-content')).toBeVisible()
+  })
+
+  it('expands unopened multiline delivered messages and attachments in capture mode without altering interactive state', () => {
+    mocks.messageListActions.mockReturnValue({
+      openFile: vi.fn(),
+      updateMessageUiState: vi.fn()
+    })
+    mocks.settings.mockReturnValue({
+      multiModelMessageStyle: 'vertical',
+      gridColumns: 2,
+      gridPopoverTrigger: 'click',
+      messageFont: 'system',
+      fontSize: 14,
+      messageStyle: 'bubble',
+      showMessageOutline: false
+    })
+    const message = {
+      ...createMessage('delivered-capture-1', 0, 'vertical'),
+      role: 'user',
+      delivery: {
+        version: 1,
+        sender: { agentId: 'agent-a', sessionId: 'sender' },
+        receiver: { agentId: 'agent-b', sessionId: 'target' },
+        senderSnapshot: { agentName: 'Agent A', sessionName: 'Sender' },
+        receiverSnapshot: { agentName: 'Agent B', sessionName: 'Target' },
+        replyPolicy: 'none',
+        turnRef: null,
+        sourceMessageId: null,
+        outcome: 'success',
+        error: null,
+        statusAt: new Date().toISOString(),
+        status: 'consumed',
+        inReplyTo: null
+      }
+    } as MessageListItem & { index: number; multiModelMessageStyle: MultiModelMessageStyle }
+    const parts: Record<string, CherryMessagePart[]> = {
+      'delivered-capture-1': [
+        { type: 'text', text: 'First line preview\nSecond line details\nThird line details' },
+        { type: 'file', url: 'file:///tmp/report.pdf', mediaType: 'application/pdf', filename: 'report.pdf' }
+      ]
+    }
+
+    render(
+      <>
+        <MessageGroup messages={[message]} partsByMessageId={parts} />
+        <MessageGroup captureMode messages={[message]} partsByMessageId={parts} />
+      </>
+    )
+
+    const cards = screen.getAllByTestId('delivered-agent-message')
+    expect(cards).toHaveLength(2)
+
+    const [interactiveCard, captureCard] = cards
+    expect(within(interactiveCard).getByRole('button', { expanded: false })).toHaveAttribute('aria-expanded', 'false')
+    expect(within(interactiveCard).queryByTestId('message-parts-content')).not.toBeInTheDocument()
+    expect(within(interactiveCard).queryByTestId('hoisted-attachment')).not.toBeInTheDocument()
+
+    expect(within(captureCard).getByRole('button', { expanded: true })).toHaveAttribute('aria-expanded', 'true')
+    expect(within(captureCard).getByTestId('message-parts-content')).toHaveAttribute(
+      'data-part-text',
+      'First line preview\nSecond line details\nThird line details'
+    )
+    expect(within(captureCard).getByTestId('hoisted-attachment')).toHaveTextContent('report.pdf')
+  })
+
+  it('keeps component-owned user bubble surface classes without leaking message-user onto delivered messages', () => {
+    mocks.messageListActions.mockReturnValue({
+      updateMessageUiState: vi.fn()
+    })
+    mocks.settings.mockReturnValue({
+      multiModelMessageStyle: 'vertical',
+      gridColumns: 2,
+      gridPopoverTrigger: 'click',
+      messageFont: 'system',
+      fontSize: 14,
+      messageStyle: 'bubble',
+      showMessageOutline: false
+    })
+    const userMessage = {
+      ...createMessage('plain-bubble-user-1', 0, 'vertical'),
+      role: 'user'
+    } as MessageListItem & { index: number; multiModelMessageStyle: MultiModelMessageStyle }
+
+    const { container } = render(<MessageGroup messages={[userMessage]} />)
+    const messageElement = container.querySelector('#message-plain-bubble-user-1 .message')
+    const bubbleContainer = container.querySelector('#message-plain-bubble-user-1 .message-content-container')
+
+    expect(messageElement).toHaveClass('message-user')
+    expect(messageElement).not.toHaveClass('message-delivered')
+    expect(bubbleContainer).toHaveClass('bg-[var(--chat-user)]', 'self-end')
   })
 
   it('selects a message when clicking message content in multi-select mode', () => {
@@ -1126,34 +1638,6 @@ describe('MessageGroup', () => {
     fireEvent.click(contentContainer)
 
     expect(selectMessage).toHaveBeenCalledWith('msg-1', true)
-    const multiSelectContainers = Array.from(container.querySelectorAll<HTMLElement>('.multi-select-mode'))
-    const contentEventsContainer = multiSelectContainers.find((element) =>
-      element.className.includes('[&.multi-select-mode_.message-content-container]:pointer-events-none')
-    )
-
-    expect(multiSelectContainers[0]).toHaveClass('multi-select-mode')
-    expect(contentEventsContainer).toHaveClass('[&.multi-select-mode_.message-content-container]:pointer-events-none')
-  })
-
-  it('shows multi-model group controls even when the provider has no write actions', () => {
-    mocks.settings.mockReturnValue({
-      multiModelMessageStyle: 'fold',
-      gridColumns: 2,
-      gridPopoverTrigger: 'click',
-      messageFont: 'system',
-      fontSize: 14,
-      messageStyle: 'plain',
-      showMessageOutline: false
-    })
-    mocks.messageListActions.mockReturnValue({
-      updateMessageUiState: vi.fn()
-    })
-
-    const messages = [createMessage('msg-1', 0, 'fold'), createMessage('msg-2', 1, 'fold')]
-
-    render(<MessageGroup messages={messages} />)
-
-    expect(mocks.MessageGroupMenuBar).toHaveBeenCalled()
   })
 
   it('notifies parent layout when multi-model group style changes', () => {
@@ -1225,7 +1709,7 @@ describe('MessageGroup', () => {
         undefined
       )
     })
-    expect(updateMessageUiState).toHaveBeenCalledWith('msg-3', { foldSelected: true })
+    expect(updateMessageUiState).toHaveBeenCalledWith('msg-3', expect.objectContaining({ foldSelected: true }))
   })
 
   it('follows the active branch message when a multi-model group keeps the same columns', async () => {
@@ -1268,11 +1752,9 @@ describe('MessageGroup', () => {
         undefined
       )
     })
-    expect(updateMessageUiState).toHaveBeenCalledWith('model-a', { foldSelected: false })
-    expect(updateMessageUiState).toHaveBeenCalledWith('model-b', { foldSelected: true })
   })
 
-  it('keeps another model selected while the active reply continues streaming', async () => {
+  it('browses another reply without changing context while the active reply continues streaming', async () => {
     mocks.settings.mockReturnValue({
       multiModelMessageStyle: 'fold',
       gridColumns: 2,
@@ -1283,9 +1765,10 @@ describe('MessageGroup', () => {
       showMessageOutline: false
     })
     const setActiveBranch = vi.fn().mockResolvedValue(undefined)
+    const updateMessageUiState = vi.fn()
     mocks.messageListActions.mockReturnValue({
       setActiveBranch,
-      updateMessageUiState: vi.fn()
+      updateMessageUiState
     })
     const streamingMessage = {
       ...createMessage('model-a', 0, 'fold'),
@@ -1315,38 +1798,87 @@ describe('MessageGroup', () => {
 
     expect(container.querySelector('#message-model-b')).toHaveClass('selected')
     expect(container.querySelector('#message-model-a')).not.toHaveClass('selected')
-    expect(setActiveBranch).toHaveBeenCalledOnce()
-    expect(setActiveBranch).toHaveBeenCalledWith('model-b')
+    const contextByMessageId = new Map(
+      mocks.MessageHeader.mock.calls.map(([props]) => [props.message.id, props.isGroupContextMessage])
+    )
+    expect(contextByMessageId.get('model-a')).toBe(true)
+    expect(contextByMessageId.get('model-b')).toBe(false)
+    expect(setActiveBranch).not.toHaveBeenCalled()
   })
 
-  it('shows the context indicator on the active branch instead of stale useful UI state', () => {
-    mocks.settings.mockReturnValue({
-      multiModelMessageStyle: 'grid',
-      gridColumns: 2,
-      gridPopoverTrigger: 'click',
-      messageFont: 'system',
-      fontSize: 14,
-      messageStyle: 'plain',
-      showMessageOutline: false
+  it.each([
+    { activeId: 'model-a', visibleId: 'model-b', scenario: 'restores browsing on the same branch' },
+    { activeId: 'model-c', visibleId: 'model-c', scenario: 'follows a branch changed while unmounted' }
+  ])('$scenario after remounting', ({ activeId, visibleId }) => {
+    mocks.settings.mockReturnValue({ ...mocks.settings(), multiModelMessageStyle: 'fold' })
+    const setActiveBranch = vi.fn()
+    mocks.messageListActions.mockReturnValue({
+      setActiveBranch,
+      updateMessageUiState: updateCachedMessageUiState
     })
-    mocks.messageListUiSelectors.mockReturnValue({
-      getMessageUiState: (messageId: string) => ({ useful: messageId === 'model-a' })
-    })
-
-    const messages = [
-      { ...createMessage('model-a', 0, 'grid'), isActiveBranch: false },
-      { ...createMessage('model-b', 1, 'grid'), isActiveBranch: true }
+    mocks.messageListUiSelectors.mockReturnValue({ getMessageUiState: getCachedMessageUiState })
+    const messages = ['model-a', 'model-b', 'model-c'].map((id, index) => ({
+      ...createMessage(id, index, 'fold'),
+      isActiveBranch: id === 'model-a'
+    }))
+    const firstRender = render(<MessageGroup messages={messages} />)
+    const [menuProps] = mocks.MessageGroupMenuBar.mock.calls.at(-1) as unknown as [
+      { setSelectedMessage: (message: MessageListItem) => void }
     ]
 
-    render(<MessageGroup messages={messages} />)
+    act(() => menuProps.setSelectedMessage(messages[1]))
+    expect(firstRender.container.querySelector('#message-model-b')).toHaveClass('selected')
+    firstRender.unmount()
 
-    const contextIndicatorCalls = mocks.MessageHeader.mock.calls
-      .map(([props]) => ({ messageId: props.message.id, isGroupContextMessage: props.isGroupContextMessage }))
-      .filter(({ isGroupContextMessage }) => isGroupContextMessage !== undefined)
-    expect(contextIndicatorCalls).toEqual([
-      { messageId: 'model-a', isGroupContextMessage: false },
-      { messageId: 'model-b', isGroupContextMessage: true }
-    ])
+    const { container } = render(
+      <MessageGroup messages={messages.map((message) => ({ ...message, isActiveBranch: message.id === activeId }))} />
+    )
+
+    expect(container.querySelector(`#message-${visibleId}`)).toHaveClass('selected')
+    expect(container.querySelectorAll('.selected')).toHaveLength(1)
+    const contextByMessageId = new Map(
+      mocks.MessageHeader.mock.calls.map(([props]) => [props.message.id, props.isGroupContextMessage])
+    )
+    expect(contextByMessageId.get(activeId)).toBe(true)
+    expect(setActiveBranch).not.toHaveBeenCalled()
+  })
+
+  it.each(['mounted', 'unmounted'])('follows navigation after the active reply changes while %s', (scenario) => {
+    mocks.settings.mockReturnValue({ ...mocks.settings(), multiModelMessageStyle: 'fold' })
+    const setActiveBranch = vi.fn()
+    mocks.messageListActions.mockReturnValue({
+      setActiveBranch,
+      updateMessageUiState: updateCachedMessageUiState
+    })
+    mocks.messageListUiSelectors.mockReturnValue({ getMessageUiState: getCachedMessageUiState })
+    const messages = ['model-a', 'model-b'].map((id, index) => ({
+      ...createMessage(id, index, 'fold'),
+      isActiveBranch: id === 'model-a'
+    }))
+    const firstRender = render(<MessageGroup messages={messages} />)
+    const [menuProps] = mocks.MessageGroupMenuBar.mock.calls.at(-1) as unknown as [
+      { setSelectedMessage: (message: MessageListItem) => void }
+    ]
+
+    act(() => menuProps.setSelectedMessage(messages[1]))
+    const activeB = (
+      <MessageGroup messages={messages.map((message) => ({ ...message, isActiveBranch: message.id === 'model-b' }))} />
+    )
+    if (scenario === 'mounted') {
+      firstRender.rerender(activeB)
+      firstRender.unmount()
+    } else {
+      firstRender.unmount()
+      render(activeB).unmount()
+    }
+
+    const { container } = render(
+      <MessageGroup messages={messages.map((message) => ({ ...message, isActiveBranch: message.id === 'model-a' }))} />
+    )
+
+    // Fold layout shows only the reply whose wrapper has the selected class.
+    expect(container.querySelector('#message-model-a')).toHaveClass('selected')
+    expect(container.querySelector('#message-model-b')).not.toHaveClass('selected')
   })
 
   it('changes the active branch when a grouped reply is selected for context', async () => {

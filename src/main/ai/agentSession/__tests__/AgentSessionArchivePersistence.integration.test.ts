@@ -27,6 +27,7 @@ vi.mock('@application', async () => {
       cancelSessionForks: vi.fn().mockResolvedValue(undefined),
       recoverSessionForks: vi.fn().mockResolvedValue(undefined),
       isSessionBusy: mocks.isSessionBusy,
+      isSessionBusyForArchive: mocks.isSessionBusy,
       closeSession: mocks.closeSession
     }
   } as Parameters<typeof mockApplicationFactory>[0])
@@ -82,6 +83,35 @@ describe('Agent Session archive persistence', () => {
     })
   })
 
+  it.each(['success', 'paused', 'error'] as const)(
+    'persists a background session terminal reply with %s status',
+    async (status) => {
+      await dbh.db.update(agentSessionTable).set({ type: 'background' }).where(eq(agentSessionTable.id, SESSION_ID))
+      // Background sessions stay outside the conversation API, but their terminal
+      // persistence receipt must still include the session's history revision.
+      expect(() => agentSessionService.getConversationById(SESSION_ID)).toThrow()
+
+      const receipt = new AgentSessionMessageBackend({
+        sessionId: SESSION_ID,
+        assistantMessageId: ASSISTANT_MESSAGE_ID
+      }).persistAssistant({
+        status,
+        finalMessage: {
+          id: ASSISTANT_MESSAGE_ID,
+          role: 'assistant',
+          parts: [{ type: 'text', text: 'HEARTBEAT_OK' }]
+        }
+      })
+
+      expect(receipt).toMatchObject({ messageId: ASSISTANT_MESSAGE_ID })
+      expect(Number(receipt.historyRevision)).toBeGreaterThan(0)
+      expect(agentSessionMessageService.getSessionMessage(SESSION_ID, ASSISTANT_MESSAGE_ID)).toMatchObject({
+        status,
+        data: { parts: [{ type: 'text', text: 'HEARTBEAT_OK' }] }
+      })
+    }
+  )
+
   it('preserves the terminal assistant reply when archive is retried after generation settles', async () => {
     const service = new AgentLifecycleService()
 
@@ -104,7 +134,9 @@ describe('Agent Session archive persistence', () => {
       }
     })
 
-    await expect(service.archiveSessions([SESSION_ID])).resolves.toEqual({ deletedIds: [SESSION_ID] })
+    await expect(service.archiveSessions([SESSION_ID])).resolves.toEqual({
+      deletedIds: [SESSION_ID]
+    })
     await service.restoreSession(SESSION_ID)
 
     expect(agentSessionMessageService.getSessionMessage(SESSION_ID, ASSISTANT_MESSAGE_ID)).toMatchObject({
@@ -127,7 +159,9 @@ describe('Agent Session archive persistence', () => {
   it('permanently deletes an idle active Session and its messages without deleting the user workspace', async () => {
     mocks.hasUnsettledTopicWork.mockReturnValue(false)
     const service = new AgentLifecycleService()
-    await expect(service.deleteActiveSessionsPermanently([SESSION_ID])).resolves.toEqual({ deletedIds: [SESSION_ID] })
+    await expect(service.deleteActiveSessionsPermanently([SESSION_ID])).resolves.toEqual({
+      deletedIds: [SESSION_ID]
+    })
     expect(dbh.db.select().from(agentSessionTable).where(eq(agentSessionTable.id, SESSION_ID)).get()).toBeUndefined()
     expect(() => agentSessionMessageService.getSessionMessage(SESSION_ID, ASSISTANT_MESSAGE_ID)).toThrow()
     expect(
@@ -140,7 +174,9 @@ describe('Agent Session archive persistence', () => {
     mocks.hasUnsettledTopicWork.mockReturnValue(false)
     const service = new AgentLifecycleService()
     await service.archiveSessions([SESSION_ID])
-    await expect(service.deleteActiveSessionsPermanently([SESSION_ID])).resolves.toEqual({ deletedIds: [] })
+    await expect(service.deleteActiveSessionsPermanently([SESSION_ID])).resolves.toEqual({
+      deletedIds: []
+    })
     await service.restoreSession(SESSION_ID)
     await expect(service.purgeSessions([SESSION_ID])).resolves.toEqual({ deletedIds: [] })
     expect(agentSessionService.getById(SESSION_ID).id).toBe(SESSION_ID)

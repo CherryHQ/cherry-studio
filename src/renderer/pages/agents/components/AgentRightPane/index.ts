@@ -3,5 +3,7 @@ export {
   AgentRightPane,
   AgentTaskProgressCapsule,
   useAgentRightPaneActions,
-  useOptionalAgentFileNavigation
+  useOptionalAgentFileNavigation,
+  useOptionalAgentRightPaneActions
 } from './AgentRightPane'
+export { useOptionalAgentWorkbench } from './AgentWorkbenchContext'

@@ -1,10 +1,11 @@
 import type { ReactNode } from 'react'
 
-import type { CommandContextMenuExtraItem } from '@renderer/components/command'
+import type { MenuAction } from '@renderer/components/command'
 
 export interface SidebarIconPresentation {
   slotSize: number
   glyphSize: number
+  active?: boolean
 }
 
 /**
@@ -14,6 +15,7 @@ export interface SidebarIconPresentation {
 export interface ResolvedSidebarEntry {
   /** Stable identity used as both React key and reorder key. */
   key: string
+  dataUi?: string
   label: string
   renderIcon: (presentation: SidebarIconPresentation) => ReactNode
   isActive: boolean
@@ -21,7 +23,7 @@ export interface ResolvedSidebarEntry {
   onOpen: () => void
   disabled?: boolean
   onOpenNewTab?: () => void
-  contextMenuItems?: readonly CommandContextMenuExtraItem[]
+  contextMenuItems?: readonly MenuAction[]
 }
 
 export type SidebarLayout = 'hidden' | 'icon' | 'full'
@@ -31,5 +33,6 @@ export type SidebarVisibleLayout = Exclude<SidebarLayout, 'hidden'>
 export interface SidebarUser {
   name: string
   avatar?: string
+  indicator?: ReactNode
   onClick?: () => void
 }

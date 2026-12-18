@@ -113,8 +113,21 @@ async function activateShortcut(context: TabsContextValue, providerId: string, r
 }
 
 describe('sidebar conversation navigation', () => {
+  it.each([false, true])('opens Launchpad without overwriting a pinned tab (pinned=%s)', async (isPinned) => {
+    const initial: Tab = { id: 'current', type: 'route', url: '/app/files', title: 'Files', isPinned }
+    const { context, state } = statefulTabContext([initial])
+
+    await activateShortcut(context, 'core.launchpad', 'launchpad')
+
+    expect(context.activeTab?.url).toBe('/app/launchpad')
+    expect(state.tabs).toHaveLength(isPinned ? 2 : 1)
+    if (isPinned) expect(state.tabs[0]).toEqual(initial)
+  })
+
   it('does not reset an already active app detail route', async () => {
-    const tabs = tabContext([{ id: 'files', type: 'route', url: '/app/files?entryId=file-1', title: 'File' }])
+    const { context: tabs, state } = statefulTabContext([
+      { id: 'files', type: 'route', url: '/app/files?entryId=file-1', title: 'File' }
+    ])
     const wrapper = ({ children }: PropsWithChildren) => createElement(TabsContext, { value: tabs }, children)
     const { result } = renderHook(() => useSidebarShortcutActivation(), { wrapper })
     const provider = CORE_SIDEBAR_SHORTCUT_PROVIDERS.find((candidate) => candidate.id === 'core.app')!
@@ -124,8 +137,8 @@ describe('sidebar conversation navigation', () => {
         renderIcon: () => null
       })
     )
-    expect(tabs.updateTab).not.toHaveBeenCalled()
-    expect(tabs.openTab).not.toHaveBeenCalled()
+    expect(state.activeTabId).toBe('files')
+    expect(state.tabs).toEqual([{ id: 'files', type: 'route', url: '/app/files?entryId=file-1', title: 'File' }])
   })
 
   it('ignores a late ordinary activation after a newer shortcut was opened', async () => {
@@ -137,7 +150,9 @@ describe('sidebar conversation navigation', () => {
         resolveFirst = resolve
       })
     )
-    const tabs = tabContext([{ id: 'current', type: 'route', url: '/app/files', title: 'Files' }])
+    const { context: tabs, state } = statefulTabContext([
+      { id: 'current', type: 'route', url: '/app/files', title: 'Files' }
+    ])
     const wrapper = ({ children }: PropsWithChildren) => createElement(TabsContext, { value: tabs }, children)
     const { result } = renderHook(() => useSidebarShortcutActivation(), { wrapper })
     const assistant = CORE_SIDEBAR_SHORTCUT_PROVIDERS.find((candidate) => candidate.id === 'core.assistant')!
@@ -149,11 +164,9 @@ describe('sidebar conversation navigation', () => {
       resolveFirst({ topic: { id: 'late-topic' } })
       await first
     })
-    expect(tabs.updateTab).toHaveBeenCalledTimes(1)
-    expect(tabs.updateTab).toHaveBeenLastCalledWith(
-      'current',
-      expect.objectContaining({ url: '/app/knowledge?baseId=b' })
-    )
+    expect(state.activeTabId).toBe('current')
+    expect(state.tabs).toHaveLength(1)
+    expect(state.tabs[0].url).toBe('/app/knowledge?baseId=b')
     MockDataApiUtils.resetMocks()
   })
 
@@ -166,7 +179,9 @@ describe('sidebar conversation navigation', () => {
         resolveEntry = resolve
       })
     )
-    const tabs = tabContext([{ id: 'current', type: 'route', url: '/app/files', title: 'Files' }])
+    const { context: tabs, state } = statefulTabContext([
+      { id: 'current', type: 'route', url: '/app/files', title: 'Files' }
+    ])
     const wrapper = ({ children }: PropsWithChildren) => createElement(TabsContext, { value: { ...tabs } }, children)
     const { result, rerender, unmount } = renderHook(() => useSidebarShortcutActivation(), { wrapper })
     const assistant = CORE_SIDEBAR_SHORTCUT_PROVIDERS.find((candidate) => candidate.id === 'core.assistant')!
@@ -176,27 +191,36 @@ describe('sidebar conversation navigation', () => {
     })
     if (change === 'unmount') unmount()
     else {
-      tabs.activeTab = { ...tabs.activeTab!, ...(change === 'switch' ? { id: 'other' } : { url: '/app/code' }) }
+      if (change === 'switch') {
+        state.tabs = [...state.tabs, { id: 'other', type: 'route', url: '/app/code', title: 'Code' }]
+        state.activeTabId = 'other'
+      } else tabs.updateTab('current', { url: '/app/code' })
       rerender()
     }
     await act(async () => {
       resolveEntry({ topic: { id: 'late-topic' } })
       await first
     })
-    expect(tabs.updateTab).not.toHaveBeenCalled()
-    expect(tabs.openTab).not.toHaveBeenCalled()
-    expect(tabs.setActiveTab).not.toHaveBeenCalled()
+    expect(state.activeTabId).toBe(change === 'switch' ? 'other' : 'current')
+    expect(state.tabs).toHaveLength(change === 'switch' ? 2 : 1)
+    expect(state.tabs.find((tab) => tab.id === 'current')?.url).toBe(change === 'navigate' ? '/app/code' : '/app/files')
     MockDataApiUtils.resetMocks()
   })
 
   it.each([
-    ['core.assistant', '/topics/latest', 'topic', '/app/chat?extra=1&topicId=conversation-1'],
-    ['core.agent', '/agent-sessions/latest', 'session', '/app/agents?extra=1&sessionId=conversation-1']
+    ['core.assistant', '/topics/latest', 'topic', '/app/chat?extra=1&topicId=conversation-1', 'conversation-1'],
+    [
+      'core.agent',
+      '/agent-sessions/latest',
+      'session',
+      '/app/agents?extra=1&sessionId=conversation-1',
+      'sessionId=conversation-1'
+    ]
   ] as const)(
     'reuses an existing canonical conversation for %s, but honors an explicit new tab',
-    async (providerId, endpoint, field, url) => {
+    async (providerId, endpoint, field, url, newTabUrlPart) => {
       MockDataApiUtils.setCustomResponse(endpoint, 'GET', { [field]: { id: 'conversation-1' } })
-      const tabs = tabContext([
+      const { context: tabs, state } = statefulTabContext([
         { id: 'other', type: 'route', url: '/app/files', title: 'Files' },
         { id: 'conversation', type: 'route', url, title: 'Conversation' }
       ])
@@ -206,23 +230,60 @@ describe('sidebar conversation navigation', () => {
       const target = createSidebarShortcutTarget(providerId, 'owner-1')
 
       await act(async () => provider.activate(target, result.current))
-      expect(tabs.setActiveTab).toHaveBeenCalledWith('conversation')
-      expect(tabs.updateTab).not.toHaveBeenCalled()
-      expect(tabs.openTab).not.toHaveBeenCalled()
+      expect(state.activeTabId).toBe('conversation')
+      expect(state.tabs).toHaveLength(2)
+      expect(state.tabs[1].url).toBe(url)
+      expect(state.tabs[1].metadata).toEqual(providerId === 'core.agent' ? { agentPinPending: true } : undefined)
 
       await act(async () =>
         provider.activate(target, {
           ...result.current,
-          openWorkspace: (destination) => result.current.openWorkspace(destination, { inNewTab: true })
+          openWorkspace: (destination) => result.current.openWorkspace(destination, 'new-tab')
         })
       )
-      expect(tabs.openTab).toHaveBeenCalledWith(
-        expect.stringContaining('conversation-1'),
-        expect.objectContaining({ forceNew: true })
-      )
+      expect(state.tabs).toHaveLength(3)
+      expect(state.activeTabId).toBe('opened-1')
+      expect(state.tabs[2].url).toContain(newTabUrlPart)
+      expect(state.tabs[2].metadata).toEqual(providerId === 'core.agent' ? { agentPinPending: true } : undefined)
       MockDataApiUtils.resetMocks()
     }
   )
+
+  it.each([
+    ['core.knowledge-base', 'base-1', 'Handbook', '/app/knowledge?baseId=base-1'],
+    ['core.code-cli', 'pi', 'Pi', '/app/local-agents?tool=pi'],
+    ['core.local-agent', 'cursor', 'Cursor', '/app/local-agents?id=cursor']
+  ])('opens %s in a standalone window without changing its source tab', async (providerId, resourceId, title, url) => {
+    const initial: Tab = { id: 'current', type: 'route', url: '/app/files', title: 'Files' }
+    const { context: tabs, state } = statefulTabContext([initial])
+    const wrapper = ({ children }: PropsWithChildren) => createElement(TabsContext, { value: tabs }, children)
+    const { result } = renderHook(() => useSidebarShortcutActivation(), { wrapper })
+    const provider = CORE_SIDEBAR_SHORTCUT_PROVIDERS.find((candidate) => candidate.id === providerId)!
+    const request = vi.spyOn(window.api.ipcApi, 'request').mockResolvedValue({ ok: true, data: undefined })
+    try {
+      await act(async () =>
+        result.current(
+          provider,
+          createSidebarShortcutTarget(providerId, resourceId),
+          { label: title, renderIcon: () => null },
+          'new-window'
+        )
+      )
+      expect(request).toHaveBeenCalledExactlyOnceWith(
+        'tab.detach',
+        expect.objectContaining({
+          id: expect.not.stringMatching(/^current$/),
+          type: 'route',
+          url,
+          title
+        })
+      )
+      expect(state.tabs).toEqual([initial])
+      expect(state.activeTabId).toBe('current')
+    } finally {
+      request.mockRestore()
+    }
+  })
 
   it('repurposes the active tab for an app shortcut instead of focusing another tab of that app', async () => {
     const { context, state } = statefulTabContext([
@@ -268,7 +329,7 @@ describe('sidebar conversation navigation', () => {
     expect(state.tabs.find((tab) => tab.id === 'current')?.url).toBe('/app/chat?topicId=topic-1')
   })
 
-  it('opens a new tab for an app shortcut while a mini app tab stays alive instead of focusing a sibling', async () => {
+  it('replaces the active mini app for an app shortcut without opening or focusing a sibling tab', async () => {
     const { context, state } = statefulTabContext([
       { id: 'mini-app', type: 'route', url: '/app/mini-app/foo', title: 'Mini App' },
       { id: 'sibling', type: 'route', url: '/app/translate', title: 'Translate' }
@@ -276,10 +337,11 @@ describe('sidebar conversation navigation', () => {
 
     await activateShortcut(context, 'core.app', 'translate')
 
-    expect(state.activeTabId).not.toBe('sibling')
-    expect(state.tabs.find((tab) => tab.id === state.activeTabId)?.url).toBe('/app/translate')
-    expect(state.tabs.find((tab) => tab.id === 'mini-app')?.url).toBe('/app/mini-app/foo')
-    expect(state.tabs).toHaveLength(3)
+    expect(state.activeTabId).toBe('mini-app')
+    expect(state.tabs).toEqual([
+      { id: 'mini-app', type: 'route', url: '/app/translate', title: expect.any(String), metadata: {} },
+      { id: 'sibling', type: 'route', url: '/app/translate', title: 'Translate' }
+    ])
   })
 
   it.each([
@@ -327,16 +389,148 @@ describe('sidebar conversation navigation', () => {
     MockDataApiUtils.resetMocks()
   })
 
-  it('focuses an open code tool tab matched by param rather than by string equality', async () => {
+  it.each([
+    ['core.code-cli', 'pi', '/settings/local-agents?tool=pi'],
+    ['core.local-agent', 'cursor', '/settings/local-agents?id=cursor']
+  ])('opens %s in settings without replacing the current workspace', async (providerId, resourceId, expectedUrl) => {
+    const { context, state } = statefulTabContext([{ id: 'current', type: 'route', url: '/app/files', title: 'Files' }])
+    const routes: string[] = []
+    const onRoute = (event: Event) => {
+      event.preventDefault()
+      routes.push((event as CustomEvent<{ path: string }>).detail.path)
+    }
+    window.addEventListener('cherry:open-main-route', onRoute)
+    try {
+      await activateShortcut(context, providerId, resourceId)
+      expect(routes).toEqual([expectedUrl])
+      expect(state.activeTabId).toBe('current')
+      expect(state.tabs).toEqual([{ id: 'current', type: 'route', url: '/app/files', title: 'Files' }])
+    } finally {
+      window.removeEventListener('cherry:open-main-route', onRoute)
+    }
+  })
+
+  it.each([
+    ['core.code-cli', 'pi', '/app/local-agents?tool=pi'],
+    ['core.local-agent', 'cursor', '/app/local-agents?id=cursor']
+  ])('opens %s in a standalone tab without duplicating Settings', async (providerId, resourceId, expectedUrl) => {
+    const settings = { id: 'settings', type: 'route', url: '/settings/appearance', title: 'Settings' } as const
     const { context, state } = statefulTabContext([
       { id: 'current', type: 'route', url: '/app/files', title: 'Files' },
-      { id: 'code', type: 'route', url: '/app/code?foo=1&tool=pi', title: 'Code' }
+      settings
+    ])
+    const wrapper = ({ children }: PropsWithChildren) => createElement(TabsContext, { value: context }, children)
+    const { result } = renderHook(() => useSidebarShortcutActivation(), { wrapper })
+    const provider = CORE_SIDEBAR_SHORTCUT_PROVIDERS.find((candidate) => candidate.id === providerId)!
+    await act(async () =>
+      result.current(
+        provider,
+        createSidebarShortcutTarget(providerId, resourceId),
+        {
+          label: resourceId,
+          renderIcon: () => null
+        },
+        'new-tab'
+      )
+    )
+
+    expect(context.activeTab?.url).toBe(expectedUrl)
+    expect(state.tabs.filter((tab) => tab.url.startsWith('/settings/'))).toEqual([settings])
+  })
+
+  it.each([
+    ['core.topic', '/app/chat?topicId=conversation-1', '/app/chat?extra=1&topicId=conversation-1'],
+    ['core.agent-session', '/app/agents?sessionId=conversation-1', '/app/agents?extra=1&sessionId=conversation-1']
+  ] as const)(
+    'keeps an already-active matching %s tab when an earlier duplicate exists',
+    async (providerId, earlierUrl, laterUrl) => {
+      const { context, state } = statefulTabContext([
+        { id: 'earlier', type: 'route', url: earlierUrl, title: 'Earlier' },
+        { id: 'later', type: 'route', url: laterUrl, title: 'Later' }
+      ])
+      state.activeTabId = 'later'
+
+      await activateShortcut(context, providerId, 'conversation-1')
+
+      expect(state.activeTabId).toBe('later')
+      expect(state.tabs.find((tab) => tab.id === 'later')?.url).toBe(laterUrl)
+      expect(state.tabs.find((tab) => tab.id === 'earlier')?.url).toBe(earlierUrl)
+    }
+  )
+
+  it.each([false, true])('delivers an Agent pin on an unchanged canonical URL (background: %s)', async (background) => {
+    MockDataApiUtils.setCustomResponse('/agent-sessions/latest', 'GET', { session: { id: 'conversation-1' } })
+    const originalMetadata = { retained: 'value' }
+    const conversation: Tab = {
+      id: 'conversation',
+      type: 'route',
+      url: '/app/agents?sessionId=conversation-1',
+      title: 'Conversation',
+      metadata: originalMetadata
+    }
+    const { context, state } = statefulTabContext(
+      background ? [{ id: 'files', type: 'route', url: '/app/files', title: 'Files' }, conversation] : [conversation]
+    )
+
+    await activateShortcut(context, 'core.agent', 'owner-1')
+
+    expect(state.activeTabId).toBe('conversation')
+    expect(state.tabs).toHaveLength(background ? 2 : 1)
+    expect(state.tabs.find((tab) => tab.id === 'conversation')).toEqual({
+      ...conversation,
+      metadata: { retained: 'value', agentPinPending: true }
+    })
+    expect(originalMetadata).toEqual({ retained: 'value' })
+    if (background) expect(state.tabs[0].url).toBe('/app/files')
+    MockDataApiUtils.resetMocks()
+  })
+
+  it('keeps an already-active matching Agent session tab and preserves its metadata', async () => {
+    MockDataApiUtils.setCustomResponse('/agent-sessions/latest', 'GET', { session: { id: 'conversation-1' } })
+    const { context, state } = statefulTabContext([
+      { id: 'earlier', type: 'route', url: '/app/agents?sessionId=conversation-1', title: 'Earlier' },
+      {
+        id: 'later',
+        type: 'route',
+        url: '/app/agents?extra=1&sessionId=conversation-1',
+        title: 'Later',
+        metadata: { retained: true }
+      }
+    ])
+    state.activeTabId = 'later'
+
+    await activateShortcut(context, 'core.agent', 'owner-1')
+
+    expect(state.activeTabId).toBe('later')
+    expect(state.tabs).toHaveLength(2)
+    expect(state.tabs[1]).toMatchObject({
+      url: '/app/agents?extra=1&sessionId=conversation-1',
+      metadata: { retained: true, agentPinPending: true }
+    })
+    expect(state.tabs[0].url).toBe('/app/agents?sessionId=conversation-1')
+    expect(state.tabs[0].metadata).toBeUndefined()
+    MockDataApiUtils.resetMocks()
+  })
+
+  it.each(['/app/files', '/app/mini-app/foo', '/app/code'])('transports Agent pin metadata from %s', async (url) => {
+    MockDataApiUtils.setCustomResponse('/agent-sessions/latest', 'GET', { session: { id: 'conversation-1' } })
+    const pinned = url === '/app/code'
+    const { context, state } = statefulTabContext([
+      { id: 'current', type: 'route', url, title: 'Current', isPinned: pinned, metadata: { unrelated: true } }
     ])
 
-    await activateShortcut(context, 'core.code-cli', 'pi')
+    await activateShortcut(context, 'core.agent', 'owner-1')
 
-    expect(state.activeTabId).toBe('code')
-    expect(state.tabs).toHaveLength(2)
+    const opensNew = pinned
+    expect(state.tabs).toHaveLength(opensNew ? 2 : 1)
+    expect(state.activeTabId).toBe(opensNew ? 'opened-1' : 'current')
+    expect(state.tabs.find((tab) => tab.id === state.activeTabId)).toMatchObject({
+      url: '/app/agents?sessionId=conversation-1',
+      metadata: { agentPinPending: true }
+    })
+    expect(state.tabs.find((tab) => tab.id === state.activeTabId)?.metadata).not.toHaveProperty('unrelated')
+    if (opensNew) expect(state.tabs[0]).toMatchObject({ url, metadata: { unrelated: true } })
+    MockDataApiUtils.resetMocks()
   })
 
   it('drops the previous conversation owner as soon as the route changes', () => {

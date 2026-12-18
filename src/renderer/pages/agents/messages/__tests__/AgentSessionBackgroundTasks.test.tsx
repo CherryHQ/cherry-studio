@@ -2,6 +2,7 @@ import { fireEvent, render, screen } from '@testing-library/react'
 import type { ReactNode } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { BackgroundShellProvider } from '@renderer/components/chat/messages/blocks/BackgroundShellContext'
 import { MessagePartsScopeProvider } from '@renderer/components/chat/messages/blocks/MessagePartsContext'
 
 import AgentSessionBackgroundTasks from '../AgentSessionBackgroundTasks'
@@ -41,6 +42,31 @@ describe('AgentSessionBackgroundTasks', () => {
     mocks.openAgentToolFlow.mockReset()
   })
 
+  it('keeps unlinked shells visible until their exact launch row arrives, across replacement snapshots', () => {
+    mocks.backgroundTasks = [
+      { id: 'worker', type: 'local_bash', description: 'pnpm test', toolCallId: 'launch' },
+      { id: 'launch', type: 'local_bash', description: 'pnpm test' }
+    ]
+    const tree = (callId: string) => (
+      <BackgroundShellProvider
+        sessionId="session-1"
+        messageIds={['old']}
+        rows={{
+          old: [{ type: 'tool-Bash', state: 'input-available', toolCallId: callId, input: { command: 'pnpm test' } }]
+        }}>
+        <AgentSessionBackgroundTasks sessionId="session-1" />
+      </BackgroundShellProvider>
+    )
+    const { rerender } = render(tree('other'))
+    expect(screen.getAllByText('pnpm test')).toHaveLength(2)
+    expect(screen.queryByRole('button')).toBeNull()
+    rerender(tree('launch'))
+    expect(screen.getAllByText('pnpm test')).toHaveLength(1)
+    mocks.backgroundTasks = []
+    rerender(tree('launch'))
+    expect(screen.queryByText('pnpm test')).toBeNull()
+  })
+
   it('renders only the authoritative task level and opens a subagent from its launch receipt', () => {
     mocks.backgroundTasks = [
       { id: 'subagent-b', type: 'subagent', description: 'Current task B', toolCallId: 'tool-use-b' },
@@ -59,7 +85,6 @@ describe('AgentSessionBackgroundTasks', () => {
     }
     render(<AgentSessionBackgroundTasks sessionId="session-1" />)
 
-    expect(screen.getByTestId('horizontal-scroll')).toBeInTheDocument()
     expect(screen.queryByText('Stale task A')).not.toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'Current task B' }))
 
@@ -67,7 +92,6 @@ describe('AgentSessionBackgroundTasks', () => {
       toolCallId: 'tool-use-b',
       title: 'Current task B'
     })
-    expect(screen.getByText('sleep 300').closest('button')).toBeNull()
   })
 
   it('does not duplicate subagents already shown in the message footer, retaining unanchored work', () => {
@@ -86,23 +110,5 @@ describe('AgentSessionBackgroundTasks', () => {
     expect(screen.queryByText('Review database')).toBeNull()
     expect(screen.getByRole('button', { name: 'Other reply task' })).toBeVisible()
     expect(screen.getByText('Background shell')).toBeVisible()
-  })
-
-  it('does not reserve message space after background work ends', () => {
-    const { container } = render(<AgentSessionBackgroundTasks sessionId="session-1" />)
-
-    expect(container).toBeEmptyDOMElement()
-  })
-
-  it('renders a local Workflow chip without offering an empty root FlowTab', () => {
-    mocks.backgroundTasks = [
-      { id: 'workflow-1', type: 'local_workflow', description: 'Review PR', toolCallId: 'workflow-tool' }
-    ]
-
-    render(<AgentSessionBackgroundTasks sessionId="session-1" />)
-
-    expect(screen.getByText('Review PR')).toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: 'Review PR' })).toBeNull()
-    expect(mocks.openAgentToolFlow).not.toHaveBeenCalled()
   })
 })

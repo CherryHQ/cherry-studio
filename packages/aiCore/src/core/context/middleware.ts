@@ -13,11 +13,12 @@
 import type { LanguageModelV3Message, LanguageModelV3Prompt, LanguageModelV3StreamPart } from '@ai-sdk/provider'
 import { generateText, type LanguageModel, type LanguageModelMiddleware, type ModelMessage, pruneMessages } from 'ai'
 
-import { fromAISDK, toAISDK } from './adapter'
+import { fromAISDK, repairToolResultNames, toAISDK } from './adapter'
 import { Janitor, summarizeHistory, type SummarizeHistoryOptions } from './janitor'
 import { fromModelMessages } from './modelMessageAdapter'
 import { type TruncateOptions, truncateToolResults } from './truncator'
 import type { ContextLogger, ContextMessage } from './types'
+import { getContextInputTokens } from './usage'
 
 type CompressRole = 'system' | 'user' | 'assistant'
 
@@ -113,6 +114,8 @@ export interface ContextMiddlewareOptions {
    * configurations, which involve no budget check.
    */
   contextWindow?: number
+  /** Estimate the current history when prior response usage does not describe the prompt. */
+  estimateHistoryTokens?: (history: ContextMessage[]) => number
   /** Enable tool result truncation. Omit for no truncation. */
   truncate?: TruncateOptions
   /**
@@ -182,6 +185,7 @@ export function createContextMiddleware(options: ContextMiddlewareOptions): Lang
   const janitor = budgeting
     ? new Janitor({
         contextWindow: options.contextWindow as number,
+        estimateHistoryTokens: options.estimateHistoryTokens,
         // Installed so every compression is counted for the persistence warning.
         onCompress: onCompressionFired,
         onBeforeCompress: options.onBeforeCompress,
@@ -193,7 +197,7 @@ export function createContextMiddleware(options: ContextMiddlewareOptions): Lang
     specificationVersion: 'v3',
 
     transformParams: async ({ params }) => {
-      let { prompt } = params
+      let prompt = repairToolResultNames(params.prompt)
 
       // 1. Truncate large tool results
       if (options.truncate) {
@@ -227,10 +231,11 @@ export function createContextMiddleware(options: ContextMiddlewareOptions): Lang
     wrapGenerate: async ({ doGenerate }) => {
       const result = await doGenerate()
 
-      if (!janitor) return result
+      if (!janitor || options.estimateHistoryTokens) return result
 
-      if (result.usage?.inputTokens?.total != null) {
-        janitor.feedTokenUsage(result.usage.inputTokens.total)
+      const inputTokens = getContextInputTokens(result.usage?.inputTokens?.total, result.providerMetadata)
+      if (inputTokens != null) {
+        janitor.feedTokenUsage(inputTokens)
       } else if (!usageWarned) {
         usageWarned = true
         logger.warn(
@@ -243,15 +248,16 @@ export function createContextMiddleware(options: ContextMiddlewareOptions): Lang
     },
 
     wrapStream: async ({ doStream }) => {
-      if (!janitor) return doStream()
+      if (!janitor || options.estimateHistoryTokens) return doStream()
 
       const { stream, ...rest } = await doStream()
 
       const transform = new TransformStream<LanguageModelV3StreamPart, LanguageModelV3StreamPart>({
         transform(chunk, controller) {
           if (chunk.type === 'finish') {
-            if (chunk.usage?.inputTokens?.total != null) {
-              janitor.feedTokenUsage(chunk.usage.inputTokens.total)
+            const inputTokens = getContextInputTokens(chunk.usage?.inputTokens?.total, chunk.providerMetadata)
+            if (inputTokens != null) {
+              janitor.feedTokenUsage(inputTokens)
             } else if (!usageWarned) {
               usageWarned = true
               logger.warn(
@@ -319,7 +325,8 @@ function toCompressRole(role: string): CompressRole {
  */
 export function createCompressionAdapter(
   model: LanguageModel,
-  maxOutputTokens: number = COMPRESSION_MIN_OUTPUT_TOKENS
+  maxOutputTokens: number = COMPRESSION_MIN_OUTPUT_TOKENS,
+  abortSignal?: AbortSignal
 ): (messages: ContextMessage[]) => Promise<string> {
   return async (messages: ContextMessage[]): Promise<string> => {
     const formatted = messages.map((m): { role: CompressRole; content: string } => {
@@ -344,11 +351,17 @@ export function createCompressionAdapter(
       }
     })
 
-    const { text } = await generateText({
+    const { text, finishReason } = await generateText({
       model,
       messages: formatted,
-      maxOutputTokens
+      maxOutputTokens,
+      abortSignal
     })
+
+    if (finishReason === 'length') throw new Error('Compaction summary exceeded the output token limit')
+    if (finishReason === 'error' || finishReason === 'content-filter' || finishReason === 'tool-calls') {
+      throw new Error(`Compaction summary ended with ${finishReason}`)
+    }
 
     // Return the model's output verbatim — an empty string included. Both
     // callers already fail open on an empty summary (`compactHistory` keeps the

@@ -90,7 +90,7 @@ describe('buildVendorProviderOptions — diffusion family (passthrough)', () => 
 })
 
 describe('buildVendorProviderOptions — OpenAI image family (dual-keyed)', () => {
-  const OPENAI_FAMILY = ['openai', 'openai-chat', 'azure', 'azure-responses', 'huggingface', 'cherryin', 'newapi']
+  const OPENAI_FAMILY = ['openai', 'openai-chat', 'azure', 'azure-responses', 'huggingface', 'cherryin']
 
   it.each(OPENAI_FAMILY)('dual-keys the openai body under openai + %s, dropping seed', (providerId) => {
     const paramValues = {
@@ -111,6 +111,42 @@ describe('buildVendorProviderOptions — OpenAI image family (dual-keyed)', () =
   it("drops 'auto'/blank and returns {} when nothing maps", () => {
     const paramValues = { quality: 'auto', background: '', numInferenceSteps: 20, cfg: 7.5 }
     expect(engine('openai', paramValues)).toEqual({})
+  })
+})
+
+describe('buildVendorProviderOptions — New API image relay', () => {
+  it('preserves OpenAI fields, diffusion fields and vendor extras under the SDK namespace', () => {
+    expect(
+      engine('newapi', {
+        quality: 'high',
+        background: 'transparent',
+        moderation: 'low',
+        style: 'vivid',
+        negativePrompt: 'blurry',
+        numInferenceSteps: 25,
+        guidanceScale: 0,
+        seed: 0,
+        promptEnhancement: false,
+        cfg: 0
+      })
+    ).toEqual({
+      newapi: {
+        quality: 'high',
+        background: 'transparent',
+        moderation: 'low',
+        style: 'vivid',
+        negative_prompt: 'blurry',
+        num_inference_steps: 25,
+        guidance_scale: 0,
+        seed: 0,
+        prompt_enhancement: false,
+        cfg: 0
+      }
+    })
+  })
+
+  it('still omits unset mapped fields without adding defaults', () => {
+    expect(engine('newapi', { quality: 'auto', background: '', negativePrompt: '' })).toEqual({})
   })
 })
 
@@ -186,6 +222,21 @@ describe('buildVendorProviderOptions — Google native image family (contribute 
   it.each(['google', 'google-vertex'])('omits automatic imageResolution for %s', (providerId) => {
     expect(engine(providerId, { imageResolution: 'auto', numImages: 1 })).toEqual({})
   })
+
+  it('maps Nano Banana 3 8K resolution, background and svg output into imageConfig', () => {
+    expect(
+      engine('google', { imageResolution: '8K', background: 'transparent', outputFormat: 'svg', numImages: 1 })
+    ).toEqual({
+      google: { imageConfig: { imageSize: '8K', background: 'TRANSPARENT', task: 'SVG_LAYERING' } }
+    })
+    expect(engine('google-vertex', { background: 'opaque', numImages: 1 })).toEqual({
+      vertex: { imageConfig: { background: 'OPAQUE' } }
+    })
+  })
+
+  it('omits automatic background and raster output formats', () => {
+    expect(engine('google', { background: 'auto', outputFormat: 'png', numImages: 1 })).toEqual({})
+  })
 })
 
 describe('buildVendorProviderOptions — DashScope (passthrough, mapped wins)', () => {
@@ -251,6 +302,13 @@ describe('buildVendorProviderOptions — dmxapi (cross-key: dmxapi body + google
 
   it('omits the google sibling key when no aspectRatio / imageResolution is set', () => {
     expect(engine('dmxapi', { negativePrompt: 'x', numImages: 1 })).toEqual({ dmxapi: { negative_prompt: 'x' } })
+  })
+
+  it('routes Nano Banana 3 background and svg output into google.imageConfig only', () => {
+    expect(engine('dmxapi', { background: 'transparent', outputFormat: 'svg', seed: 3, numImages: 1 })).toEqual({
+      dmxapi: { seed: 3 },
+      google: { imageConfig: { background: 'TRANSPARENT', task: 'SVG_LAYERING' } }
+    })
   })
 })
 

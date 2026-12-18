@@ -33,11 +33,7 @@ import { defineRoute } from '../define'
  */
 
 const baseIdSchema = z.string().trim().min(1)
-// delete_items and reindex_items share the same input shape.
-const itemIdsInputSchema = z.strictObject({
-  baseId: baseIdSchema,
-  itemIds: z.array(z.string().trim().min(1)).min(1).max(KNOWLEDGE_RUNTIME_ITEMS_MAX)
-})
+const itemIdSchema = z.string().trim().min(1)
 
 // ── Request: renderer→main calls (zod values, always parsed) ──
 export const knowledgeRequestSchemas = {
@@ -53,18 +49,27 @@ export const knowledgeRequestSchemas = {
   'knowledge.add_items': defineRoute({
     input: z.strictObject({
       baseId: baseIdSchema,
-      // Hard backstop shared with the runtime cap (delete/reindex reuse it). The interactive
-      // add dialog enforces a stricter per-batch limit before calling and surfaces a friendly
-      // hint; this bound only stops an oversized batch from reaching the workflow service.
-      items: z.array(KnowledgeAddItemInputSchema).min(1).max(KNOWLEDGE_RUNTIME_ITEMS_MAX),
+      // Unbounded, unlike delete_items: an interactive add submits the user's whole selection in
+      // one call so same-name conflicts are detected across all of it before anything is written.
+      items: z.array(KnowledgeAddItemInputSchema).min(1),
       // Omitted by internal callers (defaults to 'rename'); an interactive add sends
       // 'detect' first, then 'rename'/'replace' once the user resolves a conflict.
       conflictStrategy: KnowledgeAddConflictStrategySchema.optional()
     }),
     output: KnowledgeAddItemsResultSchema
   }),
-  'knowledge.delete_items': defineRoute({ input: itemIdsInputSchema, output: z.void() }),
-  'knowledge.reindex_items': defineRoute({ input: itemIdsInputSchema, output: z.void() }),
+  'knowledge.delete_items': defineRoute({
+    input: z.strictObject({
+      baseId: baseIdSchema,
+      itemIds: z.array(itemIdSchema).min(1).max(KNOWLEDGE_RUNTIME_ITEMS_MAX)
+    }),
+    output: z.void()
+  }),
+  'knowledge.reindex_items': defineRoute({
+    // Main needs the full selection to mark every protected directory and reject the batch before enqueueing jobs.
+    input: z.strictObject({ baseId: baseIdSchema, itemIds: z.array(itemIdSchema).min(1) }),
+    output: z.void()
+  }),
   // First-time embedding setup on a BM25-only base that already has items: sets the
   // model/dimensions in place and backfills embeddings, instead of restoring into a
   // new base. Switching an already-configured model still goes through restore_base.

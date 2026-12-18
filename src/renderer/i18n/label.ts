@@ -23,6 +23,7 @@ const providerKeyMap = {
   '302ai': 'provider.302ai',
   aihubmix: 'provider.aihubmix',
   alayanew: 'provider.alayanew',
+  'amd-tokenlab': 'provider.amd-tokenlab',
   anthropic: 'provider.anthropic',
   'aws-bedrock': 'provider.aws-bedrock',
   'azure-openai': 'provider.azure-openai',
@@ -32,6 +33,7 @@ const providerKeyMap = {
   cherryai: 'provider.cherryai',
   cherryin: 'provider.cherryin',
   'claude-code': 'provider.claude-code',
+  commandcode: 'provider.commandcode',
   copilot: 'provider.copilot',
   dashscope: 'provider.dashscope',
   deepseek: 'provider.deepseek',
@@ -50,6 +52,7 @@ const providerKeyMap = {
   infini: 'provider.infini',
   jina: 'provider.jina',
   lanyun: 'provider.lanyun',
+  litellm: 'provider.litellm',
   lmstudio: 'provider.lmstudio',
   minimax: 'provider.minimax',
   mistral: 'provider.mistral',
@@ -69,8 +72,10 @@ const providerKeyMap = {
   ph8: 'provider.ph8',
   ppio: 'provider.ppio',
   qiniu: 'provider.qiniu',
+  qwencloud: 'provider.qwencloud',
   qwenlm: 'provider.qwenlm',
   'radeon-cloud': 'provider.radeon-cloud',
+  'rapid-mlx': 'provider.rapid-mlx',
   silicon: 'provider.silicon',
   stepfun: 'provider.stepfun',
   'tencent-cloud-ti': 'provider.tencent-cloud-ti',
@@ -95,7 +100,8 @@ const providerKeyMap = {
   'moonshot-global': 'provider.moonshot-global',
   zai: 'provider.zai',
   'local-embedding': 'provider.local-embedding',
-  opencode: 'provider.opencode'
+  opencode: 'provider.opencode',
+  comfyui: 'provider.comfyui'
 } as const
 
 /**
@@ -196,15 +202,19 @@ export const getThemeModeLabelKey = (key: string): string => {
 }
 
 const sidebarIconKeyMap = {
+  scheduled_tasks: 'settings.scheduledTasks.title',
   assistants: 'title.chat',
   agents: 'title.work',
   paintings: 'title.paintings',
+  marketplace: 'extensions.title',
   translate: 'translate.title',
   mini_app: 'miniApp.title',
   knowledge: 'knowledge.title',
   files: 'files.title',
   code_tools: 'code.title',
-  notes: 'notes.title'
+  notes: 'notes.title',
+  api_gateway: 'code.api_gateway.title',
+  usage: 'settings.usage.title'
 } as const
 
 export const getSidebarIconLabelKey = (key: string): string => {
@@ -215,6 +225,7 @@ export const getSidebarIconLabelKey = (key: string): string => {
 // the old one, but main's `components/app/Sidebar` still calls it. Kept until the
 // chat carve brings feat's Sidebar; remove together with that.
 const sidebarFavoriteKeyMap = {
+  scheduled_tasks: 'settings.scheduledTasks.title',
   assistants: 'assistants.title',
   agents: 'title.work',
   store: 'assistants.presets.title',
@@ -328,6 +339,8 @@ export const getFileFieldLabelKey = (key: string): string => {
 const builtInMcpDescriptionKeyMap: Record<BuiltinMcpServerName, string> = {
   [BuiltinMcpServerNames.flomo]: 'settings.mcp.builtinServersDescriptions.flomo',
   [BuiltinMcpServerNames.qveris]: 'settings.mcp.builtinServersDescriptions.qveris',
+  [BuiltinMcpServerNames.kling]: 'settings.mcp.builtinServersDescriptions.kling',
+  [BuiltinMcpServerNames.klingCn]: 'settings.mcp.builtinServersDescriptions.kling_cn',
   [BuiltinMcpServerNames.mcpAutoInstall]: 'settings.mcp.builtinServersDescriptions.mcp_auto_install',
   [BuiltinMcpServerNames.memory]: 'settings.mcp.builtinServersDescriptions.memory',
   [BuiltinMcpServerNames.sequentialThinking]: 'settings.mcp.builtinServersDescriptions.sequentialthinking',

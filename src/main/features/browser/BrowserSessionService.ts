@@ -1,4 +1,3 @@
-import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js'
 import { app, type BrowserWindow, dialog, session, webContents } from 'electron'
 
 import { application } from '@application'
@@ -12,7 +11,8 @@ import { isDataApiNotFoundError } from '@shared/data/api/errors'
 import type { BrowserImportOptions, BrowserImportResult } from '@shared/ipc/schemas/browserImport'
 import { getWebviewPartition, WebviewSecurityProfile } from '@shared/utils/webviewSecurity'
 
-import { type AgentBrowserContext, AgentBrowserRegistry } from './AgentBrowserRegistry'
+import { AgentBrowserRegistry } from './AgentBrowserRegistry'
+import { BrowserControlSession } from './BrowserControlSession'
 import { captureBrowserFavicon, clearBrowserFavicons } from './browserFavicons'
 import { BrowserGuestRegistry, type BrowserGuestTarget } from './BrowserGuestRegistry'
 import type { SessionOwnership } from './browserUse'
@@ -43,7 +43,7 @@ interface SessionEntry {
 @DependsOn(['WindowManager', 'ConversationNavigationService'])
 export class BrowserSessionService extends BaseService {
   private readonly guestCleanup = new Map<number, Promise<void>>()
-  private readonly shutdown = new AbortController()
+  private shutdown = new AbortController()
   private dataOperation?: Promise<unknown>
   private readonly faviconTasks = new Set<Promise<void>>()
   private faviconCapture = new AbortController()
@@ -54,15 +54,12 @@ export class BrowserSessionService extends BaseService {
     'topic',
     this.guestClaims
   )
-  private readonly topicServers = new Map<
-    string,
-    { ownerId: string; server: BrowserServer; active: number; lastUsed: number }
-  >()
-  private readonly agentServers = new Set<BrowserServer>()
-  private readonly servers = new Set<BrowserServer>()
+  private readonly agentServers = new Set<BrowserControlSession>()
+  private readonly servers = new Set<BrowserServer | BrowserControlSession>()
   private readonly sessions = new Map<number, SessionEntry>()
 
   protected onInit(): void {
+    this.shutdown = new AbortController()
     const guests = new Map<Electron.WebContents, () => void>()
     const ordinary = session.fromPartition(getWebviewPartition(WebviewSecurityProfile.AgentBrowser))
     const profiles = [
@@ -132,95 +129,44 @@ export class BrowserSessionService extends BaseService {
     )
   }
 
-  async createMcpServer() {
-    if (this.state === LifecycleState.Stopping || this.isStopped || this.isDestroyed)
-      throw new BrowserSessionError('debugger_unavailable')
+  async createMcpEndpoint() {
+    this.assertServing()
     const server = new BrowserServer(this, () => this.servers.delete(server))
     this.servers.add(server)
-    return server.server
+    return { createServer: () => server.createServer(), close: () => server.close() }
   }
 
-  createAgentMcpServer(context: AgentBrowserContext) {
+  createControl(owner: { kind: 'agent' | 'topic'; sessionId: string; ownerId: string }): BrowserControlSession {
+    this.assertServing()
+    const context = { sessionId: owner.sessionId, ownerId: owner.ownerId }
+    const controller =
+      owner.kind === 'agent'
+        ? new AgentBrowserController(this, this.agentBrowser, { agentId: owner.ownerId, sessionId: owner.sessionId })
+        : new SessionBrowserController(this, {
+            assertAvailable: () => this.assertTopicAvailable(owner.sessionId, owner.ownerId),
+            get: (tabId) => this.topicBrowser.get(context, tabId),
+            list: () => this.topicBrowser.list(context),
+            focusInput: (target, options) => this.topicBrowser.focusInput(context, target, options),
+            ensureGuest: (signal, url, options) => this.topicBrowser.ensureGuest(context, signal, url, options),
+            reveal: (target) =>
+              application.get('IpcApiService').send(target.windowId, 'browser.pane.open_requested', {
+                scope: 'topic',
+                sessionId: owner.sessionId,
+                pageId: target.pageId
+              })
+          })
+    const control = new BrowserControlSession(() => {
+      this.servers.delete(control)
+      this.agentServers.delete(control)
+    }, controller)
+    this.servers.add(control)
+    this.agentServers.add(control)
+    return control
+  }
+
+  private assertServing(): void {
     if (this.state === LifecycleState.Stopping || this.isStopped || this.isDestroyed)
       throw new BrowserSessionError('debugger_unavailable')
-    const server = new BrowserServer(
-      this,
-      () => {
-        this.servers.delete(server)
-        this.agentServers.delete(server)
-      },
-      new AgentBrowserController(this, this.agentBrowser, context)
-    )
-    this.servers.add(server)
-    this.agentServers.add(server)
-    return server.server
-  }
-
-  async callTopicTool(
-    topicId: string,
-    assistantId: string,
-    name: string,
-    args: unknown,
-    signal: AbortSignal
-  ): Promise<CallToolResult> {
-    const context = { sessionId: topicId, ownerId: assistantId }
-    const assertAvailable = () => {
-      signal.throwIfAborted()
-      this.assertTopicAvailable(topicId, assistantId)
-    }
-    assertAvailable()
-    let entry = this.topicServers.get(topicId)
-    while (entry && (entry.ownerId !== assistantId || entry.server.isClosing)) {
-      await entry.server.close()
-      assertAvailable()
-      entry = this.topicServers.get(topicId)
-    }
-    if (!entry) {
-      const controller = new SessionBrowserController(this, {
-        assertAvailable: () => this.assertTopicAvailable(topicId, assistantId),
-        get: () => this.topicBrowser.get(context),
-        ensureGuest: async (abort, url) => {
-          const target = await this.topicBrowser.ensureGuest(context, abort, url)
-          return target
-        },
-        reveal: (target) =>
-          application.get('IpcApiService').send(target.windowId, 'browser.pane.open_requested', {
-            scope: 'topic',
-            sessionId: topicId
-          })
-      })
-      const server = new BrowserServer(
-        this,
-        () => {
-          this.servers.delete(server)
-          this.agentServers.delete(server)
-          if (this.topicServers.get(topicId)?.server === server) this.topicServers.delete(topicId)
-        },
-        controller
-      )
-      entry = { ownerId: assistantId, server, active: 0, lastUsed: Date.now() }
-      this.topicServers.set(topicId, entry)
-      this.servers.add(server)
-      this.agentServers.add(server)
-    }
-    const server = entry.server
-    entry.active++
-    try {
-      return await server.callTool(name, args, AbortSignal.any([signal, this.shutdown.signal]))
-    } finally {
-      entry.active--
-      entry.lastUsed = Date.now()
-      if (!entry.active) {
-        let target
-        try {
-          target = this.topicBrowser.get(context)
-        } catch {
-          /* The owner may have been deleted during execution. */
-        }
-        target?.cursor.hide()
-        if (!target) await server.close()
-      }
-    }
   }
 
   private assertTopicAvailable(topicId: string, assistantId: string): void {
@@ -276,8 +222,12 @@ export class BrowserSessionService extends BaseService {
         this.faviconCapture.abort()
         try {
           await Promise.allSettled(this.faviconTasks)
-          if (kind === 'cache') await profile.clearCache()
-          else browserHistoryService.clear()
+          if (kind === 'cache') {
+            await profile.clearData({ dataTypes: ['cache'], avoidClosingConnections: true })
+            await profile.clearCodeCaches({})
+          } else {
+            browserHistoryService.clear()
+          }
           clearBrowserFavicons()
         } finally {
           this.faviconCapture = new AbortController()
@@ -374,10 +324,6 @@ export class BrowserSessionService extends BaseService {
   }
 
   private sweep(): void {
-    for (const entry of this.topicServers.values()) {
-      if (!entry.active && Date.now() - entry.lastUsed >= TEMPORARY_IDLE_MS)
-        void entry.server.close().catch((error) => logger.warn('Failed to release idle topic browser', { error }))
-    }
     for (const [id, entry] of this.sessions) {
       if (
         entry.ownership.ownership === 'managed' &&
@@ -412,9 +358,8 @@ export class BrowserSessionService extends BaseService {
     const results = await Promise.allSettled([...this.servers].map((server) => server.close()))
     this.servers.clear()
     this.agentServers.clear()
-    this.agentBrowser.dispose()
-    this.topicBrowser.dispose()
-    this.topicServers.clear()
+    this.agentBrowser.clear()
+    this.topicBrowser.clear()
     for (const id of this.sessions.keys()) this.remove(id, true)
     await Promise.all(this.guestCleanup.values())
     const errors = results.flatMap((result) => (result.status === 'rejected' ? [result.reason] : []))
@@ -422,5 +367,10 @@ export class BrowserSessionService extends BaseService {
       logger.warn('Browser server shutdown failed', { errors })
       throw new AggregateError(errors, 'Failed to stop browser sessions')
     }
+  }
+
+  protected onDestroy(): void {
+    this.agentBrowser.dispose()
+    this.topicBrowser.dispose()
   }
 }

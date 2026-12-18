@@ -1,38 +1,41 @@
-import { arrayMove } from '@dnd-kit/sortable'
-import { CircleOff, LoaderCircle, WifiOff } from 'lucide-react'
+import { arrayMove } from '@dnd-kit/helpers'
+import { CircleOff, ExternalLink, LoaderCircle, WifiOff } from 'lucide-react'
 import type { Ref } from 'react'
-import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useState } from 'react'
-import { startTransition, useOptimistic } from 'react'
+import { startTransition, useCallback, useEffect, useLayoutEffect, useMemo, useOptimistic, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { usePersistCache } from '@data/hooks/useCache'
-import { usePreference } from '@data/hooks/usePreference'
-import useAvatar from '@renderer/hooks/useAvatar'
+import SidebarShortcutIcon from '@renderer/components/icons/SidebarShortcutIcon'
+import { OpenInNewWindowIcon } from '@renderer/components/icons/WindowIcons'
 import { useSidebarShortcuts } from '@renderer/hooks/useSidebarShortcuts'
-import { openSettingsTab } from '@renderer/services/mainWindowNavigation'
 import { toast } from '@renderer/services/toast'
+import { createSidebarShortcutTarget, SIDEBAR_SHORTCUT_PROVIDER_IDS } from '@renderer/utils/sidebar'
+import { createSidebarShortcutId, type SidebarShortcutItem } from '@shared/data/preference/preferenceTypes'
 
-import { SidebarShellActions } from '../layout/ShellTabBarActions'
+import { AppUpdateButton } from '../layout/ShellTabBarActions'
+import { useAccountTrigger, UserAccountMenu } from '../layout/UserAccountMenu'
 import {
-  getSidebarDisplayWidth,
+  getSidebarDisplayWidthCss,
   getSidebarLayout,
   normalizeSidebarWidth,
   type ResolvedSidebarEntry,
   type SidebarIconPresentation,
-  type SidebarUser,
-  type SidebarVisibleLayout,
-  Sidebar as UISidebar,
-  UserAvatar
+  Sidebar as UISidebar
 } from '../Sidebar'
-import UserPopup from '../UserPopup'
 import {
+  type SidebarOpenMode,
   useResolvedSidebarShortcuts,
-  useSidebarShortcutActivation,
   useSidebarNavigationSnapshot,
+  useSidebarShortcutActivation,
   useSidebarShortcutRegistry
 } from './sidebarShortcuts'
 
-const FeedbackDialog = lazy(() => import('../feedback/FeedbackDialog'))
+const launchpadTarget = createSidebarShortcutTarget(SIDEBAR_SHORTCUT_PROVIDER_IDS.LAUNCHPAD, 'launchpad')
+const launchpadShortcut: SidebarShortcutItem = {
+  type: 'shortcut',
+  id: createSidebarShortcutId(launchpadTarget),
+  target: launchpadTarget
+}
 
 function applyEntryOrder(entries: ResolvedSidebarEntry[], orderedKeys: readonly string[]): ResolvedSidebarEntry[] {
   const byKey = new Map(entries.map((entry) => [entry.key, entry]))
@@ -54,54 +57,61 @@ export default function Sidebar({
   isFullscreen?: boolean
 }) {
   const { t } = useTranslation()
-  const [userName] = usePreference('app.user.name')
+  const { user, renderUserTrigger } = useAccountTrigger('sidebar')
   const { shortcuts, remove, reorder } = useSidebarShortcuts()
   const registry = useSidebarShortcutRegistry()
-  const resolutions = useResolvedSidebarShortcuts(shortcuts, registry)
+  const entriesToResolve = useMemo(() => [launchpadShortcut, ...shortcuts], [shortcuts])
+  const resolutions = useResolvedSidebarShortcuts(entriesToResolve, registry)
   const activateShortcut = useSidebarShortcutActivation()
   const navigation = useSidebarNavigationSnapshot()
 
   const [sidebarWidth, setSidebarWidth] = usePersistCache('ui.sidebar.width')
+  const [, setLastVisibleWidth] = usePersistCache('ui.sidebar.last_visible_width')
   const [previewSidebarWidth, setPreviewSidebarWidth] = useState<number | null>(null)
-  const [feedbackDialogMounted, setFeedbackDialogMounted] = useState(false)
-  const [feedbackOpen, setFeedbackOpen] = useState(false)
-  const activeSidebarWidth = previewSidebarWidth ?? sidebarWidth
+  const [userMenuOpen, setUserMenuOpen] = useState(false)
+  const [hoverVisible, setHoverVisible] = useState(false)
+  const normalizedSidebarWidth = normalizeSidebarWidth(sidebarWidth)
+  const activeSidebarWidth = previewSidebarWidth ?? normalizedSidebarWidth
+  const layout = getSidebarLayout(activeSidebarWidth)
 
   useLayoutEffect(() => {
-    document.documentElement.style.setProperty('--sidebar-width', `${getSidebarDisplayWidth(activeSidebarWidth)}px`)
-  }, [activeSidebarWidth])
+    const displayWidth = getSidebarDisplayWidthCss(activeSidebarWidth)
+    document.documentElement.style.setProperty('--sidebar-width', displayWidth)
+    document.documentElement.style.setProperty('--notification-left', layout === 'hidden' ? '0px' : displayWidth)
+  }, [activeSidebarWidth, layout])
 
   useEffect(() => {
     if (previewSidebarWidth !== null) return
-    const normalizedWidth = normalizeSidebarWidth(sidebarWidth)
-    if (normalizedWidth !== sidebarWidth) setSidebarWidth(normalizedWidth)
-  }, [previewSidebarWidth, setSidebarWidth, sidebarWidth])
+    if (normalizedSidebarWidth !== sidebarWidth) setSidebarWidth(normalizedSidebarWidth)
+  }, [normalizedSidebarWidth, previewSidebarWidth, setSidebarWidth, sidebarWidth])
 
-  const avatar = useAvatar()
-  const sidebarUser = useMemo<SidebarUser>(
-    () => ({
-      name: userName || t('chat.user', { defaultValue: t('export.user', { defaultValue: 'User' }) }),
-      avatar: avatar || undefined,
-      onClick: () => UserPopup.show()
-    }),
-    [avatar, t, userName]
-  )
-  const sidebarLogo = useMemo(
-    () => <UserAvatar user={sidebarUser} className="h-full w-full" ring={false} />,
-    [sidebarUser]
+  useEffect(() => {
+    if (layout === 'hidden') {
+      setUserMenuOpen(false)
+      setHoverVisible(false)
+    }
+  }, [layout])
+
+  const handleUserMenuOpenChange = useCallback(
+    (open: boolean) => {
+      setUserMenuOpen(open)
+      if (!open && layout === 'hidden') setHoverVisible(false)
+    },
+    [layout]
   )
 
-  const [hoverVisible, setHoverVisible] = useState(false)
-  const layout = getSidebarLayout(activeSidebarWidth)
   const resolvedEntries = useMemo(
     () =>
       resolutions.map((resolution) => {
         const { shortcut } = resolution
+        const isLaunchpad = shortcut.id === launchpadShortcut.id
         const provider = registry.resolve(shortcut.target)
         const isResolved = resolution.status === 'resolved'
         const label = isResolved
           ? resolution.resource.label
-          : shortcut.fallbackLabel || shortcut.target.locator.resourceId
+          : isLaunchpad
+            ? t('title.launchpad')
+            : shortcut.fallbackLabel || shortcut.target.locator.resourceId
         const renderIcon = isResolved
           ? resolution.resource.renderIcon
           : ({ glyphSize }: SidebarIconPresentation) => {
@@ -115,17 +125,22 @@ export default function Sidebar({
                 />
               )
             }
-        const activate = (inNewTab = false) => {
+        const activate = (mode: SidebarOpenMode = 'current') => {
           if (!isResolved || !provider) return
-          void activateShortcut(provider, shortcut.target, resolution.resource, inNewTab).catch(() =>
+          void activateShortcut(provider, shortcut.target, resolution.resource, mode).catch(() =>
             toast.error(t('common.error'))
           )
+          setHoverVisible(false)
         }
-        const activateInNewTab =
-          isResolved && provider && resolution.resource.supportsNewTab ? () => activate(true) : undefined
+        const activateInNewTab = isResolved && provider ? () => activate('new-tab') : undefined
+        const dataUi =
+          shortcut.target.locator.providerId === 'core.app' && shortcut.target.locator.resourceId === 'marketplace'
+            ? 'sidebar.extensions'
+            : undefined
 
         return {
           key: shortcut.id,
+          dataUi,
           label,
           renderIcon,
           disabled: !isResolved || !provider,
@@ -143,25 +158,40 @@ export default function Sidebar({
             ...(activateInNewTab
               ? [
                   {
-                    type: 'item' as const,
+                    type: 'command' as const,
                     id: `sidebar.open-in-new-tab.${shortcut.id}`,
                     label: t('common.open_in_new_tab'),
-                    onSelect: activateInNewTab
+                    icon: <ExternalLink size={14} />,
+                    run: activateInNewTab
+                  },
+                  {
+                    type: 'command' as const,
+                    id: `sidebar.open-in-new-window.${shortcut.id}`,
+                    label: t('tab.open_in_new_window'),
+                    icon: <OpenInNewWindowIcon size={14} />,
+                    run: () => activate('new-window')
                   }
                 ]
               : []),
-            {
-              type: 'item' as const,
-              id: `sidebar.remove.${shortcut.id}`,
-              label: t('launchpad.unpin_from_sidebar'),
-              onSelect: () => remove(shortcut.target)
-            }
+            ...(isLaunchpad
+              ? []
+              : [
+                  {
+                    type: 'command' as const,
+                    id: `sidebar.remove.${shortcut.id}`,
+                    label: t('launchpad.unpin_from_sidebar'),
+                    icon: <SidebarShortcutIcon size={14} pinned />,
+                    run: () => remove(shortcut.target)
+                  }
+                ])
           ]
         }
       }),
-    [activateShortcut, navigation, registry, remove, resolutions, shortcuts, t]
+    [activateShortcut, navigation, registry, remove, resolutions, t]
   )
-  const [entries, setOptimisticEntryOrder] = useOptimistic(resolvedEntries, applyEntryOrder)
+  const fixedEntry = resolvedEntries[0]
+  const sortableEntries = useMemo(() => resolvedEntries.slice(1), [resolvedEntries])
+  const [entries, setOptimisticEntryOrder] = useOptimistic(sortableEntries, applyEntryOrder)
 
   const handleReorder = useCallback(
     ({ oldIndex, newIndex }: { oldIndex: number; newIndex: number }) => {
@@ -180,52 +210,44 @@ export default function Sidebar({
     [entries, reorder, setOptimisticEntryOrder, shortcuts]
   )
 
-  const handleOpenSettingsTab = useCallback(() => openSettingsTab(), [])
-  const handleOpenFeedback = useCallback(() => {
-    setFeedbackDialogMounted(true)
-    setFeedbackOpen(true)
-  }, [])
-
   const sidebarProps = {
     isFullscreen,
     entries,
-    title: sidebarUser.name,
-    logo: sidebarLogo,
-    onHeaderClick: sidebarUser.onClick,
-    actions: (footerLayout: SidebarVisibleLayout, onOverlayOpenChange?: (open: boolean) => void) => (
-      <SidebarShellActions
-        layout={footerLayout}
-        onFeedbackClick={handleOpenFeedback}
-        onSettingsClick={handleOpenSettingsTab}
-        onOverlayOpenChange={onOverlayOpenChange}
-      />
-    ),
+    fixedEntry,
+    emptyHint: t('sidebar.empty_hint', { launchpad: t('title.launchpad') }),
+    user,
+    userAction: layout === 'full' ? <AppUpdateButton placement="top" /> : undefined,
+    renderUserTrigger,
     onEntriesReorder: handleReorder
   }
 
   return (
     <div ref={ref} id="app-sidebar" data-ui="app.sidebar" className="relative h-full [-webkit-app-region:no-drag]">
-      <UISidebar
-        width={activeSidebarWidth}
-        setWidth={setSidebarWidth}
-        onHoverChange={setHoverVisible}
-        onResizePreview={setPreviewSidebarWidth}
-        {...sidebarProps}
-      />
-      {hoverVisible && layout === 'hidden' && (
+      <UserAccountMenu
+        open={userMenuOpen && (layout !== 'hidden' || hoverVisible)}
+        onOpenChange={handleUserMenuOpenChange}
+        side="top">
         <UISidebar
           width={activeSidebarWidth}
           setWidth={setSidebarWidth}
-          isFloating
-          onDismiss={() => setHoverVisible(false)}
+          onHoverChange={setHoverVisible}
+          onResizePreview={setPreviewSidebarWidth}
+          onResizeCollapse={setLastVisibleWidth}
           {...sidebarProps}
         />
-      )}
-      {feedbackDialogMounted ? (
-        <Suspense fallback={null}>
-          <FeedbackDialog open={feedbackOpen} onOpenChange={setFeedbackOpen} />
-        </Suspense>
-      ) : null}
+        {layout === 'hidden' && (
+          <UISidebar
+            width={activeSidebarWidth}
+            setWidth={setSidebarWidth}
+            isFloating
+            floatingOpen={hoverVisible}
+            onDismiss={() => {
+              if (!userMenuOpen) setHoverVisible(false)
+            }}
+            {...sidebarProps}
+          />
+        )}
+      </UserAccountMenu>
     </div>
   )
 }

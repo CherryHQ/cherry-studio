@@ -50,7 +50,8 @@ const ProviderModelList: React.FC<ProviderModelListProps> = ({
     isPending: isReorderingModels
   } = useReorder('/models', {
     query: providerId ? { providerId } : undefined,
-    itemIdParam: 'uniqueModelId*'
+    itemIdParam: 'uniqueModelId*',
+    itemOrderPath: '/models:reorder/:uniqueModelId*'
   })
 
   const handleReorderModel = useCallback(
@@ -112,12 +113,14 @@ const ProviderModelList: React.FC<ProviderModelListProps> = ({
     <>
       <div className={modelListClasses.headerBlock}>
         <ModelListHeader
+          providerId={providerId}
           hasNoModels={modelList.header.hasNoModels}
           searchText={modelList.header.searchText}
           setSearchText={modelList.header.setSearchText}
-          selectedTypeFilter={modelList.header.selectedTypeFilter}
-          setSelectedTypeFilter={modelList.header.setSelectedTypeFilter}
+          selectedFilter={modelList.header.selectedFilter}
+          setSelectedFilter={modelList.header.setSelectedFilter}
           typeCounts={modelList.header.typeCounts}
+          failedModelCount={modelList.header.failedModelCount}
           groupsExpanded={groupExpansionCommand.expanded}
           onToggleGroupsExpanded={toggleGroupsExpanded}
           docsWebsite={providerMeta.docsWebsite}

@@ -1,4 +1,4 @@
-import { CheckCircle2, CircleAlert, Copy } from 'lucide-react'
+import { Check, CheckCircle2, CircleAlert, Copy } from 'lucide-react'
 import type { FC } from 'react'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -6,10 +6,12 @@ import { useTranslation } from 'react-i18next'
 import { Button, Input, Slider, Tooltip } from '@cherrystudio/ui'
 import { loggerService } from '@logger'
 import { useProvider } from '@renderer/hooks/useProvider'
+import { ipcApi } from '@renderer/ipc'
 import { toast } from '@renderer/services/toast'
 import { openExternalWebsite } from '@renderer/services/website'
 import { cn } from '@renderer/utils/style'
 
+import { useCopyToClipboard } from '../hooks/useCopyToClipboard'
 import { ProviderSettingsSubtitle } from '../primitives/ProviderSettingsPrimitives'
 
 const logger = loggerService.withContext('GithubCopilotSettings')
@@ -38,6 +40,7 @@ const GithubCopilotSettings: FC<GithubCopilotSettingsProps> = ({ providerId }) =
   const [loading, setLoading] = useState<boolean>(false)
   const [verificationPageOpened, setVerificationPageOpened] = useState<boolean>(false)
   const [currentStep, setCurrentStep] = useState<number>(0)
+  const [userCodeCopied, copyUserCode] = useCopyToClipboard()
 
   const providerRateLimit = provider?.settings?.rateLimit ?? 10
   const rateLimitRef = useRef(providerRateLimit)
@@ -66,10 +69,10 @@ const GithubCopilotSettings: FC<GithubCopilotSettingsProps> = ({ providerId }) =
     try {
       setLoading(true)
       setCurrentStep(1)
-      const { device_code, user_code, verification_uri } = await window.api.copilot.getAuthMessage(defaultHeaders)
-      logger.debug('device_code', device_code)
-      logger.debug('user_code', user_code)
-      logger.debug('verification_uri', verification_uri)
+      const { device_code, user_code, verification_uri } = await ipcApi.request('copilot.get_auth_message', {
+        headers: defaultHeaders
+      })
+      logger.debug('Copilot device authorization', { device_code, user_code, verification_uri })
       setDeviceCode(device_code)
       setUserCode(user_code)
       setVerificationUri(verification_uri)
@@ -94,13 +97,18 @@ const GithubCopilotSettings: FC<GithubCopilotSettingsProps> = ({ providerId }) =
     try {
       setLoading(true)
       setCurrentStep(3)
-      const { access_token } = await window.api.copilot.getCopilotToken(deviceCode, defaultHeaders)
+      const { access_token } = await ipcApi.request('copilot.get_copilot_token', {
+        deviceCode,
+        headers: defaultHeaders
+      })
 
-      await window.api.copilot.saveCopilotToken(access_token)
-      const { token } = await window.api.copilot.getToken(defaultHeaders)
+      await ipcApi.request('copilot.save_copilot_token', { accessToken: access_token })
+      const { token } = await ipcApi.request('copilot.get_token', { headers: defaultHeaders })
 
       if (token) {
-        const { login, avatar: userAvatar } = await window.api.copilot.getUser(access_token)
+        const { login, avatar: userAvatar } = await ipcApi.request('copilot.get_user', {
+          accessToken: access_token
+        })
         setAuthStatus(AuthStatus.AUTHENTICATED)
 
         await addApiKey(token, 'Copilot')
@@ -144,7 +152,7 @@ const GithubCopilotSettings: FC<GithubCopilotSettingsProps> = ({ providerId }) =
         }
       })
 
-      await window.api.copilot.logout()
+      await ipcApi.request('copilot.logout')
 
       setAuthStatus(AuthStatus.NOT_STARTED)
       setDeviceCode('')
@@ -161,16 +169,6 @@ const GithubCopilotSettings: FC<GithubCopilotSettingsProps> = ({ providerId }) =
       setLoading(false)
     }
   }, [t, provider?.apiKeys, provider?.settings, deleteApiKey, updateProvider])
-
-  const handleCopyUserCode = useCallback(async () => {
-    try {
-      await navigator.clipboard.writeText(userCode)
-      toast.success(t('common.copied'))
-    } catch (error) {
-      logger.error('Failed to copy to clipboard:', error as Error)
-      toast.error(t('common.copy_failed'))
-    }
-  }, [userCode, t])
 
   const handleOpenVerificationPage = useCallback(() => {
     if (verificationUri) {
@@ -292,8 +290,8 @@ const GithubCopilotSettings: FC<GithubCopilotSettingsProps> = ({ providerId }) =
                   </div>
                   <div className="flex min-h-6 flex-row items-center justify-between">
                     <Input value={userCode} readOnly className="mr-2 font-mono text-sm font-semibold" />
-                    <Button type="button" variant="secondary" onClick={handleCopyUserCode}>
-                      <Copy className="size-4" />
+                    <Button type="button" variant="secondary" onClick={() => void copyUserCode(userCode)}>
+                      {userCodeCopied ? <Check className="size-4 text-success" /> : <Copy className="size-4" />}
                       {t('common.copy')}
                     </Button>
                   </div>

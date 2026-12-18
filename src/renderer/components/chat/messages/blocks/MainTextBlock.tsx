@@ -4,9 +4,10 @@ import { useTranslation } from 'react-i18next'
 import type { Components } from 'streamdown'
 
 import { Flex, type MarkdownSource } from '@cherrystudio/ui'
-import type { ChatInputTokenKind } from '@renderer/components/composer/chatTokenView'
+import type { ChatInputTokenKind, ChatTokenView } from '@renderer/components/composer/chatTokenView'
 import { ComposerToken, type ReadOnlyComposerFileTokenPreview } from '@renderer/components/composer/tokenView'
-import { useSmoothStream } from '@renderer/hooks/useSmoothStream'
+import { sourceCode, StreamText } from '@renderer/components/StreamText'
+import { useProjectionPart } from '@renderer/hooks/agent/useProjectionPart'
 import type { Citation } from '@renderer/types/message'
 import type { Model } from '@renderer/types/model'
 import { determineCitationSource, toTooltipCitation, withCitationTags } from '@renderer/utils/citation'
@@ -20,7 +21,7 @@ import {
 import { readComposerFileTokenIdSuffix } from '@renderer/utils/message/composerFileTokenSource'
 import { getDisplayComposerTokens } from '@renderer/utils/message/composerTokens'
 import type { CitationReferenceView } from '@renderer/utils/partsToBlocks'
-import type { CherryUIMessage } from '@shared/data/types/message'
+import type { CherryMessagePart, CherryUIMessage } from '@shared/data/types/message'
 import { createUniqueModelId } from '@shared/data/types/model'
 import type { ComposerMessageSnapshot, ComposerMessageToken } from '@shared/data/types/uiParts'
 
@@ -32,6 +33,8 @@ import { useScrollAnchor } from './useScrollAnchor'
 interface Props {
   id: string
   content: string
+  codeLanguage?: string
+  livePart?: CherryMessagePart
   inlineHtmlPreviewMode?: InlineHtmlPreviewMode
   isStreaming: boolean
   citations?: Citation[]
@@ -43,6 +46,7 @@ interface Props {
   role: CherryUIMessage['role']
   composer?: ComposerMessageSnapshot
   readOnlyFilePreviews?: ReadonlyMap<string, ReadOnlyComposerFileTokenPreview>
+  onReadOnlyFilePreviewActivate?: ReadOnlyFilePreviewActivate
   hiddenComposerTokens?: ReadonlySet<ComposerMessageToken>
   userContentExpanded?: boolean
   onPlayoutSettledChange?: (partId: string, settled: boolean) => void
@@ -56,6 +60,10 @@ const composerTokenIcon: Partial<
 }
 
 type ComposerTokenBackedMessageToken = ComposerMessageToken & { kind: ChatInputTokenKind }
+type ReadOnlyFilePreviewActivate = (
+  preview: ReadOnlyComposerFileTokenPreview,
+  token: ChatTokenView
+) => void | Promise<void>
 
 const COMPOSER_TOKEN_MARKDOWN_ATTR = 'data-composer-token-index'
 const COMPOSER_TOKEN_MARKDOWN_BLOCK_ATTR = 'data-composer-token-block'
@@ -87,10 +95,12 @@ function LegacyComposerMessageTokenChip({ token }: { token: ComposerMessageToken
 
 function ComposerMessageTokenChip({
   token,
+  onReadOnlyFilePreviewActivate,
   readOnlyFilePreviews,
   hidden
 }: {
   token: ComposerMessageToken
+  onReadOnlyFilePreviewActivate?: ReadOnlyFilePreviewActivate
   readOnlyFilePreviews?: ReadonlyMap<string, ReadOnlyComposerFileTokenPreview>
   hidden?: boolean
 }) {
@@ -106,6 +116,7 @@ function ComposerMessageTokenChip({
         token={token}
         readOnly
         readOnlyFilePreview={readOnlyFilePreview}
+        onReadOnlyFilePreviewActivate={onReadOnlyFilePreviewActivate}
         onOpenLink={actions?.openExternalUrl}
       />
     )
@@ -118,6 +129,7 @@ function renderComposerMessageContent(
   content: string,
   composer: ComposerMessageSnapshot,
   readOnlyFilePreviews?: ReadonlyMap<string, ReadOnlyComposerFileTokenPreview>,
+  onReadOnlyFilePreviewActivate?: ReadOnlyFilePreviewActivate,
   hiddenComposerTokens?: ReadonlySet<ComposerMessageToken>
 ) {
   const tokens = getDisplayComposerTokens(composer)
@@ -139,6 +151,7 @@ function renderComposerMessageContent(
       <ComposerMessageTokenChip
         key={`${token.id}:${token.index}`}
         token={token}
+        onReadOnlyFilePreviewActivate={onReadOnlyFilePreviewActivate}
         readOnlyFilePreviews={readOnlyFilePreviews}
         hidden={hiddenComposerTokens?.has(token)}
       />
@@ -318,7 +331,7 @@ function CollapsibleUserMessageContent({
           aria-expanded={isExpanded}
           aria-controls={contentId}
           data-user-message-content-toggle
-          className="text-muted-foreground mt-1 flex min-h-7 w-full items-center justify-start gap-1.5 rounded border-0 bg-transparent px-0 py-0.5 text-left text-[13px] focus-visible:bg-accent/50 focus-visible:outline-none"
+          className="text-muted-foreground mt-1 flex min-h-7 w-full items-center justify-start gap-1.5 rounded border-0 bg-transparent px-0 py-0.5 text-left text-[13px] focus-visible:bg-accent/50"
           onClick={() => withScrollAnchor(onToggle, { enterReadingMode: !isExpanded })}>
           <span className="shrink-0 leading-5 font-normal">
             {t(isExpanded ? 'message.message.user_content.collapse' : 'message.message.user_content.expand')}
@@ -336,9 +349,11 @@ function CollapsibleUserMessageContent({
 
 const MainTextBlock: React.FC<Props> = ({
   id,
-  content,
+  content: initialContent,
+  codeLanguage,
+  livePart,
   inlineHtmlPreviewMode,
-  isStreaming,
+  isStreaming: streaming,
   citations = EMPTY_CITATIONS,
   citationReferences,
   messageCitations,
@@ -347,11 +362,15 @@ const MainTextBlock: React.FC<Props> = ({
   mentions = [],
   composer,
   readOnlyFilePreviews,
+  onReadOnlyFilePreviewActivate,
   hiddenComposerTokens,
   userContentExpanded,
   onPlayoutSettledChange,
   onUserContentExpandedChange
 }) => {
+  const current = useProjectionPart(id, livePart)
+  const content = current?.type === 'text' ? current.text : initialContent
+  const isStreaming = streaming && !(current?.type === 'text' && current.state === 'done')
   const { renderInputMessageAsMarkdown } = useMessageRenderConfig()
   const shouldRenderComposerTokens = role === 'user' && !!composer?.tokens.length
   const userMessagePreview = useMemo(
@@ -372,28 +391,12 @@ const MainTextBlock: React.FC<Props> = ({
     [isUserContentExpanded, onUserContentExpandedChange, userContentExpanded]
   )
 
-  useEffect(() => {
-    if (!isUserContentCollapsible) {
-      setUserContentExpanded(false)
-    }
-  }, [isUserContentCollapsible, setUserContentExpanded])
-
   const userDisplayContent = isUserContentCollapsible && !isUserContentExpanded ? userMessagePreview.content : content
 
-  const [smoothedContent, setSmoothedContent] = useState(content)
-  const { update: updateSmoothStream } = useSmoothStream({
-    onUpdate: setSmoothedContent,
-    streamDone: !isStreaming,
-    initialText: content
-  })
-  useEffect(() => {
-    updateSmoothStream(content, !isStreaming)
-  }, [content, isStreaming, updateSmoothStream])
-
-  const isPlayoutSettled = !isStreaming && smoothedContent === content
-  useEffect(() => {
-    onPlayoutSettledChange?.(id, isPlayoutSettled)
-  }, [id, isPlayoutSettled, onPlayoutSettledChange])
+  const onSettled = useCallback(
+    (settled: boolean) => onPlayoutSettledChange?.(id, settled),
+    [id, onPlayoutSettledChange]
+  )
   useEffect(
     () => () => {
       onPlayoutSettledChange?.(id, true)
@@ -403,14 +406,9 @@ const MainTextBlock: React.FC<Props> = ({
 
   const block: MarkdownSource = {
     id,
-    content: role === 'user' ? userDisplayContent : smoothedContent,
+    content: role === 'user' ? userDisplayContent : content,
     status: isStreaming ? 'streaming' : 'success'
   }
-  // Upstream completion can precede the smooth-stream tail. Keep the iframe unmounted
-  // until its first srcDoc contains the complete artifact.
-  const resolvedInlineHtmlPreviewMode =
-    inlineHtmlPreviewMode === 'ready' && smoothedContent !== content ? 'generating' : inlineHtmlPreviewMode
-
   // Legacy reference metadata (migrated v1 messages) wins; otherwise resolve
   // [cite:id] markers against the message's own tool/source parts and earlier turns'.
   const toolCitations = useMemo(
@@ -456,6 +454,7 @@ const MainTextBlock: React.FC<Props> = ({
           return (
             <ComposerMessageTokenChip
               token={token}
+              onReadOnlyFilePreviewActivate={onReadOnlyFilePreviewActivate}
               readOnlyFilePreviews={readOnlyFilePreviews}
               hidden={hiddenComposerTokens?.has(token)}
             />
@@ -465,7 +464,7 @@ const MainTextBlock: React.FC<Props> = ({
         return <span {...props}>{children}</span>
       }
     }),
-    [composerMarkdownContent?.tokens, hiddenComposerTokens, id, readOnlyFilePreviews]
+    [composerMarkdownContent?.tokens, hiddenComposerTokens, id, onReadOnlyFilePreviewActivate, readOnlyFilePreviews]
   )
 
   return (
@@ -495,7 +494,13 @@ const MainTextBlock: React.FC<Props> = ({
           ) : shouldRenderComposerTokens || !renderInputMessageAsMarkdown ? (
             <p className="markdown" style={{ whiteSpace: 'pre-wrap' }}>
               {shouldRenderComposerTokens
-                ? renderComposerMessageContent(userDisplayContent, composer, readOnlyFilePreviews, hiddenComposerTokens)
+                ? renderComposerMessageContent(
+                    userDisplayContent,
+                    composer,
+                    readOnlyFilePreviews,
+                    onReadOnlyFilePreviewActivate,
+                    hiddenComposerTokens
+                  )
                 : userDisplayContent}
             </p>
           ) : (
@@ -503,13 +508,27 @@ const MainTextBlock: React.FC<Props> = ({
           )}
         </CollapsibleUserMessageContent>
       ) : (
-        <ChatMarkdown
-          block={block}
-          inlineHtmlPreviewMode={resolvedInlineHtmlPreviewMode}
-          linkifyFilePaths={role === 'assistant'}
-          postProcess={processContent}
-          trustedCitations={trustedCitations}
-        />
+        <StreamText
+          wait={!!content}
+          source={content}
+          live={isStreaming}
+          markdown={codeLanguage === undefined}
+          settings={codeLanguage === undefined ? undefined : sourceCode}
+          onSettled={onSettled}>
+          {(shown, busy) => (
+            <ChatMarkdown
+              block={{
+                ...block,
+                content: codeLanguage === undefined ? shown : `\`\`\`${codeLanguage}\n${shown}\n\`\`\``,
+                status: busy ? 'streaming' : block.status
+              }}
+              inlineHtmlPreviewMode={busy && inlineHtmlPreviewMode === 'ready' ? 'generating' : inlineHtmlPreviewMode}
+              linkifyFilePaths={role === 'assistant'}
+              postProcess={processContent}
+              trustedCitations={trustedCitations}
+            />
+          )}
+        </StreamText>
       )}
       {/* Parts data stores citation refs per text part, so the list is scoped to the text segment that produced it. */}
       {footerCitations.length > 0 && <CitationsList citations={footerCitations} />}

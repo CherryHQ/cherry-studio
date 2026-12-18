@@ -15,6 +15,7 @@ interface GatewayUsage {
   inputTokens?: number
   outputTokens?: number
   cacheReadTokens?: number
+  reasoningTokens?: number
 }
 
 const createFinish = (finishReason: FinishReason | undefined = 'stop', usage?: GatewayUsage): UIMessageChunk => {
@@ -27,6 +28,9 @@ const createFinish = (finishReason: FinishReason | undefined = 'stop', usage?: G
             outputTokens: usage.outputTokens ?? 0,
             ...(usage.cacheReadTokens !== undefined
               ? { inputTokenDetails: { cacheReadTokens: usage.cacheReadTokens } }
+              : {}),
+            ...(usage.reasoningTokens !== undefined
+              ? { outputTokenDetails: { reasoningTokens: usage.reasoningTokens } }
               : {})
           }
         }
@@ -73,10 +77,10 @@ describe('AiSdkToOpenAiSse', () => {
       const contentDeltas = events.filter((e) => typeof e.choices[0].delta.content === 'string')
       expect(contentDeltas.map((e) => e.choices[0].delta.content)).toEqual(['Hello', ' world'])
 
-      // Terminal chunk: finish_reason + usage.
+      // Usage is opt-in for streaming.
       const final = events.at(-1)!
       expect(final.choices[0].finish_reason).toBe('stop')
-      expect(final.usage).toBeDefined()
+      expect(final).not.toHaveProperty('usage')
     })
 
     it('does not emit a chunk for empty text deltas', async () => {
@@ -131,6 +135,25 @@ describe('AiSdkToOpenAiSse', () => {
 
       expect(events.filter((e) => e.choices[0].delta.tool_calls).length).toBe(1)
     })
+
+    it('emits an empty arguments object for an arg-less tool call', async () => {
+      const adapter = new AiSdkToOpenAiSse({ model: 'openai:gpt-4' })
+      // A tool whose schema declares no parameters resolves with `input: undefined`;
+      // `JSON.stringify(undefined)` is `undefined`, which JSON serialization drops, so
+      // the emitted tool_call would lack the required `arguments` field.
+      const stream = createMockStream([
+        { type: 'tool-input-available', toolCallId: 'call_1', toolName: 'list_files', input: undefined },
+        createFinish('tool-calls')
+      ])
+      const events = await collectEvents(adapter.transform(stream))
+
+      const toolChunk = events.find((e) => e.choices[0].delta.tool_calls)
+      const emitted = toolChunk?.choices[0].delta.tool_calls?.[0]
+
+      // `arguments` must survive SSE serialization, which is what an OpenAI client parses.
+      expect(emitted?.function?.arguments).toBe('{}')
+      expect(JSON.parse(JSON.stringify(emitted ?? {}))).toMatchObject({ function: { arguments: '{}' } })
+    })
   })
 
   describe('Finish Reasons', () => {
@@ -151,12 +174,15 @@ describe('AiSdkToOpenAiSse', () => {
 
   describe('Usage Tracking', () => {
     it('projects cached prompt tokens onto the terminal usage without adding them to totals', async () => {
-      const adapter = new AiSdkToOpenAiSse({ model: 'openai:gpt-4' })
+      const adapter = new AiSdkToOpenAiSse({ model: 'openai:gpt-4', includeUsage: true })
       const stream = createMockStream([
         createTextDelta('hi'),
         createFinish('stop', { inputTokens: 12, outputTokens: 7, cacheReadTokens: 9 })
       ])
       const events = await collectEvents(adapter.transform(stream))
+      expect(events.at(-2)).toMatchObject({ choices: [{ finish_reason: 'stop' }], usage: null })
+      expect(events.at(-1)?.choices).toEqual([])
+      expect(events.slice(0, -1).every((chunk) => chunk.usage === null)).toBe(true)
       expect(events.at(-1)!.usage).toEqual({
         prompt_tokens: 12,
         completion_tokens: 7,
@@ -166,12 +192,37 @@ describe('AiSdkToOpenAiSse', () => {
     })
 
     it('omits prompt token details when the provider does not report cache usage', async () => {
-      const adapter = new AiSdkToOpenAiSse({ model: 'openai:gpt-4' })
+      const adapter = new AiSdkToOpenAiSse({ model: 'openai:gpt-4', includeUsage: true })
       const events = await collectEvents(
         adapter.transform(createMockStream([createFinish('stop', { inputTokens: 12, outputTokens: 7 })]))
       )
 
       expect(events.at(-1)!.usage).toEqual({ prompt_tokens: 12, completion_tokens: 7, total_tokens: 19 })
+    })
+
+    it('projects reasoning tokens onto the terminal usage alongside the reasoning-inclusive total', async () => {
+      const adapter = new AiSdkToOpenAiSse({ model: 'openai:gpt-4', includeUsage: true })
+      const stream = createMockStream([
+        createTextDelta('hi'),
+        createFinish('stop', { inputTokens: 10, outputTokens: 20, reasoningTokens: 5 })
+      ])
+      const events = await collectEvents(adapter.transform(stream))
+
+      expect(events.at(-1)!.usage).toEqual({
+        prompt_tokens: 10,
+        completion_tokens: 20,
+        total_tokens: 30,
+        completion_tokens_details: { reasoning_tokens: 5 }
+      })
+    })
+
+    it('omits completion token details when the provider does not report reasoning tokens', async () => {
+      const adapter = new AiSdkToOpenAiSse({ model: 'openai:gpt-4', includeUsage: true })
+      const events = await collectEvents(
+        adapter.transform(createMockStream([createFinish('stop', { inputTokens: 10, outputTokens: 20 })]))
+      )
+
+      expect(events.at(-1)!.usage).toEqual({ prompt_tokens: 10, completion_tokens: 20, total_tokens: 30 })
     })
   })
 
@@ -225,6 +276,26 @@ describe('AiSdkToOpenAiSse', () => {
         prompt_tokens_details: { cached_tokens: 0 }
       })
     })
+
+    it('preserves an explicit zero reasoning-token count in the non-streaming response', async () => {
+      const adapter = new AiSdkToOpenAiSse({ model: 'openai:gpt-4' })
+      const stream = createMockStream([
+        createTextDelta('Hello world'),
+        createFinish('stop', { inputTokens: 10, outputTokens: 20, reasoningTokens: 0 })
+      ])
+      const reader = adapter.transform(stream).getReader()
+      while (!(await reader.read()).done) {
+        /* drain to populate state */
+      }
+      reader.releaseLock()
+
+      expect(adapter.buildNonStreamingResponse().usage).toEqual({
+        prompt_tokens: 10,
+        completion_tokens: 20,
+        total_tokens: 30,
+        completion_tokens_details: { reasoning_tokens: 0 }
+      })
+    })
   })
 
   describe('Error Handling', () => {
@@ -267,5 +338,144 @@ describe('AiSdkToOpenAiSse', () => {
     it('emits `data: [DONE]` as the done marker', () => {
       expect(new OpenAiSseFormatter().formatDone()).toBe('data: [DONE]\n\n')
     })
+  })
+})
+
+it.each([undefined, '', '   '])(
+  'rejects empty or missing tool-input-error without fabricating arguments: %j',
+  (input) => {
+    const adapter = new AiSdkToOpenAiSse({ model: 'test-model' })
+    expect(() =>
+      adapter.transformChunk({
+        type: 'tool-input-error',
+        toolCallId: 'bad-input',
+        toolName: 'read_file',
+        input,
+        errorText: 'Invalid tool arguments'
+      })
+    ).toThrow('Invalid tool arguments')
+  }
+)
+
+describe('raw malformed tool-input-error forwarding', () => {
+  it.each([
+    { input: null, expected: 'null' },
+    { input: [], expected: '[]' },
+    { input: true, expected: 'true' },
+    { input: 42, expected: '42' },
+    { input: '{}', expected: '"{}"' }
+  ])('preserves non-object tool-input-error %j as wire arguments without fabricating {}', ({ input, expected }) => {
+    const adapter = new AiSdkToOpenAiSse({ model: 'test-model' })
+    const events = [
+      ...adapter.transformChunk({
+        type: 'tool-input-error',
+        toolCallId: 'call-1',
+        toolName: 'read_file',
+        input,
+        errorText: 'Invalid tool arguments'
+      }),
+      ...adapter.transformChunk({ type: 'finish', finishReason: 'tool-calls' }),
+      ...adapter.finalizeEvents()
+    ]
+    const deltas = events.flatMap(
+      (event) => event.choices[0]?.delta.tool_calls?.map((tc) => tc.function?.arguments ?? '') ?? []
+    )
+    expect(deltas.join('')).toBe(expected)
+    expect(adapter.buildNonStreamingResponse().choices[0].message.tool_calls).toMatchObject([
+      { function: { arguments: expected } }
+    ])
+  })
+
+  it('forwards streamed raw malformed JSON string without double-encoding', async () => {
+    const raw = '{"path": "/tmp/az_ax2.png", "intent": "确认辅助功能列表中 Cherry Studio 的开关状态"'
+    const adapter = new AiSdkToOpenAiSse({ model: 'test-model' })
+    const events = await collectEvents(
+      adapter.transform(
+        createMockStream([
+          { type: 'tool-input-start', toolCallId: 'call-1', toolName: 'read' },
+          { type: 'tool-input-delta', toolCallId: 'call-1', inputTextDelta: '{"path": "/tmp/az_ax2.png",' },
+          {
+            type: 'tool-input-delta',
+            toolCallId: 'call-1',
+            inputTextDelta: ' "intent": "确认辅助功能列表中 Cherry Studio 的开关状态"'
+          },
+          {
+            type: 'tool-input-error',
+            toolCallId: 'call-1',
+            toolName: 'read',
+            input: raw,
+            errorText:
+              'Invalid input for tool read: JSON parsing failed: Text: {"path": "/tmp/az_ax2.png", "intent": "确认辅助功能列表中 Cherry Studio 的开关状态".\nError message: Expected \',\' or \'}\' after property value in JSON at position 69 (line 1 column 70)'
+          },
+          { type: 'finish', finishReason: 'tool-calls' }
+        ])
+      )
+    )
+    const deltas = events.flatMap(
+      (event) => event.choices[0]?.delta.tool_calls?.map((tc) => tc.function?.arguments ?? '') ?? []
+    )
+    expect(deltas.join('')).toBe(raw)
+    expect(events.at(-1)?.choices[0].finish_reason).toBe('tool_calls')
+    expect(adapter.buildNonStreamingResponse().choices[0].message.tool_calls).toMatchObject([
+      { function: { arguments: raw } }
+    ])
+  })
+
+  it('forwards single-shot raw malformed JSON string verbatim', () => {
+    const raw = '{"path":"/tmp/az_ax2.png"'
+    const adapter = new AiSdkToOpenAiSse({ model: 'test-model' })
+    const events = adapter.transformChunk({
+      type: 'tool-input-error',
+      toolCallId: 'call-1',
+      toolName: 'read',
+      input: raw,
+      errorText: 'JSON parsing failed'
+    })
+    adapter.transformChunk({ type: 'finish', finishReason: 'tool-calls' })
+    const finalEvents = [...events, ...adapter.finalizeEvents()]
+    const toolDeltas = finalEvents.flatMap(
+      (event) => event.choices[0]?.delta.tool_calls?.map((tc) => tc.function?.arguments ?? '') ?? []
+    )
+    expect(toolDeltas.join('')).toBe(raw)
+    expect(adapter.buildNonStreamingResponse().choices[0].message.tool_calls).toMatchObject([
+      { function: { arguments: raw } }
+    ])
+  })
+})
+
+it('completes an other finish reason successfully', async () => {
+  const adapter = new AiSdkToOpenAiSse({ model: 'test:model' })
+  const events = await collectEvents(adapter.transform(createMockStream([{ type: 'finish', finishReason: 'other' }])))
+  expect(events.at(-1)?.choices[0].finish_reason).toBe('stop')
+  for (const event of events) expect(event).not.toHaveProperty('error')
+})
+
+describe('terminal failure reasons', () => {
+  it.each(['error'] as const)('rejects %s while reading after a tool call', async (reason) => {
+    const adapter = new AiSdkToOpenAiSse({ model: 'test:model' })
+    const stream = new ReadableStream<UIMessageChunk>({
+      start(controller) {
+        controller.enqueue({ type: 'tool-input-available', toolCallId: 'call', toolName: 'read', input: {} })
+        controller.enqueue({ type: 'finish', finishReason: reason })
+        controller.close()
+      }
+    })
+    const read = async () => {
+      const events: unknown[] = []
+      for await (const event of adapter.transform(stream)) events.push(event)
+      return events
+    }
+    await expect(read()).rejects.toMatchObject({ statusCode: 502 })
+  })
+
+  it.each(['error'] as const)('rejects %s with 502, including after a tool call', (reason) => {
+    for (const withTool of [false, true]) {
+      const adapter = new AiSdkToOpenAiSse({ model: 'test:model' })
+      if (withTool)
+        adapter.transformChunk({ type: 'tool-input-available', toolCallId: 'call', toolName: 'read', input: {} })
+      expect(() => adapter.transformChunk({ type: 'finish', finishReason: reason })).toThrow(
+        expect.objectContaining({ statusCode: 502 })
+      )
+    }
   })
 })

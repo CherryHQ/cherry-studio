@@ -3,14 +3,11 @@ import type { FC } from 'react'
 import { useId } from 'react'
 import { useTranslation } from 'react-i18next'
 
+import { HelpTooltip } from '@cherrystudio/ui'
 import { ModelSettingsNavigation } from '@renderer/components/ModelSettingsNavigation'
-import {
-  SettingDescription,
-  SettingDivider,
-  SettingRow,
-  SettingRowTitle
-} from '@renderer/components/SettingsPrimitives'
+import { SettingDivider, SettingRow, SettingRowTitle } from '@renderer/components/SettingsPrimitives'
 import { useDefaultModel } from '@renderer/hooks/useModel'
+import { settingsFlatDividerClassName } from '@renderer/pages/settings/settingsStyles'
 import type { Model } from '@shared/data/types/model'
 
 interface ModelNavigationRowProps {
@@ -24,12 +21,15 @@ const ModelNavigationRow: FC<ModelNavigationRowProps> = ({ description, model, o
   const titleId = useId()
 
   return (
-    <SettingRow role="group" aria-labelledby={titleId} className="gap-4 py-1.5">
+    <SettingRow role="group" aria-labelledby={titleId} className="[&_button]:min-h-8">
       <div className="min-w-0 flex-1">
-        <SettingRowTitle id={titleId}>{title}</SettingRowTitle>
-        <SettingDescription className="mt-1.5 leading-5">{description}</SettingDescription>
+        <SettingRowTitle className="flex items-center gap-1.5">
+          <span id={titleId}>{title}</span> <HelpTooltip content={description} />
+        </SettingRowTitle>
       </div>
-      <ModelSettingsNavigation model={model} onNavigate={onNavigate} />
+      <div className="ml-auto min-w-0">
+        <ModelSettingsNavigation model={model} onNavigate={onNavigate} />
+      </div>
     </SettingRow>
   )
 }
@@ -47,14 +47,14 @@ const SelectionActionModelSettings: FC = () => {
         model={defaultModel}
         onNavigate={() => void navigate({ to: '/settings/model', search: { focus: 'default' } })}
       />
-      <SettingDivider />
+      <SettingDivider className={settingsFlatDividerClassName} />
       <ModelNavigationRow
         title={t('settings.models.translate_model')}
         description={t('selection.settings.actions.models.translate_description')}
         model={translateModel}
         onNavigate={() => void navigate({ to: '/settings/model', search: { focus: 'translate' } })}
       />
-      <SettingDivider />
+      <SettingDivider className={settingsFlatDividerClassName} />
     </>
   )
 }

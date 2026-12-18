@@ -1,7 +1,19 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { Button, Dialog, DialogTrigger, Switch } from '@cherrystudio/ui'
+import {
+  Button,
+  Dialog,
+  DialogTrigger,
+  Input,
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+  Switch,
+  HelpTooltip
+} from '@cherrystudio/ui'
 import { usePreference } from '@data/hooks/usePreference'
 import { BrowserImportDialog } from '@renderer/components/BrowserImportDialog'
 import {
@@ -11,11 +23,21 @@ import {
   SettingRow,
   SettingRowTitle,
   SettingsContentColumn,
+  SettingsPageHeader,
   SettingTitle
 } from '@renderer/components/SettingsPrimitives'
+import { cacheService } from '@renderer/data/CacheService'
+import { cn } from '@renderer/utils/style'
+import type { BrowserStartPageMode } from '@shared/data/preference/preferenceTypes'
 
 import { BrowserClearDialog } from './BrowserSettings/BrowserClearDialog'
 import { BrowserHistoryDialog } from './BrowserSettings/BrowserHistoryDialog'
+import {
+  settingsFlatDividerClassName,
+  settingsFlatFieldClassName,
+  settingsFlatGroupClassName,
+  settingsSelectContentClassName
+} from './settingsStyles'
 
 const sections = [
   {
@@ -36,26 +58,55 @@ const sections = [
 export function BrowserSettings() {
   const { t } = useTranslation()
   const [openLinks, setOpenLinks] = usePreference('app.browser.open_links_in_browser')
+  const [autoOpenPanel, setAutoOpenPanel] = usePreference('app.browser.auto_open_panel')
   const [enabled, setEnabled] = usePreference('app.browser.agent_control.enabled')
+  const [startPageMode, setStartPageMode] = usePreference('app.browser.start_page.mode')
+  const [customUrl, setCustomUrl] = usePreference('app.browser.start_page.custom_url', { optimistic: false })
+  const [customUrlDraft, setCustomUrlDraft] = useState(typeof customUrl === 'string' ? customUrl : '')
+  const customUrlSaving = useRef(false)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState(false)
   const [dialog, setDialog] = useState<'import' | 'history' | 'clear' | null>(null)
+  const isCustomStartPage = startPageMode === 'custom'
+
+  useEffect(() => {
+    setCustomUrlDraft(typeof customUrl === 'string' ? customUrl : '')
+  }, [customUrl])
+
+  const saveCustomUrl = async () => {
+    const value = customUrlDraft.trim()
+    if (!isCustomStartPage || customUrlSaving.current || value === customUrl) return
+    customUrlSaving.current = true
+    setSaving(true)
+    setError(false)
+    try {
+      await setCustomUrl(value)
+    } catch {
+      setError(true)
+    } finally {
+      customUrlSaving.current = false
+      setSaving(false)
+    }
+  }
 
   return (
     <SettingsContentColumn>
-      <SettingGroup>
-        <SettingTitle>{t('settings.browser.title')}</SettingTitle>
-        <SettingDivider />
+      <SettingsPageHeader title={t('settings.browser.title')} help={t('settings.browser.description')} />
+      <SettingGroup variant="plain" className={cn(settingsFlatGroupClassName, 'mt-6')}>
         <SettingRow id="setting-browser-agent-control" className="scroll-mt-6 flex-nowrap">
           <div className="min-w-0">
-            <SettingRowTitle id="browser-control-title">{t('settings.browser.control')}</SettingRowTitle>
-            <SettingDescription id="browser-control-help">{t('settings.browser.controlHelp')}</SettingDescription>
+            <SettingRowTitle className="flex items-center gap-1.5">
+              <span id="browser-control-title">{t('settings.browser.control')}</span>{' '}
+              <span id="browser-control-help" className="sr-only">
+                {t('settings.browser.controlHelp')}
+              </span>
+              <HelpTooltip content={t('settings.browser.controlHelp')} />
+            </SettingRowTitle>
           </div>
           <Switch
             id="browser-agent-control"
             aria-labelledby="browser-control-title"
             aria-describedby="browser-control-help"
-            className="mt-0.5"
             checked={enabled}
             disabled={saving}
             onCheckedChange={async (value) => {
@@ -71,17 +122,51 @@ export function BrowserSettings() {
             }}
           />
         </SettingRow>
-        <SettingDivider />
+        <SettingDivider className={settingsFlatDividerClassName} />
+        <SettingRow id="setting-browser-auto-open-panel" className="scroll-mt-6 flex-nowrap">
+          <div className="min-w-0">
+            <SettingRowTitle className="flex items-center gap-1.5">
+              <span id="browser-auto-open-panel-title">{t('settings.browser.autoOpenPanel')}</span>{' '}
+              <span id="browser-auto-open-panel-help" className="sr-only">
+                {t('settings.browser.autoOpenPanelHelp')}
+              </span>
+              <HelpTooltip content={t('settings.browser.autoOpenPanelHelp')} />
+            </SettingRowTitle>
+          </div>
+          <Switch
+            id="browser-auto-open-panel"
+            aria-labelledby="browser-auto-open-panel-title"
+            aria-describedby="browser-auto-open-panel-help"
+            checked={autoOpenPanel}
+            disabled={saving}
+            onCheckedChange={async (value) => {
+              setSaving(true)
+              setError(false)
+              try {
+                await setAutoOpenPanel(value)
+              } catch {
+                setError(true)
+              } finally {
+                setSaving(false)
+              }
+            }}
+          />
+        </SettingRow>
+        <SettingDivider className={settingsFlatDividerClassName} />
         <SettingRow id="setting-browser-open-links" className="scroll-mt-6 flex-nowrap">
           <div className="min-w-0">
-            <SettingRowTitle id="browser-open-links-title">{t('settings.browser.openLinks')}</SettingRowTitle>
-            <SettingDescription id="browser-open-links-help">{t('settings.browser.openLinksHelp')}</SettingDescription>
+            <SettingRowTitle className="flex items-center gap-1.5">
+              <span id="browser-open-links-title">{t('settings.browser.openLinks')}</span>{' '}
+              <span id="browser-open-links-help" className="sr-only">
+                {t('settings.browser.openLinksHelp')}
+              </span>
+              <HelpTooltip content={t('settings.browser.openLinksHelp')} />
+            </SettingRowTitle>
           </div>
           <Switch
             id="browser-open-links"
             aria-labelledby="browser-open-links-title"
             aria-describedby="browser-open-links-help"
-            className="mt-0.5"
             checked={openLinks}
             disabled={saving}
             onCheckedChange={async (value) => {
@@ -97,27 +182,96 @@ export function BrowserSettings() {
             }}
           />
         </SettingRow>
+        <SettingDivider className={settingsFlatDividerClassName} />
+        <SettingRow id="setting-browser-start-page" className="scroll-mt-6">
+          <SettingRowTitle>
+            {t('settings.browser.startPage')} <HelpTooltip content={t('settings.browser.startPageHelp')} />
+          </SettingRowTitle>
+          <Select
+            value={startPageMode === 'last' || startPageMode === 'custom' ? startPageMode : 'blank'}
+            disabled={saving}
+            onValueChange={async (value) => {
+              setSaving(true)
+              setError(false)
+              try {
+                await setStartPageMode(value as BrowserStartPageMode)
+                if (startPageMode === 'last' && value !== 'last') {
+                  cacheService.setPersist('ui.browser.last_urls', {})
+                }
+              } catch {
+                setError(true)
+              } finally {
+                setSaving(false)
+              }
+            }}>
+            <SelectTrigger
+              size="sm"
+              aria-label={t('settings.browser.startPage')}
+              className={cn(settingsFlatFieldClassName, 'ml-auto')}>
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent align="end" className={settingsSelectContentClassName}>
+              <SelectItem value="blank">{t('settings.browser.startPageBlank')}</SelectItem>
+              <SelectItem value="last">{t('settings.browser.startPageLast')}</SelectItem>
+              <SelectItem value="custom">{t('settings.browser.startPageCustom')}</SelectItem>
+            </SelectContent>
+          </Select>
+        </SettingRow>
+        <SettingDivider className={settingsFlatDividerClassName} />
+        <SettingRow>
+          <SettingRowTitle className={cn(!isCustomStartPage && 'text-foreground-tertiary')}>
+            <span id="browser-start-page-custom-title">{t('settings.browser.startPageCustomUrl')}</span>
+            <HelpTooltip content={t('settings.browser.startPageCustomUrlHelp')} />
+          </SettingRowTitle>
+          <SettingDescription id="browser-start-page-custom-help" className="sr-only">
+            {t('settings.browser.startPageCustomUrlHelp')}
+          </SettingDescription>
+          <Input
+            aria-labelledby="browser-start-page-custom-title"
+            aria-describedby="browser-start-page-custom-help"
+            value={customUrlDraft}
+            disabled={saving || !isCustomStartPage}
+            className={cn(settingsFlatFieldClassName, 'ml-auto h-8 text-left')}
+            onChange={(event) => setCustomUrlDraft(event.target.value)}
+            onBlur={() => void saveCustomUrl()}
+            onKeyDown={(event) => {
+              if (event.key !== 'Enter' || event.nativeEvent.isComposing || event.keyCode === 229) return
+              event.preventDefault()
+              void saveCustomUrl()
+            }}
+          />
+        </SettingRow>
+        <SettingDivider className={settingsFlatDividerClassName} />
         {error && (
-          <p role="alert" className="mt-2 text-error text-sm">
+          <p role="alert" className="mt-2 text-sm text-error">
             {t('settings.browser.error')}
           </p>
         )}
       </SettingGroup>
-      <SettingGroup>
+      <SettingGroup variant="plain" className={settingsFlatGroupClassName}>
+        <SettingTitle role="heading" aria-level={2}>
+          {t('settings.browser.dataSection')}
+        </SettingTitle>
+        <SettingDivider className={settingsFlatDividerClassName} />
         {sections.map(({ kind, title, help, action }) => (
           <Dialog key={kind} open={dialog === kind} onOpenChange={(open) => setDialog(open ? kind : null)}>
-            {kind !== 'import' && <SettingDivider />}
-            <SettingRow id={`setting-browser-${kind}`} className="scroll-mt-6 flex-nowrap">
+            <SettingRow id={`setting-browser-${kind}`} className="scroll-mt-6">
               <div className="min-w-0 flex-1">
-                <SettingRowTitle id={`browser-${kind}-title`}>{t(title)}</SettingRowTitle>
-                <SettingDescription>{t(help)}</SettingDescription>
+                <SettingRowTitle className="flex items-center gap-1.5">
+                  <span id={`browser-${kind}-title`}>{t(title)}</span> <HelpTooltip content={t(help)} />
+                </SettingRowTitle>
               </div>
               <DialogTrigger asChild>
-                <Button variant="outline" aria-labelledby={`browser-${kind}-action browser-${kind}-title`}>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  className="ml-auto h-8"
+                  aria-labelledby={`browser-${kind}-action browser-${kind}-title`}>
                   <span id={`browser-${kind}-action`}>{t(action)}</span>
                 </Button>
               </DialogTrigger>
             </SettingRow>
+            <SettingDivider className={settingsFlatDividerClassName} />
             {kind === 'import' ? (
               <BrowserImportDialog onDone={() => setDialog(null)} />
             ) : kind === 'history' ? (

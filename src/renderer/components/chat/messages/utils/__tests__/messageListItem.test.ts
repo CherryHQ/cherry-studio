@@ -3,13 +3,20 @@ import { describe, expect, it } from 'vitest'
 import type { CherryUIMessage } from '@shared/data/types/message'
 
 import type { MessageListItem } from '../../types'
-import {
-  getDirectAssistantModelsByUserId,
-  shareDirectAssistantModelsByUserId,
-  toMessageListItem
-} from '../messageListItem'
+import { getDirectAssistantModelsByUserId, toMessageListItem } from '../messageListItem'
 
 describe('toMessageListItem', () => {
+  it('keeps an unsent user message paused so the transcript can offer resend', () => {
+    const message: CherryUIMessage = {
+      id: 'withdrawn',
+      role: 'user',
+      parts: [{ type: 'text', text: 'Queued before Stop' }],
+      metadata: { status: 'paused' }
+    }
+
+    expect(toMessageListItem(message, { topicId: 'session' }).status).toBe('paused')
+  })
+
   it('projects the top-level totalTokens mirror into message stats', () => {
     const message = {
       id: 'message-1',
@@ -72,6 +79,20 @@ describe('toMessageListItem', () => {
     } as CherryUIMessage
 
     expect(toMessageListItem(message, { topicId: 'topic-1' }).isContextBoundary).toBe(true)
+  })
+
+  it('derives scheduledRunReport from a data-scheduled-run-report part', () => {
+    const run = { taskId: 'task-1', taskName: 'Digest', runId: 'run-1', firedAt: '2026-12-14T08:00:00.000Z' }
+    const message = {
+      id: 'report-1',
+      role: 'user',
+      parts: [{ type: 'data-scheduled-run-report', data: { ...run, report: 'PR #12 needs review.' } }],
+      metadata: { status: 'success' }
+    } as CherryUIMessage
+
+    const item = toMessageListItem(message, { topicId: 'topic-1' })
+    expect(item.scheduledRunReport).toEqual(run)
+    expect(item.presentation).toBe('marker')
   })
 })
 
@@ -143,22 +164,5 @@ describe('getDirectAssistantModelsByUserId', () => {
       expect.objectContaining({ id: 'provider-b::model-b', name: 'Model B', providerId: 'provider-b' })
     ])
     expect(modelsByUserId.get('user-1')).toHaveLength(2)
-  })
-
-  it('reuses the derived map when only live message metadata changes', () => {
-    const reply = {
-      id: 'assistant-a',
-      role: 'assistant',
-      topicId: 'topic-1',
-      parentId: 'user-1',
-      createdAt: '2026-01-01T00:00:01.000Z',
-      status: 'pending',
-      modelId: 'provider-a::model-a',
-      model: { id: 'model-a', name: 'Model A', provider: 'provider-a' }
-    } as MessageListItem
-    const previous = getDirectAssistantModelsByUserId([reply])
-    const next = getDirectAssistantModelsByUserId([{ ...reply, stats: { outputTokens: 1 } }])
-
-    expect(shareDirectAssistantModelsByUserId(previous, next)).toBe(previous)
   })
 })

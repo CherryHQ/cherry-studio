@@ -3,7 +3,7 @@ import path from 'node:path'
 
 import { application } from '@application'
 import { loggerService } from '@logger'
-import { KeyedMutex } from '@main/core/concurrency/KeyedMutex'
+import { KeyedMutex } from '@shared/utils/async'
 
 import {
   artifactEntryPath,
@@ -11,16 +11,11 @@ import {
   artifactStagingDir,
   installArtifact,
   isArtifactInstalled,
+  isArtifactSupported,
   removeArtifact
 } from '../acquisition/tarballArtifact'
 import { getSharedArtifact } from '../catalog/catalog'
-import {
-  type BundleFile,
-  currentPlatformKey,
-  type InstallState,
-  type ModelBundle,
-  type SharedArtifactId
-} from '../catalog/types'
+import { type BundleFile, type InstallState, type ModelBundle, type SharedArtifactId } from '../catalog/types'
 
 const logger = loggerService.withContext('LocalModelStorageService')
 
@@ -48,6 +43,7 @@ export class LocalModelStorageService {
   private readonly artifactInstalls = new Map<SharedArtifactId, ArtifactInstall>()
   private readonly artifactReservations = new Map<SharedArtifactId, number>()
   private readonly artifactRemovals = new Map<SharedArtifactId, Promise<void>>()
+  private readonly artifactSweeps = new Map<SharedArtifactId, Promise<void>>()
   private readonly artifactLifecycleGate = new KeyedMutex()
 
   /** The bundle's own root — what removal deletes. Wider than the model directory when
@@ -194,13 +190,46 @@ export class LocalModelStorageService {
         if (entry.startsWith(prefix)) await fs.promises.rm(path.join(dir, entry), { force: true })
       }
     }
-    for (const id of new Set(bundle.requires)) {
-      await fs.promises.rm(artifactStagingDir(getSharedArtifact(id)), { recursive: true, force: true })
-    }
+    await Promise.all([...new Set(bundle.requires)].map((id) => this.sweepStaleArtifactStaging(id)))
+  }
+
+  private async sweepStaleArtifactStaging(id: SharedArtifactId): Promise<void> {
+    const admission = await this.artifactLifecycleGate.runExclusive(id, () => {
+      const existing = this.artifactSweeps.get(id)
+      if (existing) return { kind: 'sweeping' as const, sweep: existing }
+      if (
+        (this.artifactReservations.get(id) ?? 0) > 0 ||
+        this.artifactInstalls.has(id) ||
+        this.artifactRemovals.has(id)
+      ) {
+        return { kind: 'active' as const }
+      }
+
+      let start!: () => void
+      let started = false
+      const operation = new Promise<void>((resolve, reject) => {
+        start = () => {
+          if (started) return
+          started = true
+          void fs.promises
+            .rm(artifactStagingDir(getSharedArtifact(id)), { recursive: true, force: true })
+            .then(resolve, reject)
+        }
+      })
+      const sweep = operation.finally(() => {
+        if (this.artifactSweeps.get(id) === sweep) this.artifactSweeps.delete(id)
+      })
+      this.artifactSweeps.set(id, sweep)
+      return { kind: 'created' as const, sweep, start }
+    })
+
+    if (admission.kind === 'active') return
+    if (admission.kind === 'created') admission.start()
+    await admission.sweep
   }
 
   isArtifactSupported(id: SharedArtifactId): boolean {
-    return getSharedArtifact(id).platforms[currentPlatformKey()] !== undefined
+    return isArtifactSupported(getSharedArtifact(id))
   }
 
   isBundleSupported(bundle: ModelBundle): boolean {
@@ -224,6 +253,8 @@ export class LocalModelStorageService {
       if (signal.aborted) throw this.abortError(signal)
       const admission = await this.artifactLifecycleGate.runExclusive(id, () => {
         if (signal.aborted) return { kind: 'aborted' as const }
+        const sweep = this.artifactSweeps.get(id)
+        if (sweep) return { kind: 'sweeping' as const, sweep }
         const removal = this.artifactRemovals.get(id)
         if (removal) return { kind: 'removing' as const, removal }
         if (this.isArtifactReady(id)) return { kind: 'ready' as const }
@@ -242,6 +273,13 @@ export class LocalModelStorageService {
           throw this.abortError(signal)
         case 'ready':
           return
+        case 'sweeping':
+          try {
+            await this.awaitWithAbort(admission.sweep, signal)
+          } catch (error) {
+            if (signal.aborted) throw error
+          }
+          break
         case 'removing':
           try {
             await this.awaitWithAbort(admission.removal, signal)
@@ -271,6 +309,8 @@ export class LocalModelStorageService {
           if (signal.aborted) throw this.abortError(signal)
           const admission = await this.artifactLifecycleGate.runExclusive(id, () => {
             if (signal.aborted) return { kind: 'aborted' as const }
+            const sweep = this.artifactSweeps.get(id)
+            if (sweep) return { kind: 'sweeping' as const, sweep }
             const removal = this.artifactRemovals.get(id)
             if (removal) return { kind: 'removing' as const, removal }
 
@@ -283,6 +323,13 @@ export class LocalModelStorageService {
             case 'acquired':
               acquired.push(id)
               break
+            case 'sweeping':
+              try {
+                await this.awaitWithAbort(admission.sweep, signal)
+              } catch (error) {
+                if (signal.aborted) throw error
+              }
+              continue
             case 'removing':
               try {
                 await this.awaitWithAbort(admission.removal, signal)

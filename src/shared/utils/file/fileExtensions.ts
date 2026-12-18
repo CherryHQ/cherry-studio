@@ -1,7 +1,7 @@
 import { codeLanguages } from '@shared/utils/codeLanguages'
 
 export const imageExts = ['.jpg', '.jpeg', '.png', '.gif', '.bmp', '.webp']
-export const videoExts = ['.mp4', '.avi', '.mov', '.wmv', '.flv', '.mkv']
+export const videoExts = ['.mp4', '.webm', '.ogv', '.mov', '.m4v', '.avi', '.mkv', '.wmv', '.flv']
 export const audioExts = ['.mp3', '.wav', '.ogg', '.flac', '.aac']
 export const documentExts = ['.pdf', '.doc', '.docx', '.pptx', '.xlsx', '.xls', '.odt', '.odp', '.ods']
 export const archiveExts = ['.zip', '.rar', '.7z', '.tar', '.gz', '.tgz', '.bz2', '.xz'] as const
@@ -20,6 +20,10 @@ export const knowledgeSupportedFileExts = [
   '.doc',
   '.pptx',
   '.ppt',
+  '.odt',
+  '.odp',
+  '.ods',
+  '.rtf',
   '.epub',
   '.draftsexport'
 ] as const
@@ -39,8 +43,8 @@ export const knowledgeSupportedFileExts = [
  * this list therefore changes which rendering an Office file gets — it does not
  * remove a duplicated pass.
  *
- * Caveat: anydoc has no `win32-arm64` build, where `.pptx`/`.xls`/`.xlsx` fall back
- * to a plain-text reader that cannot decode them (AnydocReader's docblock; #18190).
+ * Binary XLS uses SheetJS. Formats that require anydoc without a fallback reader
+ * (including PPTX and XLSX) fail to read when its native binding is unavailable.
  */
 export const knowledgeFileProcessingExts = ['.pdf'] as const
 

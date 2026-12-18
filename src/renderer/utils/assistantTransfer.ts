@@ -80,11 +80,10 @@ function normalizeRecord(record: unknown): ImportedAssistantDraft {
     throw new AssistantTransferError('invalid_format')
   }
 
-  const name = readString(record.name)
-  const prompt = readString(record.prompt)
+  const { name, prompt } = record
 
-  // Match the legacy import popup: both fields must exist and be truthy.
-  if (!name || !prompt) {
+  // The prompt field is required, but assistants can have an empty system prompt.
+  if (typeof name !== 'string' || typeof prompt !== 'string') {
     throw new AssistantTransferError('invalid_format')
   }
 
@@ -134,6 +133,17 @@ export function serializeAssistantForExport(
   groupName?: string
 ): string {
   return JSON.stringify([buildExportRecord(assistant, prompts, groupName)], null, 2)
+}
+
+export function serializeAssistantsForExport(
+  entries: readonly { assistant: Assistant; prompts: readonly Prompt[]; groupName?: string }[]
+): string {
+  if (entries.length === 0) throw new AssistantTransferError('invalid_format')
+  return JSON.stringify(
+    entries.map(({ assistant, prompts, groupName }) => buildExportRecord(assistant, prompts, groupName)),
+    null,
+    2
+  )
 }
 
 export function parseAssistantImportContent(content: string): ImportedAssistantDraft[] {

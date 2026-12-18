@@ -22,7 +22,8 @@ const {
   createMock,
   bulkUpdateMock,
   reconcileForProviderMock,
-  lookupModelMock,
+  getEffectiveProviderContextMock,
+  resolveModelMock,
   resolveModelsMock,
   getImageGenerationSupportMock,
   reorderMock,
@@ -36,7 +37,8 @@ const {
   createMock: vi.fn(),
   bulkUpdateMock: vi.fn(),
   reconcileForProviderMock: vi.fn(),
-  lookupModelMock: vi.fn(),
+  getEffectiveProviderContextMock: vi.fn(),
+  resolveModelMock: vi.fn(),
   resolveModelsMock: vi.fn(),
   getImageGenerationSupportMock: vi.fn(),
   reorderMock: vi.fn(),
@@ -60,7 +62,8 @@ vi.mock('@data/services/ModelService', () => ({
 
 vi.mock('@data/services/ProviderRegistryService', () => ({
   providerRegistryService: {
-    lookupModel: lookupModelMock,
+    getEffectiveProviderContext: getEffectiveProviderContextMock,
+    resolveModel: resolveModelMock,
     resolveModels: resolveModelsMock,
     getImageGenerationSupport: getImageGenerationSupportMock
   }
@@ -72,6 +75,7 @@ const DISABLED_REASONING_PROFILE = { format: 'none', wire: { disabled: true } } 
 
 beforeEach(() => {
   vi.clearAllMocks()
+  getEffectiveProviderContextMock.mockImplementation((providerId: string) => ({ providerId }))
 })
 
 describe('Model handler validation', () => {
@@ -162,14 +166,15 @@ describe('/models', () => {
       registryOverride: null,
       reasoningProfile: { format: 'openai-chat' as const, wire: { disabled: true as const } }
     }
-    lookupModelMock.mockReturnValue(registryData)
+    resolveModelMock.mockReturnValue(registryData)
     createMock.mockReturnValue([{ id: 'openai::gpt-4o' }])
 
     await modelHandlers['/models'].POST({
       body: [{ providerId: 'openai', modelId: 'gpt-4o' }]
     })
 
-    expect(lookupModelMock).toHaveBeenCalledWith('openai', 'gpt-4o')
+    expect(getEffectiveProviderContextMock).toHaveBeenCalledWith('openai')
+    expect(resolveModelMock).toHaveBeenCalledWith({ providerId: 'openai' }, 'gpt-4o')
     expect(createMock).toHaveBeenCalledWith([
       {
         dto: { providerId: 'openai', modelId: 'gpt-4o' },
@@ -180,7 +185,7 @@ describe('/models', () => {
 
   it('falls back to custom model creation when registry lookup returns NOT_FOUND', async () => {
     const warnSpy = vi.spyOn(mockMainLoggerService, 'warn').mockImplementation(() => {})
-    lookupModelMock.mockImplementation(() => {
+    resolveModelMock.mockImplementation(() => {
       throw DataApiErrorFactory.notFound('Registry model', 'custom-model')
     })
     createMock.mockReturnValue([{ id: 'openai::custom-model' }])
@@ -204,7 +209,7 @@ describe('/models', () => {
   it('rethrows non-NOT_FOUND registry lookup errors instead of creating custom models', async () => {
     const error = new Error('registry down')
     const errorSpy = vi.spyOn(mockMainLoggerService, 'error').mockImplementation(() => {})
-    lookupModelMock.mockImplementation(() => {
+    resolveModelMock.mockImplementation(() => {
       throw error
     })
 
@@ -234,7 +239,7 @@ describe('/models', () => {
     }
     const created = [{ id: 'openai::gpt-4o' }, { id: 'openai::gpt-5' }]
 
-    lookupModelMock.mockReturnValueOnce(registryData1).mockReturnValueOnce(registryData2)
+    resolveModelMock.mockReturnValueOnce(registryData1).mockReturnValueOnce(registryData2)
     createMock.mockReturnValue(created)
 
     const result = await modelHandlers['/models'].POST({
@@ -243,6 +248,11 @@ describe('/models', () => {
         { providerId: 'openai', modelId: 'gpt-5' }
       ]
     })
+
+    expect(getEffectiveProviderContextMock).toHaveBeenCalledTimes(1)
+    expect(getEffectiveProviderContextMock).toHaveBeenCalledWith('openai')
+    expect(resolveModelMock).toHaveBeenNthCalledWith(1, { providerId: 'openai' }, 'gpt-4o')
+    expect(resolveModelMock).toHaveBeenNthCalledWith(2, { providerId: 'openai' }, 'gpt-5')
 
     expect(createMock).toHaveBeenCalledWith([
       {
@@ -265,7 +275,7 @@ describe('/models', () => {
       reasoningProfile: DISABLED_REASONING_PROFILE
     }
 
-    lookupModelMock.mockReturnValueOnce(registryData).mockImplementationOnce(() => {
+    resolveModelMock.mockReturnValueOnce(registryData).mockImplementationOnce(() => {
       throw DataApiErrorFactory.notFound('Model', 'my-model')
     })
     createMock.mockReturnValue([])
@@ -301,7 +311,7 @@ describe('/models', () => {
       reasoningProfile: DISABLED_REASONING_PROFILE
     }
 
-    lookupModelMock.mockReturnValueOnce(registryData)
+    resolveModelMock.mockReturnValueOnce(registryData)
     createMock.mockImplementationOnce(() => {
       throw serviceError
     })
@@ -464,9 +474,9 @@ describe('/models/:uniqueModelId*', () => {
   })
 })
 
-describe('/models/:uniqueModelId*/order', () => {
+describe('/models:reorder/:uniqueModelId*', () => {
   it('forwards a slash-containing uniqueModelId verbatim with the parsed anchor', async () => {
-    await modelHandlers['/models/:uniqueModelId*/order'].PATCH({
+    await modelHandlers['/models:reorder/:uniqueModelId*'].PATCH({
       params: { uniqueModelId: 'qwen::qwen/qwen3-vl' },
       body: { position: 'first' }
     } as never)
@@ -477,7 +487,7 @@ describe('/models/:uniqueModelId*/order', () => {
   })
 
   it('accepts a relative anchor', async () => {
-    await modelHandlers['/models/:uniqueModelId*/order'].PATCH({
+    await modelHandlers['/models:reorder/:uniqueModelId*'].PATCH({
       params: { uniqueModelId: 'openai::gpt-5' },
       body: { after: 'openai::o3' }
     })
@@ -487,7 +497,7 @@ describe('/models/:uniqueModelId*/order', () => {
 
   it('rejects an id missing the :: separator with a 422 validation error', async () => {
     await expect(
-      modelHandlers['/models/:uniqueModelId*/order'].PATCH({
+      modelHandlers['/models:reorder/:uniqueModelId*'].PATCH({
         params: { uniqueModelId: 'no-separator' },
         body: { position: 'first' }
       } as never)
@@ -498,7 +508,7 @@ describe('/models/:uniqueModelId*/order', () => {
 
   it('rejects a body that is not one of the three anchor shapes', async () => {
     await expect(
-      modelHandlers['/models/:uniqueModelId*/order'].PATCH({
+      modelHandlers['/models:reorder/:uniqueModelId*'].PATCH({
         params: { uniqueModelId: 'openai::gpt-5' },
         body: { position: 'middle' }
       } as never)
@@ -514,13 +524,31 @@ describe('/models/:uniqueModelId*/order', () => {
     const response = await server.handleRequest({
       id: 'req_reorder',
       method: 'PATCH',
-      path: '/models/openai::gpt-5/order',
+      path: '/models:reorder/openai::gpt-5',
       body: { position: 'first' },
       metadata: { timestamp: Date.now() }
     })
 
     expect(response.status).toBe(200)
     expect(reorderMock).toHaveBeenCalledWith('openai::gpt-5', { position: 'first' })
+  })
+
+  it('does not shadow an ordinary row update whose model id ends with /order', async () => {
+    const { ApiServer } = await import('../../core/ApiServer')
+    const server = new (ApiServer as any)(modelHandlers)
+    const id = 'qwen::qwen/order'
+    updateMock.mockReturnValueOnce({ id })
+    const response = await server.handleRequest({
+      id: 'req_update_suffix',
+      method: 'PATCH',
+      path: `/models/${id}`,
+      body: { isEnabled: false },
+      metadata: { timestamp: Date.now() }
+    })
+
+    expect(response.status).toBe(200)
+    expect(updateMock).toHaveBeenCalledWith('qwen', 'qwen/order', { isEnabled: false })
+    expect(reorderMock).not.toHaveBeenCalled()
   })
 
   it('routes a slash-bearing id through the real route table', async () => {
@@ -530,7 +558,7 @@ describe('/models/:uniqueModelId*/order', () => {
     const response = await server.handleRequest({
       id: 'req_reorder_slash',
       method: 'PATCH',
-      path: '/models/qwen::qwen/qwen3-vl/order',
+      path: '/models:reorder/qwen::qwen/qwen3-vl',
       body: { position: 'last' },
       metadata: { timestamp: Date.now() }
     })

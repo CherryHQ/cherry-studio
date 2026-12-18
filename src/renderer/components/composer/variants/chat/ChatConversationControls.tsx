@@ -3,8 +3,15 @@ import { useCallback, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Button, EmojiIcon } from '@cherrystudio/ui'
+import { AssistantAvatarImage } from '@renderer/components/Avatar/AssistantAvatarImage'
 import ModelAvatar from '@renderer/components/Avatar/ModelAvatar'
-import { getProviderDisplayName, ModelSelector, type ModelSelectorFilter } from '@renderer/components/ModelSelector'
+import { CherryCloudModelSelector as ModelSelector } from '@renderer/components/cherryCloud/CherryCloudModelSelector'
+import {
+  getProviderDisplayName,
+  type ModelSelectorAlign,
+  type ModelSelectorFilter
+} from '@renderer/components/ModelSelector'
+import { ModelSpeedControl, type ModelSpeedControlProps } from '@renderer/components/ModelSpeedControl'
 import { openResourceEditDialog } from '@renderer/components/resourceCatalog/dialogs/ResourceEditDialogEventHost'
 import { AssistantSelector } from '@renderer/components/resourceCatalog/selectors'
 import { getLeadingEmoji, getProviderDisplayNameById } from '@renderer/utils/naming'
@@ -18,13 +25,14 @@ import {
   COMPOSER_BELOW_SELECTOR_BUTTON_CLASS,
   COMPOSER_ICON_ONLY_LABEL_CLASS,
   COMPOSER_ICON_ONLY_SELECTOR_BUTTON_CLASS,
-  COMPOSER_SELECTOR_BUTTON_CLASS
+  COMPOSER_SELECTOR_BUTTON_CLASS,
+  COMPOSER_TOP_BAR_SHRINK_CLASS
 } from '../shared/ComposerControlScaffolding'
 
-export interface ChatConversationControlsProps {
-  assistantId: string | null
-  assistantName: string
-  assistantEmoji?: string
+const COMPOSER_COMPACT_MODEL_BUTTON_CLASS =
+  'h-7 shrink-0 gap-1.5 rounded-md px-1.5 text-xs text-muted-foreground hover:text-foreground focus-visible:text-foreground'
+
+export interface ChatModelControlProps {
   model?: Model
   modelPending?: boolean
   providers: Provider[]
@@ -34,8 +42,194 @@ export interface ChatConversationControlsProps {
   mentionedModelMultiSelectMode: boolean
   selectModelLabel: string
   useMentionedModelSelector?: boolean
+  side: 'top' | 'bottom'
+  align?: ModelSelectorAlign
+  compact?: boolean
+  iconOnly?: boolean
+  speedControl?: Omit<ModelSpeedControlProps, 'side'>
+  onModelSelect: (model: Model | undefined) => void
+  onMentionedModelsSelect: (models: Model[]) => void
+  onMentionedModelMultiSelectModeChange: (enabled: boolean) => void
+  onMentionedModelSelectorRestore: () => void
+}
+
+export function ChatModelControl({
+  model,
+  modelPending,
+  providers,
+  mentionedModels,
+  mentionedModelSelectorValue,
+  lockedMentionedModels,
+  mentionedModelMultiSelectMode,
+  selectModelLabel,
+  useMentionedModelSelector,
+  side,
+  align = 'start',
+  compact = false,
+  iconOnly = false,
+  speedControl,
+  onModelSelect,
+  onMentionedModelsSelect,
+  onMentionedModelMultiSelectModeChange,
+  onMentionedModelSelectorRestore
+}: ChatModelControlProps) {
+  const chatModelFilter = useCallback<ModelSelectorFilter>((candidate) => !isNonChatModel(candidate), [])
+  const triggerClassName = compact
+    ? COMPOSER_COMPACT_MODEL_BUTTON_CLASS
+    : side === 'bottom'
+      ? COMPOSER_BELOW_SELECTOR_BUTTON_CLASS
+      : COMPOSER_SELECTOR_BUTTON_CLASS
+  const shrinkClassName = !compact && side === 'bottom' && COMPOSER_TOP_BAR_SHRINK_CLASS
+  const modelTriggerClassName = cn(
+    triggerClassName,
+    iconOnly && model ? COMPOSER_ICON_ONLY_SELECTOR_BUTTON_CLASS : shrinkClassName
+  )
+  const modelLabelClassName = cn('truncate', iconOnly && model && COMPOSER_ICON_ONLY_LABEL_CLASS)
+  const isMentionedModelSelectorLocked = lockedMentionedModels.length > 1
+  const selectedMentionedModels = isMentionedModelSelectorLocked
+    ? lockedMentionedModels
+    : useMentionedModelSelector
+      ? mentionedModelSelectorValue
+      : mentionedModels
+  const mentionedModelTriggerClassName = cn(
+    triggerClassName,
+    iconOnly && selectedMentionedModels.length > 0 ? COMPOSER_ICON_ONLY_SELECTOR_BUTTON_CLASS : shrinkClassName
+  )
+  const modelProvider = model ? providers.find((provider) => provider.id === model.providerId) : undefined
+  const modelProviderName = model
+    ? modelProvider
+      ? getProviderDisplayName(modelProvider)
+      : getProviderDisplayNameById(model.providerId)
+    : undefined
+  const modelLabel = model ? `${model.name} | ${modelProviderName}` : selectModelLabel
+  const modelDisplayLabel = model ? (compact ? model.name : modelLabel) : selectModelLabel
+  const speedControlNode =
+    speedControl && !iconOnly ? (
+      <ModelSpeedControl {...speedControl} side={side} align={align} compact={compact} />
+    ) : null
+  const [mentionedModelSelectorOpen, setMentionedModelSelectorOpen] = useState(false)
+  const handleMentionedModelSelect = useCallback(
+    (nextModels: Model[]) => {
+      onMentionedModelsSelect(nextModels)
+    },
+    [onMentionedModelsSelect]
+  )
+  const handleMentionedModelMultiSelectModeChange = useCallback(
+    (nextEnabled: boolean) => {
+      onMentionedModelMultiSelectModeChange(nextEnabled)
+    },
+    [onMentionedModelMultiSelectModeChange]
+  )
+
+  if (useMentionedModelSelector && isMentionedModelSelectorLocked) {
+    return (
+      <SelectedModelsTrigger
+        className={mentionedModelTriggerClassName}
+        disabled
+        iconOnly={iconOnly}
+        compactLabel={compact}
+        popoverSide={side}
+        popoverAlign={align}
+        models={selectedMentionedModels}
+        assistantModel={model}
+        providers={providers}
+        fallbackLabel={selectModelLabel}
+        suppressSelectionPopover
+        onModelsChange={() => undefined}
+        onRestore={() => undefined}
+      />
+    )
+  }
+
+  if (useMentionedModelSelector) {
+    return (
+      <div className="inline-flex min-w-0 shrink-0 items-center gap-0.5">
+        <ModelSelector
+          allowPresentationSwitch
+          multiple
+          value={mentionedModelSelectorValue}
+          onSelect={handleMentionedModelSelect}
+          open={mentionedModelSelectorOpen}
+          onOpenChange={setMentionedModelSelectorOpen}
+          multiSelectMode={mentionedModelMultiSelectMode}
+          onMultiSelectModeChange={handleMentionedModelMultiSelectModeChange}
+          filter={chatModelFilter}
+          shortcut="chat.model.select"
+          side={side}
+          align={align}
+          mountStrategy="lazy-keep"
+          trigger={
+            <SelectedModelsTrigger
+              className={mentionedModelTriggerClassName}
+              disabled={modelPending}
+              iconOnly={iconOnly}
+              compactLabel={compact}
+              popoverSide={side}
+              popoverAlign={align}
+              models={selectedMentionedModels}
+              assistantModel={model}
+              providers={providers}
+              fallbackLabel={selectModelLabel}
+              suppressSelectionPopover={mentionedModelSelectorOpen}
+              onModelsChange={handleMentionedModelSelect}
+              onRestore={onMentionedModelSelectorRestore}
+            />
+          }
+        />
+        {speedControlNode}
+      </div>
+    )
+  }
+
+  return (
+    <div className="inline-flex min-w-0 shrink-0 items-center gap-0.5">
+      <ModelSelector
+        allowPresentationSwitch
+        multiple={false}
+        value={model}
+        onSelect={onModelSelect}
+        filter={chatModelFilter}
+        shortcut="chat.model.select"
+        side={side}
+        align={align}
+        mountStrategy="lazy-keep"
+        trigger={
+          <Button variant="ghost" size="sm" className={modelTriggerClassName} disabled={modelPending}>
+            {model ? <ModelAvatar model={model} size={compact ? 16 : 20} className="shrink-0" /> : null}
+            <span className={cn(compact ? 'max-w-40' : 'max-w-52', modelLabelClassName)} title={modelLabel}>
+              {modelDisplayLabel}
+            </span>
+            <ChevronDown
+              size={compact ? 13 : 14}
+              aria-hidden
+              className={cn('text-muted-foreground', iconOnly && model && 'hidden')}
+            />
+          </Button>
+        }
+      />
+      {speedControlNode}
+    </div>
+  )
+}
+
+export interface ChatConversationControlsProps {
+  assistantId: string | null
+  assistantName: string
+  assistantEmoji?: string
+  /** An uploaded avatar, shown instead of the emoji. */
+  assistantAvatarSrc?: string
+  model?: Model
+  modelPending?: boolean
+  providers: Provider[]
+  mentionedModels: Model[]
+  mentionedModelSelectorValue: Model[]
+  lockedMentionedModels: Model[]
+  mentionedModelMultiSelectMode: boolean
+  selectModelLabel: string
+  useMentionedModelSelector?: boolean
+  showModelControl?: boolean
   shouldAutoSelectCreatedAssistant: boolean
-  assistantTriggerAction?: 'select' | 'edit'
+  assistantTriggerAction?: 'select' | 'edit' | 'hidden'
   side: 'top' | 'bottom'
   iconOnly?: boolean
   onDialogCloseAutoFocus?: () => void
@@ -50,6 +244,7 @@ export function ChatConversationControls({
   assistantId,
   assistantName,
   assistantEmoji,
+  assistantAvatarSrc,
   model,
   modelPending,
   providers,
@@ -59,6 +254,7 @@ export function ChatConversationControls({
   mentionedModelMultiSelectMode,
   selectModelLabel,
   useMentionedModelSelector,
+  showModelControl = true,
   shouldAutoSelectCreatedAssistant,
   assistantTriggerAction = 'select',
   side,
@@ -71,47 +267,31 @@ export function ChatConversationControls({
   onMentionedModelSelectorRestore
 }: ChatConversationControlsProps) {
   const { t } = useTranslation()
-  const chatModelFilter = useCallback<ModelSelectorFilter>((candidate) => !isNonChatModel(candidate), [])
   const assistantIcon = assistantEmoji || getLeadingEmoji(assistantName)
   const triggerClassName = side === 'bottom' ? COMPOSER_BELOW_SELECTOR_BUTTON_CLASS : COMPOSER_SELECTOR_BUTTON_CLASS
-  const compactTriggerClassName = cn(triggerClassName, iconOnly && COMPOSER_ICON_ONLY_SELECTOR_BUTTON_CLASS)
-  const labelClassName = cn('truncate', iconOnly && COMPOSER_ICON_ONLY_LABEL_CLASS)
-  const modelTriggerClassName = cn(triggerClassName, iconOnly && model && COMPOSER_ICON_ONLY_SELECTOR_BUTTON_CLASS)
-  const modelLabelClassName = cn('truncate', iconOnly && model && COMPOSER_ICON_ONLY_LABEL_CLASS)
-  const isMentionedModelSelectorLocked = lockedMentionedModels.length > 1
-  const selectedMentionedModels = isMentionedModelSelectorLocked
-    ? lockedMentionedModels
-    : useMentionedModelSelector
-      ? mentionedModelSelectorValue
-      : mentionedModels
-  const mentionedModelTriggerClassName = cn(
+  // `side` is where menus open: the top bar's open downward.
+  const shrinkClassName = side === 'bottom' && COMPOSER_TOP_BAR_SHRINK_CLASS
+  const compactTriggerClassName = cn(
     triggerClassName,
-    iconOnly && selectedMentionedModels.length > 0 && COMPOSER_ICON_ONLY_SELECTOR_BUTTON_CLASS
+    iconOnly ? COMPOSER_ICON_ONLY_SELECTOR_BUTTON_CLASS : shrinkClassName
   )
-  const modelProvider = model ? providers.find((provider) => provider.id === model.providerId) : undefined
-  const modelProviderName = model
-    ? modelProvider
-      ? getProviderDisplayName(modelProvider)
-      : getProviderDisplayNameById(model.providerId)
-    : undefined
-  const modelLabel = model ? `${model.name} | ${modelProviderName}` : selectModelLabel
-  const [mentionedModelSelectorOpen, setMentionedModelSelectorOpen] = useState(false)
-  const handleMentionedModelSelect = useCallback(
-    (nextModels: Model[]) => {
-      onMentionedModelsSelect(nextModels)
-    },
-    [onMentionedModelsSelect]
-  )
-  const handleMentionedModelMultiSelectModeChange = useCallback(
-    (nextEnabled: boolean) => {
-      onMentionedModelMultiSelectModeChange(nextEnabled)
-    },
-    [onMentionedModelMultiSelectModeChange]
-  )
+  const labelClassName = cn('truncate', iconOnly && COMPOSER_ICON_ONLY_LABEL_CLASS)
   const handleAssistantEdit = useCallback(() => {
     if (!assistantId) return
     openResourceEditDialog({ kind: 'assistant', id: assistantId })
   }, [assistantId])
+
+  const assistantAvatar = (
+    <AssistantAvatarImage
+      src={assistantAvatarSrc}
+      alt=""
+      size={20}
+      className="max-w-none shrink-0 rounded-full object-cover"
+      fallback={
+        assistantIcon ? <EmojiIcon emoji={assistantIcon} size={20} /> : iconOnly ? <Bot size={16} aria-hidden /> : null
+      }
+    />
+  )
 
   const assistantTrigger = (
     <Button
@@ -121,9 +301,9 @@ export function ChatConversationControls({
       disabled={assistantTriggerAction === 'edit' && !assistantId}
       aria-label={assistantTriggerAction === 'edit' ? `${t('assistants.edit.title')}: ${assistantName}` : undefined}
       onClick={assistantTriggerAction === 'edit' ? handleAssistantEdit : undefined}>
-      {assistantIcon ? <EmojiIcon emoji={assistantIcon} size={20} /> : iconOnly ? <Bot size={16} aria-hidden /> : null}
+      {assistantAvatar}
       <span className={cn('max-w-40', labelClassName)}>{assistantName}</span>
-      {assistantTriggerAction === 'edit' ? null : (
+      {assistantTriggerAction === 'select' && (
         <ChevronDown size={14} aria-hidden className={cn('text-muted-foreground', iconOnly && 'hidden')} />
       )}
     </Button>
@@ -131,9 +311,8 @@ export function ChatConversationControls({
 
   return (
     <>
-      {assistantTriggerAction === 'edit' ? (
-        assistantTrigger
-      ) : (
+      {assistantTriggerAction === 'edit' && assistantTrigger}
+      {assistantTriggerAction === 'select' && (
         <AssistantSelector
           multi={false}
           value={assistantId}
@@ -146,73 +325,25 @@ export function ChatConversationControls({
           trigger={assistantTrigger}
         />
       )}
-      {useMentionedModelSelector && isMentionedModelSelectorLocked ? (
-        <SelectedModelsTrigger
-          className={mentionedModelTriggerClassName}
-          disabled
-          iconOnly={iconOnly}
-          models={selectedMentionedModels}
-          assistantModel={model}
+      {showModelControl ? (
+        <ChatModelControl
+          model={model}
+          modelPending={modelPending}
           providers={providers}
-          fallbackLabel={selectModelLabel}
-          suppressSelectionPopover
-          onModelsChange={() => undefined}
-          onRestore={() => undefined}
-        />
-      ) : useMentionedModelSelector ? (
-        <ModelSelector
-          multiple
-          value={mentionedModelSelectorValue}
-          onSelect={handleMentionedModelSelect}
-          open={mentionedModelSelectorOpen}
-          onOpenChange={setMentionedModelSelectorOpen}
-          multiSelectMode={mentionedModelMultiSelectMode}
-          onMultiSelectModeChange={handleMentionedModelMultiSelectModeChange}
-          filter={chatModelFilter}
-          shortcut="chat.model.select"
+          mentionedModels={mentionedModels}
+          mentionedModelSelectorValue={mentionedModelSelectorValue}
+          lockedMentionedModels={lockedMentionedModels}
+          mentionedModelMultiSelectMode={mentionedModelMultiSelectMode}
+          selectModelLabel={selectModelLabel}
+          useMentionedModelSelector={useMentionedModelSelector}
           side={side}
-          align="start"
-          mountStrategy="lazy-keep"
-          trigger={
-            <SelectedModelsTrigger
-              className={mentionedModelTriggerClassName}
-              disabled={modelPending}
-              iconOnly={iconOnly}
-              models={selectedMentionedModels}
-              assistantModel={model}
-              providers={providers}
-              fallbackLabel={selectModelLabel}
-              suppressSelectionPopover={mentionedModelSelectorOpen}
-              onModelsChange={handleMentionedModelSelect}
-              onRestore={onMentionedModelSelectorRestore}
-            />
-          }
+          iconOnly={iconOnly}
+          onModelSelect={onModelSelect}
+          onMentionedModelsSelect={onMentionedModelsSelect}
+          onMentionedModelMultiSelectModeChange={onMentionedModelMultiSelectModeChange}
+          onMentionedModelSelectorRestore={onMentionedModelSelectorRestore}
         />
-      ) : (
-        <ModelSelector
-          multiple={false}
-          value={model}
-          onSelect={onModelSelect}
-          filter={chatModelFilter}
-          shortcut="chat.model.select"
-          side={side}
-          align="start"
-          mountStrategy="lazy-keep"
-          trigger={
-            <Button variant="ghost" size="sm" className={modelTriggerClassName} disabled={modelPending}>
-              {model ? <ModelAvatar model={model} size={20} /> : null}
-              <span className={cn('max-w-52', modelLabelClassName)} title={modelLabel}>
-                {modelLabel}
-              </span>
-              <ChevronDown
-                size={14}
-                aria-hidden
-                className={cn('text-muted-foreground', iconOnly && model && 'hidden')}
-              />
-            </Button>
-          }
-        />
-      )}
+      ) : null}
     </>
   )
 }

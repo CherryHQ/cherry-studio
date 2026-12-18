@@ -1,6 +1,6 @@
 import type { Virtualizer } from '@tanstack/react-virtual'
-import type { CSSProperties, KeyboardEvent as ReactKeyboardEvent, ReactNode, Ref, RefObject } from 'react'
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import type { CSSProperties, FocusEvent, KeyboardEvent as ReactKeyboardEvent, ReactNode, Ref, RefObject } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef } from 'react'
 
 import {
   buildGroupedVirtualRows,
@@ -19,6 +19,7 @@ import {
   type ResourceListGroup,
   type ResourceListItemBase,
   type ResourceListSection,
+  useResourceList,
   useResourceListActions,
   useResourceListControlsState,
   useResourceListMeta,
@@ -26,17 +27,9 @@ import {
   useResourceListUiStore,
   useResourceListView
 } from './ResourceListContext'
-import {
-  GroupEmpty,
-  GroupHeader,
-  GroupShowMore,
-  ResourceListGroupHeaderContextMenuOwner,
-  SectionHeader
-} from './ResourceListGroups'
+import { GroupEmpty, GroupHeader, GroupShowMore, SectionHeader } from './ResourceListGroups'
 import { estimateResourceListDefaultRowSize, RESOURCE_LIST_DEFAULT_ROW_LAYOUT } from './resourceListLayout'
 
-const SCROLLBAR_AUTO_HIDE_DELAY = 1200
-const SCROLLBAR_FADE_STEP = 140
 const ITEM_ROW_CLASS = `flex w-full items-center py-[2px] ${RESOURCE_LIST_DEFAULT_ROW_LAYOUT.className}`
 const FIXED_ROW_CONTAINER_STYLE: CSSProperties = { height: RESOURCE_LIST_DEFAULT_ROW_LAYOUT.size }
 
@@ -47,28 +40,6 @@ function assignRef<T>(ref: Ref<T> | undefined, value: T | null) {
     return
   }
   ref.current = value
-}
-
-type ScrollbarStage = 'active' | 'fade-1' | 'fade-2' | 'fade-3' | 'idle'
-
-const SCROLLBAR_THUMB_CLASS_BY_STAGE: Record<ScrollbarStage, string> = {
-  active:
-    '[&::-webkit-scrollbar-thumb]:bg-[linear-gradient(180deg,var(--scrollbar-thumb)_0%,var(--scrollbar-thumb)_45%,color-mix(in_srgb,var(--scrollbar-thumb)_55%,transparent)_72%,transparent_100%)]',
-  'fade-1':
-    '[&::-webkit-scrollbar-thumb]:bg-[linear-gradient(180deg,color-mix(in_srgb,var(--scrollbar-thumb)_70%,transparent)_0%,color-mix(in_srgb,var(--scrollbar-thumb)_70%,transparent)_45%,color-mix(in_srgb,var(--scrollbar-thumb)_35%,transparent)_72%,transparent_100%)]',
-  'fade-2':
-    '[&::-webkit-scrollbar-thumb]:bg-[linear-gradient(180deg,color-mix(in_srgb,var(--scrollbar-thumb)_40%,transparent)_0%,color-mix(in_srgb,var(--scrollbar-thumb)_40%,transparent)_45%,color-mix(in_srgb,var(--scrollbar-thumb)_20%,transparent)_72%,transparent_100%)]',
-  'fade-3':
-    '[&::-webkit-scrollbar-thumb]:bg-[linear-gradient(180deg,color-mix(in_srgb,var(--scrollbar-thumb)_16%,transparent)_0%,color-mix(in_srgb,var(--scrollbar-thumb)_16%,transparent)_45%,color-mix(in_srgb,var(--scrollbar-thumb)_8%,transparent)_72%,transparent_100%)]',
-  idle: '[&::-webkit-scrollbar-thumb]:bg-[linear-gradient(180deg,transparent_0%,transparent_50%,transparent_100%)]'
-}
-
-const SCROLLBAR_COLOR_BY_STAGE: Record<ScrollbarStage, string> = {
-  active: 'var(--scrollbar-thumb) transparent',
-  'fade-1': 'color-mix(in srgb, var(--scrollbar-thumb) 70%, transparent) transparent',
-  'fade-2': 'color-mix(in srgb, var(--scrollbar-thumb) 40%, transparent) transparent',
-  'fade-3': 'color-mix(in srgb, var(--scrollbar-thumb) 16%, transparent) transparent',
-  idle: 'transparent transparent'
 }
 
 export type VirtualItemsProps<T extends ResourceListItemBase> = {
@@ -136,67 +107,34 @@ function isSectionVirtualGroup(group: ResourceListVirtualGroupData) {
   return group.__resourceListKind === 'section'
 }
 
-function useAutoHideScrollbar(delay = SCROLLBAR_AUTO_HIDE_DELAY) {
-  const [stage, setStage] = useState<ScrollbarStage>('idle')
-  const stageRef = useRef<ScrollbarStage>('idle')
-  const fadeStartAtRef = useRef(0)
-  const timeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+// Only the scrolling content runs behind the header. Keep the 12px track below it and clear of rows.
+const listScrollAreaClassName =
+  'mt-[calc(-1*var(--list-overlap,0px))] min-h-0 flex-1 [&>[data-slot=scroll-area-scrollbar]]:mt-[var(--list-overlap,0px)]'
 
-  const clearScrollingTimeout = useCallback(() => {
-    if (timeoutRef.current === null) return
+// Reserve the header overlap while letting the fade extend over the first visible row.
+const listHeaderFade = (
+  <div
+    aria-hidden
+    className={cn(
+      'pointer-events-none sticky top-0 z-10 -mr-3 -mb-6 -ml-1.5 h-[calc(var(--list-overlap,0px)+1.5rem)]',
+      'bg-linear-to-b from-background via-background/80 via-50% to-transparent',
+      'opacity-0 motion-safe:transition-opacity motion-safe:duration-75 [@container_scroll-state(scrollable:top)]:opacity-100',
+      'backdrop-blur-[0.3px]'
+    )}
+  />
+)
 
-    clearTimeout(timeoutRef.current)
-    timeoutRef.current = null
-  }, [])
-
-  const updateStage = useCallback((nextStage: ScrollbarStage) => {
-    if (stageRef.current === nextStage) return
-
-    stageRef.current = nextStage
-    setStage(nextStage)
-  }, [])
-
-  const scheduleNextStage = useCallback(
-    function scheduleNextStage(timeout: number) {
-      timeoutRef.current = setTimeout(() => {
-        timeoutRef.current = null
-        const remainingDelay = fadeStartAtRef.current - performance.now()
-        if (remainingDelay > 0) {
-          scheduleNextStage(remainingDelay)
-          return
-        }
-
-        if (stageRef.current === 'active') updateStage('fade-1')
-        else if (stageRef.current === 'fade-1') updateStage('fade-2')
-        else if (stageRef.current === 'fade-2') updateStage('fade-3')
-        else if (stageRef.current === 'fade-3') updateStage('idle')
-
-        if (stageRef.current !== 'idle') scheduleNextStage(SCROLLBAR_FADE_STEP)
-      }, timeout)
-    },
-    [updateStage]
-  )
-
-  const handleScroll = useCallback(() => {
-    fadeStartAtRef.current = performance.now() + delay
-    updateStage('active')
-    // Keep one deadline-driven timer alive so a scroll burst only updates the deadline.
-    if (timeoutRef.current === null) scheduleNextStage(delay)
-  }, [delay, scheduleNextStage, updateStage])
-
-  useEffect(() => clearScrollingTimeout, [clearScrollingTimeout])
-
-  return { stage, handleScroll }
-}
-
-function getListViewportClassName(stage: ScrollbarStage, className?: string) {
+function getListViewportClassName() {
   return cn(
-    '-mr-2 min-h-0 flex-1 overflow-auto py-1.5 pt-0.5! pr-2 [contain:layout_paint] [scrollbar-gutter:stable]',
-    '[&[data-virtual-scrolling=true]_[data-index]]:pointer-events-none!',
-    '[&::-webkit-scrollbar-thumb:hover]:bg-[var(--scrollbar-thumb-hover)]',
-    '[&::-webkit-scrollbar-thumb]:transition-[background] [&::-webkit-scrollbar-thumb]:duration-150 [&::-webkit-scrollbar-thumb]:ease-out',
-    SCROLLBAR_THUMB_CLASS_BY_STAGE[stage],
-    className
+    // The active option shows focus for the listbox. Without one, such as when its group is collapsed,
+    // the listbox draws its own halo.
+    'rounded-lg -outline-offset-3 scroll-pt-[calc(var(--list-overlap,0px)+3px)] [contain:layout_paint] [container-type:scroll-state] [&[aria-activedescendant]]:outline-none',
+    // Sortable row shells take focus, so their halo follows the row radius.
+    '[&_[aria-roledescription=draggable]]:rounded-lg',
+    '[&>div>div>[data-index]]:transition-transform [&>div>div>[data-index]]:duration-200 [&>div>div>[data-index]]:ease-out',
+    'motion-reduce:[&>div>div>[data-index]]:transition-none [&[data-virtual-scrolling=true]>div>div>[data-index]]:transition-none',
+    '[&:has([data-dragging=true])>div>div>[data-index]]:transition-none',
+    '[&[data-virtual-scrolling=true]_[data-index]]:pointer-events-none!'
   )
 }
 
@@ -396,6 +334,15 @@ function useResourceListListboxNavigation<T extends ResourceListItemBase>({
     [actions, getItemId, scrollItemIntoView, virtualItems]
   )
 
+  const handleListboxFocus = useCallback(
+    (event: FocusEvent<HTMLDivElement>) => {
+      if (event.target !== event.currentTarget || !event.currentTarget.matches(':focus-visible')) return
+      const activeId = getActiveItemId()
+      if (activeId) scrollItemIntoView(activeId)
+    },
+    [getActiveItemId, scrollItemIntoView]
+  )
+
   const handleListboxKeyDown = useCallback(
     (event: ReactKeyboardEvent<HTMLDivElement>) => {
       if (event.defaultPrevented || event.target !== event.currentTarget || event.nativeEvent.isComposing) return
@@ -431,7 +378,7 @@ function useResourceListListboxNavigation<T extends ResourceListItemBase>({
     [actions, getActiveItemId, getCurrentVirtualItemIndex, moveActiveItem, virtualItems.length]
   )
 
-  return { handleListboxKeyDown }
+  return { handleListboxFocus, handleListboxKeyDown }
 }
 
 function useRevealRequestScroll<T extends ResourceListItemBase>(
@@ -542,15 +489,13 @@ export function VirtualItems<T extends ResourceListItemBase>({
   const virtualRows = useMemo(() => buildGroupedVirtualRows(groups, true, true), [groups])
   const virtualListRef = useRef<DynamicVirtualListRef>(null)
   const listboxRef = useRef<HTMLDivElement>(null)
-  const { stage, handleScroll } = useAutoHideScrollbar()
-  const { handleListboxKeyDown } = useResourceListListboxNavigation({
+  const { handleListboxFocus, handleListboxKeyDown } = useResourceListListboxNavigation({
     getItemId,
     groups,
     listboxRef,
     virtualListRef,
     virtualRows
   })
-  const isScrolling = stage !== 'idle'
   const itemContainerStyle =
     estimateItemSize === estimateResourceListDefaultRowSize ? FIXED_ROW_CONTAINER_STYLE : undefined
   const estimateVirtualItemSize = useCallback(
@@ -598,33 +543,37 @@ export function VirtualItems<T extends ResourceListItemBase>({
   useRevealRequestScroll(getItemId, groups, revealRequest, virtualListRef)
 
   return (
-    <ResourceListGroupHeaderContextMenuOwner>
-      <GroupedVirtualList
-        ref={virtualListRef}
-        scrollElementRef={setScrollElementRef}
-        role="listbox"
-        groups={groups}
-        className={getListViewportClassName(stage, className)}
-        scrollerProps={{
-          'data-scrolling': isScrolling ? 'true' : 'false',
-          'aria-label': ariaLabel,
-          onKeyDown: handleListboxKeyDown,
-          tabIndex: 0
-        }}
-        scrollerStyle={{ scrollbarColor: SCROLLBAR_COLOR_BY_STAGE[stage] }}
-        getItemKey={getVirtualRowKey}
-        itemContainerStyle={itemContainerStyle}
-        onChange={handleVirtualizerChange}
-        onScroll={handleScroll}
-        overscan={6}
-        estimateGroupHeaderSize={estimateResourceListChromeSize}
-        estimateItemSize={estimateVirtualItemSize}
-        estimateGroupFooterSize={estimateResourceListChromeSize}
-        renderGroupHeader={renderResourceListGroupHeader}
-        renderItem={renderVirtualItem}
-        renderGroupFooter={renderGroupFooter}
-      />
-    </ResourceListGroupHeaderContextMenuOwner>
+    <GroupedVirtualList
+      ref={virtualListRef}
+      scrollElementRef={setScrollElementRef}
+      role="listbox"
+      groups={groups}
+      className={getListViewportClassName()}
+      contentProps={{ className: cn('pt-0.5 pr-3 pb-1.5 pl-1.5', className) }}
+      header={listHeaderFade}
+      scrollerProps={{
+        'aria-label': ariaLabel,
+        onFocus: handleListboxFocus,
+        onKeyDown: handleListboxKeyDown,
+        tabIndex: 0
+      }}
+      scrollAreaClassName={listScrollAreaClassName}
+      // The virtualizer ignores CSS scroll-padding, so arrow-key scrolling needs room for the header and focus halo.
+      scrollPaddingStart={32 + 3}
+      scrollPaddingEnd={3}
+      autoHideScrollbar
+      scrollHideDelay={1200}
+      getItemKey={getVirtualRowKey}
+      itemContainerStyle={itemContainerStyle}
+      onChange={handleVirtualizerChange}
+      overscan={6}
+      estimateGroupHeaderSize={estimateResourceListChromeSize}
+      estimateItemSize={estimateVirtualItemSize}
+      estimateGroupFooterSize={estimateResourceListChromeSize}
+      renderGroupHeader={renderResourceListGroupHeader}
+      renderItem={renderVirtualItem}
+      renderGroupFooter={renderGroupFooter}
+    />
   )
 }
 
@@ -644,6 +593,11 @@ export function VirtualDraggableItems<T extends ResourceListItemBase>({
 }: VirtualDraggableItemsProps<T>) {
   const actions = useResourceListActions()
   const meta = useResourceListMeta<T>()
+  const { state } = useResourceList<T>()
+  // While any row is being renamed, its input owns Space/Enter (including IME
+  // composition keys). Disable drags list-wide so a bubbled key can never start
+  // a keyboard drag and leave a stuck DragOverlay (#18700).
+  const isRenaming = state.renamingId !== null
   const {
     canDragGroup: canDragGroupMeta,
     canDragItem: canDragItemMeta,
@@ -660,15 +614,13 @@ export function VirtualDraggableItems<T extends ResourceListItemBase>({
   const virtualRows = useMemo(() => buildGroupedVirtualRows(groups, true, true), [groups])
   const virtualListRef = useRef<DynamicVirtualListRef>(null)
   const listboxRef = useRef<HTMLDivElement>(null)
-  const { stage, handleScroll } = useAutoHideScrollbar()
-  const { handleListboxKeyDown } = useResourceListListboxNavigation({
+  const { handleListboxFocus, handleListboxKeyDown } = useResourceListListboxNavigation({
     getItemId,
     groups,
     listboxRef,
     virtualListRef,
     virtualRows
   })
-  const isScrolling = stage !== 'idle'
   const itemContainerStyle =
     estimateItemSize === estimateResourceListDefaultRowSize ? FIXED_ROW_CONTAINER_STYLE : undefined
   const getGroupId = useCallback((group: ResourceListVirtualGroupData) => group.id, [])
@@ -715,13 +667,14 @@ export function VirtualDraggableItems<T extends ResourceListItemBase>({
   )
   const canDragGroup = useCallback(
     (group: ResourceListVirtualGroupData, groupIndex: number) => {
+      if (isRenaming) return false
       if (isSectionVirtualGroup(group)) {
         return canDragGroupMeta?.(group, groupIndex) ?? false
       }
 
       return canDragGroupMeta?.(group, groupIndex) ?? true
     },
-    [canDragGroupMeta]
+    [canDragGroupMeta, isRenaming]
   )
   const canDragVirtualItem = useCallback(
     (
@@ -730,15 +683,19 @@ export function VirtualDraggableItems<T extends ResourceListItemBase>({
       group: ResourceListVirtualGroupData,
       groupIndex: number,
       itemIndexInGroup: number
-    ) =>
-      canDragItemMeta?.({
-        item: virtualItem.item,
-        itemIndex: virtualItem.itemIndex,
-        group,
-        groupIndex,
-        itemIndexInGroup
-      }) ?? true,
-    [canDragItemMeta]
+    ) => {
+      if (isRenaming) return false
+      return (
+        canDragItemMeta?.({
+          item: virtualItem.item,
+          itemIndex: virtualItem.itemIndex,
+          group,
+          groupIndex,
+          itemIndexInGroup
+        }) ?? true
+      )
+    },
+    [canDragItemMeta, isRenaming]
   )
   const canDropGroup = useCallback(
     (payload: {
@@ -841,41 +798,45 @@ export function VirtualDraggableItems<T extends ResourceListItemBase>({
   useRevealRequestScroll(getItemId, groups, revealRequest, virtualListRef)
 
   return (
-    <ResourceListGroupHeaderContextMenuOwner>
-      <GroupedSortableVirtualList
-        ref={virtualListRef}
-        scrollElementRef={setScrollElementRef}
-        role="listbox"
-        groups={groups}
-        className={getListViewportClassName(stage, className)}
-        scrollerProps={{
-          'data-scrolling': isScrolling ? 'true' : 'false',
-          'aria-label': ariaLabel,
-          onKeyDown: handleListboxKeyDown,
-          tabIndex: 0
-        }}
-        scrollerStyle={{ scrollbarColor: SCROLLBAR_COLOR_BY_STAGE[stage] }}
-        getItemKey={getVirtualRowKey}
-        itemContainerStyle={itemContainerStyle}
-        onChange={handleVirtualizerChange}
-        onScroll={handleScroll}
-        overscan={6}
-        getGroupId={getGroupId}
-        getGroupBoundaryId={getGroupBoundaryId}
-        getItemId={getVirtualItemId}
-        dragCapabilities={dragCapabilities}
-        estimateGroupHeaderSize={estimateResourceListChromeSize}
-        estimateItemSize={estimateVirtualItemSize}
-        estimateGroupFooterSize={estimateResourceListChromeSize}
-        canDragGroup={canDragGroup}
-        canDragItem={canDragVirtualItem}
-        canDropGroup={canDropGroup}
-        canDropItem={canDropVirtualItem}
-        onDragEnd={handleGroupedDragEnd}
-        renderGroupHeader={renderResourceListGroupHeader}
-        renderItem={renderVirtualItem}
-        renderGroupFooter={renderGroupFooter}
-      />
-    </ResourceListGroupHeaderContextMenuOwner>
+    <GroupedSortableVirtualList
+      ref={virtualListRef}
+      scrollElementRef={setScrollElementRef}
+      role="listbox"
+      groups={groups}
+      className={getListViewportClassName()}
+      contentProps={{ className: cn('pt-0.5 pr-3 pb-1.5 pl-1.5', className) }}
+      header={listHeaderFade}
+      scrollerProps={{
+        'aria-label': ariaLabel,
+        onFocus: handleListboxFocus,
+        onKeyDown: handleListboxKeyDown,
+        tabIndex: 0
+      }}
+      scrollAreaClassName={listScrollAreaClassName}
+      // The virtualizer ignores CSS scroll-padding, so arrow-key scrolling needs room for the header and focus halo.
+      scrollPaddingStart={32 + 3}
+      scrollPaddingEnd={3}
+      autoHideScrollbar
+      scrollHideDelay={1200}
+      getItemKey={getVirtualRowKey}
+      itemContainerStyle={itemContainerStyle}
+      onChange={handleVirtualizerChange}
+      overscan={6}
+      getGroupId={getGroupId}
+      getGroupBoundaryId={getGroupBoundaryId}
+      getItemId={getVirtualItemId}
+      dragCapabilities={dragCapabilities}
+      estimateGroupHeaderSize={estimateResourceListChromeSize}
+      estimateItemSize={estimateVirtualItemSize}
+      estimateGroupFooterSize={estimateResourceListChromeSize}
+      canDragGroup={canDragGroup}
+      canDragItem={canDragVirtualItem}
+      canDropGroup={canDropGroup}
+      canDropItem={canDropVirtualItem}
+      onDragEnd={handleGroupedDragEnd}
+      renderGroupHeader={renderResourceListGroupHeader}
+      renderItem={renderVirtualItem}
+      renderGroupFooter={renderGroupFooter}
+    />
   )
 }

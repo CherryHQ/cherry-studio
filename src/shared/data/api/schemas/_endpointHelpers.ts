@@ -17,7 +17,7 @@
  * Future extension point:
  * Resources supporting scoped ordering can define resource-specific request
  * schemas and service predicates while reusing these scope-agnostic anchors.
- * See `docs/references/data/data-ordering-guide.md` for the extension story.
+ * See `docs/dev/references/data/data-ordering-guide.md` for the extension story.
  */
 
 import * as z from 'zod'
@@ -77,9 +77,9 @@ export type OrderBatchRequest = z.infer<typeof OrderBatchRequestSchema>
  *   } & OrderEndpoints<'/mini-apps'>
  *
  * Resources whose item id can contain `/` pass a greedy token as the second
- * argument, mirroring their existing row-level route:
+ * argument, and a separate namespace to avoid shadowing the greedy row route:
  *
- *   } & OrderEndpoints<'/models', 'uniqueModelId*'>
+ *   } & OrderEndpoints<'/models', 'uniqueModelId*', '/models:reorder/:uniqueModelId*'>
  *   // the single-item route gains a greedy tail and keeps `uniqueModelId` as
  *   // the request param name
  *
@@ -96,8 +96,12 @@ export type OrderBatchRequest = z.infer<typeof OrderBatchRequestSchema>
 /** Strip the greedy `*` suffix to get the request-param name (`a*` -> `a`). */
 type OrderIdParamName<TParam extends string> = TParam extends `${infer TName}*` ? TName : TParam
 
-export type OrderEndpoints<TRes extends string, TIdParam extends string = 'id'> = {
-  [P in `${TRes}/:${TIdParam}/order`]: {
+export type OrderEndpoints<
+  TRes extends string,
+  TIdParam extends string = 'id',
+  TItemRoute extends string = `${TRes}/:${TIdParam}/order`
+> = {
+  [P in TItemRoute]: {
     PATCH: {
       params: Record<OrderIdParamName<TIdParam>, string>
       body: OrderRequest

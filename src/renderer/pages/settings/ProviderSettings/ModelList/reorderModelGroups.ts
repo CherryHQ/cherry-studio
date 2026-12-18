@@ -1,6 +1,6 @@
 import type { Model } from '@shared/data/types/model'
 
-import { groupModels } from './modelListDerivedState'
+import { groupModelEntries } from './modelListDerivedState'
 
 /**
  * Move a whole group of models as a block inside the provider's full list.
@@ -18,7 +18,7 @@ import { groupModels } from './modelListDerivedState'
  * downward drag lands above the target and the row jumps back on the next
  * paint.
  *
- * Both id sets are derived with `groupModels` so the blocks match the grouping
+ * Both id sets are derived with `groupModelEntries` so the blocks match the grouping
  * the list actually renders — a group can be wider on screen than the visible
  * rows suggest.
  */
@@ -37,9 +37,9 @@ export function reorderModelGroups({
 }): readonly Model[] {
   if (activeGroupName === overGroupName) return models
 
-  const groups = groupModels(models, true, { preferModelGroup: true })
-  const activeIds = new Set((groups[activeGroupName] ?? []).map((model) => model.id))
-  const overIds = new Set((groups[overGroupName] ?? []).map((model) => model.id))
+  const groups = new Map(groupModelEntries(models, true, { preferModelGroup: true }))
+  const activeIds = new Set((groups.get(activeGroupName) ?? []).map((model) => model.id))
+  const overIds = new Set((groups.get(overGroupName) ?? []).map((model) => model.id))
 
   const moving = models.filter((model) => activeIds.has(model.id))
   if (moving.length === 0) return models

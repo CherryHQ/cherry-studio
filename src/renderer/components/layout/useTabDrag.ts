@@ -1,14 +1,16 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 
+import { loggerService } from '@logger'
 import type { Tab } from '@renderer/hooks/tab'
 import { ipcApi } from '@renderer/ipc'
 import { IpcChannel } from '@shared/IpcChannel'
 
 import { applyHorizontalRubberBandTranslateX } from './tabDragRubberBand'
 
+const logger = loggerService.withContext('useTabDrag')
+
 const DRAG_THRESHOLD = 5
 const DETACH_THRESHOLD = 30
-const TAB_GAP = 6
 const TAB_DRAG_SAFE_INSET = 16
 
 type DragMode = 'pending' | 'reorder' | 'detach'
@@ -21,9 +23,17 @@ const getElementLayoutRect = (element: HTMLElement): HorizontalRect => {
   return { left: rect.left - translateX, width: rect.width }
 }
 
-const getRightInsetWidth = (boundaryRect: DOMRectReadOnly | null, insetElement: HTMLElement | null): number => {
-  if (!boundaryRect || !insetElement) return 0
-  return Math.max(0, boundaryRect.right - insetElement.getBoundingClientRect().left) + TAB_GAP
+const measureTabStrip = (strip: HTMLElement | null, insetElement: HTMLElement | null) => {
+  if (!strip) return null
+  const rect = strip.getBoundingClientRect()
+  const style = window.getComputedStyle(strip)
+  const gap = Number.parseFloat(style.columnGap) || 0
+  return {
+    rect,
+    gap,
+    leftInsetWidth: Number.parseFloat(style.paddingLeft) || 0,
+    rightInsetWidth: insetElement ? Math.max(0, rect.right - insetElement.getBoundingClientRect().left) + gap : 0
+  }
 }
 
 interface DragState {
@@ -41,9 +51,8 @@ interface DragRuntimeState {
   detachedCreated: boolean
   tabClosed: boolean
   originalRects: Map<string, HorizontalRect>
-  boundaryRect: DOMRectReadOnly | null
-  leftInsetWidth: number
-  rightInsetWidth: number
+  strip: ReturnType<typeof measureTabStrip>
+  pinnedGap: number
   grabOffsetX: number
   grabOffsetY: number
 }
@@ -96,9 +105,8 @@ export function useTabDrag({
     detachedCreated: false,
     tabClosed: false,
     originalRects: new Map<string, HorizontalRect>(),
-    boundaryRect: null,
-    leftInsetWidth: 0,
-    rightInsetWidth: 0,
+    strip: null,
+    pinnedGap: 0,
     grabOffsetX: 0,
     grabOffsetY: 0
   })
@@ -152,15 +160,15 @@ export function useTabDrag({
       if (tabId === dragState.tabId) {
         const translateX = dragRef.current.currentX - dragRef.current.startX
         const draggedRect = dragRef.current.originalRects.get(tabId)
-        const { boundaryRect, leftInsetWidth, rightInsetWidth } = dragRef.current
+        const { strip } = dragRef.current
 
-        if (!draggedRect || !boundaryRect) {
+        if (!draggedRect || !strip) {
           return translateX
         }
 
-        return applyHorizontalRubberBandTranslateX(translateX, draggedRect, boundaryRect, {
-          physicalLeftInset: leftInsetWidth,
-          physicalRightInset: rightInsetWidth,
+        return applyHorizontalRubberBandTranslateX(translateX, draggedRect, strip.rect, {
+          physicalLeftInset: strip.leftInsetWidth,
+          physicalRightInset: strip.rightInsetWidth,
           leftInset: TAB_DRAG_SAFE_INSET,
           rightInset: TAB_DRAG_SAFE_INSET
         })
@@ -168,7 +176,8 @@ export function useTabDrag({
 
       const draggedRect = dragRef.current.originalRects.get(dragState.tabId)
       if (!draggedRect) return 0
-      const draggedWidth = draggedRect.width + TAB_GAP
+      const { pinnedGap, strip } = dragRef.current
+      const draggedWidth = draggedRect.width + (tabType === 'pinned' ? pinnedGap : (strip?.gap ?? 0))
 
       if (draggedIndex < insertIndex) {
         if (currentIndex > draggedIndex && currentIndex < insertIndex) return -draggedWidth
@@ -189,12 +198,9 @@ export function useTabDrag({
 
       const list = tabType === 'pinned' ? pinnedTabs : normalTabs
       const index = list.findIndex((t) => t.id === tab.id)
-      const tabList = tabListRef.current
-      const leftInsetWidth = tabList ? Number.parseFloat(window.getComputedStyle(tabList).paddingLeft) || 0 : 0
-      const boundaryRect = tabList?.getBoundingClientRect() ?? null
-      const rightInsetWidth = getRightInsetWidth(boundaryRect, rightInsetRef.current)
 
       const target = e.currentTarget as HTMLElement
+      const pinnedGroup = tabType === 'pinned' ? target.parentElement : null
       target.setPointerCapture(e.pointerId)
 
       // Store original positions of all tabs
@@ -216,9 +222,8 @@ export function useTabDrag({
         detachedCreated: false,
         tabClosed: false,
         originalRects,
-        boundaryRect,
-        leftInsetWidth,
-        rightInsetWidth,
+        strip: measureTabStrip(tabListRef.current, rightInsetRef.current),
+        pinnedGap: pinnedGroup ? Number.parseFloat(window.getComputedStyle(pinnedGroup).columnGap) || 0 : 0,
         grabOffsetX: e.screenX - window.screenX,
         grabOffsetY: e.screenY - window.screenY
       }
@@ -250,16 +255,11 @@ export function useTabDrag({
 
       dragRef.current.currentX = e.clientX
       // Refresh live geometry so resizing and sticky-button changes do not leave stale drag bounds.
-      const liveTabList = tabListRef.current
-      if (liveTabList) {
-        dragRef.current.boundaryRect = liveTabList.getBoundingClientRect()
-        dragRef.current.leftInsetWidth = Number.parseFloat(window.getComputedStyle(liveTabList).paddingLeft) || 0
-      }
+      dragRef.current.strip = measureTabStrip(tabListRef.current, rightInsetRef.current)
       const draggedElement = tabRefs.current.get(dragState.tabId)
       if (draggedElement) {
         dragRef.current.originalRects.set(dragState.tabId, getElementLayoutRect(draggedElement))
       }
-      dragRef.current.rightInsetWidth = getRightInsetWidth(dragRef.current.boundaryRect, rightInsetRef.current)
       const deltaX = e.clientX - dragRef.current.startX
       const deltaY = e.clientY - dragRef.current.startY
 
@@ -293,14 +293,22 @@ export function useTabDrag({
           const allTabs = [...pinnedTabs, ...normalTabs]
           const tab = allTabs.find((t) => t.id === dragState.tabId)
           if (tab) {
-            void ipcApi.request('tab.detach', {
-              ...tab,
-              x: e.screenX - 400,
-              y: e.screenY - 20
-            })
+            const drag = dragRef.current
+            void ipcApi
+              .request('tab.detach', {
+                ...tab,
+                x: e.screenX - 400,
+                y: e.screenY - 20
+              })
+              .then(() => {
+                closeTab(tab.id)
+                drag.tabClosed = true
+              })
+              .catch((error) => {
+                logger.error('Tab detach failed', error)
+                if (dragRef.current === drag) setDragState(null)
+              })
             dragRef.current.detachedCreated = true
-            closeTab(dragState.tabId)
-            dragRef.current.tabClosed = true
             didDragRef.current = true
           }
         } else if (!dragRef.current.tabClosed) {
@@ -335,11 +343,7 @@ export function useTabDrag({
       // key off the ref that the detach branch sets synchronously.
       const detaching = dragState.mode === 'detach' || dragRef.current.detachedCreated
       if (detaching) {
-        if (!dragRef.current.tabClosed && dragRef.current.tabType === 'normal') {
-          closeTab(dragState.tabId)
-        }
-        // A fast drop can beat the pointermoves that position the fresh sub-window
-        // (SubWindowService keeps position-aware windows hidden until a move shows them).
+        // Send the final position even when no further pointermove follows the detach.
         if (dragRef.current.detachedCreated) {
           window.electron.ipcRenderer.send(IpcChannel.Tab_MoveWindow, {
             tabId: dragState.tabId,

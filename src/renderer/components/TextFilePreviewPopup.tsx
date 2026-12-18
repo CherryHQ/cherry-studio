@@ -1,7 +1,9 @@
-import { CodeEditor, Dialog, DialogContent, DialogHeader, DialogTitle } from '@cherrystudio/ui'
-import { usePreference } from '@data/hooks/usePreference'
-import { useCmTheme } from '@renderer/hooks/useCodeStyle'
+import { lazy, Suspense } from 'react'
+
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@cherrystudio/ui'
 import { createPopup, type PopupInjectedProps } from '@renderer/services/popup'
+
+const FileEditor = lazy(() => import('@renderer/components/FileEditor'))
 
 interface OwnProps {
   text: string
@@ -12,32 +14,23 @@ interface OwnProps {
 type Props = OwnProps & PopupInjectedProps<void>
 
 const PopupContainer: React.FC<Props> = ({ text, title, extension, open, resolve }) => {
-  const [fontSize] = usePreference('chat.message.font_size')
-  const activeCmTheme = useCmTheme(open && extension !== undefined)
-
   return (
     <Dialog open={open} onOpenChange={(nextOpen) => !nextOpen && resolve()}>
-      <DialogContent className="h-[80vh] max-h-[calc(100vh-2rem)] max-w-[700px] grid-rows-[auto_minmax(0,1fr)] overflow-hidden rounded-[20px] p-0 sm:max-w-[700px]">
-        <DialogHeader className="px-6 pt-6">
-          <DialogTitle>{title}</DialogTitle>
+      <DialogContent className="h-[80dvh] max-h-[calc(100dvh-2rem)] grid-rows-[auto_minmax(0,1fr)] gap-0 overflow-hidden p-0 sm:max-w-[700px]">
+        <DialogHeader className="border-b border-border-subtle pt-5 pr-14 pb-4 pl-5">
+          <DialogTitle title={title} className="truncate">
+            {title}
+          </DialogTitle>
         </DialogHeader>
         <div className="min-h-0 overflow-hidden">
           {extension !== undefined ? (
-            <CodeEditor
-              className="[&_.cm-line]:cursor-text"
-              theme={activeCmTheme}
-              fontSize={fontSize - 1}
-              readOnly={true}
-              expanded={false}
-              height="100%"
-              value={text}
-              language={extension}
-              options={{
-                keymap: true
-              }}
-            />
+            <Suspense fallback={null}>
+              <FileEditor className="h-full" readOnly value={text} fileName={`${title}.${extension}`} />
+            </Suspense>
           ) : (
-            <div className="h-full cursor-text overflow-auto p-4 text-sm whitespace-pre text-foreground">{text}</div>
+            <div className="h-full cursor-text overflow-auto px-5 py-4 text-sm whitespace-pre text-foreground">
+              {text}
+            </div>
           )}
         </div>
       </DialogContent>

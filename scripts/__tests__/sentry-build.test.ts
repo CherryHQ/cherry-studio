@@ -7,7 +7,7 @@ import { parse } from 'yaml'
 import { resolveSentryBuildSettings } from '../../electron.vite.config'
 
 const projectRoot = path.join(import.meta.dirname, '..', '..')
-const workflowFiles = ['release.yml', 'nightly-build.yml', 'preview-release.yml', 'sync-to-gitcode.yml']
+const workflowFiles = ['release.yml', 'nightly-build.yml', 'preview-release.yml']
 
 describe('Sentry production build', () => {
   afterEach(() => {
@@ -35,7 +35,7 @@ describe('Sentry production build', () => {
   it('keeps source-map upload opt-in in ordinary build commands', () => {
     const { scripts } = JSON.parse(readFileSync(path.join(projectRoot, 'package.json'), 'utf8'))
 
-    for (const command of ['build', 'build:cn']) {
+    for (const command of ['build', 'build:release']) {
       expect(scripts[command]).not.toContain('SENTRY_SOURCE_MAP_UPLOAD')
     }
   })

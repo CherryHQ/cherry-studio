@@ -1,0 +1,152 @@
+import { cleanup, render, screen } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { type ComponentProps, useState } from 'react'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+
+import type * as Ui from '@cherrystudio/ui'
+
+import { AvatarPicker } from '../AvatarPicker'
+
+vi.mock('@cherrystudio/ui', async (original) => original<typeof Ui>())
+vi.mock('react-i18next', () => ({
+  useTranslation: () => ({
+    t: (key: string) =>
+      (
+        ({
+          'library.config.dialogs.create.avatar_random': 'Random avatar',
+          'library.config.dialogs.create.avatar_upload': 'Upload image'
+        }) as Record<string, string>
+      )[key] ?? key
+  })
+}))
+vi.mock('@renderer/components/EmojiPicker', () => ({
+  EmojiPicker: ({ onEmojiClick }: { onEmojiClick: (emoji: string) => void }) => (
+    <button type="button" onClick={() => onEmojiClick('🎓')}>
+      Graduation cap
+    </button>
+  )
+}))
+
+type Callbacks = Pick<ComponentProps<typeof AvatarPicker>, 'onEmojiChange' | 'onUpload' | 'onReset'>
+
+/** Holds the emoji like a real caller, so each 🎲 roll starts from the last one. */
+function Host(callbacks: Callbacks) {
+  const [open, setOpen] = useState(false)
+  const [emoji, setEmoji] = useState('🦊')
+  return (
+    <AvatarPicker
+      {...callbacks}
+      emoji={emoji}
+      onEmojiChange={(next) => {
+        setEmoji(next)
+        callbacks.onEmojiChange(next)
+      }}
+      open={open}
+      onOpenChange={setOpen}
+      ariaLabel="Choose avatar"
+      portalContainer={null}
+    />
+  )
+}
+
+function renderHost() {
+  const callbacks = { onEmojiChange: vi.fn(), onUpload: vi.fn(), onReset: vi.fn() }
+  render(<Host {...callbacks} />)
+  return callbacks
+}
+
+afterEach(() => {
+  cleanup()
+})
+
+describe('AvatarPicker', () => {
+  it('rolls a different emoji on every 🎲 and stays open for another roll', async () => {
+    const user = userEvent.setup()
+    const { onEmojiChange } = renderHost()
+    await user.click(screen.getByRole('button', { name: 'Choose avatar' }))
+
+    for (let i = 0; i < 20; i++) await user.click(screen.getByRole('button', { name: 'Random avatar' }))
+
+    expect(onEmojiChange).toHaveBeenCalledTimes(20)
+    let previous = '🦊'
+    for (const [emoji] of onEmojiChange.mock.calls) {
+      expect(emoji).not.toBe(previous)
+      expect(emoji).toMatch(/\p{Extended_Pictographic}/u)
+      previous = emoji
+    }
+    expect(screen.getByRole('button', { name: 'Random avatar' })).toBeVisible()
+  })
+
+  it('uploads from the header and closes on an emoji pick', async () => {
+    const user = userEvent.setup()
+    const { onEmojiChange, onUpload } = renderHost()
+    const file = new File(['image'], 'avatar.png', { type: 'image/png' })
+    await user.click(screen.getByRole('button', { name: 'Choose avatar' }))
+
+    const input = screen.getByLabelText('Upload image', { selector: 'input' })
+    const openFileDialog = vi.spyOn(input, 'click')
+    await user.click(screen.getByRole('button', { name: 'Upload image' }))
+    expect(openFileDialog).toHaveBeenCalledOnce()
+    await user.upload(input, file)
+    expect(onUpload).toHaveBeenCalledWith(file)
+
+    await user.click(screen.getByRole('button', { name: 'Graduation cap' }))
+    expect(onEmojiChange).toHaveBeenCalledWith('🎓')
+    expect(screen.queryByRole('button', { name: 'Upload image' })).not.toBeInTheDocument()
+  })
+
+  it('keeps fixed w-80 popover width across Avatar and Emoji tabs and supports bottom color swatches', async () => {
+    const user = userEvent.setup()
+    const onPresetSelect = vi.fn()
+    const picker = (emoji: string) => (
+      <AvatarPicker
+        emoji={emoji}
+        open
+        onOpenChange={vi.fn()}
+        onEmojiChange={vi.fn()}
+        onPresetSelect={onPresetSelect}
+        onUpload={vi.fn()}
+        onReset={vi.fn()}
+        ariaLabel="Choose avatar"
+        portalContainer={null}
+      />
+    )
+
+    const { rerender } = render(picker('cherry-ip:sprout'))
+
+    const popover = document.querySelector('[data-slot="popover-content"]')
+    expect(popover?.className).toContain('w-80')
+    expect(popover?.className).toContain('max-h-(--radix-popover-content-available-height)')
+    expect(popover?.className).toContain('overflow-y-auto')
+
+    const selectedSwatch = screen.getByRole('button', { name: 'library.config.dialogs.create.avatar_colors.cherry' })
+    expect(selectedSwatch.className).toContain('ring-2')
+    // Click Cobalt swatch at the bottom -> calls onPresetSelect with keepOpen=true and color='cobalt'
+    await user.click(screen.getByRole('button', { name: 'library.config.dialogs.create.avatar_colors.cobalt' }))
+    expect(onPresetSelect).toHaveBeenCalledWith('sprout', true, 'cobalt')
+
+    rerender(picker('cherry-ip:sprout:cobalt'))
+    expect(screen.getByRole('button', { name: 'library.config.dialogs.create.avatar_colors.cobalt' })).toHaveAttribute(
+      'aria-pressed',
+      'true'
+    )
+    const unselectedSwatch = screen.getByRole('button', { name: 'library.config.dialogs.create.avatar_colors.ink' })
+    expect(unselectedSwatch).toHaveAttribute('aria-pressed', 'false')
+    expect(unselectedSwatch).toHaveClass(
+      'border',
+      'border-foreground/40',
+      'dark:border-foreground/65',
+      'focus-visible:border-ring',
+      'dark:focus-visible:border-ring'
+    )
+
+    // Switch to Emoji tab -> popover keeps the exact same w-80 class
+    await user.click(screen.getByRole('tab', { name: 'library.config.dialogs.create.avatar_emoji_tab' }))
+    expect(document.querySelector('[data-slot="popover-content"]')?.className).toContain('w-80')
+
+    // Both wrappers must shrink when the outer scrollbar takes space from the emoji list.
+    const panel = screen.getByRole('tabpanel', { name: 'library.config.dialogs.create.avatar_emoji_tab' })
+    expect(panel.closest('fieldset')).toHaveClass('min-w-0')
+    expect(panel).toHaveClass('w-full', 'min-w-0')
+  })
+})

@@ -1,24 +1,23 @@
-/**
- * Reads over the MCP resources reachable in a request scope — the shared core behind
- * `mcp_resource_list` / `mcp_resource_read`.
- *
- * Both entry points take the already-scoped server list (`resolveMcpResourceServers` intersected
- * with the request's frozen server ids), so neither this file nor the tools decide which servers a
- * request may touch.
- *
- * A resource is addressed by `(serverId, uri)` and must appear in that server's published list. The
- * id, not the name: `mcp_server` indexes name without a unique constraint, so two active servers can
- * share one and a name-keyed lookup would silently read whichever came first. A uri the server never
- * published is not something the model may ask for either (uri templates are unsupported — they
- * would need `resources/templates/list` and an explicit match rule).
- */
+/** Read published resources/templates or embedded contents already received in this conversation. */
 
 import { randomUUID } from 'node:crypto'
 
+import { isAbortError } from '@ai-sdk/provider-utils'
+import { UriTemplate } from '@modelcontextprotocol/client'
+
 import { application } from '@application'
+import { fileEntryService } from '@data/services/FileEntryService'
 import { loggerService } from '@logger'
-import { atomicWriteFile, mimeToExt } from '@main/utils/file'
-import type { McpResourceEntry, McpResourceReadResult, McpResourceSavedBlob } from '@shared/ai/builtinTools'
+import { isToolOutputMediaEntry } from '@main/ai/contextBuild/toolMediaStore'
+import type { McpInteractionContext } from '@main/ai/mcp/connections/McpConnection'
+import { mcpToolResourceKey } from '@main/ai/messages/mcpToolResources'
+import { atomicWriteFile, decodeTextBufferIfText, mimeToExt } from '@main/utils/file'
+import type {
+  McpResourceEntry,
+  McpResourceListOutput,
+  McpResourceReadResult,
+  McpResourceSavedBlob
+} from '@shared/ai/builtinTools'
 import type { McpServer } from '@shared/data/types/mcpServer'
 import { AbsoluteFilePathSchema } from '@shared/types/file'
 import type { McpResource } from '@shared/types/mcp'
@@ -32,6 +31,8 @@ export interface ReadScopedMcpResourceOptions {
   /** Max characters this page may return; the caller passes the request's tool-output cap. */
   charCap: number
   signal?: AbortSignal
+  interactionContext?: McpInteractionContext
+  embeddedResources?: ReadonlyMap<string, McpResource>
 }
 
 function toResourceEntry(resource: McpResource): McpResourceEntry {
@@ -45,19 +46,48 @@ function toResourceEntry(resource: McpResource): McpResourceEntry {
   }
 }
 
-/** Every resource the given servers publish. A server that fails to list is logged and skipped. */
-export async function listScopedMcpResources(servers: readonly McpServer[]): Promise<McpResourceEntry[]> {
+/** Every resource the given servers publish. A server that fails to list is logged and skipped; cancellations rethrow. */
+export async function listScopedMcpResources(
+  servers: readonly McpServer[],
+  signal?: AbortSignal
+): Promise<McpResourceListOutput> {
+  signal?.throwIfAborted()
   const catalog = application.get('McpCatalogService')
-  const results = await Promise.allSettled(servers.map((server) => catalog.listResources(server.id)))
-
-  return results.flatMap((result, index) => {
-    if (result.status === 'fulfilled') return result.value.map(toResourceEntry)
+  const results = await Promise.allSettled(
+    servers.map(async (server) => {
+      const [resources, resourceTemplates] = await Promise.all([
+        signal ? catalog.listResources(server.id, signal) : catalog.listResources(server.id),
+        signal ? catalog.listResourceTemplates(server.id, signal) : catalog.listResourceTemplates(server.id)
+      ])
+      return { resources: resources.map(toResourceEntry), resourceTemplates }
+    })
+  )
+  signal?.throwIfAborted()
+  const listings = results.flatMap((result, index) => {
+    if (result.status === 'fulfilled') return [result.value]
+    if (isAbortError(result.reason)) throw result.reason
     logger.warn('Failed to list resources for an MCP server', {
       serverId: servers[index].id,
       error: result.reason
     })
     return []
   })
+  return {
+    resources: listings.flatMap((listing) => listing.resources),
+    resourceTemplates: listings.flatMap((listing) => listing.resourceTemplates)
+  }
+}
+
+async function hydrateResourceBlobRef(content: McpResource): Promise<McpResource> {
+  if (content.blob !== undefined || !content.blobRef) return content
+  const entry = fileEntryService.findById(content.blobRef.fileEntryId)
+  if (!entry || !isToolOutputMediaEntry(entry)) {
+    throw new Error(`Persisted resource blob ${content.uri} is unavailable.`)
+  }
+  const { content: bytes } = await application
+    .get('FileManager')
+    .read(content.blobRef.fileEntryId, { encoding: 'binary' })
+  return { ...content, blob: Buffer.from(bytes).toString('base64') }
 }
 
 async function persistResourceBlob(content: McpResource & { blob: string }): Promise<McpResourceSavedBlob> {
@@ -78,30 +108,64 @@ async function persistResourceBlob(content: McpResource & { blob: string }): Pro
 
 export async function readScopedMcpResource(
   servers: readonly McpServer[],
-  { serverId, uri, offset = 0, charCap, signal }: ReadScopedMcpResourceOptions
+  { serverId, uri, offset = 0, charCap, signal, interactionContext, embeddedResources }: ReadScopedMcpResourceOptions
 ): Promise<McpResourceReadResult> {
-  const server = servers.find((candidate) => candidate.id === serverId)
+  signal?.throwIfAborted()
+  const embedded = embeddedResources?.get(mcpToolResourceKey(serverId, uri))
+  const server =
+    servers.find((candidate) => candidate.id === serverId) ??
+    (embedded && { id: embedded.serverId, name: embedded.serverName })
   if (!server) {
     return { error: `MCP server ${serverId} is not available in this conversation.` }
   }
 
-  // The server's own published list is the allow-list: it is what `mcp_resource_list` showed, so
-  // anything outside it is a uri the model constructed rather than one the user made reachable.
-  let published: readonly McpResource[]
-  try {
-    published = await application.get('McpCatalogService').listResources(server.id)
-  } catch (error) {
-    logger.warn('Failed to list resources while validating a read', { serverId: server.id, error })
-    return { error: `Could not reach ${server.name} to verify ${uri}.` }
-  }
-  if (!published.some((resource) => resource.uri === uri)) {
-    return { error: `${server.name} does not publish ${uri}. Call mcp_resource_list first.` }
+  // Embedded resources are already in the conversation; only remote reads require catalog admission.
+  if (!embedded) {
+    let published = false
+    try {
+      const catalog = application.get('McpCatalogService')
+      const resources = await (signal ? catalog.listResources(server.id, signal) : catalog.listResources(server.id))
+      signal?.throwIfAborted()
+      published = resources.some((resource) => resource.uri === uri)
+      if (!published) {
+        const templates = await (signal
+          ? catalog.listResourceTemplates(server.id, signal)
+          : catalog.listResourceTemplates(server.id))
+        signal?.throwIfAborted()
+        published = templates.some(({ uriTemplate }) => {
+          try {
+            return new UriTemplate(uriTemplate).match(uri) !== null
+          } catch {
+            return false
+          }
+        })
+      }
+    } catch (error) {
+      if (signal?.aborted || isAbortError(error)) throw error
+      logger.warn('Failed to list resources while validating a read', { serverId: server.id, error })
+      return { error: `Could not reach ${server.name} to verify ${uri}.` }
+    }
+    if (!published) {
+      return { error: `${server.name} does not publish ${uri}. Call mcp_resource_list first.` }
+    }
   }
 
   try {
-    const { contents } = await application.get('McpRuntimeService').getResource({ serverId: server.id, uri, signal })
+    signal?.throwIfAborted()
+    const rawContents = embedded
+      ? [embedded]
+      : (
+          await application
+            .get('McpRuntimeService')
+            .getResource({ serverId: server.id, uri, signal, interactionContext })
+        ).contents
+    signal?.throwIfAborted()
+    const contents = await Promise.all(rawContents.map(hydrateResourceBlobRef))
     const full = contents
-      .map((content: McpResource) => content.text ?? '')
+      .map(
+        (content: McpResource) =>
+          content.text ?? (content.blob ? decodeTextBufferIfText(Buffer.from(content.blob, 'base64')) : '') ?? ''
+      )
       .filter(Boolean)
       .join('\n')
     const blobs = await Promise.all(
@@ -123,6 +187,7 @@ export async function readScopedMcpResource(
       ...(blobs.length > 0 && { blobs })
     }
   } catch (error) {
+    if (signal?.aborted || isAbortError(error)) throw error
     logger.warn('Failed to read or persist an MCP resource', { serverId: server.id, uri, error })
     return { error: `Failed to read ${uri} from ${server.name}: ${(error as Error).message}` }
   }

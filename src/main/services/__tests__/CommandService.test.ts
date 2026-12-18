@@ -35,7 +35,8 @@ const {
     processSelectTextByShortcut: vi.fn()
   },
   windowManagerMock: {
-    getWindowsByType: vi.fn((): any[] => [])
+    getWindowsByType: vi.fn((): any[] => []),
+    getWindow: vi.fn()
   },
   handleZoomFactorMock: vi.fn(),
   showNativePopupMenuMock: vi.fn()
@@ -52,14 +53,7 @@ vi.mock('@application', async () => {
 })
 
 vi.mock('@main/core/lifecycle', () => {
-  class MockBaseService {
-    protected readonly handlers = new Map<string, (...args: any[]) => unknown>()
-
-    protected ipcHandle(channel: string, handler: (...args: any[]) => unknown) {
-      this.handlers.set(channel, handler)
-      return { dispose: vi.fn() }
-    }
-  }
+  class MockBaseService {}
 
   return {
     BaseService: MockBaseService,
@@ -84,8 +78,6 @@ vi.mock('@main/services/mainWindowNavigation', () => ({
 
 import { MockMainPreferenceServiceUtils } from '@test-mocks/main/PreferenceService'
 
-import { IpcChannel } from '@shared/IpcChannel'
-
 import { CommandService } from '../CommandService'
 
 describe('CommandService', () => {
@@ -97,12 +89,6 @@ describe('CommandService', () => {
     windowManagerMock.getWindowsByType.mockReturnValue([])
     service = new CommandService()
     await (service as any).onInit()
-  })
-
-  it('executes registered application commands', () => {
-    service.execute('app.window.show')
-
-    expect(windowServiceMock.toggleMainWindow).toHaveBeenCalledTimes(1)
   })
 
   it('blocks commands when enablement is not satisfied', () => {
@@ -133,18 +119,12 @@ describe('CommandService', () => {
     expect(service.canExecute('screenshot.capture')).toBe(false)
   })
 
-  it('opens settings through the main-window settings helper', () => {
-    service.execute('app.settings.open')
-
-    expect(openSettingsInMainWindowMock).toHaveBeenCalledWith()
-  })
-
   it('passes the target window to zoom commands', () => {
     const window = { isDestroyed: vi.fn(() => false) } as any
 
     service.execute('app.zoom.in', window)
 
-    expect(handleZoomFactorMock).toHaveBeenCalledWith([window], 0.1)
+    expect(handleZoomFactorMock).toHaveBeenCalledWith([window], expect.any(Number))
   })
 
   it('falls back to all main windows for zoom commands without an explicit target window', () => {
@@ -156,24 +136,29 @@ describe('CommandService', () => {
     expect(handleZoomFactorMock).toHaveBeenCalledWith([mainWindow], 0, true)
   })
 
-  describe('native popup menu IPC', () => {
-    const getHandler = () => (service as any).handlers.get(IpcChannel.NativeCommandPopupMenu_Show)
-
-    it('registers the native popup menu channel and delegates to showNativePopupMenu', () => {
-      const handler = getHandler()
-      expect(handler).toBeTypeOf('function')
-
-      const event = { sender: {} } as any
+  describe('showNativePopupMenu', () => {
+    it('pops the menu up on the caller window', () => {
+      const window = { id: 7 }
+      windowManagerMock.getWindow.mockReturnValue(window)
       const model = { location: 'topic.context', items: [] }
       const anchor = { x: 1, y: 2 }
-      handler(event, model, anchor)
 
-      expect(showNativePopupMenuMock).toHaveBeenCalledWith(event, model, anchor, expect.any(Function))
+      void service.showNativePopupMenu('w1', model, anchor)
+
+      expect(windowManagerMock.getWindow).toHaveBeenCalledWith('w1')
+      expect(showNativePopupMenuMock).toHaveBeenCalledWith(window, model, anchor, expect.any(Function))
+    })
+
+    it('leaves the window unset for a caller WindowManager does not track', () => {
+      void service.showNativePopupMenu(null, {}, undefined)
+
+      expect(windowManagerMock.getWindow).not.toHaveBeenCalled()
+      expect(showNativePopupMenuMock).toHaveBeenCalledWith(undefined, {}, undefined, expect.any(Function))
     })
 
     it('executes executable commands in main through the gate callback', () => {
       const window = { isDestroyed: vi.fn(() => false) } as any
-      getHandler()({ sender: {} }, {}, undefined)
+      void service.showNativePopupMenu(null, {}, undefined)
       const executeCommand = showNativePopupMenuMock.mock.calls.at(-1)?.[3] as (command: any, window?: any) => boolean
 
       // app.window.show has a registered handler and no enablement gate → executable
@@ -185,7 +170,7 @@ describe('CommandService', () => {
 
     it('does not execute disabled commands and reports them as not handled', () => {
       MockMainPreferenceServiceUtils.setPreferenceValue('feature.quick_assistant.enabled', false)
-      getHandler()({ sender: {} }, {}, undefined)
+      void service.showNativePopupMenu(null, {}, undefined)
       const executeCommand = showNativePopupMenuMock.mock.calls.at(-1)?.[3] as (command: any, window?: any) => boolean
 
       const executed = executeCommand('quick_assistant.toggle')

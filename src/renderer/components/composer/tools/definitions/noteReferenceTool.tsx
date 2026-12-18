@@ -1,58 +1,35 @@
 import { NotebookPen, Settings2 } from 'lucide-react'
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useEffectEvent, useMemo, useState } from 'react'
 
 import { ComposerPanelSymbol, prepareComposerQuickPanelSearch } from '@renderer/components/composer/quickPanel'
 import type { ComposerToolFooterAction, ComposerToolLauncher } from '@renderer/components/composer/toolLauncher'
 import { defineTool, type ToolRenderContext, TopicType } from '@renderer/components/composer/tools/types'
+import { useComposerToolPanel } from '@renderer/components/composer/tools/useComposerToolPanel'
 import type { QuickPanelListItem } from '@renderer/components/QuickPanel'
-import { useQuickPanel } from '@renderer/components/QuickPanel'
 import { useDirectoryTree } from '@renderer/hooks/useDirectoryTree'
 import { useNotesSettings } from '@renderer/hooks/useNotesSettings'
 import { openRoute } from '@renderer/services/mainWindowNavigation'
 import { projectNotesTree, resolveNotesPath } from '@renderer/services/NotesService'
 import { flattenTreeToFiles } from '@renderer/services/NotesTreeService'
-import { FILE_TYPE } from '@renderer/types/file'
-import type { NotesTreeNode } from '@renderer/types/note'
-import type { ComposerAttachment } from '@renderer/utils/message/composerAttachment'
-import { createComposerFileTokenSourceId } from '@renderer/utils/message/composerFileTokenSource'
-import { AbsoluteFilePathSchema } from '@shared/types/file'
+
+import { NOTES_TREE_OPTIONS, noteToComposerAttachment } from './noteReference'
 
 export const NOTE_REFERENCE_LAUNCHER_ID = 'note-reference'
 
-const NOTES_TREE_OPTIONS = {
-  extensions: ['.md'],
-  respectGitignore: false,
-  includeHidden: false
-}
-
 type NoteReferenceToolContext = ToolRenderContext<readonly ['files'], readonly ['setFiles']>
-
-export function noteToComposerAttachment(note: NotesTreeNode): ComposerAttachment {
-  const fileName = note.externalPath.split(/[\\/]/).at(-1) || `${note.name}.md`
-
-  return {
-    fileTokenSourceId: createComposerFileTokenSourceId(),
-    path: AbsoluteFilePathSchema.parse(note.externalPath),
-    name: fileName,
-    origin_name: fileName,
-    ext: '.md',
-    size: 0,
-    type: FILE_TYPE.TEXT
-  }
-}
 
 export const NoteReferenceComposerRuntime = ({ context }: { context: NoteReferenceToolContext }) => {
   const { actions, launcher, state, t } = context
-  const { isVisible, symbol, updateList } = useQuickPanel()
-  const [dataRequested, setDataRequested] = useState(false)
-  const [resolvedNotesPath, setResolvedNotesPath] = useState<string>()
-  const [pathError, setPathError] = useState<Error | null>(null)
+  const { isOpen, isRootOpen, updateList } = useComposerToolPanel(ComposerPanelSymbol.Notes)
   const { notesPath } = useNotesSettings()
-  const { root, isLoading, error, version } = useDirectoryTree(
-    dataRequested ? resolvedNotesPath : undefined,
-    NOTES_TREE_OPTIONS
-  )
-  const rootPanelVisible = isVisible && symbol === ComposerPanelSymbol.Root
+  const request = useMemo(() => (isOpen || isRootOpen ? { notesPath } : undefined), [isOpen, isRootOpen, notesPath])
+  const [resolution, setResolution] = useState<{ request: NonNullable<typeof request>; path?: string; error?: Error }>()
+  // Keep the directory mirror alive, but only publish files verified for this opening.
+  const current = resolution?.request.notesPath === notesPath ? resolution : undefined
+  const isCheckingPath = !request || current?.request !== request
+  const resolvedNotesPath = current?.path
+  const pathError = current?.error
+  const { root, isLoading, error, version, refresh } = useDirectoryTree(resolvedNotesPath, NOTES_TREE_OPTIONS)
   const selectedFilePaths = useMemo<Set<string | undefined>>(
     () => new Set(state.files.map((file) => file.path)),
     [state.files]
@@ -78,17 +55,19 @@ export const NoteReferenceComposerRuntime = ({ context }: { context: NoteReferen
     }
   }, [t])
 
+  const loadingItems = useMemo<QuickPanelListItem[]>(
+    () => [
+      {
+        id: 'note-reference:loading',
+        label: t('chat.input.note_reference.loading'),
+        icon: <NotebookPen />,
+        disabled: true
+      }
+    ],
+    [t]
+  )
   const panelItems = useMemo<QuickPanelListItem[]>(() => {
-    if (!dataRequested || (!resolvedNotesPath && !pathError) || isLoading) {
-      return [
-        {
-          id: 'note-reference:loading',
-          label: t('chat.input.note_reference.loading'),
-          icon: <NotebookPen />,
-          disabled: true
-        }
-      ]
-    }
+    if (isCheckingPath || isLoading) return loadingItems
 
     if (pathError || error) {
       return [
@@ -132,51 +111,49 @@ export const NoteReferenceComposerRuntime = ({ context }: { context: NoteReferen
         }
       }
     })
-  }, [actions, dataRequested, error, isLoading, noteFiles, pathError, resolvedNotesPath, selectedFilePaths, t])
+  }, [actions, error, isCheckingPath, isLoading, loadingItems, noteFiles, pathError, selectedFilePaths, t])
 
   useEffect(() => {
-    if (isVisible && symbol === ComposerPanelSymbol.Notes) {
-      updateList(panelItems)
+    if (isOpen) updateList(panelItems)
+  }, [isOpen, panelItems, updateList])
+
+  const retryFailedTree = useEffectEvent((path: string) => {
+    if (error && path === resolvedNotesPath) {
+      // The directory session publishes refresh errors to the same error row.
+      void refresh().catch(() => {})
     }
-  }, [isVisible, panelItems, symbol, updateList])
+  })
 
   useEffect(() => {
-    if (!rootPanelVisible) return
-    let cancelled = false
-    setDataRequested(true)
-    setResolvedNotesPath(undefined)
-    setPathError(null)
-    void resolveNotesPath(notesPath)
+    if (!request) return
+    // The configured directory may recover between opening the root and selecting Notes.
+    // Recheck on each entry without disposing a healthy mirror for the same path.
+    let isCancelled = false
+    void resolveNotesPath(request.notesPath)
       .then(({ path }) => {
-        if (!cancelled) setResolvedNotesPath(path)
+        if (isCancelled) return
+        retryFailedTree(path)
+        setResolution({ request, path })
       })
-      .catch((nextError) => {
-        if (!cancelled) setPathError(nextError instanceof Error ? nextError : new Error(String(nextError)))
+      .catch((cause) => {
+        if (!isCancelled) setResolution({ request, error: cause instanceof Error ? cause : new Error(String(cause)) })
       })
     return () => {
-      cancelled = true
+      isCancelled = true
     }
-  }, [notesPath, rootPanelVisible])
+  }, [request])
 
   const openNoteReferencePanel = useCallback<NonNullable<ComposerToolLauncher['action']>>(
     ({ inputAdapter, parentPanel, queryAnchor, quickPanel, triggerInfo }) => {
-      setDataRequested(true)
-      setResolvedNotesPath(undefined)
-      setPathError(null)
-
-      void resolveNotesPath(notesPath)
-        .then(({ path }) => setResolvedNotesPath(path))
-        .catch((error) => setPathError(error instanceof Error ? error : new Error(String(error))))
-
       quickPanel.open({
         title: t('chat.input.note_reference.title'),
-        list: panelItems,
+        list: loadingItems,
         symbol: ComposerPanelSymbol.Notes,
         parentPanel,
         ...prepareComposerQuickPanelSearch({ inputAdapter, queryAnchor, triggerInfo })
       })
     },
-    [notesPath, panelItems, t]
+    [loadingItems, t]
   )
 
   useEffect(() => {

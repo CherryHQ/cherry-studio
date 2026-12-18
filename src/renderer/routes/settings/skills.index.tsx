@@ -1,7 +1,16 @@
-import { createFileRoute } from '@tanstack/react-router'
+import { createFileRoute, redirect } from '@tanstack/react-router'
+import * as z from 'zod'
 
-import { SkillsSettings } from '@renderer/pages/settings/SkillsSettings'
+const skillsIndexSearchSchema = z.object({
+  scope: z.enum(['all', 'marketplace', 'system', 'builtin']).optional()
+})
 
 export const Route = createFileRoute('/settings/skills/')({
-  component: SkillsSettings
+  validateSearch: (search: Record<string, unknown>) => {
+    const parsed = skillsIndexSearchSchema.safeParse(search)
+    return parsed.success ? parsed.data : { scope: 'all' as const }
+  },
+  beforeLoad: ({ search }) => {
+    throw redirect({ to: '/app/marketplace/skills', search })
+  }
 })

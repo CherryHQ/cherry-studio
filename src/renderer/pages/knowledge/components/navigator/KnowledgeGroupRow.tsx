@@ -4,12 +4,18 @@ import { useTranslation } from 'react-i18next'
 
 import { Button, ConfirmDialog } from '@cherrystudio/ui'
 import { cn } from '@cherrystudio/ui/lib/utils'
-import { CommandContextMenu, type CommandContextMenuExtraItem, CommandPopupMenu } from '@renderer/components/command'
+import { CommandContextMenu, type MenuAction, CommandPopupMenu } from '@renderer/components/command'
 
 import BaseNavigatorSectionTrigger from './BaseNavigatorSectionTrigger'
 import type { KnowledgeGroupRowProps } from './types'
 
-const KnowledgeGroupRow = ({ group, onRenameGroup, onCreateBase, onDeleteGroup }: KnowledgeGroupRowProps) => {
+const KnowledgeGroupRow = ({
+  group,
+  onRenameGroup,
+  onCreateBase,
+  onDeleteGroup,
+  dragProps
+}: KnowledgeGroupRowProps) => {
   const { t } = useTranslation()
   const [isDeleteDialogOpen, setIsDeleteDialogOpen] = useState(false)
   const [moreMenuOpen, setMoreMenuOpen] = useState(false)
@@ -30,30 +36,30 @@ const KnowledgeGroupRow = ({ group, onRenameGroup, onCreateBase, onDeleteGroup }
     await onDeleteGroup(group.id)
   }, [group.id, onDeleteGroup])
 
-  const contextMenuItems = useMemo<CommandContextMenuExtraItem[]>(
+  const contextMenuItems = useMemo<MenuAction[]>(
     () => [
       {
-        type: 'item',
+        type: 'command',
         id: 'rename',
         label: t('knowledge.context.rename'),
         icon: <PencilLine className="size-3.5" />,
-        onSelect: handleRenameGroup
+        run: handleRenameGroup
       },
       {
-        type: 'item',
+        type: 'command',
         id: 'create-base',
         label: t('knowledge.groups.create_base_here'),
         icon: <Plus className="size-3.5" />,
-        onSelect: handleCreateBase
+        run: handleCreateBase
       },
       { type: 'separator' },
       {
-        type: 'item',
+        type: 'command',
         id: 'delete',
         label: t('knowledge.groups.delete'),
         icon: <Trash2 className="size-3.5" />,
         destructive: true,
-        onSelect: handleRequestDelete
+        run: handleRequestDelete
       }
     ],
     [handleCreateBase, handleRenameGroup, handleRequestDelete, t]
@@ -61,14 +67,19 @@ const KnowledgeGroupRow = ({ group, onRenameGroup, onCreateBase, onDeleteGroup }
 
   return (
     <>
-      <CommandContextMenu location="webcontents.context" extraItems={contextMenuItems}>
+      <CommandContextMenu
+        location="resource.context"
+        target={{ resourceId: group.id }}
+        contributions={contextMenuItems}>
         <div className="w-full">
           <BaseNavigatorSectionTrigger
             label={group.name}
+            dragProps={dragProps}
             actionSlot={
               <CommandPopupMenu
-                location="webcontents.context"
-                extraItems={contextMenuItems}
+                location="resource.context"
+                target={{ resourceId: group.id }}
+                contributions={contextMenuItems}
                 align="start"
                 side="bottom"
                 sideOffset={8}

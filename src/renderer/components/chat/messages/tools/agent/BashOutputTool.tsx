@@ -1,14 +1,12 @@
-import { CheckCircle, Terminal, XCircle } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 
-import { Badge } from '@cherrystudio/ui'
-
-import type { BashOutputToolInput, BashOutputToolOutput } from '../shared/agentToolTypes'
-import { AgentToolsType } from '../shared/agentToolTypes'
-import { ToolHeader, TruncatedIndicator } from '../shared/GenericTools'
-import type { ToolDisclosureItem } from '../shared/ToolDisclosure'
-import { truncateOutput } from '../shared/truncateOutput'
-import { TerminalOutput } from './TerminalOutput'
+import {
+  type BashOutputToolInput,
+  type BashOutputToolOutput,
+  type ResolvedAgentToolPresentation,
+  AgentToolsType
+} from '../shared/agentToolTypes'
+import { BashTool } from './BashTool'
 
 interface ParsedBashOutput {
   status?: string
@@ -35,6 +33,7 @@ const parseBashOutput = (output?: BashOutputToolOutput): ParsedBashOutput | null
       return element?.textContent?.trim()
     }
 
+    if (!xmlDoc.querySelector('status, exit_code, stdout, stderr, tool_use_error')) return null
     return {
       status: getElementText('status'),
       exit_code: getElementText('exit_code') ? parseInt(getElementText('exit_code')!) : undefined,
@@ -48,141 +47,29 @@ const parseBashOutput = (output?: BashOutputToolOutput): ParsedBashOutput | null
   }
 }
 
+function TaskState({ status }: { status: string }) {
+  const { t } = useTranslation()
+  return <span>{t(status === 'running' ? 'message.tools.status.running' : 'message.tools.status.failed')}</span>
+}
+
 export function BashOutputTool({
   input,
   output
 }: {
   input?: BashOutputToolInput
   output?: BashOutputToolOutput
-}): ToolDisclosureItem {
-  const { t } = useTranslation()
-  const parsedOutput = parseBashOutput(output)
-
-  const getStatusConfig = (parsed: ParsedBashOutput | null) => {
-    if (!parsed) return null
-
-    if (parsed.tool_use_error) {
-      return {
-        color: 'neutral',
-        icon: <XCircle className="h-3.5 w-3.5" />,
-        text: t('message.tools.status.error')
-      } as const
-    }
-
-    const isCompleted = parsed.status === 'completed'
-    const isSuccess = parsed.exit_code === 0
-
-    if (isCompleted && isSuccess) {
-      return {
-        color: 'success',
-        icon: <CheckCircle className="h-3.5 w-3.5" />,
-        text: t('message.tools.status.success')
-      } as const
-    }
-
-    if (isCompleted) {
-      return {
-        color: 'neutral',
-        icon: <XCircle className="h-3.5 w-3.5" />,
-        text: t('message.tools.status.failed')
-      } as const
-    }
-
-    return {
-      color: 'warning',
-      icon: <Terminal className="h-3.5 w-3.5" />,
-      text: t('message.tools.status.running')
-    } as const
-  }
-
-  const statusConfig = getStatusConfig(parsedOutput)
-
-  // Truncate stdout and stderr separately
-  const truncatedStdout = truncateOutput(parsedOutput?.stdout)
-  const truncatedStderr = truncateOutput(parsedOutput?.stderr)
-  const truncatedError = truncateOutput(parsedOutput?.tool_use_error)
-  const truncatedRawOutput = truncateOutput(output)
-
-  const children = parsedOutput ? (
-    <div className="flex flex-col gap-4">
-      {/* Status Info */}
-      <div className="flex flex-wrap items-center gap-2">
-        {parsedOutput.exit_code !== undefined && (
-          <Badge variant={parsedOutput.exit_code === 0 ? 'secondary' : 'outline'}>
-            {t('message.tools.sections.exitCode')}: {parsedOutput.exit_code}
-          </Badge>
-        )}
-        {parsedOutput.timestamp && (
-          <Badge variant="outline" className="py-0 font-mono text-xs">
-            {new Date(parsedOutput.timestamp).toLocaleString()}
-          </Badge>
-        )}
-      </div>
-
-      {/* Standard Output */}
-      {truncatedStdout.data && (
-        <div>
-          <div className="text-default-600 mb-2 text-xs font-medium">{t('message.tools.sections.stdout')}:</div>
-          <TerminalOutput content={truncatedStdout.data} />
-          {truncatedStdout.isTruncated && <TruncatedIndicator originalLength={truncatedStdout.originalLength} />}
-        </div>
-      )}
-
-      {/* Standard Error */}
-      {truncatedStderr.data && (
-        <div className="border border-border-subtle">
-          <div className="mb-2 text-xs font-medium text-muted-foreground">{t('message.tools.sections.stderr')}:</div>
-          <TerminalOutput content={truncatedStderr.data} />
-          {truncatedStderr.isTruncated && <TruncatedIndicator originalLength={truncatedStderr.originalLength} />}
-        </div>
-      )}
-
-      {/* Tool Use Error */}
-      {truncatedError.data && (
-        <div className="border border-border-subtle">
-          <div className="mb-2 flex items-center gap-2">
-            <XCircle className="h-4 w-4 text-muted-foreground" />
-            <span className="text-xs font-medium text-muted-foreground">{t('message.tools.status.error')}:</span>
-          </div>
-          <TerminalOutput content={truncatedError.data} />
-          {truncatedError.isTruncated && <TruncatedIndicator originalLength={truncatedError.originalLength} />}
-        </div>
-      )}
-    </div>
-  ) : (
-    // 原始输出（如果解析失败或非 XML 格式）
-    truncatedRawOutput.data && (
-      <div>
-        <TerminalOutput content={truncatedRawOutput.data} />
-        {truncatedRawOutput.isTruncated && <TruncatedIndicator originalLength={truncatedRawOutput.originalLength} />}
-      </div>
-    )
-  )
+}): ResolvedAgentToolPresentation {
+  const parsed = parseBashOutput(output)
+  const task = input?.bash_id ?? input?.taskId ?? input?.task_id
+  const shell = BashTool({
+    input: { command: task ?? AgentToolsType.BashOutput },
+    output: parsed ? [parsed.stdout, parsed.stderr, parsed.tool_use_error].filter(Boolean).join('\n') : output,
+    terminal: parsed ? { exitCode: parsed.exit_code } : undefined
+  })
+  const status = parsed?.tool_use_error ? 'failed' : parsed?.status
   return {
+    ...shell,
     key: AgentToolsType.BashOutput,
-    label: (
-      <ToolHeader
-        toolName={AgentToolsType.BashOutput}
-        params={
-          <div className="flex items-center gap-2">
-            <Badge variant="outline" className="py-0 font-mono text-xs">
-              {input?.bash_id}
-            </Badge>
-            {statusConfig && (
-              <Badge
-                variant={statusConfig.color === 'neutral' ? 'outline' : 'secondary'}
-                className="flex flex-row items-center gap-0.5">
-                {statusConfig.icon}
-                {statusConfig.text}
-              </Badge>
-            )}
-          </div>
-        }
-        variant="collapse-label"
-        showStatus={false}
-      />
-    ),
-
-    children: children
+    headerTrailing: status === 'running' || status === 'failed' ? <TaskState status={status} /> : shell.headerTrailing
   }
 }

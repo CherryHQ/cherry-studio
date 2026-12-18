@@ -4,18 +4,19 @@ import { useCallback, useMemo, useRef } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Tooltip } from '@cherrystudio/ui'
-import { actionsToCommandMenuExtraItems } from '@renderer/components/chat/actions/actionMenuItems'
-import type { ResolvedAction } from '@renderer/components/chat/actions/actionTypes'
+import { actionCommandIds, useActionMenu } from '@renderer/components/chat/actions/bindMenu'
+import type { ResolvedAction } from '@renderer/components/chat/actions/menuPresentation'
 import { ResourceListActionContextMenu } from '@renderer/components/chat/actions/ResourceListActionContextMenu'
 import { CommandPopupMenu } from '@renderer/components/command'
-import ConfirmActionPopup from '@renderer/components/popups/ConfirmActionPopup'
-
 import {
   buildResourceListGroupDropAnchor,
   compareResourceOrderKey,
+  type ResourceListOrderAnchor
+} from '@renderer/utils/chat/resourceListBase'
+
+import {
   ResourceList,
   type ResourceListGroup,
-  type ResourceListOrderAnchor,
   type ResourceListReorderPayload,
   type ResourceListSection,
   type ResourceListStatus
@@ -88,6 +89,7 @@ function sortEntityRailItemsForGroupGrouping<T extends ResourceEntityRailItem>(i
 }
 
 export type ResourceEntityRailProps<T extends ResourceEntityRailItem, TActionContext = unknown> = {
+  active?: boolean
   addIcon?: ReactNode
   addLabel: string
   ariaLabel: string
@@ -101,6 +103,11 @@ export type ResourceEntityRailProps<T extends ResourceEntityRailItem, TActionCon
   collapsedState?: readonly string[]
   emptyFallback?: ReactNode
   getContextMenuActions?: (item: T) => readonly ResolvedAction<TActionContext>[]
+  /** Keyboard permanent delete for a focused real entity row. Omitted leaves the shortcut unbound. */
+  permanentDelete?: {
+    isItemEligible?: (item: T) => boolean
+    onDelete: (item: T) => void | Promise<void>
+  }
   headerActions?: ReactNode
   listRef?: RefObject<HTMLDivElement | null>
   onAdd: () => void | Promise<void>
@@ -129,6 +136,7 @@ const ENTITY_RAIL_TITLE_CLASS =
   'font-normal text-foreground group-hover:text-inherit group-focus-visible:text-inherit group-data-[selected=true]:text-inherit'
 
 export function ResourceEntityRail<T extends ResourceEntityRailItem, TActionContext = unknown>({
+  active = true,
   addIcon,
   addLabel,
   ariaLabel,
@@ -137,6 +145,7 @@ export function ResourceEntityRail<T extends ResourceEntityRailItem, TActionCont
   collapsedState,
   emptyFallback,
   getContextMenuActions,
+  permanentDelete,
   headerActions,
   listRef,
   onAdd,
@@ -182,87 +191,26 @@ export function ResourceEntityRail<T extends ResourceEntityRailItem, TActionCont
     },
     [handleItemClick, items]
   )
-  const runContextMenuAction = useCallback(
-    async (item: T, action: ResolvedAction<TActionContext>) => {
-      if (!action.availability.enabled || !onContextMenuAction) return
-
-      const confirm = action.confirm
-      if (confirm) {
-        // Confirm gates a fallible action: ConfirmActionPopup runs it in-dialog and
-        // surfaces failures (toast + retry), so a rejected action is never silent.
-        await ConfirmActionPopup.show({
-          title: confirm.title,
-          content: confirm.description ?? confirm.content,
-          okText: confirm.confirmText,
-          cancelText: confirm.cancelText,
-          danger: confirm.destructive,
-          action: () => onContextMenuAction(item, action)
-        })
-        return
-      }
-
-      await onContextMenuAction(item, action)
-    },
-    [onContextMenuAction]
-  )
   const renderItem = useCallback(
-    (item: T) => {
-      const actions = getContextMenuActions?.(item) ?? []
-      const hasVisibleMenuActions = !!onContextMenuAction && actions.some((action) => action.availability.visible)
-      const hasTrailingAction = Boolean(item.trailingAction)
-      const extraItems = hasVisibleMenuActions
-        ? actionsToCommandMenuExtraItems(actions, (action) => runContextMenuAction(item, action))
-        : []
-      // No row onClick: selection for mouse, row-Enter, and listbox-keyboard all funnel through
-      // the list's selectItem action → onSelectItem (handleSelectItemById → handleItemClick), so
-      // every path stays consistent and fires exactly once.
-      const row = (
-        <ResourceList.Item item={item} data-testid="resource-entity-rail-row" tooltip={item.tooltip}>
-          {item.icon && (
-            <ResourceList.ItemLeadingSlot className={ENTITY_RAIL_LEADING_SLOT_CLASS}>
-              {item.icon}
-            </ResourceList.ItemLeadingSlot>
-          )}
-          <ResourceList.ItemTitle className={ENTITY_RAIL_TITLE_CLASS} title={item.tooltip ? undefined : item.name}>
-            {item.name}
-          </ResourceList.ItemTitle>
-          {(hasTrailingAction || hasVisibleMenuActions) && (
-            // Stop clicks bubbling to the row's onClick: the "more" menu portals its content out of
-            // the DOM but React still routes the menu-item click up the React tree (…→ ItemActions →
-            // row), which would otherwise select the entity when a menu action (e.g. edit) is picked.
-            <ResourceList.ItemActions onClick={(event) => event.stopPropagation()}>
-              {hasVisibleMenuActions && (
-                <Tooltip title={t('common.more')} delay={500}>
-                  <CommandPopupMenu location="webcontents.context" extraItems={extraItems} align="end" side="bottom">
-                    <ResourceList.GroupHeaderActionButton
-                      type="button"
-                      aria-label={t('common.more')}
-                      onClick={(event) => event.stopPropagation()}>
-                      <MoreHorizontal className="block" />
-                    </ResourceList.GroupHeaderActionButton>
-                  </CommandPopupMenu>
-                </Tooltip>
-              )}
-              {item.trailingAction}
-            </ResourceList.ItemActions>
-          )}
-        </ResourceList.Item>
-      )
-      if (!actions.length || !onContextMenuAction) return row
-
-      return (
-        <ResourceListActionContextMenu
-          key={item.id}
-          item={item}
-          actions={actions}
-          onAction={(action) => onContextMenuAction(item, action)}>
-          {row}
-        </ResourceListActionContextMenu>
-      )
-    },
-    [getContextMenuActions, onContextMenuAction, runContextMenuAction, t]
+    (item: T) => (
+      <ResourceEntityRow
+        key={item.id}
+        item={item}
+        getContextMenuActions={getContextMenuActions}
+        onContextMenuAction={onContextMenuAction}
+      />
+    ),
+    [getContextMenuActions, onContextMenuAction]
   )
-  const empty = useMemo(() => emptyFallback ?? <div className="min-h-0 flex-1" />, [emptyFallback])
+  const empty = useMemo(
+    () =>
+      emptyFallback ?? (
+        <div className="text-muted-foreground mx-auto flex h-full w-full max-w-sm items-center justify-center px-5 py-10 text-center text-xs break-words">
+          {t(variant === 'agent' ? 'selector.agent.empty_text' : 'selector.assistant.empty_text')}
+        </div>
+      ),
+    [emptyFallback, t, variant]
+  )
   const providerItems = useMemo(
     () => (groupByGroup ? sortEntityRailItemsForGroupGrouping(items) : items),
     [groupByGroup, items]
@@ -356,7 +304,17 @@ export function ResourceEntityRail<T extends ResourceEntityRailItem, TActionCont
         sourceGroupId === targetGroupId
       }
       onReorder={hasReorderHandler ? handleReorder : undefined}>
-      <ResourceList.Frame className="h-full min-h-0" data-testid={`${variant}-entity-rail`} presentation="left-panel">
+      <ResourceList.Frame
+        active={active}
+        className="h-full min-h-0"
+        data-testid={`${variant}-entity-rail`}
+        presentation="left-panel">
+        {permanentDelete ? (
+          <ResourceList.PermanentDelete
+            isItemEligible={permanentDelete.isItemEligible}
+            onDelete={permanentDelete.onDelete}
+          />
+        ) : null}
         <ResourceList.Header>
           <ResourceList.HeaderItem
             type="button"
@@ -378,5 +336,64 @@ export function ResourceEntityRail<T extends ResourceEntityRailItem, TActionCont
         />
       </ResourceList.Frame>
     </Provider>
+  )
+}
+
+function ResourceEntityRow<T extends ResourceEntityRailItem, C>({
+  item,
+  getContextMenuActions,
+  onContextMenuAction
+}: { item: T } & Pick<ResourceEntityRailProps<T, C>, 'getContextMenuActions' | 'onContextMenuAction'>) {
+  const { t } = useTranslation()
+  const actions = getContextMenuActions?.(item) ?? []
+  const hasVisibleMenuActions = !!onContextMenuAction && actions.some((action) => action.availability.visible)
+  const hasTrailingAction = Boolean(item.trailingAction)
+  const binding = useActionMenu({
+    location: 'resource.context',
+    target: { resourceId: item.id },
+    ids: actionCommandIds(actions),
+    read: () => getContextMenuActions?.(item) ?? [],
+    run: (action) => onContextMenuAction?.(item, action)
+  })
+  // No row onClick: selection for mouse, row-Enter, and listbox-keyboard all funnel through
+  // the list's selectItem action → onSelectItem (handleSelectItemById → handleItemClick), so
+  // every path stays consistent and fires exactly once.
+  const row = (
+    <ResourceList.Item item={item} data-testid="resource-entity-rail-row" tooltip={item.tooltip}>
+      {item.icon && (
+        <ResourceList.ItemLeadingSlot className={ENTITY_RAIL_LEADING_SLOT_CLASS}>
+          {item.icon}
+        </ResourceList.ItemLeadingSlot>
+      )}
+      <ResourceList.ItemTitle className={ENTITY_RAIL_TITLE_CLASS} title={item.tooltip ? undefined : item.name}>
+        {item.name}
+      </ResourceList.ItemTitle>
+      {(hasTrailingAction || hasVisibleMenuActions) && (
+        // Stop clicks bubbling to the row's onClick: the "more" menu portals its content out of
+        // the DOM but React still routes the menu-item click up the React tree (…→ ItemActions →
+        // row), which would otherwise select the entity when a menu action (e.g. edit) is picked.
+        <ResourceList.ItemActions onClick={(event) => event.stopPropagation()}>
+          {hasVisibleMenuActions && (
+            <Tooltip title={t('common.more')} delay={500}>
+              <CommandPopupMenu {...binding} align="end" side="bottom">
+                <ResourceList.GroupHeaderActionButton
+                  type="button"
+                  aria-label={t('common.more')}
+                  onClick={(event) => event.stopPropagation()}>
+                  <MoreHorizontal className="block" />
+                </ResourceList.GroupHeaderActionButton>
+              </CommandPopupMenu>
+            </Tooltip>
+          )}
+          {item.trailingAction}
+        </ResourceList.ItemActions>
+      )}
+    </ResourceList.Item>
+  )
+  if (!actions.length || !onContextMenuAction) return row
+  return (
+    <ResourceListActionContextMenu item={item} binding={binding}>
+      {row}
+    </ResourceListActionContextMenu>
   )
 }

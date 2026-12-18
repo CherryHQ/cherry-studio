@@ -1,8 +1,9 @@
+import { ArrowUpRight, ExternalLink } from 'lucide-react'
 import type { FormEvent } from 'react'
 import { useCallback, useEffect, useId, useImperativeHandle, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { Alert, Button, Checkbox, DialogFooter, Scrollbar, Textarea } from '@cherrystudio/ui'
+import { Alert, Button, Checkbox, ControlRow, DialogFooter, ScrollArea, Textarea } from '@cherrystudio/ui'
 import CopyButton from '@renderer/components/CopyButton'
 import { ipcApi } from '@renderer/ipc'
 import { loggerService } from '@renderer/services/LoggerService'
@@ -10,12 +11,15 @@ import { toast } from '@renderer/services/toast'
 import { openExternalWebsite } from '@renderer/services/website'
 import type { DiagnosticUploadFailureReason } from '@shared/ipc/schemas/diagnostics'
 import type { OutputFor } from '@shared/ipc/types'
+import type { DoctorAgentIncident } from '@shared/types/doctorAgent'
 import {
   DIAGNOSTIC_DESCRIPTION_MAX_BYTES,
   DIAGNOSTIC_FEEDBACK_FORM_URL,
   diagnosticDescriptionByteLength
 } from '@shared/utils/diagnostics'
 import { createFilePathHandle } from '@shared/utils/file'
+
+import { DIAGNOSTIC_STATUS_TRANSLATION_KEYS } from './diagnosticStatusLabels'
 
 const logger = loggerService.withContext('DiagnosticUploadPanel')
 type UploadResult = Exclude<OutputFor<'diagnostics.bundle.upload'>, { status: 'busy' }>
@@ -27,10 +31,12 @@ function discardRetainedUpload(bundleId: string) {
 }
 
 interface DiagnosticUploadPanelProps {
+  readonly incident?: DoctorAgentIncident
   readonly description: string
   readonly onBusyChange?: (busy: boolean) => void
   readonly onClose: () => void
   readonly onDescriptionChange: (description: string) => void
+  readonly settingsLayout?: boolean
 }
 
 export interface DiagnosticUploadPanelHandle {
@@ -39,14 +45,17 @@ export interface DiagnosticUploadPanelHandle {
 
 export const DiagnosticUploadPanel = function DiagnosticUploadPanel({
   ref,
+  incident,
   description,
   onBusyChange,
   onClose,
-  onDescriptionChange
+  onDescriptionChange,
+  settingsLayout
 }: DiagnosticUploadPanelProps & { ref?: React.RefObject<DiagnosticUploadPanelHandle | null> }) {
   const { t } = useTranslation()
   const uploadFormId = useId()
   const [hasAttemptedSubmit, setHasAttemptedSubmit] = useState(false)
+  const [includeIncidentContext, setIncludeIncidentContext] = useState(false)
   const [acknowledged, setAcknowledged] = useState(true)
   const [operationStatus, setOperationStatus] = useState<OperationStatus>('idle')
   const [result, setResult] = useState<UploadResult | null>(null)
@@ -129,6 +138,16 @@ export const DiagnosticUploadPanel = function DiagnosticUploadPanel({
     }
   }
 
+  const openReport = async () => {
+    if (result?.status !== 'uploaded') return
+    try {
+      await openExternalWebsite(result.reportUrl)
+    } catch (error) {
+      logger.error('Failed to open diagnostic status page', error as Error)
+      toast.error(t('settings.about.diagnostics.report.open_failed'))
+    }
+  }
+
   const revealBundle = async () => {
     if (!savedUpload) return
     try {
@@ -164,9 +183,9 @@ export const DiagnosticUploadPanel = function DiagnosticUploadPanel({
     try {
       const uploadResult = await ipcApi.request('diagnostics.bundle.upload', {
         description: normalizedDescription,
-        includeChatRecords: true,
+        ...(incident ? { incident, includeIncidentContext } : {}),
         includeLogs: true,
-        includeTraces: true,
+        includeTraces: !incident,
         range: '24h'
       })
       acceptSubmissionResult(uploadResult)
@@ -223,9 +242,15 @@ export const DiagnosticUploadPanel = function DiagnosticUploadPanel({
 
   return (
     <div className="grid min-h-0 flex-1 grid-rows-[minmax(0,1fr)_auto] gap-0 overflow-hidden">
-      <Scrollbar className="min-h-0 px-6 py-2">
+      <ScrollArea contentProps={{ className: 'px-6 py-2' }} className="min-h-0">
         {result ? (
-          <UploadResultContent result={result} savedUpload={savedUpload} onReveal={revealBundle} />
+          <UploadResultContent
+            result={result}
+            settingsLayout={settingsLayout}
+            savedUpload={savedUpload}
+            onReveal={revealBundle}
+            onOpenReport={openReport}
+          />
         ) : (
           <form id={uploadFormId} className="space-y-4" onSubmit={handleSubmit}>
             <section className="space-y-2">
@@ -251,18 +276,38 @@ export const DiagnosticUploadPanel = function DiagnosticUploadPanel({
               ) : null}
             </section>
 
-            <label className="flex cursor-pointer items-start gap-3 text-sm" htmlFor="diagnostic-acknowledgement">
-              <Checkbox
-                id="diagnostic-acknowledgement"
-                checked={acknowledged}
-                disabled={isBusy}
-                onCheckedChange={(checked) => setAcknowledged(checked === true)}
-              />
+            <ControlRow
+              className="gap-3"
+              htmlFor="diagnostic-acknowledgement"
+              control={
+                <Checkbox
+                  id="diagnostic-acknowledgement"
+                  checked={acknowledged}
+                  disabled={isBusy}
+                  onCheckedChange={(checked) => setAcknowledged(checked === true)}
+                />
+              }>
               <span>{t('settings.about.diagnostics.report.acknowledgement')}</span>
-            </label>
+            </ControlRow>
+
+            {incident ? (
+              <ControlRow
+                className="gap-3"
+                htmlFor="diagnostic-incident-context"
+                control={
+                  <Checkbox
+                    id="diagnostic-incident-context"
+                    checked={includeIncidentContext}
+                    disabled={isBusy}
+                    onCheckedChange={(checked) => setIncludeIncidentContext(checked === true)}
+                  />
+                }>
+                <span>{t('settings.about.diagnostics.report.include_incident_context')}</span>
+              </ControlRow>
+            ) : null}
           </form>
         )}
-      </Scrollbar>
+      </ScrollArea>
 
       <DialogFooter className="mt-4 px-6 py-4">
         {isBusy ? (
@@ -316,14 +361,19 @@ export const DiagnosticUploadPanel = function DiagnosticUploadPanel({
 
 function UploadResultContent({
   result,
+  settingsLayout,
   savedUpload,
-  onReveal
+  onReveal,
+  onOpenReport
 }: {
   readonly result: UploadResult
+  readonly settingsLayout?: boolean
   readonly savedUpload: SavedUploadResult | null
   readonly onReveal: () => Promise<void>
+  readonly onOpenReport: () => Promise<void>
 }) {
   const { t } = useTranslation()
+  const FeedbackLinkIcon = settingsLayout ? ArrowUpRight : ExternalLink
   if (result.status === 'uploaded') {
     return (
       <Alert type="success" showIcon role="status" aria-live="polite" aria-atomic="true">
@@ -334,6 +384,22 @@ function UploadResultContent({
             <code className="break-all">{result.reportId}</code>
             <CopyButton textToCopy={result.reportId} aria-label={t('settings.about.diagnostics.report.copy_id')} />
           </div>
+          <div className="flex flex-wrap items-center gap-2 text-sm">
+            <span className="text-muted-foreground">{t('settings.about.diagnostics.report.status_url')}</span>
+            <code className="min-w-0 break-all">{result.reportUrl}</code>
+            <CopyButton textToCopy={result.reportUrl} aria-label={t('settings.about.diagnostics.report.copy_url')} />
+            <Button variant="link" size="sm" className="h-auto px-0" onClick={() => void onOpenReport()}>
+              <FeedbackLinkIcon className="mr-1 size-3.5" aria-hidden />
+              {t('settings.about.feedback.history.open')}
+            </Button>
+          </div>
+          <div className="text-sm">
+            <span className="text-muted-foreground">{t('settings.about.diagnostics.report.processing_status')}: </span>
+            <strong>{t(DIAGNOSTIC_STATUS_TRANSLATION_KEYS[result.processingStatus ?? 'unavailable'])}</strong>
+          </div>
+          {!result.historySaved ? (
+            <p className="text-warning text-xs">{t('settings.about.diagnostics.report.history_save_failed')}</p>
+          ) : null}
         </div>
       </Alert>
     )

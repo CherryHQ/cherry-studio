@@ -1,6 +1,6 @@
 import type { ReactElement, ReactNode } from 'react'
 
-import type { ResolvedAction } from '@renderer/components/chat/actions/actionTypes'
+import type { ResolvedAction } from '@renderer/components/chat/actions/menuPresentation'
 
 import type {
   HistoryBulkMoveTarget,
@@ -15,8 +15,14 @@ export type HistoryOpenRename = (id: string, name: string) => void
 
 /** Per-row menu/action wiring produced from a mode's menu preset. */
 export interface HistoryRowActions {
+  target: { topicId: string; assistantId?: string } | { sessionId: string; agentId?: string }
   actions: readonly ResolvedAction[]
   onAction: (action: ResolvedAction) => void | Promise<void>
+}
+
+/** Per-row transient state needed while building mode-specific menu actions. */
+export interface HistoryRowState {
+  isRenaming: boolean
 }
 
 export interface HistoryBulkDeleteResult {
@@ -62,6 +68,8 @@ export interface HistoryRecordDescriptor<T> {
   onActiveRecordChange: (item: T | null) => void
 
   // --- rendering (consumed by HistoryRecordList / HistoryRecordRow) ---
+  /** Inject mode-owned transient state without subscribing the whole list. */
+  renderRowState?: (item: T, render: (state: HistoryRowState) => ReactElement) => ReactElement
   getName: (item: T) => string
   getUpdatedAt: (item: T) => string
   getSourceLabel: (item: T) => string
@@ -69,12 +77,9 @@ export interface HistoryRecordDescriptor<T> {
   rowHeight: number
   getSelectLabel: (item: T) => string
   /** Build the row's menu actions; `openRename` lets a menu item open the rename dialog. */
-  getRowActions: (item: T, openRename: HistoryOpenRename) => HistoryRowActions
+  getRowActions: (item: T, openRename: HistoryOpenRename, rowState: HistoryRowState) => HistoryRowActions
   onOpen: (item: T) => void
   onTogglePin: (item: T) => boolean | void | Promise<boolean | void>
-  /** Wrap a rendered row with its right-click context menu (returns the row unchanged if empty). */
-  renderRowMenu: (item: T, row: ReactElement, actions: HistoryRowActions) => ReactElement
-
   // --- filter bar + toolbar ---
   /** Valid source ids (assistants/agents that exist) — drives the "selected source vanished" reset. */
   sources: HistorySourceOption[]

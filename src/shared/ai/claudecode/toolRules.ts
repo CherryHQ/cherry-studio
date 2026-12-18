@@ -1,6 +1,7 @@
 import type { AgentPermissionMode } from '../../data/api/schemas/agents'
 import type { ToolApproval, ToolOrigin } from '../tool'
-import { buildMcpWireToolId, buildMcpWireWildcard } from '../tools/mcpSourcePolicy'
+import { buildRawMcpToolName, isFileMutationToolName } from '../tools/cherryToolIdentity'
+import { buildMcpWireWildcard } from '../tools/mcpSourcePolicy'
 
 export interface ClaudeToolDescriptor {
   id: string
@@ -18,25 +19,14 @@ export interface ClaudeToolDecision {
   approval: ToolApproval
 }
 
-export interface ClaudeToolInvocation {
-  toolName: string
-  input?: unknown
-}
-
 export interface ClaudeToolPolicy {
   permissionMode?: AgentPermissionMode
 }
 
 const DEFAULT_SAFE_TOOLS = new Set(['Read', 'Glob', 'Grep', 'NotebookRead', 'Task', 'TodoWrite'])
-const ACCEPT_EDITS_TOOLS = new Set(['Edit', 'MultiEdit', 'NotebookEdit', 'Write'])
-const ACCEPT_EDITS_BASH_COMMANDS = new Set(['mkdir', 'touch', 'mv', 'cp'])
 
 export function normalizeClaudeBuiltinName(name: string): string {
   return name.startsWith('builtin_') ? name.slice('builtin_'.length) : name
-}
-
-export function buildClaudeMcpToolName(serverName: string, toolName: string): string {
-  return buildMcpWireToolId(serverName, toolName)
 }
 
 export function buildClaudeMcpWildcard(serverName: string): string {
@@ -44,7 +34,7 @@ export function buildClaudeMcpWildcard(serverName: string): string {
 }
 
 function rawClaudeMcpToolName(serverName: string, toolName: string): string {
-  return `mcp__${serverName}__${toolName}`
+  return buildRawMcpToolName(serverName, toolName)
 }
 
 export function matchesClaudeToolRule(rule: string, descriptor: ClaudeToolDescriptor): boolean {
@@ -83,7 +73,7 @@ export function resolveClaudeToolAccess(
     return { id: descriptor.id, approval: 'auto' }
   }
 
-  if (policy.permissionMode === 'acceptEdits' && ACCEPT_EDITS_TOOLS.has(descriptor.id)) {
+  if (policy.permissionMode === 'acceptEdits' && isFileMutationToolName(descriptor.id)) {
     return { id: descriptor.id, approval: 'auto' }
   }
 
@@ -92,35 +82,4 @@ export function resolveClaudeToolAccess(
   }
 
   return { id: descriptor.id, approval: 'prompt' }
-}
-
-function commandFromInput(input: unknown): string {
-  const command = (input as { command?: unknown } | null | undefined)?.command
-  return typeof command === 'string' ? command.trim() : ''
-}
-
-function matchesAcceptEditsBashInvocation(descriptor: ClaudeToolDescriptor, invocation: ClaudeToolInvocation): boolean {
-  if (normalizeClaudeBuiltinName(descriptor.id) !== 'Bash') return false
-  const command = commandFromInput(invocation.input).split(/\s+/, 1)[0]
-  return ACCEPT_EDITS_BASH_COMMANDS.has(command)
-}
-
-export function resolveClaudeToolInvocationAccess(
-  descriptor: ClaudeToolDescriptor,
-  policy: ClaudeToolPolicy,
-  invocation: ClaudeToolInvocation
-): ClaudeToolDecision {
-  const source = sourceDecision(descriptor)
-  if (source) return source
-
-  if (policy.permissionMode === 'bypassPermissions') {
-    return { id: descriptor.id, approval: 'auto' }
-  }
-
-  const decision = resolveClaudeToolAccess(descriptor, policy)
-  if (decision.approval !== 'prompt') return decision
-  if (policy.permissionMode === 'acceptEdits' && matchesAcceptEditsBashInvocation(descriptor, invocation)) {
-    return { ...decision, approval: 'auto' }
-  }
-  return decision
 }

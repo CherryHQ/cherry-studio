@@ -2,6 +2,7 @@ import { useCallback, useDeferredValue, useEffect, useMemo, useState } from 'rea
 
 import { usePreference } from '@data/hooks/usePreference'
 import { useModelMutations, useModels } from '@renderer/hooks/useModel'
+import { isModelCompletelyFailed } from '@renderer/pages/settings/ProviderSettings/utils/healthCheck'
 import type { Model, UniqueModelId } from '@shared/data/types/model'
 import { parseUniqueModelId } from '@shared/data/types/model'
 
@@ -9,11 +10,11 @@ import { PROVIDER_SETTINGS_MODEL_SWR_OPTIONS } from '../hooks/providerSetting/co
 import {
   calculateModelListDerivedState,
   countModelsInGroups,
-  groupModels,
-  type ModelGroups,
+  groupModelEntries,
   type ModelListCapabilityCounts,
-  type ModelListCapabilityFilter
+  type ModelListFilter
 } from './modelListDerivedState'
+import { useModelListHealthRun } from './modelListHealthContext'
 
 export interface ModelListGroupItem {
   model: Model
@@ -30,9 +31,10 @@ export interface ProviderModelListHeaderSurface {
   hasNoModels: boolean
   searchText: string
   setSearchText: (text: string) => void
-  selectedTypeFilter: ModelListCapabilityFilter
-  setSelectedTypeFilter: (filter: ModelListCapabilityFilter) => void
+  selectedFilter: ModelListFilter
+  setSelectedFilter: (filter: ModelListFilter) => void
   typeCounts: ModelListCapabilityCounts
+  failedModelCount: number
 }
 
 export interface ProviderModelListSectionsSurface {
@@ -63,12 +65,13 @@ interface UseProviderModelListArgs {
 }
 
 type DisplayedSectionState = {
-  groups: ModelGroups
+  /** Ordered pairs rather than a record: see `groupModelEntries`. */
+  groupEntries: ReadonlyArray<readonly [string, Model[]]>
   displayEnabledModelCount: number
 }
 
-const toGroupSections = (groups: ModelGroups): ModelListGroupSection[] => {
-  return Object.entries(groups).map(([groupName, models]) => ({
+const toGroupSections = (groupEntries: ReadonlyArray<readonly [string, Model[]]>): ModelListGroupSection[] => {
+  return groupEntries.map(([groupName, models]) => ({
     groupName,
     items: models.map((model) => ({ model }))
   }))
@@ -102,7 +105,7 @@ export function useProviderModelList({ providerId, disabled = false }: UseProvid
   const [translateModelId] = usePreference('feature.translate.model_id')
   const [searchInputText, setSearchInputText] = useState('')
   const searchText = useDeferredValue(searchInputText)
-  const [selectedTypeFilter, setSelectedTypeFilter] = useState<ModelListCapabilityFilter>('all')
+  const [selectedFilter, setSelectedFilter] = useState<ModelListFilter>('all')
   const [editingModel, setEditingModel] = useState<Model | null>(null)
   const [optimisticDeletedByModelId, setOptimisticDeletedByModelId] = useState<Record<string, true>>({})
   const [pendingModelIdMap, setPendingModelIdMap] = useState<Record<string, true>>({})
@@ -121,16 +124,28 @@ export function useProviderModelList({ providerId, disabled = false }: UseProvid
     [models, optimisticDeletedByModelId]
   )
 
+  const modelStatuses = useModelListHealthRun().completedModelStatuses
+  const fullyFailedModelIds = useMemo(
+    () => new Set(modelStatuses.filter(isModelCompletelyFailed).map((status) => status.model.id)),
+    [modelStatuses]
+  )
+
   const derivedState = useMemo(
     () =>
       calculateModelListDerivedState({
         models: optimisticModels,
         searchText,
-        selectedCapabilityFilter: selectedTypeFilter,
-        modelStatuses: []
+        selectedFilter,
+        failedModelIds: fullyFailedModelIds
       }),
-    [optimisticModels, searchText, selectedTypeFilter]
+    [fullyFailedModelIds, optimisticModels, searchText, selectedFilter]
   )
+
+  useEffect(() => {
+    if (selectedFilter === 'failed' && derivedState.failedModelCount === 0) {
+      setSelectedFilter('all')
+    }
+  }, [derivedState.failedModelCount, selectedFilter])
 
   useEffect(() => {
     const validModelIds = new Set(models.map((model) => model.id))
@@ -145,11 +160,16 @@ export function useProviderModelList({ providerId, disabled = false }: UseProvid
     // make a manual group arrangement meaningless, and the alternative — a
     // persisted group order that only applies once the user has touched it —
     // is the dual-mode sort the ordering guide explicitly rules out.
-    const groups = groupModels(derivedState.filteredModels, true, { preferModelGroup: true })
+    // The order lives in the entries, not a record: a group named like a number
+    // (`10`, `2`) is reordered by JavaScript's integer-key rule the moment it
+    // becomes an object key, which would discard the order the models arrived in.
+    const groupEntries = groupModelEntries(derivedState.filteredModels, true, {
+      preferModelGroup: true
+    })
 
     return {
-      groups,
-      displayEnabledModelCount: countModelsInGroups(groups)
+      groupEntries,
+      displayEnabledModelCount: countModelsInGroups(groupEntries)
     }
   }, [derivedState.filteredModels])
 
@@ -273,7 +293,7 @@ export function useProviderModelList({ providerId, disabled = false }: UseProvid
     [confirmModelsDeleted, defaultModelIds, deleteModels, disabled]
   )
 
-  const enabledSections = useMemo(() => toGroupSections(displayState.groups), [displayState.groups])
+  const enabledSections = useMemo(() => toGroupSections(displayState.groupEntries), [displayState.groupEntries])
   const pendingModelIds = useMemo(() => new Set(Object.keys(pendingModelIdMap)), [pendingModelIdMap])
 
   const header: ProviderModelListHeaderSurface = {
@@ -282,9 +302,10 @@ export function useProviderModelList({ providerId, disabled = false }: UseProvid
     hasNoModels: derivedState.hasNoModels,
     searchText: searchInputText,
     setSearchText: setSearchInputText,
-    selectedTypeFilter,
-    setSelectedTypeFilter,
-    typeCounts: derivedState.capabilityModelCounts
+    selectedFilter,
+    setSelectedFilter,
+    typeCounts: derivedState.capabilityModelCounts,
+    failedModelCount: derivedState.failedModelCount
   }
 
   const sections: ProviderModelListSectionsSurface = {

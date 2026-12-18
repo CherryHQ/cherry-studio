@@ -1,22 +1,21 @@
 import { Loader2 } from 'lucide-react'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef } from 'react'
 
 import { loggerService } from '@logger'
 import { ComposerPanelSymbol, prepareComposerQuickPanelSearch } from '@renderer/components/composer/quickPanel'
 import type { ComposerToolLauncher } from '@renderer/components/composer/toolLauncher'
 import { defineTool, type ToolRenderContext, TopicType } from '@renderer/components/composer/tools/types'
+import { useComposerToolPanel } from '@renderer/components/composer/tools/useComposerToolPanel'
 import { McpLogo } from '@renderer/components/icons/SvgIcon'
-import { type QuickPanelCallBackOptions, type QuickPanelListItem, useQuickPanel } from '@renderer/components/QuickPanel'
-import { useAgent } from '@renderer/hooks/agent/useAgent'
-import { useScopedMcpServers } from '@renderer/hooks/useMcpServer'
+import type { QuickPanelCallBackOptions, QuickPanelListItem } from '@renderer/components/QuickPanel'
 import { ipcApi } from '@renderer/ipc'
 import { toast } from '@renderer/services/toast'
 import { isSupportedToolUse } from '@renderer/utils/assistant'
-import { formatErrorMessageWithPrefix } from '@renderer/utils/error'
-import { DEFAULT_MCP_MODE } from '@shared/data/types/assistant'
+import { AGENT_RUNTIME_CAPABILITIES } from '@shared/ai/agentRuntimeCapabilities'
 import type { McpResource } from '@shared/types/mcp'
 
 import { mcpResourceToComposerToken } from '../../variants/shared/composerTokens'
+import { useComposerMcpCatalog } from './useComposerMcpCatalog'
 
 export const MCP_RESOURCES_LAUNCHER_ID = 'mcp-resources'
 
@@ -27,6 +26,7 @@ export const MCP_RESOURCES_LAUNCHER_ID = 'mcp-resources'
 export const MCP_RESOURCE_INLINE_MAX_CHARS = 4000
 
 const logger = loggerService.withContext('mcpResourceTool')
+const listResources = (serverId: string) => ipcApi.request('mcp.server.list_resources', { serverId })
 
 type McpResourceToolContext = ToolRenderContext<readonly [], readonly ['onTextChange']>
 
@@ -39,21 +39,23 @@ export function isTextLikeMcpResource(mimeType?: string): boolean {
 }
 
 export const McpResourceComposerRuntime = ({ context }: { context: McpResourceToolContext }) => {
-  const { actions, assistant, launcher, model, scope, session, t } = context
-  const { isVisible, symbol, updateList } = useQuickPanel()
-  const rootPanelVisible = isVisible && symbol === ComposerPanelSymbol.Root
-  const [dataRequested, setDataRequested] = useState(false)
-  const [resources, setResources] = useState<McpResource[]>([])
-  const [isLoadingResources, setIsLoadingResources] = useState(false)
+  const { actions, launcher, model, scope, session, t } = context
+  const { isOpen, isRootOpen, updateList } = useComposerToolPanel(ComposerPanelSymbol.McpResources)
+  const resources = useComposerMcpCatalog(context, isRootOpen || isOpen, listResources)
   // A pick fires an IPC read; the composer can unmount (or the user can pick again) before it lands,
   // and neither the insert nor the toast may run against a dead runtime.
   const isMountedRef = useRef(true)
   const selectionGenerationRef = useRef(0)
+  const requestIdRef = useRef<string | undefined>(undefined)
 
   useEffect(() => {
     isMountedRef.current = true
     return () => {
       isMountedRef.current = false
+      if (requestIdRef.current)
+        void ipcApi
+          .request('mcp.request.cancel', { requestId: requestIdRef.current })
+          .catch((error) => logger.debug('MCP resource cancellation failed', { error }))
     }
   }, [])
 
@@ -67,44 +69,6 @@ export const McpResourceComposerRuntime = ({ context }: { context: McpResourceTo
     if (scope === TopicType.Session) return 'runtime'
     return isSupportedToolUse(model) ? 'mcp_resource_read' : null
   }, [model, scope])
-
-  const { agent } = useAgent(dataRequested && scope === TopicType.Session ? (session?.agentId ?? null) : null)
-  const boundServerIds = useMemo<readonly string[] | 'all' | null>(() => {
-    if (scope === TopicType.Session) return agent?.mcps ?? []
-    const mode = assistant ? (assistant.settings?.mcpMode ?? DEFAULT_MCP_MODE) : 'disabled'
-    if (mode === 'disabled') return null
-    return mode === 'auto' ? 'all' : (assistant?.mcpServerIds ?? [])
-  }, [agent?.mcps, assistant, scope])
-  const { servers } = useScopedMcpServers(boundServerIds, { enabled: dataRequested })
-
-  useEffect(() => {
-    if (!dataRequested) return
-    if (servers.length === 0) {
-      setResources([])
-      return
-    }
-
-    let cancelled = false
-    setIsLoadingResources(true)
-    void (async () => {
-      const results = await Promise.allSettled(
-        servers.map((server) => ipcApi.request('mcp.server.list_resources', { serverId: server.id }))
-      )
-      if (cancelled) return
-      setResources(
-        results.flatMap((result, index) => {
-          if (result.status === 'fulfilled') return (result.value as McpResource[] | undefined) ?? []
-          logger.warn('Failed to list MCP resources', { serverId: servers[index].id, error: result.reason })
-          return []
-        })
-      )
-      setIsLoadingResources(false)
-    })()
-
-    return () => {
-      cancelled = true
-    }
-  }, [dataRequested, servers])
 
   const insertReferenceToken = useCallback(
     (resource: McpResource, options?: QuickPanelCallBackOptions) => {
@@ -137,6 +101,12 @@ export const McpResourceComposerRuntime = ({ context }: { context: McpResourceTo
   const handleSelect = useCallback(
     async (resource: McpResource, options?: QuickPanelCallBackOptions) => {
       const generation = ++selectionGenerationRef.current
+      if (requestIdRef.current)
+        void ipcApi
+          .request('mcp.request.cancel', { requestId: requestIdRef.current })
+          .catch((error) => logger.debug('MCP resource cancellation failed', { error }))
+      const requestId = crypto.randomUUID()
+      requestIdRef.current = requestId
       try {
         // A declared binary type cannot be inlined. Insert the deferred read immediately instead of
         // downloading the blob once for classification and again when the runtime reads it.
@@ -151,6 +121,8 @@ export const McpResourceComposerRuntime = ({ context }: { context: McpResourceTo
         // Capped main-side: only the inline budget crosses IPC, plus the metadata needed to decide
         // between inlining and attaching a reference.
         const preview = await ipcApi.request('mcp.server.read_resource_preview', {
+          requestId,
+          topicId: session?.sessionId,
           serverId: resource.serverId,
           uri: resource.uri,
           maxChars: MCP_RESOURCE_INLINE_MAX_CHARS
@@ -175,14 +147,20 @@ export const McpResourceComposerRuntime = ({ context }: { context: McpResourceTo
           serverId: resource.serverId,
           uri: resource.uri
         })
-        toast.error(formatErrorMessageWithPrefix(error, t('chat.input.mcp_resources.read_failed')))
+        toast.errorFromException(error, {
+          category: 'mcp',
+          mcpServer: { id: resource.serverId, name: resource.serverName },
+          isCurrent: () => isMountedRef.current && generation === selectionGenerationRef.current
+        })
+      } finally {
+        if (requestIdRef.current === requestId) requestIdRef.current = undefined
       }
     },
-    [insertReferenceToken, insertText, resourceReader, t]
+    [insertReferenceToken, insertText, resourceReader, t, session?.sessionId]
   )
 
   const items = useMemo<QuickPanelListItem[]>(() => {
-    if (!dataRequested || isLoadingResources) {
+    if (!resources) {
       return [
         {
           id: 'mcp-resources:loading',
@@ -216,7 +194,7 @@ export const McpResourceComposerRuntime = ({ context }: { context: McpResourceTo
         action: (options: QuickPanelCallBackOptions) => void handleSelect(resource, options)
       }
     })
-  }, [dataRequested, handleSelect, isLoadingResources, resources, t])
+  }, [handleSelect, resources, t])
 
   const resourceLauncher = useMemo<ComposerToolLauncher>(
     () => ({
@@ -229,7 +207,6 @@ export const McpResourceComposerRuntime = ({ context }: { context: McpResourceTo
       icon: <McpLogo aria-hidden />,
       rootSearchItems: items,
       action: ({ inputAdapter, parentPanel, queryAnchor, quickPanel, triggerInfo }) => {
-        setDataRequested(true)
         quickPanel.open({
           title: t('chat.input.mcp_resources.title'),
           list: items,
@@ -245,13 +222,8 @@ export const McpResourceComposerRuntime = ({ context }: { context: McpResourceTo
   useEffect(() => launcher.registerLaunchers([resourceLauncher]), [launcher, resourceLauncher])
 
   useEffect(() => {
-    if (!isVisible || symbol !== ComposerPanelSymbol.McpResources) return
-    updateList(items)
-  }, [isVisible, items, symbol, updateList])
-
-  useEffect(() => {
-    if (rootPanelVisible) setDataRequested(true)
-  }, [rootPanelVisible])
+    if (isOpen) updateList(items)
+  }, [isOpen, items, updateList])
 
   return null
 }
@@ -267,6 +239,7 @@ const mcpResourceTool = defineTool({
   key: 'mcp_resources',
   label: (t) => t('chat.input.mcp_resources.title'),
   visibleInScopes: [TopicType.Chat, TopicType.Session],
+  condition: ({ session }) => !session?.agentType || AGENT_RUNTIME_CAPABILITIES[session.agentType].mcp,
 
   dependencies: {
     actions: ['onTextChange'] as const

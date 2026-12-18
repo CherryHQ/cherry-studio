@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { application } from '@application'
 
-import { readBrowserCookiePassword, readWindowsCookieKey, unprotectWindowsData } from '../import/browserCookieKey'
+import { readBrowserCookiePassword, readWindowsCookieKey } from '../import/browserCookieKey'
 
 vi.mock('node:child_process', async (importOriginal) => ({
   ...(await importOriginal<typeof childProcess>()),
@@ -244,25 +244,4 @@ describe('Browser encryption keys', () => {
     await expect(pending).rejects.toThrow('import cancelled')
     expect(children[0].exitCode !== null || children[0].signalCode !== null).toBe(true)
   })
-})
-
-// This round trip uses only synthetic input and runs on Windows CI without browser/profile access.
-it.runIf(process.platform === 'win32')('unwraps a real current-user Windows DPAPI payload', async () => {
-  vi.mocked(childProcess.execFile).mockImplementation(realExecFile)
-  const protectedValue = await new Promise<string>((resolve, reject) => {
-    realExecFile(
-      'powershell.exe',
-      [
-        '-NoProfile',
-        '-NonInteractive',
-        '-Command',
-        "Add-Type -AssemblyName System.Security; [Convert]::ToBase64String([Security.Cryptography.ProtectedData]::Protect([Text.Encoding]::UTF8.GetBytes('synthetic-cookie-fixture'), $null, [Security.Cryptography.DataProtectionScope]::CurrentUser))"
-      ],
-      { windowsHide: true, timeout: 30_000 },
-      (error, stdout) => (error ? reject(error) : resolve(stdout.trim()))
-    )
-  })
-  expect(
-    (await unprotectWindowsData(Buffer.from(protectedValue, 'base64'), new AbortController().signal)).toString()
-  ).toBe('synthetic-cookie-fixture')
 })

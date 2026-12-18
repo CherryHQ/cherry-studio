@@ -16,12 +16,19 @@
  * collection cache key (`[collectionUrl]`) is revalidated; on failure it is
  * always re-fetched from the server so the optimistic overlay is discarded.
  *
- * See `docs/references/data/data-ordering-guide.md` for the end-to-end flow.
+ * See `docs/dev/references/data/data-ordering-guide.md` for the end-to-end flow.
  */
 
 import { useCallback, useRef, useState } from 'react'
 
-import { type ParamsOption, useInvalidateCache, useMutation, useReadCache, useWriteCache } from '@data/hooks/useDataApi'
+import {
+  type ParamsOption,
+  useInvalidateCache,
+  useMutation,
+  useReadCache,
+  useWriteCache,
+  useWriteInfiniteCache
+} from '@data/hooks/useDataApi'
 import { loggerService } from '@logger'
 import { resolveTemplate } from '@renderer/data/utils/dataApiPath'
 import { computeMinimalMoves, reorderLocally } from '@renderer/data/utils/reorder'
@@ -31,6 +38,7 @@ import type { OrderBatchRequest, OrderRequest } from '@shared/data/api/schemas/_
 const logger = loggerService.withContext('useReorder')
 
 type ItemList = Array<Record<string, unknown>>
+export type ReorderRequest = OrderRequest | ({ anchor: OrderRequest } & Record<string, unknown>)
 
 /**
  * Extract the item list from a collection cache value.
@@ -70,7 +78,24 @@ function defaultUpdateItems(cache: unknown, items: ItemList): unknown {
   return items
 }
 
+function selectInfiniteItems(cache: unknown): ItemList | undefined {
+  if (!Array.isArray(cache)) return undefined
+  const lists = cache.map(defaultSelectItems)
+  return lists.every((items) => items !== undefined) ? lists.flat() : undefined
+}
+
+function updateInfiniteItems(cache: unknown, items: ItemList): unknown {
+  let offset = 0
+  return (cache as Array<{ items: ItemList }>).map((page) => {
+    const nextItems = items.slice(offset, offset + page.items.length)
+    offset += page.items.length
+    return { ...page, items: nextItems }
+  })
+}
+
 export interface UseReorderOptions {
+  /** Target a useInfiniteQuery collection with the same page limit. */
+  infinite?: { limit: number }
   /**
    * Revalidate the collection key after a successful server write.
    * Defaults to `true`. Failure always revalidates regardless of this flag.
@@ -85,6 +110,8 @@ export interface UseReorderOptions {
    * value — the matcher splits on path segments and never decodes.
    */
   itemIdParam?: string
+  /** Explicit non-overlapping endpoint for resources with a greedy row route. */
+  itemOrderPath?: TemplateApiPaths
   /**
    * Name of the item field used as identity. Defaults to `'id'`.
    *
@@ -101,13 +128,14 @@ export interface UseReorderOptions {
   /**
    * Custom optimistic reducer. Defaults to {@link reorderLocally}.
    * Receives the current items, the moving id, the anchor, and the resolved
-   * `idKey`; must return a new array — inputs must not be mutated.
+   * `idKey`, and full request; must return a new array — inputs must not be mutated.
    */
   computeOptimistic?: <T extends Record<string, unknown>>(
     current: T[],
     id: string,
     anchor: OrderRequest,
-    idKey: string
+    idKey: string,
+    request: ReorderRequest
   ) => T[]
   /**
    * Escape hatch: extract the items list from the collection cache value.
@@ -129,8 +157,8 @@ export interface UseReorderOptions {
 }
 
 export interface UseReorderResult {
-  /** Move a single item to a new slot described by `anchor`. */
-  move: (id: string, anchor: OrderRequest) => Promise<void>
+  /** Move an item using an anchor or an extended body containing `anchor`. */
+  move: (id: string, request: ReorderRequest) => Promise<void>
   /**
    * Drop-in callback for dnd libraries: accepts the fully reordered list and
    * internally diffs it against the cached collection, dispatching either a
@@ -205,19 +233,19 @@ type ReorderQueryOption<TCollection extends string> = {
  *
  * Known bounded tech debt: the single-item and batch endpoints are typed via
  * `as TemplateApiPaths` / `as ConcreteApiPaths` casts. Each consumer resource
- * must register `/{res}/:id/order` (or `/{res}/:{itemIdParam}/order`) and
+ * must register `/{res}/:id/order` (or `itemOrderPath`) and
  * `/{res}/order:batch` in `ApiSchemas` to eventually remove the casts; the
  * cast surface is confined to this hook.
  *
  * @example Flat-array collection
  * const { data } = useQuery('/pins')
  * const { applyReorderedList } = useReorder('/pins')
- * <DraggableList items={data ?? []} onReorder={applyReorderedList} />
+ * <ReorderableList items={data ?? []} getId={getId} renderItem={renderRow} onReorder={applyReorderedList} />
  *
  * @example Paginated collection (items live under `.items`)
  * const { data } = useQuery('/mini-apps')
  * const { applyReorderedList } = useReorder('/mini-apps', { idKey: 'appId' })
- * <DraggableList items={data?.items ?? []} onReorder={applyReorderedList} />
+ * <ReorderableList items={data?.items ?? []} getId={getId} renderItem={renderRow} onReorder={applyReorderedList} />
  *
  * @example Nested group view via accessors
  * const { applyReorderedList } = useReorder('/grouped-view', {
@@ -233,7 +261,8 @@ type ReorderQueryOption<TCollection extends string> = {
  * // `UniqueModelId` (`providerId::modelId`) may contain slashes.
  * const { applyReorderedList } = useReorder('/models', {
  *   query: { providerId },
- *   itemIdParam: 'uniqueModelId*'
+ *   itemIdParam: 'uniqueModelId*',
+ *   itemOrderPath: '/models:reorder/:uniqueModelId*'
  * })
  */
 export function useReorder<TCollection extends TemplateApiPaths>(
@@ -255,8 +284,8 @@ export function useReorder(
   if (hasSelect !== hasUpdate) {
     throw new Error('useReorder: options.selectItems and options.updateItems must be provided together')
   }
-  const selectItems = options?.selectItems ?? defaultSelectItems
-  const updateItems = options?.updateItems ?? defaultUpdateItems
+  const selectItems = options?.selectItems ?? (options?.infinite ? selectInfiniteItems : defaultSelectItems)
+  const updateItems = options?.updateItems ?? (options?.infinite ? updateInfiniteItems : defaultUpdateItems)
 
   const readCache = useReadCache()
   const writeCache = useWriteCache()
@@ -276,15 +305,30 @@ export function useReorder(
   // Safe because the only shape any overload admits is that collection's own
   // declared query object; the cast is what the wider implementation signature
   // gives up, not an unchecked caller value.
-  const cacheQuery = options?.query as Record<string, unknown> | undefined
+  const query = options?.query as Record<string, unknown> | undefined
   // `:name*` is the greedy-tail token; the request param itself is `name`.
   const itemIdParam = options?.itemIdParam ?? 'id'
   const itemParamName = itemIdParam.endsWith('*') ? itemIdParam.slice(0, -1) : itemIdParam
   const mutationParams = options?.params as Record<string, string | number> | undefined
-  if (mutationParams && Object.hasOwn(mutationParams, 'id')) {
-    throw new Error('useReorder: collection params must not use the reserved item parameter "id"')
+  if (mutationParams && Object.hasOwn(mutationParams, itemParamName)) {
+    throw new Error(`useReorder: collection params must not use the reserved item parameter "${itemParamName}"`)
   }
   const resolvedCollectionUrl = resolveTemplate(collectionUrl, mutationParams) as ConcreteApiPaths
+  const infinite = options?.infinite
+  const writeInfiniteCache = useWriteInfiniteCache(
+    resolvedCollectionUrl as never,
+    {
+      query,
+      limit: infinite?.limit
+    } as never
+  )
+  const writeCurrent = useCallback(
+    async (value: unknown) => {
+      if (infinite) await writeInfiniteCache(value as never)
+      else await writeCache(resolvedCollectionUrl, value, query)
+    },
+    [infinite, writeInfiniteCache, writeCache, resolvedCollectionUrl, query]
+  )
 
   // Template path `${collectionUrl}/:${itemIdParam}/order` is not necessarily
   // registered in ApiSchemas for arbitrary resources, so we widen via
@@ -293,7 +337,7 @@ export function useReorder(
   // surface.
   const { trigger: patchOrder } = useMutation(
     'PATCH',
-    `${collectionUrl}/:${itemIdParam}/order` as TemplateApiPaths,
+    options?.itemOrderPath ?? (`${collectionUrl}/:${itemIdParam}/order` as TemplateApiPaths),
     revalidate ? { refresh: [resolvedCollectionUrl] } : undefined
   )
 
@@ -309,8 +353,8 @@ export function useReorder(
    * caller distinguishes this from an unrecognized shape.
    */
   const readCurrent = useCallback(
-    (): unknown => readCache<unknown>(resolvedCollectionUrl, cacheQuery),
-    [readCache, resolvedCollectionUrl, cacheQuery]
+    (): unknown => readCache<unknown>(resolvedCollectionUrl, query, infinite),
+    [readCache, resolvedCollectionUrl, query, infinite]
   )
 
   const warnUnrecognizedShape = useCallback(
@@ -326,26 +370,27 @@ export function useReorder(
   )
 
   const move = useCallback(
-    async (id: string, anchor: OrderRequest) => {
+    async (id: string, request: ReorderRequest) => {
       const current = readCurrent()
       if (current === undefined) {
         logger.warn(`move called before data loaded at ${String(collectionUrl)}; ignored`)
         return
       }
 
-      setIsPending(true)
+      const anchor = 'anchor' in request ? request.anchor : request
       const items = selectItems(current)
       const optimistic =
-        items !== undefined ? updateItems(current, computeOptimistic(items, id, anchor, idKey)) : undefined
+        items !== undefined ? updateItems(current, computeOptimistic(items, id, anchor, idKey, request)) : undefined
       if (items === undefined) warnUnrecognizedShape('move')
 
+      setIsPending(true)
       try {
         if (optimistic !== undefined) {
-          await writeCache(resolvedCollectionUrl, optimistic, cacheQuery)
+          await writeCurrent(optimistic)
         }
         await patchOrder({
           params: { ...mutationParams, [itemParamName]: id },
-          body: anchor
+          body: request
         } as Parameters<typeof patchOrder>[0])
       } catch (err) {
         logger.warn(`move failed for ${String(collectionUrl)} id=${id}, rolling back`, { error: err })
@@ -363,12 +408,11 @@ export function useReorder(
       updateItems,
       computeOptimistic,
       idKey,
-      writeCache,
+      writeCurrent,
       invalidateCache,
       collectionUrl,
       mutationParams,
       itemParamName,
-      cacheQuery,
       patchOrder,
       resolvedCollectionUrl,
       warnUnrecognizedShape
@@ -382,12 +426,12 @@ export function useReorder(
       setIsPending(true)
       let next = items
       for (const m of moves) {
-        next = computeOptimistic(next, m.id, m.anchor, idKey)
+        next = computeOptimistic(next, m.id, m.anchor, idKey, m.anchor)
       }
       const optimistic = updateItems(current, next)
 
       try {
-        await writeCache(resolvedCollectionUrl, optimistic, cacheQuery)
+        await writeCurrent(optimistic)
         await patchBatch({ params: mutationParams, body: { moves } } as Parameters<typeof patchBatch>[0])
       } catch (err) {
         logger.warn(`batch reorder failed for ${String(collectionUrl)}, rolling back`, { error: err })
@@ -401,11 +445,10 @@ export function useReorder(
       updateItems,
       computeOptimistic,
       idKey,
-      writeCache,
+      writeCurrent,
       invalidateCache,
       collectionUrl,
       mutationParams,
-      cacheQuery,
       patchBatch,
       resolvedCollectionUrl
     ]

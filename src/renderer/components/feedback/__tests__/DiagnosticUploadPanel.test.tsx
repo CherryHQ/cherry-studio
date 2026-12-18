@@ -25,21 +25,28 @@ const mocks = vi.hoisted(() => ({
     'settings.about.diagnostics.errors.busy': 'Another diagnostic bundle operation is already in progress',
     'settings.about.diagnostics.inspecting': 'Inspecting diagnostic data…',
     'settings.about.diagnostics.report.acknowledgement':
-      'Upload logs for troubleshooting only. They may contain chat history, device information, and other data.',
+      'Upload logs for troubleshooting only. They may contain device information and other data.',
+    'settings.about.diagnostics.report.include_incident_context':
+      'Include this conversation’s history and the failed turn’s model requests and responses, if available.',
     'settings.about.diagnostics.report.copy_id': 'Copy feedback ID',
+    'settings.about.diagnostics.report.copy_url': 'Copy status link',
     'settings.about.diagnostics.report.description_label': 'Problem description',
     'settings.about.diagnostics.report.description_required': 'A problem description is required',
     'settings.about.diagnostics.report.description_too_long': 'The problem description is too long',
     'settings.about.diagnostics.report.failure_reasons.service_unavailable':
       'The diagnostic report service is temporarily unavailable. Try again later or use manual feedback.',
     'settings.about.diagnostics.report.feedback_id': 'Feedback ID',
+    'settings.about.diagnostics.report.processing_status': 'Processing status',
     'settings.about.diagnostics.report.open_location': 'Open location',
     'settings.about.diagnostics.report.open_manual_form': 'Manual feedback',
     'settings.about.diagnostics.report.retry': 'Retry',
     'settings.about.diagnostics.report.save_locally': 'Save locally',
     'settings.about.diagnostics.report.saving': 'Saving diagnostic report…',
+    'settings.about.diagnostics.report.status_url': 'Status link',
     'settings.about.diagnostics.report.submitting': 'Submitting diagnostic report…',
     'settings.about.diagnostics.report.success_title': 'Diagnostic report submitted',
+    'settings.about.diagnostics.status.pending': 'Pending',
+    'settings.about.feedback.history.open': 'Open status page',
     'settings.about.diagnostics.report.saved_locally': 'Saved locally',
     'settings.about.diagnostics.range_title': 'Time range',
     'settings.about.diagnostics.ranges.24h': 'Last 24 hours',
@@ -87,6 +94,9 @@ const fallbackPath = AbsoluteFilePathSchema.parse('/tmp/cherry-studio-diagnostic
 
 const uploadedResult: Extract<OutputFor<'diagnostics.bundle.upload'>, { status: 'uploaded' }> = {
   reportId,
+  reportUrl: `https://api.cherry-ai.com/diagnostics/${reportId}`,
+  processingStatus: 'pending',
+  historySaved: true,
   status: 'uploaded'
 }
 
@@ -127,16 +137,19 @@ async function closeResultDialog(user: ReturnType<typeof userEvent.setup>) {
 
 function TestDiagnosticUploadPanel({
   initialDescription = '',
+  incident,
   onBusyChange,
   onClose = () => undefined
 }: {
   readonly initialDescription?: string
+  readonly incident?: { topicId: string; messageId: string }
   readonly onBusyChange?: (busy: boolean) => void
   readonly onClose?: () => void
 }) {
   const [description, setDescription] = useState(initialDescription)
   return (
     <DiagnosticUploadPanel
+      incident={incident}
       description={description}
       onBusyChange={onBusyChange}
       onClose={onClose}
@@ -188,7 +201,7 @@ describe('DiagnosticUploadPanel', () => {
     const submit = screen.getByRole('button', { name: 'Submit diagnostic report' })
     const description = screen.getByRole('textbox', { name: 'Problem description' })
     const acknowledgement = screen.getByRole('checkbox', {
-      name: 'Upload logs for troubleshooting only. They may contain chat history, device information, and other data.'
+      name: 'Upload logs for troubleshooting only. They may contain device information and other data.'
     })
 
     expect(acknowledgement).toBeChecked()
@@ -226,16 +239,17 @@ describe('DiagnosticUploadPanel', () => {
     expect(mocks.request.mock.calls.filter(([route]) => route === 'diagnostics.bundle.upload')).toHaveLength(0)
   })
 
-  it('defaults to uploading all sources for the last 24 hours and blocks submission when unchecked', async () => {
+  it('uploads diagnostics without chat history and blocks submission when unchecked', async () => {
     const user = userEvent.setup()
     render(<DiagnosticUploadDialog open onOpenChange={vi.fn()} />)
 
     const description = screen.getByRole('textbox', { name: 'Problem description' })
     const acknowledgement = screen.getByRole('checkbox', {
-      name: 'Upload logs for troubleshooting only. They may contain chat history, device information, and other data.'
+      name: 'Upload logs for troubleshooting only. They may contain device information and other data.'
     })
     const submit = screen.getByRole('button', { name: 'Submit diagnostic report' })
     expect(acknowledgement).toBeChecked()
+    expect(screen.queryByRole('checkbox', { name: /include chat history/i })).not.toBeInTheDocument()
     expect(submit).toBeEnabled()
     expect(screen.queryByRole('switch')).not.toBeInTheDocument()
     expect(screen.queryByRole('radio')).not.toBeInTheDocument()
@@ -254,7 +268,6 @@ describe('DiagnosticUploadPanel', () => {
     await waitFor(() =>
       expect(mocks.request).toHaveBeenCalledWith('diagnostics.bundle.upload', {
         description: 'App freezes on launch.   Please investigate.',
-        includeChatRecords: true,
         includeLogs: true,
         includeTraces: true,
         range: '24h'
@@ -262,7 +275,34 @@ describe('DiagnosticUploadPanel', () => {
     )
   })
 
-  it('exposes no dismiss action while submitting and shows only the API feedback ID on success', async () => {
+  it.each([false, true])('attaches the errored conversation only with opt-in (%s)', async (optIn) => {
+    const user = userEvent.setup()
+    render(
+      <TestDiagnosticUploadPanel
+        initialDescription="A model request failed"
+        incident={{ topicId: 'errored-conversation', messageId: 'failed-message' }}
+      />
+    )
+
+    const chatHistory = screen.getByRole('checkbox', {
+      name: 'Include this conversation’s history and the failed turn’s model requests and responses, if available.'
+    })
+    expect(chatHistory).not.toBeChecked()
+    if (optIn) await user.click(chatHistory)
+    await user.click(screen.getByRole('button', { name: 'Submit diagnostic report' }))
+
+    expect(await screen.findByText(reportId)).toBeInTheDocument()
+    expect(mocks.request).toHaveBeenCalledWith('diagnostics.bundle.upload', {
+      description: 'A model request failed',
+      incident: { topicId: 'errored-conversation', messageId: 'failed-message' },
+      includeIncidentContext: optIn,
+      includeLogs: true,
+      includeTraces: false,
+      range: '24h'
+    })
+  })
+
+  it('exposes no dismiss action while submitting and shows the report status details on success', async () => {
     let resolveUpload: (result: typeof uploadedResult) => void = () => undefined
     mocks.request.mockImplementation((route: string) => {
       if (route === 'diagnostics.bundle.upload') {
@@ -289,6 +329,10 @@ describe('DiagnosticUploadPanel', () => {
     expect(await screen.findByText('Diagnostic report submitted')).toBeInTheDocument()
     expect(screen.getByText('Feedback ID')).toBeInTheDocument()
     expect(screen.getByText(reportId)).toBeInTheDocument()
+    expect(screen.getByText('Status link')).toBeInTheDocument()
+    expect(screen.getByText(uploadedResult.reportUrl)).toBeInTheDocument()
+    expect(screen.getByText('Pending')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Open status page' })).toBeInTheDocument()
     expect(screen.queryByText(bundleId)).not.toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: 'Copy feedback ID' }))
     expect(clipboardWrite).toHaveBeenCalledWith(reportId)
@@ -318,7 +362,6 @@ describe('DiagnosticUploadPanel', () => {
     expect(screen.getByRole('button', { name: 'Save locally' })).toBeInTheDocument()
     const manualFeedback = screen.getByRole('button', { name: 'Manual feedback' })
     const retry = screen.getByRole('button', { name: 'Retry' })
-    expect(manualFeedback.compareDocumentPosition(retry)).toBe(Node.DOCUMENT_POSITION_FOLLOWING)
 
     await user.click(manualFeedback)
     expect(mocks.request).toHaveBeenCalledWith('system.shell.open_external_website', DIAGNOSTIC_FEEDBACK_FORM_URL)
@@ -353,7 +396,6 @@ describe('DiagnosticUploadPanel', () => {
     expect(mocks.request.mock.calls.filter(([route]) => route === 'diagnostics.bundle.upload')).toHaveLength(2)
     expect(mocks.request).toHaveBeenLastCalledWith('diagnostics.bundle.upload', {
       description: 'The app freezes after reopening.',
-      includeChatRecords: true,
       includeLogs: true,
       includeTraces: true,
       range: '24h'

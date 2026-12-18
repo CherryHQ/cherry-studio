@@ -1,12 +1,20 @@
-import { createFileRoute } from '@tanstack/react-router'
+import { createFileRoute, redirect } from '@tanstack/react-router'
+import * as z from 'zod'
 
-import { SkillDetails } from '@renderer/pages/settings/SkillDetails/SkillDetails'
-
-export const Route = createFileRoute('/settings/skills/$skillId')({
-  component: SkillDetailsRoute
+const skillDetailsSearchSchema = z.object({
+  scope: z.enum(['all', 'marketplace', 'system', 'builtin']).optional()
 })
 
-function SkillDetailsRoute() {
-  const { skillId } = Route.useParams()
-  return <SkillDetails skillId={skillId} />
-}
+export const Route = createFileRoute('/settings/skills/$skillId')({
+  validateSearch: (search: Record<string, unknown>) => {
+    const parsed = skillDetailsSearchSchema.safeParse(search)
+    return parsed.success ? parsed.data : { scope: 'all' as const }
+  },
+  beforeLoad: ({ params, search }) => {
+    throw redirect({
+      to: '/app/marketplace/skills/$skillId',
+      params: { skillId: params.skillId },
+      search
+    })
+  }
+})

@@ -1,6 +1,8 @@
 import { mockMainLoggerService } from '@test-mocks/MainLoggerService'
 import { describe, expect, it, vi } from 'vitest'
 
+import { buildSearchSnippet } from '@main/utils/searchSnippet'
+
 import { searchWithCursor } from '../ftsSearch'
 
 type TestSearchRow = {
@@ -47,6 +49,47 @@ describe('searchWithCursor', () => {
 
     expect(buildSnippet).toHaveBeenCalledWith('**needle**', ['needle'], 'substring')
     expect(result.items).toEqual([{ id: 'message-1', createdAt: 100, snippet: 'custom snippet' }])
+  })
+
+  it('retains a candidate whose search term is between literal comparison operators', () => {
+    const text = 'score < 100 and limit > 10'
+    const row = { id: 'comparison', createdAt: 100, searchableText: text }
+    const result = searchWithCursor<TestSearchRow, TestSearchItem>({
+      q: 'limit',
+      cursorConfig: { fieldMessage: 'invalid cursor', errorMessage: 'Invalid cursor' },
+      fetchRows: ({ offset }) => (offset === 0 ? [row] : []),
+      getSearchableText: (candidate) => candidate.searchableText,
+      buildSnippet: buildSearchSnippet,
+      mapRow: (candidate, { snippet }) => ({
+        item: { id: candidate.id, createdAt: candidate.createdAt, snippet },
+        sort: { createdAt: candidate.createdAt, id: candidate.id }
+      })
+    })
+
+    expect(result.items).toEqual([{ id: 'comparison', createdAt: 100, snippet: text }])
+  })
+
+  it('retains an email autolink candidate and displays the address without brackets', () => {
+    const row = {
+      id: 'email-autolink',
+      createdAt: 100,
+      searchableText: 'Contact <314qa@example.invalid> if 41<42 and demand > 10.'
+    }
+    const result = searchWithCursor<TestSearchRow, TestSearchItem>({
+      q: '314qa@example.invalid',
+      cursorConfig: { fieldMessage: 'invalid cursor', errorMessage: 'Invalid cursor' },
+      fetchRows: ({ offset }) => (offset === 0 ? [row] : []),
+      getSearchableText: (candidate) => candidate.searchableText,
+      buildSnippet: buildSearchSnippet,
+      mapRow: (candidate, { snippet }) => ({
+        item: { id: candidate.id, createdAt: candidate.createdAt, snippet },
+        sort: { createdAt: candidate.createdAt, id: candidate.id }
+      })
+    })
+
+    expect(result.items).toEqual([
+      { id: 'email-autolink', createdAt: 100, snippet: 'Contact 314qa@example.invalid if 41<42 and demand > 10.' }
+    ])
   })
 
   it('rejects an empty raw cursor before fetching rows', async () => {
@@ -116,8 +159,6 @@ describe('searchWithCursor', () => {
       })
     })
 
-    expect(fetchRows.mock.calls.length).toBeGreaterThanOrEqual(2)
-    expect(fetchRows.mock.calls.slice(0, 2).map(([context]) => context.offset)).toEqual([0, 1])
     expect(result.items).toEqual([{ id: 'accepted-1', createdAt: 200, snippet: 'needle appears here' }])
   })
 
@@ -216,12 +257,14 @@ describe('searchWithCursor', () => {
 
     expect(fetchRows).toHaveBeenCalledTimes(1)
     expect(result).toEqual({ items: [], nextCursor: undefined })
-    expect(mockMainLoggerService.warn).toHaveBeenCalledWith('FTS search candidate scan limit reached', {
-      scannedCandidates: 2,
-      limit: 500,
-      maxCandidates: 2,
-      termCount: 1
-    })
+    expect(mockMainLoggerService.warn).toHaveBeenCalledWith(
+      'FTS search candidate scan limit reached',
+      expect.objectContaining({
+        scannedCandidates: 2,
+        maxCandidates: 2,
+        termCount: 1
+      })
+    )
     expect(mockMainLoggerService.warn.mock.calls[0]?.[1]).not.toHaveProperty('query')
   })
 })

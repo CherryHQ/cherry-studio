@@ -1,5 +1,6 @@
 import type { LanguageModelV3StreamPart, LanguageModelV3Usage } from '@ai-sdk/provider'
 import type { LanguageModelMiddleware } from 'ai'
+import { isPlainObject } from 'es-toolkit'
 
 import { type AiPlugin, definePlugin } from '@cherrystudio/ai-core'
 import {
@@ -7,8 +8,13 @@ import {
   aiUsageRecordService,
   type RecordAiInvocationInput
 } from '@data/services/AiUsageRecordService'
+import {
+  CHERRYIN_GEMINI_MODALITY_VERSION,
+  getCherryInOneHourCacheWriteMultiplier
+} from '@shared/utils/providerBillingDefaults'
 
 import { extractProviderCostWithCurrency } from '../utils/billingCost'
+import { computeCherryInGeminiModalityCost } from '../utils/cherryinModalityPricing'
 import { ensureNestedV3Usage, recordTotalTokens } from '../utils/usageNormalize'
 
 export const BILLABLE_AI_OPERATIONS = ['streamText', 'generateText', 'embedMany', 'generateImage', 'rerank'] as const
@@ -38,6 +44,45 @@ function usageToRecord(usage: LanguageModelV3Usage): NonNullable<RecordAiInvocat
   }
 }
 
+function weightCacheWriteSplit(total: number, short: unknown, long: unknown, multiplier: number): number | undefined {
+  const shortTokens = short === undefined ? 0 : short
+  const longTokens = long === undefined ? 0 : long
+  if (
+    typeof shortTokens !== 'number' ||
+    typeof longTokens !== 'number' ||
+    !Number.isSafeInteger(shortTokens) ||
+    !Number.isSafeInteger(longTokens) ||
+    shortTokens < 0 ||
+    longTokens < 0 ||
+    shortTokens + longTokens !== total
+  ) {
+    return undefined
+  }
+  return shortTokens + longTokens * multiplier
+}
+
+function cherryInBillableCacheWriteTokens(
+  raw: LanguageModelV3Usage['raw'],
+  total: number,
+  modelId: string
+): number | undefined {
+  const claudeSplit: unknown = raw?.cache_creation
+  const promptDetails: unknown = raw?.prompt_tokens_details
+  const chatSplit = isPlainObject(promptDetails) ? promptDetails.cache_write_tokens_details : undefined
+  if (isPlainObject(claudeSplit) && !isPlainObject(chatSplit)) {
+    return weightCacheWriteSplit(
+      total,
+      claudeSplit.ephemeral_5m_input_tokens,
+      claudeSplit.ephemeral_1h_input_tokens,
+      getCherryInOneHourCacheWriteMultiplier(modelId)
+    )
+  }
+  if (isPlainObject(chatSplit) && !isPlainObject(claudeSplit)) {
+    return weightCacheWriteSplit(total, chatSplit.ttl_30m_tokens, chatSplit.ttl_12h_tokens, 2)
+  }
+  return undefined
+}
+
 function semanticOutput(part: LanguageModelV3StreamPart): boolean {
   return (
     part.type === 'text-delta' ||
@@ -58,24 +103,48 @@ function recordLanguageInvocation(
   requestId: string,
   usage: LanguageModelV3Usage,
   metrics: RecordAiInvocationInput['metrics'],
-  completedAt: number
+  completedAt: number,
+  record: (input: RecordAiInvocationInput) => void
 ): void {
   const providerCost = extractProviderCostWithCurrency(usage.raw, context.reportedCostCurrency)
-  aiUsageRecordService.recordInvocation({
+  const recordedUsage = usageToRecord(usage)
+  const billing = context.pricingSnapshot?.billing
+  const modalityPricing = billing?.ruleVersion === CHERRYIN_GEMINI_MODALITY_VERSION
+  const localEstimate =
+    modalityPricing && !recordedUsage.cacheWriteTokens
+      ? computeCherryInGeminiModalityCost(
+          context.modelId,
+          usage.raw,
+          billing.multiplier ?? 1,
+          recordedUsage.cacheReadTokens
+        )
+      : undefined
+  if (billing?.source === 'cherryin' && recordedUsage.cacheWriteTokens) {
+    const billableTokens = cherryInBillableCacheWriteTokens(usage.raw, recordedUsage.cacheWriteTokens, context.modelId)
+    if (billableTokens !== undefined) recordedUsage.cacheWriteBillableTokens = billableTokens
+  }
+  record({
     requestId,
     context,
     modality: 'language',
-    usage: usageToRecord(usage),
+    usage: recordedUsage,
+    ...(modalityPricing ? { localEstimate: localEstimate ?? null } : {}),
     ...(providerCost ? { providerCost } : {}),
     metrics,
     completedAt
   })
 }
 
-export function createLanguageUsageMiddleware(context: AiUsageCaptureContext): LanguageModelMiddleware {
+export type AiUsageCaptureSource = AiUsageCaptureContext | (() => AiUsageCaptureContext)
+
+export function createLanguageUsageMiddleware(
+  source: AiUsageCaptureSource,
+  record: (input: RecordAiInvocationInput) => void = (input) => aiUsageRecordService.recordInvocation(input)
+): LanguageModelMiddleware {
   return {
     specificationVersion: 'v3',
     wrapGenerate: async ({ doGenerate }) => {
+      const context = typeof source === 'function' ? source() : source
       const requestId = `ai-sdk:${context.providerId}:${crypto.randomUUID()}`
       const startedAt = performance.now()
       const result = await doGenerate()
@@ -84,11 +153,13 @@ export function createLanguageUsageMiddleware(context: AiUsageCaptureContext): L
         requestId,
         result.usage,
         { timeCompletionMs: Math.max(0, Math.round(performance.now() - startedAt)) },
-        Date.now()
+        Date.now(),
+        record
       )
       return result
     },
     wrapStream: async ({ doStream }) => {
+      const context = typeof source === 'function' ? source() : source
       const requestId = `ai-sdk:${context.providerId}:${crypto.randomUUID()}`
       const startedAt = performance.now()
       const result = await doStream()
@@ -130,7 +201,8 @@ export function createLanguageUsageMiddleware(context: AiUsageCaptureContext): L
                   timeCompletionMs: Math.max(0, Math.round(now - startedAt)),
                   ...(thinkingDurationMs !== undefined ? { timeThinkingMs: thinkingDurationMs } : {})
                 },
-                Date.now()
+                Date.now(),
+                record
               )
             }
 
@@ -144,8 +216,11 @@ export function createLanguageUsageMiddleware(context: AiUsageCaptureContext): L
   }
 }
 
-export function createAiUsagePlugin(context: AiUsageCaptureContext): AiPlugin {
-  const middleware = createLanguageUsageMiddleware(context)
+export function createAiUsagePlugin(
+  context: AiUsageCaptureSource,
+  record?: (input: RecordAiInvocationInput) => void
+): AiPlugin {
+  const middleware = createLanguageUsageMiddleware(context, record)
   return definePlugin({
     name: 'ai-usage-capture',
     configureContext(requestContext) {

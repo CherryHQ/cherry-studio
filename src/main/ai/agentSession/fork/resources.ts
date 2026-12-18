@@ -14,13 +14,24 @@ export const AgentSessionForkResourcesSchema = z.object({
   operationId: z.uuid(),
   targetSessionId: z.uuid(),
   resumeToken: z.string().optional(),
+  nativePreparations: z.array(z.strictObject({ backendId: z.uuid(), contextId: z.uuid() })).optional(),
   createdAt: z.number().int(),
   artifactDirectory: z.string(),
   artifactIdentity: z.string().optional(),
   workspace: z.string().optional(),
+  provisionedEnvironment: z
+    .strictObject({
+      pluginId: z.string().min(1),
+      provisionerId: z.string().min(1),
+      path: AbsoluteFilePathSchema,
+      identity: z.string().optional(),
+      state: z.json()
+    })
+    .optional(),
   workspaceIdentity: z.string().optional(),
   published: z.array(z.strictObject({ source: z.string(), target: z.string(), identity: z.string().optional() })),
-  workspaceDisposition: z.literal('retained').optional()
+  workspaceDisposition: z.literal('retained').optional(),
+  nativeDisposition: z.literal('retained').optional()
 })
 
 export type AgentSessionForkResources = z.infer<typeof AgentSessionForkResourcesSchema>

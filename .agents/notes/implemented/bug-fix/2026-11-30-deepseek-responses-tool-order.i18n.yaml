@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write .agents/notes/implemented/bug-fix/2026-11-30-deepseek-responses-tool-order.md
+2026-11-30-deepseek-responses-tool-order.md: 71f2fd7be9589a39da8ddefc9b06076353efd8a8
+2026-11-30-deepseek-responses-tool-order.zh.md: d71c0e72a278d6dbdefbe66e16e68ee35fa5f379

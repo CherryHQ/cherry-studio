@@ -1,13 +1,13 @@
 // @vitest-environment jsdom
 import '@testing-library/jest-dom/vitest'
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 
 import {
   ContextMenu,
   ContextMenuContent,
   ContextMenuItem,
-  ContextMenuItemContent,
   ContextMenuSub,
   ContextMenuSubContent,
   ContextMenuSubTrigger,
@@ -30,11 +30,55 @@ afterEach(() => {
 // Helper: open the menu by firing a contextmenu event on the trigger.
 function openMenu(trigger: Element) {
   act(() => {
-    fireEvent.contextMenu(trigger)
+    fireEvent.contextMenu(trigger, { button: 2 })
   })
 }
 
 describe('ContextMenu primitive', () => {
+  it.each(['{Shift>}{F10}{/Shift}', '{ContextMenu}'])(
+    'opens with %s and accepts the first pointer selection',
+    async (keys) => {
+      const user = userEvent.setup()
+      const select = vi.fn()
+      render(
+        <ContextMenu>
+          <ContextMenuTrigger asChild>
+            <button type="button">Options</button>
+          </ContextMenuTrigger>
+          <ContextMenuContent>
+            <ContextMenuItem onSelect={select}>Run</ContextMenuItem>
+          </ContextMenuContent>
+        </ContextMenu>
+      )
+      screen.getByRole('button', { name: 'Options' }).focus()
+      await user.keyboard(keys)
+      await user.click(screen.getByRole('menuitem', { name: 'Run' }))
+      expect(select).toHaveBeenCalledTimes(1)
+    }
+  )
+
+  it.each(['disabled', 'prevented'])('does not open a %s keyboard trigger', async (mode) => {
+    const user = userEvent.setup()
+    render(
+      <ContextMenu>
+        <ContextMenuTrigger
+          asChild
+          disabled={mode === 'disabled'}
+          onKeyDown={(event) => {
+            if (mode === 'prevented') event.preventDefault()
+          }}>
+          <button type="button">Options</button>
+        </ContextMenuTrigger>
+        <ContextMenuContent>
+          <ContextMenuItem>Run</ContextMenuItem>
+        </ContextMenuContent>
+      </ContextMenu>
+    )
+    screen.getByRole('button', { name: 'Options' }).focus()
+    await user.keyboard('{Shift>}{F10}{/Shift}')
+    expect(screen.queryByRole('menu')).not.toBeInTheDocument()
+  })
+
   describe('asChild trigger preserves consumer handlers', () => {
     it('left-click fires the consumer onClick on an asChild button', () => {
       const handleClick = vi.fn()
@@ -222,6 +266,30 @@ describe('ContextMenu primitive', () => {
         '[-webkit-app-region:no-drag]'
       )
     })
+
+    it('uses the z-[80] overlay layer so context menus opened inside popovers and dialogs stack above them', () => {
+      render(
+        <ContextMenu>
+          <ContextMenuTrigger asChild>
+            <button type="button">Trigger</button>
+          </ContextMenuTrigger>
+          <ContextMenuContent>
+            <ContextMenuItem>Delete</ContextMenuItem>
+            <ContextMenuSub open>
+              <ContextMenuSubTrigger>More</ContextMenuSubTrigger>
+              <ContextMenuSubContent>
+                <ContextMenuItem>Sub item</ContextMenuItem>
+              </ContextMenuSubContent>
+            </ContextMenuSub>
+          </ContextMenuContent>
+        </ContextMenu>
+      )
+
+      openMenu(screen.getByText('Trigger'))
+
+      expect(screen.getByText('Delete').closest('[data-slot="context-menu-content"]')).toHaveClass('z-[80]')
+      expect(screen.getByText('Sub item').closest('[data-slot="context-menu-sub-content"]')).toHaveClass('z-[80]')
+    })
   })
 
   describe('portal container', () => {
@@ -249,33 +317,6 @@ describe('ContextMenu primitive', () => {
       } finally {
         portalContainer.remove()
       }
-    })
-  })
-
-  describe('destructive variant icon color', () => {
-    // ContextMenuItemContent nests the icon two spans deep, so the destructive icon override
-    // must be a descendant selector (`[&_svg…]`). A direct-child selector (`*:[svg]`) never
-    // reaches the nested icon, letting the base `text-muted-foreground` rule win and rendering
-    // the icon gray. Pin the descendant form and guard against the broken direct-child form.
-    it('applies the destructive color to icons nested inside ContextMenuItemContent', () => {
-      render(
-        <ContextMenu>
-          <ContextMenuTrigger asChild>
-            <button type="button">Trigger</button>
-          </ContextMenuTrigger>
-          <ContextMenuContent>
-            <ContextMenuItem variant="destructive">
-              <ContextMenuItemContent icon={<svg aria-label="trash" />}>Delete</ContextMenuItemContent>
-            </ContextMenuItem>
-          </ContextMenuContent>
-        </ContextMenu>
-      )
-
-      openMenu(screen.getByText('Trigger'))
-
-      const item = screen.getByText('Delete').closest('[data-slot="context-menu-item"]')
-      expect(item).toHaveClass("data-[variant=destructive]:[&_svg:not([class*='text-'])]:text-destructive!")
-      expect(item).not.toHaveClass('data-[variant=destructive]:*:[svg]:text-destructive!')
     })
   })
 })

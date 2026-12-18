@@ -1,41 +1,46 @@
-import type { EditToolInput, EditToolOutput } from '../shared/agentToolTypes'
+import type { EditToolInput, EditToolOutput, ResolvedAgentToolPresentation } from '../shared/agentToolTypes'
 import { AgentToolsType } from '../shared/agentToolTypes'
 import { ClickableFilePath } from '../shared/ClickableFilePath'
-import { ToolHeader } from '../shared/GenericTools'
-import type { ToolDisclosureItem } from '../shared/ToolDisclosure'
+import ToolHeader from '../ToolHeader'
 import { AgentFileDiffView } from './AgentFileDiffView'
 
-function EditToolChildren({ input, output }: { input?: EditToolInput; output?: EditToolOutput }) {
-  const outputText = typeof output === 'string' ? output : undefined
+function EditToolHeader({ input }: { input?: EditToolInput }) {
+  return (
+    <ToolHeader
+      toolName={AgentToolsType.Edit}
+      args={input}
+      hideDescription={Boolean(input?.file_path)}
+      variant="collapse-label"
+      showStatus={false}
+    />
+  )
+}
 
+function EditToolBody({ input }: { input?: EditToolInput; output?: EditToolOutput }) {
   return (
     <AgentFileDiffView
       filePath={input?.file_path}
       hunks={[
         {
           oldString: input?.old_string,
-          newString: input?.new_string
+          newString: input?.new_string,
+          ...(input?.old_start_line !== undefined && { oldStartLine: input.old_start_line }),
+          ...(input?.new_start_line !== undefined && { newStartLine: input.new_start_line })
         }
-      ]}>
-      {outputText}
-    </AgentFileDiffView>
+      ]}
+    />
   )
 }
 
-export function EditTool({ input, output }: { input?: EditToolInput; output?: EditToolOutput }): ToolDisclosureItem {
-  const filename = input?.file_path?.split('/').pop()
-
+export function EditTool({ input }: { input?: EditToolInput; output?: EditToolOutput }): ResolvedAgentToolPresentation {
   return {
     key: AgentToolsType.Edit,
-    label: (
-      <ToolHeader
-        toolName={AgentToolsType.Edit}
-        args={input}
-        params={input?.file_path ? <ClickableFilePath path={input.file_path} displayName={filename} /> : undefined}
-        variant="collapse-label"
-        showStatus={false}
-      />
-    ),
-    children: <EditToolChildren input={input} output={output} />
+    header: <EditToolHeader input={input} />,
+    headerLink: input?.file_path ? <ClickableFilePath path={input.file_path} /> : undefined,
+    headerTrailing:
+      input?.file_path && input.replace_all ? (
+        <span className="shrink-0 font-mono text-[11px] text-muted-foreground">replace_all</span>
+      ) : undefined,
+    renderBody: () => <EditToolBody input={input} />
   }
 }
