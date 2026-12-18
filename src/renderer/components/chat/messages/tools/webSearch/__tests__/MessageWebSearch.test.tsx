@@ -2,6 +2,8 @@ import { fireEvent, render, screen, within } from '@testing-library/react'
 import type * as ReactI18next from 'react-i18next'
 import { describe, expect, it, vi } from 'vitest'
 
+import { toolResultService } from '@renderer/services/aiTransport'
+
 import type { ToolCallView, ToolExecutionState } from '../../model/toolCallView'
 import { MessageWebSearchToolTitle } from '../MessageWebSearch'
 
@@ -155,4 +157,102 @@ describe('MessageWebSearchToolTitle — provider-executed Responses actions', ()
     expect(screen.getByText('https://example.com/news')).toBeInTheDocument()
     expect(screen.getByText('Searched by the model')).toBeInTheDocument()
   })
+})
+
+// Catch loss of the saved tail while keeping each rendered text page bounded.
+describe('MessageWebSearchToolTitle — long text history', () => {
+  it.each(['raw', 'normalized', 'object'] as const)(
+    'makes the full %s result reachable in bounded pages',
+    async (shape) => {
+      const text = 'Search result\n'.padEnd(59_830, 'x') + 'END_OF_RESULT'
+      expect(text).toHaveLength(59_843)
+      const rawOutput = shape === 'object' ? { report: text } : text
+      const view = createWebSearchView({ name: 'WebSearch', rawOutput })
+      const normalizedView: ToolCallView =
+        shape === 'normalized'
+          ? {
+              ...view,
+              execution: {
+                phase: 'done',
+                output: { storage: 'inline', raw: { content: [{ type: 'text', text }] }, text, isError: false }
+              }
+            }
+          : view
+      render(<MessageWebSearchToolTitle view={normalizedView} />)
+      fireEvent.click(screen.getByRole('button'))
+      const next = await screen.findByRole('button', { name: 'common.next' })
+      const expected = shape === 'object' ? JSON.stringify(rawOutput, null, 2) : text
+      const first = screen.getByText(expected.slice(0, 50_000), { normalizer: (value) => value }).textContent ?? ''
+      expect(first).toHaveLength(50_000)
+      expect(first).not.toContain('END_OF_RESULT')
+      expect(screen.getByText('message.tools.truncated')).toBeInTheDocument()
+      fireEvent.click(next)
+      const last = screen.getByText(expected.slice(50_000), { normalizer: (value) => value }).textContent ?? ''
+      expect(last).toContain('END_OF_RESULT')
+      expect(first + last).toBe(shape === 'object' ? JSON.stringify(rawOutput, null, 2) : text)
+      expect(screen.queryByRole('button', { name: 'common.next' })).not.toBeInTheDocument()
+      fireEvent.click(screen.getByRole('button', { name: 'common.previous' }))
+      expect(screen.getByText(first, { normalizer: (value) => value })).toBeInTheDocument()
+    }
+  )
+
+  it('keeps a result at the limit readable without pagination', async () => {
+    const text = 'x'.repeat(50_000)
+    render(<MessageWebSearchToolTitle view={createWebSearchView({ name: 'WebSearch', rawOutput: text })} />)
+    fireEvent.click(screen.getByRole('button'))
+    expect(await screen.findByText(text)).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'common.next' })).not.toBeInTheDocument()
+    expect(screen.queryByText('message.tools.truncated')).not.toBeInTheDocument()
+  })
+})
+
+describe('MessageWebSearchToolTitle — deferred history', () => {
+  it('reads bounded saved text pages on expansion and reaches the saved tail', async () => {
+    const ref = { topicId: 'websearch-history', messageId: 'message', toolCallId: 'search' }
+    const release = toolResultService.retainTopic(ref.topicId)
+    const request = vi.mocked(window.api.ipcApi.request)
+    request.mockImplementation(async (_route, input) => {
+      const options = input as { purpose?: string; cursor?: number }
+      return {
+        ok: true,
+        data:
+          options.purpose === 'preview'
+            ? { status: 'ready', purpose: 'preview', output: 'Preview only', truncated: true }
+            : options.cursor
+              ? { status: 'ready', purpose: 'text-range', text: 'END_OF_RESULT' }
+              : { status: 'ready', purpose: 'text-range', text: 'Saved first page', nextCursor: 50_000 }
+      }
+    })
+    const { unmount } = render(
+      <MessageWebSearchToolTitle
+        view={createWebSearchView({ name: 'WebSearch', rawOutput: { $deferredToolResult: ref } })}
+      />
+    )
+    try {
+      expect(screen.queryByText('Saved first page')).not.toBeInTheDocument()
+      fireEvent.click(await screen.findByRole('button'))
+      expect(await screen.findByText('Saved first page')).toBeInTheDocument()
+      fireEvent.click(screen.getByRole('button', { name: 'common.next' }))
+      expect(await screen.findByText('END_OF_RESULT')).toBeInTheDocument()
+      fireEvent.click(screen.getByRole('button', { name: 'common.previous' }))
+      expect(await screen.findByText('Saved first page')).toBeInTheDocument()
+    } finally {
+      unmount()
+      release()
+      request.mockReset()
+    }
+  })
+})
+
+it('keeps an emoji crossing the page boundary intact on both pages', async () => {
+  const first = 'x'.repeat(49_999)
+  const tail = '😀END_OF_RESULT'
+  render(<MessageWebSearchToolTitle view={createWebSearchView({ name: 'WebSearch', rawOutput: first + tail })} />)
+  fireEvent.click(screen.getByRole('button'))
+  const next = await screen.findByRole('button', { name: 'common.next' })
+  expect(screen.getByText(first)).toHaveTextContent(first)
+  fireEvent.click(next)
+  expect(screen.getByText(tail)).toBeInTheDocument()
+  fireEvent.click(screen.getByRole('button', { name: 'common.previous' }))
+  expect(screen.getByText(first)).toBeInTheDocument()
 })
