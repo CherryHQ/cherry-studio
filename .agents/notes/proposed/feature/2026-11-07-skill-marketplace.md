@@ -23,6 +23,8 @@ Expose Marketplace through Launchpad and the sidebar. The resource navigation co
 | claude-plugins.dev | claude-plugins | Keep source ID `claude-plugins.dev` and the `/api/skills` endpoint. Advance the offset by the raw response count, not the number left after filtering. |
 | User subscription | User-provided name | Keep a separate stored source ID and normalized URL. Adding a source does not install its entries. |
 
+CherryIN shows the first available page on a cold start and persists only complete snapshots. Within a category, entries from the same GitHub repository can expand into separate packages with independent identities. A collection lets users inspect descriptions and choose member paths. Main validates selections against the archive and retains existing members. A single validated preview may be claimed by an installation of the same package revision within 60 seconds. Replacement, expiry and shutdown release unused previews.
+
 External catalogs share cards, details and installation state. Source identity participates in cache keys. Switching sources remounts the catalog so old results and an open detail do not leak into the next source. Search and browsing use different request paths; clearing search restores browsing. Load more uses the catalog cursor and the actual ScrollArea viewport.
 
 Details prefer the available localized long description and fall back to the summary. Remote package completeness and locally installed members are separate: a refreshed ZIP may have an unknown manifest, but its installed members can still be uninstalled without downloading the package again. An unknown total must not be treated as a complete installation.

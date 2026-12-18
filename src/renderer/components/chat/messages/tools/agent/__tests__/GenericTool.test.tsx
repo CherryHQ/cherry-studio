@@ -22,6 +22,7 @@ function Tool({ tool }: { tool: GenericToolCall }) {
   return (
     <>
       {presentation.header}
+      {presentation.headerTrailing}
       {presentation.renderBody?.()}
     </>
   )
@@ -106,6 +107,7 @@ describe('GenericTool', () => {
       return (
         <>
           {presentation.header}
+          {presentation.headerTrailing}
           {presentation.renderBody?.()}
         </>
       )
@@ -141,6 +143,7 @@ describe('GenericTool', () => {
         return (
           <>
             {presentation.header}
+            {presentation.headerTrailing}
             {presentation.renderBody?.()}
           </>
         )

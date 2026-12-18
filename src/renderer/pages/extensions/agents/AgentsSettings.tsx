@@ -1,5 +1,7 @@
 import { useTranslation } from 'react-i18next'
 
+import { ExtensionsAddMenu } from '@renderer/components/extensions/ExtensionsAddMenu'
+import { AgentImportPopup } from '@renderer/components/popups/AgentImportPopup'
 import { ResourceCatalogView } from '@renderer/components/resourceCatalog/catalog'
 import { SettingsContentBody } from '@renderer/components/SettingsPrimitives'
 import { openRoute } from '@renderer/services/mainWindowNavigation'
@@ -16,6 +18,15 @@ export function AgentsSettings() {
         resourceType="agent"
         variant="settings"
         title={t('extensions.nav.agents')}
+        description={t('extensions.agents.description')}
+        searchPlaceholder={t('marketplace.search.agent')}
+        addActions={({ create }) => (
+          <ExtensionsAddMenu
+            context="agents"
+            onCreateAgent={create}
+            onImportAgent={() => void AgentImportPopup.show({})}
+          />
+        )}
         onOpenAgentChat={(agentId) => openRoute('/app/agents', { agentId })}
       />
     </SettingsContentBody>

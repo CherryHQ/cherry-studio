@@ -35,6 +35,8 @@ export const ToolApprovalOptionSchema = z.object({
 export type ToolApprovalOption = z.infer<typeof ToolApprovalOptionSchema>
 
 export const ToolApprovalPromptSchema = z.object({
+  /** The adapter delivers a free-text reason with a temporary denial. */
+  acceptsDenialReason: z.boolean().optional(),
   options: z.array(ToolApprovalOptionSchema)
 })
 export type ToolApprovalPrompt = z.infer<typeof ToolApprovalPromptSchema>

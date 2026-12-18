@@ -20,8 +20,6 @@ export function WriteTool({
   return {
     key: AgentToolsType.Write,
     header: <ToolHeader toolName={AgentToolsType.Write} hideDescription variant="collapse-label" showStatus={false} />,
-    headerLink: path ? (
-      <ClickableFilePath compact path={path} interactive={output !== undefined && !hasError} />
-    ) : undefined
+    headerLink: path ? <ClickableFilePath path={path} interactive={output !== undefined && !hasError} /> : undefined
   }
 }

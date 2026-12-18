@@ -425,12 +425,13 @@ export function createWorktreeProvisioner(deps: {
       } else if (pathState === 'directory') {
         const runWorktreeGit = (args: readonly string[]) => git.run(args, { cwd: worktreePath, signal })
         const runWorktreeGitSucceeds = (args: readonly string[]) => git.succeeds(args, { cwd: worktreePath, signal })
-        const [{ changed }, submodules, retainedBaseRef] = await Promise.all([
+        const [{ changed }, submodules, retainedBaseRef, headRef] = await Promise.all([
           runWorktreeGit(['status', '--porcelain=v1', '-z', '--untracked-files=all', '--ignore-submodules=none']).then(
             parseStatus
           ),
           inspectSubmodules(git, worktreePath, signal),
-          resolveRetainedBranchOrRemoteRef(runWorktreeGit, runWorktreeGitSucceeds, state.baseRef, state.branch)
+          resolveRetainedBranchOrRemoteRef(runWorktreeGit, runWorktreeGitSucceeds, state.baseRef, state.branch),
+          currentHeadRef(git, worktreePath, signal)
         ])
         if (changed > 0) risks.push({ messageKey: 'worktree.risk.uncommitted', params: { count: changed } })
         if (submodules.count > 0) {
@@ -438,19 +439,48 @@ export function createWorktreeProvisioner(deps: {
         } else if (submodules.inspectionFailed) {
           risks.push({ messageKey: 'worktree.risk.submodules_unknown' })
         }
-        const reachable = await isCommitReachableFromRetainedRef(
+        const tipsToCheck: UnpushedTip[] = [{ tipRef: 'HEAD', upstreamRef: '@{upstream}' }]
+        const stateBranchRef = `refs/heads/${state.branch}`
+        if (
+          state.branchCreatedByCherry &&
+          headRef !== stateBranchRef &&
+          (await runWorktreeGitSucceeds(['show-ref', '--verify', '--quiet', stateBranchRef]))
+        ) {
+          tipsToCheck.push({ tipRef: stateBranchRef, upstreamRef: `${state.branch}@{upstream}` })
+        }
+        const unpushed = await findUnpushedCount(
           runWorktreeGit,
           runWorktreeGitSucceeds,
-          'HEAD',
-          state.branch,
+          tipsToCheck,
           retainedBaseRef,
-          '@{upstream}'
+          state.branch
         )
-        const unpushed = reachable
-          ? 0
-          : Math.max(1, await countUnpushed(git, worktreePath, retainedBaseRef, state.branch, signal))
         if (unpushed > 0) risks.push({ messageKey: 'worktree.risk.unpushed', params: { count: unpushed } })
         branchIsSafe = risks.length === 0
+      } else if (state.branchCreatedByCherry) {
+        const repoTarget = await resolveRepoRunTarget(state, signal)
+        if (repoTarget) {
+          const runRepoGit = (args: readonly string[]) => runInRepoTarget(state, repoTarget, args, signal)
+          const runRepoGitSucceeds = (args: readonly string[]) =>
+            runInRepoTargetSucceeds(state, repoTarget, args, signal)
+          const stateBranchRef = `refs/heads/${state.branch}`
+          if (await runRepoGitSucceeds(['show-ref', '--verify', '--quiet', stateBranchRef])) {
+            const retainedBaseRef = await resolveRetainedBranchOrRemoteRef(
+              runRepoGit,
+              runRepoGitSucceeds,
+              state.baseRef,
+              state.branch
+            )
+            const unpushed = await findUnpushedCount(
+              runRepoGit,
+              runRepoGitSucceeds,
+              [{ tipRef: stateBranchRef, upstreamRef: `${state.branch}@{upstream}` }],
+              retainedBaseRef,
+              state.branch
+            )
+            if (unpushed > 0) risks.push({ messageKey: 'worktree.risk.unpushed', params: { count: unpushed } })
+          }
+        }
       }
       const defaultChecked =
         settings.worktreeDeleteBranchDefault === 'always'
@@ -533,18 +563,70 @@ export function createWorktreeProvisioner(deps: {
     throw new Error(`Refusing to remove a worktree outside ${activeWorktreesRoot}: ${worktreePath}`)
   }
 
-  /** Runs in the main checkout, or against the shared `.git` directory once that checkout is gone. */
-  async function runInRepo(state: WorktreeState, args: readonly string[]): Promise<string> {
-    if (await isDirectory(state.repoRoot)) return git.run(args, { cwd: state.repoRoot, timeoutMs: 120_000 })
-    if (await isDirectory(state.commonDir)) {
-      return git.run([`--git-dir=${state.commonDir}`, ...args], { cwd: state.commonDir, timeoutMs: 120_000 })
+  /** Resolves whether commands can run in `state.repoRoot` (verified against `state.commonDir`) or must fall back to `state.commonDir`. */
+  async function resolveRepoRunTarget(
+    state: WorktreeState,
+    signal?: AbortSignal
+  ): Promise<'repoRoot' | 'commonDir' | null> {
+    if (await isDirectory(state.repoRoot)) {
+      try {
+        const rawCommonDir = (
+          await git.run(['rev-parse', '--git-common-dir'], { cwd: state.repoRoot, signal, timeoutMs: 120_000 })
+        ).replace(/\r?\n$/, '')
+        if (rawCommonDir) {
+          const [actualCommonDir, expectedCommonDir] = await Promise.all([
+            canonicalizePath(path.resolve(state.repoRoot, rawCommonDir)),
+            canonicalizePath(state.commonDir)
+          ])
+          if (path.relative(actualCommonDir, expectedCommonDir) === '') return 'repoRoot'
+        }
+      } catch (error) {
+        if (!(error instanceof GitCommandError && error.exitCode !== null)) throw error
+      }
     }
-    throw new Error(`Shared Git directory not found: ${state.commonDir}`)
+    if (await isDirectory(state.commonDir)) return 'commonDir'
+    return null
   }
 
-  async function runInRepoSucceeds(state: WorktreeState, args: readonly string[]): Promise<boolean> {
+  function runInRepoTarget(
+    state: WorktreeState,
+    target: 'repoRoot' | 'commonDir',
+    args: readonly string[],
+    signal?: AbortSignal
+  ): Promise<string> {
+    if (target === 'repoRoot') return git.run(args, { cwd: state.repoRoot, signal, timeoutMs: 120_000 })
+    return git.run([`--git-dir=${state.commonDir}`, ...args], { cwd: state.commonDir, signal, timeoutMs: 120_000 })
+  }
+
+  async function runInRepoTargetSucceeds(
+    state: WorktreeState,
+    target: 'repoRoot' | 'commonDir',
+    args: readonly string[],
+    signal?: AbortSignal
+  ): Promise<boolean> {
     try {
-      await runInRepo(state, args)
+      await runInRepoTarget(state, target, args, signal)
+      return true
+    } catch (error) {
+      if (error instanceof GitCommandError && error.exitCode !== null) return false
+      throw error
+    }
+  }
+
+  /** Runs in the main checkout, or against the shared `.git` directory once that checkout is gone or invalid. */
+  async function runInRepo(state: WorktreeState, args: readonly string[], signal?: AbortSignal): Promise<string> {
+    const target = await resolveRepoRunTarget(state, signal)
+    if (!target) throw new Error(`Shared Git directory not found: ${state.commonDir}`)
+    return runInRepoTarget(state, target, args, signal)
+  }
+
+  async function runInRepoSucceeds(
+    state: WorktreeState,
+    args: readonly string[],
+    signal?: AbortSignal
+  ): Promise<boolean> {
+    try {
+      await runInRepo(state, args, signal)
       return true
     } catch (error) {
       if (error instanceof GitCommandError && error.exitCode !== null) return false
@@ -569,7 +651,8 @@ function assertSafeFetchArg(value: string, label: string): void {
 }
 
 async function listLocalBranches(git: Git, cwd: string, signal: AbortSignal): Promise<readonly string[]> {
-  const out = await git.run(['for-each-ref', '--format=%(refname:short)', 'refs/heads'], { cwd, signal })
+  // Strip `refs/heads/` directly; `%(refname:short)` prepends `heads/` when a tag shares the branch name.
+  const out = await git.run(['for-each-ref', '--format=%(refname:lstrip=2)', 'refs/heads'], { cwd, signal })
   return out
     .split(/\r?\n/)
     .map((line) => line.trim())
@@ -794,29 +877,79 @@ async function isCommitReachableFromRetainedRef(
   return false
 }
 
-async function countUnpushed(
-  git: Git,
-  cwd: string,
-  retainedBaseRef: string | null,
-  stateBranch: string,
-  signal: AbortSignal
-): Promise<number> {
-  const candidates: Array<readonly string[]> = [['rev-list', '--count', '@{upstream}..HEAD']]
-  if (retainedBaseRef !== null) {
-    candidates.push(['rev-list', '--count', `${retainedBaseRef}..HEAD`])
-  } else {
-    // `--exclude` before `--branches` matches short branch names and spares remote-tracking refs.
-    candidates.push(['rev-list', '--count', 'HEAD', '--not', `--exclude=${stateBranch}`, '--branches', '--remotes'])
+interface UnpushedTip {
+  readonly tipRef: string
+  readonly upstreamRef: string
+}
+
+async function resolveCommitOid(
+  runGit: (args: readonly string[]) => Promise<string>,
+  ref: string
+): Promise<string | null> {
+  try {
+    const oid = (await runGit(['rev-parse', '--verify', '--quiet', `${ref}^{commit}`])).trim()
+    return oid || null
+  } catch (error) {
+    if (error instanceof GitCommandError && error.exitCode !== null) return null
+    throw error
   }
-  for (const args of candidates) {
+}
+
+async function findUnpushedCount(
+  runGit: (args: readonly string[]) => Promise<string>,
+  runGitSucceeds: (args: readonly string[]) => Promise<boolean>,
+  tips: readonly UnpushedTip[],
+  retainedBaseRef: string | null,
+  stateBranch: string
+): Promise<number> {
+  const reachability = await Promise.all(
+    tips.map((tip) =>
+      isCommitReachableFromRetainedRef(
+        runGit,
+        runGitSucceeds,
+        tip.tipRef,
+        stateBranch,
+        retainedBaseRef,
+        tip.upstreamRef
+      )
+    )
+  )
+  const unreachableTips = tips.filter((_, index) => !reachability[index])
+  if (unreachableTips.length === 0) return 0
+  return Math.max(1, await countUnpushed(runGit, unreachableTips, retainedBaseRef, stateBranch))
+}
+
+async function countUnpushed(
+  runGit: (args: readonly string[]) => Promise<string>,
+  tips: readonly UnpushedTip[],
+  retainedBaseRef: string | null,
+  stateBranch: string
+): Promise<number> {
+  const [resolvedTips, resolvedUpstreams] = await Promise.all([
+    Promise.all(tips.map((tip) => resolveCommitOid(runGit, tip.tipRef))),
+    Promise.all(tips.map((tip) => resolveCommitOid(runGit, tip.upstreamRef)))
+  ])
+  const validTips = resolvedTips.filter((oid): oid is string => oid !== null)
+  const validUpstreams = resolvedUpstreams.filter((oid): oid is string => oid !== null)
+  if (validTips.length > 0) {
+    // `--exclude` before `--branches` matches short branch names and spares remote-tracking refs.
+    const exclusions = [
+      ...(retainedBaseRef !== null ? [retainedBaseRef] : []),
+      `--exclude=${stateBranch}`,
+      '--branches',
+      '--remotes'
+    ]
     try {
-      const count = Number.parseInt((await git.run(args, { cwd, signal })).trim(), 10)
+      const count = Number.parseInt(
+        (await runGit(['rev-list', '--count', ...validTips, '--not', ...validUpstreams, ...exclusions])).trim(),
+        10
+      )
       if (Number.isFinite(count) && count > 0) return count
     } catch (error) {
       if (!(error instanceof GitCommandError)) throw error
     }
   }
-  // Neither upstream nor another retained branch contains HEAD: treat the branch as holding unpushed work.
+  // Neither upstream nor another retained branch contains the unreachable tip(s): treat as holding unpushed work.
   return 1
 }
 

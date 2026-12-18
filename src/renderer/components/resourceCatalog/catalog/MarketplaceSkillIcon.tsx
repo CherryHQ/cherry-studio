@@ -9,11 +9,13 @@ import {
   Palette,
   Sparkles,
   Terminal,
+  ToolCase,
   Workflow,
   Wrench
 } from 'lucide-react'
 
 import { Avatar, AvatarFallback, AvatarImage } from '@cherrystudio/ui'
+import { getMonogram } from '@renderer/utils/monogram'
 import { getSkillSourceAvatarUrl } from '@renderer/utils/skillSourceAvatar'
 import type { MarketplaceSkill } from '@shared/types/skillMarketplace'
 import { parseSkillSourceUrl } from '@shared/utils/skillMarketplace'
@@ -35,10 +37,13 @@ const icons = {
 
 export function MarketplaceSkillIcon({
   skill,
+  name,
   large = false,
   size
 }: {
-  skill: Pick<MarketplaceSkill, 'icon' | 'sourceUrl'>
+  skill: Pick<MarketplaceSkill, 'icon' | 'sourceUrl'> & { githubRepoUrl?: string | null }
+  /** When given, icon-less skills show its monogram instead of the generic sparkles. */
+  name?: string
   large?: boolean
   size?: 'sm' | 'md' | 'lg'
 }) {
@@ -46,12 +51,13 @@ export function MarketplaceSkillIcon({
   const boxClass =
     resolvedSize === 'sm' ? 'size-8 rounded-lg' : resolvedSize === 'lg' ? 'size-11 rounded-xl' : 'size-10 rounded-xl'
   const iconClass = resolvedSize === 'sm' ? 'size-4' : resolvedSize === 'lg' ? 'size-6' : 'size-5'
-  const Icon = skill.icon && Object.hasOwn(icons, skill.icon) ? icons[skill.icon as keyof typeof icons] : Sparkles
+  const Icon = skill.icon && Object.hasOwn(icons, skill.icon) ? icons[skill.icon as keyof typeof icons] : ToolCase
   const source = skill.sourceUrl ? parseSkillSourceUrl(skill.sourceUrl) : null
   const avatarUrl =
-    source?.sourceRegistry === 'skills.sh' || source?.sourceRegistry === 'claude-plugins.dev'
+    getSkillSourceAvatarUrl(skill.githubRepoUrl ?? null) ??
+    (source?.sourceRegistry === 'skills.sh' || source?.sourceRegistry === 'claude-plugins.dev'
       ? getSkillSourceAvatarUrl(skill.sourceUrl)
-      : null
+      : null)
   if (!skill.icon && avatarUrl) {
     return (
       <Avatar className={boxClass} aria-hidden="true">
@@ -62,10 +68,17 @@ export function MarketplaceSkillIcon({
       </Avatar>
     )
   }
+  const monogram = name && !(skill.icon && Object.hasOwn(icons, skill.icon)) ? getMonogram(name) : null
   return (
     <div
       className={`flex shrink-0 items-center justify-center border border-border-subtle bg-background text-muted-foreground ${boxClass}`}>
-      <Icon className={iconClass} strokeWidth={1.5} aria-hidden="true" />
+      {monogram ? (
+        <span aria-hidden="true" className={resolvedSize === 'sm' ? 'text-sm font-medium' : 'text-base font-medium'}>
+          {monogram}
+        </span>
+      ) : (
+        <Icon className={iconClass} strokeWidth={1.5} aria-hidden="true" />
+      )}
     </div>
   )
 }
