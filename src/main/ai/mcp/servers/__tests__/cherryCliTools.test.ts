@@ -15,6 +15,7 @@ const codeCliService = { installCli: vi.fn() }
 vi.mock('@application', () => ({
   application: {
     get: (name: string) => {
+      if (name === 'PreferenceService') return { get: () => [] }
       if (name === 'BinaryManager') return binaryManager
       if (name === 'CodeCliService') return codeCliService
       throw new Error(`Unexpected service: ${name}`)

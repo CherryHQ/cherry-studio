@@ -77,7 +77,9 @@ directories fail explicitly.
 
 Local Code Mate tasks use `agent_list` and `agent_delegate`. Startup removes retired
 shell wrappers only when the installed skills are app-owned. User-owned copies
-are preserved.
+are preserved. The Code Mate plugin lists the conditional CLI skills installed
+for matching presets and namespaces. Disabling it hides those skills from Agents
+while retaining CLI installations and per-Agent skill choices.
 
 ## Ownership and routing
 

@@ -2,12 +2,12 @@
  * Regression for mcp-servers-3: read_source's sensitive-file blocklist must cover all
  * dotenv variants and private-key/cert material, not just `.env`/`.env.local`.
  */
-
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 
 import type { Client } from '@modelcontextprotocol/client'
+import { mockBuiltinPlugins } from '@test-helpers/builtinPlugins'
 import { MockMainCacheServiceUtils } from '@test-mocks/main/CacheService'
 import { MockMainPreferenceServiceUtils } from '@test-mocks/main/PreferenceService'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -115,6 +115,30 @@ beforeEach(() => {
 })
 
 describe('product_info', () => {
+  it.each([
+    ['builtin.cherry-assistant', 'product_info', 'diagnose'],
+    ['builtin.cherry-doctor', 'diagnose', 'prepare_diagnostic_report'],
+    ['builtin.feedback', 'prepare_diagnostic_report', 'diagnose']
+  ])('isolates %s across assistant connections', async (id, tool, kept) => {
+    const active = await connectAssistantClient()
+    mockBuiltinPlugins([id])
+    const stale = await callTool(
+      tool,
+      tool === 'product_info'
+        ? { source: 'manifest' }
+        : tool === 'diagnose'
+          ? { action: 'info' }
+          : { description: 'test report' },
+      active
+    )
+    expect(toolResultText(stale)).toContain('disabled')
+    const next = await connectAssistantClient()
+    const names = (await next.listTools()).tools.map((t) => t.name)
+    expect(names).not.toContain(tool)
+    expect(names).toContain(kept)
+    expect(names).toContain('create_agent')
+  })
+
   it('returns a compact current-package manifest index through its registered path', async () => {
     const manifest = {
       schemaVersion: 1,
@@ -297,6 +321,19 @@ describe('apply_setting', () => {
 })
 
 describe('create_agent', () => {
+  it('withdraws management aliases and blocks stale calls while keeping host navigation', async () => {
+    const active = await connectAssistantClient()
+    mockBuiltinPlugins(['builtin.agent-management'])
+    const result = await callTool('create_agent', { name: 'Reviewer', instructions: 'Review code.' }, active)
+    expect(result.isError).toBe(true)
+    expect(toolResultText(result)).toContain('disabled')
+    expect(mocks.agentCreate).not.toHaveBeenCalled()
+    const next = await connectAssistantClient()
+    const names = (await next.listTools()).tools.map((tool) => tool.name)
+    expect(names).toContain('navigate')
+    for (const name of ['create_agent', 'create_assistant', 'update_agent']) expect(names).not.toContain(name)
+  })
+
   it('is listed for the default Assistant capability set', async () => {
     const client = await connectAssistantClient()
 

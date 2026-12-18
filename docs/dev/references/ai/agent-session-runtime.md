@@ -30,6 +30,7 @@ sources:
   - src/main/ai/toolApproval/userDataSqliteGuard.ts
   - src/main/ai/messages/readConversation.ts
   - src/main/ai/mcp/servers/cherryAutonomyTools.ts
+  - src/main/ai/mcp/servers/agentCollaboration.ts
   - migrations/sqlite-drizzle/0049_remove_legacy_pi_runtime_kind.sql
 ---
 
@@ -597,8 +598,9 @@ enters the runtime's process-local follow-up queue.
 
 ### Tool contract
 
-Each `cherry-tools` instance receives its trusted `agentId` and `sessionId` from `settingsBuilder`
-and exposes the session tools below:
+The host supplies a trusted `agentId` and `sessionId` to each `cherry-tools` instance.
+The Agent Collaboration plugin registers the session tools below. Turning it off
+blocks new calls on existing connections and leaves accepted deliveries intact.
 
 - `session_list` — deterministically enumerate visible Sessions and filter by Agent;
 - `session_read` — read a Chat topic, Agent Session, or live temporary conversation by its ID,

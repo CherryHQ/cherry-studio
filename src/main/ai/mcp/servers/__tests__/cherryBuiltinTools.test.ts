@@ -1,4 +1,5 @@
 import type { Client } from '@modelcontextprotocol/client'
+import { mockBuiltinPlugins } from '@test-helpers/builtinPlugins'
 import { connectMcpTestClient } from '@test-helpers/mcp/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -777,6 +778,178 @@ describe('cherry-tools builtin tools', () => {
 describe('createCherryToolsServer tool registration', () => {
   afterEach(async () => {
     await Promise.all(clients.splice(0).map((client) => client.close()))
+  })
+
+  it('revokes one lookup on an existing connection and filters new guidance without removing sibling tools', async () => {
+    try {
+      const old = await connectCherryTools()
+      const disabledServers: string[] = []
+      mockBuiltinPlugins([], {
+        'builtin.web-search': { disabledServers, tools: { mcp: { web_fetch: { enabled: false } } } }
+      })
+      const next = await connectCherryTools()
+      const names = (await next.listTools()).tools.map((t) => t.name)
+      expect(names).toContain('web_search')
+      expect(names).not.toContain('web_fetch')
+      expect(next.getInstructions()).not.toContain('web_fetch')
+      expect((await old.callTool({ name: 'web_fetch', arguments: { urls: ['https://example.org'] } })).isError).toBe(
+        true
+      )
+      disabledServers.push('mcp')
+      expect((await next.listTools()).tools.some((t) => t.name === 'web_search')).toBe(false)
+      disabledServers.pop()
+      expect((await next.listTools()).tools.some((t) => t.name === 'web_fetch')).toBe(false)
+    } finally {
+      getPreference.mockReset()
+    }
+  })
+
+  it('returns only the guidance applicable to the connected session during initialization', async () => {
+    const connect = async (channelLinked: boolean) => {
+      const client = await connectMcpTestClient(() =>
+        createCherryToolsServer({
+          ...agentContext,
+          getKnowledgeAccess: restrictedTo([]),
+          genUiEnabled: !channelLinked,
+          channelLinked,
+          resourceCreateEnabled: true,
+          disabledTools: ['mcp__cherry-tools__assistant_create']
+        })
+      )
+      clients.push(client)
+      return client.getInstructions()
+    }
+    const instructions = await connect(false)
+    expect(instructions?.match(/## Citations/g)).toHaveLength(1)
+    expect(instructions).toContain('Results from web_search / web_fetch')
+    expect(instructions).not.toContain('kb_search')
+    expect(instructions).toContain('## Pictures')
+    expect(instructions).toContain('## Inline UI')
+    expect(instructions).toContain('agent_create')
+    expect(instructions).not.toContain('assistant_create')
+    expect(instructions?.match(/## Reporting deliverables/g)).toHaveLength(1)
+    const linked = await connect(true)
+    expect(linked).not.toContain('## Pictures')
+    expect(linked).not.toContain('## Inline UI')
+  })
+
+  it('filters shared config actions by the owning component, even on stale calls', async () => {
+    try {
+      const active = await connectCherryTools()
+      mockBuiltinPlugins([], {
+        'builtin.agent-management': { tools: { mcp: { config: { enabled: false } } } }
+      })
+      const next = await connectCherryTools()
+      expect(
+        (await next.listTools()).tools.find((tool) => tool.name === 'config')?.inputSchema.properties?.action
+      ).toMatchObject({ enum: ['complete_bootstrap', 'reset_bootstrap'] })
+      expect((await active.callTool({ name: 'config', arguments: { action: 'status' } })).isError).toBe(true)
+      expect(next.getInstructions()).not.toContain('channel status')
+    } finally {
+      getPreference.mockReset()
+    }
+  })
+
+  it.each([
+    ['builtin.agent-management', 'status', ['complete_bootstrap', 'reset_bootstrap']],
+    [
+      'builtin.onboarding',
+      'reset_bootstrap',
+      ['status', 'rename', 'add_channel', 'update_channel', 'remove_channel', 'reconnect_channel']
+    ]
+  ] as const)(
+    'restricts config actions after disabling %s, including on existing connections',
+    async (id, action, remaining) => {
+      const disabled: string[] = []
+      mockBuiltinPlugins(disabled)
+      try {
+        const active = await connectCherryTools()
+        disabled.push(id)
+        expect(await active.callTool({ name: 'config', arguments: { action } })).toMatchObject({
+          isError: true,
+          content: [expect.objectContaining({ text: expect.stringContaining('disabled') })]
+        })
+        const client = await connectCherryTools()
+        const config = (await client.listTools()).tools.find((tool) => tool.name === 'config')
+        expect(config?.inputSchema.properties?.action).toMatchObject({ enum: remaining })
+        expect(client.getInstructions()?.includes('channel status')).toBe(id === 'builtin.onboarding')
+        disabled.push('builtin.agent-management', 'builtin.onboarding')
+        expect((await (await connectCherryTools()).listTools()).tools.map((t) => t.name)).not.toContain('config')
+      } finally {
+        getPreference.mockReset()
+      }
+    }
+  )
+
+  it.each([
+    ['artifacts', ['report_artifacts'], { artifacts: [{ path: 'report.md', description: 'Report' }], summary: 'Done' }],
+    ['mcp-events', ['mcp_events_list', 'mcp_events_watch', 'mcp_events_unwatch'], {}],
+    ['office', ['to_markdown'], { path: 'report.docx' }],
+    ['notifications', ['notify'], { message: 'test' }],
+    [
+      'agent-collaboration',
+      [
+        'session_list',
+        'agent_list',
+        'session_search',
+        'session_read',
+        'session_rename',
+        'session_create',
+        'delegation_cancel',
+        'agent_delegate',
+        'session_deliveries',
+        'session_send'
+      ],
+      {}
+    ],
+    ['image-generation', ['generate_image'], { prompt: 'cat' }],
+    ['web-search', ['web_search', 'web_fetch'], { query: 'cats' }],
+    ['knowledge-base', ['kb_list', 'kb_read', 'kb_search', 'kb_manage'], {}],
+    ['cli-manager', ['cli_list', 'cli_search', 'cli_install'], {}]
+  ] as const)('withdraws only %s and rejects calls from existing connections', async (id, tools, args) => {
+    const disabled: string[] = []
+    mockBuiltinPlugins(disabled)
+    try {
+      const active = await connectCherryTools()
+      const before = (await active.listTools()).tools.map((t) => t.name)
+      expect(before).toEqual(expect.arrayContaining([...tools]))
+      expect(active.getInstructions()).toContain(tools[0])
+      disabled.push('builtin.' + id)
+      const stale = await active.callTool({ name: tools[0], arguments: args })
+      expect(stale).toMatchObject({
+        isError: true,
+        content: [expect.objectContaining({ text: expect.stringContaining('disabled') })]
+      })
+      const next = await connectCherryTools()
+      expect(next.getInstructions()).not.toMatch(new RegExp(`\\b${tools[0]}\\b`))
+      expect((await next.listTools()).tools.map((t) => t.name)).toEqual(
+        before.filter((name) => !tools.some((tool) => tool === name))
+      )
+    } finally {
+      getPreference.mockReset()
+    }
+  })
+
+  it('withdraws schedule guidance and blocks stale cron calls when Schedules is disabled', async () => {
+    mockBuiltinPlugins()
+    try {
+      const active = await connectCherryTools()
+      expect(active.getInstructions()).toContain('Use cron only when the user asks for scheduled or recurring work')
+      expect((await active.listTools()).tools.some((tool) => tool.name === 'cron')).toBe(true)
+      mockBuiltinPlugins(['builtin.schedules'])
+      const stale = await active.callTool({ name: 'cron', arguments: { action: 'list' } })
+      expect(stale).toMatchObject({
+        isError: true,
+        content: [expect.objectContaining({ text: expect.stringContaining('disabled') })]
+      })
+      const disabled = await connectCherryTools()
+      expect(disabled.getInstructions() ?? '').not.toContain('cron')
+      const names = (await disabled.listTools()).tools.map((tool) => tool.name)
+      expect(names).not.toContain('cron')
+      expect(names).toContain('kb_read')
+    } finally {
+      getPreference.mockReset()
+    }
   })
 
   it('advertises cron timeout_minutes as a concrete number for Gemini-compatible runtimes', async () => {

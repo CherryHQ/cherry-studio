@@ -1,6 +1,8 @@
 ---
 description: Unified aiSdk ToolEntry registry — built-in web/kb tools, MCP sync, meta-tools, and deferred exposition
 sources:
+  - src/main/services/plugins/builtin
+  - src/main/services/plugins/builtinAgentPlugins.ts
   - src/main/ai/tools/adapters/aiSdk
   - src/main/ai/tools/adapters/claudeCode/agentTools.ts
 ---
@@ -66,9 +68,15 @@ entries:
 | `image` | `generate_image` | Assistant opt-in plus a configured painting model |
 | `ui` | `render_ui` | The Inline UI switch is on in a conversation; never deferred |
 
-Registration happens in `builtin/registerBuiltinTools.ts` (`registerBuiltinTools`). Each
-tool's `applies` predicate gates it on the current request scope; the gate is
-not limited to assistant settings.
+At startup, `registerBuiltinTools` loads the factories declared by built-in
+plugins through `src/main/services/plugins/builtin/aiSdk.ts`. Browser and
+Computer Use share one pair of entries. The host registers attachment reads,
+output paging and MCP resources directly. Each entry's `applies` predicate
+checks request scope when the request selects tools. Disabling a plugin
+therefore does not require rebuilding the process registry. A built-in tool
+that requires approval stays visible for review instead of being deferred.
+Before execution, the adapter checks for disabled components and newly
+required approvals so an earlier selection cannot bypass a settings change.
 
 ## MCP tools
 

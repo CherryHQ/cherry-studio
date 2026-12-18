@@ -9,6 +9,7 @@ import { createOpenAI } from '@ai-sdk/openai'
 import { createOpenAICompatible } from '@ai-sdk/openai-compatible'
 import type { LanguageModelV3CallOptions } from '@ai-sdk/provider'
 import type { ProviderOptions } from '@ai-sdk/provider-utils'
+import { mockBuiltinPlugins } from '@test-helpers/builtinPlugins'
 import { generateText, InvalidToolInputError, type ModelMessage, type Tool, type ToolSet } from 'ai'
 import { afterEach, assert, beforeEach, describe, expect, it, vi } from 'vitest'
 import * as z from 'zod'
@@ -2463,6 +2464,14 @@ describe('buildAgentParams web-tool routing', () => {
       expectedRoute: 'client'
     },
     {
+      name: 'Web Search plugin is disabled but native search is available',
+      disabled: ['builtin.web-search'],
+      modelToolsPreferred: false,
+      defaultSearchKeywordsProvider: 'exa-mcp',
+      defaultFetchUrlsProvider: 'jina',
+      expectedRoute: 'server'
+    },
+    {
       name: 'configured services are preferred but unavailable',
       modelToolsPreferred: false,
       defaultSearchKeywordsProvider: null,
@@ -2471,7 +2480,14 @@ describe('buildAgentParams web-tool routing', () => {
     }
   ])(
     'injects only $expectedRoute implementations when $name',
-    async ({ modelToolsPreferred, defaultSearchKeywordsProvider, defaultFetchUrlsProvider, expectedRoute }) => {
+    async ({
+      modelToolsPreferred,
+      defaultSearchKeywordsProvider,
+      defaultFetchUrlsProvider,
+      expectedRoute,
+      disabled
+    }) => {
+      mockBuiltinPlugins(disabled)
       const preferences = new Map<string, unknown>([
         ['app.developer_mode.enabled', false],
         ['chat.web_search.model_tools_preferred', modelToolsPreferred],
@@ -4315,7 +4331,7 @@ describe('resolveTools citation provenance', () => {
   it('reports citation capability for a selected first-party entry', async () => {
     registry.register(entry)
     const result = await resolveTools({ conversation: CONVERSATION }, undefined, makeModel(), false, [])
-    expect(result.hasCitableTools).toBe(true)
+    expect(result.citableTools).toEqual(['web_search'])
   })
 
   it('does not report citation capability when a Gateway client tool overrides the name', async () => {
@@ -4330,7 +4346,7 @@ describe('resolveTools citation provenance', () => {
     )
 
     expect(result.tools?.web_search).toBe(customTool)
-    expect(result.hasCitableTools).toBe(false)
+    expect(result.citableTools).toEqual([])
   })
 })
 
@@ -4370,7 +4386,7 @@ describe('assistant render_ui selection', () => {
 
   beforeEach(() => {
     registry.register(createGenUiToolEntry())
-    preferenceGetMock.mockImplementation((key) => key === 'chat.gen_ui.enabled')
+    preferenceGetMock.mockImplementation((key) => (key === 'chat.gen_ui.enabled' ? true : undefined))
   })
   afterEach(() => {
     registry.deregister('render_ui')
@@ -4381,7 +4397,7 @@ describe('assistant render_ui selection', () => {
   it('offers render_ui inline in conversations while the switch is on', async () => {
     expect(await offered({ conversation: CONVERSATION })).toEqual({ inline: ['render_ui'], deferred: [] })
 
-    preferenceGetMock.mockReturnValue(false)
+    preferenceGetMock.mockReturnValue(undefined)
     expect((await offered({ conversation: CONVERSATION })).inline).not.toContain('render_ui')
   })
 
@@ -4438,7 +4454,7 @@ describe('assistant render_ui selection', () => {
 describe('assistant automation tool selection', () => {
   beforeEach(() => {
     for (const entry of createAutomationReplToolEntries()) registry.register(entry)
-    preferenceGetMock.mockImplementation((key) => key === 'app.browser.agent_control.enabled')
+    preferenceGetMock.mockImplementation((key) => (key === 'app.browser.agent_control.enabled' ? true : undefined))
   })
   afterEach(() => {
     for (const entry of createAutomationReplToolEntries()) registry.deregister(entry.name)
@@ -4471,7 +4487,7 @@ describe('assistant automation tool selection', () => {
     preferenceGetMock.mockImplementation((key) => {
       if (key === 'app.browser.agent_control.enabled') return browser
       if (key === 'app.computer_use.agent_control.enabled') return computer
-      return false
+      return undefined
     })
   }
   const expectDescription = (description: string | undefined, browser: boolean, computer: boolean) => {

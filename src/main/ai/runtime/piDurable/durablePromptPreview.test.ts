@@ -498,6 +498,32 @@ describe('previewAgentSystemPrompt', () => {
     expect(preview.builtinInstructions).toContain('Cherry')
   })
 
+  it('supplies the private diagnostic procedure only to Doctor, even with general file reads disabled', async () => {
+    const pi = await loadPiSdk()
+    const render = async (role: 'doctor' | 'support', disabled = ['read']) => {
+      const prompt = await buildDurablePrompt(pi, {
+        agent: {
+          type: 'pi-durable',
+          name: 'Support',
+          instructions: 'Review the report.',
+          modelName: null,
+          configuration: { builtin_role: role, bootstrap_completed: true }
+        },
+        cwd: root,
+        agentDataPath: root,
+        effectiveLanguage: null,
+        channelLinked: false,
+        disabledTools: new Set(disabled),
+        knowledgeBaseScope: [],
+        skillPaths: []
+      })
+      return prompt.sections.find((section) => section.key === 'mcp_instructions')?.render()
+    }
+    expect(await render('doctor')).toMatchObject({ text: expect.stringContaining('configChangedSinceError') })
+    expect(await render('support')).toBeUndefined()
+    expect(await render('doctor', ['mcp__doctor__*'])).toBeUndefined()
+  })
+
   it('loads bundled feedback skills without importing project instructions or external skills for Cherry Support', async () => {
     new CherrySupportSeeder().run(dbh.db)
     const session = agentSessionService.getLatestActive({ agentId: CHERRY_SUPPORT_AGENT_ID })!

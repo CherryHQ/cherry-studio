@@ -1,4 +1,5 @@
 import type { Client } from '@modelcontextprotocol/client'
+import { mockBuiltinPlugins } from '@test-helpers/builtinPlugins'
 import { connectMcpTestClient } from '@test-helpers/mcp/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -55,6 +56,22 @@ describe('skills MCP server', () => {
 
   afterEach(async () => {
     await Promise.all(clients.splice(0).map((client) => client.close()))
+  })
+
+  it('leaves remote workflows mounted and rejects stale marketplace installs', async () => {
+    const active = await createServer()
+    mockBuiltinPlugins(['builtin.skill-manager'])
+    const next = await connectMcpTestClient(() => createSkillsServer('agent-1', 'session-1'))
+    clients.push(next)
+    expect((await next.listTools()).tools.map((tool) => tool.name).sort()).toEqual([
+      'list_mcp_skills',
+      'load_mcp_skill',
+      'read_mcp_skill_file'
+    ])
+    const stale = await callTool(active, 'install_skill', { install_source: 'opaque' })
+    expect(stale.isError).toBe(true)
+    expect(stale.content[0].text).toContain('disabled')
+    expect(installMock).not.toHaveBeenCalled()
   })
 
   describe('search_skills', () => {

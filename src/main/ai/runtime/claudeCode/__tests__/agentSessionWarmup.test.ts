@@ -1,3 +1,4 @@
+import { mockBuiltinPlugins } from '@test-helpers/builtinPlugins'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { REASONING_FORMAT_PROFILES } from '@cherrystudio/provider-registry'
@@ -246,7 +247,7 @@ describe('buildClaudeCodeQueryRequestForAgentSession resume-token precedence', (
         )
       )?.options.promptSuggestions
     ).toBe(false)
-    mocks.preferenceGet.mockReturnValue(false)
+    mocks.preferenceGet.mockImplementation((key) => (key === 'agent.input.suggestions.enabled' ? false : undefined))
     expect((await buildClaudeCodeWarmQueryRequestForAgentSession('session-1'))?.options.promptSuggestions).toBe(false)
   })
 
@@ -2028,6 +2029,12 @@ describe('deriveConnectionConfig', () => {
         (name) => english.rebuildFactFingerprints[name] !== chinese.rebuildFactFingerprints[name]
       )
     ).toEqual(['language'])
+  })
+
+  it.each(['builtin.artifacts', 'builtin.schedules'])('rebuilds a warm connection when %s is disabled', async (id) => {
+    const enabled = await deriveSignature()
+    mockBuiltinPlugins([id])
+    expect((await deriveSignature()).rebuildSignature).not.toBe(enabled.rebuildSignature)
   })
 
   // Catches a warm connection that keeps offering, or keeps hiding, render_ui after the switch flips.

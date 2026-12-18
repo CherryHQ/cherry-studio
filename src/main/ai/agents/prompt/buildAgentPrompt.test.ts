@@ -1,9 +1,11 @@
-import '@data/services/AgentGlobalSkillService'
 import { randomUUID } from 'node:crypto'
+
+import '@data/services/AgentGlobalSkillService'
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 
+import { mockBuiltinPlugins } from '@test-helpers/builtinPlugins'
 import { setupTestDatabase } from '@test-helpers/db'
 import { MockApplicationUtils } from '@test-mocks/main/application'
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
@@ -70,6 +72,47 @@ describe('Agent prompt onboarding', () => {
     expect(append).toContain(path.join(agentDataPath, 'USER.md'))
   })
 
+  it.each(['Cite the original source.', ''])(
+    'delivers the citation override %j only through native MCP when supported',
+    async (citations) => {
+      const id = randomUUID()
+      const agentDataPath = await createAgentDataDirectory(root, id)
+      agentService.createAgentWithId(id, { type: 'claude-code', name: 'Research', model })
+      const options = {
+        workspacePath,
+        agentDataPath,
+        agent: agentService.getAgent(id)!,
+        overrides: { citations },
+        nativeMcpInstructions: true
+      }
+      const prompt = await buildAgentPrompt({
+        ...options,
+        referenceTool: (_, name) => (name === 'kb_read' ? 'readDocs' : undefined),
+        includeKnowledgeCitations: true
+      })
+      expect(prompt.blocks.find((b) => b.key === 'citations')?.text).toContain('readDocs')
+      expect(prompt.append).not.toContain('Cite the original source.')
+      expect(prompt.append).not.toContain('[cite:ID]')
+      expect(prompt.mcpInstructions).toBe(citations)
+      const hidden = await buildAgentPrompt({ ...options, referenceTool: () => undefined })
+      expect(hidden.mcpInstructions).toBe('')
+    }
+  )
+
+  it('omits onboarding steps that cannot complete when management is unavailable', async () => {
+    const id = randomUUID()
+    const agentDataPath = await createAgentDataDirectory(root, id)
+    agentService.createAgentWithId(id, { type: 'pi-durable', name: 'New Agent', model, instructions: undefined })
+    const { append } = await buildAgentPrompt({
+      workspacePath,
+      agentDataPath,
+      agent: agentService.getAgent(id)!,
+      referenceTool: () => undefined
+    })
+    expect(append).not.toContain('complete_bootstrap')
+    expect(append).not.toContain('## Bootstrap Mode')
+  })
+
   it('names the config tool in the form the runtime can call during bootstrap', async () => {
     const id = randomUUID()
     const agentDataPath = await createAgentDataDirectory(root, id)
@@ -93,6 +136,31 @@ describe('Agent prompt onboarding', () => {
       agentService.createAgentWithId(id, { type, name: 'New Agent', model, instructions: undefined })
       return { agent: agentService.getAgent(id)!, agentDataPath }
     }
+
+    it('keeps onboarding usable without management and omits it when its own plugin is disabled', async () => {
+      const { agent, agentDataPath } = await newAgent('claude-code')
+      const prompt = () =>
+        buildClaudeAgentPrompt({
+          agent: { ...agent, name: '' },
+          cwd: workspacePath,
+          agentDataPath,
+          disallowedTools: [],
+          nativeMcpInstructions: true
+        })
+      try {
+        mockBuiltinPlugins(['builtin.agent-management'])
+        const setup = await prompt()
+        expect(setup.mcpInstructions).toContain('complete_bootstrap')
+        expect(setup.mcpInstructions).not.toContain('action: "rename"')
+        expect(setup.append).not.toContain('## Bootstrap Mode')
+        mockBuiltinPlugins(['builtin.onboarding'])
+        const managed = await prompt()
+        expect(managed.mcpInstructions).not.toContain('complete_bootstrap')
+        expect(managed.mcpInstructions).toContain('agent_create')
+      } finally {
+        mockBuiltinPlugins([])
+      }
+    })
 
     it('Claude Code uses the direct tool name', async () => {
       const { agent, agentDataPath } = await newAgent('claude-code')

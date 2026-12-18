@@ -1052,8 +1052,7 @@ uncheck completed categories so retry affects only the remaining selection. Brow
 Settings → Data → Clear Cache share the ordinary browser cache operation. It clears HTTP cache,
 CacheStorage, shader cache, generated code and favicons while retaining history, cookies and site storage.
 
-Add `resources/skills/cherry-browser/SKILL.md` through the existing built-in skill installer; update
-`cherry-tool-guide/SKILL.md` and its `references/web.md` to route interaction to it. Keep the skill
+The Browser plugin provides `resources/skills/cherry-browser/SKILL.md`. Keep the skill
 focused on live tool discovery, observe → act → verify, explicit page identity, stale-ref recovery,
 dialogs and login, untrusted page content, and no automatic replay of uncertain effects. Explain that
 imports/history management are user settings, and that the visible host may expose fewer tools than

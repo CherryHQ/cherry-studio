@@ -1,3 +1,4 @@
+import { mockBuiltinPlugins } from '@test-helpers/builtinPlugins'
 import { describe, expect, it } from 'vitest'
 
 import { BUILTIN_AGENT_ROLE } from '@shared/ai/builtinAgent'
@@ -50,6 +51,24 @@ describe('render_ui exposure', () => {
 })
 
 describe('hostToolsEnabled', () => {
+  it('disables diagnosis and files independently of navigation on the shared assistant server', () => {
+    const options = { channelLinked: false }
+    const support = agentOf('pi-durable', BUILTIN_AGENT_ROLE.SUPPORT)
+    const doctor = agentOf('pi-durable', BUILTIN_AGENT_ROLE.DOCTOR)
+    expect(resolveMountedMcpServers(doctor, options).has('doctor')).toBe(true)
+    expect(resolveMountedMcpServers(support, options).has('assistant-files')).toBe(true)
+    mockBuiltinPlugins(['builtin.assistant-files', 'builtin.cherry-doctor'])
+    try {
+      const exposure = resolveAgentMcpToolExposure(support, options)
+      expect(exposure.allowsTool('assistant', 'navigate')).toBe(true)
+      expect(exposure.allowsTool('assistant', 'diagnose')).toBe(false)
+      expect(resolveMountedMcpServers(support, options).has('assistant-files')).toBe(false)
+      expect(resolveMountedMcpServers(doctor, options).has('doctor')).toBe(false)
+    } finally {
+      mockBuiltinPlugins([])
+    }
+  })
+
   it.each(AGENT_TYPES)('keeps host tools off channel-linked Cherry Assistant sessions on %s', (type) => {
     expect(hostToolsEnabled(agentOf(type, BUILTIN_AGENT_ROLE.ASSISTANT), { channelLinked: false })).toBe(true)
     expect(hostToolsEnabled(agentOf(type, BUILTIN_AGENT_ROLE.ASSISTANT), { channelLinked: true })).toBe(false)
@@ -99,6 +118,17 @@ describe('Agent browser mounting', () => {
 })
 
 describe('Agent memory mounting', () => {
+  it('unmounts dedicated servers without losing the shared skill transport', () => {
+    mockBuiltinPlugins(['builtin.memory', 'builtin.skill-manager', 'builtin.mcp-manager'])
+    try {
+      const mounted = resolveMountedMcpServers(agentOf('pi-durable'), { channelLinked: false })
+      expect(mounted.has('agent-memory')).toBe(false)
+      expect(mounted.has('mcp-manager')).toBe(false)
+      expect(mounted.has('skills')).toBe(true)
+    } finally {
+      mockBuiltinPlugins([])
+    }
+  })
   it.each(AGENT_TYPES)('mounts memory by default on %s', (type) => {
     expect(resolveMountedMcpServers(agentOf(type), { channelLinked: false }).has('agent-memory')).toBe(true)
   })

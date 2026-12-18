@@ -9,6 +9,8 @@ import { loggerService } from '@logger'
 import { skillRelativePath, skillRoot, verifyMcpSkillFile } from '@main/ai/skills/mcpSkillContent'
 import { skillService } from '@main/ai/skills/SkillService'
 import { t } from '@main/i18n'
+import { withComponentPreferences } from '@main/services/plugins/builtin/mcpPreferences'
+import { assertPluginEnabled, skillManagerPlugin, isBuiltinEnabled } from '@main/services/plugins/builtinAgentPlugins'
 import { resolveMcpSourceSkillAccess } from '@shared/ai/tools/mcpSourcePolicy'
 import { buildGithubSkillResult, searchSkillMarketplaces } from '@shared/utils/skillMarketplace'
 
@@ -30,13 +32,12 @@ async function fetchMarketplaceJson(url: string): Promise<unknown> {
   }
 }
 
-/** Marketplace installation and on-demand reading of MCP-served skills. */
-export function createSkillsServer(agentId: string, sessionId?: string): McpServer {
+/** Keep marketplace grants scoped to the connection that issued the search results. */
+function registerMarketplaceTools(server: McpServer, agentId: string) {
   const issuedInstallSources = new Set<string>()
-  const server = new McpServer({ name: 'skills', version: '1.0.0' })
 
   server.registerTool(
-    'search_skills',
+    skillManagerPlugin.mcp.tools[0],
     {
       description:
         'Find installable skills by keyword, or resolve a GitHub SKILL.md URL. Returns an install_source for install_skill.',
@@ -50,6 +51,7 @@ export function createSkillsServer(agentId: string, sessionId?: string): McpServ
       })
     },
     async ({ query }) => {
+      assertPluginEnabled(skillManagerPlugin)
       // A GitHub SKILL.md URL already identifies exactly one skill, so the registries have nothing to
       // add — and a skill they never indexed is only reachable this way.
       const githubResult = buildGithubSkillResult(query)
@@ -94,7 +96,7 @@ export function createSkillsServer(agentId: string, sessionId?: string): McpServ
   )
 
   server.registerTool(
-    'install_skill',
+    skillManagerPlugin.mcp.tools[1],
     {
       description:
         'Install one marketplace skill from an exact install_source returned by search_skills. Never clone or run npx yourself.',
@@ -106,6 +108,7 @@ export function createSkillsServer(agentId: string, sessionId?: string): McpServ
       })
     },
     async ({ install_source: installSource }) => {
+      assertPluginEnabled(skillManagerPlugin)
       if (!issuedInstallSources.has(installSource)) {
         throw new Error(
           "'install_source' was not returned by search_skills in this session; search again and use the exact result"
@@ -136,7 +139,11 @@ export function createSkillsServer(agentId: string, sessionId?: string): McpServ
       }
     }
   )
+}
 
+export function createSkillsServer(agentId: string, sessionId?: string): McpServer {
+  const server = new McpServer({ name: skillManagerPlugin.mcp.name, version: '1.0.0' })
+  if (isBuiltinEnabled(skillManagerPlugin.id)) registerMarketplaceTools(server, agentId)
   if (sessionId) {
     const identity = {
       server_id: z.string().min(1).describe('The Cherry-assigned server ID returned by list_mcp_skills.'),
@@ -276,5 +283,5 @@ export function createSkillsServer(agentId: string, sessionId?: string): McpServ
     )
   }
 
-  return server
+  return withComponentPreferences(server, skillManagerPlugin.mcp.name)
 }

@@ -9,6 +9,7 @@ import { PLUGIN_ID_PATTERN, type PluginDescriptorSummary } from '@cherrystudio/p
 import type { ServerPluginModule } from '@cherrystudio/plugin-sdk/server'
 import type { PluginInstallationRow } from '@data/db/schemas/pluginInstallation'
 import { agentGlobalSkillService } from '@data/services/AgentGlobalSkillService'
+import { builtinPluginService } from '@data/services/BuiltinPluginService'
 import { mcpServerService, type PluginMcpChanges } from '@data/services/McpServerService'
 import { pluginComponentService } from '@data/services/PluginComponentService'
 import { pluginInstallationService } from '@data/services/PluginInstallationService'
@@ -16,6 +17,12 @@ import { pluginStorageService } from '@data/services/PluginStorageService'
 import { loggerService } from '@logger'
 import { skillService, type PreparedPluginSkillsSync } from '@main/ai/skills/SkillService'
 import { BaseService, DependsOn, Injectable, LifecycleState, Phase, ServicePhase } from '@main/core/lifecycle'
+import {
+  codeMatePlugin,
+  builtinAgentPlugins,
+  builtinPreference,
+  isBuiltinEnabled
+} from '@main/services/plugins/builtinAgentPlugins'
 import { getBuiltinServerPlugins, parseServerPluginManifest } from '@main/services/plugins/registerBuiltinPlugins'
 import { copyDirectoryRecursive } from '@main/utils/fileOperations'
 import { normalizeFolderKey, resolvePluginSkillFolderName } from '@main/utils/skillNaming'
@@ -65,7 +72,7 @@ interface ResolvedPackageMetadata {
   readonly manifestSource: string
   readonly display: PluginCatalogItem['display']
   readonly skills: PluginCatalogItem['skills']
-  readonly mcpServers: PluginCatalogItem['mcpServers']
+  readonly mcpServers: PluginInstallPreview['mcpServers']
   readonly diagnostics: NonNullable<PluginCatalogItem['diagnostics']>
 }
 
@@ -240,10 +247,6 @@ function findBuiltin(pluginId: string) {
   return getBuiltinServerPlugins().find((mod) => mod.id === pluginId)
 }
 
-function isBuiltinEnabled(pluginId: string) {
-  return !application.get('PreferenceService').get('feature.plugins.disabled_ids').includes(pluginId)
-}
-
 function builtinSummary(mod: ServerPluginModule): PluginDescriptorSummary {
   return {
     id: mod.id,
@@ -255,15 +258,44 @@ function builtinSummary(mod: ServerPluginModule): PluginDescriptorSummary {
 }
 
 function builtinCatalogItem(mod: ServerPluginModule): PluginCatalogItem {
+  const plugin = builtinAgentPlugins.find((entry) => entry.id === mod.id)
+  const installed = plugin ? agentGlobalSkillService.listBySourcePluginId(mod.id) : []
+  const skills =
+    plugin?.skills
+      .filter(
+        (folder) => plugin !== codeMatePlugin || installed.some((skill) => skill.folderName.toLowerCase() === folder)
+      )
+      .map((folder) => {
+        const owned = installed.find((skill) => skill.folderName.toLowerCase() === folder)
+        return {
+          id: folder,
+          name: owned?.name ?? folder,
+          relativeDir: folder,
+          installedSkillId: owned?.id,
+          description: owned?.description ?? undefined
+        }
+      }) ?? []
   return {
     ...builtinSummary(mod),
     source: 'builtin',
     sourceUrl: null,
     display: {
-      displayName: titleCaseId(mod.id)
+      displayName: plugin?.displayName ?? titleCaseId(mod.id)
     },
-    skills: [],
-    mcpServers: [],
+    skills:
+      plugin && 'roleSkills' in plugin
+        ? [...skills, ...plugin.roleSkills.map((name) => ({ id: name, name, relativeDir: name }))]
+        : skills,
+    mcpServers:
+      plugin && 'mcp' in plugin
+        ? [plugin.mcp, ...('hostMcp' in plugin ? [plugin.hostMcp] : [])].map((mcp) => ({
+            key: mcp.tools[0],
+            tools: [...mcp.tools],
+            name: mcp.name,
+            type: 'inMemory' as const,
+            sourceFile: mod.id
+          }))
+        : [],
     diagnostics: []
   }
 }
@@ -336,8 +368,25 @@ export class PluginManagerService extends BaseService {
     await this.recoverPendingUninstalls()
     const registry = application.get('PluginRegistryService')
     const builtins = getBuiltinServerPlugins()
+    builtinPluginService.initialize(builtins.map((mod) => mod.id))
     for (const mod of builtins) {
       await registry.registerPlugin(mod, { activate: isBuiltinEnabled(mod.id) })
+      const key = builtinPreference(mod.id)
+      if (key) {
+        this.registerDisposable(
+          application.get('PreferenceService').subscribeChange(key, () => {
+            if (this.state === LifecycleState.Stopping || this.isStopped || this.isDestroyed) return
+            // A plugin-page write also triggers this callback. Check the live state after that write releases its lock.
+            void this.getPluginLock(mod.id)
+              .runExclusive(async () => {
+                if ((registry.getRuntime(mod.id).runtimeState === 'active') !== isBuiltinEnabled(mod.id)) {
+                  await this.syncBuiltin(mod)
+                }
+              })
+              .catch((error) => logger.error('Failed to synchronize built-in plugin', { pluginId: mod.id, error }))
+          })
+        )
+      }
     }
     for (const row of pluginInstallationService.listAll()) {
       if (row.installState === 'installed-enabled') continue
@@ -898,21 +947,29 @@ export class PluginManagerService extends BaseService {
     })
   }
 
+  private async syncBuiltin(mod: ServerPluginModule) {
+    const registry = application.get('PluginRegistryService')
+    const enabled = isBuiltinEnabled(mod.id)
+    if (enabled) await registry.activatePlugin(mod.id)
+    else await registry.deactivatePlugin(mod.id)
+    if (builtinAgentPlugins.some((plugin) => plugin.id === mod.id && plugin.skills.length)) {
+      await skillService.setPluginSkillsEnabled(mod.id, enabled)
+    }
+    return this.broadcastStateChanged(builtinSummary(mod))
+  }
+
   async setEnabled(pluginId: string, enabled: boolean): Promise<PluginDescriptorSummary> {
     return this.getPluginLock(pluginId).runExclusive(async () => {
       const builtin = findBuiltin(pluginId)
       if (builtin) {
-        const registry = application.get('PluginRegistryService')
         const preferences = application.get('PreferenceService')
-        const disabled = new Set(preferences.get('feature.plugins.disabled_ids'))
-        if (disabled.has(pluginId) === enabled) {
-          if (enabled) disabled.delete(pluginId)
-          else disabled.add(pluginId)
-          await preferences.set('feature.plugins.disabled_ids', [...disabled].sort())
+        const key = builtinPreference(pluginId)
+        if (key) {
+          if (preferences.get(key) !== enabled) await preferences.set(key, enabled)
+        } else {
+          builtinPluginService.update(pluginId, { kind: 'plugin', enabled })
         }
-        if (enabled) await registry.activatePlugin(pluginId)
-        else await registry.deactivatePlugin(pluginId)
-        return this.broadcastStateChanged(builtinSummary(builtin))
+        return this.syncBuiltin(builtin)
       }
       const existing = pluginInstallationService.getById(pluginId)
       if (!existing) {

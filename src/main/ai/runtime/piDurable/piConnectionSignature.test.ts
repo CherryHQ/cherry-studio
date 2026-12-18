@@ -2,6 +2,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 
+import { mockBuiltinPlugins } from '@test-helpers/builtinPlugins'
 import { MockMainPreferenceServiceUtils } from '@test-mocks/main/PreferenceService'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -107,6 +108,65 @@ describe('capturePiConnectionSnapshot', () => {
     mocks.isRunSession.mockReturnValue(false)
   })
 
+  it.each(['mcp__cherry-tools__cron', 'mcp__cherry_tools__cron', 'mcp__cherry-tools__*', 'mcp__*'])(
+    'omits guidance for a disabled scheduling tool (%s)',
+    async (rule) => {
+      mocks.getAgent.mockReturnValue({ ...agent, disabledTools: [rule] })
+      const snapshot = await capturePiConnectionSnapshot('session-1', agent.id, 'provider::model')
+      expect(snapshot.mcpInstructions ?? '').not.toContain('cron')
+    }
+  )
+
+  it('limits plugin guidance to the selected bases and permitted tools across warm connections', async () => {
+    mocks.getAgent.mockReturnValue({
+      ...agent,
+      disabledTools: ['mcp__cherry-tools__web_search', 'mcp__cherry_tools__kb_search']
+    })
+    const snapshot = (bases: string[]) => capturePiConnectionSnapshot('session-1', agent.id, 'provider::model', bases)
+    const unbound = await snapshot([])
+    expect(unbound.mcpInstructions).not.toContain('kb_')
+    expect(unbound.mcpInstructions).toContain('web_fetch')
+    expect(unbound.mcpInstructions).not.toContain('web_search')
+    const scoped = await snapshot(['selected'])
+    expect(scoped.mcpInstructions).toContain('kb_manage')
+    expect(scoped.mcpInstructions).not.toMatch(/kb_(search|list|read)/)
+    mockBuiltinPlugins(['builtin.web-search'])
+    try {
+      const disabled = await snapshot(['selected'])
+      expect(disabled.signature).not.toBe(scoped.signature)
+      expect(disabled.mcpInstructions).not.toContain('web_fetch')
+      expect(disabled.mcpInstructions).toContain('kb_manage')
+    } finally {
+      mockBuiltinPlugins([])
+    }
+  })
+
+  it.each(['builtin.artifacts', 'builtin.memory', 'builtin.skill-manager', 'builtin.mcp-manager'])(
+    'rebuilds cached servers when %s changes without a skill list change',
+    async (id) => {
+      const snapshot = () => capturePiConnectionSnapshot('session-1', agent.id, 'provider::model')
+      const before = await snapshot()
+      mockBuiltinPlugins([id])
+      try {
+        expect((await snapshot()).signature).not.toBe(before.signature)
+      } finally {
+        mockBuiltinPlugins([])
+      }
+    }
+  )
+  it('drops scheduling guidance and rebuilds after Schedules is disabled', async () => {
+    const enabled = await capturePiConnectionSnapshot('session-1', agent.id, 'provider::model')
+    expect(enabled.mcpInstructions).toContain('cron')
+    mockBuiltinPlugins(['builtin.schedules'])
+    try {
+      const disabled = await capturePiConnectionSnapshot('session-1', agent.id, 'provider::model')
+      expect(disabled.signature).not.toBe(enabled.signature)
+      expect(disabled.mcpInstructions ?? '').not.toContain('cron')
+    } finally {
+      mockBuiltinPlugins([])
+    }
+  })
+
   it('rebuilds a warm connection when server instructions arrive or disappear', async () => {
     const cold = await capturePiConnectionSnapshot('session-1', agent.id, 'provider::model')
     mocks.getInstructions.mockReturnValue({
@@ -120,7 +180,7 @@ describe('capturePiConnectionSnapshot', () => {
     expect(connected.signature).not.toBe(cold.signature)
     mocks.getInstructions.mockReturnValue(undefined)
     const disconnected = await capturePiConnectionSnapshot('session-1', agent.id, 'provider::model')
-    expect(disconnected.mcpInstructions).toBeUndefined()
+    expect(disconnected.mcpInstructions).toBe(cold.mcpInstructions)
     expect(disconnected.signature).not.toBe(connected.signature)
   })
 

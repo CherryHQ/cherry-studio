@@ -1,4 +1,5 @@
 import type { Client } from '@modelcontextprotocol/client'
+import { mockBuiltinPlugins } from '@test-helpers/builtinPlugins'
 import { connectMcpTestClient } from '@test-helpers/mcp/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -61,6 +62,19 @@ describe('mcp-manager MCP server', () => {
     await Promise.all(clients.splice(0).map((client) => client.close()))
   })
 
+  it('rejects installation through an already connected server after deactivation', async () => {
+    mockAgent()
+    const client = await createServer()
+    mockBuiltinPlugins(['builtin.mcp-manager'])
+    try {
+      const stale = await callTool(client, 'install_mcp_server', { name: 'demo', type: 'stdio', command: 'demo' })
+      expect(stale.isError).toBe(true)
+      expect(stale.content[0].text).toContain('disabled')
+      expect(createMock).not.toHaveBeenCalled()
+    } finally {
+      mockBuiltinPlugins([])
+    }
+  })
   describe('install_mcp_server', () => {
     it('registers a stdio server and binds it to the current agent, inactive by default', async () => {
       mockAgent()

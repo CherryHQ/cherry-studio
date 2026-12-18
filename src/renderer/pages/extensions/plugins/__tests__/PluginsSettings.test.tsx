@@ -18,6 +18,7 @@ import {
   uiPluginRegistry,
   UiPluginRegistry
 } from '@renderer/services/plugins/uiPluginRegistry'
+import type { McpComponentAccess, ComponentChange } from '@shared/data/api/schemas/mcpServers'
 
 import { PluginSettingsDetail } from '../PluginSettingsDetail'
 import { PluginsSettings } from '../PluginsSettings'
@@ -54,11 +55,22 @@ vi.mock('@tanstack/react-router', () => ({
   useNavigate: () => navigateMock
 }))
 
-vi.mock('@renderer/data/hooks/useDataApi', () => ({
-  useQuery: () => ({ data: [], refetch: refetchSkillsMock }),
-  useDataChange: vi.fn(),
-  useInvalidateCache: () => vi.fn()
-}))
+const saveAccess = vi.fn()
+vi.mock('@renderer/data/hooks/useDataApi', async () => {
+  const { useState } = await import('react')
+  return {
+    useMutation: () => ({ trigger: saveAccess }),
+    useQuery: (path: string) => {
+      const [data, mutate] = useState<McpComponentAccess>({
+        disabledSkills: [],
+        servers: { 'cherry-tools': { enabled: true, disabledTools: [], disabledAutoApproveTools: ['kb_manage'] } }
+      })
+      return path.startsWith('/mcp-access') ? { data, mutate } : { data: [], refetch: refetchSkillsMock }
+    },
+    useDataChange: vi.fn(),
+    useInvalidateCache: () => vi.fn()
+  }
+})
 
 vi.mock('@renderer/hooks/useMcpServer', () => ({
   useMcpServers: () => ({ mcpServers: [], addMcpServer: vi.fn() })
@@ -408,6 +420,59 @@ describe('PluginsSettings lifecycle sync and Clear Data', () => {
     } finally {
       bridge.dispose()
     }
+  })
+
+  it('retains individual tool choices through server toggles and allows opting into auto-approval', async () => {
+    const settings = { enabled: true, disabledTools: [] as string[], disabledAutoApproveTools: ['kb_manage'] }
+    saveAccess.mockImplementation(async ({ body }: { body: ComponentChange }) => {
+      if (body.kind === 'server') settings.enabled = body.enabled
+      if (body.kind === 'tool')
+        settings[body.field === 'enabled' ? 'disabledTools' : 'disabledAutoApproveTools'] = body.value
+          ? []
+          : [body.name]
+      return { disabledSkills: [], servers: { 'cherry-tools': { ...settings } } }
+    })
+    const id = 'builtin.knowledge-base'
+    const item = {
+      id,
+      version: '1.0.0',
+      builtin: true,
+      source: 'builtin',
+      installState: 'installed-enabled',
+      runtimeState: 'active',
+      generation: 1,
+      display: { displayName: 'Knowledge Base' },
+      skills: [{ id: 'cherry-knowledge-base', name: 'cherry-knowledge-base', relativeDir: 'cherry-knowledge-base' }],
+      mcpServers: [
+        {
+          key: 'kb_list',
+          name: 'cherry-tools',
+          type: 'inMemory',
+          sourceFile: id,
+          tools: ['kb_list', 'kb_manage']
+        }
+      ]
+    }
+    vi.mocked(ipcApi.request).mockImplementation((async (route: string) =>
+      route === 'plugin.get' ? item : route === 'plugin.catalog' ? [item] : undefined) as typeof ipcApi.request)
+    render(<PluginSettingsDetail pluginId={id} registry={new UiPluginRegistry()} />)
+    const user = userEvent.setup()
+    const server = await screen.findByRole('switch', { name: 'Knowledge Base · cherry-tools' })
+    const tool = () => screen.getByRole('switch', { name: /enable.*kb_list/i })
+    const approval = () => screen.getByRole('switch', { name: /auto approve.*kb_manage/i })
+    expect(approval()).not.toBeChecked()
+    await user.click(approval())
+    await waitFor(() => expect(approval()).toBeChecked())
+    await user.click(tool())
+    await waitFor(() => expect(tool()).not.toBeChecked())
+    await user.click(server)
+    await waitFor(() => expect(server).not.toBeChecked())
+    expect(tool()).toBeDisabled()
+    await user.click(server)
+    await waitFor(() => expect(tool()).toBeEnabled())
+    expect(tool()).not.toBeChecked()
+    await user.click(tool())
+    await waitFor(() => expect(tool()).toBeChecked())
   })
 
   it('confirms Clear Data, invokes plugin.clear_data, purges UI persist cache, and reloads settings', async () => {

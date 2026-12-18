@@ -11,6 +11,7 @@ import { isAutomationSkillAvailable } from '@main/ai/skills/automationSkills'
 import { skillService } from '@main/ai/skills/SkillService'
 import { getEffectiveAgentLanguage } from '@main/ai/utils/agentLanguage'
 import { resolveKnowledgeBaseScope } from '@main/ai/utils/knowledgeScope'
+import { automationPreferences, genUiPlugin, allowsBuiltinSkill } from '@main/services/plugins/builtinAgentPlugins'
 import { replacePromptVariables } from '@main/utils/prompt'
 import { AGENT_INSTRUCTIONS_SLOT } from '@shared/ai/agentPromptSections'
 import { normalizePiDisabledToolId } from '@shared/ai/piBuiltinTools'
@@ -102,7 +103,7 @@ export async function previewAgentSystemPrompt(draft: AgentSystemPromptDraft): P
     agent,
     agentDataPath,
     effectiveLanguage: getEffectiveAgentLanguage(agent),
-    genUiEnabled: application.get('PreferenceService').get('chat.gen_ui.enabled'),
+    genUiEnabled: application.get('PreferenceService').get(genUiPlugin.preference),
     instructionsSlot: AGENT_INSTRUCTIONS_SLOT
   }
   if (agent.type === 'claude-code') {
@@ -122,13 +123,11 @@ export async function previewAgentSystemPrompt(draft: AgentSystemPromptDraft): P
     knowledgeBaseScope: resolveKnowledgeBaseScope(draft.knowledgeBaseIds, undefined)
   }
 
-  const preferences = application.get('PreferenceService')
   const access = resolveAutomationAccess(
     { configuration: agent.configuration, disabledTools: draft.disabledTools },
     {
       channelLinked: false,
-      browserEnabled: preferences.get('app.browser.agent_control.enabled'),
-      computerUseEnabled: preferences.get('app.computer_use.agent_control.enabled')
+      ...automationPreferences()
     }
   )
   const selectedSkillIds = new Set(draft.skillIds)
@@ -142,6 +141,7 @@ export async function previewAgentSystemPrompt(draft: AgentSystemPromptDraft): P
     (skill) =>
       skill.isGlobalEnabled &&
       (selectedSkillIds.has(skill.id) || (!stored && skill.source === 'builtin')) &&
+      allowsBuiltinSkill(skill, draft.disabledTools) &&
       isAutomationSkillAvailable(skill, access)
   )
   const prompt = await buildDurablePrompt(pi, {

@@ -1,5 +1,7 @@
 import * as z from 'zod'
 
+import { McpServerTypeSchema } from '@shared/data/types/mcpServer'
+
 import { defineRoute } from '../define'
 
 // Storage keys include the settings namespace in the 512-character limit.
@@ -77,7 +79,12 @@ export const pluginCatalogItemSchema = pluginDescriptorSummarySchema.extend({
   manifestSource: z.string().optional(),
   display: pluginDisplayMetadataSchema,
   skills: z.array(pluginSkillSummarySchema),
-  mcpServers: z.array(pluginMcpServerSummarySchema),
+  mcpServers: z.array(
+    pluginMcpServerSummarySchema.extend({
+      type: McpServerTypeSchema,
+      tools: z.array(z.string()).optional()
+    })
+  ),
   diagnostics: z.array(pluginDiagnosticSchema).optional(),
   installedAt: z.number().optional(),
   updatedAt: z.number().optional()

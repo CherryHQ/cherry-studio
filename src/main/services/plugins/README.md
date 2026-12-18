@@ -17,7 +17,34 @@
 3. For a new domain, add it to the SDK and [Main composition root](host/hostApi.ts). Adding an operation to an existing domain leaves both transports and the registry unchanged.
 4. Run the [type fixtures](../../../../packages/plugin-sdk/tests/boundary/api.consumer.ts) and [transport tests](host/__tests__/hostApi.test.ts). Include a rejected request and verify disposal.
 
-[PluginManagerService](../../features/plugins/PluginManagerService.ts) reserves built-in IDs from the bootstrap list. It combines the user’s Preference with `getRuntime()` to describe each built-in and reads installation rows for external packages. Only the manager publishes catalog revisions. These order changes within a main process, including reinstalls that reset the activation generation.
+[PluginManagerService](../../features/plugins/PluginManagerService.ts) reserves built-in IDs from the bootstrap list. It combines the stored activation choice with `getRuntime()` to describe each built-in and reads installation rows for external packages. Only the manager publishes catalog revisions. These order changes within a main process, including reinstalls that reset the activation generation.
+
+## Built-in Agent components
+
+Each bundled Agent plugin declares its tools, skills, instructions and adapter keys in
+`builtin/<name>/plugin.ts`. Add the declaration to the appropriate group in
+[builtinAgentPlugins.ts](builtinAgentPlugins.ts). Keep bundled skill paths and tool names stable across upgrades.
+
+The plugin owns the settings for its contribution to a shared MCP server.
+For example, disabling Knowledge Base on `cherry-tools` leaves Web Search available.
+At registration, `BuiltinPluginService` inserts missing `builtin_plugin` identities
+and loads their SQLite overrides before activating plugins. The existing Browser,
+Computer Use and Gen UI application switches remain authoritative. The component
+keys `mcp` and `hostMcp` stay stable across transport renames. A parent switch
+preserves child choices. A shared tool declares one approval owner through
+`sharedApprovalWith`, while each plugin controls its own contribution.
+
+Declare tools that ask by default in the endpoint’s `promptTools`. Main resolves
+these presets with sparse user changes. A reset deletes the override. Both
+settings pages patch one field through `/mcp-access/:source/:id`. External MCP
+servers retain their existing rows. Built-in session tools never enter the
+external connection pool.
+
+Keep executable factories separate from catalog imports. Bind new factories in
+[builtin/aiSdk.ts](builtin/aiSdk.ts), [builtin/cherryTools.ts](builtin/cherryTools.ts)
+or [builtin/sessionMcpTools.ts](builtin/sessionMcpTools.ts) for the relevant runtime.
+Plugins that share a provider use the same key. The host still checks session scope,
+permissions and tool visibility. External manifests cannot supply these factories.
 
 ## Rules
 
