@@ -7,7 +7,9 @@ export interface SettingsSearchEntry {
   descriptionKey?: string
   /** Group title i18n key for the result breadcrumb (e.g. settings.launch.title) */
   groupKey?: string
-  /** Brand/proper nouns + zh/en synonyms; other locales rely on translated titles */
+  /** Option labels and other i18n keys resolved in the current locale and scored as aliases */
+  aliasKeys?: string[]
+  /** Brand/proper nouns + zh/en synonyms */
   aliases?: string[]
   /** Sub-route override for entries living on a nested route (e.g. MCP static tabs) */
   route?: string

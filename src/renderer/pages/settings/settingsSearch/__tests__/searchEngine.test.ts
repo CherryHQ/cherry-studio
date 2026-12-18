@@ -48,6 +48,11 @@ describe('rankEntries scoring tiers', () => {
         route: '/s4',
         sectionTitleKey: 'k.other3',
         entries: [{ anchorId: 'a', titleKey: 'k.unrelated', aliases: ['alpha'] }]
+      },
+      {
+        route: '/s5',
+        sectionTitleKey: 'k.other',
+        entries: [{ anchorId: 'a', titleKey: 'k.unrelated', aliasKeys: ['k.title'] }]
       }
     ]
     const fx: Record<string, string> = {
@@ -60,8 +65,8 @@ describe('rankEntries scoring tiers', () => {
     }
     const ranked = rankEntries('alpha', fixture, (k) => fx[k] ?? k)
 
-    expect(ranked.map((r) => r.route)).toEqual(['/s1', '/s2', '/s3', '/s4'])
-    expect(ranked.map((r) => r.score)).toEqual([900, 700, 500, 300])
+    expect(ranked.map((r) => r.route)).toEqual(['/s1', '/s2', '/s3', '/s4', '/s5'])
+    expect(ranked.map((r) => r.score)).toEqual([900, 700, 500, 300, 300])
   })
 
   it('splits each tier into exact > prefix > substring', () => {
@@ -85,6 +90,31 @@ describe('rankEntries scoring tiers', () => {
     expect(ranked).toHaveLength(1)
     expect(ranked[0]?.title).toBe('代理')
     expect(ranked[0]?.score).toBe(600)
+  })
+})
+
+describe('translated aliases', () => {
+  const fixture: SettingsSearchSection[] = [
+    {
+      route: '/settings/labs',
+      sectionTitleKey: 'labs',
+      entries: [{ anchorId: 'style', titleKey: 'style', aliasKeys: ['option.connected', 'option.missing'] }]
+    }
+  ]
+  const fr = (key: string) => (key === 'option.connected' ? 'Intégrés' : key)
+  const en = (key: string) => (key === 'option.connected' ? 'Connected' : key)
+
+  it.each([
+    ['integres', 300],
+    ['INTÉ', 250],
+    ['grés', 200],
+    ['Connected', 300]
+  ] as const)('scores "%s" at the alias tier', (query, score) => {
+    expect(rankEntries(query, fixture, fr, en)).toMatchObject([{ title: 'style', score }])
+  })
+
+  it('ignores unresolved alias keys in both catalogs', () => {
+    expect(rankEntries('option.missing', fixture, fr, en)).toEqual([])
   })
 })
 

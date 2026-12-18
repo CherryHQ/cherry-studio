@@ -5,6 +5,7 @@ import { describe, expect, it } from 'vitest'
 
 import { settingsMenu } from '@renderer/components/settingsMenu'
 import enUS from '@renderer/i18n/locales/en-us.json'
+import frFR from '@renderer/i18n/locales/fr-fr.json'
 import koKR from '@renderer/i18n/locales/ko-kr.json'
 import zhCN from '@renderer/i18n/locales/zh-cn.json'
 
@@ -84,7 +85,7 @@ describe('settings search index', () => {
         expect(entry.anchorId, `${section.route} anchorId must be kebab-case`).toMatch(/^[a-z0-9]+(-[a-z0-9]+)*$/)
         expect(lookup(zhCN, entry.titleKey), `zh-cn missing ${entry.titleKey}`).toBeTruthy()
         expect(lookup(enUS, entry.titleKey), `en-us missing ${entry.titleKey}`).toBeTruthy()
-        for (const key of [entry.descriptionKey, entry.groupKey]) {
+        for (const key of [entry.descriptionKey, entry.groupKey, ...(entry.aliasKeys ?? [])]) {
           if (!key) continue
           expect(lookup(zhCN, key), `zh-cn missing ${key}`).toBeTruthy()
           expect(lookup(enUS, key), `en-us missing ${key}`).toBeTruthy()
@@ -111,6 +112,52 @@ describe('settings search index', () => {
         expect(anchorExists(domId), `no JSX anchor found for ${domId}`).toBe(true)
       }
     }
+  })
+
+  describe('Labs tab style', () => {
+    const catalogs = import.meta.glob<Record<string, string>>('@renderer/i18n/locales/*.json', {
+      eager: true,
+      import: 'default'
+    })
+    const target = { route: '/settings/labs', focusId: 'setting-labs-tab-style' }
+    const sections = [...settingsSearchSections, ...extensionsSearchSections]
+    const tEn = (key: string) => String(lookup(enUS, key) ?? key)
+    const tFr = (key: string) => String(lookup(frFR, key) ?? key)
+
+    it.each(Object.entries(catalogs))('finds the row by its title and both option labels in %s', (_, locale) => {
+      const t = (key: string) => locale[key] ?? key
+      for (const key of [
+        'settings.labs.tab_style',
+        'settings.labs.tab_style.floating',
+        'settings.labs.tab_style.connected'
+      ]) {
+        expect(rankEntries(t(key), sections, t, tEn), t(key)).toContainEqual(expect.objectContaining(target))
+      }
+    })
+
+    it('ranks the French Sources description above the matching option', () => {
+      const results = rankEntries('Intégrés', sections, tFr, tEn)
+      expect(results).toMatchObject([
+        { route: '/app/marketplace/sources', score: 400 },
+        { ...target, title: 'Style des onglets', score: 300 }
+      ])
+    })
+
+    it.each([
+      'Flottants',
+      'integres',
+      '悬浮式',
+      '一体式',
+      '标签栏',
+      'floating tabs',
+      'connected tabs',
+      'tab bar',
+      'Tab style'
+    ])('finds the French row by "%s"', (query) => {
+      expect(rankEntries(query, sections, tFr, tEn)).toContainEqual(
+        expect.objectContaining({ ...target, title: 'Style des onglets' })
+      )
+    })
   })
 
   it.each([
