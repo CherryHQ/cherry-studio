@@ -12,6 +12,7 @@ import {
   formatGatewayModelId,
   getGatewayLegacyProviderSegment,
   isGatewayReadableProviderSegment,
+  isUuidLikeProviderId,
   parseGatewayModelAddress
 } from '@shared/utils/apiGateway'
 import { isGatewayRoutableModel, isPublicGatewayRoutableModel, stripClaudeContextMarker } from '@shared/utils/model'
@@ -130,9 +131,10 @@ async function listAllAvailableModels(providers?: Provider[]): Promise<Model[]> 
  * the human-readable gateway address `"providerSlug:apiModelId"` — the slug is the
  * stable provider id for registry providers and `slugifiedName~ownerId` (reserved
  * `~` separator, see `@shared/utils/apiGateway`) for opaque UUID (manually added)
- * providers, so third-party pickers never show a raw UUID. The slug never contains
- * `:` or `@`, so no hostname leaks into the id. `owned_by` stays the provider
- * display name for clients that render it.
+ * providers, so third-party pickers never show a raw UUID. A generated slug
+ * never contains `:` or `@`, so no hostname leaks into the id through the
+ * slug (stable registry ids pass through verbatim as before). `owned_by`
+ * stays the provider display name for clients that render it.
  */
 function transformModelToOpenAi(model: Model, provider?: Provider, slugMap?: Map<string, string>): ApiModel {
   const apiModelId = model.apiModelId ?? parseUniqueModelId(model.id).modelId
@@ -156,9 +158,11 @@ function legacyModelAddress(model: Model, apiModelId: string): string | undefine
 
 /**
  * Look up a readable slug in the map built from every stored provider identity.
- * The current allocation wins; only when it does not claim the segment does
- * the owner-suffix fallback apply (the name prefix may be stale after the
- * owner was renamed — see `findGatewayProviderIdByReadableSegmentOwner`).
+ * An allocated UUID-provider owner wins (its slug is built from the same
+ * full-id suffix). Otherwise the owner-suffix fallback applies: the name
+ * prefix may be stale after the owner was renamed, and a restored raw-id
+ * claimant must not win a stale segment it merely resembles (see
+ * `findGatewayProviderIdByReadableSegmentOwner`).
  */
 function resolveProviderBySlug(providerSegment: string): Provider | undefined {
   let slugMap: Map<string, string>
@@ -167,8 +171,9 @@ function resolveProviderBySlug(providerSegment: string): Provider | undefined {
   } catch {
     return undefined
   }
-  const found = [...slugMap].find(([, slug]) => slug === providerSegment)
-  const ownerId = found?.[0] ?? findGatewayProviderIdByReadableSegmentOwner(providerSegment, slugMap.keys())
+  const mapOwnerId = [...slugMap].find(([, slug]) => slug === providerSegment)?.[0]
+  const suffixOwnerId = findGatewayProviderIdByReadableSegmentOwner(providerSegment, slugMap.keys())
+  const ownerId = suffixOwnerId && (!mapOwnerId || !isUuidLikeProviderId(mapOwnerId)) ? suffixOwnerId : mapOwnerId
   if (!ownerId) return undefined
   try {
     return providerService.getByProviderId(ownerId)

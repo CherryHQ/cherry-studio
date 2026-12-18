@@ -91,11 +91,12 @@ export function useLocalAgentModelSelection(
       ? models.filter((model) => isCliGatewayModel(gatewayProviders, model) && isModelEntitled(model))
       : []
   // A DeepSeek Harness session address carries the gateway provider segment:
-  // the readable slug for current sessions, the legacy raw provider id for
-  // sessions persisted before readable ids. Resolve either form to the real
-  // provider id through the same slug map the catalog and resolver use. A
-  // readable segment whose name prefix went stale after a provider rename
-  // still identifies its owner through the full-id suffix.
+  // the legacy raw provider id for current sessions (rename-invariant), the
+  // readable slug for sessions persisted under that earlier spelling.
+  // Resolve either form to the real provider id through the same slug map
+  // the catalog and resolver use. A readable segment whose name prefix went
+  // stale after a provider rename still identifies its owner through the
+  // full-id suffix.
   const dshSession = dshSessionAddress ? parseGatewayModelAddress(dshSessionAddress) : undefined
   const dshSessionProviderId = dshSession
     ? (providerSlugOwners.get(dshSession.providerSegment) ??

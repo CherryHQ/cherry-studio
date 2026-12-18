@@ -177,6 +177,41 @@ describe('gateway provider slugs (#27432)', () => {
     expect(getGatewayLegacyProviderSegment(claimantId, map)).toBe(`${claimantId}-2`)
   })
 
+  // Fault evidence: renaming the owner frees its old slug in the allocation,
+  // so without the pattern reservation a restored claimant whose raw id
+  // equals the stale segment would claim it unsuffixed, and addresses saved
+  // before the rename would route to the claimant instead of the owner.
+  it('keeps a stale readable segment reserved for its owner after the owner is renamed', () => {
+    const ownerId = 'fae1d752-4c88-4120-9242-4968c74847b2'
+    const staleSegment = 'work~fae1d7524c88412092424968c74847b2'
+    const map = buildGatewayProviderSlugMap([
+      { id: ownerId, name: 'Studio' },
+      { id: staleSegment, name: 'Claimant' },
+      { id: 'openai' }
+    ])
+    expect(map.get(ownerId)).toBe('studio~fae1d7524c88412092424968c74847b2')
+    expect(map.get(staleSegment)).toBe(`${staleSegment}-2`)
+    // The stale segment still identifies its owner by full-id suffix, and
+    // neither provider's legacy segment is the ambiguous raw segment.
+    expect(findGatewayProviderIdByReadableSegmentOwner(staleSegment, map.keys())).toBe(ownerId)
+    expect(getGatewayLegacyProviderSegment(ownerId, map)).toBe(ownerId)
+    expect(getGatewayLegacyProviderSegment(staleSegment, map)).toBe(`${staleSegment}-2`)
+  })
+
+  // Allocation claims slugs case-insensitively, so a case-variant claimant
+  // id (restored database) is suffixed in the map; its legacy segment must
+  // use that suffixed slug rather than the raw segment, which the resolver
+  // reads as the owner's readable address.
+  it('keeps a case-variant claimant on its suffixed legacy segment', () => {
+    const owner = { id: 'fae1d752-4c88-4120-9242-4968c74847b2', name: 'Work' }
+    const claimantId = 'WORK~FAE1D7524C88412092424968C74847B2'
+    const map = buildGatewayProviderSlugMap([owner, { id: claimantId, name: 'Claimant' }])
+    expect(map.get(owner.id)).toBe('work~fae1d7524c88412092424968c74847b2')
+    expect(map.get(claimantId)).toBe(`${claimantId}-2`)
+    expect(getGatewayLegacyProviderSegment(claimantId, map)).toBe(`${claimantId}-2`)
+    expect(getGatewayLegacyProviderSegment(owner.id, map)).toBe(owner.id)
+  })
+
   it('parses a gateway address on the first colon', () => {
     expect(parseGatewayModelAddress('work-provider:Qwen3-32B')).toEqual({
       providerSegment: 'work-provider',

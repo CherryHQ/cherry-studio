@@ -93,7 +93,9 @@ export function getGatewayProviderSlug(provider: {
  * first and are never moved by another provider: a raw id equal to a
  * readable slug is only possible in a restored pre-validation database
  * (`~` is rejected when a provider is created), and there the raw provider
- * is suffixed instead, so an already-advertised address keeps its owner.
+ * is suffixed instead, so an already-advertised address keeps its owner —
+ * including a stale segment whose owner has since been renamed, which the
+ * allocation keeps reserved by pattern (see the non-UUID pass below).
  */
 export function buildGatewayProviderSlugMap(
   providers: Array<{ id: string; name?: string | null; presetProviderId?: string | null }>
@@ -111,11 +113,23 @@ export function buildGatewayProviderSlugMap(
     return slug
   }
   const map = new Map<string, string>()
+  const providerIds = sorted.map((provider) => provider.id)
   for (const provider of sorted) {
     if (isUuidLikeProviderId(provider.id)) map.set(provider.id, claim(getGatewayProviderSlug(provider)))
   }
   for (const provider of sorted) {
-    if (!isUuidLikeProviderId(provider.id)) map.set(provider.id, claim(provider.id))
+    if (!isUuidLikeProviderId(provider.id)) {
+      // A raw id that itself looks like a readable segment for another
+      // provider stays reserved even after that owner is renamed and its
+      // current slug moves on: the stale segment still identifies its owner
+      // by full-id suffix, so the raw provider is suffixed instead of
+      // claiming the freed pattern (only possible for raw ids restored from
+      // a pre-validation database, since creation rejects `~`).
+      if (findGatewayProviderIdByReadableSegmentOwner(provider.id, providerIds)) {
+        used.add(provider.id.toLowerCase())
+      }
+      map.set(provider.id, claim(provider.id))
+    }
   }
   return map
 }
@@ -127,11 +141,14 @@ export function buildGatewayProviderSlugMap(
  * dashes. The name prefix before it is advisory only: after the provider is
  * renamed, a previously advertised (or in-flight session) address carries a
  * stale prefix, but the full-id suffix still identifies exactly one owner.
- * Callers must try the current slug-map allocation first — a segment the
- * map currently assigns to another provider (only possible for a raw id
- * restored from a pre-validation database, since creation rejects `~`)
- * keeps that owner. Returns `undefined` for segments without a full
- * dashless-UUID suffix, so unclaimed `~` segments never resolve by guessing.
+ * Callers combine this with the current slug-map allocation: an allocated
+ * UUID-provider owner (whose slug is built from this same suffix) keeps its
+ * segment, while this suffix owner wins over a missing allocation or one
+ * held by a non-UUID raw id restored from a pre-validation database (since
+ * creation rejects `~`, such a claimant can otherwise claim a segment
+ * freed by its owner's rename). Returns `undefined` for segments without a
+ * full dashless-UUID suffix, so unclaimed `~` segments never resolve by
+ * guessing.
  */
 export function findGatewayProviderIdByReadableSegmentOwner(
   segment: string,
@@ -152,17 +169,24 @@ export function findGatewayProviderIdByReadableSegmentOwner(
 /**
  * Provider segment for the legacy (rename-invariant) gateway address of a
  * provider, given the current slug allocation. Normally the raw provider
- * id itself. The one exception mirrors the catalog's `legacyId` rule: when
- * another provider's allocated slug equals this raw id (a restored
- * pre-validation raw id colliding with a readable slug), the raw segment
- * would resolve to that other provider, so the provider's own allocated
- * slug is used instead. Long-lived internal consumers (DeepSeek Harness
- * sessions) address models through this segment so a provider rename can
- * never strand a running session on an address nobody advertises anymore.
+ * id itself. The exceptions mirror the catalog's `legacyId` rule: when the
+ * raw segment would resolve to another provider — because another
+ * provider's allocated slug equals it, or because its full-id owner suffix
+ * names a different provider (a restored pre-validation raw id colliding
+ * with a readable slug, including a stale segment freed by its owner's
+ * rename) — the provider's own allocated slug is used instead. Long-lived
+ * internal consumers (DeepSeek Harness sessions) address models through
+ * this segment so a provider rename can never strand a running session on
+ * an address nobody advertises anymore.
  */
 export function getGatewayLegacyProviderSegment(providerId: string, slugMap: Map<string, string>): string {
+  const suffixOwnerId = findGatewayProviderIdByReadableSegmentOwner(providerId, slugMap.keys())
+  if (suffixOwnerId && suffixOwnerId !== providerId) return slugMap.get(providerId) ?? providerId
+  const loweredProviderId = providerId.toLowerCase()
   for (const [ownerId, slug] of slugMap) {
-    if (slug === providerId && ownerId !== providerId) return slugMap.get(providerId) ?? providerId
+    if (slug.toLowerCase() === loweredProviderId && ownerId !== providerId) {
+      return slugMap.get(providerId) ?? providerId
+    }
   }
   return providerId
 }
