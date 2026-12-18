@@ -15,6 +15,7 @@ import {
 } from 'lucide-react'
 
 import { Avatar, AvatarFallback, AvatarImage } from '@cherrystudio/ui'
+import { getMonogram } from '@renderer/utils/monogram'
 import { getSkillSourceAvatarUrl } from '@renderer/utils/skillSourceAvatar'
 import type { MarketplaceSkill } from '@shared/types/skillMarketplace'
 import { parseSkillSourceUrl } from '@shared/utils/skillMarketplace'
@@ -32,11 +33,6 @@ const icons = {
   terminal: Terminal,
   workflow: Workflow,
   wrench: Wrench
-}
-
-/** First letter or digit of a name, for icon-less tiles. */
-export function getMonogram(name: string): string {
-  return ([...name.replace(/^[^\p{L}\p{N}]+/u, '')][0] ?? '?').toLocaleUpperCase()
 }
 
 export function MarketplaceSkillIcon({
