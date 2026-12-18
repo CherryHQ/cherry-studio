@@ -664,6 +664,13 @@ user text. Selected excerpts replace free-form handoff text. File selection
 is part of the intent fingerprint. The transaction rechecks the actual
 delivery, source, destination grant and attachment references together.
 
+On a Pi Durable coordinator turn, wait for `list_work` before using references
+from its result. Invalid dispatch arguments, a label missing from the current
+input, or an excerpt that does not occur in the user text return a tool error
+to the model. No work is created. A corrected call still goes through the
+normal approval policy and delivery checks. Unverified grants and other
+unavailable previews remain ineligible for approval.
+
 A managed Pi delivery presents file handles for `read_file` and `to_markdown`.
 The active root tool call must still own the delivery. The host verifies each
 handle against that input, without scanning older attachments. Uploaded files

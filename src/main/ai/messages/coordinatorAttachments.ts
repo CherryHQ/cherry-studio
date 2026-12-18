@@ -35,7 +35,7 @@ import { type FileAttachment, MAX_FILE_SIZE_BYTES } from '@main/utils/downloadAs
 import { isOutsidePath, lstat, openReadableFileSnapshot, realpath } from '@main/utils/file'
 import type { DeliveryPayload } from '@shared/ai/agentSessionDelivery'
 import type { ReportArtifactsInput } from '@shared/ai/builtinTools'
-import { DataApiErrorFactory } from '@shared/data/api/errors'
+import { DataApiError, DataApiErrorFactory, type ErrorCode } from '@shared/data/api/errors'
 import type { PaPlanSource } from '@shared/data/api/schemas/paSchedules'
 import type { FileEntryId } from '@shared/data/types/file'
 import type { CherryMessagePart, FileUIPart, TextUIPart } from '@shared/data/types/message'
@@ -51,6 +51,13 @@ const logger = loggerService.withContext('CoordinatorMaterials')
 interface MaterialSelection {
   attachments?: readonly string[]
   source_excerpts?: readonly string[]
+}
+
+export class InvalidWorkMaterialError extends DataApiError<ErrorCode.NOT_FOUND> {
+  constructor(readonly field: keyof MaterialSelection) {
+    const error = unavailableMaterial()
+    super(error.code, error.message, error.status, error.details)
+  }
 }
 
 interface SourceFile {
@@ -219,12 +226,12 @@ function selectMaterials<T extends SourceFile>(
   sources: readonly T[]
 ) {
   const excerpts = [...new Set(input.source_excerpts)]
-  for (const text of excerpts) if (!containsExcerpt(body, text)) throw unavailableMaterial()
+  for (const text of excerpts) if (!containsExcerpt(body, text)) throw new InvalidWorkMaterialError('source_excerpts')
 
   const available = new Map(sources.map((source) => [source.id, source]))
   const selected = [...new Set(input.attachments)].map((id) => {
     const source = available.get(id)
-    if (!source) throw unavailableMaterial()
+    if (!source) throw new InvalidWorkMaterialError('attachments')
     return source
   })
   return { excerpts, selected }
