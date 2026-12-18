@@ -309,6 +309,21 @@ describe('LaunchpadPage', () => {
         expect(mocks.navigate).toHaveBeenCalledWith({ to: '/app/api-gateway' })
       })
 
+      it('keeps the gateway grabbed when Enter is pressed after 650 ms', async () => {
+        const { user, button } = await tabToGateway()
+        await user.keyboard('[Space]')
+        await waitFor(() => expect(button).toHaveAttribute('aria-grabbed', 'true'))
+
+        vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 650)
+        await user.keyboard('{Enter}')
+        expect.soft(mocks.navigate).not.toHaveBeenCalled()
+        expect(button).toHaveAttribute('aria-grabbed', 'true')
+
+        await user.keyboard('[Space]')
+        await waitFor(() => expect(button).toHaveAttribute('aria-grabbed', 'false'))
+        expect(mocks.navigate).not.toHaveBeenCalled()
+      })
+
       it.each(['Space', 'pointer'])('hides the tooltip during a %s drag without opening the gateway', async (input) => {
         const { user, button } = await tabToGateway()
         expect(screen.getByRole('tooltip')).toHaveTextContent(gateway)

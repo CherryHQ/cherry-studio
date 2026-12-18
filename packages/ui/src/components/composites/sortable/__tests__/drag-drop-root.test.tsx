@@ -59,34 +59,44 @@ describe('DragDropRoot', () => {
     expect(onDragStart).toHaveBeenCalledExactlyOnceWith({ activeId: 'a' })
   })
 
-  it('keeps Enter as the click of a button handle and picks it up with Space', async () => {
+  it('activates a button handle with Enter only outside a keyboard drag', async () => {
     const onClick = vi.fn()
     const onDragStart = vi.fn()
+    const onDragEnd = vi.fn()
     const user = userEvent.setup()
 
-    function Row() {
-      const { ref, handleRef } = useDraggable({ id: 'a', sensors: BUTTON_HANDLE_DRAG_SENSORS })
+    function Row({ id }: { id: string }) {
+      const { ref, handleRef } = useDraggable({ id, sensors: BUTTON_HANDLE_DRAG_SENSORS })
       return (
         <div ref={ref}>
           <button ref={handleRef} type="button" onClick={onClick}>
-            Open
+            Open {id}
           </button>
         </div>
       )
     }
 
     render(
-      <DragDropRoot onDragStart={onDragStart}>
-        <Row />
+      <DragDropRoot onDragStart={onDragStart} onDragEnd={onDragEnd}>
+        <Row id="a" />
+        <Row id="b" />
       </DragDropRoot>
     )
 
-    screen.getByRole('button', { name: 'Open' }).focus()
+    const button = screen.getByRole('button', { name: 'Open b' })
+    button.focus()
     await user.keyboard('{Enter}')
     expect(onClick).toHaveBeenCalledOnce()
     expect(onDragStart).not.toHaveBeenCalled()
 
     await user.keyboard(' ')
-    await waitFor(() => expect(onDragStart).toHaveBeenCalledOnce())
+    await waitFor(() => expect(button).toHaveAttribute('aria-grabbed', 'true'))
+    await user.keyboard('{Enter}')
+    expect(onClick).toHaveBeenCalledOnce()
+    expect(onDragEnd).not.toHaveBeenCalled()
+    expect(button).toHaveAttribute('aria-grabbed', 'true')
+
+    await user.tab()
+    await waitFor(() => expect(onDragEnd).toHaveBeenCalledOnce())
   })
 })

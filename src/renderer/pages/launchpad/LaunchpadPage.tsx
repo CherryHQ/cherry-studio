@@ -200,16 +200,16 @@ export default function LaunchpadPage() {
   )
   const handleSortableDragStart = useCallback((event: { activeId: string | number }) => {
     draggedItemIdRef.current = String(event.activeId)
-    suppressClickUntilRef.current = Date.now() + 500
+    suppressClickUntilRef.current = Infinity
   }, [])
 
   // The pointer sensor fires a synthetic click on the dragged element after drop;
-  // refresh the window on settle so the click is still suppressed after long drags.
+  // start the 500 ms window only once the drag has settled.
   const handleSortableDragSettled = useCallback(() => {
     suppressClickUntilRef.current = Date.now() + 500
   }, [])
 
-  // Only swallow the post-drag click on the item that was actually dragged.
+  // Suppress clicks only on the dragged item during and just after the drag.
   const shouldSuppressLaunchClick = useCallback(
     (id: string) => id === draggedItemIdRef.current && Date.now() < suppressClickUntilRef.current,
     []

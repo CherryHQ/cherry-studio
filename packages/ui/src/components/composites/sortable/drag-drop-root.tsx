@@ -1,4 +1,4 @@
-import type { Draggable } from '@dnd-kit/dom'
+import type { Draggable, KeyboardSensorOptions } from '@dnd-kit/dom'
 import { PointerActivationConstraints } from '@dnd-kit/dom'
 import { DragDropProvider, KeyboardSensor, PointerSensor, useDragDropManager } from '@dnd-kit/react'
 import { type ComponentProps, useEffect, useRef } from 'react'
@@ -28,16 +28,35 @@ const POINTER_SENSOR = PointerSensor.configure({ activationConstraints, preventA
 
 const SENSORS = [POINTER_SENSOR, KeyboardSensor]
 
+const BUTTON_HANDLE_KEYBOARD_OPTIONS: KeyboardSensorOptions = {
+  keyboardCodes: { ...KeyboardSensor.defaults.keyboardCodes, start: ['Space'], end: ['Space', 'Tab'] }
+}
+
+class ButtonHandleKeyboardSensor extends KeyboardSensor {
+  // The registry reuses the sensor, so apply the defaults to each handle.
+  override bind(source: Draggable, options = BUTTON_HANDLE_KEYBOARD_OPTIONS): () => void {
+    return super.bind(source, options)
+  }
+
+  protected override handleKeyDown(
+    event: KeyboardEvent,
+    source: Draggable,
+    options: KeyboardSensorOptions | undefined
+  ) {
+    if (event.key === 'Enter') {
+      event.preventDefault()
+      event.stopPropagation()
+      return
+    }
+    super.handleKeyDown(event, source, options)
+  }
+}
+
 /**
- * Sensors for a draggable whose handle is a button: Enter stays the button's click, and only Space picks it up.
- * Pass them as the draggable's `sensors`, which replace the root's sensors for that draggable.
+ * Space picks up a button handle. Enter activates it only outside a keyboard drag.
+ * Pass these as the draggable's `sensors`, which replace the root's sensors for that draggable.
  */
-export const BUTTON_HANDLE_DRAG_SENSORS = [
-  POINTER_SENSOR,
-  KeyboardSensor.configure({
-    keyboardCodes: { ...KeyboardSensor.defaults.keyboardCodes, start: ['Space'], end: ['Space', 'Tab'] }
-  })
-]
+export const BUTTON_HANDLE_DRAG_SENSORS = [POINTER_SENSOR, ButtonHandleKeyboardSensor]
 
 /**
  * Pointer capture hides the gesture from the row, so a long-press timer it holds (Radix ContextMenu)
