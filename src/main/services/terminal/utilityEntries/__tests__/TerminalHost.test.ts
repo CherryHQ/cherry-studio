@@ -40,6 +40,7 @@ const { processes, FakeManagedProcess } = vi.hoisted(() => {
 
 vi.mock('../ManagedProcess', () => ({ ManagedProcess: FakeManagedProcess }))
 
+import { ShellOutput } from '../../../../ai/runtime/terminal/ShellOutput'
 import { TerminalHost } from '../TerminalHost'
 
 type OutputFrame = {
@@ -161,7 +162,7 @@ function assertContiguousBytes(
 }
 
 describe('TerminalHost.observe source metadata handling', () => {
-  it('preserves retained capture bytes without false truncation when >4,096 source runs roll', async () => {
+  it('preserves retained capture bytes and exact stdout/stderr tags when >4,096 source runs occur', async () => {
     const harness = await createHarness()
     try {
       const totalRuns = 4200
@@ -177,13 +178,9 @@ describe('TerminalHost.observe source metadata handling', () => {
 
       assertContiguousBytes(frames, 0, expected, false)
 
-      // The oldest 104 alternating runs [0, 416) roll out of the 4,096-entry source ring.
-      const evictedRuns = totalRuns - 4096
-      const evictedBytes = evictedRuns * chunkBytes
-      expect(frames[0]).toMatchObject({ start: 0, next: evictedBytes, source: 'terminal', truncated: false })
-      for (let i = evictedRuns; i < totalRuns; i++) {
-        const frame = frames[i - evictedRuns + 1]
-        expect(frame).toMatchObject({
+      expect(frames).toHaveLength(totalRuns)
+      for (let i = 0; i < totalRuns; i++) {
+        expect(frames[i]).toMatchObject({
           start: i * chunkBytes,
           next: (i + 1) * chunkBytes,
           source: i % 2 === 0 ? 'stdout' : 'stderr',
@@ -195,7 +192,59 @@ describe('TerminalHost.observe source metadata handling', () => {
     }
   })
 
-  it('bounds untagged evicted-source prefixes to 60 KiB frames without dropping bytes', async () => {
+  it('decodes split UTF-8 characters across >4,096 alternating pipe runs through ShellOutput without stream corruption', async () => {
+    const harness = await createHarness()
+    try {
+      const zhong = Buffer.from('中', 'utf8')
+      const stdoutChunks: Buffer[] = []
+
+      // Run 0: stderr byte 0 of '中'; Run 1: stdout; Run 2: stderr bytes 1..2 of '中';
+      // followed by 4,098 alternating stdout/stderr runs before observe() starts.
+      harness.proc.emitOutput(zhong.subarray(0, 1), 'stderr')
+      const firstStdout = Buffer.from('first-out')
+      stdoutChunks.push(firstStdout)
+      harness.proc.emitOutput(firstStdout, 'stdout')
+      harness.proc.emitOutput(zhong.subarray(1), 'stderr')
+
+      let expectedTotal = zhong.length + firstStdout.length
+      let stderrTailCount = 0
+      for (let i = 0; i < 4098; i++) {
+        if (i % 2 === 0) {
+          const buf = Buffer.from(`o${i % 10}`)
+          stdoutChunks.push(buf)
+          expectedTotal += buf.length
+          harness.proc.emitOutput(buf, 'stdout')
+        } else {
+          stderrTailCount++
+          expectedTotal += 1
+          harness.proc.emitOutput(Buffer.from('e'), 'stderr')
+        }
+      }
+
+      const frames = await harness.observeUntil(expectedTotal)
+
+      let decodedStdout = ''
+      let decodedStderr = ''
+      const shellOutput = new ShellOutput(undefined, (text, source) => {
+        if (source === 'stdout') decodedStdout += text
+        else decodedStderr += text
+      })
+      for (const frame of frames) {
+        if (frame.truncated) throw new Error('Shell output observation was truncated')
+        shellOutput.push(frame.data, frame.source === 'stderr' ? 'stderr' : 'stdout')
+      }
+      shellOutput.close()
+
+      expect(decodedStdout).toBe(Buffer.concat(stdoutChunks).toString('utf8'))
+      expect(decodedStderr).toBe(`中${'e'.repeat(stderrTailCount)}`)
+      expect(decodedStdout).not.toContain('\uFFFD')
+      expect(decodedStderr).not.toContain('\uFFFD')
+    } finally {
+      await harness.dispose()
+    }
+  })
+
+  it('bounds large single-source runs to 60 KiB frames without dropping bytes across >4,096 runs', async () => {
     const harness = await createHarness()
     try {
       const chunks: Buffer[] = []
@@ -214,9 +263,11 @@ describe('TerminalHost.observe source metadata handling', () => {
       const frames = await harness.observeUntil(expected.length)
 
       assertContiguousBytes(frames, 0, expected, false)
-      expect(frames[0]).toMatchObject({ start: 0, next: 60 * 1024, source: 'terminal', truncated: false })
-      expect(frames[1]).toMatchObject({ start: 60 * 1024, next: 80 * 1024, source: 'terminal', truncated: false })
-      expect(frames[2]).toMatchObject({ start: 80 * 1024, next: 80 * 1024 + 1, source: 'stdout', truncated: false })
+      expect(frames[0]).toMatchObject({ start: 0, next: 20 * 1024, source: 'stdout', truncated: false })
+      expect(frames[1]).toMatchObject({ start: 20 * 1024, next: 40 * 1024, source: 'stderr', truncated: false })
+      expect(frames[2]).toMatchObject({ start: 40 * 1024, next: 60 * 1024, source: 'stdout', truncated: false })
+      expect(frames[3]).toMatchObject({ start: 60 * 1024, next: 80 * 1024, source: 'stderr', truncated: false })
+      expect(frames[4]).toMatchObject({ start: 80 * 1024, next: 80 * 1024 + 1, source: 'stdout', truncated: false })
     } finally {
       await harness.dispose()
     }
