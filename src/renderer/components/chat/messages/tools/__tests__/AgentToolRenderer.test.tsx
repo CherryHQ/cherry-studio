@@ -1408,7 +1408,7 @@ describe('AgentExecutionTimeline', () => {
       })
     })
 
-    it('renders muted shimmer text while subagent is working and stays clickable, static muted when cancelled', async () => {
+    it('renders plain text while subagent is working and stays clickable, static muted when cancelled', async () => {
       const openAgentToolFlow = vi.fn()
       mockMessageListActions.mockReturnValue({ openAgentToolFlow })
       const baseCanonical = {
@@ -1431,9 +1431,9 @@ describe('AgentExecutionTimeline', () => {
 
       const workingBtn = screen.getByRole('button', { name: /Inspect module B/i })
       expect(workingBtn).not.toBeDisabled()
-      const shimmerSpan = within(workingBtn).getByText('Inspect module B')
-      expect(shimmerSpan.className).toContain('animation-shimmer')
-      expect(shimmerSpan.className).toContain('text-muted-foreground')
+      const workingSpan = within(workingBtn).getByText('Inspect module B')
+      expect(workingSpan.className).not.toContain('animation-shimmer')
+      expect(workingSpan.className).toContain('text-muted-foreground')
       await userEvent.setup().click(workingBtn)
       expect(openAgentToolFlow).toHaveBeenCalledTimes(1)
 
@@ -1468,7 +1468,7 @@ describe('AgentExecutionTimeline', () => {
   })
 
   describe('SubagentControlTool, Workflow custom dispatch, and GenericTool', () => {
-    it('renders live subagent_control wait as muted shimmer single-line without disclosure box', () => {
+    it('renders live subagent_control wait as a muted single line without disclosure box', () => {
       const waitLiveResponse = createToolResponse({
         tool: { id: 'wait', name: 'wait', description: '', type: 'provider' },
         status: 'invoking',
@@ -1482,8 +1482,9 @@ describe('AgentExecutionTimeline', () => {
 
       render(<AgentExecutionTimeline view={waitLiveResponse} />)
       const waitLabel = screen.getByText('Wait for subagent')
-      expect(waitLabel.className).toContain('animation-shimmer')
+      expect(waitLabel.className).not.toContain('animation-shimmer')
       expect(waitLabel.className).toContain('text-muted-foreground')
+      expect(screen.queryByRole('textbox')).toBeNull()
       expect(screen.queryByRole('button')).toBeNull()
       expect(screen.queryByTestId('collapse-content-subagent_control:wait')).not.toBeInTheDocument()
     })

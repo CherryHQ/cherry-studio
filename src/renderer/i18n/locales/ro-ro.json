@@ -497,6 +497,8 @@
   "agent.session.workspace_selector.search_placeholder": "Caută proiecte",
   "agent.session.workspace_selector.select_failed": "Nu s-a reușit selectarea directorului.",
   "agent.session.workspace_status.inaccessible": "Calea către spațiul de lucru nu este accesibilă: {{path}}",
+  "agent.session_delivery.execution_failed": "Execuție eșuată",
+  "agent.session_delivery.execution_interrupted": "Execuție întreruptă",
   "agent.session_delivery.from": "De la {{agent}} / {{session}}",
   "agent.session_delivery.scheduled_run.label": "Sarcină programată",
   "agent.session_delivery.scheduled_run.open": "Vezi rularea",

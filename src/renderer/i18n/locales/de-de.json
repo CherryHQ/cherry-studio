@@ -497,6 +497,8 @@
   "agent.session.workspace_selector.search_placeholder": "Projekte durchsuchen",
   "agent.session.workspace_selector.select_failed": "Ordnerauswahl fehlgeschlagen.",
   "agent.session.workspace_status.inaccessible": "Arbeitsbereichspfad ist nicht zugänglich: {{path}}",
+  "agent.session_delivery.execution_failed": "Ausführung fehlgeschlagen",
+  "agent.session_delivery.execution_interrupted": "Ausführung unterbrochen",
   "agent.session_delivery.from": "Von {{agent}} / {{session}}",
   "agent.session_delivery.scheduled_run.label": "Geplante Aufgabe",
   "agent.session_delivery.scheduled_run.open": "Ausführung anzeigen",

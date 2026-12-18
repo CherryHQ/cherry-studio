@@ -497,6 +497,8 @@
   "agent.session.workspace_selector.search_placeholder": "Hledat projekty",
   "agent.session.workspace_selector.select_failed": "Nepodařilo se vybrat složku.",
   "agent.session.workspace_status.inaccessible": "Cesta pracovního prostoru není dostupná: {{path}}",
+  "agent.session_delivery.execution_failed": "Spuštění selhalo",
+  "agent.session_delivery.execution_interrupted": "Spuštění přerušeno",
   "agent.session_delivery.from": "Od {{agent}} / {{session}}",
   "agent.session_delivery.scheduled_run.label": "Plánovaná úloha",
   "agent.session_delivery.scheduled_run.open": "Zobrazit běh",

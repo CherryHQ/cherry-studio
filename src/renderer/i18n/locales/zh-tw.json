@@ -497,6 +497,8 @@
   "agent.session.workspace_selector.search_placeholder": "搜尋專案",
   "agent.session.workspace_selector.select_failed": "選擇資料夾失敗。",
   "agent.session.workspace_status.inaccessible": "工作區路徑無法存取：{{path}}",
+  "agent.session_delivery.execution_failed": "執行失敗",
+  "agent.session_delivery.execution_interrupted": "執行中斷",
   "agent.session_delivery.from": "來自 {{agent}} / {{session}}",
   "agent.session_delivery.scheduled_run.label": "排程任務",
   "agent.session_delivery.scheduled_run.open": "檢視執行",

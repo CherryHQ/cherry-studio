@@ -33,6 +33,7 @@ export interface SessionToolTarget {
   /** Which surface the session opens on: `agent` via sessionId, `assistant` via topicId. */
   conversationType: 'agent' | 'assistant'
   kind: 'create' | 'send' | 'search' | 'read'
+  deliveryStatus?: string
   renderKey: string
   sessionId: string
   sessionName: string
@@ -76,6 +77,8 @@ export function isCherrySessionPart(part: Parameters<typeof projectToolCall>[0])
 }
 
 export interface SessionSendResult {
+  senderLabel?: string
+  outcome?: 'failed' | 'interrupted' | 'success'
   ok: true
   status?: string
   delivery?: {
@@ -164,9 +167,21 @@ export function parseSessionSendResult(value: unknown): SessionSendResult | unde
   const receiver = delivery && isRecord(delivery.receiver) ? delivery.receiver : undefined
   const receiverSnapshot = delivery && isRecord(delivery.receiverSnapshot) ? delivery.receiverSnapshot : undefined
 
+  const sender = delivery && isRecord(delivery.senderSnapshot) ? delivery.senderSnapshot : undefined
+  const outcome = delivery?.outcome
   return {
     ok: true,
-    status: typeof candidate.status === 'string' ? candidate.status : undefined,
+    status:
+      typeof delivery?.status === 'string'
+        ? delivery.status
+        : typeof candidate.status === 'string'
+          ? candidate.status
+          : undefined,
+    outcome: outcome === 'success' || outcome === 'failed' || outcome === 'interrupted' ? outcome : undefined,
+    senderLabel:
+      [sender?.agentName, sender?.sessionName]
+        .filter((name): name is string => typeof name === 'string' && !!name.trim())
+        .join(' / ') || undefined,
     delivery: delivery
       ? {
           receiver: receiver
@@ -252,6 +267,7 @@ export function getSessionToolTargets(view: ToolCallView): SessionToolTarget[] {
         agentName: result.delivery?.receiverSnapshot?.agentName?.trim() || undefined,
         conversationType: 'agent',
         kind: 'send',
+        deliveryStatus: result.status,
         renderKey,
         sessionId,
         sessionName: result.delivery?.receiverSnapshot?.sessionName?.trim() || ''

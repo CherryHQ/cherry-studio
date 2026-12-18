@@ -1,4 +1,4 @@
-import { MousePointerClick } from 'lucide-react'
+import { MessagesSquare } from 'lucide-react'
 import React from 'react'
 import { useTranslation } from 'react-i18next'
 
@@ -8,6 +8,7 @@ import { stripCherryBuiltinPrefixes } from '@shared/ai/tools/cherryToolIdentity'
 import { CONVERSATION_ROUTES } from '@shared/utils/conversationRoute'
 
 import { useOptionalMessageListActions } from '../MessageListProvider'
+import { getSessionDeliveryStatus } from './agent/sessionDeliveryStatus'
 import { getSessionToolTargets, type SessionToolTarget } from './agent/sessionToolResult'
 import { AgentDelegationCard } from './AgentDelegationCard'
 import { getToolCallRawOutput, type ToolCallView } from './model/toolCallView'
@@ -22,7 +23,7 @@ const KIND_LABEL_KEYS = {
 
 export const SessionResultCards = React.memo(function SessionResultCards({ toolCalls }: { toolCalls: ToolCallView[] }) {
   return (
-    <div className="mt-3 flex w-[calc(100%-2.5rem)] flex-col gap-2 empty:hidden" data-testid="session-result-cards">
+    <div className="mt-1 flex w-full flex-col gap-1 empty:hidden" data-testid="session-result-cards">
       {toolCalls.map((view) => (
         <SessionToolResultCards key={view.identity.toolCallId || view.id} view={view} />
       ))}
@@ -45,19 +46,17 @@ function SessionToolResultCards({ view: originalView }: { view: ToolCallView }) 
   return (
     <>
       {targets.map((target) => {
-        const label = t(KIND_LABEL_KEYS[target.kind])
+        const label = target.deliveryStatus
+          ? getSessionDeliveryStatus(target.deliveryStatus, t)
+          : t(KIND_LABEL_KEYS[target.kind])
         const openLabel = t('message.tools.sessionCreate.open')
         const sessionName = target.sessionName || t('message.tools.sessionCreate.untitled')
         const targetLabel = [target.agentName, sessionName].filter(Boolean).join(' / ')
         const route = CONVERSATION_ROUTES[target.conversationType]
 
         return (
-          <div
-            key={target.renderKey}
-            className="flex min-h-14 w-full min-w-0 items-center gap-3 rounded-lg border border-border bg-background px-3 py-2.5">
-            <span className="flex size-8 shrink-0 items-center justify-center rounded-md bg-background-subtle text-muted-foreground">
-              <MousePointerClick aria-hidden="true" size={16} strokeWidth={1.8} />
-            </span>
+          <div key={target.renderKey} className="flex min-h-8 w-full min-w-0 items-center gap-2">
+            <MessagesSquare aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
             <div className="flex min-w-0 flex-1 items-baseline gap-2">
               <span className="shrink-0 text-muted-foreground text-sm">{label}</span>
               <Tooltip content={targetLabel} classNames={{ placeholder: 'min-w-0' }}>
@@ -67,7 +66,7 @@ function SessionToolResultCards({ view: originalView }: { view: ToolCallView }) 
             {actions?.navigateToRoute ? (
               <Button
                 type="button"
-                variant="outline"
+                variant="ghost"
                 size="sm"
                 className="shrink-0"
                 aria-label={`${openLabel}: ${targetLabel}`}
