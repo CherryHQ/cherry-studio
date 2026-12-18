@@ -1,9 +1,11 @@
 import * as z from 'zod'
 
 import upstream from './agentPlugins.schema.json'
+import distribution from './distribution.json'
 
 export const namespace = 'com.cherryai.studio'
-export const schemaBase = 'https://raw.githubusercontent.com/CherryHQ/cherry-studio-plugins/schema-v1.0.0'
+export const distributionRepo = distribution.repository
+export const schemaBase = `https://raw.githubusercontent.com/${distributionRepo}/${distribution.schemaTag}`
 export const extensionId = `${schemaBase}/extension.schema.json`
 
 // Requests only. The host must still check grants and activation at each call.
@@ -107,7 +109,9 @@ export const catalog = z.strictObject({
       assetUrl: z
         .string()
         .regex(
-          /^https:\/\/github\.com\/CherryHQ\/cherry-studio-plugins\/releases\/download\/cherry\.[a-z0-9.-]+-v[0-9][a-zA-Z0-9.-]*\/cherry\.[a-z0-9.-]+-[0-9][a-zA-Z0-9.-]*\.cherry$/
+          new RegExp(
+            String.raw`^https://github\.com/${distributionRepo.replaceAll('.', '\\.').replaceAll('/', '\\/')}/releases/download/cherry\.[a-z0-9.-]+-v[0-9][a-zA-Z0-9.-]*/cherry\.[a-z0-9.-]+-[0-9][a-zA-Z0-9.-]*\.cherry$`
+          )
         ),
       length: z.int().positive(),
       sha256: digest
