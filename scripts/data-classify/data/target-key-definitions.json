@@ -441,6 +441,11 @@
           "id": "sidebar-shortcut:core.app:marketplace",
           "target": { "kind": "resource", "locator": { "providerId": "core.app", "resourceId": "marketplace" } },
           "type": "shortcut"
+        },
+        {
+          "id": "sidebar-shortcut:core.app:phone_remote",
+          "target": { "kind": "resource", "locator": { "providerId": "core.app", "resourceId": "phone_remote" } },
+          "type": "shortcut"
         }
       ],
       "status": "classified",

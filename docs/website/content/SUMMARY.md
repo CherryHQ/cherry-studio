@@ -135,7 +135,7 @@
       * [通知](pre-basic/settings/notification.md)
       * [用量统计](pre-basic/settings/usage.md)
       * [快捷键设置](pre-basic/settings/key-shortcut.md)
-      * [设备互联](pre-basic/settings/device-connections.md)
+      * [手机遥控电脑](pre-basic/settings/device-connections.md)
     * **系统**
       * [系统](pre-basic/settings/general.md)
   * [数据设置](pre-basic/data-settings/README.md)

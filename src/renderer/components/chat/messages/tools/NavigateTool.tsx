@@ -30,6 +30,7 @@ const ROUTE_LABELS: Record<string, { icon: string; labelKey: string }> = {
   '/app/local-agents': { icon: '💻', labelKey: 'local_agents.title' },
   '/app/code': { icon: '💻', labelKey: 'title.code' },
   '/app/api-gateway': { icon: '🌐', labelKey: 'apiGateway.title' },
+  '/app/phone-remote': { icon: '📱', labelKey: 'deviceConnections.title' },
   '/app/usage': { icon: '📊', labelKey: 'settings.usage.title' },
   '/app/launchpad': { icon: '🚀', labelKey: 'title.launchpad' },
   '/app/agents': { icon: '🤖', labelKey: 'agent.sidebar_title' },

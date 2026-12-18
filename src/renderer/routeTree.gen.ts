@@ -23,6 +23,7 @@ import { Route as AppLaunchpadRouteImport } from './routes/app/launchpad'
 import { Route as AppLocalAgentsRouteImport } from './routes/app/local-agents'
 import { Route as AppMarketplaceRouteImport } from './routes/app/marketplace'
 import { Route as AppNotesRouteImport } from './routes/app/notes'
+import { Route as AppPhoneRemoteRouteImport } from './routes/app/phone-remote'
 import { Route as AppReleaseNotesRouteImport } from './routes/app/release-notes'
 import { Route as AppScheduledTasksRouteImport } from './routes/app/scheduled-tasks'
 import { Route as AppTranslateRouteImport } from './routes/app/translate'
@@ -162,6 +163,11 @@ const AppMarketplaceRoute = AppMarketplaceRouteImport.update({
 const AppNotesRoute = AppNotesRouteImport.update({
   id: '/notes',
   path: '/notes',
+  getParentRoute: () => AppRoute,
+} as any)
+const AppPhoneRemoteRoute = AppPhoneRemoteRouteImport.update({
+  id: '/phone-remote',
+  path: '/phone-remote',
   getParentRoute: () => AppRoute,
 } as any)
 const AppReleaseNotesRoute = AppReleaseNotesRouteImport.update({
@@ -541,6 +547,7 @@ export interface FileRoutesByFullPath {
   '/app/local-agents': typeof AppLocalAgentsRoute
   '/app/marketplace': typeof AppMarketplaceRouteWithChildren
   '/app/notes': typeof AppNotesRoute
+  '/app/phone-remote': typeof AppPhoneRemoteRoute
   '/app/release-notes': typeof AppReleaseNotesRoute
   '/app/scheduled-tasks': typeof AppScheduledTasksRoute
   '/app/translate': typeof AppTranslateRoute
@@ -625,6 +632,7 @@ export interface FileRoutesByTo {
   '/app/launchpad': typeof AppLaunchpadRoute
   '/app/local-agents': typeof AppLocalAgentsRoute
   '/app/notes': typeof AppNotesRoute
+  '/app/phone-remote': typeof AppPhoneRemoteRoute
   '/app/release-notes': typeof AppReleaseNotesRoute
   '/app/scheduled-tasks': typeof AppScheduledTasksRoute
   '/app/translate': typeof AppTranslateRoute
@@ -708,6 +716,7 @@ export interface FileRoutesById {
   '/app/local-agents': typeof AppLocalAgentsRoute
   '/app/marketplace': typeof AppMarketplaceRouteWithChildren
   '/app/notes': typeof AppNotesRoute
+  '/app/phone-remote': typeof AppPhoneRemoteRoute
   '/app/release-notes': typeof AppReleaseNotesRoute
   '/app/scheduled-tasks': typeof AppScheduledTasksRoute
   '/app/translate': typeof AppTranslateRoute
@@ -796,6 +805,7 @@ export interface FileRouteTypes {
     | '/app/local-agents'
     | '/app/marketplace'
     | '/app/notes'
+    | '/app/phone-remote'
     | '/app/release-notes'
     | '/app/scheduled-tasks'
     | '/app/translate'
@@ -880,6 +890,7 @@ export interface FileRouteTypes {
     | '/app/launchpad'
     | '/app/local-agents'
     | '/app/notes'
+    | '/app/phone-remote'
     | '/app/release-notes'
     | '/app/scheduled-tasks'
     | '/app/translate'
@@ -962,6 +973,7 @@ export interface FileRouteTypes {
     | '/app/local-agents'
     | '/app/marketplace'
     | '/app/notes'
+    | '/app/phone-remote'
     | '/app/release-notes'
     | '/app/scheduled-tasks'
     | '/app/translate'
@@ -1137,6 +1149,13 @@ declare module '@tanstack/react-router' {
       path: '/notes'
       fullPath: '/app/notes'
       preLoaderRoute: typeof AppNotesRouteImport
+      parentRoute: typeof AppRoute
+    }
+    '/app/phone-remote': {
+      id: '/app/phone-remote'
+      path: '/phone-remote'
+      fullPath: '/app/phone-remote'
+      preLoaderRoute: typeof AppPhoneRemoteRouteImport
       parentRoute: typeof AppRoute
     }
     '/app/release-notes': {
@@ -1673,6 +1692,7 @@ interface AppRouteChildren {
   AppLocalAgentsRoute: typeof AppLocalAgentsRoute
   AppMarketplaceRoute: typeof AppMarketplaceRouteWithChildren
   AppNotesRoute: typeof AppNotesRoute
+  AppPhoneRemoteRoute: typeof AppPhoneRemoteRoute
   AppReleaseNotesRoute: typeof AppReleaseNotesRoute
   AppScheduledTasksRoute: typeof AppScheduledTasksRoute
   AppTranslateRoute: typeof AppTranslateRoute
@@ -1697,6 +1717,7 @@ const AppRouteChildren: AppRouteChildren = {
   AppLocalAgentsRoute: AppLocalAgentsRoute,
   AppMarketplaceRoute: AppMarketplaceRouteWithChildren,
   AppNotesRoute: AppNotesRoute,
+  AppPhoneRemoteRoute: AppPhoneRemoteRoute,
   AppReleaseNotesRoute: AppReleaseNotesRoute,
   AppScheduledTasksRoute: AppScheduledTasksRoute,
   AppTranslateRoute: AppTranslateRoute,

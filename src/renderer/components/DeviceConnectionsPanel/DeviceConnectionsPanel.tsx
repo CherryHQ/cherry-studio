@@ -34,6 +34,12 @@ import { usePersistCache, useSharedCacheValue } from '@data/hooks/useCache'
 import { useDataChange, useMutation, useQuery } from '@data/hooks/useDataApi'
 import { usePreference } from '@data/hooks/usePreference'
 import {
+  settingsControlClasses,
+  settingsFlatDividerClassName,
+  settingsFlatGroupClassName,
+  settingsSelectContentClassName
+} from '@renderer/components/settingsLayoutStyles'
+import {
   SettingDivider,
   SettingGroup,
   SettingRow,
@@ -44,12 +50,6 @@ import {
 import { useApiGateway } from '@renderer/hooks/useApiGateway'
 import { useTheme } from '@renderer/hooks/useTheme'
 import { ipcApi, useIpcOn } from '@renderer/ipc'
-import {
-  settingsControlClasses,
-  settingsFlatDividerClassName,
-  settingsFlatGroupClassName,
-  settingsSelectContentClassName
-} from '@renderer/pages/settings/settingsStyles'
 import { toast } from '@renderer/services/toast'
 import { getErrorMessage } from '@renderer/utils/error'
 import { isMac } from '@renderer/utils/platform'
@@ -76,10 +76,11 @@ const CAPABILITY_LABEL = {
 type Invitation = OutputFor<'api_gateway.remote.create_invitation'>
 type PairingClaim = OutputFor<'api_gateway.remote.list_claims'>[number]
 
-const DeviceConnectionsSettings: FC = () => {
+export const DeviceConnectionsPanel: FC = () => {
   const { theme } = useTheme()
   const { t } = useTranslation()
   const lanDescriptionId = useId()
+  const addressOptionsId = useId()
   const [step, setStep] = usePersistCache('settings.device_connections.step')
   const { apiGatewayConfig, apiGatewayRunning, apiGatewayLoading, startApiGateway } = useApiGateway()
   const [advertisedEndpoint, setAdvertisedEndpoint] = usePreference(
@@ -399,7 +400,7 @@ const DeviceConnectionsSettings: FC = () => {
   const addressControls = (
     <>
       <AddressRow className={isOnboardingComplete ? undefined : 'gap-1.5'}>
-        <FieldLabel htmlFor="pairing-address-options">{t('deviceConnections.pairing.address')}</FieldLabel>
+        <FieldLabel htmlFor={addressOptionsId}>{t('deviceConnections.pairing.address')}</FieldLabel>
         <div className={cn('flex items-center gap-2', addressControlClassName)}>
           <Select
             value={isEditingEndpoint ? 'manual' : advertisedEndpoint ? 'configured' : selectedAddress}
@@ -422,7 +423,7 @@ const DeviceConnectionsSettings: FC = () => {
             disabled={isRefreshingAddresses}>
             <SelectTrigger
               ref={addressSelector}
-              id="pairing-address-options"
+              id={addressOptionsId}
               size={isOnboardingComplete ? 'sm' : 'default'}
               className="min-w-0 flex-1"
               title={
@@ -1018,5 +1019,3 @@ const DeviceConnectionsSettings: FC = () => {
     </SettingsContentColumn>
   )
 }
-
-export default DeviceConnectionsSettings
