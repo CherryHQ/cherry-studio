@@ -1,0 +1,52 @@
+# Agent Note: Agent components in built-in plugins
+
+Status: implemented
+
+English | [中文](2026-12-18-builtin-agent-components.zh.md)
+
+## Problem
+
+Office ships through global skill synchronization. Every Cherry tools server registers scheduling independently of plugin activation. Neither feature has a plugin owner that users can disable.
+
+## Decision
+
+The host extends the [plugin boundaries](../../proposed/architecture/2026-12-02-plugin-module-boundaries.md) with trusted built-in declarations for bundled skills and session MCP contributions. Each of the 24 bundled Agent plugins has a declaration under `src/main/services/plugins/builtin/`. The host owns component identity, access checks, activation and session lifetime. Only trusted code can bind a session factory. The host keeps the existing Cherry tools endpoint for cron so approvals and disabled tool names remain stable. MCP supplies short guidance. Skills carry detailed workflows.
+
+Upgrades reuse skill rows and per-agent choices. Owner and component preferences determine availability. Sessions refresh definitions on the next turn and reject stale scheduling calls after deactivation. Disabling access leaves stored jobs intact.
+
+Browser control, Computer Use and Gen UI each retain their existing setting. The plugin catalog and settings pages read and write the same preference so upgrades preserve user choices. Browser and computer control share the automation server and declare separate skills and tool groups. Gen UI remains subject to session and channel restrictions.
+
+Stable SQLite preset identities own built-in component settings by key. Main merges defaults with user overrides and exposes tool settings through DataApi. Session tools stay out of the external connection list. Drop the two unreleased plugin preference keys.
+
+## Alternatives considered
+
+A separate scheduling endpoint would require migrating tool identities. Installing bundled code as an external archive would duplicate app resources and lose session context.
+
+## Consequences
+
+The catalog and runtimes share component declarations. The host loads trusted factories separately and registers shared tools once. Deactivation withdraws tools and guidance while preserving jobs, skill choices and user files. Native search retains its date context.
+
+## Verification
+
+- AC1 — `PluginManagerService` — The catalog identifies the Office skill and the Schedules MCP contribution, including when disabled
+- AC2 — `SkillService` — Office upgrades preserve skill identity and agent preferences across disable and re-enable
+- AC3 — `cherryBuiltinTools` — Enabled sessions expose cron under its existing identity with scheduling guidance. Disabled sessions omit both and stale calls fail
+- AC4 — `agentSessionWarmup, piConnectionSignature` — Reused sessions refresh after activation changes. Other Cherry tools and independently installed plugins retain their behavior
+- AC5 — `automationRepl, automationSkills` — Toggling either automation surface from Plugins or Settings changes only that capability and skill. Disabled tool groups stay unavailable
+- AC6 — `GenUiTool, settingsBuilder` — Gen UI plugin state follows the existing switch and channel sessions still omit render_ui
+- AC7 — `cherryBuiltinTools, buildAgentParams` — Image Generation, Web Search, Knowledge Base and CLI Manager expose their tool names under one server per plugin. Each switch removes its own tools and guidance, rejects stale MCP calls and preserves knowledge scope, approvals and native model capabilities.
+- AC8 — `cherryAutonomyTools, builtinSkills` — Notifications, Agent Collaboration and Agent Management can be disabled independently. Preserve recipient, interaction and role checks. Remove the global tool guide on upgrade without touching user-owned skills. Keep MCP task tracking, events and scheduled delivery independent.
+- AC9 — `agentMemory, skills, mcpManager` — Office owns document conversion. Memory, Skill Manager, Skill Creator and MCP Manager have independent switches. Turning Memory off withdraws fact snapshots and memory operations while retaining persona, user profile and stored files. Disabling marketplace access leaves MCP skill discovery and existing installations intact.
+- AC10 — `assistant, AssistantFileToolsServer, cherryMcpEventTools, DoctorAgentService` — Cherry Assistant, Cherry Doctor, Assistant Files and MCP Events have separate switches. Role, channel, workspace and report restrictions still apply. Disabled plugins reject stale calls. Disabling Doctor prevents new AI consultations but preserves system checks and undo. Disabling event management leaves subscriptions and background tasks intact.
+- AC11 — `CodeCliService, cherryBuiltinTools` — Code Mate owns only available CLI preset skills with matching namespaces. Toggling it preserves CLI installations and Agent choices. Artifacts owns report_artifacts and rejects stale calls after deactivation.
+- AC12 — `buildAgentPrompt, buildSystemPrompt` — Agent Management, Schedules, Web Search, Gen UI and Artifacts supply guidance through MCP InitializeResult.instructions. Host-rendered prompts reuse the same guidance once, respecting tool visibility, channel limits and editable overrides. No new manifest field is required.
+- AC13 — `assistant, doctorTools, BuiltinAgentProvisioner` — Feedback owns draft preparation and the feedback workflows independently of Doctor. No role or skill requires tools from a disabled plugin. Doctor supplies its private diagnostic workflow through MCP and Pi without enabling filesystem access.
+- AC14 — `cherryAutonomyTools, buildAgentPrompt` — Onboarding owns the complete and reset actions on config. Agent Management owns the remaining actions. Each switch independently filters the schema, instructions and stale calls. Onboarding preserves existing completion state, names and interactive restrictions.
+- AC15 — `identity.sdkContract, automationRepl` — Memory provides one shared set of instructions, preserving editable overrides and host identity snapshots. Browser and Computer Use both declare js and reset on the shared server.
+- AC16 — `assembleSystemPrompt, citationInstructions, buildAgentParams` — Web Search and Knowledge Base contribute one citation section for the current turn's citable tools. Preserve aliases, user overrides and the date for native search. Exclude client overrides of built-in tools.
+- AC17 — `registerBuiltinTools, cherryAutonomyTools` — Each built-in declares its skills, tools and adapters. The host registers shared config and automation providers once, preserving tool identities, request authorization and resource paths.
+- AC18 — `PluginsSettings, Electron` — Plugin details independently disable bundled skills, MCP components and tools while retaining child preferences. External plugins keep installed server settings.
+- AC19 — `cherryBuiltinTools, cherryAutonomyTools, automationRepl` — Subsequent turns omit disabled tools and their guidance. Existing connections refuse disabled calls. Shared config and automation retain the other plugin’s authorized scope.
+- AC20 — `builtinToolPolicy, registerBuiltinTools` — Users can switch tool auto-approval in either direction while data scope and unattended authorization still apply.
+- AC21 — `BuiltinPluginService` — SQLite persists built-in plugin and component choices. Overrides survive preset updates and reset restores inheritance.
+- AC22 — `McpServerService, PluginsSettings` — Built-in and external MCP share a tool access API. Existing external settings survive and built-in tools mount once.

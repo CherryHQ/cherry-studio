@@ -6,6 +6,7 @@ export const cliPlugin = {
   skills: ['cherry-cli-manager'],
   runtimeOnly: true,
   mcp: {
+    promptTools: ['cli_install'],
     register: 'registerCliTools',
     name: CHERRY_MCP_SERVER.CHERRY_TOOLS,
     tools: ['cli_list', 'cli_search', 'cli_install'],

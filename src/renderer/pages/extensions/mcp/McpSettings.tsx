@@ -6,6 +6,7 @@ import { useForm } from 'react-hook-form'
 import { useTranslation } from 'react-i18next'
 
 import { Alert, Button, Flex, Form, ScrollArea, SegmentedControl, Switch, Tabs, TabsContent } from '@cherrystudio/ui'
+import { useMutation } from '@data/hooks/useDataApi'
 import { loggerService } from '@logger'
 import CollapsibleSearchBar from '@renderer/components/CollapsibleSearchBar'
 import DeleteIcon from '@renderer/components/icons/DeleteIcon'
@@ -490,49 +491,19 @@ const McpSettingsContent: React.FC<McpSettingsContentProps> = ({ server, updateM
     autoEnableProtocolServer()
   }, [navigate, search.autoEnable, server])
 
-  // Handle toggling a tool on/off
-  const handleToggleTool = useCallback(
-    async (tool: McpTool, enabled: boolean) => {
-      if (!server) return
-      // Create a new disabledTools array or use the existing one
-      let disabledTools = [...(server.disabledTools || [])]
-
-      if (enabled) {
-        // Remove tool from disabledTools if it's being enabled
-        disabledTools = disabledTools.filter((name) => name !== tool.name)
-      } else {
-        // Add tool to disabledTools if it's being disabled
-        if (!disabledTools.includes(tool.name)) {
-          disabledTools.push(tool.name)
-        }
-      }
-
-      // Save the updated server configuration
-      void updateMcpServer({ body: { disabledTools } })
-    },
-    [server, updateMcpServer]
-  )
-
-  // Handle toggling auto-approve for a tool
-  const handleToggleAutoApprove = useCallback(
-    async (tool: McpTool, autoApprove: boolean) => {
-      if (!server) return
-      let disabledAutoApproveTools = [...(server.disabledAutoApproveTools || [])]
-
-      if (autoApprove) {
-        disabledAutoApproveTools = disabledAutoApproveTools.filter((name) => name !== tool.name)
-      } else {
-        // Add tool to disabledTools if it's being disabled
-        if (!disabledAutoApproveTools.includes(tool.name)) {
-          disabledAutoApproveTools.push(tool.name)
-        }
-      }
-
-      // Save the updated server configuration
-      void updateMcpServer({ body: { disabledAutoApproveTools } })
-    },
-    [server, updateMcpServer]
-  )
+  const { trigger: patchAccess } = useMutation('PATCH', '/mcp-access/:source/:id', { refresh: ['/mcp-servers'] })
+  const changeAccess = async (tool: McpTool, field: 'enabled' | 'autoApprove', value: boolean) => {
+    try {
+      await patchAccess({
+        params: { source: 'server', id: server.id },
+        body: { kind: 'tool', server: server.name, name: tool.name, field, value }
+      })
+    } catch {
+      toast.error({ title: t('common.save_failed') })
+    }
+  }
+  const handleToggleTool = (tool: McpTool, enabled: boolean) => changeAccess(tool, 'enabled', enabled)
+  const handleToggleAutoApprove = (tool: McpTool, auto: boolean) => changeAccess(tool, 'autoApprove', auto)
 
   const authRequired = server.isActive && runtimeStatus.state === 'error' && Boolean(runtimeStatus.authRequired)
   const runtimeError = server.isActive && runtimeStatus.state === 'error' ? runtimeStatus.lastError : undefined

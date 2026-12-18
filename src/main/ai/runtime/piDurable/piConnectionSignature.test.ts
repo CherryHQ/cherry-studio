@@ -2,6 +2,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 
+import { mockBuiltinPlugins } from '@test-helpers/builtinPlugins'
 import { MockMainPreferenceServiceUtils } from '@test-mocks/main/PreferenceService'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -129,14 +130,14 @@ describe('capturePiConnectionSnapshot', () => {
     const scoped = await snapshot(['selected'])
     expect(scoped.mcpInstructions).toContain('kb_manage')
     expect(scoped.mcpInstructions).not.toMatch(/kb_(search|list|read)/)
-    MockMainPreferenceServiceUtils.setPreferenceValue('feature.plugins.disabled_ids', ['builtin.web-search'])
+    mockBuiltinPlugins(['builtin.web-search'])
     try {
       const disabled = await snapshot(['selected'])
       expect(disabled.signature).not.toBe(scoped.signature)
       expect(disabled.mcpInstructions).not.toContain('web_fetch')
       expect(disabled.mcpInstructions).toContain('kb_manage')
     } finally {
-      MockMainPreferenceServiceUtils.setPreferenceValue('feature.plugins.disabled_ids', [])
+      mockBuiltinPlugins([])
     }
   })
 
@@ -145,24 +146,24 @@ describe('capturePiConnectionSnapshot', () => {
     async (id) => {
       const snapshot = () => capturePiConnectionSnapshot('session-1', agent.id, 'provider::model')
       const before = await snapshot()
-      MockMainPreferenceServiceUtils.setPreferenceValue('feature.plugins.disabled_ids', [id])
+      mockBuiltinPlugins([id])
       try {
         expect((await snapshot()).signature).not.toBe(before.signature)
       } finally {
-        MockMainPreferenceServiceUtils.setPreferenceValue('feature.plugins.disabled_ids', [])
+        mockBuiltinPlugins([])
       }
     }
   )
   it('drops scheduling guidance and rebuilds after Schedules is disabled', async () => {
     const enabled = await capturePiConnectionSnapshot('session-1', agent.id, 'provider::model')
     expect(enabled.mcpInstructions).toContain('cron')
-    MockMainPreferenceServiceUtils.setPreferenceValue('feature.plugins.disabled_ids', ['builtin.schedules'])
+    mockBuiltinPlugins(['builtin.schedules'])
     try {
       const disabled = await capturePiConnectionSnapshot('session-1', agent.id, 'provider::model')
       expect(disabled.signature).not.toBe(enabled.signature)
       expect(disabled.mcpInstructions ?? '').not.toContain('cron')
     } finally {
-      MockMainPreferenceServiceUtils.setPreferenceValue('feature.plugins.disabled_ids', [])
+      mockBuiltinPlugins([])
     }
   })
 

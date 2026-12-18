@@ -82,8 +82,7 @@ export const pluginCatalogItemSchema = pluginDescriptorSummarySchema.extend({
   mcpServers: z.array(
     pluginMcpServerSummarySchema.extend({
       type: McpServerTypeSchema,
-      tools: z.array(z.string()).optional(),
-      autoApproveTools: z.array(z.string()).optional()
+      tools: z.array(z.string()).optional()
     })
   ),
   diagnostics: z.array(pluginDiagnosticSchema).optional(),

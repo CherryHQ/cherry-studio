@@ -13,6 +13,7 @@ import {
   isMcpResourceAccessDisabled,
   resolveServersForAssistant
 } from '@main/ai/tools/adapters/aiSdk/mcp/resolveAssistantMcpTools'
+import { buildMcpToolWireId } from '@main/utils/mcpToolId'
 import {
   forEachRecognizedToolMediaNode,
   hasPersistedToolMediaRef,
@@ -29,7 +30,6 @@ import { getEffectiveMcpMode } from '@shared/utils/mcp'
 
 import { prepareMcpAppResource } from './mcpAppResource'
 import { getMcpAppResourceUri, isMcpToolVisibleTo } from './mcpAppTool'
-import { buildMcpToolWireId } from './mcpToolId'
 
 const appToolOutputSchema = CallToolResultSchema.and(z.object({ metadata: McpAppResultMetadataSchema }))
 const appToolInputSchema = z.record(z.string(), z.unknown())

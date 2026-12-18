@@ -2,12 +2,12 @@
  * Regression for mcp-servers-3: read_source's sensitive-file blocklist must cover all
  * dotenv variants and private-key/cert material, not just `.env`/`.env.local`.
  */
-
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 
 import type { Client } from '@modelcontextprotocol/client'
+import { mockBuiltinPlugins } from '@test-helpers/builtinPlugins'
 import { MockMainCacheServiceUtils } from '@test-mocks/main/CacheService'
 import { MockMainPreferenceServiceUtils } from '@test-mocks/main/PreferenceService'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -121,7 +121,7 @@ describe('product_info', () => {
     ['builtin.feedback', 'prepare_diagnostic_report', 'diagnose']
   ])('isolates %s across assistant connections', async (id, tool, kept) => {
     const active = await connectAssistantClient()
-    MockMainPreferenceServiceUtils.setPreferenceValue('feature.plugins.disabled_ids', [id])
+    mockBuiltinPlugins([id])
     const stale = await callTool(
       tool,
       tool === 'product_info'
@@ -323,7 +323,7 @@ describe('apply_setting', () => {
 describe('create_agent', () => {
   it('withdraws management aliases and blocks stale calls while keeping host navigation', async () => {
     const active = await connectAssistantClient()
-    MockMainPreferenceServiceUtils.setPreferenceValue('feature.plugins.disabled_ids', ['builtin.agent-management'])
+    mockBuiltinPlugins(['builtin.agent-management'])
     const result = await callTool('create_agent', { name: 'Reviewer', instructions: 'Review code.' }, active)
     expect(result.isError).toBe(true)
     expect(toolResultText(result)).toContain('disabled')

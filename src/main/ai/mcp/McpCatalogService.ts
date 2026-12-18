@@ -5,6 +5,7 @@ import { mcpServerService } from '@data/services/McpServerService'
 import { loggerService } from '@logger'
 import { withSpanFunc } from '@main/ai/observability'
 import { BaseService, DependsOn, Emitter, type Event, Injectable, Phase, ServicePhase } from '@main/core/lifecycle'
+import { buildMcpToolWireId } from '@main/utils/mcpToolId'
 import { isMcpToolDisabledBySource, resolveMcpSourceSkillAccess } from '@shared/ai/tools/mcpSourcePolicy'
 import type { SharedCacheKey } from '@shared/data/cache/cacheSchemas'
 import type { McpServer } from '@shared/data/types/mcpServer'
@@ -12,7 +13,6 @@ import type { McpPrompt, McpResource, McpTool } from '@shared/types/mcp'
 
 import { classifyDesktopEventSupport, type DesktopEventSupport, type EventDescriptor } from './extensions/events'
 import { isMcpToolVisibleTo, type McpToolAudience } from './mcpAppTool'
-import { buildMcpToolWireId } from './mcpToolId'
 
 const logger = loggerService.withContext('McpCatalogService')
 const mcpToolsCacheKey = (serverId: string): SharedCacheKey => `mcp.tools.${serverId}`

@@ -1,5 +1,5 @@
 import { mcpServerService } from '@data/services/McpServerService'
-import { requiresPluginApproval } from '@main/services/plugins/builtinAgentPlugins'
+import { pluginAutoApproval } from '@main/services/plugins/builtinAgentPlugins'
 import { buildCherryBuiltinMcpToolName, buildRawMcpToolName } from '@shared/ai/tools/cherryToolIdentity'
 import { resolveMcpSourceSkillAccess } from '@shared/ai/tools/mcpSourcePolicy'
 import type { AgentPermissionMode } from '@shared/data/api/schemas/agents'
@@ -41,9 +41,9 @@ export interface BuiltinToolPolicyQuery {
 }
 
 function withPluginApproval(entry: BuiltinToolPolicyEntry): BuiltinToolPolicyEntry {
-  return entry.approval === 'auto' && requiresPluginApproval(entry.serverName, entry.toolName)
-    ? { ...entry, approval: 'required', bypassApproval: 'enforce' }
-    : entry
+  const auto = pluginAutoApproval(entry.serverName, entry.toolName)
+  if (auto === undefined || auto === (entry.approval === 'auto')) return entry
+  return { ...entry, approval: auto ? 'auto' : 'required', bypassApproval: 'lift' }
 }
 
 /** Query entries without exposing a mutable registry or a maintained name list. */

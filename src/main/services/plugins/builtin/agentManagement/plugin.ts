@@ -14,8 +14,13 @@ export const managementPlugin = {
   displayName: 'Agent Management',
   skills: ['cherry-agent-management'],
   runtimeOnly: true,
-  hostMcp: { name: CHERRY_MCP_SERVER.ASSISTANT, tools: ['create_agent', 'create_assistant', 'update_agent'] },
+  hostMcp: {
+    promptTools: ['create_agent', 'create_assistant', 'update_agent'],
+    name: CHERRY_MCP_SERVER.ASSISTANT,
+    tools: ['create_agent', 'create_assistant', 'update_agent']
+  },
   mcp: {
+    promptTools: [CONFIG_UPDATE_TOOL_NAME, AGENT_CREATE_TOOL_NAME, ASSISTANT_CREATE_TOOL_NAME],
     register: 'registerAgentManagement',
     name: CHERRY_MCP_SERVER.CHERRY_TOOLS,
     actions: ['status', 'rename', 'add_channel', 'update_channel', 'remove_channel', 'reconnect_channel'],

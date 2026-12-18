@@ -1,3 +1,4 @@
+import { mockBuiltinPlugins } from '@test-helpers/builtinPlugins'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { REASONING_FORMAT_PROFILES } from '@cherrystudio/provider-registry'
@@ -2032,7 +2033,7 @@ describe('deriveConnectionConfig', () => {
 
   it.each(['builtin.artifacts', 'builtin.schedules'])('rebuilds a warm connection when %s is disabled', async (id) => {
     const enabled = await deriveSignature()
-    mocks.preferenceGet.mockImplementation((key: string) => (key === 'feature.plugins.disabled_ids' ? [id] : undefined))
+    mockBuiltinPlugins([id])
     expect((await deriveSignature()).rebuildSignature).not.toBe(enabled.rebuildSignature)
   })
 

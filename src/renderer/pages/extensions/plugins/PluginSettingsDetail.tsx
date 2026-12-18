@@ -38,7 +38,7 @@ import {
   Switch,
   Tooltip
 } from '@cherrystudio/ui'
-import { usePreference } from '@data/hooks/usePreference'
+import { useDataChange, useQuery, useMutation } from '@data/hooks/useDataApi'
 import { ErrorBoundary } from '@renderer/components/ErrorBoundary'
 import { PluginIcon } from '@renderer/components/plugins/PluginIcon'
 import {
@@ -65,7 +65,7 @@ import {
 import { toast } from '@renderer/services/toast'
 import { openExternalWebsite } from '@renderer/services/website'
 import { cn } from '@renderer/utils/style'
-import { builtinComponentKeys, builtinComponentPreference } from '@shared/ai/builtinPluginPreferences'
+import type { ComponentChange } from '@shared/data/api/schemas/mcpServers'
 import type { PluginCatalogItem } from '@shared/ipc/schemas/plugin'
 import type { OutputFor } from '@shared/ipc/types'
 import { AbsoluteFilePathSchema } from '@shared/types/file'
@@ -612,16 +612,23 @@ function PluginSettingsDetailContent({ pluginId, registry = uiPluginRegistry }: 
     }
   }
 
-  const [disabledComponents, saveComponents] = usePreference(builtinComponentPreference, { optimistic: false })
+  const accessPath = '/mcp-access/:source/:id' as const
+  const accessParams = { source: 'builtin', id: pluginId }
+  const hasBuiltinComponents = Boolean(
+    catalogItem?.builtin && (catalogItem.skills.length || catalogItem.mcpServers.length)
+  )
+  const {
+    data: access,
+    refetch: refetchAccess,
+    mutate: mutateAccess
+  } = useQuery(accessPath, { params: accessParams, enabled: hasBuiltinComponents })
+  useDataChange(hasBuiltinComponents ? accessPath : [], () => void refetchAccess())
+  const { trigger: saveComponents } = useMutation('PATCH', accessPath)
   const [savingComponent, setSavingComponent] = useState(false)
-  const keys = builtinComponentKeys(pluginId)
-  const enabled = (key: string) => !disabledComponents.includes(key)
-  const toggleComponent = async (key: string, next: boolean) => {
+  const toggleComponent = async (body: ComponentChange) => {
     setSavingComponent(true)
     try {
-      await saveComponents(
-        next ? disabledComponents.filter((item) => item !== key) : [...new Set([...disabledComponents, key])].sort()
-      )
+      await mutateAccess(await saveComponents({ params: accessParams, body }), false)
     } catch {
       toast.error({ title: t('common.save_failed') })
     } finally {
@@ -636,7 +643,7 @@ function PluginSettingsDetailContent({ pluginId, registry = uiPluginRegistry }: 
   const isExternalPackage = Boolean(catalogItem && !catalogItem.builtin)
   const isBusy = clearingCache || clearingData || uninstalling
   const isEnabled = catalogItem ? catalogItem.installState === 'installed-enabled' : registry.isEnabled(pluginId)
-  const componentLocked = !isEnabled || savingComponent || isBusy || toggling
+  const componentLocked = !access || !isEnabled || savingComponent || isBusy || toggling
   const subtitleText = display?.longDescription ?? display?.shortDescription ?? description
   const customCard = CustomComponent ? (
     <section className="mt-8 px-4 first:mt-6">
@@ -926,9 +933,11 @@ function PluginSettingsDetailContent({ pluginId, registry = uiPluginRegistry }: 
                         <Switch
                           size="xs"
                           aria-label={skill.name}
-                          checked={enabled(keys.skill(skill.id))}
+                          checked={!access?.disabledSkills.includes(skill.id)}
                           disabled={componentLocked}
-                          onCheckedChange={(next) => void toggleComponent(keys.skill(skill.id), next)}
+                          onCheckedChange={(next) =>
+                            void toggleComponent({ kind: 'skill', name: skill.id, enabled: next })
+                          }
                         />
                       )}
                     </div>
@@ -958,8 +967,8 @@ function PluginSettingsDetailContent({ pluginId, registry = uiPluginRegistry }: 
               <SettingDivider className={settingsFlatDividerClassName} />
               {mcpServers.map((server) => {
                 if (catalogItem?.builtin && server.tools) {
-                  const serverKey = keys.server(server.name)
-                  const locked = componentLocked || !enabled(serverKey)
+                  const settings = access?.servers[server.name]
+                  const locked = componentLocked || !settings?.enabled
                   return (
                     <div key={server.name} className="pb-3">
                       <SettingRow>
@@ -969,28 +978,44 @@ function PluginSettingsDetailContent({ pluginId, registry = uiPluginRegistry }: 
                         <Switch
                           size="sm"
                           aria-label={title + ' · ' + server.name}
-                          checked={enabled(serverKey)}
+                          checked={settings?.enabled ?? false}
                           disabled={componentLocked}
-                          onCheckedChange={(next) => void toggleComponent(serverKey, next)}
+                          onCheckedChange={(next) =>
+                            void toggleComponent({ kind: 'server', server: server.name, enabled: next })
+                          }
                         />
                       </SettingRow>
                       <McpPermissionTable
-                        data={server.tools.map((name) => ({ id: keys.tool(server.name, name), name }))}
+                        data={server.tools.map((name) => ({ id: name, name }))}
                         nameLabel={t('settings.mcp.tools.availableTools')}
                         enableLabel={t('settings.mcp.tools.enable')}
-                        isEnabled={(tool) => enabled(tool.id)}
+                        isEnabled={(tool) => !settings?.disabledTools.includes(tool.id)}
                         disabled={locked}
-                        onToggleEnabled={(tool, next) => void toggleComponent(tool.id, next)}
+                        onToggleEnabled={(tool, next) =>
+                          void toggleComponent({
+                            kind: 'tool',
+                            server: server.name,
+                            name: tool.id,
+                            field: 'enabled',
+                            value: next
+                          })
+                        }
                         renderAutoApprove={({ id, name }) => {
-                          const canApprove = server.autoApproveTools?.includes(name) === true
-                          const key = keys.approval(server.name, name)
                           return (
                             <Switch
                               size="xs"
                               aria-label={t('settings.mcp.tools.autoApprove.label') + ': ' + name}
-                              checked={canApprove && enabled(key)}
-                              disabled={locked || !enabled(id) || !canApprove}
-                              onCheckedChange={(next) => void toggleComponent(key, next)}
+                              checked={!!settings && !settings.disabledAutoApproveTools.includes(name)}
+                              disabled={locked || settings?.disabledTools.includes(id)}
+                              onCheckedChange={(next) =>
+                                void toggleComponent({
+                                  kind: 'tool',
+                                  server: server.name,
+                                  name,
+                                  field: 'autoApprove',
+                                  value: next
+                                })
+                              }
                             />
                           )
                         }}

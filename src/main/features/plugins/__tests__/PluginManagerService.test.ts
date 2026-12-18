@@ -13,7 +13,9 @@ import { agentTable } from '@data/db/schemas/agent'
 import { agentGlobalSkillTable } from '@data/db/schemas/agentGlobalSkill'
 import { agentSkillTable } from '@data/db/schemas/agentSkill'
 import { agentMcpServerTable } from '@data/db/schemas/assistantRelations'
+import { builtinPluginTable } from '@data/db/schemas/builtinPlugin'
 import { agentGlobalSkillService } from '@data/services/AgentGlobalSkillService'
+import { builtinPluginService } from '@data/services/BuiltinPluginService'
 import { mcpServerService } from '@data/services/McpServerService'
 import { pluginComponentService } from '@data/services/PluginComponentService'
 import { pluginInstallationService } from '@data/services/PluginInstallationService'
@@ -170,7 +172,7 @@ describe('PluginManagerService (SQLite integration)', () => {
         return {
           get: (key: string) => {
             if (key === 'agent.skills.external_export.enabled') return false
-            if (key === 'feature.plugins.disabled_ids') return []
+
             return undefined
           },
           set: vi.fn()
@@ -593,7 +595,6 @@ describe('PluginManagerService (SQLite integration)', () => {
       expect(await manager.getCatalogItem('builtin.gen-ui')).toMatchObject({ mcpServers: [{ key: 'render_ui' }] })
       await manager.setEnabled('builtin.gen-ui', false)
       expect(values.get('chat.gen_ui.enabled')).toBe(false)
-      expect(values.has('feature.plugins.disabled_ids')).toBe(false)
     } finally {
       await manager._doStop()
       await manager._doDestroy()
@@ -702,11 +703,7 @@ describe('PluginManagerService (SQLite integration)', () => {
   it('reserves a builtin ID and reports its persisted intent before runtime registration', async () => {
     const mod = defineServerPlugin({ id: 'acme-tools', version: '2.0.0' })
     vi.spyOn(registerBuiltinPlugins, 'getBuiltinServerPlugins').mockReturnValue([mod])
-    const baseGet = vi.mocked(application.get).getMockImplementation()!
-    vi.mocked(application.get).mockImplementation((name) => {
-      if (name === 'PreferenceService') return { get: () => [mod.id] } as never
-      return baseGet(name)
-    })
+    builtinPluginService.update(mod.id, { kind: 'plugin', enabled: false })
     const expected = {
       id: mod.id,
       version: mod.version,
@@ -753,7 +750,7 @@ describe('PluginManagerService (SQLite integration)', () => {
     }
   })
 
-  it('owns builtin enablement through restart and publishes only after preference persistence', async () => {
+  it('owns builtin enablement through restart and publishes only after SQLite commit', async () => {
     const id = 'fixture.builtin'
     const token = defineProvider<{ id: string }>('fixture.provider')
     const setup = vi.fn((ctx: ServerPluginContext) => {
@@ -761,31 +758,32 @@ describe('PluginManagerService (SQLite integration)', () => {
     })
     const next = defineServerPlugin({ id, setup })
     vi.spyOn(registerBuiltinPlugins, 'getBuiltinServerPlugins').mockReturnValue([next])
-    const baseGet = vi.mocked(application.get).getMockImplementation()!
-    let disabled: string[] = []
-    const set = vi.fn(async (_key: string, ids: string[]) => {
-      disabled = ids
-    })
-    vi.mocked(application.get).mockImplementation((name) => {
-      if (name === 'PreferenceService') return { get: () => disabled, set } as never
-      return baseGet(name)
-    })
+    const failWrite = () =>
+      vi.spyOn(application.get('DbService'), 'withWriteTx').mockImplementationOnce(() => {
+        throw new Error('disk full')
+      })
+    const saved = () =>
+      dbh.db
+        .select()
+        .from(builtinPluginTable)
+        .all()
+        .find((row) => row.id === id)?.enabled
     await manager._doInit()
     try {
       expect(setup).toHaveBeenCalledTimes(1)
       broadcastSpy.mockClear()
-      set.mockRejectedValueOnce(new Error('disk full'))
+      failWrite()
       await expect(manager.setEnabled(id, false)).rejects.toThrow('disk full')
       expect(manager.listPlugins()).toMatchObject([{ id, runtimeState: 'active', installState: 'installed-enabled' }])
       expect(registry.getProvider(token, 'local')).toBeDefined()
       expect(broadcastSpy).not.toHaveBeenCalled()
       const stopped = await manager.setEnabled(id, false)
-      expect(disabled).toEqual([id])
+      expect(saved()).toBe(false)
       expect(registry.getProvider(token, 'local')).toBeUndefined()
       expect(broadcastSpy).toHaveBeenCalledExactlyOnceWith('plugin.state_changed', stopped)
       await manager._doStop()
       await expect(manager.setEnabled(id, true)).rejects.toThrow('Plugin manager is stopping')
-      expect(disabled).toEqual([id])
+      expect(saved()).toBe(false)
       await manager._doDestroy()
       await registry._doDestroy()
       BaseService.resetInstances()
@@ -794,7 +792,7 @@ describe('PluginManagerService (SQLite integration)', () => {
       await manager._doInit()
       expect(manager.listPlugins()).toMatchObject([{ id, runtimeState: 'dormant', installState: 'installed-disabled' }])
       expect(setup).toHaveBeenCalledTimes(1)
-      set.mockRejectedValueOnce(new Error('disk full'))
+      failWrite()
       await expect(manager.setEnabled(id, true)).rejects.toThrow('disk full')
       expect(registry.getProvider(token, 'local')).toBeUndefined()
       await manager.clearData(id)
@@ -804,7 +802,7 @@ describe('PluginManagerService (SQLite integration)', () => {
       const started = await manager.setEnabled(id, true)
       expect(setup).toHaveBeenCalledTimes(2)
       expect(registry.getProvider(token, 'local')).toBeDefined()
-      expect(disabled).toEqual([])
+      expect(saved()).toBe(true)
       expect(broadcastSpy).toHaveBeenCalledExactlyOnceWith('plugin.state_changed', started)
     } finally {
       await manager._doStop()

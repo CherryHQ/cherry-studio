@@ -34,7 +34,7 @@ import {
   genUiPlugin,
   sessionMcpInstructions,
   enabledServerPluginIds,
-  disabledBuiltinComponents
+  builtinComponentSignature
 } from '@main/services/plugins/builtinAgentPlugins'
 import {
   createAgentProxyEnvironmentFingerprint,
@@ -474,7 +474,7 @@ async function deriveConnectionConfigFromSnapshot(
         : resolvePromptModelName(uniqueModelId, agent),
     ...automationPreferences(),
     enabledServerPlugins: enabledServerPluginIds(),
-    disabledBuiltinComponents: disabledBuiltinComponents(),
+    builtinComponentSignature: builtinComponentSignature(),
     sessionMcpInstructions: sessionMcpInstructions(agent.disabledTools, true, notificationContext.channels.length > 0),
     genUiEnabled: application.get('PreferenceService').get(genUiPlugin.preference),
     builtinRole: agent.configuration?.builtin_role ?? null,

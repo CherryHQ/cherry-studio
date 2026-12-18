@@ -1,3 +1,4 @@
+import { mockBuiltinPlugins } from '@test-helpers/builtinPlugins'
 import { describe, expect, it, vi } from 'vitest'
 
 import { application } from '@application'
@@ -8,21 +9,18 @@ const WITHOUT_HOST_TOOLS: ReadonlySet<string> = new Set(['cherry-tools', 'agent-
 const WITH_HOST_TOOLS: ReadonlySet<string> = new Set([...WITHOUT_HOST_TOOLS, 'assistant', 'assistant-files'])
 
 describe('builtinToolPolicy', () => {
-  it('requires review on both policy paths when auto-approval is disabled and never lifts protected tools', async () => {
-    const prefs = application.get('PreferenceService')
-    await prefs.set('feature.plugins.disabled_components', ['builtin.web-search/ask/cherry-tools/web_fetch'])
-    try {
-      expect(findBuiltinToolPolicy('mcp__cherry-tools__web_fetch', WITHOUT_HOST_TOOLS)).toMatchObject({
-        approval: 'required',
-        bypassApproval: 'enforce'
-      })
-      expect(
-        listBuiltinToolPolicies({ approval: 'auto', mountedServers: WITHOUT_HOST_TOOLS }).map(toMcpRuntimeName)
-      ).not.toContain('mcp__cherry-tools__web_fetch')
-      expect(findBuiltinToolPolicy('mcp__cherry-tools__kb_manage', WITHOUT_HOST_TOOLS)?.approval).toBe('required')
-    } finally {
-      await prefs.set('feature.plugins.disabled_components', [])
-    }
+  it('applies user choices in both directions to discovery and execution', () => {
+    mockBuiltinPlugins([], {
+      'builtin.web-search': { tools: { mcp: { web_fetch: { autoApprove: false } } } },
+      'builtin.knowledge-base': { tools: { mcp: { kb_manage: { autoApprove: true } } } }
+    })
+    expect(findBuiltinToolPolicy('mcp__cherry-tools__web_fetch', WITHOUT_HOST_TOOLS)?.approval).toBe('required')
+    const allowed = listBuiltinToolPolicies({ approval: 'auto', mountedServers: WITHOUT_HOST_TOOLS }).map(
+      toMcpRuntimeName
+    )
+    expect(allowed).not.toContain('mcp__cherry-tools__web_fetch')
+    expect(allowed).toContain('mcp__cherry-tools__kb_manage')
+    expect(findBuiltinToolPolicy('mcp__cherry-tools__kb_manage', WITHOUT_HOST_TOOLS)?.approval).toBe('auto')
   })
 
   it('queries static policies before preferences are available', () => {
