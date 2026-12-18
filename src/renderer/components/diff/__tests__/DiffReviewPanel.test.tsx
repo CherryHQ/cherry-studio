@@ -462,26 +462,35 @@ describe('DiffReviewPanel', () => {
     expect(screen.getByTestId('styled-diff-view')).toHaveTextContent('old:vcs:working->new:src/deleted.ts')
   })
 
-  it('ends an untargeted empty wait on soft timeout and opens the late default scope', async () => {
-    vi.useFakeTimers()
-    try {
-      const slow = Promise.withResolvers<readonly DiffScopeDescriptor[]>()
-      const registry = registerWorkspaceSource(() => slow.promise)
-      const source = { ...makeTurnBuiltInSource(), listScopes: () => [] }
-      render(<DiffReviewPanel active scope={baseSessionScope} builtInSource={source} registry={registry} />)
-      await act(() => vi.advanceTimersByTimeAsync(4000))
-      expect(screen.getByText(en['agent.diff.loading'])).toBeInTheDocument()
-      expect(screen.queryByTestId('diff-scope-unavailable-notice')).not.toBeInTheDocument()
-      await act(() => vi.advanceTimersByTimeAsync(1000))
-      expect(screen.getByText('agent.diff.empty.title')).toBeInTheDocument()
-      expect(screen.queryByTestId('diff-scope-unavailable-notice')).not.toBeInTheDocument()
-      await act(async () => slow.resolve(workspaceScopes))
-      expect(screen.queryByTestId('diff-scope-unavailable-notice')).not.toBeInTheDocument()
-      expect(screen.getByTestId('styled-diff-view')).toHaveTextContent('old:vcs:working->new:src/a.ts')
-    } finally {
-      vi.useRealTimers()
+  it.each(['files', 'empty'])(
+    'reports a timeout without claiming no changes until the late %s result',
+    async (result) => {
+      vi.useFakeTimers()
+      try {
+        const slow = Promise.withResolvers<readonly DiffScopeDescriptor[]>()
+        const registry = registerWorkspaceSource(() => slow.promise)
+        const source = { ...makeTurnBuiltInSource(), listScopes: () => [] }
+        render(<DiffReviewPanel active scope={baseSessionScope} builtInSource={source} registry={registry} />)
+        await act(() => vi.advanceTimersByTimeAsync(4000))
+        expect(screen.getByText(en['agent.diff.loading'])).toBeInTheDocument()
+        expect(screen.queryByTestId('diff-scope-unavailable-notice')).not.toBeInTheDocument()
+        await act(() => vi.advanceTimersByTimeAsync(1000))
+        expect(screen.getByText('error.request_timeout')).toBeInTheDocument()
+        expect(screen.queryByText('agent.diff.empty.title')).not.toBeInTheDocument()
+        expect(screen.queryByTestId('diff-scope-unavailable-notice')).not.toBeInTheDocument()
+        await act(async () => slow.resolve(result === 'files' ? workspaceScopes : []))
+        expect(screen.queryByText('error.request_timeout')).not.toBeInTheDocument()
+        expect(screen.queryByTestId('diff-scope-unavailable-notice')).not.toBeInTheDocument()
+        if (result === 'files') {
+          expect(screen.getByTestId('styled-diff-view')).toHaveTextContent('old:vcs:working->new:src/a.ts')
+        } else {
+          expect(screen.getByText('agent.diff.empty.title')).toBeInTheDocument()
+        }
+      } finally {
+        vi.useRealTimers()
+      }
     }
-  })
+  )
 
   it.each(['empty', 'reject'])('preserves the local diff after a late %s response', async (result) => {
     const slow = Promise.withResolvers<readonly DiffScopeDescriptor[]>()
