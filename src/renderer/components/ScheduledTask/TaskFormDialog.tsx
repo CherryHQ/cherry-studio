@@ -25,6 +25,7 @@ import {
   DialogHeader,
   DialogTitle,
   Field,
+  FieldDescription,
   FieldError,
   FieldGroup,
   FieldLabel,
@@ -33,7 +34,6 @@ import {
   InputGroupAddon,
   InputGroupInput,
   InputGroupText,
-  ItemDescription,
   RadioGroup,
   RadioGroupItem,
   RowFlex,
@@ -408,14 +408,13 @@ const TaskChannelSelector: FC<{
 
 const NEW_CONVERSATION = '__new__'
 
-/** The Agent's conversations a task can report to; ones another task uses are shown but cannot be chosen. */
+/** The Agent's conversations a task can report to, including ones other tasks report to. */
 const TaskConversationPicker: FC<{
   agentId: string | null
-  taskId?: string
   value: string | null
   disabled?: boolean
   onChange: (session: AgentSessionEntity | null) => void
-}> = ({ agentId, taskId, value, disabled, onChange }) => {
+}> = ({ agentId, value, disabled, onChange }) => {
   const { t } = useTranslation()
   // Another Agent's conversations cannot be bound, so none show while the chosen Agent's load.
   const { data: sessions } = useQuery('/agent-sessions', {
@@ -423,21 +422,6 @@ const TaskConversationPicker: FC<{
     enabled: !!agentId,
     swrOptions: { keepPreviousData: false }
   })
-  const { data: tasks } = useQuery('/agents/:agentId/tasks', {
-    params: { agentId: agentId ?? '' },
-    query: { limit: 500 },
-    enabled: !!agentId,
-    swrOptions: { keepPreviousData: false }
-  })
-  const usedBy = useMemo(
-    () =>
-      new Map(
-        (tasks?.items ?? []).flatMap((task) =>
-          task.id !== taskId && task.reuseSessionId ? [[task.reuseSessionId, task.name] as const] : []
-        )
-      ),
-    [taskId, tasks]
-  )
   const items = sessions?.items ?? []
 
   return (
@@ -452,15 +436,11 @@ const TaskConversationPicker: FC<{
       </SelectTrigger>
       <SelectContent className="max-h-[min(20rem,var(--radix-select-content-available-height))]">
         <SelectItem value={NEW_CONVERSATION}>{t('agent.tasks.runMode.conversation.new')}</SelectItem>
-        {items.map((session) => {
-          const owner = usedBy.get(session.id)
-          return (
-            <SelectItem key={session.id} value={session.id} disabled={!!owner}>
-              {session.name || t('common.unnamed')}
-              {owner && ` · ${t('agent.tasks.runMode.conversation.usedBy', { task: owner })}`}
-            </SelectItem>
-          )
-        })}
+        {items.map((session) => (
+          <SelectItem key={session.id} value={session.id}>
+            {session.name || t('common.unnamed')}
+          </SelectItem>
+        ))}
       </SelectContent>
     </Select>
   )
@@ -470,10 +450,9 @@ const TaskRunModeField: FC<{
   value: boolean
   onChange: (value: boolean) => void
   disabled?: boolean
-  agentType?: AgentType
   /** The conversation picker shown while the existing session option is chosen. */
   conversationPicker: ReactNode
-}> = ({ value, onChange, disabled, agentType, conversationPicker }) => {
+}> = ({ value, onChange, disabled, conversationPicker }) => {
   const { t } = useTranslation()
   const labelId = useId()
   const options = [
@@ -511,10 +490,7 @@ const TaskRunModeField: FC<{
         ))}
       </RadioGroup>
       {value && conversationPicker}
-      {value && agentType === 'local' && (
-        <Alert type="warning" showIcon description={t('agent.tasks.runMode.forkUnsupported')} />
-      )}
-      <ItemDescription>{t('agent.tasks.runMode.hint')}</ItemDescription>
+      <FieldDescription>{t('agent.tasks.runMode.hint')}</FieldDescription>
     </Field>
   )
 }
@@ -823,12 +799,10 @@ export const TaskFormDialog: FC<TaskFormDialogProps> = (props) => {
             <TaskRunModeField
               value={reuseSession}
               disabled={saving}
-              agentType={selectedAgent?.type}
               onChange={setReuseSession}
               conversationPicker={
                 <TaskConversationPicker
                   agentId={agentId}
-                  taskId={task?.id}
                   value={reuseSessionId}
                   disabled={saving}
                   onChange={(session) => {

@@ -373,9 +373,23 @@ describe('SkillDetails', () => {
     expect(mocks.flushBrowser).toHaveBeenCalledTimes(2)
   })
 
+  it.each([
+    ['skill-mcv-origin-deadbeef', 'skill-mcv-origin-deadbeef', 'local'],
+    ['skill-system-mcv-origin-deadbeef', 'skill-system-mcv-origin-deadbeef', 'local'],
+    ['skill-system-large-skill-1a2b3c4d', 'codex', 'system']
+  ])('shows the installed origin in details for standalone skill %s', (id, namespace, source) => {
+    mocks.query.data = createSkill({ source: 'plugin', sourcePluginId: id, namespace })
+    mocks.extensionsContext = {
+      standaloneSkillWrapperIds: new Set([id]),
+      localStandaloneSkillWrapperIds: new Set([id])
+    }
+    render(<SkillDetails skillId="skill-1" />)
+    expect(screen.getByTestId('source-badge')).toHaveTextContent(source)
+  })
+
   it('distinguishes a local standalone skill from a local plugin with the same ID', () => {
     const id = 'qa-skill-1215'
-    mocks.query.data = createSkill({ source: 'plugin', sourcePluginId: id })
+    mocks.query.data = createSkill({ source: 'plugin', sourcePluginId: id, namespace: id })
     mocks.extensionsContext = {
       standaloneSkillWrapperIds: new Set([id]),
       localStandaloneSkillWrapperIds: new Set([id])

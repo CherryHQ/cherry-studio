@@ -991,3 +991,12 @@ describe('tool-schema validation mentioning MCP tool ids (#26754)', () => {
     expect(classifyErrorCategory({ text })).toBe('unknown')
   })
 })
+
+describe('HTTP/2 Chromium transport errors', () => {
+  it.each(['net::ERR_HTTP2_PROTOCOL_ERROR', 'net::ERR_HTTP2_PING_FAILED', 'net::ERR_HTTP2_SERVER_REFUSED_STREAM'])(
+    'classifies %s as stream',
+    (text) => {
+      expect(classifyErrorCategory({ text })).toBe('stream')
+    }
+  )
+})

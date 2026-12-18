@@ -11,6 +11,7 @@ import { MockApplicationUtils } from '@test-mocks/main/application'
 import { describe, expect, it, onTestFinished, vi } from 'vitest'
 import * as z from 'zod'
 
+import { buildGenUiView, genUiInputSchema } from '@cherrystudio/gen-ui-protocol'
 import { TasksServerExtension } from '@main/ai/mcp/extensions/tasks'
 import { MCP_ALWAYS_LOAD_META_KEY } from '@main/ai/mcp/mcpToolLoading'
 import { CHERRY_MCP_SERVER } from '@main/ai/toolApproval/builtinToolPolicy'
@@ -20,6 +21,71 @@ import { createDurableMcp } from './durableMcp'
 import { buildPiMcpToolName } from './piMcpExtension'
 
 describe('Durable desktop MCP', () => {
+  const elements = [{ id: 't1', type: 'Text', props: { text: 'test' } }]
+  it.each([
+    ['valid', JSON.stringify(elements), true],
+    ['malformed JSON', 'not json', false],
+    ['non-array JSON', '{}', false],
+    ['unknown prop', JSON.stringify([{ id: 't1', type: 'Text', props: { text: 'test', color: 'red' } }]), false]
+  ])('handles %s encoded render_ui input through native MCP', async (_label, serialized, valid) => {
+    const input = { elements: serialized }
+    const bridge = await createDurableMcp({
+      'cherry-tools': {
+        name: 'cherry-tools',
+        async connect(transport) {
+          const server = new McpServer({ name: 'fixture', version: '1' })
+          server.registerTool(
+            'render_ui',
+            { inputSchema: genUiInputSchema, _meta: { [MCP_ALWAYS_LOAD_META_KEY]: true } },
+            async (args) => ({ content: [{ type: 'text', text: JSON.stringify(args.elements) }] })
+          )
+          return serveStdio(() => server, { transport })
+        }
+      }
+    })
+    const registry = createRegistry()
+    registry.install(bridge.extension)
+    const fake = fauxProvider({ tokensPerSecond: 10000 })
+    fake.setResponses([
+      fauxAssistantMessage(fauxToolCall('mcp__cherry_tools__render_ui', input), { stopReason: 'toolUse' }),
+      fauxAssistantMessage('complete')
+    ])
+    const models = createModels()
+    models.setProvider(fake.provider)
+    const native = await Harness.open(new MemoryStorage(), { registry, models }, BACKGROUND_CONTEXT)
+    try {
+      const root = await native.createConversation(
+        { ownership: { kind: 'ownerless' }, agent: { model: { provider: 'faux', modelId: 'faux-1' } } },
+        BACKGROUND_CONTEXT
+      )
+      const submission = await root.submit({ type: 'input', content: 'render', requestId: 'test' }, BACKGROUND_CONTEXT)
+      native.resume()
+      await submission.wait(BACKGROUND_CONTEXT)
+      const entries = await root.entries({ order: 'ascending' }, 100, undefined, BACKGROUND_CONTEXT)
+      const messages = entries.items.flatMap((entry) => entry.model ?? [])
+      if (!valid) {
+        expect(messages.find((message) => message.role === 'toolResult')).toMatchObject({
+          isError: true,
+          content: [{ type: 'text', text: expect.stringContaining('elements') }]
+        })
+        return
+      }
+      expect(messages.find((message) => message.role === 'toolResult')).toMatchObject({
+        isError: false,
+        content: [{ type: 'text', text: JSON.stringify(elements) }]
+      })
+      const assistant = messages.find((message) => message.role === 'assistant')
+      const call = assistant?.content.find((part) => part.type === 'toolCall')
+      expect(call).toMatchObject({ arguments: input })
+      expect(call?.type === 'toolCall' && buildGenUiView(call.arguments)?.elements.t1.props).toMatchObject({
+        text: 'test'
+      })
+    } finally {
+      await native.close(BACKGROUND_CONTEXT)
+      await bridge.close()
+    }
+  })
+
   // Catches transport-only registration that lists a tool but cannot return its result through the native loop.
   it('executes registered MCP tools and preserves result details and tool replay policy', async () => {
     const bridge = await createDurableMcp({

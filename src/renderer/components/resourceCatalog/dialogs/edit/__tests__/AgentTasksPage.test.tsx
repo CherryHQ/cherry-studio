@@ -190,7 +190,11 @@ describe('AgentTasksPage', () => {
     const confirm = screen.getAllByRole('dialog').at(-1)!
     await user.click(within(confirm).getByRole('button', { name: '删除' }))
     await waitFor(() =>
-      expect(ipcRequest).toHaveBeenCalledWith('ai.agent.task.delete', { agentId: 'agent-1', taskId: 't1' })
+      expect(ipcRequest).toHaveBeenCalledWith('ai.agent.task.delete', {
+        agentId: 'agent-1',
+        taskId: 't1',
+        deleteConversations: false
+      })
     )
   })
 })

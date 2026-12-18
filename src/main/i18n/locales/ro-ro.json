@@ -79,7 +79,7 @@
   "agent.session.workspace_status.outside_root": "Calea spațiului de lucru de sistem se află în afara rădăcinii gestionate a spațiilor de lucru: {{path}}",
   "agent.session.workspace_status.relocation_pending": "Mutarea spațiului de lucru de sistem necesită recuperare: {{path}}",
   "agent.session.workspace_status.unsupported_type": "Tip de spațiu de lucru neacceptat: {{type}}",
-  "agent.task.converted_heartbeat_name": "Bătăi inimii · {{agentName}}",
+  "agent.task.converted_heartbeat_name": "Bătăi inimii pentru {{agentName}}",
   "agent.tools.to_markdown.unsupported_windows_arm64": "to_markdown nu este acceptat pe Windows ARM64 deoarece convertorul de documente inclus nu are o versiune nativă pentru această platformă. Reinstalarea dependențelor nu va rezolva această limitare.",
   "ai.tool_schema.skipped_message": "Gemini nu poate folosi referințele de schemă ale acestor instrumente: {{tools}}. Conversația va continua fără ele.",
   "ai.tool_schema.skipped_title": "Unele instrumente nu sunt disponibile",

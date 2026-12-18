@@ -44,10 +44,10 @@ export const AgentTaskRunReportStateSchema = z.enum(AGENT_TASK_RUN_REPORT_STATES
 export type AgentTaskRunReportState = z.infer<typeof AgentTaskRunReportStateSchema>
 
 /**
- * Run list filters of the scheduled tasks page: `reported` keeps runs that produced a report,
- * `problems` keeps runs that failed, were interrupted or were missed.
+ * Run list filters of the scheduled tasks page: `completed` keeps completed runs whether or not they
+ * sent a message, `problems` keeps runs that failed, were interrupted or were missed.
  */
-export const AGENT_TASK_RUN_FILTERS = ['all', 'reported', 'problems'] as const
+export const AGENT_TASK_RUN_FILTERS = ['all', 'completed', 'problems'] as const
 export const AgentTaskRunFilterSchema = z.enum(AGENT_TASK_RUN_FILTERS)
 export type AgentTaskRunFilter = z.infer<typeof AgentTaskRunFilterSchema>
 

@@ -2,7 +2,9 @@ import { type ComponentProps, type MouseEvent, useId, useMemo } from 'react'
 
 import { Checkbox, Markdown } from '@cherrystudio/ui'
 
+import type { PrRefTarget } from './GitHubPrStackBar'
 import { findMarkdownTaskCheckboxOffset } from './prReviewLogic'
+import { parseGitHubPrUrl } from './prStackLogic'
 
 interface HastPositionPoint {
   readonly line?: number
@@ -90,14 +92,20 @@ function omitHastNode<T extends { node?: unknown }>(props: T): Omit<T, 'node'> {
  */
 export function IssueMarkdownBody({
   content,
+  currentHost,
   onOpenUrl,
+  onOpenPr,
   onToggleTask
 }: {
   readonly content: string
+  /** Active GitHub host for in-app PR links; links targeting a different host open their original URL externally. */
+  readonly currentHost?: string
+  readonly onOpenPr?: (ref: PrRefTarget) => void
   readonly onOpenUrl: (url: string) => void
   readonly onToggleTask?: (checkboxOffset: number, checked: boolean) => void
 }) {
   const id = useId()
+  const normalizedCurrentHost = currentHost?.trim().toLowerCase() || null
   const components = useMemo(
     () => ({
       a: (props: ComponentProps<'a'> & { node?: unknown }) => {
@@ -108,7 +116,14 @@ export function IssueMarkdownBody({
             href={href}
             onClick={(event: MouseEvent<HTMLAnchorElement>) => {
               event.preventDefault()
-              if (href) onOpenUrl(href)
+              if (href) {
+                const pr = onOpenPr && parseGitHubPrUrl(href)
+                if (pr && (!normalizedCurrentHost || pr.host === normalizedCurrentHost)) {
+                  onOpenPr?.(pr)
+                } else {
+                  onOpenUrl(href)
+                }
+              }
             }}>
             {children}
           </a>
@@ -142,7 +157,7 @@ export function IssueMarkdownBody({
         )
       }
     }),
-    [content, onOpenUrl, onToggleTask]
+    [content, normalizedCurrentHost, onOpenPr, onOpenUrl, onToggleTask]
   )
 
   return (

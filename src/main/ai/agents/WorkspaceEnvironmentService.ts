@@ -5,6 +5,7 @@ import { PluginError, PluginErrorCode, type StandardSchemaV1 } from '@cherrystud
 import {
   type AgentWorkspaceProvisioner,
   agentWorkspaceProvisionerToken,
+  type WorkspaceEnvironmentProgress,
   type WorkspaceEnvironmentReleaseOption,
   type WorkspaceEnvironmentReleaseRisk
 } from '@cherrystudio/plugin-sdk/server/agent'
@@ -25,6 +26,7 @@ const logger = loggerService.withContext('WorkspaceEnvironmentService')
 export const WorkspaceEnvironmentErrorCode = {
   PROVISIONER_NOT_FOUND: 'WORKSPACE_ENVIRONMENT_PROVISIONER_NOT_FOUND',
   CANCELLED: 'WORKSPACE_ENVIRONMENT_CANCELLED',
+  ROLLBACK_FAILED: 'WORKSPACE_ENVIRONMENT_ROLLBACK_FAILED',
   IN_USE: 'WORKSPACE_ENVIRONMENT_IN_USE',
   RELEASE_RISKS: 'WORKSPACE_ENVIRONMENT_RELEASE_RISKS'
 } as const
@@ -182,11 +184,14 @@ export class WorkspaceEnvironmentService {
   }
 
   /** Concurrent calls with the same `operationId` share one provisioning run. */
-  createSession(input: CreateWorkspaceEnvironmentSessionInput): Promise<AgentSessionEntity> {
+  createSession(
+    input: CreateWorkspaceEnvironmentSessionInput,
+    onProgress?: (progress: WorkspaceEnvironmentProgress) => void
+  ): Promise<AgentSessionEntity> {
     const existing = this.operations.get(input.operationId)
     if (existing) return existing.result
     const controller = new AbortController()
-    const result = this.runCreateSession(input, controller.signal).finally(() =>
+    const result = this.runCreateSession(input, controller.signal, onProgress).finally(() =>
       this.operations.delete(input.operationId)
     )
     this.operations.set(input.operationId, { controller, result })
@@ -349,7 +354,8 @@ export class WorkspaceEnvironmentService {
 
   private async runCreateSession(
     input: CreateWorkspaceEnvironmentSessionInput,
-    signal: AbortSignal
+    signal: AbortSignal,
+    onProgress?: (progress: WorkspaceEnvironmentProgress) => void
   ): Promise<AgentSessionEntity> {
     const workspace = agentWorkspaceService.getById(input.workspaceId)
     if (input.sessionId) {
@@ -385,10 +391,12 @@ export class WorkspaceEnvironmentService {
               {
                 parentPath: workspace.path,
                 options: options.value,
-                onProgress: (progress) =>
-                  application
-                    .get('IpcApiService')
-                    .broadcast('agent.workspace.environment.progress', { operationId: input.operationId, progress })
+                onProgress:
+                  onProgress ??
+                  ((progress) =>
+                    application
+                      .get('IpcApiService')
+                      .broadcast('agent.workspace.environment.progress', { operationId: input.operationId, progress }))
               },
               ctx
             )
@@ -417,6 +425,7 @@ export class WorkspaceEnvironmentService {
               )
             } catch (error) {
               logger.error(`Rollback of provisioned workspace environment ${provisioned.path} failed`, error as Error)
+              throw new IpcError(WorkspaceEnvironmentErrorCode.ROLLBACK_FAILED, 'Workspace environment cleanup failed')
             }
           }
           if (signal.aborted) {
