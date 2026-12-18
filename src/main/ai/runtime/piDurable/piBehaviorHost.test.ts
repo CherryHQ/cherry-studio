@@ -112,11 +112,7 @@ describe('Pi behavior host model lookup', () => {
         additionalReadOnlyRoots: [],
         getInteractionState: () => ({ currentTurn: 'interactive', userResponse: 'stream' }),
         getPermissionMode: () => 'default',
-        isDisabled: () => false,
-        autoApprovedTools: new Set(),
-        approvalRequiredTools: new Set(),
-        nonBypassableApprovalTools: new Set(),
-        delegationTools: new Set()
+        isDisabled: () => false
       },
       usageSessionId: async () => 'usage',
       toolCallIdentity: async () => ({ toolCallId: 'call' }),
@@ -191,11 +187,7 @@ describe('Pi approval identity', () => {
           additionalReadOnlyRoots: [],
           getPermissionMode: () => 'default',
           getInteractionState: () => ({ currentTurn: 'interactive', userResponse: 'stream' }),
-          isDisabled: () => false,
-          autoApprovedTools: new Set(),
-          approvalRequiredTools: new Set(),
-          nonBypassableApprovalTools: new Set(),
-          delegationTools: new Set()
+          isDisabled: () => false
         },
         toolCallIdentity: async () => ({ toolCallId: `${sessionId}-call` }),
         emit: (event: AgentRuntimeEvent) => {
@@ -236,11 +228,7 @@ describe('Pi approval identity', () => {
         additionalReadOnlyRoots: [],
         getPermissionMode: () => 'default',
         getInteractionState: () => ({ currentTurn: 'interactive', userResponse: 'stream' }),
-        isDisabled: () => false,
-        autoApprovedTools: new Set(),
-        approvalRequiredTools: new Set(),
-        nonBypassableApprovalTools: new Set(),
-        delegationTools: new Set()
+        isDisabled: () => false
       },
       toolCallIdentity: async () => ({ toolCallId: 'call' }),
       emit: (event: AgentRuntimeEvent) => {

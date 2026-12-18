@@ -46,14 +46,6 @@ import {
 } from '@main/ai/runtime/agentSessionWorkspace'
 import { isAutomationSkillAvailable } from '@main/ai/skills/automationSkills'
 import { skillService } from '@main/ai/skills/SkillService'
-import {
-  CHERRY_MCP_SERVER,
-  findBuiltinToolPolicy,
-  listBuiltinToolPolicies,
-  resolveDelegationApproval,
-  resolveMcpSkillToolAccess,
-  toMcpRuntimeName
-} from '@main/ai/toolApproval/builtinToolPolicy'
 import { checkCommand, commandContextChangedReason } from '@main/ai/toolApproval/commandPolicy'
 import { detectGlobalInstall } from '@main/ai/toolApproval/dependencyGuard'
 import { resolveSandbox } from '@main/ai/toolApproval/sandboxPolicy'
@@ -66,6 +58,7 @@ import { t } from '@main/i18n'
 import { automationPreferences, genUiPlugin, enabledRoleSkills } from '@main/services/plugins/builtinAgentPlugins'
 import { AGENT_RUNTIME_CAPABILITIES } from '@shared/ai/agentRuntimeCapabilities'
 import { claudeToolRequiresUserInteraction } from '@shared/ai/claudecode/toolRegistry'
+import { CHERRY_MCP_SERVER, buildRawMcpToolName } from '@shared/ai/tools/cherryToolIdentity'
 import type { AgentEntity } from '@shared/data/api/schemas/agents'
 import { type AgentSessionEntity, getSessionWorkingDirectory } from '@shared/data/api/schemas/agentSessions'
 import type { AgentWorkspaceType } from '@shared/data/api/schemas/agentWorkspaces'
@@ -83,9 +76,10 @@ import {
   resolveClaudeExecutablePath,
   resolveRequestedOutputTokens
 } from './environment'
-import { CLAUDE_TOOL_GUARD_RULES } from './guardRules'
 import {
-  approvalRequiredRuntimeNames,
+  CLAUDE_TOOL_GUARD_RULES,
+  claudeMcpAccess,
+  claudeMcpToolNames,
   ASK_USER_QUESTION_TOOL_NAME,
   CLAUDE_FILE_WRITE_TOOLS,
   FILE_WRITE_PLAN_DENIAL,
@@ -579,19 +573,11 @@ async function buildToolPermissions(
   // Raw session context for tool enable-predicates (worktree tools need a .git dir).
   const cwd = session.environment?.path ?? session.workspace?.path
   const conditionContext: ClaudeToolContext | undefined = cwd ? { cwd } : undefined
-  const approvalRequiredTools = approvalRequiredRuntimeNames(mountedServers)
+  const { auto, prompt } = claudeMcpToolNames(mountedServers)
 
   const toolPolicySnapshot = await sessionState().ensureToolPolicySnapshot(session.id, agent, {
-    // cherry-tools is injected for every session. Auto-allowing these explicit tools (no per-call
-    // approval) is a deliberate decision (matches feat/chat-page): the READ tools have no side
-    // effects in the main process — web_search/web_fetch read the network,
-    // kb_search/kb_read/kb_list read the user's knowledge bases, report_artifacts only records a
-    // declaration. The autonomy tools (cron/notify/config) also stay auto-approved — they were
-    // blanket-allowed as the standalone `cherry` server before the merge. Keep this an explicit
-    // allowlist so a future cherry-tools addition does not become auto-approved by prefix.
-    autoAllowRuntimeNames: listBuiltinToolPolicies({ approval: 'auto', mountedServers }).map(toMcpRuntimeName),
-    // Side-effecting and local-data-reading built-in tools must still prompt for approval.
-    autoAllowRuntimeNameExceptions: approvalRequiredTools,
+    autoAllowRuntimeNames: auto,
+    autoAllowRuntimeNameExceptions: prompt,
     conditionContext
   })
 
@@ -613,7 +599,7 @@ async function buildToolPermissions(
     const finalizeEvaluation = (
       snapshot: ToolPolicySnapshot,
       permissionMode: ReturnType<ToolPolicySnapshot['getPermissionMode']>,
-      skillAccess: ReturnType<typeof resolveMcpSkillToolAccess>,
+      mcpAccess: ReturnType<typeof claudeMcpAccess>,
       checkShell: (command: string, mode: typeof permissionMode) => ReturnType<typeof checkCommand>,
       commandPolicy: Awaited<ReturnType<typeof checkCommand>> | undefined,
       installApprovalHolds: boolean,
@@ -635,25 +621,20 @@ async function buildToolPermissions(
         }
       }
       const commandRequiresApproval = guard?.effect === 'ask'
-      const policy = findBuiltinToolPolicy(toolName, mountedServers, input)
-      const delegationApproval =
-        policy?.approval === 'delegation'
-          ? resolveDelegationApproval(snapshot.getPermissionMode(), interactionState)
-          : undefined
-      if (delegationApproval === 'deny') {
+      if (
+        mcpAccess?.interactiveOnly &&
+        (interactionState.currentTurn === 'headless' || interactionState.userResponse === 'unavailable')
+      ) {
         return {
           kind: 'deny' as const,
           result: { behavior: 'deny', message: HEADLESS_INTERACTIVE_TOOL_DENIAL } satisfies PermissionResult
         }
       }
-      // Ordinary delegation is approved by PreToolUse. Reaching this callback means the SDK still
-      // requires a user decision, even when matchedAskRule is absent.
       const approvalHoldsInThisMode =
         commandRequiresApproval ||
         installApprovalHolds ||
-        policy?.approval === 'delegation' ||
-        (policy?.approval === 'required' &&
-          !(snapshot.getPermissionMode() === 'bypassPermissions' && policy.bypassApproval === 'lift'))
+        (mcpAccess !== undefined && opts.matchedAskRule !== undefined) ||
+        (mcpAccess?.approval === 'prompt' && permissionMode !== 'bypassPermissions')
       const requiresInteractiveResponder = claudeToolRequiresUserInteraction(toolName) || approvalHoldsInThisMode
       if (requiresInteractiveResponder && interactionState.userResponse === 'unavailable') {
         return {
@@ -666,9 +647,9 @@ async function buildToolPermissions(
       }
 
       const access =
-        skillAccess && permissionMode === 'bypassPermissions'
+        mcpAccess && permissionMode === 'bypassPermissions'
           ? { approval: 'auto' }
-          : (skillAccess ?? snapshot.resolve(toolName))
+          : (mcpAccess ?? snapshot.resolve(toolName))
       // Mirror PreToolUse's `auto` shell allow when snapshot.resolve() does not auto-allow shell
       // tools, so safe Bash/PowerShell calls allow or settle on mode switch while keeping holds.
       const autoModeShellAllow =
@@ -679,8 +660,7 @@ async function buildToolPermissions(
       if (
         toolName !== ASK_USER_QUESTION_TOOL_NAME &&
         !approvalHoldsInThisMode &&
-        (policy?.approval === 'auto' ||
-          (access?.approval === 'auto' && !(escalatedFromAcceptEdits && permissionMode === 'acceptEdits')) ||
+        ((access?.approval === 'auto' && !(escalatedFromAcceptEdits && permissionMode === 'acceptEdits')) ||
           autoModeShellAllow)
       ) {
         return { kind: 'allow' as const, result: { behavior: 'allow', updatedInput: input } satisfies PermissionResult }
@@ -758,20 +738,17 @@ async function buildToolPermissions(
           result: { behavior: 'deny', message: FILE_WRITE_PLAN_DENIAL } satisfies PermissionResult
         }
       }
-      const skillAccess = resolveMcpSkillToolAccess(toolName, input)
-      if (skillAccess?.enabled === false) {
+      const mcpAccess = claudeMcpAccess(toolName, mountedServers, input)
+      if (mcpAccess?.enabled === false) {
         return {
           kind: 'deny' as const,
-          result: { behavior: 'deny', message: 'This MCP skill is disabled.' } satisfies PermissionResult
+          result: { behavior: 'deny', message: 'This MCP tool is disabled.' } satisfies PermissionResult
         }
       }
       const dialect = shellToolDialect(toolName)
       const checkShell = (command: string, mode: typeof permissionMode) =>
         checkCommand({ command, dialect: dialect ?? 'bash', cwd, builtinRole, permissionMode: mode })
-      // Busy-session enqueue/steer cannot rebuild a connection's baked policy, so enforce the per-turn
-      // no-responder denial at fire time too. It mirrors the guard table's headless rules — Full Access
-      // lifts it for `bypassApproval: 'lift'` tools — instead of relying on the SDK skipping
-      // `canUseTool` under bypassPermissions.
+      // Attendance can change without rebuilding the session.
       const interactionState = application.get('AgentSessionRuntimeService').getInteractionState(session.id)
       const evaluateGuards = () =>
         evaluateToolGuards(CLAUDE_TOOL_GUARD_RULES, {
@@ -780,6 +757,7 @@ async function buildToolPermissions(
           permissionMode,
           builtinRole,
           mountedServers,
+          mcpAccess,
           pluginDirectories,
           cwd,
           agentDataPath,
@@ -802,7 +780,7 @@ async function buildToolPermissions(
           return finalizeEvaluation(
             snapshot,
             permissionMode,
-            skillAccess,
+            mcpAccess,
             checkShell,
             commandPolicy,
             installApprovalHolds,
@@ -814,23 +792,14 @@ async function buildToolPermissions(
 
       if (CLAUDE_FILE_WRITE_TOOLS.has(toolName)) {
         return evaluateGuards().then((guard) =>
-          finalizeEvaluation(
-            snapshot,
-            permissionMode,
-            skillAccess,
-            checkShell,
-            undefined,
-            false,
-            interactionState,
-            guard
-          )
+          finalizeEvaluation(snapshot, permissionMode, mcpAccess, checkShell, undefined, false, interactionState, guard)
         )
       }
 
       return finalizeEvaluation(
         snapshot,
         permissionMode,
-        skillAccess,
+        mcpAccess,
         checkShell,
         undefined,
         false,
@@ -1051,7 +1020,7 @@ export function buildClaudeAgentPrompt({
   instructionsSlot?: string
 }) {
   const { allowsTool } = resolveAgentMcpToolExposure(agent, { channelLinked, genUiEnabled })
-  const genUiName = toMcpRuntimeName({ serverName: CHERRY_MCP_SERVER.CHERRY_TOOLS, toolName: GEN_UI_TOOL_NAME })
+  const genUiName = buildRawMcpToolName(CHERRY_MCP_SERVER.CHERRY_TOOLS, GEN_UI_TOOL_NAME)
   const customBaseContext = [
     '## Current Workspace',
     `Current working directory: ${JSON.stringify(cwd)}`,
@@ -1064,12 +1033,9 @@ export function buildClaudeAgentPrompt({
     agent,
     channelLinked,
     nativeMcpInstructions,
-    memoryAvailable: !isToolDisallowed(
-      toMcpRuntimeName({ serverName: CHERRY_MCP_SERVER.AGENT_MEMORY, toolName: 'memory' }),
-      disallowedTools
-    ),
+    memoryAvailable: !isToolDisallowed(buildRawMcpToolName(CHERRY_MCP_SERVER.AGENT_MEMORY, 'memory'), disallowedTools),
     referenceTool(server, tool) {
-      const name = toMcpRuntimeName({ serverName: server, toolName: tool })
+      const name = buildRawMcpToolName(server, tool)
       return allowsTool(server, tool) && !isToolDisallowed(name, disallowedTools) ? `\`${name}\`` : undefined
     },
     genUiTool:
@@ -1107,9 +1073,7 @@ export function adjustAllowedToolsForMcp(
   mountedServers: ReadonlySet<string>,
   disallowedTools: readonly string[]
 ): string[] {
-  return listBuiltinToolPolicies({ approval: 'auto', mountedServers })
-    .map(toMcpRuntimeName)
-    .filter((toolName) => !isToolDisallowed(toolName, disallowedTools))
+  return claudeMcpToolNames(mountedServers).auto.filter((toolName) => !isToolDisallowed(toolName, disallowedTools))
 }
 
 function getSettingSources(provider: Provider): Array<'user' | 'project' | 'local'> {

@@ -16,7 +16,7 @@ Office 通过全局技能同步分发。每个 Cherry 工具服务器都会注�
 
 浏览器控制、电脑控制和 Gen UI 各自沿用原设置中的开关。插件页和设置页读写同一条偏好，已有用户选择继续生效。浏览器和电脑控制共享 automation 服务器，分别声明各自的技能和工具组。Gen UI 仍由会话和渠道条件决定是否提供。
 
-内置插件和外部插件共用 `plugin` 与 `plugin_component`。仅外部安装包有 `plugin_installation` 记录。每个 MCP 组件拥有独立的逻辑服务器 ID，共享会话传输时仍按该 ID 和工具名保存 `mcp_tool`。McpToolService 合并声明默认值和用户选择，DataApi 按工具名返回 toolSettings。标题、描述和参数结构来自工具发现。会话工具不会作为外部连接再次挂载。未发布的两个插件偏好键直接移除。
+内置插件和外部插件共用 `plugin` 与 `plugin_component`。仅外部安装包有 `plugin_installation` 记录。每个 MCP 组件拥有独立的逻辑服务器 ID，共享会话传输时仍按该 ID 和工具名保存 `mcp_tool`。McpToolService 合并声明默认值和用户选择，DataApi 按工具名返回 toolSettings。标题、描述和参数结构来自工具发现。会话工具不会作为外部连接再次挂载。未发布的两个插件偏好键直接移除。Claude 和 Pi 从实际挂载的工具读取审批设置。普通工具关闭自动审批后，智能审批模式也需要确认。完全访问模式可跳过确认，交互状态和资源授权仍然独立生效。
 
 ## Alternatives considered
 
@@ -47,6 +47,6 @@ Office 通过全局技能同步分发。每个 Cherry 工具服务器都会注�
 - AC17 — `registerBuiltinTools, cherryAutonomyTools` — 每个内置插件声明自己的技能、工具和适配器。宿主按声明注册，共享的 config 和自动化工具只注册一次。保留工具身份、请求权限和既有资源路径。
 - AC18 — `PluginsSettings, Electron` — 插件详情支持分别停用内置技能、MCP 组件和工具。保留子项偏好，外部插件仍使用已安装服务器的设置。
 - AC19 — `cherryBuiltinTools, cherryAutonomyTools, automationRepl` — 关闭工具后，后续回合不展示相关工具和指导，旧连接也无法调用。共享 config 和自动化服务保留其他插件的授权范围。
-- AC20 — `builtinToolPolicy, registerBuiltinTools` — 工具可双向切换自动审批，保留数据访问范围和无人值守授权限制。
+- AC20 — `McpAccessService, registerBuiltinTools` — 工具可双向切换自动审批，保留数据访问范围和无人值守授权限制。
 - AC21 — `BuiltinPluginService` — 内置插件和组件使用 SQLite 保存用户修改。预设更新保留覆盖，恢复默认后继承新值。
 - AC22 — `McpServerService, PluginsSettings` — 内置和外部 MCP 使用统一的工具访问接口。保留已发布版本的外部工具配置，内置工具不重复挂载。

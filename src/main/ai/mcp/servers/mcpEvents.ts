@@ -86,7 +86,7 @@ async function watchMcpEvent(
           type: 'text',
           text: JSON.stringify({
             ok: false,
-            error: 'Creating dynamic MCP event subscriptions requires an interactive user turn with explicit approval.'
+            error: 'Creating dynamic MCP event subscriptions requires an interactive user turn.'
           })
         }
       ]
@@ -150,7 +150,7 @@ export function registerMcpEvents(server: McpServer, ctx: AutonomyToolsContext) 
     {
       title: 'Subscribe to MCP events',
       description:
-        'Subscribe to an MCP event type (push/poll). Requires interactive user approval; wakes the Session or runs as a standing trigger.',
+        'Subscribe to an MCP event type (push/poll). Requires an interactive turn. Wakes the Session or runs as a standing trigger.',
       inputSchema: McpEventsWatchInputSchema
     },
     async (args) => {

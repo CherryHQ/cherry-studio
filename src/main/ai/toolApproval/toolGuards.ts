@@ -16,6 +16,7 @@
 
 import { loggerService } from '@logger'
 import { t } from '@main/i18n'
+import type { McpSourceToolAccess } from '@shared/ai/tools/mcpSourcePolicy'
 import type { AgentPermissionMode } from '@shared/data/api/schemas/agents'
 
 const logger = loggerService.withContext('ClaudeCodeToolGuards')
@@ -35,6 +36,7 @@ export interface ToolGuardContext {
   readonly builtinRole: string | undefined
   /** Cherry-owned MCP servers mounted for this session (not role-derivable). */
   readonly mountedServers: ReadonlySet<string>
+  readonly mcpAccess?: McpSourceToolAccess & { interactiveOnly?: boolean }
   /** Loaded plugin directories by manifest name, for conditions that resolve plugin-owned files. */
   readonly pluginDirectories: ReadonlyMap<string, string>
   readonly cwd: string

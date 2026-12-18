@@ -32,6 +32,6 @@ export function buildAgentConfigInstructions(
   ].filter(Boolean)
 
   if (!instructions.length) return undefined
-  const text = `## Creating and configuring Agents and Assistants\n\n${instructions.join('\n')}\nUse these exact argument names; \`?\` marks an optional one. The user approves each creation or settings change.`
+  const text = `## Creating and configuring Agents and Assistants\n\n${instructions.join('\n')}\nUse these exact argument names; \`?\` marks an optional one.`
   return toolCallHint ? `${text}\n\n${toolCallHint}` : text
 }

@@ -730,7 +730,7 @@ ${Object.values(APPLY_SETTING_REGISTRY)
       {
         title: 'Update agent',
         description:
-          'Change the settings of a user-created Agent when the user asks to edit one. Find its ID with agent_list and pass only the fields to change; the user approves every call. Built-in Agents are refused.',
+          'Change the settings of a user-created Agent when the user asks to edit one. Find its ID with agent_list and pass only the fields to change. Built-in Agents are refused.',
         inputSchema: UpdateAgentToolInputSchema,
         outputSchema: AgentConfigToolOutputSchema
       },

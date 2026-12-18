@@ -2,12 +2,12 @@ import type { AgentChange } from '@earendil-works/pi-durable'
 
 import { application } from '@application'
 import { isGenUiToolName } from '@cherrystudio/gen-ui-protocol'
+import { sessionToolAccess } from '@data/services/McpAccessService'
 import { mcpServerService } from '@data/services/McpServerService'
 import { providerService } from '@data/services/ProviderService'
 import { ensureAgentDataDirectory } from '@main/ai/agents/agentDataDirectory'
 import { resolveAgentCapabilities, resolveMountedMcpServers } from '@main/ai/agents/builtin/builtinAgentCapabilities'
 import { outboundMediaBudgetFor, upstreamBodyLimit } from '@main/ai/messages/outboundMediaBudget'
-import { listBuiltinToolPolicies } from '@main/ai/toolApproval/builtinToolPolicy'
 import { resolveKnowledgeBaseScope } from '@main/ai/utils/knowledgeScope'
 import { automationPreferences, genUiPlugin } from '@main/services/plugins/builtinAgentPlugins'
 import { autoDiscoverGitBash } from '@main/utils/commandResolver'
@@ -15,7 +15,7 @@ import { buildMcpToolWireId } from '@main/utils/mcpToolId'
 import { getPathFromEnvironment, getShellEnv } from '@main/utils/shellEnv'
 import { buildAgentSessionTopicId } from '@shared/ai/agentSessionTopic'
 import { normalizePiDisabledToolId } from '@shared/ai/piBuiltinTools'
-import { isMcpToolForcePromptBySource } from '@shared/ai/tools/mcpSourcePolicy'
+import { resolveMcpSourceToolAccess } from '@shared/ai/tools/mcpSourcePolicy'
 import { getSessionWorkingDirectory } from '@shared/data/api/schemas/agentSessions'
 import { isUniqueModelId } from '@shared/data/types/model'
 import { formatGatewayModelId } from '@shared/utils/apiGateway'
@@ -31,7 +31,7 @@ import { buildDurablePrompt } from './durablePrompt'
 import { type DurableSandbox, prepareDurableSandbox } from './durableSandbox'
 import { withDurableShellTimeout } from './durableShellTimeout'
 import { capturePiConnectionSnapshot } from './piConnectionSignature'
-import { buildPiMcpToolName, isPiToolDisabled, resolvePiDisabledTools } from './piMcpExtension'
+import { isPiToolDisabled, resolvePiDisabledTools } from './piMcpExtension'
 import { loadPiSdk } from './piSdk'
 import { buildPiLoginPathPrefix, mergePiShellExecutionEnv } from './piShell'
 import { taskRunResultHooks } from './taskRunResultHooks'
@@ -72,13 +72,6 @@ export async function prepareDurableDesktop(
     ...automationPreferences(),
     channelLinked: snapshot.linkedChannel !== null
   })
-  const mountedPolicies = listBuiltinToolPolicies({ mountedServers })
-  const policies = (approval: string, enforce = false) =>
-    new Set(
-      mountedPolicies
-        .filter((policy) => policy.approval === approval && (!enforce || policy.bypassApproval === 'enforce'))
-        .map((policy) => buildPiMcpToolName(policy.serverName, policy.toolName))
-    )
   const [
     native,
     tools,
@@ -151,11 +144,13 @@ export async function prepareDurableDesktop(
       shellEnv
     })
     const isDisabled = (name: string) => isPiToolDisabled(disabled, name, mcp.metadata.get(name))
-    const getExternalMcpApproval = (toolName: string): 'auto' | 'prompt' | undefined => {
+    const getMcpAccess = (toolName: string, input: Readonly<Record<string, unknown>>) => {
       const meta = mcp.metadata.get(toolName)
       if (!meta) return undefined
       const snapshotServer = snapshot.mcpServerSnapshots.get(meta.serverName)
-      if (!snapshotServer || snapshotServer.id !== meta.serverId) return undefined
+      if (!snapshotServer || snapshotServer.id !== meta.serverId) {
+        return mountedServers.has(meta.serverId) ? sessionToolAccess(meta.serverId, meta.name, input) : undefined
+      }
       let server = snapshotServer
       try {
         server = mcpServerService.getById(snapshotServer.id)
@@ -163,12 +158,13 @@ export async function prepareDurableDesktop(
         // Last-known policy: keep the snapshot's rule if the row is missing or unreadable mid-turn.
         server = snapshotServer
       }
-      return isMcpToolForcePromptBySource(server, {
-        id: buildMcpToolWireId({ serverId: server.id, serverName: server.name, toolName: meta.name }),
-        name: meta.name
-      })
-        ? 'prompt'
-        : 'auto'
+      return {
+        ...resolveMcpSourceToolAccess(server, {
+          id: buildMcpToolWireId({ serverId: server.id, serverName: server.name, toolName: meta.name }),
+          name: meta.name
+        }),
+        external: true
+      }
     }
     const registry = native.createRegistry()
     const coding = tools.createCodingTools({ images: await images.createNodePhotonImages() })
@@ -317,12 +313,8 @@ export async function prepareDurableDesktop(
         builtinRole: agent.configuration?.builtin_role,
         sandboxed: sandbox !== undefined,
         isDisabled,
-        getExternalMcpApproval,
-        additionalReadOnlyRoots: [...prompt.skillPaths, application.getPath('feature.agents.outputs')],
-        autoApprovedTools: policies('auto'),
-        approvalRequiredTools: policies('required'),
-        nonBypassableApprovalTools: policies('required', true),
-        delegationTools: policies('delegation')
+        getMcpAccess,
+        additionalReadOnlyRoots: [...prompt.skillPaths, application.getPath('feature.agents.outputs')]
       },
       async reconcile(next: AgentRuntimeConnectInput, active: boolean) {
         if (!isUniqueModelId(next.modelId)) throw new Error('Provider model required')

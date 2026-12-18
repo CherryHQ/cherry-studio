@@ -16,7 +16,7 @@ Upgrades reuse skill rows and per-agent choices. Owner and component preferences
 
 Browser control, Computer Use and Gen UI each retain their existing setting. The plugin catalog and settings pages read and write the same preference so upgrades preserve user choices. Browser and computer control share the automation server and declare separate skills and tool groups. Gen UI remains subject to session and channel restrictions.
 
-Bundled and external plugins share `plugin` and `plugin_component`. Only installed packages have a `plugin_installation` record. Each MCP component owns a logical server ID. The `mcp_tool` key pairs this ID with the tool name even when two components share a session transport. McpToolService merges defaults with user choices. DataApi exposes toolSettings keyed by tool name. Discovery supplies titles, descriptions and schemas. Session tools stay out of the external connection list. Drop the two unreleased plugin preference keys.
+Bundled and external plugins share `plugin` and `plugin_component`. Only installed packages have a `plugin_installation` record. Each MCP component owns a logical server ID. The `mcp_tool` key pairs this ID with the tool name even when two components share a session transport. McpToolService merges defaults with user choices. DataApi exposes toolSettings keyed by tool name. Discovery supplies titles, descriptions and schemas. Session tools stay out of the external connection list. Drop the two unreleased plugin preference keys. Claude and Pi read approval choices for mounted tools. Smart Approval respects manual approval. Full Access lifts ordinary prompts. Interaction requirements and resource authorization apply independently.
 
 ## Alternatives considered
 
@@ -47,6 +47,6 @@ The catalog and runtimes share component declarations. The host loads trusted fa
 - AC17 — `registerBuiltinTools, cherryAutonomyTools` — Each built-in declares its skills, tools and adapters. The host registers shared config and automation providers once, preserving tool identities, request authorization and resource paths.
 - AC18 — `PluginsSettings, Electron` — Plugin details independently disable bundled skills, MCP components and tools while retaining child preferences. External plugins keep installed server settings.
 - AC19 — `cherryBuiltinTools, cherryAutonomyTools, automationRepl` — Subsequent turns omit disabled tools and their guidance. Existing connections refuse disabled calls. Shared config and automation retain the other plugin’s authorized scope.
-- AC20 — `builtinToolPolicy, registerBuiltinTools` — Users can switch tool auto-approval in either direction while data scope and unattended authorization still apply.
+- AC20 — `McpAccessService, registerBuiltinTools` — Users can switch tool auto-approval in either direction while data scope and unattended authorization still apply.
 - AC21 — `BuiltinPluginService` — SQLite persists built-in plugin and component choices. Overrides survive preset updates and reset restores inheritance.
 - AC22 — `McpServerService, PluginsSettings` — Built-in and external MCP share a tool access API. Existing external settings survive and built-in tools mount once.

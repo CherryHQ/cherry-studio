@@ -11,6 +11,12 @@ export type McpSourceToolAccess = {
   approval: 'auto' | 'prompt'
 }
 
+export const remoteSkillTools = {
+  list: 'list_mcp_skills',
+  load: 'load_mcp_skill',
+  read: 'read_mcp_skill_file'
+} as const
+
 export function resolveMcpSourceSkillAccess(server: McpServer, skillUri: string): McpSourceToolAccess {
   const permission = server.skillPermissions?.[skillUri] ?? 'prompt'
   return { enabled: permission !== 'disabled', approval: permission === 'auto' ? 'auto' : 'prompt' }

@@ -24,7 +24,6 @@ const host = (patch: Partial<ApprovalHostFacts> = {}): ApprovalHostFacts => ({
   disabled: false,
   autoApproved: false,
   approvalRequired: false,
-  nonBypassable: false,
   withinAllowedRoots: true,
   destructive: false,
   ...patch
@@ -54,7 +53,6 @@ describe('approval decisions (D34)', () => {
       reason: PLAN_BLOCK
     })
     expect(decide('external', { ...facts, approvalRequired: true }, 'default', 'unavailable')).toBe('block')
-    expect(decide('external', { ...facts, nonBypassable: true }, 'bypassPermissions', 'unavailable')).toBe('block')
     expect(decide('write', { ...facts, category: 'edit', withinAllowedRoots: false }, 'default', 'unavailable')).toBe(
       'block'
     )
@@ -78,12 +76,11 @@ describe('approval decisions (D34)', () => {
     }
   )
 
-  // Catches full access lifting a block that holds in every mode (P1–P3), or a non-bypassable tool's approval.
+  // Catches full access lifting a block that holds in every mode (P1–P3).
   it('blocks disabled tools and SQLite writes in every mode', () => {
     expect(decide('x', { disabled: true }, 'bypassPermissions')).toBe('block')
     expect(decide('x', { sqliteGuard: 'protected' }, 'bypassPermissions')).toBe('block')
     expect(decide('x', {}, 'bypassPermissions')).toBe('allow')
-    expect(decide('x', { nonBypassable: true }, 'bypassPermissions')).toBe('ask')
   })
 
   // Catches installs escaping approvals via auto mode, child bypass, or a missing responder.
@@ -157,11 +154,14 @@ describe('approval decisions (D34)', () => {
         decideApproval(gateCall(tool), { ...facts, sqliteGuard: 'protected' }, 'bypassPermissions', 'stream', undefined)
       ).toEqual({ kind: 'block', reason: 'protected' })
       expect(
-        decideApproval(gateCall(tool), { ...facts, nonBypassable: true }, 'bypassPermissions', 'unavailable', undefined)
-      ).toEqual({
-        kind: 'block',
-        reason: 'This tool always requires user approval and cannot run unattended. Retry interactively.'
-      })
+        decideApproval(
+          gateCall(tool),
+          { ...facts, mandatoryBlock: 'unavailable' },
+          'bypassPermissions',
+          'unavailable',
+          undefined
+        )
+      ).toEqual({ kind: 'block', reason: 'unavailable' })
     })
 
     it.each(['default', 'acceptEdits', 'auto', 'plan', 'bypassPermissions'] as const)(
@@ -180,20 +180,10 @@ describe('approval decisions (D34)', () => {
     )
   })
 
-  // Catches unattended delegation escaping Full Access, or interactive delegation bypassing an active plan.
-  it('keeps delegation interactive and subject to the plan gate', () => {
-    for (const mode of ['default', 'acceptEdits', 'auto', 'bypassPermissions', 'plan'] as const) {
-      expect(decide('delegate', { delegation: 'unattended' }, mode)).toBe('block')
-      expect(
-        decideApproval(gateCall('delegate'), host({ delegation: 'interactive' }), mode, 'stream', {
-          active: true,
-          at: 1
-        }).kind
-      ).toBe('block')
+  it('keeps host authorization independent of approval and plan mode', () => {
+    for (const mode of ['default', 'auto', 'acceptEdits', 'plan', 'bypassPermissions'] as const) {
+      expect(decide('tool', { autoApproved: true, mandatoryBlock: 'unattended' }, mode)).toBe('block')
     }
-    expect(decide('delegate', { delegation: 'interactive' }, 'auto')).toBe('allow')
-    expect(decide('delegate', { delegation: 'interactive' }, 'bypassPermissions')).toBe('allow')
-    expect(decide('delegate', { delegation: 'interactive' }, 'default')).toBe('ask')
   })
 
   // Catches a mode that auto-approves a path outside the allowed roots, or gates reads inside them.

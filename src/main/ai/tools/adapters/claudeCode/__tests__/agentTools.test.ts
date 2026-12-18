@@ -8,7 +8,7 @@
 
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { listBuiltinToolPolicies, toMcpRuntimeName } from '@main/ai/toolApproval/builtinToolPolicy'
+import { claudeMcpToolNames } from '@main/ai/runtime/claudeCode/guardRules'
 import type { AgentEntity } from '@shared/data/api/schemas/agents'
 
 const mocks = vi.hoisted(() => ({
@@ -252,11 +252,8 @@ describe('createClaudeAgentToolPolicySnapshot — production approval-gate wirin
 
   const CHERRY_ONLY_SERVERS: ReadonlySet<string> = new Set(['cherry-tools'])
   // Drive the snapshot with the same derived values settingsBuilder supplies in production.
-  const cherryPolicies = listBuiltinToolPolicies({ mountedServers: CHERRY_ONLY_SERVERS }).filter(
-    (entry) => entry.serverName === 'cherry-tools'
-  )
-  const autoApprovedRuntimeNames = cherryPolicies.filter((entry) => entry.approval === 'auto').map(toMcpRuntimeName)
-  const approvalRequiredRuntimeNames = cherryPolicies.filter((entry) => entry.approval !== 'auto').map(toMcpRuntimeName)
+  const { auto: autoApprovedRuntimeNames, prompt: approvalRequiredRuntimeNames } =
+    claudeMcpToolNames(CHERRY_ONLY_SERVERS)
   const productionOptions = {
     autoAllowRuntimeNames: autoApprovedRuntimeNames,
     autoAllowRuntimeNamePrefixes: [],

@@ -12,7 +12,6 @@ export type ApprovalHostFacts = {
   readonly allowUnattended?: boolean
   readonly autoApproved: boolean
   readonly approvalRequired: boolean
-  readonly nonBypassable: boolean
   readonly withinAllowedRoots: boolean
   /** Why the SQLite guard blocks this call, when it does. */
   readonly sqliteGuard?: string
@@ -38,8 +37,6 @@ export type ApprovalHostFacts = {
     readonly context: string
     readonly changedReason: string
   }
-  /** Cross-session delegation must originate in an interactive turn, even under full access. */
-  readonly delegation?: 'interactive' | 'unattended'
   /** Host-supplied denial reason when an approval-bound call cannot run unattended. */
   readonly unattendedReason?: string
 }

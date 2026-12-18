@@ -98,10 +98,6 @@ export function decideApproval(
   if (host.mandatoryBlock) return { kind: 'block', reason: host.mandatoryBlock }
   if (host.disabled) return { kind: 'block', reason: `Tool "${call.tool}" is disabled for this agent.` }
   if (host.sqliteGuard) return { kind: 'block', reason: host.sqliteGuard }
-  if (host.delegation === 'unattended')
-    return { kind: 'block', reason: 'Cross-Session delegation requires an interactive user turn.' }
-  if (host.delegation === 'interactive' && mode !== 'auto' && mode !== 'bypassPermissions')
-    host = { ...host, approvalRequired: true }
   if (host.miseMutation) return { kind: 'block', reason: `Blocked: ${host.miseMutation}.` }
   if (host.globalInstall) {
     host = { ...host, approvalRequired: true }
@@ -115,21 +111,16 @@ export function decideApproval(
     (host.category === 'edit' || (!autoAllowed && requiresApproval('default', call.tool, host)))
   )
     return { kind: 'block', reason: PLAN_BLOCK }
-  if (mode === 'bypassPermissions' && !host.nonBypassable) return { kind: 'allow', ...rewritten }
+  if (mode === 'bypassPermissions') return { kind: 'allow', ...rewritten }
   if (autoAllowed || (host.sandboxed && !host.approvalRequired) || !requiresApproval(mode, call.tool, host))
     return { kind: 'allow', ...rewritten }
   if (attendance === 'unavailable') {
-    if (host.allowUnattended && !host.nonBypassable && !requiresApproval('auto', call.tool, host))
-      return { kind: 'allow', ...rewritten }
+    if (host.allowUnattended && !requiresApproval('auto', call.tool, host)) return { kind: 'allow', ...rewritten }
     return {
       kind: 'block',
       reason:
         host.unattendedReason ??
-        (host.globalInstall && !host.nonBypassable
-          ? UNATTENDED
-          : host.approvalRequired
-            ? UNATTENDED_REQUIRED
-            : UNATTENDED)
+        (host.globalInstall ? UNATTENDED : host.approvalRequired ? UNATTENDED_REQUIRED : UNATTENDED)
     }
   }
   return {

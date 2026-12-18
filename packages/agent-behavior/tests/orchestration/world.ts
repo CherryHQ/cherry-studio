@@ -25,7 +25,6 @@ export const ALLOWED: ApprovalHostFacts = {
   disabled: false,
   autoApproved: true,
   approvalRequired: false,
-  nonBypassable: false,
   withinAllowedRoots: true,
   destructive: false
 }

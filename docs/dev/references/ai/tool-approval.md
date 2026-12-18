@@ -16,7 +16,7 @@ sources:
   - src/main/ai/runtime/claudeCode/ToolApprovalRegistry.ts
   - src/main/ai/runtime/claudeCode/hooks.ts
   - src/main/ai/toolApproval/ToolApprovalRegistry.ts
-  - src/main/ai/toolApproval/builtinToolPolicyRegistry.ts
+  - src/main/data/services/McpAccessService.ts
   - src/main/ai/toolApproval/commandPolicy/index.ts
   - src/main/ai/toolApproval/commandPolicy/checkCommand.ts
   - src/main/ai/toolApproval/commandPolicy/policyEvaluator.ts
@@ -28,7 +28,7 @@ sources:
   - src/main/ai/toolApproval/commandPolicy/builtinDestructiveDetector.ts
   - src/main/ai/runtime/piDurable/piApprovalFacts.ts
   - packages/agent-behavior/src/orchestration/gate.ts
-  - src/main/ai/toolApproval/builtinToolPolicy.ts
+  - src/main/services/plugins/builtinAgentPlugins.ts
   - src/main/ai/toolApproval/toolGuards.ts
   - src/main/ai/toolApproval/dependencyGuard.ts
   - src/main/ai/toolApproval/userDataSqliteGuard.ts
@@ -475,9 +475,11 @@ likewise gives every approval registration a fresh ID
 (`src/main/ai/runtime/piDurable/piBehaviorHost.ts`), because a native call reference
 repeats across Durable stores, including a new store in the same session. SDK permission
 suggestions (`permission_suggestions` / `permissionSuggestions`) are unused.
-The MCP portion of the pre-approved tool list contains built-in tool policies
-only; user-defined MCP tools are excluded (`src/main/ai/runtime/claudeCode/settingsBuilder.ts:507`,
-`src/main/ai/runtime/claudeCode/settingsBuilder.ts:715`, `src/main/ai/toolApproval/builtinToolPolicy.ts:40`).
+Claude derives explicit MCP names from mounted plugin settings and host tools.
+Pi uses the server identity and original tool name from discovery. A manual setting
+requires approval in Smart Approval too. Full Access lifts that prompt. Interactive
+turn requirements, disabled tools and resource scope still apply. Remote skill reads
+use the source server and requested URI. External servers supply their own descriptors.
 The complete `allowedTools` list also includes `TaskCreate`, `TaskGet`,
 `TaskUpdate`, and `TaskList`, filtered by `disallowedTools`
 (`src/main/ai/runtime/claudeCode/settingsBuilder.ts:288`,

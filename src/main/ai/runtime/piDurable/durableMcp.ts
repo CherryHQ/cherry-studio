@@ -11,8 +11,8 @@ import type { McpInteractionContext } from '@main/ai/mcp/connections/McpConnecti
 import { TasksClientExtension } from '@main/ai/mcp/extensions/tasks'
 import { MCP_FORWARDING_TIMEOUT_MS } from '@main/ai/mcp/mcpRequestOptions'
 import { isAlwaysLoadMcpTool } from '@main/ai/mcp/mcpToolLoading'
-import { CHERRY_MCP_SERVER } from '@main/ai/toolApproval/builtinToolPolicy'
 import { GEN_UI_TOOL_NAME } from '@main/ai/tools/genUi'
+import { CHERRY_MCP_SERVER } from '@shared/ai/tools/cherryToolIdentity'
 import { mcpToolTitle } from '@shared/utils/mcp'
 
 import type { AgentMcpServer } from '../agentMcpServers'

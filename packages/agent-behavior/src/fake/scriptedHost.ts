@@ -38,7 +38,6 @@ const DEFAULT_APPROVAL_FACTS: ApprovalHostFacts = {
   disabled: false,
   autoApproved: false,
   approvalRequired: false,
-  nonBypassable: false,
   withinAllowedRoots: false,
   destructive: false
 }

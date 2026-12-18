@@ -13,6 +13,7 @@ import {
 import { Harness, type ToolExecutionResult } from '@earendil-works/pi-durable'
 import { NodeExecutionEnv } from '@earendil-works/pi-durable/env/node'
 import { MemoryStorage } from '@earendil-works/pi-durable/storage/memory'
+import { mockBuiltinPlugins } from '@test-helpers/builtinPlugins'
 import { setupTestDatabase } from '@test-helpers/db'
 import { MockApplicationUtils } from '@test-mocks/main/application'
 import { MockMainPreferenceServiceUtils } from '@test-mocks/main/PreferenceService'
@@ -148,7 +149,6 @@ describe('Pi Durable desktop tools of a user Agent', () => {
 
       const restrictedFacts = {
         approvalRequired: true,
-        nonBypassable: false,
         unattendedReason: MCP_MANUAL_APPROVAL_UNATTENDED_DENIAL
       }
       expect(await facts(dangerousPiName)).toMatchObject(restrictedFacts)
@@ -189,9 +189,16 @@ describe('Pi Durable desktop tools of a user Agent', () => {
         autoApproved: true,
         approvalRequired: false
       })
-      const knowledgeManage = await facts('mcp__cherry_tools__kb_manage')
-      expect(knowledgeManage).toMatchObject({ approvalRequired: true })
-      expect(knowledgeManage).not.toHaveProperty('unattendedReason')
+      expect(desktop.mcp.metadata.has('mcp__cherry_tools__kb_manage')).toBe(false)
+      expect(await facts('mcp__cherry_tools__kb_manage')).toMatchObject({
+        autoApproved: false,
+        approvalRequired: false
+      })
+      mockBuiltinPlugins([], { 'builtin.web-search': { tools: { mcp: { web_search: { autoApprove: false } } } } })
+      expect(await facts('mcp__cherry_tools__web_search')).toMatchObject({
+        autoApproved: false,
+        approvalRequired: true
+      })
     } finally {
       await desktop.close()
     }
@@ -224,6 +231,7 @@ describe('Pi Durable desktop tools of a user Agent', () => {
       expect(desktop.agentConfig.tools).toMatchObject({
         remove: expect.arrayContaining(reads.map((name) => expect.objectContaining({ name })))
       })
+      expect(desktop.mcp.metadata.has(manage)).toBe(true)
       expect(await readPiApprovalFacts(desktop.approval, manage, {})).toMatchObject({
         disabled: false,
         approvalRequired: true

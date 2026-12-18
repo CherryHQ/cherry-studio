@@ -248,7 +248,6 @@ describe('purity (AC7)', () => {
     disabled: false,
     autoApproved: false,
     approvalRequired: false,
-    nonBypassable: false,
     withinAllowedRoots: true,
     destructive: false
   }

@@ -8,32 +8,26 @@ import { connectMcpTestClient } from '@test-helpers/mcp/client'
 import { MockMainPreferenceServiceExport, MockMainPreferenceServiceUtils } from '@test-mocks/main/PreferenceService'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import {
-  listBuiltinToolPolicies,
-  toCherryBuiltinRuntimeName,
-  toMcpRuntimeName
-} from '@main/ai/toolApproval/builtinToolPolicy'
 import type * as UserDataSqliteGuard from '@main/ai/toolApproval/userDataSqliteGuard'
 import type * as AgentTools from '@main/ai/tools/adapters/claudeCode/agentTools'
 import { BrowserSessionService } from '@main/features/browser'
 import type * as FileUtils from '@main/utils/file'
+import { buildCherryBuiltinMcpToolName } from '@shared/ai/tools/cherryToolIdentity'
 
 import { GLOBAL_INSTALL_PLAN_DENIAL, GLOBAL_INSTALL_UNATTENDED_DENIAL, SHELL_PLAN_DENIAL } from '../guardRules'
 import { createClaudeCodeQueryOptions } from '../queryOptions'
 import type * as SandboxSettings from '../sandboxSettings'
 
-const APPROVAL_REQUIRED_RUNTIME_NAMES = listBuiltinToolPolicies()
-  .filter(({ approval }) => approval !== 'auto')
-  .map(toMcpRuntimeName)
-const BYPASSABLE_APPROVAL_REQUIRED_RUNTIME_NAMES = listBuiltinToolPolicies({
-  approval: 'required',
-  bypassApproval: 'lift'
-}).map(toMcpRuntimeName)
-const DELEGATION_RUNTIME_NAMES = listBuiltinToolPolicies({ approval: 'delegation' }).map(toMcpRuntimeName)
-const NON_HOST_MCP_SERVERS: ReadonlySet<string> = new Set(['cherry-tools', 'agent-memory', 'skills', 'mcp-manager'])
-const NON_ASSISTANT_APPROVAL_REQUIRED_RUNTIME_NAMES = listBuiltinToolPolicies()
-  .filter(({ approval, serverName }) => NON_HOST_MCP_SERVERS.has(serverName) && approval !== 'auto')
-  .map(toMcpRuntimeName)
+const DELEGATION_RUNTIME_NAMES = ['session_create', 'session_send', 'agent_delegate'].map(buildCherryBuiltinMcpToolName)
+const NON_ASSISTANT_APPROVAL_REQUIRED_RUNTIME_NAMES = [
+  'mcp__cherry-tools__kb_manage',
+  'mcp__cherry-tools__config_update',
+  ...DELEGATION_RUNTIME_NAMES
+]
+const APPROVAL_REQUIRED_RUNTIME_NAMES = [
+  ...NON_ASSISTANT_APPROVAL_REQUIRED_RUNTIME_NAMES,
+  'mcp__assistant__update_agent'
+]
 
 const mocks = vi.hoisted(() => ({
   getAgent: vi.fn(),
@@ -1843,7 +1837,7 @@ describe('buildClaudeCodeSessionSettings', () => {
     }
   )
 
-  it('follows the live permission mode for ordinary interactive delegation in hooks', async () => {
+  it('applies the live permission mode uniformly to MCP tools in hooks', async () => {
     let permissionMode: string | undefined = undefined
     mocks.createToolPolicySnapshot.mockResolvedValue({
       resolve: vi.fn(),
@@ -1889,17 +1883,11 @@ describe('buildClaudeCodeSessionSettings', () => {
     }
     // Ordinary required tools keep their existing Full Access behavior.
     permissionMode = 'bypassPermissions'
-    for (const toolName of BYPASSABLE_APPROVAL_REQUIRED_RUNTIME_NAMES) {
+    for (const toolName of APPROVAL_REQUIRED_RUNTIME_NAMES) {
       await expect(permissionDecisions(toolName)).resolves.not.toContain('ask')
     }
-    for (const mode of ['auto', 'bypassPermissions']) {
-      permissionMode = mode
-      for (const toolName of DELEGATION_RUNTIME_NAMES) {
-        for (let call = 0; call < 2; call++) {
-          await expect(permissionDecisions(toolName)).resolves.toContain('allow')
-        }
-      }
-    }
+    permissionMode = 'auto'
+    for (const toolName of requiredTools) await expect(permissionDecisions(toolName)).resolves.toContain('ask')
     expect(mocks.approvalRegister).not.toHaveBeenCalled()
     permissionMode = undefined
     for (const toolName of ['Bash', 'mcp__assistant__navigate', 'mcp__assistant__product_info']) {
@@ -2694,7 +2682,10 @@ describe('buildClaudeCodeSessionSettings', () => {
       const emit = vi.fn()
       settings.approvalEmitter!.emit = emit
 
-      for (const matchedAskRule of [undefined, { source: 'projectSettings', toolName }]) {
+      for (const matchedAskRule of [
+        ...(permissionMode === 'auto' ? [undefined] : []),
+        { source: 'projectSettings', toolName }
+      ]) {
         for (const approved of [false, true]) {
           mocks.approvalRegister.mockClear()
           emit.mockClear()
@@ -2897,11 +2888,7 @@ describe('buildClaudeCodeSessionSettings', () => {
     const decide = (toolName: string) =>
       settings.canUseTool?.(toolName, {}, { signal: { aborted: false }, toolUseID: 'tool-use-1' } as never)
 
-    const liftable = listBuiltinToolPolicies({
-      approval: 'required',
-      bypassApproval: 'lift',
-      mountedServers: NON_HOST_MCP_SERVERS
-    }).map(toMcpRuntimeName)
+    const liftable = ['mcp__cherry-tools__kb_manage', 'mcp__cherry-tools__config_update']
     for (const toolName of liftable) {
       await expect(decide(toolName)).resolves.toEqual({ behavior: 'allow', updatedInput: {} })
     }
@@ -3785,7 +3772,7 @@ describe('buildClaudeCodeSessionSettings', () => {
         const emit = vi.fn()
         settings.approvalEmitter!.emit = emit
 
-        void settings.canUseTool!(toCherryBuiltinRuntimeName(toolName), { target_session_id: 'target' }, {
+        void settings.canUseTool!(buildCherryBuiltinMcpToolName(toolName), { target_session_id: 'target' }, {
           signal: { aborted: false },
           toolUseID: 'tu-bg-delegation',
           agentID: 'subagent-1'
@@ -3799,7 +3786,9 @@ describe('buildClaudeCodeSessionSettings', () => {
             presentation: 'message'
           })
         )
-        expect(emit).toHaveBeenCalledWith(expect.objectContaining({ toolName: toCherryBuiltinRuntimeName(toolName) }))
+        expect(emit).toHaveBeenCalledWith(
+          expect.objectContaining({ toolName: buildCherryBuiltinMcpToolName(toolName) })
+        )
       }
     )
 

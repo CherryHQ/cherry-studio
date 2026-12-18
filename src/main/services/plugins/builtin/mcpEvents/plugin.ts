@@ -16,6 +16,6 @@ export const eventsPlugin = {
     name: CHERRY_MCP_SERVER.CHERRY_TOOLS,
     tools: [MCP_EVENTS_LIST_TOOL_NAME, MCP_EVENTS_WATCH_TOOL_NAME, MCP_EVENTS_UNWATCH_TOOL_NAME],
     instructions:
-      'Discover event types with mcp_events_list. Create watches only with interactive approval. Use mcp_events_unwatch to stop an owned subscription.'
+      'Discover event types with mcp_events_list. Create watches only during interactive turns. Use mcp_events_unwatch to stop an owned subscription.'
   }
 } as const
