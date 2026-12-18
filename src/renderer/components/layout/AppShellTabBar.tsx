@@ -137,7 +137,7 @@ const PinnedTabButton = ({
           opacity: drag.isGhost ? 0.3 : 1
         }}
         className={cn(
-          'shell-navigation-item nodrag relative flex h-(--shell-pinned-tab-height) w-7 items-center justify-center rounded-full [-webkit-app-region:no-drag]',
+          'shell-navigation-item shell-tab nodrag relative flex h-(--shell-pinned-tab-height) w-7 items-center justify-center rounded-full [-webkit-app-region:no-drag]',
           drag.isDragging ? 'cursor-grabbing' : 'cursor-default',
           rest.className
         )}>

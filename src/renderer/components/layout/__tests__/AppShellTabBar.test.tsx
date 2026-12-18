@@ -405,6 +405,19 @@ describe('AppShellTabBar', () => {
     expect(within(screen.getByRole('button', { name: 'A' })).getByText('⌃2')).toBeVisible()
   })
 
+  it('lets the active pinned tab anchor the Connected content border', () => {
+    renderTabBar({
+      tabs: [createTab('home', { isPinned: true }), createTab('a')],
+      activeTabId: 'home',
+      isTabStyleConnected: true
+    })
+
+    // The Connected frame uses the selected shell tab as its border anchor.
+    expect(screen.getByRole('banner').querySelector('.shell-tab[data-active="true"]')).toBe(
+      screen.getByRole('button', { name: 'Chat' })
+    )
+  })
+
   it.each(['p', 'a'])('keeps the divider between pinned and regular tabs visible when %s is active', (activeTabId) => {
     renderTabBar({ tabs: [createTab('p', { isPinned: true }), createTab('a')], activeTabId })
 
