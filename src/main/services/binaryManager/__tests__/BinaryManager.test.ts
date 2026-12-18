@@ -3664,6 +3664,50 @@ describe('BinaryManager', () => {
       })
     })
 
+    it('re-renders a Custom Add failure recorded in one language when it is later read in another', async () => {
+      const service = makeService()
+      const getPreference = mockPreferenceService.get.getMockImplementation()!
+      mockPreferenceService.get.mockImplementation((key: string) =>
+        key === 'app.language' ? 'zh-CN' : getPreference(key)
+      )
+      // The npm install itself succeeds but no runnable shim appears, so the
+      // post-install verification throws the structured failure — the exact
+      // Custom Add reproduction from the issue.
+      mockExecFileAsync.mockImplementation(async (_bin: string, args: string[]) => {
+        if (args[0] === 'ls' && args.length === 2) return { stdout: JSON.stringify({}), stderr: '' }
+        if (args[0] === 'ls')
+          return { stdout: JSON.stringify({ 'npm:mytool': [{ version: '1.0.0', active: true }] }), stderr: '' }
+        if (args[0] === 'which') return { stdout: '', stderr: '' }
+        return { stdout: '', stderr: '' }
+      })
+
+      // Persist-first: the route still resolves, and the definition stays removable.
+      await service.addCustomTool({ name: 'mytool', tool: 'npm:mytool' })
+
+      expect(manifestRef.value).toEqual([{ name: 'mytool', tool: 'npm:mytool' }])
+      expect(operations()).toMatchObject({
+        mytool: {
+          status: 'failed',
+          action: 'install',
+          error: '工具已安装但无法运行：mytool。无法将任何可执行垫片解析为可运行的目标',
+          errorDetail: { key: 'binary.verification.after_install' }
+        }
+      })
+
+      // Reading afterwards under en-US shows the record's re-render instead of
+      // the captured wording — so the addCustomTool handoff (not only
+      // installByName) is what stored the structured detail.
+      mockPreferenceService.get.mockImplementation((key: string) =>
+        key === 'app.language' ? 'en-US' : getPreference(key)
+      )
+      expect((await service.getToolSnapshots(['mytool']))['mytool']?.operation).toEqual({
+        status: 'failed',
+        action: 'install',
+        error: 'Tool installed but not runnable: mytool. No executable shim could be resolved to a runnable target',
+        seq: expect.any(Number)
+      })
+    })
+
     it('aborts before any backend work and rejects when the Preference write fails', async () => {
       const service = makeService()
       mockPreferenceService.set.mockRejectedValueOnce(new Error('preference write failed'))
