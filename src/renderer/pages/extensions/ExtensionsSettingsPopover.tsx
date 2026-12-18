@@ -35,6 +35,7 @@ export function ExtensionsSettingsPopover() {
   const { mcpServers } = useMcpServers()
   const [popoverOpen, setPopoverOpen] = useState(false)
   const [depsDialogOpen, setDepsDialogOpen] = useState(false)
+  const [depsToolbarHost, setDepsToolbarHost] = useState<HTMLDivElement | null>(null)
   const [exportingMcp, setExportingMcp] = useState(false)
 
   const [exportEnabled, setExportEnabled] = usePreference('agent.skills.external_export.enabled', { optimistic: false })
@@ -236,12 +237,15 @@ export function ExtensionsSettingsPopover() {
 
       <Dialog open={depsDialogOpen} onOpenChange={setDepsDialogOpen}>
         <DialogContent size="xl" className="flex max-h-[82vh] flex-col gap-0 overflow-hidden p-0">
-          <DialogHeader className="shrink-0 px-6 pt-5 pb-2 text-left">
-            <DialogTitle>{t('settings.dependencies.title')}</DialogTitle>
-            <DialogDescription>{t('settings.dependencies.description')}</DialogDescription>
+          <DialogHeader className="shrink-0 flex-row items-start gap-4 py-5 pr-14 pl-6 text-left">
+            <div className="flex min-w-0 flex-1 flex-col gap-1">
+              <DialogTitle>{t('settings.dependencies.title')}</DialogTitle>
+              <DialogDescription>{t('settings.dependencies.description')}</DialogDescription>
+            </div>
+            <div ref={setDepsToolbarHost} className="-mt-1 flex shrink-0 items-center gap-1.5" />
           </DialogHeader>
-          <ScrollArea className="min-h-0 flex-1" contentProps={{ className: 'py-4 px-2 sm:px-4' }}>
-            <EnvironmentDependencies layout="rows" headerMode="toolbar-only" />
+          <ScrollArea className="min-h-0 flex-1" contentProps={{ className: 'pb-4 px-2 sm:px-4' }}>
+            <EnvironmentDependencies layout="rows" headerMode="toolbar-only" toolbarHost={depsToolbarHost} />
           </ScrollArea>
         </DialogContent>
       </Dialog>

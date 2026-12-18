@@ -22,6 +22,7 @@ import {
 } from 'lucide-react'
 import type { FC, ReactNode } from 'react'
 import { Fragment, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import { useTranslation } from 'react-i18next'
 
 import {
@@ -154,12 +155,15 @@ interface EnvironmentDependenciesProps {
   mini?: boolean
   layout?: DependencyLayout
   headerMode?: 'page' | 'toolbar-only'
+  /** Renders the toolbar into a host element, such as a dialog header, instead of above the list. */
+  toolbarHost?: HTMLElement | null
 }
 
 const EnvironmentDependencies: FC<EnvironmentDependenciesProps> = ({
   mini = false,
   layout = 'list',
-  headerMode = 'page'
+  headerMode = 'page',
+  toolbarHost
 }) => {
   const [snapshots, setSnapshots] = useState<Record<string, BinaryToolSnapshot>>({})
   const [installedSizes, setInstalledSizes] = useState<BinaryToolInstalledSizes>({})
@@ -459,7 +463,11 @@ const EnvironmentDependencies: FC<EnvironmentDependenciesProps> = ({
   return (
     <div className={cn('min-w-0', layout === 'rows' && '@container')}>
       {headerMode === 'toolbar-only' ? (
-        <div className="mb-3 flex flex-wrap items-center justify-end gap-1.5 px-4">{headerActions}</div>
+        toolbarHost ? (
+          createPortal(headerActions, toolbarHost)
+        ) : (
+          <div className="mb-3 flex flex-wrap items-center justify-end gap-1.5 px-4">{headerActions}</div>
+        )
       ) : (
         <SettingsPageHeader
           title={t('settings.dependencies.title')}
