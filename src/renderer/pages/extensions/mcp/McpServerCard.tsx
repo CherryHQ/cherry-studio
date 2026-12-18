@@ -9,6 +9,7 @@ import { Alert, Badge, Button, Switch, Tooltip } from '@cherrystudio/ui'
 import { loggerService } from '@logger'
 import { ErrorBoundary } from '@renderer/components/ErrorBoundary'
 import { ExtensionsRowAction, extensionsListRowClassName } from '@renderer/components/extensions/ExtensionsList'
+import { McpServerIcon } from '@renderer/components/extensions/McpServerIcon'
 import DeleteIcon from '@renderer/components/icons/DeleteIcon'
 import ContentPopup from '@renderer/components/popups/ContentPopup'
 import { useMcpRuntimeStatus } from '@renderer/hooks/useMcpRuntimeStatus'
@@ -236,7 +237,7 @@ const McpServerCard: FC<McpServerCardProps> = ({ server, onEdit }) => {
           onClick={handleRowClick}
           className={cn(extensionsListRowClassName, 'flex min-h-13 min-w-0 items-center gap-3')}
           data-slot="mcp-server-row">
-          {server.logoUrl && <ServerLogo src={server.logoUrl} alt={server.name} />}
+          <McpServerIcon server={server} />
           <div className="min-w-0 flex-1">
             <ServerNameCell>
               <ServerNameText
@@ -305,10 +306,6 @@ const ServerNameCell = ({ className, ...props }: React.ComponentPropsWithoutRef<
 
 const ServerNameText = ({ className, ...props }: React.ComponentPropsWithoutRef<'span'>) => (
   <span className={cn('min-w-0 truncate text-[14px] leading-5', className)} {...props} />
-)
-
-const ServerLogo = ({ className, ...props }: React.ComponentPropsWithoutRef<'img'>) => (
-  <img className={cn('size-10 shrink-0 rounded-xl object-cover', className)} {...props} />
 )
 
 const ToolbarWrapper = ({ className, ...props }: React.ComponentPropsWithoutRef<'div'>) => (
