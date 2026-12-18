@@ -4750,6 +4750,7 @@
   "scheduledTasks.emptyGroup": "Brak zadań w tej grupie.",
   "scheduledTasks.indicator.failed": "Ostatnie uruchomienie nie powiodło się",
   "scheduledTasks.missedTime": "Pominięty zaplanowany czas",
+  "scheduledTasks.notFound": "To zaplanowane zadanie jest niedostępne. Być może zostało usunięte lub powiązany z nim agent został zarchiwizowany.",
   "scheduledTasks.process.clearsIn_few": "Zostanie automatycznie usunięty za {{count}} dni.",
   "scheduledTasks.process.clearsIn_many": "Zostanie automatycznie usunięty za {{count}} dni.",
   "scheduledTasks.process.clearsIn_one": "Zostanie automatycznie usunięty za {{count}} dzień.",

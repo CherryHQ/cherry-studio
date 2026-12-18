@@ -4685,6 +4685,7 @@
   "scheduledTasks.emptyGroup": "Nu există sarcini în acest grup.",
   "scheduledTasks.indicator.failed": "Ultima rulare a eșuat",
   "scheduledTasks.missedTime": "Ora programată de execuție a fost ratată",
+  "scheduledTasks.notFound": "Această sarcină programată nu este disponibilă. Este posibil să fi fost ștearsă sau ca agentul asociat să fi fost arhivat.",
   "scheduledTasks.process.clearsIn_one": "Se șterge automat peste {{count}} zi.",
   "scheduledTasks.process.clearsIn_other": "Se șterge automat peste {{count}} zile.",
   "scheduledTasks.process.retention": "Doar rulările care nu s-au încheiat cu succes își păstrează desfășurarea.",

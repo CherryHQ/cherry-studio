@@ -4750,6 +4750,7 @@
   "scheduledTasks.emptyGroup": "В этой группе нет задач.",
   "scheduledTasks.indicator.failed": "Последний запуск завершился ошибкой",
   "scheduledTasks.missedTime": "Пропущено запланированное время запуска",
+  "scheduledTasks.notFound": "Эта запланированная задача недоступна. Возможно, её удалили или связанного с ней агента переместили в архив.",
   "scheduledTasks.process.clearsIn_few": "Автоматически удалится через {{count}} дня.",
   "scheduledTasks.process.clearsIn_many": "Автоматически удалится через {{count}} дней.",
   "scheduledTasks.process.clearsIn_one": "Автоматически удалится через {{count}} день.",

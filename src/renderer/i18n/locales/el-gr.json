@@ -4680,6 +4680,7 @@
   "scheduledTasks.emptyGroup": "Δεν υπάρχουν εργασίες σε αυτή την ομάδα.",
   "scheduledTasks.indicator.failed": "Η τελευταία εκτέλεση απέτυχε",
   "scheduledTasks.missedTime": "Χάθηκε η προγραμματισμένη ώρα εκτέλεσης",
+  "scheduledTasks.notFound": "Αυτή η προγραμματισμένη εργασία δεν είναι διαθέσιμη. Ενδέχεται να έχει διαγραφεί ή να έχει αρχειοθετηθεί ο πράκτοράς της.",
   "scheduledTasks.process.clearsIn_one": "Καθαρίζεται αυτόματα σε {{count}} ημέρα.",
   "scheduledTasks.process.clearsIn_other": "Καθαρίζεται αυτόματα σε {{count}} ημέρες.",
   "scheduledTasks.process.retention": "Μόνο οι εκτελέσεις που δεν ολοκληρώθηκαν με επιτυχία κρατούν τη διαδικασία τους.",

@@ -4680,6 +4680,7 @@
   "scheduledTasks.emptyGroup": "Bu grupta görev yok.",
   "scheduledTasks.indicator.failed": "Son çalıştırma başarısız oldu",
   "scheduledTasks.missedTime": "Zamanlanan çalıştırma saati kaçırıldı",
+  "scheduledTasks.notFound": "Bu zamanlanmış görev kullanılamıyor. Görev silinmiş veya ilgili ajan arşivlenmiş olabilir.",
   "scheduledTasks.process.clearsIn_one": "{{count}} gün sonra otomatik olarak temizlenir.",
   "scheduledTasks.process.clearsIn_other": "{{count}} gün sonra otomatik olarak temizlenir.",
   "scheduledTasks.process.retention": "Yalnızca başarıyla tamamlanmayan çalıştırmalar çalışma sürecini saklar.",

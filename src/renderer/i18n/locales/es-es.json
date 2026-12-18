@@ -4680,6 +4680,7 @@
   "scheduledTasks.emptyGroup": "No hay tareas en este grupo.",
   "scheduledTasks.indicator.failed": "La última ejecución falló",
   "scheduledTasks.missedTime": "Se pasó la hora programada de ejecución",
+  "scheduledTasks.notFound": "Esta tarea programada no está disponible. Es posible que se haya eliminado o que se haya archivado el agente asociado.",
   "scheduledTasks.process.clearsIn_one": "Se borra automáticamente en {{count}} día.",
   "scheduledTasks.process.clearsIn_other": "Se borra automáticamente en {{count}} días.",
   "scheduledTasks.process.retention": "Solo las ejecuciones que no se completaron correctamente conservan su proceso.",

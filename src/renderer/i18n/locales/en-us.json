@@ -4680,6 +4680,7 @@
   "scheduledTasks.emptyGroup": "No tasks in this group.",
   "scheduledTasks.indicator.failed": "Last run failed",
   "scheduledTasks.missedTime": "Missed scheduled time",
+  "scheduledTasks.notFound": "This scheduled task is unavailable. It may have been deleted or its Agent may be archived.",
   "scheduledTasks.process.clearsIn_one": "Cleared automatically in {{count}} day.",
   "scheduledTasks.process.clearsIn_other": "Cleared automatically in {{count}} days.",
   "scheduledTasks.process.retention": "Only runs that didn't complete successfully keep their process.",

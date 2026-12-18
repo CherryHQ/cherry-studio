@@ -4680,6 +4680,7 @@
   "scheduledTasks.emptyGroup": "このグループにはタスクがありません。",
   "scheduledTasks.indicator.failed": "前回の実行は失敗",
   "scheduledTasks.missedTime": "予定の実行時刻を過ぎました",
+  "scheduledTasks.notFound": "このスケジュール済みタスクは利用できません。タスクが削除されたか、担当のエージェントがアーカイブされた可能性があります。",
   "scheduledTasks.process.clearsIn_one": "{{count}} 日後に自動で削除されます。",
   "scheduledTasks.process.clearsIn_other": "{{count}} 日後に自動で削除されます。",
   "scheduledTasks.process.retention": "実行過程が残るのは、正常に完了しなかった実行だけです。",

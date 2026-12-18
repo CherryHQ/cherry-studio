@@ -263,6 +263,7 @@ export function TaskRunList({
   tasks,
   agentLabels,
   focusRunId,
+  loaded,
   hasMore,
   loading,
   error,
@@ -276,6 +277,7 @@ export function TaskRunList({
   tasks: ReadonlyMap<string, ScheduledTaskListItem>
   agentLabels: ReadonlyMap<string, ReactNode>
   focusRunId?: string
+  loaded?: boolean
   hasMore: boolean
   loading: boolean
   error?: unknown
@@ -285,6 +287,21 @@ export function TaskRunList({
   onViewProcess: (run: AgentTaskRunListItem) => void
 }) {
   const { t } = useTranslation()
+  const noticeRef = useRef<HTMLParagraphElement>(null)
+  const scrolledMissingRunIdRef = useRef<string | null>(null)
+  const hasFocusedRun = Boolean(focusRunId && runs.some((run) => run.id === focusRunId))
+  const missingRun = Boolean(focusRunId && loaded && !loading && !error && !hasFocusedRun)
+  useEffect(() => {
+    // Pagination briefly clears the loaded data. Keep the scroll position through that gap.
+    if (!focusRunId || hasFocusedRun) {
+      scrolledMissingRunIdRef.current = null
+      return
+    }
+    if (!missingRun || scrolledMissingRunIdRef.current === focusRunId) return
+    scrolledMissingRunIdRef.current = focusRunId
+    noticeRef.current?.scrollIntoView({ block: 'nearest' })
+  }, [focusRunId, hasFocusedRun, missingRun])
+
   if (error && !runs.length) {
     return (
       <div role="alert" className="flex items-center gap-2 px-2.5 py-3 text-sm">
@@ -295,17 +312,25 @@ export function TaskRunList({
       </div>
     )
   }
+  const notice = missingRun ? (
+    <p ref={noticeRef} role="status" className="px-2.5 py-3 text-sm text-muted-foreground">
+      {t('scheduledTasks.process.unavailable')}
+    </p>
+  ) : null
   if (!runs.length) {
     return (
-      <p className="px-2.5 py-3 text-sm text-muted-foreground" role="status">
-        {t(loading ? 'common.loading' : 'scheduledTasks.recent.empty')}
-      </p>
+      notice ?? (
+        <p className="px-2.5 py-3 text-sm text-muted-foreground" role="status">
+          {t(loading ? 'common.loading' : 'scheduledTasks.recent.empty')}
+        </p>
+      )
     )
   }
   const days = groupRunsByDay(runs, t)
   // One tab stop for the whole list: arrow keys move between the runs that open something.
   return (
     <div className="flex flex-col gap-1">
+      {notice}
       <RovingFocusGroup.Root orientation="vertical" className="flex flex-col gap-1 outline-none">
         {days.map((day) => (
           <section key={day.dayStart} aria-label={day.label}>

@@ -4680,6 +4680,7 @@
   "scheduledTasks.emptyGroup": "이 그룹에 작업이 없습니다.",
   "scheduledTasks.indicator.failed": "마지막 실행 실패",
   "scheduledTasks.missedTime": "예약 시간 놓침",
+  "scheduledTasks.notFound": "이 예약 작업을 사용할 수 없습니다. 작업이 삭제되었거나 담당 에이전트가 보관 처리되었을 수 있습니다.",
   "scheduledTasks.process.clearsIn_one": "{{count}}일 후 자동으로 정리됩니다.",
   "scheduledTasks.process.clearsIn_other": "{{count}}일 후 자동으로 정리됩니다.",
   "scheduledTasks.process.retention": "정상적으로 완료되지 않은 실행만 실행 과정을 보관합니다.",

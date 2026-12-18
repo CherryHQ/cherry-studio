@@ -4680,6 +4680,7 @@
   "scheduledTasks.emptyGroup": "本组暂无任务",
   "scheduledTasks.indicator.failed": "上次运行失败",
   "scheduledTasks.missedTime": "已错过执行时间",
+  "scheduledTasks.notFound": "该定时任务暂不可用，可能已被删除或所属智能体已归档。",
   "scheduledTasks.process.clearsIn_one": "{{count}} 天后自动清理。",
   "scheduledTasks.process.clearsIn_other": "{{count}} 天后自动清理。",
   "scheduledTasks.process.retention": "只有未成功完成的运行记录保留运行过程。",
