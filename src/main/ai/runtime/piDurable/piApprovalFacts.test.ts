@@ -1104,20 +1104,13 @@ describe('Support Bash on a sandboxed connection', () => {
   })
 })
 
-describe('Browser control permission', () => {
-  it.each(['default', 'bypassPermissions'] as const)(
-    'rechecks the persistent browser grant in %s mode',
-    async (mode) => {
-      const pref = application.get('PreferenceService')
-      await pref.set('app.browser.agent_control.enabled', true)
-      const { handler, emitted } = buildGate({ getPermissionMode: () => mode })
-      const call = () => handler(toolEvent('mcp__browser__click', {}), extCtx)
-      await expect(call()).resolves.toBeUndefined()
-      expect(emitted).toHaveLength(0)
-      await pref.set('app.browser.agent_control.enabled', false)
-      await expect(call()).resolves.toMatchObject({ block: true })
-    }
-  )
+it('does not disable an external browser tool when local browser control is off', async () => {
+  await application.get('PreferenceService').set('app.browser.agent_control.enabled', false)
+  const { handler } = buildGate({
+    getPermissionMode: () => 'bypassPermissions',
+    getMcpAccess: () => ({ external: true, enabled: true, approval: 'auto' })
+  })
+  await expect(handler(toolEvent('mcp__browser__click', {}), extCtx)).resolves.toBeUndefined()
 })
 
 describe('Readonly event turn policy', () => {

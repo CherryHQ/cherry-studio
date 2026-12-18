@@ -38,6 +38,15 @@ describe('resolvePiToolCallForm', () => {
     }
   )
 
+  it('omits dependent reads from guidance for the Pi spelling of the Search switch', () => {
+    const form = resolvePiToolCallForm(new Set(['mcp__cherry_tools__kb_search']), {
+      toolSearchLoadsMcp: true,
+      allowsTool: () => true
+    })
+    expect(form?.referenceTool('cherry-tools', 'kb_read')).toBeUndefined()
+    expect(form?.referenceTool('cherry-tools', 'kb_manage')).toBeDefined()
+  })
+
   it.each(['kb_search', 'kb_list', 'kb_read'])('follows the Search switch for Cherry %s only', (name) => {
     const searchOff = new Set(['mcp__cherry-tools__kb_search'])
     const cherryName = buildPiMcpToolName('cherry-tools', name)

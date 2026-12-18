@@ -55,6 +55,18 @@ export function buildCherryBuiltinMcpToolName(toolName: string): string {
   return buildRawMcpToolName(CHERRY_MCP_SERVER.CHERRY_TOOLS, toolName)
 }
 
+// Only the Agent switch groups knowledge reads. Plugin tool switches remain independent.
+const knowledgeReads = new Set(['kb_search', 'kb_read', 'kb_list'].map(buildCherryBuiltinMcpToolName))
+const searchSwitch = buildCherryBuiltinMcpToolName('kb_search')
+
+export function isAgentMcpGroupDisabled(name: string, disabled: ReadonlySet<string> | readonly string[]) {
+  if (!knowledgeReads.has(name)) return false
+  const piSwitch = searchSwitch.replaceAll('-', '_')
+  return 'has' in disabled
+    ? disabled.has(searchSwitch) || disabled.has(piSwitch)
+    : disabled.includes(searchSwitch) || disabled.includes(piSwitch)
+}
+
 /** Strip Cherry built-in MCP / `builtin_` prefixes so built-in tools match across runtimes. */
 export function stripCherryBuiltinPrefixes(toolName: string): string {
   return toolName

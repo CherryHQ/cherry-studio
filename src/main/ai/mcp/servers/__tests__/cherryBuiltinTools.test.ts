@@ -125,6 +125,10 @@ function textOf(result: Result): string {
 }
 
 describe('cherry-tools render_ui', () => {
+  beforeEach(() => {
+    getPreference.mockImplementation((key) => key === 'chat.gen_ui.enabled')
+  })
+
   const connect = async (genUiEnabled: boolean) => {
     const client = await connectMcpTestClient(() =>
       createCherryToolsServer({ ...agentContext, genUiEnabled, getKnowledgeAccess: restrictedTo(KB_SCOPE) })
@@ -139,9 +143,14 @@ describe('cherry-tools render_ui', () => {
 
   // Catches the session flag being ignored, which would hand render_ui to channel-linked sessions.
   it('registers render_ui, marked always-load, only when the session enables it', async () => {
-    const tool = (await (await connect(true)).listTools()).tools.find((entry) => entry.name === 'render_ui')
+    const client = await connect(true)
+    const tool = (await client.listTools()).tools.find((entry) => entry.name === 'render_ui')
     expect(tool?._meta).toEqual({ 'anthropic/alwaysLoad': true })
     expect((await (await connect(false)).listTools()).tools.map((entry) => entry.name)).not.toContain('render_ui')
+    getPreference.mockReturnValue(false)
+    expect((await client.listTools()).tools.map((entry) => entry.name)).not.toContain('render_ui')
+    const revoked = await client.callTool({ name: 'render_ui', arguments: {} })
+    expect(revoked.content).toEqual([expect.objectContaining({ text: expect.stringContaining('Tool disabled') })])
   })
 
   it('reports missing children and invalid sources in order without rejecting workspace files', async () => {

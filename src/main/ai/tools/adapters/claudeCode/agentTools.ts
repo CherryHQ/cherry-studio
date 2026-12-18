@@ -1,5 +1,6 @@
 import { application } from '@application'
 import { mcpServerService } from '@data/services/McpServerService'
+import { mcpToolService } from '@data/services/McpToolService'
 import { loggerService } from '@logger'
 import { type ClaudeToolContext, resolveDisallowedTools } from '@main/ai/tools/adapters/claudeCode/toolConditions'
 import { claudeRegistrySdkDescriptors } from '@shared/ai/claudecode/toolRegistry'
@@ -11,7 +12,6 @@ import {
   resolveClaudeToolAccess
 } from '@shared/ai/claudecode/toolRules'
 import type { Tool } from '@shared/ai/tool'
-import { resolveMcpSourceToolAccess } from '@shared/ai/tools/mcpSourcePolicy'
 import type { AgentEntity, AgentPermissionMode } from '@shared/data/api/schemas/agents'
 
 function sanitizeDescription(value: string): string {
@@ -79,7 +79,7 @@ async function listMcpDescriptors(mcpIds: readonly string[]): Promise<{
       const tools = application.get('McpCatalogService').listTools(server.id, { audience: 'model' })
 
       for (const tool of tools) {
-        const sourceAccess = resolveMcpSourceToolAccess(server, tool)
+        const sourceAccess = mcpToolService.resolveExternal(server, tool)
         if (!sourceAccess.enabled) continue
         descriptors.push({
           id: buildClaudeMcpRuntimeToolName(id, tool.name),
@@ -89,7 +89,7 @@ async function listMcpDescriptors(mcpIds: readonly string[]): Promise<{
           sourceId: server.id,
           sourceName: server.name,
           sourceToolName: tool.name,
-          sourceApproval: sourceAccess.approval
+          sourceApproval: sourceAccess.autoApprove ? 'auto' : 'prompt'
         })
       }
     } catch (error) {

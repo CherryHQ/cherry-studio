@@ -3,7 +3,12 @@ import { and, eq, inArray, isNull } from 'drizzle-orm'
 import { mcpToolTable as tools } from '@data/db/schemas/mcpTool'
 import type { DbOrTx } from '@data/db/types'
 import { buildMcpToolWireId } from '@main/utils/mcpToolId'
-import { buildMcpWireToolId, buildMcpWireWildcard } from '@shared/ai/tools/mcpSourcePolicy'
+import {
+  buildMcpWireToolId,
+  buildMcpWireWildcard,
+  resolveMcpSourceToolSettings,
+  type McpPolicyTool
+} from '@shared/ai/tools/mcpSourcePolicy'
 import { DataApiErrorFactory } from '@shared/data/api/errors'
 import type { ComponentChange } from '@shared/data/api/schemas/mcpServers'
 import { PRESET_MCP_SERVERS } from '@shared/data/presets/mcpServers'
@@ -24,6 +29,15 @@ function resolve(settings?: Settings, preset?: Settings) {
     enabled: settings?.enabled ?? preset?.enabled ?? true,
     autoApprove: settings?.autoApprove ?? preset?.autoApprove ?? true
   }
+}
+
+// Direct calls may only have the wire name. Resolve saved ID restrictions just as discovery does.
+function resolveExternal(server: McpServer, tool: McpPolicyTool) {
+  if (tool.id || !server.toolSettings) return resolveMcpSourceToolSettings(server, tool)
+  return resolveMcpSourceToolSettings(server, {
+    name: tool.name,
+    id: buildMcpToolWireId({ serverId: server.id, serverName: server.name, toolName: tool.name })
+  })
 }
 
 function userValue(value: boolean | null | undefined, defaultValue = true) {
@@ -105,4 +119,4 @@ function replaceTx(tx: DbOrTx, server: Server & { id: string }, settings: McpToo
   }
 }
 
-export const mcpToolService = { readTx, hydrateTx, resolve, patchTx, patchExternalTx, replaceTx }
+export const mcpToolService = { readTx, hydrateTx, resolve, resolveExternal, patchTx, patchExternalTx, replaceTx }

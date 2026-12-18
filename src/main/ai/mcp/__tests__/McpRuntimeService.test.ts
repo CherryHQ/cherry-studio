@@ -21,6 +21,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { application } from '@application'
 import type { McpServerChange } from '@data/services/McpServerService'
 import { BaseService } from '@main/core/lifecycle'
+import { buildMcpToolWireId } from '@main/utils/mcpToolId'
 import type { McpServer } from '@shared/data/types/mcpServer'
 import { BuiltinMcpServerNames } from '@shared/utils/mcp'
 
@@ -300,6 +301,24 @@ describe('McpRuntimeService connection ownership', () => {
     await Promise.all([service.stopServer(server.id), service.stopServer(server.id)])
     expect(close).toHaveBeenCalledTimes(2)
     expect(create).toHaveBeenCalledOnce()
+  })
+
+  it.each(['direct', 'forwarded'])('checks the saved tool ID before a %s call with only the raw name', async (path) => {
+    const service = new McpRuntimeService()
+    const name = 'search_docs'
+    const id = buildMcpToolWireId({ serverId: server.id, serverName: server.name, toolName: name })
+    getByIdMock.mockReturnValue({ ...server, toolSettings: { [id]: { enabled: false } } })
+    const call =
+      path === 'direct'
+        ? service.callToolByServer({ server, name, args: {} })
+        : service.forwardRequest(
+            server.id,
+            'tools/call',
+            { name },
+            { capabilities: {}, signal: new AbortController().signal }
+          )
+    await expect(call).rejects.toThrow('MCP tool is disabled: search_docs')
+    expect(connectionFactoryMocks.createExternal).not.toHaveBeenCalled()
   })
 
   it('blocks stale plugin server snapshots after the parent is disabled', async () => {

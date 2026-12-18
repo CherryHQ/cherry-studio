@@ -18,7 +18,6 @@ import path from 'node:path'
 import { isGenUiToolName } from '@cherrystudio/gen-ui-protocol'
 import { sessionToolAccess, sessionToolNames } from '@data/services/McpAccessService'
 import { BUILTIN_AGENT_TOOL_GUARD_RULES } from '@main/ai/agents/builtin/builtinAgentGuardRules'
-import { resolveBrowserToolPermission } from '@main/ai/toolApproval/browserToolPolicy'
 import {
   type CommandCheck,
   checkCommand,
@@ -213,16 +212,6 @@ const CROSS_CUTTING_TOOL_GUARD_RULES: readonly ToolGuardRule[] = [
     effect: 'ask',
     reason: (hit) => hit.evidence ?? t('command_approval.incomplete'),
     headless: { predicate: 'responder-unavailable', reason: HEADLESS_INTERACTIVE_TOOL_DENIAL }
-  },
-  {
-    id: 'browser-tool-disabled',
-    bypassBehavior: 'enforce',
-    match: {
-      when: (ctx) =>
-        ctx.mountedServers.has('browser') && resolveBrowserToolPermission(ctx.toolName) === 'deny' ? {} : null
-    },
-    effect: 'deny',
-    reason: 'Agent browser control is disabled in Browser settings.'
   },
   {
     id: 'gen-ui-subagent',

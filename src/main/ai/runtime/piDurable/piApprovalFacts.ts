@@ -6,7 +6,6 @@ import type { ApprovalHostFacts } from '@main/ai/toolApproval/toolDecision'
 import type { JsonValue } from '@cherrystudio/agent-runtime'
 import { isGenUiToolName } from '@cherrystudio/gen-ui-protocol'
 import { BUILTIN_AGENT_TOOL_GUARD_RULES } from '@main/ai/agents/builtin/builtinAgentGuardRules'
-import { resolveBrowserToolPermission } from '@main/ai/toolApproval/browserToolPolicy'
 import { checkCommand, commandContextChangedReason } from '@main/ai/toolApproval/commandPolicy'
 import { detectGlobalInstall, detectMiseMutation } from '@main/ai/toolApproval/dependencyGuard'
 import {
@@ -62,7 +61,6 @@ export async function readPiApprovalFacts(
   input: Record<string, JsonValue>,
   call: { fromSubagent?: boolean } = {}
 ): Promise<ApprovalHostFacts> {
-  const browser = resolveBrowserToolPermission(name)
   const permissionClass = PI_BUILTIN_TOOLS.find((tool) => tool.name === name)?.permissionClass
   const category = BEHAVIOR_META_TOOLS.has(name)
     ? 'meta'
@@ -88,7 +86,6 @@ export async function readPiApprovalFacts(
     terminal.shellFacts.programRevision === input.program_revision
   const disabled =
     ctx.isDisabled(name) ||
-    browser === 'deny' ||
     access?.enabled === false ||
     (name === 'terminal_send' &&
       ((!terminalCommand && !blockInput) ||
@@ -130,7 +127,6 @@ export async function readPiApprovalFacts(
           input: shellInput,
           permissionMode: mode,
           builtinRole: ctx.builtinRole,
-          mountedServers: new Set(),
           pluginDirectories: new Map(),
           cwd,
           agentDataPath: ctx.agentDataPath,
@@ -159,7 +155,7 @@ export async function readPiApprovalFacts(
     category,
     disabled,
     ...(access && { mcp: access }),
-    autoApproved: browser === 'allow' || (!access?.external && access?.approval === 'auto'),
+    autoApproved: !access?.external && access?.approval === 'auto',
     approvalRequired: policyAsk || guard?.effect === 'ask',
     withinAllowedRoots:
       (category === 'read' || category === 'edit') &&

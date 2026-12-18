@@ -41,27 +41,26 @@ const WITHOUT_HOST_TOOLS: ReadonlySet<string> = new Set(['cherry-tools', 'agent-
 const WITH_HOST_TOOLS: ReadonlySet<string> = new Set([...WITHOUT_HOST_TOOLS, 'assistant', 'assistant-files'])
 const ASSISTANT_APPROVAL_REQUIRED_RUNTIME_NAMES = ['mcp__assistant__diagnose', 'mcp__assistant__update_agent']
 
-function makeCtx(overrides: Partial<ToolGuardContext> = {}): ToolGuardContext {
+function makeCtx(
+  overrides: Partial<ToolGuardContext> & { mountedServers?: ReadonlySet<string> } = {}
+): ToolGuardContext {
+  const { mountedServers = WITHOUT_HOST_TOOLS, ...context } = overrides
   return {
     toolName: 'Bash',
     input: undefined,
     permissionMode: 'default',
     builtinRole: undefined,
-    mountedServers: WITHOUT_HOST_TOOLS,
+    mcpAccess: claudeMcpAccess(context.toolName ?? 'Bash', mountedServers, context.input),
     pluginDirectories: new Map(),
     cwd: '/ws',
     agentDataPath: '/data',
     interaction: INTERACTIVE,
     isDisabled: () => false,
-    ...overrides
+    ...context
   }
 }
 
-const evaluate = (ctx: ToolGuardContext) =>
-  evaluateToolGuards(CLAUDE_TOOL_GUARD_RULES, {
-    ...ctx,
-    mcpAccess: claudeMcpAccess(ctx.toolName, ctx.mountedServers, ctx.input)
-  })
+const evaluate = (ctx: ToolGuardContext) => evaluateToolGuards(CLAUDE_TOOL_GUARD_RULES, ctx)
 
 describe('CLAUDE_TOOL_GUARD_RULES', () => {
   beforeEach(() => {
@@ -1017,9 +1016,9 @@ describe('CLAUDE_TOOL_GUARD_RULES', () => {
   })
 })
 
-describe('Browser control permission', () => {
+describe('External MCP tool identity', () => {
   it.each(['default', 'bypassPermissions'] as const)(
-    'uses the persistent browser grant in %s mode',
+    'ignores the local browser switch for an external browser tool in %s mode',
     async (permissionMode) => {
       const pref = application.get('PreferenceService')
       await pref.set('app.browser.agent_control.enabled', true)
@@ -1030,7 +1029,7 @@ describe('Browser control permission', () => {
       })
       expect(await evaluate(context)).toBeUndefined()
       await pref.set('app.browser.agent_control.enabled', false)
-      expect(await evaluate(context)).toMatchObject({ effect: 'deny' })
+      expect(await evaluate(context)).toBeUndefined()
     }
   )
 })

@@ -1,12 +1,12 @@
 import type { McpServer } from '@modelcontextprotocol/server'
 
-import { allowsBuiltinComponent } from '../builtinAgentPlugins'
+import { builtinToolAccess } from '../builtinAgentPlugins'
 
 // Recheck calls as well as discovery. A client can keep a tool handle after its owner changes preferences.
 export function withComponentPreferences(
   server: McpServer,
   name: string,
-  allowed = (tool: string) => allowsBuiltinComponent(name, tool)
+  allowed = (tool: string) => builtinToolAccess(name, tool)?.enabled ?? true
 ) {
   server.server.use('tools/list', async (request, ctx, next) => {
     const result = await next(request, ctx)

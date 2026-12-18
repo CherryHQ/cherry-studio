@@ -4,6 +4,7 @@ import { application } from '@application'
 import { isGenUiToolName } from '@cherrystudio/gen-ui-protocol'
 import { sessionToolAccess } from '@data/services/McpAccessService'
 import { mcpServerService } from '@data/services/McpServerService'
+import { mcpToolService } from '@data/services/McpToolService'
 import { providerService } from '@data/services/ProviderService'
 import { ensureAgentDataDirectory } from '@main/ai/agents/agentDataDirectory'
 import { resolveAgentCapabilities, resolveMountedMcpServers } from '@main/ai/agents/builtin/builtinAgentCapabilities'
@@ -11,11 +12,10 @@ import { outboundMediaBudgetFor, upstreamBodyLimit } from '@main/ai/messages/out
 import { resolveKnowledgeBaseScope } from '@main/ai/utils/knowledgeScope'
 import { automationPreferences, genUiPlugin } from '@main/services/plugins/builtinAgentPlugins'
 import { autoDiscoverGitBash } from '@main/utils/commandResolver'
-import { buildMcpToolWireId } from '@main/utils/mcpToolId'
 import { getPathFromEnvironment, getShellEnv } from '@main/utils/shellEnv'
 import { buildAgentSessionTopicId } from '@shared/ai/agentSessionTopic'
 import { normalizePiDisabledToolId } from '@shared/ai/piBuiltinTools'
-import { resolveMcpSourceToolAccess } from '@shared/ai/tools/mcpSourcePolicy'
+import { toMcpToolAccess } from '@shared/ai/tools/mcpSourcePolicy'
 import { getSessionWorkingDirectory } from '@shared/data/api/schemas/agentSessions'
 import { isUniqueModelId } from '@shared/data/types/model'
 import { formatGatewayModelId } from '@shared/utils/apiGateway'
@@ -158,10 +158,7 @@ export async function prepareDurableDesktop(
         server = snapshotServer
       }
       return {
-        ...resolveMcpSourceToolAccess(server, {
-          id: buildMcpToolWireId({ serverId: server.id, serverName: server.name, toolName: meta.name }),
-          name: meta.name
-        }),
+        ...toMcpToolAccess(mcpToolService.resolveExternal(server, { name: meta.name })),
         external: true
       }
     }

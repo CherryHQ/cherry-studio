@@ -5,10 +5,10 @@
 
 import { application } from '@application'
 import { assistantDataService } from '@data/services/AssistantService'
+import { mcpToolService } from '@data/services/McpToolService'
 import { loggerService } from '@logger'
 import { decideChatMcpTool } from '@main/ai/toolApproval/mcpAccess'
 import { mcpServerService } from '@main/data/services/McpServerService'
-import { isMcpToolDisabledBySource } from '@shared/ai/tools/mcpSourcePolicy'
 import type { Assistant, McpMode } from '@shared/data/types/assistant'
 import type { McpServer } from '@shared/data/types/mcpServer'
 import { getEffectiveMcpMode, isBrowserMcpServer } from '@shared/utils/mcp'
@@ -66,7 +66,7 @@ export function resolveServersForAssistant(assistant: Assistant, mode: McpMode):
 const RESOURCE_POLICY_SUBJECT = { name: 'resources/read' }
 
 export function isMcpResourceAccessDisabled(server: McpServer): boolean {
-  return isMcpToolDisabledBySource(server, RESOURCE_POLICY_SUBJECT)
+  return !mcpToolService.resolveExternal(server, RESOURCE_POLICY_SUBJECT).enabled
 }
 
 export function isMcpResourceReadForcePrompt(server: McpServer): boolean {
@@ -99,10 +99,6 @@ export function resolveMcpResourceServers(
       !isMcpResourceAccessDisabled(server) &&
       !!runtime.getConnectedServerCapabilities(server.id)?.resources
   )
-}
-
-function isToolDisabled(server: McpServer, tool: { name: string; id: string; description?: string }): boolean {
-  return isMcpToolDisabledBySource(server, tool)
 }
 
 /** Returns `[]` when the assistant is missing, MCP disabled, or no servers linked. */
@@ -142,7 +138,7 @@ export async function resolveAssistantMcpToolIds(assistantId: string): Promise<s
         })
       }
       const tools = catalog.listTools(server.id, { audience: 'model' })
-      return tools.filter((tool) => !isToolDisabled(server, tool)).map((tool) => tool.id)
+      return tools.filter((tool) => mcpToolService.resolveExternal(server, tool).enabled).map((tool) => tool.id)
     })
   )
 

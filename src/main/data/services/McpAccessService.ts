@@ -4,17 +4,18 @@ import { agentGlobalSkillService } from '@data/services/AgentGlobalSkillService'
 import { builtinPluginService } from '@data/services/BuiltinPluginService'
 import { mcpServerService } from '@data/services/McpServerService'
 import {
-  allowsBuiltinComponent,
+  builtinToolAccess,
   builtinServerKey,
   builtinToolDefaults,
   builtinAgentPlugins,
-  pluginAutoApproval
+  pluginToolSettings
 } from '@main/services/plugins/builtinAgentPlugins'
 import { MCP_TASK_TOOL_NAMES } from '@shared/ai/builtinTools'
 import { CHERRY_MCP_SERVER } from '@shared/ai/tools/cherryToolIdentity'
 import {
   remoteSkillTools,
   resolveMcpSourceSkillAccess,
+  toMcpToolAccess,
   type McpSourceToolAccess
 } from '@shared/ai/tools/mcpSourcePolicy'
 import { DataApiErrorFactory } from '@shared/data/api/errors'
@@ -88,15 +89,7 @@ export function resolveMcpAccess(source: string, id: string, change?: ComponentC
           name,
           {
             enabled: !data.disabledServers?.includes(key),
-            toolSettings: Object.fromEntries(
-              tools.map((tool) => [
-                tool,
-                {
-                  enabled: mcpToolService.resolve(data.tools?.[key]?.[tool]).enabled,
-                  autoApprove: pluginAutoApproval(name, tool)
-                }
-              ])
-            )
+            toolSettings: Object.fromEntries(tools.map((tool) => [tool, pluginToolSettings(id, name, tool)]))
           }
         ]
       })
@@ -133,11 +126,6 @@ export function sessionToolAccess(
   }
   if (server === CHERRY_MCP_SERVER.CHERRY_TOOLS && MCP_TASK_TOOL_NAMES.some((tool) => tool === name))
     return { enabled: true, approval: 'auto' }
-  const preset = builtinToolDefaults.get(server + '/' + name)
-  if (!preset) return undefined
-  return {
-    enabled: allowsBuiltinComponent(server, name),
-    approval: pluginAutoApproval(server, name) ? 'auto' : 'prompt',
-    interactiveOnly: preset.interactiveOnly
-  }
+  const access = builtinToolAccess(server, name)
+  return access && { ...toMcpToolAccess(access), interactiveOnly: access.interactiveOnly }
 }

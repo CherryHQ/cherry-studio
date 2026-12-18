@@ -14,7 +14,7 @@ import { GEN_UI_TOOL_NAME } from '@cherrystudio/gen-ui-protocol'
 import { type AssistantToolName, DEFAULT_ASSISTANT_TOOL_NAMES } from '@main/ai/toolApproval/assistantToolNames'
 import type { SandboxOverlay } from '@main/ai/toolApproval/sandboxPolicy'
 import {
-  isCherryToolEnabled,
+  builtinToolAccess,
   isAssistantToolEnabled,
   allowsServerPlugin,
   assistantFilesPlugin,
@@ -154,7 +154,7 @@ export function resolveAgentMcpToolExposure(
       if (server === CHERRY_MCP_SERVER.ASSISTANT)
         return isAssistantToolEnabled(name) && (hostTools?.some((tool) => tool === name) ?? false)
       if (server !== CHERRY_MCP_SERVER.CHERRY_TOOLS) return false
-      if (!isCherryToolEnabled(name)) return false
+      if (builtinToolAccess(server, name)?.enabled === false) return false
       if (name === GEN_UI_TOOL_NAME) return genUiEnabled
       const kind = getAgentConfigToolKind(server, name)
       return kind === 'self_update' ? selfConfigEnabled : !kind || resourceCreateEnabled

@@ -1,4 +1,5 @@
 import { mockBuiltinPlugins } from '@test-helpers/builtinPlugins'
+import { MockMainPreferenceServiceUtils } from '@test-mocks/main/PreferenceService'
 import { describe, expect, it, vi } from 'vitest'
 
 import { READ_FILE_TOOL_NAME } from '@shared/ai/builtinTools'
@@ -7,6 +8,33 @@ import { ToolRegistry } from '../../registry'
 import { registerBuiltinTools } from '../registerBuiltinTools'
 
 describe('registerBuiltinTools', () => {
+  it('revokes Gen UI even when the request scope still grants it', () => {
+    const reg = new ToolRegistry()
+    registerBuiltinTools(reg)
+    const select = () =>
+      reg.selectActive({ mcpToolIds: new Set(), genUiEnabled: true }).find((entry) => entry.name === 'render_ui')
+    MockMainPreferenceServiceUtils.setPreferenceValue('chat.gen_ui.enabled', true)
+    const stale = select()!
+    try {
+      MockMainPreferenceServiceUtils.setPreferenceValue('chat.gen_ui.enabled', false)
+      expect(select()).toBeUndefined()
+      expect(() => stale.tool.execute!({}, { toolCallId: 'test', messages: [] })).toThrow(/disabled/)
+    } finally {
+      MockMainPreferenceServiceUtils.setPreferenceValue('chat.gen_ui.enabled', true)
+    }
+  })
+
+  it('revokes selected tools when the entire plugin is switched off mid-request', () => {
+    const reg = new ToolRegistry()
+    registerBuiltinTools(reg)
+    const select = () =>
+      reg.selectActive({ mcpToolIds: new Set(), hasAnyKnowledgeBase: true, knowledgeBaseIds: ['docs'] })
+    const stale = select().find((entry) => entry.name === 'kb_manage')!
+    mockBuiltinPlugins(['builtin.knowledge-base'])
+    expect(select().some((entry) => entry.name === 'kb_manage')).toBe(false)
+    expect(() => stale.tool.execute!({}, { toolCallId: 'test', messages: [] })).toThrow(/disabled/)
+  })
+
   it('refreshes the chat tool set and never defers tools that require approval', () => {
     const reg = new ToolRegistry()
     registerBuiltinTools(reg)

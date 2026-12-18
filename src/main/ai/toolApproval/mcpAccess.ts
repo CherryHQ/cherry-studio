@@ -1,5 +1,6 @@
 import { mcpServerService } from '@data/services/McpServerService'
-import { resolveMcpSourceToolAccess } from '@shared/ai/tools/mcpSourcePolicy'
+import { mcpToolService } from '@data/services/McpToolService'
+import { toMcpToolAccess } from '@shared/ai/tools/mcpSourcePolicy'
 import type { McpServer } from '@shared/data/types/mcpServer'
 
 import { decideMcpApproval } from './toolDecision'
@@ -16,7 +17,7 @@ export function activeMcpServer(serverId: string): McpServer | undefined {
 
 export function decideChatMcpTool(server: McpServer, tool: { id?: string; name: string }) {
   return decideMcpApproval(
-    resolveMcpSourceToolAccess(server, tool),
+    toMcpToolAccess(mcpToolService.resolveExternal(server, tool)),
     'default',
     {
       currentTurn: 'interactive',

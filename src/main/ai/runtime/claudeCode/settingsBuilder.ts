@@ -756,7 +756,6 @@ async function buildToolPermissions(
           input,
           permissionMode,
           builtinRole,
-          mountedServers,
           mcpAccess,
           pluginDirectories,
           cwd,

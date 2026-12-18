@@ -49,12 +49,23 @@ export function isMcpToolForcePromptBySource(server: McpServer, tool: McpPolicyT
   return hasRestriction(server, tool, 'autoApprove')
 }
 
+export function resolveMcpSourceToolSettings(server: McpServer, tool: McpPolicyTool) {
+  return {
+    enabled: !isMcpToolDisabledBySource(server, tool),
+    autoApprove: !isMcpToolForcePromptBySource(server, tool)
+  }
+}
+
+export function toMcpToolAccess({
+  enabled,
+  autoApprove
+}: {
+  enabled: boolean
+  autoApprove: boolean
+}): McpSourceToolAccess {
+  return { enabled, approval: enabled && autoApprove ? 'auto' : 'prompt' }
+}
+
 export function resolveMcpSourceToolAccess(server: McpServer, tool: McpPolicyTool): McpSourceToolAccess {
-  if (isMcpToolDisabledBySource(server, tool)) {
-    return { enabled: false, approval: 'prompt' }
-  }
-  if (isMcpToolForcePromptBySource(server, tool)) {
-    return { enabled: true, approval: 'prompt' }
-  }
-  return { enabled: true, approval: 'auto' }
+  return toMcpToolAccess(resolveMcpSourceToolSettings(server, tool))
 }
