@@ -1,8 +1,18 @@
-﻿import { Plus, RefreshCw, Settings2, X } from 'lucide-react'
+import { ChevronDown, Plus, RefreshCw, Rss, Settings2, X } from 'lucide-react'
 import { useLayoutEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { Button, ConfirmDialog, ScrollArea } from '@cherrystudio/ui'
+import {
+  Button,
+  ConfirmDialog,
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger
+} from '@cherrystudio/ui'
 import { usePreference } from '@data/hooks/usePreference'
 import { AddSubscriptionDialog } from '@renderer/components/extensions/AddSubscriptionDialog'
 import { useOptionalExtensionsContext } from '@renderer/components/extensions/ExtensionsContext'
@@ -10,11 +20,11 @@ import { useExitPresence } from '@renderer/hooks/useExitPresence'
 import { ipcApi } from '@renderer/ipc'
 import { openRoute } from '@renderer/services/mainWindowNavigation'
 import { toast } from '@renderer/services/toast'
-import { cn } from '@renderer/utils/style'
 
-import { SKILL_REGISTRY_SOURCES } from './RegistrySkillsCatalog'
+import { SKILL_REGISTRY_SOURCES } from './registrySkills'
 
-export function SkillSubscriptionBar({
+/** Source picker for the skill catalog, with refresh and remove for custom subscriptions. */
+export function SkillSourceMenu({
   sourceId,
   onSelect,
   onRefresh,
@@ -42,69 +52,43 @@ export function SkillSubscriptionBar({
     },
     []
   )
+  const sourceLabel = (id: string | null) =>
+    id === null
+      ? t('marketplace.curated')
+      : id === 'claude-plugins.dev'
+        ? 'claude-plugins'
+        : (sources.find((source) => source.id === id)?.name ?? id)
+  const currentLabel = sourceLabel(sourceId)
   return (
-    <div className="flex shrink-0 items-center gap-2 py-2 pr-4">
-      {/* A negative margin with matching padding leaves focus halos 3px of room inside the clip. */}
-      <ScrollArea
-        orientation="horizontal"
-        className="-m-[3px] min-w-0 flex-1"
-        contentProps={{ className: 'flex! items-center gap-2 p-[3px]' }}
-        aria-label={t('marketplace.subscription.sources')}>
-        <Button
-          size="sm"
-          variant="ghost"
-          className={cn(
-            'h-7 shrink-0 rounded-full px-3 text-xs',
-            sourceId === null ? 'bg-accent font-medium text-foreground' : 'text-muted-foreground hover:text-foreground'
-          )}
-          aria-pressed={sourceId === null}
-          onClick={() => onSelect(null)}>
-          {t('marketplace.curated')}
-        </Button>
-        {SKILL_REGISTRY_SOURCES.map((source) => (
+    <div className="flex shrink-0 items-center gap-1">
+      <DropdownMenu>
+        <DropdownMenuTrigger asChild>
           <Button
-            key={source}
+            ref={addRef}
             size="sm"
             variant="ghost"
-            className={cn(
-              'h-7 shrink-0 rounded-full px-3 text-xs',
-              sourceId === source
-                ? 'bg-accent font-medium text-foreground'
-                : 'text-muted-foreground hover:text-foreground'
-            )}
-            aria-pressed={sourceId === source}
-            onClick={() => onSelect(source)}>
-            {source === 'claude-plugins.dev' ? 'claude-plugins' : source}
+            className="h-7 max-w-56 shrink-0 gap-1.5 rounded-full px-2.5 text-xs font-medium"
+            aria-label={t('marketplace.subscription.source_menu', { name: currentLabel })}>
+            <Rss className="size-3.5 text-muted-foreground" aria-hidden />
+            <span className="truncate">{currentLabel}</span>
+            <ChevronDown className="size-3.5 text-muted-foreground" aria-hidden />
           </Button>
-        ))}
-        <Button
-          ref={addRef}
-          size="icon-sm"
-          variant="ghost"
-          className="size-7 shrink-0 rounded-full text-muted-foreground hover:text-foreground"
-          title={t('marketplace.subscription.add')}
-          aria-label={t('marketplace.subscription.add')}
-          onClick={() => setAdding(true)}>
-          <Plus className="size-3.5" />
-        </Button>
-        {sources.map((source) => (
-          <Button
-            key={source.id}
-            size="sm"
-            variant="ghost"
-            className={cn(
-              'h-7 max-w-48 shrink-0 rounded-full px-3 text-xs',
-              sourceId === source.id
-                ? 'bg-accent font-medium text-foreground'
-                : 'text-muted-foreground hover:text-foreground'
-            )}
-            title={source.name}
-            aria-pressed={sourceId === source.id}
-            onClick={() => onSelect(source.id)}>
-            <span className="truncate">{source.name}</span>
-          </Button>
-        ))}
-      </ScrollArea>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="start" className="w-56">
+          <DropdownMenuRadioGroup value={sourceId ?? ''} onValueChange={(value) => onSelect(value || null)}>
+            {[null, ...SKILL_REGISTRY_SOURCES, ...sources.map((source) => source.id)].map((id) => (
+              <DropdownMenuRadioItem key={id ?? ''} value={id ?? ''}>
+                <span className="truncate">{sourceLabel(id)}</span>
+              </DropdownMenuRadioItem>
+            ))}
+          </DropdownMenuRadioGroup>
+          <DropdownMenuSeparator />
+          <DropdownMenuItem onSelect={() => setAdding(true)}>
+            <Plus className="size-3.5 text-muted-foreground" aria-hidden />
+            {t('marketplace.subscription.add')}
+          </DropdownMenuItem>
+        </DropdownMenuContent>
+      </DropdownMenu>
       {!SKILL_REGISTRY_SOURCES.some((source) => source === sourceId) && sourceId ? (
         <>
           <Button

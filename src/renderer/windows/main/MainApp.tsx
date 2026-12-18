@@ -21,6 +21,7 @@ import { OnboardingGuideHost } from '@renderer/components/onboarding'
 import { CherryPluginUiHostProvider } from '@renderer/components/plugins/CherryPluginUiHostProvider'
 import { PopupHost } from '@renderer/components/PopupHost'
 import { QuitConfirmationHost } from '@renderer/components/QuitConfirmationHost'
+import { WorkspaceCreationTaskDock } from '@renderer/components/resourceCatalog/WorkspaceCreationTaskDock'
 import { ThemeProvider } from '@renderer/components/ThemeProvider'
 import ToastHost from '@renderer/components/ToastHost'
 import { VoicePlaybackHost } from '@renderer/components/VoicePlaybackHost'
@@ -150,15 +151,17 @@ export function MainWindowContent(): React.ReactElement {
             </Suspense>
           ) : (
             <>
-              <AppShell />
+              <McpInteractionHost>
+                <AppShell />
+              </McpInteractionHost>
               <MainContentReady />
             </>
           )}
           <MainWindowRuntime />
           <ConversationNotificationRuntime />
-          <McpInteractionHost />
           <PopupHost />
           <ToastHost />
+          <WorkspaceCreationTaskDock />
           <WindowFileEditRecovery />
           <DictationShortcutHost />
           <VoicePlaybackHost />
