@@ -1,6 +1,6 @@
 import * as RovingFocusGroup from '@radix-ui/react-roving-focus'
 import type { TFunction } from 'i18next'
-import { CircleCheck, CircleDashed, CircleStop, CircleX, type LucideIcon, LoaderCircle } from 'lucide-react'
+import { CircleCheck, CircleDashed, CircleStop, CircleX, Clock3, type LucideIcon, LoaderCircle } from 'lucide-react'
 import { type ReactNode, useCallback, useEffect, useReducer, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
@@ -18,7 +18,7 @@ import { formatTaskCardTime, TASK_RUN_STATUS_KEYS } from '@renderer/components/S
 import { useQuery } from '@renderer/data/hooks/useDataApi'
 import { cn } from '@renderer/utils/style'
 import type { AgentTaskRunListItem, ScheduledTaskListItem } from '@shared/data/api/schemas/agents'
-import { AGENT_TASK_RUN_COALESCED_REASON } from '@shared/data/api/schemas/agentTaskRuns'
+import { AGENT_TASK_RUN_COALESCED_REASON, isActiveAgentTaskRunStatus } from '@shared/data/api/schemas/agentTaskRuns'
 
 type RunTone = 'info' | 'warning' | 'success' | 'error' | 'muted'
 
@@ -62,6 +62,7 @@ function presentRun(
   run: AgentTaskRunListItem,
   t: TFunction
 ): { icon: LucideIcon; tone: RunTone; label: string; elapsed?: string; spin?: boolean } {
+  if (run.status === 'queued') return { icon: Clock3, tone: 'muted', label: t(TASK_RUN_STATUS_KEYS.queued) }
   if (run.status === 'running') {
     const minutes = Math.max(1, Math.round((Date.now() - new Date(run.startedAt).getTime()) / 60_000))
     return {
@@ -99,10 +100,10 @@ function presentRunDetail(run: AgentTaskRunListItem, t: TFunction): string | nul
   return run.result ?? run.error ?? null
 }
 
-/** Where a run's "View in conversation" leads: its report, or the bound conversation it is working from. */
+/** Where a run's "View in conversation" leads: its report, or the active run's bound conversation. */
 export function runConversationId(run: AgentTaskRunListItem, task: ScheduledTaskListItem | undefined) {
   if (run.reportSessionId) return run.reportSessionId
-  return run.status === 'running' && task?.reuseSession ? task.reuseSessionId : null
+  return isActiveAgentTaskRunStatus(run.status) && task?.reuseSession ? task.reuseSessionId : null
 }
 
 /** Re-renders every 30 seconds while `active`, for elapsed-minute labels. */
@@ -371,26 +372,26 @@ export function TaskRunIndicator({
   )
 }
 
-/** A run's retained steps, for a failed or running run with no conversation to show them. */
 /** Whole days until a time, at least one: retention sweeps once a day, so a due process can linger until then. */
 function daysUntil(time: string): number {
   return Math.max(1, Math.ceil((new Date(time).getTime() - Date.now()) / 86_400_000))
 }
 
+/** A run's retained steps when there is no conversation to show them. */
 export function RunProcessDialog({ run, onClose }: { run: AgentTaskRunListItem | null; onClose: () => void }) {
   const { t } = useTranslation()
-  const running = run?.status === 'running'
+  const active = !!run && isActiveAgentTaskRunStatus(run.status)
   const { data, error, isLoading, refetch } = useQuery('/agent-task-runs/:runId/process', {
     params: { runId: run?.id ?? '' },
     enabled: !!run,
-    swrOptions: { keepPreviousData: false, refreshInterval: running ? 3000 : 0 }
+    swrOptions: { keepPreviousData: false, refreshInterval: active ? 3000 : 0 }
   })
-  const prevRef = useRef<{ id: string; running: boolean } | null>(null)
+  const prevRef = useRef<{ id: string; active: boolean } | null>(null)
   useEffect(() => {
     const prev = prevRef.current
-    if (run && prev && prev.id === run.id && prev.running && !running) void refetch()
-    prevRef.current = run ? { id: run.id, running } : null
-  }, [run, running, refetch])
+    if (run && prev && prev.id === run.id && prev.active && !active) void refetch()
+    prevRef.current = run ? { id: run.id, active } : null
+  }, [run, active, refetch])
   const lines: Array<{ text: string; tone?: 'mono' | 'error' }> = []
   if (data) {
     for (const step of data.steps) {
