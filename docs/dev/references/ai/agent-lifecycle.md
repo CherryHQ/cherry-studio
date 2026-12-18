@@ -161,8 +161,12 @@ Recovery can reconcile a completed Job whose post-settlement update was interrup
 This does not strengthen the harness's existing at-least-once execution contract.
 
 Deleting a task first purges its run Sessions, the background Sessions its runs used,
-aborting any work still running in them. It then moves the task's other Sessions to the
-Recycle Bin and deletes the schedule in one transaction, and the run audit rows cascade.
+aborting any work still running in them. It then deletes the schedule in one
+transaction, and the run audit rows and conversation links cascade. By default the
+task's conversations are neither closed nor archived; they stay as they are, no longer
+linked to the task. With `deleteConversations`, the same transaction first moves the
+conversations the task links, the ones it bound or reported into
+(`AgentTaskService.listRelatedConversationIds`), to the Recycle Bin.
 Run retention deletes run Sessions through `deleteRunSessionsPermanently`, which
 refuses a busy Session instead of aborting it. Unlike a user's permanent deletion, it
 asks nobody about workspace environments, so like the trash purge it releases the
@@ -233,7 +237,10 @@ before filesystem work starts, including idle or replaced entries already detach
 from the warm-query map. Failed disposal remains tracked and blocks conversion until retried.
 
 Workspace registration and storage reclamation share `AgentWorkspaceStorageService`
-in the AI domain. Registration enters through `ai.agent.workspace.register` IPC;
+in the AI domain. Both trusted plugin runtimes use `ctx.api.workspace.register`.
+The main process registers the workspace through one handler for local and IPC plugin calls.
+Native renderer commands still use `ai.agent.workspace.register`. Selecting a directory with
+`ctx.api.files.pickDirectory` only returns a path or `null` and requires a window.
 DataApi retains workspace queries, metadata updates, and ordering. The domain service
 owns the process-local reservations, resolves filesystem identities, and combines
 persisted claims with those reservations before its synchronous database write;
@@ -298,11 +305,16 @@ Plugins contribute an `AgentWorkspaceProvisioner` through
 `agentWorkspaceProvisionerToken` (`@cherrystudio/plugin-sdk/server/agent`); the
 host never interprets the directory.
 
-`WorkspaceEnvironmentService` owns creation, binding, and release behind the
-`agent.workspace.environment.*` IPC routes:
+`WorkspaceEnvironmentService` owns creation, binding, and release. Native renderer
+commands use `agent.workspace.environment.*` and receive progress through
+`agent.workspace.environment.progress`. Trusted plugins in both processes call
+`ctx.api.agent.sessions.create` with a provisioner. Server callers receive progress
+locally. Renderer callers receive `plugin.host.progress` only in the originating
+window, matched by call ID. Disabling the caller cancels pending creation. Closing
+or pooling its window also cancels the request.
 
 - **Create** validates the provisioner options, runs `provision` outside any
-  transaction (progress goes out as `agent.workspace.environment.progress`), then
+  transaction, then
   inserts the `agent_workspace_environment` row with `provisioner_state_json`,
   creates or binds the Session (`workspaceId` stays on the logical workspace while
   `environmentId` points to the environment), and applies optional `entityWrites`

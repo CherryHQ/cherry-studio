@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import '@testing-library/jest-dom/vitest'
 import { MockUsePreferenceUtils } from '@test-mocks/renderer/usePreference'
-import { cleanup, fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import i18next from 'i18next'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -59,7 +59,8 @@ vi.mock('@cherrystudio/ui', async (importOriginal) => importOriginal())
 vi.mock('@tanstack/react-router', () => ({
   Outlet: () => <div data-testid="extensions-outlet">outlet</div>,
   useLocation: () => ({ pathname: mocks.pathname }),
-  useNavigate: () => mocks.navigate
+  useNavigate: () => mocks.navigate,
+  useSearch: () => ({})
 }))
 
 vi.mock('@data/DataApiService', () => ({ dataApiService: { patch: mocks.patch } }))
@@ -145,6 +146,7 @@ import { AddCustomMcpDialog } from '@renderer/components/extensions/AddCustomMcp
 import { ExtensionsAddMenu } from '@renderer/components/extensions/ExtensionsAddMenu'
 import { ExtensionsProvider, useExtensionsContext } from '@renderer/components/extensions/ExtensionsContext'
 import { InstallExtensionDialog } from '@renderer/components/extensions/InstallExtensionDialog'
+import { BUILTIN_MCP_CATALOG_SIZE } from '@renderer/hooks/useBuiltinMcpCatalog'
 import { safeValidateMcpConfig } from '@renderer/types/mcp'
 
 import { ExtensionsLayout } from '../ExtensionsLayout'
@@ -263,6 +265,14 @@ describe('ExtensionsLayout and ExtensionsSettingsPopover', () => {
 
     await user.click(within(nav).getByRole('button', { name: /^(ModelContextProtocol\s+)?MCP\s+2$/ }))
     expect(mocks.navigate).toHaveBeenCalledWith({ to: '/app/marketplace/mcp' })
+
+    // Discover types live in the sidebar, next to the matching My Extensions rows.
+    const discoverMcp = new RegExp(`^(ModelContextProtocol\\s+)?MCP\\s+${BUILTIN_MCP_CATALOG_SIZE}$`)
+    await user.click(within(nav).getByRole('button', { name: discoverMcp }))
+    expect(mocks.navigate).toHaveBeenCalledWith({ to: '/app/marketplace', search: { type: 'mcp' } })
+
+    await user.click(within(nav).getByRole('button', { name: /^Agents\s+0$/ }))
+    expect(mocks.navigate).toHaveBeenCalledWith({ to: '/app/marketplace/agents' })
 
     await user.click(within(nav).getByRole('button', { name: 'Sources' }))
     expect(mocks.navigate).toHaveBeenCalledWith({ to: '/app/marketplace/sources' })
@@ -552,6 +562,11 @@ describe('Modal A / Modal B handoffs and skill URL detection', () => {
         expect(screen.getByText(/install it from Plugins/i)).toBeVisible()
         expect(screen.getByText('MCP Servers (1)')).toBeVisible()
       }
+      await act(() => i18next.changeLanguage('de-de'))
+      const notice = screen.getByText(/SKILL\.md/)
+      expect(notice).toHaveTextContent(i18next.t('settings.skills.title'))
+      expect(notice).toHaveTextContent(mcpOnly ? '„Plugins“' : '„Fähigkeiten“')
+      await act(() => i18next.changeLanguage('en-us'))
       await user.click(confirm)
       expect(mocks.ipcRequest).not.toHaveBeenCalledWith('plugin.install.confirm', expect.anything())
       await user.click(screen.getByRole('button', { name: exit }))
@@ -653,6 +668,17 @@ describe('Modal A / Modal B handoffs and skill URL detection', () => {
           ? 'Review this skill before installing it.'
           : 'Review the components this plugin package will add before installing.'
       )
+      if (title === 'Review skill') {
+        expect(within(dialog).getByText('Skills (1)')).toBeVisible()
+        await act(() => i18next.changeLanguage('it-it'))
+        expect(dialog).toHaveAccessibleName('Esamina competenza')
+        expect(dialog).toHaveAccessibleDescription('Esamina questa competenza prima di installarla.')
+        expect(within(dialog).getByText('Competenze (1)')).toBeVisible()
+        await act(() => i18next.changeLanguage('en-us'))
+        expect(dialog).toHaveAccessibleName('Review skill')
+        expect(dialog).toHaveAccessibleDescription('Review this skill before installing it.')
+        expect(within(dialog).getByText('Skills (1)')).toBeVisible()
+      }
       if (hasServer) expect(within(dialog).getByText('Forecast')).toBeVisible()
       await user.click(within(dialog).getByRole('button', { name: 'Back' }))
       expect(screen.getByRole('dialog', { name: 'Install skill' })).toBeVisible()

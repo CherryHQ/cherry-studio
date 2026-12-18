@@ -2330,6 +2330,133 @@ describe('toolSchemaCompatibilityFeature', () => {
       expect(result.tools).toEqual([])
     })
 
+    it.each(['inline', 'root reference', 'definition reference', 'required branch'])(
+      'keeps a %s tool whose large numeric enum is removed before Google conversion (#28310)',
+      async (location) => {
+        const { model, requests } = await captureGoogleTools()
+        mockNotificationService.publish.mockClear()
+        const choice: JSONSchema7 = { type: 'integer', enum: Array.from({ length: 10_000 }, (_, i) => i) }
+        const parameters: JSONSchema7 = { type: 'object', properties: { choice: { type: 'integer' } } }
+        let schema: JSONSchema7 = { type: 'object', properties: { choice } }
+        if (location === 'root reference') schema = { $ref: '#/$defs/params', $defs: { params: schema } }
+        if (location === 'definition reference') {
+          schema = { type: 'object', properties: { choice: { $ref: '#/$defs/choice' } }, $defs: { choice } }
+        }
+        if (location === 'required branch') {
+          schema.anyOf = [{ required: ['choice'] }]
+          parameters.anyOf = [{ type: 'object', properties: { choice: { type: 'integer' } }, required: ['choice'] }]
+        }
+        const result = await generateText({
+          model,
+          prompt: 'Use a tool',
+          tools: {
+            choices: tool({
+              inputSchema: jsonSchema(schema)
+            }),
+            working: tool({ inputSchema: jsonSchema({ type: 'object', properties: { x: number } }) })
+          }
+        })
+        expect(result.text).toBe('ok')
+        expect(requests).toHaveLength(1)
+        expect(requests[0].tools[0].functionDeclarations).toEqual([
+          {
+            name: 'choices',
+            description: '',
+            parameters
+          },
+          { name: 'working', description: '', parameters: { type: 'object', properties: { x: number } } }
+        ])
+        expect(mockNotificationService.publish).not.toHaveBeenCalled()
+      }
+    )
+
+    it.each([8, 250])('keeps the turn usable with %i shared nested references (#28310)', async (count) => {
+      const definitions: Record<string, JSONSchema7> = { N0: string }
+      for (let i = 1; i <= 5; i++) {
+        definitions[`N${i}`] = { type: 'object', properties: { next: { $ref: `#/$defs/N${i - 1}` } } }
+      }
+      const schema: JSONSchema7 = {
+        type: 'object',
+        properties: Object.fromEntries(Array.from({ length: count }, (_, i) => [`field${i}`, { $ref: '#/$defs/N5' }])),
+        $defs: definitions
+      }
+      const original = JSON.stringify(schema)
+      const { model, requests } = await captureGoogleTools()
+      mockNotificationService.publish.mockClear()
+      const tools = {
+        shared: tool({ inputSchema: jsonSchema(schema) }),
+        working: tool({ inputSchema: jsonSchema({ type: 'object', properties: { x: number } }) })
+      }
+      expect((await generateText({ model, prompt: 'Use a tool', tools })).text).toBe('ok')
+      expect(await streamText({ model, prompt: 'Use a tool', tools }).text).toBe('ok')
+      expect(requests).toHaveLength(2)
+      for (const request of requests) {
+        expect(request.tools[0].functionDeclarations?.map(({ name }) => name)).toEqual(
+          count === 8 ? ['shared', 'working'] : ['working']
+        )
+      }
+      expect(JSON.stringify(schema)).toBe(original)
+      if (count === 250) {
+        expect(mockNotificationService.publish).toHaveBeenCalledTimes(2)
+        expect(mockNotificationService.publish).toHaveBeenCalledWith(
+          expect.objectContaining({ message: t('ai.tool_schema.skipped_message', { tools: 'shared' }) }),
+          { source: 'assistant' }
+        )
+      } else {
+        expect(mockNotificationService.publish).not.toHaveBeenCalled()
+      }
+    })
+
+    it('checks the size of a complex const after it moves into the description', async () => {
+      const { model, requests } = await captureGoogleTools()
+      mockNotificationService.publish.mockClear()
+      const result = await generateText({
+        model,
+        prompt: 'Use a tool',
+        tools: {
+          constant: tool({
+            inputSchema: jsonSchema({
+              type: 'object',
+              properties: { value: { const: { text: '\u0001'.repeat(30_000) } } }
+            })
+          }),
+          working: tool({ inputSchema: jsonSchema({ type: 'object', properties: { x: number } }) })
+        }
+      })
+      expect(result.text).toBe('ok')
+      expect(requests).toHaveLength(1)
+      expect(requests[0].tools[0].functionDeclarations?.map(({ name }) => name)).toEqual(['working'])
+      expect(mockNotificationService.publish).toHaveBeenCalledWith(
+        expect.objectContaining({ message: t('ai.tool_schema.skipped_message', { tools: 'constant' }) }),
+        { source: 'assistant' }
+      )
+    })
+
+    it('omits a shared reference whose expanded metadata exceeds the size budget', async () => {
+      const { model, requests } = await captureGoogleTools()
+      mockNotificationService.publish.mockClear()
+      const schema: JSONSchema7 = {
+        type: 'object',
+        properties: { a: { $ref: '#/$defs/text' }, b: { $ref: '#/$defs/text' }, c: { $ref: '#/$defs/text' } },
+        $defs: { text: { type: 'string', description: 'x'.repeat(80_000) } }
+      }
+      const result = await generateText({
+        model,
+        prompt: 'Use a tool',
+        tools: {
+          large: tool({ inputSchema: jsonSchema(schema) }),
+          working: tool({ inputSchema: jsonSchema({ type: 'object', properties: { x: number } }) })
+        }
+      })
+      expect(result.text).toBe('ok')
+      expect(requests).toHaveLength(1)
+      expect(requests[0].tools[0].functionDeclarations?.map(({ name }) => name)).toEqual(['working'])
+      expect(mockNotificationService.publish).toHaveBeenCalledWith(
+        expect.objectContaining({ message: t('ai.tool_schema.skipped_message', { tools: 'large' }) }),
+        { source: 'assistant' }
+      )
+    })
+
     it('omits a shared schema that exceeds the Google expansion budget', async () => {
       const definitions: Record<string, JSONSchema7> = { N0: string }
       for (let i = 1; i <= 10; i++) {

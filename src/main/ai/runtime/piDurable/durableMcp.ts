@@ -5,6 +5,7 @@ import type { Schema } from '@earendil-works/pi-schema'
 import { Client, InMemoryTransport } from '@modelcontextprotocol/client'
 
 import { application } from '@application'
+import { repairGenUiInput } from '@cherrystudio/gen-ui-protocol'
 import { loggerService } from '@logger'
 import type { McpInteractionContext } from '@main/ai/mcp/connections/McpConnection'
 import { TasksClientExtension } from '@main/ai/mcp/extensions/tasks'
@@ -117,6 +118,9 @@ export async function createDurableMcp(
           contextSource: { kind: 'mcp-tools', source: server.name },
           description: tool.description ?? tool.name,
           parameters,
+          ...(cherryTool && tool.name === GEN_UI_TOOL_NAME
+            ? { prepareArguments: (args: unknown) => (repairGenUiInput(args) ?? args) as Record<string, unknown> }
+            : {}),
           ...(tool.outputSchema && { structuredOutputSchema: tool.outputSchema }),
           replay: tool.annotations?.readOnlyHint === true ? 'safe' : 'unsafe',
           // The message draws render_ui from its own call; a script's call would leave nothing on screen.

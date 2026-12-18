@@ -1,13 +1,20 @@
+import { existsSync, mkdirSync } from 'node:fs'
+import { mkdir, mkdtemp, open, readdir, rm, symlink, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import path from 'node:path'
+
 import { describe, expect, it, vi } from 'vitest'
 
+import { PluginErrorCode } from '@cherrystudio/plugin-sdk'
 import type { PluginCacheHandle } from '@cherrystudio/plugin-sdk/server'
-import type { VcsProvider } from '@cherrystudio/plugin-vcs/contract'
+import { parseTargetBranchRef, type VcsProvider } from '@cherrystudio/plugin-vcs/contract'
 
 import { createGitHubAgentContextProvider } from '../agentContext'
 import { CliBinaryUnavailableError, CliCommandError, type GhCliRunner } from '../cli'
 import {
   createGhCliGitHubAdapter,
   deleteMergedPrHeadBranch,
+  extractPrNumberFromBranch,
   formatRepoSpec,
   mapGraphqlReviewThreads,
   mapRawChecks,
@@ -15,6 +22,7 @@ import {
   parseGitHubRemoteUrl
 } from '../githubAdapter'
 import { AccountPullRequestDetailSchema } from '../rpcContract'
+import { DEFAULT_GITHUB_SETTINGS } from '../settings'
 
 function getArgValue(args: readonly string[], flag: string): string | undefined {
   const idx = args.indexOf(flag)
@@ -107,7 +115,7 @@ function createMockVcs(overrides?: Partial<MockVcsState>): {
       hasConflicts: state.hasConflicts
     })),
     listBranches: vi.fn(async () => []),
-    resolveTargetBranch: vi.fn(async () => state.targetBranch),
+    resolveTargetBranch: vi.fn(async () => (state.targetBranch ? parseTargetBranchRef(state.targetBranch) : null)),
     checkoutBranch,
     listCommits: vi.fn(async () => []),
     getDiffSummary: vi.fn(async () => []),
@@ -231,6 +239,39 @@ describe('PR check & review thread mappers', () => {
       id: '987654322:222:2',
       name: 'stale-check',
       normalizedState: 'PENDING'
+    })
+  })
+
+  it('extracts nested workflowName, timing, and StatusContext description from GraphQL checks', () => {
+    const checks = mapRawChecks([
+      {
+        __typename: 'CheckRun',
+        name: 'affected-test (1/2)',
+        status: 'COMPLETED',
+        conclusion: 'SUCCESS',
+        detailsUrl: 'https://github.com/CherryHQ/cherry-studio/actions/runs/48713062171/job/149741212155',
+        startedAt: '2026-12-11T04:25:56Z',
+        completedAt: '2026-12-11T04:40:25Z',
+        checkSuite: { workflowRun: { workflow: { name: 'CI' } } }
+      },
+      {
+        __typename: 'StatusContext',
+        context: 'vercel/preview',
+        state: 'SUCCESS',
+        targetUrl: 'https://vercel.com/example',
+        description: 'Deployment ready'
+      }
+    ])
+    expect(checks[0]).toMatchObject({
+      name: 'affected-test (1/2)',
+      workflowName: 'CI',
+      startedAt: '2026-12-11T04:25:56Z',
+      completedAt: '2026-12-11T04:40:25Z'
+    })
+    expect(checks[1]).toMatchObject({
+      name: 'vercel/preview',
+      workflowName: null,
+      description: 'Deployment ready'
     })
   })
 
@@ -551,6 +592,61 @@ describe('createGhCliGitHubAdapter', () => {
       installed: true,
       authenticated: false,
       username: null
+    })
+  })
+
+  it('re-probes auth status immediately when ghExecutablePath changes', async () => {
+    const { provider } = createMockVcs()
+    let ghExecutablePath = ''
+    let binaryPath: string | null = '/opt/homebrew/bin/gh'
+    const runner: GhCliRunner = {
+      findGh: vi.fn(async () => binaryPath),
+      runGh: vi.fn(async (args) => {
+        if (args[0] === '--version') return { stdout: 'gh version 2.65.0\n', stderr: '' }
+        if (args[0] === 'auth') return { stdout: 'Logged in to github.com account 1lck\n', stderr: '' }
+        return { stdout: '', stderr: '' }
+      })
+    }
+
+    const adapter = createGhCliGitHubAdapter(runner, {
+      getVcsProvider: () => provider,
+      getSettings: async () => ({
+        ghExecutablePath,
+        githubHost: 'github.com',
+        prDefaultDraft: false,
+        prDefaultMergeMethod: 'squash',
+        agentInjectContext: true
+      })
+    })
+
+    expect(await adapter.getAuthStatus()).toMatchObject({ installed: true, authenticated: true })
+
+    ghExecutablePath = '/nonexistent/gh-bin'
+    binaryPath = null
+    expect(await adapter.getAuthStatus()).toMatchObject({ installed: false, authenticated: false })
+  })
+
+  it('bypasses auth cache when getAuthStatus is called with force=true', async () => {
+    const { provider } = createMockVcs()
+    let loggedIn = false
+    const { runner } = createMockGh((args) => {
+      if (args[0] === '--version') return { stdout: 'gh version 2.65.0\n' }
+      if (args[0] === 'auth') {
+        if (!loggedIn) return new CliCommandError('gh', args, 1, '', 'not logged in')
+        return { stdout: 'Logged in to github.com account 1lck\n' }
+      }
+      return { stdout: '' }
+    })
+
+    const adapter = createGhCliGitHubAdapter(runner, { getVcsProvider: () => provider })
+    expect(await adapter.getAuthStatus()).toMatchObject({ installed: true, authenticated: false })
+
+    loggedIn = true
+    expect(await adapter.getAuthStatus()).toMatchObject({ installed: true, authenticated: false })
+    expect(await adapter.getAuthStatus(undefined, true)).toMatchObject({
+      installed: true,
+      authenticated: true,
+      username: '1lck'
     })
   })
 
@@ -3107,6 +3203,281 @@ describe('review workflow mutations', () => {
     await adapter.setRepoPullRequestState('CherryHQ', 'cherry-studio', 300, 'CLOSED', undefined, 'Superseded')
     expect(calls).toContainEqual(['pr', 'close', '300', '-R', 'CherryHQ/cherry-studio', '--comment', 'Superseded'])
   })
+
+  it('matches local workspaces by remote URL (preferring origin) and clones missing repos', async () => {
+    const { provider } = createMockVcs()
+    const detectRepository = vi.mocked(provider.detectRepository)
+    detectRepository.mockImplementation(async (workspacePath: string) => {
+      if (workspacePath === '/ws/cherry') {
+        return {
+          root: workspacePath,
+          commonDir: `${workspacePath}/.git`,
+          isLinkedWorktree: false,
+          remotes: [
+            { name: 'fork', url: 'https://github.com/1lck/cherry-studio.git' },
+            { name: 'origin', url: 'git@github.com:cherryhq/cherry-studio.git' }
+          ]
+        }
+      }
+      if (workspacePath === '/ws/fork-only') {
+        return {
+          root: workspacePath,
+          commonDir: `${workspacePath}/.git`,
+          isLinkedWorktree: false,
+          remotes: [{ name: 'upstream', url: 'https://github.com/CherryHQ/cherry-studio' }]
+        }
+      }
+      return null
+    })
+
+    const { runner, calls } = createMockGh((args) => {
+      if (args[0] === 'repo' && args[1] === 'clone' && args[3]) {
+        mkdirSync(args[3], { recursive: true })
+      }
+      return { stdout: '' }
+    })
+    const tmpDataDir = await mkdtemp(path.join(tmpdir(), 'gh-clone-test-'))
+    try {
+      const adapter = createGhCliGitHubAdapter(runner, { getVcsProvider: () => provider, dataDir: tmpDataDir })
+
+      const matches = await adapter.matchLocalWorkspaces('CherryHQ', 'cherry-studio', [
+        '/ws/unrelated',
+        '/ws/cherry',
+        '/ws/fork-only'
+      ])
+      expect(matches).toEqual([
+        { path: '/ws/cherry', remoteName: 'origin' },
+        { path: '/ws/fork-only', remoteName: 'upstream' }
+      ])
+
+      await expect(adapter.cloneRepo('..', 'cherry-studio')).rejects.toMatchObject({ code: 'INVALID_ARGUMENT' })
+
+      const cloned = await adapter.cloneRepo('1lck', 'Lithe-IDEA')
+      expect(cloned).toEqual({ path: path.join(tmpDataDir, 'repos', '1lck', 'Lithe-IDEA'), reused: false })
+      expect(existsSync(cloned.path)).toBe(true)
+      expect(calls).toContainEqual([
+        'repo',
+        'clone',
+        '1lck/Lithe-IDEA',
+        expect.stringContaining(`${path.sep}.cherry-clone-`)
+      ])
+    } finally {
+      await rm(tmpDataDir, { recursive: true, force: true })
+    }
+  })
+
+  it('clones into reposDir when provided instead of dataDir/repos', async () => {
+    const { provider } = createMockVcs()
+    vi.mocked(provider.detectRepository).mockResolvedValue(null)
+    const { runner, calls } = createMockGh((args) => {
+      if (args[0] === 'repo' && args[1] === 'clone' && args[3]) {
+        mkdirSync(args[3], { recursive: true })
+      }
+      return { stdout: '' }
+    })
+    const tmpDataDir = await mkdtemp(path.join(tmpdir(), 'gh-clone-data-'))
+    const tmpReposDir = await mkdtemp(path.join(tmpdir(), 'gh-clone-repos-'))
+    try {
+      const adapter = createGhCliGitHubAdapter(runner, {
+        getVcsProvider: () => provider,
+        dataDir: tmpDataDir,
+        reposDir: tmpReposDir
+      })
+      const cloned = await adapter.cloneRepo('CherryHQ', 'cherry-studio')
+      expect(cloned).toEqual({ path: path.join(tmpReposDir, 'CherryHQ', 'cherry-studio'), reused: false })
+      expect(existsSync(cloned.path)).toBe(true)
+      expect(calls).toContainEqual([
+        'repo',
+        'clone',
+        'CherryHQ/cherry-studio',
+        expect.stringContaining(`${path.sep}.cherry-clone-`)
+      ])
+    } finally {
+      await rm(tmpDataDir, { recursive: true, force: true })
+      await rm(tmpReposDir, { recursive: true, force: true })
+    }
+  })
+
+  it('extracts PR numbers from PR worktree branch names', () => {
+    expect(extractPrNumberFromBranch('pr/26349-feat-derived-workspace')).toBe(26349)
+    expect(extractPrNumberFromBranch('pr/42')).toBe(42)
+    expect(extractPrNumberFromBranch('feat/pr-123')).toBeNull()
+    expect(extractPrNumberFromBranch('main')).toBeNull()
+    expect(extractPrNumberFromBranch(null)).toBeNull()
+  })
+
+  it('merges fallback PR from an isolated PR worktree without deleting the pushed generated worktree branch', async () => {
+    const { provider } = createMockVcs({ branch: 'pr/26349-feat-derived-workspace' })
+    provider.listCommits = vi.fn(async () => [
+      { sha: 'oid-42', shortSha: 'oid-42', subject: 'PR head', author: 'dev', authoredAt: 1 }
+    ])
+    provider.detectRepository = vi.fn(async () => ({
+      root: '/repo-wt',
+      commonDir: '/repo/.git',
+      isLinkedWorktree: true,
+      remotes: [{ name: 'origin', url: 'git@github.com:CherryHQ/cherry-studio.git' }]
+    }))
+
+    const { runner, calls } = createMockGh((args) => {
+      if (args[0] === '--version') return { stdout: 'gh version 2.65.0\n' }
+      if (args[0] === 'auth') return { stdout: 'Logged in to github.com account dev\n' }
+      if (args[0] === 'api' && args.includes('graphql')) {
+        return {
+          stdout: JSON.stringify({
+            data: {
+              repository: {
+                pullRequests: { nodes: [] },
+                pullRequest: {
+                  state: 'MERGED',
+                  headRefName: 'feat/derived-workspace',
+                  headRefOid: 'oid-42',
+                  isCrossRepository: false,
+                  headRepository: { name: 'cherry-studio' },
+                  headRepositoryOwner: { login: 'CherryHQ' }
+                }
+              }
+            }
+          })
+        }
+      }
+      if (args[0] === 'api' && args.some((a) => a.includes('/git/ref/heads/')))
+        return { stdout: JSON.stringify({ object: { sha: 'oid-42' } }) }
+      if (args[0] === 'pr' && args[1] === 'view') {
+        if (!args.includes('26349')) {
+          return new CliCommandError(
+            'gh',
+            args,
+            1,
+            '',
+            'no pull requests found for branch "pr/26349-feat-derived-workspace"'
+          )
+        }
+        return {
+          stdout: JSON.stringify({
+            number: 26349,
+            title: 'Derived workspace PR',
+            state: 'OPEN',
+            headRefOid: 'oid-42',
+            isDraft: false,
+            url: 'https://github.com/CherryHQ/cherry-studio/pull/26349',
+            headRefName: 'feat/derived-workspace',
+            baseRefName: 'main',
+            isCrossRepository: false,
+            headRepository: { name: 'cherry-studio' },
+            headRepositoryOwner: { login: 'CherryHQ' },
+            statusCheckRollup: []
+          })
+        }
+      }
+      return { stdout: '' }
+    })
+
+    const adapter = createGhCliGitHubAdapter(runner, { getVcsProvider: () => provider })
+    const status = await adapter.getWorkspaceStatus('/repo-wt')
+    expect(status.pr?.number).toBe(26349)
+
+    await adapter.mergePullRequest('/repo-wt', 26349, 'squash', true)
+    expect(calls).toContainEqual(['pr', 'merge', '26349', '-R', 'github.com/CherryHQ/cherry-studio', '--squash'])
+    expect(calls).toContainEqual([
+      'api',
+      '--hostname',
+      'github.com',
+      '-X',
+      'DELETE',
+      'repos/CherryHQ/cherry-studio/git/refs/heads/feat/derived-workspace'
+    ])
+    expect(calls).not.toContainEqual([
+      'api',
+      '--hostname',
+      'github.com',
+      '-X',
+      'DELETE',
+      'repos/CherryHQ/cherry-studio/git/refs/heads/pr/26349-feat-derived-workspace'
+    ])
+  })
+
+  it('fetches check logs using explicit owner/repo when workspacePath is absent or points to another repo', async () => {
+    const { provider } = createMockVcs()
+    const { runner, calls } = createMockGh(() => ({ stdout: 'repo A job log' }))
+    const adapter = createGhCliGitHubAdapter(runner, { getVcsProvider: () => provider })
+
+    const res = await adapter.getCheckLog(undefined, '555666', {
+      owner: 'orgA',
+      repo: 'repoA',
+      jobId: '777'
+    })
+    expect(res).toEqual({ log: 'repo A job log', truncated: false, scope: 'job' })
+    expect(calls[0]).toEqual(['run', 'view', '555666', '-R', 'github.com/orgA/repoA', '--job', '777', '--log-failed'])
+  })
+
+  it('keeps defaultBranch independent of session targetBranch, normalizes remote prefixes, and isolates/forces cache by sessionId', async () => {
+    const sessionTargets = new Map<string, string>([
+      ['s1', 'origin/release'],
+      ['s2', 'release/v2']
+    ])
+    let currentBranch = 'main'
+    const { provider } = createMockVcs()
+    provider.getStatus = vi.fn(async () => ({
+      head: { kind: 'branch' as const, name: currentBranch },
+      upstream: null,
+      ahead: 0,
+      behind: 0,
+      dirtyCount: 0,
+      stagedCount: 0,
+      unstagedCount: 0,
+      untrackedCount: 0,
+      hasConflicts: false
+    }))
+    provider.resolveTargetBranch = vi.fn(async (_cwd, opts) => {
+      const sid = (opts as { readonly sessionId?: string } | undefined)?.sessionId
+      const ref = (sid ? sessionTargets.get(sid) : undefined) ?? 'main'
+      return parseTargetBranchRef(ref, ref.startsWith('origin/') ? `refs/remotes/${ref}` : null, ['origin'])
+    })
+
+    const { runner } = createMockGh((args) => {
+      if (args[0] === '--version') return { stdout: 'gh version 2.65.0\n' }
+      if (args[0] === 'auth') return { stdout: 'Logged in to github.com account dev\n' }
+      if (args[0] === 'pr' && args[1] === 'view') {
+        return new CliCommandError('gh', args, 1, '', 'no pull requests found for branch')
+      }
+      return { stdout: '' }
+    })
+
+    const adapter = createGhCliGitHubAdapter(runner, { getVcsProvider: () => provider })
+
+    // On 'main': defaultBranch is 'main', isDefaultBranch is true, while session s1 targetBranch normalizes 'origin/release' -> 'release'.
+    const s1OnMain = await adapter.getWorkspaceStatus('/repo', { sessionId: 's1' })
+    expect(s1OnMain).toMatchObject({
+      branch: 'main',
+      defaultBranch: 'main',
+      targetBranch: 'release',
+      isDefaultBranch: true
+    })
+
+    // Local slash branch ('release/v2') is preserved for s2 without stripping 'origin/'.
+    const s2Status = await adapter.getWorkspaceStatus('/repo', { sessionId: 's2' })
+    expect(s2Status).toMatchObject({
+      branch: 'main',
+      defaultBranch: 'main',
+      targetBranch: 'release/v2',
+      isDefaultBranch: true
+    })
+
+    // On 'release': defaultBranch stays 'main' and isDefaultBranch is false even though targetBranch is 'release'.
+    currentBranch = 'release'
+    sessionTargets.set('s1', 'hotfix')
+    const s1Cached = await adapter.getWorkspaceStatus('/repo', { sessionId: 's1' })
+    expect(s1Cached.targetBranch).toBe('release')
+
+    // force: true bypasses the per-session TTL cache and sees both updated branch and session targetBranch.
+    const s1Forced = await adapter.getWorkspaceStatus('/repo', { sessionId: 's1', force: true })
+    expect(s1Forced).toMatchObject({
+      branch: 'release',
+      defaultBranch: 'main',
+      targetBranch: 'hotfix',
+      isDefaultBranch: false
+    })
+  })
 })
 
 describe('PR review regressions — adapter & inbox contracts', () => {
@@ -3680,5 +4051,698 @@ describe('PR review regressions — adapter & inbox contracts', () => {
     // Partial failure response must not be cached
     await adapter.listAccountPullRequests({ filter: 'all', sort: 'comments' })
     expect(listAttempts).toBe(2)
+  })
+
+  it('lists account repos under reposDir, checks live .git state, filters queries, and reuses cache across queries', async () => {
+    const tempDir = await mkdtemp(path.join(tmpdir(), 'gh-repos-list-'))
+    const reposDir = path.join(tempDir, 'repos')
+    try {
+      let graphqlCalls = 0
+      const observedQueries: string[] = []
+      const observedCursors: Array<string | undefined> = []
+      const observedLimits: Array<string | undefined> = []
+      const { runner } = createMockGh((args) => {
+        if (args[0] === 'api' && args.includes('graphql')) {
+          graphqlCalls += 1
+          observedQueries.push(getGraphqlField(args, 'query') ?? '')
+          observedCursors.push(getGraphqlField(args, 'cursor'))
+          observedLimits.push(getGraphqlField(args, 'limit'))
+          return {
+            stdout: JSON.stringify({
+              data: {
+                viewer: {
+                  login: 'octocat',
+                  repositories: {
+                    pageInfo: { hasNextPage: false, endCursor: null },
+                    nodes: [
+                      {
+                        name: 'cherry-studio',
+                        nameWithOwner: 'CherryHQ/cherry-studio',
+                        description: 'Desktop AI client',
+                        isPrivate: false,
+                        isArchived: false,
+                        pushedAt: '2026-12-10T00:00:00Z',
+                        url: 'https://github.com/CherryHQ/cherry-studio',
+                        owner: {
+                          login: 'CherryHQ',
+                          avatarUrl: 'https://avatars.githubusercontent.com/u/1?s=64'
+                        },
+                        defaultBranchRef: { name: 'main' }
+                      },
+                      {
+                        name: 'notes',
+                        nameWithOwner: 'octocat/notes',
+                        description: 'Private scratchpad',
+                        isPrivate: true,
+                        isArchived: false,
+                        pushedAt: '2026-12-09T00:00:00Z',
+                        url: 'https://github.com/octocat/notes',
+                        owner: { login: 'octocat' },
+                        defaultBranchRef: { name: 'main' }
+                      },
+                      {
+                        name: '..',
+                        nameWithOwner: 'octocat/..',
+                        description: 'Unsafe segment',
+                        isPrivate: false,
+                        isArchived: false,
+                        pushedAt: null,
+                        url: 'https://github.com/octocat/..',
+                        owner: { login: 'octocat' },
+                        defaultBranchRef: null
+                      }
+                    ]
+                  }
+                }
+              }
+            })
+          }
+        }
+        return { stdout: '' }
+      })
+
+      const { provider } = createMockVcs()
+      const adapter = createGhCliGitHubAdapter(runner, { getVcsProvider: () => provider, reposDir })
+      const cherryGitDir = path.join(reposDir, 'CherryHQ', 'cherry-studio', '.git')
+      await mkdir(cherryGitDir, { recursive: true })
+
+      const full = await adapter.listAccountRepos({ limit: 50 })
+      expect(graphqlCalls).toBe(1)
+      expect(full.viewerLogin).toBe('octocat')
+      expect(full.host).toBe('github.com')
+      expect(full.reposRoot).toBe(reposDir)
+      expect(full.items).toHaveLength(2)
+      expect(full.items[0]).toMatchObject({
+        owner: 'CherryHQ',
+        repo: 'cherry-studio',
+        ownerAvatarUrl: 'https://avatars.githubusercontent.com/u/1?s=64',
+        localPath: path.join(reposDir, 'CherryHQ', 'cherry-studio'),
+        isCloned: true
+      })
+      expect(full.items[1]).toMatchObject({
+        owner: 'octocat',
+        repo: 'notes',
+        ownerAvatarUrl: null,
+        localPath: path.join(reposDir, 'octocat', 'notes'),
+        isCloned: false
+      })
+
+      // Newly cloned directory is reflected immediately even while the GraphQL response stays cached.
+      await mkdir(path.join(reposDir, 'octocat', 'notes', '.git'), { recursive: true })
+      const filtered = await adapter.listAccountRepos({ limit: 50, query: 'scratchpad' })
+      expect(graphqlCalls).toBe(1)
+      expect(filtered.items).toHaveLength(1)
+      expect(filtered.items[0]).toMatchObject({
+        nameWithOwner: 'octocat/notes',
+        isCloned: true
+      })
+
+      // Force reload bypasses the cache.
+      await adapter.listAccountRepos({ limit: 50, force: true })
+      expect(graphqlCalls).toBe(2)
+
+      // Default limit is 50, query omits defaultBranchRef for speed and requests endCursor, and cursor uses -f string flag.
+      await adapter.listAccountRepos({ cursor: 'cursor-page-2' })
+      expect(graphqlCalls).toBe(3)
+      expect(observedLimits[0]).toBe('50')
+      expect(observedLimits[2]).toBe('50')
+      expect(observedQueries[0]).not.toContain('defaultBranchRef')
+      expect(observedQueries[0]).toContain('endCursor')
+      expect(observedCursors).toEqual([undefined, undefined, 'cursor-page-2'])
+    } finally {
+      await rm(tempDir, { recursive: true, force: true })
+    }
+  })
+
+  it('serves persisted repo snapshot as stale-while-revalidate across restarts and purges it on logout or account switch', async () => {
+    const tempDir = await mkdtemp(path.join(tmpdir(), 'gh-repos-swr-'))
+    const reposDir = path.join(tempDir, 'repos')
+    try {
+      const { handle: persistCache, store: persistStore } = createMemoryCache()
+      let currentUser = 'octocat'
+      let repoSuffix = 'v1'
+      let graphqlCalls = 0
+
+      const { runner } = createMockGh((args) => {
+        if (args[0] === 'api' && args.includes('graphql')) {
+          graphqlCalls += 1
+          return {
+            stdout: JSON.stringify({
+              data: {
+                viewer: {
+                  login: currentUser,
+                  repositories: {
+                    pageInfo: { hasNextPage: true, endCursor: `cursor-${repoSuffix}` },
+                    nodes: [
+                      {
+                        name: `app-${repoSuffix}`,
+                        nameWithOwner: `${currentUser}/app-${repoSuffix}`,
+                        description: 'Cached workspace',
+                        isPrivate: false,
+                        isArchived: false,
+                        pushedAt: '2026-12-10T00:00:00Z',
+                        url: `https://github.com/${currentUser}/app-${repoSuffix}`,
+                        owner: { login: currentUser, avatarUrl: null }
+                      }
+                    ]
+                  }
+                }
+              }
+            })
+          }
+        }
+        return { stdout: '' }
+      })
+
+      const { provider } = createMockVcs()
+
+      // First session populates persistCache and returns fresh result (stale omitted/falsy).
+      const session1 = createGhCliGitHubAdapter(runner, {
+        getVcsProvider: () => provider,
+        reposDir,
+        memoryCache: createMemoryCache().handle,
+        persistCache
+      })
+      const first = await session1.listAccountRepos({})
+      expect(graphqlCalls).toBe(1)
+      expect(first.stale).toBeFalsy()
+      expect(first.endCursor).toBe('cursor-v1')
+      expect(persistStore.size).toBe(1)
+
+      // Simulated app restart (empty memoryCache, shared persistCache): returns stale=true with live isCloned without spawning gh.
+      await mkdir(path.join(reposDir, 'octocat', 'app-v1', '.git'), { recursive: true })
+      const session2 = createGhCliGitHubAdapter(runner, {
+        getVcsProvider: () => provider,
+        reposDir,
+        memoryCache: createMemoryCache().handle,
+        persistCache
+      })
+      const staleHit = await session2.listAccountRepos({})
+      expect(graphqlCalls).toBe(1)
+      expect(staleHit.stale).toBe(true)
+      expect(staleHit.hasMore).toBe(true)
+      expect(staleHit.endCursor).toBe('cursor-v1')
+      expect(staleHit.items[0]).toMatchObject({
+        nameWithOwner: 'octocat/app-v1',
+        isCloned: true
+      })
+
+      // Background force refresh fetches fresh data from GitHub and updates persistCache.
+      repoSuffix = 'v2'
+      const refreshed = await session2.listAccountRepos({ force: true })
+      expect(graphqlCalls).toBe(2)
+      expect(refreshed.stale).toBeFalsy()
+      expect(refreshed.endCursor).toBe('cursor-v2')
+      expect(refreshed.items[0]?.nameWithOwner).toBe('octocat/app-v2')
+
+      // Memory cache hit stays fresh without hitting gh again.
+      const warm = await session2.listAccountRepos({})
+      expect(graphqlCalls).toBe(2)
+      expect(warm.stale).toBeFalsy()
+      expect(warm.items[0]?.nameWithOwner).toBe('octocat/app-v2')
+
+      // Account switch triggers syncAuthIdentity() -> purges old persisted entries before saving new user's list.
+      currentUser = 'bob'
+      repoSuffix = 'bob-1'
+      const switched = await session2.listAccountRepos({ force: true })
+      expect(switched.viewerLogin).toBe('bob')
+      expect(switched.items[0]?.nameWithOwner).toBe('bob/app-bob-1')
+
+      // Logout / GH_UNAUTHENTICATED purges persisted cache cleanly so restarting after logout doesn't leak repos.
+      const unauthAdapter = createGhCliGitHubAdapter(
+        createMockGh(
+          () =>
+            new CliCommandError('gh', ['api'], 1, '', 'You are not logged into any GitHub hosts. Run gh auth login.')
+        ).runner,
+        {
+          getVcsProvider: () => provider,
+          reposDir,
+          memoryCache: createMemoryCache().handle,
+          persistCache
+        }
+      )
+      await expect(unauthAdapter.listAccountRepos({ force: true })).rejects.toMatchObject({
+        code: 'GH_UNAUTHENTICATED'
+      })
+      expect(persistStore.size).toBe(0)
+
+      // GH_NOT_INSTALLED also deletes the persisted entry when present.
+      persistCache.set(`repoList:v1:github.com:${reposDir}:50`, {
+        viewerLogin: 'bob',
+        host: 'github.com',
+        reposRoot: reposDir,
+        items: [],
+        hasMore: false,
+        endCursor: null
+      })
+      const missingGhAdapter = createGhCliGitHubAdapter(
+        createMockGh(() => new CliBinaryUnavailableError('gh', 'gh missing', 'GH_NOT_INSTALLED')).runner,
+        {
+          getVcsProvider: () => provider,
+          reposDir,
+          memoryCache: createMemoryCache().handle,
+          persistCache
+        }
+      )
+      await expect(missingGhAdapter.listAccountRepos({ force: true })).rejects.toMatchObject({
+        code: 'GH_NOT_INSTALLED'
+      })
+      expect(persistStore.size).toBe(0)
+    } finally {
+      await rm(tempDir, { recursive: true, force: true })
+    }
+  })
+
+  it('scopes cloned repo paths by custom GitHub Enterprise host', async () => {
+    const tempDir = await mkdtemp(path.join(tmpdir(), 'gh-repos-ghe-'))
+    const reposDir = path.join(tempDir, 'repos')
+    try {
+      const { runner } = createMockGh((args) => {
+        if (args[0] === 'api' && args.includes('graphql')) {
+          return {
+            stdout: JSON.stringify({
+              data: {
+                viewer: {
+                  login: 'alice',
+                  repositories: {
+                    nodes: [
+                      {
+                        name: 'platform',
+                        nameWithOwner: 'corp/platform',
+                        description: null,
+                        isPrivate: true,
+                        isArchived: false,
+                        pushedAt: null,
+                        url: 'https://git.corp.example/corp/platform',
+                        owner: { login: 'corp' },
+                        defaultBranchRef: { name: 'main' }
+                      }
+                    ]
+                  }
+                }
+              }
+            })
+          }
+        }
+        return { stdout: '' }
+      })
+
+      const { provider } = createMockVcs()
+      const adapter = createGhCliGitHubAdapter(runner, {
+        getVcsProvider: () => provider,
+        reposDir,
+        getSettings: async () => ({
+          ...DEFAULT_GITHUB_SETTINGS,
+          githubHost: 'https://git.corp.example/'
+        })
+      })
+      const list = await adapter.listAccountRepos({})
+      expect(list.host).toBe('git.corp.example')
+      expect(list.items[0]?.localPath).toBe(path.join(reposDir, 'git.corp.example', 'corp', 'platform'))
+    } finally {
+      await rm(tempDir, { recursive: true, force: true })
+    }
+  })
+
+  it('preflights clones, streams -- --progress updates, and cleans partial dirs on abort or timeout without touching reused dirs', async () => {
+    const tempDir = await mkdtemp(path.join(tmpdir(), 'gh-stream-clone-'))
+    const reposDir = path.join(tempDir, 'repos')
+    try {
+      const { provider } = createMockVcs()
+      vi.mocked(provider.detectRepository).mockResolvedValue(null)
+      const baseMock = createMockGh(() => ({ stdout: '' }))
+      const runner: GhCliRunner = {
+        ...baseMock.runner,
+        runGhStreaming: vi.fn(async (args, opts) => {
+          const target = args[3]
+          await mkdir(target, { recursive: true })
+          await writeFile(path.join(target, 'partial.tmp'), 'partial')
+          opts?.onStderrChunk?.('Cloning into partial...\nReceiving objects:  50%\rReceiving objects: 100%, done.\n')
+          return { stdout: '', stderr: '' }
+        })
+      }
+
+      const adapter = createGhCliGitHubAdapter(runner, {
+        getVcsProvider: () => provider,
+        reposDir
+      })
+
+      expect(await adapter.preflightCloneRepo('octocat', 'demo')).toEqual({
+        status: 'clone',
+        targetPath: path.join(reposDir, 'octocat', 'demo')
+      })
+
+      const updates: unknown[] = []
+      const res = await adapter.cloneRepo('octocat', 'demo', undefined, {
+        onProgress: (update) => updates.push(update)
+      })
+      expect(res).toEqual({ path: path.join(reposDir, 'octocat', 'demo'), reused: false })
+      expect(existsSync(res.path)).toBe(true)
+      expect((await readdir(path.join(reposDir, 'octocat'))).some((n) => n.startsWith('.cherry-clone'))).toBe(false)
+      expect(runner.runGhStreaming).toHaveBeenCalledWith(
+        ['repo', 'clone', 'octocat/demo', expect.stringContaining(`${path.sep}.cherry-clone-`), '--', '--progress'],
+        expect.objectContaining({ stallTimeoutMs: 90_000 })
+      )
+      expect(updates.length).toBeGreaterThanOrEqual(2)
+
+      // Matched existing workspace returns ready in preflight and never deletes on abort.
+      vi.mocked(provider.detectRepository).mockResolvedValue({
+        root: path.join(reposDir, 'octocat', 'demo'),
+        commonDir: path.join(reposDir, 'octocat', 'demo', '.git'),
+        isLinkedWorktree: false,
+        remotes: [{ name: 'origin', url: 'https://github.com/octocat/demo.git' }]
+      })
+      expect(await adapter.preflightCloneRepo('octocat', 'demo')).toEqual({
+        status: 'ready',
+        path: path.join(reposDir, 'octocat', 'demo')
+      })
+
+      const abortBeforePreflight = new AbortController()
+      abortBeforePreflight.abort()
+      await expect(adapter.cloneRepo('octocat', 'demo', abortBeforePreflight.signal)).rejects.toMatchObject({
+        code: PluginErrorCode.CANCELLED
+      })
+      expect(existsSync(path.join(reposDir, 'octocat', 'demo'))).toBe(true)
+
+      // Failing or timing-out clone cleans up its staging dir only and propagates error code.
+      vi.mocked(provider.detectRepository).mockResolvedValue(null)
+      const failRunner: GhCliRunner = {
+        ...baseMock.runner,
+        runGhStreaming: vi.fn(async (args) => {
+          await mkdir(args[3], { recursive: true })
+          throw new CliCommandError('gh', args, null, '', 'timed out waiting', { timedOut: true })
+        })
+      }
+      const failAdapter = createGhCliGitHubAdapter(failRunner, {
+        getVcsProvider: () => provider,
+        reposDir
+      })
+      await expect(failAdapter.cloneRepo('octocat', 'timed-out')).rejects.toMatchObject({
+        code: PluginErrorCode.TIMEOUT
+      })
+      expect(existsSync(path.join(reposDir, 'octocat', 'timed-out'))).toBe(false)
+      expect((await readdir(path.join(reposDir, 'octocat'))).some((n) => n.startsWith('.cherry-clone'))).toBe(false)
+
+      // Conflicting unrelated folder rejects preflight without deletion.
+      const conflictDir = path.join(reposDir, 'octocat', 'occupied')
+      await mkdir(conflictDir, { recursive: true })
+      await expect(failAdapter.preflightCloneRepo('octocat', 'occupied')).rejects.toMatchObject({
+        code: PluginErrorCode.CONFLICT
+      })
+      expect(existsSync(conflictDir)).toBe(true)
+    } finally {
+      await rm(tempDir, { recursive: true, force: true })
+    }
+  })
+
+  it('matches insteadOf configuredUrl, enforces canonical checkout root & symlink safety, respects clone locks, and exposes hasMore pagination', async () => {
+    const tempDir = await mkdtemp(path.join(tmpdir(), 'gh-clone-hardening-'))
+    const reposDir = path.join(tempDir, 'repos')
+    const outsideDir = path.join(tempDir, 'outside')
+    try {
+      await mkdir(reposDir, { recursive: true })
+      await mkdir(outsideDir, { recursive: true })
+      await writeFile(path.join(outsideDir, 'keep.txt'), 'safe\n')
+
+      const { provider } = createMockVcs()
+      const { runner } = createMockGh((args) => {
+        if (args[0] === 'api' && args.includes('graphql')) {
+          return {
+            stdout: JSON.stringify({
+              data: {
+                viewer: {
+                  login: 'octocat',
+                  repositories: {
+                    pageInfo: { hasNextPage: true },
+                    nodes: [
+                      {
+                        name: 'demo',
+                        nameWithOwner: 'octocat/demo',
+                        description: null,
+                        isPrivate: false,
+                        isArchived: false,
+                        pushedAt: '2026-12-10T00:00:00Z',
+                        url: 'https://github.com/octocat/demo',
+                        owner: { login: 'octocat', avatarUrl: null },
+                        defaultBranchRef: { name: 'main' }
+                      }
+                    ]
+                  }
+                }
+              }
+            })
+          }
+        }
+        return { stdout: '' }
+      })
+      const adapter = createGhCliGitHubAdapter(runner, { getVcsProvider: () => provider, reposDir })
+
+      // 1. hasMore pagination flag propagates from GraphQL pageInfo.
+      const list = await adapter.listAccountRepos({ limit: 1 })
+      expect(list.hasMore).toBe(true)
+
+      // 2. configuredUrl allows reuse when insteadOf rewrites remote.url.
+      const mirrorDir = path.join(reposDir, 'octocat', 'demo')
+      await mkdir(mirrorDir, { recursive: true })
+      vi.mocked(provider.detectRepository).mockResolvedValueOnce({
+        root: mirrorDir,
+        commonDir: path.join(mirrorDir, '.git'),
+        isLinkedWorktree: false,
+        remotes: [
+          {
+            name: 'origin',
+            url: '/local/mirror/demo.git',
+            configuredUrl: 'https://github.com/octocat/demo.git'
+          }
+        ]
+      })
+      expect(await adapter.preflightCloneRepo('octocat', 'demo')).toEqual({ status: 'ready', path: mirrorDir })
+
+      // 3. Subdirectory inside an enclosing Git repo is rejected as CONFLICT instead of reused.
+      vi.mocked(provider.detectRepository).mockResolvedValueOnce({
+        root: path.join(reposDir, 'octocat'),
+        commonDir: path.join(reposDir, 'octocat', '.git'),
+        isLinkedWorktree: false,
+        remotes: [{ name: 'origin', url: 'https://github.com/octocat/demo.git' }]
+      })
+      await expect(adapter.preflightCloneRepo('octocat', 'demo')).rejects.toMatchObject({
+        code: PluginErrorCode.CONFLICT
+      })
+
+      // 4. Symlinked owner dir inside reposDir is rejected cleanly without touching outsideDir.
+      await symlink(outsideDir, path.join(reposDir, 'symlink-org'))
+      await expect(adapter.cloneRepo('symlink-org', 'secret')).rejects.toMatchObject({
+        code: PluginErrorCode.INVALID_ARGUMENT
+      })
+      expect(existsSync(path.join(outsideDir, 'keep.txt'))).toBe(true)
+      expect(existsSync(path.join(outsideDir, 'secret'))).toBe(false)
+
+      // 5. Cross-writer .cherry-clone.lock prevents racing clone without deleting targetDir.
+      const lockTarget = path.join(reposDir, 'octocat', 'locked')
+      const lockPath = path.join(path.dirname(lockTarget), `.${path.basename(lockTarget)}.cherry-clone.lock`)
+      const lockHandle = await open(lockPath, 'wx')
+      try {
+        await lockHandle.writeFile(JSON.stringify({ pid: process.pid, token: 'vcs-peer' }), 'utf8')
+        await lockHandle.close()
+        await expect(adapter.cloneRepo('octocat', 'locked')).rejects.toMatchObject({
+          code: PluginErrorCode.CONFLICT
+        })
+      } finally {
+        await rm(lockPath, { force: true })
+      }
+    } finally {
+      await rm(tempDir, { recursive: true, force: true })
+    }
+  })
+
+  it('fences pre-mutation and stale in-flight reads across setRepoFileViewed and forced PR detail reloads', async () => {
+    const { handle: memoryCache } = createMemoryCache()
+    const { provider } = createMockVcs()
+
+    let resolveStaleDetail!: (res: { stdout: string; stderr: string }) => void
+    let resolveStaleInbox!: (res: { stdout: string; stderr: string }) => void
+    let resolveSlowDetail10!: (res: { stdout: string; stderr: string }) => void
+    let detail9Calls = 0
+    let detail10Calls = 0
+    let inboxCalls = 0
+
+    const makeDetailPayload = (number: number, title: string, viewerViewedState: string) =>
+      JSON.stringify({
+        data: {
+          viewer: { login: 'alice' },
+          repository: {
+            nameWithOwner: 'CherryHQ/cherry-studio',
+            viewerPermission: 'WRITE',
+            pullRequest: {
+              id: `PR_${number}`,
+              number,
+              title,
+              body: '',
+              state: 'OPEN',
+              isDraft: false,
+              url: `https://github.com/CherryHQ/cherry-studio/pull/${number}`,
+              updatedAt: '2026-12-03T00:00:00Z',
+              headRefName: `feat/${number}`,
+              baseRefName: 'main',
+              baseRefOid: '1'.repeat(40),
+              headRefOid: '2'.repeat(40),
+              additions: 1,
+              deletions: 0,
+              changedFiles: 1,
+              mergeable: 'MERGEABLE',
+              mergeStateStatus: 'CLEAN',
+              reviewDecision: null,
+              author: { login: 'alice', avatarUrl: null },
+              labels: { nodes: [] },
+              reviewRequests: { nodes: [] },
+              commits: { nodes: [] },
+              commitList: { nodes: [] },
+              reviews: { nodes: [] },
+              comments: { nodes: [] },
+              reviewThreads: { nodes: [] },
+              files: {
+                nodes: [
+                  {
+                    path: 'a.ts',
+                    additions: 1,
+                    deletions: 0,
+                    changeType: 'MODIFIED',
+                    viewerViewedState
+                  }
+                ]
+              }
+            }
+          }
+        }
+      })
+
+    const makeInboxPayload = (title: string) =>
+      JSON.stringify({
+        data: {
+          viewer: { login: 'alice', avatarUrl: null },
+          search: {
+            issueCount: 1,
+            nodes: [
+              {
+                id: 'PR_9',
+                number: 9,
+                title,
+                url: 'https://github.com/CherryHQ/cherry-studio/pull/9',
+                state: 'OPEN',
+                isDraft: false,
+                createdAt: '2026-12-01T00:00:00Z',
+                updatedAt: '2026-12-02T00:00:00Z',
+                baseRefName: 'main',
+                headRefName: 'feat/9',
+                additions: 1,
+                deletions: 0,
+                changedFiles: 1,
+                reviewDecision: null,
+                mergeable: 'MERGEABLE',
+                repository: {
+                  nameWithOwner: 'CherryHQ/cherry-studio',
+                  name: 'cherry-studio',
+                  owner: { login: 'CherryHQ' }
+                },
+                author: { login: 'alice', avatarUrl: null },
+                labels: { nodes: [] },
+                comments: { totalCount: 0 },
+                reviewRequests: { nodes: [] },
+                commits: { nodes: [] }
+              }
+            ]
+          }
+        }
+      })
+
+    const slowRunner: GhCliRunner = {
+      findGh: vi.fn(async () => '/opt/homebrew/bin/gh'),
+      runGh: vi.fn(async (args) => {
+        const queryArg = getGraphqlField(args, 'query') ?? ''
+        if (args.some((a) => a.startsWith('q='))) {
+          inboxCalls += 1
+          if (inboxCalls === 1) {
+            return new Promise<{ stdout: string; stderr: string }>((resolve) => {
+              resolveStaleInbox = resolve
+            })
+          }
+          return { stdout: makeInboxPayload('Fresh Inbox PR 9'), stderr: '' }
+        }
+        if (queryArg.includes('viewerPermission')) {
+          const num = getGraphqlField(args, 'number')
+          if (num === '9') {
+            detail9Calls += 1
+            if (detail9Calls === 1) {
+              return new Promise<{ stdout: string; stderr: string }>((resolve) => {
+                resolveStaleDetail = resolve
+              })
+            }
+            return { stdout: makeDetailPayload(9, 'PR 9', 'VIEWED'), stderr: '' }
+          }
+          if (num === '10') {
+            detail10Calls += 1
+            if (detail10Calls === 1) {
+              return new Promise<{ stdout: string; stderr: string }>((resolve) => {
+                resolveSlowDetail10 = resolve
+              })
+            }
+            return { stdout: makeDetailPayload(10, 'Fresh PR 10', 'UNVIEWED'), stderr: '' }
+          }
+        }
+        if (queryArg.includes('headRefOid')) {
+          return {
+            stdout: JSON.stringify({
+              data: { repository: { pullRequest: { id: 'PR_9', headRefOid: '2'.repeat(40) } } }
+            }),
+            stderr: ''
+          }
+        }
+        return { stdout: JSON.stringify({ data: {} }), stderr: '' }
+      })
+    }
+
+    const adapter = createGhCliGitHubAdapter(slowRunner, { getVcsProvider: () => provider, memoryCache })
+
+    const staleDetailPromise = adapter.getRepoPullRequestDetail('CherryHQ', 'cherry-studio', 9)
+    const staleInboxPromise = adapter.listAccountPullRequests({ filter: 'authored' })
+    await vi.waitFor(() => {
+      expect(detail9Calls).toBe(1)
+      expect(inboxCalls).toBe(1)
+    })
+
+    await adapter.setRepoFileViewed('CherryHQ', 'cherry-studio', 9, 'a.ts', true)
+
+    // Non-forced detail read after setRepoFileViewed must not rejoin the pre-mutation flight.
+    const freshDetailPromise = adapter.getRepoPullRequestDetail('CherryHQ', 'cherry-studio', 9)
+    await vi.waitFor(() => expect(detail9Calls).toBe(2), { timeout: 1000 })
+    const freshDetail = await freshDetailPromise
+    expect(freshDetail?.files[0]?.viewerViewedState).toBe('VIEWED')
+
+    resolveStaleDetail({ stdout: makeDetailPayload(9, 'PR 9', 'UNVIEWED'), stderr: '' })
+    resolveStaleInbox({ stdout: makeInboxPayload('Stale Inbox PR 9'), stderr: '' })
+    await staleDetailPromise
+    await staleInboxPromise
+
+    const cachedDetail = await adapter.getRepoPullRequestDetail('CherryHQ', 'cherry-studio', 9)
+    expect(detail9Calls).toBe(2)
+    expect(cachedDetail?.files[0]?.viewerViewedState).toBe('VIEWED')
+
+    const freshInbox = await adapter.listAccountPullRequests({ filter: 'authored' })
+    expect(inboxCalls).toBe(2)
+    expect(freshInbox.items[0]?.title).toBe('Fresh Inbox PR 9')
+
+    // Older in-flight detail read must not overwrite a faster forced reload.
+    const slowDetail10Promise = adapter.getRepoPullRequestDetail('CherryHQ', 'cherry-studio', 10)
+    await vi.waitFor(() => expect(detail10Calls).toBe(1))
+    const forcedDetail10 = await adapter.getRepoPullRequestDetail('CherryHQ', 'cherry-studio', 10, undefined, true)
+    expect(detail10Calls).toBe(2)
+    expect(forcedDetail10?.title).toBe('Fresh PR 10')
+
+    resolveSlowDetail10({ stdout: makeDetailPayload(10, 'Stale PR 10', 'UNVIEWED'), stderr: '' })
+    await slowDetail10Promise
+
+    const cachedDetail10 = await adapter.getRepoPullRequestDetail('CherryHQ', 'cherry-studio', 10)
+    expect(detail10Calls).toBe(2)
+    expect(cachedDetail10?.title).toBe('Fresh PR 10')
   })
 })

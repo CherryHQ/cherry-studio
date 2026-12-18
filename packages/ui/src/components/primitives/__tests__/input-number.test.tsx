@@ -379,6 +379,31 @@ describe('InputNumber', () => {
     expect(input).toHaveValue(expected)
   })
 
+  // A non-empty draft that is not a number yet (`-`, `1e-`) is not an empty
+  // field: stepping it would overwrite the draft with a bound (with `min={0}`,
+  // Down would land on 0 and the next commit would save a free rate).
+  it.each([
+    ['1e-', '{ArrowDown}', '1e-'],
+    ['1e-', '{ArrowUp}', '1e-'],
+    ['1e', '{ArrowDown}', '1e'],
+    ['-', '{ArrowDown}', '-'],
+    ['1E-324', '{ArrowUp}', '1E-324']
+  ])('leaves the incomplete draft %s alone on %s', async (draft, key, expected) => {
+    const user = userEvent.setup()
+    const onValueChange = vi.fn()
+    render(<InputNumber aria-label="amount" min={0} value={2.75} onValueChange={onValueChange} />)
+
+    const input = screen.getByLabelText('amount')
+    await user.click(input)
+    await user.clear(input)
+    await user.type(input, draft)
+    onValueChange.mockClear()
+    await user.keyboard(key)
+
+    expect(input).toHaveValue(expected)
+    expect(onValueChange).not.toHaveBeenCalled()
+  })
+
   // Emptying a field that has a saved value is the same empty field as one that
   // never had one: there is no base on screen to step from.
   it('lands on the bound when a field cleared of its saved value is stepped', async () => {
