@@ -21,10 +21,12 @@ import { Button, Popover, PopoverAnchor, PopoverContent, Tooltip, TooltipSurface
 import { getArtifactPaneSelectionPath } from '@renderer/components/chat/panes/ArtifactPane'
 import { getPathBasename } from '@renderer/components/chat/panes/artifactPanePath'
 import { useArtifactPaneMenus } from '@renderer/components/chat/panes/useArtifactPaneMenus'
+import { renderAgentEntityIcon } from '@renderer/components/chat/resourceList/base'
 import { type MenuAction, TooltipLabelWithShortcut } from '@renderer/components/command'
 import { type RightPaneTab, RightPaneTabs, buildTabCloseMenuItems } from '@renderer/components/RightPaneTabs'
 import { useTerminalResources } from '@renderer/components/terminal/TerminalResourcesProvider'
 import { useSessionBrowserTabMenu } from '@renderer/components/useSessionBrowserTabMenu'
+import { useAgent } from '@renderer/hooks/agent/useAgent'
 import { agentBrowserRuntimeService as browserRuntime } from '@renderer/services/AgentBrowserRuntimeService'
 import { getFileIconName } from '@renderer/utils/fileIconName'
 import { cn } from '@renderer/utils/style'
@@ -50,6 +52,21 @@ export interface WorkbenchGroupPaneRenderProps {
     tab: WorkbenchOpenTab,
     options: { readonly active: boolean; readonly group: WorkbenchDockGroup; readonly resizeSuspended: boolean }
   ) => ReactNode
+}
+
+function FlowTabIcon({ agentId }: { readonly agentId?: string }) {
+  const { agent } = useAgent(agentId ?? null)
+  if (agent) {
+    return (
+      <span
+        className="inline-flex size-3.5 shrink-0 items-center justify-center"
+        data-testid="workbench-flow-tab-agent-logo"
+        aria-hidden="true">
+        {renderAgentEntityIcon('emoji', agent, null, 14)}
+      </span>
+    )
+  }
+  return <GitBranch className="size-3.5 shrink-0" aria-hidden />
 }
 
 function retainWhenHidden(tab: WorkbenchOpenTab): boolean {
@@ -154,7 +171,7 @@ function getTabIconAndStatus(
       return {
         title: tab.label,
         path: tab.label,
-        icon: <GitBranch className="size-3.5 shrink-0" aria-hidden />
+        icon: <FlowTabIcon agentId={tab.agentId} />
       }
     case 'plugin': {
       const PluginIcon = pluginIcons.get(tab.id) ?? Puzzle

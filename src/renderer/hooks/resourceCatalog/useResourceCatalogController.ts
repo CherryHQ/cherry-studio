@@ -336,7 +336,10 @@ export function useResourceCatalogController(
       try {
         const created =
           kind === 'assistant'
-            ? await createAssistant(buildCreateAssistantDto(values))
+            ? await (() => {
+                if (!values.modelId) throw new Error(t('library.config.dialogs.create.submit_failed'))
+                return createAssistant(buildCreateAssistantDto({ ...values, modelId: values.modelId }))
+              })()
             : await createAgent(buildCreateAgentCommand(values))
 
         refetch()

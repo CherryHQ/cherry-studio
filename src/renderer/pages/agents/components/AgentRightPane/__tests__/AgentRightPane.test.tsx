@@ -1,5 +1,6 @@
 import { installDndDomStubs } from '@test-mocks/dndDomStubs'
 import { MockUseCacheUtils } from '@test-mocks/renderer/useCache'
+import { MockUseDataApiUtils } from '@test-mocks/renderer/useDataApi'
 import { mockUsePreference, MockUsePreferenceUtils } from '@test-mocks/renderer/usePreference'
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
@@ -677,17 +678,40 @@ function OpenFlowButton({
   label = 'open flow',
   title = 'Inspect flow',
   toolCallId = 'flow-1',
-  nested = false
+  nested = false,
+  delegationSessionId,
+  delegationRequestId,
+  delegationAgentId,
+  delegationAgentName
 }: {
   label?: string
   title?: string
   toolCallId?: string
   nested?: boolean
+  delegationSessionId?: string
+  delegationRequestId?: string
+  delegationAgentId?: string
+  delegationAgentName?: string
 }) {
   const { openAgentToolFlow } = useAgentRightPaneActions()
 
   return (
-    <button type="button" onClick={() => openAgentToolFlow({ toolCallId, toolName: 'task', title }, nested)}>
+    <button
+      type="button"
+      onClick={() =>
+        openAgentToolFlow(
+          {
+            toolCallId,
+            toolName: 'task',
+            title,
+            ...(delegationSessionId ? { delegationSessionId } : {}),
+            ...(delegationRequestId ? { delegationRequestId } : {}),
+            ...(delegationAgentId ? { delegationAgentId } : {}),
+            ...(delegationAgentName ? { delegationAgentName } : {})
+          },
+          nested
+        )
+      }>
       {label}
     </button>
   )
@@ -2827,6 +2851,58 @@ describe('AgentRightPane', () => {
     expect(useAgentMessageListProviderValueMock).toHaveBeenLastCalledWith(
       expect.objectContaining({ openArtifactFile: undefined })
     )
+  })
+
+  it('mounts DelegatedSubagentChatPane with real agent logo tab for delegated flows', async () => {
+    const originSessionId = 'session-origin'
+    const childSessionId = 'session-child'
+    const requestId = 'req-delegation-1'
+
+    MockUseDataApiUtils.mockQueryData('/agents/:agentId', {
+      id: 'agent-opencode',
+      name: 'OpenCode',
+      type: 'local',
+      localRuntime: { enabled: true, presetId: 'opencode-acp' }
+    } as never)
+
+    try {
+      render(
+        <TestAgentRightPane
+          sessionId={originSessionId}
+          agentId="agent-parent"
+          workspacePath="/workspace"
+          messages={[]}
+          partsByMessageId={{}}
+          renderDelegatedSession={({ sessionId, agentId }) => (
+            <div data-testid="delegated-subagent-chat-pane" data-session-id={sessionId} data-agent-id={agentId ?? ''} />
+          )}>
+          <OpenFlowButton
+            label="open delegation"
+            toolCallId={`delegation:${requestId}`}
+            title="OpenCode"
+            delegationSessionId={childSessionId}
+            delegationRequestId={requestId}
+            delegationAgentId="agent-opencode"
+            delegationAgentName="OpenCode"
+          />
+          <AgentRightPane.Viewport />
+        </TestAgentRightPane>
+      )
+
+      fireEvent.click(screen.getByRole('button', { name: 'open delegation' }))
+
+      const chatPane = await screen.findByTestId('delegated-subagent-chat-pane')
+      expect(chatPane).toHaveAttribute('data-session-id', childSessionId)
+      expect(chatPane).toHaveAttribute('data-agent-id', 'agent-opencode')
+      expect(screen.queryByRole('navigation', { name: 'agent.right_pane.flow.main_task' })).not.toBeInTheDocument()
+
+      const workbenchTab = document.querySelector(`[data-workbench-tab-key="flow:delegation:${requestId}"]`)
+      expect(workbenchTab).not.toBeNull()
+      expect(within(workbenchTab as HTMLElement).getByText('OpenCode')).toBeInTheDocument()
+      expect(within(workbenchTab as HTMLElement).getByTestId('workbench-flow-tab-agent-logo')).toBeInTheDocument()
+    } finally {
+      MockUseDataApiUtils.resetMocks()
+    }
   })
 
   it('marks direct artifact opening as user initiated', async () => {

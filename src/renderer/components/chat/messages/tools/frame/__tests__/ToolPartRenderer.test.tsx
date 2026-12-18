@@ -30,6 +30,7 @@ vi.mock('@renderer/components/chat/messages/MessageListProvider', () => ({
     openArtifactFile: mockState.openArtifactFile
   }),
   useOptionalIsAgentToolFlowActive: () => () => false,
+  useOptionalMessageListMeta: () => null,
   useOptionalMessageListTopicId: () => mockState.topicId,
   useOptionalMessageListUi: () => ({}),
   useOptionalMessageListUiSelectors: () => ({ isToolAutoApproved: () => false }),

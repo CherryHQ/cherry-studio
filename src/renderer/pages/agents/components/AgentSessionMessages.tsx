@@ -9,9 +9,11 @@ import type {
   MessageListSelectAllPagination,
   MessageStreamingLayers
 } from '@renderer/components/chat/messages/types'
+import { renderAgentEntityIcon } from '@renderer/components/chat/resourceList/base'
 import { LocalAgentIcon } from '@renderer/components/icons/LocalAgentIcon'
 import { usePreference } from '@renderer/data/hooks/usePreference'
 import { ProjectionReaderProvider } from '@renderer/hooks/agent/ProjectionReaderProvider'
+import { useAgents } from '@renderer/hooks/agent/useAgent'
 import { useAgentSessionStreamTopic } from '@renderer/hooks/agent/useAgentSessionStreamTopic'
 import { useAgentWorkspaceProvisioning } from '@renderer/hooks/agent/useAgentWorkspaceProvisioning'
 import { useSession } from '@renderer/hooks/agent/useSession'
@@ -38,6 +40,7 @@ type Props = {
   messages: CherryUIMessage[]
   historyActions?: Readonly<Record<string, AgentSessionHistoryActions | undefined>>
   activeAgent?: GetAgentResponse
+  activeModelLabel?: string
   partsByMessageId: MessagePartRows
   streamingLayers?: MessageStreamingLayers
   optimisticAskUserQuestionInputsByToolCallId?: Record<string, unknown>
@@ -77,6 +80,7 @@ const AgentSessionMessages = ({
   messages,
   historyActions,
   activeAgent,
+  activeModelLabel,
   partsByMessageId,
   streamingLayers,
   optimisticAskUserQuestionInputsByToolCallId = EMPTY_OPTIMISTIC_ASK_USER_INPUTS,
@@ -124,6 +128,7 @@ const AgentSessionMessages = ({
   const sessionCreatedAt = session?.createdAt ?? session?.updatedAt ?? FALLBACK_TIMESTAMP
   const sessionLastActivityAt = session?.lastActivityAt ?? sessionCreatedAt
   const sessionUpdatedAt = session?.updatedAt ?? session?.createdAt ?? FALLBACK_TIMESTAMP
+  const { agents } = useAgents()
   const assistantProfile = useMemo(
     () =>
       activeAgent
@@ -137,6 +142,23 @@ const AgentSessionMessages = ({
           }
         : undefined,
     [activeAgent]
+  )
+  const authorProfiles = useMemo(
+    () =>
+      new Map(
+        agents.map((agent) => [
+          agent.id,
+          {
+            id: agent.id,
+            name: agent.name,
+            avatarIcon: agent.localRuntime ? (
+              <LocalAgentIcon presetId={agent.localRuntime.presetId} size={30} />
+            ) : undefined,
+            avatar: getAgentAvatarFromConfiguration(agent.configuration, agent.avatarSrc)
+          }
+        ])
+      ),
+    [agents]
   )
   const backgroundTaskAnchorMessageId = useMemo(() => {
     for (let index = messages.length - 1; index >= 0; index -= 1) {
@@ -198,6 +220,11 @@ const AgentSessionMessages = ({
         : undefined,
     [activity, firstMessageId, sessionId]
   )
+  const subagentBadgeIcon = useMemo(
+    () => (activeAgent ? renderAgentEntityIcon('emoji', activeAgent, null, 15) : undefined),
+    [activeAgent]
+  )
+  const resolvedActiveModelLabel = activeModelLabel ?? activeAgent?.localRuntime?.nativeModel
   const messageList = useAgentMessageListProviderValue({
     firstTurnActivity,
     topic: derivedTopic,
@@ -208,6 +235,9 @@ const AgentSessionMessages = ({
     partsByMessageId,
     streamingLayers,
     assistantProfile,
+    authorProfiles,
+    subagentBadgeIcon,
+    activeModelLabel: resolvedActiveModelLabel,
     assistantId: agentId,
     supportsNativeFork: !!activeAgent && activeAgent.type !== 'local',
     providerErrorSettingsPath:

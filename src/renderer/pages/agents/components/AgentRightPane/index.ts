@@ -1,4 +1,4 @@
-export type { AgentFileNavigationRequest, AgentToolFlowOpenInput } from './AgentRightPane'
+export type { AgentFileNavigationRequest, AgentToolFlowOpenInput, DelegatedSessionRenderProps } from './AgentRightPane'
 export {
   AgentRightPane,
   AgentTaskProgressCapsule,
@@ -7,3 +7,4 @@ export {
   useOptionalAgentRightPaneActions
 } from './AgentRightPane'
 export { useOptionalAgentWorkbench } from './AgentWorkbenchContext'
+export { normalizeDelegationFlowMessages } from './useSessionDelegations'

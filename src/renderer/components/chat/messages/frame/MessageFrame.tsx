@@ -1,5 +1,5 @@
 import dayjs from 'dayjs'
-import { LoaderCircle } from 'lucide-react'
+import { ArrowUpRight, LoaderCircle } from 'lucide-react'
 import type { FC } from 'react'
 import React, { memo, useCallback, useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -127,6 +127,9 @@ const MessageItemContent: FC<Omit<Props, 'messageParts'>> = ({
   const isApprovalAnchor = activityState.isApprovalAnchor
   const showMenuBar = !hideMenuBar && !isEditing && !isStreamTarget && !isApprovalAnchor
   const isDeliveredAgentMessage = isUserMessage && Boolean(message.delivery) && !isMultiSelectMode && !isEditing
+  const approvalReview = isDeliveredAgentMessage ? message.delivery?.approvalReview : undefined
+  const isSubagentDelegationReply =
+    isDeliveredAgentMessage && !approvalReview && Boolean(message.delivery?.delegation && message.delivery?.inReplyTo)
   const firstUserTextPart = isUserMessage
     ? messageParts.find((part): part is Extract<CherryMessagePart, { type: 'text' }> => part.type === 'text')
     : undefined
@@ -341,6 +344,24 @@ const MessageItemContent: FC<Omit<Props, 'messageParts'>> = ({
     <div className="mt-1 text-end text-xs leading-5 text-muted-foreground">{aiDisclaimer}</div>
   ) : undefined
 
+  const subagentOpenAction =
+    isSubagentDelegationReply && message.delivery && actions.navigateToRoute ? (
+      <Button
+        type="button"
+        variant="ghost"
+        size="sm"
+        className="h-6 gap-1 px-2 text-xs text-muted-foreground hover:text-foreground"
+        onClick={() =>
+          void actions.navigateToRoute?.({
+            path: '/app/agents',
+            query: { sessionId: message.delivery!.sender.sessionId }
+          })
+        }>
+        <span>{t('message.tools.sessionCreate.open')}</span>
+        <ArrowUpRight className="size-3" aria-hidden="true" />
+      </Button>
+    ) : undefined
+
   return (
     <div
       key={message.id}
@@ -363,7 +384,22 @@ const MessageItemContent: FC<Omit<Props, 'messageParts'>> = ({
           <McpWakeupMessageCard id={message.id} wakeup={mcpWakeup} />
           <UserMessageNotice message={message} />
         </div>
-      ) : isDeliveredAgentMessage && message.delivery ? (
+      ) : approvalReview && isDeliveredAgentMessage ? (
+        <div
+          data-testid="subagent-approval-review-notice"
+          className="text-muted-foreground flex items-center gap-2 rounded-lg border border-border-subtle bg-background-subtle/40 px-3 py-1.5 text-xs">
+          <span>
+            {t('agent.delegation.approval_review_notice', {
+              name:
+                approvalReview.subagentName ||
+                message.delivery?.senderSnapshot?.agentName ||
+                message.delivery?.sender.agentId ||
+                '',
+              tool: approvalReview.toolName
+            })}
+          </span>
+        </div>
+      ) : isDeliveredAgentMessage && message.delivery && !isSubagentDelegationReply ? (
         <DeliveredAgentMessage
           message={message}
           delivery={message.delivery}
@@ -398,6 +434,7 @@ const MessageItemContent: FC<Omit<Props, 'messageParts'>> = ({
           isGroupContextMessage={isGroupContextMessage}
           showModelIdentity={showModelIdentity}
           showHeader={message.showHeader}
+          actionsSlot={subagentOpenAction}
           contentSlot={plainMessageContent}
           footerSlot={userFooter ?? assistantFooter}
         />
@@ -431,6 +468,7 @@ const UserMessageNotice: FC<{ message: MessageListItem }> = ({ message }) => {
       </div>
     )
   if (message.role !== 'user' || message.status !== 'paused' || !resendUnsentMessage || !editUnsentMessage) return null
+
   return (
     <div className="mt-1 flex max-w-full flex-wrap items-center gap-1 text-foreground-tertiary text-xs">
       <span>{t('agent.unsent_message.label')}</span>

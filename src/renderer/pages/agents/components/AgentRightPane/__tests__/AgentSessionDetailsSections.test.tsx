@@ -17,6 +17,11 @@ function render(ui: ReactElement) {
 }
 
 vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }))
+vi.mock('@renderer/components/chat/resourceList/base', () => ({
+  renderAgentEntityIcon: (_iconType: string, agent?: { id?: string; localRuntime?: { presetId?: string } }) => (
+    <span data-testid={`mock-logo-${agent?.id ?? 'unknown'}`} data-preset={agent?.localRuntime?.presetId ?? ''} />
+  )
+}))
 afterEach(() => vi.restoreAllMocks())
 
 function status(runTasks: AgentRunTask[]): AgentRightPaneStatus {
@@ -56,31 +61,30 @@ it('orders running, failed and pending tasks first and keeps finished tasks behi
       ])}
     />
   )
-  expect(screen.getAllByRole('button', { name: /review/ }).map((task) => task.textContent)).toEqual([
-    'Running reviewsubagent',
-    'Failed reviewsubagent',
-    'Pending reviewsubagent'
-  ])
-  fireEvent.click(screen.getByRole('button', { name: /agent.right_pane.info.finished_tasks/ }))
-  expect(screen.getAllByRole('button', { name: /review/ }).map((task) => task.textContent)).toEqual([
-    'Running reviewsubagent',
-    'Failed reviewsubagent',
-    'Pending reviewsubagent',
-    'Completed reviewsubagent',
-    'Stopped reviewsubagent'
+  const tasks = screen.getAllByRole('button', { name: /review/ })
+  expect(tasks.map((task) => task.textContent)).toEqual([
+    'Running review',
+    'Failed review',
+    'Pending review',
+    'Completed review',
+    'Stopped review'
   ])
 })
 
-it('shows distinct subagent summaries without duplicating primary titles', () => {
+it('places distinct subagent summaries in tooltip without duplicating primary titles in compact rows', () => {
   render(
     <AgentSessionDetailsSections
+      activeModelLabel="Gemini 4 Neon"
+      contextWindow={100_000}
+      activeAgent={{ id: 'ag-1', type: 'local', localRuntime: { enabled: true, presetId: 'antigravity-acp' } } as any}
       status={status([
         {
           id: 's1',
-          title: 'Researcher',
+          title: 'HTML Page Writer',
           summary: 'Found 3 protocol gaps',
           status: 'completed',
-          taskType: 'subagent'
+          taskType: 'subagent',
+          usage: { totalTokens: 32_600 }
         },
         {
           id: 's2',
@@ -94,7 +98,12 @@ it('shows distinct subagent summaries without duplicating primary titles', () =>
   )
   fireEvent.click(screen.getByRole('button', { name: /agent.right_pane.info.finished_tasks/ }))
   expect(screen.getAllByText('Same text')).toHaveLength(1)
-  expect(screen.getByText('Found 3 protocol gaps')).toBeInTheDocument()
+  expect(screen.queryByText('Found 3 protocol gaps')).toBeNull()
+  expect(screen.getByTitle(/HTML Page Writer\s+Found 3 protocol gaps/)).toBeInTheDocument()
+  expect(screen.getByTitle('Same text')).toBeInTheDocument()
+  expect(screen.getAllByTestId('subagent-agent-logo')).toHaveLength(2)
+  expect(screen.getByText('32.6%')).toBeInTheDocument()
+  expect(screen.getAllByText('Gemini 4 Neon')).toHaveLength(2)
 })
 
 describe('runtime-owned task settlement', () => {
@@ -298,4 +307,61 @@ it('shows finished tasks inline with show-all toggle when no tasks are active', 
   expect(screen.queryByText('Command 5')).toBeNull()
   fireEvent.click(screen.getByRole('button', { name: 'agent.right_pane.overview.show_all' }))
   expect(screen.getByText('Command 5')).toBeInTheDocument()
+})
+
+it('auto-expands subagents section for delegated sessions and opens child session on click', () => {
+  const onOpenDelegation = vi.fn()
+  const delegation = {
+    requestId: 'req-1',
+    originSessionId: 'origin-1',
+    targetSessionId: 'child-1',
+    agentId: 'sub-1',
+    agentName: 'Google Antigravity',
+    sessionName: 'Inspect files',
+    workspacePath: '/tmp/work',
+    terminal: true,
+    approvals: [],
+    createdAt: '2026-12-17T10:00:00.000Z',
+    localModel: { kind: 'native' as const, modelId: 'gemini-4-neon' },
+    delivery: {
+      version: 1 as const,
+      delegation: true as const,
+      reasoningEffort: 'high' as const,
+      sender: { agentId: 'main', sessionId: 'origin-1' },
+      receiver: { agentId: 'sub-1', sessionId: 'child-1' },
+      replyPolicy: 'completion' as const,
+      sourceMessageId: null,
+      outcome: 'success' as const,
+      error: null,
+      statusAt: '2026-12-17T10:01:00.000Z',
+      status: 'consumed' as const,
+      inReplyTo: null,
+      turnRef: null
+    }
+  }
+
+  render(
+    <AgentSessionDetailsSections status={status([])} delegations={[delegation]} onOpenDelegation={onOpenDelegation} />
+  )
+
+  const row = screen.getByTestId('right-pane-subagent-item')
+  expect(row).toBeVisible()
+  expect(row).toHaveTextContent('Inspect files')
+  fireEvent.click(row)
+  expect(onOpenDelegation).toHaveBeenCalledWith(delegation)
+})
+
+it('renders subagent configuration entry in Session Details even before any delegations run', () => {
+  const onConfigureSubagents = vi.fn()
+  render(
+    <AgentSessionDetailsSections
+      status={status([])}
+      configuredSubagentCount={1}
+      onConfigureSubagents={onConfigureSubagents}
+    />
+  )
+
+  expect(screen.getByText('agent.right_pane.subagents.configured_count')).toBeVisible()
+  fireEvent.click(screen.getByTestId('details-configure-subagents'))
+  expect(onConfigureSubagents).toHaveBeenCalledTimes(1)
 })

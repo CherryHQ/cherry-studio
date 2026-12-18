@@ -11,6 +11,7 @@ import {
   Monitor,
   Package,
   Plug,
+  Settings2,
   Terminal,
   Workflow,
   Zap
@@ -21,6 +22,7 @@ import { useTranslation } from 'react-i18next'
 import { Accordion, AccordionItem, AccordionTrigger, AccordionContent } from '@cherrystudio/ui'
 import { Button, Tooltip } from '@cherrystudio/ui'
 import { loggerService } from '@logger'
+import { renderAgentEntityIcon } from '@renderer/components/chat/resourceList/base'
 import { CommandShortcut } from '@renderer/components/command'
 import { ComputerUseAppIcon } from '@renderer/components/ComputerUseAppIcon'
 import { FileIcon } from '@renderer/components/icons/FileIcon'
@@ -32,6 +34,8 @@ import type { TaskConversation } from '@renderer/hooks/agent/useTaskRuns'
 import { ipcApi } from '@renderer/ipc'
 import { toast } from '@renderer/services/toast'
 import { cn } from '@renderer/utils/style'
+import type { AgentDelegationListItem } from '@shared/ai/agentSessionDelivery'
+import type { AgentEntity } from '@shared/data/api/schemas/agents'
 import type { AgentWorkspaceType } from '@shared/data/api/schemas/agentWorkspaces'
 import type { AgentDetailsSectionConfig } from '@shared/data/preference/preferenceTypes'
 import { getDefaultValue } from '@shared/data/preference/preferenceUtils'
@@ -45,6 +49,12 @@ import type {
   AgentStatusTask,
   AgentToolFlowOpenInput
 } from './agentRightPaneProjection'
+import {
+  AgentSubagentsList,
+  formatCompactTokenCount,
+  SubagentContextRing,
+  SubagentModelPill
+} from './AgentSubagentsPane'
 import { getAutomationsSummary, hasActiveAutomations, SessionAutomationsList } from './SessionAutomationsSection'
 import { type SessionMcpConnectorGroup, SessionMcpConnectorsList } from './SessionMcpConnectorsSection'
 
@@ -84,7 +94,15 @@ export function AgentRunTaskStopsProvider({ children }: { children: ReactNode })
   return <RunTaskStopsContext value={{ pending, stop }}>{children}</RunTaskStopsContext>
 }
 
-function RunTaskStopButton({ sessionId, taskId }: { sessionId?: string; taskId: string }) {
+function RunTaskStopButton({
+  sessionId,
+  taskId,
+  className
+}: {
+  sessionId?: string
+  taskId: string
+  className?: string
+}) {
   const { t } = useTranslation()
   const stops = use(RunTaskStopsContext)
   if (!sessionId || !stops) return null
@@ -97,7 +115,7 @@ function RunTaskStopButton({ sessionId, taskId }: { sessionId?: string; taskId: 
         variant="ghost"
         disabled={stops.pending.has(JSON.stringify([sessionId, taskId]))}
         aria-label={label}
-        className="-mt-0.5 size-6 shrink-0 text-muted-foreground"
+        className={cn('-mt-0.5 shrink-0 text-muted-foreground', className)}
         onClick={() => void stops.stop(sessionId, taskId)}>
         <CircleStop size={14} />
       </Button>
@@ -117,6 +135,105 @@ function isSubagentRunTask(task: AgentRunTask): boolean {
 
 function isLocalWorkflowRunTask(task: AgentRunTask): boolean {
   return task.taskType === 'local_workflow'
+}
+
+function SubagentRunTaskList({
+  tasks,
+  sessionId,
+  activeAgent,
+  activeModelLabel,
+  contextWindow,
+  onOpenFlow
+}: {
+  tasks: AgentRunTask[]
+  sessionId?: string
+  activeAgent?: AgentEntity | null
+  activeModelLabel?: string
+  contextWindow?: number | null
+  onOpenFlow?: (input: AgentToolFlowOpenInput) => void
+}) {
+  return (
+    <div className="space-y-0.5">
+      {tasks.map((task) => {
+        const toolCallId = onOpenFlow && isSubagentRunTask(task) ? task.toolUseId : undefined
+        const primaryLabel = task.status === 'in_progress' && task.activeText ? task.activeText : task.title
+        const tooltipText = [primaryLabel, task.summary && task.summary !== primaryLabel ? task.summary : undefined]
+          .filter(Boolean)
+          .join('\n')
+        const pillLabel =
+          activeModelLabel ??
+          (task.subagentType &&
+          task.subagentType !== 'subagent' &&
+          task.subagentType !== 'local_agent' &&
+          task.subagentType !== 'self'
+            ? task.subagentType
+            : undefined)
+        const totalTokens = task.usage?.totalTokens
+        const usagePercentage =
+          typeof totalTokens === 'number' && typeof contextWindow === 'number' && contextWindow > 0
+            ? Math.min(100, Math.max(0, (totalTokens / contextWindow) * 100))
+            : null
+        const rowContent = (
+          <>
+            <TaskStatusIcon status={task.status} subtleCompleted />
+            {activeAgent ? (
+              <span className="flex shrink-0 items-center" data-testid="subagent-agent-logo" aria-hidden="true">
+                {renderAgentEntityIcon('emoji', activeAgent, null, 15)}
+              </span>
+            ) : null}
+            <span className="min-w-0 flex-1 truncate text-[13px] font-medium leading-5 text-foreground">
+              <StreamText
+                live={task.status === 'in_progress' && !!task.activeText}
+                source={primaryLabel}
+                settings={technical}
+              />
+            </span>
+            <span className="flex shrink-0 items-center gap-1.5">
+              {usagePercentage !== null ? (
+                <SubagentContextRing percentage={usagePercentage} title={formatRunTaskUsage(task.usage)} />
+              ) : typeof totalTokens === 'number' ? (
+                <span
+                  className="shrink-0 text-[11px] font-medium tabular-nums text-muted-foreground"
+                  title={formatRunTaskUsage(task.usage)}>
+                  {formatCompactTokenCount(totalTokens)}
+                </span>
+              ) : null}
+              {pillLabel ? (
+                <SubagentModelPill label={pillLabel} title={formatRunTaskUsage(task.usage) ?? pillLabel} />
+              ) : null}
+            </span>
+          </>
+        )
+
+        return (
+          <div
+            key={task.id}
+            className="group flex min-h-8 items-center gap-1 rounded-lg px-1 py-0.5 transition-colors hover:bg-accent/70">
+            {toolCallId ? (
+              <button
+                type="button"
+                title={tooltipText}
+                onClick={() => onOpenFlow?.({ toolCallId, title: task.title })}
+                className="flex min-w-0 flex-1 cursor-pointer items-center gap-1.5 rounded-sm px-1 py-1 text-left outline-none focus-visible:ring-1 focus-visible:ring-ring">
+                {rowContent}
+              </button>
+            ) : (
+              <div title={tooltipText} className="flex min-w-0 flex-1 items-center gap-1.5 rounded-sm px-1 py-1">
+                {rowContent}
+              </div>
+            )}
+            {task.status === 'in_progress' && task.canStop !== false && (
+              <RunTaskStopButton
+                sessionId={sessionId}
+                taskId={task.id}
+                className="mt-0 size-6 opacity-0 transition-opacity hover:text-foreground group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100"
+              />
+            )}
+          </div>
+        )
+      })}
+    </div>
+  )
 }
 
 function RunTaskList({
@@ -246,7 +363,13 @@ function formatRunTaskUsage(
   return parts.length > 0 ? parts.join(' · ') : undefined
 }
 
-export function TaskStatusIcon({ status }: { status: AgentStatusTask['status'] | AgentRunTask['status'] }) {
+export function TaskStatusIcon({
+  status,
+  subtleCompleted = false
+}: {
+  status: AgentStatusTask['status'] | AgentRunTask['status']
+  subtleCompleted?: boolean
+}) {
   const { t } = useTranslation()
   const label = {
     pending: t('message.tools.pending'),
@@ -280,9 +403,10 @@ export function TaskStatusIcon({ status }: { status: AgentStatusTask['status'] |
       role="img"
       aria-label={label}
       className={cn(
-        'flex size-5 shrink-0 items-center justify-center',
+        'flex shrink-0 items-center justify-center',
+        subtleCompleted ? 'size-4' : 'size-5',
         {
-          completed: 'text-success',
+          completed: subtleCompleted ? 'text-muted-foreground/75' : 'text-success',
           in_progress: 'text-info',
           error: 'text-error',
           pending: 'text-muted-foreground',
@@ -446,7 +570,15 @@ export function AgentSessionDetailsSections({
   onDismissMcpTask,
   onPauseMcpWatch,
   onResumeMcpWatch,
-  onDeleteMcpWatch
+  onDeleteMcpWatch,
+  delegations = [],
+  activeAgent,
+  activeModelLabel,
+  contextWindow,
+  configuredSubagentCount = 0,
+  onConfigureSubagents,
+  onOpenDelegation,
+  onCancelDelegation
 }: {
   contextUsage?: ReactNode
   desktopControls?: ComputerUseControl[]
@@ -474,6 +606,14 @@ export function AgentSessionDetailsSections({
   headerActions?: ReactNode
   onOpenFlow?: (input: AgentToolFlowOpenInput) => void
   onOpenArtifact?: (path: string) => void
+  delegations?: readonly AgentDelegationListItem[]
+  activeAgent?: AgentEntity | null
+  activeModelLabel?: string
+  contextWindow?: number | null
+  configuredSubagentCount?: number
+  onConfigureSubagents?: () => void
+  onOpenDelegation?: (item: AgentDelegationListItem) => void
+  onCancelDelegation?: (item: AgentDelegationListItem) => Promise<void> | void
 }) {
   const { t } = useTranslation()
   const workflows = status.runTasks.filter(isLocalWorkflowRunTask)
@@ -643,15 +783,73 @@ export function AgentSessionDetailsSections({
         </Accordion>
       ) : null,
     plan: status.tasks.length > 0 && <PlanProgressSection status={status} />,
-    subagents: (
-      <RunSection
-        id="subagents"
-        title={t('agent.right_pane.info.subagents')}
-        tasks={subagents}
-        sessionId={sessionId}
-        onOpenFlow={onOpenFlow}
-      />
-    ),
+    subagents:
+      delegations.length > 0 || subagents.length > 0 || onConfigureSubagents ? (
+        <OverviewSection
+          title={t('agent.right_pane.info.subagents')}
+          count={delegations.length + subagents.length > 0 ? delegations.length + subagents.length : undefined}
+          badge={(() => {
+            const awaitingUser = delegations.filter((d) => !d.terminal && d.approvals.length > 0).length
+            const reviewing = delegations.filter((d) => !d.terminal && (d.reviewingApprovals?.length ?? 0) > 0).length
+            const running = delegations.filter((d) => !d.terminal).length
+            if (awaitingUser > 0) return `${awaitingUser} ${t('chat.message.flow.status.awaiting_input')}`
+            if (reviewing > 0) return `${reviewing} ${t('agent.delegation.reviewing_permission')}`
+            if (running > 0) return `${running} ${t('message.tools.status.running')}`
+            if (delegations.length + subagents.length > 0) return undefined
+            return configuredSubagentCount > 0
+              ? t('agent.right_pane.subagents.configured_count', { count: configuredSubagentCount })
+              : t('agent.right_pane.subagents.unconfigured')
+          })()}
+          action={
+            onConfigureSubagents ? (
+              <Tooltip content={t('agent.right_pane.subagents.configure')}>
+                <Button
+                  type="button"
+                  size="icon-sm"
+                  variant="ghost"
+                  data-testid="details-configure-subagents"
+                  aria-label={t('agent.right_pane.subagents.configure')}
+                  onClick={onConfigureSubagents}
+                  className="size-6 shrink-0 text-muted-foreground hover:text-foreground">
+                  <Settings2 className="size-3.5" />
+                </Button>
+              </Tooltip>
+            ) : undefined
+          }>
+          {delegations.length > 0 ? (
+            <AgentSubagentsList delegations={delegations} onSelect={onOpenDelegation} onCancel={onCancelDelegation} />
+          ) : null}
+          {subagents.length > 0 ? (
+            <SubagentRunTaskList
+              tasks={subagents.toSorted((a, b) => TASK_ORDER[a.status] - TASK_ORDER[b.status])}
+              sessionId={sessionId}
+              activeAgent={activeAgent}
+              activeModelLabel={activeModelLabel}
+              contextWindow={contextWindow}
+              onOpenFlow={onOpenFlow}
+            />
+          ) : null}
+          {delegations.length === 0 && subagents.length === 0 && onConfigureSubagents ? (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={onConfigureSubagents}
+              className="h-7 w-full justify-center gap-1.5 text-xs">
+              <Settings2 className="size-3.5" />
+              {t('agent.right_pane.subagents.configure')}
+            </Button>
+          ) : null}
+        </OverviewSection>
+      ) : (
+        <RunSection
+          id="subagents"
+          title={t('agent.right_pane.info.subagents')}
+          tasks={subagents}
+          sessionId={sessionId}
+          onOpenFlow={onOpenFlow}
+        />
+      ),
     workflows: (
       <RunSection id="workflows" title={t('agent.right_pane.info.workflows')} tasks={workflows} sessionId={sessionId} />
     ),
@@ -805,6 +1003,7 @@ function DetailsSection({
   icon,
   summary,
   subtitle,
+  action,
   children
 }: {
   id: string
@@ -812,26 +1011,32 @@ function DetailsSection({
   icon: ReactNode
   summary: ReactNode
   subtitle?: string
+  action?: ReactNode
   children: ReactNode
 }) {
   return (
     <AccordionItem value={id} className="mx-3 border-border-subtle last:border-0">
-      <AccordionTrigger className="min-h-9 cursor-pointer gap-2 py-2 text-xs font-medium [&>svg]:size-3.5 [&>svg]:-rotate-90 [&[data-state=open]>svg]:rotate-0">
-        <span className="min-w-0 flex-1">
-          <span className="flex min-w-0 items-center gap-2 text-muted-foreground [&>svg]:size-3.5 [&>svg]:shrink-0 [&>svg]:stroke-[1.5]">
-            {icon}
-            <span className="min-w-0 flex-1 truncate" title={title}>
-              {title}
+      <div className="flex items-center gap-1">
+        <div className="min-w-0 flex-1">
+          <AccordionTrigger className="min-h-9 w-full cursor-pointer gap-2 py-2 text-xs font-medium [&>svg]:size-3.5 [&>svg]:-rotate-90 [&[data-state=open]>svg]:rotate-0">
+            <span className="min-w-0 flex-1">
+              <span className="flex min-w-0 items-center gap-2 text-muted-foreground [&>svg]:size-3.5 [&>svg]:shrink-0 [&>svg]:stroke-[1.5]">
+                {icon}
+                <span className="min-w-0 flex-1 truncate" title={title}>
+                  {title}
+                </span>
+                <span className="shrink-0 text-end text-xs font-normal tabular-nums">{summary}</span>
+              </span>
+              {subtitle && (
+                <span title={subtitle} className="mt-1 block truncate ps-5.5 text-muted-foreground">
+                  {subtitle}
+                </span>
+              )}
             </span>
-            <span className="shrink-0 text-end text-xs font-normal tabular-nums">{summary}</span>
-          </span>
-          {subtitle && (
-            <span title={subtitle} className="mt-1 block truncate ps-5.5 text-muted-foreground">
-              {subtitle}
-            </span>
-          )}
-        </span>
-      </AccordionTrigger>
+          </AccordionTrigger>
+        </div>
+        {action}
+      </div>
       <AccordionContent className="pt-1 pb-2">{children}</AccordionContent>
     </AccordionItem>
   )

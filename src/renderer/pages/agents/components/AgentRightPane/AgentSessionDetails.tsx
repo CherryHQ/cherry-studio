@@ -110,7 +110,7 @@ export function AgentSessionDetailsToggle({
         sideOffset={8}
         collisionPadding={12}
         aria-label={label}
-        className="w-70 max-w-[calc(100vw_-_24px)] overflow-hidden p-0"
+        className="w-80 max-w-[calc(100vw_-_24px)] overflow-hidden p-0"
         onCloseAutoFocus={(event) => {
           if (state.suppressCloseFocusRef.current || !state.available || !state.triggerRef.current?.isConnected)
             event.preventDefault()
