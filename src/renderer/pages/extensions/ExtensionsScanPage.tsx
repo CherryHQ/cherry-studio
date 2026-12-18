@@ -174,7 +174,7 @@ function ScanCandidateRow({
       role="listitem"
       className="-mx-3 flex min-w-0 items-center gap-4 rounded-[14px] px-3 py-2.5 transition-colors hover:bg-accent">
       <div className="flex min-w-0 flex-1 items-start gap-3">
-        <div className="mt-0.5 flex size-9 shrink-0 items-center justify-center rounded-lg border border-border-subtle bg-background-soft text-muted-foreground">
+        <div className="mt-0.5 flex size-10 shrink-0 items-center justify-center rounded-xl border border-border-subtle bg-background-soft text-muted-foreground">
           {icon}
         </div>
         <div className="min-w-0 flex-1">
@@ -524,7 +524,7 @@ export function ExtensionsScanPage() {
                 {plugins.map((plugin) => (
                   <ScanCandidateRow
                     key={plugin.id}
-                    icon={<Puzzle className="size-4" aria-hidden />}
+                    icon={<Puzzle className="size-5" aria-hidden />}
                     title={plugin.name}
                     metaBadge={
                       plugin.version && plugin.version !== '0.0.0' ? (
@@ -554,7 +554,7 @@ export function ExtensionsScanPage() {
                   return (
                     <ScanCandidateRow
                       key={skill.id}
-                      icon={<Sparkles className="size-4" aria-hidden />}
+                      icon={<Sparkles className="size-5" aria-hidden />}
                       title={skill.name}
                       sources={skill.placements.map((placement) => placement.sourceName)}
                       description={skill.description}
@@ -572,7 +572,7 @@ export function ExtensionsScanPage() {
                 {mcpCandidates.map((candidate) => (
                   <ScanCandidateRow
                     key={candidate.id}
-                    icon={<Server className="size-4" aria-hidden />}
+                    icon={<Server className="size-5" aria-hidden />}
                     title={candidate.name}
                     sources={candidate.placements.map((placement) => placement.sourceName)}
                     description={formatMcpSummary(candidate)}

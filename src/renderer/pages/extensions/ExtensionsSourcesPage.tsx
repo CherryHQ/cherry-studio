@@ -62,7 +62,7 @@ type SourcesTab = 'builtin' | 'custom'
 
 function BuiltinSourceLogo({ id }: { id: BuiltinSourceId }) {
   return (
-    <div className="flex size-8 shrink-0 items-center justify-center overflow-hidden rounded-lg bg-background-subtle text-foreground">
+    <div className="flex size-10 shrink-0 items-center justify-center overflow-hidden rounded-xl bg-background-subtle text-foreground">
       {id === 'curated' ? (
         <img src={AppLogo} alt="" className="size-full object-cover" aria-hidden />
       ) : (
@@ -72,11 +72,11 @@ function BuiltinSourceLogo({ id }: { id: BuiltinSourceId }) {
           fullBleed
           fallback={
             id === 'skills.sh' ? (
-              <Terminal className="size-4" aria-hidden />
+              <Terminal className="size-5" aria-hidden />
             ) : id === 'claude-plugins.dev' ? (
-              <Blocks className="size-4" aria-hidden />
+              <Blocks className="size-5" aria-hidden />
             ) : (
-              <Sparkles className="size-4" aria-hidden />
+              <Sparkles className="size-5" aria-hidden />
             )
           }
         />
@@ -210,8 +210,8 @@ export function ExtensionsSourcesPage() {
                     key={source.id}
                     role="listitem"
                     className="group -mx-3 flex min-w-0 items-center gap-3 rounded-[14px] px-3 py-2.5 transition-colors hover:bg-accent">
-                    <div className="flex size-8 shrink-0 items-center justify-center rounded-lg border border-border-subtle bg-background-soft text-muted-foreground">
-                      <Rss className="size-4" aria-hidden />
+                    <div className="flex size-10 shrink-0 items-center justify-center rounded-xl border border-border-subtle bg-background-soft text-muted-foreground">
+                      <Rss className="size-5" aria-hidden />
                     </div>
                     <div className="min-w-0 flex-1">
                       <div className="flex items-center gap-2">
