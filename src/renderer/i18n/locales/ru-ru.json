@@ -4490,6 +4490,7 @@
   "provider.huggingface": "Hugging Face",
   "provider.hunyuan": "Tencent Hunyuan",
   "provider.hyperbolic": "Hyperbolic",
+  "provider.infer": "Infer",
   "provider.infini": "Infini",
   "provider.jina": "Jina",
   "provider.lanyun": "LANYUN",

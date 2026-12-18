@@ -27,6 +27,7 @@ import p_grok from './grok'
 import p_grok_cli from './grok-cli'
 import p_groq from './groq'
 import p_huggingface from './huggingface'
+import p_infer from './infer'
 import p_jina from './jina'
 import p_lanyun from './lanyun'
 import p_litellm from './litellm'
@@ -141,5 +142,6 @@ export const PROVIDERS: Provider[] = [
   p_mimo,
   p_zai,
   p_minimax_global,
-  p_commandcode
+  p_commandcode,
+  p_infer
 ]
