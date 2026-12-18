@@ -39,6 +39,9 @@ Office 通过全局技能同步分发。每个 Cherry 工具服务器都会注�
 - AC15 — Memory 统一提供记忆操作说明，保留用户改写和宿主身份快照。浏览器和电脑控制均声明共享服务的 js 和 reset。 (verification: runtime, MCP, Electron)
 - AC16 — 联网和知识库根据本轮可引用的工具共同提供一份引用说明。保留工具别名、用户改写和模型原生搜索的日期，排除同名客户端工具。 (verification: MCP, prompt, AI SDK)
 - AC17 — 每个内置插件声明自己的技能、工具和适配器。宿主按声明注册，共享的 config 和自动化工具只注册一次。保留工具身份、请求权限和既有资源路径。 (verification: catalog, MCP, AI SDK)
+- AC18 — 插件详情支持分别停用内置技能、MCP 组件和工具。保留子项偏好，外部插件仍使用已安装服务器的设置。 (verification: PluginsSettings, Electron)
+- AC19 — 关闭工具后，后续回合不展示相关工具和指导，旧连接也无法调用。共享 config 和自动化服务保留其他插件的授权范围。 (verification: cherryBuiltinTools, cherryAutonomyTools, automationRepl)
+- AC20 — 用户可以关闭默认自动审批。Claude、Pi 和普通聊天保留强制审批，不会因为用户偏好而扩大权限。 (verification: builtinToolPolicy, registerBuiltinTools)
 
 ## Risks
 
