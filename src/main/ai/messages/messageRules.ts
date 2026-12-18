@@ -620,16 +620,23 @@ export async function toModelMessages(
     })
     return parts.length === message.parts.length ? message : { ...message, parts }
   })
-  const effectiveToolCaps = toolResultCaps ?? caps ?? ALL_MEDIA
+  const modelCaps = caps ?? ALL_MEDIA
+  const effectiveToolCaps = toolResultCaps ?? modelCaps
+  // routeToolResultMedia lifts image-data into a user message when the model supports vision
+  // even on wires (e.g. OpenAI/Ollama) whose tool messages cannot carry images directly.
+  const hydrationCaps: MediaCapabilities = {
+    ...effectiveToolCaps,
+    image: effectiveToolCaps.image || modelCaps.image
+  }
   const prepared = await hydratePersistedToolMediaForModel(
     renderEditedReasoningAsThinkText(replayable),
-    effectiveToolCaps,
+    hydrationCaps,
     options.mediaBudget
   )
   const model = await convertToModelMessages(prepared, {
     ignoreIncompleteToolCalls: true,
     tools
   })
-  const gated = routeToolResultMedia(model, caps ?? ALL_MEDIA, effectiveToolCaps)
+  const gated = routeToolResultMedia(model, modelCaps, effectiveToolCaps)
   return ensureNonEmptyAssistantContent(coalesceConsecutiveSameRole(gated))
 }
