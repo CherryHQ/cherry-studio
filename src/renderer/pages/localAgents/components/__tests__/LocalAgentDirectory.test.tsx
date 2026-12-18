@@ -1484,4 +1484,42 @@ describe('local agent settings navigation', () => {
     expect(await screen.findAllByText('内置')).not.toHaveLength(0)
     expect(screen.queryByText('已检测到')).not.toBeInTheDocument()
   })
+
+  it('defaults the global CLI auto-update checkbox to checked and persists changes', async () => {
+    const user = userEvent.setup()
+    const { rerender } = render(<LocalAgentDirectory />)
+    const checkbox = await screen.findByRole('checkbox', { name: '自动更新 CLI' })
+    expect(checkbox).toBeChecked()
+
+    await user.click(checkbox)
+    await waitFor(() => expect(mockPreferenceState.get('feature.code_cli.auto_update')).toBe(false))
+    rerender(<LocalAgentDirectory />)
+    expect(screen.getByRole('checkbox', { name: '自动更新 CLI' })).not.toBeChecked()
+
+    await user.click(screen.getByRole('checkbox', { name: '自动更新 CLI' }))
+    await waitFor(() => expect(mockPreferenceState.get('feature.code_cli.auto_update')).toBe(true))
+    rerender(<LocalAgentDirectory />)
+    expect(screen.getByRole('checkbox', { name: '自动更新 CLI' })).toBeChecked()
+  })
+
+  it('shows active background auto-upgrade progress from shared cache', async () => {
+    MockUseCacheUtils.setSharedCacheValue('feature.local_agent.installing', {
+      claude: { targetVersion: '2.0.0' }
+    })
+    vi.mocked(ipcApi.request).mockImplementation(async (route) => {
+      if (route === 'ai.local_agents.detect')
+        return [{ presetId: 'claude', path: '/usr/local/bin/claude', version: '1.0.0' }] as never
+      if (route === 'ai.local_agents.version') return { current: '1.0.0', latest: '2.0.0', canUpgrade: true }
+      return { models: [] }
+    })
+
+    const { rerender } = render(<LocalAgentDirectory />)
+    const upgradingButton = await screen.findByRole('button', { name: '正在升级至 v2.0.0…' })
+    expect(upgradingButton).toBeDisabled()
+    expect(upgradingButton).toHaveAttribute('aria-busy', 'true')
+
+    MockUseCacheUtils.setSharedCacheValue('feature.local_agent.installing', {})
+    rerender(<LocalAgentDirectory />)
+    expect(await screen.findByRole('button', { name: '更新到 v2.0.0' })).toBeEnabled()
+  })
 })

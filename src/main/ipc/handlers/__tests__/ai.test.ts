@@ -126,6 +126,7 @@ const agentJobsService = {
 const fakeWebContents = { id: 1, once: vi.fn(), isDestroyed: () => false, send: vi.fn() }
 const windowManager = { getWindow: vi.fn() }
 const ipcApiService = { send: vi.fn() }
+const localAgentInstallService = { onLocalAgentEnabled: vi.fn() }
 
 beforeEach(() => {
   vi.clearAllMocks()
@@ -161,6 +162,8 @@ beforeEach(() => {
         return fileManager
       case 'LocalAgentAuthService':
         return localAgentAuthService
+      case 'LocalAgentInstallService':
+        return localAgentInstallService
       case 'IpcApiService':
         return ipcApiService
       default:
