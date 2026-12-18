@@ -39,6 +39,9 @@ A separate scheduling endpoint would require migrating tool identities. Installi
 - AC15 — Memory provides one shared set of instructions, preserving editable overrides and host identity snapshots. Browser and Computer Use both declare js and reset on the shared server. (verification: runtime, MCP, Electron)
 - AC16 — Web Search and Knowledge Base contribute one citation section for the current turn's citable tools. Preserve aliases, user overrides and the date for native search. Exclude client overrides of built-in tools. (verification: MCP, prompt, AI SDK)
 - AC17 — Each built-in declares its skills, tools and adapters. The host registers shared config and automation providers once, preserving tool identities, request authorization and resource paths. (verification: catalog, MCP, AI SDK)
+- AC18 — Plugin details independently disable bundled skills, MCP components and tools while retaining child preferences. External plugins keep installed server settings. (verification: PluginsSettings, Electron)
+- AC19 — Subsequent turns omit disabled tools and their guidance. Existing connections refuse disabled calls. Shared config and automation retain the other plugin’s authorized scope. (verification: cherryBuiltinTools, cherryAutonomyTools, automationRepl)
+- AC20 — Users can turn off default auto-approval. Claude, Pi and chat retain mandatory review and never grant broader authority through user preferences. (verification: builtinToolPolicy, registerBuiltinTools)
 
 ## Risks
 
