@@ -12,7 +12,7 @@ import { openRoute } from '@renderer/services/mainWindowNavigation'
 import { toast } from '@renderer/services/toast'
 import { cn } from '@renderer/utils/style'
 
-import { SKILL_REGISTRY_SOURCES } from './RegistrySkillsCatalog'
+import { SKILL_REGISTRY_SOURCES } from './registrySkills'
 
 export function SkillSubscriptionBar({
   sourceId,

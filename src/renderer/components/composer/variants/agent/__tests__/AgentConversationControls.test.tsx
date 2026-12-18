@@ -213,7 +213,6 @@ describe('locked conversation workspace', () => {
     const speedTrigger = screen.getByTestId('model-speed-trigger')
     expect(speedTrigger).toBeEnabled()
     await user.click(speedTrigger)
-    await user.click(screen.getByRole('button', { name: /service tier|服务档位/i }))
     await user.click(screen.getByRole('radio', { name: /flex|弹性/i }))
     expect(onServiceTierChange).toHaveBeenCalledWith('flex')
   })

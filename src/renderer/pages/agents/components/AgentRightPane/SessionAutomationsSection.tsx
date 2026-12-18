@@ -1,9 +1,9 @@
 import type { TFunction } from 'i18next'
-import { AlarmClock, LoaderCircle, Pause, Radio } from 'lucide-react'
+import { AlarmClock, Clock3, LoaderCircle, Pause, Radio } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 
 import { Button } from '@cherrystudio/ui'
-import type { TaskConversation } from '@renderer/hooks/agent/useTaskRuns'
+import { isTaskRunQueued, isTaskRunRunning, type TaskConversation } from '@renderer/hooks/agent/useTaskRuns'
 import { cn } from '@renderer/utils/style'
 import type { McpEventSubscriptionSummary } from '@shared/types/mcpEvents'
 
@@ -34,17 +34,19 @@ export function getAutomationsSummary(
   watches: readonly McpEventSubscriptionSummary[],
   t: TFunction
 ): string {
-  const runningCount = scheduledTasks.filter(({ run }) => Boolean(run)).length
+  const runningCount = scheduledTasks.filter(({ run }) => isTaskRunRunning(run)).length
+  const queuedCount = scheduledTasks.filter(({ run }) => isTaskRunQueued(run)).length
   const activeWatchCount = watches.filter((watch) => watch.status === 'active').length
   const parts: string[] = []
   if (runningCount > 0) parts.push(t('settings.mcp.tasks.capsule.working', { count: runningCount }))
+  if (queuedCount > 0) parts.push(t('scheduledTasks.conversation.queuedCount', { count: queuedCount }))
   if (activeWatchCount > 0) parts.push(t('settings.mcp.tasks.capsule.watches', { count: activeWatchCount }))
   return parts.length > 0 ? parts.join(' · ') : String(scheduledTasks.length + watches.length)
 }
 
 function scheduledTaskSubtitle({ task, run }: TaskConversation, t: TFunction): string | null {
-  if (run) {
-    if (!run.startedAt) return t('scheduledTasks.conversation.queued')
+  if (isTaskRunQueued(run)) return t('scheduledTasks.conversation.queued')
+  if (isTaskRunRunning(run)) {
     const minutes = Math.max(1, Math.round((Date.now() - new Date(run.startedAt).getTime()) / 60_000))
     return `${t('agent.tasks.runSummary.running')} ${t('scheduledTasks.run.elapsed', { minutes })}`
   }
@@ -55,7 +57,9 @@ function scheduledTaskSubtitle({ task, run }: TaskConversation, t: TFunction): s
 }
 
 function renderScheduledTaskIcon({ task, run }: TaskConversation) {
-  if (run) return <LoaderCircle aria-hidden="true" className="size-3.5 shrink-0 text-info motion-safe:animate-spin" />
+  if (isTaskRunRunning(run))
+    return <LoaderCircle aria-hidden="true" className="size-3.5 shrink-0 text-info motion-safe:animate-spin" />
+  if (isTaskRunQueued(run)) return <Clock3 aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
   if (task.status === 'missed') return <Pause aria-hidden="true" className="size-3.5 shrink-0 text-warning" />
   if (task.status === 'paused') return <Pause aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
   return <AlarmClock aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
@@ -92,7 +96,7 @@ export function SessionAutomationsList({
   onDeleteWatch?: (subscriptionId: string) => void
 }) {
   const { t } = useTranslation()
-  useMinuteTick(scheduledTasks.some(({ run }) => Boolean(run)))
+  useMinuteTick(scheduledTasks.some(({ run }) => isTaskRunRunning(run)))
 
   return (
     <div className="space-y-2">

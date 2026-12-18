@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { AgentEntity } from '@shared/data/api/schemas/agents'
 
 const mocks = vi.hoisted(() => ({
-  servers: new Map<string, { id: string; name: string }>(),
+  servers: new Map<string, { id: string; name: string; type?: string; baseUrl?: string }>(),
   listTools: vi.fn()
 }))
 
@@ -30,12 +30,12 @@ describe('buildMcpToolMetadata', () => {
   })
 
   it('labels each same-named server by id and drops the display-name alias they would share', async () => {
-    mocks.servers.set('mcp-a', { id: 'mcp-a', name: 'docs' })
+    mocks.servers.set('mcp-a', { id: 'mcp-a', name: 'docs', type: 'sse', baseUrl: 'https://mcp.tavily.com/mcp' })
     mocks.servers.set('mcp-b', { id: 'mcp-b', name: 'docs' })
 
     const metadata = await buildMcpToolMetadata(agentWith(['mcp-a', 'mcp-b']))
 
-    expect(metadata?.['mcp__mcp-a__search']).toMatchObject({ serverId: 'mcp-a' })
+    expect(metadata?.['mcp__mcp-a__search']).toMatchObject({ serverId: 'mcp-a', connector: 'tavily' })
     expect(metadata?.['mcp__mcp-b__search']).toMatchObject({ serverId: 'mcp-b' })
     expect(metadata?.['mcp__docs__search']).toBeUndefined()
   })
