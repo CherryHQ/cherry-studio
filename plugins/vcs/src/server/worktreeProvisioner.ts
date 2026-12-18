@@ -8,6 +8,7 @@ import { PluginError } from '@cherrystudio/plugin-sdk'
 import type { ServerPluginLogger } from '@cherrystudio/plugin-sdk/server'
 import type {
   AgentWorkspaceProvisioner,
+  WorkspaceEnvironmentProgress,
   WorkspaceEnvironmentReleaseOption,
   WorkspaceEnvironmentReleaseRisk
 } from '@cherrystudio/plugin-sdk/server/agent'
@@ -16,6 +17,86 @@ import { gitWorktreeHeadMoved, gitWorktreeId, type VcsFetchSource } from '../con
 import { type Git, GitCommandError } from './git'
 import { currentHeadRef, readRepo } from './repo'
 import { DEFAULT_VCS_SETTINGS, resolveWorktreesRoot, type VcsPluginSettings } from './settings'
+
+// Reconstruct known Git diagnostics. Remote messages, paths, ref names and commit subjects can contain secrets.
+function reportGitOutput(stageKey: string, report: (progress: WorkspaceEnvironmentProgress) => void) {
+  let lastPercent = -1
+  let lastPhase = ''
+  let lastError: string | undefined
+  return (line: string) => {
+    const progress =
+      /^(Receiving objects|Resolving deltas|Updating files|Checking out files|Filtering content):\s*\d+% \((\d+)\/(\d+)\)/.exec(
+        line
+      )
+    if (progress) {
+      const [, phase, count, size] = progress
+      const completed = Number(count)
+      const total = Number(size)
+      if (!Number.isSafeInteger(total) || total < 1 || completed > total) return
+      const percent = Math.floor((100 * completed) / total)
+      if (lastPhase === phase && lastPercent === percent) return
+      lastPercent = percent
+      lastPhase = phase
+      report({ stageKey, completed, total, logLine: `${phase}: ${percent}% (${completed}/${total})` })
+      return
+    }
+    const head = /^HEAD is now at ([0-9a-f]{7,64})\b/.exec(line)
+    if (head) report({ stageKey, logLine: `HEAD is now at ${head[1]}` })
+    else if (line.startsWith('Preparing worktree')) report({ stageKey, logLine: 'Preparing worktree' })
+    else if (/^(fatal|error):/.test(line)) {
+      const reason =
+        /No space left on device|Permission denied|Authentication failed|Could not resolve host|Connection timed out|not a git repository|already checked out|smudge filter lfs failed/i.exec(
+          line
+        )
+      const logLine = reason
+        ? `Git: ${reason[0]}`
+        : /external filter |smudge filter /i.test(line)
+          ? 'Git: checkout filter failed'
+          : 'Git: command failed'
+      if (lastError === logLine) return
+      lastError = logLine
+      report({ stageKey, logLine })
+    }
+  }
+}
+
+async function reportSubmodules(
+  git: Git,
+  cwd: string,
+  signal: AbortSignal,
+  report: (progress: WorkspaceEnvironmentProgress) => void
+) {
+  const manifest = await lstat(path.join(cwd, '.gitmodules')).catch((error: NodeJS.ErrnoException) => {
+    if (error.code === 'ENOENT') return undefined
+    return null
+  })
+  if (manifest === undefined) return
+  const stageKey = 'worktree.progress.submodules'
+  report({ stageKey, logLine: 'git submodule status --recursive' })
+  try {
+    if (!manifest?.isFile()) throw new Error('Invalid submodule manifest')
+    const status = await git.run(['submodule', 'status', '--recursive'], {
+      cwd,
+      signal,
+      timeoutMs: 15000,
+      skipHooks: true
+    })
+    const entries = status.split('\n').filter(Boolean)
+    const count = (prefix: string) => entries.filter((line) => line.startsWith(prefix)).length
+    report({
+      stageKey,
+      warningKey: entries.some((line) => line[0] !== ' ') ? 'worktree.progress.submodules_warning' : undefined,
+      logLine: `Submodules: ${entries.length}, uninitialized: ${count('-')}, mismatched: ${count('+')}, conflicts: ${count('U')}`
+    })
+  } catch (error) {
+    if (signal.aborted) throw error
+    report({
+      stageKey,
+      warningKey: 'worktree.progress.submodules_warning',
+      logLine: 'git submodule status: inspection failed'
+    })
+  }
+}
 
 export const BRANCH_SOURCE_REMOTE_CONFIG_KEY = 'cherrySourceRemote'
 export const BRANCH_SOURCE_REF_CONFIG_KEY = 'cherrySourceRef'
@@ -114,6 +195,7 @@ export function createWorktreeProvisioner(deps: {
     },
 
     async provision({ parentPath, options, source, onProgress }, { signal }) {
+      onProgress({ stageKey: 'worktree.progress.preparing' })
       const repo = await readRepo(git, parentPath, signal)
       if (!repo) throw new Error(`Not a Git repository: ${parentPath}`)
       const cwd = repo.root
@@ -143,10 +225,11 @@ export function createWorktreeProvisioner(deps: {
           fetchRemoteUsed = remote
           // Fetch into a per-operation temp ref so concurrent fetches cannot overwrite FETCH_HEAD.
           tempFetchRef = `refs/cherry/fetch/${randomBytes(12).toString('hex')}`
-          onProgress({ stageKey: 'worktree.progress.fetching' })
-          await git.run(['fetch', '--no-tags', remote, `+${options.fetchRef}:${tempFetchRef}`], {
+          onProgress({ stageKey: 'worktree.progress.fetching', logLine: 'git fetch --no-tags --progress' })
+          await git.run(['fetch', '--no-tags', '--progress', remote, `+${options.fetchRef}:${tempFetchRef}`], {
             cwd,
             signal,
+            onOutputLine: reportGitOutput('worktree.progress.fetching', onProgress),
             timeoutMs: 120_000
           })
           baseRef = (
@@ -221,13 +304,16 @@ export function createWorktreeProvisioner(deps: {
             state.branchCreatedByCherry = true
             state.createdBranchOid = baseCommitOid
             await journal?.checkpoint(state)
-            onProgress({ stageKey: 'worktree.progress.creating' })
-            await git.run(['worktree', 'add', worktreePath, branch], {
-              skipHooks: true,
-              cwd,
-              signal,
-              timeoutMs: 120_000
-            })
+          }
+          onProgress({ stageKey: 'worktree.progress.creating', logLine: 'git worktree add' })
+          await git.run(['worktree', 'add', worktreePath, branch], {
+            skipHooks: true,
+            cwd,
+            signal,
+            timeoutMs: 120_000,
+            onOutputLine: reportGitOutput('worktree.progress.creating', onProgress)
+          })
+          if (created) {
             const [checkedOutOid, checkedOutRef] = await Promise.all([
               git.run(['rev-parse', '--verify', 'HEAD'], { cwd: worktreePath, signal }).then((out) => out.trim()),
               currentHeadRef(git, worktreePath, signal)
@@ -247,15 +333,8 @@ export function createWorktreeProvisioner(deps: {
                 { cwd, signal, timeoutMs: 30_000 }
               )
             }
-          } else {
-            onProgress({ stageKey: 'worktree.progress.creating' })
-            await git.run(['worktree', 'add', worktreePath, branch], {
-              skipHooks: true,
-              cwd,
-              signal,
-              timeoutMs: 120_000
-            })
           }
+          await reportSubmodules(git, worktreePath, signal, onProgress)
         } catch (error) {
           // Fork cleanup belongs to the host, which can prove ownership even after a restart.
           if (source) throw error
@@ -490,7 +569,8 @@ function assertSafeFetchArg(value: string, label: string): void {
 }
 
 async function listLocalBranches(git: Git, cwd: string, signal: AbortSignal): Promise<readonly string[]> {
-  const out = await git.run(['for-each-ref', '--format=%(refname:short)', 'refs/heads'], { cwd, signal })
+  // Strip `refs/heads/` directly; `%(refname:short)` prepends `heads/` when a tag shares the branch name.
+  const out = await git.run(['for-each-ref', '--format=%(refname:lstrip=2)', 'refs/heads'], { cwd, signal })
   return out
     .split(/\r?\n/)
     .map((line) => line.trim())

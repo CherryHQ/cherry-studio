@@ -12,6 +12,8 @@ This proposal applies the [module boundaries](2026-12-02-plugin-module-boundarie
 
 ## Proposal
 
+The [official plugin proposal](2026-12-18-official-plugin-platform.md) extends these ownership rules to separately verified native packages and hosted MCP endpoints. The static import restriction still applies to ordinary packages.
+
 ### Ownership — Who writes each fact, and who can only observe it?
 
 | Fact and identity | Writer | Read-only consumers | State and lifetime |

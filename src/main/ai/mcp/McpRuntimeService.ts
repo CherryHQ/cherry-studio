@@ -329,9 +329,14 @@ export class McpRuntimeService extends BaseService {
         ]
         if (server?.isActive && !keys.some((key) => this.isServerKeyForId(key, serverId) && key !== currentKey)) return
         this.deleteScopeChallengesForServer(serverId)
-        void this.closeConnectionsForServer(serverId).catch((error) => {
-          logger.warn('Failed to close changed MCP server connection', { serverId, error })
-        })
+        const hadInFlight = this.hasActiveOrPendingServerState(serverId)
+        const closing = this.closeConnectionsForServer(serverId)
+        const closeGeneration = this.serverCloseGenerations.get(serverId)
+        void closing
+          .then(() => this.settleInvalidatedServerStatus(serverId, closeGeneration, hadInFlight))
+          .catch((error) => {
+            logger.warn('Failed to close changed MCP server connection', { serverId, error })
+          })
       })
     )
   }
@@ -339,6 +344,7 @@ export class McpRuntimeService extends BaseService {
   protected async onStop(): Promise<void> {
     this.stopping = true
     this.connectionGenerations.clear()
+    this.serverCloseGenerations.clear()
     this.oauthCoordinator.close()
     this.abortActiveToolCalls()
     for (const controller of this.desktopRequests.values()) controller.abort()
@@ -593,7 +599,17 @@ export class McpRuntimeService extends BaseService {
       oauthCoordinator: this.oauthCoordinator,
       allowInteractiveAuthorization: canAuthorizeInteractively(requestContext),
       authorizationWindowId: requestContext?.windowId,
-      onAuthorizationStarted: () => this.setServerStatus(server.id, 'connecting', undefined, true),
+      onAuthorizationStarted: () => {
+        if (
+          !signal?.aborted &&
+          !this.stopping &&
+          !this.isStopped &&
+          !this.isDestroyed &&
+          !this.removedServerIds.has(server.id)
+        ) {
+          this.setServerStatus(server.id, 'connecting', undefined, true)
+        }
+      },
       signal,
       appVersion: app.getVersion(),
       events,
@@ -757,19 +773,22 @@ export class McpRuntimeService extends BaseService {
         return connection
       } catch (error) {
         const cancelled = controller.signal.aborted && !UnauthorizedError.isInstance(controller.signal.reason)
-        if (!cancelled && !this.stopping && !this.removedServerIds.has(server.id)) {
+        const stopping = this.stopping || this.isStopped || this.isDestroyed
+        if (!cancelled && !stopping && !this.removedServerIds.has(server.id)) {
           this.recordScopeChallenge(server, error)
           this.recordConnectionFailure(server, error, interactive)
         }
         this.logFailure(server, 'mcp.connect', error, controller.signal)
-        this.setServerStatus(server.id, 'error', error)
-        this.emitServerLog(server, {
-          timestamp: Date.now(),
-          level: 'error',
-          message: `Error activating server: ${error instanceof Error ? error.message : String(error)}`,
-          data: redactSensitive(error),
-          source: 'client'
-        })
+        if (!cancelled && !stopping) {
+          this.setServerStatus(server.id, 'error', error)
+          this.emitServerLog(server, {
+            timestamp: Date.now(),
+            level: 'error',
+            message: `Error activating server: ${error instanceof Error ? error.message : String(error)}`,
+            data: redactSensitive(error),
+            source: 'client'
+          })
+        }
         throw error
       }
     })().finally(() => {
@@ -2145,35 +2164,77 @@ export class McpRuntimeService extends BaseService {
     this.setServerStatus(server.id, 'disabled')
   }
 
+  private hasActiveOrPendingServerState(serverId: string): boolean {
+    const keys = [
+      ...this.connections.keys(),
+      ...this.pendingConnections.keys(),
+      ...this.pendingAuthorizations.keys(),
+      ...this.pendingConnectionControllers.keys(),
+      ...this.pendingProbes.keys()
+    ]
+    return keys.some((key) => this.isServerKeyForId(key, serverId))
+  }
+
+  /** Settle status after a change-triggered close when no newer generation owns the server. */
+  private settleInvalidatedServerStatus(
+    serverId: string,
+    closeGeneration: symbol | undefined,
+    hadInFlight: boolean
+  ): void {
+    if (this.stopping || this.isStopped || this.isDestroyed || this.removedServerIds.has(serverId)) return
+    if (this.serverCloseGenerations.get(serverId) !== closeGeneration) return
+    if (this.hasActiveOrPendingServerState(serverId)) return
+
+    let latest: McpServer | undefined
+    try {
+      latest = mcpServerService.findByIdOrName(serverId)
+    } catch {
+      latest = undefined
+    }
+
+    if (!latest) {
+      application.get('CacheService').deleteShared(mcpStatusCacheKey(serverId))
+      return
+    }
+    if (!latest.isActive) {
+      this.setServerStatus(serverId, 'disabled')
+      return
+    }
+    const current = application.get('CacheService').getShared(mcpStatusCacheKey(serverId)) as
+      | McpRuntimeStatus
+      | undefined
+    if (hadInFlight || current?.state === 'connecting' || current?.state === 'connected' || current?.authorizing) {
+      this.setServerStatus(serverId, 'error', new Error('MCP server configuration changed'))
+    }
+  }
+
   public async restartServer(serverId: string, requestContext?: McpInteractionContext | null): Promise<void> {
     const server = this.getServerById(serverId)
     const catalog = application.get('McpCatalogService')
     catalog.clearSharedToolsCache(server.id)
     const closing = this.closeConnectionsForServer(server.id)
     const closeGeneration = this.serverCloseGenerations.get(server.id)
+    const superseded = () =>
+      this.stopping ||
+      this.isStopped ||
+      this.isDestroyed ||
+      this.removedServerIds.has(server.id) ||
+      this.serverCloseGenerations.get(server.id) !== closeGeneration
     await closing
     catalog.clearSharedToolsCache(server.id)
     // A stop, disable or config change that closed the server while the old process exited supersedes this restart.
-    if (this.serverCloseGenerations.get(server.id) !== closeGeneration) return
+    if (superseded()) return
     try {
       await this.getOrCreateConnection(server, requestContext ?? null)
+      if (superseded()) return
       await catalog.refreshTools(server.id)
-      if (
-        !this.stopping &&
-        !this.removedServerIds.has(server.id) &&
-        this.serverCloseGenerations.get(server.id) === closeGeneration
-      ) {
+      if (!superseded()) {
         this._onCatalogChanged.fire({ serverId: server.id, kind: 'prompts' })
         this._onCatalogChanged.fire({ serverId: server.id, kind: 'resources' })
       }
     } catch (error) {
-      if (
-        !this.stopping &&
-        !this.removedServerIds.has(server.id) &&
-        this.serverCloseGenerations.get(server.id) === closeGeneration
-      ) {
-        this.recordScopeChallenge(server, error)
-      }
+      if (superseded()) return
+      this.recordScopeChallenge(server, error)
       this.logFailure(server, 'mcp.restart', error)
       this.setServerStatus(server.id, 'error', error)
       throw error

@@ -21,6 +21,8 @@ import { MarketplaceSkillIcon } from './MarketplaceSkillIcon'
 type Props = {
   skill: MarketplaceSkill | null
   fetchDetail?: boolean
+  descriptionLoading?: boolean
+  retryDescription?: () => void
   open: boolean
   onOpenChange: (open: boolean) => void
   onReturnFocus: () => void
@@ -35,6 +37,8 @@ type Props = {
 export function MarketplaceSkillDialog({
   skill,
   fetchDetail = true,
+  descriptionLoading,
+  retryDescription,
   open,
   onOpenChange,
   onReturnFocus,
@@ -138,17 +142,17 @@ export function MarketplaceSkillDialog({
               </div>
             ))}
           </dl>
-          {isLoading ? (
+          {isLoading || descriptionLoading ? (
             <div role="status" aria-label={t('common.loading')} className="space-y-2">
               <Skeleton className="h-4 w-full" />
               <Skeleton className="h-4 w-5/6" />
               <Skeleton className="h-4 w-2/3" />
             </div>
           ) : null}
-          {error ? (
+          {error || retryDescription ? (
             <div role="alert" className="flex items-center justify-between gap-3 text-sm text-error">
               {t('marketplace.load_failed')}
-              <Button variant="outline" size="sm" onClick={() => void mutate()}>
+              <Button variant="outline" size="sm" onClick={retryDescription ?? (() => void mutate())}>
                 {t('common.retry')}
               </Button>
             </div>

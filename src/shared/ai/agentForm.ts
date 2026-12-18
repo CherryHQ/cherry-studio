@@ -144,7 +144,7 @@ export function applyAgentFormPatch(current: AgentFormState, patch: Partial<Agen
   }
 
   // Tier models are explicit pins: empty follows the primary, non-empty stays even when it equals the old primary.
-  // Historical auto-copies are normalized by migration 0063; route incompatibility is enforced in AgentService.
+  // Historical auto-copies are normalized by migration 0064; route incompatibility is enforced in AgentService.
 
   return next
 }

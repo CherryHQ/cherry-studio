@@ -752,10 +752,10 @@ importers:
         version: 1.7.0
       '@electron-toolkit/preload':
         specifier: ^3.0.0
-        version: 3.0.2(electron@45.2.2(supports-color@8.1.1))
+        version: 3.0.2(electron@45.8.2(supports-color@8.1.1))
       '@electron-toolkit/utils':
         specifier: ^3.0.0
-        version: 3.0.0(electron@45.2.2(supports-color@8.1.1))
+        version: 3.0.0(electron@45.8.2(supports-color@8.1.1))
       '@electron/asar':
         specifier: 3.4.1
         version: 3.4.1(patch_hash=47d36f3bd4b2f543b9d6e194660ab397f6269ba7b41b4ab0f3ea7599d6255119)
@@ -1107,6 +1107,9 @@ importers:
       ai-retry:
         specifier: ^1.11.0
         version: 1.11.1(patch_hash=dd62d80fe89f038df2cd7a491bd7c2a3196ec9a03c009d1ebc5805cb9cc5c2ce)(@ai-sdk/provider-utils@4.0.69(zod@4.6.6))(@ai-sdk/provider@3.0.19)(@opentelemetry/api@1.9.1)(ai@6.0.185(patch_hash=b3aaaf464218099ceb86209aa99ff6811275c3f67adb0f3d5c35c5522e183f4c)(zod@4.6.6))(zod@4.6.6)
+      ajv:
+        specifier: 8.20.0
+        version: 8.20.0
       ansi-to-react:
         specifier: ^6.2.6
         version: 6.2.6(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
@@ -1198,8 +1201,8 @@ importers:
         specifier: ^6.1.0
         version: 6.1.0
       electron:
-        specifier: 45.2.2
-        version: 45.2.2(supports-color@8.1.1)
+        specifier: 45.8.2
+        version: 45.8.2(supports-color@8.1.1)
       electron-builder:
         specifier: 26.15.6
         version: 26.15.6(electron-builder-squirrel-windows@26.15.6)(supports-color@8.1.1)
@@ -12302,8 +12305,8 @@ packages:
     resolution: {integrity: sha512-bO3y10YikuUwUuDUQRM4KfwNkKhnpVO7IPdbsrejwN9/AABJzzTQ4GeHwyzNSrVO+tEH3/Np255a3sVZpZDjvg==}
     engines: {node: '>=8.0.0'}
 
-  electron@45.2.2:
-    resolution: {integrity: sha512-hxSYRX1YeijdPg4lDwXnDb3eB33zRsitd6DhwA7ElgLXjzHOqIERYKspGo8uhRkzI2KinIZhkuELVwq9+MyX4g==}
+  electron@45.8.2:
+    resolution: {integrity: sha512-m8Nk0X0bvjDBzMiFaOAW55ZuL/Bd8E76RpWfKCLDnQSNck+pVjAVybLfSAd5ju6boPpZsetOKpTs/7/RND9mTQ==}
     engines: {node: '>= 22.12.0'}
     hasBin: true
 
@@ -19407,13 +19410,13 @@ snapshots:
 
   '@electron-internal/extract-zip@1.0.3': {}
 
-  '@electron-toolkit/preload@3.0.2(electron@45.2.2(supports-color@8.1.1))':
+  '@electron-toolkit/preload@3.0.2(electron@45.8.2(supports-color@8.1.1))':
     dependencies:
-      electron: 45.2.2(supports-color@8.1.1)
+      electron: 45.8.2(supports-color@8.1.1)
 
-  '@electron-toolkit/utils@3.0.0(electron@45.2.2(supports-color@8.1.1))':
+  '@electron-toolkit/utils@3.0.0(electron@45.8.2(supports-color@8.1.1))':
     dependencies:
-      electron: 45.2.2(supports-color@8.1.1)
+      electron: 45.8.2(supports-color@8.1.1)
 
   '@electron/asar@3.4.1(patch_hash=47d36f3bd4b2f543b9d6e194660ab397f6269ba7b41b4ab0f3ea7599d6255119)':
     dependencies:
@@ -27225,7 +27228,7 @@ snapshots:
     transitivePeerDependencies:
       - supports-color
 
-  electron@45.2.2(supports-color@8.1.1):
+  electron@45.8.2(supports-color@8.1.1):
     dependencies:
       '@electron-internal/extract-zip': 1.0.3
       '@electron/get': 5.0.0(supports-color@8.1.1)

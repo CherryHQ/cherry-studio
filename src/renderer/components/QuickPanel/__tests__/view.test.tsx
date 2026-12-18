@@ -1493,6 +1493,38 @@ describe('QuickPanelView', () => {
     }
   })
 
+  it.each(['Enter', 'Tab'])('accepts the first loaded row with %s when footer actions arrive earlier', async (key) => {
+    const select = vi.fn()
+    const add = vi.fn()
+    let quickPanel: QuickPanelContextType | undefined
+    render(
+      <QuickPanelProvider>
+        <CaptureQuickPanel onCapture={(context) => (quickPanel = context)} />
+        <PanelHarness
+          captureDispatch={vi.fn()}
+          items={[{ id: 'pending', label: 'Loading', icon: null, disabled: true }]}
+          trackInputQuery
+        />
+      </QuickPanelProvider>
+    )
+
+    await screen.findByText('Loading')
+    act(() => {
+      quickPanel?.updateFooterActions([{ id: 'add', label: 'Add', ariaLabel: 'Add prompt', icon: '+', action: add }])
+    })
+    expect(await screen.findByRole('button', { name: 'Add prompt' })).not.toHaveAttribute('aria-current', 'true')
+
+    act(() => {
+      quickPanel?.updateList([{ id: 'phrase', label: 'Report', icon: null, action: select }])
+    })
+    await screen.findByText('Report')
+    act(() => {
+      quickPanel?.dispatchKeyDown(createKeyDownEvent(key).event)
+    })
+    expect(select).toHaveBeenCalledTimes(1)
+    expect(add).not.toHaveBeenCalled()
+  })
+
   it('keeps the active footer action selected when results load', async () => {
     const footerAction = vi.fn()
     const rowAction = vi.fn()

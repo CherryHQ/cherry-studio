@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "650ec8bf-82c7-45b0-8a29-7fcf3d4792f4",
+  "id": "11834b5b-a809-4a0e-b685-c8306a19f1ca",
   "prevId": "81232dca-b936-4987-9a9f-e7e96051dd1b",
   "tables": {
     "agent": {
@@ -2839,6 +2839,13 @@
           "type": "text",
           "primaryKey": false,
           "notNull": true,
+          "autoincrement": false
+        },
+        "icon": {
+          "name": "icon",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
           "autoincrement": false
         },
         "type": {

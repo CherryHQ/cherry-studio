@@ -25,7 +25,10 @@ const {
   resourceCatalogViewMock: vi.fn(),
   routerState: { search: {} },
   extensionsContextMock: {
-    value: null as { standaloneSkillWrapperIds: ReadonlySet<string> } | null
+    value: null as {
+      standaloneSkillWrapperIds: ReadonlySet<string>
+      localStandaloneSkillWrapperIds?: ReadonlySet<string>
+    } | null
   }
 }))
 
@@ -191,6 +194,41 @@ describe('SkillsSettings', () => {
         raw: { id: 'w1', source: 'plugin', sourcePluginId: 'cherryin-writer-1a2b3c4d' }
       } as ResourceItem)
     ).toBe(true)
+  })
+
+  it.each([
+    ['skill-mcv-origin-deadbeef', 'skill-mcv-origin-deadbeef'],
+    ['skill-system-mcv-origin-deadbeef', 'skill-system-mcv-origin-deadbeef'],
+    ['skill-system-large-skill-1a2b3c4d', 'codex']
+  ])('keeps standalone skill %s in its filesystem scope and out of Marketplace', (id, namespace) => {
+    extensionsContextMock.value = {
+      standaloneSkillWrapperIds: new Set([id]),
+      localStandaloneSkillWrapperIds: new Set([id])
+    }
+    const resource = {
+      id,
+      type: 'skill',
+      raw: {
+        source: 'plugin',
+        sourceUrl: 'file:///tmp/local-skill',
+        sourcePluginId: id,
+        namespace,
+        scope: 'system'
+      }
+    } as ResourceItem
+    routerState.search = { scope: 'all' }
+    const view = render(<SkillsSettings />)
+    const matches = () => {
+      const props = resourceCatalogViewMock.mock.calls.at(-1)?.[0] as ResourceCatalogViewProps
+      return props.filterResource?.(resource)
+    }
+    expect(matches()).toBe(true)
+    routerState.search = { scope: 'marketplace' }
+    view.rerender(<SkillsSettings />)
+    expect(matches()).toBe(false)
+    routerState.search = { scope: 'system' }
+    view.rerender(<SkillsSettings />)
+    expect(matches()).toBe(true)
   })
 
   it('restores the selected scope from the route search and carries it into the detail route', () => {

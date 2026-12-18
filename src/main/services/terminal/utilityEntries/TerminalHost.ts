@@ -87,7 +87,6 @@ interface Resource {
   writes: number
   writeBytes: number
   replies: string
-  sources: { start: number; end: number; source: 'stdout' | 'stderr' | 'terminal' }[]
 }
 interface Operation {
   signature: string
@@ -600,23 +599,14 @@ export class TerminalHost {
       writes: 0,
       writeBytes: 0,
       replies: '',
-      sources: [],
       backend: new ManagedProcess({
         id: command.id,
         helperFile: this.init.helperFile,
         launch,
         onOutput: (data, source) => {
           const output = (chunk: Uint8Array) => {
-            const start = capture.cursor
-            capture.append(chunk)
-            const last = resource.sources.at(-1)
-            if (last?.source === source) last.end = capture.cursor
-            else resource.sources.push({ start, end: capture.cursor, source })
-            while (
-              resource.sources.length > 4096 ||
-              (resource.sources.length > 1 && resource.sources[1].start <= capture.cursor - 2 * 1024 * 1024)
-            )
-              resource.sources.shift()
+            if (!chunk.byteLength) return
+            capture.append(chunk, source)
             this.writeScreen(resource, chunk)
           }
           if (resource.integration) resource.integration.push(data, output)
@@ -1278,13 +1268,7 @@ export class TerminalHost {
       for (const resource of this.resources.values()) {
         const previous = observed.get(resource.state.id) ?? { cursor: 0, revision: -1 }
         if (previous.cursor < resource.capture.cursor) {
-          let output = resource.capture.read(previous.cursor, 60 * 1024)
-          const source = resource.sources.find((item) => item.end > output.start)
-          if (source) {
-            const start = Math.max(output.start, source.start)
-            output = resource.capture.read(start, Math.min(60 * 1024, source.end - start))
-            output.truncated ||= start > previous.cursor
-          }
+          const output = resource.capture.readSourceRun(previous.cursor, 60 * 1024)
           await context.write({
             metadata: {
               kind: 'output',
@@ -1293,7 +1277,7 @@ export class TerminalHost {
               next: output.next,
               end: output.end,
               truncated: output.truncated,
-              source: source?.source ?? 'terminal'
+              source: output.source
             },
             payload: output.data
           })

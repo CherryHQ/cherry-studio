@@ -52,7 +52,7 @@ import {
   safeRemoveDirectory,
   validateZipFile
 } from './skillInstallArchive'
-import { fetchRemoteSkill } from './skillRemoteSource'
+import { type FetchedSkill, fetchRemoteSkill } from './skillRemoteSource'
 
 const logger = loggerService.withContext('PluginSkillDistribution')
 
@@ -82,6 +82,17 @@ export async function installRemoteSkill(
 ): Promise<InstalledSkill> {
   const [source, ...rest] = options.installSource.split(':')
   const fetched = await fetchRemoteSkill(source, rest.join(':'))
+  try {
+    return await installFetchedSkill(manager, fetched)
+  } finally {
+    await safeRemoveDirectory(fetched.tempDir)
+  }
+}
+
+export async function installFetchedSkill(
+  manager: PluginManagerService,
+  fetched: Omit<FetchedSkill, 'tempDir'>
+): Promise<InstalledSkill> {
   const stagingRoot = path.join(application.getPath('feature.plugins.staging'), `remote-skill-${randomUUID()}`)
 
   try {
@@ -109,7 +120,6 @@ export async function installRemoteSkill(
     fetched.onInstalled?.()
     return installed
   } finally {
-    await safeRemoveDirectory(fetched.tempDir)
     await safeRemoveDirectory(stagingRoot)
   }
 }

@@ -28,6 +28,7 @@ import type {
   SkillImportSystemOptions,
   SkillInstallFromDirectoryOptions,
   SkillInstallFromZipOptions,
+  RepositorySkillRegistry,
   SkillInstallOptions,
   SkillRemoteUpdateCheck
 } from '@shared/types/skill'
@@ -48,11 +49,13 @@ import {
   checkLegacySkillRemoteUpdate,
   importSystemSkill,
   installMarketplaceSkill,
+  installFetchedSkill,
   installRemoteSkill,
   installSkillFromDirectory,
   installSkillFromZip,
   installSubscriptionSkill
 } from './skills/PluginSkillDistribution'
+import { SkillRepositoryCheckout } from './skills/SkillRepositoryCheckout'
 
 const logger = loggerService.withContext('PluginManagerService')
 
@@ -324,6 +327,7 @@ function buildCatalogItem(row: PluginInstallationRow, metadata: ResolvedPackageM
 export class PluginManagerService extends BaseService {
   private catalogRevision = 0
   private readonly pluginLocks = new Map<string, Mutex>()
+  private readonly skillRepositoryCheckout = new SkillRepositoryCheckout()
   private readonly pendingPreviews = new Map<string, PendingPreview>()
   private readonly verifiedUiPackages = new Map<string, PackageDigest & { raw: string }>()
   private readonly metadataCache = new Map<string, CachedPackageMetadata>()
@@ -343,6 +347,7 @@ export class PluginManagerService extends BaseService {
     // A window may have requested its initial list before the providers finished activating.
     for (const mod of builtins) this.broadcastStateChanged(builtinSummary(mod))
     this.registerInterval(() => {
+      this.skillRepositoryCheckout.expire()
       void this.expirePendingPreviews()
     }, PREVIEW_SWEEP_INTERVAL_MS)
   }
@@ -352,6 +357,7 @@ export class PluginManagerService extends BaseService {
   }
 
   protected async onDestroy(): Promise<void> {
+    await this.skillRepositoryCheckout.clear()
     this.verifiedUiPackages.clear()
     this.metadataCache.clear()
     const entries = [...this.pendingPreviews.values()]
@@ -560,6 +566,16 @@ export class PluginManagerService extends BaseService {
     } finally {
       await fs.promises.rm(entry.stagingDir, { recursive: true, force: true }).catch(() => {})
     }
+  }
+
+  scanSkillRepository(repository: string, registry: RepositorySkillRegistry) {
+    return this.skillRepositoryCheckout.scan(repository, registry)
+  }
+
+  installRepositorySkills(installSources: string[]) {
+    return this.skillRepositoryCheckout.install(installSources, async (skill) => {
+      await installFetchedSkill(this, skill)
+    })
   }
 
   async installRemoteSkill(options: SkillInstallOptions): Promise<InstalledSkill> {

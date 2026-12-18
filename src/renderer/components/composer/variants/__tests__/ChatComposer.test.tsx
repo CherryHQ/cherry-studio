@@ -361,6 +361,7 @@ vi.mock('@renderer/components/composer/ComposerToolRuntime', () => ({
       })
     },
     triggers: {
+      getFooterActions: () => [],
       getLaunchers: vi.fn(() => []),
       version: 0
     }

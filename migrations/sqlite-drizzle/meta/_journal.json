@@ -445,8 +445,15 @@
     {
       "idx": 63,
       "version": "6",
-      "when": 1797520400000,
-      "tag": "0063_agent_tier_follow_primary",
+      "when": 1797535634204,
+      "tag": "0063_complete_baron_strucker",
+      "breakpoints": true
+    },
+    {
+      "idx": 64,
+      "version": "6",
+      "when": 1797535634205,
+      "tag": "0064_agent_tier_follow_primary",
       "breakpoints": true
     }
   ],
