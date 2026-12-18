@@ -33,6 +33,7 @@ export interface RendererWindowCommandOverrides {
 }
 
 export interface RendererPluginApiOptions {
+  readonly isPublished?: () => boolean
   readonly isUserActive?: () => boolean
   readonly now?: () => number
   readonly externalUrlCooldowns?: Map<string, number>
@@ -124,7 +125,7 @@ function parseSessionId(sessionId: unknown): string {
  * Window interaction overrides are optional; session navigation defaults to main IPC.
  */
 export function createRendererPluginApi(
-  lifetime: AbortSignal,
+  lifetime: AbortSignalLike,
   caller: PluginHostCaller,
   windowOverrides?: RendererWindowCommandOverrides,
   options?: RendererPluginApiOptions
@@ -217,7 +218,15 @@ export function activatePluginApi(
 ): PluginApi {
   const lifetime = new AbortController()
   store.addCleanup(() => lifetime.abort())
-  return createRendererPluginApi(lifetime.signal, { kind: 'plugin', pluginId, generation }, windowOverrides, options)
+  const signal = lifetime.signal
+  const availability: AbortSignalLike = {
+    get aborted() {
+      return signal.aborted || options?.isPublished?.() === false
+    },
+    addEventListener: signal.addEventListener.bind(signal),
+    removeEventListener: signal.removeEventListener.bind(signal)
+  }
+  return createRendererPluginApi(availability, { kind: 'plugin', pluginId, generation }, windowOverrides, options)
 }
 
 /** Build a host-privileged `PluginApi` bound to an explicit caller-owned `AbortSignal`. */

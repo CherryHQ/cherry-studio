@@ -17,10 +17,12 @@ import { buildIndex, type CommandBatch } from '@renderer/services/command'
 import type { SlotEntry, UiModule, activateUiPlugin } from './pluginActivation'
 
 export interface UiRegistration {
+  official?: { digest: string; portal: HTMLElement; css: string }
   module: UiModule
   active?: ReturnType<typeof activateUiPlugin>
 }
 export interface RegisteredExtension<T> {
+  readonly portal?: HTMLElement
   readonly pluginId: string
   readonly contribution: T
 }

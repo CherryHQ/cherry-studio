@@ -23,6 +23,7 @@ import { cacheService } from '@data/CacheService'
 import { loggerService } from '@logger'
 import { ipcApi } from '@renderer/ipc'
 import { pluginCommandHost } from '@renderer/services/command'
+import type { OfficialUiRef } from '@shared/ipc/schemas/plugin'
 
 import { activateUiPlugin, type UiModule, type Activate } from './pluginActivation'
 import { parseUiManifest } from './pluginManifest'
@@ -44,6 +45,7 @@ function notify(listener: () => void) {
 
 export class UiPluginRegistry {
   private sequence = 0
+  private readonly trials = new Map<string, UiRegistration>()
   private modules = new Map<string, UiRegistration>()
   private snapshot = projectUi(this.modules, 0)
   private readonly listeners = new Set<() => void>()
@@ -132,8 +134,8 @@ export class UiPluginRegistry {
     if (previous?.active !== next?.active) previous?.active?.store.dispose()
   }
 
-  private activate(module: UiModule, generation = 0) {
-    const record: UiRegistration = { module }
+  private prepare(module: UiModule, generation = 0, official?: UiRegistration['official']) {
+    const record: UiRegistration = { module, official }
     record.active = activateUiPlugin(
       module,
       () => ++this.sequence,
@@ -141,12 +143,18 @@ export class UiPluginRegistry {
         if (this.modules.get(module.id) === record) this.publish(module.id, record)
       },
       generation,
-      this.windowOverrides
+      this.windowOverrides,
+      official && { portal: official.portal, isPublished: () => this.modules.get(module.id) === record }
     )
+    return record
+  }
+
+  private activate(module: UiModule, generation = 0) {
+    const record = this.prepare(module, generation)
     try {
       this.publish(module.id, record)
     } catch (error) {
-      if (this.modules.get(module.id) !== record) record.active.store.dispose()
+      if (this.modules.get(module.id) !== record) record.active?.store.dispose()
       throw error
     }
   }
@@ -184,14 +192,75 @@ export class UiPluginRegistry {
     if (previous?.active) this.publish(id, { module: previous.module })
   }
 
+  private discardTrial(id: string) {
+    this.trials.get(id)?.active?.store.dispose()
+    this.trials.delete(id)
+  }
+
+  private async syncOfficial(ref: OfficialUiRef, current: { revision: number }) {
+    const { pluginId: id, generation, digest, trial } = ref
+    const matches = (item?: UiRegistration) =>
+      item?.official?.digest === digest && item.active?.generation === generation
+    if (matches(this.modules.get(id))) return
+    if (this.modules.has(id)) this.publish(id)
+    let record = this.trials.get(id)
+    if (!matches(record)) {
+      this.discardTrial(id)
+      const payload = await ipcApi.request('plugin.official.ui.read', ref)
+      if (!payload || this.revisions.get(id) !== current) return
+      const { lease, entry, css } = payload
+      if (Boolean(lease) !== trial) throw new Error('Unexpected UI lease')
+      try {
+        const { loadOfficialUi } = await import('./officialUi')
+        if (this.revisions.get(id) !== current) return
+        const module = loadOfficialUi(ref, entry)
+        const portal = document.createElement('div')
+        portal.dataset.cherryPlugin = id
+        record = this.prepare(module, generation, { portal, css, digest })
+        this.trials.set(id, record)
+        projectUi(new Map(this.modules).set(id, record), this.snapshot.summary.version + 1)
+      } catch (error) {
+        if (lease) await ipcApi.request('plugin.official.ui.ack', { pluginId: id, lease, ok: false })
+        throw error
+      }
+      if (lease) {
+        const accepted = await ipcApi.request('plugin.official.ui.ack', { pluginId: id, lease, ok: true })
+        if (!accepted && this.revisions.get(id) === current) this.discardTrial(id)
+      }
+    }
+    if (trial || !record?.official || !record.active || this.revisions.get(id) !== current) return
+    const { portal, css } = record.official
+    const style = document.createElement('style')
+    style.textContent = css
+    record.active.store.addCleanup(() => {
+      style.remove()
+      portal.remove()
+    })
+    document.head.append(style)
+    document.body.append(portal)
+    this.publish(id, record)
+    this.trials.delete(id)
+  }
+
   /** Retain removals until window teardown so an old list cannot resurrect a package. */
   async sync(
     {
       id,
       installState,
       revision,
-      generation
-    }: { id: string; installState: string; revision?: number; generation?: number },
+      generation,
+      officialUi,
+      runtimeState,
+      version
+    }: {
+      id: string
+      installState: string
+      revision?: number
+      generation?: number
+      officialUi?: OfficialUiRef
+      runtimeState?: string
+      version?: string
+    },
     initial = false
   ) {
     const previous = this.revisions.get(id)
@@ -200,13 +269,27 @@ export class UiPluginRegistry {
     this.revisions.set(id, current)
     const enabled = installState === 'installed-enabled'
     const existing = this.modules.get(id)
-    const builtin = existing && 'setup' in existing.module
+    const builtin = existing && !existing.official && 'setup' in existing.module
     try {
       if (builtin) {
         if (!enabled) this.disablePlugin(id)
         else if (!existing.active || (generation !== undefined && existing.active.generation !== generation)) {
           this.activate(existing.module, generation)
         }
+        return
+      }
+      if (
+        officialUi &&
+        officialUi.pluginId === id &&
+        generation === officialUi.generation &&
+        (officialUi.trial || (enabled && runtimeState === 'active' && version === officialUi.version))
+      ) {
+        await this.syncOfficial(officialUi, current)
+        return
+      }
+      this.discardTrial(id)
+      if (existing?.official || officialUi) {
+        if (existing) this.publish(id)
         return
       }
       const source = enabled ? await ipcApi.request('plugin.ui_manifest', { pluginId: id }) : null
@@ -216,6 +299,7 @@ export class UiPluginRegistry {
       else if (existing) this.publish(id)
     } catch (error) {
       if (this.revisions.get(id) !== current) return
+      this.discardTrial(id)
       if (!builtin && this.modules.has(id)) this.publish(id)
       logger.warn('Failed to register plugin UI', { pluginId: id, error })
     }
@@ -224,7 +308,8 @@ export class UiPluginRegistry {
   releaseInstallations() {
     for (const id of this.revisions.keys()) {
       const entry = this.modules.get(id)
-      if (entry && !('setup' in entry.module)) this.publish(id)
+      this.discardTrial(id)
+      if (entry && (entry.official || !('setup' in entry.module))) this.publish(id)
     }
     this.revisions.clear()
   }

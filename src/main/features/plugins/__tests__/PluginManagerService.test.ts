@@ -30,7 +30,6 @@ import type { McpServer } from '@shared/data/types/mcpServer'
 import { pluginRequestSchemas } from '@shared/ipc/schemas/plugin'
 
 import type { PrepareOfficialPlugin } from '../package/official/OfficialActivation'
-import { prepareOfficialServer } from '../package/official/runtime'
 import { PluginManagerService } from '../PluginManagerService'
 import { preparePluginSkillsProjection } from '../projection/skillProjector'
 import { officialFixture } from './officialFixture'
@@ -141,6 +140,13 @@ describe('PluginManagerService (SQLite integration)', () => {
     await runtime._doInit()
     const container = application.getContainer()
     const resolveService = (name: string) => {
+      if (name === 'WindowManager')
+        return {
+          getWindow: (id: string) => ({ isDestroyed: () => id === 'closed' }),
+          getWindowType: (id: string) => id,
+          onWindowDestroyed: () => ({ dispose: vi.fn() }),
+          onWindowReleasedToPool: () => ({ dispose: vi.fn() })
+        }
       if (name === 'PluginRegistryService') return registry
       if (name === 'PluginManagerService') return manager
       if (name === 'McpRuntimeService') return runtime
@@ -229,6 +235,63 @@ describe('PluginManagerService (SQLite integration)', () => {
     return { ...fixture, preview, confirm }
   }
 
+  it('requires a private main window trial before commit and retires the resource in every window', async () => {
+    const fixture = await officialFixture({
+      server: `import {defineServerPlugin} from '@cherrystudio/plugin-sdk/server'
+        export default defineServerPlugin({id:'cherry.github', version:'1.0.0'})`,
+      ui: `import {defineUiPlugin} from '@cherrystudio/plugin-sdk/ui'
+        export default defineUiPlugin({id:'cherry.github',version:'1.0.0',setup(){}})`
+    })
+    const { id } = fixture
+    manager.configureOfficialPlugins(fixture.client())
+    await manager.refreshOfficialCatalog()
+    const preview = await manager.previewOfficialInstall(id, '1.0.0', 'main')
+    await manager.confirmOfficialInstall(preview.previewId, 'main', preview.capabilityDigest)
+    const ref = () =>
+      pluginRequestSchemas['plugin.list'].output.parse(manager.listPlugins()).find((row) => row.id === id)?.officialUi
+    const window = (senderId: string) => ({ senderId }) as never
+    const read = pluginHandlers['plugin.official.ui.read']
+    const acknowledge = pluginHandlers['plugin.official.ui.ack']
+    const begin = async () => {
+      const enabling = manager.setEnabled(id, true)
+      await vi.waitFor(() => expect(ref()?.trial).toBe(true))
+      const trial = ref()!
+      const resource = await read(trial, window('main'))
+      const ack = { pluginId: id, lease: resource!.lease!, ok: true }
+      return { enabling, trial, ack }
+    }
+    const first = await begin()
+    expect(pluginInstallationService.getById(id)?.installState).toBe('installed-disabled')
+    expect(registry.getRuntime(id).runtimeState).toBe('activating')
+    expect(await read(first.trial, window('subWindow'))).toBeNull()
+    expect(await acknowledge(first.ack, window('subWindow'))).toBe(false)
+    expect(await acknowledge({ ...first.ack, ok: false }, window('main'))).toBe(true)
+    await expect(first.enabling).rejects.toThrow('UI registration failed')
+    expect(registry.getRuntime(id).runtimeState).toBe('dormant')
+    expect(ref()).toBeUndefined()
+    const cancelled = await begin()
+    const disabling = manager.setEnabled(id, false)
+    await expect(cancelled.enabling).rejects.toThrow('UI trial cancelled')
+    await disabling
+    const second = await begin()
+    expect(await acknowledge(first.ack, window('main'))).toBe(false)
+    expect(await acknowledge(second.ack, window('main'))).toBe(true)
+    await second.enabling
+    const active = ref()!
+    expect(active.trial).toBe(false)
+    expect(await read(first.trial, window('main'))).toBeNull()
+    expect(await read({ ...active, digest: '0'.repeat(64) }, window('main'))).toBeNull()
+    expect(await read(active, window('print'))).toBeNull()
+    await expect(read(active, window('closed'))).rejects.toThrow()
+    expect(await read(active, window('subWindow'))).toMatchObject({
+      lease: null,
+      entry: { body: expect.stringContaining('defineUiPlugin') }
+    })
+    await manager.setEnabled(id, false)
+    expect(await read(active, window('main'))).toBeNull()
+    expect(await read(active, window('subWindow'))).toBeNull()
+  })
+
   it('loads the signed server only after enable and publishes the same generation on every retry', async () => {
     const fixture = await officialFixture({
       server: `
@@ -239,7 +302,7 @@ describe('PluginManagerService (SQLite integration)', () => {
     `
     })
     const { id } = fixture
-    manager.configureOfficialPlugins(fixture.client(), prepareOfficialServer)
+    manager.configureOfficialPlugins(fixture.client())
     await manager.refreshOfficialCatalog()
     const preview = await manager.previewOfficialInstall(id, '1.0.0', 'first')
     await manager.confirmOfficialInstall(preview.previewId, 'first', preview.capabilityDigest)
@@ -266,7 +329,7 @@ describe('PluginManagerService (SQLite integration)', () => {
     `
     })
     const { id } = fixture
-    manager.configureOfficialPlugins(fixture.client(), prepareOfficialServer)
+    manager.configureOfficialPlugins(fixture.client())
     await manager.refreshOfficialCatalog()
     const preview = await manager.previewOfficialInstall(id, '1.0.0', 'first')
     await manager.confirmOfficialInstall(preview.previewId, 'first', preview.capabilityDigest)

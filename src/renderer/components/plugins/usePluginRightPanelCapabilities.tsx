@@ -2,7 +2,6 @@ import DOMPurify from 'dompurify'
 import { Puzzle } from 'lucide-react'
 import { type RefObject, useMemo, useRef } from 'react'
 
-import { PluginScopeProvider } from '@cherrystudio/plugin-sdk/host'
 import type { PluginIconComponent } from '@cherrystudio/plugin-sdk/ui'
 import {
   agentRightPanelSlot,
@@ -21,6 +20,7 @@ import {
 } from '@renderer/services/plugins/uiPluginRegistry'
 
 import { createPluginIconComponent } from './PluginIcon'
+import { PluginSurface } from './PluginSurface'
 
 function PluginPanelTitle({ pluginId, titleKey }: { readonly pluginId: string; readonly titleKey: string }) {
   const { t } = usePluginNamespaceTranslation(pluginId)
@@ -93,7 +93,7 @@ function createPluginRightPanelCapability<TScope>(
     if (!sessionScope) return null
     return (
       <ErrorBoundary>
-        <PluginScopeProvider pluginId={entry.pluginId}>
+        <PluginSurface entry={entry}>
           {view.mode === 'component' ? (
             <view.component active={active} panelId={panelId} scope={sessionScope} />
           ) : view.mode === 'declarative' ? (
@@ -101,7 +101,7 @@ function createPluginRightPanelCapability<TScope>(
           ) : (
             <SandboxedPanel title={panelId} html={view.entry} />
           )}
-        </PluginScopeProvider>
+        </PluginSurface>
       </ErrorBoundary>
     )
   }

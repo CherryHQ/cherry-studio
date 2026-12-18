@@ -42,6 +42,7 @@
       "@cherrystudio/plugin-sdk/ui": ["./packages/plugin-sdk/src/ui/index.ts"],
       "@cherrystudio/plugin-sdk/ui/agent": ["./packages/plugin-sdk/src/ui/agent/index.ts"],
       "@cherrystudio/plugin-github/ui": ["./plugins/github/src/ui/index.ts"],
+      "@cherrystudio/plugin-vcs/contract": ["./plugins/vcs/src/contract/index.ts"],
       "@cherrystudio/plugin-vcs/ui": ["./plugins/vcs/src/ui/index.ts"],
       "@cherrystudio/ui": ["./packages/ui/src/index.ts"],
       "@cherrystudio/ui/*": ["./packages/ui/src/*"],

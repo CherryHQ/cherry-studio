@@ -1,6 +1,5 @@
 import { memo, type ReactNode, useMemo } from 'react'
 
-import { PluginScopeProvider } from '@cherrystudio/plugin-sdk/host'
 import { agentSessionDetailsSlot, useAgentSessionScope } from '@cherrystudio/plugin-sdk/ui/agent'
 import { ErrorBoundary } from '@renderer/components/ErrorBoundary'
 import {
@@ -8,6 +7,8 @@ import {
   type UiPluginRegistry,
   useUiPluginRegistrySnapshot
 } from '@renderer/services/plugins/uiPluginRegistry'
+
+import { PluginSurface } from './PluginSurface'
 
 function DetailsSlotErrorFallback(): ReactNode {
   return null
@@ -40,9 +41,9 @@ export const AgentSessionDetailsSlots = memo(function AgentSessionDetailsSlots({
           <ErrorBoundary
             key={`${entry.pluginId}:${entry.contribution.id}`}
             fallbackComponent={DetailsSlotErrorFallback}>
-            <PluginScopeProvider pluginId={entry.pluginId}>
+            <PluginSurface entry={entry}>
               <Component scope={scope} />
-            </PluginScopeProvider>
+            </PluginSurface>
           </ErrorBoundary>
         )
       })}
