@@ -54,7 +54,12 @@ const AgentSidePanel = ({
 }: AgentSidePanelProps) => {
   const minimalMode = useMinimalHome()
   return (
-    <ConversationNavigationPane className={minimalMode ? 'border-r-[0.5px] border-border-subtle' : undefined}>
+    <ConversationNavigationPane
+      className={
+        minimalMode
+          ? 'border-r-[0.5px] border-border-subtle [-webkit-app-region:drag] [&_button]:[-webkit-app-region:no-drag] [&_[data-slot=scroll-area-scrollbar]]:[-webkit-app-region:no-drag]'
+          : undefined
+      }>
       {minimalMode?.renderSidebarHeader?.(onAddAgent)}
       {minimalMode ? (
         <MinimalAgentList
