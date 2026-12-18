@@ -45,7 +45,7 @@ export default function ScheduledTasksPage() {
   const paused = useAllTasks(['paused', 'missed'])
   const completed = useAllTasks('completed')
   const { task, error: taskError, isLoading: taskLoading, refetch: refreshTask } = useTask(taskId ?? null)
-  const taskDeleted = isDataApiNotFoundError(taskError)
+  const taskNotFound = isDataApiNotFoundError(taskError)
   const selectedTask = task?.id === taskId && !taskError ? task : null
   const [filter, setFilter] = useState<AgentTaskRunFilter>('all')
   const recent = useTaskRuns({ filter, enabled: mode === 'recent' })
@@ -270,17 +270,17 @@ export default function ScheduledTasksPage() {
     ) : (
       <div
         className="flex h-full flex-col items-center justify-center gap-3 p-6 text-sm text-muted-foreground"
-        role={taskError && !taskDeleted ? 'alert' : 'status'}>
+        role={taskError && !taskNotFound ? 'alert' : 'status'}>
         <p>
-          {taskDeleted
-            ? t('agent.tasks.card.deleted')
+          {taskNotFound
+            ? t('scheduledTasks.notFound')
             : taskError
               ? t('scheduledTasks.unavailable')
               : taskLoading
                 ? t('common.loading')
                 : null}
         </p>
-        {!!taskError && !taskDeleted && (
+        {!!taskError && !taskNotFound && (
           <Button variant="outline" onClick={() => void refreshTask()}>
             {t('common.retry')}
           </Button>

@@ -4603,6 +4603,7 @@
   "scheduledTasks.emptyGroup": "Không có tác vụ trong nhóm này.",
   "scheduledTasks.indicator.failed": "Lần chạy gần nhất thất bại",
   "scheduledTasks.missedTime": "Đã bỏ lỡ thời gian chạy theo lịch",
+  "scheduledTasks.notFound": "Tác vụ đã lên lịch này không khả dụng. Có thể tác vụ đã bị xóa hoặc tác nhân phụ trách đã được lưu trữ.",
   "scheduledTasks.process.clearsIn_one": "Tự động dọn sau {{count}} ngày.",
   "scheduledTasks.process.clearsIn_other": "Tự động dọn sau {{count}} ngày.",
   "scheduledTasks.process.retention": "Chỉ những lần chạy chưa hoàn tất thành công mới giữ lại quá trình chạy.",

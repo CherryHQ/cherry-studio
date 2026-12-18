@@ -77,12 +77,13 @@ const run = (values: Record<string, unknown>) =>
 // Query results by path; a disabled query returns no data.
 const queryData = new Map<string, unknown>()
 beforeEach(() => {
+  Element.prototype.scrollIntoView ??= () => {}
   queryData.set('/agent-task-runs', { items: [], total: 0, page: 1 })
   queryData.set('/agent-task-runs/attention', { unread: [], running: [] })
   queryData.set('/agents', { items: [], total: 0, page: 1 })
   mockUseQuery.mockImplementation((path: string, options?: { enabled?: boolean }) => ({
     data: options?.enabled === false ? undefined : queryData.get(path),
-    isLoading: false,
+    isLoading: path === '/agent-task-runs' && options?.enabled !== false && !queryData.has(path),
     isRefreshing: false,
     error: undefined,
     refetch: vi.fn().mockResolvedValue(undefined),
@@ -257,36 +258,48 @@ it('keeps the ordinary empty state without a linked run', () => {
   expect(screen.getByText(i18next.t('scheduledTasks.recent.empty'))).toBeVisible()
 })
 
-it('requests includeRunId when deep-linking to a run on the task page', () => {
-  const scrollIntoView = vi.fn()
-  const originalScrollIntoView = Element.prototype.scrollIntoView
-  Element.prototype.scrollIntoView = scrollIntoView
+it('centers a linked run and scrolls to its removal notice only once across refresh and pagination', () => {
+  const scrollIntoView = vi.spyOn(Element.prototype, 'scrollIntoView')
   state.search = { taskId: 'task', runId: 'older-run' }
   selectTask()
-  queryData.set('/agent-task-runs', {
-    items: [run({ id: 'older-run', result: 'Older report' })],
-    total: 80,
-    page: 1
-  })
-  try {
-    render(
-      <TabIdContext value="task-tab">
-        <ScheduledTasksPage />
-      </TabIdContext>
-    )
-    expect(mockUseQuery).toHaveBeenCalledWith(
-      '/agent-task-runs',
-      expect.objectContaining({
-        query: expect.objectContaining({ taskId: 'task', includeRunId: 'older-run' }),
-        enabled: true
-      })
-    )
-    expect(screen.getByText('Older report')).toBeInTheDocument()
-    expect(screen.queryByText(i18next.t('scheduledTasks.process.unavailable'))).not.toBeInTheDocument()
-    expect(scrollIntoView).toHaveBeenCalledWith({ block: 'center' })
-  } finally {
-    Element.prototype.scrollIntoView = originalScrollIntoView
-  }
+  const newer = run({ id: 'newer-run', result: 'Newer report' })
+  const older = run({ id: 'older-run', result: 'Older report', startedAt: '2025-01-01T00:00:00Z' })
+  const page = () => (
+    <TabIdContext value="task-tab">
+      <ScheduledTasksPage />
+    </TabIdContext>
+  )
+  queryData.set('/agent-task-runs', { items: [newer, older], total: 80, page: 1 })
+  const { rerender } = render(page())
+  expect(mockUseQuery).toHaveBeenCalledWith(
+    '/agent-task-runs',
+    expect.objectContaining({
+      query: expect.objectContaining({ taskId: 'task', includeRunId: 'older-run' }),
+      enabled: true
+    })
+  )
+  expect(screen.getByText('Older report')).toBeInTheDocument()
+  expect(screen.queryByText(i18next.t('scheduledTasks.process.unavailable'))).not.toBeInTheDocument()
+  expect(scrollIntoView).toHaveBeenCalledWith({ block: 'center' })
+  scrollIntoView.mockClear()
+
+  queryData.set('/agent-task-runs', { items: [newer], total: 79, page: 1 })
+  rerender(page())
+  const notice = screen.getByText(i18next.t('scheduledTasks.process.unavailable'))
+  expect(scrollIntoView).toHaveBeenCalledWith({ block: 'nearest' })
+  expect(scrollIntoView.mock.contexts[0]).toBe(notice)
+
+  const refreshed = { items: [run({ id: 'newest-run' }), newer], total: 80, page: 1 }
+  queryData.set('/agent-task-runs', refreshed)
+  rerender(page())
+  queryData.delete('/agent-task-runs')
+  act(() => screen.getByRole('button', { name: i18next.t('scheduledTasks.recent.more') }).click())
+  expect(screen.getByText(i18next.t('common.loading'))).toBeVisible()
+  queryData.set('/agent-task-runs', refreshed)
+  rerender(page())
+  expect(screen.getByText(i18next.t('scheduledTasks.process.unavailable'))).toBeVisible()
+  expect(screen.getByText('Newer report')).toBeVisible()
+  expect(scrollIntoView).toHaveBeenCalledTimes(1)
 })
 
 it('queries globally earliest upcoming active tasks when active tasks exceed one page', () => {

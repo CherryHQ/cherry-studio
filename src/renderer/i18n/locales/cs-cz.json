@@ -4608,6 +4608,7 @@
   "scheduledTasks.emptyGroup": "V této skupině nejsou žádné úlohy.",
   "scheduledTasks.indicator.failed": "Poslední spuštění selhalo",
   "scheduledTasks.missedTime": "Zmeškaný čas spuštění",
+  "scheduledTasks.notFound": "Tato plánovaná úloha není dostupná. Možná byla smazána nebo byl její agent archivován.",
   "scheduledTasks.process.clearsIn_one": "Dní do automatického smazání: {{count}}.",
   "scheduledTasks.process.clearsIn_other": "Dní do automatického smazání: {{count}}.",
   "scheduledTasks.process.retention": "Průběh si ponechávají jen spuštění, která neskončila úspěchem.",

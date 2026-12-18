@@ -4603,6 +4603,7 @@
   "scheduledTasks.emptyGroup": "ไม่มีงานในกลุ่มนี้",
   "scheduledTasks.indicator.failed": "การรันล่าสุดล้มเหลว",
   "scheduledTasks.missedTime": "พลาดเวลาที่กำหนดให้ทำงาน",
+  "scheduledTasks.notFound": "งานตามกำหนดการนี้ไม่พร้อมใช้งาน งานอาจถูกลบหรือเอเจนต์ที่รับผิดชอบงานนี้อาจถูกเก็บถาวรแล้ว",
   "scheduledTasks.process.clearsIn_one": "จะล้างอัตโนมัติใน {{count}} วัน",
   "scheduledTasks.process.clearsIn_other": "จะล้างอัตโนมัติใน {{count}} วัน",
   "scheduledTasks.process.retention": "เฉพาะการรันที่ไม่สำเร็จเท่านั้นที่เก็บขั้นตอนการรันไว้",

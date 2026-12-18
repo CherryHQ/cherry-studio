@@ -4603,6 +4603,7 @@
   "scheduledTasks.emptyGroup": "Keine Aufgaben in dieser Gruppe.",
   "scheduledTasks.indicator.failed": "Letzter Lauf fehlgeschlagen",
   "scheduledTasks.missedTime": "Geplanter Ausführungszeitpunkt verpasst",
+  "scheduledTasks.notFound": "Diese geplante Aufgabe ist nicht verfügbar. Möglicherweise wurde sie gelöscht oder der zugehörige Agent archiviert.",
   "scheduledTasks.process.clearsIn_one": "Wird in {{count}} Tag automatisch bereinigt.",
   "scheduledTasks.process.clearsIn_other": "Wird in {{count}} Tagen automatisch bereinigt.",
   "scheduledTasks.process.retention": "Nur Läufe, die nicht erfolgreich abgeschlossen wurden, behalten ihren Ablauf.",

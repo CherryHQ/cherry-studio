@@ -7,10 +7,14 @@ import type { ComponentProps } from 'react'
 import { I18nextProvider } from 'react-i18next'
 import { afterEach, beforeAll, expect, it, vi } from 'vitest'
 
+import { ScheduledRunReportCard } from '@renderer/components/chat/messages/blocks/ScheduledRunReportCard'
+import { MessageContentProvider } from '@renderer/components/chat/messages/MessageContentProvider'
 import type ConversationShell from '@renderer/components/chat/shell/ConversationShell'
 import { dataApiService } from '@renderer/data/DataApiService'
 import { createSWRTestWrapper } from '@renderer/data/hooks/__tests__/testUtils'
 import en from '@renderer/i18n/locales/en-us.json'
+import { Route as scheduledTasksRoute } from '@renderer/routes/app/scheduled-tasks'
+import { OPEN_MAIN_ROUTE_EVENT, openRoute, type OpenMainRouteEvent } from '@renderer/services/mainWindowNavigation'
 import { DataApiErrorFactory } from '@shared/data/api/errors'
 import type { AgentTaskRunListItem, ScheduledTaskDetail, ScheduledTaskListItem } from '@shared/data/api/schemas/agents'
 
@@ -83,6 +87,7 @@ function run(id: string, values: Partial<AgentTaskRunListItem>): AgentTaskRunLis
 }
 
 async function openPage({
+  reportRunId,
   withHistory = true,
   tasksPerStatus = 2,
   taskReadFails = false,
@@ -90,6 +95,7 @@ async function openPage({
   unread = [],
   recentOutcomes
 }: {
+  reportRunId?: string
   withHistory?: boolean
   tasksPerStatus?: number
   taskReadFails?: boolean
@@ -98,7 +104,6 @@ async function openPage({
   recentOutcomes?: ScheduledTaskDetail['recentOutcomes']
 } = {}) {
   vi.spyOn(window, 'scrollTo').mockImplementation(() => {})
-  HTMLElement.prototype.scrollIntoView = () => {}
   const tasks = Array.from({ length: tasksPerStatus }, (_, index) =>
     statuses.map((status) => task(status, index))
   ).flat()
@@ -142,19 +147,64 @@ async function openPage({
     throw new Error(`Unexpected read: ${path}`)
   })
   const root = createRootRoute()
+  const validateSearch = scheduledTasksRoute.options.validateSearch
+  if (typeof validateSearch !== 'function') throw new Error('Expected a scheduled tasks search validator')
   const route = createRoute({
     getParentRoute: () => root,
     path: '/app/scheduled-tasks',
     component: ScheduledTasksPage,
-    validateSearch: (search: Record<string, unknown>) => ({
-      taskId: search.taskId as string | undefined,
-      runId: search.runId as string | undefined
-    })
+    validateSearch
+  })
+  const reportRoute = createRoute({
+    getParentRoute: () => root,
+    path: '/app/agents',
+    component: () => {
+      if (!reportRunId) return null
+      const scheduledRun = {
+        taskId: 'completed-0',
+        taskName: 'Digest',
+        runId: reportRunId,
+        firedAt: '2026-01-02T00:00:00Z'
+      }
+      const message = {
+        id: `report-${reportRunId}`,
+        topicId: 'bound',
+        role: 'user',
+        status: 'success',
+        createdAt: scheduledRun.firedAt
+      } as const
+      return (
+        <MessageContentProvider
+          messages={[message]}
+          partsByMessageId={{}}
+          actions={{ navigateToRoute: ({ path, query }) => openRoute(path, query) }}>
+          <ScheduledRunReportCard
+            message={message}
+            scheduledRun={scheduledRun}
+            delivery={undefined}
+            reportText="Saved digest"
+          />
+        </MessageContentProvider>
+      )
+    }
   })
   const router = createRouter({
-    routeTree: root.addChildren([route]),
-    history: createMemoryHistory({ initialEntries: ['/app/scheduled-tasks'] })
+    routeTree: root.addChildren([route, reportRoute]),
+    history: createMemoryHistory({ initialEntries: [reportRunId ? '/app/agents' : '/app/scheduled-tasks'] })
   })
+  if (reportRunId) {
+    window.addEventListener(
+      OPEN_MAIN_ROUTE_EVENT,
+      (event) => {
+        event.preventDefault()
+        const [pathname, search] = (event as OpenMainRouteEvent).detail.path.split('?')
+        // TanStack merges raw search keys back in. Pass only what the production validator accepts.
+        const validated = validateSearch(Object.fromEntries(new URLSearchParams(search)))
+        void router.navigate({ to: pathname, search: validated })
+      },
+      { once: true }
+    )
+  }
   await router.load()
   const { Wrapper } = createSWRTestWrapper()
   render(
@@ -252,15 +302,50 @@ it('summarizes the outcomes of the last 7 days from the task read, not from the 
   expect(await within(main).findByText('Last 7 days: 12 completed · 3 missed')).toBeVisible()
 })
 
-it('explains a deleted task without offering retry when following a report link', async () => {
-  const { router } = await openPage()
+it.each(['expired-run', 'recent'])('opens the linked run from a readable saved report (%s)', async (runId) => {
+  const user = userEvent.setup()
+  const present = runId === 'recent'
+  await openPage({ reportRunId: runId, withHistory: present })
+  await user.click(await screen.findByRole('button', { expanded: false }))
+  expect(await screen.findByText('Saved digest')).toBeVisible()
+  const scroll = vi.spyOn(HTMLElement.prototype, 'scrollIntoView')
+  await user.click(screen.getByRole('button', { name: en['agent.session_delivery.scheduled_run.open'] }))
+  const main = within(await screen.findByRole('main'))
+  if (present) {
+    expect(await main.findByText('recent stored result')).toBeVisible()
+    expect(scroll).toHaveBeenCalledWith({ block: 'center' })
+    expect(main.queryByText(en['scheduledTasks.process.unavailable'])).not.toBeInTheDocument()
+  } else {
+    expect(await main.findByText(en['scheduledTasks.process.unavailable'])).toHaveAttribute('role', 'status')
+    expect(main.queryByText(en['scheduledTasks.recent.empty'])).not.toBeInTheDocument()
+  }
+  expect(dataApiService.get).toHaveBeenCalledWith(
+    '/agent-task-runs',
+    expect.objectContaining({
+      query: expect.objectContaining({ taskId: 'completed-0', includeRunId: runId })
+    })
+  )
+})
+
+it('does not claim deletion when a task is hidden by an archived owner and becomes available on restore', async () => {
+  const { router, tasks } = await openPage()
+  const [hidden] = tasks.splice(
+    tasks.findIndex((item) => item.id === 'completed-0'),
+    1
+  )
   await act(async () =>
-    router.navigate({ to: '/app/scheduled-tasks', search: { taskId: 'deleted', runId: 'removed-run' } })
+    router.navigate({ to: '/app/scheduled-tasks', search: { taskId: 'completed-0', runId: 'recent' } })
   )
   const main = within(screen.getByRole('main'))
-  expect(await main.findByRole('status')).toHaveTextContent(en['agent.tasks.card.deleted'])
+  expect(await main.findByRole('status')).not.toHaveTextContent(en['agent.tasks.card.deleted'])
+  expect(main.getByRole('status')).toHaveTextContent(en['scheduledTasks.notFound'])
   expect(main.queryByRole('button', { name: 'Retry' })).not.toBeInTheDocument()
   expect(main.queryByText(en['scheduledTasks.unavailable'])).not.toBeInTheDocument()
+  tasks.push(hidden)
+  await act(async () =>
+    MockDataApiUtils.emitDataChange([{ endpoint: '/agent-tasks/:taskId', entityIds: ['completed-0'] }])
+  )
+  expect(await main.findByText('recent stored result')).toBeVisible()
 })
 
 it('keeps unexpected failures in the error and retry path', async () => {

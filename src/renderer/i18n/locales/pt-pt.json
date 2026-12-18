@@ -4603,6 +4603,7 @@
   "scheduledTasks.emptyGroup": "Não existem tarefas neste grupo.",
   "scheduledTasks.indicator.failed": "A última execução falhou",
   "scheduledTasks.missedTime": "Hora de execução agendada perdida",
+  "scheduledTasks.notFound": "Esta tarefa agendada não está disponível. É possível que tenha sido eliminada ou que o agente associado tenha sido arquivado.",
   "scheduledTasks.process.clearsIn_one": "É limpo automaticamente daqui a {{count}} dia.",
   "scheduledTasks.process.clearsIn_other": "É limpo automaticamente daqui a {{count}} dias.",
   "scheduledTasks.process.retention": "Só as execuções que não foram concluídas com êxito guardam o processo.",

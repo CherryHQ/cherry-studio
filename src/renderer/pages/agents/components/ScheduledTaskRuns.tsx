@@ -287,6 +287,21 @@ export function TaskRunList({
   onViewProcess: (run: AgentTaskRunListItem) => void
 }) {
   const { t } = useTranslation()
+  const noticeRef = useRef<HTMLParagraphElement>(null)
+  const scrolledMissingRunIdRef = useRef<string | null>(null)
+  const hasFocusedRun = Boolean(focusRunId && runs.some((run) => run.id === focusRunId))
+  const missingRun = Boolean(focusRunId && loaded && !loading && !error && !hasFocusedRun)
+  useEffect(() => {
+    // Pagination briefly clears the loaded data. Keep the scroll position through that gap.
+    if (!focusRunId || hasFocusedRun) {
+      scrolledMissingRunIdRef.current = null
+      return
+    }
+    if (!missingRun || scrolledMissingRunIdRef.current === focusRunId) return
+    scrolledMissingRunIdRef.current = focusRunId
+    noticeRef.current?.scrollIntoView({ block: 'nearest' })
+  }, [focusRunId, hasFocusedRun, missingRun])
+
   if (error && !runs.length) {
     return (
       <div role="alert" className="flex items-center gap-2 px-2.5 py-3 text-sm">
@@ -297,9 +312,8 @@ export function TaskRunList({
       </div>
     )
   }
-  const missingRun = focusRunId && loaded && !loading && !error && !runs.some((run) => run.id === focusRunId)
   const notice = missingRun ? (
-    <p role="status" className="px-2.5 py-3 text-sm text-muted-foreground">
+    <p ref={noticeRef} role="status" className="px-2.5 py-3 text-sm text-muted-foreground">
       {t('scheduledTasks.process.unavailable')}
     </p>
   ) : null

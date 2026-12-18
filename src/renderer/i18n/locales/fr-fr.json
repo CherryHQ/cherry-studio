@@ -4603,6 +4603,7 @@
   "scheduledTasks.emptyGroup": "Aucune tâche dans ce groupe.",
   "scheduledTasks.indicator.failed": "La dernière exécution a échoué",
   "scheduledTasks.missedTime": "Heure d’exécution prévue manquée",
+  "scheduledTasks.notFound": "Cette tâche planifiée est indisponible. Elle a peut-être été supprimée ou l’agent associé a été archivé.",
   "scheduledTasks.process.clearsIn_one": "Effacé automatiquement dans {{count}} jour.",
   "scheduledTasks.process.clearsIn_other": "Effacé automatiquement dans {{count}} jours.",
   "scheduledTasks.process.retention": "Seules les exécutions qui n'ont pas abouti conservent leur déroulement.",

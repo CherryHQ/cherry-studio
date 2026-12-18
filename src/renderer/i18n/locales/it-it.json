@@ -4603,6 +4603,7 @@
   "scheduledTasks.emptyGroup": "Nessuna attività in questo gruppo.",
   "scheduledTasks.indicator.failed": "L'ultima esecuzione non è riuscita",
   "scheduledTasks.missedTime": "Orario di esecuzione pianificato mancato",
+  "scheduledTasks.notFound": "Questa attività pianificata non è disponibile. Potrebbe essere stata eliminata oppure l’agente associato potrebbe essere stato archiviato.",
   "scheduledTasks.process.clearsIn_one": "Viene eliminato automaticamente tra {{count}} giorno.",
   "scheduledTasks.process.clearsIn_other": "Viene eliminato automaticamente tra {{count}} giorni.",
   "scheduledTasks.process.retention": "Solo le esecuzioni non completate correttamente conservano il loro svolgimento.",
