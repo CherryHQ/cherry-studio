@@ -34,6 +34,7 @@ import type { EntitySearchItem } from '@shared/data/api/schemas/search'
 import { type Assistant, DEFAULT_ASSISTANT_SETTINGS } from '@shared/data/types/assistant'
 import type { FileEntryId } from '@shared/data/types/file'
 import type { UniqueModelId } from '@shared/data/types/model'
+import { hasVisibleText } from '@shared/utils/text'
 
 import { aiUsageRecordService } from './AiUsageRecordService'
 import { groupService } from './GroupService'
@@ -598,7 +599,9 @@ export class AssistantDataService {
    * renderer snapshots or concurrent imports from creating duplicate groups.
    */
   createFromImport(dto: ImportAssistantDto): Assistant {
-    this.validateName(dto.name)
+    if (!dto.name || !hasVisibleText(dto.name)) {
+      throw DataApiErrorFactory.validation({ name: ['Name is required'] })
+    }
     const { groupName, regularPhrases = [], ...assistantDto } = dto
 
     const {

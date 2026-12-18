@@ -1,5 +1,5 @@
 import '@testing-library/jest-dom/vitest'
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import i18n from 'i18next'
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -48,7 +48,11 @@ beforeAll(async () => {
   }
 })
 
-afterEach(cleanup)
+afterEach(async () => {
+  cleanup()
+  // Let Radix dispatch its deferred focus event before jsdom tears down the document.
+  await act(() => new Promise<void>((resolve) => setTimeout(resolve, 0)))
+})
 
 beforeEach(() => {
   vi.clearAllMocks()
@@ -82,22 +86,39 @@ describe('ImportAssistantDialog', () => {
     await user.click(screen.getByRole('button', { name: i18n.t('library.import_dialog.clipboard.button') }))
   }
 
-  it.each(['   ', '', '\t　'])('explains a blank assistant name (%j) before sending the import', async (name) => {
-    await importClipboard({ name, prompt: 'Valid prompt' })
-    expect(await screen.findByRole('alert')).toHaveTextContent('导入失败：助手名称不能为空')
-    expect(importMocks.importAssistant).not.toHaveBeenCalled()
-  })
+  it.each(['   ', '', '\t　', '\u200B', '\u200C', '\u200D', '\uFEFF', '\u2060', ' \u200B\t '])(
+    'explains a blank assistant name (%j) before sending the import',
+    async (name) => {
+      await importClipboard({ name, prompt: 'Valid prompt' })
+      expect(await screen.findByRole('alert')).toHaveTextContent('导入失败：助手名称不能为空')
+      expect(importMocks.importAssistant).not.toHaveBeenCalled()
+    }
+  )
 
-  it('reports the unnamed entry in Chinese and imports the next valid assistant', async () => {
+  it.each([
+    ['', '\u200B'],
+    ['\u200B', '   ']
+  ])('counts both blank names (%j, %j) and imports only the valid assistant', async (first, second) => {
     await importClipboard([
-      { name: '  ', prompt: 'Valid' },
+      { name: first, prompt: 'First' },
+      { name: second, prompt: 'Second' },
       { name: '编辑', prompt: '' }
     ])
     const alert = await screen.findByRole('alert')
-    expect(alert).toHaveTextContent('成功 1 个，失败 1 个')
+    expect(alert).toHaveTextContent('成功 1 个，失败 2 个')
     expect(alert).toHaveTextContent('未命名：助手名称不能为空')
-    expect(importMocks.importAssistant.mock.calls.map(([dto]) => dto.name)).toEqual(['编辑'])
+    expect(importMocks.importAssistant).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ name: '编辑', prompt: '' })
+    )
   })
+
+  it.each(['👨‍💻 助手', 'می\u200Cخواهم', '\u200B编辑\u200B'])(
+    'preserves formatters in a visible name (%j)',
+    async (name) => {
+      await importClipboard({ name, prompt: 'Valid prompt' })
+      expect(importMocks.importAssistant).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ name }))
+    }
+  )
 
   it('delegates normalized group resolution to each atomic import request', async () => {
     importMocks.importAssistant.mockRejectedValue(new Error('create failed'))
