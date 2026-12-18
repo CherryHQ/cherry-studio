@@ -27,7 +27,7 @@ import {
 import { and, createRetryableModel, error, not } from 'ai-retry/language-model'
 
 import { loggerService } from '@logger'
-import type { Model } from '@shared/data/types/model'
+import type { Model, UniqueModelId } from '@shared/data/types/model'
 import type { RetryPartData } from '@shared/data/types/uiParts'
 
 import { getPendingReplayRoute, ToolContinuationRouteError } from '../../../replay/routePolicy'
@@ -59,6 +59,8 @@ export interface RetryFallback {
   model: LanguageModelV3
   providerId?: string
   modelId?: string
+  /** The configured model this fallback calls; absent for a same-model credential fallback. */
+  uniqueModelId?: UniqueModelId
   replayRouteId?: string
   requiresPlainReasoning?: boolean
   repairUnsupportedAutoToolChoice?: boolean
@@ -95,6 +97,10 @@ export interface CreateRetryableWrapOptions {
   /** Invoked when retry starts or settles (e.g. to reconcile a live UI status part). */
   onRetryEvent?: (event: RetryPartData) => void
   shouldRetryError?: (error: unknown) => boolean
+  /** Allows cross-model fallback for this error; same-model retries are unaffected. */
+  shouldSwitchModel?: (error: unknown) => boolean
+  /** Wraps each model attempt before the retry layer sees it; `fallback` is absent for the primary model. */
+  wrapAttempt?: (model: LanguageModelV3, fallback?: RetryFallback) => LanguageModelV3
   /** Switches request-scoped helpers to the credential/model selected by a fallback. */
   onFallbackActivated?: (fallback: RetryFallback) => void
   /** Restores request-scoped helpers when a new operation starts from the primary model. */
@@ -243,9 +249,11 @@ export function createRetryableWrap(options: CreateRetryableWrapOptions): WrapLa
   ]
   const canSwitchModel = error(
     (cause, { current }) =>
+      options.shouldSwitchModel?.(cause) !== false &&
       !isCloudGenerationConflict(getTerminalModelError(cause)) &&
       !getPendingReplayRoute(current.options.prompt, { targetRequiresPlainReasoning: false })
   )
+  const attemptModel = (fallback: RetryFallback) => options.wrapAttempt?.(fallback.model, fallback) ?? fallback.model
   const crossModelRetries = options.retryPolicy.enabled
     ? fallbackResolvers.map<Retryable<LanguageModel>>((resolve) => async (context) => {
         if (!(await canSwitchModel.evaluate(context))) return
@@ -256,7 +264,7 @@ export function createRetryableWrap(options: CreateRetryableWrapOptions): WrapLa
         })
         if (required && required !== fallback.replayRouteId) return
         const model = withActivation(
-          fallback.model,
+          attemptModel(fallback),
           () => options.onFallbackActivated?.(fallback),
           fallbackAttribution(fallback)
         )
@@ -287,7 +295,7 @@ export function createRetryableWrap(options: CreateRetryableWrapOptions): WrapLa
     : []
 
   return (base) => {
-    const primary = withActivation(base, options.onPrimaryActivated)
+    const primary = withActivation(options.wrapAttempt?.(base) ?? base, options.onPrimaryActivated)
     let activeCredential: { index: number; fallback: RetryFallback } | undefined
     let exhaustedApiKeyError: APICallError | undefined
 
@@ -334,7 +342,7 @@ export function createRetryableWrap(options: CreateRetryableWrapOptions): WrapLa
           const fallback = await resolve()
           if (fallback?.replayRouteId === route) {
             const model = withActivation(
-              fallback.model,
+              attemptModel(fallback),
               () => options.onFallbackActivated?.(fallback),
               fallbackAttribution(fallback)
             )
@@ -350,7 +358,7 @@ export function createRetryableWrap(options: CreateRetryableWrapOptions): WrapLa
 
       let selectedCredential = activeCredential
       const wrapCredential = (candidate: NonNullable<typeof activeCredential>) => {
-        const model = withActivation(candidate.fallback.model, () => {
+        const model = withActivation(attemptModel(candidate.fallback), () => {
           selectedCredential = candidate
           activeCredential = candidate
           options.onFallbackActivated?.(candidate.fallback)

@@ -69,6 +69,7 @@ const mockProviderGetRotatedApiKey = vi.fn()
 const mockProviderResolveApiKey = vi.fn()
 const mockModelGetByKey = vi.fn()
 const mockCreateRetryableWrap = vi.fn<typeof createRetryableWrap>(() => undefined)
+const mockRouteAutoTurn = vi.fn()
 const mockBuildFallbackModels = vi.fn((options?: unknown) => {
   void options
   return [] as unknown[]
@@ -274,6 +275,11 @@ vi.mock(import('../runtime/aiSdk/retry/createRetryableWrap'), async (importOrigi
   createRetryableWrap: mockCreateRetryableWrap
 }))
 
+vi.mock(import('../cherryCloudAuto/autoTurn'), async (importOriginal) => ({
+  ...(await importOriginal()),
+  routeCherryCloudAutoTurn: mockRouteAutoTurn
+}))
+
 vi.mock('../runtime/aiSdk/retry/buildFallbackModels', () => ({
   buildFallbackModels: (options: unknown) => mockBuildFallbackModels(options)
 }))
@@ -298,6 +304,7 @@ const {
   resolveRequiredNativeFileSupport
 } = await import('../AiService')
 const { Agent } = await import('../runtime/aiSdk')
+const { CHERRY_CLOUD_AUTO_MODEL_ID } = await import('../cherryCloudAuto/autoTurn')
 const routing = await import('../messages/attachmentRouting')
 const extraction = await import('../messages/attachmentTextExtraction')
 const { messageService } = await import('@main/data/services/MessageService')
@@ -406,6 +413,88 @@ describe('AiService', () => {
       }
     }
   )
+
+  it.each(['stream', 'generate'] as const)(
+    'starts a Cherry Cloud Auto %s turn on the routed model and falls back only to the routed models',
+    async (path) => {
+      const service = createService()
+      const buildAgentParamsFor = vi
+        .spyOn(service as unknown as AiServicePrivate, 'buildAgentParamsFor')
+        .mockResolvedValue({
+          sdkConfig: { providerId: 'openai-compatible', providerSettings: {}, modelId: 'flash' },
+          credentialReceipt: { attribution: 'unknown' },
+          provider: makeProvider(),
+          model: makeModel(),
+          endpointType: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+          plugins: [],
+          options: {},
+          hookParts: [],
+          nativeFileSupport: { image: false, pdf: false, audio: false, video: false },
+          fileAttachments: []
+        })
+      const route = {
+        uniqueModelId: 'cherryai-subscription::flash',
+        fallbackModelIds: ['cherryai-subscription::reserve'],
+        shouldSwitchModel: vi.fn(() => true),
+        wrapAttempt: vi.fn((model: unknown) => model)
+      }
+      mockRouteAutoTurn.mockResolvedValueOnce(route)
+      mockReadRetryPolicy.mockReturnValue({
+        enabled: false,
+        maxAttempts: 3,
+        backoffEnabled: false,
+        fallbackModelIds: ['test-provider::user-fallback']
+      })
+      const request = {
+        uniqueModelId: CHERRY_CLOUD_AUTO_MODEL_ID,
+        conversation: { id: 'conversation-1', topicId: 'topic-1' },
+        requestOptions: { signal: new AbortController().signal }
+      }
+
+      if (path === 'stream') {
+        const stream = vi.spyOn(Agent.prototype, 'stream').mockReturnValueOnce(new ReadableStream())
+        await service.streamText({ ...request, trigger: 'submit-message', messages: [] })
+        stream.mockRestore()
+      } else {
+        await service.generateText({ ...request, prompt: 'hello' })
+      }
+
+      expect(buildAgentParamsFor.mock.calls[0][0]).toMatchObject({ uniqueModelId: route.uniqueModelId })
+      const [options] = mockCreateRetryableWrap.mock.calls[0]
+      // The user's own fallbacks and disabled retry never apply to Auto's routed attempts.
+      expect(options.retryPolicy).toMatchObject({
+        enabled: true,
+        maxAttempts: 0,
+        fallbackModelIds: route.fallbackModelIds
+      })
+      expect(options.shouldSwitchModel).toBe(route.shouldSwitchModel)
+    }
+  )
+
+  it('leaves a caller-owned Auto request to its caller', async () => {
+    const service = createService()
+    vi.spyOn(service as unknown as AiServicePrivate, 'buildAgentParamsFor').mockResolvedValue({
+      sdkConfig: { providerId: 'openai-compatible', providerSettings: {}, modelId: 'auto' },
+      credentialReceipt: { attribution: 'unknown' },
+      provider: makeProvider(),
+      model: makeModel(),
+      endpointType: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+      plugins: [],
+      options: {},
+      hookParts: [],
+      nativeFileSupport: { image: false, pdf: false, audio: false, video: false },
+      fileAttachments: []
+    })
+
+    await service.generateText({
+      uniqueModelId: CHERRY_CLOUD_AUTO_MODEL_ID,
+      contextOwner: 'caller',
+      conversation: { id: 'conversation-1' },
+      prompt: 'hello'
+    })
+
+    expect(mockRouteAutoTurn).not.toHaveBeenCalled()
+  })
 
   it.each([false, true])(
     'tracks archived outputs across compaction and in-loop offload (retained %s)',

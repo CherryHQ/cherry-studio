@@ -240,6 +240,7 @@ async function resolveFallback(
     model: fallbackModel,
     providerId: provider.id,
     modelId: model.apiModelId ?? model.id,
+    uniqueModelId,
     replayRouteId,
     requiresPlainReasoning: needsPlainToolReasoning(endpointType, model),
     repairUnsupportedAutoToolChoice: canRepairAutoToolChoice(endpointType, model),
