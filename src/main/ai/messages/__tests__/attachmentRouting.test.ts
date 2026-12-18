@@ -234,6 +234,19 @@ describe('prepareChatMessages — routing', () => {
     expect(resolveMock).not.toHaveBeenCalled()
   })
 
+  it('fails instead of omitting when PaddleOCR reports malformed rec_texts', async () => {
+    getByIdMock.mockResolvedValueOnce({ ext: 'png' })
+    ocrMock.mockRejectedValueOnce(
+      new Error('PaddleOCR image OCR returned malformed rec_texts (expected a string array)')
+    )
+
+    await expect(run([fileWithEntry('e1', 'a.png', 'image/png')], NONE)).rejects.toMatchObject({
+      name: 'NonVisionImageOcrError',
+      detailI18nKey: 'ocr_detail_failed',
+      detailI18nValues: { reason: 'PaddleOCR image OCR returned malformed rec_texts (expected a string array)' }
+    })
+  })
+
   it('does not let a historical blank-image OCR throw block a later text-only turn (#26764)', async () => {
     getByIdMock.mockResolvedValueOnce({ ext: 'png' })
     ocrMock.mockRejectedValueOnce(new Error('No text recognized'))

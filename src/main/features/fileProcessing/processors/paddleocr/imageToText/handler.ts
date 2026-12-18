@@ -48,7 +48,14 @@ export const paddleImageToTextHandler: FileProcessingCapabilityHandler<'image_to
         const text = result.pages
           .flatMap((p) => {
             const recTexts = (p.prunedResult as { rec_texts?: unknown })?.rec_texts
-            return Array.isArray(recTexts) ? recTexts.filter((value): value is string => typeof value === 'string') : []
+            if (recTexts === undefined) return []
+            // A present-but-malformed rec_texts is a processor failure, not a
+            // blank image: keep it out of the empty-result message so chat
+            // routing surfaces it as `ocr_detail_failed` instead of omitting.
+            if (!Array.isArray(recTexts) || recTexts.some((value) => typeof value !== 'string')) {
+              throw new Error('PaddleOCR image OCR returned malformed rec_texts (expected a string array)')
+            }
+            return recTexts
           })
           .join('\n')
           .trim()
