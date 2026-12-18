@@ -1,12 +1,14 @@
+import { mockUseMutation, MockUseDataApiUtils } from '@test-mocks/renderer/useDataApi'
 import { act, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import type { ReactNode } from 'react'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type * as CherryStudioUi from '@cherrystudio/ui'
 import type { McpServer } from '@shared/data/types/mcpServer'
 import type { McpServerLogEntry } from '@shared/types/mcp'
 
+import McpServerCard from '../McpServerCard'
 import McpSettings from '../McpSettings'
 import { formatMcpLogs } from '../utils'
 
@@ -34,6 +36,7 @@ const mocks = vi.hoisted(() => ({
     authRequired?: boolean
   },
   toastError: vi.fn(),
+  toastErrorFromException: vi.fn(),
   toastSuccess: vi.fn(),
   updateMcpServer: vi.fn()
 }))
@@ -54,7 +57,8 @@ vi.mock('@tanstack/react-router', () => ({
   useSearch: () => currentSearch
 }))
 
-vi.mock('@renderer/services/popup', () => ({
+vi.mock('@renderer/services/popup', async () => ({
+  ...(await import('@test-mocks/renderer/popup')).MockPopup,
   popup: {
     confirm: mocks.confirm,
     error: mocks.popupError
@@ -71,12 +75,13 @@ vi.mock('@renderer/ipc', () => ({
 vi.mock('@renderer/data/hooks/useCache', () => ({ useSharedCacheValue: () => undefined }))
 vi.mock('@renderer/data/hooks/useDataApi', async (importOriginal) => {
   const actual = await importOriginal<object>()
-  return { ...actual, useInvalidateCache: () => mocks.invalidate }
+  return { ...actual, useInvalidateCache: () => mocks.invalidate, useMutation: mockUseMutation }
 })
 vi.mock('@renderer/services/toast', () => ({
   toast: {
     success: mocks.toastSuccess,
-    error: mocks.toastError
+    error: mocks.toastError,
+    errorFromException: mocks.toastErrorFromException
   }
 }))
 vi.mock('@renderer/hooks/useMcpRuntimeStatus', () => ({
@@ -86,7 +91,8 @@ vi.mock('@renderer/hooks/useTheme', () => ({ useTheme: () => ({ theme: 'light' }
 
 vi.mock('@renderer/components/CollapsibleSearchBar', () => ({ default: () => null }))
 
-vi.mock('@renderer/components/SettingsPrimitives', () => ({
+vi.mock('@renderer/components/SettingsPrimitives', async (importOriginal) => ({
+  ...(await importOriginal<object>()),
   SettingContainer: ({ children }: { children: ReactNode }) => <div>{children}</div>,
   SettingDivider: () => <hr />,
   SettingTitle: ({ children }: { children: ReactNode }) => <div>{children}</div>
@@ -151,6 +157,10 @@ vi.mock('react-i18next', async (importOriginal) => {
 })
 
 describe('McpSettings', () => {
+  afterEach(() => {
+    mockUseMutation.mockReset()
+  })
+
   beforeEach(() => {
     vi.clearAllMocks()
     currentServer = {
@@ -427,6 +437,50 @@ describe('McpSettings', () => {
       }
     }
   )
+
+  it.each([
+    ['already succeeded', true, true],
+    ['succeeds after startup fails', false, true],
+    ['fails after startup fails', false, false]
+  ])('handles list startup failure when details removal %s', async (_, removalSettlesFirst, removalSucceeds) => {
+    currentSearch = {}
+    currentServer = { id: 'server-a', name: 'Server A', type: 'stdio', command: 'server-a', isActive: false }
+    const startup = Promise.withResolvers<void>()
+    const removal = Promise.withResolvers<void>()
+    const connectionError = new Error('Connection closed')
+    mocks.confirm.mockResolvedValue(true)
+    mocks.request.mockImplementation((channel: string) => {
+      if (channel === 'mcp.server.refresh_tools') return startup.promise
+      if (channel === 'mcp.server.remove') return removal.promise
+      return Promise.resolve(null)
+    })
+    MockUseDataApiUtils.mockMutationSuccess('PATCH', '/mcp-servers/server-a', { ...currentServer, isActive: true })
+
+    const user = userEvent.setup()
+    const { rerender } = render(<McpServerCard server={currentServer} onEdit={() => rerender(<McpSettings />)} />)
+    await user.click(screen.getByRole('switch', { name: currentServer.name }))
+    await waitFor(() =>
+      expect(mocks.request).toHaveBeenCalledWith('mcp.server.refresh_tools', { serverId: 'server-a' })
+    )
+    currentServer = { ...currentServer, isActive: true }
+    await user.click(screen.getByText(currentServer.name))
+    await user.click(screen.getByRole('button', { name: /common\.delete/ }))
+    expect(mocks.request).toHaveBeenCalledWith('mcp.server.remove', { serverId: 'server-a' })
+
+    const settleRemoval = async () => {
+      if (removalSucceeds) removal.resolve()
+      else removal.reject(new Error('Could not delete server'))
+    }
+    if (removalSettlesFirst) await act(settleRemoval)
+    await act(async () => startup.reject(connectionError))
+    expect(mocks.toastErrorFromException).not.toHaveBeenCalled()
+    if (!removalSettlesFirst) await act(settleRemoval)
+
+    expect(mocks.toastSuccess).toHaveBeenCalledTimes(removalSucceeds ? 1 : 0)
+    expect(mocks.toastErrorFromException.mock.calls.map(([error]) => error)).toEqual(
+      removalSucceeds ? [] : [connectionError]
+    )
+  })
 
   it('deletes via the mcp.server.remove IPC channel, refreshes the cache, and navigates back', async () => {
     currentSearch = {}

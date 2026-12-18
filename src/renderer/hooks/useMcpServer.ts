@@ -8,6 +8,9 @@ import type { CreateMcpServerDto, ListMcpServersQuery } from '@shared/data/api/s
 import type { McpServer } from '@shared/data/types/mcpServer'
 import type { McpTool } from '@shared/types/mcp'
 
+// A startup can outlive the list card while deletion runs in the details view.
+const pendingStartups = new Map<string, { count: number; removal?: Promise<boolean> }>()
+
 /**
  * MCP servers list hook — data fetching with optional filters and create mutation.
  */
@@ -137,8 +140,34 @@ export const useMcpServerMutations = (id: string) => {
 
   const invalidateCache = useInvalidateCache()
 
+  const runMcpServerStartup = useCallback(
+    async (start: () => Promise<void>) => {
+      const startup = pendingStartups.get(id) ?? { count: 0, removal: undefined }
+      startup.count += 1
+      pendingStartups.set(id, startup)
+      try {
+        await start()
+      } catch (error) {
+        if (!(await startup.removal)) throw error
+      } finally {
+        startup.count -= 1
+        if (startup.count === 0) pendingStartups.delete(id)
+      }
+    },
+    [id]
+  )
+
   const removeMcpServer = useCallback(async () => {
-    await ipcApi.request('mcp.server.remove', { serverId: id })
+    const removal = ipcApi.request('mcp.server.remove', { serverId: id })
+    const startup = pendingStartups.get(id)
+    if (startup) {
+      const previousRemoval = startup.removal
+      startup.removal = removal.then(
+        () => true,
+        () => previousRemoval ?? false
+      )
+    }
+    await removal
     // The delete is committed once the IPC call returns — a failed cache
     // refresh must not surface as a delete failure.
     await invalidateCache('/mcp-servers').catch((error) =>
@@ -146,5 +175,5 @@ export const useMcpServerMutations = (id: string) => {
     )
   }, [id, invalidateCache])
 
-  return { updateMcpServer, removeMcpServer }
+  return { updateMcpServer, removeMcpServer, runMcpServerStartup }
 }

@@ -34,7 +34,7 @@ interface McpServerCardProps {
 }
 
 const McpServerCard: FC<McpServerCardProps> = ({ server, onEdit }) => {
-  const { updateMcpServer, removeMcpServer } = useMcpServerMutations(server.id)
+  const { updateMcpServer, removeMcpServer, runMcpServerStartup } = useMcpServerMutations(server.id)
   const [loading, setLoading] = useState(false)
   const [version, setVersion] = useState<string | null>(null)
   const versionRequestSeqRef = useRef(0)
@@ -93,12 +93,10 @@ const McpServerCard: FC<McpServerCardProps> = ({ server, onEdit }) => {
         if (active) {
           const saved = await updateMcpServer({ body: { isActive: true } })
           if (!saved.isActive) return
-          try {
+          await runMcpServerStartup(async () => {
             await fetchServerVersion(saved, false)
             await ipcApi.request('mcp.server.refresh_tools', { serverId: serverForUpdate.id })
-          } catch (error: any) {
-            toast.errorFromException(error, { category: 'mcp', mcpServer: server })
-          }
+          })
         } else {
           await updateMcpServer({ body: { isActive: false } })
           await ipcApi.request('mcp.server.stop', { serverId: serverForUpdate.id })
@@ -110,7 +108,7 @@ const McpServerCard: FC<McpServerCardProps> = ({ server, onEdit }) => {
         setLoading(false)
       }
     },
-    [server, ensureServerTrusted, fetchServerVersion, updateMcpServer]
+    [server, ensureServerTrusted, fetchServerVersion, runMcpServerStartup, updateMcpServer]
   )
 
   const handleDelete = useCallback(async () => {
