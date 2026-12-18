@@ -32,7 +32,13 @@ function decodePointerSegment(segment: string): string {
 
 export function hasSchemaResourceId(schema: { $id?: unknown; id?: unknown }): boolean {
   const id = schema.$id || schema.id
-  return typeof id === 'string' && id.length > 0 && new URL(id, 'https://schema.invalid/').hash.length <= 1
+  if (typeof id !== 'string' || id.length === 0) return false
+  try {
+    return new URL(id, 'https://schema.invalid/').hash.length <= 1
+  } catch {
+    // Treat malformed non-empty ids as nested resource boundaries rather than aborting traversal.
+    return true
+  }
 }
 
 export function resolveLocalPointer(root: unknown, ref: string, options?: { stopAtNestedResource?: boolean }): unknown {
