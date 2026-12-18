@@ -173,7 +173,8 @@ export function serializeError(error: unknown): SerializedError {
       if (statusCode !== undefined) {
         const errorCodes = getProviderErrorCodes({ data: record })
         category = classifyErrorCategory({
-          text: [safeMessage, errorCodes].filter(Boolean).join('\n'),
+          text: safeMessage,
+          codes: errorCodes,
           status: statusCode
         })
         const structuredCodeCategory = classifyProviderErrorCodes({ data: record })
