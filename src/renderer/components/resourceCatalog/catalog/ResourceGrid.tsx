@@ -41,8 +41,10 @@ import {
   Skeleton
 } from '@cherrystudio/ui'
 import { loggerService } from '@logger'
+import CollapsibleSearchBar from '@renderer/components/CollapsibleSearchBar'
 import { CreateGroupDialog } from '@renderer/components/CreateGroupDialog'
-import { SettingsPageHeader, SettingTitle } from '@renderer/components/SettingsPrimitives'
+import { settingsFlatDividerClassName } from '@renderer/components/settingsLayoutStyles'
+import { SettingDivider, SettingGroup, SettingsPageHeader, SettingTitle } from '@renderer/components/SettingsPrimitives'
 import { useGroupMutations } from '@renderer/hooks/useGroups'
 import { toast } from '@renderer/services/toast'
 import type { GroupItem, ResourceItem, ResourceType } from '@renderer/types/resourceCatalog'
@@ -57,7 +59,7 @@ const logger = loggerService.withContext('ResourceGrid')
 
 const GRID_GAP_PX = 12
 const RESOURCE_CARD_ROW_ESTIMATE_PX = 92
-const SETTINGS_ROW_ESTIMATE_PX = 68
+const SKILL_LIST_ROW_ESTIMATE_PX = 64
 
 interface Props {
   resources: ResourceItem[]
@@ -81,10 +83,6 @@ interface Props {
   onCreateSkillWithAgent?: () => void
   onLaunchSkill?: (resource: ResourceItem) => void
   onManagePlugin?: (pluginId?: string) => void
-  /** Settings rows show a chat action when given. */
-  onStartChat?: (resource: ResourceItem) => void
-  /** Settings search placeholder; defaults to the generic search label. */
-  searchPlaceholder?: string
   groups: GroupItem[]
   activeGroupId: string | null
   onGroupFilter: (groupId: string | null) => void
@@ -249,8 +247,6 @@ export const ResourceGrid: FC<Props> = ({
   onCreateSkillWithAgent,
   onLaunchSkill,
   onManagePlugin,
-  onStartChat,
-  searchPlaceholder,
   groups,
   activeGroupId,
   onGroupFilter,
@@ -274,8 +270,7 @@ export const ResourceGrid: FC<Props> = ({
   const scrollRef = useRef<HTMLDivElement>(null)
   const contentRef = useRef<HTMLDivElement>(null)
   const responsiveColumnCount = useGridColumnCount(contentRef)
-  // Settings lists stop at two columns of rows; the library keeps its card grid.
-  const columnCount = isSettings ? Math.min(responsiveColumnCount, 2) : responsiveColumnCount
+  const columnCount = isSettings ? 1 : responsiveColumnCount
   const [showAllGroups, setShowAllGroups] = useState(false)
   const [createGroupDialogOpen, setCreateGroupDialogOpen] = useState(false)
   const [renamingGroup, setRenamingGroup] = useState<GroupItem | null>(null)
@@ -401,10 +396,10 @@ export const ResourceGrid: FC<Props> = ({
     ) : (
       <Button
         variant="default"
-        size="sm"
+        size={isSettings ? 'default' : 'sm'}
         onClick={() => onCreate(activeResourceType)}
-        className={cn('shrink-0', isSettings && 'h-8 gap-1.5')}>
-        <Plus size={isSettings ? 14 : 12} className="lucide-custom" />
+        className="shrink-0">
+        <Plus size={isSettings ? 16 : 12} className="lucide-custom" />
         <span>{t('library.create_menu.create', { type: t(RESOURCE_TYPE_META[activeResourceType].labelKey) })}</span>
       </Button>
     ))
@@ -419,12 +414,12 @@ export const ResourceGrid: FC<Props> = ({
   )
 
   const settingsSearchInput = (
-    <ResourceCatalogSearchInput
+    <CollapsibleSearchBar
+      onSearch={onSearchChange}
       value={search}
-      onValueChange={onSearchChange}
-      placeholder={searchPlaceholder ?? t('common.search')}
-      aria-label={searchPlaceholder ?? t('common.search')}
-      className="w-72 max-w-full"
+      placeholder={t('common.search')}
+      tooltip={t('common.search')}
+      variant="settings"
     />
   )
 
@@ -440,7 +435,7 @@ export const ResourceGrid: FC<Props> = ({
             <SettingsPageHeader
               title={title}
               help={description}
-              className="mb-3"
+              className={toolbarFooter ? 'mb-3' : 'mb-0'}
               actionLayout="toolbar"
               action={
                 <>
@@ -451,7 +446,10 @@ export const ResourceGrid: FC<Props> = ({
                 </>
               }
             />
-            {toolbarFooter ? <div className="mb-3 flex min-w-0 flex-col px-4">{toolbarFooter}</div> : null}
+            <div className="flex min-w-0 flex-col px-4">
+              {toolbarFooter}
+              <SettingDivider className={cn(settingsFlatDividerClassName, Boolean(toolbarFooter) && 'mt-0')} />
+            </div>
           </>
         ) : (
           <>
@@ -596,7 +594,7 @@ export const ResourceGrid: FC<Props> = ({
         viewportProps={{ ref: scrollRef }}
         className={cn('min-h-0 flex-1', isSettings && '-mt-[3px]')}
         contentProps={{ className: isSettings ? 'pt-[3px] pb-4' : 'px-5 py-4' }}>
-        <div ref={contentRef} className={cn(isSettings && 'mx-auto w-full max-w-5xl px-4 pt-0.5')}>
+        <div ref={contentRef} className={cn(isSettings && 'mx-auto w-full max-w-5xl px-4')}>
           {isLoading ? (
             <ResourceGridLoadingState columnCount={columnCount} resourceType={activeResourceType} variant={variant} />
           ) : resources.length === 0 ? (
@@ -622,18 +620,17 @@ export const ResourceGrid: FC<Props> = ({
                   onExport={onExport}
                   onLaunchSkill={onLaunchSkill}
                   onManagePlugin={onManagePlugin}
-                  onStartChat={onStartChat}
                 />
               )}
               {secondaryResources.length > 0 && (
-                <section className={primaryResources.length > 0 ? 'mt-6' : 'mt-0'}>
-                  <SettingTitle className="mb-2">{splitSecondarySection.title}</SettingTitle>
-                  <div
-                    className="grid gap-x-12 gap-y-2"
-                    style={{ gridTemplateColumns: `repeat(${columnCount}, minmax(0, 1fr))` }}>
-                    {secondaryResources.map((resource) => (
+                <SettingGroup
+                  variant="plain"
+                  className={cn('border-t-0 pt-0', primaryResources.length > 0 ? 'mt-6' : 'mt-0')}>
+                  <SettingTitle>{splitSecondarySection.title}</SettingTitle>
+                  <SettingDivider className={settingsFlatDividerClassName} />
+                  {secondaryResources.map((resource) => (
+                    <div key={resource.id}>
                       <ResourceCard
-                        key={resource.id}
                         resource={resource}
                         variant={variant}
                         allGroups={allGroups}
@@ -643,11 +640,11 @@ export const ResourceGrid: FC<Props> = ({
                         onExport={onExport}
                         onLaunchSkill={onLaunchSkill}
                         onManagePlugin={onManagePlugin}
-                        onStartChat={onStartChat}
                       />
-                    ))}
-                  </div>
-                </section>
+                      <SettingDivider className={settingsFlatDividerClassName} />
+                    </div>
+                  ))}
+                </SettingGroup>
               )}
             </>
           ) : (
@@ -663,7 +660,6 @@ export const ResourceGrid: FC<Props> = ({
               onExport={onExport}
               onLaunchSkill={onLaunchSkill}
               onManagePlugin={onManagePlugin}
-              onStartChat={onStartChat}
             />
           )}
         </div>
@@ -682,29 +678,30 @@ function ResourceGridLoadingState({
   variant: NonNullable<Props['variant']>
 }) {
   const count = Math.max(columnCount, 1) * 4
-  const isSettings = variant === 'settings'
+  const isSkillList = variant === 'settings' && resourceType === 'skill'
 
   return (
     <div
-      className={cn('grid', isSettings ? 'gap-x-12 gap-y-2' : 'gap-3')}
+      className={cn('grid', !isSkillList && 'gap-3')}
       data-testid="resource-grid-loading"
       style={{ gridTemplateColumns: `repeat(${columnCount}, minmax(0, 1fr))` }}>
       {Array.from({ length: count }, (_, index) => (
         <div
           key={index}
-          className={cn(isSettings ? 'py-2.5' : 'rounded-lg border border-border-subtle bg-card p-3.5')}
+          className={cn(!isSkillList && 'rounded-lg border border-border-subtle bg-card p-3.5')}
           style={
-            resourceType === 'skill' && !isSettings
+            resourceType === 'skill' && !isSkillList
               ? { backgroundColor: 'var(--settings-group-background, var(--card))' }
               : undefined
           }>
-          <div className="flex items-center gap-3">
-            <Skeleton className={isSettings ? 'size-10 rounded-xl' : 'size-10 rounded-lg'} />
+          <div className={cn('flex items-center gap-3', isSkillList && 'py-1')}>
+            {!isSkillList && <Skeleton className="size-10 rounded-lg" />}
             <div className="min-w-0 flex-1 space-y-2">
               <Skeleton className="h-4 w-2/3" />
               <Skeleton className="h-3 w-full" />
             </div>
           </div>
+          {isSkillList && <SettingDivider className={settingsFlatDividerClassName} />}
         </div>
       ))}
     </div>
@@ -723,7 +720,6 @@ interface VirtualizedResourceGridProps {
   onExport: (r: ResourceItem) => void
   onLaunchSkill?: (r: ResourceItem) => void
   onManagePlugin?: (pluginId?: string) => void
-  onStartChat?: (r: ResourceItem) => void
 }
 
 function VirtualizedResourceGrid({
@@ -737,10 +733,9 @@ function VirtualizedResourceGrid({
   onEdit,
   onExport,
   onLaunchSkill,
-  onManagePlugin,
-  onStartChat
+  onManagePlugin
 }: VirtualizedResourceGridProps) {
-  const isSettings = variant === 'settings'
+  const isSkillList = variant === 'settings' && columnCount === 1 && resources[0]?.type === 'skill'
   const rows = useMemo(() => {
     const nextRows: ResourceItem[][] = []
     for (let i = 0; i < resources.length; i += columnCount) {
@@ -752,11 +747,11 @@ function VirtualizedResourceGrid({
   const rowVirtualizer = useVirtualizer({
     count: rows.length,
     getScrollElement: () => scrollRef.current,
-    estimateSize: () => (isSettings ? SETTINGS_ROW_ESTIMATE_PX : RESOURCE_CARD_ROW_ESTIMATE_PX + GRID_GAP_PX),
+    estimateSize: () => (isSkillList ? SKILL_LIST_ROW_ESTIMATE_PX : RESOURCE_CARD_ROW_ESTIMATE_PX + GRID_GAP_PX),
     overscan: 4
   })
 
-  return (
+  const grid = (
     <div style={{ height: rowVirtualizer.getTotalSize(), position: 'relative' }}>
       {rowVirtualizer.getVirtualItems().map((virtualRow) => {
         const row = rows[virtualRow.index] ?? []
@@ -765,7 +760,7 @@ function VirtualizedResourceGrid({
             key={virtualRow.key}
             ref={rowVirtualizer.measureElement}
             data-index={virtualRow.index}
-            className={cn('grid', isSettings ? 'gap-x-12 pb-2' : 'gap-3 pb-3')}
+            className={cn('grid', !isSkillList && 'gap-3 pb-3')}
             style={{
               position: 'absolute',
               top: 0,
@@ -786,13 +781,20 @@ function VirtualizedResourceGrid({
                 onExport={onExport}
                 onLaunchSkill={onLaunchSkill}
                 onManagePlugin={onManagePlugin}
-                onStartChat={onStartChat}
               />
             ))}
+            {isSkillList && <SettingDivider className={settingsFlatDividerClassName} />}
           </div>
         )
       })}
     </div>
+  )
+  return isSkillList ? (
+    <SettingGroup variant="plain" className="mt-0 border-t-0 pt-0">
+      {grid}
+    </SettingGroup>
+  ) : (
+    grid
   )
 }
 

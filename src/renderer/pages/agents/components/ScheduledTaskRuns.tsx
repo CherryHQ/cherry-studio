@@ -105,7 +105,7 @@ export function runConversationId(run: AgentTaskRunListItem, task: ScheduledTask
   return run.status === 'running' && task?.reuseSession ? task.reuseSessionId : null
 }
 
-/** Re-renders every 30 seconds while `active`, for elapsed-minute labels. */
+/** Re-renders every 30 seconds while `active`, for elapsed-minute and relative-day labels. */
 export function useMinuteTick(active: boolean) {
   const [, tick] = useReducer((value: number) => value + 1, 0)
   useEffect(() => {

@@ -40,7 +40,7 @@ describe('merged marketplace templates', () => {
       description: 'Assistant description',
       avatar: '📝',
       prompt: 'Keep this prompt\n{{language}}',
-      groups: ['writing']
+      groups: ['写作']
     })
   })
 })

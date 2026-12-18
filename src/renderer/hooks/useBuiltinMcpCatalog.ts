@@ -7,9 +7,6 @@ import { isBrowserMcpServer } from '@shared/utils/mcp'
 
 import { useMcpServers } from './useMcpServer'
 
-/** Number of presets the Discover MCP catalog lists. */
-export const BUILTIN_MCP_CATALOG_SIZE = PRESET_MCP_SERVERS.filter((server) => !isBrowserMcpServer(server)).length
-
 const presets = PRESET_MCP_SERVERS.filter((server) => !isBrowserMcpServer(server)).sort(
   (a, b) => Number(Boolean(a.shouldConfig)) - Number(Boolean(b.shouldConfig))
 )

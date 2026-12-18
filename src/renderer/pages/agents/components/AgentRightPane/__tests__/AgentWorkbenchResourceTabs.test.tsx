@@ -78,7 +78,7 @@ let pendingCleanup: boolean
 let bashRunning: boolean
 let creation: Promise<void> | undefined
 let limited: boolean
-let rejectCreation: boolean
+let rejectCreation: 'capacity_exceeded' | 'admission_unavailable' | undefined
 let closeOutcome: 'confirmed' | 'unconfirmed' | 'rejected'
 let closeOutcomeById: Partial<Record<string, 'confirmed' | 'unconfirmed' | 'rejected'>>
 let stopWait: Promise<void> | undefined
@@ -123,7 +123,7 @@ beforeEach(() => {
   pendingCleanup = false
   creation = undefined
   limited = false
-  rejectCreation = false
+  rejectCreation = undefined
   closeOutcome = 'confirmed'
   closeOutcomeById = {}
   stopWait = undefined
@@ -176,7 +176,7 @@ beforeEach(() => {
         shell: 'default',
         operationId: expect.any(String)
       })
-      return { ok: true, data: { kind: 'rejected', reason: 'capacity_exceeded' } }
+      return { ok: true, data: { kind: 'rejected', reason: rejectCreation } }
     }
     if (route === 'terminal.stop') {
       stopCalls++
@@ -1022,8 +1022,40 @@ it('closes an already exited terminal without requesting another stop', async ()
   expect(popup.confirm).not.toHaveBeenCalled()
 })
 
+it.each([undefined, 'capacity_exceeded'] as const)(
+  'reports an unavailable terminal host once and allows retry after %s',
+  async (previousRejection) => {
+    const user = userEvent.setup()
+    mount()
+    const terminal = await screen.findByRole('tab', { name: 'zsh 1' })
+    const newTerminal = { name: new RegExp(`^${t('terminal.new_terminal')}`) }
+    if (previousRejection) {
+      rejectCreation = previousRejection
+      await user.pointer({ target: terminal, keys: '[MouseRight]' })
+      await user.click(await screen.findByRole('menuitem', newTerminal))
+      await waitFor(() => expect(screen.getByLabelText('Terminal error')).toHaveTextContent(previousRejection))
+      vi.mocked(toast.error).mockClear()
+    }
+    rejectCreation = 'admission_unavailable'
+    await user.pointer({ target: terminal, keys: '[MouseRight]' })
+    await user.click(await screen.findByRole('menuitem', newTerminal))
+
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith('本地终端暂时不可用，请稍后重试。'))
+    expect(toast.error).toHaveBeenCalledOnce()
+    expect(screen.getByLabelText('Terminal error')).toBeEmptyDOMElement()
+    await user.pointer({ target: terminal, keys: '[MouseRight]' })
+    const retry = await screen.findByRole('menuitem', newTerminal)
+    expect(retry).not.toHaveAttribute('aria-disabled', 'true')
+    await user.click(retry)
+    await waitFor(() => expect(toast.error).toHaveBeenCalledTimes(2))
+    expect(toast.error).toHaveBeenLastCalledWith('本地终端暂时不可用，请稍后重试。')
+    expect(requests.filter((route) => route === 'terminal.create')).toHaveLength(previousRejection ? 3 : 2)
+    expect(screen.getByLabelText('Terminal error')).toBeEmptyDOMElement()
+  }
+)
+
 it('reports a rejected terminal creation while a file is selected', async () => {
-  rejectCreation = true
+  rejectCreation = 'capacity_exceeded'
   const user = userEvent.setup()
   mount()
   const terminal = await screen.findByRole('tab', { name: 'zsh 1' })
