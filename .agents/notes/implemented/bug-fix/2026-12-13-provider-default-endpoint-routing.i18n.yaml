@@ -1,5 +1,5 @@
 # Bilingual-pair consistency record (docs/dev/i18n/README.md).
 # After editing either side, update its counterpart and re-record with:
 #   pnpm docs:check-pairing --write .agents/notes/implemented/bug-fix/2026-12-13-provider-default-endpoint-routing.md
-2026-12-13-provider-default-endpoint-routing.md: dd2a6792745ee3a20627180968234a04a3341987
-2026-12-13-provider-default-endpoint-routing.zh.md: e66b4294e4dafec90f37b13255ef0906ca7b9396
+2026-12-13-provider-default-endpoint-routing.md: 2ebe424240f417c79cdecbb788089d77100dcbb9
+2026-12-13-provider-default-endpoint-routing.zh.md: be0a546aa432f4603b4ce228de433fcec9f3b581
