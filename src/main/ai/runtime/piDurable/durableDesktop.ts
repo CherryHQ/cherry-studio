@@ -2,6 +2,7 @@ import type { AgentChange, Storage } from '@earendil-works/pi-durable'
 
 import { application } from '@application'
 import { isGenUiToolName } from '@cherrystudio/gen-ui-protocol'
+import { agentTaskRunService } from '@data/services/AgentTaskRunService'
 import { readCoordinatedMaterialDeliveryTx } from '@data/services/assistantMaterials'
 import { mcpServerService } from '@data/services/McpServerService'
 import { personalAssistantService } from '@data/services/PersonalAssistantService'
@@ -10,6 +11,7 @@ import { ensureAgentDataDirectory } from '@main/ai/agents/agentDataDirectory'
 import { resolveAgentCapabilities, resolveMountedMcpServers } from '@main/ai/agents/builtin/builtinAgentCapabilities'
 import { isPaSchedulingEnabled } from '@main/ai/agents/paScheduleAvailability'
 import { PA_SCHEDULE_DELIVERY_TOOL } from '@main/ai/agents/paScheduleSettlement'
+import { createTrustedTurn, mayDispatchScheduledWork } from '@main/ai/agentSession/paAccess'
 import { buildMcpToolWireId } from '@main/ai/mcp/mcpToolId'
 import { createCoordinatorTools } from '@main/ai/mcp/servers/coordinatorTools'
 import { outboundMediaBudgetFor, upstreamBodyLimit } from '@main/ai/messages/outboundMediaBudget'
@@ -244,6 +246,7 @@ export async function prepareDurableDesktop(
         : 'auto'
     }
     const scheduledNoticeScope = projectRoot ? 'project' : getCoordinatorRootThreadId ? 'global' : 'work'
+    const managed = input.managedSchedule
     const approval = {
       sessionId: input.sessionId,
       workspacePath: cwd,
@@ -267,15 +270,45 @@ export async function prepareDurableDesktop(
           canStageScheduleNotice: (name: string) =>
             name === PA_SCHEDULE_DELIVERY_TOOL && currentPaScheduleNoticeAllowed(scheduledNoticeScope, session.id)
         }),
-      ...(projectRoot && {
-        canDispatchProjectWork: (name: string) => {
-          if (name !== coordinatorToolRuntimeName('dispatch_work')) return false
-          const turn = application.get('AgentSessionRuntimeService').getLiveAssistantMessageId(session.id)
-          const tx = application.get('DbService').getDb()
-          const input = turn && readCoordinatedMaterialDeliveryTx(tx, session.id, turn)
-          return !!input && !!personalAssistantService.readProjectHandoffTx(tx, session.id, input.id)
-        }
-      })
+      ...(managed &&
+        durableRoot &&
+        getCoordinatorRootThreadId && {
+          canDispatchScheduledWork: (name: string) => {
+            const tool =
+              name === coordinatorToolRuntimeName('dispatch_work')
+                ? 'dispatch_work'
+                : name === coordinatorToolRuntimeName('coordinate_project')
+                  ? 'coordinate_project'
+                  : undefined
+            const nativeRoot = durableRoot.getNativeRootThreadId()
+            const active = application.getExisting('AgentSessionRuntimeService')?.inspect(input.sessionId)
+            if (!nativeRoot || !tool || active?.status !== 'active' || !active.assistantMessageId) return false
+            const tx = application.get('DbService').getDb()
+            const run = agentTaskRunService.getManagedTurnRunTx(tx, input.sessionId, active.assistantMessageId)
+            if (!run?.inputMessageId) return false
+            const origin = createTrustedTurn({
+              sessionId: input.sessionId,
+              agentId: input.agentId,
+              contextId: durableRoot.contextId,
+              nativeRoot,
+              turnRef: active.assistantMessageId,
+              sourceRef: run.inputMessageId,
+              headless: true,
+              permission: durableRoot
+            })
+            return origin?.scheduledRun?.id === run.id && mayDispatchScheduledWork(tx, origin, tool)
+          }
+        }),
+      ...(projectRoot &&
+        !managed && {
+          canDispatchProjectWork: (name: string) => {
+            if (name !== coordinatorToolRuntimeName('dispatch_work')) return false
+            const turn = application.get('AgentSessionRuntimeService').getLiveAssistantMessageId(session.id)
+            const tx = application.get('DbService').getDb()
+            const input = turn && readCoordinatedMaterialDeliveryTx(tx, session.id, turn)
+            return !!input && !!personalAssistantService.readProjectHandoffTx(tx, session.id, input.id)
+          }
+        })
     }
     const registry = native.createRegistry()
     if (initializing) {
@@ -456,7 +489,13 @@ export async function prepareDurableDesktop(
         ? PA_OBSERVATION_INSTRUCTIONS
         : waking
           ? 'Read the internal scheduled run status. Reply with Acknowledged. Keep the status in this root.'
-          : prompt.instructions
+          : managed && getCoordinatorRootThreadId
+            ? [
+                prompt.instructions,
+                'For this scheduled request use only verbatim excerpts of the saved instruction and the upload labels shown by list_work.',
+                'For direct work create a new default worker. For project coordination use the one authorized project shown by list_work.'
+              ].join('\n')
+            : prompt.instructions
     }
     // A child that inherits the parent's context answers its parent, not the task run.
     const inheritAgentConfig: AgentChange = {

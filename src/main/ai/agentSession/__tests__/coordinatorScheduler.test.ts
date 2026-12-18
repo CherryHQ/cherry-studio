@@ -28,6 +28,12 @@ describe('pickNext', () => {
     expect(pickNext([timer, result], wait)).toBe(result)
   })
 
+  it('keeps scheduled children and their returns on the scheduled allowance', () => {
+    const child = { ...timer, source: 'scheduled_delivery' as const }
+    expect(pickNext([child, result], wait)).toBe(result)
+    expect(pickNext([child, { ...result, readyAt: 28_000 }], wait)).toBe(child)
+  })
+
   it('lets an older scheduled input run ahead of newer user work', () => {
     const laterResult = { ...result, readyAt: 28000 }
     expect(pickNext([laterResult, timer], wait)).toBe(timer)

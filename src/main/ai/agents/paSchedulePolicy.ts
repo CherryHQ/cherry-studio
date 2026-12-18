@@ -27,7 +27,7 @@ function activeProject(tx: DbOrTx, workspaceId: string) {
 
 function currentWork(tx: DbOrTx, ref: string, authority: string, workspaceId?: string) {
   const work = works.currentTx(tx, ref)
-  if (!work || (workspaceId && work.workspaceId !== workspaceId)) unavailable()
+  if (!work || !works.isPublicTx(tx, work) || (workspaceId && work.workspaceId !== workspaceId)) unavailable()
   const request = works.verifyTx(tx, work, authority, work.sessionId)
   if (!branchContains(tx, work.sessionId, request.replyId ?? work.deliveryId)) unavailable()
   if (
@@ -137,7 +137,7 @@ export function planTargetTx(
   if (input.target && input.target.kind !== 'coordinator')
     return workTarget(tx, origin.sessionId, input.target, owners.workspaceId)
   if (input.execution === 'coordinate')
-    return coordinatorTarget(tx, owners.reportSessionId, input.target?.workspaceId ?? owners.workspaceId)
+    return coordinatorTarget(tx, owners.reportSessionId, input.target ? input.target.workspaceId : owners.workspaceId)
   return undefined
 }
 
@@ -192,7 +192,12 @@ export function assertPaPlanScopeTx(tx: DbOrTx, plan: PaPlan): void {
     if (
       target.targetSessionId !== plan.targetSessionId ||
       target.targetAgentId !== plan.targetAgentId ||
-      (plan.workspaceId && plan.workspaceId !== target.targetWorkspaceId)
+      target.targetWorkspaceId !== plan.targetWorkspaceId ||
+      (plan.workspaceId &&
+        plan.workspaceId !== target.targetWorkspaceId &&
+        (plan.owner !== 'project' ||
+          plan.targetSessionId !== global.mainSessionId ||
+          authority.mainSessionId !== global.mainSessionId))
     )
       unavailable()
   }

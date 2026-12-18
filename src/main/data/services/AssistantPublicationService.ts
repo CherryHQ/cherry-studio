@@ -195,6 +195,7 @@ class AssistantPublicationService {
     if (selection) {
       if (
         !selected ||
+        !works.isPublicTx(tx, selected) ||
         selected.revision !== selection.expectedRevision ||
         (workspaceId !== undefined && workspaceId !== selected.workspaceId)
       )
@@ -331,7 +332,10 @@ class AssistantPublicationService {
       const ownRevision = selected.sourceId === sourceId && revision !== null && selected.revision === revision + 1
       if (workRef !== selected.workRef || (revision !== selected.revision && !ownRevision)) unavailable()
     }
-    for (const row of members) works.verifyTx(tx, row, sessionId, row.sessionId)
+    for (const row of members) {
+      if (!works.isPublicTx(tx, row)) unavailable()
+      works.verifyTx(tx, row, sessionId, row.sessionId)
+    }
     // Anchor a joint response to the same first item regardless of receipt order.
     const work = members[0]
     if (joint) sourceId = joint.sourceId
@@ -529,7 +533,7 @@ class AssistantPublicationService {
   work(workRef: string, workspaceId?: string) {
     const tx = application.get('DbService').getDb()
     const work = works.currentTx(tx, workRef)
-    if (!work) unavailable()
+    if (!work || !works.isPublicTx(tx, work)) unavailable()
     if (workspaceId === undefined) {
       if (work.ownerSessionId !== globalSession(tx)) unavailable()
       return currentCardTx(tx, work, findProjectTx(tx, work.workspaceId)?.workspaceId)

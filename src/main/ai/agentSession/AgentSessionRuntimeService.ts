@@ -17,6 +17,7 @@ import { getAgentSessionHead, readAgentSessionAncestry } from '@data/services/ag
 import { agentSessionService } from '@data/services/AgentSessionService'
 import { agentTaskRunService } from '@data/services/AgentTaskRunService'
 import type { SourceSnapshot } from '@data/services/AiUsageRecordService'
+import { assistantWorkService } from '@data/services/AssistantWorkService'
 import { hasRunningCoordinatedDeliveryTx, isManagedSessionTx } from '@data/services/coordinatedMessageVisibility'
 import { requireManagedScheduleContextTx } from '@data/services/managedScheduleContext'
 import { modelService } from '@data/services/ModelService'
@@ -1321,7 +1322,7 @@ export class AgentSessionRuntimeService extends BaseService {
     const attribution = (entry.usageAttribution ??= new AgentSessionUsageAttribution())
     const correlation = responseId ?? turn?.turnId
     if (turn && correlation && !responseId) this.bindUsage(entry, correlation, turn)
-    const privateRun = turn?.managedScheduleRunId || this.currentConnection(entry)?.managedSchedule
+    const privateRun = this.privateModelDiagnostics(entry, turn)
     return {
       agentSessionId: sessionId,
       ...(!privateRun && { traceContext: this.sessionTraceContext(entry, turn?.modelId) }),
@@ -1340,6 +1341,22 @@ export class AgentSessionRuntimeService extends BaseService {
         (entry.messageSnapshot ? null : this.captureUsageSource(entry.agentId)),
       ...(correlation ? { recordInvocation: attribution.capture(correlation) } : {})
     }
+  }
+
+  requiresPrivateModelDiagnostics(sessionId: string, contextId: string): boolean {
+    const entry = this.entryForContext(sessionId, contextId)
+    return !!entry && this.privateModelDiagnostics(entry, getAgentSessionRuntimeNativeTurn(entry.runtimeState))
+  }
+
+  private privateModelDiagnostics(entry: AgentSessionRuntimeEntry, turn?: AgentSessionRun): boolean {
+    const connection = this.currentConnection(entry)
+    if (turn?.managedScheduleRunId || connection?.managedSchedule) return true
+    if (entry.agentType !== 'pi-durable') return false
+    const tx = application.get('DbService').getDb()
+    return (
+      (!!turn?.userMessage && assistantWorkService.isScheduledDeliveryMessageTx(tx, turn.userMessage)) ||
+      assistantWorkService.hasScheduledDeliveryHistoryTx(tx, entry.sessionId, entry.branchHead, connection?.contextId)
+    )
   }
 
   private bindUsage(entry: AgentSessionRuntimeEntry, responseId: string, turn: AgentSessionRun): void {
@@ -5716,7 +5733,7 @@ export class AgentSessionRuntimeService extends BaseService {
 
   private async refreshTurnTraceContext(entry: AgentSessionRuntimeEntry, turn: AgentSessionRun): Promise<void> {
     if (!this.isCurrentEntry(entry) || this.currentTurn(entry) !== turn || !this.isTurnLive(entry, turn)) return
-    if (turn.managedScheduleRunId) return
+    if (this.privateModelDiagnostics(entry, turn)) return
     const traceContext = this.sessionTraceContext(entry, turn.modelId)
     if (traceContext) await this.currentConnection(entry)?.refreshTraceContext?.(traceContext)
   }
@@ -5940,7 +5957,8 @@ export class AgentSessionRuntimeService extends BaseService {
         else this.saveReply(entry, turn)
       }
       if (getAgentSessionRuntimeReply(entry.runtimeState, turn)?.delivery.kind !== 'unopened') return
-      if (!turn.managedScheduleRunId) rootSpan = this.startRuntimeRootSpan(entry, turn.modelId)
+      const privateDiagnostics = this.privateModelDiagnostics(entry, turn)
+      if (!privateDiagnostics) rootSpan = this.startRuntimeRootSpan(entry, turn.modelId)
       await this.refreshTurnTraceContext(entry, turn)
       if (
         !this.isCurrentEntry(entry) ||
@@ -5977,7 +5995,7 @@ export class AgentSessionRuntimeService extends BaseService {
           trigger: 'submit-message',
           messageId: turn.runId,
           messages,
-          ...(turn.managedScheduleRunId && { requestOptions: { privateDiagnostics: true } }),
+          ...(privateDiagnostics && { requestOptions: { privateDiagnostics: true } }),
           reasoningEffort: turn.reasoningEffort,
           serviceTier: turn.serviceTier,
           ...(turn.fastMode ? { fastMode: true } : {}),

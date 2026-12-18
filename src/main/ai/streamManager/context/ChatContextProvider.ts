@@ -13,6 +13,7 @@ import type { CherryUIMessage, MessageRuntimeTiming } from '@shared/data/types/m
 import type { ServiceTierSelection } from '@shared/data/types/model'
 import type { ReasoningEffortOption } from '@shared/types/aiSdk'
 
+import type { AsInProcess } from '../../AiService'
 import type { AiStreamRequest } from '../../types'
 import type { StreamLifecycle } from '../lifecycle/StreamLifecycle'
 import type { StreamListener } from '../types'
@@ -33,7 +34,7 @@ export interface PreparedDispatch {
   topicId: string
   models: ReadonlyArray<{
     modelId: ExecutionId
-    request: AiStreamRequest
+    request: AsInProcess<AiStreamRequest>
     runtimeTimingSeed?: MessageRuntimeTiming
     /** Renderer readers must not seed this execution from cached anchor parts. */
     seedFromEmpty?: boolean

@@ -354,6 +354,13 @@ tools within their allowed roots without a card. The same applies to mounted
 external MCP tools with Auto Approve enabled. Tools in `disabledAutoApproveTools`
 require manual approval (`prompt`). Unattended turns block these calls both
 directly and through `codemode`, except in Full Access (`bypassPermissions`).
+For a scheduled Personal Assistant coordinator, Main authorizes
+`dispatch_work` only for a fresh built-in worker. The global coordinator
+can use `coordinate_project` for its authorized project. Initialization
+and status wakes cannot dispatch. The private review can stage a local
+notice after validating the original plan. These checks grant no
+additional file or channel permissions.
+
 An external `filesystem` server can write or delete within its own `baseDir` as
 checked by `validatePath`. Pi's native roots do not constrain that server. Use
 `disabledTools` to prevent the Agent from calling a tool.

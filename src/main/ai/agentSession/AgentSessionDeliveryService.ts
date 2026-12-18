@@ -481,7 +481,7 @@ export class AgentSessionDeliveryService extends BaseService {
       try {
         persisted = application.get('DbService').withWriteTx((tx) => {
           const selected = coordinatorService.nextBackgroundInputTx(tx, current.sessionId, current)
-          if (selected && selected.source !== 'user_work') {
+          if (selected && selected.source !== 'user_work' && selected.source !== 'scheduled_delivery') {
             if (selected.source === 'schedule') this.pendingKicks.add(current.sessionId)
             throw new DeliveryClaimLostError('Another input has priority')
           }

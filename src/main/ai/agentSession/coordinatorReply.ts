@@ -49,6 +49,7 @@ function candidatesTx(tx: DbOrTx, origin: TrustedTurn, closed = false) {
   const global = pa.getGlobalBindingTx(tx)
   const source = pa.projectTurnTx(tx, origin.sessionId, origin.sourceRef, origin.turnRef)
   if (!global || !source) return []
+  const sharedChoices = source.mode === 'active' && workService.isPublicTx(tx, source.parent)
   return tx
     .select({ work: works, obligation: assignments })
     .from(assignments)
@@ -69,7 +70,7 @@ function candidatesTx(tx: DbOrTx, origin: TrustedTurn, closed = false) {
     .all()
     .flatMap(({ work, obligation }) => {
       const same = source.parent.deliveryId === work.deliveryId
-      if (source.mode !== 'active' && !same) return []
+      if (!same && (!sharedChoices || !workService.isPublicTx(tx, work))) return []
       if (
         !obligation.outcome &&
         (obligation.needsReview ||
@@ -203,7 +204,13 @@ function reportTx(
     }
   }
   const files = origin && input.attachments ? returnFilesTx(tx, origin, work, input.attachments) : []
-  const parentId = messages.branchTip(work.ownerSessionId, obligation.replyAnchor, tx)
+  const parentId = messages.coordinatorReceiptParentTx(
+    tx,
+    work.ownerSessionId,
+    obligation.replyAnchor,
+    startId,
+    work.sessionId
+  )
   const notice = messages.acceptCoordinatorNoticeTx(tx, {
     senderAgentId: work.agentId,
     senderSessionId: work.sessionId,
@@ -257,6 +264,21 @@ export async function replyToParent(origin: TrustedTurn, input: ParentReply): Pr
     return reportTx(tx, match.work, match.obligation, origin.sourceRef, origin.turnRef, input, origin)
   })
   return publish(report)
+}
+
+/** Private obligations have no public review card. Close an unresolvable one at its original private anchor. */
+export function closeExpiredScheduleAssignmentTx(
+  tx: DbOrTx,
+  work: AssistantWorkRow,
+  assignment: AssistantAssignmentRow
+) {
+  if (!workService.isScheduledDeliveryTx(tx, work.deliveryId) || assignment.deliveryId !== work.deliveryId)
+    unavailable()
+  return reportTx(tx, work, assignment, work.deliveryId, work.deliveryId, {
+    final: true,
+    outcome: 'cancelled',
+    message: 'The scheduled assignment could no longer be verified.'
+  })
 }
 
 export function closeCancelledAssignment(origin: TrustedTurn, work: AssistantWorkRow) {

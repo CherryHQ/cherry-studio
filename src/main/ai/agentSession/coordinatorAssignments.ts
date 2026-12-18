@@ -29,7 +29,7 @@ import {
 } from './coordinatorDispatch'
 import { assertMaterialReader } from './coordinatorMaterialAccess'
 import { selectedProjectTx } from './coordinatorProjects'
-import { assertCoordinatorTurn, type TrustedTurn } from './paAccess'
+import { assertCoordinatorTurn, assertScheduledDispatchTx, type TrustedTurn } from './paAccess'
 
 export { readJointWorkTx } from '@data/services/assistantAssignments'
 
@@ -93,7 +93,18 @@ function intent(origin: TrustedTurn, input: CoordinateProjectInput) {
     selection,
     input.group?.items
   ])
+  function assertScope(tx: DbOrTx) {
+    if (pa.getGlobalBindingTx(tx)?.mainSessionId !== origin.sessionId) conflict()
+    if (origin.scheduledRun) {
+      const { plan } = assertScheduledDispatchTx(tx, origin)
+      if (plan.workspaceId !== project || workRef !== undefined || expectedRevision !== undefined) conflict()
+      return
+    }
+    const scope = selectedProjectTx(tx, origin)
+    if (scope && scope !== project) conflict()
+  }
   function existing(tx: DbOrTx) {
+    if (origin.scheduledRun) assertScope(tx)
     const row = works.findIntentTx(tx, origin.sessionId, origin.sourceRef, item)
     if (!row) return
     if (row.fingerprint !== fingerprint || !readAssignmentTx(tx, row.deliveryId)) conflict()
@@ -101,9 +112,7 @@ function intent(origin: TrustedTurn, input: CoordinateProjectInput) {
     return row
   }
   function check(tx: DbOrTx) {
-    if (pa.getGlobalBindingTx(tx)?.mainSessionId !== origin.sessionId) conflict()
-    const scope = selectedProjectTx(tx, origin)
-    if (scope && scope !== project) conflict()
+    assertScope(tx)
     assertProjectWorkAllowedTx(tx, project)
     assertSelectedWork(tx, origin, workRef, expectedRevision)
     const prior = workRef ? works.currentTx(tx, workRef) : undefined
@@ -123,7 +132,7 @@ function intent(origin: TrustedTurn, input: CoordinateProjectInput) {
 }
 
 function assertAvailable(origin: TrustedTurn) {
-  assertCoordinatorTurn(origin, { interactiveOnly: true })
+  assertCoordinatorTurn(origin, { interactiveOnly: !origin.scheduledRun })
   if (
     application.get('AgentSessionDeliveryService').isWriteQuiesced ||
     application.get('AiStreamManager').isWriteQuiesced
@@ -256,6 +265,7 @@ export async function transferWork(
   expectedRevision: number,
   targetSessionId: string
 ): Promise<WorkReceipt> {
+  if (origin.scheduledRun) conflict()
   assertAvailable(origin)
   const tx = application.get('DbService').getDb()
   const excerpts = readMaterialSourcePartsTx(tx, origin).flatMap((part) =>

@@ -139,11 +139,12 @@ export function verifyMaterialWorkTx(tx: DbOrTx, work: AssistantWorkRow): void {
   const request = assistantWorkService.verifyTx(tx, work, work.ownerSessionId, work.sessionId)
   const binding = personalAssistantService.getCoordinatorBindingTx(tx, work.ownerSessionId)
   const parent = readAssignmentTx(tx, work.parentDeliveryId ?? work.deliveryId)
+  const scheduled = personalAssistantService.assertScheduledWorkTx(tx, work)
   if (parent?.outcome === 'cancelled') throw unavailableMaterial()
   if (
     binding?.mainSessionId !== work.ownerSessionId ||
     binding.agentId !== request.envelope.sender.agentId ||
-    (binding.workspaceId && (work.workspaceId !== binding.workspaceId || !work.parentDeliveryId))
+    (binding.workspaceId && (work.workspaceId !== binding.workspaceId || (!work.parentDeliveryId && !scheduled)))
   )
     throw unavailableMaterial()
 }

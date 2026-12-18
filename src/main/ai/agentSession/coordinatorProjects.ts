@@ -7,7 +7,7 @@ import { personalAssistantService as pa } from '@data/services/PersonalAssistant
 import { DataApiErrorFactory } from '@shared/data/api/errors'
 import type { CreateManagedProject, ProjectScope } from '@shared/data/api/schemas/personalAssistant'
 
-import { assertCoordinatorTurn, type TrustedTurn } from './paAccess'
+import { assertCoordinatorTurn, readScheduledCoordinateTx, type TrustedTurn } from './paAccess'
 
 /** A project selected for this one input never changes the global conversation's identity. */
 export function selectedProjectTx(tx: DbOrTx, origin: Pick<TrustedTurn, 'sessionId' | 'sourceRef'>) {
@@ -22,7 +22,11 @@ export function selectedProjectTx(tx: DbOrTx, origin: Pick<TrustedTurn, 'session
 /** Look up authorized work at the time of the decision, without copying other conversations. */
 export function readProjectBrief(origin: TrustedTurn, workspaceId: string) {
   assertCoordinatorTurn(origin)
-  const selected = selectedProjectTx(application.get('DbService').getDb(), origin)
+  const tx = application.get('DbService').getDb()
+  const selected = origin.scheduledRun
+    ? readScheduledCoordinateTx(tx, origin).plan.workspaceId
+    : selectedProjectTx(tx, origin)
+  if (origin.scheduledRun && selected !== workspaceId) throw DataApiErrorFactory.notFound('Project')
   const scope = pa.resolveProject(workspaceId)
   if (
     (selected !== undefined && selected !== workspaceId) ||

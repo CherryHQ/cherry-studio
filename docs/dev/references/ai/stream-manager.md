@@ -106,6 +106,12 @@ boundary discards inherited subscribers. The
 [public conversation](./agent-session-runtime.md#public-responses-and-work-cards)
 has its own data change signals.
 
+Main also sets `privateDiagnostics` for managed plan turns and for
+Pi requests that can replay scheduled deliveries. Each model request
+checks its retained context, including on a reused binding. This suppresses
+prompt tracing, HTTP content capture and raw provider errors while
+preserving usage accounting. Only Main can set this request option.
+
 ### Channel selection rule
 
 Choose by **consumer / producer fanout**:

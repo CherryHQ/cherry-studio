@@ -269,7 +269,8 @@ export async function holdOrRetireScheduleInput(input: RecoveredScheduleInput): 
   if (state === 'ready') return false
   if (state === 'gone') return true
   const bound = messages.inputBinding(sessionId, inputMessageId)
-  if (bound) await runtime.recoverPendingReplies({ sessionId, runId: assistantMessageId })
+  if (bound && agentTaskRunService.getManagedRunTx(db.getDb(), runId)?.reasonCode !== 'awaiting-work')
+    await runtime.recoverPendingReplies({ sessionId, runId: assistantMessageId })
   if (
     state === 'paused' ||
     runtime.isSessionBusy(sessionId) ||
@@ -292,8 +293,8 @@ export async function holdOrRetireScheduleInput(input: RecoveredScheduleInput): 
         )
       )
       .run()
-    if (input.wake || !closed.changes) return
     const run = agentTaskRunService.getManagedRunTx(tx, runId)!
+    if (input.wake || (!closed.changes && run.reasonCode !== 'awaiting-work')) return
     const unknown = Boolean(bound || run.executionStartedAt !== null)
     agentTaskRunService.finishManagedRunTx(
       tx,

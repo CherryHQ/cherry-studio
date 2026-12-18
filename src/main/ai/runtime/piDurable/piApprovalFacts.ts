@@ -40,6 +40,7 @@ export interface PiApprovalContext {
   nonBypassableApprovalTools: ReadonlySet<string>
   delegationTools: ReadonlySet<string>
   canDispatchProjectWork?(name: string): boolean
+  canDispatchScheduledWork?(name: string): boolean
   canStageScheduleNotice?(name: string): boolean
   canUseScheduleObservation?(): boolean
   builtinRole?: string
@@ -121,13 +122,15 @@ export async function readPiApprovalFacts(
   const externalMcpApproval = ctx.getExternalMcpApproval?.(name)
   const isNativeFileTool = category === 'read' || category === 'edit'
   const mcpApprovalRequired = externalMcpApproval === 'prompt'
-  const projectDispatch =
+  const canDispatchHeadless =
     !call.fromSubagent &&
     interaction.currentTurn === 'headless' &&
     interaction.userResponse === 'unavailable' &&
     !interaction.readonlyEventTurn &&
-    !disabledProjectTarget(input) &&
-    ctx.canDispatchProjectWork?.(name) === true
+    !disabledProjectTarget(input)
+  const projectDispatch = canDispatchHeadless && ctx.canDispatchProjectWork?.(name) === true
+  const scheduledDispatch =
+    canDispatchHeadless && input.work === undefined && ctx.canDispatchScheduledWork?.(name) === true
   const planLocalNotice =
     !call.fromSubagent &&
     interaction.currentTurn === 'headless' &&
@@ -136,6 +139,7 @@ export async function readPiApprovalFacts(
   const allowUnattended =
     planLocalNotice ||
     projectDispatch ||
+    scheduledDispatch ||
     (headlessToolsAuthorized && (externalMcpApproval === 'auto' || isNativeFileTool))
   const terminal =
     name === 'terminal_send' && typeof input.terminal_id === 'string'
@@ -266,7 +270,7 @@ export async function readPiApprovalFacts(
           }
         }
       : {}),
-    ...(ctx.delegationTools.has(name) && !projectDispatch
+    ...(ctx.delegationTools.has(name) && !projectDispatch && !scheduledDispatch
       ? {
           delegation:
             interaction.currentTurn === 'headless' || interaction.userResponse === 'unavailable'

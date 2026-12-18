@@ -300,6 +300,16 @@ describe('Personal Assistant schedule policy', () => {
     const card = service.savePlan(scoped, params)
     expect([global.owner, card.owner, work.owner]).toEqual(['global', 'project', 'work'])
     expect(readPaPlan(jobScheduleService.getById(card.id)!.metadata)?.targetSessionId).toBe(local.mainSessionId)
+    const delegated = service.savePlan(scoped, { ...params, item: 3, target: { kind: 'coordinator' } })
+    expect(readPaPlan(jobScheduleService.getById(delegated.id)!.metadata)).toMatchObject({
+      ownerSessionId: local.mainSessionId,
+      workspaceId: ws.id,
+      targetSessionId: host.sessionId,
+      reportSessionId: host.sessionId
+    })
+    expect(() =>
+      service.savePlan(scoped, { ...params, item: 4, target: { kind: 'coordinator', workspaceId: foreign.id } })
+    ).toThrow()
     expect(() => service.savePlan(scoped, { ...params, item: 2, workspaceId: foreign.id })).toThrow()
 
     const sessionIds = () => dbh.db.select({ id: agentSessionTable.id }).from(agentSessionTable).all()

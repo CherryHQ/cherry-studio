@@ -1,4 +1,4 @@
-import { and, desc, eq, gt, isNull, notExists } from 'drizzle-orm'
+import { and, desc, eq, gt, inArray, isNull, notExists, or, sql } from 'drizzle-orm'
 import { alias } from 'drizzle-orm/sqlite-core'
 import { v4 as uuidv4 } from 'uuid'
 
@@ -18,14 +18,18 @@ import {
 import type { DbOrTx } from '@data/db/types'
 import { BUILTIN_AGENT_ROLE } from '@shared/ai/builtinAgent'
 import { DataApiErrorFactory } from '@shared/data/api/errors'
+import type { AgentSessionMessageEntity } from '@shared/data/api/schemas/agentSessionMessages'
 
 import { agentProviderService } from './AgentProviderService'
-import { getAgentSessionHead } from './agentSessionMessageTree'
+import { agentSessionPathIds, getAgentSessionHead } from './agentSessionMessageTree'
 import { agentTaskConversationService } from './AgentTaskConversationService'
 import { agentWorkspaceEnvironmentService } from './AgentWorkspaceEnvironmentService'
 import { admitItemTx, readAssignmentTx, verifyAssignmentHolderTx } from './assistantAssignments'
+import { coordinatedDeliverySql } from './coordinatedMessageVisibility'
 
 const newer = alias(works, 'newer')
+const parentWork = alias(works, 'summary_parent')
+const workSource = alias(messages, 'summary_origin')
 
 function sameTarget(
   a: Pick<AssistantWorkRow, 'agentId' | 'workspaceId' | 'environmentId'>,
@@ -219,7 +223,79 @@ class AssistantWorkService {
     return { ...request, envelope: request.envelope }
   }
 
-  listCurrent(owner: string, db: DbOrTx = application.get('DbService').getDb(), workspaceId?: string) {
+  private originTx(tx: DbOrTx, work: AssistantWorkRow) {
+    const root = work.parentDeliveryId ? this.byDeliveryTx(tx, work.parentDeliveryId) : work
+    if (!root || root.parentDeliveryId) return
+    return tx
+      .select({ scheduled: sql<number>`json_type(${messages.data},'$.managedScheduleRunId') IS NOT NULL` })
+      .from(messages)
+      .where(and(eq(messages.id, root.sourceId), eq(messages.sessionId, root.ownerSessionId)))
+      .get()
+  }
+
+  isPublicTx(tx: DbOrTx, work: AssistantWorkRow): boolean {
+    return this.originTx(tx, work)?.scheduled === 0
+  }
+
+  isScheduledDeliveryTx(tx: DbOrTx, requestId: string): boolean {
+    const work = this.byDeliveryTx(tx, requestId)
+    return !!work && this.originTx(tx, work)?.scheduled === 1
+  }
+
+  isScheduledDeliveryMessageTx(tx: DbOrTx, { id, delivery }: Pick<AgentSessionMessageEntity, 'id' | 'delivery'>) {
+    return (
+      delivery?.coordinated === true &&
+      this.isScheduledDeliveryTx(tx, delivery.projectEvent?.startId ?? delivery.inReplyTo ?? id)
+    )
+  }
+
+  /** Native context ownership protects a retained or compacted delivery even if it is off the selected product path. */
+  hasScheduledDeliveryHistoryTx(tx: DbOrTx, sessionId: string, branchHead?: string, contextId?: string): boolean {
+    if (!branchHead && !contextId) return false
+    return Boolean(
+      tx
+        .select({ id: messages.id })
+        .from(messages)
+        .innerJoin(
+          works,
+          eq(
+            works.deliveryId,
+            sql`coalesce(${messages.deliveryInReplyTo},${messages.delivery} ->> '$.projectEvent.startId',${messages.id})`
+          )
+        )
+        .leftJoin(parentWork, eq(parentWork.deliveryId, works.parentDeliveryId))
+        .innerJoin(
+          workSource,
+          and(
+            eq(workSource.id, sql`coalesce(${parentWork.sourceId},${works.sourceId})`),
+            eq(workSource.sessionId, sql`coalesce(${parentWork.ownerSessionId},${works.ownerSessionId})`),
+            sql`json_type(${workSource.data},'$.managedScheduleRunId') IS NOT NULL`
+          )
+        )
+        .where(
+          and(
+            eq(messages.sessionId, sessionId),
+            eq(messages.role, 'user'),
+            coordinatedDeliverySql(messages.delivery),
+            or(
+              branchHead
+                ? inArray(messages.id, agentSessionPathIds(sessionId, branchHead, { stopAtContextBoundary: true }))
+                : undefined,
+              contextId ? eq(messages.inputContextId, contextId) : undefined
+            )
+          )
+        )
+        .limit(1)
+        .get()
+    )
+  }
+
+  listCurrent(
+    owner: string,
+    db: DbOrTx = application.get('DbService').getDb(),
+    workspaceId?: string,
+    scheduled?: { sourceId: string; parentDeliveryId?: string }
+  ) {
     return db
       .select({
         work: works,
@@ -228,6 +304,26 @@ class AssistantWorkService {
         projectId: projects.workspaceId
       })
       .from(works)
+      .leftJoin(parentWork, eq(parentWork.deliveryId, works.parentDeliveryId))
+      .innerJoin(
+        workSource,
+        and(
+          eq(
+            workSource.id,
+            sql`CASE WHEN ${works.parentDeliveryId} IS NULL THEN ${works.sourceId} ELSE ${parentWork.sourceId} END`
+          ),
+          eq(workSource.sessionId, sql`coalesce(${parentWork.ownerSessionId},${works.ownerSessionId})`),
+          scheduled
+            ? and(
+                eq(workSource.id, scheduled.sourceId),
+                sql`json_type(${workSource.data},'$.managedScheduleRunId') = 'text'`,
+                scheduled.parentDeliveryId
+                  ? eq(works.parentDeliveryId, scheduled.parentDeliveryId)
+                  : isNull(works.parentDeliveryId)
+              )
+            : sql`json_type(${workSource.data},'$.managedScheduleRunId') IS NULL`
+        )
+      )
       .leftJoin(projects, eq(projects.workspaceId, works.workspaceId))
       .leftJoin(messages, and(eq(messages.id, works.deliveryId), eq(messages.sessionId, works.sessionId)))
       .where(

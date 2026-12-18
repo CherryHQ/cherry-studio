@@ -1,6 +1,6 @@
 export interface Candidate {
   readonly ref: string
-  readonly source: 'user' | 'user_work' | 'schedule'
+  readonly source: 'user' | 'user_work' | 'schedule' | 'scheduled_delivery'
   readonly wake?: true
   readonly readyAt: number
   readonly order: number
@@ -25,7 +25,8 @@ export function pickNext(eligible: readonly Candidate[], waitMs: WaitMs): Candid
       continue
     }
 
-    const deadline = candidate.readyAt + waitMs[candidate.source]
+    const deadline =
+      candidate.readyAt + waitMs[candidate.source === 'scheduled_delivery' ? 'schedule' : candidate.source]
     if (
       !nextBackground ||
       deadline < nextDeadline ||

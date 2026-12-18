@@ -5,6 +5,7 @@ import type { DbOrTx } from '@data/db/types'
 import { assistantPublicationService as publications } from '@data/services/AssistantPublicationService'
 import { assistantWorkService } from '@data/services/AssistantWorkService'
 import { personalAssistantService } from '@data/services/PersonalAssistantService'
+import { isPaSchedulingEnabled } from '@main/ai/agents/paScheduleAvailability'
 import { extractAgentSessionId, isAgentSessionTopic } from '@shared/ai/agentSessionTopic'
 import { DataApiErrorFactory, ErrorCode, isDataApiError } from '@shared/data/api/errors'
 
@@ -159,6 +160,7 @@ export function createTrustedTurn<Permission extends object>(
   const scheduled = headless
     ? readScheduledTurnTx(application.get('DbService').getDb(), sessionId, sourceRef, turnRef)
     : null
+  if (source.data.managedScheduleRunId && source.data.managedScheduleRunId !== scheduled?.run.id) return undefined
   try {
     if (scheduled) {
       const { execution, targetAgentId } = scheduled.plan
@@ -207,7 +209,10 @@ export function createTrustedTurn<Permission extends object>(
       return undefined
     }
   } catch (error) {
-    if (isDataApiError(error) && (error.code === ErrorCode.NOT_FOUND || error.code === ErrorCode.CONFLICT))
+    if (
+      isDataApiError(error) &&
+      [ErrorCode.NOT_FOUND, ErrorCode.CONFLICT, ErrorCode.RESOURCE_LOCKED].some((code) => code === error.code)
+    )
       return undefined
     throw error
   }
@@ -267,4 +272,36 @@ export function assertCoordinatorTurn(turn: TrustedTurn, options?: { interactive
       (turn.scheduledRun.execution !== 'coordinate' || turn.scheduledRun.operationKind === 'initialize'))
   )
     throw DataApiErrorFactory.notFound('Coordinator turn')
+}
+
+/** Recheck the immutable native-turn evidence against the current persisted schedule authorization. */
+export function readScheduledCoordinateTx(tx: DbOrTx, origin: TrustedTurn) {
+  if (!origin.scheduledRun || !isPaSchedulingEnabled()) throw DataApiErrorFactory.notFound('Scheduled coordinator')
+  assertCoordinatorTurn(origin)
+  const source = personalAssistantService.readScheduledWorkSourceTx(tx, origin.sessionId, origin.sourceRef)
+  if (!source || source.run.id !== origin.scheduledRun.id || source.run.assistantMessageId !== origin.turnRef)
+    throw DataApiErrorFactory.notFound('Scheduled coordinator')
+  return source
+}
+
+export function assertScheduledDispatchTx(tx: DbOrTx, origin: TrustedTurn) {
+  const source = readScheduledCoordinateTx(tx, origin)
+  if (source.run.reasonCode === 'awaiting-work' || source.run.reasonCode === 'reviewing-work')
+    throw DataApiErrorFactory.resourceLocked('Schedule', source.run.taskId, 'paused dispatch')
+  return source
+}
+
+export function mayDispatchScheduledWork(tx: DbOrTx, origin: TrustedTurn, tool: string): boolean {
+  if (tool !== 'dispatch_work' && tool !== 'coordinate_project') return false
+  try {
+    const { plan } = assertScheduledDispatchTx(tx, origin)
+    return (
+      tool === 'dispatch_work' ||
+      (plan.workspaceId !== undefined &&
+        personalAssistantService.getGlobalBindingTx(tx)?.mainSessionId === origin.sessionId)
+    )
+  } catch (error) {
+    if (isDataApiError(error)) return false
+    throw error
+  }
 }

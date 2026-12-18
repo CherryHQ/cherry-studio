@@ -2,16 +2,22 @@ import { randomUUID } from 'node:crypto'
 
 import { and, eq, isNull, sql } from 'drizzle-orm'
 
+import { application } from '@application'
 import {
   agentSessionContextTable as contexts,
   type AgentSessionContextRow,
   type ManagedScheduleScope
 } from '@data/db/schemas/agentSessionContext'
 import { agentSessionMessageTable as messages } from '@data/db/schemas/agentSessionMessage'
+import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
+import { assistantWorkTable as works } from '@data/db/schemas/personalAssistant'
 import type { DbOrTx } from '@data/db/types'
 import { agentSessionContextService } from '@data/services/AgentSessionContextService'
 import { ensureAgentSessionRootTx } from '@data/services/agentSessionMessageTree'
+import { agentTaskRunService } from '@data/services/AgentTaskRunService'
+import { jobScheduleService } from '@data/services/JobScheduleService'
 import { DataApiErrorFactory } from '@shared/data/api/errors'
+import { readPaPlan } from '@shared/data/api/schemas/paSchedules'
 
 export { isManagedScheduleContext, type ManagedScheduleScope } from '@data/db/schemas/agentSessionContext'
 
@@ -63,7 +69,8 @@ function privateTipTx(tx: DbOrTx, sessionId: string, contextId: string) {
       and(
         eq(messages.sessionId, sessionId),
         eq(messages.contextId, contextId),
-        sql`NOT EXISTS (SELECT 1 FROM agent_session_message child WHERE child.session_id = ${sessionId} AND child.parent_id = ${messages.id})`
+        isNull(messages.delivery),
+        sql`NOT EXISTS (SELECT 1 FROM agent_session_message child WHERE child.session_id = ${sessionId} AND child.parent_id = ${messages.id} AND child.delivery IS NULL)`
       )
     )
     .limit(2)
@@ -143,4 +150,143 @@ export function assertStoredSchedulePairTx(
 
 export function retireManagedScheduleContextsTx(tx: DbOrTx, sessionId: string, taskId?: string) {
   agentSessionContextService.retireManagedScheduleContextsTx(tx, sessionId, taskId)
+}
+
+type ScheduleRoute =
+  | { kind: 'dispatch'; workspaceId: string; purpose: 'coordinator' | 'worker' | 'ordinary' }
+  | { kind: 'review' | 'receipt'; deliveryId: string; peerSessionId: string }
+
+/** A receipt may outlive the plan. Only its original delivery can still append to that private turn. */
+export function managedCoordinatorAnchorTx(tx: DbOrTx, sessionId: string, anchorId: string, route: ScheduleRoute) {
+  const anchor = tx
+    .select()
+    .from(messages)
+    .where(and(eq(messages.id, anchorId), eq(messages.sessionId, sessionId)))
+    .get()
+  if (!anchor) unavailable()
+  const runId = anchor.data.managedScheduleRunId
+  const original =
+    route.kind === 'dispatch'
+      ? undefined
+      : tx
+          .select({ work: works, start: messages })
+          .from(works)
+          .innerJoin(messages, eq(messages.id, works.deliveryId))
+          .where(eq(works.deliveryId, route.deliveryId))
+          .get()
+  if (!runId) {
+    if (anchor.contextId && agentSessionContextService.contextTx(tx, anchor.contextId).projectionState?.managedSchedule)
+      unavailable()
+    if (
+      original &&
+      tx
+        .select({ id: messages.id })
+        .from(messages)
+        .where(
+          and(
+            eq(messages.id, original.work.sourceId),
+            eq(messages.sessionId, sessionId),
+            sql`json_type(${messages.data},'$.managedScheduleRunId') IS NOT NULL`
+          )
+        )
+        .get()
+    )
+      unavailable()
+    return
+  }
+  const run = agentTaskRunService.getManagedRunTx(tx, runId)
+  if (
+    !run ||
+    run.targetSessionId !== sessionId ||
+    run.assistantMessageId !== anchor.id ||
+    !run.inputMessageId ||
+    run.executionStartedAt === null ||
+    run.operationKind === 'initialize' ||
+    anchor.role !== 'assistant' ||
+    anchor.parentId !== run.inputMessageId ||
+    !anchor.data.coordinatedWork ||
+    !anchor.contextId ||
+    anchor.delivery ||
+    anchor.inputContextId
+  )
+    unavailable()
+  const root = agentSessionContextService.contextTx(tx, anchor.contextId)
+  const marker = root.projectionState?.managedSchedule
+  const input = tx
+    .select()
+    .from(messages)
+    .where(and(eq(messages.id, run.inputMessageId), eq(messages.sessionId, sessionId)))
+    .get()
+  if (
+    marker?.v !== 1 ||
+    marker.taskId !== run.taskId ||
+    marker.planRevision !== run.planRevision ||
+    root.sessionId !== sessionId ||
+    root.runtimeKind !== 'pi-durable' ||
+    root.parentContextId ||
+    !root.nativeThreadId ||
+    !input ||
+    input.role !== 'user' ||
+    input.status !== 'success' ||
+    input.delivery ||
+    input.replyId !== anchorId ||
+    input.contextId !== root.id ||
+    input.inputContextId !== root.id ||
+    input.data.managedScheduleRunId !== run.id ||
+    !input.data.coordinatedWork
+  )
+    unavailable()
+  if (route.kind !== 'dispatch') {
+    const envelope = original?.start.delivery
+    if (
+      !original ||
+      original.work.sourceId !== input.id ||
+      original.work.ownerSessionId !== sessionId ||
+      original.work.sessionId !== route.peerSessionId ||
+      original.work.sessionId !== original.start.sessionId ||
+      original.start.role !== 'user' ||
+      original.start.data.deliveryReplyAnchor !== anchorId ||
+      original.start.deliverySenderSessionId !== sessionId ||
+      original.start.deliveryInReplyTo !== null ||
+      !envelope?.coordinated ||
+      envelope.projectEvent ||
+      envelope.scheduledRun ||
+      envelope.delegation ||
+      envelope.sender.agentId !== run.agentId ||
+      envelope.sender.sessionId !== sessionId ||
+      envelope.receiver.sessionId !== original.work.sessionId ||
+      envelope.receiver.agentId !== original.work.agentId
+    )
+      unavailable()
+  }
+  if (route.kind !== 'receipt') {
+    const jobs = application.getExisting('AgentJobsService')
+    const task = jobScheduleService.getByIdTx(tx, run.taskId)
+    const plan = task && readPaPlan(task.metadata)
+    if (
+      !jobs?.isPaSchedulingEnabled() ||
+      run.status !== 'running' ||
+      plan?.execution !== 'coordinate' ||
+      root.status !== 'active' ||
+      (route.kind === 'dispatch' && anchor.status !== 'pending')
+    )
+      unavailable()
+    if (route.kind === 'dispatch') {
+      if (run.reasonCode === 'reviewing-work' || run.reasonCode === 'awaiting-work') unavailable()
+      if (plan.workspaceId) {
+        if (route.workspaceId !== plan.workspaceId) unavailable()
+      } else if (
+        route.purpose !== 'worker' ||
+        !tx
+          .select({ id: agentWorkspaceTable.id })
+          .from(agentWorkspaceTable)
+          .where(and(eq(agentWorkspaceTable.id, route.workspaceId), eq(agentWorkspaceTable.type, 'system')))
+          .get()
+      )
+        unavailable()
+    }
+    const scope = jobs.requireScheduledScopeTx(tx, sessionId, runId)
+    if (requireManagedScheduleContextTx(tx, sessionId, scope, input.id, anchorId).id !== root.id) unavailable()
+  }
+  return { parentId: anchorId, contextId: root.id, managedScheduleRunId: runId }
 }
