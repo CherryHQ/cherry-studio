@@ -21,6 +21,7 @@ import type { AppRouter } from '@renderer/types/router'
 import { formatErrorMessage } from '@renderer/utils/error'
 import { isEmoji } from '@renderer/utils/naming'
 import { cn } from '@renderer/utils/style'
+import { isDataApiNotFoundError } from '@shared/data/api/errors'
 import type { AgentTaskRunListItem } from '@shared/data/api/schemas/agents'
 import type { AgentTaskRunFilter } from '@shared/data/api/schemas/agentTaskRuns'
 
@@ -44,6 +45,7 @@ export default function ScheduledTasksPage() {
   const paused = useAllTasks(['paused', 'missed'])
   const completed = useAllTasks('completed')
   const { task, error: taskError, isLoading: taskLoading, refetch: refreshTask } = useTask(taskId ?? null)
+  const taskDeleted = isDataApiNotFoundError(taskError)
   const selectedTask = task?.id === taskId && !taskError ? task : null
   const [filter, setFilter] = useState<AgentTaskRunFilter>('all')
   const recent = useTaskRuns({ filter, enabled: mode === 'recent' })
@@ -268,9 +270,17 @@ export default function ScheduledTasksPage() {
     ) : (
       <div
         className="flex h-full flex-col items-center justify-center gap-3 p-6 text-sm text-muted-foreground"
-        role={taskError ? 'alert' : 'status'}>
-        <p>{taskError ? t('scheduledTasks.unavailable') : taskLoading ? t('common.loading') : null}</p>
-        {!!taskError && (
+        role={taskError && !taskDeleted ? 'alert' : 'status'}>
+        <p>
+          {taskDeleted
+            ? t('agent.tasks.card.deleted')
+            : taskError
+              ? t('scheduledTasks.unavailable')
+              : taskLoading
+                ? t('common.loading')
+                : null}
+        </p>
+        {!!taskError && !taskDeleted && (
           <Button variant="outline" onClick={() => void refreshTask()}>
             {t('common.retry')}
           </Button>

@@ -495,8 +495,6 @@
   "agent.session.workspace_selector.select_failed": "選擇資料夾失敗。",
   "agent.session.workspace_status.inaccessible": "工作區路徑無法存取：{{path}}",
   "agent.session_delivery.from": "來自 {{agent}} / {{session}}",
-  "agent.session_delivery.scheduled_run.expired": "此執行記錄已過期或無法使用。",
-  "agent.session_delivery.scheduled_run.expiredLabel": "記錄已過期",
   "agent.session_delivery.scheduled_run.label": "排程任務",
   "agent.session_delivery.scheduled_run.open": "檢視執行",
   "agent.session_delivery.status.accepted": "已接受",

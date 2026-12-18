@@ -495,8 +495,6 @@
   "agent.session.workspace_selector.select_failed": "Nepodařilo se vybrat složku.",
   "agent.session.workspace_status.inaccessible": "Cesta pracovního prostoru není dostupná: {{path}}",
   "agent.session_delivery.from": "Od {{agent}} / {{session}}",
-  "agent.session_delivery.scheduled_run.expired": "Platnost tohoto záznamu o spuštění vypršela nebo už není dostupný.",
-  "agent.session_delivery.scheduled_run.expiredLabel": "Platnost záznamu vypršela",
   "agent.session_delivery.scheduled_run.label": "Plánovaná úloha",
   "agent.session_delivery.scheduled_run.open": "Zobrazit běh",
   "agent.session_delivery.status.accepted": "Přijato",

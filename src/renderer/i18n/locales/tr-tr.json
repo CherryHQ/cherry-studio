@@ -495,8 +495,6 @@
   "agent.session.workspace_selector.select_failed": "Klasör seçilemedi.",
   "agent.session.workspace_status.inaccessible": "Çalışma alanı yoluna erişilemiyor: {{path}}",
   "agent.session_delivery.from": "Gönderen: {{agent}} / {{session}}",
-  "agent.session_delivery.scheduled_run.expired": "Bu çalıştırma kaydının süresi dolmuş veya kayıt artık kullanılamıyor.",
-  "agent.session_delivery.scheduled_run.expiredLabel": "Kaydın süresi doldu",
   "agent.session_delivery.scheduled_run.label": "Zamanlanmış görev",
   "agent.session_delivery.scheduled_run.open": "Çalıştırmayı görüntüle",
   "agent.session_delivery.status.accepted": "Kabul edildi",

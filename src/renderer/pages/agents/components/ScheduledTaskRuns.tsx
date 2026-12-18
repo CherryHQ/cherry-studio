@@ -300,7 +300,7 @@ export function TaskRunList({
   const missingRun = focusRunId && loaded && !loading && !error && !runs.some((run) => run.id === focusRunId)
   const notice = missingRun ? (
     <p role="status" className="px-2.5 py-3 text-sm text-muted-foreground">
-      {t('agent.session_delivery.scheduled_run.expired')}
+      {t('scheduledTasks.process.unavailable')}
     </p>
   ) : null
   if (!runs.length) {

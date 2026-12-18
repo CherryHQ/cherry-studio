@@ -418,7 +418,6 @@ export interface MessageListActions {
   addGeneratedImageToComposer?: (image: { url: string; name: string }) => void | Promise<void>
   /** Sends `text` as the user's next message; resolves false when the conversation did not accept it. */
   sendMessage?: (text: string) => Promise<boolean>
-  openScheduledTaskRun?: (target: { taskId: string; runId: string }) => Promise<'opened' | 'unavailable' | 'error'>
   openForkSourceSession?: (sessionId: string) => Promise<void>
   /** Sends again a user message (status `paused`) that the runtime withdrew before the agent received it. */
   resendUnsentMessage?: (message: MessageListItem) => void

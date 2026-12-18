@@ -11,6 +11,7 @@ import type ConversationShell from '@renderer/components/chat/shell/Conversation
 import { dataApiService } from '@renderer/data/DataApiService'
 import { createSWRTestWrapper } from '@renderer/data/hooks/__tests__/testUtils'
 import en from '@renderer/i18n/locales/en-us.json'
+import { DataApiErrorFactory } from '@shared/data/api/errors'
 import type { AgentTaskRunListItem, ScheduledTaskDetail, ScheduledTaskListItem } from '@shared/data/api/schemas/agents'
 
 import ScheduledTasksPage from '../ScheduledTasksPage'
@@ -124,7 +125,8 @@ async function openPage({
     if (path.startsWith('/agent-tasks/')) {
       if (taskReadFails) throw new Error('transport timeout')
       const found = tasks.find((item) => path.endsWith('/' + item.id))
-      return (found && recentOutcomes ? { ...found, recentOutcomes } : found) as never
+      if (!found) throw DataApiErrorFactory.notFound('Task', path.split('/').pop())
+      return (recentOutcomes ? { ...found, recentOutcomes } : found) as never
     }
     if (path === '/agents')
       return { items: query?.ids?.slice(0, query.limit).map((id) => ({ id, name: `Owner ${id}` })) ?? [] } as never
@@ -248,6 +250,17 @@ it('summarizes the outcomes of the last 7 days from the task read, not from the 
   await act(async () => router.navigate({ to: '/app/scheduled-tasks', search: { taskId: 'completed-0' } }))
   const main = screen.getByRole('main')
   expect(await within(main).findByText('Last 7 days: 12 completed · 3 missed')).toBeVisible()
+})
+
+it('explains a deleted task without offering retry when following a report link', async () => {
+  const { router } = await openPage()
+  await act(async () =>
+    router.navigate({ to: '/app/scheduled-tasks', search: { taskId: 'deleted', runId: 'removed-run' } })
+  )
+  const main = within(screen.getByRole('main'))
+  expect(await main.findByRole('status')).toHaveTextContent(en['agent.tasks.card.deleted'])
+  expect(main.queryByRole('button', { name: 'Retry' })).not.toBeInTheDocument()
+  expect(main.queryByText(en['scheduledTasks.unavailable'])).not.toBeInTheDocument()
 })
 
 it('keeps unexpected failures in the error and retry path', async () => {

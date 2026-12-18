@@ -242,7 +242,7 @@ it.each([false, true])('explains a missing linked run (has newer run: %s)', (has
       <ScheduledTasksPage />
     </TabIdContext>
   )
-  expect(screen.getByText(i18next.t('agent.session_delivery.scheduled_run.expired'))).toHaveAttribute('role', 'status')
+  expect(screen.getByText(i18next.t('scheduledTasks.process.unavailable'))).toHaveAttribute('role', 'status')
   expect(screen.queryByText(i18next.t('scheduledTasks.recent.empty'))).not.toBeInTheDocument()
   if (hasNewer) expect(screen.getByText('Newer report')).toBeVisible()
 })
@@ -282,7 +282,7 @@ it('requests includeRunId when deep-linking to a run on the task page', () => {
       })
     )
     expect(screen.getByText('Older report')).toBeInTheDocument()
-    expect(screen.queryByText(i18next.t('agent.session_delivery.scheduled_run.expired'))).not.toBeInTheDocument()
+    expect(screen.queryByText(i18next.t('scheduledTasks.process.unavailable'))).not.toBeInTheDocument()
     expect(scrollIntoView).toHaveBeenCalledWith({ block: 'center' })
   } finally {
     Element.prototype.scrollIntoView = originalScrollIntoView

@@ -535,26 +535,7 @@ export function useAgentMessageListProviderValue({
     [sessionId]
   )
 
-  const { notifyError, notifyInfo } = leafCapabilities
-  const openScheduledTaskRun = useCallback<NonNullable<MessageListActions['openScheduledTaskRun']>>(
-    async ({ taskId, runId }) => {
-      try {
-        const { items } = await dataApiService.get('/agent-task-runs', {
-          query: { taskId, includeRunId: runId, limit: 1 }
-        })
-        if (!items.some((item) => item.id === runId)) {
-          notifyInfo?.(t('agent.session_delivery.scheduled_run.expired'))
-          return 'unavailable'
-        }
-        openRoute('/app/scheduled-tasks', { taskId, runId })
-        return 'opened'
-      } catch (error) {
-        notifyError(formatErrorMessage(error))
-        return 'error'
-      }
-    },
-    [notifyError, notifyInfo, t]
-  )
+  const { notifyError } = leafCapabilities
   const openForkSourceSession = useCallback(
     async (sourceSessionId: string) => {
       try {
@@ -791,7 +772,6 @@ export function useAgentMessageListProviderValue({
       openBrowserUrl,
       openExternalUrl: openExternalUrl ?? leafCapabilities.openExternalUrl,
       navigateToRoute,
-      openScheduledTaskRun,
       ...pickMessageHeaderActions({ ...headerCapabilities, toggleAuthorProfile }),
       respondToolApproval: respondToolApproval
         ? (input) =>
@@ -832,7 +812,6 @@ export function useAgentMessageListProviderValue({
       historyActions,
       navigateToForkSource,
       openForkSourceSession,
-      openScheduledTaskRun,
       t,
       abortTool,
       bindRuntime,

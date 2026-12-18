@@ -515,8 +515,6 @@
   "agent.session.workspace_selector.select_failed": "Не удалось выбрать папку.",
   "agent.session.workspace_status.inaccessible": "Путь к рабочей области недоступен: {{path}}",
   "agent.session_delivery.from": "От {{agent}} / {{session}}",
-  "agent.session_delivery.scheduled_run.expired": "Срок хранения записи об этом запуске истёк или запись больше недоступна.",
-  "agent.session_delivery.scheduled_run.expiredLabel": "Срок хранения истёк",
   "agent.session_delivery.scheduled_run.label": "Запланированная задача",
   "agent.session_delivery.scheduled_run.open": "Открыть запуск",
   "agent.session_delivery.status.accepted": "Принято",

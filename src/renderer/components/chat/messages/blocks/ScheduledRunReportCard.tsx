@@ -1,5 +1,5 @@
 import { AlarmClock, ArrowUpRight } from 'lucide-react'
-import React, { useState } from 'react'
+import React from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Badge, Button, Markdown, Tooltip } from '@cherrystudio/ui'
@@ -30,6 +30,7 @@ export function ScheduledRunReportCard({
   footer?: React.ReactNode
 }): React.ReactElement {
   const { t } = useTranslation()
+  const { navigateToRoute } = useMessageListActions()
   const failed = delivery?.status === 'failed' || delivery?.outcome === 'failed'
   const errorMessage = delivery?.error?.message
   const trimmedReport = reportText?.trim() ?? ''
@@ -64,7 +65,21 @@ export function ScheduledRunReportCard({
             </Badge>
           </Tooltip>
         )}
-        <RunLink key={scheduledRun.runId} taskId={scheduledRun.taskId} runId={scheduledRun.runId} />
+        {navigateToRoute && (
+          <Button
+            variant="ghost"
+            size="sm"
+            className="h-6 shrink-0 gap-0.5 px-1.5 text-xs font-normal text-muted-foreground"
+            onClick={() =>
+              void navigateToRoute({
+                path: '/app/scheduled-tasks',
+                query: { taskId: scheduledRun.taskId, runId: scheduledRun.runId }
+              })
+            }>
+            {t('agent.session_delivery.scheduled_run.open')}
+            <ArrowUpRight aria-hidden className="size-3" />
+          </Button>
+        )}
       </div>
       {hasDetails && (
         <MessageDisclosure.Content
@@ -86,42 +101,5 @@ export function ScheduledRunReportCard({
       )}
       {footer}
     </MessageDisclosure.Root>
-  )
-}
-
-function RunLink({ taskId, runId }: Pick<AgentSessionScheduledRun, 'taskId' | 'runId'>) {
-  const { t } = useTranslation()
-  const { openScheduledTaskRun, navigateToRoute } = useMessageListActions()
-  const [state, setState] = useState<'idle' | 'opening' | 'unavailable'>('idle')
-
-  if (!openScheduledTaskRun && !navigateToRoute) return null
-  if (state === 'unavailable') {
-    return (
-      <Tooltip content={t('agent.session_delivery.scheduled_run.expired')}>
-        <span role="status">{t('agent.session_delivery.scheduled_run.expiredLabel')}</span>
-      </Tooltip>
-    )
-  }
-
-  async function openRun() {
-    const target = { taskId, runId }
-    if (!openScheduledTaskRun) {
-      return navigateToRoute?.({ path: '/app/scheduled-tasks', query: target })
-    }
-    setState('opening')
-    const result = await openScheduledTaskRun(target)
-    setState(result === 'unavailable' ? 'unavailable' : 'idle')
-  }
-
-  return (
-    <Button
-      variant="ghost"
-      size="sm"
-      className="h-6 shrink-0 gap-0.5 px-1.5 text-xs font-normal text-muted-foreground"
-      disabled={state === 'opening'}
-      onClick={() => void openRun()}>
-      {t('agent.session_delivery.scheduled_run.open')}
-      <ArrowUpRight aria-hidden className="size-3" />
-    </Button>
   )
 }
