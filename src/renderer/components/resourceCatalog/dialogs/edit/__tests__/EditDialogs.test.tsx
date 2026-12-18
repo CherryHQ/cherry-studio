@@ -118,33 +118,69 @@ const DEFAULT_PROMPT_MODEL = vi.hoisted(
 const POLISH_PROMPT_BUTTON = 'Polish prompt · GPT-4o'
 const GENERATE_PROMPT_BUTTON = 'Generate prompt · GPT-4o'
 
-vi.mock('@renderer/components/ModelSelector', () => ({
-  ModelSelector: ({
-    trigger,
-    onSelect,
-    onSettingsNavigate
-  }: {
-    trigger: ReactNode
-    onSelect: (modelId: string | undefined) => void
-    onSettingsNavigate?: (navigate: () => void) => void
-  }) => (
-    <div>
-      {trigger}
-      <button type="button" onClick={() => onSelect(MODEL.id)}>
-        Pick model
-      </button>
-      <button type="button" onClick={() => onSelect('provider::old-model')}>
-        Pick original model
-      </button>
-      <button type="button" onClick={() => onSelect('claude-code::claude-sonnet-4-5')}>
-        Pick subscription model
-      </button>
-      <button type="button" onClick={() => onSettingsNavigate?.(settingsNavigateMock)}>
-        Open model settings
-      </button>
-    </div>
-  )
-}))
+vi.mock('@renderer/components/ModelSelector', () => {
+  // Candidates carry just the fields filters read (provider id + authMethods),
+  // and the mock honors `filter` like the production selector, so inverting
+  // or dropping a dialog's tierFilter fails the filtering assertions below.
+  const gatewayProvider = { id: 'provider', authMethods: ['api-key'] }
+  const subscriptionProvider = { id: 'claude-code', authMethods: ['external-cli'] }
+  const candidates = [
+    {
+      id: MODEL.id,
+      label: 'Pick model',
+      model: { id: MODEL.id, providerId: 'provider', name: MODEL.name, capabilities: [] },
+      provider: gatewayProvider
+    },
+    {
+      id: 'provider::old-model',
+      label: 'Pick original model',
+      model: { id: 'provider::old-model', providerId: 'provider', name: 'Old Model', capabilities: [] },
+      provider: gatewayProvider
+    },
+    {
+      id: 'claude-code::claude-sonnet-4-5',
+      label: 'Pick subscription model',
+      model: {
+        id: 'claude-code::claude-sonnet-4-5',
+        providerId: 'claude-code',
+        name: 'Subscription Model',
+        capabilities: []
+      },
+      provider: subscriptionProvider
+    }
+  ]
+
+  return {
+    ModelSelector: ({
+      trigger,
+      onSelect,
+      onSettingsNavigate,
+      filter
+    }: {
+      trigger: ReactNode
+      onSelect: (modelId: string | undefined) => void
+      onSettingsNavigate?: (navigate: () => void) => void
+      filter?: (
+        model: { id: string; providerId: string; name: string; capabilities: string[] },
+        provider?: { id: string; authMethods?: string[] }
+      ) => boolean
+    }) => (
+      <div>
+        {trigger}
+        {candidates
+          .filter((candidate) => !filter || filter(candidate.model, candidate.provider))
+          .map((candidate) => (
+            <button key={candidate.id} type="button" onClick={() => onSelect(candidate.id)}>
+              {candidate.label}
+            </button>
+          ))}
+        <button type="button" onClick={() => onSettingsNavigate?.(settingsNavigateMock)}>
+          Open model settings
+        </button>
+      </div>
+    )
+  }
+})
 
 vi.mock('@data/hooks/useReorder', () => ({
   useReorder: () => ({ applyReorderedList: applyReorderedListMock, isPending: false })
@@ -1391,6 +1427,63 @@ describe('edit dialogs', () => {
         body: { model: 'claude-code::claude-sonnet-4-5', name: 'Renamed Agent', planModel: null }
       })
     )
+  })
+
+  it('restores an auto-cleared tier when the primary switches back before saving', async () => {
+    const user = userEvent.setup()
+    render(<AgentEditDialog open resource={{ ...AGENT, planModel: MODEL.id }} onOpenChange={vi.fn()} />)
+
+    // Suspend autosave, detour the primary across credential routes (auto-
+    // clears the gateway Sonnet pin), then switch back before any flush. The
+    // pin must come back instead of persisting an unintended planModel: null.
+    const name = screen.getByLabelText('Name')
+    await user.clear(name)
+    await user.click(screen.getAllByRole('button', { name: 'Pick subscription model' })[0])
+    await user.click(screen.getAllByRole('button', { name: 'Pick original model' })[0])
+    await user.type(name, 'Renamed Agent')
+
+    await waitFor(() => expect(updateAgentMock).toHaveBeenCalledWith({ body: { name: 'Renamed Agent' } }))
+    expect(updateAgentMock).toHaveBeenCalledTimes(1)
+    expect(screen.getByRole('button', { name: 'Sonnet model' })).toHaveTextContent(MODEL.name)
+  })
+
+  it('drops the cached tier label when a cross-route primary switch auto-clears the tier', async () => {
+    const user = userEvent.setup()
+    render(<AgentEditDialog open resource={{ ...AGENT, planModel: MODEL.id }} onOpenChange={vi.fn()} />)
+
+    expect(screen.getByRole('button', { name: 'Sonnet model' })).toHaveTextContent(MODEL.name)
+
+    const name = screen.getByLabelText('Name')
+    await user.clear(name)
+    await user.click(screen.getAllByRole('button', { name: 'Pick subscription model' })[0])
+
+    // The stale cached label must not survive the auto-clear: the tier falls
+    // back to its empty label. (The primary field's label update is queued
+    // after the tier cleanup, so a snapshot-object update would resurrect it.)
+    const sonnetTrigger = screen.getByRole('button', { name: 'Sonnet model' })
+    expect(sonnetTrigger).toHaveTextContent('Not set — follows primary model')
+    expect(sonnetTrigger).not.toHaveTextContent(MODEL.name)
+    expect(sonnetTrigger.textContent).not.toContain(MODEL.id)
+  })
+
+  it('filters tier choices by the primary credential route', async () => {
+    const user = userEvent.setup()
+    render(<AgentEditDialog open resource={{ ...AGENT, planModel: MODEL.id }} onOpenChange={vi.fn()} />)
+
+    // Gateway primary: the primary selector offers every candidate, but the
+    // two tier selectors must not offer the subscription model.
+    expect(screen.getAllByRole('button', { name: 'Pick subscription model' })).toHaveLength(1)
+    expect(screen.getAllByRole('button', { name: 'Pick model' })).toHaveLength(3)
+
+    // Subscription primary: tier selectors invert — only the subscription
+    // candidate remains, gateway candidates disappear from the tiers.
+    const name = screen.getByLabelText('Name')
+    await user.clear(name)
+    await user.click(screen.getAllByRole('button', { name: 'Pick subscription model' })[0])
+
+    expect(screen.getAllByRole('button', { name: 'Pick subscription model' })).toHaveLength(3)
+    expect(screen.getAllByRole('button', { name: 'Pick model' })).toHaveLength(1)
+    expect(screen.getAllByRole('button', { name: 'Pick original model' })).toHaveLength(1)
   })
 
   it("shows a Pi Durable Agent's full prompt and saves edits to its instructions and guidance", async () => {

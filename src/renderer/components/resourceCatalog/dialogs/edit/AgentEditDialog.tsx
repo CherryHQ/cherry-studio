@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { type Dispatch, type SetStateAction, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useForm, type UseFormReturn, useWatch } from 'react-hook-form'
 import { useTranslation } from 'react-i18next'
 
@@ -268,6 +268,12 @@ function AgentEditDialogContent({
   const [modelLabels, setModelLabels] = useState<ModelLabels>(() => modelLabelsForAgent(resource))
   const [formBaseline, setFormBaseline] = useState<AgentFormState>(() => buildInitialAgentFormState(resource))
   const formBaselineRef = useRef(formBaseline)
+  // Tiers auto-cleared by a temporary cross-route primary switch, kept so
+  // switching back to a compatible primary before the autosave flushes
+  // restores the pin instead of persisting an unintended clear.
+  const autoClearedTiersRef = useRef<
+    Partial<Record<'planModel' | 'smallModel', { id: UniqueModelId; label: string | null }>>
+  >({})
   const failedSaveKeyRef = useRef<string | null>(null)
   const [baselineSkillAgentId, setBaselineSkillAgentId] = useState<string | null>(null)
   const defaultValues = useMemo(() => defaultValuesForAgent(resource), [resource])
@@ -301,10 +307,18 @@ function AgentEditDialogContent({
       const baseline = formBaselineRef.current
       const current = buildAgentFormState(baseline, form.getValues())
       const next = applyAgentFormPatch(current, patch)
+      const hasOwn = (value: object, key: PropertyKey) => Object.prototype.hasOwnProperty.call(value, key)
+      const restoredLabels: Partial<Record<'planModelId' | 'smallModelId', string | null>> = {}
+      // An explicit tier edit takes ownership of that tier: a stash left by an
+      // earlier auto-clear must not resurrect over the user's choice.
+      if (hasOwn(patch, 'planModel')) delete autoClearedTiersRef.current.planModel
+      if (hasOwn(patch, 'smallModel')) delete autoClearedTiersRef.current.smallModel
       // Clear tiers the Claude Code runtime cannot honor after a primary change.
       // Valid gateway-to-gateway and same-provider subscription combinations stay.
+      // An auto-cleared tier is stashed and restored when a later primary is
+      // compatible again — but only while the baseline still holds the pin, so
+      // a clear the autosave already flushed stays cleared.
       if (patch.model !== undefined && patch.model !== current.model) {
-        const hasOwn = (value: object, key: PropertyKey) => Object.prototype.hasOwnProperty.call(value, key)
         const newPrimary = next.model
         if (newPrimary && isUniqueModelId(newPrimary)) {
           const newPrimaryProvider = providerById.get(parseUniqueModelId(newPrimary).providerId)
@@ -318,13 +332,36 @@ function AgentEditDialogContent({
               }
               return !isExternalCliProvider(tierProvider)
             }
-            if (!hasOwn(patch, 'planModel') && !compatible(next.planModel)) next.planModel = ''
-            if (!hasOwn(patch, 'smallModel') && !compatible(next.smallModel)) next.smallModel = ''
+            const reconcileTier = (field: 'planModel' | 'smallModel', labelKey: 'planModelId' | 'smallModelId') => {
+              if (hasOwn(patch, field)) return
+              const tier = next[field]
+              if (tier) {
+                if (!compatible(tier)) {
+                  autoClearedTiersRef.current[field] = { id: tier, label: modelLabels[labelKey] }
+                  next[field] = ''
+                }
+                return
+              }
+              const stashed = autoClearedTiersRef.current[field]
+              if (!stashed) return
+              if (baseline[field] !== stashed.id) {
+                delete autoClearedTiersRef.current[field]
+                return
+              }
+              if (compatible(stashed.id)) {
+                next[field] = stashed.id
+                restoredLabels[labelKey] = stashed.label
+                delete autoClearedTiersRef.current[field]
+              }
+            }
+            reconcileTier('planModel', 'planModelId')
+            reconcileTier('smallModel', 'smallModelId')
           }
         }
       }
       syncAgentFormState(form, next)
-      // Drop cached tier labels when auto-clear emptied them so the empty fallback returns.
+      // Drop cached tier labels when a tier emptied so the empty fallback
+      // returns, and restore the stashed label when a tier came back.
       setModelLabels((prev) => {
         let changed = false
         const updated = { ...prev }
@@ -336,10 +373,19 @@ function AgentEditDialogContent({
           updated.smallModelId = null
           changed = true
         }
+        for (const [labelKey, label] of Object.entries(restoredLabels) as [
+          keyof typeof restoredLabels,
+          string | null
+        ][]) {
+          if (updated[labelKey] !== label) {
+            updated[labelKey] = label
+            changed = true
+          }
+        }
         return changed ? updated : prev
       })
     },
-    [form, providerById]
+    [form, modelLabels, providerById]
   )
   const { updateAgent } = useAgentMutationsById(resource.id)
   const { bases: knowledgeBases, isLoading: knowledgeBasesLoading } = useKnowledgeBases()
@@ -384,6 +430,7 @@ function AgentEditDialogContent({
     setModelLabels(modelLabelsForAgent(resource))
     replaceFormBaseline(buildInitialAgentFormState(resource))
     setBaselineSkillAgentId(null)
+    autoClearedTiersRef.current = {}
     failedSaveKeyRef.current = null
   }, [defaultValues, form, initialTab, open, replaceFormBaseline, resource, subPages])
 
@@ -806,7 +853,7 @@ function AgentSettingsCards({
   modelFilter?: ModelSelectorFilter
   isModelDisabled?: ModelSelectorFilter
   modelLabels: ModelLabels
-  setModelLabels: (labels: ModelLabels) => void
+  setModelLabels: Dispatch<SetStateAction<ModelLabels>>
   onSettingsNavigate?: (navigate: () => void) => void
 }) {
   const { t } = useTranslation()
@@ -1057,7 +1104,7 @@ function ModelTierRow({
   modelFilter?: ModelSelectorFilter
   isModelDisabled?: ModelSelectorFilter
   modelLabels: ModelLabels
-  setModelLabels: (labels: ModelLabels) => void
+  setModelLabels: Dispatch<SetStateAction<ModelLabels>>
   onSettingsNavigate?: (navigate: () => void) => void
   onModelChange: (modelId: UniqueModelId | null) => void
 }) {
