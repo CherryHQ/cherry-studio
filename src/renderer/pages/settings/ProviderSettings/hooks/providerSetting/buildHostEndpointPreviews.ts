@@ -48,6 +48,10 @@ export function buildHostEndpointPreviews(params: {
   const appendVersion = !isWithTrailingSharp(trim(apiHost))
   const adapterFamily = primaryEndpoint ? provider.endpointConfigs?.[primaryEndpoint]?.adapterFamily : undefined
   const isNewApiAdapter = adapterFamily === 'newapi'
+  // Production resolves the AI SDK provider from `adapterFamily`
+  // (`resolveAiSdkProviderId`), so a migrated custom row can route through
+  // the gateway adapter without carrying the canonical `gateway` id.
+  const isGatewayAdapter = adapterFamily === 'gateway' || provider.id === 'gateway'
   let formattedHost: string
 
   if (primaryEndpoint === ENDPOINT_TYPE.ANTHROPIC_MESSAGES) {
@@ -91,10 +95,15 @@ export function buildHostEndpointPreviews(params: {
     formattedHost = formatApiHost(apiHost, appendVersion)
   }
 
+  // Production strips every trailing slash (`routeToEndpoint`) before the
+  // SDK appends its path, while `formatApiHost` removes only one — collapse
+  // repeats here so `…/v1//` previews as production requests it.
+  formattedHost = formattedHost.replace(/\/+$/, '')
+
   const hostPreview = (() => {
     if (!trim(apiHost) || !validateApiHost(apiHost)) return ''
     if (primaryEndpoint === ENDPOINT_TYPE.OLLAMA_CHAT) return `${formattedHost}/chat`
-    if (provider.id === 'gateway') return `${formattedHost}/language-model`
+    if (isGatewayAdapter) return `${formattedHost}/language-model`
     if (isAzureOpenAIProvider(provider)) {
       const version = provider.settings?.apiVersion?.trim() || ''
       const path = primaryEndpoint === ENDPOINT_TYPE.OPENAI_RESPONSES ? '/v1/responses' : '/v1/chat/completions'
@@ -113,7 +122,9 @@ export function buildHostEndpointPreviews(params: {
   const previewAnthropicHost = [anthropicApiHost, providerAnthropicHost].find(
     (host) => host.trim() && validateApiHost(host)
   )
-  const anthropicHostPreview = previewAnthropicHost ? `${formatApiHost(previewAnthropicHost)}/messages` : ''
+  const anthropicHostPreview = previewAnthropicHost
+    ? `${formatApiHost(previewAnthropicHost).replace(/\/+$/, '')}/messages`
+    : ''
 
   return {
     hostPreview,

@@ -49,6 +49,83 @@ describe('buildHostEndpointPreviews — Azure apiVersion', () => {
   })
 })
 
+describe('Gateway adapter preview', () => {
+  it('routes a custom-id provider on the gateway adapter to /language-model', () => {
+    const { hostPreview } = buildHostEndpointPreviews({
+      provider: {
+        id: 'my-gateway',
+        name: 'My Gateway',
+        authType: 'api-key',
+        apiKeys: [],
+        reportsActualCost: false,
+        isEnabled: true,
+        settings: {},
+        endpointConfigs: {
+          [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: {
+            baseUrl: 'https://ai-gateway.vercel.sh/v1/ai',
+            adapterFamily: 'gateway'
+          }
+        }
+      },
+      authConfig: null,
+      primaryEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+      apiHost: 'https://ai-gateway.vercel.sh/v1/ai',
+      anthropicApiHost: '',
+      providerAnthropicHost: ''
+    })
+
+    expect(hostPreview).toBe('https://ai-gateway.vercel.sh/v1/ai/language-model')
+  })
+})
+
+describe('Repeated trailing slashes', () => {
+  const customProvider: Parameters<typeof buildHostEndpointPreviews>[0]['provider'] = {
+    id: 'custom',
+    name: 'Custom',
+    authType: 'api-key',
+    apiKeys: [],
+    reportsActualCost: false,
+    isEnabled: true,
+    settings: {}
+  }
+
+  it('collapses repeated trailing slashes on a versioned chat host', () => {
+    const { hostPreview } = buildHostEndpointPreviews({
+      provider: customProvider,
+      primaryEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+      apiHost: 'https://api.example.com/v1//',
+      anthropicApiHost: '',
+      providerAnthropicHost: ''
+    })
+
+    expect(hostPreview).toBe('https://api.example.com/v1/chat/completions')
+  })
+
+  it('collapses repeated trailing slashes on a versioned Gemini host', () => {
+    const { hostPreview } = buildHostEndpointPreviews({
+      provider: customProvider,
+      primaryEndpoint: ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT,
+      apiHost: 'https://generativelanguage.googleapis.com/v1beta//',
+      anthropicApiHost: '',
+      providerAnthropicHost: ''
+    })
+
+    expect(hostPreview).toBe('https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent')
+  })
+
+  it('collapses repeated trailing slashes on the Anthropic preview', () => {
+    const { anthropicHostPreview } = buildHostEndpointPreviews({
+      provider: customProvider,
+      primaryEndpoint: ENDPOINT_TYPE.ANTHROPIC_MESSAGES,
+      apiHost: 'https://api.example.com',
+      anthropicApiHost: 'https://anthropic.example.com/v1//',
+      providerAnthropicHost: ''
+    })
+
+    expect(anthropicHostPreview).toBe('https://anthropic.example.com/v1/messages')
+  })
+})
+
 describe('Anthropic endpoint preview', () => {
   it.each([
     [' https://draft.example.com ', 'https://saved.example.com', 'https://draft.example.com/v1/messages'],

@@ -94,7 +94,9 @@ export function buildCustomProviderEndpointPreview(baseUrl: string, endpointType
           // `src/main/ai/provider/config.ts` and the Settings preview).
           'https://generativelanguage.googleapis.com/v1beta/openai'
         : formatApiHost(value)
-  return `${formattedHost}${ENDPOINT_PATHS[endpointType]}`
+  // Mirror production (`routeToEndpoint`): every trailing slash is stripped
+  // before the SDK appends its path, so repeated slashes don't double up.
+  return `${formattedHost.replace(/\/+$/, '')}${ENDPOINT_PATHS[endpointType]}`
 }
 
 export function findInvalidCustomProviderCreationUrl(
