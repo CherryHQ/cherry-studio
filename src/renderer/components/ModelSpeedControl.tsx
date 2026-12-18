@@ -8,7 +8,7 @@
 
 import type { TFunction } from 'i18next'
 import { ChevronDown, Circle, CircleCheck, Gauge, Zap } from 'lucide-react'
-import { type ComponentProps, useMemo } from 'react'
+import { type ComponentProps, type ReactNode, useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import {
@@ -147,7 +147,7 @@ function SpeedOptionGroup({
   onChange
 }: {
   label: string
-  options: readonly (ReasoningEffortControlOption & { disabledReason?: string; displayLabel?: string })[]
+  options: readonly (ReasoningEffortControlOption & { disabledReason?: string; displayLabel?: ReactNode })[]
   value: string
   disabled?: boolean
   onChange: (value: string) => void
@@ -223,11 +223,15 @@ function computeModelSpeedState(
   const fastActive = supportsFast && fastMode
   const fastViaToggle = supportsFast && !serviceTierOptions.includes('fast')
   const effectiveServiceTier = resolveSupportedServiceTier(model, serviceTier)
-  // A saved, unavailable Fast tier must not select the independent Fast toggle.
-  const storedServiceTier = fastViaToggle && serviceTier === 'fast' ? effectiveServiceTier : serviceTier
+  const hasSpeedControl = supportsServiceTier || supportsFast
+  const serviceTierDiffers =
+    onServiceTierChange !== undefined && hasSpeedControl && serviceTier !== effectiveServiceTier
+  // Keep the saved tier outside the radio group when it has no native row or would select temporary Fast.
+  const separateFallback = serviceTierDiffers && (!supportsServiceTier || (fastViaToggle && serviceTier === 'fast'))
+  const selectedTier = separateFallback ? effectiveServiceTier : serviceTier
   const displayedServiceTiers = SERVICE_TIER_ORDER.filter(
     (tier) =>
-      (supportsServiceTier ? serviceTierOptions.includes(tier) || tier === storedServiceTier : tier === 'standard') ||
+      (supportsServiceTier ? serviceTierOptions.includes(tier) || tier === selectedTier : tier === 'standard') ||
       (fastViaToggle && tier === 'fast')
   )
 
@@ -236,17 +240,16 @@ function computeModelSpeedState(
     ? reasoningEffort
     : resolveSupportedReasoningEffort(model, reasoningEffort, unavailableReasoningEfforts)
   const effortLabel = supportsReasoning ? reasoningEffortLabel(displayedEffort, t) : ''
-  const serviceTierDiffers = storedServiceTier !== effectiveServiceTier
   const defaultServiceTier = model.requestControls?.serviceTier?.default ?? 'standard'
   const hasNonDefaultServiceTier =
-    supportsServiceTier && !fastActive && (serviceTierDiffers || effectiveServiceTier !== defaultServiceTier)
+    !fastActive && (serviceTierDiffers || (supportsServiceTier && effectiveServiceTier !== defaultServiceTier))
   const serviceTierLabel = serviceTierDiffers
-    ? `${t(SERVICE_TIER_LABEL_KEYS[storedServiceTier])} → ${t(SERVICE_TIER_LABEL_KEYS[effectiveServiceTier])}`
+    ? `${t(SERVICE_TIER_LABEL_KEYS[serviceTier])} → ${t(SERVICE_TIER_LABEL_KEYS[effectiveServiceTier])}`
     : t(SERVICE_TIER_LABEL_KEYS[effectiveServiceTier])
-  const hasControls = supportsReasoning || supportsServiceTier || supportsFast
+  const hasControls = supportsReasoning || hasSpeedControl
   const speedLabel = fastActive
     ? t('agent.speed.fast')
-    : supportsServiceTier
+    : supportsServiceTier || serviceTierDiffers
       ? serviceTierLabel
       : t('agent.speed.label')
   const compactLabel = supportsReasoning
@@ -263,11 +266,12 @@ function computeModelSpeedState(
     fastActive,
     fastViaToggle,
     supportsServiceTier,
-    storedServiceTier,
+    selectedTier,
     displayedServiceTiers,
     displayedEffort,
     effectiveServiceTier,
     serviceTierDiffers,
+    separateFallback,
     serviceTierLabel,
     hasControls,
     label,
@@ -353,13 +357,16 @@ export function ModelSpeedControlPanel({
     supportsReasoning,
     supportsFast,
     supportsServiceTier,
-    storedServiceTier,
+    selectedTier,
     displayedServiceTiers,
     displayedEffort,
     effectiveServiceTier,
     serviceTierDiffers
   } = state
-  const selectedSpeed = state.fastActive ? 'fast' : supportsServiceTier ? storedServiceTier : 'standard'
+  const fallbackReason = serviceTierDiffers
+    ? t('agent.speed.service_tier.unsupported', { effective: t(SERVICE_TIER_LABEL_KEYS[effectiveServiceTier]) })
+    : undefined
+  const selectedSpeed = state.fastActive ? 'fast' : supportsServiceTier ? selectedTier : 'standard'
   const handleSpeedChange = (speed: string) => {
     if (speed === 'fast' && state.fastViaToggle) {
       onFastModeChange?.(true)
@@ -384,22 +391,39 @@ export function ModelSpeedControlPanel({
           <SpeedOptionGroup
             label={t('agent.speed.response_speed')}
             options={displayedServiceTiers.map((tier) => {
-              const label =
-                tier === 'fast' && state.fastViaToggle ? t('agent.speed.fast') : t(SERVICE_TIER_LABEL_KEYS[tier])
-              if (!supportsServiceTier || tier !== storedServiceTier || !serviceTierDiffers)
-                return { value: tier, label }
-              return {
-                value: tier,
-                label,
-                displayLabel: state.serviceTierLabel,
-                disabledReason: t('agent.speed.service_tier.unsupported', {
-                  effective: t(SERVICE_TIER_LABEL_KEYS[effectiveServiceTier])
-                })
+              if (tier === 'fast' && state.fastViaToggle) {
+                const label = t('agent.speed.fast')
+                return {
+                  value: tier,
+                  label,
+                  displayLabel: (
+                    <span className="flex items-center gap-1">
+                      {label}
+                      <Zap size={12} aria-hidden className="shrink-0 text-muted-foreground" />
+                    </span>
+                  )
+                }
               }
+              const label = t(SERVICE_TIER_LABEL_KEYS[tier])
+              if (tier === serviceTier && fallbackReason && !state.separateFallback) {
+                return { value: tier, label, displayLabel: state.serviceTierLabel, disabledReason: fallbackReason }
+              }
+              return { value: tier, label }
             })}
             value={selectedSpeed}
             onChange={handleSpeedChange}
           />
+          {state.separateFallback ? (
+            <div
+              role="status"
+              className="mt-1.5 rounded-md bg-muted/50 px-2 py-1.5 text-[11px] text-muted-foreground leading-snug">
+              <div className="flex flex-wrap justify-between gap-x-2">
+                <span>{t('agent.speed.service_tier.label')}</span>
+                <span>{state.serviceTierLabel}</span>
+              </div>
+              <div>{fallbackReason}</div>
+            </div>
+          ) : null}
         </div>
       ) : null}
       {summaryOptions.length > 0 ? (
@@ -469,7 +493,7 @@ export function ModelSpeedControl({
   const { t } = useTranslation()
   const summary = useMemo(
     () =>
-      getModelSpeedSummary(
+      computeModelSpeedState(
         {
           model,
           reasoningEffort,
@@ -506,7 +530,10 @@ export function ModelSpeedControl({
             data-testid="model-speed-trigger"
             className={SPEED_TRIGGER_CLASS}
             aria-label={t('agent.speed.title')}>
-            {!summary.supportsReasoning && !summary.supportsServiceTier && !summary.fastActive ? (
+            {!summary.supportsReasoning &&
+            !summary.supportsServiceTier &&
+            !summary.serviceTierDiffers &&
+            !summary.fastActive ? (
               <Zap size={12} aria-hidden className="shrink-0" />
             ) : null}
             <span>{summary.compactLabel}</span>

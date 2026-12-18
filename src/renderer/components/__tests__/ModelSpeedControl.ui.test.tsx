@@ -62,15 +62,16 @@ function ControlledSpeedControl({ model, initialEffort }: { model: Model; initia
 
 function ControlledServiceTier({ model, initialTier }: { model: Model; initialTier: ServiceTierSelection }) {
   const [serviceTier, setServiceTier] = useState<ServiceTierSelection>(initialTier)
+  const [fastMode, setFastMode] = useState(false)
   return (
     <ModelSpeedControl
       model={model}
       reasoningEffort="default"
       serviceTier={serviceTier}
-      fastMode={false}
+      fastMode={fastMode}
       onReasoningEffortChange={vi.fn()}
       onServiceTierChange={setServiceTier}
-      onFastModeChange={vi.fn()}
+      onFastModeChange={setFastMode}
     />
   )
 }
@@ -242,6 +243,123 @@ describe('ModelSpeedControl service tiers', () => {
     }
   }
 
+  const openRouterModel: Model = {
+    ...groqModel,
+    providerId: 'openrouter',
+    requestControls: { serviceTier: { default: 'standard', options: ['standard', 'fast', 'flex'] } }
+  }
+  const doubaoModel: Model = {
+    ...codexModel,
+    id: 'doubao::doubao-seed-2-1-turbo-260628',
+    providerId: 'doubao',
+    apiModelId: 'doubao-seed-2-1-turbo-260628',
+    reasoning: { selectableEfforts: ['low', 'medium', 'high'] }
+  }
+  const fastFallback = 'agent.speed.service_tier.fast → agent.speed.service_tier.standard'
+
+  it('keeps saved OpenRouter Fast separate from temporary Fast across a Doubao round trip', async () => {
+    const user = userEvent.setup()
+    const onServiceTierChange = vi.fn()
+    const onFastModeChange = vi.fn()
+    function Composer({ model }: { model: Model }) {
+      const [fastMode, setFastMode] = useState(false)
+      const [serviceTier, setServiceTier] = useState<ServiceTierSelection>('fast')
+      return (
+        <ModelSpeedControl
+          compact
+          model={model}
+          reasoningEffort="high"
+          onReasoningEffortChange={vi.fn()}
+          serviceTier={serviceTier}
+          fastMode={fastMode}
+          onFastModeChange={(active) => {
+            onFastModeChange(active)
+            setFastMode(active)
+          }}
+          onServiceTierChange={(tier) => {
+            onServiceTierChange(tier)
+            setServiceTier(tier)
+          }}
+        />
+      )
+    }
+    const nativeFast = () => screen.getByRole('radio', { name: 'agent.speed.service_tier.fast' })
+    const { rerender } = render(<Composer model={openRouterModel} />)
+    expect(nativeFast()).toBeChecked()
+    rerender(<Composer model={doubaoModel} />)
+    const trigger = screen.getByTestId('model-speed-trigger')
+    expect(trigger).toHaveTextContent(fastFallback)
+    expect(screen.queryByTestId('model-speed-trigger-fast')).not.toBeInTheDocument()
+    const status = screen.getByRole('status')
+    expect(status).toHaveTextContent('agent.speed.service_tier.label')
+    expect(status).toHaveTextContent(fastFallback)
+    expect(status).toHaveTextContent('agent.speed.service_tier.unsupported')
+    const standard = screen.getByRole('radio', { name: 'agent.speed.service_tier.standard' })
+    const fast = screen.getByRole('radio', { name: 'agent.speed.fast' })
+    expect(standard).toBeChecked()
+    expect(fast).not.toBeChecked()
+    expect(onFastModeChange).not.toHaveBeenCalled()
+
+    await user.click(fast)
+    expect(onFastModeChange).toHaveBeenCalledWith(true)
+    expect(fast).toBeChecked()
+    expect(trigger).not.toHaveTextContent(fastFallback)
+    expect(screen.getByRole('status')).toHaveTextContent(fastFallback)
+    await user.click(standard)
+    expect(onFastModeChange).toHaveBeenLastCalledWith(false)
+    expect(standard).toBeChecked()
+    expect(onServiceTierChange).not.toHaveBeenCalled()
+
+    rerender(<Composer model={openRouterModel} />)
+    expect(nativeFast()).toBeChecked()
+    expect(screen.queryByRole('status')).not.toBeInTheDocument()
+  })
+
+  it('allows temporary Fast and a new native Flex choice when saved Fast is unavailable', async () => {
+    const user = userEvent.setup()
+    const model: Model = {
+      ...codexModel,
+      requestControls: { serviceTier: { default: 'standard', options: ['standard', 'flex'] } }
+    }
+    render(<ControlledServiceTier model={model} initialTier="fast" />)
+    expect(screen.getByRole('status')).toHaveTextContent(fastFallback)
+    expect(screen.getByRole('radio', { name: 'agent.speed.service_tier.standard' })).toBeChecked()
+    const fast = screen.getByRole('radio', { name: 'agent.speed.fast' })
+    expect(fast).not.toBeChecked()
+    await user.click(fast)
+    expect(fast).toBeChecked()
+    await user.click(screen.getByRole('radio', { name: 'agent.speed.service_tier.flex' }))
+    expect(screen.getByRole('radio', { name: 'agent.speed.service_tier.flex' })).toBeChecked()
+    expect(screen.queryByRole('status')).not.toBeInTheDocument()
+  })
+
+  it('explains saved Flex without offering it on Doubao', () => {
+    render(<ControlledServiceTier model={doubaoModel} initialTier="flex" />)
+    expect(screen.getByRole('status')).toHaveTextContent(
+      'agent.speed.service_tier.flex → agent.speed.service_tier.standard'
+    )
+    expect(screen.queryByRole('radio', { name: 'agent.speed.service_tier.flex' })).not.toBeInTheDocument()
+  })
+
+  it('summarizes the fallback without a lightning icon until temporary Fast is active', () => {
+    const props = {
+      model: { ...groqModel, requestControls: undefined, supportsFastMode: true },
+      reasoningEffort: 'default',
+      serviceTier: 'fast',
+      onServiceTierChange: vi.fn(),
+      onFastModeChange: vi.fn(),
+      onReasoningEffortChange: vi.fn()
+    } as const
+    const t = (key: string) => key
+    expect(getModelSpeedSummary(props, t as never)).toMatchObject({ compactLabel: fastFallback, fastActive: false })
+    expect(getModelSpeedSummary({ ...props, fastMode: true }, t as never)).toMatchObject({
+      compactLabel: 'agent.speed.fast',
+      fastActive: true
+    })
+    render(<ModelSpeedControl {...props} compact />)
+    expect(screen.getByTestId('model-speed-trigger').querySelector('.lucide-zap')).toBeNull()
+  })
+
   it('renders the four Groq tiers as an accessible vertical radio group and persists a selection', async () => {
     render(<ControlledServiceTier model={groqModel} initialTier="auto" />)
     expect(screen.getByRole('radiogroup', { name: 'agent.speed.response_speed' })).toBeVisible()
@@ -277,11 +395,6 @@ describe('ModelSpeedControl service tiers', () => {
   })
 
   it('keeps an unsupported saved tier as a disabled selection with the effective tier explained', () => {
-    const openRouterModel: Model = {
-      ...groqModel,
-      providerId: 'openrouter',
-      requestControls: { serviceTier: { default: 'standard' as const, options: ['standard', 'fast', 'flex'] } }
-    }
     expect(resolveSupportedServiceTier(openRouterModel, 'auto')).toBe('standard')
 
     render(<ControlledServiceTier model={openRouterModel} initialTier="auto" />)
@@ -300,11 +413,6 @@ describe('ModelSpeedControl service tiers', () => {
   })
 
   it('shows both the saved and effective tier in the trigger while they differ', () => {
-    const openRouterModel: Model = {
-      ...groqModel,
-      providerId: 'openrouter',
-      requestControls: { serviceTier: { default: 'standard' as const, options: ['standard', 'fast', 'flex'] } }
-    }
     render(<ControlledServiceTier model={openRouterModel} initialTier="auto" />)
 
     expect(screen.getByRole('button', { name: 'agent.speed.title' })).toHaveTextContent(
@@ -313,11 +421,6 @@ describe('ModelSpeedControl service tiers', () => {
   })
 
   it('persists a supported pick over an unsupported saved tier', async () => {
-    const openRouterModel: Model = {
-      ...groqModel,
-      providerId: 'openrouter',
-      requestControls: { serviceTier: { default: 'standard' as const, options: ['standard', 'fast', 'flex'] } }
-    }
     render(<ControlledServiceTier model={openRouterModel} initialTier="auto" />)
 
     await userEvent.click(screen.getByRole('radio', { name: 'agent.speed.service_tier.fast' }))
@@ -326,7 +429,11 @@ describe('ModelSpeedControl service tiers', () => {
   })
 
   it('keeps Standard as the default for a model that declares no tiers', () => {
-    const noControlModel: Model = { ...groqModel, requestControls: undefined }
+    const noControlModel: Model = { ...codexModel, supportsFastMode: false }
+    render(<ControlledServiceTier model={noControlModel} initialTier="fast" />)
+    expect(screen.queryByRole('radiogroup', { name: 'agent.speed.response_speed' })).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'agent.speed.title' })).not.toHaveTextContent(fastFallback)
+    expect(resolveSupportedServiceTier(noControlModel, 'fast')).toBe('standard')
     expect(resolveSupportedServiceTier(noControlModel, 'flex')).toBe('standard')
   })
 
