@@ -487,7 +487,7 @@ describe('PluginsSettings lifecycle sync and Clear Data', () => {
       skills: [{ id: 'cherry-knowledge-base', name: 'cherry-knowledge-base', relativeDir: 'cherry-knowledge-base' }],
       mcpServers: [
         {
-          key: 'kb_list',
+          key: 'mcp',
           name: 'cherry-tools',
           type: 'inMemory',
           sourceFile: id,

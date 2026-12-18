@@ -181,6 +181,21 @@ export function builtinServerKey(id: string, server: string) {
   return key
 }
 
+export function initializeBuiltinPlugins(ids: readonly string[]) {
+  builtinPluginService.initialize(
+    ids.map((id) => {
+      const plugin = builtinAgentPlugins.find((candidate) => candidate.id === id)
+      const servers = plugin && 'mcp' in plugin ? [plugin.mcp, ...('hostMcp' in plugin ? [plugin.hostMcp] : [])] : []
+      return {
+        id,
+        enabled: id !== 'builtin.github' && id !== 'builtin.vcs',
+        skills: plugin ? [...plugin.skills, ...('roleSkills' in plugin ? plugin.roleSkills : [])] : [],
+        servers: servers.map(({ name }) => ({ key: builtinServerKey(id, name), name }))
+      }
+    })
+  )
+}
+
 export function builtinComponentSignature() {
   return builtinPluginService.signature()
 }

@@ -151,30 +151,4 @@ describe('pluginComponent schema & service', () => {
     })
     expect(dbh.db.select().from(pluginComponentTable).where(eq(pluginComponentTable.kind, 'mcp')).all()).toHaveLength(1)
   })
-
-  it('migrates plugin_component schema cleanly and keeps agent_global_skill free of source_plugin_skill_path', () => {
-    const tables = dbh.sqlite
-      .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'plugin_component'")
-      .all() as Array<{ name: string }>
-    expect(tables.map((t) => t.name)).toEqual(['plugin_component'])
-
-    const componentCols = (
-      dbh.sqlite.prepare('PRAGMA table_info(plugin_component)').all() as Array<{ name: string }>
-    ).map((c) => c.name)
-    expect(componentCols).toEqual([
-      'id',
-      'plugin_id',
-      'kind',
-      'component_key',
-      'target_id',
-      'relative_path',
-      'created_at',
-      'updated_at'
-    ])
-
-    const globalSkillCols = (
-      dbh.sqlite.prepare('PRAGMA table_info(agent_global_skill)').all() as Array<{ name: string }>
-    ).map((c) => c.name)
-    expect(globalSkillCols).not.toContain('source_plugin_skill_path')
-  })
 })

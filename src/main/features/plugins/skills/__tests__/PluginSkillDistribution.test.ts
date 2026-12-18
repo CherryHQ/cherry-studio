@@ -15,6 +15,7 @@ import { agentTable } from '@data/db/schemas/agent'
 import { agentGlobalSkillTable } from '@data/db/schemas/agentGlobalSkill'
 import { agentSkillTable } from '@data/db/schemas/agentSkill'
 import { agentGlobalSkillService } from '@data/services/AgentGlobalSkillService'
+import { pluginComponentService } from '@data/services/PluginComponentService'
 import { pluginInstallationService } from '@data/services/PluginInstallationService'
 import { createSkillsServer } from '@main/ai/mcp/servers/skills'
 import { SkillInstaller } from '@main/ai/skills/SkillInstaller'
@@ -248,8 +249,7 @@ describe('PluginSkillDistribution (SQLite + PluginManagerService integration)', 
 
           const result = scenario === 'fresh' ? first : await install()
           expect(result.isError).toBeFalsy()
-          const [row] = await dbh.db.select().from(agentGlobalSkillTable)
-          expect(row).toMatchObject({ id: skill.id, isEnabled: scenario !== 'skill disabled' })
+          expect(pluginComponentService.getByTarget('skill', skill.id)?.enabled).toBe(scenario !== 'skill disabled')
           expect(pluginInstallationService.getById(pluginId)?.installState).toBe(
             scenario === 'plugin disabled' ? 'installed-disabled' : 'installed-enabled'
           )

@@ -1,4 +1,5 @@
 import { notifyDataApiDataChange } from '@data/dataApiDataChange'
+import { agentGlobalSkillService } from '@data/services/AgentGlobalSkillService'
 import { builtinPluginService } from '@data/services/BuiltinPluginService'
 import { mcpServerService } from '@data/services/McpServerService'
 import {
@@ -52,6 +53,10 @@ export function resolveMcpAccess(source: string, id: string, change?: ComponentC
       builtinPluginService.update(
         id,
         change.kind === 'skill' ? change : { ...change, server: builtinServerKey(id, change.server) }
+      )
+    if (change.kind === 'skill')
+      agentGlobalSkillService.notifyGlobalEnabledChanges(
+        agentGlobalSkillService.listBySourcePluginId(id).map((skill) => skill.id)
       )
     notifyDataApiDataChange([{ endpoint: '/mcp-access/:source/:id' }])
   }

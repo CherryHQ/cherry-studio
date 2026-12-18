@@ -1,63 +1,128 @@
-import { eq } from 'drizzle-orm'
+import { and, eq, inArray, ne } from 'drizzle-orm'
 
 import { application } from '@application'
-import { builtinPluginTable } from '@data/db/schemas/builtinPlugin'
-import type { ComponentChange } from '@shared/data/api/schemas/mcpServers'
+import { agentGlobalSkillTable } from '@data/db/schemas/agentGlobalSkill'
+import { mcpServerTable } from '@data/db/schemas/mcpServer'
+import { mcpToolOverrideTable } from '@data/db/schemas/mcpToolOverride'
+import { pluginTable } from '@data/db/schemas/plugin'
+import { pluginComponentTable } from '@data/db/schemas/pluginComponent'
+import type { DbOrTx } from '@data/db/types'
+import type { BuiltinComponentOverrides, ComponentChange } from '@shared/data/api/schemas/mcpServers'
 
-type State = Pick<typeof builtinPluginTable.$inferSelect, 'enabled' | 'components'>
+import { setToolOverrideTx } from './McpToolOverrideService'
+import { bundledSkillTarget, pluginComponentService } from './PluginComponentService'
+
+type State = { enabled: boolean; components: BuiltinComponentOverrides }
 type Change = ComponentChange | { kind: 'plugin'; enabled: boolean }
-
-function toggleDisabled(names: string[] = [], name: string, enabled: boolean) {
-  const remaining = new Set(names)
-  if (enabled) remaining.delete(name)
-  else remaining.add(name)
-  return remaining.size ? [...remaining] : undefined
+type Preset = {
+  id: string
+  enabled: boolean
+  skills: readonly string[]
+  servers: readonly { key: string; name: string }[]
 }
 
-function applyChange(state: State, change: Change, defaultValue: boolean) {
-  const data = state.components
-  switch (change.kind) {
-    case 'plugin':
-      state.enabled = change.enabled
-      return
-    case 'skill':
-      data.disabledSkills = toggleDisabled(data.disabledSkills, change.name, change.enabled)
-      if (!data.disabledSkills) delete data.disabledSkills
-      return
-    case 'server':
-      data.disabledServers = toggleDisabled(data.disabledServers, change.server, change.enabled)
-      if (!data.disabledServers) delete data.disabledServers
-      return
-    case 'tool': {
-      const { server, name, field, value } = change
-      const tools = (data.tools ??= {})
-      const entries = (tools[server] ??= {})
-      const tool = (entries[name] ??= {})
-      if (value === null || value === defaultValue) delete tool[field]
-      else tool[field] = value
-      if (!Object.keys(tool).length) delete entries[name]
-      if (!Object.keys(entries).length) delete tools[server]
-      if (!Object.keys(tools).length) delete data.tools
+function readStates(tx: DbOrTx, ids: readonly string[]) {
+  const states = new Map<string, State>()
+  for (const row of tx
+    .select()
+    .from(pluginTable)
+    .where(and(eq(pluginTable.source, 'builtin'), inArray(pluginTable.id, [...ids])))
+    .all()) {
+    states.set(row.id, { enabled: row.enabled, components: {} })
+  }
+  const components = tx
+    .select({ component: pluginComponentTable, tool: mcpToolOverrideTable })
+    .from(pluginComponentTable)
+    .leftJoin(
+      mcpToolOverrideTable,
+      and(eq(pluginComponentTable.kind, 'mcp'), eq(pluginComponentTable.targetId, mcpToolOverrideTable.serverId))
+    )
+    .where(inArray(pluginComponentTable.pluginId, [...states.keys()]))
+    .all()
+  for (const { component, tool } of components) {
+    const data = states.get(component.pluginId)!.components
+    const key = component.componentKey
+    if (!component.enabled) {
+      const disabled = component.kind === 'skill' ? (data.disabledSkills ??= []) : (data.disabledServers ??= [])
+      if (!disabled.includes(key)) disabled.push(key)
     }
+    if (tool) {
+      const tools = (data.tools ??= {})
+      const entries = (tools[key] ??= {})
+      entries[tool.toolName] = {
+        ...(tool.enabled !== null && { enabled: tool.enabled }),
+        ...(tool.autoApprove !== null && { autoApprove: tool.autoApprove })
+      }
+    }
+  }
+  return states
+}
+
+function registerPreset(tx: DbOrTx, preset: Preset, skills: Map<string, { id: string; enabled: boolean }>) {
+  const { id } = preset
+  tx.insert(pluginTable).values({ id, source: 'builtin', enabled: preset.enabled }).onConflictDoNothing().run()
+  if (
+    tx.select({ source: pluginTable.source }).from(pluginTable).where(eq(pluginTable.id, id)).get()?.source !==
+    'builtin'
+  )
+    throw new Error('Plugin identity already installed: ' + id)
+  const existing = pluginComponentService.listByPluginTx(tx, id)
+  for (const key of preset.skills) {
+    const skill = skills.get(key)
+    const targetId = skill?.id ?? bundledSkillTarget(id, key)
+    const prior = existing.find((c) => c.kind === 'skill' && c.componentKey === key)
+    if (!prior)
+      tx.insert(pluginComponentTable)
+        .values({ pluginId: id, kind: 'skill', componentKey: key, targetId, enabled: skill?.enabled ?? true })
+        .run()
+    else if (prior.targetId !== targetId)
+      tx.update(pluginComponentTable).set({ targetId }).where(eq(pluginComponentTable.id, prior.id)).run()
+  }
+  for (const { key, name } of preset.servers) {
+    const prior = existing.find((c) => c.kind === 'mcp' && c.componentKey === key)
+    if (prior) {
+      tx.update(mcpServerTable)
+        .set({ name })
+        .where(
+          and(eq(mcpServerTable.id, prior.targetId), eq(mcpServerTable.isSession, true), ne(mcpServerTable.name, name))
+        )
+        .run()
+      continue
+    }
+    const server = tx
+      .insert(mcpServerTable)
+      .values({ name, type: 'inMemory', isSession: true, sourcePluginId: id, installSource: 'plugin' })
+      .returning({ id: mcpServerTable.id })
+      .get()
+    tx.insert(pluginComponentTable).values({ pluginId: id, kind: 'mcp', componentKey: key, targetId: server.id }).run()
   }
 }
 
+// Synchronous session filters consume a snapshot of the shared plugin and MCP rows.
 class BuiltinPluginService {
   private states = new Map<string, State>()
 
-  // Hydrate all presets before registration. Session tool filtering reads this snapshot synchronously.
-  initialize(ids: readonly string[]) {
-    const rows = application.get('DbService').withWriteTx((tx) => {
-      if (ids.length)
-        tx.insert(builtinPluginTable)
-          .values(ids.map((id) => ({ id })))
-          .onConflictDoNothing()
-          .run()
-      return tx.select().from(builtinPluginTable).all()
+  initialize(presets: readonly Preset[]) {
+    this.states = application.get('DbService').withWriteTx((tx) => {
+      const skills = new Map(
+        tx
+          .select()
+          .from(agentGlobalSkillTable)
+          .where(eq(agentGlobalSkillTable.source, 'builtin'))
+          .all()
+          .map((row) => [row.folderName.toLowerCase(), { id: row.id, enabled: row.isEnabled }])
+      )
+      for (const preset of presets) registerPreset(tx, preset, skills)
+      return readStates(
+        tx,
+        presets.map((p) => p.id)
+      )
     })
-    this.states = new Map(
-      rows.filter((row) => ids.includes(row.id)).map(({ id, enabled, components }) => [id, { enabled, components }])
-    )
+  }
+
+  refresh(id: string) {
+    const state = readStates(application.get('DbService').getDb(), [id]).get(id)
+    if (state) this.states.set(id, state)
   }
 
   get(id: string): State {
@@ -72,13 +137,33 @@ class BuiltinPluginService {
 
   update(id: string, change: Change, defaultValue = true) {
     const state = application.get('DbService').withWriteTx((tx) => {
-      const row = tx.select().from(builtinPluginTable).where(eq(builtinPluginTable.id, id)).get()
-      const next: State = { enabled: row?.enabled ?? true, components: row?.components ?? {} }
-      applyChange(next, change, defaultValue)
-      tx.insert(builtinPluginTable)
-        .values({ id, ...next })
-        .onConflictDoUpdate({ target: builtinPluginTable.id, set: next })
-        .run()
+      if (change.kind === 'plugin') {
+        tx.insert(pluginTable)
+          .values({ id, source: 'builtin', enabled: change.enabled })
+          .onConflictDoUpdate({
+            target: pluginTable.id,
+            set: { enabled: change.enabled },
+            setWhere: eq(pluginTable.source, 'builtin')
+          })
+          .run()
+      } else {
+        const component =
+          change.kind === 'skill'
+            ? pluginComponentService.getByPluginAndKeyTx(tx, id, 'skill', change.name)
+            : pluginComponentService.getByPluginAndKeyTx(tx, id, 'mcp', change.server)
+        if (!component) throw new Error('Unknown plugin component: ' + id)
+        if (change.kind === 'tool') {
+          setToolOverrideTx(
+            tx,
+            component.targetId,
+            change.name,
+            change.field,
+            change.value === defaultValue ? null : change.value
+          )
+        } else pluginComponentService.setEnabledByTargetTx(tx, component.kind, component.targetId, change.enabled)
+      }
+      const next = readStates(tx, [id]).get(id)
+      if (!next) throw new Error('Unknown built-in plugin: ' + id)
       return next
     })
     this.states.set(id, state)

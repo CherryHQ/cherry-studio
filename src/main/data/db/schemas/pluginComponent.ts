@@ -1,14 +1,14 @@
 import { sql } from 'drizzle-orm'
-import { check, sqliteTable, text, uniqueIndex } from 'drizzle-orm/sqlite-core'
+import { check, integer, sqliteTable, text, uniqueIndex } from 'drizzle-orm/sqlite-core'
 
 import { createUpdateTimestamps, uuidPrimaryKey } from './_columnHelpers'
-import { pluginInstallationTable } from './pluginInstallation'
+import { pluginTable } from './plugin'
 
 export const PLUGIN_COMPONENT_KINDS = ['skill', 'mcp', 'mini_app'] as const
 export type PluginComponentKind = (typeof PLUGIN_COMPONENT_KINDS)[number]
 
 /**
- * Uniform logical anchor tying an installed plugin package (`plugin_installation`)
+ * Uniform logical anchor tying a plugin
  * to each projected domain entity (`skill`, `mcp`, `mini_app`).
  *
  * Keeps plugin ownership and package-relative asset location symmetric across domains
@@ -20,8 +20,9 @@ export const pluginComponentTable = sqliteTable(
     id: uuidPrimaryKey(),
     pluginId: text()
       .notNull()
-      .references(() => pluginInstallationTable.id, { onDelete: 'cascade' }),
+      .references(() => pluginTable.id, { onDelete: 'cascade' }),
     kind: text().$type<PluginComponentKind>().notNull(),
+    enabled: integer({ mode: 'boolean' }).notNull().default(true),
     componentKey: text().notNull(),
     targetId: text().notNull(),
     relativePath: text(),

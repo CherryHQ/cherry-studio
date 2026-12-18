@@ -4,6 +4,7 @@ import { agentTable } from '@data/db/schemas/agent'
 import { assistantTable } from '@data/db/schemas/assistant'
 import { agentMcpServerTable, assistantMcpServerTable } from '@data/db/schemas/assistantRelations'
 import { mcpServerTable } from '@data/db/schemas/mcpServer'
+import { mcpToolOverrideTable } from '@data/db/schemas/mcpToolOverride'
 import { BROWSER_TOOL_GROUP } from '@shared/ai/browserTools'
 import { BuiltinMcpServerNames } from '@shared/utils/mcp'
 
@@ -22,10 +23,16 @@ export class BrowserCapabilityUpgradeSeeder implements ISeeder {
       .all()
     if (!servers.length) return
     const ids = servers.map((server) => server.id)
+    const overridden = new Set(
+      db
+        .select({ id: mcpToolOverrideTable.serverId })
+        .from(mcpToolOverrideTable)
+        .where(inArray(mcpToolOverrideTable.serverId, ids))
+        .all()
+        .map((row) => row.id)
+    )
     const restricted = new Set(
-      servers
-        .filter((server) => !server.isActive || server.disabledTools?.length || server.disabledAutoApproveTools?.length)
-        .map((server) => server.id)
+      servers.filter((server) => !server.isActive || overridden.has(server.id)).map((server) => server.id)
     )
     db.transaction((tx) => {
       const assistantLinks = tx

@@ -27,9 +27,18 @@ Each bundled Agent plugin declares its tools, skills, instructions and adapter k
 
 The plugin owns the settings for its contribution to a shared MCP server.
 For example, disabling Knowledge Base on `cherry-tools` leaves Web Search available.
-At registration, `BuiltinPluginService` inserts missing `builtin_plugin` identities
-and loads their SQLite overrides before activating plugins. The existing Browser,
-Computer Use and Gen UI application switches remain authoritative. The component
+Bundled and installed plugins share `plugin` and `plugin_component` rows.
+Only installed packages have a `plugin_installation` record. Its digest and
+source location describe the package. The parent owns enablement, and each
+component keeps its own switch when its parent is disabled.
+
+At registration, `BuiltinPluginService` resolves the preset keys and loads a
+snapshot for synchronous session filters. Each MCP component has a stable
+`mcp_server` ID even when two components use the same session transport.
+`mcp_tool_override` stores each changed tool field under that ID. A null field
+inherits its default, and resetting both fields removes the row.
+
+The existing Browser, Computer Use and Gen UI application switches remain authoritative. The component
 keys `mcp` and `hostMcp` stay stable across transport renames. A parent switch
 preserves child choices. A shared tool declares one approval owner through
 `sharedApprovalWith`, while each plugin controls its own contribution.

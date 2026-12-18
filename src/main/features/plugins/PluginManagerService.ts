@@ -7,12 +7,11 @@ import { Mutex } from 'async-mutex'
 import { application } from '@application'
 import { PLUGIN_ID_PATTERN, type PluginDescriptorSummary } from '@cherrystudio/plugin-sdk'
 import type { ServerPluginModule } from '@cherrystudio/plugin-sdk/server'
-import type { PluginInstallationRow } from '@data/db/schemas/pluginInstallation'
 import { agentGlobalSkillService } from '@data/services/AgentGlobalSkillService'
 import { builtinPluginService } from '@data/services/BuiltinPluginService'
 import { mcpServerService, type PluginMcpChanges } from '@data/services/McpServerService'
 import { pluginComponentService } from '@data/services/PluginComponentService'
-import { pluginInstallationService } from '@data/services/PluginInstallationService'
+import { type InstalledPlugin, pluginInstallationService } from '@data/services/PluginInstallationService'
 import { pluginStorageService } from '@data/services/PluginStorageService'
 import { loggerService } from '@logger'
 import { skillService, type PreparedPluginSkillsSync } from '@main/ai/skills/SkillService'
@@ -20,6 +19,8 @@ import { BaseService, DependsOn, Injectable, LifecycleState, Phase, ServicePhase
 import {
   codeMatePlugin,
   builtinAgentPlugins,
+  initializeBuiltinPlugins,
+  builtinServerKey,
   builtinPreference,
   isBuiltinEnabled
 } from '@main/services/plugins/builtinAgentPlugins'
@@ -233,7 +234,7 @@ function toCatalogMetadata(
   }
 }
 
-function rowToDescriptorSummary(row: PluginInstallationRow): PluginDescriptorSummary {
+function rowToDescriptorSummary(row: InstalledPlugin): PluginDescriptorSummary {
   const enabled = row.installState === 'installed-enabled'
   return {
     id: row.id,
@@ -291,7 +292,7 @@ function builtinCatalogItem(mod: ServerPluginModule): PluginCatalogItem {
     mcpServers:
       plugin && 'mcp' in plugin
         ? [plugin.mcp, ...('hostMcp' in plugin ? [plugin.hostMcp] : [])].map((mcp) => ({
-            key: mcp.tools[0],
+            key: builtinServerKey(mod.id, mcp.name),
             tools: [...mcp.tools],
             name: mcp.name,
             type: 'inMemory' as const,
@@ -332,7 +333,7 @@ async function mapWithConcurrency<T, R>(
   return results
 }
 
-function buildCatalogItem(row: PluginInstallationRow, metadata: ResolvedPackageMetadata): PluginCatalogItem {
+function buildCatalogItem(row: InstalledPlugin, metadata: ResolvedPackageMetadata): PluginCatalogItem {
   const summary = rowToDescriptorSummary(row)
   const source: PluginCatalogItem['source'] = row.source === 'local' || row.source === 'archive' ? row.source : 'remote'
   return {
@@ -374,7 +375,7 @@ export class PluginManagerService extends BaseService {
     await this.recoverPendingUninstalls()
     const registry = application.get('PluginRegistryService')
     const builtins = getBuiltinServerPlugins()
-    builtinPluginService.initialize(builtins.map((mod) => mod.id))
+    initializeBuiltinPlugins(builtins.map((mod) => mod.id))
     for (const mod of builtins) {
       await registry.registerPlugin(mod, { activate: isBuiltinEnabled(mod.id) })
       const key = builtinPreference(mod.id)
@@ -1405,7 +1406,7 @@ export class PluginManagerService extends BaseService {
   }
 
   private async resolveCatalogItem(
-    row: PluginInstallationRow,
+    row: InstalledPlugin,
     projectedIndex?: ReadonlyMap<string, ProjectedPluginIdsEntry>
   ): Promise<PluginCatalogItem | null> {
     const cached = this.metadataCache.get(row.id)
@@ -1469,7 +1470,7 @@ export class PluginManagerService extends BaseService {
   }
 
   private async assertCompatibleUpgradeIdentity(
-    existingRow: PluginInstallationRow,
+    existingRow: InstalledPlugin,
     incomingParsed: ParsedPluginPackage,
     incomingFetched: FetchedPluginSource
   ): Promise<void> {
