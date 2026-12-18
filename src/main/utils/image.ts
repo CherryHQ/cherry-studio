@@ -128,6 +128,50 @@ export async function compactHistoricalImage(
   return { data: await renderAt(60), mimeType }
 }
 
+const FIT_WIRE_BUDGET_LADDER: ReadonlyArray<{ maxEdge: number; quality: number }> = [
+  { maxEdge: 2048, quality: 75 },
+  { maxEdge: 1568, quality: 75 },
+  { maxEdge: 1568, quality: 60 },
+  { maxEdge: 1280, quality: 60 },
+  { maxEdge: 1024, quality: 60 },
+  { maxEdge: 1024, quality: 50 },
+  { maxEdge: 768, quality: 50 },
+  { maxEdge: 512, quality: 45 }
+]
+
+/**
+ * Deterministically steps down dimensions and quality until a static image fits `targetWireBytes`
+ * (measured as base64 wire length). Returns `null` for animated multi-frame images.
+ */
+export async function fitImageToWireBudget(
+  bytes: Uint8Array,
+  targetWireBytes: number
+): Promise<{ data: Buffer; mimeType: 'image/jpeg' | 'image/webp' } | null> {
+  const sharp = (await import('sharp')).default
+  const { hasAlpha, pages } = await sharp(bytes, { failOn: 'none', pages: -1 }).metadata()
+  if ((pages ?? 1) > 1) return null
+
+  const mimeType: 'image/jpeg' | 'image/webp' = hasAlpha ? 'image/webp' : 'image/jpeg'
+  let smallest: Buffer | undefined
+
+  for (const { maxEdge, quality } of FIT_WIRE_BUDGET_LADDER) {
+    const pipeline = sharp(bytes, { failOn: 'none' })
+      .rotate()
+      .resize(maxEdge, maxEdge, { fit: 'inside', withoutEnlargement: true })
+    const rendered = hasAlpha
+      ? await pipeline.webp({ quality }).toBuffer()
+      : await pipeline.flatten({ background: '#ffffff' }).jpeg({ quality }).toBuffer()
+    if (!smallest || rendered.byteLength < smallest.byteLength) {
+      smallest = rendered
+    }
+    if (base64WireLength(rendered.byteLength) <= targetWireBytes) {
+      return { data: rendered, mimeType }
+    }
+  }
+
+  return smallest ? { data: smallest, mimeType } : null
+}
+
 /**
  * Crop a region out of PNG bytes, in the source image's own pixel space.
  * Used to hand the OCR engine just the selected region instead of a full display.

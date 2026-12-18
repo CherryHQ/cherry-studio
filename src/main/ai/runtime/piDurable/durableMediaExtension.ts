@@ -38,13 +38,17 @@ import {
 } from '@earendil-works/pi-durable'
 
 import {
+  allocateImageWireBudgets,
   compactOutboundImageBase64,
   computeBudgetOmissionTargets,
   computeShortSha256,
   currentTurnMaxImageBytesFor,
   extractPathFromToolArgs,
+  fitOutboundImageBase64,
   formatBudgetOmittedMediaPlaceholder,
+  formatRejectedMediaPlaceholder,
   formatUnsupportedModalityPlaceholder,
+  hardOutboundPayloadCapFor,
   HISTORICAL_IMAGE_COMPACT_THRESHOLD,
   type OutboundImageVariantMode,
   type OutboundMediaBudget,
@@ -214,7 +218,9 @@ export function planPiDurableImageOffloadEdits(
   const { budget } = options
   if (totalBytes <= budget.highBytes && totalImages <= budget.highImages) return []
 
-  const { toOmitBytes, toOmitImages } = computeBudgetOmissionTargets(totalBytes, totalImages, budget)
+  const prunable = countImageBlocksInMessages(resolvedMessages.slice(0, protectedStartIndex).flat())
+  const { toOmitBytes, toOmitImages } = computeBudgetOmissionTargets(totalBytes, totalImages, budget, prunable)
+  if (toOmitBytes === 0 && toOmitImages === 0) return []
 
   let omittedBytes = 0
   let omittedImages = 0
@@ -323,12 +329,59 @@ export async function projectPiDurableRequestMessages(
     compacted.push(msgChanged ? { ...message, content: nextContent } : message)
   }
 
-  const candidate = compactedAny ? compacted : messages
+  const candidate: Message[] = compactedAny ? compacted : [...messages]
+
+  // Pass 2: if protected current-turn images alone exceed the hard wire cap, fit oversized images.
+  const hardCap = hardOutboundPayloadCapFor(policy.bodyLimit)
+  const nonMediaBytes = estimatePiNonImageBytes(candidate)
+  const protectedBlocks: Array<{ messageIndex: number; blockIndex: number; data: string; mimeType: string }> = []
+  for (let messageIndex = protectedIndex; messageIndex < candidate.length; messageIndex++) {
+    const message = candidate[messageIndex]
+    if ((message.role !== 'user' && message.role !== 'toolResult') || typeof message.content === 'string') continue
+    message.content.forEach((block, blockIndex) => {
+      if (block.type === 'image' && block.mimeType !== 'image/svg+xml') {
+        protectedBlocks.push({ messageIndex, blockIndex, data: block.data, mimeType: block.mimeType })
+      }
+    })
+  }
+  const protectedBytes = protectedBlocks.reduce((sum, item) => sum + item.data.length, 0)
+  const availableForProtected = Math.max(0, hardCap - nonMediaBytes)
+  if (protectedBlocks.length > 0 && protectedBytes > availableForProtected) {
+    const perImageTargets = allocateImageWireBudgets(
+      protectedBlocks.map((item) => item.data.length),
+      availableForProtected
+    )
+    for (const [idx, targetBytes] of perImageTargets.entries()) {
+      const item = protectedBlocks[idx]
+      const fitted = await fitOutboundImageBase64(item.data, item.mimeType, targetBytes)
+      if (!fitted) continue
+      const message = candidate[item.messageIndex]
+      if ((message.role !== 'user' && message.role !== 'toolResult') || typeof message.content === 'string') continue
+      const nextContent = [...message.content]
+      const orig = nextContent[item.blockIndex]
+      if (orig.type === 'image') {
+        nextContent[item.blockIndex] = { ...orig, mimeType: fitted.mimeType, data: fitted.base64 }
+        candidate[item.messageIndex] = { ...message, content: nextContent }
+        compactedAny = true
+      }
+    }
+  }
+
   const { bytes: totalBytes, images: totalImages } = countImageBlocksInMessages(candidate)
   const { budget } = policy
-  if (totalBytes <= budget.highBytes && totalImages <= budget.highImages) return candidate
+  const exceedsSoftBudget = totalBytes > budget.highBytes || totalImages > budget.highImages
+  const exceedsHardCap = totalBytes + nonMediaBytes > hardCap
+  if (!exceedsSoftBudget && !exceedsHardCap) return compactedAny ? candidate : messages
 
-  const { toOmitBytes, toOmitImages } = computeBudgetOmissionTargets(totalBytes, totalImages, budget)
+  const prunable = countImageBlocksInMessages(candidate.slice(0, protectedIndex))
+  const { toOmitBytes: softOmitBytes, toOmitImages } = computeBudgetOmissionTargets(
+    totalBytes,
+    totalImages,
+    budget,
+    prunable
+  )
+  const hardExcessBytes = Math.max(0, totalBytes + nonMediaBytes - hardCap)
+  const toOmitBytes = Math.max(softOmitBytes, hardExcessBytes)
 
   let omittedBytes = 0
   let omittedImages = 0
@@ -359,7 +412,78 @@ export async function projectPiDurableRequestMessages(
     return res.message
   })
 
-  return prunedAny ? pruned : candidate
+  // If protected current-turn images alone still breach `hardCap`, replace largest blocks with visible notes.
+  if (totalBytes - omittedBytes + nonMediaBytes > hardCap) {
+    let remainingTotal = totalBytes - omittedBytes + nonMediaBytes
+    const currentCandidates: Array<{ messageIndex: number; blockIndex: number; bytes: number }> = []
+    for (let messageIndex = protectedIndex; messageIndex < pruned.length; messageIndex++) {
+      const message = pruned[messageIndex]
+      if ((message.role !== 'user' && message.role !== 'toolResult') || typeof message.content === 'string') continue
+      message.content.forEach((block, blockIndex) => {
+        if (block.type === 'image') {
+          currentCandidates.push({ messageIndex, blockIndex, bytes: block.data.length })
+        }
+      })
+    }
+    currentCandidates.sort((a, b) => b.bytes - a.bytes)
+    const replacements = new Set<string>()
+    for (const item of currentCandidates) {
+      if (remainingTotal <= hardCap) break
+      replacements.add(`${item.messageIndex}:${item.blockIndex}`)
+      remainingTotal -= item.bytes
+    }
+    if (replacements.size > 0) {
+      for (let messageIndex = protectedIndex; messageIndex < pruned.length; messageIndex++) {
+        const message = pruned[messageIndex]
+        if ((message.role !== 'user' && message.role !== 'toolResult') || typeof message.content === 'string') continue
+        const sourcePath = message.role === 'toolResult' ? toolCallPaths.get(message.toolCallId) : undefined
+        let changed = false
+        const nextContent = message.content.map((block, blockIndex) => {
+          if (block.type !== 'image' || !replacements.has(`${messageIndex}:${blockIndex}`)) return block
+          changed = true
+          prunedAny = true
+          return {
+            type: 'text' as const,
+            text: formatRejectedMediaPlaceholder({
+              modality: 'image',
+              reason: 'exceeds provider payload limit',
+              name: sourcePath ? path.basename(sourcePath) : undefined,
+              mimeType: block.mimeType,
+              sha256: computeShortSha256(block.data)
+            })
+          }
+        })
+        if (changed) pruned[messageIndex] = { ...message, content: nextContent }
+      }
+    }
+  }
+
+  return prunedAny ? pruned : compactedAny ? candidate : messages
+}
+
+function estimatePiNonImageBytes(messages: readonly Message[]): number {
+  let bytes = 64
+  for (const message of messages) {
+    bytes += 96
+    if (typeof message.content === 'string') {
+      bytes += Buffer.byteLength(message.content, 'utf8') + 32
+      continue
+    }
+    for (const block of message.content) {
+      if (block.type === 'image') {
+        bytes += 128
+      } else if (block.type === 'text') {
+        bytes += Buffer.byteLength(block.text, 'utf8') + 32
+      } else {
+        try {
+          bytes += Buffer.byteLength(JSON.stringify(block), 'utf8') + 16
+        } catch {
+          bytes += 128
+        }
+      }
+    }
+  }
+  return bytes
 }
 
 type HookContext = Parameters<HookApi['entries']>[3]

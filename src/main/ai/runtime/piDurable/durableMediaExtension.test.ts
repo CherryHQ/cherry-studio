@@ -16,7 +16,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   clearOutboundMediaVariantCacheForTest,
   DEFAULT_UPSTREAM_BODY_LIMIT,
-  outboundMediaBudgetFor
+  outboundMediaBudgetFor,
+  RADEON_CLOUD_BODY_LIMIT
 } from '@main/ai/messages/outboundMediaBudget'
 
 import {
@@ -51,6 +52,22 @@ async function noisyPngBase64(width: number, height: number): Promise<string> {
   }
   const png = await sharp(raw, { raw: { width, height, channels: 3 } })
     .png()
+    .toBuffer()
+  return png.toString('base64')
+}
+
+async function densePngBase64(width: number, height: number, seedOffset = 0): Promise<string> {
+  const raw = Buffer.alloc(width * height * 3)
+  let seed = (0x12345678 + seedOffset * 2654435761) >>> 0
+  for (let i = 0; i < raw.length; i += 4) {
+    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0
+    raw[i] = seed & 0xff
+    if (i + 1 < raw.length) raw[i + 1] = (seed >>> 8) & 0xff
+    if (i + 2 < raw.length) raw[i + 2] = (seed >>> 16) & 0xff
+    if (i + 3 < raw.length) raw[i + 3] = (seed >>> 24) & 0xff
+  }
+  const png = await sharp(raw, { raw: { width, height, channels: 3 } })
+    .png({ compressionLevel: 1 })
     .toBuffer()
   return png.toString('base64')
 }
@@ -213,6 +230,56 @@ describe('planPiDurableImageOffloadEdits', () => {
     expect(edits).toHaveLength(6)
     expect(edits.map((e) => e.target)).toEqual(['r_00', 'r_01', 'r_02', 'r_03', 'r_04', 'r_05'].map(asEntryId))
   })
+
+  it('waits for a full prunable budget step on Radeon 5 MiB when the protected turn exceeds target (#28714)', () => {
+    const radeonBudget = outboundMediaBudgetFor(RADEON_CLOUD_BODY_LIMIT) // high 3 MiB, target 1.5 MiB, step 768 KiB
+    const makeEntries = (historicalCount: number): EntryRecord[] => {
+      const entries: EntryRecord[] = []
+      for (let i = 0; i < historicalCount; i++) {
+        entries.push(
+          {
+            id: asEntryId(`ha_${i}`),
+            conversationId: convId,
+            kind: 'pi.assistant',
+            model: [makeToolCallAssistant(`h_${i}`, `/tmp/h-${i}.png`)]
+          },
+          {
+            id: asEntryId(`hr_${i}`),
+            conversationId: convId,
+            kind: 'pi.tool-result',
+            model: [makeImageToolResult(`h_${i}`, base64Payload(432 * KiB, String(i)))]
+          }
+        )
+      }
+      entries.push(
+        {
+          id: asEntryId('cur_a'),
+          conversationId: convId,
+          kind: 'pi.assistant',
+          model: [makeToolCallAssistant('cur', '/tmp/cur.png')]
+        },
+        {
+          id: asEntryId('cur_r'),
+          conversationId: convId,
+          kind: 'pi.tool-result',
+          model: [makeImageToolResult('cur', base64Payload(2700 * KiB, 'C'))]
+        }
+      )
+      return entries
+    }
+    const protectedEntryIds = new Set([asEntryId('cur_a'), asEntryId('cur_r')])
+
+    // 1 historical turn (432 KiB < 768 KiB step) with 2.64 MiB protected -> no churn.
+    expect(planPiDurableImageOffloadEdits(makeEntries(1), { protectedEntryIds, budget: radeonBudget })).toEqual([])
+
+    // 2 historical turns (864 KiB >= 768 KiB step) -> offloads deterministically without touching protected turn.
+    const twoHist = planPiDurableImageOffloadEdits(makeEntries(2), { protectedEntryIds, budget: radeonBudget })
+    expect(twoHist.map((e) => e.target)).toEqual([asEntryId('hr_0'), asEntryId('hr_1')])
+
+    // 3 historical turns (1296 KiB still in 768 KiB step) -> cut point holds on the exact same 2 targets.
+    const threeHist = planPiDurableImageOffloadEdits(makeEntries(3), { protectedEntryIds, budget: radeonBudget })
+    expect(threeHist.map((e) => e.target)).toEqual([asEntryId('hr_0'), asEntryId('hr_1')])
+  })
 })
 
 describe('projectPiDurableRequestMessages', () => {
@@ -313,6 +380,36 @@ describe('projectPiDurableRequestMessages', () => {
     })
     expect((pruned[10] as ToolResultMessage).content[1].type).toBe('image')
     expect((pruned[12] as ToolResultMessage).content[1].type).toBe('image')
+  })
+
+  it('fits two dense 3300x2400 current-turn images within the 5 MiB Radeon body limit during request projection (#28715)', async () => {
+    const denseA = await densePngBase64(3300, 2400, 11)
+    const denseB = await densePngBase64(3300, 2400, 12)
+    const messages: Message[] = [
+      {
+        role: 'user',
+        timestamp: 1,
+        content: [
+          { type: 'text', text: 'Inspect both renders' },
+          { type: 'image', mimeType: 'image/png', data: denseA },
+          { type: 'image', mimeType: 'image/png', data: denseB }
+        ]
+      }
+    ]
+    const radeonPolicy = {
+      bodyLimit: RADEON_CLOUD_BODY_LIMIT,
+      budget: outboundMediaBudgetFor(RADEON_CLOUD_BODY_LIMIT),
+      supportsImage: true
+    }
+
+    const projected = await projectPiDurableRequestMessages(messages, radeonPolicy)
+    expect(Buffer.byteLength(JSON.stringify(projected), 'utf8')).toBeLessThanOrEqual(RADEON_CLOUD_BODY_LIMIT)
+    const content = projected[0].content
+    expect(Array.isArray(content)).toBe(true)
+    if (Array.isArray(content)) {
+      expect(content[1].type).toBe('image')
+      expect(content[2].type).toBe('image')
+    }
   })
 })
 

@@ -489,7 +489,17 @@ async function hydratePersistedToolMediaForModel<T extends UIMessage>(
 
   const omittedKeys = new Set<string>()
   if (mediaBudget && (totalBytes > mediaBudget.budget.highBytes || totalImages > mediaBudget.budget.highImages)) {
-    const { toOmitBytes, toOmitImages } = computeBudgetOmissionTargets(totalBytes, totalImages, mediaBudget.budget)
+    let prunableBytes = 0
+    let prunableImages = 0
+    for (const candidate of candidates) {
+      if (candidate.messageIndex >= protectedIndex) break
+      prunableBytes += candidate.wireBytes
+      if (candidate.isImage) prunableImages++
+    }
+    const { toOmitBytes, toOmitImages } = computeBudgetOmissionTargets(totalBytes, totalImages, mediaBudget.budget, {
+      bytes: prunableBytes,
+      images: prunableImages
+    })
     let omittedBytes = 0
     let omittedImages = 0
     for (const candidate of candidates) {

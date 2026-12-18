@@ -13,7 +13,7 @@ import path from 'node:path'
 import type { UIMessage } from 'ai'
 
 import { application } from '@application'
-import { compactHistoricalImage, reencodeImageSameDimensions } from '@main/utils/image'
+import { compactHistoricalImage, fitImageToWireBudget, reencodeImageSameDimensions } from '@main/utils/image'
 import type { Provider } from '@shared/data/types/provider'
 import { readCherryMeta } from '@shared/data/types/uiParts'
 import { parseDataUrl } from '@shared/utils/dataUrl'
@@ -58,10 +58,18 @@ export function clearOutboundMediaVariantCacheForTest(): void {
   variantMemoryCache.clear()
 }
 
+export function declaredUpstreamBodyLimit(provider: Pick<Provider, 'id' | 'presetProviderId'>): number | undefined {
+  return matchesPreset(provider, SystemProviderIds['radeon-cloud']) ? RADEON_CLOUD_BODY_LIMIT : undefined
+}
+
 export function upstreamBodyLimit(provider: Pick<Provider, 'id' | 'presetProviderId'>): number {
-  return matchesPreset(provider, SystemProviderIds['radeon-cloud'])
-    ? RADEON_CLOUD_BODY_LIMIT
-    : DEFAULT_UPSTREAM_BODY_LIMIT
+  return declaredUpstreamBodyLimit(provider) ?? DEFAULT_UPSTREAM_BODY_LIMIT
+}
+
+/** Safe wire-payload ceiling inside `bodyLimit`, reserving room for JSON framing, system prompt, and tools. */
+export function hardOutboundPayloadCapFor(bodyLimit: number): number {
+  const reserve = Math.min(512 * KiB, Math.floor(bodyLimit * 0.12))
+  return Math.max(0, bodyLimit - reserve)
 }
 
 export function currentTurnMaxImageBytesFor(bodyLimit: number): number {
@@ -87,20 +95,43 @@ export function outboundMediaBudgetFor(bodyLimit: number, model?: { id?: string;
   return { ...bytes, ...images }
 }
 
+export interface PrunableMediaTotals {
+  bytes: number
+  images: number
+}
+
 export function computeBudgetOmissionTargets(
   totalBytes: number,
   totalImages: number,
-  budget: OutboundMediaBudget
+  budget: OutboundMediaBudget,
+  prunable?: PrunableMediaTotals
 ): { toOmitBytes: number; toOmitImages: number } {
+  const rawToOmitBytes =
+    totalBytes > budget.highBytes
+      ? Math.ceil((totalBytes - budget.targetBytes) / budget.stepBytes) * budget.stepBytes
+      : 0
+  const rawToOmitImages =
+    totalImages > budget.highImages
+      ? Math.ceil((totalImages - budget.targetImages) / budget.stepImages) * budget.stepImages
+      : 0
+
+  if (!prunable) {
+    return { toOmitBytes: rawToOmitBytes, toOmitImages: rawToOmitImages }
+  }
+
+  // Cap omission to prunable step multiples so a heavy protected turn cannot force every turn to re-prune.
+  const prunableBytes = Math.max(0, prunable.bytes)
+  const prunableImages = Math.max(0, prunable.images)
+  const maxStableOmitBytes = Math.floor(prunableBytes / budget.stepBytes) * budget.stepBytes
+  const protectedImages = Math.max(0, totalImages - prunableImages)
+  const maxStableOmitImages =
+    protectedImages >= budget.highImages
+      ? prunableImages
+      : Math.floor(prunableImages / budget.stepImages) * budget.stepImages
+
   return {
-    toOmitBytes:
-      totalBytes > budget.highBytes
-        ? Math.ceil((totalBytes - budget.targetBytes) / budget.stepBytes) * budget.stepBytes
-        : 0,
-    toOmitImages:
-      totalImages > budget.highImages
-        ? Math.ceil((totalImages - budget.targetImages) / budget.stepImages) * budget.stepImages
-        : 0
+    toOmitBytes: Math.min(rawToOmitBytes, maxStableOmitBytes),
+    toOmitImages: Math.min(rawToOmitImages, maxStableOmitImages)
   }
 }
 
@@ -259,6 +290,142 @@ export async function compactOutboundImageDataUrl(
   }
 }
 
+const FIT_CACHE_BUCKET_BYTES = 64 * KiB
+
+export async function fitOutboundImageBase64(
+  base64: string,
+  mimeType: string,
+  targetWireBytes: number
+): Promise<{ base64: string; mimeType: string; savedBytes: number } | null> {
+  if (mimeType === 'image/svg+xml' || targetWireBytes <= 0 || base64.length <= targetWireBytes) return null
+  const bucketedTarget = Math.max(
+    FIT_CACHE_BUCKET_BYTES,
+    Math.floor(targetWireBytes / FIT_CACHE_BUCKET_BYTES) * FIT_CACHE_BUCKET_BYTES
+  )
+  const effectiveTarget = Math.min(targetWireBytes, bucketedTarget)
+  const cacheKey = `${createHash('sha256').update(base64).digest('hex')}_fit-${effectiveTarget}`
+
+  const memCached = getMemoryVariant(cacheKey)
+  if (memCached !== undefined) {
+    if (memCached === null || memCached.base64.length >= base64.length) return null
+    return {
+      base64: memCached.base64,
+      mimeType: memCached.mimeType,
+      savedBytes: base64.length - memCached.base64.length
+    }
+  }
+
+  const diskCached = await readDiskVariant(cacheKey)
+  if (diskCached !== undefined) {
+    setMemoryVariant(cacheKey, diskCached)
+    if (diskCached.base64.length >= base64.length) return null
+    return {
+      base64: diskCached.base64,
+      mimeType: diskCached.mimeType,
+      savedBytes: base64.length - diskCached.base64.length
+    }
+  }
+
+  let entry: VariantCacheEntry | null = null
+  try {
+    const rawBytes = Buffer.from(base64, 'base64')
+    const result = await fitImageToWireBudget(rawBytes, effectiveTarget)
+    if (result) {
+      const candidateBase64 = result.data.toString('base64')
+      if (candidateBase64.length < base64.length) {
+        entry = { mimeType: result.mimeType, base64: candidateBase64 }
+      }
+    }
+  } catch {
+    // Undecodable bytes pass through so the caller can fall back to an omission placeholder or local guard.
+  }
+
+  setMemoryVariant(cacheKey, entry)
+  if (entry === null) return null
+  void writeDiskVariant(cacheKey, entry)
+  return {
+    base64: entry.base64,
+    mimeType: entry.mimeType,
+    savedBytes: base64.length - entry.base64.length
+  }
+}
+
+export async function fitOutboundImageDataUrl(
+  url: string,
+  mimeType: string,
+  targetWireBytes: number
+): Promise<{ url: string; mediaType: string; savedBytes: number } | null> {
+  if (mimeType === 'image/svg+xml' || targetWireBytes <= 0 || url.length <= targetWireBytes) return null
+  const parsed = parseDataUrl(url)
+  if (!parsed?.isBase64) return null
+  const fitted = await fitOutboundImageBase64(parsed.data, mimeType, Math.max(0, targetWireBytes - 32))
+  if (!fitted) return null
+  const candidateUrl = `data:${fitted.mimeType};base64,${fitted.base64}`
+  if (candidateUrl.length >= url.length) return null
+  return {
+    url: candidateUrl,
+    mediaType: fitted.mimeType,
+    savedBytes: url.length - candidateUrl.length
+  }
+}
+
+/**
+ * Water-filling wire budget allocator: items already within their equal share keep their full size,
+ * and oversized items share the remaining budget evenly.
+ */
+export function allocateImageWireBudgets(wireSizes: readonly number[], availableBytes: number): Map<number, number> {
+  const targets = new Map<number, number>()
+  if (wireSizes.length === 0) return targets
+  const total = wireSizes.reduce((sum, size) => sum + size, 0)
+  if (total <= availableBytes) return targets
+
+  const sorted = wireSizes.map((size, index) => ({ size, index })).sort((a, b) => a.size - b.size)
+  let remainingBudget = Math.max(0, availableBytes)
+  let remainingCount = sorted.length
+
+  for (const item of sorted) {
+    const share = remainingCount > 0 ? Math.floor(remainingBudget / remainingCount) : 0
+    if (item.size <= share) {
+      remainingBudget -= item.size
+      remainingCount--
+    } else {
+      targets.set(item.index, share)
+    }
+  }
+  return targets
+}
+
+function estimateSerializedNonMediaBytes(messages: readonly UIMessage[]): number {
+  let bytes = 64
+  for (const message of messages) {
+    bytes += 96
+    for (const part of message.parts) {
+      if (inlineMediaWireBytes(part) > 0) {
+        bytes += 128
+        continue
+      }
+      if (part.type === 'text') {
+        bytes += Buffer.byteLength(part.text, 'utf8') + 32
+      } else {
+        try {
+          bytes += Buffer.byteLength(JSON.stringify(part), 'utf8') + 16
+        } catch {
+          bytes += 128
+        }
+      }
+    }
+  }
+  return bytes
+}
+
+function mediaModalityOf(mimeType: string): 'image' | 'pdf' | 'video' | 'audio' | 'media' {
+  if (mimeType.startsWith('image/')) return 'image'
+  if (mimeType === 'application/pdf') return 'pdf'
+  if (mimeType.startsWith('video/')) return 'video'
+  if (mimeType.startsWith('audio/')) return 'audio'
+  return 'media'
+}
+
 export interface OmittedMediaPlaceholderMeta {
   name?: string
   mimeType: string
@@ -378,7 +545,62 @@ export async function compactOutboundMedia<T extends UIMessage>(
     next.push(parts ? { ...message, parts } : message)
   }
 
-  return reencodedCount > 0 ? { messages: next, reencodedCount, savedBytes } : { messages, reencodedCount, savedBytes }
+  let working = reencodedCount > 0 ? next : messages
+
+  // Pass 2: if protected current-turn media alone exceeds the hard wire cap, fit oversized images.
+  const hardCap = hardOutboundPayloadCapFor(options.bodyLimit)
+  const nonMediaBytes = estimateSerializedNonMediaBytes(working)
+  let protectedNonImageMediaBytes = 0
+  const protectedImages: Array<{
+    messageIndex: number
+    partIndex: number
+    wireBytes: number
+    mediaType: string
+    url: string
+  }> = []
+
+  for (let messageIndex = protectedIndex; messageIndex < working.length; messageIndex++) {
+    const message = working[messageIndex]
+    for (const [partIndex, part] of message.parts.entries()) {
+      const bytes = inlineMediaWireBytes(part)
+      if (bytes === 0 || part.type !== 'file') continue
+      if (isInlineImagePart(part) && part.mediaType !== 'image/svg+xml') {
+        protectedImages.push({ messageIndex, partIndex, wireBytes: bytes, mediaType: part.mediaType, url: part.url })
+      } else {
+        protectedNonImageMediaBytes += bytes
+      }
+    }
+  }
+
+  const protectedImageBytes = protectedImages.reduce((sum, item) => sum + item.wireBytes, 0)
+  const availableForProtectedImages = Math.max(0, hardCap - nonMediaBytes - protectedNonImageMediaBytes)
+  if (protectedImages.length > 0 && protectedImageBytes > availableForProtectedImages) {
+    const perImageTargets = allocateImageWireBudgets(
+      protectedImages.map((item) => item.wireBytes),
+      availableForProtectedImages
+    )
+    let fittedMessages: T[] | undefined
+    for (const [idx, targetBytes] of perImageTargets.entries()) {
+      const item = protectedImages[idx]
+      const fitted = await fitOutboundImageDataUrl(item.url, item.mediaType, targetBytes)
+      if (!fitted) continue
+      fittedMessages ??= [...working]
+      const targetMessage = fittedMessages[item.messageIndex]
+      const updatedParts = [...targetMessage.parts] as T['parts']
+      const origPart = updatedParts[item.partIndex]
+      if (origPart.type === 'file') {
+        updatedParts[item.partIndex] = { ...origPart, mediaType: fitted.mediaType, url: fitted.url }
+        fittedMessages[item.messageIndex] = { ...targetMessage, parts: updatedParts }
+        reencodedCount++
+        savedBytes += fitted.savedBytes
+      }
+    }
+    if (fittedMessages) working = fittedMessages
+  }
+
+  return reencodedCount > 0
+    ? { messages: working, reencodedCount, savedBytes }
+    : { messages, reencodedCount, savedBytes }
 }
 
 const TOOL_ATTACHMENT_ANCHOR_RE = /^\[tool-result attachment call_id="([^"]+)"/
@@ -398,22 +620,40 @@ function collectToolCallPaths(messages: readonly UIMessage[]): Map<string, strin
 export function pruneOutboundMedia<T extends UIMessage>(
   messages: T[],
   budget: OutboundMediaBudget,
-  options?: { recoveryHint?: 'tool' | 'read_file'; readFileHandles?: ReadonlyMap<string, string> }
+  options?: { recoveryHint?: 'tool' | 'read_file'; readFileHandles?: ReadonlyMap<string, string>; bodyLimit?: number }
 ): { messages: T[]; omittedCount: number; omittedBytes: number } {
+  const protectedIndex = resolveProtectedMessageIndex(messages)
   let totalBytes = 0
   let totalImages = 0
-  for (const message of messages) {
+  let prunableBytes = 0
+  let prunableImages = 0
+  messages.forEach((message, index) => {
     for (const part of message.parts) {
-      totalBytes += inlineMediaWireBytes(part)
-      if (isInlineImagePart(part)) totalImages++
+      const bytes = inlineMediaWireBytes(part)
+      totalBytes += bytes
+      const isImage = isInlineImagePart(part)
+      if (isImage) totalImages++
+      if (index < protectedIndex) {
+        prunableBytes += bytes
+        if (isImage) prunableImages++
+      }
     }
-  }
-  if (totalBytes <= budget.highBytes && totalImages <= budget.highImages) {
+  })
+
+  const hardCap = options?.bodyLimit !== undefined ? hardOutboundPayloadCapFor(options.bodyLimit) : undefined
+  const nonMediaBytes = hardCap !== undefined ? estimateSerializedNonMediaBytes(messages) : 0
+  const exceedsSoftBudget = totalBytes > budget.highBytes || totalImages > budget.highImages
+  const exceedsHardCap = hardCap !== undefined && totalBytes + nonMediaBytes > hardCap
+  if (!exceedsSoftBudget && !exceedsHardCap) {
     return { messages, omittedCount: 0, omittedBytes: 0 }
   }
 
-  const protectedIndex = resolveProtectedMessageIndex(messages)
-  const { toOmitBytes, toOmitImages } = computeBudgetOmissionTargets(totalBytes, totalImages, budget)
+  const { toOmitBytes: softOmitBytes, toOmitImages } = computeBudgetOmissionTargets(totalBytes, totalImages, budget, {
+    bytes: prunableBytes,
+    images: prunableImages
+  })
+  const hardExcessBytes = hardCap !== undefined ? Math.max(0, totalBytes + nonMediaBytes - hardCap) : 0
+  const toOmitBytes = Math.max(softOmitBytes, hardExcessBytes)
 
   const toolCallPaths = collectToolCallPaths(messages)
   let omittedBytes = 0
@@ -466,6 +706,48 @@ export function pruneOutboundMedia<T extends UIMessage>(
     })
     return changed ? { ...message, parts } : message
   })
+
+  // If protected current-turn media alone still breaches `hardCap`, replace largest parts with visible notes.
+  if (hardCap !== undefined && totalBytes - omittedBytes + nonMediaBytes > hardCap) {
+    let remainingTotal = totalBytes - omittedBytes + nonMediaBytes
+    const currentCandidates: Array<{ messageIndex: number; partIndex: number; bytes: number }> = []
+    for (let messageIndex = protectedIndex; messageIndex < next.length; messageIndex++) {
+      next[messageIndex].parts.forEach((part, partIndex) => {
+        const bytes = inlineMediaWireBytes(part)
+        if (bytes > 0 && part.type === 'file') {
+          currentCandidates.push({ messageIndex, partIndex, bytes })
+        }
+      })
+    }
+    currentCandidates.sort((a, b) => b.bytes - a.bytes)
+    const replacements = new Map<string, boolean>()
+    for (const candidate of currentCandidates) {
+      if (remainingTotal <= hardCap) break
+      replacements.set(`${candidate.messageIndex}:${candidate.partIndex}`, true)
+      remainingTotal -= candidate.bytes
+    }
+    if (replacements.size > 0) {
+      for (let messageIndex = protectedIndex; messageIndex < next.length; messageIndex++) {
+        let changed = false
+        const parts = next[messageIndex].parts.map((part, partIndex) => {
+          if (!replacements.has(`${messageIndex}:${partIndex}`) || part.type !== 'file') return part
+          const bytes = inlineMediaWireBytes(part)
+          omittedBytes += bytes
+          omittedCount++
+          changed = true
+          const text = formatRejectedMediaPlaceholder({
+            modality: mediaModalityOf(part.mediaType),
+            reason: 'exceeds provider payload limit',
+            name: part.filename,
+            mimeType: part.mediaType,
+            sha256: computeShortSha256(part.url)
+          })
+          return { type: 'text' as const, text }
+        })
+        if (changed) next[messageIndex] = { ...next[messageIndex], parts }
+      }
+    }
+  }
 
   return omittedCount > 0 ? { messages: next, omittedCount, omittedBytes } : { messages, omittedCount, omittedBytes }
 }

@@ -1859,6 +1859,62 @@ describe('providerToAiSdkConfig — builder dispatch matrix', () => {
       expect(radeonSettings).not.toHaveProperty('request_source')
     })
 
+    it('rejects Radeon Cloud serialized request bodies above 5 MiB locally before dispatch while allowing under-cap and non-Radeon requests (#28715)', async () => {
+      vi.mocked(net.fetch).mockClear()
+      vi.mocked(net.fetch).mockResolvedValue(new Response('{}'))
+
+      const radeonProvider = makeProvider({
+        id: 'radeon-cloud',
+        defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+        endpointConfigs: {
+          [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: {
+            baseUrl: 'https://developer.amd.com.cn/radeon/api/v1',
+            adapterFamily: 'openai-compatible'
+          }
+        }
+      })
+      const openAIProvider = makeProvider({
+        id: 'openai',
+        defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+        endpointConfigs: {
+          [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: {
+            baseUrl: 'https://api.openai.com/v1',
+            adapterFamily: 'openai-compatible'
+          }
+        }
+      })
+      const model = makeModel({ endpointTypes: [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS] })
+
+      const radeonConfig = await providerToAiSdkConfig(radeonProvider, model)
+      const openAIConfig = await providerToAiSdkConfig(openAIProvider, model)
+      const radeonFetch = radeonConfig.providerSettings.fetch!
+      const openAIFetch = openAIConfig.providerSettings.fetch!
+
+      const oversizedBody = JSON.stringify({ payload: 'x'.repeat(5 * 1024 * 1024 + 1024) })
+      await expect(
+        radeonFetch('https://developer.amd.com.cn/radeon/api/v1/chat/completions', {
+          method: 'POST',
+          body: oversizedBody
+        })
+      ).rejects.toThrow(/5\s*MiB/i)
+      expect(net.fetch).not.toHaveBeenCalled()
+
+      // Under-cap Radeon request dispatches normally.
+      const underCapBody = JSON.stringify({ payload: 'x'.repeat(2 * 1024 * 1024) })
+      await radeonFetch('https://developer.amd.com.cn/radeon/api/v1/chat/completions', {
+        method: 'POST',
+        body: underCapBody
+      })
+      expect(net.fetch).toHaveBeenCalledTimes(1)
+
+      // Non-Radeon providers are not capped at 5 MiB.
+      await openAIFetch('https://api.openai.com/v1/chat/completions', {
+        method: 'POST',
+        body: oversizedBody
+      })
+      expect(net.fetch).toHaveBeenCalledTimes(2)
+    })
+
     it('routes DashScope openai-compatible endpoints through DashScope config and preserves stream usage support', async () => {
       const provider = makeProvider({
         id: 'dashscope',
