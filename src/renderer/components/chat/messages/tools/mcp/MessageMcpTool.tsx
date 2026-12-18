@@ -169,12 +169,12 @@ const MessageMcpTool: FC<Props> = ({ view, responseText }) => {
   const partialArguments = execution.phase === 'streaming-input' ? execution.partialInput : undefined
 
   useEffect(() => {
-    const unsubscribe = subscribeToolProgress?.(id, setProgress)
+    const unsubscribe = subscribeToolProgress?.(id, setProgress, currentTopicId)
     return () => {
       setProgress(0)
       unsubscribe?.()
     }
-  }, [id, subscribeToolProgress])
+  }, [currentTopicId, id, subscribeToolProgress])
 
   useIpcOn('mcp.tool.call_progress', (data) => {
     if (data.topicId && currentTopicId && data.topicId !== currentTopicId) return
