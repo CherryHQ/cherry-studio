@@ -78,6 +78,24 @@ describe('paintingGenerate', () => {
     expect(result.files[0]).toMatchObject({ path: '/generated.png', ext: '.png' })
   })
 
+  it('sends only the reference image when Vertex overrides a compatible provider default', async () => {
+    prefetchMock.mockResolvedValue({ modes: { edit: { supports: {} } } })
+    const input = makeInput({
+      model: 'gemini-nano-banana-3',
+      inputFiles: [image],
+      maskDataUrl: 'data:image/png;base64,TUFTSw=='
+    })
+    input.provider.defaultChatEndpoint = 'openai-image-generation'
+    input.provider.endpointConfigs = {
+      'google-generate-content': { baseUrl: 'https://vertex.example.com', adapterFamily: 'google-vertex' },
+      'openai-image-generation': { baseUrl: 'https://relay.example.com', adapterFamily: 'openai-compatible' }
+    }
+    input.model = { endpointTypes: ['google-generate-content'] }
+    await paintingGenerate(input)
+    expect(sentPayload()).toMatchObject({ mode: 'edit', inputImages: ['data:image/png;base64,AQID'] })
+    expect(sentPayload()).not.toHaveProperty('mask')
+  })
+
   it('sends generation when the selected model only supports generation', async () => {
     prefetchMock.mockResolvedValue({ modes: { generate: { supports: {} } } })
     await paintingGenerate(makeInput({ mode: 'edit' }))

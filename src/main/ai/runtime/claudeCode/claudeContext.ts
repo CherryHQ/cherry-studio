@@ -9,10 +9,9 @@ import { agentSessionContextService as contexts } from '@data/services/AgentSess
 import { ensureAgentSessionRootTx, getAgentSessionHead } from '@data/services/agentSessionMessageTree'
 import { agentSessionService } from '@data/services/AgentSessionService'
 import {
-  asProductMessageId,
+  inspectTurnBranchTx,
   resolveBranchOwnershipTx,
-  resolveExecutionTransition,
-  resolvePreTurnBranchHeadTx
+  resolveExecutionTransition
 } from '@main/ai/agentSession/threadOwnership'
 
 export function prepareClaudeBranch(
@@ -26,9 +25,13 @@ export function prepareClaudeBranch(
   agentSessionService.assertIndependentSession(sessionId)
   const reserve = (tx: DbOrTx) => {
     const root = ensureAgentSessionRootTx(tx, sessionId)
-    const anchor = resolvePreTurnBranchHeadTx(tx, sessionId, messageId ?? getAgentSessionHead(tx, sessionId) ?? root)
-    const resolution = resolveBranchOwnershipTx(tx, sessionId, anchor, 'claude-code')
-    const existing = resolution.branchContext?.row
+    const view = inspectTurnBranchTx(
+      tx,
+      sessionId,
+      messageId ?? getAgentSessionHead(tx, sessionId) ?? root,
+      'claude-code'
+    )
+    const existing = view.branchContext?.row
     const normalizedConfigDir = configDir || null
     if (
       existing &&
@@ -47,17 +50,17 @@ export function prepareClaudeBranch(
         agentUpdatedAt: '',
         claudeConfigDir: normalizedConfigDir
       },
-      branchContext: resolution.branchContext,
-      branchHead: asProductMessageId(anchor),
-      hasVisibleHistory: resolution.hasVisibleHistory
+      branchContext: view.branchContext,
+      branchHead: view.settledHead,
+      hasVisibleHistory: view.hasVisibleHistory
     })
     const cutoff =
       plan.kind === 'create_fresh' &&
       plan.handoffCutoffMessageId &&
-      (Boolean(resolution.branchContext) || !nativeId || opening)
+      (Boolean(view.branchContext) || !nativeId || opening)
         ? plan.handoffCutoffMessageId
-        : opening && !nativeId && resolution.hasVisibleHistory
-          ? anchor
+        : opening && !nativeId && view.hasVisibleHistory
+          ? view.settledHead
           : null
     const boundImmediately = Boolean(db && nativeId)
     return contexts.reserveBranchTx(tx, {
@@ -72,6 +75,17 @@ export function prepareClaudeBranch(
     })
   }
   return db ? reserve(db) : application.get('DbService').withWriteTx(reserve)
+}
+
+export function rebuildClaudeBranch(context: AgentSessionContextRow, messageId?: string): AgentSessionContextRow {
+  const { reserved, detached } = application.get('DbService').withWriteTx((tx) => {
+    const anchor = messageId ?? getAgentSessionHead(tx, context.sessionId)
+    const view = anchor ? inspectTurnBranchTx(tx, context.sessionId, anchor, 'claude-code') : undefined
+    const cutoff = view?.hasVisibleHistory ? view.settledHead : null
+    return contexts.rebuildFileBranchTx(tx, context, cutoff)
+  })
+  if (detached) contexts.notifyReclaimable([detached])
+  return reserved
 }
 
 export function claudeBranchQueryIdentity(context: AgentSessionContextRow, requestedResume?: string) {

@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto'
 import { application } from '@application'
 import { agentService } from '@data/services/AgentService'
 import { agentSessionService } from '@data/services/AgentSessionService'
+import { agentTaskRunService } from '@data/services/AgentTaskRunService'
 import { mcpServerService } from '@data/services/McpServerService'
 import { modelService } from '@data/services/ModelService'
 import { providerService } from '@data/services/ProviderService'
@@ -46,6 +47,8 @@ export interface PiConnectionSnapshot {
   effectiveLanguage: string | null
   mcpInstructions?: string
   compactionPercent?: number
+  /** A task run session checks its final answer against the run result schema. */
+  taskRunResult?: boolean
   signature: string
 }
 
@@ -101,6 +104,7 @@ export async function capturePiConnectionSnapshot(
   const configuration = { ...agent.configuration, permission_mode: undefined }
   const effectiveLanguage = getEffectiveAgentLanguage(agent)
   const compactionPercent = taskCompactionPercent(session)
+  const taskRunResult = agentTaskRunService.isRunSession(session.id)
   const signature = createHash('sha256')
     .update(
       JSON.stringify(
@@ -113,6 +117,7 @@ export async function capturePiConnectionSnapshot(
             environment: session.environment ?? null
           },
           compactionPercent,
+          taskRunResult,
           modelId,
           provider,
           model,
@@ -138,6 +143,7 @@ export async function capturePiConnectionSnapshot(
   return {
     agent,
     compactionPercent,
+    taskRunResult,
     session,
     provider,
     model,

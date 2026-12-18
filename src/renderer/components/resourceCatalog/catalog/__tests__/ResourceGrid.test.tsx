@@ -22,7 +22,17 @@ const { deleteGroupMock, updateGroupMock, updateAssistantMock, updateSkillGlobal
     updateSkillGlobalEnabledMock: vi.fn(),
     extensionsContextMock: {
       value: {
-        standaloneSkillWrapperIds: new Set(['cherryin-writer-1a2b3c4d'])
+        localStandaloneSkillWrapperIds: new Set([
+          'qa-skill-1215',
+          'skill-mcv-origin-deadbeef',
+          'skill-system-mcv-origin-deadbeef'
+        ]),
+        standaloneSkillWrapperIds: new Set([
+          'cherryin-writer-1a2b3c4d',
+          'qa-skill-1215',
+          'skill-mcv-origin-deadbeef',
+          'skill-system-mcv-origin-deadbeef'
+        ])
       }
     }
   }))
@@ -868,6 +878,17 @@ describe('ResourceGrid card actions', () => {
     expect(screen.queryByText('1.2.3')).not.toBeInTheDocument()
   })
 
+  it.each(['qa-skill-1215', 'skill-mcv-origin-deadbeef', 'skill-system-mcv-origin-deadbeef'])(
+    'labels local standalone skill %s by its catalog origin in the settings list',
+    (id) => {
+      const skill = createSkillResource()
+      skill.raw = { ...skill.raw, source: 'plugin', sourcePluginId: id, namespace: id }
+      render(<ResourceCard resource={skill} variant="settings" {...getResourceCardProps()} />)
+
+      expect(screen.getByText('本地')).toBeVisible()
+    }
+  )
+
   it('keeps Try Now and More visible on every settings Skill card', async () => {
     const user = userEvent.setup()
     const skill = createSkillResource()
@@ -1141,6 +1162,7 @@ describe('ResourceCardMenu group binding', () => {
     }
 
     extensionsContextMock.value = {
+      localStandaloneSkillWrapperIds: new Set<string>(),
       standaloneSkillWrapperIds: new Set(['cherryin-writer-1a2b3c4d'])
     }
     const { rerender } = render(
@@ -1161,6 +1183,7 @@ describe('ResourceCardMenu group binding', () => {
 
     // Failing closed when expanded or wrapper ownership is absent hides direct uninstall.
     extensionsContextMock.value = {
+      localStandaloneSkillWrapperIds: new Set<string>(),
       standaloneSkillWrapperIds: new Set()
     }
     rerender(

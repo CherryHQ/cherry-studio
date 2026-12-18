@@ -2,6 +2,9 @@ import { once } from 'node:events'
 import { createServer } from 'node:http'
 import { createRequire } from 'node:module'
 
+import { trace } from '@opentelemetry/api'
+import { BasicTracerProvider, InMemorySpanExporter, SimpleSpanProcessor } from '@opentelemetry/sdk-trace-base'
+import { MockMainPreferenceServiceUtils } from '@test-mocks/main/PreferenceService'
 import { JSONParseError, type UIMessageChunk } from 'ai'
 import { net } from 'electron'
 import { afterEach, expect, it, vi } from 'vitest'
@@ -55,13 +58,18 @@ afterEach(() => {
   vi.mocked(net.fetch).mockReset()
 })
 
-async function run(fixture: string, writes: string[], attempt?: ProviderExchangeAttempt) {
+async function run(
+  fixture: string,
+  writes: string[],
+  attempt?: ProviderExchangeAttempt,
+  headers?: Record<string, string>
+) {
   const requests: unknown[] = []
   const server = createServer(async (req, res) => {
     let body = ''
     for await (const chunk of req) body += chunk
     requests.push({ method: req.method, path: req.url, stream: JSON.parse(body).stream })
-    res.writeHead(200, { 'content-type': 'text/event-stream; charset=utf-8' })
+    res.writeHead(200, { 'content-type': 'text/event-stream; charset=utf-8', ...headers })
     for (const write of writes) res.write(write)
     res.end()
   })
@@ -270,4 +278,28 @@ it.each([
   const trace = readFailedHttpTrace(attempt.topicId, attempt.messageId, attempt.reference)
   expect(trace?.spans).toHaveLength(1)
   expect(trace?.spans[0]?.response.body).toBe(expectedBody)
+})
+
+it.each(['', wrapped])('traces fixed-length SSE with prefix %j', async (prefix) => {
+  const exporter = new InMemorySpanExporter()
+  const provider = new BasicTracerProvider({ spanProcessors: [new SimpleSpanProcessor(exporter)] })
+  const tracer = vi.spyOn(trace, 'getTracer').mockReturnValue(provider.getTracer('test'))
+  MockMainPreferenceServiceUtils.setPreferenceValue('app.developer_mode.enabled', true)
+  const attempt = beginProviderExchangeAttempt('topic', 'assistant', 'execution')
+  const frames = [prefix, first, second, stop, done]
+  const length = String(Buffer.byteLength(frames.join('')))
+  try {
+    const result = await run('fixed-length', frames, attempt, { 'Content-Length': length, 'X-Test-Header': 'ok' })
+    expect(result.text).toBe('OK')
+    expect(result.finish?.finishReason).toBe('stop')
+    const span = exporter.getFinishedSpans().find((item) => item.name === 'http.request')
+    const headers = JSON.parse(String(span?.attributes['http.response.headers']))
+    expect(headers['x-test-header']).toBe('ok')
+    expect(headers['content-length']).toBe(prefix ? undefined : length)
+  } finally {
+    finishProviderExchangeAttempt(attempt, false)
+    MockMainPreferenceServiceUtils.resetMocks()
+    tracer.mockRestore()
+    await provider.shutdown()
+  }
 })

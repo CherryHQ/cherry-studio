@@ -5,8 +5,10 @@ import {
   CRON_TOOL_NAME,
   GENERATE_IMAGE_TOOL_NAME,
   KB_SEARCH_TOOL_NAME,
-  REPORT_ARTIFACTS_TOOL_NAME
+  REPORT_ARTIFACTS_TOOL_NAME,
+  TO_MARKDOWN_TOOL_NAME
 } from '@shared/ai/builtinTools'
+import { CHERRY_CUSTOM_TOOL_TYPE } from '@shared/ai/tools/cherryToolIdentity'
 
 import type { ToolCallView } from '../../model/toolCallView'
 import { canRenderToolCall, resolveToolRoute } from '../resolveToolRoute'
@@ -211,6 +213,80 @@ describe('resolveToolRoute', () => {
     const unknownBuiltin = makeView({ wireName: 'unknown_provider_tool', toolType: 'builtin' })
     expect(resolveToolRoute(unknownBuiltin)).toEqual({ kind: 'agent-tool', placement: 'hidden' })
     expect(canRenderToolCall(unknownBuiltin)).toBe(false)
+  })
+
+  it('routes canonical cherry:* custom types, canonical ask_user_question, builtin_generate_image, and cherry_tools aliases', () => {
+    const customRoutes: Array<[string, string]> = [
+      [CHERRY_CUSTOM_TOOL_TYPE.AUTOMATION_REPL, 'automation-repl'],
+      [CHERRY_CUSTOM_TOOL_TYPE.META, 'meta-tool'],
+      [CHERRY_CUSTOM_TOOL_TYPE.KB_SEARCH, 'knowledge-search'],
+      [CHERRY_CUSTOM_TOOL_TYPE.GENERATE_IMAGE, 'generate-image'],
+      [CHERRY_CUSTOM_TOOL_TYPE.SESSION_CREATE, 'cherry-session'],
+      [CHERRY_CUSTOM_TOOL_TYPE.SESSION_SEND, 'cherry-session'],
+      [CHERRY_CUSTOM_TOOL_TYPE.TO_MARKDOWN, 'agent-tool']
+    ]
+    for (const [customType, expectedKind] of customRoutes) {
+      const view = makeView({
+        wireName: 'wrapped_custom_tool',
+        canonical: {
+          kind: 'custom',
+          customType,
+          payload: {},
+          fallback: { kind: 'generic', title: customType, category: 'other' }
+        }
+      })
+      expect(resolveToolRoute(view)).toEqual({ kind: expectedKind, placement: 'timeline' })
+    }
+
+    const reportCustom = makeView({
+      wireName: 'wrapped_report',
+      canonical: {
+        kind: 'custom',
+        customType: CHERRY_CUSTOM_TOOL_TYPE.REPORT_ARTIFACTS,
+        payload: {},
+        fallback: { kind: 'generic', title: 'Report Artifacts', category: 'file' }
+      }
+    })
+    expect(resolveToolRoute(reportCustom)).toEqual({ kind: 'report-artifacts', placement: 'hidden' })
+
+    expect(
+      resolveToolRoute(
+        makeView({
+          wireName: 'clarify',
+          canonical: {
+            kind: 'ask_user_question',
+            questions: [{ question: 'Pick?', header: 'Pick', options: [], multiSelect: false }]
+          }
+        })
+      )
+    ).toEqual({ kind: 'ask-user-question', placement: 'timeline' })
+
+    expect(
+      resolveToolRoute(makeView({ wireName: `builtin_${GENERATE_IMAGE_TOOL_NAME}`, toolType: 'builtin' })).kind
+    ).toBe('generate-image')
+
+    expect(
+      resolveToolRoute(
+        makeView({
+          wireName: `mcp__cherry_tools__${TO_MARKDOWN_TOOL_NAME}`,
+          mcp: { serverId: 'cherry_tools', serverName: 'cherry-tools', toolName: TO_MARKDOWN_TOOL_NAME }
+        })
+      )
+    ).toEqual({ kind: 'agent-tool', placement: 'timeline' })
+
+    expect(
+      resolveToolRoute(
+        makeView({
+          wireName: 'codemode',
+          canonical: {
+            kind: 'custom',
+            customType: 'pi:codemode',
+            payload: { code: 'return 1' },
+            fallback: { kind: 'generic', name: 'codemode', title: 'Run codemode', category: 'shell' }
+          }
+        })
+      )
+    ).toEqual({ kind: 'meta-tool', placement: 'timeline' })
   })
 })
 

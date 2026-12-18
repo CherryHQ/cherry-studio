@@ -66,7 +66,7 @@ vi.mock('@renderer/services/mainWindowNavigation', () => ({
 }))
 
 vi.mock('@renderer/components/QuickPanel', () => ({
-  useQuickPanel: () => ({
+  useQuickPanelSession: () => ({
     close: mocks.quickPanelClose,
     isVisible: false,
     open: mocks.quickPanelOpen,

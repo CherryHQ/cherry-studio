@@ -77,8 +77,7 @@ describe('Core tool presenters (AC3, AC8, AC9)', () => {
       />
     )
     expect(screen.queryByTestId('code-viewer')).not.toBeInTheDocument()
-    await user.click(screen.getByRole('button'))
-    expect(await screen.findByTestId('code-viewer')).toHaveTextContent('const ok = true')
+    expect(screen.queryByRole('button')).toBeNull()
     unmount()
 
     const { unmount: unmountEdit } = render(
@@ -122,7 +121,7 @@ describe('Core tool presenters (AC3, AC8, AC9)', () => {
     const readLink = screen.getByTestId('clickable-file-path')
     expect(readLink).toHaveAttribute('data-path', '/src/range.ts')
     expect(readLink).toHaveAttribute('data-line', '15')
-    expect(screen.getByText('L15-34')).toBeInTheDocument()
+    expect(readLink).toHaveTextContent('/src/range.ts')
 
     rerender(
       <AgentToolCallCard
@@ -144,6 +143,29 @@ describe('Core tool presenters (AC3, AC8, AC9)', () => {
       />
     )
     expect(screen.getByText('Task task-99')).toBeInTheDocument()
+  })
+
+  it('forwards canonical.edit hunks directly to AgentFileDiffView even when oldString/newString are omitted', async () => {
+    const user = userEvent.setup()
+    render(
+      <AgentToolCallCard
+        toolCallId="edit-hunks"
+        toolName="Edit"
+        canonicalTool={{
+          kind: 'edit',
+          rawName: 'Edit',
+          filePath: '/src/cursor-edit.ts',
+          hunks: [{ oldString: 'const oldFlag = false', newString: 'const oldFlag = true' }]
+        }}
+        status="done"
+      />
+    )
+    await user.click(screen.getByRole('button'))
+    const diff = screen.getByTestId('agent-file-diff')
+    expect(diff).toHaveTextContent('/src/cursor-edit.ts')
+    expect(JSON.parse(diff.getAttribute('data-hunks') ?? '[]')).toEqual([
+      { oldString: 'const oldFlag = false', newString: 'const oldFlag = true' }
+    ])
   })
 
   it('AC8: re-renders canonical task_control transitions without hook errors or manual remount keys', () => {

@@ -57,9 +57,21 @@ export function isPluginManagedSkill(
 }
 
 export function resolveEffectiveSkillSource(
-  skill: Pick<InstalledSkill, 'source' | 'sourceUrl' | 'sourcePluginId'>
+  skill: Pick<InstalledSkill, 'source' | 'sourceUrl' | 'sourcePluginId'> & Partial<Pick<InstalledSkill, 'namespace'>>,
+  localStandaloneSkillWrapperIds?: ReadonlySet<string>
 ): InstalledSkill['source'] {
   const pluginId = skill.sourcePluginId
+  if (pluginId && localStandaloneSkillWrapperIds?.has(pluginId)) {
+    // System imports retain their discovery namespace; folder installs use the plugin ID.
+    if (
+      isStandaloneSkillWrapperId(pluginId) &&
+      pluginId.startsWith('skill-system-') &&
+      skill.namespace &&
+      skill.namespace !== pluginId
+    )
+      return 'system'
+    return 'local'
+  }
   if (pluginId && isStandaloneSkillWrapperId(pluginId)) {
     if (pluginId.startsWith('skill-system-')) return 'system'
     if (pluginId.startsWith('skill-local-') || pluginId.startsWith('skill-zip-')) return 'local'

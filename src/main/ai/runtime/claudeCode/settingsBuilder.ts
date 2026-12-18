@@ -67,6 +67,7 @@ import { AGENT_RUNTIME_CAPABILITIES } from '@shared/ai/agentRuntimeCapabilities'
 import { claudeToolRequiresUserInteraction } from '@shared/ai/claudecode/toolRegistry'
 import type { AgentEntity } from '@shared/data/api/schemas/agents'
 import { type AgentSessionEntity, getSessionWorkingDirectory } from '@shared/data/api/schemas/agentSessions'
+import type { AgentWorkspaceType } from '@shared/data/api/schemas/agentWorkspaces'
 import type { InstalledSkill } from '@shared/data/api/schemas/skills'
 import type { UniqueModelId } from '@shared/data/types/model'
 import type { Provider } from '@shared/data/types/provider'
@@ -290,7 +291,8 @@ export async function buildClaudeCodeSessionSettings(
     options?.promptModelName,
     linkedChannelSnapshot !== null,
     skillRoots,
-    sandboxPolicy !== undefined
+    sandboxPolicy !== undefined,
+    session.workspace?.type
   )
 
   // 6. MCP servers (session + built-in)
@@ -620,6 +622,12 @@ async function buildToolPermissions(
       >,
       guard: Awaited<ReturnType<typeof evaluateToolGuards>> | undefined
     ) => {
+      if (snapshot.permissionModePending || snapshot.getPermissionMode() !== permissionMode) {
+        return {
+          kind: 'deny' as const,
+          result: { behavior: 'deny', message: commandContextChangedReason() } satisfies PermissionResult
+        }
+      }
       if (guard?.effect === 'deny') {
         return {
           kind: 'deny' as const,
@@ -715,6 +723,7 @@ async function buildToolPermissions(
       return {
         kind: 'ask' as const,
         snapshot,
+        permissionMode,
         commandPolicy,
         guard,
         checkShell,
@@ -726,8 +735,8 @@ async function buildToolPermissions(
       // Resolve the snapshot by id at fire-time — a warm-pooled query's baked `canUseTool` must read
       // the live session snapshot, not a per-build instance the running subprocess never sees.
       const snapshot = sessionState().getToolPolicySnapshot(session.id)
-      if (!snapshot) {
-        logger.warn('canUseTool fired with no live tool-policy snapshot — denying', { toolName })
+      if (!snapshot || snapshot.permissionModePending) {
+        logger.warn('Tool policy is not ready', { toolName })
         return {
           kind: 'deny' as const,
           result: { behavior: 'deny', message: 'Tool policy not ready' } satisfies PermissionResult
@@ -742,7 +751,6 @@ async function buildToolPermissions(
           } satisfies PermissionResult
         }
       }
-
       const permissionMode = snapshot.getPermissionMode()
       if (permissionMode === 'plan' && CLAUDE_FILE_WRITE_TOOLS.has(toolName)) {
         return {
@@ -835,7 +843,7 @@ async function buildToolPermissions(
     const evaluated = initial instanceof Promise ? await initial : initial
     if (evaluated.kind !== 'ask') return evaluated.result
 
-    const { snapshot, commandPolicy, guard, checkShell, presentation } = evaluated
+    const { snapshot, permissionMode, commandPolicy, guard, checkShell, presentation } = evaluated
     const originalInput = JSON.stringify(input)
     const approvalId = randomUUID()
     const emit = sessionState().peekToolApprovalEmitter(session.id)?.emit
@@ -868,6 +876,14 @@ async function buildToolPermissions(
             }),
         resolve: (decision) => {
           const liveSnapshot = sessionState().getToolPolicySnapshot(session.id) ?? snapshot
+          const currentMode = liveSnapshot.getPermissionMode()
+          if (
+            decision.approved &&
+            (liveSnapshot.permissionModePending || (!decision.reevaluated && currentMode !== permissionMode))
+          ) {
+            resolve({ behavior: 'deny', message: commandContextChangedReason() })
+            return
+          }
           if (decision.approved && liveSnapshot.isDisabled(toolName)) {
             resolve({ behavior: 'deny', message: `The ${toolName} tool is disabled for this agent.` })
             return
@@ -877,15 +893,14 @@ async function buildToolPermissions(
             return
           }
           const updated = decision.updatedInput ?? input
-          void checkShell(
-            typeof updated.command === 'string' ? updated.command : '',
-            sessionState().getToolPolicySnapshot(session.id)?.getPermissionMode()
-          )
+          void checkShell(typeof updated.command === 'string' ? updated.command : '', currentMode)
             .then((checked) => {
               if (checked.effect === 'deny')
                 resolve({ behavior: 'deny', message: checked.reason ?? t('command_approval.configuration_error') })
               else if (
                 opts.signal.aborted ||
+                liveSnapshot.permissionModePending ||
+                liveSnapshot.getPermissionMode() !== currentMode ||
                 (!decision.reevaluated && checked.context !== commandPolicy.context) ||
                 snapshot.isDisabled(toolName) ||
                 JSON.stringify(input) !== originalInput
@@ -963,11 +978,13 @@ export async function buildSystemPrompt(
   promptModelName?: string | null,
   channelLinked = false,
   skillRoots: readonly string[] = [],
-  sandboxed = false
+  sandboxed = false,
+  workspaceType?: AgentWorkspaceType
 ): Promise<ClaudeCodeSettings['systemPrompt']> {
   const prompt = await buildClaudeAgentPrompt({
     agent,
     cwd,
+    workspaceType,
     agentDataPath,
     knowledgeBaseIds,
     disallowedTools,
@@ -1000,6 +1017,7 @@ export async function buildSystemPrompt(
 export function buildClaudeAgentPrompt({
   agent,
   cwd,
+  workspaceType,
   agentDataPath,
   knowledgeBaseIds = agent.knowledgeBaseIds ?? [],
   disallowedTools = resolveDisallowedTools({ disabledTools: agent.disabledTools }, { cwd }),
@@ -1014,6 +1032,7 @@ export function buildClaudeAgentPrompt({
     'type' | 'name' | 'instructions' | 'configuration' | 'modelName' | 'disabledTools' | 'knowledgeBaseIds'
   >
   cwd: string
+  workspaceType?: AgentWorkspaceType
   agentDataPath: string
   knowledgeBaseIds?: readonly string[]
   disallowedTools?: readonly string[]
@@ -1033,6 +1052,7 @@ export function buildClaudeAgentPrompt({
   ].join('\n')
   return buildAgentPrompt({
     workspacePath: cwd,
+    workspaceType,
     agentDataPath,
     agent,
     channelLinked,
