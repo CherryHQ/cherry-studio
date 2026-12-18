@@ -95,6 +95,8 @@ describe('portable registry', () => {
       }
     })
     expect(Object.keys(provider?.endpointConfigs ?? {})).toEqual(['openai-chat-completions'])
+    expect(provider?.modelListSource).not.toBe('registry')
+    expect(provider?.authOptional).toBeFalsy()
   })
 
   it('ships Command Code as a keyed aggregator with chat, responses and Anthropic endpoints', () => {
