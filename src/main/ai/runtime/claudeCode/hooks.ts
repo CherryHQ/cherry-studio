@@ -96,7 +96,6 @@ export function buildClaudeCodeHooks(ctx: ClaudeCodeHookContext): ClaudeCodeSett
       input: toolInput,
       permissionMode,
       builtinRole: ctx.builtinRole,
-      mountedServers: ctx.mountedServers,
       mcpAccess: claudeMcpAccess(toolName, ctx.mountedServers, toolInput),
       pluginDirectories: ctx.pluginDirectories,
       cwd,

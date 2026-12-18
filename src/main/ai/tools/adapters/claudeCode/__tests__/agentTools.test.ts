@@ -6,6 +6,7 @@
  * `disallowedTools`, so the live gate and the fresh-connection block stay consistent.
  */
 
+import { MockMainPreferenceService } from '@test-mocks/main/PreferenceService'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { claudeMcpToolNames } from '@main/ai/runtime/claudeCode/guardRules'
@@ -244,24 +245,20 @@ describe('createClaudeAgentToolPolicySnapshot — production approval-gate wirin
   beforeEach(() => {
     vi.clearAllMocks()
     mocks.applicationGet.mockImplementation((name: string) => {
+      if (name === 'PreferenceService') return MockMainPreferenceService.getInstance()
       if (name === 'McpCatalogService') return { listTools: mocks.listMcpTools }
       throw new Error(`Unexpected application.get(${name})`)
     })
     mocks.listMcpTools.mockReturnValue([])
   })
 
-  const CHERRY_ONLY_SERVERS: ReadonlySet<string> = new Set(['cherry-tools'])
-  // Drive the snapshot with the same derived values settingsBuilder supplies in production.
-  const { auto: autoApprovedRuntimeNames, prompt: approvalRequiredRuntimeNames } =
-    claudeMcpToolNames(CHERRY_ONLY_SERVERS)
-  const productionOptions = {
-    autoAllowRuntimeNames: autoApprovedRuntimeNames,
-    autoAllowRuntimeNamePrefixes: [],
-    autoAllowRuntimeNameExceptions: approvalRequiredRuntimeNames
-  }
-
   it('does not auto-approve future cherry-tools by prefix under the real wiring', async () => {
-    const snapshot = await createClaudeAgentToolPolicySnapshot(makeAgent(), productionOptions)
+    const { auto, prompt } = claudeMcpToolNames(new Set(['cherry-tools']))
+    const snapshot = await createClaudeAgentToolPolicySnapshot(makeAgent(), {
+      autoAllowRuntimeNames: auto,
+      autoAllowRuntimeNamePrefixes: [],
+      autoAllowRuntimeNameExceptions: prompt
+    })
 
     expect(snapshot.resolve('mcp__cherry-tools__future_mutator')).toBeUndefined()
   })

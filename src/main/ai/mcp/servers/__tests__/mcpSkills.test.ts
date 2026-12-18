@@ -193,7 +193,6 @@ describe('remote skills MCP tools', () => {
             mcpAccess: claudeMcpAccess(name, mountedServers, input),
             permissionMode: mode,
             builtinRole: undefined,
-            mountedServers,
             pluginDirectories: new Map(),
             cwd: '/tmp',
             agentDataPath: '/tmp/agent',

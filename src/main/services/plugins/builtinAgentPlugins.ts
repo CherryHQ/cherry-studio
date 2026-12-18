@@ -1,8 +1,7 @@
 import { application } from '@application'
 import { builtinPluginService } from '@data/services/BuiltinPluginService'
 import { mcpToolService } from '@data/services/McpToolService'
-import { KB_LIST_TOOL_NAME, KB_READ_TOOL_NAME, KB_SEARCH_TOOL_NAME } from '@shared/ai/builtinTools'
-import { CHERRY_MCP_SERVER } from '@shared/ai/tools/cherryToolIdentity'
+import { CHERRY_MCP_SERVER, buildRawMcpToolName, isAgentMcpGroupDisabled } from '@shared/ai/tools/cherryToolIdentity'
 
 import { collaborationPlugin, AGENT_LIST_TOOL_NAME } from './builtin/agentCollaboration/plugin'
 import { managementPlugin } from './builtin/agentManagement/plugin'
@@ -216,50 +215,44 @@ export function isSkillDisabled(id: string, name: string) {
   return builtinPluginService.get(id).components.disabledSkills?.includes(name) ?? false
 }
 
-function allowsComponent(id: string, server: string, tool: string) {
-  const { disabledServers, tools } = builtinPluginService.get(id).components
-  const key = builtinServerKey(id, server)
-  return !disabledServers?.includes(key) && mcpToolService.resolve(tools?.[key]?.[tool]).enabled
+// Shared endpoints can use one plugin's approval choice and another's enable switch.
+export function pluginToolSettings(id: string, server: string, name: string) {
+  const preset = builtinToolDefaults.get(server + '/' + name)
+  const owner = preset?.owner ?? id
+  const settings = builtinPluginService.get(id).components.tools?.[builtinServerKey(id, server)]?.[name]
+  const approval =
+    owner === id
+      ? settings
+      : builtinPluginService.get(owner).components.tools?.[builtinServerKey(owner, server)]?.[name]
+  return mcpToolService.resolve({ enabled: settings?.enabled, autoApprove: approval?.autoApprove }, preset)
+}
+
+function allowsComponent(id: string, server: string, name: string, settings = pluginToolSettings(id, server, name)) {
+  return (
+    !builtinPluginService.get(id).components.disabledServers?.includes(builtinServerKey(id, server)) && settings.enabled
+  )
 }
 
 export function isPluginToolEnabled(plugin: PluginWithMcp, tool: string) {
   return isBuiltinEnabled(plugin.id) && allowsComponent(plugin.id, plugin.mcp.name, tool)
 }
 
-export function pluginAutoApproval(server: string, tool: string) {
-  const preset = builtinToolDefaults.get(server + '/' + tool)
+// Unowned tools on shared endpoints (tasks and remote Skills) are resolved by the host.
+export function builtinToolAccess(server: string, name: string) {
+  const key = server + '/' + name
+  const preset = builtinToolDefaults.get(key)
   if (!preset) return undefined
-  const key = builtinServerKey(preset.owner, server)
-  return mcpToolService.resolve(builtinPluginService.get(preset.owner).components.tools?.[key]?.[tool], preset)
-    .autoApprove
+  const settings = pluginToolSettings(preset.owner, server, name)
+  const enabled =
+    owners.get(key)?.some((plugin) => {
+      if (!isBuiltinEnabled(plugin.id)) return false
+      return allowsComponent(plugin.id, server, name, plugin.id === preset.owner ? settings : undefined)
+    }) ?? false
+  return { enabled, autoApprove: settings.autoApprove, interactiveOnly: preset.interactiveOnly }
 }
 
 export function isAssistantToolEnabled(name: string) {
-  const server = CHERRY_MCP_SERVER.ASSISTANT
-  return (
-    owners.get(server + '/' + name)?.some(({ id }) => isBuiltinEnabled(id) && allowsComponent(id, server, name)) ??
-    false
-  )
-}
-
-export function isCherryToolEnabled(name: string) {
-  return (
-    owners
-      .get(CHERRY_MCP_SERVER.CHERRY_TOOLS + '/' + name)
-      ?.some(
-        (plugin) =>
-          (plugin === genUiPlugin || isBuiltinEnabled(plugin.id)) && allowsComponent(plugin.id, plugin.mcp.name, name)
-      ) ?? true
-  )
-}
-
-// Other tools on shared servers (e.g. remote MCP skills) belong to the host.
-export function allowsBuiltinComponent(server: string, name: string) {
-  const candidates = owners.get(server + '/' + name)
-  if (!candidates) return true
-  return candidates.some(
-    (plugin) => (candidates.length === 1 || isBuiltinEnabled(plugin.id)) && allowsComponent(plugin.id, server, name)
-  )
+  return builtinToolAccess(CHERRY_MCP_SERVER.ASSISTANT, name)?.enabled ?? false
 }
 
 export function assertPluginEnabled(plugin: (typeof builtinAgentPlugins)[number]) {
@@ -297,8 +290,7 @@ export function allowsMcpTool(mcp: { name: string }, tool: string, disabled: Dis
   if (owner && !allowsComponent(owner.id, mcp.name, tool)) return false
   const server = `mcp__${mcp.name.replaceAll('-', '_')}`
   const rules = ['mcp__*', server, `${server}__*`, `${server}__${tool}`]
-  // The knowledge search restriction covers the whole read group, including list and read.
-  if (tool === KB_LIST_TOOL_NAME || tool === KB_READ_TOOL_NAME) rules.push(`${server}__${KB_SEARCH_TOOL_NAME}`)
+  if (disabled?.length && isAgentMcpGroupDisabled(buildRawMcpToolName(mcp.name, tool), disabled)) return false
   return !disabled?.some((rule) => rules.includes(rule.replaceAll('-', '_')))
 }
 

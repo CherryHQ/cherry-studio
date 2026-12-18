@@ -29,6 +29,7 @@ import * as z from 'zod'
 
 import { application } from '@application'
 import { mcpServerService, type PluginMcpChanges } from '@data/services/McpServerService'
+import { mcpToolService } from '@data/services/McpToolService'
 import { loggerService } from '@logger'
 import { logAiFailure } from '@main/ai/errorReporting'
 import { createBuiltinMcpEndpoint, resolveBuiltinExternalMcpServer } from '@main/ai/mcp/servers/factory'
@@ -37,7 +38,6 @@ import { BaseService, DependsOn, Emitter, type Event, Injectable, Phase, Service
 import { WindowType } from '@main/core/window/types'
 import { t } from '@main/i18n'
 import { clampImageForModel } from '@main/utils/image'
-import { isMcpToolDisabledBySource } from '@shared/ai/tools/mcpSourcePolicy'
 import type { SharedCacheKey } from '@shared/data/cache/cacheSchemas'
 import type { McpRuntimeStatus } from '@shared/data/cache/cacheValueTypes'
 import type { McpServer } from '@shared/data/types/mcpServer'
@@ -1214,7 +1214,7 @@ export class McpRuntimeService extends BaseService {
           }
         }
 
-        if (isMcpToolDisabledBySource(this.getLatestSourcePolicy(server), { name })) {
+        if (!mcpToolService.resolveExternal(this.getLatestSourcePolicy(server), { name }).enabled) {
           throw new McpConfigurationError(`MCP tool is disabled: ${name}`)
         }
 
@@ -1482,7 +1482,7 @@ export class McpRuntimeService extends BaseService {
     const server = this.getServerById(serverId)
     if (
       method === 'tools/call' &&
-      isMcpToolDisabledBySource(this.getLatestSourcePolicy(server), { name: String(params.name) })
+      !mcpToolService.resolveExternal(this.getLatestSourcePolicy(server), { name: String(params.name) }).enabled
     ) {
       const error = new McpConfigurationError(`MCP tool is disabled: ${String(params.name)}`)
       this.logFailure(server, 'mcp.forward', error)

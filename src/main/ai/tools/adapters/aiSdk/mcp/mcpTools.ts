@@ -2,11 +2,11 @@ import type { CallToolResult } from '@modelcontextprotocol/client'
 import { type JSONSchema7, type Tool } from 'ai'
 
 import { application } from '@application'
+import { mcpToolService } from '@data/services/McpToolService'
 import { loggerService } from '@logger'
 import type { McpInteractionContext } from '@main/ai/mcp/connections/McpConnection'
 import { registerMcpToolResources } from '@main/ai/messages/mcpToolResources'
 import { mcpServerService } from '@main/data/services/McpServerService'
-import { isMcpToolForcePromptBySource } from '@shared/ai/tools/mcpSourcePolicy'
 import type { McpServer } from '@shared/data/types/mcpServer'
 import type { McpTool } from '@shared/types/mcp'
 import type { McpAppReference } from '@shared/types/mcpApp'
@@ -110,7 +110,7 @@ function toEntry(mcpTool: McpTool, server: McpServer): ToolEntry {
   // tool-set, so the SDK's native `needsApproval` gate never fires and it becomes reachable only
   // via `tool_invoke` — which would run it with no approval card. Keep it inline. Reading
   // `forcePrompt` once keeps `defer` and `needsApproval` in lock-step (they must always agree).
-  const forcePrompt = isMcpToolForcePromptBySource(server, mcpTool)
+  const forcePrompt = !mcpToolService.resolveExternal(server, mcpTool).autoApprove
   return {
     name: mcpTool.id,
     namespace: namespaceForServer(server.id),

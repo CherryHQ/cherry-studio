@@ -291,32 +291,22 @@ const CLAUDE_TOOL_REGISTRY = {
     mcpServer: 'cherry-tools',
     requiresKnowledgeScope: true
   },
-  // Lists the bases, or outlines one base's structure when given a baseId. No separate toggle, but it
-  // follows the visible "Knowledge Search" toggle (dependsOn kb_search): disabling search also revokes
-  // browsing, so the user-facing toggle honestly covers all knowledge-base read access.
   CherryKbList: {
     name: 'mcp__cherry-tools__kb_list',
     category: 'context',
     exposure: 'internal',
     description: 'Lists your knowledge bases, or outlines one base’s structure',
-    dependsOn: ['mcp__cherry-tools__kb_search'],
     mcpServer: 'cherry-tools',
     requiresKnowledgeScope: true
   },
-  // Deep-read tool (infrastructure the agent reaches for after a search) — internal, no separate
-  // toggle. It returns whole documents (more than kb_search's chunks), so it follows the visible
-  // "Knowledge Search" toggle (dependsOn kb_search): disabling search also revokes document reads.
   CherryKbRead: {
     name: 'mcp__cherry-tools__kb_read',
     category: 'context',
     exposure: 'internal',
     description: 'Reads a knowledge base document, or greps within it',
-    dependsOn: ['mcp__cherry-tools__kb_search'],
     mcpServer: 'cherry-tools',
     requiresKnowledgeScope: true
   },
-  // The one mutating KB tool (add/delete/refresh sources) — exposed as its own toggle so the user
-  // can see and disable write access; it still requires per-call approval at runtime.
   CherryKbManage: {
     name: 'mcp__cherry-tools__kb_manage',
     category: 'context',

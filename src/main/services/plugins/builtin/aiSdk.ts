@@ -11,8 +11,7 @@ import type { ToolApplyScope, ToolEntry } from '@main/ai/tools/adapters/aiSdk/ty
 
 import {
   builtinAgentPlugins,
-  allowsBuiltinComponent,
-  pluginAutoApproval,
+  builtinToolAccess,
   isPluginToolEnabled,
   browserPlugin,
   computerUsePlugin
@@ -42,26 +41,27 @@ function withPreferences(entry: ToolEntry): ToolEntry {
   const automation = entry.namespace === 'automation'
   const server = automation ? 'automation' : 'cherry-tools'
   const name = automation ? (entry.name === 'automation_repl_reset' ? 'reset' : 'js') : entry.name
-  const available = (scope: ToolApplyScope) => {
+  const available = (scope: ToolApplyScope, access = builtinToolAccess(server, name)) => {
     if (entry.applies && !entry.applies(scope)) return false
     if (automation)
       return Boolean(
         (scope.browserEnabled && isPluginToolEnabled(browserPlugin, name)) ||
         (scope.computerUseEnabled && isPluginToolEnabled(computerUsePlugin, name))
       )
-    return allowsBuiltinComponent(server, name)
+    return access?.enabled ?? true
   }
   return {
     ...entry,
-    applies: available,
+    applies: (scope) => available(scope),
     buildTool(scope) {
       const tool = { ...(entry.buildTool?.(scope) ?? entry.tool) }
-      const auto = pluginAutoApproval(server, name)
+      const auto = builtinToolAccess(server, name)?.autoApprove
       if (auto !== undefined) tool.needsApproval = !auto
       const execute = tool.execute
       if (execute) {
         tool.execute = (input, options) => {
-          if (!available(scope) || (!tool.needsApproval && pluginAutoApproval(server, name) === false)) {
+          const access = builtinToolAccess(server, name)
+          if (!available(scope, access) || (!tool.needsApproval && access?.autoApprove === false)) {
             throw new Error(name + ' disabled or requires new approval')
           }
           return execute(input, options)

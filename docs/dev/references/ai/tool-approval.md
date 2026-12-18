@@ -17,6 +17,7 @@ sources:
   - src/main/ai/runtime/claudeCode/hooks.ts
   - src/main/ai/toolApproval/ToolApprovalRegistry.ts
   - src/main/data/services/McpAccessService.ts
+  - src/main/data/services/McpToolService.ts
   - src/main/ai/toolApproval/commandPolicy/index.ts
   - src/main/ai/toolApproval/commandPolicy/checkCommand.ts
   - src/main/ai/toolApproval/commandPolicy/policyEvaluator.ts
@@ -345,7 +346,14 @@ Agent data scope and unattended authorization are checked separately.
 
 MCP Settings and plugin details update `mcp_tool` through the tool access API.
 `McpToolService` resolves preset defaults and user choices by server ID and tool
-name. Chat reads the resulting `toolSettings` through
+name. For external tools, discovery, direct calls and forwarded calls honor the
+same saved IDs, legacy aliases and server wildcards. Bundled tools recheck plugin,
+server and tool availability before execution. Browser control applies to the
+automation surface. An external tool named `mcp__browser__click` follows its own
+server settings. The Agent's Knowledge Search switch covers search, list and
+read. Individual plugin switches remain independent.
+
+Chat reads the resulting `toolSettings` through
 `useMessageLeafCapabilities`
 (`src/renderer/components/chat/messages/hooks/useMessageLeafCapabilities.ts`) so
 subsequent calls skip the approval card when auto-approved (and in Agent sessions when
