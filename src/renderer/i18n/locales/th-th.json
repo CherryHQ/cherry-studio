@@ -3628,8 +3628,6 @@
   "message.tools.units.item_other": "{{count}} รายการ",
   "message.tools.units.line_one": "{{count}} บรรทัด",
   "message.tools.units.line_other": "{{count}} บรรทัด",
-  "message.tools.units.plan_one": "{{count}} แผน",
-  "message.tools.units.plan_other": "{{count}} แผน",
   "message.tools.units.result_one": "{{count}} ผลลัพธ์",
   "message.tools.units.result_other": "{{count}} ผลลัพธ์",
   "message.tools.workflow.orchestrating": "กำลังจัดระบบเวิร์กโฟลว์",

@@ -3628,8 +3628,6 @@
   "message.tools.units.item_other": "항목 {{count}}개",
   "message.tools.units.line_one": "{{count}}줄",
   "message.tools.units.line_other": "{{count}}줄",
-  "message.tools.units.plan_one": "계획 {{count}}개",
-  "message.tools.units.plan_other": "계획 {{count}}개",
   "message.tools.units.result_one": "결과 {{count}}개",
   "message.tools.units.result_other": "결과 {{count}}개",
   "message.tools.workflow.orchestrating": "워크플로 조율 중",

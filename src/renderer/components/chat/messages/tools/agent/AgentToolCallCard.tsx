@@ -333,7 +333,9 @@ export function AgentToolCallCard({
       chevron={canShowInlineDetails ? 'always' : 'none'}
       isStreaming={isStreaming && !canonicalTool?.turnEnded}
       disclosureKey={toolCallId ? `agent-tool:${toolCallId}` : undefined}
-      defaultExpanded={isStreaming && toolName === AgentToolsType.Workflow}
+      defaultExpanded={
+        presentation.key === AgentToolsType.ExitPlanMode || (isStreaming && toolName === AgentToolsType.Workflow)
+      }
       expandable={canShowInlineDetails}
       errorText={hasError ? errorText : undefined}
       contentTestId={`collapse-content-${presentation.key}`}

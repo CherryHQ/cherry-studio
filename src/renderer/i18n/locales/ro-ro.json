@@ -3633,8 +3633,6 @@
   "message.tools.units.item_other": "{{count}} elemente",
   "message.tools.units.line_one": "{{count}} linie",
   "message.tools.units.line_other": "{{count}} linii",
-  "message.tools.units.plan_one": "{{count}} plan",
-  "message.tools.units.plan_other": "{{count}} planuri",
   "message.tools.units.result_one": "{{count}} rezultat",
   "message.tools.units.result_other": "{{count}} rezultate",
   "message.tools.workflow.orchestrating": "Orchestrarea fluxului de lucru",

@@ -3628,8 +3628,6 @@
   "message.tools.units.item_other": "{{count}}件のアイテム",
   "message.tools.units.line_one": "{{count}} 行",
   "message.tools.units.line_other": "{{count}}行",
-  "message.tools.units.plan_one": "{{count}} プラン",
-  "message.tools.units.plan_other": "{{count}}件のプラン",
   "message.tools.units.result_one": "{{count}} 件の結果",
   "message.tools.units.result_other": "{{count}}件の結果",
   "message.tools.workflow.orchestrating": "ワークフローのオーケストレーション",

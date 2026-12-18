@@ -3628,8 +3628,6 @@
   "message.tools.units.item_other": "{{count}} items",
   "message.tools.units.line_one": "{{count}} line",
   "message.tools.units.line_other": "{{count}} lines",
-  "message.tools.units.plan_one": "{{count}} plan",
-  "message.tools.units.plan_other": "{{count}} plans",
   "message.tools.units.result_one": "{{count}} result",
   "message.tools.units.result_other": "{{count}} results",
   "message.tools.workflow.orchestrating": "Orchestrating workflow",
