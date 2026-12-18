@@ -81,6 +81,8 @@ async function openPage({
   }
   const reads: Record<string, unknown> = {
     '/pa/conversation': conversation,
+    '/pa/scopes': [],
+    '/agent-workspaces': [],
     '/agents/pa': { id: 'pa', type: 'pi-durable', name: 'Personal Assistant', model: 'p::chat', configuration: {} },
     '/models/p::chat': {
       id: 'p::chat',
@@ -154,6 +156,17 @@ async function openPage({
   )
   return { send, conversation, reads }
 }
+
+it('shows the missing parts of a joint request even after this worker completed', async () => {
+  await openPage({ work: [{ ...makeWork('ready', 1), missingItems: ['Migration', 'Testing'] }] })
+  const card = await screen.findByRole('article', { name: 'Weekly report' })
+  const list = within(card).getByRole('list', { name: 'Still to assign' })
+  expect(
+    within(list)
+      .getAllByRole('listitem')
+      .map((item) => item.textContent)
+  ).toEqual(['Migration', 'Testing'])
+})
 
 it('revises the chosen same-name item and can remove the selection to send independent work', async () => {
   const user = userEvent.setup()
@@ -258,6 +271,20 @@ it('links an ordinary conversation only after the user selects it', async () => 
       expect.objectContaining({ body: { linked: true } })
     )
   )
+})
+
+it('revalidates an attachment against its visible message when another publication still has that file', async () => {
+  const user = userEvent.setup()
+  const file = { fileEntryId: 'selected', name: 'Input.csv', mediaType: 'text/csv' }
+  const { send, reads } = await openPage({ attachments: [file] })
+  const button = await screen.findByRole('button', { name: file.name })
+  reads['/pa/conversation'] = {
+    entries: [{ id: 'another', kind: 'input', text: 'Other input', attachments: [file], createdAt: 310 }],
+    work: []
+  }
+  await user.click(button)
+  await waitFor(() => expect(toast.error).toHaveBeenCalledWith(en['personal_assistant.file_unavailable']))
+  expect(send).not.toHaveBeenCalledWith('file.get_physical_path', expect.anything())
 })
 
 it('matches duplicate attachment positions to the files a user can preview', async () => {

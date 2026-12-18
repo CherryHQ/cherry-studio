@@ -7,7 +7,7 @@ import { dataApiService } from '@renderer/data/DataApiService'
 import { ipcApi } from '@renderer/ipc'
 import { toast } from '@renderer/services/toast'
 import { cn } from '@renderer/utils/style'
-import type { WorkArtifact, WorkCardData } from '@shared/data/api/schemas/personalAssistant'
+import type { AssistantEntry, WorkArtifact, WorkCardData } from '@shared/data/api/schemas/personalAssistant'
 
 export const workStatusKeys = {
   accepted: 'personal_assistant.work.status.accepted',
@@ -33,23 +33,28 @@ const statusIcons = {
   blocked: CircleAlert
 }
 
-export function AttachmentButtons({
-  files,
-  work
-}: {
-  files: WorkArtifact[]
-  work?: Pick<WorkCardData, 'workRef' | 'revision'>
-}) {
+type AttachmentSource = AssistantEntry | WorkCardData
+
+async function currentAttachments(source: AttachmentSource) {
+  if ('kind' in source) {
+    // One public reply can carry authorized files from several different work cards.
+    const current = await dataApiService.get('/pa/conversation')
+    return current.entries.find((entry) => entry.id === source.id)?.attachments
+  }
+  const current = await dataApiService.get(`/pa/works/${encodeURIComponent(source.workRef)}`)
+  return current.revision === source.revision ? current.artifacts : undefined
+}
+
+export function AttachmentButtons({ source }: { source: AttachmentSource }) {
   const { t } = useTranslation()
+  const files = 'kind' in source ? source.attachments : source.artifacts
   const openPreview = useOpenFilePreviewTab()
   const open = async (file: WorkArtifact) => {
     try {
-      if (work) {
-        const current = await dataApiService.get(`/pa/works/${encodeURIComponent(work.workRef)}`)
-        if (current.revision !== work.revision || !current.artifacts.some((f) => f.fileEntryId === file.fileEntryId)) {
-          toast.error(t('personal_assistant.file_unavailable'))
-          return
-        }
+      const available = await currentAttachments(source)
+      if (!available?.some((item) => item.fileEntryId === file.fileEntryId && item.position === file.position)) {
+        toast.error(t('personal_assistant.file_unavailable'))
+        return
       }
       const filePath = await ipcApi.request('file.get_physical_path', { id: file.fileEntryId })
       openPreview(filePath, file.name)
@@ -89,7 +94,11 @@ function Status({ work }: { work: WorkCardData }) {
     </span>
   )
 }
-function WorkContent({ work, onContinue }: { work: WorkCardData } & Pick<WorkActions, 'onContinue'>) {
+function WorkContent({
+  work,
+  workspaceLabel,
+  onContinue
+}: { work: WorkCardData; workspaceLabel?: string } & Pick<WorkActions, 'onContinue'>) {
   const { t } = useTranslation()
   return (
     <>
@@ -101,12 +110,34 @@ function WorkContent({ work, onContinue }: { work: WorkCardData } & Pick<WorkAct
             <span className="max-w-full truncate">{work.owner}</span>
           </>
         ) : null}
+        {workspaceLabel ? (
+          <>
+            <span aria-hidden>·</span>
+            <span className="max-w-full truncate" title={workspaceLabel}>
+              {workspaceLabel}
+            </span>
+          </>
+        ) : null}
         <span aria-hidden>·</span>
         <span>{t('personal_assistant.work.revision', { revision: work.revision })}</span>
       </div>
       {work.blocker ? <p className="text-sm text-muted-foreground">{t(blockerKeys[work.blocker])}</p> : null}
+      {work.missingItems?.length ? (
+        <div className="space-y-1 text-sm">
+          <p className="text-muted-foreground">{t('personal_assistant.work.missing_items')}</p>
+          <ul
+            className="list-disc ps-5 [overflow-wrap:anywhere]"
+            aria-label={t('personal_assistant.work.missing_items')}>
+            {work.missingItems.map((name, index) => (
+              <li key={`${index}:${name}`} dir="auto">
+                {name}
+              </li>
+            ))}
+          </ul>
+        </div>
+      ) : null}
       <div className="flex flex-wrap items-center justify-between gap-2">
-        {work.artifacts.length ? <AttachmentButtons files={work.artifacts} work={work} /> : null}
+        {work.artifacts.length ? <AttachmentButtons source={work} /> : null}
         {work.blocker !== 'unavailable' ? (
           <Button
             variant="ghost"
@@ -122,7 +153,12 @@ function WorkContent({ work, onContinue }: { work: WorkCardData } & Pick<WorkAct
   )
 }
 
-export function WorkCard({ work, onContinue, onPreview }: { work: WorkCardData } & WorkActions) {
+export function WorkCard({
+  work,
+  workspaceLabel,
+  onContinue,
+  onPreview
+}: { work: WorkCardData; workspaceLabel?: string } & WorkActions) {
   const { t } = useTranslation()
   const title = work.title || t('personal_assistant.work.placeholder')
   return (
@@ -138,16 +174,17 @@ export function WorkCard({ work, onContinue, onPreview }: { work: WorkCardData }
         <span className="break-words [overflow-wrap:anywhere]">{title}</span>
         <ArrowUpRight className="text-muted-foreground" aria-hidden />
       </Button>
-      <WorkContent work={work} onContinue={onContinue} />
+      <WorkContent work={work} workspaceLabel={workspaceLabel} onContinue={onContinue} />
     </article>
   )
 }
 
 export function WorkDetails({
   work,
+  workspaceLabel,
   onClose,
   onContinue
-}: { work?: WorkCardData; onClose: () => void } & Pick<WorkActions, 'onContinue'>) {
+}: { work?: WorkCardData; workspaceLabel?: string; onClose: () => void } & Pick<WorkActions, 'onContinue'>) {
   const { t } = useTranslation()
   return (
     <Dialog
@@ -166,6 +203,7 @@ export function WorkDetails({
         {work ? (
           <WorkContent
             work={work}
+            workspaceLabel={workspaceLabel}
             onContinue={(item) => {
               onClose()
               onContinue(item)
