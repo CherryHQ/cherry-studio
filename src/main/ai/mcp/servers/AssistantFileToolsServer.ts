@@ -3,6 +3,7 @@ import { type CallToolResult, McpServer } from '@modelcontextprotocol/server'
 import { loggerService } from '@logger'
 import { listAgentSessionAttachments } from '@main/ai/messages/agentSessionAttachments'
 import {
+  READ_FILE_TITLE,
   READ_FILE_DESCRIPTION,
   readFile,
   readFileModelOutput
@@ -64,7 +65,7 @@ export function createAssistantFileToolsServer(context: AssistantFileToolContext
 
   server.registerTool(
     READ_FILE_TOOL_NAME,
-    { description: READ_FILE_DESCRIPTION, inputSchema: readFileInputSchema },
+    { title: READ_FILE_TITLE, description: READ_FILE_DESCRIPTION, inputSchema: readFileInputSchema },
     async (input, ctx) =>
       runTool(READ_FILE_TOOL_NAME, ctx.mcpReq.signal, async () => {
         const result = await readFile(
@@ -80,7 +81,7 @@ export function createAssistantFileToolsServer(context: AssistantFileToolContext
 
   server.registerTool(
     SAVE_ATTACHMENT_TOOL_NAME,
-    { description: SAVE_ATTACHMENT_DESCRIPTION, inputSchema: saveAttachmentInputSchema },
+    { title: 'Save attachment', description: SAVE_ATTACHMENT_DESCRIPTION, inputSchema: saveAttachmentInputSchema },
     async (input, ctx) =>
       runTool(SAVE_ATTACHMENT_TOOL_NAME, ctx.mcpReq.signal, () =>
         saveAttachmentToWorkspace(
@@ -94,7 +95,7 @@ export function createAssistantFileToolsServer(context: AssistantFileToolContext
 
   server.registerTool(
     MOVE_TO_TRASH_TOOL_NAME,
-    { description: MOVE_TO_TRASH_DESCRIPTION, inputSchema: moveToTrashInputSchema },
+    { title: 'Move to trash', description: MOVE_TO_TRASH_DESCRIPTION, inputSchema: moveToTrashInputSchema },
     async (input, ctx) =>
       runTool(MOVE_TO_TRASH_TOOL_NAME, ctx.mcpReq.signal, () =>
         moveWorkspaceItemToTrash(context.workspacePath, input, ctx.mcpReq.signal, context.workspaceType)

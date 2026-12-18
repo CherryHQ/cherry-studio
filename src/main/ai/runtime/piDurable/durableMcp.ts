@@ -13,6 +13,7 @@ import { MCP_FORWARDING_TIMEOUT_MS } from '@main/ai/mcp/mcpRequestOptions'
 import { isAlwaysLoadMcpTool } from '@main/ai/mcp/mcpToolLoading'
 import { CHERRY_MCP_SERVER } from '@main/ai/toolApproval/builtinToolPolicy'
 import { GEN_UI_TOOL_NAME } from '@main/ai/tools/genUi'
+import { mcpToolTitle } from '@shared/utils/mcp'
 
 import type { AgentMcpServer } from '../agentMcpServers'
 import { buildPiMcpToolName } from './piMcpExtension'
@@ -29,7 +30,7 @@ export async function createDurableMcp(
   const tasksExts: TasksClientExtension[] = []
   const metadata = new Map<
     string,
-    { type: 'mcp'; name: string; serverId: string; serverName: string; connector?: AgentMcpServer['connector'] }
+    { type: 'mcp'; title?: string; name: string; serverId: string; serverName: string; connector?: AgentMcpServer['connector'] }
   >()
   const close = () => {
     try {
@@ -114,6 +115,7 @@ export async function createDurableMcp(
         continue
       }
       metadata.set(name, {
+        title: mcpToolTitle(tool),
         ...(server.connector && { connector: server.connector }),
         type: 'mcp',
         name: tool.name,

@@ -217,7 +217,10 @@ describe('cherry-tools builtin tools', () => {
 
   it('exposes every kb_* tool for unrestricted built-in Assistant access', async () => {
     const client = await connectCherryTools(() => ({ allKnowledgeBases: true, baseIds: [] }))
-    expect((await client.listTools()).tools.map((tool) => tool.name)).toEqual(
+    const { tools } = await client.listTools()
+    expect(tools.find((tool) => tool.name === 'kb_list')?.title).toBe('Browse knowledge bases')
+    expect(tools.filter((tool) => !tool.title?.trim()).map((tool) => tool.name)).toEqual([])
+    expect(tools.map((tool) => tool.name)).toEqual(
       expect.arrayContaining(['kb_search', 'kb_read', 'kb_list', 'kb_manage'])
     )
 

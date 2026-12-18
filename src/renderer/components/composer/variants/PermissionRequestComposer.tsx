@@ -22,6 +22,7 @@ import {
 } from '@renderer/components/chat/messages/tools/agent/toolRendererRegistry'
 import { UnknownToolRenderer } from '@renderer/components/chat/messages/tools/agent/UnknownToolRenderer'
 import { getAgentConfigToolKind } from '@renderer/components/chat/messages/tools/model/agentConfigTool'
+import { toolDisplayTitle } from '@renderer/components/chat/messages/tools/model/toolCallView'
 import type { ToolCallView } from '@renderer/components/chat/messages/tools/model/toolCallView'
 import { AgentToolsType } from '@renderer/components/chat/messages/tools/shared/agentToolTypes'
 import { ToolArgsTable } from '@renderer/components/chat/messages/tools/shared/ArgsTable'
@@ -261,6 +262,7 @@ export function createPermissionRequestComposerOverride({
 }
 
 function BuiltinPermissionPreview({ toolCall }: { toolCall: ToolCallView }) {
+  const { t } = useTranslation()
   const toolName = toolCall.identity.displayName
   const input = toolCall.input as Record<string, unknown> | string | undefined
   const canonicalTool = toolCall.canonical
@@ -309,7 +311,10 @@ function BuiltinPermissionPreview({ toolCall }: { toolCall: ToolCallView }) {
             {hasCustomLabel ? (
               presentation.header
             ) : (
-              <PermissionPreviewHeader toolName={toolName} description={canonicalDescription} />
+              <PermissionPreviewHeader
+                toolName={toolDisplayTitle(toolCall.identity, t)}
+                description={canonicalDescription}
+              />
             )}
           </MessageDisclosure.Trigger>
           {presentation.actions ? <div className="shrink-0">{presentation.actions}</div> : null}
@@ -406,7 +411,7 @@ function McpPermissionPreview({
       ) : (
         <>
           <PermissionPreviewHeader
-            toolName={toolCall.identity.displayName}
+            toolName={toolDisplayTitle(toolCall.identity, t)}
             description={toolCall.identity.mcp?.description}
           />
           {argsPreview}

@@ -216,6 +216,7 @@ export function createAgentMemoryServer(ctx: MemoryToolContext): McpServer {
   server.registerTool(
     memoryPlugin.mcp.tools[0],
     {
+      title: 'Manage memory',
       description:
         "Persistent memory: 'update' rewrites FACT.md (durable), 'append' logs events to JOURNAL.jsonl, 'search' reads it.",
       inputSchema: MemoryInputSchema

@@ -109,6 +109,7 @@ export function registerAutonomyTools(
   server.registerTool(
     MCP_TASK_LIST_TOOL_NAME,
     {
+      title: 'List MCP tasks',
       description: 'List background MCP tasks belonging to this Session.',
       inputSchema: McpTaskListInputSchema
     },
@@ -120,6 +121,7 @@ export function registerAutonomyTools(
   server.registerTool(
     MCP_TASK_STATUS_TOOL_NAME,
     {
+      title: 'Check MCP task status',
       description: 'Inspect the latest status, input prompt, or full result of a Session MCP task.',
       inputSchema: McpTaskStatusInputSchema
     },
@@ -131,6 +133,7 @@ export function registerAutonomyTools(
   server.registerTool(
     MCP_TASK_CANCEL_TOOL_NAME,
     {
+      title: 'Cancel MCP task',
       description: 'Cancel an active background MCP task owned by this Session.',
       inputSchema: McpTaskCancelInputSchema
     },

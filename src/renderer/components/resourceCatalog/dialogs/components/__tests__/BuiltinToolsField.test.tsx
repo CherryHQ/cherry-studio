@@ -15,8 +15,8 @@ vi.mock('react-i18next', () => ({
 vi.mock('@renderer/services/mainWindowNavigation', () => ({ openSettingsTab: vi.fn() }))
 
 const INACTIVE = 'library.config.tools.inactive_badge'
-const SEARCH = 'agent.tools.builtin.CherryKbSearch.label'
-const MANAGE = 'agent.tools.builtin.CherryKbManage.label'
+const SEARCH = 'agent.tools.builtin.kb_search.label'
+const MANAGE = 'agent.tools.builtin.kb_manage.label'
 const SEARCH_ID = 'mcp__cherry-tools__kb_search'
 
 function Harness({ initial = [], hasKnowledgeScope = false }: { initial?: string[]; hasKnowledgeScope?: boolean }) {

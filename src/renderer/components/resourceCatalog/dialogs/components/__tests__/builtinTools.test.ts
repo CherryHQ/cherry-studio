@@ -12,12 +12,12 @@ vi.mock('@renderer/utils/platform', () => ({
 const knowledgeTools = [
   {
     id: 'mcp__cherry-tools__kb_search',
-    labelKey: 'agent.tools.builtin.CherryKbSearch.label',
+    labelKey: 'agent.tools.builtin.kb_search.label',
     category: 'context'
   },
   {
     id: 'mcp__cherry-tools__kb_manage',
-    labelKey: 'agent.tools.builtin.CherryKbManage.label',
+    labelKey: 'agent.tools.builtin.kb_manage.label',
     category: 'context'
   }
 ]

@@ -5,11 +5,19 @@ import { useTranslation } from 'react-i18next'
 import type { ColumnDef, DataTableProps } from '@cherrystudio/ui'
 import { ColFlex, DataTable, Flex, InfoTooltip, Switch } from '@cherrystudio/ui'
 import { McpLogo } from '@renderer/components/icons/SvgIcon'
+import { mcpToolTitle } from '@shared/utils/mcp'
 
 interface PermissionEntry {
   id: string
   name: string
+  title?: string
+  annotations?: { title?: string }
   description?: string
+}
+
+export function permissionEntryLabel(entry: PermissionEntry): string {
+  const title = mcpToolTitle(entry)
+  return title && title !== entry.name ? title + ' · ' + entry.name : entry.name
 }
 
 type McpPermissionTableProps<T extends PermissionEntry> = Pick<
@@ -39,21 +47,27 @@ export default function McpPermissionTable<T extends PermissionEntry>({
       id: 'name',
       header: () => <span className="font-medium">{nameLabel}</span>,
       meta: { width: 400, maxWidth: 400, className: 'overflow-hidden' },
-      cell: ({ row: { original: entry } }) => (
-        <ColFlex className="min-w-0 gap-1 overflow-hidden">
-          <Flex className="min-w-0 items-center gap-1">
-            <span className="truncate text-foreground text-sm" title={entry.name}>
-              {entry.name}
-            </span>
-            <InfoTooltip content={`ID: ${entry.id}`} />
-          </Flex>
-          {entry.description && (
-            <p className="m-0 line-clamp-1 w-full min-w-0 max-w-full overflow-hidden text-[13px] text-muted-foreground leading-5">
-              {entry.description}
-            </p>
-          )}
-        </ColFlex>
-      )
+      cell: ({ row: { original: entry } }) => {
+        const title = mcpToolTitle(entry)
+        return (
+          <ColFlex className="min-w-0 gap-1 overflow-hidden">
+            <Flex className="min-w-0 items-center gap-1">
+              <span className="truncate text-foreground text-sm" title={entry.name}>
+                {title || entry.name}
+              </span>
+              {title && title !== entry.name && (
+                <span className="truncate font-mono text-xs text-muted-foreground">{entry.name}</span>
+              )}
+              <InfoTooltip content={`ID: ${entry.id}`} />
+            </Flex>
+            {entry.description && (
+              <p className="m-0 line-clamp-1 w-full min-w-0 max-w-full overflow-hidden text-[13px] text-muted-foreground leading-5">
+                {entry.description}
+              </p>
+            )}
+          </ColFlex>
+        )
+      }
     },
     {
       id: 'enable',
@@ -67,7 +81,7 @@ export default function McpPermissionTable<T extends PermissionEntry>({
       cell: ({ row: { original: entry } }) => (
         <Switch
           size="xs"
-          aria-label={`${enableLabel}: ${entry.name}`}
+          aria-label={`${enableLabel}: ${permissionEntryLabel(entry)}`}
           checked={isEnabled(entry)}
           disabled={disabled}
           onCheckedChange={(checked) => onToggleEnabled(entry, checked)}

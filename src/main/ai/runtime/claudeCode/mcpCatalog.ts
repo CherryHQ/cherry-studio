@@ -22,6 +22,7 @@ import { type AgentSessionEntity, getSessionWorkingDirectory } from '@shared/dat
 import type { McpServer } from '@shared/data/types/mcpServer'
 import type { UniqueModelId } from '@shared/data/types/model'
 import type { McpTool } from '@shared/types/mcp'
+import { mcpToolTitle } from '@shared/utils/mcp'
 
 import type { McpToolDisplayMetadata } from './types'
 
@@ -90,6 +91,7 @@ function addMcpToolMetadataAliases(
     serverId: server.id,
     serverName: server.name,
     name: tool.name,
+    title: mcpToolTitle(tool),
     description: tool.description
   }
 

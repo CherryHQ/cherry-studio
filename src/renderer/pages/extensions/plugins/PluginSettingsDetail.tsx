@@ -65,12 +65,13 @@ import {
 import { toast } from '@renderer/services/toast'
 import { openExternalWebsite } from '@renderer/services/website'
 import { cn } from '@renderer/utils/style'
+import { builtinToolLabelKey } from '@shared/ai/tools/cherryToolIdentity'
 import type { ComponentChange } from '@shared/data/api/schemas/mcpServers'
 import type { PluginCatalogItem } from '@shared/ipc/schemas/plugin'
 import type { OutputFor } from '@shared/ipc/types'
 import { AbsoluteFilePathSchema } from '@shared/types/file'
 
-import McpPermissionTable from '../mcp/McpPermissionTable'
+import McpPermissionTable, { permissionEntryLabel } from '../mcp/McpPermissionTable'
 import { usePluginCatalogCacheActions } from './usePluginCatalog'
 
 const INITIAL_VISIBLE_SKILLS = 6
@@ -994,7 +995,11 @@ function PluginSettingsDetailContent({ pluginId, registry = uiPluginRegistry }: 
                         />
                       </SettingRow>
                       <McpPermissionTable
-                        data={server.tools.map((name) => ({ id: name, name }))}
+                        data={server.tools.map((name) => ({
+                          id: name,
+                          name,
+                          title: t(builtinToolLabelKey(name), { defaultValue: name })
+                        }))}
                         nameLabel={t('settings.mcp.tools.availableTools')}
                         enableLabel={t('settings.mcp.tools.enable')}
                         isEnabled={(tool) => !settings?.disabledTools.includes(tool.id)}
@@ -1008,11 +1013,14 @@ function PluginSettingsDetailContent({ pluginId, registry = uiPluginRegistry }: 
                             value: next
                           })
                         }
-                        renderAutoApprove={({ id, name }) => {
+                        renderAutoApprove={(entry) => {
+                          const { id, name } = entry
                           return (
                             <Switch
                               size="xs"
-                              aria-label={t('settings.mcp.tools.autoApprove.label') + ': ' + name}
+                              aria-label={
+                                t('settings.mcp.tools.autoApprove.label') + ': ' + permissionEntryLabel(entry)
+                              }
                               checked={!!settings && !settings.disabledAutoApproveTools.includes(name)}
                               disabled={locked || settings?.disabledTools.includes(id)}
                               onCheckedChange={(next) =>

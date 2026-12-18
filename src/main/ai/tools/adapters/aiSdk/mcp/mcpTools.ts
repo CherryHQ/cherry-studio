@@ -11,6 +11,7 @@ import { resolveMcpConnector } from '@shared/ai/tools/mcpConnector'
 import type { McpServer } from '@shared/data/types/mcpServer'
 import type { McpTool } from '@shared/types/mcp'
 import type { McpAppReference } from '@shared/types/mcpApp'
+import { mcpToolTitle } from '@shared/utils/mcp'
 
 import { getRequestContext } from '../context'
 import { createMcpInputSchema } from '../mcpSchema'
@@ -38,6 +39,7 @@ function interactionContext(options: Parameters<NonNullable<Tool['execute']>>[1]
 function createMcpTool(mcpTool: McpTool, forcePrompt: boolean, server: McpServer): Tool {
   const connector = resolveMcpConnector(server)
   const metadata = {
+    title: mcpToolTitle(mcpTool),
     description: mcpTool.description,
     name: mcpTool.name,
     serverId: mcpTool.serverId,

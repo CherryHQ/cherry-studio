@@ -18,6 +18,7 @@ import * as z from 'zod'
 import { KB_MANAGE_TOOL_NAME, kbManageInputSchema, kbManageOutputSchema } from '@shared/ai/builtinTools'
 
 import {
+  KNOWLEDGE_MANAGE_TITLE,
   KNOWLEDGE_MANAGE_DESCRIPTION,
   knowledgeLookupErrorSchema,
   knowledgeManageModelOutput,
@@ -32,6 +33,7 @@ export { KB_MANAGE_TOOL_NAME }
 const knowledgeManageResultSchema = z.union([kbManageOutputSchema, knowledgeLookupErrorSchema])
 
 const kbManageTool = tool({
+  title: KNOWLEDGE_MANAGE_TITLE,
   description: KNOWLEDGE_MANAGE_DESCRIPTION,
   inputSchema: kbManageInputSchema,
   outputSchema: knowledgeManageResultSchema,

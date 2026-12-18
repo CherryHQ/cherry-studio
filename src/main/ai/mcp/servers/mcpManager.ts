@@ -80,7 +80,7 @@ export function createMcpManagerServer(agentId: string): McpServer {
   const server = new McpServer({ name: mcpManagerPlugin.mcp.name, version: '1.0.0' })
   server.registerTool(
     mcpManagerPlugin.mcp.tools[0],
-    { description: INSTALL_TOOL_DESCRIPTION, inputSchema: InstallMcpServerInputSchema },
+    { title: 'Install MCP server', description: INSTALL_TOOL_DESCRIPTION, inputSchema: InstallMcpServerInputSchema },
     async ({ activate = false, ...config }) => {
       assertPluginEnabled(mcpManagerPlugin)
       const type = config.type ?? 'stdio'

@@ -44,6 +44,7 @@ export function registerCliTools(server: McpServer): void {
   server.registerTool(
     CLI_LIST_TOOL_NAME,
     {
+      title: 'List CLI tools',
       description: 'List bundled, managed and system-installed Code CLIs with their runnable availability.',
       inputSchema: z.strictObject({})
     },
@@ -59,6 +60,7 @@ export function registerCliTools(server: McpServer): void {
   server.registerTool(
     CLI_SEARCH_TOOL_NAME,
     {
+      title: 'Search CLI tools',
       description:
         'Search the mise registry for a CLI. Returns name and tool fields for cli_install; never guess the executable.',
       inputSchema: cliSearchInputSchema
@@ -75,6 +77,7 @@ export function registerCliTools(server: McpServer): void {
   server.registerTool(
     CLI_INSTALL_TOOL_NAME,
     {
+      title: 'Install CLI tool',
       description:
         "Install a CLI using its supported installation method. Code CLI presets install globally; other tools use Cherry's mise environment. Requires user approval.",
       inputSchema: cliInstallInputSchema

@@ -1,5 +1,6 @@
-import '@cherrystudio/ui/components/composites/markdown/styles'
 import type { Key } from 'react'
+
+import '@cherrystudio/ui/components/composites/markdown/styles'
 import { useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
@@ -8,8 +9,9 @@ import { useIsToolAutoApproved } from '@renderer/hooks/useMcpServer'
 import { isMcpToolDisabledBySource } from '@shared/ai/tools/mcpSourcePolicy'
 import type { McpServer } from '@shared/data/types/mcpServer'
 import type { McpTool } from '@shared/types/mcp'
+import { mcpToolTitle } from '@shared/utils/mcp'
 
-import McpPermissionTable from './McpPermissionTable'
+import McpPermissionTable, { permissionEntryLabel } from './McpPermissionTable'
 
 interface McpToolsSectionProps {
   tools: McpTool[]
@@ -57,7 +59,7 @@ const AutoApproveCell = ({
       }>
       <Switch
         size="xs"
-        aria-label={`${t('settings.mcp.tools.autoApprove.label')}: ${tool.name}`}
+        aria-label={`${t('settings.mcp.tools.autoApprove.label')}: ${permissionEntryLabel(tool)}`}
         checked={isAutoApproved}
         disabled={!enabled}
         onCheckedChange={(checked) => onToggle(tool, checked)}
@@ -197,7 +199,7 @@ const McpToolsSection = ({ tools, server, searchText, onToggleTool, onToggleAuto
     }
 
     return tools.filter((tool) =>
-      [tool.name, tool.id, tool.description].some((value) => value?.toLowerCase().includes(query))
+      [tool.name, mcpToolTitle(tool), tool.id, tool.description].some((value) => value?.toLowerCase().includes(query))
     )
   }, [searchText, tools])
 

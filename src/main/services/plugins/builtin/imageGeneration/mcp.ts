@@ -7,6 +7,7 @@ import type { TasksServerExtension } from '@main/ai/mcp/extensions/tasks'
 import type { CherryToolsOptions } from '@main/ai/mcp/servers/cherryBuiltinTools'
 import { buildGenerateImageToolSchema, type GenerateImageToolInput } from '@main/ai/tools/generateImageTool'
 import {
+  GENERATE_IMAGE_TITLE,
   GENERATE_IMAGE_DESCRIPTION,
   generateImageFromPrompt,
   isPaintingError,
@@ -48,6 +49,7 @@ export function registerImageTool(server: McpServer, _options: CherryToolsOption
   server.registerTool(
     GENERATE_IMAGE_TOOL_NAME,
     {
+      title: GENERATE_IMAGE_TITLE,
       description: GENERATE_IMAGE_DESCRIPTION,
       inputSchema: buildGenerateImageToolSchema(configuredModel?.support, { reconfigurable: true })
     },

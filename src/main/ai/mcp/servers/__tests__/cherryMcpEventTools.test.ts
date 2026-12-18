@@ -37,6 +37,7 @@ vi.mock('@data/services/AgentService', () => ({
 }))
 
 vi.mock('@main/ai/tools/painting', () => ({
+  GENERATE_IMAGE_TITLE: 'Generate image',
   GENERATE_IMAGE_DESCRIPTION: 'Generate image',
   generateImageFromPrompt: vi.fn(),
   isPaintingError: () => true,

@@ -6,6 +6,7 @@ import { type McpConnector } from '@shared/ai/tools/mcpConnector'
 import type { AgentRuntimeToolApprovalRequest } from '../types'
 
 export type McpToolDisplayMetadata = {
+  title?: string
   type: 'mcp'
   connector?: McpConnector
   serverId: string
