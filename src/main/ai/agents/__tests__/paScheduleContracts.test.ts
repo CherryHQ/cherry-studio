@@ -451,6 +451,33 @@ describe('PA schedule contracts', () => {
     }
   })
 
+  it('refreshes the plan list after a Workspace rename without changing the plan or notifying on icon edits', async () => {
+    const workspace = agentWorkspaceService.findOrCreateByPath('/tmp/pa-rename-plan')
+    personalAssistantService.enableProject({ workspaceId: workspace.id })
+    const origin = seedCoordinatorTurn(fixture.db).next('rename-plan', instruction)
+    assistantPublicationService.recordInputTx(fixture.db, origin.sessionId, origin.sourceRef, undefined, workspace.id)
+    await expect(create(origin, { ...input, owner: 'project' })).resolves.not.toHaveProperty('isError')
+    const [before] = listPaPlans(workspace.id)
+    projections.length = 0
+    agentWorkspaceService.update(workspace.id, { icon: 'lucide:folder' })
+    expect(projections).toEqual([])
+    agentWorkspaceService.update(workspace.id, { name: 'Edited workspace' })
+    expect(projections).toEqual([
+      {
+        effects: expect.arrayContaining([{ endpoint: '/pa/schedules', kind: 'projection' }]),
+        inTransaction: false
+      }
+    ])
+    expect(listPaPlans(workspace.id)).toMatchObject([
+      {
+        id: before.id,
+        revision: before.revision,
+        nextRun: before.nextRun,
+        projectName: 'Edited workspace'
+      }
+    ])
+  })
+
   it('distinguishes identical reminders from different projects on the global turn', async () => {
     const projects = ['Alpha', 'Bravo'].map((name) => {
       const row = agentWorkspaceService.findOrCreateByPath('/tmp/pa-contract-' + name)
