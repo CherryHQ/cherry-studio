@@ -3344,6 +3344,7 @@
   "message.group.delete.title": "Șterge răspunsurile grupate",
   "message.group.retry_failed": "Reîncearcă mesajele eșuate",
   "message.group.retry_skipped_same_model": "Au fost omise {{count}} răspunsuri eșuate suplimentare, deoarece Retry All pornește cel mult o reîncercare per model.",
+  "message.knowledge.no_matches": "Nu s-a găsit conținut corespunzător în bazele de cunoștințe selectate.",
   "message.loading.notion.exporting_progress": "Se exportă în Notion...",
   "message.loading.notion.preparing": "Se pregătește exportul în Notion...",
   "message.mention.title": "Schimbă răspunsul modelului",

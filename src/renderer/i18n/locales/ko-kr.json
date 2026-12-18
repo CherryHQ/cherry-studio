@@ -3340,6 +3340,7 @@
   "message.group.delete.title": "그룹 응답 삭제",
   "message.group.retry_failed": "모델별로 실패한 메시지 하나씩 재시도",
   "message.group.retry_skipped_same_model": "모두 재시도는 모델당 최대 한 번만 재시도하므로 실패한 추가 응답 {{count}}개를 건너뛰었습니다.",
+  "message.knowledge.no_matches": "선택한 지식 베이스에서 일치하는 내용을 찾을 수 없습니다.",
   "message.loading.notion.exporting_progress": "Notion으로 내보내는 중...",
   "message.loading.notion.preparing": "Notion으로 내보낼 준비 중...",
   "message.mention.title": "응답 모델 전환",

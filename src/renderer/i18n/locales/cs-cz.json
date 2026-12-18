@@ -3344,6 +3344,7 @@
   "message.group.delete.title": "Smazat odpovědi skupiny",
   "message.group.retry_failed": "Zopakovat jednu chybnou zprávu pro každý model",
   "message.group.retry_skipped_same_model": "Přeskočeno dalších {{count}} chybných odpovědí, protože Opakovat vše spustí nejvýše jedno opakování pro každý model.",
+  "message.knowledge.no_matches": "Ve vybraných znalostních bázích nebyl nalezen žádný odpovídající obsah.",
   "message.loading.notion.exporting_progress": "Probíhá export do Notionu ...",
   "message.loading.notion.preparing": "Příprava exportu do Notionu...",
   "message.mention.title": "Přepnout odpověď modelu",

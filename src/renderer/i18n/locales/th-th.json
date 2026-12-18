@@ -3340,6 +3340,7 @@
   "message.group.delete.title": "ลบคำตอบกลุ่ม",
   "message.group.retry_failed": "ลองใหม่หนึ่งข้อความที่ล้มเหลวต่อโมเดล",
   "message.group.retry_skipped_same_model": "ข้าม {{count}} คำตอบที่ล้มเหลวเพิ่มเติมเนื่องจาก Retry All เริ่มได้สูงสุดหนึ่งครั้งต่อโมเดล",
+  "message.knowledge.no_matches": "ไม่พบเนื้อหาที่ตรงกันในฐานความรู้ที่เลือก",
   "message.loading.notion.exporting_progress": "กำลังส่งออกไปยัง Notion ...",
   "message.loading.notion.preparing": "กำลังเตรียมส่งออกไปยัง Notion...",
   "message.mention.title": "สลับคำตอบของโมเดล",

@@ -3378,6 +3378,7 @@
   "message.group.delete.title": "Usuń odpowiedzi w grupie",
   "message.group.retry_failed": "Ponów jedną nieudaną wiadomość na model",
   "message.group.retry_skipped_same_model": "Pominięto {{count}} dodatkowych nieudanych odpowiedzi, ponieważ opcja Ponów wszystkie uruchamia maksymalnie jedno ponowienie na model.",
+  "message.knowledge.no_matches": "W wybranych bazach wiedzy nie znaleziono pasujących treści.",
   "message.loading.notion.exporting_progress": "Eksportowanie do Notion...",
   "message.loading.notion.preparing": "Przygotowywanie do eksportu do Notion...",
   "message.mention.title": "Przełącz odpowiedź modelu",

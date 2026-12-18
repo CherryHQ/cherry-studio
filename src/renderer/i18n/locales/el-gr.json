@@ -3340,6 +3340,7 @@
   "message.group.delete.title": "Διαγραφή ομαδοποιημένων απαντήσεων",
   "message.group.retry_failed": "Αποτυχημένο μήνυμα επανάληψης",
   "message.group.retry_skipped_same_model": "Παραλείφθηκαν {{count}} επιπλέον αποτυχημένες απαντήσεις επειδή η Επανάληψη Όλων ξεκινά το πολύ μία επανάληψη ανά μοντέλο.",
+  "message.knowledge.no_matches": "Δεν βρέθηκε σχετικό περιεχόμενο στις επιλεγμένες βάσεις γνώσεων.",
   "message.loading.notion.exporting_progress": "Εξαγωγή στο Notion...",
   "message.loading.notion.preparing": "Ετοιμάζεται η εξαγωγή στο Notion...",
   "message.mention.title": "Εναλλαγή απάντησης μοντέλου",

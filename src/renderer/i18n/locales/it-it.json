@@ -3340,6 +3340,7 @@
   "message.group.delete.title": "Elimina le risposte del gruppo",
   "message.group.retry_failed": "Riprova un messaggio non riuscito per modello",
   "message.group.retry_skipped_same_model": "Saltate altre {{count}} risposte non riuscite perché Riprova tutto avvia al massimo un tentativo per modello.",
+  "message.knowledge.no_matches": "Nessun contenuto corrispondente trovato nelle basi di conoscenza selezionate.",
   "message.loading.notion.exporting_progress": "Esportazione in Notion ...",
   "message.loading.notion.preparing": "Preparazione dell'esportazione in Notion...",
   "message.mention.title": "Cambia modello per la risposta",

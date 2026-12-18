@@ -3340,6 +3340,7 @@
   "message.group.delete.title": "グループの回答を削除",
   "message.group.retry_failed": "エラーになったメッセージを再試行",
   "message.group.retry_skipped_same_model": "Retry Allはモデルごとに最大1回のリトライを開始するため、追加の失敗応答{{count}}件をスキップしました。",
+  "message.knowledge.no_matches": "選択したナレッジベースに一致する内容が見つかりませんでした。",
   "message.loading.notion.exporting_progress": "Notionにエクスポート中 ...",
   "message.loading.notion.preparing": "Notionへのエクスポートを準備中...",
   "message.mention.title": "モデルを切り替える",

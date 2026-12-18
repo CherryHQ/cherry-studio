@@ -136,6 +136,7 @@ export type KbListOutput = z.infer<typeof kbListOutputSchema>
 // ── kb_search ────────────────────────────────────────────────────
 
 export const KB_SEARCH_TOOL_NAME = 'kb_search'
+export const KB_SEARCH_NO_MATCHES_PREFIX = 'No matches in the requested knowledge bases.'
 
 export const kbSearchInputSchema = z.object({
   query: z

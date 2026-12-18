@@ -3340,6 +3340,7 @@
   "message.group.delete.title": "Supprimer les réponses groupées",
   "message.group.retry_failed": "message d'erreur de nouvelle tentative",
   "message.group.retry_skipped_same_model": "{{count}} réponses échouées supplémentaires ignorées car 'Tout réessayer' démarre au maximum une nouvelle tentative par modèle.",
+  "message.knowledge.no_matches": "Aucun contenu correspondant n’a été trouvé dans les bases de connaissances sélectionnées.",
   "message.loading.notion.exporting_progress": "Exportation vers Notion…",
   "message.loading.notion.preparing": "Préparation pour l'exportation vers Notion...",
   "message.mention.title": "Changer le modèle de réponse",

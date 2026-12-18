@@ -3378,6 +3378,7 @@
   "message.group.delete.title": "Удалить сгруппированные ответы",
   "message.group.retry_failed": "Повторить неудавшиеся сообщения",
   "message.group.retry_skipped_same_model": "Пропущено {{count}} дополнительных неудачных ответов, потому что «Повторить все» запускает не более одной повторной попытки для каждой модели.",
+  "message.knowledge.no_matches": "В выбранных базах знаний совпадений не найдено.",
   "message.loading.notion.exporting_progress": "Экспорт в Notion ...",
   "message.loading.notion.preparing": "Подготовка к экспорту в Notion...",
   "message.mention.title": "Переключить модель ответа",

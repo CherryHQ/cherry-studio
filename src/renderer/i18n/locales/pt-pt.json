@@ -3340,6 +3340,7 @@
   "message.group.delete.title": "Eliminar respostas agrupadas",
   "message.group.retry_failed": "Repetir mensagem com erro",
   "message.group.retry_skipped_same_model": "Foram ignoradas {{count}} respostas adicionais com falha porque \"Repetir Tudo\" inicia no máximo uma nova tentativa por modelo.",
+  "message.knowledge.no_matches": "Não foi encontrado conteúdo correspondente nas bases de conhecimento selecionadas.",
   "message.loading.notion.exporting_progress": "A exportar para o Notion...",
   "message.loading.notion.preparing": "A preparar exportação para Notion...",
   "message.mention.title": "Alternar modelo de resposta",

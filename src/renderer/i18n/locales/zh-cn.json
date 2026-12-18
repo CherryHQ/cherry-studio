@@ -3340,6 +3340,7 @@
   "message.group.delete.title": "删除分组回答",
   "message.group.retry_failed": "每个模型重试一条出错消息",
   "message.group.retry_skipped_same_model": "已跳过同一模型的另外 {{count}} 条失败回复；全部重试对每个模型最多启动一次重试。",
+  "message.knowledge.no_matches": "在所选知识库中未找到匹配结果。",
   "message.loading.notion.exporting_progress": "正在导出到 Notion ...",
   "message.loading.notion.preparing": "正在准备导出到 Notion...",
   "message.mention.title": "切换模型回答",
