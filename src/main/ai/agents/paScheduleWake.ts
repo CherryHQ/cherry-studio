@@ -21,7 +21,7 @@ export async function startOwnerScheduleWake(input: {
   sessionId: string
   runId: string
   subscriber: StreamListener
-  stillNext?: (tx: DbOrTx) => boolean
+  stillNext: (tx: DbOrTx) => boolean
   replay?: WakeReplay
 }): Promise<boolean> {
   const { sessionId, runId, subscriber, replay } = input
@@ -45,7 +45,7 @@ export async function startOwnerScheduleWake(input: {
     listeners: [subscriber],
     userParts: replay ? [] : [{ type: 'text', text: PA_SCHEDULE_WAKE_INPUT }],
     beforePersist: (tx) => {
-      if (!tx || (input.stillNext && !input.stillNext(tx)))
+      if (!tx || !input.stillNext(tx))
         throw DataApiErrorFactory.resourceLocked('Scheduled run status', runId, 'a higher priority input')
       assertOwnerScheduleWakeTx(tx, sessionId, runId, replay)
     },
@@ -55,10 +55,14 @@ export async function startOwnerScheduleWake(input: {
 }
 
 /** Reuse the reserved owner input or let native recovery finish the input it already owns. */
-export async function reconcileOwnerScheduleWake(sessionId: string, subscriber: StreamListener): Promise<boolean> {
+export async function reconcileOwnerScheduleWake(
+  sessionId: string,
+  subscriber: StreamListener,
+  canReplay: (tx: DbOrTx) => boolean
+): Promise<boolean> {
   const db = application.get('DbService').getDb()
   for (const pending of pendingOwnerScheduleWakesTx(db, sessionId)) {
-    if (await reconcileWake(sessionId, pending, subscriber)) return true
+    if (await reconcileWake(sessionId, pending, subscriber, canReplay)) return true
   }
   return false
 }
@@ -66,7 +70,8 @@ export async function reconcileOwnerScheduleWake(sessionId: string, subscriber: 
 async function reconcileWake(
   sessionId: string,
   pending: WakeReplay & { runId: string },
-  subscriber: StreamListener
+  subscriber: StreamListener,
+  canReplay: (tx: DbOrTx) => boolean
 ): Promise<boolean> {
   const runtime = application.get('AgentSessionRuntimeService')
   const db = application.get('DbService').getDb()
@@ -96,5 +101,6 @@ async function reconcileWake(
     messages.markAssistantMessageTerminalError(sessionId, pending.assistantMessageId)
     return false
   }
-  return startOwnerScheduleWake({ sessionId, runId: pending.runId, replay: pending, subscriber })
+  if (!canReplay(db)) return false
+  return startOwnerScheduleWake({ sessionId, runId: pending.runId, replay: pending, subscriber, stillNext: canReplay })
 }

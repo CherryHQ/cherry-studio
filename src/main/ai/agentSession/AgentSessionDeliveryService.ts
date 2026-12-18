@@ -315,8 +315,15 @@ export class AgentSessionDeliveryService extends BaseService {
       }
       if (await this.reconcileCompletedDelivery(sessionId)) return
       const subscriber = new AgentSessionDeliverySubscriber(sessionId)
-      if (schedulesReady && (await reconcileManagedScheduleTurn(sessionId, subscriber))) return
-      if (schedulesReady && (await reconcileOwnerScheduleWake(sessionId, subscriber))) return
+      if (schedulesReady) {
+        const canReplay = (tx: DbOrTx) =>
+          !this.isShuttingDown &&
+          !this.isWriteQuiesced &&
+          !manager.isWriteQuiesced &&
+          !coordinatorService.hasPriorityUserTx(tx, sessionId)
+        if (await reconcileManagedScheduleTurn(sessionId, subscriber, canReplay)) return
+        if (await reconcileOwnerScheduleWake(sessionId, subscriber, canReplay)) return
+      }
       if (sessionId === this.coordinatorId && (await coordinatorService.recover(sessionId, subscriber))) return
       const db = application.get('DbService').getDb()
       const next = this.nextAcceptedDeliveryTx(db, sessionId)

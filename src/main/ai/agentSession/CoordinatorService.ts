@@ -249,25 +249,28 @@ class CoordinatorService {
     return choice?.source === 'user_work' || choice?.source === 'scheduled_delivery'
   }
 
+  hasPriorityUserTx(tx: DbOrTx, sessionId: string): boolean {
+    const runtime = application.get('AgentSessionRuntimeService')
+    return Boolean(
+      runtime.hasPendingCoordinatorInput?.(sessionId) ||
+      application.get('AiStreamManager').hasPendingSessionUser?.(buildAgentSessionTopicId(sessionId)) ||
+      this.hasWaitingUser(sessionId) ||
+      messages.getCoordinatorInputOwnerTx(tx, sessionId)
+    )
+  }
+
   nextBackgroundInputTx(
     tx: DbOrTx,
     sessionId: string,
     receipt?: AgentSessionMessageEntity,
-    respectCoordinatorUser = false
+    respectCoordinatorUser = receipt?.delivery?.coordinated === true
   ): Candidate | null {
     const accepted: Candidate | null = receipt ? this.deliveryCandidateTx(tx, receipt, 0) : null
     const scheduled = eligibleScheduledRunTx(tx, sessionId)
     const wake = eligibleOwnerScheduleWakeTx(tx, sessionId)
     if (!scheduled && !wake && !respectCoordinatorUser && accepted?.source !== 'scheduled_delivery') return accepted
 
-    const runtime = application.get('AgentSessionRuntimeService')
-    if (
-      runtime.hasPendingCoordinatorInput?.(sessionId) ||
-      application.get('AiStreamManager').hasPendingSessionUser?.(buildAgentSessionTopicId(sessionId)) ||
-      this.hasWaitingUser(sessionId) ||
-      messages.getCoordinatorInputOwnerTx(tx, sessionId)
-    )
-      return { ref: sessionId, source: 'user', readyAt: 0, order: 0 }
+    if (this.hasPriorityUserTx(tx, sessionId)) return { ref: sessionId, source: 'user', readyAt: 0, order: 0 }
 
     const candidates: Candidate[] = accepted ? [accepted] : []
     if (scheduled)

@@ -388,6 +388,8 @@ also require their own lifecycle and product decisions.
 
 A [Personal Assistant plan](../job-and-scheduler/overview.md#handler-owned-schedules) hands off a durable occurrence to its verified target. Foreground user input (P0) wins at the next selection boundary. A ready scheduled occurrence (P2) competes with other background inputs by ready time and its waiting allowance. The accepted run's terminal turn determines the execution outcome. Publication settles separately. Missed occurrences are recorded without running them.
 
+When an interrupted scheduled turn has reserved its local messages but Pi has no native binding yet, recovery checks for pending user input before preparing the branch and again in the admission transaction. This applies to execution and owner wake-ups. A user input that wins either check leaves the reservation in place for the next idle pass. A turn that Pi already accepted stays on its original recovery path.
+
 Managed Pi Durable execution and recovery use private contexts. Public and remote history, forks and reference-history handoff exclude their inputs and replies. Model diagnostics suppress request tracing and AI SDK DevTools and redact provider errors.
 
 The interactive global coordinator can create, list and change [plans](../job-and-scheduler/scheduled-tasks-page.md) in the desktop app. Management tools use the current user request and return references scoped to that request. A scheduled turn cannot call those tools. The local Plans dialog reads `GET /pa/schedules`. The `ai.pa.schedule.change` command verifies the window and the plan revision before accepting a change. A manual run has an operation ID so a repeated submission can acknowledge the original run.
@@ -395,6 +397,8 @@ The interactive global coordinator can create, list and change [plans](../job-an
 A scheduled coordinator can delegate authorized excerpts to new built-in workers. The global coordinator can also assign work to the plan’s project coordinator. Only that project can issue the next level of work. The existing delivery service keeps scheduled requests and their receipts at P2. Project progress leaves the original obligation open. Final receipts stay on private branches outside ordinary work cards.
 
 For a run that delegated work, the first turn releases the model and leaves the execution open. Once its assignments have settled, the same private root receives one review turn. Missing or incomplete results carry an explicit status. Review cannot dispatch new work. Only this final turn can request delivery. The host checks the saved evidence and authorization before publishing at the original local entry.
+
+Conditional plans can record `no-change` or `unable` without publishing. Plans configured to report every run request a notice even when nothing changed. After successful settlement, a plan with that setting may use final text after the last tool call if an earlier client recorded a suppression decision. Initialization and silent plans keep their results private.
 
 ## System prompt ownership
 

@@ -219,9 +219,13 @@ export function finishManagedScheduleTurn(event: AgentSessionTurnTerminalEvent):
 }
 
 /** Wait for native recovery when the original input already has a binding. */
-export async function reconcileManagedScheduleTurn(sessionId: string, subscriber: StreamListener): Promise<boolean> {
+export async function reconcileManagedScheduleTurn(
+  sessionId: string,
+  subscriber: StreamListener,
+  canReplay: (tx: DbOrTx) => boolean
+): Promise<boolean> {
   for (const run of runs.listManagedRunsForTargetTx(application.get('DbService').getDb(), sessionId, 'running')) {
-    if (await reconcileExecution(run, sessionId, subscriber)) return true
+    if (await reconcileExecution(run, sessionId, subscriber, canReplay)) return true
   }
   return false
 }
@@ -229,7 +233,8 @@ export async function reconcileManagedScheduleTurn(sessionId: string, subscriber
 async function reconcileExecution(
   run: AgentTaskRunRow,
   sessionId: string,
-  subscriber: StreamListener
+  subscriber: StreamListener,
+  canReplay: (tx: DbOrTx) => boolean
 ): Promise<boolean> {
   const runtime = application.get('AgentSessionRuntimeService')
   if (!run?.assistantMessageId || !run.inputMessageId) return false
@@ -266,10 +271,11 @@ async function reconcileExecution(
   }
 
   const db = application.get('DbService').getDb()
+  if (!canReplay(db)) return false
   const plan = readManagedScheduleTx(db, run)
   if (!plan?.targetAgentId) return false
   const replay = { inputMessageId, assistantMessageId }
-  await startAgentSessionRun({
+  const result = await startAgentSessionRun({
     sessionId,
     userParts: [],
     listeners: [subscriber],
@@ -280,9 +286,10 @@ async function reconcileExecution(
     trustedNotifyChannels: [],
     requireIdle: { expectedAgentId: plan.targetAgentId },
     beforePersist: (tx) => {
-      if (!tx) throw DataApiErrorFactory.resourceLocked('Schedule run', run.id, 'unavailable transaction')
+      if (!tx || !canReplay(tx))
+        throw DataApiErrorFactory.resourceLocked('Schedule run', run.id, 'a higher priority input')
       assertScheduledReservationTx(tx, sessionId, run.id, replay)
     }
   })
-  return true
+  return result.mode === 'started'
 }
