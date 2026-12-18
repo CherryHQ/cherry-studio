@@ -835,6 +835,21 @@ describe('withReasoningParamFallback', () => {
             message: 'Rejected value: {"error":{"param":"reasoning_effort"}}'
           }
         }
+      },
+      {
+        label: 'instructions-blamed rejection echoing serialized structured reasoning error',
+        requestBody: {
+          model: 'gpt-4o',
+          reasoning: { effort: 'high' },
+          instructions:
+            '{"error":{"param":"reasoning_effort","message":"The reasoning_effort request parameter is not supported."}}'
+        },
+        responseBody: {
+          error: {
+            message:
+              'Invalid instructions: {"error":{"param":"reasoning_effort","message":"The reasoning_effort request parameter is not supported."}}'
+          }
+        }
       }
     ])('preserves original 400 and performs one fetch for $label', async ({ requestBody, responseBody }) => {
       const original = jsonResponse(400, responseBody)
@@ -939,5 +954,88 @@ describe('withReasoningParamFallback', () => {
       expect(JSON.parse((baseFetch.mock.calls[1][1] as RequestInit).body as string)).toEqual(expectedRetryBody)
       expect(result).toBe(ok)
     })
+
+    it.each([
+      {
+        label: 'Responses instructions matching relayed explicit reasoning-error JSON',
+        url: 'https://api.example.com/v1/responses',
+        requestBody: {
+          model: 'gpt-4o',
+          input: [{ role: 'user', content: [{ type: 'input_text', text: 'Hi' }] }],
+          instructions:
+            '{"error":{"param":"reasoning_effort","message":"The reasoning_effort request parameter is not supported."}}',
+          reasoning: { effort: 'high' }
+        },
+        strippedKey: 'reasoning'
+      },
+      {
+        label: 'Responses string input matching relayed explicit reasoning-error JSON',
+        url: 'https://api.example.com/v1/responses',
+        requestBody: {
+          model: 'gpt-4o',
+          input:
+            '{"error":{"param":"reasoning_effort","message":"The reasoning_effort request parameter is not supported."}}',
+          reasoning: { effort: 'high' }
+        },
+        strippedKey: 'reasoning'
+      },
+      {
+        label: 'prompt field matching relayed explicit reasoning-error JSON',
+        url: 'https://api.example.com/v1/chat/completions',
+        requestBody: {
+          model: 'gpt-4o',
+          prompt:
+            '{"error":{"param":"reasoning_effort","message":"The reasoning_effort request parameter is not supported."}}',
+          reasoning_effort: 'high'
+        },
+        strippedKey: 'reasoning_effort'
+      },
+      {
+        label: 'nested message content matching relayed explicit reasoning-error JSON',
+        url: 'https://api.example.com/v1/chat/completions',
+        requestBody: {
+          model: 'gpt-4o',
+          extra_body: {
+            messages: [
+              {
+                role: 'user',
+                content:
+                  '{"error":{"param":"reasoning_effort","message":"The reasoning_effort request parameter is not supported."}}'
+              }
+            ]
+          },
+          reasoning_effort: 'high'
+        },
+        strippedKey: 'reasoning_effort'
+      }
+    ])(
+      'retries when free-form content coincides with relayed reasoning JSON: $label',
+      async ({ url, requestBody, strippedKey }) => {
+        const ok = jsonResponse(200, { ok: true })
+        const relayedError =
+          '{"error":{"param":"reasoning_effort","message":"The reasoning_effort request parameter is not supported."}}'
+        const baseFetch = vi
+          .fn()
+          .mockResolvedValueOnce(
+            jsonResponse(400, {
+              error: {
+                message: `Error from provider(OpenAI,gpt-4o: 400): ${relayedError}`
+              }
+            })
+          )
+          .mockResolvedValueOnce(ok)
+        const expectedRetryBody = { ...requestBody } as Record<string, unknown>
+        delete expectedRetryBody[strippedKey]
+
+        const result = await withReasoningParamFallback(baseFetch)(url, {
+          method: 'POST',
+          body: JSON.stringify(requestBody)
+        })
+
+        expect(baseFetch).toHaveBeenCalledTimes(2)
+        expect(JSON.parse((baseFetch.mock.calls[1][1] as RequestInit).body as string)).toEqual(expectedRetryBody)
+        expect(result).toBe(ok)
+      }
+    )
   })
 })

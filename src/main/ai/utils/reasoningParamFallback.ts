@@ -414,8 +414,26 @@ function isReasoningEnvelope(
   return false
 }
 
+/** Free-form prompt/message fields whose text must not suppress genuine upstream reasoning errors. */
+const FREE_FORM_CONTENT_KEYS = new Set([
+  'messages',
+  'message',
+  'instructions',
+  'instruction',
+  'input',
+  'prompt',
+  'prompts',
+  'system',
+  'system_instruction',
+  'systeminstruction',
+  'system_prompt',
+  'systemprompt',
+  'contents',
+  'content'
+])
+
 function collectRemainingJsonValues(value: unknown, out: Set<string>, depth = 0): void {
-  if (depth > 3 || out.size >= 64) return
+  if (depth > 4 || out.size >= 64) return
   if (typeof value === 'string') {
     const trimmed = value.trim()
     if (!trimmed || !isJsonCandidate(trimmed, 0)) return
@@ -435,8 +453,9 @@ function collectRemainingJsonValues(value: unknown, out: Set<string>, depth = 0)
     return
   }
   if (value && typeof value === 'object') {
-    for (const entry of Object.values(value)) {
+    for (const [key, entry] of Object.entries(value)) {
       if (out.size >= 64) return
+      if (FREE_FORM_CONTENT_KEYS.has(key.toLowerCase())) continue
       collectRemainingJsonValues(entry, out, depth + 1)
     }
   }
@@ -479,10 +498,7 @@ function stripReasoningFields(body: BodyInit | null | undefined): {
   }
   const remainingKeys = new Set(Object.keys(record).map((key) => key.toLowerCase()))
   const remainingValues = new Set<string>()
-  for (const [key, entry] of Object.entries(record)) {
-    if (key.toLowerCase() === 'messages') continue
-    collectRemainingJsonValues(entry, remainingValues)
-  }
+  collectRemainingJsonValues(record, remainingValues)
   return { body: JSON.stringify(record), stripped: present, remainingKeys, remainingValues }
 }
 
