@@ -242,16 +242,26 @@ export function nextTimeRule(rules: readonly ScheduleRule[]): ScheduleRule {
   }
 }
 
-/** The next `count` runs across every rule, one per minute. */
+/** The next `count` runs across every rule, one per minute, at most the trigger's `limit`. */
 export function getUpcomingRuns(trigger: TimeTrigger | null, count: number): Date[] {
   if (trigger?.kind !== 'cron') return []
   const byMinute = new Map<number, Date>()
   for (const expr of trigger.exprs) {
     const cron = new Cron(expr, { paused: true, timezone: trigger.timezone })
-    for (const date of cron.nextRuns(count)) byMinute.set(Math.floor(date.getTime() / 60_000), date)
+    let after: Date | undefined
+    for (let i = 0; i < count; i++) {
+      const date = cron.nextRun(after)
+      if (!date) break
+      const minute = Math.floor(date.getTime() / 60_000)
+      if (!byMinute.has(minute)) byMinute.set(minute, date)
+      // Continue from the minute's end: a seconds rule would otherwise fill every slot with one minute.
+      after = new Date((minute + 1) * 60_000 - 1)
+    }
     cron.stop()
   }
-  return [...byMinute.values()].sort((a, b) => a.getTime() - b.getTime()).slice(0, count)
+  return [...byMinute.values()]
+    .sort((a, b) => a.getTime() - b.getTime())
+    .slice(0, Math.min(count, trigger.limit ?? count))
 }
 
 export function taskToDraftSnapshot(task: ScheduledTaskEntity): TaskDraftSnapshot {

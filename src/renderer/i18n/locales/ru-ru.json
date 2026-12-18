@@ -633,6 +633,7 @@
   "agent.tasks.save": "Сохранить",
   "agent.tasks.schedule.addTime": "Добавить время",
   "agent.tasks.schedule.cron": "Выражение Cron",
+  "agent.tasks.schedule.cronLabel": "Cron",
   "agent.tasks.schedule.cronPlaceholder": "Например, */20 8-12 * * *",
   "agent.tasks.schedule.daily": "Ежедневно",
   "agent.tasks.schedule.hour": "Час",

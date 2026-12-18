@@ -611,6 +611,7 @@
   "agent.tasks.save": "Uložit",
   "agent.tasks.schedule.addTime": "Přidat čas",
   "agent.tasks.schedule.cron": "Výraz Cron",
+  "agent.tasks.schedule.cronLabel": "Cron",
   "agent.tasks.schedule.cronPlaceholder": "Například */20 8-12 * * *",
   "agent.tasks.schedule.daily": "Denně",
   "agent.tasks.schedule.hour": "Hodina",

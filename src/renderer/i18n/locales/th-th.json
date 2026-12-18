@@ -611,6 +611,7 @@
   "agent.tasks.save": "บันทึก",
   "agent.tasks.schedule.addTime": "เพิ่มเวลา",
   "agent.tasks.schedule.cron": "นิพจน์ Cron",
+  "agent.tasks.schedule.cronLabel": "Cron",
   "agent.tasks.schedule.cronPlaceholder": "เช่น */20 8-12 * * *",
   "agent.tasks.schedule.daily": "ทุกวัน",
   "agent.tasks.schedule.hour": "ชั่วโมง",

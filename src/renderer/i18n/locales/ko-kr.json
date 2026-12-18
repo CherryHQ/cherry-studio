@@ -611,6 +611,7 @@
   "agent.tasks.save": "저장",
   "agent.tasks.schedule.addTime": "시간 추가",
   "agent.tasks.schedule.cron": "Cron 표현식",
+  "agent.tasks.schedule.cronLabel": "Cron",
   "agent.tasks.schedule.cronPlaceholder": "예: */20 8-12 * * *",
   "agent.tasks.schedule.daily": "매일",
   "agent.tasks.schedule.hour": "시",

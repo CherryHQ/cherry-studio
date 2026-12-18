@@ -611,6 +611,7 @@
   "agent.tasks.save": "保存",
   "agent.tasks.schedule.addTime": "時刻を追加",
   "agent.tasks.schedule.cron": "Cron 式",
+  "agent.tasks.schedule.cronLabel": "Cron",
   "agent.tasks.schedule.cronPlaceholder": "例: */20 8-12 * * *",
   "agent.tasks.schedule.daily": "毎日",
   "agent.tasks.schedule.hour": "時間",
