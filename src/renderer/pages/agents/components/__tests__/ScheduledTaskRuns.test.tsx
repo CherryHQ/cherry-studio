@@ -1,5 +1,5 @@
 import { MockUseDataApiUtils } from '@test-mocks/renderer/useDataApi'
-import { render, screen, waitFor } from '@testing-library/react'
+import { act, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { createInstance } from 'i18next'
 import { I18nextProvider } from 'react-i18next'
@@ -95,6 +95,27 @@ it.each([
   expect(screen.getByText('Skipped (disabled)')).toBeInTheDocument()
   expect(screen.getByText('Skipped (retired heartbeat)')).toBeInTheDocument()
 })
+
+it.each([true, false])(
+  'updates historical day headings when the UI language changes (showTask=%s)',
+  async (showTask) => {
+    const instance = createInstance()
+    await instance.init({
+      lng: 'en-US',
+      resources: { 'en-US': { translation: en }, 'zh-CN': { translation: zh } },
+      keySeparator: false
+    })
+    const failed = run('digest', { status: 'failed', startedAt: new Date(2020, 11, 15, 12).toISOString() })
+    render(runList([failed], showTask, instance))
+    expect(screen.getByRole('heading', { name: /Tue.*December 15/ })).toBeInTheDocument()
+
+    await act(async () => {
+      await instance.changeLanguage('zh-CN')
+    })
+    expect(screen.getByText('失败')).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: /12月15日.*周二/ })).toBeInTheDocument()
+  }
+)
 
 it.each([true, false])('groups delayed runs by local start day as history grows (showTask=%s)', (showTask) => {
   const at = (id: string, day: number, hour: number) =>

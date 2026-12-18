@@ -44,11 +44,11 @@ export function formatRunWhen(iso: string, t: TFunction): string {
   return formatTaskCardTime(iso)
 }
 
-function formatDay(iso: string, t: TFunction): string {
+function formatDay(iso: string, t: TFunction, locale: string | undefined): string {
   const offset = dayOffset(iso)
   if (offset === 0) return t('scheduledTasks.day.today')
   if (offset === -1) return t('scheduledTasks.day.yesterday')
-  return new Date(iso).toLocaleDateString(undefined, { month: 'long', day: 'numeric', weekday: 'short' })
+  return new Date(iso).toLocaleDateString(locale, { month: 'long', day: 'numeric', weekday: 'short' })
 }
 
 function formatDuration(ms: number, t: TFunction): string {
@@ -244,14 +244,14 @@ function TaskRunRow({
   )
 }
 
-function groupRunsByDay(runs: AgentTaskRunListItem[], t: TFunction) {
+function groupRunsByDay(runs: AgentTaskRunListItem[], t: TFunction, locale: string | undefined) {
   const entries = runs.map((run) => ({ run, timestamp: Date.parse(run.startedAt) }))
   const days = Map.groupBy(entries, ({ timestamp }) =>
     Number.isFinite(timestamp) ? startOfDay(new Date(timestamp)) : Number.NEGATIVE_INFINITY
   )
   return Array.from(days, ([dayStart, items]) => ({
     dayStart,
-    label: formatDay(items[0].run.startedAt, t),
+    label: formatDay(items[0].run.startedAt, t, locale),
     runs: items.sort((a, b) => b.timestamp - a.timestamp).map(({ run }) => run)
   })).sort((a, b) => b.dayStart - a.dayStart)
 }
@@ -284,7 +284,7 @@ export function TaskRunList({
   onViewConversation: (run: AgentTaskRunListItem, conversationId: string) => void
   onViewProcess: (run: AgentTaskRunListItem) => void
 }) {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
   if (error && !runs.length) {
     return (
       <div role="alert" className="flex items-center gap-2 px-2.5 py-3 text-sm">
@@ -302,7 +302,7 @@ export function TaskRunList({
       </p>
     )
   }
-  const days = groupRunsByDay(runs, t)
+  const days = groupRunsByDay(runs, t, i18n.resolvedLanguage)
   // One tab stop for the whole list: arrow keys move between the runs that open something.
   return (
     <div className="flex flex-col gap-1">
