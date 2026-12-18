@@ -18,7 +18,7 @@ import { formatTaskCardTime, TASK_RUN_STATUS_KEYS } from '@renderer/components/S
 import { useQuery } from '@renderer/data/hooks/useDataApi'
 import { cn } from '@renderer/utils/style'
 import type { AgentTaskRunListItem, ScheduledTaskListItem } from '@shared/data/api/schemas/agents'
-import { AGENT_TASK_RUN_COALESCED_REASON } from '@shared/data/api/schemas/agentTaskRuns'
+import { AGENT_TASK_RUN_COALESCED_REASON, isActiveAgentTaskRunStatus } from '@shared/data/api/schemas/agentTaskRuns'
 
 type RunTone = 'info' | 'warning' | 'success' | 'error' | 'muted'
 
@@ -105,7 +105,7 @@ function presentRunDetail(run: AgentTaskRunListItem, t: TFunction): string | nul
 /** Where a run's "View in conversation" leads: its report, or the bound conversation it is working from. */
 export function runConversationId(run: AgentTaskRunListItem, task: ScheduledTaskListItem | undefined) {
   if (run.reportSessionId) return run.reportSessionId
-  return run.status === 'running' && task?.reuseSession ? task.reuseSessionId : null
+  return isActiveAgentTaskRunStatus(run.status) && task?.reuseSession ? task.reuseSessionId : null
 }
 
 /** Re-renders every 30 seconds while `active`, for elapsed-minute labels. */
@@ -382,18 +382,18 @@ function daysUntil(time: string): number {
 
 export function RunProcessDialog({ run, onClose }: { run: AgentTaskRunListItem | null; onClose: () => void }) {
   const { t } = useTranslation()
-  const running = run?.status === 'running'
+  const active = !!run && isActiveAgentTaskRunStatus(run.status)
   const { data, error, isLoading, refetch } = useQuery('/agent-task-runs/:runId/process', {
     params: { runId: run?.id ?? '' },
     enabled: !!run,
-    swrOptions: { keepPreviousData: false, refreshInterval: running ? 3000 : 0 }
+    swrOptions: { keepPreviousData: false, refreshInterval: active ? 3000 : 0 }
   })
-  const prevRef = useRef<{ id: string; running: boolean } | null>(null)
+  const prevRef = useRef<{ id: string; active: boolean } | null>(null)
   useEffect(() => {
     const prev = prevRef.current
-    if (run && prev && prev.id === run.id && prev.running && !running) void refetch()
-    prevRef.current = run ? { id: run.id, running } : null
-  }, [run, running, refetch])
+    if (run && prev && prev.id === run.id && prev.active && !active) void refetch()
+    prevRef.current = run ? { id: run.id, active } : null
+  }, [run, active, refetch])
   const lines: Array<{ text: string; tone?: 'mono' | 'error' }> = []
   if (data) {
     for (const step of data.steps) {
