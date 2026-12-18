@@ -1,19 +1,23 @@
 import { useNavigate } from '@tanstack/react-router'
-import { ChevronRight } from 'lucide-react'
+import { Blocks, ChevronRight } from 'lucide-react'
 import { type KeyboardEvent, memo, useCallback, useDeferredValue, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { getPluginI18nNamespace, type PluginIconDescriptor } from '@cherrystudio/plugin-sdk/ui'
-import { Badge, Button, EmptyState, ScrollArea, Switch } from '@cherrystudio/ui'
-import CollapsibleSearchBar from '@renderer/components/CollapsibleSearchBar'
+import { Badge, EmptyState, ScrollArea, Switch } from '@cherrystudio/ui'
 import { ExtensionsAddMenu } from '@renderer/components/extensions/ExtensionsAddMenu'
 import { useOptionalExtensionsContext } from '@renderer/components/extensions/ExtensionsContext'
-import { PluginIcon } from '@renderer/components/plugins/PluginIcon'
-import { settingsFlatDividerClassName, settingsFlatGroupClassName } from '@renderer/components/settingsLayoutStyles'
 import {
-  SettingDivider,
+  ExtensionsRowAction,
+  extensionsListGridClassName,
+  extensionsListRowClassName,
+  pairRows
+} from '@renderer/components/extensions/ExtensionsList'
+import { PluginIcon } from '@renderer/components/plugins/PluginIcon'
+import { ResourceCatalogSearchInput } from '@renderer/components/resourceCatalog/ResourceCatalogSearchInput'
+import { settingsFlatGroupClassName } from '@renderer/components/settingsLayoutStyles'
+import {
   SettingGroup,
-  SettingRow,
   SettingRowTitle,
   SettingsContentBody,
   SettingsPageHeader
@@ -45,7 +49,9 @@ interface PreparedPluginItem {
   readonly buttonLabel: string
 }
 
-const PLUGIN_ROW_ESTIMATE_PX = 68
+const PLUGIN_ROW_ESTIMATE_PX = 60
+
+const pluginBadgeClassName = 'shrink-0 border-0 bg-secondary px-1.5 py-px text-xs font-normal text-muted-foreground'
 
 function activateRowOnKeyDown(event: KeyboardEvent<HTMLDivElement>, activate: () => void) {
   if (event.target !== event.currentTarget) return
@@ -88,85 +94,63 @@ const PluginCatalogRow = memo(function PluginCatalogRow({
   const handleOpen = () => onOpenDetail(pluginId)
 
   return (
-    <>
-      <div
-        role="button"
-        tabIndex={0}
-        aria-label={title}
-        onClick={handleOpen}
-        onKeyDown={(event) => activateRowOnKeyDown(event, handleOpen)}
-        className="cursor-pointer bg-transparent py-1">
-        <SettingRow className="flex-nowrap gap-4">
-          <div className="flex min-w-0 flex-1 items-center gap-3">
-            {logoDataUrl ? (
-              <img
-                src={logoDataUrl}
-                alt={title}
-                loading="lazy"
-                decoding="async"
-                className="size-5 shrink-0 rounded object-contain"
-              />
-            ) : pluginIcon ? (
-              <PluginIcon
-                icon={pluginIcon.icon}
-                svgIcon={pluginIcon.svgIcon}
-                prefer="svgIcon"
-                size={20}
-                className="size-5 shrink-0 rounded object-contain"
-              />
-            ) : null}
-            <div className="min-w-0 flex-1">
-              <div className="flex min-w-0 flex-wrap items-center gap-1.5">
-                <SettingRowTitle className="font-medium">{title}</SettingRowTitle>
-                {!item.builtin && item.version && item.version !== '0.0.0' && (
-                  <span className="shrink-0 text-xs text-muted-foreground tabular-nums">v{item.version}</span>
-                )}
-                {item.builtin && (
-                  <Badge
-                    variant="secondary"
-                    className="shrink-0 border-0 bg-secondary px-1.5 py-px text-xs font-normal text-muted-foreground">
-                    {builtinBadgeLabel}
-                  </Badge>
-                )}
-                {skillsBadgeLabel && (
-                  <Badge
-                    variant="secondary"
-                    className="shrink-0 border-0 bg-secondary px-1.5 py-px text-xs font-normal text-muted-foreground">
-                    {skillsBadgeLabel}
-                  </Badge>
-                )}
-                {mcpBadgeLabel && (
-                  <Badge
-                    variant="secondary"
-                    className="shrink-0 border-0 bg-secondary px-1.5 py-px text-xs font-normal text-muted-foreground">
-                    {mcpBadgeLabel}
-                  </Badge>
-                )}
-              </div>
-              {description && <p className="mt-0.5 truncate text-xs leading-4 text-muted-foreground">{description}</p>}
-            </div>
-          </div>
-          <div className="flex shrink-0 items-center gap-2" onClick={(e) => e.stopPropagation()}>
-            <Switch
-              size="sm"
-              aria-label={title}
-              checked={enabled}
-              disabled={pending}
-              onCheckedChange={(checked) => onToggle(pluginId, title, checked)}
+    <div
+      role="button"
+      tabIndex={0}
+      aria-label={title}
+      onClick={handleOpen}
+      onKeyDown={(event) => activateRowOnKeyDown(event, handleOpen)}
+      className={cn(extensionsListRowClassName, 'flex min-w-0 items-center gap-3')}>
+      {logoDataUrl ? (
+        <img
+          src={logoDataUrl}
+          alt={title}
+          loading="lazy"
+          decoding="async"
+          className="size-8 shrink-0 rounded-lg object-contain"
+        />
+      ) : (
+        <div className="flex size-8 shrink-0 items-center justify-center rounded-lg border border-border-subtle bg-background text-muted-foreground">
+          {pluginIcon ? (
+            <PluginIcon
+              icon={pluginIcon.icon}
+              svgIcon={pluginIcon.svgIcon}
+              prefer="svgIcon"
+              size={18}
+              className="size-4.5 rounded object-contain"
             />
-            <Button
-              variant="ghost"
-              size="sm"
-              className="h-8 gap-1 px-2 text-muted-foreground hover:text-foreground"
-              onClick={handleOpen}>
-              <span>{buttonLabel}</span>
-              <ChevronRight className="size-3.5" />
-            </Button>
-          </div>
-        </SettingRow>
+          ) : (
+            <Blocks className="size-4" aria-hidden />
+          )}
+        </div>
+      )}
+      <div className="min-w-0 flex-1">
+        <div className="flex min-w-0 items-center gap-1.5">
+          <SettingRowTitle className="min-w-0 flex-nowrap font-medium">
+            <span className="truncate">{title}</span>
+          </SettingRowTitle>
+          {!item.builtin && item.version && item.version !== '0.0.0' && (
+            <span className="shrink-0 text-xs text-muted-foreground tabular-nums">v{item.version}</span>
+          )}
+          {item.builtin && <Badge className={pluginBadgeClassName}>{builtinBadgeLabel}</Badge>}
+          {skillsBadgeLabel && <Badge className={pluginBadgeClassName}>{skillsBadgeLabel}</Badge>}
+          {mcpBadgeLabel && <Badge className={pluginBadgeClassName}>{mcpBadgeLabel}</Badge>}
+        </div>
+        {description && <p className="mt-0.5 truncate text-xs leading-4 text-muted-foreground">{description}</p>}
       </div>
-      <SettingDivider className={settingsFlatDividerClassName} />
-    </>
+      <div className="flex shrink-0 items-center gap-2" onClick={(e) => e.stopPropagation()}>
+        <Switch
+          size="sm"
+          aria-label={title}
+          checked={enabled}
+          disabled={pending}
+          onCheckedChange={(checked) => onToggle(pluginId, title, checked)}
+        />
+        <ExtensionsRowAction label={buttonLabel} aria-label={`${buttonLabel}: ${title}`} onClick={handleOpen}>
+          <ChevronRight />
+        </ExtensionsRowAction>
+      </div>
+    </div>
   )
 })
 
@@ -276,16 +260,17 @@ export function PluginsSettings({ registry = uiPluginRegistry }: PluginsSettings
     return preparedCatalog.filter((entry) => keywords.every((keyword) => entry.haystack.includes(keyword)))
   }, [preparedCatalog, deferredSearchText])
 
+  const pluginRows = useMemo(() => pairRows(filteredCatalog), [filteredCatalog])
   const estimatePluginRowSize = useCallback(() => PLUGIN_ROW_ESTIMATE_PX, [])
-  const getPluginRowKey = useCallback((index: number) => filteredCatalog[index]?.item.id ?? index, [filteredCatalog])
+  const getPluginRowKey = useCallback((index: number) => pluginRows[index]?.[0].item.id ?? index, [pluginRows])
   const listScrollerProps = useMemo(() => ({ 'aria-label': t('settings.plugins.title') }), [t])
 
-  const renderPluginRow = useCallback(
+  const renderPluginItem = useCallback(
     (entry: PreparedPluginItem) => {
       const skillsCount = entry.item.skills?.length ?? 0
       const mcpCount = entry.item.mcpServers?.length ?? 0
       return (
-        <div role="listitem">
+        <div role="listitem" key={entry.item.id} className="min-w-0">
           <PluginCatalogRow
             item={entry.item}
             title={entry.title}
@@ -306,6 +291,12 @@ export function PluginsSettings({ registry = uiPluginRegistry }: PluginsSettings
     },
     [builtinBadgeLabel, handleToggleRow, openPluginDetail, pendingIds, t]
   )
+  const renderPluginRow = useCallback(
+    (pair: readonly PreparedPluginItem[]) => (
+      <div className={cn(extensionsListGridClassName, 'pb-2')}>{pair.map(renderPluginItem)}</div>
+    ),
+    [renderPluginItem]
+  )
 
   return (
     <SettingsContentBody
@@ -318,27 +309,23 @@ export function PluginsSettings({ registry = uiPluginRegistry }: PluginsSettings
         actionLayout="toolbar"
         action={
           <>
-            <CollapsibleSearchBar
-              onSearch={setSearchText}
+            <ResourceCatalogSearchInput
               value={searchText}
-              placeholder={t('common.search')}
-              tooltip={t('common.search')}
-              variant="settings"
+              onValueChange={setSearchText}
+              placeholder={t('extensions.search.plugins')}
+              aria-label={t('extensions.search.plugins')}
+              className="w-72 max-w-full"
             />
             {extensionsCtx && <ExtensionsAddMenu context="plugins" />}
           </>
         }
       />
 
-      <div className="shrink-0 px-4">
-        <SettingDivider className={cn(settingsFlatDividerClassName, 'mt-0')} />
-      </div>
-
       {/* The top padding keeps the first row's focus halo inside the scroll clip; the margin cancels it. */}
       <ScrollArea
         className="-mt-[3px] min-h-0 flex-1"
         viewportProps={{ ref: setScrollElement }}
-        contentProps={{ className: 'pt-[3px]' }}>
+        contentProps={{ className: '@container pt-[3px]' }}>
         <SettingGroup variant="plain" className={cn(settingsFlatGroupClassName, 'mt-0')}>
           {isLoading && rawCatalog === undefined ? null : filteredCatalog.length === 0 ? (
             <EmptyState
@@ -350,7 +337,7 @@ export function PluginsSettings({ registry = uiPluginRegistry }: PluginsSettings
           ) : (
             <DynamicVirtualList
               externalScrollElement={scrollElement}
-              list={filteredCatalog}
+              list={pluginRows}
               role="list"
               scrollerProps={listScrollerProps}
               estimateSize={estimatePluginRowSize}

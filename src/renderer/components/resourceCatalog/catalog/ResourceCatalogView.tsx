@@ -38,6 +38,8 @@ export type ResourceCatalogViewProps = {
     predicate: (resource: ResourceItem) => boolean
   }
   onManagePlugin?: (pluginId?: string) => void
+  /** Placeholder for the settings search field. */
+  searchPlaceholder?: string
 }
 
 export function ResourceCatalogView({
@@ -56,7 +58,8 @@ export function ResourceCatalogView({
   toolbarFooter,
   filterResource,
   splitSecondarySection,
-  onManagePlugin
+  onManagePlugin,
+  searchPlaceholder
 }: ResourceCatalogViewProps) {
   const { t } = useTranslation()
   const { resourceError, refetch, gridProps, dialogs } = useResourceCatalogController(resourceType, {
@@ -127,6 +130,12 @@ export function ResourceCatalogView({
             splitSecondarySection={splitSecondarySection}
             onOpenSystemSkills={resourceType === 'skill' ? gridProps.onOpenSystemSkills : undefined}
             onManagePlugin={onManagePlugin}
+            onStartChat={
+              variant === 'settings' && resourceType === 'agent' && onOpenAgentChat
+                ? (resource) => onOpenAgentChat(resource.id)
+                : undefined
+            }
+            searchPlaceholder={searchPlaceholder}
             toolbarLeading={toolbarLeading}
             variant={variant}
             title={title}

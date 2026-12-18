@@ -2111,6 +2111,7 @@
   "extensions.scan.import_mcp_success": "Serveur MCP « {{name}} » importé",
   "extensions.scan.import_plugin_success": "Extension « {{name}} » importée",
   "extensions.scan.manual_auth_required": "L'authentification dépend de variables d'environnement ({{envVars}}) ; une configuration manuelle est requise après l'importation",
+  "extensions.search.plugins": "Rechercher des plugins",
   "extensions.settings.manage_dependencies": "Gérer les dépendances",
   "extensions.settings.runtime_dependencies": "Dépendances d'exécution",
   "extensions.settings.title": "Paramètres des extensions",

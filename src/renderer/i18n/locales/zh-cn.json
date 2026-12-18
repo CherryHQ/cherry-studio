@@ -2111,6 +2111,7 @@
   "extensions.scan.import_mcp_success": "已导入 MCP 服务器“{{name}}”",
   "extensions.scan.import_plugin_success": "已导入插件“{{name}}”",
   "extensions.scan.manual_auth_required": "鉴权依赖环境变量（{{envVars}}），导入后需手动配置",
+  "extensions.search.plugins": "搜索插件",
   "extensions.settings.manage_dependencies": "管理运行环境",
   "extensions.settings.runtime_dependencies": "运行环境依赖",
   "extensions.settings.title": "扩展设置",

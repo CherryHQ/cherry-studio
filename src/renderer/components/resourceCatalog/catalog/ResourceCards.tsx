@@ -1,11 +1,16 @@
-import { Play, Trash2 } from 'lucide-react'
+import { MessageSquare, Trash2 } from 'lucide-react'
 import type { KeyboardEvent } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { Badge, Button, Switch, Tooltip } from '@cherrystudio/ui'
+import { Avatar, AvatarFallback, AvatarImage, Badge, Button, Switch, Tooltip } from '@cherrystudio/ui'
+import AppLogo from '@renderer/assets/images/logo.png'
 import { AssistantAvatarImage } from '@renderer/components/Avatar/AssistantAvatarImage'
 import { useOptionalExtensionsContext } from '@renderer/components/extensions/ExtensionsContext'
-import { SettingRow } from '@renderer/components/SettingsPrimitives'
+import {
+  ExtensionsRowAction,
+  extensionsListRowClassName,
+  extensionsRowMoreClassName
+} from '@renderer/components/extensions/ExtensionsList'
 import { useSkillMutationsById } from '@renderer/hooks/resourceCatalog'
 import { toast } from '@renderer/services/toast'
 import type { ResourceItem } from '@renderer/types/resourceCatalog'
@@ -14,7 +19,7 @@ import { cn } from '@renderer/utils/style'
 import type { Group } from '@shared/data/types/group'
 import { isPluginManagedSkill, resolveEffectiveSkillSource } from '@shared/utils/pluginClassification'
 
-import { MarketplaceSkillIcon } from './MarketplaceSkillIcon'
+import { getMonogram, getSkillSourceAvatarUrl, MarketplaceSkillIcon } from './MarketplaceSkillIcon'
 import { ResourceCardMenu } from './ResourceCardMenu'
 import { SkillSourceBadge } from './SkillSourceBadge'
 
@@ -40,6 +45,8 @@ interface ResourceCardProps {
   onExport: (resource: ResourceItem) => void
   onLaunchSkill?: (resource: ResourceItem) => void
   onManagePlugin?: (pluginId?: string) => void
+  /** Settings rows show a chat action when given. */
+  onStartChat?: (resource: ResourceItem) => void
 }
 
 function hasOverflowActions(resource: ResourceItem) {
@@ -82,13 +89,13 @@ export function ResourceCard({
   onEdit,
   onExport,
   onLaunchSkill,
-  onManagePlugin
+  onManagePlugin,
+  onStartChat
 }: ResourceCardProps) {
   const { t } = useTranslation()
   const extensionsCtx = useOptionalExtensionsContext()
   const cfg = RESOURCE_TYPE_META[r.type]
   const isSettings = variant === 'settings'
-  const isSkillSettings = isSettings && r.type === 'skill'
   const isPluginSkill =
     r.type === 'skill' &&
     isPluginManagedSkill(
@@ -103,82 +110,119 @@ export function ResourceCard({
   const visibleGroup = r.type === 'assistant' ? r.groupName : undefined
   const rawSkillVersion = r.type === 'skill' ? r.raw.version?.trim() : undefined
   const skillVersion = rawSkillVersion && rawSkillVersion !== '0.0.0' ? rawSkillVersion : undefined
-  const ContentRow = isSkillSettings ? SettingRow : 'div'
+  if (isSettings) {
+    const isBuiltinSkill = r.type === 'skill' && effectiveSkillSource === 'builtin'
+    const avatarUrl = r.type === 'skill' && !isBuiltinSkill ? getSkillSourceAvatarUrl(r.raw.sourceUrl) : null
+    const chatLabel = r.type === 'skill' ? t('settings.skills.tryNow') : t('library.assistant_catalog.go_to_chat')
+    const onChat = r.type === 'skill' ? onLaunchSkill : onStartChat
+    return (
+      <div
+        className={cn(extensionsListRowClassName, 'flex min-w-0 items-center gap-3 focus-visible:ring-ring/50')}
+        role="button"
+        tabIndex={0}
+        aria-label={r.name}
+        onClick={() => onEdit(r)}
+        onKeyDown={(e) => activateCardOnKeyDown(e, () => onEdit(r))}>
+        {r.type !== 'skill' ? (
+          <div className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-secondary text-base text-secondary-foreground">
+            <AssistantAvatarImage
+              src={r.avatarSrc}
+              alt={r.name}
+              className="size-8 rounded-lg object-cover"
+              fallback={r.avatar}
+            />
+          </div>
+        ) : isBuiltinSkill || avatarUrl ? (
+          <Avatar className="size-8 shrink-0 rounded-lg border border-border-subtle" aria-hidden="true">
+            <AvatarImage src={isBuiltinSkill ? AppLogo : avatarUrl!} alt="" />
+            <AvatarFallback className="rounded-[inherit] bg-background text-sm font-medium text-muted-foreground">
+              {getMonogram(r.name)}
+            </AvatarFallback>
+          </Avatar>
+        ) : (
+          <MarketplaceSkillIcon skill={{ icon: null, sourceUrl: null }} name={r.name} size="sm" />
+        )}
+        <div className="min-w-0 flex-1">
+          <div className="flex min-w-0 items-center gap-1.5">
+            <h4 className="min-w-0 truncate text-sm leading-5 font-medium text-foreground">{r.name}</h4>
+            {skillVersion && (
+              <span className="shrink-0 text-xs text-muted-foreground tabular-nums">{skillVersion}</span>
+            )}
+            {r.type === 'skill' && effectiveSkillSource ? (
+              <SkillSourceBadge source={effectiveSkillSource} sourceUrl={r.raw.sourceUrl} />
+            ) : null}
+          </div>
+          {r.description ? (
+            <Tooltip title={r.description} delay={1000} asChild>
+              <p className="mt-0.5 truncate text-xs leading-4 text-muted-foreground">{r.description}</p>
+            </Tooltip>
+          ) : null}
+        </div>
+        <div className="flex shrink-0 items-center gap-2" onClick={(e) => e.stopPropagation()}>
+          {onChat ? (
+            <ExtensionsRowAction label={chatLabel} aria-label={`${chatLabel}: ${r.name}`} onClick={() => onChat(r)}>
+              <MessageSquare />
+            </ExtensionsRowAction>
+          ) : null}
+          {r.type === 'skill' ? <SkillGlobalToggle resource={r} /> : null}
+          {showOverflowMenu ? (
+            <ResourceCardMenu
+              resource={r}
+              onDuplicate={onDuplicate}
+              onDelete={onDelete}
+              onExport={onExport}
+              onManagePlugin={onManagePlugin}
+              allGroups={allGroups}
+              triggerClassName={extensionsRowMoreClassName}
+            />
+          ) : null}
+        </div>
+      </div>
+    )
+  }
 
   return (
     <div
-      className={cn(
-        'group relative cursor-pointer border bg-card transition-[border-color,box-shadow] hover:shadow-sm focus-visible:border-ring',
-        isSettings
-          ? 'hover:border-border-strong rounded-xl border-border'
-          : 'rounded-lg border-border-subtle hover:border-border-subtle',
-        isSkillSettings && 'rounded-md border-0 bg-transparent shadow-none hover:shadow-none'
-      )}
-      style={
-        r.type === 'skill' && !isSkillSettings
-          ? { backgroundColor: 'var(--settings-group-background, var(--card))' }
-          : undefined
-      }
+      className="group relative cursor-pointer rounded-lg border border-border-subtle bg-card transition-[border-color,box-shadow] hover:border-border-subtle hover:shadow-sm focus-visible:border-ring"
+      style={r.type === 'skill' ? { backgroundColor: 'var(--settings-group-background, var(--card))' } : undefined}
       role="button"
       tabIndex={0}
       aria-label={r.name}
       onClick={() => onEdit(r)}
       onKeyDown={(e) => activateCardOnKeyDown(e, () => onEdit(r))}>
-      <div className={isSkillSettings ? 'py-1' : isSettings ? 'p-4' : 'p-3.5'}>
-        <ContentRow className={isSkillSettings ? 'flex-nowrap gap-3' : 'flex items-center gap-3'}>
-          {isSkillSettings ? (
-            <MarketplaceSkillIcon skill={{ icon: null, sourceUrl: r.raw.sourceUrl ?? null }} size="sm" />
-          ) : (
-            <div
-              className={cn(
-                'flex size-10 shrink-0 items-center justify-center rounded-lg text-base',
-                showTypeIcon ? cfg.color : 'bg-secondary text-secondary-foreground'
-              )}>
-              {showTypeIcon ? (
-                <TypeIcon size={20} aria-hidden className="lucide-custom" />
-              ) : (
-                <AssistantAvatarImage
-                  src={r.avatarSrc}
-                  alt={r.name}
-                  className="size-10 rounded-lg object-cover"
-                  fallback={r.avatar}
-                />
-              )}
-            </div>
-          )}
+      <div className="p-3.5">
+        <div className="flex items-center gap-3">
+          <div
+            className={cn(
+              'flex size-10 shrink-0 items-center justify-center rounded-lg text-base',
+              showTypeIcon ? cfg.color : 'bg-secondary text-secondary-foreground'
+            )}>
+            {showTypeIcon ? (
+              <TypeIcon size={20} aria-hidden className="lucide-custom" />
+            ) : (
+              <AssistantAvatarImage
+                src={r.avatarSrc}
+                alt={r.name}
+                className="size-10 rounded-lg object-cover"
+                fallback={r.avatar}
+              />
+            )}
+          </div>
           <div className="min-w-0 flex-1">
             <div className="flex min-w-0 items-center gap-1.5">
               <h4 className="min-w-0 truncate text-sm leading-5 font-medium text-foreground">{r.name}</h4>
               {skillVersion && (
                 <Badge
                   variant="secondary"
-                  className={cn(
-                    'text-muted-foreground shrink-0 border-0 bg-secondary px-1.5 py-px text-xs font-normal',
-                    isSkillSettings && 'bg-transparent px-0'
-                  )}>
+                  className="text-muted-foreground shrink-0 border-0 bg-secondary px-1.5 py-px text-xs font-normal">
                   {skillVersion}
                 </Badge>
               )}
               {r.type === 'skill' && effectiveSkillSource ? (
-                <SkillSourceBadge
-                  source={effectiveSkillSource}
-                  sourceUrl={r.raw.sourceUrl}
-                  className={isSkillSettings ? 'border border-border bg-transparent text-muted-foreground' : undefined}
-                />
+                <SkillSourceBadge source={effectiveSkillSource} sourceUrl={r.raw.sourceUrl} />
               ) : null}
             </div>
-            {(!isSkillSettings || r.description) && (
-              <Tooltip title={r.description} delay={1000} isDisabled={!isSkillSettings} asChild>
-                <p
-                  className={cn(
-                    'text-muted-foreground mt-0.5 text-xs leading-4',
-                    isSettings && !isSkillSettings ? 'line-clamp-2 min-h-8' : 'truncate'
-                  )}
-                  tabIndex={isSkillSettings ? 0 : undefined}>
-                  {r.description}
-                </p>
-              </Tooltip>
-            )}
+            <p className="text-muted-foreground mt-0.5 truncate text-xs leading-4">{r.description}</p>
             {visibleGroup && (
               <div className="mt-1.5 flex min-w-0 items-center gap-1">
                 <Badge
@@ -190,30 +234,7 @@ export function ResourceCard({
             )}
           </div>
           <div className="shrink-0" onClick={(e) => e.stopPropagation()}>
-            {r.type === 'skill' && isSettings ? (
-              <div className="flex items-center gap-3">
-                {onLaunchSkill ? (
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    onClick={() => onLaunchSkill(r)}
-                    className="h-8 gap-1.5 text-muted-foreground">
-                    <Play size={12} aria-hidden />
-                    {t('settings.skills.tryNow')}
-                  </Button>
-                ) : null}
-                <SkillGlobalToggle resource={r} />
-                <ResourceCardMenu
-                  resource={r}
-                  onDuplicate={onDuplicate}
-                  onDelete={onDelete}
-                  onExport={onExport}
-                  onManagePlugin={onManagePlugin}
-                  allGroups={allGroups}
-                  triggerClassName="size-8 text-muted-foreground hover:text-foreground"
-                />
-              </div>
-            ) : showOverflowMenu ? (
+            {showOverflowMenu ? (
               <ResourceCardMenu
                 resource={r}
                 onDuplicate={onDuplicate}
@@ -234,7 +255,7 @@ export function ResourceCard({
               </Button>
             ) : null}
           </div>
-        </ContentRow>
+        </div>
       </div>
     </div>
   )

@@ -2111,6 +2111,7 @@
   "extensions.scan.import_mcp_success": "Imported MCP server \"{{name}}\"",
   "extensions.scan.import_plugin_success": "Imported plugin \"{{name}}\"",
   "extensions.scan.manual_auth_required": "Auth relies on env vars ({{envVars}}); manual configuration is required after import",
+  "extensions.search.plugins": "Search plugins",
   "extensions.settings.manage_dependencies": "Manage dependencies",
   "extensions.settings.runtime_dependencies": "Runtime dependencies",
   "extensions.settings.title": "Extensions settings",

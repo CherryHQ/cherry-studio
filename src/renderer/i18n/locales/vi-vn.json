@@ -2111,6 +2111,7 @@
   "extensions.scan.import_mcp_success": "Đã nhập máy chủ MCP \"{{name}}\"",
   "extensions.scan.import_plugin_success": "Đã nhập plugin \"{{name}}\"",
   "extensions.scan.manual_auth_required": "Xác thực dựa vào biến môi trường ({{envVars}}); cần cấu hình thủ công sau khi nhập",
+  "extensions.search.plugins": "Tìm plugin",
   "extensions.settings.manage_dependencies": "Quản lý phần phụ thuộc",
   "extensions.settings.runtime_dependencies": "Phần phụ thuộc thời gian chạy",
   "extensions.settings.title": "Cài đặt tiện ích mở rộng",

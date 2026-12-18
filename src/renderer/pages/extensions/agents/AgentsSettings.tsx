@@ -16,6 +16,7 @@ export function AgentsSettings() {
         resourceType="agent"
         variant="settings"
         title={t('extensions.nav.agents')}
+        searchPlaceholder={t('marketplace.search.agent')}
         onOpenAgentChat={(agentId) => openRoute('/app/agents', { agentId })}
       />
     </SettingsContentBody>
