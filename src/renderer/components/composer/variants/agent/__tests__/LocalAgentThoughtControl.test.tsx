@@ -33,7 +33,39 @@ const claudeSelection: RuntimeEffortControl = {
 }
 
 describe('LocalAgentThoughtControl', () => {
-  it('reuses the speed slider popover for thoughtLevel and resets cleanly to default', async () => {
+  it('clears a native override from the inline default marker while keeping the middle grade selectable', async () => {
+    const user = userEvent.setup()
+    vi.mocked(ipcApi.request).mockResolvedValue(null)
+    render(
+      <LocalAgentThoughtControl
+        sessionId="session-claude"
+        selection={{ ...claudeSelection, currentValue: 'high' }}
+        disabled={false}
+      />
+    )
+    await user.click(screen.getByRole('button', { name: '响应设置' }))
+    await user.click(screen.getByRole('button', { name: '中 默认' }))
+    await waitFor(() =>
+      expect(ipcApi.request).toHaveBeenLastCalledWith('ai.local_agents.set_thought_level', {
+        sessionId: 'session-claude',
+        configId: 'claude-effort',
+        modelId: 'sonnet',
+        value: 'default'
+      })
+    )
+    screen.getByRole('slider', { name: '强度' }).focus()
+    await user.keyboard('{Home}{ArrowRight}')
+    await waitFor(() =>
+      expect(ipcApi.request).toHaveBeenLastCalledWith('ai.local_agents.set_thought_level', {
+        sessionId: 'session-claude',
+        configId: 'claude-effort',
+        modelId: 'sonnet',
+        value: 'medium'
+      })
+    )
+  })
+
+  it('restores the native default through the slider marker', async () => {
     const user = userEvent.setup()
     vi.mocked(ipcApi.request).mockResolvedValue(null)
 
@@ -57,12 +89,12 @@ describe('LocalAgentThoughtControl', () => {
         sessionId: 'session-claude',
         configId: 'claude-effort',
         modelId: 'sonnet',
-        value: 'medium'
+        value: 'high'
       })
     )
-    expect(screen.getByTestId('model-speed-effort-label')).toHaveTextContent('中')
+    expect(screen.getByTestId('model-speed-effort-label')).toHaveTextContent('高')
 
-    await user.click(screen.getByRole('button', { name: '默认' }))
+    await user.click(screen.getByRole('button', { name: '中 默认' }))
     await waitFor(() =>
       expect(ipcApi.request).toHaveBeenCalledWith('ai.local_agents.set_thought_level', {
         sessionId: 'session-claude',
@@ -123,7 +155,7 @@ describe('LocalAgentThoughtControl', () => {
         value: 'xhigh'
       })
     )
-    await waitFor(() => expect(toast.error).toHaveBeenCalledWith('Error: network failed'))
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith('network failed'))
     expect(screen.getByTestId('model-speed-effort-label')).toHaveTextContent('低')
   })
 

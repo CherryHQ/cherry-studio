@@ -1,9 +1,9 @@
 import { Info } from 'lucide-react'
 import type { ComponentPropsWithoutRef, ReactNode } from 'react'
 
-import { Divider as SettingDivider, Switch, Tooltip } from '@cherrystudio/ui'
+import { Switch, Tooltip } from '@cherrystudio/ui'
 import { cn } from '@cherrystudio/ui/lib/utils'
-import { SettingRow as BaseSettingRow, SettingRowTitle } from '@renderer/components/SettingsPrimitives'
+import { SettingRowTitle } from '@renderer/components/SettingsPrimitives'
 
 export const SettingRowTitleSmall = ({
   className,
@@ -33,13 +33,3 @@ export const SettingSwitch = ({
     <Switch size={size} aria-label={ariaLabel ?? (typeof label === 'string' ? label : undefined)} {...props} />
   </>
 )
-
-export const SettingRow = ({ className, ...rest }: ComponentPropsWithoutRef<typeof BaseSettingRow>) => (
-  <BaseSettingRow className={cn('min-h-6 gap-3', className)} {...rest} />
-)
-
-export const SettingGroup = ({ className, ...rest }: ComponentPropsWithoutRef<'div'>) => (
-  <div className={cn('flex w-full flex-col gap-0', className)} {...rest} />
-)
-
-export { SettingDivider }

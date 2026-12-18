@@ -3,6 +3,7 @@ import { createServer, type Server } from 'node:http'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 
+import { MockApplicationUtils } from '@test-mocks/main/application'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
 import { application } from '@application'
@@ -10,6 +11,7 @@ import { BaseService } from '@main/core/lifecycle'
 import type * as ProcessRunner from '@main/utils/processRunner'
 
 import { CodeBuddyWebUiService } from '../CodeBuddyWebUiService'
+import { ProcessManager } from '../process'
 
 vi.mock('@application', async () => {
   const { mockApplicationFactory } = await import('@test-mocks/main/application')
@@ -45,6 +47,7 @@ vi.mock('@main/utils/processRunner', async (importOriginal) => {
   }
 })
 
+let manager: ProcessManager
 let home: string
 let service: CodeBuddyWebUiService
 let server: Server | undefined
@@ -52,6 +55,8 @@ const config = { presetId: 'codebuddy-code', enabled: true, args: [], env: {} }
 
 beforeEach(async () => {
   BaseService.resetInstances()
+  manager = new ProcessManager()
+  MockApplicationUtils.setService('ProcessManager', manager)
   home = await mkdtemp(path.join(tmpdir(), 'codebuddy-web-'))
   vi.mocked(application.getPath).mockImplementation((key) =>
     key === 'sys.home' ? home : path.join(home, 'ports.json')
@@ -62,11 +67,13 @@ afterEach(async () => {
   await service.stop()
   if (server) await new Promise<void>((resolve) => server!.close(() => resolve()))
   server = undefined
+  await manager._doStop()
+  MockApplicationUtils.resetServices()
   await rm(home, { recursive: true, force: true })
 })
 
-async function externalServer(title: string) {
-  server = createServer((_req, res) => res.end(`<title>${title}</title>`))
+async function externalServer(html: string) {
+  server = createServer((_req, res) => res.end(html))
   await new Promise<void>((resolve) => server!.listen(0, '127.0.0.1', resolve))
   const address = server.address()
   if (!address || typeof address === 'string') throw new Error('No listening port')
@@ -74,16 +81,40 @@ async function externalServer(title: string) {
   return `http://127.0.0.1:${address.port}/`
 }
 
-it('reuses a recorded CodeBuddy Web UI without stopping the external service', async () => {
-  const url = await externalServer('CodeBuddy Code Remote Control')
+it.each([
+  '<title>WorkBuddy Calendar Dashboard</title>',
+  '<svg><title>WorkBuddy Code Remote Control</title></svg>',
+  '<template><title>WorkBuddy Code Remote Control</title></template><title>WorkBuddy Calendar Dashboard</title>',
+  '<title>WorkBuddy Calendar Dashboard</title><title>WorkBuddy Code Remote Control</title>',
+  '<script>const oldTitle = "<title>WorkBuddy Code Remote Control</title>"</script>'
+])('does not offer a recorded port without a matching document title: %s', async (html) => {
+  await externalServer(html)
+  expect(await service.getStatus()).toEqual({ status: 'stopped', owned: false, url: undefined })
+})
+
+it('recognizes a document title after the body has started', async () => {
+  const url = await externalServer('<body><title>WorkBuddy Code Remote Control</title></body>')
+  expect(await service.getStatus()).toEqual({ status: 'running', owned: false, url })
+})
+
+it.each([
+  'CodeBuddy Code Remote Control',
+  'WorkBuddy Code Remote Control',
+  'WorkBuddy&nbsp;Code Remote Control',
+  'WorkBuddy&#32;Code Remote Control',
+  '  WorkBuddy Code Remote Control',
+  '\nWorkBuddy Code Remote Control\t '
+])('reuses a recorded %s Web UI without stopping the external service', async (title) => {
+  const url = await externalServer(`<title>${title}</title>`)
   expect(await service.getStatus()).toEqual({ status: 'running', owned: false, url })
   expect(await service.start(config)).toEqual({ status: 'running', owned: false, url })
   await service.stop()
+  await manager._doStop()
   expect((await fetch(url)).ok).toBe(true)
 })
 
 it('starts an authenticated owned process when a recorded port belongs to another app, then releases it', async () => {
-  const externalUrl = await externalServer('Unrelated app')
+  const externalUrl = await externalServer('<title>Unrelated app</title>')
   const started = await service.start(config)
   expect(started).toMatchObject({ status: 'running', owned: true })
   const url = new URL(started.url!)
@@ -107,4 +138,11 @@ it('cancels queued starts when stop is requested', async () => {
     { status: 'rejected', reason: expect.any(Error) }
   ])
   expect(await service.getStatus()).toEqual({ status: 'stopped', owned: false, url: undefined })
+})
+
+it('releases an owned CodeBuddy port on manager shutdown even before service stop', async () => {
+  const { url } = await service.start(config)
+  await manager._doStop()
+  await expect(fetch(url!)).rejects.toThrow()
+  expect(await service.getStatus()).toMatchObject({ status: 'stopped', owned: false })
 })

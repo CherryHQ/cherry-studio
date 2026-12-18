@@ -197,6 +197,7 @@ vi.mock('@cherrystudio/ui', () => ({
   DropdownMenuTrigger: ({ children }: { children: ReactNode }) => <>{children}</>,
   EmojiIcon: ({ emoji }: { emoji: string }) => <span>{emoji}</span>,
   EmptyState: ({ title }: { title: ReactNode }) => <div>{title}</div>,
+  HelpTooltip: MockCherrystudioUI.HelpTooltip,
   Input: (props: ComponentProps<'input'>) => <input {...props} />,
   ReorderableList: ({
     items,

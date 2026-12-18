@@ -24,7 +24,7 @@ vi.mock('@cherrystudio/ui', () => ({
   Skeleton: () => <div>loading</div>
 }))
 
-vi.mock('@renderer/components/Chart', () => ({
+vi.mock('@cherrystudio/ui/chart', () => ({
   Chart: (props: {
     type: string
     series?: Array<{ id?: string; name: string }>

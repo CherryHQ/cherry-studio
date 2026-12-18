@@ -23,7 +23,8 @@ const mocks = vi.hoisted(() => ({
   listTools: vi.fn(),
   getInstructions: vi.fn(),
   findBySessionId: vi.fn(),
-  getTurnTrustedNotifyChannels: vi.fn()
+  getTurnTrustedNotifyChannels: vi.fn(),
+  isRunSession: vi.fn(() => false)
 }))
 
 vi.mock('@application', async () => {
@@ -42,6 +43,9 @@ vi.mock('@application', async () => {
 })
 vi.mock('@data/services/AgentSessionService', () => ({ agentSessionService: { getById: mocks.getSession } }))
 vi.mock('@data/services/AgentService', () => ({ agentService: { getAgent: mocks.getAgent } }))
+vi.mock('@data/services/AgentTaskRunService', () => ({
+  agentTaskRunService: { isRunSession: mocks.isRunSession }
+}))
 vi.mock('@data/services/ProviderService', () => ({
   providerService: { getByProviderId: mocks.getProvider, getApiKeys: mocks.getApiKeys }
 }))
@@ -91,6 +95,18 @@ beforeEach(() => {
 })
 
 describe('capturePiConnectionSnapshot', () => {
+  // AC6: the result check is part of the connection, so a session that becomes a run session rebuilds.
+  it('reports and signs whether the session is a task run session', async () => {
+    const conversation = await capturePiConnectionSnapshot('session-1', agent.id, 'provider::model')
+    mocks.isRunSession.mockReturnValue(true)
+    const run = await capturePiConnectionSnapshot('session-1', agent.id, 'provider::model')
+
+    expect(mocks.isRunSession).toHaveBeenCalledWith('session-1')
+    expect([conversation.taskRunResult, run.taskRunResult]).toEqual([false, true])
+    expect(run.signature).not.toBe(conversation.signature)
+    mocks.isRunSession.mockReturnValue(false)
+  })
+
   it('rebuilds a warm connection when server instructions arrive or disappear', async () => {
     const cold = await capturePiConnectionSnapshot('session-1', agent.id, 'provider::model')
     mocks.getInstructions.mockReturnValue({
@@ -140,6 +156,11 @@ describe('capturePiConnectionSnapshot', () => {
         mocks.getAgent.mockReturnValueOnce({
           ...agent,
           configuration: { ...agent.configuration, language: 'Thai' }
+        }),
+      () =>
+        mocks.getAgent.mockReturnValueOnce({
+          ...agent,
+          configuration: { ...agent.configuration, subagent_context: 'inherit' }
         }),
       // Rebuild fact via the global preference alone: the Agent is unchanged, only
       // `agent.language` moves — this input is not hashed through agent.configuration.
@@ -216,6 +237,47 @@ describe('capturePiConnectionSnapshot', () => {
     }
   )
 
+  it('resolves an enabled package-backed plugin Skill directly from feature.plugins.packages', async () => {
+    const packagesRoot = await mkdtemp(path.join(os.tmpdir(), 'pi-plugin-skills-'))
+    const descriptor = '---\nname: acme-lint\ndescription: Runs lint rules\n---\n# Acme lint'
+    const getPath = vi.mocked(application.getPath).getMockImplementation()!
+    const pathSpy = vi
+      .spyOn(application, 'getPath')
+      .mockImplementation((key, filename) =>
+        key === 'feature.plugins.packages'
+          ? filename
+            ? path.join(packagesRoot, filename)
+            : packagesRoot
+          : getPath(key, filename)
+      )
+    try {
+      const directory = path.join(packagesRoot, 'acme-tools', 'skills', 'lint')
+      await mkdir(directory, { recursive: true })
+      await writeFile(path.join(directory, 'SKILL.md'), descriptor)
+      const { skillService } = await vi.importActual<typeof SkillServiceModule>('@main/ai/skills/SkillService')
+      mocks.getInstalledSkillDirectory.mockImplementationOnce(
+        skillService.getInstalledSkillDirectory.bind(skillService)
+      )
+      mocks.listSkills.mockResolvedValueOnce([
+        {
+          id: 'plugin-skill',
+          source: 'plugin',
+          sourcePluginId: 'acme-tools',
+          sourcePluginSkillPath: 'skills/lint',
+          folderName: 'acme-tools--lint',
+          isEnabled: true
+        }
+      ])
+
+      const snapshot = await capturePiConnectionSnapshot('session-1', agent.id, 'provider::model')
+      expect(snapshot.additionalSkillPaths).toEqual([path.resolve(directory)])
+      await expect(readFile(path.join(snapshot.additionalSkillPaths[0], 'SKILL.md'), 'utf8')).resolves.toBe(descriptor)
+    } finally {
+      pathSpy.mockRestore()
+      await rm(packagesRoot, { recursive: true, force: true })
+    }
+  })
+
   it('signs current turn notification recipients independent of input order', async () => {
     mocks.getTurnTrustedNotifyChannels.mockReturnValue([
       { id: 'channel-2', type: 'feishu' },
@@ -264,13 +326,16 @@ describe('capturePiConnectionSnapshot', () => {
     })
   })
 
-  it('invalidates cached tools when Agent browser control changes', async () => {
-    MockMainPreferenceServiceUtils.setPreferenceValue('app.browser.agent_control.enabled', false)
+  it.each([
+    ['Agent browser control', 'app.browser.agent_control.enabled'],
+    ['the inline UI switch', 'chat.gen_ui.enabled']
+  ] as const)('invalidates cached tools when %s changes', async (_name, key) => {
+    MockMainPreferenceServiceUtils.setPreferenceValue(key, false)
     const disabled = await capturePiConnectionSnapshot('session-1', agent.id, 'provider::model')
-    MockMainPreferenceServiceUtils.setPreferenceValue('app.browser.agent_control.enabled', true)
+    MockMainPreferenceServiceUtils.setPreferenceValue(key, true)
     const enabled = await capturePiConnectionSnapshot('session-1', agent.id, 'provider::model')
     expect(enabled.signature).not.toBe(disabled.signature)
-    MockMainPreferenceServiceUtils.setPreferenceValue('app.browser.agent_control.enabled', false)
+    MockMainPreferenceServiceUtils.setPreferenceValue(key, false)
     expect((await capturePiConnectionSnapshot('session-1', agent.id, 'provider::model')).signature).toBe(
       disabled.signature
     )

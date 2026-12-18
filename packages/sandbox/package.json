@@ -30,13 +30,12 @@
     "demo": "node examples/host.mjs",
     "demo:rpc": "node examples/rpcHost.mjs",
     "lab": "node dist/cli/lab.mjs",
-    "setup:windows": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/prepareWindows.ps1",
     "test": "pnpm build && vitest run --config vitest.config.ts",
     "test:acceptance": "pnpm build && vitest run --config vitest.acceptance.config.ts",
     "typecheck": "pnpm --workspace-root exec tsrs --noEmit -p packages/sandbox/tsconfig.json"
   },
   "dependencies": {
-    "@microsoft/mxc-sdk": "1.1.0",
+    "@microsoft/mxc-sdk": "1.2.0",
     "http-proxy-agent": "^7.0.2",
     "https-proxy-agent": "^7.0.6",
     "ipaddr.js": "^2.5.0",

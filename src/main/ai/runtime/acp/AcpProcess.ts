@@ -43,7 +43,7 @@ export class AcpProcess {
     }
     const connection = launchAcpStdio(
       { executable: launch.executable, args: launch.args, cwd, env: launch.env },
-      spawnLocalAgentStdio,
+      (spec) => spawnLocalAgentStdio(spec, true),
       ({ stdin, stdout }) => attach(stdin, stdout, { name: 'cherry-studio', version: app.getVersion() }),
       (error) => {
         try {

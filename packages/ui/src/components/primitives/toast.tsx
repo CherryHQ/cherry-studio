@@ -394,7 +394,7 @@ const ToastItem = ({ labels, store, toast }: { labels: ToastLabels; store: Toast
         {toast.title && (
           <div
             title={typeof toast.title === 'string' ? toast.title : undefined}
-            className={cn('min-h-7 py-1 text-sm leading-5 font-medium', toast.details ? 'break-words' : 'truncate')}>
+            className="min-h-7 py-1 text-sm leading-5 font-medium break-words">
             {toast.title}
           </div>
         )}

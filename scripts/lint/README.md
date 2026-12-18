@@ -97,7 +97,7 @@ Use `pnpm exec oxlint --deny-warnings <changed-files>` for integration checks.
 
 Run the rule tests with `pnpm test:scripts scripts/lint/__tests__/ui-composition.test.ts`.
 
-The shadcn plugin is installed and enforces `shadcn/no-restyle` contracts on floating menu surfaces (`DropdownMenuContent`, `DropdownMenuSubContent`, `ContextMenuContent`, `ContextMenuSubContent`) and `Switch`, preventing consumers from overriding shared radius, shadow, border, background, padding, or switch dimensions via `className`. `no-raw-colors` and `no-unknown-classes` remain disabled while existing callers are audited incrementally. The ScrollArea padding and UI composition rules remain errors. Re-enabling shadcn warnings will block CI under `--deny-warnings`. Exact class exceptions retained in `oxlint.config.mts` cover existing global CSS and DOM hooks; they do not allow arbitrary Tailwind utilities. `outline-dot` and `outline-text` are descendant selector hooks, not raw outline colors. Undefined color utilities must use the semantic tokens in DESIGN.md.
+The shadcn plugin is installed and enforces `shadcn/no-restyle` contracts on floating menu surfaces (`DropdownMenuContent`, `DropdownMenuSubContent`, `ContextMenuContent`, `ContextMenuSubContent`), `PopoverContent`, `Switch`, `Checkbox`, `RadioGroupItem`, `ControlRow`, and `ControlSlot`, preventing consumers from overriding shared radius, shadow, border, ring, background, padding (for menus), switch dimensions, manual vertical alignment offsets (`m-*`, `mt-*`, `mb-*`, `my-*`, `translate-y-*`, `self-*`) on `Checkbox` and `RadioGroupItem`, `items-*` overrides on `ControlRow`, or height/alignment/offset overrides on `ControlSlot` via `className`. Align inline controls with `ControlRow` or `ControlSlot` from `@cherrystudio/ui`. Use `surface="bare"` on `PopoverContent` when rendering a custom surface inside. `no-raw-colors` and `no-unknown-classes` remain disabled while existing callers are audited incrementally. The ScrollArea padding and UI composition rules remain errors. Re-enabling shadcn warnings will block CI under `--deny-warnings`. Exact class exceptions retained in `oxlint.config.mts` cover existing global CSS and DOM hooks; they do not allow arbitrary Tailwind utilities. `outline-dot` and `outline-text` are descendant selector hooks, not raw outline colors. Undefined color utilities must use the semantic tokens in DESIGN.md.
 
 ## Import layout
 
@@ -114,3 +114,17 @@ lint directives requires checking their intended scope.
 
 Run `pnpm test:scripts scripts/lint/__tests__/import-layout.test.ts` for rule and
 repository configuration coverage.
+
+## Plugin client ownership and host boundaries
+
+`plugin-contract/client-owner` reserves client factories and Host API domain contract declarations (`AgentHostContract`, `WorkspaceHostContract`, `HostApiContract`) for `packages/plugin-sdk/src/api`.
+Host adapters supply a typed `HostApiTransport` to `createPluginApi`. The rule flags known factory declarations, retired flat host interfaces (`AgentHost`, `WorkspaceHost`, `PluginHost`), inline client objects combining Agent sessions and turns with Workspace, retired client aliases in SDK declarations and exports, retired plugin escape hatches (`useHostActions`, `PluginHostActions`, `sendAgentPrompt`, `PluginHostBridge`, `PluginSessionHost`, `useRegisterPluginSender`), host-assembly symbols re-exported from `plugin-sdk/src/ui`, and host-assembly symbols imported by plugins.
+
+`plugin-contract/contract-owner` and `import-boundaries` also block plugins from importing `@cherrystudio/plugin-sdk/host`, using `window.dispatchEvent`, or reading `window.localStorage` in production plugin modules.
+
+`plugin-contract/host-boundary` enforces host runtime and transport boundaries:
+- Keeps `PluginRegistryService.ts`, `serverPluginApi.ts`, `src/main/services/plugins/host/runtime.ts`, `src/main/services/plugins/host/ipcTransport.ts`, `src/main/ipc/handlers/plugin.ts`, `rendererPluginApi.ts`, and `hostApiTransport.ts` free of concrete host business-domain imports (only `src/main/services/plugins/host/hostApi.ts` statically composes domain routers).
+- Forbids deriving Main domain Host API contracts from `@shared/ipc/schemas/*` in `src/main/ai/agents/*PluginApi.ts`.
+- Rejects untyped escape hatches across Main and Renderer: direct or statically resolved (`const`, template literal, concatenation, object property) `plugin.host.*` IPC calls outside `hostApiTransport.ts`, `invokeWire` member/destructuring/import access anywhere in `src/main/**` or `src/renderer/**` outside the host IPC runtime/transport, `any`, double assertions through `unknown` and casts to `never` in Host API contracts, runtime, transports and handlers, and `sessions` internals inside `packages/plugin-sdk/src/api/index.ts`.
+
+Run the [boundary fixtures](__tests__/plugin-isolation-boundary.test.ts) and [SDK command tests](../../packages/plugin-sdk/tests/unit/api.test.ts) together.

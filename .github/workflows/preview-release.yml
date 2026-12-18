@@ -59,7 +59,7 @@ jobs:
         id: targets
         env:
           PLATFORM: ${{ inputs.platform }}
-        run: echo "targets=$(node scripts/release/targets.js "$PLATFORM")" >> "$GITHUB_OUTPUT"
+        run: echo "targets=$(node scripts/release/targets.js "$PLATFORM" --preview)" >> "$GITHUB_OUTPUT"
 
       - name: Check out preview source interface
         uses: actions/checkout@v7
@@ -98,7 +98,7 @@ jobs:
           key: ${{ runner.os }}-${{ runner.arch }}-pnpm-${{ hashFiles('**/pnpm-lock.yaml') }}
           restore-keys: |
             ${{ runner.os }}-${{ runner.arch }}-pnpm-
-      - name: "Dependency cache: ${{ steps.dependencies.outputs.cache-hit == 'true' && 'exact-hit' || 'unknown' }}"
+      - name: "Dependency cache: ${{ steps.dependencies.outputs.cache-hit == 'true' && 'exact-hit' || (steps.dependencies.outputs.cache-matched-key != '' && 'restore-key-hit' || 'miss') }}"
         run: ":"
       - name: Install Dependencies
         run: pnpm install --frozen-lockfile
@@ -114,10 +114,26 @@ jobs:
         run: pnpm typecheck
         env:
           NODE_OPTIONS: --max-old-space-size=8192
+      - name: Restore agent-runtimes cache
+        id: agent-runtimes-cache
+        uses: actions/cache@v6
+        with:
+          path: |
+            packages/agent-behavior/dist
+            packages/agent-runtime*/dist
+          key: agent-runtimes-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pnpm-lock.yaml', 'pnpm-workspace.yaml', '.node-version', 'patches/**', 'packages/agent-behavior/**', 'packages/agent-runtime*/**', '!**/dist/**', '!**/node_modules/**') }}
+      - name: Restore ui-icons cache
+        id: ui-icons-cache
+        uses: actions/cache@v6
+        with:
+          path: out/ui-icons
+          key: ui-icons-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('vite.ui-icons.config.ts', 'pnpm-lock.yaml', 'pnpm-workspace.yaml', '.node-version', 'patches/**', 'packages/ui/package.json', 'packages/ui/src/components/icons/models/**', 'packages/ui/src/components/icons/providers/**', 'packages/ui/src/components/icons/types.ts') }}
       - name: Build JS bundle
         run: pnpm run build:release
         env:
           NODE_OPTIONS: --max-old-space-size=8192
+          CHERRY_SKIP_AGENT_RUNTIMES: ${{ steps.agent-runtimes-cache.outputs.cache-hit == 'true' && 'true' || 'false' }}
+          CHERRY_SKIP_UI_ICONS: ${{ steps.ui-icons-cache.outputs.cache-hit == 'true' && 'true' || 'false' }}
           MAIN_VITE_CHERRYAI_CLIENT_SECRET: ${{ secrets.MAIN_VITE_CHERRYAI_CLIENT_SECRET }}
           MAIN_VITE_CHERRY_CLOUD_CLIENT_SECRET: ${{ secrets.MAIN_VITE_CHERRY_CLOUD_CLIENT_SECRET }}
           SENTRY_SOURCE_MAP_UPLOAD: "true"
@@ -184,16 +200,19 @@ jobs:
         uses: actions/cache/restore@v6
         with:
           path: ${{ steps.pnpm-cache.outputs.STORE_PATH }}
-          key: ${{ runner.os }}-${{ runner.arch }}-pnpm-${{ hashFiles('**/pnpm-lock.yaml') }}
+          key: ${{ runner.os }}-${{ runner.os == 'macOS' && 'universal' || runner.arch }}-pnpm-${{ hashFiles('**/pnpm-lock.yaml') }}
           restore-keys: |
+            ${{ runner.os }}-${{ runner.os == 'macOS' && 'universal' || runner.arch }}-pnpm-
             ${{ runner.os }}-${{ runner.arch }}-pnpm-
 
-      - name: "Dependency cache: ${{ steps.dependencies.outputs.cache-hit == 'true' && 'exact-hit' || 'unknown' }}"
+      - name: "Dependency cache: ${{ steps.dependencies.outputs.cache-hit == 'true' && 'exact-hit' || (steps.dependencies.outputs.cache-matched-key != '' && 'restore-key-hit' || 'miss') }}"
         shell: bash
         run: ":"
 
       - name: Install dependencies
-        run: pnpm install --frozen-lockfile
+        run: |
+          pnpm install --frozen-lockfile --ignore-scripts
+          pnpm --filter @cherrystudio/agent-behavior... --filter @cherrystudio/agent-runtime-claude-code... --filter @cherrystudio/agent-runtime-pi-durable... --filter @cherrystudio/sandbox... run build
 
       - name: Set preview version
         shell: bash
@@ -247,6 +266,29 @@ jobs:
           path: ${{ steps.tools.outputs.path }}
           key: ${{ steps.tool-assets.outputs.cache-primary-key }}
 
+      - name: Restore Electron build cache
+        id: electron-cache
+        uses: actions/cache/restore@v6
+        with:
+          path: |
+            ~/.cache/electron
+            ~/.cache/electron-builder
+            ~/Library/Caches/electron
+            ~/Library/Caches/electron-builder
+            ~/AppData/Local/electron/Cache
+            ~/AppData/Local/electron-builder/Cache
+          key: electron-builder-${{ runner.os }}-${{ runner.arch }}-${{ matrix.target.arch }}-${{ hashFiles('package.json', 'pnpm-lock.yaml') }}
+          restore-keys: |
+            electron-builder-${{ runner.os }}-${{ runner.arch }}-${{ matrix.target.arch }}-
+            electron-builder-${{ runner.os }}-${{ runner.arch }}-
+
+      - name: Cache Electron native artifacts
+        if: matrix.target.platform == 'mac' || matrix.target.platform == 'windows'
+        uses: actions/cache@v6
+        with:
+          path: .cache/electron-native
+          key: electron-native-${{ matrix.target.platform }}-${{ matrix.target.arch }}-${{ hashFiles('pnpm-lock.yaml', 'package.json') }}
+
       - name: Enable Linux ARM64 addon builds
         if: matrix.target.platform == 'linux' && matrix.target.arch == 'arm64'
         uses: docker/setup-qemu-action@v3
@@ -256,19 +298,23 @@ jobs:
       - name: Build Linux
         if: matrix.target.platform == 'linux'
         run: |
-          sudo apt-get install -y rpm libglib2.0-dev libgdk-pixbuf-2.0-dev libevdev-dev libxtst-dev libx11-dev libxfixes-dev libwayland-dev
-          pnpm exec electron-builder --linux --${{ matrix.target.arch }} --publish never
+          sudo apt-get update
+          sudo apt-get install -y libglib2.0-dev libgdk-pixbuf-2.0-dev libevdev-dev libxtst-dev libx11-dev libxfixes-dev libwayland-dev
+          pnpm exec electron-builder --linux AppImage --${{ matrix.target.arch }} --publish never
         env:
           CHERRY_BINARY_CACHE: ${{ steps.tools.outputs.root }}
+          ELECTRON_BUILDER_COMPRESSION_LEVEL: "5"
           NODE_OPTIONS: --max-old-space-size=8192
 
       - name: Build Mac
         if: matrix.target.platform == 'mac'
         run: |
           sudo -H pip install setuptools
-          pnpm exec electron-builder --mac --${{ matrix.target.arch }} --publish never
+          pnpm exec electron-builder --mac dmg --${{ matrix.target.arch }} --publish never
         env:
           CHERRY_BINARY_CACHE: ${{ steps.tools.outputs.root }}
+          CHERRY_ELECTRON_NATIVE_CACHE: ${{ github.workspace }}/.cache/electron-native
+          ELECTRON_BUILDER_COMPRESSION_LEVEL: "5"
           CSC_FOR_PULL_REQUEST: true
           CSC_LINK: ${{ secrets.CSC_LINK }}
           CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
@@ -279,10 +325,12 @@ jobs:
 
       - name: Build Windows
         if: matrix.target.platform == 'windows'
-        run: pnpm exec electron-builder --win --x64 --arm64 --publish never
+        run: pnpm exec electron-builder --win nsis --${{ matrix.target.arch }} --publish never
         env:
           CHERRY_BINARY_CACHE: ${{ steps.tools.outputs.root }}
+          CHERRY_ELECTRON_NATIVE_CACHE: ${{ github.workspace }}/.cache/electron-native
           ELECTRON_BUILDER_7Z_FILTER: BCJ
+          ELECTRON_BUILDER_COMPRESSION_LEVEL: "5"
           NODE_OPTIONS: --max-old-space-size=8192
 
       - name: Validate preview artifacts
@@ -298,7 +346,8 @@ jobs:
             platform: process.env.PLATFORM,
             architecture: process.env.ARCH === 'all' ? undefined : process.env.ARCH,
             productName: 'Cherry Studio',
-            version: require('./package.json').version
+            version: require('./package.json').version,
+            previewOnly: true
           })
           NODE
 
@@ -326,8 +375,21 @@ jobs:
           if-no-files-found: error
           retention-days: 3
 
+      - name: Save Electron build cache
+        if: steps.electron-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: |
+            ~/.cache/electron
+            ~/.cache/electron-builder
+            ~/Library/Caches/electron
+            ~/Library/Caches/electron-builder
+            ~/AppData/Local/electron/Cache
+            ~/AppData/Local/electron-builder/Cache
+          key: ${{ steps.electron-cache.outputs.cache-primary-key }}
+
       - name: Save pnpm dependencies
-        if: (matrix.target.platform == 'windows' || (matrix.target.platform == 'mac' && matrix.target.arch == 'x64')) && steps.dependencies.outputs.cache-hit != 'true'
+        if: ((matrix.target.platform == 'windows' && matrix.target.arch == 'x64') || (matrix.target.platform == 'mac' && matrix.target.arch == 'arm64')) && steps.dependencies.outputs.cache-hit != 'true'
         uses: actions/cache/save@v6
         with:
           path: ${{ steps.pnpm-cache.outputs.STORE_PATH }}

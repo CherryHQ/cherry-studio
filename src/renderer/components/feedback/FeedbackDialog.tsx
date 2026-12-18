@@ -34,6 +34,7 @@ export function getFeedbackAgentRoute(sessionId: string): string {
 interface FeedbackDialogProps {
   open: boolean
   onOpenChange: (open: boolean) => void
+  settingsLayout?: boolean
 }
 
 interface FeedbackOptionProps {
@@ -64,7 +65,7 @@ function FeedbackOption({ description, icon, title, onSelect }: FeedbackOptionPr
   )
 }
 
-export function FeedbackDialog({ open, onOpenChange }: FeedbackDialogProps) {
+export function FeedbackDialog({ open, onOpenChange, settingsLayout }: FeedbackDialogProps) {
   const { t } = useTranslation()
 
   const selectOption = (action: () => void | Promise<void>) => {
@@ -119,7 +120,7 @@ export function FeedbackDialog({ open, onOpenChange }: FeedbackDialogProps) {
             description={t('settings.about.feedback.diagnostics.description')}
             onSelect={() =>
               selectOption(async () => {
-                await DoctorPopup.show({ initialPanel: 'report' })
+                await DoctorPopup.show({ initialPanel: 'report', ...(settingsLayout && { settingsLayout }) })
               })
             }
           />

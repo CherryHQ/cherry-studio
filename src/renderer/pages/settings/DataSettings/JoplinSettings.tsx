@@ -12,10 +12,17 @@ import {
   SettingsPageHeader
 } from '@renderer/components/SettingsPrimitives'
 import { useTheme } from '@renderer/hooks/useTheme'
-import { settingsControlClasses } from '@renderer/pages/settings/settingsStyles'
+import { settingsFlatDividerClassName } from '@renderer/pages/settings/settingsStyles'
 import { toast } from '@renderer/services/toast'
 import { openExternalWebsite } from '@renderer/services/website'
 import { formatErrorMessage } from '@renderer/utils/error'
+
+import {
+  dataSettingsFirstGroupClassName,
+  dataSettingsInputClassName,
+  dataSettingsFieldActionsClassName,
+  dataSettingsInlineInputClassName
+} from './dataSettingsStyles'
 
 const logger = loggerService.withContext('JoplinSettings')
 
@@ -80,22 +87,21 @@ const JoplinSettings: FC = () => {
 
   return (
     <>
-      <SettingsPageHeader title={t('settings.data.joplin.title')} />
-      <SettingGroup theme={theme}>
+      <SettingsPageHeader className="mb-5" title={t('settings.data.joplin.title')} />
+      <SettingGroup theme={theme} variant="plain" className={dataSettingsFirstGroupClassName}>
         <SettingRow id="setting-data-joplin-url" className="scroll-mt-6">
           <SettingRowTitle>{t('settings.data.joplin.url')}</SettingRowTitle>
-          <RowFlex className={`${settingsControlClasses.text} items-center gap-2`}>
-            <Input
-              type="text"
-              value={joplinUrl || ''}
-              onChange={handleJoplinUrlChange}
-              onBlur={handleJoplinUrlBlur}
-              className={settingsControlClasses.text}
-              placeholder={t('settings.data.joplin.url_placeholder')}
-            />
-          </RowFlex>
+          <Input
+            aria-label={t('settings.data.joplin.url')}
+            type="text"
+            value={joplinUrl || ''}
+            onChange={handleJoplinUrlChange}
+            onBlur={handleJoplinUrlBlur}
+            className={dataSettingsInputClassName}
+            placeholder={t('settings.data.joplin.url_placeholder')}
+          />
         </SettingRow>
-        <SettingDivider />
+        <SettingDivider className={settingsFlatDividerClassName} />
         <SettingRow id="setting-data-joplin-token" className="scroll-mt-6">
           <SettingRowTitle className="flex items-center gap-1.5">
             <span>{t('settings.data.joplin.token')}</span>
@@ -106,30 +112,34 @@ const JoplinSettings: FC = () => {
               onClick={handleJoplinHelpClick}
             />
           </SettingRowTitle>
-          <RowFlex className={`${settingsControlClasses.text} items-center gap-2`}>
-            <RowFlex className="w-full min-w-0 items-center gap-2">
-              <Input
-                type="password"
-                value={joplinToken || ''}
-                onChange={handleJoplinTokenChange}
-                onBlur={handleJoplinTokenChange}
-                placeholder={t('settings.data.joplin.token_placeholder')}
-                style={{ width: '100%' }}
-              />
-              <Button onClick={handleJoplinConnectionCheck} variant="outline" className="h-9 shrink-0">
-                {t('settings.data.joplin.check.button')}
-              </Button>
-            </RowFlex>
+          <RowFlex className={dataSettingsFieldActionsClassName}>
+            <Input
+              aria-label={t('settings.data.joplin.token')}
+              type="password"
+              value={joplinToken || ''}
+              onChange={handleJoplinTokenChange}
+              onBlur={handleJoplinTokenChange}
+              placeholder={t('settings.data.joplin.token_placeholder')}
+              className={dataSettingsInlineInputClassName}
+            />
+            <Button onClick={handleJoplinConnectionCheck} variant="outline" className="h-8 shrink-0">
+              {t('settings.data.joplin.check.button')}
+            </Button>
           </RowFlex>
         </SettingRow>
-        <SettingDivider />
+        <SettingDivider className={settingsFlatDividerClassName} />
         <SettingRow>
           <SettingRowTitle className="flex items-center gap-1.5">
             {t('settings.data.joplin.export_reasoning.title')}{' '}
             <HelpTooltip content={t('settings.data.joplin.export_reasoning.help')} />
           </SettingRowTitle>
-          <Switch checked={joplinExportReasoning} onCheckedChange={handleToggleJoplinExportReasoning} />
+          <Switch
+            className="ml-auto"
+            checked={joplinExportReasoning}
+            onCheckedChange={handleToggleJoplinExportReasoning}
+          />
         </SettingRow>
+        <SettingDivider className={settingsFlatDividerClassName} />
       </SettingGroup>
     </>
   )
