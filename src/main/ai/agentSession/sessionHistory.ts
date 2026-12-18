@@ -1,7 +1,11 @@
 import { getToolName, isToolUIPart } from 'ai'
+import { and, eq } from 'drizzle-orm'
 
 import { application } from '@application'
 import { computeHeadTailExcerpt } from '@cherrystudio/ai-core'
+import type { AgentSessionContextRow } from '@data/db/schemas/agentSessionContext'
+import { agentSessionMessageTable } from '@data/db/schemas/agentSessionMessage'
+import type { DbOrTx } from '@data/db/types'
 import { agentSessionContextService as contexts } from '@data/services/AgentSessionContextService'
 import { agentSessionMessageService as messages } from '@data/services/AgentSessionMessageService'
 import { readAgentSessionPath } from '@data/services/agentSessionMessageTree'
@@ -9,6 +13,8 @@ import { matchImportedToolText } from '@data/services/importedHistoryText'
 import { spliceTextAtKey } from '@main/ai/contextBuild/toolOutputStore'
 import { isPersistedToolOutput, PERSIST_HEAD_CHARS, PERSIST_TAIL_CHARS } from '@shared/ai/transport'
 import type { CherryMessagePart } from '@shared/data/types/message'
+
+import { inspectTurnBranchTx } from './threadOwnership'
 
 function formatToolExcerpt({ head, tail }: Pick<ReturnType<typeof computeHeadTailExcerpt>, 'head' | 'tail'>) {
   return `${head}\n[Historical tool output truncated; middle omitted]\n${tail}`
@@ -101,4 +107,137 @@ export async function readSessionHistory(
     },
     ...files
   ]
+}
+
+interface ExpectedHistoryContext {
+  contextId?: string
+  handoffStatus?: string | null
+  handoffCutoffMessageId?: string | null
+  referenceHistory?: boolean
+}
+
+function historyContextExpectation(row: AgentSessionContextRow): ExpectedHistoryContext {
+  return {
+    contextId: row.id,
+    handoffStatus: row.handoffStatus,
+    handoffCutoffMessageId: row.handoffCutoffMessageId,
+    referenceHistory: row.projectionState?.referenceHistory === true
+  }
+}
+
+function hasContextModelInputOnDb(db: DbOrTx, sessionId: string, contextId: string): boolean {
+  const rows = db
+    .select({ data: agentSessionMessageTable.data })
+    .from(agentSessionMessageTable)
+    .where(
+      and(eq(agentSessionMessageTable.sessionId, sessionId), eq(agentSessionMessageTable.inputContextId, contextId))
+    )
+    .all()
+  return rows.some((row) => (row.data as { locallyHandled?: unknown } | null)?.locallyHandled !== true)
+}
+
+/**
+ * The context `readSessionHistory` will replay under at admission. An explicit
+ * `contextId` (edit transactions reserve the branch context up front) is used
+ * as-is. Otherwise the branch the new turn will open on is inspected the same
+ * way `prepareDurableBranch`/`prepareClaudeBranch` do at connect time: a
+ * reusable context for this runtime (a Claude config-dir switch is predicted
+ * as reuse, so that narrower case still relies on `admitTurn`) or a fresh context whose
+ * pending-handoff cutoff is the settled head. Without either hint, no context
+ * is assumed and marker rows suppress replay, matching a context-less replay.
+ */
+function resolveExpectedHistoryContext(
+  db: DbOrTx,
+  sessionId: string,
+  parentMessageId: string,
+  opts?: { contextId?: string; runtimeKind?: string }
+): ExpectedHistoryContext {
+  if (opts?.contextId) return historyContextExpectation(contexts.contextTx(db, opts.contextId))
+  const kind = opts?.runtimeKind
+  if (kind !== 'claude-code' && kind !== 'pi-durable') return {}
+  const view = inspectTurnBranchTx(db, sessionId, parentMessageId, kind)
+  const existing = view.branchContext?.row
+  if (existing && existing.status !== 'reclaimable' && existing.runtimeKind === kind)
+    return historyContextExpectation(existing)
+  const cutoff = view.hasVisibleHistory ? view.settledHead : null
+  return {
+    handoffStatus: cutoff ? 'pending' : 'none',
+    handoffCutoffMessageId: cutoff,
+    referenceHistory: true
+  }
+}
+
+/**
+ * History file parts for pre-send image-limit validation (#20030 follow-up).
+ *
+ * Mirrors `readSessionHistory` for the context the turn will replay under
+ * (see `resolveExpectedHistoryContext`): native-owned branches return
+ * `undefined` so callers fall back to fresh-send validation only, while a
+ * pending-handoff/reference-history context replays its settled prefix and
+ * those files count. The prefix stops at the expected handoff cutoff and
+ * after the last `data-clear` boundary, like production replay. Fail-open
+ * (`undefined`) on any read failure so a history lookup can never block an
+ * otherwise valid send.
+ */
+export function readHistoryFilePartsForImageLimit(
+  db: DbOrTx,
+  sessionId: string,
+  parentMessageId: string,
+  opts?: { contextId?: string; runtimeKind?: string }
+): CherryMessagePart[] | undefined {
+  try {
+    const path = readAgentSessionPath(db, sessionId, parentMessageId)
+    if (!path.length) return []
+    // Prediction failures degrade to the context-less legacy rules instead of
+    // discarding the history files the path read already returned.
+    let expected: ExpectedHistoryContext = {}
+    try {
+      expected = resolveExpectedHistoryContext(db, sessionId, parentMessageId, opts)
+    } catch {
+      expected = {}
+    }
+    let hasNativeInput = false
+    try {
+      hasNativeInput = expected.contextId ? hasContextModelInputOnDb(db, sessionId, expected.contextId) : false
+    } catch {
+      hasNativeInput = false
+    }
+    if (hasNativeInput) return undefined
+    if (expected.handoffStatus === 'delivered') return undefined
+    const cutoffIndex =
+      expected.handoffStatus === 'pending' && expected.handoffCutoffMessageId
+        ? path.findIndex((row) => row.id === expected.handoffCutoffMessageId)
+        : -1
+    const sliceEnd = cutoffIndex >= 0 ? cutoffIndex + 1 : path.length
+    const boundary = path.findLastIndex(
+      (row, index) => index < sliceEnd && row.data.parts?.some((part) => part.type === 'data-clear')
+    )
+    let locallyHandled = false
+    const prefix = path.slice(boundary + 1, sliceEnd).filter((row) => {
+      if (row.role === 'user') locallyHandled = (row.data as { locallyHandled?: unknown }).locallyHandled === true
+      return !locallyHandled
+    })
+    if (
+      prefix.some((row) => Boolean(row.contextId || row.inputContextId)) &&
+      expected.handoffStatus !== 'pending' &&
+      !expected.referenceHistory
+    )
+      return undefined
+    const files: CherryMessagePart[] = []
+    for (const row of prefix) {
+      if (
+        (row.role !== 'user' && row.role !== 'assistant') ||
+        row.status === 'pending' ||
+        row.status === 'streaming' ||
+        (row.deliveryStatus && row.deliveryStatus !== 'consumed')
+      )
+        continue
+      for (const part of row.data.parts ?? []) {
+        if (part.type === 'file') files.push(part)
+      }
+    }
+    return files
+  } catch {
+    return undefined
+  }
 }

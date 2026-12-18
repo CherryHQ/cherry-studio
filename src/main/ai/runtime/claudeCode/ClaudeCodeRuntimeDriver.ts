@@ -306,3 +306,14 @@ export class ClaudeCodeRuntimeDriver implements AgentSessionRuntimeDriver {
     void application.get('ClaudeCodeWarmQueryManager').prewarmAgentSession(sessionId)
   }
 }
+
+// Image-limit result attribution lives in `imageLimitAttribution` so the SDK
+// connection (which this driver extends) can call it without an import cycle;
+// re-exported here for existing regression coverage imports.
+export {
+  consumePendingImageCount,
+  consumePlacedImageCount,
+  normalizeResultImageLimitFailure,
+  restorePlacedImageInputs,
+  trackPlacedImageInput
+} from './imageLimitAttribution'

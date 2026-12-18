@@ -87,6 +87,11 @@ function QueuedFollowupRow({
       <div className="min-w-0 flex-1">
         {previewText ? <span className="line-clamp-2 text-sm text-foreground">{previewText}</span> : null}
         <DraftTokenChips item={item} hasText={Boolean(previewText)} />
+        {item.rejection ? (
+          <div className="text-destructive mt-1 text-xs">
+            {t('agent.image_limit_exceeded', { limit: item.rejection.limit, count: item.rejection.count })}
+          </div>
+        ) : null}
       </div>
       {item.editing && <Badge variant="secondary">{t('chat.input.followup_queue.editing')}</Badge>}
       <div className="text-muted-foreground flex shrink-0 items-center gap-0.5 opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100">

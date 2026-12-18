@@ -19,7 +19,7 @@ import { prepareDurableBranch } from '@main/ai/runtime/piDurable/durableContext'
 import { MessageDataSchema, type CherryMessagePart } from '@shared/data/types/message'
 
 import { applyNativeSubmissionResult, prepareNativeSubmission } from '../nativeSubmission'
-import { readSessionHistory } from '../sessionHistory'
+import { readHistoryFilePartsForImageLimit, readSessionHistory } from '../sessionHistory'
 
 const dbh = setupTestDatabase()
 let head: string
@@ -333,6 +333,122 @@ it('preserves native recovery when existing product history has a resume token',
   dbh.db.update(agentSessionMessageTable).set({ contextId: ctx.id }).where(eq(agentSessionMessageTable.id, head)).run()
   const current = save('user', [{ type: 'text', text: 'Continue' }])
   expect(await readSessionHistory('session', current.id)).toBeUndefined()
+})
+
+it('collects history file parts for pre-send image validation without the new row', () => {
+  const file = {
+    type: 'file',
+    url: 'file:///workspace/a.png',
+    filename: 'a.png',
+    mediaType: 'image/png'
+  } as unknown as CherryMessagePart
+  const withFile = save('user', [file])
+  const files = readHistoryFilePartsForImageLimit(dbh.db, 'session', withFile.id)
+  expect(files).toContainEqual(file)
+  // Native-anchored branches skip history (admitTurn validates fresh-send only).
+  const nativeCtx = prepareDurableBranch('session', withFile.id)
+  dbh.db
+    .update(agentSessionMessageTable)
+    .set({ contextId: nativeCtx.id })
+    .where(eq(agentSessionMessageTable.id, withFile.id))
+    .run()
+  expect(readHistoryFilePartsForImageLimit(dbh.db, 'session', withFile.id)).toBeUndefined()
+})
+
+it('counts retained workspace images in a pending-handoff replay for image validation (inv_bf464e67c6e19019)', async () => {
+  const png = (name: string) =>
+    ({
+      type: 'file',
+      url: `file:///workspace/${name}`,
+      filename: name,
+      mediaType: 'image/png'
+    }) as unknown as CherryMessagePart
+  const first = png('first.png')
+  const second = png('second.png')
+  const withFiles = save('user', [first, second])
+  const settled = save('assistant', [{ type: 'text', text: 'described' }])
+  // The durable context that owns the files carries a pending handoff whose
+  // cutoff is the settled head; production replay includes both PNGs.
+  const durable = prepareDurableBranch('session', settled.id)
+  dbh.db
+    .update(agentSessionMessageTable)
+    .set({ contextId: durable.id })
+    .where(eq(agentSessionMessageTable.id, withFiles.id))
+    .run()
+  const replay = await readSessionHistory('session', settled.id, durable.id, true)
+  expect(replay).toContainEqual(first)
+  expect(replay).toContainEqual(second)
+  // Same-runtime continuation reuses the handoff context: both files count.
+  expect(readHistoryFilePartsForImageLimit(dbh.db, 'session', settled.id, { runtimeKind: 'pi-durable' })).toEqual([
+    first,
+    second
+  ])
+  // Switching to Claude prepares a fresh pending-handoff context at connect,
+  // so the settled prefix replays there too instead of being suppressed.
+  expect(readHistoryFilePartsForImageLimit(dbh.db, 'session', settled.id, { runtimeKind: 'claude-code' })).toEqual([
+    first,
+    second
+  ])
+  // Without a runtime/context hint the legacy marker suppression applies.
+  expect(readHistoryFilePartsForImageLimit(dbh.db, 'session', settled.id)).toBeUndefined()
+})
+
+it('stops image-validation replay at the pending handoff cutoff', () => {
+  const png = (name: string) =>
+    ({
+      type: 'file',
+      url: `file:///workspace/${name}`,
+      filename: name,
+      mediaType: 'image/png'
+    }) as unknown as CherryMessagePart
+  const first = png('cutoff-first.png')
+  const second = png('after-cutoff.png')
+  const firstMessage = save('user', [first])
+  const durable = prepareDurableBranch('session', firstMessage.id)
+  dbh.db
+    .update(agentSessionMessageTable)
+    .set({ contextId: durable.id })
+    .where(eq(agentSessionMessageTable.id, firstMessage.id))
+    .run()
+  save('user', [second])
+  const settled = save('assistant', [{ type: 'text', text: 'described' }])
+  expect(readHistoryFilePartsForImageLimit(dbh.db, 'session', settled.id, { runtimeKind: 'pi-durable' })).toEqual([
+    first
+  ])
+  // The explicit reserved context (edit transactions) applies the same cutoff.
+  expect(readHistoryFilePartsForImageLimit(dbh.db, 'session', settled.id, { contextId: durable.id })).toEqual([first])
+})
+
+it('suppresses image-validation replay when the reusable context already submitted native input', async () => {
+  const png = {
+    type: 'file',
+    url: 'file:///workspace/native-owned.png',
+    filename: 'native-owned.png',
+    mediaType: 'image/png'
+  } as unknown as CherryMessagePart
+  save('user', [png])
+  const current = save('user', [{ type: 'text', text: 'Continue' }])
+  const context = prepareDurableBranch('session', current.id)
+  prepareNativeSubmission('session', current.id, context.id)
+  expect(await readSessionHistory('session', current.id, context.id)).toBeUndefined()
+  expect(
+    readHistoryFilePartsForImageLimit(dbh.db, 'session', current.id, { runtimeKind: 'pi-durable' })
+  ).toBeUndefined()
+  expect(readHistoryFilePartsForImageLimit(dbh.db, 'session', current.id, { contextId: context.id })).toBeUndefined()
+})
+
+it('excludes history files before the last /clear boundary from image validation', () => {
+  const file = {
+    type: 'file',
+    url: 'file:///workspace/before-clear.png',
+    filename: 'before-clear.png',
+    mediaType: 'image/png'
+  } as unknown as CherryMessagePart
+  save('user', [file])
+  const cleared = save('user', [{ type: 'data-clear' } as unknown as CherryMessagePart])
+  const after = save('user', [{ type: 'text', text: 'fresh start' }])
+  expect(readHistoryFilePartsForImageLimit(dbh.db, 'session', after.id)).toEqual([])
+  expect(readHistoryFilePartsForImageLimit(dbh.db, 'session', cleared.id)).toEqual([])
 })
 
 it.each(['pi-durable', 'claude-code'] as const)(
