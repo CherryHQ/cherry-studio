@@ -8998,7 +8998,7 @@ describe('AgentSessionRuntimeService', () => {
     const result: StreamDoneResult = {
       status: 'success',
       isTopicDone: true,
-      finalMessage: { id: 'assistant-1', role: 'assistant', parts: [] }
+      finalMessage: { id: 'assistant-1', role: 'assistant', parts: [{ type: 'text', text: 'done' }] }
     }
     await persistenceListener(handle).onDone(result)
 
@@ -9026,7 +9026,64 @@ describe('AgentSessionRuntimeService', () => {
       }),
       { publishDataChange: true }
     )
-    expect([...(mocks.saveMessage.mock.lastCall![0].partBody as MessagePartBody).parts()]).toEqual([])
+    expect([...(mocks.saveMessage.mock.lastCall![0].partBody as MessagePartBody).parts()]).toEqual([
+      { type: 'text', text: 'done' }
+    ])
+  })
+
+  it('exempts explicit /compact turns from empty-turn downgrade but downgrades normal and headless empty turns', async () => {
+    const service = new AgentSessionRuntimeService()
+    const compactHandle = service.beginTurn({
+      ...baseTurnInput,
+      userMessage: {
+        ...userMessage('user-compact'),
+        data: { parts: [{ type: 'text', text: '/compact focus on tests' }] }
+      }
+    })
+    const compactResult: StreamDoneResult = { status: 'success', isTopicDone: true, anchorMessageId: 'assistant-1' }
+    await persistenceListener(compactHandle).onDone(compactResult)
+    expect(compactResult.downgradedError).toBeUndefined()
+    expect(mocks.saveMessage).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        message: expect.objectContaining({ status: 'success' })
+      }),
+      expect.anything()
+    )
+
+    const headlessHandle = service.beginTurn({
+      ...baseTurnInput,
+      sessionId: 'session-2',
+      topicId: 'agent-session:session-2',
+      assistantMessageId: 'assistant-2',
+      headless: true,
+      userMessage: {
+        ...userMessage('user-headless'),
+        data: { parts: [{ type: 'text', text: '/compact' }] }
+      }
+    })
+    const headlessResult: StreamDoneResult = { status: 'success', isTopicDone: true, anchorMessageId: 'assistant-2' }
+    await persistenceListener(headlessHandle).onDone(headlessResult)
+    expect(headlessResult.downgradedError?.error).toMatchObject({ i18nKey: 'turn.no_content', errorSource: 'local' })
+    expect(mocks.saveMessage).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        message: expect.objectContaining({ status: 'error' })
+      }),
+      expect.anything()
+    )
+  })
+
+  it('advances markTurnTerminal on onError even when isTopicDone is false during chained handoff', () => {
+    const service = new AgentSessionRuntimeService()
+    const markTurnTerminalSpy = vi.spyOn(service, 'markTurnTerminal')
+    const handle = service.beginTurn({ ...baseTurnInput, userMessage: userMessage('user-1') })
+
+    void terminalListener(handle).onError({
+      status: 'error',
+      error: { name: 'TurnTerminalError', message: 'empty', stack: null, i18nKey: 'turn.no_content' },
+      isTopicDone: false
+    })
+
+    expect(markTurnTerminalSpy).toHaveBeenCalledWith('session-1', 'error', handle.turnId)
   })
 
   it('starts queued turns with runtime request metadata and assistant seed', async () => {
