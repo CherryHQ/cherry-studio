@@ -252,7 +252,7 @@ B.standard,10,880,80,3
 - AC11 — 短答不创建执行会话。新派工默认使用 Cherry Assistant，尊重明确指定且兼容的智能体，修订沿用原执行者。内部会话不能经普通入口直接读取、修改、分叉或列出。已关联的普通会话保留原输入入口。 (verification: main, renderer and Electron — session owner)
 - AC12 — 修订等待期间切换分支，再转交工作。投递不能落在无关分支，迟到结果只归旧版。取消旧请求不能误停独立活跃回合。 (verification: branch and cancellation integration — runtime owner)
 - AC13 — A 为 9,800 加运费 500，B 为 10,100 包邮，选择 B。只将运费改为 100 后选择 A。在双来源用例中揭示 40 元分歧并询问以何者为准，不下单。 (verification: fixed real-model fixtures — evaluation owner)
-- AC14 — 重现跨周末暂停与重启。重复回执仅结算一次，待执行事项不丢，过期单次投递不启动，下个有效时点只执行一次。 (verification: controlled clock and SQLite — scheduling owner)
+- AC14 — 重现跨周末暂停与重启。重复回执仅结算一次，待执行事项不丢，过期单次投递不启动，下个有效时点只执行一次。已无下次触发时间的一次性计划缺少可核实的运行依据时，不得显示已完成或自动重放。 (verification: controlled clock and SQLite — scheduling owner)
 - AC15 — 验证三种计划归属及两条计划向同一 PA 汇报。周一只读观察发现 A，周五新增 B，下次读取失败，随后出现 C。仅 B、C 各通知一次。初始化不提前向渠道发送、不推进正式游标、不写业务文件。删除计划后保留用户会话。 (verification: controlled clock, model and channels — scheduling owner)
 - AC16 — 执行会话撰写周报时，有可用资源的总管能在工作完成前按已提交事实回答进度。答复不含内部工具历史。 (verification: Electron and execution traces — interaction owner)
 - AC17 — 根请求剩三个名额时并发派出四项，至多三项成功。重放不重复扣减。超出项阻塞，其他项不回滚。 (verification: concurrent writes — coordination owner)
@@ -270,4 +270,4 @@ B.standard,10,880,80,3
 
 推理和审批可能延迟答复。P0 优先只在准入时生效，不保证固定响应时间。测量前台延迟、后台最长等待、额外模型调用、错误路由和漏报。固定任务每次只改变一个提示因素，权限检查仍须独立验证。
 
-桌面进程退出后无法本地执行。系统通知不能证明已送达。撤权不能抹去已读取的信息。存储、分支或提供商证据缺失时应明确说明。停用 PA 后停止新工作和计划触发，保留获准读取和在途结算。旧客户端不得暴露内部记录或恢复不兼容的作业。
+桌面进程退出后无法本地执行。系统通知不能证明已送达。撤权不能抹去已读取的信息。存储、分支或提供商证据缺失时应明确说明。停用 PA 后停止新工作和计划触发，保留获准读取和在途结算。支持既有资料库向前升级，保留普通任务、会话和待执行作业。普通桌面资料库可使用 PA 托管计划，权限检查不变。不支持旧版本直接打开升级后的资料库。回退时使用与目标版本兼容的独立备份。旧调度器可能在未执行工作时推进触发时间。返回新版后按受管运行记录核对，结果无法确认时如实提示，禁止自动重放。当前客户端仍须保护内部记录。

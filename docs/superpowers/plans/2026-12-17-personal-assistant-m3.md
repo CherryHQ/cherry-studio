@@ -194,8 +194,8 @@ expect(afterRemoval.sessionIds).toEqual(beforeRemoval.sessionIds)
 
 - [ ] **6.2** 运行 `pnpm test:main src/main/ai/agents/__tests__/paScheduleRecovery.test.ts`，证明普通恢复可能立即触发过去的 once，或将已移交 Job 当作工作完成。
 - [ ] **6.3** 暂停前保留旧游标，暂停期间阻止新领取与启动，含全局进入项目的工作。对因项目暂停而错过的时点保留原因，用户已禁用的计划不得自动入队。到期登记、领取和启动均重验当前授权，重复结算不重复发布。在 `detectAndDispatchOverdue` 和 `armSchedule` 注册计时器前先按旧游标记录 missed，不补跑。恢复只接续仍有效的已受理工作，过期规划不可再派工。
-- [ ] **6.4** `reconcileWithJobsTx` 不以 Job 终态或遗失推断受管执行。固定会话通过受管目标和结果引用定位，不写入待清理的 `runSessionId`。主线的 7 日运行会话与 180 日审计清理保护未结引用、有效观察和防重凭据。移除时从活动集合移出、停用触发并解除绑定，保留原会话与获准历史，避免 `deleteTaskWithSessions` 与级联删除。受管任务输入只有引用，普通处理器拒绝将其降级执行。对不能识别受管记录的旧客户端，验证现有数据库版本保护。不能保障时该能力不开放。
-- [ ] **6.5** 以旧版读库副本验证拒绝启动与可见性，再复跑 6.2 和 `pnpm test:main src/main/core/job/__tests__/JobManager.pause.test.ts`，验证跨清理期原文件可开、未知外发未重试，普通暂停恢复不变。
+- [ ] **6.4** `reconcileWithJobsTx` 不以 Job 终态或遗失推断受管执行。固定会话通过受管目标和结果引用定位，不写入待清理的 `runSessionId`。主线的 7 日运行会话与 180 日审计清理保护未结引用、有效观察和防重凭据。移除时从活动集合移出、停用触发并解除绑定，保留原会话与获准历史，避免 `deleteTaskWithSessions` 与级联删除。受管任务输入只有引用，普通处理器拒绝将其降级执行。普通桌面资料库可用，仍按来源、权限和绑定校验。仅按可核实的自然运行或漏跑记录判断已耗尽的一次性计划。单有 lastRun 且 nextRun 为空时不能推断已完成，不自动重放。
+- [ ] **6.5** 用已有普通任务、会话和待执行作业的旧库验证向前升级。模拟旧调度器只推进触发时间，验证新版不误报完成或自动补发，并覆盖手动执行、初始化、时区编辑和真正的时点变更。复跑 6.2 和 `pnpm test:main src/main/core/job/__tests__/JobManager.pause.test.ts`，验证跨清理期原文件可开、未知外发未重试，普通暂停恢复不变。
 - [ ] **6.6** 提交 `git commit -S --signoff -m "fix(pa-schedules): recover accepted work without replaying missed runs"`。
 
 ### Task 7 — 计划卡及桌面验收
@@ -226,4 +226,4 @@ expect(openedReports).toEqual(['B', 'C'])
 
 ## AC 覆盖与交接
 
-任务 1–3 核对 AC2、AC3、AC6、AC7、AC17、AC22 的定时路径，任务 4–7 核对 AC9、AC10、AC14、AC15、AC16、AC19、AC25 的观察、恢复、权限和公开交付。M4A 复用任务 7 的项目过滤与卡片。真实模型、受控渠道、旧客户端及桌面重启缺少证据时，保留对应验收缺口。错误外发、误删会话、重复启动或越权读取均阻止开放。
+任务 1–3 核对 AC2、AC3、AC6、AC7、AC17、AC22 的定时路径，任务 4–7 核对 AC9、AC10、AC14、AC15、AC16、AC19、AC25 的观察、恢复、权限和公开交付。M4A 复用任务 7 的项目过滤与卡片。真实模型、受控渠道、已有库升级及桌面重启缺少证据时，保留对应验收缺口。错误外发、误删会话、重复启动或越权读取均阻止开放。

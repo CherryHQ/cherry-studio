@@ -43,6 +43,17 @@ flowchart LR
 | [普通会话过滤](https://github.com/CherryHQ/cherry-studio/blob/0ee5fb39490cc656a638ffd8f96f22c59055009d/src/main/data/services/AgentSessionService.ts#L91-L97) 会列出复用计划的绑定会话，[共享工作区](https://github.com/CherryHQ/cherry-studio/blob/0ee5fb39490cc656a638ffd8f96f22c59055009d/src/main/data/services/AgentSessionService.ts#L484-L513) 能供多个根会话引用 | 保留普通计划的原可见性，用实际工作位置创建会话 | 单独判断 PA 创建用途。共享引用无法替代项目目录生命周期与删除保护 |
 | [运行审计](https://github.com/CherryHQ/cherry-studio/blob/0ee5fb39490cc656a638ffd8f96f22c59055009d/src/main/data/services/AgentTaskRunService.ts#L244-L269)和[执行分叉](https://github.com/CherryHQ/cherry-studio/blob/0ee5fb39490cc656a638ffd8f96f22c59055009d/src/main/ai/agents/taskRunSession.ts#L35-L70)均已存在 | 复用 `agent_task_run`、现有 Job 和调度表，优先把“到期实例”落实为审计约束 | 普通审计尽力写入，重叠可能合并。PA 必须可靠登记、固定目标并按真实完成结算。[原有报告中继](https://github.com/CherryHQ/cherry-studio/blob/0ee5fb39490cc656a638ffd8f96f22c59055009d/src/main/ai/agents/runAgentTask.ts#L355-L379)不得绕过条件交付 |
 
+## 外部依赖边界
+
+2026-12-18 在 [main · f551b099bc](https://github.com/CherryHQ/cherry-studio/commit/f551b099bc530cc3062c0fd7ad9bad924f43bac9) 核对了下列接口。发布以主线实际可用的能力为准。每次接入新的上游行为，都需要验证原有委派、可见性和交付路径。
+
+| 领域 | 本期处理 | 上游合入后再验证 |
+| --- | --- | --- |
+| 定时任务 | 复用 [运行审计](https://github.com/CherryHQ/cherry-studio/pull/27956)、[报告投递](https://github.com/CherryHQ/cherry-studio/pull/27961) 和 [任务会话关系](https://github.com/CherryHQ/cherry-studio/pull/28234)。一个普通会话可绑定多个任务，解绑后保留的交付历史不占用执行目标。普通任务的结果、计数和报告不得混入 PA 内部运行 | 新的普通任务查询与执行路径也要覆盖隐私、原目标及唯一交付。PA 计划可共享汇报目标，独占执行目标仍按实际授权核验 |
+| 记忆 | [共享记忆方案](https://github.com/CherryHQ/cherry-studio/pull/23035) 已合入。保留现有设置与显式交接，首版不自行建共享记忆库 | [存储](https://github.com/CherryHQ/cherry-studio/pull/23083)、[访问控制](https://github.com/CherryHQ/cherry-studio/pull/23087) 与 [运行时注入](https://github.com/CherryHQ/cherry-studio/pull/23093) 可用后验证用户偏好、项目隔离和撤权 |
+| 会话 | 同会话沿用 Pi 原生 Steer 和显式下一轮。跨会话以现有 Delivery 递交独立请求。使用 [主线忙闲判断](https://github.com/CherryHQ/cherry-studio/pull/26596) 和固定的会话标识 | [跨会话 Steer 提案](https://github.com/CherryHQ/cherry-studio/pull/24545) 和 [统一会话模型](https://github.com/CherryHQ/cherry-studio/pull/27166) 不阻塞首版。以后适配需验证重复接纳、绑定迁移和权限边界 |
+| 工作区 | 复用 [工作区创建](https://github.com/CherryHQ/cherry-studio/pull/28553) 和已有 Git 工作树服务。每次执行只解析一个工作目录 | [多目录](https://github.com/CherryHQ/cherry-studio/pull/21520) 与 M4B 共用一套目录来源。先确定目录授权语义，再接入显式材料选择与撤销；M4A 不依赖它 |
+
 ## 跨阶段接口
 
 | 事实 | 首次负责 | 后续使用与不可破坏的约束 |
@@ -79,7 +90,7 @@ flowchart LR
 | AC11 | M1.1–2、M1.4、M1.7–8 | 短答、指定与默认执行者、内部隐藏和普通入口保留 |
 | AC12 | M1.4、M2.3、M2.5 | 切分支、正式转交、晚到回执与定向取消不串写 |
 | AC13 | M2.7 | 只改运费即翻转选择，40 元冲突可追到原件，外部下单为零 |
-| AC14 | M2.5、M3.6–7 | 跨周末暂停、错过周期、过期单次和按原时点恢复 |
+| AC14 | M2.5、M3.6–7 | 跨周末暂停、错过周期、过期单次、原时点恢复与缺失运行记录时的明确提示 |
 | AC15 | M3.1–7 | 三种归属、同一收件人、只读初始化、变化监控与移除计划保留源会话 |
 | AC16 | M1.3、M1.8、M3.7 | 资源可用时后台未完成即可答进度，不展示内部工具历史 |
 | AC17 | M2.3、M3.3 | 三份剩余额度竞争四项，只受理三项，重放不重复扣减 |
