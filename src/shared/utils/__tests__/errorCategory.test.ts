@@ -118,9 +118,17 @@ describe('classifyErrorCategory HTTP 400', () => {
     'Failed to parse request body',
     'API Error: 400 {"error":{"message":"Failed to parse request body"}}',
     'We could not parse the JSON body of your request.',
-    'request failed to parse'
+    'request failed to parse',
+    'cherry-gateway API error (400): {"error":{"message":"Invalid responses request","type":"invalid_request_error","details":{"formErrors":[],"fieldErrors":{"max_output_tokens":["Too big: expected number to be <=1000000"]}},"code":"bad_request"}}'
   ])('classifies a request-body rejection as a request failure: %s', (text) => {
     expect(classifyErrorCategory({ status: 400, text })).toBe('bad_request')
+  })
+
+  it('recovers a cherry-gateway 400 Invalid responses request from status-less text', () => {
+    const text =
+      'cherry-gateway API error (400): {"error":{"message":"Invalid responses request","type":"invalid_request_error","details":{"formErrors":[],"fieldErrors":{"max_output_tokens":["Too big: expected number to be <=1000000"]}},"code":"bad_request"}}'
+    expect(extractProviderRequestStatus(text)).toBe(400)
+    expect(classifyErrorCategory({ text })).toBe('bad_request')
   })
 
   // #24238: the provider's validation error type identifies a rejected request when no

@@ -53,7 +53,7 @@ export function extractHttpStatus(text: string): number | undefined {
 
 /** Recover only a provider-request 400 prefix, never a status mentioned inside its diagnostic. */
 export function extractProviderRequestStatus(text: string): 400 | undefined {
-  return /^\s*(?:400:|HTTP(?:\/\d+(?:\.\d+)?)?\s+400\b|API Error:\s*400\b|Error code:\s*400(?=\s|:|$)|(?:Request rejected|API error) \(400\))/i.test(
+  return /^\s*(?:400:|HTTP(?:\/\d+(?:\.\d+)?)?\s+400\b|API Error:\s*400\b|Error code:\s*400(?=\s|:|$)|(?:cherry-gateway\s+)?(?:Request rejected|API error) \(400\))/i.test(
     text
   )
     ? 400
@@ -893,7 +893,7 @@ export function classifyErrorCategory({ text, codes, status, finishReason }: Err
     msg.includes('unexpected token') ||
     msg.includes('failed to process successful response') ||
     msg.includes('api returned an empty or malformed response') ||
-    msg.includes('invalid response') ||
+    /\binvalid response\b(?!\s+request\b)/.test(msg) ||
     msg.includes('parse error') ||
     (!requestParseFailure && msg.includes('failed to parse')) ||
     msg.includes('json parse') ||

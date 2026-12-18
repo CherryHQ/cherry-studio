@@ -84,8 +84,7 @@ function providerPayloadText(value: unknown): string {
 
 function validationIssueText(...containers: Array<Record<string, unknown> | null>): string {
   for (const container of containers) {
-    if (!Array.isArray(container?.issues)) continue
-    for (const issue of container.issues) {
+    for (const issue of Array.isArray(container?.issues) ? container.issues : []) {
       if (!issue || typeof issue !== 'object' || Array.isArray(issue)) continue
       const issueMessage = providerPayloadText(issue.message)
       if (!issueMessage) continue
@@ -102,6 +101,24 @@ function validationIssueText(...containers: Array<Record<string, unknown> | null
       const combined = pathText ? `${pathText}: ${issueMessage}` : issueMessage
       const safeText = providerPayloadText(combined)
       if (safeText) return safeText
+    }
+    const details =
+      container?.details && typeof container.details === 'object' && !Array.isArray(container.details)
+        ? (container.details as Record<string, unknown>)
+        : null
+    const fieldErrors = details?.fieldErrors ?? container?.fieldErrors
+    if (fieldErrors && typeof fieldErrors === 'object' && !Array.isArray(fieldErrors)) {
+      for (const [rawKey, entries] of Object.entries(fieldErrors)) {
+        if (!Array.isArray(entries)) continue
+        const pathText = providerPayloadText(rawKey.trim())
+        for (const entry of entries) {
+          const issueMessage = providerPayloadText(entry)
+          if (!issueMessage) continue
+          const combined = pathText ? `${pathText}: ${issueMessage}` : issueMessage
+          const safeText = providerPayloadText(combined)
+          if (safeText) return safeText
+        }
+      }
     }
   }
   return ''
@@ -221,7 +238,7 @@ function providerErrorCodes(value: unknown, decodeDepth = 0): string {
 
 const CLAUDE_CODE_REJECTION_PREFIX = /^API Error: Request rejected \(\d{3}\) \u00b7 /
 const HTTP_STATUS_JSON_PREFIX =
-  /^(?:(?:Compaction failed:\s*)?Summarization failed:\s*[45]\d{2}:?\s+|API Error:\s*[45]\d{2}\s+|[45]\d{2}:\s*)/i
+  /^(?:(?:Compaction failed:\s*)?Summarization failed:\s*[45]\d{2}:?\s+|(?:cherry-gateway\s+)?API Error(?:\s*\([45]\d{2}\):?|\s*:\s*[45]\d{2})\s+|[45]\d{2}:\s*)/i
 
 /** Drops the `API Error: Request rejected (429) · ` prefix Claude Code puts before a provider's own rejection text. */
 export function stripClaudeCodeRejectionPrefix(text: string): string {

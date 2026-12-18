@@ -958,4 +958,18 @@ describe('compaction summarization 400 issues diagnostics (#26256)', () => {
     const plainText = 'Compaction failed: Summarization failed: 400 Bad Request'
     expect(getSafeProviderErrorMessage({ message: plainText })).toBe(plainText)
   })
+
+  it('extracts flattened fieldErrors from a cherry-gateway 400 Responses rejection', () => {
+    const message =
+      'cherry-gateway API error (400): ' +
+      JSON.stringify({
+        error: {
+          message: 'Invalid responses request',
+          type: 'invalid_request_error',
+          details: { formErrors: [], fieldErrors: { max_output_tokens: ['Too big: expected number to be <=1000000'] } },
+          code: 'bad_request'
+        }
+      })
+    expect(getSafeProviderErrorMessage({ message })).toBe('max_output_tokens: Too big: expected number to be <=1000000')
+  })
 })

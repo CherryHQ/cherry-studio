@@ -287,6 +287,9 @@ describe('redactSecretText', () => {
   it('does not redact benign English words containing stem letters', () => {
     const message = 'tests PASSED = 42, MONKEY = enabled'
     expect(redactSecretText(message)).toBe(message)
+    expect(redactSecretText('max_output_tokens: Too big: expected number to be <=1000000')).toBe(
+      'max_output_tokens: Too big: expected number to be <=1000000'
+    )
   })
 
   it('fully redacts a multiline TOML triple-quoted secret', () => {
