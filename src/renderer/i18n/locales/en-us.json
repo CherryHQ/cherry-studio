@@ -373,6 +373,8 @@
   "agent.right_pane.info.workflows": "Workflows",
   "agent.right_pane.overview.in_progress": "In progress",
   "agent.right_pane.overview.pending": "Pending",
+  "agent.right_pane.overview.quota_resets_in": "Resets in {{duration}}",
+  "agent.right_pane.overview.quota_resetting_soon": "Resetting soon",
   "agent.right_pane.overview.quota_weekly": "7d",
   "agent.right_pane.overview.show_all": "Show all",
   "agent.right_pane.overview.show_less": "Show less",

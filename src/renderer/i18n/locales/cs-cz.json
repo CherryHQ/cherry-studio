@@ -373,6 +373,8 @@
   "agent.right_pane.info.workflows": "Pracovní postupy",
   "agent.right_pane.overview.in_progress": "Probíhá",
   "agent.right_pane.overview.pending": "Čeká",
+  "agent.right_pane.overview.quota_resets_in": "Obnoví se za {{duration}}",
+  "agent.right_pane.overview.quota_resetting_soon": "Brzy se obnoví",
   "agent.right_pane.overview.quota_weekly": "Týd.",
   "agent.right_pane.overview.show_all": "Zobrazit vše",
   "agent.right_pane.overview.show_less": "Zobrazit méně",
