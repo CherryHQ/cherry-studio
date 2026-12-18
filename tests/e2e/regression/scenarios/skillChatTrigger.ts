@@ -82,7 +82,8 @@ export async function skillChatTrigger(app: RegressionApp, page: Page, testInfo:
     .last()
   const openSampleSkill = async () => {
     const library = await openSkillsLibrary(page)
-    const searchInput = library.getByRole('textbox', { name: 'Search skills', exact: true })
+    await library.getByRole('button', { name: 'Search', exact: true }).click()
+    const searchInput = library.getByRole('searchbox', { name: 'Search', exact: true })
     await expect(searchInput).toBeVisible()
     await searchInput.fill('skill-sample')
     await library.getByRole('tabpanel').getByRole('button', { name: 'skill-sample', exact: true }).click()

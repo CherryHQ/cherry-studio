@@ -121,7 +121,7 @@ async function catalog(page: Page, name: string) {
   const view = page.locator('[data-ui~="agent.view"]').filter({ visible: true }).first()
   await openConversationListOptions(view)
   await page.getByRole('menuitem', { name: 'Manage Agents', exact: true }).click()
-  const card = page.locator('[data-ui~="extensions.view"]:visible').getByRole('button', { name, exact: true })
+  const card = view.locator('[data-chat-app-shell-center]:visible').getByRole('button', { name, exact: true })
   await expect(card).toBeVisible()
   return card
 }
