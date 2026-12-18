@@ -197,7 +197,7 @@ function SkillAddActions({
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
-        <Button variant={isSettings ? 'outline' : 'default'} size="sm" className={cn('shrink-0', isSettings && 'h-8')}>
+        <Button variant="default" size="sm" className={cn('shrink-0', isSettings && 'h-8')}>
           <Plus size={12} className="lucide-custom" />
           <span>{t(isSettings ? 'common.add' : 'library.skill_add.add')}</span>
           <ChevronDown size={12} className="text-primary-foreground" />
@@ -400,7 +400,7 @@ export const ResourceGrid: FC<Props> = ({
       />
     ) : (
       <Button
-        variant={isSettings ? 'outline' : 'default'}
+        variant="default"
         size="sm"
         onClick={() => onCreate(activeResourceType)}
         className={cn('shrink-0', isSettings && 'h-8 gap-1.5')}>
