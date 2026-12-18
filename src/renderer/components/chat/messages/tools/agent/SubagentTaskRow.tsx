@@ -1,4 +1,4 @@
-import { Check, ChevronRight, Circle, CircleStop, Loader2, TriangleAlert } from 'lucide-react'
+import { CheckCircle2, ChevronRight, Circle, CircleStop, Loader2, TriangleAlert } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 
 import type { CanonicalToolCall } from '@cherrystudio/agent-runtime/tools'
@@ -6,7 +6,7 @@ import { Button, Tooltip } from '@cherrystudio/ui'
 import { cn } from '@renderer/utils/style'
 
 import { PlaceholderShimmerText } from '../../blocks/PlaceholderShimmerText'
-import { useOptionalIsAgentToolFlowActive } from '../../MessageListProvider'
+import { useOptionalIsAgentToolFlowActive, useOptionalMessageListMeta } from '../../MessageListProvider'
 import type { ToolInput } from '../shared/agentToolTypes'
 import type { ToolStatus } from '../shared/GenericTools'
 
@@ -34,17 +34,30 @@ export function SubagentTaskRow({
 }: SubagentTaskRowProps) {
   const { t } = useTranslation()
   const isToolFlowActive = useOptionalIsAgentToolFlowActive()
+  const listMeta = useOptionalMessageListMeta()
   const isSelected = selected ?? (toolCallId ? (isToolFlowActive?.(toolCallId) ?? false) : false)
   const requestedModel =
     (canonicalTool?.kind === 'subagent' ? canonicalTool.model?.trim() : undefined) ||
     (input && typeof input === 'object' && 'model' in input && typeof input.model === 'string'
       ? input.model.trim()
       : '')
+  const modelBadgeLabel = requestedModel
+    ? t('message.tools.subagent.requestedModel', { model: requestedModel })
+    : listMeta?.activeModelLabel
+  const subagentBadgeIcon = listMeta?.subagentBadgeIcon
   const running = status === 'streaming' || status === 'invoking'
   const stopped = status === 'cancelled'
   const failed = hasError || status === 'error'
   const working = !failed && !stopped && (running || status === 'pending')
-  const Icon = failed ? TriangleAlert : working ? Loader2 : status === 'done' ? Check : stopped ? CircleStop : Circle
+  const Icon = failed
+    ? TriangleAlert
+    : working
+      ? Loader2
+      : status === 'done'
+        ? CheckCircle2
+        : stopped
+          ? CircleStop
+          : Circle
   const label = canonicalTool?.turnEnded
     ? t('local_agents.tool_result_unknown')
     : failed
@@ -64,27 +77,40 @@ export function SubagentTaskRow({
         aria-pressed={isSelected}
         onClick={onOpenFlow}
         className={cn(
-          'h-8 w-full justify-start gap-2 rounded-md px-2 text-sm font-normal',
+          'h-8 w-full justify-start gap-2 rounded-lg px-2 text-sm font-normal hover:bg-accent/70',
           (working || stopped) && 'text-muted-foreground',
           isSelected && 'bg-accent'
         )}>
         <span
           className={cn(
             'flex shrink-0 items-center',
-            failed ? 'text-error' : status === 'done' ? 'text-success' : 'text-muted-foreground'
+            failed
+              ? 'text-error'
+              : working
+                ? 'text-info'
+                : status === 'done'
+                  ? 'text-muted-foreground/75'
+                  : 'text-muted-foreground'
           )}>
           <Icon aria-hidden="true" className={cn('size-3.5', working && 'motion-safe:animate-spin')} />
         </span>
+        {subagentBadgeIcon ? (
+          <span className="flex shrink-0 items-center" data-testid="inline-subagent-agent-logo" aria-hidden="true">
+            {subagentBadgeIcon}
+          </span>
+        ) : null}
         {working ? (
-          <PlaceholderShimmerText className="min-w-0 flex-1 truncate text-left text-muted-foreground">
+          <PlaceholderShimmerText className="min-w-0 flex-1 truncate text-left text-[13px] font-medium text-muted-foreground">
             {title}
           </PlaceholderShimmerText>
         ) : (
-          <span className="min-w-0 flex-1 truncate text-left">{title}</span>
+          <span className="min-w-0 flex-1 truncate text-left text-[13px] font-medium text-foreground">{title}</span>
         )}
-        {requestedModel && (
-          <span className="max-w-[55%] truncate text-xs text-muted-foreground" title={requestedModel}>
-            {t('message.tools.subagent.requestedModel', { model: requestedModel })}
+        {modelBadgeLabel && (
+          <span
+            className="inline-flex max-w-[160px] shrink-0 items-center truncate rounded-md bg-muted px-1.5 py-0.5 text-[11px] font-medium leading-4 text-muted-foreground"
+            title={requestedModel || modelBadgeLabel}>
+            {modelBadgeLabel}
           </span>
         )}
         {status === 'done' && !failed && !canonicalTool?.turnEnded ? (
@@ -98,7 +124,7 @@ export function SubagentTaskRow({
             {label}
           </span>
         )}
-        <ChevronRight aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
+        <ChevronRight aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground/70" />
       </Button>
     </Tooltip>
   )

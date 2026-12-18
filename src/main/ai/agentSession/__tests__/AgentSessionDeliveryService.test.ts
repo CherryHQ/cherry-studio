@@ -489,7 +489,61 @@ describe('AgentSessionDeliveryService', () => {
     await service.drainInFlight({ timeoutMs: 100 })
 
     expect(mocks.getSubscribedChannels).not.toHaveBeenCalled()
+    expect(mocks.validateDispatch).toHaveBeenCalledWith(
+      expect.objectContaining({ headless: true, agentDeliveryMessage: accepted })
+    )
     expect(mocks.send).toHaveBeenCalledWith(expect.objectContaining({ listeners: [] }))
+  })
+
+  it('keeps inline subagent reply callbacks interactive so the main agent can delegate rework rounds', async () => {
+    const service = new AgentSessionDeliveryService()
+    await service._doInit()
+    const subagentReply = {
+      ...accepted,
+      delivery: {
+        ...accepted.delivery,
+        delegation: true as const,
+        inReplyTo: 'req-round-1'
+      }
+    }
+    mocks.getMessage.mockReturnValue(subagentReply)
+    mocks.listAccepted.mockReturnValueOnce([subagentReply]).mockReturnValue([])
+
+    service.kick('target')
+    await service.drainInFlight({ timeoutMs: 100 })
+
+    expect(mocks.validateDispatch).toHaveBeenCalledWith(
+      expect.objectContaining({ headless: false, agentDeliveryMessage: subagentReply })
+    )
+    expect(mocks.send).toHaveBeenCalledOnce()
+  })
+
+  it('dispatches delegated subagent tasks interactively with requested reasoning effort so tool approvals route to arbitration', async () => {
+    const service = new AgentSessionDeliveryService()
+    await service._doInit()
+    const delegatedTask = {
+      ...accepted,
+      delivery: {
+        ...accepted.delivery,
+        delegation: true as const,
+        inReplyTo: null,
+        reasoningEffort: 'high' as const
+      }
+    }
+    mocks.getMessage.mockReturnValue(delegatedTask)
+    mocks.listAccepted.mockReturnValueOnce([delegatedTask]).mockReturnValue([])
+
+    service.kick('target')
+    await service.drainInFlight({ timeoutMs: 100 })
+
+    expect(mocks.validateDispatch).toHaveBeenCalledWith(
+      expect.objectContaining({
+        headless: false,
+        reasoningEffort: 'high',
+        agentDeliveryMessage: delegatedTask
+      })
+    )
+    expect(mocks.send).toHaveBeenCalledOnce()
   })
 
   it('starts a native CLI delivery without treating its runtime identity as a configured model', async () => {

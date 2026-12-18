@@ -5,11 +5,28 @@ import { useTranslation } from 'react-i18next'
 import { Button } from '@cherrystudio/ui'
 import { useMessageParts, useMessagePartsScopeId } from '@renderer/components/chat/messages/blocks/MessagePartsContext'
 import { useMessageListActions } from '@renderer/components/chat/messages/MessageListProvider'
+import { collectSubagentIdentifiersFromPart } from '@renderer/components/chat/messages/tools/toolResponse'
 import HorizontalScrollContainer from '@renderer/components/HorizontalScrollContainer'
 import { useAgentSessionBackgroundTasks } from '@renderer/hooks/agent/useAgentSessionBackgroundTasks'
+import type { CherryMessagePart } from '@shared/data/types/message'
 
 interface Props {
   sessionId: string
+}
+
+function isSubagentAnchoredInParts(
+  parts: readonly CherryMessagePart[],
+  task: { id: string; type: string; toolCallId?: string }
+): boolean {
+  if (task.type !== 'subagent' && task.type !== 'local_agent') return false
+  return parts.some((part) => {
+    if (part.type === 'data-agent-task-event') {
+      return part.data.taskId === task.id && Boolean(part.data.toolUseId)
+    }
+    if (!isToolUIPart(part)) return false
+    if (task.toolCallId && part.toolCallId === task.toolCallId) return true
+    return collectSubagentIdentifiersFromPart(part).includes(task.id)
+  })
 }
 
 export default function AgentSessionBackgroundTasks({ sessionId }: Props) {
@@ -18,15 +35,7 @@ export default function AgentSessionBackgroundTasks({ sessionId }: Props) {
   const tasks = useAgentSessionBackgroundTasks(sessionId)
   const messageId = useMessagePartsScopeId()
   const parts = useMessageParts(messageId ?? '')
-  const backgroundTasks = tasks.filter(
-    (task) =>
-      !(
-        openAgentToolFlow &&
-        (task.type === 'subagent' || task.type === 'local_agent') &&
-        task.toolCallId &&
-        parts.some((part) => isToolUIPart(part) && part.toolCallId === task.toolCallId)
-      )
-  )
+  const backgroundTasks = tasks.filter((task) => !(openAgentToolFlow && isSubagentAnchoredInParts(parts, task)))
 
   if (backgroundTasks.length === 0) return null
 
@@ -46,7 +55,7 @@ export default function AgentSessionBackgroundTasks({ sessionId }: Props) {
               {isWorkflow ? (
                 <Workflow aria-hidden="true" size={12} className="shrink-0" />
               ) : (
-                <Loader2 aria-hidden="true" size={12} className="shrink-0 animate-spin" />
+                <Loader2 aria-hidden="true" size={12} className="shrink-0 animate-spin text-info" />
               )}
               <span className="max-w-60 truncate">{task.description}</span>
             </>
@@ -57,7 +66,7 @@ export default function AgentSessionBackgroundTasks({ sessionId }: Props) {
               key={task.id}
               type="button"
               variant="ghost"
-              className="h-auto min-w-0 shrink-0 gap-1.5 rounded-[12px] bg-muted/40 px-2 py-1.5 text-xs font-normal text-muted-foreground hover:bg-muted hover:text-foreground"
+              className="h-auto min-w-0 shrink-0 gap-1.5 rounded-lg border border-border-subtle bg-muted/30 px-2.5 py-1 text-xs font-medium text-muted-foreground hover:bg-accent hover:text-foreground"
               onClick={() =>
                 openAgentToolFlow({
                   toolCallId,
@@ -69,7 +78,7 @@ export default function AgentSessionBackgroundTasks({ sessionId }: Props) {
           ) : (
             <div
               key={task.id}
-              className="flex min-w-0 shrink-0 items-center gap-1.5 rounded-[12px] bg-muted/40 px-2 py-1.5 text-xs text-muted-foreground">
+              className="flex min-w-0 shrink-0 items-center gap-1.5 rounded-lg border border-border-subtle bg-muted/30 px-2.5 py-1 text-xs font-medium text-muted-foreground">
               {content}
             </div>
           )

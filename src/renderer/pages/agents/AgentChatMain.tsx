@@ -28,6 +28,7 @@ interface AgentChatMainProps {
   messages: CherryUIMessage[]
   historyActions?: Readonly<Record<string, AgentSessionHistoryActions | undefined>>
   activeAgent: GetAgentResponse | undefined
+  activeModelLabel?: string
   partsByMessageId: MessagePartRows
   streamingLayers: MessageStreamingLayers
   optimisticAskUserQuestionInputsByToolCallId: Record<string, unknown>
@@ -57,6 +58,7 @@ export default function AgentChatMain({
   messages,
   historyActions,
   activeAgent,
+  activeModelLabel,
   partsByMessageId,
   streamingLayers,
   optimisticAskUserQuestionInputsByToolCallId,
@@ -97,6 +99,7 @@ export default function AgentChatMain({
           messages={messages}
           historyActions={historyActions}
           activeAgent={activeAgent}
+          activeModelLabel={activeModelLabel}
           partsByMessageId={partsByMessageId}
           streamingLayers={streamingLayers}
           optimisticAskUserQuestionInputsByToolCallId={optimisticAskUserQuestionInputsByToolCallId}

@@ -340,4 +340,42 @@ describe('MessageHeader', () => {
       query: { sessionId: 'session-source' }
     })
   })
+
+  it('renders subagent delegation replies with the sender agent avatar and name inline', () => {
+    providerState.meta = {
+      userProfile: { name: 'Current User', avatar: '🧑' },
+      authorProfiles: new Map([
+        ['sub-agent', { id: 'sub-agent', name: 'Google Antigravity', avatarIcon: <span data-testid="subagent-icon" /> }]
+      ])
+    }
+
+    render(
+      <MessageHeader
+        message={createMessage('user', {
+          delivery: {
+            version: 1,
+            delegation: true,
+            sender: { agentId: 'sub-agent', sessionId: 'sub-session' },
+            receiver: { agentId: 'main-agent', sessionId: 'main-session' },
+            senderSnapshot: { agentName: 'Google Antigravity', sessionName: 'Subtask' },
+            receiverSnapshot: { agentName: 'OpenCode', sessionName: 'Main' },
+            replyPolicy: 'none',
+            turnRef: null,
+            sourceMessageId: 'msg-sub-1',
+            outcome: 'success',
+            error: null,
+            statusAt: '2026-06-06T00:00:01.000Z',
+            status: 'consumed',
+            inReplyTo: 'req-1'
+          }
+        })}
+      />
+    )
+
+    expect(screen.getByText('Google Antigravity')).toBeVisible()
+    expect(screen.getByText('agent.toolPermission.subagent')).toBeInTheDocument()
+    expect(screen.getByTestId('subagent-icon')).toBeInTheDocument()
+    expect(screen.queryByTestId('agent-session-delivery-badge')).not.toBeInTheDocument()
+    expect(screen.queryByText('Current User')).not.toBeInTheDocument()
+  })
 })

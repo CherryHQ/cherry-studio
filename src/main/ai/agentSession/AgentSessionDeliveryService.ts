@@ -6,12 +6,19 @@ import type { CreateAgentSessionInput } from '@data/services/AgentSessionService
 import { loggerService } from '@logger'
 import { isAgentSessionWorkspaceError } from '@main/ai/runtime/agentSessionWorkspace'
 import { BaseService, DependsOn, type Disposable, Injectable, Phase, ServicePhase } from '@main/core/lifecycle'
-import type { AgentSessionScheduledRun, DeliveryPayload } from '@shared/ai/agentSessionDelivery'
+import type {
+  AgentSessionDeliveryApprovalReview,
+  AgentSessionScheduledRun,
+  DeliveryPayload
+} from '@shared/ai/agentSessionDelivery'
 import { buildAgentSessionTopicId } from '@shared/ai/agentSessionTopic'
+import type { LocalAgentModelSelection } from '@shared/ai/localAgent'
 import { ErrorCode, isDataApiError } from '@shared/data/api/errors'
 import type { AgentPermissionMode } from '@shared/data/api/schemas/agents'
 import type { AgentSessionMessageEntity } from '@shared/data/api/schemas/agentSessionMessages'
 import type { AgentSessionEntity } from '@shared/data/api/schemas/agentSessions'
+import type { UniqueModelId } from '@shared/data/types/model'
+import type { ReasoningEffortOption } from '@shared/types/aiSdk'
 
 import {
   agentChatContextProvider,
@@ -45,6 +52,7 @@ class AgentSessionDeliverySubscriber implements StreamListener {
 }
 
 export type AcceptSessionDeliveryInput = {
+  delegation?: true
   senderAgentId: string
   senderSessionId: string
   receiverSessionId: string
@@ -53,6 +61,7 @@ export type AcceptSessionDeliveryInput = {
   autoApproveHeadlessTools?: boolean
   readonlyEventTurn?: boolean
   permissionModeOverride?: AgentPermissionMode
+  approvalReview?: AgentSessionDeliveryApprovalReview
   beforePersist?: (tx: DbOrTx) => void
   onPersist?: (tx: DbOrTx, message: AgentSessionMessageEntity) => void
   /** Marks a scheduled task run's report; its relay turn streams to the task's channels. */
@@ -67,6 +76,9 @@ export type CreateSessionDeliveryInput = {
   sessionName: string
   workspace: CreateAgentSessionInput['workspace']
   environmentId?: string | null
+  model?: UniqueModelId | null
+  localModel?: LocalAgentModelSelection | null
+  reasoningEffort?: ReasoningEffortOption
   replyPolicy?: 'none' | 'completion'
   scheduledRun?: AgentSessionScheduledRun
 } & DeliveryPayload
@@ -291,13 +303,15 @@ export class AgentSessionDeliveryService extends BaseService {
       }
       if (current.delivery?.status !== 'accepted') return
 
+      const isDelegationTurn = Boolean(current.delivery?.delegation)
       let validated
       try {
         validated = await agentChatContextProvider.validateDispatch({
           trigger: 'submit-message',
           topicId,
           userMessageParts: current.data.parts ?? [],
-          headless: true,
+          headless: !isDelegationTurn,
+          ...(current.delivery?.reasoningEffort ? { reasoningEffort: current.delivery.reasoningEffort } : {}),
           agentDeliveryMessage: current
         })
       } catch (error) {
@@ -466,6 +480,9 @@ export class AgentSessionDeliveryService extends BaseService {
                 message: error instanceof Error ? error.message : 'Internal Session delivery error'
               }
     const result = agentSessionMessageService.failSessionDelivery(message, deliveryError)
+    if (message.delivery?.approvalReview) {
+      application.get('AgentDelegationService').onApprovalReviewSettled(message.delivery.approvalReview.approvalId)
+    }
     logger.warn('Agent Session delivery admission failed', {
       deliveryId: message.id,
       code: deliveryError.code,
@@ -487,6 +504,9 @@ export class AgentSessionDeliveryService extends BaseService {
       assistantMessageId: event.assistantMessageId,
       outcome: event.status === 'success' ? 'success' : event.status === 'paused' ? 'interrupted' : 'failed'
     })
+    if (request.delivery?.approvalReview) {
+      application.get('AgentDelegationService').onApprovalReviewSettled(request.delivery.approvalReview.approvalId)
+    }
     if (result) this.kick(result.sessionId)
   }
 
@@ -539,6 +559,9 @@ export class AgentSessionDeliveryService extends BaseService {
       assistantMessageId: assistant.id,
       outcome: assistant.status === 'success' ? 'success' : assistant.status === 'paused' ? 'interrupted' : 'failed'
     })
+    if (delivering.delivery?.approvalReview) {
+      application.get('AgentDelegationService').onApprovalReviewSettled(delivering.delivery.approvalReview.approvalId)
+    }
     if (result) this.kick(result.sessionId)
     return false
   }

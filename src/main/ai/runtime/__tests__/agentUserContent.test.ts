@@ -64,7 +64,20 @@ describe('buildAgentUserContent', () => {
 
     expect(content).toContain('CHERRY_SESSION_DELIVERY')
     expect(content).not.toContain('SCHEDULED TASK REPORT')
+    expect(content).not.toContain('SUBAGENT REPLY NOTICE')
     expect(content).not.toContain('scheduledRun')
+  })
+
+  it('frames an inline subagent reply so the main agent continues naturally without leaking metadata', () => {
+    const content = buildAgentUserContent({
+      id: 'delivery-sub-1',
+      data: { parts: [{ type: 'text', text: 'Subagent answer.' }] },
+      delivery: { ...delivery, delegation: true, inReplyTo: 'req-1', outcome: 'success' }
+    } as unknown as AgentSessionMessageEntity)
+
+    expect(content).toContain('[SUBAGENT REPLY NOTICE:')
+    expect(content).toContain('outcome: success')
+    expect(content).toContain('Subagent answer.')
   })
 
   it('keeps path-only output for legacy file parts without a filename', () => {

@@ -12,6 +12,7 @@ import { agentSessionMessageService } from '@data/services/AgentSessionMessageSe
 import { agentSessionService } from '@data/services/AgentSessionService'
 import { toolApprovalRegistry, type DispatchDecision } from '@main/ai/toolApproval/ToolApprovalRegistry'
 import type { AgentSessionSlashCommand } from '@shared/ai/agentSessionSlashCommands'
+import { subagentDelegationEquals } from '@shared/ai/agentSubagentDelegation'
 import {
   ElicitationFormSchema,
   elicitationChoices,
@@ -121,11 +122,26 @@ export abstract class LocalConnection implements AgentRuntimeConnection {
     }
   }
 
-  async reconcile({ headless = false }: { headless?: boolean } = {}): Promise<AgentRuntimeReconcileResult> {
-    if (headless !== this.headless) return 'rebuild'
+  async reconcile({
+    headless = false,
+    deliveryResult = false
+  }: { headless?: boolean; deliveryResult?: boolean } = {}): Promise<AgentRuntimeReconcileResult> {
+    const keepInteractive = !this.headless && headless && deliveryResult
+    if (headless !== this.headless && !keepInteractive) return 'rebuild'
     const current = agentProviderService.getBinding(this.agentId)
     if (!current?.enabled) return this.active ? 'rebuild' : 'invalid'
     if (this.closed) return 'rebuild'
+    if (!this.headless) {
+      let currentSubagentDelegation
+      try {
+        currentSubagentDelegation = agentSessionService.getSubagentDelegation(this.sessionId)
+      } catch {
+        currentSubagentDelegation = this.target.subagentDelegation
+      }
+      if (!subagentDelegationEquals(this.target.subagentDelegation, currentSubagentDelegation)) {
+        return 'rebuild'
+      }
+    }
     return localBindingMatches(
       this.target,
       current,

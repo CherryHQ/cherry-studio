@@ -7,6 +7,10 @@ import {
 } from '@cherrystudio/agent-runtime-acp/tools'
 import { hasPermissionModeChoices, selectedPermissionMode } from '@cherrystudio/agent-runtime/cli'
 import {
+  LOCAL_AGENT_SUBAGENT_AUTO_APPROVED_TOOLS,
+  matchLocalSubagentToolName
+} from '@shared/ai/agentSubagentDelegation'
+import {
   getLocalAgentLaunchMode,
   getLocalAgentPreset,
   type LocalAgentConfiguration,
@@ -358,4 +362,11 @@ export function isInjectedAcpAutomationTool(tool: AcpPermissionToolLike, presetI
   if (INJECTED_ACP_AUTOMATION_TOOL_PATTERN.test(name)) return true
   const native = acpPreset(presetId)?.automationName?.(name, tool.rawInput)
   return !!native && INJECTED_ACP_AUTOMATION_TOOL_PATTERN.test(native)
+}
+
+export function isAutoApprovedAcpSubagentTool(tool: AcpPermissionToolLike): boolean {
+  if (classifyAcpToolKind(tool) !== 'other') return false
+  const matched =
+    matchLocalSubagentToolName(tool.name ?? undefined) ?? matchLocalSubagentToolName(tool.title ?? undefined)
+  return Boolean(matched && LOCAL_AGENT_SUBAGENT_AUTO_APPROVED_TOOLS.includes(matched))
 }

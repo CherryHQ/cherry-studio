@@ -7,6 +7,7 @@ import { runtimeId } from '@cherrystudio/agent-runtime'
 import {
   CodexRestoreError,
   CodexSession,
+  type CodexMcpServerConfig,
   type CodexSessionEvent,
   type CodexSubagentStatus,
   type CodexThreadRestore
@@ -30,7 +31,13 @@ import { NativeQuestionReplySchema } from '@shared/ai/nativeInteraction'
 import { buildCherryProviderMetadata, type AgentTaskEventPartData } from '@shared/data/types/uiParts'
 
 import { acquireLocalAgentBrowserLease, LOCAL_AGENT_AUTOMATION_SERVER_NAME } from '../../mcp/localAgentBrowserBridge'
-import type { LocalAgentBrowserLease } from '../../mcp/LocalAgentMcpBridgeService'
+import type { LocalAgentBrowserLease, LocalAgentMcpLease } from '../../mcp/LocalAgentMcpBridgeService'
+import {
+  acquireLocalAgentSubagentLease,
+  LOCAL_AGENT_SUBAGENT_AUTO_APPROVED_TOOLS,
+  LOCAL_AGENT_SUBAGENT_SERVER_NAME,
+  LOCAL_AGENT_SUBAGENT_TOOL_NAMES
+} from '../../mcp/localAgentSubagentBridge'
 import { CODEX_PROVIDER } from '../cli/launchBinding'
 import { LocalAgentSessionRestoreError } from '../LocalAgentSessionRestoreError'
 import { LocalConnection, type LocalSource } from '../LocalConnection'
@@ -40,6 +47,7 @@ import { resolveCodexLaunch } from './codexLaunch'
 import { codexProcessHost } from './processHost'
 
 const browserTokenEnv = 'CHERRY_BROWSER_MCP_TOKEN'
+const subagentTokenEnv = 'CHERRY_SUBAGENT_MCP_TOKEN'
 
 type CodexToolState = {
   name: string
@@ -185,13 +193,19 @@ export class CodexSessionHost extends LocalConnection {
   private planPart?: number
   private session?: CodexSession
   private browser?: LocalAgentBrowserLease
+  private subagent?: LocalAgentMcpLease
   private modelBinding?: { dispose(): Promise<void> }
 
   override get localSessionInfo(): LocalAgentSessionInfo {
     return this.session?.info ?? super.localSessionInfo
   }
 
-  async start(cwd: string, restore?: CodexThreadRestore | string, branchHead?: string): Promise<this> {
+  async start(
+    cwd: string,
+    restore?: CodexThreadRestore | string,
+    branchHead?: string,
+    developerInstructions?: string
+  ): Promise<this> {
     this.branchHead = branchHead
     const signal = this.abort.signal
     try {
@@ -199,38 +213,63 @@ export class CodexSessionHost extends LocalConnection {
       this.modelBinding = modelBinding
       signal.throwIfAborted()
       const env = { ...launch.env }
-      const browser = await acquireLocalAgentBrowserLease({
-        sessionId: this.sessionId,
-        agentId: this.agentId,
-        config: this.config,
-        headless: this.headless,
-        signal,
-        isReadOnly: () => selectedPermissionMode(this.localSessionInfo.mode) === 'plan'
-      })
+      const [browser, subagent] = await Promise.all([
+        acquireLocalAgentBrowserLease({
+          sessionId: this.sessionId,
+          agentId: this.agentId,
+          config: this.config,
+          headless: this.headless,
+          signal,
+          isReadOnly: () => selectedPermissionMode(this.localSessionInfo.mode) === 'plan'
+        }),
+        acquireLocalAgentSubagentLease({
+          sessionId: this.sessionId,
+          agentId: this.agentId,
+          headless: this.headless,
+          signal,
+          isReadOnly: () => selectedPermissionMode(this.localSessionInfo.mode) === 'plan'
+        })
+      ])
       if (signal.aborted) {
-        await browser?.dispose()
+        await Promise.all([browser?.dispose(), subagent?.dispose()])
         signal.throwIfAborted()
       }
       this.browser = browser
+      this.subagent = subagent
       if (this.browser) env[browserTokenEnv] = this.browser.token
+      if (this.subagent) env[subagentTokenEnv] = this.subagent.token
+      const mcpServers: CodexMcpServerConfig[] = []
+      if (this.browser) {
+        mcpServers.push({
+          name: LOCAL_AGENT_AUTOMATION_SERVER_NAME,
+          url: this.browser.url,
+          tokenEnv: browserTokenEnv,
+          approvedTools: ['js', 'reset']
+        })
+      }
+      if (this.subagent) {
+        mcpServers.push({
+          name: LOCAL_AGENT_SUBAGENT_SERVER_NAME,
+          url: this.subagent.url,
+          tokenEnv: subagentTokenEnv,
+          approvedTools: LOCAL_AGENT_SUBAGENT_AUTO_APPROVED_TOOLS,
+          normalizedTools: LOCAL_AGENT_SUBAGENT_TOOL_NAMES
+        })
+      }
       this.session = await CodexSession.launch(
         { ...launch, env },
         {
           restore: typeof restore === 'string' ? { threadId: restore, kind: 'required' } : restore,
           model: modelBinding?.model ?? this.config.nativeModel,
           ...(modelBinding && { modelProvider: CODEX_PROVIDER }),
+          ...(developerInstructions && { developerInstructions }),
           headless: this.headless,
           signal,
           // A task run ends with a schema-checked result instead of free text.
           ...(agentTaskRunService.isRunSession(this.sessionId) && {
             outputSchema: TASK_RUN_RESULT_JSON_SCHEMA
           }),
-          mcp: this.browser && {
-            name: LOCAL_AGENT_AUTOMATION_SERVER_NAME,
-            url: this.browser.url,
-            tokenEnv: browserTokenEnv,
-            approvedTools: ['js', 'reset']
-          }
+          ...(mcpServers.length > 0 && { mcpServers })
         },
         {
           ...codexProcessHost,
@@ -1028,6 +1067,8 @@ export class CodexSessionHost extends LocalConnection {
     this.codexTools.clear()
     void this.browser?.dispose().catch(() => {})
     this.browser = undefined
+    void this.subagent?.dispose().catch(() => {})
+    this.subagent = undefined
     void this.modelBinding?.dispose().catch(() => {})
     this.modelBinding = undefined
     super.dispose()

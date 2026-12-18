@@ -23,6 +23,11 @@ export interface AgentToolFlowOpenInput {
   toolCallId: string
   toolName?: string
   title?: string
+  sourceSessionId?: string
+  delegationSessionId?: string
+  delegationRequestId?: string
+  delegationAgentId?: string
+  delegationAgentName?: string
 }
 
 export interface AgentToolFlowNode {

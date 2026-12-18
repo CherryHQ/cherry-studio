@@ -1,6 +1,7 @@
 import { asc, desc, sql } from 'drizzle-orm'
 import { type AnySQLiteColumn, check, index, integer, sqliteTable, text } from 'drizzle-orm/sqlite-core'
 
+import type { AgentSubagentDelegation } from '@shared/ai/agentSubagentDelegation'
 import type { LocalAgentModelSelection } from '@shared/ai/localAgent'
 
 import { createUpdateDeleteTimestamps, orderKeyColumns, orderKeyIndex, uuidPrimaryKey } from './_columnHelpers'
@@ -16,6 +17,7 @@ export const agentSessionTable = sqliteTable(
   {
     id: uuidPrimaryKey(),
     ownerSessionId: text().references((): AnySQLiteColumn => agentSessionTable.id, { onDelete: 'cascade' }),
+    delegatedBySessionId: text().references((): AnySQLiteColumn => agentSessionTable.id, { onDelete: 'set null' }),
     type: text({ enum: ['conversation', 'background'] })
       .notNull()
       .default('conversation'),
@@ -26,6 +28,8 @@ export const agentSessionTable = sqliteTable(
     model: text().references(() => userModelTable.id, { onDelete: 'set null' }),
     /** Per-session Local Agent model override; null follows the Local Agent's default. */
     localModel: text({ mode: 'json' }).$type<LocalAgentModelSelection>(),
+    /** Per-session delegated subagent roster and model/reasoning-effort overrides. */
+    subagentDelegation: text({ mode: 'json' }).$type<AgentSubagentDelegation>(),
     name: text().notNull(),
     // Whether the name was manually edited by user.
     isNameManuallyEdited: integer({ mode: 'boolean' }).notNull().default(false),
@@ -58,6 +62,7 @@ export const agentSessionTable = sqliteTable(
     index('agent_session_task_idx').on(t.taskId),
     check('agent_session_task_run_check', sql`${t.taskId} IS NULL OR ${t.type} = 'background'`),
     index('agent_session_owner_idx').on(t.ownerSessionId),
+    index('agent_session_delegated_by_idx').on(t.delegatedBySessionId),
     index('agent_session_environment_idx').on(t.environmentId),
     // Several root sessions can share one system workspace; deletion and archive look up its references.
     index('agent_session_workspace_idx').on(t.workspaceId),

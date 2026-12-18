@@ -1361,6 +1361,35 @@ describe('MessageGroup', () => {
     expect(screen.getByTestId('message-parts-content')).toBeVisible()
   })
 
+  it('renders subagent delegation replies inline with the sender agent name and visible content', () => {
+    const message = {
+      ...createMessage('delegation-reply-1', 0, 'vertical'),
+      role: 'user',
+      delivery: {
+        version: 1,
+        delegation: true,
+        sender: { agentId: 'sub-agent', sessionId: 'sub-session' },
+        receiver: { agentId: 'main-agent', sessionId: 'main-session' },
+        senderSnapshot: { agentName: 'Google Antigravity', sessionName: 'Subtask' },
+        receiverSnapshot: { agentName: 'OpenCode', sessionName: 'Main' },
+        replyPolicy: 'none',
+        turnRef: null,
+        sourceMessageId: 'msg-sub-1',
+        outcome: 'success',
+        error: null,
+        statusAt: new Date().toISOString(),
+        status: 'consumed',
+        inReplyTo: 'req-1'
+      }
+    } as MessageListItem & { index: number; multiModelMessageStyle: MultiModelMessageStyle }
+
+    render(<MessageGroup messages={[message]} />)
+
+    expect(screen.queryByTestId('delivered-agent-message')).not.toBeInTheDocument()
+    expect(mocks.MessageHeader).toHaveBeenCalled()
+    expect(screen.getByTestId('message-parts-content')).toBeVisible()
+  })
+
   // AC4: a run's report is written for the Agent; the user sees a collapsed marker linked to the run record and can expand it.
   it.each([
     ['consumed', 'success', false, false],

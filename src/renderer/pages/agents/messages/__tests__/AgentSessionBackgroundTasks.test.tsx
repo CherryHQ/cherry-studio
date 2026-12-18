@@ -85,4 +85,49 @@ describe('AgentSessionBackgroundTasks', () => {
     expect(screen.getByRole('button', { name: 'Other reply task' })).toBeVisible()
     expect(screen.getByText('Background shell')).toBeVisible()
   })
+
+  it('deduplicates local_agent tasks anchored via canonicalTool.sessionId or data-agent-task-event', () => {
+    mocks.backgroundTasks = [
+      { id: 'local-session-1', type: 'local_agent', description: 'HTML Page Writer 2', toolCallId: 'diff-call-id' },
+      { id: 'local-session-2', type: 'local_agent', description: 'Event Anchored Writer' },
+      { id: 'local-session-3', type: 'local_agent', description: 'Unanchored Background Task', toolCallId: 'call-3' }
+    ]
+    render(
+      <MessagePartsScopeProvider
+        messageId="reply"
+        parts={[
+          {
+            type: 'dynamic-tool',
+            toolCallId: 'call-1',
+            toolName: 'invoke_subagent',
+            state: 'output-available',
+            input: {},
+            callProviderMetadata: {
+              cherry: {
+                canonicalTool: {
+                  kind: 'subagent',
+                  sessionId: 'local-session-1',
+                  subagentType: 'self'
+                }
+              }
+            }
+          } as never,
+          {
+            type: 'data-agent-task-event',
+            data: {
+              event: 'started',
+              taskId: 'local-session-2',
+              toolUseId: 'call-2',
+              status: 'in_progress'
+            }
+          } as never
+        ]}>
+        <AgentSessionBackgroundTasks sessionId="session-1" />
+      </MessagePartsScopeProvider>
+    )
+
+    expect(screen.queryByText('HTML Page Writer 2')).toBeNull()
+    expect(screen.queryByText('Event Anchored Writer')).toBeNull()
+    expect(screen.getByRole('button', { name: 'Unanchored Background Task' })).toBeVisible()
+  })
 })

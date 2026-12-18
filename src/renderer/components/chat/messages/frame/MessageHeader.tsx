@@ -187,31 +187,43 @@ const MessageHeader: FC<Props> = memo(
     const displayModelName = displayModel?.name || displayModel?.id
     const ModelIcon = useIcon(useMemo(() => getModelLogoRef(displayModel), [displayModel]))
 
+    const isAssistantMessage = message.role === 'assistant'
+    const delivery = message.delivery
+    const isSubagentDelivery = !isAssistantMessage && Boolean(delivery?.delegation && delivery?.inReplyTo)
+    const senderProfile = isSubagentDelivery && delivery ? meta.authorProfiles?.get(delivery.sender.agentId) : undefined
+
     // Names remain historical; adapters may supply current avatars for authors that still exist.
     const authorSnapshot = message.messageSnapshot
-    const authorName = authorSnapshot ? authorSnapshot.name : assistantProfile?.name
-    const authorIcon =
-      !authorSnapshot || authorSnapshot.id === assistantProfile?.id ? assistantProfile?.avatarIcon : undefined
+    const authorName = isSubagentDelivery
+      ? delivery!.senderSnapshot?.agentName.trim() || senderProfile?.name || delivery!.sender.agentId
+      : authorSnapshot
+        ? authorSnapshot.name
+        : assistantProfile?.name
+    const authorIcon = isSubagentDelivery
+      ? senderProfile?.avatarIcon
+      : !authorSnapshot || authorSnapshot.id === assistantProfile?.id
+        ? assistantProfile?.avatarIcon
+        : undefined
     const snapshotAvatarSrc = authorSnapshot?.avatarFileId
       ? meta.assistantAvatarSources?.get(authorSnapshot.avatarFileId)
       : undefined
-    const avatarSource = authorSnapshot
-      ? (meta.authorAvatars?.get(authorSnapshot.id) ?? snapshotAvatarSrc ?? authorSnapshot.emoji)
-      : assistantProfile?.avatar
+    const avatarSource = isSubagentDelivery
+      ? (senderProfile?.avatar ?? meta.authorAvatars?.get(delivery!.sender.agentId))
+      : authorSnapshot
+        ? (meta.authorAvatars?.get(authorSnapshot.id) ?? snapshotAvatarSrc ?? authorSnapshot.emoji)
+        : assistantProfile?.avatar
     const [failedAvatarKey, setFailedAvatarKey] = useState<string>()
     const avatarKey = `${message.id}:${avatarSource}`
     const authorAvatar = failedAvatarKey === avatarKey ? authorSnapshot?.emoji : avatarSource
     const getUserName = useCallback(() => {
       if (message.role === 'system') return t('chat.message.system')
-      if (message.role === 'assistant') {
+      if (message.role === 'assistant' || isSubagentDelivery) {
         return authorName || displayModel?.name || displayModel?.id || ''
       }
 
       return userName || t('common.you')
-    }, [authorName, displayModel, message.role, t, userName])
+    }, [authorName, displayModel, isSubagentDelivery, message.role, t, userName])
 
-    const isAssistantMessage = message.role === 'assistant'
-    const delivery = message.delivery
     const hiddenContentHoverClass = isAssistantMessage
       ? 'group-hover/header:opacity-100'
       : 'group-hover/message:opacity-100'
@@ -223,9 +235,13 @@ const MessageHeader: FC<Props> = memo(
     const avatarName = useMemo(() => firstLetter(authorName ?? username ?? '').toUpperCase(), [authorName, username])
 
     const hasBodySlot = !!contentSlot || !!footerSlot
-    const openProfile = isAssistantMessage ? actions.toggleAuthorProfile : actions.openUserProfile
+    const openProfile = isAssistantMessage
+      ? actions.toggleAuthorProfile
+      : isSubagentDelivery
+        ? undefined
+        : actions.openUserProfile
 
-    const isPresetAvatar = isAssistantMessage && isCherryIpAvatar(authorAvatar)
+    const isPresetAvatar = (isAssistantMessage || isSubagentDelivery) && isCherryIpAvatar(authorAvatar)
     const assistantAvatar = authorIcon ? (
       <MessageAvatarFrame>{authorIcon}</MessageAvatarFrame>
     ) : authorAvatar ? (
@@ -257,7 +273,8 @@ const MessageHeader: FC<Props> = memo(
       />
     )
 
-    const avatar = isAssistantMessage ? assistantAvatar : <MessageAvatar avatar={meta.userProfile?.avatar} />
+    const avatar =
+      isAssistantMessage || isSubagentDelivery ? assistantAvatar : <MessageAvatar avatar={meta.userProfile?.avatar} />
 
     return (
       <div
@@ -290,7 +307,25 @@ const MessageHeader: FC<Props> = memo(
                 }}>
                 {username}
               </span>
-              {!isAssistantMessage && delivery && <AgentSessionDeliveryBadge delivery={delivery} />}
+              {!isAssistantMessage && delivery && !isSubagentDelivery && (
+                <AgentSessionDeliveryBadge delivery={delivery} />
+              )}
+              {isSubagentDelivery && (
+                <Badge
+                  variant="secondary"
+                  className="h-5 shrink-0 px-1.5 font-normal text-[11px] text-muted-foreground">
+                  {t('agent.toolPermission.subagent')}
+                </Badge>
+              )}
+              {isSubagentDelivery && (delivery?.status === 'failed' || delivery?.outcome === 'failed') && (
+                <Tooltip content={delivery?.error?.message || t('agent.session_delivery.status.failed')}>
+                  <Badge
+                    variant="outline"
+                    className="h-5 shrink-0 border-error-border bg-error-subtle px-1.5 text-error-subtle-foreground">
+                    {t('agent.session_delivery.status.failed')}
+                  </Badge>
+                </Tooltip>
+              )}
               {isAssistantMessage && message.turnOrigin?.kind === 'goal-round' && (
                 <GoalRoundBadge round={message.turnOrigin.round} />
               )}
