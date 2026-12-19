@@ -47,6 +47,22 @@ keeps an alpha channel where the system material shows through, and the material
 the file. Composite a dark capture on `#181818` before comparing or attaching it; on a white page it
 reads several shades lighter than the window.
 
+## Whole Conversation
+
+To show a topic or an agent session, prompts included, export it as an image:
+
+```bash
+node .agents/skills/verification/scripts/capture.mjs conversation "<name or id>" <out>.png --port <cdp_port>
+```
+
+It uses the app's own "Export as image" without touching the window, so the conversation does not have
+to be open. The image shows every message at a fixed width, so a before and after line up whatever the
+window sizes are. When several conversations share the name, the error lists their ids.
+
+The image holds the whole conversation, so check it for private content before attaching it.
+
+It needs a development build. Use `shot` for a hover, a menu, or anything else outside the messages.
+
 ## Annotations
 
 To show what the screen does not, such as keyboard focus without a focus ring or the keys pressed,
