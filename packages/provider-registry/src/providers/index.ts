@@ -4,6 +4,7 @@ import p_aionly from './aionly'
 import p_alayanew from './alayanew'
 import p_amd_tokenlab from './amd-tokenlab'
 import p_anthropic from './anthropic'
+import p_atlara from './atlara'
 import p_aws_bedrock from './aws-bedrock'
 import p_azure_openai from './azure-openai'
 import p_baichuan from './baichuan'
@@ -141,5 +142,6 @@ export const PROVIDERS: Provider[] = [
   p_mimo,
   p_zai,
   p_minimax_global,
-  p_commandcode
+  p_commandcode,
+  p_atlara
 ]
