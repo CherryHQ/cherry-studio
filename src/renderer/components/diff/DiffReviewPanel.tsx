@@ -126,12 +126,33 @@ function wrapPluginElement(pluginId: string | undefined, content: ReactNode): Re
   )
 }
 
-function findMatchingFile(files: readonly DiffFileSummary[], targetPath: string | undefined): DiffFileSummary | null {
+function isAbsoluteTargetPath(normalizedTarget: string): boolean {
+  return normalizedTarget.startsWith('/') || /^[A-Za-z]:\//.test(normalizedTarget)
+}
+
+function stripWorkspacePrefix(normalizedTarget: string, workspacePath?: string | null): string | null {
+  if (!workspacePath?.trim()) return null
+  const prefix = workspacePath.trim().replace(/\\/g, '/').replace(/\/+$/, '') + '/'
+  const foldDrive = (path: string) => (/^[A-Za-z]:\//.test(path) ? path[0].toLowerCase() + path.slice(1) : path)
+  return foldDrive(normalizedTarget).startsWith(foldDrive(prefix)) ? normalizedTarget.slice(prefix.length) : null
+}
+
+function findMatchingFile(
+  files: readonly DiffFileSummary[],
+  targetPath: string | undefined,
+  options?: { exact?: boolean; workspacePath?: string | null }
+): DiffFileSummary | null {
   if (!targetPath) return null
   const exact = files.find((file) => file.path === targetPath)
-  if (exact) return exact
+  if (exact || options?.exact) return exact ?? null
   const normalizedTarget = targetPath.replace(/\\/g, '/')
-  const matches = files.filter((file) => file.path === normalizedTarget || normalizedTarget.endsWith('/' + file.path))
+  const normalized = files.find((file) => file.path === normalizedTarget)
+  if (normalized || !isAbsoluteTargetPath(normalizedTarget)) return normalized ?? null
+
+  const workspaceRelative = stripWorkspacePrefix(normalizedTarget, options?.workspacePath)
+  if (workspaceRelative !== null) return files.find((file) => file.path === workspaceRelative) ?? null
+
+  const matches = files.filter((file) => normalizedTarget.endsWith('/' + file.path))
   // A workspace can contain both tool.ts and src/tool.ts.
   return matches.sort((a, b) => b.path.length - a.path.length)[0] ?? null
 }
@@ -494,11 +515,15 @@ function SessionDiffReviewPanel({
         const scopeKey = selectedScope.key
         const previousPath = selectedFilePathRef.current
         const missing = missingFileRef.current
-        const strictTargetPath =
-          pendingTargetPath ??
-          (selectedFileScopeKeyRef.current === scopeKey ? previousPath : null) ??
-          (missing?.scopeKey === scopeKey ? missing.path : null)
-        const resolved = findMatchingFile(nextFiles, strictTargetPath ?? previousPath ?? undefined)
+        const sameScopeSelectedPath = selectedFileScopeKeyRef.current === scopeKey ? previousPath : null
+        const sameScopeMissingPath = missing?.scopeKey === scopeKey ? missing.path : null
+        const strictTargetPath = pendingTargetPath ?? sameScopeSelectedPath ?? sameScopeMissingPath
+        const resolved =
+          pendingTargetPath === null && sameScopeSelectedPath !== null
+            ? findMatchingFile(nextFiles, sameScopeSelectedPath, { exact: true })
+            : findMatchingFile(nextFiles, strictTargetPath ?? previousPath ?? undefined, {
+                workspacePath: scope.workspacePath
+              })
         if (strictTargetPath && !resolved) {
           updateFileSelection(null, { scopeKey, path: strictTargetPath })
         } else {
@@ -518,7 +543,7 @@ function SessionDiffReviewPanel({
     return () => {
       controller.abort()
     }
-  }, [active, awaitingTarget, selectedScope, createSourceContext, refreshSeq, updateFileSelection])
+  }, [active, awaitingTarget, selectedScope, createSourceContext, refreshSeq, scope.workspacePath, updateFileSelection])
 
   const selectedFile = useMemo(
     () => (awaitingTarget ? null : (files.find((file) => file.path === selectedFilePath) ?? null)),
@@ -616,6 +641,7 @@ function SessionDiffReviewPanel({
       const targetScope = loadedScopes.find((item) => item.key === scopeKey)
       if (!targetScope) return
       consumePendingTargetRequest()
+      if (targetScope.key === selectedScopeKeyRef.current) return
       setFullDiffForKey(null)
       updateMissingFile(null)
       setSelectedScope(targetScope)
