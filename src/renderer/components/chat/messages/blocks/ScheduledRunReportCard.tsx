@@ -47,15 +47,25 @@ export function ScheduledRunReportCard({
       className="my-1 flex w-full flex-col items-start"
       data-testid="scheduled-run-report-marker">
       <div className="flex max-w-full min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
-        <MessageDisclosure.Trigger
-          expandable={hasDetails}
-          chevron={hasDetails ? 'always' : 'none'}
-          className="h-6 min-w-0 max-w-[min(36rem,85%)] shrink-0 rounded-full px-2 py-0.5 text-xs text-muted-foreground hover:bg-accent/50 hover:text-foreground">
-          <AlarmClock aria-hidden="true" className="size-3.5 shrink-0" />
-          <span className="shrink-0">{label}</span>{' '}
-          {/* Clip sideways only: overflow:hidden also cut off focus indicators below the task name. */}
-          <span className="ml-1 min-w-0 overflow-x-clip text-ellipsis whitespace-nowrap">{taskName}</span>
-        </MessageDisclosure.Trigger>
+        <Tooltip
+          content={taskName}
+          placement="top"
+          delay={300}
+          classNames={{ placeholder: 'flex min-w-0 max-w-[min(36rem,85%)]' }}>
+          <MessageDisclosure.Trigger
+            expandable={hasDetails}
+            chevron={hasDetails ? 'always' : 'none'}
+            className="h-6 min-w-0 max-w-full rounded-full px-2 py-0.5 text-xs text-muted-foreground hover:bg-accent/50 hover:text-foreground">
+            <AlarmClock aria-hidden="true" className="size-3.5 shrink-0" />
+            <span className="shrink-0">{label}</span>{' '}
+            {/* Clip sideways only: overflow:hidden also cut off focus indicators below the task name. */}
+            <span
+              data-testid="scheduled-run-report-task-name"
+              className="ml-1 min-w-0 overflow-x-clip text-ellipsis whitespace-nowrap">
+              {taskName}
+            </span>
+          </MessageDisclosure.Trigger>
+        </Tooltip>
         {failed && (
           <Tooltip content={errorMessage ?? label}>
             <Badge
@@ -85,6 +95,9 @@ export function ScheduledRunReportCard({
         <MessageDisclosure.Content
           data-testid="scheduled-run-report-content"
           className="mt-1.5 mb-2 max-h-[min(28rem,55dvh)] w-full max-w-[min(42rem,100%)] space-y-2.5 overflow-auto rounded-lg border border-border-subtle bg-muted/40 px-3.5 py-2.5 text-xs">
+          <div data-testid="scheduled-run-report-title" className="break-words font-medium text-foreground">
+            {taskName}
+          </div>
           {failed && errorMessage && (
             <div className="rounded-md border border-error-border bg-error-subtle px-2.5 py-1.5 text-error-subtle-foreground">
               {errorMessage}
