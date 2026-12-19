@@ -337,13 +337,17 @@ export async function htmlArtifactPreview(app: RegressionApp, page: Page, testIn
       })
       expect(painted, 'the preview surface must be painted, not covered by a blank layer').toBe(true)
     }
-    // The controls accept pointer events only while the preview is hovered, and Playwright checks the hit
-    // target before it moves the mouse: re-establish the hover on every attempt of a hover-gated click.
+    const controls = artifact.getByTestId('html-artifact-controls')
+    // Synthesized pointer moves over the <webview> guest never update the host :hover chain, so the group-hover
+    // toolbar stays closed to Playwright; a keyboard-focused control opens it instead. Never retry around Enter.
     const clickControl = async (control: Locator) => {
-      await expect(async () => {
-        await surface.hover({ timeout: 5_000 })
-        await control.click({ timeout: 5_000 })
-      }).toPass({ timeout: 30_000, intervals: [500] })
+      await expect(control).toBeEnabled()
+      // Chromium only matches :focus-visible for script focus after a key press.
+      await page.keyboard.press('Shift')
+      await control.focus()
+      await expect(control).toBeFocused()
+      await expect(controls).toHaveCSS('pointer-events', 'auto')
+      await control.press('Enter')
     }
 
     await test.step('2) Preview renders the page instead of the source and the button is clickable', async () => {
@@ -431,11 +435,11 @@ export async function htmlArtifactPreview(app: RegressionApp, page: Page, testIn
       const popupCode = popup.locator('.cm-content, .shiki-scroller')
       const radio = (name: string) => popup.getByRole('radio', { name, exact: true })
       await expect(radio('Preview')).toHaveAttribute('aria-checked', 'true')
-      // The maximized outlet keeps its own consent for active content: scripts stay blocked until the user acts.
-      await expect(popupWebview).toHaveCount(0)
-      await popup.getByRole('button', { name: 'View webpage', exact: true }).click()
+      // Maximizing is the explicit viewing action: the outlet opens the interactive tier directly, without a second
+      // consent surface (HtmlArtifactPopupOutlet), in a fresh guest that starts again from zero clicks.
       await expect(popupWebview).toBeAttached()
-      await expectPageRendered(popupWebview, 'maximized preview')
+      const maximized = await expectPageRendered(popupWebview, 'maximized preview')
+      expect(maximized.clicks).toBe('0')
 
       await radio('Code').click()
       await expect(radio('Code')).toHaveAttribute('aria-checked', 'true')
