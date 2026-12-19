@@ -5,7 +5,7 @@ import path from 'node:path'
 
 import { describe, expect, it, vi } from 'vitest'
 
-import { PluginErrorCode } from '@cherrystudio/plugin-sdk'
+import { PluginError, PluginErrorCode } from '@cherrystudio/plugin-sdk'
 import type { PluginCacheHandle } from '@cherrystudio/plugin-sdk/server'
 import { parseTargetBranchRef, type VcsProvider } from '@cherrystudio/plugin-vcs/contract'
 
@@ -23,6 +23,14 @@ import {
 } from '../githubAdapter'
 import { AccountPullRequestDetailSchema } from '../rpcContract'
 import { DEFAULT_GITHUB_SETTINGS } from '../settings'
+
+const rateMessage = 'API rate limit exceeded for user ID 12345.'
+const rateLine = `gh: ${rateMessage} (HTTP 403)`
+const rateBody = JSON.stringify({
+  message: rateMessage,
+  documentation_url: 'https://docs.github.com/rest/overview/rate-limits-for-the-rest-api',
+  status: '403'
+})
 
 function getArgValue(args: readonly string[], flag: string): string | undefined {
   const idx = args.indexOf(flag)
@@ -1412,13 +1420,14 @@ describe('createGhCliGitHubAdapter', () => {
     const { runner: failRunner } = createMockGh((args) => {
       if (args[0] === '--version') return { stdout: 'gh version 2.65.0\n' }
       if (args[0] === 'auth') return { stdout: 'Logged in to github.com account dev\n' }
-      if (args[0] === 'api') return new CliCommandError('gh', args, 1, '', 'API rate limit exceeded')
+      if (args[0] === 'api') return new CliCommandError('gh', args, 1, rateBody, rateLine)
       return { stdout: '' }
     })
     const failAdapter = createGhCliGitHubAdapter(failRunner, { getVcsProvider: () => provider })
     const failedStatus = await failAdapter.getWorkspaceStatus('/repo')
     expect(failedStatus.pr).toBeNull()
     expect(failedStatus.prError).toContain('rate limit')
+    expect(failedStatus.prError).not.toMatch(/gh:|12345|documentation_url/)
 
     let gqlPageCalls = 0
     const { runner: pagedRunner } = createMockGh((args) => {
@@ -4051,6 +4060,73 @@ describe('PR review regressions — adapter & inbox contracts', () => {
     // Partial failure response must not be cached
     await adapter.listAccountPullRequests({ filter: 'all', sort: 'comments' })
     expect(listAttempts).toBe(2)
+  })
+
+  it.each([
+    ['split streams', rateLine, rateBody],
+    ['combined stderr', `${rateLine}\n${rateBody}`, ''],
+    ['secondary', 'gh: You have exceeded a secondary rate limit. (HTTP 403)', '{"status":"403"}'],
+    ['GraphQL', '', '{"data":null,"errors":[{"type":"RATE_LIMITED","message":"Try later"}]}'],
+    ['JSON 429', '', '{"status":429}']
+  ])('reports one safe rate limit error and recovers on forced repo reload (%s)', async (kind, stderr, stdout) => {
+    let limited = true
+    const { runner } = createMockGh((args) => {
+      if (limited) return new CliCommandError('gh', args, 1, stdout, stderr)
+      const repositories = { nodes: [{ owner: { login: 'demo' }, name: 'sample' }] }
+      return { stdout: JSON.stringify({ data: { viewer: { login: 'demo', repositories } } }) }
+    })
+    const adapter = createGhCliGitHubAdapter(runner, { getVcsProvider: () => null, reposDir: '/repos' })
+    const failure = await adapter.listAccountRepos({}).catch((error: unknown) => error)
+    if (!(failure instanceof PluginError)) throw new Error('Expected a repository PluginError')
+    expect(failure.message.match(/rate limit/gi) ?? []).toHaveLength(1)
+    expect(failure.message).not.toMatch(/gh:|12345|documentation_url|"status"|[{}\r\n]/)
+    expect(failure.message).toMatch(/retry/i)
+    expect(failure.code).toBe(PluginErrorCode.RATE_LIMITED)
+    if (kind === 'secondary') expect(failure.message).toMatch(/secondary/i)
+
+    limited = false
+    await expect(adapter.listAccountRepos({ force: true })).resolves.toMatchObject({
+      items: [{ nameWithOwner: 'demo/sample' }]
+    })
+  })
+
+  it.each([
+    [
+      'gh: SAML required (HTTP 403)\nsaml required',
+      '{"message":"SAML required","status":"403","documentation_url":"url"}',
+      'SAML required (HTTP 403)'
+    ],
+    ['', '{\n"message":"Denied } for \\"demo\\"",\n"status":403\n}', 'Denied } for "demo" (HTTP 403)'],
+    ['gh: Forbidden (HTTP 403) {"message":"Forbidden","status":"403"}', '', 'Forbidden (HTTP 403)'],
+    ['', '{"message":"Forbidden","documentation_url":"unfinished', 'Forbidden'],
+    [
+      'gh: Invalid {owner}/{repo} https://user:pass@example.com ghp_secret github_pat_secret',
+      '',
+      'Invalid {owner}/{repo} https://***@example.com *** ***'
+    ]
+  ])('keeps only a safe repo error for %s %s', async (stderr, stdout, message) => {
+    const { runner } = createMockGh((args) => new CliCommandError('gh', args, 1, stdout, stderr))
+    const adapter = createGhCliGitHubAdapter(runner, { getVcsProvider: () => null, reposDir: '/repos' })
+    await expect(adapter.listAccountRepos({})).rejects.toMatchObject({ code: PluginErrorCode.INTERNAL, message })
+  })
+
+  it.each([502, 503, 504, 429])('preserves HTML error guidance for HTTP %i', async (status) => {
+    const { runner } = createMockGh(
+      (args) => new CliCommandError('gh', args, 1, '<html>Too many requests</html>', `HTTP ${status}`)
+    )
+    const adapter = createGhCliGitHubAdapter(runner, { getVcsProvider: () => null, reposDir: '/repos' })
+    await expect(adapter.listAccountRepos({})).rejects.toMatchObject({
+      code: PluginErrorCode.INTERNAL,
+      message: expect.stringMatching(new RegExp(`GitHub API.*HTTP ${status}.*retry`, 'i'))
+    })
+  })
+
+  it('prioritizes authentication guidance over rate limit output', async () => {
+    const { runner } = createMockGh(
+      (args) => new CliCommandError('gh', args, 1, rateBody, 'Authentication failed. Run gh auth login.')
+    )
+    const adapter = createGhCliGitHubAdapter(runner, { getVcsProvider: () => null, reposDir: '/repos' })
+    await expect(adapter.listAccountRepos({})).rejects.toMatchObject({ code: 'GH_UNAUTHENTICATED' })
   })
 
   it('lists account repos under reposDir, checks live .git state, filters queries, and reuses cache across queries', async () => {
