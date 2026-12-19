@@ -489,8 +489,13 @@ export interface AgentSessionRuntimeDriver {
    * served (e.g. workspace path missing, credentials absent). Hosts call
    * this before `connect()` instead of hard-coding driver-specific guards.
    * `useAgentDefaultModel` selects the Agent default for preflight.
+   * `headless` marks background admission without an interactive responder,
+   * independent of model selection.
    */
-  validateSession(session: AgentSessionEntity, opts?: { useAgentDefaultModel?: boolean }): void | Promise<void>
+  validateSession(
+    session: AgentSessionEntity,
+    opts?: { useAgentDefaultModel?: boolean; headless?: boolean }
+  ): void | Promise<void>
   connect(input: AgentRuntimeConnectInput): Promise<AgentRuntimeConnection>
   /**
    * Notified when a session goes idle and its runtime is torn down. Lets a
