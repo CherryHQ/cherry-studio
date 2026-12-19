@@ -1,5 +1,18 @@
-import { closeSync, fstatSync, lstatSync, mkdirSync, openSync, readdirSync, readSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
+import {
+  closeSync,
+  fstatSync,
+  linkSync,
+  lstatSync,
+  mkdirSync,
+  mkdtempSync,
+  openSync,
+  readdirSync,
+  readSync,
+  realpathSync,
+  rmSync,
+  writeFileSync
+} from 'node:fs'
+import { join, resolve } from 'node:path'
 
 import {
   inspectOfficialArchive,
@@ -48,12 +61,24 @@ export function packageDirectory(root: string, output: string) {
       }
     }
   }
-  visit(root, '', 0)
+  // Strip trailing '/.' and separators before lstat, but never let lexical '..' change the tree.
+  const build = resolve(root)
+  if (realpathSync.native(root) !== realpathSync.native(build))
+    throw new Error('Expected a package directory without links')
+  visit(build, '', 0)
   const packed = packOfficialArchive(files)
   const inspected = inspectOfficialArchive(packed.bytes, { sha256: packed.sha256 })
   mkdirSync(output, { recursive: true })
   const path = join(output, inspected.fileName)
-  writeFileSync(path, packed.bytes, { flag: 'wx' })
+  const staging = mkdtempSync(join(output, '.pack-'))
+  try {
+    const temporary = join(staging, 'payload')
+    writeFileSync(temporary, packed.bytes, { flag: 'wx' })
+    // Publish only complete bytes. Unlike rename, link fails if another packer won the same name.
+    linkSync(temporary, path)
+  } finally {
+    rmSync(staging, { recursive: true, force: true })
+  }
   return { path, sha256: inspected.sha256, inventory: inspected.inventory }
 }
 
