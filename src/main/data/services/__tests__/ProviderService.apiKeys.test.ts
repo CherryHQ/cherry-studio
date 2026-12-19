@@ -407,4 +407,49 @@ describe('ProviderService API keys', () => {
     expect(providerService.getRotatedApiKey('single-enabled')).toBe('sk-only')
     expect(providerService.getRotatedApiKey('all-disabled')).toBe('')
   })
+
+  describe('malformed stored apiKeys', () => {
+    // A raw DB insert by external tooling can store an object where the column expects an array.
+    const malformed = { 'openai-chat-completions': 'sk-raw' } as unknown as never[]
+
+    async function seedMalformedAndHealthy() {
+      await dbh.db.insert(userProviderTable).values({
+        providerId: 'broken',
+        name: 'Broken',
+        orderKey: generateOrderKeyBetween(null, null),
+        apiKeys: malformed
+      })
+      await dbh.db.insert(userProviderTable).values({
+        providerId: 'openai',
+        name: 'OpenAI',
+        orderKey: generateOrderKeyBetween('a0', null),
+        apiKeys: [{ id: 'key-a', key: 'sk-a', isEnabled: true }]
+      })
+    }
+
+    it('keeps listing every other provider when one row has non-array apiKeys', async () => {
+      await seedMalformedAndHealthy()
+
+      const providers = providerService.list({})
+      const byId = new Map(providers.map((provider) => [provider.id, provider]))
+
+      expect(byId.get('broken')?.apiKeys).toEqual([])
+      expect(byId.get('openai')?.apiKeys).toEqual([{ id: 'key-a', isEnabled: true }])
+    })
+
+    it('returns no keys instead of the malformed object from getApiKeys', async () => {
+      await seedMalformedAndHealthy()
+
+      expect(providerService.getApiKeys('broken')).toEqual([])
+      expect(providerService.getApiKeys('broken', { enabled: true })).toEqual([])
+    })
+
+    it('adds a key to a provider whose stored apiKeys were malformed', async () => {
+      await seedMalformedAndHealthy()
+
+      providerService.addApiKey('broken', 'sk-new')
+
+      expect(providerService.getApiKeys('broken').map((entry) => entry.key)).toEqual(['sk-new'])
+    })
+  })
 })
