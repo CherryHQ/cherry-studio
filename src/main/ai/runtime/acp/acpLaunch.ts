@@ -53,7 +53,8 @@ export async function prepareAcpChatLaunch(
     const lease = await application.get('ApiGatewayService').createScopedCredential({
       paths: [acpGatewayPath(endpoint)],
       model: address,
-      agentSessionId: sessionId
+      agentSessionId: sessionId,
+      cloudGatewayCatalog: true
     })
     try {
       signal.throwIfAborted()

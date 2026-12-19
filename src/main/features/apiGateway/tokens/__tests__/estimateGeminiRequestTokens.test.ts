@@ -45,6 +45,14 @@ describe('estimateGeminiRequestTokens', () => {
     ).toBeGreaterThan(0)
   })
 
+  it('resolves a public token-count request from stored model metadata, without the Cloud gateway catalog', async () => {
+    resolveTo(makeModel({ capabilities: [] }))
+
+    await estimateGeminiRequestTokens(body([{ role: 'user', parts: [{ text: 'hello' }] }]), 'p:m')
+
+    expect(mocks.resolveGatewayModelAddress).toHaveBeenCalledWith('p:m', false, { cloudGatewayCatalog: false })
+  })
+
   it('estimates the original signed part when the Gemini adapter sends it instead of a placeholder', async () => {
     const model = makeModel({ capabilities: [] })
     const nativeProvider = makeProvider({

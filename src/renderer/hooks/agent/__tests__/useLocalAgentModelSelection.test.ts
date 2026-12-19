@@ -200,7 +200,11 @@ it.each(['saved agent', 'active DeepSeek Harness session'] as const)(
       status: { scopeId: selection },
       models: {
         freshness: 'fresh',
-        value: { entitledModelIds: [available.id], availableModelIds: { agent: [], general: [] } }
+        value: {
+          entitledModelIds: [available.id],
+          gatewayModelIds: [available.id],
+          availableModelIds: { agent: [], general: [] }
+        }
       }
     })
     const activeModel = JSON.stringify([DEEPSEEK_HARNESS_GATEWAY_ROUTE, `${CHERRY_CLOUD_PROVIDER_ID}:saved`])

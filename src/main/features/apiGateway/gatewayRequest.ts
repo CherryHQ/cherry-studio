@@ -102,6 +102,11 @@ export function readGatewayRequest(config: MessageConfig) {
   const isInternalRequest =
     config.agentContext !== undefined ||
     (config.requestHeaders ? application.get('ApiGatewayService').isInternalRequest(config.requestHeaders) : false)
+  const cloudGatewayCatalog =
+    !isInternalRequest ||
+    (!config.agentContext &&
+      !!config.requestHeaders &&
+      application.get('ApiGatewayService').getCredentialScope(config.requestHeaders)?.cloudGatewayCatalog === true)
   const reasoningHeader = config.agentContext
     ? config.agentContext.reasoningEffort
     : isInternalRequest
@@ -135,6 +140,7 @@ export function readGatewayRequest(config: MessageConfig) {
     params,
     modelString,
     isInternalRequest,
+    cloudGatewayCatalog,
     isInternalAnthropicAgentRequest,
     isStreaming,
     agentSessionId,
@@ -154,7 +160,11 @@ export async function resolveGatewayRequest(
     incoming
   const modelAddress = continuation?.source.modelAddress ?? incoming.modelString
   const resolvedAddress =
-    !continuation && resolvedTarget ? resolvedTarget : await resolveGatewayModelAddress(modelAddress, isInternalRequest)
+    !continuation && resolvedTarget
+      ? resolvedTarget
+      : await resolveGatewayModelAddress(modelAddress, isInternalRequest, {
+          cloudGatewayCatalog: incoming.cloudGatewayCatalog
+        })
   const { providerId, apiModelId: modelId, uniqueModelId, provider: resolvedProvider } = resolvedAddress
   const logContext = { providerId, modelId, ...(agentSessionId ? { agentSessionId } : {}) }
 
