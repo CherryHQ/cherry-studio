@@ -59,7 +59,8 @@ export async function readDurableRootToolTurn(
       headless: currentTurn === 'headless'
     },
     sourceRefs,
-    inputCount: inputs.length
+    inputCount: inputs.length,
+    lastToolCallId: live.tools?.at(-1)?.callId
   }
 }
 

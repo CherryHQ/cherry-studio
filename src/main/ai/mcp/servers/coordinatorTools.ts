@@ -2,6 +2,7 @@ import type { Schema } from '@earendil-works/pi-schema'
 import { omit } from 'es-toolkit'
 import * as z from 'zod'
 
+import { MAX_WORK_ITEMS } from '@data/services/assistantAssignments'
 import { coordinateProject, describeProjectAssignment } from '@main/ai/agentSession/coordinatorAssignments'
 import {
   cancelWork,
@@ -24,9 +25,13 @@ import { PlanChangeActionSchema, PlanEditPatchSchema, PlanInputSchema } from '@s
 export class DispatchInputCorrection extends Error {}
 
 export interface CoordinatorTool {
+  delegation?: boolean
   interactiveOnly?: boolean
   requiresInputRef?: boolean
-  describeApproval?: (origin: TrustedTurn, args: Record<string, unknown>) => ReturnType<typeof describeDispatchWork>
+  describeApproval?: (
+    origin: TrustedTurn,
+    args: Record<string, unknown>
+  ) => ReturnType<typeof describeDispatchWork> | { preview: { kind: 'internal-batch' }; identity?: never }
   name: string
   description: string
   parameters: Schema<Record<string, unknown>>
@@ -35,7 +40,7 @@ export interface CoordinatorTool {
     args: Record<string, unknown>,
     signal: AbortSignal,
     approvedIdentity?: string
-  ): Promise<{ output: string; isError?: boolean }>
+  ): Promise<{ output: string; isError?: boolean; endTurn?: boolean }>
 }
 
 function tool<S extends z.ZodObject>(
@@ -63,18 +68,23 @@ function tool<S extends z.ZodObject>(
         return { output: JSON.stringify(await execute(origin, parsed.data, signal, approvedIdentity)) }
       } catch (error) {
         signal.throwIfAborted()
-        if (error instanceof AssignmentChoiceRequired)
-          return { isError: true, output: JSON.stringify({ code: error.code, choices: error.choices }) }
-        if (error instanceof AssignmentNotReady)
-          return { isError: true, output: JSON.stringify({ code: error.code, message: error.message }) }
-        if (error instanceof AttachmentCapabilityError) return { isError: true, output: error.message }
-        return {
-          isError: true,
-          output:
-            'The operation could not be confirmed. Refresh the authorized references and check current work before retrying.'
-        }
+        return toolFailure(error)
       }
     }
+  }
+}
+
+function toolFailure(error: unknown) {
+  if (error instanceof DispatchInputCorrection) return { isError: true, output: error.message }
+  if (error instanceof AssignmentChoiceRequired)
+    return { isError: true, output: JSON.stringify({ code: error.code, choices: error.choices }) }
+  if (error instanceof AssignmentNotReady)
+    return { isError: true, output: JSON.stringify({ code: error.code, message: error.message }) }
+  if (error instanceof AttachmentCapabilityError) return { isError: true, output: error.message }
+  return {
+    isError: true,
+    output:
+      'The operation could not be confirmed. Refresh the authorized references and check current work before retrying.'
   }
 }
 
@@ -101,10 +111,10 @@ const dispatch = z.strictObject({
     .number()
     .int()
     .positive()
-    .max(64)
+    .max(MAX_WORK_ITEMS)
     .describe('Stable position of this deliverable in the request, starting at 1. Reuse the same position on retry.'),
   group: z
-    .strictObject({ items: z.array(z.string().trim().min(1).max(140)).min(2).max(64) })
+    .strictObject({ items: z.array(z.string().trim().min(1).max(140)).min(2).max(MAX_WORK_ITEMS) })
     .optional()
     .describe(
       'Only when the user requires a joint result. Give the same complete ordered list of deliverables on every item.'
@@ -128,25 +138,24 @@ const dispatch = z.strictObject({
     )
 })
 
-function resolveDispatchInput(origin: TrustedTurn, args: z.output<typeof dispatch>) {
-  const targets = listWorkTargets(origin)
+type WorkTargets = ReturnType<typeof listWorkTargets>
+
+function resolveDispatchInput(targets: WorkTargets, args: z.output<typeof dispatch>) {
   const work = targets.work(args.work, args.item)
   return {
-    input: {
-      message: args.message,
-      title: args.title,
-      item: args.item,
-      group: args.group,
-      transfer: args.transfer,
-      attachments: args.attachments,
-      target_agent_id: targets.agent(args.agent),
-      target_session_id: targets.session(args.session),
-      workspace_id: targets.workspace(args.workspace),
-      environment: targets.environment(args.environment),
-      new_worktree: args.new_worktree,
-      workRef: work?.workRef,
-      expectedRevision: work?.revision
-    }
+    message: args.message,
+    title: args.title,
+    item: args.item,
+    group: args.group,
+    transfer: args.transfer,
+    attachments: args.attachments,
+    target_agent_id: targets.agent(args.agent),
+    target_session_id: targets.session(args.session),
+    workspace_id: targets.workspace(args.workspace),
+    environment: targets.environment(args.environment),
+    new_worktree: args.new_worktree,
+    workRef: work?.workRef,
+    expectedRevision: work?.revision
   }
 }
 
@@ -165,8 +174,7 @@ const projectRequest = dispatch
       .min(1)
       .describe('Concrete criteria for accepting the result of this project assignment.')
   })
-function resolveProject(origin: TrustedTurn, args: z.output<typeof projectRequest>) {
-  const targets = listWorkTargets(origin)
+function resolveProject(targets: WorkTargets, args: z.output<typeof projectRequest>) {
   const work = targets.work(args.work, args.item)
   return {
     project: targets.workspace(args.project)!,
@@ -181,21 +189,113 @@ function resolveProject(origin: TrustedTurn, args: z.output<typeof projectReques
   }
 }
 
-function describeDelegation<S extends z.ZodObject>(
+function delegationTool<S extends typeof dispatch | typeof projectRequest, Input>(
+  name: string,
+  description: string,
   schema: S,
-  args: Record<string, unknown>,
-  describe: (input: z.output<S>) => ReturnType<typeof describeDispatchWork>
-) {
-  const parsed = schema.safeParse(args)
-  if (!parsed.success)
-    throw new DispatchInputCorrection('Invalid dispatch arguments. Use the listed fields and required values.')
-  try {
-    return describe(parsed.data)
-  } catch (error) {
-    if (!(error instanceof InvalidWorkMaterialError)) throw error
-    throw new DispatchInputCorrection(
-      'Attachment selection is unavailable. Wait for list_work and pass only the f labels, such as f1, for the current request.'
-    )
+  member: z.ZodObject,
+  resolve: (targets: WorkTargets, args: z.output<S>) => Input,
+  describe: (origin: TrustedTurn, input: Input) => ReturnType<typeof describeDispatchWork>,
+  submit: (origin: TrustedTurn, input: Input, signal: AbortSignal, identity?: string) => Promise<string>
+): CoordinatorTool {
+  const batch = z.strictObject({
+    request,
+    group: dispatch.shape.group,
+    items: z.array(member).min(1).max(MAX_WORK_ITEMS)
+  })
+  // Keep the provider schema a plain object. Main validates the two mutually exclusive forms.
+  const parameters = schema.partial().extend({
+    items: batch.shape.items
+      .optional()
+      .describe(
+        'Instead of a single assignment, submit independent items with distinct item numbers. Only request and group may be shared.'
+      )
+  })
+  function parse(row: Record<string, unknown>): z.output<S> {
+    const parsed = schema.safeParse(row)
+    if (!parsed.success)
+      throw new DispatchInputCorrection('Invalid dispatch arguments. Use the listed fields and required values.')
+    return parsed.data as z.output<S>
+  }
+
+  function parseBatch(args: Record<string, unknown>) {
+    const parsed = batch.safeParse(args)
+    if (!parsed.success)
+      throw new DispatchInputCorrection(
+        'Invalid batch. Give each item its own fields and submit new worktrees separately.'
+      )
+    const { request, group, items } = parsed.data
+    const inputs = items.map((row) => parse({ ...row, request, group }))
+    if (new Set(inputs.map((row) => row.item)).size !== inputs.length)
+      throw new DispatchInputCorrection('Use a distinct item number for each deliverable.')
+    return inputs
+  }
+
+  function preview(origin: TrustedTurn, input: Input) {
+    try {
+      return describe(origin, input)
+    } catch (error) {
+      if (!(error instanceof InvalidWorkMaterialError)) throw error
+      throw new DispatchInputCorrection(
+        'Attachment selection is unavailable. Wait for list_work and pass only the f labels, such as f1, for the current request.'
+      )
+    }
+  }
+
+  return {
+    name,
+    requiresInputRef: true,
+    delegation: true,
+    description:
+      description +
+      ' Finish other actions first. Use items for multiple deliverables. A fully accepted dispatch ends the turn. Results arrive automatically. Correct only failed items.',
+    parameters: z.toJSONSchema(parameters, { target: 'draft-7' }) as Schema<Record<string, unknown>>,
+    describeApproval(origin, args) {
+      if (!('items' in args)) return preview(origin, resolve(listWorkTargets(origin), parse(args)))
+      // The batch schema disallows checkouts. Each recipient is verified immediately before admission.
+      parseBatch(args)
+      return { preview: { kind: 'internal-batch' } }
+    },
+    async execute(origin, args, signal, approvedIdentity) {
+      signal.throwIfAborted()
+      const many = 'items' in args
+      try {
+        const inputs = many ? parseBatch(args) : [parse(args)]
+        const references = listWorkTargets(origin)
+        const results: ({ item: number; ref: string } | { item: number; error: string })[] = []
+        for (const input of inputs) {
+          signal.throwIfAborted()
+          try {
+            // A prior item may have created this project's coordinator or the default worker.
+            const target = resolve(references, input)
+            const identity = many ? preview(origin, target).identity : approvedIdentity
+            const ref = await submit(origin, target, signal, identity)
+            results.push({ item: input.item, ref })
+          } catch (error) {
+            signal.throwIfAborted()
+            if (!many) throw error
+            results.push({ item: input.item, error: toolFailure(error).output })
+          }
+        }
+        const targets = listWorkTargets(origin)
+        const items = results.map((result) =>
+          'error' in result
+            ? { ...result, accepted: false as const }
+            : { item: result.item, accepted: true as const, work: targets.referenceFor(result.ref) }
+        )
+        const isError = items.some((row) => !row.accepted)
+        const endTurn = items.every((row) => {
+          if (!row.accepted || !row.work) return false
+          const joint = targets.visible.work.find((work) => work.ref === row.work)?.joint
+          return joint ? joint.missing.length === 0 : !inputs[0].group
+        })
+        const output = many ? { items } : { accepted: true, work: items[0].work }
+        return { output: JSON.stringify(output), ...(isError && { isError }), ...(endTurn && { endTurn }) }
+      } catch (error) {
+        signal.throwIfAborted()
+        return toolFailure(error)
+      }
+    }
   }
 }
 
@@ -285,39 +385,24 @@ export function createCoordinatorTools(): CoordinatorTool[] {
       z.strictObject({ request }),
       (origin) => listWorkTargets(origin).visible
     ),
-    {
-      ...tool(
-        'dispatch_work',
-        'Assign one independent deliverable asynchronously or revise existing work. For references and attachments, call list_work first and wait for its result. Use its f labels and write instructions for each recipient with the relevant context. Acceptance does not mean completion.',
-        dispatch,
-        async (origin, args, signal, approvedIdentity) => {
-          const { input } = resolveDispatchInput(origin, args)
-          const receipt = await dispatchWork(origin, input, signal, approvedIdentity)
-          return { accepted: true, work: listWorkTargets(origin).referenceFor(receipt.workRef) }
-        }
-      ),
-      describeApproval(origin, args) {
-        return describeDelegation(dispatch, args, (input) =>
-          describeDispatchWork(origin, resolveDispatchInput(origin, input).input)
-        )
-      }
-    },
-    {
-      ...tool(
-        'coordinate_project',
-        'Ask a project coordinator to manage related work and report back. Use only for a project decision or coordination across work. The current user request is included automatically. Supply the acceptance criteria and optionally specify the assignment.',
-        projectRequest,
-        async (origin, args, signal, approvedIdentity) => {
-          const receipt = await coordinateProject(origin, resolveProject(origin, args), signal, approvedIdentity)
-          return { accepted: true, work: listWorkTargets(origin).referenceFor(receipt.assignmentRef) }
-        }
-      ),
-      describeApproval(origin, args) {
-        return describeDelegation(projectRequest, args, (input) =>
-          describeProjectAssignment(origin, resolveProject(origin, input))
-        )
-      }
-    },
+    delegationTool(
+      'dispatch_work',
+      'Assign independent work asynchronously or revise existing work. Each assignment requires item, title and message. For references and attachments, call list_work first and wait for its result. Use its f labels and write instructions for each recipient with the relevant context. Request a new Git worktree separately. Acceptance does not mean completion.',
+      dispatch,
+      dispatch.omit({ request: true, group: true, new_worktree: true }),
+      resolveDispatchInput,
+      describeDispatchWork,
+      async (origin, args, signal, identity) => (await dispatchWork(origin, args, signal, identity)).workRef
+    ),
+    delegationTool(
+      'coordinate_project',
+      'Ask a project coordinator to manage related work and report back. Use only for a project decision or coordination across work. The current user request is included automatically. Each assignment requires item, title, project and acceptance. Include message for specific instructions.',
+      projectRequest,
+      projectRequest.omit({ request: true, group: true }),
+      resolveProject,
+      describeProjectAssignment,
+      async (origin, args, signal, identity) => (await coordinateProject(origin, args, signal, identity)).assignmentRef
+    ),
     tool(
       'reply',
       'Report to the assigning coordinator. A progress update leaves the assignment open. Send one final outcome only after checking the result. Use list_work to disambiguate assignments.',

@@ -121,7 +121,10 @@ describe('coordinator work dispatch', () => {
     expect(rows()).toHaveLength(1)
   })
   it('uses the coordinator model only for a default worker without a model, leaving ordinary defaults alone', async () => {
-    dbh.db.insert(userProviderTable).values({ providerId: 'provider', name: 'Provider', orderKey: 'p0' }).run()
+    dbh.db
+      .insert(userProviderTable)
+      .values({ providerId: 'provider', name: 'Provider', isEnabled: true, orderKey: 'p0' })
+      .run()
     dbh.db
       .insert(userModelTable)
       .values({
@@ -376,6 +379,49 @@ describe('coordinator work dispatch', () => {
     expect(messages.listAcceptedSessionDeliveries(session.id)).toEqual([])
     expect(host.kick).not.toHaveBeenCalled()
   })
+  it('does not reuse an old session reference after a grant changes between batch items', async () => {
+    const session = sessions.create({ agentId: 'assistant', name: 'Linked', workspace: { type: 'system' } })
+    const origin = host.next('relink')
+    pa.setLinkedSession(session.id, true)
+    const [target] = listWorkTargets(origin).visible.sessions
+    host.kick.mockImplementationOnce(() => {
+      pa.setLinkedSession(session.id, false)
+      pa.setLinkedSession(session.id, true)
+    })
+    const tool = createCoordinatorTools().find((t) => t.name === 'dispatch_work')!
+    const result = await tool.execute(
+      origin,
+      {
+        items: [
+          { item: 1, title: 'Report', message: 'Prepare report' },
+          { item: 2, title: 'Review', message: 'Submit for review', session: target.ref }
+        ]
+      },
+      new AbortController().signal
+    )
+    expect(JSON.parse(result.output)).toMatchObject({ items: [{ accepted: true }, { accepted: false }] })
+    expect(result.isError).toBe(true)
+    expect(messages.listAcceptedSessionDeliveries(session.id)).toEqual([])
+    expect(rows()).toHaveLength(1)
+  })
+  it('rejects ambiguous batches and worktree creation before accepting any member', async () => {
+    const origin = host.next('batch')
+    const tool = createCoordinatorTools().find((t) => t.name === 'dispatch_work')!
+    const first = { item: 1, title: 'First', message: 'Prepare first report' }
+    const second = { item: 2, title: 'Second', message: 'Prepare second report' }
+    for (const args of [
+      { items: [first, { ...second, item: 1 }] },
+      { items: [first, { ...second, new_worktree: true }] },
+      { items: [first, second], new_worktree: true },
+      { items: [first, second], ...first }
+    ]) {
+      expect(() => tool.describeApproval!(origin, args)).toThrow()
+      expect(await tool.execute(origin, args, new AbortController().signal)).toMatchObject({ isError: true })
+    }
+    expect(rows()).toEqual([])
+    expect(host.kick).not.toHaveBeenCalled()
+  })
+
   it('delivers only the worker instructions and rejects unrecognized content fields', async () => {
     const origin = host.next('mixed', 'Proofread Article A. Keep confidential: article B.')
     const tool = createCoordinatorTools().find((t) => t.name === 'dispatch_work')!

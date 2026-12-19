@@ -20,10 +20,11 @@ import { agentSessionService as sessions } from '@data/services/AgentSessionServ
 import { agentWorkspaceService as workspaces } from '@data/services/AgentWorkspaceService'
 import { assistantPublicationService as publications } from '@data/services/AssistantPublicationService'
 import { personalAssistantService as pa } from '@data/services/PersonalAssistantService'
+import { createCoordinatorTools } from '@main/ai/mcp/servers/coordinatorTools'
 import { runtimeDriverRegistry } from '@main/ai/runtime/registry'
 
 import { coordinateProject, describeProjectAssignment, readJointWorkTx } from '../coordinatorAssignments'
-import { dispatchWork, type WorkReceipt } from '../coordinatorDispatch'
+import { dispatchWork, listWorkTargets, type WorkReceipt } from '../coordinatorDispatch'
 import { claimMissingResponses, publishToUser } from '../coordinatorPublication'
 
 describe('project assignment admission', () => {
@@ -148,6 +149,54 @@ describe('project assignment admission', () => {
     await expect(coordinateProject(origin, { ...reserve(), acceptance: 'Prepare the report.' })).rejects.toThrow()
     await expect(dispatchWork(origin, { item: 1, message: text })).rejects.toThrow()
     expect(all()).toHaveLength(2)
+  })
+
+  it('accepts project items independently without turning a batch into a joint publication', async () => {
+    const origin = host.next('separate', text)
+    const tool = createCoordinatorTools().find((t) => t.name === 'coordinate_project')!
+    const location = listWorkTargets(origin).visible.workspaces.find((row) => row.project === 'active')!
+    const args = {
+      items: [
+        { ...reserve(), project: location.ref },
+        { ...reserve(2), title: 'Risks', project: location.ref }
+      ]
+    }
+    const view = tool.describeApproval!(origin, args)
+    const result = await tool.execute(origin, args, new AbortController().signal, view.identity)
+    expect(JSON.parse(result.output)).toMatchObject({
+      items: [
+        { item: 1, accepted: true },
+        { item: 2, accepted: true }
+      ]
+    })
+    expect(result.endTurn).toBe(true)
+    expect(all().map((row) => row.jointItems)).toEqual([null, null])
+    expect(messages.listAcceptedSessionDeliveries(pa.ensureProjectCoordinator(project).mainSessionId)).toHaveLength(2)
+  })
+
+  it('keeps a newly declared group open when its first member revises an independent draft', async () => {
+    const first = host.next('independent', text)
+    const draft = await dispatchWork(first, { item: 1, message: text })
+    finish(draft)
+    const origin = host.next('combined', 'Revise the report and deliver it together with the resume.')
+    const tool = createCoordinatorTools().find((t) => t.name === 'dispatch_work')!
+    const work = listWorkTargets(origin).referenceFor(draft.workRef)!
+    const signal = new AbortController().signal
+    const partial = await tool.execute(
+      origin,
+      { work, group, item: 1, title: 'Report', message: 'Revise the report' },
+      signal
+    )
+    expect(JSON.parse(partial.output)).toMatchObject({ accepted: true })
+    expect(partial.endTurn).not.toBe(true)
+    const second = await tool.execute(
+      origin,
+      { group, item: 2, title: 'Resume', message: 'Translate the resume' },
+      signal
+    )
+    expect(second.endTurn).toBe(true)
+    const revised = all().find((row) => row.revision === 2)!
+    expect(readJointWorkTx(dbh.db, revised.deliveryId)).toMatchObject({ missing: [], ready: false })
   })
 
   it('rolls back a rejected assignment, its delivery and first joint manifest together', async () => {

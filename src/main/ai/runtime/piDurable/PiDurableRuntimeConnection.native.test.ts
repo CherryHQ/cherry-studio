@@ -478,6 +478,64 @@ describe('desktop Pi Durable connection', () => {
       return { assistant, settled, service, listeners: run.listeners }
     }
 
+    it('reads the second same-name upload in a native coordinator turn without asking for path access', async () => {
+      await selectCoordinator()
+      const files = new FileManager()
+      MockApplicationUtils.setService('FileManager', files)
+      const uploads = await Promise.all(
+        ['first,10', 'second,20'].map((row) =>
+          files.createInternalEntry({
+            source: 'bytes',
+            data: Buffer.from(row),
+            name: 'quote',
+            ext: 'csv',
+            cleanupPolicy: 'delete_when_unreferenced'
+          })
+        )
+      )
+      const user = messages.saveMessage({
+        sessionId: input.sessionId,
+        message: {
+          id: uuid(),
+          role: 'user',
+          status: 'success',
+          data: {
+            parts: [
+              { type: 'text', text: 'Read the second quote.' },
+              ...uploads.map(({ id }) =>
+                withCherryMeta(
+                  { type: 'file' as const, url: files.getUrl(id), filename: 'quote.csv', mediaType: 'text/csv' },
+                  { fileEntryId: id }
+                )
+              )
+            ]
+          }
+        }
+      })
+      const { buildAgentMcpServers } = await vi.importActual<typeof AgentMcpServers>('../agentMcpServers')
+      mocks.mcpServers.mockImplementation(buildAgentMcpServers)
+      const read = 'mcp__assistant_files__read_file'
+      const handles = uploads.map(({ id }) => createAssistantFileAttachmentHandle(id))
+      setScript([
+        assistantReply([toolCallPart('find-upload', 'tool_search', { query: read, limit: 1 })], 'toolUse'),
+        assistantReply([toolCallPart('read-upload', read, { filename: handles[1] })], 'toolUse'),
+        assistantReply('The second quote is 20.')
+      ])
+      const { list } = await approvalDesktop()
+      const { settled } = await mainTurn(user, 'default')
+      await expect
+        .poll(async () => (await list()).length > 0 || !!findToolOutput('read-upload'), APPROVAL_WAIT)
+        .toBe(true)
+      expect(await list()).toEqual([])
+      expect((await settled).threw).toBeUndefined()
+      const prompt = lastModelInput(0)
+      expect(prompt.match(/file_[a-f0-9]{16}/g)).toEqual(handles)
+      for (const { id } of uploads) expect(prompt).not.toContain(files.getPhysicalPath(id))
+      const result = findToolOutput('read-upload')!
+      expect(result, messageText(result)).toMatchObject({ isError: false })
+      expect(messageText(result)).toContain('second,20')
+    })
+
     async function setupManagedWorker(
       useCheckout = false,
       mode: 'default' | 'bypassPermissions' = 'bypassPermissions'
@@ -1021,6 +1079,82 @@ describe('desktop Pi Durable connection', () => {
       expect(pending()).toEqual([])
     }
 
+    it('continues until every declared joint item is accepted, then waits for results outside the loop', async () => {
+      await selectCoordinator()
+      const kick = await useActualProjectTools()
+      const user = message('Deliver both reports together')
+      const group = { items: ['Quotes', 'Sales'] }
+      const jobs = group.items.map((title, index) => ({
+        item: index + 1,
+        title,
+        message: 'Write the ' + title + ' report',
+        group
+      }))
+      setScript([
+        ...jobs.map((job) => assistantReply([toolCallPart('joint-' + job.item, dispatch, job)], 'toolUse')),
+        assistantReply('Should not be requested')
+      ])
+      const { settled } = await mainTurn(user, 'default')
+      const result = await settled
+      expect(result.threw).toBeUndefined()
+      expect(script.calls).toHaveLength(2)
+      expect(kick).toHaveBeenCalledTimes(2)
+      expect(dbh.db.select().from(assistantWorkTable).all()).toHaveLength(2)
+    })
+
+    it('keeps accepted items on a partial failure and releases after the corrected batch without polling', async () => {
+      await selectCoordinator()
+      mocks.useActualCoordinatorTools = true
+      const kick = vi.fn()
+      MockApplicationUtils.setService('AgentSessionDeliveryService', { kick })
+      dbh.db
+        .insert(agentTable)
+        .values({
+          id: uuid(),
+          name: 'Cherry Assistant',
+          type: 'pi-durable',
+          instructions: '',
+          orderKey: 'a2',
+          configuration: { builtin_role: BUILTIN_AGENT_ROLE.ASSISTANT }
+        })
+        .run()
+      const user = message('Prepare two independent reports')
+      const first = { item: 1, title: 'Figures', message: 'Prepare the figures' }
+      const second = { item: 2, title: 'Labels', message: 'Check the labels' }
+      setScript([
+        assistantReply(
+          [toolCallPart('partial', dispatch, { items: [first, { ...second, attachments: ['f99'] }] })],
+          'toolUse'
+        ),
+        assistantReply([toolCallPart('repair', dispatch, { items: [first, second] })], 'toolUse'),
+        assistantReply('Should not be requested')
+      ])
+      const { assistant, settled, listeners } = await mainTurn(user, 'default')
+      const result = await settled
+      expect(result.threw).toBeUndefined()
+      for (const listener of listeners) await listener.onDone({ status: 'success', finalMessage: result.finalMessage })
+      const partial = findToolOutput('partial')
+      expect(partial).toMatchObject({ isError: true })
+      expect(JSON.parse(messageText(partial!))).toMatchObject({
+        items: [
+          { item: 1, accepted: true },
+          { item: 2, accepted: false, error: expect.stringContaining('list_work') }
+        ]
+      })
+      expect(script.calls).toHaveLength(2)
+      expect(toolApprovalRegistry.listForSession(input.sessionId)).toEqual([])
+      expect(messages.getSessionMessage(input.sessionId, assistant.id).status).toBe('success')
+      expect(
+        dbh.db
+          .select()
+          .from(assistantWorkTable)
+          .all()
+          .map((row) => row.item)
+          .sort()
+      ).toEqual([1, 2])
+      expect(kick).toHaveBeenCalledTimes(2)
+    })
+
     it.each(['default', 'acceptEdits', 'bypassPermissions'] as const)(
       'dispatches real work once without prompting on submission or replay in %s mode',
       async (permissionMode) => {
@@ -1043,13 +1177,21 @@ describe('desktop Pi Durable connection', () => {
         const user = message('Write an independent figures report')
         const args = { message: 'Check the figures', title: 'Figures report', item: 1 }
         setScript([
-          assistantReply([toolCallPart('dispatch-real-work', dispatch, args)], 'toolUse'),
+          assistantReply(
+            [
+              toolCallPart('dispatch-real-work', dispatch, args),
+              toolCallPart('inspect-mixed', 'mcp__cherry_tools__list_work')
+            ],
+            'toolUse'
+          ),
           assistantReply([toolCallPart('replay-real-work', dispatch, args)], 'toolUse'),
           assistantReply('I assigned the figures report.')
         ])
         const { assistant, settled } = await mainTurn(user, permissionMode)
-        await expectDispatchWithoutApproval('replay-real-work')
-        expect((await settled).threw).toBeUndefined()
+        const result = await settled
+        expect(result.threw).toBeUndefined()
+        expect(script.calls).toHaveLength(2)
+        expect(toolApprovalRegistry.listForSession(input.sessionId)).toEqual([])
         const toolResult = script.calls[1].messages.find(
           (part) => part.role === 'toolResult' && part.toolName === dispatch
         )
@@ -1057,9 +1199,13 @@ describe('desktop Pi Durable connection', () => {
           throw new Error('The Pi tool did not accept the work')
         const output = toolResult.content.flatMap((part) => (part.type === 'text' ? [part.text] : [])).join('')
         expect(JSON.parse(output)).toEqual({ accepted: true, work: expect.stringMatching(/^w[\w-]+$/) })
-        const replayed = findToolOutput('replay-real-work')
-        expect(replayed).toMatchObject({ isError: false })
-        expect(messageText(replayed!)).toBe(output)
+        expect(result.finalMessage?.parts).toContainEqual(
+          expect.objectContaining({
+            toolCallId: 'replay-real-work',
+            state: 'output-available',
+            output: JSON.parse(output)
+          })
+        )
         const work = dbh.db.select().from(assistantWorkTable).all()
         expect(work).toMatchObject([
           { ownerSessionId: input.sessionId, sourceId: user.id, agentId: worker, revision: 1 }
@@ -1253,14 +1399,18 @@ describe('desktop Pi Durable connection', () => {
       })
 
       const { settled } = await mainTurn(user, 'default')
-      await expectDispatchWithoutApproval('repaired-1')
-      expect((await settled).threw).toBeUndefined()
+      const result = await settled
+      expect(result.threw).toBeUndefined()
+      expect(script.calls).toHaveLength(2)
+      expect(toolApprovalRegistry.listForSession(input.sessionId)).toEqual([])
       expect(kick).toHaveBeenCalledTimes(2)
       const work = dbh.db.select().from(assistantWorkTable).all()
       expect(work).toHaveLength(2)
       expect(new Set(work.map(({ sessionId }) => sessionId)).size).toBe(2)
       for (const [index, title] of filenames.entries()) {
-        expect(findToolOutput('repaired-' + index)).toMatchObject({ isError: false })
+        expect(result.finalMessage?.parts).toContainEqual(
+          expect.objectContaining({ toolCallId: 'repaired-' + index, state: 'output-available' })
+        )
         const delivery = work.find((row) => row.title === title)!
         expect(delivery).toMatchObject({ item: index + 1, ownerSessionId: input.sessionId, sourceId: user.id })
         const parts = messages.getSessionMessage(delivery.sessionId, delivery.deliveryId).data.parts!
@@ -1307,7 +1457,11 @@ describe('desktop Pi Durable connection', () => {
           ...(selected && { request: selected })
         })
       script = respondingModel((modelRequest, index) => {
-        if (index === 1) return assistantReply([work('first-work', 'Figures report')], 'toolUse')
+        if (index === 1)
+          return assistantReply(
+            [work('first-work', 'Figures report'), toolCallPart('inspect-first', 'mcp__cherry_tools__list_work')],
+            'toolUse'
+          )
         if (index === 2)
           return held.wait(
             assistantReply([toolCallPart('list-before-steer', 'mcp__cherry_tools__list_work')], 'toolUse')
@@ -1582,7 +1736,7 @@ describe('desktop Pi Durable connection', () => {
       }
     })
 
-    it('permits denial only for an unreviewable third-party send', async () => {
+    it('blocks an unreviewable third-party send without presenting a denial-only approval', async () => {
       await selectCoordinator()
       mocks.useActualCoordinatorTools = true
       MockApplicationUtils.setService('AgentSessionDeliveryService', { kick: vi.fn() })
@@ -1592,16 +1746,16 @@ describe('desktop Pi Durable connection', () => {
         assistantReply([toolCallPart('approval-fixture-send', tool, sinkArgs)], 'toolUse'),
         assistantReply('工具未获批准。')
       ])
-      const { list, respond } = await approvalDesktop()
+      const { list } = await approvalDesktop()
       const { settled } = await mainTurn(message('发出去'), 'default')
       await expect
-        .poll(list, CHILD_WAIT)
-        .toMatchObject([{ approvalId: expect.any(String), preview: { kind: 'preview-unavailable' } }])
-      const [{ approvalId }] = await list()
-      await expect(respond(approvalId, true)).resolves.toEqual({ ok: false, reason: 'rejected' })
-      await expect(respond(approvalId, false)).resolves.toEqual({ ok: true })
+        .poll(async () => (await list()).length > 0 || !!findToolOutput('approval-fixture-send'), APPROVAL_WAIT)
+        .toBe(true)
+      expect(await list()).toEqual([])
       expect((await settled).threw).toBeUndefined()
-      expect(findToolOutput('approval-fixture-send')).toMatchObject({ isError: true })
+      const result = findToolOutput('approval-fixture-send')!
+      expect(result).toMatchObject({ isError: true })
+      expect(messageText(result)).toContain('cannot be reviewed here')
       expect(sink.attempts).toEqual([])
     })
 
@@ -1757,7 +1911,12 @@ describe('desktop Pi Durable connection', () => {
         if (index === 1)
           return assistantReply(
             [
-              toolCallPart('assign-report', dispatch, { message: 'Make the figures report', title: 'Figures', item: 1 })
+              toolCallPart('assign-report', dispatch, {
+                message: 'Make the figures report',
+                title: 'Figures',
+                item: 1
+              }),
+              toolCallPart('inspect-assign-report', 'mcp__cherry_tools__list_work')
             ],
             'toolUse'
           )
@@ -2109,6 +2268,46 @@ console.log(JSON.stringify({ visible, denied }));`
       return kick
     }
 
+    it('releases once when project and direct calls in one model response jointly fill the group', async () => {
+      const workspaceId = snapshot.session.workspaceId
+      await selectCoordinator()
+      personalAssistantService.enableProject({ workspaceId })
+      const kick = await useActualProjectTools()
+      const group = { items: ['Report', 'Resume'] }
+      script = respondingModel((_request, index) => {
+        if (index === 1)
+          return assistantReply([toolCallPart('group-targets', 'mcp__cherry_tools__list_work')], 'toolUse')
+        if (index === 2) {
+          const listed = findToolOutput('group-targets')!
+          const { workspaces } = JSON.parse(messageText(listed)) as { workspaces: Array<{ name: string; ref: string }> }
+          const project = workspaces.find((row) => row.name === 'Work')!.ref
+          return assistantReply(
+            [
+              toolCallPart('project-member', coordinateProjectTool, {
+                project,
+                group,
+                item: 1,
+                title: 'Report',
+                acceptance: 'Report the risks'
+              }),
+              toolCallPart('direct-member', dispatch, {
+                group,
+                item: 2,
+                title: 'Resume',
+                message: 'Translate the resume'
+              })
+            ],
+            'toolUse'
+          )
+        }
+        return assistantReply('Unnecessary poll')
+      })
+      const { settled } = await mainTurn(message('Deliver the project report and the resume together'), 'default')
+      expect((await settled).threw).toBeUndefined()
+      expect(kick).toHaveBeenCalledTimes(2)
+      expect(script.calls).toHaveLength(2)
+    })
+
     it('admits a fixed project from the global native coordinator using its discovered project reference', async () => {
       const workspaceId = snapshot.session.workspaceId
       await selectCoordinator()
@@ -2147,7 +2346,7 @@ console.log(JSON.stringify({ visible, denied }));`
       const { settled } = await mainTurn(user, 'bypassPermissions')
       expect((await settled).threw).toBeUndefined()
       expect(script.calls[0].tools.map(({ name }) => name)).toContain(coordinateProjectTool)
-      expect(findToolOutput('start-native-project-handoff')).toMatchObject({ isError: false })
+      expect(script.calls).toHaveLength(2)
       const [work] = dbh.db.select().from(assistantWorkTable).where(eq(assistantWorkTable.sourceId, user.id)).all()
       expect(work).toMatchObject({ ownerSessionId: input.sessionId, workspaceId, item: 1 })
       const assignment = dbh.db
@@ -2203,8 +2402,9 @@ console.log(JSON.stringify({ visible, denied }));`
       })
 
       const { settled } = await mainTurn(user, 'default')
-      await expectDispatchWithoutApproval('corrected-project')
       expect((await settled).threw).toBeUndefined()
+      expect(toolApprovalRegistry.listForSession(input.sessionId)).toEqual([])
+      expect(script.calls).toHaveLength(3)
       for (const [id, guidance] of [
         ['bad-label', /list_work.*f[0-9]+/i],
         ['bad-schema', /arguments.*fields/i]
@@ -2214,7 +2414,6 @@ console.log(JSON.stringify({ visible, denied }));`
         expect(result).toMatchObject({ isError: true })
         expect(messageText(result)).toMatch(guidance)
       }
-      expect(findToolOutput('corrected-project')).toMatchObject({ isError: false })
       const work = dbh.db.select().from(assistantWorkTable).all()
       expect(work).toMatchObject([{ sourceId: user.id, workspaceId }])
       expect(messages.getSessionMessage(work[0].sessionId, work[0].deliveryId).data.parts).toEqual([
@@ -2275,7 +2474,12 @@ console.log(JSON.stringify({ visible, denied }));`
             .getInteractionState(project.mainSessionId)
           return assistantReply(
             [
-              toolCallPart('accepted-native-project-worker', dispatch, { message: workText, item: 1, title: 'Figures' })
+              toolCallPart('accepted-native-project-worker', dispatch, {
+                message: workText,
+                item: 1,
+                title: 'Figures'
+              }),
+              toolCallPart('inspect-accepted-native-project-worker', 'mcp__cherry_tools__list_work')
             ],
             'toolUse'
           )

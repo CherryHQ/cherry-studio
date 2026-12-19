@@ -6,6 +6,7 @@ import * as z from 'zod'
 import { application } from '@application'
 import { decideApproval, type CallRef, type HostPorts, type BehaviorEvent } from '@cherrystudio/agent-behavior'
 import type { JsonValue, ThreadId, Thread } from '@cherrystudio/agent-runtime'
+import { assistantPublicationService } from '@data/services/AssistantPublicationService'
 import { modelService } from '@data/services/ModelService'
 import { personalAssistantService } from '@data/services/PersonalAssistantService'
 import { providerService } from '@data/services/ProviderService'
@@ -241,11 +242,18 @@ const shellApprovalInput = z.strictObject({
   run_in_background: z.literal(false).optional()
 })
 
-function coordinatorApprovalPreview(
+const unreviewableCall = {
+  kind: 'unavailable',
+  reason:
+    'This action cannot be reviewed here and did not run. For an upload use read_file with its handle. Otherwise report the blocked action and request a separately reviewed step.'
+} as const
+
+function personalAssistantToolPreview(
   name: string,
-  args: Record<string, JsonValue>,
-  approval: PiApprovalContext
-): PersonalAssistantApprovalPreview {
+  args: z.output<typeof recordSchema>,
+  approval: PiApprovalContext,
+  source: 'worker' | 'coordinator'
+): PersonalAssistantApprovalPreview | undefined {
   if (name === 'bash' || name === 'powershell') {
     const shell = shellApprovalInput.safeParse(args).data
     const cwd = AbsoluteFilePathSchema.safeParse(approval.workspacePath).data
@@ -260,26 +268,32 @@ function coordinatorApprovalPreview(
         risks: getPermissionRiskEffects('Bash', { command: shell.command })
       }
     }
+    return
   }
-  return { kind: 'preview-unavailable' }
-}
-
-function workerApprovalPreview(
-  name: string,
-  args: z.output<typeof recordSchema>,
-  approval: PiApprovalContext
-): PersonalAssistantApprovalPreview | undefined {
-  if (name === 'bash' || name === 'powershell') {
-    const shell = coordinatorApprovalPreview(name, args, approval)
-    return shell.kind === 'shell' ? shell : undefined
-  }
-  // Configuration changes require their own reviewed plan, not a generic yes/no decision.
+  // Configuration changes require their own reviewed plan.
   const mcp = parseFunctionCallToolName(name)
   if (mcp && getAgentConfigToolKind(mcp.serverPart, mcp.toolPart)) return
-  return { kind: 'tool', toolName: name, input: args, canonicalTool: projectPiCanonicalToolCall(name, args) }
+  const canonicalTool = projectPiCanonicalToolCall(name, args)
+  if (source === 'coordinator') {
+    if (name !== 'read' && name !== 'write' && name !== 'edit') return
+    if (typeof args.path !== 'string' || !args.path.trim() || /[\p{Cc}\p{Cf}]/u.test(args.path)) return
+    if (canonicalTool.kind === 'write' && canonicalTool.content === undefined) return
+    if (
+      canonicalTool.kind === 'edit' &&
+      (canonicalTool.oldString === undefined || canonicalTool.newString === undefined)
+    )
+      return
+    if (
+      canonicalTool.kind === 'multi_edit' &&
+      (!canonicalTool.edits.length || !Array.isArray(args.edits) || canonicalTool.edits.length !== args.edits.length)
+    )
+      return
+  }
+  return { kind: 'tool', toolName: name, input: args, canonicalTool }
 }
 
 function invalidateCoordinatorApprovals(): void {
+  assistantPublicationService.notify()
   const ipc = application.getExisting('IpcApiService')
   ipc?.broadcastToType(WindowType.Main, 'ai.personal_assistant.approvals.changed', undefined)
   ipc?.broadcastToType(WindowType.SubWindow, 'ai.personal_assistant.approvals.changed', undefined)
@@ -312,8 +326,8 @@ export function createPiInteractionPorts(options: InteractionOptions): Pick<Host
     if (presentation === 'unavailable') return undefined
     let coordinator: Parameters<typeof toolApprovalRegistry.register>[0]['coordinator']
     if (route) {
-      const preview = workerApprovalPreview(name, args, approval)
-      if (!preview) return undefined
+      const preview = personalAssistantToolPreview(name, args, approval, 'worker')
+      if (!preview) return unreviewableCall
       const policy = durableToolPolicySnapshot(approval, name)
       coordinator = {
         contextId: route.contextId,
@@ -343,11 +357,13 @@ export function createPiInteractionPorts(options: InteractionOptions): Pick<Host
         if (call.thread !== root || work?.name !== name || !work.canApprove()) return undefined
         // Creating a checkout changes the filesystem and still needs its own decision.
         const view = work.view.preview
-        if (view.kind === 'work-receipt' || view.effect !== 'new-worktree') return { approved: true }
+        if (view.kind === 'internal-batch' || view.kind === 'work-receipt' || view.effect !== 'new-worktree')
+          return { approved: true }
         preview = view
       } else {
-        preview =
-          call.thread === root ? coordinatorApprovalPreview(name, args, approval) : { kind: 'preview-unavailable' }
+        const tool = call.thread === root && personalAssistantToolPreview(name, args, approval, 'coordinator')
+        if (!tool) return unreviewableCall
+        preview = tool
       }
       const policy = durableToolPolicySnapshot(approval, name)
       coordinator = {
@@ -356,7 +372,7 @@ export function createPiInteractionPorts(options: InteractionOptions): Pick<Host
         preview,
         canApprove: () =>
           !signal.aborted &&
-          preview.kind !== 'preview-unavailable' &&
+          runtime.getLiveAssistantMessageId(input.sessionId) === turnRef &&
           root === options.root() &&
           (!work || work.canApprove()) &&
           durableToolPolicySnapshot(approval, name) === policy
@@ -465,6 +481,7 @@ export function createPiInteractionPorts(options: InteractionOptions): Pick<Host
         }
         const decision = await ask(call, tool.name, parsedArgs, signal, details, { modeAtAsk, reevaluate })
         if (!decision) return { kind: 'unavailable' }
+        if ('kind' in decision) return decision
         if (decision.reevaluated) return { kind: 'recheck' }
         return decision.approved
           ? { kind: 'granted', ...(decision.updatedInput && { args: recordSchema.parse(decision.updatedInput) }) }
@@ -475,7 +492,7 @@ export function createPiInteractionPorts(options: InteractionOptions): Pick<Host
       async ask({ call, questions }, signal) {
         if (options.coordinatorRoot) return { status: 'unavailable' }
         const decision = await ask(call, 'AskUserQuestion', recordSchema.parse({ questions }), signal)
-        if (!decision) return { status: 'unavailable' }
+        if (!decision || 'kind' in decision) return { status: 'unavailable' }
         if (!decision.approved)
           return { status: 'declined', feedback: decision.reasonSource === 'user' ? decision.reason : undefined }
         return { status: 'answered', ...answerSchema.parse(decision.updatedInput) }

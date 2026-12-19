@@ -12,6 +12,7 @@ import { expect } from './fixtures/electron.fixture'
 import {
   assertOriginalBranch,
   conversation,
+  expectDelegationSettled,
   expectWorkerInput,
   openAssistant,
   privateText,
@@ -23,7 +24,6 @@ import {
   title
 } from './fixtures/personalAssistantDesktop'
 import {
-  acceptedShape,
   callTool,
   inspectRequest,
   modelReference,
@@ -46,7 +46,6 @@ const timeline = (view: Locator) => view.getByRole('log')
 const unavailableWork = 'This task is no longer available.'
 const brokenProject = 'The project’s assistant connection needs repair. Work that depends on it is unavailable.'
 const projectRoute = '/app/projects'
-const intakeReply = 'I accepted the work.'
 const planReply = 'I saved the project reminder.'
 
 function ownedProfile() {
@@ -562,29 +561,20 @@ async function dispatchWork(view: Locator, model: PersonalAssistantModel, prompt
   const { work } = toolJson(list.request, list.call, workListShape)
   const selected = revise ? modelReference(current, 'assignment') : undefined
   expect(work.map(({ ref }) => ref)).toEqual(selected ? [selected] : [])
-  const id = model.call(list.request, 'dispatch in the fixed project', paTools.dispatch, {
+  model.call(list.request, 'dispatch in the fixed project', paTools.dispatch, {
     request,
     title,
     message: prompt,
     item: 1,
     ...(selected && { work: selected })
   })
-  const accepted = await model.follow('dispatch result from the owning project window', id)
-  await expect(view.getByRole('region', { name: 'Approval required', exact: true })).toHaveCount(0)
-  toolJson(accepted, id, acceptedShape)
-  const publicIntake = await callTool(
-    model,
-    accepted,
-    'acknowledge the accepted work in its source conversation',
-    paTools.publish,
-    {
-      request,
-      message: intakeReply
-    }
-  )
-  toolJson(publicIntake.request, publicIntake.call, publicationShape)
-  model.answer(publicIntake.request, 'release the intake turn', privateText)
-  return workerRequest(model, prompt)
+  const worker = await workerRequest(model, prompt)
+  const card = timeline(view).getByRole('article', { name: title, exact: true })
+  await expect(card).toBeVisible()
+  const workRef = await card.getAttribute('data-work-ref')
+  if (!workRef) throw new Error('The assigned work has no reference in the source conversation')
+  await expectDelegationSettled(view, model, { workRef, revision: revise ? 2 : 1 })
+  return worker
 }
 
 async function publishResult(view: Locator, model: PersonalAssistantModel, result: ScriptFile, message: string) {
@@ -754,7 +744,7 @@ test('keeps same-name project and global work on their original authorized paths
   const localHistory = (await scopedConversation(page, owner.workspaceId)).entries.filter(
     ({ kind }) => kind === 'answer'
   )
-  expect(localHistory.map(({ text }) => text)).toEqual([intakeReply, localMessage, intakeReply, revisedMessage])
+  expect(localHistory.map(({ text }) => text)).toEqual([localMessage, revisedMessage])
   expect(localHistory.filter(({ workRef }) => workRef === local.workRef).map(({ id }) => id)).toEqual([
     localId,
     revisedId
@@ -790,7 +780,7 @@ test('keeps same-name project and global work on their original authorized paths
   await expect(oldEntry.getByRole('button', { name: globalResult.name, exact: true })).toBeVisible()
   await expect(oldEntry.getByRole('button', { name: initialProject.name, exact: true })).toHaveCount(0)
   const publicGlobal = (await conversation(page)).entries.filter(({ kind }) => kind === 'answer')
-  expect(publicGlobal.map(({ text }) => text)).toEqual([intakeReply, globalMessage, planReply])
+  expect(publicGlobal.map(({ text }) => text)).toEqual([globalMessage, planReply])
   expect(publicGlobal.filter(({ workRef }) => workRef === global.workRef).map(({ id }) => id)).toEqual([globalId])
   await oldEntry.getByRole('button', { name: 'Close', exact: true }).click()
 

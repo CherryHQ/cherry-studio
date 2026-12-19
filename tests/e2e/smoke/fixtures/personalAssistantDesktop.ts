@@ -4,7 +4,7 @@ import { writeFile } from 'node:fs/promises'
 import { basename, join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 
-import type { ElectronApplication, Page } from '@playwright/test'
+import type { ElectronApplication, Locator, Page } from '@playwright/test'
 
 import { terminateExactProcess } from '../../../../scripts/e2e/regression/process'
 import type {
@@ -18,7 +18,6 @@ import { selectSidebarApp } from '../../regression/helpers/navigation'
 import { uiLocator } from '../utils/uiLocator'
 import { closeElectronApp, expect, launchSmokeElectron, test as smoke } from './electron.fixture'
 import {
-  acceptedShape,
   callTool,
   inputMaterialLabel,
   inspectRequest,
@@ -47,10 +46,9 @@ const timeout = 45_000
 
 const surface = (page: Page) => uiLocator(page, 'personal-assistant.view').filter({ visible: true })
 const composer = (page: Page) => surface(page).getByRole('textbox', { name: 'Ask a question or give me a task' })
-const card = (page: Page, ref: string) =>
-  surface(page)
-    .getByRole('article', { name: title, exact: true })
-    .and(page.locator(`[data-work-ref="${ref}"]`))
+const workCard = (view: Locator, ref: string) =>
+  view.getByRole('article', { name: title, exact: true }).and(view.locator(`[data-work-ref="${ref}"]`))
+const card = (page: Page, ref: string) => workCard(surface(page), ref)
 
 async function launch() {
   const env = { ...process.env, NODE_ENV: 'development' }
@@ -111,7 +109,11 @@ async function configure(page: Page, model: PersonalAssistantModel, workerPermis
         id: 'pa-model',
         method: 'POST',
         path: '/models',
-        body: [{ providerId, modelId, endpointTypes: ['openai-chat-completions'] }]
+        body: [modelId, modelId + '-worker'].map((id) => ({
+          providerId,
+          modelId: id,
+          endpointTypes: ['openai-chat-completions']
+        }))
       })
       const agents = await api.request({
         id: 'pa-worker',
@@ -128,7 +130,12 @@ async function configure(page: Page, model: PersonalAssistantModel, workerPermis
           path: `/agents/${agent.id}`,
           body: { model: id, configuration: { permission_mode: workerPermission } }
         }))
-      if (models.status === 201) await window.api.preference.set('chat.default_model_id', id)
+      if (models.status === 201) {
+        await window.api.preference.setMultiple({
+          'chat.default_model_id': id,
+          'feature.personal_assistant.model_id': id
+        })
+      }
       return [created.status, enabled.status, models.status, agents.status, updated?.status]
     },
     {
@@ -454,6 +461,33 @@ async function assertOriginalBranch(original: Revision, revised: Revision) {
   return { before, after }
 }
 
+async function expectDelegationSettled(
+  view: Locator,
+  model: PersonalAssistantModel,
+  { workRef, revision }: Pick<Revision, 'workRef' | 'revision'>
+) {
+  await expect(workCard(view, workRef)).toBeVisible({ timeout })
+  await expect(view.getByRole('region', { name: 'Approval required', exact: true })).toHaveCount(0)
+  await expect
+    .poll(
+      () =>
+        profileRows(
+          `SELECT reply.status FROM assistant_work w
+         JOIN agent_session_message source ON source.id = w.source_id
+         JOIN agent_session_message reply ON reply.id = source.reply_id
+         WHERE w.work_ref = ? AND w.revision = ?`,
+          workRef,
+          String(revision)
+        ),
+      { timeout }
+    )
+    .toEqual([{ status: 'success' }])
+  expect(
+    model.unexpectedRequests(),
+    'The accepted assignment must release the coordinator without another model call'
+  ).toBe(0)
+}
+
 async function assign(page: Page, model: PersonalAssistantModel, prompt: string, file?: string, revise = false) {
   const turn = await model.user('receive user work request', prompt)
   const text = inspectRequest(turn).currentUserText
@@ -468,7 +502,7 @@ async function assign(page: Page, model: PersonalAssistantModel, prompt: string,
     ...(file && { attachments: [inputMaterialLabel(options.materials, file)] }),
     ...(revise && { work: modelReference(text, 'assignment') })
   }
-  const approval = surface(page).getByRole('region', { name: 'Approval required' })
+  const approval = surface(page).getByRole('region', { name: 'Approval required', exact: true })
   let next = list.request
   if (revise) {
     const wrong = options.work.find((work) => work.title === title && work.ref !== args.work)
@@ -478,18 +512,16 @@ async function assign(page: Page, model: PersonalAssistantModel, prompt: string,
     expect(toolText(next, denied)).toMatch(/list_work|could not be verified/i)
     await expect(approval).toHaveCount(0)
   }
-  const id = model.call(next, 'dispatch selected work', paTools.dispatch, args)
-  const accepted = await model.follow('accepted dispatch result', id)
-  await expect(approval).toHaveCount(0)
-  const receipt = toolJson(accepted, id, acceptedShape)
-  if (revise) {
-    const replay = await callTool(model, accepted, 'retrieve previously accepted revision', paTools.dispatch, args)
-    expect(toolJson(replay.request, replay.call, acceptedShape)).toEqual(receipt)
-    model.answer(replay.request, 'settle coordinator revision', privateText)
-  } else {
-    model.answer(accepted, 'settle coordinator assignment', privateText)
-  }
-  return workerRequest(model, prompt)
+  const previous = (await conversation(page)).work
+  model.call(next, 'dispatch selected work', paTools.dispatch, args)
+  const worker = await workerRequest(model, prompt)
+  const changed = (await conversation(page)).work.filter(
+    (work) => !previous.some((prior) => prior.workRef === work.workRef && prior.revision === work.revision)
+  )
+  expect(changed).toHaveLength(1)
+  expect(changed[0].revision).toBe(revise ? 2 : 1)
+  await expectDelegationSettled(surface(page), model, changed[0])
+  return worker
 }
 
 async function answerStatus(page: Page, model: PersonalAssistantModel, prompt: string, answer: string, active = false) {
@@ -577,6 +609,7 @@ export {
   card,
   checkResult,
   conversation,
+  expectDelegationSettled,
   expectWorkerInput,
   independent,
   notificationIds,

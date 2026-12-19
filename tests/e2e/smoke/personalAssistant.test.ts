@@ -14,6 +14,7 @@ import {
   card,
   checkResult,
   conversation,
+  expectDelegationSettled,
   expectWorkerInput,
   independent,
   notificationIds,
@@ -35,7 +36,6 @@ import {
   title
 } from './fixtures/personalAssistantDesktop'
 import {
-  acceptedShape,
   callTool,
   inspectRequest,
   isCompletion,
@@ -69,36 +69,25 @@ test.describe('Worker tool approvals', () => {
     await send(page, prompt)
     const turn = await model.user('receive the report request', prompt)
     const request = modelReference(inspectRequest(turn).currentUserText, 'request')
-    const dispatch = model.call(turn, 'assign the report', paTools.dispatch, {
+    model.call(turn, 'assign the report', paTools.dispatch, {
       request,
       title,
       item: 1,
       message: prompt
     })
-    const approval = surface(page).getByRole('region', { name: 'Approval required' })
-    const work = surface(page).getByRole('article', { name: title, exact: true })
-    await expect(work.or(approval).first()).toBeVisible({ timeout })
-    await expect(approval).toHaveCount(0)
-    const assigned = await model.follow('receive the assignment without approval', dispatch)
-    toolJson(assigned, dispatch, acceptedShape)
-    model.answer(assigned, 'finish coordinator turn', privateText)
-
+    const approval = surface(page).getByRole('region', { name: 'Approval required', exact: true })
     const worker = await workerRequest(model, prompt)
-    const [{ workRef }] = (await conversation(page)).work
-    const details = () =>
-      profileRows<{ path: string; agent: string; status: string }>(
-        `SELECT ws.path, a.name AS agent, reply.status
+    const [work] = (await conversation(page)).work
+    await expectDelegationSettled(surface(page), model, work)
+    const [{ path, agent }] = profileRows<{ path: string; agent: string }>(
+      `SELECT ws.path, a.name AS agent
          FROM assistant_work w
          JOIN agent_session s ON s.id = w.session_id
          JOIN agent a ON a.id = s.agent_id
          JOIN agent_workspace ws ON ws.id = s.workspace_id
-         JOIN agent_session_message source ON source.id = w.source_id
-         JOIN agent_session_message reply ON reply.id = source.reply_id
         WHERE w.work_ref = ?`,
-        workRef
-      )
-    await expect.poll(() => details()[0]?.status, { timeout }).toBe('success')
-    const [{ path, agent }] = details()
+      work.workRef
+    )
     const draft = { path: 'draft.md', content: 'An unverified draft.' }
     const final = { path: 'report.md', content: 'The reviewed weekly report.' }
     const denied = model.call(worker, 'offer the draft', paTools.write, draft)
@@ -254,6 +243,15 @@ test('publishes one revisable result across two Personal Assistant windows and r
   expect(await assistantBinding(page)).toEqual(scope)
   await expect(surface(page).getByText(reported, { exact: true })).toHaveCount(1)
   const work = card(page, original.workRef)
+  const nextModel = model.modelId + '-worker'
+  await work.getByRole('button').filter({ hasText: title }).click()
+  const execution = page.getByRole('region', { name: 'Execution model' })
+  await execution.getByRole('button').first().click()
+  await page.getByText(nextModel, { exact: true }).click()
+  await page.getByRole('button', { name: 'Switch model', exact: true }).click()
+  await expect(execution.getByRole('button', { name: 'Use agent default' })).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(execution).toBeHidden()
   await work.getByRole('button', { name: 'Continue Editing', exact: true }).click()
   await surface(page).getByRole('button', { name: 'Remove work reference', exact: true }).click()
   const changedMind = 'Do not revise either report yet.'
@@ -270,6 +268,7 @@ test('publishes one revisable result across two Personal Assistant windows and r
   const correction = '改成英文'
   await send(page, correction)
   const revising = await assign(page, model, correction, undefined, true)
+  expect(revising.body.model).toBe(nextModel)
   record('Same-name misrouting was blocked and the intended revision started')
   expect(inspectRequest(revising).containsUserText(originalPrompt)).toBe(true)
   await writeResult(model, revising, english, undefined, undefined, report)

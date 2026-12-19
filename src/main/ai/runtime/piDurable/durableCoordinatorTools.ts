@@ -8,7 +8,6 @@ import { assistantPublicationService as publications } from '@data/services/Assi
 import { personalAssistantService } from '@data/services/PersonalAssistantService'
 import { loggerService } from '@logger'
 import { mayRequestPlanDelivery } from '@main/ai/agents/paScheduleSettlement'
-import type { describeDispatchWork } from '@main/ai/agentSession/coordinatorDispatch'
 import { claimMissingResponses } from '@main/ai/agentSession/coordinatorPublication'
 import {
   coordinatorInputRef,
@@ -42,7 +41,7 @@ const APPROVAL_MEMO = 'cherry.coordinator.approval-policy'
 const APPROVED_WORK_MEMO = 'cherry.coordinator.approved-work'
 export type CoordinatorWorkApproval = {
   name: string
-  view: ReturnType<typeof describeDispatchWork>
+  view: ReturnType<NonNullable<CoordinatorTool['describeApproval']>>
   canApprove: () => boolean
 }
 export const COORDINATOR_TOOLS_EXTENSION = 'cherry.coordinator-tools'
@@ -102,12 +101,13 @@ export function createDurableCoordinatorTools(
           ? sourceRefs.slice(0, 1)
           : sourceRefs.filter((sourceRef) => coordinatorInputRef(root.sessionId, sourceRef) === request)
       if (matched.length !== 1) return REQUEST_UNAVAILABLE
-      return createTrustedTurn({
+      const origin = createTrustedTurn({
         ...identity,
         sourceRef: matched[0],
         sourceRefs,
         checkPermission: selection?.checkPermission
       })
+      return origin && { origin, inputCount: turn.inputCount, lastToolCallId: turn.lastToolCallId }
     } catch (error) {
       context.abortSignal?.throwIfAborted()
       logger.warn('Failed to verify the coordinator input', { error })
@@ -125,6 +125,8 @@ export function createDurableCoordinatorTools(
         contextSource: { kind: 'mcp-tools', source: CHERRY_MCP_SERVER.CHERRY_TOOLS },
         callers: ['model'],
         replay: 'unsafe',
+        // Receipts for one request commit in call order. Each admitted worker still runs independently.
+        ...(tool.delegation && { executionMode: 'sequential' as const }),
         async execute(args, api, context) {
           const approvedPolicy = await api.memo<string>(APPROVAL_MEMO, context)
           const checkPermission = () =>
@@ -134,7 +136,7 @@ export function createDurableCoordinatorTools(
           if (!checkPermission()) throw new Error(POLICY_CHANGED)
           const facts = await readPiApprovalFacts(approval, name, args as Record<string, JsonValue>)
           const permission = Object.freeze({ ...facts, callId: api.callId })
-          const origin = await trustedTurn(
+          const turn = await trustedTurn(
             api,
             context,
             matchesDurableRootCall(api, api.callId, name, 'running'),
@@ -146,8 +148,9 @@ export function createDurableCoordinatorTools(
             }
           )
           if (!checkPermission()) throw new Error(POLICY_CHANGED)
-          if (!origin || facts.disabled || facts.mandatoryBlock) throw new Error(UNAVAILABLE)
-          if (typeof origin === 'string') throw new Error(origin)
+          if (!turn || facts.disabled || facts.mandatoryBlock) throw new Error(UNAVAILABLE)
+          if (typeof turn === 'string') throw new Error(turn)
+          const { origin, inputCount } = turn
           if (!mayUseTool(origin, tool)) throw new Error(UNAVAILABLE)
           const approvedWork = await api.memo<string>(APPROVED_WORK_MEMO, context)
           if (approvedWork && tool.describeApproval?.(origin, args).identity !== approvedWork)
@@ -156,17 +159,29 @@ export function createDurableCoordinatorTools(
           const result = approvedWork
             ? await tool.execute(origin, args, signal, approvedWork)
             : await tool.execute(origin, args, signal)
-          return { output: [{ type: 'text', text: result.output }], isError: result.isError === true }
+          // Pi requires every call to agree. Only the last admission sees the complete group.
+          const last = turn.lastToolCallId === api.callId
+          const release =
+            tool.delegation &&
+            !result.isError &&
+            inputCount === 1 &&
+            !origin.scheduledRun &&
+            (last ? result.endTurn : turn.lastToolCallId !== undefined)
+          return {
+            output: [{ type: 'text', text: result.output }],
+            isError: result.isError === true,
+            ...(release && { control: { terminate: true } })
+          }
         }
       })
     }),
     hooks: [
       native.hook(native.GenerationTask, {
         async beforeRequest({ messages }, api, context) {
-          const origin = await trustedTurn(api, context, (live) => live.run?.taskId === api.taskId, approval)
+          const turn = await trustedTurn(api, context, (live) => live.run?.taskId === api.taskId, approval)
           const scopedTools =
-            origin && typeof origin !== 'string'
-              ? new Set([...toolsByName].filter(([, tool]) => !mayUseTool(origin, tool)).map(([name]) => name))
+            turn && typeof turn !== 'string'
+              ? new Set([...toolsByName].filter(([, tool]) => !mayUseTool(turn.origin, tool)).map(([name]) => name))
               : toolsByName
           if (scopedTools.size === 0) return
           // Apply this request's permissions without rewriting the native tool declarations.
@@ -218,7 +233,7 @@ export function createDurableCoordinatorTools(
           const tool = toolsByName.get(call.name)
           if (!tool) return
           if (call.parent) return { block: UNAVAILABLE }
-          const origin = await trustedTurn(
+          const turn = await trustedTurn(
             api,
             context,
             matchesDurableRootCall(api, call.id, call.name, 'pending'),
@@ -228,8 +243,9 @@ export function createDurableCoordinatorTools(
               required: tool.requiresInputRef
             }
           )
-          if (!origin) return { block: UNAVAILABLE }
-          if (typeof origin === 'string') return { block: origin }
+          if (!turn) return { block: UNAVAILABLE }
+          if (typeof turn === 'string') return { block: turn }
+          const { origin } = turn
           if (!mayUseTool(origin, tool)) return { block: UNAVAILABLE }
           // The memo belongs to this native tool task and Durable clears it when the task settles.
           const policy = await api.memo(APPROVAL_MEMO, durableToolPolicySnapshot(approval, call.name), context)
@@ -240,8 +256,10 @@ export function createDurableCoordinatorTools(
             const read = () => describe(origin, call.arguments)
             try {
               const view = read()
-              const reserved = await api.memo(APPROVED_WORK_MEMO, view.identity, context)
-              if (reserved !== view.identity) return { block: POLICY_CHANGED }
+              if (view.identity !== undefined) {
+                const reserved = await api.memo(APPROVED_WORK_MEMO, view.identity, context)
+                if (reserved !== view.identity) return { block: POLICY_CHANGED }
+              }
               workApprovals.set(String(api.taskId), {
                 name: call.name,
                 view,

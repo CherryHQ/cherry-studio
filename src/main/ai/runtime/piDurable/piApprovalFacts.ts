@@ -123,15 +123,21 @@ export async function readPiApprovalFacts(
   const externalMcpApproval = ctx.getExternalMcpApproval?.(name)
   const isNativeFileTool = category === 'read' || category === 'edit'
   const mcpApprovalRequired = externalMcpApproval === 'prompt'
+  const targets = [input]
+  if (Array.isArray(input.items)) {
+    for (const row of input.items) if (row && typeof row === 'object' && !Array.isArray(row)) targets.push(row)
+  }
   const canDispatchHeadless =
     !call.fromSubagent &&
     interaction.currentTurn === 'headless' &&
     interaction.userResponse === 'unavailable' &&
     !interaction.readonlyEventTurn &&
-    !disabledProjectTarget(input)
+    !targets.some(disabledProjectTarget)
   const projectDispatch = canDispatchHeadless && ctx.canDispatchProjectWork?.(name) === true
   const scheduledDispatch =
-    canDispatchHeadless && input.work === undefined && ctx.canDispatchScheduledWork?.(name) === true
+    canDispatchHeadless &&
+    targets.every((target) => target.work === undefined) &&
+    ctx.canDispatchScheduledWork?.(name) === true
   const planLocalNotice =
     !call.fromSubagent &&
     interaction.currentTurn === 'headless' &&
