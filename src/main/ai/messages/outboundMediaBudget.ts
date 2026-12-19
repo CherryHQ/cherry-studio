@@ -34,6 +34,8 @@ export const HISTORICAL_IMAGE_TARGET_WIRE_BYTES = 384 * KiB
 
 const VARIANT_MEMORY_CACHE_SIZE = 64
 const VARIANT_DISK_CACHE_MAX_FILES = 128
+// Invalidate single-frame variants cached before APNG preservation.
+const VARIANT_PROFILE_VERSION = 'v2'
 
 export type OutboundImageVariantMode = 'current-turn' | 'historical'
 
@@ -186,7 +188,7 @@ export async function compactOutboundImageBase64(
 ): Promise<{ base64: string; mimeType: string; savedBytes: number } | null> {
   if (mimeType === 'image/svg+xml' || base64.length <= thresholdBytes) return null
   const profile = mode === 'current-turn' ? 'cur-q80' : 'hist-1568-384k'
-  const cacheKey = `${createHash('sha256').update(base64).digest('hex')}_${profile}`
+  const cacheKey = `${createHash('sha256').update(base64).digest('hex')}_${profile}-${VARIANT_PROFILE_VERSION}`
 
   const memCached = getMemoryVariant(cacheKey)
   if (memCached !== undefined) {

@@ -1,6 +1,14 @@
-import sharp from 'sharp'
-import { afterEach, describe, expect, it } from 'vitest'
+import { createHash } from 'node:crypto'
+import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import path from 'node:path'
+import { inflateSync } from 'node:zlib'
 
+import sharp from 'sharp'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+import { application } from '@application'
+import * as image from '@main/utils/image'
 import type { CherryUIMessage } from '@shared/data/types/message'
 
 import {
@@ -116,6 +124,84 @@ describe('resolveProtectedMessageIndex', () => {
     ).toBe(2)
     expect(resolveProtectedMessageIndex([{ role: 'assistant' }])).toBe(0)
     expect(resolveProtectedMessageIndex([{ role: 'assistant' }, { role: 'toolResult' }, { role: 'assistant' }])).toBe(2)
+  })
+})
+
+describe('compactOutboundMedia disk cache', () => {
+  let dir: string
+
+  beforeEach(async () => {
+    dir = await mkdtemp(path.join(tmpdir(), 'cherry-media-cache-'))
+    const getPath = vi.spyOn(application, 'getPath').mockReturnValue(dir)
+    return async () => {
+      getPath.mockRestore()
+      await rm(dir, { recursive: true, force: true })
+    }
+  })
+
+  it.each(['hist-1568-384k', 'cur-q80'])('preserves both APNG frames despite a flattened %s JPEG', async (profile) => {
+    // The CherryIN regression fixture has two uncompressed 300×200 RGB frames.
+    const apng = inflateSync(
+      Buffer.from(
+        'eNrt1bFKQmEYgOHvlwhR3Jq8ggYvQsNQSSrCobEwHJpqcwtyamhq7B7aG8JG6RaqJegKagmJ0x/hNRj4HB7O93PgnOGDl3O1v9upVeqViKj1uu2DiNTI51m5lO+vDzu/o3w8HPTz/D3Hx/XNWR710d+zWLwQiytF/tjL/flGlKbfvXZrME4xL9YiCmCprABECCIERAgiBEQIIgRECCIERAgiBEQIIgRECCIERAgiBEQIIgRECCIERAgiBEQIIgRECCIERAgiBEQIIgRECCIERAgiBEQIIgRECCIERAgiBEQIIgRECCIERAgiBEQIIgRECCIERAgiBEQIIgRECCIERAgiBEQIIgRECCIERAgiBBFaAYgQRAiIEEQIiBBECP/AV7EeSgRECCIERAgiBEQIIgRECCIERAgiBEQIIgRECCIERAgiBEQIIgRECCIERAgiBEQIIgRECCIERAgiBEQIIgRECCIERAgiBEQIIgRECCIERAgiBEQIIgRECCIERAgiBEQIIgRECCIERAgiBEQIIgRECCIEEVoBiBBECIgQRAiIEEQIiBBECIgQRAiIEEQIiBBECIhwxaXPabVpDUoERAgiBEQIIgRECCIERAgiBEQIIgRECCIERAgiBEQIIgRECCIERAgiBEQIIgRECCIERAgiBEQIIgRECCIERAgiBEQIIgRECCIERAgiBEQIIgRECCIERAgiBEQIIgRECCIErABECCIERAgiBJZl723SjfeLZs6xPhoO+nmmrJHnLBZXikpE5+n2MUqPaXTSGuRnpXGKebEWOgY/UxAhIEIQISBCECEgQhAhIEIQISBCECEgQhAhIEIQISBCECEgQhAhIEIQISBCECEgQhAhIEIQISBCECEgQhAhIEIQISBCECEgQhAhIEIQISBCECEgQhAhIEIQISBCECEgQhAhIEIQISBCECEgQhAhIEIQISBCECEgQhAhIEIQIWAFIEIQISBCECEgQhAhIEL4KtaVCIgQRAiIEEQIiBBECIgQRAiIEEQIiBBECIgQRAiIEEQIiBBECIgQRAiIEEQIiBBECIgQRAiIEEQIiBBECIgQRAiIEEQIiBBECIgQRAiIEEQIiBBECIgQRAiIEEQIiBBECIgQRAiIEEQIiBBECIgQRAiIEEQIIgRECCIERAgiBEQIIgRECCIERAgiBEQIIgREuOrS57TatAYlAiIEEQIiBBECIgQRAiIEEQIiBBECIgQRAiIEEQIiBBECIgQRAiIEEQIiBBECIgQRAiIEEQIiBBECIgQRAiIEEQIiBBECIgQRAiIEEQIiBBECIgQRAiIEEQIiBBECIgQRAiIEEYIIrQBECCIElqW3PemeHj5v5hijt73bvts6uvwBzU01ew==',
+        'base64'
+      )
+    )
+
+    const base64 = apng.toString('base64')
+    const url = `data:image/png;base64,${base64}`
+    const filename = `${createHash('sha256').update(base64).digest('hex')}_${profile}.json`
+    const jpeg = await sharp(apng).jpeg().toBuffer()
+    await writeFile(
+      path.join(dir, filename),
+      JSON.stringify({ mimeType: 'image/jpeg', base64: jpeg.toString('base64') })
+    )
+    clearOutboundMediaVariantCacheForTest()
+
+    const messages: CherryUIMessage[] = [
+      { id: 'u1', role: 'user', parts: [{ type: 'file', mediaType: 'image/png', url }] }
+    ]
+    if (profile === 'hist-1568-384k') {
+      messages.push(
+        { id: 'a1', role: 'assistant', parts: [{ type: 'text', text: 'OK' }] },
+        { id: 'u2', role: 'user', parts: [{ type: 'text', text: 'Continue' }] }
+      )
+    }
+    const result = await compactOutboundMedia(messages, { bodyLimit: 3 * MiB })
+    const part = result.messages[0].parts[0]
+    expect({
+      reencodedCount: result.reencodedCount,
+      savedBytes: result.savedBytes,
+      mediaType: part.type === 'file' && part.mediaType
+    }).toEqual({ reencodedCount: 0, savedBytes: 0, mediaType: 'image/png' })
+    expect(part).toMatchObject({ url })
+    expect(await readdir(dir)).toEqual([filename])
+  })
+
+  it('reuses a persisted static JPEG after clearing memory', async () => {
+    const url = await noisyPngDataUrl(600, 600)
+    const messages: CherryUIMessage[] = [
+      { id: 'u1', role: 'user', parts: [{ type: 'file', mediaType: 'image/png', url }] }
+    ]
+    const options = { bodyLimit: 3 * MiB }
+    const first = await compactOutboundMedia(messages, options)
+    const part = first.messages[0].parts[0]
+    if (part.type !== 'file') throw new Error('Expected an image attachment')
+    expect(part.mediaType).toBe('image/jpeg')
+    const hash = createHash('sha256').update(url.split(',')[1]).digest('hex')
+    await vi.waitFor(async () => {
+      const raw = await readFile(path.join(dir, `${hash}_cur-q80-v2.json`), 'utf8')
+      expect(JSON.parse(raw)).toEqual({ mimeType: 'image/jpeg', base64: part.url.split(',')[1] })
+    })
+
+    clearOutboundMediaVariantCacheForTest()
+    const encode = vi.spyOn(image, 'reencodeImageSameDimensions')
+    try {
+      expect(await compactOutboundMedia(messages, options)).toEqual(first)
+      expect(encode).not.toHaveBeenCalled()
+    } finally {
+      encode.mockRestore()
+    }
   })
 })
 
