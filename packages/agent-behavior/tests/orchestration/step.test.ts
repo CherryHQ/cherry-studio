@@ -9,7 +9,7 @@ import { keys } from '../../src/core/keys'
 import { MAX_SUBAGENT_REQUESTS } from '../../src/core/subagents/subagentText'
 import { step } from '../../src/orchestration/step'
 import type { BoundPorts } from '../../src/ports/harness'
-import { markers, records, world } from './world'
+import { records, world } from './world'
 
 const notice = (thread: ThreadId, label: string): TxOp => ({
   type: 'append-record',
@@ -104,32 +104,6 @@ describe('step', () => {
 })
 
 describe('install', () => {
-  // Catches a context filter that is not registered: a round the driver withdrew would still reach the model (D12).
-  it('leaves unadmitted round markers out of model requests', async () => {
-    const w = world()
-    const t = await w.fake.createThread()
-    const round = { id: 'goal-round:g:r1:v1:a1', goalId: 'g', revision: 1, round: 1, kind: 'work' as const }
-    await w.enter(t, (_entries, ports) =>
-      ports.ledger.transact(t, () => ({
-        ops: [
-          {
-            type: 'append-quiet',
-            thread: t,
-            input: turnInput({ type: 'goal-round', round }, 'round'),
-            key: keys.goalRound('g', 1, 1, 1)
-          }
-        ],
-        effects: [],
-        result: null
-      }))
-    )
-    w.fake.script(t, [reply('ok')])
-    await w.fake.sendUser(t, 'go')
-    await w.fake.settle()
-    const [marker] = markers(await w.read(t), 'goal-round')
-    expect(w.fake.requestLog(t)[0]).not.toContain(marker.id)
-  })
-
   // Catches a meter that is not registered or applied to root conversations: a child would run past its cap (D24).
   it("ends a child's run at its request cap", async () => {
     const echo = callTool('echo', { text: 'x' })
@@ -142,7 +116,6 @@ describe('install', () => {
           replay: 'safe',
           executionMode: 'sequential',
           availability: 'all',
-          modelOnly: true,
           run: async () => ({ text: 'x', isError: false })
         }),
       scripts: (_thread, lineage) =>

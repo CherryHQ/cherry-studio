@@ -124,8 +124,6 @@ describe('idle driver', () => {
     expect(w.fake.requestLog(t)).toHaveLength(1)
   })
 
-  // Catches a driver that never admits its rounds, keeps going past the goal's stop, or never exits (D38, H4), and a
-  // context filter that hides a round from its own first request until the driver admits it (C1).
   it('starts and admits goal rounds until the goal stops, then exits', async () => {
     const w = world({ settings: { goalDefaults: { maxGoalRounds: 2, maxGoalRoundsCeiling: 50, blockedAfter: 3 } } })
     const t = await w.fake.createThread()
@@ -302,9 +300,8 @@ describe('idle driver', () => {
     expect(pendingResults(facts.history)).toEqual([])
   })
 
-  // Catches the current round's exemption outliving its run (N3): a round paused before its admission stays the latest
-  // run's starter, so a compaction afterwards would write that withdrawn round's prompt into the summary.
-  it('leaves a round withdrawn before its admission out of a later compaction', async () => {
+  // A started round can remain in history. Compaction must never admit it or restart the paused goal.
+  it('keeps a paused round uncounted across compaction', async () => {
     const hold = holds()
     let pause: (() => Promise<unknown>) | undefined
     const pauseAfterStart = (ports: BoundPorts): BoundPorts => ({
@@ -332,10 +329,14 @@ describe('idle driver', () => {
     await w.fake.settle()
     const [round] = markers(await w.read(t), 'goal-round')
     expect([...admittedRounds((await w.read(t)).history)]).not.toContain(round.marker.round.id)
-    const summarized = await w.fake.withCall(t, (ports) => ports.ledger.modelContext(t))
     w.fake.scriptSummary(t, reply('summary'))
     await w.fake.compact(t)
-    expect(summarized.map((message) => message.content)).not.toContain(round.text)
+    await w.fake.settle()
+    const after = await w.read(t)
+    expect(after.history.some((entry) => entry.kind === 'compaction')).toBe(true)
+    expect(markers(after, 'goal-round')).toEqual([round])
+    expect(currentGoal(after.history)?.roundsStarted).toBe(0)
+    expect(admittedRounds(after.history).has(round.marker.round.id)).toBe(false)
   })
 
   // Catches admission by position (R1): a round reserved before the person edited the goal must not count, and the

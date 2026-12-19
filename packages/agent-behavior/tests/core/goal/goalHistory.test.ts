@@ -9,9 +9,7 @@ import {
   goalSubagents,
   goalUsage,
   roundStopRequest,
-  turnOrigin,
-  turnStarter,
-  unadmittedRoundItems
+  turnStarter
 } from '../../../src/core/goal/goalHistory'
 import {
   assistant,
@@ -58,7 +56,6 @@ describe('goal usage', () => {
       assistant('b', { usage: usage(5) })
     ]
     expect(tokens(history)).toBe(0)
-    expect(unadmittedRoundItems(facts(history))).toEqual([history[1].id])
   })
 
   // Catches a notification turn billed while the goal is unarmed, or not billed while it is armed (agent-runtime-pi
@@ -143,8 +140,7 @@ describe('turns and round stops', () => {
     const notify = marker({ type: 'subagent-notification', runs: [], quiet: false })
     expect(turnStarter([user(), notify])).toBe('human')
     expect(turnStarter([assistant('x'), notify, assistant('y')])).toBe('notification')
-    const history = [roundEntry(round(1)), assistant('x'), user(), assistant('y')]
-    expect(turnOrigin(history, history[1].id)).toBe('goal-round')
+    expect(turnStarter([roundEntry(round(1)), assistant('x')])).toBe('round')
   })
 
   // Catches a second notion of what starts a turn: a quiet result written while idle would turn the person's finished
@@ -152,7 +148,6 @@ describe('turns and round stops', () => {
   it('takes a quiet notification for no turn start', () => {
     const history = [user(), assistant('x'), marker({ type: 'subagent-notification', runs: [], quiet: true })]
     expect(turnStarter(history)).toBe('human')
-    expect(turnOrigin(history, history[2].id)).toBe('human')
   })
 
   // Catches a stop request lost to a later call, or the repeat counter not resetting on a different call (R4).

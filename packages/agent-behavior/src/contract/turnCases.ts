@@ -1,3 +1,4 @@
+import { turnInput } from '../core/decisions'
 import { check, same } from './assert'
 import { assistantTexts, callTool, holds, key, markersWith, read, reply, status, userCount } from './fixtures'
 import type { ContractCase } from './harness'
@@ -7,7 +8,6 @@ export const turnCases: readonly ContractCase[] = [
   {
     name: 'start runs an idle conversation once per key and rejects a busy one without a record',
     covers: ['turns.start', 'tools.register'],
-    needs: [],
     async run(open) {
       const hold = holds()
       const h = await open((p) => p.tools.register(hold.tool))
@@ -34,13 +34,17 @@ export const turnCases: readonly ContractCase[] = [
   // Premise: Durable's default `followUpMode: 'one-at-a-time'`; with 'all', `c9-q` would start with the leftover.
   {
     name: 'start queues behind inbox items a failed run left, and retract withdraws it',
-    covers: ['turns.start', 'turns.retract', 'waits.untilIdle', 'tools.register'],
-    needs: [],
+    covers: ['turns.start', 'turns.retract', 'waits.untilIdle', 'tools.register', 'ledger.modelContext'],
     async run(open) {
       const hold = holds()
       const h = await open((p) => p.tools.register(hold.tool))
       const t = await h.createThread()
       const start = (label: string) => h.withCall(t, (p) => p.turns.start(t, status(label), key(label)))
+      const round = { id: 'c9-q', goalId: 'g', revision: 1, round: 1, kind: 'work' as const }
+      const withdrawable = () =>
+        h.withCall(t, (p) =>
+          p.turns.start(t, turnInput({ type: 'goal-round', round }, 'withdrawn goal prompt'), key(round.id))
+        )
       const retract = (label: string) => h.withCall(t, (p) => p.turns.retract(t, key(label)))
       h.script(t, [
         callTool('hold', { id: 'c9-a' }),
@@ -70,7 +74,7 @@ export const turnCases: readonly ContractCase[] = [
         'a failed run must leave its queued input in the inbox, reported as a leftover'
       )
       check(
-        (await start('c9-q')) === 'queued',
+        (await withdrawable()) === 'queued',
         'input to an idle conversation holding inbox items must queue behind them'
       )
       await hold.started('c9-c')
@@ -78,16 +82,18 @@ export const turnCases: readonly ContractCase[] = [
       hold.release('c9-c')
       await h.settle()
       check(markersWith(await read(h, t), key('c9-q')).length === 0, 'a withdrawn turn must never run')
-      check((await start('c9-q')) === 'queued', 'a withdrawn key is spent: start returns its original admission')
+      check((await withdrawable()) === 'queued', 'a withdrawn key is spent: start returns its original admission')
       await h.settle()
       check(markersWith(await read(h, t), key('c9-q')).length === 0, 'a spent key must not start a turn')
+      const context = JSON.stringify(await h.withCall(t, (p) => p.ledger.modelContext(t)))
+      check(context.includes('follow done'), 'the completed run must remain in model context')
+      check(!context.includes('withdrawn goal prompt'), 'a withdrawn goal prompt must not enter model context')
     }
   },
   // Catches a stop that returns before the conversation is idle or lets queued input run (DP K7).
   {
     name: 'stop aborts the run, withdraws queued input and resolves when idle',
     covers: ['turns.stop', 'tools.register'],
-    needs: [],
     async run(open) {
       const hold = holds()
       const h = await open((p) => p.tools.register(hold.tool))
@@ -111,7 +117,6 @@ export const turnCases: readonly ContractCase[] = [
   {
     name: 'a stop naming a turn stops that turn and never a later one',
     covers: ['turns.stop', 'tools.register'],
-    needs: [],
     async run(open) {
       const hold = holds()
       const h = await open((p) => p.tools.register(hold.tool))
@@ -138,7 +143,6 @@ export const turnCases: readonly ContractCase[] = [
   {
     name: 'waits resolve only when the run ends',
     covers: ['waits.untilIdle', 'waits.untilDone', 'turns.start', 'tools.register'],
-    needs: [],
     async run(open) {
       const hold = holds()
       const h = await open((p) => p.tools.register(hold.tool))
@@ -175,7 +179,6 @@ export const turnCases: readonly ContractCase[] = [
   {
     name: 'both waits resolve immediately when the conversation is idle',
     covers: ['waits.untilIdle', 'waits.untilDone', 'turns.start'],
-    needs: [],
     async run(open) {
       const h = await open(() => {})
       const t = await h.createThread()
@@ -191,7 +194,6 @@ export const turnCases: readonly ContractCase[] = [
   {
     name: 'untilDone waits for a queued input to run after the inputs before it',
     covers: ['waits.untilDone', 'turns.start', 'tools.register'],
-    needs: [],
     async run(open) {
       const hold = holds()
       const h = await open((p) => p.tools.register(hold.tool))
@@ -235,7 +237,6 @@ export const turnCases: readonly ContractCase[] = [
   {
     name: 'untilDone resolves at once for an input that was withdrawn or refused',
     covers: ['waits.untilDone', 'turns.start', 'turns.retract', 'tools.register'],
-    needs: [],
     async run(open) {
       const hold = holds()
       const h = await open((p) => p.tools.register(hold.tool))
@@ -270,7 +271,6 @@ export const turnCases: readonly ContractCase[] = [
   {
     name: 'input a person sends during a run shows as queued until it runs',
     covers: ['ledger.read', 'tools.register'],
-    needs: [],
     async run(open) {
       const hold = holds()
       const h = await open((p) => p.tools.register(hold.tool))

@@ -18,7 +18,6 @@ export const HARNESS_PORT_METHODS = [
   'clock.now',
   'tools.register',
   'toolGate.register',
-  'contextFilter.register',
   'requestMeter.register',
   'lifecycle.register'
 ] as const satisfies readonly PortMethod[]

@@ -9,7 +9,6 @@ export const durabilityCases: readonly ContractCase[] = [
   {
     name: 'resume jobs rerun from the start after a restart; abandon jobs are dropped',
     covers: ['jobs.register', 'ledger.transact', 'lifecycle.register'],
-    needs: ['restart'],
     async run(open) {
       let abandonLiveAtOpen: boolean | undefined
       const gates = { resume: latch(), abandon: latch() }
@@ -40,8 +39,7 @@ export const durabilityCases: readonly ContractCase[] = [
           async onOpen(thread, { reopened }, ports) {
             if (reopened) abandonLiveAtOpen = (await ports.ledger.read(thread)).keysSeen.has(key('c16-abandon'))
           },
-          onCompacted: async () => {},
-          onClose: async () => {}
+          onCompacted: async () => {}
         })
       })
       const t = await h.createThread()
@@ -72,7 +70,6 @@ export const durabilityCases: readonly ContractCase[] = [
   {
     name: 'a job key is usable again once its job has ended',
     covers: ['jobs.register', 'ledger.transact'],
-    needs: [],
     async run(open) {
       let runs = 0
       const h = await open((p) =>
@@ -107,7 +104,6 @@ export const durabilityCases: readonly ContractCase[] = [
   {
     name: 'an ensure under the next driver generation creates a job while the previous driver is exiting',
     covers: ['jobs.register', 'ledger.transact'],
-    needs: [],
     async run(open) {
       const exited = latch()
       const finish = latch()
@@ -153,7 +149,6 @@ export const durabilityCases: readonly ContractCase[] = [
   {
     name: 'remember keeps the first stored value across a restart and stores nothing on rejection',
     covers: ['memory.remember'],
-    needs: ['restart'],
     async run(open) {
       const h = await open(() => {})
       const t = await h.createThread()
@@ -180,7 +175,6 @@ export const durabilityCases: readonly ContractCase[] = [
   {
     name: 'clock reads non-decreasing whole milliseconds',
     covers: ['clock.now'],
-    needs: [],
     async run(open) {
       const h = await open(() => {})
       const t = await h.createThread()
@@ -192,7 +186,6 @@ export const durabilityCases: readonly ContractCase[] = [
   {
     name: 'bound ports expire when their call ends',
     covers: ['ledger.read', 'memory.remember'],
-    needs: [],
     async run(open) {
       const h = await open(() => {})
       const t = await h.createThread()

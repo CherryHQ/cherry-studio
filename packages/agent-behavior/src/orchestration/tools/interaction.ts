@@ -114,7 +114,6 @@ export function interactionTools(host: HostPorts): ToolDefinition[] {
       replay: 'safe',
       executionMode: 'sequential',
       availability: 'all',
-      modelOnly: true,
       run: (call, ports) => askUser({ ports, host }, call)
     },
     {
@@ -124,7 +123,6 @@ export function interactionTools(host: HostPorts): ToolDefinition[] {
       replay: 'safe',
       executionMode: 'parallel',
       availability: 'all',
-      modelOnly: true,
       run: async (call) => decideTodos(call.args)
     }
   ]

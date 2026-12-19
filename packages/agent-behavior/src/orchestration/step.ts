@@ -4,7 +4,7 @@ import type { Effect, Step, TxOp } from '../core/decisions'
 import type { ConversationFacts } from '../core/facts'
 import { currentGoal } from '../core/goal/goalHistory'
 import { projectGoalStatus } from '../core/goal/goalStatus'
-import type { CallInputs, HostSettingsSnapshot } from '../core/hostFacts'
+import type { CallInputs } from '../core/hostFacts'
 import { subagentViews } from '../core/subagents/subagentLedger'
 import type { BoundPorts, MessageResult, RetractResult, StartResult, TransactResult } from '../ports/harness'
 import type { HostPorts, Settings } from '../ports/host'
@@ -92,13 +92,11 @@ export async function step<R extends JsonValue>(
 }
 
 /** C3–C6, C14: each setting read once for one decision. */
-const settingsSnapshot = (settings: Settings, thread: ThreadId): HostSettingsSnapshot => ({
+const settingsSnapshot = (settings: Settings, thread: ThreadId): CallInputs['settings'] => ({
   goalDefaults: settings.goalDefaults(),
   autonomy: settings.autonomy(),
   permissionMode: settings.permissionMode(thread),
-  attendance: settings.attendance(thread),
-  maxBackground: settings.maxBackground(),
-  offloadThreshold: settings.offloadThreshold()
+  maxBackground: settings.maxBackground()
 })
 
 /** Design §7.1 point 1: the host facts one decision needs, gathered before its commit. */

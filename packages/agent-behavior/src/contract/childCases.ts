@@ -59,7 +59,6 @@ export const childCases: readonly ContractCase[] = [
   {
     name: 'foreground children stop with the parent turn; background children do not',
     covers: ['turns.stop', 'ledger.transact', 'helpers.message', 'tools.register'],
-    needs: [],
     async run(open) {
       const hold = holds()
       const children: { fg?: ThreadId; bg?: ThreadId } = {}
@@ -111,7 +110,6 @@ export const childCases: readonly ContractCase[] = [
   {
     name: 'a cancelled caller cannot start a child run in either ownership mode',
     covers: ['ledger.transact', 'ledger.read', 'helpers.message', 'turns.stop', 'tools.register'],
-    needs: [],
     async run(open) {
       for (const boundary of ['foreground', 'background'] as const) {
         const spawned = latch()
@@ -143,82 +141,10 @@ export const childCases: readonly ContractCase[] = [
       }
     }
   },
-  // Catches a completed foreground child's background continuation inheriting its first run's cancellation owner.
-  {
-    name: 'a foreground child continues in place without inheriting its completed run ownership',
-    covers: [
-      'ledger.transact',
-      'ledger.read',
-      'ledger.modelContext',
-      'helpers.message',
-      'helpers.awaitAnswer',
-      'helpers.stop',
-      'turns.stop'
-    ],
-    needs: ['foreground-continuation'],
-    async run(open) {
-      const hold = holds()
-      let child!: ThreadId
-      const h = await open((p) => {
-        p.tools.register(hold.tool)
-        p.tools.register({
-          ...toolBase('spawner'),
-          async run(call, ports) {
-            const { spawned } = await ports.ledger.transact(call.thread, () =>
-              step(
-                [{ type: 'spawn-child', spec: childSpec('foreground', 'continue-fg'), key: key('continue-fg') }],
-                null
-              )
-            )
-            child = spawned[0].child
-            h.script(child, [
-              reply('first answer'),
-              callTool('hold', { id: 'continued-child' }),
-              reply('second answer')
-            ])
-            await ports.helpers.message(child, message('first task'), key('fg-first'), 1)
-            return { text: (await ports.helpers.awaitAnswer(child, 1, key('fg-first'))).text, isError: false }
-          }
-        })
-      })
-      const parent = await h.createThread()
-      h.script(parent, [callTool('spawner', {}), callTool('hold', { id: 'parent' }), reply('parent done')])
-      await h.sendUser(parent, 'go')
-      await hold.started('parent')
-      const original = (await read(h, child)).history.map((entry) => entry.id)
-      const send = () => h.withCall(parent, (p) => p.helpers.message(child, message('more'), key('fg-second'), 2))
-      same(await send(), { run: 2, status: 'started' }, 'continuation must start the next run on the same child')
-      await hold.started('continued-child')
-      await h.withCall(parent, (p) => p.turns.stop(parent, 'user'))
-      await h.withCall(parent, (p) => p.helpers.stop(child, 1))
-      const facts = await read(h, parent)
-      same([...facts.children.keys()], [child], 'continuation must not create another child')
-      check(
-        facts.children.get(child)?.running === true,
-        'neither the old owner nor a stale stop may stop the continuation'
-      )
-      same(facts.children.get(child)?.runUsage.length, 2, 'continuation must keep the run sequence')
-      same(
-        (await read(h, child)).history.slice(0, original.length).map((entry) => entry.id),
-        original,
-        'continuation must keep the original history entries'
-      )
-      const context = await h.withCall(child, (p) => p.ledger.modelContext(child))
-      check(JSON.stringify(context).includes('first answer'), 'the next run must retain the earlier answer in context')
-      hold.release('continued-child')
-      same(
-        await h.withCall(parent, (p) => p.helpers.awaitAnswer(child, 2, key('fg-second'))),
-        { outcome: 'completed', text: 'second answer' },
-        'the continuation must finish independently'
-      )
-      same(await send(), { run: 2, status: 'started' }, 'replaying the continuation key must not start another run')
-    }
-  },
   // Catches a repeated message key adding input or a run, also after its run ended (the report job's rerun), or a message to a running child starting a new one (DP S8).
   {
     name: 'message starts a child run once per key and joins a running run',
     covers: ['helpers.message', 'helpers.awaitAnswer'],
-    needs: [],
     async run(open) {
       const hold = holds()
       const h = await open((p) => p.tools.register(hold.tool))
@@ -255,7 +181,6 @@ export const childCases: readonly ContractCase[] = [
   {
     name: 'a message after normal completion starts the next run once',
     covers: ['helpers.message', 'helpers.awaitAnswer', 'ledger.read'],
-    needs: [],
     async run(open) {
       const h = await open(() => {})
       const t = await h.createThread()
@@ -280,7 +205,6 @@ export const childCases: readonly ContractCase[] = [
   {
     name: 'an explicit stop withdraws unconsumed messages before a later run',
     covers: ['helpers.message', 'helpers.stop', 'helpers.awaitAnswer', 'ledger.read'],
-    needs: [],
     async run(open) {
       const hold = holds()
       const h = await open((p) => p.tools.register(hold.tool))
@@ -305,7 +229,6 @@ export const childCases: readonly ContractCase[] = [
   {
     name: 'stopping a turn withdraws the steer one of its tool calls waits on, without waiting for the child',
     covers: ['helpers.message', 'turns.stop', 'tools.register'],
-    needs: [],
     async run(open) {
       const hold = holds()
       const steering = latch()
@@ -344,7 +267,6 @@ export const childCases: readonly ContractCase[] = [
   {
     name: 'stopping a child ends its run as aborted',
     covers: ['helpers.stop', 'helpers.awaitAnswer'],
-    needs: [],
     async run(open) {
       const hold = holds()
       const h = await open((p) => p.tools.register(hold.tool))
@@ -368,7 +290,6 @@ export const childCases: readonly ContractCase[] = [
   {
     name: 'a message after a run ended starts the next run, and run usage keeps the runs apart',
     covers: ['helpers.message', 'helpers.awaitAnswer', 'helpers.stop', 'ledger.read'],
-    needs: [],
     async run(open) {
       const hold = holds()
       const h = await open((p) => p.tools.register(hold.tool))
@@ -399,7 +320,6 @@ export const childCases: readonly ContractCase[] = [
   {
     name: 'run usage has one entry per run the child started, active and aborted runs included',
     covers: ['ledger.read', 'helpers.message', 'helpers.stop', 'helpers.awaitAnswer'],
-    needs: [],
     async run(open) {
       const hold = holds()
       const h = await open((p) => p.tools.register(hold.tool))
@@ -433,7 +353,6 @@ export const childCases: readonly ContractCase[] = [
   {
     name: 'stopping a background child before its first input, then continuing it, keeps run identities aligned',
     covers: ['ledger.read', 'helpers.message', 'helpers.stop', 'helpers.awaitAnswer'],
-    needs: [],
     async run(open) {
       const hold = holds()
       const h = await open((p) => p.tools.register(hold.tool))
@@ -469,7 +388,6 @@ export const childCases: readonly ContractCase[] = [
   {
     name: 'run usage gives each run number a child skipped a zero entry',
     covers: ['ledger.read', 'helpers.message', 'helpers.awaitAnswer'],
-    needs: [],
     async run(open) {
       const h = await open(() => {})
       const t = await h.createThread()
@@ -494,7 +412,6 @@ export const childCases: readonly ContractCase[] = [
   {
     name: 'a forked child counts no inherited entry as its own run or usage',
     covers: ['ledger.transact', 'ledger.read', 'helpers.message', 'helpers.awaitAnswer'],
-    needs: [],
     async run(open) {
       const h = await open(() => {})
       const t = await h.createThread()
@@ -544,7 +461,6 @@ export const childCases: readonly ContractCase[] = [
   {
     name: 'a fork answers each call of its fork point with the placeholder result',
     covers: ['ledger.transact', 'ledger.read', 'tools.register'],
-    needs: [],
     async run(open) {
       const forked: { child?: ThreadId } = {}
       const forker: ToolDefinition = {
@@ -592,7 +508,6 @@ export const childCases: readonly ContractCase[] = [
   {
     name: 'a message that starts a child run first answers the calls its last reply left open',
     covers: ['helpers.message', 'helpers.awaitAnswer', 'ledger.read'],
-    needs: [],
     async run(open) {
       const forked: { child?: ThreadId } = {}
       const forker: ToolDefinition = {
@@ -636,7 +551,6 @@ export const childCases: readonly ContractCase[] = [
   {
     name: 'an explicit child fork answers open calls as interrupted, not as still running',
     covers: ['ledger.transact', 'helpers.message', 'helpers.awaitAnswer'],
-    needs: [],
     async run(open) {
       const hold = holds()
       const h = await open((p) => p.tools.register(hold.tool))
@@ -667,7 +581,6 @@ export const childCases: readonly ContractCase[] = [
   {
     name: 'a parent-only tool runs for the parent and is absent from a spawned child',
     covers: ['tools.register', 'ledger.transact'],
-    needs: [],
     async run(open) {
       const callers: ThreadId[] = []
       const parentOnly: ToolDefinition = {
@@ -698,7 +611,6 @@ export const childCases: readonly ContractCase[] = [
   {
     name: 'awaitAnswer is re-established after a restart',
     covers: ['helpers.awaitAnswer'],
-    needs: ['restart'],
     async run(open) {
       const hold = holds()
       const h = await open((p) => p.tools.register(hold.tool))

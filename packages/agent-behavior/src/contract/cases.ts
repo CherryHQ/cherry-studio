@@ -5,7 +5,7 @@ import { inboundCases } from './inboundCases'
 import { ledgerCases } from './ledgerCases'
 import { turnCases } from './turnCases'
 
-/** Every case each harness must pass (design §12); a harness may skip only cases whose `needs` it lacks. */
+/** Both the fake and Pi Durable run every case. */
 export const harnessContract: readonly ContractCase[] = [
   ...ledgerCases,
   ...turnCases,

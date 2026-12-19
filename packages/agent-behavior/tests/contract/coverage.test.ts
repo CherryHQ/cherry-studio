@@ -12,7 +12,7 @@ describe('harness contract coverage', () => {
     expect([...new Set(harnessContract.flatMap((c) => c.covers))].sort()).toEqual([...HARNESS_PORT_METHODS].sort())
   })
 
-  // Catches two cases sharing a name, which makes an adapter's declared-difference table ambiguous.
+  // Catches duplicate names that make contract failures ambiguous.
   it('names every case uniquely', () => {
     const names = harnessContract.map((c) => c.name)
     expect(new Set(names).size).toBe(names.length)

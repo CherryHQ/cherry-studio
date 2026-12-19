@@ -63,8 +63,7 @@ const MESSAGE_SCHEMA = {
 const SUBAGENT_TOOL = {
   replay: 'safe',
   executionMode: 'parallel',
-  availability: 'parent-only',
-  modelOnly: true
+  availability: 'parent-only'
 } as const
 
 /** C7, C8: the conversation's model facts; candidates only for a model the call names. */

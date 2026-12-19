@@ -68,7 +68,6 @@ export interface PiDurableBehaviorOptions {
 /** Native ports are installed before opening the Harness; recovery runs before enabling its scheduler. */
 export function createPiDurableBehavior(options: PiDurableBehaviorOptions) {
   const { folds } = options
-  const opened = new Set<ThreadId>()
   const abandoned = new Set<TaskId>()
   const admissions = new Map<ThreadId, Promise<unknown>>()
   const messages = new Map<TaskId, Set<Promise<unknown>>>()
@@ -334,6 +333,7 @@ export function createPiDurableBehavior(options: PiDurableBehaviorOptions) {
             scope.commit(async (tx) => {
               const id = conversationId(thread)
               const facts = await readFacts(tx, folds, id, abandoned)
+              // The behavior step filters replayed keys before both validation and writes.
               const step = decide(facts)
               for (const op of step.ops) {
                 if (op.type === 'append-record' || op.type === 'append-quiet') {
@@ -362,19 +362,13 @@ export function createPiDurableBehavior(options: PiDurableBehaviorOptions) {
                 facts.lineage.kind !== 'subagent' &&
                 step.ops.some(
                   (op) =>
-                    op.type === 'append-record' &&
-                    op.record.type === 'turn-stop' &&
-                    op.record.value.cause === 'user' &&
-                    !facts.keysSeen.has(op.key)
+                    op.type === 'append-record' && op.record.type === 'turn-stop' && op.record.value.cause === 'user'
                 ) &&
                 step.effects.some((effect) => effect.type === 'stop-turn' && effect.thread === thread)
               )
                 await pauseFollowUpsForStop(tx, id)
               const spawned: { key: Key; child: ThreadId }[] = []
-              const seen = new Set(facts.keysSeen)
               for (const op of step.ops) {
-                if (seen.has(op.key)) continue
-                seen.add(op.key)
                 if (op.type === 'append-record') {
                   await tx.appendEntry(conversationId(op.thread), nativeValue(encodeEntry(op.record, op.key)))
                   if (op.record.type === 'goal' || op.record.type === 'subagent-run') {
@@ -396,7 +390,7 @@ export function createPiDurableBehavior(options: PiDurableBehaviorOptions) {
                     data: { ...(op.input.data as Record<string, JsonValue>), key: op.key },
                     model: [{ role: 'user', content: op.input.text, timestamp: Date.now() }]
                   })
-                if (op.type === 'ensure-job' && !facts.keysSeen.has(op.key))
+                if (op.type === 'ensure-job')
                   await tx.createTask(
                     jobTask,
                     { key: op.key, job: op.job, ...(scope.input && { input: scope.input }) },
@@ -723,7 +717,6 @@ export function createPiDurableBehavior(options: PiDurableBehaviorOptions) {
         gate = handlers
       }
     },
-    contextFilter: { register() {} },
     requestMeter: {
       register(handler) {
         meter = handler
@@ -919,7 +912,6 @@ export function createPiDurableBehavior(options: PiDurableBehaviorOptions) {
           await harness.commit((tx) => configure(tx, id, change), context)
         }
         await withCall(thread, (ports) => lifecycle?.onOpen(thread, { reopened: true }, ports) ?? Promise.resolve())
-        opened.add(thread)
       }
       if (work.needsInventory)
         await harness.commit(async (tx) => {
@@ -959,7 +951,6 @@ export function createPiDurableBehavior(options: PiDurableBehaviorOptions) {
     },
     async open(thread: ThreadId) {
       await withCall(thread, (ports) => lifecycle?.onOpen(thread, { reopened: false }, ports) ?? Promise.resolve())
-      opened.add(thread)
     },
     async close() {
       unsubscribe?.()
@@ -970,11 +961,6 @@ export function createPiDurableBehavior(options: PiDurableBehaviorOptions) {
           if (!needsReopen((await folds.advance(tx, conversationId(thread))).history)) delete index.behavior[thread]
         }
       }, context)
-      for (const thread of opened) {
-        if (options.owns && !options.owns(thread)) continue
-        await withCall(thread, (ports) => lifecycle?.onClose(thread, ports) ?? Promise.resolve())
-      }
-      opened.clear()
       closed = true
       await Promise.all([...admissions.values()])
       stopWaiting.abort()

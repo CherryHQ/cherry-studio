@@ -33,16 +33,12 @@ export interface ContractHarness {
    * `onOpen(reopened: true)` runs for every conversation, then runs and 'resume' jobs continue.
    */
   restart(): Promise<void>
-  /** Calls `onClose` for every conversation, then shuts down. */
   close(): Promise<void>
 }
 /** Opens a fresh harness; `install` registers handlers at open and again after each restart. */
 export type OpenContractHarness = (install: (ports: HarnessPorts) => void) => Promise<ContractHarness>
-/** A capability a case needs; a harness without it skips the case (coding-agent: restart; Durable: context-filter, foreground-continuation). */
-export type ContractNeed = 'restart' | 'context-filter' | 'foreground-continuation'
 export interface ContractCase {
   readonly name: string
   readonly covers: readonly PortMethod[]
-  readonly needs: readonly ContractNeed[]
   run(open: OpenContractHarness): Promise<void>
 }

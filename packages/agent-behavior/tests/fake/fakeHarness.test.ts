@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import type { ItemId, ThreadId } from '@cherrystudio/agent-runtime'
+import type { ThreadId } from '@cherrystudio/agent-runtime'
 
 import {
   aborted,
@@ -36,8 +36,7 @@ const pendingAfter = <T>(promise: Promise<T>) =>
   ])
 const onReopen = (open: (thread: ThreadId, ports: BoundPorts) => Promise<void>): LifecycleHandlers => ({
   onOpen: (thread, { reopened }, ports) => (reopened ? open(thread, ports) : Promise.resolve()),
-  onCompacted: async () => {},
-  onClose: async () => {}
+  onCompacted: async () => {}
 })
 
 describe('fake harness', () => {
@@ -112,24 +111,6 @@ describe('fake harness', () => {
     expect(toolResults(await read(fake, b))[0]).toMatchObject({ isError: false, text: 'safe done' })
     // The calls cut by the restart finish too, in the dead epoch; their results must not land as well.
     expect([toolResults(await read(fake, a)).length, toolResults(await read(fake, b)).length]).toEqual([1, 1])
-  })
-
-  // Catches a filter result the fake ignores, which would let Stage B's D12 tests pass without omitting anything.
-  it('leaves omitted ids out of the model request', async () => {
-    let omit: ItemId[] = []
-    const fake = createFakeHarness({ install: (p) => p.contextFilter.register({ omit: () => omit }) })
-    const t = await fake.createThread()
-    fake.script(t, [reply('first'), reply('second')])
-    await fake.sendUser(t, 'one')
-    await fake.settle()
-    const first = (await read(fake, t)).history.find((e) => e.kind === 'user')!.id
-    omit = [first]
-    await fake.sendUser(t, 'two')
-    await fake.settle()
-    const requests = fake.requestLog(t)
-    expect(requests[0]).toContain(first)
-    expect(requests[1]).not.toContain(first)
-    expect(requests[1].length).toBeGreaterThan(0)
   })
 
   // Catches a forgotten script hanging a test forever instead of failing it.

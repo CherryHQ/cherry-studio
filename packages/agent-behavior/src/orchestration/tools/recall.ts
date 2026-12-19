@@ -47,7 +47,6 @@ export const recallTool = (): ToolDefinition => ({
   replay: 'safe',
   executionMode: 'parallel',
   availability: 'all',
-  modelOnly: true,
   run: async (call, ports) => ({
     text: recallText((await ports.ledger.read(call.thread)).history, call.args),
     isError: false

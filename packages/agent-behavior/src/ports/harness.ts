@@ -20,8 +20,6 @@ export type TransactResult<R extends JsonValue> = {
 /**
  * H1. See what happened, decide, and commit the writes the decision asks for, together.
  *
- * @harness coding-agent One synchronous section: read the branch, call `decide`, append the entries, no await in
- * between. A spawn reserves its slot and writes the running record inside it; the session is built right after.
  * @harness durable `api.commit` in tools, `runtime.commit` in jobs, `Conversation.commit` in host entries: scan entries
  * (full lineage) and read documents first, then call `decide`, then write; records are `tx.appendEntry` with
  * `{ kind, data }`; `ensure-job` is `tx.createTask`.
@@ -52,11 +50,6 @@ export type RetractResult = 'withdrawn' | 'already-started' | 'settled' | 'not-f
 /**
  * H2. Give the agent a turn, take back one that has not started, stop the current one or only the one a stop names.
  *
- * @harness coding-agent `start` sends the input with a turn trigger and deduplicates by scanning history for
- * `data.key`; a `start` while a run settles answers 'busy' and records nothing, like any `start` while a run is active,
- * so nothing continues the settling run: the caller starts again once `Waits.untilIdle` resolves at `agent_settled`.
- * `retract` withdraws the reservation; `stop` aborts the session, with `turn` only while the session's latest run began
- * with that entry.
  * @harness durable `submit({ type: 'input', whenBusy: 'reject', entry: { kind, data: { ...data, key } }, requestId: key })`:
  * `ConversationBusy` is 'busy'; an idle conversation with inbox items queues the input behind them; `retract` aborts the
  * submission; `stop` is `conversation(id).abort()`, except before resume (H12), where it is
@@ -96,17 +89,12 @@ export type MessageResult = { readonly run: number; readonly status: 'started' |
  * unconsumed message, including a foreground child's first input sent after its owning tool call aborted.
  * `ChildFacts.runUsage` partitions usage by run. Before a message starts a run, the child's last assistant entry's
  * open calls receive `INTERRUPTED_CALL_RESULT` with `isError: true`, unless that entry failed or was aborted.
- * Continuation keeps the child id and native history and runs independently of the completed run's parent
- * cancellation boundary. `message` never forks or aliases the child to another id.
+ * Background continuation keeps the child id and native history. `message` never forks or aliases the child.
  *
- * @harness coding-agent Steer at a native turn boundary; messages that miss the final boundary start subsequent
- * runs. Caller cancellation withdraws pending messages. `awaitAnswer` follows the run that took the input;
- * `stop` aborts only the named active run.
  * @harness durable Submit with `whenBusy: 'steer'` and `requestId: key`; native admission and final-boundary handling
  * determine which run takes the input. The adapter aborts unconsumed input when its calling tool task aborts.
  * `awaitAnswer` looks up the submission by request id and waits for its answer. A completed foreground child's
- * immutable owner cannot provide independent continuation: reject it before recording or starting another run until
- * ownership is resolved. Background conversations support native continuation without a target-run condition.
+ * immutable owner prevents independent continuation. Reject it before recording or starting another run.
  * @harness fake Queue for the next input boundary, carrying pending messages past normal completion; cancellation
  * withdraws them. A foreground child's first input after its owning call aborted starts nothing. `awaitAnswer`
  * follows the input's actual run; `stop` acts only on the named active run.
@@ -134,7 +122,6 @@ export type JobHandler = (ports: BoundPorts, job: JobSpec) => Promise<void>
 /**
  * H4. Finish what a call started after it returns, across restarts.
  *
- * @harness coding-agent An in-process promise per job; nothing is rebuilt on reopen, since runs do not resume.
  * @harness durable One `cherry.job` task definition, owned by the conversation, `background: true`, with
  * `abandonOnRestart` for 'abandon' jobs; its single phase runs the handler, which reruns safely because every step is
  * keyed. Jobs are deduplicated by op key, never by kind; an 'abandon' job created before a reopen counts as ended from
@@ -158,10 +145,6 @@ export interface Jobs {
  * H5. Wait until a conversation has no run, or until an input submitted under a key has run to its end; waiting keeps
  * no state.
  *
- * @harness coding-agent `untilIdle` resolves at `agent_settled`, not at `agent_before_settle` or `agent_end`, and never
- * while a host call is in flight; a `start` during settle answers 'busy' (H2), so nothing continues the settling run.
- * `untilDone` follows the adapter's own submission ledger (inbox and runs) to the end of the run that took the input.
- * Neither resolves at `turn_end`, which follows every model request and its tool results.
  * @harness durable `untilIdle` reads `pi.live.run` in a commit; while it exists, `waitForTask(pi.live.run.taskId)` and
  * read it again. A run hands over to a new generation task after every tool round, and queued input starts the next
  * run in the commit that ends this one, so the wait loops until `pi.live.run` is gone. `untilDone` refetches the
@@ -182,7 +165,6 @@ export interface Waits {
 /**
  * H6. Remember an answer from a person or a model so a restart never asks again.
  *
- * @harness coding-agent An in-session store; restarts do not resume calls, so nothing needs to outlive the session.
  * @harness durable `api.memo(name, candidate)`: persistent, first writer wins; hooks and tasks share one namespace,
  * hence the `cherry.` prefix.
  * @harness fake A map that survives simulated restarts.
@@ -196,8 +178,7 @@ export interface Memory {
 /**
  * H7. Read the time. Nothing mints ids; ids derive from keys.
  *
- * @harness coding-agent `Date.now()`.
- * @harness durable `runtime.now()`, the harness clock.
+ * @harness durable `Date.now()` in the adapter.
  * @harness fake A fixed clock that always reads 0.
  */
 export interface Clock {
@@ -214,7 +195,6 @@ export interface ToolCall {
 export type ToolOutcome = ToolResultFact
 export interface ToolDefinition {
   readonly name: string
-  /** [plan choice] Not in the design's draft; every harness hands it to the model. */
   readonly description: string
   readonly schema: JsonValue
   /** After a crash a 'safe' call reruns; an 'unsafe' one gets an interrupted result. */
@@ -225,14 +205,12 @@ export interface ToolDefinition {
    * never by tool name.
    */
   readonly availability: 'all' | 'parent-only'
-  readonly modelOnly: true
   run(call: ToolCall, ports: BoundPorts): Promise<ToolOutcome>
 }
 /**
  * H8. Put the package's tools on the harness.
  *
- * @harness coding-agent `pi.registerTool` with the same name, schema and execution mode.
- * @harness durable Tools of an extension installed through `HarnessOptions.registry`, declaring `replay`.
+ * @harness durable Tools of an extension installed through `HarnessOptions.registry`, declaring `replay` and `callers: ['model']`.
  * @harness fake Called by the fake's run loop, which applies Durable's replay rules after a restart.
  */
 export interface Tools {
@@ -259,15 +237,12 @@ export interface GateHandlers {
  * H9. Before a call runs, ask the rules whether to allow it or change its arguments; after it ran, whether to replace
  * its result.
  *
- * @harness coding-agent The `tool_call` and `tool_result` events; window and plan state come from the branch; the
- * signal is the event's abort signal.
- * @harness durable `beforeTool` and `afterTool`; plan from mirrored documents; the call window from the
- * late-bound `Conversation.entries()`, or an in-process window that resets on restart (harness-limited row 5); the
- * signal is the one `beforeTool` gets, aborted with the tool task.
+ * @harness durable `beforeTool` reads the plan and goal-round calls from the history fold. The tool task supplies
+ * the abort signal. `afterTool` applies any replacement result.
  * @harness fake Called by the run loop with facts computed from its log; the window is kept in memory; the signal is
  * the run's abort signal.
- * @keys The call key is `callKeyOf` applied to Durable's tool task id or to coding-agent's `<sessionId>:<toolCallId>`;
- * history carries the same key as `callKey` on the call and on its result; approvals are memoized under
+ * @keys The call key is `callKeyOf` applied to Durable's tool task id.
+ * History carries the same key as `callKey` on the call and on its result; approvals are memoized under
  * `cherry.approval:<callKey>`.
  * @waits `before` may wait for a person through the host's `Approvals` until `call.signal` aborts; on Durable a crash
  * while waiting asks again.
@@ -275,22 +250,6 @@ export interface GateHandlers {
 export interface ToolGate {
   /** Called during install. */
   register(handlers: GateHandlers): void
-}
-
-export interface ContextFilterHandler {
-  omit(thread: ThreadId, facts: ConversationFacts): readonly ItemId[]
-}
-/**
- * H10. Leave unadmitted round entries out of the next model request.
- *
- * @harness coding-agent The `context` event.
- * @harness durable Never consulted, a declared difference: a round that started and was then withdrawn, or that a
- * restart cut before its admission, stays in history, and later model requests see its marker.
- * @harness fake Consulted before every model request; the omitted ids are absent from the request it records.
- */
-export interface ContextFilter {
-  /** Called during install. */
-  register(handler: ContextFilterHandler): void
 }
 
 export type RequestAllowance = { readonly ok: true } | { readonly ok: false; readonly text: string }
@@ -306,7 +265,6 @@ export interface RequestMeterHandler {
  *
  * Every conversation's requests are metered, each with its lineage, so the cap applies to children only.
  *
- * @harness coding-agent Wraps the stream function, including native summaries; a subagent session is `'child'`.
  * @harness durable The model bridge counts per session id, rebuilt from the run's entries, and fails a refused request
  * with a non-retryable `quota exceeded` error; the adapter reports such a child run as `limit_reached`. A conversation
  * with a parent is `'child'`.
@@ -323,10 +281,9 @@ export interface LifecycleHandlers {
   /** A committed child's native session failed to open; runs before that commit's jobs start. */
   onChildOpenFailed?(parent: ThreadId, child: ThreadId, error: string, ports: BoundPorts): Promise<void>
   onCompacted(thread: ThreadId, ports: BoundPorts): Promise<void>
-  onClose(thread: ThreadId, ports: BoundPorts): Promise<void>
 }
 /**
- * H12. Let the package settle a conversation when it opens, before and after it is compacted, and when it closes.
+ * H12. Let the package settle a conversation when it opens and after it is compacted.
  *
  * On reopen the harness restores every conversation with its runs and jobs, and `onOpen` decides what to stop; the
  * rules stay in the package. `onOpen` calls only `ledger.*`, `turns.stop`, `helpers.stop` and `clock.now`: no submits,
@@ -339,17 +296,14 @@ export interface LifecycleHandlers {
  * Each runtime owns compaction and its summary. Every native summary request is metered individually, and reported
  * usage is attributed to the initiating goal and child run even when compaction outlives that run.
  *
- * `onCompacted` may be called while a run is active (coding-agent's automatic compaction fires inside a run), and
- * `hostCallInFlight` may still be true when it starts. It must not `append-quiet` there: it ensures the idle driver,
- * which writes the compaction status once the conversation is idle.
+ * `onCompacted` schedules the idle driver so the status lands only when the conversation is idle.
  *
- * @harness coding-agent `session_start`, the end of compaction and `session_shutdown`; runs do not resume.
  * @harness durable The host calls `onOpen` for every conversation after `Harness.open` and `inspect()` and before
  * `resume()`. Stops there only mark (`abortTask`, `abortSubmission`), because `abort()`, `submit` and the waits enable
- * scheduling; compaction completion is observed through a watch; `close()` writes nothing.
+ * scheduling; compaction completion is observed through a watch.
  * @harness fake `onOpen` at creation and, on every restart, for every conversation before any resumed run or job,
  * with ports that reject every method outside the list above; a stop there only marks the restored run, which resume
- * ends as aborted, and a job ensured there starts after the last `onOpen`; `onClose` runs on close.
+ * ends as aborted, and a job ensured there starts after the last `onOpen`.
  */
 export interface Lifecycle {
   /** Called during install. */
@@ -367,7 +321,6 @@ export interface HarnessPorts {
   readonly clock: Clock
   readonly tools: Tools
   readonly toolGate: ToolGate
-  readonly contextFilter: ContextFilter
   readonly requestMeter: RequestMeter
   readonly lifecycle: Lifecycle
 }

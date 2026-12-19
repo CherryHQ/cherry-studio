@@ -4,7 +4,7 @@ import type { CallKey, GoalBudget } from './facts'
 
 export type CallRef = { readonly thread: ThreadId; readonly key: CallKey }
 export type ToolCategory = 'read' | 'edit' | 'meta' | 'other'
-/** C10, C11: what the host knows about one call. [plan choice] PR-3c may add facts. */
+/** C10, C11: what the host knows about one call. */
 export type ApprovalHostFacts = {
   readonly category: ToolCategory
   readonly disabled: boolean
@@ -86,11 +86,10 @@ export type GoalDefaults = {
   readonly blockedAfter: number
 }
 export type Autonomy = 'auto' | 'confirm-each-round'
-/** [plan choice] The host's current permission modes; the pending permission-mode PR may rename them. */
 export type PermissionMode = 'default' | 'acceptEdits' | 'bypassPermissions' | 'plan' | 'auto'
 export type Attendance = 'stream' | 'message' | 'unavailable'
-export type CompactionReason = 'manual' | 'threshold' | 'overflow'
-/** C3–C6, C14: settings read once per decision. */
+
+/** Full settings for the scripted host. Decisions take only the fields they consume. */
 export interface HostSettingsSnapshot {
   readonly goalDefaults: GoalDefaults
   readonly autonomy: Autonomy
@@ -102,7 +101,7 @@ export interface HostSettingsSnapshot {
 /** Per-call inputs gathered from host ports before `Ledger.transact`. */
 export interface CallInputs {
   readonly now: number
-  readonly settings: HostSettingsSnapshot
+  readonly settings: Omit<HostSettingsSnapshot, 'attendance' | 'offloadThreshold'>
   readonly models?: ModelFacts
   readonly verdict?: VerifierVerdict
   readonly args?: JsonValue

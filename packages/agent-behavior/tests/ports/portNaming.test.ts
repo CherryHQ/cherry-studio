@@ -13,7 +13,7 @@ import {
   isTypeReferenceNode
 } from '@typescript/native/ast/is'
 import { API } from '@typescript/native/sync'
-import { afterAll, describe, expect, it } from 'vitest'
+import { afterAll, assert, describe, expect, it } from 'vitest'
 
 const PORTS = fileURLToPath(new URL('../../src/ports/', import.meta.url))
 const api = new API()
@@ -66,16 +66,18 @@ function portInterfaces(): InterfaceDeclaration[] {
   for (const file of files)
     for (const statement of file.sourceFile.statements)
       if (isInterfaceDeclaration(statement)) declared.set(statement.name.text, statement)
-  return ['HarnessPorts', 'HostPorts']
-    .flatMap((group) => declared.get(group)?.members ?? [])
-    .filter(isPropertySignatureDeclaration)
-    .map((member) =>
-      member.type && isTypeReferenceNode(member.type) && isIdentifier(member.type.typeName)
-        ? member.type.typeName.text
-        : ''
-    )
-    .map((name) => declared.get(name))
-    .filter((port): port is InterfaceDeclaration => port !== undefined)
+  return ['HarnessPorts', 'HostPorts'].flatMap((group) => {
+    const ports = declared.get(group)
+    assert(ports, group)
+    return ports.members.map((member) => {
+      assert(isPropertySignatureDeclaration(member) && member.type && isTypeReferenceNode(member.type))
+      assert(isIdentifier(member.type.typeName))
+      const name = member.type.typeName.text
+      const port = declared.get(name)
+      assert(port, name)
+      return port
+    })
+  })
 }
 
 const tagTexts = (node: Node, tag: string) =>
@@ -90,17 +92,15 @@ describe('port naming and documentation', () => {
     expect(identifiers().filter((name) => segments(name).some((s) => HARNESS_NOUNS.has(s)))).toEqual([])
   })
 
-  // Catches a port added without saying how coding-agent, Durable and the fake implement it, or without the keys and
+  // Catches a port added without saying how Durable and the fake implement it, or without the keys and
   // waits the design assigns it, which leaves an adapter author guessing.
   it('documents every port for each harness, with its keys and waits', () => {
     const ports = portInterfaces()
-    // Catches a port the discovery skips (a member not typed by a plain reference), which would escape this check.
-    expect(ports).toHaveLength(19)
     const gaps = ports.flatMap((port) => {
       const name = port.name.text
       const harnesses = tagTexts(port, 'harness').map((text) => text.split(/\s+/)[0])
       return [
-        ...['coding-agent', 'durable', 'fake']
+        ...['durable', 'fake']
           .filter((harness) => harnesses.filter((h) => h === harness).length !== 1)
           .map((harness) => `${name}: @harness ${harness}`),
         ...(KEYS_AND_WAITS[name] ?? [])

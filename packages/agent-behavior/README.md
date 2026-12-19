@@ -1,11 +1,9 @@
 # Agent behavior
 
-Harness-neutral agent behavior for Cherry. The package holds what every agent harness must do the same way and
-nothing that belongs to one harness: the vocabulary of facts, decisions, records and keys; the ports a harness and
-the host implement; an in-memory fake harness with a scripted host; and the contract cases an adapter runs to prove
-its harness behaves as the ports promise. The decisions behind it are in the
-[Agent Note](../../.agents/notes/proposed/architecture/2026-10-18-agent-behavior-package.md); this README is the
-contract documentation adapters follow.
+Pi Durable installs this package to run goal rounds, subagents, tool gates and recovery. The desktop host
+also imports approval decisions directly. Tests run the harness contract against both an in-memory fake
+and Pi Durable. The original [Agent Note](../../.agents/notes/proposed/architecture/2026-10-18-agent-behavior-package.md)
+records the design history. This README describes the current contract.
 
 When a committed child's native session fails to open, the adapter reports `onChildOpenFailed` before
 starting that commit's jobs. Behavior records the first run as failed through the normal run-end decision,
@@ -14,7 +12,8 @@ freeing background capacity and allowing the idle driver to continue. Successful
 ## What this package is
 
 ```text
-Cherry host -> adapters (coding-agent, Durable, fake) -> agent-behavior -> agent-runtime (types only)
+Cherry host -> Pi Durable -> agent-behavior -> agent-runtime (types only)
+Cherry host ---------------> agent-behavior (approval decisions)
 ```
 
 Dependencies point one way. The package imports no adapter, Pi, Node, Electron, AI SDK, logger or host code, and from
@@ -32,11 +31,9 @@ one job:
 
 The rule functions live in `core/`: each topic folder maps facts to a `Step` or a plain result, synchronously and
 without I/O ([The rule core](#the-rule-core)). `orchestration/` runs them over the ports,
-and `install` wires them into a harness ([Installing the package](#installing-the-package)). Pi and Pi Durable
-both use these shared rules. Four pure projections and three constants are exported for
-adapters and the host: `delegationStatus(record)` gives a run record's active or completed status,
-`turnOrigin(history, item)` names who started the turn an entry belongs to (a person, a goal round or a notification),
-`subagentViews(facts)` lists the background children as the host shows them,
+and `install` wires them into a harness ([Installing the package](#installing-the-package)). Pi Durable uses these
+rules in production. The fake exercises the same ports in tests. The root entry exposes the types and functions
+used by adapters and the host. For example,
 `subagentResults(history, active, notification?)` derives pending results and current notification origins
 from run records and native triggering calls, including continuations. Only confirmed empty pending results
 prove drainage; missing provenance stays unknown. A host-initiated continuation retains native work without
@@ -65,12 +62,12 @@ makes the call require approval. It does not save executable, command-prefix or 
 The ports are the whole surface between the package and a harness or the host. Harness ports are `HarnessPorts` in
 `src/ports/harness.ts`; host ports are `HostPorts` in `src/ports/host.ts`.
 
-Each port's TSDoc is its specification: the intent, one `@harness` section each for `coding-agent`, `durable` and
+Each port's TSDoc is its specification: the intent, one `@harness` section each for `durable` and
 `fake` saying how that implementation realises it, and `@keys` and `@waits` where the port has keys or waits. This
 README does not repeat them; `tests/ports/portNaming.test.ts` fails a port that lacks them. Methods and parameters
 are named as a verb and an object and carry no harness noun (hook, commit, session, task, extension).
 
-### Harness ports (H1 to H12)
+### Harness ports
 
 | #   | Port            | Methods                            | Intent                                                                                                    |
 | --- | --------------- | ---------------------------------- | --------------------------------------------------------------------------------------------------------- |
@@ -83,20 +80,19 @@ are named as a verb and an object and carry no harness noun (hook, commit, sessi
 | H7  | `Clock`         | `now`                              | Read the time in whole milliseconds; nothing mints ids, they derive from keys.                            |
 | H8  | `Tools`         | `register`                         | Put the package's model-only tools on the harness.                                                        |
 | H9  | `ToolGate`      | `register`                         | Before a call runs, allow it, block it or change its arguments; after it ran, replace its result.         |
-| H10 | `ContextFilter` | `register`                         | Leave unadmitted round entries out of the next model request.                                             |
 | H11 | `RequestMeter`  | `register`                         | Meter every model request with its conversation's lineage; refuse a child's next one once its run reached the cap. |
-| H12 | `Lifecycle`     | `register`                         | Let the package settle a conversation when it opens, before and after it is compacted and when it closes. |
+| H12 | `Lifecycle`     | `register`                         | Handle conversation open, child open failure and completed compaction. |
 
 The outbound ports (`ledger`, `turns`, `helpers`, `waits`, `memory`, `clock`) are bound per call. A tool call, a job
 run and a lifecycle callback each receive their own `BoundPorts`, and once that call returns its asynchronous methods
 reject, so hold no reference past it. The tool gate's handlers receive `GatePorts` instead, which is `memory` and
 `clock` only.
 
-The other six ports (`jobs`, `tools`, `toolGate`, `contextFilter`, `requestMeter`, `lifecycle`) are inbound: each has
+The other five ports (`jobs`, `tools`, `toolGate`, `requestMeter`, `lifecycle`) are inbound: each has
 only `register`, called at install (in the contract, by the `install` callback, at open and again after every
 restart). The harness calls the registered handlers when it has something to decide. The Agent Note lists `Jobs` with
 the outbound ports because jobs are created by the `ensure-job` operation of `Ledger.transact`, but the port itself
-only says what a job kind runs. A Durable adapter still supplies `ContextFilter` but never consults its handler.
+only says what a job kind runs.
 
 `PortMethod` names every harness method as `port.method`; the contract must cover each one.
 
@@ -107,8 +103,7 @@ What a child's run is and how a steer joins one (H3), what `onOpen` may do on re
 
 The host (Cherry) implements these, and `createScriptedHost` does for tests. The three calls that wait for a person or
 a model (`Approvals.ask`, `Questions.ask`, `Verifier.verify`) take `(request, signal)` and
-wait until answered or the signal aborts. `Settings` and `Observation.emit` are synchronous. `Workspaces` arrives with
-the worktree PR.
+wait until answered or the signal aborts. `Settings` and `Observation.emit` are synchronous.
 
 | #   | Port          | Methods                                                                                         | Intent                                                                                    |
 | --- | ------------- | ----------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------- |
@@ -118,7 +113,7 @@ the worktree PR.
 | P4  | `Verifier`    | `verify`                                                                                        | Judge whether a goal is met.                                                              |
 | P5  | `OutputStore` | `save`                                                                                          | Store an oversized output and return a path the model's read tool can open.               |
 | P7  | `Observation` | `emit`                                                                                          | Tell the host what happened, for display only; results never reach a parent through here. |
-| P8  | `Settings`    | `goalDefaults`, `autonomy`, `permissionMode`, `attendance`, `maxBackground`, `offloadThreshold` | Settings read once per decision.                                                          |
+| P8  | `Settings`    | `goalDefaults`, `autonomy`, `permissionMode`, `attendance`, `maxBackground`, `offloadThreshold` | Read attendance at the gate and output thresholds when needed.                                                          |
 
 ## Keys
 
@@ -184,9 +179,9 @@ Rules adapters rely on:
 ## Entry kinds
 
 `ENTRY_KINDS` names the custom entry kinds. A record never enters the model's context; a marker does. The first eight
-kinds keep the `customType` strings agent-runtime-pi writes today, so stored sessions need no migration;
+kinds retain their historical `customType` strings for stored conversations.
 `cherry.plan`, `cherry.turn-stop`, `cherry.idle-driver-exit`, `cherry.subagent-steer` and `cherry.subagent-user-stop`
-are new. Durable refuses only `pi.` kinds, so all thirteen are storable there.
+are also supported. Durable reserves the `pi.` prefix.
 
 | Fact (`type`)           | Kind (`ENTRY_KINDS.` member)                            | Class  | Stored `data`                                  | `decodeEntry` needs                                                                                                                                                    |
 | ----------------------- | ------------------------------------------------------- | ------ | ---------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -221,14 +216,15 @@ other than `true` as `false`. New child run and steer records carry `goalId` (`n
 ## Applying a step
 
 `Ledger.transact` applies the operations of the `Step` that `decide` returns, all in one commit, and rejects, writing
-nothing, when one cannot apply. The orchestration has already dropped every operation whose key is in `keysSeen`.
+nothing, when one cannot apply. Inside that transaction, `step` removes operations with keys already in
+`keysSeen` or earlier in the batch. The adapter validates and commits the remaining operations in order.
 
 | Operation       | How the adapter applies it                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        | What it leaves in `keysSeen`                                                                                                                                                                     | Contract cases                                                                                                                                                                                                                                                                      |
 | --------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `append-record` | Store `encodeEntry(record, key)` on `op.thread` as an entry that never enters the model context (coding-agent: `pi.appendEntry(kind, data)`; Durable: `tx.appendEntry(conv, { kind, data })`). On Durable a `plan` record is also mirrored to a document in the same commit, because `beforeTool` reads plan state from documents.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                | `data.key` of the new entry, on `op.thread`.                                                                                                                                                     | `transact writes nothing when decide or an operation throws`; `applied operation keys are visible in keysSeen`; `the gate sees plan state and the goal round's call window`                                                                                                         |
-| `append-quiet`  | Add `op.input` to `op.thread` as a marker the model sees without starting a run: its `kind`, its `data` with `key` merged in, and its `text`. In the same commit check that no run is active and the inbox is empty, and reject the whole transaction otherwise. coding-agent: `SessionManager.appendCustomMessageEntry` in the commit's persist phase (rolled back with the other writes), then `session.refreshContext()`; Durable: read `pi.live` and `pi.inbox`, then raw-append `{ kind, data, model: [user text] }`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   | `data.key` of the marker, on `op.thread`.                                                                                                                                                        | `applied operation keys are visible in keysSeen`; `records stay out of the model context; quiet inputs enter it`; `quiet inputs are refused while a run is active`                                                                                                                  |
-| `spawn-child`   | Create a child of the transacting thread. `spec.boundary` sets the first run's waiting and cancellation boundary: a foreground run belongs to the current tool call and stops with it; its ownership ends with that child run. A background run is independent. Durable's immutable conversation ownership cannot yet provide independent foreground-child continuation; see the Agent Note's harness-limited row 2. With `spec.fork`, the child starts with `fork.from`'s history up to and including `fork.at`; when `fork.from` is the transacting thread (a fork subagent), a result for each call of the `fork.at` entry follows, with `FORK_PLACEHOLDER_RESULT` as its text and `isError: false`, while an explicit fork of another conversation leaves its open calls to the interrupted result below. In the same commit and under the op key, write the child's `subagent-origin` record (`spec.origin`) and the parent's `subagent-run` record (`spec.record` with `sessionId` set to the new child). Configure the child with the model `origin.modelKey` names and with the parent's tool definitions filtered by `availability`: a `'parent-only'` tool is not registered in the child, and nothing is filtered by tool name (Durable: `configure` with the extension array `api.agent()` resolves); `ChildSpec` carries no such settings, so this is the adapter's job. Report `{ key, child }` in `TransactResult.spawned`. An explicit fork creates a new conversation with a new id and its own run sequence (never `fork.from` itself). Ordinary continuation instead keeps the existing child and increments its run number. | The op key, on the parent's run record and on the child's origin record.                                                                                                                         | `applied operation keys are visible in keysSeen`; `foreground children stop with the parent turn; background children do not`; `a parent-only tool runs for the parent and is absent from a spawned child`. `a forked child counts no inherited entry as its own run or usage`, `a fork answers each call of its fork point with the placeholder result` and `an explicit child fork answers open calls as interrupted, not as still running` cover `fork`. |
-| `ensure-job`    | Create a job of `job.kind` for its registered handler unless a live job already has the op key; deduplicate by key, never by kind (coding-agent: an in-process promise; Durable: `tx.createTask` of `cherry.job`, owned by the conversation, `background: true`, with `abandonOnRestart` for `'abandon'`).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        | The op key, on the transacting thread, while the job lives. It leaves when the job finishes, fails or is abandoned (from the reopen on, before `onOpen`), and the key can then create a new job. | `applied operation keys are visible in keysSeen`; `resume jobs rerun from the start after a restart; abandon jobs are dropped`; `a job key is usable again once its job has ended`; `an ensure under the next driver generation creates a job while the previous driver is exiting` |
+| `append-record` | Store `encodeEntry(record, key)` on `op.thread` as an entry that never enters the model context (Durable: `tx.appendEntry(conv, { kind, data })`). Durable reads the latest `plan` from the history fold in `beforeTool`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                | `data.key` of the new entry, on `op.thread`.                                                                                                                                                     | `transact writes nothing when decide or an operation throws`; `applied operation keys are visible in keysSeen`; `the gate sees plan state and the goal round's call window`                                                                                                         |
+| `append-quiet`  | Add `op.input` to `op.thread` as a marker the model sees without starting a run: its `kind`, its `data` with `key` merged in, and its `text`. In the same commit check that no run is active and the inbox is empty, and reject the whole transaction otherwise. Durable: read `pi.live` and `pi.inbox`, then raw-append `{ kind, data, model: [user text] }`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   | `data.key` of the marker, on `op.thread`.                                                                                                                                                        | `applied operation keys are visible in keysSeen`; `records stay out of the model context; quiet inputs enter it`; `quiet inputs are refused while a run is active`                                                                                                                  |
+| `spawn-child`   | Create a child of the transacting thread. `spec.boundary` sets the first run's waiting and cancellation boundary: a foreground run belongs to the current tool call and stops with it; Durable retains that ownership after completion. A background run is independent. With `spec.fork`, the child starts with `fork.from`'s history up to and including `fork.at`; when `fork.from` is the transacting thread (a fork subagent), a result for each call of the `fork.at` entry follows, with `FORK_PLACEHOLDER_RESULT` as its text and `isError: false`, while an explicit fork of another conversation leaves its open calls to the interrupted result below. In the same commit and under the op key, write the child's `subagent-origin` record (`spec.origin`) and the parent's `subagent-run` record (`spec.record` with `sessionId` set to the new child). Configure the child with the model `origin.modelKey` names and with the parent's tool definitions filtered by `availability`: a `'parent-only'` tool is not registered in the child, and nothing is filtered by tool name (Durable: `configure` with the extension array `api.agent()` resolves); `ChildSpec` carries no such settings, so this is the adapter's job. Report `{ key, child }` in `TransactResult.spawned`. An explicit fork creates a new conversation with a new id and its own run sequence (never `fork.from` itself). Ordinary continuation instead keeps the existing child and increments its run number. | The op key, on the parent's run record and on the child's origin record.                                                                                                                         | `applied operation keys are visible in keysSeen`; `foreground children stop with the parent turn; background children do not`; `a parent-only tool runs for the parent and is absent from a spawned child`. `a forked child counts no inherited entry as its own run or usage`, `a fork answers each call of its fork point with the placeholder result` and `an explicit child fork answers open calls as interrupted, not as still running` cover `fork`. |
+| `ensure-job`    | Create a job of `job.kind` for its registered handler. The step has already filtered live job keys (Durable: `tx.createTask` of `cherry.job`, owned by the conversation, `background: true`, with `abandonOnRestart` for `'abandon'`).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        | The op key, on the transacting thread, while the job lives. It leaves when the job finishes, fails or is abandoned (from the reopen on, before `onOpen`), and the key can then create a new job. | `applied operation keys are visible in keysSeen`; `resume jobs rerun from the start after a restart; abandon jobs are dropped`; `a job key is usable again once its job has ended`; `an ensure under the next driver generation creates a job while the previous driver is exiting` |
 
 A child's history never hands its model a call without a result: before `Helpers.message` starts a run of a child,
 the adapter answers each call of the child's last assistant entry that has none with `INTERRUPTED_CALL_RESULT` as its
@@ -236,14 +232,10 @@ text and `isError: true`, unless that entry ended in an error or was aborted (H3
 `a message that starts a child run first answers the calls its last reply left open` and
 `an explicit child fork answers open calls as interrupted, not as still running`).
 
-The tool gate reads the same history through `GateFacts`. `plan` is the latest `plan` record (Durable: the mirrored
-document). `goalRound` says whether the call's run started from a `cherry.goal-round` input: coding-agent reads it from
-the branch; Durable from the run's first input, through the late-bound `Conversation.entries()` of harness-limited row
-5; the fake from the run's starting input. `GateCall.nested` says whether another tool made the call, and every adapter
-reports it truthfully: on Durable the call has a `parent`; on coding-agent (Pi 1.3.0) a call made through
-`ctx.executeTool` carries a `parentToolCallId`. `before` and `after` receive the same `GateCall`, `nested` included
-(`after` with the arguments the call ran with); `GateFacts` does not repeat it. The fake makes no nested calls, so it is
-`false` there.
+The tool gate reads the same history through `GateFacts`. `plan` is the latest `plan` record in the history fold.
+`goalRound` says whether the run started from a `cherry.goal-round` input. Durable reads the run's
+first input and detects nested calls by their `parent`. The fake reads the starting input and makes no nested
+calls. Both gate handlers receive the same `GateCall.nested` flag and `after` receives the arguments that ran.
 
 ### History projection
 
@@ -251,17 +243,15 @@ The adapter projects its stored history into `HistoryEntry`, decoding custom kin
 carries the text of the person's message. The `text` of `user` and `assistant` entries (and of tool results and markers)
 is what `vcc_recall` numbers and searches, so an image appears in it as `[image]` and an assistant's thinking is left
 out. Every tool call (a `ToolCallFact` in an assistant entry's `toolCalls`) and every `tool-result` carries `callKey`:
-the adapter computes it with `callKeyOf` from the same id as the gate's `GateCall.key` (Durable: the tool task id;
-coding-agent: `<sessionId>:<toolCallId>`), so a call, its result and the person's approval of it share one key;
-the case `a tool call and its result read back under the gate's call key` asserts it. Two mappings are easy to miss:
+the adapter computes it with `callKeyOf` from the same id as the gate's `GateCall.key` (the tool task id on
+Durable), so a call, its result and the person's approval of it share one key.
+The case `a tool call and its result read back under the gate's call key` asserts it.
 
 - A call the gate blocked is a `tool-result` with `isError: true` whose text names the reason, and whose `blocked` is
   the reason exactly as `GateVerdict.block` gave it. Durable keeps that reason in the result's `blocked` diagnostic
-  (`Tool call blocked: <reason>`); coding-agent keeps it only as the result text, which the extension starts with
-  `Tool call blocked: `. The goal rules read a denial from `blocked` alone, so a missing one hides it (D9).
-- coding-agent stores markers as `custom_message` entries and records as `custom` entries. Pass `customType` as
-  `RawEntry.kind`; for a `custom_message`, `details` as `RawEntry.data` and the text of `content` as `RawEntry.text`;
-  for a `custom` entry, its `data` as `RawEntry.data`.
+  (`Tool call blocked: <reason>`). The goal rules read a denial from `blocked` alone (D9).
+- A queued input enters model history only when placed. Retracting it before placement keeps its prompt out
+  of later requests. A round stopped after placement can remain visible. Only admitted rounds count toward the goal.
 
 ## The rule core
 
@@ -296,9 +286,8 @@ serve any call.
 | `tools`         | The nine tools below.                                                                                                                                                                                                                                                                                                                                                                                                                      |
 | `toolGate`      | `before`: the repeated-call block (D8), then approvals and the plan gate (D34, D35, D37). A person is asked through `Approvals.ask` once per call, memoized under `cherry.approval:<callKey>`. `call.signal` aborts when the call's turn stops: the ask is withdrawn, nothing is memoized (a rerun asks again) and the call is blocked with the text of `ASK_WITHDRAWN`. `after`: offload (D31).                                           |
 | `jobs`          | `idle-driver`: wait until idle, decide (D38), run the step; a goal round `Turns` took is admitted or withdrawn, and one withdrawn after it began gets a stop record and is stopped by the entry it began with (H2). A start `Turns` refused as `busy` goes back to waiting; a `started` or `queued` one waits with `Waits.untilDone` until its input has run; `done` ends the job. `subagent-report`: unless the run's end is already recorded, send it its input (stopping the run at once if a stop came first), await its end, record it. |
-| `contextFilter` | Leaves unadmitted round markers out (D12), except the one that started the current run while that run is active: the driver admits a round only after `Turns` took it, so its first requests must see it, but a compaction or verifier after a round withdrawn before admission must not.                                                                                                                                                  |
 | `requestMeter`  | Refuses a child's next model request once its run reached the request cap (D24); a root conversation has none.                                                                                                                                                                                                                                                                                                                             |
-| `lifecycle`     | `onOpen`: `decideOnOpen`, then the subagent views again on reopen. `onCompacted`: ensures the idle driver, which exits at once, leaving one `idle-driver-exit` record, when there is no status to write. `onClose`: nothing yet. |
+| `lifecycle`     | `onOpen`: `decideOnOpen`, then the subagent views again on reopen. `onCompacted`: ensures the idle driver, which exits at once, leaving one `idle-driver-exit` record, when there is no status to write. |
 
 | Tool                                     | `replay` | `executionMode` | `availability` |
 | ---------------------------------------- | -------- | --------------- | -------------- |
@@ -314,15 +303,12 @@ aborts during the spawn commit or before the first input arrives, the foreground
 first run is recorded as stopped by the user.
 `message_subagent` refuses the same way to continue a finished child, and refuses a steer only once the signal aborted.
 
-A finished child continues on the same native Thread and id: `message_subagent` increments its run number,
+A finished background child continues on the same native Thread and id: `message_subagent` increments its run number,
 starts the next run in the background and reports that run's result once. The number the package records is the
 run's only identity, and the harness starts the run under it: a recorded run that ended before any input reached it
 (a stop before its first input, or a reopen) keeps its number, which no later run reuses, and the next run starts
-past it. The completed foreground run's cancellation
-ownership ends with it; stopping its parent cannot stop the later background run. `parentToolCallId` records origin
-only, so neither messaging nor stopping redirects to another child with the same tool origin. Explicit `fork` remains
-a separate operation that creates a new child. The shared contract tests continuation history and run identity,
-stale stops and parent cancellation on both the fake and Pi. A child absent from the harness's facts is refused before
+past it. `parentToolCallId` records origin only. Neither messaging nor stopping redirects to another child with
+the same tool origin. An explicit fork creates a new child. A child absent from the harness's facts is refused before
 writing a continuation record or report job; a stored parent record alone does not establish an available context.
 The [Durable adapter](../agent-runtime-pi-durable/README.md#shared-behavior) implements these ports. Its immutable
 conversation ownership still prevents independent continuation of a completed foreground child; the adapter rejects
@@ -396,11 +382,8 @@ Beyond [What the adapters provide](#what-the-adapters-provide), each adapter mus
   while it had no run (H3; the case `a foreground child whose owning call aborted before its first input never runs`).
 - Contain no product constants or stop-code literals; they come from the package's results.
 
-Not in the package yet: `enter_plan_mode` and `exit_plan_mode` (PR-3d); the shutdown record `onClose` writes for
-running children (PR-3a); worktree isolation and its `Workspaces` port (PR-4). A known gap: while a failed run's
-leftover inputs hold a conversation, the idle driver leaves results it would deliver quietly and a compaction's
-status for later and exits, and a person's later turn does not wake it; they wait for its next wake (a child's run
-ending, a compaction or a reopen).
+A failed run can leave queued inputs that prevent the idle driver from delivering quiet results or compaction
+status. A later user turn does not wake the driver. Delivery waits for a child run to end, compaction or reopen.
 
 ## Legacy tool arguments
 
@@ -413,8 +396,8 @@ approval and execution. It leaves the recorded call and the tool's schema untouc
 ## Running the contract in an adapter
 
 `harnessContract` is the list of cases every harness must pass. A case is a plain async function over an opened harness
-(no test framework) with a `name` that states the contract, the port methods it `covers` and the `needs` it
-requires. The adapter supplies an `OpenContractHarness`, which opens a fresh harness around its own storage and model,
+with a `name` that states the contract and the port methods it `covers`. The adapter supplies an
+`OpenContractHarness`, which opens a fresh harness around its own storage and model,
 and runs each case:
 
 ```ts
@@ -422,17 +405,16 @@ import { harnessContract, type OpenContractHarness } from '@cherrystudio/agent-b
 import { describe, it } from 'vitest'
 
 const open: OpenContractHarness = async (install) => createAdapterTestHarness(install)
-const lacks = new Set(['restart']) // coding-agent: runs do not resume (agent-runtime-pi README)
 
 describe('agent-behavior harness contract', () => {
   for (const contractCase of harnessContract)
-    (contractCase.needs.some((need) => lacks.has(need)) ? it.skip : it)(contractCase.name, () => contractCase.run(open))
+    it(contractCase.name, () => contractCase.run(open))
 })
 ```
 
 `createAdapterTestHarness` is the adapter's own: it builds its harness and returns a `ContractHarness`. `install` is
 called with the adapter's `HarnessPorts` at open and again after every restart, and registers the handlers the case
-needs (tools, jobs, tool gate, context filter, request meter, lifecycle). The harness must honour each one.
+needs (tools, jobs, tool gate, request meter, lifecycle). The harness must honour each one.
 
 `ContractHarness` obligations:
 
@@ -445,27 +427,19 @@ needs (tools, jobs, tool gate, context filter, request meter, lifecycle). The ha
 | `compact(thread)`         | Compact `thread` with a native summary and call `onCompacted` after success; failure leaves history unchanged.                                                |
 | `settle()`                | Resolve once no run is active and no job is live; inbox items a failed run left do not count.                                                                                                                           |
 | `restart()`               | Lose everything in memory and reopen from storage: install runs again, `abandon` jobs are dropped, `onOpen(thread, { reopened: true }, ports)` runs for every conversation, then runs and `resume` jobs continue.     |
-| `close()`                 | Call `onClose` for every conversation, then shut down.                                                                                                                                                                  |
+| `close()` | Shut down the harness and retire outstanding work. |
 
-A harness may skip only the cases whose `needs` it lacks:
-
-- `restart`: coding-agent skips these, because its runs do not resume.
-- `foreground-continuation`: Durable skips this because a completed foreground child's native owner cannot be detached.
-- `context-filter`: Durable skips this, because it never consults `ContextFilter` (H10, a declared difference: a round
-  withdrawn after it started, or cut by a restart before its admission, stays visible to later model requests there).
+The fake and Pi Durable run every case. Durable also tests its native ownership rule separately. A completed
+foreground child cannot detach and start an independent run.
 
 The case `start queues behind inbox items a failed run left, and retract withdraws it` assumes Durable's default
 `followUpMode: 'one-at-a-time'`. With `'all'`, the new input would start together with the leftover and could no longer
 be withdrawn.
 
-Every other difference between harnesses is a row of the Agent Note's
-[Capabilities limited by the harness](../../.agents/notes/proposed/architecture/2026-10-18-agent-behavior-package.md#capabilities-limited-by-the-harness)
-table, and an adapter declares it by citing that row.
-
 A change to the set of harness port methods must change the fake and add or extend a contract case in the same PR.
 `src/contract/portMethods.ts` lists every method as `HARNESS_PORT_METHODS`. The typecheck fails when that list and
 `PortMethod` differ, and `tests/contract/coverage.test.ts` fails when a listed method is in no case's `covers`.
-`tests/contract/fake.test.ts` runs every case on the fake and skips none. Each case is preceded by a `// Catches ...`
+`tests/contract/fake.test.ts` runs every case on the fake. Each case is preceded by a `// Catches ...`
 comment naming the bug it catches.
 
 ## The fake and the scripted host
@@ -487,7 +461,7 @@ Beyond `ContractHarness` it offers:
   has.
 - `persistentLog()`: the persistent state as sorted JSON (entries, submissions by key, the memo table, the job table),
   for crash-equivalence checks.
-- `requestLog(thread)`: the ids of the entries each model request on `thread` saw, after the context filter.
+- `requestLog(thread)`: the ids of the entries each model request on `thread` saw.
 
 A compaction keeps its native summary across restarts and into forks, and the model context then starts with that summary followed by retained entries.
 

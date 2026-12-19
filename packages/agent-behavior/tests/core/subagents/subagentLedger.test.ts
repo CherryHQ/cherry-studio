@@ -3,7 +3,6 @@ import { describe, expect, it } from 'vitest'
 import { callKeyOf } from '../../../src/core/facts'
 import { keys } from '../../../src/core/keys'
 import {
-  delegationStatus,
   pendingResults,
   readSubagents,
   resolveChild,
@@ -137,14 +136,6 @@ describe('subagent ledger', () => {
     expect(subagentViews(facts(history, { children: { a: { running: true, runUsage: [usage(0)] } } }))).toEqual([
       { sessionId: 'a', parentToolCallId: 'call-a', description: 'task a', status: 'running' },
       { sessionId: 'b', parentToolCallId: 'call-b', description: 'task b', status: 'finished', outcome: 'completed' }
-    ])
-  })
-
-  // Catches a running record projected as completed, or a finished one still reported active.
-  it('projects a run record onto the delegation status', () => {
-    expect([delegationStatus(run('a')), delegationStatus(run('a', { status: 'finished' }))]).toEqual([
-      'active',
-      'completed'
     ])
   })
 })

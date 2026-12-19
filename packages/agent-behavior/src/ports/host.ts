@@ -31,8 +31,6 @@ export type ApprovalRequest = {
  * Decisions never read answers back from the host: a denied or unanswerable call reaches them only as its blocked
  * result in the thread's own history, and a parent never reads its children's calls.
  *
- * @harness coding-agent Cherry's tool approval registry and approval card, asked from the `tool_call` event; `Memory`
- * is H6's in-session store, since a restart drops the pending call.
  * @harness durable `beforeTool` waits before the intent and reruns after a crash; `Memory` is `api.memo`, and the host
  * deduplicates a repeated ask by `CallRef`.
  * @harness fake Scripted answers; an ask with none queued stays pending; `Memory` is the fake's persistent memo table.
@@ -50,7 +48,6 @@ export type QuestionRequest = { readonly call: CallRef; readonly questions: read
 /**
  * P2. Ask a person questions (AskUserQuestion).
  *
- * @harness coding-agent Today's AskUserPort; a restart does not resume the call.
  * @harness durable The tool is replay-safe and memoizes the answer; a crash while waiting asks once more.
  * @harness fake Scripted answers, pending until one is queued.
  * @keys `CallRef` identifies the call; the answer is memoized under `cherry.ask:<callKey>`.
@@ -64,9 +61,7 @@ export interface Questions {
  * P3. Find models by the name a person said; tell what a conversation's model is now: whether it can call tools, its
  * key and the key a child gets by default.
  *
- * @harness coding-agent Cherry's model catalog (today's `findModels` and model tool support) and the conversation's
- * model settings.
- * @harness durable The same catalog; configuring a child's run stays with the adapter (today's `SubagentPort.configure`).
+ * @harness durable Cherry resolves model candidates and capabilities. The adapter configures each child.
  * @harness fake A fixed candidate list and one fixed answer for every conversation.
  */
 export interface Models {
@@ -90,8 +85,7 @@ export type VerifyRequest = {
 /**
  * P4. Judge whether a goal is met.
  *
- * @harness coding-agent The host verifier over the conversation's context after replay rules.
- * @harness durable The same; the verdict is memoized so a rerun phase does not ask again.
+ * @harness durable The host verifies the claim against the model context and memoizes the verdict for replay.
  * @harness fake Scripted verdicts, pending until one is queued.
  * @keys `cherry.verdict:<callKey>`.
  * @waits The host owns any timeout; the package sets none.
@@ -109,8 +103,7 @@ export type OutputFile = {
 /**
  * P5. Store an oversized output and return a path the model's read tool can open.
  *
- * @harness coding-agent Today's ToolOutputStore.
- * @harness durable The same store; it is not transactional, so a crash may leave an orphan file.
+ * @harness durable The host writes a content-addressed file; it is not transactional, so a crash may leave an orphan file.
  * @harness fake An in-memory list; saving a name again returns the same path.
  * @keys `name` is content-addressed by the core's sha256, so both harnesses name one output alike and a rerun is harmless.
  */
@@ -121,8 +114,7 @@ export interface OutputStore {
 /**
  * P7. Tell the host what happened, for display only; results never reach a parent through here.
  *
- * @harness coding-agent The runtime event channel (subagent views, notices).
- * @harness durable The same host channel.
+ * @harness durable The host forwards events to the owning thread.
  * @harness fake Records events in order.
  */
 export interface Observation {
@@ -138,8 +130,7 @@ export interface Observation {
  * An explicit `allowUnattended` grant can lift routine approval only within auto-mode limits and never
  * for non-bypassable calls.
  *
- * @harness coding-agent Read from Cherry's preferences at decision time.
- * @harness durable The same reads; nothing is stored in the harness.
+ * @harness durable The host supplies settings on demand.
  * @harness fake A snapshot the test replaces.
  */
 export interface Settings {
@@ -151,7 +142,7 @@ export interface Settings {
   offloadThreshold(): number
 }
 
-/** The host side (design §6.3); `Workspaces` arrives with the worktree PR. */
+/** The host side (design §6.3). */
 export interface HostPorts {
   readonly approvals: Approvals
   readonly questions: Questions

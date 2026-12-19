@@ -10,8 +10,7 @@ import type { HarnessPorts } from '../../../src/ports/harness'
 import { ALLOWED, markers, type World } from '../world'
 import { describeScenario } from './scenario'
 
-// PR-3d brings enter_plan_mode and exit_plan_mode, the writers of `cherry.plan`; until then this fixture writes the
-// record as they will, and exit_plan_mode's rejected exits (with and without feedback) wait for that PR.
+// Seed the stored plan directly to exercise the read-only gate.
 const plan = (w: World, thread: ConversationFacts['thread'], active: boolean) =>
   w.enter(thread, (_entries, ports) =>
     ports.ledger.transact(thread, (facts) => ({
@@ -38,7 +37,6 @@ const register = (ports: HarnessPorts) =>
     replay: 'safe',
     executionMode: 'sequential',
     availability: 'all',
-    modelOnly: true,
     run: async () => ({ text: 'written', isError: false })
   })
 

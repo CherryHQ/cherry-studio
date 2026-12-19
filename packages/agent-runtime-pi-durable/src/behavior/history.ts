@@ -473,7 +473,6 @@ export async function readFacts(
       idle: !live.run && inbox.items.length === 0,
       leftoverInputs: live.run ? 0 : inbox.items.filter((item) => item.mode !== 'write').length,
       queuedUserInput: inbox.items.some((item) => item.mode !== 'write' && !item.entry),
-      hostCallInFlight: false,
       ...(!live.run && outcome
         ? {
             runEnd: {

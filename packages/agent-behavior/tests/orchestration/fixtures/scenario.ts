@@ -65,8 +65,7 @@ const recorded =
       register: (handlers) =>
         ports.lifecycle.register({
           onOpen: (thread, open, p) => handlers.onOpen(thread, open, recording(p, log)),
-          onCompacted: (thread, p) => handlers.onCompacted(thread, recording(p, log)),
-          onClose: (thread, p) => handlers.onClose(thread, recording(p, log))
+          onCompacted: (thread, p) => handlers.onCompacted(thread, recording(p, log))
         })
     }
   })
@@ -91,9 +90,7 @@ function inputsOf(w: World, facts: ConversationFacts): CallInputs {
       goalDefaults: settings.goalDefaults(),
       autonomy: settings.autonomy(),
       permissionMode: settings.permissionMode(facts.thread),
-      attendance: settings.attendance(facts.thread),
-      maxBackground: settings.maxBackground(),
-      offloadThreshold: settings.offloadThreshold()
+      maxBackground: settings.maxBackground()
     }
   }
 }

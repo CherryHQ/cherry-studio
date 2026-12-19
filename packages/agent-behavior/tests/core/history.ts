@@ -168,7 +168,6 @@ export function facts(history: readonly HistoryEntry[], options: FactsOptions = 
       idle: true,
       leftoverInputs: 0,
       queuedUserInput: false,
-      hostCallInFlight: false,
       ...options.live
     },
     children,

@@ -49,7 +49,7 @@ export interface FakeHarness extends ContractHarness {
   crashAt(n: number): void
   /** Resolves when the armed crash fires; already resolved if it has fired. */
   whenCrashed(): Promise<void>
-  /** Ids of the entries each model request on `thread` saw, after the context filter. */
+  /** Ids of the entries each model request on `thread` saw. */
   requestLog(thread: ThreadId): readonly (readonly ItemId[])[]
   /** The persistent state as JSON, for crash-equivalence checks (see Step 4). */
   persistentLog(): JsonValue
@@ -133,7 +133,7 @@ export function createFakeHarness(options: FakeHarnessOptions = {}): FakeHarness
       ledger: {
         read: (id) => enter(scope, () => buildFacts(state, id)),
         transact: (id, decide) => enter(scope, () => commit(scope, id, decide)),
-        modelContext: (id) => enter(scope, () => modelContext(state, scope.epoch, thread(id)))
+        modelContext: (id) => enter(scope, () => modelContext(thread(id)))
       },
       turns: {
         start: (id, input, key) => enter(scope, () => start(host, thread(id), input, key)),
@@ -210,11 +210,6 @@ export function createFakeHarness(options: FakeHarnessOptions = {}): FakeHarness
       toolGate: {
         register: (handlers) => {
           e.gate = handlers
-        }
-      },
-      contextFilter: {
-        register: (handler) => {
-          e.filter = handler
         }
       },
       requestMeter: {
@@ -377,8 +372,6 @@ export function createFakeHarness(options: FakeHarnessOptions = {}): FakeHarness
     },
     async close() {
       assertOpen()
-      for (const thread of [...state.threads.values()])
-        await lifecycle((handlers, ports) => handlers.onClose(thread.id, ports))
       // Shut down like a restart: the epoch's runs write nothing more, and the host asks they hold are withdrawn.
       epoch.dead = true
       for (const loop of epoch.loops.values()) loop.abort.abort()

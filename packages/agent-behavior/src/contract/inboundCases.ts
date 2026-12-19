@@ -18,11 +18,9 @@ import {
   read,
   reply,
   spawnBackground,
-  status,
   step,
   toolBase,
-  toolResults,
-  transact
+  toolResults
 } from './fixtures'
 import type { ContractCase } from './harness'
 
@@ -30,7 +28,6 @@ const passGate = (before: GateHandlers['before']): GateHandlers => ({ before, af
 const lifecycle = (partial: Partial<LifecycleHandlers>): LifecycleHandlers => ({
   onOpen: async () => {},
   onCompacted: async () => {},
-  onClose: async () => {},
   ...partial
 })
 
@@ -40,7 +37,6 @@ export const inboundCases: readonly ContractCase[] = [
   {
     name: 'tools run under a stable call key; the gate blocks, rewrites and replaces',
     covers: ['tools.register', 'toolGate.register'],
-    needs: [],
     async run(open) {
       const seen: string[] = []
       const echoArgs: JsonValue[] = []
@@ -119,7 +115,6 @@ export const inboundCases: readonly ContractCase[] = [
   {
     name: "the gate's call signal aborts when its turn stops",
     covers: ['toolGate.register', 'turns.stop'],
-    needs: [],
     async run(open) {
       const entered = latch()
       let sawAbort = false
@@ -147,7 +142,6 @@ export const inboundCases: readonly ContractCase[] = [
   {
     name: "a tool call and its result read back under the gate's call key",
     covers: ['ledger.read', 'toolGate.register'],
-    needs: [],
     async run(open) {
       const gated: CallKey[] = []
       const h = await open((p) => {
@@ -177,7 +171,6 @@ export const inboundCases: readonly ContractCase[] = [
   {
     name: "the gate sees plan state and the goal round's call window",
     covers: ['toolGate.register'],
-    needs: [],
     async run(open) {
       const facts: GateFacts[] = []
       const h = await open((p) => {
@@ -244,7 +237,6 @@ export const inboundCases: readonly ContractCase[] = [
   {
     name: 'onOpen runs on reopen before any resumed work',
     covers: ['lifecycle.register', 'turns.stop'],
-    needs: ['restart'],
     async run(open) {
       const hold = holds()
       const events: string[] = []
@@ -283,7 +275,6 @@ export const inboundCases: readonly ContractCase[] = [
   {
     name: "a stop in one conversation's onOpen resumes no other conversation before its own onOpen",
     covers: ['lifecycle.register', 'turns.stop'],
-    needs: ['restart'],
     async run(open) {
       const hold = holds()
       const holdOf = new Map<ThreadId, string>()
@@ -332,7 +323,6 @@ export const inboundCases: readonly ContractCase[] = [
   {
     name: 'native compaction keeps its summary and notifies the lifecycle',
     covers: ['lifecycle.register', 'ledger.modelContext'],
-    needs: [],
     async run(open) {
       const compacted: ThreadId[] = []
       const h = await open((p) =>
@@ -356,85 +346,11 @@ export const inboundCases: readonly ContractCase[] = [
       check(context.includes('what happened so far'), 'the model context after a compaction must carry its summary')
     }
   },
-  // Catches a close that skips a conversation, so its shutdown record is never written (S-f).
-  {
-    name: 'onClose runs for every open conversation',
-    covers: ['lifecycle.register'],
-    needs: [],
-    async run(open) {
-      const closed: ThreadId[] = []
-      const h = await open((p) =>
-        p.lifecycle.register(
-          lifecycle({
-            async onClose(thread) {
-              closed.push(thread)
-            }
-          })
-        )
-      )
-      const a = await h.createThread()
-      const b = await h.createThread()
-      await h.close()
-      same([...closed].sort(), [a, b].sort(), 'onClose must run once for every open conversation')
-    }
-  },
-  // Catches a filter that is registered but never consulted (design §6.2 H10).
-  {
-    name: 'the context filter is consulted before every model request',
-    covers: ['contextFilter.register'],
-    needs: ['context-filter'],
-    async run(open) {
-      const consulted: ThreadId[] = []
-      const h = await open((p) => {
-        p.tools.register(echoTool())
-        p.contextFilter.register({
-          omit: (thread) => {
-            consulted.push(thread)
-            return []
-          }
-        })
-      })
-      const t = await h.createThread()
-      h.script(t, [callTool('echo', { text: 'x' }), reply('done')])
-      await h.sendUser(t, 'go')
-      await h.settle()
-      same(consulted, [t, t], 'the filter must be consulted before each of the two model requests')
-    }
-  },
-  // Catches a filter whose answer is ignored (Stage A review M7): what it omits must be gone from what the model sees.
-  {
-    name: 'entries the context filter omits are left out of the model context',
-    covers: ['contextFilter.register', 'ledger.modelContext'],
-    needs: ['context-filter'],
-    async run(open) {
-      const hidden = key('m7-hidden')
-      const h = await open((p) =>
-        p.contextFilter.register({
-          omit: (_thread, facts) =>
-            facts.history.flatMap((e) => (e.kind === 'marker' && e.key === hidden ? [e.id] : []))
-        })
-      )
-      const t = await h.createThread()
-      await transact(h, t, () =>
-        step(
-          [
-            { type: 'append-quiet', thread: t, input: status('kept for the model'), key: key('m7-kept') },
-            { type: 'append-quiet', thread: t, input: status('left out'), key: hidden }
-          ],
-          null
-        )
-      )
-      const context = JSON.stringify(await h.withCall(t, (p) => p.ledger.modelContext(t)))
-      check(context.includes('kept for the model'), 'the model context must keep what the filter does not omit')
-      check(!context.includes('left out'), 'the model context must leave out what the filter omits')
-    }
-  },
   // Catches a meter that sees the wrong count or lineage (a child's cap applied to the root conversation), or whose
   // refusal does not end the run (D24, harness-limited row 8).
   {
     name: 'the request meter can refuse a request and end the run',
     covers: ['requestMeter.register'],
-    needs: [],
     async run(open) {
       const asked: [ThreadId, number, 'root' | 'child'][] = []
       const h = await open((p) => {

@@ -1,6 +1,6 @@
 import type { ItemId, JsonValue, ThreadId } from '@cherrystudio/agent-runtime'
 
-/** A tool call's stable identity in the harness: Durable's tool task id; coding-agent's `<sessionId>:<toolCallId>`. */
+/** A tool call's stable identity in the harness: Durable's tool task id. */
 export type CallKey = string & { readonly __callKey: true }
 /** Restores a call key at the adapter boundary; throws `TypeError` for an empty or blank value. */
 export function callKeyOf(raw: string): CallKey {
@@ -246,11 +246,6 @@ export interface LiveFacts {
    */
   readonly leftoverInputs: number
   readonly queuedUserInput: boolean
-  /**
-   * A host entry (prompt or compact) has been accepted but has not yet started as a run, or a compaction is in progress.
-   * Only coding-agent can report true.
-   */
-  readonly hostCallInFlight: boolean
   /** The most recently finished run; absent until a run ends. */
   readonly runEnd?: { readonly outcome: 'completed' | 'error' | 'aborted' }
 }

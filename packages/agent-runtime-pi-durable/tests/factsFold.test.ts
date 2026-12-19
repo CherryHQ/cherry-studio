@@ -24,9 +24,6 @@ class CheckedFolds extends DurableFolds {
   }
 }
 
-const unavailable = (test: (typeof harnessContract)[number]) =>
-  test.needs.some((need) => need === 'context-filter' || need === 'foreground-continuation')
-
 // Catches incremental fold state that drifts from a rebuild in any behavior the contract drives.
 describe('Durable facts folds equal a rebuild at every read', () => {
   let checks = 0
@@ -34,7 +31,7 @@ describe('Durable facts folds equal a rebuild at every read', () => {
     expect(checks).toBeGreaterThan(0)
   })
   for (const test of harnessContract)
-    (unavailable(test) ? it.skip : it)(
+    it(
       test.name,
       async () => {
         const folds: CheckedFolds[] = []

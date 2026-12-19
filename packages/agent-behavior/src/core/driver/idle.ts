@@ -37,7 +37,7 @@ import { notificationText, statusMessage } from '../subagents/subagentText'
 import { runActive, stoppedTurn } from '../turns'
 
 type Facts = ConversationFacts
-export type WaitReason = 'user-first' | 'host-call' | 'busy'
+export type WaitReason = 'user-first' | 'busy'
 export type DoneReason = 'in-subagent' | 'no-goal' | 'not-active' | 'not-armed' | 'plan-mode' | 'background-running'
 /** One decision per wake of the idle driver (D38); `wait` and the acting kinds loop, `done` ends the job. */
 export type IdleDecision =
@@ -130,7 +130,6 @@ export function decideAtIdle(facts: Facts, inputs: CallInputs): Step<IdleDecisio
       result: { kind: 'stop-goal', code: request.code }
     }
   if (running && live.queuedUserInput) return wait('user-first')
-  if (live.hostCallInFlight) return wait('host-call')
 
   const pending = pendingResults(history)
   let at = -1

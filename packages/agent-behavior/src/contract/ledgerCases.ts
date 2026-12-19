@@ -27,8 +27,7 @@ const U1: UsageFact = { input: 10, output: 5, cacheRead: 1, cacheWrite: 0, total
 const U2: UsageFact = { input: 20, output: 7, cacheRead: 2, cacheWrite: 1, totalTokens: 30, costUsd: 0.5 }
 const noLifecycle = (onCompacted: LifecycleHandlers['onCompacted']): LifecycleHandlers => ({
   onOpen: async () => {},
-  onCompacted,
-  onClose: async () => {}
+  onCompacted
 })
 
 export const ledgerCases: readonly ContractCase[] = [
@@ -36,7 +35,6 @@ export const ledgerCases: readonly ContractCase[] = [
   {
     name: 'transact writes nothing when decide or an operation throws',
     covers: ['ledger.transact', 'ledger.read'],
-    needs: [],
     async run(open) {
       const h = await open(() => {})
       const t = await h.createThread()
@@ -65,7 +63,6 @@ export const ledgerCases: readonly ContractCase[] = [
   {
     name: 'transact reads and writes atomically under concurrency',
     covers: ['ledger.transact'],
-    needs: [],
     async run(open) {
       const h = await open(() => {})
       const t = await h.createThread()
@@ -83,7 +80,6 @@ export const ledgerCases: readonly ContractCase[] = [
   {
     name: 'applied operation keys are visible in keysSeen',
     covers: ['ledger.transact', 'ledger.read', 'jobs.register'],
-    needs: [],
     async run(open) {
       const done = latch()
       const h = await open((p) =>
@@ -142,7 +138,6 @@ export const ledgerCases: readonly ContractCase[] = [
   {
     name: 'records stay out of the model context; quiet inputs enter it',
     covers: ['ledger.modelContext', 'ledger.transact'],
-    needs: [],
     async run(open) {
       const h = await open(() => {})
       const t = await h.createThread()
@@ -160,7 +155,6 @@ export const ledgerCases: readonly ContractCase[] = [
   {
     name: 'quiet inputs are refused while a run is active',
     covers: ['ledger.transact', 'tools.register'],
-    needs: [],
     async run(open) {
       const hold = holds()
       const h = await open((p) => p.tools.register(hold.tool))
@@ -186,7 +180,6 @@ export const ledgerCases: readonly ContractCase[] = [
   {
     name: 'history keeps full lineage across compaction',
     covers: ['ledger.read', 'lifecycle.register'],
-    needs: [],
     async run(open) {
       const compacted: ThreadId[] = []
       const h = await open((p) =>
@@ -223,7 +216,6 @@ export const ledgerCases: readonly ContractCase[] = [
   {
     name: 'children report running and per-run usage from their own entries',
     covers: ['ledger.read', 'helpers.message', 'helpers.awaitAnswer'],
-    needs: [],
     async run(open) {
       const hold = holds()
       const h = await open((p) => p.tools.register(hold.tool))

@@ -15,7 +15,6 @@ export const harness: HarnessPorts = {
   clock: { now: () => 0 },
   tools: { register },
   toolGate: { register },
-  contextFilter: { register },
   requestMeter: { register },
   lifecycle: { register }
 }

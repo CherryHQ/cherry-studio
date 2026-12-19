@@ -2,7 +2,6 @@ export { harnessContract } from './contract/cases'
 export type {
   ContractCase,
   ContractHarness,
-  ContractNeed,
   OpenContractHarness,
   ScriptedReply,
   ScriptedToolCall

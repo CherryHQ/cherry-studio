@@ -28,7 +28,7 @@ import {
   type RunEnding,
   type ThreadState,
   unansweredCalls,
-  visibleEntries,
+  modelEntries,
   ZERO_USAGE
 } from './fakeState'
 import { replyAt } from './scriptedModel'
@@ -242,7 +242,7 @@ async function turn(
     const lineage = thread.lineage.kind === 'subagent' ? 'child' : 'root'
     const allowance: RequestAllowance = epoch.meter?.allow(thread.id, active.requests, lineage) ?? { ok: true }
     if (!allowance.ok) return fail(state, thread, 'limit_reached', allowance.text)
-    thread.requests.push(visibleEntries(state, epoch, thread).map(({ entry }) => entry.id))
+    thread.requests.push(modelEntries(thread).map(({ entry }) => entry.id))
     // The cursor moves in the same step that records the reply, so a replay never skips or repeats one.
     const reply = replyAt(thread.script, thread.cursor)
     thread.cursor += 1

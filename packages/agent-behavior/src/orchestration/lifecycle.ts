@@ -6,7 +6,7 @@ import type { LifecycleHandlers } from '../ports/harness'
 import type { HostPorts } from '../ports/host'
 import { emitViews, gatherInputs, step } from './step'
 
-/** H12: what the package does when a conversation opens, compacts and closes. */
+/** H12: what the package does when a conversation opens or compacts. */
 export function lifecycleHandlers(host: HostPorts): LifecycleHandlers {
   return {
     // Reads, then the stops `decideOnOpen` asks for: no submit and no wait, so nothing resumes early on Durable.
@@ -25,8 +25,6 @@ export function lifecycleHandlers(host: HostPorts): LifecycleHandlers {
     // The status a compaction leaves is written by the driver once the conversation is idle (S-i).
     async onCompacted(thread, ports) {
       await step({ ports, host }, thread, (facts) => ({ ops: [ensureDriver(facts)], effects: [], result: null }))
-    },
-    // S-f (a shutdown record for running children) comes with PR-3a.
-    async onClose() {}
+    }
   }
 }

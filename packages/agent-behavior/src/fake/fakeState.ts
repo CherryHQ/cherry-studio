@@ -21,7 +21,6 @@ import type {
 import type { Key } from '../core/keys'
 import { FORK_PLACEHOLDER_RESULT } from '../core/subagents/subagentText'
 import type {
-  ContextFilterHandler,
   GateHandlers,
   JobHandler,
   LifecycleHandlers,
@@ -91,7 +90,6 @@ export type Epoch = {
   readonly tools: Map<string, ToolDefinition>
   readonly jobHandlers: Map<JobKind, JobHandler>
   gate?: GateHandlers
-  filter?: ContextFilterHandler
   meter?: RequestMeterHandler
   lifecycle?: LifecycleHandlers
   readonly loops: Map<ThreadId, Loop>
@@ -218,13 +216,8 @@ export function modelEntries(thread: ThreadState): StoredEntry[] {
   const last = thread.entries.findLastIndex(({ entry }) => entry.kind === 'compaction')
   return thread.entries.slice(Math.max(last, 0)).filter(({ entry }) => MODEL_KINDS.has(entry.kind))
 }
-/** What the model sees next: its entries without those the context filter omits (H10). */
-export function visibleEntries(state: FakeState, epoch: Epoch, thread: ThreadState): StoredEntry[] {
-  const omitted = new Set(epoch.filter?.omit(thread.id, buildFacts(state, thread.id)))
-  return modelEntries(thread).filter(({ entry }) => !omitted.has(entry.id))
-}
-export const modelContext = (state: FakeState, epoch: Epoch, thread: ThreadState): ModelContext =>
-  visibleEntries(state, epoch, thread).map(({ entry, summary }) => ({
+export const modelContext = (thread: ThreadState): ModelContext =>
+  modelEntries(thread).map(({ entry, summary }) => ({
     role: entry.kind === 'assistant' ? 'assistant' : entry.kind === 'tool-result' ? 'toolResult' : 'user',
     content: summary ?? ('text' in entry ? entry.text : '')
   }))
@@ -276,7 +269,6 @@ export function buildFacts(state: FakeState, id: ThreadId): ConversationFacts {
       idle: isIdle(thread),
       leftoverInputs: thread.active ? 0 : thread.inbox.length,
       queuedUserInput: thread.inbox.some((key) => thread.submissions.get(key)?.input.kind === USER_INPUT),
-      hostCallInFlight: false,
       ...(last && { runEnd: { outcome: last.live } })
     },
     children,

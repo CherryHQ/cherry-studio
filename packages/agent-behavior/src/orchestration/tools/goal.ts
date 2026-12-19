@@ -37,7 +37,7 @@ const UPDATE_SCHEMA = {
   },
   required: ['goal_id', 'revision', 'action']
 }
-const GOAL_TOOL = { replay: 'safe', executionMode: 'sequential', availability: 'all', modelOnly: true } as const
+const GOAL_TOOL = { replay: 'safe', executionMode: 'sequential', availability: 'all' } as const
 
 /** D6: `complete` asks the host verifier once per call (memoized), then decides again with the verdict. */
 async function updateGoal(context: Context, call: ToolCall): Promise<ToolOutcome> {
