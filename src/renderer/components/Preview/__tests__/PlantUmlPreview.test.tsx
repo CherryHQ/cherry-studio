@@ -202,6 +202,40 @@ describe('PlantUmlPreview', () => {
     expect(host.shadowRoot?.querySelector('svg')).toBeFalsy()
   })
 
+  it('renders again after Activity hides a pending job and ignores its late result', async () => {
+    const { container, rerender } = render(
+      <Activity mode="visible">
+        <PlantUmlPreview>{source}</PlantUmlPreview>
+      </Activity>
+    )
+    await advance()
+    const obsoleteReply = FakeWorker.current?.onmessage
+
+    rerender(
+      <Activity mode="hidden">
+        <PlantUmlPreview>{source}</PlantUmlPreview>
+      </Activity>
+    )
+    await act(async () =>
+      obsoleteReply?.(new MessageEvent('message', { data: { svgs: [svg('<text>Obsolete</text>')] } }))
+    )
+    expect(Boolean(getHost(container).shadowRoot?.querySelector('svg'))).toBe(false)
+
+    rerender(
+      <Activity mode="visible">
+        <PlantUmlPreview>{source}</PlantUmlPreview>
+      </Activity>
+    )
+    await advance()
+    await reply({ svgs: [svg('<text>Current diagram</text>')] })
+    await act(async () =>
+      obsoleteReply?.(new MessageEvent('message', { data: { svgs: [svg('<text>Obsolete</text>')] } }))
+    )
+
+    expect(getHost(container).shadowRoot?.querySelector('svg')).toHaveTextContent('Current diagram')
+    expect(getHost(container).shadowRoot?.textContent).not.toContain('Obsolete')
+  })
+
   it('releases a timed-out worker so the next diagram can render', async () => {
     const { container, rerender } = render(<PlantUmlPreview>{source}</PlantUmlPreview>)
     await advance()
