@@ -102,6 +102,8 @@ const McpSettingsContent: React.FC<McpSettingsContentProps> = ({ server, updateM
   const removalSucceededRef = useRef<Promise<boolean> | null>(null)
   const handledAutoEnableServerIdRef = useRef<string | null>(null)
   const loadedCapabilityTabsRef = useRef<{ serverId: string; tabs: Set<TabKey> } | null>(null)
+  const startupSeqRef = useRef(0)
+  const mountedRef = useRef(true)
   const versionRequestSeqRef = useRef(0)
   const promptsRequestSeqRef = useRef(0)
   const resourcesRequestSeqRef = useRef(0)
@@ -143,7 +145,8 @@ const McpSettingsContent: React.FC<McpSettingsContentProps> = ({ server, updateM
     if (server?.isActive) {
       try {
         setLoadingServer(server.id)
-        await ipcApi.request('mcp.server.refresh_tools', { serverId: server.id })
+        const result = await ipcApi.request('mcp.server.refresh_tools', { serverId: server.id })
+        if (result?.superseded) unmarkCapabilityLoaded('tools')
       } catch (error) {
         logger.error('Failed to list MCP tools', error as Error)
         unmarkCapabilityLoaded('tools')
@@ -235,6 +238,7 @@ const McpSettingsContent: React.FC<McpSettingsContentProps> = ({ server, updateM
   }
 
   const retryConnection = async () => {
+    const seq = ++startupSeqRef.current
     setLoadingServer(server.id)
     try {
       await ipcApi.request('mcp.server.restart', { serverId: server.id })
@@ -243,7 +247,7 @@ const McpSettingsContent: React.FC<McpSettingsContentProps> = ({ server, updateM
       logger.warn('MCP server retry failed', { error })
       toast.errorFromException(error, { category: 'mcp', mcpServer: server })
     } finally {
-      setLoadingServer(null)
+      if (mountedRef.current && startupSeqRef.current === seq) setLoadingServer(null)
     }
   }
 
@@ -273,7 +277,10 @@ const McpSettingsContent: React.FC<McpSettingsContentProps> = ({ server, updateM
   }, [serverId, server.isActive])
 
   useEffect(() => {
+    mountedRef.current = true
     return () => {
+      // Leaving the page must not cancel startup after activation is persisted.
+      mountedRef.current = false
       versionRequestSeqRef.current += 1
       promptsRequestSeqRef.current += 1
       resourcesRequestSeqRef.current += 1
@@ -344,7 +351,11 @@ const McpSettingsContent: React.FC<McpSettingsContentProps> = ({ server, updateM
       if (server.isActive) {
         try {
           const saved = await updateMcpServer({ body: mcpServerDto })
-          if (saved.isActive) await ipcApi.request('mcp.server.restart', { serverId: server.id })
+          if (saved.isActive) {
+            startupSeqRef.current += 1
+            setLoadingServer(null)
+            await ipcApi.request('mcp.server.restart', { serverId: server.id })
+          }
           toast.success(t('settings.mcp.updateSuccess'))
           setIsFormChanged(false)
         } catch (error: any) {
@@ -379,6 +390,7 @@ const McpSettingsContent: React.FC<McpSettingsContentProps> = ({ server, updateM
         () => false
       )
       await removal
+      startupSeqRef.current += 1
       toast.success(t('settings.mcp.deleteSuccess'))
       void navigate({ to: '/app/marketplace/mcp' })
     } catch (error: any) {
@@ -407,14 +419,16 @@ const McpSettingsContent: React.FC<McpSettingsContentProps> = ({ server, updateM
       serverForUpdate = trustedServer
     }
 
+    const startupSeq = ++startupSeqRef.current
     setLoadingServer(serverForUpdate.id)
 
     try {
       if (active) {
         const saved = await updateMcpServer({ body: { isActive: true } })
-        if (!saved.isActive) return
+        if (!saved.isActive || startupSeqRef.current !== startupSeq) return
         try {
-          await ipcApi.request('mcp.server.refresh_tools', { serverId: serverForUpdate.id })
+          const result = await ipcApi.request('mcp.server.refresh_tools', { serverId: serverForUpdate.id })
+          if (result?.superseded || startupSeqRef.current !== startupSeq || !mountedRef.current) return
 
           const serverId = serverForUpdate.id
           const promptsSeq = ++promptsRequestSeqRef.current
@@ -426,6 +440,7 @@ const McpSettingsContent: React.FC<McpSettingsContentProps> = ({ server, updateM
             ipcApi.request('mcp.server.list_resource_templates', { serverId }),
             ipcApi.request('mcp.server.get_version', { serverId, connect: false })
           ])
+          if (startupSeqRef.current !== startupSeq || !mountedRef.current) return
           if (promptsRequestSeqRef.current === promptsSeq) setPrompts(localPrompts)
           if (resourcesRequestSeqRef.current === resourcesSeq) {
             setResources(localResources)
@@ -437,6 +452,7 @@ const McpSettingsContent: React.FC<McpSettingsContentProps> = ({ server, updateM
           markCapabilityLoaded('prompts')
           markCapabilityLoaded('resources')
         } catch (error: any) {
+          if (startupSeqRef.current !== startupSeq) return
           // Closing the connection can reject startup before the removal IPC settles.
           if (removalSucceededRef.current && (await removalSucceededRef.current)) return
           void popup.error({
@@ -448,6 +464,7 @@ const McpSettingsContent: React.FC<McpSettingsContentProps> = ({ server, updateM
       } else {
         await updateMcpServer({ body: { isActive: false } })
         await ipcApi.request('mcp.server.stop', { serverId: serverForUpdate.id })
+        if (!mountedRef.current) return
         versionRequestSeqRef.current += 1
         promptsRequestSeqRef.current += 1
         resourcesRequestSeqRef.current += 1
@@ -457,7 +474,7 @@ const McpSettingsContent: React.FC<McpSettingsContentProps> = ({ server, updateM
         setServerVersion(null)
         loadedCapabilityTabsRef.current = null
       }
-      form.setValue('isActive', active)
+      if (mountedRef.current) form.setValue('isActive', active)
     } catch (error: any) {
       void popup.error({
         title: active ? t('settings.mcp.startError') : t('settings.mcp.updateError'),
@@ -465,7 +482,7 @@ const McpSettingsContent: React.FC<McpSettingsContentProps> = ({ server, updateM
         centered: true
       })
     } finally {
-      setLoadingServer(null)
+      if (mountedRef.current && startupSeqRef.current === startupSeq) setLoadingServer(null)
     }
   }
 
