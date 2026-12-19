@@ -12,6 +12,7 @@ import MessageImageBlock from '../../blocks/MessageImageBlock'
 import ChatMarkdown from '../../markdown/ChatMarkdown'
 import Link from '../../markdown/Link'
 import { useOptionalMessageListActions } from '../../MessageListProvider'
+import { getCanonicalDiffBlocks } from '../model/fileEdits'
 import type { ResolvedAgentToolPresentation } from '../shared/agentToolTypes'
 import { ArgsSectionTitle, formatArgValue } from '../shared/ArgsTable'
 import { ClickableFilePath } from '../shared/ClickableFilePath'
@@ -380,19 +381,40 @@ function GenericToolHeader({
   )
 }
 
+function resolveGenericDiffDisplay(tool: GenericToolCall) {
+  const unknownPaths = new Set(
+    getCanonicalDiffBlocks(tool)
+      .filter((block) => block.changeKind === 'unknown')
+      .map((block) => block.path.trim())
+  )
+  const shownPaths = new Set<string>()
+  const blocks: { block: ToolContentBlock; showPath: boolean }[] = []
+  for (const block of tool.blocks ?? []) {
+    const path = block.type === 'diff' ? block.path.trim() : ''
+    const showPath = !shownPaths.has(path)
+    // An overwrite without a baseline makes every hunk for that path unverifiable.
+    if (block.type === 'diff' && unknownPaths.has(path) && (block.changeKind !== 'unknown' || !showPath)) continue
+    if (path) shownPaths.add(path)
+    blocks.push({ block, showPath })
+  }
+  const locations = (tool.locations ?? []).filter((loc) => loc.line != null || !shownPaths.has(loc.path.trim()))
+  return { blocks, locations }
+}
+
 export function presentGenericTool({ tool, output, toolCallId }: GenericToolProps): ResolvedAgentToolPresentation {
   const command = extractCommand(tool.args)
   const effectiveOutput = output ?? tool.output
   const labelText = getHeaderTitle(tool)
   const preview = extractHeaderPreview(tool, labelText)
 
-  const hasLocations = Boolean(tool.locations && tool.locations.length > 0)
+  const display = resolveGenericDiffDisplay(tool)
+  const hasLocations = display.locations.length > 0
   const filteredEntries = isPlainRecord(tool.args) ? getFilteredArgEntries(tool.args, command?.key) : undefined
   const filteredArgsRecord = filteredEntries?.length ? Object.fromEntries(filteredEntries) : undefined
   const hasArgs = filteredEntries ? filteredEntries.length > 0 : !isEmptyDisplayValue(tool.args)
-  const blocks = tool.blocks ?? []
+  const { blocks } = display
   const hasBlocks = blocks.length > 0
-  const hasContentBlock = blocks.some((block) => block.type !== 'subagent_link')
+  const hasContentBlock = blocks.some(({ block }) => block.type !== 'subagent_link')
   const normalizedOutput = normalizeDisplayOutput(effectiveOutput)
   const hasOutput = !hasContentBlock && !isEmptyDisplayValue(normalizedOutput)
   // Hide pure ack boilerplate when a single-arg status tool (e.g. update_focus) already fits verbatim in the header.
@@ -411,19 +433,29 @@ export function presentGenericTool({ tool, output, toolCallId }: GenericToolProp
     key: `generic:${tool.name ?? labelText}`,
     header: <GenericToolHeader tool={tool} labelText={labelText} preview={preview} />,
     renderBody: hasDetails
-      ? () => <GenericToolDetails tool={tool} output={effectiveOutput} command={command} toolCallId={toolCallId} />
+      ? () => (
+          <GenericToolDetails
+            display={display}
+            tool={tool}
+            output={effectiveOutput}
+            command={command}
+            toolCallId={toolCallId}
+          />
+        )
       : undefined
   }
 }
 
 function GenericToolBlockView({
   block,
+  showPath,
   toolCallId,
   toolName,
   headerTitle,
   openAgentToolFlow
 }: {
   block: ToolContentBlock
+  showPath: boolean
   toolCallId?: string
   toolName?: string
   headerTitle: string
@@ -445,7 +477,7 @@ function GenericToolBlockView({
       if (block.changeKind === 'unknown') return <ClickableFilePath path={block.path} />
       return (
         <div className="space-y-1.5">
-          <ClickableFilePath path={block.path} />
+          {showPath && <ClickableFilePath path={block.path} />}
           <AgentFileDiffView
             filePath={block.path}
             hunks={[
@@ -494,11 +526,15 @@ function GenericToolBlockView({
 }
 
 function GenericToolDetails({
+  display: { blocks, locations },
   tool,
   output,
   command,
   toolCallId
-}: GenericToolProps & { command?: { key: string; command: string } }) {
+}: GenericToolProps & {
+  display: ReturnType<typeof resolveGenericDiffDisplay>
+  command?: { key: string; command: string }
+}) {
   const { t } = useTranslation()
   const messageListActions = useOptionalMessageListActions()
 
@@ -506,9 +542,8 @@ function GenericToolDetails({
   const filteredArgs =
     argsEntries.length > 0 ? Object.fromEntries(argsEntries) : isPlainRecord(tool.args) ? undefined : tool.args
 
-  const blocks = tool.blocks ?? []
   const hasBlocks = blocks.length > 0
-  const hasContentBlock = blocks.some((block) => block.type !== 'subagent_link')
+  const hasContentBlock = blocks.some(({ block }) => block.type !== 'subagent_link')
   const showRawOutput = !hasContentBlock && !isEmptyDisplayValue(normalizeDisplayOutput(output))
 
   return (
@@ -519,9 +554,9 @@ function GenericToolDetails({
           <LazyTerminalOutput content={command.command} commandMode />
         </div>
       )}
-      {tool.locations && tool.locations.length > 0 && (
+      {locations.length > 0 && (
         <div className="flex flex-wrap gap-2">
-          {tool.locations.map((loc, idx) => (
+          {locations.map((loc, idx) => (
             <ClickableFilePath key={`${loc.path}:${loc.line ?? ''}:${idx}`} path={loc.path} line={loc.line} />
           ))}
         </div>
@@ -529,10 +564,11 @@ function GenericToolDetails({
       {filteredArgs !== undefined && <GenericArgsView args={filteredArgs} title={t('message.tools.sections.input')} />}
       {hasBlocks && (
         <div className="space-y-2">
-          {blocks.map((block, index) => (
+          {blocks.map(({ block, showPath }, index) => (
             <GenericToolBlockView
               key={`${block.type}:${index}`}
               block={block}
+              showPath={showPath}
               toolCallId={toolCallId}
               toolName={tool.name ?? tool.title}
               headerTitle={getHeaderTitle(tool)}

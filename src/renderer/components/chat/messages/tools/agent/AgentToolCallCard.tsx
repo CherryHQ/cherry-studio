@@ -146,13 +146,15 @@ export function AgentToolCallCard({
   showInlineDetails = true
 }: AgentToolCallCardProps) {
   const phase = mapStatusToPhase(status, hasError)
-  const changes = useMemo(
+  const editPayloads = useMemo(
     () =>
       phase === 'done' && !isStreaming && !canonicalTool?.turnEnded
-        ? extractEditPayloads(canonicalTool, toolName ?? '', input).filter((change) => change.hunks.length)
+        ? extractEditPayloads(canonicalTool, toolName ?? '', input)
         : [],
     [canonicalTool, toolName, input, phase, isStreaming]
   )
+  const changes = editPayloads.filter((change) => change.hunks.length > 0)
+  const isMultiFilePatch = editPayloads.length > 1
   const deferredOutput = useToolOutputReference(rawOutput, toolCallId)
   const output = isDeferredToolOutput(rawOutput) || isPersistedToolOutput(rawOutput) ? undefined : rawOutput
   const actions = useOptionalMessageListActions()
@@ -245,9 +247,9 @@ export function AgentToolCallCard({
       </button>
     )
   }
-  const openDiffAction = showPanel && changes.length === 1 ? diffAction(changes[0]) : null
+  const openDiffAction = showPanel && !isMultiFilePatch ? diffAction(changes[0]) : null
   let renderBody = presentation.renderBody
-  if (showPanel && changes.length > 1) {
+  if (showPanel && isMultiFilePatch) {
     const generic = canonicalTool?.kind === 'custom' ? canonicalTool.fallback : canonicalTool
     const extras =
       generic?.kind === 'generic'
@@ -256,7 +258,7 @@ export function AgentToolCallCard({
               ...generic,
               blocks: generic.blocks?.filter((block) => block.type !== 'diff' || block.changeKind === 'unknown'),
               locations: generic.locations?.filter(
-                (loc) => loc.line != null || !changes.some((change) => change.filePath === loc.path)
+                (loc) => loc.line != null || !changes.some((change) => change.filePath === loc.path.trim())
               ),
               output: undefined,
               args: undefined
