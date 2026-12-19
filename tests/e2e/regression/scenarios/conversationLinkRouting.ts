@@ -49,17 +49,21 @@ export async function conversationLinkRouting(app: RegressionApp, page: Page, te
   if (!inspectorUrl) throw new Error('Owned main-process inspector is unavailable for shell dispatch capture')
   const shellCalls = (member: ShellMember) =>
     evaluateCdpExpression<string[]>(inspectorUrl, `globalThis.__mp124?.${member} ?? []`)
-  const patchShell = (member: ShellMember) =>
-    evaluateCdpExpression(
+  let shellPatchAttempted = false
+  const patchShell = (member: ShellMember) => {
+    // The inspector can lose its reply after applying the patch.
+    shellPatchAttempted = true
+    return evaluateCdpExpression(
       inspectorUrl,
       `(() => {
         const { shell } = process.mainModule.require('electron')
         const record = (globalThis.__mp124 = globalThis.__mp124 ?? { originals: {} })
-        record.originals['${member}'] = shell['${member}']
+        record.originals['${member}'] ??= shell['${member}']
         record['${member}'] = []
         shell['${member}'] = async (target) => { record['${member}'].push(target); return '' }
       })()`
     )
+  }
   const restoreShell = () =>
     evaluateCdpExpression(
       inspectorUrl,
@@ -67,7 +71,16 @@ export async function conversationLinkRouting(app: RegressionApp, page: Page, te
         const record = globalThis.__mp124
         if (!record) return
         const { shell } = process.mainModule.require('electron')
-        for (const [member, original] of Object.entries(record.originals)) shell[member] = original
+        const errors = []
+        for (const [member, original] of Object.entries(record.originals)) {
+          try {
+            shell[member] = original
+            if (shell[member] !== original) throw new Error('shell.' + member + ' still differs from the original')
+          } catch (error) {
+            errors.push(String(error))
+          }
+        }
+        if (errors.length) throw new Error(errors.join(', '))
         delete globalThis.__mp124
       })()`
     )
@@ -102,68 +115,68 @@ export async function conversationLinkRouting(app: RegressionApp, page: Page, te
       `<!doctype html><html><head><title>${entry.title}</title></head><body><h1>${entry.heading}</h1></body></html>`
     )
   })
-  await once(pageServer.listen(0, '127.0.0.1'), 'listening')
-  const pageAddress = pageServer.address()
-  if (!pageAddress || typeof pageAddress === 'string') throw new Error('Page fixture server has no TCP port')
-  const origin = `http://127.0.0.1:${pageAddress.port}`
-  const [pierPage, statusPage] = pages.map((entry) => ({ ...entry, url: `${origin}${entry.path}` }))
-  const today = new Date().toISOString().slice(0, 10)
-  const notices = Array.from(
-    { length: 24 },
-    (_, index) =>
-      `Bulletin note ${index + 1}: the east pier walkway, the lower landing and the ${
-        index % 2 ? 'north' : 'south'
-      } rail stay open to pedestrians until the harbor office closes.`
-  )
-  const notice = {
-    title: 'Cedar Harbor opens the east pier',
-    url: `${origin}${pierPage.path}`,
-    content: [`Published ${today}. The east pier has reopened to pedestrians.`, ...notices].join('\n\n')
-  }
-  const statusHit = {
-    title: 'Cedar Harbor status board',
-    url: `${origin}${statusPage.path}`,
-    content: 'Ferry departures run on schedule all day.'
-  }
-  const searchServer = createServer((request, response) => {
-    if (request.method !== 'POST' || request.url !== '/search') {
-      response.writeHead(404).end()
-      return
-    }
-    response.writeHead(200, { 'Content-Type': 'application/json' }).end(
-      JSON.stringify({
-        query: 'latest Cedar Harbor bulletin',
-        request_id: 'mp124',
-        response_time: 0,
-        results: [notice, statusHit]
-      })
-    )
-  })
-  await once(searchServer.listen(0, '127.0.0.1'), 'listening')
-  const searchAddress = searchServer.address()
-  if (!searchAddress || typeof searchAddress === 'string') throw new Error('Search fixture server has no TCP port')
-  testInfo.annotations.push({
-    type: 'data-source',
-    description:
-      'The Tavily adapter queries a loopback search fixture whose hits and the cited answer point at a loopback page server; replies come from the shared aimock web-search fixture.'
-  })
-  testInfo.annotations.push({
-    type: 'uncovered',
-    description:
-      'The system browser window itself is not inspected on CI: `shell.openExternal` and `shell.openPath` are captured at the main-process dispatch boundary, so the host default browser and its address bar are not exercised.'
-  })
+  const searchServer = createServer()
   let assistantId: string | undefined
   const openedTabs: string[] = []
-  let shellPatched = false
   const strip = page.getByTestId('app-shell-tab-strip')
   const tabs = strip.locator('[data-tab-id]')
   const tabIds = () =>
     tabs.evaluateAll((elements) => elements.map((element) => element.getAttribute('data-tab-id') ?? ''))
-  const tabOf = (id: string) => strip.locator(`[data-tab-id="${id}"]`)
   // Earlier browser cases may leave tabs open; only tabs this case opens are asserted and closed.
   let initialTabs: string[] = []
 
+  const failures: unknown[] = []
   try {
+    await once(pageServer.listen(0, '127.0.0.1'), 'listening')
+    const pageAddress = pageServer.address()
+    if (!pageAddress || typeof pageAddress === 'string') throw new Error('Page fixture server has no TCP port')
+    const origin = `http://127.0.0.1:${pageAddress.port}`
+    const [pierPage, statusPage] = pages.map((entry) => ({ ...entry, url: `${origin}${entry.path}` }))
+    const today = new Date().toISOString().slice(0, 10)
+    const notices = Array.from(
+      { length: 24 },
+      (_, index) =>
+        `Bulletin note ${index + 1}: the east pier walkway, the lower landing and the ${
+          index % 2 ? 'north' : 'south'
+        } rail stay open to pedestrians until the harbor office closes.`
+    )
+    const notice = {
+      title: 'Cedar Harbor opens the east pier',
+      url: `${origin}${pierPage.path}`,
+      content: [`Published ${today}. The east pier has reopened to pedestrians.`, ...notices].join('\n\n')
+    }
+    const statusHit = {
+      title: 'Cedar Harbor status board',
+      url: `${origin}${statusPage.path}`,
+      content: 'Ferry departures run on schedule all day.'
+    }
+    searchServer.on('request', (request, response) => {
+      if (request.method !== 'POST' || request.url !== '/search') {
+        response.writeHead(404).end()
+        return
+      }
+      response.writeHead(200, { 'Content-Type': 'application/json' }).end(
+        JSON.stringify({
+          query: 'latest Cedar Harbor bulletin',
+          request_id: 'mp124',
+          response_time: 0,
+          results: [notice, statusHit]
+        })
+      )
+    })
+    await once(searchServer.listen(0, '127.0.0.1'), 'listening')
+    const searchAddress = searchServer.address()
+    if (!searchAddress || typeof searchAddress === 'string') throw new Error('Search fixture server has no TCP port')
+    testInfo.annotations.push({
+      type: 'data-source',
+      description:
+        'The Tavily adapter queries a loopback search fixture whose hits and the cited answer point at a loopback page server; replies come from the shared aimock web-search fixture.'
+    })
+    testInfo.annotations.push({
+      type: 'uncovered',
+      description:
+        'The system browser window itself is not inspected on CI: `shell.openExternal` and `shell.openPath` are captured at the main-process dispatch boundary, so the host default browser and its address bar are not exercised.'
+    })
     await page.evaluate(
       ({ url, overrides }) =>
         window.api.preference.setMultiple({
@@ -511,7 +524,6 @@ export async function conversationLinkRouting(app: RegressionApp, page: Page, te
       const before = await revealAnchor(citation)
       const windowUrl = page.url()
       await patchShell('openExternal')
-      shellPatched = true
       await citation.click()
       await expect.poll(() => shellCalls('openExternal')).toEqual([notice.url])
       expect((await tabIds()).filter((id) => !initialTabs.includes(id)).sort()).toEqual([...openedTabs].sort())
@@ -542,7 +554,6 @@ export async function conversationLinkRouting(app: RegressionApp, page: Page, te
       const openExternal = artifact.getByRole('button', { name: 'Open in external browser', exact: true })
       await expect(openExternal).toBeEnabled()
       await patchShell('openPath')
-      shellPatched = true
       await openExternal.click()
       await expect.poll(() => shellCalls('openPath')).toHaveLength(1)
       const [path] = await shellCalls('openPath')
@@ -550,45 +561,92 @@ export async function conversationLinkRouting(app: RegressionApp, page: Page, te
       expect(await readFile(path, 'utf8')).toBe(MP124_ARTIFACT_HTML)
       await attachScreenshot('MP-124 artifact external open dispatched')
     })
+  } catch (error) {
+    failures.push(error)
   } finally {
-    if (shellPatched) await restoreShell().catch(() => undefined)
-    // Browser tabs opened by this case are closed through the same tab menu users have.
-    for (const id of openedTabs) {
-      const tab = tabOf(id)
-      if (!(await tab.isVisible().catch(() => false))) continue
-      await tab.click({ button: 'right', timeout: 5_000 }).catch(() => undefined)
-      await page
-        .getByRole('menuitem', { name: 'Close Tab', exact: true })
-        .click({ timeout: 5_000 })
-        .catch(() => undefined)
+    const cleanup = async (action: string, run: () => Promise<unknown>) => {
+      try {
+        await run()
+      } catch (error) {
+        failures.push(new Error(`MP-124 ${action} failed: ${String(error)}`, { cause: error }))
+      }
     }
-    await selectSidebarApp(page, 'Chat')
+
+    if (shellPatchAttempted) await cleanup('restore shell methods', restoreShell)
     await Promise.all(
-      [pageServer, searchServer].map(
-        (server) => new Promise<void>((resolve, reject) => server.close((error) => (error ? reject(error) : resolve())))
+      (
+        [
+          ['page', pageServer],
+          ['search', searchServer]
+        ] as const
+      ).map(([name, server]) =>
+        cleanup(`close the ${name} server`, async () => {
+          if (!server.listening) return
+          await new Promise<void>((resolve, reject) => {
+            server.close((error) => (error ? reject(error) : resolve()))
+            server.closeAllConnections()
+          })
+        })
       )
     )
-    await page.evaluate(
-      async ({ assistantId, providerId, preferences }) => {
-        await window.api.preference.setMultiple({
-          'topic.naming.enabled': preferences.namingEnabled,
-          'menu.presentation_mode': preferences.menuMode,
-          'app.browser.open_links_in_browser': preferences.openLinksInBrowser,
-          'chat.web_search.default_search_keywords_provider': preferences.search,
-          'chat.web_search.model_tools_preferred': preferences.native,
-          'chat.web_search.provider_overrides': preferences.overrides
-        })
-        if (assistantId) {
-          const permanentlyDeletedAssistant = (await window.api.ipcApi.request('trash.assistant.delete_permanently', {
+
+    const cleanupPage = () => {
+      if (!page.isClosed()) return page
+      const mainWindowUrl = page.url().split(/[?#]/, 1)[0]
+      const replacement = page
+        .context()
+        .pages()
+        .find((candidate) => !candidate.isClosed() && candidate.url().split(/[?#]/, 1)[0] === mainWindowUrl)
+      if (!replacement) throw new Error('No live main window is available for cleanup')
+      return replacement
+    }
+    await cleanup('restore profile preferences', () =>
+      cleanupPage().evaluate(
+        (preferences) =>
+          window.api.preference.setMultiple({
+            'topic.naming.enabled': preferences.namingEnabled,
+            'menu.presentation_mode': preferences.menuMode,
+            'app.browser.open_links_in_browser': preferences.openLinksInBrowser,
+            'chat.web_search.default_search_keywords_provider': preferences.search,
+            'chat.web_search.model_tools_preferred': preferences.native,
+            'chat.web_search.provider_overrides': preferences.overrides
+          }),
+        preferences
+      )
+    )
+    if (assistantId) {
+      await cleanup('delete the case assistant', () =>
+        cleanupPage().evaluate(async (assistantId) => {
+          const result = (await window.api.ipcApi.request('trash.assistant.delete_permanently', {
             assistantId,
             deleteTopics: true
           })) as IpcResult<{ deleted: boolean }>
-          if (!permanentlyDeletedAssistant.ok || !permanentlyDeletedAssistant.data.deleted)
-            throw new Error('cleanup left the case assistant in the trash')
-        }
-        await window.api.dataApi.request({ id: 'mp124-delete', method: 'DELETE', path: `/providers/${providerId}` })
-      },
-      { assistantId, providerId, preferences }
-    )
+          if (!result.ok || !result.data.deleted) throw new Error('cleanup left the case assistant in the profile')
+        }, assistantId)
+      )
+    }
+    await cleanup('delete the case provider', async () => {
+      const result = await cleanupPage().evaluate(
+        (providerId) =>
+          window.api.dataApi.request({ id: 'mp124-delete', method: 'DELETE', path: `/providers/${providerId}` }),
+        providerId
+      )
+      if (result.status !== 204 && result.status !== 404) throw new Error(`DataApi returned ${result.status}`)
+    })
+
+    for (const id of openedTabs) {
+      await cleanup(`close browser tab ${id}`, async () => {
+        const currentPage = cleanupPage()
+        const tab = currentPage.getByTestId('app-shell-tab-strip').locator(`[data-tab-id="${id}"]`)
+        if (!(await tab.isVisible())) return
+        await tab.click({ button: 'right', timeout: 5_000 })
+        await currentPage.getByRole('menuitem', { name: 'Close Tab', exact: true }).click({ timeout: 5_000 })
+      })
+    }
+    await cleanup('return to Chat', () => selectSidebarApp(cleanupPage(), 'Chat'))
+  }
+  if (failures.length === 1) throw failures[0]
+  if (failures.length > 1) {
+    throw new AggregateError(failures, failures.map(String).join('\n'), { cause: failures[0] })
   }
 }

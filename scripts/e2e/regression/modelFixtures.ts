@@ -27,8 +27,6 @@ const TOOL_SETTINGS_PROMPT = 'Call web_search exactly once with the query "Cherr
 const STEER_PROMPT = 'MP144 steer now: acknowledge MP144_STEER_ACK in this turn before finishing the original task.'
 const FILE_PROCESSING_PROMPT =
   'Read the attached image using its extracted text. Quote the full label and numeric code.'
-/** Sent right after a file-pane comment chip; the reply repeats the code lines and the comment the chip carried. */
-export const LINE_COMMENT_ECHO_PROMPT = 'MP165 echo: repeat the quoted code lines and the comment before this sentence.'
 
 interface Action {
   name: string
@@ -315,12 +313,6 @@ function modelResponse(request: ChatCompletionRequest): FixtureResponse {
     return { content: 'canary-seven: red square and blue circle.' }
   }
   if (prompt.includes('你是测试助手，回答简短')) return { content: 'You are a concise test assistant. Answer briefly.' }
-  if (prompt.includes(LINE_COMMENT_ECHO_PROMPT)) {
-    // The chip serializes as `<path>:<lines>`, a fenced excerpt, then the comment, all before the instruction.
-    const reference = prompt.match(/`[^`\n]+:\d+(?:-\d+)?`\n(`{3,})\n([\s\S]*?)\n\1\n([^\n]*?)\s*MP165 echo:/)
-    if (!reference) throw new Error('Line comment reference did not reach the model')
-    return { content: `MP165_ECHO\n${reference[2]}\n${reference[3]}` }
-  }
   const marker =
     prompt.match(/Reply with exactly (CLAUDE_AGENT_RUNTIME_PASS) and do not use tools\./)?.[1] ??
     prompt.match(/Reply with only (MP19_RECEIVED); do not use tools\./i)?.[1] ??
@@ -430,7 +422,6 @@ export function addModelFixtures(mock: LLMock): void {
           ) ||
           prompt.includes('MP144 preserve queued original A') ||
           Boolean(plan(prompt)) ||
-          prompt.includes(LINE_COMMENT_ECHO_PROMPT) ||
           KNOWLEDGE_RECALL_PROMPT.test(prompt) ||
           prompt.includes(NOTE_RECALL_PROMPT) ||
           prompt.includes(NEWS_SEARCH_PROMPT) ||

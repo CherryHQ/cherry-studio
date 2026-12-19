@@ -10,7 +10,6 @@ export async function openUsage(page: Page): Promise<void> {
 }
 
 async function openExtensionSection(page: Page, section: 'MCP' | 'Skills'): Promise<Locator> {
-  await openMarketplace(page)
   const extensions = page.locator('[data-ui~="extensions.view"]:visible')
   const buttonName = section === 'MCP' ? /^(ModelContextProtocol\s+)?MCP\s+\d+$/ : /^Skills \d+$/
   await extensions
@@ -23,10 +22,20 @@ async function openExtensionSection(page: Page, section: 'MCP' | 'Skills'): Prom
 }
 
 export async function openMcpServers(page: Page): Promise<Locator> {
+  const marketplace = await openMarketplace(page)
+  const legacyTypes = marketplace.getByRole('complementary', { name: 'Resource types', exact: true })
+  if (await legacyTypes.isVisible()) {
+    await legacyTypes.getByRole('button', { name: /\bMCP\b/ }).click()
+    await marketplace.getByRole('button', { name: 'Manage MCP', exact: true }).click()
+    const settings = page.locator('[data-ui~="settings.content"]:visible')
+    await expect(settings.getByRole('button', { name: 'Add', exact: true })).toBeVisible()
+    return settings
+  }
   return openExtensionSection(page, 'MCP')
 }
 
 export async function openSkillsLibrary(page: Page): Promise<Locator> {
+  await openMarketplace(page)
   return openExtensionSection(page, 'Skills')
 }
 

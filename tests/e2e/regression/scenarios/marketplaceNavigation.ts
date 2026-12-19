@@ -5,9 +5,20 @@ import { openMcpServers } from '../helpers/settings'
 
 export async function marketplaceNavigation(page: Page): Promise<void> {
   const marketplace = await openMarketplace(page)
-  const types = marketplace.getByRole('navigation', { name: 'Resource types' })
+  const legacyTypes = marketplace.getByRole('complementary', { name: 'Resource types', exact: true })
+  const types = marketplace.getByRole('navigation', { name: 'Resource types', exact: true }).or(legacyTypes)
   await types.getByRole('button', { name: /^Skill\b/ }).click()
-  await expect(marketplace.getByRole('button', { name: 'Add subscription source', exact: true })).toBeVisible()
+  const addSource = 'Add subscription source'
+  if (await legacyTypes.isVisible()) {
+    await expect(marketplace.getByRole('button', { name: addSource, exact: true })).toBeVisible()
+  } else {
+    const sourceMenu = marketplace.getByRole('button', { name: /^Skill source: .+$/ })
+    await sourceMenu.click()
+    const addSourceItem = page.getByRole('menuitem', { name: addSource, exact: true })
+    await expect(addSourceItem).toBeVisible()
+    await page.keyboard.press('Escape')
+    await expect(addSourceItem).toBeHidden()
+  }
 
   const agent = types.getByRole('button', { name: /^Agent\b/ })
   await agent.click()
