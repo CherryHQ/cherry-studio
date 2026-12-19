@@ -928,6 +928,24 @@ describe('main web search API providers', () => {
     expect(result.results[0]?.content).toBe('Reader Content')
   })
 
+  it('preserves a target-site denial instead of retrying the Reader mirror', async () => {
+    const url = 'https://example.com/article'
+    mocks.isInChina.mockResolvedValue(false)
+    fetchMock.mockResolvedValueOnce(
+      createJsonResponse({
+        code: 200,
+        data: { title: 'Verification', content: 'Access denied.', warning: 'Target URL returned error 403: Forbidden' }
+      })
+    )
+    const provider = createProviderDriver(JinaProvider, createProvider({ id: 'jina', apiHost: 'https://r.jina.ai' }))
+
+    await expect(provider.fetchUrls(url, runtimeConfig)).rejects.toMatchObject({
+      code: 'target_http_error',
+      status: 403
+    })
+    expect(fetchMock.mock.calls.map(([requestedUrl]) => requestedUrl)).toEqual([`https://r.jina.ai/${url}`])
+  })
+
   it('retries a failed China Jina Reader request through the global host', async () => {
     mocks.isInChina.mockResolvedValue(true)
     fetchMock.mockResolvedValueOnce(createTextResponse('mirror unavailable', 'text/plain', 503)).mockResolvedValueOnce(

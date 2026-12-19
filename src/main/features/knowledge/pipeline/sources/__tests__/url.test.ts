@@ -1,4 +1,7 @@
+import { MockMainPreferenceServiceUtils } from '@test-mocks/main/PreferenceService'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+
+import { WebSearchError } from '@cherrystudio/web-search'
 
 const fetchUrlsUnprocessedMock = vi.hoisted(() => vi.fn())
 
@@ -46,6 +49,7 @@ function createDeferred<T>() {
 
 describe('fetchKnowledgeWebPage', () => {
   beforeEach(() => {
+    MockMainPreferenceServiceUtils.setPreferenceValue('app.language', 'en-US')
     vi.useRealTimers()
     fetchUrlsUnprocessedMock.mockReset()
   })
@@ -75,10 +79,21 @@ describe('fetchKnowledgeWebPage', () => {
     expect(fetchUrlsUnprocessedMock).not.toHaveBeenCalled()
   })
 
-  it('propagates upstream fetch failures', async () => {
-    fetchUrlsUnprocessedMock.mockRejectedValue(new Error('Jina Reader fetch failed: HTTP 500'))
+  it('reports the target host and status with actionable import guidance', async () => {
+    fetchUrlsUnprocessedMock.mockRejectedValue(
+      new WebSearchError({
+        kind: 'provider',
+        code: 'target_http_error',
+        message: 'Jina Reader rejected the target',
+        providerId: 'jina',
+        capability: 'fetchUrls',
+        status: 403
+      })
+    )
 
-    await expect(fetchKnowledgeWebPage('https://example.com')).rejects.toThrow('Jina Reader fetch failed: HTTP 500')
+    await expect(fetchKnowledgeWebPage('https://example.com/page?token=private')).rejects.toThrow(
+      'Could not import from example.com (HTTP 403). Use a publicly accessible link or paste the content into a note.'
+    )
   })
 
   it('rejects unsupported protocols before dispatching the request', async () => {
