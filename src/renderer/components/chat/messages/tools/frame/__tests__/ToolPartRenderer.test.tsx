@@ -302,12 +302,16 @@ describe('ToolPartRenderer', () => {
     expect(screen.getByText('qa-permission.txt')).toBeVisible()
     expect(screen.getByText('Not requested')).toBeVisible()
     expect(screen.queryByRole('link')).not.toBeInTheDocument()
+    expect(screen.queryByRole('button')).not.toBeInTheDocument()
     expect(document.body).not.toHaveTextContent('private draft')
   })
 
-  it('keeps the full denied command available even when its preview is truncated', () => {
-    const command =
-      "printf '%s' 'test' > '/workspace/" + 'long-directory/'.repeat(10) + "sentinel'; npm install -g --help"
+  it.each([
+    ["printf '%s' 'hello  world'\necho second", "printf '%s' 'hello  world'…"],
+    ["echo 'a  b' && " + 'x'.repeat(180), "echo 'a  b'…"],
+    ['sleep 35', 'sleep 35']
+  ])('preserves the denied Bash command %j in the title and expanded row', async (command, summary) => {
+    const user = userEvent.setup()
     const view = buildView({
       type: 'dynamic-tool',
       toolName: 'bash',
@@ -321,7 +325,17 @@ describe('ToolPartRenderer', () => {
     })
 
     render(<ToolPartRenderer view={view} />)
-    expect(screen.getByTestId('tool-command-preview')).toHaveAttribute('title', command)
+    const preview = screen.getByTestId('tool-command-preview')
+    expect.soft(preview.title).toBe(command)
+    expect.soft(preview.textContent).toBe(summary)
+    expect(preview).toHaveClass('whitespace-pre')
+    expect(preview).not.toHaveClass('truncate')
+    expect(screen.queryByTestId('tool-command-full')).not.toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: /Bash/ }))
+    const full = await screen.findByTestId('tool-command-full')
+    expect(full).toBeVisible()
+    expect(full.textContent).toBe(command)
+    expect(full).toHaveClass('whitespace-pre-wrap')
     expect(screen.getByTestId('tool-status-badge-denied')).toHaveTextContent('Denied')
   })
 

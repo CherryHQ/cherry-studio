@@ -14,7 +14,7 @@ import { MessageGenerateImageToolTitle } from '../painting/MessageGenerateImage'
 import { resolveToolRoute } from '../registry/resolveToolRoute'
 import { ToolApprovalOutcome } from '../shared/ToolApprovalOutcome'
 import { ToolIdentity } from '../shared/ToolIdentity'
-import { DeniedToolTarget } from '../ToolHeader'
+import { DeniedToolTarget, getDeniedBashCommand } from '../ToolHeader'
 import { useToolCallPreview } from '../useToolCallPreview'
 import { MessageWebSearchToolTitle } from '../webSearch/MessageWebSearch'
 import { ToolRowFrame } from './ToolRowFrame'
@@ -86,9 +86,24 @@ const ToolPartRenderer = React.memo(function ToolPartRenderer({ view }: ToolPart
     if (route.kind === 'ask-user-question') {
       return <ToolApprovalOutcome approval={deniedOutcome} />
     }
+    const command = route.kind === 'agent-tool' ? getDeniedBashCommand(view) : undefined
     return (
       <ToolRowFrame
         phase="denied"
+        disclosureKey={`denied-tool:${view.identity.toolCallId}`}
+        triggerClassName="text-muted-foreground"
+        contentTestId="denied-tool-command-content"
+        renderBody={
+          command
+            ? () => (
+                <pre
+                  data-testid="tool-command-full"
+                  className="m-0 whitespace-pre-wrap break-all font-mono text-xs text-foreground">
+                  {command}
+                </pre>
+              )
+            : undefined
+        }
         approval={deniedOutcome}
         data-testid="tool-call-denied-row"
         header={

@@ -163,39 +163,45 @@ function getReadablePathTarget(filePath: string | undefined, t: Translate): stri
 const SEARCH_PATTERN_META_RE = /[\\^$.*+?()[\]{}|]/
 const COMMAND_PREVIEW_MAX_LENGTH = 160
 
-function normalizeCommandPreview(command: string): string {
-  return command.replace(/\s+/g, ' ').trim()
+function getRawCommandArg(args: unknown): string | undefined {
+  if (!args || typeof args !== 'object' || Array.isArray(args) || !('command' in args)) return undefined
+  return typeof args.command === 'string' && args.command.trim() ? args.command : undefined
+}
+
+export function getDeniedBashCommand({ canonical, identity, input }: ToolCallView): string | undefined {
+  if (identity.displayName !== AgentToolsType.Bash) return undefined
+  return (canonical?.kind === 'shell' ? getRawCommandArg(canonical) : undefined) ?? getRawCommandArg(input)
 }
 
 function truncateCommandPreview(command: string): string {
-  const normalized = normalizeCommandPreview(command)
-  if (normalized.length <= COMMAND_PREVIEW_MAX_LENGTH) return normalized
+  const lines = command.split(/\r\n?|\n/)
+  const index = lines.findIndex((line) => line.trim().length > 0)
+  const firstLine = lines[index]
+  const hasMoreLines = lines.slice(index + 1).some((line) => line.length > 0)
+  if (!hasMoreLines && firstLine.length <= COMMAND_PREVIEW_MAX_LENGTH) return firstLine
+  if (firstLine.length < COMMAND_PREVIEW_MAX_LENGTH) return `${firstLine}…`
 
-  const maxContentLength = COMMAND_PREVIEW_MAX_LENGTH - 1
-  const prefix = normalized.slice(0, maxContentLength)
+  const prefix = firstLine.slice(0, COMMAND_PREVIEW_MAX_LENGTH - 1)
   const separatorIndex = Math.max(
     prefix.lastIndexOf(' && '),
     prefix.lastIndexOf(' || '),
     prefix.lastIndexOf(' ; '),
     prefix.lastIndexOf(' | ')
   )
-  if (separatorIndex > 0) return `${prefix.slice(0, separatorIndex).trimEnd()}…`
-
-  const whitespaceIndex = prefix.lastIndexOf(' ')
-  if (whitespaceIndex > 0) return `${prefix.slice(0, whitespaceIndex).trimEnd()}…`
-
-  return `${prefix}…`
+  const cutIndex = separatorIndex > 0 ? separatorIndex : prefix.lastIndexOf(' ')
+  const shortened = cutIndex > 0 ? prefix.slice(0, cutIndex).trimEnd() : ''
+  return `${shortened || prefix}…`
 }
 
 function getCommandPreview(toolName: string, args: unknown): { text: string; fullText: string } | undefined {
   if (toolName !== AgentToolsType.Bash && toolName !== AgentToolsType.BashOutput) return undefined
 
-  const command = getStringArg(args, 'command')
+  const command = getRawCommandArg(args)
   if (!command) return undefined
 
   return {
     text: truncateCommandPreview(command),
-    fullText: normalizeCommandPreview(command)
+    fullText: command
   }
 }
 
@@ -575,7 +581,7 @@ const CommandPreview = ({ fullText, text, className }: { fullText: string; text:
       data-testid="tool-command-preview"
       title={fullText}
       className={[
-        "min-w-0 max-w-[clamp(6rem,42vw,32rem)] shrink-[2] truncate rounded bg-background-subtle px-1.5 py-0.5 font-['Menlo','Monaco','Courier_New',monospace] text-[12px] text-muted-foreground leading-4",
+        "min-w-0 max-w-[clamp(6rem,42vw,32rem)] shrink-[2] overflow-hidden text-ellipsis whitespace-pre rounded bg-background-subtle px-1.5 py-0.5 font-['Menlo','Monaco','Courier_New',monospace] text-[12px] text-muted-foreground leading-4",
         className
       ].join(' ')}>
       {text}
@@ -589,12 +595,8 @@ export function DeniedToolTarget({ view }: { view: ToolCallView }) {
     const path = canonical?.kind === 'write' ? canonical.filePath : getStringArg(input, 'file_path')
     return path ? <Description title={path}>{getFilePreviewFileName(path)}</Description> : null
   }
-  if (identity.displayName === AgentToolsType.Bash) {
-    const args = canonical?.kind === 'shell' ? canonical : input
-    const preview = getCommandPreview(identity.displayName, args)
-    return preview ? <CommandPreview {...preview} className="block" /> : null
-  }
-  return null
+  const command = getDeniedBashCommand(view)
+  return command ? <CommandPreview fullText={command} text={truncateCommandPreview(command)} className="block" /> : null
 }
 
 const StatusWrapper = ({ className, ...props }: ComponentPropsWithoutRef<'div'>) => (
