@@ -14,6 +14,8 @@ The [runtime contract](2026-10-17-agent-runtime-contract.md) continues to own na
 
 ## Proposal
 
+The [official plugin proposal](2026-12-18-official-plugin-platform.md) defines the signed first-party exception, versioned manifest and GitHub distribution path. The isolation requirements below still apply to third-party execution.
+
 ### 1. Core objects before APIs
 
 Foundational Thinking determines the sequence: define the data shapes, access paths and concurrent owners before selecting loaders or adding wrappers. A module is a coherent responsibility, not necessarily a separately published package. A plugin is a distribution and lifecycle unit containing one or more contributions; an API is a contract used by those contributions.

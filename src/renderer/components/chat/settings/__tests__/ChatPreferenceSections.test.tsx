@@ -111,10 +111,14 @@ vi.mock('@cherrystudio/ui', async (importOriginal) => {
         </button>
       )
     },
-    SelectTrigger: ({ children, 'aria-label': ariaLabel }: PropsWithChildren<{ 'aria-label'?: string }>) => {
+    SelectTrigger: ({
+      children,
+      disabled,
+      'aria-label': ariaLabel
+    }: PropsWithChildren<{ disabled?: boolean; 'aria-label'?: string }>) => {
       const { value } = use(SelectContext)
       return (
-        <button type="button" aria-label={ariaLabel} data-value={value}>
+        <button type="button" disabled={disabled} aria-label={ariaLabel} data-value={value}>
           {children}
         </button>
       )
@@ -159,6 +163,10 @@ describe('ChatPreferenceSections', () => {
     mocks.preferenceValues['chat.message.user_content.default_expanded'] = false
     mocks.preferenceValues['chat.input.paste_long_text_threshold'] = 1500
     mocks.preferenceValues['chat.message.keep_intermediate_text'] = false
+    mocks.preferenceValues['chat.code.fancy_block'] = true
+    mocks.preferenceValues['chat.code.html_artifact.default_view'] = getDefaultValue(
+      'chat.code.html_artifact.default_view'
+    )
     mocks.preferenceValues['chat.task.confirm_enabled'] = true
     mocks.preferenceValues['chat.task.auto_multi_step_enabled'] = true
     mocks.preferenceValues['chat.task.show_call_details'] = true
@@ -183,6 +191,20 @@ describe('ChatPreferenceSections', () => {
     const autoItems = screen.getAllByText('chat.settings.code_theme.cherry_default')
     expect(autoItems.map((item) => item.getAttribute('data-value'))).toEqual(['auto', 'auto'])
     expect(screen.queryByText('auto')).toBeNull()
+  })
+
+  it('retains the HTML view after remount and disables it when fancy blocks are off', async () => {
+    const user = userEvent.setup()
+    const name = 'chat.settings.html_artifact_default_view.label'
+    const view = render(<ChatPreferenceSections />)
+    expect(screen.getByRole('button', { name })).toBeEnabled()
+    await user.click(screen.getByRole('button', { name: 'html_artifacts.code' }))
+    expect(mocks.setPreference).toHaveBeenCalledWith('chat.code.html_artifact.default_view', 'code')
+    view.unmount()
+    mocks.preferenceValues['chat.code.fancy_block'] = false
+    render(<ChatPreferenceSections />)
+    expect(screen.getByRole('button', { name })).toHaveAttribute('data-value', 'code')
+    expect(screen.getByRole('button', { name })).toBeDisabled()
   })
 
   it('defaults to compact context usage and reads the saved exact format after remounting', async () => {

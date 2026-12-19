@@ -99,7 +99,11 @@ export function decideApproval(
   if (host.disabled) return { kind: 'block', reason: `Tool "${call.tool}" is disabled for this agent.` }
   if (host.sqliteGuard) return { kind: 'block', reason: host.sqliteGuard }
   if (host.delegation === 'unattended')
-    return { kind: 'block', reason: 'Cross-Session delegation requires an interactive user turn.' }
+    return {
+      kind: 'block',
+      reason:
+        'Cross-Session delegation requires an interactive user turn and is denied in delivery-, channel-, or scheduled-triggered turns. The call did not run; do not retry it in this turn. If this turn was started by a delivery with reply policy "completion", your final assistant output is returned to the sender automatically — write your answer as normal output instead.'
+    }
   if (host.delegation === 'interactive' && mode !== 'auto' && mode !== 'bypassPermissions')
     host = { ...host, approvalRequired: true }
   if (host.miseMutation) return { kind: 'block', reason: `Blocked: ${host.miseMutation}.` }

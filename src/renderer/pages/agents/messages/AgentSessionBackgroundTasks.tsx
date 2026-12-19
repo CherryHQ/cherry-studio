@@ -1,8 +1,10 @@
 import { isToolUIPart } from 'ai'
-import { Loader2, Workflow } from 'lucide-react'
+import { Clock3, Workflow } from 'lucide-react'
+import { use } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Button } from '@cherrystudio/ui'
+import { BackgroundShellContext } from '@renderer/components/chat/messages/blocks/BackgroundShellContext'
 import { useMessageParts, useMessagePartsScopeId } from '@renderer/components/chat/messages/blocks/MessagePartsContext'
 import { useMessageListActions } from '@renderer/components/chat/messages/MessageListProvider'
 import HorizontalScrollContainer from '@renderer/components/HorizontalScrollContainer'
@@ -18,8 +20,10 @@ export default function AgentSessionBackgroundTasks({ sessionId }: Props) {
   const tasks = useAgentSessionBackgroundTasks(sessionId)
   const messageId = useMessagePartsScopeId()
   const parts = useMessageParts(messageId ?? '')
+  const shells = use(BackgroundShellContext)
   const backgroundTasks = tasks.filter(
     (task) =>
+      !(task.type === 'local_bash' && task.toolCallId && shells.has(task.toolCallId)) &&
       !(
         openAgentToolFlow &&
         (task.type === 'subagent' || task.type === 'local_agent') &&
@@ -40,13 +44,13 @@ export default function AgentSessionBackgroundTasks({ sessionId }: Props) {
         classNames={{ content: 'items-center pr-8' }}>
         {backgroundTasks.map((task) => {
           const isWorkflow = task.type === 'local_workflow'
-          const toolCallId = isWorkflow ? undefined : task.toolCallId
+          const toolCallId = task.type === 'subagent' || task.type === 'local_agent' ? task.toolCallId : undefined
           const content = (
             <>
               {isWorkflow ? (
                 <Workflow aria-hidden="true" size={12} className="shrink-0" />
               ) : (
-                <Loader2 aria-hidden="true" size={12} className="shrink-0 animate-spin" />
+                <Clock3 aria-hidden="true" size={12} className="shrink-0" />
               )}
               <span className="max-w-60 truncate">{task.description}</span>
             </>
@@ -57,7 +61,7 @@ export default function AgentSessionBackgroundTasks({ sessionId }: Props) {
               key={task.id}
               type="button"
               variant="ghost"
-              className="h-auto min-w-0 shrink-0 gap-1.5 rounded-[12px] bg-muted/40 px-2 py-1.5 text-xs font-normal text-muted-foreground hover:bg-muted hover:text-foreground"
+              className="h-auto min-w-0 shrink-0 gap-1.5 py-1 text-xs font-normal text-muted-foreground hover:bg-muted hover:text-foreground"
               onClick={() =>
                 openAgentToolFlow({
                   toolCallId,
@@ -69,7 +73,7 @@ export default function AgentSessionBackgroundTasks({ sessionId }: Props) {
           ) : (
             <div
               key={task.id}
-              className="flex min-w-0 shrink-0 items-center gap-1.5 rounded-[12px] bg-muted/40 px-2 py-1.5 text-xs text-muted-foreground">
+              className="flex min-w-0 shrink-0 items-center gap-1.5 py-1 text-xs text-muted-foreground">
               {content}
             </div>
           )

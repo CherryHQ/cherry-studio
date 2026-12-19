@@ -365,6 +365,43 @@ describe('providerToAiSdkConfig — builder dispatch matrix', () => {
     expect(Object.keys(headers).filter((name) => name.toLowerCase() === 'user-agent')).toHaveLength(1)
   })
 
+  describe('Command Code session header', () => {
+    const baseUrl = 'https://api.commandcode.ai/provider/v1'
+    it.each([
+      [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS, 'openai-compatible', 'openai-compatible'],
+      [ENDPOINT_TYPE.OPENAI_RESPONSES, 'openai', 'openai'],
+      [ENDPOINT_TYPE.OPENAI_RESPONSES, undefined, 'open-responses'],
+      [ENDPOINT_TYPE.ANTHROPIC_MESSAGES, 'anthropic', 'anthropic']
+    ] as const)('keeps the %s adapter %s for a derived provider', async (endpoint, adapterFamily, expected) => {
+      const provider = makeProvider({
+        id: 'custom-commandcode',
+        presetProviderId: 'commandcode',
+        defaultChatEndpoint: endpoint,
+        endpointConfigs: { [endpoint]: { baseUrl, adapterFamily } }
+      })
+      const config = await providerToAiSdkConfig(
+        provider,
+        makeModel({ providerId: provider.id, endpointTypes: [endpoint] })
+      )
+      expect(config.providerId).toBe(expected)
+      if (expected === 'open-responses')
+        expect(config.providerSettings).toMatchObject({ name: 'openai', url: baseUrl + '/responses' })
+      expect(config.conversationHeader).toBe('CommandCode-Session-Id')
+    })
+
+    it.each(['CommandCode-Session-Id', 'commandcode-session-id'])('respects an explicit %s', async (name) => {
+      const provider = makeProvider({
+        id: 'commandcode',
+        settings: { extraHeaders: { [name]: 'custom' } },
+        defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+        endpointConfigs: { [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: { baseUrl, adapterFamily: 'openai-compatible' } }
+      })
+      const config = await providerToAiSdkConfig(provider, makeModel({ providerId: provider.id }))
+      expect(config.providerSettings).toMatchObject({ headers: { [name]: 'custom' } })
+      expect(config.conversationHeader).toBeUndefined()
+    })
+  })
+
   describe('OpenCode Go session header', () => {
     const model = makeModel({
       id: 'custom-opencode::glm-5',

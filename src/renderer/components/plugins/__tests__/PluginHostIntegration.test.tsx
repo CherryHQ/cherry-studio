@@ -27,6 +27,7 @@ import {
   agentSessionDetailsSlot,
   agentSessionHeaderSlot,
   type AgentSessionScope,
+  agentWorkspaceSourceSlot,
   useAgentSessionActions
 } from '@cherrystudio/plugin-sdk/ui/agent'
 import { RightPanelProvider, RightPanelViewport, useRightPanelActions } from '@renderer/components/chat/panes/Shell'
@@ -1579,12 +1580,23 @@ describe('Renderer plugin host bridges', () => {
       expect(registry.getSettingsPage('builtin.github')?.contribution.titleKey).toBe('plugin.title')
       expect(registry.getPluginIcon('builtin.vcs')?.svgIcon).toBeTruthy()
       expect(registry.getPluginIcon('builtin.github')?.svgIcon).toBeTruthy()
+      expect(registry.getExtensions(agentWorkspaceSourceSlot)).toEqual([
+        expect.objectContaining({
+          pluginId: 'builtin.vcs',
+          contribution: expect.objectContaining({ id: 'git-clone', order: 10 })
+        }),
+        expect.objectContaining({
+          pluginId: 'builtin.github',
+          contribution: expect.objectContaining({ id: 'github-repo', order: 20 })
+        })
+      ])
 
       view.unmount()
       expect(registry.isRegistered('builtin.vcs')).toBe(false)
       expect(registry.isRegistered('builtin.github')).toBe(false)
       expect(registry.getSettingsPage('builtin.vcs')).toBeUndefined()
       expect(registry.getSettingsPage('builtin.github')).toBeUndefined()
+      expect(registry.getExtensions(agentWorkspaceSourceSlot)).toEqual([])
     } finally {
       view.unmount()
     }
@@ -1666,6 +1678,87 @@ describe('Renderer plugin host bridges', () => {
       expect(registryA.isRegistered(pluginId)).toBe(false)
       expect(registryB.getSettingsPage(pluginId)?.contribution.titleKey).toBe('v2.title')
       expect(setupV2).toHaveBeenCalledTimes(2)
+    } finally {
+      view.unmount()
+    }
+  })
+
+  it('withholds builtin UI contributions while backend runtimeState is faulted until state_changed recovers', async () => {
+    const handlers = new Map<string, (payload: any) => void>()
+    vi.spyOn(ipcApi, 'on').mockImplementation(((event: string, listener: (payload: any) => void) => {
+      handlers.set(event, listener)
+      return () => {
+        if (handlers.get(event) === listener) handlers.delete(event)
+      }
+    }) as typeof ipcApi.on)
+
+    const pluginId = 'fixture.faulted-source'
+    const StubSource = () => <div>stub</div>
+    const getFaultedBuiltins = () => [
+      defineUiPlugin({
+        id: pluginId,
+        setup(ctx) {
+          ctx.contribute(agentWorkspaceSourceSlot, {
+            id: 'stub-source',
+            labelKey: 'stub.label',
+            component: StubSource
+          })
+        }
+      })
+    ]
+
+    vi.spyOn(ipcApi, 'request').mockImplementation(async (route) => {
+      if (route === 'plugin.list') {
+        return [
+          {
+            id: pluginId,
+            version: '0.0.1',
+            builtin: true,
+            installState: 'installed-enabled' as const,
+            runtimeState: 'faulted' as const,
+            lastError: 'Setup fault',
+            revision: 1,
+            generation: 1
+          }
+        ] satisfies PluginDescriptorSummary[]
+      }
+      return undefined
+    })
+
+    const registry = new UiPluginRegistry()
+    const view = render(
+      <CherryPluginUiHostProvider registry={registry} getBuiltins={getFaultedBuiltins}>
+        <div>host</div>
+      </CherryPluginUiHostProvider>
+    )
+
+    try {
+      await waitFor(() => expect(ipcApi.request).toHaveBeenCalledWith('plugin.list'))
+      await Promise.resolve()
+
+      expect(registry.isRegistered(pluginId)).toBe(true)
+      expect(registry.isEnabled(pluginId)).toBe(false)
+      expect(registry.getExtensions(agentWorkspaceSourceSlot)).toEqual([])
+
+      act(() => {
+        handlers.get('plugin.state_changed')?.({
+          id: pluginId,
+          version: '0.0.1',
+          builtin: true,
+          installState: 'installed-enabled',
+          runtimeState: 'active',
+          revision: 2,
+          generation: 2
+        } satisfies PluginDescriptorSummary)
+      })
+
+      await waitFor(() => expect(registry.isEnabled(pluginId)).toBe(true))
+      expect(registry.getExtensions(agentWorkspaceSourceSlot)).toEqual([
+        expect.objectContaining({
+          pluginId,
+          contribution: expect.objectContaining({ id: 'stub-source' })
+        })
+      ])
     } finally {
       view.unmount()
     }
