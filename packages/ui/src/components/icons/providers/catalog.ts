@@ -102,6 +102,7 @@ import { LmstudioIcon } from './lmstudio'
 import { LongcatIcon } from './longcat'
 import { LovableIcon } from './lovable/lovable'
 import { MacosIcon } from './macos'
+import { MartllmIcon } from './martllm/martllm'
 import { McpIcon } from './mcp'
 import { McpsoIcon } from './mcpso'
 import { MetaIcon } from './meta'
@@ -283,6 +284,7 @@ export const PROVIDER_ICON_CATALOG = {
   longcat: LongcatIcon,
   lovable: LovableIcon,
   macos: MacosIcon,
+  martllm: MartllmIcon,
   mcp: McpIcon,
   mcpso: McpsoIcon,
   meta: MetaIcon,
