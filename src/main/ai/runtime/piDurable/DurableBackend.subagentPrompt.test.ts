@@ -83,7 +83,8 @@ vi.mock('./piConnectionSignature', () => ({
 }))
 
 vi.mock('./gatewayModelBinding', () => ({ createPiGatewayModelBinding: mocks.binding }))
-vi.mock('@main/ai/runtime/agentMcpServers', () => ({
+vi.mock('@main/ai/runtime/agentMcpServers', async (importOriginal) => ({
+  ...(await importOriginal<typeof AgentMcpServers>()),
   buildAgentMcpServers: mocks.mcpServers
 }))
 vi.mock('@main/utils/shellEnv', () => ({

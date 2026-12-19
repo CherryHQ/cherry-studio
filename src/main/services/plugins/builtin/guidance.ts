@@ -2,7 +2,7 @@ import type { BuildAgentPromptOptions } from '@main/ai/agents/prompt/buildAgentP
 
 export type GuidanceContext = Pick<
   BuildAgentPromptOptions,
-  'referenceTool' | 'toolCallHint' | 'genUiTool' | 'channelLinked'
+  'referenceTool' | 'toolCallHint' | 'includeToolSignatures' | 'overrides' | 'genUiTool' | 'channelLinked'
 > & {
   bootstrap?: string
   webSearchEnabled?: boolean

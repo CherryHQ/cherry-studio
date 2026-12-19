@@ -18,8 +18,9 @@ export const managementMcp = {
   tools: [CONFIG_TOOL_NAME, CONFIG_UPDATE_TOOL_NAME, AGENT_CREATE_TOOL_NAME, ASSISTANT_CREATE_TOOL_NAME],
   guidance: {
     key: 'config_tools',
-    render: ({ referenceTool, toolCallHint }: GuidanceContext) =>
-      referenceTool && buildAgentConfigInstructions(referenceTool, toolCallHint)
+    usesToolCallHint: true,
+    render: ({ referenceTool, includeToolSignatures }: GuidanceContext) =>
+      referenceTool && buildAgentConfigInstructions(referenceTool, includeToolSignatures)
   },
   instructions: (has: (name: string) => boolean) => has(CONFIG_TOOL_NAME) && 'Use config for channel status and setup.'
 } as const

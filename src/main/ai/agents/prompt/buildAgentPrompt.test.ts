@@ -353,6 +353,25 @@ describe('Agent prompt onboarding', () => {
     expect(blocks.some(({ key }) => key === 'config_tools')).toBe(false)
   })
 
+  it('keeps discovery guidance on the remaining section when configuration guidance is overridden', async () => {
+    const { mcpInstructions } = await buildAgentPrompt({
+      workspacePath,
+      agentDataPath: workspacePath,
+      agent: {
+        name: 'Reporter',
+        instructions: 'Write the report.',
+        configuration: { bootstrap_completed: true },
+        modelName: null
+      },
+      overrides: { config_tools: '' },
+      referenceTool: (server, tool) => `<${server}/${tool}>`,
+      toolCallHint: 'DISCOVERY_HINT'
+    })
+    expect(mcpInstructions).not.toContain('agent_create')
+    expect(mcpInstructions).toContain('report_artifacts')
+    expect(mcpInstructions.match(/DISCOVERY_HINT/g)).toHaveLength(1)
+  })
+
   it('stops prompt construction when a deny-mode workspace hook fails', async () => {
     BaseService.resetInstances()
     onTestFinished(() => BaseService.resetInstances())

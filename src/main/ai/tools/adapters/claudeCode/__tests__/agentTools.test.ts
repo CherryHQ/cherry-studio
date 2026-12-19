@@ -265,7 +265,10 @@ describe('createClaudeAgentToolPolicySnapshot — production approval-gate wirin
   })
 
   it('does not auto-approve future cherry-tools by prefix under the real wiring', async () => {
-    const { auto, prompt } = claudeMcpToolNames(new Set(['cherry-tools']))
+    const { auto, prompt } = claudeMcpToolNames(
+      new Set(['mcp__cherry-tools__web_search', 'mcp__cherry-tools__future_mutator'])
+    )
+    expect(auto).toContain('mcp__cherry-tools__web_search')
     const snapshot = await createClaudeAgentToolPolicySnapshot(makeAgent(), {
       autoAllowRuntimeNames: auto,
       autoAllowRuntimeNamePrefixes: [],

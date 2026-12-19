@@ -1084,7 +1084,11 @@ describe('mounted MCP settings', () => {
       'builtin.knowledge-base': { tools: { mcp: { kb_manage: { autoApprove: true } } } },
       'builtin.agent-collaboration': { tools: { mcp: { session_send: { autoApprove: true } } } }
     })
-    const { auto, prompt } = claudeMcpToolNames(WITHOUT_HOST_TOOLS)
+    const { auto, prompt } = claudeMcpToolNames(
+      new Set(
+        ['kb_manage', 'render_ui', 'session_rename', 'session_send', 'web_fetch'].map(buildCherryBuiltinMcpToolName)
+      )
+    )
     for (const name of ['kb_manage', 'render_ui', 'session_rename', 'session_send']) {
       const id = buildCherryBuiltinMcpToolName(name)
       expect(auto).toContain(id)

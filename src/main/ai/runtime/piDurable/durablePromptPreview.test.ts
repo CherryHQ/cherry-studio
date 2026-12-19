@@ -196,6 +196,16 @@ describe('previewAgentSystemPrompt', () => {
     expect(block(preview, 'mcp_instructions')).toBeUndefined()
   })
 
+  it('keeps parameter names only for codemode and explains discovery once', async () => {
+    const scripted = await previewAgentSystemPrompt(draft({ agentType: 'pi-durable' }))
+    const direct = await previewAgentSystemPrompt(draft({ agentType: 'claude-code' }))
+    expect(block(scripted, 'config_tools')?.text).toContain('permissionMode?')
+    expect(block(scripted, 'config_tools')?.text).toContain('describeTool')
+    expect(block(scripted, 'report_artifacts')?.text).not.toContain('describeTool')
+    expect(block(direct, 'config_tools')?.text).toContain('agent_create')
+    expect(block(direct, 'config_tools')?.text).not.toContain('permissionMode?')
+  })
+
   it('uses the deferred call form in a draft preview and omits disabled tools', async () => {
     const preview = await previewAgentSystemPrompt(
       draft({ disabledTools: ['codemode', 'mcp__cherry-tools__agent_create'] })
@@ -204,6 +214,8 @@ describe('previewAgentSystemPrompt', () => {
     const config = block(preview, 'config_tools')?.text
     expect(config).toContain('`mcp__cherry_tools__assistant_create`')
     expect(config).toContain('`tool_search`')
+    expect(config).not.toContain('permissionMode?')
+    expect(block(preview, 'report_artifacts')?.text).not.toContain('`tool_search`')
     expect(config).not.toContain('agent_create')
     expect(block(preview, 'report_artifacts')?.text).toContain('`mcp__cherry_tools__report_artifacts`')
   })

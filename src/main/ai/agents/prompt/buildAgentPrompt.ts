@@ -53,6 +53,8 @@ export interface BuildAgentPromptOptions {
   /** Formats a model-facing call reference when the session can reach the tool. */
   referenceTool?: (server: string, tool: string) => string | undefined
   toolCallHint?: string
+  /** Script callers do not see the tool schemas alongside the prompt. */
+  includeToolSignatures?: boolean
   /** A native MCP client receives editable guidance on initialize instead of in the system prompt. */
   nativeMcpInstructions?: boolean
   memoryAvailable?: boolean
@@ -86,6 +88,7 @@ export async function buildAgentPrompt({
   agent,
   referenceTool,
   toolCallHint,
+  includeToolSignatures,
   nativeMcpInstructions,
   memoryAvailable,
   genUiTool,
@@ -145,6 +148,8 @@ export async function buildAgentPrompt({
     includeKnowledgeCitations,
     referenceTool,
     toolCallHint,
+    includeToolSignatures,
+    overrides,
     channelLinked,
     genUiTool,
     askTool: 'AskUserQuestion'

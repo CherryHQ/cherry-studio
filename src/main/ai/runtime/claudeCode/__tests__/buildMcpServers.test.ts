@@ -116,7 +116,6 @@ vi.mock('@main/ai/tools/knowledgeLookup', async (importOriginal) => ({
 
 const {
   AgentSessionWorkspaceError,
-  adjustAllowedToolsForMcp,
   assertClaudeCodeWorkspaceDirectory,
   buildMcpServers,
   prepareClaudeCodeWorkspaceDirectory
@@ -167,30 +166,42 @@ describe('resolveMountedMcpServers', () => {
   })
 })
 
-describe('adjustAllowedToolsForMcp', () => {
-  it('lists auto-approved cherry-tools + agent-memory for every agent, excluding the mutating kb_manage', () => {
-    const allowed = adjustAllowedToolsForMcp(WITHOUT_HOST_TOOLS, [])
+const { builtinMcpContext } = await import('@main/ai/runtime/agentMcpServers')
+const { claudeMcpToolNames } = await import('../guardRules')
 
-    // The mutating kb_manage tool must NOT be pre-approved by the SDK allowlist — it requires
-    // per-call approval via canUseTool. A bare wildcard would silently re-include it.
+describe('Claude MCP approval defaults', () => {
+  function allowedFor(disabledTools: string[], host = false) {
+    const context = builtinMcpContext(
+      { ...agent, type: 'claude-code', configuration: host ? { builtin_role: 'assistant' } : {}, disabledTools },
+      ['selected'],
+      {
+        sourceChannel: null,
+        channels: [],
+        allowAnyOwnedChannel: false
+      }
+    )
+    return claudeMcpToolNames(context.visible, disabledTools).auto
+  }
+  it('lists only explicitly enabled auto-approvals by default', () => {
+    const allowed = allowedFor([])
+
+    expect(allowed).toContain('mcp__cherry-tools__kb_list')
     expect(allowed).not.toContain('mcp__cherry-tools__kb_manage')
     expect(allowed).not.toContain('mcp__cherry-tools__*')
-    // read-only skill search is auto-approved; the mutating install_skill stays on per-call approval.
 
     expect(allowed).not.toContain('mcp__skills__install_skill')
-    // install_mcp_server can launch an arbitrary local command — never pre-approved.
     expect(allowed).not.toContain('mcp__mcp-manager__install_mcp_server')
   })
 
-  it('auto-approves only read-only Assistant tools', () => {
-    const allowed = adjustAllowedToolsForMcp(WITH_HOST_TOOLS, [])
+  it('uses the Assistant tool defaults without granting a server wildcard', () => {
+    const allowed = allowedFor([], true)
+    expect(allowed).toContain('mcp__assistant__product_info')
 
+    expect(allowed).toContain('mcp__cherry-tools__kb_list')
     expect(allowed).not.toContain('mcp__cherry-tools__kb_manage')
     expect(allowed).not.toContain('mcp__cherry-tools__*')
     expect(allowed).not.toContain('mcp__assistant__apply_setting')
     expect(allowed).not.toContain('mcp__assistant__create_agent')
-    // diagnose reads local logs/source/config — it must go through per-call approval, so neither
-    // the tool itself nor an assistant namespace wildcard may appear in the SDK pre-approval list.
     expect(allowed).not.toContain('mcp__assistant__diagnose')
     expect(allowed).not.toContain('mcp__assistant__*')
 
@@ -199,7 +210,7 @@ describe('adjustAllowedToolsForMcp', () => {
   })
 
   it('removes an exact disabled tool without affecting sibling auto-approvals', () => {
-    const allowed = adjustAllowedToolsForMcp(WITHOUT_HOST_TOOLS, ['mcp__cherry-tools__web_fetch'])
+    const allowed = allowedFor(['mcp__cherry-tools__web_fetch'])
 
     expect(allowed).not.toContain('mcp__cherry-tools__web_fetch')
     expect(allowed).toContain('mcp__cherry-tools__web_search')
@@ -208,7 +219,7 @@ describe('adjustAllowedToolsForMcp', () => {
   it.each(['mcp__cherry-tools', 'mcp__cherry-tools__*', 'mcp__cherry_tools__*'])(
     'removes server-wide disabled tools for %s',
     (rule) => {
-      const allowed = adjustAllowedToolsForMcp(WITHOUT_HOST_TOOLS, [rule])
+      const allowed = allowedFor([rule])
 
       expect(allowed.some((toolName) => toolName.startsWith('mcp__cherry-tools__'))).toBe(false)
       expect(allowed).toContain('mcp__agent-memory__memory')
@@ -216,11 +227,11 @@ describe('adjustAllowedToolsForMcp', () => {
   )
 
   it('removes every MCP auto-approval for the global disabled rule', () => {
-    expect(adjustAllowedToolsForMcp(WITH_HOST_TOOLS, ['mcp__*'])).toEqual([])
+    expect(allowedFor(['mcp__*'], true)).toEqual([])
   })
 
   it('does not let the memory auto-approval override an exact disabled tool', () => {
-    const allowed = adjustAllowedToolsForMcp(WITHOUT_HOST_TOOLS, ['mcp__agent-memory__memory'])
+    const allowed = allowedFor(['mcp__agent-memory__memory'])
 
     expect(allowed).not.toContain('mcp__agent-memory__memory')
   })

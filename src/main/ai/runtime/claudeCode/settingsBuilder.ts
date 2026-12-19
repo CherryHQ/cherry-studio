@@ -261,10 +261,10 @@ export async function buildClaudeCodeSessionSettings(
   const approvalEmitter = sessionState().getToolApprovalEmitterHolder(session.id)
   // The hooks resolve the approval emitter / steer holder by session id at fire-time, so they are
   // not passed in; the holders above are created here only to expose them on `settings`.
-  const { canUseTool, hooks, disallowedTools, toolPolicySnapshot } = await buildToolPermissions(
+  const { canUseTool, hooks, disallowedTools, toolPolicySnapshot, allowedMcpTools } = await buildToolPermissions(
     session,
     agent,
-    mountedServers,
+    builtin,
     agentDataPath,
     skillRoots,
     await buildPluginDirectoryIndex(plugins?.map((plugin) => plugin.path) ?? []),
@@ -338,7 +338,7 @@ export async function buildClaudeCodeSessionSettings(
   // Newer models omit task tracking from the SDK's default tool surface.
   const finalAllowedTools = [
     ...['TaskCreate', 'TaskGet', 'TaskUpdate', 'TaskList'].filter((name) => !disallowedTools.includes(name)),
-    ...adjustAllowedToolsForMcp(mountedServers, disallowedTools)
+    ...allowedMcpTools
   ]
 
   // 9. Build settings
@@ -557,7 +557,7 @@ async function discoverPlugins(cwd: string, agentId: string): Promise<SdkPluginC
 async function buildToolPermissions(
   session: AgentSessionEntity,
   agent: AgentEntity,
-  mountedServers: ReadonlySet<string>,
+  { mounted: mountedServers, visible }: BuiltinMcpContext,
   agentDataPath: string,
   skillRoots: readonly string[],
   pluginDirectories: ReadonlyMap<string, string>,
@@ -567,6 +567,7 @@ async function buildToolPermissions(
   canUseTool: CanUseTool
   hooks: ClaudeCodeSettings['hooks']
   disallowedTools: string[]
+  allowedMcpTools: string[]
   toolPolicySnapshot: ToolPolicySnapshot
 }> {
   const agentConfig = agent.configuration
@@ -575,7 +576,8 @@ async function buildToolPermissions(
   // Raw session context for tool enable-predicates (worktree tools need a .git dir).
   const cwd = session.environment?.path ?? session.workspace?.path
   const conditionContext: ClaudeToolContext | undefined = cwd ? { cwd } : undefined
-  const { auto, prompt } = claudeMcpToolNames(mountedServers)
+  const disallowedTools = resolveDisallowedTools({ disabledTools: agent.disabledTools }, conditionContext)
+  const { auto, prompt } = claudeMcpToolNames(visible, disallowedTools)
 
   const toolPolicySnapshot = await sessionState().ensureToolPolicySnapshot(session.id, agent, {
     autoAllowRuntimeNames: auto,
@@ -922,8 +924,8 @@ async function buildToolPermissions(
     sandboxed
   })
 
-  const disallowedTools = resolveDisallowedTools({ disabledTools: agent.disabledTools }, conditionContext)
   return {
+    allowedMcpTools: auto,
     canUseTool,
     hooks,
     disallowedTools:
@@ -1058,15 +1060,6 @@ export function buildClaudeAgentPrompt({
     effectiveLanguage,
     modelName: promptModelName
   })
-}
-
-export function adjustAllowedToolsForMcp(
-  mountedServers: ReadonlySet<string>,
-  disallowedTools: readonly string[]
-): string[] {
-  return claudeMcpToolNames(mountedServers).auto.filter(
-    (toolName) => !isAgentMcpToolDisabled(toolName, disallowedTools)
-  )
 }
 
 function getSettingSources(provider: Provider): Array<'user' | 'project' | 'local'> {
