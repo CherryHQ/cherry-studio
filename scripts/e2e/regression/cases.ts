@@ -795,6 +795,13 @@ export const REGRESSION_CASES = [
     tasks: ['settings', 'daily-1219', 'daily-20261219'],
     phase: 'settings',
     capabilities: []
+  },
+  {
+    id: 'MP-06',
+    title: 'Settings changes apply immediately, persist after restart, and every section opens',
+    tasks: ['settings', 'daily-1219', 'daily-20261219'],
+    phase: 'settings',
+    capabilities: []
   }
 ] as const
 

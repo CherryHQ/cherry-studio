@@ -33,6 +33,7 @@ import { longUserMessageExpansion } from '../scenarios/longUserMessageExpansion'
 import { networkProxySettings } from '../scenarios/networkProxySettings'
 import { notificationSettings } from '../scenarios/notificationSettings'
 import { providerLifecycle } from '../scenarios/providerLifecycle'
+import { settingsPersistence } from '../scenarios/settingsPersistence'
 
 test(...caseDefinition('MP-104'), async ({ mainWindow: page }, testInfo) => {
   const attachScreenshot = async (name: string) => {
@@ -1361,4 +1362,8 @@ test(...caseDefinition('MP-147'), async ({ app, mainWindow }, testInfo) => {
 
 test(...caseDefinition('MP-03'), async ({ app, mainWindow }, testInfo) => {
   await providerLifecycle(app, mainWindow, testInfo)
+})
+
+test(...caseDefinition('MP-06'), async ({ app, mainWindow }, testInfo) => {
+  await settingsPersistence(app, mainWindow, testInfo)
 })
