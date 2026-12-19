@@ -978,6 +978,8 @@ export class AiService extends BaseService {
       throw new ToolContinuationRouteError()
     }
     const agentRef: { current?: Agent } = {}
+    const primaryErrorContext = { providerId: provider.id, modelId: model.apiModelId ?? model.id }
+    let activeErrorContext = primaryErrorContext
     let activeRepairToolCall = options.repairToolCall
     const repairToolCall = options.repairToolCall
       ? (repairOptions: Parameters<NonNullable<typeof options.repairToolCall>>[0]) =>
@@ -1053,9 +1055,13 @@ export class AiService extends BaseService {
             )
         }),
         onFallbackActivated: (fallback) => {
+          activeErrorContext = fallback.providerId
+            ? { providerId: fallback.providerId, modelId: fallback.modelId ?? fallback.model.modelId }
+            : primaryErrorContext
           activeRepairToolCall = fallback.repairToolCall ?? options.repairToolCall
         },
         onPrimaryActivated: () => {
+          activeErrorContext = primaryErrorContext
           activeRepairToolCall = options.repairToolCall
         },
         // Stable `id` so repeated retries reconcile into one live status part (latest wins).
@@ -1077,7 +1083,7 @@ export class AiService extends BaseService {
       providerId: sdkConfig.providerId,
       providerSettings: sdkConfig.providerSettings,
       modelId: sdkConfig.modelId,
-      errorContext: { providerId: provider.id, modelId: model.apiModelId ?? model.id },
+      errorContext: () => activeErrorContext,
       messageId: request.messageId,
       plugins: [...plugins, usagePlugin],
       wrapModel,
