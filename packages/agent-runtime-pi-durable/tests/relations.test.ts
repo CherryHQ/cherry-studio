@@ -329,6 +329,87 @@ it('gives concurrent opens independent cancellation and reports unknown or compl
   })
 })
 
+it('waits for child creation across preliminary tool output in snapshots and reconciles', async () => {
+  const entered = gate()
+  const preview = gate()
+  const reconcile = gate()
+  const reconciled = gate()
+  const create = gate()
+  let createsChild = true
+  const { runtime, faux, errors } = await setup(async (api, context) => {
+    if (!createsChild) {
+      api.output('preparing child')
+      return
+    }
+    entered.resolve()
+    await preview.promise
+    api.output('preparing child')
+    await reconcile.promise
+    await api.commit(
+      (tx) =>
+        tx.appendEntry(api.conversationId, {
+          kind: 'pi.user',
+          model: [{ role: 'user', content: 'progress note', timestamp: 0 }]
+        }),
+      context
+    )
+    reconciled.resolve()
+    await create.promise
+    await api.commit((tx) => tx.createConversation({ ownership: { kind: 'task', taskId: api.taskId } }), context)
+  })
+  const root = await parent(runtime)
+  const { events } = await observe(root)
+  await submit(root)
+  await entered.promise
+  const waitingBeforePreview = root.durable.openChild('spawn')
+  preview.resolve()
+  await expect
+    .poll(() =>
+      events.some(
+        (event) =>
+          event.type === 'message.tool-output' &&
+          event.tool.toolCallId === 'spawn' &&
+          event.tool.state === 'output-available' &&
+          event.tool.preliminary
+      )
+    )
+    .toBe(true)
+  const openedAfterPreview = root.durable.openChild('spawn')
+  reconcile.resolve()
+  await reconciled.promise
+  await expect
+    .poll(() =>
+      events.some(
+        (event) =>
+          event.type === 'message.reconcile' &&
+          event.message.parts.some((part) => part.type === 'text' && part.text === 'progress note')
+      )
+    )
+    .toBe(true)
+  create.resolve()
+  const before = confirmed(await waitingBeforePreview)
+  const after = confirmed(await openedAfterPreview)
+  expect(before.handle.thread).toEqual(after.handle.thread)
+  expect(before.relation.origin).toEqual({ toolCallId: 'spawn' })
+  await before.handle.release()
+  await after.handle.release()
+  await runtime.settled()
+
+  createsChild = false
+  faux.setResponses([
+    fauxAssistantMessage(fauxToolCall('delegate', {}, { id: 'spawn' }), { stopReason: 'toolUse' }),
+    fauxAssistantMessage('parent finished')
+  ])
+  const childless = await parent(runtime)
+  await submit(childless)
+  await runtime.settled()
+  expect(await childless.durable.openChild('spawn')).toMatchObject({
+    status: 'rejected',
+    error: { code: 'child-unavailable' }
+  })
+  expect(errors).toEqual([])
+})
+
 it('rejects ambiguous creation origins and retries a failed relation read without resubmitting', async () => {
   const storage = new MemoryStorage()
   let fail = false
