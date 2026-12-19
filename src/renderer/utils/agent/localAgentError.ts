@@ -6,8 +6,10 @@ export function classifyLocalAgentError(error: unknown): {
   if (/not (?:currently )?available in your (?:location|region)|unsupported (?:location|region)/i.test(message)) {
     return { kind: 'region', message }
   }
+  // The leading boundary keeps path segments such as a managed `auth-required`
+  // directory in structured install failures from reading as a sign-in prompt.
   if (
-    /auth(?:entication)?[\s_-]+required|authentication.{0,12}required|no authentication method selected|not authenticated|not logged in|login.{0,12}required/i.test(
+    /(?:^|[\s:;,(])(?:auth(?:entication)?[\s_]+required|authentication.{0,12}required|no authentication method selected|not authenticated|not logged in|login.{0,12}required)/i.test(
       message
     )
   ) {

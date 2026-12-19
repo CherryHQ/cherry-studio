@@ -292,6 +292,20 @@ describe('CodeCliService', () => {
       expect(skillServiceMock.syncBuiltinSkill).not.toHaveBeenCalled()
     })
 
+    it.each([
+      ['managed_executable', '/managed/npm'],
+      ['managed_runtime', '/managed/prefix']
+    ] as const)('preserves reason and manager alongside the managed path for %s', async (reason, detail) => {
+      installerMock.installCli.mockResolvedValue({ ok: false, reason, manager: 'npm', detail })
+      const { codeCliService } = await loadModules()
+
+      const error = await codeCliService.installCli({ name: 'codex' }).catch((error: Error) => error)
+      expect(String(error?.message ?? error)).toContain(reason)
+      expect(String(error?.message ?? error)).toContain('npm')
+      expect(String(error?.message ?? error)).toContain(detail)
+      expect(skillServiceMock.syncBuiltinSkill).not.toHaveBeenCalled()
+    })
+
     it('does not change the skill when binary removal is blocked', async () => {
       installerMock.uninstallCli.mockResolvedValue({ ok: false, reason: 'busy' })
       const { codeCliService } = await loadModules()

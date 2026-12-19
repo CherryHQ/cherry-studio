@@ -48,18 +48,32 @@ function resolveLocalAgentRequest<T extends LocalAgentConfiguration>(
 ): T & { account?: LocalAgentAccount } {
   if (!agentId) return draft
   const saved = agentProviderService.getBinding(agentId)
-  if (
-    !saved ||
-    draft.presetId !== saved.presetId ||
-    draft.executableOverride !== saved.executableOverride ||
-    draft.args.length !== saved.args.length ||
-    draft.args.some((arg, index) => arg !== saved.args[index]) ||
-    Object.keys(draft.env).length !== Object.keys(saved.env).length ||
-    Object.entries(draft.env).some(([key, value]) => value !== saved.env[key])
-  )
-    return draft
+  if (!saved) return draft
+  if (draft.presetId !== saved.presetId || draft.executableOverride !== saved.executableOverride) return draft
 
-  return { ...draft, env: resolveLocalAgentCredentials(saved).env, account: saved.account }
+  // Only the Cursor SDK check may reuse saved credentials across ordinary
+  // args/env edits: it validates via SDK model discovery without spawning an
+  // arbitrary CLI. Custom ACP (and other CLI) validation spawns the edited
+  // program before init succeeds, so a changed script arg or PATH-resolved
+  // executable must not receive the old protected key.
+  const isCursorCheck = draft.presetId === 'cursor' && saved.presetId === 'cursor'
+  if (!isCursorCheck) {
+    if (
+      draft.args.length !== saved.args.length ||
+      draft.args.some((arg, index) => arg !== saved.args[index]) ||
+      Object.keys(draft.env).length !== Object.keys(saved.env).length ||
+      Object.entries(draft.env).some(([key, value]) => value !== saved.env[key])
+    )
+      return draft
+    return { ...draft, env: resolveLocalAgentCredentials(saved).env, account: saved.account }
+  }
+
+  const resolved = resolveLocalAgentCredentials(saved)
+  const secrets: Record<string, string> = {}
+  for (const [key, value] of Object.entries(resolved.env)) {
+    if (!(key in saved.env)) secrets[key] = value
+  }
+  return { ...draft, env: { ...secrets, ...draft.env }, account: saved.account }
 }
 
 async function exposeAiStreamAdmission<T>(op: () => Promise<T>): Promise<T> {

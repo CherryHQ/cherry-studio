@@ -92,7 +92,10 @@ export class CodeCliService extends BaseService {
   async installCli(request: BinaryInstallByNameRequest): Promise<void> {
     const preset = this.requirePreset(request.name)
     const result = await application.get('LocalAgentInstallService').installCli(request)
-    if (!result.ok) throw new Error(result.detail ?? `${result.reason}${result.manager ? `: ${result.manager}` : ''}`)
+    if (!result.ok) {
+      const base = `${result.reason}${result.manager ? `: ${result.manager}` : ''}`
+      throw new Error(result.detail ? `${base}: ${result.detail}` : base)
+    }
     const snapshot = (await application.get('BinaryManager').getToolSnapshots([preset.executable]))[preset.executable]
     if (!snapshot || snapshot.availability.source === 'none') {
       throw new Error(`${preset.executable} is unavailable after installation`)
