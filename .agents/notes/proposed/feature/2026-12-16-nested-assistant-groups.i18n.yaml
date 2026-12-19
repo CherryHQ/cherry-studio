@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write .agents/notes/proposed/feature/2026-12-16-nested-assistant-groups.md
+2026-12-16-nested-assistant-groups.md: 23bf84427057b1bc698a87b5612802403bae46c5
+2026-12-16-nested-assistant-groups.zh.md: 49a7f5c88bd922e4b6267b8350ca2eff33d1d894
