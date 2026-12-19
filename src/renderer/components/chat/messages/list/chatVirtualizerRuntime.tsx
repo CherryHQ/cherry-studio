@@ -185,6 +185,66 @@ function keysMatchAt(container: readonly string[], candidate: readonly string[],
   return candidate.every((key, index) => container[index + offset] === key)
 }
 
+// Shared default so the keepMounted memo below keeps referential stability
+// across renders when the caller passes no explicit keys. An inline `= []`
+// default would allocate a fresh array per render and defeat the memo (and
+// the selectionchange bailout above) by forcing a recompute every time.
+const EMPTY_KEEP_MOUNTED_KEYS: readonly string[] = []
+
+/** Live selection endpoints that must survive virtualization until the selection clears. */
+interface SelectionSurvival {
+  /** Concrete item keys for endpoints inside the list. */
+  keys: readonly string[]
+  /** Range starts before the first item — resolve against the current items. */
+  openStart: boolean
+  /** Range ends after the last item — resolve against the current items. */
+  openEnd: boolean
+}
+
+function selectionSurvivalsEqual(a: SelectionSurvival | null, b: SelectionSurvival | null): boolean {
+  if (a === b) return true
+  if (!a || !b) return false
+  return (
+    a.openStart === b.openStart &&
+    a.openEnd === b.openEnd &&
+    a.keys.length === b.keys.length &&
+    a.keys.every((key, index) => key === b.keys[index])
+  )
+}
+
+/**
+ * True when a live Range overlaps the scroller. Compares full boundary points
+ * instead of just endpoint nodes, so ancestor-container ranges (e.g. a native
+ * Select All with both endpoints on `document.body` and offsets on opposite
+ * sides of the scroller) still pin the groups they visually cross — while
+ * padding-only selections that merely touch the list pin nothing.
+ * See #18356 / PR #25866.
+ */
+function rangeIntersectsScroller(range: Range, scroller: HTMLElement): boolean {
+  try {
+    // Chromium fast path (Electron runtime); a `false` here still falls
+    // through to the boundary-point comparison below.
+    if (typeof range.intersectsNode === 'function' && range.intersectsNode(scroller)) return true
+  } catch {
+    // Detached nodes: fall through to the boundary-point comparison.
+  }
+  try {
+    const scrollerRange = scroller.ownerDocument.createRange()
+    scrollerRange.selectNodeContents(scroller)
+    // NOTE: Range constant names read reversed — END_TO_START compares
+    // this range's start against the scroller's end, and START_TO_END
+    // compares this range's end against the scroller's start. Strict
+    // inequalities keep touch-only selections unpinned.
+    return (
+      range.compareBoundaryPoints(Range.END_TO_START, scrollerRange) < 0 &&
+      range.compareBoundaryPoints(Range.START_TO_END, scrollerRange) > 0
+    )
+  } catch {
+    // jsdom or detached nodes: fail closed so unrelated selections pin nothing.
+    return false
+  }
+}
+
 export function useChatVirtualizerRuntime<T>({
   items,
   getItemKey,
@@ -196,7 +256,7 @@ export function useChatVirtualizerRuntime<T>({
   topPadding = 0,
   topicId,
   bottomPadding,
-  keepMountedKeys = []
+  keepMountedKeys = EMPTY_KEEP_MOUNTED_KEYS
 }: ChatVirtualizerRuntimeOptions<T>): ChatVirtualizerRuntime<T> {
   const scrollerRef = useRef<HTMLDivElement | null>(null)
   const contentRef = useRef<HTMLDivElement | null>(null)
@@ -985,30 +1045,81 @@ export function useChatVirtualizerRuntime<T>({
 
   // ---- selection-survival keepMounted --------------------------------
 
-  const [selectionIndex, setSelectionIndex] = useState<number | null>(null)
+  const [selectionSurvival, setSelectionSurvival] = useState<SelectionSurvival | null>(null)
+  const [selectionCoversAll, setSelectionCoversAll] = useState(false)
 
   useEffect(() => {
     const handler = (): void => {
       const sel = typeof document !== 'undefined' ? document.getSelection() : null
-      if (!sel || sel.rangeCount === 0 || sel.isCollapsed) {
-        setSelectionIndex(null)
-        return
-      }
-      const anchorNode = sel.anchorNode
-      if (!anchorNode) {
-        setSelectionIndex(null)
-        return
-      }
-      const baseEl = anchorNode instanceof Element ? anchorNode : anchorNode.parentElement
-      const indexed = baseEl?.closest('[data-message-index]')
       const scroller = scrollerRef.current
-      const ownerScroller = indexed?.closest('[data-message-virtual-list-scroller]')
-      if (!indexed || !scroller || ownerScroller !== scroller) {
-        setSelectionIndex(null)
+      if (!sel || sel.rangeCount === 0 || sel.isCollapsed || !scroller) {
+        setSelectionSurvival(null)
+        setSelectionCoversAll(false)
         return
       }
-      const idx = Number(indexed.getAttribute('data-message-index'))
-      setSelectionIndex(Number.isInteger(idx) ? idx : null)
+      const getKeyForNode = (node: Node | null): string | null => {
+        if (!node) return null
+        const baseEl = node instanceof Element ? node : ((node as ChildNode).parentElement ?? null)
+        if (!baseEl) return null
+        const indexed = baseEl.closest?.('[data-message-key]')
+        if (!indexed) return null
+        if (indexed.closest?.('[data-message-virtual-list-scroller]') !== scroller) return null
+        return indexed.getAttribute('data-message-key')
+      }
+      const endpointKeys: string[] = []
+      let openStart = false
+      let openEnd = false
+      let encompassesScroller = false
+      for (let i = 0; i < sel.rangeCount; i++) {
+        const range = sel.getRangeAt(i)
+        const startKey = getKeyForNode(range.startContainer)
+        const endKey = getKeyForNode(range.endContainer)
+        if (startKey && endKey) {
+          // Both endpoints inside this list: retaining the full span keeps
+          // intermediate groups mounted so Copy/Quote see the live DOM range.
+          // This matters once the pixel buffer (400px) is smaller than the
+          // old 2400px overscan window — see #18356 / PR #25866.
+          endpointKeys.push(startKey, endKey)
+        } else if (startKey || endKey) {
+          // One endpoint inside, the other outside (e.g. extending into the
+          // composer or a header). Range start is always before range end in
+          // document order, so the missing side tells us which edge the
+          // selection runs through. Keep that edge open and resolve it
+          // against the current items below, so prepending older groups
+          // expands the pins instead of stranding them mid-list.
+          if (startKey) {
+            endpointKeys.push(startKey)
+            openEnd = true
+          } else if (endKey) {
+            endpointKeys.push(endKey)
+            openStart = true
+          }
+        } else if (rangeIntersectsScroller(range, scroller)) {
+          // Neither endpoint inside this list, but the range still crosses
+          // the scroller (e.g. select-all, including ancestor-container
+          // ranges whose endpoints share one node with offsets on opposite
+          // sides of the scroller). Retain everything until it clears.
+          encompassesScroller = true
+        }
+      }
+      if (endpointKeys.length === 0) {
+        // No endpoint inside this list. A range that crosses the scroller
+        // (e.g. select-all) still intersects every group, so retain all
+        // until the selection clears.
+        setSelectionSurvival(null)
+        setSelectionCoversAll(encompassesScroller)
+        return
+      }
+      setSelectionCoversAll(false)
+      const next: SelectionSurvival = {
+        keys: [...new Set(endpointKeys)],
+        openStart,
+        openEnd
+      }
+      // A drag inside one group fires selectionchange continuously with
+      // identical endpoint keys — keep the previous state so the virtual
+      // list skips a render and keepMounted recompute.
+      setSelectionSurvival((previous) => (selectionSurvivalsEqual(previous, next) ? previous : next))
     }
     document.addEventListener('selectionchange', handler)
     return () => document.removeEventListener('selectionchange', handler)
@@ -1016,13 +1127,27 @@ export function useChatVirtualizerRuntime<T>({
 
   const keepMounted = useMemo<readonly number[]>(() => {
     const indices = new Set<number>()
-    if (selectionIndex != null) indices.add(selectionIndex)
+    if (selectionCoversAll) {
+      for (let index = 0; index < items.length; index++) indices.add(index)
+    } else if (selectionSurvival) {
+      const resolved = selectionSurvival.keys
+        .map((key) => items.findIndex((item, itemIndex) => getItemKey(item, itemIndex) === key))
+        .filter((index) => index >= 0)
+      if (resolved.length > 0 || selectionSurvival.openStart || selectionSurvival.openEnd) {
+        // Open bounds resolve against the current items, so groups loaded
+        // after the selection started (e.g. older messages prepended above
+        // an open start) stay mounted for Copy/Quote.
+        const min = selectionSurvival.openStart || resolved.length === 0 ? 0 : Math.min(...resolved)
+        const max = selectionSurvival.openEnd || resolved.length === 0 ? items.length - 1 : Math.max(...resolved)
+        for (let index = min; index <= max; index++) indices.add(index)
+      }
+    }
     for (const key of keepMountedKeys) {
       const index = items.findIndex((item, itemIndex) => getItemKey(item, itemIndex) === key)
       if (index >= 0) indices.add(index)
     }
     return [...indices].filter((index) => Number.isInteger(index) && index >= 0 && index < items.length)
-  }, [getItemKey, items, keepMountedKeys, selectionIndex])
+  }, [getItemKey, items, keepMountedKeys, selectionCoversAll, selectionSurvival])
 
   // ---- imperative API -------------------------------------------------
 
