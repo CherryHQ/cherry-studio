@@ -435,10 +435,10 @@ const TaskConversationPicker: FC<{
       <SelectTrigger className="w-full" aria-label={t('agent.tasks.runMode.conversation.label')}>
         <SelectValue />
       </SelectTrigger>
-      <SelectContent className="max-h-[min(20rem,var(--radix-select-content-available-height))]">
+      <SelectContent className="max-h-[min(20rem,var(--radix-select-content-available-height))] w-(--radix-select-trigger-width) min-w-0">
         <SelectItem value={NEW_CONVERSATION}>{t('agent.tasks.runMode.conversation.new')}</SelectItem>
         {items.map((session) => (
-          <SelectItem key={session.id} value={session.id}>
+          <SelectItem key={session.id} value={session.id} className="whitespace-normal break-all">
             {session.name || t('common.unnamed')}
           </SelectItem>
         ))}
