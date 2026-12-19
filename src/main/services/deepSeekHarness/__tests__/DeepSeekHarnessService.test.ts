@@ -12,6 +12,7 @@ import { parse } from 'yaml'
 import { BaseService } from '@main/core/lifecycle'
 import { t } from '@main/i18n'
 import type * as ProcessRunner from '@main/utils/processRunner'
+import { getRawShellEnv } from '@main/utils/shellEnv'
 import type { Model } from '@shared/data/types/model'
 import { ENDPOINT_TYPE } from '@shared/data/types/model'
 import type { Provider } from '@shared/data/types/provider'
@@ -822,18 +823,72 @@ describe('DeepSeekHarnessService', () => {
     }
   })
 
-  it('times out a silent child, terminates only its own process group, and rolls back config', async () => {
-    vi.useFakeTimers()
-    const child = spawnChild(() => undefined)
-    const service = new DeepSeekHarnessService()
-    const start = service.start(startInput)
-    await vi.advanceTimersByTimeAsync(0)
-    await vi.advanceTimersByTimeAsync(30_000)
-    const result = await start
+  describe('startup timeout', () => {
+    it('lets a slow but healthy start finish after the former 30 s cap', async () => {
+      vi.useFakeTimers()
+      // 97 s matches the slowest healthy Windows start reported in #23820.
+      spawnChild((child) => setTimeout(() => child.stdout.write('dsh web: http://127.0.0.1:43123\n'), 97_000))
+      const service = new DeepSeekHarnessService()
+      const start = service.start(startInput)
 
-    expect(result).toEqual({ success: false, message: expect.stringContaining('startup timed out') })
-    expect(processKill).toHaveBeenCalledWith(-child.pid, 'SIGTERM')
-    expect(mocks.rollbackConfig).toHaveBeenCalledOnce()
+      await vi.advanceTimersByTimeAsync(97_000)
+
+      await expect(start).resolves.toEqual({ success: true, url: 'http://127.0.0.1:43123' })
+      await service.stop()
+    })
+
+    it('terminates a silent child and rolls back config at the default timeout', async () => {
+      vi.useFakeTimers()
+      const child = spawnChild(() => undefined)
+      const service = new DeepSeekHarnessService()
+      const start = service.start(startInput)
+
+      await vi.advanceTimersByTimeAsync(179_999)
+      expect(service.getStatus()).toEqual({ status: 'starting' })
+      expect(processKill).not.toHaveBeenCalled()
+
+      await vi.advanceTimersByTimeAsync(1)
+      expect(processKill).toHaveBeenCalledExactlyOnceWith(-child.pid, 'SIGTERM')
+      await expect(start).resolves.toEqual({ success: false, message: 'DeepSeek Harness startup timed out' })
+      expect(mocks.rollbackConfig).toHaveBeenCalledOnce()
+    })
+
+    it('honors CHERRY_DSH_START_TIMEOUT_MS from the runtime environment', async () => {
+      vi.useFakeTimers()
+      vi.mocked(getRawShellEnv).mockResolvedValueOnce({ PATH: '/system/bin', CHERRY_DSH_START_TIMEOUT_MS: ' 45000 ' })
+      spawnChild(() => undefined)
+      const service = new DeepSeekHarnessService()
+      const start = service.start(startInput)
+
+      await vi.advanceTimersByTimeAsync(44_999)
+      expect(service.getStatus()).toEqual({ status: 'starting' })
+
+      await vi.advanceTimersByTimeAsync(1)
+      expect(service.getStatus()).toEqual({ status: 'error' })
+      await expect(start).resolves.toEqual({ success: false, message: 'DeepSeek Harness startup timed out' })
+    })
+
+    it.each(['soon', '0', '-5000', '1500.5', '2147483648'])(
+      'ignores an invalid CHERRY_DSH_START_TIMEOUT_MS (%s) and keeps the default',
+      async (value) => {
+        vi.useFakeTimers()
+        vi.mocked(getRawShellEnv).mockResolvedValueOnce({ PATH: '/system/bin', CHERRY_DSH_START_TIMEOUT_MS: value })
+        spawnChild(() => undefined)
+        const service = new DeepSeekHarnessService()
+        const start = service.start(startInput)
+
+        await vi.advanceTimersByTimeAsync(179_999)
+        expect(service.getStatus()).toEqual({ status: 'starting' })
+        expect(mocks.loggerWarn).toHaveBeenCalledWith(
+          expect.stringContaining('Ignoring invalid CHERRY_DSH_START_TIMEOUT_MS'),
+          expect.objectContaining({ defaultMs: 180_000 })
+        )
+
+        await vi.advanceTimersByTimeAsync(1)
+        expect(service.getStatus()).toEqual({ status: 'error' })
+        await expect(start).resolves.toEqual({ success: false, message: 'DeepSeek Harness startup timed out' })
+      }
+    )
   })
 
   it('escalates from SIGTERM to SIGKILL after the upstream cleanup window', async () => {
@@ -958,7 +1013,7 @@ describe('DeepSeekHarnessService', () => {
       const service = new DeepSeekHarnessService()
       const start = service.start(startInput)
       await vi.advanceTimersByTimeAsync(0)
-      await vi.advanceTimersByTimeAsync(30_000)
+      await vi.advanceTimersByTimeAsync(180_000)
       const result = await start
 
       expect(result.success).toBe(false)
