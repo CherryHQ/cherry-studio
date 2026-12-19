@@ -1,5 +1,5 @@
 import { isToolUIPart } from 'ai'
-import { createContext, type ReactNode, useMemo } from 'react'
+import { createContext, type ReactNode, use, useMemo } from 'react'
 
 import { useAgentSessionBackgroundTasks } from '@renderer/hooks/agent/useAgentSessionBackgroundTasks'
 import { useProjectedToolParts } from '@renderer/hooks/agent/useAgentToolParts'
@@ -7,10 +7,23 @@ import { messagePartsAt, type MessagePartRows } from '@renderer/utils/message/me
 import type { ProjectionTarget } from '@shared/ai/messageProjection'
 import type { CherryMessagePart } from '@shared/data/types/message'
 
+import { useOptionalMessageListGenerating } from '../MessageListProvider'
 import { readCachedCherryCallMeta } from '../tools/model/cherryMetaCache'
+
+export const BackgroundActivityContext = createContext(false)
 
 const empty = new Set<string>()
 export const BackgroundShellContext = createContext<ReadonlySet<string>>(empty)
+
+function SelectedBackgroundActivity({ children }: { children: ReactNode }) {
+  const generating = useOptionalMessageListGenerating()
+  return <BackgroundActivityContext value={!generating}>{children}</BackgroundActivityContext>
+}
+
+export function BackgroundActivity({ toolCallId, children }: { toolCallId?: string; children: ReactNode }) {
+  const first = use(BackgroundShellContext).values().next().value
+  return first === toolCallId ? <SelectedBackgroundActivity>{children}</SelectedBackgroundActivity> : children
+}
 
 export function BackgroundShellProvider({
   sessionId,

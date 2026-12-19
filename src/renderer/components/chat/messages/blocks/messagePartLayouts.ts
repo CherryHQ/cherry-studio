@@ -135,7 +135,7 @@ function isReportToolPart(part: CherryMessagePart): boolean {
   )
 }
 
-function isAskUserQuestionPart(part: CherryMessagePart): boolean {
+export function isAskUserQuestionPart(part: CherryMessagePart): boolean {
   if (!isToolUIPart(part)) return false
   const canonical = readCachedCherryMeta(part)?.canonicalTool
   if (canonical?.kind === 'ask_user_question') return true

@@ -1,5 +1,5 @@
 # Bilingual-pair consistency record (docs/dev/i18n/README.md).
 # After editing either side, update its counterpart and re-record with:
 #   pnpm docs:check-pairing --write .agents/notes/implemented/feature/2026-11-12-tool-call-intent.md
-2026-11-12-tool-call-intent.md: 4184d47e21ddade70064980005872813d4a801ef
-2026-11-12-tool-call-intent.zh.md: b3f298e8a1e8a3f952fccb1fbb612f3669ba8c11
+2026-11-12-tool-call-intent.md: 69dcdf0faad7e817064b189b9f349fc72a8f29f7
+2026-11-12-tool-call-intent.zh.md: 06d7211143ee2596e331b23ef26cefa65ccd3654
