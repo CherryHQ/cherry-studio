@@ -169,7 +169,7 @@ const OrEntry = z
       .object({ input_modalities: z.array(z.string()).optional(), output_modalities: z.array(z.string()).optional() })
       .optional(),
     supported_parameters: z.union([z.array(z.string()), z.record(z.string(), z.unknown())]).optional(),
-    pricing: z.object({ prompt: z.string().optional(), completion: z.string().optional() }).optional(),
+    pricing: z.looseObject({ prompt: z.string().optional(), completion: z.string().optional() }).optional(),
     reasoning: z
       .object({
         supported_efforts: z.array(z.string()).optional(),
@@ -235,6 +235,24 @@ export function mergeOpenRouterReasoningContracts(
   }
 }
 
+function openRouterPricing(pricing: z.infer<typeof OrEntry>['pricing']) {
+  if (!pricing?.prompt?.trim() || !pricing.completion?.trim()) return undefined
+  const { prompt, completion, ...additional } = pricing
+  const input = Number(prompt) * 1e6
+  const output = Number(completion) * 1e6
+  // The catalog cannot represent request and other non-token charges.
+  if (
+    input === 0 &&
+    output === 0 &&
+    Object.values(additional).some((value) => {
+      const rate = Number(value)
+      return Number.isFinite(rate) && rate > 0
+    })
+  )
+    return undefined
+  return { input: usd(input)!, output: usd(output)! }
+}
+
 export function parseOrEntry(raw: unknown): CherryMeta | null {
   const p = OrEntry.safeParse(raw)
   if (!p.success) return null
@@ -259,9 +277,7 @@ export function parseOrEntry(raw: unknown): CherryMeta | null {
     outputModalities: out.filter((x) => MODALITY.has(x)),
     contextWindow: m.context_length,
     name: m.name,
-    pricing: m.pricing?.prompt
-      ? { input: usd(+m.pricing.prompt * 1e6)!, output: usd(+(m.pricing.completion || 0) * 1e6)! }
-      : undefined
+    pricing: openRouterPricing(m.pricing)
   }) as CherryMeta
 }
 

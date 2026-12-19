@@ -136,6 +136,7 @@ export {
 } from './utils/normalize'
 
 // Pure lookup and transformation utilities (no fs dependency)
+export { canInheritZeroPricing } from './registry-index'
 export type { ModelLookupResult, PersistedEndpointConfig } from './registry-utils'
 export {
   buildPersistedEndpointConfigs,

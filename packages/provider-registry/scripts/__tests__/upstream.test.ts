@@ -48,6 +48,16 @@ describe('mergeMeta', () => {
 })
 
 describe('parseOrEntry', () => {
+  it('does not publish zero token prices as free when OpenRouter charges per request', () => {
+    const pricing = { prompt: '0', completion: '0', request: '0.04' }
+    expect(parseOrEntry({ pricing })?.pricing).toBeUndefined()
+    expect(parseOrEntry({ pricing: { prompt: '0' } })?.pricing).toBeUndefined()
+    expect(parseOrEntry({ pricing: { ...pricing, request: '0' } })?.pricing).toMatchObject({
+      input: { perMillionTokens: 0 },
+      output: { perMillionTokens: 0 }
+    })
+  })
+
   it('parses dedicated OpenRouter image-model entries with parameter descriptors', () => {
     expect(
       parseOrEntry({

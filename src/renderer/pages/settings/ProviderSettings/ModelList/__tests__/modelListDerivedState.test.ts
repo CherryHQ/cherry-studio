@@ -69,6 +69,7 @@ describe('modelListDerivedState', () => {
       failedModelIds: new Set([list[0].id, list[2].id])
     }
     const result = calculateModelListDerivedState({ ...input, selectedFilter: 'embedding' })
+    expect(result).toMatchObject({ totalFailedModelCount: 2, failedModelCount: 1 })
     expect(result.freeModelCount).toBe(1)
     expect(result.filteredModels).toEqual([list[2]])
     expect(calculateModelListDerivedState({ ...input, selectedFilter: 'text' }).filteredModels).toEqual([])

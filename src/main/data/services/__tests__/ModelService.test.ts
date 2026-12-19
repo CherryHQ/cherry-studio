@@ -2108,6 +2108,36 @@ describe('ModelService — reasoning descriptor enrichment', () => {
 describe('ModelService.getByKey', () => {
   const dbh = setupTestDatabase()
 
+  it.each([
+    ['openrouter', 'meta/muse-ember-1.1', 'muse-ember-1-1', false],
+    ['openrouter', 'meta/muse-ember-1.1:free', 'muse-ember-1-1', true],
+    ['zhipu', 'glm-4-7-flash', 'glm-4-7-flash', true],
+    ['zhipu', 'glm-4.7-flash', 'glm-4-7-flash', true],
+    ['zhipu', 'glm-4-7-flash:free', 'glm-4-7-flash', false],
+    ['custom', 'glm-4-7-flash', 'glm-4-7-flash', false]
+  ] as const)('projects authoritative zero pricing for %s::%s', async (providerId, modelId, presetModelId, free) => {
+    const { providerRegistryService } = await vi.importActual<typeof ProviderRegistryServiceModule>(
+      '@data/services/ProviderRegistryService'
+    )
+    resolveModelMock.mockImplementation(providerRegistryService.resolveModel.bind(providerRegistryService))
+    const fetchedAt = '2026-12-18T06:00:00.000Z'
+    getPricingFetchedAtTx.mockReturnValueOnce(fetchedAt)
+    await dbh.db.insert(userProviderTable).values({
+      ...providerRow(providerId, providerId),
+      presetProviderId: providerId === 'custom' ? null : providerId
+    })
+    await dbh.db.insert(userModelTable).values(modelRow(providerId, modelId, { presetModelId }))
+    const model = modelService.getByKey(providerId, modelId)
+    expect(model.apiModelId).toBe(modelId)
+    expect(model.hasCustomPricing).toBe(false)
+    if (free) {
+      expect(model.pricing).toMatchObject({ input: { perMillionTokens: 0 }, output: { perMillionTokens: 0 } })
+    } else {
+      expect(model.pricing).toBeUndefined()
+    }
+    expect(model.pricingFetchedAt).toBe(free ? fetchedAt : null)
+  })
+
   it('returns model for valid composite key', async () => {
     await dbh.db.insert(userProviderTable).values(providerRow('openai', 'OpenAI'))
     await dbh.db.insert(userModelTable).values(modelRow('openai', 'gpt-4o', { name: 'GPT-4o' }))
@@ -2186,7 +2216,9 @@ describe('ModelService.getNamesByUniqueIdsTx', () => {
         modelRow('openai', 'gpt-4o-mini', { id: uid2, name: 'GPT-4o mini' })
       ])
 
+    getPricingFetchedAtTx.mockClear()
     const result = modelService.getNamesByUniqueIdsTx(dbh.db, [uid1, uid2, 'openai::missing'])
+    expect(getPricingFetchedAtTx).not.toHaveBeenCalled()
 
     expect(result.get(uid1)).toBe('GPT-4o')
     expect(result.get(uid2)).toBe('GPT-4o mini')

@@ -8,13 +8,13 @@ import type { ModelWithStatus } from '@renderer/pages/settings/ProviderSettings/
 import { toast } from '@renderer/services/toast'
 import type { Model } from '@shared/data/types/model'
 import type { ApiKeyEntry, Provider } from '@shared/data/types/provider'
-import { classifyModelPricing } from '@shared/utils/modelPricingStatus'
 
 import { FreeTrialModelTag } from '../components/FreeTrialModelTag'
 import ModelTagsWithLabel from '../components/ModelTagsWithLabel'
 import { modelListClasses } from '../primitives/ProviderSettingsPrimitives'
 import { getModelOperationErrorMessage } from './errorMessage'
 import ModelCheckStatus from './ModelCheckStatus'
+import { classifyModelPricing } from './modelPricingStatus'
 
 interface ModelListItemProps {
   ref?: React.RefObject<HTMLDivElement>

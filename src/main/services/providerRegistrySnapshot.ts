@@ -30,4 +30,5 @@ export async function writeRegistryFetchMetadata(files: CatalogManifest['files']
     AbsoluteFilePathSchema.parse(path),
     JSON.stringify({ files, fetchedAt: new Date().toISOString() })
   )
+  providerRegistryService.invalidatePricingFetchedAtCache()
 }

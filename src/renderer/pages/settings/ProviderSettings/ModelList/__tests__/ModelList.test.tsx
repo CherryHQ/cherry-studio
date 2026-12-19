@@ -119,6 +119,43 @@ describe('useProviderModelList', () => {
     expect(result.current.sections.enabledSections.flatMap((section) => section.items)).toEqual([{ model: models[0] }])
   })
 
+  it('keeps Failed selected across an empty Free intersection', () => {
+    const paid = { ...models[0], pricing: { input: { perMillionTokens: 1 }, output: { perMillionTokens: 2 } } }
+    const free = {
+      ...models[1],
+      isEnabled: true,
+      pricing: { input: { perMillionTokens: 0 }, output: { perMillionTokens: 0 } }
+    }
+    useModelsMock.mockReturnValue({ models: [paid, free], isLoading: false, refetch: refetchModelsMock })
+    completedModelStatusesMock.mockReturnValue([
+      {
+        kind: 'failed',
+        model: paid,
+        status: 'failed',
+        checking: false,
+        keyResults: [
+          {
+            kind: 'failed',
+            credential: { kind: 'provider-auth', id: 'provider-auth', key: '' },
+            status: 'failed',
+            checking: false
+          }
+        ]
+      }
+    ])
+    const { result } = renderHook(() => useProviderModelList({ providerId: 'openai' }))
+    const visible = () => result.current.sections.enabledSections.flatMap((section) => section.items)
+    act(() => result.current.header.setSelectedFilter('failed'))
+    expect(visible()).toEqual([{ model: paid }])
+    act(() => result.current.header.setFreeOnly(true))
+    expect(result.current.header.selectedFilter).toBe('failed')
+    expect(result.current.header.failedModelCount).toBe(0)
+    expect(visible()).toEqual([])
+    act(() => result.current.header.setFreeOnly(false))
+    expect(result.current.header.selectedFilter).toBe('failed')
+    expect(visible()).toEqual([{ model: paid }])
+  })
+
   it('returns to all models when a rerun invalidates the failed filter', async () => {
     const failedStatus = {
       kind: 'failed',

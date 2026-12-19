@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { MODEL_CAPABILITY } from '@shared/data/types/model'
+import { ENDPOINT_TYPE, MODEL_CAPABILITY } from '@shared/data/types/model'
 
 import { classifyModelPricing } from '../modelPricingStatus'
 
@@ -49,6 +49,27 @@ describe('model pricing', () => {
       expect(classifyModelPricing({ ...model, pricing: { ...pricing, ...extra } }).status).toBe('paid')
     }
   })
+  it.each([MODEL_CAPABILITY.AUDIO_GENERATION, MODEL_CAPABILITY.VIDEO_GENERATION])(
+    'does not infer free %s from zero token rates',
+    (capability) => {
+      expect(classifyModelPricing({ ...model, capabilities: [capability] })).toMatchObject({
+        status: 'unknown',
+        isOfficialFree: false
+      })
+    }
+  )
+
+  it.each([ENDPOINT_TYPE.OPENAI_TEXT_TO_SPEECH, ENDPOINT_TYPE.OPENAI_AUDIO_TRANSCRIPTION])(
+    'requires explicit minute pricing for %s',
+    (endpoint) => {
+      const audio = { ...model, endpointTypes: [endpoint] }
+      expect(classifyModelPricing(audio).status).toBe('unknown')
+      expect(classifyModelPricing({ ...audio, pricing: { ...pricing, perMinute: { price: 0 } } }).isOfficialFree).toBe(
+        true
+      )
+    }
+  )
+
   it('requires an explicit image price for free image generation', () => {
     const image = { ...model, capabilities: [MODEL_CAPABILITY.IMAGE_GENERATION] }
     expect(classifyModelPricing(image).status).toBe('unknown')

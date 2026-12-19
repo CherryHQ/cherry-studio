@@ -19,6 +19,7 @@ import { isGenerateImageModel } from '@shared/utils/model'
 import { computeLanguageCost, createAiUsagePricingSnapshot } from '@shared/utils/usagePricing'
 
 import { mockMainLoggerService } from '../../../../../tests/__mocks__/MainLoggerService'
+import * as registryDataPaths from '../utils/registryDataPaths'
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Mocks
@@ -270,6 +271,26 @@ describe('ProviderRegistryService', () => {
     vi.clearAllMocks()
     clearServiceCache()
     MockMainDbServiceUtils.setDb(dbh.db)
+  })
+
+  it('reads pricing metadata once per snapshot until a successful refresh invalidates it', () => {
+    setupRegistryData()
+    const read = vi
+      .spyOn(registryDataPaths, 'readPricingFetchedAt')
+      .mockReturnValueOnce(null)
+      .mockReturnValue('2026-12-18T06:00:00.000Z')
+    try {
+      expect(providerRegistryService.getPricingFetchedAtTx()).toBeNull()
+      expect(providerRegistryService.getPricingFetchedAtTx()).toBeNull()
+      expect(read).toHaveBeenCalledTimes(1)
+      providerRegistryService.invalidatePricingFetchedAtCache()
+      expect(providerRegistryService.getPricingFetchedAtTx()).toBe('2026-12-18T06:00:00.000Z')
+      clearServiceCache()
+      providerRegistryService.getPricingFetchedAtTx()
+      expect(read).toHaveBeenCalledTimes(3)
+    } finally {
+      read.mockRestore()
+    }
   })
 
   it('uses the row default on the Gemini wire while catalog controls remain authoritative', () => {

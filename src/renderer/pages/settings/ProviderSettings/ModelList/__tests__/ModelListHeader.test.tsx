@@ -41,6 +41,7 @@ const baseProps = {
   freeModelCount: 2,
   typeCounts: emptyTypeCounts,
   failedModelCount: 0,
+  totalFailedModelCount: 0,
   groupsExpanded: true,
   onToggleGroupsExpanded: vi.fn()
 }
@@ -142,7 +143,9 @@ describe('ModelListHeader', () => {
     fireEvent.click(screen.getByRole('button', { name: 'settings.models.filter.label' }))
     expect(screen.queryByRole('tab', { name: 'settings.models.check.filter_failed' })).not.toBeInTheDocument()
 
-    rerender(<ModelListHeader {...baseProps} failedModelCount={2} />)
+    rerender(<ModelListHeader {...baseProps} failedModelCount={2} totalFailedModelCount={2} />)
     expect(screen.getByRole('tab', { name: 'settings.models.check.filter_failed' })).toBeInTheDocument()
+    rerender(<ModelListHeader {...baseProps} freeOnly totalFailedModelCount={2} />)
+    expect(screen.getByRole('tab', { name: 'settings.models.check.filter_failed' })).toHaveTextContent('0')
   })
 })

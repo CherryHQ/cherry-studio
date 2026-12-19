@@ -793,12 +793,16 @@ class ModelService {
    * capabilities while recognized models receive narrow metadata/reasoning
    * enrichment plus missing limits and pricing. Nothing is written back.
    */
-  private enrichRowsFromRegistryTx(tx: Pick<DbType, 'select'>, rows: UserModelRow[]): Model[] {
+  private enrichRowsFromRegistryTx(
+    tx: Pick<DbType, 'select'>,
+    rows: UserModelRow[],
+    { includePricingMetadata = true } = {}
+  ): Model[] {
     const providerContexts = providerService.getReasoningContextsByProviderIdsTx(
       tx,
       rows.map((row) => row.providerId)
     )
-    const catalogPricingFetchedAt = providerRegistryService.getPricingFetchedAtTx()
+    const catalogPricingFetchedAt = includePricingMetadata ? providerRegistryService.getPricingFetchedAtTx() : null
     const models = rows.flatMap((row) => {
       const providerContext = providerContexts.get(row.providerId)
       if (!providerContext) return []
@@ -980,7 +984,8 @@ class ModelService {
 
     for (const model of this.enrichRowsFromRegistryTx(
       tx,
-      rows.map((row) => row.model)
+      rows.map((row) => row.model),
+      { includePricingMetadata: false }
     )) {
       if (model.name) result.set(model.id, model.name)
     }

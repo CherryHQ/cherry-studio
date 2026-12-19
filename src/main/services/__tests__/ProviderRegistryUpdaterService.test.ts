@@ -186,7 +186,10 @@ describe('ProviderRegistryUpdaterService.check', () => {
     expect(writeMetadataMock).toHaveBeenCalledWith(
       expect.objectContaining({ 'models.json': 'v1', 'provider-models.json': 'v1' })
     )
-    expect(notifyDataChangeMock).toHaveBeenCalledWith([{ endpoint: '/models', kind: 'projection' }])
+    expect(notifyDataChangeMock).toHaveBeenCalledWith([
+      { endpoint: '/models', kind: 'projection' },
+      { endpoint: '/models/:uniqueModelId*' }
+    ])
   })
 
   it('commits a newer manifest revision even when model content is unchanged', async () => {
@@ -322,7 +325,29 @@ describe('ProviderRegistryUpdaterService.check', () => {
     )
     expect(writeSnapshotMock).not.toHaveBeenCalled()
     expect(writeMetadataMock).toHaveBeenCalledWith(files)
-    expect(notifyDataChangeMock).toHaveBeenCalledWith([{ endpoint: '/models', kind: 'projection' }])
+    expect(notifyDataChangeMock).toHaveBeenCalledWith([
+      { endpoint: '/models', kind: 'projection' },
+      { endpoint: '/models/:uniqueModelId*' }
+    ])
+  })
+
+  it('rejects changed files at the same healthy revision without refreshing timestamps', async () => {
+    readActiveManifestMock.mockReturnValue({
+      revision: 3,
+      files: { 'models.json': 'v2', 'provider-models.json': 'v2' }
+    })
+    getCatalogVersionMock.mockReturnValue('v2')
+    mockRemote({ revision: 3, dataVersion: 'v3' })
+
+    await service.check()
+
+    expect(netFetchMock).not.toHaveBeenCalledWith(
+      expect.stringMatching(/\/(provider-)?models\.json$/),
+      expect.anything()
+    )
+    expect(writeSnapshotMock).not.toHaveBeenCalled()
+    expect(writeMetadataMock).not.toHaveBeenCalled()
+    expect(notifyDataChangeMock).not.toHaveBeenCalled()
   })
 
   it('rejects revision 3 without refreshing timestamps when the healthy override is at revision 4', async () => {
@@ -511,7 +536,16 @@ describe('ProviderRegistryUpdaterService.check (real filesystem)', () => {
         return statSync(filePath).ino
       })
 
+      const previousFetch = sentinelTime.toISOString()
+      writeFileSync(
+        path.join(overrideRoot, 'fetch-meta.json'),
+        JSON.stringify({ files: versions, fetchedAt: previousFetch })
+      )
+      expect(realRegistryService.getPricingFetchedAtTx()).toBe(previousFetch)
       await updater.check()
+      const refreshed = realRegistryService.getPricingFetchedAtTx()
+      expect(refreshed).toBeTruthy()
+      expect(refreshed).not.toBe(previousFetch)
 
       snapshotFiles.forEach((filePath, index) => {
         const stats = statSync(filePath)

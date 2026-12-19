@@ -22,6 +22,7 @@ export interface ModelListHeaderProps {
   selectedFilter: ModelListFilter
   setSelectedFilter: (filter: ModelListFilter) => void
   typeCounts: ModelListCapabilityCounts
+  totalFailedModelCount: number
   failedModelCount: number
   groupsExpanded: boolean
   onToggleGroupsExpanded: () => void
@@ -41,6 +42,7 @@ const ModelListHeader: React.FC<ModelListHeaderProps> = ({
   selectedFilter,
   setSelectedFilter,
   typeCounts,
+  totalFailedModelCount,
   failedModelCount,
   groupsExpanded,
   onToggleGroupsExpanded,
@@ -171,7 +173,7 @@ const ModelListHeader: React.FC<ModelListHeaderProps> = ({
             onValueChange={(next) => setSelectedFilter(next as ModelListFilter)}
             counts={typeCounts}
             extraTabs={
-              failedModelCount > 0
+              totalFailedModelCount > 0 || selectedFilter === 'failed'
                 ? [
                     {
                       value: 'failed',

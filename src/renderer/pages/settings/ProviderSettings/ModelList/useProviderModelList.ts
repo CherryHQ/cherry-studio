@@ -37,6 +37,7 @@ export interface ProviderModelListHeaderSurface {
   selectedFilter: ModelListFilter
   setSelectedFilter: (filter: ModelListFilter) => void
   typeCounts: ModelListCapabilityCounts
+  totalFailedModelCount: number
   failedModelCount: number
 }
 
@@ -141,10 +142,10 @@ export function useProviderModelList({ providerId, disabled = false }: UseProvid
   )
 
   useEffect(() => {
-    if (selectedFilter === 'failed' && derivedState.failedModelCount === 0) {
+    if (selectedFilter === 'failed' && derivedState.totalFailedModelCount === 0) {
       setSelectedFilter('all')
     }
-  }, [derivedState.failedModelCount, selectedFilter])
+  }, [derivedState.totalFailedModelCount, selectedFilter])
 
   useEffect(() => {
     const validModelIds = new Set(models.map((model) => model.id))
@@ -303,6 +304,7 @@ export function useProviderModelList({ providerId, disabled = false }: UseProvid
     freeModelCount: derivedState.freeModelCount,
     setSelectedFilter,
     typeCounts: derivedState.capabilityModelCounts,
+    totalFailedModelCount: derivedState.totalFailedModelCount,
     failedModelCount: derivedState.failedModelCount
   }
 

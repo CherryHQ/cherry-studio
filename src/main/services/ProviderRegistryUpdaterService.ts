@@ -50,9 +50,13 @@ const SCHEMA_BY_FILE: Record<RemoteRegistryFileName, { parse: (data: unknown) =>
   'provider-models.json': ProviderModelListSchema
 }
 
-const REGISTRY_DATA_CHANGE_EFFECTS = [
+const METADATA_ONLY_DATA_CHANGE_EFFECTS = [
   { endpoint: '/models', kind: 'projection' },
-  { endpoint: '/models/:uniqueModelId*' },
+  { endpoint: '/models/:uniqueModelId*' }
+] satisfies DataApiDataChangeEffect[]
+
+const REGISTRY_DATA_CHANGE_EFFECTS = [
+  ...METADATA_ONLY_DATA_CHANGE_EFFECTS,
   { endpoint: '/providers/:providerId/preset' },
   { endpoint: '/providers/:providerId/models:resolve', kind: 'membership' },
   { endpoint: '/providers/:providerId/models/:modelId*/image-generation-support' }
@@ -117,7 +121,7 @@ export class ProviderRegistryUpdaterService extends BaseService {
         logger.warn('registry update: could not record fetch time', error as Error)
         if (current) return
       }
-      notifyDataApiDataChange(current ? [{ endpoint: '/models', kind: 'projection' }] : REGISTRY_DATA_CHANGE_EFFECTS)
+      notifyDataApiDataChange(current ? METADATA_ONLY_DATA_CHANGE_EFFECTS : REGISTRY_DATA_CHANGE_EFFECTS)
       if (current) return
       logger.info(`registry update: applied ${staged.map((s) => `${s.file}@${s.version}`).join(', ')}`)
     } catch (error) {
@@ -170,10 +174,15 @@ export class ProviderRegistryUpdaterService extends BaseService {
       activeManifest &&
       manifest.revision === activeManifest.revision &&
       providerRegistryService.getCatalogVersion('models.json') !== null &&
-      !hasOverrideFallback() &&
-      REMOTE_REGISTRY_FILES.every((file) => manifest.files[file] === activeManifest.files[file])
+      !hasOverrideFallback()
     ) {
-      return { staged: null, manifest, manifestBody }
+      if (REMOTE_REGISTRY_FILES.every((file) => manifest.files[file] === activeManifest.files[file])) {
+        return { staged: null, manifest, manifestBody }
+      }
+      logger.warn(
+        `registry update: remote revision ${manifest.revision} matches active revision but file versions differ, skipping`
+      )
+      return null
     }
 
     const staged: StagedFile[] = []

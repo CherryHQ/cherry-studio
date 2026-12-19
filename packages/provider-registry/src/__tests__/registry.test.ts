@@ -196,6 +196,16 @@ describe('portable registry', () => {
     expect(registry.findOverride('cherryin', 'qwen/qwen3.5-9b')?.modelId).toBe('qwen3-5-9b')
   })
 
+  it('keeps OpenRouter zero prices on the exact API variant', () => {
+    const registry = createRegistry(bundledCatalog)
+    const id = 'meta/muse-ember-1.1'
+    expect(registry.findOverride('openrouter', id)).toMatchObject({ modelId: 'muse-ember-1-1', pricing: undefined })
+    expect(registry.findOverride('openrouter', id + ':free')?.pricing).toMatchObject({
+      input: { perMillionTokens: 0 },
+      output: { perMillionTokens: 0 }
+    })
+  })
+
   it('keeps CherryIN free prices on the exact free IDs', () => {
     const registry = createRegistry(bundledCatalog)
     const free = registry.findOverride('cherryin', 'deepseek/deepseek-v3.2(free)')
