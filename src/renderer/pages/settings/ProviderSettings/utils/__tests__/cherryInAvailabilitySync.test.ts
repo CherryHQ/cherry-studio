@@ -211,7 +211,96 @@ describe('cherryInAvailabilityService.createConnectionFingerprint', () => {
   })
 })
 
+describe('cherryInAvailabilityService.readValid connection fingerprint', () => {
+  it('rejects summaries recorded under a different connection', () => {
+    const model = cherryInModel()
+    const before = {
+      id: 'cherryin',
+      endpointConfigs: { 'openai-chat': { baseUrl: 'https://old.example' } },
+      settings: {},
+      authType: 'api-key'
+    } as unknown as Provider
+    const after = {
+      ...before,
+      endpointConfigs: { 'openai-chat': { baseUrl: 'https://repaired.example' } }
+    } as unknown as Provider
+    cherryInAvailabilityService.write({
+      modelId: model.id,
+      providerId: model.providerId,
+      kind: 'failed',
+      checkedAt: Date.now(),
+      fingerprint: cherryInAvailabilityService.createModelFingerprint(model),
+      connectionFingerprint: cherryInAvailabilityService.createConnectionFingerprint(before)
+    })
+
+    expect(cherryInAvailabilityService.readValid(model, before)?.kind).toBe('failed')
+    expect(cherryInAvailabilityService.readValid(model, after)).toBeUndefined()
+    // Without a provider to compare against, the model fingerprint decides.
+    expect(cherryInAvailabilityService.readValid(model)?.kind).toBe('failed')
+  })
+
+  it('fingerprints only user-owned endpoint fields, in sorted order', () => {
+    const resolved = {
+      id: 'cherryin',
+      endpointConfigs: {
+        'google-generative': { baseUrl: 'https://g.example', adapterFamily: 'google' },
+        'openai-chat': { baseUrl: 'https://a.example', modelsApiUrls: { default: 'https://m.example' } }
+      },
+      settings: {},
+      authType: 'api-key'
+    } as unknown as Provider
+    const registryTrimmed = {
+      id: 'cherryin',
+      endpointConfigs: {
+        'openai-chat': { baseUrl: 'https://a.example' },
+        'google-generative': { baseUrl: 'https://g.example' }
+      },
+      settings: {},
+      authType: 'api-key'
+    } as unknown as Provider
+
+    expect(cherryInAvailabilityService.createConnectionFingerprint(resolved)).toBe(
+      cherryInAvailabilityService.createConnectionFingerprint(registryTrimmed)
+    )
+  })
+
+  it('sync captures the probe connection so later edits invalidate on read', () => {
+    const model = cherryInModel()
+    const provider = {
+      id: 'cherryin',
+      endpointConfigs: { 'openai-chat': { baseUrl: 'https://old.example' } },
+      settings: {},
+      authType: 'api-key'
+    } as unknown as Provider
+    syncCherryInAvailability(failedStatus(model, { name: 'Error', message: 'boom', stack: null }), provider, {
+      allEnabledCredentialsChecked: true
+    })
+
+    expect(getCherryInFallbackStatus(model, provider)?.kind).toBe('failed')
+    const edited = {
+      ...provider,
+      endpointConfigs: { 'openai-chat': { baseUrl: 'https://new.example' } }
+    } as unknown as Provider
+    expect(getCherryInFallbackStatus(model, edited)).toBeUndefined()
+  })
+})
+
 describe('cherryInAvailabilityService.createModelFingerprint', () => {
+  it('invalidates when supportsChat, custom parameters or parameter support change', () => {
+    const model = cherryInModel()
+    const base = cherryInAvailabilityService.createModelFingerprint(model)
+    expect(cherryInAvailabilityService.createModelFingerprint({ ...model, supportsChat: false })).not.toBe(base)
+    expect(
+      cherryInAvailabilityService.createModelFingerprint({
+        ...model,
+        customParameters: [{ name: 'x', type: 'string', value: 'y' }]
+      })
+    ).not.toBe(base)
+    expect(
+      cherryInAvailabilityService.createModelFingerprint({ ...model, parameterSupport: { frequencyPenalty: true } })
+    ).not.toBe(base)
+  })
+
   it('invalidates when supportsStreaming changes', () => {
     const model = cherryInModel()
     const streaming = cherryInAvailabilityService.createModelFingerprint(model)

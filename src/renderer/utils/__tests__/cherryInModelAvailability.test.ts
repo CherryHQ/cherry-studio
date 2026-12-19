@@ -120,6 +120,113 @@ describe('classifyCherryInUnavailable', () => {
     expect(classifyCherryInUnavailable({ errorText: '403 forbidden', status: 403 })).toBe('unknown')
   })
 
+  it('lets structured server and rate-limit evidence outrank retirement prose', () => {
+    // Shared-taxonomy precedence: 5xx/429 categorization is decided before
+    // deprecated wording, so prose mentioning the model cannot reclassify a
+    // transient provider failure as a retirement.
+    expect(
+      classifyCherryInUnavailable({
+        errorText: '503 model is no longer available',
+        status: 503,
+        providerErrorCategory: 'server'
+      })
+    ).toBe('temporary')
+    expect(
+      classifyCherryInUnavailable({
+        errorText: '429 model has been removed from rotation',
+        status: 429,
+        providerErrorCategory: 'rate_limit'
+      })
+    ).toBe('temporary')
+    expect(
+      classifyCherryInUnavailable({
+        errorText: '503 model has been retired',
+        status: 503,
+        providerErrorCategory: 'server'
+      })
+    ).toBe('temporary')
+  })
+
+  it('keeps quota evidence ahead of retirement prose', () => {
+    expect(
+      classifyCherryInUnavailable({
+        errorText: 'free quota exhausted for the retired model tier',
+        status: 402,
+        providerErrorCategory: 'quota'
+      })
+    ).toBe('free_tier_changed')
+  })
+
+  it('requires the model as the subject of retirement wording', () => {
+    expect(
+      classifyCherryInUnavailable({
+        errorText: 'top_p has been retired for this model',
+        status: 400,
+        providerErrorCategory: 'bad_request'
+      })
+    ).toBe('unknown')
+    expect(
+      classifyCherryInUnavailable({
+        errorText: 'key has been retired',
+        status: 400,
+        providerErrorCategory: 'bad_request'
+      })
+    ).toBe('unknown')
+    expect(classifyCherryInUnavailable({ errorText: 'this model has been retired' })).toBe('retired')
+    expect(classifyCherryInUnavailable({ errorText: 'model step-3 is discontinued' })).toBe('retired')
+  })
+
+  it('does not read negated lifecycle wording as retirement', () => {
+    expect(classifyCherryInUnavailable({ errorText: 'model is not retired' })).toBe('unknown')
+    expect(classifyCherryInUnavailable({ errorText: 'these models are not deprecated' })).toBe('unknown')
+    expect(
+      classifyCherryInUnavailable({
+        errorText: 'model is not discontinued; temporarily overloaded',
+        providerErrorCategory: 'server'
+      })
+    ).toBe('temporary')
+  })
+
+  it('keeps scoped availability variants unknown', () => {
+    expect(classifyCherryInUnavailable({ errorText: 'model x is no longer available from the free tier' })).toBe(
+      'unknown'
+    )
+    expect(classifyCherryInUnavailable({ errorText: 'model x is no longer available for free users' })).toBe('unknown')
+    expect(classifyCherryInUnavailable({ errorText: 'model x is no longer available on the free plan' })).toBe(
+      'unknown'
+    )
+    // An independent unscoped retirement statement in the same message counts.
+    expect(
+      classifyCherryInUnavailable({
+        errorText: 'model x is no longer available to new users. model x has been retired'
+      })
+    ).toBe('retired')
+  })
+
+  it('does not treat negated or incidental free wording as a free-tier signal', () => {
+    expect(
+      classifyCherryInUnavailable({
+        errorText: '402 non-free quota exhausted',
+        status: 402,
+        providerErrorCategory: 'quota'
+      })
+    ).toBe('unknown')
+    expect(
+      classifyCherryInUnavailable({
+        errorText: '402 freedom plan quota exhausted',
+        status: 402,
+        providerErrorCategory: 'quota'
+      })
+    ).toBe('unknown')
+    expect(
+      classifyCherryInUnavailable({
+        errorText: '402 free_tier quota exhausted',
+        status: 402,
+        providerErrorCategory: 'quota'
+      })
+    ).toBe('free_tier_changed')
+  })
+
   it('labels unknown states as unknown rather than guessing', () => {
     expect(classifyCherryInUnavailable({})).toBe('unknown')
     expect(classifyCherryInUnavailable({ errorText: 'something unexpected happened' })).toBe('unknown')

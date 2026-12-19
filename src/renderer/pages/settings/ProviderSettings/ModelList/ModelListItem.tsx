@@ -85,8 +85,16 @@ const ModelListItem: React.FC<ModelListItemProps> = ({
   // disables the row in the selector. Prefer the persistent summary then.
   const volatileIsIncompleteFailure =
     modelStatus?.kind === 'failed' && modelStatus.allEnabledCredentialsChecked === false
+  // A skipped row ran no probe, so it carries no evidence that could
+  // supersede a prior complete failure: the persistent summary still backs
+  // the row (and the selector) instead of the skipped state hiding it. A
+  // metadata-deprecated skipped row keeps its skipped status — ModelCheckStatus
+  // renders the retired explanation from metadata alongside the skip reason.
+  const volatileIsSkippedWithoutMetadata = modelStatus?.kind === 'skipped' && model.isDeprecated !== true
   const effectiveModelStatus: ModelWithStatus | undefined =
-    (volatileIsIncompleteFailure && fallbackStatus ? fallbackStatus : modelStatus) ??
+    ((volatileIsIncompleteFailure || volatileIsSkippedWithoutMetadata) && fallbackStatus
+      ? fallbackStatus
+      : modelStatus) ??
     (isCherryInTarget && model.isDeprecated === true
       ? {
           kind: 'failed',
@@ -105,10 +113,16 @@ const ModelListItem: React.FC<ModelListItemProps> = ({
     effectiveModelStatus.kind === 'failed' &&
     effectiveModelStatus.allEnabledCredentialsChecked !== false &&
     isModelCompletelyFailed(effectiveModelStatus)
-  // Skipped rows preserve their skipped state (no probe ran) and never earn the
-  // badge. Deprecated CherryIN rows are unavailable by metadata even before a
-  // probe; failed rows only when every credential failed.
-  const isCherryInUnavailable = isCherryInTarget && (model.isDeprecated === true || isCherryInFailedStatus)
+  // Skipped rows preserve their skipped state (no probe ran) and never earn
+  // the badge from probe evidence. Deprecated CherryIN rows are unavailable
+  // by metadata even before a probe; failed rows only when every credential
+  // failed. While a recheck is in flight the prior completed failure still
+  // backs the badge until a completed probe supersedes it.
+  const isCherryInUnavailable =
+    isCherryInTarget &&
+    (model.isDeprecated === true ||
+      isCherryInFailedStatus ||
+      (effectiveModelStatus?.kind === 'checking' && fallbackStatus != null))
 
   return (
     <ModelListRow ref={ref} model={model}>

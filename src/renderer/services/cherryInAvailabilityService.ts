@@ -23,9 +23,32 @@ export interface CherryInAvailabilitySummary {
   kind: 'failed' | 'ok'
   checkedAt: number
   fingerprint: string
+  /**
+   * Connection fingerprint captured when the probe ran. Validated on read
+   * (when the caller supplies the current provider) so an endpoint/header/
+   * auth edit made while Settings for this provider was unmounted still
+   * invalidates the summary — in-memory `clearForProvider` alone only fires
+   * while a Settings hook is mounted to observe the change.
+   */
+  connectionFingerprint?: string
   errorText?: string
   status?: number
   providerErrorCategory?: string
+}
+
+/** Structural view of the provider fields that decide what a probe hits. */
+export interface CherryInConnectionFingerprintInput {
+  endpointConfigs?: Provider['endpointConfigs']
+  defaultChatEndpoint?: Provider['defaultChatEndpoint']
+  authType?: Provider['authType']
+  authMethods?: Provider['authMethods']
+  fastMode?: Provider['fastMode']
+  settings?: {
+    extraHeaders?: Provider['settings']['extraHeaders']
+    apiVersion?: Provider['settings']['apiVersion']
+    timeout?: Provider['settings']['timeout']
+    isAuthed?: Provider['settings']['isAuthed']
+  }
 }
 
 const keyFor = (modelId: UniqueModelId) => `cherryin-model-availability.${modelId}`
@@ -44,7 +67,14 @@ class CherryInAvailabilityService {
       endpointTypes: model.endpointTypes ?? [],
       // The request pipeline selects streaming vs non-streaming paths from this
       // flag, so a change must invalidate prior availability evidence.
-      supportsStreaming: model.supportsStreaming ?? null
+      supportsStreaming: model.supportsStreaming ?? null,
+      // Chat eligibility and Fast transport decide whether/how a probe or a
+      // request is dispatched at all; custom parameters ride along on real
+      // requests, so editing any of them invalidates prior evidence.
+      supportsChat: model.supportsChat ?? null,
+      supportsFastMode: model.supportsFastMode ?? null,
+      customParameters: model.customParameters ?? null,
+      parameterSupport: model.parameterSupport ?? null
     })
   }
 
@@ -53,14 +83,30 @@ class CherryInAvailabilityService {
    * endpoint override (primary, Anthropic, secondary Google/image drafts) plus
    * custom headers and the API version — all of which change what a probe or a
    * request actually hits. Credential identity/enabled state is tracked
-   * separately via `credentialChangeVersion`.
+   * separately via `credentialChangeVersion`. Only the user-owned endpoint
+   * fields (`baseUrl`, `dialect`) are hashed, in sorted endpoint order, so
+   * the same provider read through different runtime merges fingerprints
+   * identically (a summary written from Settings must validate in the
+   * selector).
    */
-  createConnectionFingerprint(provider: Provider | undefined): string {
+  createConnectionFingerprint(provider: CherryInConnectionFingerprintInput | Provider | null | undefined): string {
+    const endpointOverrides = provider?.endpointConfigs
+      ? Object.entries(provider.endpointConfigs)
+          .sort(([a], [b]) => a.localeCompare(b))
+          .map(([endpointType, config]) => [
+            endpointType,
+            { baseUrl: config?.baseUrl ?? null, dialect: config?.dialect ?? null }
+          ])
+      : null
     return JSON.stringify({
-      endpointConfigs: provider?.endpointConfigs ?? null,
+      endpointOverrides,
       extraHeaders: provider?.settings?.extraHeaders ?? null,
       apiVersion: provider?.settings?.apiVersion ?? null,
+      timeout: provider?.settings?.timeout ?? null,
+      isAuthed: provider?.settings?.isAuthed ?? null,
       authType: provider?.authType ?? null,
+      authMethods: provider?.authMethods ?? null,
+      fastMode: provider?.fastMode ?? null,
       // Models without explicit endpoint types resolve through the provider
       // default, so switching it changes what a probe or request actually hits.
       defaultChatEndpoint: provider?.defaultChatEndpoint ?? null
@@ -93,11 +139,25 @@ class CherryInAvailabilityService {
     }
   }
 
-  readValid(model: Model): CherryInAvailabilitySummary | undefined {
+  readValid(
+    model: Model,
+    provider?: CherryInConnectionFingerprintInput | Provider | null
+  ): CherryInAvailabilitySummary | undefined {
     const summary = this.read(model.id)
     if (!summary) return undefined
     if (summary.providerId !== model.providerId) return undefined
     if (summary.fingerprint !== this.createModelFingerprint(model)) return undefined
+    // Summaries recorded with a connection fingerprint are only valid for
+    // that connection: an endpoint/header/auth edit made while no Settings
+    // hook was mounted to clear them still invalidates on read. Summaries
+    // without one (older callers) keep the model-fingerprint-only check.
+    if (
+      provider &&
+      summary.connectionFingerprint != null &&
+      summary.connectionFingerprint !== this.createConnectionFingerprint(provider)
+    ) {
+      return undefined
+    }
     return summary
   }
 }

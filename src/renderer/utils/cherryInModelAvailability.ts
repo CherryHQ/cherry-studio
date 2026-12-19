@@ -49,21 +49,35 @@ export function isCherryInModelTarget(
   return isCherryInProviderRecord(provider)
 }
 
+/**
+ * Strip clauses that cannot evidence retirement before signal matching:
+ * - Scoped availability ("is no longer available to/for/on/from new/free
+ *   users") describes access limits, not removal: the provider response for
+ *   such wording says the models "are not deprecated". Only the scoped
+ *   clause is dropped, so an independent unscoped statement can still count.
+ * - Negated lifecycle words ("is not retired", "are not deprecated") must
+ *   never read as their affirmative counterparts.
+ */
+function stripNonRetirementClauses(msg: string): string {
+  return msg
+    .replace(/\bno\s+longer\s+(?:available|supported|exists)\s+(?:to|for|in|on|among|within|from|by)\b[^;.\n]*/g, '')
+    .replace(
+      /\b(?:is|are|was|were|has\s+been|have\s+been|will\s+be)\s+(?:not|never)\s+(?:retired|deprecated|discontinued|sunset|decommissioned|removed)\b/g,
+      ''
+    )
+    .replace(/\b(?:not|never)\s+(?:retired|deprecated|discontinued|sunset|decommissioned|removed)\b/g, '')
+}
+
 function hasRetiredSignal(text: string): boolean {
-  const msg = text.toLowerCase()
+  const msg = stripNonRetirementClauses(text.toLowerCase())
+  // Retirement wording must name the model as its subject. An unconditional
+  // substring (the previous `includes('retired')`) misfires on parameter
+  // lifecycle errors such as "top_p has been retired for this model" and on
+  // unrelated subjects ("key has been retired"). A bare `deprecated` has the
+  // same problem for parameter deprecations, so require the model-specific
+  // phrase — the same guard the shared `deprecated` taxonomy applies.
   if (
-    msg.includes('retired') ||
-    msg.includes('sunset') ||
-    msg.includes('decommission') ||
-    msg.includes('discontinued')
-  ) {
-    return true
-  }
-  // A bare `deprecated` also matches parameter deprecations (e.g. "top_p is
-  // deprecated for this model"), so require a model-specific phrase — the same
-  // guard the shared `deprecated` taxonomy applies.
-  if (
-    /\bmodel(?:\s+(?:`[^`\r\n]+`|'[^'\r\n]+'|"[^"\r\n]+"|[^\s`'",;]+))?\s+(?:has\s+been|have\s+been|is|are|was|will\s+be)\s+deprecated\b/.test(
+    /\bmodel(?:\s+(?:`[^`\r\n]+`|'[^'\r\n]+'|"[^"\r\n]+"|[^\s`'",;]+))?\s+(?:has\s+been|have\s+been|is|are|was|were|will\s+be)\s+(?:retired|deprecated|discontinued|sunset|decommissioned)\b/.test(
       msg
     )
   ) {
@@ -73,20 +87,19 @@ function hasRetiredSignal(text: string): boolean {
   // A free `model` + `no longer supported` check misfires on parameter errors
   // such as "top_p is no longer supported for this model" (bad_request): there
   // the model phrase trails the parameter complaint instead of leading it.
-  // Scoped availability (e.g. "is no longer available to new users") describes
-  // access limits, not retirement: the provider response for such wording says
-  // the models "are not deprecated". Keep those unknown rather than guessed.
-  if (/\bno\s+longer\s+(?:available|supported|exists)\s+(?:to|for|in|on|among|within)\b/.test(msg)) {
-    return false
-  }
   return /\bmodel(?:\s+(?:`[^`\r\n]+`|'[^'\r\n]+'|"[^"\r\n]+"|[^\s`'",;]+))?\s+(?:has\s+been\s+removed|have\s+been\s+removed|is\s+no\s+longer\s+(?:available|supported)|are\s+no\s+longer\s+(?:available|supported)|was\s+removed|were\s+removed|has\s+been\s+discontinued|is\s+discontinued|no\s+longer\s+exists)\b/.test(
     msg
   )
 }
 
 function hasFreeTierSignal(text: string): boolean {
-  const msg = text.toLowerCase()
-  return msg.includes('free') || msg.includes('trial')
+  const msg = text
+    .toLowerCase()
+    .replace(/\b(?:not|never|non[-\s]|no\s+)(?:free|trial)\b/g, '')
+    .replace(/\bnon[-\s]?(?:free|trial)\b/g, '')
+  // Word-ish match: "free-tier"/":free"/"free_tier" count, but "freedom" or
+  // "freelance" in an unrelated quota message must not earn the claim.
+  return /free(?![a-z])/.test(msg) || /trial(?![a-z])/.test(msg)
 }
 
 /**
@@ -102,8 +115,16 @@ function hasFreeTierSignal(text: string): boolean {
  *   provider demonstrably answered. Network/stream/proxy/auth failures stay
  *   unknown because reachability or ownership cannot be proven from text alone.
  *
+ * Structured evidence outranks free-text signals, mirroring the shared
+ * taxonomy's own precedence (5xx first, quota before deprecated): a 503 that
+ * mentions a model stays `temporary`, and a quota failure stays quota-shaped,
+ * even when the prose also contains retirement-like wording. Text retirement
+ * signals only decide the remaining categories.
+ *
  * There is deliberately no `unsupported` reason: skipped probes never enter
- * unavailable guidance, so no production evidence can earn one.
+ * unavailable guidance on probe evidence alone, so no production evidence can
+ * earn one. (Metadata-deprecated rows show the retired explanation even when
+ * their probe was skipped, because deprecation needs no probe.)
  */
 export function classifyCherryInUnavailable(input: CherryInUnavailableInput): CherryInUnavailableReason {
   if (input.isDeprecated || input.hasReplaceWith) return 'retired'
@@ -115,13 +136,13 @@ export function classifyCherryInUnavailable(input: CherryInUnavailableInput): Ch
       : classifyErrorCategory({ text, status: input.status })
 
   if (category === 'deprecated') return 'retired'
-  if (hasRetiredSignal(text)) return 'retired'
-  if (category === 'quota') {
-    return hasFreeTierSignal(text) ? 'free_tier_changed' : 'unknown'
-  }
   if (category === 'server' || category === 'rate_limit') {
     return 'temporary'
   }
+  if (category === 'quota') {
+    return hasFreeTierSignal(text) ? 'free_tier_changed' : 'unknown'
+  }
+  if (hasRetiredSignal(text)) return 'retired'
   return 'unknown'
 }
 

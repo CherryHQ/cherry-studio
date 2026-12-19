@@ -118,7 +118,7 @@ const ModelListSections: React.FC<ModelListSectionsProps> = ({
     const latest = new Map<string, { kind: 'failed' | 'ok'; checkedAt: number }>()
     for (const model of catalog) {
       if (!isCherryInModelTarget(model, provider)) continue
-      const summary = cherryInAvailabilityService.readValid(model)
+      const summary = cherryInAvailabilityService.readValid(model, provider)
       if (summary) latest.set(model.id, { kind: summary.kind, checkedAt: summary.checkedAt })
     }
     const reconcileVolatile = (status: ModelWithStatus) => {

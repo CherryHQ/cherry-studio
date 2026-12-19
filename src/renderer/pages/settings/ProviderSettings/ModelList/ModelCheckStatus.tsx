@@ -62,10 +62,10 @@ function CherryInUnavailableBlock({
     const ids = new Set(failedModelIds ?? [])
     for (const candidate of providerModels) {
       if (candidate.id === result.model.id) continue
-      if (cherryInAvailabilityService.readValid(candidate)?.kind === 'failed') ids.add(candidate.id)
+      if (cherryInAvailabilityService.readValid(candidate, provider)?.kind === 'failed') ids.add(candidate.id)
     }
     return ids
-  }, [failedModelIds, providerModels, result.model.id])
+  }, [failedModelIds, provider, providerModels, result.model.id])
   const explanation = useMemo(() => {
     const firstFailed =
       result.kind === 'failed'
@@ -165,18 +165,21 @@ export default function ModelCheckStatus({
   const failedCount = result.keyResults.filter((key) => key.status === HealthStatus.FAILED).length
   const passedCount = result.keyResults.filter((key) => key.status === HealthStatus.SUCCESS).length
   const partial = failedCount > 0 && passedCount > 0
-  // Skipped rows never show unavailable guidance (no probe ran). Partial
-  // successes stay selectable; only completely failed rows do. A single-key
-  // failure while other keys are enabled is key-specific evidence, not
-  // model-wide: ordinary requests fall back across enabled keys. Deprecation
-  // is metadata, independent of credential coverage: a single-key pass must
-  // not suppress the retired explanation for a deprecated row.
+  // Skipped rows never show unavailable guidance on probe evidence (no probe
+  // ran). Partial successes stay selectable; only completely failed rows do.
+  // A single-key failure while other keys are enabled is key-specific
+  // evidence, not model-wide: ordinary requests fall back across enabled
+  // keys. Deprecation is metadata, independent of probes and credential
+  // coverage: a deprecated row shows the retired explanation even after a
+  // single-key pass or a skipped probe (no timestamp then — nothing ran).
   const isCherryInFailed =
     isCherryInModelTarget(result.model, provider) &&
-    result.kind !== 'skipped' &&
     result.kind !== 'checking' &&
     (result.model.isDeprecated === true ||
-      (result.allEnabledCredentialsChecked !== false && result.kind === 'failed' && isModelCompletelyFailed(result)))
+      (result.kind !== 'skipped' &&
+        result.allEnabledCredentialsChecked !== false &&
+        result.kind === 'failed' &&
+        isModelCompletelyFailed(result)))
 
   if (result.kind === 'checking') {
     return (

@@ -427,6 +427,52 @@ describe('ModelCheckStatus', () => {
     mockUseModels.models = []
   })
 
+  it('shows the retired explanation for a deprecated model whose probe was skipped', async () => {
+    const user = userEvent.setup()
+    const deprecatedModel: Model = {
+      id: 'cherryin::image-model',
+      providerId: 'cherryin',
+      apiModelId: 'image-model',
+      name: 'Image Model',
+      capabilities: [],
+      supportsStreaming: true,
+      isEnabled: true,
+      isHidden: false,
+      isDeprecated: true
+    }
+    mockUseModels.models = [deprecatedModel]
+    render(
+      <div data-testid="model-row">
+        <ModelCheckStatus
+          result={{
+            kind: 'skipped',
+            model: deprecatedModel,
+            status: HealthStatus.NOT_CHECKED,
+            checking: false,
+            keyResults: [],
+            skipReason: { kind: 'generation_cost', output: 'image' }
+          }}
+          apiKeyEntries={[]}
+          savingKeyId={null}
+          onToggleKey={vi.fn(async () => undefined)}
+          provider={{ id: 'cherryin' } as never}
+        />
+      </div>
+    )
+
+    await user.click(screen.getByRole('button', { name: 'Image Model: Skipped' }))
+
+    // Deprecation is metadata-backed, so the explanation (without a
+    // last-checked timestamp — no probe ran) appears alongside the skip text.
+    expect(await screen.findByText('This model is currently unavailable')).toBeInTheDocument()
+    expect(screen.getByText('Retired by the provider.')).toBeInTheDocument()
+    expect(screen.queryByText(/Last checked /)).not.toBeInTheDocument()
+    expect(
+      screen.getByText('Checking this model would generate an image and consume quota, so it is skipped by default.')
+    ).toBeInTheDocument()
+    mockUseModels.models = []
+  })
+
   it('does not mark single-key failures as unavailable when other keys were not checked', async () => {
     const user = userEvent.setup()
     const cherryInModel: Model = {

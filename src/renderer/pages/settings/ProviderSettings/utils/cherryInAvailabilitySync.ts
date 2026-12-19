@@ -1,7 +1,10 @@
 import type { ModelWithStatus } from '@renderer/pages/settings/ProviderSettings/types/healthCheck'
 import { HealthStatus } from '@renderer/pages/settings/ProviderSettings/types/healthCheck'
 import { isModelCompletelyFailed } from '@renderer/pages/settings/ProviderSettings/utils/healthCheck'
-import { cherryInAvailabilityService } from '@renderer/services/cherryInAvailabilityService'
+import {
+  cherryInAvailabilityService,
+  type CherryInConnectionFingerprintInput
+} from '@renderer/services/cherryInAvailabilityService'
 import { healthCheckErrorToDisplayString } from '@renderer/services/modelHealthCheck'
 import {
   getCherryInStructuredStatus,
@@ -20,6 +23,8 @@ export interface CherryInAvailabilitySyncOptions {
    * always proves availability, so it is recorded regardless of coverage.
    */
   allEnabledCredentialsChecked?: boolean
+  /** Connection fingerprint captured by the caller; defaults to the provider's. */
+  connectionFingerprint?: string
 }
 
 /**
@@ -32,7 +37,7 @@ export interface CherryInAvailabilitySyncOptions {
  */
 export function syncCherryInAvailability(
   status: ModelWithStatus,
-  provider?: Pick<Provider, 'id' | 'presetProviderId'> | null,
+  provider?: (Pick<Provider, 'id' | 'presetProviderId'> & CherryInConnectionFingerprintInput) | Provider | null,
   options?: CherryInAvailabilitySyncOptions
 ): void {
   if (!isCherryInModelTarget(status.model, provider)) return
@@ -41,13 +46,19 @@ export function syncCherryInAvailability(
   }
   const checkedAt = status.checkedAt ?? Date.now()
   const fingerprint = cherryInAvailabilityService.createModelFingerprint(status.model)
+  // Capture the connection the probe ran under so later reads can reject
+  // evidence recorded before an endpoint/header/auth edit, even when that
+  // edit happened while no Settings hook was mounted to clear summaries.
+  const connectionFingerprint =
+    options?.connectionFingerprint ?? cherryInAvailabilityService.createConnectionFingerprint(provider ?? undefined)
   if (status.kind === 'ok' || !isModelCompletelyFailed(status)) {
     cherryInAvailabilityService.write({
       modelId: status.model.id,
       providerId: status.model.providerId,
       kind: 'ok',
       checkedAt,
-      fingerprint
+      fingerprint,
+      connectionFingerprint
     })
     return
   }
@@ -67,6 +78,7 @@ export function syncCherryInAvailability(
     kind: 'failed',
     checkedAt,
     fingerprint,
+    connectionFingerprint,
     errorText,
     status: statusCode,
     providerErrorCategory
@@ -83,10 +95,10 @@ export function syncCherryInAvailability(
  */
 export function getCherryInFallbackStatus(
   model: Model,
-  provider?: Pick<Provider, 'id' | 'presetProviderId'> | null
+  provider?: (Pick<Provider, 'id' | 'presetProviderId'> & CherryInConnectionFingerprintInput) | Provider | null
 ): ModelWithStatus | undefined {
   if (!isCherryInModelTarget(model, provider)) return undefined
-  const summary = cherryInAvailabilityService.readValid(model)
+  const summary = cherryInAvailabilityService.readValid(model, provider ?? undefined)
   if (!summary || summary.kind !== 'failed') return undefined
   // Preserve the summary's structured evidence so the popover classifies the
   // same way as the selector: the aggregate display text alone loses the HTTP

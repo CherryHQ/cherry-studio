@@ -12,10 +12,10 @@ CherryIN 曾将 `stepfun/step-3.5-flash:free` 作为免费模型提供。在 Che
 
 不可用的 CherryIN 模型保持可见，但绝不以可选状态呈现，并附带基于证据的状态解释：
 
-- `src/renderer/utils/cherryInModelAvailability.ts` 通过 `classifyErrorCategory`，依据健康检查证据将状态分类为 `retired`、`free_tier_changed`、`temporary` 或 `unknown`。只有显式信号才给出具体原因：retired 需要已弃用或已替代（`replaceWith`）元数据、deprecated 分类或明确的 retired/sunset/discontinued 文案；free-tier 变化需要配额加 free/trial 信号；temporary 需要服务端（含 5xx）或限流证据并保留结构化状态/分类（因此携带 "model unavailable" 的 503 仍为 temporary，而非 retired）。被跳过的探测从不进入不可用指引且保持跳过状态，因此有意不存在 `unsupported` 原因，其余一律为 `unknown`，绝不猜测。
+- `src/renderer/utils/cherryInModelAvailability.ts` 通过 `classifyErrorCategory`，依据健康检查证据将状态分类为 `retired`、`free_tier_changed`、`temporary` 或 `unknown`。只有显式信号才给出具体原因：retired 需要已弃用或已替代（`replaceWith`）元数据、deprecated 分类或以模型为主语的明确 retired/sunset/discontinued 文案（参数生命周期表述如 "top_p has been retired for this model"、否定表述如 "is not retired"、以及 "no longer available to new users" 这类范围受限的可用性表述均保持 unknown）；free-tier 变化需要配额加 free/trial 信号（被否定或偶然出现的 "free" 不计入）；temporary 需要服务端（含 5xx）或限流证据并保留结构化状态/分类。结构化证据优先于文本中的退休类表述（与共享分类法自身的优先级一致），因此携带 "model unavailable" 或任何退休类措辞的 503 仍为 temporary，而非 retired。被跳过的探测在证据层面从不进入不可用指引且保持跳过状态，因此有意不存在 `unsupported` 原因；元数据已弃用的行是例外，其探测被跳过时仍展示 retired 解释。其余一律为 `unknown`，绝不猜测。
 - `findCompatibleCherryInAlternatives()` 推荐最多三个同提供商、已启用、未隐藏、未弃用且操作类型一致（embedding 与 rerank、图像/视频/音频/STT 与对话需严格区分，而非仅对话/非对话二分）的模型，免费模型优先，并排除不可用行与所有完全失败的行。该函数只做推荐，从不自动替换用户已保存的配置。
-- 服务商设置页在模型行展示 `Unavailable` 徽标（跳过的行保持跳过状态，永不打标；部分成功的行保持可选），并在健康检查浮层中给出简明原因、上次检查时间（`ModelWithStatus.checkedAt`，未实际探测时省略）、第三方免费可用性可能变化的声明、最多三个可直接过滤定位的替代模型按钮，以及打开 CherryIN 模型页面的提供商详情入口。
-- 模型选择器（`getCherryInSelectorPresentation`，串联于 `CherryCloudModelSelector.presentModel`）将已弃用或完全健康失败的 CherryIN 行置为禁用并显示相同的原因文案，同分组内的兼容替代模型即为直接可选路径。选择器读取持久化的 `cherryin-model-availability.*` 摘要（跨设置页导航保留，按 `checkedAt` 合并更新，按模型指纹与凭证/端点变更失效，不含凭证类诊断信息），批量检查与单模型重试都会写入该摘要，而不再读取卸载时即被清空的易失性 `model-health-status.*` 缓存。当某次检查刷新后的凭证列表与已渲染列表不一致时（例如新增密钥时该列表仍为旧值，如其刷新失败或被并发的准备过程抑制了变更提升），准备阶段会在探测前同步清除既往摘要，并通过独立的发现版本号丢弃过期的已完成/易失行，从而避免在新密钥出现之前收集的证据继续禁用模型；变更后的凭证集下准备失败时同样清除既往行，且不会关掉其自身的报错提示。
+- 服务商设置页在模型行展示 `Unavailable` 徽标（跳过的行保持跳过状态，不凭探测证据打标；有既往完整失败记录的跳过行改为由持久摘要支撑；已弃用行凭元数据打标，无需探测；部分成功的行保持可选），并在健康检查浮层中给出简明原因、上次检查时间（`ModelWithStatus.checkedAt`，未实际探测时省略）、第三方免费可用性可能变化的声明、最多三个可直接过滤定位的替代模型按钮，以及打开 CherryIN 模型页面的提供商详情入口。
+- 模型选择器（`getCherryInSelectorPresentation`，串联于 `CherryCloudModelSelector.presentModel`）将已弃用或完全健康失败的 CherryIN 行置为禁用并显示相同的原因文案，同分组内的兼容替代模型即为直接可选路径。选择器读取持久化的 `cherryin-model-availability.*` 摘要（跨设置页导航保留，按 `checkedAt` 合并更新，按模型指纹（含对话资格、Fast 模式、自定义参数与参数支持）与凭证/端点变更失效；摘要还记录探测时的连接指纹（用户拥有的端点覆盖按有序方式哈希、请求头、API 版本、鉴权、Fast 传输、超时），读取时与当前提供商校验，因此在无设置页钩子挂载时所做的端点编辑仍会使之失效；不含凭证类诊断信息），批量检查与单模型重试都会写入该摘要，而不再读取卸载时即被清空的易失性 `model-health-status.*` 缓存。当某次检查刷新后的凭证列表与已渲染列表不一致时（例如新增密钥时该列表仍为旧值，如其刷新失败或被并发的准备过程抑制了变更提升），准备阶段会在探测前同步清除既往摘要，并通过独立的发现版本号丢弃过期的已完成/易失行，从而避免在新密钥出现之前收集的证据继续禁用模型；变更后的凭证集下准备失败时同样清除既往行，且不会关掉其自身的报错提示。
 - 文案位于 `settings.models.check.unavailable.*`（10 个键，已翻译全部 18 个语言）。
 
 ## Alternatives considered
@@ -30,9 +30,9 @@ CherryIN 曾将 `stepfun/step-3.5-flash:free` 作为免费模型提供。在 Che
 
 ## Verification
 
-- 契约 — `src/renderer/utils/__tests__/cherryInModelAvailability.test.ts`：已弃用/已替代元数据映射为 retired，配额加免费信号映射为 free-tier 变化（纯付费配额耗尽保持 unknown），明确 retired 文案映射为 retired（裸 model-not-found 保持 unknown），服务端/限流映射为 temporary，携带模型文本的 503 经结构化状态仍为 temporary，网络/鉴权/权限保持 unknown，被跳过的探测从不显示不可用指引，无信号状态为 unknown；替代推荐优先免费，排除不可用/失败/隐藏/弃用行，且绝不把 reranker 推给 embedding。17 个测试通过。
+- 契约 — `src/renderer/utils/__tests__/cherryInModelAvailability.test.ts`：已弃用/已替代元数据映射为 retired，配额加免费信号映射为 free-tier 变化（纯付费配额耗尽、被否定或偶然出现的 "free" 保持 unknown），以模型为主语的明确 retired 文案映射为 retired（参数生命周期、否定生命周期、范围受限可用性变体与裸 model-not-found 保持 unknown），服务端/限流映射为 temporary 且结构化证据优先于退休类文本，网络/鉴权/权限保持 unknown，无信号状态为 unknown；替代推荐优先免费，排除不可用/失败/隐藏/弃用行，且绝不把 reranker 推给 embedding。23 个测试通过。
 - 回归 — 凭证准备：已渲染列表未跟上的新增密钥会被报告为 `credentialSetChanged`，准备阶段同步清除既往持久摘要，且仅提升发现版本号（不提升会中止运行的变更版本号，因此准备失败的报错提示及其重试得以保留）；被并发凭证变更超越的快照则拒绝运行。相关覆盖见 `useModelCheckCredentials.test.tsx`、`useProviderConnectionCheck.test.tsx` 与 `useHealthCheck.test.tsx`。
 - 契约 — `cherryInModelPresentation.test.ts`：非 CherryIN 不受影响，已启用与部分恢复的 CherryIN 模型保持可选，已弃用/失败的 CherryIN 行被禁用并附 retired 原因。5 个测试通过。
-- 回归 — `ModelCheckStatus.test.tsx` CherryIN 用例：retired 浮层含原因、声明、上次检查时间与替代按钮；结构化 503 显示 temporary；已失败的替代被排除；部分成功与跳过行永不显示不可用指引。所在文件 11 个测试通过。
+- 回归 — `ModelCheckStatus.test.tsx` CherryIN 用例：retired 浮层含原因、声明、上次检查时间与替代按钮；结构化 503 显示 temporary；已失败的替代被排除；部分成功与跳过行不凭探测证据显示不可用指引，而元数据已弃用的跳过行在无时间戳时展示 retired 解释。所在文件 12 个测试通过。`cherryInAvailabilitySync.test.ts` 覆盖连接指纹的记录与校验、端点指纹归一化及扩展后的模型指纹。所在文件 14 个测试通过。
 - 回归 — ModelList、useHealthCheck、checkModelsHealth、CherryCloudModelSelector 套件通过；`tsc --noEmit`、`oxlint`、`oxfmt`、`pnpm i18n:check`（146,196 条）、`git diff --check` 均干净。
 - 未在 Electron 中验证：浅色/深色浮层截图、真实应用中选择器的禁用行行为，以及查看替代的列表过滤，均未在开发实例中复演。

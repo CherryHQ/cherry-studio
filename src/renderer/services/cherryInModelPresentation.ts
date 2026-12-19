@@ -33,7 +33,7 @@ export function getCherryInSelectorPresentation(
 ): { disabled: boolean; description: string } | undefined {
   if (!isCherryInModelTarget(model, provider)) return undefined
   if (!model.isDeprecated) {
-    const summary = cherryInAvailabilityService.readValid(model)
+    const summary = cherryInAvailabilityService.readValid(model, provider)
     if (!summary || summary.kind !== 'failed') return undefined
     const reason = classifyCherryInUnavailable({
       errorText: summary.errorText,
