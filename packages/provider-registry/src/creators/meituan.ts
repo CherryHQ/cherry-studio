@@ -9,9 +9,20 @@ export default defineCreator({
   idPrefixes: ['longcat'],
   reasoningFamilies: [
     { pattern: '^longcat-2[.-]0$', toggle: true },
-    { pattern: '^longcat-2[.-]5$', toggle: true }
+    { pattern: '^longcat-2[.-]5$', toggle: true },
+    { pattern: '^longcat-2[.-]6-flash-preview$', toggle: true }
   ],
   models: [
+    {
+      id: 'longcat-2-6-flash-preview',
+      name: 'LongCat-2.6-Flash-Preview',
+      family: 'longcat',
+      capabilities: ['function-call', 'reasoning', 'image-recognition'],
+      inputModalities: ['text', 'image'],
+      outputModalities: ['text'],
+      contextWindow: 1_048_576,
+      maxOutputTokens: 262_144
+    },
     {
       id: 'longcat-2-5',
       name: 'LongCat-2.5',

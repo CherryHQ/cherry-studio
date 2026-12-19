@@ -41,6 +41,12 @@ export default defineProvider({
   },
   overrides: [
     {
+      modelId: 'longcat-2-6-flash-preview',
+      apiModelId: 'LongCat-2.6-Flash-Preview',
+      endpointTypes: ['openai-chat-completions'],
+      parameterSupport: { temperature: { supported: false } }
+    },
+    {
       modelId: 'longcat-2-5',
       apiModelId: 'LongCat-2.5',
       endpointTypes: ['openai-chat-completions', 'anthropic-messages', 'openai-responses'],
