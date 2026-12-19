@@ -1,6 +1,8 @@
 import { useMemo } from 'react'
 
+import { loggerService } from '@logger'
 import { useToolResult } from '@renderer/hooks/useToolResult'
+import { ipcApi } from '@renderer/ipc'
 import { normalizeToolOutputResponse } from '@renderer/utils/message/toolOutput'
 import {
   type DeferredToolOutput,
@@ -12,7 +14,33 @@ import {
 import { useMessagePartsScopeId } from '../blocks/MessagePartsContext'
 import { useOptionalMessageListTopicId } from '../MessageListProvider'
 import { normalizeToolOutput } from './model/normalizeToolOutput'
-import { getToolCallRawOutput, type ToolCallView, type ToolExecutionState } from './model/toolCallView'
+import {
+  getToolCallOutput,
+  getToolCallRawOutput,
+  type ToolCallView,
+  type ToolExecutionState
+} from './model/toolCallView'
+
+const logger = loggerService.withContext('ToolCallPreview')
+
+export async function resolveToolOutputForCopy(
+  view: ToolCallView,
+  deferredOutput?: DeferredToolOutput
+): Promise<unknown> {
+  const output = getToolCallOutput(view)
+  const ref = deferredOutput?.$deferredToolResult ?? (output?.storage === 'inline' ? output.fullResultRef : undefined)
+  if (ref) {
+    try {
+      const result = await ipcApi.request('ai.tool.get_result', { ...ref, purpose: 'full' })
+      if (result.status !== 'ready' || result.purpose !== 'full') throw new Error(result.status)
+      return result.output
+    } catch (error) {
+      if (deferredOutput) throw error
+      logger.warn('Full tool result unavailable, copying inline preview', error as Error)
+    }
+  }
+  return getToolCallRawOutput(view)
+}
 
 export function useToolOutputReference(response: unknown, toolCallId?: string): DeferredToolOutput | undefined {
   const scopeMessageId = useMessagePartsScopeId()
@@ -48,12 +76,14 @@ export function useToolCallPreview(view: ToolCallView, enabled = true) {
         : fallbackText
           ? normalizeToolOutputResponse(fallbackText)
           : undefined
-    const nextOutput = normalizeToolOutput({ rawOutput: nextRaw }) ?? {
+    const preview = normalizeToolOutput({ rawOutput: nextRaw }) ?? {
       storage: 'inline',
       raw: undefined,
       isError: view.execution.phase === 'error'
     }
 
+    const nextOutput =
+      preview.storage === 'inline' ? { ...preview, fullResultRef: deferredOutput.$deferredToolResult } : preview
     let nextExecution: ToolExecutionState
     switch (view.execution.phase) {
       case 'running':

@@ -3,7 +3,9 @@
  * Full oversized values remain addressable through `ai.tool.get_result`.
  */
 
-import type { UIMessageChunk } from 'ai'
+import { createHash } from 'node:crypto'
+
+import type { ProviderMetadata, UIMessageChunk } from 'ai'
 import { isToolUIPart } from 'ai'
 
 import { stripCanonicalToolOutput } from '@cherrystudio/agent-runtime/tools'
@@ -258,25 +260,49 @@ function withCitationSkeleton(deferred: DeferredToolOutput, output: unknown): De
   return best ?? deferred
 }
 
+export function computePersistedToolPartDigest(part: CherryMessagePart): string | undefined {
+  if (!isToolUIPart(part) || part.state !== 'output-available') return undefined
+  try {
+    const toolName = part.type === 'dynamic-tool' ? part.toolName : null
+    const fields = [part.type, toolName, part.toolCallId, part.state, part.input ?? null, part.output ?? null]
+    const serialized = JSON.stringify(fields, (_, value: unknown) =>
+      isPlainRecord(value)
+        ? Object.fromEntries(
+            Object.keys(value)
+              .sort()
+              .map((key) => [key, value[key]])
+          )
+        : value
+    )
+    return createHash('sha256').update(serialized).digest('hex').slice(0, 32)
+  } catch {
+    return undefined
+  }
+}
+
 function projectToolOutputForRenderer(
   output: unknown,
   ref: DeferredToolResultRef,
-  acceptedSerialized?: string
+  acceptedSerialized?: string,
+  getDeferredRef: () => DeferredToolResultRef = () => ref
 ): unknown {
   if (isDeferredToolOutput(output)) {
+    const bound = getDeferredRef()
     const stored = output.$deferredToolResult
-    return ref.partId &&
-      (stored.topicId !== ref.topicId ||
-        stored.messageId !== ref.messageId ||
-        stored.partId !== ref.partId ||
-        stored.toolCallId !== ref.toolCallId)
-      ? { ...output, $deferredToolResult: ref }
+    return (bound.partId || bound.partIndex !== undefined) &&
+      (stored.topicId !== bound.topicId ||
+        stored.messageId !== bound.messageId ||
+        stored.partIndex !== bound.partIndex ||
+        stored.partDigest !== bound.partDigest ||
+        stored.partId !== bound.partId ||
+        stored.toolCallId !== bound.toolCallId)
+      ? { ...output, $deferredToolResult: bound }
       : output
   }
   if (isPersistedToolOutput(output)) {
     const persisted = output.$persistedToolOutput
     const deferred = {
-      $deferredToolResult: ref,
+      $deferredToolResult: getDeferredRef(),
       ...(hasMcpAppResult(output) && { hasMcpApp: true }),
       excerpt: envelopeDisplayExcerpt(persisted)
     } satisfies DeferredToolOutput
@@ -290,7 +316,10 @@ function projectToolOutputForRenderer(
   if (!oversized) {
     return hasPersistedToolMediaRef(output) ? projectToolResultMediaForRenderer(output, ref) : output
   }
-  return withCitationSkeleton({ $deferredToolResult: ref, ...(hasMcpAppResult(output) && { hasMcpApp: true }) }, output)
+  return withCitationSkeleton(
+    { $deferredToolResult: getDeferredRef(), ...(hasMcpAppResult(output) && { hasMcpApp: true }) },
+    output
+  )
 }
 
 export function isAgentToolResult(part: CherryMessagePart): part is ToolResult {
@@ -337,13 +366,37 @@ function stripCanonicalOutputFromMeta<T>(meta: T): T {
   }
 }
 
+function stripProjectedToolMediaRefFromMeta(meta: ProviderMetadata | undefined): ProviderMetadata | undefined {
+  if (!isPlainRecord(meta?.cherry) || !('projectedToolMediaRef' in meta.cherry)) return meta
+  const cherry = { ...meta.cherry }
+  delete cherry.projectedToolMediaRef
+  const cleaned = { ...meta }
+  if (Object.keys(cherry).length) cleaned.cherry = cherry
+  else delete cleaned.cherry
+  return Object.keys(cleaned).length ? cleaned : undefined
+}
+
+export function stripProjectedToolMediaRefsFromParts(parts: CherryMessagePart[]): CherryMessagePart[] {
+  let cleaned: CherryMessagePart[] | undefined
+  for (let index = 0; index < parts.length; index += 1) {
+    const part = parts[index]
+    if (!isToolUIPart(part) || (part.state !== 'output-available' && part.state !== 'output-error')) continue
+    const resultProviderMetadata = stripProjectedToolMediaRefFromMeta(part.resultProviderMetadata)
+    if (resultProviderMetadata === part.resultProviderMetadata) continue
+    cleaned ??= [...parts]
+    cleaned[index] = { ...part, resultProviderMetadata }
+  }
+  return cleaned ?? parts
+}
+
 function projectResult<T extends Extract<CherryMessagePart, { state: 'output-error' | 'output-available' }>>(
   part: T,
   ref: DeferredToolResultRef,
-  serialized?: string
+  serialized?: string,
+  partIndex?: number
 ): T {
   const callMeta = stripCanonicalOutputFromMeta(part.callProviderMetadata)
-  const resultMeta = stripCanonicalOutputFromMeta(part.resultProviderMetadata)
+  const resultMeta = stripProjectedToolMediaRefFromMeta(stripCanonicalOutputFromMeta(part.resultProviderMetadata))
   const metaChanged = callMeta !== part.callProviderMetadata || resultMeta !== part.resultProviderMetadata
   const metaPatch = metaChanged
     ? {
@@ -353,7 +406,13 @@ function projectResult<T extends Extract<CherryMessagePart, { state: 'output-err
     : undefined
 
   if (part.state === 'output-available') {
-    const output = projectToolOutputForRenderer(part.output, ref, serialized)
+    // Only deferred outputs and projected media need a persisted slot identity.
+    const resultRef = (): DeferredToolResultRef => {
+      if (ref.partId || partIndex === undefined) return ref
+      const partDigest = computePersistedToolPartDigest(part)
+      return partDigest ? { ...ref, partIndex, partDigest } : ref
+    }
+    const output = projectToolOutputForRenderer(part.output, ref, serialized, resultRef)
     const archiveMeta =
       resultMeta &&
       ref.topicId.startsWith('agent-session:') &&
@@ -365,11 +424,19 @@ function projectResult<T extends Extract<CherryMessagePart, { state: 'output-err
         }
       : output
     if (nextOutput === part.output && !metaPatch) return part
+    const projectedMedia =
+      nextOutput !== part.output && !isDeferredToolOutput(nextOutput) && hasPersistedToolMediaRef(part.output)
     const becomesDeferred = isDeferredToolOutput(nextOutput) && !isDeferredToolOutput(part.output)
     let nextPart = {
       ...part,
       ...metaPatch,
       ...(archiveMeta && { resultProviderMetadata: undefined }),
+      ...(projectedMedia && {
+        resultProviderMetadata: {
+          ...resultMeta,
+          cherry: { ...resultMeta?.cherry, projectedToolMediaRef: { ...resultRef() } }
+        }
+      }),
       ...(nextOutput !== part.output && { output: nextOutput })
     }
     if (becomesDeferred) {
@@ -394,6 +461,8 @@ function projectResult<T extends Extract<CherryMessagePart, { state: 'output-err
     isDeferredToolOutput(body) &&
     body.$deferredToolResult.messageId === ref.messageId &&
     body.$deferredToolResult.topicId === ref.topicId &&
+    body.$deferredToolResult.partIndex === ref.partIndex &&
+    body.$deferredToolResult.partDigest === ref.partDigest &&
     body.$deferredToolResult.partId === ref.partId &&
     body.$deferredToolResult.toolCallId === ref.toolCallId
   )
@@ -414,14 +483,21 @@ export function projectMessagePartForRenderer(
   topicId: string,
   messageId: string,
   acceptedSerialized?: string,
-  partId?: string
+  partId?: string,
+  partIndex?: number
 ): CherryMessagePart {
   if (!isToolUIPart(part) || (part.state !== 'output-available' && part.state !== 'output-error')) return part
   if (part.state === 'output-error' && !topicId.startsWith('agent-session:')) return part
   return projectResult(
     part,
-    { topicId, messageId, toolCallId: part.toolCallId, ...(partId && { partId }) },
-    acceptedSerialized
+    {
+      topicId,
+      messageId,
+      toolCallId: part.toolCallId,
+      ...(partId && { partId })
+    },
+    acceptedSerialized,
+    partIndex
   )
 }
 
@@ -430,11 +506,15 @@ export function projectMessagePartsForRenderer(
   parts: CherryMessagePart[],
   topicId: string,
   messageId: string,
-  partIds?: readonly string[]
+  partIds?: readonly string[],
+  options?: { bindChatSlots?: boolean }
 ): CherryMessagePart[] {
   let projected: CherryMessagePart[] | undefined
   for (let index = 0; index < parts.length; index += 1) {
-    const part = projectMessagePartForRenderer(parts[index], topicId, messageId, undefined, partIds?.[index])
+    const partId = partIds?.[index]
+    const partIndex =
+      (options?.bindChatSlots ?? true) && !partId && !topicId.startsWith('agent-session:') ? index : undefined
+    const part = projectMessagePartForRenderer(parts[index], topicId, messageId, undefined, partId, partIndex)
     if (part === parts[index]) continue
     projected ??= [...parts]
     projected[index] = part
