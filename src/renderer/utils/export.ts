@@ -1,3 +1,7 @@
+import { fromMarkdown } from 'mdast-util-from-markdown'
+import type { Extension, State } from 'micromark-util-types'
+import { visit } from 'unist-util-visit'
+
 import type { ExportableMessage } from '@renderer/types/messageExport'
 import { readTextFile } from '@renderer/utils/file'
 import { markdownToPlainText } from '@renderer/utils/markdown'
@@ -43,63 +47,65 @@ interface MarkdownSegment {
   isCode: boolean
 }
 
-const FENCE_OPEN_REGEX = /^[ \t]*(`{3,}|~{3,})(.*)$/
-const FENCE_CLOSE_REGEX = /^[ \t]*(`{3,}|~{3,})[ \t]*$/
+// Keep explicit fences at any indentation while limiting HTML block
+// openers to three columns relative to their Markdown container.
+const fenceParseExtension: Extension = {
+  disable: { null: ['codeIndented'] },
+  flow: {
+    60: {
+      tokenize(effects, ok, nok) {
+        const tail = this.events.at(-1)
+        const indent = tail?.[1].type === 'linePrefix' ? tail[2].sliceSerialize(tail[1], true).length : 0
+        if (this.interrupt || indent < 4) return nok
+
+        const consumeLine: State = (code) => {
+          if (code === null || code < -2) {
+            effects.exit('lineSuffix')
+            return ok(code)
+          }
+          effects.consume(code)
+          return consumeLine
+        }
+
+        effects.enter('lineSuffix')
+        return consumeLine
+      }
+    }
+  }
+}
 
 /**
- * Splits Markdown into fenced-code and prose segments using CommonMark delimiter rules
- * so nested, empty, and unclosed code fences keep their exact contents untouched.
+ * Splits Markdown into fenced-code and prose segments using CommonMark block parsing
+ * so fences inside lists (including unclosed or same-line marker fences) end with their container.
  */
 function splitMarkdownCodeFences(content: string): MarkdownSegment[] {
-  const lines = content.match(/[^\n]*\n|[^\n]+$/g)
-  if (!lines) return [{ text: content, isCode: false }]
+  if (!content.includes('```') && !content.includes('~~~')) {
+    return [{ text: content, isCode: false }]
+  }
 
+  const tree = fromMarkdown(content, {
+    extensions: [fenceParseExtension]
+  })
   const segments: MarkdownSegment[] = []
-  let buffer = ''
-  let openFence: { char: '`' | '~'; length: number } | null = null
+  let cursor = 0
 
-  const flush = (isCode: boolean) => {
-    if (!buffer) return
-    segments.push({ text: buffer, isCode })
-    buffer = ''
+  visit(tree, 'code', (node) => {
+    const { start, end } = node.position ?? {}
+    if (start?.offset === undefined || end?.offset === undefined) return
+
+    // Keep the opening line's indentation and container markers intact.
+    const lineStart = start.offset - start.column + 1
+    if (lineStart > cursor) {
+      segments.push({ text: content.slice(cursor, lineStart), isCode: false })
+    }
+    segments.push({ text: content.slice(lineStart, end.offset), isCode: true })
+    cursor = end.offset
+  })
+
+  if (cursor < content.length) {
+    segments.push({ text: content.slice(cursor), isCode: false })
   }
 
-  for (const line of lines) {
-    const lineBreakIndex = line.endsWith('\r\n') ? line.length - 2 : line.endsWith('\n') ? line.length - 1 : line.length
-    const lineBody = line.slice(0, lineBreakIndex)
-    const lineBreak = line.slice(lineBreakIndex)
-
-    if (!openFence) {
-      const match = FENCE_OPEN_REGEX.exec(lineBody)
-      if (match) {
-        const [, fence, info] = match
-        const char = fence[0] as '`' | '~'
-        // Backtick fence info strings cannot contain backticks (keeps line-leading inline code intact).
-        if (char === '~' || !info.includes('`')) {
-          flush(false)
-          openFence = { char, length: fence.length }
-          buffer = line
-          continue
-        }
-      }
-      buffer += line
-      continue
-    }
-
-    const closeMatch = FENCE_CLOSE_REGEX.exec(lineBody)
-    if (closeMatch && closeMatch[1][0] === openFence.char && closeMatch[1].length >= openFence.length) {
-      buffer += lineBody
-      flush(true)
-      openFence = null
-      // Keep the trailing line break in prose so adjacent lines normalize unchanged.
-      buffer = lineBreak
-      continue
-    }
-
-    buffer += line
-  }
-
-  flush(openFence !== null)
   return segments
 }
 

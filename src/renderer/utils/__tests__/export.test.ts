@@ -719,6 +719,106 @@ Final paragraph [^8].`
     expect(processCitations(input, 'normalize')).toBe(`1. Run this [^1]:\n${code}\n2. Done [^2].`)
   })
 
+  test.each([
+    { marker: '-', code: '  ```js\n  arr[2]', gap: '\n\n' },
+    { marker: '1.', code: '   ```js\n   arr[2]', gap: '\n' }
+  ])('ends an unclosed fence when prose leaves the $marker list', ({ marker, code, gap }) => {
+    const input = `${marker} Run [1].\n${code}${gap}Top [3].`
+
+    expect.soft(processCitations(input, 'normalize')).toBe(`${marker} Run [^1].\n${code}${gap}Top [^3].`)
+    expect.soft(processCitations(input, 'remove')).toBe(`${marker} Run .\n${code}${gap}Top .`)
+  })
+
+  test.each([
+    { name: 'closed', code: '- ```js\n  arr[2]\n  ```', gap: '\n' },
+    { name: 'closed with CRLF', code: '1. ~~~ts\r\n   arr[2]\r\n   ~~~', gap: '\n' },
+    { name: 'unclosed before a blank line', code: '- ```js\n  arr[2]', gap: '\n\n' },
+    { name: 'unclosed before prose', code: '- ~~~ts\n  arr[2]', gap: '\n' }
+  ])('preserves a $name fence starting on the list marker line', ({ code, gap }) => {
+    const input = `${code}${gap}Top [5].`
+
+    expect.soft(processCitations(input, 'normalize', (num) => `answer-${num}`)).toBe(`${code}${gap}Top [^answer-5].`)
+    expect.soft(processCitations(input, 'remove')).toBe(`${code}${gap}Top .`)
+  })
+
+  test('ends an unclosed fence at the next sibling list item', () => {
+    const code = '- Run\n  ```js\n  arr[2]'
+    const input = `${code}\n- Next [4].\n\nTop [6].`
+
+    expect.soft(processCitations(input, 'normalize')).toBe(`${code}\n- Next [^4].\n\nTop [^6].`)
+    expect.soft(processCitations(input, 'remove')).toBe(`${code}\n- Next .\n\nTop .`)
+  })
+
+  test('keeps code after a blank line inside an unclosed nested list fence', () => {
+    const code = '- Outer\n  - Inner\n    ```js\n    arr[2]\n\n    arr[3]'
+    const input = `${code}\n\nTop [8].`
+
+    expect.soft(processCitations(input, 'normalize')).toBe(`${code}\n\nTop [^8].`)
+    expect.soft(processCitations(input, 'remove')).toBe(`${code}\n\nTop .`)
+  })
+
+  test('protects four-space fences while processing citations in ordinary indented code', () => {
+    const code = '    ```js\n    a[1]\n    ```'
+    const input = `Intro [4]\n\n${code}\n\n    Code [7]\n\nTop [3].`
+
+    expect.soft(processCitations(input, 'normalize')).toBe(`Intro [^4]\n\n${code}\n\n    Code [^7]\n\nTop [^3].`)
+    expect.soft(processCitations(input, 'remove')).toBe(`Intro\n\n${code}\n\n    Code\n\nTop .`)
+  })
+
+  test('keeps a top-level fence after an indented HTML line', () => {
+    const fence = '~~~js\nconst value = items[2]\n~~~'
+    const input = `Intro\n\n    <div>example</div>\n${fence}\nTop [3].`
+
+    expect.soft(processCitations(input, 'normalize')).toBe(`Intro\n\n    <div>example</div>\n${fence}\nTop [^3].`)
+    expect.soft(processCitations(input, 'remove')).toBe(`Intro\n\n    <div>example</div>\n${fence}\nTop .`)
+  })
+
+  test.each([
+    {
+      name: 'a div immediately after a paragraph',
+      prefix: 'Intro [1]\n    <div>example</div>',
+      normalized: 'Intro [^1]\n    <div>example</div>',
+      removed: 'Intro\n    <div>example</div>',
+      marker: '~~~'
+    },
+    {
+      name: 'a tab-indented div',
+      prefix: 'Intro\n\n\t<div>example</div>',
+      normalized: 'Intro\n\n<div>example</div>',
+      removed: 'Intro\n\n<div>example</div>',
+      marker: '~~~'
+    },
+    {
+      name: 'an indented pre tag',
+      prefix: 'Intro\n\n    <pre>example',
+      normalized: 'Intro\n\n    <pre>example',
+      removed: 'Intro\n\n    <pre>example',
+      marker: '```'
+    }
+  ])('protects a top-level fence after $name', ({ prefix, normalized, removed, marker }) => {
+    const fence = `${marker}js\nconst value = items[2]\n${marker}`
+    const input = `${prefix}\n${fence}\nTop [3].`
+
+    expect.soft(processCitations(input, 'normalize')).toBe(`${normalized}\n${fence}\nTop [^3].`)
+    expect.soft(processCitations(input, 'remove')).toBe(`${removed}\n${fence}\nTop .`)
+  })
+
+  test('keeps a three-space HTML block from opening a literal fence', () => {
+    const input = 'Intro\n\n   <pre>\n~~~\n</pre>\n\nTop [3].'
+
+    expect.soft(processCitations(input, 'normalize')).toBe('Intro\n\n<pre>\n~~~\n</pre>\n\nTop [^3].')
+    expect.soft(processCitations(input, 'remove')).toBe('Intro\n\n<pre>\n~~~\n</pre>\n\nTop .')
+  })
+
+  test('preserves a fence after inline HTML with an indented child in a paragraph', () => {
+    const html = '<button>\n    <span>Hello</span>\n</button>'
+    const fence = '~~~js\nitems[2]\n~~~'
+    const input = `Example [1]:\n${html}\n${fence}\nTop [3].\n`
+
+    expect.soft(processCitations(input, 'normalize')).toBe(`Example [^1]:\n${html}\n${fence}\nTop [^3].`)
+    expect.soft(processCitations(input, 'remove')).toBe(`Example :\n${html}\n${fence}\nTop .`)
+  })
+
   test('should handle complex nested HTML-like citation formats', () => {
     const input = `Text with [<sup data-citation='{"source": "test", "page": 1}'>1</sup>](http://example.com) citation.`
     const expectedRemove = 'Text with citation.'
