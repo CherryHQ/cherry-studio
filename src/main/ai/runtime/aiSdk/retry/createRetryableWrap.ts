@@ -84,6 +84,7 @@ export interface CreateRetryableWrapOptions {
   fallbacks: FallbackResolver[]
   retryPolicy: RetryPolicy
   requestRepairRetries?: number
+  hasSyntheticContinuation?: boolean
   primaryToolChoice?: { endpointType: string | undefined; model: Pick<Model, 'customParameters'> }
   hasPersistedOutputs?: () => boolean
   repairResponsesDeveloperRole?: boolean
@@ -155,7 +156,9 @@ export function createRetryableWrap(options: CreateRetryableWrapOptions): WrapLa
         ...(options.repairResponsesDeveloperRole ? [responsesDeveloperRoleRetry] : []),
         outputTokenRetry(options.requestRepairRetries),
         insufficientCreditRetry(options.requestRepairRetries),
-        reactiveMediaRetry(Math.min(options.requestRepairRetries, MAX_REACTIVE_MEDIA_RETRIES))
+        reactiveMediaRetry(Math.min(options.requestRepairRetries, MAX_REACTIVE_MEDIA_RETRIES), {
+          hasSyntheticContinuation: options.hasSyntheticContinuation
+        })
       ]
     : []
   if (

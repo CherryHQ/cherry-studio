@@ -152,7 +152,22 @@ function rewritePromptWithPlaceholders(
   })
 }
 
-export function reactiveMediaRetry(maxRetries: number): Retryable<LanguageModel> {
+function resolveEffectiveProtectedIndex(prompt: LanguageModelV3Prompt, hasSyntheticContinuation = false): number {
+  const last = prompt.at(-1)
+  // An empty assistant can disappear during conversion, merging the continuation into the real user turn.
+  const hasStandaloneSyntheticTail =
+    hasSyntheticContinuation &&
+    last?.role === 'user' &&
+    prompt.at(-2)?.role === 'assistant' &&
+    last.content.length === 1 &&
+    last.content[0].type === 'text'
+  return resolveProtectedMessageIndex(hasStandaloneSyntheticTail ? prompt.slice(0, -1) : prompt)
+}
+
+export function reactiveMediaRetry(
+  maxRetries: number,
+  options?: { hasSyntheticContinuation?: boolean }
+): Retryable<LanguageModel> {
   const retryCap = Math.min(maxRetries, MAX_REACTIVE_MEDIA_RETRIES)
 
   return ({ current, attempts }) => {
@@ -178,7 +193,7 @@ export function reactiveMediaRetry(maxRetries: number): Retryable<LanguageModel>
         : locations.filter((loc) => loc.mediaType.startsWith('image/'))
     if (candidates.length === 0) return
 
-    const protectedIndex = resolveProtectedMessageIndex(current.options.prompt)
+    const protectedIndex = resolveEffectiveProtectedIndex(current.options.prompt, options?.hasSyntheticContinuation)
     const replacements = new Map<string, string>()
 
     if (rejectionKind !== 'bad-image') {

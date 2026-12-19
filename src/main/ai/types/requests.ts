@@ -119,6 +119,8 @@ export interface AiChatRequest extends AiRequest {
   replayProviderState?: boolean
   /** Trusted desktop gateway caller opting into model request repair. */
   repairRejectedRequest?: boolean
+  /** Gateway appended a synthetic user continuation after an assistant tail. */
+  hasSyntheticContinuation?: boolean
   /** Per-request overrides (in-process only; assistant-less callers like the API gateway). */
   callOverrides?: CallOverrides
   /** In-process caller identity used only for targeted embedded MCP authorization. */

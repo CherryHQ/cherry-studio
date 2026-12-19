@@ -219,7 +219,10 @@ function sourceSnapshotForAssistant(assistant: Assistant | undefined): SourceSna
 }
 
 function createCallerRetryWrap(
-  request: Pick<AiChatRequest, 'requestOptions' | 'repairRejectedRequest' | 'replayProviderState'>,
+  request: Pick<
+    AiChatRequest,
+    'requestOptions' | 'repairRejectedRequest' | 'replayProviderState' | 'hasSyntheticContinuation'
+  >,
   onRetryEvent?: Parameters<typeof createRetryableWrap>[0]['onRetryEvent'],
   handlesTransportRetry?: boolean
 ): ReturnType<typeof createRetryableWrap> {
@@ -236,6 +239,7 @@ function createCallerRetryWrap(
     ...policy,
     fallbacks: [],
     onRetryEvent,
+    hasSyntheticContinuation: request.hasSyntheticContinuation,
     repairResponsesDeveloperRole: repairRejectedRequest && request.replayProviderState
   })
 }
