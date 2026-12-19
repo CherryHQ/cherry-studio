@@ -22,6 +22,7 @@ import { normalizeFolderKey, resolvePluginSkillFolderName } from '@main/utils/sk
 import type { InstalledSkill } from '@shared/data/api/schemas/skills'
 import { IpcError, IpcErrorCode } from '@shared/ipc/errors/IpcError'
 import { pluginErrorCodes } from '@shared/ipc/errors/plugin'
+import { skillErrorCodes } from '@shared/ipc/errors/skill'
 import type { PluginCatalogItem, PluginInstallPreview, PluginInstallSourceRequest } from '@shared/ipc/schemas/plugin'
 import type { WindowId } from '@shared/ipc/types'
 import type {
@@ -659,6 +660,12 @@ export class PluginManagerService extends BaseService {
     readonly expectExistingInstallation?: boolean
     readonly expectedSkillIds?: readonly string[]
     readonly expectedSkillContentHashes?: ReadonlyMap<string, string>
+    /**
+     * Re-validate caller-owned state (e.g. the installed skill tree on disk) inside the
+     * plugin commit lock, immediately before the package swap. Throwing aborts the commit
+     * with the installed package untouched.
+     */
+    readonly beforeSwapGuard?: () => Promise<void>
   }): Promise<{ catalogItem: PluginCatalogItem; projectedSkills: readonly InstalledSkill[] }> {
     const parsed = await parsePluginPackage(options.fetched.packageRoot, {
       fallbackName: options.fetched.fallbackName,
@@ -688,7 +695,8 @@ export class PluginManagerService extends BaseService {
       initialMcpEnabled: options.initialMcpEnabled,
       expectExistingInstallation: options.expectExistingInstallation,
       expectedSkillIds: options.expectedSkillIds,
-      expectedSkillContentHashes: options.expectedSkillContentHashes
+      expectedSkillContentHashes: options.expectedSkillContentHashes,
+      beforeSwapGuard: options.beforeSwapGuard
     })
   }
 
@@ -710,6 +718,12 @@ export class PluginManagerService extends BaseService {
     readonly expectExistingInstallation?: boolean
     readonly expectedSkillIds?: readonly string[]
     readonly expectedSkillContentHashes?: ReadonlyMap<string, string>
+    /**
+     * Re-validate caller-owned state (e.g. the installed skill tree on disk) inside the
+     * plugin commit lock, immediately before the package swap. Throwing aborts the commit
+     * with the installed package untouched.
+     */
+    readonly beforeSwapGuard?: () => Promise<void>
   }): Promise<{ catalogItem: PluginCatalogItem; projectedSkills: readonly InstalledSkill[] }> {
     const pluginId = params.parsed.id
     return this.getPluginLock(pluginId).runExclusive(async () => {
@@ -750,8 +764,10 @@ export class PluginManagerService extends BaseService {
         for (const [expectedSkillId, expectedContentHash] of params.expectedSkillContentHashes) {
           const currentSkill = agentGlobalSkillService.getById(expectedSkillId)
           if (!currentSkill || currentSkill.contentHash !== expectedContentHash) {
+            // A newer refresh already committed: report stale (like the caller's own
+            // revision checks) so the renderer re-checks instead of surfacing a generic failure.
             throw new IpcError(
-              IpcErrorCode.VALIDATION_FAILED,
+              skillErrorCodes.REMOTE_STALE,
               `Plugin "${pluginId}" refresh aborted: skill "${expectedSkillId}" baseline changed since it was checked`
             )
           }
@@ -770,7 +786,12 @@ export class PluginManagerService extends BaseService {
             `Plugin "${pluginId}" is already installed; confirm upgrade via preview before replacing it`
           )
         }
-        await this.assertCompatibleUpgradeIdentity(previousRow, params.parsed, params.fetched)
+        await this.assertCompatibleUpgradeIdentity(previousRow, params.parsed, params.fetched, {
+          // Only a staged refresh of the already-registered package (system-skill Apply /
+          // re-import) may carry a bare-SKILL.md author-only change; an ordinary previewed
+          // install with a different author is a different package and must not replace it.
+          allowBareSkillAuthorChange: params.expectExistingInstallation === true
+        })
       }
       const enabled = previousRow ? previousRow.installState === 'installed-enabled' : (params.initialEnabled ?? true)
       const initialMcpEnabled = params.initialMcpEnabled ?? true
@@ -783,6 +804,10 @@ export class PluginManagerService extends BaseService {
 
       try {
         await copyDirectoryRecursive(params.fetched.packageRoot, tmpDest)
+
+        // Last-moment filesystem re-validation inside the plugin lock: an external edit
+        // saved while the package was parsed/copied must abort here, not be swapped away.
+        await params.beforeSwapGuard?.()
 
         if (await this.pathExists(finalPackageDir)) {
           await fs.promises.rename(finalPackageDir, backupDir)
@@ -1429,7 +1454,8 @@ export class PluginManagerService extends BaseService {
   private async assertCompatibleUpgradeIdentity(
     existingRow: PluginInstallationRow,
     incomingParsed: ParsedPluginPackage,
-    incomingFetched: FetchedPluginSource
+    incomingFetched: FetchedPluginSource,
+    options?: { readonly allowBareSkillAuthorChange?: boolean }
   ): Promise<void> {
     const existingPackageDir = application.getPath('feature.plugins.packages', existingRow.id)
     const existingDataDir = application.getPath('feature.plugins.data', existingRow.id)
@@ -1475,9 +1501,14 @@ export class PluginManagerService extends BaseService {
       }
     } else {
       // A bare SKILL.md package copies the mutable skill `author` frontmatter into
-      // developerName, so an author-only source update must not read as a different package.
+      // developerName. Only a staged refresh of the already-registered package (whose
+      // provenance was re-validated by the caller) may treat an author-only change as the
+      // same package; an ordinary previewed install by a different author must not
+      // silently replace the registered one while keeping its skill id and enablement.
       const isBareSkillPackage =
-        existingParsed.manifestSource === 'SKILL.md' && incomingParsed.manifestSource === 'SKILL.md'
+        options?.allowBareSkillAuthorChange === true &&
+        existingParsed.manifestSource === 'SKILL.md' &&
+        incomingParsed.manifestSource === 'SKILL.md'
       if (!isBareSkillPackage && existingDev && incomingDev && existingDev !== incomingDev) {
         mismatch()
       }

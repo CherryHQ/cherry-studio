@@ -1523,7 +1523,45 @@ async function applySystemFileSkillUpdate(
         allowUpgrade: true,
         expectExistingInstallation: true,
         expectedSkillIds: [validated.skillId],
-        expectedSkillContentHashes: new Map([[validated.skillId, validated.contentHash]])
+        expectedSkillContentHashes: new Map([[validated.skillId, validated.contentHash]]),
+        // Re-validate the managed tree inside the plugin commit lock, immediately before
+        // the package swap: an external-editor save that landed while the package was
+        // parsed/copied (after the post-staging check above released the skill lock)
+        // changes the tree hash and revision, so abort instead of silently discarding it.
+        // No skill lock is taken here: this already runs under the plugin lock, and the
+        // projection below re-acquires the skill lock in the same plugin->skill order.
+        beforeSwapGuard: async () => {
+          const fresh = agentGlobalSkillService.getById(options.skillId)
+          if (
+            !fresh ||
+            fresh.id !== validated.skillId ||
+            !fresh.sourcePluginId ||
+            fresh.sourcePluginId !== validated.sourcePluginId ||
+            fresh.sourceUrl !== expectedSourceUrl ||
+            fresh.contentHash !== expectedBaseline
+          ) {
+            throw new SkillRemoteUpdateError(skillErrorCodes.REMOTE_STALE, 'Skill update provenance changed')
+          }
+          const freshDir = skillService.getInstalledSkillDirectory(fresh)
+          const freshCurrentHash = await systemSkillInstaller.computeContentHash(freshDir)
+          const freshRevision = createRemoteRevision({
+            skillId: options.skillId,
+            sourceUrl: fresh.sourceUrl,
+            baselineHash: fresh.contentHash,
+            currentHash: freshCurrentHash,
+            remoteHash
+          })
+          if (freshRevision !== options.revision || remoteHash === fresh.contentHash) {
+            throw new SkillRemoteUpdateError(skillErrorCodes.REMOTE_STALE, 'Skill update check is stale')
+          }
+          const freshLocalChanges = await hasManagedLocalChanges(freshDir, freshCurrentHash, fresh.contentHash)
+          if (freshLocalChanges && !options.overwriteLocalChanges) {
+            throw new SkillRemoteUpdateError(
+              skillErrorCodes.REMOTE_LOCAL_CHANGES,
+              'Skill has local changes that require explicit overwrite'
+            )
+          }
+        }
       })
       const updated = projectedSkills.find((entry) => entry.id === validated.skillId)
       if (!updated) {

@@ -686,12 +686,69 @@ describe('PluginSkillDistribution (SQLite + PluginManagerService integration)', 
       expect(updated.id).toBe(installed.id)
 
       releaseFirst()
-      await expect(staleApply).rejects.toThrow(/baseline changed/)
+      await expect(staleApply).rejects.toMatchObject({
+        code: skillErrorCodes.REMOTE_STALE,
+        message: expect.stringMatching(/baseline changed/)
+      })
 
       const finalDir = skillService.getInstalledSkillDirectory(updated)
       await expect(fs.promises.readFile(path.join(finalDir, 'scripts', 'run.sh'), 'utf-8')).resolves.toBe('echo v3\n')
       const finalRow = agentGlobalSkillService.getById(installed.id)
       expect(finalRow?.contentHash).toBe(await new SkillInstaller().computeContentHash(finalDir))
+    })
+
+    it('rejects an external edit saved after the final validation instead of silently discarding it', async () => {
+      const codexSkill = path.join(tempRoot, 'home', '.codex', 'skills', 'external-edit-skill')
+      await fs.promises.mkdir(path.join(codexSkill, 'scripts'), { recursive: true })
+      await fs.promises.writeFile(
+        path.join(codexSkill, 'SKILL.md'),
+        '---\nname: External Edit Skill\ndescription: CLI skill\nversion: 1.0.0\n---\n# v1\n'
+      )
+      await fs.promises.writeFile(path.join(codexSkill, 'scripts', 'run.sh'), 'echo v1\n')
+      const installed = await importSystemSkill(manager, { directoryPath: codexSkill })
+      const installedDir = skillService.getInstalledSkillDirectory(installed)
+
+      await fs.promises.writeFile(path.join(codexSkill, 'scripts', 'run.sh'), 'echo v2\n')
+      const check = await checkLegacySkillRemoteUpdate(installed.id)
+      expect(check).toMatchObject({ state: 'available', localChanges: false })
+      if (check.state !== 'available') throw new Error('Expected an available system update')
+
+      // Hold Apply at the plugin publish step (both skill-lock validations already passed)
+      // and save an external edit to the installed helper meanwhile.
+      const originalInstall = manager.installStagedDirectoryDirect.bind(manager)
+      let releasePublish!: () => void
+      let signalEntered!: () => void
+      const gate = new Promise<void>((resolve) => {
+        releasePublish = resolve
+      })
+      const entered = new Promise<void>((resolve) => {
+        signalEntered = resolve
+      })
+      const installSpy = vi.spyOn(manager, 'installStagedDirectoryDirect').mockImplementationOnce(async (options) => {
+        signalEntered()
+        await gate
+        return originalInstall(options)
+      })
+      const apply = applyLegacySkillRemoteUpdate({
+        skillId: installed.id,
+        revision: check.revision,
+        overwriteLocalChanges: false
+      })
+      void apply.catch(() => undefined)
+      try {
+        await entered
+        await fs.promises.writeFile(path.join(installedDir, 'scripts', 'run.sh'), 'echo editor\n')
+        releasePublish()
+        await expect(apply).rejects.toMatchObject({ code: skillErrorCodes.REMOTE_STALE })
+
+        // The intervening edit and the recorded baseline both survive the aborted Apply.
+        await expect(fs.promises.readFile(path.join(installedDir, 'scripts', 'run.sh'), 'utf-8')).resolves.toBe(
+          'echo editor\n'
+        )
+        expect(agentGlobalSkillService.getById(installed.id)?.contentHash).toBe(installed.contentHash)
+      } finally {
+        installSpy.mockRestore()
+      }
     })
   })
 
