@@ -121,6 +121,10 @@ export function getCanonicalDiffBlocks(
   )
 }
 
+function normalizePathKey(path: string): string {
+  return path.trim().replace(/\\/g, '/')
+}
+
 function collectLegacyEditsArray(edits: readonly unknown[], filePath: string): ExtractedEditPayload[] {
   const hunks: DiffFileHunk[] = []
   for (const item of edits) {
@@ -202,6 +206,11 @@ export function extractEditPayloads(
     }
     const diffBlocks = getCanonicalDiffBlocks(canonical)
     if (diffBlocks.length === 0) return []
+    const genericTarget = canonical.kind === 'custom' ? canonical.fallback : canonical
+    const explicitWrittenPaths =
+      genericTarget.kind === 'generic' && Array.isArray(genericTarget.writtenPaths)
+        ? new Set(genericTarget.writtenPaths.map(normalizePathKey).filter(Boolean))
+        : null
     const blocksByPath = new Map<string, Extract<ToolContentBlock, { type: 'diff' }>[]>()
     for (const block of diffBlocks) {
       const targetPath = block.path.trim()
@@ -221,9 +230,16 @@ export function extractEditPayloads(
       if (blocks.some((block) => block.changeKind === 'unknown')) {
         return { filePath, changeKind: 'modified' as const, hunks: [] }
       }
+      // Legacy patches list emptied files as writes. Without that list, deletion is ambiguous.
+      const isLegacyDeleted =
+        explicitWrittenPaths !== null &&
+        !explicitWrittenPaths.has(normalizePathKey(filePath)) &&
+        blocks.every((block) => block.changeKind === undefined) &&
+        hunks.some((hunk) => (hunk.oldString ?? '').length > 0) &&
+        hunks.every((hunk) => (hunk.newString ?? '').length === 0)
       const changeKind: DiffFileChangeKind = blocks.every((b) => b.changeKind === 'added')
         ? 'added'
-        : blocks.every((b) => b.changeKind === 'deleted')
+        : blocks.every((b) => b.changeKind === 'deleted') || isLegacyDeleted
           ? 'deleted'
           : 'modified'
       return { filePath, changeKind, hunks }

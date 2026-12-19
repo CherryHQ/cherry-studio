@@ -13,6 +13,10 @@ import {
 } from '@cherrystudio/plugin-sdk/ui/agent'
 import type * as CherryUi from '@cherrystudio/ui'
 import en from '@renderer/i18n/locales/en-us.json'
+import {
+  buildAgentSessionTurnDiffModel,
+  createBuiltInSessionDiffSource
+} from '@renderer/pages/agents/diff/agentTurnDiffModel'
 import { attachPluginI18nBridge, UiPluginRegistry } from '@renderer/services/plugins/uiPluginRegistry'
 
 import DiffReviewPanel from '../DiffReviewPanel'
@@ -642,6 +646,79 @@ describe('DiffReviewPanel', () => {
     await waitFor(() => {
       expect(screen.getByTestId('styled-diff-view')).toHaveTextContent('full-patch-v2')
     })
+  })
+
+  it.each(['legacy', 'explicit'])('shows the %s Codex deletion without an editor action', async (format) => {
+    const canonicalTool = {
+      kind: 'generic',
+      name: 'fileChange',
+      title: 'Edit files',
+      writtenPaths: ['/repo/src/kept.ts'],
+      blocks: [
+        { type: 'diff', path: '/repo/src/kept.ts', oldText: 'before', newText: 'after' },
+        {
+          type: 'diff',
+          path: '/repo/src/legacy-removed.ts',
+          oldText: 'removed line',
+          newText: '',
+          ...(format === 'explicit' && { changeKind: 'deleted' })
+        }
+      ]
+    }
+    const model = buildAgentSessionTurnDiffModel(
+      [
+        {
+          id: 'turn',
+          role: 'assistant',
+          parts: [
+            {
+              type: 'dynamic-tool',
+              toolName: 'fileChange',
+              toolCallId: 'patch',
+              state: 'output-available',
+              input: {},
+              output: 'ok',
+              callProviderMetadata: { cherry: { canonicalTool } }
+            }
+          ]
+        }
+      ],
+      {},
+      '/repo'
+    )
+    const source = createBuiltInSessionDiffSource(model, {
+      partial: 'Partial',
+      sessionAll: 'All',
+      turnLabel: (n) => `Turn ${n}`,
+      emptyMessage: 'Empty'
+    })
+    const onOpenFileInEditor = vi.fn()
+    render(
+      <DiffReviewPanel
+        active
+        scope={baseSessionScope}
+        builtInSource={source}
+        registry={new UiPluginRegistry()}
+        targetRequest={{ seq: 1, target: { kind: 'turn', turnId: 'turn', filePath: 'src/legacy-removed.ts' } }}
+        onOpenFileInEditor={onOpenFileInEditor}
+      />
+    )
+
+    expect(await screen.findByTestId('styled-diff-view')).toHaveTextContent('removed line->')
+    expect(screen.getByText('+0').parentElement).toHaveTextContent('+0-1')
+    const removed = within(screen.getByRole('treeitem', { selected: true }))
+    expect(removed.getByTitle('src/legacy-removed.ts')).toBeInTheDocument()
+    expect(removed.getByText('-1')).toBeInTheDocument()
+    expect.soft(screen.queryByRole('button', { name: 'agent.diff.open_file' })).toBeNull()
+    expect(removed.getByLabelText('agent.diff.change_kind.deleted')).toHaveTextContent('D')
+    expect(removed.queryByText('M')).toBeNull()
+
+    fireEvent.click(screen.getByRole('button', { name: /kept\.ts/ }))
+    expect(
+      within(screen.getByRole('treeitem', { selected: true })).getByLabelText('agent.diff.change_kind.modified')
+    ).toHaveTextContent('M')
+    fireEvent.click(screen.getByRole('button', { name: 'agent.diff.open_file' }))
+    expect(onOpenFileInEditor).toHaveBeenCalledWith('src/kept.ts')
   })
 
   it('navigates directly to turn and tool-call targets despite a pending plugin', async () => {
