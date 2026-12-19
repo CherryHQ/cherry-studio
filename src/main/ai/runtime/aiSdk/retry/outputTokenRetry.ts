@@ -3,6 +3,7 @@ import { isErrorAttempt, type LanguageModel, type Retryable } from 'ai-retry'
 import { isPlainObject } from 'es-toolkit'
 
 import { resolveDeepSeekOutputBudget } from '@main/ai/provider/deepseekOutputBudget'
+import { MAX_OUTPUT_TOKENS_WIRE_VALUE } from '@shared/utils/outputBudget'
 
 import { getTerminalModelError } from '../../../utils/retryError'
 
@@ -19,6 +20,13 @@ const CEILING_PATTERNS = [
 ]
 const EXCLUSIVE_RANGE = /^value of \d+ but the supported range is from \d+ \(inclusive\) to (\d+) \(exclusive\)/i
 const TOO_LARGE = /^(?:is too large\b|exceeds? the model's context limit\b)/i
+/**
+ * DeepSeek-style `u32` deserialization rejections carry no usable ceiling,
+ * only the offending integer: "Failed to deserialize the JSON body ...:
+ * max_tokens: invalid value: integer `9999998385071`, expected u32"
+ * (#26372) or "expected u32" for `max_output_tokens` (#22504).
+ */
+const U32_DESERIALIZATION = /expected\s+u32/i
 
 function parseJson(value: string): unknown {
   try {
@@ -33,6 +41,7 @@ function lowerBudget(errorBody: string, current: number, fallbackMessage: string
   const error = isPlainObject(json) ? (json.error ?? json) : (json ?? errorBody)
   const messages = isPlainObject(error) ? [error.message, error.param, fallbackMessage] : [error, fallbackMessage]
   let explicitOverflow = false
+  let u32Overflow = false
   for (const message of messages) {
     if (typeof message !== 'string') continue
     const field = OUTPUT_TOKEN_NAME.exec(message)
@@ -48,6 +57,16 @@ function lowerBudget(errorBody: string, current: number, fallbackMessage: string
       return Number.isSafeInteger(ceiling) && ceiling > 0 && ceiling < current ? ceiling : undefined
     }
     explicitOverflow ||= TOO_LARGE.test(detail)
+    // The u32 message names the rejected field but carries no ceiling — flag
+    // it and fall through to the wire-maximum repair below.
+    if (U32_DESERIALIZATION.test(detail) || U32_DESERIALIZATION.test(message)) u32Overflow = true
+  }
+  if (u32Overflow) {
+    // First repair step lands on the largest value the wire format accepts;
+    // a provider/model ceiling (e.g. DeepSeek's `[1, 393216]`) surfaces on the
+    // next attempt through the ceiling patterns above.
+    if (current > MAX_OUTPUT_TOKENS_WIRE_VALUE) return MAX_OUTPUT_TOKENS_WIRE_VALUE
+    return current > 1 ? Math.floor(current / 2) : undefined
   }
   return explicitOverflow && current > 1 ? Math.floor(current / 2) : undefined
 }
@@ -87,9 +106,16 @@ export function outputTokenRetry(maxRetries: number): Retryable<LanguageModel> {
       return
 
     const errorBody = (error.responseBody ?? '').slice(0, MAX_ERROR_LENGTH)
-    const providerCeiling =
-      body.max_tokens === budget ? resolveDeepSeekOutputBudget(error, body.model, wireBudget, errorBody) : undefined
-    const next = providerCeiling ?? lowerBudget(errorBody, wireBudget, error.message)
+    // DeepSeek's u32 repair is endpoint-scoped (official chat completions only):
+    // a relay sharing the `deepseek-flash` model id must retain the provider's
+    // original 422 instead of entering the generic wire-maximum loop (#26443).
+    const isDeepSeekMaxTokensRepair = body.max_tokens === budget && body.model === 'deepseek-flash'
+    const providerCeiling = isDeepSeekMaxTokensRepair
+      ? resolveDeepSeekOutputBudget(error, body.model, wireBudget, errorBody)
+      : undefined
+    const next = isDeepSeekMaxTokensRepair
+      ? providerCeiling
+      : (providerCeiling ?? lowerBudget(errorBody, wireBudget, error.message))
     if (next === undefined || next <= thinkingBudget) return
     return {
       model: current.model,
