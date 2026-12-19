@@ -1,5 +1,5 @@
 import type { FC } from 'react'
-import { useRef } from 'react'
+import { useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import ReactPlayer from 'react-player'
 
@@ -15,8 +15,38 @@ interface Props {
   startTime?: number
 }
 
-const MessageVideo: FC<Props> = ({ url, filePath, videoPath, startTime }) => {
+function LocalVideo({ src, startTime }: { src: string; startTime?: number }) {
   const playerRef = useRef<HTMLVideoElement | null>(null)
+  const [failed, setFailed] = useState(false)
+  const { t } = useTranslation()
+
+  if (failed) {
+    return <div className="text-white">{t('message.video.error.local_file_missing')}</div>
+  }
+
+  const handleReady = () => {
+    const start = Math.floor(startTime ?? 0)
+    if (playerRef.current) {
+      playerRef.current.currentTime = start
+    }
+  }
+
+  return (
+    <ReactPlayer
+      ref={playerRef}
+      style={{
+        height: '100%',
+        width: '100%'
+      }}
+      src={src}
+      controls
+      onReady={handleReady}
+      onError={() => setFailed(true)}
+    />
+  )
+}
+
+const MessageVideo: FC<Props> = ({ url, filePath, videoPath, startTime }) => {
   const { t } = useTranslation()
 
   logger.debug(`MessageVideo: ${JSON.stringify({ url, filePath, videoPath, startTime })}`)
@@ -25,41 +55,10 @@ const MessageVideo: FC<Props> = ({ url, filePath, videoPath, startTime }) => {
     return null
   }
 
-  /**
-   * 渲染本地视频文件
-   */
-  const renderLocalVideo = () => {
-    if (!filePath) {
-      logger.warn('Local video was requested but filePath is missing.')
-      return <div>{t('message.video.error.local_file_missing')}</div>
-    }
-
-    const videoSrc = `file://${videoPath ?? filePath}`
-
-    const handleReady = () => {
-      const start = Math.floor(startTime ?? 0)
-      if (playerRef.current) {
-        playerRef.current.currentTime = start
-      }
-    }
-
-    return (
-      <ReactPlayer
-        ref={playerRef}
-        style={{
-          height: '100%',
-          width: '100%'
-        }}
-        src={videoSrc}
-        controls
-        onReady={handleReady}
-      />
-    )
-  }
-
   const renderVideo = () => {
     if (filePath) {
-      return renderLocalVideo()
+      const src = `file://${videoPath ?? filePath}`
+      return <LocalVideo key={src} src={src} startTime={startTime} />
     }
 
     if (url && isHttpUrl(url)) {
@@ -76,7 +75,7 @@ const MessageVideo: FC<Props> = ({ url, filePath, videoPath, startTime }) => {
     }
 
     logger.warn(`Unsupported video or missing necessary data.`)
-    return <div>{t('message.video.error.unsupported_type')}</div>
+    return <div className="text-white">{t('message.video.error.unsupported_type')}</div>
   }
 
   return <div className="aspect-video h-auto w-full max-w-140 bg-black">{renderVideo()}</div>
