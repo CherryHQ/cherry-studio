@@ -417,6 +417,18 @@ describe('worktree provisioner', () => {
     expect(await context({ workspacePath: tmp }, call())).toBeNull()
   })
 
+  it('reports the exact branch name in Agent context when a tag shares the branch name', async () => {
+    const context = createGitContextProvider(git)
+    sh(repo, 'checkout', '-b', 'release')
+    sh(repo, 'tag', 'release')
+
+    expect((await context({ workspacePath: repo }, call()))?.content).toBe('Current Git branch: `release`.')
+
+    sh(repo, 'checkout', '--detach', 'HEAD')
+    const shortSha = sh(repo, 'rev-parse', '--short', 'HEAD')
+    expect((await context({ workspacePath: repo }, call()))?.content).toBe(`Detached HEAD at \`${shortSha}\`.`)
+  })
+
   it('reports unpushed commits on Cherry-created branch after worktree switches to another branch', async () => {
     const remote = path.join(tmp, 'remote.git')
     sh(tmp, 'init', '--bare', remote)
