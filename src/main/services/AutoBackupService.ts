@@ -1,7 +1,5 @@
 import path from 'node:path'
 
-import { powerMonitor } from 'electron'
-
 import { application } from '@application'
 import { loggerService } from '@logger'
 import { BaseService, DependsOn, Injectable, Phase, ServicePhase } from '@main/core/lifecycle'
@@ -194,7 +192,8 @@ const createScheduleState = (): ScheduleState => ({
   'AiStreamManager',
   'AgentSessionRuntimeService',
   'JobManager',
-  'NotificationService'
+  'NotificationService',
+  'PowerService'
 ])
 export class AutoBackupService extends BaseService {
   private active = false
@@ -235,8 +234,7 @@ export class AutoBackupService extends BaseService {
         }
       })
     )
-    powerMonitor.on('resume', this.handleSystemResume)
-    this.registerDisposable(() => powerMonitor.removeListener('resume', this.handleSystemResume))
+    this.registerDisposable(application.get('PowerService').onResume(this.handleSystemResume))
     this.registerDisposable(() => this.unregisterAllSchedules())
   }
 

@@ -2,7 +2,6 @@ import { tmpdir } from 'node:os'
 
 import { mockNotificationService } from '@test-mocks/main/application'
 import { MockMainCacheServiceExport, MockMainCacheServiceUtils } from '@test-mocks/main/CacheService'
-import { powerMonitor } from 'electron'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { BaseService } from '@main/core/lifecycle/BaseService'
@@ -115,6 +114,7 @@ describe('AutoBackupService', () => {
   let scheduler: SchedulerService
   let preferences: Record<string, unknown>
   let preferenceListener: ((key: string, newValue: unknown, oldValue: unknown) => void) | undefined
+  let powerResumeListener: (() => void) | undefined
 
   beforeEach(async () => {
     vi.useFakeTimers()
@@ -122,12 +122,24 @@ describe('AutoBackupService', () => {
     MockMainCacheServiceUtils.resetMocks()
     BaseService.resetInstances()
     preferences = { ...enabledPreferences }
+    powerResumeListener = undefined
 
     const preferenceService = {
       get: vi.fn((key: string) => preferences[key]),
       subscribeMultipleChanges: vi.fn((_keys, listener) => {
         preferenceListener = listener
         return vi.fn()
+      })
+    }
+
+    const powerService = {
+      onResume: vi.fn((listener: () => void) => {
+        powerResumeListener = listener
+        return {
+          dispose: vi.fn(() => {
+            if (powerResumeListener === listener) powerResumeListener = undefined
+          })
+        }
       })
     }
 
@@ -139,6 +151,7 @@ describe('AutoBackupService', () => {
       if (name === 'CacheService') return MockMainCacheServiceExport.cacheService
       if (name === 'IpcApiService') return { broadcastToType: mocks.broadcastToType }
       if (name === 'NotificationService') return mockNotificationService
+      if (name === 'PowerService') return powerService
       throw new Error(`Unexpected service: ${name}`)
     })
 
@@ -661,13 +674,11 @@ describe('AutoBackupService', () => {
       setPreference('data.backup.webdav.sync_interval', 1440)
       setPreference('data.backup.webdav.sync_start', 18 * 60)
 
-      const resumeCall = vi.mocked(powerMonitor.on).mock.calls.findLast(([event]) => (event as string) === 'resume')
-      const resumeHandler = resumeCall?.[1]
-      expect(resumeHandler).toBeTypeOf('function')
+      expect(powerResumeListener).toBeTypeOf('function')
 
       // Simulate sleep across the 18:00 slot without ticking fake timers.
       vi.setSystemTime(new Date('2026-06-15T18:05:00Z'))
-      resumeHandler?.()
+      powerResumeListener?.()
       await vi.advanceTimersByTimeAsync(0)
       expect(mocks.backupToWebdav).toHaveBeenCalledTimes(1)
 
