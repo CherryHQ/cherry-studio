@@ -5183,6 +5183,8 @@
   "settings.data.app_logs.label": "log แอป",
   "settings.data.backup.skip_file_data_help": "ข้ามการสำรองข้อมูลไฟล์ เช่น รูปภาพและฐานความรู้ในระหว่างการสำรองข้อมูล และสำรองเฉพาะบันทึกแชทและการตั้งค่า ลดพื้นที่และเพิ่มความเร็ว",
   "settings.data.backup.skip_file_data_title": "สำรองแบบประหยัด",
+  "settings.data.backup.syncStart.help": "กำหนดให้การสำรองข้อมูลอัตโนมัติยึดตามเวลาท้องถิ่นนี้ และครั้งถัดไปจะทำงานตามช่วงเวลาที่เลือก ปล่อยว่างไว้เพื่อใช้เฉพาะช่วงเวลา",
+  "settings.data.backup.syncStart.label": "เวลาสำรองข้อมูลตามกำหนด",
   "settings.data.backup.title": "การตั้งค่าการสำรองข้อมูล",
   "settings.data.clear_cache.approximately": "ประมาณ {{size}}",
   "settings.data.clear_cache.button": "ล้างแคช",

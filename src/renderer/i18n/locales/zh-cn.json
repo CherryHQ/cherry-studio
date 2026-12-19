@@ -5183,6 +5183,8 @@
   "settings.data.app_logs.label": "应用日志",
   "settings.data.backup.skip_file_data_help": "备份时跳过备份图片、知识库等数据文件，仅备份聊天记录和设置。减少空间占用，加快备份速度",
   "settings.data.backup.skip_file_data_title": "精简备份",
+  "settings.data.backup.syncStart.help": "将自动备份对齐到此本地时刻；后续备份将按所选周期从该时刻依次执行。留空则仅按时间间隔执行。",
+  "settings.data.backup.syncStart.label": "定时备份时间",
   "settings.data.backup.title": "备份设置",
   "settings.data.clear_cache.approximately": "约 {{size}}",
   "settings.data.clear_cache.button": "清除缓存",

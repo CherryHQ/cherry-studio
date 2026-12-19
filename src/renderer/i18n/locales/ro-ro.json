@@ -5188,6 +5188,8 @@
   "settings.data.app_logs.label": "Jurnale aplicație",
   "settings.data.backup.skip_file_data_help": "Omite salvarea fișierelor de date precum imagini și baze de cunoștințe în timpul backup-ului și salvează doar înregistrările de chat și setările. Reduce ocuparea spațiului și accelerează viteza de backup.",
   "settings.data.backup.skip_file_data_title": "Backup simplificat",
+  "settings.data.backup.syncStart.help": "Aliniază backupurile automate la această oră locală; următoarele rulări urmează intervalul ales. Lăsați gol pentru a folosi doar intervalul.",
+  "settings.data.backup.syncStart.label": "Ora backupului programat",
   "settings.data.backup.title": "Setări de backup",
   "settings.data.clear_cache.approximately": "Aprox. {{size}}",
   "settings.data.clear_cache.button": "Golește memoria cache",

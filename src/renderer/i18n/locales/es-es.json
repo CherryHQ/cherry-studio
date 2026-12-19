@@ -5183,6 +5183,8 @@
   "settings.data.app_logs.label": "Registros de la aplicación",
   "settings.data.backup.skip_file_data_help": "Omitir la copia de seguridad de archivos de datos como imágenes y bases de conocimiento durante la copia de seguridad, respaldando únicamente historial de chat y configuraciones. Reduce el uso de espacio y acelera el proceso de copia de seguridad",
   "settings.data.backup.skip_file_data_title": "Copia de seguridad reducida",
+  "settings.data.backup.syncStart.help": "Alinea las copias automáticas a esta hora local; las siguientes siguen el intervalo elegido. Déjalo vacío para usar solo el intervalo.",
+  "settings.data.backup.syncStart.label": "Hora de copia programada",
   "settings.data.backup.title": "Configuración de copias de seguridad",
   "settings.data.clear_cache.approximately": "Aprox. {{size}}",
   "settings.data.clear_cache.button": "Limpiar caché",
