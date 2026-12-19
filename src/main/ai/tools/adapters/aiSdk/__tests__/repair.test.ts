@@ -100,6 +100,73 @@ describe('createAiRepair', () => {
     expect(onAuxiliaryTokenUsage).toHaveBeenCalledWith(42)
   })
 
+  it('charges every billed retry attempt to the auxiliary budget counter, not only the successful one', async () => {
+    const onAuxiliaryTokenUsage = vi.fn()
+    const trackedRepair = createAiRepair({
+      providerId: 'openai',
+      providerSettings: { apiKey: 'test' },
+      modelId: 'gpt-4o-mini',
+      retryInvalidOutput: true,
+      onAuxiliaryTokenUsage
+    })
+    // Simulate the executor: apply the repair's model wrapper (tracking
+    // middleware under ai-retry's invalid-output retry) to a fake provider
+    // model whose first attempt returns unusable structured output and
+    // whose retry succeeds. Each attempt reports V3 nested usage; the
+    // executor-level result only carries the final attempt's flat usage.
+    const attemptUsages = [
+      {
+        inputTokens: { total: 10, noCache: 10, cacheRead: 0, cacheWrite: 0 },
+        outputTokens: { total: 5, text: 5, reasoning: 0 }
+      },
+      {
+        inputTokens: { total: 20, noCache: 20, cacheRead: 0, cacheWrite: 0 },
+        outputTokens: { total: 5, text: 5, reasoning: 0 }
+      }
+    ]
+    const attemptTexts = ['not json at all', JSON.stringify({ query: 'hello world' })]
+    generateText.mockImplementation(async (...args: unknown[]) => {
+      const wrapModel = args[1] as (model: unknown) => { doGenerate: (options: unknown) => Promise<unknown> }
+      let attempt = 0
+      const fakeModel = {
+        specificationVersion: 'v3',
+        provider: 'openai',
+        modelId: 'gpt-4o-mini',
+        supportedUrls: {},
+        doGenerate: async () => {
+          const index = attempt++
+          return {
+            content: [{ type: 'text', text: attemptTexts[index] }],
+            finishReason: { unified: 'stop', raw: 'stop' },
+            usage: attemptUsages[index],
+            warnings: []
+          }
+        },
+        doStream: vi.fn()
+      }
+      const model = wrapModel(fakeModel)
+      await model.doGenerate({})
+      return {
+        output: { query: 'hello world' },
+        usage: { inputTokens: 20, outputTokens: 5, totalTokens: 25 }
+      }
+    })
+
+    const repaired = await trackedRepair({
+      system: undefined,
+      messages: [],
+      toolCall: makeToolCall(KB_SEARCH_TOOL_NAME, { q: 'hello world' }),
+      tools: { [KB_SEARCH_TOOL_NAME]: { inputSchema: querySchema } },
+      inputSchema: async () => ({ type: 'object', properties: { query: { type: 'string' } } }) as never,
+      error: inputErr
+    })
+
+    expect(repaired).not.toBeNull()
+    // 15 (discarded first attempt) + 25 (successful retry); the final flat
+    // usage must not be charged a second time on top.
+    expect(onAuxiliaryTokenUsage.mock.calls.map(([total]) => total)).toEqual([15, 25])
+  })
+
   it('re-parses a double-encoded original call without asking the model', async () => {
     const doubleEncoded = JSON.stringify(JSON.stringify({ query: 'hello world' }))
     const repaired = await callRepair(makeToolCall(KB_SEARCH_TOOL_NAME, doubleEncoded))

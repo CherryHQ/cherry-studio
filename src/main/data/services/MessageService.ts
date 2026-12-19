@@ -1570,8 +1570,15 @@ export class MessageService {
    * from the failed attempt. The pre-retry usage total is stamped as the task-token-budget
    * baseline so an approval continuation within the retried attempt seeds its budget from the
    * retried attempt alone instead of every recorded attempt.
+   *
+   * `options.taskTokenBudgetBaselineTokens` overrides the stamped baseline
+   * when the caller already ran retry-scoped context preparation (turn-start
+   * compaction) that recorded usage against this row before the reset: that
+   * preparation belongs to the NEW attempt, so the caller captures the total
+   * before it runs and passes it here instead of letting the reset absorb
+   * the new attempt's compaction cost into the baseline.
    */
-  resetAssistantForRetry(id: string): Message {
+  resetAssistantForRetry(id: string, options?: { taskTokenBudgetBaselineTokens?: number }): Message {
     const { updated, affectedIds, topicId } = application.get('DbService').withWriteTx((tx) => {
       const row = this.getAddressableMessageRowTx(tx, id)
       if (row.role !== 'assistant') {
@@ -1590,7 +1597,11 @@ export class MessageService {
         delete stats.timeFirstTokenMs
         delete stats.timeCompletionMs
         delete stats.timeThinkingMs
-        const baselineTokens = row.stats?.totalTokens ?? (row.stats?.inputTokens ?? 0) + (row.stats?.outputTokens ?? 0)
+        const explicitBaseline = options?.taskTokenBudgetBaselineTokens
+        const baselineTokens =
+          typeof explicitBaseline === 'number' && Number.isFinite(explicitBaseline) && explicitBaseline >= 0
+            ? explicitBaseline
+            : (row.stats?.totalTokens ?? (row.stats?.inputTokens ?? 0) + (row.stats?.outputTokens ?? 0))
         stats.taskTokenBudgetBaselineTokens =
           Number.isFinite(baselineTokens) && baselineTokens > 0 ? Math.floor(baselineTokens) : 0
       }

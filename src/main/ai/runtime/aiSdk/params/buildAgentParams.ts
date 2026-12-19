@@ -156,6 +156,14 @@ export interface BuildAgentParamsInput {
   getRepairUsagePlugins?: () => AiPlugin[]
   /** Reports compaction progress to the UI; absent when there is no live stream. */
   compactionSink?: CompactionSink
+  /**
+   * Shared auxiliary-token counter for one task across the primary build and
+   * its lazily-built fallbacks. A fallback builds its own params (and would
+   * allocate its own counter), but the live loop's `stopWhen` still reads the
+   * primary's object — sharing keeps fallback compaction/repair charges
+   * visible to the running budget stop.
+   */
+  taskAuxiliaryTokenUsage?: TaskAuxiliaryTokenUsage
 }
 
 export interface BuiltAgentParams {
@@ -173,6 +181,8 @@ export interface BuiltAgentParams {
   /** Attachment routing inputs for `prepareChatMessages` (chat path). */
   nativeFileSupport: NativeFileSupport
   fileAttachments: FileAttachmentRef[]
+  /** Auxiliary counter backing this build's token-budget stop; share it with fallback builds of the same task. */
+  taskAuxiliaryTokenUsage: TaskAuxiliaryTokenUsage
 }
 
 export async function buildAgentParams(input: BuildAgentParamsInput): Promise<BuiltAgentParams> {
@@ -441,7 +451,7 @@ export async function buildAgentParams(input: BuildAgentParamsInput): Promise<Bu
   // Billed calls made outside the SDK steps (compaction summaries performed
   // by features, tool-call repairs) accumulate here so the token-budget stop
   // can charge them live; the same calls are persisted as usage rows.
-  const taskAuxiliaryTokenUsage: TaskAuxiliaryTokenUsage = { totalTokens: 0 }
+  const taskAuxiliaryTokenUsage: TaskAuxiliaryTokenUsage = input.taskAuxiliaryTokenUsage ?? { totalTokens: 0 }
   const scope: RequestScope = {
     request,
     signal,
@@ -540,7 +550,8 @@ export async function buildAgentParams(input: BuildAgentParamsInput): Promise<Bu
     options,
     hookParts,
     nativeFileSupport,
-    fileAttachments
+    fileAttachments,
+    taskAuxiliaryTokenUsage
   }
 }
 
@@ -1112,13 +1123,14 @@ function buildAgentOptions(
   // `resetAssistantForRetry` stamps the failed attempt's total as the
   // baseline, so seeding stays scoped to the current attempt; an approval
   // continuation carries its earlier streams the same way.
-  const isApprovalContinuation = tokenBudget !== undefined && isTaskBudgetApprovalContinuation(request)
   const priorUsedTokens = tokenBudget !== undefined ? resolveTaskBudgetPriorUsedTokens(request) : 0
-  // Refuse before the resumed stream starts: AI SDK 6 replays the approved
-  // local call and opens the next billed model request before evaluating
-  // `stopWhen`, so a seed-only check would still execute the tool and spend
-  // again after the cap was already reached on the approval-requesting step.
-  assertTaskTokenBudgetAllowsApprovalReplay({ budgetTokens: tokenBudget, priorUsedTokens, isApprovalContinuation })
+  // Refuse before the stream starts whenever the seed already exhausts the
+  // cap — an approval replay, a fresh submit whose turn-start compaction
+  // alone reached the cap, or a retry whose pre-stream compaction did.
+  // AI SDK 6 opens the first billed model request (and replays an approved
+  // local call) before evaluating `stopWhen`, so a seed-only check would
+  // still spend again after the cap was already reached.
+  assertTaskTokenBudgetAllowsStreamStart({ budgetTokens: tokenBudget, priorUsedTokens })
   const tokenBudgetStopWhen =
     tokenBudget === undefined
       ? undefined
@@ -1372,18 +1384,19 @@ export function isTaskBudgetApprovalContinuation(request: BuildAgentParamsInput[
 }
 
 /**
- * Pre-replay budget guard (#25333): an approval continuation gets no further
- * tool execution or billed model call once the persisted task usage has
- * reached the cap. Throws the same terminal error the stop condition
- * reports, before any stream (and therefore any approved-call replay) starts.
- * Exported for unit testing.
+ * Pre-stream budget guard (#25333): no billed model call starts once the
+ * seeded task usage has reached the cap — whether the seed came from an
+ * approval-requesting step, turn-start compaction on a fresh submit, or
+ * pre-retry compaction recorded against the reused reply row. The AI SDK
+ * opens the first model request (and replays an approved local call) before
+ * evaluating `stopWhen`, so the seed alone cannot stop that spend. Throws
+ * the same terminal error the stop condition reports, before any stream
+ * starts. Exported for unit testing.
  */
-export function assertTaskTokenBudgetAllowsApprovalReplay(input: {
+export function assertTaskTokenBudgetAllowsStreamStart(input: {
   budgetTokens: number | undefined
   priorUsedTokens: number
-  isApprovalContinuation: boolean
 }): void {
-  if (!input.isApprovalContinuation) return
   if (shouldTripTokenBudget(input.priorUsedTokens, input.budgetTokens)) {
     throw createTaskTokenBudgetReachedError()
   }

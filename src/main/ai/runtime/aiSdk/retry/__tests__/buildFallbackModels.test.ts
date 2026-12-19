@@ -135,10 +135,12 @@ describe('buildFallbackModels', () => {
     getByKey.mockReturnValue(makeModel({ id: 'anthropic::claude', providerId: 'anthropic', apiModelId: 'claude-x' }))
     const { repairToolCall, credentialReceipt } = stubBuildAgentParams('claude-x')
 
+    const taskAuxiliaryTokenUsage = { totalTokens: 0 }
     const [resolve] = buildFallbackModels({
       ...baseArgs,
       primaryUniqueModelId: 'openai::gpt-4',
-      retryPolicy: policy(['anthropic::claude'])
+      retryPolicy: policy(['anthropic::claude']),
+      taskAuxiliaryTokenUsage
     })
     const fallback = await resolve()
 
@@ -151,6 +153,9 @@ describe('buildFallbackModels', () => {
 
     const buildOptions = buildAgentParams.mock.calls[0][0]
     expect(buildOptions.getRepairUsagePlugins()).toEqual([usagePlugin])
+    // The fallback build shares the primary's auxiliary counter so fallback
+    // compaction/repair charges remain visible to the live budget stop.
+    expect(buildOptions.taskAuxiliaryTokenUsage).toBe(taskAuxiliaryTokenUsage)
     expect(fallback).toMatchObject({ providerId: 'anthropic', modelId: 'claude-x' })
     expect(fallback?.model).toMatchObject({ modelId: 'claude-x' })
     expect(fallback?.repairToolCall).toBe(repairToolCall)

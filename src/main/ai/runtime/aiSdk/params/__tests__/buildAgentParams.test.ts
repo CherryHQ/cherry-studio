@@ -48,7 +48,7 @@ import { registry } from '../../../../tools/adapters/aiSdk/registry'
 import type { ToolEntry } from '../../../../tools/adapters/aiSdk/types'
 import type { AppProviderSettingsMap } from '../../../../types'
 import type { AiChatRequest, CallOverrides } from '../../../../types/requests'
-import { resolveToolLoopTerminalError } from '../../loop/toolLoopTermination'
+import { addAuxiliaryTokenUsage, resolveToolLoopTerminalError } from '../../loop/toolLoopTermination'
 import type { AgentOptions } from '../../loop/types'
 import { buildFallbackModels } from '../../retry/buildFallbackModels'
 import { createRetryableWrap } from '../../retry/createRetryableWrap'
@@ -123,7 +123,7 @@ vi.mock('@data/services/AiUsageRecordService', async (importOriginal) => {
 const {
   applyCallOverrides,
   applyResponsesInstructions,
-  assertTaskTokenBudgetAllowsApprovalReplay,
+  assertTaskTokenBudgetAllowsStreamStart,
   buildAgentParams,
   gateServerWebRoutesForTaskConfirm,
   isTaskBudgetApprovalContinuation,
@@ -2919,19 +2919,45 @@ describe('buildAgentParams web-tool routing', () => {
     expect(resolveToolLoopTerminalError({ steps: [], stopWhen: result.options.stopWhen })).toBeUndefined()
   })
 
-  it('seeds a fresh submit with turn-start compaction usage recorded before the stream', async () => {
+  it('refuses a fresh submit whose turn-start compaction usage already exhausts the token budget', async () => {
     const preferences = taskBudgetPreferences()
     preferenceGetMock.mockImplementation((key: string) => preferences.get(key) ?? null)
     registry.register(clientSearchEntry)
     registry.register(clientFetchEntry)
     // The durable-compaction summarize call for this turn already billed
     // 60k tokens against the fresh placeholder (50k cap) before the stream
-    // started. A fresh submit is not an approval continuation, so building
-    // params must not refuse — but the budget stop must already trip.
+    // started. The SDK would open the first main model request before ever
+    // evaluating `stopWhen`, so building params must refuse up front instead
+    // of merely seeding an already-tripped stop condition.
     getMessageUsageProjectionMock.mockReturnValue({ totalTokens: 60_000, inputTokens: 50_000, outputTokens: 10_000 })
     getMessageTaskTokenBudgetBaselineMock.mockReturnValue(0)
 
-    const result = await buildAgentParams({
+    await expect(
+      buildAgentParams({
+        request: {
+          conversation: CONVERSATION,
+          messageId: 'reply-1',
+          trigger: 'submit-message',
+          messages: [{ id: 'prompt-1', role: 'user', parts: [{ type: 'text', text: 'hello' }] }]
+        },
+        signal: undefined,
+        provider,
+        model,
+        assistant: taskBudgetAssistant()
+      })
+    ).rejects.toMatchObject({ name: 'ToolLoopTerminalError', i18nKey: 'task_token_budget_reached' })
+  })
+
+  it('shares the auxiliary token counter with a fallback build so its charges trip the primary budget stop', async () => {
+    const preferences = taskBudgetPreferences()
+    preferenceGetMock.mockImplementation((key: string) => preferences.get(key) ?? null)
+    registry.register(clientSearchEntry)
+    registry.register(clientFetchEntry)
+    // The primary build allocates the counter the live loop's `stopWhen`
+    // reads; a lazily-built fallback must write into that same object or its
+    // compaction/repair charges stay invisible to the running cap.
+    const shared = { totalTokens: 0 }
+    const primary = await buildAgentParams({
       request: {
         conversation: CONVERSATION,
         messageId: 'reply-1',
@@ -2941,10 +2967,28 @@ describe('buildAgentParams web-tool routing', () => {
       signal: undefined,
       provider,
       model,
-      assistant: taskBudgetAssistant()
+      assistant: taskBudgetAssistant(),
+      taskAuxiliaryTokenUsage: shared
     })
+    expect(primary.taskAuxiliaryTokenUsage).toBe(shared)
 
-    expect(resolveToolLoopTerminalError({ steps: [], stopWhen: result.options.stopWhen })).toMatchObject({
+    const fallback = await buildAgentParams({
+      request: {
+        conversation: CONVERSATION,
+        messageId: 'reply-1',
+        trigger: 'submit-message',
+        messages: [{ id: 'prompt-1', role: 'user', parts: [{ type: 'text', text: 'hello' }] }]
+      },
+      signal: undefined,
+      provider,
+      model,
+      assistant: taskBudgetAssistant(),
+      taskAuxiliaryTokenUsage: shared
+    })
+    expect(fallback.taskAuxiliaryTokenUsage).toBe(shared)
+
+    addAuxiliaryTokenUsage(fallback.taskAuxiliaryTokenUsage, 50_000)
+    expect(resolveToolLoopTerminalError({ steps: [], stopWhen: primary.options.stopWhen })).toMatchObject({
       name: 'ToolLoopTerminalError',
       i18nKey: 'task_token_budget_reached'
     })
@@ -2968,20 +3012,16 @@ describe('buildAgentParams web-tool routing', () => {
       })
     ).toBe(false)
     expect(isTaskBudgetApprovalContinuation({ conversation: CONVERSATION })).toBe(false)
+    // The pre-stream guard is unconditional: a seed that already reaches the
+    // cap refuses any new stream (approval replay, fresh submit, or retry),
+    // because the SDK opens a billed model request before `stopWhen` runs.
+    expect(() => assertTaskTokenBudgetAllowsStreamStart({ budgetTokens: 100, priorUsedTokens: 99 })).not.toThrow()
+    expect(() => assertTaskTokenBudgetAllowsStreamStart({ budgetTokens: 100, priorUsedTokens: 100 })).toThrow(
+      'per-task token budget'
+    )
     expect(() =>
-      assertTaskTokenBudgetAllowsApprovalReplay({
-        budgetTokens: 100,
-        priorUsedTokens: 100,
-        isApprovalContinuation: false
-      })
+      assertTaskTokenBudgetAllowsStreamStart({ budgetTokens: undefined, priorUsedTokens: 100 })
     ).not.toThrow()
-    expect(() =>
-      assertTaskTokenBudgetAllowsApprovalReplay({
-        budgetTokens: 100,
-        priorUsedTokens: 100,
-        isApprovalContinuation: true
-      })
-    ).toThrow('per-task token budget')
   })
 
   it('downgrades provider-native web routes to approval-gated local tools when task confirm is enabled', async () => {

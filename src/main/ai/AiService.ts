@@ -938,7 +938,8 @@ export class AiService extends BaseService {
       assistant,
       hookParts,
       nativeFileSupport,
-      fileAttachments
+      fileAttachments,
+      taskAuxiliaryTokenUsage
     } = await this.buildAgentParamsFor(request, signal, extraFeatures, () => repairUsagePlugins.current ?? [])
     const usageContext = createCaptureContext({
       provider,
@@ -1050,6 +1051,7 @@ export class AiService extends BaseService {
         signal,
         extraFeatures,
         primaryCredentialReceipt: credentialReceipt,
+        taskAuxiliaryTokenUsage,
         createUsagePlugin: (fallbackReceipt) =>
           createAiUsagePlugin(
             () => createAiUsageCaptureContext({ ...usageContext(), credentialReceipt: fallbackReceipt }),
@@ -1088,6 +1090,7 @@ export class AiService extends BaseService {
           requiredNativeFileSupport: resolveRequiredNativeFileSupport(request.messages, nativeFileSupport),
           extraFeatures,
           retryPolicy,
+          taskAuxiliaryTokenUsage,
           createUsagePlugin: ({ provider, model, sdkModelId, credentialReceipt }) =>
             createAiUsagePlugin(
               createCaptureContext({
@@ -1262,7 +1265,8 @@ export class AiService extends BaseService {
       model,
       assistant,
       hookParts,
-      nativeFileSupport
+      nativeFileSupport,
+      taskAuxiliaryTokenUsage
     } = await this.buildAgentParamsFor(parameterRequest, signal, extraFeatures, () => repairUsagePlugins.current ?? [])
     const usageContext = createCaptureContext({
       provider,
@@ -1292,6 +1296,7 @@ export class AiService extends BaseService {
         signal,
         extraFeatures,
         primaryCredentialReceipt: credentialReceipt,
+        taskAuxiliaryTokenUsage,
         createUsagePlugin: (fallbackReceipt) =>
           createAiUsagePlugin(() =>
             createAiUsageCaptureContext({ ...usageContext(), credentialReceipt: fallbackReceipt })
@@ -1321,6 +1326,7 @@ export class AiService extends BaseService {
           requiredNativeFileSupport: resolveRequiredNativeFileSupport(request.messages, nativeFileSupport),
           extraFeatures,
           retryPolicy,
+          taskAuxiliaryTokenUsage,
           createUsagePlugin: ({ provider, model, sdkModelId, credentialReceipt }) =>
             createAiUsagePlugin(
               createCaptureContext({

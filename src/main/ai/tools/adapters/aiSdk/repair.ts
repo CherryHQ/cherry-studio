@@ -1,3 +1,4 @@
+import type { LanguageModelV3 } from '@ai-sdk/provider'
 import { asSchema, safeParseJSON, safeValidateTypes } from '@ai-sdk/provider-utils'
 import {
   InvalidToolInputError,
@@ -5,7 +6,8 @@ import {
   type JSONSchema7,
   Output,
   type ToolCallRepairFunction,
-  type ToolSet
+  type ToolSet,
+  wrapLanguageModel
 } from 'ai'
 import { and, createRetryableModel, finishReason, result } from 'ai-retry/language-model'
 
@@ -18,6 +20,24 @@ import type { AppProviderSettingsMap } from '../../../types'
 import { createMcpJsonSchemaValidator } from './mcpSchema'
 
 const logger = loggerService.withContext('repairToolCall')
+
+/** Total tokens from one usage field, in either flat (`number`) or V3 nested (`{ total }`) shape. */
+function readTokenTotal(value: unknown): number {
+  if (typeof value === 'number' && Number.isFinite(value)) return Math.max(0, value)
+  if (value && typeof value === 'object' && 'total' in value) {
+    const total = (value as { total?: unknown }).total
+    return typeof total === 'number' && Number.isFinite(total) ? Math.max(0, total) : 0
+  }
+  return 0
+}
+
+/** Total tokens for one generation attempt, from flat generateText usage or V3 attempt usage. */
+function readUsageTotalTokens(usage: unknown): number {
+  if (!usage || typeof usage !== 'object') return 0
+  const record = usage as Record<string, unknown>
+  const totalTokens = readTokenTotal(record.totalTokens)
+  return totalTokens > 0 ? totalTokens : readTokenTotal(record.inputTokens) + readTokenTotal(record.outputTokens)
+}
 
 type AppProviderId = StringKeys<AppProviderSettingsMap>
 
@@ -35,9 +55,10 @@ export interface AiRepairContext<T extends AppProviderId = AppProviderId> {
   /** Reuse the request's usage middleware so repair is its own invocation. */
   getUsagePlugins?: () => AiPlugin[]
   /**
-   * Reports each repair generation's total tokens to the owning stream's
-   * auxiliary budget counter. Repair usage is already persisted as its own
-   * invocation row; without this the in-loop token budget never charges it.
+   * Reports each repair generation attempt's total tokens to the owning
+   * stream's auxiliary budget counter — including attempts discarded by the
+   * invalid-output retry, which are billed and persisted like the final one.
+   * Without this the in-loop token budget never charges repair usage.
    */
   onAuxiliaryTokenUsage?: (totalTokens: number) => void
 }
@@ -141,6 +162,34 @@ export function createAiRepair<T extends AppProviderId>(ctx: AiRepairContext<T>)
         ctx.providerSettings,
         ctx.getUsagePlugins?.()
       )
+      // Charge every billed attempt, not just the generation that finally
+      // succeeds: with invalid-output retry the first attempt can be billed
+      // and persisted, then discarded, while `generated.usage` only reports
+      // the last attempt. The tracking middleware sits under the retryable
+      // model, so each attempt's usage is reported as it completes — an
+      // attempt already charged stays charged even if a later attempt fails.
+      let chargedAttemptTokens = 0
+      const chargeAttempt = (usage: unknown): void => {
+        if (!ctx.onAuxiliaryTokenUsage) return
+        const totalTokens = readUsageTotalTokens(usage)
+        if (totalTokens <= 0) return
+        chargedAttemptTokens += totalTokens
+        ctx.onAuxiliaryTokenUsage(totalTokens)
+      }
+      const trackAttempts = (model: LanguageModelV3): LanguageModelV3 =>
+        ctx.onAuxiliaryTokenUsage
+          ? wrapLanguageModel({
+              model,
+              middleware: {
+                specificationVersion: 'v3',
+                wrapGenerate: async ({ doGenerate }) => {
+                  const attempt = await doGenerate()
+                  chargeAttempt(attempt.usage)
+                  return attempt
+                }
+              }
+            })
+          : model
       const generated = await executor.generateText(
         {
           model: ctx.modelId,
@@ -150,19 +199,15 @@ export function createAiRepair<T extends AppProviderId>(ctx: AiRepairContext<T>)
           output: Output.object({ schema: jsonSchema(schemaJson) })
         },
         ctx.retryInvalidOutput
-          ? (model) => createRetryableModel({ model, retries: [retryInvalidArguments] })
-          : undefined
+          ? (model) => createRetryableModel({ model: trackAttempts(model), retries: [retryInvalidArguments] })
+          : ctx.onAuxiliaryTokenUsage
+            ? trackAttempts
+            : undefined
       )
       repaired = generated.output
-      const usage = generated.usage as
-        | { totalTokens?: unknown; inputTokens?: unknown; outputTokens?: unknown }
-        | undefined
-      const totalTokens =
-        typeof usage?.totalTokens === 'number' && Number.isFinite(usage.totalTokens)
-          ? usage.totalTokens
-          : (typeof usage?.inputTokens === 'number' ? usage.inputTokens : 0) +
-            (typeof usage?.outputTokens === 'number' ? usage.outputTokens : 0)
-      if (totalTokens > 0) ctx.onAuxiliaryTokenUsage?.(totalTokens)
+      // Fallback for executors that never ran the model through the tracking
+      // middleware above: charge the reported usage once, as before.
+      if (chargedAttemptTokens === 0) chargeAttempt(generated.usage)
     } catch (err) {
       logger.warn('AI repair generateText failed', err as Error, {
         toolName: toolCall.toolName,

@@ -567,6 +567,14 @@ export class PersistentChatContextProvider implements ChatContextProvider {
     const [{ span: rootSpan }] = turnRootSpans
 
     try {
+      // Capture the pre-retry usage total BEFORE turn-start compaction runs:
+      // its summarize usage is recorded against the reused retry row, and the
+      // retry reset below must stamp the baseline without it — otherwise the
+      // new attempt's compaction cost is subtracted away as if it belonged to
+      // the failed attempt.
+      const preRetryStats = messageService.getById(target.id).stats
+      const taskTokenBudgetBaselineTokens =
+        preRetryStats?.totalTokens ?? (preRetryStats?.inputTokens ?? 0) + (preRetryStats?.outputTokens ?? 0)
       const { messages: history, retainedContext } = await this.resolveCompactedHistory(
         parent.id,
         req.topicId,
@@ -609,7 +617,7 @@ export class PersistentChatContextProvider implements ChatContextProvider {
       // Reset only after all async context preparation and the final admission succeed. This atomic
       // update deliberately does not write topic.activeNodeId, so retrying an off-path branch cannot
       // activate it.
-      const resetMessage = messageService.resetAssistantForRetry(target.id)
+      const resetMessage = messageService.resetAssistantForRetry(target.id, { taskTokenBudgetBaselineTokens })
       const listeners: StreamListener[] = [
         subscriber,
         new PersistenceListener({
