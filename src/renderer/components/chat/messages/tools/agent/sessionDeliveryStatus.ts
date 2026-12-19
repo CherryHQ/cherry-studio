@@ -5,6 +5,7 @@ import {
   isDeliveryErrorRetryable,
   type AgentDelegationSnapshot,
   type AgentSessionDelivery,
+  type AgentSessionDeliveryOutcome,
   type AgentSessionDeliveryStatus
 } from '@shared/ai/agentSessionDelivery'
 import { isAgentDeliveryNotFoundError } from '@shared/ipc/errors/ai'
@@ -51,26 +52,23 @@ const DELIVERY_STATUS_LABEL_KEYS = {
   failed: 'agent.session_delivery.status.failed'
 } as const
 
-const DELIVERY_STATUS_CLASS_NAMES: Record<AgentSessionDeliveryStatus, string> = {
-  accepted: 'border-info-border bg-info-subtle text-info-subtle-foreground',
-  consumed: 'border-success-border bg-success-subtle text-success-subtle-foreground',
-  delivering: 'border-info-border bg-info-subtle text-info-subtle-foreground',
-  failed: 'border-error-border bg-error-subtle text-error-subtle-foreground'
-}
-
 export function getSessionDeliveryStatus(status: string | undefined, t: TFunction) {
   if (status && Object.hasOwn(DELIVERY_STATUS_LABEL_KEYS, status)) {
-    const deliveryStatus = status as AgentSessionDeliveryStatus
-    return {
-      className: DELIVERY_STATUS_CLASS_NAMES[deliveryStatus],
-      label: t(DELIVERY_STATUS_LABEL_KEYS[deliveryStatus])
-    }
+    return t(DELIVERY_STATUS_LABEL_KEYS[status as AgentSessionDeliveryStatus])
   }
+  return t('message.tools.pending')
+}
 
-  return {
-    className: DELIVERY_STATUS_CLASS_NAMES.accepted,
-    label: t('message.tools.pending')
-  }
+export function getSessionDeliveryProblem(
+  status: string | undefined,
+  outcome: AgentSessionDeliveryOutcome | null | undefined,
+  t: TFunction
+) {
+  if (status === 'failed') return t('agent.session_delivery.status.failed')
+  if (status !== 'consumed') return undefined
+  if (outcome === 'failed') return t('agent.session_delivery.execution_failed')
+  if (outcome === 'interrupted') return t('agent.session_delivery.execution_interrupted')
+  return undefined
 }
 
 /**

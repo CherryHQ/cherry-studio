@@ -102,16 +102,28 @@ describe('SessionResultCards', () => {
 
     expect(screen.getByText('Session created')).toBeInTheDocument()
     expect(screen.getByText('Sent to')).toBeInTheDocument()
-    await user.click(screen.getByRole('button', { name: 'Open session: Research session' }))
+    await user.click(screen.getByRole('link', { name: 'Open session: Research session' }))
     expect(navigateToRoute).toHaveBeenLastCalledWith({
       path: '/app/agents',
       query: { sessionId: 'session-created' }
     })
-    await user.click(screen.getByRole('button', { name: 'Open session: Builder / Build session' }))
+    await user.click(screen.getByRole('link', { name: 'Open session: Builder / Build session' }))
     expect(navigateToRoute).toHaveBeenLastCalledWith({
       path: '/app/agents',
       query: { sessionId: 'session-build' }
     })
+  })
+
+  it('keeps a consumed execution failure visible in a folded session shortcut', () => {
+    renderCards([
+      toolView('session_send', {
+        ok: true,
+        delivery: { status: 'consumed', outcome: 'failed', receiver: { sessionId: 'session-build' } }
+      })
+    ])
+
+    expect(screen.getByText('agent.session_delivery.status.consumed')).toBeInTheDocument()
+    expect(screen.getByText('agent.session_delivery.execution_failed')).toBeInTheDocument()
   })
 
   it('names the target Agent in the open button for a cross-Agent create', () => {
@@ -132,7 +144,7 @@ describe('SessionResultCards', () => {
       )
     ])
 
-    expect(screen.getByRole('button', { name: 'Open session: Various Scripts / Research session' })).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Open session: Various Scripts / Research session' })).toBeInTheDocument()
   })
 
   it('opens a searched agent session and a read chat topic on their own surfaces', async () => {
@@ -146,12 +158,12 @@ describe('SessionResultCards', () => {
 
     expect(screen.getByText('Found session')).toBeInTheDocument()
     expect(screen.getByText('Read conversation')).toBeInTheDocument()
-    await user.click(screen.getByRole('button', { name: 'Open session: Deep research chat' }))
+    await user.click(screen.getByRole('link', { name: 'Open session: Deep research chat' }))
     expect(navigateToRoute).toHaveBeenLastCalledWith({
       path: '/app/agents',
       query: { sessionId: 'session-found' }
     })
-    await user.click(screen.getByRole('button', { name: 'Open session: Untitled session' }))
+    await user.click(screen.getByRole('link', { name: 'Open session: Untitled session' }))
     expect(navigateToRoute).toHaveBeenLastCalledWith({
       path: '/app/chat',
       query: { topicId: 'topic-read' }
@@ -189,7 +201,7 @@ describe('SessionResultCards', () => {
       })
     ])
 
-    await user.click(await screen.findByRole('button', { name: 'Open session: Saved discussion' }))
+    await user.click(await screen.findByRole('link', { name: 'Open session: Saved discussion' }))
     expect(request).toHaveBeenCalledWith('ai.tool.get_result', {
       topicId: 'topic-1',
       messageId: 'message-1',
@@ -208,7 +220,7 @@ describe('SessionResultCards', () => {
     await act(async () => {
       result.resolve({ status: 'unavailable' })
     })
-    expect(screen.queryByRole('button', { name: /Open session/ })).not.toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: /Open session/ })).not.toBeInTheDocument()
   })
 
   it('surfaces a live send failure on the persistent card', async () => {
@@ -271,9 +283,10 @@ describe('SessionResultCards', () => {
     })
     renderCards([sendTarget('request-consumed-failed')])
 
-    await waitFor(() => expect(screen.getByText('Failed')).toBeInTheDocument())
+    // Upstream compact row: consumed status plus the execution-failure problem.
+    await waitFor(() => expect(screen.getByText('agent.session_delivery.execution_failed')).toBeInTheDocument())
+    expect(screen.getByText('agent.session_delivery.status.consumed')).toBeInTheDocument()
     expect(screen.queryByText('Sent to')).toBeNull()
-    expect(screen.getByText('agent.session_delivery.error.generic')).toBeInTheDocument()
   })
 
   it('keeps the frozen send card and stops retrying a deleted row', async () => {

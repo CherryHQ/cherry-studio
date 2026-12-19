@@ -3063,7 +3063,7 @@ describe('MessagePartsRenderer', () => {
       )
     })
 
-    it('places a completed session action after the final answer and opens it directly', () => {
+    it('keeps a session shortcut only while completed history hides the tool header', () => {
       const navigateToRoute = vi.fn()
       renderParts(
         [
@@ -3081,15 +3081,14 @@ describe('MessagePartsRenderer', () => {
         { navigateToRoute }
       )
 
-      const answer = screen.getByText('The new session is ready.')
-      const resultCards = screen.getByTestId('session-result-cards')
-      expectNodeBefore(answer, resultCards)
-
-      fireEvent.click(screen.getByRole('button', { name: 'Open session: Research session' }))
+      const shortcut = screen.getByRole('link', { name: 'Open session: Research session' })
+      fireEvent.click(shortcut)
       expect(navigateToRoute).toHaveBeenCalledWith({
         path: '/app/agents',
         query: { sessionId: 'session-research' }
       })
+      fireEvent.click(screen.getByTestId('completed-process-trigger'))
+      expect(screen.queryByTestId('session-result-cards')).not.toBeInTheDocument()
     })
 
     it('opens a read conversation after its deferred history loads without expanding tool details', async () => {
@@ -3116,7 +3115,7 @@ describe('MessagePartsRenderer', () => {
           {renderPartsTree(parts, msg(), { navigateToRoute })}
         </SWRConfig>
       )
-      expect(screen.queryByRole('button', { name: 'Open session: Untitled session' })).not.toBeInTheDocument()
+      expect(screen.queryByRole('link', { name: 'Open session: Untitled session' })).not.toBeInTheDocument()
       await waitFor(() =>
         expect(request).toHaveBeenCalledWith('ai.tool.get_result', {
           topicId: 'agent-session:caller',
@@ -3135,7 +3134,7 @@ describe('MessagePartsRenderer', () => {
         })
       })
 
-      const open = await screen.findByRole('button', { name: 'Open session: Untitled session' })
+      const open = await screen.findByRole('link', { name: 'Open session: Untitled session' })
       expectNodeBefore(screen.getByText('I found the earlier conversation.'), open)
       await user.click(open)
       expect(navigateToRoute).toHaveBeenCalledWith({ path: '/app/chat', query: { topicId: 'old-topic' } })
@@ -3569,6 +3568,20 @@ describe('MessagePartsRenderer', () => {
       fireEvent.click(screen.getByRole('button', { name: 'read 1 failed' }))
       expandCollapsedChildToolGroups()
       expect(screen.getByTestId('mock-message-tools')).toHaveAttribute('data-status', 'error')
+    })
+
+    it.each([false, true])('shows output truncation outside collapsed reasoning (partial answer: %s)', (hasAnswer) => {
+      const answer = { type: 'text', text: 'partial answer' } as const
+      const data = { message: 'Output limit reached', i18nKey: 'output_token_limit_reached' }
+      renderParts([
+        ...(hasAnswer ? [answer] : []),
+        { type: 'reasoning', text: 'Investigating', state: 'done' },
+        { type: 'data-error', data }
+      ])
+
+      expect(screen.queryByTestId('mock-thinking-block')).toBeNull()
+      if (hasAnswer) expect(screen.getByText(answer.text)).toBeVisible()
+      expect(screen.getByTestId('mock-error-block')).toBeVisible()
     })
 
     it('keeps terminal reasoning alongside the process error', () => {

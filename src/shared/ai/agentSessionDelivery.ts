@@ -69,6 +69,19 @@ export const AgentSessionDeliveryEnvelopeSchema = z.strictObject({
    * existed carry no provenance: see `hasPreAdmissionFailureProof`.
    */
   admittedBeforeFailure: z.boolean().optional(),
+  /**
+   * Sender-side dispatch failure of a completion result row: delivering the
+   * frozen report into its receiver session failed. The reported
+   * outcome/error stay intact so a pre-admission failure can be retried.
+   */
+  dispatchFailure: z
+    .strictObject({
+      code: z.string().min(1),
+      message: z.string().min(1),
+      admittedBeforeFailure: z.boolean()
+    })
+    .nullable()
+    .optional(),
   statusAt: z.iso.datetime(),
   wakeupKind: z.enum(['mcp-task', 'mcp-events']).optional(),
   autoApproveHeadlessTools: z.boolean().optional(),

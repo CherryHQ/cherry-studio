@@ -83,9 +83,56 @@ describe('SessionSendTool', () => {
       />
     )
 
-    expect(screen.getAllByText('Builder / Build session')).toHaveLength(2)
+    expect(screen.getByText('Builder / Build session')).toBeInTheDocument()
     expect(screen.getByText('Implement the reviewed plan.')).toBeInTheDocument()
     expect(screen.getByText('Accepted')).toBeInTheDocument()
+  })
+
+  it.each([
+    ['failed', 'agent.session_delivery.execution_failed'],
+    ['interrupted', 'agent.session_delivery.execution_interrupted']
+  ])('distinguishes a consumed delivery from a %s execution', (outcome, label) => {
+    render(
+      <Harness
+        input={{ message: 'Run checks' }}
+        output={{
+          content: [
+            {
+              type: 'text',
+              text: JSON.stringify({
+                ok: true,
+                status: 'accepted',
+                delivery: {
+                  status: 'consumed',
+                  outcome,
+                  replyPolicy: 'none',
+                  senderSnapshot: { agentName: 'Planner', sessionName: 'Design' },
+                  receiver: { sessionId: 'builder' }
+                }
+              })
+            }
+          ]
+        }}
+      />
+    )
+    expect(screen.getByText('agent.session_delivery.status.consumed')).toBeInTheDocument()
+    expect(screen.getByText(label)).toBeInTheDocument()
+    expect(screen.getByText('Planner / Design')).toBeInTheDocument()
+    expect(screen.getByText('builder')).toBeInTheDocument()
+    expect(screen.queryByRole('textbox')).toBeNull()
+  })
+
+  it('keeps a rejected delivery visible without a success claim or a message editor', () => {
+    render(
+      <Harness
+        input={{ target_session_id: 'builder' }}
+        output={{ content: [{ type: 'text', text: JSON.stringify({ ok: true, status: 'failed' }) }] }}
+      />
+    )
+    expect(screen.getByText('Failed')).toBeInTheDocument()
+    expect(screen.queryByText('Sent to')).toBeNull()
+    expect(screen.getByText('builder')).toBeInTheDocument()
+    expect(screen.queryByRole('textbox')).toBeNull()
   })
 
   it.each([
@@ -177,8 +224,12 @@ describe('SessionSendTool', () => {
       />
     )
 
-    await waitFor(() => expect(screen.getByText('Failed')).toBeInTheDocument())
+    // Upstream compact header: consumed status plus the execution-failure
+    // problem, with the live error reason in the body.
+    await waitFor(() => expect(screen.getByText('agent.session_delivery.execution_failed')).toBeInTheDocument())
+    expect(screen.getByText('agent.session_delivery.status.consumed')).toBeInTheDocument()
     expect(screen.queryByText('Accepted')).toBeNull()
+    expect(screen.getByText('Target agent has no default model configured')).toBeInTheDocument()
   })
 
   it('keeps the accept-time presentation and stops retrying a deleted row', async () => {
@@ -193,7 +244,8 @@ describe('SessionSendTool', () => {
       { errorRetryInterval: 10 }
     )
 
-    await waitFor(() => expect(screen.getByText('Sent to')).toBeInTheDocument())
+    // Upstream header wording is "To"; the accept-time presentation is kept.
+    await waitFor(() => expect(screen.getByText('To')).toBeInTheDocument())
     expect(screen.getByText('Accepted')).toBeInTheDocument()
     expect(read).toHaveBeenCalledWith('ai.agent.delivery.read', {
       originSessionId: 'session-1',

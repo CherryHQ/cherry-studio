@@ -58,12 +58,23 @@ import { agentTaskConversationService } from '@data/services/AgentTaskConversati
 import { agentTaskRunService } from '@data/services/AgentTaskRunService'
 import { registerDataService } from '@data/services/dataServiceRegistry'
 import { timestampToISO } from '@data/services/utils/rowMappers'
+import {
+  attachErrorPartIfMissing,
+  attachTerminalSentinelPart,
+  type TerminalSentinelKey
+} from '@data/services/utils/terminalSentinel'
 import { loggerService } from '@logger'
 import { Emitter } from '@main/core/lifecycle'
 import { orderAgentTimelineParts } from '@main/utils/agentTimelineOrder'
 import { normalizeStoredMessageParts, normalizeStoredMessagePartsWithIds } from '@main/utils/legacyPartNormalizer'
 import { projectMessagePartForRenderer, projectMessagePartsForRenderer } from '@main/utils/messageOutputProjection'
-import { asMessagePartId, MessagePartBody, type MessagePartId, newMessagePartId } from '@main/utils/MessagePartBody'
+import {
+  asMessagePartId,
+  MessagePartBody,
+  type MessagePartEntry,
+  type MessagePartId,
+  newMessagePartId
+} from '@main/utils/MessagePartBody'
 import { buildSearchSnippet } from '@main/utils/searchSnippet'
 import {
   hasTaskPlanToolPart,
@@ -134,6 +145,7 @@ import {
   SCHEDULED_RUN_REPORT_PART_TYPE,
   ScheduledRunReportPartDataSchema
 } from '@shared/data/types/uiParts'
+import type { SerializedError } from '@shared/types/error'
 
 import { agentSessionContextService, type RootProjectionCheckpoint } from './AgentSessionContextService'
 import { AgentSessionEditError } from './AgentSessionEditError'
@@ -3184,7 +3196,8 @@ export class AgentSessionMessageService {
    */
   resolveCrashOrphanedMessages(
     messages: Array<{ id: string; data: AgentSessionMessageEntity['data'] }>,
-    sessionIds: string[] = []
+    sessionIds: string[] = [],
+    sentinelKey: TerminalSentinelKey = 'turn.orphaned_by_restart'
   ): void {
     if (messages.length === 0) return
     const reclaimed = application.get('DbService').withWriteTx((tx) => {
@@ -3203,7 +3216,8 @@ export class AgentSessionMessageService {
             .all()
         )
         if (!existing) continue
-        const incomingBody = MessagePartBody.fromFreshParts(message.data.parts ?? [])
+        const incomingParts = attachTerminalSentinelPart(message.data.parts, sentinelKey)
+        const incomingBody = MessagePartBody.fromFreshParts(incomingParts)
         const { storedBody, offloaded, retainedArchiveKeys } = this.extractMessageToolOutputs(
           existing.sessionId,
           message.id,
@@ -3255,11 +3269,37 @@ export class AgentSessionMessageService {
   }
 
   /** Best-effort terminalization after a live assistant persistence failure. */
-  markAssistantMessageTerminalError(sessionId: string, messageId: string): void {
+  markAssistantMessageTerminalError(
+    sessionId: string,
+    messageId: string,
+    reason: TerminalSentinelKey | SerializedError = 'turn.persist_failed'
+  ): void {
     const changed = application.get('DbService').withWriteTx((tx) => {
+      const [existing] = attachAgentSessionMessagePartsTx(
+        tx,
+        tx
+          .select({
+            id: sessionMessagesTable.id,
+            sessionId: sessionMessagesTable.sessionId,
+            data: sessionMessagesTable.data
+          })
+          .from(sessionMessagesTable)
+          .where(
+            and(
+              eq(sessionMessagesTable.sessionId, sessionId),
+              eq(sessionMessagesTable.id, messageId),
+              eq(sessionMessagesTable.role, 'assistant'),
+              eq(sessionMessagesTable.status, 'pending')
+            )
+          )
+          .all(),
+        true
+      )
+      if (!existing) return 0
+      const updatedAt = Date.now()
       const result = tx
         .update(sessionMessagesTable)
-        .set({ status: 'error', updatedAt: Date.now() })
+        .set({ status: 'error', updatedAt })
         .where(
           and(
             eq(sessionMessagesTable.sessionId, sessionId),
@@ -3269,9 +3309,25 @@ export class AgentSessionMessageService {
           )
         )
         .run()
-      return result
+      if (result.changes > 0) {
+        const nextParts = attachErrorPartIfMissing(existing.data.parts, reason)
+        if (nextParts.length !== existing.data.parts.length) {
+          const entries: MessagePartEntry[] = existing.data.parts.map((payload, index) => [
+            asMessagePartId(existing.partIds![index]),
+            { payload, pos: existing.partPositions?.[index] ?? null }
+          ])
+          entries.push([newMessagePartId(), { payload: nextParts.at(-1)!, pos: null }])
+          replaceAgentSessionMessagePartsTx(tx, {
+            sessionId,
+            messageId,
+            body: MessagePartBody.fromEntries(entries, { sessionId, messageId }),
+            timestampMs: updatedAt
+          })
+        }
+      }
+      return result.changes
     })
-    if (changed.changes > 0) this.publishDeliveryChange(sessionId, messageId, 'projection')
+    if (changed > 0) this.publishDeliveryChange(sessionId, messageId, 'projection')
   }
 
   protectNativeFollowupFiles(
@@ -4563,6 +4619,9 @@ export class AgentSessionMessageService {
           sourceMessageId: assistant.id,
           outcome,
           error,
+          // Finalization only runs post-admission, so a failed result must not
+          // read as a failure that predates the target turn running.
+          ...(outcome === 'failed' ? { admittedBeforeFailure: true } : {}),
           statusAt: new Date().toISOString()
         }
         result = this.saveMessageTx(tx, {
@@ -4678,6 +4737,7 @@ export class AgentSessionMessageService {
                       sourceMessageId: null,
                       outcome: 'failed',
                       error,
+                      admittedBeforeFailure: request.deliveryStatus === 'delivering',
                       statusAt: now
                     },
                     deliveryStatus: 'accepted',
@@ -4706,6 +4766,7 @@ export class AgentSessionMessageService {
                     sourceMessageId: null,
                     outcome: 'failed',
                     error,
+                    admittedBeforeFailure: request.deliveryStatus === 'delivering',
                     statusAt: now
                   },
                   deliveryStatus: 'accepted',
@@ -4718,15 +4779,29 @@ export class AgentSessionMessageService {
         .set({
           deliveryStatus: 'failed',
           deliveryTurnRef: null,
-          delivery: {
-            ...request.delivery,
-            outcome: 'failed',
-            error,
-            // Preserve whether the input had already been admitted: retrying an
-            // admitted row would run it twice.
-            admittedBeforeFailure: request.deliveryStatus === 'delivering',
-            statusAt: now
-          }
+          delivery:
+            request.deliveryInReplyTo != null
+              ? // Result row: the reported outcome/error are frozen target work.
+                // Record only the sender-side dispatch failure so the report
+                // survives and a pre-admission failure can be retried as-is.
+                {
+                  ...request.delivery,
+                  dispatchFailure: {
+                    code: error.code,
+                    message: error.message,
+                    admittedBeforeFailure: request.deliveryStatus === 'delivering'
+                  },
+                  statusAt: now
+                }
+              : {
+                  ...request.delivery,
+                  outcome: 'failed',
+                  error,
+                  // Preserve whether the input had already been admitted: retrying an
+                  // admitted row would run it twice.
+                  admittedBeforeFailure: request.deliveryStatus === 'delivering',
+                  statusAt: now
+                }
         })
         .where(eq(sessionMessagesTable.id, request.id))
         .run()
@@ -4751,8 +4826,9 @@ export class AgentSessionMessageService {
   }
 
   retrySessionDelivery(sessionId: string, messageId: string): AgentSessionMessageEntity | null {
-    // A retry mints a follow-up request instead of flipping the failed row back to
-    // accepted. Reusing the row would attach the retry's completion to the original
+    // A request retry mints a follow-up request instead of flipping the failed
+    // row back to accepted (result rows are the exception below). Reusing the row
+    // would attach the retry's completion to the original
     // failure report: refreshing that report after the sender admitted it trips the
     // native input lock (leaving the request stuck) or consumes the request without
     // writing the successful reply. Only failures known to precede admission may
@@ -4764,9 +4840,38 @@ export class AgentSessionMessageService {
       const request = this.findExistingMessageRow(tx, sessionId, messageId)
       if (!request?.delivery || !request.deliveryStatus) return null
       if (request.deliveryStatus !== 'failed') return null
-      // Result rows are frozen reports of already-executed target work, not
-      // inputs. Requeueing one would run its completion as a new sender turn.
-      if (request.deliveryInReplyTo != null) return null
+      if (request.deliveryInReplyTo != null) {
+        // Result row: its reported outcome is frozen target work, so a retry
+        // flips this same row back to accepted instead of minting a follow-up
+        // (which would lose the report linkage). Only a sender-side dispatch
+        // failure proven to predate admission may flip: the receiver turn
+        // never ran, so delivering the report again cannot replay target work.
+        const dispatchFailure = request.delivery.dispatchFailure
+        if (!dispatchFailure || dispatchFailure.admittedBeforeFailure) return null
+        if (!isDeliveryErrorRetryable(dispatchFailure.code)) return null
+        const flipped = tx
+          .update(sessionMessagesTable)
+          .set({
+            deliveryStatus: 'accepted',
+            deliveryTurnRef: null,
+            delivery: { ...request.delivery, dispatchFailure: null, statusAt: now }
+          })
+          .where(
+            and(
+              eq(sessionMessagesTable.id, request.id),
+              eq(sessionMessagesTable.sessionId, sessionId),
+              eq(sessionMessagesTable.deliveryStatus, 'failed')
+            )
+          )
+          .returning()
+          .get()
+        if (!flipped) return null
+        return {
+          followup: this.rowToEntity(this.withParts(tx, flipped)),
+          supersededResult: null,
+          flippedResultRow: true
+        }
+      }
       if (!isDeliveryErrorRetryable(request.delivery.error?.code)) return null
       // A failure recorded after admission (already executed, reply linked, or
       // caller gone) must not run the input twice. Legacy rows without
@@ -4837,7 +4942,10 @@ export class AgentSessionMessageService {
       this.publishDeliveryMutation(
         [
           { sessionId, messageId, kind: 'projection' as const },
-          { sessionId, messageId: retried.followup.id, kind: 'membership' as const },
+          // A flipped result row keeps its identity: projection only, no new membership.
+          ...('flippedResultRow' in retried && retried.flippedResultRow
+            ? []
+            : [{ sessionId, messageId: retried.followup.id, kind: 'membership' as const }]),
           ...(retried.supersededResult
             ? [
                 {
@@ -4880,15 +4988,26 @@ export class AgentSessionMessageService {
         .set({
           deliveryStatus: 'failed',
           deliveryTurnRef: null,
-          delivery: {
-            ...request.delivery,
-            outcome: 'interrupted',
-            error,
-            // Preserve whether the input had already been admitted: retrying an
-            // admitted row would run it twice once the Session is restored.
-            admittedBeforeFailure: request.deliveryStatus === 'delivering',
-            statusAt: now
-          }
+          delivery:
+            request.deliveryInReplyTo != null
+              ? {
+                  ...request.delivery,
+                  dispatchFailure: {
+                    code: error.code,
+                    message: error.message,
+                    admittedBeforeFailure: request.deliveryStatus === 'delivering'
+                  },
+                  statusAt: now
+                }
+              : {
+                  ...request.delivery,
+                  outcome: 'interrupted',
+                  error,
+                  // Preserve whether the input had already been admitted: retrying an
+                  // admitted row would run it twice once the Session is restored.
+                  admittedBeforeFailure: request.deliveryStatus === 'delivering',
+                  statusAt: now
+                }
         })
         .where(
           and(
@@ -4935,6 +5054,7 @@ export class AgentSessionMessageService {
               sourceMessageId: null,
               outcome: 'failed',
               error,
+              admittedBeforeFailure: request.deliveryStatus === 'delivering',
               statusAt: now
             },
             deliveryStatus: 'accepted',
@@ -4973,15 +5093,26 @@ export class AgentSessionMessageService {
         .set({
           deliveryStatus: 'failed',
           deliveryTurnRef: null,
-          delivery: {
-            ...request.delivery,
-            outcome: 'interrupted',
-            error,
-            // Preserve whether the input had already been admitted: retrying an
-            // admitted row would run it twice once the Agent is restored.
-            admittedBeforeFailure: request.deliveryStatus === 'delivering',
-            statusAt: now
-          }
+          delivery:
+            request.deliveryInReplyTo != null
+              ? {
+                  ...request.delivery,
+                  dispatchFailure: {
+                    code: error.code,
+                    message: error.message,
+                    admittedBeforeFailure: request.deliveryStatus === 'delivering'
+                  },
+                  statusAt: now
+                }
+              : {
+                  ...request.delivery,
+                  outcome: 'interrupted',
+                  error,
+                  // Preserve whether the input had already been admitted: retrying an
+                  // admitted row would run it twice once the Agent is restored.
+                  admittedBeforeFailure: request.deliveryStatus === 'delivering',
+                  statusAt: now
+                }
         })
         .where(
           and(
@@ -5029,6 +5160,7 @@ export class AgentSessionMessageService {
               sourceMessageId: null,
               outcome: 'interrupted',
               error,
+              admittedBeforeFailure: request.deliveryStatus === 'delivering',
               statusAt: now
             },
             deliveryStatus: 'accepted',

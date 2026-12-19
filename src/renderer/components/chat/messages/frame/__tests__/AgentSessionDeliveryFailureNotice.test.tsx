@@ -139,6 +139,66 @@ describe('AgentSessionDeliveryFailureNotice', () => {
     expect(ipcApi.request).not.toHaveBeenCalled()
   })
 
+  it('offers retry for a result row whose sender dispatch failed before admission', async () => {
+    vi.mocked(ipcApi.request).mockResolvedValue(true)
+    render(
+      <AgentSessionDeliveryFailureNotice
+        message={createMessage({
+          version: 1,
+          sender: { agentId: 'b', sessionId: 'session-b' },
+          receiver: { agentId: 'a', sessionId: 'session-a' },
+          replyPolicy: 'none',
+          sourceMessageId: 'assistant-1',
+          outcome: 'success',
+          error: null,
+          dispatchFailure: { code: 'TARGET_UNAVAILABLE', message: 'raw dispatch', admittedBeforeFailure: false },
+          statusAt: new Date().toISOString(),
+          status: 'failed',
+          inReplyTo: 'request-1',
+          turnRef: null
+        })}
+      />
+    )
+
+    expect(screen.getByRole('alert')).toBeInTheDocument()
+    expect(screen.getByText('agent.session_delivery.failed.message')).toBeInTheDocument()
+    expect(screen.getByText('agent.session_delivery.error.target_unavailable')).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: 'agent.session_delivery.retry' }))
+    await waitFor(() =>
+      expect(ipcApi.request).toHaveBeenCalledWith('ai.agent.delivery.retry', {
+        sessionId: 'session-b',
+        messageId: 'message-1'
+      })
+    )
+  })
+
+  it('hides retry for a result row whose sender dispatch failed after admission', () => {
+    render(
+      <AgentSessionDeliveryFailureNotice
+        message={createMessage({
+          version: 1,
+          sender: { agentId: 'b', sessionId: 'session-b' },
+          receiver: { agentId: 'a', sessionId: 'session-a' },
+          replyPolicy: 'none',
+          sourceMessageId: 'assistant-1',
+          outcome: 'success',
+          error: null,
+          dispatchFailure: { code: 'TARGET_UNAVAILABLE', message: 'raw dispatch', admittedBeforeFailure: true },
+          statusAt: new Date().toISOString(),
+          status: 'failed',
+          inReplyTo: 'request-1',
+          turnRef: null
+        })}
+      />
+    )
+
+    expect(screen.getByRole('alert')).toBeInTheDocument()
+    expect(screen.getByText('agent.session_delivery.error.generic')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'agent.session_delivery.retry' })).not.toBeInTheDocument()
+    expect(ipcApi.request).not.toHaveBeenCalled()
+  })
+
   it('hides retry for permanent failures the service refuses to requeue', () => {
     render(
       <AgentSessionDeliveryFailureNotice

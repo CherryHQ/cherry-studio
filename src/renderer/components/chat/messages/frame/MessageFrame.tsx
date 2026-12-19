@@ -4,7 +4,7 @@ import type { FC } from 'react'
 import React, { memo, useCallback, useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { Badge, Button, ScrollArea, Tooltip } from '@cherrystudio/ui'
+import { Button, ScrollArea, Tooltip } from '@cherrystudio/ui'
 import HorizontalScrollContainer from '@renderer/components/HorizontalScrollContainer'
 import { useTimer } from '@renderer/hooks/useTimer'
 import { scrollIntoView } from '@renderer/utils/dom'
@@ -32,6 +32,7 @@ import {
   useMessageListUiSelectors,
   useMessageRenderConfig
 } from '../MessageListProvider'
+import { getSessionDeliveryProblem } from '../tools/agent/sessionDeliveryStatus'
 import { defaultMessageRenderConfig, type MessageListItem } from '../types'
 import { getMessageListItemModel } from '../utils/messageListItem'
 import { getScheduledRunReport } from '../utils/scheduledRunReport'
@@ -103,13 +104,14 @@ const MessageItemContent: FC<Omit<Props, 'messageParts'>> = ({
   const [isMessageMenuOpen, setIsMessageMenuOpen] = useState(false)
   const editingMessageId = useMessageListEditingId()
   const { setTimeoutTimer } = useTimer()
-  const canEditMessage = !!actions.editMessage
+  const editPolicy = actions.canEditMessage?.(message)
+  const hasEditCapability = editPolicy ?? !!actions.editMessage
   const isAssistantMessage = message.role === 'assistant'
   const isUserMessage = message.role === 'user'
   const isTranslating = messageUi.isMessageTranslating?.(message.id) ?? false
   const canStartEditing =
-    actions.canEditMessage?.(message) ??
-    (canEditMessage && (!isAssistantMessage || (canEditAssistantMessageParts(messageParts) && !isTranslating)))
+    editPolicy ??
+    (hasEditCapability && (!isAssistantMessage || (canEditAssistantMessageParts(messageParts) && !isTranslating)))
   const isEditing = editingMessageId === message.id
   const handleStartEditing = useCallback(
     (messageId: string) => {
@@ -332,7 +334,7 @@ const MessageItemContent: FC<Omit<Props, 'messageParts'>> = ({
           isGrouped={isGrouped}
           isProcessing={isProcessing}
           messageContainerRef={messageContainerRef as React.RefObject<HTMLDivElement>}
-          onStartEditing={canStartEditing ? handleStartEditing : undefined}
+          onStartEditing={hasEditCapability ? handleStartEditing : undefined}
           onMenuOpenChange={setIsMessageMenuOpen}
           onSelectContext={onSelectContext}
         />
@@ -483,9 +485,8 @@ const DeliveredAgentMessage = ({
     agent: senderAgentLabel,
     session: senderSessionLabel
   })
-  const failed = delivery.status === 'failed' || delivery.outcome === 'failed'
-  const failureLabel = failed ? t('agent.session_delivery.status.failed') : undefined
-  const failureReason = failed ? delivery.error?.message : undefined
+  const failureLabel = getSessionDeliveryProblem(delivery.status, delivery.outcome, t)
+  const failureReason = failureLabel ? delivery.error?.message : undefined
   const label = failureLabel ? `${senderLabel} · ${failureLabel}` : senderLabel
 
   const firstTextPart = messageParts.find(
@@ -503,18 +504,14 @@ const DeliveredAgentMessage = ({
       <IncomingAgentMessage
         disclosureKey={`session-delivery:${message.id}`}
         messageId={message.id}
-        defaultExpanded={failed || Boolean(message.waitingForModel) || message.status === 'paused'}
+        defaultExpanded={Boolean(failureLabel) || Boolean(message.waitingForModel) || message.status === 'paused'}
         data-testid="delivered-agent-message"
         title={senderLabel}
         previewText={previewText}
         badge={
           failureLabel ? (
             <Tooltip content={failureReason ? `${label} · ${failureReason}` : label}>
-              <Badge
-                variant="outline"
-                className="h-5 shrink-0 border-error-border bg-error-subtle px-1.5 text-error-subtle-foreground">
-                {failureLabel}
-              </Badge>
+              <span className="shrink-0 text-xs text-error">{failureLabel}</span>
             </Tooltip>
           ) : undefined
         }
