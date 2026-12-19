@@ -590,6 +590,7 @@
   "agent.tasks.pause": "일시 중지",
   "agent.tasks.prompt.label": "프롬프트",
   "agent.tasks.prompt.placeholder": "이 작업을 실행할 때 에이전트가 무엇을 해야 하나요?",
+  "agent.tasks.prompt.reserved": "이 프롬프트는 폐지된 Agent 하트비트용으로 예약되어 있습니다. Agent의 작업 내용을 설명하는 프롬프트를 입력하세요.",
   "agent.tasks.resume": "재개",
   "agent.tasks.reuseSession.pending": "첫 실행 대기 중",
   "agent.tasks.run": "실행",

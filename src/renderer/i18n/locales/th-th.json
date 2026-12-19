@@ -590,6 +590,7 @@
   "agent.tasks.pause": "หยุดชั่วคราว",
   "agent.tasks.prompt.label": "พรอมต์",
   "agent.tasks.prompt.placeholder": "เอเจนต์ควรทำอะไรเมื่องานนี้รัน?",
+  "agent.tasks.prompt.reserved": "พรอมต์นี้สงวนไว้สำหรับกลไกฮาร์ตบีตของ Agent ที่เลิกใช้แล้ว โปรดป้อนพรอมต์ที่อธิบายงานของ Agent",
   "agent.tasks.resume": "ดำเนินการต่อ",
   "agent.tasks.reuseSession.pending": "กำลังรอการรันครั้งแรก",
   "agent.tasks.run": "รัน",

@@ -612,6 +612,7 @@
   "agent.tasks.pause": "Пауза",
   "agent.tasks.prompt.label": "Промпт",
   "agent.tasks.prompt.placeholder": "Что должен делать агент при выполнении этой задачи?",
+  "agent.tasks.prompt.reserved": "Этот промпт зарезервирован для упразднённого механизма heartbeat Агента. Введите промпт с описанием задачи Агента.",
   "agent.tasks.resume": "Возобновить",
   "agent.tasks.reuseSession.pending": "Ожидание первого запуска",
   "agent.tasks.run": "Запустить",

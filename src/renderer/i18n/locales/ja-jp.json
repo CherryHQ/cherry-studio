@@ -590,6 +590,7 @@
   "agent.tasks.pause": "一時停止",
   "agent.tasks.prompt.label": "プロンプト",
   "agent.tasks.prompt.placeholder": "このタスク実行時にエージェントが行うべきことは？",
+  "agent.tasks.prompt.reserved": "このプロンプトは廃止された Agent ハートビート用に予約されています。Agent のタスク内容を記述したプロンプトを入力してください。",
   "agent.tasks.resume": "再開",
   "agent.tasks.reuseSession.pending": "最初の実行を待っています",
   "agent.tasks.run": "実行",

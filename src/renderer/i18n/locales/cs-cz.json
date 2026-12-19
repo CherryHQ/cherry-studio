@@ -590,6 +590,7 @@
   "agent.tasks.pause": "Pozastavit",
   "agent.tasks.prompt.label": "Prompt",
   "agent.tasks.prompt.placeholder": "Co má agent dělat, když se tato úloha spustí?",
+  "agent.tasks.prompt.reserved": "Tento prompt je vyhrazen pro zrušený mechanismus heartbeat Agenta. Zadejte prompt popisující úkol Agenta.",
   "agent.tasks.resume": "Obnovit",
   "agent.tasks.reuseSession.pending": "Čekání na první spuštění",
   "agent.tasks.run": "Spustit",
