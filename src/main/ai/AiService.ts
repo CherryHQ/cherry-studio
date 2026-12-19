@@ -44,7 +44,7 @@ import { modelService } from '@main/data/services/ModelService'
 import { providerService } from '@main/data/services/ProviderService'
 import { t } from '@main/i18n'
 import { installBuiltinSkills } from '@main/utils/builtinSkills'
-import { downloadImageAsBase64, downloadPublicImageAsBase64 } from '@main/utils/downloadAsBase64'
+import { downloadImageWithRetry } from '@main/utils/downloadImageWithRetry'
 import { isAgentSessionTopic } from '@shared/ai/agentSessionTopic'
 import { READ_FILE_TOOL_NAME } from '@shared/ai/builtinTools'
 import type { CompactionSink } from '@shared/ai/compaction'
@@ -53,7 +53,7 @@ import {
   isNanoBanana3Upscale8kTier,
   meetsNanoBanana3Upscale8kInputSize
 } from '@shared/ai/nanoBanana3Upscale'
-import { createPaintingGenerateError } from '@shared/ai/paintingGenerateError'
+import { createPaintingGenerateError, type PaintingFailedDownload } from '@shared/ai/paintingGenerateError'
 import {
   isSeedream5xTargetModel,
   sanitizeSeedreamImageParams,
@@ -77,7 +77,7 @@ import {
   isNonChatModel,
   isRerankModel
 } from '@shared/utils/model'
-import { isExternalCliProvider, isOllamaProvider } from '@shared/utils/provider'
+import { isExternalCliProvider, isGeminiProvider, isOllamaProvider } from '@shared/utils/provider'
 import { CHERRYIN_GEMINI_MODALITY_VERSION, getDefaultProviderBilling } from '@shared/utils/providerBillingDefaults'
 
 import { createAnalyticsHook } from './hooks/analyticsHook'
@@ -98,7 +98,12 @@ import { deleteImageInputEntries, imageGenerationJobHandler } from './provider/c
 import type { ImageGenerationJobOutput, ImageGenerationJobPayload } from './provider/custom/tasks/jobTypes'
 import { buildVendorProviderOptions } from './provider/custom/wire/buildImageRequest'
 import { DEFAULT_DIFFUSION_REGISTRATION, WIRE_REGISTRY } from './provider/custom/wire/wireProfile'
-import { resolveEffectiveEndpoint, resolveEmbeddingEndpoint, resolveWireModelId } from './provider/endpoint'
+import {
+  resolveAiSdkProviderId,
+  resolveEffectiveEndpoint,
+  resolveEmbeddingEndpoint,
+  resolveWireModelId
+} from './provider/endpoint'
 import { listModels as listModelsFromProvider, probeOllamaModel } from './provider/listModels'
 import { resolveSdkConfig } from './provider/sdkConfig'
 import { needsPlainToolReasoning, ToolContinuationRouteError } from './replay/routePolicy'
@@ -456,6 +461,7 @@ export interface AiImageRequest extends AiRequest {
 
 /** Image generation result — persisted file entries (main writes the bytes). */
 export interface AiImageResult {
+  failedDownloads?: PaintingFailedDownload[]
   files: FileEntry[]
 }
 
@@ -1394,6 +1400,63 @@ export class AiService extends BaseService {
     )
   }
 
+  private isGoogleImageProvider(providerId?: string): boolean {
+    if (!providerId) return false
+    if (providerId === 'google' || providerId === 'gemini') return true
+    try {
+      const provider = providerService.getByProviderId(providerId)
+      return isGeminiProvider(provider) || resolveAiSdkProviderId(provider, provider.defaultChatEndpoint) === 'google'
+    } catch {
+      return false
+    }
+  }
+
+  async downloadGeneratedImages(
+    requestId: string,
+    payload: { urls: string[]; providerId?: string; modelId?: string; cleanupPolicy: CleanupPolicy }
+  ): Promise<AiImageResult> {
+    return this.runWithAbort(requestId, async (signal) => {
+      const { providerId, modelId, cleanupPolicy } = payload
+      let config
+      if (providerId && modelId) {
+        try {
+          config = (await this.resolveTransportFor({ uniqueModelId: `${providerId}::${modelId}` })).sdkConfig
+        } catch (error) {
+          signal.throwIfAborted()
+          logger.warn('Could not resolve image transport, retrying download without credentials', { error })
+        }
+      }
+      const settings =
+        config?.providerId === 'openai-compatible'
+          ? (config.providerSettings as AppProviderSettingsMap['openai-compatible'])
+          : undefined
+      const failedDownloads: PaintingFailedDownload[] = []
+      const files: FileEntry[] = []
+      const publicOnly = config ? config.providerId === 'google' : this.isGoogleImageProvider(providerId)
+      for (const url of new Set(payload.urls)) {
+        signal.throwIfAborted()
+        const { image, failure } = await downloadImageWithRetry(url, {
+          signal,
+          publicOnly,
+          baseURL: settings?.baseURL,
+          apiKey: settings?.apiKey
+        })
+        signal.throwIfAborted()
+        if (failure) failedDownloads.push(failure)
+        if (image) {
+          files.push(
+            await application.get('FileManager').createInternalEntry({
+              source: 'base64',
+              data: `data:${image.media_type};base64,${image.data}`,
+              cleanupPolicy
+            })
+          )
+        }
+      }
+      return failedDownloads.length ? { files, failedDownloads } : { files }
+    })
+  }
+
   #applySeedream5xGate(params: ParamValues, model: Model, provider: Provider): ParamValues {
     // Callers can bypass renderer validation, and numImages makes the SDK fan out requests.
     if (isSeedream5xTargetModel(model.presetModelId ?? parseUniqueModelId(model.id).modelId)) {
@@ -1539,6 +1602,7 @@ export class AiService extends BaseService {
     // are NOT typed SDK options — they reach the wire via `providerOptions[id]`
     // (the WireProfile engine), which the image models read; passing them here is
     // dropped by `generateImage`, so they're omitted.
+    const failedDownloads: PaintingFailedDownload[] = []
     let imageDownloadFailed = false
     let imageDownloadErrorDetails: string | undefined
     const imageParams = {
@@ -1559,23 +1623,19 @@ export class AiService extends BaseService {
         return Promise.all(
           downloads.map(async ({ url }) => {
             if (signal?.aborted) return null
-            const downloaded =
-              sdkConfig.providerId === 'google'
-                ? await downloadPublicImageAsBase64(url.href, signal)
-                : imageDownloadSettings
-                  ? await downloadImageAsBase64(url.href, {
-                      baseURL: imageDownloadSettings.baseURL,
-                      apiKey: imageDownloadSettings.apiKey,
-                      signal,
-                      onHttpError: (host, status) => {
-                        imageDownloadErrorDetails = `${host}, HTTP ${status}`
-                      }
-                    })
-                  : await downloadImageAsBase64(url.href)
+            const { image: downloaded, failure } = await downloadImageWithRetry(url.href, {
+              signal,
+              publicOnly: sdkConfig.providerId === 'google',
+              baseURL: imageDownloadSettings?.baseURL,
+              apiKey: imageDownloadSettings?.apiKey
+            })
             if (signal?.aborted) return null
             if (!downloaded) {
               imageDownloadFailed = true
-              if (imageDownloadSettings) imageDownloadErrorDetails ??= url.host
+              if (failure && !failedDownloads.some((item) => item.url === url.href)) {
+                failedDownloads.push(failure)
+                imageDownloadErrorDetails ??= failure.httpStatus ? `${url.host}, HTTP ${failure.httpStatus}` : url.host
+              }
               return null
             }
             return {
@@ -1604,14 +1664,10 @@ export class AiService extends BaseService {
           onProviderCallStart: () => createProviderCallHandler(imageUsageContext(), Boolean(inputImages?.length))
         }
       ).catch((error: unknown) => {
-        if (
-          (sdkConfig.providerId === 'google' || imageDownloadSettings) &&
-          imageDownloadFailed &&
-          !signal?.aborted &&
-          NoImageGeneratedError.isInstance(error)
-        ) {
+        if (imageDownloadFailed && !signal?.aborted && NoImageGeneratedError.isInstance(error)) {
           const message = t('paintings.image_download_failed')
           throw createPaintingGenerateError('REMOTE_ERROR', {
+            data: failedDownloads.length ? { failedDownloads } : undefined,
             message: imageDownloadErrorDetails ? `${message} (${imageDownloadErrorDetails})` : message
           })
         }
@@ -1644,7 +1700,7 @@ export class AiService extends BaseService {
         )
       )
 
-      return { files }
+      return failedDownloads.length ? { files, failedDownloads } : { files }
     })
   }
 

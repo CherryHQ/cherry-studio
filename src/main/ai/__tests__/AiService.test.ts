@@ -1188,7 +1188,7 @@ describe('AiService', () => {
       }
     ])
 
-    expect(mockDownloadImageAsBase64).toHaveBeenCalledWith('https://example.com/image.png')
+    expect(mockDownloadImageAsBase64).toHaveBeenCalledWith('https://example.com/image.png', expect.any(Object))
     expect(downloaded).toEqual([
       {
         data: Buffer.from('url-base64', 'base64'),
@@ -1207,7 +1207,7 @@ describe('AiService', () => {
   it.each([
     { providerId: 'google', hasUrl: true, message: 'The image was generated, but it could not be downloaded.' },
     { providerId: 'google', hasUrl: false, message: 'No image generated.' },
-    { providerId: 'test-provider', hasUrl: true, message: 'No image generated.' }
+    { providerId: 'test-provider', hasUrl: true, message: 'The image was generated, but it could not be downloaded.' }
   ])(
     'reports the correct empty image outcome for $providerId (URL: $hasUrl)',
     async ({ providerId, hasUrl, message }) => {
@@ -1311,7 +1311,7 @@ describe('AiService', () => {
 
     function generate(
       item: { url: string; b64_json?: string },
-      options: { baseURL?: string; signal?: AbortSignal } = {}
+      options: { baseURL?: string; signal?: AbortSignal; extraUrl?: string } = {}
     ) {
       const endpoint = options.baseURL ?? baseURL
       const service = createService()
@@ -1326,7 +1326,7 @@ describe('AiService', () => {
         expect(url).toBe(`${endpoint}/images/generations`)
         expect(init?.method).toBe('POST')
         expect(new Headers(init?.headers).get('authorization')).toBe(`Bearer ${apiKey}`)
-        return Response.json({ data: [item] })
+        return Response.json({ data: options.extraUrl ? [item, { url: options.extraUrl }] : [item] })
       })
       return service.generateImage({
         uniqueModelId: 'test-provider::test-model',
@@ -1364,6 +1364,114 @@ describe('AiService', () => {
         })
       }
     )
+
+    it('returns failed links alongside successful files for mixed results', async () => {
+      const extraUrl = 'https://cdn.example.com/expired.png'
+      respondToDownload.mockReturnValueOnce({ status: 403 })
+      await expect(generate({ url: assetUrl, b64_json: base64 }, { extraUrl })).resolves.toMatchObject({
+        files: [fileEntry],
+        failedDownloads: [{ url: extraUrl, httpStatus: 403 }]
+      })
+      expect(mockNetRequest).toHaveBeenCalledTimes(1)
+    })
+
+    it('recovers a transient CDN failure without generating twice', async () => {
+      respondToDownload.mockReturnValueOnce({ status: 503 }).mockReturnValueOnce(imageResponse)
+      await expect(generate({ url: assetUrl })).resolves.toEqual({ files: [fileEntry] })
+      expect(mockNetFetch).toHaveBeenCalledTimes(1)
+      expect(mockNetRequest).toHaveBeenCalledTimes(2)
+    })
+
+    it('retains a failed URL after exhausting the download budget', async () => {
+      respondToDownload.mockReturnValue({ status: 503 })
+      await expect(generate({ url: assetUrl })).rejects.toMatchObject({
+        data: { failedDownloads: [{ url: assetUrl, httpStatus: 503 }] }
+      })
+      expect(mockNetRequest).toHaveBeenCalledTimes(3)
+      expect(mockNetFetch).toHaveBeenCalledTimes(1)
+    })
+
+    it.each(['gemini', 'custom-gemini'])(
+      'keeps public-only recovery for %s after model removal',
+      async (providerId) => {
+        const service = createService()
+        vi.spyOn(service as unknown as AiServicePrivate, 'resolveTransportFor').mockRejectedValue(
+          new Error('Model removed')
+        )
+        mockProviderGetByProviderId.mockReturnValue({ id: providerId, presetProviderId: 'gemini' })
+        mockDownloadPublicImageAsBase64.mockResolvedValueOnce({ data: base64, media_type: 'image/png' })
+        respondToDownload.mockReturnValueOnce(imageResponse)
+        const url = 'https://cdn.example.com/image.png'
+        await expect(
+          service.downloadGeneratedImages('retry', {
+            providerId,
+            modelId: 'removed-model',
+            urls: [url],
+            cleanupPolicy: 'delete_when_unreferenced'
+          })
+        ).resolves.toEqual({ files: [fileEntry] })
+        expect(mockNetRequest).not.toHaveBeenCalled()
+        expect(mockDownloadPublicImageAsBase64).toHaveBeenCalledWith(url, expect.any(AbortSignal), expect.any(Function))
+      }
+    )
+
+    it('downloads a public image without credentials when transport resolution fails', async () => {
+      const service = createService()
+      vi.spyOn(service as unknown as AiServicePrivate, 'resolveTransportFor').mockRejectedValue(
+        new Error('Model removed')
+      )
+      respondToDownload.mockReturnValueOnce(imageResponse)
+      await expect(
+        service.downloadGeneratedImages('retry', {
+          providerId: 'test-provider',
+          modelId: 'removed-model',
+          urls: ['https://cdn.example.com/image.png'],
+          cleanupPolicy: 'delete_when_unreferenced'
+        })
+      ).resolves.toEqual({ files: [fileEntry] })
+      expect(mockNetRequest).toHaveBeenCalledWith(expect.objectContaining({ headers: undefined }))
+    })
+
+    it('only downloads on recovery and strips credentials on redirects', async () => {
+      const service = createService()
+      vi.spyOn(service as unknown as AiServicePrivate, 'resolveTransportFor').mockResolvedValue({
+        sdkConfig: { providerId: 'openai-compatible', providerSettings: { baseURL, apiKey }, modelId: 'test-model' }
+      })
+      respondToDownload
+        .mockReturnValueOnce({ status: 302, location: 'https://cdn.example.com/image.png' })
+        .mockReturnValueOnce(imageResponse)
+      await expect(
+        service.downloadGeneratedImages('retry', {
+          providerId: 'test-provider',
+          modelId: 'test-model',
+          urls: [assetUrl],
+          cleanupPolicy: 'delete_when_unreferenced'
+        })
+      ).resolves.toEqual({ files: [fileEntry] })
+      expect(mockNetRequest).toHaveBeenNthCalledWith(
+        1,
+        expect.objectContaining({ headers: { Authorization: `Bearer ${apiKey}` } })
+      )
+      expect(mockNetRequest).toHaveBeenNthCalledWith(2, expect.objectContaining({ headers: undefined }))
+      expect(mockNetFetch).not.toHaveBeenCalled()
+      expect(createInternalEntry).toHaveBeenCalledWith({
+        source: 'base64',
+        data: `data:image/png;base64,${base64}`,
+        cleanupPolicy: 'delete_when_unreferenced'
+      })
+    })
+
+    it('does not fetch or retain unsafe URLs or redirects on recovery', async () => {
+      respondToDownload.mockReturnValueOnce({ status: 302, location: 'http://192.168.1.2/private' })
+      await expect(
+        createService().downloadGeneratedImages('retry', {
+          urls: [assetUrl, 'file:///image', 'http://127.0.0.1/image', 'https://user:pass@example.com/image'],
+          cleanupPolicy: 'delete_when_unreferenced'
+        })
+      ).resolves.toEqual({ files: [] })
+      expect(mockNetRequest).toHaveBeenCalledTimes(1)
+      expect(createInternalEntry).not.toHaveBeenCalled()
+    })
 
     it('drops the bearer token when the provider redirects the download to a CDN', async () => {
       const cdnUrl = 'https://cdn.example.com/result.png'
@@ -1437,13 +1545,20 @@ describe('AiService', () => {
       stream.push(Buffer.from(base64, 'base64').subarray(0, 8))
       respondToDownload.mockReturnValueOnce({ status: 200, stream })
       const pending = generate({ url: assetUrl })
+      respondToDownload.mockReturnValue({ status: 503 })
       const rejected = expect(pending).rejects.toThrow(t('paintings.image_download_failed'))
 
       await bodyStarted.promise
       expect(stream.readableEnded).toBe(false)
-      stream.emit('aborted')
-
-      await rejected
+      vi.useFakeTimers()
+      try {
+        stream.emit('aborted')
+        await vi.advanceTimersByTimeAsync(1500)
+        await rejected
+        expect(mockNetRequest).toHaveBeenCalledTimes(3)
+      } finally {
+        vi.useRealTimers()
+      }
       expect(stream.destroyed).toBe(true)
       expect(createInternalEntry).not.toHaveBeenCalled()
     }, 1000)

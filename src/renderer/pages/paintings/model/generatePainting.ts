@@ -1,5 +1,6 @@
 import { ipcApi } from '@renderer/ipc'
 import type { FileMetadata } from '@renderer/types/file'
+import type { PaintingFailedDownload } from '@shared/ai/paintingGenerateError'
 import type { ImageGenerationMode } from '@shared/data/types/model'
 
 import { fileEntryToMetadata } from '../utils/fileEntryAdapter'
@@ -16,6 +17,7 @@ import type { PaintingProviderRuntime } from './types/paintingProviderRuntime'
  * param coercion) stays in the caller (`canonicalGenerate`).
  */
 export interface GeneratePaintingOptions {
+  onFailedDownloads?: (items: PaintingFailedDownload[]) => void
   /** Painting provider runtime (id, name, apiHost, isEnabled). */
   readonly provider: PaintingProviderRuntime
   /** Abort signal — usually `input.abortController.signal`. */
@@ -86,6 +88,7 @@ export function generatePainting(opts: GeneratePaintingOptions): Promise<FileMet
     // returned v2 `FileEntry` rows to the v1 `FileMetadata` the painting state
     // still consumes. No base64 round-trip.
     const files = await Promise.all(result.files.map(fileEntryToMetadata))
+    if (result.failedDownloads?.length) opts.onFailedDownloads?.(result.failedDownloads)
     return files.length > 0 ? { files } : undefined
   })
 }

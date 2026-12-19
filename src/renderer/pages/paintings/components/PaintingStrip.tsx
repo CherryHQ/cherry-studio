@@ -1,10 +1,11 @@
-import { Loader2, Plus, Trash2 } from 'lucide-react'
+import { TriangleAlert, Loader2, Plus, Trash2 } from 'lucide-react'
 import type { FC, UIEventHandler } from 'react'
 import { useEffect, useRef } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Button, Tooltip } from '@cherrystudio/ui'
 import { cn } from '@cherrystudio/ui/lib/utils'
+import { useCache } from '@data/hooks/useCache'
 
 import { usePaintingFileDisplayUrl } from '../hooks/usePaintingFileDisplayUrl'
 import type { PaintingStripEntry } from '../hooks/usePaintingHistory'
@@ -37,6 +38,7 @@ const PaintingStripItem: FC<{
 }> = ({ painting, selected, loading, onDelete, onSelect, selectLabel, deleteLabel }) => {
   // Layered SVG output ships with a raster preview; it makes the cheaper thumbnail.
   const previewFile = painting.files?.find((file) => !isSvgPaintingFile(file)) ?? painting.files?.[0]
+  const [generation] = useCache(`painting.generation.${painting.id}`)
   const previewUrl = usePaintingFileDisplayUrl(previewFile)
 
   return (
@@ -53,6 +55,10 @@ const PaintingStripItem: FC<{
             <div className="size-full bg-background">
               <PaintingSkeletonSurface />
             </div>
+          ) : generation?.failedDownloads?.length ? (
+            <span className="flex size-full items-center justify-center bg-muted/60 text-muted-foreground">
+              <TriangleAlert className="size-4" aria-hidden />
+            </span>
           ) : (
             <span className="block size-full bg-muted/60" aria-hidden />
           )}

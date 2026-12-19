@@ -20,6 +20,32 @@ import { runPainting } from '../runPainting'
 describe('runPainting error surfacing', () => {
   const fail = (error: unknown) => runPainting(() => Promise.reject(error))
 
+  it('preserves download recovery data across the IPC boundary', async () => {
+    const data = { failedDownloads: [{ url: 'https://example.com/image?signature=123', httpStatus: 503 }] }
+    const err = new IpcError(aiErrorCodes.AI_REQUEST_FAILED, '', {
+      name: 'PaintingGenerateError',
+      message: 'Download failed',
+      stack: null,
+      data
+    })
+    await expect(fail(err)).rejects.toMatchObject({ code: 'REMOTE_ERROR', data })
+  })
+
+  it('keeps domain and IP downloads when another entry is malformed', async () => {
+    const failedDownloads = [
+      { url: 'https://93.184.216.34/image.png', httpStatus: 503 },
+      { url: 'https://example.com/image.png' },
+      { url: 'https://[2606:2800:220:1:248:1893:25c8:1946]/image.png' }
+    ]
+    const err = new IpcError(aiErrorCodes.AI_REQUEST_FAILED, '', {
+      name: 'PaintingGenerateError',
+      message: 'Download failed',
+      stack: null,
+      data: { failedDownloads: [{ url: 'file:///image' }, ...failedDownloads] }
+    })
+    await expect(fail(err)).rejects.toMatchObject({ data: { failedDownloads } })
+  })
+
   it('surfaces the provider detail message from an AI_REQUEST_FAILED IpcError', async () => {
     const detail = { name: 'AI_APICallError', message: '503 Service unavailable', stack: null, statusCode: 503 }
     // Empty top-level message (the message-less case the user hit): the detail must win.

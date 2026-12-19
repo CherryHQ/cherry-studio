@@ -2,7 +2,11 @@ import { loggerService } from '@logger'
 import i18n from '@renderer/i18n/resolver'
 import { ipcApi } from '@renderer/ipc'
 import type { FileMetadata } from '@renderer/types/file'
-import { createPaintingGenerateError, normalizePaintingGenerateError } from '@shared/ai/paintingGenerateError'
+import {
+  createPaintingGenerateError,
+  normalizePaintingGenerateError,
+  paintingFailedDownloadSchema
+} from '@shared/ai/paintingGenerateError'
 import { aiErrorDetail } from '@shared/ipc/errors/ai'
 import type { SerializedError } from '@shared/types/error'
 
@@ -101,12 +105,26 @@ export async function runPainting(
       // `data`. Recover it so the log AND the user-facing modal show the real cause
       // instead of collapsing to an empty `REMOTE_ERROR`.
       const detail = aiErrorDetail(error)
-      logger.error('Image generation failed:', detail ?? error)
+      logger.error(
+        'Image generation failed:',
+        detail?.name === 'PaintingGenerateError' ? { message: detail.message } : (detail ?? error)
+      )
       if (detail?.statusCode === 401 || detail?.providerErrorCategory === 'auth') {
         throw createPaintingGenerateError('REQ_ERROR_TOKEN')
       }
       if (detail) {
-        throw createPaintingGenerateError('REMOTE_ERROR', { message: aiDetailMessage(detail) })
+        const data = detail.name === 'PaintingGenerateError' ? detail.data : undefined
+        const entries = data && typeof data === 'object' && 'failedDownloads' in data ? data.failedDownloads : undefined
+        const failedDownloads = Array.isArray(entries)
+          ? entries.flatMap((entry) => {
+              const parsed = paintingFailedDownloadSchema.safeParse(entry)
+              return parsed.success ? [parsed.data] : []
+            })
+          : []
+        throw createPaintingGenerateError('REMOTE_ERROR', {
+          message: aiDetailMessage(detail),
+          data: failedDownloads.length ? { failedDownloads } : undefined
+        })
       }
       throw normalizePaintingGenerateError(error)
     }

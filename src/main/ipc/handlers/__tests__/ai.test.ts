@@ -7,6 +7,7 @@ import { temporaryChatService } from '@data/services/TemporaryChatService'
 import { AgentSessionArchiveBusyError } from '@main/ai/agents/AgentLifecycleService'
 import { AgentSessionForkError } from '@main/ai/runtime/fork/checkpoint'
 import { AiStreamAdmissionError } from '@main/ai/streamManager'
+import { createPaintingGenerateError } from '@shared/ai/paintingGenerateError'
 import { aiStreamAdmissionReasons } from '@shared/ai/transport'
 import { DataApiErrorFactory } from '@shared/data/api/errors'
 import { aiErrorCodes, aiErrorDetail } from '@shared/ipc/errors/ai'
@@ -72,6 +73,7 @@ const aiService = {
   runTextRequest: vi.fn(),
   runTextStreamRequest: vi.fn(),
   runImageRequest: vi.fn(),
+  downloadGeneratedImages: vi.fn(),
   abortRequest: vi.fn(),
   listModels: vi.fn(),
   respondToolApproval: vi.fn()
@@ -404,6 +406,36 @@ describe('aiHandlers', () => {
     ])
     expect(aiService.runTextStreamRequest.mock.calls[0][1]).not.toHaveProperty('streamDeltas')
     expect(aiService.runTextRequest).not.toHaveBeenCalled()
+  })
+
+  it('routes recovery separately from paid generation', async () => {
+    const payload = { urls: ['https://example.com/image'], cleanupPolicy: 'delete_when_unreferenced' as const }
+    const result = { files: [{ id: 'recovered' }] }
+    aiService.downloadGeneratedImages.mockResolvedValueOnce(result)
+    await expect(aiHandlers['ai.image.download']({ requestId: 'recovery', ...payload }, ctx)).resolves.toEqual(result)
+    expect(aiService.downloadGeneratedImages).toHaveBeenCalledWith('recovery', payload)
+    expect(aiService.runImageRequest).not.toHaveBeenCalled()
+  })
+
+  it('delivers recoverable image URLs through the AI error envelope', async () => {
+    const failedDownloads = [{ url: 'https://cdn.example.com/image', httpStatus: 503 }]
+    aiService.runImageRequest.mockRejectedValueOnce(
+      createPaintingGenerateError('REMOTE_ERROR', { message: 'Download failed', data: { failedDownloads } })
+    )
+    await expect(
+      aiHandlers['ai.image.generate'](
+        {
+          requestId: 'image',
+          payload: {
+            uniqueModelId: 'fixture::image',
+            prompt: 'fox',
+            paramValues: {},
+            cleanupPolicy: 'delete_when_unreferenced'
+          }
+        },
+        ctx
+      )
+    ).rejects.toMatchObject({ data: { name: 'PaintingGenerateError', data: { failedDownloads } } })
   })
 
   it('generate_image unwraps { requestId, payload } into runImageRequest', async () => {

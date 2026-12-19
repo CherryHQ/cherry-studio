@@ -33,11 +33,17 @@ export type ImageAttachment = {
   media_type: string // e.g. 'image/png', 'image/jpeg', 'image/gif', 'image/webp'
 }
 
+export type ImageFailure = {
+  reason: 'network' | 'http' | 'unsafe_url' | 'invalid_image' | 'too_large'
+  httpStatus?: number
+}
+type ReportFailure = (failure: ImageFailure) => void
+
 type ImageDownloadOptions = {
+  onFailure?: ReportFailure
   baseURL?: string
   apiKey?: string
   signal?: AbortSignal
-  onHttpError?: (host: string, status: number) => void
 }
 
 /** Pre-downloaded, base64-encoded file attachment. */
@@ -146,7 +152,12 @@ async function resolveTrustedImageMime(
 }
 
 /** Download a provider-supplied image with public DNS and redirect validation. */
-export async function downloadPublicImageAsBase64(url: string, signal?: AbortSignal): Promise<ImageAttachment | null> {
+export async function downloadPublicImageAsBase64(
+  url: string,
+  signal?: AbortSignal,
+  onFailure?: ReportFailure
+): Promise<ImageAttachment | null> {
+  let validating = false
   try {
     const {
       body,
@@ -158,14 +169,24 @@ export async function downloadPublicImageAsBase64(url: string, signal?: AbortSig
       maxRedirects: 3,
       signal
     })
+    validating = true
     const mediaType = await resolveTrustedImageMime(
       body,
       finalUrl,
       headers['content-type'] ?? null,
       headers['content-disposition'] ?? null
     )
+    if (!mediaType) onFailure?.({ reason: 'invalid_image' })
     return mediaType ? { data: body.toString('base64'), media_type: mediaType } : null
-  } catch {
+  } catch (error) {
+    const message = error instanceof Error ? error.message : ''
+    const status = /^HTTP error: (\d+)$/.exec(message)
+    if (validating) onFailure?.({ reason: 'invalid_image' })
+    else if (status) onFailure?.({ reason: 'http', httpStatus: Number(status[1]) })
+    else if (message.startsWith('Remote response too large')) onFailure?.({ reason: 'too_large' })
+    else if (/^(Unsafe remote url|Invalid remote url|Invalid redirect)/.test(message))
+      onFailure?.({ reason: 'unsafe_url' })
+    else onFailure?.({ reason: 'network' })
     return null
   }
 }
@@ -219,6 +240,8 @@ function requestProviderImage(url: URL, apiKey?: string, signal?: AbortSignal): 
   })
 }
 
+class UnsafeImageRedirect extends Error {}
+
 async function fetchProviderImage(url: URL, options: ImageDownloadOptions): Promise<{ url: URL; response: Response }> {
   const origin = options.baseURL ? URL.parse(options.baseURL)?.origin : undefined
   let apiKey = url.origin === origin ? options.apiKey : undefined
@@ -229,7 +252,12 @@ async function fetchProviderImage(url: URL, options: ImageDownloadOptions): Prom
       return { url, response }
     }
 
-    const next = new URL(sanitizeRemoteUrl(new URL(location, url).href))
+    let next: URL
+    try {
+      next = new URL(sanitizeRemoteUrl(new URL(location, url).href))
+    } catch {
+      throw new UnsafeImageRedirect()
+    }
     if (next.origin !== url.origin) apiKey = undefined
     url = next
   }
@@ -244,15 +272,17 @@ export async function downloadImageAsBase64(
   options?: ImageDownloadOptions
 ): Promise<ImageAttachment | null> {
   let host = URL.parse(url)?.host
+  let reason: ImageFailure['reason'] = 'unsafe_url'
   try {
     // Reject non-http(s) schemes and local/private hosts before fetching (SSRF guard).
     const safeUrl = new URL(sanitizeRemoteUrl(url))
+    reason = 'network'
     const { response, url: finalUrl } = options
       ? await fetchProviderImage(safeUrl, options)
       : { response: await net.fetch(safeUrl.href), url: safeUrl }
     host = finalUrl.host
     if (!response.ok) {
-      options?.onHttpError?.(host, response.status)
+      options?.onFailure?.({ reason: 'http', httpStatus: response.status })
       logger.warn('Failed to download image', { host, status: response.status })
       await response.body?.cancel()
       return null
@@ -260,10 +290,12 @@ export async function downloadImageAsBase64(
 
     const buffer = await readResponseBytes(response, MAX_FILE_SIZE_BYTES)
     if (!buffer) {
+      options?.onFailure?.({ reason: 'too_large' })
       logger.warn('Image too large, skipping download', { host })
       return null
     }
 
+    reason = 'invalid_image'
     const mediaType = await resolveTrustedImageMime(
       buffer,
       finalUrl.href,
@@ -271,12 +303,14 @@ export async function downloadImageAsBase64(
       response.headers.get('content-disposition')
     )
     if (!mediaType) {
+      options?.onFailure?.({ reason })
       logger.warn('Downloaded image response has no trustworthy image format', { host })
       return null
     }
 
     return { data: buffer.toString('base64'), media_type: mediaType }
-  } catch {
+  } catch (error) {
+    options?.onFailure?.({ reason: error instanceof UnsafeImageRedirect ? 'unsafe_url' : reason })
     logger.warn('Failed to fetch image', { host })
     return null
   }

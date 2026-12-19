@@ -248,6 +248,8 @@ export const aiHandlers: IpcHandlersFor<typeof aiRequestSchemas> = {
     exposeAiError('ai.embedding.embed_many', () => application.get('AiService').embedMany(request)),
   'ai.image.generate': ({ requestId, payload }) =>
     exposeAiError('ai.image.generate', () => application.get('AiService').runImageRequest(requestId, payload)),
+  'ai.image.download': ({ requestId, ...payload }) =>
+    exposeAiError('ai.image.download', () => application.get('AiService').downloadGeneratedImages(requestId, payload)),
   'ai.image.abort': async ({ requestId }) => {
     application.get('AiService').abortRequest(requestId)
   },

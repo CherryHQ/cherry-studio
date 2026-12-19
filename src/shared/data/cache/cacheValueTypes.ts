@@ -1,6 +1,7 @@
 import type { UpdateInfo } from 'builder-util-runtime'
 
 import type { LocalAgentModelCatalog } from '@shared/ai/localAgent'
+import type { PaintingFailedDownload } from '@shared/ai/paintingGenerateError'
 import type { DoctorState } from '@shared/types/doctor'
 import type { DoctorAgentState } from '@shared/types/doctorAgent'
 import type { AbsoluteFilePath, FileType } from '@shared/types/file'
@@ -214,6 +215,8 @@ export interface ProfileStarter {
 export type ProfileStartersCache = Record<string, { hash: string; items: ProfileStarter[] }>
 
 export type CachePaintingGenerationState = {
+  failedDownloads?: PaintingFailedDownload[] | null
+  downloadSource?: { providerId: string; modelId?: string; inputFileIds?: string[]; requestedSize?: string } | null
   status: 'running' | 'failed' | 'canceled'
   taskId: string | null
   error: string | null

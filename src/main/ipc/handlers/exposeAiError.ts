@@ -12,7 +12,10 @@ export async function exposeAiError<T>(route: string, operation: () => Promise<T
   } catch (error) {
     const serializedError = serializeError(error)
     if (!(error instanceof Error && error.name === 'AbortError')) {
-      logger.error(`${route} failed`, serializedError)
+      logger.error(
+        `${route} failed`,
+        serializedError.name === 'PaintingGenerateError' ? { message: serializedError.message } : serializedError
+      )
     }
     const exposed = new IpcError(aiErrorCodes.AI_REQUEST_FAILED, serializedError.message ?? '', serializedError)
     if (hasReportingOwner(error)) exposed.reportingHandled = true

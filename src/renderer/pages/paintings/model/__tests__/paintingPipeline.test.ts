@@ -65,6 +65,12 @@ describe('paintingGenerate', () => {
     ipcRequestMock.mockReset().mockResolvedValue({ files: [image] })
   })
 
+  it('carries a partial download failure alongside the mapped outputs', async () => {
+    const failedDownloads = [{ url: 'https://example.com/expired', httpStatus: 403 }]
+    ipcRequestMock.mockResolvedValueOnce({ files: [image], failedDownloads })
+    await expect(paintingGenerate(makeInput())).resolves.toMatchObject({ files: [{ id: image.id }], failedDownloads })
+  })
+
   it('sends edit mode and encoded references despite a saved generate mode', async () => {
     prefetchMock.mockResolvedValue({
       modes: { generate: { supports: {} }, edit: { requirePrompt: true, supports: {} } }

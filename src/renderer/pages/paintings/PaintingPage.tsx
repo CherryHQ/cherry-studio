@@ -100,6 +100,7 @@ const PaintingPage: FC = () => {
     submitting,
     preparing,
     submit,
+    retryDownload,
     cancel: cancelGeneration
   } = usePaintingGenerationSubmit({
     painting: composerPainting,
@@ -183,7 +184,12 @@ const PaintingPage: FC = () => {
               <div className={paintingClasses.centerPane} data-composer-stage="">
                 <div className={paintingClasses.centerStage}>
                   {!showTemplateShowcase && (
-                    <Artboard painting={composerPainting} isLoading={generating} outputModel={outputModel} />
+                    <Artboard
+                      onRetryDownload={retryDownload}
+                      painting={composerPainting}
+                      isLoading={generating}
+                      outputModel={outputModel}
+                    />
                   )}
                 </div>
                 {showTemplateShowcase && (

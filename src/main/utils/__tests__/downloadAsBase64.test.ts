@@ -1,9 +1,13 @@
+import { EventEmitter } from 'node:events'
+import { Readable } from 'node:stream'
+
 import { net } from 'electron'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { downloadImageWithRetry } from '../downloadImageWithRetry'
 import { fetchRemoteBytesWithUrl } from '../remoteFetch'
 
-vi.mock('../remoteFetch', () => ({ fetchRemoteBytesWithUrl: vi.fn() }))
+vi.mock('../remoteFetch', () => ({ fetchRemoteBytesWithUrl: vi.fn(), DEFAULT_REMOTE_FETCH_TIMEOUT_MS: 30000 }))
 
 const mockNetFetch = vi.mocked(net.fetch)
 
@@ -149,6 +153,113 @@ describe('downloadImageAsBase64', () => {
 
     await expect(downloadImageAsBase64('https://example.com/download')).resolves.toBeNull()
   })
+})
+
+describe('painting download backoff', () => {
+  const url = 'https://example.com/generated'
+  it.each(['headers', 'body', 'cancel'])('bounds stalled transfers (%s)', async (stage) => {
+    vi.useFakeTimers()
+    const controller = new AbortController()
+    const streams: Readable[] = []
+    const abort = vi.fn()
+    const requests = vi
+      .mocked(net.request)
+      .mockReset()
+      .mockImplementation(() => {
+        const request = new EventEmitter()
+        return Object.assign(request, {
+          abort,
+          end: () => {
+            if (stage === 'headers') return
+            const stream = Object.assign(new Readable({ read() {} }), { statusCode: 200, headers: {} })
+            streams.push(stream)
+            request.emit('response', stream)
+          }
+        }) as unknown as Electron.ClientRequest
+      })
+    try {
+      const pending = downloadImageWithRetry(
+        url,
+        { signal: controller.signal },
+        {
+          maxRetries: 1,
+          baseDelayMs: 5,
+          maxDelayMs: 5,
+          attemptTimeoutMs: 20
+        }
+      )
+      await vi.advanceTimersByTimeAsync(19)
+      expect(abort).not.toHaveBeenCalled()
+      if (stage === 'cancel') {
+        controller.abort()
+        await expect(pending).resolves.toEqual({ image: null })
+        expect(requests).toHaveBeenCalledTimes(1)
+      } else {
+        await vi.advanceTimersByTimeAsync(26)
+        expect(requests).toHaveBeenCalledTimes(2)
+        await expect(pending).resolves.toEqual({
+          image: null,
+          failure: { url, host: 'example.com', reason: 'network' }
+        })
+      }
+      expect(abort).toHaveBeenCalled()
+      for (const stream of streams) expect(stream.destroyed).toBe(true)
+    } finally {
+      controller.abort()
+      requests.mockReset()
+      vi.useRealTimers()
+    }
+  })
+
+  it('honors the retry budget and caps exponential delays', async () => {
+    vi.useFakeTimers()
+    try {
+      const fetch = vi
+        .mocked(fetchRemoteBytesWithUrl)
+        .mockReset()
+        .mockRejectedValue(new Error('net::ERR_CONNECTION_TIMED_OUT'))
+      const pending = downloadImageWithRetry(
+        url,
+        { publicOnly: true },
+        { maxRetries: 3, baseDelayMs: 10, maxDelayMs: 25, backoffMultiplier: 3 }
+      )
+      await vi.advanceTimersByTimeAsync(9)
+      expect(fetch).toHaveBeenCalledTimes(1)
+      await vi.advanceTimersByTimeAsync(25)
+      expect(fetch).toHaveBeenCalledTimes(2)
+      await vi.advanceTimersByTimeAsync(25)
+      expect(fetch).toHaveBeenCalledTimes(3)
+      await vi.advanceTimersByTimeAsync(1)
+      await expect(pending).resolves.toMatchObject({ image: null, failure: { url, reason: 'network' } })
+      expect(fetch).toHaveBeenCalledTimes(4)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('cancels a pending retry without reporting a failed download', async () => {
+    const fetch = vi.mocked(fetchRemoteBytesWithUrl).mockReset().mockRejectedValue(new Error('HTTP error: 429'))
+    const controller = new AbortController()
+    const pending = downloadImageWithRetry(
+      url,
+      { publicOnly: true, signal: controller.signal },
+      { maxRetries: 2, baseDelayMs: 10000, maxDelayMs: 10000 }
+    )
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    controller.abort()
+    await expect(pending).resolves.toEqual({ image: null })
+    expect(fetch).toHaveBeenCalledTimes(1)
+  }, 1000)
+
+  it.each(['Unsafe remote url: private', 'HTTP error: 403', 'Remote response too large: 123'])(
+    'stops on %s',
+    async (message) => {
+      const fetch = vi.mocked(fetchRemoteBytesWithUrl).mockReset().mockRejectedValue(new Error(message))
+      const result = await downloadImageWithRetry(url, { publicOnly: true })
+      expect(fetch).toHaveBeenCalledTimes(1)
+      expect(result.failure?.url).toBe(message.startsWith('Unsafe') ? undefined : url)
+    }
+  )
 })
 
 describe('downloadPublicImageAsBase64', () => {

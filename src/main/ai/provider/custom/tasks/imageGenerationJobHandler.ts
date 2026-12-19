@@ -7,7 +7,7 @@ import { createAiUsageCaptureContext, resolveUsageFreeQuota } from '@main/ai/uti
 import type { JobContext, JobHandler } from '@main/core/job/types'
 import { modelService } from '@main/data/services/ModelService'
 import { providerService } from '@main/data/services/ProviderService'
-import { downloadImageAsBase64 } from '@main/utils/downloadAsBase64'
+import { downloadImageWithRetry } from '@main/utils/downloadImageWithRetry'
 import { normalizeImageSize, normalizePixelSize } from '@shared/ai/imageSize'
 import type { CleanupPolicy, FileEntry } from '@shared/data/types/file'
 import { parseUniqueModelId } from '@shared/data/types/model'
@@ -216,9 +216,10 @@ async function pollUntilDone(
 
 /** Resolve a transport result to a base64 data URL: inline `data:` results (from
  *  `b64_json`-style responses) are used as-is; anything else is downloaded. */
-async function resolveImageDataUrl(url: string): Promise<Base64String | null> {
+async function resolveImageDataUrl(url: string, signal: AbortSignal): Promise<Base64String | null> {
   if (url.startsWith('data:')) return url as Base64String
-  const downloaded = await downloadImageAsBase64(url)
+  const { image: downloaded } = await downloadImageWithRetry(url, { signal })
+  signal.throwIfAborted()
   if (!downloaded) return null
   return `data:${downloaded.media_type || 'image/png'};base64,${downloaded.data}`
 }
@@ -233,7 +234,7 @@ async function downloadAndPersistImageUrls(
   const files: FileEntry[] = []
   for (const url of urls) {
     if (signal.aborted) throw createAbortError('Image generation aborted')
-    const data = await resolveImageDataUrl(url)
+    const data = await resolveImageDataUrl(url, signal)
     if (!data) continue
     files.push(await fileManager.createInternalEntry({ source: 'base64', data, cleanupPolicy }))
   }
