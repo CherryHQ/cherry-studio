@@ -184,6 +184,11 @@ export async function settingsPersistence(app: RegressionApp, mainWindow: Page, 
   const settingsView = () => page.locator('[data-ui~="settings.view"]:visible')
   const navigation = () => page.locator('[data-ui~="settings.navigation"]:visible')
   const content = () => page.locator('[data-ui~="settings.content"]')
+  // Usage is a Launchpad app (routes/app/usage.tsx): #27215 dropped the duplicate Settings entry, so the page
+  // renders inside the app content and is identified by the overview anchor the smoke suite also uses.
+  const usageView = () =>
+    page.locator('[data-ui~="app.content"]:visible').filter({ has: page.locator('#setting-usage-overview') })
+  const activeTab = () => page.locator('[data-ui~="app.tab-bar"] button[data-tab-id][data-active="true"]')
   // The ErrorBoundary fallback is the formal "error screen" of a settings section.
   const errorOverlay = () =>
     page
@@ -193,8 +198,8 @@ export async function settingsPersistence(app: RegressionApp, mainWindow: Page, 
         )
       )
       .filter({ visible: true })
-  const renderedControls = () =>
-    content()
+  const renderedControls = (scope: Locator = content()) =>
+    scope
       .locator(
         'button, a, input, select, textarea, h2, h3, [role="switch"], [role="combobox"], [role="heading"], [role="tab"], [role="radio"], [role="checkbox"]'
       )
@@ -238,20 +243,17 @@ export async function settingsPersistence(app: RegressionApp, mainWindow: Page, 
     }
     throw new Error(`${message}: ${JSON.stringify(state)}`)
   }
-  const expectSectionRendered = async (section: string) => {
-    await expect(settingsView()).toBeVisible()
+  const expectRendered = async (scope: Locator, section: string) => {
     await expect(errorOverlay(), `${section} must not show an error overlay`).toHaveCount(0)
     await expect
-      .poll(
-        () =>
-          content()
-            .innerText()
-            .then((text) => text.trim().length),
-        `${section} must not be blank`
-      )
+      .poll(() => scope.innerText().then((text) => text.trim().length), `${section} must not be blank`)
       .toBeGreaterThan(0)
-    await expect(renderedControls().first(), `${section} must render controls`).toBeVisible()
+    await expect(renderedControls(scope).first(), `${section} must render controls`).toBeVisible()
     await expect(errorOverlay(), `${section} must not show an error overlay`).toHaveCount(0)
+  }
+  const expectSectionRendered = async (section: string) => {
+    await expect(settingsView()).toBeVisible()
+    await expectRendered(content(), section)
   }
   // Settings swaps the global sidebar for its own navigation (AppShell.tsx), so the sidebar only mounts
   // on a workspace tab and resolves its labels afresh on every mount.
@@ -304,6 +306,11 @@ export async function settingsPersistence(app: RegressionApp, mainWindow: Page, 
       type: 'uncovered',
       description:
         'MCP and Skills management have no settings sidebar entry in this build (the settings search index routes them to /app/marketplace/*); both were opened through Marketplace > Extensions.'
+    },
+    {
+      type: 'uncovered',
+      description:
+        'Usage has no settings sidebar entry in this build (PR #27215 removed the duplicate in favour of the Launchpad app /app/usage); it was opened from Launchpad and checked as a workspace tab.'
     },
     {
       type: 'uncovered',
@@ -513,14 +520,19 @@ export async function settingsPersistence(app: RegressionApp, mainWindow: Page, 
       })
     }
     await openUsage(page)
-    await expectSectionRendered(en['settings.usage.title'])
-    await expect(navigation().locator('[data-slot="menu-item"][data-active="true"]')).toHaveCount(0)
+    // Usage opens as a workspace tab that renders the same page inside the app content, so no settings view or
+    // navigation is on screen; its tab title is the route title (routeTitle.ts).
+    await expect(settingsView()).toHaveCount(0)
+    await expect(activeTab()).toHaveAccessibleName(new RegExp(`^${escapeRegExp(en['settings.usage.title'])}$`))
+    const usage = usageView()
+    await expect(usage.locator('#setting-usage-overview')).toBeVisible()
+    await expectRendered(usage, en['settings.usage.title'])
     await screenshot(`MP-06 section Launchpad - ${en['settings.usage.title']}`)
     visited.push({
       group: 'Launchpad',
       section: en['settings.usage.title'],
-      textLength: (await content().innerText()).trim().length,
-      controls: await renderedControls().count()
+      textLength: (await usage.innerText()).trim().length,
+      controls: await renderedControls(usage).count()
     })
     await testInfo.attach('MP-06 settings sections visited', {
       body: JSON.stringify(visited, null, 2),
