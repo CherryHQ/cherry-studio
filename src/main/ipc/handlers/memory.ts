@@ -41,7 +41,7 @@ function privateBrowserAccess(senderId: string | null, agentId: string) {
       !senderId ||
       (type !== WindowType.Main && type !== WindowType.SubWindow) ||
       !windows.getWindow(senderId) ||
-      !agentService.getAgent(agentId)
+      !agentService.agentExists(agentId)
     )
       throw new Error('Private memory unavailable')
     return undefined

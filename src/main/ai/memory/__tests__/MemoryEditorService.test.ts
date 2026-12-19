@@ -61,17 +61,18 @@ afterEach(async () => {
 
 describe('memory editor command boundary', () => {
   it('reports private migration state without initializing files or granting another window access', async () => {
-    vi.spyOn(agentService, 'getAgent').mockReturnValue({ id: 'agent' } as ReturnType<typeof agentService.getAgent>)
+    vi.spyOn(agentService, 'agentExists').mockImplementation((id) => id === 'agent')
     MockApplicationUtils.setService('MemoryMigrationService', { status: () => 'pending', isMigrated: () => false })
     const input = { agentId: 'agent' }
     await expect(memoryHandlers['memory.private.list'](input, main)).resolves.toEqual({ status: 'pending', files: [] })
     await expect(memoryHandlers['memory.private.list'](input, { senderId: 'quick' })).rejects.toThrow()
+    await expect(memoryHandlers['memory.private.list']({ agentId: 'missing' }, main)).rejects.toThrow()
     await expect(memoryHandlers['memory.private.read']({ ...input, path: 'MEMORY.md' }, main)).rejects.toThrow()
     expect(await readdir(fixture)).toEqual([])
   })
 
   it('browses a migrated agent from a detached window without recreating a missing entry', async () => {
-    vi.spyOn(agentService, 'getAgent').mockReturnValue({ id: 'agent' } as ReturnType<typeof agentService.getAgent>)
+    vi.spyOn(agentService, 'agentExists').mockImplementation((id) => id === 'agent')
     MockApplicationUtils.setService('MemoryMigrationService', { status: () => 'complete', isMigrated: () => true })
     const root = path.join(fixture, 'feature.agents.data', 'agent')
     await mkdir(root, { recursive: true })
@@ -88,7 +89,7 @@ describe('memory editor command boundary', () => {
   })
 
   it('pauses private browsing and drains an already admitted read before restore', async () => {
-    vi.spyOn(agentService, 'getAgent').mockReturnValue({ id: 'agent' } as ReturnType<typeof agentService.getAgent>)
+    vi.spyOn(agentService, 'agentExists').mockImplementation((id) => id === 'agent')
     MockApplicationUtils.setService('MemoryMigrationService', { status: () => 'complete', isMigrated: () => true })
     const root = path.join(fixture, 'feature.agents.data', 'agent')
     await mkdir(root, { recursive: true })

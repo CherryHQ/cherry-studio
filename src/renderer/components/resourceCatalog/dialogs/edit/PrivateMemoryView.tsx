@@ -18,23 +18,26 @@ import { toast } from '@renderer/services/toast'
 import type { OutputFor } from '@shared/ipc/types'
 
 function usePrivateMemoryIndex(agentId: string, revision: number) {
-  const [index, setIndex] = useState<OutputFor<'memory.private.list'> | null>()
+  const [snapshot, setSnapshot] = useState<{
+    agentId: string
+    revision: number
+    index: OutputFor<'memory.private.list'> | null
+  }>()
   useEffect(() => {
     let active = true
-    setIndex(undefined)
     void ipcApi.request('memory.private.list', { agentId }).then(
       (value) => {
-        if (active) setIndex(value)
+        if (active) setSnapshot({ agentId, revision, index: value })
       },
       () => {
-        if (active) setIndex(null)
+        if (active) setSnapshot({ agentId, revision, index: null })
       }
     )
     return () => {
       active = false
     }
   }, [agentId, revision])
-  return index
+  return snapshot?.agentId === agentId && snapshot.revision === revision ? snapshot.index : undefined
 }
 
 export function PrivateMemoryPage({ agentId, openFolder }: { agentId: string; openFolder: () => Promise<void> }) {
@@ -79,7 +82,7 @@ export function PrivateMemoryPage({ agentId, openFolder }: { agentId: string; op
           )}
         </div>
       </div>
-      <PrivateMemoryView key={revision} agentId={agentId} index={index} path={path} select={select} />
+      <PrivateMemoryView agentId={agentId} index={index} path={path} select={select} />
     </>
   )
 }

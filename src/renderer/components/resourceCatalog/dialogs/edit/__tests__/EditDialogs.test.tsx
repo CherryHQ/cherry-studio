@@ -7,6 +7,7 @@ vi.mock('@renderer/components/cherryCloud/CherryCloudModelSelector', async () =>
 
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import axios from 'axios'
 import type { ReactNode } from 'react'
 import { useState } from 'react'
 import type * as ReactI18next from 'react-i18next'
@@ -3017,7 +3018,7 @@ describe('Agent configuration memory', () => {
         return {
           content:
             (input as { path: string }).path === 'MEMORY.md'
-              ? 'Private entry body\n\n[View topic](./.memories/./topic.md)\n\n[Internal wiki](https://wiki.private.test/notes)\n\n![Private image](https://wiki.private.test/image.png)'
+              ? 'Private entry body\n\n[View topic](./.memories/./topic.md)\n\n[Internal wiki](https://wiki.private.test/notes)\n\n![Private image](https://wiki.private.test/image.png)\n\n```html\nPrivate source example\n```'
               : 'Private topic body',
           truncated: false
         }
@@ -3055,18 +3056,26 @@ describe('Agent configuration memory', () => {
     expect(screen.queryByRole('button', { name: 'Event log' })).toBeNull()
     expect(screen.queryByRole('button', { name: 'Durable knowledge' })).toBeNull()
     const fetch = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response())
-    onTestFinished(() => fetch.mockRestore())
+    const metadata = vi.spyOn(axios, 'get').mockResolvedValue({ data: '' })
+    onTestFinished(() => {
+      metadata.mockRestore()
+      fetch.mockRestore()
+    })
     await user.click(screen.getByRole('button', { name: 'Private memory' }))
     expect(await screen.findByText('Private entry body')).toBeVisible()
     expect(screen.getByRole('link', { name: 'Internal wiki' })).toHaveAttribute(
       'href',
       'https://wiki.private.test/notes'
     )
+    expect(screen.getByText('Private source example', { selector: 'pre > code' })).toBeVisible()
+    expect(document.querySelector('[data-ui="agent.private-memory"] [data-ui="part:code-block"]')).toBeNull()
+    expect(screen.getByRole('link', { name: 'Internal wiki' }).querySelector('.markdown-link-favicon')).toBeNull()
     expect(screen.getByText('Private image')).toBeVisible()
     expect(document.querySelector('img[src*="wiki.private.test"]')).toBeNull()
     await user.hover(screen.getByRole('link', { name: 'Internal wiki' }))
     // The ordinary Markdown preview opens after 500 ms.
     await new Promise((resolve) => setTimeout(resolve, 600))
+    expect(metadata.mock.calls.map(([url]) => url)).not.toContain('https://wiki.private.test/notes')
     expect(fetch).not.toHaveBeenCalled()
     await user.click(screen.getByRole('link', { name: 'View topic' }))
     expect(await screen.findByText('Private topic body')).toBeVisible()
@@ -3075,6 +3084,33 @@ describe('Agent configuration memory', () => {
     await user.click(screen.getByRole('menuitemradio', { name: 'MEMORY.md' }))
     expect(await screen.findByText('Private entry body')).toBeVisible()
     expect(screen.queryByRole('button', { name: 'Edit' })).toBeNull()
+  })
+
+  it('waits for the refreshed private index before reading its current selection once', async () => {
+    const user = userEvent.setup()
+    render(<AgentEditDialog open resource={AGENT} onOpenChange={vi.fn()} initialTab="memory" />)
+    await user.click(await screen.findByRole('button', { name: 'Private memory' }))
+    await user.click(await screen.findByRole('link', { name: 'View topic' }))
+    expect(await screen.findByText('Private topic body')).toBeVisible()
+
+    const index = createDeferred<{ status: 'complete'; files: string[] }>()
+    const privateCalls: string[] = []
+    ipcRequestMock.mockImplementation(async (route: string, input: { path?: string }) => {
+      if (route === 'memory.private.list') {
+        privateCalls.push('list')
+        return index.promise
+      }
+      if (route === 'memory.private.read') {
+        privateCalls.push(`read:${input.path}`)
+        return { content: 'Updated entry', truncated: false }
+      }
+    })
+    await user.click(screen.getByRole('button', { name: 'Refresh' }))
+    expect(privateCalls).toEqual(['list'])
+    expect(screen.queryByText('Private topic body')).toBeNull()
+    index.resolve({ status: 'complete', files: ['MEMORY.md'] })
+    expect(await screen.findByText('Updated entry')).toBeVisible()
+    expect(privateCalls).toEqual(['list', 'read:MEMORY.md'])
   })
 
   // Catches the identity page of a Pi Durable System Prompt offering a second place to edit the memory files.

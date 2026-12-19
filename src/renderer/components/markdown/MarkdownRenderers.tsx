@@ -268,10 +268,13 @@ function MarkdownCodeRenderer({ children: rawChildren, className, node: _node }:
   void _node
   const { text, language, isIncomplete } = useMarkdownCode(rawChildren, className)
   const isStreaming = useMarkdownStreaming()
+  const { allowRemotePreviews } = useMarkdownHost()
 
   if (language === null) {
     return <code className={cn(className, INLINE_CODE_CLASS)}>{rawChildren}</code>
   }
+
+  if (allowRemotePreviews === false) return <code className={className}>{text}</code>
 
   return (
     <CodeBlockView
