@@ -31,12 +31,17 @@ export async function deepseekContent(
       case 'RESPONSE':
       case 'TEMPLATE_RESPONSE':
       case 'CONTENT_RISK': {
-        const content = typeof asRecord.content === 'string' ? asRecord.content : String(asRecord.content ?? '')
+        // Defense in depth: only real string content becomes visible text.
+        // Wrongly-typed content (object/array/number) stays inert instead of
+        // being stringified to "[object Object]".
+        const content = asRecord.content
+        if (typeof content !== 'string') break
         text(content)
         break
       }
       case 'THINK': {
-        const content = typeof asRecord.content === 'string' ? asRecord.content : String(asRecord.content ?? '')
+        const content = asRecord.content
+        if (typeof content !== 'string') break
         const elapsed =
           typeof asRecord.elapsed_secs === 'number' ? asRecord.elapsed_secs : Number(asRecord.elapsed_secs)
         parts.push(
@@ -50,8 +55,17 @@ export async function deepseekContent(
       case 'TOOL_SEARCH':
       case 'TOOL_OPEN':
       case 'TOOL_IMAGE_SEARCH': {
+        // Never present a tool record as completed on an invented status:
+        // fragments without a source-reported string status stay inert.
+        if (typeof asRecord.status !== 'string' || asRecord.status.length === 0) break
+        if (
+          part.type === 'TOOL_SEARCH' &&
+          asRecord.queries !== undefined &&
+          (!Array.isArray(asRecord.queries) || asRecord.queries.some((item) => typeof item !== 'string'))
+        )
+          break
         const queries = Array.isArray(asRecord.queries)
-          ? asRecord.queries.map((item) => (typeof item === 'string' ? item : String(item)))
+          ? asRecord.queries.filter((item): item is string => typeof item === 'string')
           : []
         parts.push({
           type: 'dynamic-tool',
@@ -78,9 +92,14 @@ export async function deepseekContent(
         const attachments = Array.isArray(asRecord.files) ? (asRecord.files as Array<Record<string, unknown>>) : []
         for (const raw of attachments) {
           const attachmentId = typeof raw.id === 'string' || typeof raw.id === 'number' ? String(raw.id) : ''
-          const attachmentName = typeof raw.file_name === 'string' ? raw.file_name : String(raw.file_name ?? 'file')
+          const attachmentName =
+            typeof raw.file_name === 'string'
+              ? raw.file_name
+              : typeof raw.file_name === 'number' && Number.isFinite(raw.file_name)
+                ? String(raw.file_name)
+                : 'file'
           const exportPath = typeof raw.export_path === 'string' ? raw.export_path : null
-          const attachmentIsImage = Boolean(raw.is_image)
+          const attachmentIsImage = raw.is_image === true
           if (!attachmentId || !attachmentName) continue
           if (exportPath === null) {
             text(t('agent.import.missing_file', { name: attachmentName }))

@@ -41,14 +41,18 @@ const searchResult = z
     title: z
       .preprocess((value) => {
         if (value === null || value === undefined) return null
-        return typeof value === 'string' ? value : String(value)
+        if (typeof value === 'string') return value
+        if (typeof value === 'number' && Number.isFinite(value)) return String(value)
+        return value
       }, z.string().nullable())
       .optional()
       .transform((value) => value ?? null),
     snippet: z
       .preprocess((value) => {
         if (value === null || value === undefined) return null
-        return typeof value === 'string' ? value : String(value)
+        if (typeof value === 'string') return value
+        if (typeof value === 'number' && Number.isFinite(value)) return String(value)
+        return value
       }, z.string().nullable())
       .optional()
       .transform((value) => value ?? null),
@@ -70,9 +74,12 @@ const searchResult = z
   })
   .passthrough()
 
+// Only a real string (or a missing/nullish default) is text. Any other present
+// value fails validation so the fragment becomes inert UNKNOWN provenance
+// instead of visible "[object Object]" / invented text.
 const textContent = z.preprocess((value) => {
   if (value === null || value === undefined) return ''
-  return typeof value === 'string' ? value : String(value)
+  return value
 }, z.string())
 
 const file = z
@@ -84,7 +91,9 @@ const file = z
     }, z.string().min(1)),
     file_name: z.preprocess((value) => {
       if (value === null || value === undefined) return ''
-      return typeof value === 'string' ? value : String(value)
+      if (typeof value === 'string') return value
+      if (typeof value === 'number' && Number.isFinite(value)) return String(value)
+      return value
     }, z.string().min(1)),
     file_size: z.preprocess((value) => {
       if (typeof value === 'number') return value
@@ -96,25 +105,28 @@ const file = z
     }, z.number().int().nonnegative().catch(0)),
     export_path: z.preprocess((value) => {
       if (value === null || value === undefined) return null
-      return typeof value === 'string' ? value : String(value)
+      if (typeof value === 'string') return value
+      if (typeof value === 'number' && Number.isFinite(value)) return String(value)
+      return value
     }, z.string().nullable()),
     is_image: z.preprocess((value) => {
       if (typeof value === 'boolean') return value
-      if (typeof value === 'number') return value !== 0
+      if (value === null || value === undefined) return false
+      if (typeof value === 'number' && Number.isFinite(value)) return value !== 0
       if (typeof value === 'string') {
         const normalized = value.trim().toLowerCase()
         if (['true', '1', 'yes'].includes(normalized)) return true
         if (['false', '0', 'no', ''].includes(normalized)) return false
       }
-      return Boolean(value)
+      return value
     }, z.boolean())
   })
   .passthrough()
 
-const toolStatus = z.preprocess((value) => {
-  if (value === null || value === undefined) return 'FINISHED'
-  return typeof value === 'string' ? value : String(value)
-}, z.string().catch('FINISHED'))
+// Status must be a string the source actually reported. Missing, null, or
+// wrongly-typed status fails validation (fragment -> inert UNKNOWN) instead
+// of inventing FINISHED / output-available completion.
+const toolStatus = z.string().min(1)
 
 export const KNOWN_FRAGMENT_TYPES = new Set([
   'REQUEST',
@@ -161,7 +173,6 @@ const knownFragment = z.union([
       type: z.literal('TOOL_SEARCH'),
       queries: z.preprocess((value) => {
         if (value === undefined || value === null) return []
-        if (Array.isArray(value)) return value.map((item) => (typeof item === 'string' ? item : String(item)))
         return value
       }, z.array(z.string()).default([])),
       results: z.preprocess(
@@ -234,7 +245,9 @@ const conversation = z
     id: idString,
     title: z.preprocess((value) => {
       if (value === null || value === undefined) return null
-      return typeof value === 'string' ? value : String(value)
+      if (typeof value === 'string') return value
+      if (typeof value === 'number' && Number.isFinite(value)) return String(value)
+      return value
     }, z.string().nullable()),
     current_message_id: idStringNullable,
     inserted_at: timestamp,
@@ -266,12 +279,9 @@ export const deepseekIndexSchema = z.preprocess(
             if (typeof value === 'number' && Number.isFinite(value)) return String(value)
             return value ?? ''
           }, z.string().min(1)),
-          message_count: z.preprocess((value) => {
-            if (value === null || value === undefined) return undefined
-            if (typeof value === 'number') return value
-            const parsed = Number(value)
-            return Number.isFinite(parsed) ? parsed : value
-          }, z.number().int().nonnegative().optional())
+          // Ignored: counts in the index may be stale or wrongly typed; actual
+          // messages are counted from the session files themselves.
+          message_count: z.unknown().optional()
         })
         .passthrough()
     )

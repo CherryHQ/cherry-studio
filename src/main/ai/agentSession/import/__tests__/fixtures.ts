@@ -41,7 +41,8 @@ export async function archiveFixture(extra: Array<[string, string]> = [], versio
 export async function archiveFixtureMulti(
   sources: DeepseekConversation[],
   extra: Array<[string, string]> = [],
-  version: number | string = 3
+  version: number | string = 3,
+  messageCounts?: unknown[]
 ) {
   const dir = await mkdtemp(join(tmpdir(), 'deepseek-import-'))
   onTestFinished(() => rm(dir, { recursive: true, force: true }))
@@ -50,7 +51,12 @@ export async function archiveFixtureMulti(
     ['manifest.json', JSON.stringify({ export_format_version: version })],
     [
       'chat_session_index.json',
-      JSON.stringify(sources.map((source) => ({ id: source.id, message_count: source.messages.length })))
+      JSON.stringify(
+        sources.map((source, index) => ({
+          id: source.id,
+          message_count: messageCounts?.[index] ?? source.messages.length
+        }))
+      )
     ],
     ...sources.map((source) => [`chat_sessions/${source.id}.json`, JSON.stringify(source)] as [string, string]),
     ...extra

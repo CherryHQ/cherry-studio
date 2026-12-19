@@ -172,15 +172,33 @@ it('tolerates stale message counts and extra session files', async () => {
   const second = conversation()
   second.id = 'second'
   second.title = 'Second'
-  const file = await archiveFixtureMulti([first, second], [['chat_sessions/extra.json', JSON.stringify(first)]])
+  // Both sessions really have 3 messages; the index claims 999 and 0.
+  const file = await archiveFixtureMulti(
+    [first, second],
+    [['chat_sessions/extra.json', JSON.stringify(first)]],
+    3,
+    [999, 0]
+  )
   const archive = await openDeepseekArchive(file)
   try {
-    // Index is the source of truth; extra files are ignored and stale counts do not abort.
+    // Index IDs are the source of truth; extra files are ignored and stale counts do not abort or truncate.
     expect(archive.index.map((item) => item.id)).toEqual(['first', 'second'])
+    expect((await archive.load('first')).messages).toHaveLength(3)
     expect((await archive.load('first')).id).toBe('first')
     expect((await archive.load('second')).title).toBe('Second')
+    expect((await archive.load('second')).messages).toHaveLength(3)
   } finally {
     await archive.close()
+  }
+
+  // Wrongly-typed counts are ignored too, not trusted or fatal.
+  const corruptFile = await archiveFixtureMulti([first, second], [], 3, ['corrupt', { count: 3 }])
+  const corruptArchive = await openDeepseekArchive(corruptFile)
+  try {
+    expect(corruptArchive.index.map((item) => item.id)).toEqual(['first', 'second'])
+    expect((await corruptArchive.load('first')).messages).toHaveLength(3)
+  } finally {
+    await corruptArchive.close()
   }
 })
 

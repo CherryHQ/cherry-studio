@@ -119,7 +119,27 @@ describe('DeepSeek v3 message trees', () => {
             { type: 'TOOL_SEARCH', results: ['bad'] },
             { type: 'FILE', files: 'corrupt' },
             { type: 'TOOL_SEARCH', queries: 'corrupt', results: 'corrupt' },
-            { type: 'TOOL_IMAGE_SEARCH', results: 'corrupt' }
+            { type: 'TOOL_IMAGE_SEARCH', results: 'corrupt' },
+            // Non-string text content must not become visible "[object Object]".
+            { type: 'REQUEST', content: { text: 'hello' } },
+            { type: 'RESPONSE', content: ['hello'] },
+            { type: 'THINK', content: { text: 'secret' } },
+            { type: 'THINK', content: 123 },
+            // Missing/null/wrongly-typed tool status must not invent FINISHED.
+            { type: 'TOOL_SEARCH', queries: ['q'], results: [] },
+            { type: 'TOOL_OPEN', url: 'https://example.com', status: null },
+            { type: 'TOOL_IMAGE_SEARCH', results: [], status: 123 },
+            { type: 'TOOL_SEARCH', queries: [{ bad: 1 }], results: [], status: 'FINISHED' },
+            {
+              type: 'TOOL_SEARCH',
+              queries: ['q'],
+              results: [{ url: 'https://example.com', title: { bad: 1 } }],
+              status: 'FINISHED'
+            },
+            {
+              type: 'FILE',
+              files: [{ id: 'f', file_name: { bad: 1 }, file_size: 1, export_path: null, is_image: false }]
+            }
           ]
         }
       ]
@@ -130,24 +150,46 @@ describe('DeepSeek v3 message trees', () => {
       expect.objectContaining({ type: 'UNKNOWN', originalType: 'TOOL_SEARCH' }),
       expect.objectContaining({ type: 'UNKNOWN', originalType: 'FILE' }),
       expect.objectContaining({ type: 'UNKNOWN', originalType: 'TOOL_SEARCH' }),
-      expect.objectContaining({ type: 'UNKNOWN', originalType: 'TOOL_IMAGE_SEARCH' })
+      expect.objectContaining({ type: 'UNKNOWN', originalType: 'TOOL_IMAGE_SEARCH' }),
+      expect.objectContaining({ type: 'UNKNOWN', originalType: 'REQUEST' }),
+      expect.objectContaining({ type: 'UNKNOWN', originalType: 'RESPONSE' }),
+      expect.objectContaining({ type: 'UNKNOWN', originalType: 'THINK' }),
+      expect.objectContaining({ type: 'UNKNOWN', originalType: 'THINK' }),
+      expect.objectContaining({ type: 'UNKNOWN', originalType: 'TOOL_SEARCH' }),
+      expect.objectContaining({ type: 'UNKNOWN', originalType: 'TOOL_OPEN' }),
+      expect.objectContaining({ type: 'UNKNOWN', originalType: 'TOOL_IMAGE_SEARCH' }),
+      expect.objectContaining({ type: 'UNKNOWN', originalType: 'TOOL_SEARCH' }),
+      expect.objectContaining({ type: 'UNKNOWN', originalType: 'TOOL_SEARCH' }),
+      expect.objectContaining({ type: 'UNKNOWN', originalType: 'FILE' })
     ])
+    // No malformed fragment keeps an executable/visible type or stringified content.
+    expect(parsed.messages[0].fragments.every((part) => part.type === 'UNKNOWN')).toBe(true)
+    expect(JSON.stringify(parsed.messages[0].fragments)).not.toContain('[object Object]')
   })
-  it('keeps missing array fields as valid empty fragments', () => {
+  it('keeps missing array fields as valid empty fragments when status is reported', () => {
     const parsed = parseDeepseekConversation({
       ...conversation(),
       current_message_id: '1',
       messages: [
         {
           ...message(1, null, 'USER', 'hi'),
-          fragments: [{ type: 'FILE' }, { type: 'TOOL_SEARCH' }, { type: 'TOOL_IMAGE_SEARCH' }]
+          fragments: [
+            { type: 'FILE' },
+            { type: 'TOOL_SEARCH', status: 'FINISHED' },
+            { type: 'TOOL_IMAGE_SEARCH', status: 'FINISHED' },
+            // Missing/nullish text content still defaults to empty string content.
+            { type: 'REQUEST' },
+            { type: 'THINK', content: null, elapsed_secs: null }
+          ]
         }
       ]
     })
     expect(parsed.messages[0].fragments).toEqual([
       expect.objectContaining({ type: 'FILE', files: [] }),
-      expect.objectContaining({ type: 'TOOL_SEARCH', queries: [], results: [] }),
-      expect.objectContaining({ type: 'TOOL_IMAGE_SEARCH', results: [] })
+      expect.objectContaining({ type: 'TOOL_SEARCH', queries: [], results: [], status: 'FINISHED' }),
+      expect.objectContaining({ type: 'TOOL_IMAGE_SEARCH', results: [], status: 'FINISHED' }),
+      expect.objectContaining({ type: 'REQUEST', content: '' }),
+      expect.objectContaining({ type: 'THINK', content: '', elapsed_secs: null })
     ])
   })
 })

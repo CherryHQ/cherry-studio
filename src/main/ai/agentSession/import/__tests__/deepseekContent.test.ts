@@ -161,6 +161,29 @@ it('stores an independent image and keeps reasoning, missing files, and searches
   )
 })
 
+it('does not stringify wrongly-typed text or invent tool completion', async () => {
+  const source = message(2, 1, 'ASSISTANT', 'Answer with malformed typed fragments')
+  source.fragments.push(
+    { type: 'REQUEST', content: { text: 'hello' } },
+    { type: 'RESPONSE', content: ['hello'] },
+    { type: 'THINK', content: { text: 'secret' } },
+    { type: 'TOOL_SEARCH', queries: ['q'], results: [] },
+    { type: 'TOOL_OPEN', url: 'https://example.com', status: null },
+    { type: 'TOOL_IMAGE_SEARCH', results: [], status: 123 },
+    { type: 'TOOL_SEARCH', queries: [{ bad: 1 }], results: [], status: 'FINISHED' }
+  )
+  const result = await deepseekContent(
+    source,
+    async () => {
+      throw new Error('Inert fragments must not read the archive')
+    },
+    {},
+    () => {}
+  )
+  expect(result.parts).toEqual([{ type: 'text', text: 'Answer with malformed typed fragments' }])
+  expect(JSON.stringify(result.parts)).not.toContain('[object Object]')
+})
+
 it('keeps malformed and unknown fragments inert without completed tool records', async () => {
   const source = message(2, 1, 'ASSISTANT', 'Answer with bad fragments')
   source.fragments.push(
