@@ -844,6 +844,32 @@ describe('buildClaudeCodeSessionSettings', () => {
     expect(explicit.env).toMatchObject({ CLAUDE_AUTOCOMPACT_PCT_OVERRIDE: '60' })
   })
 
+  it('keeps an inherited login-shell percentage when the agent field is blank', async () => {
+    mocks.getShellEnv.mockResolvedValue({ CLAUDE_AUTOCOMPACT_PCT_OVERRIDE: '65' })
+    mocks.getAgent.mockReturnValue({
+      id: 'agent-1',
+      type: 'claude-code',
+      instructions: 'Follow instructions.',
+      model: 'anthropic::claude-sonnet',
+      planModel: 'anthropic::claude-sonnet',
+      smallModel: 'anthropic::claude-haiku',
+      mcps: [],
+      allowedTools: [],
+      configuration: {}
+    })
+    const inherited = await buildClaudeCodeSessionSettings(
+      {
+        id: 'session-1',
+        agentId: 'agent-1',
+        workspace: { type: 'user', path: '/workspace/project' }
+      } as never,
+      {} as never,
+      {}
+    )
+    expect(inherited.env).toMatchObject({ CLAUDE_AUTOCOMPACT_PCT_OVERRIDE: '65' })
+    mocks.getShellEnv.mockResolvedValue({})
+  })
+
   it('floors the budget at the Claude Code minimum instead of dropping the setting', async () => {
     const settings = await buildClaudeCodeSessionSettings(
       {

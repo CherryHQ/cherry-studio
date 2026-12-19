@@ -13,5 +13,5 @@ export const MIN_AUTO_COMPACT_TRIGGER_PCT = 10
 /** Resolve a stored or form-entered percentage: unset/invalid means default, otherwise clamp into [MIN, DEFAULT]. */
 export function normalizeAutoCompactTriggerPct(raw: unknown): number {
   if (typeof raw !== 'number' || !Number.isFinite(raw)) return DEFAULT_AUTO_COMPACT_TRIGGER_PCT
-  return Math.min(Math.max(Math.round(raw), MIN_AUTO_COMPACT_TRIGGER_PCT), DEFAULT_AUTO_COMPACT_TRIGGER_PCT)
+  return Math.min(Math.max(Math.trunc(raw), MIN_AUTO_COMPACT_TRIGGER_PCT), DEFAULT_AUTO_COMPACT_TRIGGER_PCT)
 }

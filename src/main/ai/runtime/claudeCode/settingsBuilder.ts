@@ -63,7 +63,7 @@ import { type ClaudeToolContext, resolveDisallowedTools } from '@main/ai/tools/a
 import { resolveKnowledgeBaseScope } from '@main/ai/utils/knowledgeScope'
 import { isLinux } from '@main/core/platform'
 import { t } from '@main/i18n'
-import { normalizeAutoCompactTriggerPct } from '@shared/ai/agentAutoCompact'
+import { DEFAULT_AUTO_COMPACT_TRIGGER_PCT, normalizeAutoCompactTriggerPct } from '@shared/ai/agentAutoCompact'
 import { AGENT_RUNTIME_CAPABILITIES } from '@shared/ai/agentRuntimeCapabilities'
 import { claudeToolRequiresUserInteraction } from '@shared/ai/claudecode/toolRegistry'
 import type { AgentEntity } from '@shared/data/api/schemas/agents'
@@ -76,7 +76,6 @@ import { isExternalCliProvider } from '@shared/utils/provider'
 
 import type { ToolPolicySnapshot } from './ClaudeCodeSessionStateService'
 import {
-  AUTO_COMPACT_TRIGGER_PCT,
   buildEnvironment,
   resolveAutoCompactWindow,
   resolveClaudeExecutablePath,
@@ -365,17 +364,14 @@ export async function buildClaudeCodeSessionSettings(
     env.CLAUDE_CODE_MAX_CONTEXT_TOKENS = String(declaredContextWindow)
   }
   // Unconditional: unlike the window, a trigger percentage is meaningful even for models that
-  // declare no usable context window. An explicit agent `env_vars` entry still wins. An
-  // inherited login-shell export does NOT: the editor saves and shows the in-app value, so a
-  // shell export must not silently override it - guard on the agent's own env_vars, not the
-  // merged environment.
+  // declare no usable context window. An explicit agent `env_vars` entry always wins. A saved
+  // agent percentage beats a login-shell export; a blank field keeps the inherited export.
   if (agentConfig?.env_vars?.CLAUDE_AUTOCOMPACT_PCT_OVERRIDE === undefined) {
-    // An agent-level trigger config wins; otherwise the task/session compaction percent applies.
-    env.CLAUDE_AUTOCOMPACT_PCT_OVERRIDE = String(
-      agentConfig?.auto_compact_pct !== undefined
-        ? normalizeAutoCompactTriggerPct(agentConfig.auto_compact_pct)
-        : (options?.compactionPercent ?? AUTO_COMPACT_TRIGGER_PCT)
-    )
+    if (agentConfig?.auto_compact_pct !== undefined) {
+      env.CLAUDE_AUTOCOMPACT_PCT_OVERRIDE = String(normalizeAutoCompactTriggerPct(agentConfig.auto_compact_pct))
+    } else if (env.CLAUDE_AUTOCOMPACT_PCT_OVERRIDE === undefined) {
+      env.CLAUDE_AUTOCOMPACT_PCT_OVERRIDE = String(options?.compactionPercent ?? DEFAULT_AUTO_COMPACT_TRIGGER_PCT)
+    }
   }
   // Opt-out, and only an explicit `false` counts: the runtime's own default stays in charge for
   // every other value (including an unreadable preference), so nothing changes unless asked.

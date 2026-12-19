@@ -1931,6 +1931,31 @@ describe('deriveConnectionConfig', () => {
     expect(overrideHigh.rebuildSignature).not.toBe(overrideEdited.rebuildSignature)
   })
 
+  it('does not rebuild a reused task when a pinned agent percentage ignores the task preference', async () => {
+    mocks.getSessionById.mockReturnValue({
+      id: 'session-1',
+      agentId: 'agent-1',
+      isTaskReuseTarget: true,
+      workspace: { type: 'user', path: '/workspace/project' }
+    })
+    mocks.getAgent.mockReturnValue({
+      id: 'agent-1',
+      model: 'provider-1::model-1',
+      disabledTools: [],
+      mcps: [],
+      configuration: { auto_compact_pct: 80 }
+    })
+    mocks.preferenceGet.mockImplementation((key: string) =>
+      key === 'chat.context_settings.compress.threshold_percent' ? 80 : undefined
+    )
+    const before = await deriveSignature()
+    mocks.preferenceGet.mockImplementation((key: string) =>
+      key === 'chat.context_settings.compress.threshold_percent' ? 60 : undefined
+    )
+    const after = await deriveSignature()
+    expect(after.rebuildSignature).toBe(before.rebuildSignature)
+  })
+
   it('fingerprints the effective task percentage when the agent knob is unset', async () => {
     // Session reuse + General Settings 60%: the warm process spawns at 60.
     mocks.getSessionById.mockReturnValue({

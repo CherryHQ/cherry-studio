@@ -13,6 +13,6 @@ describe('normalizeAutoCompactTriggerPct', () => {
     expect(normalizeAutoCompactTriggerPct(50)).toBe(50)
     expect(normalizeAutoCompactTriggerPct(5)).toBe(10)
     expect(normalizeAutoCompactTriggerPct(95)).toBe(80)
-    expect(normalizeAutoCompactTriggerPct(49.6)).toBe(50)
+    expect(normalizeAutoCompactTriggerPct(49.6)).toBe(49)
   })
 })
