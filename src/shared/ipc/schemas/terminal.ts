@@ -275,7 +275,15 @@ export const terminalRequestSchemas = {
     output: z.custom<TerminalReceipt>()
   }),
   'terminal.stop': defineRoute({
-    input: z.object({ ref, operationId: z.uuid(), controlRevision: revision, cancelRevision: revision }).strict(),
+    input: z
+      .object({
+        ref,
+        operationId: z.uuid(),
+        controlRevision: revision,
+        cancelRevision: revision,
+        onlyIfIdle: z.boolean().optional()
+      })
+      .strict(),
     output: z.custom<TerminalReceipt>()
   })
 }

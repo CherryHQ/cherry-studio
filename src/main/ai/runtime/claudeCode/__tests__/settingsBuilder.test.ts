@@ -17,7 +17,13 @@ import type * as AgentTools from '@main/ai/tools/adapters/claudeCode/agentTools'
 import { BrowserSessionService } from '@main/features/browser'
 import type * as FileUtils from '@main/utils/file'
 
-import { GLOBAL_INSTALL_PLAN_DENIAL, GLOBAL_INSTALL_UNATTENDED_DENIAL, SHELL_PLAN_DENIAL } from '../guardRules'
+import {
+  CROSS_SESSION_DELEGATION_HEADLESS_DENIAL,
+  GLOBAL_INSTALL_PLAN_DENIAL,
+  GLOBAL_INSTALL_UNATTENDED_DENIAL,
+  HEADLESS_INTERACTIVE_TOOL_DENIAL,
+  SHELL_PLAN_DENIAL
+} from '../guardRules'
 import { createClaudeCodeQueryOptions } from '../queryOptions'
 import type * as SandboxSettings from '../sandboxSettings'
 
@@ -2881,9 +2887,23 @@ describe('buildClaudeCodeSessionSettings', () => {
     for (const toolName of liftable) {
       await expect(decide(toolName)).resolves.toEqual({ behavior: 'allow', updatedInput: {} })
     }
-    // The delegation ceiling and tools whose whole function is a user-authored answer still deny.
-    for (const toolName of [...DELEGATION_RUNTIME_NAMES, 'AskUserQuestion', 'EnterPlanMode']) {
-      await expect(decide(toolName)).resolves.toMatchObject({ behavior: 'deny' })
+    // The delegation ceiling gets the delivery-aware denial; non-delegation tools keep the generic wording.
+    for (const toolName of DELEGATION_RUNTIME_NAMES) {
+      await expect(decide(toolName)).resolves.toEqual({
+        behavior: 'deny',
+        message: CROSS_SESSION_DELEGATION_HEADLESS_DENIAL
+      })
+    }
+    const nonBypassableNonDelegation = listBuiltinToolPolicies({
+      approval: 'required',
+      bypassApproval: 'enforce',
+      mountedServers: NON_HOST_MCP_SERVERS
+    }).map(toMcpRuntimeName)
+    for (const toolName of [...nonBypassableNonDelegation, 'AskUserQuestion', 'EnterPlanMode']) {
+      await expect(decide(toolName)).resolves.toEqual({
+        behavior: 'deny',
+        message: HEADLESS_INTERACTIVE_TOOL_DENIAL
+      })
     }
   })
 

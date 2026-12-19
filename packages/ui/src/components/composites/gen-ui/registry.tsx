@@ -486,7 +486,7 @@ export const { registry: genUiRegistry } = defineRegistry(catalog, {
         genUiPlaceholders(props.message).some((name) => !form.fields.has(name))
       const button = (
         <Button
-          className="w-fit shrink whitespace-normal"
+          className="w-fit max-w-full min-w-0 shrink wrap-anywhere whitespace-normal"
           variant={BUTTON_VARIANT[props.variant]}
           disabled={!form.interactive || message === undefined}
           aria-describedby={showMissingFieldHint ? hintId : undefined}

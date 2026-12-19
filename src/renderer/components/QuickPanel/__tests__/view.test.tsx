@@ -1493,6 +1493,38 @@ describe('QuickPanelView', () => {
     }
   })
 
+  it.each(['Enter', 'Tab'])('accepts the first loaded row with %s when footer actions arrive earlier', async (key) => {
+    const select = vi.fn()
+    const add = vi.fn()
+    let quickPanel: QuickPanelContextType | undefined
+    render(
+      <QuickPanelProvider>
+        <CaptureQuickPanel onCapture={(context) => (quickPanel = context)} />
+        <PanelHarness
+          captureDispatch={vi.fn()}
+          items={[{ id: 'pending', label: 'Loading', icon: null, disabled: true }]}
+          trackInputQuery
+        />
+      </QuickPanelProvider>
+    )
+
+    await screen.findByText('Loading')
+    act(() => {
+      quickPanel?.updateFooterActions([{ id: 'add', label: 'Add', ariaLabel: 'Add prompt', icon: '+', action: add }])
+    })
+    expect(await screen.findByRole('button', { name: 'Add prompt' })).not.toHaveAttribute('aria-current', 'true')
+
+    act(() => {
+      quickPanel?.updateList([{ id: 'phrase', label: 'Report', icon: null, action: select }])
+    })
+    await screen.findByText('Report')
+    act(() => {
+      quickPanel?.dispatchKeyDown(createKeyDownEvent(key).event)
+    })
+    expect(select).toHaveBeenCalledTimes(1)
+    expect(add).not.toHaveBeenCalled()
+  })
+
   it('keeps the active footer action selected when results load', async () => {
     const footerAction = vi.fn()
     const rowAction = vi.fn()
@@ -1715,6 +1747,53 @@ describe('QuickPanelView', () => {
     expect(screen.getByRole('status', { name: 'Active tab' })).toHaveTextContent('source')
     expect(screen.queryByRole('button', { name: 'Open target tab' })).not.toBeInTheDocument()
     expect(onNavigate).toHaveBeenCalledTimes(1)
+  })
+
+  it('absorbs confirmation keys until the pending search resolves and activates the first match', async () => {
+    const action = vi.fn()
+    let panel: QuickPanelContextType
+    render(
+      <QuickPanelProvider>
+        <CaptureQuickPanel
+          onCapture={(context) => {
+            panel = context
+          }}
+        />
+        <QuickPanelView
+          inputAdapter={{
+            deleteTriggerRange: vi.fn(),
+            focus: vi.fn(),
+            getCursorOffset: () => 7,
+            getText: () => '/Zephyr',
+            insertText: vi.fn()
+          }}
+        />
+      </QuickPanelProvider>
+    )
+    act(() =>
+      panel.open({
+        symbol: '/',
+        list: [],
+        isLoading: true,
+        trackInputQuery: true,
+        triggerInfo: { type: 'input', position: 0, originalText: '/Zephyr' }
+      })
+    )
+    expect(await screen.findByRole('status')).toHaveTextContent('Loading')
+    expect(screen.queryByText('No results')).toBeNull()
+    for (const key of ['Enter', 'Tab']) {
+      act(() => {
+        expect(panel.dispatchKeyDown(createKeyDownEvent(key).event)).toBe(true)
+      })
+    }
+    act(() => panel.updateList([]))
+    expect(await screen.findByText('No results')).toBeVisible()
+    act(() => panel.updateList([{ id: 'prompt', label: 'ZephyrUniqueMCV', icon: 'icon', action }]))
+    expect(await screen.findByText('ZephyrUniqueMCV')).toBeVisible()
+    act(() => {
+      panel.dispatchKeyDown(createKeyDownEvent('Enter').event)
+    })
+    expect(action).toHaveBeenCalledOnce()
   })
 
   it('does not select always-visible items with Tab when the panel is collapsed', async () => {
