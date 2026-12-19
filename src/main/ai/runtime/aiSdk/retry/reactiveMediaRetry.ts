@@ -19,11 +19,15 @@ const MAX_ERROR_LENGTH = 16 * 1024
 const PAYLOAD_BUDGET_REJECTION_RE =
   /(?:payload too large|request (?:body|entity|payload)(?: size)? (?:is )?too large|over the \d+ byte limit|entity too large)/i
 
-const IMAGE_BUDGET_REJECTION_RE =
-  /(?:too many images|at most \d+ image|maximum (?:of )?\d+ images|max(?:imum)? image count|exceeds? .* images|(?:total|combined) image size (?:(?:is )?too large|exceeds))/i
+const IMAGE_SIZE_LIMIT_RE_SOURCE =
+  '(?:(?:is |was )?too large|exceeds [^\\n]{0,120}\\d *(?:[kmg]i?b|bytes?)\\b|(?:is )?over the \\d+[- ]byte limit)'
 
-const IMAGE_SIZE_REJECTION_RE =
-  /\bimage(?: (?:size|file))? (?:(?:is |was )?too large|exceeds [^\n]{0,120}\d *(?:[kmg]i?b|bytes?)\b|(?:is )?over the \d+[- ]byte limit)/i
+const IMAGE_BUDGET_REJECTION_RE = new RegExp(
+  `(?:too many images|at most \\d+ image|maximum (?:of )?\\d+ images|max(?:imum)? image count|exceeds? .* images|\\b(?:total|combined|aggregate|cumulative|overall) images?(?: (?:size|file))? (?:exceeds|${IMAGE_SIZE_LIMIT_RE_SOURCE}))`,
+  'i'
+)
+
+const IMAGE_SIZE_REJECTION_RE = new RegExp(`\\bimage(?: (?:size|file))? ${IMAGE_SIZE_LIMIT_RE_SOURCE}`, 'i')
 
 const BAD_IMAGE_REJECTION_RE =
   /(?:could not process image|invalid image|corrupt(?:ed)? image|unsupported image|unable to decode image|image dimensions? .* (?:invalid|exceed|too large)|aspect ratio)/i
@@ -59,8 +63,8 @@ function isInlineDataContent(data: LanguageModelV3DataContent): boolean {
 }
 
 function inlineDataSize(data: LanguageModelV3DataContent, kind: MediaRejectionKind): number {
-  // Base64 padding can hide a one-byte difference at the provider's per-image limit.
-  if (typeof data === 'string') return kind === 'image-size' ? Buffer.byteLength(data, 'base64') : data.length
+  // Decode base64 so padding and permitted whitespace cannot skew per-image size comparisons.
+  if (typeof data === 'string') return kind === 'image-size' ? Buffer.from(data, 'base64').byteLength : data.length
   if (data instanceof Uint8Array) return data.byteLength
   return 0
 }

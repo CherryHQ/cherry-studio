@@ -119,7 +119,7 @@ describe('reactiveMediaRetry', () => {
         for (const part of message.content) {
           if (part.type !== 'tool-result' || part.output.type !== 'content') continue
           for (const item of part.output.value) {
-            if (item.type === 'image-data') bytes.push(Buffer.byteLength(item.data, 'base64'))
+            if (item.type === 'image-data') bytes.push(Buffer.from(item.data, 'base64').byteLength)
           }
         }
       }
@@ -161,6 +161,96 @@ describe('reactiveMediaRetry', () => {
     else expect((await result).text).toBe('ok')
     expect(sent).toEqual(expected)
   })
+
+  async function retryToolImages(images: string[][], message: string, exceedsLimit: (sizes: number[]) => boolean) {
+    const messages: ModelMessage[] = [{ role: 'user', content: 'Inspect screenshots' }]
+    for (const [index, batch] of images.entries()) {
+      const toolCallId = String(index)
+      messages.push(
+        { role: 'assistant', content: [{ type: 'tool-call', toolCallId, toolName: 'read', input: {} }] },
+        {
+          role: 'tool',
+          content: [
+            {
+              type: 'tool-result',
+              toolCallId,
+              toolName: 'read',
+              output: {
+                type: 'content',
+                value: batch.map((data) => ({ type: 'image-data' as const, mediaType: 'image/png', data }))
+              }
+            }
+          ]
+        }
+      )
+    }
+
+    const sent: number[][] = []
+    const prompts: LanguageModelV3CallOptions['prompt'][] = []
+    const model = makeFakeModel(async ({ prompt }) => {
+      prompts.push(prompt)
+      const sizes: number[] = []
+      for (const entry of prompt) {
+        if (entry.role !== 'tool') continue
+        for (const part of entry.content) {
+          if (part.type !== 'tool-result' || part.output.type !== 'content') continue
+          for (const item of part.output.value) {
+            if (item.type === 'image-data') sizes.push(Buffer.from(item.data, 'base64').byteLength)
+          }
+        }
+      }
+      sent.push(sizes)
+      if (exceedsLimit(sizes)) {
+        throw new APICallError({ statusCode: 400, message, url: 'https://provider.invalid', requestBodyValues: {} })
+      }
+      return okResult('recovered')
+    })
+    const wrap = createRetryableWrap({ fallbacks: [], retryPolicy: policy(), requestRepairRetries: 2 })!
+    const result = await generateText({ model: wrap(model), messages, maxRetries: 0 })
+    expect(result.text).toBe('recovered')
+    return { sent, prompt: prompts[1] }
+  }
+
+  it('omits one historical 40 KiB image and keeps the current 100 KiB image under a total limit', async () => {
+    const images = [40, 40, 100].map((size, index) => [Buffer.alloc(size * 1024, index).toString('base64')])
+    const { sent, prompt } = await retryToolImages(
+      images,
+      'Total image size is over the 163840 byte limit',
+      (sizes) => sizes.reduce((total, size) => total + size, 0) > 160 * 1024
+    )
+    expect(sent).toEqual([
+      [40960, 40960, 102400],
+      [40960, 102400]
+    ])
+    expect(prompt[2].content[0]).toMatchObject({
+      output: {
+        value: [{ type: 'text', text: expect.stringContaining('media omitted from this request to fit budget') }]
+      }
+    })
+    expect(prompt[4].content[0]).toMatchObject({ output: { value: [{ type: 'image-data', data: images[1][0] }] } })
+    expect(prompt[6].content[0]).toMatchObject({ output: { value: [{ type: 'image-data', data: images[2][0] }] } })
+  })
+
+  it.each(['trailing CRLF', '76-column MIME wrapping'])(
+    'keeps a valid second image with %s on the first retry',
+    async (variant) => {
+      const oversized = Buffer.alloc(163843).toString('base64')
+      const encoded = Buffer.alloc(163840, 1).toString('base64')
+      const valid = variant === 'trailing CRLF' ? encoded + '\r\n' : encoded.match(/.{1,76}/g)!.join('\r\n')
+      const { sent, prompt } = await retryToolImages([[oversized, valid]], 'Image exceeds 160 KiB', (sizes) =>
+        sizes.some((size) => size > 160 * 1024)
+      )
+      expect(sent).toEqual([[163843, 163840], [163840]])
+      expect(prompt[2].content[0]).toMatchObject({
+        output: {
+          value: [
+            { type: 'text', text: expect.stringContaining('exceeds provider image size limit') },
+            { type: 'image-data', data: valid }
+          ]
+        }
+      })
+    }
+  )
 
   it('compares binary and base64 image bytes without dropping a larger PDF or a valid tool image', async () => {
     const prompts: LanguageModelV3CallOptions['prompt'][] = []
@@ -425,6 +515,8 @@ describe('reactiveMediaRetry', () => {
       { statusCode: 413, message: 'Request Entity Too Large' },
       { statusCode: 400, message: '400: Too many images (at most 2 images allowed)' },
       { statusCode: 400, message: 'Total image size is too large' },
+      { statusCode: 400, message: 'Total image size is over the 163840 byte limit' },
+      { statusCode: 400, message: 'Combined image size is over the 163840-byte limit' },
       { statusCode: 400, message: 'Combined image size exceeds 5 MB' }
     ]) {
       const prompts: LanguageModelV3CallOptions['prompt'][] = []

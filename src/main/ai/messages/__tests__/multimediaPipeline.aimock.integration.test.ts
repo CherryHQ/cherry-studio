@@ -436,7 +436,7 @@ describe('multimedia pipeline end-to-end (@copilotkit/aimock)', () => {
     }
 
     const imageSizes = (body: Record<string, unknown>) =>
-      extractOpenAiWireParts(body).imageUrls.map(({ url }) => Buffer.byteLength(url.split(',')[1], 'base64'))
+      extractOpenAiWireParts(body).imageUrls.map(({ url }) => Buffer.from(url.split(',')[1], 'base64').byteLength)
     mock.on({ model: 'aimock-vision' }, (request) =>
       imageSizes({ messages: request.messages }).some((size) => size > 160 * 1024)
         ? { status: 400, error: { message: 'Image size is too large (limit 160 KiB)' } }
