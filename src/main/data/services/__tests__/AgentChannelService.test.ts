@@ -564,5 +564,47 @@ describe('AgentChannelService', () => {
       expect(agentChannelService.getActiveSessionId(channel.id, 'alice')).toBe(alice.id)
       expect(agentChannelService.getActiveSessionId(otherChannel.id, 'alice')).toBe(otherAlice.id)
     })
+
+    it('lists channel-linked agents from current bindings and past channel sessions', async () => {
+      const boundAgentId = 'agent-linked-bound'
+      const historyAgentId = 'agent-linked-history'
+      await insertAgent(boundAgentId)
+      await insertAgent(historyAgentId)
+      const channel = agentChannelService.createChannel({
+        type: 'telegram',
+        name: 'Bound Bot',
+        workspace: SYSTEM_WORKSPACE,
+        config: TELEGRAM_CONFIG,
+        agentId: boundAgentId
+      })
+      const historyChannel = agentChannelService.createChannel({
+        type: 'discord',
+        name: 'History Bot',
+        workspace: SYSTEM_WORKSPACE,
+        config: DISCORD_CONFIG,
+        agentId: historyAgentId
+      })
+      const session = agentSessionService.create({
+        agentId: historyAgentId,
+        name: 'History',
+        workspace: SYSTEM_WORKSPACE
+      })
+      application.get('DbService').withWriteTx((tx) => {
+        agentChannelService.activateSessionTx(tx, {
+          channelId: historyChannel.id,
+          conversationId: 'dm-owner',
+          sessionId: session.id
+        })
+      })
+      // Unbinding afterwards must not erase the channel-onboarding history:
+      // the Agent's USER.md may have been written from that conversation.
+      agentChannelService.updateChannel(historyChannel.id, { agentId: null })
+
+      const linkedAgentIds = agentChannelService.listChannelLinkedAgentIds()
+
+      expect(linkedAgentIds).toContain(boundAgentId)
+      expect(linkedAgentIds).toContain(historyAgentId)
+      expect(channel.id).toBeTruthy()
+    })
   })
 })

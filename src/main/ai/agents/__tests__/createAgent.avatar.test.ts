@@ -27,7 +27,7 @@ vi.mock('@application', async () => {
   })
 })
 vi.mock('../agentDataDirectory', () => ({
-  createAgentDataDirectory: async () => undefined,
+  createAgentDataDirectory: async () => '',
   removeAgentDataDirectory: removeDirectory
 }))
 

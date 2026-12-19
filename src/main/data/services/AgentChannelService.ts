@@ -1,4 +1,4 @@
-import { and, eq, inArray } from 'drizzle-orm'
+import { and, eq, inArray, isNotNull } from 'drizzle-orm'
 
 import { application } from '@application'
 import { notifyDataApiDataChange } from '@data/dataApiDataChange'
@@ -10,6 +10,7 @@ import {
   agentChannelTaskTable as channelTaskSubscriptionsTable,
   type InsertAgentChannelRow as InsertChannelRow
 } from '@data/db/schemas/agentChannel'
+import { agentSessionTable } from '@data/db/schemas/agentSession'
 import type { DbOrTx } from '@data/db/types'
 import { nullsToUndefined, timestampToISO } from '@data/services/utils/rowMappers'
 import { loggerService } from '@logger'
@@ -185,6 +186,34 @@ export class AgentChannelService {
       : database.select().from(channelsTable).all()
 
     return rows.map((row) => this.rowToEntity(row))
+  }
+
+  /**
+   * Ids of Agents that are bound to a channel now or have channel-linked
+   * sessions on record. Binding is mutable (a channel can be rebound or
+   * unbound), so current assignment alone is not a durable signal: session
+   * rows keep attributing past channel conversations to the Agent whose
+   * session they belong to, even after the channel moves elsewhere. Used to
+   * keep profiles that may have been written during external onboarding out
+   * of trusted inheritance sources (#25615).
+   */
+  listChannelLinkedAgentIds(): string[] {
+    const database = application.get('DbService').getDb()
+    const boundAgentIds = database
+      .select({ agentId: channelsTable.agentId })
+      .from(channelsTable)
+      .where(isNotNull(channelsTable.agentId))
+      .all()
+      .map((row) => row.agentId)
+    const sessionAgentIds = database
+      .select({ agentId: agentSessionTable.agentId })
+      .from(channelSessionsTable)
+      .innerJoin(channelsTable, eq(channelSessionsTable.channelId, channelsTable.id))
+      .innerJoin(agentSessionTable, eq(channelSessionsTable.sessionId, agentSessionTable.id))
+      .where(isNotNull(agentSessionTable.agentId))
+      .all()
+      .map((row) => row.agentId)
+    return [...new Set([...boundAgentIds, ...sessionAgentIds].filter((agentId): agentId is string => Boolean(agentId)))]
   }
 
   listWorkspaceReferencesTx(tx: DbOrTx, workspaceId: string): AgentWorkspaceReferenceItem[] {

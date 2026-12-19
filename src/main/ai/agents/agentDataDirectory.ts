@@ -156,6 +156,14 @@ export async function ensureAgentDataDirectory(
   return agentDataPath
 }
 
+/**
+ * Provision a brand-new Agent's data directory (with empty `SOUL.md` /
+ * `USER.md` placeholders). Inherited user-profile content is deliberately
+ * never written here (#25615): creation only records the source Agent id,
+ * and the profile is presented from the source during the new Agent's first
+ * desktop bootstrap, so no copied personal profile sits in this Agent's
+ * files before the user confirms it.
+ */
 export async function createAgentDataDirectory(agentsDataRoot: string, agentId: string): Promise<string> {
   const agentDataPath = agentDataDirectoryPath(agentsDataRoot, agentId)
   await ensureAgentStorageDirectory(agentsDataRoot, agentsDataRoot)
@@ -166,8 +174,7 @@ export async function createAgentDataDirectory(agentsDataRoot: string, agentId: 
 
   await mkdir(asAbsolutePath(agentDataPath))
   try {
-    await ensureAgentDataDirectory(agentsDataRoot, agentId)
-    return agentDataPath
+    return await ensureAgentDataDirectory(agentsDataRoot, agentId)
   } catch (error) {
     await removeAgentDataDirectory(agentsDataRoot, agentId).catch(() => undefined)
     throw error

@@ -167,10 +167,17 @@ function removeUntrustedSupportRole(id: string, configuration: unknown): Record<
  *
  * `prompt_overrides` merges per block; other objects replace as a whole.
  * `builtin_role` remains owned by Main and is validated separately.
+ * `shared_user_profile_source_agent_id` is likewise creation-only provenance
+ * (#25615): only the initial create patch may set it, so a configuration
+ * PATCH can never point bootstrap write-back at an unrelated Agent.
  */
 function applyAgentConfigurationPatch(
   persisted: unknown,
-  patch: UpdateAgentDto['configuration']
+  // Accepts both the full creation configuration and the update DTO patch
+  // (whose inherited-profile source key is `z.never()`); entries are applied
+  // generically below, with reserved keys handled explicitly.
+  patch: { [key: string]: unknown } | undefined,
+  { allowSharedUserProfileSource = false }: { allowSharedUserProfileSource?: boolean } = {}
 ): Record<string, unknown> {
   const next =
     persisted && typeof persisted === 'object' && !Array.isArray(persisted)
@@ -179,6 +186,7 @@ function applyAgentConfigurationPatch(
 
   for (const [key, value] of Object.entries(patch ?? {})) {
     if (key === 'builtin_role' || key === 'localRuntime') continue
+    if (key === 'shared_user_profile_source_agent_id' && !allowSharedUserProfileSource) continue
     if (key === 'prompt_overrides' && value !== undefined) {
       const overrides = { ...(next.prompt_overrides as Record<string, string> | undefined) }
       for (const [block, text] of Object.entries(value as Record<string, string | null>)) {
@@ -402,7 +410,11 @@ export class AgentService {
         'configuration.builtin_role is reserved for system agents'
       )
     }
-    const configuration = applyAgentConfigurationPatch(undefined, req.configuration)
+    // Creation is the only patch allowed to record the inherited USER.md
+    // source (#25615); updates skip the key in applyAgentConfigurationPatch.
+    const configuration = applyAgentConfigurationPatch(undefined, req.configuration, {
+      allowSharedUserProfileSource: true
+    })
     if (req.type === 'local') {
       if (
         !req.localRuntime ||
@@ -1038,6 +1050,22 @@ export class AgentService {
               throw DataApiErrorFactory.invalidOperation(
                 'update agent',
                 'configuration.builtin_role is reserved for system agents'
+              )
+            }
+            // Inherited-profile provenance (#25615) is written only by
+            // main-process creation; a PATCH naming a different source would
+            // aim bootstrap write-back at an unrelated Agent, so reject it
+            // (the patch applier also skips the key, preserving the recorded
+            // value on same-value round-trips and removal attempts).
+            const existingSharedSource = (persistedConfiguration as { shared_user_profile_source_agent_id?: unknown })
+              .shared_user_profile_source_agent_id
+            const incomingSharedSource = (
+              configurationPatch as { shared_user_profile_source_agent_id?: unknown } | undefined
+            )?.shared_user_profile_source_agent_id
+            if (incomingSharedSource !== undefined && incomingSharedSource !== existingSharedSource) {
+              throw DataApiErrorFactory.invalidOperation(
+                'update agent',
+                'configuration.shared_user_profile_source_agent_id is written by agent creation only'
               )
             }
 

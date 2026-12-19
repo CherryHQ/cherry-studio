@@ -8,6 +8,8 @@ sources:
   - src/main/ai/runtime/claudeCode/identityHooks.ts
   - src/main/ai/runtime/piDurable/durableDesktop.ts
   - src/main/ai/agents/bootstrap.ts
+  - src/main/ai/agents/sharedUserProfile.ts
+  - src/main/ai/agents/createAgent.ts
   - src/main/ai/mcp/servers/agentMemory.ts
   - src/main/ai/agentSession/AgentSessionRuntimeService.ts
 ---
@@ -125,6 +127,8 @@ whether onboarding is complete. `bootstrap_completed: true` skips onboarding,
 
 `SOUL.md` is not a replica of Agent configuration. With a configured System Prompt, bootstrap may create or edit it only to record the Agent's name, personality, tone, and communication style; it must not discover, restate, or replace the configured role. Without a configured System Prompt, bootstrap preserves the legacy flow and may discover and store the role in `SOUL.md`. Bootstrap records user context in `USER.md` in both modes.
 
+When an Agent is created through the desktop creation command (`ai.agent.create`, the only entry point that opts in — model-tool creation does not), the newest still-active sibling Agent with a substantive (non-template) `USER.md` is recorded as its deferred inheritance source in `shared_user_profile_source_agent_id` (creation-only: `z.never()` in the update DTO and rejected on PATCH); no content is copied into the new Agent, whose `USER.md` stays an empty placeholder. Built-in Agents, Agents created with channels, and Agents bound to a channel now or with channel-linked sessions on record are never sources — their profiles may have been written from external participants' onboarding answers — and creation records no source when none qualifies or resolution fails. On the new Agent's first desktop bootstrap, the source profile is read back from the sibling and presented for confirmation (a substantive own `USER.md` from an earlier setup is likewise confirmed from the identity snapshot) instead of asking name, address, timezone, and communication preferences again, while persona discovery still runs; confirming writes the new Agent's own `USER.md`. Channel-linked sessions receive no inherited profile at all: no confirmation, no source content or path in the bootstrap block, and the identity snapshot withholds `USER.md` while the inherited profile is unconfirmed, so binding an Agent to a channel later cannot surface a copied profile externally. Corrections apply to the new Agent only by default; the prompt names the source `USER.md` as an opt-in write-back target only when the user explicitly asks to update other Agents, and never for channel-linked sessions. Agents without a substantive profile or recorded source keep the full item-by-item user questions.
+
 Saving Agent configuration never writes `SOUL.md`, and editing `SOUL.md` never writes `agent.instructions`. Existing custom files are preserved.
 
 The memory context tells the Agent to apply its loaded persona in replies and
@@ -141,7 +145,9 @@ through native namespace discovery, so basic identity application rules remain
 in the stable prompt independently of MCP discovery.
 
 Before each new turn, the harness checks `SOUL.md`, `USER.md`, and `memory/FACT.md`
-in Agent storage and delivers a complete `<agent_identity>` snapshot. This does
+in Agent storage and delivers a complete `<agent_identity>` snapshot — except that
+a channel-linked session withholds the `USER.md` section while an inherited
+profile is unconfirmed on desktop (see above). This does
 not depend on the model choosing a Read tool or a skill. Creation, edits,
 clearing, and deletion take effect on the next turn of a reused connection.
 Empty sections explicitly withdraw previous contents, including those preserved
@@ -174,5 +180,6 @@ not force a rebuild every turn.
 - Runtime drivers under `src/main/ai/runtime/{claudeCode,piDurable}/` map that contract into their SDK/composition.
 - `src/main/ai/agents/prompt/promptContext.ts` owns workspace base selection and persona/memory context.
 - `src/main/ai/runtime/claudeCode/identityHooks.ts` and `src/main/ai/runtime/piDurable/durableDesktop.ts` deliver live identity through native hooks or prompt sections.
-- `src/main/ai/agents/bootstrap.ts` owns first-run persona and user onboarding guidance.
+- `src/main/ai/agents/bootstrap.ts` owns first-run persona and user onboarding guidance, including confirmation of an inherited user profile.
+- `src/main/ai/agents/sharedUserProfile.ts` resolves the sibling `USER.md` a new Agent inherits at creation; `createAgent.ts` seeds it and records the source.
 - `src/main/ai/agentSession/AgentSessionRuntimeService.ts` owns next-turn connection reconciliation.

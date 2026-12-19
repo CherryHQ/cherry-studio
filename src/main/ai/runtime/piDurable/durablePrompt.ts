@@ -3,6 +3,7 @@ import path from 'node:path'
 import type { PromptSection } from '@earendil-works/pi-durable'
 
 import { application } from '@application'
+import { shouldSuppressInheritedUserProfile } from '@main/ai/agents/bootstrap'
 import { resolveAgentCapabilities } from '@main/ai/agents/builtin/builtinAgentCapabilities'
 import {
   getBuiltinAgentPluginDirectory,
@@ -87,7 +88,11 @@ export async function buildDurablePrompt(pi: PiSdk, options: DurablePromptOption
     {
       key: 'agent_identity',
       async render() {
-        const { text, resources } = await builder.buildMemoriesContext(agentDataPath)
+        // Channel-linked sessions never receive an inherited-but-unconfirmed
+        // user profile (#25615): its replies are delivered externally.
+        const { text, resources } = await builder.buildMemoriesContext(agentDataPath, {
+          includeUserProfile: !shouldSuppressInheritedUserProfile(agent.configuration, options.channelLinked)
+        })
         return { text, source: { kind: 'memory-files', resources } }
       }
     },

@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promis
 import os from 'node:os'
 import path from 'node:path'
 
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 
 const AGENT_ID = '11111111-1111-4111-8111-111111111111'
 let agentsDataRoot = ''
@@ -17,7 +17,6 @@ const {
 
 describe('agentDataDirectory', () => {
   beforeEach(async () => {
-    vi.clearAllMocks()
     agentsDataRoot = await mkdtemp(path.join(os.tmpdir(), 'agent-create-'))
   })
 
@@ -49,6 +48,15 @@ describe('agentDataDirectory', () => {
 
     expect(lstatSync(path.join(agentPath, 'SOUL.md')).isFile()).toBe(true)
     expect(lstatSync(path.join(agentPath, 'USER.md')).isFile()).toBe(true)
+  })
+
+  it('never copies inherited profile content into the new USER.md', async () => {
+    // Deferred inheritance (#25615): creation provisions empty placeholders
+    // only; the source profile is read back by first desktop bootstrap.
+    const agentPath = await createAgentDataDirectory(agentsDataRoot, AGENT_ID)
+
+    expect(await readFile(path.join(agentPath, 'USER.md'), 'utf-8')).toBe('')
+    expect(await readFile(path.join(agentPath, 'SOUL.md'), 'utf-8')).toBe('')
   })
 
   it('removes only the requested managed storage subtree', async () => {
