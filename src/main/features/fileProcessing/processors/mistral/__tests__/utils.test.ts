@@ -3,6 +3,8 @@ import fs from 'node:fs/promises'
 import sharp from 'sharp'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
+import * as imageUtils from '@main/utils/image'
+
 import {
   buildMarkdownConversionResult,
   buildTextExtractionResult,
@@ -49,14 +51,33 @@ describe('mistral utils', () => {
     )
   })
 
-  it('transcodes an image format outside the provider MIME map to PNG', async () => {
-    const avif = await sharp({ create: { width: 8, height: 8, channels: 3, background: '#ff0000' } })
-      .avif()
-      .toBuffer()
-    vi.spyOn(fs, 'readFile').mockResolvedValue(avif)
+  it.each([
+    ['heic', 'image/heic'],
+    ['heif', 'image/heif'],
+    ['avif', 'image/avif']
+  ])('passes .%s directly with its native MIME type without transcoding', async (ext, mime) => {
+    const transcodeSpy = vi.spyOn(imageUtils, 'transcodeToPng')
+    vi.spyOn(fs, 'readFile').mockResolvedValue(Buffer.from('opaque-image-bytes'))
 
     const document = await prepareDocumentPayload({
-      file: { path: '/tmp/photo.avif', name: 'photo', ext: 'avif' }
+      file: { path: `/tmp/photo.${ext}`, name: 'photo', ext }
+    } as never)
+
+    expect(transcodeSpy).not.toHaveBeenCalled()
+    expect(document).toEqual({
+      type: 'image_url',
+      imageUrl: `data:${mime};base64,${Buffer.from('opaque-image-bytes').toString('base64')}`
+    })
+  })
+
+  it('transcodes a locally decodable format outside the provider MIME map to PNG', async () => {
+    const pngBytes = await sharp({ create: { width: 8, height: 8, channels: 3, background: '#ff0000' } })
+      .png()
+      .toBuffer()
+    vi.spyOn(fs, 'readFile').mockResolvedValue(pngBytes)
+
+    const document = await prepareDocumentPayload({
+      file: { path: '/tmp/animation.apng', name: 'animation', ext: 'apng' }
     } as never)
 
     const [, base64] = document.imageUrl.split(',') as [string, string]
