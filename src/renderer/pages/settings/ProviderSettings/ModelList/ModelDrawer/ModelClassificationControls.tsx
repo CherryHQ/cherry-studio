@@ -12,6 +12,7 @@ import type { ModelCapabilityToggle, ModelClassificationState, ModelInputModalit
 interface ModelClassificationControlsProps {
   value: ModelClassificationState
   hasChanges?: boolean
+  disabledPrimaryTypes?: readonly ModelPrimaryType[]
   onPrimaryTypeChange: (type: ModelPrimaryType) => void
   onCapabilityToggle: (capability: ModelCapabilityToggle) => void
   onInputModalityToggle: (modality: ModelInputModality) => void
@@ -47,10 +48,12 @@ const optionButtonClassName = 'h-7 min-h-7 gap-1.5 rounded-md px-2.5 text-xs fon
 function OptionButton<T extends string>({
   option,
   selected,
+  disabled,
   onClick
 }: {
   option: ClassificationOption<T>
   selected: boolean
+  disabled?: boolean
   onClick: () => void
 }) {
   const { t } = useTranslation()
@@ -62,6 +65,7 @@ function OptionButton<T extends string>({
       variant={selected ? 'secondary' : 'outline'}
       size="sm"
       aria-pressed={selected}
+      disabled={disabled}
       className={cn(optionButtonClassName, selected && 'border border-border text-foreground')}
       onClick={onClick}>
       <Icon aria-hidden />
@@ -73,6 +77,7 @@ function OptionButton<T extends string>({
 export function ModelClassificationControls({
   value,
   hasChanges = false,
+  disabledPrimaryTypes,
   onPrimaryTypeChange,
   onCapabilityToggle,
   onInputModalityToggle,
@@ -105,6 +110,7 @@ export function ModelClassificationControls({
               key={option.value}
               option={option}
               selected={value.primaryType === option.value}
+              disabled={disabledPrimaryTypes?.includes(option.value)}
               onClick={() => onPrimaryTypeChange(option.value)}
             />
           ))}
