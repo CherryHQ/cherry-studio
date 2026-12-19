@@ -38,6 +38,7 @@ import type { Provider } from '@shared/data/types/provider'
 import { isAudioModel, isFunctionCallingModel, isVideoModel, isVisionModel } from '@shared/utils/model'
 
 import type { AiChatRequest, AppProviderSettingsMap } from '../../../types'
+import type { TaskAuxiliaryTokenUsage } from '../loop/toolLoopTermination'
 import type { AgentOptions } from '../loop/types'
 import { buildAgentParams } from '../params/buildAgentParams'
 import type { RequestFeature } from '../params/feature'
@@ -68,6 +69,13 @@ export interface BuildFallbackModelsArgs {
     sdkModelId: string
     credentialReceipt: ServingCredentialReceipt
   }) => AiPlugin
+  /**
+   * Primary build's auxiliary-token counter. The fallback's own params build
+   * would allocate a fresh one, but the live loop's budget stop still reads
+   * the primary's object — sharing it keeps fallback compaction/repair
+   * charges visible to the running cap.
+   */
+  taskAuxiliaryTokenUsage?: TaskAuxiliaryTokenUsage
 }
 
 const FALLBACK_CALL_OPTION_KEYS = [
@@ -193,7 +201,8 @@ async function resolveFallback(
       model,
       assistant: args.assistant,
       extraFeatures: args.extraFeatures,
-      getRepairUsagePlugins: () => repairUsagePlugins.current ?? []
+      getRepairUsagePlugins: () => repairUsagePlugins.current ?? [],
+      taskAuxiliaryTokenUsage: args.taskAuxiliaryTokenUsage
     })
   const unsupportedNativeType = (['image', 'pdf', 'audio', 'video'] as const).find(
     (type) => required[type] && !nativeFileSupport[type]

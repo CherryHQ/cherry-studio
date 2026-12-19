@@ -18,9 +18,11 @@ import { useWebSearchProviders } from '@renderer/hooks/useWebSearch'
 import { popup } from '@renderer/services/popup'
 import { toast } from '@renderer/services/toast'
 import { getWebSearchProviderIconRef } from '@renderer/utils/webSearchProviderMeta'
+import { buildTaskToolSignals, shouldRequireTaskConfirm } from '@shared/ai/taskTokenControl'
 import { resolveGatewayChatRoute } from '@shared/data/presets/gatewayChatRouting'
 import type { Model } from '@shared/data/types/model'
 import { getEffectiveMcpMode } from '@shared/utils/mcp'
+import { isFunctionCallingModel } from '@shared/utils/model'
 import { resolveWebToolRoutes, type WebToolUnavailableReason } from '@shared/utils/provider'
 import { getWebSearchFallbackProviderIds, resolveReadyWebSearchProvider } from '@shared/utils/webSearch'
 
@@ -76,6 +78,8 @@ const useWebSearchToolController = ({ assistantId, launcher, model: submittedMod
     providers
   } = useWebSearchProviders()
   const [modelToolsPreferred] = usePreference('chat.web_search.model_tools_preferred')
+  const [taskConfirmEnabled] = usePreference('chat.task.confirm_enabled')
+  const [taskAutoMultiStepEnabled] = usePreference('chat.task.auto_multi_step_enabled')
 
   const enableWebSearch = assistant?.settings.enableWebSearch ?? false
   const effectiveSearchProvider = resolveReadyWebSearchProvider(
@@ -109,6 +113,20 @@ const useWebSearchToolController = ({ assistantId, launcher, model: submittedMod
         })
       : { webSearch: 'none' as const, reasons: undefined }
   const searchUnavailableReason = webSearchRoute === 'none' ? (reasons?.webSearch ?? 'no-backend') : undefined
+  // Mirror the main-process fail-closed gate (#25333): with task confirmation
+  // required, a provider-native (`server`) route is withheld unless the model
+  // can call the approval-gated local tool and a client backend is ready —
+  // main downgrades it to `client` or `none`. Advertising "built-in" here
+  // would let the user send expecting a lookup that never runs.
+  const taskConfirmWithholdsServerRoute =
+    webSearchRoute === 'server' &&
+    model !== undefined &&
+    shouldRequireTaskConfirm(buildTaskToolSignals({ webSearchRoute: 'server' }), {
+      confirmEnabled: taskConfirmEnabled,
+      autoMultiStepEnabled: taskAutoMultiStepEnabled,
+      assistantConfirmEnabled: assistant?.settings.enableTaskConfirm
+    }) &&
+    !(isFunctionCallingModel(model) && clientSearchAvailable)
   const activeProviderId = effectiveSearchProvider?.id
   const activeProviderName = effectiveSearchProvider?.name
 
@@ -116,7 +134,11 @@ const useWebSearchToolController = ({ assistantId, launcher, model: submittedMod
     enableWebSearch && webSearchRoute === 'client' && activeProviderId
       ? getWebSearchProviderIconRef(activeProviderId)
       : undefined
-  const reasonMessageKey = searchUnavailableReason ? REASON_MESSAGE_KEYS[searchUnavailableReason] : undefined
+  const reasonMessageKey = taskConfirmWithholdsServerRoute
+    ? 'chat.input.web_search.route.withheld_by_task_confirm'
+    : searchUnavailableReason
+      ? REASON_MESSAGE_KEYS[searchUnavailableReason]
+      : undefined
   const disabledReason = !enableWebSearch && reasonMessageKey ? t(reasonMessageKey) : undefined
   const isDisabled = isLoadingWebSearchProviders || Boolean(disabledReason)
 
@@ -168,8 +190,9 @@ const useWebSearchToolController = ({ assistantId, launcher, model: submittedMod
   const ariaLabel = enableWebSearch ? t('common.close') : t('chat.input.web_search.label')
   // Which side will actually serve the request. Both sides look identical on the button, and the
   // preference that picks between them lives in settings — so name it here.
-  const routeHint =
-    webSearchRoute === 'server'
+  const routeHint = taskConfirmWithholdsServerRoute
+    ? t('chat.input.web_search.route.withheld_by_task_confirm')
+    : webSearchRoute === 'server'
       ? t('chat.input.web_search.route.builtin')
       : webSearchRoute === 'client' && effectiveSearchProvider
         ? defaultSearchKeywordsProvider && effectiveSearchProvider.id !== defaultSearchKeywordsProvider.id

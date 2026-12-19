@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write .agents/notes/proposed/feature/2026-12-01-task-token-consumption-controls.md
+2026-12-01-task-token-consumption-controls.md: cd4e89d3ba6020afc5876055ef109b9159eebd06
+2026-12-01-task-token-consumption-controls.zh.md: e588595d6c667cf6ea43ffc8ff62c684b5cc5d01

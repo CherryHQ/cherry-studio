@@ -39,6 +39,7 @@ import { parseUniqueModelId, type UniqueModelId } from '@shared/data/types/model
 import { getKnowledgeBaseIdsFromParts, hasClearContextPart } from '@shared/data/types/uiParts'
 import { applyMaxMessagesWindow } from '@shared/utils/contextSettings'
 
+import { wrapCompressionModelForUsageTracking } from '../../contextBuild/compressionUsage'
 import { resolveMinContextWindow } from '../../contextBuild/resolveContextWindow'
 import { resolveInputRoom } from '../../contextBuild/resolveInputRoom'
 import { resolveOutputReservation } from '../../contextBuild/resolveOutputReservation'
@@ -478,7 +479,8 @@ export class PersistentChatContextProvider implements ChatContextProvider {
         toCompactionSink(
           assistantPlaceholders.map(({ placeholder }) => placeholder.id),
           subscriber
-        )
+        ),
+        assistantPlaceholders[0]?.placeholder.id
       )
       const knowledgeBaseIds = getKnowledgeBaseIdsFromParts(userMessage.data.parts ?? [])
       const models_ = assistantPlaceholders.map(({ model, placeholder, rootSpan }) => ({
@@ -565,13 +567,22 @@ export class PersistentChatContextProvider implements ChatContextProvider {
     const [{ span: rootSpan }] = turnRootSpans
 
     try {
+      // Capture the pre-retry usage total BEFORE turn-start compaction runs:
+      // its summarize usage is recorded against the reused retry row, and the
+      // retry reset below must stamp the baseline without it — otherwise the
+      // new attempt's compaction cost is subtracted away as if it belonged to
+      // the failed attempt.
+      const preRetryStats = messageService.getById(target.id).stats
+      const taskTokenBudgetBaselineTokens =
+        preRetryStats?.totalTokens ?? (preRetryStats?.inputTokens ?? 0) + (preRetryStats?.outputTokens ?? 0)
       const { messages: history, retainedContext } = await this.resolveCompactedHistory(
         parent.id,
         req.topicId,
         [model],
         assistantId,
         contextSettingsOverride,
-        toCompactionSink([target.id], subscriber)
+        toCompactionSink([target.id], subscriber),
+        target.id
       )
       const request = this.buildStreamRequest(
         req.topicId,
@@ -606,7 +617,7 @@ export class PersistentChatContextProvider implements ChatContextProvider {
       // Reset only after all async context preparation and the final admission succeed. This atomic
       // update deliberately does not write topic.activeNodeId, so retrying an off-path branch cannot
       // activate it.
-      const resetMessage = messageService.resetAssistantForRetry(target.id)
+      const resetMessage = messageService.resetAssistantForRetry(target.id, { taskTokenBudgetBaselineTokens })
       const listeners: StreamListener[] = [
         subscriber,
         new PersistenceListener({
@@ -717,7 +728,8 @@ export class PersistentChatContextProvider implements ChatContextProvider {
         [model],
         assistantId,
         contextSettingsOverride,
-        toCompactionSink([anchor.id], subscriber)
+        toCompactionSink([anchor.id], subscriber),
+        anchor.id
       )
       return {
         topicId: req.topicId,
@@ -818,7 +830,8 @@ export class PersistentChatContextProvider implements ChatContextProvider {
         [model],
         assistantId,
         contextSettingsOverride,
-        toCompactionSink([placeholder.id], subscriber)
+        toCompactionSink([placeholder.id], subscriber),
+        placeholder.id
       )
       const history = withSteerReminder(compactedHistory)
       return {
@@ -914,7 +927,13 @@ export class PersistentChatContextProvider implements ChatContextProvider {
     assistantId: string | undefined,
     assistantContextOverride?: ContextSettingsOverride | null,
     /** Reports the turn-start fold to the UI; absent when there is no subscriber. */
-    compactionSink?: CompactionSink
+    compactionSink?: CompactionSink,
+    /**
+     * The assistant message this turn will stream into (first sink id for
+     * multi-model turns). The fold's summarize call is charged to it, so the
+     * turn's token budget seed and per-call breakdown include the fold.
+     */
+    assistantMessageId?: string
   ): Promise<{ messages: CherryUIMessage[]; retainedContext: RetainedContext }> {
     // Raw path from root → anchor, preserving all Message fields (including compactionSummary).
     // getPathToNode is synchronous (better-sqlite3, main #16626) — no await.
@@ -1033,13 +1052,21 @@ export class PersistentChatContextProvider implements ChatContextProvider {
       const compressionWindow = compressionModel.contextWindow ?? minContextWindow
       const maxOutputTokens = resolveCompressionOutputTokens(compressionWindow)
       compactionSink?.(anchorId, { status: 'compacting', phase: 'turn-start', startedAt })
-      const summary = await summarizeModelMessages(modelMessages, compressionModel.languageModel, {
-        maxOutputTokens,
-        maxInputTokens: Math.max(
-          COMPACTION_MIN_INPUT_BUDGET,
-          Math.floor((compressionWindow - maxOutputTokens) * COMPACTION_INPUT_SAFETY_RATIO)
-        )
-      })
+      const summary = await summarizeModelMessages(
+        modelMessages,
+        wrapCompressionModelForUsageTracking({
+          descriptor: compressionModel,
+          messageId: assistantMessageId,
+          sourceAssistantId: assistantId
+        }),
+        {
+          maxOutputTokens,
+          maxInputTokens: Math.max(
+            COMPACTION_MIN_INPUT_BUDGET,
+            Math.floor((compressionWindow - maxOutputTokens) * COMPACTION_INPUT_SAFETY_RATIO)
+          )
+        }
+      )
       // Every exit below clears the spinner — a fold that produced nothing and a
       // fold that threw both continue with un-compacted history, so leaving
       // "compacting…" on screen would misreport a turn that is really running.

@@ -11,12 +11,45 @@ type ToolLoopTerminationInput = {
   stopWhen: ToolLoopStopWhen
 }
 
-type TrackedStopReason = 'steer-yield' | 'tool-call-limit'
+type TrackedStopReason = 'steer-yield' | 'tool-call-limit' | 'token-budget'
 
 type TrackedStopState = {
   reason: TrackedStopReason
   /** The exact SDK step on which this condition returned true. */
   step: StepResult<ToolSet> | undefined
+  /**
+   * Cap carried by a token-budget condition. Lets the terminal classifier
+   * enforce the budget even when `stopWhen` never evaluated — a final text
+   * response ends the turn without tool calls, so the predicate may never
+   * have run on the over-budget usage it reports. `auxiliary` is read live:
+   * compression / repair calls made during the stream land there, never in
+   * the SDK `steps` the classifier receives.
+   */
+  tokenBudget?: { budgetTokens: number; priorUsedTokens: number; auxiliary?: TaskAuxiliaryTokenUsage }
+}
+
+/**
+ * Live counter for billed model calls made during a stream whose usage never
+ * appears in the AI SDK `steps` the budget stop evaluates: context-compaction
+ * summarizations and tool-call repair generations. The same calls are
+ * persisted as message usage rows, so approval-continuation seeding and the
+ * per-call breakdown include them too; this counter keeps the in-loop cap
+ * honest for the stream that is still running.
+ */
+export interface TaskAuxiliaryTokenUsage {
+  totalTokens: number
+}
+
+function readAuxiliaryTokens(auxiliary: TaskAuxiliaryTokenUsage | undefined): number {
+  const total = auxiliary?.totalTokens
+  return typeof total === 'number' && Number.isFinite(total) && total > 0 ? Math.floor(total) : 0
+}
+
+/** Add one auxiliary invocation's total tokens to the counter (invalid values ignored). */
+export function addAuxiliaryTokenUsage(auxiliary: TaskAuxiliaryTokenUsage | undefined, totalTokens: number): void {
+  if (!auxiliary) return
+  if (typeof totalTokens !== 'number' || !Number.isFinite(totalTokens) || totalTokens <= 0) return
+  auxiliary.totalTokens += Math.floor(totalTokens)
 }
 
 const trackedStopConditions = new WeakMap<StopCondition<ToolSet>, TrackedStopState>()
@@ -26,6 +59,9 @@ const CONTENT_FILTER_MESSAGE =
 
 const TOOL_CALL_LIMIT_MESSAGE =
   'The assistant reached the tool-call limit before producing a final answer. Raise "Max tool call rounds" in the assistant settings, or reduce the task scope.'
+
+export const TASK_TOKEN_BUDGET_MESSAGE =
+  'The assistant reached the per-task token budget before producing a final answer. Raise the task token budget in the assistant settings, or reduce the task scope.'
 
 function trackStopCondition(reason: TrackedStopReason, condition: StopCondition<ToolSet>): StopCondition<ToolSet> {
   const state: TrackedStopState = { reason, step: undefined }
@@ -41,6 +77,59 @@ function trackStopCondition(reason: TrackedStopReason, condition: StopCondition<
 /** The cap is an outcome reported by this condition, not inferred later from the result shape. */
 export function createToolCallLimitStopCondition(toolCallLimit: number): StopCondition<ToolSet> {
   return trackStopCondition('tool-call-limit', stepCountIs(toolCallLimit))
+}
+
+function readStepTotalTokens(step: StepResult<ToolSet>): number {
+  const usage = (
+    step as unknown as { usage?: { totalTokens?: unknown; inputTokens?: unknown; outputTokens?: unknown } }
+  ).usage
+  if (!usage || typeof usage !== 'object') return 0
+  if (typeof usage.totalTokens === 'number' && Number.isFinite(usage.totalTokens)) {
+    return Math.max(0, usage.totalTokens)
+  }
+  const input = typeof usage.inputTokens === 'number' && Number.isFinite(usage.inputTokens) ? usage.inputTokens : 0
+  const output = typeof usage.outputTokens === 'number' && Number.isFinite(usage.outputTokens) ? usage.outputTokens : 0
+  return Math.max(0, input + output)
+}
+
+/**
+ * Per-task token budget breaker for #25333. Stops the loop once cumulative
+ * step usage reaches `budgetTokens`. `undefined`/non-positive = unlimited.
+ *
+ * `priorUsedTokens` carries usage recorded by earlier streams of the same
+ * task (e.g. a stream that paused on tool approval): approval resumes with a
+ * fresh stream whose `steps` start empty, so without the seed the task would
+ * get a full fresh budget after every approval. The seed is only a backstop:
+ * the AI SDK replays an approved call and starts the next model request
+ * before it ever evaluates `stopWhen`, so an already-exhausted budget must be
+ * refused before the resumed stream starts (see
+ * `createTaskTokenBudgetReachedError` and its caller in `buildAgentParams`).
+ *
+ * `auxiliary` adds calls made during THIS stream that never enter `steps`
+ * (compaction summaries, tool-call repair) — read live on every evaluation
+ * so a mid-loop compaction is charged before the next step is billed.
+ */
+export function createTokenBudgetStopCondition(
+  budgetTokens: number | undefined,
+  priorUsedTokens: number = 0,
+  auxiliary?: TaskAuxiliaryTokenUsage
+): StopCondition<ToolSet> | undefined {
+  if (budgetTokens === undefined || !Number.isFinite(budgetTokens) || budgetTokens <= 0) return undefined
+  const budget = Math.floor(budgetTokens)
+  const seed = Number.isFinite(priorUsedTokens) && priorUsedTokens > 0 ? Math.floor(priorUsedTokens) : 0
+  const condition: StopCondition<ToolSet> = ({ steps }) => {
+    let total = seed + readAuxiliaryTokens(auxiliary)
+    if (total >= budget) return true
+    for (const step of steps) {
+      total += readStepTotalTokens(step)
+      if (total >= budget) return true
+    }
+    return total >= budget
+  }
+  const tracked = trackStopCondition('token-budget', condition)
+  const state = trackedStopConditions.get(tracked)
+  if (state) state.tokenBudget = { budgetTokens: budget, priorUsedTokens: seed, auxiliary }
+  return tracked
 }
 
 /** Record a clean steer yield so it can take precedence if the cap also fires on the same step. */
@@ -90,6 +179,11 @@ export class ToolLoopTerminalError extends Error {
   }
 }
 
+/** The terminal error for an exhausted per-task token budget (`task_token_budget_reached`). */
+export function createTaskTokenBudgetReachedError(): ToolLoopTerminalError {
+  return new ToolLoopTerminalError(TASK_TOKEN_BUDGET_MESSAGE, 'task_token_budget_reached')
+}
+
 /** Convert a trusted terminal tool stop or an actually-triggered cap into an application error. */
 export function resolveToolLoopTerminalError({
   steps,
@@ -108,6 +202,40 @@ export function resolveToolLoopTerminalError({
     return new ToolLoopTerminalError(TOOL_CALL_LIMIT_MESSAGE, 'tool_call_limit_reached')
   }
 
+  if (wasStopReasonTriggered(stopWhen, 'token-budget', steps)) {
+    return createTaskTokenBudgetReachedError()
+  }
+
+  // A final text response can push cumulative reported usage over the cap
+  // without any client tool call for `stopWhen` to evaluate — the turn would
+  // otherwise complete successfully despite exceeding the budget (AC3). Only
+  // applies when the predicate never fired: a fired predicate already
+  // returned above, and a steer that won over a fired cap keeps its
+  // precedence (the tracked step is set in both cases).
+  const pendingBudget = findUnfiredTokenBudget(stopWhen)
+  if (pendingBudget) {
+    let total = pendingBudget.priorUsedTokens + readAuxiliaryTokens(pendingBudget.auxiliary)
+    for (const step of steps) total += readStepTotalTokens(step)
+    if (total >= pendingBudget.budgetTokens) {
+      return createTaskTokenBudgetReachedError()
+    }
+  }
+
+  return undefined
+}
+
+/** The configured cap when its stop predicate never evaluated to true on these steps. */
+function findUnfiredTokenBudget(
+  stopWhen: ToolLoopStopWhen
+): { budgetTokens: number; priorUsedTokens: number; auxiliary?: TaskAuxiliaryTokenUsage } | undefined {
+  if (!stopWhen) return undefined
+  const conditions = Array.isArray(stopWhen) ? stopWhen : [stopWhen]
+  for (const condition of conditions) {
+    const state = trackedStopConditions.get(condition)
+    if (state?.reason === 'token-budget' && state.step === undefined && state.tokenBudget) {
+      return state.tokenBudget
+    }
+  }
   return undefined
 }
 

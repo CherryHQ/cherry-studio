@@ -7,6 +7,7 @@ import type { Model } from '@shared/data/types/model'
 import type { Provider } from '@shared/data/types/provider'
 
 import type { AiChatRequest, AppProviderSettingsMap } from '../../../types'
+import type { TaskAuxiliaryTokenUsage } from '../loop/toolLoopTermination'
 import { buildAgentParams } from '../params/buildAgentParams'
 import type { RequestFeature } from '../params/feature'
 import type { FallbackResolver } from './createRetryableWrap'
@@ -21,6 +22,11 @@ export interface BuildApiKeyFallbackModelsArgs {
   extraFeatures: readonly RequestFeature[]
   primaryCredentialReceipt: ServingCredentialReceipt
   createUsagePlugin: (credentialReceipt: ServingCredentialReceipt) => AiPlugin
+  /**
+   * Primary build's auxiliary-token counter, shared so fallback compaction /
+   * repair charges land in the object the live loop's budget stop reads.
+   */
+  taskAuxiliaryTokenUsage?: TaskAuxiliaryTokenUsage
 }
 
 /** Lazily builds the same provider/model with each remaining enabled key. */
@@ -40,7 +46,8 @@ export function buildApiKeyFallbackModels(args: BuildApiKeyFallbackModelsArgs): 
       assistant: args.assistant,
       extraFeatures: args.extraFeatures,
       getRepairUsagePlugins: () => repairUsagePlugins.current ?? [],
-      compactionSink: args.request.compactionSink
+      compactionSink: args.request.compactionSink,
+      taskAuxiliaryTokenUsage: args.taskAuxiliaryTokenUsage
     })
     const usagePlugin = args.createUsagePlugin(built.credentialReceipt)
     repairUsagePlugins.current = [usagePlugin]

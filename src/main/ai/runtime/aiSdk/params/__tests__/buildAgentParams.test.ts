@@ -9,7 +9,7 @@ import { createOpenAI } from '@ai-sdk/openai'
 import { createOpenAICompatible } from '@ai-sdk/openai-compatible'
 import type { LanguageModelV3CallOptions } from '@ai-sdk/provider'
 import type { ProviderOptions } from '@ai-sdk/provider-utils'
-import { generateText, InvalidToolInputError, type ModelMessage, type Tool, type ToolSet } from 'ai'
+import { generateText, InvalidToolInputError, type ModelMessage, type Tool, type ToolSet, type UIMessage } from 'ai'
 import { afterEach, assert, beforeEach, describe, expect, it, vi } from 'vitest'
 import * as z from 'zod'
 
@@ -19,6 +19,7 @@ import {
   resolveLanguageModel,
   streamText
 } from '@cherrystudio/ai-core'
+import type * as AiUsageRecordServiceModule from '@data/services/AiUsageRecordService'
 import { providerRegistryService } from '@data/services/ProviderRegistryService'
 import { materializeNativeFilePart } from '@main/ai/messages/fileProcessor'
 import { modelService } from '@main/data/services/ModelService'
@@ -47,6 +48,7 @@ import { registry } from '../../../../tools/adapters/aiSdk/registry'
 import type { ToolEntry } from '../../../../tools/adapters/aiSdk/types'
 import type { AppProviderSettingsMap } from '../../../../types'
 import type { AiChatRequest, CallOverrides } from '../../../../types/requests'
+import { addAuxiliaryTokenUsage, resolveToolLoopTerminalError } from '../../loop/toolLoopTermination'
 import type { AgentOptions } from '../../loop/types'
 import { buildFallbackModels } from '../../retry/buildFallbackModels'
 import { createRetryableWrap } from '../../retry/createRetryableWrap'
@@ -57,14 +59,20 @@ const {
   listMcpServers,
   listMcpTools,
   getMcpInstructions,
-  oauthAuthenticatedFetchMock
+  oauthAuthenticatedFetchMock,
+  tempTopics,
+  getMessageUsageProjectionMock,
+  getMessageTaskTokenBudgetBaselineMock
 } = vi.hoisted(() => ({
   preferenceGetMock: vi.fn(),
   resolveProviderAiSdkConfigMock: vi.fn(),
   listMcpServers: vi.fn(),
   listMcpTools: vi.fn(),
   getMcpInstructions: vi.fn(),
-  oauthAuthenticatedFetchMock: vi.fn()
+  oauthAuthenticatedFetchMock: vi.fn(),
+  tempTopics: new Set<string>(),
+  getMessageUsageProjectionMock: vi.fn(),
+  getMessageTaskTokenBudgetBaselineMock: vi.fn()
 }))
 
 vi.mock('../../../../provider/config', () => ({
@@ -95,14 +103,44 @@ vi.mock('@main/data/services/McpServerService', () => ({
   mcpServerService: { list: listMcpServers }
 }))
 
-const { applyCallOverrides, applyResponsesInstructions, buildAgentParams, resolveToolCallLimit, resolveTools } =
-  await import('../buildAgentParams')
+// Temporary topics cannot resume approvals; default to no temp topics so only
+// the dedicated test opts in.
+vi.mock('@data/services/TemporaryChatService', () => ({
+  temporaryChatService: { hasTopic: (topicId: string) => tempTopics.has(topicId) }
+}))
+
+// Task-budget prior usage comes from the persisted usage projection; default
+// to no recorded usage so only the dedicated tests seed a prior task total.
+vi.mock('@data/services/AiUsageRecordService', async (importOriginal) => {
+  const actual = await importOriginal<typeof AiUsageRecordServiceModule>()
+  const service = Object.create(Object.getPrototypeOf(actual.aiUsageRecordService))
+  Object.assign(service, actual.aiUsageRecordService)
+  service.getMessageUsageProjection = getMessageUsageProjectionMock
+  service.getMessageTaskTokenBudgetBaseline = getMessageTaskTokenBudgetBaselineMock
+  return { ...actual, aiUsageRecordService: service }
+})
+
+const {
+  applyCallOverrides,
+  applyResponsesInstructions,
+  assertTaskTokenBudgetAllowsStreamStart,
+  buildAgentParams,
+  gateServerWebRoutesForTaskConfirm,
+  isTaskBudgetApprovalContinuation,
+  resolveTaskConfirmRequired,
+  resolveTaskTokenBudget,
+  resolveToolCallLimit,
+  resolveTools
+} = await import('../buildAgentParams')
 
 beforeEach(() => {
   preferenceGetMock.mockReturnValue(null)
   listMcpServers.mockReturnValue({ items: [] })
   getMcpInstructions.mockReturnValue(undefined)
   oauthAuthenticatedFetchMock.mockReset()
+  tempTopics.clear()
+  getMessageUsageProjectionMock.mockReturnValue({ totalTokens: 0, inputTokens: 0, outputTokens: 0 })
+  getMessageTaskTokenBudgetBaselineMock.mockReturnValue(0)
 })
 
 it('keeps custom wire parameters with the selected provider model on an A → B → A switch', async () => {
@@ -2571,7 +2609,11 @@ describe('buildAgentParams web-tool routing', () => {
         ['chat.web_search.default_fetch_urls_provider', defaultFetchUrlsProvider],
         ['chat.web_search.provider_overrides', {}],
         ['chat.web_search.max_results', 5],
-        ['chat.web_search.exclude_domains', []]
+        ['chat.web_search.exclude_domains', []],
+        // Keep task-confirm out of routing assertions; covered separately below.
+        ['chat.task.confirm_enabled', false],
+        ['chat.task.auto_multi_step_enabled', true],
+        ['chat.task.token_budget', 0]
       ])
       preferenceGetMock.mockImplementation((key: string) => preferences.get(key) ?? null)
       registry.register(clientSearchEntry)
@@ -2606,7 +2648,10 @@ describe('buildAgentParams web-tool routing', () => {
       ['chat.web_search.default_fetch_urls_provider', null],
       ['chat.web_search.provider_overrides', { tavily: { apiKeys: [] } }],
       ['chat.web_search.max_results', 5],
-      ['chat.web_search.exclude_domains', []]
+      ['chat.web_search.exclude_domains', []],
+      ['chat.task.confirm_enabled', false],
+      ['chat.task.auto_multi_step_enabled', true],
+      ['chat.task.token_budget', 0]
     ])
     preferenceGetMock.mockImplementation((key: string) => preferences.get(key) ?? null)
     registry.register(clientSearchEntry)
@@ -2621,6 +2666,834 @@ describe('buildAgentParams web-tool routing', () => {
 
     expect(result.tools?.web_search).toBe(clientSearchEntry.tool)
     expect(result.plugins.some((plugin) => plugin.name === 'webSearch')).toBe(false)
+  })
+  it('forces web tool approval cards and a token budget stop when task confirm is enabled', async () => {
+    const preferences = new Map<string, unknown>([
+      ['app.developer_mode.enabled', false],
+      ['chat.web_search.model_tools_preferred', false],
+      ['chat.web_search.default_search_keywords_provider', 'tavily'],
+      ['chat.web_search.default_fetch_urls_provider', 'jina'],
+      ['chat.web_search.provider_overrides', {}],
+      ['chat.web_search.max_results', 5],
+      ['chat.web_search.exclude_domains', []],
+      ['chat.task.confirm_enabled', true],
+      ['chat.task.auto_multi_step_enabled', true],
+      ['chat.task.token_budget', 50_000]
+    ])
+    preferenceGetMock.mockImplementation((key: string) => preferences.get(key) ?? null)
+    registry.register(clientSearchEntry)
+    registry.register(clientFetchEntry)
+
+    const result = await buildAgentParams({
+      request: { conversation: CONVERSATION },
+      signal: undefined,
+      provider,
+      model,
+      assistant: makeAssistant({
+        settings: { enableWebSearch: true, enableTaskTokenBudget: true, taskTokenBudget: 50_000 }
+      })
+    })
+
+    // Task-confirm clones the entry with `needsApproval: true` instead of mutating the registry.
+    expect(result.tools?.web_search).not.toBe(clientSearchEntry.tool)
+    expect(result.tools?.web_search).toMatchObject({ needsApproval: true })
+    expect(result.tools?.web_fetch).toMatchObject({ needsApproval: true })
+    // Token budget composes alongside the step cap (array with at least two conditions).
+    expect(Array.isArray(result.options.stopWhen)).toBe(true)
+  })
+
+  const replyWithApproval = (approved: boolean): UIMessage =>
+    ({
+      id: 'reply-1',
+      role: 'assistant',
+      parts: [
+        {
+          type: 'tool-web_search',
+          toolCallId: 'call-1',
+          state: 'approval-responded',
+          input: {},
+          approval: { id: 'approval-1', approved }
+        }
+      ]
+    }) as unknown as UIMessage
+  const approvedReply = replyWithApproval(true)
+  const taskBudgetAssistant = () =>
+    makeAssistant({
+      settings: { enableWebSearch: true, enableTaskTokenBudget: true, taskTokenBudget: 50_000 }
+    })
+  const taskBudgetPreferences = () =>
+    new Map<string, unknown>([
+      ['app.developer_mode.enabled', false],
+      ['chat.web_search.model_tools_preferred', false],
+      ['chat.web_search.default_search_keywords_provider', 'tavily'],
+      ['chat.web_search.default_fetch_urls_provider', 'jina'],
+      ['chat.web_search.provider_overrides', {}],
+      ['chat.web_search.max_results', 5],
+      ['chat.web_search.exclude_domains', []],
+      ['chat.task.confirm_enabled', true],
+      ['chat.task.auto_multi_step_enabled', true],
+      ['chat.task.token_budget', 50_000]
+    ])
+
+  it('refuses approval replay when persisted task usage already exhausts the token budget', async () => {
+    const preferences = taskBudgetPreferences()
+    preferenceGetMock.mockImplementation((key: string) => preferences.get(key) ?? null)
+    registry.register(clientSearchEntry)
+    registry.register(clientFetchEntry)
+    // The approval-requesting step already reached the 50k cap.
+    getMessageUsageProjectionMock.mockReturnValue({ totalTokens: 50_000, inputTokens: 40_000, outputTokens: 10_000 })
+
+    await expect(
+      buildAgentParams({
+        request: {
+          conversation: CONVERSATION,
+          messageId: 'reply-1',
+          trigger: 'continue-conversation',
+          messages: [approvedReply]
+        },
+        signal: undefined,
+        provider,
+        model,
+        assistant: taskBudgetAssistant()
+      })
+    ).rejects.toMatchObject({ name: 'ToolLoopTerminalError', i18nKey: 'task_token_budget_reached' })
+  })
+
+  it('refuses approval replay detected from the answered approval part when the trigger is dropped', async () => {
+    const preferences = taskBudgetPreferences()
+    preferenceGetMock.mockImplementation((key: string) => preferences.get(key) ?? null)
+    registry.register(clientSearchEntry)
+    registry.register(clientFetchEntry)
+    getMessageUsageProjectionMock.mockReturnValue({ totalTokens: 60_000, inputTokens: 50_000, outputTokens: 10_000 })
+
+    await expect(
+      buildAgentParams({
+        request: { conversation: CONVERSATION, messageId: 'reply-1', messages: [approvedReply] },
+        signal: undefined,
+        provider,
+        model,
+        assistant: taskBudgetAssistant()
+      })
+    ).rejects.toMatchObject({ name: 'ToolLoopTerminalError', i18nKey: 'task_token_budget_reached' })
+  })
+
+  it('allows approval replay while persisted task usage is below the token budget', async () => {
+    const preferences = taskBudgetPreferences()
+    preferenceGetMock.mockImplementation((key: string) => preferences.get(key) ?? null)
+    registry.register(clientSearchEntry)
+    registry.register(clientFetchEntry)
+    getMessageUsageProjectionMock.mockReturnValue({ totalTokens: 10_000, inputTokens: 8_000, outputTokens: 2_000 })
+
+    const result = await buildAgentParams({
+      request: {
+        conversation: CONVERSATION,
+        messageId: 'reply-1',
+        trigger: 'continue-conversation',
+        messages: [approvedReply]
+      },
+      signal: undefined,
+      provider,
+      model,
+      assistant: taskBudgetAssistant()
+    })
+
+    expect(Array.isArray(result.options.stopWhen)).toBe(true)
+  })
+
+  it('refuses a denied-approval continuation once persisted task usage exhausts the budget', async () => {
+    const preferences = taskBudgetPreferences()
+    preferenceGetMock.mockImplementation((key: string) => preferences.get(key) ?? null)
+    registry.register(clientSearchEntry)
+    registry.register(clientFetchEntry)
+    // The denied continuation still opens another billed model call; the
+    // approval-requesting step already reached the 50k cap.
+    getMessageUsageProjectionMock.mockReturnValue({ totalTokens: 60_000, inputTokens: 50_000, outputTokens: 10_000 })
+
+    await expect(
+      buildAgentParams({
+        request: { conversation: CONVERSATION, messageId: 'reply-1', messages: [replyWithApproval(false)] },
+        signal: undefined,
+        provider,
+        model,
+        assistant: taskBudgetAssistant()
+      })
+    ).rejects.toMatchObject({ name: 'ToolLoopTerminalError', i18nKey: 'task_token_budget_reached' })
+  })
+
+  it("seeds a retried attempt's approval continuation without the failed attempt's usage", async () => {
+    const preferences = taskBudgetPreferences()
+    preferenceGetMock.mockImplementation((key: string) => preferences.get(key) ?? null)
+    registry.register(clientSearchEntry)
+    registry.register(clientFetchEntry)
+    // Projection aggregates every attempt on the reused reply row: 9k from
+    // the failed attempt + 2k from this retry. The retry baseline (9k,
+    // stamped at reset) keeps the attempt seed at 2k, under the 10k cap.
+    getMessageUsageProjectionMock.mockReturnValue({ totalTokens: 11_000, inputTokens: 9_000, outputTokens: 2_000 })
+    getMessageTaskTokenBudgetBaselineMock.mockReturnValue(9_000)
+
+    const result = await buildAgentParams({
+      request: {
+        conversation: CONVERSATION,
+        messageId: 'reply-1',
+        trigger: 'continue-conversation',
+        messages: [approvedReply]
+      },
+      signal: undefined,
+      provider,
+      model,
+      assistant: makeAssistant({
+        settings: { enableWebSearch: true, enableTaskTokenBudget: true, taskTokenBudget: 10_000 }
+      })
+    })
+
+    expect(Array.isArray(result.options.stopWhen)).toBe(true)
+  })
+
+  it('does not install the task token budget on utility generations', async () => {
+    const preferences = taskBudgetPreferences()
+    preferenceGetMock.mockImplementation((key: string) => preferences.get(key) ?? null)
+    registry.register(clientSearchEntry)
+    registry.register(clientFetchEntry)
+    getMessageUsageProjectionMock.mockReturnValue({ totalTokens: 999_999, inputTokens: 0, outputTokens: 0 })
+
+    await buildAgentParams({
+      request: {
+        conversation: CONVERSATION,
+        messageId: 'reply-1',
+        utilityTask: true,
+        messages: [approvedReply]
+      },
+      signal: undefined,
+      provider,
+      model,
+      assistant: taskBudgetAssistant()
+    })
+
+    // The request resolves despite the exhausted projection above: no
+    // budget is installed for utility work, so the prior-usage projection
+    // is never even consulted.
+    expect(getMessageUsageProjectionMock).not.toHaveBeenCalled()
+  })
+
+  it('treats an enabled per-assistant budget of 0 as explicitly unlimited instead of inheriting the global cap', () => {
+    preferenceGetMock.mockImplementation((key: string) => (key === 'chat.task.token_budget' ? 50_000 : null))
+
+    expect(
+      resolveTaskTokenBudget(makeAssistant({ settings: { enableTaskTokenBudget: true, taskTokenBudget: 0 } }))
+    ).toBeUndefined()
+    expect(
+      resolveTaskTokenBudget(makeAssistant({ settings: { enableTaskTokenBudget: true, taskTokenBudget: 80_000 } }))
+    ).toBe(80_000)
+    expect(
+      resolveTaskTokenBudget(makeAssistant({ settings: { enableTaskTokenBudget: false, taskTokenBudget: 0 } }))
+    ).toBe(50_000)
+  })
+
+  it("does not seed a fresh attempt with a failed retry's recorded usage", async () => {
+    const preferences = taskBudgetPreferences()
+    preferenceGetMock.mockImplementation((key: string) => preferences.get(key) ?? null)
+    registry.register(clientSearchEntry)
+    registry.register(clientFetchEntry)
+    // Historical usage on the kept reply id must not consume the retry's
+    // budget: `resetAssistantForRetry` stamped the pre-retry total (999,999)
+    // as the baseline, so the attempt seed is the trailing projection minus
+    // that baseline — zero here.
+    getMessageUsageProjectionMock.mockReturnValue({ totalTokens: 999_999, inputTokens: 0, outputTokens: 0 })
+    getMessageTaskTokenBudgetBaselineMock.mockReturnValue(999_999)
+
+    const result = await buildAgentParams({
+      request: {
+        conversation: CONVERSATION,
+        messageId: 'reply-1',
+        trigger: 'regenerate-message',
+        messages: [{ id: 'prompt-1', role: 'user', parts: [{ type: 'text', text: 'hello' }] }]
+      },
+      signal: undefined,
+      provider,
+      model,
+      assistant: taskBudgetAssistant()
+    })
+
+    expect(Array.isArray(result.options.stopWhen)).toBe(true)
+    // Seed after baseline subtraction is zero, so the budget never trips.
+    expect(resolveToolLoopTerminalError({ steps: [], stopWhen: result.options.stopWhen })).toBeUndefined()
+  })
+
+  it('refuses a fresh submit whose turn-start compaction usage already exhausts the token budget', async () => {
+    const preferences = taskBudgetPreferences()
+    preferenceGetMock.mockImplementation((key: string) => preferences.get(key) ?? null)
+    registry.register(clientSearchEntry)
+    registry.register(clientFetchEntry)
+    // The durable-compaction summarize call for this turn already billed
+    // 60k tokens against the fresh placeholder (50k cap) before the stream
+    // started. The SDK would open the first main model request before ever
+    // evaluating `stopWhen`, so building params must refuse up front instead
+    // of merely seeding an already-tripped stop condition.
+    getMessageUsageProjectionMock.mockReturnValue({ totalTokens: 60_000, inputTokens: 50_000, outputTokens: 10_000 })
+    getMessageTaskTokenBudgetBaselineMock.mockReturnValue(0)
+
+    await expect(
+      buildAgentParams({
+        request: {
+          conversation: CONVERSATION,
+          messageId: 'reply-1',
+          trigger: 'submit-message',
+          messages: [{ id: 'prompt-1', role: 'user', parts: [{ type: 'text', text: 'hello' }] }]
+        },
+        signal: undefined,
+        provider,
+        model,
+        assistant: taskBudgetAssistant()
+      })
+    ).rejects.toMatchObject({ name: 'ToolLoopTerminalError', i18nKey: 'task_token_budget_reached' })
+  })
+
+  it('shares the auxiliary token counter with a fallback build so its charges trip the primary budget stop', async () => {
+    const preferences = taskBudgetPreferences()
+    preferenceGetMock.mockImplementation((key: string) => preferences.get(key) ?? null)
+    registry.register(clientSearchEntry)
+    registry.register(clientFetchEntry)
+    // The primary build allocates the counter the live loop's `stopWhen`
+    // reads; a lazily-built fallback must write into that same object or its
+    // compaction/repair charges stay invisible to the running cap.
+    const shared = { totalTokens: 0 }
+    const primary = await buildAgentParams({
+      request: {
+        conversation: CONVERSATION,
+        messageId: 'reply-1',
+        trigger: 'submit-message',
+        messages: [{ id: 'prompt-1', role: 'user', parts: [{ type: 'text', text: 'hello' }] }]
+      },
+      signal: undefined,
+      provider,
+      model,
+      assistant: taskBudgetAssistant(),
+      taskAuxiliaryTokenUsage: shared
+    })
+    expect(primary.taskAuxiliaryTokenUsage).toBe(shared)
+
+    const fallback = await buildAgentParams({
+      request: {
+        conversation: CONVERSATION,
+        messageId: 'reply-1',
+        trigger: 'submit-message',
+        messages: [{ id: 'prompt-1', role: 'user', parts: [{ type: 'text', text: 'hello' }] }]
+      },
+      signal: undefined,
+      provider,
+      model,
+      assistant: taskBudgetAssistant(),
+      taskAuxiliaryTokenUsage: shared
+    })
+    expect(fallback.taskAuxiliaryTokenUsage).toBe(shared)
+
+    addAuxiliaryTokenUsage(fallback.taskAuxiliaryTokenUsage, 50_000)
+    expect(resolveToolLoopTerminalError({ steps: [], stopWhen: primary.options.stopWhen })).toMatchObject({
+      name: 'ToolLoopTerminalError',
+      i18nKey: 'task_token_budget_reached'
+    })
+  })
+
+  it('detects approval continuations from the trigger or the last assistant approval part', () => {
+    expect(isTaskBudgetApprovalContinuation({ conversation: CONVERSATION, trigger: 'continue-conversation' })).toBe(
+      true
+    )
+    expect(isTaskBudgetApprovalContinuation({ conversation: CONVERSATION, messages: [approvedReply] })).toBe(true)
+    // A denied approval still continues the turn with another billed model
+    // call, so it is a budget continuation too.
+    expect(isTaskBudgetApprovalContinuation({ conversation: CONVERSATION, messages: [replyWithApproval(false)] })).toBe(
+      true
+    )
+    // An answered approval on an older reply does not make a fresh submit a continuation.
+    expect(
+      isTaskBudgetApprovalContinuation({
+        conversation: CONVERSATION,
+        messages: [approvedReply, { id: 'reply-3', role: 'assistant', parts: [{ type: 'text', text: 'done' }] }]
+      })
+    ).toBe(false)
+    expect(isTaskBudgetApprovalContinuation({ conversation: CONVERSATION })).toBe(false)
+    // The pre-stream guard is unconditional: a seed that already reaches the
+    // cap refuses any new stream (approval replay, fresh submit, or retry),
+    // because the SDK opens a billed model request before `stopWhen` runs.
+    expect(() => assertTaskTokenBudgetAllowsStreamStart({ budgetTokens: 100, priorUsedTokens: 99 })).not.toThrow()
+    expect(() => assertTaskTokenBudgetAllowsStreamStart({ budgetTokens: 100, priorUsedTokens: 100 })).toThrow(
+      'per-task token budget'
+    )
+    expect(() =>
+      assertTaskTokenBudgetAllowsStreamStart({ budgetTokens: undefined, priorUsedTokens: 100 })
+    ).not.toThrow()
+  })
+
+  it('downgrades provider-native web routes to approval-gated local tools when task confirm is enabled', async () => {
+    const preferences = new Map<string, unknown>([
+      ['app.developer_mode.enabled', false],
+      ['chat.web_search.model_tools_preferred', true],
+      ['chat.web_search.default_search_keywords_provider', 'tavily'],
+      ['chat.web_search.default_fetch_urls_provider', 'jina'],
+      ['chat.web_search.provider_overrides', {}],
+      ['chat.web_search.max_results', 5],
+      ['chat.web_search.exclude_domains', []],
+      ['chat.task.confirm_enabled', true],
+      ['chat.task.auto_multi_step_enabled', true],
+      ['chat.task.token_budget', 0]
+    ])
+    preferenceGetMock.mockImplementation((key: string) => preferences.get(key) ?? null)
+    registry.register(clientSearchEntry)
+    registry.register(clientFetchEntry)
+
+    const result = await buildAgentParams({
+      request: { conversation: CONVERSATION },
+      signal: undefined,
+      provider,
+      model,
+      assistant
+    })
+
+    // The default routing prefers server tools here; task confirm must not let
+    // native capabilities reach the provider before an approval card fires.
+    expect(result.tools?.web_search).not.toBe(clientSearchEntry.tool)
+    expect(result.tools?.web_search).toMatchObject({ needsApproval: true })
+    expect(result.tools?.web_fetch).toMatchObject({ needsApproval: true })
+    expect(result.plugins.some((plugin) => plugin.name === 'webSearch')).toBe(false)
+    expect(result.plugins.some((plugin) => plugin.name === 'urlContext')).toBe(false)
+  })
+
+  it('withholds provider-native search from a model without function-call support when task confirm is enabled', async () => {
+    const preferences = new Map<string, unknown>([
+      ['app.developer_mode.enabled', false],
+      ['chat.web_search.model_tools_preferred', true],
+      ['chat.web_search.default_search_keywords_provider', 'tavily'],
+      ['chat.web_search.default_fetch_urls_provider', 'jina'],
+      ['chat.web_search.provider_overrides', {}],
+      ['chat.web_search.max_results', 5],
+      ['chat.web_search.exclude_domains', []],
+      ['chat.task.confirm_enabled', true],
+      ['chat.task.auto_multi_step_enabled', true],
+      ['chat.task.token_budget', 0]
+    ])
+    preferenceGetMock.mockImplementation((key: string) => preferences.get(key) ?? null)
+    // Same native-search model as the suite fixture, but without the
+    // function-call capability: no local tool signals resolve, so the native
+    // route is the only exposable capability (OpenRouter native-search case).
+    const noFunctionCallModel = makeModel({
+      id: 'anthropic::claude-sonnet-4-6',
+      providerId: 'anthropic',
+      apiModelId: 'claude-sonnet-4-6',
+      capabilities: []
+    })
+
+    const result = await buildAgentParams({
+      request: { conversation: CONVERSATION },
+      signal: undefined,
+      provider,
+      model: noFunctionCallModel,
+      assistant
+    })
+
+    // No local tools can attach, and the server route must not leak native
+    // search onto the first provider request before approval.
+    expect(result.tools).toBeUndefined()
+    expect(result.plugins.some((plugin) => plugin.name === 'webSearch')).toBe(false)
+    expect(result.plugins.some((plugin) => plugin.name === 'urlContext')).toBe(false)
+  })
+
+  it('keeps provider-native search for a model without function-call support when task confirm is disabled', async () => {
+    const preferences = new Map<string, unknown>([
+      ['app.developer_mode.enabled', false],
+      ['chat.web_search.model_tools_preferred', true],
+      ['chat.web_search.default_search_keywords_provider', null],
+      ['chat.web_search.default_fetch_urls_provider', null],
+      ['chat.web_search.provider_overrides', {}],
+      ['chat.web_search.max_results', 5],
+      ['chat.web_search.exclude_domains', []],
+      // Confirm off: no gating, the native route stays attached as before.
+      ['chat.task.confirm_enabled', false],
+      ['chat.task.auto_multi_step_enabled', true],
+      ['chat.task.token_budget', 0]
+    ])
+    preferenceGetMock.mockImplementation((key: string) => preferences.get(key) ?? null)
+    const noFunctionCallModel = makeModel({
+      id: 'anthropic::claude-sonnet-4-6',
+      providerId: 'anthropic',
+      apiModelId: 'claude-sonnet-4-6',
+      capabilities: []
+    })
+
+    const result = await buildAgentParams({
+      request: { conversation: CONVERSATION },
+      signal: undefined,
+      provider,
+      model: noFunctionCallModel,
+      assistant
+    })
+
+    expect(result.tools).toBeUndefined()
+    expect(result.plugins.some((plugin) => plugin.name === 'webSearch')).toBe(true)
+  })
+
+  it('skips forced task confirm on temporary topics that cannot resume approvals', async () => {
+    tempTopics.add('temp-topic-1')
+    const preferences = new Map<string, unknown>([
+      ['app.developer_mode.enabled', false],
+      ['chat.web_search.model_tools_preferred', false],
+      ['chat.web_search.default_search_keywords_provider', 'tavily'],
+      ['chat.web_search.default_fetch_urls_provider', 'jina'],
+      ['chat.web_search.provider_overrides', {}],
+      ['chat.web_search.max_results', 5],
+      ['chat.web_search.exclude_domains', []],
+      ['chat.task.confirm_enabled', true],
+      ['chat.task.auto_multi_step_enabled', true],
+      ['chat.task.token_budget', 0]
+    ])
+    preferenceGetMock.mockImplementation((key: string) => preferences.get(key) ?? null)
+    registry.register(clientSearchEntry)
+    registry.register(clientFetchEntry)
+
+    const result = await buildAgentParams({
+      request: { conversation: { id: 'temp-conversation', topicId: 'temp-topic-1' } },
+      signal: undefined,
+      provider,
+      model,
+      assistant
+    })
+
+    // Quick Assistant / temporary chat rejects `continue-conversation`, so the
+    // confirm gates stay off and the turn cannot stall on an approval card.
+    expect(result.tools?.web_search).toBe(clientSearchEntry.tool)
+    expect(result.tools?.web_fetch).toBe(clientFetchEntry.tool)
+  })
+
+  it('forces approval on media tools when task confirm requires it', async () => {
+    const mediaEntry: ToolEntry = {
+      name: 'generate_image',
+      namespace: 'media',
+      description: 'test image generation',
+      defer: 'auto',
+      tool: {} as Tool,
+      applies: () => true
+    }
+    registry.register(mediaEntry)
+    try {
+      const result = await resolveTools(
+        { conversation: CONVERSATION },
+        makeAssistant(),
+        model,
+        false,
+        [],
+        { webSearch: 'none', webFetch: 'none' },
+        { mcpToolIds: new Set(), mcpResourceServerIds: new Set(), hasAnyKnowledgeBase: false, genUiEnabled: false },
+        false,
+        false,
+        true
+      )
+      expect(result.tools?.generate_image).not.toBe(mediaEntry.tool)
+      expect(result.tools?.generate_image).toMatchObject({ needsApproval: true })
+    } finally {
+      registry.deregister(mediaEntry.name)
+    }
+  })
+
+  it('forces approval on automation tools when task confirm requires it', async () => {
+    const automationEntry: ToolEntry = {
+      name: 'automation_repl',
+      namespace: 'automation',
+      description: 'test automation repl',
+      defer: 'auto',
+      tool: {} as Tool,
+      applies: () => true
+    }
+    registry.register(automationEntry)
+    try {
+      const result = await resolveTools(
+        { conversation: CONVERSATION },
+        makeAssistant(),
+        model,
+        false,
+        [],
+        { webSearch: 'none', webFetch: 'none' },
+        { mcpToolIds: new Set(), mcpResourceServerIds: new Set(), hasAnyKnowledgeBase: false, genUiEnabled: false },
+        false,
+        false,
+        true
+      )
+      expect(result.tools?.automation_repl).not.toBe(automationEntry.tool)
+      expect(result.tools?.automation_repl).toMatchObject({ needsApproval: true })
+    } finally {
+      registry.deregister(automationEntry.name)
+    }
+  })
+
+  it('forces approval on remote resource tools when task confirm requires it', async () => {
+    const resourceListEntry: ToolEntry = {
+      name: 'mcp_resource_list',
+      namespace: 'mcp_resource',
+      description: 'test resource list',
+      defer: 'auto',
+      tool: {} as Tool,
+      applies: () => true
+    }
+    registry.register(resourceListEntry)
+    try {
+      const result = await resolveTools(
+        { conversation: CONVERSATION },
+        makeAssistant(),
+        model,
+        false,
+        [],
+        { webSearch: 'none', webFetch: 'none' },
+        {
+          mcpToolIds: new Set(),
+          mcpResourceServerIds: new Set(['docs']),
+          hasAnyKnowledgeBase: false,
+          genUiEnabled: false
+        },
+        false,
+        false,
+        true
+      )
+      expect(result.tools?.mcp_resource_list).not.toBe(resourceListEntry.tool)
+      expect(result.tools?.mcp_resource_list).toMatchObject({ needsApproval: true })
+    } finally {
+      registry.deregister(resourceListEntry.name)
+    }
+  })
+
+  it('leaves file reads ungated by default but gates them when the master switch forces confirm', async () => {
+    const readFileEntry: ToolEntry = {
+      name: 'read_file',
+      namespace: 'file',
+      description: 'test file read',
+      defer: 'auto',
+      tool: {} as Tool,
+      applies: () => true
+    }
+    registry.register(readFileEntry)
+    const resolve = (forceAll: boolean) =>
+      resolveTools(
+        { conversation: CONVERSATION },
+        makeAssistant(),
+        model,
+        false,
+        [],
+        { webSearch: 'none', webFetch: 'none' },
+        { mcpToolIds: new Set(), mcpResourceServerIds: new Set(), hasAnyKnowledgeBase: false, genUiEnabled: false },
+        false,
+        false,
+        true,
+        forceAll
+      )
+    try {
+      const scoped = await resolve(false)
+      expect(scoped.tools?.read_file).toBe(readFileEntry.tool)
+
+      const forced = await resolve(true)
+      expect(forced.tools?.read_file).not.toBe(readFileEntry.tool)
+      expect(forced.tools?.read_file).toMatchObject({ needsApproval: true })
+    } finally {
+      registry.deregister(readFileEntry.name)
+    }
+  })
+
+  it('requires confirm for resource-only servers and reports the master-switch forcing', async () => {
+    const resourceSignals = {
+      mcpToolIds: new Set<string>(),
+      mcpResourceServerIds: new Set(['docs']),
+      hasAnyKnowledgeBase: false,
+      genUiEnabled: false
+    }
+    const noSignals = {
+      mcpToolIds: new Set<string>(),
+      mcpResourceServerIds: new Set<string>(),
+      hasAnyKnowledgeBase: false,
+      genUiEnabled: false
+    }
+    const preferences = new Map<string, unknown>([
+      ['chat.task.confirm_enabled', true],
+      ['chat.task.auto_multi_step_enabled', true]
+    ])
+    preferenceGetMock.mockImplementation((key: string) => preferences.get(key) ?? null)
+
+    // A linked resource server exposes remote reads: confirm is required even
+    // though no function-tool ids are selected.
+    expect(
+      resolveTaskConfirmRequired(
+        { conversation: CONVERSATION },
+        makeAssistant(),
+        resourceSignals,
+        { webSearch: 'none', webFetch: 'none' },
+        []
+      )
+    ).toEqual({ required: true, masterSwitchForced: false })
+    expect(
+      resolveTaskConfirmRequired(
+        { conversation: CONVERSATION },
+        makeAssistant(),
+        noSignals,
+        { webSearch: 'none', webFetch: 'none' },
+        []
+      )
+    ).toEqual({ required: false, masterSwitchForced: false })
+
+    // Master switch off forces confirm for any tool task and gates the full scope.
+    preferences.set('chat.task.auto_multi_step_enabled', false)
+    expect(
+      resolveTaskConfirmRequired(
+        { conversation: CONVERSATION },
+        makeAssistant(),
+        resourceSignals,
+        { webSearch: 'none', webFetch: 'none' },
+        []
+      )
+    ).toEqual({ required: true, masterSwitchForced: true })
+  })
+
+  it('forces confirm for a file-only task when the master switch is off', () => {
+    const noSignals = {
+      mcpToolIds: new Set<string>(),
+      mcpResourceServerIds: new Set<string>(),
+      hasAnyKnowledgeBase: false,
+      genUiEnabled: false
+    }
+    const preferences = new Map<string, unknown>([
+      ['chat.task.confirm_enabled', true],
+      ['chat.task.auto_multi_step_enabled', false]
+    ])
+    preferenceGetMock.mockImplementation((key: string) => preferences.get(key) ?? null)
+    const singleStepAssistant = makeAssistant({ settings: { maxToolCalls: 1, enableMaxToolCalls: true } })
+
+    // Attached-file task under the master switch: `read_file` must wait for
+    // approval even though no web/MCP/delegation signal fires.
+    expect(
+      resolveTaskConfirmRequired(
+        { conversation: CONVERSATION },
+        singleStepAssistant,
+        noSignals,
+        { webSearch: 'none', webFetch: 'none' },
+        [],
+        true
+      )
+    ).toEqual({ required: true, masterSwitchForced: true })
+
+    // Without file tools there is nothing to confirm.
+    expect(
+      resolveTaskConfirmRequired(
+        { conversation: CONVERSATION },
+        singleStepAssistant,
+        noSignals,
+        { webSearch: 'none', webFetch: 'none' },
+        [],
+        false
+      )
+    ).toEqual({ required: false, masterSwitchForced: false })
+
+    // With the master switch on, file reads stay low-risk and auto-run.
+    preferences.set('chat.task.auto_multi_step_enabled', true)
+    expect(
+      resolveTaskConfirmRequired(
+        { conversation: CONVERSATION },
+        singleStepAssistant,
+        noSignals,
+        { webSearch: 'none', webFetch: 'none' },
+        [],
+        true
+      )
+    ).toEqual({ required: false, masterSwitchForced: false })
+  })
+
+  it('requires confirm for an image-generation-only task', () => {
+    const noSignals = {
+      mcpToolIds: new Set<string>(),
+      mcpResourceServerIds: new Set<string>(),
+      hasAnyKnowledgeBase: false,
+      genUiEnabled: false
+    }
+    const preferences = new Map<string, unknown>([
+      ['chat.task.confirm_enabled', true],
+      ['chat.task.auto_multi_step_enabled', true]
+    ])
+    preferenceGetMock.mockImplementation((key: string) => preferences.get(key) ?? null)
+    const singleStepAssistant = makeAssistant({ settings: { maxToolCalls: 1, enableMaxToolCalls: true } })
+
+    // `generate_image` is the only executable tool (painting on, maxToolCalls=1):
+    // a remote billed call, so confirm fires by default and the master switch
+    // forces it even when the per-assistant opt-out is set.
+    expect(
+      resolveTaskConfirmRequired(
+        { conversation: CONVERSATION },
+        singleStepAssistant,
+        noSignals,
+        { webSearch: 'none', webFetch: 'none' },
+        [],
+        false,
+        true
+      )
+    ).toEqual({ required: true, masterSwitchForced: false })
+
+    preferences.set('chat.task.auto_multi_step_enabled', false)
+    expect(
+      resolveTaskConfirmRequired(
+        { conversation: CONVERSATION },
+        makeAssistant({ settings: { maxToolCalls: 1, enableMaxToolCalls: true, enableTaskConfirm: false } }),
+        noSignals,
+        { webSearch: 'none', webFetch: 'none' },
+        [],
+        false,
+        true
+      )
+    ).toEqual({ required: true, masterSwitchForced: true })
+
+    // Without `generate_image` there is nothing to confirm.
+    expect(
+      resolveTaskConfirmRequired(
+        { conversation: CONVERSATION },
+        singleStepAssistant,
+        noSignals,
+        { webSearch: 'none', webFetch: 'none' },
+        [],
+        false,
+        false
+      )
+    ).toEqual({ required: false, masterSwitchForced: false })
+  })
+
+  describe('gateServerWebRoutesForTaskConfirm', () => {
+    it('prefers the approval-gated local tool when a client backend exists', () => {
+      expect(
+        gateServerWebRoutesForTaskConfirm(
+          { webSearch: 'server', webFetch: 'server' },
+          { clientSearchAvailable: true, clientFetchAvailable: true }
+        )
+      ).toEqual({ webSearch: 'client', webFetch: 'client' })
+    })
+
+    it('fails closed to none without a client backend', () => {
+      expect(
+        gateServerWebRoutesForTaskConfirm(
+          { webSearch: 'server', webFetch: 'server' },
+          { clientSearchAvailable: false, clientFetchAvailable: false }
+        )
+      ).toEqual({ webSearch: 'none', webFetch: 'none' })
+    })
+
+    it('withholds server routes entirely when the model cannot use client tools', () => {
+      // A model without function-call support can never invoke the local
+      // tools a 'client' route would promise, so the native capability is
+      // withheld instead of rerouted.
+      expect(
+        gateServerWebRoutesForTaskConfirm(
+          { webSearch: 'server', webFetch: 'server' },
+          { clientSearchAvailable: true, clientFetchAvailable: true },
+          { canUseClientTools: false }
+        )
+      ).toEqual({ webSearch: 'none', webFetch: 'none' })
+    })
+
+    it('leaves client and none routes untouched', () => {
+      const routes = { webSearch: 'client', webFetch: 'none' } as const
+      expect(
+        gateServerWebRoutesForTaskConfirm(routes, { clientSearchAvailable: true, clientFetchAvailable: true })
+      ).toBe(routes)
+    })
   })
   it('disables Responses storage for assistant-backed calls too', async () => {
     resolveProviderAiSdkConfigMock.mockResolvedValue({
@@ -2678,6 +3551,11 @@ describe('buildAgentParams web-tool routing', () => {
         if (key === 'chat.web_search.model_tools_preferred') return true
         if (key === 'chat.web_search.max_results') return 5
         if (key === 'chat.web_search.exclude_domains') return []
+        // Native-search injection is orthogonal to task confirm; keep this
+        // route test on the ungated path.
+        if (key === 'chat.task.confirm_enabled') return false
+        if (key === 'chat.task.auto_multi_step_enabled') return true
+        if (key === 'chat.task.token_budget') return 0
         return null
       })
 

@@ -45,6 +45,7 @@ describe('buildApiKeyFallbackModels', () => {
     const resolvedModel = { modelId: 'model' }
     resolveLanguageModel.mockResolvedValue(resolvedModel)
 
+    const taskAuxiliaryTokenUsage = { totalTokens: 0 }
     const fallbacks = buildApiKeyFallbackModels({
       request: { uniqueModelId: 'provider::model' } as never,
       provider,
@@ -53,6 +54,7 @@ describe('buildApiKeyFallbackModels', () => {
       signal: undefined,
       extraFeatures: [],
       primaryCredentialReceipt: { attribution: 'explicit', id: 'key-2', masked: 'sk-2****2222' },
+      taskAuxiliaryTokenUsage,
       createUsagePlugin
     })
 
@@ -66,7 +68,12 @@ describe('buildApiKeyFallbackModels', () => {
       repairToolCall
     })
     expect(buildAgentParams).toHaveBeenCalledWith(
-      expect.objectContaining({ request: expect.objectContaining({ apiKeyOverride: 'sk-3' }) })
+      expect.objectContaining({
+        request: expect.objectContaining({ apiKeyOverride: 'sk-3' }),
+        // The fallback build shares the primary's counter so its auxiliary
+        // charges stay visible to the live loop's budget stop.
+        taskAuxiliaryTokenUsage
+      })
     )
     expect(createUsagePlugin).toHaveBeenCalledWith(fallbackReceipt)
     expect(resolveLanguageModel).toHaveBeenCalledWith('openai', { apiKey: 'sk-3' }, 'model', [

@@ -103,6 +103,20 @@ describe('AiUsageRecordService', () => {
     })
   })
 
+  it('preserves the retry token-budget baseline across projection rebuilds', () => {
+    expect(
+      mergeMessageUsageProjection(
+        {
+          totalTokens: 999,
+          taskTokenBudgetBaselineTokens: 900,
+          contextTokens: 11,
+          runtimeTiming: { startedAt: 1, spans: [] }
+        },
+        { totalTokens: 12 }
+      )
+    ).toMatchObject({ totalTokens: 12, taskTokenBudgetBaselineTokens: 900, contextTokens: 11 })
+  })
+
   beforeEach(() => {
     notifyDataApiDataChangeMock.mockClear()
     dbh.db

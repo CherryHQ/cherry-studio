@@ -10,6 +10,10 @@ vi.mock('@cherrystudio/ai-core', async (importOriginal) => ({
   ...(await importOriginal<typeof AiCore>()),
   compactModelMessages: (...args: unknown[]) => compactModelMessages(...args)
 }))
+const recordInvocation = vi.fn()
+vi.mock('@data/services/AiUsageRecordService', () => ({
+  aiUsageRecordService: { recordInvocation: (...args: unknown[]) => recordInvocation(...args) }
+}))
 vi.mock('@shared/ai/agentSessionTopic', () => ({
   isAgentSessionTopic: (id: string) => id.startsWith('agent-session:')
 }))
@@ -240,6 +244,104 @@ describe('inLoopCompactionFeature', () => {
     expect(JSON.stringify(prompts[1])).not.toContain('old old old')
   })
 
+  it('records overflow-recovery compaction usage and charges the auxiliary budget counter', async () => {
+    recordInvocation.mockClear()
+    const prompts: unknown[] = []
+    const usage = {
+      inputTokens: { total: 10, noCache: 10, cacheRead: undefined, cacheWrite: undefined },
+      outputTokens: { total: 2, text: 2, reasoning: undefined }
+    }
+    const compressor: LanguageModelV3 = {
+      specificationVersion: 'v3',
+      provider: 'test',
+      modelId: 'compressor',
+      supportedUrls: {},
+      async doGenerate() {
+        return {
+          content: [{ type: 'text', text: '<summary>prior context</summary>' }],
+          finishReason: { unified: 'stop', raw: undefined },
+          usage,
+          warnings: []
+        }
+      },
+      async doStream() {
+        throw new Error('not used')
+      }
+    }
+    const providerModel: LanguageModelV3 = {
+      specificationVersion: 'v3',
+      provider: 'test',
+      modelId: 'chat',
+      supportedUrls: {},
+      async doGenerate() {
+        throw new Error('not used')
+      },
+      async doStream({ prompt }) {
+        prompts.push(prompt)
+        if (prompts.length === 1)
+          throw new APICallError({
+            message: 'context_length_exceeded',
+            statusCode: 400,
+            url: 'test',
+            requestBodyValues: {}
+          })
+        return {
+          stream: new ReadableStream({
+            start(controller) {
+              controller.close()
+            }
+          })
+        }
+      }
+    }
+    const featureScope = scope({
+      chatId: 'topic-1',
+      contextWindow: CONTEXT_WINDOW,
+      compressionModel: {
+        languageModel: compressor,
+        contextWindow: CONTEXT_WINDOW,
+        usageContext: {
+          providerId: 'test',
+          providerName: 'test',
+          modelId: 'compressor',
+          modelName: 'compressor',
+          pricingSnapshot: null,
+          trustProviderReportedCost: false,
+          reportedCostCurrency: null,
+          credentialReceipt: { attribution: 'unknown' },
+          source: null,
+          messageRef: null
+        }
+      }
+    })
+    const auxiliary = { totalTokens: 0 }
+    featureScope.taskAuxiliaryTokenUsage = auxiliary
+    featureScope.request.messageId = 'reply-1'
+    const context: any = { middlewares: [] }
+    const plugin = inLoopCompactionFeature.contributeModelAdapters!(featureScope)[0]
+    await plugin.configureContext!(context)
+    const model = wrapLanguageModel({
+      model: providerModel,
+      middleware: [...context.middlewares, providerErrorBoundaryMiddleware]
+    })
+    await model.doStream({
+      prompt: [
+        { role: 'system', content: 'system' },
+        { role: 'user', content: [{ type: 'text', text: 'old '.repeat(1000) }] },
+        { role: 'assistant', content: [{ type: 'text', text: 'old response' }] },
+        { role: 'user', content: [{ type: 'text', text: 'current question' }] }
+      ]
+    })
+    expect(prompts).toHaveLength(2)
+    // The summarize call (10 in + 2 out) is charged to the auxiliary counter
+    // and persisted as a usage row on this task's message.
+    expect(auxiliary.totalTokens).toBe(12)
+    expect(recordInvocation).toHaveBeenCalledTimes(1)
+    const recorded = recordInvocation.mock.calls[0][0]
+    expect(recorded.context.messageRef).toEqual({ kind: 'chat', id: 'reply-1' })
+    expect(recorded.usage.totalTokens).toBe(12)
+  })
+
   // --- contributeHooks: prepareStep ---
 
   const getPrepareStep = (customScope?: ReturnType<typeof scope>) => {
@@ -249,6 +351,58 @@ describe('inLoopCompactionFeature', () => {
     expect(hooks.prepareStep).toBeTypeOf('function')
     return hooks.prepareStep!
   }
+
+  it('wraps the compressor for usage tracking when the descriptor carries a usage context', async () => {
+    compactModelMessages.mockClear()
+    const rawCompressor: LanguageModelV3 = {
+      specificationVersion: 'v3',
+      provider: 'test',
+      modelId: 'compressor',
+      supportedUrls: {},
+      async doGenerate() {
+        throw new Error('not used')
+      },
+      async doStream() {
+        throw new Error('not used')
+      }
+    }
+    const customScope = scope({
+      chatId: 'topic-1',
+      contextWindow: CONTEXT_WINDOW,
+      compressionModel: {
+        languageModel: rawCompressor,
+        contextWindow: null,
+        usageContext: {
+          providerId: 'test',
+          providerName: 'test',
+          modelId: 'compressor',
+          modelName: 'compressor',
+          pricingSnapshot: null,
+          trustProviderReportedCost: false,
+          reportedCostCurrency: null,
+          credentialReceipt: { attribution: 'unknown' },
+          source: null,
+          messageRef: null
+        }
+      }
+    })
+    const auxiliary = { totalTokens: 0 }
+    customScope.taskAuxiliaryTokenUsage = auxiliary
+    customScope.request.messageId = 'reply-1'
+    const prepareStep = getPrepareStep(customScope)
+    compactModelMessages.mockResolvedValue([userMessage(10)])
+
+    await prepareStep({
+      modelMessages: [],
+      messages: [userMessage(90_000)],
+      steps: [],
+      experimental_context: undefined
+    } as never)
+
+    expect(compactModelMessages).toHaveBeenCalledOnce()
+    // The fold receives the usage-tracking wrapper, not the raw model.
+    expect(compactModelMessages.mock.calls[0][1]).not.toBe(rawCompressor)
+  })
 
   // #17837: at step 0 there is no usage anchor, so the whole prompt is estimated locally.
   // Stringifying a file part fed its base64 payload to the tokenizer and scored a 13 MB MP3
