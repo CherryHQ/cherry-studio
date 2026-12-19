@@ -87,9 +87,9 @@ __cherry_before_command() {
     local __cherry_trap_rc=0
     # Both branches preserve $? and $_ for the trap without triggering errexit.
     if __cherry_restore_status "$__cherry_rc" "$__cherry_last_arg"; then
-      builtin eval -- "$__cherry_saved_debug_trap" || __cherry_trap_rc=$?
+      command eval -- "$__cherry_saved_debug_trap" || __cherry_trap_rc=$?
     else
-      builtin eval -- "$__cherry_saved_debug_trap" || __cherry_trap_rc=$?
+      command eval -- "$__cherry_saved_debug_trap" || __cherry_trap_rc=$?
     fi
     if builtin shopt -q extdebug; then
       return "$__cherry_trap_rc"

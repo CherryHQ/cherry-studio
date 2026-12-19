@@ -347,15 +347,19 @@ printf '!' " DEBUG
     it('keeps running under set -euT when a conditional DEBUG trap returns nonzero', async () => {
       const output = await runBash(
         `set -euT
-trap 'printf "[%s]" "$BASH_COMMAND"; [[ $BASH_COMMAND == *TARGET* ]]' DEBUG
+trap 'printf "[%s]" "$BASH_COMMAND"; test "$BASH_COMMAND" != "printf DONE"; [[ $BASH_COMMAND != "printf DONE2" ]]' DEBUG
 `,
-        'if false; then :; else printf TARGET; fi\nprintf DONE\n',
+        'if false; then :; else printf TARGET; fi\nprintf DONE\nfalse || printf DONE\nprintf DONE2\n',
         '1'
       )
       const commands = output.slice(output.indexOf('1;P;'))
       expect(commands).toContain('[false][printf TARGET]TARGET')
       expect(commands).toContain('4;B\x07[printf DONE]DONE')
       expect(commands).toContain('5;P;0;')
+      expect(commands).toContain('6;B\x07[false][printf DONE]DONE')
+      expect(commands).toContain('7;P;0;')
+      expect(commands).toContain('8;B\x07[printf DONE2]DONE2')
+      expect(commands).toContain('9;P;0;')
       expect(commands).not.toContain('__cherry')
       expect(commands).not.toContain('bind')
       expect(commands).not.toContain('jobs ')
