@@ -3,10 +3,18 @@ import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { popup } from '@renderer/services/popup'
+import { toast } from '@renderer/services/toast'
 import type * as ModelModule from '@renderer/utils/model'
 import type { Model } from '@shared/data/types/model'
 
 import ModelListSyncDrawer from '../ModelListSyncDrawer'
+
+const { confirmActionShowMock, tMock } = vi.hoisted(() => ({
+  confirmActionShowMock: vi.fn(),
+  tMock: vi.fn((key: string, options?: { count?: number }) =>
+    options?.count === undefined ? key : `${key}:${options.count}`
+  )
+}))
 
 vi.mock('react-i18next', async (importOriginal) => {
   const actual = await importOriginal<object>()
@@ -14,10 +22,16 @@ vi.mock('react-i18next', async (importOriginal) => {
   return {
     ...actual,
     useTranslation: () => ({
-      t: (key: string, options?: { count?: number }) => (options?.count === undefined ? key : `${key}:${options.count}`)
+      t: tMock
     })
   }
 })
+
+vi.mock('@renderer/components/popups/ConfirmActionPopup', () => ({
+  default: {
+    show: confirmActionShowMock
+  }
+}))
 
 vi.mock('@cherrystudio/ui', async (importOriginal) => {
   const actual = await importOriginal<object>()
@@ -158,6 +172,11 @@ function renderDrawer(props: Partial<React.ComponentProps<typeof ModelListSyncDr
 describe('ModelListSyncDrawer', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    // Default: the user confirms and the deletion succeeds, so the dialog runs the action and closes.
+    confirmActionShowMock.mockImplementation(async ({ action }: { action?: () => Promise<void> | void }) => {
+      await action?.()
+      return true
+    })
   })
 
   it('hides model controls while loading', () => {
@@ -282,7 +301,9 @@ describe('ModelListSyncDrawer', () => {
     expect(screen.getByRole('button', { name: 'settings.models.manage.add_listed.label' })).toHaveFocus()
   })
 
-  it('removes all filtered models when every filtered model is local', () => {
+  it('removes a searched subset directly without the destructive confirmation', async () => {
+    // Regression for the issue's acceptance criteria: filtered removal keeps the one-click flow;
+    // only the unfiltered "remove all" action asks for confirmation.
     const onRemoveModels = vi.fn()
     renderDrawer({ localModels: [allModels[2]], onRemoveModels })
 
@@ -291,10 +312,73 @@ describe('ModelListSyncDrawer', () => {
     })
     fireEvent.click(screen.getByRole('button', { name: 'settings.models.manage.remove_listed' }))
 
-    expect(onRemoveModels).toHaveBeenCalledWith(['openai::legacy-model'])
+    await waitFor(() => {
+      expect(onRemoveModels).toHaveBeenCalledWith(['openai::legacy-model'])
+    })
+    expect(confirmActionShowMock).not.toHaveBeenCalled()
   })
 
-  it('removes locally added remote models even when the remote row has no preset model id', () => {
+  it('shows the failure toast when direct filtered bulk removal rejects', async () => {
+    const onRemoveModels = vi.fn().mockRejectedValue(new Error('Delete failed'))
+    renderDrawer({ localModels: [allModels[2]], onRemoveModels })
+
+    fireEvent.change(screen.getByPlaceholderText('settings.models.manage.search_models_placeholder'), {
+      target: { value: 'legacy' }
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'settings.models.manage.remove_listed' }))
+
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith('settings.models.manage.operation_failed'))
+    expect(onRemoveModels).toHaveBeenCalledExactlyOnceWith(['openai::legacy-model'])
+    expect(confirmActionShowMock).not.toHaveBeenCalled()
+    expect(popup.confirm).not.toHaveBeenCalled()
+  })
+
+  it('asks for confirmation with the removal count before bulk-removing all models', async () => {
+    const onRemoveModels = vi.fn()
+    renderDrawer({
+      allModels: [allModels[0], allModels[2]],
+      localModels: [allModels[0], allModels[2]],
+      removableModelIds: ['openai::gpt-5', 'openai::legacy-model'],
+      onRemoveModels
+    })
+
+    fireEvent.click(screen.getByRole('button', { name: 'settings.models.manage.remove_listed' }))
+
+    await waitFor(() => {
+      expect(onRemoveModels).toHaveBeenCalledWith(['openai::gpt-5', 'openai::legacy-model'])
+    })
+    expect(confirmActionShowMock).toHaveBeenCalledTimes(1)
+    const showParams = confirmActionShowMock.mock.calls[0][0]
+    expect(showParams).toMatchObject({
+      title: 'settings.models.manage.remove_listed_confirm_title',
+      okText: 'settings.models.manage.remove_listed',
+      danger: true
+    })
+    expect(showParams.content).toBeDefined()
+    expect(showParams.action).toBeTypeOf('function')
+    // The confirmation content names how many models are about to be removed.
+    expect(tMock).toHaveBeenCalledWith('settings.models.manage.remove_listed_confirm_content', { count: 2 })
+  })
+
+  it('does not remove any models when the bulk-removal confirmation is cancelled', async () => {
+    // The dialog resolves false without running its action when the user cancels.
+    confirmActionShowMock.mockResolvedValue(false)
+    const onRemoveModels = vi.fn()
+    renderDrawer({
+      allModels: [allModels[2]],
+      localModels: [allModels[2]],
+      onRemoveModels
+    })
+
+    fireEvent.click(screen.getByRole('button', { name: 'settings.models.manage.remove_listed' }))
+
+    await waitFor(() => {
+      expect(confirmActionShowMock).toHaveBeenCalled()
+    })
+    expect(onRemoveModels).not.toHaveBeenCalled()
+  })
+
+  it('removes locally added remote models even when the remote row has no preset model id', async () => {
     const onRemoveModels = vi.fn()
     renderDrawer({
       allModels: [allModels[0]],
@@ -305,10 +389,12 @@ describe('ModelListSyncDrawer', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'settings.models.manage.remove_listed' }))
 
-    expect(onRemoveModels).toHaveBeenCalledWith(['openai::gpt-5'])
+    await waitFor(() => {
+      expect(onRemoveModels).toHaveBeenCalledWith(['openai::gpt-5'])
+    })
   })
 
-  it('does not bulk-remove custom local models', () => {
+  it('does not bulk-remove custom local models', async () => {
     const onRemoveModels = vi.fn()
     renderDrawer({
       allModels: [allModels[2], allModels[3]],
@@ -318,7 +404,9 @@ describe('ModelListSyncDrawer', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'settings.models.manage.remove_listed' }))
 
-    expect(onRemoveModels).toHaveBeenCalledWith(['openai::legacy-model'])
+    await waitFor(() => {
+      expect(onRemoveModels).toHaveBeenCalledWith(['openai::legacy-model'])
+    })
   })
 
   it('disables bulk remove when only custom local models are listed', () => {
