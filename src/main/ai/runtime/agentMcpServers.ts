@@ -70,7 +70,8 @@ export function buildAgentMcpServers(
   selectedKnowledgeBaseIds: readonly string[] = [],
   notificationContext = resolveAgentNotificationContext(session.id, agent.id, linkedChannelSnapshot),
   effectiveModelId?: UniqueModelId | null,
-  contextId?: string
+  contextId?: string,
+  mcpInstructionSnapshots?: ReadonlyMap<string, string>
 ): Record<string, AgentMcpServer> {
   const workingDirectory = getSessionWorkingDirectory(session)
   const modelId = effectiveModelId ?? session.model ?? agent.model ?? undefined
@@ -121,7 +122,11 @@ export function buildAgentMcpServers(
         name: mcpId,
         connector: resolveMcpConnector(legacyServer),
         connect: serveAgentMcpServer(() =>
-          createMcpBridgeServer(mcpId, legacyServer, { interactionContext, audience: 'model' })
+          createMcpBridgeServer(mcpId, legacyServer, {
+            interactionContext,
+            audience: 'model',
+            ...(mcpInstructionSnapshots ? { instructions: mcpInstructionSnapshots.get(legacyServer.id) ?? null } : {})
+          })
         )
       }
     } catch (error) {
