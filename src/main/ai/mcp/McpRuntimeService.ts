@@ -290,6 +290,7 @@ export class McpRuntimeService extends BaseService {
   readonly onToolListChanged: Event<McpToolListChangedEvent> = this._onToolListChanged.event
   private readonly connectionGenerations = new Map<string, symbol>()
   private readonly serverCloseGenerations = new Map<string, symbol>()
+  private readonly pendingRestartClosures = new Map<string, symbol>()
   private readonly _onCatalogChanged = new Emitter<{ serverId: string; kind: 'prompts' | 'resources' | 'events' }>()
   readonly onCatalogChanged = this._onCatalogChanged.event
   private readonly _onResourceUpdated = new Emitter<{ serverId: string; uri: string }>()
@@ -308,6 +309,7 @@ export class McpRuntimeService extends BaseService {
         const currentKey = server ? this.getServerKey(server) : undefined
         const keys = [
           ...this.connections.keys(),
+          ...this.pendingConnectionClosures.keys(),
           ...this.pendingConnections.keys(),
           ...this.pendingAuthorizations.keys(),
           ...this.connectionVersionModes.keys(),
@@ -315,6 +317,12 @@ export class McpRuntimeService extends BaseService {
         ]
         if (server?.isActive && !keys.some((key) => this.isServerKeyForId(key, serverId) && key !== currentKey)) return
         this.deleteScopeChallengesForServer(serverId)
+        // The restart will read the saved settings once the old transport has closed.
+        const restarting = this.pendingRestartClosures.get(serverId)
+        if (server?.isActive && restarting && restarting === this.serverCloseGenerations.get(serverId)) {
+          this.clearConnectionMetadata(serverId, currentKey)
+          return
+        }
         const hadInFlight = this.hasActiveOrPendingServerState(serverId)
         const closing = this.closeConnectionsForServer(serverId)
         const closeGeneration = this.serverCloseGenerations.get(serverId)
@@ -331,6 +339,7 @@ export class McpRuntimeService extends BaseService {
     this.stopping = true
     this.connectionGenerations.clear()
     this.serverCloseGenerations.clear()
+    this.pendingRestartClosures.clear()
     this.oauthCoordinator.close()
     this.abortActiveToolCalls()
     for (const controller of this.desktopRequests.values()) controller.abort()
@@ -1976,18 +1985,21 @@ export class McpRuntimeService extends BaseService {
     return closing
   }
 
+  private clearConnectionMetadata(serverId: string, keepKey?: string): void {
+    for (const entries of [this.connectFailures, this.connectionVersionModes]) {
+      for (const key of entries.keys()) {
+        if (key !== keepKey && this.isServerKeyForId(key, serverId)) entries.delete(key)
+      }
+    }
+  }
+
   private async closeConnectionsForServer(serverId: string): Promise<void> {
     this.serverCloseGenerations.set(serverId, Symbol(serverId))
     this.abortActiveToolCalls(serverId)
     for (const key of this.pendingProbes.keys()) {
       if (this.isServerKeyForId(key, serverId)) this.pendingProbes.delete(key)
     }
-    for (const key of this.connectFailures.keys()) {
-      if (this.isServerKeyForId(key, serverId)) this.connectFailures.delete(key)
-    }
-    for (const key of this.connectionVersionModes.keys()) {
-      if (this.isServerKeyForId(key, serverId)) this.connectionVersionModes.delete(key)
-    }
+    this.clearConnectionMetadata(serverId)
     for (const [key, controller] of this.pendingConnectionControllers) {
       if (!this.isServerKeyForId(key, serverId)) continue
       this.connectionGenerations.delete(key)
@@ -2140,21 +2152,34 @@ export class McpRuntimeService extends BaseService {
   }
 
   public async restartServer(serverId: string, requestContext?: McpInteractionContext | null): Promise<void> {
-    const server = this.getServerById(serverId)
+    const { id } = this.getServerById(serverId)
     const catalog = application.get('McpCatalogService')
-    catalog.clearSharedToolsCache(server.id)
-    const closing = this.closeConnectionsForServer(server.id)
-    const closeGeneration = this.serverCloseGenerations.get(server.id)
+    catalog.clearSharedToolsCache(id)
+    const closing = this.closeConnectionsForServer(id)
+    const closeGeneration = this.serverCloseGenerations.get(id)!
+    this.pendingRestartClosures.set(id, closeGeneration)
     const superseded = () =>
       this.stopping ||
       this.isStopped ||
       this.isDestroyed ||
-      this.removedServerIds.has(server.id) ||
-      this.serverCloseGenerations.get(server.id) !== closeGeneration
-    await closing
-    catalog.clearSharedToolsCache(server.id)
-    // A stop, disable or config change that closed the server while the old process exited supersedes this restart.
+      this.removedServerIds.has(id) ||
+      this.serverCloseGenerations.get(id) !== closeGeneration
+    try {
+      await closing
+    } finally {
+      if (this.pendingRestartClosures.get(id) === closeGeneration) this.pendingRestartClosures.delete(id)
+    }
+    catalog.clearSharedToolsCache(id)
     if (superseded()) return
+    const server = mcpServerService.findByIdOrName(id)
+    if (server?.id !== id) {
+      application.get('CacheService').deleteShared(mcpStatusCacheKey(id))
+      return
+    }
+    if (!server.isActive) {
+      this.setServerStatus(id, 'disabled')
+      return
+    }
     try {
       await this.getOrCreateConnection(server, requestContext ?? null)
       if (superseded()) return
