@@ -7,7 +7,13 @@ import path from 'node:path'
 import type { PowerShellOperations } from '@earendil-works/pi-coding-agent'
 
 import { isWin } from '@main/core/platform'
-import { getBinarySearchDirs, getBinaryShimsDir, mergeBinaryExecutionEnv, mergeTieredPath } from '@main/utils/binaryEnv'
+import {
+  getBinaryExecutionEnv,
+  getBinarySearchDirs,
+  getBinaryShimsDir,
+  mergeBinaryExecutionEnv,
+  mergeTieredPath
+} from '@main/utils/binaryEnv'
 import { getManagedPowerShellDirs, resolveWindowsPowerShellExecutable } from '@main/utils/windowsPowerShell'
 
 const MAX_TIMEOUT_MS = 2_147_483_647
@@ -224,6 +230,16 @@ export function mergePiShellExecutionEnv(env: NodeJS.ProcessEnv): Record<string,
   const standaloneBinaryDirs = binarySearchDirs.filter((directory) => directory !== managedShimsDir)
   const managedPwshDirs = getManagedPowerShellDirs()
   const callerOwnsMiseEnvironment = Object.keys(definedEnv).some((key) => key.toUpperCase().startsWith('MISE_'))
+
+  if (callerOwnsMiseEnvironment && definedEnv.MISE_DATA_DIR === getBinaryExecutionEnv().MISE_DATA_DIR) {
+    // `getShellEnv()` already injected Cherry's own MISE_* env: keep its shims first and,
+    // like `getShellEnv()`, standalone binaries behind the caller's PATH (#28513).
+    return mergeTieredPath(definedEnv, {
+      override: [managedShimsDir],
+      beforeWindowsApps: managedPwshDirs,
+      fallback: standaloneBinaryDirs
+    })
+  }
 
   if (callerOwnsMiseEnvironment) {
     // Respect the caller's mise installation; Cherry shims require a different MISE_* environment.
