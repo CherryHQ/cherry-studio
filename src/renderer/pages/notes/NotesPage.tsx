@@ -751,6 +751,10 @@ const NotesPage: FC<NotesPageProps> = ({ notePath, onNoteOpened }) => {
         // content is carried through the rename (and no stale-path write races).
         prepared = await prepareMutation()
         const renamed = await renameEntry(node, newName)
+        if (renamed.path === oldPath) {
+          await prepared.finish()
+          return { ok: true, name: renamed.name }
+        }
 
         // Tell the tree primitive about the rename so it mutates the
         // existing TreeNode in place (identity preserved for downstream

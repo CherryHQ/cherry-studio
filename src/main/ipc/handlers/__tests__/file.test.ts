@@ -1,4 +1,4 @@
-import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -562,6 +562,22 @@ describe('fileHandlers', () => {
     expect(showPathInFolderMock).toHaveBeenCalledWith('/tmp/report.md')
     expect(fileManager.open).not.toHaveBeenCalled()
     expect(fileManager.showInFolder).not.toHaveBeenCalled()
+  })
+
+  it('matches literal directory entries even when the filesystem folds case or Git ignores a note', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'note-case-'))
+    try {
+      await writeFile(join(dir, '.gitignore'), '*.md')
+      await writeFile(join(dir, 'Existing.md'), 'Source')
+      const hasEntry = (name: string) => fileHandlers['file.has_exact_entry'](join(dir, name) as AbsoluteFilePath, ctx)
+      await expect(hasEntry('Existing.md')).resolves.toBe(true)
+      await expect(hasEntry('Existing.MD')).resolves.toBe(false)
+      if (process.platform === 'win32') await symlink(dir, join(dir, 'Linked.md'), 'junction')
+      else await symlink(join(dir, 'Existing.md'), join(dir, 'Linked.md'))
+      await expect(hasEntry('Linked.md')).resolves.toBe(true)
+    } finally {
+      await rm(dir, { recursive: true, force: true })
+    }
   })
 
   it('validates Notes directories through the typed file route', async () => {
