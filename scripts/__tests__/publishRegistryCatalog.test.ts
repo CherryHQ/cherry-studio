@@ -135,6 +135,13 @@ describe('publishRegistryCatalog', () => {
         reasoning: expect.objectContaining({ wireDialect: 'adaptive-between-tools' })
       })
     )
+    for (const { models } of [v2Models, v3Models]) {
+      expect(models.find((model: { id: string }) => model.id === 'gemini-helium')).toMatchObject({
+        contextWindow: 1_048_576,
+        maxOutputTokens: 65_536,
+        reasoning: { supportedEfforts: ['minimal', 'low', 'medium', 'high'] }
+      })
+    }
     for (const file of ['models.json', 'providers.json', 'provider-models.json']) {
       const publishedBytes = fs.readFileSync(path.join(destinationDirectory, `v${REGISTRY_SCHEMA_VERSION}`, file))
       expect(publishedBytes.equals(fs.readFileSync(path.join(sourceDirectory, file)))).toBe(true)

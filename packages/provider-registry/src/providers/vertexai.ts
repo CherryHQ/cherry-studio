@@ -35,6 +35,17 @@ export default defineProvider({
       adapterFamily: 'google-vertex'
     }
   },
+  overrides: [
+    {
+      apiModelId: 'gemini-helium',
+      // Standard PayGo rates; the Helium offer is limited to the global endpoint.
+      pricing: {
+        input: { currency: 'USD', perMillionTokens: 1.5 },
+        output: { currency: 'USD', perMillionTokens: 7.5 },
+        cacheRead: { currency: 'USD', perMillionTokens: 0.075 }
+      }
+    }
+  ],
   serverTools: [
     {
       id: 'web-search',
