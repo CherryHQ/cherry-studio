@@ -4,8 +4,10 @@ import { describe, expect, it } from 'vitest'
 import {
   archiveExts,
   audioExts,
+  browserImageExts,
   documentExts,
   imageExts,
+  isBrowserImageExt,
   knowledgeFileProcessingExts,
   knowledgeSupportedFileExts,
   textExts,
@@ -92,6 +94,19 @@ describe('media file-extension catalog invariants', () => {
       '.au'
     ]) {
       expect(allMedia.has(excluded)).toBe(false)
+    }
+  })
+
+  it('keeps browser-decodable image previews separate from HEIC/HEIF/TIFF', () => {
+    const allImages = new Set(imageExts)
+    for (const ext of browserImageExts) {
+      expect(allImages.has(ext)).toBe(true)
+      expect(isBrowserImageExt(ext)).toBe(true)
+      expect(isBrowserImageExt(ext.slice(1).toUpperCase())).toBe(true)
+    }
+    for (const nonBrowser of ['.heic', '.heif', '.tif', '.tiff']) {
+      expect(isBrowserImageExt(nonBrowser)).toBe(false)
+      expect(isBrowserImageExt(nonBrowser.slice(1))).toBe(false)
     }
   })
 })

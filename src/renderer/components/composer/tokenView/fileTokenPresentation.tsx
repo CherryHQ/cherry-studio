@@ -5,7 +5,7 @@ import { loggerService } from '@logger'
 import { FileIcon } from '@renderer/components/icons/FileIcon'
 import type { ComposerAttachment } from '@renderer/utils/message/composerAttachment'
 import { AbsoluteFilePathSchema, FILE_TYPE } from '@shared/types/file'
-import { fileUrlToPath, toSafeFileUrl } from '@shared/utils/file'
+import { fileUrlToPath, isBrowserImageExt, toSafeFileUrl } from '@shared/utils/file'
 
 const logger = loggerService.withContext('fileTokenPresentation')
 
@@ -108,6 +108,8 @@ function getFilePreviewUrl(file: ComposerAttachment | undefined, fallbackLabel: 
     try {
       const url = new URL(previewUrl)
       if (url.protocol !== 'file:') return previewUrl
+      const localExt = extension || url.pathname.match(/\.[^./]+$/)?.[0]?.slice(1) || ''
+      if (localExt && !isBrowserImageExt(localExt)) return undefined
       const parsedPath = AbsoluteFilePathSchema.safeParse(fileUrlToPath(url))
       if (!parsedPath.success) {
         if (!warnedPreviewKeys.has(previewUrl)) {
@@ -122,6 +124,8 @@ function getFilePreviewUrl(file: ComposerAttachment | undefined, fallbackLabel: 
     }
   }
   if (!file.path) return undefined
+  const localExt = extension || file.path.match(/\.[^./\\]+$/)?.[0]?.slice(1) || ''
+  if (localExt && !isBrowserImageExt(localExt)) return undefined
   const parsedPath = AbsoluteFilePathSchema.safeParse(file.path)
   if (!parsedPath.success) {
     if (!warnedPreviewKeys.has(file.path)) {
