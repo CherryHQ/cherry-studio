@@ -83,6 +83,7 @@ const providerKeyMap = {
   tokendance: 'provider.tokendance',
   tokenhub: 'provider.tokenhub',
   vertexai: 'provider.vertexai',
+  voight: 'provider.voight',
   voyageai: 'provider.voyageai',
   xirang: 'provider.xirang',
   yi: 'provider.yi',
