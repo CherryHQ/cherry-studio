@@ -15,6 +15,7 @@ import { agentSessionMessageService } from '@data/services/AgentSessionMessageSe
 import {
   capAgentMessagePartsForPersist,
   capToolOutputSerializedForPersist,
+  capToolOutputValueForPersist,
   enforceAgentMessagePersistBudget,
   MAX_PERSISTED_MESSAGE_BYTES,
   MAX_PERSISTED_TEXT_PART_BYTES,
@@ -204,6 +205,53 @@ describe('agentSessionPersistLimits', () => {
     expect(Array.isArray(data.entries)).toBe(true)
     expect(data.entries!.length).toBe(1)
     expect(utf8ByteLength(JSON.stringify(parts[0]))).toBeLessThanOrEqual(MAX_PERSISTED_MESSAGE_BYTES)
+  })
+
+  it('caps externalized media refs that expand past the sidecar budget via repeated sourcePath', () => {
+    // Reviewer scenario: an MCP tool receives a 2,048-char path and returns
+    // 2,500 tiny images. Externalization copies the path into every
+    // image_ref, expanding ~355 KiB of inline blocks to >5 MiB of refs —
+    // past both the 1 MiB sidecar cap and the 5 MiB message budget.
+    const longPath = 'p'.repeat(2048)
+    const refs = Array.from({ length: 2500 }, () => ({
+      type: 'image_ref',
+      fileEntryId: 'file-entry-1',
+      mimeType: 'image/png',
+      bytes: 10,
+      sourcePath: longPath
+    }))
+    expect(utf8ByteLength(JSON.stringify(refs))).toBeGreaterThan(MAX_PERSISTED_MESSAGE_BYTES)
+    const capped = capToolOutputValueForPersist(refs)
+    expect(utf8ByteLength(JSON.stringify(capped))).toBeLessThanOrEqual(MAX_PERSISTED_TOOL_OUTPUT_BYTES)
+    // Dropping the repeated provenance preserves every ref hydratably.
+    expect(Array.isArray(capped)).toBe(true)
+    expect(capped).toHaveLength(2500)
+    for (const block of capped as Array<Record<string, unknown>>) {
+      expect(block.type).toBe('image_ref')
+      expect(block.sourcePath).toBeUndefined()
+    }
+    // Same expansion inside an MCP `{ content: [...] }` envelope.
+    const cappedContent = capToolOutputValueForPersist({ content: refs })
+    expect(utf8ByteLength(JSON.stringify(cappedContent))).toBeLessThanOrEqual(MAX_PERSISTED_TOOL_OUTPUT_BYTES)
+    expect((cappedContent as { content: unknown[] }).content).toHaveLength(2500)
+  })
+
+  it('keeps the longest fitting media-block prefix when refs alone exceed the sidecar budget', () => {
+    const refs = Array.from({ length: 20_000 }, (_, index) => ({
+      type: 'image_ref',
+      fileEntryId: `file-entry-${index}`,
+      mimeType: 'image/png',
+      bytes: 10
+    }))
+    const capped = capToolOutputValueForPersist({ content: refs })
+    expect(utf8ByteLength(JSON.stringify(capped))).toBeLessThanOrEqual(MAX_PERSISTED_TOOL_OUTPUT_BYTES)
+    const content = (capped as { content: Array<Record<string, unknown>> }).content
+    // A fitting prefix of refs survives, followed by the truncation marker.
+    expect(content.length).toBeGreaterThan(1)
+    expect(content.length).toBeLessThan(20_000)
+    expect(content[0]).toMatchObject({ type: 'image_ref', fileEntryId: 'file-entry-0' })
+    expect(content[content.length - 1]).toMatchObject({ type: 'text' })
+    expect(String(content[content.length - 1].text)).toContain('truncated for storage')
   })
 })
 
@@ -577,5 +625,162 @@ describe('agentSessionPersistLimits integration (#24453)', () => {
     // Read-back works and part IDs stay unique.
     const hydrated = agentSessionMessageService.getSessionMessage(SESSION_ID, saved.id)
     expect(hydrated.data.parts).toHaveLength(storedParts.length)
+  })
+
+  it('caps media-externalization rewrites of offloaded tool outputs within both budgets', async () => {
+    // The stored inline result fits the budgets; externalizing its 2,500
+    // tiny images copies the 2,048-char input path into every image_ref and
+    // would expand the sidecar past 5 MiB. `replaceToolOutputMedia` must
+    // re-cap the expanded representation before rewriting it.
+    const longPath = 'p'.repeat(2048)
+    const saved = agentSessionMessageService.saveMessage({
+      sessionId: SESSION_ID,
+      message: {
+        role: 'assistant',
+        status: 'success',
+        data: {
+          parts: [
+            {
+              type: 'dynamic-tool',
+              toolName: 'mcp_shot',
+              toolCallId: 'call-media',
+              state: 'output-available',
+              input: { path: longPath },
+              output: Array.from({ length: 2500 }, () => ({
+                type: 'image',
+                mimeType: 'image/png',
+                data: 'AA=='
+              }))
+            }
+          ]
+        }
+      }
+    })
+    const sidecarsBefore = dbh.db
+      .select()
+      .from(agentSessionToolOutputTable)
+      .where(eq(agentSessionToolOutputTable.messageId, saved.id))
+      .all()
+    expect(sidecarsBefore).toHaveLength(1)
+    const sidecarSerializedBefore =
+      typeof sidecarsBefore[0].output === 'string' ? sidecarsBefore[0].output : JSON.stringify(sidecarsBefore[0].output)
+    expect(Buffer.byteLength(sidecarSerializedBefore, 'utf8')).toBeLessThanOrEqual(MAX_PERSISTED_TOOL_OUTPUT_BYTES)
+
+    const externalized = Array.from({ length: 2500 }, () => ({
+      type: 'image_ref',
+      fileEntryId: 'file-entry-1',
+      mimeType: 'image/png',
+      bytes: 1,
+      sourcePath: longPath
+    }))
+    expect(Buffer.byteLength(JSON.stringify(externalized), 'utf8')).toBeGreaterThan(MAX_PERSISTED_MESSAGE_BYTES)
+    expect(
+      agentSessionMessageService.replaceToolOutputMedia(SESSION_ID, saved.id, [
+        { partId: sidecarsBefore[0].partId, toolCallId: 'call-media', output: externalized }
+      ])
+    ).toBe(true)
+
+    const sidecarRows = dbh.db
+      .select()
+      .from(agentSessionToolOutputTable)
+      .where(eq(agentSessionToolOutputTable.messageId, saved.id))
+      .all()
+    expect(sidecarRows).toHaveLength(1)
+    const sidecarSerialized =
+      typeof sidecarRows[0].output === 'string' ? sidecarRows[0].output : JSON.stringify(sidecarRows[0].output)
+    expect(Buffer.byteLength(sidecarSerialized, 'utf8')).toBeLessThanOrEqual(MAX_PERSISTED_TOOL_OUTPUT_BYTES)
+
+    const storedParts = dbh.db
+      .select({ payload: agentSessionMessagePartTable.payload })
+      .from(agentSessionMessagePartTable)
+      .where(eq(agentSessionMessagePartTable.messageId, saved.id))
+      .all()
+      .map((row) => row.payload)
+    const total =
+      storedParts.reduce((sum, payload) => sum + Buffer.byteLength(JSON.stringify(payload), 'utf8'), 0) +
+      Buffer.byteLength(sidecarSerialized, 'utf8')
+    expect(total).toBeLessThanOrEqual(MAX_PERSISTED_MESSAGE_BYTES)
+
+    // Retained refs stay hydratable through the dedicated tool-output read.
+    const toolOutput = agentSessionMessageService.getSessionToolOutput(SESSION_ID, saved.id, 'call-media')
+    expect(toolOutput.found).toBe(true)
+    if (toolOutput.found) {
+      const blocks = toolOutput.output as Array<{ type?: unknown }>
+      expect(Array.isArray(blocks)).toBe(true)
+      expect(blocks.length).toBeGreaterThan(0)
+      expect(blocks[0].type).toBe('image_ref')
+    }
+    const hydrated = agentSessionMessageService.getSessionMessage(SESSION_ID, saved.id)
+    expect(hydrated.data.parts).toHaveLength(1)
+  })
+
+  it('caps media-externalization rewrites of inline tool outputs within both budgets', async () => {
+    const longPath = 'p'.repeat(2048)
+    const saved = agentSessionMessageService.saveMessage({
+      sessionId: SESSION_ID,
+      message: {
+        role: 'assistant',
+        status: 'success',
+        data: {
+          parts: [
+            {
+              type: 'dynamic-tool',
+              toolName: 'mcp_shot',
+              toolCallId: 'call-inline-media',
+              state: 'output-available',
+              input: { path: '/tmp/shot.png' },
+              output: { content: [{ type: 'image', mimeType: 'image/png', data: 'AA==' }] }
+            }
+          ]
+        }
+      }
+    })
+    const partRows = dbh.db
+      .select({ id: agentSessionMessagePartTable.id, payload: agentSessionMessagePartTable.payload })
+      .from(agentSessionMessagePartTable)
+      .where(eq(agentSessionMessagePartTable.messageId, saved.id))
+      .all()
+    expect(partRows).toHaveLength(1)
+    const sidecarsBefore = dbh.db
+      .select()
+      .from(agentSessionToolOutputTable)
+      .where(eq(agentSessionToolOutputTable.messageId, saved.id))
+      .all()
+    expect(sidecarsBefore).toHaveLength(0)
+
+    const externalized = {
+      content: Array.from({ length: 2500 }, () => ({
+        type: 'image_ref',
+        fileEntryId: 'file-entry-1',
+        mimeType: 'image/png',
+        bytes: 1,
+        sourcePath: longPath
+      }))
+    }
+    expect(
+      agentSessionMessageService.replaceToolOutputMedia(SESSION_ID, saved.id, [
+        { partId: partRows[0].id, toolCallId: 'call-inline-media', output: externalized }
+      ])
+    ).toBe(true)
+
+    const storedParts = dbh.db
+      .select({ payload: agentSessionMessagePartTable.payload })
+      .from(agentSessionMessagePartTable)
+      .where(eq(agentSessionMessagePartTable.messageId, saved.id))
+      .all()
+      .map((row) => row.payload)
+    const storedBytes = storedParts.reduce(
+      (sum, payload) => sum + Buffer.byteLength(JSON.stringify(payload), 'utf8'),
+      0
+    )
+    // Inline output is capped at the per-result budget (plus part overhead).
+    expect(storedBytes).toBeLessThanOrEqual(MAX_PERSISTED_TOOL_OUTPUT_BYTES + 4096)
+    expect(storedBytes).toBeLessThanOrEqual(MAX_PERSISTED_MESSAGE_BYTES)
+
+    const hydrated = agentSessionMessageService.getSessionMessage(SESSION_ID, saved.id)
+    expect(hydrated.data.parts).toHaveLength(1)
+    const output = (hydrated.data.parts![0] as unknown as { output: { content: Array<{ type?: unknown }> } }).output
+    expect(output.content.length).toBeGreaterThan(0)
+    expect(output.content[0].type).toBe('image_ref')
   })
 })

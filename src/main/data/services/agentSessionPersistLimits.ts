@@ -298,16 +298,11 @@ export function capAgentMessagePartForPersist(part: CherryMessagePart): CherryMe
           } as CherryMessagePart
         }
       } else if (isRecord(tool.output) || Array.isArray(tool.output)) {
-        try {
-          const serialized = JSON.stringify(tool.output) ?? 'null'
-          if (utf8ByteLength(serialized) > MAX_PERSISTED_TOOL_OUTPUT_BYTES) {
-            return {
-              ...(part as object),
-              output: JSON.parse(truncateSerializedForPersist(serialized, MAX_PERSISTED_TOOL_OUTPUT_BYTES))
-            } as CherryMessagePart
-          }
-        } catch {
-          return { ...(part as object), output: { _cherryTruncated: 'tool-output' } } as CherryMessagePart
+        // Structure-aware cap: externalized media refs keep their longest
+        // fitting prefix instead of collapsing to the generic envelope.
+        const cappedOutput = capToolOutputValueForPersist(tool.output)
+        if (cappedOutput !== tool.output) {
+          return { ...(part as object), output: cappedOutput } as CherryMessagePart
         }
       }
     }
@@ -356,8 +351,11 @@ export function capAgentMessagePartsForPersist(parts: CherryMessagePart[]): Cher
  * valid wrappers by truncating the inner output; only unrecognized shapes fall
  * back to the generic truncation envelope (handled by both readers).
  */
-export function capToolOutputSerializedForPersist(serialized: string): string {
-  if (utf8ByteLength(serialized) <= MAX_PERSISTED_TOOL_OUTPUT_BYTES) return serialized
+export function capToolOutputSerializedForPersist(
+  serialized: string,
+  maxBytes: number = MAX_PERSISTED_TOOL_OUTPUT_BYTES
+): string {
+  if (utf8ByteLength(serialized) <= maxBytes) return serialized
   // Preserve the archived success wrapper so hydration (`archivedSuccess.parse`)
   // and the dedicated tool-output query (`$.output`) keep working.
   try {
@@ -373,10 +371,10 @@ export function capToolOutputSerializedForPersist(serialized: string): string {
       const metadataBytes = utf8ByteLength(metadataSerialized)
       // If metadata alone exceeds half the budget, it cannot be preserved as a
       // valid wrapper — fall back to the generic envelope (readers handle it).
-      if (metadataBytes > Math.floor(MAX_PERSISTED_TOOL_OUTPUT_BYTES / 2)) {
-        return truncateSerializedForPersist(serialized, MAX_PERSISTED_TOOL_OUTPUT_BYTES)
+      if (metadataBytes > Math.floor(maxBytes / 2)) {
+        return truncateSerializedForPersist(serialized, maxBytes)
       }
-      const allowance = Math.max(MIN_BUDGET_ITEM_BYTES, MAX_PERSISTED_TOOL_OUTPUT_BYTES - metadataBytes - 512)
+      const allowance = Math.max(MIN_BUDGET_ITEM_BYTES, maxBytes - metadataBytes - 512)
       const truncatedOutputSerialized = truncateSerializedForPersist(outputSerialized, allowance)
       let truncatedOutput: unknown
       try {
@@ -385,8 +383,8 @@ export function capToolOutputSerializedForPersist(serialized: string): string {
         truncatedOutput = { _cherryTruncated: 'tool-output' }
       }
       const rebuilt = JSON.stringify({ output: truncatedOutput, resultProviderMetadata: parsed.resultProviderMetadata })
-      if (utf8ByteLength(rebuilt) <= MAX_PERSISTED_TOOL_OUTPUT_BYTES) return rebuilt
-      return truncateSerializedForPersist(serialized, MAX_PERSISTED_TOOL_OUTPUT_BYTES)
+      if (utf8ByteLength(rebuilt) <= maxBytes) return rebuilt
+      return truncateSerializedForPersist(serialized, maxBytes)
     }
     // Archived failure wrapper (`{ isError: true, content: [{ text }] }`).
     if (
@@ -402,19 +400,148 @@ export function capToolOutputSerializedForPersist(serialized: string): string {
         ? (JSON.stringify(parsed.resultProviderMetadata) ?? '{}')
         : ''
       const metadataBytes = metadataSerialized ? utf8ByteLength(metadataSerialized) : 0
-      const allowance = Math.max(MIN_BUDGET_ITEM_BYTES, MAX_PERSISTED_TOOL_OUTPUT_BYTES - metadataBytes - 1024)
+      const allowance = Math.max(MIN_BUDGET_ITEM_BYTES, maxBytes - metadataBytes - 1024)
       const truncatedText = truncateTextForPersist(text, allowance)
       const rebuilt = JSON.stringify({
         ...parsed,
         content: [{ ...(parsed.content[0] as object), text: truncatedText }]
       })
-      if (utf8ByteLength(rebuilt) <= MAX_PERSISTED_TOOL_OUTPUT_BYTES) return rebuilt
-      return truncateSerializedForPersist(serialized, MAX_PERSISTED_TOOL_OUTPUT_BYTES)
+      if (utf8ByteLength(rebuilt) <= maxBytes) return rebuilt
+      return truncateSerializedForPersist(serialized, maxBytes)
     }
   } catch {
     // Fall through to generic truncation.
   }
-  return truncateSerializedForPersist(serialized, MAX_PERSISTED_TOOL_OUTPUT_BYTES)
+  return truncateSerializedForPersist(serialized, maxBytes)
+}
+
+function serializedValueBytes(value: unknown): number {
+  try {
+    return utf8ByteLength(JSON.stringify(value) ?? 'null')
+  } catch {
+    return Number.MAX_SAFE_INTEGER
+  }
+}
+
+function isAcpContentWrapperValue(
+  value: unknown
+): value is Record<string, unknown> & { content: Record<string, unknown> } {
+  return isRecord(value) && value.type === 'content' && isRecord(value.content)
+}
+
+/** Drop the optional `sourcePath` provenance from one recognized media block. */
+function stripBlockSourcePath(block: unknown): unknown {
+  if (isAcpContentWrapperValue(block)) {
+    const inner = stripBlockSourcePath(block.content)
+    return inner === block.content ? block : { ...block, content: inner }
+  }
+  if (!isRecord(block) || !('sourcePath' in block)) return block
+  const next = { ...block }
+  delete next.sourcePath
+  return next
+}
+
+/**
+ * Remove `sourcePath` from every recognized media block in the container
+ * positions adapters use (top-level array, `{ content: [...] }`, ACP
+ * `{ type: 'content', content }` wrappers, or a single block). Externalization
+ * copies the same tool-input path into every ref, so thousands of refs can
+ * expand a fitting inline result past the sidecar budget; the field is
+ * optional provenance and is sacrificed before any ref is dropped.
+ */
+function stripRecognizedSourcePaths(output: unknown): unknown {
+  if (Array.isArray(output)) return output.map((item) => stripBlockSourcePath(item))
+  if (isRecord(output) && Array.isArray(output.content)) {
+    return { ...output, content: output.content.map((item) => stripBlockSourcePath(item)) }
+  }
+  return stripBlockSourcePath(output)
+}
+
+function truncationMarkerBlock(originalBytes: number, maxBytes: number, wrapped: boolean): unknown {
+  const textBlock = { type: 'text', text: truncationMarker(originalBytes, maxBytes) }
+  return wrapped ? { type: 'content', content: textBlock } : textBlock
+}
+
+/**
+ * Keep the longest fitting prefix of a block list, appending a text marker
+ * when it also fits. Returns `undefined` when not even the first block fits —
+ * the generic serialized-preview fallback preserves a head excerpt better
+ * than a marker-only list in that case.
+ */
+function trimBlockListForPersist(
+  items: unknown[],
+  rebuild: (kept: unknown[]) => unknown,
+  maxBytes: number,
+  originalBytes: number
+): unknown | undefined {
+  if (items.length === 0) return undefined
+  const wrapped = items.every((item) => isAcpContentWrapperValue(item))
+  const marker = truncationMarkerBlock(originalBytes, maxBytes, wrapped)
+  const longestFitting = (withMarker: boolean): number => {
+    let lo = 0
+    let hi = items.length
+    while (lo < hi) {
+      const mid = Math.floor((lo + hi + 1) / 2)
+      const candidate = withMarker ? [...items.slice(0, mid), marker] : items.slice(0, mid)
+      if (serializedValueBytes(rebuild(candidate)) <= maxBytes) lo = mid
+      else hi = mid - 1
+    }
+    return lo
+  }
+  const withMarker = longestFitting(true)
+  if (withMarker > 0) return rebuild([...items.slice(0, withMarker), marker])
+  const withoutMarker = longestFitting(false)
+  if (withoutMarker > 0) return rebuild(items.slice(0, withoutMarker))
+  return undefined
+}
+
+/**
+ * Cap a decoded tool-output value to `maxBytes` of serialized JSON, preserving
+ * media-block structure where possible: repeated `sourcePath` provenance is
+ * dropped first, then block lists keep their longest fitting prefix. Other
+ * shapes fall back to the serialized cap (archived-wrapper aware).
+ *
+ * This is the write gate for post-save media externalization
+ * (`replaceToolOutputMedia`): converting inline images to `image_ref` blocks
+ * can expand a result that fit at save time past both budgets, so the
+ * expanded representation must be capped again before it is rewritten. It is
+ * also reused for inline structured outputs on the regular save path.
+ */
+export function capToolOutputValueForPersist(
+  output: unknown,
+  maxBytes: number = MAX_PERSISTED_TOOL_OUTPUT_BYTES
+): unknown {
+  let serialized: string
+  try {
+    serialized = JSON.stringify(output) ?? 'null'
+  } catch {
+    return { _cherryTruncated: 'tool-output', originalBytes: -1 }
+  }
+  const originalBytes = utf8ByteLength(serialized)
+  if (originalBytes <= maxBytes) return output
+  if (typeof output === 'string') return truncateTextForPersist(output, maxBytes)
+
+  const stripped = stripRecognizedSourcePaths(output)
+  if (stripped !== output && serializedValueBytes(stripped) <= maxBytes) return stripped
+
+  if (Array.isArray(stripped)) {
+    const trimmed = trimBlockListForPersist(stripped, (kept) => kept, maxBytes, originalBytes)
+    if (trimmed !== undefined) return trimmed
+  } else if (isRecord(stripped) && Array.isArray(stripped.content)) {
+    const trimmed = trimBlockListForPersist(
+      stripped.content,
+      (kept) => ({ ...stripped, content: kept }),
+      maxBytes,
+      originalBytes
+    )
+    if (trimmed !== undefined) return trimmed
+  }
+
+  try {
+    return JSON.parse(capToolOutputSerializedForPersist(serialized, maxBytes))
+  } catch {
+    return { _cherryTruncated: 'tool-output', originalBytes }
+  }
 }
 
 function partPersistedBytes(part: CherryMessagePart): number {
@@ -527,7 +654,7 @@ export function enforceAgentMessagePersistBudget(
       const allowance = Math.max(minItemBytes, Math.floor(current / 2))
       nextOffloaded[largestOffloaded] = {
         ...nextOffloaded[largestOffloaded],
-        serialized: truncateSerializedForPersist(nextOffloaded[largestOffloaded].serialized, allowance)
+        serialized: capToolOutputSerializedForPersist(nextOffloaded[largestOffloaded].serialized, allowance)
       }
     } else if (reduciblePart >= 0 && reducibleTruncated) {
       nextParts[reduciblePart] = reducibleTruncated
@@ -545,7 +672,7 @@ export function enforceAgentMessagePersistBudget(
   const minimalParts = nextParts.map((part) => truncatePartToMinimal(part, minimalBytes))
   const minimalOffloaded = nextOffloaded.map((item) => ({
     ...item,
-    serialized: truncateSerializedForPersist(item.serialized, minimalBytes)
+    serialized: capToolOutputSerializedForPersist(item.serialized, minimalBytes)
   }))
   const retained = [...identity]
   const dropAt = (index: number): void => {
@@ -684,18 +811,12 @@ function truncatePartToBudget(
       if (typeof tool.output === 'string') {
         return { ...(part as object), output: truncateTextForPersist(tool.output, allowance) } as CherryMessagePart
       }
-      // Structured inline output over budget: replace with a bounded preview
-      // envelope rather than dropping the tool call from history.
-      try {
-        const serialized = JSON.stringify(tool.output) ?? 'null'
-        if (utf8ByteLength(serialized) > allowance) {
-          return {
-            ...(part as object),
-            output: JSON.parse(truncateSerializedForPersist(serialized, allowance))
-          } as CherryMessagePart
-        }
-      } catch {
-        return { ...(part as object), output: { _cherryTruncated: 'tool-output' } } as CherryMessagePart
+      // Structured inline output over budget: structure-aware cap keeps the
+      // longest fitting media-block prefix; other shapes get a bounded
+      // preview envelope rather than dropping the tool call from history.
+      const cappedOutput = capToolOutputValueForPersist(tool.output, allowance)
+      if (cappedOutput !== tool.output) {
+        return { ...(part as object), output: cappedOutput } as CherryMessagePart
       }
     }
     // Cap oversized tool inputs that survived the per-part pass (defensive).
