@@ -94,19 +94,48 @@ describe('applyAgentFormPatch', () => {
   })
 })
 
-// AC5: an Agent whose model changes must not keep a plan or small model chosen for the old one.
+// Tier models are explicit pins: empty follows the primary, non-empty stays on
+// primary changes so an explicit same-model pin survives autosave baselines.
 describe('applyAgentFormPatch model change', () => {
   const agent = createAgent({ planModel: 'anthropic::claude-opus-4', smallModel: 'anthropic::claude-haiku-4' })
 
-  it('clears the plan and small models and saves them as cleared', () => {
+  it('preserves the plan and small models when the primary model changes', () => {
     const baseline = buildInitialAgentFormState(agent)
     const next = applyAgentFormPatch(baseline, { model: 'openai::gpt-5' })
 
     expect(diffAgentUpdate(baseline, next)?.dto).toEqual({
-      model: 'openai::gpt-5',
-      planModel: null,
-      smallModel: null
+      model: 'openai::gpt-5'
     })
+  })
+
+  it('preserves tiers that equal the old primary so explicit same-model pins survive', () => {
+    const copied = createAgent({
+      model: 'anthropic::claude-sonnet-4-5',
+      planModel: 'anthropic::claude-sonnet-4-5',
+      smallModel: 'anthropic::claude-sonnet-4-5'
+    })
+    const baseline = buildInitialAgentFormState(copied)
+    const next = applyAgentFormPatch(baseline, { model: 'openai::gpt-5' })
+
+    expect(next).toMatchObject({
+      planModel: 'anthropic::claude-sonnet-4-5',
+      smallModel: 'anthropic::claude-sonnet-4-5'
+    })
+    expect(diffAgentUpdate(baseline, next)?.dto).toEqual({
+      model: 'openai::gpt-5'
+    })
+  })
+
+  it('preserves an explicit same-model pin across an autosave baseline advance', () => {
+    // P with no override, explicitly pin Sonnet P, autosave persists it, then
+    // P->Q must keep the explicit P instead of clearing it as an auto-copy.
+    const baseline = buildInitialAgentFormState(createAgent({ model: 'provider::p' }))
+    const pinned = applyAgentFormPatch(baseline, { planModel: 'provider::p' })
+    const savedBaseline = { ...baseline, planModel: pinned.planModel }
+    const next = applyAgentFormPatch(savedBaseline, { model: 'provider::q' })
+
+    expect(next).toMatchObject({ model: 'provider::q', planModel: 'provider::p' })
+    expect(diffAgentUpdate(savedBaseline, next)?.dto).toEqual({ model: 'provider::q' })
   })
 
   it('keeps them when the model is unchanged or another field is patched', () => {
@@ -120,6 +149,33 @@ describe('applyAgentFormPatch model change', () => {
       planModel: 'anthropic::claude-opus-4',
       smallModel: 'anthropic::claude-haiku-4'
     })
+  })
+
+  it('preserves an explicit tier when the primary detours through it and back', () => {
+    // A/B, switch A->B then B->A keeps B instead of clearing it.
+    const explicit = createAgent({
+      model: 'provider::a',
+      planModel: 'provider::b',
+      smallModel: 'provider::c'
+    })
+    const baseline = buildInitialAgentFormState(explicit)
+    const afterFirst = applyAgentFormPatch(baseline, { model: 'provider::b' })
+
+    expect(afterFirst).toMatchObject({ model: 'provider::b', planModel: 'provider::b' })
+
+    const afterSecond = applyAgentFormPatch(afterFirst, { model: 'provider::a' })
+
+    expect(afterSecond).toMatchObject({ model: 'provider::a', planModel: 'provider::b', smallModel: 'provider::c' })
+    expect(diffAgentUpdate(baseline, afterSecond)).toBeNull()
+  })
+
+  it('preserves an explicit tier when the primary moves on to a third model', () => {
+    const explicit = createAgent({ model: 'provider::a', planModel: 'provider::b' })
+    const baseline = buildInitialAgentFormState(explicit)
+    const afterFirst = applyAgentFormPatch(baseline, { model: 'provider::b' })
+    const afterSecond = applyAgentFormPatch(afterFirst, { model: 'provider::c' })
+
+    expect(afterSecond).toMatchObject({ model: 'provider::c', planModel: 'provider::b' })
   })
 })
 

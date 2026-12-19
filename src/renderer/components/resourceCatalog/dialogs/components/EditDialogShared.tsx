@@ -1,5 +1,13 @@
 import { Braces, Database, HelpCircle, X } from 'lucide-react'
-import { type ComponentProps, type ReactNode, useCallback, useEffect, useRef } from 'react'
+import {
+  type ComponentProps,
+  type Dispatch,
+  type ReactNode,
+  type SetStateAction,
+  useCallback,
+  useEffect,
+  useRef
+} from 'react'
 import { type FieldValues, type UseFormReturn } from 'react-hook-form'
 import { useTranslation } from 'react-i18next'
 
@@ -312,7 +320,7 @@ export function CompactModelField({
   includeAgentOnlyModels?: boolean
   portalContainer: HTMLElement | null
   modelLabels: ModelLabels
-  setModelLabels: (labels: ModelLabels) => void
+  setModelLabels: Dispatch<SetStateAction<ModelLabels>>
   onModelChange?: (modelId: UniqueModelId | null, model?: Model) => void
   onSettingsNavigate?: (navigate: () => void) => void
   /** `chip`: the trigger alone, with the label kept for screen readers. */
@@ -384,7 +392,10 @@ export function CompactModelField({
                     field.onChange(selectedModelId ?? (name === 'modelId' ? null : ''))
                   }
                   const selectedLabel = getSelectedModelLabel(selection)
-                  setModelLabels({ ...modelLabels, [name]: selectedLabel })
+                  // Functional update: onModelChange may queue a tier-label
+                  // cleanup for this same selection; a render-time snapshot
+                  // object would overwrite it and resurrect stale tier labels.
+                  setModelLabels((prev) => ({ ...prev, [name]: selectedLabel }))
                 }}
                 trigger={
                   <DialogModelTrigger
@@ -416,7 +427,7 @@ export function CompactModelField({
                     } else {
                       field.onChange('')
                     }
-                    setModelLabels({ ...modelLabels, [name]: null })
+                    setModelLabels((prev) => ({ ...prev, [name]: null }))
                   }}
                   className="-translate-y-1/2 pointer-events-none absolute top-1/2 right-1.5 flex size-5 min-h-0 shrink-0 items-center justify-center rounded-full bg-transparent p-0 text-muted-foreground opacity-0 shadow-none transition-[background-color,color,opacity] hover:bg-muted hover:text-foreground focus-visible:pointer-events-auto focus-visible:bg-muted focus-visible:text-foreground focus-visible:opacity-100 active:bg-muted group-focus-within/model-field:pointer-events-auto group-focus-within/model-field:opacity-100 group-hover/model-field:pointer-events-auto group-hover/model-field:opacity-100 no-hover:pointer-events-auto no-hover:opacity-100">
                   <X size={12} />

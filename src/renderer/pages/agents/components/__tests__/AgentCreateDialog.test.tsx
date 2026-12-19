@@ -56,8 +56,6 @@ describe('AgentCreateDialog', () => {
         type: 'claude-code',
         name: 'New',
         model: 'p::m',
-        planModel: 'p::m',
-        smallModel: 'p::m',
         description: 'desc',
         instructions: 'Agent instructions',
         knowledgeBaseIds: ['kb-1'],

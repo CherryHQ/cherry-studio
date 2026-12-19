@@ -12,6 +12,7 @@ import { agentAvatarFileRefTable } from '@data/db/schemas/fileRelations'
 import { jobTable } from '@data/db/schemas/job'
 import { knowledgeBaseTable } from '@data/db/schemas/knowledge'
 import { pinTable } from '@data/db/schemas/pin'
+import { userProviderTable } from '@data/db/schemas/userProvider'
 import { defaultHandlersFor, withSqliteErrors } from '@data/db/sqliteErrors'
 import type { DbOrTx } from '@data/db/types'
 import { agentChannelService } from '@data/services/AgentChannelService'
@@ -57,7 +58,7 @@ import type { DataApiDataChangeEffect, ListOptions } from '@shared/data/api/type
 import type { AgentType } from '@shared/data/types/agent'
 import { supportsHistoryImport } from '@shared/data/types/conversationImport'
 import type { FileEntryId } from '@shared/data/types/file'
-import type { UniqueModelId } from '@shared/data/types/model'
+import { isUniqueModelId, parseUniqueModelId, type UniqueModelId } from '@shared/data/types/model'
 import { CodeCli } from '@shared/types/codeCli'
 import { isGatewayRoutableModel } from '@shared/utils/model'
 
@@ -309,6 +310,58 @@ function sameIds(current: readonly string[], expected: readonly string[]): boole
   return current.length === expected.length && current.every((id) => expected.includes(id))
 }
 
+/**
+ * Tiers the primary's credential route cannot honor resolve to `null` (follow primary): a gateway
+ * primary rejects external-CLI subscription tiers, and a subscription primary pins off-provider
+ * tiers to itself. Unknown providers stay untouched.
+ */
+function routableTiersTx(
+  tx: DbOrTx,
+  type: string,
+  modelId: string | null | undefined,
+  planModelId: string | null | undefined,
+  smallModelId: string | null | undefined
+): { planModel: string | null; smallModel: string | null } {
+  const tiers = {
+    planModel: planModelId ?? null,
+    smallModel: smallModelId ?? null
+  }
+  if ((type !== 'claude-code' && type !== 'cherry-claw') || !modelId || !isUniqueModelId(modelId)) return tiers
+  const primaryProviderId = parseUniqueModelId(modelId).providerId
+  const tierProviderId = (tier: string | null): string | null =>
+    tier && isUniqueModelId(tier) ? parseUniqueModelId(tier).providerId : null
+  const providerIds = [primaryProviderId, tierProviderId(tiers.planModel), tierProviderId(tiers.smallModel)].filter(
+    (id): id is string => id !== null
+  )
+  const rows = tx
+    .select({ providerId: userProviderTable.providerId, presetProviderId: userProviderTable.presetProviderId })
+    .from(userProviderTable)
+    .where(inArray(userProviderTable.providerId, [...new Set(providerIds)]))
+    .all()
+  const byId = new Map(rows.map((row) => [row.providerId, row]))
+  const isExternalCli = (providerId: string): boolean | undefined => {
+    const row = byId.get(providerId)
+    if (!row) return undefined
+    const metadata = getDataService('ProviderRegistryService').getProviderDisplayMetadata(
+      row.providerId,
+      row.presetProviderId
+    )
+    return metadata.authMethods?.includes('external-cli') ?? false
+  }
+  const primaryExternal = isExternalCli(primaryProviderId)
+  if (primaryExternal === undefined) return tiers
+  const compatible = (tier: string | null): boolean => {
+    const providerId = tierProviderId(tier)
+    if (!providerId) return true
+    const tierExternal = isExternalCli(providerId)
+    if (tierExternal === undefined) return true
+    return primaryExternal ? providerId === primaryProviderId : !tierExternal
+  }
+  if (!compatible(tiers.planModel)) tiers.planModel = null
+  if (!compatible(tiers.smallModel)) tiers.smallModel = null
+  return tiers
+}
+
 export class AgentService {
   private readonly _onAgentUpdated = new Emitter<AgentUpdatedEvent>()
   readonly onAgentUpdated: Event<AgentUpdatedEvent> = this._onAgentUpdated.event
@@ -445,6 +498,9 @@ export class AgentService {
         application.get('DbService').withWriteTx((tx) => {
           getDataService('AgentGlobalSkillService').assertSkillsExistTx(tx, skillIds, 'create agent')
           this.assertKnowledgeBasesExistTx(tx, knowledgeBaseIds)
+          const routable = routableTiersTx(tx, req.type, insertData.model, insertData.planModel, insertData.smallModel)
+          insertData.planModel = routable.planModel
+          insertData.smallModel = routable.smallModel
           const result = this.createAgentTx(tx, id, insertData, 'first')
           if (!result) return null
           const localRuntime = req.localRuntime && agentProviderService.setBindingTx(tx, id, req.localRuntime)
@@ -1022,6 +1078,21 @@ export class AgentService {
             if (value === undefined) continue
             ;(updateData as Record<string, unknown>)[field] = value
           }
+
+          // Shared write boundary: every caller (edit dialog, config tool, composer
+          // agent-default switch) lands here, so a primary crossing credential routes
+          // drops tiers the new primary cannot route instead of persisting them.
+          const routable = routableTiersTx(
+            tx,
+            current.type,
+            updates.model !== undefined ? updates.model : current.model,
+            updates.planModel !== undefined ? updates.planModel : current.planModel,
+            updates.smallModel !== undefined ? updates.smallModel : current.smallModel
+          )
+          if (routable.planModel !== (updates.planModel !== undefined ? updates.planModel : current.planModel))
+            updateData.planModel = routable.planModel
+          if (routable.smallModel !== (updates.smallModel !== undefined ? updates.smallModel : current.smallModel))
+            updateData.smallModel = routable.smallModel
 
           const configurationPatch = updates.configuration
           const modelChanged = updates.model !== undefined && updates.model !== current.model

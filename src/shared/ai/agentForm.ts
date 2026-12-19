@@ -142,11 +142,9 @@ export function applyAgentFormPatch(current: AgentFormState, patch: Partial<Agen
   if (Object.prototype.hasOwnProperty.call(patch, 'permissionMode')) {
     next.permissionMode = normalizePermissionMode(patch.permissionMode)
   }
-  // Plan and small models are no longer edited, so they follow the main model.
-  if (patch.model !== undefined && patch.model !== current.model) {
-    next.planModel = ''
-    next.smallModel = ''
-  }
+
+  // Tier models are explicit pins: empty follows the primary, non-empty stays even when it equals the old primary.
+  // Historical auto-copies are normalized by migration 0064; route incompatibility is enforced in AgentService.
 
   return next
 }
