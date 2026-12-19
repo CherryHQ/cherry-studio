@@ -537,7 +537,7 @@ export class TopicService {
    * cleanup is fire-and-log; the preview service's own startup sweep is the
    * backstop for a failed close.
    */
-  private closeMiniAppPreviewsForDeletedTopics(deletedIds: string[]): void {
+  closeMiniAppPreviewsForDeletedTopics(deletedIds: string[]): void {
     if (deletedIds.length === 0) return
     // getExisting, not get: previews exist only after the service has run, and
     // its startup sweep empties the root wholesale, so an unstarted service has
@@ -1018,6 +1018,7 @@ export class TopicService {
     const deletedIds = dbService.withWriteTx((tx) => this.deleteByAssistantIdTx(tx, assistantId))
     this.notifyReadModelChange(deletedIds, 'membership', { deleted: true })
     if (deletedIds.length > 0) pinService.notifyPurged()
+    this.closeMiniAppPreviewsForDeletedTopics(deletedIds)
 
     logger.info('Deleted assistant topics', { assistantId, count: deletedIds.length })
 

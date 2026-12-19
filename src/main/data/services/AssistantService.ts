@@ -804,6 +804,7 @@ export class AssistantDataService {
       topicService.notifyReadModelChange(projectedTopicIds ?? [], 'projection')
     }
     topicService.notifyReadModelChange(deletedTopicIds ?? [], 'membership', { deleted: true })
+    topicService.closeMiniAppPreviewsForDeletedTopics(deletedTopicIds ?? [])
     this.notifyReadModelChange([id], 'membership')
     pinService.notifyPurged()
 

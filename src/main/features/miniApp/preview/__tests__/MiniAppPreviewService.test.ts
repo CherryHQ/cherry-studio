@@ -47,6 +47,11 @@ import { mockMiniAppApplication } from '../../__tests__/applicationMock'
 
 vi.mock('@application', () => mockMiniAppApplication({ MiniAppRuntimeService: runtimeStub }))
 
+const { miniAppActivityLogStub } = vi.hoisted(() => ({
+  miniAppActivityLogStub: { forget: vi.fn(async () => undefined), recordCall: vi.fn() }
+}))
+vi.mock('../../activityLog', () => ({ miniAppActivityLog: miniAppActivityLogStub }))
+
 // `BaseService` throws on the second `new` of the same class, so without this reset the
 // suite would get exactly one service across every test.
 const { BaseService } = await import('@main/core/lifecycle')
@@ -161,6 +166,17 @@ describe('MiniAppPreviewService', () => {
     const partitionSession = sessions.get(`persist:miniapp:${summary.runtimeId}`)
     expect(partitionSession?.clearStorageData).toHaveBeenCalled()
     expect(partitionSession?.clearCache).toHaveBeenCalled()
+  })
+
+  it('forgets the closed preview\u2019s activity log, so its recorded calls do not outlive it', async () => {
+    const svc = new MiniAppPreviewService()
+    const pkg = await writePackage()
+    const token = await validatePackage(pkg, 'session-a')
+    const summary = await svc.openPreview({ sessionId: 'session-a', artifactToken: token.token })
+
+    await svc.closePreview(summary.previewId)
+
+    expect(miniAppActivityLogStub.forget).toHaveBeenCalledWith(summary.runtimeId)
   })
 
   it('opening a second preview replaces the session\u2019s first, invalidating its targets', async () => {

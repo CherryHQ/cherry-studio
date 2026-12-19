@@ -533,6 +533,8 @@ export class MiniAppRuntimeService extends BaseService {
    * manifest, resolve the locale" is a second thing to get wrong.
    */
   displayNameOf(appId: string): string {
+    const preview = application.get('MiniAppPreviewService').getPreviewByRuntimeId(appId)
+    if (preview) return resolveLocalizedText(preview.name, getAppLanguage())
     const [row] = application
       .get('DbService')
       .getDb()

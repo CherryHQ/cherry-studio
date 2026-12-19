@@ -34,6 +34,7 @@ import { loggerService } from '@logger'
 import { BaseService, Injectable, Phase, ServicePhase } from '@main/core/lifecycle'
 import { declaredGrantKeys, type MiniAppManifest } from '@shared/types/miniAppManifest'
 
+import { miniAppActivityLog } from '../activityLog'
 import { clearPreviewStores } from '../capabilities/previewStores'
 import { extractMiniAppArchive, sha256File } from '../install/archive'
 import { bestEffortCleanup } from '../install/cleanup'
@@ -64,6 +65,8 @@ export interface MiniAppPreview {
   readonly sessionId: string
   /** The manifest's own `id` — kept so the preview reports the app's real identity. */
   readonly appId: string
+  /** The manifest's localized display name, resolved against the host language when shown. */
+  readonly name: MiniAppManifest['name']
   readonly version: string
   /** Absolute path of the unpacked tree, under the previews root. */
   readonly dir: string
@@ -235,6 +238,7 @@ export class MiniAppPreviewService extends BaseService {
         runtimeId: previewRuntimeId(previewId),
         sessionId: input.sessionId,
         appId: manifest.id,
+        name: manifest.name,
         version: manifest.version,
         entry: manifest.entry,
         grants: previewGrantKeys(manifest),
@@ -288,6 +292,8 @@ export class MiniAppPreviewService extends BaseService {
         await clearMiniAppPartition(preview.runtimeId)
       })
     }
+    // The activity log is temporary too: recorded calls must not outlive the preview.
+    await miniAppActivityLog.forget(preview.runtimeId)
     await bestEffortCleanup(`preview ${previewId}`, () => fs.promises.rm(preview.dir, { recursive: true, force: true }))
     logger.info('Closed mini app preview', { previewId })
   }
