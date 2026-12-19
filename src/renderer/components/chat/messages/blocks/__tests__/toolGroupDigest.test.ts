@@ -18,8 +18,6 @@ import {
   EMPTY_TOOL_GROUP_DIGEST,
   foldToolItems,
   formatExploreFoldTitle,
-  hasToolIntent,
-  explorationKind,
   mergeToolGroupDigest
 } from '../toolGroupDigest'
 
@@ -256,7 +254,7 @@ describe('toolGroupDigest', () => {
   })
 
   describe('foldToolItems & explore eligibility', () => {
-    it('folds 2+ consecutive done read/search calls while breaking on edits, errors and distinct purposes', () => {
+    it('folds 2+ consecutive done read/search calls across legacy intent but breaks on edits and errors', () => {
       const items = [
         makeToolItem('r1', { canonicalTool: { kind: 'read', filePath: 'a.ts' } }),
         makeToolItem('g1', { canonicalTool: { kind: 'grep', pattern: 'x' } }),
@@ -265,21 +263,17 @@ describe('toolGroupDigest', () => {
         makeToolItem('r3', { canonicalTool: { kind: 'read', filePath: 'c.ts' }, phase: 'error', isError: true }),
         makeToolItem('r4', { canonicalTool: { kind: 'read', filePath: 'd.ts' }, phase: 'running' }),
         makeToolItem('i1', { name: 'Read', arguments: { intent: 'Inspect diff', file_path: '1.ts' } }),
-        makeToolItem('i2', { name: 'Read', arguments: { intent: 'Inspect diff', file_path: '2.ts' } })
+        makeToolItem('i2', { name: 'Read', arguments: { intent: 'Check imports', file_path: '2.ts' } })
       ]
 
       const folds = foldToolItems(items)
 
-      expect(folds.map((f) => f.key)).toEqual(['r1', 'e1', 'r2', 'r3', 'r4', 'i1', 'i2'])
+      expect(folds.map((f) => f.key)).toEqual(['r1', 'e1', 'r2', 'r3', 'r4'])
       expect(folds[0].kind === 'explore' && folds[0].items.map((i) => i.id)).toEqual(['r1', 'g1'])
-      expect(folds.slice(5).map((i) => i.key)).toEqual(['i1', 'i2'])
+      expect(folds[4].kind === 'explore' && folds[4].items.map((i) => i.id)).toEqual(['r4', 'i1', 'i2'])
     })
 
-    it('keeps one read as a single row and excludes annotated reads', () => {
-      const intentRead = makeToolItem('i1', { arguments: { intent: 'Check package' } })
-      expect(hasToolIntent(intentRead)).toBe(true)
-      expect(explorationKind(intentRead)).toBeUndefined()
-
+    it('keeps one read as a single row', () => {
       const folds = foldToolItems([makeToolItem('r1', { canonicalTool: { kind: 'read', filePath: 'a.ts' } })])
       expect(folds).toHaveLength(1)
       expect(folds[0].kind === 'explore' && folds[0].digest.total).toBe(1)

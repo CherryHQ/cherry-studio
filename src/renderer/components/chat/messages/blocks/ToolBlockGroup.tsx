@@ -11,7 +11,7 @@ import type { ToolRenderItem } from '../tools/toolResponse'
 import BlockErrorFallback from './BlockErrorFallback'
 import { ToolPartScopeProvider, useMessagePartsScopeId } from './MessagePartsContext'
 import { ProcessDisclosure } from './MessageProcessGroup'
-import { foldToolItems, formatExploreFoldTitle, getToolIntent, type ToolGroupDigest } from './toolGroupDigest'
+import { foldToolItems, formatExploreFoldTitle, type ToolGroupDigest } from './toolGroupDigest'
 
 // A split or promotion can move the focused row between React parents in one commit.
 const movingFocus = new WeakMap<Document, { id: string; index: number }>()
@@ -42,18 +42,11 @@ function useToolRowFocus(id: string) {
 }
 
 export const ToolBlockGroupRow = React.memo(function ToolBlockGroupRow({ item }: { item: ToolRenderItem }) {
-  const intent = getToolIntent(item.view.input)
   return (
     <div
       ref={useToolRowFocus(item.id)}
       data-block-id={item.id}
       className="w-full motion-safe:in-[[data-live-rows]]:transition-opacity motion-safe:in-[[data-live-rows]]:duration-[140ms] motion-safe:starting:in-[[data-live-rows]]:opacity-0">
-      {/* Read like the narration other models write between calls, above the call it explains. */}
-      {intent && (
-        <p data-testid="tool-intent" className="mb-2 leading-relaxed text-foreground">
-          {intent}
-        </p>
-      )}
       <ErrorBoundary fallbackComponent={BlockErrorFallback}>
         <ScopedToolItem item={item} />
       </ErrorBoundary>

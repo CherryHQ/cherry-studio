@@ -141,7 +141,6 @@ import RetryStatusBlock from './RetryStatusBlock'
 import { SubtasksSection } from './SubtasksSection'
 import ThinkingBlock, { ThinkingBlockContent } from './ThinkingBlock'
 import { ExploreToolFold, ToolBlockGroupContent, ToolBlockGroupRow } from './ToolBlockGroup'
-import { hasToolIntent } from './toolGroupDigest'
 import TranslationBlock from './TranslationBlock'
 
 const logger = loggerService.withContext('MessagePartsRenderer')
@@ -1368,21 +1367,6 @@ function groupNestedHistoryEntries(entries: readonly PartEntry[]): NestedHistory
   return result
 }
 
-function hasVisibleReasoningInCompletedHistory(entries: readonly PartEntry[], messageId: string): boolean {
-  // Follow the history disclosure so tool-intent-hidden reasoning does not change the outer fold state.
-  if (!entries.some((entry) => isReasoningMessagePart(entry.part))) return false
-
-  for (const item of groupNestedHistoryEntries(entries)) {
-    if (item.kind !== 'process') continue
-    if (!item.entries.some((entry) => isReasoningMessagePart(entry.part))) continue
-    const toolItems = buildToolRenderItems(item.entries, messageId, true)
-    if (toolItems.length === 0) return true
-    if (!toolItems.some(hasToolIntent)) return true
-  }
-
-  return false
-}
-
 function renderNestedHistory(
   entries: readonly PartEntry[],
   message: MessageListItem,
@@ -1392,12 +1376,10 @@ function renderNestedHistory(
   const nested = groupNestedHistoryEntries(entries)
   return nested.map((item, index) => {
     if (item.kind === 'content') return renderGroupedEntry(item.entry, message, false, options)
-    const hideReasoning = buildToolRenderItems(item.entries, message.id, options.settleActiveTools).some(hasToolIntent)
     const groups = groupPartEntries(item.entries)
     return (
       <React.Fragment key={item.key}>
         {groups.map((entry, i) => {
-          if (hideReasoning && !Array.isArray(entry) && isReasoningMessagePart(entry.part)) return null
           return renderGroupedEntry(entry, message, false, {
             ...options,
             enableAnimation: false,
@@ -1494,7 +1476,7 @@ function ProcessHistory({
   const running = active && (unsettled || !message.isBeforeLatestRunInput)
   const toolItems = useMemo(() => buildToolRenderItems(entries, message.id, !running), [entries, message.id, running])
   const last = entries.at(-1)
-  const reasoning = hasVisibleReasoningInCompletedHistory(entries, message.id)
+  const reasoning = entries.some((entry) => isReasoningMessagePart(entry.part))
   const render = () =>
     renderNestedHistory(
       entries,
@@ -2122,7 +2104,6 @@ const AddressedHistoryRun = React.memo(function AddressedHistoryRun({
   )
   const renderDisplayUnit = useCallback(
     (unit: ProcessDisplayUnit, current: boolean) => {
-      if (unit.kind === 'entry' && run.hasIntent && isReasoningMessagePart(unit.entry.part)) return null
       if (unit.kind === 'entry') return renderEntry(unit.entry)
       return (
         <ExploreToolFold current={current} key={unit.key} digest={unit.digest} firstItem={unit.first}>
@@ -2130,7 +2111,7 @@ const AddressedHistoryRun = React.memo(function AddressedHistoryRun({
         </ExploreToolFold>
       )
     },
-    [renderEntry, run.hasIntent]
+    [renderEntry]
   )
   if (run.kind === 'barrier') return null
   if (run.kind === 'images') {
@@ -2198,13 +2179,13 @@ function AddressedProcessHistory({
       return (
         <MessageProcessGroup
           phase={completed ? 'completed' : 'active'}
-          syncReasoning={completed && section.reasoningRuns > 0 ? !options.thoughtAutoCollapse : undefined}
+          syncReasoning={completed && section.hasReasoning ? !options.thoughtAutoCollapse : undefined}
           waitingForInput={!completed && last && options.waitingForInput}
           collapsedContent={
             completed && section.shortcuts ? <SessionResultCards toolCalls={collect(section.shortcuts)} /> : null
           }
           defaultExpanded={
-            (!completed && options.expandLiveToolGroups) || (section.reasoningRuns > 0 && !options.thoughtAutoCollapse)
+            (!completed && options.expandLiveToolGroups) || (section.hasReasoning && !options.thoughtAutoCollapse)
           }
           digest={section.digest}
           groupId={section.key}

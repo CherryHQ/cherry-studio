@@ -6,13 +6,7 @@ import type { ToolCallView } from '../tools/model/toolCallView'
 import type { ToolRenderItem } from '../tools/toolResponse'
 import { joinRuns, type Runs } from './livePartRanges'
 import type { PlaceholderStatus } from './PlaceholderBlock'
-import {
-  digestToolItem,
-  hasToolIntent,
-  explorationKind,
-  mergeToolGroupDigest,
-  type ToolGroupDigest
-} from './toolGroupDigest'
+import { digestToolItem, explorationKind, mergeToolGroupDigest, type ToolGroupDigest } from './toolGroupDigest'
 
 export interface AddressedEntry {
   key: string
@@ -33,8 +27,6 @@ export interface HistoryRun {
   kind: 'process' | 'content' | 'images' | 'video' | 'barrier'
   entries: Range<AddressedEntry>
   end: AddressedEntry
-  hasIntent?: boolean
-  hasReasoning?: boolean
   displayUnits?: Runs<ProcessDisplayUnit>
 }
 export type HistorySection =
@@ -43,7 +35,7 @@ export type HistorySection =
       kind: 'process'
       runs: Runs<HistoryRun>
       hasUnsettledPart: boolean
-      reasoningRuns: number
+      hasReasoning: boolean
       shortcuts?: Range<ToolCallView>
       digest?: ToolGroupDigest
       lastThinkingEntry?: AddressedEntry
@@ -103,8 +95,6 @@ function joinHistory(left: HistoryRun, right: HistoryRun): HistoryRun | undefine
     ...left,
     entries: concat(left.entries, right.entries)!,
     end: right.end,
-    hasIntent: left.hasIntent || right.hasIntent,
-    hasReasoning: left.hasReasoning || right.hasReasoning,
     displayUnits: joinRuns(left.displayUnits, right.displayUnits, joinDisplayUnits)
   }
 }
@@ -112,19 +102,10 @@ function joinHistory(left: HistoryRun, right: HistoryRun): HistoryRun | undefine
 const joinSections = (a?: Runs<HistorySection>, b?: Runs<HistorySection>) =>
   joinRuns(a, b, (left, right) => {
     if (left.kind !== 'process' || right.kind !== 'process') return
-    const end = left.runs.last ?? left.runs.first
-    const start = right.runs.first
-    let reasoningRuns = left.reasoningRuns + right.reasoningRuns
-    // A newly joined intent hides reasoning only within its own uninterrupted run.
-    if (end.kind === 'process' && start.kind === 'process') {
-      const visible = (run: HistoryRun) => Number(run.hasReasoning && !run.hasIntent)
-      reasoningRuns -= visible(end) + visible(start)
-      if ((end.hasReasoning || start.hasReasoning) && !end.hasIntent && !start.hasIntent) reasoningRuns++
-    }
     return {
       ...left,
       runs: joinRuns(left.runs, right.runs, joinHistory)!,
-      reasoningRuns,
+      hasReasoning: left.hasReasoning || right.hasReasoning,
       shortcuts: concat(left.shortcuts, right.shortcuts),
       hasUnsettledPart: left.hasUnsettledPart || right.hasUnsettledPart,
       digest: mergeOptionalDigest(left.digest, right.digest),
@@ -179,8 +160,6 @@ export function layoutPart(
     kind,
     entries,
     end: entry,
-    hasIntent: tool && hasToolIntent(tool),
-    hasReasoning: part.type === 'reasoning',
     displayUnits: { first: displayUnit }
   }
   const process = kind === 'process' || sealAsProcess
@@ -195,7 +174,7 @@ export function layoutPart(
           tool && isCherrySessionToolResponse(tool.view) && hasSessionHeaderTarget(tool.view)
             ? single(key, tool.view)
             : undefined,
-        reasoningRuns: part.type === 'reasoning' ? 1 : 0,
+        hasReasoning: part.type === 'reasoning',
         digest,
         lastThinkingEntry: part.type === 'reasoning' ? entry : undefined
       }

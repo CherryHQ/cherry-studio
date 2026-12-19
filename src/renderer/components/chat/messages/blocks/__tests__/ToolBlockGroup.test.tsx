@@ -95,7 +95,7 @@ function makeItem(
 }
 
 describe('ToolBlockGroupContent', () => {
-  it('keeps distinct purposes on their own rows and never counts unknown paths as files', () => {
+  it('folds historical reads without printing intent or counting unknown paths as files', () => {
     const call = (id: string, name: string, intent?: string) => makeItem(id, { name, input: intent ? { intent } : {} })
     render(
       <ToolBlockGroupContent
@@ -109,14 +109,15 @@ describe('ToolBlockGroupContent', () => {
       />
     )
 
-    const exploreFold = screen.getByTestId('explore-tool-fold-trigger')
-    expect(exploreFold).toHaveAttribute('aria-expanded', 'false')
-    expect(exploreFold).toHaveTextContent('2 tool calls')
-    expect(screen.getAllByTestId('tool-intent')).toHaveLength(3)
-    expect(screen.getAllByTestId('mock-message-tools')).toHaveLength(3)
-    fireEvent.click(exploreFold)
-    expect(screen.getByText('Read the first half of the diff')).toBeInTheDocument()
-    expect(screen.getByText('Read the second half of the diff')).toBeInTheDocument()
+    const folds = screen.getAllByTestId('explore-tool-fold-trigger')
+    expect(folds).toHaveLength(2)
+    expect(screen.getAllByTestId('mock-message-tools')).toHaveLength(1)
+    for (const fold of folds) {
+      expect(fold).toHaveAttribute('aria-expanded', 'false')
+      expect(fold).toHaveTextContent('2 tool calls')
+      fireEvent.click(fold)
+    }
+    expect(screen.queryByText(/half of the diff|Tell the reviewer/)).toBeNull()
     expect(screen.getAllByTestId('mock-message-tools')).toHaveLength(5)
   })
 
@@ -222,7 +223,7 @@ it('uses a stable status through concurrent calls and drops the suffix and shimm
   expect(header).toHaveTextContent('2 tool calls')
   fireEvent.click(header)
   expect(header).not.toHaveTextContent('2 tool calls')
-  expect(screen.getAllByText('Private purpose')).toHaveLength(1)
+  expect(screen.queryByText('Private purpose')).toBeNull()
   rerender(view([shell, read, approval]))
   expect(header.querySelector('.animation-shimmer')).toBeNull()
   expect(header).toHaveTextContent('Waiting for approval')

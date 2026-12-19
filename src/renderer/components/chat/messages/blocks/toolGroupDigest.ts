@@ -55,17 +55,6 @@ export const EMPTY_TOOL_GROUP_DIGEST: ToolGroupDigest = Object.freeze({
   waitingCount: 0
 })
 
-/** What the model said the call is for; DeepSeek models are offered an `intent` argument because they call tools silently. */
-export function getToolIntent(args: unknown): string | undefined {
-  if (!args || typeof args !== 'object' || Array.isArray(args)) return undefined
-  const intent = (args as Record<string, unknown>).intent
-  return typeof intent === 'string' && intent.trim() ? intent.trim() : undefined
-}
-
-export function hasToolIntent(item: ToolRenderItem): boolean {
-  return getToolIntent(item.view.input) !== undefined
-}
-
 function normalizePath(raw: unknown): string | undefined {
   if (typeof raw !== 'string') return undefined
   const trimmed = raw.trim().replaceAll('\\', '/')
@@ -345,7 +334,7 @@ export function formatExploreFoldTitle(digest: ToolGroupDigest, t: DigestTransla
 
 export function explorationKind(item: ToolRenderItem) {
   const { phase } = item.view.execution
-  if (hasToolIntent(item) || (phase !== 'done' && phase !== 'running') || isToolCallError(item.view)) return
+  if ((phase !== 'done' && phase !== 'running') || isToolCallError(item.view)) return
   const { bucket } = classifyToolActivity(item.view)
   if (bucket === 'web') return 'web'
   if (bucket === 'read' || bucket === 'search') return 'local'

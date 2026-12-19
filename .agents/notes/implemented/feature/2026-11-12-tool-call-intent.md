@@ -15,7 +15,9 @@ user cannot tell what the agent is trying to achieve and loses trust in a long r
 
 ## Decision
 
-The [tool timeline proposal](../../proposed/feature/2026-12-18-tool-timeline-and-composer.md) revisits the guessed row title only. The [tool grouping decision](2026-12-18-tool-process-groups.md) keeps each purpose with its step and folds settled exploration once work moves on. This decision still governs how intent is collected and preserved.
+The [tool grouping decision](2026-12-18-tool-process-groups.md) supersedes the collection and display rules below. Pi Durable retains argument cleanup for older conversations. Tools that declare their own `intent` still receive it. The following sections record the original design and its verification.
+
+### Original design
 
 When a Pi or Pi Durable agent runs a DeepSeek model, every tool call carries an optional `intent` argument: one short
 sentence, in the user's language, saying why the call is being made. The renderer shows it the way other models'

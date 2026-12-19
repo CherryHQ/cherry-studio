@@ -97,6 +97,26 @@ const read = {
   output: 'data'
 } as CherryMessagePart
 
+it('groups annotated reads in projected history and keeps all files accessible', async () => {
+  const parts = [
+    read,
+    { ...read, toolCallId: 'other', input: { file_path: 'other.ts', intent: 'Compare versions' } }
+  ] as CherryMessagePart[]
+  const { reader, stop } = await project(parts)
+  try {
+    render(<ProjectionReaderProvider reader={reader}>{tree(parts, { live: false })}</ProjectionReaderProvider>)
+    fireEvent.click(screen.getByTestId('completed-process-trigger'))
+    const trigger = screen.getByTestId('explore-tool-fold-trigger')
+    expect(trigger).toHaveAttribute('aria-expanded', 'false')
+    fireEvent.click(trigger)
+    expect(await screen.findByText('test.ts', { selector: 'span' })).toBeVisible()
+    expect(await screen.findByText('other.ts', { selector: 'span' })).toBeVisible()
+    expect(screen.queryByText('Compare versions')).toBeNull()
+  } finally {
+    stop()
+  }
+})
+
 it('preserves an explicit close when the first addressed command detaches', async () => {
   const parts = [shell, read]
   const { reader, stop } = await project(parts)
@@ -109,13 +129,14 @@ it('preserves an explicit close when the first addressed command detaches', asyn
     fireEvent.click(header())
     rerender(show(true))
     expect(header()).toHaveAttribute('aria-expanded', 'false')
-    expect(await screen.findByText('Run the suite')).toBeVisible()
+    expect(await screen.findByText('pnpm test')).toBeVisible()
+    expect(screen.queryByText('Run the suite')).toBeNull()
   } finally {
     stop()
   }
 })
 
-it('keeps the terminal expanded and its intent visible outside history', async () => {
+it('keeps the terminal expanded without reviving legacy intent on promotion', async () => {
   const parts = [shell, read]
   const { rerender } = render(tree(parts))
   const trigger = () => screen.getByText('pnpm test').closest('button')!
@@ -125,7 +146,7 @@ it('keeps the terminal expanded and its intent visible outside history', async (
   rerender(tree(parts, { background: true }))
   await screen.findByText('pnpm test')
   expect(trigger()).toHaveAttribute('aria-expanded', 'true')
-  expect(screen.getAllByText('Run the suite')).toHaveLength(1)
+  expect(screen.queryByText('Run the suite')).toBeNull()
 })
 
 it('hands off motion from the foreground to just one background command across messages', async () => {
