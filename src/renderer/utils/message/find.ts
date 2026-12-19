@@ -5,6 +5,9 @@
  * building. Pure — no Redux, no DataApi, no v1 block shapes. Parts are the
  * single source of truth.
  */
+import { getToolName, isToolUIPart } from 'ai'
+
+import { isGenUiToolName } from '@cherrystudio/gen-ui-protocol'
 import type { Citation } from '@renderer/types/message'
 import type { ExportableMessage } from '@renderer/types/messageExport'
 import { convertReferencesToCitations } from '@renderer/utils/partsToBlocks'
@@ -13,6 +16,7 @@ import type { CodePartData, ErrorPartData, TranslationPartData } from '@shared/d
 import { readCherryMeta } from '@shared/data/types/uiParts'
 
 import { toExportableCitations } from './citations'
+import { getGenUiText } from './genUiText'
 
 function getParts(message: ExportableMessage): CherryMessagePart[] {
   return message.parts ?? []
@@ -37,11 +41,7 @@ function formatErrorPart(data: Partial<ErrorPartData> | undefined): string {
   return [data.name, data.code, data.message].filter(Boolean).join('\n')
 }
 
-/**
- * Canonical part → Markdown serialization for the text-like part types
- * (`text` / `data-code` / `data-translation` / `data-error`). Every export path
- * must go through this so a code part keeps its fences and language tag.
- */
+/** Markdown for text-like parts and completed Inline UI results, shared by text and image exports. */
 export function getRenderableTextContent(part: CherryMessagePart): string {
   switch (part.type) {
     case 'text':
@@ -53,18 +53,18 @@ export function getRenderableTextContent(part: CherryMessagePart): string {
     case 'data-error':
       return formatErrorPart(getDataPart<ErrorPartData>(part))
     default:
-      return ''
+      return isToolUIPart(part) && part.state === 'output-available' && isGenUiToolName(getToolName(part))
+        ? getGenUiText(part.input)
+        : ''
   }
 }
 
-// Auxiliary part types whose text belongs in a full export but must NOT steer
-// the topic-naming / summary prompt — error dumps and raw translations would
-// pollute the generated title.
+// Tool inputs, error dumps and translations should not steer the generated title.
 const NAMING_EXCLUDED_PART_TYPES = new Set<CherryMessagePart['type']>(['data-error', 'data-translation'])
 
-function collectText(message: ExportableMessage, excludedTypes?: ReadonlySet<CherryMessagePart['type']>): string {
+function collectText(message: ExportableMessage, forNaming = false): string {
   return getParts(message)
-    .filter((part) => !excludedTypes?.has(part.type))
+    .filter((part) => !forNaming || (!isToolUIPart(part) && !NAMING_EXCLUDED_PART_TYPES.has(part.type)))
     .map(getRenderableTextContent)
     .filter((t) => t.trim().length > 0)
     .join('\n\n')
@@ -74,15 +74,8 @@ function collectText(message: ExportableMessage, excludedTypes?: ReadonlySet<Che
 
 export const getMainTextContent = (message: ExportableMessage): string => collectText(message)
 
-/**
- * Clean plain text for paths that want the answer only — topic-naming / summary
- * prompts and copy-to-clipboard. Same as `getMainTextContent` but drops
- * `data-error` / `data-translation` parts, so error dumps and translations don't
- * reach the naming model or the clipboard. Full-fidelity **export** keeps
- * `getMainTextContent` (both kinds included).
- */
-export const getNamingTextContent = (message: ExportableMessage): string =>
-  collectText(message, NAMING_EXCLUDED_PART_TYPES)
+/** Answer text for topic naming and summaries, without tool parts, errors or translations. */
+export const getNamingTextContent = (message: ExportableMessage): string => collectText(message, true)
 
 export const getThinkingContent = (message: ExportableMessage): string => {
   return getParts(message)

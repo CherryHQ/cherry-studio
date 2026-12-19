@@ -401,6 +401,27 @@ describe('serializeMessagesWithImages', () => {
     expect(content).toContain(`![shot one.png](data:image/png;base64,${PNG_1PX_RAW})`)
   })
 
+  it('keeps an Agent Inline UI result between images and the rest of the reply', async () => {
+    const message = view(
+      [
+        imageFilePart(PNG_1PX, 'entry-a', 'chart.png'),
+        {
+          type: 'dynamic-tool',
+          toolName: 'mcp__cherry_tools__render_ui',
+          toolCallId: 'chart-status',
+          state: 'output-available',
+          input: { elements: [{ id: 'status', type: 'Badge', props: { label: 'On track' } }] },
+          output: {}
+        },
+        { type: 'text', text: 'Next steps' }
+      ],
+      'assistant'
+    )
+    const { refs } = await collectExportableImages([message])
+    const { overrides } = await serializeMessagesWithImages([message], 'embed', refs)
+    expect(overrides.get(message.id)).toBe(`![chart.png](${PNG_1PX})\n\nOn track\n\nNext steps`)
+  })
+
   it('embeds two images from one message, both as data URIs (AC1)', async () => {
     const GIF_1PX_RAW = GIF_1PX.slice('data:image/gif;base64,'.length)
     const message = view([
