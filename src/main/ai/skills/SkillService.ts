@@ -269,6 +269,7 @@ export class SkillService {
       readonly sourceDir: string
       readonly sourceUrl: string | null
       readonly namespace?: string | null
+      readonly fallbackName?: string
       readonly existingSkillId?: string | null
       readonly matchByProvenance?: boolean
     }>,
@@ -390,7 +391,9 @@ export class SkillService {
         }
 
         await this.normalizeSkillMdCasing(skill.sourceDir)
-        const metadata = await parseSkillMetadata(skill.sourceDir, skill.folderName, 'skills')
+        const metadata = await parseSkillMetadata(skill.sourceDir, skill.folderName, 'skills', {
+          fallbackName: skill.fallbackName
+        })
         const contentHash = await this.installer.computeContentHash(skill.sourceDir)
 
         plan.push({ skill, componentKey, normalizedRelativeDir, existing, destFolderName, metadata, contentHash })

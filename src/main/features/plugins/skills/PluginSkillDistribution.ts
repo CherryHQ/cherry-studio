@@ -146,7 +146,9 @@ export async function installSkillFromZip(
     await extractZip(canonicalZipPath, tempDir)
     const skillDir = await resolveSkillDirectory(tempDir, null, null)
     await assertSkillDirectoryWithinLimits(skillDir)
-    const meta = await parseSkillMetadata(skillDir, path.basename(skillDir), 'skills')
+    // Extraction roots are random. Use the archive stem as a label, never as a filesystem component.
+    const rootName = skillDir === (await fs.promises.realpath(tempDir)) ? path.parse(canonicalZipPath).name : undefined
+    const meta = await parseSkillMetadata(skillDir, path.basename(skillDir), 'skills', { fallbackName: rootName })
     const pluginId = deriveDeterministicPluginId('skill-zip', canonicalZipPath, meta.name)
     const packageRoot = await stageSingleSkillTree(skillDir, stagingRoot)
 
@@ -158,6 +160,7 @@ export async function installSkillFromZip(
         packageRoot,
         fallbackName: meta.name
       },
+      ...(rootName && { skillOverrides: new Map([['.', { fallbackName: rootName }]]) }),
       pluginIdOverride: pluginId,
       displayNameOverride: meta.name,
       parseMode: 'skills-only',
