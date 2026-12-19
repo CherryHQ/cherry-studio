@@ -648,8 +648,11 @@ describe('Modal A / Modal B handoffs and skill URL detection', () => {
     await user.click(preview)
 
     const error = await screen.findByText(/built-in MCP preset that only supports the HTTP/)
-    const [message, ...diagnostics] = error.textContent.split('\n')
-    expect(message).toContain(i18next.t('settings.mcp.addServer.importFrom.invalid'))
+    const diagnostics = error.textContent.split('\n')
+    // The JSON parses, so only the semantic diagnostics are shown — the
+    // JSON-format prompt is reserved for malformed input (see the
+    // 'mcp.json via …' cases below).
+    expect(error).not.toHaveTextContent(i18next.t('settings.mcp.addServer.importFrom.invalid'))
     expect(diagnostics.map((line) => line.split(':')[0])).toEqual(aliases.map((alias) => `mcpServers.${alias}`))
     expect(onHandoffMcpJson).not.toHaveBeenCalled()
     expect(onOpenChange).not.toHaveBeenCalledWith(false)

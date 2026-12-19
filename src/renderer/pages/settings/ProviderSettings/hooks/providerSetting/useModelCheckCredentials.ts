@@ -228,8 +228,13 @@ export function useModelCheckCredentials(providerId: string): ModelCheckCredenti
 
   useEffect(() => {
     if (!hasPendingSync) return
+    // The owner of credential invalidation clears persistent summaries itself
+    // rather than relying on a consumer effect to notice the version bump:
+    // a credential change must never leave evidence collected under the old
+    // set able to disable a model in the selector.
+    cherryInAvailabilityService.clearForProvider(providerId)
     setCredentialChangeVersion((current) => current + 1)
-  }, [hasPendingSync, inputApiKey])
+  }, [hasPendingSync, inputApiKey, providerId])
 
   useEffect(() => {
     if (previousCredentialFingerprintRef.current === credentialFingerprint) return
@@ -244,8 +249,14 @@ export function useModelCheckCredentials(providerId: string): ModelCheckCredenti
       return
     }
 
+    // Clear persistent summaries synchronously with the version bump so the
+    // invalidation does not depend on a consumer effect observing the bump
+    // (e.g. a key added via the key-list drawer or OAuth while the batch
+    // hook is mid-teardown). Preparation-time discovery above covers the
+    // cases where this effect deliberately stays silent.
+    cherryInAvailabilityService.clearForProvider(providerId)
     setCredentialChangeVersion((current) => current + 1)
-  }, [credentialFingerprint])
+  }, [credentialFingerprint, providerId])
 
   return useMemo(
     () => ({

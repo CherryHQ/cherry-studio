@@ -133,6 +133,40 @@ describe('useModelCheckCredentials', () => {
     await waitFor(() => expect(result.current.credentialChangeVersion).toBe(2))
   })
 
+  it('clears prior summaries when the rendered credential set changes', async () => {
+    // A key added through the key-list drawer/OAuth updates the rendered list
+    // outside any preparation. The credential owner itself must clear
+    // persistent summaries synchronously with the change bump — consumers
+    // must not be able to resurrect evidence collected before the key existed
+    // by missing the bump.
+    const model = {
+      id: 'cherryin::model-x',
+      providerId: 'cherryin',
+      apiModelId: 'model-x',
+      name: 'Model X',
+      capabilities: [],
+      supportsStreaming: true,
+      isEnabled: true,
+      isHidden: false
+    } as unknown as Model
+    cherryInAvailabilityService.write({
+      modelId: model.id,
+      providerId: 'cherryin',
+      kind: 'failed',
+      checkedAt: 1,
+      fingerprint: cherryInAvailabilityService.createModelFingerprint(model),
+      errorText: 'model unavailable'
+    })
+    const { result, rerender } = renderHook(() => useModelCheckCredentials('cherryin'))
+
+    apiKeyEntries = [...apiKeyEntries, { id: 'key-3', key: 'sk-added', label: 'Added', isEnabled: true }]
+    rerender()
+
+    await waitFor(() => expect(result.current.credentialChangeVersion).toBe(1))
+    expect(cherryInAvailabilityService.read(model.id)).toBeUndefined()
+    expect(result.current.credentialDiscoveryVersion).toBe(0)
+  })
+
   it('invalidates every pending credential draft edit', async () => {
     const { result, rerender } = renderHook(() => useModelCheckCredentials('openai'))
 
