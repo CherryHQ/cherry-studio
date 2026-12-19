@@ -1297,7 +1297,12 @@ export class AgentService {
    * operation. Sessions archived on their own stay independently restorable.
    */
   restoreAgent(id: string): AgentEntity {
-    const { agent, restoredSessionIds } = application.get('DbService').withWriteTx((tx) => this.restoreAgentTx(tx, id))
+    const { agent, restoredSessionIds, clearedLocalModelSessionIds } = application
+      .get('DbService')
+      .withWriteTx((tx) => this.restoreAgentTx(tx, id))
+    if (clearedLocalModelSessionIds.length > 0) {
+      agentSessionService.notifyReadModelChange(clearedLocalModelSessionIds, 'projection')
+    }
     agentSessionService.notifyReadModelChange(restoredSessionIds, 'membership')
     this.notifyReadModelChange([id], 'membership')
     return agent
@@ -1307,7 +1312,7 @@ export class AgentService {
     tx: DbOrTx,
     id: string,
     launchSettings?: LocalAgentLaunchSettings & { encryptedEnv?: string | null }
-  ): { agent: AgentEntity; restoredSessionIds: string[] } {
+  ): { agent: AgentEntity; restoredSessionIds: string[]; clearedLocalModelSessionIds: string[] } {
     const [target] = tx
       .select({
         deletedAt: agentsTable.deletedAt,
@@ -1321,12 +1326,22 @@ export class AgentService {
     if (!target || target.deletedAt === null) throw DataApiErrorFactory.notFound('Agent', id)
 
     const restoreData: Partial<AgentRow> = { deletedAt: null }
+    let clearedLocalModelSessionIds: string[] = []
     if (launchSettings) {
       const runtime = agentProviderService.getProjectionsTx(tx, [id]).get(id)
-      if (target.type !== 'local' || !runtime || runtime.presetId !== undefined) {
-        throw DataApiErrorFactory.invalidOperation('restore agent', 'Only custom ACP launch settings can be changed')
+      if (target.type !== 'local' || !runtime) {
+        throw DataApiErrorFactory.invalidOperation('restore agent', 'Only local agent launch settings can be changed')
       }
-      agentProviderService.setBindingTx(tx, id, { ...launchSettings, enabled: true })
+      const next = agentProviderService.setBindingTx(tx, id, {
+        executableOverride: undefined,
+        ...launchSettings,
+        enabled: true
+      })
+      if (runtime.executableOverride !== next.executableOverride) {
+        clearedLocalModelSessionIds = agentSessionService.clearLocalModelsForAgentTx(tx, id)
+      } else if (runtime.providerId !== next.providerId) {
+        clearedLocalModelSessionIds = agentSessionService.clearLocalModelsForAgentTx(tx, id, 'native')
+      }
       restoreData.updatedAt = Math.max(Date.now(), target.updatedAt + 1)
     }
     const restoredSessionIds = agentSessionService.restoreTrashedWithAgentTx(tx, id, target.deletedAt)
@@ -1351,7 +1366,7 @@ export class AgentService {
       row.type === 'local' ? agentProviderService.getProjectionsTx(database, [id]).get(id) : undefined
     )
     logger.info('Restored agent', { id })
-    return { agent, restoredSessionIds }
+    return { agent, restoredSessionIds, clearedLocalModelSessionIds }
   }
 
   purgeExpiredTx(tx: DbOrTx, cutoffMs: number, limit: number): AgentPurgeImpact {

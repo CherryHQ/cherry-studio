@@ -23,6 +23,7 @@ import { readModelProfile, type CliModelBinding, type CliModelProfile } from './
 import { getClaudeSdkFallback, type InstalledBinary, selectAvailableInstallation } from './installedCli'
 import { bindLaunchModel } from './launchBinding'
 import { resolveRequiredRuntime } from './runtimeDependency'
+import { resolveUpdatedWindowsAppsExecutable } from './windowsAppsExecutable'
 
 type LaunchPurpose = 'session' | 'chat' | 'models' | 'account' | 'terminal-account' | 'cli'
 
@@ -149,12 +150,24 @@ export async function resolveCliProgram(
   const useInstalledTerminal = terminal && (definition?.terminalCli || definition?.terminalUsesInstalledCli)
   const override = useTerminalOnPath ? preset?.executable : useInstalledTerminal ? undefined : config.executableOverride
   if (override) {
-    const executable = path.isAbsolute(override)
-      ? override
-      : await findExecutableInEnv(override, { env: lookupEnv, signal })
+    const isAbsoluteOverride = path.isAbsolute(override) || (isWin && path.win32.isAbsolute(override))
+    let executable = isAbsoluteOverride ? override : await findExecutableInEnv(override, { env: lookupEnv, signal })
     if (!executable) throw new Error('Local agent executable was not found')
-    if (!(await fs.stat(executable)).isFile()) throw new Error('Local agent executable is not a file')
-    await fs.access(executable, process.platform === 'win32' ? constants.F_OK : constants.X_OK)
+    let stats: Awaited<ReturnType<typeof fs.stat>>
+    try {
+      stats = await fs.stat(executable)
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException | undefined)?.code
+      const updated =
+        isAbsoluteOverride && (code === 'ENOENT' || code === 'ENOTDIR')
+          ? await resolveUpdatedWindowsAppsExecutable(executable)
+          : undefined
+      if (!updated) throw error
+      executable = updated
+      stats = await fs.stat(executable)
+    }
+    if (!stats.isFile()) throw new Error('Local agent executable is not a file')
+    await fs.access(executable, isWin ? constants.F_OK : constants.X_OK)
     const root = application.getPath('feature.binary.data')
     installation = {
       componentId: preset?.executable ?? policy?.componentId ?? override,

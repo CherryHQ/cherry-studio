@@ -617,7 +617,10 @@ export const aiRequestSchemas = {
     input: z.strictObject({ sessionId: z.string().min(1), active: z.boolean() }),
     output: z.void()
   }),
-  'ai.local_agents.detect': defineRoute({ input: z.object({}), output: z.custom<LocalAgentDetection[]>() }),
+  'ai.local_agents.detect': defineRoute({
+    input: z.object({ reconcileOverrides: z.boolean().optional() }),
+    output: z.custom<LocalAgentDetection[]>()
+  }),
   'ai.local_agents.web_start': defineRoute({
     input: localAgentRequestConfigSchema,
     output: z.custom<ManagedToolStatusState>()
