@@ -1,8 +1,9 @@
 import { application } from '@application'
+import { GEN_UI_TOOL_NAME } from '@cherrystudio/gen-ui-protocol'
 import { builtinPluginService } from '@data/services/BuiltinPluginService'
 import { mcpToolService } from '@data/services/McpToolService'
 import { getAgentConfigToolKind } from '@shared/ai/agentConfigToolKind'
-import { CHERRY_MCP_SERVER, buildRawMcpToolName, isAgentMcpGroupDisabled } from '@shared/ai/tools/cherryToolIdentity'
+import { CHERRY_MCP_SERVER, buildRawMcpToolName, isAgentMcpToolDisabled } from '@shared/ai/tools/cherryToolIdentity'
 
 import { collaborationPlugin, AGENT_LIST_TOOL_NAME } from './builtin/agentCollaboration/plugin'
 import { managementPlugin } from './builtin/agentManagement/plugin'
@@ -156,7 +157,7 @@ type ToolPreset = {
   autoApprove: boolean
   owner: string
   interactiveOnly: boolean
-  plugins: readonly BuiltinPlugin[]
+  componentKeys: ReadonlyMap<string, string>
 }
 const defaults = new Map<string, ToolPreset>()
 export const builtinToolDefaults: ReadonlyMap<string, ToolPreset> = defaults
@@ -182,17 +183,10 @@ for (const plugin of builtinAgentPlugins) {
         autoApprove,
         owner,
         interactiveOnly,
-        plugins: [...(previous?.plugins ?? []), plugin]
+        componentKeys: new Map(previous?.componentKeys).set(plugin.id, endpoint.key)
       })
     }
   }
-}
-
-// Persist the declaration slot, so changing a transport name never invalidates user choices.
-export function builtinServerKey(id: string, server: string) {
-  const key = builtinAgentPlugins.find((plugin) => plugin.id === id)?.mcpServers.find((mcp) => mcp.name === server)?.key
-  if (!key) throw new Error('Unknown built-in component ' + id + '/' + server)
-  return key
 }
 
 export function initializeBuiltinPlugins(ids: readonly string[]) {
@@ -214,28 +208,26 @@ export function isSkillDisabled(id: string, name: string) {
 }
 
 // Shared endpoints can use one plugin's approval choice and another's enable switch.
-export function pluginToolSettings(id: string, server: string, name: string) {
-  const preset = builtinToolDefaults.get(server + '/' + name)
-  const owner = preset?.owner ?? id
-  const settings = builtinPluginService.get(id).components.tools?.[builtinServerKey(id, server)]?.[name]
-  const approval =
-    owner === id
-      ? settings
-      : builtinPluginService.get(owner).components.tools?.[builtinServerKey(owner, server)]?.[name]
+export function pluginToolSettings(id: string, preset: ToolPreset) {
+  const read = (pluginId: string) => {
+    const key = preset.componentKeys.get(pluginId)!
+    return builtinPluginService.get(pluginId).components.tools?.[key]?.[preset.toolName]
+  }
+  const settings = read(id)
+  const approval = preset.owner === id ? settings : read(preset.owner)
   return mcpToolService.resolve({ enabled: settings?.enabled, autoApprove: approval?.autoApprove }, preset)
 }
 
-function allowsComponent(id: string, server: string, name: string, settings = pluginToolSettings(id, server, name)) {
-  return (
-    !builtinPluginService.get(id).components.disabledServers?.includes(builtinServerKey(id, server)) && settings.enabled
-  )
+function allowsComponent(id: string, key: string, name: string) {
+  const { disabledServers, tools } = builtinPluginService.get(id).components
+  return !disabledServers?.includes(key) && mcpToolService.resolve(tools?.[key]?.[name]).enabled
 }
 
 export function isPluginToolEnabled(plugin: PluginWithMcp, tool: string) {
   return (
     isBuiltinEnabled(plugin.id) &&
     plugin.mcpServers.some(
-      (mcp) => mcp.tools.some((name) => name === tool) && allowsComponent(plugin.id, mcp.name, tool)
+      (mcp) => mcp.tools.some((name) => name === tool) && allowsComponent(plugin.id, mcp.key, tool)
     )
   )
 }
@@ -245,11 +237,8 @@ export function builtinToolAccess(server: string, name: string) {
   const key = server + '/' + name
   const preset = builtinToolDefaults.get(key)
   if (!preset) return undefined
-  const settings = pluginToolSettings(preset.owner, server, name)
-  const enabled = preset.plugins.some((plugin) => {
-    if (!isBuiltinEnabled(plugin.id)) return false
-    return allowsComponent(plugin.id, server, name, plugin.id === preset.owner ? settings : undefined)
-  })
+  const settings = pluginToolSettings(preset.owner, preset)
+  const enabled = [...preset.componentKeys].some(([id, key]) => isBuiltinEnabled(id) && allowsComponent(id, key, name))
   return { enabled, autoApprove: settings.autoApprove, interactiveOnly: preset.interactiveOnly }
 }
 
@@ -287,15 +276,14 @@ export function builtinSkillOwner(skill: { source: string; folderName: string; n
 
 type DisabledTools = readonly string[] | null | undefined
 
-export function allowsMcpTool(mcp: { name: string }, tool: string, disabled: DisabledTools) {
-  const owner = builtinToolDefaults
-    .get(mcp.name + '/' + tool)
-    ?.plugins.find((plugin) => plugin.mcpServers.some((endpoint) => endpoint === mcp))
-  if (owner && !allowsComponent(owner.id, mcp.name, tool)) return false
-  const server = `mcp__${mcp.name.replaceAll('-', '_')}`
-  const rules = ['mcp__*', server, `${server}__*`, `${server}__${tool}`]
-  if (disabled?.length && isAgentMcpGroupDisabled(buildRawMcpToolName(mcp.name, tool), disabled)) return false
-  return !disabled?.some((rule) => rules.includes(rule.replaceAll('-', '_')))
+export function allowsMcpTool(
+  plugin: BuiltinPlugin,
+  mcp: { name: string; key: string },
+  tool: string,
+  disabled: DisabledTools
+) {
+  if (!allowsComponent(plugin.id, mcp.key, tool)) return false
+  return !disabled?.length || !isAgentMcpToolDisabled(buildRawMcpToolName(mcp.name, tool), disabled)
 }
 
 export function allowsServerPlugin(
@@ -303,7 +291,7 @@ export function allowsServerPlugin(
   mcp: (typeof serverPlugins)[number]['mcpServers'][number],
   disabled: DisabledTools
 ) {
-  return isBuiltinEnabled(plugin.id) && mcp.tools.some((tool) => allowsMcpTool(mcp, tool, disabled))
+  return isBuiltinEnabled(plugin.id) && mcp.tools.some((tool) => allowsMcpTool(plugin, mcp, tool, disabled))
 }
 
 export function allowsBuiltinSkill(skill: Parameters<typeof builtinSkillOwner>[0], disabled: DisabledTools) {
@@ -312,58 +300,63 @@ export function allowsBuiltinSkill(skill: Parameters<typeof builtinSkillOwner>[0
   // Office editing works independently of the document reader.
   if (!owner || owner === office || !owner.mcpServers.length) return true
   if ('group' in owner)
-    return !disabled?.includes(owner.group) && owner.mcpServers.some((mcp) => allowsMcpTool(mcp, 'js', disabled))
-  return owner.mcpServers.some((mcp) => mcp.tools.some((tool) => allowsMcpTool(mcp, tool, disabled)))
+    return !disabled?.includes(owner.group) && owner.mcpServers.some((mcp) => allowsMcpTool(owner, mcp, 'js', disabled))
+  return owner.mcpServers.some((mcp) => mcp.tools.some((tool) => allowsMcpTool(owner, mcp, tool, disabled)))
 }
 
-export function sessionMcpPlugins(disabled?: DisabledTools, genUiEnabled = false, hasRecipients = false) {
-  return sessionPlugins.flatMap((plugin) => {
-    if (plugin === notificationsPlugin && !hasRecipients) return []
-    if (plugin === genUiPlugin ? !genUiEnabled : !isBuiltinEnabled(plugin.id)) return []
-    return plugin.mcpServers.flatMap((mcp) =>
-      'register' in mcp && mcp.tools.some((tool) => allowsMcpTool(mcp, tool, disabled)) ? [{ plugin, mcp }] : []
-    )
-  })
+type CherryMcpOptions = {
+  disabledTools?: DisabledTools
+  genUiEnabled?: boolean
+  resourceCreateEnabled?: boolean
+  selfConfigEnabled?: boolean
 }
 
-export function enabledCherryToolPlugins(disabled?: DisabledTools, hasKnowledgeAccess = true) {
-  return cherryToolPlugins.flatMap((plugin) => {
-    if ((plugin === knowledgePlugin && !hasKnowledgeAccess) || !isBuiltinEnabled(plugin.id)) return []
-    return plugin.mcpServers.flatMap((mcp) =>
-      mcp.tools.some((tool) => allowsMcpTool(mcp, tool, disabled)) ? [{ plugin, mcp }] : []
-    )
-  })
+export function allowsCherryTool(name: string, options: CherryMcpOptions) {
+  if (name === GEN_UI_TOOL_NAME) return !!options.genUiEnabled
+  const kind = getAgentConfigToolKind(CHERRY_MCP_SERVER.CHERRY_TOOLS, name)
+  return !kind || !!(kind === 'self_update' ? options.selfConfigEnabled : options.resourceCreateEnabled)
 }
 
-export function resolveCherryMcp(
-  options: {
-    disabledTools?: DisabledTools
-    genUiEnabled?: boolean
-    resourceCreateEnabled?: boolean
-    selfConfigEnabled?: boolean
-  },
-  hasKnowledgeAccess: boolean,
-  hasRecipients: boolean
-) {
-  const { disabledTools } = options
-  const contributions = [
-    ...sessionMcpPlugins(disabledTools, options.genUiEnabled, hasRecipients),
-    ...enabledCherryToolPlugins(disabledTools, hasKnowledgeAccess)
-  ]
+export function resolveCherryMcp(options: CherryMcpOptions, hasKnowledgeAccess: boolean, hasRecipients: boolean) {
   const instructions: string[] = []
   const tools: Record<string, string[]> = {}
-  for (const { plugin, mcp } of contributions) {
-    const names = mcp.tools.filter((name) => {
-      if (!allowsMcpTool(mcp, name, disabledTools)) return false
-      const kind = getAgentConfigToolKind(mcp.name, name)
-      return !kind || (kind === 'self_update' ? options.selfConfigEnabled : options.resourceCreateEnabled)
-    })
-    if (!names.length) continue
-    tools[plugin.id + '/' + mcp.key] = names
-    if (!('instructions' in mcp)) continue
-    const text =
-      typeof mcp.instructions === 'string' ? mcp.instructions : mcp.instructions((name) => names.includes(name))
-    if (text) instructions.push(text)
+  type SessionMcp = Extract<(typeof sessionPlugins)[number]['mcpServers'][number], { register: string }>
+  type CherryMcp = (typeof cherryToolPlugins)[number]['mcpServers'][number]
+  const sessionProviders = new Set<SessionMcp['register']>()
+  const providers: CherryMcp['register'][] = []
+
+  function collect(plugin: BuiltinPlugin, mcp: SessionMcp | CherryMcp, keepForDiscovery = false) {
+    const enabled = mcp.tools.filter((name) => allowsComponent(plugin.id, mcp.key, name))
+    if (!enabled.length) return false
+    const names: string[] = enabled.filter(
+      (name) =>
+        allowsCherryTool(name, options) &&
+        !isAgentMcpToolDisabled(buildRawMcpToolName(mcp.name, name), options.disabledTools ?? [])
+    )
+    if (names.length) {
+      tools[plugin.id + '/' + mcp.key] = names
+      if ('instructions' in mcp) {
+        const text =
+          typeof mcp.instructions === 'string' ? mcp.instructions : mcp.instructions((name) => names.includes(name))
+        if (text) instructions.push(text)
+      }
+    }
+    return keepForDiscovery || names.length > 0
   }
-  return { tools, instructions: instructions.join('\n\n') || undefined }
+
+  for (const plugin of sessionPlugins) {
+    if (plugin === notificationsPlugin && !hasRecipients) continue
+    if (plugin === genUiPlugin ? !options.genUiEnabled : !isBuiltinEnabled(plugin.id)) continue
+    for (const mcp of plugin.mcpServers) {
+      if ('register' in mcp && collect(plugin, mcp)) sessionProviders.add(mcp.register)
+    }
+  }
+  for (const plugin of cherryToolPlugins) {
+    if ((plugin === knowledgePlugin && !hasKnowledgeAccess) || !isBuiltinEnabled(plugin.id)) continue
+    for (const mcp of plugin.mcpServers) {
+      // Preserve discovery of aliases even when the Agent excludes every tool from this provider.
+      if (collect(plugin, mcp, true)) providers.push(mcp.register)
+    }
+  }
+  return { tools, instructions: instructions.join('\n\n') || undefined, sessionProviders, providers }
 }

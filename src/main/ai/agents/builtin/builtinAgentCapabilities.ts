@@ -10,7 +10,6 @@
  * and keeping them in the type system means a new built-in Agent cannot widen its own reach through
  * a data file. `agent.json` stays the Agent's content (identity, instructions, skills).
  */
-import { GEN_UI_TOOL_NAME } from '@cherrystudio/gen-ui-protocol'
 import { type AssistantToolName, DEFAULT_ASSISTANT_TOOL_NAMES } from '@main/ai/toolApproval/assistantToolNames'
 import type { SandboxOverlay } from '@main/ai/toolApproval/sandboxPolicy'
 import { assistantFilesMcp } from '@main/services/plugins/builtin/assistantFiles/plugin'
@@ -19,6 +18,7 @@ import { mcpManagerMcp } from '@main/services/plugins/builtin/mcpManager/plugin'
 import { memoryMcp } from '@main/services/plugins/builtin/memory/plugin'
 import {
   builtinToolAccess,
+  allowsCherryTool,
   isAssistantToolEnabled,
   allowsServerPlugin,
   assistantFilesPlugin,
@@ -26,7 +26,6 @@ import {
   memoryPlugin,
   mcpManagerPlugin
 } from '@main/services/plugins/builtinAgentPlugins'
-import { getAgentConfigToolKind } from '@shared/ai/agentConfigToolKind'
 import { BROWSER_TOOL_GROUP } from '@shared/ai/browserTools'
 import { BUILTIN_AGENT_ROLE, type BuiltinAgentRole, isProtectedBuiltinAgentRole } from '@shared/ai/builtinAgent'
 import { COMPUTER_USE_TOOL_GROUP } from '@shared/ai/computerUseTools'
@@ -159,9 +158,7 @@ export function resolveAgentMcpToolExposure(
         return isAssistantToolEnabled(name) && (hostTools?.some((tool) => tool === name) ?? false)
       if (server !== CHERRY_MCP_SERVER.CHERRY_TOOLS) return false
       if (builtinToolAccess(server, name)?.enabled === false) return false
-      if (name === GEN_UI_TOOL_NAME) return genUiEnabled
-      const kind = getAgentConfigToolKind(server, name)
-      return kind === 'self_update' ? selfConfigEnabled : !kind || resourceCreateEnabled
+      return allowsCherryTool(name, { genUiEnabled, selfConfigEnabled, resourceCreateEnabled })
     }
   }
 }

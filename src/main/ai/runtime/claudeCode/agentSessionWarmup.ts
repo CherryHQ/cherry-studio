@@ -133,6 +133,7 @@ interface ConnectionMaterializationFacts {
   skills: string[]
   skillRoots: string[]
   notificationContext: AgentNotificationContext
+  builtinMcp: ReturnType<typeof builtinMcpContext>['facts']
   compactionPercent?: number
   contextWindow: number | null
   maxOutputTokens: number | null
@@ -467,7 +468,7 @@ async function deriveConnectionConfigFromSnapshot(
       materialized?.promptModelName !== undefined
         ? materialized.promptModelName
         : resolvePromptModelName(uniqueModelId, agent),
-    builtinMcp: builtinMcpContext(agent, knowledgeBaseIds, notificationContext),
+    builtinMcp: materialized?.builtinMcp ?? builtinMcpContext(agent, knowledgeBaseIds, notificationContext).facts,
     builtinRole: agent.configuration?.builtin_role ?? null,
     bootstrapCompleted: agent.configuration?.bootstrap_completed ?? null,
     skills: [...skills].sort(),
@@ -562,6 +563,11 @@ export async function buildClaudeCodeQueryRequestForAgentSession(
   if (!uniqueModelId) return undefined
   const linkedChannelSnapshot = resolveLinkedNotifyChannel(session.id, agent.id)
   const notificationContext = resolveAgentNotificationContext(session.id, agent.id, linkedChannelSnapshot)
+  const builtinMcp = builtinMcpContext(
+    agent,
+    resolveKnowledgeBaseScope(agent.knowledgeBaseIds, selectedKnowledgeBaseIds),
+    notificationContext
+  )
   const mcpServerSnapshots = captureMcpServerSnapshots(agent.mcps)
 
   const { providerId, modelId } = parseUniqueModelId(uniqueModelId)
@@ -619,6 +625,7 @@ export async function buildClaudeCodeQueryRequestForAgentSession(
         mcpServerSnapshots,
         linkedChannelSnapshot,
         notificationContext,
+        builtinMcp,
         knowledgeBaseIds: selectedKnowledgeBaseIds,
         supportsImages: Array.isArray(model.capabilities) && isVisionModel(model),
         thinkingOptions:
@@ -650,6 +657,7 @@ export async function buildClaudeCodeQueryRequestForAgentSession(
       // Agent data is the first additional directory; the remaining entries are the skill scope.
       skillRoots: settings.additionalDirectories?.slice(1) ?? [],
       notificationContext,
+      builtinMcp: builtinMcp.facts,
       compactionPercent,
       contextWindow: contextWindow ?? null,
       maxOutputTokens: maxOutputTokens ?? null,

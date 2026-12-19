@@ -372,14 +372,20 @@ endpoint’s `promptTools` with sparse SQLite overrides before selecting tools.
 The user can opt in or out. Resetting the field restores the current preset.
 Agent data scope and unattended authorization are checked separately.
 
-MCP Settings and plugin details update `mcp_tool` through the tool access API.
-`McpToolService` resolves preset defaults and user choices by server ID and tool
-name. For external tools, discovery, direct calls and forwarded calls honor the
+`McpToolService` resolves the defaults and user choices in `mcp_tool` by
+server ID and tool name. For external tools, discovery, direct calls and
+forwarded calls honor the
 same saved IDs, legacy aliases and server wildcards. Bundled tools recheck plugin,
 server and tool availability before execution. Browser control applies to the
 automation surface. An external tool named `mcp__browser__click` follows its own
-server settings. The Agent's Knowledge Search switch covers search, list and
-read. Individual plugin switches remain independent.
+server settings.
+
+Agent restrictions apply to guidance, runtime tool selection and live calls.
+A global rule (`mcp__*`) covers all MCP servers. A server rule accepts
+`mcp__<server>` or `mcp__<server>__*`. Claude and Pi recognize the raw,
+underscore and function-call names of bundled tools. The Agent's Knowledge
+Search switch covers search, list and read. Individual plugin switches remain
+independent.
 
 Chat reads the resulting `toolSettings` through
 `useMessageLeafCapabilities`

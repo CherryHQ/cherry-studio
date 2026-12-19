@@ -11,6 +11,7 @@ import { isEditablePromptSection } from '@shared/ai/agentPromptSections'
 import type { AgentEntity } from '@shared/data/api/schemas/agents'
 import { AGENT_WORKSPACE_TYPE, type AgentWorkspaceType } from '@shared/data/api/schemas/agentWorkspaces'
 
+import type { BuiltinMcpContext } from '../agentMcpServers'
 import { buildPiAgentPrompt } from './piPrompt'
 import type { loadPiSdk } from './piSdk'
 
@@ -41,6 +42,7 @@ interface DurablePromptOptions {
   channelLinked: boolean
   /** The `chat.gen_ui.enabled` switch. */
   genUiEnabled?: boolean
+  builtin?: BuiltinMcpContext
   /** Normalized disabled tool IDs. */
   disabledTools: ReadonlySet<string>
   knowledgeBaseScope: readonly string[]
@@ -63,6 +65,7 @@ export async function buildDurablePrompt(pi: PiSdk, options: DurablePromptOption
     instructionsSlot: options.instructionsSlot,
     channelLinked: options.channelLinked,
     genUiEnabled: options.genUiEnabled,
+    builtin: options.builtin,
     toolSearchLoadsMcp: true,
     disabledTools: options.disabledTools,
     knowledgeBaseScope: options.knowledgeBaseScope,
@@ -74,7 +77,8 @@ export async function buildDurablePrompt(pi: PiSdk, options: DurablePromptOption
     options.mcpInstructions,
     !options.channelLinked &&
     capabilities.hostTools?.doctor &&
-    allowsServerPlugin(doctorPlugin, doctorMcp, [...options.disabledTools])
+    (options.builtin?.mounted.has(doctorMcp.name) ??
+      allowsServerPlugin(doctorPlugin, doctorMcp, [...options.disabledTools]))
       ? doctorMcp.instructions()
       : undefined
   ]

@@ -32,8 +32,8 @@ import {
   resolveCherryMcp
 } from '@main/services/plugins/builtinAgentPlugins'
 import { buildAgentSessionTopicId } from '@shared/ai/agentSessionTopic'
+import { CHERRY_MCP_SERVER, buildRawMcpToolName } from '@shared/ai/tools/cherryToolIdentity'
 import { type McpConnector, resolveMcpConnector } from '@shared/ai/tools/mcpConnector'
-import { CHERRY_MCP_SERVER } from '@shared/ai/tools/cherryToolIdentity'
 import type { AgentEntity } from '@shared/data/api/schemas/agents'
 import { type AgentSessionEntity, getSessionWorkingDirectory } from '@shared/data/api/schemas/agentSessions'
 import { AGENT_WORKSPACE_TYPE, type AgentSessionWorkspaceSource } from '@shared/data/api/schemas/agentWorkspaces'
@@ -68,6 +68,8 @@ export interface AgentNotificationContext {
   allowAnyOwnedChannel: boolean
 }
 
+export type BuiltinMcpContext = ReturnType<typeof builtinMcpContext>
+
 // Rebuild only for contributions visible to this session. Approval is read again on each call.
 export function builtinMcpContext(
   agent: AgentEntity,
@@ -82,10 +84,16 @@ export function builtinMcpContext(
     channelLinked,
     genUiEnabled: application.get('PreferenceService').get(genUiPlugin.preference)
   })
-  const context = resolveCherryMcp(
+  const cherry = resolveCherryMcp(
     { ...exposure, disabledTools: agent.disabledTools },
     resolveAgentCapabilities(agent).allKnowledgeBases || knowledgeBaseIds.length > 0,
     notification.channels.length > 0
+  )
+  const tools = { ...cherry.tools }
+  const visible = new Set(
+    Object.values(tools)
+      .flat()
+      .map((name) => buildRawMcpToolName(CHERRY_MCP_SERVER.CHERRY_TOOLS, name))
   )
   for (const plugin of builtinAgentPlugins) {
     if ('surface' in plugin && !automation[plugin.surface]) continue
@@ -94,13 +102,21 @@ export function builtinMcpContext(
         continue
       const names = server.tools.filter(
         (name) =>
-          allowsMcpTool(server, name, agent.disabledTools) &&
+          allowsMcpTool(plugin, server, name, agent.disabledTools) &&
           (server.name !== CHERRY_MCP_SERVER.ASSISTANT || exposure.hostTools?.some((tool) => tool === name))
       )
-      if (names.length) context.tools[plugin.id + '/' + server.key] = names
+      if (names.length) tools[plugin.id + '/' + server.key] = names
+      for (const name of names) visible.add(buildRawMcpToolName(server.name, name))
     }
   }
-  return context
+  return {
+    mounted,
+    notification,
+    exposure,
+    cherry,
+    facts: { tools, instructions: cherry.instructions },
+    allowsTool: (server: string, name: string) => visible.has(buildRawMcpToolName(server, name))
+  }
 }
 
 /** Build the complete MCP server set exposed by an agent session, independent of runtime transport. */
@@ -115,7 +131,8 @@ export function buildAgentMcpServers(
   notificationContext = resolveAgentNotificationContext(session.id, agent.id, linkedChannelSnapshot),
   effectiveModelId?: UniqueModelId | null,
   contextId?: string,
-  resolvedGuidance?: string
+  resolvedGuidance?: string,
+  builtin?: BuiltinMcpContext
 ): Record<string, AgentMcpServer> {
   const workingDirectory = getSessionWorkingDirectory(session)
   const modelId = effectiveModelId ?? session.model ?? agent.model ?? undefined
@@ -131,10 +148,12 @@ export function buildAgentMcpServers(
   const servers: Record<string, AgentMcpServer> = {}
   const channelLinked =
     linkedChannelSnapshot === undefined ? notificationContext.sourceChannel !== null : linkedChannelSnapshot !== null
-  const { hostTools, resourceCreateEnabled, selfConfigEnabled, genUiEnabled } = resolveAgentMcpToolExposure(agent, {
-    channelLinked,
-    genUiEnabled: application.get('PreferenceService').get(genUiPlugin.preference)
-  })
+  const { hostTools, resourceCreateEnabled, selfConfigEnabled, genUiEnabled } =
+    builtin?.exposure ??
+    resolveAgentMcpToolExposure(agent, {
+      channelLinked,
+      genUiEnabled: application.get('PreferenceService').get(genUiPlugin.preference)
+    })
 
   const mountedMcpServerIds = new Map<string, string>()
   for (const mcpId of agent.mcps ?? []) {
@@ -188,6 +207,7 @@ export function buildAgentMcpServers(
       createCherryToolsServer({
         channelLinked,
         resolvedGuidance,
+        resolvedMcp: builtin?.cherry,
         disabledTools: agent.disabledTools,
         agentId: agent.id,
         agentDataPath,

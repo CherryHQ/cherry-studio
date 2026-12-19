@@ -62,6 +62,23 @@ describe('resolvePiToolCallForm', () => {
     expect(isPiToolDisabled(new Set(), cherryName, cherryTool)).toBe(false)
   })
 
+  it.each([
+    'mcp__*',
+    'mcp__cherry-tools',
+    'mcp__cherry_tools__*',
+    'mcp__cherryTools__*',
+    'mcp__cherry-tools__*',
+    'mcp__cherryTools__webSearch'
+  ])('removes %s from Pi discovery and call guidance', (rule) => {
+    const tool = { serverName: 'cherry-tools', name: 'web_search' }
+    const wire = buildPiMcpToolName(tool.serverName, tool.name)
+    const disabled = resolvePiDisabledTools([rule], new Map([[wire, tool]]))
+    expect(isPiToolDisabled(disabled, wire, tool)).toBe(true)
+    const form = resolvePiToolCallForm(disabled, { toolSearchLoadsMcp: true, allowsTool: () => true })
+    expect(form?.referenceTool(tool.serverName, tool.name)).toBeUndefined()
+    expect(isPiToolDisabled(disabled, 'bash')).toBe(false)
+  })
+
   it('keeps Manage Knowledge controlled by its own switch', () => {
     const name = 'kb_manage'
     const tool = { serverName: 'cherry-tools', name }

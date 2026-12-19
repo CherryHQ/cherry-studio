@@ -30,6 +30,9 @@ settings and runtime filtering use that key regardless of array order. Keep
 workflows in skills and parameter details in tool descriptions. Use the
 `instructions` callback for behavior that depends on a particular tool.
 It receives a predicate over the tools available in the current session.
+The connection builder captures the component keys, tool names and provider
+selection together. Mounting, prompts and connection reuse consume that result.
+Execution rechecks current settings and resource access.
 
 The plugin owns the settings for its contribution to a shared MCP server.
 For example, disabling Knowledge Base on `cherry-tools` leaves Web Search available.

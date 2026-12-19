@@ -205,12 +205,15 @@ describe('adjustAllowedToolsForMcp', () => {
     expect(allowed).toContain('mcp__cherry-tools__web_search')
   })
 
-  it.each(['mcp__cherry-tools', 'mcp__cherry-tools__*'])('removes server-wide disabled tools for %s', (rule) => {
-    const allowed = adjustAllowedToolsForMcp(WITHOUT_HOST_TOOLS, [rule])
+  it.each(['mcp__cherry-tools', 'mcp__cherry-tools__*', 'mcp__cherry_tools__*'])(
+    'removes server-wide disabled tools for %s',
+    (rule) => {
+      const allowed = adjustAllowedToolsForMcp(WITHOUT_HOST_TOOLS, [rule])
 
-    expect(allowed.some((toolName) => toolName.startsWith('mcp__cherry-tools__'))).toBe(false)
-    expect(allowed).toContain('mcp__agent-memory__memory')
-  })
+      expect(allowed.some((toolName) => toolName.startsWith('mcp__cherry-tools__'))).toBe(false)
+      expect(allowed).toContain('mcp__agent-memory__memory')
+    }
+  )
 
   it('removes every MCP auto-approval for the global disabled rule', () => {
     expect(adjustAllowedToolsForMcp(WITH_HOST_TOOLS, ['mcp__*'])).toEqual([])

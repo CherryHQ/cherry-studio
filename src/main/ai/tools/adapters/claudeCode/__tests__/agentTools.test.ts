@@ -45,6 +45,18 @@ function createDeferred<T>() {
 }
 
 describe('createClaudeAgentToolPolicySnapshot — live disabledTools', () => {
+  it.each(['mcp__cherry-tools__*', 'mcp__cherry_tools__web_search', 'mcp__cherryTools__webSearch'])(
+    'honors %s on a live connection',
+    async (rule) => {
+      const snapshot = await createClaudeAgentToolPolicySnapshot(makeAgent())
+      await snapshot.update(makeAgent([rule]))
+      expect(snapshot.isDisabled('mcp__cherry-tools__web_search')).toBe(true)
+      expect(snapshot.isDisabled('mcp__elsewhere__web_search')).toBe(false)
+      await snapshot.update(makeAgent())
+      expect(snapshot.isDisabled('mcp__cherry-tools__web_search')).toBe(false)
+    }
+  )
+
   beforeEach(() => {
     vi.clearAllMocks()
     mocks.findMcpServer.mockReturnValue({ id: 'mcp-1', name: 'server' })
