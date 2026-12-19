@@ -330,7 +330,96 @@ describe('MessageTokens', () => {
     expect(screen.getByText(expectedLocalTime)).toHaveAttribute('dateTime', message.createdAt)
   })
 
-  it('prioritizes exact input, output, and generation speed values', () => {
+  it('includes the initial wait in the footer and labels both rates in the preview', () => {
+    renderWithProvider(
+      createMessage('assistant', {
+        inputTokens: 5401,
+        outputTokens: 191,
+        providerPerformance: { measuredOutputTokens: 191, generationDurationMs: 291 },
+        runtimeTiming: { startedAt: 1000, completedAt: 7000, spans: [] }
+      })
+    )
+
+    const trigger = screen.getByRole('button', { name: '5.6K Tokens · 31.8 Tokens/s' })
+    expect(trigger).toHaveTextContent('31.8 Tokens/s')
+    openDetails()
+    expect(screen.getByTestId('message-metric-speed')).toHaveTextContent('Model generation TPS656.4 Tokens/s')
+    expect(screen.getByTestId('message-secondary-metrics')).toHaveTextContent('End-to-end throughput31.8 Tokens/s')
+  })
+
+  it('shows retry throughput alongside cumulative output and generation speed', () => {
+    renderWithProvider(
+      createMessage('assistant', {
+        inputTokens: 100,
+        outputTokens: 120,
+        priorAttemptOutputTokens: 100,
+        providerPerformance: { measuredOutputTokens: 120, generationDurationMs: 500 },
+        runtimeTiming: { startedAt: 10000, completedAt: 12000, spans: [] }
+      })
+    )
+    expect.soft(screen.getByRole('button')).toHaveAccessibleName('220 Tokens · 10 Tokens/s')
+    openDetails()
+    expect(screen.getByTestId('message-metric-output')).toHaveTextContent('120 Tokens')
+    expect(screen.getByTestId('message-metric-speed')).toHaveTextContent('240 Tokens/s')
+    expect(screen.getByTestId('message-secondary-metrics')).toHaveTextContent('End-to-end throughput10 Tokens/s')
+  })
+
+  it.each<[string, NonNullable<MessageListItem['stats']>, string]>([
+    [
+      'no measured retry output',
+      {
+        outputTokens: 100,
+        priorAttemptOutputTokens: 100,
+        runtimeTiming: { startedAt: 10000, completedAt: 12000, spans: [] }
+      },
+      '200 Tokens'
+    ],
+    ['missing completion', { outputTokens: 20, runtimeTiming: { startedAt: 1000, spans: [] } }, '120 Tokens'],
+    ['provider timing only', { outputTokens: 20 }, '120 Tokens'],
+    ['zero output', { outputTokens: 0, runtimeTiming: { startedAt: 1000, completedAt: 2000, spans: [] } }, '100 Tokens']
+  ])('keeps usage and billing without a footer rate for %s', (_, stats, label) => {
+    renderWithProvider(
+      createMessage('assistant', {
+        ...stats,
+        inputTokens: 100,
+        providerPerformance: { measuredOutputTokens: 20, generationDurationMs: 500 },
+        costs: [{ currency: 'USD', amount: 0.0123, computedRequestCount: 0, providerReportedRequestCount: 1 }]
+      })
+    )
+    expect(screen.getByRole('button', { name: label })).toBeVisible()
+    openDetails()
+    expect(getDetailsCard()).toHaveTextContent('Billed by provider')
+    expect(getDetailsCard()).not.toHaveTextContent('End-to-end throughput')
+  })
+
+  it('keeps the local agent total without using local output for throughput', () => {
+    renderWithProvider(
+      createMessage(
+        'assistant',
+        {
+          runtimeTiming: { startedAt: 1000, completedAt: 2000, spans: [] }
+        },
+        {
+          localTurnUsage: {
+            nativeSessionId: 'session-1',
+            model: null,
+            reportedAt: 2000,
+            correlation: 'gateway',
+            usage: { inputTokens: 100, outputTokens: 20, totalTokens: 120 }
+          }
+        }
+      ),
+      'agent-session'
+    )
+    expect(screen.getByRole('button', { name: '120 Tokens' })).toBeVisible()
+  })
+
+  it('hides the footer rate while pending even with legacy timing', () => {
+    renderWithProvider(createMessage('assistant', { outputTokens: 100, timeCompletionMs: 5000 }, { status: 'pending' }))
+    expect(screen.getByRole('button', { name: '100 Tokens' })).toBeVisible()
+  })
+
+  it('shows legacy end-to-end throughput in the footer and generation speed in details', () => {
     renderWithProvider(
       createMessage('assistant', {
         inputTokens: 100,
@@ -340,6 +429,7 @@ describe('MessageTokens', () => {
         timeCompletionMs: 14000
       })
     )
+    expect(screen.getByRole('button', { name: '200 Tokens · 7.1 Tokens/s' })).toBeVisible()
     openDetails()
 
     expect(screen.getByTestId('message-metric-input')).toHaveTextContent('Input100 Tokens')
