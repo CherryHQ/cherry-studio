@@ -203,7 +203,7 @@ function parseKbReadCitation(
 function documentKey(item: { baseId?: string; conceptId?: string }): string | undefined {
   if (!item.conceptId) return undefined
   // NUL separator: neither id can contain one, so the join is unambiguous.
-  return `${item.baseId ?? ''}\u0000${item.conceptId}`
+  return `${item.baseId ?? ''}\uE000${item.conceptId}`
 }
 
 /** Numeric value a lookup-result id can answer a bare `[N]` marker with. */
@@ -616,7 +616,12 @@ function hasUnresolvedMarker({ content, byMarker }: ResolvedCitationMarkers): bo
  * without inventing a second, conflicting sequence.
  */
 export function stripCitationMarkers(content: string): string {
-  return mapMarkdownOutsideCode(canonicalizeMarkers(content), (text) => text.replace(CITATION_MARKER_PATTERN, ''))
+  // A wrapper emptied by removal would leave a thematic break. Match a run of canonical markers with
+  // one space matcher per gap, and leave wrappers around words alone.
+  const wrapped = /(?<![^\s(])(\*{1,3}|_{1,3})[ \t]*(?:\[cite:[\w-]+\][ \t]*)+\1(?![^\s).,;:!?])/g
+  return mapMarkdownOutsideCode(canonicalizeMarkers(content), (text) =>
+    text.replace(wrapped, '').replace(CITATION_MARKER_PATTERN, '')
+  )
 }
 
 /**
