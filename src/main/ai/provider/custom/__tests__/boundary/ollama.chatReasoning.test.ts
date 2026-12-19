@@ -89,6 +89,20 @@ describe('Ollama chat boundary', () => {
     })
   })
 
+  it('streams DeepSeek Max without dropping the context window or downgrading effort', async () => {
+    const request = await captureWithFetch((fetch) =>
+      createOllamaWithImageModel({ baseURL: 'https://ollama.example/api', fetch })
+        .languageModel('deepseek-v4.1-flash:1214')
+        .doStream({
+          prompt: PROMPT,
+          providerOptions: { ollama: { think: 'max', options: { num_ctx: 1048576 } } }
+        })
+    )
+
+    expect(request.url).toBe('https://ollama.example/api/chat')
+    expect(request.body).toMatchObject({ think: 'max', options: { num_ctx: 1048576 }, stream: true })
+  })
+
   it('leaves thinking unset when no reasoning option is selected', async () => {
     const request = await captureWithFetch((fetch) =>
       createOllamaWithImageModel({ baseURL: 'https://ollama.example/api', fetch })
