@@ -1433,6 +1433,48 @@ describe('ModelService.list — registry enrichment', () => {
     expect(storedAfterRegistryUpdate).toEqual(storedBeforeRegistryUpdate)
   })
 
+  it.each(['openai-responses', 'anthropic-messages'] as const)(
+    'uses the Preview catalog route without rewriting a saved custom %s transport',
+    async (endpoint) => {
+      const id = 'LongCat-2.6-Flash-Preview'
+      await dbh.db.insert(userProviderTable).values({
+        ...providerRow('longcat', 'LongCat'),
+        defaultChatEndpoint: endpoint
+      })
+      await dbh.db.insert(userModelTable).values(modelRow('longcat', id))
+      resolveModelMock.mockReturnValue({
+        presetModel: {
+          id: 'longcat-2-6-flash-preview',
+          name: id,
+          inputModalities: ['text', 'image'],
+          maxOutputTokens: 262144,
+          reasoning: { controls: [{ kind: 'toggle' }] }
+        },
+        registryOverride: {
+          providerId: 'longcat',
+          modelId: 'longcat-2-6-flash-preview',
+          endpointTypes: ['openai-chat-completions']
+        },
+        reasoningProfile: OPENAI_CHAT_REASONING_PROFILE
+      })
+
+      const [implicit] = modelService.list({ providerId: 'longcat' })
+      expect(implicit).toMatchObject({
+        endpointTypes: ['openai-chat-completions'],
+        inputModalities: ['text', 'image'],
+        maxOutputTokens: 262144
+      })
+      expect(dbh.db.select().from(userModelTable).get()?.endpointTypes).toBeNull()
+
+      await dbh.db.update(userModelTable).set({ endpointTypes: [endpoint] })
+      const [explicit] = modelService.list({ providerId: 'longcat' })
+      expect(explicit.endpointTypes).toEqual([endpoint])
+      expect(explicit.inputModalities ?? []).not.toContain('image')
+      expect(explicit.maxOutputTokens).toBeUndefined()
+      expect(dbh.db.select().from(userModelTable).get()?.endpointTypes).toEqual([endpoint])
+    }
+  )
+
   it('preserves explicit custom description and modalities during registry enrichment', async () => {
     await dbh.db.insert(userProviderTable).values(providerRow('openai', 'OpenAI'))
     modelService.create([

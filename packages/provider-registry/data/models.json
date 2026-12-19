@@ -13702,11 +13702,11 @@
       }
     },
     {
-      "capabilities": ["function-call", "reasoning", "image-recognition", "video-recognition"],
+      "capabilities": ["function-call", "reasoning", "image-recognition"],
       "contextWindow": 1048576,
       "family": "longcat",
       "id": "longcat-2-6-flash-preview",
-      "inputModalities": ["text", "image", "video"],
+      "inputModalities": ["text", "image"],
       "maxOutputTokens": 262144,
       "metadata": {},
       "name": "LongCat-2.6-Flash-Preview",
@@ -26933,5 +26933,5 @@
       "ownedBy": "zhipu"
     }
   ],
-  "version": "2e8b7bb3e3ad0980"
+  "version": "7f2f1715d97cd369"
 }

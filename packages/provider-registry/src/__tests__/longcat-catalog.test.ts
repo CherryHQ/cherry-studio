@@ -8,17 +8,17 @@ const registry = createRegistry(bundledCatalog)
 
 describe('LongCat catalog', () => {
   it.each([
-    ['LongCat-2.5', 'longcat-2-5'],
-    ['LongCat-2.6-Flash-Preview', 'longcat-2-6-flash-preview']
-  ])('catalogs %s with the documented model capabilities and limits', (apiModelId, id) => {
+    { apiModelId: 'LongCat-2.5', id: 'longcat-2-5', inputModalities: ['text', 'image', 'video'] },
+    { apiModelId: 'LongCat-2.6-Flash-Preview', id: 'longcat-2-6-flash-preview', inputModalities: ['text', 'image'] }
+  ])('catalogs $apiModelId with the supported inputs and documented limits', ({ apiModelId, id, inputModalities }) => {
     expect(registry.findModel(apiModelId)).toMatchObject({
       id,
       ownedBy: 'meituan',
       contextWindow: 1_048_576,
       maxOutputTokens: 262_144,
-      inputModalities: ['text', 'image', 'video'],
+      inputModalities,
       outputModalities: ['text'],
-      capabilities: expect.arrayContaining(['function-call', 'reasoning', 'image-recognition', 'video-recognition']),
+      capabilities: expect.arrayContaining(['function-call', 'reasoning', 'image-recognition']),
       reasoning: { controls: [{ kind: 'toggle' }] }
     })
   })
@@ -36,14 +36,17 @@ describe('LongCat catalog', () => {
     })
   })
 
-  it('offers the preview on all three chat endpoints', () => {
-    expect(registry.findOverride('longcat', 'LongCat-2.6-Flash-Preview')).toMatchObject({
+  it('offers only Chat Completions for the preview without advertising video', () => {
+    const preview = registry.findModel('LongCat-2.6-Flash-Preview')
+    expect(preview?.capabilities).not.toContain('video-recognition')
+    expect(registry.findModel('LongCat-2.5')?.capabilities).toContain('video-recognition')
+    const offer = registry.findOverride('longcat', 'LongCat-2.6-Flash-Preview')
+    expect(offer).toMatchObject({
       apiModelId: 'LongCat-2.6-Flash-Preview',
-      endpointTypes: ['openai-chat-completions', 'anthropic-messages', 'openai-responses'],
-      capabilities: { remove: ['video-recognition'] },
-      inputModalities: ['text', 'image'],
+      endpointTypes: ['openai-chat-completions'],
       parameterSupport: { temperature: { supported: false } }
     })
+    expect(offer?.reasoningContracts).toBeUndefined()
   })
 
   it.each([

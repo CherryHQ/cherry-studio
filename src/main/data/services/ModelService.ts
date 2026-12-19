@@ -59,7 +59,7 @@ import type {
   RuntimeParameterSupport,
   RuntimeReasoning
 } from '@shared/data/types/model'
-import { createUniqueModelId, MODEL_CAPABILITY, ReasoningConfigSchema } from '@shared/data/types/model'
+import { createUniqueModelId, ENDPOINT_TYPE, MODEL_CAPABILITY, ReasoningConfigSchema } from '@shared/data/types/model'
 import { getRawModelId, projectModelParameterSupport } from '@shared/utils/model'
 import { isSupportedOpenRouterChatModel } from '@shared/utils/provider'
 
@@ -842,6 +842,12 @@ class ModelService {
         if (providerModel) {
           return { ...applyStoredModelState(applyStoredPresetDeltas(providerModel, row), row), presetModelId: null }
         }
+        const isLongCatPreview =
+          registryOverride?.providerId === 'longcat' && registryOverride.modelId === 'longcat-2-6-flash-preview'
+        // Preserve explicit custom transports without inferring unsupported Preview capabilities.
+        if (isLongCatPreview && model.endpointTypes?.some((type) => type !== ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS)) {
+          return model
+        }
         const imageGeneration = registryOverride?.imageGeneration ?? presetModel?.imageGeneration
         const registryModel = presetModel
           ? mergePresetModel(
@@ -855,6 +861,7 @@ class ModelService {
           : undefined
 
         const updates: Partial<Model> = {}
+        if (isLongCatPreview && !model.endpointTypes?.length) updates.endpointTypes = registryModel?.endpointTypes
         if (imageGeneration) updates.imageGeneration = imageGeneration
         if (model.description === undefined && registryModel?.description !== undefined) {
           updates.description = registryModel.description

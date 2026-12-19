@@ -17,8 +17,8 @@ export default defineCreator({
       id: 'longcat-2-6-flash-preview',
       name: 'LongCat-2.6-Flash-Preview',
       family: 'longcat',
-      capabilities: ['function-call', 'reasoning', 'image-recognition', 'video-recognition'],
-      inputModalities: ['text', 'image', 'video'],
+      capabilities: ['function-call', 'reasoning', 'image-recognition'],
+      inputModalities: ['text', 'image'],
       outputModalities: ['text'],
       contextWindow: 1_048_576,
       maxOutputTokens: 262_144

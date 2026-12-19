@@ -27240,28 +27240,14 @@
     },
     {
       "apiModelId": "LongCat-2.6-Flash-Preview",
-      "capabilities": {
-        "remove": ["video-recognition"]
-      },
-      "endpointTypes": ["openai-chat-completions", "anthropic-messages", "openai-responses"],
-      "inputModalities": ["text", "image"],
+      "endpointTypes": ["openai-chat-completions"],
       "modelId": "longcat-2-6-flash-preview",
       "parameterSupport": {
         "temperature": {
           "supported": false
         }
       },
-      "providerId": "longcat",
-      "reasoningContracts": {
-        "openai-responses": {
-          "support": {
-            "controls": []
-          },
-          "wire": {
-            "disabled": true
-          }
-        }
-      }
+      "providerId": "longcat"
     },
     {
       "apiModelId": "mimo-v2.5",
@@ -59686,5 +59672,5 @@
       "providerId": "zhipu"
     }
   ],
-  "version": "2aad2990e63660e4"
+  "version": "ea6f635c4c0bfea0"
 }
