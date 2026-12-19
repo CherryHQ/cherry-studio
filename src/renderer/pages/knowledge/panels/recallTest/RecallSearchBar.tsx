@@ -112,6 +112,7 @@ const RecallSearchBar = () => {
             onMouseDown={keepInputFocus}>
             <ScrollArea type="auto" className="max-h-45" contentProps={{ className: 'p-1' }}>
               <RecallHistoryList
+                focusQuery={() => queryInputRef.current?.focus()}
                 onSelect={(item) => {
                   // Focusing the input can open history, so restore focus before selecting the item closes it.
                   queryInputRef.current?.focus()
