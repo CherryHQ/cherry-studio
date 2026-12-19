@@ -183,6 +183,24 @@ describe('replaceEditedMessageParts', () => {
     ).toEqual([text('edited before'), originalParts[1], text('edited after')])
   })
 
+  it('preserves reasoning between two edited text blocks through the editor', () => {
+    const reasoning = { type: 'reasoning', text: 'original reasoning', state: 'done' }
+    const original = parts(text('first'), reasoning, text('second'))
+    const draft = createEditableMessageDraft(original, MESSAGE_ID)
+    const edited = serializeComposerDocument(
+      createComposerDraftContent({
+        text: draft.text.replace('first', 'FIRST').replace('second', 'SECOND'),
+        tokens: draft.draftTokens
+      })
+    )
+
+    expect(replaceEditedMessageParts(original, MESSAGE_ID, edited, parts(text(edited.text)))).toEqual([
+      text('FIRST'),
+      { type: 'reasoning', text: 'original reasoning', state: 'done' },
+      text('SECOND')
+    ])
+  })
+
   it('resolves an anchor from its id alone, the only field a DOM round trip preserves', () => {
     const originalParts = parts(text('before tool'), tool('tool-1'), text('after tool'))
     const draft = editedDraft('moved\n\ntext', [{ partIndex: 1, textOffset: 'moved\n'.length }])
