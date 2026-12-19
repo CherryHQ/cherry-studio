@@ -71,6 +71,70 @@ beforeEach(async () => {
 })
 
 describe('McpResourcePreview restart recovery', () => {
+  it('restores live updates on Refresh after stop without reopening the preview', async () => {
+    const user = userEvent.setup()
+    render(<McpResourcePreview serverId="server" uri="docs://version" />)
+    await screen.findByText(body)
+    const refresh = screen.getByRole('button', { name: 'Refresh' })
+    const oldObserver = [...observers][0]
+    body = 'Resource body /13'
+    await user.click(refresh)
+    await screen.findByText(body)
+    expect(observers).toEqual(new Set([oldObserver]))
+    expect(screen.getByText('Live updates enabled')).toBeInTheDocument()
+
+    act(() => notify('closed'))
+    expect(screen.getByText('Live updates stopped; refresh manually')).toBeInTheDocument()
+    body = 'Resource body /14'
+    await user.click(refresh)
+    await screen.findByText(body)
+    act(() => notify('closed', oldObserver))
+    expect(screen.getByText('Live updates enabled')).toBeInTheDocument()
+    expect(observers.has(oldObserver)).toBe(false)
+    expect(observers.size).toBe(1)
+
+    body = 'Resource body /15'
+    act(() => notify('updated'))
+    await screen.findByText(body)
+  })
+
+  it('keeps manual refresh working when the new connection lacks subscriptions', async () => {
+    const user = userEvent.setup()
+    render(<McpResourcePreview serverId="server" uri="docs://version" />)
+    await screen.findByText(body)
+    const refresh = screen.getByRole('button', { name: 'Refresh' })
+    act(() => notify('closed'))
+    supported = false
+    body = 'Manual only'
+    await user.click(refresh)
+    await screen.findByText(body)
+    expect(screen.getByText('Live updates unavailable; refresh manually')).toBeInTheDocument()
+
+    const observer = [...observers][0]
+    body = 'Next manual revision'
+    await user.click(refresh)
+    await screen.findByText(body)
+    expect(observers).toEqual(new Set([observer]))
+  })
+
+  it('ignores a late read from before Refresh reconnected the preview', async () => {
+    const user = userEvent.setup()
+    render(<McpResourcePreview serverId="server" uri="docs://version" />)
+    await screen.findByText(body)
+    const oldRead = Promise.withResolvers<unknown>()
+    pendingRead = oldRead.promise
+    act(() => notify('updated'))
+    await waitFor(() => expect(pendingStarted).toBe(true))
+    pendingRead = undefined
+    act(() => notify('closed'))
+
+    body = 'Reconnected body'
+    await user.click(screen.getByRole('button', { name: 'Refresh' }))
+    await screen.findByText(body)
+    await act(async () => oldRead.resolve(preview('Late old body')))
+    expect(screen.getByText(body)).toBeInTheDocument()
+  })
+
   it('refreshes the same URI after restart, restores updates, and releases observers on close', async () => {
     const view = render(<McpResourcePreview serverId="server" uri="docs://version" />)
     await screen.findByText(body)
