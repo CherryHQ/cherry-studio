@@ -4,7 +4,7 @@ import path from 'node:path'
 
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 
-import { resolveSharedUserProfile } from '../sharedUserProfile'
+import { readSharedUserProfileSource, resolveSharedUserProfile } from '../sharedUserProfile'
 
 const profile = (marker: string) =>
   `Name: Vincent\nPreferred address: Vincent\nTimezone: UTC+8\nLanguage: English\nMarker: ${marker}\nUses agents for coding and research.`
@@ -91,6 +91,20 @@ describe('resolveSharedUserProfile', () => {
 
     expect(result?.agentId).toBe('active-agent')
     await expect(resolveSharedUserProfile(root, { eligibleAgentIds: [] })).resolves.toBeUndefined()
+  })
+
+  it('reads one recorded source by id for deferred desktop presentation', async () => {
+    await writeSibling('source-agent', profile('deferred'), '2026-01-01T00:00:00Z')
+    await writeSibling('template-agent', '# User\n\n## Name\n\nTodo: fill this in.', '2026-06-01T00:00:00Z')
+
+    const source = await readSharedUserProfileSource(root, 'source-agent')
+
+    expect(source?.agentId).toBe('source-agent')
+    expect(source?.content).toContain('Marker: deferred')
+    // Template-only, missing, and malformed ids never present as a profile.
+    await expect(readSharedUserProfileSource(root, 'template-agent')).resolves.toBeUndefined()
+    await expect(readSharedUserProfileSource(root, 'missing-agent')).resolves.toBeUndefined()
+    await expect(readSharedUserProfileSource(root, '../outside')).resolves.toBeUndefined()
   })
 
   it('returns undefined when the root does not exist', async () => {

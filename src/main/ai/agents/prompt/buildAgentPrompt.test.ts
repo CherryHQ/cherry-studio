@@ -1,6 +1,6 @@
 import '@data/services/AgentGlobalSkillService'
 import { randomUUID } from 'node:crypto'
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 
@@ -239,7 +239,7 @@ describe('Agent prompt onboarding', () => {
     expect(append).not.toContain('**Discover the role**')
   })
 
-  it('confirms a seeded user profile on first conversation and gates cross-agent write-back by channel', async () => {
+  it('confirms a deferred inherited profile on first desktop conversation and gates it by channel', async () => {
     const profile =
       'Name: Vincent\nPreferred address: Vincent\nTimezone: UTC+8\nLanguage: English\nUses agents for coding and research.'
     const sourceId = randomUUID()
@@ -247,8 +247,13 @@ describe('Agent prompt onboarding', () => {
     await mkdir(path.join(root, sourceId), { recursive: true })
     await writeFile(sourceUserPath, profile)
 
+    // Deferred inheritance (#25615): creation provisioned an empty USER.md
+    // and recorded only the source id — no profile content was copied into
+    // this Agent's files, so binding it to a channel later cannot surface
+    // the profile through the identity snapshot or file reads.
     const id = randomUUID()
-    const agentDataPath = await createAgentDataDirectory(root, id, { userProfileContent: profile })
+    const agentDataPath = await createAgentDataDirectory(root, id)
+    expect(await readFile(path.join(agentDataPath, 'USER.md'), 'utf-8')).toBe('')
     agentService.createAgentWithId(id, {
       type: 'claude-code',
       name: 'Seeded Agent',
@@ -260,14 +265,18 @@ describe('Agent prompt onboarding', () => {
 
     const desktop = await buildAgentPrompt({ workspacePath, agentDataPath, agent })
     expect(desktop.append).toContain('**Confirm the inherited user profile**')
+    expect(desktop.append).toContain('<inherited_user_profile>')
+    expect(desktop.append).toContain('Timezone: UTC+8')
     expect(desktop.append).toContain(`apply the same user-profile corrections to \`${sourceUserPath}\``)
     expect(desktop.append).not.toContain('**Learn about the user**')
 
     // Channel-linked: no inherited-profile confirmation is instructed (its
-    // reply would be delivered externally) and no write-back source is named.
+    // reply would be delivered externally), no write-back source is named,
+    // and the profile content itself never enters the prompt.
     const channel = await buildAgentPrompt({ workspacePath, agentDataPath, agent, channelLinked: true })
     expect(channel.append).not.toContain('**Confirm the inherited user profile**')
     expect(channel.append).toContain('**Learn about the user**')
+    expect(channel.append).not.toContain('Vincent')
     expect(channel.append).not.toContain(sourceUserPath)
     expect(channel.append).not.toContain('apply the same user-profile corrections')
   })

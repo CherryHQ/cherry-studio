@@ -10,7 +10,7 @@ import { hasSubstantiveIdentityContent, USER_CONTENT_THRESHOLD } from './bootstr
 
 const logger = loggerService.withContext('SharedUserProfile')
 
-/** Sibling profiles larger than this are not seeded into a new Agent. */
+/** Sibling profiles larger than this are never inherited by a new Agent. */
 const MAX_SHARED_USER_PROFILE_BYTES = 1_000_000
 
 export interface SharedUserProfileSource {
@@ -26,9 +26,11 @@ export interface ResolveSharedUserProfileOptions {
   excludeAgentIds?: Iterable<string>
   /**
    * When provided, only these Agent ids may be a source. Creation passes the
-   * ids of Agents that still exist and are not trashed, so a deleted Agent's
-   * retained directory can never be copied into a new Agent. Omitting it
-   * keeps the filesystem-only behaviour used by isolated resolver tests.
+   * ids of Agents that still exist, are not trashed, and were never
+   * channel-linked, so a deleted Agent's retained directory — or a profile
+   * possibly written during external channel onboarding — can never become
+   * a new Agent's inheritance source. Omitting it keeps the filesystem-only
+   * behaviour used by isolated resolver tests.
    */
   eligibleAgentIds?: Iterable<string>
 }
@@ -38,8 +40,10 @@ export interface ResolveSharedUserProfileOptions {
  *
  * This is the user-level inheritance path for #25615: until a canonical
  * shared-memory store exists (#15669), durable user facts live in each
- * Agent's own `USER.md`, so a new Agent copies the newest substantive one
- * instead of re-asking name/preferences/use cases in its first conversation.
+ * Agent's own `USER.md`, so a new Agent records the newest substantive one
+ * as its deferred source — presented by its first desktop bootstrap for
+ * confirmation instead of re-asking name/preferences/use cases. Creation
+ * copies no content into the new Agent.
  *
  * Only real, non-symlink agent directories under `agentsDataRoot` qualify;
  * dot-directories (runtime homes such as `.claude`/`.pi`) and the `system`
@@ -54,7 +58,7 @@ export interface ResolveSharedUserProfileOptions {
  * sibling profile's contents just to pick one.
  *
  * Best-effort by contract: any read failure skips that candidate (or yields
- * `undefined` for the root), so creation proceeds unseeded rather than failing.
+ * `undefined` for the root), so creation proceeds without a source rather than failing.
  */
 export async function resolveSharedUserProfile(
   agentsDataRoot: string,
@@ -99,6 +103,21 @@ export async function resolveSharedUserProfile(
     if (source) return source
   }
   return undefined
+}
+
+/**
+ * Read one recorded source Agent's profile by id, under the same substantive,
+ * size, and non-symlink rules as {@link resolveSharedUserProfile}. Desktop
+ * bootstrap uses this to present a deferred inheritance source (#25615): the
+ * content is read from the source at first-conversation time, never copied
+ * into the new Agent's own files at creation.
+ */
+export async function readSharedUserProfileSource(
+  agentsDataRoot: string,
+  agentId: string
+): Promise<SharedUserProfileSource | undefined> {
+  const candidate = await statSiblingUserProfile(agentsDataRoot, agentId)
+  return candidate ? readSiblingUserProfile(candidate) : undefined
 }
 
 interface SharedUserProfileCandidate {

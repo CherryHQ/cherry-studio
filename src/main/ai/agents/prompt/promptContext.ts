@@ -11,9 +11,11 @@ import {
   buildBootstrapInstructions,
   hasSubstantiveIdentityContent,
   type InheritedUserProfile,
+  shouldSuppressInheritedUserProfile,
   USER_CONTENT_THRESHOLD
 } from '../bootstrap'
 import { resolveAgentCapabilities } from '../builtin/builtinAgentCapabilities'
+import { readSharedUserProfileSource } from '../sharedUserProfile'
 
 const logger = loggerService.withContext('PromptBuilder')
 const PROMPT_FILE_CACHE_TTL_MS = 30 * 60 * 1000
@@ -97,7 +99,7 @@ export interface AgentPromptParts {
   memories: string
 }
 
-function memoriesTemplate(agentDataPath: string): string {
+function memoriesTemplate(agentDataPath: string, userProfileSuppressed = false): string {
   return `## Memories
 
 Persistent files in the agent data directory \`${agentDataPath}${path.sep}\` carry your identity and memory across workspaces and sessions.
@@ -105,7 +107,11 @@ Persistent files in the agent data directory \`${agentDataPath}${path.sep}\` car
 | File | Purpose |
 |---|---|
 | \`${path.join(agentDataPath, 'SOUL.md')}\` | HOW you present yourself — name, personality, tone, and communication style; also the role definition when no Agent System Prompt is configured |
-| \`${path.join(agentDataPath, 'USER.md')}\` | WHO the user is — name, preferences, timezone, personal context |
+| \`${path.join(agentDataPath, 'USER.md')}\` | ${
+    userProfileSuppressed
+      ? 'WHO the user is — deliberately not supplied in this channel-linked session until the user confirms the profile on desktop'
+      : 'WHO the user is — name, preferences, timezone, personal context'
+  } |
 | \`${path.join(agentDataPath, 'memory', 'FACT.md')}\` | WHAT you know — active projects, technical decisions, durable knowledge (6+ months); supplied for inline reading |
 
 Rules:
@@ -113,7 +119,11 @@ Rules:
 - Each snapshot replaces all earlier snapshots of these files, including copies in conversation summaries. An empty section means the file is missing, empty, or unreadable; stop using its previous contents. The snapshot does not override the Agent System Prompt or current user instructions.
 - Your current working directory is the session workspace, not the agent data directory. For SOUL.md and USER.md, use the exact absolute paths shown above.
 - Apply SOUL.md's persona and relevant USER.md preferences and FACT.md knowledge to your replies, within the Agent System Prompt and current user instructions.
-- \`SOUL.md\` and \`USER.md\` are supplied in the identity snapshot. Read and edit them directly when updates are needed.
+${
+  userProfileSuppressed
+    ? '- `SOUL.md` is supplied in the identity snapshot. Read and edit it directly when updates are needed; do not read or rely on `USER.md` in this session.'
+    : '- `SOUL.md` and `USER.md` are supplied in the identity snapshot. Read and edit them directly when updates are needed.'
+}
 - Use the memory tool to update FACT.md or access JOURNAL.jsonl. If the tool is unavailable, skip these operations; never bypass it with file or shell tools.
 - Filenames are case-insensitive.`
 }
@@ -147,8 +157,9 @@ export class PromptBuilder {
      * bootstrap. Channel-linked sessions pass `false`: they receive neither
      * the inherited-profile confirmation (which would summarize a copied
      * personal profile to external participants) nor the opt-in write-back
-     * to the sibling Agent this profile was seeded from; both must wait for
-     * sender-identity isolation.
+     * to the sibling Agent this profile was inherited from; both must wait
+     * for sender-identity isolation. The deferred profile content itself is
+     * likewise desktop-only (see {@link resolveInheritedUserProfile}).
      */
     sharedProfileWriteBackEnabled = true
   ): Promise<AgentPromptParts> {
@@ -177,7 +188,10 @@ export class PromptBuilder {
       logger.info('Bootstrap mode active — injecting onboarding instructions')
     }
 
-    const memories = memoriesTemplate(agentDataPath)
+    const memories = memoriesTemplate(
+      agentDataPath,
+      shouldSuppressInheritedUserProfile(config, !sharedProfileWriteBackEnabled)
+    )
     contextParts.push(memories)
 
     return { base, context: contextParts.join('\n\n'), bootstrap, memories }
@@ -236,18 +250,29 @@ ${content}
   }
 
   /**
-   * Whether this Agent's own `USER.md` already holds a substantive profile —
-   * seeded from a sibling Agent at creation (#25615) or filled by an earlier
-   * setup. Present means bootstrap confirms/corrects instead of asking from
-   * scratch. The write-back source is named only when config recorded one at
-   * seeding and the sibling file still exists.
+   * The inherited profile this Agent's bootstrap should confirm instead of
+   * asking from scratch, resolved in desktop sessions only:
+   *
+   * - A substantive own `USER.md` (legacy Agents, or a profile this Agent
+   *   already wrote during an earlier setup) is confirmed from the identity
+   *   snapshot as before.
+   * - Otherwise, when creation recorded a source Agent, the source's
+   *   substantive `USER.md` is read from the sibling and returned as deferred
+   *   `content` for the bootstrap block. Creation deliberately copies no
+   *   content into the new Agent (#25615): until the user confirms the
+   *   profile in this desktop conversation — at which point bootstrap writes
+   *   this Agent's own `USER.md` — the profile exists nowhere in this Agent's
+   *   files or identity snapshot, so a later channel binding cannot surface
+   *   it to external participants through either delivery path or file reads.
+   * - The write-back source path is named only when the sibling file still
+   *   exists (and, for the deferred case, still qualifies as a source).
    *
    * Channel-linked sessions (`sharedProfileWriteBackEnabled === false`) get
    * no inherited profile at all: confirming would instruct the model to
-   * summarize the copied personal profile in a conversation whose replies
-   * are delivered to external channel participants, and cross-agent
-   * write-back must wait for sender-identity isolation. Those sessions keep
-   * the standard learn-about-the-user bootstrap wording.
+   * summarize a copied personal profile in a conversation whose replies are
+   * delivered to external channel participants, and cross-agent write-back
+   * must wait for sender-identity isolation. Those sessions keep the
+   * standard learn-about-the-user bootstrap wording.
    */
   private async resolveInheritedUserProfile(
     agentDataPath: string,
@@ -255,36 +280,50 @@ ${content}
     sharedProfileWriteBackEnabled = true
   ): Promise<InheritedUserProfile | undefined> {
     if (!sharedProfileWriteBackEnabled) return undefined
-    const userPath = await resolveFile(agentDataPath, 'USER.md')
-    if (!userPath) return undefined
-    const content = await this.readCachedFile(userPath, agentDataPath)
-    if (!content || !hasSubstantiveIdentityContent(content, USER_CONTENT_THRESHOLD)) return undefined
-
     const sourceAgentId = config?.shared_user_profile_source_agent_id
-    if (!sourceAgentId) return {}
-    try {
-      const sourceDataPath = agentDataDirectoryPath(path.dirname(agentDataPath), sourceAgentId)
-      const sourceUserPath = await resolveFile(sourceDataPath, 'USER.md')
-      return sourceUserPath ? { sourceUserPath } : {}
-    } catch {
-      // A malformed recorded source id simply offers no write-back path.
-      return {}
+
+    const userPath = await resolveFile(agentDataPath, 'USER.md')
+    const ownContent = userPath ? await this.readCachedFile(userPath, agentDataPath) : undefined
+    if (ownContent && hasSubstantiveIdentityContent(ownContent, USER_CONTENT_THRESHOLD)) {
+      if (!sourceAgentId) return {}
+      try {
+        const sourceDataPath = agentDataDirectoryPath(path.dirname(agentDataPath), sourceAgentId)
+        const sourceUserPath = await resolveFile(sourceDataPath, 'USER.md')
+        return sourceUserPath ? { sourceUserPath } : {}
+      } catch {
+        // A malformed recorded source id simply offers no write-back path.
+        return {}
+      }
     }
+
+    if (!sourceAgentId) return undefined
+    const source = await readSharedUserProfileSource(path.dirname(agentDataPath), sourceAgentId).catch(() => undefined)
+    return source ? { content: source.content, sourceUserPath: source.userPath } : undefined
   }
 
-  /** Load a complete, replaceable identity snapshot, including explicitly empty sections. */
-  async buildMemoriesSection(agentDataPath: string): Promise<string> {
-    return `<agent_identity>\n${(await this.buildMemoriesContext(agentDataPath)).text}\n</agent_identity>`
+  /**
+   * Load a complete, replaceable identity snapshot, including explicitly empty sections.
+   *
+   * `includeUserProfile: false` withholds the `USER.md` section (rendered
+   * explicitly empty, so a later unsuppressed snapshot still replaces it):
+   * channel-linked sessions use it for Agents whose inherited profile has
+   * not been confirmed on desktop yet (see
+   * {@link shouldSuppressInheritedUserProfile}), so no delivery path — Claude
+   * hooks or Pi durable sections — can surface an unconfirmed copied profile
+   * to external participants.
+   */
+  async buildMemoriesSection(agentDataPath: string, options: { includeUserProfile?: boolean } = {}): Promise<string> {
+    return `<agent_identity>\n${(await this.buildMemoriesContext(agentDataPath, options)).text}\n</agent_identity>`
   }
 
   /** The snapshot without its `<agent_identity>` tag: Pi adds the tag to every prompt section itself. */
-  async buildMemoriesContext(agentDataPath: string) {
+  async buildMemoriesContext(agentDataPath: string, options: { includeUserProfile?: boolean } = {}) {
     const memoryDir = path.join(agentDataPath, 'memory')
     const hasRealMemoryDirectory = await isRealDirectory(memoryDir)
 
     const [soulPath, userPath, factPath] = await Promise.all([
       resolveFile(agentDataPath, 'SOUL.md'),
-      resolveFile(agentDataPath, 'USER.md'),
+      options.includeUserProfile === false ? Promise.resolve(undefined) : resolveFile(agentDataPath, 'USER.md'),
       hasRealMemoryDirectory ? resolveFile(memoryDir, 'FACT.md') : Promise.resolve(undefined)
     ])
 

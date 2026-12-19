@@ -19,6 +19,7 @@ import { GEN_UI_TOOL_NAME } from '@cherrystudio/gen-ui-protocol'
 import { agentService } from '@data/services/AgentService'
 import { loggerService } from '@logger'
 import { ensureAgentDataDirectory } from '@main/ai/agents/agentDataDirectory'
+import { shouldSuppressInheritedUserProfile } from '@main/ai/agents/bootstrap'
 import {
   resolveAgentCapabilities,
   resolveAgentMcpToolExposure,
@@ -273,7 +274,8 @@ export async function buildClaudeCodeSessionSettings(
     skillRoots,
     await buildPluginDirectoryIndex(plugins?.map((plugin) => plugin.path) ?? []),
     options?.supportsImages !== false,
-    sandboxPolicy !== undefined
+    sandboxPolicy !== undefined,
+    linkedChannelSnapshot !== null
   )
 
   // 5. System prompt. The citation guidance is gated on the same resolved scope that decides whether
@@ -564,7 +566,8 @@ async function buildToolPermissions(
   skillRoots: readonly string[],
   pluginDirectories: ReadonlyMap<string, string>,
   supportsImages: boolean,
-  sandboxed: boolean
+  sandboxed: boolean,
+  channelLinked = false
 ): Promise<{
   canUseTool: CanUseTool
   hooks: ClaudeCodeSettings['hooks']
@@ -947,7 +950,10 @@ async function buildToolPermissions(
     mountedServers,
     pluginDirectories,
     supportsImages,
-    sandboxed
+    sandboxed,
+    // Channel-linked sessions never receive an inherited-but-unconfirmed
+    // user profile in the identity snapshot (#25615).
+    includeUserProfile: !shouldSuppressInheritedUserProfile(agent.configuration, channelLinked)
   })
 
   const disallowedTools = resolveDisallowedTools({ disabledTools: agent.disabledTools }, conditionContext)

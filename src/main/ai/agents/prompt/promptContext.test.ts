@@ -323,7 +323,7 @@ Always cite primary sources.`
       expect(context).toContain('**Confirm the inherited user profile**')
       expect(context).toContain(posix('/source-agent/USER.md'))
       expect(context).not.toContain('**Learn about the user**')
-      // Presentation discovery still runs: a seeded USER.md does not skip bootstrap.
+      // Presentation discovery still runs: an inherited USER.md does not skip bootstrap.
       expect(context).toContain('complete_bootstrap')
     })
 
@@ -334,6 +334,75 @@ Always cite primary sources.`
 
       expect(context).toContain('**Confirm the inherited user profile**')
       expect(context).not.toContain('apply the same user-profile corrections')
+    })
+
+    it('presents a deferred source profile in desktop bootstrap without copying it into own files', async () => {
+      // Creation recorded only the source id: this Agent's own USER.md is
+      // still empty, so the identity snapshot (and any channel session
+      // bound later) cannot reach the copied profile — only the desktop
+      // bootstrap block carries it, for confirmation.
+      setupFiles({
+        [posix('/agent-data/USER.md')]: '',
+        [posix('/source-agent/USER.md')]: substantiveUser
+      })
+
+      const { context } = await builder.buildPromptParts(
+        posix('/workspace'),
+        { shared_user_profile_source_agent_id: 'source-agent' },
+        false,
+        posix('/agent-data')
+      )
+
+      expect(context).toContain('**Confirm the inherited user profile**')
+      expect(context).toContain('<inherited_user_profile>')
+      expect(context).toContain('Timezone: UTC+8')
+      expect(context).toContain(posix('/source-agent/USER.md'))
+      expect(context).not.toContain('**Learn about the user**')
+
+      const snapshot = await builder.buildMemoriesSection(posix('/agent-data'))
+      expect(snapshot).not.toContain('Vincent')
+      expect(snapshot).toContain('<user>\n\n</user>')
+    })
+
+    it('keeps the full Q&A for channel sessions even when a deferred source exists', async () => {
+      setupFiles({
+        [posix('/agent-data/USER.md')]: '',
+        [posix('/source-agent/USER.md')]: substantiveUser
+      })
+
+      const { context } = await builder.buildPromptParts(
+        posix('/workspace'),
+        { shared_user_profile_source_agent_id: 'source-agent' },
+        false,
+        posix('/agent-data'),
+        undefined,
+        undefined,
+        false
+      )
+
+      expect(context).toContain('**Learn about the user**')
+      expect(context).not.toContain('**Confirm the inherited user profile**')
+      expect(context).not.toContain('Vincent')
+      expect(context).not.toContain(posix('/source-agent/USER.md'))
+    })
+
+    it('withholds USER.md from the identity snapshot when includeUserProfile is false', async () => {
+      // Channel-linked delivery for an Agent whose inherited profile is not
+      // desktop-confirmed yet: even a legacy seeded file on disk must not
+      // enter the snapshot that Claude hooks / Pi durable sections deliver.
+      setupFiles({
+        [posix('/agent-data/SOUL.md')]: 'Warm but direct. Lead with answers.',
+        [posix('/agent-data/USER.md')]: substantiveUser
+      })
+
+      const snapshot = await builder.buildMemoriesSection(posix('/agent-data'), { includeUserProfile: false })
+
+      expect(snapshot).toContain('Warm but direct')
+      expect(snapshot).not.toContain('Vincent')
+      expect(snapshot).toContain('<user>\n\n</user>')
+
+      const context = await builder.buildMemoriesContext(posix('/agent-data'), { includeUserProfile: false })
+      expect(context.resources.map((resource) => resource.name)).not.toContain('USER.md')
     })
 
     it('never confirms an inherited profile for channel-linked sessions', async () => {

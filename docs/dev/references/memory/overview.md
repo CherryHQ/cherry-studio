@@ -50,7 +50,7 @@ there is still no app-wide Global Memory setting.
   - `memory/FACT.md` — durable knowledge and decisions (6+ months)
   - `memory/JOURNAL.jsonl` — append-only event log
 - Loaded into the system prompt at session start; updated by the agent autonomously via `mcp__agent-memory__memory` (FACT/JOURNAL) and Read/Edit tools (SOUL/USER).
-- Scoped to a single agent, with one creation-time exception: a new Agent created from the desktop inherits the newest substantive sibling `USER.md` (still-active, non-built-in Agents only; never when created with channels or through a model tool) and records its source, so first-conversation bootstrap confirms instead of re-asking. See `src/main/ai/agents/prompt/promptContext.ts` and `src/main/ai/mcp/servers/agentMemory.ts`.
+- Scoped to a single agent, with one creation-time exception: a new Agent created from the desktop records the newest substantive sibling `USER.md` as a deferred source (still-active, non-built-in, never-channel-linked Agents only; never when created with channels or through a model tool) without copying any content, so first-conversation desktop bootstrap can confirm the profile instead of re-asking; until that confirmation the profile exists only in the source Agent's files. See `src/main/ai/agents/prompt/promptContext.ts` and `src/main/ai/mcp/servers/agentMemory.ts`.
 
 ### Knowledge Base (Assistant + Agent)
 

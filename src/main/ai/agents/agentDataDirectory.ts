@@ -1,11 +1,8 @@
-import { open, writeFile } from 'node:fs/promises'
+import { open } from 'node:fs/promises'
 import path from 'node:path'
 
-import { loggerService } from '@logger'
 import { ensureDir, isPathInside, lstat, mkdir, realpath, removeDir } from '@main/utils/file'
 import { type AbsoluteFilePath, AbsoluteFilePathSchema } from '@shared/types/file'
-
-const logger = loggerService.withContext('AgentDataDirectory')
 
 const AGENT_DATA_FILES = ['SOUL.md', 'USER.md'] as const
 
@@ -159,34 +156,15 @@ export async function ensureAgentDataDirectory(
   return agentDataPath
 }
 
-export interface CreateAgentDataDirectoryResult {
-  agentDataPath: string
-  /** Whether an inherited `USER.md` seed was actually written; false when no seed was requested or the write failed. */
-  userProfileSeeded: boolean
-}
-
-export async function createAgentDataDirectory(
-  agentsDataRoot: string,
-  agentId: string,
-  /** Sibling `USER.md` content inherited at creation (#25615); best-effort — a failed seed never fails creation. */
-  options: { userProfileContent?: string } = {}
-): Promise<string> {
-  const { agentDataPath } = await createAgentDataDirectoryWithSeedResult(agentsDataRoot, agentId, options)
-  return agentDataPath
-}
-
 /**
- * Like {@link createAgentDataDirectory}, but reports whether the inherited
- * profile seed landed. Creation uses this so it only records the seed's
- * source Agent when the new `USER.md` really holds the inherited content;
- * a failed seed creates the Agent unseeded and must not claim provenance
- * (a later local profile would otherwise activate write-back to that source).
+ * Provision a brand-new Agent's data directory (with empty `SOUL.md` /
+ * `USER.md` placeholders). Inherited user-profile content is deliberately
+ * never written here (#25615): creation only records the source Agent id,
+ * and the profile is presented from the source during the new Agent's first
+ * desktop bootstrap, so no copied personal profile sits in this Agent's
+ * files before the user confirms it.
  */
-export async function createAgentDataDirectoryWithSeedResult(
-  agentsDataRoot: string,
-  agentId: string,
-  options: { userProfileContent?: string } = {}
-): Promise<CreateAgentDataDirectoryResult> {
+export async function createAgentDataDirectory(agentsDataRoot: string, agentId: string): Promise<string> {
   const agentDataPath = agentDataDirectoryPath(agentsDataRoot, agentId)
   await ensureAgentStorageDirectory(agentsDataRoot, agentsDataRoot)
   await assertAgentStoragePath(agentsDataRoot, agentDataPath)
@@ -196,20 +174,7 @@ export async function createAgentDataDirectoryWithSeedResult(
 
   await mkdir(asAbsolutePath(agentDataPath))
   try {
-    await ensureAgentDataDirectory(agentsDataRoot, agentId)
-    let userProfileSeeded = false
-    if (options.userProfileContent) {
-      try {
-        await writeFile(path.join(agentDataPath, 'USER.md'), options.userProfileContent, 'utf-8')
-        userProfileSeeded = true
-      } catch (error) {
-        logger.warn('Failed to seed inherited user profile', {
-          agentId,
-          error: error instanceof Error ? error.message : String(error)
-        })
-      }
-    }
-    return { agentDataPath, userProfileSeeded }
+    return await ensureAgentDataDirectory(agentsDataRoot, agentId)
   } catch (error) {
     await removeAgentDataDirectory(agentsDataRoot, agentId).catch(() => undefined)
     throw error

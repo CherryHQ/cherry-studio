@@ -3,23 +3,26 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { application } from '@application'
 
 const {
-  createAgentDataDirectoryWithSeedResult,
+  createAgentDataDirectory,
   removeAgentDataDirectory,
   createAgentWithId,
   listAgents,
+  listChannelLinkedAgentIds,
   resolveSharedUserProfile,
   reconcileAgent
 } = vi.hoisted(() => ({
-  createAgentDataDirectoryWithSeedResult: vi.fn(),
+  createAgentDataDirectory: vi.fn(),
   removeAgentDataDirectory: vi.fn(),
   createAgentWithId: vi.fn(),
   listAgents: vi.fn(),
+  listChannelLinkedAgentIds: vi.fn(),
   resolveSharedUserProfile: vi.fn(),
   reconcileAgent: vi.fn()
 }))
 
 vi.mock('@data/services/AgentService', () => ({ agentService: { createAgentWithId, listAgents } }))
-vi.mock('../agentDataDirectory', () => ({ createAgentDataDirectoryWithSeedResult, removeAgentDataDirectory }))
+vi.mock('@data/services/AgentChannelService', () => ({ agentChannelService: { listChannelLinkedAgentIds } }))
+vi.mock('../agentDataDirectory', () => ({ createAgentDataDirectory, removeAgentDataDirectory }))
 vi.mock('../sharedUserProfile', () => ({ resolveSharedUserProfile }))
 vi.mock('@application', async () => {
   const { mockApplicationFactory } = await import('@test-mocks/main/application')
@@ -38,15 +41,12 @@ describe('createAgent', () => {
     model: 'anthropic::claude-sonnet' as const
   }
   const inherit = { inheritSharedUserProfile: true } as const
-  const agentDataDirectoryResult = {
-    agentDataPath: '/tmp/agents/11111111-1111-4111-8111-111111111111',
-    userProfileSeeded: false
-  }
 
   beforeEach(() => {
     vi.clearAllMocks()
     vi.mocked(application.getPath).mockReturnValue('/tmp/agents')
-    createAgentDataDirectoryWithSeedResult.mockResolvedValue(agentDataDirectoryResult)
+    createAgentDataDirectory.mockResolvedValue('/tmp/agents/11111111-1111-4111-8111-111111111111')
+    listChannelLinkedAgentIds.mockReturnValue([])
     listAgents.mockImplementation(({ builtinRole }: { builtinRole?: string } = {}) =>
       builtinRole
         ? { agents: [{ id: 'builtin-1' }], total: 1 }
@@ -63,13 +63,9 @@ describe('createAgent', () => {
       id: '11111111-1111-4111-8111-111111111111',
       name: 'Test'
     })
-    expect(createAgentDataDirectoryWithSeedResult).toHaveBeenCalledWith(
-      '/tmp/agents',
-      '11111111-1111-4111-8111-111111111111',
-      undefined
-    )
+    expect(createAgentDataDirectory).toHaveBeenCalledWith('/tmp/agents', '11111111-1111-4111-8111-111111111111')
     expect(createAgentWithId).toHaveBeenCalledWith('11111111-1111-4111-8111-111111111111', request)
-    expect(createAgentDataDirectoryWithSeedResult.mock.invocationCallOrder[0]).toBeLessThan(
+    expect(createAgentDataDirectory.mock.invocationCallOrder[0]).toBeLessThan(
       createAgentWithId.mock.invocationCallOrder[0]
     )
   })
@@ -84,7 +80,7 @@ describe('createAgent', () => {
   })
 
   it('does not write the database when directory provisioning fails', async () => {
-    createAgentDataDirectoryWithSeedResult.mockRejectedValue(new Error('unsafe path'))
+    createAgentDataDirectory.mockRejectedValue(new Error('unsafe path'))
 
     await expect(createAgent(request)).rejects.toThrow('unsafe path')
     expect(createAgentWithId).not.toHaveBeenCalled()
@@ -98,31 +94,40 @@ describe('createAgent', () => {
       mtimeMs: 1
     }
 
-    it('seeds the new agent and records the source when a sibling profile exists', async () => {
-      createAgentDataDirectoryWithSeedResult.mockResolvedValue({ ...agentDataDirectoryResult, userProfileSeeded: true })
+    it('records the deferred source when a sibling profile exists, copying no content', async () => {
       resolveSharedUserProfile.mockResolvedValue(profile)
 
       await createAgent(request, inherit)
 
-      // Only active, non-built-in Agents are eligible sources: the trashed /
-      // deleted directories a deleted Agent leaves behind are never copied.
+      // Only active, non-built-in, non-channel-linked Agents are eligible
+      // sources: trashed/deleted directories a deleted Agent leaves behind
+      // are never read, and a profile possibly written during external
+      // channel onboarding must not propagate.
       expect(resolveSharedUserProfile).toHaveBeenCalledWith('/tmp/agents', {
         excludeAgentIds: ['11111111-1111-4111-8111-111111111111'],
         eligibleAgentIds: ['source-agent']
       })
-      expect(createAgentDataDirectoryWithSeedResult).toHaveBeenCalledWith(
-        '/tmp/agents',
-        '11111111-1111-4111-8111-111111111111',
-        {
-          userProfileContent: profile.content
-        }
-      )
+      // Deferred inheritance: provisioning receives no profile content, so
+      // the new Agent's files hold no copied profile at creation.
+      expect(createAgentDataDirectory).toHaveBeenCalledWith('/tmp/agents', '11111111-1111-4111-8111-111111111111')
       expect(createAgentWithId).toHaveBeenCalledWith(
         '11111111-1111-4111-8111-111111111111',
         expect.objectContaining({
           configuration: { shared_user_profile_source_agent_id: 'source-agent' }
         })
       )
+    })
+
+    it('excludes channel-linked Agents from eligible sources', async () => {
+      listChannelLinkedAgentIds.mockReturnValue(['source-agent'])
+      resolveSharedUserProfile.mockResolvedValue(profile)
+
+      await createAgent(request, inherit)
+
+      expect(resolveSharedUserProfile).toHaveBeenCalledWith('/tmp/agents', {
+        excludeAgentIds: ['11111111-1111-4111-8111-111111111111'],
+        eligibleAgentIds: []
+      })
     })
 
     it('does not inherit by default, so model-tool creation copies no profile', async () => {
@@ -136,24 +141,9 @@ describe('createAgent', () => {
       expect(createAgentWithId).toHaveBeenCalledWith('11111111-1111-4111-8111-111111111111', request)
     })
 
-    it('does not record the source when the seed write fails', async () => {
-      // `userProfileSeeded: false` mirrors a failed USER.md write: creation
-      // still succeeds unseeded, but provenance must not be claimed, or a
-      // later local profile would activate write-back to that source.
-      createAgentDataDirectoryWithSeedResult.mockResolvedValue({
-        ...agentDataDirectoryResult,
-        userProfileSeeded: false
-      })
-      resolveSharedUserProfile.mockResolvedValue(profile)
-
-      await expect(createAgent(request, inherit)).resolves.toMatchObject({ name: 'Test' })
-
-      expect(createAgentWithId).toHaveBeenCalledWith('11111111-1111-4111-8111-111111111111', request)
-    })
-
-    it('discards a caller-supplied source when no profile was seeded', async () => {
-      // Provenance comes only from main's own seed result: a create command
-      // naming a source must not persist it when nothing was seeded.
+    it('discards a caller-supplied source when no sibling profile qualifies', async () => {
+      // Provenance comes only from main's own resolution: a create command
+      // naming a source must not persist it when nothing was resolved.
       const forged = { ...request, configuration: { shared_user_profile_source_agent_id: 'unrelated-agent' } }
 
       await expect(createAgent(forged, inherit)).resolves.toMatchObject({ name: 'Test' })
@@ -164,7 +154,7 @@ describe('createAgent', () => {
       expect(input.configuration?.shared_user_profile_source_agent_id).toBeUndefined()
     })
 
-    it('creates unseeded without the source key when no sibling profile qualifies', async () => {
+    it('creates without the source key when no sibling profile qualifies', async () => {
       resolveSharedUserProfile.mockResolvedValue(undefined)
 
       await expect(createAgent(request, inherit)).resolves.toMatchObject({ name: 'Test' })
@@ -226,7 +216,7 @@ describe('createAgent', () => {
       expect(removeAgentDataDirectory).not.toHaveBeenCalled()
     })
 
-    it('never seeds an inherited profile into an agent created with channels', async () => {
+    it('never records an inherited profile source for an agent created with channels', async () => {
       resolveSharedUserProfile.mockResolvedValue({
         agentId: 'source-agent',
         userPath: '/tmp/agents/source-agent/USER.md',
@@ -237,13 +227,9 @@ describe('createAgent', () => {
       await createAgent(withChannels, inherit)
 
       // A channel-linked first conversation must never be instructed to
-      // summarize a copied personal profile to external participants.
+      // summarize an inherited personal profile to external participants.
       expect(resolveSharedUserProfile).not.toHaveBeenCalled()
-      expect(createAgentDataDirectoryWithSeedResult).toHaveBeenCalledWith(
-        '/tmp/agents',
-        '11111111-1111-4111-8111-111111111111',
-        undefined
-      )
+      expect(createAgentDataDirectory).toHaveBeenCalledWith('/tmp/agents', '11111111-1111-4111-8111-111111111111')
       expect(createAgentWithId).toHaveBeenCalledWith('11111111-1111-4111-8111-111111111111', withChannels)
     })
   })

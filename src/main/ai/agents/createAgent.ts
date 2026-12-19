@@ -1,6 +1,7 @@
 import { v4 as uuidv4, v5 as uuidv5 } from 'uuid'
 
 import { application } from '@application'
+import { agentChannelService } from '@data/services/AgentChannelService'
 import { agentService } from '@data/services/AgentService'
 import { loggerService } from '@logger'
 import { withCreatedImageEntry } from '@main/services/entityImageBinding'
@@ -8,26 +9,28 @@ import { protectLocalAgentEnvironment } from '@main/services/localAgentCredentia
 import { BUILTIN_AGENT_ROLE } from '@shared/ai/builtinAgent'
 import type { CreateAgentCommand } from '@shared/ipc/schemas/ai'
 
-import { createAgentDataDirectoryWithSeedResult, removeAgentDataDirectory } from './agentDataDirectory'
+import { createAgentDataDirectory, removeAgentDataDirectory } from './agentDataDirectory'
 import { resolveSharedUserProfile, type SharedUserProfileSource } from './sharedUserProfile'
 
 const logger = loggerService.withContext('CreateAgent')
 
 export interface CreateAgentOptions {
   /**
-   * Inherit the newest active sibling `USER.md` profile at creation (#25615).
-   * Only the desktop `ai.agent.create` IPC entry point opts in: model-tool
-   * creation (`agentConfigTool`) must not silently disclose an existing
-   * personal profile to a newly created Agent.
+   * Record the newest eligible sibling `USER.md` as this Agent's deferred
+   * inheritance source at creation (#25615). No content is copied into the
+   * new Agent; the source profile is presented only by its first desktop
+   * bootstrap. Only the desktop `ai.agent.create` IPC entry point opts in:
+   * model-tool creation (`agentConfigTool`) must not silently disclose an
+   * existing personal profile to a newly created Agent.
    */
   inheritSharedUserProfile?: boolean
 }
 
 export async function createAgent(request: CreateAgentCommand, options: CreateAgentOptions = {}) {
   const { avatarImage, ...rest } = request
-  // Inherited-profile provenance is derived by main from the actual seed
+  // Inherited-profile provenance is derived by main from the resolved source
   // below (#25615); a caller-supplied source id is never honored, so an
-  // unseeded Agent cannot arrive pre-pointed at an unrelated sibling.
+  // Agent cannot arrive pre-pointed at an unrelated sibling.
   const data =
     rest.configuration?.shared_user_profile_source_agent_id === undefined
       ? rest
@@ -52,14 +55,21 @@ export async function createAgent(request: CreateAgentCommand, options: CreateAg
     )!
   }
   const agentsDataRoot = application.getPath('feature.agents.data')
-  // Inherit the newest sibling USER.md (#25615) so first-conversation bootstrap
-  // confirms the known profile instead of re-asking. Restricted to the desktop
-  // creation entry point (`inheritSharedUserProfile`), to Agents created
-  // without channels (a channel-linked first conversation must never summarize
-  // a copied profile to external participants), and to still-active sibling
-  // Agents (a trashed/deleted Agent's retained directory is not a source).
-  // Best-effort: built-in Agents' stock profiles are excluded, and any failure
-  // creates unseeded without recording a source.
+  // Record the newest sibling USER.md as a deferred inheritance source
+  // (#25615) so first-conversation desktop bootstrap confirms the known
+  // profile instead of re-asking. No content is copied into the new Agent:
+  // the source is read back only when that desktop bootstrap is built, so a
+  // later channel binding can never surface a pre-copied profile to external
+  // participants. Restricted to the desktop creation entry point
+  // (`inheritSharedUserProfile`), to Agents created without channels, and to
+  // still-active sibling Agents (a trashed/deleted Agent's retained
+  // directory is not a source). Channel-linked Agents are never sources
+  // either: their `USER.md` may have been written from answers given by
+  // external channel participants during onboarding, and that must not
+  // propagate into every new Agent — including Agents that were bound to a
+  // channel in the past and have since been unbound (session history).
+  // Best-effort: built-in Agents' stock profiles are excluded, and any
+  // failure creates the Agent without recording a source.
   let sharedProfile: SharedUserProfileSource | undefined
   if (options.inheritSharedUserProfile && !data.channels?.length) {
     try {
@@ -72,7 +82,10 @@ export async function createAgent(request: CreateAgentCommand, options: CreateAg
           builtinAgentIds.add(builtin.id)
         }
       }
-      const eligibleAgentIds = activeAgents.map((agent) => agent.id).filter((id) => !builtinAgentIds.has(id))
+      const channelLinkedAgentIds = new Set(agentChannelService.listChannelLinkedAgentIds())
+      const eligibleAgentIds = activeAgents
+        .map((agent) => agent.id)
+        .filter((id) => !builtinAgentIds.has(id) && !channelLinkedAgentIds.has(id))
       sharedProfile = await resolveSharedUserProfile(agentsDataRoot, {
         excludeAgentIds: [agentId],
         eligibleAgentIds
@@ -84,20 +97,13 @@ export async function createAgent(request: CreateAgentCommand, options: CreateAg
       })
     }
   }
-  const { userProfileSeeded } = await createAgentDataDirectoryWithSeedResult(
-    agentsDataRoot,
-    agentId,
-    sharedProfile ? { userProfileContent: sharedProfile.content } : undefined
-  )
-  // Provenance is recorded only when the seed write actually landed; a
-  // resolved-but-unwritten profile must not later activate write-back.
-  const createData =
-    sharedProfile && userProfileSeeded
-      ? {
-          ...data,
-          configuration: { ...data.configuration, shared_user_profile_source_agent_id: sharedProfile.agentId }
-        }
-      : data
+  await createAgentDataDirectory(agentsDataRoot, agentId)
+  const createData = sharedProfile
+    ? {
+        ...data,
+        configuration: { ...data.configuration, shared_user_profile_source_agent_id: sharedProfile.agentId }
+      }
+    : data
 
   try {
     const agent = avatarImage

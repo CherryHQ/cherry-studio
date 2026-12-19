@@ -82,8 +82,10 @@ export const AgentConfigurationSchema = z
     env_vars: z.record(z.string(), z.string()).optional(),
     bootstrap_completed: z.boolean().optional(),
     /**
-     * Id of the sibling Agent whose `USER.md` seeded this Agent's user profile at
-     * creation. Written by main-process creation only (never by a configuration
+     * Id of the sibling Agent recorded at creation as this Agent's deferred
+     * inheritance source: no profile content is copied into this Agent; the
+     * source's `USER.md` is presented only by its first desktop bootstrap.
+     * Written by main-process creation only (never by a configuration
      * PATCH — the key is `z.never()` in `UpdateAgentSchema` and rejected/ignored
      * by `AgentService` on update); enables the opt-in write-back offered
      * during bootstrap. Absent for legacy/command-created Agents.
