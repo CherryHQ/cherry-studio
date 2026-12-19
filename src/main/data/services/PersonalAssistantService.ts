@@ -1,13 +1,20 @@
-import { and, eq, isNull } from 'drizzle-orm'
+import { and, eq, isNull, or } from 'drizzle-orm'
+import { alias } from 'drizzle-orm/sqlite-core'
 import { v4 as uuidv4 } from 'uuid'
 
 import { application } from '@application'
 import { agentTable } from '@data/db/schemas/agent'
 import { type AgentSessionPurpose, agentSessionTable } from '@data/db/schemas/agentSession'
+import { agentSessionContextTable } from '@data/db/schemas/agentSessionContext'
 import { agentSessionMessageTable } from '@data/db/schemas/agentSessionMessage'
 import { personalAssistantTable } from '@data/db/schemas/personalAssistant'
 import type { DbOrTx } from '@data/db/types'
 import { t } from '@main/i18n'
+import {
+  AgentSessionDeliveryEnvelopeSchema,
+  type AgentSessionDeliveryEnvelope,
+  type AgentSessionDeliveryIdentity
+} from '@shared/ai/agentSessionDelivery'
 import { BUILTIN_AGENT_ROLE } from '@shared/ai/builtinAgent'
 import { DataApiErrorFactory } from '@shared/data/api/errors'
 import { AGENT_WORKSPACE_TYPE } from '@shared/data/api/schemas/agentWorkspaces'
@@ -15,12 +22,74 @@ import type { PersonalAssistantBinding } from '@shared/data/api/schemas/personal
 
 import definition from '../../../../resources/builtin-agents/personal-assistant/agent.json'
 import { agentService } from './AgentService'
+import { readAgentSessionAncestry } from './agentSessionMessageTree'
 import { agentSessionService } from './AgentSessionService'
 import { buildBuiltinAgentEnsureInput, parseBuiltinAgentDefaults } from './builtinAgentDefaults'
 
+const inputMessages = agentSessionMessageTable
+const replyMessages = alias(agentSessionMessageTable, 'reply')
+
+function matchesIdentity(identity: AgentSessionDeliveryIdentity, sessionId: string, agentId: string): boolean {
+  return identity.sessionId === sessionId && identity.agentId === agentId
+}
+
+function hasOtherDeliveryAuthority(envelope: AgentSessionDeliveryEnvelope): boolean {
+  return (
+    envelope.wakeupKind !== undefined ||
+    envelope.scheduledRun !== undefined ||
+    envelope.autoApproveHeadlessTools !== undefined ||
+    envelope.readonlyEventTurn !== undefined ||
+    envelope.permissionModeOverride !== undefined
+  )
+}
+
+function readDelivery(db: DbOrTx, sessionId: string, id: string) {
+  const row = db
+    .select({
+      status: inputMessages.deliveryStatus,
+      turnRef: inputMessages.deliveryTurnRef,
+      requestId: inputMessages.deliveryInReplyTo,
+      senderSessionId: inputMessages.deliverySenderSessionId,
+      replyId: inputMessages.replyId,
+      data: inputMessages.data,
+      envelope: inputMessages.delivery,
+      agentId: agentTable.id,
+      purpose: agentSessionTable.purpose
+    })
+    .from(inputMessages)
+    .innerJoin(agentSessionTable, eq(agentSessionTable.id, inputMessages.sessionId))
+    .innerJoin(agentTable, eq(agentTable.id, agentSessionTable.agentId))
+    .where(
+      and(
+        eq(inputMessages.id, id),
+        eq(inputMessages.sessionId, sessionId),
+        isNull(agentSessionTable.deletedAt),
+        isNull(agentTable.deletedAt),
+        eq(inputMessages.role, 'user'),
+        eq(inputMessages.status, 'success')
+      )
+    )
+    .get()
+  const envelope = AgentSessionDeliveryEnvelopeSchema.safeParse(row?.envelope)
+  if (!row || !envelope.success || row.senderSessionId !== envelope.data.sender.sessionId) return undefined
+  return { ...row, envelope: envelope.data, replyAnchor: row.data.deliveryReplyAnchor }
+}
+
+function readReply(db: DbOrTx, sessionId: string, id: string) {
+  return db
+    .select({ status: replyMessages.status })
+    .from(replyMessages)
+    .where(and(eq(replyMessages.id, id), eq(replyMessages.sessionId, sessionId), eq(replyMessages.role, 'assistant')))
+    .get()
+}
+
 class PersonalAssistantService {
   getGlobalBinding(): PersonalAssistantBinding | undefined {
-    return this.readGlobalBinding(application.get('DbService').getDb())
+    return this.getGlobalBindingTx(application.get('DbService').getDb())
+  }
+
+  getGlobalBindingTx(tx: DbOrTx): PersonalAssistantBinding | undefined {
+    return this.readGlobalBinding(tx)
   }
 
   ensureGlobal(): PersonalAssistantBinding {
@@ -30,7 +99,7 @@ class PersonalAssistantService {
       parseBuiltinAgentDefaults(role, { ...definition, name: t('agent.builtin.personal_assistant.name') })
     )
     const result = application.get('DbService').withWriteTx((tx) => {
-      const existing = this.readGlobalBinding(tx)
+      const existing = this.getGlobalBindingTx(tx)
       if (existing) return { binding: existing }
 
       const { agent } = agentService.ensureBuiltinAgentTx(tx, ensureInput, { createScopedIdentity: true })
@@ -55,7 +124,7 @@ class PersonalAssistantService {
     return result.binding
   }
 
-  private readGlobalBinding(db: DbOrTx): PersonalAssistantBinding | undefined {
+  private readGlobalBinding(db: DbOrTx, invalid: 'error' | 'empty' = 'error'): PersonalAssistantBinding | undefined {
     const existing = db
       .select({
         binding: personalAssistantTable,
@@ -93,6 +162,7 @@ class PersonalAssistantService {
       session.ownerSessionId !== null ||
       session.deletedAt !== null
     ) {
+      if (invalid === 'empty') return undefined
       throw DataApiErrorFactory.conflict(t('agent.builtin.personal_assistant.binding_invalid'), 'Personal Assistant')
     }
     return { agentId, mainSessionId }
@@ -122,6 +192,124 @@ class PersonalAssistantService {
         )
       )
       .get()
+  }
+
+  readCoordinatorReceipt(sessionId: string, inputId: string, db: DbOrTx = application.get('DbService').getDb()) {
+    const binding = this.readGlobalBinding(db, 'empty')
+    if (binding?.mainSessionId !== sessionId) return undefined
+
+    const receipt = readDelivery(db, sessionId, inputId)
+    if (
+      !receipt?.requestId ||
+      (receipt.status !== 'accepted' && receipt.status !== 'delivering' && receipt.status !== 'consumed') ||
+      !matchesIdentity(receipt.envelope.receiver, sessionId, binding.agentId) ||
+      receipt.envelope.replyPolicy !== 'none' ||
+      receipt.envelope.delegation ||
+      hasOtherDeliveryAuthority(receipt.envelope)
+    )
+      return undefined
+
+    const { sender } = receipt.envelope
+    const request = readDelivery(db, sender.sessionId, receipt.requestId)
+    if (
+      request?.purpose !== 'worker' ||
+      request.agentId !== sender.agentId ||
+      (request.status !== 'consumed' && request.status !== 'failed') ||
+      request.requestId !== null ||
+      request.envelope.replyPolicy !== 'completion' ||
+      request.envelope.sourceMessageId !== null ||
+      !request.envelope.outcome ||
+      hasOtherDeliveryAuthority(request.envelope) ||
+      !matchesIdentity(request.envelope.sender, sessionId, binding.agentId) ||
+      !matchesIdentity(request.envelope.receiver, sender.sessionId, sender.agentId) ||
+      !request.replyAnchor
+    )
+      return undefined
+
+    // A historical receipt's outcome describes coordinator consumption after settlement.
+    if (receipt.status !== 'consumed' && receipt.envelope.outcome !== request.envelope.outcome) return undefined
+    const workerReplyId = receipt.envelope.sourceMessageId
+    if (workerReplyId) {
+      const reply = readReply(db, sender.sessionId, workerReplyId)
+      if (request.replyId !== workerReplyId || !reply || reply.status === 'pending') return undefined
+    } else if (request.status !== 'failed' || request.envelope.outcome !== 'failed' || !request.envelope.error) {
+      return undefined
+    }
+    if (!readAgentSessionAncestry(db, sessionId, inputId).some((row) => row.id === request.replyAnchor))
+      return undefined
+
+    if (receipt.status === 'delivering' && (receipt.replyId !== receipt.turnRef || !receipt.turnRef)) return undefined
+    if (receipt.status !== 'accepted') {
+      const reply = receipt.replyId && readReply(db, sessionId, receipt.replyId)
+      if (!reply || (receipt.status === 'consumed' && reply.status === 'pending')) return undefined
+    }
+
+    return {
+      requestId: receipt.requestId,
+      outcome: request.envelope.outcome,
+      status: receipt.status,
+      turnRef: receipt.turnRef
+    }
+  }
+
+  getPiTurnSource(identifiers: {
+    sessionId: string
+    agentId: string
+    contextId: string
+    nativeRoot: string
+    turnRef: string
+    sourceRef: string
+  }) {
+    const { sessionId, agentId, contextId, nativeRoot, turnRef, sourceRef } = identifiers
+    const db = application.get('DbService').getDb()
+    const source = db
+      .select({
+        purpose: agentSessionTable.purpose,
+        envelope: inputMessages.delivery,
+        status: inputMessages.deliveryStatus,
+        deliveryTurnRef: inputMessages.deliveryTurnRef,
+        inReplyTo: inputMessages.deliveryInReplyTo,
+        senderSessionId: inputMessages.deliverySenderSessionId,
+        data: inputMessages.data
+      })
+      .from(inputMessages)
+      .innerJoin(agentSessionTable, eq(agentSessionTable.id, inputMessages.sessionId))
+      .innerJoin(agentTable, eq(agentTable.id, agentSessionTable.agentId))
+      .innerJoin(agentSessionContextTable, eq(agentSessionContextTable.id, inputMessages.inputContextId))
+      .innerJoin(replyMessages, eq(replyMessages.id, inputMessages.replyId))
+      .where(
+        and(
+          eq(agentSessionTable.id, sessionId),
+          eq(agentTable.id, agentId),
+          eq(agentTable.type, 'pi-durable'),
+          isNull(agentSessionTable.deletedAt),
+          isNull(agentTable.deletedAt),
+          eq(agentSessionContextTable.id, contextId),
+          eq(agentSessionContextTable.sessionId, sessionId),
+          eq(agentSessionContextTable.runtimeKind, 'pi-durable'),
+          eq(agentSessionContextTable.status, 'active'),
+          eq(agentSessionContextTable.nativeThreadId, nativeRoot),
+          isNull(agentSessionContextTable.parentContextId),
+          eq(inputMessages.id, sourceRef),
+          eq(inputMessages.role, 'user'),
+          eq(inputMessages.status, 'success'),
+          eq(replyMessages.id, turnRef),
+          eq(replyMessages.sessionId, sessionId),
+          eq(replyMessages.role, 'assistant'),
+          eq(replyMessages.status, 'pending'),
+          or(isNull(replyMessages.contextId), eq(replyMessages.contextId, contextId))
+        )
+      )
+      .get()
+    if (!source || !source.envelope) return source
+    const envelope = AgentSessionDeliveryEnvelopeSchema.safeParse(source.envelope)
+    if (
+      !envelope.success ||
+      envelope.data.sender.sessionId !== source.senderSessionId ||
+      hasOtherDeliveryAuthority(envelope.data)
+    )
+      return undefined
+    return source
   }
 
   getPurpose(sessionId: string): AgentSessionPurpose {

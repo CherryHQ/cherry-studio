@@ -2,6 +2,7 @@ import { asc, desc, sql } from 'drizzle-orm'
 import { check, foreignKey, index, integer, primaryKey, sqliteTable, text, uniqueIndex } from 'drizzle-orm/sqlite-core'
 
 import type { AgentSessionDeliveryEnvelope, AgentSessionDeliveryStatus } from '@shared/ai/agentSessionDelivery'
+import type { AiStreamOpenRequest } from '@shared/ai/transport'
 import type { CherryMessagePart, MessageData, MessageSnapshot, MessageStats } from '@shared/data/types/message'
 
 import { createUpdateTimestamps, uuidPrimaryKeyOrdered } from './_columnHelpers'
@@ -117,11 +118,18 @@ export type ForbiddenHarnessFields = {
   runtimeResumeToken?: never
 }
 
+/** Stored only on a Main-validated busy coordinator input, never in a public message. */
+export type CoordinatorInputOptions = Pick<
+  Extract<AiStreamOpenRequest, { trigger: 'submit-message' }>,
+  'reasoningEffort' | 'serviceTier' | 'fastMode' | 'followUp'
+>
+
 export type AgentSessionMessageStoredData = Omit<MessageData, 'parts'> & {
   deliveryReplyAnchor?: string
   nativePlaced?: true
   locallyHandled?: boolean
   stagedFollowup?: true
+  coordinatorInput?: CoordinatorInputOptions
 } & ForbiddenHarnessFields
 
 export type AgentSessionMessageRow = typeof agentSessionMessageTable.$inferSelect

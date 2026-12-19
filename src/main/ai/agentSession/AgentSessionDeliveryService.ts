@@ -3,6 +3,7 @@ import type { DbOrTx } from '@data/db/types'
 import { agentChannelService } from '@data/services/AgentChannelService'
 import { AgentSessionDeliveryRoutingError, agentSessionMessageService } from '@data/services/AgentSessionMessageService'
 import type { CreateAgentSessionInput } from '@data/services/AgentSessionService'
+import { personalAssistantService } from '@data/services/PersonalAssistantService'
 import { loggerService } from '@logger'
 import { isAgentSessionWorkspaceError } from '@main/ai/runtime/agentSessionWorkspace'
 import { BaseService, DependsOn, type Disposable, Injectable, Phase, ServicePhase } from '@main/core/lifecycle'
@@ -19,6 +20,8 @@ import {
   finalizeInterruptedParts,
   type StreamListener
 } from '../streamManager'
+import { onCoordinatorEvent, publishCoordinatorEvent } from './coordinatorEvents'
+import { coordinatorService } from './CoordinatorService'
 import { durableDeliveryTarget, recoverSessionDeliveries } from './recoverSessionDeliveries'
 
 const logger = loggerService.withContext('AgentSessionDeliveryService')
@@ -81,6 +84,7 @@ export class AgentSessionDeliveryService extends BaseService {
   private readonly inFlight = new Map<Promise<void>, string>()
   private readonly suppressedSessionIds = new Set<string>()
   private isShuttingDown = false
+  private coordinatorId?: string
 
   protected override onInit(): void {
     this.isShuttingDown = false
@@ -91,13 +95,33 @@ export class AgentSessionDeliveryService extends BaseService {
         this.track(`terminal:${event.assistantMessageId}`, this.handleTurnTerminal(event))
       })
     )
-    this.registerDisposable(runtime.onRuntimeIdle(({ sessionId }) => this.kick(sessionId)))
+    this.registerDisposable(
+      onCoordinatorEvent((event) => {
+        if (event.kind === 'resumed') {
+          if (this.coordinatorId) this.kick(this.coordinatorId)
+          return
+        }
+        if (event.kind === 'input') this.coordinatorId = event.sessionId
+        this.kick(event.sessionId)
+      })
+    )
+    this.registerDisposable(
+      runtime.onRuntimeIdle(({ sessionId }) => {
+        if (sessionId === this.coordinatorId) publishCoordinatorEvent({ kind: 'idle', sessionId })
+        else this.kick(sessionId)
+      })
+    )
     for (const sessionId of recoverSessionDeliveries()) this.suppressedSessionIds.add(sessionId)
   }
 
   protected override async onAllReady(): Promise<void> {
     await application.get('AgentSessionRuntimeService').whenStartupRecoverySettles()
     if (this.isShuttingDown) return
+    try {
+      this.coordinatorId = personalAssistantService.getGlobalBinding()?.mainSessionId
+    } catch (error) {
+      logger.warn('Coordinator binding unavailable during recovery', { error })
+    }
     this.registerInterval(() => this.kick(), DELIVERY_RETRY_SWEEP_MS)
     this.kick()
   }
@@ -143,11 +167,11 @@ export class AgentSessionDeliveryService extends BaseService {
     }
 
     if (!sessionId) {
-      for (const targetSessionId of new Set(
+      const targets = new Set(
         agentSessionMessageService.listRecoverableSessionDeliveries().map((message) => message.sessionId)
-      )) {
-        this.kick(targetSessionId)
-      }
+      )
+      if (this.coordinatorId) targets.add(this.coordinatorId)
+      for (const targetSessionId of targets) this.kick(targetSessionId)
       return
     }
     if (this.kicks.has(sessionId)) {
@@ -242,7 +266,13 @@ export class AgentSessionDeliveryService extends BaseService {
     let revalidatedRequestId: string | undefined
     while (!this.isShuttingDown && !this.isWriteQuiesced) {
       if (await this.reconcileCompletedDelivery(sessionId)) return
-      const next = agentSessionMessageService.listAcceptedSessionDeliveries(sessionId)[0]
+      if (
+        sessionId === this.coordinatorId &&
+        (await coordinatorService.recover(sessionId, new AgentSessionDeliverySubscriber(sessionId)))
+      )
+        return
+      const accepted = agentSessionMessageService.listAcceptedSessionDeliveries(sessionId)
+      const next = sessionId === this.coordinatorId ? coordinatorService.nextReceipt(sessionId, accepted) : accepted[0]
       if (!next) return
       const outcome = await this.dispatchOne(next)
       if (outcome === 'settled') {
@@ -290,6 +320,10 @@ export class AgentSessionDeliveryService extends BaseService {
         throw error
       }
       if (current.delivery?.status !== 'accepted') return
+      if (coordinatorService.hasWaitingUser(message.sessionId)) {
+        outcome = 'blocked'
+        return
+      }
 
       let validated
       try {
@@ -327,6 +361,10 @@ export class AgentSessionDeliveryService extends BaseService {
         return
       }
 
+      if (validated.coordinatorReceipt && !coordinatorService.allowsReceipt(current, validated.parentMessageId)) {
+        outcome = 'blocked'
+        return
+      }
       try {
         await runtime.prepareBranch(current.sessionId, current.id)
       } catch (error) {
@@ -348,6 +386,10 @@ export class AgentSessionDeliveryService extends BaseService {
         return
       }
 
+      if (validated.coordinatorReceipt && !coordinatorService.allowsReceipt(current, validated.parentMessageId)) {
+        outcome = 'blocked'
+        return
+      }
       let persisted
       try {
         persisted = application.get('DbService').withWriteTx((tx) => {
@@ -488,7 +530,7 @@ export class AgentSessionDeliveryService extends BaseService {
       assistantMessageId: event.assistantMessageId,
       outcome: event.status === 'success' ? 'success' : event.status === 'paused' ? 'interrupted' : 'failed'
     })
-    if (result) this.kick(result.sessionId)
+    if (result) publishCoordinatorEvent({ kind: 'receipt', sessionId: result.sessionId, ref: result.id })
   }
 
   private async reconcileCompletedDelivery(sessionId: string): Promise<boolean> {

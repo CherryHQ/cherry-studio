@@ -13,17 +13,20 @@ import { defineServerPlugin } from '@cherrystudio/plugin-sdk/server'
 import { agentContextProviderHook } from '@cherrystudio/plugin-sdk/server/agent'
 import { agentTable } from '@data/db/schemas/agent'
 import { agentGlobalSkillTable } from '@data/db/schemas/agentGlobalSkill'
+import { agentSessionTable } from '@data/db/schemas/agentSession'
 import { userModelTable } from '@data/db/schemas/userModel'
 import { userProviderTable } from '@data/db/schemas/userProvider'
 import { CherrySupportSeeder } from '@data/db/seeding/seeders/cherrySupportSeeder'
 import { agentService } from '@data/services/AgentService'
 import { agentSessionService } from '@data/services/AgentSessionService'
 import { agentWorkspaceService } from '@data/services/AgentWorkspaceService'
+import { personalAssistantService } from '@data/services/PersonalAssistantService'
 import { createAgentDataDirectory } from '@main/ai/agents/agentDataDirectory'
+import { loadBuiltinAgentDefinition } from '@main/ai/agents/builtin/BuiltinAgentProvisioner'
 import { BaseService } from '@main/core/lifecycle'
 import { PluginRegistryService } from '@main/services/plugins/PluginRegistryService'
 import { AGENT_INSTRUCTIONS_SLOT } from '@shared/ai/agentPromptSections'
-import { CHERRY_SUPPORT_AGENT_ID } from '@shared/ai/builtinAgent'
+import { BUILTIN_AGENT_ROLE, CHERRY_SUPPORT_AGENT_ID } from '@shared/ai/builtinAgent'
 import { AGENT_WORKSPACE_TYPE } from '@shared/data/api/schemas/agentWorkspaces'
 import type {
   AgentPromptInstructionsDraft,
@@ -130,6 +133,35 @@ describe('previewAgentSystemPrompt', () => {
       `---\nname: ${folderName}\ndescription: ${description}\n---\n\nSteps.`
     )
   }
+
+  it('previews fixed English instructions only for the bound coordinator session', async () => {
+    const { agentId, mainSessionId } = personalAssistantService.ensureGlobal()
+    const siblingId = randomUUID()
+    dbh.db
+      .insert(agentSessionTable)
+      .values({
+        id: siblingId,
+        agentId,
+        workspaceId: agentSessionService.getById(mainSessionId).workspaceId,
+        name: 'Ordinary session',
+        orderKey: 'a1'
+      })
+      .run()
+    const instructions = 'Use different instructions from the preview form.'
+    const selected = await previewAgentSystemPrompt(
+      draft({ agentId, sessionId: mainSessionId, instructions, language: 'Chinese' })
+    )
+    const unbound = await previewAgentSystemPrompt(
+      draft({ agentId, sessionId: siblingId, instructions, language: 'Chinese' })
+    )
+    const fixed = loadBuiltinAgentDefinition(BUILTIN_AGENT_ROLE.PERSONAL_ASSISTANT)!.instructions!
+
+    expect(block(selected, 'instructions')?.text).toContain(fixed)
+    expect(block(selected, 'instructions')?.text).not.toContain(AGENT_INSTRUCTIONS_SLOT)
+    expect(block(selected, 'language')).toBeUndefined()
+    expect(block(unbound, 'instructions')?.text).toContain(AGENT_INSTRUCTIONS_SLOT)
+    expect(block(unbound, 'language')?.text).toContain('respond in Chinese')
+  })
 
   it('uses the selected session workspace instead of the Agent’s latest workspace', async () => {
     const agent = agentService.createAgentWithId(randomUUID(), { type: 'pi-durable', name: 'Reviewer', model })

@@ -333,8 +333,11 @@ export class PiDurableRuntimeDriver implements AgentSessionRuntimeDriver {
     if (!slot.owner && !recovery) {
       const inputIds: string[] = []
       for (const { contextId, messageId } of messages.stagedFollowups(current.sessionId)) {
-        if (!contextId) messages.markUserMessageUnsent(current.sessionId, messageId, null)
-        else if (contextId === current.id) inputIds.push(messageId)
+        if (!contextId) {
+          // Main can still replay an admitted coordinator input before Pi binds it.
+          if (!messages.getPendingCoordinatorInput(current.sessionId, messageId))
+            messages.markUserMessageUnsent(current.sessionId, messageId, null)
+        } else if (contextId === current.id) inputIds.push(messageId)
         else if (contexts.context(contextId).status === 'reclaimable') {
           messages.markUserMessageUnsent(current.sessionId, messageId, contextId)
         }
