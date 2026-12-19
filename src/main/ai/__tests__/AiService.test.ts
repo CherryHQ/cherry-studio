@@ -4782,6 +4782,22 @@ describe('mergeProviderModelsWithRegistry', () => {
 
     expect(mergeProviderModelsWithRegistry([control], [fast, turbo], [excluded])).toEqual([control, turbo])
   })
+
+  it.each(['vendor/fast', 'fast'])('keeps %s when a different publisher excludes other/fast', (apiModelId) => {
+    const model = makeModel({ apiModelId })
+    expect(mergeProviderModelsWithRegistry([], [model], ['other/fast'])).toEqual([model])
+  })
+
+  it('keeps a registry route alongside a live model with the same last segment', () => {
+    const live = { apiModelId: 'accounts/fireworks/models/kimi-k2p6-fast' }
+    const route = makeModel({ apiModelId: 'accounts/fireworks/routers/kimi-k2p6-fast' })
+    expect(mergeProviderModelsWithRegistry([live], [route])).toEqual([live, route])
+  })
+
+  it('ignores case and surrounding whitespace when excluding a full ID', () => {
+    const route = makeModel({ apiModelId: 'accounts/fireworks/routers/kimi-k2p6-fast' })
+    expect(mergeProviderModelsWithRegistry([], [route], [' Accounts/Fireworks/Routers/Kimi-K2P6-Fast '])).toEqual([])
+  })
 })
 
 describe('AiService.listModels', () => {
@@ -4850,6 +4866,36 @@ describe('AiService.listModels', () => {
       models: [],
       skippedModels: ['invalid.json']
     })
+  })
+
+  it('keeps the Fireworks Fast route unless its own ID is declared decision-only', async () => {
+    const service = createService()
+    const providerId = 'fireworks'
+    const base = 'accounts/fireworks/models/kimi-k2p6'
+    const fast = 'accounts/fireworks/routers/kimi-k2p6-fast'
+    const turbo = 'accounts/fireworks/routers/kimi-k2p6-turbo'
+    const other = 'accounts/another-publisher/models/kimi-k2p6-fast'
+    const control = { id: 'control-text-model', output: ['text'] }
+    mockProviderGetByProviderId.mockReturnValue(
+      makeProvider({
+        id: providerId,
+        supplementModelsFromRegistry: true,
+        defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+        endpointConfigs: { [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: { baseUrl: 'http://127.0.0.1:8080/v1' } }
+      })
+    )
+    mockListProviderRegistryModels.mockReturnValue([base, fast, turbo].map((apiModelId) => ({ apiModelId })))
+    const { customFetch } = await import('../utils/customFetch')
+    const sync = async (data: { id: string; output: string[] }[]) => {
+      mockListModelsFromProvider.mockImplementationOnce(listModelsFromProviderActual)
+      vi.mocked(customFetch).mockResolvedValueOnce(Response.json({ data }))
+      const { models } = await service.listModels({ providerId, throwOnError: true })
+      return models.map((model) => model.apiModelId)
+    }
+
+    expect(await sync([])).toEqual([base, fast, turbo])
+    expect(await sync([{ id: other, output: ['decision'] }, control])).toEqual([control.id, base, fast, turbo])
+    expect(await sync([{ id: fast, output: ['decision'] }, control])).toEqual([control.id, base, turbo])
   })
 
   it('does not restore decision-only Fireworks routers on repeated sync and accepts live text models again', async () => {

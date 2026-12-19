@@ -68,32 +68,30 @@ export function safeSerialize(
  * 而实际 wire 早已省略这些字段（#19254）。
  */
 function tryLenientSerialize(value: unknown, space?: string | number): string | null {
-  const seen = new WeakSet()
+  const ancestors: { source: object; holder: object }[] = []
 
   const serialized = JSON.stringify(
     value,
-    (_, val: any) => {
-      // 处理循环引用
-      if (typeof val === 'object' && val !== null) {
-        if (seen.has(val)) {
-          return '[Circular]'
-        }
-        seen.add(val)
-      }
-
+    function (this: object, _, val: unknown) {
       // 处理特殊类型
       if (val instanceof Date) return val.toISOString()
       if (val instanceof RegExp) return `{RegExp: "${val.toString()}"}`
       if (typeof val === 'function') return `[Function: ${val.name || 'anonymous'}]`
       if (typeof val === 'bigint') return val.toString()
       if (typeof val === 'symbol') return `Symbol(${String(val.description)})`
-      if (val instanceof Map) return Object.fromEntries(val.entries())
-      if (val instanceof Set) return Array.from(val)
       // 与 JSON.stringify 一致：省略 undefined（对象键消失，数组元素变 null），
       // 而不是输出 "[undefined]" 字面量。
       if (val === undefined) return undefined
 
-      return val
+      if (typeof val !== 'object' || val === null) return val
+
+      // JSON.stringify visits children on the converted holder, but cycles point to the original collection.
+      while (ancestors.length && ancestors.at(-1)?.holder !== this) ancestors.pop()
+      if (ancestors.some(({ source }) => source === val)) return '[Circular]'
+
+      const holder = val instanceof Map ? Object.fromEntries(val) : val instanceof Set ? Array.from(val) : val
+      ancestors.push({ source: val, holder })
+      return holder
     },
     space
   )

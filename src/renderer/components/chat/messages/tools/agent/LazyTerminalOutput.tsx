@@ -22,7 +22,7 @@ export function LazyTerminalOutput(props: LazyTerminalOutputProps) {
   return (
     <Suspense fallback={null}>
       <StreamText live={live} source={props.content} settings={technical}>
-        {(shown) => <LazyTerminalOutputView {...props} content={shown} />}
+        {(shown, busy) => <LazyTerminalOutputView {...props} content={shown} streaming={busy && !props.commandMode} />}
       </StreamText>
     </Suspense>
   )
