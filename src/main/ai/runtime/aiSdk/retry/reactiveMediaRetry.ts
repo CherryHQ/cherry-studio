@@ -20,12 +20,15 @@ const PAYLOAD_BUDGET_REJECTION_RE =
   /(?:payload too large|request (?:body|entity|payload)(?: size)? (?:is )?too large|over the \d+ byte limit|entity too large)/i
 
 const IMAGE_BUDGET_REJECTION_RE =
-  /(?:too many images|at most \d+ image|maximum (?:of )?\d+ images|max(?:imum)? image count|exceeds? .* images|image (?:size|file) (?:is )?too large|image exceeds .* (?:mb|mib|kb|bytes))/i
+  /(?:too many images|at most \d+ image|maximum (?:of )?\d+ images|max(?:imum)? image count|exceeds? .* images|(?:total|combined) image size (?:(?:is )?too large|exceeds))/i
+
+const IMAGE_SIZE_REJECTION_RE =
+  /\bimage(?: (?:size|file))? (?:(?:is |was )?too large|exceeds [^\n]{0,120}\d *(?:[kmg]i?b|bytes?)\b|(?:is )?over the \d+[- ]byte limit)/i
 
 const BAD_IMAGE_REJECTION_RE =
   /(?:could not process image|invalid image|corrupt(?:ed)? image|unsupported image|unable to decode image|image dimensions? .* (?:invalid|exceed|too large)|aspect ratio)/i
 
-type MediaRejectionKind = 'payload-budget' | 'image-budget' | 'bad-image'
+type MediaRejectionKind = 'payload-budget' | 'image-budget' | 'image-size' | 'bad-image'
 
 function classifyMediaRejection(error: unknown): MediaRejectionKind | undefined {
   if (isCloudGenerationConflict(error)) return undefined
@@ -35,6 +38,7 @@ function classifyMediaRejection(error: unknown): MediaRejectionKind | undefined 
 
   const haystack = `${error.message}\n${(error.responseBody ?? '').slice(0, MAX_ERROR_LENGTH)}`
   if (IMAGE_BUDGET_REJECTION_RE.test(haystack)) return 'image-budget'
+  if (IMAGE_SIZE_REJECTION_RE.test(haystack)) return 'image-size'
   if (PAYLOAD_BUDGET_REJECTION_RE.test(haystack)) return 'payload-budget'
   if (BAD_IMAGE_REJECTION_RE.test(haystack)) return 'bad-image'
   return undefined
@@ -54,8 +58,9 @@ function isInlineDataContent(data: LanguageModelV3DataContent): boolean {
   return true
 }
 
-function inlineDataSize(data: LanguageModelV3DataContent): number {
-  if (typeof data === 'string') return data.length
+function inlineDataSize(data: LanguageModelV3DataContent, kind: MediaRejectionKind): number {
+  // Base64 padding can hide a one-byte difference at the provider's per-image limit.
+  if (typeof data === 'string') return kind === 'image-size' ? Buffer.byteLength(data, 'base64') : data.length
   if (data instanceof Uint8Array) return data.byteLength
   return 0
 }
@@ -71,10 +76,10 @@ interface MediaLocation {
   mediaType: string
   filename?: string
   sha256: string
-  wireBytes: number
+  sizeBytes: number
 }
 
-function collectPromptMediaLocations(prompt: LanguageModelV3Prompt): MediaLocation[] {
+function collectPromptMediaLocations(prompt: LanguageModelV3Prompt, kind: MediaRejectionKind): MediaLocation[] {
   const locations: MediaLocation[] = []
 
   prompt.forEach((message, messageIndex) => {
@@ -87,7 +92,7 @@ function collectPromptMediaLocations(prompt: LanguageModelV3Prompt): MediaLocati
           mediaType: part.mediaType,
           filename: part.filename,
           sha256: digestData(part.data),
-          wireBytes: inlineDataSize(part.data)
+          sizeBytes: inlineDataSize(part.data, kind)
         })
       })
     } else if (message.role === 'tool') {
@@ -102,7 +107,7 @@ function collectPromptMediaLocations(prompt: LanguageModelV3Prompt): MediaLocati
             mediaType: item.mediaType,
             filename: item.type === 'file-data' ? item.filename : undefined,
             sha256: digestData(item.data),
-            wireBytes: inlineDataSize(item.data)
+            sizeBytes: inlineDataSize(item.data, kind)
           })
         })
       })
@@ -169,15 +174,15 @@ export function reactiveMediaRetry(maxRetries: number): Retryable<LanguageModel>
     ).length
     if (priorReactiveAttempts >= retryCap) return
 
-    const locations = collectPromptMediaLocations(current.options.prompt)
+    const locations = collectPromptMediaLocations(current.options.prompt, rejectionKind)
     const candidates =
       rejectionKind === 'payload-budget' ? locations : locations.filter((loc) => loc.mediaType.startsWith('image/'))
     if (candidates.length === 0) return
 
-    const protectedIndex = resolveProtectedMessageIndex(current.options.prompt)
     const replacements = new Map<string, string>()
 
     if (rejectionKind === 'payload-budget' || rejectionKind === 'image-budget') {
+      const protectedIndex = resolveProtectedMessageIndex(current.options.prompt)
       const historical = candidates.filter((loc) => loc.messageIndex < protectedIndex)
       if (historical.length > 0) {
         const removeCount = Math.max(1, Math.ceil(historical.length / 2))
@@ -192,7 +197,7 @@ export function reactiveMediaRetry(maxRetries: number): Retryable<LanguageModel>
           )
         }
       } else {
-        const largest = [...candidates].sort((a, b) => b.wireBytes - a.wireBytes)[0]
+        const largest = [...candidates].sort((a, b) => b.sizeBytes - a.sizeBytes)[0]
         replacements.set(
           largest.id,
           formatRejectedMediaPlaceholder({
@@ -206,15 +211,21 @@ export function reactiveMediaRetry(maxRetries: number): Retryable<LanguageModel>
         )
       }
     } else {
-      const newest = candidates.at(-1)!
+      const target =
+        rejectionKind === 'image-size'
+          ? candidates.reduce((largest, loc) => (loc.sizeBytes >= largest.sizeBytes ? loc : largest))
+          : candidates.at(-1)!
       replacements.set(
-        newest.id,
+        target.id,
         formatRejectedMediaPlaceholder({
-          modality: modalityOf(newest.mediaType),
-          reason: 'rejected by provider media validation',
-          name: newest.filename,
-          mimeType: newest.mediaType,
-          sha256: newest.sha256
+          modality: modalityOf(target.mediaType),
+          reason:
+            rejectionKind === 'image-size'
+              ? 'exceeds provider image size limit'
+              : 'rejected by provider media validation',
+          name: target.filename,
+          mimeType: target.mediaType,
+          sha256: target.sha256
         })
       )
     }

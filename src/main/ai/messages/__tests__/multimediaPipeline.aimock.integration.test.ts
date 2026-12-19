@@ -9,12 +9,17 @@ import { MemoryStorage } from '@earendil-works/pi-durable/storage/memory'
 import { obj, str } from '@earendil-works/pi-schema'
 import { tempDir } from '@test-helpers/piGateway'
 import { createTestBehavior } from '@test-helpers/piTestSupport'
-import { convertToModelMessages, generateText } from 'ai'
+import { convertToModelMessages, generateText, type ModelMessage } from 'ai'
 import sharp from 'sharp'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 
 import { type InputState, runtimeId } from '@cherrystudio/agent-runtime'
 import { createPiDurableRuntime } from '@cherrystudio/agent-runtime-pi-durable'
+import {
+  ALL_MEDIA,
+  resolveToolResultMediaCapabilities,
+  routeToolResultMedia
+} from '@main/ai/messages/messageCapabilities'
 import {
   clearOutboundMediaVariantCacheForTest,
   compactOutboundMedia,
@@ -403,6 +408,62 @@ describe('multimedia pipeline end-to-end (@copilotkit/aimock)', () => {
       await runtime.shutdown()
     }
   }, 60_000)
+
+  it('retries a single-image size rejection with only the three smaller tool images', async () => {
+    const sizes = [90, 95, 100, 198657]
+    const messages: ModelMessage[] = [{ role: 'user', content: 'Inspect four screenshots' }]
+    for (const [index, size] of sizes.entries()) {
+      const toolCallId = String(index)
+      messages.push(
+        { role: 'assistant', content: [{ type: 'tool-call', toolCallId, toolName: 'read', input: {} }] },
+        {
+          role: 'tool',
+          content: [
+            {
+              type: 'tool-result',
+              toolCallId,
+              toolName: 'read',
+              output: {
+                type: 'content',
+                value: [
+                  { type: 'image-data', mediaType: 'image/png', data: Buffer.alloc(size, index).toString('base64') }
+                ]
+              }
+            }
+          ]
+        }
+      )
+    }
+
+    const imageSizes = (body: Record<string, unknown>) =>
+      extractOpenAiWireParts(body).imageUrls.map(({ url }) => Buffer.byteLength(url.split(',')[1], 'base64'))
+    mock.on({ model: 'aimock-vision' }, (request) =>
+      imageSizes({ messages: request.messages }).some((size) => size > 160 * 1024)
+        ? { status: 400, error: { message: 'Image size is too large (limit 160 KiB)' } }
+        : { content: 'Recovered after image size rejection' }
+    )
+    const wrap = createRetryableWrap({
+      fallbacks: [],
+      retryPolicy: { enabled: false, maxAttempts: 2, backoffEnabled: false, fallbackModelIds: [] },
+      requestRepairRetries: 2
+    })!
+    const model = wrap(createOpenAI({ baseURL: `${tap.origin}/v1`, apiKey: 'aimock-key' }).chat('aimock-vision'))
+    const result = await generateText({
+      model,
+      maxRetries: 0,
+      messages: routeToolResultMedia(messages, ALL_MEDIA, resolveToolResultMediaCapabilities(ALL_MEDIA, 'openai'))
+    }).finally(() => {
+      expect(tap.requests.map(({ status, body }) => [status, imageSizes(body)])).toEqual([
+        [400, sizes],
+        [200, sizes.slice(0, 3)]
+      ])
+    })
+    expect(result.text).toBe('Recovered after image size rejection')
+    expect(extractOpenAiWireParts(tap.requests[1].body).texts).toContainEqual({
+      messageIndex: 12,
+      text: expect.stringContaining('exceeds provider image size limit')
+    })
+  })
 
   it('recovers from live HTTP 413 payload-too-large and 400 bad-image rejections via L4 reactiveMediaRetry', async () => {
     const pngA = Buffer.from(await createNoisyPngBase64(24, 24, 10), 'base64')
