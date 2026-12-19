@@ -313,6 +313,7 @@
   "knowledge.reindex.directory_blocked": "Tato složka obsahuje samostatně přidané dokumenty. Otevřete složku a vyberte jednotlivé dokumenty, které chcete znovu indexovat. Dokumenty zůstaly na svém místě.",
   "knowledge.reindex.schedule_failed": "Po resetování se nepodařilo naplánovat nové indexování: {{message}}",
   "knowledge.source.invalid_url": "Zadejte platnou URL začínající na http:// nebo https://.",
+  "local_agent.auth.unsupported_terminal_environment_variable": "Nepodporovaná proměnná prostředí terminálu",
   "local_agent.configuration_required": "Nakonfigurujte model a klíč API v terminálu agenta a zkuste to znovu.",
   "local_agent.host_required": "{{agent}} vyžaduje instalaci {{host}} a jeho dostupnost v PATH.",
   "local_agent.host_required_with_env": "{{agent}} vyžaduje instalaci {{host}} (nebo nastavení přes proměnnou prostředí {{envVar}}).",

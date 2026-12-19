@@ -313,6 +313,7 @@
   "knowledge.reindex.directory_blocked": "此文件夹包含单独添加的文档。请打开文件夹，选中需要更新的文档，再点击“重新索引”。文档仍保留在原位置。",
   "knowledge.reindex.schedule_failed": "重置后调度重新索引失败：{{message}}",
   "knowledge.source.invalid_url": "请输入以 http:// 或 https:// 开头的有效 URL。",
+  "local_agent.auth.unsupported_terminal_environment_variable": "不支持此终端环境变量",
   "local_agent.configuration_required": "请先在智能体终端中配置模型和 API 密钥，然后重试。",
   "local_agent.host_required": "{{agent}} 需要先安装 {{host}} 并确保其在 PATH 中可用。",
   "local_agent.host_required_with_env": "{{agent}} 需要先安装 {{host}}（或通过 {{envVar}} 环境变量指定路径）。",

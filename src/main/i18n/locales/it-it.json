@@ -313,6 +313,7 @@
   "knowledge.reindex.directory_blocked": "Questa cartella contiene documenti aggiunti singolarmente. Apri la cartella e seleziona i documenti da reindicizzare. I documenti sono ancora al loro posto.",
   "knowledge.reindex.schedule_failed": "Impossibile pianificare la reindicizzazione dopo il ripristino: {{message}}",
   "knowledge.source.invalid_url": "Inserisci un URL valido che inizi con http:// o https://.",
+  "local_agent.auth.unsupported_terminal_environment_variable": "Variabile d’ambiente del terminale non supportata",
   "local_agent.configuration_required": "Configura un modello e una chiave API nel terminale dell’agente, quindi riprova.",
   "local_agent.host_required": "{{agent}} richiede che {{host}} sia installato e disponibile in PATH.",
   "local_agent.host_required_with_env": "{{agent}} richiede che {{host}} sia installato (o configurato tramite {{envVar}}).",
