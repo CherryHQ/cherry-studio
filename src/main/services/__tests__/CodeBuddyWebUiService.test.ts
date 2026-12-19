@@ -73,7 +73,7 @@ afterEach(async () => {
   await rm(home, { recursive: true, force: true })
 })
 
-async function externalServer(body: string, contentType: string | null = 'text/html; charset=utf-8') {
+async function externalServer(body: string | Buffer, contentType: string | null = 'text/html; charset=utf-8') {
   server = createServer((_req, res) => {
     if (contentType !== null) res.setHeader('Content-Type', contentType)
     res.end(body)
@@ -141,12 +141,41 @@ it.each([
   '\nWorkBuddy Code Remote Control\t '
 ])('reuses a recorded %s Web UI without stopping the external service', async (title) => {
   const url = await externalServer(`<title>${title}</title>`)
+  await expectExternalWebUi(url)
+})
+
+const legacyTitle = '<title>WorkBuddy\xA0Code Remote Control</title>'
+const windowsHtml = 'text/html; charset=windows-1252'
+
+it.each([
+  [windowsHtml, legacyTitle],
+  ['text/html; CHARSET="ISO-8859-1"', '<title>CodeBuddy\xA0Code Remote Control</title>'],
+  ['text/html', '<meta charset="windows-1252">' + legacyTitle],
+  ['text/html', '<meta http-equiv="Content-Type" content="text/html; charset=windows-1252">' + legacyTitle]
+])('reuses a Web UI with a literal 0xA0 in the title (%s, %s)', async (contentType, html) => {
+  const url = await externalServer(Buffer.from(html, 'latin1'), contentType)
+  await expectExternalWebUi(url)
+})
+
+it.each([
+  ['text/html; charset=utf-8', '<meta charset="windows-1252">' + legacyTitle],
+  ['text/plain; charset=windows-1252', legacyTitle],
+  [windowsHtml, '<template>' + legacyTitle + '</template><title>WorkBuddy Calendar Dashboard</title>'],
+  [windowsHtml, '<svg>' + legacyTitle + '</svg>'],
+  [windowsHtml, '<script>const oldTitle = "' + legacyTitle + '"</script>'],
+  [windowsHtml, '<body>WorkBuddy\xA0Code Remote Control</body>']
+])('rejects a literal 0xA0 without a matching HTML document title (%s, %s)', async (contentType, html) => {
+  await externalServer(Buffer.from(html, 'latin1'), contentType)
+  expect(await service.getStatus()).toEqual({ status: 'stopped', owned: false, url: undefined })
+})
+
+async function expectExternalWebUi(url: string) {
   expect(await service.getStatus()).toEqual({ status: 'running', owned: false, url })
   expect(await service.start(config)).toEqual({ status: 'running', owned: false, url })
   await service.stop()
   await manager._doStop()
   expect((await fetch(url)).ok).toBe(true)
-})
+}
 
 it('starts an authenticated owned process when a recorded port belongs to another app, then releases it', async () => {
   const externalUrl = await externalServer('<title>Unrelated app</title>')
