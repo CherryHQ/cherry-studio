@@ -16,6 +16,7 @@ on:
       - "packages/remote-transport/**"
       - "packages/gen-ui-protocol/**"
       - "packages/cherry-avatar/**"
+      - "packages/voice-runtime/**"
   workflow_dispatch:
 
 concurrency:
@@ -88,6 +89,12 @@ jobs:
         run: |
           pnpm --filter @cherrystudio/cherry-avatar typecheck
           pnpm --filter @cherrystudio/cherry-avatar test
+
+      - name: Check Voice Runtime Package
+        run: |
+          pnpm --filter @cherrystudio/voice-runtime typecheck
+          pnpm --filter @cherrystudio/voice-runtime test
+          pnpm --filter @cherrystudio/voice-runtime check:boundaries
 
       - name: Check release commit is still current
         id: release-head
