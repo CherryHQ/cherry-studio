@@ -75,6 +75,28 @@ it('shows the model group once and labels each quota bar by its period', async (
   )
 })
 
+it.each([4, 5])('allows the title and cards to wrap within the overview for %i windows', async (count) => {
+  vi.spyOn(ipcApi, 'request').mockResolvedValue({
+    status: 'available',
+    readAt: 1,
+    windows: [60, 120, 300, 1440, 10080].slice(0, count).map((durationMinutes) => ({
+      id: String(durationMinutes),
+      label: 'Codex',
+      groupLabel: 'Codex',
+      durationMinutes,
+      usedRatio: 0.21
+    }))
+  })
+  renderUsage(<AgentSubscriptionUsage agentId="codex" />)
+
+  const title = await screen.findByRole('heading', { name: 'Codex' })
+  expect(screen.getAllByRole('progressbar')).toHaveLength(count)
+
+  // Both levels must wrap when the cards exceed the overview's available width.
+  expect(title.parentElement).toHaveClass('flex-wrap')
+  expect(title.nextElementSibling).toHaveClass('max-w-full', 'flex-wrap')
+})
+
 it('refreshes the quota bar and discards a result that belongs to the previously selected Agent', async () => {
   const waiting = Promise.withResolvers<OutputFor<'ai.local_agents.subscription_usage'>>()
   const request = vi
