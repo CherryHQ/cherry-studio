@@ -129,6 +129,11 @@ may already have run. The provider boundary marks the error non-retryable,
 and the model wrapper also prevents cross-model fallback. An ordinary 409
 without these codes retains its SDK retry policy.
 
+When a relay returns HTTP 500 or 501 for a known permanent request shape
+rejection (such as an unsupported server-side tool type or protocol conversion),
+`providerErrorBoundary` marks it non-retryable and `createRetryableWrap` skips
+same-model retries, while unrecognized 5xx errors retain their usual retry policy.
+
 ```ts
 // ai-retry's condition-based API (ai-retry/language-model). The retry STRATEGY
 // (which conditions retry vs fall back) is a fixed internal policy — not exposed.
