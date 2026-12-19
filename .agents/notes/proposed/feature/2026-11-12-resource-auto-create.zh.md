@@ -129,7 +129,7 @@ Status: proposed
 - AC17 — 高级步骤显示组装好的 Pi Durable 系统提示词，只有智能体自己的指令可编辑；技能或回复语言变化时预览随之更新 (verification: main service test and renderer; owner: implementer)
 - AC18 — 高级步骤中设置的回复语言、心跳和环境变量写入新建智能体的配置 (verification: renderer; owner: implementer)
 - AC19 — 在运行中的应用里，手动创建一个带频道、禁用了一个工具并开启心跳的智能体后，从结果页点调整设置，编辑弹框中三者都能看到 (verification: Electron; owner: implementer)
-- AC20 — 自动创建选中的市场精选 MCP 服务，或在 MCP 列表里打开开关的精选服务，会在不弹任何对话框的情况下只安装一次并绑定到该资源；需要配置的精选服务永远不会出现 (verification: renderer; owner: implementer)
+- AC20 — 自动创建选中的市场精选 MCP 服务，或在 MCP 列表里打开开关的精选服务，会在不弹任何对话框的情况下只安装一次并绑定到该资源；需要配置的精选服务永远不会出现。唯一的例外：日历访问权限未决定时，在 MCP 列表里打开 Apple 日历的开关会先弹出系统的日历授权框，和它在设置页的开关一样；自动创建安装它时仍然不弹（[Apple 日历 note](2026-12-14-apple-calendar-mcp.md)） (verification: renderer; owner: implementer)
 - AC21 — 新建流程中上传的图片会在创建后保存为新资源的头像；图片保存失败时，资源仍保留 emoji 头像并提示用户；编辑弹框提供同样带上传、🎲 和 emoji 的选择器 (verification: renderer; owner: implementer)
 
 ## 风险
