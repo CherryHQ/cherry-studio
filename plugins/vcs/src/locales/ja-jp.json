@@ -90,6 +90,7 @@
   "settings.worktree.root_dir.description": "隔離ワークツリーの保存先ディレクトリ。空欄の場合は ~/.cherrystudio/worktrees を使用します。",
   "settings.worktree.root_dir.label": "ワークツリー保存ディレクトリ",
   "settings.worktree.root_dir.placeholder": "~/.cherrystudio/worktrees",
+  "sidebar.badge.worktree.label": "ワークツリー",
   "workspace.source.git_clone.branch_label": "ブランチ（任意）",
   "workspace.source.git_clone.branch_placeholder": "デフォルトブランチ",
   "workspace.source.git_clone.invalid_branch": "有効な Git ブランチ名を入力してください。",

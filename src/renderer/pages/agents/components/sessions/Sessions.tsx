@@ -10,6 +10,7 @@ import {
   permanentDeletePopup
 } from '@renderer/components/chat/DeleteConversationOwnerConfirmDialog'
 import {
+  estimateResourceListDefaultRowSize,
   renderAgentEntityIcon,
   ResourceList,
   type ResourceListGroup,
@@ -32,6 +33,7 @@ import { SessionResourceList } from '@renderer/components/chat/resourceList/Sess
 import { CreateGroupDialog } from '@renderer/components/CreateGroupDialog'
 import EditNameDialog from '@renderer/components/EditNameDialog'
 import NewConversationIcon from '@renderer/components/icons/NewConversationIcon'
+import { useAgentSessionSidebarBadgeContributions } from '@renderer/components/plugins/AgentSessionSidebarBadgeSlots'
 import ConfirmActionPopup from '@renderer/components/popups/ConfirmActionPopup'
 import {
   ResourceEditDialogHost,
@@ -54,6 +56,7 @@ import { useConversationNavigation } from '@renderer/hooks/useConversationNaviga
 import { useCurrentDayStart } from '@renderer/hooks/useCurrentDayStart'
 import { useGroupMutations, useGroupReorder, useGroups } from '@renderer/hooks/useGroups'
 import { useImageCaptureTargets } from '@renderer/hooks/useImageCaptureTargets'
+import { useModels } from '@renderer/hooks/useModel'
 import { useOptimisticResourceName } from '@renderer/hooks/useOptimisticResourceName'
 import { usePins } from '@renderer/hooks/usePins'
 import { useSidebarShortcuts } from '@renderer/hooks/useSidebarShortcuts'
@@ -106,6 +109,12 @@ import {
   type SessionListViewOptions,
   type SessionOptimisticMove
 } from '@renderer/utils/chat/sessionListHelpers'
+import {
+  getSidebarBadgeSlotPreferenceKey,
+  isSessionShowSlotEnabled,
+  normalizeAgentSessionShowConfig,
+  resolveEffectiveSessionShow
+} from '@renderer/utils/chat/sessionShowHelpers'
 import { formatErrorMessageWithPrefix } from '@renderer/utils/error'
 import { applyOptimisticOrder, findLatestActive, pickNeighbourAfterRemoval } from '@renderer/utils/resourceEntity'
 import {
@@ -189,6 +198,7 @@ const EMPTY_WORKSPACE_ROWS: AgentWorkspaceEntity[] = []
 const IMAGE_CAPTURE_START_DELAY_MS = 160
 const DEFAULT_SESSION_GROUP_VISIBLE_COUNT = 5
 const LEFT_PANEL_TIME_SESSION_GROUP_VISIBLE_COUNT = 50
+const estimateSessionTwoLineRowSize = () => 56
 
 const Sessions = ({
   agentSessionsSource,
@@ -219,6 +229,9 @@ const Sessions = ({
   const [sessionDisplayMode, setSessionDisplayMode] = usePreference('agent.session.display_mode')
   const sortLocale = getConversationListSortLocale()
   const [sessionSort] = usePreference('agent.session.sort')
+  const [rawSessionShow] = usePreference('agent.session.show')
+  const sidebarBadgeContributions = useAgentSessionSidebarBadgeContributions()
+  const sessionShowConfig = useMemo(() => normalizeAgentSessionShowConfig(rawSessionShow), [rawSessionShow])
   const [storedPanePosition, setStoredPanePosition] = usePreference('agent.session.position')
   // Agent session icon style is stored under its own key so it no longer mutates the assistant's.
   const [assistantIconType, setAssistantIconType] = usePreference('agent.icon_type')
@@ -293,6 +306,31 @@ const Sessions = ({
     : sessionDisplayMode === 'workdir' || sessionDisplayMode === 'agent'
       ? sessionDisplayMode
       : 'time'
+  const effectiveShow = useMemo(
+    () =>
+      resolveEffectiveSessionShow(sessionShowConfig, displayMode, {
+        hasAgentFilter: Boolean(agentIdFilter)
+      }),
+    [agentIdFilter, displayMode, sessionShowConfig]
+  )
+  const enabledSidebarBadgeEntries = useMemo(
+    () =>
+      sidebarBadgeContributions.filter((entry) =>
+        isSessionShowSlotEnabled(
+          sessionShowConfig,
+          getSidebarBadgeSlotPreferenceKey(entry.pluginId, entry.contribution.id),
+          entry.contribution.defaultVisible ?? false
+        )
+      ),
+    [sessionShowConfig, sidebarBadgeContributions]
+  )
+  const hasSessionMetaRow =
+    effectiveShow.time || effectiveShow.project || effectiveShow.model || enabledSidebarBadgeEntries.length > 0
+  const { models: catalogModels } = useModels(undefined, { fetchEnabled: dataEnabled && effectiveShow.model })
+  const modelNameById = useMemo(() => {
+    if (!effectiveShow.model || !catalogModels?.length) return undefined
+    return new Map(catalogModels.map((model) => [model.id, model.name] as const))
+  }, [catalogModels, effectiveShow.model])
   const sessionGroupOrderSignature = useMemo(
     () => sessionGroups.map((group) => `${group.id}:${group.orderKey}`).join('|'),
     [sessionGroups]
@@ -2043,6 +2081,7 @@ const Sessions = ({
       groupSeeds={sessionGroupSeeds}
       sectionBy={sessionSectionBy}
       collapsedState={collapsedSessionState}
+      estimateItemSize={hasSessionMetaRow ? estimateSessionTwoLineRowSize : estimateResourceListDefaultRowSize}
       revealRequest={revealRequest}
       defaultGroupVisibleCount={defaultGroupVisibleCount}
       groupLoadStep={Number.POSITIVE_INFINITY}
@@ -2142,10 +2181,13 @@ const Sessions = ({
           customGroupTargets={customGroupTargets}
           defaultModelId={defaultModelId}
           displayMode={displayMode}
+          effectiveShow={effectiveShow}
+          enabledSidebarBadgeEntries={enabledSidebarBadgeEntries}
           error={listError}
           isDraggable={isDraggableMode}
           isValidating={listValidating}
           listRef={listRef}
+          modelNameById={modelNameById}
           onCreateCustomGroup={handleOpenCreateGroupDialog}
           onMoveToCustomGroup={handleMoveSessionToCustomGroup}
           onDeleteSession={handleDeleteSession}
@@ -2163,6 +2205,7 @@ const Sessions = ({
           sidebarSessionFavoriteIdSet={sidebarSessionFavoriteIdSet}
           sessionMenuActions={sessionMenuActions}
           setActiveSessionId={handleSelectSession}
+          sortBy={sessionSort.by}
         />
       </SessionHoverPreviewGroup>
       {(historyLoading || isLoadingMore || hasMore) && visibleGroupedSessions.length > 0 && (

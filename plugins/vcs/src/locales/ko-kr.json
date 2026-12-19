@@ -90,6 +90,7 @@
   "settings.worktree.root_dir.description": "격리된 워크트리를 저장할 사용자 지정 디렉터리입니다. 비워 두면 ~/.cherrystudio/worktrees를 사용합니다.",
   "settings.worktree.root_dir.label": "워크트리 저장 디렉터리",
   "settings.worktree.root_dir.placeholder": "~/.cherrystudio/worktrees",
+  "sidebar.badge.worktree.label": "워크트리",
   "workspace.source.git_clone.branch_label": "브랜치(선택 사항)",
   "workspace.source.git_clone.branch_placeholder": "기본 브랜치",
   "workspace.source.git_clone.invalid_branch": "유효한 Git 브랜치 이름을 입력하세요.",
