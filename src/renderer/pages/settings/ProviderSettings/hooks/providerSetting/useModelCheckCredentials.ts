@@ -7,8 +7,10 @@ import type {
 } from '@renderer/pages/settings/ProviderSettings/types/healthCheck'
 import {
   getModelCheckCredentialPolicy,
+  ModelCheckCredentialsError,
   resolveModelCheckCredentials
 } from '@renderer/pages/settings/ProviderSettings/utils/healthCheck'
+import { cherryInAvailabilityService } from '@renderer/services/cherryInAvailabilityService'
 import type { ApiKeyEntry } from '@shared/data/types/provider'
 
 import type { ApiKeysData } from './types'
@@ -24,7 +26,24 @@ function getRefetchedApiKeyEntries(value: unknown, fallback: readonly ApiKeyEntr
 }
 
 function createCredentialFingerprint(entries: readonly ApiKeyEntry[]) {
-  return JSON.stringify(entries.map(({ id, key, label }) => ({ id, key, label: label ?? '' })))
+  // `isEnabled` is part of the identity: toggling a key changes which
+  // credentials a probe covers, so prior evidence must be invalidated.
+  return JSON.stringify(entries.map(({ id, key, label, isEnabled }) => ({ id, key, isEnabled, label: label ?? '' })))
+}
+
+export interface PreparedModelCheckCredentials {
+  credentials: ModelCheckCredential[]
+  /** Enabled credential count from the refreshed list the probe actually used. */
+  totalEnabledKeyCount: number
+  /**
+   * True when the refreshed list differs from the rendered list preparation
+   * started from (e.g. a key was added while the rendered list was stale).
+   * Prior evidence was collected without those credentials, so preparation
+   * has already cleared the persistent availability summaries synchronously;
+   * callers must likewise drop volatile rows before probing so only results
+   * collected under the refreshed set remain.
+   */
+  credentialSetChanged: boolean
 }
 
 export interface ModelCheckCredentialsState {
@@ -32,7 +51,15 @@ export interface ModelCheckCredentialsState {
   canSelectApiKey: boolean
   requiresApiKey: boolean
   credentialChangeVersion: number
-  prepareCredentials: (selection: ModelCheckKeySelection, signal: AbortSignal) => Promise<ModelCheckCredential[]>
+  /**
+   * Bumped when preparation discovers a credential set different from the
+   * rendered one (success or failure). Unlike `credentialChangeVersion` it
+   * never aborts a run: the probe that discovered the change proceeds with
+   * the refreshed credentials, and consumers only drop prior completed
+   * batch rows.
+   */
+  credentialDiscoveryVersion: number
+  prepareCredentials: (selection: ModelCheckKeySelection, signal: AbortSignal) => Promise<PreparedModelCheckCredentials>
 }
 
 export class ModelCheckCredentialsSaveError extends Error {
@@ -55,14 +82,37 @@ export function useModelCheckCredentials(providerId: string): ModelCheckCredenti
   const { canSelectApiKey, requiresApiKey } = getModelCheckCredentialPolicy(provider, isApiKeyFieldVisible)
   const credentialFingerprint = useMemo(() => createCredentialFingerprint(apiKeyEntries), [apiKeyEntries])
   const [credentialChangeVersion, setCredentialChangeVersion] = useState(0)
+  const [credentialDiscoveryVersion, setCredentialDiscoveryVersion] = useState(0)
   const preparingCredentialsRef = useRef(false)
   const acceptedCredentialFingerprintRef = useRef<string | null>(null)
   const previousCredentialFingerprintRef = useRef(credentialFingerprint)
+  const latestCredentialFingerprintRef = useRef(credentialFingerprint)
+  // Last credential fingerprint whose prior evidence was already invalidated
+  // by preparation. The success, resolution-failure, and preparation-failure
+  // paths below can all observe the same newly discovered credential set
+  // within one preparation; guarding on the fingerprint keeps the discovery
+  // bump to exactly one per discovered set.
+  const invalidatedCredentialFingerprintRef = useRef<string | null>(null)
+  const invalidateEvidenceForCredentialSet = useCallback(
+    (fingerprint: string) => {
+      if (invalidatedCredentialFingerprintRef.current === fingerprint) return
+      invalidatedCredentialFingerprintRef.current = fingerprint
+      cherryInAvailabilityService.clearForProvider(providerId)
+      setCredentialDiscoveryVersion((current) => current + 1)
+    },
+    [providerId]
+  )
 
   const prepareCredentials = useCallback(
     async (selection: ModelCheckKeySelection, signal: AbortSignal) => {
       preparingCredentialsRef.current = true
+      // Captured before any await so the finally block can tell whether the
+      // rendered credential set moved while this preparation was in flight,
+      // even when preparation fails before the refetch (save failure, refetch
+      // failure, abort) and never reaches the resolution paths below.
+      let startFingerprint: string | null = null
       try {
+        startFingerprint = createCredentialFingerprint(apiKeyEntries)
         try {
           await commitInputApiKeyNow()
         } catch (error) {
@@ -74,19 +124,117 @@ export function useModelCheckCredentials(providerId: string): ModelCheckCredenti
         signal.throwIfAborted()
 
         const latestEntries = getRefetchedApiKeyEntries(refetched, apiKeyEntries)
-        acceptedCredentialFingerprintRef.current = createCredentialFingerprint(latestEntries)
-        return resolveModelCheckCredentials(latestEntries, selection, { canSelectApiKey, requiresApiKey })
+        const refreshedFingerprint = createCredentialFingerprint(latestEntries)
+        try {
+          const credentials = resolveModelCheckCredentials(latestEntries, selection, {
+            canSelectApiKey,
+            requiresApiKey
+          })
+          // The rendered list may have moved beyond the refreshed snapshot
+          // while preparation was in flight (a key added during a concurrent
+          // check). Probing from the older snapshot could record a complete
+          // failure that ignores the newest credential, so refuse this run:
+          // the caller reports the preparation failure and re-preparing sees
+          // the current set.
+          const renderedFingerprint = latestCredentialFingerprintRef.current
+          const snapshotStale = renderedFingerprint !== startFingerprint && renderedFingerprint !== refreshedFingerprint
+          if (snapshotStale) {
+            throw new ModelCheckCredentialsError('api_key_unavailable')
+          }
+          // Only a successfully resolved, current snapshot counts as accepted.
+          // Accepting it suppresses the fingerprint effect's version bump for
+          // the refresh this preparation caused, so the current run is not
+          // aborted; prior evidence is invalidated separately below.
+          acceptedCredentialFingerprintRef.current = refreshedFingerprint
+          const credentialSetChanged = refreshedFingerprint !== startFingerprint
+          if (credentialSetChanged) {
+            // Preparation is the first observer of this credential set (the
+            // rendered list lagged behind, e.g. its refresh failed or was
+            // suppressed by a concurrent preparation). Evidence collected
+            // under the old set must not keep models disabled: clear the
+            // persistent summaries now, synchronously and before any probe
+            // writes fresh evidence, and signal consumers to drop completed
+            // batch rows. The current run proceeds with the refreshed set.
+            invalidateEvidenceForCredentialSet(refreshedFingerprint)
+          }
+          // Coverage must come from the same refreshed snapshot the probe uses —
+          // never from the render-time `apiKeyEntries` closure, which can miss a
+          // newly saved key when a prior refresh failed.
+          const totalEnabledKeyCount = canSelectApiKey ? latestEntries.filter((entry) => entry.isEnabled).length : 0
+          return { credentials, totalEnabledKeyCount, credentialSetChanged }
+        } catch (error) {
+          // Resolution failed before any probe ran (e.g. the refreshed list
+          // makes the selected credential unavailable). Do not accept the
+          // refreshed fingerprint — the effect above may already have recorded
+          // it while preparation was in flight. When the credential set
+          // actually changed, invalidate prior evidence synchronously (as in
+          // the success path) instead of bumping `credentialChangeVersion`:
+          // that bump aborts the run and its feedback-scope cleanup closes
+          // the very toast that reports this failure.
+          if (error instanceof ModelCheckCredentialsError) {
+            const renderedFingerprint = latestCredentialFingerprintRef.current
+            const credentialSetChanged =
+              refreshedFingerprint !== startFingerprint ||
+              (renderedFingerprint !== startFingerprint && renderedFingerprint !== refreshedFingerprint)
+            error.credentialSetChanged = credentialSetChanged
+            if (credentialSetChanged) {
+              const invalidatedFingerprint =
+                renderedFingerprint !== startFingerprint ? renderedFingerprint : refreshedFingerprint
+              acceptedCredentialFingerprintRef.current = null
+              previousCredentialFingerprintRef.current = invalidatedFingerprint
+              invalidateEvidenceForCredentialSet(invalidatedFingerprint)
+            }
+          }
+          throw error
+        }
       } finally {
+        // Preparation can fail before resolution (pending-key save, refetch,
+        // abort) while a credential move lands and the fingerprint effect
+        // silently accepts it because preparation is in flight. Without this,
+        // no later preparation would ever rediscover the change — the rendered
+        // list already matches the refreshed one — and evidence collected
+        // before the new credential existed would keep models disabled.
+        // Invalidate here instead, and record the new fingerprint as seen so
+        // the effect does not later bump the change version and dismiss this
+        // preparation's own failure feedback. Paths that already invalidated
+        // this fingerprint above are skipped by the helper's guard.
+        if (startFingerprint !== null) {
+          const renderedFingerprint = latestCredentialFingerprintRef.current
+          if (
+            renderedFingerprint !== startFingerprint &&
+            invalidatedCredentialFingerprintRef.current !== renderedFingerprint
+          ) {
+            acceptedCredentialFingerprintRef.current = null
+            previousCredentialFingerprintRef.current = renderedFingerprint
+            invalidateEvidenceForCredentialSet(renderedFingerprint)
+          }
+        }
         preparingCredentialsRef.current = false
       }
     },
-    [apiKeyEntries, canSelectApiKey, commitInputApiKeyNow, refetchApiKeys, requiresApiKey]
+    [
+      apiKeyEntries,
+      canSelectApiKey,
+      commitInputApiKeyNow,
+      invalidateEvidenceForCredentialSet,
+      refetchApiKeys,
+      requiresApiKey
+    ]
   )
 
   useEffect(() => {
+    latestCredentialFingerprintRef.current = credentialFingerprint
+  }, [credentialFingerprint])
+
+  useEffect(() => {
     if (!hasPendingSync) return
+    // The owner of credential invalidation clears persistent summaries itself
+    // rather than relying on a consumer effect to notice the version bump:
+    // a credential change must never leave evidence collected under the old
+    // set able to disable a model in the selector.
+    cherryInAvailabilityService.clearForProvider(providerId)
     setCredentialChangeVersion((current) => current + 1)
-  }, [hasPendingSync, inputApiKey])
+  }, [hasPendingSync, inputApiKey, providerId])
 
   useEffect(() => {
     if (previousCredentialFingerprintRef.current === credentialFingerprint) return
@@ -101,8 +249,14 @@ export function useModelCheckCredentials(providerId: string): ModelCheckCredenti
       return
     }
 
+    // Clear persistent summaries synchronously with the version bump so the
+    // invalidation does not depend on a consumer effect observing the bump
+    // (e.g. a key added via the key-list drawer or OAuth while the batch
+    // hook is mid-teardown). Preparation-time discovery above covers the
+    // cases where this effect deliberately stays silent.
+    cherryInAvailabilityService.clearForProvider(providerId)
     setCredentialChangeVersion((current) => current + 1)
-  }, [credentialFingerprint])
+  }, [credentialFingerprint, providerId])
 
   return useMemo(
     () => ({
@@ -110,8 +264,16 @@ export function useModelCheckCredentials(providerId: string): ModelCheckCredenti
       canSelectApiKey,
       requiresApiKey,
       credentialChangeVersion,
+      credentialDiscoveryVersion,
       prepareCredentials
     }),
-    [apiKeyEntries, canSelectApiKey, credentialChangeVersion, prepareCredentials, requiresApiKey]
+    [
+      apiKeyEntries,
+      canSelectApiKey,
+      credentialChangeVersion,
+      credentialDiscoveryVersion,
+      prepareCredentials,
+      requiresApiKey
+    ]
   )
 }

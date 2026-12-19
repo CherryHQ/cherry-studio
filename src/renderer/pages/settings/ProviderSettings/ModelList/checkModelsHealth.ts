@@ -41,7 +41,8 @@ export async function checkModelsHealth(
               keyResults,
               status: HealthStatus.SUCCESS,
               checking: false,
-              latency: analysis.latency
+              latency: analysis.latency,
+              checkedAt: Date.now()
             }
           : {
               kind: 'failed',
@@ -50,7 +51,8 @@ export async function checkModelsHealth(
               status: HealthStatus.FAILED,
               checking: false,
               error: analysis.error,
-              latency: analysis.latency
+              latency: analysis.latency,
+              checkedAt: Date.now()
             }
 
       if (isConcurrent) {

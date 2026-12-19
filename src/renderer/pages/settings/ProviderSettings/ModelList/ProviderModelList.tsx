@@ -41,6 +41,19 @@ const ProviderModelList: React.FC<ProviderModelListProps> = ({
     }))
   }, [])
 
+  const handleViewAlternatives = useCallback(
+    (alternative: { name: string }) => {
+      modelList.header.setSelectedFilter('all')
+      modelList.header.setSearchText(alternative.name)
+    },
+    [modelList.header]
+  )
+
+  const handleOpenProviderDetails = useCallback(() => {
+    const url = providerMeta.modelsWebsite || providerMeta.docsWebsite
+    if (url) window.open(url, '_blank', 'noopener,noreferrer')
+  }, [providerMeta.docsWebsite, providerMeta.modelsWebsite])
+
   useEffect(() => {
     if (!modelList.header.searchText.trim()) {
       return
@@ -95,6 +108,8 @@ const ProviderModelList: React.FC<ProviderModelListProps> = ({
           bulkActionDisabled={toolbarDisabled}
           expansionCommand={groupExpansionCommand}
           onContinueApiSetup={showContinueApiSetup ? onContinueApiSetup : undefined}
+          onViewAlternatives={handleViewAlternatives}
+          onOpenProviderDetails={handleOpenProviderDetails}
         />
       </div>
       <EditModelDrawer

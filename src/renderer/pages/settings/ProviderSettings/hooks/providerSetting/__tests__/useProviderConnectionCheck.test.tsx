@@ -2,6 +2,7 @@ import { act, renderHook, waitFor } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { HealthStatus, type ModelCheckCredential } from '@renderer/pages/settings/ProviderSettings/types/healthCheck'
+import { ModelCheckCredentialsError } from '@renderer/pages/settings/ProviderSettings/utils/healthCheck'
 import type * as HealthCheckUtils from '@renderer/pages/settings/ProviderSettings/utils/healthCheck'
 import { toast } from '@renderer/services/toast'
 import type * as ToastServiceModule from '@renderer/services/toast'
@@ -110,6 +111,7 @@ describe('useProviderConnectionCheck', () => {
     canSelectApiKey: true,
     requiresApiKey: true,
     credentialChangeVersion,
+    credentialDiscoveryVersion: 0,
     prepareCredentials: prepareCredentialsMock
   })
 
@@ -122,9 +124,13 @@ describe('useProviderConnectionCheck', () => {
       { id: 'key-1', key: 'sk-primary', label: 'Primary', isEnabled: true },
       { id: 'key-2', key: 'sk-backup', label: 'Backup', isEnabled: true }
     ]
-    prepareCredentialsMock.mockImplementation(async () =>
-      apiKeyEntries.filter((entry) => entry.isEnabled).map((entry) => ({ kind: 'api-key' as const, entry }))
-    )
+    prepareCredentialsMock.mockImplementation(async () => ({
+      credentials: apiKeyEntries
+        .filter((entry) => entry.isEnabled)
+        .map((entry) => ({ kind: 'api-key' as const, entry })),
+      totalEnabledKeyCount: apiKeyEntries.filter((entry) => entry.isEnabled).length,
+      credentialSetChanged: false
+    }))
 
     useProviderMock.mockReturnValue({
       provider: { id: 'cherryin', name: 'CherryIN', isEnabled: false },
@@ -361,6 +367,54 @@ describe('useProviderConnectionCheck', () => {
     expect(toast.error).not.toHaveBeenCalled()
     expect(toast.errorFromException).not.toHaveBeenCalled()
   })
+  it('probes with the refreshed credentials under a newly discovered credential set', async () => {
+    // Preparation discovered a set the rendered list had not caught up with:
+    // this run is not aborted and probes with the refreshed credentials.
+    // (Stale volatile rows are dropped by the health provider; see
+    // modelListHealthContext.test.)
+    prepareCredentialsMock.mockResolvedValueOnce({
+      credentials: [{ kind: 'api-key', entry: apiKeyEntries[0] }],
+      totalEnabledKeyCount: 1,
+      credentialSetChanged: true
+    })
+    checkModelWithMultipleKeysMock.mockImplementation(async (_model, credentials: ModelCheckCredential[]) =>
+      credentials.map((credential) => successfulResult(credential))
+    )
+    const { result } = renderHook(() => useProviderConnectionCheck('cherryin', getCredentialsState()))
+
+    await act(async () => {
+      expect(await result.current.startSingleModelCheck({ model, keySelection: { mode: 'all' } })).toBe('passed')
+    })
+
+    expect(checkModelWithMultipleKeysMock).toHaveBeenCalledWith(
+      model,
+      [{ kind: 'api-key', entry: apiKeyEntries[0] }],
+      15000,
+      expect.any(AbortSignal)
+    )
+    expect(result.current.singleModelResult?.kind).toBe('ok')
+  })
+
+  it('keeps its preparation-failure toast when the credential set changed', async () => {
+    // Preparation failed before any probe because the refreshed list made the
+    // selected key unavailable. The run still reports the error: no credential
+    // version bump dismisses the toast, and the retry stays usable.
+    const error = new ModelCheckCredentialsError('api_key_unavailable')
+    error.credentialSetChanged = true
+    prepareCredentialsMock.mockRejectedValueOnce(error)
+    const { result, rerender } = renderHook(() => useProviderConnectionCheck('cherryin', getCredentialsState()))
+
+    await act(async () => {
+      expect(await result.current.startSingleModelCheck({ model, keySelection: { mode: 'all' } })).toBe('failed')
+    })
+
+    expect(checkModelWithMultipleKeysMock).not.toHaveBeenCalled()
+    expect(toast.getToastQueue().toasts).toHaveLength(1)
+
+    rerender()
+    expect(toast.getToastQueue().toasts).toHaveLength(1)
+  })
+
   it('retains results while the shared credential version is unchanged', async () => {
     checkModelWithMultipleKeysMock.mockImplementation(async (_model, credentials: ModelCheckCredential[]) =>
       credentials.map((credential) => successfulResult(credential))

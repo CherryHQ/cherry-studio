@@ -15,9 +15,11 @@ import {
   ModelCheckCredentialsError
 } from '@renderer/pages/settings/ProviderSettings/utils/healthCheck'
 import { enableProviderWhenModelsAvailable } from '@renderer/pages/settings/ProviderSettings/utils/providerEnablement'
+import { cherryInAvailabilityService } from '@renderer/services/cherryInAvailabilityService'
 import { toast } from '@renderer/services/toast'
 import type { Model } from '@shared/data/types/model'
 
+import { syncCherryInAvailability } from '../../utils/cherryInAvailabilitySync'
 import { PROVIDER_SETTINGS_MODEL_SWR_OPTIONS } from './constants'
 import { ModelCheckCredentialsSaveError, type ModelCheckCredentialsState } from './useModelCheckCredentials'
 import { useProviderEndpoints } from './useProviderEndpoints'
@@ -29,8 +31,13 @@ export function useProviderConnectionCheck(providerId: string, credentialsState:
   const { provider, enableProvider } = useProvider(providerId)
   const { models } = useModels({ providerId }, { swrOptions: PROVIDER_SETTINGS_MODEL_SWR_OPTIONS })
   const { apiHost, anthropicApiHost } = useProviderEndpoints(provider)
+  // Any endpoint/header/auth change invalidates the single result along with the hosts.
+  const connectionFingerprint = useMemo(
+    () => cherryInAvailabilityService.createConnectionFingerprint(provider),
+    [provider]
+  )
   const { i18n } = useTranslation()
-  const { credentialChangeVersion, prepareCredentials } = credentialsState
+  const { canSelectApiKey, credentialChangeVersion, prepareCredentials } = credentialsState
   const [isSingleModelChecking, setIsSingleModelChecking] = useState(false)
   const [singleModelResult, setSingleModelResult] = useState<ModelWithStatus | null>(null)
   const abortControllerRef = useRef<AbortController | null>(null)
@@ -92,13 +99,23 @@ export function useProviderConnectionCheck(providerId: string, credentialsState:
         })
 
       try {
-        const credentials = await prepareCredentials(keySelection, controller.signal)
+        const prepared = await prepareCredentials(keySelection, controller.signal)
         if (runId !== runIdRef.current || controller.signal.aborted) return 'failed' as const
 
+        // When preparation discovered a new credential set, the health
+        // provider drops volatile rows from the old set on the discovery
+        // version bump (summaries were already cleared synchronously by
+        // preparation), so only results probed under the refreshed set remain.
+        const credentials = prepared.credentials
         const keyResults = await checkModelWithMultipleKeys(model, credentials, 15000, controller.signal)
         if (runId !== runIdRef.current || controller.signal.aborted) return 'failed' as const
 
         const analysis = aggregateApiKeyResults(keyResults)
+        const checkedAt = Date.now()
+        // Coverage comes from the refreshed snapshot used for the probe itself,
+        // not the render-time key list (which can miss a newly saved key).
+        const allEnabledCredentialsChecked =
+          keySelection.mode === 'all' || !canSelectApiKey || prepared.totalEnabledKeyCount <= 1
         const result: ModelWithStatus =
           analysis.status === HealthStatus.SUCCESS
             ? {
@@ -107,7 +124,9 @@ export function useProviderConnectionCheck(providerId: string, credentialsState:
                 keyResults,
                 status: HealthStatus.SUCCESS,
                 checking: false,
-                latency: analysis.latency
+                latency: analysis.latency,
+                checkedAt,
+                allEnabledCredentialsChecked
               }
             : {
                 kind: 'failed',
@@ -116,9 +135,16 @@ export function useProviderConnectionCheck(providerId: string, credentialsState:
                 status: HealthStatus.FAILED,
                 checking: false,
                 error: analysis.error,
-                latency: analysis.latency
+                latency: analysis.latency,
+                checkedAt,
+                allEnabledCredentialsChecked
               }
         setSingleModelResult(result)
+        // Reconcile the shared persistent evidence: a pass proves the model serves
+        // requests (runtime falls back across enabled keys), so it clears a stale
+        // batch failure. A failure is only recorded when every enabled credential
+        // was checked — a single-key failure retains prior evidence.
+        syncCherryInAvailability(result, provider, { allEnabledCredentialsChecked })
 
         if (keyResults.some((keyResult) => keyResult.status === HealthStatus.SUCCESS)) {
           try {
@@ -150,6 +176,10 @@ export function useProviderConnectionCheck(providerId: string, credentialsState:
         return 'failed' as const
       } catch (error) {
         if (runId !== runIdRef.current || controller.signal.aborted) return 'failed' as const
+        // A preparation failure under a newly discovered credential set is
+        // reported below without any credential version bump, so the toast
+        // survives with a working retry; the health provider drops the stale
+        // volatile rows on the discovery version bump.
         if (error instanceof ModelCheckCredentialsSaveError) {
           logger.error('Failed to persist pending API key before model check', {
             providerId: provider.id,
@@ -172,20 +202,30 @@ export function useProviderConnectionCheck(providerId: string, credentialsState:
         }
       }
     },
-    [abortInFlightCheck, enableProvider, i18n, models.length, prepareCredentials, provider, providerId, feedbackScope]
+    [
+      abortInFlightCheck,
+      canSelectApiKey,
+      enableProvider,
+      i18n,
+      models.length,
+      prepareCredentials,
+      provider,
+      providerId,
+      feedbackScope
+    ]
   )
 
   useEffect(() => {
     abortInFlightCheck()
     setIsSingleModelChecking(false)
     setSingleModelResult(null)
-  }, [abortInFlightCheck, anthropicApiHost, apiHost, provider?.id])
+  }, [abortInFlightCheck, anthropicApiHost, apiHost, connectionFingerprint, provider?.id])
 
   useEffect(() => {
     abortInFlightCheck()
     setIsSingleModelChecking(false)
     setSingleModelResult(null)
-  }, [abortInFlightCheck, credentialChangeVersion])
+  }, [abortInFlightCheck, connectionFingerprint, credentialChangeVersion])
 
   useEffect(() => () => abortInFlightCheck(), [abortInFlightCheck])
 

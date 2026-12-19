@@ -1,0 +1,59 @@
+import type { TFunction } from 'i18next'
+
+import {
+  classifyCherryInUnavailable,
+  isCherryInModelTarget,
+  type CherryInUnavailableReason
+} from '@renderer/utils/cherryInModelAvailability'
+import type { Model } from '@shared/data/types/model'
+import type { Provider } from '@shared/data/types/provider'
+
+import { cherryInAvailabilityService } from './cherryInAvailabilityService'
+
+const REASON_I18N_KEYS: Record<CherryInUnavailableReason, string> = {
+  retired: 'settings.models.check.unavailable.retired',
+  free_tier_changed: 'settings.models.check.unavailable.free_tier_changed',
+  temporary: 'settings.models.check.unavailable.temporary',
+  unknown: 'settings.models.check.unavailable.unknown'
+}
+
+/**
+ * CherryIN unavailable presentation for the model selector.
+ * Keeps the stale model visible but not selectable, with an evidence-backed
+ * reason. Unknown states stay unknown; free availability is never promised.
+ *
+ * Reads the persistent availability summary (survives Settings navigation,
+ * reconciled by checkedAt, invalidated on model fingerprint changes). Partial
+ * successes stay selectable; only completely failed or deprecated rows are disabled.
+ */
+export function getCherryInSelectorPresentation(
+  model: Model,
+  provider: Provider,
+  t: TFunction
+): { disabled: boolean; description: string } | undefined {
+  if (!isCherryInModelTarget(model, provider)) return undefined
+  if (!model.isDeprecated) {
+    const summary = cherryInAvailabilityService.readValid(model, provider)
+    if (!summary || summary.kind !== 'failed') return undefined
+    const reason = classifyCherryInUnavailable({
+      errorText: summary.errorText,
+      status: summary.status,
+      providerErrorCategory: summary.providerErrorCategory,
+      isDeprecated: model.isDeprecated,
+      hasReplaceWith: Boolean(model.replaceWith)
+    })
+    return {
+      disabled: true,
+      description: t(REASON_I18N_KEYS[reason])
+    }
+  }
+
+  const reason = classifyCherryInUnavailable({
+    isDeprecated: model.isDeprecated,
+    hasReplaceWith: Boolean(model.replaceWith)
+  })
+  return {
+    disabled: true,
+    description: t(REASON_I18N_KEYS[reason])
+  }
+}
