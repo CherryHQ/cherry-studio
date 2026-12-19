@@ -246,7 +246,9 @@ does not shift the identity of its next run. Reservations never restrict steer a
 Common `contextUsage()` uses the patched native `Conversation.contextUsage()` API. It reads
 an immutable committed context range, the resolved model, and the native compaction estimator
 without resuming work or evaluating generation hooks. Partial categories describe that committed
-context; deferred tools remain outside occupancy. Native compaction settings remain internal. Prepared sections retain resource provenance with the committed system entries;
+context; deferred tools remain outside occupancy. The desktop host can override the native
+`compaction.reserveTokens` per Agent through conversation configuration. Passing `compaction: null`
+restores the harness defaults. Prepared sections retain resource provenance with the committed system entries;
 identity files, skill catalog entries and tool schemas expose individual estimates. MCP origins come
 from tool registration, including codemode-only tools listed as deferred. Reads never rerender sections
 or reload files. These partial estimates are separate from native billable usage records.

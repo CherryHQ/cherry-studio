@@ -170,11 +170,14 @@ export async function createPiGatewayModelBinding(
           const routeId = await resolveReplayRouteId(current.provider, current.model, endpoint)
           if (pending && pending.cherryReplayRouteId !== routeId) throw new ToolContinuationRouteError()
           options?.signal?.throwIfAborted()
+          // Compaction with 0 or 1 reserved tokens requests zero output tokens. Use the model default instead.
+          const requestedMaxTokens =
+            options?.maxTokens !== undefined && options.maxTokens > 0 ? options.maxTokens : undefined
           const stream = streamSimple(model, preparePiReplay(context, model, routeId), {
             ...options,
             // Anthropic Messages requires a request budget even when the model ceiling is unknown.
             maxTokens:
-              options?.maxTokens ?? (model.api === 'anthropic-messages' && model.maxTokens === 0 ? 8_192 : undefined),
+              requestedMaxTokens ?? (model.api === 'anthropic-messages' && model.maxTokens === 0 ? 8_192 : undefined),
             objectTransports: gateway.createAgentObjectTransports({
               ...input,
               replayRouteId: routeId,

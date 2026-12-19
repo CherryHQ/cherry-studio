@@ -23,6 +23,17 @@ const defaultSettings: AgentCreateSettings = {
 }
 
 describe('buildCreateAgentCommand', () => {
+  it('omits the default compaction reserve but preserves an explicit zero', () => {
+    const create = (compactionReserveTokens: number | null) =>
+      buildCreateAgentCommand({
+        ...values,
+        agentType: 'pi-durable',
+        agentSettings: { ...defaultSettings, compactionReserveTokens }
+      }).configuration
+    expect(create(null)).not.toHaveProperty('compaction_reserve_tokens')
+    expect(create(0)).toHaveProperty('compaction_reserve_tokens', 0)
+  })
+
   it.each(['claude-code', 'pi-durable'] as const)(
     'sends auto-selected MCP servers to a %s agent only when its runtime supports MCP',
     (agentType) => {

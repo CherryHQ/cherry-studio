@@ -162,6 +162,11 @@ describe('capturePiConnectionSnapshot', () => {
           ...agent,
           configuration: { ...agent.configuration, subagent_context: 'inherit' }
         }),
+      () =>
+        mocks.getAgent.mockReturnValueOnce({
+          ...agent,
+          configuration: { ...agent.configuration, compaction_reserve_tokens: 32000 }
+        }),
       // Rebuild fact via the global preference alone: the Agent is unchanged, only
       // `agent.language` moves — this input is not hashed through agent.configuration.
       () => MockMainPreferenceServiceUtils.setPreferenceValue('agent.language', 'English')

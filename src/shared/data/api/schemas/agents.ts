@@ -91,6 +91,7 @@ export const AgentConfigurationSchema = z
       .enum([BUILTIN_AGENT_ROLE.ASSISTANT, BUILTIN_AGENT_ROLE.SUPPORT, BUILTIN_AGENT_ROLE.DOCTOR])
       .optional(),
     language: AgentLanguageSchema.nullable().optional(),
+    compaction_reserve_tokens: z.number().int().min(0).optional(),
     claude_code_native_prompt_enabled: z.boolean().optional(),
     /** Whether non-forked Pi Durable subagents start clean (default) or inherit the parent prompt and desktop context. */
     subagent_context: AgentSubagentContextSchema.optional(),
@@ -310,6 +311,7 @@ export const UpdateAgentSchema = AgentEntitySchema.pick(AGENT_MUTABLE_FIELDS)
     ).optional(),
     configuration: AgentConfigurationSchema.partial()
       .extend({
+        compaction_reserve_tokens: AgentConfigurationSchema.shape.compaction_reserve_tokens.nullable(),
         prompt_overrides: AgentPromptOverridesPatchSchema.optional()
       })
       .optional(),
