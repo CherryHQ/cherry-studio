@@ -5,6 +5,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type * as CherryUi from '@cherrystudio/ui'
 import { TabIdContext } from '@renderer/hooks/tab'
+import { ipcApi } from '@renderer/ipc'
 import { getCachedMessageUiState, updateCachedMessageUiState } from '@renderer/services/messageUiStateCache'
 import { PartOverrides } from '@renderer/utils/message/messagePartRows'
 import type { MultiModelMessageStyle } from '@shared/data/preference/preferenceTypes'
@@ -272,6 +273,10 @@ vi.mock('../frame/MessageMenuBar', () => ({
 
 vi.mock('../frame/MessageOutline', () => ({
   default: mocks.MessageOutline
+}))
+
+vi.mock('@renderer/ipc', () => ({
+  ipcApi: { request: vi.fn() }
 }))
 
 const { default: MessageGroup } = await import('../list/MessageGroup')
@@ -1526,6 +1531,61 @@ describe('MessageGroup', () => {
     const trigger = within(card).getByRole('button', { expanded: true })
     expect(within(trigger).getByText(label)).toBeVisible()
     expect(screen.getByTestId('message-parts-content')).toBeVisible()
+  })
+
+  it('surfaces the delivery failure notice with retry through the delivered branch', async () => {
+    vi.mocked(ipcApi.request).mockResolvedValue(true)
+    mocks.messageListActions.mockReturnValue({
+      navigateToRoute: vi.fn(),
+      updateMessageUiState: vi.fn()
+    })
+    mocks.settings.mockReturnValue({
+      multiModelMessageStyle: 'vertical',
+      gridColumns: 2,
+      gridPopoverTrigger: 'click',
+      messageFont: 'system',
+      fontSize: 14,
+      messageStyle: 'bubble',
+      showMessageOutline: false
+    })
+    const message = {
+      ...createMessage('delivered-user-retry', 0, 'vertical'),
+      role: 'user',
+      topicId: 'agent-session:target',
+      delivery: {
+        version: 1,
+        sender: { agentId: 'agent-a', sessionId: 'sender' },
+        receiver: { agentId: 'agent-b', sessionId: 'target' },
+        senderSnapshot: { agentName: 'Agent A', sessionName: 'Sender' },
+        receiverSnapshot: { agentName: 'Agent B', sessionName: 'Target' },
+        replyPolicy: 'none',
+        turnRef: null,
+        sourceMessageId: null,
+        outcome: 'failed',
+        error: { code: 'TARGET_UNAVAILABLE', message: 'No model available' },
+        statusAt: new Date().toISOString(),
+        status: 'failed',
+        inReplyTo: null
+      }
+    } as MessageListItem & { index: number; multiModelMessageStyle: MultiModelMessageStyle }
+
+    const { container } = render(<MessageGroup messages={[message]} />)
+
+    const messageElement = container.querySelector('#message-delivered-user-retry .message')
+    expect(messageElement).toHaveClass('message-delivered')
+
+    const card = screen.getByTestId('delivered-agent-message')
+    const notice = within(card).getByRole('alert')
+    expect(notice).toHaveTextContent('agent.session_delivery.failed.message')
+    expect(notice).toHaveTextContent('agent.session_delivery.error.target_unavailable')
+
+    fireEvent.click(within(notice).getByRole('button', { name: 'agent.session_delivery.retry' }))
+    await waitFor(() =>
+      expect(ipcApi.request).toHaveBeenCalledWith('ai.agent.delivery.retry', {
+        sessionId: 'target',
+        messageId: 'delivered-user-retry'
+      })
+    )
   })
 
   it('expands unopened multiline delivered messages and attachments in capture mode without altering interactive state', () => {

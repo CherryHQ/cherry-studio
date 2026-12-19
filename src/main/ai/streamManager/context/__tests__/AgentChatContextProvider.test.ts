@@ -640,6 +640,48 @@ describe('AgentChatContextProvider', () => {
     })
   })
 
+  it('describes the session-model fallback when a delivery has no model to run with', async () => {
+    mocks.getSession.mockReturnValue({ id: 'session-1', agentId: 'agent-1', model: null })
+    mocks.getAgent.mockReturnValue({ id: 'agent-1', name: 'My Agent', type: 'claude-code', model: null })
+    const timestamp = '2026-01-01T00:00:00.000Z'
+
+    await expect(
+      provider.validateDispatch(
+        openReq({
+          headless: true,
+          agentDeliveryMessage: {
+            id: 'delivery-1',
+            sessionId: 'session-1',
+            role: 'user',
+            data: { parts: [{ type: 'text', text: 'Delivered task' }] },
+            status: 'success',
+            modelId: null,
+            messageSnapshot: null,
+            stats: null,
+            searchableText: 'Delivered task',
+            createdAt: timestamp,
+            updatedAt: timestamp,
+            delivery: {
+              version: 1,
+              sender: { agentId: 'agent-1', sessionId: 'source-session' },
+              receiver: { agentId: 'agent-1', sessionId: 'session-1' },
+              replyPolicy: 'none',
+              sourceMessageId: null,
+              outcome: null,
+              error: null,
+              statusAt: timestamp,
+              status: 'accepted',
+              inReplyTo: null,
+              turnRef: null
+            }
+          }
+        })
+      )
+    ).rejects.toThrow(
+      'Agent "My Agent" has no model configured (deliveries use the target session model or the agent default)'
+    )
+  })
+
   it('keeps headless scheduled runs on the agent default model', async () => {
     mocks.getSession.mockReturnValue({
       id: 'session-1',
