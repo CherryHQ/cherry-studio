@@ -91,6 +91,25 @@ it('rebuilds the selected prefix without import metadata, preserving consecutive
   expect(messages.getSessionMessage('session', current.id).data.parts).toEqual([{ type: 'text', text: 'Continue' }])
 })
 
+it('keeps failed tools in the next request when stored error text is missing', async () => {
+  const tool = { type: 'dynamic-tool', toolName: 'search', state: 'output-error', input: {} }
+  const parts = [
+    { ...tool, toolCallId: 'missing' },
+    { ...tool, toolCallId: 'long', errorText: 'x'.repeat(256) + 'private tail' }
+  ]
+  const original = messages.saveMessage({
+    sessionId: 'session',
+    message: { role: 'assistant', status: 'success', data: MessageDataSchema.parse({ parts }) }
+  })
+  const current = save('user', [{ type: 'text', text: 'Continue' }])
+  const content = buildAgentUserContent(current, await readSessionHistory('session', current.id))
+  const row = content.split('\n').find((line) => line.includes('"toolCallId":"missing"'))
+  if (!row) throw new Error('Missing failed tool in request history')
+  expect(JSON.parse(row).parts).toEqual([parts[0], { ...parts[1], errorText: 'x'.repeat(256) }])
+  expect(content.endsWith('Continue')).toBe(true)
+  expect(messages.getSessionMessage('session', original.id).data.parts).toEqual(parts)
+})
+
 it.each([
   {
     output: { exitCode: 0, path: '/tmp/report.md', resourceId: 'report-42' },
