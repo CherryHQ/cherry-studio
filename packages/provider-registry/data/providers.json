@@ -3026,7 +3026,31 @@
         }
       },
       "name": "Command Code"
+    },
+    {
+      "availableInEditions": ["global"],
+      "defaultChatEndpoint": "openai-chat-completions",
+      "description": "Hopscotch - AI model provider",
+      "endpointConfigs": {
+        "openai-chat-completions": {
+          "adapterFamily": "openai-compatible",
+          "baseUrl": "https://api.hopscotchlabs.ai/v1",
+          "modelsApiUrls": {
+            "default": "https://api.hopscotchlabs.ai/v1/models"
+          }
+        }
+      },
+      "id": "hopscotch",
+      "metadata": {
+        "website": {
+          "apiKey": "https://docs.hopscotchlabs.ai/get-started/authentication",
+          "docs": "https://docs.hopscotchlabs.ai/integrations/overview",
+          "models": "https://hopscotchlabs.ai/models",
+          "official": "https://hopscotchlabs.ai"
+        }
+      },
+      "name": "Hopscotch"
     }
   ],
-  "version": "4a5c189a267b8c77"
+  "version": "270a906d760d3b23"
 }
