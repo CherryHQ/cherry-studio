@@ -1,6 +1,7 @@
 import { dataApiService } from '@data/DataApiService'
 import { preferenceService } from '@data/PreferenceService'
-import type { Model, UniqueModelId } from '@shared/data/types/model'
+import { isUniqueModelId, type Model, type UniqueModelId } from '@shared/data/types/model'
+import { resolveTranslateModelId } from '@shared/utils/model'
 
 /**
  * Async resolver for the user's chosen default model.
@@ -26,8 +27,10 @@ export async function readQuickModel(): Promise<Model | undefined> {
 }
 
 export async function readTranslateModel(): Promise<Model | undefined> {
-  const id = ((await preferenceService.get('feature.translate.model_id')) ??
-    (await preferenceService.get('chat.default_model_id'))) as UniqueModelId | undefined
-  if (!id) return undefined
+  const id = resolveTranslateModelId(
+    await preferenceService.get('feature.translate.model_id'),
+    await preferenceService.get('chat.default_model_id')
+  )
+  if (!isUniqueModelId(id)) return undefined
   return (await dataApiService.get(`/models/${id}`)) ?? undefined
 }
