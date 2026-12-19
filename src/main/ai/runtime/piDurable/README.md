@@ -50,9 +50,12 @@ An Agent can set `configuration.compaction_reserve_tokens` for its root conversa
 subagent modes. Clearing it sends `compaction: null` on reconfiguration, restoring the native
 default of 16,384 tokens even on a reopened conversation. The blocking threshold is the model
 context window minus the reserve. Increasing the reserve also advances background compaction.
-Small reserves limit the summary output budget. When a reserve of 0 or 1 yields a zero budget,
-the Pi gateway binding uses the model’s default output limit (8,192 tokens for Anthropic Messages
-when the limit is unknown). Task reuse keeps its separate percentage check.
+Small positive reserves limit the summary output budget (`floor(0.8 * reserveTokens)`): if a
+provider exhausts that budget (`stopReason: 'length'`), Pi Durable rejects the incomplete summary
+without committing it, which fails the compaction task and can fail a blocking automatic-compaction
+turn. By contrast, when a reserve of 0 or 1 yields a zero budget, the Pi gateway binding treats it
+as unspecified and uses the model’s default output limit (8,192 tokens for Anthropic Messages when
+the limit is unknown). Task reuse keeps its separate percentage check.
 
 ## Telemetry
 
