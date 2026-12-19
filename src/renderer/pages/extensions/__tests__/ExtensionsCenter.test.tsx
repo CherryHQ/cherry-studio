@@ -633,6 +633,76 @@ describe('Modal A / Modal B handoffs and skill URL detection', () => {
     expect(onOpenChange).toHaveBeenCalledWith(false)
   })
 
+  async function dropMcpJson(jsonText: string) {
+    const user = userEvent.setup()
+    const onOpenChange = vi.fn()
+    const onHandoffMcpJson = vi.fn()
+    render(<InstallExtensionDialog open onOpenChange={onOpenChange} onHandoffMcpJson={onHandoffMcpJson} />)
+    await user.click(screen.getByRole('tab', { name: 'Archive / JSON' }))
+    const file = Object.assign(new File([jsonText], 'mcp.json', { type: 'application/json' }), {
+      text: async () => jsonText
+    })
+    const dropzone = screen.getByRole('button', { name: /Drop or choose \.zip, \.dxt, \.mcpb, or mcp\.json/ })
+
+    fireEvent.drop(dropzone, {
+      dataTransfer: {
+        files: [file],
+        items: [{ kind: 'file', type: file.type, getAsFile: () => file }],
+        types: ['Files']
+      }
+    })
+    return { onOpenChange, onHandoffMcpJson }
+  }
+
+  it('shows the Kling transport diagnostic without JSON format guidance', async () => {
+    const { onOpenChange, onHandoffMcpJson } = await dropMcpJson(
+      JSON.stringify({ mcpServers: { '@cherry/kling': { name: '@cherry/kling', type: 'inMemory' } } })
+    )
+    const error = await screen.findByText(
+      /built-in MCP preset that only supports the HTTP \(streamableHttp\) transport type/
+    )
+    expect(error).toBeVisible()
+    expect(error).not.toHaveTextContent(i18next.t('settings.mcp.addServer.importFrom.invalid'))
+    expect(onHandoffMcpJson).not.toHaveBeenCalled()
+    expect(onOpenChange).not.toHaveBeenCalledWith(false)
+  })
+
+  it('shows a configuration diagnostic for a JSON null value', async () => {
+    const { onOpenChange, onHandoffMcpJson } = await dropMcpJson('null')
+    const error = await screen.findByText(/expected object, received null/i)
+    expect(error).toBeVisible()
+    expect(error).not.toHaveTextContent(i18next.t('settings.mcp.addServer.importFrom.invalid'))
+    expect(onHandoffMcpJson).not.toHaveBeenCalled()
+    expect(onOpenChange).not.toHaveBeenCalledWith(false)
+  })
+
+  it('shows only the JSON format error for malformed input', async () => {
+    const { onOpenChange, onHandoffMcpJson } = await dropMcpJson('{invalid')
+    expect(await screen.findByText(i18next.t('settings.mcp.addServer.importFrom.invalid'))).toBeVisible()
+    expect(onHandoffMcpJson).not.toHaveBeenCalled()
+    expect(onOpenChange).not.toHaveBeenCalledWith(false)
+  })
+
+  it('shows only the configuration diagnostics for a batch of unsupported mcp.json transports', async () => {
+    const user = userEvent.setup()
+    const onOpenChange = vi.fn()
+    const onHandoffMcpJson = vi.fn()
+    const aliases = Array.from({ length: 60 }, (_, index) => `kling-${index + 1}`)
+    const mcpServers = Object.fromEntries(aliases.map((alias) => [alias, { name: '@cherry/kling', type: 'inMemory' }]))
+    mocks.ipcRequest.mockResolvedValueOnce(JSON.stringify({ mcpServers }))
+    render(<InstallExtensionDialog open onOpenChange={onOpenChange} onHandoffMcpJson={onHandoffMcpJson} />)
+    await user.click(screen.getByRole('tab', { name: 'Archive / JSON' }))
+    await user.type(screen.getByRole('textbox', { name: i18next.t('extensions.install.source_file') }), '/tmp/mcp.json')
+    await user.click(screen.getByRole('button', { name: 'Preview' }))
+
+    const error = await screen.findByText(/built-in MCP preset that only supports the HTTP/)
+    const diagnostics = error.textContent.split('\n')
+    expect(diagnostics.map((line) => line.split(':')[0])).toEqual(aliases.map((alias) => `mcpServers.${alias}`))
+    expect(error).not.toHaveTextContent(i18next.t('settings.mcp.addServer.importFrom.invalid'))
+    expect(onHandoffMcpJson).not.toHaveBeenCalled()
+    expect(onOpenChange).not.toHaveBeenCalledWith(false)
+  })
+
   it.each([
     { manifestSource: 'SKILL.md', hasServer: false, title: 'Review skill' },
     { manifestSource: 'plugin.json', hasServer: false, title: 'Review Plugin' },
