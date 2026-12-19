@@ -2,7 +2,7 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** 用户在 PA 建立可编辑计划，固定会话按时完成工作，按原话决定是否通知。中断后能辨认错过的时点，继续已受理事项。
+**Goal:** 用户在 PA 建立可编辑计划，固定会话按时完成工作，按保存的用户条件决定是否通知。中断后能辨认错过的时点，继续已受理事项。
 
 **Architecture:** 复用 AgentJobsService、JobManager、`agent.task` 和 `agent_task_run`。Job 将受管实例交给 M1 的会话准入，M2 保留项目范围与责任。执行智能体自行判断业务条件，Main 保护来源、运行身份、权限和交付。
 
@@ -45,7 +45,7 @@
 
 **Interfaces**
 
-- `AgentJobsService.savePlan(origin: TrustedTurn, input: PlanInput): PlanCardData`。`PlanInput` 采用评审稿的 `owner`（global/project/work 对应的范围引用）、`execution`（remind/work/coordinate）、`target?`（已有目标引用）、`awareness`（lookup/next_turn/wake）、`delivery`（always/conditional/silent）、`condition?`（条件通知时的原话）、`instruction, attachments?, timezone, trigger, observeOnCreate?`。编辑另带 `id, expectedRevision`。复用 `Trigger`。引用由 Main 验证。
+- `AgentJobsService.savePlan(origin: TrustedTurn, input: PlanInput): PlanCardData`。`PlanInput` 采用评审稿的 `owner`（global/project/work 对应的范围引用）、`execution`（remind/work/coordinate）、`target?`（已有目标引用）、`awareness`（lookup/next_turn/wake）、`delivery`（always/conditional/silent）、`condition?`（整理后的用户通知条件）、`instruction, attachments?, timezone, trigger, observeOnCreate?`。编辑另带 `id, expectedRevision`。复用 `Trigger`。引用由 Main 验证。
 - `PlanCardData` 含 `id, revision, owner, workspaceId?, execution, target?, sources, timezone, trigger, awareness, delivery, instruction, nextRun, firstObservedAt?, state, blocker?`，目标与来源只含获准显示的引用与名称。
 
 - [ ] **1.1** 三种归属分别建计划。两份工作向同一 PA 汇报，再试重复占用执行目标、失效绑定、同键改目标和越权项目。
@@ -59,7 +59,7 @@ expect(replacementSessions).toHaveLength(0)
 ```
 
 - [ ] **1.2** 运行 `pnpm test:main src/main/ai/agents/__tests__/AgentJobsService.test.ts`，记录普通创建路径不能保存独立目标和汇报关系。
-- [ ] **1.3** 复用 `registerJobScheduleTx`、`updateJobScheduleTx` 与 metadata 合并。保存用户原话与四项选择，分开配置修订和现有 `reuseRevision`。由 M1 主机解析原意图和文件引用，用 M2 `resolveProject(workspaceId)` 校验范围。`target` 绑定来自当前计划，默认只向本地入口汇报，外部收件人沿用独立授权。固定执行者沿用已有唯一复用约束，普通会话保留原归属，主会话不占复用位。存在依赖或明确期限时要求 wake。 `sources` 是 `attachments` 的授权展示值。多条计划可汇报到同一入口，不能把汇报目标标成任务专用会话。
+- [ ] **1.3** 复用 `registerJobScheduleTx`、`updateJobScheduleTx` 与 metadata 合并。保存总管整理的 `instruction`、`condition` 和四项选择，保留用户的阈值、例外、约束及明确要求的措辞，分开配置修订和现有 `reuseRevision`。由 M1 主机校验真实交互来源和文件引用，用 M2 `resolveProject(workspaceId)` 校验范围。变更时校验现行计划引用及预期修订，授权判断不依赖原文匹配。`target` 绑定来自当前计划，默认只向本地入口汇报，外部收件人沿用独立授权。固定执行者沿用已有唯一复用约束，普通会话保留原归属，主会话不占复用位。存在依赖或明确期限时要求 wake。 `sources` 是 `attachments` 的授权展示值。多条计划可汇报到同一入口，不能把汇报目标标成任务专用会话。
 - [ ] **1.4** 过滤普通任务、Job 和远程查询的内部记录，普通命令不能改写受管配置。复跑 1.2 与 `pnpm test:main src/main/data/services/__tests__/AgentTaskService.integration.test.ts`，要求普通任务行为及受管隔离均通过。
 - [ ] **1.5** 提交 `git commit -S --signoff -m "feat(pa-schedules): bind managed task policies"`。
 
@@ -100,7 +100,7 @@ expect(manualId).not.toBe(run.id)
 
 **Interfaces**
 
-- `handoffRun(runId: string): Promise<void>` 把已登记的运行交给 M1 调度器。到期只持有受信的计划、运行和范围引用，不能伪造用户或 `TrustedTurn`。固定工作直接向原会话提交宿主输入，用 `startAgentSessionRun` 的 `requireIdle`、`beforePersist` 和 `onPersist` 绑定实际回合。真实跨会话派工才用 Delivery，不能把同一输入双投。项目决策先解析 M2 的 `ensureProjectCoordinator`。若指定全局决策，只有在获得真实回合后才可按 M2 `coordinateProject` 递归。除纯提醒外，由模型生成的真实工具调用才获得受信的回合权限，模型不得伪造到期来源。
+- `handoffRun(runId: string): Promise<void>` 把已登记的运行交给 M1 调度器。到期只持有受信的计划、运行和范围引用，不能伪造用户或 `TrustedTurn`。固定工作直接向原会话提交宿主输入，用 `startAgentSessionRun` 的 `requireIdle`、`beforePersist` 和 `onPersist` 绑定实际回合。真实跨会话派工才用 Delivery，不能把同一输入双投。项目决策先解析 M2 的 `ensureProjectCoordinator`。若指定全局决策，只有在获得真实回合后才可按 M2 `coordinateProject` 递归。该委派的来源正文仅附绑定计划的指令。除纯提醒外，由模型生成的真实工具调用才获得受信的回合权限，模型不得伪造到期来源。
 
 - [ ] **3.1** 固定 P2 首次就绪为 0 秒，等待参数 P1 为 5 秒、P2 为 30 秒。独立比较 P1 在 1、28、25 秒到达和 P0 在 31 秒到达。模拟终态写入期间重复唤醒、重启和剩三个名额时四项并发。
 
@@ -167,7 +167,7 @@ expect(afterThirdFailure.paused).toBe(true)
 ```
 
 - [ ] **5.2** 运行 `pnpm test:main src/main/ai/agents/__tests__/paScheduleDelivery.test.ts`，先证明默认报告转发或 Job 完成通知早于实际结算。
-- [ ] **5.3** 受管执行绕开普通 `deliverReport`、`notifyTaskError`、默认 Job 通知和直发渠道。普通 `summary/report` 及解析失败回退保持原行为。保留用户原话，由实际执行者判断，不加规则解析、统一结果格式或复判模型。静默时隐藏通知工具，条件任务只可请求绑定出口。未请求、无法检查、明确无变化分别呈现。
+- [ ] **5.3** 受管执行绕开普通 `deliverReport`、`notifyTaskError`、默认 Job 通知和直发渠道。普通 `summary/report` 及解析失败回退保持原行为。由实际执行者依据已保存的计划指令和通知条件判断，不加规则解析、统一结果格式或复判模型。静默时隐藏通知工具，条件任务只可请求绑定出口。未请求、无法检查、明确无变化分别呈现。
 - [ ] **5.4** 受管 `onSettled` 只刷新交接状态。实际终态重验修订、授权、原调用审批及出口，原子提交观察、结果和合法待发引用。并发终局只取一个，暂停时保留待发结果。本地发布复用 M1 的授权与防重写入。自动报告与 PA 发布只保留一个实际发送出口，禁用本次运行的普通渠道中继。缺审批只提示一次并等待。已知失败重试同一报告，未知查证，不再执行。按实际连续三次失败复用 `writeCircuitBreakerPaused`，成功空结果重置，取消、暂停和移交不计。
 - [ ] **5.5** 复跑 5.2 和 `pnpm test:main src/main/ai/agents/__tests__/runAgentTask.test.ts src/main/ai/agents/__tests__/agentTaskJobHandler.test.ts`，普通任务仍按原路径通知，连续三次实际失败才暂停，私密标记不外泄。
 - [ ] **5.6** 提交 `git commit -S --signoff -m "feat(pa-schedules): settle delivery from actual execution"`。

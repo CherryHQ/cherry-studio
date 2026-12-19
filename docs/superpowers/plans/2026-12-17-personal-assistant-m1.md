@@ -165,11 +165,11 @@ expect(revision.deliveryId).not.toBe(accepted.deliveryId)
 ```
 
 - [ ] **4.2** 运行 `pnpm test:main src/main/ai/agentSession/__tests__/coordinatorDispatch.test.ts src/main/ai/agentSession/__tests__/AgentSessionDeliveryService.branch.test.ts`。用已有默认参数路径证明会继承发送者或错误工作区。
-- [ ] **4.3** 引用已有会话时重验其智能体、环境、执行分支和关联。新建时尊重显式选择，否则解析内置助手身份。传入目标工作位置，无项目且未选目录时分配独立托管位置。定位到工作树时明确传已核验的 `workspace` 与 `environmentId`。失效环境需阻塞。保留 `agent_delegate` 仅适用启用本地目标的现行限制。
+- [ ] **4.3** 引用已有会话时重验其智能体、环境、执行分支和关联。新建时尊重显式选择，否则解析内置助手身份。传入目标工作位置，无项目且未选目录时分配独立托管位置。定位到工作树时明确传已核验的 `workspace` 与 `environmentId`。失效环境需阻塞。保留 `agent_delegate` 仅适用启用本地目标的现行限制。通过 `dispatch_work` 的合法内部派工与续接不增加审批，非法目标、环境或材料返回模型纠正，创建 Git checkout 的独立副作用沿用现行审批策略。
 - [ ] **4.4** 续投复用现有 `accept` 的 `beforePersist/onPersist` 钩子。新建路径 `acceptWithNewSession` 未暴露同等钩子，给 `createSessionWithDelivery` 提取最小可组合事务方法，不能先创建空会话后另投。原消息加稳定交付项决定首次意图，重试先查业务键与指纹，首次投递 ID 可作为后续工作引用。受理、内部用途、绑定和防重凭据同事务提交。修订按旧版本及负责人条件写入，冲突时拒绝。使用 `pnpm db:migrations:generate` 追加所需约束，已发布迁移不改。
 - [ ] **4.5** 新建使用首投 completion，续接显式传 `reply: 'completion'`。保持唯一 `deliveryInReplyTo`，原投递服务负责 `persistDispatchTx` 和 `claimSessionDeliveryTx`。首次提交后再唤醒。核对工作分支，避免排队期间刚切换的 UI 分支吸收任务。原用户可写的会话必须允许手动轮次继续。
 - [ ] **4.6** 取消时复核原请求、责任和活跃 `turnRef`。普通 `session_send` 没有 delegation 标志，不能直接套用带十分钟超时的专用取消接口。接纳未知沿原 ID 查证，恢复已有原生结果时只补关联和唤醒。
-- [ ] **4.7** 复跑 4.2 与 `pnpm test:main src/main/ai/mcp/servers/__tests__/cherryAgentDelegate.integration.test.ts src/main/ai/agentSession/__tests__/AgentSessionDeliveryService.test.ts src/main/ai/agentSession/__tests__/recoverSessionDeliveries.test.ts`。检查取消不误停新用户回合、连续重试只产生一条投递、普通后台没有新增跨会话权限。
+- [ ] **4.7** 复跑 4.2 与 `pnpm test:main src/main/ai/mcp/servers/__tests__/cherryAgentDelegate.integration.test.ts src/main/ai/agentSession/__tests__/AgentSessionDeliveryService.test.ts src/main/ai/agentSession/__tests__/recoverSessionDeliveries.test.ts`。检查取消不误停新用户回合、连续重试只产生一条投递、普通后台没有新增跨会话权限，合法内部派工与续接没有审批弹窗，非法调用不能执行，创建 Git checkout 仍走既有审批策略。
 - [ ] **4.8** 提交 `git commit -S --signoff -m "feat(personal-assistant): dispatch and resume work once"`。
 
 ### Task 5 — 只交接选中材料并取回成果
@@ -183,7 +183,7 @@ expect(revision.deliveryId).not.toBe(accepted.deliveryId)
 
 **Interfaces**
 
-- 任务 4 的 `WorkInput` 增加 `attachments?: string[]` 与受控的 `source_excerpts?: string[]`。`prepareMaterials(origin: TrustedTurn, input: WorkInput): Promise<PreparedMaterial[]>` 在事务外按实际来源准备材料，返回供主进程使用的文件引用与原消息片段。`bindMaterialsTx(tx: DbOrTx, deliveryId: string, materials: readonly PreparedMaterial[]): void` 在受理事务中验证引用仍有效并绑定关系。
+- 任务 4 的 `WorkInput` 增加 `attachments?: string[]`，仅将总管为执行会话编写的 `message` 作为交接正文。`prepareMaterials(origin: TrustedTurn, selection: MaterialSelection): Promise<PreparedMaterials>` 在事务外按实际来源准备总管指令和选中的文件。`bindMaterialsTx(tx: DbOrTx, deliveryId: string, materials: PreparedMaterials): void` 在受理事务中验证引用仍有效并绑定关系。
 - 后续发布只接收获准的 `fileEntryId` 或经相同校验登记的产物引用，禁止模型自填的任意路径直接成为可见附件。
 
 - [ ] **5.1** 准备两个隔离工作区、同名 CSV、托管模板、直连文件和仅属于另一工作的正文标记。让真实目标工具读取文件，再撤销来源。分别检验输入、工具读取字节、来源删除与引用保留。
@@ -196,8 +196,8 @@ expect(afterRollback.deliveryCount).toBe(before.deliveryCount)
 ```
 
 - [ ] **5.2** 运行 `pnpm test:main src/main/ai/messages/__tests__/coordinatorAttachments.test.ts src/main/data/services/__tests__/AgentSessionMessageService.test.ts`。从受管工具入口证明缺少选中引用的解析与授权。原生 `parts` 直投作为通过对照。
-- [ ] **5.3** 只根据本次明确授权的材料清单解析文件。上传件用已存内容，工作区引用在执行时读，明确固定才另存。不能仅凭同名文件或历史会话清单授权。按获准片段构造跨域正文，缺证据时阻塞对应工作，已获准的另一项继续。
-- [ ] **5.4** 由 Main 构造受控的 `parts`，与 `content` 二选一。只准本轮合法文本和文件部分，禁止模型伪造 `scheduledRun`、唤醒及授权标志。清除源 UI 元数据，沿用 `replaceAgentSessionMessageFileRefsTx`。缺少必需条目时回滚整个工作受理。现有 `terminalResultData` 会复制带 `fileEntryId` 的文件部分，在回传前筛选获准成果。对不支持读取的执行框架报告能力缺口。
+- [ ] **5.3** 只根据本次明确授权的材料清单解析文件。上传件用已存内容，工作区引用在执行时读，明确固定才另存。不能仅凭同名文件或历史会话清单授权。总管按执行者所需上下文编写指令，避免泄露无关正文。Main 核验真实来源及授权，不要求正文包含用户原文片段，也不进行语义授权判断。缺授权或文件证据时阻塞对应工作，已获准的另一项继续。
+- [ ] **5.4** 由 Main 构造受控的 `parts`，与 `content` 二选一。对执行会话只传总管编写的指令及选中文件，禁止模型伪造 `scheduledRun`、唤醒及授权标志。清除源 UI 元数据，沿用 `replaceAgentSessionMessageFileRefsTx`。缺少必需条目时回滚整个工作受理。现有 `terminalResultData` 会复制带 `fileEntryId` 的文件部分，在回传前筛选获准成果。对不支持读取的执行框架报告能力缺口。
 - [ ] **5.5** 复跑 5.2 与 `pnpm test:main src/main/services/file/__tests__/FileManager.retention.test.ts src/main/ai/mcp/servers/__tests__/cherryDocumentTools.test.ts src/main/ai/runtime/__tests__/agentUserContent.test.ts`。重启后验证产物可打开，撤权或同名错误来源不能被重新读取。
 - [ ] **5.6** 提交 `git commit -S --signoff -m "feat(personal-assistant): pass authorized files through delivery"`。
 
@@ -256,7 +256,7 @@ expect(sentAfterRemovingReference).not.toHaveProperty('workRef')
 
 - [ ] **7.2** 运行 `pnpm test:renderer src/renderer/pages/personalAssistant/__tests__/PersonalAssistantPage.test.tsx src/renderer/components/app/__tests__/Sidebar.test.tsx src/renderer/routes/app/__tests__/conversation-entry.test.ts` 和 `pnpm test:main src/main/data/db/seeding/seeders/__tests__/personalAssistantShortcutSeeder.test.ts`，记录入口尚未注册或组件缺失。
 - [ ] **7.3** 注册稳定路由与专用导航命令，沿用主线贡献注册和现有协议处理。快捷键只负责打开同一固定入口，不抢用现有会话序号。普通路由在收到显式 sessionId 时也要核验用途，内部工作重定向至已授权卡片。PA 不挂载会写普通最近记录的整页 AgentPage，启动页选择保留原值。现有普通工作入口不得发生跳转变化。
-- [ ] **7.4** 绑定输入框、进度、待审批和成果预览。继续修改时仅将引用带到总管输入框，取消引用后发送独立输入。审批按原可信调用处理。所有固定文本走 i18next。运行 `pnpm data:generate`、`pnpm i18n:sync`，人工补全各语言，再运行 `pnpm i18n:check`。路由树沿用项目生成工具。
+- [ ] **7.4** 绑定输入框、进度、待审批和成果预览。继续修改时仅将引用带到总管输入框，取消引用后发送独立输入。执行者保持 headless，其真实工具及当前委派中的前台子智能体所需的用户审批复用 `ToolApprovalRegistry`，在原用户入口展示一次，无需再启动总管回合即可响应原调用。所有固定文本走 i18next。运行 `pnpm data:generate`、`pnpm i18n:sync`，人工补全各语言，再运行 `pnpm i18n:check`。路由树沿用项目生成工具。
 - [ ] **7.5** 复跑 7.2 与 `pnpm test:renderer src/renderer/components/app/sidebarShortcuts/__tests__/providers.test.tsx src/renderer/pages/agents/__tests__/AgentPage.test.tsx src/renderer/pages/agents/components/__tests__/AgentTabRuntime.test.tsx src/renderer/pages/agents/__tests__/useAgentChatRuntimeState.test.tsx`，确认普通会话、最近记录和工作卡均无交叉污染。
 - [ ] **7.6** 提交 `git commit -S --signoff -m "feat(personal-assistant): add the desktop entry and work preview"`。
 
@@ -294,7 +294,7 @@ expect(unauthorizedFileReads).toHaveLength(0)
 | 验收范围 | M1 责任任务 | 未覆盖部分 |
 | --- | --- | --- |
 | AC1、AC5、AC6、AC7、AC11、AC12、AC16、AC19、AC20、AC21、AC22、AC23 | 1–8，分别用绑定、会话、输入、交付、附件与桌面证据核实 | 未做真实模型、缓存及强退验证前保持未验收 |
-| AC2、AC3、AC4、AC8、AC9、AC10、AC13、AC17、AC18、AC24、AC25、AC26 | 1–8 只验证全局入口、单跳、授权、分支与工作区子集 | M2 补联合交付、预算、项目、递归、上下文隔离和工作树，M3 补真实定时竞争与审批。M4A 验证 AC8 对应页面路径 |
+| AC2、AC3、AC4、AC8、AC9、AC10、AC13、AC17、AC18、AC24、AC25、AC26 | 1–8 只验证全局入口、单跳、授权、分支与工作区子集 | M2 补联合交付、预算、项目、递归、上下文隔离、工作树及跨入口工具审批，M3 补真实定时竞争与无人值守审批。M4A 验证 AC8 对应页面路径 |
 | AC14、AC15 | 不纳入 M1 | M3 覆盖暂停与恢复、只读初始观察、固定会话和条件通知 |
 
 M1 的退出条件是用户在原入口获得可打开且可续改的正确成果。双重提交、错误收件人、跨域泄露、内部正文可见、无法核实的外发被重试，任一出现都要阻止对应能力开放。

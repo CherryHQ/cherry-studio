@@ -1,6 +1,6 @@
 # Cherry Studio Personal Assistant 开发路线图
 
-[中文 Spec](../../../.agents/notes/proposed/feature/2026-12-09-local-project-coordinator.zh.md) · [English Spec](../../../.agents/notes/proposed/feature/2026-12-09-local-project-coordinator.md)
+[完整技术方案](2026-12-16-personal-assistant-technical-design.md) · [中文 Spec](../../../.agents/notes/proposed/feature/2026-12-09-local-project-coordinator.zh.md) · [English Spec](../../../.agents/notes/proposed/feature/2026-12-09-local-project-coordinator.md)
 
 **先对齐四个阶段的依赖、接口和退出条件，再按可演示的用户路径开发。** 路线图是执行入口，正式 Spec 定义产品行为。每个阶段有自己的任务、失败用例、文件、命令和交接条件。任务与勾选项表示待做工作，不代表已实现或已验收。
 
@@ -86,7 +86,7 @@ flowchart LR
 | AC7 | M1.1–2、M2.1–2、M2.5、M3.6 | 绑定损坏或归档时阻塞，不创建替代会话 |
 | AC8 | M2.1–2、M4A.1、M4A.4 | 首版验证按需创建与唯一绑定。独立项目页上线后补验跨项目导航与复开 |
 | AC9 | M2.3、M2.5、M2.7 | 关窗口仍推进，首项已接、第二项未派时重启不丢责任 |
-| AC10 | M1.3–4、M2.4、M3.1、M3.4–5 | 创建无多余确认，真实授权不足或审批过期不能执行 |
+| AC10 | M1.3–4、M1.7、M2.4、M3.1、M3.4–5 | 建计划与合法内部派工无多余确认，Git checkout 沿用审批策略，真实工具审批在原入口响应一次且无需总管活跃，授权不足、拒绝、取消、撤权或过期时不执行，重复响应不能导致重复执行 |
 | AC11 | M1.1–2、M1.4、M1.7–8 | 短答、指定与默认执行者、内部隐藏和普通入口保留 |
 | AC12 | M1.4、M2.3、M2.5 | 切分支、正式转交、晚到回执与定向取消不串写 |
 | AC13 | M2.7 | 只改运费即翻转选择，40 元冲突可追到原件，外部下单为零 |

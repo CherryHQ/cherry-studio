@@ -98,10 +98,10 @@ expect(JSON.stringify(brief)).not.toContain(privateMarker)
 
 **Interfaces**
 
-- `coordinateProject(origin: TrustedTurn, input: CoordinateProjectInput): Promise<AssignmentReceipt>`。输入含 `project, message, acceptance` 和可选材料、父委托及联合交付项引用。主进程解析真实目标。`AssignmentReceipt` 只返回 `assignmentRef, revision, deliveryId`。
+- `coordinateProject(origin: TrustedTurn, input: CoordinateProjectInput): Promise<AssignmentReceipt>`。输入含 `project, acceptance` 及可选的 `message`、材料、父委托及联合交付项引用。全局总管编写必填的验收条件，可另写分工。主进程解析真实目标，将本次选中的完整用户原话（定时则为绑定计划的指令）、可选分工和必填验收条件分开传入，不复制整个对话历史，不自动传全部附件。`AssignmentReceipt` 只返回 `assignmentRef, revision, deliveryId`。
 - `transferWork(origin: TrustedTurn, workRef: string, expectedRevision: number, targetSessionId: string): Promise<WorkReceipt>`。责任键为原始来源与稳定交付项，目标是带版本的绑定。`WorkInput` 的可选 `group` 仅为必须一起交付的场景记录 `items, item`。主进程持有预算和权限。
 
-- [ ] **3.1** 在一条消息同时派给同一项目的两个工作上验证标识。另以预算剩三、四项并发提交，重复其中一项。插入同一旧修订的两个转交请求。
+- [ ] **3.1** 在一条消息同时派给同一项目的两个工作上验证标识，分别有无分工消息。验证两次均收到本次选中的完整用户原话与各自的验收条件，附件只传明确选中的文件。另以预算剩三、四项并发提交，重复其中一项。插入同一旧修订的两个转交请求。
 
 ```ts
 expect(new Set([first.assignmentRef, second.assignmentRef]).size).toBe(2)
@@ -113,7 +113,7 @@ expect(acceptedTransfers).toHaveLength(1)
 
 - [ ] **3.2** 运行 `pnpm test:main src/main/ai/agentSession/__tests__/coordinatorAssignments.test.ts src/main/ai/agentSession/__tests__/coordinatorDispatch.test.ts`，先观察旧单跳不能恢复尚未派出的预期项。
 - [ ] **3.3** 为跨轮责任追加最小存储，含来源、稳定项、父责任、原分支、持有人、修订、待办及最终凭据。普通单跳不建。要求一起交付时在第一次派工前或同事务保存预期项。已接受项重放只读回凭据，未接受项保持可见。独立交付不需此清单。
-- [ ] **3.4** 对项目主会话使用 `none` 启动投递，在同一事务复核范围、版本、授权，按唯一受理操作扣减根预算，写责任与回信锚点。复用主线已有的 `beforePersist` 和 `onPersist`，不嵌套另一次写事务。回滚不扣额度，失败不回滚已提交的其他项。
+- [ ] **3.4** 对项目主会话使用 `none` 启动投递，在同一事务复核真实交互或定时来源、范围、版本及授权，无须匹配引用原文，按唯一受理操作扣减根预算，写责任与回信锚点。复用主线已有的 `beforePersist` 和 `onPersist`，不嵌套另一次写事务。回滚不扣额度，失败不回滚已提交的其他项。
 - [ ] **3.5** 转交时同时核验新持有人可接收和旧修订仍有效。原工作引用不变，必须一起交付的项改为等待新版本。旧回执只进历史。只读进度查询不改变责任，不允许标题碰撞产生转交。
 - [ ] **3.6** 运行 `pnpm db:migrations:generate` 并复跑 3.2 与 `pnpm test:main src/main/data/services/__tests__/AgentSessionMessageService.test.ts`。验证旧数据可读、重放不重复扣减、首次受理后退出还能找回缺项。
 - [ ] **3.7** 提交 `git commit -S --signoff -m "feat(personal-assistant): track continuing assignments and joint delivery"`。
@@ -142,10 +142,10 @@ expect(unrelatedOwner.pending).toBe(true)
 ```
 
 - [ ] **4.2** 运行 `pnpm test:main src/main/ai/agentSession/__tests__/coordinatorReply.test.ts src/main/ai/runtime/piDurable/durableMcp.test.ts`。确认普通 headless 拒绝仍成立，合法受管回报在接线前无法完成。
-- [ ] **4.3** 按原生根、实际线程、调用、责任和当前工作区，从 Main 解析有效授权。发现、直接调用、Code Mode、子线程继承和恢复都检查同一事实。拒绝自派、回派祖先、跨项目或末级横向投递。无真实响应渠道时只允许范围内无需额外审批的受管动作。
+- [ ] **4.3** 按原生根、实际线程、调用、责任和当前工作区，从 Main 解析有效授权。发现、直接调用、Code Mode、子线程继承和恢复都检查同一事实。拒绝自派、回派祖先、跨项目或末级横向投递。可核验的范围内 `coordinate_project` 与 `dispatch_work` 正常派工、续接和转交无需额外审批，无效调用返回模型纠正。执行者或当前委派中的前台子智能体如有真实工具审批，复用 M1 的原调用审批。项目直接发起归项目入口，全局经项目转派归全局入口，无需任一总管继续执行。无符合条件的响应渠道时只执行范围内无需额外审批的受管动作。
 - [ ] **4.4** 第一次投递正常消费并释放 `turnRef`。后续汇报按责任定位。进度作为新的单向消息，通过责任引用关联。终局按当前版本和未关闭状态条件更新，同一事务写入发往原分支的 `none` 消息，将 `deliveryInReplyTo` 指向启动投递，保存 `finalDeliveryId`。交付失败回滚，已提交的同意图重试返回原回执，冲突终局和迟到进度被拒绝。
 - [ ] **4.5** 在任务 3 的关联上处理多个子项的结果。允许结果分别唤醒上级，只在明确要求联合交付时等齐。子级关闭后上级独立验收，拒绝结果时新建修订，不重开旧终局。保留控制请求、局部失败、权限撤回和证据分歧。
-- [ ] **4.6** 复跑 4.2 与 `pnpm test:main src/main/ai/runtime/piDurable/PiDurableRuntimeConnection.native.test.ts src/main/ai/mcp/servers/__tests__/cherryAgentDelegate.integration.test.ts`。必须同时观察合法上行成功、伪造上行与普通后台被拒、进度后唯一终局。首轮先提交终局再中断，仍应只有一条结果。
+- [ ] **4.6** 复跑 4.2 与 `pnpm test:main src/main/ai/runtime/piDurable/PiDurableRuntimeConnection.native.test.ts src/main/ai/mcp/servers/__tests__/cherryAgentDelegate.integration.test.ts`。必须同时观察合法上行成功、伪造上行与普通后台被拒、进度后唯一终局。首轮先提交终局再中断，仍应只有一条结果。验证直接项目及全局经项目派工均无额外弹窗，真实工具审批只在原用户入口出现一次，两个总管结束当轮后仍可响应，拒绝、取消、撤权或失效时不执行，重复响应不能导致重复执行。
 - [ ] **4.7** 提交 `git commit -S --signoff -m "feat(personal-assistant): close project assignments with a scoped reply"`。
 
 ### Task 5 — 分支、暂停和崩溃恢复
