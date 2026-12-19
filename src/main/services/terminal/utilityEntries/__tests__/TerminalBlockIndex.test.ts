@@ -53,13 +53,13 @@ function createCore(cols = 120, rows = 24) {
 
 const euroLine = '€'.repeat(235)
 
-function completedBlock(output = (euroLine + '\r\n').repeat(121)) {
+function completedBlock(output = (euroLine + '\r\n').repeat(121) + 'TAILMARK') {
   const core = createCore(240, 128)
   const index = new TerminalBlockIndex(core, 'large')
   index.boundary({ kind: 'prompt', revision: 1, exitCode: 0, cwd: '/tmp' })
   core.write('$ lines\r\n')
   index.boundary({ kind: 'program', revision: 2, command: 'lines' })
-  core.write(output + 'TAILMARK\r\n')
+  core.write(output + '\r\n')
   index.written()
   index.boundary({ kind: 'prompt', revision: 3, exitCode: 0, cwd: '/tmp' })
   return { core, index, id: index.summaries()[0].id }
@@ -67,7 +67,7 @@ function completedBlock(output = (euroLine + '\r\n').repeat(121)) {
 
 describe('completed terminal blocks on a large screen', () => {
   it.each([121, 80])('keeps the newest output suffix for %i visible rows', (lines) => {
-    const { index, id } = completedBlock((euroLine + '\r\n').repeat(lines))
+    const { index, id } = completedBlock((euroLine + '\r\n').repeat(lines) + 'TAILMARK')
     const output = index.read(id, 'output')
     expect.soft(index.summaries()[0]).toMatchObject({ status: 'completed', exitCode: 0, reliable: true })
     expect(output).toMatchObject({ kind: 'content', partial: ['size'] })
@@ -101,26 +101,52 @@ describe('completed terminal blocks on a large screen', () => {
     index.dispose()
   })
 
-  it.each([undefined, ('€'.repeat(239) + ' ').repeat(120)])('retains the tail across reflow (%#)', (output) => {
-    const { core, index, id } = completedBlock(output)
-    core.resize(80, 128, 8, 16)
-    expect(index.read(id, 'output')).toMatchObject({
-      kind: 'content',
-      partial: ['size'],
-      text: expect.stringMatching(/TAILMARK$/)
-    })
+  it.each([undefined, ('€'.repeat(239) + ' ').repeat(120) + 'TAILMARK'])(
+    'retains the tail across reflow (%#)',
+    (output) => {
+      const { core, index, id } = completedBlock(output)
+      core.resize(80, 128, 8, 16)
+      expect(index.read(id, 'output')).toMatchObject({
+        kind: 'content',
+        partial: ['size'],
+        text: expect.stringMatching(/TAILMARK$/)
+      })
+      index.dispose()
+    }
+  )
+
+  it.each([60, 100])('rejects an overwrite at row %i of the surviving tail after pruning history', (row) => {
+    const { core, index, id } = completedBlock()
+    core.write('\r\n'.repeat(20) + '\x1b[3J')
+    const output = index.read(id, 'output')
+    expect(output).toMatchObject({ kind: 'content', partial: ['history', 'size'] })
+    if (output.kind !== 'content') throw new Error('Expected output')
+    expect(Buffer.byteLength(output.text)).toBe(40956)
+    expect(output.text.endsWith('TAILMARK')).toBe(true)
+
+    core.write('\x1b[' + row + ';1HREPLACED')
+    expect.soft(index.summaries()[0].reliable).toBe(false)
+    expect(index.read(id, 'output')).toEqual({ kind: 'unavailable' })
     index.dispose()
   })
 
-  it('checks the surviving tail after pruning earlier history', () => {
-    const { core, index, id } = completedBlock()
-    core.write('\r\n'.repeat(20) + '\x1b[3J')
-    expect(index.read(id, 'output')).toMatchObject({
-      kind: 'content',
-      partial: expect.arrayContaining(['history']),
-      text: expect.stringMatching(/TAILMARK$/)
-    })
-    core.write('\x1b[100;1HREPLACED')
+  it.each([2, 3])('rejects an overwrite followed by scrolling %i rows in the same write', (rows) => {
+    const { core, index, id } = completedBlock('ORIGINAL')
+    core.write('\x1b[2;1HREPLACED\x1b[128;1H' + '\r\n'.repeat(rows))
+    expect.soft(index.summaries()[0].reliable).toBe(false)
+    expect(index.read(id, 'output')).toEqual({ kind: 'unavailable' })
+    index.dispose()
+  })
+
+  it('keeps unchanged history readable and detects overwrites after growing the viewport', () => {
+    const { core, index, id } = completedBlock('ORIGINAL')
+    core.write('\x1b[128;1H\r\n\r\n\r\n')
+    expect(index.summaries()[0].reliable).toBe(true)
+    expect(index.read(id, 'output')).toMatchObject({ kind: 'content', text: 'ORIGINAL' })
+
+    core.resize(120, 140, 8, 16)
+    core.write('\x1b[2;1HREPLACED\x1b[140;1H\r\n\r\n\r\n')
+    expect.soft(index.summaries()[0].reliable).toBe(false)
     expect(index.read(id, 'output')).toEqual({ kind: 'unavailable' })
     index.dispose()
   })

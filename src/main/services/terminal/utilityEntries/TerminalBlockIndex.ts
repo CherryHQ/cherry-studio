@@ -11,6 +11,8 @@ const MAX_VERIFICATION_SEGMENTS = 32
 interface VerificationSegment {
   anchor: string
   fingerprint: string
+  suffixHashes: string[]
+  verifiedInHistory?: boolean
 }
 
 interface Block {
@@ -26,6 +28,25 @@ const hash = (text: string) => createHash('sha256').update(text).digest('hex')
 const samePoint = (first: TerminalSourcePoint | null, second: TerminalSourcePoint | null) =>
   first?.x === second?.x && first?.y === second?.y
 
+function chainLineHash(line: string, next: string): string {
+  return hash(`${Buffer.byteLength(line)}:${line}\0${next}`)
+}
+
+// Pruning can remove a segment's anchor while leaving any suffix of its logical lines.
+function buildSuffixHashes(text: string): string[] {
+  const hashes: string[] = []
+  for (const line of text.split('\n').reverse()) {
+    hashes.push(chainLineHash(line, hashes.at(-1) ?? ''))
+  }
+  return hashes
+}
+
+function matchesSuffix(text: string, hashes: string[]): boolean {
+  const lines = text.split('\n')
+  const expected = hashes[lines.length - 1]
+  return expected !== undefined && lines.reduceRight((next, line) => chainLineHash(line, next), '') === expected
+}
+
 /** Metadata and tracked anchors only; text remains in the authoritative core. */
 export class TerminalBlockIndex {
   private readonly blocks: Block[] = []
@@ -36,6 +57,7 @@ export class TerminalBlockIndex {
   private pendingCommand: string | undefined
   revision = 0
   private verifiedMutation = -1
+  private lastDimensions?: { cols: number; rows: number }
 
   constructor(
     private readonly core: GhosttyTerminalCore,
@@ -150,6 +172,10 @@ export class TerminalBlockIndex {
     try {
       this.core.scrollToBottom()
       const origin = this.core.viewportPointToScreen(0, 0)?.y ?? 0
+      const dimensions = this.core.dimensions()
+      // Growth or reflow can bring previously immutable rows back onto the writable screen.
+      const recheckHistory = dimensions.cols !== this.lastDimensions?.cols || dimensions.rows > this.lastDimensions.rows
+      this.lastDimensions = dimensions
       for (const block of [...this.blocks]) {
         const value = block.summary
         const prompt = this.core.anchorPoint(`${value.id}:prompt`)
@@ -175,15 +201,24 @@ export class TerminalBlockIndex {
         value.prompt = prompt
         value.output = output
         value.end = end
-        if (value.reliable && block.verification && end && end.y >= origin) {
+        if (value.reliable && block.verification && end) {
           for (const [i, segment] of block.verification.entries()) {
             const start = this.core.anchorPoint(segment.anchor)
-            if (!start) continue // History pruning can leave later segments readable.
             const next = block.verification[i + 1]
             const stop = next ? this.core.anchorPoint(next.anchor) : end
-            if (stop && (stop.y < origin || (stop.y === origin && stop.x === 0))) continue
-            const text = stop && this.format(start, stop, VERIFICATION_SEGMENT_LIMIT)
-            if (text !== null && hash(text) === segment.fingerprint) continue
+            if (!start && (!stop || (stop.y === 0 && stop.x === 0))) continue
+
+            // A single write can overwrite a row and scroll it into history before we reconcile.
+            const inHistory = !!stop && (stop.y < origin || (stop.y === origin && stop.x === 0))
+            if (inHistory && segment.verifiedInHistory && !recheckHistory) continue
+            const text = stop && this.format(start ?? { x: 0, y: 0 }, stop, VERIFICATION_SEGMENT_LIMIT)
+            if (
+              text !== null &&
+              (start ? hash(text) === segment.fingerprint : matchesSuffix(text, segment.suffixHashes))
+            ) {
+              segment.verifiedInHistory = inHistory
+              continue
+            }
             value.reliable = false
             value.contentRevision++
             this.revision++
@@ -379,12 +414,12 @@ export class TerminalBlockIndex {
   }
 
   private buildVerification(id: string, from: TerminalSourcePoint, end: TerminalSourcePoint): VerificationSegment[] {
-    const segments: { start: TerminalSourcePoint; fingerprint: string }[] = []
+    const segments: { start: TerminalSourcePoint; text: string }[] = []
     let start = from
     while (true) {
       const text = this.format(start, end, VERIFICATION_SEGMENT_LIMIT)
       if (text !== null) {
-        segments.push({ start, fingerprint: hash(text) })
+        segments.push({ start, text })
         break
       }
 
@@ -393,15 +428,15 @@ export class TerminalBlockIndex {
       const segment = this.fitVerificationSegment(start, end, tailOnly)
       if (!segment) return []
       if (tailOnly) segments.length = 0
-      segments.push({ start: segment.start, fingerprint: hash(segment.text) })
+      segments.push(segment)
       if (tailOnly) break
       start = segment.stop
     }
 
-    return segments.map(({ start, fingerprint }, i) => {
+    return segments.map(({ start, text }, i) => {
       const anchor = `${id}:verify:${i}`
       this.core.track(anchor, start)
-      return { anchor, fingerprint }
+      return { anchor, fingerprint: hash(text), suffixHashes: buildSuffixHashes(text) }
     })
   }
 
