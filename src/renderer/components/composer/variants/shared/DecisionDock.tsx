@@ -8,6 +8,8 @@ import { DecisionToolbarRefContext } from '../../ComposerContext'
 import { ComposerSurfaceFrame, ComposerTextInput } from '../../ComposerSurfaceFrame'
 
 type DecisionDockProps = {
+  collapsed?: boolean
+  onCollapsedChange?: (collapsed: boolean) => void
   title: ReactNode
   navigation?: ReactNode
   close?: ReactNode
@@ -19,6 +21,8 @@ type DecisionDockProps = {
 }
 
 export function DecisionDock({
+  collapsed: controlledCollapsed,
+  onCollapsedChange,
   title,
   navigation,
   close,
@@ -29,7 +33,8 @@ export function DecisionDock({
   maxHeight
 }: DecisionDockProps) {
   const { t } = useTranslation()
-  const [collapsed, setCollapsed] = useState(false)
+  const [localCollapsed, setLocalCollapsed] = useState(false)
+  const collapsed = controlledCollapsed ?? localCollapsed
   const toolbarRef = use(DecisionToolbarRefContext)
   const Toggle = collapsed ? ChevronUp : ChevronDown
   return (
@@ -65,7 +70,10 @@ export function DecisionDock({
             size="icon-sm"
             aria-expanded={!collapsed}
             aria-label={t(collapsed ? 'common.expand' : 'common.collapse')}
-            onClick={() => setCollapsed(!collapsed)}>
+            onClick={() => {
+              if (controlledCollapsed === undefined) setLocalCollapsed(!collapsed)
+              onCollapsedChange?.(!collapsed)
+            }}>
             <Toggle className="size-4" />
           </Button>
           {close}

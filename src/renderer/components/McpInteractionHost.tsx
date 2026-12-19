@@ -15,7 +15,12 @@ import type { EventPayload } from '@shared/ipc/types'
 import type { McpTaskDetail } from '@shared/types/mcpTasks'
 
 import { McpComposerContext } from './mcp/McpComposerContext'
-import { getMcpTextInput, McpRequestSurface } from './mcp/McpRequestSurface'
+import {
+  findInvalidFormControl,
+  getMcpTextInput,
+  McpRequestSurface,
+  useMcpRequestCollapse
+} from './mcp/McpRequestSurface'
 import { McpTaskRespondDialog } from './mcp/McpTaskRespondDialog'
 
 const logger = loggerService.withContext('McpInteractionHost')
@@ -40,6 +45,7 @@ function McpInteractionDialog({
   )
   const [validationError, setValidationError] = useState<string>()
   const [submitting, setSubmitting] = useState(false)
+  const { collapsed, setCollapsed, revealAndFocus } = useMcpRequestCollapse()
   const busy = useRef(false)
   const form = useRef<HTMLFormElement>(null)
   const active = useRef(true)
@@ -73,7 +79,16 @@ function McpInteractionDialog({
 
   const finish = async (decision: 'accept' | 'decline' | 'cancel') => {
     if (busy.current || !active.current) return
-    if (decision === 'accept' && !form.current?.reportValidity()) return
+    if (decision === 'accept') {
+      const invalid = findInvalidFormControl(form.current)
+      if (invalid) {
+        revealAndFocus(invalid)
+        if (invalid.validationMessage) {
+          setValidationError(invalid.validationMessage)
+          return
+        }
+      }
+    }
     busy.current = true
     setSubmitting(true)
     try {
@@ -92,7 +107,10 @@ function McpInteractionDialog({
       remove(current.requestId)
     } catch (error) {
       logger.error('Failed to respond to MCP interaction', error as Error)
-      if (active.current) setValidationError(error instanceof Error ? error.message : String(error))
+      if (active.current) {
+        setCollapsed(false)
+        setValidationError(error instanceof Error ? error.message : String(error))
+      }
     } finally {
       busy.current = false
       if (active.current) setSubmitting(false)
@@ -122,6 +140,8 @@ function McpInteractionDialog({
   return (
     <McpRequestSurface
       inline={inline}
+      collapsed={collapsed}
+      onCollapsedChange={setCollapsed}
       input={input && { ...input.props, readOnly: submitting }}
       serverName={current.serverName}
       toolName={current.toolName}
@@ -155,6 +175,7 @@ function McpInteractionDialog({
         </>
       }>
       <form
+        noValidate
         id={formId}
         ref={form}
         onSubmit={(event) => {
