@@ -302,12 +302,16 @@ describe('ToolPartRenderer', () => {
     expect(screen.getByText('qa-permission.txt')).toBeVisible()
     expect(screen.getByText('Not requested')).toBeVisible()
     expect(screen.queryByRole('link')).not.toBeInTheDocument()
+    expect(screen.queryByRole('button')).not.toBeInTheDocument()
     expect(document.body).not.toHaveTextContent('private draft')
   })
 
-  it('keeps the full denied command available even when its preview is truncated', () => {
-    const command =
-      "printf '%s' 'test' > '/workspace/" + 'long-directory/'.repeat(10) + "sentinel'; npm install -g --help"
+  it.each([
+    ["printf '%s' 'hello  world'\necho second", "printf '%s' 'hello  world'…"],
+    ["echo 'a  b' && " + 'x'.repeat(180), "echo 'a  b'…"],
+    ['sleep 35', 'sleep 35']
+  ])('preserves the denied Bash command %j in the title and expanded row', async (command, summary) => {
+    const user = userEvent.setup()
     const view = buildView({
       type: 'dynamic-tool',
       toolName: 'bash',
@@ -321,8 +325,81 @@ describe('ToolPartRenderer', () => {
     })
 
     render(<ToolPartRenderer view={view} />)
-    expect(screen.getByTestId('tool-command-preview')).toHaveAttribute('title', command)
+    const preview = screen.getByTestId('tool-command-preview')
+    expect.soft(preview.title).toBe(command)
+    expect.soft(preview.textContent).toBe(summary)
+    expect(preview).toHaveClass('whitespace-pre')
+    expect(preview).not.toHaveClass('truncate')
+    expect(screen.queryByTestId('tool-command-full')).not.toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: /Bash/ }))
+    const full = await screen.findByTestId('tool-command-full')
+    expect(full).toBeVisible()
+    expect(full.textContent).toBe(command)
+    expect(full).toHaveClass('whitespace-pre-wrap')
     expect(screen.getByTestId('tool-status-badge-denied')).toHaveTextContent('Denied')
+  })
+
+  it.each(['command', 'cmd', 'CommandLine', 'code'])('restores whitespace from denied ACP input.%s', async (key) => {
+    const user = userEvent.setup()
+    const command = "\n  printf '%s' 'hello  world'  \necho second  \n"
+    const view = buildView({
+      type: 'dynamic-tool',
+      toolName: 'Bash',
+      toolCallId: 'denied-acp-shell',
+      state: 'approval-responded',
+      approval: { id: 'deny-acp-shell', approved: false },
+      input: { [key]: command },
+      callProviderMetadata: {
+        cherry: { transport: 'acp', canonicalTool: { kind: 'shell', command: command.trim() } }
+      }
+    })
+
+    render(<ToolPartRenderer view={view} />)
+    const preview = screen.getByTestId('tool-command-preview')
+    expect.soft(preview.title).toBe(command)
+    expect.soft(preview.textContent).toBe("  printf '%s' 'hello  world'  …")
+    await user.click(screen.getByRole('button', { name: /Bash/ }))
+    expect((await screen.findByTestId('tool-command-full')).textContent).toBe(command)
+  })
+
+  it('keeps the arguments of a denied ACP terminal command when input.command is only the executable', async () => {
+    const user = userEvent.setup()
+    const command = "sh -c 'echo '\\''a  b'\\'''"
+    const view = buildView({
+      type: 'dynamic-tool',
+      toolName: 'Terminal',
+      toolCallId: 'denied-terminal',
+      state: 'output-denied',
+      approval: { id: 'deny-terminal', approved: false },
+      input: { command: 'sh', args: ['-c', "echo 'a  b'"] },
+      callProviderMetadata: {
+        cherry: { transport: 'acp', canonicalTool: { kind: 'shell', rawName: 'Terminal', command } }
+      }
+    })
+
+    render(<ToolPartRenderer view={view} />)
+    const preview = screen.getByTestId('tool-command-preview')
+    expect(preview.title).toBe(command)
+    expect(preview.textContent).toBe(command)
+    await user.click(screen.getByRole('button', { name: /Bash/ }))
+    expect((await screen.findByTestId('tool-command-full')).textContent).toBe(command)
+  })
+
+  it('shows the task identifier in a completed BashOutput history row', async () => {
+    const view = buildView({
+      type: 'dynamic-tool',
+      toolName: 'BashOutput',
+      toolCallId: 'shell-output',
+      state: 'output-available',
+      input: { bash_id: 'bash-task-1' },
+      output: 'done',
+      callProviderMetadata: {
+        cherry: { canonicalTool: { kind: 'shell_output', bashId: 'bash-task-1' } }
+      }
+    })
+
+    render(<ToolPartRenderer view={view} />)
+    expect(await screen.findByText('bash-task-1')).toBeVisible()
   })
 
   it('hides unanswered AskUserQuestion UI when denied and shows the decision outcome', () => {
