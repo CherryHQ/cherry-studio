@@ -57,6 +57,7 @@ module task also includes the implemented knowledge case-library scenarios.
 - `MP-107` opens Settings through the sidebar account trigger, which can display a profile name. The case verifies the keyboard bindings, long-paste attachment, delete confirmation, and persisted preferences.
 - `MP-68` reconnects to the controller-owned profile for file cleanup if a restart closes the original page. See the [controller shutdown contract](../../../scripts/e2e/regression/README.md#responsibilities) for the Windows CDP release check. `MP-70` uses case-specific file names so its open and reveal actions resolve to the files it imported.
 - `CODE-03` starts OpenClaw from Agent Services using a prepared provider selection, then opens its dashboard explicitly. Older releases use the legacy Code Mate controls. A failure reports launch alerts and, in branch runs, redacted OpenClaw entries from the run-owned application log. The case verifies the real gateway and dashboard.
+- `MP-96` binds the Unified Gateway to a reserved loopback port from its Launchpad page, reads the base URL and API key shown there, and checks `/health`, `/v1/models` (including the case provider's `providerId:model`), the panel's model list, a 401 for missing credentials, a 403 for a wrong key, and a refused connection after Stop. A bare loopback `GET /v1/models` is keyless by design, so the credential checks send a cross-origin `Origin` header. The keep-running hint has no reachable control and is recorded as an annotation instead of an assertion.
 
 ## Adding or selecting a case
 

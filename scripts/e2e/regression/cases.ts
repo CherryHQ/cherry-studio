@@ -760,6 +760,20 @@ export const REGRESSION_CASES = [
     tasks: ['knowledge', 'daily-20261211'],
     phase: 'knowledge',
     capabilities: ['desktopAutomation']
+  },
+  {
+    id: 'MP-96',
+    title: 'Unified Gateway start, stop, and API key authentication',
+    tasks: ['code-tools', 'daily-1217', 'daily-20261217'],
+    phase: 'codeTools',
+    capabilities: []
+  },
+  {
+    id: 'MP-126',
+    title: 'Quick Assistant answers, translates, and summarizes clipboard text with copyable results',
+    tasks: ['system-integration', 'quick-assistant', 'daily-1217', 'daily-20261217'],
+    phase: 'desktopAssistants',
+    capabilities: ['desktopAutomation']
   }
 ] as const
 
