@@ -31,6 +31,11 @@ export const releaseVersion = z
   .max(256)
   .regex(/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/)
 
+export const nativeEntries = {
+  server: `./${namespace}/server/index.mjs`,
+  ui: `./${namespace}/ui/index.mjs`
+} as const
+
 const extension = z
   .strictObject({
     $schema: z.literal(extensionId),
@@ -38,8 +43,8 @@ const extension = z
     contracts: z.record(key, range).optional(),
     native: z
       .strictObject({
-        server: z.literal(`./${namespace}/server/index.mjs`).optional(),
-        ui: z.literal(`./${namespace}/ui/index.mjs`).optional()
+        server: z.literal(nativeEntries.server).optional(),
+        ui: z.literal(nativeEntries.ui).optional()
       })
       .meta({ minProperties: 1 }),
     hostAccess: z.array(hostCapability).meta({ uniqueItems: true }),
