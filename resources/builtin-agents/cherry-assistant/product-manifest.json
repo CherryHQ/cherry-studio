@@ -989,8 +989,8 @@
     }
   ],
   "providers": {
-    "version": "4a5c189a267b8c77",
-    "count": 70,
+    "version": "4eb3a8070a95d07b",
+    "count": 71,
     "entries": [
       {
         "id": "cherryin",
@@ -1267,6 +1267,10 @@
       {
         "id": "minimax-global",
         "name": "minimax-global"
+      },
+      {
+        "id": "modelrush",
+        "name": "ModelRush"
       },
       {
         "id": "commandcode",

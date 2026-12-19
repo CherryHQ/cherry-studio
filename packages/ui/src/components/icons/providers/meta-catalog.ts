@@ -110,6 +110,7 @@ import { meta as minimaxAgentMeta } from './minimax-agent/meta'
 import { meta as minimaxMeta } from './minimax/meta'
 import { meta as mistralMeta } from './mistral/meta'
 import { meta as mixedbreadMeta } from './mixedbread/meta'
+import { meta as modelrushMeta } from './modelrush/meta'
 import { meta as modelscopeMeta } from './modelscope/meta'
 import { meta as monicaMeta } from './monica/meta'
 import { meta as moonshotMeta } from './moonshot/meta'
@@ -290,6 +291,7 @@ export const PROVIDER_ICON_META_CATALOG = {
   'minimax-agent': minimaxAgentMeta,
   mistral: mistralMeta,
   mixedbread: mixedbreadMeta,
+  modelrush: modelrushMeta,
   modelscope: modelscopeMeta,
   monica: monicaMeta,
   moonshot: moonshotMeta,
