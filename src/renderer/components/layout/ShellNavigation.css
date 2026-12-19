@@ -98,12 +98,13 @@
     --shell-tab-height: calc(var(--app-top-chrome-height) - var(--shell-tab-top-inset) - var(--shell-tab-gap));
     --shell-pinned-tab-height: var(--shell-tab-height);
 
-    :is(.shell-tab, .shell-pinned-tabs) {
+    :is(.shell-tab, .shell-pinned-tabs):not(.shell-pinned-tabs *) {
       align-self: flex-start;
       margin-top: var(--shell-tab-top-inset);
     }
 
     .shell-tab[data-active='true'] {
+      align-self: flex-start;
       top: 0;
       height: calc(var(--app-top-chrome-height) - var(--shell-tab-top-inset));
       padding-bottom: var(--shell-tab-gap);
@@ -146,8 +147,8 @@
     }
   }
 
-  /* Reserve the edge on every tab so changing selection never reallocates the strip width. */
-  [data-connected-tabs] .shell-tab {
+  /* Reserve the edge on regular tabs so selection never reallocates the strip width. */
+  [data-connected-tabs] .shell-tab:is([data-active='true'], :not(.shell-pinned-tabs *)) {
     border-width: 0.5px 0.5px 0;
   }
 
@@ -192,14 +193,14 @@
   /* The tab scoop and the frame corner share the space to the left of the first tab. */
   [data-connected-tabs]
     [data-ui~='app.tab-bar']:has(
-      > :nth-child(1 of :not(.shell-tab-bar-drag-region)) .shell-tab:first-child[data-active='true']
+      > :nth-child(1 of :not(.shell-tab-bar-drag-region)) .shell-tab[data-leading-tab][data-active='true']
     ) {
     &,
     & + .shell-content-area {
       --shell-tab-leading-corner: min(12px, calc(var(--shell-tab-leading-inset, 0px) / 2));
     }
 
-    .shell-tab:first-child::before {
+    .shell-tab[data-leading-tab]::before {
       width: var(--shell-tab-leading-corner);
       height: var(--shell-tab-leading-corner);
       border-top-width: min(0.5px, var(--shell-tab-leading-corner));

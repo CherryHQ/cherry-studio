@@ -111,7 +111,7 @@ const PinnedTabButton = ({
   ...rest
 }: PinnedTabButtonProps) => {
   return (
-    <Tooltip placement="bottom" content={tab.title} delay={600}>
+    <Tooltip asChild placement="bottom" content={tab.title} delay={600}>
       {/* Spread `rest` (which carries injected ContextMenuTrigger props) first so the */}
       {/* drag handler / transform style / drag classes always win on a key collision. */}
       <button
@@ -137,7 +137,7 @@ const PinnedTabButton = ({
           opacity: drag.isGhost ? 0.3 : 1
         }}
         className={cn(
-          'shell-navigation-item nodrag relative flex h-(--shell-pinned-tab-height) w-7 items-center justify-center rounded-full [-webkit-app-region:no-drag]',
+          'shell-navigation-item shell-tab nodrag relative flex h-(--shell-pinned-tab-height) w-7 items-center justify-center rounded-full [-webkit-app-region:no-drag]',
           drag.isDragging ? 'cursor-grabbing' : 'cursor-default',
           rest.className
         )}>
@@ -1005,7 +1005,7 @@ export const AppShellTabBar = ({
           {/* Pinned tabs */}
           {pinnedTabs.length > 0 && (
             <div className="shell-pinned-tabs flex h-(--shell-pinned-tab-height) shrink-0 items-center gap-0.5 [-webkit-app-region:no-drag]">
-              {pinnedTabs.map((tab) => {
+              {pinnedTabs.map((tab, index) => {
                 const caps = getTabCapabilities(tab, tabContext)
                 return (
                   <TabRightClickMenu
@@ -1024,6 +1024,7 @@ export const AppShellTabBar = ({
                     }>
                     <PinnedTabButton
                       tab={tab}
+                      data-leading-tab={index === 0 || undefined}
                       shortcutHint={shortcutHints?.get(tab.id)}
                       iconSize={getTabIconSize(tab)}
                       isActive={tab.id === activeTabId}
@@ -1123,6 +1124,7 @@ export const AppShellTabBar = ({
                 }>
                 <NormalTabButton
                   tab={tab}
+                  data-leading-tab={(index === 0 && pinnedTabs.length === 0) || undefined}
                   shortcutHint={shortcutHints?.get(tab.id)}
                   iconSize={getTabIconSize(tab)}
                   isActive={tab.id === activeTabId}
