@@ -77,7 +77,7 @@ import {
   isNonChatModel,
   isRerankModel
 } from '@shared/utils/model'
-import { isExternalCliProvider, isOllamaProvider } from '@shared/utils/provider'
+import { isExternalCliProvider, isGeminiProvider, isOllamaProvider } from '@shared/utils/provider'
 import { CHERRYIN_GEMINI_MODALITY_VERSION, getDefaultProviderBilling } from '@shared/utils/providerBillingDefaults'
 
 import { createAnalyticsHook } from './hooks/analyticsHook'
@@ -98,7 +98,12 @@ import { deleteImageInputEntries, imageGenerationJobHandler } from './provider/c
 import type { ImageGenerationJobOutput, ImageGenerationJobPayload } from './provider/custom/tasks/jobTypes'
 import { buildVendorProviderOptions } from './provider/custom/wire/buildImageRequest'
 import { DEFAULT_DIFFUSION_REGISTRATION, WIRE_REGISTRY } from './provider/custom/wire/wireProfile'
-import { resolveEffectiveEndpoint, resolveEmbeddingEndpoint, resolveWireModelId } from './provider/endpoint'
+import {
+  resolveAiSdkProviderId,
+  resolveEffectiveEndpoint,
+  resolveEmbeddingEndpoint,
+  resolveWireModelId
+} from './provider/endpoint'
 import { listModels as listModelsFromProvider, probeOllamaModel } from './provider/listModels'
 import { resolveSdkConfig } from './provider/sdkConfig'
 import { needsPlainToolReasoning, ToolContinuationRouteError } from './replay/routePolicy'
@@ -1395,6 +1400,17 @@ export class AiService extends BaseService {
     )
   }
 
+  private isGoogleImageProvider(providerId?: string): boolean {
+    if (!providerId) return false
+    if (providerId === 'google' || providerId === 'gemini') return true
+    try {
+      const provider = providerService.getByProviderId(providerId)
+      return isGeminiProvider(provider) || resolveAiSdkProviderId(provider, provider.defaultChatEndpoint) === 'google'
+    } catch {
+      return false
+    }
+  }
+
   async downloadGeneratedImages(
     requestId: string,
     payload: { urls: string[]; providerId?: string; modelId?: string; cleanupPolicy: CleanupPolicy }
@@ -1416,11 +1432,12 @@ export class AiService extends BaseService {
           : undefined
       const failedDownloads: PaintingFailedDownload[] = []
       const files: FileEntry[] = []
+      const publicOnly = config ? config.providerId === 'google' : this.isGoogleImageProvider(providerId)
       for (const url of new Set(payload.urls)) {
         signal.throwIfAborted()
         const { image, failure } = await downloadImageWithRetry(url, {
           signal,
-          publicOnly: (config?.providerId ?? providerId) === 'google',
+          publicOnly,
           baseURL: settings?.baseURL,
           apiKey: settings?.apiKey
         })

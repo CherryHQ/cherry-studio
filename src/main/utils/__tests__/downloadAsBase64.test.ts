@@ -1,10 +1,13 @@
+import { EventEmitter } from 'node:events'
+import { Readable } from 'node:stream'
+
 import { net } from 'electron'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { downloadImageWithRetry } from '../downloadImageWithRetry'
 import { fetchRemoteBytesWithUrl } from '../remoteFetch'
 
-vi.mock('../remoteFetch', () => ({ fetchRemoteBytesWithUrl: vi.fn() }))
+vi.mock('../remoteFetch', () => ({ fetchRemoteBytesWithUrl: vi.fn(), DEFAULT_REMOTE_FETCH_TIMEOUT_MS: 30000 }))
 
 const mockNetFetch = vi.mocked(net.fetch)
 
@@ -154,6 +157,60 @@ describe('downloadImageAsBase64', () => {
 
 describe('painting download backoff', () => {
   const url = 'https://example.com/generated'
+  it.each(['headers', 'body', 'cancel'])('bounds stalled transfers (%s)', async (stage) => {
+    vi.useFakeTimers()
+    const controller = new AbortController()
+    const streams: Readable[] = []
+    const abort = vi.fn()
+    const requests = vi
+      .mocked(net.request)
+      .mockReset()
+      .mockImplementation(() => {
+        const request = new EventEmitter()
+        return Object.assign(request, {
+          abort,
+          end: () => {
+            if (stage === 'headers') return
+            const stream = Object.assign(new Readable({ read() {} }), { statusCode: 200, headers: {} })
+            streams.push(stream)
+            request.emit('response', stream)
+          }
+        }) as unknown as Electron.ClientRequest
+      })
+    try {
+      const pending = downloadImageWithRetry(
+        url,
+        { signal: controller.signal },
+        {
+          maxRetries: 1,
+          baseDelayMs: 5,
+          maxDelayMs: 5,
+          attemptTimeoutMs: 20
+        }
+      )
+      await vi.advanceTimersByTimeAsync(19)
+      expect(abort).not.toHaveBeenCalled()
+      if (stage === 'cancel') {
+        controller.abort()
+        await expect(pending).resolves.toEqual({ image: null })
+        expect(requests).toHaveBeenCalledTimes(1)
+      } else {
+        await vi.advanceTimersByTimeAsync(26)
+        expect(requests).toHaveBeenCalledTimes(2)
+        await expect(pending).resolves.toEqual({
+          image: null,
+          failure: { url, host: 'example.com', reason: 'network' }
+        })
+      }
+      expect(abort).toHaveBeenCalled()
+      for (const stream of streams) expect(stream.destroyed).toBe(true)
+    } finally {
+      controller.abort()
+      requests.mockReset()
+      vi.useRealTimers()
+    }
+  })
+
   it('honors the retry budget and caps exponential delays', async () => {
     vi.useFakeTimers()
     try {

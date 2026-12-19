@@ -6,6 +6,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { cacheService } from '@data/CacheService'
 import type { FileMetadata } from '@renderer/types/file'
 import { createPaintingGenerateError } from '@shared/ai/paintingGenerateError'
+import type { FileEntry } from '@shared/data/types/file'
 import { aiRequestSchemas } from '@shared/ipc/schemas/ai'
 
 import { generatePainting } from '../../model/generatePainting'
@@ -129,6 +130,59 @@ describe('usePaintingGeneration', () => {
     })
     expect(result.current.painting.requestedSize).toBe(expected ?? undefined)
     expect(result.current.painting.files).toEqual([output])
+  })
+
+  it('preserves edit inputs and submitted size across model changes and partial recovery', async () => {
+    MockUseDataApiUtils.resetMocks()
+    const initial: PaintingData = {
+      id: 'edit-recovery',
+      providerId: 'openai',
+      model: 'gpt-image-1',
+      mode: 'edit',
+      prompt: 'Add flowers',
+      files: [],
+      params: { size: '1536x1024' },
+      persistedAt: '2026-11-28T00:00:00Z'
+    }
+    const patch = vi.fn().mockResolvedValue({ createdAt: initial.persistedAt })
+    MockUseDataApiUtils.mockMutationWithTrigger('PATCH', '/paintings/:id', patch)
+    const failedDownloads = [{ url: 'https://example.com/1' }, { url: 'https://example.com/2' }]
+    vi.mocked(generatePainting).mockRejectedValueOnce(
+      createPaintingGenerateError('REMOTE_ERROR', { data: { failedDownloads } })
+    )
+    request
+      .mockResolvedValueOnce({ content: new Uint8Array([1]), mime: 'image/png' })
+      .mockResolvedValueOnce({
+        files: [{ id: 'first', createdAt: initial.persistedAt }],
+        failedDownloads: failedDownloads.slice(1)
+      })
+      .mockResolvedValueOnce('/first.png')
+      .mockResolvedValueOnce({ files: [{ id: 'second', createdAt: initial.persistedAt }] })
+      .mockResolvedValueOnce('/second.png')
+    const { result } = renderHook(() => {
+      const [painting, setPainting] = useState(initial)
+      return { painting, setPainting, ...usePaintingGeneration({ painting, onPaintingChange: setPainting }) }
+    })
+    await act(async () => result.current.generate([{ id: 'ref', ext: 'png' } as FileEntry], () => {}))
+    expect(result.current.painting.failedDownloads).toEqual(failedDownloads)
+    act(() =>
+      result.current.setPainting((p) => ({
+        ...p,
+        model: 'generate-only',
+        mode: 'generate',
+        inputFiles: [],
+        params: { size: 'auto' }
+      }))
+    )
+    for (const output of [['first'], ['first', 'second']]) {
+      await act(async () => result.current.retryDownload())
+      expect.soft(patch).toHaveBeenLastCalledWith({
+        params: { id: initial.id },
+        body: { requestedSize: '1536x1024', files: { input: ['ref'], output } }
+      })
+      expect.soft(result.current.painting.requestedSize).toBe('1536x1024')
+    }
+    expect(result.current.painting.failedDownloads).toBeNull()
   })
 
   it('clears a persisted size when Auto reuses a painting with no hydrated output', async () => {

@@ -25,6 +25,15 @@ import { fileEntryToMetadata } from '../utils/fileEntryAdapter'
 import { supportsMaskedEditing } from '../utils/paintingMask'
 import { usePaintingProviderRuntime } from './usePaintingProviderRuntime'
 
+function buildDownloadSource(target: PaintingData, requestedSize?: string) {
+  return {
+    providerId: target.providerId,
+    modelId: target.model,
+    inputFileIds: target.inputFiles?.map((entry) => entry.id) ?? [],
+    ...(requestedSize && { requestedSize })
+  }
+}
+
 function hasOutput(painting: PaintingData) {
   return (painting.files?.length ?? 0) > 0
 }
@@ -63,10 +72,12 @@ export function usePaintingGeneration({ painting, model, onPaintingChange }: Use
       requestedSize: string | undefined,
       failedDownloads: PaintingData['failedDownloads']
     ) => {
+      const effectiveRequestedSize = requestedSize ?? target.downloadSource?.requestedSize
       if (files.length > target.files.length) {
+        const input = target.downloadSource?.inputFileIds ?? target.inputFiles?.map((entry) => entry.id) ?? []
         await updatePainting(target.id, {
-          requestedSize: requestedSize ?? null,
-          files: { output: files.map((file) => file.id), input: target.inputFiles?.map((entry) => entry.id) ?? [] }
+          requestedSize: effectiveRequestedSize ?? null,
+          files: { output: files.map((file) => file.id), input }
         })
       }
       const remaining = failedDownloads?.length ? failedDownloads : null
@@ -80,11 +91,11 @@ export function usePaintingGeneration({ painting, model, onPaintingChange }: Use
           : null,
         failedDownloads: remaining,
         downloadSource: remaining
-          ? (target.downloadSource ?? { providerId: target.providerId, modelId: target.model })
+          ? (target.downloadSource ?? buildDownloadSource(target, effectiveRequestedSize))
           : null
       }
       cacheService.set(`painting.generation.${target.id}`, paintingGenerationStateToCache(state))
-      applyIfVisible(target.id, { files, requestedSize, ...state })
+      applyIfVisible(target.id, { files, requestedSize: effectiveRequestedSize, ...state })
     },
     [applyIfVisible, updatePainting]
   )
@@ -123,7 +134,12 @@ export function usePaintingGeneration({ painting, model, onPaintingChange }: Use
       }
       controller.signal.throwIfAborted()
       if (!cacheService.get(key)) return
-      await finishDownload(painting, [...painting.files, ...recovered], painting.requestedSize, remaining)
+      await finishDownload(
+        painting,
+        [...painting.files, ...recovered],
+        painting.downloadSource?.requestedSize ?? painting.requestedSize,
+        remaining
+      )
       if (!recovered.length && !remaining.length) {
         presentPaintingGenerateError(new Error(i18n.t('paintings.image_download_failed')))
       }
@@ -213,13 +229,13 @@ export function usePaintingGeneration({ painting, model, onPaintingChange }: Use
         await refresh().catch(presentPaintingGenerateError)
       } catch (error) {
         const isCanceled = controller.signal.aborted || (error instanceof Error && error.name === 'AbortError')
-        const failedDownloads =
-          !isCanceled && error instanceof PaintingGenerateError ? error.data?.failedDownloads : undefined
+        const recovery = !isCanceled && error instanceof PaintingGenerateError ? error.data : undefined
+        const failedDownloads = recovery?.failedDownloads
         const failedState: PaintingGenerationState = {
           ...generationState,
           ...(failedDownloads?.length && {
             failedDownloads,
-            downloadSource: { providerId: targetPainting.providerId, modelId: targetPainting.model }
+            downloadSource: buildDownloadSource(targetPainting, recovery?.requestedSize)
           }),
           generationStatus: isCanceled ? 'canceled' : 'failed',
           generationError: isCanceled ? null : error instanceof Error ? error.message : String(error)

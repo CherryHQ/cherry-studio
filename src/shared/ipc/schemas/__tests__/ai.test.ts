@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
+import { paintingFailedDownloadSchema } from '@shared/ai/paintingGenerateError'
 import type { AiStreamOpenRequest } from '@shared/ai/transport'
 
 import { aiRequestSchemas } from '../ai'
@@ -75,6 +76,18 @@ describe('ai IPC schemas — uniqueModelId validation', () => {
     expect(genImage.safeParse(input('openai::gpt-image')).success).toBe(true)
     expect(genImage.safeParse(input('bad-id')).success).toBe(false)
   })
+})
+
+it.each([
+  ['https://93.184.216.34/image.png', true],
+  ['https://[2606:2800:220:1:248:1893:25c8:1946]/image.png', true],
+  ['file:///image', false],
+  ['javascript:void(0)', false],
+  ['data:image/png;base64,AA==', false]
+] as const)('validates recovery URLs in both directions for %s', (url, allowed) => {
+  const args = { requestId: 'retry', urls: [url], cleanupPolicy: 'delete_when_unreferenced' }
+  expect.soft(paintingFailedDownloadSchema.safeParse({ url }).success).toBe(allowed)
+  expect(aiRequestSchemas['ai.image.download'].input.safeParse(args).success).toBe(allowed)
 })
 
 it('limits image recovery to bounded HTTP batches without caller-supplied credentials', () => {

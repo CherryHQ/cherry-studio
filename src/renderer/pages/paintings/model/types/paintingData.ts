@@ -1,5 +1,6 @@
 import type { FileMetadata } from '@renderer/types/file'
 import type { PaintingFailedDownload } from '@shared/ai/paintingGenerateError'
+import type { CachePaintingGenerationState } from '@shared/data/cache/cacheValueTypes'
 import type { FileEntry } from '@shared/data/types/file'
 import type { PaintingMode } from '@shared/data/types/painting'
 
@@ -30,7 +31,7 @@ export type PaintingGenerationStatus = 'running' | 'failed' | 'canceled'
  */
 export interface PaintingData {
   failedDownloads?: PaintingFailedDownload[] | null
-  downloadSource?: { providerId: string; modelId?: string } | null
+  downloadSource?: CachePaintingGenerationState['downloadSource']
   id: string
   providerId: string
   mode: PaintingMode

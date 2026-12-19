@@ -1,4 +1,5 @@
 import { loggerService } from '@logger'
+import { DEFAULT_REMOTE_FETCH_TIMEOUT_MS } from '@main/utils/remoteFetch'
 import type { PaintingFailedDownload } from '@shared/ai/paintingGenerateError'
 
 import {
@@ -16,6 +17,7 @@ interface ImageDownloadRetryOptions {
   baseDelayMs: number
   maxDelayMs: number
   backoffMultiplier?: number
+  attemptTimeoutMs?: number
 }
 
 function waitForRetry(delayMs: number, signal?: AbortSignal) {
@@ -43,9 +45,22 @@ export async function downloadImageWithRetry(
     const onFailure = (value: ImageFailure) => {
       failure = value
     }
-    const image = publicOnly
-      ? await downloadPublicImageAsBase64(url, signal, onFailure)
-      : await downloadImageAsBase64(url, { signal, baseURL, apiKey, onFailure })
+    const attemptController = new AbortController()
+    const onCallerAbort = () => attemptController.abort(signal?.reason)
+    signal?.addEventListener('abort', onCallerAbort, { once: true })
+    const timer = setTimeout(
+      () => attemptController.abort(new DOMException('Image download timed out', 'TimeoutError')),
+      policy.attemptTimeoutMs ?? DEFAULT_REMOTE_FETCH_TIMEOUT_MS
+    )
+    let image: ImageAttachment | null
+    try {
+      image = publicOnly
+        ? await downloadPublicImageAsBase64(url, attemptController.signal, onFailure)
+        : await downloadImageAsBase64(url, { signal: attemptController.signal, baseURL, apiKey, onFailure })
+    } finally {
+      clearTimeout(timer)
+      signal?.removeEventListener('abort', onCallerAbort)
+    }
     if (signal?.aborted) break
     if (image) return { image }
     if (

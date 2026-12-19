@@ -216,7 +216,7 @@ export type ProfileStartersCache = Record<string, { hash: string; items: Profile
 
 export type CachePaintingGenerationState = {
   failedDownloads?: PaintingFailedDownload[] | null
-  downloadSource?: { providerId: string; modelId?: string } | null
+  downloadSource?: { providerId: string; modelId?: string; inputFileIds?: string[]; requestedSize?: string } | null
   status: 'running' | 'failed' | 'canceled'
   taskId: string | null
   error: string | null

@@ -25,7 +25,11 @@ import {
   type LocalAgentDetection
 } from '@shared/ai/localAgent'
 import type { ProjectionNotification, MessageProjectionView, ProjectionTarget } from '@shared/ai/messageProjection'
-import { paintingFailedDownloadSchema, type PaintingFailedDownload } from '@shared/ai/paintingGenerateError'
+import {
+  paintingDownloadUrlSchema,
+  paintingFailedDownloadSchema,
+  type PaintingFailedDownload
+} from '@shared/ai/paintingGenerateError'
 import { ProfileStarterModeSchema, ProfileStartersSchema } from '@shared/ai/profileStarters'
 import type {
   AiStreamAttachResponse,
@@ -438,7 +442,7 @@ export const aiRequestSchemas = {
   'ai.image.download': defineRoute({
     input: z.strictObject({
       requestId: z.string().min(1),
-      urls: z.array(z.httpUrl()).min(1).max(10),
+      urls: z.array(paintingDownloadUrlSchema).min(1).max(10),
       providerId: z.string().min(1).optional(),
       modelId: z.string().min(1).optional(),
       cleanupPolicy: CleanupPolicySchema

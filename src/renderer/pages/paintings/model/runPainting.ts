@@ -114,12 +114,16 @@ export async function runPainting(
       }
       if (detail) {
         const data = detail.name === 'PaintingGenerateError' ? detail.data : undefined
-        const parsed = paintingFailedDownloadSchema
-          .array()
-          .safeParse(data && typeof data === 'object' && 'failedDownloads' in data ? data.failedDownloads : undefined)
+        const entries = data && typeof data === 'object' && 'failedDownloads' in data ? data.failedDownloads : undefined
+        const failedDownloads = Array.isArray(entries)
+          ? entries.flatMap((entry) => {
+              const parsed = paintingFailedDownloadSchema.safeParse(entry)
+              return parsed.success ? [parsed.data] : []
+            })
+          : []
         throw createPaintingGenerateError('REMOTE_ERROR', {
           message: aiDetailMessage(detail),
-          data: parsed.success ? { failedDownloads: parsed.data } : undefined
+          data: failedDownloads.length ? { failedDownloads } : undefined
         })
       }
       throw normalizePaintingGenerateError(error)

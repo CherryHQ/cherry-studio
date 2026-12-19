@@ -2,7 +2,11 @@ import { buildParamsSchema } from '@cherrystudio/provider-registry'
 import { ipcApi } from '@renderer/ipc'
 import { type FileMetadata } from '@renderer/types/file'
 import { normalizeImageSize } from '@shared/ai/imageSize'
-import { createPaintingGenerateError, type PaintingFailedDownload } from '@shared/ai/paintingGenerateError'
+import {
+  createPaintingGenerateError,
+  type PaintingFailedDownload,
+  PaintingGenerateError
+} from '@shared/ai/paintingGenerateError'
 import { isSeedream5xTargetModel, sanitizeSeedreamImageParams } from '@shared/ai/seedreamImageContract'
 import type { ImageGenerationMode, ImageGenerationSupport } from '@shared/data/types/model'
 import { FILE_TYPE } from '@shared/types/file'
@@ -210,19 +214,31 @@ export async function canonicalGenerate<T extends PaintingData>(
   const submittedParams = isSeedream5xTargetModel(modelId) ? sanitizeSeedreamImageParams(paramValues) : paramValues
   const requestedSize = requestedSizeFromParams(submittedParams)
   let failedDownloads: PaintingFailedDownload[] | undefined
-  const files = await generatePainting({
-    onFailedDownloads: (items) => {
-      failedDownloads = items
-    },
-    provider,
-    signal: abortController.signal,
-    modelId,
-    prompt,
-    ...(options.mode && { mode: options.mode }),
-    paramValues: submittedParams,
-    ...(painting.requestTimeoutMs && { requestTimeoutMs: painting.requestTimeoutMs }),
-    ...(inputImages && { inputImages }),
-    ...(mask && { mask })
-  })
-  return { files, requestedSize, ...(failedDownloads && { failedDownloads }) }
+  try {
+    const files = await generatePainting({
+      onFailedDownloads: (items) => {
+        failedDownloads = items
+      },
+      provider,
+      signal: abortController.signal,
+      modelId,
+      prompt,
+      ...(options.mode && { mode: options.mode }),
+      paramValues: submittedParams,
+      ...(painting.requestTimeoutMs && { requestTimeoutMs: painting.requestTimeoutMs }),
+      ...(inputImages && { inputImages }),
+      ...(mask && { mask })
+    })
+    return { files, requestedSize, ...(failedDownloads && { failedDownloads }) }
+  } catch (error) {
+    if (error instanceof PaintingGenerateError && error.data?.failedDownloads.length && requestedSize) {
+      throw createPaintingGenerateError(error.code, {
+        message: error.message,
+        presentation: error.presentation,
+        severity: error.severity,
+        data: { ...error.data, requestedSize }
+      })
+    }
+    throw error
+  }
 }

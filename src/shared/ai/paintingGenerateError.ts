@@ -9,8 +9,10 @@
 
 import * as z from 'zod'
 
+export const paintingDownloadUrlSchema = z.url({ protocol: /^https?$/i })
+
 export const paintingFailedDownloadSchema = z.object({
-  url: z.httpUrl(),
+  url: paintingDownloadUrlSchema,
   host: z.string().optional(),
   httpStatus: z.number().optional(),
   reason: z.string().optional()
@@ -39,7 +41,7 @@ export type PaintingGenerateErrorCode =
   | 'REMOTE_ERROR'
 
 export interface PaintingGenerateErrorOptions {
-  data?: { failedDownloads: PaintingFailedDownload[] }
+  data?: { failedDownloads: PaintingFailedDownload[]; requestedSize?: string }
   message?: string
   presentation?: 'modal' | 'toast'
   severity?: 'error' | 'warning'

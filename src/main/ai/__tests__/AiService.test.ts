@@ -1391,6 +1391,30 @@ describe('AiService', () => {
       expect(mockNetFetch).toHaveBeenCalledTimes(1)
     })
 
+    it.each(['gemini', 'custom-gemini'])(
+      'keeps public-only recovery for %s after model removal',
+      async (providerId) => {
+        const service = createService()
+        vi.spyOn(service as unknown as AiServicePrivate, 'resolveTransportFor').mockRejectedValue(
+          new Error('Model removed')
+        )
+        mockProviderGetByProviderId.mockReturnValue({ id: providerId, presetProviderId: 'gemini' })
+        mockDownloadPublicImageAsBase64.mockResolvedValueOnce({ data: base64, media_type: 'image/png' })
+        respondToDownload.mockReturnValueOnce(imageResponse)
+        const url = 'https://cdn.example.com/image.png'
+        await expect(
+          service.downloadGeneratedImages('retry', {
+            providerId,
+            modelId: 'removed-model',
+            urls: [url],
+            cleanupPolicy: 'delete_when_unreferenced'
+          })
+        ).resolves.toEqual({ files: [fileEntry] })
+        expect(mockNetRequest).not.toHaveBeenCalled()
+        expect(mockDownloadPublicImageAsBase64).toHaveBeenCalledWith(url, expect.any(AbortSignal), expect.any(Function))
+      }
+    )
+
     it('downloads a public image without credentials when transport resolution fails', async () => {
       const service = createService()
       vi.spyOn(service as unknown as AiServicePrivate, 'resolveTransportFor').mockRejectedValue(
