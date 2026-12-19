@@ -56,6 +56,10 @@ const HOST_LOCAL_SOURCE_KEY = 'host:local'
 const HOST_EMPTY_SOURCE_KEY = 'host:empty'
 const logger = loggerService.withContext('WorkspaceCreateDialog')
 
+function isHostSourceKey(key: string): boolean {
+  return key === HOST_LOCAL_SOURCE_KEY || key === HOST_EMPTY_SOURCE_KEY
+}
+
 type SubmitPhase = 'idle' | 'preparing' | 'registering'
 
 export interface WorkspaceCreateDialogProps {
@@ -125,6 +129,7 @@ export function WorkspaceCreateDialog({
   const [gitAvailable, setGitAvailable] = useState<boolean | null>(null)
   const [initGit, setInitGit] = useState(true)
   const [pluginDrafts, setPluginDrafts] = useState<Record<string, AgentWorkspaceSourceDraft | undefined>>({})
+  const [visitedPluginSources, setVisitedPluginSources] = useState<readonly string[]>([])
   const [submitPhase, setSubmitPhase] = useState<SubmitPhase>('idle')
   const submitPhaseRef = useRef<SubmitPhase>('idle')
   const setPhase = useCallback((nextPhase: SubmitPhase) => {
@@ -165,6 +170,7 @@ export function WorkspaceCreateDialog({
       abortControllerRef.current?.abort()
       abortControllerRef.current = null
       setOpenSeq((prev) => prev + 1)
+      setVisitedPluginSources(initialDraft && !isHostSourceKey(initialDraft.sourceKey) ? [initialDraft.sourceKey] : [])
       if (initialDraft) {
         setActiveSourceKey(initialDraft.sourceKey)
         setName(initialDraft.name)
@@ -211,6 +217,8 @@ export function WorkspaceCreateDialog({
     } else if (!open && prevOpenRef.current) {
       abortControllerRef.current?.abort()
       abortControllerRef.current = null
+      setVisitedPluginSources([])
+      setPluginDrafts({})
       setActiveSourceKey(HOST_LOCAL_SOURCE_KEY)
       setEmptyParentDir(null)
       setLoadingEmptyDefaults(false)
@@ -230,7 +238,7 @@ export function WorkspaceCreateDialog({
     [activeSourceKey, pluginSources]
   )
 
-  const isHostSource = activeSourceKey === HOST_LOCAL_SOURCE_KEY || activeSourceKey === HOST_EMPTY_SOURCE_KEY
+  const isHostSource = isHostSourceKey(activeSourceKey)
 
   useEffect(() => {
     if (!isHostSource && !activePluginEntry) {
@@ -595,6 +603,9 @@ export function WorkspaceCreateDialog({
           onValueChange={(nextKey) => {
             if (submitting) return
             setActiveSourceKey(nextKey)
+            if (!isHostSourceKey(nextKey)) {
+              setVisitedPluginSources((prev) => (prev.includes(nextKey) ? prev : [...prev, nextKey]))
+            }
             setErrorMsg(null)
           }}
           className="flex min-h-0 flex-1 flex-col gap-4 overflow-hidden sm:min-h-[260px] sm:flex-row sm:gap-5">
@@ -777,9 +788,17 @@ export function WorkspaceCreateDialog({
 
             {pluginSources.map((entry) => {
               const sourceKey = `${entry.pluginId}:${entry.contribution.id}`
+              const isActive = activeSourceKey === sourceKey
+              if (!isActive && !visitedPluginSources.includes(sourceKey)) return null
+
               const Component = entry.contribution.component
               return (
-                <TabsContent key={sourceKey} value={sourceKey} className="m-0">
+                <TabsContent
+                  key={sourceKey}
+                  value={sourceKey}
+                  forceMount
+                  hidden={!isActive}
+                  className="m-0 data-[state=inactive]:hidden">
                   <ErrorBoundary key={`${sourceKey}:${openSeq}`}>
                     <PluginScopeProvider pluginId={entry.pluginId}>
                       <PluginWorkspaceSourceBridge

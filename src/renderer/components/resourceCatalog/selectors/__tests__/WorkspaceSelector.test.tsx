@@ -1,6 +1,7 @@
 import { MockUseDataApiUtils } from '@test-mocks/renderer/useDataApi'
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { useEffect, useState } from 'react'
 import type * as ReactI18next from 'react-i18next'
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -880,6 +881,101 @@ describe('WorkspaceSelector', () => {
 
     await waitFor(() => expect(toastErrorMock).toHaveBeenCalledOnce())
     expect(screen.getByRole('dialog')).toBeInTheDocument()
+  })
+
+  it('keeps an editable Git draft across source changes only until the dialog closes', async () => {
+    const user = userEvent.setup()
+    const preflight = vi.fn()
+    const prepare = vi.fn()
+    const GitSource = ({ initialState, onDraftChange }: AgentWorkspaceSourceProps) => {
+      const initial = initialState as { url: string; branch: string } | undefined
+      const [url, setUrl] = useState(initial?.url ?? '')
+      const [branch, setBranch] = useState(initial?.branch ?? '')
+      useEffect(() => {
+        onDraftChange({
+          canSubmit: Boolean(url),
+          suggestedName: url
+            .split('/')
+            .pop()
+            ?.replace(/\.git$/, ''),
+          formState: { url, branch },
+          executionMode: 'background',
+          preflight: async () => {
+            preflight(url, branch)
+            return { status: 'background' }
+          },
+          prepare: async () => {
+            prepare(url, branch)
+            return { path: '/repos/sample' }
+          }
+        })
+      }, [url, branch, onDraftChange])
+      return (
+        <>
+          <input aria-label="Repository URL" value={url} onChange={(event) => setUrl(event.target.value)} />
+          <input aria-label="Branch" value={branch} onChange={(event) => setBranch(event.target.value)} />
+        </>
+      )
+    }
+    const disposable = uiPluginRegistry.registerPlugin(
+      defineUiPlugin({
+        id: 'test.git-plugin',
+        setup(api) {
+          api.contribute(agentWorkspaceSourceSlot, {
+            id: 'git-clone',
+            labelKey: 'git.clone.label',
+            order: 5,
+            component: GitSource
+          })
+        }
+      })
+    )
+
+    try {
+      const { onChange } = renderSelector()
+      const select = async (name: string | RegExp) => user.click(await screen.findByRole('tab', { name }))
+      const openGit = async () => {
+        openPopover()
+        await user.click(screen.getByRole('button', { name: 'Add new work directory' }))
+        expect(screen.queryByLabelText('Repository URL')).not.toBeInTheDocument()
+        await select(/git-clone/)
+      }
+      const url = 'https://example.org/team/sample.git'
+      const repository = () => screen.getByLabelText('Repository URL')
+      const branch = () => screen.getByLabelText('Branch')
+      await openGit()
+      await user.type(repository(), url)
+      await user.type(branch(), 'qa/feature')
+      expect(screen.getByLabelText('Project name')).toHaveValue('sample')
+
+      await select('Empty project')
+      expect(screen.queryByRole('textbox', { name: 'Repository URL' })).not.toBeInTheDocument()
+      await user.click(await screen.findByRole('switch', { name: 'Initialize Git repository' }))
+      await select(/git-clone/)
+      expect.soft(repository()).toHaveValue(url)
+      expect.soft(branch()).toHaveValue('qa/feature')
+      expect(repository()).toBeVisible()
+      await user.type(branch(), '-2')
+
+      await select('Local folder')
+      expect(repository()).not.toBeVisible()
+      await select('Empty project')
+      expect(screen.getByRole('switch', { name: 'Initialize Git repository' })).not.toBeChecked()
+      await select(/git-clone/)
+      expect(repository()).toHaveValue(url)
+      expect(branch()).toHaveValue('qa/feature-2')
+      await user.click(screen.getByRole('button', { name: 'Create project' }))
+      await waitFor(() => expect(onChange).toHaveBeenCalledWith('workspace-created'))
+      expect(preflight).toHaveBeenCalledWith(url, 'qa/feature-2')
+      expect(prepare).toHaveBeenCalledWith(url, 'qa/feature-2')
+      expect(createWorkspaceMock).toHaveBeenCalledWith({ path: '/repos/sample', name: 'sample', icon: null })
+
+      await openGit()
+      expect(repository()).toHaveValue('')
+      expect(branch()).toHaveValue('')
+    } finally {
+      disposable.dispose()
+    }
   })
 
   it('keeps preflight failures inline and completes immediately when preflight returns ready', async () => {
