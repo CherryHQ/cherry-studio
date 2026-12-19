@@ -165,6 +165,33 @@ describe('translateService.open', () => {
     })
   })
 
+  it.each([
+    { preferred: 'custom::echo ', fallback: 'aimock::gpt-4o-mini', ids: ['echo ', 'echo'] },
+    { preferred: 'custom::echo ', fallback: 'aimock::gpt-4o-mini', ids: ['echo '] },
+    ...[null, '', '  '].map((preferred) => ({ preferred, fallback: 'custom::echo ', ids: ['echo ', 'echo'] }))
+  ])('streams the exact model for preference $preferred with available IDs $ids', ({ preferred, fallback, ids }) => {
+    MockMainPreferenceServiceUtils.setMultiplePreferenceValues({
+      'feature.translate.model_id': preferred,
+      'chat.default_model_id': fallback
+    })
+    getByKeyMock.mockImplementation((providerId: string, modelId: string) => {
+      if (providerId !== 'custom' || !ids.includes(modelId)) throw new Error('not found')
+      return makeModel({ id: `custom::${modelId}`, providerId, apiModelId: modelId })
+    })
+
+    const payload = translateService.resolveTranslatePayload('hello', TARGET)
+    expect(payload.uniqueModelId).toBe('custom::echo ')
+    expect(getByKeyMock).toHaveBeenCalledWith('custom', 'echo ')
+    expect(getByKeyMock).not.toHaveBeenCalledWith('custom', 'echo')
+    getByKeyMock.mockClear()
+
+    translateService.open(fakeSender, { streamId: 'translate:exact', text: 'hello', targetLangCode: TARGET.langCode })
+
+    expect(getByKeyMock).toHaveBeenCalledWith('custom', 'echo ')
+    expect(getByKeyMock).not.toHaveBeenCalledWith('custom', 'echo')
+    expect(streamPromptMock).toHaveBeenCalledWith(expect.objectContaining({ uniqueModelId: 'custom::echo ' }))
+  })
+
   it.each([null, '', '  '])('streams with the chat default when the translation preference is %j', (preferred) => {
     MockMainPreferenceServiceUtils.setMultiplePreferenceValues({
       'feature.translate.model_id': preferred,

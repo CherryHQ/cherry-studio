@@ -424,7 +424,9 @@ export function resolveTranslateModelId(
   preferred: string | null | undefined,
   fallback: string | null | undefined
 ): string | null {
-  return preferred?.trim() || fallback?.trim() || null
+  if (preferred && preferred.trim().length > 0) return preferred
+  if (fallback && fallback.trim().length > 0) return fallback
+  return null
 }
 
 // ---------------------------------------------------------------------------

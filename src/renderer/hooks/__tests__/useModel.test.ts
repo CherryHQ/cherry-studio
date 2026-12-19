@@ -493,6 +493,15 @@ describe('useDefaultModel', () => {
     expect(result.current.translateModel?.id).toBe('openai::gpt-4o')
   })
 
+  it('queries the exact translation model ID including trailing whitespace', () => {
+    MockUsePreferenceUtils.setPreferenceValue('feature.translate.model_id', 'custom::echo ')
+
+    renderHook(() => useDefaultModel())
+
+    expect(mockUseQuery).toHaveBeenCalledWith('/models/custom::echo ', expect.anything())
+    expect(mockUseQuery).not.toHaveBeenCalledWith('/models/custom::echo', expect.anything())
+  })
+
   it('reports an in-flight default model separately from a settled miss', () => {
     MockUsePreferenceUtils.setPreferenceValue('chat.default_model_id', 'openai::gpt-4o')
     MockUsePreferenceUtils.setPreferenceValue('feature.quick_assistant.model_id', 'openai::quick')
