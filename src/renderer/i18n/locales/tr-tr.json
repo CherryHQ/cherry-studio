@@ -3628,6 +3628,8 @@
   "message.tools.sections.prompt": "İstem",
   "message.tools.sections.response": "Yanıt",
   "message.tools.sections.signal": "Sinyal",
+  "message.tools.sections.stderr": "Standart hata",
+  "message.tools.sections.stdout": "Standart çıktı",
   "message.tools.sessionCreate.created": "Yeni bir oturum başlatıldı",
   "message.tools.sessionCreate.creating": "Yeni bir oturum başlatılıyor",
   "message.tools.sessionCreate.firstMessage": "İlk mesaj",

@@ -3628,6 +3628,8 @@
   "message.tools.sections.prompt": "Lời nhắc",
   "message.tools.sections.response": "Phản hồi",
   "message.tools.sections.signal": "Tín hiệu",
+  "message.tools.sections.stderr": "Luồng lỗi chuẩn",
+  "message.tools.sections.stdout": "Luồng đầu ra chuẩn",
   "message.tools.sessionCreate.created": "Đã bắt đầu phiên mới",
   "message.tools.sessionCreate.creating": "Đang bắt đầu phiên mới",
   "message.tools.sessionCreate.firstMessage": "Tin nhắn đầu tiên",

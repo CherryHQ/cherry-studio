@@ -3633,6 +3633,8 @@
   "message.tools.sections.prompt": "Punct",
   "message.tools.sections.response": "Răspuns",
   "message.tools.sections.signal": "Semnal",
+  "message.tools.sections.stderr": "Ieșire standard de eroare",
+  "message.tools.sections.stdout": "Ieșire standard",
   "message.tools.sessionCreate.created": "A fost pornită o sesiune nouă",
   "message.tools.sessionCreate.creating": "Se pornește o sesiune nouă",
   "message.tools.sessionCreate.firstMessage": "Primul mesaj",
