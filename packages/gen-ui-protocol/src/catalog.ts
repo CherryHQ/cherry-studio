@@ -232,9 +232,7 @@ export const genUiCatalog = {
   Table: {
     group: 'display',
     container: false,
-    description:
-      'Data table, as one part of a larger UI; a table on its own belongs in Markdown. Each row maps column keys ' +
-      'to cell values.',
+    description: 'Data table. Each row maps column keys to cell values.',
     props: z.strictObject({
       columns: z
         .array(z.strictObject({ key: z.string(), label: z.string(), align: z.enum(['start', 'end']).optional() }))
@@ -245,8 +243,7 @@ export const genUiCatalog = {
   List: {
     group: 'display',
     container: false,
-    description:
-      'Bulleted or numbered list of short items, as one part of a larger UI; a list on its own belongs in Markdown.',
+    description: 'Bulleted or numbered list of short items.',
     props: z.strictObject({
       ordered: z.boolean().optional(),
       items: z.array(z.string()).min(1)
