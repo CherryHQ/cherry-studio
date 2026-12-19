@@ -1457,6 +1457,8 @@ describe('internal Anthropic agent through the production gateway and SDK', () =
       })
         .png()
         .toBuffer()
+    const budgetMessage = 'media inputs exceed the remaining encoded media budget after processing'
+    let rejectFirst: boolean
     let sentBlocks: SentBlock[] = []
     let data = ''
 
@@ -1475,11 +1477,21 @@ describe('internal Anthropic agent through the production gateway and SDK', () =
           endpointTypes: [ENDPOINT_TYPE.ANTHROPIC_MESSAGES]
         })
         .run()
+      rejectFirst = false
       mocks.transport.mockImplementation(async (_url, init) => {
         const messages: Array<{ content: string | SentBlock[] }> = JSON.parse(String(init?.body)).messages
         sentBlocks = messages
           .flatMap((message) => (typeof message.content === 'string' ? [] : message.content))
           .flatMap((block) => [block, ...(block.content ?? [])])
+        if (rejectFirst && mocks.transport.mock.calls.length === 1) {
+          return Response.json(
+            {
+              type: 'error',
+              error: { message: budgetMessage, type: 'invalid_request_error', param: '', code: 'validation_error' }
+            },
+            { status: 400 }
+          )
+        }
         return anthropicResponse(false)
       })
       // A decodable ~3.7 MiB screenshot, under the 4 MiB re-encode cap: six of them exceed the 20 MiB budget.
@@ -1588,17 +1600,47 @@ describe('internal Anthropic agent through the production gateway and SDK', () =
       }
     )
 
+    const assistantTail = (): MessageParam[] => [
+      { role: 'user', content: [{ type: 'text', text: 'Compare these' }, ...Array.from({ length: 6 }, () => image())] },
+      { role: 'assistant', content: [{ type: 'text', text: 'Looking at them now.' }] }
+    ]
+
     it('keeps the current attachments when an assistant text tail gets a synthetic continuation', async () => {
-      await send([
-        {
-          role: 'user',
-          content: [{ type: 'text', text: 'Compare these' }, ...Array.from({ length: 6 }, image)]
-        },
-        { role: 'assistant', content: [{ type: 'text', text: 'Looking at them now.' }] }
-      ])
+      await send(assistantTail())
 
       expect(sentImages()).toHaveLength(6)
       expect(placeholders()).toHaveLength(0)
+      expect(sentBlocks.at(-1)?.text).toBe(AGENT_CONTINUATION_TEXT)
+    })
+
+    it('surfaces a budget refusal without dropping current images before a synthetic continuation', async () => {
+      rejectFirst = true
+      // The Anthropic client wraps fetch rejections as connection errors, so assert at the gateway boundary.
+      const output = processMessage({
+        params: {
+          model: 'wire:vision-model',
+          max_tokens: 2048,
+          messages: assistantTail(),
+          stream: false,
+          thinking: { type: 'disabled' }
+        },
+        inputFormat: 'anthropic',
+        outputFormat: 'anthropic',
+        requestHeaders: new Headers()
+      })
+      await expect(output).rejects.toMatchObject({ statusCode: 400, message: expect.stringContaining(budgetMessage) })
+      expect(mocks.transport).toHaveBeenCalledTimes(1)
+      expect(sentImages()).toHaveLength(6)
+      expect(placeholders()).toHaveLength(0)
+    })
+
+    it('retries a budget refusal with only historical images omitted before a synthetic continuation', async () => {
+      rejectFirst = true
+      await send([{ role: 'user', content: [image()] }, { role: 'assistant', content: 'Seen' }, ...assistantTail()])
+      expect(mocks.transport).toHaveBeenCalledTimes(2)
+      expect(sentImages()).toHaveLength(6)
+      expect(placeholders()).toHaveLength(1)
+      expect(sentBlocks[0].text).toSatisfy(isBudgetPlaceholder)
       expect(sentBlocks.at(-1)?.text).toBe(AGENT_CONTINUATION_TEXT)
     })
 

@@ -1099,6 +1099,7 @@ export class AiStreamManager extends BaseService {
     contextOwner?: ContextOwner
     replayProviderState?: boolean
     repairRejectedRequest?: boolean
+    hasSyntheticContinuation?: boolean
     /** Explicit reasoning selection; 'none' disables thinking when the model's wire profile supports off. */
     reasoningEffort?: ReasoningEffortOption
     serviceTier?: ServiceTierSelection
@@ -1135,6 +1136,7 @@ export class AiStreamManager extends BaseService {
       contextOwner: input.contextOwner,
       replayProviderState: input.replayProviderState,
       repairRejectedRequest: input.repairRejectedRequest,
+      hasSyntheticContinuation: input.hasSyntheticContinuation,
       reasoningEffort: input.reasoningEffort,
       serviceTier: input.serviceTier,
       fastMode: input.fastMode,

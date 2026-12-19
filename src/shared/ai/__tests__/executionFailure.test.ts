@@ -5,6 +5,15 @@ import { executionFailureSchema } from '@cherrystudio/remote-protocol/failure'
 import { toExecutionFailure } from '../executionFailure'
 
 describe('execution failure projection', () => {
+  it('projects the Work gateway media rejection with its provider detail', () => {
+    const detail = 'media inputs exceed the remaining encoded media budget after processing'
+    const message = `cherry-gateway/abc API error (400): ${JSON.stringify({ error: { message: detail, code: 'validation_error' } })}`
+    expect(toExecutionFailure({ name: 'Error', stack: null, message })).toMatchObject({
+      message: detail,
+      failure: { reasonCode: 'payload_too_large', context: { statusCode: 400 } }
+    })
+  })
+
   it('keeps a fresh Groq entitlement failure non-retryable with its HTTP status', () => {
     expect(
       toExecutionFailure(

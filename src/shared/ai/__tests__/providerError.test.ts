@@ -22,6 +22,16 @@ const PROVIDER_TEXT_FIELDS = [
 ] as const
 
 describe('getSafeProviderErrorMessage', () => {
+  it('extracts only safe details from gateway API errors', () => {
+    const prefix = 'cherry-gateway/abc API error (400): '
+    const message = 'media inputs exceed the remaining encoded media budget after processing'
+    expect(
+      getSafeProviderErrorMessage({ message: prefix + JSON.stringify({ error: { message }, prompt: 'private' }) })
+    ).toBe(message)
+    expect(getSafeProviderErrorMessage({ message: prefix + '{"prompt":"private"}' })).toBe('')
+    expect(getSafeProviderErrorMessage({ message: prefix + 'Bad Request' })).toBe(prefix + 'Bad Request')
+  })
+
   it.each(PROVIDER_TEXT_FIELDS)(
     'rejects closed unquoted and numeric-leading containers in %s',
     (_field, payloadFor) => {

@@ -1189,6 +1189,36 @@ required service tier.`
     expect(screen.queryByText('error.diagnosis.rate_limit')).toBeNull()
   })
 
+  it.each(['Work', 'API'])('shows localized size guidance and safe details for %s media budget errors', (source) => {
+    const catalog = source === 'Work' ? zhCN : enUS
+    mocks.language = source === 'Work' ? 'zh-CN' : 'en-US'
+    mocks.actions = { navigateErrorTarget: vi.fn() }
+    mocks.translations = new Map(Object.entries(catalog))
+    mocks.translations.set('HTTP 400', catalog['error.http.400'])
+    const detail = 'media inputs exceed the remaining encoded media budget after processing'
+    const responseBody = JSON.stringify({
+      error: { message: detail, type: 'invalid_request_error', param: '', code: 'validation_error' }
+    })
+    const error =
+      source === 'Work'
+        ? { name: 'Error', stack: null, message: `cherry-gateway/abc API error (400): ${responseBody}` }
+        : serializeError(
+            new APICallError({
+              message: 'Bad Request',
+              statusCode: 400,
+              responseBody,
+              url: 'https://gateway.example.com',
+              requestBodyValues: {}
+            })
+          )
+    render(<ErrorBlock partId="part-1" error={error} message={{ ...message, status: 'error' }} />)
+    expect(screen.getByText(catalog['error.diagnosis.payload'])).toBeVisible()
+    expect(screen.getByText(detail)).toBeVisible()
+    expect(screen.queryByText(catalog['error.diagnosis.bad_request'])).not.toBeInTheDocument()
+    expect(screen.queryByText(catalog['error.http.400'], { exact: false })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: catalog['error.diagnosis.go_to_settings'] })).not.toBeInTheDocument()
+  })
+
   it.each(['Request payload is too large', '413 Failed to buffer the request body: length limit exceeded'])(
     'shows size guidance and the original status-less error: %s',
     (providerMessage) => {

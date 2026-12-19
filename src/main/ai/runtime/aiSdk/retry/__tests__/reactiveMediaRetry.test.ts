@@ -35,6 +35,134 @@ function okResult(text = 'ok') {
 }
 
 describe('reactiveMediaRetry', () => {
+  const budgetMessage = 'media inputs exceed the remaining encoded media budget after processing'
+
+  it.each(['text', 'attachment'])(
+    'leaves a current %s turn intact on success and surfaces a budget refusal without retrying',
+    async (kind) => {
+      const prompts: LanguageModelV3CallOptions['prompt'][] = []
+      const model = makeFakeModel(async ({ prompt }) => {
+        prompts.push(prompt)
+        if (prompts.length === 1) return okResult()
+        throw new APICallError({
+          message: budgetMessage,
+          statusCode: 400,
+          url: 'https://provider.invalid/v1/messages',
+          requestBodyValues: {}
+        })
+      })
+      const wrap = createRetryableWrap({ fallbacks: [], retryPolicy: policy(), requestRepairRetries: 3 })!
+      const content =
+        kind === 'text'
+          ? 'hello'
+          : [{ type: 'file' as const, data: Buffer.from('current'), mediaType: 'image/png', filename: 'current.png' }]
+      const send = () => generateText({ model: wrap(model), maxRetries: 0, messages: [{ role: 'user', content }] })
+      expect((await send()).text).toBe('ok')
+      expect(prompts).toHaveLength(1)
+      expect(prompts[0][0].content[0]).toMatchObject(
+        kind === 'text' ? { type: 'text', text: 'hello' } : { type: 'file', filename: 'current.png' }
+      )
+      await expect(send()).rejects.toThrow(budgetMessage)
+      expect(prompts).toHaveLength(2)
+    }
+  )
+
+  it.each([
+    { tail: 'synthetic', history: false, retries: 0 },
+    { tail: 'synthetic', history: true, retries: 1 },
+    { tail: 'merged', history: true, retries: 1 },
+    { tail: 'real', history: false, retries: 1 }
+  ])(
+    'respects the current turn on repeated budget refusals ($tail tail, history: $history)',
+    async ({ tail, history, retries }) => {
+      const prompts: LanguageModelV3CallOptions['prompt'][] = []
+      const refusal = new APICallError({
+        message: budgetMessage,
+        statusCode: 400,
+        url: 'https://provider.invalid/v1/messages',
+        requestBodyValues: {}
+      })
+      const model = makeFakeModel(async ({ prompt }) => {
+        prompts.push(prompt)
+        throw refusal
+      })
+      const wrap = createRetryableWrap({
+        fallbacks: [],
+        retryPolicy: policy(),
+        requestRepairRetries: 3,
+        hasSyntheticContinuation: tail !== 'real'
+      })!
+      const file = (filename: string) => ({
+        type: 'file' as const,
+        data: Buffer.from(filename),
+        mediaType: 'image/png',
+        filename
+      })
+      const continuation = { type: 'text' as const, text: 'Continue' }
+      const assistant = { role: 'assistant' as const, content: 'Seen' }
+      await expect(
+        generateText({
+          model: wrap(model),
+          maxRetries: 0,
+          messages: [
+            ...(history ? [{ role: 'user' as const, content: [file('old.png')] }, assistant] : []),
+            { role: 'user', content: [file('latest.png'), ...(tail === 'merged' ? [continuation] : [])] },
+            ...(tail === 'merged' ? [] : [assistant, { role: 'user' as const, content: [continuation] }])
+          ]
+        })
+      ).rejects.toThrow(budgetMessage)
+      expect(prompts).toHaveLength(1 + retries)
+      if (retries) {
+        expect(prompts[1][0].content[0]).toMatchObject({
+          type: 'text',
+          text: expect.stringContaining(history ? 'old.png' : 'latest.png')
+        })
+        expect(prompts[1].slice(1)).toEqual(prompts[0].slice(1))
+      }
+    }
+  )
+
+  it('recovers from a gateway budget rejection by dropping only the oldest half of historical media', async () => {
+    const prompts: LanguageModelV3CallOptions['prompt'][] = []
+    const model = makeFakeModel(async ({ prompt }) => {
+      prompts.push(prompt)
+      if (prompts.length === 1) {
+        throw new APICallError({
+          statusCode: 400,
+          message: 'Bad Request',
+          responseBody: JSON.stringify({ error: { message: budgetMessage, code: 'validation_error' } }),
+          url: 'https://provider.invalid/v1/messages',
+          requestBodyValues: {}
+        })
+      }
+      return okResult('recovered')
+    })
+    const wrap = createRetryableWrap({ fallbacks: [], retryPolicy: policy(), requestRepairRetries: 3 })!
+    const result = await generateText({
+      model: wrap(model),
+      maxRetries: 0,
+      messages: [
+        {
+          role: 'user',
+          content: [
+            { type: 'file', data: Buffer.from('old'), mediaType: 'application/pdf', filename: 'old.pdf' },
+            { type: 'file', data: Buffer.from('recent'), mediaType: 'image/png', filename: 'recent.png' }
+          ]
+        },
+        { role: 'assistant', content: 'Seen' },
+        {
+          role: 'user',
+          content: [{ type: 'file', data: Buffer.from('current'), mediaType: 'image/png', filename: 'current.png' }]
+        }
+      ]
+    })
+    expect(result.text).toBe('recovered')
+    expect(prompts).toHaveLength(2)
+    expect(prompts[1][0].content[0]).toMatchObject({ type: 'text', text: expect.stringContaining('old.pdf') })
+    expect(prompts[1][0].content[1]).toEqual(prompts[0][0].content[1])
+    expect(prompts[1][2]).toEqual(prompts[0][2])
+  })
+
   it('halves historical user and tool media on HTTP 413 while keeping current-turn images intact', async () => {
     const prompts: LanguageModelV3CallOptions['prompt'][] = []
     let attempt = 0
