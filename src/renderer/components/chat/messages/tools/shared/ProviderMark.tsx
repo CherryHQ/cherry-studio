@@ -9,6 +9,7 @@ import { McpLogo } from '@renderer/components/icons/SvgIcon'
 import { cn } from '@renderer/utils/style'
 import { getWebSearchProviderIconRef } from '@renderer/utils/webSearchProviderMeta'
 import type { McpConnector } from '@shared/ai/tools/mcpConnector'
+import { WEB_SEARCH_PROVIDER_PRESET_MAP, WebSearchProviderIdSchema } from '@shared/data/presets/webSearchProviders'
 import { isPlainRecord } from '@shared/utils/type'
 
 function ProviderMark({ iconRef, fallback }: { iconRef?: IconRef; fallback: ReactNode }) {
@@ -34,16 +35,33 @@ function ProviderMark({ iconRef, fallback }: { iconRef?: IconRef; fallback: Reac
   )
 }
 
-export function WebProviderMark({ output, fallback }: { output: unknown; fallback: ReactNode }) {
-  if (!Array.isArray(output) || !isPlainRecord(output[0])) return fallback
-  const id = output[0].webProviderId
-  if (
-    typeof id !== 'string' ||
-    id === 'fetch' ||
-    !output.every((item) => isPlainRecord(item) && item.webProviderId === id)
+function getWebProviderId(output: unknown) {
+  if (!Array.isArray(output) || !isPlainRecord(output[0])) return undefined
+  const { data: id } = WebSearchProviderIdSchema.safeParse(output[0].webProviderId)
+  if (!id || id === 'fetch' || !output.every((item) => isPlainRecord(item) && item.webProviderId === id)) {
+    return undefined
+  }
+  return id
+}
+
+export function WebProviderMark({
+  output,
+  fallback,
+  accessibleNameFallback
+}: {
+  output: unknown
+  fallback: ReactNode
+  accessibleNameFallback?: string
+}) {
+  const id = getWebProviderId(output)
+  return (
+    <>
+      {id ? <ProviderMark iconRef={getWebSearchProviderIconRef(id)} fallback={fallback} /> : fallback}
+      {accessibleNameFallback && (
+        <span className="sr-only">{id ? WEB_SEARCH_PROVIDER_PRESET_MAP[id].name : accessibleNameFallback}</span>
+      )}
+    </>
   )
-    return fallback
-  return <ProviderMark iconRef={getWebSearchProviderIconRef(id)} fallback={fallback} />
 }
 
 const artwork = { brave, didi, qveris }

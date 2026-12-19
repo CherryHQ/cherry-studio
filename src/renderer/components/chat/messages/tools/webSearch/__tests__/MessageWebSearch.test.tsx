@@ -1,4 +1,5 @@
 import { fireEvent, render, screen, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import type * as ReactI18next from 'react-i18next'
 import { describe, expect, it, vi } from 'vitest'
 
@@ -16,6 +17,7 @@ vi.mock('react-i18next', async (importOriginal) => {
         if (key === 'message.websearch.fetch_empty') return 'No search results found'
         if (key === 'message.websearch.fetch_opaque') return 'Searched by the model'
         if (key === 'message.tools.error') return 'Failed'
+        if (key === 'message.tools.labels.webSearch') return 'Web Search'
         if (key === 'message.websearch.fetch_complete') return `${params?.count} search results`
         return key
       }
@@ -87,6 +89,31 @@ function createWebSearchView(
 }
 
 describe('MessageWebSearchToolTitle', () => {
+  it.each([
+    ['exa', 'Exa'],
+    ['exa-mcp', 'ExaMCP'],
+    ['retired-provider', 'Web Search']
+  ])('names the expanded search row for provider ID %s', async (webProviderId, label) => {
+    const user = userEvent.setup()
+    const rawOutput = [
+      {
+        id: 1,
+        url: 'https://example.com/archive',
+        title: 'Documentation index',
+        content: 'Two indexed references.',
+        webProviderId
+      }
+    ]
+    const view = createWebSearchView({ input: { query: 'documentation index' }, rawOutput })
+    render(<MessageWebSearchToolTitle view={view} />)
+
+    await user.click(screen.getByRole('button'))
+
+    expect(screen.getByRole('button', { expanded: true })).toHaveAccessibleName(
+      `${label} documentation index 1 search results`
+    )
+  })
+
   it('shows the query and an empty-result label without a disclosure', () => {
     render(<MessageWebSearchToolTitle view={createWebSearchView({ rawOutput: [] })} />)
 

@@ -156,7 +156,11 @@ const MessageWebSearchToolLabel = ({
   const status = error ? t('message.tools.error') : isToolCallActive(view) ? t('message.searching') : resultText
   return (
     <span className="flex min-w-0 items-center gap-1.5 py-0.5 text-[13px] leading-5 text-muted-foreground">
-      <WebProviderMark output={rawOutput} fallback={<Search size={14} aria-hidden className="shrink-0" />} />
+      <WebProviderMark
+        output={rawOutput}
+        fallback={<Search size={14} aria-hidden className="shrink-0" />}
+        accessibleNameFallback={t('message.tools.labels.webSearch')}
+      />
       {query && <span className="min-w-0 truncate">{sourceUrl(query)?.label ?? query}</span>}
       <span className={error ? 'text-destructive' : 'shrink-0 text-foreground-tertiary'}>{status}</span>
     </span>
