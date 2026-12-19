@@ -183,7 +183,10 @@ const McpSettingsContent: React.FC<McpSettingsContentProps> = ({ server, updateM
         setLoadingServer(server.id)
         const [localResources, localTemplates] = await Promise.all([
           ipcApi.request('mcp.server.list_resources', { serverId: server.id }),
-          ipcApi.request('mcp.server.list_resource_templates', { serverId: server.id })
+          ipcApi.request('mcp.server.list_resource_templates', { serverId: server.id }).catch((error) => {
+            logger.error('Failed to list MCP resource templates', error as Error)
+            return []
+          })
         ])
         if (resourcesRequestSeqRef.current === seq) {
           setResources(localResources)
@@ -423,7 +426,10 @@ const McpSettingsContent: React.FC<McpSettingsContentProps> = ({ server, updateM
           const [localPrompts, localResources, localTemplates, version] = await Promise.all([
             ipcApi.request('mcp.server.list_prompts', { serverId }),
             ipcApi.request('mcp.server.list_resources', { serverId }),
-            ipcApi.request('mcp.server.list_resource_templates', { serverId }),
+            ipcApi.request('mcp.server.list_resource_templates', { serverId }).catch((error) => {
+              logger.error('Failed to list MCP resource templates', error as Error)
+              return []
+            }),
             ipcApi.request('mcp.server.get_version', { serverId, connect: false })
           ])
           if (promptsRequestSeqRef.current === promptsSeq) setPrompts(localPrompts)
