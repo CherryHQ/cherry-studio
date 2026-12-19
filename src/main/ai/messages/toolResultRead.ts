@@ -129,7 +129,14 @@ export async function readToolResult(request: AiToolResultRequest): Promise<AiTo
   }
   const result = live.found
     ? live
-    : await findPersistedToolOutput(topicId, messageId, toolCallId, request.purpose !== 'text-range', request.partId)
+    : await findPersistedToolOutput(
+        topicId,
+        messageId,
+        toolCallId,
+        request.purpose !== 'text-range',
+        request.partId,
+        request.partIndex
+      )
   if (!result.found) return { status: 'unavailable' }
   if (isPersistedToolOutput(result.output)) {
     if (request.purpose === 'text-range') return readPersistedRange(result.output, request.cursor ?? 0)

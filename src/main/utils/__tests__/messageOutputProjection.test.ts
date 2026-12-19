@@ -10,6 +10,7 @@ import type { CherryMessagePart } from '@shared/data/types/message'
 import {
   DEFER_TOOL_OUTPUT_BYTES,
   projectAgentNonTextPart,
+  projectMessagePartsForRenderer,
   projectMessagePartForRenderer,
   projectStreamChunkForRenderer
 } from '../messageOutputProjection'
@@ -532,6 +533,53 @@ describe('deferred plan outcomes', () => {
       MESSAGE_ID
     )
     expect(projected).toEqual({ ...part, resultProviderMetadata: { cherry: { keep: true } } })
+  })
+
+  it('identifies duplicate Chat calls by slot and session calls by part ID', () => {
+    const first = {
+      ...base,
+      toolName: 'mcp_shot',
+      input: { step: 1 },
+      output: { content: [{ type: 'text', text: 'A' }] }
+    }
+    const second = {
+      ...first,
+      input: { step: 2 },
+      output: {
+        content: [
+          { type: 'text', text: 'B' },
+          { type: 'image_ref', fileEntryId: 'fe-img', mimeType: 'image/png', bytes: 69 }
+        ]
+      }
+    }
+    const parts = [first, second]
+    const ref = { topicId: 'topic', messageId: MESSAGE_ID, toolCallId: TOOL_CALL_ID }
+    const path = 'resultProviderMetadata.cherry.projectedToolMediaRef'
+    expect(projectMessagePartsForRenderer(parts, 'topic', MESSAGE_ID)[1]).toHaveProperty(path, { ...ref, partIndex: 1 })
+    expect(projectMessagePartsForRenderer(parts, TOPIC_ID, MESSAGE_ID, ['one', 'two'])[1]).toHaveProperty(path, {
+      ...ref,
+      topicId: TOPIC_ID,
+      partId: 'two'
+    })
+  })
+
+  it('rebinds stale deferred references even at Chat index zero', () => {
+    const ref = { topicId: 'topic', messageId: MESSAGE_ID, toolCallId: TOOL_CALL_ID }
+    const part = { ...base, toolName: 'mcp_shot', output: { $deferredToolResult: { ...ref, partIndex: 1 } } }
+    expect(projectMessagePartsForRenderer([part], 'topic', MESSAGE_ID)[0]).toHaveProperty(
+      'output.$deferredToolResult',
+      { ...ref, partIndex: 0 }
+    )
+  })
+
+  it('removes empty metadata after stripping a forged media reference', () => {
+    const part = {
+      ...base,
+      toolName: 'mcp_shot',
+      output: 'ok',
+      resultProviderMetadata: { cherry: { projectedToolMediaRef: {} } }
+    }
+    expect(projectMessagePartForRenderer(part, 'topic', MESSAGE_ID)).toHaveProperty('resultProviderMetadata', undefined)
   })
 
   it('projects ordinary saved MCP media markers to valid preview resources while preserving structuredContent (Findings #2 & #6)', () => {

@@ -32,7 +32,8 @@ export async function findPersistedToolOutput(
   messageId: string,
   toolCallId: string,
   hydrate = true,
-  partId?: string
+  partId?: string,
+  partIndex?: number
 ): Promise<{ found: true; output: unknown } | { found: false }> {
   try {
     if (isAgentSessionTopic(topicId)) {
@@ -46,9 +47,10 @@ export async function findPersistedToolOutput(
     const message = messageService.getById(messageId)
     if ('topicId' in message && message.topicId !== topicId) return { found: false }
     const parts = message.data.parts
-    for (const part of parts ?? []) {
-      if (!isToolUIPart(part) || part.state !== 'output-available') continue
-      if (part.toolCallId !== toolCallId) continue
+    // A stale slot must never resolve to another call sharing the same wire ID.
+    const candidates = partIndex === undefined ? (parts ?? []) : [parts?.[partIndex]]
+    for (const part of candidates) {
+      if (!part || !isToolUIPart(part) || part.state !== 'output-available' || part.toolCallId !== toolCallId) continue
       if (isPersistedToolOutput(part.output)) {
         return { found: true, output: hydrate ? await resolvePersistedToolOutput(part.output) : part.output }
       }

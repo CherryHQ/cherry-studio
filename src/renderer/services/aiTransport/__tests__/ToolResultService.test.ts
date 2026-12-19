@@ -31,6 +31,17 @@ function bridge(respond: (input: AiToolResultRequest) => AiToolResultResponse | 
 afterEach(() => vi.restoreAllMocks())
 
 describe('ToolResultService', () => {
+  it('caches duplicate Chat calls independently by slot', async () => {
+    bridge((request) => ready(request.partIndex === 1 ? 'B' : 'A'))
+    const service = new ToolResultService()
+    const one = { ...ref, partIndex: 0 }
+    const two = { ...ref, partIndex: 1 }
+    await service.read(one)
+    await service.read(two)
+    expect(service.getSnapshot(one)).toEqual(ready('A'))
+    expect(service.getSnapshot(two)).toEqual(ready('B'))
+  })
+
   it('publishes replacement B when the same identity receives a late response for A', async () => {
     const old = Promise.withResolvers<AiToolResultResponse>()
     const replacement = Promise.withResolvers<AiToolResultResponse>()

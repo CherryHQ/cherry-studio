@@ -11,6 +11,8 @@ export interface DeferredToolResultRef {
   toolCallId: string
   /** Stable timeline identity when the live Agent owns this part. */
   partId?: string
+  /** Slot in a persisted Chat message's parts array when no stable part ID exists. */
+  partIndex?: number
 }
 
 /** Head/tail preview carried alongside a deferred reference so the renderer
@@ -44,7 +46,9 @@ export function isDeferredToolResultRef(ref: unknown): ref is DeferredToolResult
     !!ref.messageId &&
     typeof ref.toolCallId === 'string' &&
     !!ref.toolCallId &&
-    (ref.partId === undefined || (typeof ref.partId === 'string' && !!ref.partId))
+    (ref.partId === undefined || (typeof ref.partId === 'string' && !!ref.partId)) &&
+    (ref.partIndex === undefined ||
+      (typeof ref.partIndex === 'number' && Number.isInteger(ref.partIndex) && ref.partIndex >= 0))
   )
 }
 

@@ -2101,6 +2101,33 @@ describe('MessageService', () => {
   })
 
   describe('update — partial data patches', () => {
+    it('keeps renderer media references out of stored Chat parts without dropping other metadata', async () => {
+      const topicId = 'topic-media-patch'
+      await seedTopicWithRoot(topicId)
+      const message = messageService.create(topicId, { role: 'assistant', data: mainText('answer'), status: 'success' })
+      const part = {
+        type: 'dynamic-tool',
+        toolName: 'mcp_shot',
+        toolCallId: 'call',
+        state: 'output-available',
+        input: {},
+        output: 'preview'
+      } as const
+      const projectedToolMediaRef = { topicId, messageId: message.id, toolCallId: 'call', partIndex: 0 }
+      const parts: MessageData['parts'] = [
+        { ...part, resultProviderMetadata: { cherry: { projectedToolMediaRef, keep: true } } },
+        { ...part, resultProviderMetadata: { cherry: { projectedToolMediaRef } } },
+        { ...part, resultProviderMetadata: { cherry: { projectedToolMediaRef }, other: { keep: true } } }
+      ]
+      messageService.update(message.id, { data: { parts } })
+      expect(messageService.getById(message.id).data.parts).toEqual([
+        { ...part, resultProviderMetadata: { cherry: { keep: true } } },
+        part,
+        { ...part, resultProviderMetadata: { other: { keep: true } } }
+      ])
+      expect(parts[0]).toHaveProperty('resultProviderMetadata.cherry.projectedToolMediaRef', projectedToolMediaRef)
+    })
+
     it('preserves turnOptions when a patch sends only parts', async () => {
       const topicId = 'topic-turn-options'
       await seedTopicWithRoot(topicId)

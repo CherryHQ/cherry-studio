@@ -789,6 +789,47 @@ describe('aiHandlers — streaming', () => {
     }
   }
 
+  it('hydrates only the requested Chat slot when call IDs repeat', async () => {
+    const data = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC'
+    const bytes = Buffer.from(data, 'base64')
+    const text = { type: 'text', text: 'B' }
+    const image = { type: 'image_ref', fileEntryId: 'fe-img', mimeType: 'image/png', bytes: bytes.length }
+    const parts = [
+      toolPart('call-1', { content: [{ type: 'text', text: 'A' }] }),
+      toolPart('call-1', { content: [text, image] })
+    ]
+    aiStreamManager.getDeferredToolOutput.mockReturnValue({ found: false })
+    messageService.getById.mockReturnValue({ topicId: 'topic-42', data: { parts } })
+    fileManager.read.mockResolvedValue({ content: bytes })
+    const request = {
+      topicId: 'topic-42',
+      messageId: 'assistant-1',
+      toolCallId: 'call-1',
+      purpose: 'full',
+      partIndex: 1
+    } as const
+    await expect(aiHandlers['ai.tool.get_result'](request, { senderId: null })).resolves.toEqual({
+      status: 'ready',
+      purpose: 'full',
+      output: { content: [text, { type: 'image', mimeType: 'image/png', data }] }
+    })
+  })
+
+  it.each([0, 2, 3, 99])('does not scan other calls on a Chat slot miss at %i', async (partIndex) => {
+    const ref = { topicId: 'topic-42', messageId: 'assistant-1', toolCallId: 'call-1' }
+    const parts = [
+      { type: 'text', text: 'intro' },
+      toolPart('call-1', 'wrong'),
+      toolPart('other', 'wrong'),
+      toolPart('call-1', { $deferredToolResult: ref })
+    ]
+    aiStreamManager.getDeferredToolOutput.mockReturnValue({ found: false })
+    messageService.getById.mockReturnValue({ topicId: ref.topicId, data: { parts } })
+    await expect(
+      aiHandlers['ai.tool.get_result']({ ...ref, partIndex, purpose: 'full' }, { senderId: null })
+    ).resolves.toEqual({ status: 'unavailable' })
+  })
+
   it.each(['available', 'missing', 'unreadable'])(
     'reads archived media with adjacent text when the image is %s',
     async (state) => {

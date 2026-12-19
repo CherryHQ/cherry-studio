@@ -33,7 +33,8 @@ function partKey(topicId: string, partId: string): string {
 function key(ref: DeferredToolResultRef, options: AiToolResultReadOptions): string {
   return JSON.stringify([
     ref.topicId,
-    ref.partId ?? [ref.messageId, ref.toolCallId],
+    ref.partId ??
+      (ref.partIndex !== undefined ? [ref.messageId, ref.toolCallId, ref.partIndex] : [ref.messageId, ref.toolCallId]),
     options.purpose,
     options.purpose === 'text-range' ? (options.cursor ?? 0) : 0
   ])

@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { dataApiService } from '@data/DataApiService'
 import { ipcApi } from '@renderer/ipc'
 import type { CherryMessagePart } from '@shared/data/types/message'
+import { aiRequestSchemas } from '@shared/ipc/schemas/ai'
 
 import { MessagePartsScopeProvider } from '../../blocks/MessagePartsContext'
 import { ToolPartRenderer } from '../frame/ToolPartRenderer'
@@ -149,6 +150,45 @@ describe('MessageMcpTool', () => {
     isError: false,
     content: [text, { type: 'image_ref', fileEntryId: 'fe-img', mimeType: image.mimeType, bytes: 69 }]
   }
+
+  it('copies each duplicate call with its own input and full result', async () => {
+    const user = userEvent.setup()
+    const copyText = vi.fn()
+    mockActions.mockReturnValue({ copyText })
+    const first = { isError: false, content: [{ type: 'text', text: 'A' }] }
+    const base = {
+      type: 'dynamic-tool',
+      toolName: 'mcp__example__lookup',
+      toolCallId: ref.toolCallId,
+      state: 'output-available'
+    } as const
+    const one = projectToolCall({ ...base, input: { step: 1 }, output: first })!
+    const two = projectToolCall({
+      ...base,
+      input: { step: 2 },
+      output: preview,
+      resultProviderMetadata: { cherry: { projectedToolMediaRef: { ...ref, partIndex: 1 } } }
+    })!
+    const request = vi.mocked(window.api.ipcApi.request)
+    request.mockImplementation(async (_, input) => {
+      const parsed = aiRequestSchemas['ai.tool.get_result'].input.parse(input)
+      return { ok: true, data: { status: 'ready', purpose: 'full', output: parsed.partIndex === 1 ? full : first } }
+    })
+    render(
+      <>
+        <MessageMcpTool view={one} />
+        <MessageMcpTool view={two} />
+      </>
+    )
+    const buttons = screen.getAllByRole('button', { name: 'common.copy' })
+    await user.click(buttons[0])
+    expect(JSON.parse(copyText.mock.lastCall![0])).toEqual({ params: { step: 1 }, response: first })
+    expect(request).not.toHaveBeenCalledWith('ai.tool.get_result', expect.anything())
+    await user.click(buttons[1])
+    await waitFor(() => expect(copyText).toHaveBeenCalledTimes(2))
+    expect(JSON.parse(copyText.mock.lastCall![0])).toEqual({ params: { step: 2 }, response: full })
+    expect(request).toHaveBeenCalledWith('ai.tool.get_result', { ...ref, partIndex: 1, purpose: 'full' })
+  })
 
   it.each([
     { state: 'ready', response: full },

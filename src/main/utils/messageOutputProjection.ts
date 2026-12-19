@@ -3,7 +3,7 @@
  * Full oversized values remain addressable through `ai.tool.get_result`.
  */
 
-import type { UIMessageChunk } from 'ai'
+import type { ProviderMetadata, UIMessageChunk } from 'ai'
 import { isToolUIPart } from 'ai'
 
 import { stripCanonicalToolOutput } from '@cherrystudio/agent-runtime/tools'
@@ -265,9 +265,10 @@ function projectToolOutputForRenderer(
 ): unknown {
   if (isDeferredToolOutput(output)) {
     const stored = output.$deferredToolResult
-    return ref.partId &&
+    return (ref.partId || ref.partIndex !== undefined) &&
       (stored.topicId !== ref.topicId ||
         stored.messageId !== ref.messageId ||
+        stored.partIndex !== ref.partIndex ||
         stored.partId !== ref.partId ||
         stored.toolCallId !== ref.toolCallId)
       ? { ...output, $deferredToolResult: ref }
@@ -337,19 +338,36 @@ function stripCanonicalOutputFromMeta<T>(meta: T): T {
   }
 }
 
+function stripProjectedToolMediaRefFromMeta(meta: ProviderMetadata | undefined): ProviderMetadata | undefined {
+  if (!isPlainRecord(meta?.cherry) || !('projectedToolMediaRef' in meta.cherry)) return meta
+  const cherry = { ...meta.cherry }
+  delete cherry.projectedToolMediaRef
+  const cleaned = { ...meta }
+  if (Object.keys(cherry).length) cleaned.cherry = cherry
+  else delete cleaned.cherry
+  return Object.keys(cleaned).length ? cleaned : undefined
+}
+
+export function stripProjectedToolMediaRefsFromParts(parts: CherryMessagePart[]): CherryMessagePart[] {
+  let cleaned: CherryMessagePart[] | undefined
+  for (let index = 0; index < parts.length; index += 1) {
+    const part = parts[index]
+    if (!isToolUIPart(part) || (part.state !== 'output-available' && part.state !== 'output-error')) continue
+    const resultProviderMetadata = stripProjectedToolMediaRefFromMeta(part.resultProviderMetadata)
+    if (resultProviderMetadata === part.resultProviderMetadata) continue
+    cleaned ??= [...parts]
+    cleaned[index] = { ...part, resultProviderMetadata }
+  }
+  return cleaned ?? parts
+}
+
 function projectResult<T extends Extract<CherryMessagePart, { state: 'output-error' | 'output-available' }>>(
   part: T,
   ref: DeferredToolResultRef,
   serialized?: string
 ): T {
   const callMeta = stripCanonicalOutputFromMeta(part.callProviderMetadata)
-  let resultMeta = stripCanonicalOutputFromMeta(part.resultProviderMetadata)
-  // Only the current projection may identify the archived result behind an inline preview.
-  if (isPlainRecord(resultMeta?.cherry) && 'projectedToolMediaRef' in resultMeta.cherry) {
-    const cherry = { ...resultMeta.cherry }
-    delete cherry.projectedToolMediaRef
-    resultMeta = { ...resultMeta, cherry }
-  }
+  const resultMeta = stripProjectedToolMediaRefFromMeta(stripCanonicalOutputFromMeta(part.resultProviderMetadata))
   const metaChanged = callMeta !== part.callProviderMetadata || resultMeta !== part.resultProviderMetadata
   const metaPatch = metaChanged
     ? {
@@ -405,6 +423,7 @@ function projectResult<T extends Extract<CherryMessagePart, { state: 'output-err
     isDeferredToolOutput(body) &&
     body.$deferredToolResult.messageId === ref.messageId &&
     body.$deferredToolResult.topicId === ref.topicId &&
+    body.$deferredToolResult.partIndex === ref.partIndex &&
     body.$deferredToolResult.partId === ref.partId &&
     body.$deferredToolResult.toolCallId === ref.toolCallId
   )
@@ -425,13 +444,19 @@ export function projectMessagePartForRenderer(
   topicId: string,
   messageId: string,
   acceptedSerialized?: string,
-  partId?: string
+  partId?: string,
+  partIndex?: number
 ): CherryMessagePart {
   if (!isToolUIPart(part) || (part.state !== 'output-available' && part.state !== 'output-error')) return part
   if (part.state === 'output-error' && !topicId.startsWith('agent-session:')) return part
   return projectResult(
     part,
-    { topicId, messageId, toolCallId: part.toolCallId, ...(partId && { partId }) },
+    {
+      topicId,
+      messageId,
+      toolCallId: part.toolCallId,
+      ...(partId ? { partId } : partIndex !== undefined ? { partIndex } : {})
+    },
     acceptedSerialized
   )
 }
@@ -445,7 +470,9 @@ export function projectMessagePartsForRenderer(
 ): CherryMessagePart[] {
   let projected: CherryMessagePart[] | undefined
   for (let index = 0; index < parts.length; index += 1) {
-    const part = projectMessagePartForRenderer(parts[index], topicId, messageId, undefined, partIds?.[index])
+    const partId = partIds?.[index]
+    const partIndex = !partId && !topicId.startsWith('agent-session:') ? index : undefined
+    const part = projectMessagePartForRenderer(parts[index], topicId, messageId, undefined, partId, partIndex)
     if (part === parts[index]) continue
     projected ??= [...parts]
     projected[index] = part
