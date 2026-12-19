@@ -6184,6 +6184,7 @@
   "settings.mcp.resources.blobInvisible": "Blob Invisible",
   "settings.mcp.resources.mimeType": "MIME Type",
   "settings.mcp.resources.noResourcesAvailable": "No resources available",
+  "settings.mcp.resources.refreshFailed": "Couldn't refresh the preview. Showing the last loaded content.",
   "settings.mcp.resources.size": "Size",
   "settings.mcp.resources.text": "Text",
   "settings.mcp.runtimeStatus.authRequired": "Sign in required",

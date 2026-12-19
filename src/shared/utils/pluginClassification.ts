@@ -29,6 +29,7 @@ export function isTruePlugin(
 export interface SkillOwnershipContext {
   readonly truePluginIds?: ReadonlySet<string>
   readonly standaloneWrapperIds?: ReadonlySet<string>
+  readonly localStandaloneWrapperIds?: ReadonlySet<string>
 }
 
 function isReadonlySet(value: ReadonlySet<string> | SkillOwnershipContext): value is ReadonlySet<string> {
@@ -58,10 +59,14 @@ export function isPluginManagedSkill(
 
 export function resolveEffectiveSkillSource(
   skill: Pick<InstalledSkill, 'source' | 'sourceUrl' | 'sourcePluginId'> & Partial<Pick<InstalledSkill, 'namespace'>>,
-  localStandaloneSkillWrapperIds?: ReadonlySet<string>
+  context?: ReadonlySet<string> | SkillOwnershipContext
 ): InstalledSkill['source'] {
   const pluginId = skill.sourcePluginId
-  if (pluginId && localStandaloneSkillWrapperIds?.has(pluginId)) {
+  if (!pluginId) return skill.source
+
+  const ownership = context && isReadonlySet(context) ? { localStandaloneWrapperIds: context } : context
+  if (ownership?.truePluginIds?.has(pluginId)) return skill.source
+  if (ownership?.localStandaloneWrapperIds?.has(pluginId)) {
     // System imports retain their discovery namespace; folder installs use the plugin ID.
     if (
       isStandaloneSkillWrapperId(pluginId) &&
@@ -72,7 +77,9 @@ export function resolveEffectiveSkillSource(
       return 'system'
     return 'local'
   }
-  if (pluginId && isStandaloneSkillWrapperId(pluginId)) {
+  // Only confirmed standalone wrappers can infer their source from the ID when a catalog is available.
+  if (ownership?.standaloneWrapperIds && !ownership.standaloneWrapperIds.has(pluginId)) return skill.source
+  if (isStandaloneSkillWrapperId(pluginId)) {
     if (pluginId.startsWith('skill-system-')) return 'system'
     if (pluginId.startsWith('skill-local-') || pluginId.startsWith('skill-zip-')) return 'local'
     return 'marketplace'

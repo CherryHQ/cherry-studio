@@ -6184,6 +6184,7 @@
   "settings.mcp.resources.blobInvisible": "Blob Invisible",
   "settings.mcp.resources.mimeType": "ประเภท MIME",
   "settings.mcp.resources.noResourcesAvailable": "ไม่มีรีซอร์ส",
+  "settings.mcp.resources.refreshFailed": "รีเฟรชตัวอย่างไม่สำเร็จ กำลังแสดงเนื้อหาที่โหลดครั้งล่าสุด",
   "settings.mcp.resources.size": "ขนาด",
   "settings.mcp.resources.text": "ข้อความ",
   "settings.mcp.runtimeStatus.authRequired": "ต้องลงชื่อเข้าใช้",

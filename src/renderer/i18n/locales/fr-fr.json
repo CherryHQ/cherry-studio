@@ -6184,6 +6184,7 @@
   "settings.mcp.resources.blobInvisible": "Données binaires masquées",
   "settings.mcp.resources.mimeType": "Type MIME",
   "settings.mcp.resources.noResourcesAvailable": "Aucune ressource disponible",
+  "settings.mcp.resources.refreshFailed": "Impossible d’actualiser l’aperçu. Le dernier contenu chargé reste affiché.",
   "settings.mcp.resources.size": "Taille",
   "settings.mcp.resources.text": "Texte",
   "settings.mcp.runtimeStatus.authRequired": "Connexion requise",

@@ -6189,6 +6189,7 @@
   "settings.mcp.resources.blobInvisible": "Skrytá binární data",
   "settings.mcp.resources.mimeType": "Typ MIME",
   "settings.mcp.resources.noResourcesAvailable": "Žádné dostupné zdroje",
+  "settings.mcp.resources.refreshFailed": "Náhled se nepodařilo aktualizovat. Zobrazuje se naposledy načtený obsah.",
   "settings.mcp.resources.size": "Velikost",
   "settings.mcp.resources.text": "Text",
   "settings.mcp.runtimeStatus.authRequired": "Vyžaduje se přihlášení",
