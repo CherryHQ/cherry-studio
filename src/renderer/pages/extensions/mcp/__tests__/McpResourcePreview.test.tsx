@@ -1,6 +1,7 @@
 import { writeFileSync } from 'node:fs'
 
 import { act, render, screen, waitFor } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type * as CherryStudioUi from '@cherrystudio/ui'
@@ -19,7 +20,8 @@ const observers = new Set<string>()
 let body: string
 let cachedBody: string
 let pendingStarted: boolean
-let supported: boolean
+let confirmation: 'subscribed' | 'unsupported' | undefined
+let rateLimited: boolean
 let pendingRead: Promise<unknown> | undefined
 const preview = (text: string) => ({ text, totalChars: text.length, isBinary: false })
 const emit = (channel: string, event: unknown) => {
@@ -40,7 +42,8 @@ beforeEach(async () => {
   body = 'Resource body v8.0.0'
   cachedBody = body
   pendingStarted = false
-  supported = true
+  confirmation = 'subscribed'
+  rateLimited = false
   pendingRead = undefined
   ipc.on.mockImplementation((channel, listener) => {
     const entries = listeners.get(channel) ?? new Set()
@@ -51,10 +54,11 @@ beforeEach(async () => {
   ipc.request.mockImplementation(async (channel, input) => {
     if (channel === 'mcp.resource.observe') {
       observers.add(input.requestId)
-      notify(supported ? 'subscribed' : 'unsupported', input.requestId)
+      if (confirmation) notify(confirmation, input.requestId)
     }
     if (channel === 'mcp.request.cancel') observers.delete(input.requestId)
     if (channel === 'mcp.server.read_resource_preview') {
+      if (rateLimited) throw new Error('Rate limited')
       if (pendingRead) {
         pendingStarted = true
         return pendingRead
@@ -92,11 +96,70 @@ describe('McpResourcePreview restart recovery', () => {
     expect(observers.size).toBe(1)
   })
 
+  async function restartBeforeConfirmation() {
+    render(<McpResourcePreview serverId="server" uri="docs://version" />)
+    await screen.findByText(body)
+    act(() => notify('closed'))
+    confirmation = undefined
+    body = '5.0.0'
+    act(() => catalog())
+    await screen.findByText(body)
+  }
+
+  it('keeps the restarted body on a rate-limited confirmation read and recovers via refresh and updates', async () => {
+    const user = userEvent.setup()
+    await restartBeforeConfirmation()
+    rateLimited = true
+    await act(async () => notify('subscribed'))
+
+    expect(screen.getByText('5.0.0')).toBeVisible()
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    expect(screen.getByRole('status')).toHaveTextContent(i18n.t('settings.mcp.resources.refreshFailed'))
+    expect(screen.getByText('Live updates enabled')).toBeVisible()
+
+    rateLimited = false
+    body = '5.0.1'
+    await user.click(screen.getByRole('button', { name: 'Refresh' }))
+    expect(await screen.findByText(body)).toBeVisible()
+    expect(screen.queryByRole('status')).not.toBeInTheDocument()
+
+    body = '5.0.2'
+    act(() => notify('updated'))
+    expect(await screen.findByText(body)).toBeVisible()
+  })
+
+  it('picks up changes between the restart read and subscription confirmation', async () => {
+    await restartBeforeConfirmation()
+    body = '5.0.1'
+    act(() => notify('subscribed'))
+    expect(await screen.findByText(body)).toBeVisible()
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    expect(screen.queryByRole('status')).not.toBeInTheDocument()
+  })
+
+  it('shows an error when the first read fails', async () => {
+    rateLimited = true
+    render(<McpResourcePreview serverId="server" uri="docs://version" />)
+    expect(await screen.findByRole('alert')).toHaveTextContent(i18n.t('common.error'))
+  })
+
+  it.each([
+    ['another-server', 'docs://version'],
+    ['server', 'docs://other']
+  ])('never shows the previous body after switching to %s %s', async (serverId, uri) => {
+    const view = render(<McpResourcePreview serverId="server" uri="docs://version" />)
+    await screen.findByText(body)
+    rateLimited = true
+    view.rerender(<McpResourcePreview serverId={serverId} uri={uri} />)
+    expect(screen.queryByText(body)).not.toBeInTheDocument()
+    expect(await screen.findByRole('alert')).toBeVisible()
+  })
+
   it('reads the new body when the restarted server no longer supports subscriptions', async () => {
     render(<McpResourcePreview serverId="server" uri="docs://version" />)
     await screen.findByText(body)
     act(() => notify('closed'))
-    supported = false
+    confirmation = 'unsupported'
     body = 'Resource body v9.0.0 without subscriptions'
     act(() => catalog())
     await screen.findByText(body)

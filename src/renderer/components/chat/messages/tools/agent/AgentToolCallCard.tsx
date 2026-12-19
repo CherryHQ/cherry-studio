@@ -256,7 +256,11 @@ export function AgentToolCallCard({
               ...generic,
               blocks: generic.blocks?.filter((block) => block.type !== 'diff' || block.changeKind === 'unknown'),
               locations: generic.locations?.filter(
-                (loc) => loc.line != null || !changes.some((change) => change.filePath === loc.path)
+                (loc) =>
+                  !changes.some(
+                    (change) =>
+                      change.filePath === loc.path.trim() && (loc.line == null || change.changeKind === 'deleted')
+                  )
               ),
               output: undefined,
               args: undefined

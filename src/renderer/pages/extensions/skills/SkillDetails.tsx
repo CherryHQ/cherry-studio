@@ -63,16 +63,15 @@ export function SkillDetails({ skillId }: { skillId: string }) {
 
   useDataChange('/skills/:skillId', () => void refetch())
 
-  const isPluginManaged = Boolean(
-    skill &&
-    isPluginManagedSkill(
-      skill,
-      extensionsCtx ? { standaloneWrapperIds: extensionsCtx.standaloneSkillWrapperIds } : undefined
-    )
-  )
-  const effectiveSkillSource = skill
-    ? resolveEffectiveSkillSource(skill, extensionsCtx?.localStandaloneSkillWrapperIds)
+  const ownershipContext = extensionsCtx
+    ? {
+        truePluginIds: extensionsCtx.truePluginIds,
+        standaloneWrapperIds: extensionsCtx.standaloneSkillWrapperIds,
+        localStandaloneWrapperIds: extensionsCtx.localStandaloneSkillWrapperIds
+      }
     : undefined
+  const isPluginManaged = Boolean(skill && isPluginManagedSkill(skill, ownershipContext))
+  const effectiveSkillSource = skill ? resolveEffectiveSkillSource(skill, ownershipContext) : undefined
 
   const goBack = () => void navigate({ to: '/app/marketplace/skills', search: { scope } })
 

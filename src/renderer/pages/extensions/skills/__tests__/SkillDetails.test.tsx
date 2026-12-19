@@ -29,7 +29,11 @@ const mocks = vi.hoisted(() => ({
   updateGlobalEnabled: vi.fn(),
   extensionsContext: {
     standaloneSkillWrapperIds: new Set(['cherryin-writer-1a2b3c4d'])
-  } as { standaloneSkillWrapperIds: ReadonlySet<string>; localStandaloneSkillWrapperIds?: ReadonlySet<string> } | null
+  } as {
+    truePluginIds?: ReadonlySet<string>
+    standaloneSkillWrapperIds: ReadonlySet<string>
+    localStandaloneSkillWrapperIds?: ReadonlySet<string>
+  } | null
 }))
 
 vi.mock('@renderer/components/extensions/ExtensionsContext', () => ({
@@ -387,6 +391,20 @@ describe('SkillDetails', () => {
     expect(screen.getByTestId('source-badge')).toHaveTextContent(source)
   })
 
+  it('shows plugin ownership in details for a manifest skill with a system wrapper ID', async () => {
+    const id = 'skill-system-mcv-plugin-deadbeef'
+    mocks.query.data = createSkill({ source: 'plugin', sourcePluginId: id, namespace: id })
+    mocks.extensionsContext = {
+      truePluginIds: new Set([id]),
+      standaloneSkillWrapperIds: new Set(),
+      localStandaloneSkillWrapperIds: new Set()
+    }
+    render(<SkillDetails skillId="skill-1" />)
+    expect(screen.getByTestId('source-badge')).toHaveTextContent(/^plugin$/)
+    await userEvent.setup().click(screen.getByRole('button', { name: 'common.more' }))
+    expect(screen.getByRole('menuitem', { name: 'settings.skills.manageInPlugins' })).toBeInTheDocument()
+  })
+
   it('distinguishes a local standalone skill from a local plugin with the same ID', () => {
     const id = 'qa-skill-1215'
     mocks.query.data = createSkill({ source: 'plugin', sourcePluginId: id, namespace: id })
@@ -464,6 +482,7 @@ describe('SkillDetails', () => {
       standaloneSkillWrapperIds: new Set()
     }
     rerender(<SkillDetails skillId="skill-1" />)
+    expect(screen.getByTestId('source-badge')).toHaveTextContent('plugin')
     await user.click(screen.getByRole('button', { name: 'common.more' }))
     expect(screen.queryByRole('menuitem', { name: 'library.action.uninstall' })).not.toBeInTheDocument()
     expect(screen.getByRole('menuitem', { name: 'settings.skills.manageInPlugins' })).toBeInTheDocument()

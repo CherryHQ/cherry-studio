@@ -433,7 +433,9 @@ function apiResponseDiagnostic(error: APICallError, depth: number): string | und
   return UNPROCESSABLE_RESPONSE_MESSAGE
 }
 
-function serializeNestedAiSdkError(error: AISDKError, depth: number): SerializedError {
+type GetAttribution = (error: unknown) => { providerId?: string; modelId?: string } | undefined
+
+function serializeNestedAiSdkError(error: AISDKError, depth: number, getAttribution?: GetAttribution): SerializedError {
   const source = error as unknown as Record<string, unknown>
   const providerError = TypeValidationError.isInstance(error)
     ? extractProviderErrorFromValidationValue(error.value)
@@ -454,15 +456,25 @@ function serializeNestedAiSdkError(error: AISDKError, depth: number): Serialized
   }
 
   if (RetryError.isInstance(error)) {
-    serialized.lastError = serializeNestedProviderErrorAtDepth(error.lastError, depth + 1)
-    serialized.errors = error.errors.map((nested) => serializeNestedProviderErrorAtDepth(nested, depth + 1))
+    serialized.lastError = serializeNestedProviderErrorAtDepth(error.lastError, depth + 1, getAttribution)
+    serialized.errors = error.errors.map((nested) =>
+      serializeNestedProviderErrorAtDepth(nested, depth + 1, getAttribution)
+    )
   }
 
   return serialized
 }
 
-function serializeNestedProviderErrorAtDepth(value: unknown, depth: number): Serializable {
+function serializeNestedProviderErrorAtDepth(
+  value: unknown,
+  depth: number,
+  getAttribution?: GetAttribution
+): Serializable {
   if (depth >= MAX_NESTED_PROVIDER_ERROR_DEPTH) return null
+  const attached = getAttribution?.(value)
+  const attribution: Record<string, Serializable> = {}
+  if (attached?.providerId) attribution.providerId = attached.providerId
+  if (attached?.modelId) attribution.modelId = attached.modelId
   if (APICallError.isInstance(value)) {
     const safeMessage = getSafeProviderErrorMessage(value)
     const frame = framedMessagePayload(value.message)
@@ -488,6 +500,7 @@ function serializeNestedProviderErrorAtDepth(value: unknown, depth: number): Ser
     const structuredCodeCategory = classifyProviderErrorCodes(value)
     const code = (value.data as { error?: { code?: unknown } } | undefined)?.error?.code
     return {
+      ...attribution,
       name: value.name,
       message,
       ...(value.statusCode === 422 && code === 'reasoning_off_unsupported' ? { providerErrorCode: code } : {}),
@@ -513,6 +526,7 @@ function serializeNestedProviderErrorAtDepth(value: unknown, depth: number): Ser
   }
   if (GatewayError.isInstance(value)) {
     return {
+      ...attribution,
       name: getSafeProviderErrorMessage({ message: value.name }),
       message: getSafeProviderErrorMessage({ message: value.message }),
       statusCode:
@@ -524,9 +538,12 @@ function serializeNestedProviderErrorAtDepth(value: unknown, depth: number): Ser
       cause: null
     }
   }
-  if (AISDKError.isInstance(value)) return serializeNestedAiSdkError(value, depth)
+  if (AISDKError.isInstance(value)) {
+    return { ...attribution, ...serializeNestedAiSdkError(value, depth, getAttribution) }
+  }
   if (value instanceof Error) {
     return {
+      ...attribution,
       name: getSafeProviderErrorMessage({ message: value.name }),
       message: getSafeProviderErrorMessage({ message: value.message }),
       stack: null,
@@ -536,6 +553,6 @@ function serializeNestedProviderErrorAtDepth(value: unknown, depth: number): Ser
   return null
 }
 
-export function serializeNestedProviderError(value: unknown): Serializable {
-  return serializeNestedProviderErrorAtDepth(value, 0)
+export function serializeNestedProviderError(value: unknown, getAttribution?: GetAttribution): Serializable {
+  return serializeNestedProviderErrorAtDepth(value, 0, getAttribution)
 }

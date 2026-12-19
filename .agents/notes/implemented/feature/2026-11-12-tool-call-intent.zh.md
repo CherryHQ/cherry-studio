@@ -14,7 +14,7 @@ Pi 或 Pi Durable Agent 工作时，用户看到的是一串工具行，标题�
 
 ## 决策
 
-[工具时间线提案](../../proposed/feature/2026-12-18-tool-timeline-and-composer.md)仅重新讨论工具行的推测标题。意图的采集与保留仍遵循本决策。
+[工具时间线提案](../../proposed/feature/2026-12-18-tool-timeline-and-composer.md)仅重新讨论工具行的推测标题。[工具分组提案](../../proposed/feature/2026-12-18-tool-process-groups.md)建议将单次调用的意图留在对应步骤，并在工作进入下一阶段后收起已结束的探索记录。意图的采集与保留仍遵循本决策。
 
 当 Pi 或 Pi Durable Agent 运行 DeepSeek 模型时，每次工具调用都带一个可选参数 `intent`：一句简短的话，用用户的语言
 说明这次调用的目的。渲染端按其他模型的叙述文字那样显示它：工具行上方的一行文字。

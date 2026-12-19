@@ -12,6 +12,7 @@ import { cacheService } from '@data/CacheService'
 import { ExtensionsProvider } from '@renderer/components/extensions/ExtensionsContext'
 import { CherryPluginUiHostProvider } from '@renderer/components/plugins/CherryPluginUiHostProvider'
 import { ipcApi } from '@renderer/ipc'
+import type * as BuiltinUiPlugins from '@renderer/services/plugins/registerBuiltinUiPlugins'
 import {
   attachPluginI18nBridge,
   clearPluginUiPersistCache,
@@ -19,6 +20,7 @@ import {
   UiPluginRegistry
 } from '@renderer/services/plugins/uiPluginRegistry'
 
+import { ExtensionsLayout } from '../../ExtensionsLayout'
 import { PluginSettingsDetail } from '../PluginSettingsDetail'
 import { PluginsSettings } from '../PluginsSettings'
 
@@ -51,6 +53,9 @@ vi.mock('@renderer/components/VirtualList', () => ({
 }))
 
 vi.mock('@tanstack/react-router', () => ({
+  Outlet: () => <PluginSettingsDetail pluginId="builtin.github" />,
+  useLocation: () => ({ pathname: '/app/marketplace/plugins/builtin.github' }),
+  useSearch: () => ({}),
   useNavigate: () => navigateMock
 }))
 
@@ -70,6 +75,7 @@ vi.mock('@renderer/hooks/useSkills', () => ({
 }))
 
 vi.mock('@renderer/hooks/useSkillLauncher', () => ({
+  SkillLauncherProvider: ({ children }: { children: ReactElement }) => children,
   useSkillLauncher: () => vi.fn()
 }))
 
@@ -131,6 +137,42 @@ describe('PluginsSettings lifecycle sync and Clear Data', () => {
     refetchSkillsMock.mockReset()
     cacheService.setPersist('plugin.ui_persist_cache', {})
     await i18n.changeLanguage('en-US')
+  })
+
+  it('dispatches the CLI docs link through the extensions host while GitHub is disabled', async () => {
+    const { getBuiltinUiPlugins } = await vi.importActual<typeof BuiltinUiPlugins>(
+      '@renderer/services/plugins/registerBuiltinUiPlugins'
+    )
+    const user = userEvent.setup()
+    vi.mocked(ipcApi.request).mockImplementation((async (route: string) => {
+      if (route === 'plugin.list' || route === 'plugin.catalog') {
+        return [
+          {
+            id: 'builtin.github',
+            version: '1.0.0',
+            builtin: true,
+            installState: 'installed-disabled',
+            runtimeState: 'dormant',
+            generation: 1,
+            source: 'builtin',
+            display: { displayName: 'GitHub' },
+            skills: [],
+            mcpServers: []
+          }
+        ]
+      }
+      if (route === 'plugin.settings.get') return { generation: 1, values: {} }
+      return undefined
+    }) as typeof ipcApi.request)
+
+    renderWithSWR(
+      <CherryPluginUiHostProvider getBuiltins={getBuiltinUiPlugins}>
+        <ExtensionsLayout />
+      </CherryPluginUiHostProvider>
+    )
+    expect(await screen.findByRole('button', { name: 'Recheck' })).toBeDisabled()
+    await user.click(await screen.findByLabelText('gh CLI Docs'))
+    expect(ipcApi.request).toHaveBeenCalledWith('system.shell.open_external_website', 'https://cli.github.com/')
   })
 
   it('purges only target plugin bucket from nested plugin.ui_persist_cache without colliding with adjacent IDs', () => {
@@ -970,6 +1012,48 @@ describe('PluginsSettings lifecycle sync and Clear Data', () => {
         generation: 0
       })
     })
+  })
+
+  it.each([
+    ['it-it', '10 competenze', 'Competenze (10)', 'Atlas insieme alle competenze incluse'],
+    ['en-us', '10 Skills', 'Skills (10)', 'Atlas along with its bundled skills']
+  ])('uses consistent installed plugin skill terminology in %s', async (locale, badge, heading, description) => {
+    await i18n.changeLanguage(locale)
+    const registry = new UiPluginRegistry()
+    const plugin = {
+      id: 'atlas',
+      version: '1.0.0',
+      builtin: false,
+      installState: 'installed-enabled',
+      runtimeState: 'active',
+      generation: 1,
+      source: 'local',
+      display: { displayName: 'Atlas' },
+      skills: Array.from({ length: 10 }, (_, i) => ({
+        id: `tool-${i}`,
+        name: `Tool ${i}`,
+        relativeDir: `skills/tool-${i}`
+      })),
+      mcpServers: [],
+      diagnostics: []
+    }
+    vi.mocked(ipcApi.request).mockImplementation((async (route: string) => {
+      if (route === 'plugin.catalog') return [plugin]
+      if (route === 'plugin.get') return plugin
+      if (route === 'plugin.settings.get') return { generation: 0, values: {} }
+      return undefined
+    }) as typeof ipcApi.request)
+
+    const user = userEvent.setup()
+    const list = renderWithSWR(<PluginsSettings registry={registry} />)
+    expect(await screen.findByText(badge)).toBeVisible()
+    list.unmount()
+
+    renderWithSWR(<PluginSettingsDetail pluginId={plugin.id} registry={registry} />)
+    expect(await screen.findByText(heading)).toBeVisible()
+    await user.click(screen.getByRole('button', { name: i18n.t('common.more') }))
+    await user.click(screen.getByRole('menuitem', { name: i18n.t('settings.plugins.uninstall') }))
+    expect(await screen.findByText(description, { exact: false })).toBeVisible()
   })
 
   it('installs an external plugin via preview + confirm and renders Skills, MCP servers, Information, and Uninstall on detail page', async () => {

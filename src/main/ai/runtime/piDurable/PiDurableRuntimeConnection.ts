@@ -1307,8 +1307,8 @@ export class PiDurableRuntimeConnection implements AgentRuntimeConnection {
         if (
           this.failure ||
           next.signature !== this.desktop!.snapshot.signature ||
-          input.reasoningEffort !== this.input.reasoningEffort ||
-          input.serviceTier !== this.input.serviceTier ||
+          (input.reasoningEffort ?? 'default') !== (this.input.reasoningEffort ?? 'default') ||
+          (input.serviceTier ?? 'standard') !== (this.input.serviceTier ?? 'standard') ||
           Boolean(input.fastMode) !== Boolean(this.input.fastMode)
         )
           return 'rebuild'
