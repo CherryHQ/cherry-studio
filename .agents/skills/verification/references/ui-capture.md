@@ -59,8 +59,9 @@ It uses the app's own "Export as image" without touching the window, so the conv
 to be open. The image has a fixed width, so a before and after line up whatever the
 window sizes are. When several conversations share the name, the error lists their ids.
 
-To keep only some messages, add their positions: `--messages=1` is the first, `--messages=-1` the last,
-and `--messages=-2,-1` the last prompt with its reply.
+To keep only some messages, add `--messages=<id>,<id>`. Positions work too, such as `--messages=-2,-1`
+for the last prompt with its reply, but they count only the messages the app shows, which can be fewer
+than the stored history.
 
 By default the image holds the whole conversation, so check it for private content before attaching it.
 

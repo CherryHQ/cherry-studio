@@ -11,7 +11,7 @@ const USAGE = `Run from the repository root:
   capture.mjs describe --port <cdp_port> [--pid <electron_pid>] [--target <url_or_fragment>]
   capture.mjs run <steps.mjs> --port <cdp_port> --out <dir> [--pid <electron_pid>] [--target <url_or_fragment>] [--record] [--viewport <w>x<h>]
   capture.mjs encode <dir> <out.gif|out.mp4> [--crop <x>,<y>,<w>,<h>]
-  capture.mjs conversation <name_or_id> <out.png> --port <cdp_port> [--messages=<n>,...] [--pid <electron_pid>] [--target <url_or_fragment>]`
+  capture.mjs conversation <name_or_id> <out.png> --port <cdp_port> [--messages=<id_or_position>,...] [--pid <electron_pid>] [--target <url_or_fragment>]`
 
 const NO_FFMPEG = 'ffmpeg is not installed. Ask the user whether to install it, for example with `brew install ffmpeg`.'
 
@@ -164,7 +164,7 @@ function installOverlays() {
 }
 
 // Mounts the app's own off-screen export host, and takes the image before the save dialog opens.
-async function renderConversation([target, positions]) {
+async function renderConversation([target, picks]) {
   const [{ dataApiService }, { createPopup }, { exportService }] = await Promise.all([
     import('/data/DataApiService.ts'),
     import('/services/popup/index.ts'),
@@ -214,9 +214,12 @@ async function renderConversation([target, positions]) {
       setTimeout(() => failed(new Error('The export did not finish in 60 s.')), 60_000)
       exportService.captureScrollableAsDataUrl = async function (ref, ...rest) {
         const messages = [...ref.current.querySelectorAll('.message')].filter((el) => el.offsetHeight)
-        const chosen = positions.map((position) => messages.at(position > 0 ? position - 1 : position))
+        const ids = messages.map((el) => el.closest('[data-message-id]').dataset.messageId)
+        const chosen = picks.map((pick) =>
+          /^-?[1-9]\d*$/.test(pick) ? messages.at(pick > 0 ? pick - 1 : Number(pick)) : messages[ids.indexOf(pick)]
+        )
         if (chosen.includes(undefined)) {
-          failed(new Error(`No message ${positions[chosen.indexOf(undefined)]}: there are ${messages.length}.`))
+          failed(new Error(`No message ${picks[chosen.indexOf(undefined)]}, only ${ids.join(', ')}.`))
           return
         }
         if (chosen.length) {
@@ -240,13 +243,9 @@ async function renderConversation([target, positions]) {
 
 async function conversation(page, target, outFile, messages) {
   if (!outFile.endsWith('.png')) fail('The output must end in .png.')
-  const positions = messages === undefined ? [] : messages.split(',').map(Number)
-  if (!positions.every((position) => Number.isInteger(position) && position !== 0)) {
-    fail('--messages takes positions such as 1,2: 1 is the first message, -1 the last.')
-  }
   if (!/^https?:/.test(page.url())) fail('Exporting a conversation needs a development build.')
   const image = await page
-    .evaluate(renderConversation, [target, positions])
+    .evaluate(renderConversation, [target, messages?.split(',') ?? []])
     .catch((error) => fail(error.message.split('\n')[0]))
   const png = Buffer.from(image?.split(',')[1] ?? '', 'base64')
   if (png.length === 0) fail('The export is empty.')
