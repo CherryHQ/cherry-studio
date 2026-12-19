@@ -83,6 +83,11 @@ export function BillingPreview({
     return {
       start,
       cherryInMultiplier,
+      unquotedWrite:
+        (provider.presetProviderId ?? provider.id) === 'openrouter' &&
+        !model?.hasCustomPricing &&
+        resolved.billing?.mode !== 'prices' &&
+        resolved.pricing?.cacheWrite?.perMillionTokens === null,
       end: boundaries[index + 1],
       periodId: resolved.billing?.periodId,
       snapshot: createAiUsagePricingSnapshot(resolved.pricing),
@@ -106,7 +111,8 @@ export function BillingPreview({
   }
   const currencies = new Set(ranges.flatMap(({ snapshot }) => (snapshot ? [snapshot.currency] : [])))
   const currency = currencies.size === 1 ? currencies.values().next().value : undefined
-  const periods = ranges.map(({ start, end, snapshot, cherryInMultiplier, cacheWriteOneHourMultiplier }) => {
+  const periods = ranges.map((range) => {
+    const { start, end, snapshot, cherryInMultiplier, cacheWriteOneHourMultiplier } = range
     const current =
       (!date || date === today) &&
       (end > start ? currentMinute >= start && currentMinute < end : currentMinute >= start || currentMinute < end)
@@ -116,7 +122,11 @@ export function BillingPreview({
         input: tier.inputPerMillionTokens,
         output: tier.outputPerMillionTokens,
         cacheRead: tier.cacheReadPerMillionTokens ?? tier.inputPerMillionTokens,
-        cacheWrite: tier.cacheWritePerMillionTokens ?? (cherryInMultiplier ? undefined : tier.inputPerMillionTokens)
+        cacheWrite:
+          tier.cacheWritePerMillionTokens ??
+          (cherryInMultiplier || (range.unquotedWrite && tier.minInputTokens === 0)
+            ? undefined
+            : tier.inputPerMillionTokens)
       }
     }))
     return {

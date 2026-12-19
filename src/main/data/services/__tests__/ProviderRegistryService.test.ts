@@ -351,6 +351,65 @@ describe('ProviderRegistryService', () => {
     return providerRegistryService.listProviderRegistryModels({ providerId })
   }
 
+  it.each([
+    { input: 0.2403, output: 8.4023, cacheRead: 0.2 },
+    { input: 0.21, output: 8.1, cacheRead: 0.18 }
+  ])('keeps an unquoted OpenRouter cache write unknown for quote %j', ({ input, output, cacheRead }) => {
+    mockReadModels.mockReturnValue({
+      version: '1.0',
+      models: [
+        {
+          id: 'kimi-k3-1-pro',
+          name: 'Kimi K3.1 Pro',
+          pricing: {
+            input: { perMillionTokens: 1, currency: 'USD' },
+            output: { perMillionTokens: 8, currency: 'USD' },
+            cacheRead: { perMillionTokens: 0.1, currency: 'USD' },
+            cacheWrite: { perMillionTokens: 2, currency: 'USD' }
+          }
+        }
+      ]
+    })
+    mockReadProviderModels.mockReturnValue({
+      version: '1.0',
+      overrides: [
+        {
+          providerId: 'openrouter',
+          modelId: 'kimi-k3-1-pro',
+          apiModelId: 'moonshotai/kimi-k3.1-pro',
+          pricing: {
+            input: { perMillionTokens: input, currency: 'USD' },
+            output: { perMillionTokens: output, currency: 'USD' },
+            cacheRead: { perMillionTokens: cacheRead, currency: 'USD' }
+          }
+        }
+      ]
+    })
+    mockReadProviders.mockReturnValue({
+      version: '1.0',
+      providers: [
+        {
+          id: 'openrouter',
+          name: 'OpenRouter',
+          defaultChatEndpoint: 'openai-chat-completions',
+          modelListSource: 'registry',
+          authOptional: false,
+          serverTools: [],
+          reportsActualCost: false,
+          metadata: { website: {} }
+        }
+      ]
+    })
+
+    const [model] = providerRegistryService.listProviderRegistryModels({ providerId: 'openrouter' })
+    expect(model?.pricing).toEqual({
+      input: { perMillionTokens: input, currency: 'USD' },
+      output: { perMillionTokens: output, currency: 'USD' },
+      cacheRead: { perMillionTokens: cacheRead, currency: 'USD' },
+      cacheWrite: { perMillionTokens: null, currency: 'USD' }
+    })
+  })
+
   it('keeps cached input free on a free OpenRouter offer with a paid base model', () => {
     const model = listGeneratedOffers('openrouter').find(
       ({ apiModelId }) => apiModelId === 'particle-ai/particle-1:free'
