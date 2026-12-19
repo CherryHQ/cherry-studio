@@ -337,6 +337,14 @@ export async function htmlArtifactPreview(app: RegressionApp, page: Page, testIn
       })
       expect(painted, 'the preview surface must be painted, not covered by a blank layer').toBe(true)
     }
+    // The controls accept pointer events only while the preview is hovered, and Playwright checks the hit
+    // target before it moves the mouse: re-establish the hover on every attempt of a hover-gated click.
+    const clickControl = async (control: Locator) => {
+      await expect(async () => {
+        await surface.hover({ timeout: 5_000 })
+        await control.click({ timeout: 5_000 })
+      }).toPass({ timeout: 30_000, intervals: [500] })
+    }
 
     await test.step('2) Preview renders the page instead of the source and the button is clickable', async () => {
       // Record the artifact's own console output from the moment its webview mounts, before any script runs.
@@ -383,10 +391,9 @@ export async function htmlArtifactPreview(app: RegressionApp, page: Page, testIn
     await test.step('3) Open in external browser hands the same page to the operating system', async () => {
       await patchOpenPath()
       shellPatched = true
-      await surface.hover()
       const openExternal = artifact.getByRole('button', { name: 'Open in external browser', exact: true })
       await expect(openExternal).toBeEnabled()
-      await openExternal.click()
+      await clickControl(openExternal)
       await expect.poll(openPathCalls).toHaveLength(1)
       const [path] = await openPathCalls()
       expect(path).toMatch(/\.html$/)
@@ -398,8 +405,7 @@ export async function htmlArtifactPreview(app: RegressionApp, page: Page, testIn
       const codeToggle = () => artifact.getByRole('button', { name: 'Code', exact: true })
       const previewToggle = () => artifact.getByRole('button', { name: 'Preview', exact: true })
       const codeViewer = surface.locator('.shiki-scroller')
-      await surface.hover()
-      await codeToggle().click()
+      await clickControl(codeToggle())
       await expect(previewToggle()).toHaveAttribute('aria-pressed', 'true')
       await expect(codeViewer).toBeVisible()
       await expect(codeViewer).toContainText(UNDEFINED_FUNCTION)
@@ -407,8 +413,7 @@ export async function htmlArtifactPreview(app: RegressionApp, page: Page, testIn
       await expect(webview).toBeHidden()
       await attachScreenshot('MP-41 code view shows the artifact source')
 
-      await surface.hover()
-      await previewToggle().click()
+      await clickControl(previewToggle())
       await expect(codeToggle()).toHaveAttribute('aria-pressed', 'false')
       await expect(codeViewer).toHaveCount(0)
       await expect(webview).toBeVisible()
@@ -419,8 +424,7 @@ export async function htmlArtifactPreview(app: RegressionApp, page: Page, testIn
       expect(restored.buttonText).toBe('Clicked 1 time')
       await attachScreenshot('MP-41 preview restored after the code view')
 
-      await surface.hover()
-      await artifact.getByRole('button', { name: 'Maximize', exact: true }).click()
+      await clickControl(artifact.getByRole('button', { name: 'Maximize', exact: true }))
       const popup = page.getByRole('dialog', { name: TITLE, exact: true })
       await expect(popup).toBeVisible()
       const popupWebview = popup.getByTestId('interactive-html-webview')
