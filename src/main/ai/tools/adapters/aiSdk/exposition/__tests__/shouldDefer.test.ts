@@ -39,4 +39,19 @@ describe('shouldDefer', () => {
     expect(result.deferredNames.has('kb_search')).toBe(false)
     expect(result.deferredNames.has('experimental')).toBe(true)
   })
+
+  it('forceDeferAuto defers a tiny auto pool that the default gates would inline', async () => {
+    const entries = [makeEntry({ name: 'web_search', defer: 'never' }), makeEntry({ name: 'mcp__a__t', defer: 'auto' })]
+    const def = await shouldDefer(entries, 32_000)
+    expect(def.deferredNames.size).toBe(0)
+
+    const forced = await shouldDefer(entries, 32_000, { forceDeferAuto: true })
+    expect([...forced.deferredNames]).toEqual(['mcp__a__t'])
+  })
+
+  it('forceDeferAuto never defers never entries (approval-gated tools stay inline)', async () => {
+    const entries = [makeEntry({ name: 'web_search', defer: 'never' })]
+    const forced = await shouldDefer(entries, 32_000, { forceDeferAuto: true })
+    expect(forced.deferredNames.size).toBe(0)
+  })
 })

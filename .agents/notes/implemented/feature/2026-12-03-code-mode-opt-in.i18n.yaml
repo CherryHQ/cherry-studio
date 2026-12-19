@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write .agents/notes/implemented/feature/2026-12-03-code-mode-opt-in.md
+2026-12-03-code-mode-opt-in.md: a1ce35a8278bb307e98eb0a0c25d64d9970bf225
+2026-12-03-code-mode-opt-in.zh.md: c4f93f7f7e30da866223104a32fdca100e8ea37e
