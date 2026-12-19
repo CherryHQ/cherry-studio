@@ -579,4 +579,541 @@ describe('withReasoningParamFallback', () => {
     expect(result).toBe(original)
     expect(baseFetch).toHaveBeenCalledTimes(1)
   })
+
+  describe('model context prefix before explicit reasoning parameter rejection (#28025)', () => {
+    it.each([
+      'Model "reasoning": The reasoning_effort request parameter is not supported.',
+      'Model "reasoning": reasoning_effort request parameter is not supported.',
+      'Model "reasoning": The \'reasoning_effort\' parameter is not supported.',
+      'Model "reasoning": The "reasoning_effort" field is not supported.',
+      'Model "reasoning": The “reasoning_effort” parameter is not supported.',
+      'For model "reasoning", the reasoning_effort request parameter is not supported.',
+      'Model "reasoning": reasoning.effort value "high" is not supported.'
+    ])('retries chat completion without reasoning_effort for %s', async (message) => {
+      const ok = jsonResponse(200, { choices: [] })
+      const baseFetch = vi
+        .fn()
+        .mockResolvedValueOnce(jsonResponse(400, { error: { message } }))
+        .mockResolvedValueOnce(ok)
+
+      const result = await withReasoningParamFallback(baseFetch)('https://api.example.com/v1/chat/completions', {
+        method: 'POST',
+        body: JSON.stringify({ model: 'reasoning', reasoning_effort: 'medium' })
+      })
+
+      expect(result).toBe(ok)
+      expect(baseFetch).toHaveBeenCalledTimes(2)
+      expect(JSON.parse((baseFetch.mock.calls[0][1] as RequestInit).body as string)).toEqual({
+        model: 'reasoning',
+        reasoning_effort: 'medium'
+      })
+      expect(JSON.parse((baseFetch.mock.calls[1][1] as RequestInit).body as string)).toEqual({
+        model: 'reasoning'
+      })
+    })
+
+    it('retries responses request without reasoning after a model context prefix', async () => {
+      const ok = jsonResponse(200, { output: [] })
+      const baseFetch = vi
+        .fn()
+        .mockResolvedValueOnce(
+          jsonResponse(400, {
+            error: { message: 'Model "reasoning": The reasoning request parameter is not supported.' }
+          })
+        )
+        .mockResolvedValueOnce(ok)
+
+      const result = await withReasoningParamFallback(baseFetch)('https://api.example.com/v1/responses', {
+        method: 'POST',
+        body: JSON.stringify({ model: 'reasoning', input: [], reasoning: { effort: 'high' } })
+      })
+
+      expect(result).toBe(ok)
+      expect(baseFetch).toHaveBeenCalledTimes(2)
+      expect(JSON.parse((baseFetch.mock.calls[1][1] as RequestInit).body as string)).toEqual({
+        model: 'reasoning',
+        input: []
+      })
+    })
+
+    it('retries at most once when the stripped retry is also rejected after a model context prefix', async () => {
+      const secondBody = { error: { message: 'Invalid top_p', param: 'top_p' } }
+      const secondRejection = jsonResponse(400, secondBody)
+      const baseFetch = vi
+        .fn()
+        .mockResolvedValueOnce(
+          jsonResponse(400, {
+            error: { message: 'Model "reasoning": The reasoning_effort request parameter is not supported.' }
+          })
+        )
+        .mockResolvedValueOnce(secondRejection)
+
+      const result = await withReasoningParamFallback(baseFetch)('https://api.example.com/v1/chat/completions', {
+        method: 'POST',
+        body: JSON.stringify({ model: 'reasoning', reasoning_effort: 'medium' })
+      })
+
+      expect(baseFetch).toHaveBeenCalledTimes(2)
+      expect(JSON.parse((baseFetch.mock.calls[1][1] as RequestInit).body as string)).toEqual({
+        model: 'reasoning'
+      })
+      expect(result).toBe(secondRejection)
+      expect(result.status).toBe(400)
+      expect(await result.json()).toEqual(secondBody)
+    })
+
+    it.each([
+      { message: 'The model ID reasoning_effort request parameter is invalid.' },
+      { message: 'The model "reasoning" parameter is invalid.' },
+      { message: 'Model "reasoning": The model ID \'reasoning_effort\' parameter is invalid.' },
+      { message: 'Model "reasoning": The model "reasoning" is not supported.' },
+      { message: 'Model "reasoning": The model "reasoning" parameter is invalid.' },
+      { param: 'model', message: 'Model "reasoning": The reasoning_effort request parameter is not supported.' }
+    ])('preserves original 400 when rejection blames model subject: %j', async (error) => {
+      const responseBody = { error }
+      const original = jsonResponse(400, responseBody)
+      const baseFetch = vi.fn(async () => original)
+
+      const result = await withReasoningParamFallback(baseFetch)('https://api.example.com/v1/chat/completions', {
+        method: 'POST',
+        body: JSON.stringify({ model: 'reasoning', reasoning_effort: 'medium' })
+      })
+
+      expect(baseFetch).toHaveBeenCalledTimes(1)
+      expect(result).toBe(original)
+      expect(await result.json()).toEqual(responseBody)
+    })
+
+    it.each([
+      {
+        label: 'model-prefixed quoted response_format echo (double + curly inner quotes)',
+        requestBody: {
+          model: 'reasoning',
+          reasoning_effort: 'medium',
+          response_format: 'The “reasoning_effort” field is not supported'
+        },
+        responseBody: {
+          error: {
+            message:
+              'Model "reasoning": Invalid value for \'response_format\': "The “reasoning_effort” field is not supported"'
+          }
+        }
+      },
+      {
+        label: 'model-prefixed quoted response_format echo (single quotes + apostrophe)',
+        requestBody: {
+          model: 'reasoning',
+          reasoning_effort: 'medium',
+          response_format: "The “reasoning_effort” field isn't supported"
+        },
+        responseBody: {
+          error: {
+            message: "Model \"reasoning\": Invalid response_format: 'The “reasoning_effort” field isn't supported'"
+          }
+        }
+      },
+      {
+        label: 'model-prefixed backtick-quoted response_format echo',
+        requestBody: {
+          model: 'reasoning',
+          reasoning_effort: 'medium',
+          response_format: 'The “reasoning_effort” parameter is not supported'
+        },
+        responseBody: {
+          error: {
+            message: 'Model "reasoning": Invalid response_format: `The “reasoning_effort” parameter is not supported`'
+          }
+        }
+      },
+      {
+        label: 'model-prefixed quoted JSON echo in response_format',
+        requestBody: {
+          model: 'reasoning',
+          reasoning_effort: 'medium',
+          response_format: '{"error":{"message":"The reasoning_effort request parameter is not supported."}}'
+        },
+        responseBody: {
+          error: {
+            message:
+              'Model "reasoning": Invalid value for \'response_format\': "{"error":{"message":"The reasoning_effort request parameter is not supported."}}"'
+          }
+        }
+      },
+      {
+        label: 'model-prefixed bracketed body["response_format"] diagnostic with unquoted JSON echo',
+        requestBody: {
+          model: 'reasoning',
+          reasoning_effort: 'medium',
+          response_format: '{"error":{"message":"Invalid reasoning_effort"}}'
+        },
+        responseBody: {
+          error: {
+            message:
+              'Model "reasoning": Expected object for body["response_format"]: {"error":{"message":"Invalid reasoning_effort"}}'
+          }
+        }
+      },
+      {
+        label: 'unprefixed quoted response_format echo',
+        requestBody: {
+          model: 'gpt-6-luna',
+          reasoning_effort: 'medium',
+          response_format: 'The “reasoning_effort” field is not supported'
+        },
+        responseBody: {
+          error: {
+            message: 'Invalid value for \'response_format\': "The “reasoning_effort” field is not supported"'
+          }
+        }
+      },
+      {
+        label: 'unprefixed bracketed body["response_format"] diagnostic',
+        requestBody: {
+          model: 'gpt-6-luna',
+          reasoning_effort: 'medium',
+          response_format: '{"error":{"message":"Invalid reasoning_effort"}}'
+        },
+        responseBody: {
+          error: {
+            message: 'Expected object for body["response_format"]: {"error":{"message":"Invalid reasoning_effort"}}'
+          }
+        }
+      },
+      {
+        label: 'FastAPI detail array blaming response_format with echoed input',
+        requestBody: {
+          model: 'reasoning',
+          reasoning_effort: 'medium',
+          response_format: 'The “reasoning_effort” field is not supported'
+        },
+        responseBody: {
+          detail: [
+            {
+              loc: ['body', 'response_format'],
+              msg: 'Input should be a valid dictionary',
+              input: 'The “reasoning_effort” field is not supported'
+            }
+          ]
+        }
+      },
+      {
+        label: 'upstream quoted diagnostic enclosing non-reasoning parameter echo',
+        requestBody: {
+          model: 'reasoning',
+          reasoning_effort: 'medium',
+          response_format: 'invalid'
+        },
+        responseBody: {
+          error: {
+            message:
+              'Upstream error: "Invalid value for \'response_format\': \\"The \'reasoning_effort\' parameter is not supported\\""'
+          }
+        }
+      },
+      {
+        label: 'noun-first aspect blame echoing serialized structured error in response_format',
+        requestBody: {
+          model: 'reasoning',
+          reasoning_effort: 'medium',
+          response_format: '{"error":{"param":"reasoning_effort"}}'
+        },
+        responseBody: {
+          error: {
+            message: 'Invalid response_format type: {"error":{"param":"reasoning_effort"}}'
+          }
+        }
+      },
+      {
+        label: 'generic rejection echoing serialized structured error matching surviving request value',
+        requestBody: {
+          model: 'reasoning',
+          reasoning_effort: 'medium',
+          response_format: '{"error":{"param":"reasoning_effort"}}'
+        },
+        responseBody: {
+          error: {
+            message: 'Rejected value: {"error":{"param":"reasoning_effort"}}'
+          }
+        }
+      },
+      {
+        label: 'instructions-blamed rejection echoing serialized structured reasoning error',
+        requestBody: {
+          model: 'gpt-4o',
+          reasoning: { effort: 'high' },
+          instructions:
+            '{"error":{"param":"reasoning_effort","message":"The reasoning_effort request parameter is not supported."}}'
+        },
+        responseBody: {
+          error: {
+            message:
+              'Invalid instructions: {"error":{"param":"reasoning_effort","message":"The reasoning_effort request parameter is not supported."}}'
+          }
+        }
+      },
+      {
+        label: 'OpenRouter metadata.raw echoing surviving response_format value',
+        requestBody: {
+          model: 'gpt-4o',
+          reasoning_effort: 'medium',
+          response_format: '{"error":{"param":"reasoning_effort"}}'
+        },
+        responseBody: {
+          error: {
+            message: 'Provider returned error',
+            code: 400,
+            metadata: {
+              raw: '{"error":{"param":"reasoning_effort"}}',
+              provider_name: 'OpenAI'
+            }
+          }
+        }
+      },
+      {
+        label: 'OpenRouter envelope blaming response_format in outer message with reasoning payload in metadata.raw',
+        requestBody: {
+          model: 'gpt-4o',
+          reasoning_effort: 'medium',
+          response_format: 'invalid'
+        },
+        responseBody: {
+          error: {
+            message: 'Invalid response_format',
+            code: 400,
+            metadata: {
+              raw: '{"error":{"param":"reasoning_effort","message":"The reasoning_effort request parameter is not supported."}}',
+              provider_name: 'OpenAI'
+            }
+          }
+        }
+      }
+    ])('preserves original 400 and performs one fetch for $label', async ({ requestBody, responseBody }) => {
+      const original = jsonResponse(400, responseBody)
+      const baseFetch = vi.fn().mockResolvedValue(original)
+      const serializedBody = JSON.stringify(requestBody)
+
+      const result = await withReasoningParamFallback(baseFetch)('https://api.example.com/v1/chat/completions', {
+        method: 'POST',
+        body: serializedBody
+      })
+
+      expect(baseFetch).toHaveBeenCalledTimes(1)
+      expect(baseFetch.mock.calls[0][1].body).toBe(serializedBody)
+      expect(result).toBe(original)
+      expect(await result.json()).toEqual(responseBody)
+    })
+
+    it.each([
+      {
+        label: 'model-prefixed multi-word quoted effort value',
+        requestBody: { model: 'reasoning', reasoning_effort: 'very high' },
+        responseBody: { error: { message: 'Model "reasoning": reasoning.effort value "very high" is not supported.' } }
+      },
+      {
+        label: 'model-prefixed rejection mentioning surviving stream=true context',
+        requestBody: { model: 'reasoning', stream: true, reasoning_effort: 'medium' },
+        responseBody: {
+          error: { message: 'Model "reasoning": The \'reasoning_effort\' parameter is not supported when stream=true.' }
+        }
+      },
+      {
+        label: 'unprefixed rejection mentioning surviving stream=true context',
+        requestBody: { model: 'gpt-6-luna', stream: true, reasoning_effort: 'medium' },
+        responseBody: {
+          error: { message: "The 'reasoning_effort' parameter is not supported when stream=true." }
+        }
+      },
+      {
+        label: 'streaming relay envelope with embedded reasoning rejection',
+        requestBody: { model: 'gpt-6-luna', stream: true, reasoning_effort: 'medium' },
+        responseBody: {
+          error: { message: 'Error streaming response: {"error":{"message":"Invalid reasoning_effort"}}' }
+        }
+      },
+      {
+        label: 'FastAPI detail array blaming reasoning_effort',
+        requestBody: { model: 'reasoning', reasoning_effort: 'medium' },
+        responseBody: {
+          detail: [{ loc: ['body', 'reasoning_effort'], msg: 'Invalid reasoning_effort', input: 'medium' }]
+        }
+      },
+      {
+        label: 'gateway-relayed upstream JSON rejection inside error.message',
+        requestBody: { model: 'gpt-6-luna', reasoning_effort: 'medium' },
+        responseBody: {
+          error: {
+            message: `Error from provider(OpenAI,gpt-4o: 400): ${JSON.stringify(
+              {
+                error: {
+                  message: 'Unrecognized request argument supplied: reasoning_effort',
+                  type: 'invalid_request_error'
+                }
+              },
+              null,
+              2
+            )}`,
+            type: 'api_error',
+            code: 'provider_response_error'
+          }
+        }
+      },
+      {
+        label: 'Upstream error quoting a full diagnostic sentence with leading article',
+        requestBody: { model: 'gpt-6-luna', reasoning_effort: 'medium' },
+        responseBody: {
+          error: {
+            message: 'Upstream error: "The \'reasoning_effort\' parameter is not supported."'
+          }
+        }
+      },
+      {
+        label: 'Error prefix quoting a complete reasoning diagnostic',
+        requestBody: { model: 'gpt-6-luna', reasoning_effort: 'medium' },
+        responseBody: {
+          error: {
+            message: 'Error: "\'reasoning_effort\' parameter is not supported."'
+          }
+        }
+      },
+      {
+        label: 'OpenRouter envelope carrying upstream reasoning rejection in error.metadata.raw',
+        requestBody: { model: 'gpt-4o', reasoning_effort: 'medium' },
+        responseBody: {
+          error: {
+            message: 'Provider returned error',
+            code: 400,
+            metadata: {
+              raw: JSON.stringify({
+                error: {
+                  param: 'reasoning_effort',
+                  message: 'The reasoning_effort request parameter is not supported.'
+                }
+              }),
+              provider_name: 'OpenAI'
+            }
+          }
+        }
+      },
+      {
+        label: 'CCR-relayed OpenRouter envelope with upstream reasoning rejection in error.metadata.raw',
+        requestBody: { model: 'gpt-4o', reasoning_effort: 'medium' },
+        responseBody: {
+          error: {
+            message: `Error from provider(openrouter,gpt-4o: 400): ${JSON.stringify({
+              error: {
+                message: 'Provider returned error',
+                code: 400,
+                metadata: {
+                  raw: JSON.stringify({
+                    error: {
+                      param: 'reasoning_effort',
+                      message: 'The reasoning_effort request parameter is not supported.'
+                    }
+                  }),
+                  provider_name: 'OpenAI'
+                }
+              }
+            })}`
+          }
+        }
+      }
+    ])('still retries once without reasoning_effort for $label', async ({ requestBody, responseBody }) => {
+      const ok = jsonResponse(200, { choices: [] })
+      const baseFetch = vi.fn().mockResolvedValueOnce(jsonResponse(400, responseBody)).mockResolvedValueOnce(ok)
+      const expectedRetryBody = { ...requestBody } as Record<string, unknown>
+      delete expectedRetryBody.reasoning_effort
+
+      const result = await withReasoningParamFallback(baseFetch)('https://api.example.com/v1/chat/completions', {
+        method: 'POST',
+        body: JSON.stringify(requestBody)
+      })
+
+      expect(baseFetch).toHaveBeenCalledTimes(2)
+      expect(JSON.parse((baseFetch.mock.calls[1][1] as RequestInit).body as string)).toEqual(expectedRetryBody)
+      expect(result).toBe(ok)
+    })
+
+    it.each([
+      {
+        label: 'Responses instructions matching relayed explicit reasoning-error JSON',
+        url: 'https://api.example.com/v1/responses',
+        requestBody: {
+          model: 'gpt-4o',
+          input: [{ role: 'user', content: [{ type: 'input_text', text: 'Hi' }] }],
+          instructions:
+            '{"error":{"param":"reasoning_effort","message":"The reasoning_effort request parameter is not supported."}}',
+          reasoning: { effort: 'high' }
+        },
+        strippedKey: 'reasoning'
+      },
+      {
+        label: 'Responses string input matching relayed explicit reasoning-error JSON',
+        url: 'https://api.example.com/v1/responses',
+        requestBody: {
+          model: 'gpt-4o',
+          input:
+            '{"error":{"param":"reasoning_effort","message":"The reasoning_effort request parameter is not supported."}}',
+          reasoning: { effort: 'high' }
+        },
+        strippedKey: 'reasoning'
+      },
+      {
+        label: 'prompt field matching relayed explicit reasoning-error JSON',
+        url: 'https://api.example.com/v1/chat/completions',
+        requestBody: {
+          model: 'gpt-4o',
+          prompt:
+            '{"error":{"param":"reasoning_effort","message":"The reasoning_effort request parameter is not supported."}}',
+          reasoning_effort: 'high'
+        },
+        strippedKey: 'reasoning_effort'
+      },
+      {
+        label: 'nested message content matching relayed explicit reasoning-error JSON',
+        url: 'https://api.example.com/v1/chat/completions',
+        requestBody: {
+          model: 'gpt-4o',
+          extra_body: {
+            messages: [
+              {
+                role: 'user',
+                content:
+                  '{"error":{"param":"reasoning_effort","message":"The reasoning_effort request parameter is not supported."}}'
+              }
+            ]
+          },
+          reasoning_effort: 'high'
+        },
+        strippedKey: 'reasoning_effort'
+      }
+    ])(
+      'retries when free-form content coincides with relayed reasoning JSON: $label',
+      async ({ url, requestBody, strippedKey }) => {
+        const ok = jsonResponse(200, { ok: true })
+        const relayedError =
+          '{"error":{"param":"reasoning_effort","message":"The reasoning_effort request parameter is not supported."}}'
+        const baseFetch = vi
+          .fn()
+          .mockResolvedValueOnce(
+            jsonResponse(400, {
+              error: {
+                message: `Error from provider(OpenAI,gpt-4o: 400): ${relayedError}`
+              }
+            })
+          )
+          .mockResolvedValueOnce(ok)
+        const expectedRetryBody = { ...requestBody } as Record<string, unknown>
+        delete expectedRetryBody[strippedKey]
+
+        const result = await withReasoningParamFallback(baseFetch)(url, {
+          method: 'POST',
+          body: JSON.stringify(requestBody)
+        })
+
+        expect(baseFetch).toHaveBeenCalledTimes(2)
+        expect(JSON.parse((baseFetch.mock.calls[1][1] as RequestInit).body as string)).toEqual(expectedRetryBody)
+        expect(result).toBe(ok)
+      }
+    )
+  })
 })
