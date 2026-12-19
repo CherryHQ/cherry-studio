@@ -6,7 +6,7 @@ import type { NotesSortType, NotesTreeNode } from '@renderer/types/note'
 import { getFileDirectory } from '@renderer/utils/file'
 import { joinPath } from '@renderer/utils/path'
 import { AbsoluteFilePathSchema } from '@shared/types/file'
-import type { TreeDirRoot, TreeNode } from '@shared/utils/file'
+import { sanitizeFilename, type TreeDirRoot, type TreeNode } from '@shared/utils/file'
 import {
   decodeMarkdownNote,
   isMarkdownNote,
@@ -115,26 +115,62 @@ export async function addDirInDirectory(name: string, directory: string): Promis
   return { path: fullPath, name: safeName }
 }
 
+export interface AddNoteOptions {
+  /**
+   * When the title is taken and the note already stored under that title has
+   * exactly the same content, return it instead of writing a suffixed copy.
+   * Callers that export generated content (a reply, a translation) use this so
+   * saving twice does not leave two indistinguishable notes behind. Empty
+   * content never matches, which keeps "New note" creating fresh files.
+   */
+  reuseIdentical?: boolean
+}
+
 export async function addNote(
   name: string,
   content: string = '',
-  parentPath: string
+  parentPath: string,
+  options?: AddNoteOptions
 ): Promise<{ path: string; name: string }> {
   const resolved = await resolveNotesPath(parentPath)
-  return addNoteInDirectory(name, content, resolved.path)
+  return addNoteInDirectory(name, content, resolved.path, options)
+}
+
+async function findIdenticalNote(
+  basePath: string,
+  title: string,
+  content: string
+): Promise<{ path: string; name: string } | null> {
+  // The writer stores the sanitised name (invalid characters replaced), so the
+  // comparison has to look at the same file the first save produced.
+  const noteName = sanitizeFilename(title)
+  const notePath = joinPath(basePath, `${noteName}${MARKDOWN_EXT}`)
+  try {
+    const existing = await ipcApi.request('file.read_text', { path: AbsoluteFilePathSchema.parse(notePath) })
+    return existing === content ? { path: notePath, name: noteName } : null
+  } catch (error) {
+    logger.warn(`Could not compare an existing note before saving: ${notePath}`, error as Error)
+    return null
+  }
 }
 
 export async function addNoteInDirectory(
   name: string,
   content: string,
-  directory: string
+  directory: string,
+  options: AddNoteOptions = {}
 ): Promise<{ path: string; name: string }> {
   const basePath = normalizeDirectoryPath(directory)
   if (!basePath) {
     throw new Error('Target notes directory is required')
   }
   const title = stripMarkdownExt(name) || name
-  let { safeName } = await window.api.file.checkFileName(basePath, title, true)
+  const { safeName: checkedName, exists } = await window.api.file.checkFileName(basePath, title, true)
+  let safeName = checkedName
+  if (options.reuseIdentical && exists && content.trim()) {
+    const identical = await findIdenticalNote(basePath, title, content)
+    if (identical) return identical
+  }
   // Notes hides dotfiles. Check the visible name for collisions before writing it.
   if (safeName.startsWith('.')) {
     safeName = (await window.api.file.checkFileName(basePath, `_${safeName}`, true)).safeName
