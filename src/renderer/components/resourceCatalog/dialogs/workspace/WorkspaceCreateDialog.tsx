@@ -114,6 +114,7 @@ export function WorkspaceCreateDialog({
 
   const initGitSwitchId = useId()
   const [contentEl, setContentEl] = useState<HTMLDivElement | null>(null)
+  const [visitedSources, setVisitedSources] = useState<ReadonlySet<string>>(() => new Set())
   const [openSeq, setOpenSeq] = useState(0)
   const [activeSourceKey, setActiveSourceKey] = useState<string>(HOST_LOCAL_SOURCE_KEY)
   const [name, setName] = useState('')
@@ -209,6 +210,7 @@ export function WorkspaceCreateDialog({
         emptyDefaultsLoadedForOpenSeqRef.current = null
       }
     } else if (!open && prevOpenRef.current) {
+      setVisitedSources(new Set())
       abortControllerRef.current?.abort()
       abortControllerRef.current = null
       setActiveSourceKey(HOST_LOCAL_SOURCE_KEY)
@@ -317,13 +319,7 @@ export function WorkspaceCreateDialog({
   }, [activeSuggestedIcon, suppressEmptySuggestedSync])
 
   const handlePluginDraftChange = useCallback((sourceKey: string, draft: AgentWorkspaceSourceDraft) => {
-    setPluginDrafts((prev) => ({
-      ...prev,
-      [sourceKey]: {
-        ...draft,
-        formState: draft.formState === undefined ? prev[sourceKey]?.formState : draft.formState
-      }
-    }))
+    setPluginDrafts((prev) => ({ ...prev, [sourceKey]: draft }))
     if (sourceKey === activeSourceKeyRef.current) {
       setErrorMsg(null)
     }
@@ -600,6 +596,10 @@ export function WorkspaceCreateDialog({
           value={activeSourceKey}
           onValueChange={(nextKey) => {
             if (submitting) return
+            // Keep the outgoing plugin mounted without starting sources the user hasn't opened.
+            if (activePluginEntry && !visitedSources.has(activeSourceKey)) {
+              setVisitedSources(new Set(visitedSources).add(activeSourceKey))
+            }
             setActiveSourceKey(nextKey)
             setErrorMsg(null)
           }}
@@ -784,17 +784,20 @@ export function WorkspaceCreateDialog({
             {pluginSources.map((entry) => {
               const sourceKey = `${entry.pluginId}:${entry.contribution.id}`
               const Component = entry.contribution.component
-              const savedFormState = pluginDrafts[sourceKey]?.formState
-              const editFormState = initialDraft?.sourceKey === sourceKey ? initialDraft.sourceFormState : undefined
               return (
-                <TabsContent key={sourceKey} value={sourceKey} className="m-0">
+                <TabsContent
+                  key={sourceKey}
+                  value={sourceKey}
+                  forceMount={visitedSources.has(sourceKey) ? true : undefined}
+                  hidden={activeSourceKey !== sourceKey}
+                  className="m-0">
                   <ErrorBoundary key={`${sourceKey}:${openSeq}`}>
                     <PluginScopeProvider pluginId={entry.pluginId}>
                       <PluginWorkspaceSourceBridge
                         sourceKey={sourceKey}
                         Component={Component}
                         disabled={submitting}
-                        initialState={savedFormState === undefined ? editFormState : savedFormState}
+                        initialState={initialDraft?.sourceKey === sourceKey ? initialDraft.sourceFormState : undefined}
                         onDraftChange={handlePluginDraftChange}
                       />
                     </PluginScopeProvider>
@@ -844,11 +847,9 @@ function PluginWorkspaceSourceBridge({
   readonly initialState?: unknown
   readonly onDraftChange: (sourceKey: string, draft: AgentWorkspaceSourceDraft) => void
 }) {
-  // Keep the mount's initial state stable while the source reports edits.
-  const [initialFormState] = useState(() => initialState)
   const handleDraft = useCallback(
     (draft: AgentWorkspaceSourceDraft) => onDraftChange(sourceKey, draft),
     [onDraftChange, sourceKey]
   )
-  return <Component disabled={disabled} initialState={initialFormState} onDraftChange={handleDraft} />
+  return <Component disabled={disabled} initialState={initialState} onDraftChange={handleDraft} />
 }
