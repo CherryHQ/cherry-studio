@@ -317,7 +317,13 @@ export function WorkspaceCreateDialog({
   }, [activeSuggestedIcon, suppressEmptySuggestedSync])
 
   const handlePluginDraftChange = useCallback((sourceKey: string, draft: AgentWorkspaceSourceDraft) => {
-    setPluginDrafts((prev) => ({ ...prev, [sourceKey]: draft }))
+    setPluginDrafts((prev) => ({
+      ...prev,
+      [sourceKey]: {
+        ...draft,
+        formState: draft.formState === undefined ? prev[sourceKey]?.formState : draft.formState
+      }
+    }))
     if (sourceKey === activeSourceKeyRef.current) {
       setErrorMsg(null)
     }
@@ -778,7 +784,7 @@ export function WorkspaceCreateDialog({
             {pluginSources.map((entry) => {
               const sourceKey = `${entry.pluginId}:${entry.contribution.id}`
               const Component = entry.contribution.component
-              const savedDraft = pluginDrafts[sourceKey]
+              const savedFormState = pluginDrafts[sourceKey]?.formState
               const editFormState = initialDraft?.sourceKey === sourceKey ? initialDraft.sourceFormState : undefined
               return (
                 <TabsContent key={sourceKey} value={sourceKey} className="m-0">
@@ -788,7 +794,7 @@ export function WorkspaceCreateDialog({
                         sourceKey={sourceKey}
                         Component={Component}
                         disabled={submitting}
-                        initialState={savedDraft ? savedDraft.formState : editFormState}
+                        initialState={savedFormState === undefined ? editFormState : savedFormState}
                         onDraftChange={handlePluginDraftChange}
                       />
                     </PluginScopeProvider>
