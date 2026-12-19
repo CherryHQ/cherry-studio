@@ -6091,6 +6091,7 @@
   "settings.mcp.events.detail.scope_agent": "Standing trigger",
   "settings.mcp.events.pause": "Pause",
   "settings.mcp.events.resume": "Resume",
+  "settings.mcp.events.resume_expired": "This event trigger has expired and cannot be resumed.",
   "settings.mcp.events.resume_failed": "Failed to resume event trigger.",
   "settings.mcp.events.resume_failed_check_server": "Could not resume trigger. Make sure MCP server \"{{serverName}}\" is enabled and available.",
   "settings.mcp.events.resume_server_disabled": "Enable MCP server \"{{serverName}}\" before resuming this trigger.",

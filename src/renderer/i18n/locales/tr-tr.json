@@ -6091,6 +6091,7 @@
   "settings.mcp.events.detail.scope_agent": "Kalıcı tetikleyici",
   "settings.mcp.events.pause": "Duraklat",
   "settings.mcp.events.resume": "Sürdür",
+  "settings.mcp.events.resume_expired": "Bu olay tetikleyicisinin süresi doldu ve tetikleyici sürdürülemiyor.",
   "settings.mcp.events.resume_failed": "Olay tetikleyicisi sürdürülemedi.",
   "settings.mcp.events.resume_failed_check_server": "Tetikleyici sürdürülemedi. “{{serverName}}” MCP sunucusunun etkin ve kullanılabilir olduğundan emin olun.",
   "settings.mcp.events.resume_server_disabled": "Bu tetikleyiciyi sürdürmeden önce “{{serverName}}” MCP sunucusunu etkinleştirin.",

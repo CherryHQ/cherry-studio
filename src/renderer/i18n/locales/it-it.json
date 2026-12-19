@@ -6091,6 +6091,7 @@
   "settings.mcp.events.detail.scope_agent": "Trigger permanente",
   "settings.mcp.events.pause": "Sospendi",
   "settings.mcp.events.resume": "Riprendi",
+  "settings.mcp.events.resume_expired": "Questo trigger di eventi è scaduto e non può essere ripreso.",
   "settings.mcp.events.resume_failed": "Impossibile riprendere il trigger di eventi.",
   "settings.mcp.events.resume_failed_check_server": "Impossibile riprendere il trigger. Verifica che il server MCP «{{serverName}}» sia abilitato e disponibile.",
   "settings.mcp.events.resume_server_disabled": "Abilita il server MCP «{{serverName}}» prima di riprendere questo trigger.",

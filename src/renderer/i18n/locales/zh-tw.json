@@ -6091,6 +6091,7 @@
   "settings.mcp.events.detail.scope_agent": "常駐觸發器",
   "settings.mcp.events.pause": "暫停",
   "settings.mcp.events.resume": "恢復",
+  "settings.mcp.events.resume_expired": "此事件觸發器已過期，無法恢復。",
   "settings.mcp.events.resume_failed": "無法恢復事件觸發器。",
   "settings.mcp.events.resume_failed_check_server": "無法恢復觸發器，請確認 MCP 伺服器「{{serverName}}」已啟用且可用。",
   "settings.mcp.events.resume_server_disabled": "恢復此觸發器前，請先啟用 MCP 伺服器「{{serverName}}」。",

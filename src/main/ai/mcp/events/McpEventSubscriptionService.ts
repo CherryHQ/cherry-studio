@@ -442,6 +442,7 @@ export class McpEventSubscriptionService extends BaseService {
   public resumeSubscription(subscriptionId: string): boolean {
     const current = this.findRecord(subscriptionId)
     if (!current || current.status === 'completed') return false
+    if (current.expiresAt !== null && current.expiresAt <= Date.now()) return false
     const identity = this.resolveServerIdentity(current.serverId)
     if (!identity || !identity.isActive) return false
 
@@ -452,6 +453,10 @@ export class McpEventSubscriptionService extends BaseService {
       const tmpl = readMcpEventScheduleTemplate(schedule.jobInputTemplate)
       if (!tmpl) return null
       const meta = readMcpEventScheduleMetadata(schedule)
+      if (meta.status === 'completed') return null
+      const config = parseMcpEventTriggerConfig(schedule.trigger)
+      if (!config) return null
+      if (config.expiresAt !== null && config.expiresAt !== undefined && config.expiresAt <= Date.now()) return null
       const nextMeta: McpEventScheduleMetadata = {
         ...meta,
         status: 'active',

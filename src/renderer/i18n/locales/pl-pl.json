@@ -6191,6 +6191,7 @@
   "settings.mcp.events.detail.scope_agent": "Stały wyzwalacz",
   "settings.mcp.events.pause": "Wstrzymaj",
   "settings.mcp.events.resume": "Wznów",
+  "settings.mcp.events.resume_expired": "Ten wyzwalacz zdarzeń wygasł i nie można go wznowić.",
   "settings.mcp.events.resume_failed": "Nie udało się wznowić wyzwalacza zdarzeń.",
   "settings.mcp.events.resume_failed_check_server": "Nie udało się wznowić wyzwalacza. Sprawdź, czy serwer MCP „{{serverName}}” jest włączony i dostępny.",
   "settings.mcp.events.resume_server_disabled": "Przed wznowieniem tego wyzwalacza włącz serwer MCP „{{serverName}}”.",

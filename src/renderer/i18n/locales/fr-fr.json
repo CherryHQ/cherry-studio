@@ -6091,6 +6091,7 @@
   "settings.mcp.events.detail.scope_agent": "Déclencheur permanent",
   "settings.mcp.events.pause": "Suspendre",
   "settings.mcp.events.resume": "Reprendre",
+  "settings.mcp.events.resume_expired": "Ce déclencheur d’événements a expiré et ne peut pas être relancé.",
   "settings.mcp.events.resume_failed": "Impossible de relancer le déclencheur d’événements.",
   "settings.mcp.events.resume_failed_check_server": "Impossible de relancer le déclencheur. Vérifiez que le serveur MCP « {{serverName}} » est activé et disponible.",
   "settings.mcp.events.resume_server_disabled": "Activez le serveur MCP « {{serverName}} » avant de relancer ce déclencheur.",

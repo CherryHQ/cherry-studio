@@ -6091,6 +6091,7 @@
   "settings.mcp.events.detail.scope_agent": "Disparador permanente",
   "settings.mcp.events.pause": "Pausar",
   "settings.mcp.events.resume": "Reanudar",
+  "settings.mcp.events.resume_expired": "Este activador de eventos ha caducado y no se puede reanudar.",
   "settings.mcp.events.resume_failed": "No se pudo reanudar el activador de eventos.",
   "settings.mcp.events.resume_failed_check_server": "No se pudo reanudar el activador. Comprueba que el servidor MCP «{{serverName}}» esté habilitado y disponible.",
   "settings.mcp.events.resume_server_disabled": "Habilita el servidor MCP «{{serverName}}» antes de reanudar este activador.",

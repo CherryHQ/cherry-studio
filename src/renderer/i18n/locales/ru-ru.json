@@ -6191,6 +6191,7 @@
   "settings.mcp.events.detail.scope_agent": "Постоянный триггер",
   "settings.mcp.events.pause": "Пауза",
   "settings.mcp.events.resume": "Возобновить",
+  "settings.mcp.events.resume_expired": "Срок действия этого триггера событий истёк. Возобновить его работу невозможно.",
   "settings.mcp.events.resume_failed": "Не удалось возобновить работу триггера событий.",
   "settings.mcp.events.resume_failed_check_server": "Не удалось возобновить работу триггера. Убедитесь, что сервер MCP «{{serverName}}» включён и доступен.",
   "settings.mcp.events.resume_server_disabled": "Чтобы возобновить работу триггера, сначала включите сервер MCP «{{serverName}}».",

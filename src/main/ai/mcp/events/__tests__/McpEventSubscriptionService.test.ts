@@ -298,6 +298,70 @@ describe('McpEventSubscriptionService', () => {
     expect(h.deliveries[1].content).toContain('count=1')
   })
 
+  async function setupPausedTtl() {
+    const listeners = new Set<(payload: { target: string }) => void>()
+    const source = internalEventRegistry.registerEventSource(
+      { name: 'test.demand_source', delivery: ['push'] },
+      {
+        activate: (_, emit) => {
+          listeners.add(emit)
+          return {
+            dispose: () => {
+              listeners.delete(emit)
+            }
+          }
+        }
+      }
+    )
+    onTestFinished(() => source.dispose())
+    const h = setupHarness()
+    await h.start()
+    vi.useFakeTimers()
+    onTestFinished(() => {
+      vi.useRealTimers()
+    })
+    const sub = await h.service.createSubscription({
+      scope: 'session',
+      agentId: 'agent-1',
+      sessionId: 'sess-1',
+      serverId: CHERRY_INTERNAL_EVENTS_SERVER_ID,
+      eventName: 'test.demand_source',
+      lifecycle: 'ttl',
+      ttlMs: 1000,
+      debounceMs: 200,
+      instruction: 'Watch'
+    })
+    expect(listeners.size).toBe(1)
+    expect(h.service.pauseSubscription(sub.id)).toBe(true)
+    expect(listeners.size).toBe(0)
+    const read = () => dbh.db.select().from(jobScheduleTable).where(eq(jobScheduleTable.id, sub.id)).get()
+    return { ...h, sub, listeners, read }
+  }
+
+  it('refuses resume at the TTL deadline without changing the paused schedule or restarting the listener', async () => {
+    const { service, sub, listeners, read, deliveries } = await setupPausedTtl()
+    const paused = read()
+    expect(paused).toMatchObject({ enabled: false, metadata: { status: 'paused' } })
+    await vi.advanceTimersByTimeAsync(1000)
+    expect.soft(service.resumeSubscription(sub.id)).toBe(false)
+    expect(read()).toEqual(paused)
+    expect(listeners.size).toBe(0)
+    expect(deliveries).toHaveLength(0)
+  })
+
+  it('resumes delivery before expiry and stops listening at the original TTL deadline', async () => {
+    const { service, sub, listeners, read, deliveries } = await setupPausedTtl()
+    await vi.advanceTimersByTimeAsync(500)
+    expect(service.resumeSubscription(sub.id)).toBe(true)
+    expect(read()).toMatchObject({ enabled: true, metadata: { status: 'active' } })
+    for (const emit of listeners) emit({ target: 'resumed-event' })
+    await vi.advanceTimersByTimeAsync(200)
+    expect(deliveries[0]?.content).toContain('resumed-event')
+    await vi.advanceTimersByTimeAsync(300)
+    expect(read()).toMatchObject({ enabled: false, metadata: { status: 'completed' } })
+    expect(listeners.size).toBe(0)
+  })
+
   it('opens circuit breaker after 15 consecutive unattended fires and resets on resume', async () => {
     const h = setupHarness()
     await h.start()
