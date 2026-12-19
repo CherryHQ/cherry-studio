@@ -193,14 +193,14 @@
   /* The tab scoop and the frame corner share the space to the left of the first tab. */
   [data-connected-tabs]
     [data-ui~='app.tab-bar']:has(
-      > :nth-child(1 of :not(.shell-tab-bar-drag-region)) .shell-tab:first-child[data-active='true']
+      > :nth-child(1 of :not(.shell-tab-bar-drag-region)) .shell-tab[data-leading-tab][data-active='true']
     ) {
     &,
     & + .shell-content-area {
       --shell-tab-leading-corner: min(12px, calc(var(--shell-tab-leading-inset, 0px) / 2));
     }
 
-    .shell-tab:first-child::before {
+    .shell-tab[data-leading-tab]::before {
       width: var(--shell-tab-leading-corner);
       height: var(--shell-tab-leading-corner);
       border-top-width: min(0.5px, var(--shell-tab-leading-corner));

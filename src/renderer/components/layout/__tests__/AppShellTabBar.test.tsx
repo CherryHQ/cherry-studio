@@ -7,7 +7,9 @@ import type { ComponentProps, ReactNode } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type * as UI from '@cherrystudio/ui'
+import { CommandMenuPresentationModeContext } from '@renderer/hooks/command'
 import { useTabsContext } from '@renderer/hooks/tab'
+import type { MenuPresentationMode } from '@shared/types/command'
 
 import { TabsProvider } from '../TabsProvider'
 
@@ -15,6 +17,7 @@ const mocks = vi.hoisted(() => ({
   emitResourceListReveal: vi.fn(),
   ipcRequest: vi.fn<(...args: unknown[]) => Promise<void>>().mockResolvedValue(undefined),
   macTransparentState: { value: false },
+  realMenuMode: undefined as MenuPresentationMode | undefined,
   platformState: { isMac: false, isWin: false },
   showSearchPopup: vi.fn()
 }))
@@ -37,7 +40,7 @@ vi.mock('@renderer/services/resourceListRevealEvents', () => ({
 }))
 
 vi.mock('@cherrystudio/ui', async (importOriginal) => ({
-  Kbd: (await importOriginal<typeof UI>()).Kbd,
+  ...(await importOriginal<typeof UI>()),
   Button: ({ children, variant, ...props }: React.ComponentProps<'button'> & { variant?: string }) => {
     void variant
     return (
@@ -45,8 +48,7 @@ vi.mock('@cherrystudio/ui', async (importOriginal) => ({
         {children}
       </button>
     )
-  },
-  Tooltip: ({ children }: { children: ReactNode }) => <>{children}</>
+  }
 }))
 
 vi.mock('@renderer/hooks/useMacTransparentWindow', () => ({
@@ -116,31 +118,37 @@ vi.mock('react-i18next', () => ({
 // "move to first" action is directly clickable without driving the real menu.
 // The open/close toggles let tests drive onOpenChange the way both the cherry
 // and native menu paths do at runtime.
-vi.mock('@renderer/components/command', () => ({
-  CommandContextMenu: ({
-    children,
-    contributions,
-    onOpenChange
-  }: {
-    children: ReactNode
-    contributions?: Array<{ type: string; id?: string; label?: string; run?: () => void }>
-    onOpenChange?: (open: boolean) => void
-  }) => (
-    <div>
-      {children}
-      <button type="button" data-testid="menu-set-open" onClick={() => onOpenChange?.(true)} />
-      <button type="button" data-testid="menu-set-closed" onClick={() => onOpenChange?.(false)} />
-      {contributions
-        ?.filter((item) => item.type === 'command')
-        .map((item) => (
-          <button key={item.id} type="button" data-testid={`menu-${item.id}`} onClick={item.run}>
-            {item.label}
-          </button>
-        ))}
-    </div>
-  ),
-  CommandTooltip: ({ children }: { children: React.ReactNode }) => <>{children}</>
-}))
+vi.mock('@renderer/components/command', async () => {
+  const { CommandContextMenu } = await import('@renderer/components/command/CommandMenus')
+  return {
+    CommandContextMenu: (props: ComponentProps<typeof CommandContextMenu>) => {
+      if (mocks.realMenuMode) {
+        return (
+          <CommandMenuPresentationModeContext value={mocks.realMenuMode}>
+            <CommandContextMenu {...props} />
+          </CommandMenuPresentationModeContext>
+        )
+      }
+
+      const { children, contributions, onOpenChange } = props
+      return (
+        <div>
+          {children}
+          <button type="button" data-testid="menu-set-open" onClick={() => onOpenChange?.(true)} />
+          <button type="button" data-testid="menu-set-closed" onClick={() => onOpenChange?.(false)} />
+          {contributions
+            ?.filter((item) => item.type === 'command' && 'run' in item)
+            .map((item) => (
+              <button key={item.id} type="button" data-testid={`menu-${item.id}`} onClick={item.run}>
+                {item.label}
+              </button>
+            ))}
+        </div>
+      )
+    },
+    CommandTooltip: ({ children }: { children: ReactNode }) => <>{children}</>
+  }
+})
 
 import type { Tab } from '@shared/data/cache/cacheValueTypes'
 
@@ -193,6 +201,7 @@ afterEach(() => {
   MockUseCacheUtils.resetMocks()
   vi.clearAllMocks()
   mocks.macTransparentState.value = false
+  mocks.realMenuMode = undefined
   mocks.platformState.isMac = false
   mocks.platformState.isWin = false
   Reflect.deleteProperty(navigator, 'windowControlsOverlay')
@@ -416,6 +425,40 @@ describe('AppShellTabBar', () => {
     expect(screen.getByRole('banner').querySelector('.shell-tab[data-active="true"]')).toBe(
       screen.getByRole('button', { name: 'Chat' })
     )
+  })
+
+  it.each(['cherry', 'native'] as const)(
+    'keeps Connected pinned tabs in the flex layout with %s menus',
+    async (mode) => {
+      mocks.realMenuMode = mode
+      renderTabBar({
+        tabs: [createTab('home', { isPinned: true }), createTab('p', { isPinned: true }), createTab('a')],
+        activeTabId: 'p',
+        isTabStyleConnected: true
+      })
+
+      const activeTab = screen.getByRole('button', { name: 'P' })
+      // A box between the group and the tab would center the taller active tab above the pane.
+      const flexItemSelector =
+        mode === 'native' ? '.shell-pinned-tabs > .contents > button' : '.shell-pinned-tabs > button'
+      expect(activeTab.matches(flexItemSelector)).toBe(true)
+      await userEvent.setup().hover(activeTab)
+      expect(await screen.findByRole('tooltip')).toHaveTextContent('P')
+    }
+  )
+
+  it.each([true, false])('marks only the first tab for the leading corner with pinned tabs %s', (isPinned) => {
+    mocks.platformState.isMac = true
+    mocks.realMenuMode = 'native'
+    renderTabBar({
+      tabs: [createTab('home', { isPinned }), createTab('p', { isPinned }), createTab('a')],
+      activeTabId: 'p',
+      isFullscreen: true,
+      isTabStyleConnected: true
+    })
+
+    const markedTabs = screen.getByRole('banner').querySelectorAll('.shell-tab[data-leading-tab]')
+    expect([...markedTabs]).toEqual([screen.getByRole('button', { name: 'Chat' })])
   })
 
   it.each(['p', 'a'])('keeps the divider between pinned and regular tabs visible when %s is active', (activeTabId) => {
