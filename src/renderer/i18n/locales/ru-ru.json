@@ -6168,6 +6168,7 @@
   "settings.mcp.argsTooltip": "Каждый аргумент с новой строки",
   "settings.mcp.baseUrlTooltip": "Адрес удаленного URL",
   "settings.mcp.builtinServers": "Встроенные серверы",
+  "settings.mcp.builtinServersDescriptions.apple_calendar": "Чтение и управление событиями в приложении «Календарь» на Mac, включая учетные записи iCloud, Google и Exchange. Требуется доступ к календарю.",
   "settings.mcp.builtinServersDescriptions.brave_search": "реализация сервера MCP с интеграцией API поиска Brave, обеспечивающая функции веб-поиска и локального поиска. Требуется настройка переменной среды BRAVE_API_KEY",
   "settings.mcp.builtinServersDescriptions.browser": "Просматривайте снимки страниц, нажимайте элементы и вводите текст, переключайте вкладки и управляйте диалогами. По умолчанию работает в фоновом режиме.",
   "settings.mcp.builtinServersDescriptions.didi_mcp": "Сервер DiDi MCP, предоставляющий услуги такси, включая поиск на карте, оценку стоимости, управление заказами и отслеживание водителей. Доступен только в материковом Китае. Требует настройки переменной окружения DIDI_API_KEY",

@@ -158,6 +158,25 @@ describe('mcp-launch-commands', () => {
     })
   })
 
+  it('checks the bundled helper a built-in row launches instead of its stored placeholder', async () => {
+    mcpServers.list.mockReturnValue({
+      items: [
+        server('calendar', {
+          name: '@cherry/apple-calendar',
+          installSource: 'builtin',
+          command: 'cherry-apple-calendar'
+        })
+      ]
+    })
+
+    await expect(mcpLaunchCommands.run(ctx)).resolves.toEqual({ status: 'pass' })
+    expect(launch.resolveStdioLaunch).toHaveBeenCalledWith(
+      expect.objectContaining({
+        server: expect.objectContaining({ command: expect.stringContaining('apple_calendar') })
+      })
+    )
+  })
+
   it('keeps a genuinely missing non-runner command user-fixable without query errors', async () => {
     mcpServers.list.mockReturnValue({ items: [server('missing', { command: 'missing-tool' })] })
     launch.resolveStdioLaunch.mockResolvedValue({

@@ -1,6 +1,7 @@
 import {
   BookOpen,
   BrainCircuit,
+  CalendarDays,
   Car,
   CodeXml,
   Database,
@@ -73,7 +74,8 @@ const builtinMcpIcons: Partial<Record<McpServerPreset['name'], LucideIcon>> = {
   [BuiltinMcpServerNames.difyKnowledge]: BookOpen,
   [BuiltinMcpServerNames.python]: CodeXml,
   [BuiltinMcpServerNames.didiMcp]: Car,
-  [BuiltinMcpServerNames.nowledgeMem]: Database
+  [BuiltinMcpServerNames.nowledgeMem]: Database,
+  [BuiltinMcpServerNames.appleCalendar]: CalendarDays
 }
 
 const builtinMcpBrandAssets: Partial<Record<McpServerPreset['name'], string>> = {

@@ -1,0 +1,17 @@
+{
+  "name": "@cherrystudio/apple-calendar",
+  "version": "0.0.1",
+  "private": true,
+  "scripts": {
+    "build:native": "node scripts/build-native.cjs",
+    "prepare:native": "node scripts/prepare-native.cjs",
+    "test": "vitest run",
+    "test:native": "swift test --package-path native",
+    "typecheck": "pnpm --workspace-root exec tsrs --noEmit -p native/apple-calendar/tsconfig.json"
+  },
+  "devDependencies": {
+    "@types/node": "^24.10.4",
+    "typescript": "7.1.1-rc",
+    "vitest": "^5.1.2"
+  }
+}

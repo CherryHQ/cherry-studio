@@ -96,6 +96,13 @@ describe('MCP export transfer', () => {
     expect(message).not.toContain('not a builtin MCP server')
   })
 
+  it('rejects @cherry/apple-calendar as an in-memory implementation', () => {
+    const name = '@cherry/apple-calendar'
+    const result = safeValidateMcpConfig({ mcpServers: { [name]: { name, type: 'inMemory' } } })
+    expect(result.success).toBe(false)
+    expect(result.error?.issues[0].message).toContain('only supports the stdio transport type')
+  })
+
   it('preserves importable configuration and credentials without leaking database or trust fields', () => {
     const content = serializeMcpServersForExport([
       server(' 本地工具 ', {

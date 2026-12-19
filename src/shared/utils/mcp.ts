@@ -22,6 +22,7 @@ export const BuiltinMcpServerNames = {
   didiMcp: '@cherry/didi-mcp',
   browser: '@cherry/browser',
   nowledgeMem: '@cherry/nowledge-mem',
+  appleCalendar: '@cherry/apple-calendar',
   hub: '@cherry/hub'
 } as const
 
@@ -34,7 +35,12 @@ export const isBuiltinMcpServerName = (name: string): name is BuiltinMcpServerNa
 }
 
 export const isInMemoryBuiltinMcpServerName = (name: string): name is BuiltinMcpServerName => {
-  return isBuiltinMcpServerName(name) && name !== BuiltinMcpServerNames.kling && name !== BuiltinMcpServerNames.klingCn
+  return (
+    isBuiltinMcpServerName(name) &&
+    name !== BuiltinMcpServerNames.kling &&
+    name !== BuiltinMcpServerNames.klingCn &&
+    name !== BuiltinMcpServerNames.appleCalendar
+  )
 }
 
 export type BuiltinMcpServer = McpServer & {

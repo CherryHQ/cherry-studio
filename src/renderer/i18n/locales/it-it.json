@@ -6068,6 +6068,7 @@
   "settings.mcp.argsTooltip": "Un argomento per riga",
   "settings.mcp.baseUrlTooltip": "URL di base del server remoto",
   "settings.mcp.builtinServers": "Server integrati",
+  "settings.mcp.builtinServersDescriptions.apple_calendar": "Legge e gestisce gli eventi dell’app Calendario del Mac, inclusi gli account iCloud, Google ed Exchange. Richiede l’accesso al calendario.",
   "settings.mcp.builtinServersDescriptions.brave_search": "Un server MCP che integra l'API di Brave Search e offre funzioni di ricerca web e locale. Richiede la configurazione della variabile d'ambiente BRAVE_API_KEY",
   "settings.mcp.builtinServersDescriptions.browser": "Esplora pagine tramite istantanee, fai clic e digita negli elementi, naviga tra le schede e gestisci le finestre di dialogo. Viene eseguito in background per impostazione predefinita.",
   "settings.mcp.builtinServersDescriptions.didi_mcp": "Server MCP di DiDi che offre servizi di trasporto con conducente, tra cui ricerca su mappa, stima dei prezzi, gestione degli ordini e monitoraggio del conducente. Disponibile solo nella Cina continentale. Richiede la configurazione della variabile d'ambiente DIDI_API_KEY",
