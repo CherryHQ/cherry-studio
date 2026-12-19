@@ -198,6 +198,14 @@ export default function LaunchpadPage() {
     },
     [pinned, t, setPinned, miniAppFavoriteIdSet]
   )
+  // A hidden Activity keeps refs but may miss the drag-end callback.
+  useEffect(() => {
+    return () => {
+      draggedItemIdRef.current = null
+      suppressClickUntilRef.current = 0
+    }
+  }, [])
+
   const handleSortableDragStart = useCallback((event: { activeId: string | number }) => {
     draggedItemIdRef.current = String(event.activeId)
     suppressClickUntilRef.current = Infinity

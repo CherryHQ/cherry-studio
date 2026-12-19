@@ -59,7 +59,7 @@ describe('DragDropRoot', () => {
     expect(onDragStart).toHaveBeenCalledExactlyOnceWith({ activeId: 'a' })
   })
 
-  it('activates a button handle with Enter only outside a keyboard drag', async () => {
+  function renderHandles() {
     const onClick = vi.fn()
     const onDragStart = vi.fn()
     const onDragEnd = vi.fn()
@@ -84,6 +84,39 @@ describe('DragDropRoot', () => {
     )
 
     const button = screen.getByRole('button', { name: 'Open b' })
+    return { user, button, onClick, onDragStart, onDragEnd }
+  }
+
+  it('restores Enter across the document after a resize ends a keyboard drag', async () => {
+    const { user, button, onClick, onDragEnd } = renderHandles()
+    const onOtherClick = vi.fn()
+    render(
+      <button type="button" onClick={onOtherClick}>
+        Other
+      </button>
+    )
+    button.focus()
+    await user.keyboard('[Space]')
+    await waitFor(() => expect(button).toHaveAttribute('aria-grabbed', 'true'))
+    act(() => {
+      window.dispatchEvent(new Event('resize'))
+    })
+    await waitFor(() => expect(onDragEnd).toHaveBeenCalledOnce())
+    await waitFor(() => expect(button).toHaveAttribute('aria-grabbed', 'false'))
+
+    screen.getByRole('button', { name: 'Other' }).focus()
+    await user.keyboard('{Enter}')
+    expect.soft(onOtherClick).toHaveBeenCalledOnce()
+    button.focus()
+    await user.keyboard('{Enter}')
+    expect(onClick).toHaveBeenCalledOnce()
+    await user.keyboard('[Space]')
+    await waitFor(() => expect(button).toHaveAttribute('aria-grabbed', 'true'))
+    await user.keyboard('{Escape}')
+  })
+
+  it('activates a button handle with Enter only outside a keyboard drag', async () => {
+    const { user, button, onClick, onDragStart, onDragEnd } = renderHandles()
     button.focus()
     await user.keyboard('{Enter}')
     expect(onClick).toHaveBeenCalledOnce()

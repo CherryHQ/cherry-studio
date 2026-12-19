@@ -33,9 +33,28 @@ const BUTTON_HANDLE_KEYBOARD_OPTIONS: KeyboardSensorOptions = {
 }
 
 class ButtonHandleKeyboardSensor extends KeyboardSensor {
+  private detachAbortListener?: () => void
+
   // The registry reuses the sensor, so apply the defaults to each handle.
   override bind(source: Draggable, options = BUTTON_HANDLE_KEYBOARD_OPTIONS): () => void {
     return super.bind(source, options)
+  }
+
+  protected override handleStart(event: KeyboardEvent, source: Draggable, options: KeyboardSensorOptions | undefined) {
+    super.handleStart(event, source, options)
+    // Feedback stops the operation on resize without calling the sensor's handleEnd.
+    const signal = this.manager.dragOperation.controller?.signal
+    if (!signal || signal.aborted) return this.cleanup()
+
+    const cleanup = () => this.cleanup()
+    signal.addEventListener('abort', cleanup, { once: true })
+    this.detachAbortListener = () => signal.removeEventListener('abort', cleanup)
+  }
+
+  protected override cleanup() {
+    this.detachAbortListener?.()
+    this.detachAbortListener = undefined
+    super.cleanup()
   }
 
   protected override handleKeyDown(
@@ -43,6 +62,11 @@ class ButtonHandleKeyboardSensor extends KeyboardSensor {
     source: Draggable,
     options: KeyboardSensorOptions | undefined
   ) {
+    const { status, controller, source: activeSource } = this.manager.dragOperation
+    if (status.idle || status.dropped || !controller || controller.signal.aborted || activeSource?.id !== source.id) {
+      this.cleanup()
+      return
+    }
     if (event.key === 'Enter') {
       event.preventDefault()
       event.stopPropagation()
@@ -86,7 +110,11 @@ function CancelDragOnWindowBlur() {
     }
 
     window.addEventListener('blur', cancelDrag)
-    return () => window.removeEventListener('blur', cancelDrag)
+    return () => {
+      window.removeEventListener('blur', cancelDrag)
+      // Activity hides a tab without blurring its window or destroying the manager.
+      cancelDrag()
+    }
   }, [manager])
 
   return null

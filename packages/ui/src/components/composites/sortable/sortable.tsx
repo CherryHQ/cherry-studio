@@ -6,7 +6,7 @@ import { getFirstScrollableAncestor } from '@dnd-kit/dom/utilities'
 import { arrayMove } from '@dnd-kit/helpers'
 import type { DragDropManager, DragEndEvent, DragOverEvent, DragStartEvent } from '@dnd-kit/react'
 import { DragOverlay } from '@dnd-kit/react'
-import React, { type ComponentProps, useCallback, useMemo, useRef, useState } from 'react'
+import React, { type ComponentProps, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 
 import { cn } from '@cherrystudio/ui/lib/utils'
@@ -136,6 +136,16 @@ function Sortable<T>({
   const [previewIds, setPreviewIds] = useState<SortableItemId[] | null>(null)
   // The library wraps these handlers in transitions, so a drop can land before the last preview commits.
   const latestPreviewIds = useRef<SortableItemId[] | null>(null)
+
+  // Activity disconnects the provider's drag-end listener before canceling a hidden drag.
+  useEffect(() => {
+    return () => {
+      if (latestPreviewIds.current !== null) {
+        latestPreviewIds.current = null
+        setPreviewIds(null)
+      }
+    }
+  }, [])
 
   const orderedItems = useMemo(
     () =>
