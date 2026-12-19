@@ -89,6 +89,39 @@ describe('Model handler validation', () => {
     expect(() => CreateModelsSchema.parse(items)).not.toThrow()
   })
 
+  it('accepts intrinsic providerReasoning controls on create and rejects defaultEffort or PATCH updates', () => {
+    const [parsed] = CreateModelsSchema.parse([
+      {
+        providerId: 'openrouter',
+        modelId: 'stealth/crouton-alpha',
+        providerReasoning: {
+          controls: [{ kind: 'effort', values: ['max', 'xhigh', 'high', 'medium', 'low', 'minimal'], default: 'max' }]
+        }
+      }
+    ])
+
+    expect(parsed.providerReasoning?.controls).toEqual([
+      { kind: 'effort', values: ['max', 'xhigh', 'high', 'medium', 'low', 'minimal'], default: 'max' }
+    ])
+    expect(() =>
+      CreateModelsSchema.parse([
+        {
+          providerId: 'openrouter',
+          modelId: 'stealth/crouton-alpha',
+          providerReasoning: {
+            controls: [{ kind: 'effort', values: ['max'] }],
+            defaultEffort: 'max'
+          }
+        }
+      ])
+    ).toThrow()
+    expect(() =>
+      UpdateModelSchema.parse({
+        providerReasoning: { controls: [{ kind: 'effort', values: ['high'] }] }
+      })
+    ).toThrow()
+  })
+
   it('rejects single-object payloads for /models', () => {
     expect(() => CreateModelsSchema.parse({ providerId: 'openai', modelId: 'gpt-4o' })).toThrow()
   })

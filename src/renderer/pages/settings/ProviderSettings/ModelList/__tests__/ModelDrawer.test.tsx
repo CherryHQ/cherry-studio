@@ -17,6 +17,11 @@ const toastErrorMock = vi.fn()
 const { ipcRequest } = vi.hoisted(() => ({ ipcRequest: vi.fn() }))
 vi.mock('@renderer/ipc', () => ({ ipcApi: { request: ipcRequest }, useIpcOn: vi.fn() }))
 
+const { dataApiGetMock } = vi.hoisted(() => ({ dataApiGetMock: vi.fn() }))
+vi.mock('@data/DataApiService', () => ({
+  dataApiService: { get: dataApiGetMock, post: vi.fn() }
+}))
+
 beforeAll(() => {
   Element.prototype.scrollIntoView = vi.fn()
 })
@@ -116,6 +121,43 @@ describe('Model drawers', () => {
     )
 
     useModelsMock.mockReturnValue({ models: [] })
+    dataApiGetMock.mockResolvedValue([])
+  })
+
+  it('supplies intrinsic providerReasoning controls on OpenRouter manual add without calling listModels for other providers', async () => {
+    const controls = [{ kind: 'effort' as const, values: ['max', 'xhigh', 'high'], default: 'max' as const }]
+    useProviderMock.mockReturnValue({
+      provider: { id: 'openrouter', presetProviderId: 'openrouter', name: 'OpenRouter' }
+    })
+    ipcRequest.mockImplementation((route: string) =>
+      route === 'ai.provider.model.list'
+        ? Promise.resolve({
+            models: [
+              {
+                apiModelId: 'stealth/crouton-alpha',
+                reasoning: { controls, selectableEfforts: ['max', 'xhigh', 'high'], defaultEffort: 'max' }
+              }
+            ]
+          })
+        : Promise.resolve(undefined)
+    )
+
+    render(<AddModelDrawer providerId="openrouter" open prefill={null} onClose={vi.fn()} />)
+
+    fireEvent.change(screen.getByLabelText('settings.models.add.model_id.label'), {
+      target: { value: 'stealth/crouton-alpha' }
+    })
+    await act(async () => {
+      fireEvent.submit(screen.getByTestId('provider-settings-model-add-drawer-content'))
+    })
+
+    expect(createModelMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        providerId: 'openrouter',
+        modelId: 'stealth/crouton-alpha',
+        providerReasoning: { controls }
+      })
+    )
   })
 
   it('renders the legacy add drawer without the inner panel shell and submits through the local drawer form', async () => {
