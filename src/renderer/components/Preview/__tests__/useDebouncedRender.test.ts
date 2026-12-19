@@ -1,4 +1,5 @@
 import { act, renderHook } from '@testing-library/react'
+import { useLayoutEffect } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { useDebouncedRender } from '../hooks/useDebouncedRender'
@@ -56,6 +57,69 @@ describe('useDebouncedRender', () => {
     await act(async () => {
       await vi.advanceTimersByTimeAsync(100)
     })
+
+    expect(result.current.error).toBeNull()
+    expect(result.current.isLoading).toBe(false)
+  })
+
+  it('retires queued work when new source commits before passive effects', async () => {
+    const renderFunction = async (content: string, container: HTMLDivElement) => {
+      container.textContent = content
+    }
+    const { result, rerender } = renderHook(
+      ({ source }) => {
+        const preview = useDebouncedRender(source, renderFunction, { debounceDelay: 100 })
+        useLayoutEffect(() => {
+          if (source === 'new diagram') vi.advanceTimersByTime(50)
+        }, [source])
+        return preview
+      },
+      { initialProps: { source: 'old diagram' } }
+    )
+    const container = document.createElement('div')
+    result.current.containerRef.current = container
+    act(() => {
+      vi.advanceTimersByTime(50)
+    })
+
+    rerender({ source: 'new diagram' })
+
+    expect(container.textContent).toBe('')
+    expect(result.current.isLoading).toBe(true)
+    await act(async () => vi.advanceTimersByTimeAsync(50))
+    expect(container.textContent).toBe('new diagram')
+    expect(result.current.isLoading).toBe(false)
+  })
+
+  it('keeps the new preview loading while a superseded render fails', async () => {
+    const previous = Promise.withResolvers<void>()
+    const current = Promise.withResolvers<void>()
+    const renderFunction = vi.fn().mockReturnValueOnce(previous.promise).mockReturnValueOnce(current.promise)
+    const { result } = renderHook(() => useDebouncedRender('', renderFunction, { debounceDelay: 100 }))
+    result.current.containerRef.current = document.createElement('div')
+
+    act(() => result.current.triggerImmediateRender('old diagram'))
+    act(() => result.current.triggerRender('new diagram'))
+
+    await act(async () => previous.reject(new Error('Old source was invalid')))
+    expect(result.current.isLoading).toBe(true)
+    expect(result.current.error).toBeNull()
+
+    await act(async () => vi.advanceTimersByTimeAsync(100))
+    await act(async () => current.resolve())
+    expect(result.current.isLoading).toBe(false)
+    expect(result.current.error).toBeNull()
+  })
+
+  it('does not display a failure after cancelling an in-flight preview', async () => {
+    const pending = Promise.withResolvers<void>()
+    const renderFunction = () => pending.promise
+    const { result } = renderHook(() => useDebouncedRender('', renderFunction))
+    result.current.containerRef.current = document.createElement('div')
+
+    act(() => result.current.triggerImmediateRender('old diagram'))
+    act(() => result.current.cancelRender())
+    await act(async () => pending.reject(new Error('Old source was invalid')))
 
     expect(result.current.error).toBeNull()
     expect(result.current.isLoading).toBe(false)
