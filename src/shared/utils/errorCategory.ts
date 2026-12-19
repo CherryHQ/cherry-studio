@@ -78,6 +78,15 @@ export function isIncompleteMaxOutputTokensError(error: unknown): error is { mes
   )
 }
 
+/** Recover only a leading HTTP 5xx status prefix, never a status mentioned inside prose. */
+export function extractProviderServerStatus(text: string): number | undefined {
+  const match =
+    /^\s*(?:(5\d{2}):|HTTP(?:\/\d+(?:\.\d+)?)?\s+(5\d{2})\b|API Error:\s*(5\d{2})\b|Error code:\s*(5\d{2})(?=\s|:|$)|(?:Request rejected|API error) \((5\d{2})\))/i.exec(
+      text
+    )
+  return match ? Number(match[1] ?? match[2] ?? match[3] ?? match[4] ?? match[5]) : undefined
+}
+
 // Groq's entitlement response links to billing; the host confines this exception
 // so other providers keep the existing billing classification.
 export function isGroqServiceTierPermissionErrorMessage(message: string): boolean {
@@ -586,8 +595,9 @@ export function classifyErrorCategory({ text, codes, status, finishReason }: Err
       return 'content'
   }
 
-  // A structured HTTP status outranks message-only category signals.
-  if (status !== undefined && status >= 500 && status < 600) {
+  const effectiveStatus = status ?? (text ? extractProviderServerStatus(text) : undefined)
+  // A structured HTTP status (or leading 5xx response prefix) outranks message-only category signals.
+  if (effectiveStatus !== undefined && effectiveStatus >= 500 && effectiveStatus < 600) {
     return 'server'
   }
 

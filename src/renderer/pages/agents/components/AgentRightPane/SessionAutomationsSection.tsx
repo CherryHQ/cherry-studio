@@ -96,7 +96,7 @@ export function SessionAutomationsList({
   onDeleteWatch?: (subscriptionId: string) => void
 }) {
   const { t } = useTranslation()
-  useMinuteTick(scheduledTasks.some(({ run }) => isTaskRunRunning(run)))
+  useMinuteTick(scheduledTasks.some(({ task, run }) => Boolean(task.nextRun) || isTaskRunRunning(run)))
 
   return (
     <div className="space-y-2">

@@ -11,6 +11,7 @@ import { BuiltinMcpServerNames } from '@shared/utils/mcp'
 import { resolveEffectiveSkillSource } from '@shared/utils/pluginClassification'
 
 const mocks = vi.hoisted(() => ({
+  fileSelect: vi.fn(),
   navigate: vi.fn(),
   pathname: '/app/marketplace/plugins',
   pluginsCatalog: [] as Array<Record<string, unknown>>,
@@ -59,8 +60,7 @@ vi.mock('@cherrystudio/ui', async (importOriginal) => importOriginal())
 vi.mock('@tanstack/react-router', () => ({
   Outlet: () => <div data-testid="extensions-outlet">outlet</div>,
   useLocation: () => ({ pathname: mocks.pathname }),
-  useNavigate: () => mocks.navigate,
-  useSearch: () => ({})
+  useNavigate: () => mocks.navigate
 }))
 
 vi.mock('@data/DataApiService', () => ({ dataApiService: { patch: mocks.patch } }))
@@ -146,7 +146,6 @@ import { AddCustomMcpDialog } from '@renderer/components/extensions/AddCustomMcp
 import { ExtensionsAddMenu } from '@renderer/components/extensions/ExtensionsAddMenu'
 import { ExtensionsProvider, useExtensionsContext } from '@renderer/components/extensions/ExtensionsContext'
 import { InstallExtensionDialog } from '@renderer/components/extensions/InstallExtensionDialog'
-import { BUILTIN_MCP_CATALOG_SIZE } from '@renderer/hooks/useBuiltinMcpCatalog'
 import { safeValidateMcpConfig } from '@renderer/types/mcp'
 
 import { ExtensionsLayout } from '../ExtensionsLayout'
@@ -236,7 +235,7 @@ beforeEach(async () => {
   Object.assign(window, {
     api: {
       ...window.api,
-      file: { save: mocks.fileSave, select: vi.fn(), getPathForFile: vi.fn() }
+      file: { save: mocks.fileSave, select: mocks.fileSelect, getPathForFile: vi.fn() }
     }
   })
 })
@@ -250,8 +249,9 @@ describe('ExtensionsLayout and ExtensionsSettingsPopover', () => {
     const user = userEvent.setup()
     render(<ExtensionsLayout />)
 
-    const nav = screen.getByRole('complementary')
-    expect(within(nav).getByText('Extensions')).toBeVisible()
+    const nav = screen.getByRole('complementary', { name: 'Extensions' })
+    expect(within(nav).getByText('Get Extensions')).toBeVisible()
+    expect(within(nav).getByRole('button', { name: 'Extensions settings' })).toBeVisible()
     expect(await within(nav).findByRole('button', { name: /^Plugins\s+2$/ })).toHaveAttribute('data-active', 'true')
     expect(within(nav).getByRole('button', { name: /^Skills\s+2$/ })).toBeVisible()
     expect(within(nav).getByRole('button', { name: /^(ModelContextProtocol\s+)?MCP\s+2$/ })).toBeVisible()
@@ -266,18 +266,10 @@ describe('ExtensionsLayout and ExtensionsSettingsPopover', () => {
     await user.click(within(nav).getByRole('button', { name: /^(ModelContextProtocol\s+)?MCP\s+2$/ }))
     expect(mocks.navigate).toHaveBeenCalledWith({ to: '/app/marketplace/mcp' })
 
-    // Discover types live in the sidebar, next to the matching My Extensions rows.
-    const discoverMcp = new RegExp(`^(ModelContextProtocol\\s+)?MCP\\s+${BUILTIN_MCP_CATALOG_SIZE}$`)
-    await user.click(within(nav).getByRole('button', { name: discoverMcp }))
-    expect(mocks.navigate).toHaveBeenCalledWith({ to: '/app/marketplace', search: { type: 'mcp' } })
-
-    await user.click(within(nav).getByRole('button', { name: /^Agents\s+0$/ }))
-    expect(mocks.navigate).toHaveBeenCalledWith({ to: '/app/marketplace/agents' })
-
-    await user.click(within(nav).getByRole('button', { name: 'Sources' }))
+    await user.click(within(nav).getByRole('button', { name: 'Subscription Sources' }))
     expect(mocks.navigate).toHaveBeenCalledWith({ to: '/app/marketplace/sources' })
 
-    await user.click(within(nav).getByRole('button', { name: 'Scan local tools' }))
+    await user.click(within(nav).getByRole('button', { name: 'Local Import' }))
     expect(mocks.navigate).toHaveBeenCalledWith({ to: '/app/marketplace/scan' })
 
     await user.click(within(nav).getByRole('button', { name: 'Recent Skill' }))
@@ -414,7 +406,7 @@ describe('ExtensionsLayout and ExtensionsSettingsPopover', () => {
     await user.click(screen.getByRole('button', { name: 'Manage dependencies' }))
     const depsDialogContent = await screen.findByTestId('env-deps-grid')
     expect(depsDialogContent).toBeVisible()
-    expect(depsDialogContent).toHaveAttribute('data-layout', 'rows')
+    expect(depsDialogContent).toHaveAttribute('data-layout', 'list')
     expect(depsDialogContent).toHaveAttribute('data-header-mode', 'toolbar-only')
   })
 })
@@ -495,7 +487,7 @@ describe('ExtensionsAddMenu', () => {
         <ExtensionsAddMenu context="sources" />
       </ExtensionsProvider>
     )
-    expect(screen.getByTestId('extensions-add-menu-trigger')).toHaveTextContent('Add subscription source')
+    expect(screen.getByRole('button', { name: 'Add subscription source' })).toHaveTextContent(/^Add$/)
   })
 })
 
@@ -614,31 +606,79 @@ describe('Modal A / Modal B handoffs and skill URL detection', () => {
     expect(onOpenChange).toHaveBeenCalledWith(false)
   })
 
-  it('hands off valid mcp.json files dropped in InstallExtensionDialog to AddCustomMcpDialog', async () => {
-    const user = userEvent.setup()
-    const onOpenChange = vi.fn()
-    const onHandoffMcpJson = vi.fn()
-    render(<InstallExtensionDialog open onOpenChange={onOpenChange} onHandoffMcpJson={onHandoffMcpJson} />)
+  describe.each(['drop', 'picker', 'typed path'])('mcp.json via %s', (entry) => {
+    async function importFile(jsonText: string) {
+      const user = userEvent.setup()
+      const onOpenChange = vi.fn()
+      const onHandoffMcpJson = vi.fn()
+      render(<InstallExtensionDialog open onOpenChange={onOpenChange} onHandoffMcpJson={onHandoffMcpJson} />)
+      await user.click(screen.getByRole('tab', { name: 'Archive / JSON' }))
 
-    await user.click(screen.getByRole('tab', { name: 'Archive / JSON' }))
-    const jsonText = JSON.stringify({ mcpServers: { demo: { command: 'npx', args: ['-y', 'demo'] } } })
-    const file = Object.assign(new File([jsonText], 'mcp.json', { type: 'application/json' }), {
-      text: async () => jsonText
-    })
-    const dropzone = screen.getByRole('button', { name: /Drop or choose \.zip, \.dxt, \.mcpb, or mcp\.json/ })
+      if (entry === 'drop') {
+        const file = Object.assign(new File([jsonText], 'mcp.json', { type: 'application/json' }), {
+          text: async () => jsonText
+        })
+        const dropzone = screen.getByRole('button', { name: /Drop or choose \.zip, \.dxt, \.mcpb, or mcp\.json/ })
 
-    fireEvent.drop(dropzone, {
-      dataTransfer: {
-        files: [file],
-        items: [{ kind: 'file', type: file.type, getAsFile: () => file }],
-        types: ['Files']
+        fireEvent.drop(dropzone, {
+          dataTransfer: {
+            files: [file],
+            items: [{ kind: 'file', type: file.type, getAsFile: () => file }],
+            types: ['Files']
+          }
+        })
+      } else {
+        const path = '/tmp/mcp.json'
+        mocks.ipcRequest.mockResolvedValueOnce(jsonText)
+        if (entry === 'picker') {
+          mocks.fileSelect.mockResolvedValueOnce([{ path }])
+          await user.click(screen.getByRole('button', { name: 'Browse' }))
+        } else {
+          await user.type(screen.getByRole('textbox', { name: i18next.t('extensions.install.source_file') }), path)
+          await user.click(screen.getByRole('button', { name: 'Preview' }))
+        }
+        expect(mocks.ipcRequest).toHaveBeenCalledWith('file.read_text', { path })
       }
+      return { onOpenChange, onHandoffMcpJson }
+    }
+
+    it.each([{ type: 'inMemory' }, { type: 'inMemory', name: '@cherry/kling' }])(
+      'shows the Kling transport diagnostic for %j',
+      async (server) => {
+        const { onOpenChange, onHandoffMcpJson } = await importFile(
+          JSON.stringify({ mcpServers: { '@cherry/kling': server } })
+        )
+        const error = await screen.findByText(
+          /built-in MCP preset that only supports the HTTP \(streamableHttp\) transport type/
+        )
+        expect(error).toBeVisible()
+        expect(error).toHaveTextContent('mcpServers.@cherry/kling')
+        expect(error).toHaveTextContent(i18next.t('settings.mcp.addServer.importFrom.invalid'))
+        expect(onHandoffMcpJson).not.toHaveBeenCalled()
+        expect(onOpenChange).not.toHaveBeenCalledWith(false)
+      }
+    )
+
+    it('shows only the JSON format error for malformed input', async () => {
+      const { onOpenChange, onHandoffMcpJson } = await importFile('{invalid')
+      expect(await screen.findByText(i18next.t('settings.mcp.addServer.importFrom.invalid'))).toBeVisible()
+      expect(onHandoffMcpJson).not.toHaveBeenCalled()
+      expect(onOpenChange).not.toHaveBeenCalledWith(false)
     })
 
-    await waitFor(() => {
-      expect(onHandoffMcpJson).toHaveBeenCalledWith(jsonText)
+    it('hands off valid transports with the original file contents', async () => {
+      const jsonText =
+        JSON.stringify({
+          mcpServers: {
+            demo: { type: 'stdio', command: 'npx', args: ['-y', 'demo'] },
+            events: { type: 'sse', url: 'https://example.org/sse' },
+            '@cherry/kling': { type: 'streamableHttp', url: 'https://example.org/mcp' }
+          }
+        }) + '\n'
+      const { onOpenChange, onHandoffMcpJson } = await importFile(jsonText)
+      await waitFor(() => expect(onHandoffMcpJson).toHaveBeenCalledWith(jsonText))
+      expect(onOpenChange).toHaveBeenCalledWith(false)
     })
-    expect(onOpenChange).toHaveBeenCalledWith(false)
   })
 
   it.each([
@@ -765,6 +805,44 @@ describe('Modal A / Modal B handoffs and skill URL detection', () => {
     await waitFor(() =>
       expect(mocks.ipcRequest).toHaveBeenCalledWith('mcp.server.refresh_tools', { serverId: 'new-server' })
     )
+  })
+
+  it('keeps batch Kling diagnostics scrollable with both actions outside the scroll area', async () => {
+    const user = userEvent.setup()
+    const aliases = Array.from({ length: 8 }, (_, index) => `kling-${index + 1}`)
+    const mcpServers = Object.fromEntries(aliases.map((alias) => [alias, { name: '@cherry/kling', type: 'inMemory' }]))
+    render(
+      <ExtensionsProvider>
+        <ExtensionsAddMenu context="mcp" />
+      </ExtensionsProvider>
+    )
+    await user.click(screen.getByTestId('extensions-add-menu-trigger'))
+    await user.click(screen.getByTestId('extensions-add-mcp-json'))
+    const dialog = await screen.findByTestId('add-custom-mcp-dialog')
+    fireEvent.change(within(dialog).getByTestId('mock-code-editor'), {
+      target: { value: JSON.stringify({ mcpServers }) }
+    })
+    await user.click(within(dialog).getByRole('button', { name: 'Add' }))
+
+    const error = await screen.findByText(/built-in MCP preset that only supports the HTTP/)
+    expect(error.textContent?.split('\n').slice(1)).toEqual(
+      aliases.map(
+        (alias) =>
+          `mcpServers.${alias}: Server type is inMemory, but this is a built-in MCP preset that only supports the HTTP (streamableHttp) transport type`
+      )
+    )
+    expect(mocks.importMcpServers).not.toHaveBeenCalled()
+
+    // #28451: jsdom cannot measure clipping, so check the viewport bound and scroll boundary.
+    expect(dialog).toHaveClass('flex', 'flex-col', 'max-h-[calc(100dvh-2rem)]')
+    expect(error.closest('[data-slot="scroll-area-viewport"]')).not.toBeNull()
+    const footer = dialog.querySelector('[data-slot="dialog-footer"]')
+    expect(footer?.parentElement).toBe(dialog)
+    const cancel = screen.getByRole('button', { name: 'Cancel' })
+    expect(footer).toContainElement(cancel)
+    expect(footer).toContainElement(screen.getByRole('button', { name: 'Add' }))
+    await user.click(cancel)
+    await waitFor(() => expect(dialog).not.toBeInTheDocument())
   })
 
   it('keeps AddCustomMcpDialog JSON imports untrusted/inactive on cancel and strips dxt fields', async () => {
@@ -920,7 +998,7 @@ describe('Modal A / Modal B handoffs and skill URL detection', () => {
 })
 
 describe('ExtensionsSourcesPage', () => {
-  it('renders Sources header, empty-state add CTA, and supports clicking a built-in registry row', async () => {
+  it('shows only the header add action and built-in registries when there are no custom sources', async () => {
     const user = userEvent.setup()
     render(
       <ExtensionsProvider>
@@ -928,8 +1006,10 @@ describe('ExtensionsSourcesPage', () => {
       </ExtensionsProvider>
     )
 
-    expect(screen.getByRole('heading', { name: 'Sources' })).toBeVisible()
-    expect(screen.getByTestId('extensions-add-menu-trigger')).toHaveTextContent('Add subscription source')
+    expect(screen.getByRole('heading', { name: 'Subscription Sources' })).toBeVisible()
+    expect(screen.queryByRole('heading', { name: 'Custom sources' })).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Add subscription source' })).toBeVisible()
+    expect(screen.getByRole('heading', { name: 'Built-in registries' })).toBeVisible()
     expect(screen.getByTestId('favicon-skills.sh')).toHaveAttribute('data-full-bleed', 'true')
     expect(screen.getByTestId('favicon-claude-plugins.dev')).toHaveAttribute('data-full-bleed', 'true')
     expect(screen.getByTestId('favicon-clawhub.ai')).toHaveAttribute('data-full-bleed', 'true')
@@ -949,32 +1029,30 @@ describe('ExtensionsSourcesPage', () => {
       to: '/app/marketplace',
       search: { type: 'skill', source: 'clawhub.ai' }
     })
-
-    await user.click(screen.getByRole('tab', { name: /Custom sources/ }))
-    expect(screen.getByText('No custom sources added')).toBeVisible()
-    expect(screen.getAllByRole('button', { name: 'Add subscription source' })).toHaveLength(2)
   })
 
-  it('removes a custom source via ConfirmDialog', async () => {
+  it('identifies each unsubscribe button by source and removes the selected feed after confirmation', async () => {
     const user = userEvent.setup()
     MockUsePreferenceUtils.setPreferenceValue('ui.marketplace.skill_sources', [
+      { id: 'other-feed', name: 'Other Feed', url: 'https://example.com/other.json', kind: 'zip' },
       { id: 'team-feed', name: 'Team Feed', url: 'https://example.com/feed.json', kind: 'zip' }
     ])
-    render(
-      <ExtensionsProvider>
-        <ExtensionsSourcesPage />
-      </ExtensionsProvider>
-    )
+    const { rerender } = render(<ExtensionsSourcesPage />, { wrapper: ExtensionsProvider })
 
-    await user.click(screen.getByRole('tab', { name: /Custom sources/ }))
+    expect(screen.getByRole('heading', { name: 'Custom sources' })).toBeVisible()
     expect(screen.getByText('Team Feed')).toBeVisible()
+    expect(screen.getByRole('button', { name: 'Unsubscribe: Other Feed' })).toBeVisible()
     await user.click(screen.getByRole('button', { name: 'Unsubscribe: Team Feed' }))
-    const dialog = await screen.findByRole('dialog')
+    const dialog = await screen.findByRole('dialog', { name: 'Unsubscribe: Team Feed' })
     await user.click(within(dialog).getByRole('button', { name: 'Unsubscribe' }))
 
     await waitFor(() => {
       expect(mocks.ipcRequest).toHaveBeenCalledWith('skill.subscription.remove', { sourceId: 'team-feed' })
     })
+    MockUsePreferenceUtils.setPreferenceValue('ui.marketplace.skill_sources', [])
+    rerender(<ExtensionsSourcesPage />)
+    expect(screen.queryByRole('heading', { name: 'Custom sources' })).not.toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'Built-in registries' })).toBeVisible()
   })
 })
 
@@ -1073,7 +1151,7 @@ describe('ExtensionsScanPage', () => {
 
     render(<ExtensionsScanPage />)
 
-    expect(screen.getByRole('heading', { name: 'Scan local tools' })).toBeVisible()
+    expect(screen.getByRole('heading', { name: 'Local Import' })).toBeVisible()
     // Skills opens first; tabs show one category at a time in Skills, MCP, Plugins order with no All tab.
     expect(await screen.findByText('claude-helper')).toBeVisible()
     expect(screen.getAllByRole('tab').map((tab) => tab.textContent)).toEqual(['Skills1', 'MCP1', 'Plugins1'])

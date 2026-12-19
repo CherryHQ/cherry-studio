@@ -885,6 +885,14 @@ describe('provider request status recovery', () => {
     expect(extractProviderRequestStatus(text)).toBeUndefined()
     expect(classifyErrorCategory({ text })).toBe('unknown')
   })
+
+  it('classifies a leading HTTP 5xx response mentioning timeout as server rather than network (#27974)', () => {
+    const text =
+      '500: {"type":"error","error":{"type":"api_error","message":"We were unable to start processing your request within the 900-second timeout limit. Please try again later."}}'
+    expect(classifyErrorCategory({ text })).toBe('server')
+    expect(classifyErrorCategory({ text: 'API Error: 503 Upstream timeout while queuing request' })).toBe('server')
+    expect(classifyErrorCategory({ text: 'Error code: 503 - Processing timeout' })).toBe('server')
+  })
 })
 
 describe('malformed tool argument JSON (#25401)', () => {

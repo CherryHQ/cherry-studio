@@ -959,3 +959,71 @@ describe('compaction summarization 400 issues diagnostics (#26256)', () => {
     expect(getSafeProviderErrorMessage({ message: plainText })).toBe(plainText)
   })
 })
+
+describe('TypeValidationError carrying a provider error object (#27974)', () => {
+  const timeoutText =
+    'We were unable to start processing your request within the 900-second timeout limit. Please try again later.'
+
+  it('unwraps the provider error message and classifies completed-HTTP timeout text as server, not network or parse', () => {
+    const error = new TypeValidationError({
+      value: { error: { message: timeoutText } },
+      cause: new Error('Invalid discriminator value')
+    })
+    expect(serializeNestedProviderError(error)).toMatchObject({
+      name: 'AI_TypeValidationError',
+      message: timeoutText,
+      providerErrorCategory: 'server',
+      stack: null,
+      cause: null
+    })
+  })
+
+  it('preserves specific provider error categories (e.g. rate_limit) and redacts labeled and bare secrets', () => {
+    const bareKey = 'sk-proj-secretvalue1234567890123'
+    const rateLimited = new TypeValidationError({
+      value: {
+        error: {
+          type: 'rate_limit_error',
+          status: 429,
+          message: `Rate limit exceeded for Bearer secret-token and ${bareKey}`
+        }
+      },
+      cause: new Error('Invalid discriminator value')
+    })
+    const serialized = serializeNestedProviderError(rateLimited) as Record<string, unknown>
+    expect(serialized).toMatchObject({
+      statusCode: 429,
+      providerErrorCategory: 'rate_limit'
+    })
+    expect(String(serialized.message)).toContain('<redacted>')
+    expect(String(serialized.message)).not.toContain('secret-token')
+    expect(String(serialized.message)).not.toContain(bareKey)
+  })
+
+  it('classifies using the full pre-truncation message so long context-overflow errors stay context_length', () => {
+    const longOverflow = `${'a'.repeat(550)} context_length_exceeded`
+    const error = new TypeValidationError({
+      value: { error: { status: 400, message: longOverflow } },
+      cause: new Error('Invalid discriminator value')
+    })
+    const serialized = serializeNestedProviderError(error) as Record<string, unknown>
+    expect(serialized).toMatchObject({
+      statusCode: 400,
+      providerErrorCategory: 'context_length'
+    })
+    expect(String(serialized.message).length).toBeLessThanOrEqual(501)
+  })
+
+  it('keeps non-error TypeValidationError payloads redacted behind the generic structure diagnostic', () => {
+    const error = new TypeValidationError({
+      value: { content: 'PRIVATE_MODEL_OUTPUT' },
+      cause: new Error('Invalid structure')
+    })
+    const serialized = serializeNestedProviderError(error) as Record<string, unknown>
+    expect(serialized).toMatchObject({
+      message: 'Type validation failed: unexpected data structure. Check the provider endpoint and model.',
+      providerErrorCategory: 'parse'
+    })
+    expect(JSON.stringify(serialized)).not.toContain('PRIVATE_MODEL_OUTPUT')
+  })
+})

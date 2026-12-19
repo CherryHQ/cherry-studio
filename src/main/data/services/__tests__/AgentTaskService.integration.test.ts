@@ -126,7 +126,7 @@ describe('AgentTaskService active-Agent read contract', () => {
   })
 
   // Background run sessions are hidden from session reads, so this is the only way to see a failed run's steps.
-  it('reads a retained run session as its assistant texts and tool calls, oldest first', async () => {
+  it('reads full retained replies and compact tool calls in order for a failed run', async () => {
     seedAgent('owner')
     const taskId = seedTask('task', 'owner')
     dbh.db
@@ -157,6 +157,8 @@ describe('AgentTaskService active-Agent read contract', () => {
         sessionId: 'run-session',
         message: { role, status: 'success', data: { parts } as never }
       })
+    const reply = 'END-OF-REPLY'.padStart(671, 'x')
+    const input = { query: 'q'.repeat(200) }
     save('user', [{ type: 'text', text: 'Run the audit' }])
     save('assistant', [
       { type: 'text', text: '  Checking dependencies.  ' },
@@ -164,7 +166,8 @@ describe('AgentTaskService active-Agent read contract', () => {
     ])
     save('assistant', [
       { type: 'text', text: ' ' },
-      { type: 'dynamic-tool', toolName: 'fetch', toolCallId: 'b', state: 'output-error', input: {}, errorText: '403' }
+      { type: 'dynamic-tool', toolName: 'fetch', toolCallId: 'b', state: 'output-error', input, errorText: '403' },
+      { type: 'text', text: reply }
     ])
 
     // Retention clears a settled run's process seven days after it finished; an active run has no date yet.
@@ -172,7 +175,8 @@ describe('AgentTaskService active-Agent read contract', () => {
       steps: [
         { kind: 'text', text: 'Checking dependencies.' },
         { kind: 'tool', name: 'bash', input: '{"command":"npm audit"}', failed: false },
-        { kind: 'tool', name: 'fetch', input: '{}', failed: true }
+        { kind: 'tool', name: 'fetch', input: JSON.stringify(input).slice(0, 159) + '…', failed: true },
+        { kind: 'text', text: reply }
       ],
       clearsAt: '2026-12-17T08:00:00.000Z'
     })

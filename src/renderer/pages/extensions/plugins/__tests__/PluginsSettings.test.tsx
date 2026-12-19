@@ -972,6 +972,48 @@ describe('PluginsSettings lifecycle sync and Clear Data', () => {
     })
   })
 
+  it.each([
+    ['it-it', '10 competenze', 'Competenze (10)', 'Atlas insieme alle competenze incluse'],
+    ['en-us', '10 Skills', 'Skills (10)', 'Atlas along with its bundled skills']
+  ])('uses consistent installed plugin skill terminology in %s', async (locale, badge, heading, description) => {
+    await i18n.changeLanguage(locale)
+    const registry = new UiPluginRegistry()
+    const plugin = {
+      id: 'atlas',
+      version: '1.0.0',
+      builtin: false,
+      installState: 'installed-enabled',
+      runtimeState: 'active',
+      generation: 1,
+      source: 'local',
+      display: { displayName: 'Atlas' },
+      skills: Array.from({ length: 10 }, (_, i) => ({
+        id: `tool-${i}`,
+        name: `Tool ${i}`,
+        relativeDir: `skills/tool-${i}`
+      })),
+      mcpServers: [],
+      diagnostics: []
+    }
+    vi.mocked(ipcApi.request).mockImplementation((async (route: string) => {
+      if (route === 'plugin.catalog') return [plugin]
+      if (route === 'plugin.get') return plugin
+      if (route === 'plugin.settings.get') return { generation: 0, values: {} }
+      return undefined
+    }) as typeof ipcApi.request)
+
+    const user = userEvent.setup()
+    const list = renderWithSWR(<PluginsSettings registry={registry} />)
+    expect(await screen.findByText(badge)).toBeVisible()
+    list.unmount()
+
+    renderWithSWR(<PluginSettingsDetail pluginId={plugin.id} registry={registry} />)
+    expect(await screen.findByText(heading)).toBeVisible()
+    await user.click(screen.getByRole('button', { name: i18n.t('common.more') }))
+    await user.click(screen.getByRole('menuitem', { name: i18n.t('settings.plugins.uninstall') }))
+    expect(await screen.findByText(description, { exact: false })).toBeVisible()
+  })
+
   it('installs an external plugin via preview + confirm and renders Skills, MCP servers, Information, and Uninstall on detail page', async () => {
     const registry = new UiPluginRegistry()
     const installedItem = {
@@ -1144,7 +1186,8 @@ describe('PluginsSettings lifecycle sync and Clear Data', () => {
       params: { pluginId: 'alpha-tools' }
     })
 
-    const searchInput = screen.getByRole('textbox', { name: /(search plugins|搜索插件)/i })
+    fireEvent.click(screen.getByRole('button', { name: /(search|搜索)/i }))
+    const searchInput = await screen.findByRole('searchbox')
     fireEvent.change(searchInput, { target: { value: 'Beta' } })
 
     await waitFor(() => {
@@ -1214,6 +1257,7 @@ describe('PluginsSettings lifecycle sync and Clear Data', () => {
 
   it('filters out standalone single-skill wrappers, hides synthetic v0.0.0, and supports search without component tabs', async () => {
     const registry = new UiPluginRegistry()
+    const user = userEvent.setup()
     vi.mocked(ipcApi.request).mockImplementation((async (route: string) => {
       if (route === 'plugin.catalog') {
         return [
@@ -1303,7 +1347,8 @@ describe('PluginsSettings lifecycle sync and Clear Data', () => {
     expect(screen.getByText('v1.2.0')).toBeInTheDocument()
 
     // Search yielding empty filtered state
-    const searchInput = screen.getByRole('textbox', { name: /(search plugins|搜索插件)/i })
+    await user.click(screen.getByRole('button', { name: /(search|搜索)/i }))
+    const searchInput = await screen.findByRole('searchbox')
     fireEvent.change(searchInput, { target: { value: 'nonexistent-keyword' } })
     await waitFor(() => {
       expect(screen.queryByRole('button', { name: 'DXT Server' })).not.toBeInTheDocument()
@@ -1324,7 +1369,15 @@ describe('PluginsSettings lifecycle sync and Clear Data', () => {
       else Reflect.deleteProperty(document, 'fonts')
     })
 
-    async function renderDescription(longDescription: string, initialHeight: number) {
+    const longUrl = `https://docs.example.com/${'a'.repeat(450)}#anchor`
+    const clippedWidth = { scrollWidth: 3263, clientWidth: 856 }
+
+    async function renderDescription(
+      longDescription: string,
+      initialHeight: number,
+      initialWidth = { scrollWidth: 0, clientWidth: 0 }
+    ) {
+      let width = initialWidth
       let currentDescription = longDescription
       let fullHeight = initialHeight
       let notifyResize: (() => void) | undefined
@@ -1343,6 +1396,8 @@ describe('PluginsSettings lifecycle sync and Clear Data', () => {
       }
 
       // jsdom has no layout. Three 20px lines clip the paragraph only while collapsed.
+      vi.spyOn(HTMLParagraphElement.prototype, 'scrollWidth', 'get').mockImplementation(() => width.scrollWidth)
+      vi.spyOn(HTMLParagraphElement.prototype, 'clientWidth', 'get').mockImplementation(() => width.clientWidth)
       vi.spyOn(HTMLParagraphElement.prototype, 'scrollHeight', 'get').mockImplementation(() => fullHeight)
       vi.spyOn(HTMLParagraphElement.prototype, 'clientHeight', 'get').mockImplementation(
         function (this: HTMLParagraphElement) {
@@ -1397,7 +1452,8 @@ describe('PluginsSettings lifecycle sync and Clear Data', () => {
           fullHeight = height
           act(() => emitIpcEvent('plugin.state_changed', { id: 'long-desc-plugin', version: '1.0.0' }))
         },
-        resize(height: number) {
+        resize(height: number, nextWidth = width) {
+          width = nextWidth
           fullHeight = height
           act(() => {
             notifyResize?.()
@@ -1416,6 +1472,36 @@ describe('PluginsSettings lifecycle sync and Clear Data', () => {
       expect(paragraph).toHaveClass('line-clamp-3')
       expect(screen.getByRole('button', { name: 'Expand', expanded: false })).toBeVisible()
     }
+
+    it('expands and reclamps a horizontally clipped URL even when both heights are 60px', async () => {
+      const user = userEvent.setup()
+      const { paragraph } = await renderDescription(longUrl, 60, clippedWidth)
+      await user.click(screen.getByRole('button', { name: 'Expand', expanded: false }))
+      expect(paragraph).not.toHaveClass('line-clamp-3')
+      expect(paragraph).toHaveClass('wrap-anywhere', 'select-text')
+      expect(paragraph).toBeVisible()
+      expect(paragraph.textContent).toBe(longUrl)
+
+      await user.click(screen.getByRole('button', { name: 'Collapse', expanded: true }))
+      expect(paragraph).toHaveClass('line-clamp-3')
+      expect(screen.getByRole('button', { name: 'Expand', expanded: false })).toBeVisible()
+    })
+
+    it('hides Expand when the window widens enough to fit the URL', async () => {
+      const { resize } = await renderDescription(longUrl, 60, clippedWidth)
+      expect(screen.getByRole('button', { name: 'Expand' })).toBeVisible()
+      resize(60, { scrollWidth: 3263, clientWidth: 3263 })
+      expect(screen.queryByRole('button', { name: 'Expand' })).not.toBeInTheDocument()
+    })
+
+    it('keeps a horizontally clipped URL expanded across tab switches', async () => {
+      const { paragraph, setVisible } = await renderDescription(longUrl, 60, clippedWidth)
+      await userEvent.click(screen.getByRole('button', { name: 'Expand' }))
+      setVisible(false)
+      setVisible(true)
+      expect(await screen.findByRole('button', { name: 'Collapse', expanded: true })).toBeVisible()
+      expect(paragraph).not.toHaveClass('line-clamp-3')
+    })
 
     it('remeasures a three-line box when the application font changes without resizing', async () => {
       const { paragraph, setFullHeight } = await renderDescription(description, 60)

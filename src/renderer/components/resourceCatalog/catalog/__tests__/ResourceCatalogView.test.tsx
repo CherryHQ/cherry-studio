@@ -111,13 +111,12 @@ vi.mock('../AssistantLibraryDialog', () => {
 })
 
 vi.mock('../ResourceGrid', () => ({
-  ResourceGrid: (props: { toolbarLeading?: ReactNode; addActions?: ReactNode; onExportAssistants?: () => void }) => {
+  ResourceGrid: (props: { toolbarLeading?: ReactNode; onExportAssistants?: () => void }) => {
     resourceGridMock(props)
 
     return (
       <div data-testid="resource-grid">
         {props.toolbarLeading}
-        {props.addActions}
         <button type="button" onClick={props.onExportAssistants}>
           Export
         </button>
@@ -216,26 +215,6 @@ describe('ResourceCatalogView', () => {
     rerender(<ResourceCatalogView resourceType="assistant" />)
 
     expect(screen.queryByTestId('resource-create-wizard')).not.toBeInTheDocument()
-  })
-
-  it('hands the catalog create action to function-form add actions', () => {
-    const controller = createController()
-    resourceCatalogControllerMock.mockReturnValue(controller)
-    render(
-      <ResourceCatalogView
-        resourceType="agent"
-        variant="settings"
-        addActions={({ create }) => (
-          <button type="button" onClick={create}>
-            Add agent
-          </button>
-        )}
-      />
-    )
-
-    fireEvent.click(screen.getByRole('button', { name: 'Add agent' }))
-
-    expect(controller.gridProps.onCreate).toHaveBeenCalledExactlyOnceWith('agent')
   })
 
   it.each(['assistant', 'agent'] as const)(

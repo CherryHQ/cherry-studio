@@ -596,6 +596,50 @@ describe('AgentWorkbench (AC1–AC4, AC7, AC9–AC11)', () => {
     expect(savedConfig.order).toContain('browser')
   })
 
+  describe.each(['right', 'bottom'])('%s workbench tab focus', (group) => {
+    async function openFilesAndNewTab() {
+      const user = userEvent.setup()
+      terminalState.resources = []
+      render(<TestWorkbenchHarness />)
+      await user.click(
+        screen.getByTestId(group === 'right' ? 'agent-workbench-toggle' : 'agent-workbench-bottom-toggle')
+      )
+      const pane = within(screen.getByTestId(`${group}-pane`))
+      await user.click(pane.getByTestId('workbench-tool-tile-files'))
+      await user.click(pane.getByRole('button', { name: enUs['agent.workbench.open_new_tab'] }))
+      return { user, pane }
+    }
+
+    it('focuses New tab after deleting Files and allows another Delete immediately', async () => {
+      const { user, pane } = await openFilesAndNewTab()
+      const files = pane.getByRole('tab', { name: 'Files' })
+      await user.click(files)
+      expect(files).toHaveFocus()
+      await user.keyboard('{Delete}')
+
+      expect(files).not.toBeInTheDocument()
+      const newTab = pane.getByRole('tab', { name: 'New tab', selected: true })
+      await waitFor(() => expect(newTab).toHaveFocus())
+      await user.keyboard('{Delete}')
+      expect(newTab).not.toBeInTheDocument()
+    })
+
+    it('focuses Files after deleting New tab', async () => {
+      const { user, pane } = await openFilesAndNewTab()
+      await user.click(pane.getByRole('tab', { name: 'New tab' }))
+      await user.keyboard('{Delete}')
+      await waitFor(() => expect(pane.getByRole('tab', { name: 'Files', selected: true })).toHaveFocus())
+    })
+
+    it('does not move focus to Files after a pointer close', async () => {
+      const { user, pane } = await openFilesAndNewTab()
+      await user.click(pane.getByRole('button', { name: 'Close New tab' }))
+      const files = pane.getByRole('tab', { name: 'Files', selected: true })
+      await new Promise(requestAnimationFrame)
+      expect(files).not.toHaveFocus()
+    })
+  })
+
   it('AC2: zero-tab launcher uses unified header without Back; + opens closable New tab; original tab/close return; terminal menu creates new terminal; More keeps cleanup only', async () => {
     const user = userEvent.setup()
     terminalState.resources = []
