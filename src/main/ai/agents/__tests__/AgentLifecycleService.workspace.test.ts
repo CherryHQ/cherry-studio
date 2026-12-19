@@ -36,6 +36,7 @@ import { AgentWorkspaceStorageService } from '../AgentWorkspaceStorageService'
 let agentWorkspaceStorageService: AgentWorkspaceStorageService
 
 const mocks = vi.hoisted(() => ({
+  abortAndDrain: vi.fn(async () => {}),
   busyForArchive: vi.fn().mockReturnValue(false),
   closeSession: vi.fn().mockResolvedValue(undefined),
   closeSessionForArchive: vi.fn().mockResolvedValue(undefined),
@@ -53,7 +54,7 @@ vi.mock('@application', async () => {
       isWriteQuiesced: false,
       withDispatchLock: (_id: string, operation: () => Promise<unknown>) => operation(),
       hasUnsettledTopicWork: () => false,
-      abortAndDrain: async () => {},
+      abortAndDrain: mocks.abortAndDrain,
       pauseRuntimeTurn: () => {}
     },
     AgentSessionRuntimeService: {
@@ -139,6 +140,28 @@ describe(`Agent lifecycle workspace persistence (${process.platform})`, () => {
         })
         .run()
     }
+  })
+
+  it('rejects deletion of managed sessions before cancelling or draining ordinary work', async () => {
+    dbh.db.update(agentSessionTable).set({ purpose: 'worker' }).where(eq(agentSessionTable.id, 'system')).run()
+    const cancelOwnedBy = vi.mocked(application.get('AgentDelegationService').cancelOwnedBy)
+    cancelOwnedBy.mockClear()
+    mocks.abortAndDrain.mockClear()
+
+    await expect(lifecycle.archiveSessions(['user', 'system'])).rejects.toMatchObject({ code: 'NOT_FOUND' })
+    await expect(lifecycle.deleteWorkspace('system')).rejects.toMatchObject({ code: 'NOT_FOUND' })
+    await expect(lifecycle.deleteActiveAgentPermanently('agent', true)).rejects.toMatchObject({ code: 'NOT_FOUND' })
+    expect(cancelOwnedBy).not.toHaveBeenCalled()
+    expect(mocks.abortAndDrain).not.toHaveBeenCalled()
+    expect(
+      dbh.db.select({ id: agentSessionTable.id, deletedAt: agentSessionTable.deletedAt }).from(agentSessionTable).all()
+    ).toEqual([
+      { id: 'system', deletedAt: null },
+      { id: 'user', deletedAt: null }
+    ])
+
+    await expect(lifecycle.archiveAgentSessions('agent')).resolves.toEqual({ deletedIds: ['user'] })
+    expect(agentSessionService.getById('system').id).toBe('system')
   })
 
   it('rejects a same-workspace request once the conversation has messages', async () => {

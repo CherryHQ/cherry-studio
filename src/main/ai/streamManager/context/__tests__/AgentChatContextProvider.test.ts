@@ -38,6 +38,10 @@ vi.mock('@data/services/agentSessionMessageTree', () => ({ getAgentSessionHead: 
 vi.mock('@main/ai/runtime/claudeCode', () => ({ reserveClaudeBranchTx: vi.fn() }))
 vi.mock('@main/ai/runtime/piDurable/durableContext', () => ({ reserveDurableBranchTx: mocks.reserveDurableBranchTx }))
 
+vi.mock('@data/services/PersonalAssistantService', () => ({
+  personalAssistantService: { getPurpose: () => 'ordinary' }
+}))
+
 vi.mock('@data/services/AgentService', () => ({
   agentService: { getAgent: mocks.getAgent }
 }))

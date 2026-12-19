@@ -27,6 +27,7 @@ import { isManagedCherryCloudModel } from '@shared/data/presets/cherryai'
 import type { RemoteAgentHub } from './agentJournal'
 import { pageOf, queryPage } from './agentPagination'
 import {
+  assertUnmanagedSession,
   createSessionTx,
   getSession,
   listAgents,
@@ -281,6 +282,8 @@ export function registerAgentMethods(
     return hub.uploads.cancel(auth, uploadId)
   })
   on('agent.messages.send', (params, auth) => {
+    // Preserve receipts for ordinary sessions after their deletion.
+    assertUnmanagedSession(params.sessionId)
     return command(auth, 'agent.messages.send', params, params.sessionId, async () => {
       if (params.attachmentDraft)
         throw new RemoteRpcError('NOT_FOUND', 'Previous attachment draft is no longer available; prepare a new send')
