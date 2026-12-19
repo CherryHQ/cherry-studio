@@ -192,7 +192,7 @@ function SessionDiffReviewPanel({
 
   const [refreshSeq, setRefreshSeq] = useState(0)
   const [loadedScopes, setLoadedScopes] = useState<LoadedScopeEntry[]>([])
-  const [scopesLoaded, setScopesLoaded] = useState(false)
+  const [scopeStatus, setScopeStatus] = useState<'loading' | 'timeout' | 'ready'>('loading')
   const [selectedScope, setSelectedScope] = useState<LoadedScopeEntry | null>(null)
   const [loadedFiles, setLoadedFiles] = useState<{ scopeKey: string; files: readonly DiffFileSummary[] } | null>(null)
   const files = loadedFiles && loadedFiles.scopeKey === selectedScope?.key ? loadedFiles.files : EMPTY_FILES
@@ -347,7 +347,7 @@ function SessionDiffReviewPanel({
 
       if (!complete && !graceElapsed && !matched) return
       setLoadedScopes(flatScopes)
-      setScopesLoaded(complete || timedOut || flatScopes.length > 0)
+      setScopeStatus(complete || flatScopes.length > 0 ? 'ready' : timedOut ? 'timeout' : 'loading')
       if (request && matched) {
         lastConsumedTargetSeqRef.current = request.seq
         setUnmatchedTargetScopeId(null)
@@ -943,8 +943,13 @@ function SessionDiffReviewPanel({
         </div>
       ) : null}
 
-      {!hasFiles && (awaitingTarget || (!scopesLoaded && !selectedScope) || (selectedScope && filesLoading)) ? (
+      {!hasFiles &&
+      (awaitingTarget || (scopeStatus === 'loading' && !selectedScope) || (selectedScope && filesLoading)) ? (
         <div className="flex min-h-0 flex-1 items-center justify-center">{loadingState}</div>
+      ) : !selectedScope && scopeStatus === 'timeout' ? (
+        <div role="status" className="flex min-h-0 flex-1 items-center justify-center text-sm text-muted-foreground">
+          {t('error.request_timeout')}
+        </div>
       ) : !selectedScope || !hasFiles ? (
         <div className="flex min-h-0 flex-1 items-center justify-center p-4">
           <EmptyState
