@@ -18,6 +18,7 @@ import {
   type ObservationPayload
 } from '@cherrystudio/agent-runtime'
 
+import { PI_RUN_LIMIT_MESSAGE } from '../src/behavior/runBudget'
 import { previewTextAppends } from '../src/previewTextAppends'
 import { DurableProjection, type DurableObservation } from '../src/projection'
 
@@ -319,6 +320,20 @@ it.each(['', 'partial answer'])('retains the provider failure alongside %j conte
     metadata: { error: { code: 'model-error', message: '429: CONCURRENCY_LIMITED' } }
   })
   expect(projection.feed.snapshot.messages[0].parts).toEqual(text ? [{ type: 'text', text, state: 'done' }] : [])
+})
+
+it('projects a streamed run-limit refusal as run-limit, not model-error', () => {
+  // The request meter throws `quota exceeded: <message>`; the admission path writes the bare text (#23227).
+  for (const errorMessage of [PI_RUN_LIMIT_MESSAGE, `quota exceeded: ${PI_RUN_LIMIT_MESSAGE}`]) {
+    const failure = {
+      ...entry(10, ''),
+      model: [fauxAssistantMessage([], { stopReason: 'error', errorMessage })]
+    }
+    const { projection } = setup(view([failure]))
+    expect(projection.feed.snapshot.messages[0]).toMatchObject({
+      metadata: { error: { code: 'run-limit', message: PI_RUN_LIMIT_MESSAGE } }
+    })
+  }
 })
 
 it('retains every failed attempt when a later attempt succeeds', () => {
