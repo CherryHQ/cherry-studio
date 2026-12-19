@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write .agents/notes/implemented/bug-fix/2026-12-13-knowledge-folder-processed-markdown-slot.md
+2026-12-13-knowledge-folder-processed-markdown-slot.md: e09ce794522d4a7129bc1d7c754c6b92128e0d60
+2026-12-13-knowledge-folder-processed-markdown-slot.zh.md: 9ba8609c477d8fa3fb71b1ad7ed1b1da19d2e0eb

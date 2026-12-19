@@ -3,9 +3,14 @@ import path from 'node:path'
 
 import { nextFreeKnowledgeRelativePath } from '@main/utils/knowledge'
 import type { DirectoryItemData, FileItemData, KnowledgeItem } from '@shared/data/types/knowledge'
-import { knowledgeSupportedFileExts } from '@shared/utils/file'
+import { knowledgeSupportedFileExts, type PosixRelativeFilePath } from '@shared/utils/file'
 
-import { assertSafeKnowledgeRelativePath, copyFileIntoKnowledgeBaseAt } from '../../pathStorage'
+import {
+  assertSafeKnowledgeRelativePath,
+  copyFileIntoKnowledgeBaseAt,
+  needsProcessedArtifactReservation,
+  reserveImportedFileRelativePath
+} from '../../pathStorage'
 
 const KNOWLEDGE_SUPPORTED_FILE_EXT_SET = new Set<string>(knowledgeSupportedFileExts)
 const DEVELOPMENT_DEPENDENCY_DIRECTORY_NAMES = new Set([
@@ -92,7 +97,8 @@ async function expandDirectoryNode(
   pathPrefix: string,
   node: DirectoryEntryNode,
   signal: AbortSignal,
-  onFileCopied: () => void
+  onFileCopied: () => void,
+  reservePath: (materialPath: string) => PosixRelativeFilePath
 ): Promise<ExpandedDirectoryNode | null> {
   if (node.type === 'file') {
     if (!KNOWLEDGE_SUPPORTED_FILE_EXT_SET.has(path.extname(node.externalPath).toLowerCase())) {
@@ -112,7 +118,7 @@ async function expandDirectoryNode(
     // Thread the abort signal so a hung single-file copy can be interrupted, and allow
     // overwrite so a retry after a mid-scan abort re-copies over its own leftover files
     // instead of failing on the pre-existing dest (see prepareRoot retry idempotency).
-    const relativePath = await copyFileIntoKnowledgeBaseAt(baseId, node.externalPath, materialPath, {
+    const relativePath = await copyFileIntoKnowledgeBaseAt(baseId, node.externalPath, reservePath(materialPath), {
       signal,
       overwrite: true
     })
@@ -131,7 +137,7 @@ async function expandDirectoryNode(
   const children: ExpandedDirectoryNode[] = []
 
   for (const child of node.children ?? []) {
-    const expandedChild = await expandDirectoryNode(baseId, pathPrefix, child, signal, onFileCopied)
+    const expandedChild = await expandDirectoryNode(baseId, pathPrefix, child, signal, onFileCopied, reservePath)
     if (expandedChild) {
       children.push(expandedChild)
     }
@@ -186,13 +192,17 @@ export function chooseDirectoryPathPrefix(owner: KnowledgeItem, reservedTopLevel
  * `deletePreviousLeafExpansion` reclaims the whole `raw/<pathPrefix>` shell. This
  * function therefore does not clean up on failure — the retry-level reclaimer does,
  * and it also survives a hard kill this local cleanup could not.
+ *
+ * `fileProcessorId` is the base's processor: a file it will convert also claims the
+ * `.md` slot its output lands in, so a sibling with that name is stored as `_N`.
  */
 export async function expandDirectoryOwnerToTree(
   owner: KnowledgeItem,
   baseId: string,
   pathPrefix: string,
   signal: AbortSignal,
-  onCopyProgress: (percent: number) => void
+  onCopyProgress: (percent: number) => void,
+  fileProcessorId?: string | null
 ): Promise<ExpandedDirectoryNode[]> {
   if (owner.type !== 'directory') {
     throw new Error(`Knowledge item '${owner.id}' must be type 'directory', received '${owner.type}'`)
@@ -213,9 +223,16 @@ export async function expandDirectoryOwnerToTree(
     copiedFiles += 1
     onCopyProgress(Math.round((copiedFiles / totalFiles) * 100))
   }
+  const reservedPaths = new Set<string>()
+  const reservePath = (materialPath: string) =>
+    reserveImportedFileRelativePath(
+      materialPath,
+      needsProcessedArtifactReservation(fileProcessorId, materialPath),
+      reservedPaths
+    )
 
   for (const child of children) {
-    const expandedChild = await expandDirectoryNode(baseId, pathPrefix, child, signal, onFileCopied)
+    const expandedChild = await expandDirectoryNode(baseId, pathPrefix, child, signal, onFileCopied, reservePath)
     if (expandedChild) {
       expandedChildren.push(expandedChild)
     }
