@@ -1,13 +1,12 @@
 import { useNavigate } from '@tanstack/react-router'
 import { Blocks, ChevronRight, Rss, Sparkles, Terminal, Trash2 } from 'lucide-react'
-import { type KeyboardEvent, useRef, useState } from 'react'
+import { type KeyboardEvent, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { Badge, Button, ConfirmDialog, EmptyState, Tooltip } from '@cherrystudio/ui'
+import { Badge, Button, ConfirmDialog, ScrollArea, Tooltip } from '@cherrystudio/ui'
 import { usePreference } from '@data/hooks/usePreference'
 import AppLogo from '@renderer/assets/images/logo.png'
 import { ExtensionsAddMenu } from '@renderer/components/extensions/ExtensionsAddMenu'
-import { useExtensionsContext } from '@renderer/components/extensions/ExtensionsContext'
 import FallbackFavicon from '@renderer/components/icons/FallbackFavicon'
 import { settingsFlatDividerClassName, settingsFlatGroupClassName } from '@renderer/components/settingsLayoutStyles'
 import {
@@ -15,13 +14,12 @@ import {
   SettingGroup,
   SettingRow,
   SettingRowTitle,
-  SettingsContentColumn,
+  SettingsContentBody,
   SettingsPageHeader,
   SettingTitle
 } from '@renderer/components/SettingsPrimitives'
 import { ipcApi } from '@renderer/ipc'
 import { toast } from '@renderer/services/toast'
-import { cn } from '@renderer/utils/style'
 
 const BUILTIN_SOURCES = [
   {
@@ -88,11 +86,11 @@ function activateRowOnKeyDown(event: KeyboardEvent<HTMLDivElement>, activate: ()
 export function ExtensionsSourcesPage() {
   const { t } = useTranslation()
   const navigate = useNavigate()
-  const { openAddSource } = useExtensionsContext()
-  const headerAddButtonRef = useRef<HTMLButtonElement>(null)
   const [sources] = usePreference('ui.marketplace.skill_sources')
   const [removeId, setRemoveId] = useState<string | null>(null)
   const [removing, setRemoving] = useState(false)
+  const removeLabel = (name?: string) =>
+    name ? `${t('marketplace.subscription.remove')}: ${name}` : t('marketplace.subscription.remove')
 
   const handleConfirmRemove = async () => {
     if (!removeId) return false
@@ -110,106 +108,106 @@ export function ExtensionsSourcesPage() {
   }
 
   return (
-    <SettingsContentColumn width="wide">
+    <SettingsContentBody
+      width="wide"
+      className="min-h-0 flex-1 overflow-hidden"
+      innerClassName="flex min-h-0 flex-1 flex-col">
       <SettingsPageHeader
         title={t('extensions.nav.sources')}
         help={t('extensions.sources.description')}
-        className="mb-5"
-        action={<ExtensionsAddMenu context="sources" triggerRef={headerAddButtonRef} />}
+        actionLayout="toolbar"
+        className="mb-5 shrink-0"
+        action={<ExtensionsAddMenu context="sources" />}
       />
 
-      <SettingGroup variant="plain" className={cn(settingsFlatGroupClassName, 'mt-6')}>
-        <SettingTitle role="heading" aria-level={2}>
-          {t('extensions.sources.custom_sources_title')}
-        </SettingTitle>
-        <SettingDivider className={settingsFlatDividerClassName} />
-        {sources.length === 0 ? (
-          <>
-            <EmptyState
-              compact
-              title={t('extensions.sources.empty_custom_title')}
-              description={t('extensions.sources.empty_custom_description')}
-              actionLabel={t('marketplace.subscription.add')}
-              onAction={() => openAddSource({ fallbackFocusTo: headerAddButtonRef.current })}
-              className="py-10"
-            />
+      <ScrollArea className="min-h-0 flex-1">
+        {sources.length > 0 && (
+          <SettingGroup variant="plain" className={settingsFlatGroupClassName}>
+            <SettingTitle role="heading" aria-level={2}>
+              {t('extensions.sources.custom_sources_title')}
+            </SettingTitle>
             <SettingDivider className={settingsFlatDividerClassName} />
-          </>
-        ) : (
-          <div role="list" aria-label={t('extensions.sources.custom_sources_title')}>
-            {sources.map((source) => (
-              <div key={source.id} role="listitem">
-                <SettingRow className="flex-nowrap gap-4 py-1">
-                  <div className="flex min-w-0 flex-1 items-center gap-3">
-                    <Rss className="size-4 shrink-0 text-muted-foreground" aria-hidden />
-                    <div className="min-w-0 flex-1">
-                      <div className="flex items-center gap-2">
-                        <SettingRowTitle className="truncate font-medium">{source.name}</SettingRowTitle>
-                        <Badge variant="secondary" className="px-1.5 py-px text-xs font-normal">
-                          {t('extensions.sources.feed_badge')}
-                        </Badge>
+            <div role="list" aria-label={t('extensions.sources.custom_sources_title')}>
+              {sources.map((source) => (
+                <div key={source.id} role="listitem">
+                  <SettingRow className="flex-nowrap gap-4 py-1">
+                    <div className="flex min-w-0 flex-1 items-center gap-3">
+                      <div className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-background-subtle text-muted-foreground">
+                        <Rss className="size-4" aria-hidden />
                       </div>
-                      <p className="mt-0.5 truncate font-mono text-xs text-muted-foreground">{source.url}</p>
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center gap-2">
+                          <SettingRowTitle className="block truncate text-sm font-medium">
+                            {source.name}
+                          </SettingRowTitle>
+                          <Badge variant="secondary" className="shrink-0 px-1.5 py-px text-xs font-normal">
+                            {t('extensions.sources.feed_badge')}
+                          </Badge>
+                        </div>
+                        <p className="mt-0.5 truncate text-xs leading-4 text-muted-foreground">{source.url}</p>
+                      </div>
                     </div>
-                  </div>
-                  <Tooltip content={t('marketplace.subscription.remove')} asChild>
-                    <Button
-                      variant="ghost"
-                      size="icon-sm"
-                      aria-label={t('marketplace.subscription.remove')}
-                      className="size-8 shrink-0 text-muted-foreground hover:text-destructive"
-                      onClick={() => setRemoveId(source.id)}>
-                      <Trash2 className="size-3.5" aria-hidden />
-                    </Button>
-                  </Tooltip>
-                </SettingRow>
-                <SettingDivider className={settingsFlatDividerClassName} />
-              </div>
-            ))}
-          </div>
+                    <Tooltip content={t('marketplace.subscription.remove')} asChild>
+                      <Button
+                        variant="ghost"
+                        size="icon-sm"
+                        aria-label={removeLabel(source.name)}
+                        className="size-8 shrink-0 text-muted-foreground hover:text-destructive"
+                        onClick={() => setRemoveId(source.id)}>
+                        <Trash2 className="size-3.5" aria-hidden />
+                      </Button>
+                    </Tooltip>
+                  </SettingRow>
+                  <SettingDivider className={settingsFlatDividerClassName} />
+                </div>
+              ))}
+            </div>
+          </SettingGroup>
         )}
-      </SettingGroup>
 
-      <SettingGroup variant="plain" className={settingsFlatGroupClassName}>
-        <SettingTitle role="heading" aria-level={2}>
-          {t('extensions.sources.builtin_registries_title')}
-        </SettingTitle>
-        <SettingDivider className={settingsFlatDividerClassName} />
-        <div role="list" aria-label={t('extensions.sources.builtin_registries_title')}>
-          {BUILTIN_SOURCES.map((registry) => {
-            const openRegistry = () => {
-              void navigate({
-                to: registry.to,
-                search: { type: 'skill', source: registry.id }
-              })
-            }
+        <SettingGroup variant="plain" className={settingsFlatGroupClassName}>
+          <SettingTitle role="heading" aria-level={2}>
+            {t('extensions.sources.builtin_registries_title')}
+          </SettingTitle>
+          <SettingDivider className={settingsFlatDividerClassName} />
+          <div role="list" aria-label={t('extensions.sources.builtin_registries_title')}>
+            {BUILTIN_SOURCES.map((registry) => {
+              const openRegistry = () => {
+                void navigate({
+                  to: registry.to,
+                  search: { type: 'skill', source: registry.id }
+                })
+              }
 
-            return (
-              <div key={registry.id} role="listitem">
-                <div
-                  role="button"
-                  tabIndex={0}
-                  aria-label={registry.title}
-                  onClick={openRegistry}
-                  onKeyDown={(event) => activateRowOnKeyDown(event, openRegistry)}
-                  className="cursor-pointer bg-transparent py-1">
-                  <SettingRow className="flex-nowrap gap-4">
+              return (
+                <div key={registry.id} role="listitem">
+                  <SettingRow
+                    role="button"
+                    tabIndex={0}
+                    aria-label={registry.title}
+                    onClick={openRegistry}
+                    onKeyDown={(event) => activateRowOnKeyDown(event, openRegistry)}
+                    className="cursor-pointer flex-nowrap gap-4 bg-transparent py-1">
                     <div className="flex min-w-0 flex-1 items-center gap-3">
                       <BuiltinSourceLogo id={registry.id} />
                       <div className="min-w-0 flex-1">
-                        <SettingRowTitle className="font-medium">{registry.title}</SettingRowTitle>
-                        <p className="mt-0.5 truncate text-xs text-muted-foreground">{t(registry.descriptionKey)}</p>
+                        <SettingRowTitle className="block truncate text-sm font-medium">
+                          {registry.title}
+                        </SettingRowTitle>
+                        <p className="mt-0.5 truncate text-xs leading-4 text-muted-foreground">
+                          {t(registry.descriptionKey)}
+                        </p>
                       </div>
                     </div>
                     <ChevronRight className="size-4 shrink-0 text-muted-foreground" aria-hidden />
                   </SettingRow>
+                  <SettingDivider className={settingsFlatDividerClassName} />
                 </div>
-                <SettingDivider className={settingsFlatDividerClassName} />
-              </div>
-            )
-          })}
-        </div>
-      </SettingGroup>
+              )
+            })}
+          </div>
+        </SettingGroup>
+      </ScrollArea>
 
       <ConfirmDialog
         contentClassName="max-h-[90vh]"
@@ -217,7 +215,7 @@ export function ExtensionsSourcesPage() {
         onOpenChange={(open) => {
           if (!open && !removing) setRemoveId(null)
         }}
-        title={t('marketplace.subscription.remove')}
+        title={removeLabel(sources.find((source) => source.id === removeId)?.name)}
         description={t('marketplace.subscription.remove_description')}
         confirmText={t('marketplace.subscription.remove')}
         cancelText={t('common.cancel')}
@@ -225,6 +223,6 @@ export function ExtensionsSourcesPage() {
         cancelDisabled={removing}
         onConfirm={handleConfirmRemove}
       />
-    </SettingsContentColumn>
+    </SettingsContentBody>
   )
 }

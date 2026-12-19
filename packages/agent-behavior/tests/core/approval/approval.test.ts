@@ -183,7 +183,17 @@ describe('approval decisions (D34)', () => {
   // Catches unattended delegation escaping Full Access, or interactive delegation bypassing an active plan.
   it('keeps delegation interactive and subject to the plan gate', () => {
     for (const mode of ['default', 'acceptEdits', 'auto', 'bypassPermissions', 'plan'] as const) {
-      expect(decide('delegate', { delegation: 'unattended' }, mode)).toBe('block')
+      const unattended = decideApproval(
+        gateCall('delegate'),
+        host({ delegation: 'unattended' }),
+        mode,
+        'stream',
+        undefined
+      )
+      expect(unattended).toMatchObject({ kind: 'block' })
+      if (unattended.kind === 'block') {
+        expect(unattended.reason).toContain('reply policy "completion"')
+      }
       expect(
         decideApproval(gateCall('delegate'), host({ delegation: 'interactive' }), mode, 'stream', {
           active: true,

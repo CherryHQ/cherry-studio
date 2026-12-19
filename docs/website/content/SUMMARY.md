@@ -188,7 +188,7 @@
 * **开始使用**
   * [移动版概览](mobile/README.md)
   * [下载与安装](mobile/installation.md)
-  * [快速开始](mobile/quick-start.md)
+  * [快速开始与底部导航](mobile/quick-start.md)
   * [账号与组织空间](mobile/accounts-and-organizations.md)
 * **日常使用**
   * [对话与文件](mobile/chat-and-files.md)

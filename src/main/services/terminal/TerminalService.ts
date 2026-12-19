@@ -172,8 +172,7 @@ export class TerminalService extends BaseService {
       title: 'Terminal Command Exited',
       description: 'Emitted when a managed terminal execution exits with an exit code or signal.',
       delivery: ['push', 'poll'],
-      defaultPollIntervalMs: 2_000,
-      heartbeatMs: 30_000
+      defaultPollIntervalMs: 2_000
     })
     this.registerDisposable(this.terminalExitedPublisher)
     this.registerDisposable(
@@ -183,7 +182,6 @@ export class TerminalService extends BaseService {
           title: 'Terminal Output Matched',
           description: 'Emitted when live terminal output matches a regular expression pattern.',
           delivery: ['push'],
-          heartbeatMs: 30_000,
           inputSchema: {
             type: 'object',
             properties: {

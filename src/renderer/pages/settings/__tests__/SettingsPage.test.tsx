@@ -177,6 +177,22 @@ describe('SettingsPage', () => {
     expect(screen.getByRole('button', { name: 'settings.search.placeholder' })).toBeInTheDocument()
   })
 
+  it('closes compact navigation on Escape and after choosing a section', async () => {
+    const user = userEvent.setup()
+    render(<SettingsPage />)
+    const toggle = screen.getByRole('button', { name: 'title.settings' })
+    expect(toggle).toHaveAttribute('aria-expanded', 'false')
+    await user.click(toggle)
+    expect(toggle).toHaveAttribute('aria-expanded', 'true')
+    await user.keyboard('{Escape}')
+    expect(toggle).toHaveAttribute('aria-expanded', 'false')
+    expect(toggle).toHaveFocus()
+    await user.click(toggle)
+    await user.click(screen.getByRole('button', { name: '实验室' }))
+    expect(navigateMock).toHaveBeenCalledWith({ to: '/settings/labs' })
+    expect(toggle).toHaveAttribute('aria-expanded', 'false')
+  })
+
   it('opens General, local model settings and Labs', () => {
     render(<SettingsPage />)
 

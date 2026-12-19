@@ -298,6 +298,12 @@ function InputNumber({
       // Without this the caret jumps to the end of the text instead.
       event.preventDefault()
       if (isEmptyRange(min, max)) return
+      // A draft that is not a number yet (`-`, `1e-`) is not an empty field:
+      // stepping it would overwrite the draft with a bound or a step from zero.
+      // With `min={0}` and no `max`, Down from `1e-` used to land on 0 and the
+      // next commit saved a free rate. Leave the draft alone so blur restores
+      // the value the edit started from.
+      if (text !== '' && current === null) return
       const delta = (step ?? 1) * (event.key === 'ArrowUp' ? 1 : -1)
       // An empty field has no base to step from, so the first press lands on the
       // bound it is heading for — otherwise `min` itself is unreachable by arrow.

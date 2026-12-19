@@ -38,7 +38,7 @@ const MAX_COMPRESSED_IMAGE_EDGE = 2000
 const MAX_LONG_SCREENSHOT_EDGE = 4096
 const MIN_PROTECTED_SHORT_EDGE = 768
 const REENCODE_OPAQUE_MIN_BYTES = 64 * 1024
-const REENCODE_ALPHA_TO_JPEG_MIN_BYTES = 128 * 1024
+const REENCODE_ALPHA_MIN_BYTES = 128 * 1024
 const COMPRESSED_JPEG_QUALITY = 82
 export const MAX_COMPRESSED_IMAGE_CACHE_BYTES = 32 * 1024 * 1024
 export const MAX_COMPRESSED_IMAGE_CACHE_ENTRY_BYTES = 4 * 1024 * 1024
@@ -341,51 +341,22 @@ export async function compressImagePayload(
     const stats = await sharp(bytes, decodeOptions).stats()
     // macOS screenshots report hasAlpha=true even when fully opaque; rely on stats.isOpaque.
     const isOpaque = stats.isOpaque
-    if (!isOpaque && !needsResize && bytes.length < REENCODE_ALPHA_TO_JPEG_MIN_BYTES) {
+    if (!isOpaque && !needsResize && (bytes.length < REENCODE_ALPHA_MIN_BYTES || !/^image\/png$/i.test(mediaType))) {
       cache.recordUnchanged(cacheKey)
       return null
     }
 
-    const createPipeline = () => {
-      const pipeline = sharp(bytes, decodeOptions).rotate()
-      return needsResize
-        ? pipeline.resize(targetWidth, targetHeight, { fit: 'inside', withoutEnlargement: true })
-        : pipeline
+    const pipeline = sharp(bytes, decodeOptions).rotate()
+    if (needsResize) {
+      pipeline.resize(targetWidth, targetHeight, { fit: 'inside', withoutEnlargement: true })
     }
 
-    const encodeJpeg = () =>
-      createPipeline()
-        .flatten({ background: '#ffffff' })
-        .jpeg({ quality: COMPRESSED_JPEG_QUALITY })
-        .toBuffer({ resolveWithObject: true })
-
-    let candidateBytes: Buffer
-    let candidateInfo: { width: number; height: number }
-    let candidateMediaType: string
-    if (isOpaque) {
-      const encoded = await encodeJpeg()
-      candidateBytes = encoded.data
-      candidateInfo = encoded.info
-      candidateMediaType = 'image/jpeg'
-    } else if (needsResize) {
-      const pngEncoded = await createPipeline().png({ compressionLevel: 9 }).toBuffer({ resolveWithObject: true })
-      candidateBytes = pngEncoded.data
-      candidateInfo = pngEncoded.info
-      candidateMediaType = 'image/png'
-      if (candidateBytes.length > REENCODE_ALPHA_TO_JPEG_MIN_BYTES) {
-        const jpegEncoded = await encodeJpeg()
-        if (jpegEncoded.data.length < candidateBytes.length) {
-          candidateBytes = jpegEncoded.data
-          candidateInfo = jpegEncoded.info
-          candidateMediaType = 'image/jpeg'
-        }
-      }
-    } else {
-      const encoded = await encodeJpeg()
-      candidateBytes = encoded.data
-      candidateInfo = encoded.info
-      candidateMediaType = 'image/jpeg'
-    }
+    // Flattening transparency against white can erase white lettering entirely.
+    const candidateMediaType = isOpaque ? 'image/jpeg' : 'image/png'
+    const encoded = isOpaque
+      ? pipeline.flatten({ background: '#ffffff' }).jpeg({ quality: COMPRESSED_JPEG_QUALITY })
+      : pipeline.png({ compressionLevel: 9 })
+    const { data: candidateBytes, info: candidateInfo } = await encoded.toBuffer({ resolveWithObject: true })
 
     if (candidateInfo.width < MIN_ATTACHMENT_IMAGE_EDGE || candidateInfo.height < MIN_ATTACHMENT_IMAGE_EDGE) {
       cache.recordUnchanged(cacheKey)

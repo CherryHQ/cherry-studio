@@ -6,7 +6,7 @@ import { useCache } from '@renderer/data/hooks/useCache'
 import { ipcApi, useIpcOn } from '@renderer/ipc'
 import { popup } from '@renderer/services/popup'
 import { toast } from '@renderer/services/toast'
-import type { TerminalResourceState, TerminalResourceView } from '@shared/types/terminal'
+import { isIdleUserTerminal, type TerminalResourceState, type TerminalResourceView } from '@shared/types/terminal'
 import type { WorkspaceUsageRecord } from '@shared/types/workspaceUsage'
 
 import { useRightPanelActions, useRightPanelState } from '../chat/panes/Shell'
@@ -250,7 +250,23 @@ function useTerminalResourcesState(sessionId: string, active: boolean, extraVisi
         const resource = await resolveResource()
         if (!resource || currentSession.current !== sessionId) return 'rejected'
         const ref = { id: resource.id, host: resource.host }
-        if (resource.cleanup !== 'confirmed') {
+        const stop = (target: TerminalResourceState, onlyIfIdle: boolean) => {
+          setClosingIds((current) => [...current, id])
+          return ipcApi.request('terminal.stop', {
+            ref,
+            operationId: crypto.randomUUID(),
+            controlRevision: target.controlRevision,
+            cancelRevision: target.cancelRevision,
+            onlyIfIdle
+          })
+        }
+        let receipt = isIdleUserTerminal(resource) ? await stop(resource, true) : undefined
+        if (receipt?.kind === 'rejected' && receipt.reason === 'busy') {
+          if (currentSession.current !== sessionId) return 'rejected'
+          setClosingIds((current) => current.filter((item) => item !== id))
+          receipt = undefined
+        }
+        if (resource.cleanup !== 'confirmed' && !receipt) {
           const confirmed = await popup.confirm({
             title: t('terminal.close'),
             content: t('terminal.close_confirm'),
@@ -260,17 +276,11 @@ function useTerminalResourcesState(sessionId: string, active: boolean, extraVisi
           })
           if (!confirmed) return 'cancelled'
           if (currentSession.current !== sessionId) return 'rejected'
+          const latest = await resolveResource()
+          if (!latest || currentSession.current !== sessionId) return 'rejected'
+          if (latest.cleanup !== 'confirmed') receipt = await stop(latest, false)
         }
-        const latest = resource.cleanup === 'confirmed' ? resource : await resolveResource()
-        if (!latest || currentSession.current !== sessionId) return 'rejected'
-        setClosingIds((current) => [...current, id])
-        if (latest.cleanup !== 'confirmed') {
-          const receipt = await ipcApi.request('terminal.stop', {
-            ref,
-            operationId: crypto.randomUUID(),
-            controlRevision: latest.controlRevision,
-            cancelRevision: latest.cancelRevision
-          })
+        if (receipt) {
           if (receipt.kind !== 'resource')
             throw new Error(
               t('terminal.error.rejected', { reason: receipt.kind === 'rejected' ? receipt.reason : 'unknown' })
@@ -320,6 +330,13 @@ function useTerminalResourcesState(sessionId: string, active: boolean, extraVisi
         shell: 'default',
         operationId: crypto.randomUUID()
       })
+      if (receipt.kind === 'rejected' && receipt.reason === 'admission_unavailable') {
+        if (currentSession.current === sessionId) {
+          setError(null)
+          toast.error(t('terminal.error.start_unavailable'))
+        }
+        return
+      }
       if (receipt.kind !== 'resource')
         throw new Error(
           t('terminal.error.rejected', { reason: receipt.kind === 'rejected' ? receipt.reason : 'unknown' })

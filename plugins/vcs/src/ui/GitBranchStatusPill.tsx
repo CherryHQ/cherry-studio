@@ -131,7 +131,7 @@ function WorkspaceBranchPill({ workspacePath, isIsolated }: AgentWorkspaceInline
         <span
           data-testid="git-branch-readonly-pill"
           title={branch}
-          className="inline-flex h-7 max-w-56 items-center gap-1.5 rounded-md px-2 text-xs text-muted-foreground">
+          className="inline-flex h-6.5 max-w-56 items-center gap-1.5 rounded-md px-1.5 text-xs font-normal text-muted-foreground">
           <GitBranch className="size-3.5 shrink-0" />
           <span className="truncate">{branch}</span>
         </span>
@@ -149,7 +149,7 @@ function WorkspaceBranchPill({ workspacePath, isIsolated }: AgentWorkspaceInline
           loadInitialBranch={false}
           triggerText={branch}
           triggerTestId="git-branch-switcher-trigger"
-          triggerClassName="h-7 max-w-56 gap-1.5 rounded-md px-2 text-xs text-muted-foreground hover:text-foreground"
+          triggerClassName="h-6.5 max-w-56 gap-1.5 rounded-md px-1.5 text-xs font-normal text-muted-foreground hover:bg-background/70 hover:text-foreground"
           disabled={switching}
           onCurrentBranchChange={setBranch}
           onSelect={(item) => void handleSelectBranch(item)}

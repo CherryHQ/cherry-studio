@@ -1,10 +1,10 @@
 import dayjs from 'dayjs'
-import { ArrowUpRight, MousePointerClick, Sparkle, Target, Terminal } from 'lucide-react'
+import { ArrowUpRight, MessagesSquare, Sparkle, Target, Terminal } from 'lucide-react'
 import type { FC, ReactNode } from 'react'
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { Badge, Checkbox, Tooltip } from '@cherrystudio/ui'
+import { Checkbox, Tooltip } from '@cherrystudio/ui'
 import { useIcon } from '@cherrystudio/ui/icons'
 import { deriveCherryIpStateFromMessage } from '@renderer/components/Avatar/deriveCherryIpState'
 import ModelAvatar from '@renderer/components/Avatar/ModelAvatar'
@@ -23,6 +23,7 @@ import {
   useOptionalMessageListActions,
   useOptionalMessageListItemActivityState
 } from '../MessageListProvider'
+import { getSessionDeliveryProblem } from '../tools/agent/sessionDeliveryStatus'
 import { defaultMessageRenderConfig, type MessageListItem } from '../types'
 import { getMessageListItemModel } from '../utils/messageListItem'
 import MessageAvatar, { MESSAGE_MODEL_AVATAR_ICON_CLASS, MessageAvatarFrame } from './MessageAvatar'
@@ -63,21 +64,14 @@ export const AgentSessionDeliveryBadge: FC<{
     agent: senderAgentLabel,
     session: senderSessionLabel
   })
-  const failed = delivery.status === 'failed' || delivery.outcome === 'failed'
-  const failureLabel = failed ? t('agent.session_delivery.status.failed') : undefined
-  const failureReason = failed ? delivery.error?.message : undefined
+  const failureLabel = getSessionDeliveryProblem(delivery.status, delivery.outcome, t)
+  const failureReason = failureLabel ? delivery.error?.message : undefined
   const label = failureLabel ? `${senderLabel} · ${failureLabel}` : senderLabel
   const content = (
     <>
-      <MousePointerClick aria-hidden="true" className="size-3.5 shrink-0" />
+      <MessagesSquare aria-hidden="true" className="size-3.5 shrink-0" />
       <span className="min-w-0 truncate">{senderLabel}</span>
-      {failureLabel && (
-        <Badge
-          variant="outline"
-          className="h-5 shrink-0 border-error-border bg-error-subtle px-1.5 text-error-subtle-foreground">
-          {failureLabel}
-        </Badge>
-      )}
+      {failureLabel && <span className="shrink-0 text-xs text-error">{failureLabel}</span>}
       {actions?.navigateToRoute ? <ArrowUpRight aria-hidden="true" className="size-3.5 shrink-0" /> : null}
     </>
   )

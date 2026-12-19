@@ -750,7 +750,13 @@ it('waits for final observations before close persists a failed reply, and retri
     dbh.db.select().from(agentSessionMessageTable).where(eq(agentSessionMessageTable.role, 'assistant')).all()
   )
   const a = replies.find((row) => row.id !== f.replyB.id)
-  expect(a?.data.parts).toEqual([{ type: 'text', text: 'FINAL_A_ONLY', state: 'done' }])
+  expect(a?.data.parts).toEqual([
+    { type: 'text', text: 'FINAL_A_ONLY', state: 'done' },
+    expect.objectContaining({
+      type: 'data-error',
+      data: expect.objectContaining({ message: expect.stringContaining('reply insert rejected') })
+    })
+  ])
   expect(JSON.stringify(replies.find((row) => row.id === f.replyB.id)?.data.parts)).not.toContain('FINAL_A_ONLY')
   expect(contexts.context(f.context.id).projectionState?.root?.sources['native-A']?.messageId).toBe(a?.id)
 })
@@ -995,7 +1001,15 @@ it('retains a failed terminal write for retry and reports it to backup without r
   await expect(f.service.drainInFlight({ timeoutMs: 100 })).resolves.toEqual({ stragglerIds: [] })
   expect(messages.getSessionMessage('root', f.replyB.id)).toMatchObject({
     status: 'error',
-    data: { parts: [{ type: 'text', text: 'RECOVERABLE_FINAL_BODY', state: 'done' }] }
+    data: {
+      parts: [
+        { type: 'text', text: 'RECOVERABLE_FINAL_BODY', state: 'done' },
+        expect.objectContaining({
+          type: 'data-error',
+          data: expect.objectContaining({ message: expect.stringContaining('terminal write rejected') })
+        })
+      ]
+    }
   })
   expect(f.sent).toEqual([f.user.id])
   hold.dispose()
@@ -1032,9 +1046,17 @@ it.each([false, true])(
       await f.open(f.starts[0])()
       expect(f.starts).toHaveLength(1)
     }
-    expect(messages.getSessionMessage('root', f.replyB.id).data.parts).toEqual([
-      { type: 'text', text: 'PREDECESSOR_BODY', state: 'done' }
-    ])
+    expect(messages.getSessionMessage('root', f.replyB.id).data.parts).toEqual(
+      fail
+        ? [
+            { type: 'text', text: 'PREDECESSOR_BODY', state: 'done' },
+            expect.objectContaining({
+              type: 'data-error',
+              data: expect.objectContaining({ message: expect.stringContaining('terminal write rejected') })
+            })
+          ]
+        : [{ type: 'text', text: 'PREDECESSOR_BODY', state: 'done' }]
+    )
     const a = attachAgentSessionMessagePartsTx(dbh.db, dbh.db.select().from(agentSessionMessageTable).all()).find(
       (row) => row.role === 'assistant' && row.id !== f.replyB.id
     )
@@ -1123,6 +1145,7 @@ it('opens a distinct Run for an accepted input placed after native completion wi
     message: { role: 'user', status: 'success', data: { parts: [{ type: 'text', text: 'Next request' }] } }
   })
   f.service.enqueueUserMessage('root', next)
+  await f.project('first-answer', 'First answer')
   await f.emit({ type: 'turn-complete' })
   await firstDone()
   const nextAnchor = { checkpoint: { runtime: 'pi-durable', runtimeSessionId: 'original', leafId: 'answer-B' } }

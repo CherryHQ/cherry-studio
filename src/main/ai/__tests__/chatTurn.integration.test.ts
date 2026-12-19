@@ -1,12 +1,17 @@
 import { defaultServiceInstances } from '@test-mocks/main/application'
-import { InvalidResponseDataError, type UIMessageChunk } from 'ai'
+import { APICallError, InvalidResponseDataError, type UIMessageChunk } from 'ai'
+import { convertArrayToReadableStream, MockLanguageModelV3 } from 'ai/test'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { BaseService } from '@main/core/lifecycle/BaseService'
+import { toExecutionFailure } from '@shared/ai/executionFailure'
+import { MODEL_CAPABILITY } from '@shared/data/types/model'
 
 import { markTrustedLocalToolTerminalFailure } from '../runtime/aiSdk/loop/localToolTerminalOutcome'
+import type { WrapLanguageModel } from '../runtime/aiSdk/retry/createRetryableWrap'
 import { makeModel, makeProvider } from './fixtures'
 
+const resolveLanguageModel = vi.fn()
 const mockCreateAgent = vi.fn()
 const sharedCache = new Map<string, unknown>()
 const cacheWrites: Array<{ key: string; value: unknown }> = []
@@ -33,13 +38,14 @@ vi.mock('@application', () => ({
 }))
 
 vi.mock('@cherrystudio/ai-core', () => ({
+  resolveLanguageModel: (...args: unknown[]) => resolveLanguageModel(...args),
   createAgent: (...args: unknown[]) => mockCreateAgent(...args),
   definePlugin: (plugin: unknown) => plugin
 }))
 
 vi.mock('@main/data/services/ProviderService', () => ({
   providerService: {
-    getByProviderId: () => fakeProvider,
+    getByProviderId: (id: string) => (id === 'backup' ? makeProvider({ id }) : fakeProvider),
     resolveApiKey: () => ({
       value: 'test-key',
       apiKeySelection: { attribution: 'unknown' }
@@ -49,7 +55,18 @@ vi.mock('@main/data/services/ProviderService', () => ({
 }))
 
 vi.mock('@main/data/services/ModelService', () => ({
-  modelService: { getByKey: () => fakeModel }
+  modelService: {
+    getByKey: (providerId: string) =>
+      providerId === 'backup'
+        ? makeModel({
+            id: 'backup::local',
+            capabilities: [MODEL_CAPABILITY.FUNCTION_CALL],
+            providerId,
+            apiModelId: 'vllm',
+            customParameters: [{ name: 'tool_choice', type: 'string', value: 'auto' }]
+          })
+        : fakeModel
+  }
 }))
 
 vi.mock('@data/services/ProviderRegistryService', () => ({
@@ -127,6 +144,7 @@ function createManager() {
   return new Ctor({ gracePeriodMs: 0 })
 }
 
+const retryPolicy = await import('../runtime/aiSdk/retry/retryPolicy')
 const { AiService } = await import('../AiService')
 const { AiStreamManager } = await import('../streamManager/AiStreamManager')
 
@@ -163,6 +181,102 @@ describe('chat turn integration trajectory', () => {
       throw new Error(`Unexpected application service: ${name}`)
     })
   })
+
+  it.each(['primary', 'rejection', 'missing finish', 'tool failure'] as const)(
+    'preserves chat failure attribution for %s',
+    async (scenario) => {
+      const detail = '"auto" tool choice requires --enable-auto-tool-choice and --tool-call-parser to be set'
+      const reject = (message: string) =>
+        new APICallError({
+          statusCode: 400,
+          message,
+          url: 'https://fixture.invalid',
+          requestBodyValues: {}
+        })
+      vi.spyOn(retryPolicy, 'readRetryPolicy').mockReturnValue({
+        enabled: scenario !== 'primary',
+        maxAttempts: 1,
+        backoffEnabled: false,
+        fallbackModelIds: ['backup::local']
+      })
+      const primary = new MockLanguageModelV3({
+        provider: 'test-provider',
+        modelId: 'test-model',
+        doStream: async () => {
+          throw reject('Primary bad request')
+        }
+      })
+      resolveLanguageModel.mockResolvedValue(
+        new MockLanguageModelV3({
+          provider: 'backup',
+          modelId: 'vllm',
+          doStream: async () => {
+            if (scenario === 'rejection') throw reject(detail)
+            return { stream: convertArrayToReadableStream([]) }
+          }
+        })
+      )
+      mockCreateAgent.mockImplementationOnce(({ wrapModel }: { wrapModel: WrapLanguageModel }) => ({
+        stream: async () => {
+          const result = await wrapModel(primary).doStream({ prompt: [] })
+          await result.stream.pipeTo(new WritableStream())
+          if (scenario === 'missing finish')
+            return sdkErrorStream(
+              [],
+              new InvalidResponseDataError({
+                data: undefined,
+                message: 'Response stream ended without a finish reason.'
+              })
+            )
+          const output = markTrustedLocalToolTerminalFailure({
+            error: 'Search unavailable',
+            retryable: false,
+            terminal: true,
+            i18nKey: 'web_search_provider_unavailable'
+          })
+          return sdkStream([], [{ toolResults: [{ toolCallId: 'call-1', toolName: 'search', output }] }])
+        }
+      }))
+      const manager = createManager()
+      const topicId = 'chat-attribution'
+      const listener = new FakeListener()
+      const modelId = 'test-provider::test-model'
+      manager.send({
+        topicId,
+        listeners: [listener],
+        models: [
+          {
+            modelId,
+            request: {
+              conversation: { id: topicId, topicId },
+              trigger: 'submit-message',
+              messageId: 'assistant-1',
+              uniqueModelId: modelId,
+              messages: [{ id: 'user-1', role: 'user', parts: [{ type: 'text', text: 'Hello' }] }]
+            }
+          }
+        ]
+      })
+      await vi.waitFor(() => expect(listener.errorResults).toHaveLength(1))
+      const { error } = listener.errorResults[0]
+      if (scenario === 'tool failure') {
+        expect(error).toMatchObject({ name: 'ToolLoopTerminalError', i18nKey: 'web_search_provider_unavailable' })
+        expect(error).not.toHaveProperty('providerId')
+        return
+      }
+      if (scenario === 'primary') {
+        expect(error).toMatchObject({ statusCode: 400, message: 'Primary bad request' })
+        expect(error).not.toHaveProperty('providerId')
+      } else if (scenario === 'rejection') {
+        expect(error).toMatchObject({ statusCode: 400, message: detail, providerId: 'backup', modelId: 'vllm' })
+      } else {
+        expect(error).toMatchObject({ name: 'MissingFinishReasonError', providerId: 'backup', modelId: 'vllm' })
+      }
+      expect(toExecutionFailure(error, modelId).failure.context).toMatchObject(
+        scenario === 'primary' ? { providerId: 'test-provider', modelId } : { providerId: 'backup', modelId: 'vllm' }
+      )
+    }
+  )
 
   it('runs a complete SDK chat trajectory through AiService and the stream manager', async () => {
     const chunks = [

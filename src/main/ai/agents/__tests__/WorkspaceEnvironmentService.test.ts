@@ -30,6 +30,8 @@ import { pluginStorageService } from '@data/services/PluginStorageService'
 import { BaseService } from '@main/core/lifecycle'
 import { PluginRegistryService } from '@main/services/plugins/PluginRegistryService'
 import { getSessionWorkingDirectory } from '@shared/data/api/schemas/agentSessions'
+import { AGENT_WORKSPACE_TYPE } from '@shared/data/api/schemas/agentWorkspaces'
+import { IpcErrorCode } from '@shared/ipc/errors/IpcError'
 
 import { AgentLifecycleService } from '../AgentLifecycleService'
 import { AgentWorkspaceStorageService } from '../AgentWorkspaceStorageService'
@@ -257,6 +259,14 @@ describe('WorkspaceEnvironmentService', () => {
     expect(envRows()).toEqual([])
     expect(dbh.db.select().from(agentSessionTable).all()).toEqual([])
     expect(dbh.db.select().from(pluginEntityStateTable).all()).toEqual([])
+  })
+
+  it('surfaces failed cleanup when binding the new environment fails', async () => {
+    vi.mocked(provisioner.rollback).mockRejectedValueOnce(new Error('busy'))
+    await expect(create({ agentId: 'missing-agent' })).rejects.toMatchObject({
+      code: WorkspaceEnvironmentErrorCode.ROLLBACK_FAILED
+    })
+    expect(envRows()).toEqual([])
   })
 
   // Catches leaked directories when the commit transaction fails (e.g. missing agent).
@@ -1045,5 +1055,36 @@ describe('WorkspaceEnvironmentService', () => {
     expect(rolledBackWithLiveHandles).toBe(true)
     expect(lifecycleProvisioner.rollback).toHaveBeenCalledTimes(1)
     expect(envRows()).toEqual([])
+  })
+
+  it('refuses workspace environments and skips provisioners for system workspaces', async () => {
+    const systemSession = agentSessionService.create({
+      agentId: 'agent-1',
+      name: 'System task',
+      workspace: { type: AGENT_WORKSPACE_TYPE.SYSTEM }
+    })
+    expect(systemSession.workspaceId).toBeTruthy()
+    const systemWorkspaceId = systemSession.workspaceId
+
+    vi.mocked(provisioner.isApplicable).mockClear()
+    vi.mocked(provisioner.provision).mockClear()
+
+    expect(await service.listProvisioners(systemWorkspaceId)).toEqual([])
+    expect(provisioner.isApplicable).not.toHaveBeenCalled()
+
+    expect(service.listByWorkspace(systemWorkspaceId).environments).toEqual([])
+
+    await expect(
+      service.createSession({
+        operationId: 'op-system-blocked',
+        agentId: 'agent-1',
+        name: 'Blocked worktree',
+        workspaceId: systemWorkspaceId,
+        pluginId: 'fixture.copy',
+        provisionerId: 'copy',
+        options: { label: 'wt' }
+      })
+    ).rejects.toMatchObject({ code: IpcErrorCode.VALIDATION_FAILED })
+    expect(provisioner.provision).not.toHaveBeenCalled()
   })
 })

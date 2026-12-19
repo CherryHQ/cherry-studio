@@ -43,17 +43,6 @@
   }
 }
 
-@layer components {
-  .agent-toolbar-group {
-    @apply inline-flex h-7 shrink-0 items-center rounded-xl border border-border/60 bg-card/80 backdrop-blur-md transition-colors;
-    corner-shape: superellipse(1.35);
-
-    &:has(button:enabled:hover, :focus-visible) {
-      @apply border-border-strong/60 bg-card/95;
-    }
-  }
-}
-
 /* Let the Electron window surface control the document background. */
 @layer app {
   [data-ui~='file-preview.view'] {

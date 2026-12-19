@@ -9,7 +9,13 @@ import type { EventPayload } from '@shared/ipc/types'
 
 const logger = loggerService.withContext('McpResourcePreview')
 
-export default function McpResourcePreview({ serverId, uri }: { serverId: string; uri: string }) {
+type PreviewProps = { serverId: string; uri: string }
+
+export default function McpResourcePreview({ serverId, uri }: PreviewProps) {
+  return <ResourcePreview key={`${serverId}\0${uri}`} serverId={serverId} uri={uri} />
+}
+
+function ResourcePreview({ serverId, uri }: PreviewProps) {
   const { t } = useTranslation()
   const [preview, setPreview] = useState<OutputFor<'mcp.server.read_resource_preview'>>()
   const [failed, setFailed] = useState(false)
@@ -18,19 +24,33 @@ export default function McpResourcePreview({ serverId, uri }: { serverId: string
     useState<Exclude<EventPayload<'mcp.resource.changed'>['state'], 'updated'>>('reconnecting')
 
   useEffect(() => {
-    const requestId = crypto.randomUUID()
+    let requestId: string
     let active = true
+    const observe = () => {
+      if (requestId) void ipcApi.request('mcp.request.cancel', { requestId }).catch(() => undefined)
+      requestId = crypto.randomUUID()
+      const currentRequestId = requestId
+      setSubscription('reconnecting')
+      void ipcApi.request('mcp.resource.observe', { serverId, uri, requestId }).catch(() => {
+        if (active && requestId === currentRequestId) setSubscription('closed')
+      })
+    }
     const unsubscribe = ipcApi.on('mcp.resource.changed', (event) => {
       if (event.requestId !== requestId || !active) return
       if (event.state === 'updated' || event.state === 'subscribed') setRevision((value) => value + 1)
       if (event.state !== 'updated') setSubscription(event.state)
     })
-    void ipcApi.request('mcp.resource.observe', { serverId, uri, requestId }).catch(() => {
-      if (active) setSubscription('closed')
+    // McpSettings owns the catalog observation for both resource and template previews.
+    const unsubscribeCatalog = ipcApi.on('mcp.catalog.changed', (event) => {
+      if (!active || event.serverId !== serverId || event.kind !== 'resources') return
+      observe()
+      setRevision((value) => value + 1)
     })
+    observe()
     return () => {
       active = false
       unsubscribe()
+      unsubscribeCatalog()
       void ipcApi.request('mcp.request.cancel', { requestId }).catch(() => undefined)
     }
   }, [serverId, uri])
@@ -81,12 +101,13 @@ export default function McpResourcePreview({ serverId, uri }: { serverId: string
           {t('common.refresh')}
         </Button>
       </div>
-      {failed ? (
+      {failed && !preview ? (
         <Alert type="error" message={t('common.error')} />
       ) : !preview ? (
         <Spinner text={t('common.loading')} />
       ) : (
         <>
+          {failed ? <Alert type="warning" message={t('settings.mcp.resources.refreshFailed')} /> : null}
           {preview.isBinary ? (
             <p>{t('settings.mcp.resources.blobInvisible')}</p>
           ) : (

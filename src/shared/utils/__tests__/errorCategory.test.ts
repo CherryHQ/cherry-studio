@@ -4,6 +4,7 @@ import {
   classifyErrorCategory,
   extractHttpStatus,
   extractProviderRequestStatus,
+  isDashScopeModerationError,
   isIncompleteMaxOutputTokensError,
   isMcpErrorMessage,
   isProxyErrorMessage,
@@ -884,6 +885,14 @@ describe('provider request status recovery', () => {
     expect(extractProviderRequestStatus(text)).toBeUndefined()
     expect(classifyErrorCategory({ text })).toBe('unknown')
   })
+
+  it('classifies a leading HTTP 5xx response mentioning timeout as server rather than network (#27974)', () => {
+    const text =
+      '500: {"type":"error","error":{"type":"api_error","message":"We were unable to start processing your request within the 900-second timeout limit. Please try again later."}}'
+    expect(classifyErrorCategory({ text })).toBe('server')
+    expect(classifyErrorCategory({ text: 'API Error: 503 Upstream timeout while queuing request' })).toBe('server')
+    expect(classifyErrorCategory({ text: 'Error code: 503 - Processing timeout' })).toBe('server')
+  })
 })
 
 describe('malformed tool argument JSON (#25401)', () => {
@@ -999,4 +1008,256 @@ describe('HTTP/2 Chromium transport errors', () => {
       expect(classifyErrorCategory({ text })).toBe('stream')
     }
   )
+})
+
+describe('quoted moderation wording echoed in parameter diagnostics (#28022)', () => {
+  const sensenova = 'Inappropriate input/output rejected for security reasons'
+  const dashscope = 'Input text data may contain inappropriate content.'
+
+  it.each([
+    `Invalid value for 'response_format': "${sensenova}"`,
+    `Invalid value for 'response_format': '${sensenova}'`,
+    `Invalid value for 'response_format': \`${sensenova}\``,
+    `Invalid value for 'response_format': “${sensenova}”`,
+    `Invalid value for 'response_format': ‘${sensenova}’`,
+    `Invalid value "${sensenova}" for parameter 'response_format'`,
+    'Invalid value for \'response_format\': "This request was \\"blocked by safety\\" policy"',
+    `参数 response_format 无效："${sensenova}"`,
+    `Invalid value for 'response_format': "This request was blocked by our content filtering policy."`,
+    `Invalid value for 'response_format': "Your request was rejected as a result of our safety system"`,
+    `Invalid value for 'response_format': "blocked by safety"`,
+    `Invalid value for 'response_format': "Request was blocked due to safety_settings"`,
+    `Invalid value for 'response_format': "Content exists risk"`,
+    `Invalid value for 'response_format': "FinishReason: SAFETY"`,
+    `Invalid value for 'response_format': "safety"`,
+    `Invalid value for 'response_format': "content_filter"`,
+    `Invalid value for 'response_format': "content_policy_violation"`,
+    'Unknown field "safety"',
+    "Invalid value for 'response_format': 'It\\'s blocked by safety'",
+    "Invalid value for 'response_format': 'It's blocked by safety'",
+    JSON.stringify({
+      detail: [
+        {
+          loc: ['body', 'response_format'],
+          msg: 'Input should be a valid dictionary',
+          input: sensenova
+        }
+      ]
+    })
+  ])('does not misclassify echoed parameter diagnostic as content: %s', (text) => {
+    expect(classifyErrorCategory({ text })).toBe('unknown')
+    expect(classifyErrorCategory({ text, status: 400 })).toBe('bad_request')
+  })
+
+  it('keeps HTTP 400 JSON envelope quoting SenseNova refusal as bad_request', () => {
+    const text = `HTTP 400 ${JSON.stringify({
+      error: {
+        message: `Invalid value for 'response_format': "${sensenova}"`,
+        type: 'invalid_request_error',
+        param: 'response_format',
+        code: 'invalid_value'
+      }
+    })}`
+
+    expect(classifyErrorCategory({ text })).toBe('bad_request')
+    expect(classifyErrorCategory({ text, status: 400 })).toBe('bad_request')
+  })
+
+  it.each([
+    [`Invalid value for 'response_format': "${dashscope}"`, 'unknown'],
+    [`Invalid parameter 'response_format': '${dashscope}'`, 'unknown'],
+    [`Invalid value for 'response_format': '{"message": "${dashscope}"}'`, 'unknown'],
+    [
+      JSON.stringify({
+        error: {
+          message: `Invalid value for 'response_format': "${dashscope}"`,
+          type: 'invalid_request_error',
+          param: 'response_format',
+          code: 'invalid_parameter'
+        }
+      }),
+      'bad_request'
+    ],
+    [
+      `data: ${JSON.stringify({
+        error: {
+          code: 'invalid_parameter',
+          message: `Invalid value for 'response_format': "${dashscope}"`
+        }
+      })}`,
+      'unknown'
+    ]
+  ] as const)(
+    'does not treat echoed DashScope moderation sentence as content (#28032): %s',
+    (text, statuslessCategory) => {
+      expect(isDashScopeModerationError(text.toLowerCase())).toBe(false)
+      expect(classifyErrorCategory({ text })).toBe(statuslessCategory)
+      expect(classifyErrorCategory({ text, status: 400 })).toBe('bad_request')
+    }
+  )
+
+  it('keeps genuine DashScope moderation frames ending with trailing SSE DONE as content', () => {
+    const frame = `data: ${JSON.stringify({
+      error: { code: 'data_inspection_failed', param: null, message: dashscope, type: 'data_inspection_failed' },
+      id: 'chatcmpl-123'
+    })}\r\n\r\ndata: [DONE]`
+
+    expect(isDashScopeModerationError(frame.toLowerCase())).toBe(true)
+    expect(classifyErrorCategory({ text: frame, status: 400 })).toBe('content')
+  })
+
+  it.each([
+    "Your request can't be processed because it doesn't meet our safety policy.",
+    'Your prompt "hello world" was blocked by safety.',
+    'Your request was blocked by our "safety system".',
+    'Invalid value for \'response_format\': "foo"; Your request was blocked by our safety system.',
+    'Invalid value for \'response_format\': "foo"; Your request was blocked by our "safety system".',
+    'Invalid value for \'temperature\': -1; Generation stopped: finishReason="SAFETY"',
+    'Invalid value for \'response_format\': "foo", Generation stopped: finishReason="SAFETY"',
+    JSON.stringify({ candidates: [{ finishReason: 'SAFETY' }] }),
+    'Generation stopped: finishReason="SAFETY"',
+    JSON.stringify({ error: { code: 'invalid_parameter', message: 'Generation stopped: finishReason="SAFETY"' } }),
+    JSON.stringify({
+      error: {
+        code: 'invalid_parameter',
+        message: 'Invalid value for \'temperature\': -1; Your request was blocked by our "safety system".'
+      }
+    }),
+    'Your request was rejected for "safety" reasons',
+    JSON.stringify({ error: { code: 'data_inspection_failed', message: 'Rejected input: "hello world"' } })
+  ])('preserves genuine content classification for %s', (text) => {
+    expect(classifyErrorCategory({ text })).toBe('content')
+    expect(classifyErrorCategory({ text, status: 400 })).toBe('content')
+  })
+
+  it('preserves independent moderation signals when structured parameter codes are supplied separately', () => {
+    expect(
+      classifyErrorCategory({
+        text: 'Generation stopped: finishReason="SAFETY"',
+        codes: 'invalid_parameter',
+        status: 400
+      })
+    ).toBe('content')
+    expect(
+      classifyErrorCategory({
+        text: 'Request declined.',
+        codes: 'data_inspection_failed',
+        status: 400
+      })
+    ).toBe('content')
+  })
+
+  it.each([
+    'Invalid "safety" value',
+    'Field "safety" is not supported',
+    JSON.stringify({ error: { message: 'data_inspection_failed' } }),
+    JSON.stringify({
+      error: {
+        code: 'invalid_parameter',
+        message: 'Invalid parameter: response_format\nReceived:\ndata_inspection_failed'
+      }
+    }),
+    `data: ${JSON.stringify({
+      error: {
+        code: 'invalid_parameter',
+        message: 'Invalid parameter: response_format\nReceived:\ndata_inspection_failed'
+      }
+    })}`,
+    JSON.stringify({
+      error: {
+        code: 'invalid_parameter',
+        message: 'Received:\n"code":"data_inspection_failed"'
+      }
+    })
+  ])('does not infer content when data_inspection_failed or safety appears only in validation text: %s', (text) => {
+    expect(isDashScopeModerationError(text.toLowerCase())).toBe(false)
+    expect(classifyErrorCategory({ text, status: 400 })).toBe('bad_request')
+  })
+
+  it('does not treat embedded data_inspection_failed message lines as codes when structured codes are supplied separately', () => {
+    expect(
+      classifyErrorCategory({
+        text: 'Invalid parameter: response_format\nReceived:\ndata_inspection_failed',
+        codes: 'invalid_parameter',
+        status: 400
+      })
+    ).toBe('bad_request')
+  })
+
+  it.each([
+    `Invalid value for 'response_format':\n"${sensenova}"`,
+    `Invalid value for 'response_format':\n  "${sensenova}"`,
+    `Invalid parameter: response_format\nReceived:\n"${sensenova}"`
+  ])('ignores newline-formatted quoted parameter echoes: %s', (text) => {
+    expect(classifyErrorCategory({ text, codes: 'invalid_parameter', status: 400 })).toBe('bad_request')
+    expect(classifyErrorCategory({ text, status: 400 })).toBe('bad_request')
+  })
+
+  it.each([
+    `Invalid parameter: response_format; Received: "${sensenova}"`,
+    `Invalid parameter: response_format. Received: "${sensenova}"`,
+    `Invalid parameter: response_format;\nReceived: "${sensenova}"`,
+    `Invalid parameter: response_format.\nReceived:\n"${sensenova}"`,
+    JSON.stringify({
+      error: {
+        message: `Invalid parameter: response_format; Received: "${sensenova}"`,
+        type: 'invalid_request_error',
+        param: 'response_format'
+      }
+    })
+  ])('ignores semicolon/period-delimited Received parameter echoes without parameter error codes: %s', (text) => {
+    expect(classifyErrorCategory({ text, codes: 'invalid_request_error', status: 400 })).toBe('bad_request')
+    expect(classifyErrorCategory({ text, status: 400 })).toBe('bad_request')
+  })
+
+  it('preserves moderation content when unrelated prose separates a parameter diagnostic from Received', () => {
+    expect(
+      classifyErrorCategory({
+        text: `Invalid parameter: foo. Request declined by moderation. Received: "${sensenova}"`,
+        codes: 'invalid_request_error',
+        status: 400
+      })
+    ).toBe('content')
+    expect(
+      classifyErrorCategory({
+        text: `Request declined; Received: "${sensenova}"`,
+        codes: 'invalid_request_error',
+        status: 400
+      })
+    ).toBe('content')
+    expect(
+      classifyErrorCategory({
+        text: 'Invalid parameter: foo; Generation stopped: finishReason="SAFETY"',
+        codes: 'invalid_request_error',
+        status: 400
+      })
+    ).toBe('content')
+  })
+
+  it('keeps independent moderation lines after parameter diagnostics without a continuation delimiter as content', () => {
+    expect(
+      classifyErrorCategory({
+        text: 'Invalid parameter: foo\n"SAFETY"',
+        codes: 'invalid_parameter',
+        status: 400
+      })
+    ).toBe('content')
+    expect(
+      classifyErrorCategory({
+        text: 'Invalid parameter: foo\nGeneration stopped: finishReason="SAFETY"',
+        codes: 'invalid_parameter',
+        status: 400
+      })
+    ).toBe('content')
+  })
+
+  it.each(['', 'bad_request'])('preserves standalone data_inspection_failed when codes=%j', (codes) => {
+    expect(
+      classifyErrorCategory({
+        text: 'Request declined.\ndata_inspection_failed',
+        codes,
+        status: 400
+      })
+    ).toBe('content')
+  })
 })

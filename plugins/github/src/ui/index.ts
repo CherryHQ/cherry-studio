@@ -1,7 +1,12 @@
 import { CircleDot, GitPullRequest } from 'lucide-react'
 
 import { appLaunchpadPageSlot, defineUiPlugin } from '@cherrystudio/plugin-sdk/ui'
-import { agentRightPanelSlot, agentSessionDetailsSlot, agentSessionHeaderSlot } from '@cherrystudio/plugin-sdk/ui/agent'
+import {
+  agentRightPanelSlot,
+  agentSessionDetailsSlot,
+  agentSessionHeaderSlot,
+  agentWorkspaceSourceSlot
+} from '@cherrystudio/plugin-sdk/ui/agent'
 
 import githubPluginSvg from './assets/github-plugin.svg'
 import launchpadIssuesSvg from './assets/launchpad-issues.svg'
@@ -13,6 +18,7 @@ import { GitHubLogoIcon } from './GitHubLogoIcon'
 import { GitHubPrInboxPage } from './GitHubPrInboxPage'
 import { GitHubPrRightPanel } from './GitHubPrRightPanel'
 import { GITHUB_PR_PANEL_ID, GitHubPrSummarySection } from './GitHubPrSummarySection'
+import { GitHubRepoWorkspaceSource } from './GitHubRepoWorkspaceSource'
 import { GitHubSettingsCard } from './GitHubSettingsCard'
 
 const localeLoaders = Object.fromEntries(
@@ -113,6 +119,14 @@ export const githubUiPlugin = defineUiPlugin({
     ctx.slots.register(agentSessionDetailsSlot, {
       id: 'github-pr-summary',
       component: GitHubPrSummarySection
+    })
+    ctx.slots.register(agentWorkspaceSourceSlot, {
+      id: 'github-repo',
+      order: 20,
+      labelKey: 'workspace.source.github_repo.label',
+      icon: GitHubLogoIcon,
+      svgIcon: githubPluginSvg,
+      component: GitHubRepoWorkspaceSource
     })
     ctx.slots.register(agentRightPanelSlot, {
       id: GITHUB_PR_PANEL_ID,

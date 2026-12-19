@@ -265,15 +265,15 @@ export async function inspectBranchSwitch(
   const repo = await readRepo(git, workspacePath, signal)
   if (!repo) throw new Error(`Not a Git repository: ${workspacePath}`)
 
-  const [dirtyCount, checkout] = await Promise.all([
-    countDirtyPaths(git, repo.root, signal),
-    branchCheckoutState(git, repo.root, targetBranchName, signal)
-  ])
+  const checkout = await branchCheckoutState(git, repo.root, targetBranchName, signal)
+  // A local no-op neither passes the ref to Git as an operand nor needs a readable index.
+  if (targetKind === 'local' && checkout.isCurrent) {
+    return { dirtyCount: 0, isCurrent: true, checkedOutInWorktree: checkout.checkedOutInWorktree, targetBranchName }
+  }
 
-  // Inspection only compares names. A no-op never passes the ref to Git as an operand.
-  const isCurrent = targetKind === 'local' && checkout.isCurrent
-  if (!isCurrent) assertSafeSwitchTarget(targetRef, targetKind, targetBranchName)
-  return { dirtyCount, isCurrent, checkedOutInWorktree: checkout.checkedOutInWorktree, targetBranchName }
+  assertSafeSwitchTarget(targetRef, targetKind, targetBranchName)
+  const dirtyCount = await countDirtyPaths(git, repo.root, signal)
+  return { dirtyCount, isCurrent: false, checkedOutInWorktree: checkout.checkedOutInWorktree, targetBranchName }
 }
 
 /**

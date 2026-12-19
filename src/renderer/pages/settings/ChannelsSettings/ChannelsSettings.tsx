@@ -1,4 +1,4 @@
-import { ChevronDown, CircleSlash, Ellipsis, FileText, Folder, Pencil, Plus, Trash2 } from 'lucide-react'
+import { ChevronDown, CircleSlash, Ellipsis, FileText, Pencil, Plus, Trash2 } from 'lucide-react'
 import type { FC } from 'react'
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -34,6 +34,7 @@ import {
   type ChannelUpdates
 } from '@renderer/components/channel/channelTypes'
 import CopyButton from '@renderer/components/CopyButton'
+import { WorkspaceIcon } from '@renderer/components/resourceCatalog/WorkspaceIcon'
 import { WorkspaceSelector } from '@renderer/components/resourceCatalog/WorkspaceSelector'
 import {
   SettingDivider,
@@ -225,9 +226,11 @@ const ChannelEditModal: FC<EditModalProps> = ({ open, channel, agents, onClose, 
 
   const boundAgent = agents.find((agent) => agent.id === agentId)
   const isSystemWorkspace = workspaceId === null
+  const selectedWorkspace =
+    !isSystemWorkspace && workspaceId ? workspaces?.find((w) => w.id === workspaceId) : undefined
   const workspaceLabel = isSystemWorkspace
     ? t('agent.session.workspace_selector.no_project')
-    : (workspaces?.find((w) => w.id === workspaceId)?.name ?? workspaceId)
+    : (selectedWorkspace?.name ?? workspaceId)
 
   const handleUpdate = useCallback(
     (updates: ChannelUpdates) => {
@@ -276,7 +279,11 @@ const ChannelEditModal: FC<EditModalProps> = ({ open, channel, agents, onClose, 
                 variant="ghost"
                 size="sm"
                 className="h-8 min-w-0 max-w-full justify-self-end gap-1 px-1.5 text-muted-foreground">
-                {isSystemWorkspace ? <CircleSlash className="size-3.5" /> : <Folder className="size-3.5" />}
+                {isSystemWorkspace ? (
+                  <CircleSlash className="size-3.5" />
+                ) : (
+                  <WorkspaceIcon icon={selectedWorkspace?.icon} size={14} />
+                )}
                 <span className="min-w-0 truncate">{workspaceLabel}</span>
                 <ChevronDown className="size-3.5" />
               </Button>

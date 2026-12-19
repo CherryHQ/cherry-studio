@@ -68,11 +68,12 @@ export type SessionListItem = AgentSessionEntity & {
 }
 
 type SessionWorkdirSource = Pick<AgentSessionEntity, 'workspace' | 'workspaceId'>
-type WorkspaceDisplaySource = Pick<AgentWorkspaceEntity, 'id' | 'name' | 'path' | 'type'>
+type WorkspaceDisplaySource = Pick<AgentWorkspaceEntity, 'id' | 'name' | 'path' | 'type' | 'icon'>
 
 export type SessionWorkdirDisplayMaps = {
   groupIdByPath: ReadonlyMap<string, string>
   groupIdByWorkspaceId: ReadonlyMap<string, string>
+  iconByGroupId: ReadonlyMap<string, string | null>
   labelByGroupId: ReadonlyMap<string, string>
   pathByGroupId: ReadonlyMap<string, string>
   rankByGroupId: ReadonlyMap<string, number>
@@ -235,6 +236,7 @@ export function createSessionWorkdirDisplayMaps(
 ): SessionWorkdirDisplayMaps {
   const groupIdByPath = new Map<string, string>()
   const groupIdByWorkspaceId = new Map<string, string>()
+  const iconByGroupId = new Map<string, string | null>()
   const labelByGroupId = new Map<string, string>()
   const pathByGroupId = new Map<string, string>()
   const rankByGroupId = new Map<string, number>()
@@ -250,6 +252,7 @@ export function createSessionWorkdirDisplayMaps(
     if (!groupIdByPath.has(path)) {
       groupIdByPath.set(path, groupId)
     }
+    iconByGroupId.set(groupId, workspace.icon ?? null)
     labelByGroupId.set(groupId, workspace.name.trim() || getSessionWorkdirFallbackLabel(path))
     pathByGroupId.set(groupId, path)
     workspaceIdByGroupId.set(groupId, workspace.id)
@@ -268,7 +271,15 @@ export function createSessionWorkdirDisplayMaps(
     rankByGroupId.set(groupId, rankByGroupId.size)
   }
 
-  return { groupIdByPath, groupIdByWorkspaceId, labelByGroupId, pathByGroupId, rankByGroupId, workspaceIdByGroupId }
+  return {
+    groupIdByPath,
+    groupIdByWorkspaceId,
+    iconByGroupId,
+    labelByGroupId,
+    pathByGroupId,
+    rankByGroupId,
+    workspaceIdByGroupId
+  }
 }
 
 export function createSessionWorkdirLabelMap(

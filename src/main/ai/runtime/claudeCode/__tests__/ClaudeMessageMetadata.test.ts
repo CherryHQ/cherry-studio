@@ -183,7 +183,7 @@ it('refreshes a late reminder without another native content update', async () =
 
 it('refreshes a replaced MCP catalog and preserves completed reasoning timing', async () => {
   const catalog: Record<string, McpToolDisplayMetadata> = {
-    mcp__server__read: { type: 'mcp', serverId: 'server', serverName: 'Before', name: 'read' }
+    mcp__server__read: { type: 'mcp', serverId: 'server', serverName: 'Before', connector: 'jina', name: 'read' }
   }
   const metadata = new ClaudeMessageMetadata(catalog)
   const projection = new ThreadMessageProjection(
@@ -253,7 +253,11 @@ it('refreshes a replaced MCP catalog and preserves completed reasoning timing', 
   }
   await projection.accept(update.events, metadata.accept(update) ? true : [])
   const changed = projection.snapshot().messages
-  expect(changed[0].parts[1]).toMatchObject({ title: 'After: read', state: 'output-available' })
+  expect(changed[0].parts[1]).toMatchObject({
+    title: 'After: read',
+    state: 'output-available',
+    callProviderMetadata: { cherry: { tool: { connector: 'jina' } } }
+  })
   expect(changed[0].parts[0]).toEqual(reasoning)
   await projection.accept(update.events, metadata.accept(update) ? true : [])
   expect(projection.snapshot().messages[0]).toBe(changed[0])

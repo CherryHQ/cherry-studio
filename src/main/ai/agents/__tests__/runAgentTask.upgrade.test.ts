@@ -21,7 +21,6 @@ import { agentTable } from '@data/db/schemas/agent'
 import { agentSessionTable } from '@data/db/schemas/agentSession'
 import { agentSessionMessageTable } from '@data/db/schemas/agentSessionMessage'
 import { agentTaskRunTable } from '@data/db/schemas/agentTaskRun'
-import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
 import { jobScheduleTable, jobTable } from '@data/db/schemas/job'
 import type { DbType } from '@data/db/types'
 import { agentSessionMessageService } from '@data/services/AgentSessionMessageService'
@@ -51,12 +50,13 @@ function seedPreviousRelease(db: DbType) {
   db.insert(agentTable)
     .values({ id: AGENT_ID, type: 'claude-code', name: 'Agent', instructions: '', orderKey: 'a0' })
     .run()
-  db.insert(agentWorkspaceTable)
-    .values([
-      { id: 'ws-bound', name: 'Bound', path: '/tmp/system/bound', type: 'system', orderKey: 'a0' },
-      { id: 'ws-per-run', name: 'Per run', path: '/tmp/system/per-run', type: 'system', orderKey: 'a1' }
-    ])
-    .run()
+  // Table columns may lag behind the latest schema before migrations run.
+  db.run(sql`
+    INSERT INTO agent_workspace (id, name, path, type, order_key, created_at, updated_at)
+    VALUES
+      ('ws-bound', 'Bound', '/tmp/system/bound', 'system', 'a0', 1, 1),
+      ('ws-per-run', 'Per run', '/tmp/system/per-run', 'system', 'a1', 1, 1)
+  `)
   db.insert(jobScheduleTable)
     .values([
       {

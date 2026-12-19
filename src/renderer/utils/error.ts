@@ -208,7 +208,7 @@ export const serializeError = (error: AiSdkErrorUnion): SerializedError => {
   if ('availableTools' in error) serializedError.availableTools = error.availableTools ?? null
   if ('reason' in error) serializedError.reason = error.reason
   if ('lastError' in error) serializedError.lastError = serializeNestedProviderError(error.lastError)
-  if ('errors' in error) serializedError.errors = error.errors.map(serializeNestedProviderError)
+  if ('errors' in error) serializedError.errors = error.errors.map((nested) => serializeNestedProviderError(nested))
   if ('originalError' in error)
     serializedError.originalError = InvalidToolInputError.isInstance(error.originalError)
       ? serializeInvalidToolInputError(error.originalError)

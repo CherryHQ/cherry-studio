@@ -300,4 +300,109 @@ describe('reactiveMediaRetry', () => {
     expect(countPrompts[1][0].content[1]).toMatchObject({ type: 'text', text: expect.stringContaining('"hist.png"') })
     expect(countPrompts[1][2].content[0]).toMatchObject({ type: 'file', filename: 'curr.png' })
   })
+
+  it('halves historical tool media after an initial user message in multi-step tool loops while keeping current-step tool media intact', async () => {
+    for (const failure of [
+      { statusCode: 413, message: 'Request Entity Too Large' },
+      { statusCode: 400, message: '400: Too many images (at most 2 images allowed)' }
+    ]) {
+      const prompts: LanguageModelV3CallOptions['prompt'][] = []
+      let attempt = 0
+      const model = makeFakeModel(async (options) => {
+        prompts.push(options.prompt)
+        attempt++
+        if (attempt === 1) {
+          throw new APICallError({
+            message: failure.message,
+            url: 'https://provider.invalid/v1/chat/completions',
+            requestBodyValues: {},
+            statusCode: failure.statusCode
+          })
+        }
+        return okResult('recovered')
+      })
+
+      const wrap = createRetryableWrap({ fallbacks: [], retryPolicy: policy(), requestRepairRetries: 2 })!
+      const result = await generateText({
+        model: wrap(model),
+        maxRetries: 0,
+        messages: [
+          { role: 'user', content: 'Inspect screenshots' },
+          { role: 'assistant', content: [{ type: 'tool-call', toolCallId: 'c0', toolName: 'read', input: {} }] },
+          {
+            role: 'tool',
+            content: [
+              {
+                type: 'tool-result',
+                toolCallId: 'c0',
+                toolName: 'read',
+                output: {
+                  type: 'content',
+                  value: [{ type: 'image-data', data: 'A'.repeat(200), mediaType: 'image/png' }]
+                }
+              }
+            ]
+          },
+          { role: 'assistant', content: [{ type: 'tool-call', toolCallId: 'c1', toolName: 'read', input: {} }] },
+          {
+            role: 'tool',
+            content: [
+              {
+                type: 'tool-result',
+                toolCallId: 'c1',
+                toolName: 'read',
+                output: {
+                  type: 'content',
+                  value: [{ type: 'image-data', data: 'B'.repeat(200), mediaType: 'image/png' }]
+                }
+              }
+            ]
+          },
+          { role: 'assistant', content: [{ type: 'tool-call', toolCallId: 'c2', toolName: 'read', input: {} }] },
+          {
+            role: 'tool',
+            content: [
+              {
+                type: 'tool-result',
+                toolCallId: 'c2',
+                toolName: 'read',
+                output: {
+                  type: 'content',
+                  value: [{ type: 'image-data', data: 'C'.repeat(400), mediaType: 'image/png' }]
+                }
+              }
+            ]
+          }
+        ]
+      })
+
+      expect(result.text).toBe('recovered')
+      expect(attempt).toBe(2)
+      const retriedPrompt = prompts[1]
+      expect(retriedPrompt[2].content[0]).toMatchObject({
+        type: 'tool-result',
+        toolCallId: 'c0',
+        output: {
+          type: 'content',
+          value: [{ type: 'text', text: expect.stringContaining('media omitted from this request to fit budget') }]
+        }
+      })
+      expect(retriedPrompt[4].content[0]).toMatchObject({
+        type: 'tool-result',
+        toolCallId: 'c1',
+        output: {
+          type: 'content',
+          value: [{ type: 'image-data', data: 'B'.repeat(200), mediaType: 'image/png' }]
+        }
+      })
+      expect(retriedPrompt[6].content[0]).toMatchObject({
+        type: 'tool-result',
+        toolCallId: 'c2',
+        output: {
+          type: 'content',
+          value: [{ type: 'image-data', data: 'C'.repeat(400), mediaType: 'image/png' }]
+        }
+      })
+    }
+  })
 })

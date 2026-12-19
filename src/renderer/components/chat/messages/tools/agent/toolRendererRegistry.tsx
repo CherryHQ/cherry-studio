@@ -88,6 +88,7 @@ function isTerminalReferenceItem(value: unknown): boolean {
 function isTerminalReferenceOnlyOutput(value: unknown): boolean {
   if (value === undefined || value === null || value === '' || value === 'completed' || value === 'failed') return true
   if (isTerminalReferenceItem(value)) return true
+  if (isPlainRecord(value) && value.type === 'commandExecution' && !value.aggregatedOutput) return true
   return Array.isArray(value) && value.every(isTerminalReferenceItem)
 }
 
@@ -234,12 +235,7 @@ export function resolveCanonicalToolPresentation(
         options.hasError
       )
     case 'web_fetch':
-      return resolveAgentToolPresentation(
-        AgentToolsType.WebFetch,
-        { url: canonical.url ?? canonical.urls?.[0] ?? '', prompt: canonical.prompt ?? '' },
-        effectiveOutput as ToolOutputMap['WebFetch'],
-        options.hasError
-      )
+      return WebFetchTool({ input: { url: canonical.url, urls: canonical.urls }, output: effectiveOutput })
     case 'todo_write':
       return {
         key: AgentToolsType.TodoWrite,

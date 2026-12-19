@@ -8,6 +8,8 @@ import type { ShellIntegrationEvent } from './ShellIntegration'
 interface Block {
   summary: TerminalBlockSummary
   startedMonoMs: number
+  outputRevision: number
+  endInclusive: boolean
   commandFingerprint?: string
   fingerprint?: string
   verificationStart?: string
@@ -67,6 +69,7 @@ export class TerminalBlockIndex {
         const block = this.active
         this.core.track(`${block.summary.id}:end`)
         block.summary.end = this.core.anchorPoint(`${block.summary.id}:end`)
+        block.endInclusive = this.isCursorEndInclusive(block)
         block.summary.status = 'completed'
         block.summary.timing = { kind: 'completed', durationMs: performance.now() - block.startedMonoMs }
         block.summary.exitCode = event.exitCode
@@ -74,13 +77,13 @@ export class TerminalBlockIndex {
         this.revision++
         const output = this.core.anchorPoint(`${block.summary.id}:output`)
         const end = block.summary.end
-        block.summary.outputEmpty = !!(output && end && this.format(output, end, 1) === '')
+        block.summary.outputEmpty = !!(output && end && this.format(output, end, 1, block.endInclusive) === '')
         block.summary.reliable = !!(output && end && (output.y < end.y || (output.y === end.y && output.x <= end.x)))
-        if (block.summary.reliable && output && end && (end.y > output.y || end.x > output.x)) {
+        if (block.summary.reliable && output && end && (!samePoint(output, end) || block.endInclusive)) {
           const origin = this.core.viewportPointToScreen(0, 0)?.y ?? 0
           const prompt = this.core.anchorPoint(`${block.summary.id}:prompt`) ?? output
           const from = { x: prompt.y >= origin ? prompt.x : 0, y: Math.max(prompt.y, origin) }
-          const text = this.format(from, end, 64 * 1024)
+          const text = this.format(from, end, 64 * 1024, block.endInclusive)
           if (text !== null) {
             block.verificationStart = `${block.summary.id}:verify`
             this.core.track(block.verificationStart, from)
@@ -110,6 +113,8 @@ export class TerminalBlockIndex {
       const commandText = prompt && output ? this.format(prompt, output, 64 * 1024) : null
       const block: Block = {
         startedMonoMs: performance.now(),
+        outputRevision: this.core.revision,
+        endInclusive: false,
         commandFingerprint: commandText === null ? undefined : hash(commandText),
         summary: {
           outputEmpty: false,
@@ -152,10 +157,11 @@ export class TerminalBlockIndex {
         const prompt = this.core.anchorPoint(`${value.id}:prompt`)
         const output = this.core.anchorPoint(`${value.id}:output`)
         const end = value.status === 'running' ? this.core.cursorPoint() : this.core.anchorPoint(`${value.id}:end`)
+        const endInclusive = value.status === 'running' ? this.isCursorEndInclusive(block) : block.endInclusive
+        const outputGone = (!output && !end) || (!endInclusive && samePoint(output ?? { x: 0, y: 0 }, end))
         if (
           block !== this.active &&
-          ((!prompt &&
-            ((!output && (!end || (end.x === 0 && end.y === 0))) || (output && end && samePoint(output, end)))) ||
+          ((!prompt && outputGone) ||
             (prompt &&
               output &&
               output.y >= origin &&
@@ -165,16 +171,22 @@ export class TerminalBlockIndex {
           this.remove(block)
           continue
         }
-        if (!samePoint(value.prompt, prompt) || !samePoint(value.output, output) || !samePoint(value.end, end)) {
+        if (
+          !samePoint(value.prompt, prompt) ||
+          !samePoint(value.output, output) ||
+          !samePoint(value.end, end) ||
+          block.endInclusive !== endInclusive
+        ) {
           value.contentRevision++
           this.revision++
         }
         value.prompt = prompt
         value.output = output
         value.end = end
+        block.endInclusive = endInclusive
         if (value.reliable && block.verificationStart && end && end.y >= origin) {
           const start = this.core.anchorPoint(block.verificationStart)
-          if (start && block.fingerprint !== hash(this.format(start, end, 64 * 1024) ?? '\0')) {
+          if (start && block.fingerprint !== hash(this.format(start, end, 64 * 1024, endInclusive) ?? '\0')) {
             value.reliable = false
             value.contentRevision++
             this.revision++
@@ -199,20 +211,21 @@ export class TerminalBlockIndex {
         : { kind: 'content', block: summary, text: summary.command, partial, mapping: [] }
     if (!summary.end || (summary.status !== 'running' && !summary.reliable)) return { kind: 'unavailable' }
     const end = summary.end
+    const { endInclusive } = this.blocks.find((block) => block.summary.id === blockId)!
     if (!summary.output) partial.push('history')
     let start = summary.output ?? { x: 0, y: 0 }
-    let text = this.format(start, end, 40 * 1024)
+    let text = this.format(start, end, 40 * 1024, endInclusive)
     if (text === null) {
       partial.push('size')
       let low = start.y,
         high = end.y
       while (low < high) {
         const middle = Math.floor((low + high) / 2)
-        if (this.format({ x: 0, y: middle }, end, 40 * 1024) === null) low = middle + 1
+        if (this.format({ x: 0, y: middle }, end, 40 * 1024, endInclusive) === null) low = middle + 1
         else high = middle
       }
       start = { x: 0, y: low }
-      text = this.format(start, end, 40 * 1024) ?? ''
+      text = this.format(start, end, 40 * 1024, endInclusive) ?? ''
     }
     if (!summary.prompt && !partial.includes('history')) partial.push('history')
     const mapping: Extract<TerminalBlockRead, { kind: 'content' }>['mapping'] = []
@@ -221,13 +234,14 @@ export class TerminalBlockIndex {
       mappingBytes = 0
     try {
       const cols = this.core.dimensions().cols
-      for (let y = start.y; y < end.y || (y === end.y && end.x > 0);) {
-        const rows = this.core.sourceRows(y, Math.min(128, end.y - y + 1))
+      const lastCell = this.lastCell(end, endInclusive)
+      for (let y = start.y; y <= lastCell.y;) {
+        const rows = this.core.sourceRows(y, Math.min(128, lastCell.y - y + 1))
         if (!rows.length) break
         for (const row of rows) {
-          if (y > end.y) break
+          if (y > lastCell.y) break
           const first = y === start.y ? start.x : 0
-          const last = y === end.y ? end.x : cols
+          const last = y === lastCell.y ? lastCell.x + 1 : cols
           const cells = row.cells.slice(first, last)
           let line = ''
           const lineMapping: typeof mapping = []
@@ -253,7 +267,7 @@ export class TerminalBlockIndex {
             else mappingBytes -= size(span)
           }
           mapped += line
-          if (!row.wrapsToNext && y < (end.x > 0 ? end.y : end.y - 1)) mapped += '\n'
+          if (!row.wrapsToNext && y < lastCell.y) mapped += '\n'
           y++
           if (mapped.length > output.length + cols) break
         }
@@ -368,10 +382,25 @@ export class TerminalBlockIndex {
     return block?.contentRevision === revision && block.status === 'completed' ? block.command : null
   }
 
-  private format(start: TerminalSourcePoint, end: TerminalSourcePoint, limit: number): string | null {
-    if (end.y < start.y || (end.y === start.y && end.x <= start.x)) return ''
-    const cols = this.core.dimensions().cols
-    return this.core.formatRange(start, end.x > 0 ? { x: end.x - 1, y: end.y } : { x: cols - 1, y: end.y - 1 }, limit)
+  private isCursorEndInclusive(block: Block): boolean {
+    // A pending wrap inherited from the command does not belong to an empty output.
+    return this.core.revision !== block.outputRevision && this.core.cursorPendingWrap()
+  }
+
+  private lastCell(end: TerminalSourcePoint, endInclusive: boolean): TerminalSourcePoint {
+    if (endInclusive) return end
+    return end.x > 0 ? { x: end.x - 1, y: end.y } : { x: this.core.dimensions().cols - 1, y: end.y - 1 }
+  }
+
+  private format(
+    start: TerminalSourcePoint,
+    end: TerminalSourcePoint,
+    limit: number,
+    endInclusive = false
+  ): string | null {
+    const last = this.lastCell(end, endInclusive)
+    if (last.y < start.y || (last.y === start.y && last.x < start.x)) return ''
+    return this.core.formatRange(start, last, limit)
   }
 
   private remove(block: Block): void {

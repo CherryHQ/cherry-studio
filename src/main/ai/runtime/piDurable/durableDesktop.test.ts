@@ -461,7 +461,7 @@ describe('Pi Durable desktop tools of a user Agent', () => {
     }
   })
 
-  it('builds an isolated childAgentConfig with only workspace context and cwd', async () => {
+  it('builds an isolated childAgentConfig with only workspace context, cwd and the date', async () => {
     const workspaceDir = path.join(root, 'workspace')
     fs.mkdirSync(workspaceDir, { recursive: true })
     fs.writeFileSync(path.join(workspaceDir, 'AGENTS.md'), 'Workspace guidance marker.')
@@ -500,12 +500,13 @@ describe('Pi Durable desktop tools of a user Agent', () => {
         'skills',
         'mcp_instructions',
         'cwd',
-        'plugin_context'
+        'plugin_context',
+        'current_date'
       ])
       expect(rootExtensions.map((extension) => extension.name)).not.toContain('ns-1/cherry.desktop-child')
       expect(desktop.agentConfig.instructions).toContain('Introduce yourself to the user')
 
-      expect(childDesktop?.sections?.map((section) => section.key)).toEqual(['project_context', 'cwd'])
+      expect(childDesktop?.sections?.map((section) => section.key)).toEqual(['project_context', 'cwd', 'current_date'])
       expect(childExtensions.map((extension) => extension.name)).not.toContain('ns-1/cherry.desktop')
       expect(desktop.childAgentConfig.instructions).toBeNull()
       expect(desktop.childAgentConfig.cwd).toBe(workspaceDir)

@@ -42,8 +42,11 @@ const PROVIDER_SETTINGS_CATEGORIES: ReadonlySet<ErrorCategory> = new Set<ErrorCa
   'deprecated'
 ])
 
-function navTargetFor(category: ErrorCategory, providerSuffix: string): string | null {
-  if (PROVIDER_SETTINGS_CATEGORIES.has(category)) return `/settings/provider${providerSuffix}`
+function navTargetFor(category: ErrorCategory, providerId?: string): string | null {
+  if (PROVIDER_SETTINGS_CATEGORIES.has(category)) {
+    if (providerId && isManagedCherryProviderId(providerId)) return null
+    return `/settings/provider${providerId ? `?id=${encodeURIComponent(providerId)}` : ''}`
+  }
   switch (category) {
     case 'region':
     case 'network':
@@ -305,11 +308,10 @@ export function classifyError(error?: SerializedError, providerId?: string): Err
       navTarget: `/settings/provider?id=${encodeURIComponent(authentication.providerId)}`
     }
   }
-  const providerSuffix = providerId ? `?id=${encodeURIComponent(providerId)}` : ''
   const classify = (category: ErrorCategory): ErrorClassification => ({
     category,
     i18nKey: `error.diagnosis.${category}`,
-    navTarget: navTargetFor(category, providerSuffix)
+    navTarget: navTargetFor(category, providerId)
   })
 
   if (!error || error.errorSource === 'local' || isPiGatewayRoutingRefusal(error)) return classify('unknown')
@@ -323,7 +325,7 @@ export function classifyError(error?: SerializedError, providerId?: string): Err
     return {
       category: 'bad_request',
       i18nKey: 'error.diagnosis.reasoning_off_unsupported',
-      navTarget: navTargetFor('bad_request', providerSuffix)
+      navTarget: navTargetFor('bad_request', providerId)
     }
   }
   if (
@@ -336,21 +338,21 @@ export function classifyError(error?: SerializedError, providerId?: string): Err
       return {
         category: 'bad_request',
         i18nKey: 'error.diagnosis.auto_tool_choice_unsupported',
-        navTarget: navTargetFor('bad_request', providerSuffix)
+        navTarget: navTargetFor('bad_request', providerId)
       }
     }
     if (/\bfile_data only accepts images;\s*upload documents and text files through the Files API\b/i.test(detail)) {
       return {
         category: 'bad_request',
         i18nKey: 'error.diagnosis.document_input_rejected',
-        navTarget: navTargetFor('bad_request', providerSuffix)
+        navTarget: navTargetFor('bad_request', providerId)
       }
     }
     if (/\bthe model is not a VLM \(Vision Language Model\)\. Please use text-only prompts\./i.test(detail)) {
       return {
         category: 'model',
         i18nKey: 'error.diagnosis.image_input_rejected',
-        navTarget: navTargetFor('model', providerSuffix)
+        navTarget: navTargetFor('model', providerId)
       }
     }
   }
@@ -407,7 +409,7 @@ export function classifyError(error?: SerializedError, providerId?: string): Err
         return {
           category: 'bad_request',
           i18nKey: 'error.diagnosis.chat_completions_disabled',
-          navTarget: `/settings/provider${providerSuffix}`
+          navTarget: navTargetFor('bad_request', providerId)
         }
       }
     } catch {
@@ -436,7 +438,10 @@ export function classifyError(error?: SerializedError, providerId?: string): Err
   const localFailure = getLocalModelResolutionFailure(error)
   if (localFailure) {
     const model = classify('model')
-    return localFailure.providerId && !localFailure.modelId ? { ...model, navTarget: '/settings/provider' } : model
+    if (localFailure.providerId && !localFailure.modelId) {
+      return { ...model, navTarget: isManagedCherryProviderId(localFailure.providerId) ? null : '/settings/provider' }
+    }
+    return model
   }
   const numStatus = getErrorHttpStatus(error)
 

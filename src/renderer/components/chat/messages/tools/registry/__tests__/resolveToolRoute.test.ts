@@ -158,6 +158,16 @@ describe('resolveToolRoute', () => {
     expect(resolveToolRoute(channelQr)).toEqual({ kind: 'channel-auth-qr', placement: 'timeline' })
   })
 
+  it('keeps namesake tools from unrelated servers out of built-in actions', () => {
+    for (const toolName of ['report_artifacts', 'create_agent', 'web_fetch', 'navigate']) {
+      const view = makeView({
+        wireName: `mcp__other__${toolName}`,
+        mcp: { serverId: 'other', serverName: 'cherry-tools', toolName }
+      })
+      expect(resolveToolRoute(view)).toEqual({ kind: 'mcp-fallback', placement: 'timeline' })
+    }
+  })
+
   it('unifies web-search across builtin, canonical.kind === web_search, and mcp__cherry-tools__web_search without metadata', () => {
     const canonicalWebSearch = makeView({
       wireName: 'custom_search_wrapper',

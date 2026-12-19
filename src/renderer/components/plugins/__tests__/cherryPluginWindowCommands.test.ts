@@ -1,6 +1,9 @@
+import { render } from '@testing-library/react'
 import i18n from 'i18next'
+import type { ReactNode } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { defineUiPlugin, getPluginI18nNamespace } from '@cherrystudio/plugin-sdk/ui'
 import { dataApiService } from '@data/DataApiService'
 import { permanentDeletePopup } from '@renderer/components/chat/DeleteConversationOwnerConfirmDialog'
 import * as useDataApi from '@renderer/data/hooks/useDataApi'
@@ -9,11 +12,12 @@ import { ipcApi } from '@renderer/ipc'
 import { registerAgentSessionTurnTarget } from '@renderer/services/agentSessionTurnGate'
 import * as agentTurns from '@renderer/services/agentTurns'
 import { agentWorkspaceProvisioningService } from '@renderer/services/AgentWorkspaceProvisioningService'
+import { UiPluginRegistry } from '@renderer/services/plugins/uiPluginRegistry'
 import { popup } from '@renderer/services/popup'
 import { aiErrorCodes } from '@shared/ipc/errors/ai'
 import { IpcError } from '@shared/ipc/errors/IpcError'
 
-import { cherryPluginWindowCommands } from '../cherryPluginWindowCommands'
+import { cherryPluginWindowCommands, createCherryPluginWindowCommands } from '../cherryPluginWindowCommands'
 
 const sampleSession = {
   id: 'session-1',
@@ -140,6 +144,127 @@ describe('cherryPluginWindowCommands', () => {
       'disk offline'
     )
     expect(useDataApi.invalidateDataApiCache).toHaveBeenCalledTimes(2)
+  })
+
+  describe('plugin turn confirmation', () => {
+    const registry = new UiPluginRegistry()
+    const commands = createCherryPluginWindowCommands(registry)
+    const pluginId = 'builtin.github'
+    const sessionId = 'a7756195-e394-4854-985b-e3d1616a4c0d'
+    const request = { pluginId, sessionId, text: 'Fix CI' }
+
+    beforeEach(() => {
+      const registration = registry.registerPlugin(
+        defineUiPlugin({ id: pluginId, settings: { titleKey: 'plugin.title', schema: [] }, setup() {} })
+      )
+      const ns = getPluginI18nNamespace(pluginId)
+      const language = i18n.language
+      i18n.addResourceBundle(language, ns, { 'plugin.title': 'GitHub' })
+      vi.mocked(dataApiService.get).mockResolvedValue({ ...sampleSession, id: sessionId })
+      return () => {
+        registration.dispose()
+        i18n.removeResourceBundle(language, ns)
+      }
+    })
+
+    function mountTarget(active: boolean, name = sampleSession.name) {
+      const runWithProvision = vi.fn(async (fn: () => Promise<boolean>) => fn())
+      const unregister = registerAgentSessionTurnTarget({
+        sessionId,
+        getSessionName: () => name,
+        isActive: () => active,
+        isEligible: () => true,
+        runWithProvision
+      })
+      return { unregister, runWithProvision }
+    }
+
+    function expectLabels(content: ReactNode, name: string) {
+      const { container } = render(content)
+      expect(container.textContent).toContain('GitHub')
+      expect(container.textContent).toContain(name)
+      expect(container.textContent).not.toContain(pluginId)
+      expect(container.textContent).not.toContain(sessionId)
+    }
+
+    it.each(['active', 'unopened'])(
+      'shows readable names and respects both choices for an %s session',
+      async (state) => {
+        const target = state === 'active' ? mountTarget(true) : undefined
+        const dispatch = vi.fn(async () => true)
+        const confirm = vi.spyOn(popup, 'confirm').mockResolvedValue(false)
+        const submit = () => commands.agent?.turns?.submit?.({ ...request, dispatch })
+        try {
+          await expect(submit()).resolves.toBe(false)
+          expectLabels(confirm.mock.calls[0][0].content, 'Review Session')
+          expect(dispatch).not.toHaveBeenCalled()
+          if (target) expect(target.runWithProvision).not.toHaveBeenCalled()
+          else expect(dataApiService.get).toHaveBeenCalledWith(`/agent-sessions/${sessionId}`)
+
+          confirm.mockResolvedValue(true)
+          await expect(submit()).resolves.toBe(true)
+          if (target) expect(target.runWithProvision).toHaveBeenCalledWith(dispatch)
+          expect(dispatch).toHaveBeenCalledTimes(1)
+        } finally {
+          target?.unregister()
+        }
+      }
+    )
+
+    it.each(['empty name', 'read failure'])('keeps the session ID hidden on %s', async (reason) => {
+      if (reason === 'empty name')
+        vi.mocked(dataApiService.get).mockResolvedValueOnce({ ...sampleSession, id: sessionId, name: '' })
+      else vi.mocked(dataApiService.get).mockRejectedValueOnce(new Error('offline'))
+      const confirm = vi.spyOn(popup, 'confirm').mockResolvedValue(true)
+      const dispatch = vi.fn(async () => true)
+      await expect(commands.agent?.turns?.submit?.({ ...request, dispatch })).resolves.toBe(true)
+      expectLabels(confirm.mock.calls[0][0].content, i18n.t('common.unnamed'))
+      expect(dispatch).toHaveBeenCalledTimes(1)
+    })
+
+    it.each(['abort', 'inactive', 'pending provision'])(
+      'skips confirmation on %s during session lookup',
+      async (change) => {
+        const confirm = vi.spyOn(popup, 'confirm').mockResolvedValue(true)
+        const dispatch = vi.fn(async () => true)
+        const controller = new AbortController()
+        const pending = commands.agent?.turns?.submit?.({
+          ...request,
+          signal: controller.signal,
+          dispatch
+        })
+        const target = change === 'inactive' ? mountTarget(false) : undefined
+        try {
+          if (change === 'abort') controller.abort()
+          if (change === 'pending provision') {
+            vi.spyOn(agentWorkspaceProvisioningService, 'getSnapshot').mockReturnValue({
+              ...agentWorkspaceProvisioningService.getSnapshot(sessionId),
+              pendingProvision: { pluginId: 'vcs', provisionerId: 'worktree', labelKey: 'New worktree', options: {} }
+            })
+          }
+          await expect(pending).resolves.toBe(false)
+          expect(confirm).not.toHaveBeenCalled()
+          expect(dispatch).not.toHaveBeenCalled()
+        } finally {
+          target?.unregister()
+        }
+      }
+    )
+
+    it('uses the live name and provisioning when the session opens during lookup', async () => {
+      const confirm = vi.spyOn(popup, 'confirm').mockResolvedValue(true)
+      const dispatch = vi.fn(async () => true)
+      const pending = commands.agent?.turns?.submit?.({ ...request, dispatch })
+      const target = mountTarget(true, 'Renamed Session')
+      try {
+        await expect(pending).resolves.toBe(true)
+        expectLabels(confirm.mock.calls[0][0].content, 'Renamed Session')
+        expect(target.runWithProvision).toHaveBeenCalledWith(dispatch)
+        expect(dispatch).toHaveBeenCalledTimes(1)
+      } finally {
+        target.unregister()
+      }
+    })
   })
 
   it('confirms active eligible turn submissions and provisions before dispatching', async () => {

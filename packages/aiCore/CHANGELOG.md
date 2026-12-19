@@ -6,6 +6,12 @@
 
 - Include a package-local MIT license file and correct the README license link.
 
+## 2.6.6
+
+### Patch Changes
+
+- [#27971](https://github.com/CherryHQ/cherry-studio/pull/27971) [`5db1a6b`](https://github.com/CherryHQ/cherry-studio/commit/5db1a6b05bb9ca2e067c2901aaa3eb7765bcf9d3) Thanks [@DeJeune](https://github.com/DeJeune)! - Ask the history summarizer to retain methods the user explicitly required or ruled out for the active task.
+
 ## 2.6.5
 
 ### Patch Changes

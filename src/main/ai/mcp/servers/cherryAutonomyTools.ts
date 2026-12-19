@@ -612,7 +612,7 @@ function assertSessionToolsAuthorized(ctx: AutonomyToolsContext): void {
   if (interaction.currentTurn === 'headless' || interaction.userResponse === 'unavailable') {
     throw new AgentSessionDeliveryRoutingError(
       'SESSION_TOOL_FORBIDDEN',
-      'Cross-Session discovery and delegation require an interactive user turn'
+      'Cross-Session discovery and delegation require an interactive user turn and are denied in delivery-, channel-, or scheduled-triggered turns. The call did not run; do not retry it in this turn. If this turn was started by a delivery with reply policy "completion", your final assistant output is returned to the sender automatically — write your answer as normal output instead.'
     )
   }
 }

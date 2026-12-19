@@ -536,4 +536,6 @@ export type AdvertisedRemoteEndpoint = DirectEndpoint & {
   inputUrl?: string
 }
 
+export type HtmlArtifactDefaultView = 'preview' | 'code'
+
 export type ContextUsageDisplayFormat = 'compact' | 'exact'

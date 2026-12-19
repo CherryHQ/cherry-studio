@@ -138,6 +138,19 @@ describe('settings search index', () => {
   })
 
   it.each([
+    { locale: enUS, query: 'Default HTML artifact view' },
+    { locale: zhCN, query: 'HTML 作品默认视图' }
+  ])('finds the HTML default view by "$query"', ({ locale, query }) => {
+    const t = (key: string) => String(lookup(locale, key) ?? key)
+    expect(rankEntries(query, settingsSearchSections, t)).toContainEqual(
+      expect.objectContaining({
+        route: '/settings/appearance',
+        focusId: 'setting-appearance-html-artifact-default-view'
+      })
+    )
+  })
+
+  it.each([
     { locale: enUS, language: 'en-US', query: 'Scroll to the latest message on send' },
     { locale: zhCN, language: 'zh-CN', query: '发送后滚动到最新消息' }
   ])('finds the send-scroll setting in $language', ({ locale, query }) => {

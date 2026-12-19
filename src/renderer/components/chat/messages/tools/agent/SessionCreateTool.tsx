@@ -1,7 +1,7 @@
-import { Check, Copy, GitBranchPlus, MessageSquareText } from 'lucide-react'
+import { Check, Copy, GitBranchPlus } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 
-import { Badge, Button, Tooltip } from '@cherrystudio/ui'
+import { Button, Tooltip } from '@cherrystudio/ui'
 import { useTemporaryValue } from '@renderer/hooks/useTemporaryValue'
 import { SESSION_CREATE_TOOL_NAME } from '@shared/ai/agentSessionDelivery'
 
@@ -10,6 +10,7 @@ import type { ResolvedAgentToolPresentation, ToolInput, ToolOutput } from '../sh
 import type { ToolStatus } from '../shared/GenericTools'
 import { extractToolErrorText } from '../toolError'
 import { getSessionDeliveryStatus } from './sessionDeliveryStatus'
+import { SessionTargetLink } from './SessionTargetLink'
 import { getSessionCreateTargetAgentName, parseSessionCreateResult } from './sessionToolResult'
 
 interface SessionCreateInput {
@@ -45,6 +46,7 @@ function SessionCreateHeader({ input, output, hasError = false, isStreaming = fa
   const title = sessionInput.title?.trim() || t('message.tools.sessionCreate.untitled')
   const targetAgentName = getSessionCreateTargetAgentName(result)
   const targetLabel = [targetAgentName, title].filter(Boolean).join(' / ')
+  const available = !hasError && status !== 'cancelled' && status !== 'error'
   const actionLabel = isStreaming
     ? t('message.tools.sessionCreate.creating')
     : status === 'cancelled'
@@ -54,14 +56,20 @@ function SessionCreateHeader({ input, output, hasError = false, isStreaming = fa
         : t('message.tools.sessionCreate.created')
 
   return (
-    <div className="flex min-w-0 items-center gap-2">
-      <span className="flex size-5 shrink-0 items-center justify-center rounded-md bg-info-subtle text-info-subtle-foreground">
-        <GitBranchPlus aria-hidden="true" size={13} strokeWidth={1.9} />
-      </span>
+    <div className="flex min-w-0 items-center gap-1.5">
+      <GitBranchPlus aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
       <span className="shrink-0">{actionLabel}</span>
-      <span className="truncate text-foreground" title={targetLabel}>
-        {targetLabel}
-      </span>
+      <SessionTargetLink label={targetLabel} sessionId={available ? result?.sessionId : undefined} />
+      {result?.delivery?.status && available && (
+        <span
+          className={
+            result.delivery.status === 'failed'
+              ? 'shrink-0 text-xs text-error'
+              : 'shrink-0 text-xs text-muted-foreground'
+          }>
+          {getSessionDeliveryStatus(result.delivery.status, t)}
+        </span>
+      )}
     </div>
   )
 }
@@ -72,10 +80,9 @@ function SessionCreateBody({ input, output, hasError = false }: SessionCreatePro
   const [copied, setCopied] = useTemporaryValue(false)
   const sessionInput = getInput(input)
   const result = parseSessionCreateResult(output)
-  const title = sessionInput.title?.trim() || t('message.tools.sessionCreate.untitled')
-  const targetAgentName = getSessionCreateTargetAgentName(result)
+  const senderId = result?.delivery?.sender?.agentId
+  const sameAgent = senderId && senderId === (result?.delivery?.receiver?.agentId ?? result?.agentId)
   const message = sessionInput.message?.trim()
-  const deliveryStatus = getSessionDeliveryStatus(result?.delivery?.status, t)
   const errorText = hasError ? extractToolErrorText(output) : undefined
 
   const copySessionId = () => {
@@ -87,52 +94,15 @@ function SessionCreateBody({ input, output, hasError = false }: SessionCreatePro
 
   return (
     <div className="min-w-0">
-      <div className="grid grid-cols-[20px_minmax(0,1fr)] gap-x-3">
-        <div className="flex flex-col items-center">
-          <span className="flex size-5 shrink-0 items-center justify-center rounded-full border border-info-border bg-info-subtle text-info-subtle-foreground">
-            <GitBranchPlus aria-hidden="true" size={11} strokeWidth={2} />
-          </span>
-          <span className="my-1 min-h-4 w-px flex-1 bg-border-subtle" />
-          <span className="flex size-5 shrink-0 items-center justify-center rounded-full border border-border bg-background text-muted-foreground">
-            <MessageSquareText aria-hidden="true" size={10} strokeWidth={2} />
-          </span>
+      {sameAgent && (
+        <div className="text-xs text-muted-foreground">{t('message.tools.sessionCreate.inheritedContext')}</div>
+      )}
+      {message && (
+        <div className="selectable whitespace-pre-wrap break-words text-sm leading-5">
+          <span className="mr-2 text-xs text-muted-foreground">{t('message.tools.sessionCreate.firstMessage')}</span>
+          {message}
         </div>
-
-        <div className="min-w-0 pb-3">
-          <div className="flex min-w-0 items-start justify-between gap-2">
-            <div className="min-w-0">
-              <div className="truncate font-medium text-foreground text-sm" title={title}>
-                {title}
-              </div>
-              {targetAgentName === undefined ? (
-                <div className="mt-0.5 text-foreground-tertiary text-xs">
-                  {t('message.tools.sessionCreate.inheritedContext')}
-                </div>
-              ) : null}
-            </div>
-            {result ? (
-              <Badge
-                variant="outline"
-                className={`h-5 shrink-0 px-2 py-0 font-medium text-[11px] ${deliveryStatus.className}`}>
-                {deliveryStatus.label}
-              </Badge>
-            ) : null}
-          </div>
-        </div>
-
-        <div />
-        <div className="min-w-0">
-          <div className="mb-1 font-medium text-muted-foreground text-xs">
-            {t('message.tools.sessionCreate.firstMessage')}
-          </div>
-          {message ? (
-            <div className="selectable line-clamp-4 whitespace-pre-wrap break-words text-foreground text-sm leading-5">
-              {message}
-            </div>
-          ) : null}
-        </div>
-      </div>
-
+      )}
       {errorText ? (
         <div className="mt-3 rounded-md border border-error-border bg-error-subtle px-2.5 py-2 text-error-subtle-foreground text-xs">
           {errorText}
@@ -140,7 +110,7 @@ function SessionCreateBody({ input, output, hasError = false }: SessionCreatePro
       ) : null}
 
       {result?.sessionId ? (
-        <div className="mt-3 flex min-w-0 items-center gap-2 border-border-subtle border-t pt-2.5">
+        <div className="mt-1 flex min-w-0 items-center gap-2">
           <span className="shrink-0 text-foreground-tertiary text-xs">
             {t('message.tools.sessionCreate.sessionId')}
           </span>
@@ -177,6 +147,7 @@ export function SessionCreateTool({
   status
 }: SessionCreateProps): ResolvedAgentToolPresentation {
   return {
+    interactiveHeader: true,
     key: SESSION_CREATE_TOOL_NAME,
     header: (
       <SessionCreateHeader
@@ -187,7 +158,10 @@ export function SessionCreateTool({
         status={status}
       />
     ),
-    renderBody: () => <SessionCreateBody input={input} output={output} hasError={hasError} />,
-    bodyClassName: 'max-h-[28rem] border border-border-subtle bg-background-subtle px-3 py-3'
+    renderBody:
+      getInput(input).message?.trim() || parseSessionCreateResult(output) || (hasError && extractToolErrorText(output))
+        ? () => <SessionCreateBody input={input} output={output} hasError={hasError} />
+        : undefined,
+    bodyClassName: 'max-h-[28rem] pl-5 py-1'
   }
 }

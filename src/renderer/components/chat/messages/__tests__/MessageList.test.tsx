@@ -182,6 +182,7 @@ vi.mock('../list/MessageGroup', async () => {
             title: 'Interactive artifact',
             editable: false,
             kind: 'document',
+            initialViewMode: 'preview',
             zoom: 100
           })
         }>

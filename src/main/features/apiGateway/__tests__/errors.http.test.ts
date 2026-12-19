@@ -1398,3 +1398,61 @@ describe('upstream proxy 413', () => {
     })
   })
 })
+
+describe('TypeValidationError carrying a provider error object (#27974)', () => {
+  const timeoutText =
+    'We were unable to start processing your request within the 900-second timeout limit. Please try again later.'
+  const zodCause = Object.assign(
+    new Error(
+      '[{"code":"invalid_union","note":"No matching discriminator","discriminator":"type","options":["message_start","content_block_start","content_block_delta","content_block_stop","error","message_delta","message_stop","ping"],"path":["type"]}]'
+    ),
+    { name: 'ZodError' }
+  )
+
+  it('surfaces the provider error message without ZodError cause when an Anthropic stream emits an untyped error object', () => {
+    const validation = new TypeValidationError({
+      value: { error: { message: timeoutText } },
+      cause: zodCause
+    })
+    const retained = internalGatewayError(validation, serializeError(validation))
+    const frame = JSON.parse(buildStreamErrorFrame('anthropic', retained).split('\ndata: ')[1])
+    expect(frame).toEqual({
+      type: 'error',
+      error: {
+        type: 'api_error',
+        message: timeoutText
+      }
+    })
+    expect(JSON.stringify(frame)).not.toContain('ZodError')
+    expect(JSON.stringify(frame)).not.toContain('Type validation failed')
+  })
+
+  it('preserves explicit HTTP status and error type from an untyped provider error object while redacting bare keys', () => {
+    const bareKey = 'sk-ant-api03-secretvalue1234567890'
+    const validation = new TypeValidationError({
+      value: {
+        error: {
+          type: 'rate_limit_error',
+          code: 'rate_limit_exceeded',
+          status: 429,
+          message: `Too many requests for ${bareKey}`
+        }
+      },
+      cause: zodCause
+    })
+    const err = objectGatewayError(validation, serializeError(validation), 'anthropic') as Error & {
+      status?: number
+      error?: { type: string; error: { type: string; message: string } }
+    }
+    expect(err.status).toBe(429)
+    expect(err.error).toEqual({
+      type: 'error',
+      error: {
+        type: 'rate_limit_error',
+        code: 'rate_limit_exceeded',
+        message: 'Too many requests for <redacted>'
+      }
+    })
+    expect(JSON.stringify(err.error)).not.toContain(bareKey)
+  })
+})

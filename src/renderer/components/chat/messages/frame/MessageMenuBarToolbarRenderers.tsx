@@ -36,7 +36,7 @@ const ToolbarButton = ({
   const completedOnly = action.id === 'copy' || action.id === 'assistant-regenerate'
   const button = (
     <MessageActionButton
-      data-stream-action={completedOnly ? '' : undefined}
+      data-stream-action={completedOnly ? action.id : undefined}
       className="message-action-button"
       aria-label={label}
       onClick={(e) => {

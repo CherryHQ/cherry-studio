@@ -260,6 +260,60 @@ describe('projectPiDurableRequestMessages', () => {
       text: expect.stringContaining('Original file preserved at "/tmp/curr.png".')
     })
   })
+
+  it('compresses historical toolResult images after an initial user message in multi-step tool loops', async () => {
+    const histB64 = await noisyPngBase64(2200, 1100)
+    const currB64 = await noisyPngBase64(1100, 1100)
+
+    const messages: Message[] = [
+      { role: 'user', timestamp: 0, content: 'Inspect screenshots' },
+      makeToolCallAssistant('c0', '/tmp/hist.png'),
+      makeImageToolResult('c0', histB64),
+      makeToolCallAssistant('c1', '/tmp/curr.png'),
+      makeImageToolResult('c1', currB64)
+    ]
+
+    const compressed = await projectPiDurableRequestMessages(messages, visionPolicy)
+    const histOut = (compressed[2] as ToolResultMessage).content[1]
+    const currOut = (compressed[4] as ToolResultMessage).content[1]
+
+    expect(histOut.type).toBe('image')
+    if (histOut.type === 'image') {
+      const meta = await sharp(Buffer.from(histOut.data, 'base64')).metadata()
+      expect([meta.format, meta.width, meta.height]).toEqual(['jpeg', 1568, 784])
+    }
+
+    expect(currOut.type).toBe('image')
+    if (currOut.type === 'image') {
+      const meta = await sharp(Buffer.from(currOut.data, 'base64')).metadata()
+      expect([meta.format, meta.width, meta.height]).toEqual(['jpeg', 1100, 1100])
+    }
+  })
+
+  it('prunes earlier historical toolResult images over budget after an initial user message while keeping current-step toolResult intact', async () => {
+    const messages: Message[] = [{ role: 'user', timestamp: 0, content: 'Inspect screenshots' }]
+    for (let i = 0; i < 6; i++) {
+      messages.push(
+        makeToolCallAssistant(`call_${i}`, `/tmp/shot-${i}.png`),
+        makeImageToolResult(`call_${i}`, base64Payload(3 * MiB, String(i)))
+      )
+    }
+
+    // 6 * 3 MiB = 18 MiB (> 12 MiB highBytes); omit ceil((18 - 6) / 3) * 3 = 12 MiB => first 4 toolResult images
+    const pruned = await projectPiDurableRequestMessages(messages, visionPolicy)
+    for (const index of [2, 4, 6, 8]) {
+      expect((pruned[index] as ToolResultMessage).content[1]).toMatchObject({
+        type: 'text',
+        text: expect.stringContaining('[media omitted from this request to fit budget')
+      })
+    }
+    expect((pruned[2] as ToolResultMessage).content[1]).toMatchObject({
+      type: 'text',
+      text: expect.stringContaining('Original file preserved at "/tmp/shot-0.png"')
+    })
+    expect((pruned[10] as ToolResultMessage).content[1].type).toBe('image')
+    expect((pruned[12] as ToolResultMessage).content[1].type).toBe('image')
+  })
 })
 
 describe('DurableBackend multi-root task registration', () => {

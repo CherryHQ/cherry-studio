@@ -12,6 +12,7 @@ import { runtimeId, type OperationResult } from '@cherrystudio/agent-runtime'
 
 import { createPiDurableRuntime } from '../src'
 import { changeFollowups, followupEdit, readFollowups } from '../src/followups'
+import { readDurableWork } from '../src/recovery'
 
 function confirmed<T>(result: OperationResult<T>): T {
   if (result.status !== 'confirmed') throw new Error(result.error.message)
@@ -93,7 +94,10 @@ it('preserves queued IDs across edit, reorder and restart, and only withdraws wa
   expect(await mutate({ ...change, content: 'Stale edit' })).toBe(false)
   await harness.close(context)
 
-  const resumed = await Harness.open(await openNodeSqliteStorage(file), options, context)
+  const storage = await openNodeSqliteStorage(file)
+  const work = await readDurableWork(storage)
+  const resumed = await Harness.open(storage, options, context)
+  expect([...work.executingRoots]).toEqual([String(conversation.id)])
   onTestFinished(() => resumed.close(context))
   const reopened = (await resumed.conversation(conversation.id, context))!
   const read = () => resumed.commit(async (tx) => readFollowups(await tx.doc(InboxDoc, conversation.id)), context)
@@ -113,6 +117,55 @@ it('preserves queued IDs across edit, reorder and restart, and only withdraws wa
   await expect.poll(read).toEqual([])
   expect(await changeFollowups(reopened, { ...change, revision: 1 }, context)).toBe(false)
   expect(await changeFollowups(reopened, { type: 'withdraw', inputId: 'First' }, context)).toBe(false)
+})
+
+it('keeps an ordinary follow-up discoverable but idle on resume after quota exhaustion', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'durable-quota-'))
+  onTestFinished(() => rm(directory, { recursive: true, force: true }))
+  const file = join(directory, 'session.sqlite')
+  const context = BACKGROUND_CONTEXT
+  const models = createModels()
+  const faux = fauxProvider()
+  models.setProvider(faux.provider)
+  const options = {
+    models,
+    registry: createRegistry(),
+    settings: { retry: { enabled: false, resumeInterrupted: true } }
+  }
+  const harness = await Harness.open(await openNodeSqliteStorage(file), options, context)
+  onTestFinished(() => harness.close(context))
+  const conversation = await harness.createConversation(
+    { ownership: { kind: 'ownerless' }, agent: { model: { provider: 'faux', modelId: 'faux-1' } } },
+    context
+  )
+  let finish!: (message: ReturnType<typeof fauxAssistantMessage>) => void
+  const upstream = new Promise<ReturnType<typeof fauxAssistantMessage>>((resolve) => (finish = resolve))
+  let calls = 0
+  faux.setResponses([
+    () => upstream,
+    () => {
+      calls++
+      return fauxAssistantMessage('Unexpected')
+    }
+  ])
+  await conversation.submit({ type: 'input', content: 'Active' }, context)
+  const queued = await conversation.submit({ type: 'input', content: 'Next', whenBusy: 'followUp' }, context)
+  finish(fauxAssistantMessage('', { stopReason: 'error', errorMessage: '429 QUOTA_EXHAUSTED' }))
+  await conversation.waitForIdle(context)
+  expect(await queued.status(context)).toMatchObject({ status: 'queued' })
+  await harness.close(context)
+
+  const storage = await openNodeSqliteStorage(file)
+  const work = await readDurableWork(storage)
+  const reopened = await Harness.open(storage, options, context)
+  onTestFinished(() => reopened.close(context))
+  const recovered = (await reopened.conversation(conversation.id, context))!
+  reopened.resume()
+  await recovered.waitForIdle(context)
+  expect(await reopened.commit((tx) => tx.submission(queued.id), context)).toMatchObject({ status: 'queued' })
+  expect(calls).toBe(0)
+  expect([...work.roots.values()]).toEqual([String(conversation.id)])
+  expect(work.executingRoots.size).toBe(0)
 })
 
 it.each(['stop', 'error'] as const)(
@@ -172,7 +225,9 @@ it.each(['stop', 'error'] as const)(
     expect(await submitted[2].status(context)).toMatchObject({ status: 'queued' })
     await harness.close(context)
 
-    const reopened = await Harness.open(await openNodeSqliteStorage(file), options, context)
+    const storage = await openNodeSqliteStorage(file)
+    expect((await readDurableWork(storage)).executingRoots.size).toBe(0)
+    const reopened = await Harness.open(storage, options, context)
     onTestFinished(() => reopened.close(context))
     const recovered = (await reopened.conversation(conversation.id, context))!
     const read = (id: (typeof submitted)[number]['id']) => reopened.commit((tx) => tx.submission(id), context)

@@ -3,6 +3,7 @@ import userEvent from '@testing-library/user-event'
 import i18n from 'i18next'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { invalidateCachedMessageUiStates } from '@renderer/services/messageUiStateCache'
 import type { CherryMessagePart } from '@shared/data/types/message'
 
 import { MessagePartsScopeProvider } from '../../../blocks/MessagePartsContext'
@@ -277,6 +278,11 @@ describe('render_ui in a message', () => {
   })
 
   describe('failed render_ui responses', () => {
+    beforeEach(() => {
+      // These fixtures reuse both message and call ids. Start with a fresh disclosure for every case.
+      invalidateCachedMessageUiStates(['message-1'])
+    })
+
     const header = 'The UI was not rendered. Fix these issues and call render_ui again:'
     const image = (id: string, src: string) => ({ id, type: 'Image', props: { src, alt: 'City map' } })
     const local = image('map', 'out/map.png')

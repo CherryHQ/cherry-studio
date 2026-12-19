@@ -3,32 +3,40 @@ import { describe, expect, it } from 'vitest'
 import { safeValidateMcpConfig } from '../mcp'
 
 describe('safeValidateMcpConfig', () => {
-  it.each(['@cherry/kling', '@cherry/kling-cn'])('reports the required HTTP transport for %s', (name) => {
-    const result = safeValidateMcpConfig({ mcpServers: { [name]: { name, type: 'inMemory' } } })
+  describe.each(['explicit name', 'map key'])('inMemory with %s', (source) => {
+    function validate(name: string) {
+      const server = source === 'explicit name' ? { name, type: 'inMemory' } : { type: 'inMemory' }
+      return safeValidateMcpConfig({ mcpServers: { [name]: server } })
+    }
 
-    expect(result.success).toBe(false)
-    expect(result.error?.issues).toMatchObject([
-      {
-        path: ['mcpServers', name],
-        message: expect.stringContaining(
-          'built-in MCP preset that only supports the HTTP (streamableHttp) transport type'
-        )
-      }
-    ])
-    expect(result.error?.issues[0].message).not.toContain('not a builtin MCP server')
-  })
+    it.each(['@cherry/kling', '@cherry/kling-cn'])('reports the required HTTP transport for %s', (name) => {
+      const result = validate(name)
 
-  it('rejects inMemory for a non-builtin server', () => {
-    const name = 'custom-server'
-    const result = safeValidateMcpConfig({ mcpServers: { [name]: { name, type: 'inMemory' } } })
+      expect(result.success).toBe(false)
+      expect(result.error?.issues).toHaveLength(1)
+      expect(result.error?.issues).toMatchObject([
+        {
+          path: ['mcpServers', name],
+          message: expect.stringContaining(
+            'built-in MCP preset that only supports the HTTP (streamableHttp) transport type'
+          )
+        }
+      ])
+      expect(result.error?.issues[0].message).not.toContain('not a builtin MCP server')
+    })
 
-    expect(result.success).toBe(false)
-    expect(result.error?.issues[0].message).toContain('not a builtin MCP server')
-  })
+    it('rejects inMemory for a non-builtin server', () => {
+      const name = 'custom-server'
+      const result = validate(name)
 
-  it('accepts inMemory for the built-in memory server', () => {
-    const name = '@cherry/memory'
-    expect(safeValidateMcpConfig({ mcpServers: { [name]: { name, type: 'inMemory' } } }).success).toBe(true)
+      expect(result.success).toBe(false)
+      expect(result.error?.issues[0].message).toContain('not a builtin MCP server')
+    })
+
+    it('accepts inMemory for the built-in memory server', () => {
+      const name = '@cherry/memory'
+      expect(validate(name).success).toBe(true)
+    })
   })
 
   it.each(['@cherry/kling', '@cherry/kling-cn'])('accepts %s over streamable HTTP', (name) => {

@@ -279,7 +279,7 @@ test('persists an uploaded assistant avatar and freezes past message avatars aft
     .getByRole('button', { name: 'Confirm', exact: true })
     .click()
   await expectDecodedImage(picker.locator('img'))
-  await expect(page.getByRole('button', { name: 'Remove image', exact: true })).toBeHidden()
+  await expect(page.getByRole('button', { name: 'Upload image', exact: true })).toBeHidden()
   const uploaded = await readAssistant(page, assistant.name)
   expect(uploaded.avatarFileId).toMatch(/^[0-9a-z]{8}-[0-9a-z]{4}-[0-9a-z]{4}-[0-9a-z]{4}-[0-9a-z]{12}$/i)
   expect(uploaded.avatarSrc).toMatch(/^file:\/\/\/.+/)
@@ -316,7 +316,10 @@ test('persists an uploaded assistant avatar and freezes past message avatars aft
 
   const resetDialog = await openEditor(page, assistant.name)
   await resetDialog.getByRole('button', { name: 'Choose avatar', exact: true }).first().click()
-  await page.getByRole('button', { name: 'Remove image', exact: true }).click()
+  await resetDialog
+    .locator('[data-slot="popover-content"]')
+    .getByRole('button', { name: 'Remove image', exact: true })
+    .click()
   await expect.poll(async () => (await readAssistant(page, assistant.name)).avatarFileId).toBeUndefined()
   await expect(page.getByRole('button', { name: 'Remove image', exact: true })).toBeHidden()
   expect((await readAssistant(page, assistant.name)).emoji).toBe('🦊')

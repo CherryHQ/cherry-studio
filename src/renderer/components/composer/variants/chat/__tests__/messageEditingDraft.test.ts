@@ -68,6 +68,14 @@ const editedDraft = (value: string, anchors: Array<{ partIndex: number; textOffs
 })
 
 describe('createEditableMessageDraft', () => {
+  it.each([
+    ['file:///tmp/clip.MP4?download=1#preview', 'application/octet-stream'],
+    ['file:///tmp/attachment', 'video/mp4']
+  ])('restores video from %s or its media type when the filename has no extension', (url, mediaType) => {
+    const draft = draftFor(text('watch'), { type: 'file', filename: 'clip', url, mediaType })
+    expect(draft.files[0]).toMatchObject({ ext: '.mp4', type: FILE_TYPE.VIDEO })
+  })
+
   it('restores one editable attachment per stored file when composer metadata is incomplete', () => {
     const draft = createEditableMessageDraft(
       parts(

@@ -70,11 +70,19 @@ function isTransientMiniAppTab(tab: Tab): boolean {
   return tab.metadata?.transientMiniApp === true
 }
 
+function migrateAgentManagementTab(tab: Tab, path = routePathOfTab(tab)): Tab {
+  if (path !== '/app/marketplace/agents' && path !== '/app/marketplace/agents/') return tab
+  return {
+    ...tab,
+    url: '/app/agents',
+    title: getDefaultRouteTitle('/app/agents'),
+    metadata: { ...tab.metadata, manageAgentsPending: true }
+  }
+}
+
 /**
- * Reconcile persisted pinned tabs against routes that have since been removed or relocated: drop
- * `/app/library` pins outright, and redirect `/app/openclaw` pins to `/app/code` (deduping so the
- * redirect never produces a second Code pin). `changed` is true when anything was dropped or
- * rewritten, signalling the caller to write the reconciled list back to the persistent cache.
+ * Reconcile persisted pins with removed or relocated routes. A change signals that the
+ * caller should write the reconciled list back to the persistent cache.
  */
 export function migratePinnedTabs(pinnedTabs: Tab[]): { tabs: Tab[]; changed: boolean } {
   let hasCodePin = pinnedTabs.some((tab) => routePathOfTab(tab) === CODE_ROUTE_PATH)
@@ -97,7 +105,9 @@ export function migratePinnedTabs(pinnedTabs: Tab[]): { tabs: Tab[]; changed: bo
       tabs.push({ ...tab, url: CODE_ROUTE_PATH, title: getDefaultRouteTitle(CODE_ROUTE_PATH) })
       continue
     }
-    tabs.push(tab)
+    const migrated = migrateAgentManagementTab(tab, path)
+    if (migrated !== tab) changed = true
+    tabs.push(migrated)
   }
   return { tabs, changed }
 }
@@ -189,11 +199,10 @@ function computeInitialSession(params: {
   includePinnedTabs: boolean
   initialDefaultTab: Tab | null
   pinnedTabs: Tab[]
-  persistedNormalTabs: Tab[]
+  restorableNormalTabs: Tab[]
   persistedActiveTabId: string
 }): InitialSession {
-  const { includePinnedTabs, initialDefaultTab, pinnedTabs, persistedNormalTabs, persistedActiveTabId } = params
-  const restorableNormalTabs = persistedNormalTabs.filter((tab) => !isTransientMiniAppTab(tab))
+  const { includePinnedTabs, initialDefaultTab, pinnedTabs, restorableNormalTabs, persistedActiveTabId } = params
 
   const freshSession: InitialSession = {
     normalTabs:
@@ -280,10 +289,12 @@ export function TabsProvider({
   // have to be reworked (e.g. re-seed when the hydrated value arrives) before that change lands.
   const initialSessionRef = useRef<InitialSession | null>(null)
   if (!initialSessionRef.current) {
-    const restorableNormals = (persistedNormalTabs ?? []).filter((tab) => !isTransientMiniAppTab(tab))
+    const restorableNormalTabs = (persistedNormalTabs ?? [])
+      .filter((tab) => !isTransientMiniAppTab(tab))
+      .map((tab) => migrateAgentManagementTab(tab))
     const initialPins =
       includePinnedTabs && !pinnedTabFeedbackService.episode.closed
-        ? repairPinnedTabs(pinnedTabs, restorableNormals).tabs
+        ? repairPinnedTabs(pinnedTabs, restorableNormalTabs).tabs
         : []
     initialSessionRef.current = computeInitialSession({
       includePinnedTabs,
@@ -291,7 +302,7 @@ export function TabsProvider({
       // Check the active-pinned tab against the migrated set that actually renders, not the raw
       // persisted pins — a pin dropped/redirected by migratePinnedTabs must not resolve as active.
       pinnedTabs: initialPins,
-      persistedNormalTabs: persistedNormalTabs ?? [],
+      restorableNormalTabs,
       persistedActiveTabId: persistedActiveTabId ?? ''
     })
   }

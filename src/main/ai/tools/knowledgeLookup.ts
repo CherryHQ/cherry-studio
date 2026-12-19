@@ -38,7 +38,7 @@ import type {
   KbSearchOutput,
   KbTreeOutput
 } from '@shared/ai/builtinTools'
-import { KB_LIST_DEFAULT_LIMIT } from '@shared/ai/builtinTools'
+import { KB_LIST_DEFAULT_LIMIT, KB_SEARCH_NO_MATCHES_PREFIX } from '@shared/ai/builtinTools'
 import { ErrorCode, isDataApiError } from '@shared/data/api/errors'
 import type {
   KnowledgeAddItemInput,
@@ -215,8 +215,7 @@ export function knowledgeSearchModelOutput(
   if (output.length === 0) {
     return {
       type: 'text',
-      value:
-        'No matches in the requested knowledge bases. If you are not sure which bases to search, call kb_list first to inspect available bases and their sample sources, then retry kb_search with refined baseIds or query.'
+      value: `${KB_SEARCH_NO_MATCHES_PREFIX} If you are not sure which bases to search, call kb_list first to inspect available bases and their sample sources, then retry kb_search with refined baseIds or query.`
     }
   }
   return { type: 'json', value: output }

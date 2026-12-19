@@ -179,7 +179,7 @@ function routeDedicatedOrBuiltinTool(
   if (isAskUserQuestionToolName(wireName)) {
     return { kind: 'ask-user-question', placement: 'timeline' }
   }
-  if (wireName === 'builtin_memory') {
+  if (wireName === 'builtin_memory' || wireName === 'builtin_web_fetch') {
     return { kind: 'agent-tool', placement: 'timeline' }
   }
   if (wireName.startsWith('builtin_')) {
@@ -209,16 +209,18 @@ export function resolveToolRoute(view: ToolCallView): ResolvedToolRoute {
   const mcpToolName = mcp?.toolName ?? parsed?.toolPart
   const normalizedServer = normalizeCherryMcpServerId(rawServer)
 
+  // Unrelated servers can expose the same names and output shape as a local action.
+  if (mcp && !canonical && !Object.values<string>(CHERRY_MCP_SERVER).includes(normalizedServer ?? '')) {
+    return { kind: 'mcp-fallback', placement: 'timeline' }
+  }
+
   // 1. GenUI
   if (isGenUiToolName(mcp?.toolName ?? wireName, mcp?.serverId)) {
     return { kind: 'gen-ui', placement: 'timeline' }
   }
 
   // 2. Report artifacts (standalone surface, excluded from ToolBlockGroup)
-  const isCherryToolsServer =
-    !mcp ||
-    normalizedServer === CHERRY_MCP_SERVER.CHERRY_TOOLS ||
-    normalizeCherryMcpServerId(mcp.serverName) === CHERRY_MCP_SERVER.CHERRY_TOOLS
+  const isCherryToolsServer = !mcp || normalizedServer === CHERRY_MCP_SERVER.CHERRY_TOOLS
   if (
     isCherryToolsServer &&
     (stripCherryBuiltinPrefixes(wireName) === REPORT_ARTIFACTS_TOOL_NAME ||

@@ -34,6 +34,7 @@ const fixedTextClassName = 'whitespace-pre-wrap break-words font-mono text-[11px
 
 const BLOCK_TITLES: Record<string, string> = {
   cwd: 'agent.toolPermission.workingDirectory',
+  current_date: 'library.config.agent.prompt.block.current_date',
   agent_identity: 'library.config.agent.prompt.block.agent_identity',
   project_context: 'library.config.agent.prompt.block.project_context',
   skills: 'library.config.agent.prompt.block.skills',
@@ -52,6 +53,7 @@ const BLOCK_TITLES: Record<string, string> = {
 /** What keeps each live or setting block current. */
 const BLOCK_CAPTIONS: Record<string, string> = {
   agent_identity: 'library.config.agent.prompt.caption.agent_identity',
+  current_date: 'library.config.agent.prompt.caption.current_date',
   project_context: 'library.config.agent.prompt.caption.project_context',
   skills: 'library.config.agent.prompt.caption.skills',
   workspace_system: 'library.config.agent.prompt.caption.workspace_system',

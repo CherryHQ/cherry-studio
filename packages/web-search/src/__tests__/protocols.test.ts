@@ -569,6 +569,94 @@ describe('Querit and Crawl4AI deployment contracts', () => {
   )
 
   it.each(['searchKeywords', 'fetchUrls'] as const)(
+    'accepts Querit success responses when optional error_msg or query_context fields are omitted (%s)',
+    async (capability) => {
+      const payload =
+        capability === 'searchKeywords'
+          ? {
+              error_code: 200,
+              results: {
+                result: [{ title: 'Querit Result', url: 'https://querit.example/search', snippet: 'Summary' }]
+              }
+            }
+          : {
+              error_code: 200,
+              results: [{ url: 'https://querit.example/article', content: 'Readable markdown' }],
+              statuses: [{ status: 'success' }]
+            }
+      const { client } = setup(querit, JSON.stringify(payload))
+      const result = await client.execute(
+        capability === 'searchKeywords'
+          ? search('querit')
+          : {
+              providerId: 'querit',
+              capability,
+              input: 'https://querit.example/article',
+              config: {},
+              credentials: { apiKey: 'test-key' }
+            }
+      )
+      expect(result.results).toHaveLength(1)
+    }
+  )
+
+  it.each(['searchKeywords', 'fetchUrls'] as const)(
+    'rejects non-200 Querit error_code even when generic error fields are malformed (%s)',
+    async (capability) => {
+      for (const error_code of [401, '401']) {
+        const payload =
+          capability === 'searchKeywords'
+            ? { error_code, message: null, results: {} }
+            : {
+                error_code,
+                message: null,
+                results: [{ url: 'https://querit.example/article', content: 'Should not succeed' }]
+              }
+        const { client } = setup(querit, JSON.stringify(payload))
+        await expect(
+          client.execute(
+            capability === 'searchKeywords'
+              ? search('querit')
+              : {
+                  providerId: 'querit',
+                  capability,
+                  input: 'https://querit.example/article',
+                  config: {},
+                  credentials: { apiKey: 'test-key' }
+                }
+          )
+        ).rejects.toMatchObject({ kind: 'provider', code: 'provider_error', providerCode: '401' })
+      }
+    }
+  )
+
+  for (const capability of ['searchKeywords', 'fetchUrls'] as const) {
+    it.each([null, '', '   ', 'abc'])(
+      `rejects malformed Querit error_code %j as schema_mismatch (${capability})`,
+      async (error_code) => {
+        const payload =
+          capability === 'searchKeywords'
+            ? { error_code, results: {} }
+            : { error_code, results: [{ url: 'https://querit.example/article', content: 'Body' }] }
+        const { client } = setup(querit, JSON.stringify(payload))
+        await expect(
+          client.execute(
+            capability === 'searchKeywords'
+              ? search('querit')
+              : {
+                  providerId: 'querit',
+                  capability,
+                  input: 'https://querit.example/article',
+                  config: {},
+                  credentials: { apiKey: 'test-key' }
+                }
+          )
+        ).rejects.toMatchObject({ kind: 'invalid_response', code: 'schema_mismatch' })
+      }
+    )
+  }
+
+  it.each(['searchKeywords', 'fetchUrls'] as const)(
     'preserves Querit string error codes for %s',
     async (capability) => {
       const { client } = setup(querit, JSON.stringify({ error_code: '401', error_msg: 'Invalid credential' }))

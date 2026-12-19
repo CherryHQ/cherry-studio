@@ -9,7 +9,7 @@ import {
   getComposerDockMotionAttributes,
   useComposerDockMotionTransition
 } from '@renderer/components/chat/motion/composerDockMotion'
-import { useOptionalQuickPanel } from '@renderer/components/QuickPanel'
+import { useOptionalQuickPanelSession } from '@renderer/components/QuickPanel'
 import { cn } from '@renderer/utils/style'
 
 const COMPOSER_MESSAGE_GAP_PX = 16
@@ -64,7 +64,7 @@ export default function ComposerDockTransitionFrame({
   const hasComposer = Boolean(composer)
   const dockMotionTransition = useComposerDockMotionTransition(placement)
   const dockMotionAttributes = getComposerDockMotionAttributes(dockMotionTransition)
-  const quickPanel = useOptionalQuickPanel()
+  const quickPanel = useOptionalQuickPanelSession()
 
   // Home placement asks the quick panel to fill the available height above the input.
   // Pushed explicitly through context (no DOM contract); no-op when there is no provider.

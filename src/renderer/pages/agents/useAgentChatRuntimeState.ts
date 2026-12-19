@@ -242,6 +242,7 @@ interface UseAgentChatRuntimeStateParams {
   modelId?: UniqueModelId
   agentType?: AgentType
   agentName?: string
+  localPresetId?: string
   permissionRequestComponent?: ComponentType<PermissionRequestComposerProps>
   sessionMessagesEnabled: boolean
   sessionHistoryFetchOnMount?: boolean
@@ -253,6 +254,7 @@ export function useAgentChatRuntimeState({
   modelId,
   agentType,
   agentName,
+  localPresetId,
   permissionRequestComponent,
   sessionMessagesEnabled,
   sessionHistoryFetchOnMount,
@@ -561,6 +563,7 @@ export function useAgentChatRuntimeState({
     streamingLayers,
     onRespond: respondToolApproval,
     agentName,
+    localPresetId,
     permissionRequestComponent
   })
 

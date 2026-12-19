@@ -151,6 +151,47 @@ describe('Link', () => {
     expect(mocks.navigateToRoute).toHaveBeenCalledWith({ path: '/app/local-agents', query: { id: 'codex' } })
   })
 
+  it.each(['QA%20audit', 'QA+audit'])('labels and navigates self, empty and custom links for from=%s', async (from) => {
+    const user = userEvent.setup()
+    const path = '/settings/general'
+    const href = `${path}?from=${from}`
+    render(
+      <>
+        <Link href={href}>{href}</Link>
+        <Link href={href}>{''}</Link>
+        <Link href={href}>Open General QA</Link>
+      </>
+    )
+
+    const buttons = screen.getAllByRole('button')
+    expect(buttons).toHaveLength(3)
+    expect(buttons[0]).toHaveAccessibleName(/^⚙️ (General|通用)$/)
+    expect(buttons[1]).toHaveAccessibleName(/^⚙️ (General|通用)$/)
+    expect(buttons[2]).toHaveAccessibleName('⚙️ Open General QA')
+    for (const button of buttons) {
+      mocks.navigateToRoute.mockClear()
+      await user.click(button)
+      expect(mocks.navigateToRoute).toHaveBeenCalledExactlyOnceWith({ path, query: { from: 'QA audit' } })
+    }
+  })
+
+  it('preserves question marks and decoded values when a route label reorders parameters', async () => {
+    const user = userEvent.setup()
+    render(<Link href="/app/local-agents?id=%E4%B8%AD%28a%29&q=why?">/app/local-agents?q=why?&amp;id=中(a)</Link>)
+
+    await user.click(screen.getByRole('button'))
+    expect(mocks.navigateToRoute).toHaveBeenCalledWith({ path: '/app/local-agents', query: { id: '中(a)', q: 'why?' } })
+    expect(screen.getByRole('button')).toHaveAccessibleName(/^💻 (Agents|智能体)$/)
+  })
+
+  it.each(['Open /settings/general', '/settings/general?from=other', '/settings/general?from=QA%2Baudit'])(
+    'keeps distinct authored text "%s"',
+    (text) => {
+      render(<Link href="/settings/general?from=QA%20audit">{text}</Link>)
+      expect(screen.getByRole('button')).toHaveAccessibleName(`⚙️ ${text}`)
+    }
+  )
+
   const taskPath = '/settings/scheduled-tasks/9cc7469d-1234-4567-89ab-cdef01234567'
 
   it.each([taskPath, '/settings/plugins/example', '/settings/prompts'])(

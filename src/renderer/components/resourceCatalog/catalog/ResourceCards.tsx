@@ -89,14 +89,15 @@ export function ResourceCard({
   const cfg = RESOURCE_TYPE_META[r.type]
   const isSettings = variant === 'settings'
   const isSkillSettings = isSettings && r.type === 'skill'
-  const isPluginSkill =
-    r.type === 'skill' &&
-    isPluginManagedSkill(
-      r.raw,
-      extensionsCtx ? { standaloneWrapperIds: extensionsCtx.standaloneSkillWrapperIds } : undefined
-    )
-  const effectiveSkillSource =
-    r.type === 'skill' ? resolveEffectiveSkillSource(r.raw, extensionsCtx?.localStandaloneSkillWrapperIds) : undefined
+  const ownershipContext = extensionsCtx
+    ? {
+        truePluginIds: extensionsCtx.truePluginIds,
+        standaloneWrapperIds: extensionsCtx.standaloneSkillWrapperIds,
+        localStandaloneWrapperIds: extensionsCtx.localStandaloneSkillWrapperIds
+      }
+    : undefined
+  const isPluginSkill = r.type === 'skill' && isPluginManagedSkill(r.raw, ownershipContext)
+  const effectiveSkillSource = r.type === 'skill' ? resolveEffectiveSkillSource(r.raw, ownershipContext) : undefined
   const showTypeIcon = r.type === 'skill'
   const TypeIcon = cfg.icon
   const showOverflowMenu = hasOverflowActions(r)

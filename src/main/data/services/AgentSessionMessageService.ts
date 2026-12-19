@@ -58,12 +58,23 @@ import { agentTaskConversationService } from '@data/services/AgentTaskConversati
 import { agentTaskRunService } from '@data/services/AgentTaskRunService'
 import { registerDataService } from '@data/services/dataServiceRegistry'
 import { timestampToISO } from '@data/services/utils/rowMappers'
+import {
+  attachErrorPartIfMissing,
+  attachTerminalSentinelPart,
+  type TerminalSentinelKey
+} from '@data/services/utils/terminalSentinel'
 import { loggerService } from '@logger'
 import { Emitter } from '@main/core/lifecycle'
 import { orderAgentTimelineParts } from '@main/utils/agentTimelineOrder'
 import { normalizeStoredMessageParts, normalizeStoredMessagePartsWithIds } from '@main/utils/legacyPartNormalizer'
 import { projectMessagePartForRenderer, projectMessagePartsForRenderer } from '@main/utils/messageOutputProjection'
-import { asMessagePartId, MessagePartBody, type MessagePartId, newMessagePartId } from '@main/utils/MessagePartBody'
+import {
+  asMessagePartId,
+  MessagePartBody,
+  type MessagePartEntry,
+  type MessagePartId,
+  newMessagePartId
+} from '@main/utils/MessagePartBody'
 import { buildSearchSnippet } from '@main/utils/searchSnippet'
 import {
   hasTaskPlanToolPart,
@@ -132,6 +143,7 @@ import {
   SCHEDULED_RUN_REPORT_PART_TYPE,
   ScheduledRunReportPartDataSchema
 } from '@shared/data/types/uiParts'
+import type { SerializedError } from '@shared/types/error'
 
 import { agentSessionContextService, type RootProjectionCheckpoint } from './AgentSessionContextService'
 import { AgentSessionEditError } from './AgentSessionEditError'
@@ -3182,7 +3194,8 @@ export class AgentSessionMessageService {
    */
   resolveCrashOrphanedMessages(
     messages: Array<{ id: string; data: AgentSessionMessageEntity['data'] }>,
-    sessionIds: string[] = []
+    sessionIds: string[] = [],
+    sentinelKey: TerminalSentinelKey = 'turn.orphaned_by_restart'
   ): void {
     if (messages.length === 0) return
     const reclaimed = application.get('DbService').withWriteTx((tx) => {
@@ -3201,7 +3214,8 @@ export class AgentSessionMessageService {
             .all()
         )
         if (!existing) continue
-        const incomingBody = MessagePartBody.fromFreshParts(message.data.parts ?? [])
+        const incomingParts = attachTerminalSentinelPart(message.data.parts, sentinelKey)
+        const incomingBody = MessagePartBody.fromFreshParts(incomingParts)
         const { storedBody, offloaded, retainedArchiveKeys } = this.extractMessageToolOutputs(
           existing.sessionId,
           message.id,
@@ -3253,11 +3267,37 @@ export class AgentSessionMessageService {
   }
 
   /** Best-effort terminalization after a live assistant persistence failure. */
-  markAssistantMessageTerminalError(sessionId: string, messageId: string): void {
+  markAssistantMessageTerminalError(
+    sessionId: string,
+    messageId: string,
+    reason: TerminalSentinelKey | SerializedError = 'turn.persist_failed'
+  ): void {
     const changed = application.get('DbService').withWriteTx((tx) => {
+      const [existing] = attachAgentSessionMessagePartsTx(
+        tx,
+        tx
+          .select({
+            id: sessionMessagesTable.id,
+            sessionId: sessionMessagesTable.sessionId,
+            data: sessionMessagesTable.data
+          })
+          .from(sessionMessagesTable)
+          .where(
+            and(
+              eq(sessionMessagesTable.sessionId, sessionId),
+              eq(sessionMessagesTable.id, messageId),
+              eq(sessionMessagesTable.role, 'assistant'),
+              eq(sessionMessagesTable.status, 'pending')
+            )
+          )
+          .all(),
+        true
+      )
+      if (!existing) return 0
+      const updatedAt = Date.now()
       const result = tx
         .update(sessionMessagesTable)
-        .set({ status: 'error', updatedAt: Date.now() })
+        .set({ status: 'error', updatedAt })
         .where(
           and(
             eq(sessionMessagesTable.sessionId, sessionId),
@@ -3267,9 +3307,25 @@ export class AgentSessionMessageService {
           )
         )
         .run()
-      return result
+      if (result.changes > 0) {
+        const nextParts = attachErrorPartIfMissing(existing.data.parts, reason)
+        if (nextParts.length !== existing.data.parts.length) {
+          const entries: MessagePartEntry[] = existing.data.parts.map((payload, index) => [
+            asMessagePartId(existing.partIds![index]),
+            { payload, pos: existing.partPositions?.[index] ?? null }
+          ])
+          entries.push([newMessagePartId(), { payload: nextParts.at(-1)!, pos: null }])
+          replaceAgentSessionMessagePartsTx(tx, {
+            sessionId,
+            messageId,
+            body: MessagePartBody.fromEntries(entries, { sessionId, messageId }),
+            timestampMs: updatedAt
+          })
+        }
+      }
+      return result.changes
     })
-    if (changed.changes > 0) this.publishDeliveryChange(sessionId, messageId, 'projection')
+    if (changed > 0) this.publishDeliveryChange(sessionId, messageId, 'projection')
   }
 
   protectNativeFollowupFiles(

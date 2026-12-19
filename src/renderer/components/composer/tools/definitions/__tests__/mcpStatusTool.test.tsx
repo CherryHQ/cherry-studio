@@ -51,7 +51,7 @@ vi.mock('@renderer/hooks/resourceCatalog', () => ({
 }))
 
 vi.mock('@renderer/components/QuickPanel', () => ({
-  useQuickPanel: () => ({
+  useQuickPanelSession: () => ({
     isVisible: true,
     symbol: ComposerPanelSymbol.McpStatus,
     updateList: mocks.updateList

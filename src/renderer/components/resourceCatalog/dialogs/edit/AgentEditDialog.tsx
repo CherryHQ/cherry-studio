@@ -608,6 +608,14 @@ function AgentEditDialogContent({
               />
             }
           />
+          <p className="-mt-3 text-center text-muted-foreground text-xs">
+            {t('library.config.agent.field.model.runtime_hint', {
+              runtime: t(
+                AGENT_RUNTIME_CAPABILITIES[resource.type].labelKey,
+                AGENT_RUNTIME_CAPABILITIES[resource.type].labelFallback
+              )
+            })}
+          </p>
           <AgentSettingsCards
             agent={resource}
             form={form}

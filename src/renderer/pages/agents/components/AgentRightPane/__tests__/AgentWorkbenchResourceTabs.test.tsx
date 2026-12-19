@@ -78,7 +78,7 @@ let pendingCleanup: boolean
 let bashRunning: boolean
 let creation: Promise<void> | undefined
 let limited: boolean
-let rejectCreation: boolean
+let rejectCreation: 'capacity_exceeded' | 'admission_unavailable' | undefined
 let closeOutcome: 'confirmed' | 'unconfirmed' | 'rejected'
 let closeOutcomeById: Partial<Record<string, 'confirmed' | 'unconfirmed' | 'rejected'>>
 let stopWait: Promise<void> | undefined
@@ -123,7 +123,7 @@ beforeEach(() => {
   pendingCleanup = false
   creation = undefined
   limited = false
-  rejectCreation = false
+  rejectCreation = undefined
   closeOutcome = 'confirmed'
   closeOutcomeById = {}
   stopWait = undefined
@@ -176,7 +176,7 @@ beforeEach(() => {
         shell: 'default',
         operationId: expect.any(String)
       })
-      return { ok: true, data: { kind: 'rejected', reason: 'capacity_exceeded' } }
+      return { ok: true, data: { kind: 'rejected', reason: rejectCreation } }
     }
     if (route === 'terminal.stop') {
       stopCalls++
@@ -189,9 +189,12 @@ beforeEach(() => {
         ref: { id: target.id, host: target.host },
         operationId: expect.any(String),
         controlRevision: target.controlRevision,
-        cancelRevision: target.cancelRevision
+        cancelRevision: target.cancelRevision,
+        onlyIfIdle: expect.any(Boolean)
       })
       await stopWait
+      if (input.onlyIfIdle && resources.find((item) => item.id === target.id)?.shellFacts?.kind === 'program')
+        return { ok: true, data: { kind: 'rejected', reason: 'busy' } }
       const effectiveOutcome = closeOutcomeById[target.id] ?? closeOutcome
       if (effectiveOutcome === 'rejected') return { ok: true, data: { kind: 'rejected', reason: 'stale_control' } }
       const closed: TerminalResourceView = {
@@ -272,6 +275,29 @@ function WorkbenchBrowserBody({
 const EMPTY_DIRTY_FILE_KEYS = new Set<string>()
 const EMPTY_PLUGIN_LAUNCHERS: never[] = []
 const EMPTY_PLUGIN_CAPABILITIES: never[] = []
+
+function WorkbenchTerminalBody({
+  sessionId,
+  tab,
+  active,
+  group
+}: {
+  sessionId: string
+  tab: WorkbenchOpenTab
+  active: boolean
+  group: 'right' | 'bottom'
+}) {
+  const workbench = useAgentWorkbench()
+  return (
+    <TerminalPane
+      sessionId={sessionId}
+      active={active}
+      resourceId={tab.kind === 'terminal' ? tab.id : null}
+      cleanupId={tab.kind === 'cleanup' ? tab.record.id : null}
+      onNewTerminal={() => workbench.openNewTerminalInGroup(group)}
+    />
+  )
+}
 
 function WorkbenchShell({
   sessionId,
@@ -368,7 +394,7 @@ function WorkbenchShell({
         )
       }
       if (tab.kind === 'terminal' || tab.kind === 'cleanup') {
-        return <TerminalPane sessionId={sessionId} active={active && ctx.active} />
+        return <WorkbenchTerminalBody sessionId={sessionId} tab={tab} active={active && ctx.active} group={ctx.group} />
       }
       if (tab.kind === 'flow') {
         return (
@@ -688,6 +714,46 @@ it('stops the process before removing its tab and does not show closed terminal 
   expect(screen.getByTestId('workbench-tool-tile-terminal')).toBeEnabled()
 })
 
+it('closes an idle user shell without interrupting the user for confirmation', async () => {
+  resources = [
+    {
+      ...original,
+      shellFacts: { kind: 'prompt', cwd: '/', revision: 1, noJobs: true },
+      editor: { kind: 'empty', revision: 1 }
+    }
+  ]
+  const user = userEvent.setup()
+  mount()
+  await user.click(await screen.findByRole('button', { name: `${t('common.close')} zsh 1` }))
+  await waitFor(() => expect(screen.queryByRole('tab', { name: /^zsh 1/ })).not.toBeInTheDocument())
+  expect(popup.confirm).not.toHaveBeenCalled()
+  expect(resources[0].cleanup).toBe('confirmed')
+})
+
+it('asks before stopping a command that started while closing an idle tab', async () => {
+  resources = [
+    {
+      ...original,
+      shellFacts: { kind: 'prompt', cwd: '/', revision: 1, noJobs: true },
+      editor: { kind: 'empty', revision: 1 }
+    }
+  ]
+  const pending = Promise.withResolvers<void>()
+  stopWait = pending.promise
+  vi.mocked(popup.confirm).mockResolvedValueOnce(false)
+  const user = userEvent.setup()
+  mount()
+  await user.click(await screen.findByRole('button', { name: `${t('common.close')} zsh 1` }))
+  await waitFor(() => expect(stopCalls).toBe(1))
+  resources = [
+    { ...original, shellFacts: { kind: 'program', commandId: 'new', programRevision: 2, command: 'sleep 10' } }
+  ]
+  await act(async () => pending.resolve())
+  expect(popup.confirm).toHaveBeenCalledTimes(1)
+  expect(resources[0].process.kind).toBe('running')
+  expect(screen.getByRole('tab', { name: /zsh 1|sleep 10/ })).toBeInTheDocument()
+})
+
 it('keeps the process and selected tab when closing is cancelled', async () => {
   vi.mocked(popup.confirm).mockResolvedValueOnce(false)
   const user = userEvent.setup()
@@ -899,6 +965,52 @@ it('joins repeated close requests and preserves a file selected during cleanup',
   expect(screen.getByRole('tab', { name: 'README.md' })).toHaveAttribute('aria-selected', 'true')
 })
 
+it.each(['right', 'bottom'] as const)(
+  'starts a fresh shell in the exited terminal’s %s dock without closing its tab',
+  async (group) => {
+    resources = [
+      { ...original, process: { kind: 'exited', exitCode: 0, signal: null }, cleanup: 'confirmed' },
+      { ...original, id: '66666666-6666-4666-8666-666666666666' as TerminalResourceView['id'] }
+    ]
+    const request = vi.mocked(window.api.ipcApi.request).getMockImplementation()!
+    const nextId = '55555555-5555-4555-8555-555555555555' as TerminalResourceView['id']
+    vi.mocked(window.api.ipcApi.request).mockImplementation(async (route, payload) => {
+      if (route === 'terminal.create') {
+        const next = { ...original, id: nextId }
+        resources = [...resources, next]
+        return { ok: true, data: { kind: 'resource', resource: next } }
+      }
+      return request(route, payload)
+    })
+    const user = userEvent.setup()
+    mount({ showBottomGroup: true })
+    const ended = await screen.findByRole('tab', { name: 'zsh 1' })
+    await user.click(ended)
+    if (group === 'bottom') {
+      await user.pointer({ target: ended, keys: '[MouseRight]' })
+      await user.click(await screen.findByRole('menuitem', { name: t('agent.workbench.move_tab_bottom') }))
+      await user.click(await within(screen.getByTestId('right-group-container')).findByRole('tab', { name: 'zsh 2' }))
+    }
+    await waitFor(() =>
+      expect(screen.getByLabelText(group === 'right' ? 'Right active tab' : 'Bottom active tab')).toHaveTextContent(
+        `terminal:${original.id}`
+      )
+    )
+    await user.click(
+      await within(
+        screen.getByTestId(group === 'right' ? 'right-group-container' : 'bottom-group-container')
+      ).findByRole('button', { name: t('terminal.new_terminal') })
+    )
+    await waitFor(() =>
+      expect(screen.getByLabelText(group === 'right' ? 'Right active tab' : 'Bottom active tab')).toHaveTextContent(
+        `terminal:${nextId}`
+      )
+    )
+    expect(screen.getByRole('tab', { name: 'zsh 1' })).toBeInTheDocument()
+    expect(stopCalls).toBe(0)
+  }
+)
+
 it('closes an already exited terminal without requesting another stop', async () => {
   resources = [{ ...original, process: { kind: 'exited', exitCode: 0, signal: null }, cleanup: 'confirmed' }]
   const user = userEvent.setup()
@@ -910,8 +1022,40 @@ it('closes an already exited terminal without requesting another stop', async ()
   expect(popup.confirm).not.toHaveBeenCalled()
 })
 
+it.each([undefined, 'capacity_exceeded'] as const)(
+  'reports an unavailable terminal host once and allows retry after %s',
+  async (previousRejection) => {
+    const user = userEvent.setup()
+    mount()
+    const terminal = await screen.findByRole('tab', { name: 'zsh 1' })
+    const newTerminal = { name: new RegExp(`^${t('terminal.new_terminal')}`) }
+    if (previousRejection) {
+      rejectCreation = previousRejection
+      await user.pointer({ target: terminal, keys: '[MouseRight]' })
+      await user.click(await screen.findByRole('menuitem', newTerminal))
+      await waitFor(() => expect(screen.getByLabelText('Terminal error')).toHaveTextContent(previousRejection))
+      vi.mocked(toast.error).mockClear()
+    }
+    rejectCreation = 'admission_unavailable'
+    await user.pointer({ target: terminal, keys: '[MouseRight]' })
+    await user.click(await screen.findByRole('menuitem', newTerminal))
+
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith('本地终端暂时不可用，请稍后重试。'))
+    expect(toast.error).toHaveBeenCalledOnce()
+    expect(screen.getByLabelText('Terminal error')).toBeEmptyDOMElement()
+    await user.pointer({ target: terminal, keys: '[MouseRight]' })
+    const retry = await screen.findByRole('menuitem', newTerminal)
+    expect(retry).not.toHaveAttribute('aria-disabled', 'true')
+    await user.click(retry)
+    await waitFor(() => expect(toast.error).toHaveBeenCalledTimes(2))
+    expect(toast.error).toHaveBeenLastCalledWith('本地终端暂时不可用，请稍后重试。')
+    expect(requests.filter((route) => route === 'terminal.create')).toHaveLength(previousRejection ? 3 : 2)
+    expect(screen.getByLabelText('Terminal error')).toBeEmptyDOMElement()
+  }
+)
+
 it('reports a rejected terminal creation while a file is selected', async () => {
-  rejectCreation = true
+  rejectCreation = 'capacity_exceeded'
   const user = userEvent.setup()
   mount()
   const terminal = await screen.findByRole('tab', { name: 'zsh 1' })

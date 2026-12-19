@@ -126,17 +126,35 @@ describe('useSmoothStream', () => {
     expect(onUpdate).toHaveBeenLastCalledWith('hi')
   })
 
-  it('drains the final burst progressively within 300 ms', () => {
+  it('keeps a partially displayed answer moving after a stalled final frame', () => {
     const onUpdate = vi.fn()
-    const { result, rerender } = renderHook(({ done }) => useSmoothStream({ onUpdate, streamDone: done }), {
-      initialProps: { done: false }
-    })
-    act(() => result.current.addChunk('a'.repeat(1000)))
-    rerender({ done: true })
-    act(() => tick())
-    expect(lastText(onUpdate).length).toBeLessThan(1000)
-    act(() => tick(16, 18))
-    expect(lastText(onUpdate)).toBe('a'.repeat(1000))
+    const { result } = renderHook(() => useSmoothStream({ onUpdate, unit: 'word', markdown: true }))
+    const text = '问答'.repeat(130)
+    act(() => result.current.update(text, false))
+    act(() => tick(16, 12))
+    const before = lastText(onUpdate).length
+    expect(before).toBeGreaterThan(0)
+    expect(text.length - before).toBeGreaterThan(180)
+
+    act(() => result.current.update(text, true))
+    act(() => tick(350))
+    const advanced = lastText(onUpdate).length - before
+    expect(advanced).toBeGreaterThan(0)
+    expect(advanced).toBeLessThanOrEqual(32)
+    act(() => tick(16, 60))
+    expect(lastText(onUpdate)).toBe(text)
+    expect(rafCallbacks.size).toBe(0)
+  })
+
+  it('paces a large final burst without a last-frame jump or a long wait', () => {
+    const onUpdate = vi.fn()
+    const { result } = renderHook(() => useSmoothStream({ onUpdate }))
+    const text = 'a'.repeat(1000)
+    act(() => result.current.update(text, true))
+    act(() => tick(16, 60))
+    const sizes = onUpdate.mock.calls.map(([value]) => value.length)
+    expect(Math.max(...sizes.map((size, i) => size - (sizes[i - 1] ?? 0)))).toBeLessThanOrEqual(64)
+    expect(lastText(onUpdate)).toBe(text)
     expect(rafCallbacks.size).toBe(0)
   })
 

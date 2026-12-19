@@ -1,8 +1,9 @@
 import '@testing-library/jest-dom/vitest'
-import { render, screen } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
+import { dataApiService } from '@data/DataApiService'
 import { ipcApi } from '@renderer/ipc'
 import type { McpTaskDetail } from '@shared/types/mcpTasks'
 
@@ -13,57 +14,57 @@ vi.unmock('@cherrystudio/ui')
 describe('McpTaskRespondDialog', () => {
   afterEach(() => vi.restoreAllMocks())
 
-  it('renders every pending elicitation entry and submits independent per-key responses', async () => {
-    const user = userEvent.setup()
-    const requestSpy = vi.spyOn(ipcApi, 'request').mockResolvedValue(true)
-
-    const detail: McpTaskDetail = {
-      id: 'task-multi',
-      serverId: 'srv-1',
-      serverName: 'Ops MCP',
-      remoteTaskId: 'rem-multi',
-      toolName: 'deploy_service',
-      agentId: 'agent-1',
-      sessionId: 'sess-1',
-      topicId: 'topic-1',
-      status: 'input_required',
-      statusMessage: null,
-      pollIntervalMs: 1_000,
-      ttlMs: 30_000,
-      expiresAt: null,
-      detached: true,
-      errorText: null,
-      questionDigest: 'digest-1234',
-      pendingInputRequests: {
-        env: {
-          method: 'elicitation/create',
-          params: {
-            mode: 'form',
-            message: 'Select target environment',
-            requestedSchema: {
-              type: 'object',
-              properties: { envName: { type: 'string', title: 'Environment' } },
-              required: ['envName']
-            }
-          }
-        },
-        ticket: {
-          method: 'elicitation/create',
-          params: {
-            mode: 'form',
-            message: 'Enter approval ticket',
-            requestedSchema: {
-              type: 'object',
-              properties: { ticketId: { type: 'string', title: 'Ticket ID' } },
-              required: ['ticketId']
-            }
+  const detail: McpTaskDetail = {
+    id: 'task-multi',
+    serverId: 'srv-1',
+    serverName: 'Ops MCP',
+    remoteTaskId: 'rem-multi',
+    toolName: 'deploy_service',
+    agentId: 'agent-1',
+    sessionId: 'sess-1',
+    topicId: 'topic-1',
+    status: 'input_required',
+    statusMessage: null,
+    pollIntervalMs: 1_000,
+    ttlMs: 30_000,
+    expiresAt: null,
+    detached: true,
+    errorText: null,
+    questionDigest: 'digest-1234',
+    pendingInputRequests: {
+      env: {
+        method: 'elicitation/create',
+        params: {
+          mode: 'form',
+          message: 'Select target environment',
+          requestedSchema: {
+            type: 'object',
+            properties: { envName: { type: 'string', title: 'Environment' } },
+            required: ['envName']
           }
         }
       },
-      result: null,
-      createdAt: Date.now(),
-      updatedAt: Date.now()
-    }
+      ticket: {
+        method: 'elicitation/create',
+        params: {
+          mode: 'form',
+          message: 'Enter approval ticket',
+          requestedSchema: {
+            type: 'object',
+            properties: { ticketId: { type: 'string', title: 'Ticket ID' } },
+            required: ['ticketId']
+          }
+        }
+      }
+    },
+    result: null,
+    createdAt: Date.now(),
+    updatedAt: Date.now()
+  }
+
+  it('renders every pending elicitation entry and submits independent per-key responses', async () => {
+    const user = userEvent.setup()
+    const requestSpy = vi.spyOn(ipcApi, 'request').mockResolvedValue(true)
 
     const onClose = vi.fn()
     render(<McpTaskRespondDialog detail={detail} onClose={onClose} />)
@@ -88,5 +89,42 @@ describe('McpTaskRespondDialog', () => {
       },
       questionDigest: 'digest-1234'
     })
+  })
+
+  it('sends the single required text answer through its owning task form only after composition ends', async () => {
+    const single = { ...detail, pendingInputRequests: { env: detail.pendingInputRequests!.env } }
+    const request = vi.spyOn(ipcApi, 'request').mockResolvedValue(true)
+    const fresh = vi.spyOn(dataApiService, 'get').mockResolvedValue(single)
+    render(<McpTaskRespondDialog inline detail={single} onClose={vi.fn()} />)
+    const field = screen.getByRole('textbox', { name: /Environment/ })
+    fireEvent.change(field, { target: { value: 'staging' } })
+    fireEvent.keyDown(field, { key: 'Enter', isComposing: true })
+    expect(fresh).not.toHaveBeenCalled()
+    fireEvent.keyDown(field, { key: 'Enter' })
+    await waitFor(() =>
+      expect(request).toHaveBeenCalledWith('mcp.task.respond_input', {
+        taskId: detail.id,
+        value: { envName: 'staging' },
+        decision: 'accept',
+        responses: { env: { decision: 'accept', value: { envName: 'staging' } } },
+        questionDigest: detail.questionDigest
+      })
+    )
+  })
+
+  // An old form must not grant permission for a replacement request with reused keys.
+  it('rechecks the digest before submitting inline task answers', async () => {
+    const user = userEvent.setup()
+    const request = vi.spyOn(ipcApi, 'request').mockResolvedValue(true)
+    vi.spyOn(dataApiService, 'get').mockResolvedValue({ ...detail, questionDigest: 'changed' })
+    const close = vi.fn()
+    render(<McpTaskRespondDialog inline detail={detail} onClose={close} />)
+    expect(screen.queryByRole('dialog')).toBeNull()
+    const inputs = screen.getAllByRole('textbox')
+    await user.type(inputs[0], 'staging')
+    await user.type(inputs[1], 'OPS-42')
+    await user.click(screen.getByRole('button', { name: /Confirm|确认/ }))
+    await waitFor(() => expect(close).toHaveBeenCalledOnce())
+    expect(request).not.toHaveBeenCalledWith('mcp.task.respond_input', expect.anything())
   })
 })

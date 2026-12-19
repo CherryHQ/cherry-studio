@@ -307,7 +307,10 @@ describe('cherry-tools autonomy tools', () => {
       expect(result.isError).toBe(true)
       expect(JSON.parse(result.content[0].text)).toMatchObject({
         ok: false,
-        error: { code: 'SESSION_TOOL_FORBIDDEN' }
+        error: {
+          code: 'SESSION_TOOL_FORBIDDEN',
+          message: expect.stringContaining('reply policy "completion"')
+        }
       })
       expect(mockSearchSessionMessages).not.toHaveBeenCalled()
       expect(mockAcceptSessionDelivery).not.toHaveBeenCalled()

@@ -441,6 +441,13 @@
       "when": 1797520329987,
       "tag": "0062_slow_query_indexes",
       "breakpoints": true
+    },
+    {
+      "idx": 63,
+      "version": "6",
+      "when": 1797535634204,
+      "tag": "0063_complete_baron_strucker",
+      "breakpoints": true
     }
   ],
   "version": "7"

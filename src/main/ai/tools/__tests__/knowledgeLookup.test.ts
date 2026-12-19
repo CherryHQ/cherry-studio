@@ -32,6 +32,7 @@ import {
   knowledgeListModelOutput,
   knowledgeManageModelOutput,
   knowledgeReadModelOutput,
+  knowledgeSearchModelOutput,
   manageKnowledge,
   listOrOutlineKnowledge,
   searchKnowledge
@@ -40,6 +41,13 @@ import {
 afterEach(() => vi.restoreAllMocks())
 
 describe('searchKnowledge', () => {
+  it('guides the model to list bases and retry an empty search', () => {
+    expect(knowledgeSearchModelOutput([])).toEqual({
+      type: 'text',
+      value: expect.stringMatching(/call kb_list first.*retry kb_search/)
+    })
+  })
+
   it('tags each hit with the base it came from', async () => {
     // conceptId is base-relative, so without baseId two bases' `README.md` are
     // indistinguishable downstream — and kb_read needs the baseId to follow a hit up.

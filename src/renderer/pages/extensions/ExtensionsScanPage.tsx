@@ -1,17 +1,4 @@
-import {
-  Bot,
-  ChevronDown,
-  ChevronUp,
-  Code2,
-  Import,
-  Loader2,
-  Puzzle,
-  RefreshCw,
-  Server,
-  Sparkles,
-  Terminal,
-  Wind
-} from 'lucide-react'
+import { Blocks, Bot, Code2, Import, Loader2, RefreshCw, Terminal, ToolCase, Wind } from 'lucide-react'
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
@@ -19,6 +6,7 @@ import {
   Badge,
   Button,
   EmptyState,
+  ScrollArea,
   Skeleton,
   Tabs,
   TabsContent,
@@ -33,13 +21,13 @@ import { loggerService } from '@logger'
 import { useOptionalExtensionsContext } from '@renderer/components/extensions/ExtensionsContext'
 import { PluginInstallReviewDialog } from '@renderer/components/extensions/PluginInstallReviewDialog'
 import { CliIcon } from '@renderer/components/icons/CliIcon'
+import { McpLogo } from '@renderer/components/icons/SvgIcon'
 import { settingsFlatDividerClassName, settingsFlatGroupClassName } from '@renderer/components/settingsLayoutStyles'
 import {
   SettingDivider,
   SettingGroup,
   SettingRow,
-  SettingRowTitle,
-  SettingsContentColumn,
+  SettingsContentBody,
   SettingsPageHeader
 } from '@renderer/components/SettingsPrimitives'
 import { useMcpServers } from '@renderer/hooks/useMcpServer'
@@ -54,9 +42,7 @@ import type { SystemSkillCandidate } from '@shared/types/skill'
 
 const logger = loggerService.withContext('ExtensionsScanPage')
 
-type ScanCategoryTab = 'all' | 'plugins' | 'skills' | 'mcp'
-
-const ALL_TAB_INITIAL_VISIBLE = 2
+type ScanCategoryTab = 'skills' | 'mcp' | 'plugins'
 
 const MAX_VISIBLE_SOURCE_LOGOS = 3
 
@@ -151,79 +137,6 @@ function SourceToolBadges({ sources }: { sources: readonly string[] }) {
   )
 }
 
-function ScanCategorySection({
-  title,
-  count,
-  showHeader,
-  collapsible,
-  expanded,
-  showMoreLabel,
-  showLessLabel,
-  onToggleExpand,
-  children
-}: {
-  title: string
-  count: number
-  showHeader: boolean
-  collapsible: boolean
-  expanded: boolean
-  showMoreLabel: string
-  showLessLabel: string
-  onToggleExpand?: () => void
-  children: ReactNode
-}) {
-  return (
-    <SettingGroup variant="plain" className={cn(settingsFlatGroupClassName, 'px-0')}>
-      {showHeader && (
-        <div className="mb-1 flex items-center justify-between gap-2">
-          <div
-            role="heading"
-            aria-level={2}
-            aria-label={title}
-            className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground select-none">
-            <span>{title}</span>
-            <span className="text-foreground-tertiary tabular-nums">({count})</span>
-          </div>
-          {collapsible && expanded && onToggleExpand && (
-            <Button
-              variant="ghost"
-              size="sm"
-              className="-mr-2 h-6 gap-1 px-2 text-xs font-normal text-muted-foreground hover:text-foreground"
-              onClick={onToggleExpand}>
-              <ChevronUp className="size-3.5" aria-hidden />
-              <span>{showLessLabel}</span>
-            </Button>
-          )}
-        </div>
-      )}
-      <div role="list" aria-label={title} className="[&>div:last-child_[role=separator]]:hidden">
-        {children}
-      </div>
-      {collapsible && onToggleExpand && (
-        <div className="pt-1">
-          <Button
-            variant="ghost"
-            size="sm"
-            className="-ml-2 h-7 gap-1 px-2 text-xs font-normal text-muted-foreground hover:text-foreground"
-            onClick={onToggleExpand}>
-            {expanded ? (
-              <>
-                <ChevronUp className="size-3.5" aria-hidden />
-                <span>{showLessLabel}</span>
-              </>
-            ) : (
-              <>
-                <ChevronDown className="size-3.5" aria-hidden />
-                <span>{showMoreLabel}</span>
-              </>
-            )}
-          </Button>
-        </div>
-      )}
-    </SettingGroup>
-  )
-}
-
 interface ScanCandidateRowProps {
   icon: ReactNode
   title: string
@@ -255,23 +168,28 @@ function ScanCandidateRow({
 }: ScanCandidateRowProps) {
   return (
     <div role="listitem">
-      <SettingRow className="flex-nowrap gap-4 py-1.5">
-        <div className="flex min-w-0 flex-1 items-start gap-3">
-          <div className="mt-0.5 flex size-9 shrink-0 items-center justify-center rounded-lg border border-border-subtle bg-background-soft text-muted-foreground">
-            {icon}
+      <SettingRow className="flex-nowrap gap-3 py-1">
+        <div className="flex size-8 shrink-0 items-center justify-center rounded-lg border border-border-subtle bg-background text-muted-foreground">
+          {icon}
+        </div>
+        <div className="min-w-0 flex-1">
+          <div className="flex min-w-0 items-center gap-1.5">
+            <Tooltip className="whitespace-pre-line" title={detailPath ? title + '\n' + detailPath : title} asChild>
+              <h4 tabIndex={0} className="min-w-0 truncate text-sm leading-5 font-medium text-foreground">
+                {title}
+              </h4>
+            </Tooltip>
+            {metaBadge}
+            <SourceToolBadges sources={sources} />
           </div>
-          <div className="min-w-0 flex-1">
-            <div className="flex min-w-0 flex-wrap items-center gap-2">
-              <SettingRowTitle className="truncate font-medium">{title}</SettingRowTitle>
-              {metaBadge}
-              <SourceToolBadges sources={sources} />
-            </div>
-            {description && <p className="mt-0.5 line-clamp-1 text-xs text-muted-foreground">{description}</p>}
-            {detailPath && (
-              <p className="mt-0.5 truncate font-mono text-[11px] text-foreground-tertiary">{detailPath}</p>
-            )}
-            {warningNote && <p className="mt-0.5 text-xs text-warning">{warningNote}</p>}
-          </div>
+          {description && (
+            <Tooltip title={description} delay={1000} asChild>
+              <p tabIndex={0} className="mt-0.5 truncate text-xs leading-4 text-muted-foreground">
+                {description}
+              </p>
+            </Tooltip>
+          )}
+          {warningNote && <p className="mt-0.5 text-xs text-warning">{warningNote}</p>}
         </div>
 
         {statusBadge ? (
@@ -324,12 +242,7 @@ export function ExtensionsScanPage() {
     refresh: refreshSkills
   } = useSystemSkills(true)
 
-  const [activeTab, setActiveTab] = useState<ScanCategoryTab>('all')
-  const [expandedSections, setExpandedSections] = useState<Record<'plugins' | 'skills' | 'mcp', boolean>>({
-    plugins: false,
-    skills: false,
-    mcp: false
-  })
+  const [activeTab, setActiveTab] = useState<ScanCategoryTab>('skills')
   const [plugins, setPlugins] = useState<LocalPluginCandidate[]>([])
   const [pluginsLoading, setPluginsLoading] = useState(true)
   const [pluginsError, setPluginsError] = useState<string | null>(null)
@@ -543,58 +456,37 @@ export function ExtensionsScanPage() {
     }
   }
 
-  const totalCount = plugins.length + skills.length + mcpCandidates.length
-  const showPlugins = (activeTab === 'all' || activeTab === 'plugins') && plugins.length > 0
-  const showSkills = (activeTab === 'all' || activeTab === 'skills') && skills.length > 0
-  const showMcp = (activeTab === 'all' || activeTab === 'mcp') && mcpCandidates.length > 0
-  const visibleSectionCount = Number(showPlugins) + Number(showSkills) + Number(showMcp)
-  const showSectionHeaders = activeTab === 'all' && visibleSectionCount > 1
-  const toggleSection = (key: 'plugins' | 'skills' | 'mcp') =>
-    setExpandedSections((prev) => ({ ...prev, [key]: !prev[key] }))
-  const visiblePlugins =
-    showSectionHeaders && !expandedSections.plugins ? plugins.slice(0, ALL_TAB_INITIAL_VISIBLE) : plugins
-  const visibleSkills =
-    showSectionHeaders && !expandedSections.skills ? skills.slice(0, ALL_TAB_INITIAL_VISIBLE) : skills
-  const visibleMcp =
-    showSectionHeaders && !expandedSections.mcp ? mcpCandidates.slice(0, ALL_TAB_INITIAL_VISIBLE) : mcpCandidates
-
-  const activeTabLoading =
-    activeTab === 'all'
-      ? pluginsLoading || skillsLoading || mcpLoading
-      : activeTab === 'plugins'
-        ? pluginsLoading
-        : activeTab === 'skills'
-          ? skillsLoading
-          : mcpLoading
-
-  const visibleCount =
-    activeTab === 'all'
-      ? totalCount
-      : activeTab === 'plugins'
-        ? plugins.length
-        : activeTab === 'skills'
-          ? skills.length
-          : mcpCandidates.length
+  const tabs: { key: ScanCategoryTab; label: string; count: number; loading: boolean }[] = [
+    { key: 'skills', label: t('settings.skills.title'), count: skills.length, loading: skillsLoading },
+    { key: 'mcp', label: t('settings.mcp.shortTitle'), count: mcpCandidates.length, loading: mcpLoading },
+    { key: 'plugins', label: t('settings.plugins.title'), count: plugins.length, loading: pluginsLoading }
+  ]
+  const active = tabs.find((tab) => tab.key === activeTab) ?? tabs[0]
 
   const isRefreshing = pluginsLoading || skillsLoading || mcpLoading
   const combinedErrors = [pluginsError, skillsError, mcpError].filter(Boolean)
 
   return (
-    <SettingsContentColumn>
+    <SettingsContentBody
+      width="wide"
+      className="min-h-0 flex-1 overflow-hidden"
+      innerClassName="flex min-h-0 flex-1 flex-col">
       <SettingsPageHeader
         title={t('extensions.sources.scan_local_button')}
-        description={t('extensions.scan.description')}
-        className="mb-5"
+        help={t('extensions.scan.description')}
+        className="mb-3 shrink-0 items-center justify-start gap-x-1.5"
         action={
-          <Button
-            variant="outline"
-            size="sm"
-            disabled={isRefreshing}
-            className="h-8 gap-1.5"
-            onClick={() => void handleRefresh()}>
-            <RefreshCw className={cn('size-3.5', isRefreshing && 'animate-spin')} aria-hidden />
-            <span>{t('common.refresh')}</span>
-          </Button>
+          <Tooltip title={t('common.refresh')} asChild>
+            <Button
+              variant="ghost"
+              size="icon-sm"
+              aria-label={t('common.refresh')}
+              disabled={isRefreshing}
+              className="size-8 text-muted-foreground"
+              onClick={() => void handleRefresh()}>
+              <RefreshCw className={cn('size-3.5', isRefreshing && 'animate-spin')} aria-hidden />
+            </Button>
+          </Tooltip>
         }
       />
 
@@ -604,66 +496,46 @@ export function ExtensionsScanPage() {
         </div>
       )}
 
-      <div className="px-4">
-        <Tabs variant="line" value={activeTab} onValueChange={(value) => setActiveTab(value as ScanCategoryTab)}>
-          <TabsList className="w-full border-b border-border-subtle">
-            <TabsTrigger value="all" className="gap-1.5">
-              <span>{t('common.all')}</span>
-              <Badge variant="secondary" className={countBadgeClassName}>
-                {totalCount}
-              </Badge>
-            </TabsTrigger>
-            <TabsTrigger value="plugins" className="gap-1.5">
-              <span>{t('settings.plugins.title')}</span>
-              <Badge variant="secondary" className={countBadgeClassName}>
-                {plugins.length}
-              </Badge>
-            </TabsTrigger>
-            <TabsTrigger value="skills" className="gap-1.5">
-              <span>{t('settings.skills.title')}</span>
-              <Badge variant="secondary" className={countBadgeClassName}>
-                {skills.length}
-              </Badge>
-            </TabsTrigger>
-            <TabsTrigger value="mcp" className="gap-1.5">
-              <span>{t('settings.mcp.shortTitle')}</span>
-              <Badge variant="secondary" className={countBadgeClassName}>
-                {mcpCandidates.length}
-              </Badge>
-            </TabsTrigger>
+      <Tabs
+        variant="line"
+        value={activeTab}
+        onValueChange={(value) => setActiveTab(value as ScanCategoryTab)}
+        className="min-h-0 flex-1 gap-0">
+        <div className="flex min-w-0 shrink-0 flex-col px-4">
+          <TabsList className="shrink-0" aria-label={t('extensions.sources.scan_local_button')}>
+            {tabs.map(({ key, label, count }) => (
+              <TabsTrigger key={key} value={key} className="gap-1.5">
+                <span>{label}</span>
+                <Badge variant="secondary" className={countBadgeClassName}>
+                  {count}
+                </Badge>
+              </TabsTrigger>
+            ))}
           </TabsList>
-
-          <TabsContent
-            value={activeTab}
-            className={cn('flex flex-col', showSectionHeaders ? 'mt-4 gap-4' : 'mt-2 gap-6')}>
-            {activeTabLoading && visibleCount === 0 ? (
+          <SettingDivider className={cn(settingsFlatDividerClassName, 'mt-0')} />
+        </div>
+        <TabsContent value={activeTab} className="flex min-h-0 flex-col">
+          <ScrollArea key={activeTab} className="min-h-0 flex-1" contentProps={{ className: 'px-4 pb-4' }}>
+            {active.loading && active.count === 0 ? (
               <div className="flex flex-col gap-3">
                 <Skeleton className="h-14 w-full rounded-xl" />
                 <Skeleton className="h-14 w-full rounded-xl" />
                 <Skeleton className="h-14 w-full rounded-xl" />
               </div>
-            ) : visibleCount === 0 ? (
+            ) : active.count === 0 ? (
               <EmptyState
                 title={t('extensions.scan.empty_title')}
                 description={t('extensions.scan.empty_description')}
                 className="min-h-64"
               />
             ) : (
-              <>
-                {showPlugins && (
-                  <ScanCategorySection
-                    title={t('settings.plugins.title')}
-                    count={plugins.length}
-                    showHeader={showSectionHeaders}
-                    collapsible={showSectionHeaders && plugins.length > ALL_TAB_INITIAL_VISIBLE}
-                    expanded={expandedSections.plugins}
-                    showMoreLabel={t('settings.plugins.showMore', { count: plugins.length - ALL_TAB_INITIAL_VISIBLE })}
-                    showLessLabel={t('settings.plugins.showLess')}
-                    onToggleExpand={() => toggleSection('plugins')}>
-                    {visiblePlugins.map((plugin) => (
+              <SettingGroup variant="plain" className={cn(settingsFlatGroupClassName, 'px-0')}>
+                <div role="list" aria-label={active.label}>
+                  {activeTab === 'plugins' &&
+                    plugins.map((plugin) => (
                       <ScanCandidateRow
                         key={plugin.id}
-                        icon={<Puzzle className="size-4" aria-hidden />}
+                        icon={<Blocks className="size-4" strokeWidth={1.5} aria-hidden />}
                         title={plugin.name}
                         metaBadge={
                           plugin.version && plugin.version !== '0.0.0' ? (
@@ -682,20 +554,9 @@ export function ExtensionsScanPage() {
                         onImport={() => void handleImportPlugin(plugin)}
                       />
                     ))}
-                  </ScanCategorySection>
-                )}
 
-                {showSkills && (
-                  <ScanCategorySection
-                    title={t('settings.skills.title')}
-                    count={skills.length}
-                    showHeader={showSectionHeaders}
-                    collapsible={showSectionHeaders && skills.length > ALL_TAB_INITIAL_VISIBLE}
-                    expanded={expandedSections.skills}
-                    showMoreLabel={t('settings.plugins.showMore', { count: skills.length - ALL_TAB_INITIAL_VISIBLE })}
-                    showLessLabel={t('settings.plugins.showLess')}
-                    onToggleExpand={() => toggleSection('skills')}>
-                    {visibleSkills.map((skill) => {
+                  {activeTab === 'skills' &&
+                    skills.map((skill) => {
                       const statusLabel =
                         skill.status === 'conflict'
                           ? t('library.system_skill.conflict')
@@ -705,7 +566,7 @@ export function ExtensionsScanPage() {
                       return (
                         <ScanCandidateRow
                           key={skill.id}
-                          icon={<Sparkles className="size-4" aria-hidden />}
+                          icon={<ToolCase className="size-4" strokeWidth={1.5} aria-hidden />}
                           title={skill.name}
                           sources={skill.placements.map((placement) => placement.sourceName)}
                           description={skill.description}
@@ -717,25 +578,12 @@ export function ExtensionsScanPage() {
                         />
                       )
                     })}
-                  </ScanCategorySection>
-                )}
 
-                {showMcp && (
-                  <ScanCategorySection
-                    title={t('settings.mcp.shortTitle')}
-                    count={mcpCandidates.length}
-                    showHeader={showSectionHeaders}
-                    collapsible={showSectionHeaders && mcpCandidates.length > ALL_TAB_INITIAL_VISIBLE}
-                    expanded={expandedSections.mcp}
-                    showMoreLabel={t('settings.plugins.showMore', {
-                      count: mcpCandidates.length - ALL_TAB_INITIAL_VISIBLE
-                    })}
-                    showLessLabel={t('settings.plugins.showLess')}
-                    onToggleExpand={() => toggleSection('mcp')}>
-                    {visibleMcp.map((candidate) => (
+                  {activeTab === 'mcp' &&
+                    mcpCandidates.map((candidate) => (
                       <ScanCandidateRow
                         key={candidate.id}
-                        icon={<Server className="size-4" aria-hidden />}
+                        icon={<McpLogo className="size-4" aria-hidden />}
                         title={candidate.name}
                         sources={candidate.placements.map((placement) => placement.sourceName)}
                         description={formatMcpSummary(candidate)}
@@ -753,13 +601,12 @@ export function ExtensionsScanPage() {
                         onImport={() => void handleImportMcp(candidate)}
                       />
                     ))}
-                  </ScanCategorySection>
-                )}
-              </>
+                </div>
+              </SettingGroup>
             )}
-          </TabsContent>
-        </Tabs>
-      </div>
+          </ScrollArea>
+        </TabsContent>
+      </Tabs>
 
       <PluginInstallReviewDialog
         open={Boolean(pendingPluginReview)}
@@ -768,6 +615,6 @@ export function ExtensionsScanPage() {
         onConfirm={() => void handleConfirmPluginReview()}
         onCancel={handleCancelPluginReview}
       />
-    </SettingsContentColumn>
+    </SettingsContentBody>
   )
 }

@@ -1,5 +1,5 @@
 import dayjs from 'dayjs'
-import { Folder, PinIcon } from 'lucide-react'
+import { PinIcon } from 'lucide-react'
 import type { MouseEvent } from 'react'
 import { memo, useCallback, useEffect, useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -22,11 +22,13 @@ import { useOptionalRightPanelActions, useOptionalRightPanelState } from '@rende
 import {
   CONVERSATION_ROW_STATUS_TITLE_CLASS,
   ConversationRowStatus,
+  renderAgentEntityIcon,
   ResourceList,
   useResourceListActions,
   useResourceListRowState
 } from '@renderer/components/chat/resourceList/base'
 import { SessionHoverPreview } from '@renderer/components/chat/resourceList/SessionHoverPreview'
+import { WorkspaceIcon } from '@renderer/components/resourceCatalog/WorkspaceIcon'
 import { useAgentSessionStreamTopic } from '@renderer/hooks/agent/useAgentSessionStreamTopic'
 import type { TaskConversation } from '@renderer/hooks/agent/useTaskRuns'
 import { useTopicRenameState } from '@renderer/hooks/chat/useTopicRenameState'
@@ -37,16 +39,21 @@ import { cn } from '@renderer/utils/style'
 import { buildAgentSessionTopicId } from '@shared/ai/agentSessionTopic'
 import { classifyTurn } from '@shared/ai/transport'
 import type { AgentSessionEntity } from '@shared/data/api/schemas/agentSessions'
-import type { TopicTabPosition } from '@shared/data/preference/preferenceTypes'
+import type { AssistantIconType, TopicTabPosition } from '@shared/data/preference/preferenceTypes'
 
 import { useForkTargets } from '../../contributions/forkTargets'
 import { TaskConversationStatus } from '../ScheduledTaskConversation'
 
+const SESSION_AGENT_ICON_SIZE = 16
+
 interface SessionItemProps {
   shortcutHint?: string
   active?: boolean
+  agent?: Parameters<typeof renderAgentEntityIcon>[1]
+  agentIconType?: AssistantIconType
   channelType?: string
   customGroupTargets?: readonly SessionCustomGroupTarget[]
+  defaultModelId?: string | null
   onCreateCustomGroup?: (session: AgentSessionEntity) => void
   onMoveToCustomGroup?: (session: AgentSessionEntity, groupId: string | null) => void | Promise<void>
   onDelete: (id: string) => void | Promise<void>
@@ -74,8 +81,11 @@ export type { SessionItemMenuActions }
 
 const SessionItem = ({
   active = false,
+  agent,
+  agentIconType,
   channelType,
   customGroupTargets,
+  defaultModelId,
   onCreateCustomGroup,
   onDelete,
   onDeletePermanently,
@@ -131,7 +141,7 @@ const SessionItem = ({
       </span>
       {workspacePath && (
         <span className="text-muted-foreground flex items-center gap-1">
-          <Folder aria-hidden="true" size={12} className="shrink-0" />
+          <WorkspaceIcon icon={session.workspace.icon} size={12} />
           <span className="truncate">{session.workspace.name || workspacePath}</span>
         </span>
       )}
@@ -166,7 +176,11 @@ const SessionItem = ({
   const showStreamIndicator =
     !shortcutHint && !showTaskStatus && conversationRowStatus !== null && conversationRowStatus !== 'approval'
   const showPinAction = !rowState.renaming && !!onTogglePin
-  const showLeadingSlot = reserveLeadingIconSlot || !!channelIcon
+  const agentIcon =
+    !channelIcon && agent && agentIconType
+      ? renderAgentEntityIcon(agentIconType, agent, defaultModelId, SESSION_AGENT_ICON_SIZE)
+      : undefined
+  const showLeadingSlot = reserveLeadingIconSlot || !!channelIcon || !!agentIcon
   const startInlineEdit = useCallback(() => actions.startRename(session.id), [actions, session.id])
   const handleTogglePin = useCallback(() => {
     void onTogglePin?.(session.id)
@@ -301,20 +315,33 @@ const SessionItem = ({
     <ResourceList.Item
       item={session}
       data-testid="agent-session-row"
-      className="relative"
+      // Keep compact 16px session-row emoji icons at the standard 32px row height.
+      className="relative has-[[data-slot=emoji-icon]]:h-8"
       style={{ cursor: 'pointer' }}
       onClick={handlePress}
       onMouseDown={handleMiddleMouseDown}
       onMouseUp={handleMiddleMouseUp}
       onAuxClick={handleAuxClick}>
       {showLeadingSlot && (
-        <ResourceList.ItemLeadingSlot className={cn('relative', !rowState.renaming && channelIcon && 'rounded-sm')}>
+        <ResourceList.ItemLeadingSlot
+          className={cn(
+            'relative',
+            !rowState.renaming && channelIcon && 'rounded-sm',
+            !rowState.renaming && agentIcon && '[&_[data-slot=emoji-icon]]:p-0!'
+          )}>
           {!rowState.renaming && channelIcon ? (
             <img
               src={channelIcon}
               alt=""
               className="pointer-events-none absolute inset-0 m-auto size-3.5 rounded-[2px] object-contain transition-opacity duration-150 group-focus-within:opacity-0 group-hover:opacity-0"
             />
+          ) : !rowState.renaming && agentIcon ? (
+            <span
+              data-testid="agent-session-agent-icon"
+              aria-hidden="true"
+              className="pointer-events-none inline-flex size-4 shrink-0 items-center justify-center">
+              {agentIcon}
+            </span>
           ) : null}
         </ResourceList.ItemLeadingSlot>
       )}

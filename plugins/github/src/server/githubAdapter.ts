@@ -1,10 +1,15 @@
-import { mkdir } from 'node:fs/promises'
+import { randomUUID } from 'node:crypto'
+import { existsSync } from 'node:fs'
+import { lstat, mkdir, mkdtemp, open, readFile, realpath, rename, rm, stat, unlink } from 'node:fs/promises'
 import path from 'node:path'
 
 import { PluginError, PluginErrorCode } from '@cherrystudio/plugin-sdk'
 import type { PluginCacheHandle } from '@cherrystudio/plugin-sdk/server'
 import {
+  type CloneProgressUpdate,
+  createCloneProgressStream,
   parseTargetBranchRef,
+  sanitizeCloneLogLine,
   type VcsProvider,
   type VcsPushTarget,
   type VcsRemoteInfo
@@ -25,6 +30,8 @@ import type {
   AccountPullRequestDetail,
   AccountPullRequestInbox,
   AccountPullRequestItem,
+  AccountRepoItem,
+  AccountRepoList,
   ExpectedGitHubRepo,
   GhAuthStatus,
   IssueAssignee,
@@ -310,11 +317,23 @@ export interface GitHubAdapter {
     workspacePaths: readonly string[],
     signal?: AbortSignal
   ): Promise<Array<{ readonly path: string; readonly remoteName: string }>>
-  cloneRepo(
+  preflightCloneRepo(
     owner: string,
     repo: string,
     signal?: AbortSignal
+  ): Promise<
+    { readonly status: 'ready'; readonly path: string } | { readonly status: 'clone'; readonly targetPath: string }
+  >
+  cloneRepo(
+    owner: string,
+    repo: string,
+    signal?: AbortSignal,
+    options?: { readonly onProgress?: (update: CloneProgressUpdate) => void }
   ): Promise<{ readonly path: string; readonly reused: boolean }>
+  listAccountRepos(
+    input: { readonly query?: string; readonly limit?: number; readonly cursor?: string; readonly force?: boolean },
+    signal?: AbortSignal
+  ): Promise<AccountRepoList>
   getCheckLog(
     workspacePath: string | undefined,
     runId: string,
@@ -771,7 +790,7 @@ function sanitizeGitHubErrorMessage(raw: string): string {
       : 'GitHub API returned an unexpected HTML error response. Please retry.'
   }
 
-  return trimmed
+  return sanitizeCloneLogLine(trimmed)
 }
 
 function isTransientGatewayError(error: unknown): boolean {
@@ -1150,21 +1169,306 @@ const REACTION_GROUP_FIELDS = `
 
 const MAX_INBOX_DIFF_BYTES = 512 * 1024
 const REPO_SEGMENT_RE = /^[A-Za-z0-9._-]+$/
+const CLONE_LOCK_STALE_GRACE_MS = 5_000
+const RENAME_CONFLICT_CODES = new Set(['EEXIST', 'ENOTEMPTY', 'EPERM', 'ENOTDIR', 'EISDIR'])
+
+function isValidRepoSegment(segment: string): boolean {
+  return REPO_SEGMENT_RE.test(segment) && segment !== '.' && segment !== '..'
+}
+
+function parseGitHubRemoteInfo(remote: VcsRemoteInfo, targetHost: string): GitHubRemoteInfo | null {
+  return (
+    parseGitHubRemoteUrl(remote.url, targetHost) ??
+    (remote.configuredUrl ? parseGitHubRemoteUrl(remote.configuredUrl, targetHost) : null)
+  )
+}
+
+function findMatchingGitHubRemote(
+  remotes: readonly VcsRemoteInfo[],
+  owner: string,
+  repo: string,
+  targetHost: string
+): VcsRemoteInfo | null {
+  const targetOwner = owner.toLowerCase()
+  const targetRepo = repo.toLowerCase()
+  const origin = remotes.find((r) => r.name === 'origin')
+  const ordered = origin ? [origin, ...remotes.filter((r) => r.name !== 'origin')] : remotes
+  for (const remote of ordered) {
+    const parsed = parseGitHubRemoteInfo(remote, targetHost)
+    if (
+      parsed &&
+      parsed.host.toLowerCase() === targetHost &&
+      parsed.owner.toLowerCase() === targetOwner &&
+      parsed.repo.toLowerCase() === targetRepo
+    ) {
+      return remote
+    }
+  }
+  return null
+}
+
+function isWithinRoot(root: string, target: string): boolean {
+  const rel = path.relative(root, target)
+  return Boolean(rel) && rel !== '..' && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel)
+}
+
+function isFilesystemRootPath(candidate: string): boolean {
+  const trimmed = candidate.trim()
+  if (!trimmed) return false
+  const resolved = path.resolve(trimmed)
+  if (path.parse(resolved).root === resolved) return true
+  if (/^[A-Za-z]:/.test(trimmed) || trimmed.startsWith('\\\\')) {
+    const winNorm = path.win32.normalize(trimmed)
+    return path.win32.parse(winNorm).root === winNorm
+  }
+  return false
+}
+
+async function canonicalizePath(target: string): Promise<string> {
+  const trailing: string[] = []
+  let current = path.resolve(target)
+  while (true) {
+    try {
+      const resolved = await realpath(current)
+      return trailing.length === 0 ? resolved : path.join(resolved, ...trailing.reverse())
+    } catch {
+      const parent = path.dirname(current)
+      if (parent === current) {
+        return trailing.length === 0 ? current : path.join(current, ...trailing.reverse())
+      }
+      trailing.push(path.basename(current))
+      current = parent
+    }
+  }
+}
+
+async function isSafeManagedRoot(candidate: string): Promise<boolean> {
+  const trimmed = candidate.trim()
+  if (!trimmed || isFilesystemRootPath(trimmed)) return false
+  const canonical = await canonicalizePath(path.resolve(trimmed))
+  return !isFilesystemRootPath(canonical)
+}
+
+async function assertSafeCloneDestination(reposRoot: string, targetDir: string): Promise<void> {
+  if (!(await isSafeManagedRoot(reposRoot))) {
+    throw new PluginError(
+      PluginErrorCode.INVALID_ARGUMENT,
+      'Repository storage directory must not be a filesystem root',
+      {
+        outcome: 'not-dispatched'
+      }
+    )
+  }
+  const resolvedRoot = path.resolve(reposRoot)
+  const resolvedTarget = path.resolve(targetDir)
+  if (!isWithinRoot(resolvedRoot, resolvedTarget)) {
+    throw new PluginError(PluginErrorCode.INVALID_ARGUMENT, 'Repository clone target escapes storage root', {
+      outcome: 'not-dispatched'
+    })
+  }
+
+  // Reject symlinked host, owner, or repo segments under reposRoot before writing or inspecting.
+  const segments = path.relative(resolvedRoot, resolvedTarget).split(path.sep).filter(Boolean)
+  let cursor = resolvedRoot
+  for (const segment of segments) {
+    cursor = path.join(cursor, segment)
+    try {
+      const stats = await lstat(cursor)
+      if (stats.isSymbolicLink()) {
+        throw new PluginError(
+          PluginErrorCode.INVALID_ARGUMENT,
+          'Refusing to use symlinked path inside repository storage directory',
+          { outcome: 'not-dispatched' }
+        )
+      }
+    } catch (error) {
+      if (error instanceof PluginError) throw error
+      const code = (error as NodeJS.ErrnoException).code
+      if (code === 'ENOENT' || code === 'ENOTDIR') break
+      throw error
+    }
+  }
+
+  const [canonicalRoot, canonicalTarget] = await Promise.all([
+    canonicalizePath(resolvedRoot),
+    canonicalizePath(resolvedTarget)
+  ])
+  if (!isWithinRoot(canonicalRoot, canonicalTarget)) {
+    throw new PluginError(PluginErrorCode.INVALID_ARGUMENT, 'Repository clone target escapes storage root', {
+      outcome: 'not-dispatched'
+    })
+  }
+}
+
+function getCloneLockPath(targetDir: string): string {
+  return path.join(path.dirname(targetDir), `.${path.basename(targetDir)}.cherry-clone.lock`)
+}
+
+function isPidAlive(pid: number): boolean {
+  if (!Number.isInteger(pid) || pid <= 0) return false
+  try {
+    process.kill(pid, 0)
+    return true
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code !== 'ESRCH'
+  }
+}
+
+async function inspectCloneLockFile(lockPath: string): Promise<'missing' | 'active' | 'stale'> {
+  let stats: Awaited<ReturnType<typeof lstat>>
+  try {
+    stats = await lstat(lockPath)
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return 'missing'
+    return 'active'
+  }
+  if (stats.isSymbolicLink() || !stats.isFile()) {
+    return 'active'
+  }
+  try {
+    const raw = await readFile(lockPath, 'utf8')
+    const parsed = JSON.parse(raw) as { readonly pid?: unknown }
+    if (typeof parsed.pid === 'number' && Number.isInteger(parsed.pid) && parsed.pid > 0) {
+      return isPidAlive(parsed.pid) ? 'active' : 'stale'
+    }
+  } catch {
+    // Fall through to age check when lockfile content is flushing or malformed.
+  }
+  return Date.now() - stats.mtimeMs < CLONE_LOCK_STALE_GRACE_MS ? 'active' : 'stale'
+}
+
+async function acquireCloneLock(lockPath: string, targetDir: string): Promise<() => Promise<void>> {
+  const token = randomUUID()
+  const tryCreate = async (): Promise<() => Promise<void>> => {
+    const handle = await open(lockPath, 'wx')
+    try {
+      await handle.writeFile(JSON.stringify({ pid: process.pid, token }), 'utf8')
+    } finally {
+      await handle.close()
+    }
+    return async () => {
+      try {
+        const stats = await lstat(lockPath)
+        if (!stats.isFile()) return
+        const current = await readFile(lockPath, 'utf8')
+        const parsed = JSON.parse(current) as { readonly token?: unknown }
+        if (parsed.token === token) {
+          await unlink(lockPath).catch(() => undefined)
+        }
+      } catch {
+        // Ignore missing/unreadable lockfile on release.
+      }
+    }
+  }
+
+  try {
+    return await tryCreate()
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'EEXIST') {
+      throw error
+    }
+    if ((await inspectCloneLockFile(lockPath)) === 'stale') {
+      const stats = await lstat(lockPath).catch(() => null)
+      if (stats?.isFile()) {
+        await unlink(lockPath).catch(() => undefined)
+      }
+      try {
+        return await tryCreate()
+      } catch (retryError) {
+        if ((retryError as NodeJS.ErrnoException).code !== 'EEXIST') {
+          throw retryError
+        }
+      }
+    }
+    throw new PluginError(PluginErrorCode.CONFLICT, `Repository clone for "${targetDir}" is already in progress`, {
+      outcome: 'not-dispatched'
+    })
+  }
+}
+
+async function renameCheckoutAtomically(sourceDir: string, targetDir: string): Promise<void> {
+  const maxAttempts = process.platform === 'win32' ? 3 : 1
+  for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
+    const existing = await lstat(targetDir).catch((error) => {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null
+      throw error
+    })
+    if (existing) {
+      const err = new Error(`Target already exists: ${targetDir}`) as NodeJS.ErrnoException
+      err.code = 'EEXIST'
+      throw err
+    }
+    try {
+      await rename(sourceDir, targetDir)
+      return
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code
+      if (process.platform === 'win32' && (code === 'EBUSY' || code === 'EACCES') && attempt < maxAttempts - 1) {
+        await new Promise((resolve) => setTimeout(resolve, 50))
+        continue
+      }
+      throw error
+    }
+  }
+}
 
 function assertValidOwnerRepo(owner: string, repo: string): void {
-  if (
-    !REPO_SEGMENT_RE.test(owner) ||
-    owner === '.' ||
-    owner === '..' ||
-    !REPO_SEGMENT_RE.test(repo) ||
-    repo === '.' ||
-    repo === '..'
-  ) {
+  if (!isValidRepoSegment(owner) || !isValidRepoSegment(repo)) {
     throw new PluginError(PluginErrorCode.INVALID_ARGUMENT, `Invalid repository identifier: "${owner}/${repo}"`, {
       outcome: 'response-received'
     })
   }
 }
+
+function resolveNormalizedGitHubHost(rawHost: string): string {
+  const targetHost = normalizeGitHubHost(rawHost)
+  if (!/^[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?(?::\d{1,5})?$/.test(targetHost) || targetHost.includes('..')) {
+    throw new PluginError(PluginErrorCode.INVALID_ARGUMENT, `Invalid GitHub host: "${rawHost}"`, {
+      outcome: 'not-dispatched'
+    })
+  }
+  return targetHost
+}
+
+function resolveRepoTargetDir(reposRoot: string, targetHost: string, owner: string, repo: string): string {
+  const isDefaultHost = targetHost === DEFAULT_GITHUB_SETTINGS.githubHost
+  return isDefaultHost
+    ? path.join(reposRoot, owner, repo)
+    : path.join(reposRoot, targetHost.replace(/:/g, '_'), owner, repo)
+}
+
+function normalizeCloneDirKey(targetDir: string): string {
+  return path.resolve(targetDir).toLowerCase()
+}
+
+const DEFAULT_ACCOUNT_REPOS_LIMIT = 50
+const REPO_LIST_MEMORY_TTL_MS = 300_000
+const REPO_LIST_PERSIST_TTL_MS = 86_400_000
+const PERSIST_REPO_LIST_KEY_PREFIX = 'repoList:v1:'
+
+const ACCOUNT_REPOS_QUERY = `
+query($limit: Int!, $cursor: String) {
+  viewer {
+    login
+    repositories(first: $limit, after: $cursor, affiliations: [OWNER, COLLABORATOR, ORGANIZATION_MEMBER], orderBy: { field: PUSHED_AT, direction: DESC }) {
+      pageInfo {
+        hasNextPage
+        endCursor
+      }
+      nodes {
+        name
+        nameWithOwner
+        description
+        isPrivate
+        isArchived
+        pushedAt
+        url
+        owner { login avatarUrl(size: 64) }
+      }
+    }
+  }
+}
+`
 
 const ACCOUNT_PR_CARD_FIELDS = `
   ... on PullRequest {
@@ -2274,6 +2578,7 @@ export function createGhCliGitHubAdapter(
     readonly getVcsProvider: () => VcsProvider | null
     readonly getSettings?: () => Promise<GitHubPluginSettings>
     readonly memoryCache?: PluginCacheHandle
+    readonly persistCache?: PluginCacheHandle
     readonly dataDir?: string
     readonly reposDir?: string
   }
@@ -2284,6 +2589,7 @@ export function createGhCliGitHubAdapter(
   const authInFlight = new Map<string, Promise<GhAuthStatus>>()
   const workspaceInFlight = new Map<string, Promise<WorkspaceGitHubStatus>>()
   const lastAuthIdentityByHost = new Map<string, string>()
+  const activeCloneDirs = new Set<string>()
 
   interface ManagedCacheNamespace<T> {
     readonly getEntry: (key: string) => T | undefined
@@ -2333,11 +2639,43 @@ export function createGhCliGitHubAdapter(
   }
 
   function createManagedCacheNamespace<T>(namespace: string, maxEntries: number): ManagedCacheNamespace<T> {
+    interface FlightToken {
+      readonly seq: number
+      invalidated: boolean
+    }
+
+    interface InFlightEntry {
+      readonly promise: Promise<T>
+      readonly seq: number
+    }
+
     const prefix = `${namespace}\0`
     const keys = new Set<string>()
-    const inFlight = new Map<string, Promise<T>>()
+    const inFlight = new Map<string, InFlightEntry>()
+    const activeFlights = new Map<string, Set<FlightToken>>()
+    let namespaceGeneration = 0
+    let flightSeq = 0
+
+    const invalidateKeyFlights = (key: string, beforeSeq?: number): void => {
+      const flights = activeFlights.get(key)
+      if (!flights) return
+      for (const token of flights) {
+        if (beforeSeq === undefined || token.seq < beforeSeq) {
+          token.invalidated = true
+        }
+      }
+    }
+
+    const invalidateAllFlights = (): void => {
+      for (const flights of activeFlights.values()) {
+        for (const token of flights) token.invalidated = true
+      }
+      activeFlights.clear()
+    }
 
     namespaceCleanups.push(() => {
+      namespaceGeneration += 1
+      invalidateAllFlights()
       keys.clear()
       inFlight.clear()
     })
@@ -2357,7 +2695,7 @@ export function createGhCliGitHubAdapter(
       return boxed.value
     }
 
-    const setEntry = (key: string, value: T, ttlMs: number): void => {
+    const writeEntry = (key: string, value: T, ttlMs: number): void => {
       const fullKey = fullKeyOf(key)
       if (keys.has(fullKey)) {
         keys.delete(fullKey)
@@ -2373,13 +2711,23 @@ export function createGhCliGitHubAdapter(
       memoryCache.set(fullKey, { value }, { ttlMs })
     }
 
+    const setEntry = (key: string, value: T, ttlMs: number): void => {
+      invalidateKeyFlights(key)
+      inFlight.delete(key)
+      writeEntry(key, value, ttlMs)
+    }
+
     const deleteKey = (key: string): void => {
       const fullKey = fullKeyOf(key)
       keys.delete(fullKey)
       memoryCache.delete(fullKey)
+      inFlight.delete(key)
+      invalidateKeyFlights(key)
     }
 
     const clear = (): void => {
+      namespaceGeneration += 1
+      invalidateAllFlights()
       for (const fullKey of keys) {
         memoryCache.delete(fullKey)
       }
@@ -2406,28 +2754,63 @@ export function createGhCliGitHubAdapter(
           return boxed.value
         }
         keys.delete(fullKey)
-        const existingFlight = inFlight.get(`${epoch}\0${key}`)
+        const existingFlight = inFlight.get(key)
         if (existingFlight) {
-          return withAbortSignal(existingFlight, signal)
+          return withAbortSignal(existingFlight.promise, signal)
         }
       }
 
-      const flightKey = `${epoch}\0${key}`
-      const pending = loader(force ? signal : undefined)
+      const flightNsGen = namespaceGeneration
+      const token: FlightToken = { seq: ++flightSeq, invalidated: false }
+      let flights = activeFlights.get(key)
+      if (!flights) {
+        flights = new Set()
+        activeFlights.set(key, flights)
+      }
+      flights.add(token)
+
+      const releaseToken = (): void => {
+        const keyFlights = activeFlights.get(key)
+        if (!keyFlights) return
+        keyFlights.delete(token)
+        if (keyFlights.size === 0) activeFlights.delete(key)
+      }
+
+      let rawPending: Promise<T>
+      try {
+        rawPending = loader(force ? signal : undefined)
+      } catch (err) {
+        releaseToken()
+        throw err
+      }
+
+      const pending = rawPending
         .then((value) => {
-          if (memoryCache.get<string>(CACHE_EPOCH_KEY) === epoch && (readOpts?.shouldCache?.(value) ?? true)) {
-            setEntry(key, value, ttlMs)
+          if (
+            memoryCache.get<string>(CACHE_EPOCH_KEY) === epoch &&
+            namespaceGeneration === flightNsGen &&
+            !token.invalidated &&
+            (readOpts?.shouldCache?.(value) ?? true)
+          ) {
+            // Fence older in-flight loads so a stale response cannot overwrite a newer forced reload.
+            invalidateKeyFlights(key, token.seq)
+            const currentFlight = inFlight.get(key)
+            if (currentFlight && currentFlight.seq < token.seq) {
+              inFlight.delete(key)
+            }
+            writeEntry(key, value, ttlMs)
           }
           return value
         })
         .finally(() => {
-          if (inFlight.get(flightKey) === pending) {
-            inFlight.delete(flightKey)
+          releaseToken()
+          if (inFlight.get(key)?.promise === pending) {
+            inFlight.delete(key)
           }
         })
 
       if (!force) {
-        inFlight.set(flightKey, pending)
+        inFlight.set(key, { promise: pending, seq: token.seq })
       }
       return withAbortSignal(pending, signal)
     }
@@ -2443,7 +2826,108 @@ export function createGhCliGitHubAdapter(
     readonly commitOid?: string
   }>('prDiff', 30)
   const issueListCache = createManagedCacheNamespace<AccountIssueList>('issueList', 20)
+  interface CachedRepoListEntry {
+    readonly viewerLogin: string | null
+    readonly host: string
+    readonly reposRoot: string
+    readonly items: readonly Omit<AccountRepoItem, 'isCloned'>[]
+    readonly hasMore: boolean
+    readonly endCursor: string | null
+  }
+
+  const repoListCache = createManagedCacheNamespace<CachedRepoListEntry>('repoList', 10)
   const issueDetailCache = createManagedCacheNamespace<AccountIssueDetail | null>('issueDetail', 50)
+
+  const isValidPersistedRepoItem = (item: unknown): item is Omit<AccountRepoItem, 'isCloned'> => {
+    if (!item || typeof item !== 'object') return false
+    const candidate = item as Record<string, unknown>
+    return (
+      typeof candidate.owner === 'string' &&
+      typeof candidate.repo === 'string' &&
+      typeof candidate.nameWithOwner === 'string' &&
+      (candidate.ownerAvatarUrl === undefined ||
+        candidate.ownerAvatarUrl === null ||
+        typeof candidate.ownerAvatarUrl === 'string') &&
+      (candidate.description === null || typeof candidate.description === 'string') &&
+      typeof candidate.isPrivate === 'boolean' &&
+      typeof candidate.isArchived === 'boolean' &&
+      (candidate.defaultBranch === null || typeof candidate.defaultBranch === 'string') &&
+      (candidate.pushedAt === null || typeof candidate.pushedAt === 'string') &&
+      typeof candidate.url === 'string' &&
+      typeof candidate.localPath === 'string'
+    )
+  }
+
+  const isValidPersistedRepoListSnapshot = (
+    raw: unknown,
+    expectedHost: string,
+    expectedReposRoot: string
+  ): raw is CachedRepoListEntry => {
+    if (!raw || typeof raw !== 'object') return false
+    const candidate = raw as Record<string, unknown>
+    if (
+      (candidate.viewerLogin !== null && typeof candidate.viewerLogin !== 'string') ||
+      candidate.host !== expectedHost ||
+      candidate.reposRoot !== expectedReposRoot ||
+      typeof candidate.hasMore !== 'boolean' ||
+      (candidate.endCursor !== null && typeof candidate.endCursor !== 'string') ||
+      !Array.isArray(candidate.items)
+    ) {
+      return false
+    }
+    return candidate.items.every((item) => isValidPersistedRepoItem(item))
+  }
+
+  const readPersistedRepoList = (
+    persistKey: string,
+    expectedHost: string,
+    expectedReposRoot: string
+  ): CachedRepoListEntry | undefined => {
+    try {
+      const raw = opts.persistCache?.get<unknown>(persistKey)
+      return isValidPersistedRepoListSnapshot(raw, expectedHost, expectedReposRoot) ? raw : undefined
+    } catch {
+      return undefined
+    }
+  }
+
+  const writePersistedRepoList = (persistKey: string, entry: CachedRepoListEntry): void => {
+    try {
+      opts.persistCache?.set(persistKey, entry, { ttlMs: REPO_LIST_PERSIST_TTL_MS })
+    } catch {
+      // Persisted cache writes are best-effort; memory cache still holds fresh results.
+    }
+  }
+
+  const deletePersistedRepoList = (persistKey: string): void => {
+    try {
+      opts.persistCache?.delete(persistKey)
+    } catch {
+      // Ignore persist cache deletion failures.
+    }
+  }
+
+  const clearPersistedRepoLists = (): void => {
+    try {
+      opts.persistCache?.clear()
+    } catch {
+      // Ignore persist cache clear failures.
+    }
+  }
+
+  const resolveReposTargetRoot = (): string => {
+    const reposRoot = opts.reposDir ?? (opts.dataDir ? path.join(opts.dataDir, 'repos') : null)
+    if (!reposRoot) {
+      throw new PluginError(
+        'GITHUB_DATA_DIR_UNAVAILABLE',
+        'Plugin data directory is unavailable for repository clone',
+        {
+          outcome: 'not-dispatched'
+        }
+      )
+    }
+    return reposRoot
+  }
   const prNodeCache = createManagedCacheNamespace<{ readonly id: string; readonly headRefOid: string }>('prNode', 100)
   const reviewerCandidateCache = createManagedCacheNamespace<PrUserCandidate[]>('reviewerCandidates', 40)
   const labelCandidateCache = createManagedCacheNamespace<PrLabelCandidate[]>('labelCandidates', 40)
@@ -2455,6 +2939,9 @@ export function createGhCliGitHubAdapter(
     if (prevIdentity !== undefined && prevIdentity !== nextIdentity) {
       invalidateCaches()
       getCacheEpoch()
+    }
+    if (!authenticated || (prevIdentity !== undefined && prevIdentity !== nextIdentity)) {
+      clearPersistedRepoLists()
     }
     lastAuthIdentityByHost.set(normalizedHost, nextIdentity)
   }
@@ -2632,7 +3119,7 @@ export function createGhCliGitHubAdapter(
     const githubRemotes: DetectedGitHubRemote[] = []
     const seenRemotes = new Set<string>()
     for (const candidateRemote of repository.remotes) {
-      const parsed = parseGitHubRemoteUrl(candidateRemote.url, configuredHost)
+      const parsed = parseGitHubRemoteInfo(candidateRemote, configuredHost)
       if (!parsed) continue
       const key = `${normalizeGitHubHost(parsed.host)}\0${parsed.owner.toLowerCase()}\0${parsed.repo.toLowerCase()}`
       if (seenRemotes.has(key)) continue
@@ -5088,8 +5575,6 @@ export function createGhCliGitHubAdapter(
       if (!vcs || workspacePaths.length === 0) return []
       const settings = await getSettings()
       const targetHost = normalizeGitHubHost(settings.githubHost)
-      const targetOwner = owner.toLowerCase()
-      const targetRepo = repo.toLowerCase()
 
       const results = await Promise.all(
         workspacePaths.map(async (workspacePath) => {
@@ -5098,64 +5583,400 @@ export function createGhCliGitHubAdapter(
             return null
           })
           if (!detected || detected.remotes.length === 0) return null
-          const origin = detected.remotes.find((r) => r.name === 'origin')
-          const ordered = origin ? [origin, ...detected.remotes.filter((r) => r.name !== 'origin')] : detected.remotes
-          for (const remote of ordered) {
-            const parsed = parseGitHubRemoteUrl(remote.url, targetHost)
-            if (
-              parsed &&
-              parsed.host.toLowerCase() === targetHost &&
-              parsed.owner.toLowerCase() === targetOwner &&
-              parsed.repo.toLowerCase() === targetRepo
-            ) {
-              return { path: workspacePath, remoteName: remote.name }
-            }
-          }
-          return null
+          const matched = findMatchingGitHubRemote(detected.remotes, owner, repo, targetHost)
+          return matched ? { path: workspacePath, remoteName: matched.name } : null
         })
       )
       return results.filter((item): item is { readonly path: string; readonly remoteName: string } => item !== null)
     },
 
-    async cloneRepo(owner, repo, signal) {
-      assertValidOwnerRepo(owner, repo)
-      const reposRoot = opts.reposDir ?? (opts.dataDir ? path.join(opts.dataDir, 'repos') : null)
-      if (!reposRoot) {
-        throw new PluginError(
-          'GITHUB_DATA_DIR_UNAVAILABLE',
-          'Plugin data directory is unavailable for repository clone',
-          {
-            outcome: 'not-dispatched'
-          }
-        )
-      }
-      const settings = await getSettings()
-      const targetHost = normalizeGitHubHost(settings.githubHost)
-      if (!/^[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?(?::\d{1,5})?$/.test(targetHost) || targetHost.includes('..')) {
-        throw new PluginError(PluginErrorCode.INVALID_ARGUMENT, `Invalid GitHub host: "${settings.githubHost}"`, {
+    async preflightCloneRepo(owner, repo, signal) {
+      if (signal?.aborted) {
+        throw new PluginError(PluginErrorCode.CANCELLED, 'Repository clone was cancelled', {
           outcome: 'not-dispatched'
         })
       }
-      const isDefaultHost = targetHost === DEFAULT_GITHUB_SETTINGS.githubHost
-      const targetDir = isDefaultHost
-        ? path.join(reposRoot, owner, repo)
-        : path.join(reposRoot, targetHost.replace(/:/g, '_'), owner, repo)
-      const existing = await this.matchLocalWorkspaces(owner, repo, [targetDir], signal)
-      if (existing.length > 0) {
-        return { path: targetDir, reused: true }
-      }
-      await mkdir(path.dirname(targetDir), { recursive: true })
-      const repoSpec = isDefaultHost ? `${owner}/${repo}` : `${targetHost}/${owner}/${repo}`
-      try {
-        await cli.runGh(['repo', 'clone', repoSpec, targetDir], {
-          host: targetHost,
-          signal,
-          timeoutMs: 180_000
+      assertValidOwnerRepo(owner, repo)
+      const reposRoot = resolveReposTargetRoot()
+      const settings = await getSettings()
+      const targetHost = resolveNormalizedGitHubHost(settings.githubHost)
+      const targetDir = resolveRepoTargetDir(reposRoot, targetHost, owner, repo)
+      await assertSafeCloneDestination(reposRoot, targetDir)
+
+      const lockKey = normalizeCloneDirKey(targetDir)
+      const lockPath = getCloneLockPath(targetDir)
+      if (activeCloneDirs.has(lockKey) || (await inspectCloneLockFile(lockPath)) === 'active') {
+        throw new PluginError(PluginErrorCode.CONFLICT, `Repository clone for "${targetDir}" is already in progress`, {
+          outcome: 'not-dispatched'
         })
-      } catch (err) {
-        mapAdapterError(err, `Failed to clone ${repoSpec}`)
       }
-      return { path: targetDir, reused: false }
+
+      const inspectExistingTarget = async (): Promise<'missing' | 'ready'> => {
+        let existingLstat: Awaited<ReturnType<typeof lstat>>
+        try {
+          existingLstat = await lstat(targetDir)
+        } catch (err) {
+          if ((err as NodeJS.ErrnoException).code === 'ENOENT') return 'missing'
+          throw err
+        }
+        if (existingLstat.isSymbolicLink()) {
+          throw new PluginError(
+            PluginErrorCode.INVALID_ARGUMENT,
+            'Refusing to use symlinked path inside repository storage directory',
+            { outcome: 'not-dispatched' }
+          )
+        }
+        const existingStat = await stat(targetDir)
+        if (!existingStat.isDirectory()) {
+          throw new PluginError(PluginErrorCode.CONFLICT, `Target path "${targetDir}" exists and is not a directory`, {
+            outcome: 'not-dispatched'
+          })
+        }
+        const vcs = opts.getVcsProvider()
+        if (vcs) {
+          const detected = await vcs.detectRepository(targetDir, { signal }).catch((err) => {
+            if (signal?.aborted) throw err
+            return null
+          })
+          if (!detected) {
+            throw new PluginError(
+              PluginErrorCode.CONFLICT,
+              `Target path "${targetDir}" already exists for another repository`,
+              { outcome: 'not-dispatched' }
+            )
+          }
+          const [canonicalTarget, canonicalRoot] = await Promise.all([
+            canonicalizePath(targetDir),
+            canonicalizePath(detected.root)
+          ])
+          const rootsEqual =
+            process.platform === 'win32'
+              ? canonicalTarget.toLowerCase() === canonicalRoot.toLowerCase()
+              : canonicalTarget === canonicalRoot
+          if (!rootsEqual) {
+            throw new PluginError(
+              PluginErrorCode.CONFLICT,
+              `Target directory "${targetDir}" already exists inside another Git repository`,
+              { outcome: 'not-dispatched' }
+            )
+          }
+          if (findMatchingGitHubRemote(detected.remotes, owner, repo, targetHost)) {
+            return 'ready'
+          }
+        }
+        throw new PluginError(
+          PluginErrorCode.CONFLICT,
+          `Target path "${targetDir}" already exists for another repository`,
+          { outcome: 'not-dispatched' }
+        )
+      }
+
+      try {
+        if ((await inspectExistingTarget()) === 'ready') {
+          return { status: 'ready', path: targetDir }
+        }
+        const ghPath = await cli.findGh(signal)
+        if (!ghPath) {
+          throw new PluginError('GH_NOT_INSTALLED', 'GitHub CLI (gh) is not installed or not found on PATH', {
+            outcome: 'not-dispatched'
+          })
+        }
+        return { status: 'clone', targetPath: targetDir }
+      } catch (err) {
+        if (signal?.aborted || (err instanceof Error && err.name === 'AbortError')) {
+          throw new PluginError(PluginErrorCode.CANCELLED, 'Repository clone was cancelled', {
+            outcome: 'not-dispatched',
+            cause: err
+          })
+        }
+        throw err
+      }
+    },
+
+    async cloneRepo(owner, repo, signal, options) {
+      const preflight = await this.preflightCloneRepo(owner, repo, signal)
+      if (preflight.status === 'ready') {
+        return { path: preflight.path, reused: true }
+      }
+      const targetDir = preflight.targetPath
+      const reposRoot = resolveReposTargetRoot()
+      const settings = await getSettings()
+      const targetHost = resolveNormalizedGitHubHost(settings.githubHost)
+      const isDefaultHost = targetHost === DEFAULT_GITHUB_SETTINGS.githubHost
+      const repoSpec = isDefaultHost ? `${owner}/${repo}` : `${targetHost}/${owner}/${repo}`
+      const lockKey = normalizeCloneDirKey(targetDir)
+      if (activeCloneDirs.has(lockKey)) {
+        throw new PluginError(PluginErrorCode.CONFLICT, `Repository clone for "${targetDir}" is already in progress`, {
+          outcome: 'not-dispatched'
+        })
+      }
+      activeCloneDirs.add(lockKey)
+
+      const parentDir = path.dirname(targetDir)
+      const lockPath = getCloneLockPath(targetDir)
+      const progressStream = options?.onProgress ? createCloneProgressStream(options.onProgress) : null
+      let releaseLock: (() => Promise<void>) | null = null
+      let stagingRoot: string | null = null
+
+      const checkExistingAfterRace = async (): Promise<boolean> => {
+        const vcs = opts.getVcsProvider()
+        const existingStat = await stat(targetDir).catch(() => null)
+        if (!existingStat?.isDirectory() || !vcs) return false
+        const detected = await vcs.detectRepository(targetDir, { signal }).catch(() => null)
+        if (!detected) return false
+        const [canonicalTarget, canonicalRoot] = await Promise.all([
+          canonicalizePath(targetDir),
+          canonicalizePath(detected.root)
+        ])
+        const rootsEqual =
+          process.platform === 'win32'
+            ? canonicalTarget.toLowerCase() === canonicalRoot.toLowerCase()
+            : canonicalTarget === canonicalRoot
+        return rootsEqual && Boolean(findMatchingGitHubRemote(detected.remotes, owner, repo, targetHost))
+      }
+
+      try {
+        await assertSafeCloneDestination(reposRoot, targetDir)
+        await mkdir(parentDir, { recursive: true })
+        await assertSafeCloneDestination(reposRoot, targetDir)
+
+        releaseLock = await acquireCloneLock(lockPath, targetDir)
+
+        const targetExists = await lstat(targetDir).then(
+          () => true,
+          (err) => ((err as NodeJS.ErrnoException).code === 'ENOENT' ? false : true)
+        )
+        if (targetExists) {
+          if (await checkExistingAfterRace()) {
+            return { path: targetDir, reused: true }
+          }
+          throw new PluginError(
+            PluginErrorCode.CONFLICT,
+            `Target path "${targetDir}" already exists for another repository`,
+            { outcome: 'not-dispatched' }
+          )
+        }
+
+        stagingRoot = await mkdtemp(path.join(parentDir, '.cherry-clone-'))
+        const stagingCheckout = path.join(stagingRoot, 'checkout')
+
+        if (cli.runGhStreaming) {
+          await cli.runGhStreaming(['repo', 'clone', repoSpec, stagingCheckout, '--', '--progress'], {
+            host: targetHost,
+            signal,
+            stallTimeoutMs: 90_000,
+            timeoutMs: 15 * 60_000,
+            onStderrChunk: progressStream ? (chunk) => progressStream.push(chunk) : undefined
+          })
+        } else {
+          await cli.runGh(['repo', 'clone', repoSpec, stagingCheckout], {
+            host: targetHost,
+            signal,
+            timeoutMs: 180_000
+          })
+        }
+        progressStream?.flush()
+
+        if (signal?.aborted) {
+          throw new PluginError(PluginErrorCode.CANCELLED, 'Repository clone was cancelled', {
+            outcome: 'unknown'
+          })
+        }
+
+        await assertSafeCloneDestination(reposRoot, targetDir)
+        try {
+          await renameCheckoutAtomically(stagingCheckout, targetDir)
+        } catch (renameError) {
+          const code = (renameError as NodeJS.ErrnoException).code
+          if (code && RENAME_CONFLICT_CODES.has(code)) {
+            if (await checkExistingAfterRace()) {
+              return { path: targetDir, reused: true }
+            }
+            throw new PluginError(
+              PluginErrorCode.CONFLICT,
+              `Target path "${targetDir}" already exists for another repository`,
+              { outcome: 'unknown', cause: renameError }
+            )
+          }
+          throw renameError
+        }
+
+        return { path: targetDir, reused: false }
+      } catch (err) {
+        if (err instanceof PluginError) throw err
+        if (signal?.aborted || (err instanceof Error && err.name === 'AbortError')) {
+          throw new PluginError(PluginErrorCode.CANCELLED, 'Repository clone was cancelled', {
+            outcome: 'unknown',
+            cause: err
+          })
+        }
+        if (err instanceof CliCommandError && err.timedOut) {
+          const sanitized = sanitizeCloneLogLine(err.stderr || err.message)
+          throw new PluginError(PluginErrorCode.TIMEOUT, sanitized || `Timed out cloning ${repoSpec}`, {
+            outcome: 'unknown',
+            cause: err
+          })
+        }
+        mapAdapterError(err, `Failed to clone ${repoSpec}`)
+      } finally {
+        if (stagingRoot) {
+          await rm(stagingRoot, { recursive: true, force: true }).catch(() => undefined)
+        }
+        if (releaseLock) {
+          await releaseLock().catch(() => undefined)
+        }
+        progressStream?.dispose()
+        activeCloneDirs.delete(lockKey)
+      }
+    },
+
+    async listAccountRepos(input, signal): Promise<AccountRepoList> {
+      if (signal?.aborted) return Promise.reject(signal.reason ?? new Error('Aborted'))
+      const reposRoot = resolveReposTargetRoot()
+      const settings = await getSettings()
+      if (signal?.aborted) return Promise.reject(signal.reason ?? new Error('Aborted'))
+      const targetHost = resolveNormalizedGitHubHost(settings.githubHost)
+      const limit = Math.min(Math.max(input.limit ?? DEFAULT_ACCOUNT_REPOS_LIMIT, 1), 100)
+      const cursor = input.cursor?.trim() || undefined
+      const cacheKey = JSON.stringify([targetHost, reposRoot, limit, cursor ?? null])
+      const persistKey = `${PERSIST_REPO_LIST_KEY_PREFIX}${targetHost}:${reposRoot}:${limit}`
+
+      const formatRepoListResponse = (entry: CachedRepoListEntry, stale: boolean): AccountRepoList => {
+        const q = input.query?.trim().toLowerCase() ?? ''
+        const filteredItems = (
+          q
+            ? entry.items.filter(
+                (item) =>
+                  item.nameWithOwner.toLowerCase().includes(q) || (item.description?.toLowerCase().includes(q) ?? false)
+              )
+            : entry.items
+        ).map((item) => ({
+          ...item,
+          isCloned: existsSync(path.join(item.localPath, '.git'))
+        }))
+
+        return {
+          viewerLogin: entry.viewerLogin,
+          host: entry.host,
+          reposRoot: entry.reposRoot,
+          items: filteredItems,
+          ...(entry.hasMore ? { hasMore: true } : {}),
+          ...(entry.endCursor ? { endCursor: entry.endCursor } : {}),
+          ...(stale ? { stale: true } : {})
+        }
+      }
+
+      if (!cursor && !input.force) {
+        const memoryHit = repoListCache.getEntry(cacheKey)
+        if (memoryHit) {
+          return formatRepoListResponse(memoryHit, false)
+        }
+        const persistedHit = readPersistedRepoList(persistKey, targetHost, reposRoot)
+        if (persistedHit) {
+          if (!lastAuthIdentityByHost.has(targetHost) && persistedHit.viewerLogin) {
+            syncAuthIdentity(targetHost, persistedHit.viewerLogin, true)
+          }
+          return formatRepoListResponse(persistedHit, true)
+        }
+      }
+
+      const cached = await repoListCache.read(
+        cacheKey,
+        REPO_LIST_MEMORY_TTL_MS,
+        input.force,
+        signal,
+        async (loadSignal) => {
+          try {
+            const ghArgs = ['api', 'graphql', '-f', `query=${ACCOUNT_REPOS_QUERY}`, '-F', `limit=${limit}`]
+            if (cursor) {
+              ghArgs.push('-f', `cursor=${cursor}`)
+            }
+            const res = await runGhWithRetry(ghArgs, {
+              host: targetHost,
+              signal: loadSignal,
+              timeoutMs: 30_000
+            })
+            const payload = JSON.parse(res.stdout) as {
+              data?: {
+                viewer?: {
+                  login?: string
+                  repositories?: {
+                    pageInfo?: { hasNextPage?: boolean; endCursor?: string | null } | null
+                    nodes?: Array<{
+                      name?: string
+                      nameWithOwner?: string
+                      description?: string | null
+                      isPrivate?: boolean
+                      isArchived?: boolean
+                      pushedAt?: string | null
+                      url?: string
+                      owner?: { login?: string; avatarUrl?: string | null } | null
+                    }>
+                  }
+                } | null
+              }
+            }
+            const viewer = payload.data?.viewer
+            const viewerLogin = viewer?.login?.trim() || null
+            if (viewerLogin) {
+              syncAuthIdentity(targetHost, viewerLogin, true)
+            }
+
+            const items: Array<Omit<AccountRepoItem, 'isCloned'>> = []
+            for (const node of viewer?.repositories?.nodes ?? []) {
+              if (!node) continue
+              const owner = node.owner?.login?.trim()
+              const repo = node.name?.trim()
+              if (!owner || !repo || !isValidRepoSegment(owner) || !isValidRepoSegment(repo)) continue
+              const localPath = resolveRepoTargetDir(reposRoot, targetHost, owner, repo)
+              items.push({
+                owner,
+                repo,
+                nameWithOwner: node.nameWithOwner?.trim() || `${owner}/${repo}`,
+                ownerAvatarUrl: node.owner?.avatarUrl?.trim() || null,
+                description: node.description ?? null,
+                isPrivate: Boolean(node.isPrivate),
+                isArchived: Boolean(node.isArchived),
+                defaultBranch: null,
+                pushedAt: node.pushedAt ?? null,
+                url: node.url ?? '',
+                localPath
+              })
+            }
+
+            const entry: CachedRepoListEntry = {
+              viewerLogin,
+              host: targetHost,
+              reposRoot,
+              items,
+              hasMore: Boolean(viewer?.repositories?.pageInfo?.hasNextPage),
+              endCursor: viewer?.repositories?.pageInfo?.endCursor?.trim() || null
+            }
+
+            if (!cursor) {
+              writePersistedRepoList(persistKey, entry)
+            }
+
+            return entry
+          } catch (err) {
+            try {
+              mapAdapterError(err, 'Failed to load GitHub repositories')
+            } catch (mapped) {
+              const code = mapped instanceof PluginError ? mapped.code : undefined
+              if (code === 'GH_NOT_INSTALLED' || code === 'GH_UNAUTHENTICATED') {
+                deletePersistedRepoList(persistKey)
+                repoListCache.delete(cacheKey)
+                if (code === 'GH_UNAUTHENTICATED') {
+                  syncAuthIdentity(targetHost, null, false)
+                }
+              }
+              throw mapped
+            }
+          }
+        }
+      )
+
+      return formatRepoListResponse(cached, false)
     },
 
     async listAccountIssues(input, signal): Promise<AccountIssueList> {

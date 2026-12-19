@@ -3,11 +3,59 @@ import { getEventListeners } from 'node:events'
 import { net } from 'electron'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { registrationPoll } from '../FeishuAppRegistration'
+import { registrationBegin, registrationPoll } from '../FeishuAppRegistration'
 
 function jsonResponse(payload: Record<string, unknown>): Response {
   return { text: async () => JSON.stringify(payload) } as Response
 }
+
+describe('registrationBegin', () => {
+  beforeEach(() => {
+    vi.mocked(net.fetch).mockReset()
+  })
+
+  it('forwards AbortSignal to net.fetch and aborts before sending action=begin', async () => {
+    const controller = new AbortController()
+    vi.mocked(net.fetch)
+      .mockResolvedValueOnce(jsonResponse({ supported_auth_methods: ['client_secret'] }))
+      .mockResolvedValueOnce(
+        jsonResponse({
+          device_code: 'dev-1',
+          verification_uri_complete: 'https://accounts.feishu.cn/device/qr',
+          interval: 5,
+          expires_in: 600
+        })
+      )
+
+    const result = await registrationBegin('feishu', controller.signal)
+    expect(result.deviceCode).toBe('dev-1')
+    expect(vi.mocked(net.fetch)).toHaveBeenNthCalledWith(
+      1,
+      expect.any(String),
+      expect.objectContaining({ signal: controller.signal })
+    )
+    expect(vi.mocked(net.fetch)).toHaveBeenNthCalledWith(
+      2,
+      expect.any(String),
+      expect.objectContaining({ signal: controller.signal })
+    )
+
+    vi.mocked(net.fetch).mockReset()
+    let resolveInit!: (response: Response) => void
+    vi.mocked(net.fetch).mockReturnValueOnce(
+      new Promise<Response>((resolve) => {
+        resolveInit = resolve
+      })
+    )
+    const abortController = new AbortController()
+    const pending = registrationBegin('feishu', abortController.signal)
+    abortController.abort()
+    resolveInit(jsonResponse({ supported_auth_methods: ['client_secret'] }))
+
+    await expect(pending).rejects.toThrow(/aborted/i)
+    expect(vi.mocked(net.fetch)).toHaveBeenCalledOnce()
+  })
+})
 
 describe('registrationPoll', () => {
   beforeEach(() => {
@@ -40,5 +88,32 @@ describe('registrationPoll', () => {
     await polling
 
     expect(listenersAfterDelay).toHaveLength(0)
+  })
+
+  it('forwards AbortSignal to net.fetch and rejects when aborted while poll request is in flight', async () => {
+    let resolveFetch!: (response: Response) => void
+    vi.mocked(net.fetch).mockReturnValue(
+      new Promise<Response>((resolve) => {
+        resolveFetch = resolve
+      })
+    )
+    const controller = new AbortController()
+
+    const polling = registrationPoll('feishu', 'device-code', {
+      interval: 0.001,
+      expiresIn: 10,
+      signal: controller.signal
+    })
+    await vi.advanceTimersByTimeAsync(1)
+
+    expect(vi.mocked(net.fetch)).toHaveBeenCalledWith(
+      expect.any(String),
+      expect.objectContaining({ signal: controller.signal })
+    )
+
+    controller.abort()
+    resolveFetch(jsonResponse({ client_id: 'app-id', client_secret: 'app-secret' }))
+
+    await expect(polling).rejects.toThrow(/aborted/i)
   })
 })

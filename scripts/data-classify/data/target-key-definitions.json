@@ -55,6 +55,20 @@
       "description": "Stable native application identities explicitly allowed for Computer Use on this installation"
     },
     {
+      "targetKey": "app.computer_use.agent_control.pointer_activity",
+      "type": "boolean",
+      "defaultValue": false,
+      "status": "classified",
+      "description": "Observe pointer clicks and scrolling in controlled macOS applications"
+    },
+    {
+      "targetKey": "app.computer_use.agent_control.locked_use",
+      "type": "boolean",
+      "defaultValue": false,
+      "status": "classified",
+      "description": "Require the signed Locked Use components for macOS desktop control tasks"
+    },
+    {
       "targetKey": "app.computer_use.agent_control.global_input",
       "type": "boolean",
       "defaultValue": false,
@@ -1286,9 +1300,9 @@
     {
       "targetKey": "feature.plugins.disabled_ids",
       "type": "string[]",
-      "defaultValue": [],
+      "defaultValue": ["builtin.github", "builtin.vcs"],
       "status": "classified",
-      "description": "Plugin IDs explicitly disabled by the user; plugins default to enabled unless listed here (v2 new feature, no v1 source)"
+      "description": "Disabled built-in plugin IDs, with Git and GitHub disabled by default (v2 new feature, no v1 source)"
     },
     {
       "targetKey": "data.backup.webdav.allow_self_signed_tls",
@@ -1806,6 +1820,13 @@
       "defaultValue": false,
       "status": "classified",
       "description": "Allow dragging conversation edges to resize centered column width when wide layout mode is off"
+    },
+    {
+      "targetKey": "chat.code.html_artifact.default_view",
+      "type": "PreferenceTypes.HtmlArtifactDefaultView",
+      "defaultValue": "preview",
+      "status": "classified",
+      "description": "Default view mode for HTML artifacts ('preview' or 'code')"
     },
     {
       "targetKey": "chat.input.context_usage_format",

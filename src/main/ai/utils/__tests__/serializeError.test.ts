@@ -265,6 +265,19 @@ describe('serializeError', () => {
       })
       expect(JSON.stringify(result)).not.toMatch(/object-secret|private prompt/)
     })
+
+    it('preserves content classification for plain-object errors with standalone data_inspection_failed and no provider code', () => {
+      const result = serializeError({
+        status: 400,
+        message: 'Request declined.\ndata_inspection_failed'
+      })
+
+      expect(result).toMatchObject({
+        message: 'Request declined.\ndata_inspection_failed',
+        statusCode: 400,
+        providerErrorCategory: 'content'
+      })
+    })
   })
 
   it('retains quota diagnosis in serialized retry errors without retaining the payload', () => {

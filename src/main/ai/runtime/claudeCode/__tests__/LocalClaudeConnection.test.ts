@@ -319,6 +319,7 @@ describe('LocalClaudeConnection', () => {
       if (found?.type !== 'tool-approval-request') throw new Error('Waiting for Write approval')
       return found
     })
+    expect(editApproval.request.providerMetadata?.cherry).toMatchObject({ approval: { acceptsDenialReason: true } })
     toolApprovalRegistry.dispatch(editApproval.request.approvalId, {
       approved: false,
       reason: 'User declined'

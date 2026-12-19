@@ -1,5 +1,5 @@
 import { ArrowLeft, Bot, GitBranch } from 'lucide-react'
-import type { ReactNode } from 'react'
+import type { ComponentProps, ReactNode } from 'react'
 import {
   Activity,
   createContext,
@@ -285,6 +285,19 @@ interface AgentRightPaneMeta {
   model?: Model
   /** Switches the session's model, asking first when the session already has messages. */
   onModelChange?: (model: Model) => void
+}
+
+function resolvePluginWorkspaceScope(
+  meta: Pick<AgentRightPaneMeta, 'workspaceId' | 'workspacePath' | 'workspaceType'>
+): Pick<AgentSessionScope, 'workspaceId' | 'workspacePath'> {
+  // System sessions are private sandboxes, not user projects; hide workspace identity from project plugins.
+  if (meta.workspaceType === AGENT_WORKSPACE_TYPE.SYSTEM) {
+    return { workspaceId: null, workspacePath: null }
+  }
+  return {
+    workspaceId: meta.workspaceId ?? null,
+    workspacePath: meta.workspacePath ?? null
+  }
 }
 
 interface AgentRightPaneRuntime {
@@ -1518,8 +1531,7 @@ function AgentRightPaneStateProvider({
     if (!panelScope.meta.sessionId) return null
     return {
       sessionId: panelScope.meta.sessionId,
-      workspaceId: panelScope.meta.workspaceId ?? null,
-      workspacePath: panelScope.meta.workspacePath ?? null,
+      ...resolvePluginWorkspaceScope(panelScope.meta),
       isStreaming: panelScope.isStreaming
     }
   }, [])
@@ -1649,6 +1661,14 @@ function AgentRightPaneStateProvider({
   )
 }
 
+function AgentWorkbenchTerminalPane({
+  group,
+  ...props
+}: ComponentProps<typeof TerminalPane> & { group: WorkbenchDockGroup }) {
+  const workbench = useAgentWorkbench()
+  return <TerminalPane {...props} onNewTerminal={() => workbench.openNewTerminalInGroup(group)} />
+}
+
 function AgentWorkbenchRenderBridge({
   scope,
   pluginCapabilities,
@@ -1704,7 +1724,8 @@ function AgentWorkbenchRenderBridge({
         case 'cleanup':
           return sessionId ? (
             <Suspense fallback={null}>
-              <TerminalPane
+              <AgentWorkbenchTerminalPane
+                group={group}
                 sessionId={sessionId}
                 active={active}
                 resourceId={tab.kind === 'terminal' ? tab.id : null}
@@ -2017,6 +2038,7 @@ function AgentChangesRightPanel({
 
   const labels = useMemo(
     () => ({
+      partial: t('agent.diff.partial'),
       sessionAll: t('agent.diff.all_session_changes'),
       turnLabel: (turnNumber: number, filesCount: number) =>
         t('agent.diff.turn_scope_label', { turn: turnNumber, count: filesCount }),
@@ -2049,11 +2071,14 @@ function AgentChangesRightPanel({
   const pluginScope = useMemo<AgentSessionScope>(
     () => ({
       sessionId: sessionId ?? '',
-      workspaceId: scope.meta.workspaceId ?? null,
-      workspacePath: workspacePath ?? null,
+      ...resolvePluginWorkspaceScope({
+        workspaceId: scope.meta.workspaceId,
+        workspacePath,
+        workspaceType: scope.meta.workspaceType
+      }),
       isStreaming: scope.isStreaming
     }),
-    [scope.isStreaming, scope.meta.workspaceId, sessionId, workspacePath]
+    [scope.isStreaming, scope.meta.workspaceId, scope.meta.workspaceType, sessionId, workspacePath]
   )
 
   const insertDiffLineComment = useCallback(

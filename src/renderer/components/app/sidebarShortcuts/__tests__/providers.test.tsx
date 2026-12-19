@@ -90,7 +90,7 @@ describe('core sidebar shortcut providers', () => {
     expect(app.isActive?.(target, { url: '/app/usage' })).toBe(true)
   })
 
-  it('resolves the marketplace shortcut as Extensions with Blocks icon and /app/marketplace* tab reuse', async () => {
+  it('resolves the marketplace shortcut as Extensions with a cable icon and /app/marketplace* tab reuse', async () => {
     const app = provider('core.app')
     const target = createSidebarShortcutTarget('core.app', 'marketplace')
     expect(app.validate(target)).toBe(true)
@@ -120,14 +120,12 @@ describe('core sidebar shortcut providers', () => {
     expect(filesCall.matchesTab('/app/files')).toBe(false)
 
     const outline = render(<SidebarIcon icon="marketplace" size={16} />)
-    expect(outline.container.querySelector('svg.lucide-blocks')).toBeInTheDocument()
+    expect(outline.container.querySelector('svg.lucide-cable')).toBeInTheDocument()
 
     const active = render(<SidebarIcon icon="marketplace" active size={16} />)
     const activeSvg = active.container.querySelector('svg')!
-    expect(activeSvg).toHaveAttribute('fill', 'currentColor')
-    expect(activeSvg).toHaveAttribute('stroke', 'none')
-    expect(activeSvg).toHaveAttribute('fill-rule', 'evenodd')
-    expect(activeSvg).toHaveAttribute('viewBox', '-1 -1 26 26')
+    expect(activeSvg).toHaveAttribute('fill', 'none')
+    expect(activeSvg).toHaveClass('lucide-cable')
   })
 
   it.each(CORE_SIDEBAR_SHORTCUT_PROVIDERS)('rejects unknown activations for $id', (shortcutProvider) => {

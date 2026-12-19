@@ -12,7 +12,11 @@ import {
   toMcpRuntimeName
 } from '@main/ai/toolApproval/builtinToolPolicy'
 import { evaluateToolGuards, type ToolGuardContext, validateToolGuardRules } from '@main/ai/toolApproval/toolGuards'
-import { SESSION_CREATE_TOOL_NAME, SESSION_SEND_TOOL_NAME } from '@shared/ai/agentSessionDelivery'
+import {
+  AGENT_DELEGATE_TOOL_NAME,
+  SESSION_CREATE_TOOL_NAME,
+  SESSION_SEND_TOOL_NAME
+} from '@shared/ai/agentSessionDelivery'
 import { KB_MANAGE_TOOL_NAME } from '@shared/ai/builtinTools'
 
 const mocks = vi.hoisted(() => ({
@@ -30,7 +34,13 @@ vi.mock('@main/ai/toolApproval/userDataSqliteGuard', () => ({
   evaluateUserDataSqliteGuard: mocks.evaluateUserDataSqliteGuard
 }))
 
-import { CLAUDE_TOOL_GUARD_RULES, GLOBAL_INSTALL_PLAN_DENIAL, GLOBAL_INSTALL_UNATTENDED_DENIAL } from '../guardRules'
+import {
+  CLAUDE_TOOL_GUARD_RULES,
+  CROSS_SESSION_DELEGATION_HEADLESS_DENIAL,
+  GLOBAL_INSTALL_PLAN_DENIAL,
+  GLOBAL_INSTALL_UNATTENDED_DENIAL,
+  HEADLESS_INTERACTIVE_TOOL_DENIAL
+} from '../guardRules'
 
 const INTERACTIVE = { currentTurn: 'interactive', userResponse: 'stream' } as const
 const HEADLESS = { currentTurn: 'headless', userResponse: 'unavailable' } as const
@@ -866,38 +876,61 @@ describe('CLAUDE_TOOL_GUARD_RULES', () => {
     })
   })
 
-  describe.each([SESSION_CREATE_TOOL_NAME, SESSION_SEND_TOOL_NAME])('delegation approval: %s', (name) => {
-    const toolName = toCherryBuiltinRuntimeName(name)
+  describe.each([SESSION_CREATE_TOOL_NAME, SESSION_SEND_TOOL_NAME, AGENT_DELEGATE_TOOL_NAME])(
+    'delegation approval: %s',
+    (name) => {
+      const toolName = toCherryBuiltinRuntimeName(name)
 
-    it.each(['auto', 'bypassPermissions'] as const)(
-      'does not ask in an interactive %s turn',
-      async (permissionMode) => {
-        await expect(evaluate(makeCtx({ toolName, permissionMode }))).resolves.toBeUndefined()
-        await expect(evaluate(makeCtx({ toolName, permissionMode, isDisabled: () => true }))).resolves.toMatchObject({
-          effect: 'deny',
-          ruleId: 'disabled-tool'
-        })
-      }
-    )
-
-    it.each(['default', 'acceptEdits', 'plan'] as const)('asks in %s', async (permissionMode) => {
-      await expect(evaluate(makeCtx({ toolName, permissionMode }))).resolves.toMatchObject({ effect: 'ask' })
-    })
-
-    it.each(['default', 'acceptEdits', 'plan', 'auto', 'bypassPermissions'] as const)(
-      'denies unattended delegation in %s',
-      async (permissionMode) => {
-        for (const interaction of [
-          HEADLESS,
-          { ...HEADLESS, userResponse: 'stream' },
-          { ...INTERACTIVE, userResponse: 'unavailable' }
-        ] as const) {
-          await expect(evaluate(makeCtx({ toolName, permissionMode, interaction }))).resolves.toMatchObject({
-            effect: 'deny'
+      it.each(['auto', 'bypassPermissions'] as const)(
+        'does not ask in an interactive %s turn',
+        async (permissionMode) => {
+          await expect(evaluate(makeCtx({ toolName, permissionMode }))).resolves.toBeUndefined()
+          await expect(evaluate(makeCtx({ toolName, permissionMode, isDisabled: () => true }))).resolves.toMatchObject({
+            effect: 'deny',
+            ruleId: 'disabled-tool'
           })
         }
-      }
-    )
+      )
+
+      it.each(['default', 'acceptEdits', 'plan'] as const)('asks in %s', async (permissionMode) => {
+        await expect(evaluate(makeCtx({ toolName, permissionMode }))).resolves.toMatchObject({ effect: 'ask' })
+      })
+
+      it.each(['default', 'acceptEdits', 'plan', 'auto', 'bypassPermissions'] as const)(
+        'denies unattended delegation in %s with the delivery-aware denial',
+        async (permissionMode) => {
+          for (const interaction of [
+            HEADLESS,
+            { ...HEADLESS, userResponse: 'stream' },
+            { ...INTERACTIVE, userResponse: 'unavailable' }
+          ] as const) {
+            await expect(evaluate(makeCtx({ toolName, permissionMode, interaction }))).resolves.toEqual({
+              effect: 'deny',
+              reason: CROSS_SESSION_DELEGATION_HEADLESS_DENIAL,
+              ruleId: 'delegation-approval'
+            })
+          }
+        }
+      )
+    }
+  )
+
+  it('keeps non-delegation enforce tools on the generic headless denial', async () => {
+    const enforceTools = listBuiltinToolPolicies({
+      approval: 'required',
+      bypassApproval: 'enforce',
+      mountedServers: WITHOUT_HOST_TOOLS
+    }).map(toMcpRuntimeName)
+    expect(enforceTools.length).toBeGreaterThan(0)
+    for (const toolName of enforceTools) {
+      await expect(
+        evaluate(makeCtx({ toolName, permissionMode: 'bypassPermissions', interaction: HEADLESS }))
+      ).resolves.toEqual({
+        effect: 'deny',
+        reason: HEADLESS_INTERACTIVE_TOOL_DENIAL,
+        ruleId: 'non-bypassable-approval'
+      })
+    }
   })
 
   describe('user-data-sqlite-write', () => {

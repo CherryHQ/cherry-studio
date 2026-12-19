@@ -169,6 +169,7 @@ describe('@cherrystudio/agent-runtime-acp/tools', () => {
       })
     ).toMatchObject({
       kind: 'write',
+      created: true,
       filePath: '/repo/a.ts',
       content: literalFileContentWithDiffText
     })

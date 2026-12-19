@@ -3,27 +3,19 @@ import { McpServer } from '@modelcontextprotocol/server'
 import { serveStdio } from '@modelcontextprotocol/server/stdio'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import { EventsServerExtension, InMemoryEventBus, type McpEventStreamNotification } from '../../extensions/events'
+import { EventsServerExtension, InMemoryEventBus } from '../../extensions/events'
 import { ClientMcpConnection } from '../ClientMcpConnection'
 import type { McpConnectionEvents } from '../McpConnection'
 
-function createEvents(): {
-  events: McpConnectionEvents
-  streamNotifications: McpEventStreamNotification[]
-} {
-  const streamNotifications: McpEventStreamNotification[] = []
+function createEvents(): McpConnectionEvents {
   return {
-    streamNotifications,
-    events: {
-      toolsChanged: vi.fn(),
-      promptsChanged: vi.fn(),
-      resourcesChanged: vi.fn(),
-      resourceUpdated: vi.fn(),
-      taskUpdated: vi.fn(),
-      eventsChanged: vi.fn(),
-      eventStreamNotification: (notification) => streamNotifications.push(notification),
-      log: vi.fn()
-    }
+    toolsChanged: vi.fn(),
+    promptsChanged: vi.fn(),
+    resourcesChanged: vi.fn(),
+    resourceUpdated: vi.fn(),
+    taskUpdated: vi.fn(),
+    eventsChanged: vi.fn(),
+    log: vi.fn()
   }
 }
 
@@ -40,8 +32,7 @@ describe('ClientMcpConnection MCP Events integration', () => {
 
   it('connects to 2026-07-28 Events server, discovers descriptors, polls, and receives push notifications', async () => {
     const bus = new InMemoryEventBus()
-    bus.registerEvent({ name: 'alpha.changed', delivery: ['push', 'poll'], heartbeatMs: 40 })
-    bus.registerEvent({ name: 'webhook.only', delivery: ['webhook'] })
+    bus.registerEvent({ name: 'alpha.changed', delivery: ['push', 'poll'] })
     const serverExt = new EventsServerExtension(bus)
     const [upstream, peer] = InMemoryTransport.createLinkedPair()
     const serverHandle = serveStdio(
@@ -49,7 +40,7 @@ describe('ClientMcpConnection MCP Events integration', () => {
       { transport: peer, legacy: 'reject' }
     )
 
-    const { events, streamNotifications } = createEvents()
+    const events = createEvents()
     const connection = new ClientMcpConnection(
       { name: 'cherry-test', version: '1.0.0' },
       {
@@ -66,24 +57,38 @@ describe('ClientMcpConnection MCP Events integration', () => {
     })
 
     expect(connection.supportsEvents).toBe(true)
+    const controller = new AbortController()
+    const stalled = vi.spyOn(connection['eventsExtension'], 'list').mockImplementation(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 200))
+      return { events: [] }
+    })
+    const pending = connection.listEvents({ signal: controller.signal, timeoutMs: 1000 })
+    controller.abort()
+    await expect(pending).rejects.toMatchObject({ name: 'AbortError' })
+    await expect(connection.listEvents({ signal: AbortSignal.timeout(1000), timeoutMs: 10 })).rejects.toMatchObject({
+      name: 'TimeoutError'
+    })
+    stalled.mockRestore()
     const listed = await connection.listEvents()
-    expect(listed.map((item) => item.name)).toEqual(['alpha.changed', 'webhook.only'])
+    expect(listed.map((item) => item.name)).toEqual(['alpha.changed'])
 
     const listedWithoutSignal = await connection.listEvents({
       timeoutMs: 5_000
     } as unknown as Parameters<ClientMcpConnection['listEvents']>[0])
-    expect(listedWithoutSignal.map((item) => item.name)).toEqual(['alpha.changed', 'webhook.only'])
+    expect(listedWithoutSignal.map((item) => item.name)).toEqual(['alpha.changed'])
 
     bus.emit('alpha.changed', { file: 'a.ts' }, { eventId: 'ev-1' })
-    const polled = await connection.pollEvents({ name: 'alpha.changed', cursor: '0' })
-    expect(polled.events.map((e) => e.eventId)).toEqual(['ev-1'])
-
-    await connection.openEventStream({ name: 'alpha.changed', cursor: polled.cursor })
+    const poll = await connection.subscribeEvents({ name: 'alpha.changed', delivery: 'poll', cursor: '0' })
+    const first = await poll[Symbol.asyncIterator]().next()
+    expect(first.value.eventId).toBe('ev-1')
+    await poll.cancel()
+    const push = await connection.subscribeEvents({
+      name: 'alpha.changed',
+      delivery: 'push',
+      cursor: first.value.cursor
+    })
     bus.emit('alpha.changed', { file: 'b.ts' }, { eventId: 'ev-2' })
-
-    await vi.waitFor(() =>
-      expect(streamNotifications.some((n) => n.kind === 'event' && n.event.eventId === 'ev-2')).toBe(true)
-    )
-    expect(streamNotifications.some((n) => n.kind === 'active')).toBe(true)
+    expect((await push[Symbol.asyncIterator]().next()).value.eventId).toBe('ev-2')
+    await push.cancel()
   })
 })

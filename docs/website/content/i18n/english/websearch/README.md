@@ -69,7 +69,7 @@ The following services are built in, in two types — **API** and **MCP**:
 | **Bocha** | API | Search | Chinese search API for AI use cases, with real-time web and structured results |
 | **Exa** | API | Search | Neural search designed for AI apps, good at semantic retrieval |
 | **Zhipu** | API | Search | Zhipu GLM Web Search, for web search and real-time information |
-| **Querit** | API | Search | Web retrieval service for AI applications |
+| **Querit** | API | Search · URL fetch | Web retrieval and page-content service for AI applications |
 | **SearXNG** | API | Search | Free, self-hostable metasearch engine |
 | **Firecrawl** | API | Search | Web scraping and search; can convert results to Markdown |
 | **Jina** | API | Search · URL fetch | Jina Reader; also the **default URL fetch provider** |

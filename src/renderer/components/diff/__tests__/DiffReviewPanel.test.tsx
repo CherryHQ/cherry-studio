@@ -94,7 +94,10 @@ function makeTurnBuiltInSource(firstPath = 'src/a.ts'): AgentDiffSourceContribut
     ],
     listFiles: async (_ctx, scopeId) => {
       if (scopeId === 'tool-call:tc-9') {
-        return [{ path: 'src/tool.ts', previousPath: null, kind: 'added', additions: 3, deletions: 0, binary: false }]
+        return [
+          { path: 'tool.ts', previousPath: null, kind: 'modified', additions: 1, deletions: 1, binary: false },
+          { path: 'src/tool.ts', previousPath: null, kind: 'added', additions: 3, deletions: 0, binary: false }
+        ]
       }
       return [
         { path: firstPath, previousPath: null, kind: 'modified', additions: 2, deletions: 1, binary: false },
@@ -661,7 +664,7 @@ describe('DiffReviewPanel', () => {
         active
         scope={baseSessionScope}
         builtInSource={makeTurnBuiltInSource()}
-        targetRequest={{ seq: 2, target: { kind: 'tool-call', toolCallId: 'tc-9', filePath: 'src/tool.ts' } }}
+        targetRequest={{ seq: 2, target: { kind: 'tool-call', toolCallId: 'tc-9', filePath: '/repo/src/tool.ts' } }}
         registry={registry}
       />
     )

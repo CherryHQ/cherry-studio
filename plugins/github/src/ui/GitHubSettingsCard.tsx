@@ -16,12 +16,13 @@ import { PluginErrorCode } from '@cherrystudio/plugin-sdk'
 import {
   type PluginSettingsComponentProps,
   usePluginRpcClient,
-  usePluginTranslation,
-  useWindow
+  usePluginTranslation
 } from '@cherrystudio/plugin-sdk/ui'
 import { Button, Tooltip } from '@cherrystudio/ui'
 
 import type { GhAuthStatus, GitHubRpcContract } from '../server/rpcContract'
+
+const GH_CLI_DOCS_URL = 'https://cli.github.com/'
 
 const TONE = {
   neutral: { band: 'border-border-subtle bg-muted/40', chip: 'border-border-subtle text-muted-foreground' },
@@ -32,7 +33,6 @@ const TONE = {
 
 export function GitHubSettingsCard({ enabled = true, settingsRevision = 0 }: PluginSettingsComponentProps) {
   const { t } = usePluginTranslation()
-  const windowApi = useWindow()
   const client = usePluginRpcClient<GitHubRpcContract>()
   const [loading, setLoading] = useState(enabled)
   const [pluginDisabled, setPluginDisabled] = useState(!enabled)
@@ -132,13 +132,10 @@ export function GitHubSettingsCard({ enabled = true, settingsRevision = 0 }: Plu
         </div>
         <div className="flex shrink-0 items-center gap-1.5">
           <Tooltip title={t('setup.open_docs')} asChild>
-            <Button
-              variant="ghost"
-              size="icon-sm"
-              className="text-muted-foreground hover:text-foreground"
-              aria-label={t('setup.open_docs')}
-              onClick={() => void windowApi?.openExternalUrl('https://cli.github.com/').catch(() => {})}>
-              <ExternalLink className="size-3.5" />
+            <Button asChild variant="ghost" size="icon-sm" className="text-muted-foreground hover:text-foreground">
+              <a href={GH_CLI_DOCS_URL} target="_blank" rel="noopener noreferrer" aria-label={t('setup.open_docs')}>
+                <ExternalLink className="size-3.5" />
+              </a>
             </Button>
           </Tooltip>
           <Button variant="outline" size="sm" disabled={loading || !enabled} onClick={() => void refresh(true)}>

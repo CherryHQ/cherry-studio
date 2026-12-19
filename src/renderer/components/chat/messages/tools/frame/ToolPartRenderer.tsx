@@ -1,6 +1,7 @@
 import React, { Suspense, useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
 
+import { BackgroundShellContext } from '../../blocks/BackgroundShellContext'
 import { agentInlineResultPresentationRegistry } from '../agent/agentInlineResultPresentationRegistry'
 import { MessageAutomationRepl } from '../automation/MessageAutomationRepl'
 import { formatLocalizedGenUiIssues, resolveGenUiStructuralIssues } from '../genUi/genUiIssues'
@@ -12,6 +13,8 @@ import { type ToolApprovalOutcome as ToolApprovalOutcomeValue, type ToolCallView
 import { MessageGenerateImageToolTitle } from '../painting/MessageGenerateImage'
 import { resolveToolRoute } from '../registry/resolveToolRoute'
 import { ToolApprovalOutcome } from '../shared/ToolApprovalOutcome'
+import { ToolIdentity } from '../shared/ToolIdentity'
+import { DeniedToolTarget } from '../ToolHeader'
 import { useToolCallPreview } from '../useToolCallPreview'
 import { MessageWebSearchToolTitle } from '../webSearch/MessageWebSearch'
 import { ToolRowFrame } from './ToolRowFrame'
@@ -90,7 +93,8 @@ const ToolPartRenderer = React.memo(function ToolPartRenderer({ view }: ToolPart
         data-testid="tool-call-denied-row"
         header={
           <div className="flex min-w-0 items-center gap-1.5">
-            <span className="truncate font-medium text-foreground">{view.identity.displayName}</span>
+            <ToolIdentity identity={view.identity} label={view.identity.displayName} />
+            {route.kind === 'agent-tool' && <DeniedToolTarget view={view} />}
             <ToolStatusBadge phase="denied" />
           </div>
         }
@@ -98,14 +102,20 @@ const ToolPartRenderer = React.memo(function ToolPartRenderer({ view }: ToolPart
     )
   }
 
-  if (view.execution.phase === 'aborted' && route.placement !== 'subtask') {
+  // Turn settlement can precede the last task snapshot for a detached shell.
+  const liveShell =
+    view.execution.phase === 'aborted' &&
+    route.kind === 'agent-tool' &&
+    (view.canonical?.kind === 'shell' || view.identity.displayName === 'Bash') &&
+    React.use(BackgroundShellContext).has(view.identity.toolCallId)
+  if (view.execution.phase === 'aborted' && route.placement !== 'subtask' && !liveShell) {
     return (
       <ToolRowFrame
         phase="aborted"
         data-testid="tool-call-aborted-row"
         header={
           <div className="flex min-w-0 items-center gap-1.5">
-            <span className="truncate font-medium text-foreground">{getAbortedDisplayLabel(view)}</span>
+            <ToolIdentity identity={view.identity} label={getAbortedDisplayLabel(view)} />
             <ToolStatusBadge phase="aborted" showLabel />
           </div>
         }

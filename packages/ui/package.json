@@ -209,7 +209,7 @@
     "remark-definition-list": "^2.0.0",
     "remark-github-blockquote-alert": "^2.0.0",
     "remark-mark-highlight": "^0.1.1",
-    "streamdown": "^2.5.0",
+    "streamdown": "^2.8.3",
     "tailwind-merge": "^3.4.0",
     "unified": "^11.0.5",
     "unist-util-visit": "5.0.0",

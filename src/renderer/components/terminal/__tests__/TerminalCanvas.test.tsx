@@ -1,8 +1,11 @@
+import { MockCacheUtils } from '@test-mocks/renderer/CacheService'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { t } from 'i18next'
+import { SWRConfig } from 'swr'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
+import { RightPanelProvider } from '@renderer/components/chat/panes/Shell'
 import type { InputFor } from '@shared/ipc/types'
 import type {
   TerminalBlockSummary,
@@ -16,7 +19,10 @@ import { renderGhosttyCursor } from '../canvasRenderer'
 import { ghosttyKeyForCode, ghosttyKeyForEvent, observeKeyboardLayout } from '../keyCodes'
 import { newTerminalPresentation } from '../terminalBlockLayout'
 import { TerminalCanvas } from '../TerminalCanvas'
+import { TerminalPane } from '../TerminalPane'
+import { TerminalResourcesProvider } from '../TerminalResourcesProvider'
 vi.unmock('@cherrystudio/ui')
+vi.unmock('@data/hooks/useCache')
 
 const resource: TerminalResourceState = {
   id: '11111111-1111-4111-8111-111111111111' as TerminalResourceState['id'],
@@ -143,6 +149,7 @@ beforeEach(() => {
 })
 afterEach(() => {
   cleanup()
+  MockCacheUtils.resetMocks()
   vi.restoreAllMocks()
   globalThis.ResizeObserver = resizeObserver
   Reflect.deleteProperty(HTMLElement.prototype, 'setPointerCapture')
@@ -804,6 +811,162 @@ it('honors explicit creation control when the list mounted the view before the c
   await waitFor(() => expect(area).not.toHaveAttribute('readonly'))
   fireEvent.input(area, { target: { value: 'created' } })
   await waitFor(() => expect(stdin).toBe('created'))
+})
+
+it.each(['zsh', 'powershell'] as const)(
+  'offers a fresh terminal after %s exits and retains the last screen',
+  async (shell) => {
+    const user = userEvent.setup()
+    const request = vi.mocked(window.api.ipcApi.request).getMockImplementation()!
+    current = { ...resource, shell }
+    const sessionId = current.host.conversationId
+    let stale = false
+    vi.mocked(window.api.ipcApi.request).mockImplementation(async (route, payload) => {
+      if (route === 'terminal.list') return { ok: true, data: { resources: [current], truncated: false } }
+      if (route === 'terminal.cleanup.status') return { ok: true, data: { count: 0 } }
+      if (route === 'terminal.create') {
+        current = { ...resource, shell, id: crypto.randomUUID() as TerminalResourceState['id'] }
+        stale = false
+        return { ok: true, data: { kind: 'resource', resource: current } }
+      }
+      if (route === 'terminal.action') {
+        const { action, controlRevision } = payload as InputFor<'terminal.action'>
+        if (controlRevision !== current.controlRevision)
+          return { ok: true, data: { kind: 'rejected', reason: 'stale_control' } }
+        if (action.kind === 'resize')
+          current = { ...current, revision: current.revision + 1, geometryEpoch: (current.geometryEpoch ?? 0) + 1 }
+        if (action.kind === 'take-control') {
+          current = { ...current, controlRevision: current.controlRevision + 1, revision: current.revision + 1 }
+        }
+      }
+      if (route === 'terminal.action' && stale)
+        return { ok: true, data: { kind: 'rejected', reason: 'stale_generation' } }
+      return request(route, payload)
+    })
+    render(
+      <SWRConfig value={{ provider: () => new Map(), dedupingInterval: 0 }}>
+        <RightPanelProvider
+          capabilities={[
+            {
+              component: () => null,
+              resolve: () => ({ id: 'terminal', instanceKey: 'terminal', title: 'Terminal', readiness: 'ready' })
+            }
+          ]}
+          scope={null}
+          defaultPanelId="terminal"
+          defaultOpen>
+          <TerminalResourcesProvider sessionId={sessionId} active>
+            <TerminalPane sessionId={sessionId} active />
+          </TerminalResourcesProvider>
+        </RightPanelProvider>
+      </SWRConfig>
+    )
+    await screen.findByRole('textbox')
+    const area = await input()
+    expect(screen.queryByRole('button', { name: t('terminal.new_terminal') })).not.toBeInTheDocument()
+    if (shell === 'zsh') {
+      stale = true
+      fireEvent.input(area, { target: { value: 'exit' } })
+      expect(await screen.findByRole('alert')).toHaveTextContent(t('terminal.unavailable'))
+    }
+    current = {
+      ...current,
+      revision: current.revision + 1,
+      process: { kind: 'exited', exitCode: 0, signal: null },
+      cleanup: 'confirmed',
+      screenAvailable: true
+    }
+    await waitFor(() => expect(area).toHaveAttribute('readonly'))
+    expect(screen.getByText(t('terminal.ended'))).toBeVisible()
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    expect(screen.queryByText(/stale_generation/)).not.toBeInTheDocument()
+    expect(screen.getByRole('log')).toHaveTextContent('LIVE_OUTPUT')
+    await user.click(screen.getByRole('button', { name: t('terminal.new_terminal') }))
+    await waitFor(() => expect(area).not.toBeInTheDocument())
+    await screen.findByRole('textbox')
+    const next = await input()
+    expect(screen.queryByText(t('terminal.ended'))).not.toBeInTheDocument()
+    fireEvent.input(next, { target: { value: 'fresh' } })
+    await waitFor(() => expect(stdin).toBe('fresh'))
+  }
+)
+
+it('publishes the final full-height screen in a smaller viewport and after reopening without a refresh loop', async () => {
+  controlling = false
+  let notifyResize: (() => void) | undefined
+  let height = 400
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      constructor(private callback: ResizeObserverCallback) {}
+      observe(target: Element) {
+        notifyResize = () =>
+          this.callback([{ target, contentRect: { width: 640, height } } as ResizeObserverEntry], this)
+        notifyResize()
+      }
+      unobserve() {}
+      disconnect() {}
+    }
+  )
+  const request = vi.mocked(window.api.ipcApi.request).getMockImplementation()!
+  let frames = 0
+  vi.mocked(window.api.ipcApi.request).mockImplementation(async (route, payload) => {
+    const result = await request(route, payload)
+    if (
+      route === 'terminal.frame' &&
+      typeof result === 'object' &&
+      result !== null &&
+      'ok' in result &&
+      result.ok &&
+      'data' in result
+    ) {
+      frames++
+      const frame = result.data as TerminalViewFrame
+      frame.sourceOrigin = 0
+      frame.sourceTotal = 20
+      frame.rowIndices = Array.from({ length: 20 }, (_, i) => i)
+      frame.snapshot.dirtyRows = frame.rowIndices
+      frame.snapshot = {
+        ...frame.snapshot,
+        rows: 20,
+        rowData: frame.rowIndices.map((i) => ({
+          text: `${current.cleanup === 'confirmed' ? 'FINAL' : 'RUNNING'}_${i}`,
+          cells: [],
+          isWrapContinuation: false,
+          wrapsToNext: false
+        }))
+      }
+    }
+    return result
+  })
+  const props = { onClose: () => {}, onResource: () => {} }
+  const rendered = render(<TerminalCanvas {...props} resource={current} active />)
+  await waitFor(() => expect(screen.getByRole('log')).toHaveTextContent('RUNNING_19'))
+  current = {
+    ...current,
+    revision: 2,
+    process: { kind: 'exited', exitCode: 0, signal: null },
+    cleanup: 'confirmed',
+    screenAvailable: true
+  }
+  height = 200
+  act(() => notifyResize?.())
+  rendered.rerender(<TerminalCanvas {...props} resource={current} active />)
+  await waitFor(() => expect(screen.getByRole('log')).toHaveTextContent('FINAL_19'))
+  rendered.rerender(<TerminalCanvas {...props} resource={current} active={false} />)
+  rendered.rerender(<TerminalCanvas {...props} resource={current} active />)
+  await waitFor(() => expect(screen.getByRole('log')).toHaveTextContent('FINAL_0'))
+  expect(screen.getByRole('log')).toHaveTextContent('FINAL_19')
+  const before = frames
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 200))
+  })
+  expect(frames - before).toBeLessThan(5)
+  const viewport = screen
+    .getByRole('region', { name: t('terminal.title') })
+    .closest('[data-slot="scroll-area-viewport"]')!
+  fireEvent.scroll(viewport, { target: { scrollTop: 180 } })
+  await waitFor(() => expect(document.querySelector('canvas')?.style.transform).toBe('translateY(-180px)'))
 })
 
 it('keeps rejected input visible after a healthy screen refresh without resubmitting it', async () => {

@@ -209,6 +209,34 @@ describe('translateService.open', () => {
     )
   })
 
+  it.each(['none', 'default'] as const)(
+    'sends the displayed application default for stored %s without rewriting it',
+    (stored) => {
+      MockMainPreferenceServiceUtils.setPreferenceValue('feature.translate.reasoning_effort', stored)
+      MockMainPreferenceServiceUtils.setPreferenceValue('feature.translate.model_id', 'openai::gpt-5-mini')
+      getByKeyMock.mockReturnValue(
+        makeModel({
+          id: 'openai::gpt-5-mini',
+          apiModelId: 'gpt-5-mini',
+          capabilities: [MODEL_CAPABILITY.REASONING],
+          reasoning: {
+            controls: [{ kind: 'effort', values: ['minimal', 'low', 'medium', 'high'] }],
+            selectableEfforts: ['minimal', 'low', 'medium', 'high']
+          }
+        })
+      )
+
+      translateService.open(fakeSender, {
+        streamId: 'translate:application-default',
+        text: 'Hello',
+        targetLangCode: 'en-us'
+      })
+
+      expect(streamPromptMock).toHaveBeenCalledWith(expect.objectContaining({ reasoningEffort: 'low' }))
+      expect(MockMainPreferenceServiceUtils.getPreferenceValue('feature.translate.reasoning_effort')).toBe(stored)
+    }
+  )
+
   it('uses the renderer-supplied streamId, resolves the DTO, and dispatches via streamManager.streamPrompt', async () => {
     const streamId = 'translate:caller-supplied-id'
     const result = translateService.open(fakeSender, {
@@ -347,10 +375,7 @@ describe('translateService.resolveRequestParameters', () => {
     expect(translateService.resolveRequestParameters(model).callOverrides.temperature).toBe(0.3)
   })
 
-  it('keeps temperature when a stored auto reaches a model whose vocabulary cannot offer it', () => {
-    // 'auto' is synthesized per model: a toggle model offers it, a budget model never does.
-    // Carried onto the latter, Main degrades it to 'default' and Anthropic declares no default
-    // mode, so nothing is sent — the temperature must not be spent on that.
+  it('gates sampling against the application default when a stored auto is unsupported', () => {
     enableAll()
     MockMainPreferenceServiceUtils.setPreferenceValue('feature.translate.reasoning_effort', 'auto')
     const model = makeModel({
@@ -360,7 +385,11 @@ describe('translateService.resolveRequestParameters', () => {
       reasoning: { controls: [{ kind: 'budget', min: 1024, max: 8192 }], selectableEfforts: ['low', 'medium', 'high'] }
     })
 
-    expect(translateService.resolveRequestParameters(model).callOverrides.temperature).toBe(0.3)
+    const params = translateService.resolveRequestParameters(model)
+
+    expect(params.reasoningEffort).toBe('medium')
+    expect(params.callOverrides.temperature).toBeUndefined()
+    expect(MockMainPreferenceServiceUtils.getPreferenceValue('feature.translate.reasoning_effort')).toBe('auto')
   })
 
   it('drops temperature when the stored effort resolves to a neighbour the model does declare', () => {

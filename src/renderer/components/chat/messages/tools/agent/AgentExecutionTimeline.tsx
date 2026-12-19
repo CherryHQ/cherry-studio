@@ -1,6 +1,6 @@
 import { use, useDeferredValue, useMemo } from 'react'
 
-import { TO_MARKDOWN_TOOL_NAME } from '@shared/ai/builtinTools'
+import { TO_MARKDOWN_TOOL_NAME, WEB_FETCH_TOOL_NAME } from '@shared/ai/builtinTools'
 import {
   CHERRY_CUSTOM_TOOL_TYPE,
   CHERRY_MCP_SERVER,
@@ -13,7 +13,7 @@ import { SubagentStatusContext } from '../../blocks/SubagentStatusContext'
 import { parsePartialToolInput } from '../model/textBudget'
 import { getToolCallErrorText, getToolCallRawOutput, isToolCallError, type ToolCallView } from '../model/toolCallView'
 import { NavigateToolInline } from '../NavigateTool'
-import { isAskUserQuestionToolName, type ToolOutput } from '../shared/agentToolTypes'
+import { AgentToolsType, isAskUserQuestionToolName, type ToolOutput } from '../shared/agentToolTypes'
 import { StreamingContext, toolPhaseToStatus } from '../shared/GenericTools'
 import { ToolApprovalOutcome } from '../shared/ToolApprovalOutcome'
 import { isSubagentToolCall } from '../toolResponse'
@@ -24,7 +24,9 @@ import { isCherrySessionToolResponse } from './sessionToolResult'
 
 export function AgentExecutionTimeline({ view: originalView }: { view: ToolCallView }) {
   const { wireName, displayName } = originalView.identity
+  const webFetch = displayName === WEB_FETCH_TOOL_NAME || wireName === 'builtin_web_fetch'
   const shouldPreview =
+    webFetch ||
     isAskUserQuestionToolName(wireName) ||
     isAskUserQuestionToolName(displayName) ||
     isSubagentToolCall(originalView) ||
@@ -34,9 +36,15 @@ export function AgentExecutionTimeline({ view: originalView }: { view: ToolCallV
     displayName === 'mcp__assistant__navigate' ||
     isCherrySessionToolResponse(originalView)
 
-  const { view } = useToolCallPreview(originalView, shouldPreview)
+  const { view, deferredOutput } = useToolCallPreview(originalView, shouldPreview)
   const { identity, canonical, execution, input, approval } = view
-  const rawOutput = getToolCallRawOutput(view)
+  const preview = getToolCallRawOutput(view)
+  // The bounded text preview may drop entire pages. The citation skeleton retains their identities.
+  const skeleton = deferredOutput?.skeleton
+  const rawOutput =
+    webFetch && Array.isArray(skeleton) && (!Array.isArray(preview) || skeleton.length > preview.length)
+      ? skeleton
+      : preview
   const isSubagentTool = isSubagentToolCall(view)
   const legacyStatus = toolPhaseToStatus(execution.phase)
   const taskStatus = isSubagentTool ? use(SubagentStatusContext)(identity.toolCallId, legacyStatus) : undefined
@@ -103,7 +111,7 @@ export function AgentExecutionTimeline({ view: originalView }: { view: ToolCallV
       <AgentToolCallCard
         toolCallId={identity.toolCallId}
         toolTaskId={wireName === 'bash' || wireName === 'powershell' ? identity.toolTaskId : undefined}
-        toolName={identity.displayName}
+        toolName={webFetch ? AgentToolsType.WebFetch : identity.displayName}
         input={effectiveInput}
         output={rawOutput as ToolOutput | undefined}
         canonicalTool={canonical}

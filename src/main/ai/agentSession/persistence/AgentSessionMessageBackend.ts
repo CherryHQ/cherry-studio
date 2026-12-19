@@ -52,11 +52,13 @@ export interface AgentSessionMessageBackendOptions {
 
 export class AgentSessionMessageBackend implements PersistenceBackend<'agents-db'> {
   readonly kind = 'agents-db'
+  readonly assistantMessageId: string
   readonly canPersistEmptyTerminal = true
   readonly canPersistEmptySuccessTerminal = true
   readonly afterPersist?: (finalMessage: CherryUIMessage) => Promise<void>
 
   constructor(private readonly opts: AgentSessionMessageBackendOptions) {
+    this.assistantMessageId = opts.assistantMessageId
     this.afterPersist = opts.afterPersist
   }
 
@@ -73,7 +75,7 @@ export class AgentSessionMessageBackend implements PersistenceBackend<'agents-db
       }
     }
     const projection = this.opts.projection?.()
-    const messageId = finalMessage?.id ?? this.opts.assistantMessageId
+    const messageId = this.opts.assistantMessageId
     const partBody = this.opts.partBody?.(messageId) ?? MessagePartBody.fromFreshParts(finalMessage?.parts ?? [])
     const save = (runtimeAnchor?: RuntimeForkAnchor) => {
       const contextId = this.opts.contextId?.()

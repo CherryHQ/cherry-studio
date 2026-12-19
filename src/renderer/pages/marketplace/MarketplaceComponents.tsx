@@ -1,9 +1,12 @@
 import { useVirtualizer } from '@tanstack/react-virtual'
+import { Check, ChevronRight, Download, Loader2 } from 'lucide-react'
 import { type ComponentProps, memo, type MouseEvent, type ReactNode, useEffect, useId, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import {
   Badge,
+  Checkbox,
+  Skeleton,
   Button,
   DialogContent,
   DialogDescription,
@@ -14,26 +17,48 @@ import {
   Spinner,
   ScrollArea
 } from '@cherrystudio/ui'
+import { settingsFlatDividerClassName } from '@renderer/components/settingsLayoutStyles'
+import { SettingDivider } from '@renderer/components/SettingsPrimitives'
 import { cn } from '@renderer/utils/style'
+
+export function MarketplaceFilterBar({ children }: { children: ReactNode }) {
+  return (
+    <div className="flex min-w-0 shrink-0 flex-col">
+      <div className="flex min-h-8 items-center">{children}</div>
+      <SettingDivider className={cn(settingsFlatDividerClassName, 'mt-2 mb-3')} />
+    </div>
+  )
+}
 
 export function MarketplaceCategoryFilter({
   categories,
   category,
   onCategoryChange,
-  categoryLabel
+  categoryLabel,
+  leading,
+  className
 }: {
   categories: string[]
   category: string
   onCategoryChange: (category: string) => void
   categoryLabel: (category: string) => string
+  /** Rendered before the pills, e.g. the source picker that scopes them. */
+  leading?: ReactNode
+  className?: string
 }) {
   const { t } = useTranslation()
   return (
-    <div role="group" className="mb-3 shrink-0 pr-4" aria-label={t('marketplace.categories')}>
+    <div role="group" className={cn('min-w-0 flex-1', className)} aria-label={t('marketplace.categories')}>
       <HorizontalScrollContainer
         gap="4px"
         scrollLeftLabel={t('settings.models.filter.scroll_left')}
         scrollRightLabel={t('settings.models.filter.scroll_right')}>
+        {leading ? (
+          <>
+            {leading}
+            <span aria-hidden className="mx-1.5 h-4 w-px shrink-0 self-center bg-border" />
+          </>
+        ) : null}
         {['', ...categories].map((group) => (
           <Button
             key={group}
@@ -60,7 +85,7 @@ export const MarketplaceCard = memo(function MarketplaceCard({
   children
 }: {
   name: string
-  description: string
+  description: ReactNode
   selectableDescription?: boolean
   icon: ReactNode
   onOpen: (event: MouseEvent<HTMLButtonElement>) => void
@@ -122,6 +147,99 @@ export const MarketplaceCard = memo(function MarketplaceCard({
     </div>
   )
 })
+
+export function SkillMemberRow({
+  name,
+  directory,
+  description,
+  downloads = 0,
+  installed,
+  checked,
+  disabled,
+  onCheck,
+  expanded,
+  onExpand,
+  failure,
+  installing,
+  loading,
+  failed
+}: {
+  name: string
+  directory?: string
+  description?: string | null
+  downloads?: number
+  installed: boolean
+  checked: boolean
+  disabled: boolean
+  onCheck: (value: boolean) => void
+  expanded: boolean
+  onExpand: () => void
+  failure?: string
+  installing?: boolean
+  loading?: boolean
+  failed?: boolean
+}) {
+  const { t, i18n } = useTranslation()
+  return (
+    <div className="rounded-lg hover:bg-accent/50 data-[expanded=true]:bg-background-subtle" data-expanded={expanded}>
+      <div className="flex min-h-10 items-center gap-3 px-2">
+        {installed ? (
+          <Check className="size-4 text-muted-foreground" />
+        ) : (
+          <Checkbox
+            aria-label={directory ? name + ' · ' + directory : name}
+            checked={checked}
+            disabled={disabled}
+            onCheckedChange={(value) => onCheck(value === true)}
+          />
+        )}
+        <button
+          type="button"
+          aria-expanded={expanded}
+          onClick={onExpand}
+          className="flex min-h-10 min-w-0 flex-1 items-center gap-2 rounded-md py-2 text-left focus-visible:ring-2 focus-visible:ring-ring">
+          <span className="min-w-0 flex-1 break-words text-sm">
+            {name}
+            {directory && <span className="block break-all text-xs text-muted-foreground">{directory}</span>}
+            {failure && (
+              <span role="alert" className="block text-xs text-error">
+                {failure}
+              </span>
+            )}
+          </span>
+          <span className="flex items-center gap-1 text-xs text-muted-foreground">
+            {installed ? (
+              t('settings.skills.installed')
+            ) : installing ? (
+              <Loader2 className="size-4 animate-spin" />
+            ) : downloads > 0 ? (
+              <>
+                <Download className="size-3" />
+                {downloads.toLocaleString(i18n.language)}
+              </>
+            ) : null}
+          </span>
+          <ChevronRight aria-hidden className="size-4 shrink-0 text-muted-foreground in-aria-expanded:rotate-90" />
+        </button>
+      </div>
+      {expanded &&
+        (description ? (
+          <p className="pr-6 pb-3 pl-9 text-[13px] leading-5 whitespace-pre-wrap wrap-anywhere text-muted-foreground">
+            {description}
+          </p>
+        ) : loading ? (
+          <div role="status" aria-label={t('common.loading')} className="space-y-2 pr-6 pb-3 pl-9">
+            <Skeleton className="h-3 w-full" />
+            <Skeleton className="h-3 w-2/3" />
+          </div>
+        ) : (
+          !failed && (
+            <p className="pb-3 pl-9 text-xs text-muted-foreground">{t('library.skill_detail.no_description')}</p>
+          )
+        ))}
+    </div>
+  )
+}
 
 export function MarketplaceCardAction({ className, ...props }: ComponentProps<typeof Button>) {
   return (
@@ -288,7 +406,7 @@ export function MarketplaceVirtualSections<T extends { id: string }>({
     <ScrollArea
       viewportProps={{ ref: setElement }}
       className="-mt-[3px] -ml-[3px] min-h-0 flex-1"
-      contentProps={{ className: 'pt-[3px] pr-5 pb-4 pl-[3px]' }}
+      contentProps={{ className: 'pt-[3px] pr-4 pb-4 pl-[3px]' }}
       data-testid="marketplace-virtual-sections">
       {header}
       {virtualRows.length > 0 ? (
@@ -352,6 +470,27 @@ export function MarketplaceVirtualSections<T extends { id: string }>({
         )
       ) : null}
     </ScrollArea>
+  )
+}
+
+export function MarketplaceSkeleton({ count }: { count: number }) {
+  const { t } = useTranslation()
+  return (
+    <div
+      role="status"
+      aria-label={t('common.loading')}
+      className="grid grid-cols-1 gap-x-4 gap-y-2 @[720px]:grid-cols-2">
+      {Array.from({ length: count }, (_, i) => (
+        <div key={i} className="flex h-21 items-center gap-3 rounded-xl border border-border-subtle px-3">
+          <Skeleton className="size-10 rounded-xl" />
+          <div className="flex-1 space-y-2">
+            <Skeleton className="h-3 w-2/5" />
+            <Skeleton className="h-2.5 w-3/5" />
+            <Skeleton className="h-2.5 w-1/4" />
+          </div>
+        </div>
+      ))}
+    </div>
   )
 }
 

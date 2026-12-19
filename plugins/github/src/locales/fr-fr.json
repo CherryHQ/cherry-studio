@@ -433,5 +433,16 @@
   "toast.pr_reopened": "PR #{{number}} rouverte",
   "toast.pull_success": "Branche mise à jour",
   "toast.review_submitted": "Revue envoyée",
-  "toast.sent_to_agent": "Tâche envoyée à l’Agent"
+  "toast.sent_to_agent": "Tâche envoyée à l’Agent",
+  "workspace.source.github_repo.added": "Ajouté",
+  "workspace.source.github_repo.archived": "Archivé",
+  "workspace.source.github_repo.cloned": "Cloné",
+  "workspace.source.github_repo.empty": "Aucun dépôt GitHub trouvé pour ce compte.",
+  "workspace.source.github_repo.empty_search": "Aucun dépôt correspondant.",
+  "workspace.source.github_repo.label": "GitHub",
+  "workspace.source.github_repo.load_more": "Charger plus",
+  "workspace.source.github_repo.private": "Privé",
+  "workspace.source.github_repo.search_placeholder": "Rechercher dans vos dépôts GitHub",
+  "workspace.source.github_repo.select_required": "Sélectionnez d’abord un dépôt GitHub.",
+  "workspace.source.github_repo.truncated_hint": "Affichage des {{count}} dépôts mis à jour le plus récemment."
 }

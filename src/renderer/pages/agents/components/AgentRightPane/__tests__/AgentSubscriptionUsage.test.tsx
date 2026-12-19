@@ -10,6 +10,8 @@ import type { OutputFor } from '@shared/ipc/types'
 
 import { AgentSubscriptionUsage } from '../AgentSubscriptionUsage'
 
+vi.unmock('@cherrystudio/ui')
+
 type SubscriptionUsage = OutputFor<'ai.local_agents.subscription_usage'>
 
 let cache: Cache
@@ -336,4 +338,92 @@ it('clears cached quota on verified unavailable result and preserves it on IPC r
   renderUsage(<AgentSubscriptionUsage agentId="agent-focus-mismatch" />)
   expect(screen.queryByRole('progressbar', { name: 'Focus quota' })).not.toBeInTheDocument()
   expect(screen.getByRole('status')).toHaveTextContent('Unable to load subscription usage')
+})
+
+it('sorts shorter duration windows before weekly windows and displays group count', async () => {
+  vi.spyOn(ipcApi, 'request').mockResolvedValue({
+    status: 'available',
+    readAt: 1,
+    windows: [
+      { id: 'week', groupLabel: 'Gemini', label: 'Weekly Limit', durationMinutes: 10080, usedRatio: 0.07 },
+      { id: 'five-hour', groupLabel: 'Gemini', label: 'Five Hour Limit', durationMinutes: 300, usedRatio: 0.06 },
+      { id: 'claude-5h', groupLabel: 'Claude/GPT', label: 'Five Hour Limit', durationMinutes: 300, usedRatio: 0 }
+    ]
+  })
+
+  renderUsage(<AgentSubscriptionUsage agentId="antigravity" />)
+
+  const bars = await screen.findAllByRole('progressbar')
+  expect(bars.map((bar) => bar.getAttribute('aria-label'))).toEqual([
+    'Gemini · 5 hours',
+    'Gemini · Weekly limit',
+    'Claude/GPT · 5 hours'
+  ])
+  expect(screen.getByText('2')).toBeVisible()
+})
+
+it('shows reset countdown on hover, handles elapsed resets, and refreshes countdown on re-hover', async () => {
+  let now = Date.UTC(2026, 11, 17, 10, 0, 0)
+  vi.spyOn(Date, 'now').mockImplementation(() => now)
+
+  vi.spyOn(ipcApi, 'request').mockResolvedValue({
+    status: 'available',
+    readAt: 1,
+    windows: [
+      {
+        id: '5h',
+        groupLabel: 'Gemini',
+        label: 'Five Hour Limit',
+        durationMinutes: 300,
+        usedRatio: 0.06,
+        resetsAt: now + (2 * 60 + 30) * 60_000
+      },
+      {
+        id: 'week',
+        groupLabel: 'Gemini',
+        label: 'Weekly Limit',
+        durationMinutes: 10080,
+        usedRatio: 0.07,
+        resetsAt: now + (5 * 24 + 3) * 60 * 60_000
+      },
+      {
+        id: 'elapsed',
+        groupLabel: 'Claude/GPT',
+        label: 'Five Hour Limit',
+        durationMinutes: 300,
+        usedRatio: 0.5,
+        resetsAt: now - 1000
+      }
+    ]
+  })
+
+  const user = userEvent.setup()
+  renderUsage(<AgentSubscriptionUsage agentId="antigravity" />)
+
+  const fiveHourBar = await screen.findByRole('progressbar', { name: 'Gemini · 5 hours' })
+  const weeklyBar = screen.getByRole('progressbar', { name: 'Gemini · Weekly limit' })
+  const elapsedBar = screen.getByRole('progressbar', { name: 'Claude/GPT · 5 hours' })
+
+  await user.hover(fiveHourBar)
+  await vi.waitFor(() => expect(screen.getByRole('tooltip')).toHaveTextContent('Resets in 2h 30m'))
+
+  now += 15 * 60_000
+  await user.unhover(fiveHourBar)
+  await user.hover(fiveHourBar)
+  await vi.waitFor(() => expect(screen.getByRole('tooltip')).toHaveTextContent('Resets in 2h 15m'))
+
+  await user.unhover(fiveHourBar)
+  await user.hover(weeklyBar)
+  await vi.waitFor(() => expect(screen.getByRole('tooltip')).toHaveTextContent('Resets in 5d 2h'))
+
+  await user.unhover(weeklyBar)
+  await user.hover(elapsedBar)
+  await vi.waitFor(() => expect(screen.getByRole('tooltip')).toHaveTextContent('Resetting soon'))
+
+  await act(async () => {
+    await i18n.changeLanguage('zh-CN')
+  })
+  await user.unhover(elapsedBar)
+  await user.hover(fiveHourBar)
+  await vi.waitFor(() => expect(screen.getByRole('tooltip')).toHaveTextContent('2小时15分钟后重置'))
 })

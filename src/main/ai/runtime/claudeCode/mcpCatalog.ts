@@ -15,6 +15,7 @@ import {
   type LinkedChannelSnapshot,
   type McpServerSnapshotMap
 } from '@main/ai/runtime/agentMcpServers'
+import { resolveMcpConnector } from '@shared/ai/tools/mcpConnector'
 import { toCamelCase } from '@shared/ai/tools/mcpToolName'
 import type { AgentEntity } from '@shared/data/api/schemas/agents'
 import { type AgentSessionEntity, getSessionWorkingDirectory } from '@shared/data/api/schemas/agentSessions'
@@ -79,7 +80,9 @@ function addMcpToolMetadataAliases(
   server: McpServer,
   tool: McpTool
 ): void {
+  const connector = resolveMcpConnector(server)
   const metadata: McpToolDisplayMetadata = {
+    ...(connector && { connector }),
     type: 'mcp',
     serverId: server.id,
     serverName: server.name,

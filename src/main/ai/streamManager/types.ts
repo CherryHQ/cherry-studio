@@ -62,6 +62,8 @@ export interface StreamDoneResult extends TerminalOutcome {
   isTopicDone?: boolean
   timings?: TransportTimings
   runtimeTiming?: MessageRuntimeTiming
+  /** Populated by PersistenceListener when a seemingly successful turn had no renderable output. */
+  downgradedError?: { error: SerializedError; failure: ExecutionFailure }
 }
 
 export interface StreamPausedResult extends TerminalOutcome {

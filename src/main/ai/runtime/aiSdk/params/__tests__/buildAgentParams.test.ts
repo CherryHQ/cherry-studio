@@ -267,6 +267,109 @@ describe('buildAgentParams provider resolution', () => {
     }
   })
 
+  describe('Command Code outbound requests', () => {
+    const header = 'CommandCode-Session-Id'
+    beforeEach(() => {
+      const key = vi
+        .spyOn(providerService, 'resolveApiKey')
+        .mockReturnValue({ value: 'test-key', apiKeySelection: { attribution: 'unknown' } })
+      return () => key.mockRestore()
+    })
+    async function send(
+      id: string,
+      endpoint: EndpointType = ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+      extraHeaders: Record<string, string> = {},
+      headers?: Record<string, string | undefined>,
+      providerId = 'commandcode'
+    ) {
+      const { resolveProviderAiSdkConfig } =
+        await vi.importActual<typeof ProviderConfigModule>('../../../../provider/config')
+      resolveProviderAiSdkConfigMock.mockImplementationOnce(resolveProviderAiSdkConfig)
+      const preset = providerRegistryService.getProviderPreset('commandcode', ['endpointConfigs'])
+      const provider = makeProvider({
+        id: providerId,
+        defaultChatEndpoint: endpoint,
+        endpointConfigs: preset.endpointConfigs ?? undefined,
+        settings: { extraHeaders }
+      })
+      const built = await buildAgentParams({
+        provider,
+        model: makeModel({
+          id: createUniqueModelId(providerId, 'test'),
+          providerId,
+          apiModelId: 'test',
+          endpointTypes: [endpoint]
+        }),
+        signal: undefined,
+        request: { conversation: { id, topicId: id }, requestOptions: { headers } }
+      })
+      const fetch = vi.fn<typeof globalThis.fetch>().mockRejectedValue(new Error('request captured'))
+      const model = await resolveLanguageModel<AppProviderSettingsMap>(
+        built.sdkConfig.providerId,
+        { ...built.sdkConfig.providerSettings, fetch },
+        built.sdkConfig.modelId,
+        built.plugins
+      )
+      await expect(
+        generateText({ model, prompt: 'Hi', headers: built.options.headers, maxRetries: 0 })
+      ).rejects.toThrow('request captured')
+      expect(fetch).toHaveBeenCalledTimes(1)
+      const [url, init] = fetch.mock.calls[0]
+      expect(init?.method).toBe('POST')
+      return { url: String(url), headers: new Headers(init?.headers) }
+    }
+
+    it.each([
+      [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS, 'chat/completions'],
+      [ENDPOINT_TYPE.OPENAI_RESPONSES, 'responses'],
+      [ENDPOINT_TYPE.ANTHROPIC_MESSAGES, 'messages']
+    ] as const)('uses the topic across requests to %s', async (endpoint, path) => {
+      for (const id of ['topic-1', 'topic-1', 'topic-2']) {
+        const sent = await send(id, endpoint)
+        expect(sent.url).toBe('https://api.commandcode.ai/provider/v1/' + path)
+        expect(sent.headers.get(header)).toBe(id)
+      }
+    })
+
+    it.each(['会话', 'a'.repeat(257), 'bad\nid'])(
+      'maps invalid session %s to a stable printable identifier',
+      async (id) => {
+        const value = (await send(id)).headers.get(header)
+        expect(value).toMatch(/^[!-~]{1,256}$/)
+        expect((await send(id)).headers.get(header)).toBe(value)
+        expect((await send(id + '2')).headers.get(header)).not.toBe(value)
+      }
+    )
+
+    it('uses a fresh printable session when no identifier is available', async () => {
+      const first = (await send('  ')).headers.get(header)
+      expect(first).toMatch(/^[!-~]{1,256}$/)
+      expect((await send('  ')).headers.get(header)).not.toBe(first)
+    })
+
+    it.each([
+      { extra: 'custom', caller: undefined, expected: 'custom' },
+      { extra: '', caller: 'caller', expected: 'caller' },
+      { extra: '', caller: undefined, expected: 'topic' },
+      { extra: '  ', caller: undefined, expected: 'topic' }
+    ])('preserves overrides and skips empty defaults for $expected ($extra)', async ({ extra, caller, expected }) => {
+      const sent = await send(
+        'topic',
+        undefined,
+        { [header]: extra },
+        { 'COMMANDCODE-SESSION-ID': caller, 'X-Other': 'kept' }
+      )
+      expect(sent.headers.get(header)).toBe(expected)
+      expect(sent.headers.get('X-Other')).toBe('kept')
+    })
+
+    it('leaves unrelated compatible providers alone even on the same host', async () => {
+      const sent = await send('topic', undefined, { 'X-Other': 'kept' }, undefined, 'custom')
+      expect(sent.headers.has(header)).toBe(false)
+      expect(sent.headers.get('X-Other')).toBe('kept')
+    })
+  })
+
   it('fills the conversation header a provider declares from the request conversation', async () => {
     resolveProviderAiSdkConfigMock.mockResolvedValue({
       config: { providerId: 'openai-compatible', providerSettings: {}, conversationHeader: 'x-opencode-session' },
@@ -296,6 +399,13 @@ describe('buildAgentParams provider resolution', () => {
   })
 
   it.each([
+    {
+      scenario: 'Command Code repair',
+      sessionHeader: 'CommandCode-Session-Id',
+      content: ['{"query":"fixed"}'],
+      attempts: 1,
+      repaired: true
+    },
     { scenario: 'valid on first response', content: ['{"query":"fixed"}'], attempts: 1, repaired: true },
     {
       scenario: 'caller session override',
@@ -332,14 +442,23 @@ describe('buildAgentParams provider resolution', () => {
     }
   ])(
     'repairs tool arguments on the same model and session when $scenario',
-    async ({ callerHeaders, content, maxRetries, finishReason = 'stop', attempts, repaired: valid }) => {
+    async ({
+      sessionHeader = 'x-opencode-session',
+      callerHeaders,
+      content,
+      maxRetries,
+      finishReason = 'stop',
+      attempts,
+      repaired: valid
+    }) => {
+      const providerId = sessionHeader === 'CommandCode-Session-Id' ? 'commandcode' : 'opencode'
       const outgoing: Headers[] = []
       resolveProviderAiSdkConfigMock.mockResolvedValue({
         config: {
           providerId: 'openai-compatible',
-          conversationHeader: 'x-opencode-session',
+          conversationHeader: sessionHeader,
           providerSettings: {
-            name: 'opencode',
+            name: providerId,
             baseURL: 'https://provider.test/v1',
             fetch: async (_input: RequestInfo | URL, init?: RequestInit) => {
               const responseContent = content[outgoing.length]
@@ -361,8 +480,8 @@ describe('buildAgentParams provider resolution', () => {
       const { options } = await buildAgentParams({
         request: { conversation: CONVERSATION, requestOptions: { headers: callerHeaders, maxRetries } },
         signal: undefined,
-        provider: makeProvider({ id: 'opencode' }),
-        model: makeModel({ id: 'opencode::glm-5', providerId: 'opencode', apiModelId: 'glm-5' })
+        provider: makeProvider({ id: providerId }),
+        model: makeModel({ id: createUniqueModelId(providerId, 'glm-5'), providerId, apiModelId: 'glm-5' })
       })
       const repaired = await options.repairToolCall!({
         system: undefined,
@@ -380,7 +499,7 @@ describe('buildAgentParams provider resolution', () => {
       else expect(repaired).toBeNull()
       expect(outgoing).toHaveLength(attempts)
       for (const headers of outgoing) {
-        expect(headers.get('x-opencode-session')).toBe(callerHeaders ? 'caller-session' : CONVERSATION.id)
+        expect(headers.get(sessionHeader)).toBe(callerHeaders ? 'caller-session' : CONVERSATION.id)
       }
     }
   )
@@ -1113,11 +1232,103 @@ describe('buildAgentParams provider resolution', () => {
     }
   )
 
+  describe('vLLM Chat without automatic tool choice support', () => {
+    const message = '"auto" tool choice requires --enable-auto-tool-choice and --tool-call-parser to be set'
+    const endpointType = ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS
+    const provider = makeProvider({ id: 'local', defaultChatEndpoint: endpointType })
+    const model = makeModel({
+      id: 'local::qwen',
+      providerId: provider.id,
+      apiModelId: 'qwen',
+      capabilities: [MODEL_CAPABILITY.FUNCTION_CALL]
+    })
+    const tools = Object.fromEntries(
+      ['automation_repl', 'automation_repl_reset', FS_READ_TOOL_NAME, 'render_ui'].map((name) => [
+        name,
+        { inputSchema: z.object({}) }
+      ])
+    )
+
+    function createChat() {
+      const bodies: Record<string, unknown>[] = []
+      const baseURL = 'https://local.test/v1'
+      const fetch: typeof globalThis.fetch = async (_input, init) => {
+        const body = JSON.parse(String(init?.body))
+        bodies.push(body)
+        if (body.tools || body.tool_choice === 'auto') return Response.json({ error: { message } }, { status: 400 })
+        return Response.json({
+          choices: [{ index: 0, message: { role: 'assistant', content: 'OK' }, finish_reason: 'stop' }]
+        })
+      }
+      resolveProviderAiSdkConfigMock.mockImplementation(async () => ({
+        config: { providerId: 'openai-compatible', providerSettings: { baseURL, fetch } },
+        credentialReceipt: { attribution: 'unknown' }
+      }))
+
+      async function send(selected: Model) {
+        const {
+          sdkConfig,
+          options,
+          endpointType,
+          tools: activeTools
+        } = await buildAgentParams({
+          request: { conversation: CONVERSATION, callOverrides: { tools } },
+          signal: undefined,
+          provider,
+          model: selected
+        })
+        const sdk = createOpenAICompatible({ name: provider.id, baseURL, fetch: sdkConfig.providerSettings.fetch })
+        const wrap = createRetryableWrap({
+          fallbacks: [],
+          retryPolicy: { enabled: false, maxAttempts: 3, backoffEnabled: false, fallbackModelIds: [] },
+          requestRepairRetries: 3,
+          primaryToolChoice: { endpointType, model: selected }
+        })!
+        return generateText({
+          model: wrap(sdk.chatModel(sdkConfig.modelId)),
+          prompt: 'hello',
+          tools: activeTools,
+          providerOptions: options.providerOptions,
+          toolChoice: options.toolChoice,
+          maxRetries: 0
+        })
+      }
+      return { bodies, send }
+    }
+
+    it('keeps explicit auto with tools and succeeds after disabling Tool without editing custom parameters', async () => {
+      const { bodies, send } = createChat()
+      const configured = {
+        ...model,
+        customParameters: [{ name: 'tool_choice', type: 'string' as const, value: 'auto' }]
+      }
+      await expect(send(configured)).rejects.toMatchObject({ statusCode: 400, message })
+      expect(bodies).toHaveLength(1)
+      expect(bodies[0].tools).toHaveLength(4)
+      expect(bodies[0].tool_choice).toBe('auto')
+
+      await expect(send({ ...configured, capabilities: [] })).resolves.toMatchObject({ text: 'OK' })
+      expect(bodies).toHaveLength(2)
+      expect(bodies[1]).not.toHaveProperty('tools')
+      expect(bodies[1]).not.toHaveProperty('tool_choice')
+      expect(configured.customParameters).toEqual([{ name: 'tool_choice', type: 'string', value: 'auto' }])
+    })
+
+    it('retries once without the four ambient tools when no custom choice or tools are configured', async () => {
+      const { bodies, send } = createChat()
+      await expect(send(model)).resolves.toMatchObject({ text: 'OK' })
+      expect(bodies).toHaveLength(2)
+      expect(bodies[0].tools).toHaveLength(4)
+      expect(bodies[0]).not.toHaveProperty('tool_choice')
+      expect(bodies[1]).not.toHaveProperty('tools')
+      expect(bodies[1]).not.toHaveProperty('tool_choice')
+    })
+  })
+
   it('preserves model custom parameters while keeping one Chat output budget on the wire', async () => {
     const firstCustomParameters = [
       { name: 'max_completion_tokens', type: 'json' as const, value: '8192' },
       { name: 'reasoning_effort', type: 'json' as const, value: '"high"' },
-      { name: 'tool_choice', type: 'json' as const, value: '"auto"' },
       { name: 'enable_search', type: 'json' as const, value: 'true' },
       {
         name: 'chat_template_kwargs',

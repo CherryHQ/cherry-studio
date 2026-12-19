@@ -234,7 +234,13 @@ describe('cherry-tools builtin tools', () => {
     expect(searchKeywords).toHaveBeenCalledWith({ keywords: ['hello'] }, { signal: expect.any(AbortSignal) })
     expect(result.isError).toBeFalsy()
     expect(JSON.parse(textOf(result))).toEqual([
-      { id: expect.stringMatching(/^[0-9a-f]{8}-1$/), title: 'A', url: 'https://a.com', content: 'about A' }
+      {
+        id: expect.stringMatching(/^[0-9a-f]{8}-1$/),
+        webProviderId: 'tavily',
+        title: 'A',
+        url: 'https://a.com',
+        content: 'about A'
+      }
     ])
   })
 

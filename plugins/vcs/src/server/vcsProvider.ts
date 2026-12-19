@@ -109,11 +109,24 @@ async function listRemotes(git: Git, cwd: string, signal?: AbortSignal): Promise
 
   const remotes: VcsRemoteInfo[] = []
   for (const name of ordered) {
-    const url = await git
-      .run(['remote', 'get-url', name], { cwd, signal })
-      .then((out) => out.trim())
-      .catch(() => '')
-    if (url) remotes.push({ name, url })
+    const [resolvedUrl, rawUrl] = await Promise.all([
+      git
+        .run(['remote', 'get-url', name], { cwd, signal })
+        .then((out) => out.trim())
+        .catch(() => ''),
+      git
+        .run(['config', '--local', '--get', `remote.${name}.url`], { cwd, signal })
+        .then((out) => out.trim())
+        .catch(() => '')
+    ])
+    const effectiveUrl = resolvedUrl || rawUrl
+    if (effectiveUrl) {
+      remotes.push({
+        name,
+        url: effectiveUrl,
+        ...(rawUrl && rawUrl !== effectiveUrl ? { configuredUrl: rawUrl } : {})
+      })
+    }
   }
   return remotes
 }

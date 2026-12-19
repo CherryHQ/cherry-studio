@@ -1,8 +1,18 @@
 import { type CallOptions, defineEvent, defineProvider } from '@cherrystudio/plugin-sdk'
 
+export {
+  type CloneProgressStream,
+  type CloneProgressUpdate,
+  createCloneProgressStream,
+  parseCloneProgressPercent,
+  sanitizeCloneLogLine
+} from './cloneProgress'
+
 export interface VcsRemoteInfo {
   readonly name: string
   readonly url: string
+  /** Unexpanded repository-local `remote.<name>.url` when it differs from `url` (e.g. under `insteadOf`). */
+  readonly configuredUrl?: string
 }
 
 export interface VcsRepository {

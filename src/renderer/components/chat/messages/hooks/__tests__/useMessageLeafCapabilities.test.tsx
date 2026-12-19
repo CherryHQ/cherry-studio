@@ -1,6 +1,7 @@
 import { renderHook } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { ipcApi } from '@renderer/ipc'
 import { type AbsoluteFilePath, FILE_TYPE } from '@shared/types/file'
 
 import { useMessageLeafCapabilities } from '../useMessageLeafCapabilities'
@@ -61,6 +62,30 @@ describe('useMessageLeafCapabilities', () => {
         }
       })
     )
+  })
+
+  it('only delivers numeric MCP progress for the subscribed call and topic', () => {
+    const listeners = new Set<(data: unknown) => void>()
+    const subscription = vi.spyOn(ipcApi, 'on').mockImplementation((event, callback) => {
+      if (event === 'mcp.tool.call_progress') listeners.add(callback)
+      return () => listeners.delete(callback)
+    })
+    try {
+      const { result } = renderHook(() => useMessageLeafCapabilities({ partsByMessageId: {} }))
+      const progress = vi.fn()
+      const unsubscribe = result.current.subscribeToolProgress?.('call_0', progress, 'topic-A')
+      for (const listener of listeners) {
+        listener({ callId: 'call_0', topicId: 'topic-B', progress: 0.2 })
+        listener({ callId: 'call_1', topicId: 'topic-A', progress: 0.3 })
+        listener({ callId: 'call_0', topicId: 'topic-A', progress: -1 })
+        listener({ callId: 'call_0', topicId: 'topic-A', progress: 0.5 })
+        listener({ callId: 'call_0', progress: 0.8 })
+      }
+      expect(progress.mock.calls).toEqual([[0.5], [0.8]])
+      unsubscribe?.()
+    } finally {
+      subscription.mockRestore()
+    }
   })
 
   it('hands the attachment handle to safeOpen untouched', async () => {

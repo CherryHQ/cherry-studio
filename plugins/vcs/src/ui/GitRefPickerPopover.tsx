@@ -43,7 +43,7 @@ export function GitRefPickerPopover({
   triggerText,
   triggerTestId,
   side,
-  triggerClassName = 'h-7 max-w-64 gap-1.5 rounded-md px-2 text-xs text-muted-foreground hover:text-foreground',
+  triggerClassName = 'h-6.5 max-w-64 gap-1.5 rounded-md px-1.5 text-xs font-normal text-muted-foreground hover:bg-background/70 hover:text-foreground',
   disabled,
   loadInitialBranch = true,
   renderFooter,

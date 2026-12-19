@@ -1,11 +1,10 @@
-import { Check, ChevronRight, Circle, CircleStop, Loader2, TriangleAlert } from 'lucide-react'
+import { ChevronRight, Users } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 
 import type { CanonicalToolCall } from '@cherrystudio/agent-runtime/tools'
 import { Button, Tooltip } from '@cherrystudio/ui'
 import { cn } from '@renderer/utils/style'
 
-import { PlaceholderShimmerText } from '../../blocks/PlaceholderShimmerText'
 import { useOptionalIsAgentToolFlowActive } from '../../MessageListProvider'
 import type { ToolInput } from '../shared/agentToolTypes'
 import type { ToolStatus } from '../shared/GenericTools'
@@ -44,7 +43,6 @@ export function SubagentTaskRow({
   const stopped = status === 'cancelled'
   const failed = hasError || status === 'error'
   const working = !failed && !stopped && (running || status === 'pending')
-  const Icon = failed ? TriangleAlert : working ? Loader2 : status === 'done' ? Check : stopped ? CircleStop : Circle
   const label = canonicalTool?.turnEnded
     ? t('local_agents.tool_result_unknown')
     : failed
@@ -64,24 +62,12 @@ export function SubagentTaskRow({
         aria-pressed={isSelected}
         onClick={onOpenFlow}
         className={cn(
-          'h-8 w-full justify-start gap-2 rounded-md px-2 text-sm font-normal',
+          'h-8 w-full justify-start gap-1.5 rounded-md pr-2 pl-0 text-[13px] font-normal',
           (working || stopped) && 'text-muted-foreground',
           isSelected && 'bg-accent'
         )}>
-        <span
-          className={cn(
-            'flex shrink-0 items-center',
-            failed ? 'text-error' : status === 'done' ? 'text-success' : 'text-muted-foreground'
-          )}>
-          <Icon aria-hidden="true" className={cn('size-3.5', working && 'motion-safe:animate-spin')} />
-        </span>
-        {working ? (
-          <PlaceholderShimmerText className="min-w-0 flex-1 truncate text-left text-muted-foreground">
-            {title}
-          </PlaceholderShimmerText>
-        ) : (
-          <span className="min-w-0 flex-1 truncate text-left">{title}</span>
-        )}
+        <Users aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
+        <span className={cn('min-w-0 flex-1 truncate text-left', working && 'text-muted-foreground')}>{title}</span>
         {requestedModel && (
           <span className="max-w-[55%] truncate text-xs text-muted-foreground" title={requestedModel}>
             {t('message.tools.subagent.requestedModel', { model: requestedModel })}

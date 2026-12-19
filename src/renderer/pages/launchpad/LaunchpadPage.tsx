@@ -111,22 +111,72 @@ function LaunchpadTile({
 }) {
   const { labelRef, isOverflowing, remeasure } = useLabelOverflow(text)
   const [contextMenuOpen, setContextMenuOpen] = useState(false)
+  const [restoredTooltipOpen, setRestoredTooltipOpen] = useState(false)
+  const buttonRef = useRef<HTMLButtonElement | null>(null)
+  const wasSuppressedRef = useRef(Boolean(suppressTooltip))
+  const lastInputPointerRef = useRef(false)
+  const setButtonRef = useCallback(
+    (button: HTMLButtonElement | null) => {
+      buttonRef.current = button
+      dragHandleRef?.(button)
+    },
+    [dragHandleRef]
+  )
   const canShowTooltip = isOverflowing && !suppressTooltip && !contextMenuOpen
+
+  // Dropping or canceling keeps focus on the handle, so Radix receives no new focus event.
+  useEffect(() => {
+    const wasSuppressed = wasSuppressedRef.current
+    wasSuppressedRef.current = Boolean(suppressTooltip)
+    if (!canShowTooltip) {
+      setRestoredTooltipOpen(false)
+    } else if (wasSuppressed && !lastInputPointerRef.current) {
+      const button = buttonRef.current
+      if (button && document.activeElement === button && button.matches(':focus-visible')) {
+        setRestoredTooltipOpen(true)
+      }
+    }
+  }, [canShowTooltip, suppressTooltip])
+
+  // Activity can hide the page without blurring the handle.
+  useEffect(() => {
+    if (!restoredTooltipOpen) return
+    return () => setRestoredTooltipOpen(false)
+  }, [restoredTooltipOpen])
 
   // Toggling isDisabled would remount the button and interrupt focus, menus or dragging.
   return (
-    <Tooltip content={text} placement="top" delay={300} fullWidthTrigger isOpen={canShowTooltip ? undefined : false}>
+    <Tooltip
+      content={text}
+      placement="top"
+      delay={300}
+      fullWidthTrigger
+      isOpen={canShowTooltip ? restoredTooltipOpen || undefined : false}
+      onOpenChange={(open) => {
+        if (!open) setRestoredTooltipOpen(false)
+      }}>
       <CommandContextMenu
         location="resource.context"
         target={{ resourceId }}
         contributions={menuItems}
         onOpenChange={setContextMenuOpen}>
         <button
-          ref={dragHandleRef}
+          ref={setButtonRef}
           type="button"
           data-dnd-row-control={draggable ? '' : undefined}
           onPointerEnter={remeasure}
+          onPointerDown={() => {
+            lastInputPointerRef.current = true
+          }}
+          onKeyDownCapture={(event) => {
+            // The drag sensor stops Space before it can bubble to React.
+            if (!suppressTooltip && event.code === 'Space') lastInputPointerRef.current = false
+          }}
           onFocus={remeasure}
+          onBlur={() => {
+            lastInputPointerRef.current = false
+            setRestoredTooltipOpen(false)
+          }}
           onClick={onClick}
           className="group flex w-full min-w-0 cursor-pointer flex-col items-center gap-2 rounded-2xl px-1 py-2 text-center outline-none motion-safe:transition-transform motion-safe:duration-200 motion-safe:hover:scale-105 motion-safe:active:scale-95">
           <span className="relative flex size-14 items-center justify-center">

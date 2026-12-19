@@ -75,6 +75,21 @@ describe('image file preview plugin', () => {
     }
   )
 
+  it.each([
+    ['small.svg', 800, 500],
+    ['small.png', 160, 100]
+  ] as const)('fits the Blob URL for %s using the file MIME type', async (fileName, width, height) => {
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 800, 600))
+    render(<FilePreview filePath={fileName} />)
+    const image = await screen.findByAltText(fileName)
+    Object.defineProperties(image, { naturalWidth: { value: 160 }, naturalHeight: { value: 100 } })
+    fireEvent.load(image)
+    expect(image).toBeVisible()
+    const scale = Number(image.style.transform.match(/scale\(([^)]+)\)/)?.[1])
+    expect(parseFloat(image.style.width) * scale).toBeCloseTo(width)
+    expect(parseFloat(image.style.height) * scale).toBeCloseTo(height)
+  })
+
   it('shows loading feedback until the image loads', async () => {
     render(<FilePreview filePath={'/tmp/photos/example.webp'} />)
 

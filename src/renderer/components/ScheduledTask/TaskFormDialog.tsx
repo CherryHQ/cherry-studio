@@ -1,4 +1,4 @@
-import { Bot, ChevronDown, CircleSlash, Folder } from 'lucide-react'
+import { Bot, ChevronDown, CircleSlash } from 'lucide-react'
 import {
   type ComponentType,
   type FC,
@@ -49,6 +49,7 @@ import { DiscardChangesDialog } from '@renderer/components/DiscardChangesDialog'
 import PromptEditorField from '@renderer/components/PromptEditorField'
 import { PromptPolishActions } from '@renderer/components/resourceCatalog/dialogs/components/PromptPolishActions'
 import type { AgentSelectorSingleIdProps } from '@renderer/components/resourceCatalog/selectors'
+import { WorkspaceIcon } from '@renderer/components/resourceCatalog/WorkspaceIcon'
 import { WorkspaceSelector } from '@renderer/components/resourceCatalog/WorkspaceSelector'
 import { useDataChange, useQuery } from '@renderer/data/hooks/useDataApi'
 import { useChannels } from '@renderer/hooks/agent/useChannels'
@@ -584,9 +585,11 @@ export const TaskFormDialog: FC<TaskFormDialogProps> = (props) => {
   const boundToConversation = reuseSession && reuseSessionId !== null
   const isSystemWorkspace = workspaceId === null
   const selectedAgent = agents.find((agent) => agent.id === agentId)
+  const selectedWorkspace =
+    !isSystemWorkspace && workspaceId ? workspaces?.find((workspace) => workspace.id === workspaceId) : undefined
   const workspaceLabel = isSystemWorkspace
     ? t('agent.session.workspace_selector.no_project')
-    : (workspaces?.find((workspace) => workspace.id === workspaceId)?.name ?? workspaceId)
+    : (selectedWorkspace?.name ?? workspaceId)
   const trigger = useMemo(() => formStateToTrigger(schedule), [schedule])
   const unchangedExistingSchedule =
     props.task !== undefined &&
@@ -777,7 +780,11 @@ export const TaskFormDialog: FC<TaskFormDialogProps> = (props) => {
                       size="sm"
                       disabled={saving || boundToConversation}
                       aria-label={t('agent.session.display.workdir')}>
-                      {isSystemWorkspace ? <CircleSlash size={14} /> : <Folder size={14} />}
+                      {isSystemWorkspace ? (
+                        <CircleSlash size={14} />
+                      ) : (
+                        <WorkspaceIcon icon={selectedWorkspace?.icon} size={14} />
+                      )}
                       <span>{workspaceLabel}</span>
                       <ChevronDown size={14} />
                     </Button>

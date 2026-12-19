@@ -149,7 +149,7 @@ describe('McpServerService', () => {
       expect(mcpServerService.list({}).total).toBe(3)
     })
 
-    it('rejects a trailing duplicate in a large same-name batch regardless of record key order', () => {
+    it('collapses a trailing duplicate in a large same-name batch regardless of record key order', () => {
       const env = { A: '1', B: '2' }
       const batch = Array.from({ length: 500 }, (_, i) => ({
         ...server,
@@ -165,11 +165,11 @@ describe('McpServerService', () => {
         headers: reversed,
         configSample: { env: reversed, args: [], command: 'node' }
       }
-      expect(() => mcpServerService.importMany([...batch, duplicate])).toThrow(
+      expect(mcpServerService.importMany([...batch, duplicate])).toMatchObject(batch)
+      expect(() => mcpServerService.importMany([duplicate])).toThrow(
         expect.objectContaining({ code: ErrorCode.CONFLICT })
       )
-      expect(mcpServerService.list({}).total).toBe(0)
-      expect(mcpServerService.importMany(batch)).toHaveLength(500)
+      expect(mcpServerService.list({}).total).toBe(500)
     })
 
     it('distinguishes the winning Windows PATH alias within a batch', () => {
@@ -240,15 +240,51 @@ describe('McpServerService', () => {
       expect(mcpServerService.list({})).toEqual(before)
     })
 
-    it('reports each duplicate name once and writes nothing for repeats within a batch', () => {
-      const other = { ...remote, name: 'other' }
-      expect(() => mcpServerService.importMany([server, server, server, other, other])).toThrow(
+    const kling = {
+      name: '@cherry/kling',
+      type: 'streamableHttp' as const,
+      baseUrl: 'https://example.test/kling',
+      installSource: 'manual' as const,
+      isActive: false,
+      isTrusted: false
+    }
+    const control = { ...kling, name: 'control', baseUrl: 'https://example.test/control' }
+    const backup = [kling, { ...kling }, control]
+
+    it('restores one copy of each exported configuration and rejects a second import without changing rows', () => {
+      expect(mcpServerService.importMany(backup)).toMatchObject([kling, control])
+      const before = mcpServerService.list({})
+      expect(before.total).toBe(2)
+      expect(before.items).toEqual(
+        expect.arrayContaining([expect.objectContaining(kling), expect.objectContaining(control)])
+      )
+      expect(() => mcpServerService.importMany(backup)).toThrow(
         expect.objectContaining({
           code: ErrorCode.CONFLICT,
-          details: expect.objectContaining({ identifiers: [server.name, other.name] })
+          message: 'MCP server already exists: @cherry/kling, control',
+          details: expect.objectContaining({ identifiers: [kling.name, control.name] })
         })
       )
-      expect(mcpServerService.list({}).total).toBe(0)
+      expect(mcpServerService.list({})).toEqual(before)
+    })
+
+    it('reports only installed conflicts and writes nothing even with repeats in the file', () => {
+      mcpServerService.importMany([control])
+      const before = mcpServerService.list({})
+      expect(() => mcpServerService.importMany(backup)).toThrow(
+        expect.objectContaining({
+          code: ErrorCode.CONFLICT,
+          details: expect.objectContaining({ identifiers: [control.name] })
+        })
+      )
+      expect(mcpServerService.list({})).toEqual(before)
+    })
+
+    it('keeps the first copy when every entry has the same configuration', () => {
+      const first = { ...kling, installedAt: 100 }
+      const created = mcpServerService.importMany([first, { ...kling, installedAt: 200 }])
+      expect(created).toMatchObject([first])
+      expect(mcpServerService.list({}).items).toEqual(created)
     })
   })
 

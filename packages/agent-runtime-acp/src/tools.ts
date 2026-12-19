@@ -370,6 +370,7 @@ export function mapAcpContentBlocks(
           blocks.push({
             type: 'diff',
             path: item.path,
+            ...(item.oldText == null && { changeKind: 'added' as const }),
             ...(item.oldText !== undefined && { oldText: item.oldText }),
             newText: item.newText
           })
@@ -498,6 +499,7 @@ export function projectAcpSameFileDiffFallback(
   if (only.oldText == null) {
     return {
       kind: 'write',
+      created: true,
       ...common,
       ...(targetPath && { filePath: targetPath }),
       content: only.newText,
@@ -617,6 +619,7 @@ export function projectAcpToolCall(tool: AcpToolCallState, output?: unknown): Ca
       if (only.oldText == null) {
         return {
           kind: 'write',
+          created: true,
           ...common,
           filePath: only.path,
           content: only.newText,

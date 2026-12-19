@@ -23,4 +23,46 @@ describe('TerminalCapture', () => {
     expect(Buffer.from(capture.read(5, 8).data).toString()).toBe('fg')
     expect(() => capture.read(8, 1)).toThrow('cursor')
   })
+
+  it('preserves per-byte stdout/stderr provenance across >4,096 alternating runs and wrap-around truncation', () => {
+    const capture = new TerminalCapture(64)
+    capture.append(Buffer.from('first'), 'stdout')
+    expect(capture.readSourceRun(0, 64)).toMatchObject({
+      start: 0,
+      next: 5,
+      source: 'stdout',
+      truncated: false
+    })
+
+    // Wrap around a non-multiple-of-4 ring boundary with mixed stdout/stderr bytes.
+    const small = new TerminalCapture(17)
+    small.append(Buffer.from('aaaa'), 'stdout')
+    small.append(Buffer.from('bbbbb'), 'stderr')
+    small.append(Buffer.from('cccccccccccc'), 'stdout') // total 21 -> retains [4, 21)
+
+    const r1 = small.readSourceRun(0, 64)
+    expect(r1).toMatchObject({ start: 4, next: 9, truncated: true, source: 'stderr' })
+    expect(Buffer.from(r1.data).toString()).toBe('bbbbb')
+
+    const r2 = small.readSourceRun(r1.next, 64)
+    expect(r2).toMatchObject({ start: 9, next: 21, truncated: false, source: 'stdout' })
+    expect(Buffer.from(r2.data).toString()).toBe('cccccccccccc')
+
+    // >4,096 alternating 1-byte runs within capacity remain individually tagged.
+    const wide = new TerminalCapture(16_384)
+    for (let i = 0; i < 4200; i++) {
+      wide.append(Buffer.from([65 + (i % 26)]), i % 2 === 0 ? 'stdout' : 'stderr')
+    }
+    let cursor = 0
+    let count = 0
+    while (cursor < wide.cursor) {
+      const run = wide.readSourceRun(cursor, 60 * 1024)
+      expect(run.data.length).toBe(1)
+      expect(run.source).toBe(count % 2 === 0 ? 'stdout' : 'stderr')
+      expect(run.truncated).toBe(false)
+      cursor = run.next
+      count++
+    }
+    expect(count).toBe(4200)
+  })
 })

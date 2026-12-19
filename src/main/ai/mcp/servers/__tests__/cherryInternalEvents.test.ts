@@ -14,7 +14,6 @@ import { TerminalService } from '@main/services/terminal/TerminalService'
 import { ClientMcpConnection } from '../../connections/ClientMcpConnection'
 import type { McpConnectionEvents } from '../../connections/McpConnection'
 import { internalEventRegistry } from '../../events/internalEventRegistry'
-import type { McpEventStreamNotification } from '../../extensions/events'
 import { createCherryEventsServer } from '../cherryInternalEvents'
 
 declare module '@main/ai/mcp/events/internalEventRegistry' {
@@ -28,7 +27,6 @@ describe('cherry-events inverted SEP-3415 registry & provider integration', () =
   const cleanups: Array<() => Promise<void> | void> = []
 
   async function connectInternalServer() {
-    const notifications: McpEventStreamNotification[] = []
     const eventsChanged = vi.fn()
     const events: McpConnectionEvents = {
       toolsChanged: vi.fn(),
@@ -37,7 +35,6 @@ describe('cherry-events inverted SEP-3415 registry & provider integration', () =
       resourceUpdated: vi.fn(),
       taskUpdated: vi.fn(),
       eventsChanged,
-      eventStreamNotification: (n) => notifications.push(n),
       log: vi.fn()
     }
 
@@ -59,7 +56,7 @@ describe('cherry-events inverted SEP-3415 registry & provider integration', () =
       await connection.close()
       await serverHandle.close()
     })
-    return { connection, notifications, eventsChanged }
+    return { connection, eventsChanged }
   }
 
   afterEach(async () => {
@@ -70,32 +67,24 @@ describe('cherry-events inverted SEP-3415 registry & provider integration', () =
   })
 
   it('supports dynamic push event registration, notifications/events/list_changed, and disposal', async () => {
-    const { connection, notifications, eventsChanged } = await connectInternalServer()
+    const { connection, eventsChanged } = await connectInternalServer()
     expect(await connection.listEvents()).toEqual([])
 
     const publisher = internalEventRegistry.registerEvent({
       name: 'test.dynamic',
       title: 'Dynamic Test Event',
       delivery: ['push', 'poll'],
-      defaultPollIntervalMs: 1_000,
-      heartbeatMs: 30_000
+      defaultPollIntervalMs: 1_000
     })
     cleanups.push(() => publisher.dispose())
 
     await vi.waitFor(() => expect(eventsChanged).toHaveBeenCalledTimes(1))
     expect((await connection.listEvents()).map((d) => d.name)).toEqual(['test.dynamic'])
 
-    await connection.openEventStream({ name: 'test.dynamic' })
+    const stream = await connection.subscribeEvents({ name: 'test.dynamic', delivery: 'push' })
     publisher.emit({ message: 'hello' })
-
-    await vi.waitFor(() =>
-      expect(notifications.some((n) => n.kind === 'event' && n.event.name === 'test.dynamic')).toBe(true)
-    )
-    // Cursorless poll starts at the current high-watermark without replaying buffered history.
-    const cursorless = await connection.pollEvents({ name: 'test.dynamic' })
-    expect(cursorless.events).toEqual([])
-    const polled = await connection.pollEvents({ name: 'test.dynamic', cursor: '0' })
-    expect(polled.events.at(-1)?.data).toEqual({ message: 'hello' })
+    expect((await stream[Symbol.asyncIterator]().next()).value.data).toEqual({ message: 'hello' })
+    await stream.cancel()
 
     publisher.dispose()
     await vi.waitFor(() => expect(eventsChanged).toHaveBeenCalledTimes(2))
@@ -103,7 +92,7 @@ describe('cherry-events inverted SEP-3415 registry & provider integration', () =
   })
 
   it('validates arguments, activates on demand, isolates streams, and disposes demand-driven sources', async () => {
-    const { connection, notifications } = await connectInternalServer()
+    const { connection } = await connectInternalServer()
 
     let activations = 0
     let disposals = 0
@@ -112,8 +101,7 @@ describe('cherry-events inverted SEP-3415 registry & provider integration', () =
     const sourceDisp = internalEventRegistry.registerEventSource(
       {
         name: 'test.scoped',
-        delivery: ['push'],
-        heartbeatMs: 30_000
+        delivery: ['push']
       },
       {
         validateArguments: (args) => {
@@ -140,21 +128,21 @@ describe('cherry-events inverted SEP-3415 registry & provider integration', () =
     expect(activations).toBe(0)
 
     // Invalid arguments must fail cleanly at stream open time.
-    await expect(connection.openEventStream({ name: 'test.scoped', arguments: {} })).rejects.toThrow(
+    await expect(connection.subscribeEvents({ name: 'test.scoped', arguments: {} })).rejects.toThrow(
       /channel is required/
     )
     expect(activations).toBe(0)
 
-    const streamA = await connection.openEventStream({ name: 'test.scoped', arguments: { channel: 'alpha' } })
-    const streamB = await connection.openEventStream({ name: 'test.scoped', arguments: { channel: 'beta' } })
+    const streamA = await connection.subscribeEvents({ name: 'test.scoped', arguments: { channel: 'alpha' } })
+    const streamB = await connection.subscribeEvents({ name: 'test.scoped', arguments: { channel: 'beta' } })
     expect(activations).toBe(2)
 
     activeEmitters.get('alpha')?.({ channel: 'alpha', text: 'for-a' })
-    await vi.waitFor(() =>
-      expect(notifications.some((n) => n.kind === 'event' && n.streamId === streamA.streamId)).toBe(true)
-    )
-    expect(notifications.some((n) => n.kind === 'event' && n.streamId === streamB.streamId)).toBe(false)
-
+    activeEmitters.get('beta')?.({ channel: 'beta', text: 'for-b' })
+    expect((await streamA[Symbol.asyncIterator]().next()).value.data.text).toBe('for-a')
+    expect((await streamB[Symbol.asyncIterator]().next()).value.data.text).toBe('for-b')
+    await streamA.cancel()
+    await streamB.cancel()
     sourceDisp.dispose()
     expect(disposals).toBe(2)
   })
@@ -171,36 +159,26 @@ describe('cherry-events inverted SEP-3415 registry & provider integration', () =
       MockApplicationUtils.resetServices()
     })
 
-    const { connection, notifications } = await connectInternalServer()
+    const { connection } = await connectInternalServer()
     expect((await connection.listEvents()).map((d) => d.name)).toContain('workspace.file_changed')
 
     await expect(
-      connection.openEventStream({ name: 'workspace.file_changed', arguments: { path: 'relative/path' } })
+      connection.subscribeEvents({ name: 'workspace.file_changed', arguments: { path: 'relative/path' } })
     ).rejects.toThrow()
 
     const watchDir = await realpath(await mkdtemp(path.join(tmpdir(), 'cherry-mcp-watch-')))
     cleanups.push(() => rm(watchDir, { recursive: true, force: true }))
 
-    await connection.openEventStream({ name: 'workspace.file_changed', arguments: { path: watchDir } })
+    const watch = await connection.subscribeEvents({ name: 'workspace.file_changed', arguments: { path: watchDir } })
 
     // Give watcherWorker time to boot before writing once so awaitWriteFinish is not starved.
     await new Promise((resolve) => setTimeout(resolve, 400))
     const targetFile = path.join(watchDir, 'signal.txt')
     await writeFile(targetFile, 'hello-1')
 
-    await vi.waitFor(
-      () => {
-        const hit = notifications.some(
-          (n) =>
-            n.kind === 'event' &&
-            n.event.name === 'workspace.file_changed' &&
-            String((n.event.data as { path?: string } | undefined)?.path ?? '').includes('signal.txt')
-        )
-        expect(hit).toBe(true)
-      },
-      { timeout: 6_000 }
-    )
-
+    const event = await watch[Symbol.asyncIterator]().next()
+    expect(event.value.data.path).toContain('signal.txt')
+    await watch.cancel()
     await fileService._doStop()
     expect((await connection.listEvents()).map((d) => d.name)).not.toContain('workspace.file_changed')
   })
@@ -217,17 +195,17 @@ describe('cherry-events inverted SEP-3415 registry & provider integration', () =
       MockApplicationUtils.resetServices()
     })
 
-    const { connection, notifications } = await connectInternalServer()
+    const { connection } = await connectInternalServer()
     const names = (await connection.listEvents()).map((d) => d.name)
     expect(names).toContain('terminal.exited')
     expect(names).toContain('terminal.output_matched')
 
-    await expect(connection.openEventStream({ name: 'terminal.output_matched', arguments: {} })).rejects.toThrow()
+    await expect(connection.subscribeEvents({ name: 'terminal.output_matched', arguments: {} })).rejects.toThrow()
     await expect(
-      connection.openEventStream({ name: 'terminal.output_matched', arguments: { pattern: '[' } })
+      connection.subscribeEvents({ name: 'terminal.output_matched', arguments: { pattern: '[' } })
     ).rejects.toThrow()
 
-    const stream = await connection.openEventStream({
+    const stream = await connection.subscribeEvents({
       name: 'terminal.output_matched',
       arguments: { pattern: '^ERROR:', resourceId: 'res-1' }
     })
@@ -242,20 +220,15 @@ describe('cherry-events inverted SEP-3415 registry & provider integration', () =
     )
     terminalService.processTerminalOutputForMatchers('res-2', 'conv-1', Buffer.from('ERROR: ignored\n'), 'stdout')
 
-    await vi.waitFor(() =>
-      expect(notifications.some((n) => n.kind === 'event' && n.streamId === stream.streamId)).toBe(true)
-    )
-    const matchedEvents = notifications.filter((n) => n.kind === 'event' && n.streamId === stream.streamId)
-    expect(matchedEvents).toHaveLength(1)
-    if (matchedEvents[0]?.kind === 'event') {
-      expect(matchedEvents[0].event.data).toEqual({
-        resourceId: 'res-1',
-        conversationId: 'conv-1',
-        pattern: '^ERROR:',
-        line: 'ERROR: disk full',
-        source: 'stdout'
-      })
-    }
+    const matched = await stream[Symbol.asyncIterator]().next()
+    expect(matched.value.data).toEqual({
+      resourceId: 'res-1',
+      conversationId: 'conv-1',
+      pattern: '^ERROR:',
+      line: 'ERROR: disk full',
+      source: 'stdout'
+    })
+    await stream.cancel()
 
     await terminalService._doStop()
     const afterStopNames = (await connection.listEvents()).map((d) => d.name)

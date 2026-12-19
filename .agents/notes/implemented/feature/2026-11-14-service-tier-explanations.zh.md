@@ -17,14 +17,16 @@ Status: implemented
 
 ## Decision
 
-1. **通俗的层级文案。** 每个层级在渲染进程语言目录的 `agent.speed.service_tier.<tier>.description` 下携带一句简短描述。文案由 Cherry 自行撰写，不引用服务商的营销术语。每条描述用一句话说明实际的取舍，并指出它影响的维度（速度、费用、优先级或容量）。
-2. **服务商术语保持独立。** 注册表的 `wire.values` 映射以只供展示的 `values` 映射形式投影到渲染进程模型的 `requestControls.serviceTier` 上（`ProviderRegistryService.projectServiceTierControl` 与 `ModelService`）。服务商特有的名称（例如 OpenAI 的 `priority`）仅在区块级“详情”开关展开后，以“服务商值”的次要行显示，绝不作为主标签。
-3. **由注册表决定可选项。** 可选层级仅来自当前端点的 `requestControls.serviceTier.options`。唯一例外是不受支持的已保存层级：保留其单选项，但禁用且不可选择，并显示决策第 4 项中的说明。其他未声明的层级不会列出。
-4. **不受支持的选择直接禁用，而非强制替换。** 当保存的层级不在当前模型的选项中时，该单选项被禁用并附上说明（“此模型不可用；正在使用 Standard”），说明中写明生效的层级。读取时不改写已保存的值；`resolveSupportedServiceTier` 仍是提交路径的强制收敛逻辑，保持不变。
-5. **保存值与生效值保持可见。** 两者不同时，触发按钮和弹窗同时显示二者，形式为 `已保存 → 生效`。
-6. **安全默认值。** 默认值仍为 `standard`。本次变更没有把任何层级设为新的默认值。
+[推理滑块修复](../bug-fix/2026-12-17-reasoning-slider.md)替代了此前展开描述和详情开关的展示方式。回退契约继续生效。
 
-超出范围：发送前的费用确认步骤、新增服务商层级（包括把 `flex` 作为新值）、以及请求管线的改动。请求管线已经会使用生效的层级。
+1. **简短层级标签。** Standard、Auto、Fast 和 Flex 显示在紧凑下拉列表中，不附加通用说明段落。
+2. **服务商术语保持独立。** 可选的 `requestControls.serviceTier.values` 投影仍为展示元数据；控件不展示 wire 参数值或详情开关。
+3. **由注册表决定可选项。** 可选层级仅来自当前端点的 `requestControls.serviceTier.options`。不受支持的已保存层级仍然可见，但被禁用。
+4. **说明不受支持的选择。** 禁用选项可见地显示 `已保存 → 生效`。关联的屏幕阅读器说明解释回退，不依赖原生 tooltip。读取选择不会改写它。
+5. **保存值与生效值保持可见。** 两者不同时，外层触发按钮和下拉触发按钮均显示 `已保存 → 生效`。受支持的选择只显示名称。
+6. **安全默认值。** 默认值仍为 `standard`；请求映射与提交时的收敛逻辑不变。
+
+超出范围：费用确认步骤、新增服务商层级和请求管线改动。
 
 ## Alternatives considered
 
@@ -35,14 +37,10 @@ Status: implemented
 
 ## Consequences
 
-弹窗中的服务层级行现在在每个标签下方渲染一行描述，因此该区块比以前更高。`Model.requestControls.serviceTier` 新增了只供展示的可选 `values` 映射；wire 的 `delivery` 细节仍不进入渲染进程。弹窗单选组的值改为保存的选择而非强制收敛后的值，因此已保存但不受支持的层级会显示为选中且禁用，直到用户改选受支持的层级。Composer 中提交时的收敛逻辑未改动，请求仍发送生效层级。描述是通用的取舍说明，服务商行为变化后可能过时；每条只指明维度，不给数字。对已保存的值禁用单选项，可能让在其他模型上设置过层级的用户感到意外；说明中写明回退结果，使变化可见而非静默。全部 17 个语言目录都携带新键；`pnpm i18n:check` 会在合并前拒绝残留的占位符。
+下拉列表保持紧凑。选中值是已保存的选择，请求则通过 `resolveSupportedServiceTier` 获取生效层级。不受支持的已保存选择保持选中且禁用，直到用户改选受支持的选项。保存值与生效值之间的箭头和无障碍说明让回退可见，不恢复冗长描述或提供商参数读数。
 
 ## Verification
 
-- AC1 — 已运行 `pnpm i18n:sync`，全部 17 个语言目录都携带翻译后的 `agent.speed.service_tier.<tier>.description`；没有残留 `[to be translated]` 占位符。
-- AC2 — 每条描述说明其主要取舍，并指名速度、费用、优先级或容量之一；主标签仍是 `agent.speed.service_tier.<tier>` 中的共享层级名称。
-- AC3 — `src/renderer/components/__tests__/ModelSpeedControl.ui.test.tsx`：只有已声明的层级渲染为可选单选项；不受支持的已保存层级只出现一次且禁用；未声明层级的情况下，渲染结果恰好是已声明选项加上已保存层级。
-- AC4 — `ModelSpeedControl.ui.test.tsx`：在 `standard/fast/flex` 端点上保存的 `auto` 渲染为禁用，附带说明并写明生效层级，且单选组的值保持为已保存的 `auto`（已保存的值未被改写）。
-- AC5 — `ModelSpeedControl.ui.test.tsx`：两者不同时，触发按钮显示 `已保存 → 生效`；弹窗每次渲染都从 props 推导二者，关闭后重新打开显示相同的值。
-- AC6 — `ModelSpeedControl.ui.test.tsx`：对没有服务层级控件的模型，`resolveSupportedServiceTier` 返回 `standard`。
-- AC7 — `ModelSpeedControl.ui.test.tsx` 与 `src/main/data/services/__tests__/ProviderRegistryService.test.ts`：投影暴露 `values` 而不暴露 `wire`；服务商术语仅在展开“详情”后渲染；单选主标签保持共享层级名称。
+- Regression — `src/renderer/components/__tests__/ModelSpeedControl.ui.test.tsx` 验证只有已声明层级可以选择，不受支持的已保存层级只出现一次且禁用，选择不会被改写。
+- Regression — 同组测试验证两个触发按钮中的保存值到生效值文案、禁用选项的无障碍说明，以及改选受支持选项。
+- Regression — 没有服务档位控件的模型仍由 `resolveSupportedServiceTier` 回退为 Standard。提供商 wire 映射未改变。

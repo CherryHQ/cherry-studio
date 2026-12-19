@@ -20,7 +20,9 @@ interface UseSmoothStreamOptions {
 }
 
 export const DEFAULT_STREAM_SPEED = 110
-const DRAIN_MS = 300
+const TAIL_FRAME_GRAPHEMES = 32
+const BURST_FRAMES = 16
+const CATCH_UP_SECONDS = 0.3
 
 function createQueue(text: string) {
   return {
@@ -35,7 +37,6 @@ function createQueue(text: string) {
     credit: 0,
     rate: 0,
     last: 0,
-    deadline: 0,
     done: false
   }
 }
@@ -56,15 +57,16 @@ export function useSmoothStream(options: UseSmoothStreamOptions) {
     }
     const dt = Math.min(100, elapsed) / 1000
     q.last = now
-    const target = Math.max(speed * 0.4, q.backlog / 0.4)
-    q.rate += (target - q.rate) * Math.min(1, dt * 5)
     if (q.done) {
-      const remaining = q.deadline - now
-      q.credit =
-        remaining <= 16
-          ? q.backlog
-          : q.credit + Math.max(q.rate * dt, ((q.backlog - q.credit) * elapsed) / (remaining + elapsed))
-    } else q.credit += q.rate * dt
+      // Keep the live rate. Limit the effect of a delayed frame while allowing large snapshots to catch up.
+      q.rate = Math.max(q.rate, speed, q.backlog / CATCH_UP_SECONDS)
+      const frameBudget = Math.max(TAIL_FRAME_GRAPHEMES, q.backlog / BURST_FRAMES)
+      q.credit += Math.min(q.rate * dt, frameBudget)
+    } else {
+      const target = Math.max(speed * 0.4, q.backlog / 0.4)
+      q.rate += (target - q.rate) * Math.min(1, dt * 5)
+      q.credit += q.rate * dt
+    }
     let end = q.shown.length
     while (q.head < q.chunks.length) {
       const next = q.chunks[q.head]
@@ -143,7 +145,6 @@ export function useSmoothStream(options: UseSmoothStreamOptions) {
         q.chunks.push(chunk)
         q.backlog += chunk.size
       }
-      if (done && !q.done) q.deadline = performance.now() + DRAIN_MS
       q.done = done
       if (!q.backlog && !q.rest) setPending(false)
       if (q.backlog) {

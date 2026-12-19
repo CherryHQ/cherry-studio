@@ -16,6 +16,8 @@ The host owns [shared diff rendering](../architecture/2026-12-15-host-diff-surfa
 
 ## Proposal
 
+The [official plugin proposal](../architecture/2026-12-18-official-plugin-platform.md) changes GitHub distribution and makes automated review associations durable. Git remains built in. The domain and worktree safety rules below continue to apply.
+
 ### 1. Package layout, process boundaries, and IPC transport
 
 First-party built-in plugins live in physically isolated workspace packages under `plugins/*` (added to `pnpm-workspace.yaml`, mirroring VS Code's `extensions/*`) with **zero `@main/*` or `@renderer/*` imports**. Do **not** create a separate kitchen-sink `packages/ui-slots` package; Command, Menu, and QuickPanel stay in their existing `src/renderer/` owners.
