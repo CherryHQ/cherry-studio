@@ -320,7 +320,14 @@ call to its request, target, revision, policy and selected files. An
 invalid destination or attachment returns a tool error without opening
 an approval card. Creating an isolated Git checkout still follows the
 configured approval policy. Its preview includes the destination,
-instructions and selected files.
+instructions and selected files. A batch cannot request a new checkout.
+Main verifies each target when its item is admitted. Relinking a session
+invalidates its previous reference, including within a pending batch.
+
+For a current upload, the coordinator can pass its handle to `read_file`.
+This grants no directory access. When a tool needs approval and Main
+cannot present a verifiable preview, the call returns a blocking reason
+without displaying a denial-only card.
 
 Pi applies the worker's own tool policy. When a tool needs a decision,
 the original PA conversation shows the agent, work title and operation.

@@ -58,7 +58,10 @@ Opening a project overview reads work by `workspaceId` without allocating a
 coordinator. It reads plans only when the project returned by `GET /pa/scopes`
 has `schedulingEnabled: true`.
 
-A `workRef` opens a read-only preview. The card's continuation identifies the
+A `workRef` opens work details. The preview keeps the transcript read-only.
+An eligible private worker exposes its next model through the
+[work model endpoint](./agent-session-runtime.md#project-configuration).
+The card's continuation identifies the
 conversation that can accept the next input. Main rechecks the reference,
 project and revision at submission. A stale or mismatched link shows that the
 work is unavailable. Existing linked chats still open normally. Managed session

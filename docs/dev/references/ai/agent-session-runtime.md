@@ -236,8 +236,17 @@ project list after the write commits.
 fixed coordinator. Missing or mismatched bindings are reported for repair.
 An unbound paused or archived project cannot start a coordinator. Each
 coordinator has a separate history and uses the same built-in role instructions.
-A new project coordinator takes the current global model when available.
-Subsequent model changes are local to that coordinator.
+The global and project coordinators share the model preference
+`feature.personal_assistant.model_id`. Creating a project leaves the
+coordinator model selection unchanged.
+
+`GET /pa/works/:id/model` distinguishes the configured model from the model
+recorded for the work's reply, when available. For a directly assigned private
+Pi Durable worker, `PUT /pa/works/:id/model` can change the session override
+for subsequent turns. Main checks the work revision, model version, project
+access and model availability. The change leaves the Agent's default and
+the recorded reply intact. A project delegation, its child workers and
+linked ordinary sessions are read-only through this endpoint.
 
 A project selection in the global composer stays with that input. A Steer
 can carry another selection. The original project reference and revision
@@ -591,6 +600,21 @@ slot available. A transfer to another linked session in the same workspace
 requires the exact current revision, the new grant and its original branch.
 It sends only the selected new instructions.
 
+`dispatch_work` and `coordinate_project` accept a single assignment or
+an `items` array. Use a single call for a new worktree. Main admits each
+batch item independently. After a partial failure, keep accepted items
+and correct only failed or missing ones. If acceptance is uncertain,
+check the original items with `list_work` before retrying. Use
+`group.items` only when the user requested a joint delivery.
+
+Outside scheduled runs, Pi Durable can end a single-input turn through
+native `terminate` when every tool in the round dispatched work successfully
+and every declared joint item has been accepted. Failure, missing items,
+multiple inputs or a mix of tools leave the turn open for further processing.
+Acceptance alone never wakes the sender. The worker or project continues
+independently, and its receipt can wake the requester later. Ending the
+dispatch turn leaves both completion and public delivery outstanding.
+
 Revisions retain the original branch, executor, workspace and environment.
 Linking an existing conversation records the user's selected anchor and a
 revocable grant. That conversation stays available through its usual entry.
@@ -601,7 +625,11 @@ neither unattended approval nor access to notification channels.
 Internal routing does not prompt the user. When the worker needs a tool
 decision, Main follows the current delivery and its parent assignment
 back to the initiating PA conversation. The worker owns the pending call
-while the coordinator can finish or accept other input. See
+while the coordinator can finish or accept other input. The work card and
+`list_work` show `blocked` with `awaiting_approval` for the current work and
+its parent assignment. The blocker exposes no tool arguments. When the
+last live request is answered or withdrawn, both views return to the
+underlying delivery state. See
 [Personal Assistant approvals](./tool-approval.md#personal-assistant-approvals).
 
 Cancellation settles a queued request once. A running request needs a matching,
@@ -629,7 +657,7 @@ An unqualified `reply` requires one unambiguous target. If the turn can
 both replay an earlier final and report on an open assignment, select
 the open assignment by its current `list_work` reference. Retry an
 earlier final with its original reference in that turn. A progress notice leaves
-`deliveryInReplyTo` empty and keeps the original deadline. Only the final
+`deliveryInReplyTo` empty and keeps the original review time. Only the final
 notice references the start there. The final outcome and its delivery
 commit together. An identical retry returns that delivery, while a
 conflicting final or a late progress update fails. Public answers still
@@ -646,6 +674,9 @@ a child receipt still awaits delivery. The tool returns
 `CHILD_WORK_PENDING`. The coordinator can report progress and yield.
 It can settle the assignment while handling the last receipt. A failed
 worker with a verified receipt can contribute to a partial report.
+A final `partial` reply can return files from verified successful children.
+The requester can publish those files while the card still indicates
+that the overall result needs review.
 Missing or unverified evidence prevents a successful final and returns
 `CHILD_RESULT_UNVERIFIED`. Explicit requester cancellation has its own
 path that also stops the outstanding work.
@@ -665,17 +696,23 @@ instruction or an older active decision that crossed the pause boundary
 requires review. Other eligible inputs on the branch can still run.
 
 After native recovery and on the existing delivery sweep, Main reconciles
-open project assignments. A pending worker or unread receipt explains
-the wait even if another child's receipt failed. Once no child can
-progress, missing evidence calls for review. If the evidence is intact
-and a successful start still has no final, the owner can receive one
-review notice on the original branch. An unanswered review, lost
-evidence or the 24-hour deadline marks the assignment for review.
-The public work card and `list_work` expose the same blocker.
-Progress cannot extend this deadline. Recovery never resubmits a consumed
-start. A pending assignment protects its source, target and branch anchors
-during archive, reassignment, deletion and editing. The lifecycle owner
-checks before teardown and the database checks again before mutation.
+open project assignments. A pending worker or unread receipt keeps an
+assignment open even when its initial turn failed or was interrupted,
+or another child's receipt failed. A confirmed routing failure before
+the project started, with no reply or downstream work, produces one
+failed final receipt for the requester. An unknown outcome or lost
+evidence requires review. If a successful start has no final and all
+child results are accounted for, the owner can receive one review
+notice on the original branch. An unanswered review marks the assignment
+for manual review. Recovery never resubmits a consumed start.
+
+The 24-hour checkpoint leaves the original public assignment eligible
+to continue, including after a long project pause. It still limits
+reporting from another assignment's turn and the lifetime of private
+scheduled assignments. A pending assignment protects its source, target
+and branch anchors during archive, reassignment, deletion and editing.
+The lifecycle owner checks before teardown and the database checks again
+before mutation.
 
 ### Work locations and edits
 
