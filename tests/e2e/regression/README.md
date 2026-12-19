@@ -188,3 +188,4 @@ A passing implemented flow does not cover capabilities absent from the current p
 | MP-115 | Backup archive creation and backup-manager visibility | Native notification delivery |
 | MP-144 | Queue, steer, edited queue targets and exclusion of conflicting shortcuts | A warning after attempting to select a conflicting shortcut; those choices are absent |
 | MP-150 | Files RTF formatting, encoding, validation, preview switching, links and restart; Chat attachment transport | Ordinary Chat RTF side panel, a 360px side panel, and Shift-JIS/Big5 fixtures |
+| MP-170 | Memory page in the Agent configuration, four files, unreadable-file error, explicit save, draft guards on Back and close, copy, refresh, open folder, view-only event log, 1 MB slices, external-change conflict and missing-file creation | A More menu, a dedicated Create file button, and a tab strip on the configuration sub-pages; those controls are absent |

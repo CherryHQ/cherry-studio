@@ -760,6 +760,27 @@ export const REGRESSION_CASES = [
     tasks: ['knowledge', 'daily-20261211'],
     phase: 'knowledge',
     capabilities: ['desktopAutomation']
+  },
+  {
+    id: 'MP-124',
+    title: 'Conversation links open in the built-in browser',
+    tasks: ['browser', 'daily-1218', 'daily-20261218'],
+    phase: 'browser',
+    capabilities: []
+  },
+  {
+    id: 'MP-170',
+    title: 'Agent memory viewer and editor (explicit save, draft protection, conflicts)',
+    tasks: ['agents', 'daily-1218', 'daily-20261218'],
+    phase: 'agentRuntimes',
+    capabilities: ['desktopAutomation']
+  },
+  {
+    id: 'MP-160',
+    title: 'Delete a branch from Branch Management',
+    tasks: ['chat-core', 'daily-1218', 'daily-20261218'],
+    phase: 'chatCore',
+    capabilities: []
   }
 ] as const
 
