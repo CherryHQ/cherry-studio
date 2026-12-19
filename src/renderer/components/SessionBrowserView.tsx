@@ -234,6 +234,7 @@ function ActiveSessionBrowserView({
       initialUrl={resource.url}
       pageTitle={resource.title}
       historyEnabled={resource.securityProfile === WebviewSecurityProfile.AgentBrowser}
+      permissionsEnabled={resource.securityProfile === WebviewSecurityProfile.AgentBrowser}
       onNavigate={(url) => browserRuntime.navigate(sessionId, pageId, url)}
       isWebviewReady={resource.ready}
       isHostActive={isHostActive}
