@@ -20,7 +20,12 @@ vi.mock('react-i18next', () => ({
 }))
 
 vi.mock('@cherrystudio/ui', () => ({
-  EmptyState: ({ title }: { title: string }) => <div>{title}</div>,
+  EmptyState: ({ title, description }: { title: string; description?: string }) => (
+    <div>
+      <div>{title}</div>
+      {description && <div>{description}</div>}
+    </div>
+  ),
   Skeleton: () => <div>loading</div>
 }))
 
@@ -42,11 +47,11 @@ vi.mock('@cherrystudio/ui/chart', () => ({
     return (
       <div>
         <div data-testid="timeline-index">{props.timeline?.currentIndex ?? 'none'}</div>
-        {props.onTimelineChange && (
-          <button type="button" onClick={() => props.onTimelineChange?.(0)}>
-            SelectOlderFrame
+        {props.timeline?.frames.map((frame, index) => (
+          <button key={frame.label} type="button" onClick={() => props.onTimelineChange?.(index)}>
+            Select {frame.label}
           </button>
-        )}
+        ))}
         {props.onDataPointClick && (
           <>
             <button
@@ -103,6 +108,25 @@ const range = {
 }
 const dateFormatter = new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric' })
 const monthFormatter = new Intl.DateTimeFormat('en-US', { month: 'short', year: 'numeric' })
+const noPeriodUsage = 'settings.usage.explore.noPeriodUsage'
+const populatedRows = [timelineRow('2026-03-02', 'provider-a', 20)]
+const pieProps = {
+  range: { ...range, to: new Date(2026, 2, 3, 23, 59, 59, 999).getTime() },
+  timelineBuckets: populatedRows,
+  exploreTimelineRows: populatedRows,
+  exploreBuckets: [],
+  exploreOther: EMPTY_STATS_METRICS,
+  exploreTotals: EMPTY_STATS_METRICS,
+  exploreStatsLoading: false,
+  exploreTimelineLoading: false,
+  rollup: 'daily' as const,
+  chartMetric: 'tokens' as const,
+  chartType: 'pie' as const,
+  topCount: 10,
+  dateFormatter,
+  monthFormatter,
+  getBucketLabel: (bucket: { providerId?: string | null }) => bucket.providerId ?? 'unknown'
+}
 
 describe('UsageDistributionChart', () => {
   it('keeps legend names distinct when a suffixed name already exists', async () => {
@@ -216,7 +240,7 @@ describe('UsageDistributionChart', () => {
     )
 
     expect(await screen.findByTestId('timeline-index')).toHaveTextContent('1')
-    await user.click(screen.getByRole('button', { name: 'SelectOlderFrame' }))
+    await user.click(screen.getByRole('button', { name: 'Select Mar 1' }))
     expect(screen.getByTestId('timeline-index')).toHaveTextContent('0')
 
     await user.click(screen.getByRole('button', { name: 'ClickPieSlice' }))
@@ -252,5 +276,45 @@ describe('UsageDistributionChart', () => {
 
     await user.click(screen.getByRole('button', { name: 'ClickPieSlice' }))
     expect(selections).toEqual([expect.any(String), 'cleared'])
+  })
+
+  it('shows the selected empty period and restores slice selection on a populated period', async () => {
+    const user = userEvent.setup()
+    const onSelectPoint = vi.fn<(selection: UsageChartPointSelection) => void>()
+
+    render(<UsageDistributionChart {...pieProps} onSelectPoint={onSelectPoint} />)
+
+    await screen.findByRole('button', { name: 'Select Mar 2' })
+    expect(screen.queryByText(noPeriodUsage)).not.toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: 'Select Mar 1' }))
+    expect(screen.getByText(noPeriodUsage)).toBeVisible()
+    expect(screen.getByText('Mar 1', { exact: true })).toBeVisible()
+
+    await user.click(screen.getByRole('button', { name: 'Select Mar 2' }))
+    expect(screen.queryByText(noPeriodUsage)).not.toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'ClickPieSlice' }))
+    expect(onSelectPoint).toHaveBeenCalledWith(
+      expect.objectContaining({
+        periodKey: '2026-03-02',
+        identity: expect.objectContaining({ providerId: 'provider-a' })
+      })
+    )
+
+    await user.click(screen.getByRole('button', { name: 'Select Mar 3' }))
+    expect(screen.getByText(noPeriodUsage)).toBeVisible()
+    expect(screen.getByText('Mar 3', { exact: true })).toBeVisible()
+    expect(screen.queryByText('Mar 1', { exact: true })).not.toBeInTheDocument()
+  })
+
+  it('hides the empty period message while the timeline is loading', async () => {
+    const user = userEvent.setup()
+    const { rerender } = render(<UsageDistributionChart {...pieProps} />)
+
+    await user.click(await screen.findByRole('button', { name: 'Select Mar 1' }))
+    expect(screen.getByText(noPeriodUsage)).toBeVisible()
+
+    rerender(<UsageDistributionChart {...pieProps} exploreTimelineLoading />)
+    expect(screen.queryByText(noPeriodUsage)).not.toBeInTheDocument()
   })
 })
