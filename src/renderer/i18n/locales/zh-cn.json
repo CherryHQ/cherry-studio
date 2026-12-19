@@ -1935,6 +1935,7 @@
   "error.diagnosis.dsh": "智能体运行时启动失败。请重试；若仍失败，请重启应用",
   "error.diagnosis.free_model_unavailable": "AI 诊断暂时不可用",
   "error.diagnosis.go_to_settings": "前往设置",
+  "error.diagnosis.image_aspect_ratio": "有张附件图片对所选模型来说过宽或过高。请在错误详情中定位该图片，裁剪或分割后重试。",
   "error.diagnosis.image_input_rejected": "服务商拒绝了此模型的图片输入。请选择支持视觉的模型、移除图片，或改为发送图片中的文字。",
   "error.diagnosis.knowledge": "知识库向量化失败",
   "error.diagnosis.local_agent_auth": "本地智能体需要登录或认证配置，请先在终端完成 CLI 登录或在智能体服务设置中检查后重试。",
