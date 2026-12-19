@@ -129,7 +129,9 @@ type DocOperation = { description?: string }
  * rewriting them in place mutates nothing shared.
  */
 export function buildOpenApiDocument(app: AnyElysia, lang: LanguageVarious, serverUrl: string) {
-  const { paths, components } = toOpenAPISchema(app, undefined, undefined, { zod: z.toJSONSchema })
+  const { paths, components } = toOpenAPISchema(app, undefined, undefined, {
+    zod: (schema: z.ZodType) => z.toJSONSchema(schema, { target: 'openapi-3.0' })
+  })
 
   const descriptions = docDescriptions(lang)
   const byKey = new Map<string, string>(

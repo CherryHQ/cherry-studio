@@ -43,12 +43,15 @@ async function pipeline(_task, model, options = {}) {
   }
 
   const extractor = async (text) => {
+    if (text.length > 32768) throw new Error('RoPE cache overflow')
+    if (text === 'must not run') throw new Error('partial batch inference')
     if (text === 'two tokens') return { dims: [1, 2, 2], tolist: () => [[[3, 4], [0, 1]]] }
     if (String(model).includes('hardware-fail') && device !== 'cpu') throw new Error('embedding hardware failed')
     if (String(model).includes('both-fail')) throw new Error('embedding failed on ' + device)
     return { dims: [1, 1, 2], tolist: () => [[[3, 4]]] }
   }
-  extractor.tokenizer = { encode: (text) => Array.from(String(text)) }
+  extractor.model = { config: { max_position_embeddings: 32768 } }
+  extractor.tokenizer = { model_max_length: 131072, encode: (text) => Array.from(String(text)) }
   extractor.dispose = async () => {
     if (String(model).includes('dispose-fail')) throw new Error('embedding dispose failed')
   }
@@ -149,6 +152,32 @@ describe('inference entry hardware acceleration', () => {
         [0.6, 0.8]
       ],
       promptTokens: 3
+    })
+  })
+
+  it.each(['embed', 'embedWithUsage'] as const)(
+    'rejects oversized batches before %s inference without CPU fallback',
+    async (method) => {
+      const model = { modelDir: '/shared', dtype: 'q8' }
+      const failure = await embedding[method]({
+        ...model,
+        texts: [method === 'embed' ? 'must not run' : 'hello', '0'.repeat(40_000)]
+      }).catch((error: unknown) => error)
+      expect.soft(logs.filter((message) => message.includes('falling back'))).toEqual([])
+      expect(failure).toMatchObject({
+        code: 'EMBEDDING_INPUT_TOO_LONG',
+        message: 'Input at index 1 has 40000 tokens, exceeding the maximum context length of 32768 tokens.'
+      })
+      await expect(embedding.embed({ ...model, texts: ['hello'] })).resolves.toEqual([[0.6, 0.8]])
+      expect(logs).toContain('info: hardware provider active provider=directml runtime=embedding')
+    }
+  )
+
+  it('accepts exactly 32768 tokens and rejects the next token', async () => {
+    const model = { modelDir: '/hardware-ok', dtype: 'q8' }
+    await expect(embedding.embed({ ...model, texts: ['0'.repeat(32_768)] })).resolves.toEqual([[0.6, 0.8]])
+    await expect(embedding.embed({ ...model, texts: ['0'.repeat(32_769)] })).rejects.toMatchObject({
+      code: 'EMBEDDING_INPUT_TOO_LONG'
     })
   })
 

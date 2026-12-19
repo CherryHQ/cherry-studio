@@ -1,6 +1,7 @@
 import { Elysia } from 'elysia'
 
 import { application } from '@application'
+import { EMBEDDING_INPUT_TOO_LONG_CODE } from '@main/ai/localModel'
 import { isUtilityProcessError } from '@main/core/utilityProcess/UtilityProcessError'
 import { LOCAL_EMBEDDING_MODEL_ID, LOCAL_EMBEDDING_PROVIDER_ID } from '@shared/data/presets/localEmbedding'
 
@@ -52,8 +53,16 @@ export const embeddingsRoutes = new Elysia().post(
       }
     } catch (error) {
       request.signal.throwIfAborted()
-      if (isUtilityProcessError(error, 'PROCESS_BLOCKED') || !models.isModelReady(model))
+      if (error instanceof Error && 'code' in error && error.code === EMBEDDING_INPUT_TOO_LONG_CODE) {
+        return status(400, openaiEnvelope('invalid_request_error', error.message, 'context_length_exceeded'))
+      }
+      if (
+        isUtilityProcessError(error, 'PROCESS_BLOCKED') ||
+        (isUtilityProcessError(error, 'PROCESS_EXITED') && error.intentional === true) ||
+        !models.isModelReady(model)
+      ) {
         return status(503, unavailable)
+      }
       throw error
     }
   },

@@ -116,6 +116,8 @@ vi.mock('@data/services/KnowledgeBaseService', () => ({
   knowledgeBaseService: { list: vi.fn(async () => ({ items: [], total: 0, page: 1 })), getById: vi.fn() }
 }))
 
+import { UtilityProcessError } from '@main/core/utilityProcess/UtilityProcessError'
+
 import { buildApp } from '../../app'
 import { ApiGateway } from '../../server'
 import { CountTokensBodySchema, MessagesBodySchema } from '../schemas'
@@ -946,6 +948,50 @@ describe('API gateway routes (integration)', () => {
         expect(embedWithUsage).not.toHaveBeenCalled()
       }
     )
+    it('rejects inputs exceeding the model context with an OpenAI error', async () => {
+      embedWithUsage.mockRejectedValueOnce(
+        Object.assign(new Error('Input exceeds context'), { code: 'EMBEDDING_INPUT_TOO_LONG' })
+      )
+      expect(await read(await post(app, '/v1/embeddings', { model, input: '0'.repeat(40_000) }))).toMatchObject({
+        status: 400,
+        body: { error: { type: 'invalid_request_error', code: 'context_length_exceeded' } }
+      })
+    })
+
+    it('returns 503 when removal stops in-flight inference before files are deleted', async () => {
+      embedWithUsage.mockRejectedValueOnce(
+        new UtilityProcessError('PROCESS_EXITED', 'exited as requested', {
+          processId: 'inference.embedding',
+          exitCode: 0,
+          intentional: true
+        })
+      )
+      expect(await read(await post(app, '/v1/embeddings', { model, input: 'a' }))).toMatchObject({
+        status: 503,
+        body: { error: { code: 'model_not_ready' } }
+      })
+    })
+
+    it('returns 500 when the ready model worker crashes', async () => {
+      embedWithUsage.mockRejectedValueOnce(
+        new UtilityProcessError('PROCESS_EXITED', 'worker crashed', {
+          processId: 'inference.embedding',
+          exitCode: 139,
+          intentional: false
+        })
+      )
+      expect((await post(app, '/v1/embeddings', { model, input: 'a' })).status).toBe(500)
+    })
+
+    it('publishes dimensions as a singleton enum in OpenAPI 3.0.3', async () => {
+      const { body } = await read(await get(app, '/openapi/json', {}))
+      expect(body.openapi).toBe('3.0.3')
+      const schema = body.paths['/v1/embeddings'].post.requestBody.content['application/json'].schema
+      expect(schema.properties.dimensions).toMatchObject({ type: 'number', enum: [1024] })
+      expect(schema.properties.dimensions.const).toBeUndefined()
+      expect(JSON.stringify(body)).not.toMatch(/"(?:const|\$schema)":/)
+    })
+
     it('returns a retryable error if the model disappears after the readiness check', async () => {
       refreshStatus.mockReturnValueOnce({ status: 'ready' }).mockReturnValueOnce({ status: 'not_downloaded' })
       embedWithUsage.mockRejectedValueOnce(new Error('model removed'))

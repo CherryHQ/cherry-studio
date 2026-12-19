@@ -261,8 +261,10 @@ The default `encoding_format` is `float`. Use `base64` for encoded float32 vecto
 
 Install the model in **Settings → Local Models** first. An unavailable model returns
 HTTP 503 without starting a download. Requests share the knowledge base's serial inference
-queue and cached ONNX q8 pipeline. Large batches can delay indexing. The tokenizer may
-truncate long inputs. Usage counts the tokens processed by the model.
+queue and cached ONNX q8 pipeline. Large batches can delay indexing.
+If any input exceeds the model’s 32,768-token context window, the gateway rejects the
+entire request with HTTP 400 (`context_length_exceeded`). Usage counts the tokens
+processed by the model.
 
 Agent-specific routes share authentication, model resolution and protocol conversion
 with the standard gateway routes. The Grok Build route requests reasoning effort
