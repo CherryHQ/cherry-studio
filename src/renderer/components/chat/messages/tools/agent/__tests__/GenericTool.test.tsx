@@ -1,5 +1,6 @@
 import { render, screen, waitFor } from '@testing-library/react'
-import { describe, expect, it, vi } from 'vitest'
+import userEvent from '@testing-library/user-event'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { type CanonicalToolCall, type GenericToolCall } from '@cherrystudio/agent-runtime/tools'
 import zhCnLocale from '@renderer/i18n/locales/zh-cn.json'
@@ -17,6 +18,12 @@ vi.mock('../../../MessageListProvider', async (importOriginal) => ({
   useOptionalMessageListActions: () => mockMessageListActions()
 }))
 
+vi.mock('../AgentFileDiffView', () => ({
+  AgentFileDiffView: ({ hunks }: { hunks: { newString: string }[] }) => (
+    <pre data-testid="agent-file-diff">{hunks.map((hunk) => hunk.newString).join('\n')}</pre>
+  )
+}))
+
 function Tool({ tool }: { tool: GenericToolCall }) {
   const presentation = presentGenericTool({ tool })
   return (
@@ -29,6 +36,81 @@ function Tool({ tool }: { tool: GenericToolCall }) {
 }
 
 describe('GenericTool', () => {
+  afterEach(() => {
+    mockMessageListActions.mockReset()
+  })
+
+  const update = { type: 'diff', path: '/work/shared.ts', oldText: 'before', newText: 'after' } as const
+  const overwrite = { type: 'diff', path: '/work/existing.ts', changeKind: 'unknown', newText: 'unverified' } as const
+
+  it.each([4, 2])(
+    'lists each path once and limits diff actions to verified changes in Edit %i files',
+    async (count) => {
+      const user = userEvent.setup()
+      const openDiffReview = vi.fn()
+      mockMessageListActions.mockReturnValue({ openDiffReview, openPath: vi.fn() })
+      const nested = { ...update, path: '/work/src/shared.ts' }
+      const deleted = { ...update, path: '/work/removed-in-patch.ts', changeKind: 'deleted', newText: '' } as const
+      const blocks = count === 4 ? [update, nested, deleted, overwrite] : [update, overwrite]
+      const files = blocks.map((block) => block.path)
+      const title = `Edit ${count} files`
+      const tool: GenericToolCall = {
+        kind: 'generic',
+        name: 'fileChange',
+        title,
+        category: 'file',
+        args: { files },
+        locations: files.map((path) => ({ path: count === 2 ? ` ${path} ` : path })),
+        blocks
+      }
+      render(<AgentToolCallCard toolCallId="patch" toolName="fileChange" status="done" canonicalTool={tool} />)
+
+      expect(screen.queryByTestId('open-tool-diff-patch')).not.toBeInTheDocument()
+      await user.click(screen.getByText(title))
+      expect(screen.getAllByRole('link', { name: overwrite.path })).toHaveLength(1)
+      expect(screen.getAllByText(/^\/work\//).map((node) => node.textContent)).toEqual(files)
+      expect(screen.queryByText('message.tools.sections.input')).not.toBeInTheDocument()
+      expect(screen.queryByTestId('agent-file-diff')).not.toBeInTheDocument()
+      const buttons = screen.getAllByTestId('open-tool-diff-patch')
+      expect(buttons.map((button) => button.textContent)).toEqual(count === 4 ? ['+1−1', '+1−1', '−1'] : ['+1−1'])
+      for (const button of buttons) await user.click(button)
+      expect(openDiffReview.mock.calls.map(([request]) => request.filePath)).toEqual(files.slice(0, -1))
+    }
+  )
+
+  it.each([true, false])('keeps one overwrite link and suppresses conflicting hunks with locations=%s', (locations) => {
+    mockMessageListActions.mockReturnValue({ openPath: vi.fn() })
+    render(
+      <Tool
+        tool={{
+          kind: 'generic',
+          title: 'Edit files',
+          locations: locations ? [{ path: overwrite.path }, { path: overwrite.path, line: 7 }] : undefined,
+          blocks: [{ ...update, path: overwrite.path }, overwrite, overwrite]
+        }}
+      />
+    )
+    expect(screen.getAllByRole('link', { name: overwrite.path })).toHaveLength(1)
+    if (locations) expect(screen.getByText(':7')).toBeVisible()
+    expect(screen.queryByTestId('agent-file-diff')).not.toBeInTheDocument()
+  })
+
+  it('shows both verified hunks under one path without a review panel', () => {
+    render(
+      <Tool
+        tool={{
+          kind: 'generic',
+          title: 'Edit files',
+          locations: [{ path: update.path }],
+          blocks: [update, { ...update, newText: 'second' }]
+        }}
+      />
+    )
+    expect(screen.getAllByText(update.path)).toHaveLength(1)
+    expect(screen.getByText('after')).toBeVisible()
+    expect(screen.getByText('second')).toBeVisible()
+  })
+
   it.each(['command', 'CommandLine', 'cmd'])('shows the command from %s and working directory', async (key) => {
     render(
       <Tool
