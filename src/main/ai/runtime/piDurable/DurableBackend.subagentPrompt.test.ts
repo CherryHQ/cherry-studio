@@ -31,6 +31,7 @@ import type { AgentConfiguration } from '@shared/data/api/schemas/agents'
 import { ModelSchema, type UniqueModelId } from '@shared/data/types/model'
 import { ProviderSchema } from '@shared/data/types/provider'
 
+import type * as AgentMcpServers from '../agentMcpServers'
 import { runtimeDriverRegistry } from '../registry'
 import type { AgentRuntimeConnectInput, AgentRuntimeEvent } from '../types'
 import type { PiConnectionSnapshot } from './piConnectionSignature'
@@ -83,7 +84,6 @@ vi.mock('./piConnectionSignature', () => ({
 
 vi.mock('./gatewayModelBinding', () => ({ createPiGatewayModelBinding: mocks.binding }))
 vi.mock('@main/ai/runtime/agentMcpServers', () => ({
-  warmAgentMcpToolCatalogs: async () => {},
   buildAgentMcpServers: mocks.mcpServers
 }))
 vi.mock('@main/utils/shellEnv', () => ({
@@ -208,7 +208,15 @@ describe('Pi Durable subagent system prompt isolation', () => {
     writeFileSync(join(agentDataDir, 'memory', 'FACT.md'), FACT_MARKER)
 
     const rawModelId = modelId.split('::')[1]
+    const { builtinMcpContext } = await vi.importActual<typeof AgentMcpServers>('../agentMcpServers')
     const snapshot: PiConnectionSnapshot = {
+      get builtinMcp() {
+        return builtinMcpContext(this.agent, [], {
+          sourceChannel: this.linkedChannel,
+          channels: [],
+          allowAnyOwnedChannel: false
+        })
+      },
       agent: { ...agentService.getAgent(agentId)!, model: modelId },
       session: agentSessionService.getById(sessionId),
       model: ModelSchema.parse({

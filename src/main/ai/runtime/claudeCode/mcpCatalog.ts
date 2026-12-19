@@ -11,6 +11,7 @@ import { mcpServerService } from '@data/services/McpServerService'
 import { loggerService } from '@logger'
 import {
   type AgentNotificationContext,
+  type BuiltinMcpContext,
   buildAgentMcpServers,
   type LinkedChannelSnapshot,
   type McpServerSnapshotMap
@@ -37,7 +38,8 @@ export function buildMcpServers(
   selectedKnowledgeBaseIds: readonly string[] = [],
   notificationContext?: AgentNotificationContext,
   effectiveModelId?: UniqueModelId | null,
-  resolvedGuidance?: string
+  resolvedGuidance?: string,
+  builtin?: BuiltinMcpContext
 ): Record<string, McpServerConfig> | undefined {
   const servers = buildAgentMcpServers(
     session,
@@ -50,7 +52,8 @@ export function buildMcpServers(
     notificationContext,
     effectiveModelId,
     undefined,
-    resolvedGuidance
+    resolvedGuidance,
+    builtin
   )
 
   return Object.fromEntries(

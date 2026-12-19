@@ -10,11 +10,7 @@ import { cherryInternalEventBus } from '@main/ai/mcp/servers/cherryInternalEvent
 import { type KnowledgeToolsContext, hasKnowledgeAccess } from '@main/ai/mcp/servers/cherryKnowledgeTools'
 import { cherryToolProviders } from '@main/services/plugins/builtin/cherryTools'
 import { withComponentPreferences } from '@main/services/plugins/builtin/mcpPreferences'
-import {
-  builtinMcpGuidance,
-  resolveCherryMcp,
-  enabledCherryToolPlugins
-} from '@main/services/plugins/builtinAgentPlugins'
+import { builtinMcpGuidance, resolveCherryMcp } from '@main/services/plugins/builtinAgentPlugins'
 
 export type CherryToolsOptions = AutonomyToolsContext &
   KnowledgeToolsContext &
@@ -22,14 +18,14 @@ export type CherryToolsOptions = AutonomyToolsContext &
     channelLinked?: boolean
     /** When supplied, the runtime already resolved tool aliases, restrictions and per-Agent overrides. */
     resolvedGuidance?: string
+    resolvedMcp?: ReturnType<typeof resolveCherryMcp>
   }
 
-function cherryToolInstructions(options: CherryToolsOptions, knowledgeAvailable: boolean) {
-  const { tools, instructions } = resolveCherryMcp(
-    options,
-    knowledgeAvailable,
-    options.trustedNotifyChannels.length > 0
-  )
+function cherryToolInstructions(
+  options: CherryToolsOptions,
+  knowledgeAvailable: boolean,
+  { tools, instructions }: ReturnType<typeof resolveCherryMcp>
+) {
   if (options.resolvedGuidance !== undefined)
     return [instructions, options.resolvedGuidance].filter(Boolean).join('\n\n') || undefined
   const available = new Set(Object.values(tools).flat())
@@ -57,10 +53,12 @@ export function createCherryToolsServer(options: CherryToolsOptions): McpServer 
   const tasksExtension = new TasksServerExtension(sharedCherryBuiltinTaskStore)
   const eventsExtension = new EventsServerExtension(cherryInternalEventBus)
   const knowledgeAvailable = hasKnowledgeAccess(options.getKnowledgeAccess())
+  const resolved =
+    options.resolvedMcp ?? resolveCherryMcp(options, knowledgeAvailable, options.trustedNotifyChannels.length > 0)
   const server = new McpServer(
     { name: 'cherry-tools', version: '1.0.0' },
     {
-      instructions: cherryToolInstructions(options, knowledgeAvailable),
+      instructions: cherryToolInstructions(options, knowledgeAvailable, resolved),
       extensions: [tasksExtension, eventsExtension]
     }
   )
@@ -69,10 +67,9 @@ export function createCherryToolsServer(options: CherryToolsOptions): McpServer 
     eventsExtension.close()
     prevOnClose?.()
   }
-  // Runtimes need the full catalog to resolve aliases and retain restrictions during the turn.
-  for (const { mcp } of enabledCherryToolPlugins(undefined, knowledgeAvailable)) {
-    cherryToolProviders[mcp.register](server, options, tasksExtension)
+  for (const key of resolved.providers) {
+    cherryToolProviders[key](server, options, tasksExtension)
   }
-  registerAutonomyTools(server, options, tasksExtension)
+  registerAutonomyTools(server, options, tasksExtension, resolved.sessionProviders)
   return withComponentPreferences(server, 'cherry-tools')
 }

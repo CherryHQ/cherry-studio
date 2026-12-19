@@ -216,7 +216,6 @@ vi.mock('./gatewayModelBinding', () => ({ createPiGatewayModelBinding: mocks.bin
 vi.mock('@main/ai/agents/prompt/buildAgentPrompt', () => ({ buildAgentPrompt: mocks.prompt }))
 vi.mock('@main/ai/runtime/agentMcpServers', async (importOriginal) => ({
   ...(await importOriginal<typeof AgentMcpServers>()),
-  warmAgentMcpToolCatalogs: async () => {},
   buildAgentMcpServers: mocks.mcpServers
 }))
 vi.mock('@main/utils/shellEnv', () => ({
@@ -279,7 +278,15 @@ describe('desktop Pi Durable connection', () => {
       .insert(agentSessionTable)
       .values({ id: input.sessionId, agentId, workspaceId, name: 'Chat', orderKey: 'a0' })
       .run()
+    const { builtinMcpContext } = await vi.importActual<typeof AgentMcpServers>('../agentMcpServers')
     snapshot = {
+      get builtinMcp() {
+        return builtinMcpContext(this.agent, [], {
+          sourceChannel: this.linkedChannel,
+          channels: [],
+          allowAnyOwnedChannel: false
+        })
+      },
       agent: { ...agentService.getAgent(agentId)!, model: modelId },
       session: agentSessionService.getById(input.sessionId),
       model: ModelSchema.parse({

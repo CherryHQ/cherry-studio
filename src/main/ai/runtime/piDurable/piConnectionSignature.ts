@@ -12,6 +12,7 @@ import {
   type McpServerSnapshotMap,
   type NotifyChannel,
   builtinMcpContext,
+  warmAgentMcpToolCatalogs,
   resolveAgentNotificationContext,
   resolveLinkedNotifyChannel
 } from '@main/ai/runtime/agentMcpServers'
@@ -43,6 +44,7 @@ export interface PiConnectionSnapshot {
   provider: Provider
   model: Model
   additionalSkillPaths: readonly string[]
+  builtinMcp: ReturnType<typeof builtinMcpContext>
   mcpServerSnapshots: McpServerSnapshotMap
   linkedChannel: NotifyChannel | null
   effectiveLanguage: string | null
@@ -71,17 +73,24 @@ export async function capturePiConnectionSnapshot(
   sessionId: string,
   agentId: string,
   requestedModelId?: UniqueModelId,
-  selectedKnowledgeBaseIds?: readonly string[]
+  selectedKnowledgeBaseIds?: readonly string[],
+  warmCatalogs = false
 ): Promise<PiConnectionSnapshot> {
-  const session = agentSessionService.getById(sessionId, { includeTaskReuse: true })
-  const agent = agentService.getAgent(agentId)
-  // A cleared agent default still routes when the caller passes the session's
-  // own override — only a session with no effective model is unroutable.
-  const modelId = requestedModelId ?? agent?.model
-  if (!session?.agentId || session.agentId !== agentId || !agent || !modelId) {
-    throw new PiInvalidConnectionSnapshotError(`Invalid Pi session snapshot: ${sessionId}`)
-  }
+  function readSource() {
+    const session = agentSessionService.getById(sessionId, { includeTaskReuse: true })
+    const agent = agentService.getAgent(agentId)
+    // A cleared agent default still routes when the caller passes the session's
+    // own override — only a session with no effective model is unroutable.
+    const modelId = requestedModelId ?? agent?.model
+    if (!session?.agentId || session.agentId !== agentId || !agent || !modelId) {
+      throw new PiInvalidConnectionSnapshotError(`Invalid Pi session snapshot: ${sessionId}`)
+    }
 
+    return { session, agent, modelId }
+  }
+  // Re-read the binding after asynchronous discovery. Only the final snapshot needs prompts and skills.
+  if (warmCatalogs) await warmAgentMcpToolCatalogs(readSource().agent.mcps ?? [])
+  const { session, agent, modelId } = readSource()
   const parsed = parseUniqueModelId(modelId)
   const provider = providerService.getByProviderId(parsed.providerId)
   const model = modelService.getByKey(parsed.providerId, parsed.modelId)
@@ -99,7 +108,7 @@ export async function capturePiConnectionSnapshot(
   const builtin = builtinMcpContext(agent, knowledgeBaseIds, notificationContext)
   const mcpInstructions =
     [
-      builtin.instructions,
+      builtin.facts.instructions,
       buildMcpInstructionsContext(mcpServers.flatMap((server) => ('id' in server ? [server.id] : [])))
     ]
       .filter(Boolean)
@@ -138,7 +147,7 @@ export async function capturePiConnectionSnapshot(
           mcpInstructions,
           linkedChannel,
           notificationContext,
-          builtinTools: builtin.tools,
+          builtinTools: builtin.facts.tools,
           knowledgeBaseIds,
           effectiveLanguage,
           modelTransport: 'gateway-objects'
@@ -160,6 +169,7 @@ export async function capturePiConnectionSnapshot(
       ...enabledSkills.map((skill) => skillService.getInstalledSkillDirectory(skill)),
       ...workspaceSkillPaths
     ],
+    builtinMcp: builtin,
     mcpServerSnapshots,
     linkedChannel,
     signature

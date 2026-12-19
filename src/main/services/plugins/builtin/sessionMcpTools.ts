@@ -7,11 +7,16 @@ import type { AutonomyToolsContext } from '@main/ai/mcp/servers/cherryAutonomyTo
 import { registerMcpEvents } from '@main/ai/mcp/servers/mcpEvents'
 import { registerNotifications } from '@main/ai/mcp/servers/notifications'
 
-import { sessionMcpPlugins } from '../builtinAgentPlugins'
+import { resolveCherryMcp } from '../builtinAgentPlugins'
 import { registerGenUiTool } from './genUi/mcp'
 import { registerSchedules } from './schedules/mcp'
 
-export function registerSessionMcpTools(server: McpServer, ctx: AutonomyToolsContext, tasks?: TasksServerExtension) {
+export function registerSessionMcpTools(
+  server: McpServer,
+  ctx: AutonomyToolsContext,
+  tasks?: TasksServerExtension,
+  keys = resolveCherryMcp(ctx, false, ctx.trustedNotifyChannels.length > 0).sessionProviders
+) {
   const providers = {
     registerSchedules,
     registerGenUiTool,
@@ -21,6 +26,5 @@ export function registerSessionMcpTools(server: McpServer, ctx: AutonomyToolsCon
     registerAgentCollaboration
   }
   // Onboarding and management contribute different actions to one config tool.
-  const plugins = sessionMcpPlugins(ctx.disabledTools, ctx.genUiEnabled, ctx.trustedNotifyChannels.length > 0)
-  for (const key of new Set(plugins.map(({ mcp }) => mcp.register))) providers[key](server, ctx, tasks)
+  for (const key of keys) providers[key](server, ctx, tasks)
 }

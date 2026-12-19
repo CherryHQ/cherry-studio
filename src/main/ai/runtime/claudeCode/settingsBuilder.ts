@@ -22,8 +22,7 @@ import { ensureAgentDataDirectory } from '@main/ai/agents/agentDataDirectory'
 import {
   resolveAgentCapabilities,
   resolveAgentMcpToolExposure,
-  resolveAutomationAccess,
-  resolveMountedMcpServers
+  resolveAutomationAccess
 } from '@main/ai/agents/builtin/builtinAgentCapabilities'
 import { BUILTIN_AGENT_PLUGIN_NAME } from '@main/ai/agents/builtin/builtinAgentDefinition'
 import {
@@ -33,6 +32,8 @@ import {
 import { buildAgentPrompt } from '@main/ai/agents/prompt/buildAgentPrompt'
 import {
   type AgentNotificationContext,
+  type BuiltinMcpContext,
+  builtinMcpContext,
   type LinkedChannelSnapshot,
   type McpServerSnapshotMap,
   resolveAgentNotificationContext,
@@ -58,7 +59,7 @@ import { t } from '@main/i18n'
 import { automationPreferences, genUiPlugin, enabledRoleSkills } from '@main/services/plugins/builtinAgentPlugins'
 import { AGENT_RUNTIME_CAPABILITIES } from '@shared/ai/agentRuntimeCapabilities'
 import { claudeToolRequiresUserInteraction } from '@shared/ai/claudecode/toolRegistry'
-import { CHERRY_MCP_SERVER, buildRawMcpToolName } from '@shared/ai/tools/cherryToolIdentity'
+import { CHERRY_MCP_SERVER, buildRawMcpToolName, isAgentMcpToolDisabled } from '@shared/ai/tools/cherryToolIdentity'
 import type { AgentEntity } from '@shared/data/api/schemas/agents'
 import { type AgentSessionEntity, getSessionWorkingDirectory } from '@shared/data/api/schemas/agentSessions'
 import type { AgentWorkspaceType } from '@shared/data/api/schemas/agentWorkspaces'
@@ -149,6 +150,7 @@ export interface ClaudeCodeSessionOptions {
   linkedChannelSnapshot?: LinkedChannelSnapshot
   /** Turn-local notification authority captured by the request builder. */
   notificationContext?: AgentNotificationContext
+  builtinMcp?: BuiltinMcpContext
   /** Per-turn composer selection captured by the connection builder. */
   knowledgeBaseIds?: readonly string[]
   thinkingOptions?: {
@@ -197,10 +199,9 @@ export async function buildClaudeCodeSessionSettings(
   const notificationContext =
     options?.notificationContext ?? resolveAgentNotificationContext(session.id, agent.id, linkedChannelSnapshot)
   const capabilities = resolveAgentCapabilities(agent)
-  const mountedServers = resolveMountedMcpServers(agent, {
-    ...automationPreferences(),
-    channelLinked: linkedChannelSnapshot !== null
-  })
+  const knowledgeBaseScope = resolveKnowledgeBaseScope(agent.knowledgeBaseIds, options?.knowledgeBaseIds)
+  const builtin = options?.builtinMcp ?? builtinMcpContext(agent, knowledgeBaseScope, notificationContext)
+  const mountedServers = builtin.mounted
 
   // Validate before opening MCP connections, then overlap the independent setup work.
   const cwd = getSessionWorkingDirectory(session)
@@ -274,7 +275,6 @@ export async function buildClaudeCodeSessionSettings(
   // 5. System prompt. The citation guidance is gated on the same resolved scope that decides whether
   // step 6 exposes the kb_* tools — a composer-only selection on an unbound agent still gets them, and
   // without the guidance the model would never emit the `[cite:id]` markers those results need.
-  const knowledgeBaseScope = resolveKnowledgeBaseScope(agent.knowledgeBaseIds, options?.knowledgeBaseIds)
   const { systemPrompt, mcpInstructions } = await buildSystemPrompt(
     agent,
     cwd,
@@ -286,7 +286,8 @@ export async function buildClaudeCodeSessionSettings(
     linkedChannelSnapshot !== null,
     skillRoots,
     sandboxPolicy !== undefined,
-    session.workspace?.type
+    session.workspace?.type,
+    builtin
   )
 
   // 6. MCP servers (session + built-in)
@@ -300,7 +301,8 @@ export async function buildClaudeCodeSessionSettings(
     options?.knowledgeBaseIds,
     notificationContext,
     effectiveModelId ?? null,
-    mcpInstructions
+    mcpInstructions,
+    builtin
   )
   let mcpToolMetadata = await buildMcpToolMetadata(agent)
   if (agent.mcps?.length) mcpToolMetadata ??= {}
@@ -947,7 +949,8 @@ export async function buildSystemPrompt(
   channelLinked = false,
   skillRoots: readonly string[] = [],
   sandboxed = false,
-  workspaceType?: AgentWorkspaceType
+  workspaceType?: AgentWorkspaceType,
+  builtin?: BuiltinMcpContext
 ): Promise<{ systemPrompt: ClaudeCodeSettings['systemPrompt']; mcpInstructions: string }> {
   const prompt = await buildClaudeAgentPrompt({
     agent,
@@ -960,7 +963,8 @@ export async function buildSystemPrompt(
     promptModelName,
     channelLinked,
     nativeMcpInstructions: true,
-    genUiEnabled: application.get('PreferenceService').get(genUiPlugin.preference)
+    builtin,
+    genUiEnabled: builtin?.exposure.genUiEnabled ?? application.get('PreferenceService').get(genUiPlugin.preference)
   })
 
   const skillGuidance = skillRoots.length
@@ -998,6 +1002,7 @@ export function buildClaudeAgentPrompt({
   promptModelName,
   channelLinked = false,
   genUiEnabled = false,
+  builtin,
   nativeMcpInstructions,
   instructionsSlot
 }: {
@@ -1015,10 +1020,11 @@ export function buildClaudeAgentPrompt({
   channelLinked?: boolean
   /** The `chat.gen_ui.enabled` switch. */
   genUiEnabled?: boolean
+  builtin?: BuiltinMcpContext
   nativeMcpInstructions?: boolean
   instructionsSlot?: string
 }) {
-  const { allowsTool } = resolveAgentMcpToolExposure(agent, { channelLinked, genUiEnabled })
+  const { allowsTool } = builtin ?? resolveAgentMcpToolExposure(agent, { channelLinked, genUiEnabled })
   const genUiName = buildRawMcpToolName(CHERRY_MCP_SERVER.CHERRY_TOOLS, GEN_UI_TOOL_NAME)
   const customBaseContext = [
     '## Current Workspace',
@@ -1032,13 +1038,17 @@ export function buildClaudeAgentPrompt({
     agent,
     channelLinked,
     nativeMcpInstructions,
-    memoryAvailable: !isToolDisallowed(buildRawMcpToolName(CHERRY_MCP_SERVER.AGENT_MEMORY, 'memory'), disallowedTools),
+    memoryAvailable: !isAgentMcpToolDisabled(
+      buildRawMcpToolName(CHERRY_MCP_SERVER.AGENT_MEMORY, 'memory'),
+      disallowedTools
+    ),
     referenceTool(server, tool) {
       const name = buildRawMcpToolName(server, tool)
-      return allowsTool(server, tool) && !isToolDisallowed(name, disallowedTools) ? `\`${name}\`` : undefined
+      return allowsTool(server, tool) && !isAgentMcpToolDisabled(name, disallowedTools) ? `\`${name}\`` : undefined
     },
     genUiTool:
-      allowsTool(CHERRY_MCP_SERVER.CHERRY_TOOLS, GEN_UI_TOOL_NAME) && !isToolDisallowed(genUiName, disallowedTools)
+      allowsTool(CHERRY_MCP_SERVER.CHERRY_TOOLS, GEN_UI_TOOL_NAME) &&
+      !isAgentMcpToolDisabled(genUiName, disallowedTools)
         ? `\`${genUiName}\``
         : undefined,
     includeKnowledgeCitations: resolveAgentCapabilities(agent).allKnowledgeBases || knowledgeBaseIds.length > 0,
@@ -1050,29 +1060,13 @@ export function buildClaudeAgentPrompt({
   })
 }
 
-/**
- * Auto-approve allowlist for injected built-in MCP servers, so the
- * cherry-tools/agent-memory/assistant tools pass without per-call approval.
- * The auto-approved cherry-tools and assistant tools are listed explicitly (not a wildcard) so the
- * sensitive tools (mutating kb_manage, local-data-reading diagnose) are excluded from the SDK
- * pre-approval and routed through per-call approval via canUseTool.
- */
-function isToolDisallowed(toolName: string, disallowedTools: readonly string[]): boolean {
-  if (disallowedTools.includes(toolName)) return true
-  if (!toolName.startsWith('mcp__')) return false
-
-  const serverSeparator = toolName.indexOf('__', 'mcp__'.length)
-  if (serverSeparator === -1) return false
-
-  const serverRule = toolName.slice(0, serverSeparator)
-  return disallowedTools.some((rule) => rule === 'mcp__*' || rule === serverRule || rule === `${serverRule}__*`)
-}
-
 export function adjustAllowedToolsForMcp(
   mountedServers: ReadonlySet<string>,
   disallowedTools: readonly string[]
 ): string[] {
-  return claudeMcpToolNames(mountedServers).auto.filter((toolName) => !isToolDisallowed(toolName, disallowedTools))
+  return claudeMcpToolNames(mountedServers).auto.filter(
+    (toolName) => !isAgentMcpToolDisabled(toolName, disallowedTools)
+  )
 }
 
 function getSettingSources(provider: Provider): Array<'user' | 'project' | 'local'> {

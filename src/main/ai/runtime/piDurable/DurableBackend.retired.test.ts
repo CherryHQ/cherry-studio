@@ -106,7 +106,6 @@ vi.mock('./piConnectionSignature', () => ({
 vi.mock('./gatewayModelBinding', () => ({ createPiGatewayModelBinding: mocks.binding }))
 vi.mock('@main/ai/agents/prompt/buildAgentPrompt', () => ({ buildAgentPrompt: mocks.prompt }))
 vi.mock('@main/ai/runtime/agentMcpServers', () => ({
-  warmAgentMcpToolCatalogs: async () => {},
   buildAgentMcpServers: mocks.mcpServers
 }))
 vi.mock('@main/utils/shellEnv', () => ({
@@ -248,7 +247,15 @@ describe('DurableBackend retired resource reclamation', () => {
       .values({ id: input.sessionId, agentId, workspaceId, name: 'Primary', orderKey: 'a0' })
       .run()
 
+    const { builtinMcpContext } = await vi.importActual<typeof AgentMcpServers>('../agentMcpServers')
     snapshot = {
+      get builtinMcp() {
+        return builtinMcpContext(this.agent, [], {
+          sourceChannel: this.linkedChannel,
+          channels: [],
+          allowAnyOwnedChannel: false
+        })
+      },
       agent: { ...agentService.getAgent(agentId)!, model: modelId },
       session: agentSessionService.getById(input.sessionId),
       model: ModelSchema.parse({

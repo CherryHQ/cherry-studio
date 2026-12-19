@@ -1,3 +1,5 @@
+import { buildFunctionCallToolName, parseFunctionCallToolName, toCamelCase } from './mcpToolName'
+
 /**
  * Single source of truth for Cherry-owned tool and built-in MCP server identities
  * shared across main approval policies, runtime tool projectors, and renderer routing.
@@ -56,15 +58,31 @@ export function buildCherryBuiltinMcpToolName(toolName: string): string {
 }
 
 // Only the Agent switch groups knowledge reads. Plugin tool switches remain independent.
-const knowledgeReads = new Set(['kb_search', 'kb_read', 'kb_list'].map(buildCherryBuiltinMcpToolName))
-const searchSwitch = buildCherryBuiltinMcpToolName('kb_search')
+const knowledgeReads = new Set(['kb_search', 'kb_read', 'kb_list'])
 
-export function isAgentMcpGroupDisabled(name: string, disabled: ReadonlySet<string> | readonly string[]) {
-  if (!knowledgeReads.has(name)) return false
-  const piSwitch = searchSwitch.replaceAll('-', '_')
-  return 'has' in disabled
-    ? disabled.has(searchSwitch) || disabled.has(piSwitch)
-    : disabled.includes(searchSwitch) || disabled.includes(piSwitch)
+export function isAgentMcpToolDisabled(rawName: string, disabled: ReadonlySet<string> | readonly string[]) {
+  if (!rawName.startsWith('mcp__') || !('has' in disabled ? disabled.size : disabled.length)) return false
+  const has = (name: string) => ('has' in disabled ? disabled.has(name) : disabled.includes(name))
+  if (has(rawName) || has('mcp__*')) return true
+  const parts = parseFunctionCallToolName(rawName)
+  if (!parts) return false
+  const { serverPart: server, toolPart: tool } = parts
+  const blocked = (id: string) => has('mcp__' + id) || has('mcp__' + id + '__*')
+  // Only Cherry owns the hyphen/underscore aliases. External IDs can differ by punctuation.
+  const canonical = CHERRY_SERVER_ID_ALIASES.get(server)
+  if (!canonical) return blocked(server)
+  const pi = canonical.replaceAll('-', '_')
+  const matches = (name: string) =>
+    has(buildRawMcpToolName(canonical, name)) ||
+    has(buildRawMcpToolName(pi, name)) ||
+    has(buildFunctionCallToolName(canonical, name))
+  return (
+    blocked(toCamelCase(canonical)) ||
+    blocked(pi) ||
+    blocked(canonical) ||
+    matches(tool) ||
+    (canonical === CHERRY_MCP_SERVER.CHERRY_TOOLS && knowledgeReads.has(tool) && matches('kb_search'))
+  )
 }
 
 /** Strip Cherry built-in MCP / `builtin_` prefixes so built-in tools match across runtimes. */

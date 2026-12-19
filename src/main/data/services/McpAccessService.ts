@@ -5,7 +5,6 @@ import { builtinPluginService } from '@data/services/BuiltinPluginService'
 import { mcpServerService } from '@data/services/McpServerService'
 import {
   builtinToolAccess,
-  builtinServerKey,
   builtinToolDefaults,
   builtinAgentPlugins,
   pluginToolSettings
@@ -42,41 +41,28 @@ export function resolveMcpAccess(source: string, id: string, change?: ComponentC
   if (!plugin) throw DataApiErrorFactory.notFound('BuiltinPlugin', id)
   const endpoints = plugin.mcpServers
   if (change) {
-    const valid =
-      change.kind === 'skill'
-        ? [...plugin.skills, ...('roleSkills' in plugin ? plugin.roleSkills : [])].some(
-            (skill) => skill === change.name
-          )
-        : endpoints.some(
-            (server) =>
-              server.name === change.server &&
-              (change.kind === 'server' || server.tools.some((tool) => tool === change.name))
-          )
-    if (!valid) throw DataApiErrorFactory.notFound('PluginComponent', id)
-    if (change.kind === 'tool') {
+    if (change.kind === 'skill') {
+      const skills = [...plugin.skills, ...('roleSkills' in plugin ? plugin.roleSkills : [])]
+      if (!skills.some((skill) => skill === change.name)) throw DataApiErrorFactory.notFound('PluginComponent', id)
+      builtinPluginService.update(id, change)
+      agentGlobalSkillService.notifyGlobalEnabledChanges(
+        agentGlobalSkillService.listBySourcePluginId(id).map((skill) => skill.id)
+      )
+    } else if (change.kind === 'server') {
+      const endpoint = endpoints.find((mcp) => mcp.name === change.server)
+      if (!endpoint) throw DataApiErrorFactory.notFound('PluginComponent', id)
+      builtinPluginService.update(id, { ...change, server: endpoint.key })
+    } else {
       const preset = builtinToolDefaults.get(change.server + '/' + change.name)
-      if (!preset) throw DataApiErrorFactory.notFound('BuiltinTool', change.name)
+      if (!preset?.componentKeys.has(id)) throw DataApiErrorFactory.notFound('PluginComponent', id)
       const owner = change.field === 'autoApprove' ? preset.owner : id
       application.get('DbService').withWriteTx((tx) => {
-        const component = pluginComponentService.getByPluginAndKeyTx(
-          tx,
-          owner,
-          'mcp',
-          builtinServerKey(owner, change.server)
-        )
+        const component = pluginComponentService.getByPluginAndKeyTx(tx, owner, 'mcp', preset.componentKeys.get(owner)!)
         if (!component) throw DataApiErrorFactory.notFound('PluginComponent', owner)
         mcpToolService.patchTx(tx, component.targetId, change, preset)
       })
       builtinPluginService.refresh(owner)
-    } else
-      builtinPluginService.update(
-        id,
-        change.kind === 'skill' ? change : { ...change, server: builtinServerKey(id, change.server) }
-      )
-    if (change.kind === 'skill')
-      agentGlobalSkillService.notifyGlobalEnabledChanges(
-        agentGlobalSkillService.listBySourcePluginId(id).map((skill) => skill.id)
-      )
+    }
     notifyDataApiDataChange([{ endpoint: '/mcp-access/:source/:id' }])
   }
   const data = builtinPluginService.get(id).components
@@ -88,7 +74,9 @@ export function resolveMcpAccess(source: string, id: string, change?: ComponentC
           name,
           {
             enabled: !data.disabledServers?.includes(key),
-            toolSettings: Object.fromEntries(tools.map((tool) => [tool, pluginToolSettings(id, name, tool)]))
+            toolSettings: Object.fromEntries(
+              tools.map((tool) => [tool, pluginToolSettings(id, builtinToolDefaults.get(name + '/' + tool)!)])
+            )
           }
         ]
       })

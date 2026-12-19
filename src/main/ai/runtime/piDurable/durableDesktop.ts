@@ -7,10 +7,9 @@ import { mcpServerService } from '@data/services/McpServerService'
 import { mcpToolService } from '@data/services/McpToolService'
 import { providerService } from '@data/services/ProviderService'
 import { ensureAgentDataDirectory } from '@main/ai/agents/agentDataDirectory'
-import { resolveAgentCapabilities, resolveMountedMcpServers } from '@main/ai/agents/builtin/builtinAgentCapabilities'
+import { resolveAgentCapabilities } from '@main/ai/agents/builtin/builtinAgentCapabilities'
 import { outboundMediaBudgetFor, upstreamBodyLimit } from '@main/ai/messages/outboundMediaBudget'
 import { resolveKnowledgeBaseScope } from '@main/ai/utils/knowledgeScope'
-import { automationPreferences, genUiPlugin } from '@main/services/plugins/builtinAgentPlugins'
 import { autoDiscoverGitBash } from '@main/utils/commandResolver'
 import { getPathFromEnvironment, getShellEnv } from '@main/utils/shellEnv'
 import { buildAgentSessionTopicId } from '@shared/ai/agentSessionTopic'
@@ -21,7 +20,7 @@ import { isUniqueModelId } from '@shared/data/types/model'
 import { formatGatewayModelId } from '@shared/utils/apiGateway'
 import { getRawModelId } from '@shared/utils/model'
 
-import { buildAgentMcpServers, warmAgentMcpToolCatalogs } from '../agentMcpServers'
+import { buildAgentMcpServers } from '../agentMcpServers'
 import { prepareAgentSessionWorkspaceDirectory } from '../agentSessionWorkspace'
 import { TerminalTools, terminalToolSchemas } from '../terminal/TerminalTools'
 import type { AgentRuntimeConnectInput, AgentRuntimeEvent } from '../types'
@@ -43,18 +42,12 @@ export async function prepareDurableDesktop(
 ) {
   const namespace = root?.namespace
   if (!isUniqueModelId(input.modelId)) throw new Error('Provider model required')
-  const discovery = await capturePiConnectionSnapshot(
-    input.sessionId,
-    input.agentId,
-    input.modelId,
-    input.knowledgeBaseIds
-  )
-  await warmAgentMcpToolCatalogs(discovery.agent.mcps ?? [])
   const snapshot = await capturePiConnectionSnapshot(
     input.sessionId,
     input.agentId,
     input.modelId,
-    input.knowledgeBaseIds
+    input.knowledgeBaseIds,
+    true
   )
   const { session, agent } = snapshot
   const cwd = getSessionWorkingDirectory(session)
@@ -68,10 +61,8 @@ export async function prepareDurableDesktop(
   }
   let disabled = new Set(disabledNames(agent).map(normalizePiDisabledToolId))
   const agentDataPath = await ensureAgentDataDirectory(application.getPath('feature.agents.data'), agent.id)
-  const mountedServers = resolveMountedMcpServers(agent, {
-    ...automationPreferences(),
-    channelLinked: snapshot.linkedChannel !== null
-  })
+  const builtin = snapshot.builtinMcp
+  const mountedServers = builtin.mounted
   const [
     native,
     tools,
@@ -103,7 +94,8 @@ export async function prepareDurableDesktop(
     effectiveLanguage: snapshot.effectiveLanguage,
     modelName: snapshot.model.name ?? snapshot.model.id,
     channelLinked: snapshot.linkedChannel !== null,
-    genUiEnabled: application.get('PreferenceService').get(genUiPlugin.preference),
+    builtin,
+    genUiEnabled: builtin.exposure.genUiEnabled,
     disabledTools: disabled,
     knowledgeBaseScope: resolveKnowledgeBaseScope(agent.knowledgeBaseIds, input.knowledgeBaseIds),
     skillPaths: snapshot.additionalSkillPaths,
@@ -118,10 +110,11 @@ export async function prepareDurableDesktop(
       snapshot.linkedChannel,
       agentDataPath,
       input.knowledgeBaseIds,
-      undefined,
+      builtin.notification,
       input.modelId,
       root?.contextId,
-      prompt.mcpGuidance
+      prompt.mcpGuidance,
+      builtin
     ),
     {
       interactionContext: {

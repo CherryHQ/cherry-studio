@@ -22,6 +22,7 @@ const mocks = vi.hoisted(() => ({
   getInstalledSkillDirectory: vi.fn(),
   findMcp: vi.fn(),
   listTools: vi.fn(),
+  warmToolsCache: vi.fn(),
   getInstructions: vi.fn(),
   findBySessionId: vi.fn(),
   getTurnTrustedNotifyChannels: vi.fn(),
@@ -39,7 +40,7 @@ vi.mock('@application', async () => {
   const get = result.application.getContainer().get.bind(result.application.getContainer())
   result.application.get.mockImplementation((name: string) => {
     if (name === 'ApiGatewayService') return { getInternalGatewayOrigin: () => mocks.gatewayOrigin }
-    if (name === 'McpCatalogService') return { listTools: mocks.listTools }
+    if (name === 'McpCatalogService') return { listTools: mocks.listTools, warmToolsCache: mocks.warmToolsCache }
     if (name === 'McpRuntimeService') return { getConnectedServerInstructions: mocks.getInstructions }
     if (name === 'AgentSessionRuntimeService')
       return { getTurnTrustedNotifyChannels: mocks.getTurnTrustedNotifyChannels }
@@ -113,14 +114,31 @@ describe('capturePiConnectionSnapshot', () => {
     mocks.isRunSession.mockReturnValue(false)
   })
 
-  it.each(['mcp__cherry-tools__cron', 'mcp__cherry_tools__cron', 'mcp__cherry-tools__*', 'mcp__*'])(
-    'omits guidance for a disabled scheduling tool (%s)',
-    async (rule) => {
-      mocks.getAgent.mockReturnValue({ ...agent, disabledTools: [rule] })
-      const snapshot = await capturePiConnectionSnapshot('session-1', agent.id, 'provider::model')
-      expect(snapshot.mcpInstructions ?? '').not.toContain('cron')
-    }
-  )
+  it.each([
+    'mcp__cherry-tools__cron',
+    'mcp__cherry_tools__cron',
+    'mcp__cherryTools__cron',
+    'mcp__cherry-tools__*',
+    'mcp__*'
+  ])('omits guidance for a disabled scheduling tool (%s)', async (rule) => {
+    mocks.getAgent.mockReturnValue({ ...agent, disabledTools: [rule] })
+    const snapshot = await capturePiConnectionSnapshot('session-1', agent.id, 'provider::model')
+    expect(snapshot.mcpInstructions ?? '').not.toContain('cron')
+  })
+
+  it('uses the current Agent restrictions after catalog discovery and keeps that scope for the connection', async () => {
+    mocks.warmToolsCache.mockImplementationOnce(async () => {
+      mocks.getAgent.mockReturnValue({ ...agent, disabledTools: ['mcp__cherry_tools__*'] })
+    })
+    const snapshot = await capturePiConnectionSnapshot('session-1', agent.id, 'provider::model', ['selected'], true)
+    expect(snapshot.builtinMcp.allowsTool('cherry-tools', 'kb_list')).toBe(false)
+    expect(snapshot.mcpInstructions ?? '').not.toContain('kb_list')
+    mocks.getAgent.mockReturnValue(agent)
+    const next = await capturePiConnectionSnapshot('session-1', agent.id, 'provider::model', ['selected'])
+    expect(next.builtinMcp.allowsTool('cherry-tools', 'kb_list')).toBe(true)
+    expect(next.mcpInstructions).toContain('kb_list')
+    expect(next.signature).not.toBe(snapshot.signature)
+  })
 
   it('reuses a warm session for live approval changes but rebuilds for tool changes', async () => {
     const signature = async () =>

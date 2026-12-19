@@ -103,9 +103,10 @@ async function cancelSessionMcpTask(
 export function registerAutonomyTools(
   server: McpServer,
   ctx: AutonomyToolsContext,
-  tasks?: TasksServerExtension
+  tasks?: TasksServerExtension,
+  providers?: Parameters<typeof registerSessionMcpTools>[3]
 ): void {
-  registerSessionMcpTools(server, ctx, tasks)
+  registerSessionMcpTools(server, ctx, tasks, providers)
   server.registerTool(
     MCP_TASK_LIST_TOOL_NAME,
     {

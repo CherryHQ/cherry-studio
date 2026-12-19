@@ -35,7 +35,6 @@ import {
   assertPluginEnabled,
   isBuiltinEnabled,
   isPluginToolEnabled,
-  allowsMcpTool,
   managementPlugin,
   onboardingPlugin
 } from '@main/services/plugins/builtinAgentPlugins'
@@ -46,6 +45,7 @@ import {
   CONFIG_TOOL_NAME,
   CONFIG_UPDATE_TOOL_NAME
 } from '@shared/ai/builtinTools'
+import { buildCherryBuiltinMcpToolName, isAgentMcpToolDisabled } from '@shared/ai/tools/cherryToolIdentity'
 import { ChannelConfigSchema } from '@shared/data/types/channel'
 
 import type { AutonomyToolsContext } from './cherryAutonomyTools'
@@ -525,7 +525,7 @@ export function registerAgentManagement(
   const onboarding = isPluginToolEnabled(onboardingPlugin, CONFIG_TOOL_NAME)
   if (
     (management || onboarding) &&
-    allowsMcpTool(management ? managementMcp : onboardingMcp, CONFIG_TOOL_NAME, ctx.disabledTools)
+    !isAgentMcpToolDisabled(buildCherryBuiltinMcpToolName(CONFIG_TOOL_NAME), ctx.disabledTools ?? [])
   ) {
     const description = [
       management && 'Inspect agent status, rename the agent or manage channels.',

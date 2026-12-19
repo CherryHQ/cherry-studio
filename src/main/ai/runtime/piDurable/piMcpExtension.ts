@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto'
 import { t } from '@main/i18n'
 import { normalizePiDisabledToolId } from '@shared/ai/piBuiltinTools'
 import { LEGACY_DSH_TOOL_PREFIX } from '@shared/ai/retiredAgentRuntime'
-import { isAgentMcpGroupDisabled } from '@shared/ai/tools/cherryToolIdentity'
+import { isAgentMcpToolDisabled } from '@shared/ai/tools/cherryToolIdentity'
 import { buildFunctionCallToolName } from '@shared/ai/tools/mcpToolName'
 
 export function resolvePiDisabledTools(
@@ -41,10 +41,9 @@ export function isPiToolDisabled(
   const serverNamedTool = `mcp__${tool.serverName}__${tool.name}`
   return (
     disabledTools.has(functionCallName) ||
-    disabledTools.has(serverToolName) ||
+    isAgentMcpToolDisabled(serverToolName, disabledTools) ||
     disabledTools.has(`${LEGACY_DSH_TOOL_PREFIX}${functionCallName}`) ||
     disabledTools.has(`${LEGACY_DSH_TOOL_PREFIX}${serverToolName}`) ||
-    disabledTools.has(`${LEGACY_DSH_TOOL_PREFIX}${serverNamedTool}`) ||
-    isAgentMcpGroupDisabled(serverToolName, disabledTools)
+    disabledTools.has(`${LEGACY_DSH_TOOL_PREFIX}${serverNamedTool}`)
   )
 }

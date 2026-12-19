@@ -12,6 +12,7 @@ import {
   resolveClaudeToolAccess
 } from '@shared/ai/claudecode/toolRules'
 import type { Tool } from '@shared/ai/tool'
+import { isAgentMcpToolDisabled } from '@shared/ai/tools/cherryToolIdentity'
 import type { AgentEntity, AgentPermissionMode } from '@shared/data/api/schemas/agents'
 
 function sanitizeDescription(value: string): string {
@@ -220,7 +221,11 @@ export async function createClaudeAgentToolPolicySnapshot(
     },
 
     isDisabled(runtimeName) {
-      return disallowed.has(runtimeName) || disallowed.has(normalizeClaudeBuiltinName(runtimeName))
+      return (
+        isAgentMcpToolDisabled(runtimeName, disallowed) ||
+        disallowed.has(runtimeName) ||
+        disallowed.has(normalizeClaudeBuiltinName(runtimeName))
+      )
     },
 
     getPermissionMode() {
