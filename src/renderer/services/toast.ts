@@ -59,21 +59,25 @@ function errorFromException(error: unknown, context: ErrorToastContext = {}): st
   const providerDetails = planQuota ? cloudPresentation.text : providerErrorText(serialized)
   const opensAccountSettings = classification.navTarget === '/settings/profile'
   const configureLabelKey = opensAccountSettings ? 'toast.error.account' : 'toast.error.configure'
-  // Admission-time runtime failures (e.g. `ClaudeCodeRuntimeUnavailableError` via
-  // `AI_REQUEST_FAILED`) carry renderer-facing recovery copy in
-  // `i18nKey`/`detailI18nKey`. `providerErrorText` alone would show only the legacy
-  // message, so prefer the app-owned keys — mirroring `ErrorBlock`, where
-  // `claude_code_*` keys stay preferred even when the failed message carries a
-  // model provider (the runtime, not the provider, is at fault).
+  // Errors carrying renderer-facing recovery copy in `i18nKey`/`detailI18nKey`
+  // (e.g. `ClaudeCodeRuntimeUnavailableError` via `AI_REQUEST_FAILED`, OCR
+  // fallback failures) would lose it to `providerErrorText` and the legacy
+  // message alone. Use the same presentation rule as `ErrorBlock`: app-owned
+  // copy wins unless the *error itself* is attributed to a provider
+  // (`error.providerId`) or its title needs `<provider>` interpolation that
+  // plain `t()` cannot supply. The caller's model provider is context, not
+  // attribution, so it never blocks app-owned copy on either surface.
   const errorBag = serialized as unknown as Record<string, unknown>
   const appOwnedKey = typeof errorBag.i18nKey === 'string' ? `error.${errorBag.i18nKey}` : ''
   const hasAppOwnedKey = appOwnedKey !== '' && i18n.exists(appOwnedKey)
-  const isClaudeRuntimeKey = typeof errorBag.i18nKey === 'string' && errorBag.i18nKey.startsWith('claude_code_')
-  const useAppOwnedCopy = hasAppOwnedKey && (!provider?.id || isClaudeRuntimeKey)
+  const errorProviderId = typeof errorBag.providerId === 'string' ? errorBag.providerId : undefined
+  const localizedAppOwnedTitle = hasAppOwnedKey ? i18n.t(appOwnedKey) : ''
+  const useAppOwnedCopy =
+    hasAppOwnedKey && (outputLimit || (!errorProviderId && !localizedAppOwnedTitle.includes('<provider>')))
   const detailFullKey = typeof errorBag.detailI18nKey === 'string' ? `error.${errorBag.detailI18nKey}` : ''
   const hasAppOwnedDetail = detailFullKey !== '' && i18n.exists(detailFullKey)
   const detailValues = errorBag.detailI18nValues as Record<string, string> | undefined
-  const appOwnedTitle = useAppOwnedCopy ? i18n.t(appOwnedKey) : undefined
+  const appOwnedTitle = useAppOwnedCopy ? localizedAppOwnedTitle : undefined
   const appOwnedDetails = useAppOwnedCopy && hasAppOwnedDetail ? i18n.t(detailFullKey, detailValues) : undefined
   const configure = provider
     ? () =>

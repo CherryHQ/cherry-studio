@@ -40,6 +40,17 @@ import type {
   ClaudeThreadHandle
 } from './types'
 
+/**
+ * True for the synthetic `ENOENT` cross-spawn emits on Windows when the real
+ * command cannot be resolved: the shell (`cmd.exe`) has a pid and its `exit`
+ * is replaced by an `error` with `syscall: 'spawn <original command>'`, even
+ * though the runtime executable never launched.
+ */
+function isSyntheticSpawnEnoent(error: Error): boolean {
+  const errno = error as NodeJS.ErrnoException
+  return errno.code === 'ENOENT' && typeof errno.syscall === 'string' && errno.syscall.startsWith('spawn ')
+}
+
 interface Task {
   sessionId: string
   agent: boolean
@@ -277,8 +288,15 @@ export class ClaudeOwner {
                   this.exited = true
                   resolve()
                 }
-                const onError = () => {
-                  if (!('pid' in child) || child.pid === undefined) finish()
+                const onError = (error?: Error) => {
+                  // The synthetic cross-spawn ENOENT arrives with a shell pid but
+                  // no `exit` event, so it must settle the exit barrier too.
+                  if (
+                    !('pid' in child) ||
+                    child.pid === undefined ||
+                    (error !== undefined && isSyntheticSpawnEnoent(error))
+                  )
+                    finish()
                 }
                 if (child.exitCode !== null || child.signalCode) finish()
                 else {

@@ -385,6 +385,33 @@ describe('ClaudeCodeProcessManager', () => {
     expect(diagnostics.spawnErrorCode).toBe('ENOENT')
   })
 
+  it('records the synthetic Windows shell ENOENT as a spawn failure despite the shell pid', async () => {
+    // cross-spawn on Windows launches `cmd.exe` for an unresolved command; the
+    // shell has a pid, exits 1, and cross-spawn replaces that exit with this
+    // synthetic ENOENT instead of an `exit` event.
+    const child = createFakeChild({ pid: 456 })
+    const spawnError = Object.assign(new Error('spawn /missing/claude ENOENT'), {
+      code: 'ENOENT',
+      syscall: 'spawn /missing/claude',
+      path: '/missing/claude'
+    })
+    const manager = new TestProcessManager(vi.fn(() => child.process))
+    const diagnostics = createClaudeCodeProcessDiagnostics('shell-enoent-ref')
+    const managed = manager.spawn({ ...spawnOptions, command: '/missing/claude' }, diagnostics)
+    const onError = vi.fn()
+    managed.once('error', onError)
+
+    child.emitError(spawnError)
+
+    expect(onError).toHaveBeenCalledExactlyOnceWith(spawnError)
+    expect(diagnostics.spawnFailed).toBe(true)
+    expect(diagnostics.spawnErrorCode).toBe('ENOENT')
+    // The exit barrier settles on the synthetic error even though no `exit` arrives.
+    await diagnostics.exited
+    manager.killAll('SIGTERM')
+    expect(child.kill).not.toHaveBeenCalled()
+  })
+
   it('does not mark a post-launch child error as a spawn failure', async () => {
     const child = createFakeChild({ pid: 123 })
     const spawnError = Object.assign(new Error('spawn EPERM'), { code: 'EPERM' })

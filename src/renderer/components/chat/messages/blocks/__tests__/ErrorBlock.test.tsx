@@ -873,7 +873,7 @@ required service tier.`
     expect(diagnoseMessageError).not.toHaveBeenCalled()
   })
 
-  it('prefers the spawn-failed headline while keeping the diagnostic reference', () => {
+  it('prefers the spawn-failed headline while keeping the diagnostic reference and recovery guidance', () => {
     const diagnoseMessageError = vi.fn().mockResolvedValue('AI summary')
     mocks.actions = { diagnoseMessageError }
     mocks.translations = new Map(Object.entries(enUS))
@@ -898,6 +898,7 @@ required service tier.`
 
     expect(container).toHaveTextContent(enUS['error.claude_code_spawn_failed'])
     expect(container).toHaveTextContent('spawn-ref')
+    expect(container).toHaveTextContent(enUS['error.claude_code_spawn_failed_detail'])
     expect(diagnoseMessageError).not.toHaveBeenCalled()
   })
 

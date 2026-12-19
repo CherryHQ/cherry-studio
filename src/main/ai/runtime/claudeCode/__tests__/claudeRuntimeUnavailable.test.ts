@@ -1,4 +1,4 @@
-import { mkdtemp, rm } from 'node:fs/promises'
+import { chmod, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 
@@ -10,7 +10,12 @@ import { regionService } from '@main/services/RegionService'
 
 import { serializeError } from '../../../utils/serializeError'
 import { claudeCodeBinaryManifest } from '../binaryManifest'
-import { ClaudeCodeBinaryService, ClaudeCodeRuntimeUnavailableError, isInsideAppAsar } from '../ClaudeCodeBinaryService'
+import {
+  ClaudeCodeBinaryService,
+  ClaudeCodeRuntimeUnavailableError,
+  claudeBinaryTarget,
+  isInsideAppAsar
+} from '../ClaudeCodeBinaryService'
 import {
   createClaudeCodeProcessDiagnostics,
   createClaudeCodeProcessExitError,
@@ -25,6 +30,7 @@ let service: ClaudeCodeBinaryService
 
 beforeEach(async () => {
   BaseService.resetInstances()
+  claudeCodeBinaryManifest.packages = {}
   root = await mkdtemp(path.join(os.tmpdir(), 'claude-missing-'))
   vi.mocked(application.getPath).mockReturnValue(root)
   vi.mocked(regionService.isInChina).mockResolvedValue(false)
@@ -35,6 +41,30 @@ afterEach(async () => {
   await service._doStop()
   await rm(root, { recursive: true, force: true })
 })
+
+/** Writes an otherwise-valid installed runtime under `base`, so archive/unpacked assertions exercise the archive guard rather than the missing-file branch. */
+async function writeValidInstall(base: string): Promise<string> {
+  const target = claudeBinaryTarget(
+    process.platform,
+    process.arch,
+    process.platform === 'linux'
+      ? (process.report.getReport() as { header: { glibcVersionRuntime?: string } }).header.glibcVersionRuntime
+      : undefined
+  )
+  const integrity = 'sha512-valid-install'
+  claudeCodeBinaryManifest.packages = { [target]: { name: 'claude-code', integrity } }
+  const installDir = path.join(base, claudeCodeBinaryManifest.version, target)
+  const executable = path.join(installDir, process.platform === 'win32' ? 'claude.exe' : 'claude')
+  const content = 'fake-claude-binary'
+  await mkdir(installDir, { recursive: true })
+  await writeFile(executable, content)
+  if (process.platform !== 'win32') await chmod(executable, 0o755)
+  await writeFile(
+    path.join(installDir, 'installed.json'),
+    JSON.stringify({ integrity, size: Buffer.byteLength(content) })
+  )
+  return executable
+}
 
 describe('Claude Code missing-runtime fail-fast (#21898)', () => {
   it('refuses to start the SDK with a typed actionable error that names no filesystem path to the renderer', () => {
@@ -65,17 +95,34 @@ describe('Claude Code missing-runtime fail-fast (#21898)', () => {
     expect(executable).not.toContain('app.asar.unpacked')
   })
 
-  it('rejects an app.asar-resolved executable instead of handing it to the SDK', () => {
-    vi.mocked(application.getPath).mockReturnValue(path.join('C:', 'Program Files', 'app.asar.unpacked', 'data'))
+  it('rejects an otherwise-valid app.asar-resolved executable instead of handing it to the SDK', async () => {
+    const base = path.join(root, 'app.asar', 'data')
+    const executable = await writeValidInstall(base)
+    vi.mocked(application.getPath).mockReturnValue(base)
     BaseService.resetInstances()
     const stale = new ClaudeCodeBinaryService()
+    // The fixture is a valid installation, so only the archive guard can reject it:
+    // removing the guard would return `executable` instead of throwing.
+    expect(stale.getInstalledExecutable()).toBe(executable)
     expect(() => stale.requireExecutable()).toThrowError(ClaudeCodeRuntimeUnavailableError)
+    BaseService.resetInstances()
+  })
+
+  it('launches an otherwise-valid runtime under a relocated app.asar.unpacked profile', async () => {
+    // `app.asar.unpacked` is a real directory (often a user-chosen profile name
+    // outside the application trees), not the archive itself.
+    const base = path.join(root, 'app.asar.unpacked', 'CherryData')
+    const executable = await writeValidInstall(base)
+    vi.mocked(application.getPath).mockReturnValue(base)
+    BaseService.resetInstances()
+    const relocated = new ClaudeCodeBinaryService()
+    expect(relocated.requireExecutable()).toBe(executable)
     BaseService.resetInstances()
   })
 
   it('matches only real app.asar path segments, not sibling directories', () => {
     expect(isInsideAppAsar(path.join('C:', 'data', 'app.asar', 'file'))).toBe(true)
-    expect(isInsideAppAsar(path.join('C:', 'data', 'app.asar.unpacked', 'file'))).toBe(true)
+    expect(isInsideAppAsar(path.join('C:', 'data', 'app.asar.unpacked', 'file'))).toBe(false)
     expect(isInsideAppAsar(path.join('C:', 'data', 'app.asar-backups', 'claude'))).toBe(false)
     expect(isInsideAppAsar(path.join('C:', 'data', 'my-app.asar-files', 'claude'))).toBe(false)
   })

@@ -63,6 +63,25 @@ function logClaudeCodeProcessFailure(diagnostics: ClaudeCodeProcessDiagnostics):
   })
 }
 
+/**
+ * True for the synthetic `ENOENT` cross-spawn emits on Windows when the real
+ * command cannot be resolved: it launches `cmd.exe` as a shell, and when the
+ * shell exits with code 1 it replaces the `exit` event with an `error`
+ * carrying `syscall: 'spawn <original command>'` (cross-spawn `lib/enoent.js`).
+ * The shell has a pid, so `child.pid !== undefined` alone cannot tell this
+ * genuine spawn failure apart from a post-launch child error — the synthetic
+ * spawn `ENOENT` can, and launched processes never raise it.
+ */
+function isSyntheticSpawnEnoent(error: Error): boolean {
+  const errno = error as NodeJS.ErrnoException
+  return errno.code === 'ENOENT' && typeof errno.syscall === 'string' && errno.syscall.startsWith('spawn ')
+}
+
+/** A child `error` means the runtime never launched when no pid was assigned or the error is the synthetic Windows spawn ENOENT above. */
+function isPreLaunchSpawnError(error: Error, pid: number | undefined): boolean {
+  return pid === undefined || isSyntheticSpawnEnoent(error)
+}
+
 function recordSynchronousSpawnFailure(diagnostics: ClaudeCodeProcessDiagnostics, error: unknown): void {
   if (!(error instanceof Error)) return
   recordClaudeCodeSpawnError(diagnostics, error)
@@ -113,8 +132,10 @@ class ManagedClaudeCodeProcess implements SpawnedProcess {
       // Only pre-launch child errors mean the runtime never started. Once a pid is
       // assigned the process launched, so a later child error must not set
       // `spawnFailed` — otherwise the exit card claims the runtime never launched
-      // and drops the exit diagnosis/reference.
-      if (child.pid === undefined) {
+      // and drops the exit diagnosis/reference. The exception is cross-spawn's
+      // synthetic Windows ENOENT: its shell pid exists even though the runtime
+      // executable never launched (see `isSyntheticSpawnEnoent`).
+      if (isPreLaunchSpawnError(error, child.pid)) {
         recordClaudeCodeSpawnError(diagnostics, error)
         logClaudeCodeProcessFailure(diagnostics)
       } else {
@@ -251,8 +272,10 @@ export class ClaudeCodeProcessManager extends BaseService {
     }
     diagnostics.exited = new Promise<void>((resolve) => {
       rawChild.once('exit', () => resolve())
-      rawChild.once('error', () => {
-        if (rawChild.pid === undefined) resolve()
+      rawChild.once('error', (error) => {
+        // Cross-spawn replaces the shell's `exit` with this synthetic error, so
+        // without the pre-launch check the exit barrier would never settle.
+        if (isPreLaunchSpawnError(error, rawChild.pid)) resolve()
       })
     })
     const child = new ManagedClaudeCodeProcess(
@@ -264,7 +287,9 @@ export class ClaudeCodeProcessManager extends BaseService {
     // Untracked on the raw exit, not the wrapper's — no reason to hold a dead handle through the drain.
     rawChild.once('exit', () => this.processes.delete(child))
     child.once('error', () => {
-      if (child.pid === undefined) this.processes.delete(child)
+      // `diagnostics.spawnFailed` is already recorded by the managed child's
+      // error listener, which runs before this wrapper listener.
+      if (child.pid === undefined || diagnostics.spawnFailed === true) this.processes.delete(child)
     })
     return child
   }

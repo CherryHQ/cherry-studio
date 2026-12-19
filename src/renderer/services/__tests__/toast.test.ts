@@ -127,6 +127,27 @@ describe('admission runtime errors', () => {
       details: enUS['error.claude_code_runtime_missing_detail']
     })
   })
+
+  it('prefers other unattributed app-owned copy over the caller model provider, like ErrorBlock', () => {
+    // The presentation rule follows error attribution, not a Claude-specific
+    // key prefix: a non-Claude app-owned error with no `providerId` of its own
+    // keeps its localized title/detail even when the caller supplies the
+    // failed message's model provider as context.
+    const key = toast.errorFromException(
+      {
+        name: 'NonVisionImageOcrError',
+        message: 'Image unreadable',
+        i18nKey: 'image_unreadable_for_non_vision_model',
+        detailI18nKey: 'ocr_detail_failed',
+        detailI18nValues: { reason: 'processor exploded' }
+      },
+      { provider: { id: 'openai', name: 'OpenAI' }, modelName: 'gpt-test' }
+    )
+    expect(toast.getToastQueue().toasts.find((item) => item.key === key)).toMatchObject({
+      title: enUS['error.image_unreadable_for_non_vision_model'],
+      details: enUS['error.ocr_detail_failed'].replace('{{reason}}', 'processor exploded')
+    })
+  })
 })
 
 describe('DSH runtime startup toasts', () => {

@@ -53,16 +53,23 @@ export class ClaudeCodeRuntimeUnavailableError extends Error {
   }
 }
 
-/** True when a filesystem path passes through an Electron `app.asar` application image. */
+/**
+ * True when a filesystem path passes through an Electron `app.asar` archive.
+ *
+ * Only the archive segment itself counts: `app.asar.unpacked` is a real
+ * sibling directory of extracted files (Electron's supported way to ship
+ * executable binaries), and a relocated user-data profile may legitimately
+ * live under a directory with that name (e.g.
+ * `/Volumes/Work/app.asar.unpacked/CherryData`) outside the protected
+ * application trees. Rejecting `app.asar.unpacked` segments would strand
+ * such profiles permanently while `getStatus()` still reports `ready`.
+ */
 export function isInsideAppAsar(filesystemPath: string, platform: NodeJS.Platform = process.platform): boolean {
   // Backslash is a path separator only on Windows. On POSIX it is a valid filename
   // character, so a relocated profile directory such as `profiles\app.asar\work`
   // must not be treated as passing through the application image.
   const separator = platform === 'win32' ? /[\\/]/ : /\//
-  return filesystemPath.split(separator).some((segment) => {
-    const normalized = segment.toLowerCase()
-    return normalized === 'app.asar' || normalized === 'app.asar.unpacked'
-  })
+  return filesystemPath.split(separator).some((segment) => segment.toLowerCase() === 'app.asar')
 }
 
 export function claudeBinaryTarget(platform: string, arch: string, glibc?: string): string {
@@ -145,10 +152,11 @@ export class ClaudeCodeBinaryService extends BaseService {
 
   requireExecutable(): string {
     const executable = this.executable
-    // Defensive: the runtime must never resolve inside the application image. A path with an
-    // `app.asar` (or `app.asar.unpacked`) path segment means a stale/temp install image is
-    // being reused — fail fast instead of handing it to the SDK (see #21898). Segment matching
-    // keeps sibling directories such as `app.asar-backups` usable.
+    // Defensive: the runtime must never resolve inside the application archive. A path with an
+    // `app.asar` path segment means a stale/temp install image is being reused — fail fast
+    // instead of handing it to the SDK (see #21898). Segment matching keeps sibling
+    // directories such as `app.asar-backups` usable, and `app.asar.unpacked` (a real
+    // directory, not the archive) stays usable for relocated profiles.
     if (isInsideAppAsar(executable)) {
       logger.warn('Claude Code runtime resolved inside the application image; refusing to launch', {
         executable,

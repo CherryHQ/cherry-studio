@@ -16,7 +16,7 @@ Status: implemented
 - 解析到 `app.asar` 内部的路径会被直接拒绝，过期或临时的应用镜像绝不会被用于启动运行时。
 - `ClaudeCodeProcessManager.spawn()` 在诊断信息中记录尝试的可执行文件与启动 `code`；`recordClaudeCodeSpawnError` 将完整原因保留在 `terminalReason`（仅主进程）。日志保持结构化——`terminalReason`/stderr 绝不进入日志行或渲染器载荷。
 - `spawnFailed` 退出经 `createClaudeCodeProcessExitError` 附加 `claude_code_spawn_failed` 键；`ErrorBlock` 在描述中保留诊断参考号，在标题/详情中渲染检查杀毒软件隔离与权限后重发的指引（不承诺输入框重试——`ready` 状态下没有重试控件）。
-- `src/main/ipc/handlers/ai.ts` 中的 `exposeAiStreamAdmission` 将准入阶段携带 `i18nKey` 的错误以 `AI_REQUEST_FAILED` 加完整 `serializeError` 载荷包装，使恢复字段穿过 IPC；`src/renderer/services/toast.ts` 中的 `toast.errorFromException` 优先使用这些应用自有文案（`claude_code_*` 即便带有模型 provider 也优先），准入 toast 显示本地化标题与恢复详情，而非旧文案。
+- `src/main/ipc/handlers/ai.ts` 中的 `exposeAiStreamAdmission` 将准入阶段携带 `i18nKey` 的错误以 `AI_REQUEST_FAILED` 加完整 `serializeError` 载荷包装，使恢复字段穿过 IPC；`src/renderer/services/toast.ts` 中的 `toast.errorFromException` 按与 `ErrorBlock` 相同的规则优先使用这些应用自有文案（除非错误自身携带 `providerId` 或需要 `<provider>` 插值），准入 toast 显示本地化标题与恢复详情，而非旧文案。
 
 ## 考虑过的替代方案
 
