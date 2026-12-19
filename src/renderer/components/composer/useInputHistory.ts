@@ -85,6 +85,8 @@ export function useInputHistory({ applyDraft }: UseInputHistoryOptions) {
     return draft
   }, [])
 
+  const peekDraftBeforeHistory = useCallback(() => draftBeforeHistoryRef.current, [])
+
   const saveHistory = useCallback(
     (content: string) => {
       const normalizedContent = content.trim()
@@ -104,6 +106,7 @@ export function useInputHistory({ applyDraft }: UseInputHistoryOptions) {
     navigateHistory,
     resetHistoryIndex,
     takeDraftBeforeHistory,
+    peekDraftBeforeHistory,
     saveHistory
   }
 }
