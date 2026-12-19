@@ -2,12 +2,14 @@ import { createAnthropic } from '@ai-sdk/anthropic'
 import { createOpenAI } from '@ai-sdk/openai'
 import type { LanguageModelV3FunctionTool } from '@ai-sdk/provider'
 import type { MessageCreateParams } from '@anthropic-ai/sdk/resources/messages'
-import { APICallError, asSchema, type ToolSet, type UIMessageChunk } from 'ai'
+import { APICallError, asSchema, streamText, type ToolSet, type UIMessageChunk } from 'ai'
 import { Semaphore } from 'async-mutex'
 import { status } from 'elysia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import type { StreamListener } from '@main/ai/streamManager/types'
+import { createCherryIn } from '@cherrystudio/ai-sdk-provider'
+import type { StreamDoneResult, StreamListener } from '@main/ai/streamManager/types'
+import type { CallOverrides } from '@main/ai/types'
 import { serializeError } from '@main/ai/utils/serializeError'
 import type { CherryUIMessage } from '@shared/data/types/message'
 import { createUniqueModelId, ENDPOINT_TYPE, type EndpointType } from '@shared/data/types/model'
@@ -263,6 +265,123 @@ async function processAndCaptureStreamMessages(
   return mockStreamPrompt.mock.calls[0][0].messages as CherryUIMessage[]
 }
 
+describe('Anthropic structured output on Responses', () => {
+  const outputSchema = (closed: boolean) => ({
+    type: 'object',
+    properties: { answer: { type: 'string' } },
+    required: ['answer'],
+    ...(closed && { additionalProperties: false })
+  })
+
+  it.each(
+    ['openai', 'cherryin'].flatMap((provider) =>
+      [true, false].flatMap((stream) => [false, true].map((closed) => ({ provider, stream, closed })))
+    )
+  )('$provider stream=$stream closed=$closed', async ({ provider, stream, closed }) => {
+    const modelId = provider === 'openai' ? 'gpt-6.2-astra' : 'openai/gpt-6.2-astra'
+    useGatewayModel(modelId, ENDPOINT_TYPE.OPENAI_RESPONSES, provider)
+    const params = createAnthropicParams(modelId, [{ role: 'user', content: 'Answer ok' }], stream, provider)
+    params.output_config = { format: { type: 'json_schema', schema: outputSchema(closed) } }
+    params.tools = [{ name: 'lookup', input_schema: { type: 'object', properties: {} } }]
+    const converter = new AnthropicMessageConverter()
+    mockExtractStreamOptions.mockImplementationOnce(() => converter.extractStreamOptions(params))
+    mockToAiSdkTools.mockImplementationOnce((input, endpoint) => converter.toAiSdkTools(input, endpoint))
+    vi.mocked(StreamAdapterFactory.createAdapter).mockImplementationOnce(
+      RealStreamAdapterFactory.createAdapter.bind(RealStreamAdapterFactory)
+    )
+    vi.mocked(StreamAdapterFactory.getFormatter).mockImplementationOnce(
+      RealStreamAdapterFactory.getFormatter.bind(RealStreamAdapterFactory)
+    )
+
+    const pending = processMessage({ params, inputFormat: 'anthropic', outputFormat: 'anthropic' })
+    await vi.waitFor(() => expect(captured.listener).toBeDefined())
+    const listener = captured.listener!
+    const overrides: CallOverrides = mockStreamPrompt.mock.calls[0][0].callOverrides
+    const fetch = vi.fn<typeof globalThis.fetch>(async (_input, init) => {
+      const format = JSON.parse(String(init?.body)).text.format
+      if (format.strict && hasOpenObject(format.schema)) {
+        return Response.json(
+          {
+            error: {
+              type: 'invalid_request_error',
+              message:
+                "Invalid schema for response_format 'response': In context=(), 'additionalProperties' is required to be supplied and to be false."
+            }
+          },
+          { status: 400 }
+        )
+      }
+      const text = '{"answer":"ok"}'
+      const item = {
+        id: 'msg_1',
+        type: 'message',
+        role: 'assistant',
+        content: [{ type: 'output_text', text, annotations: [] }]
+      }
+      const events = [
+        { type: 'response.output_item.added', output_index: 0, item: { ...item, content: [] } },
+        { type: 'response.output_text.delta', item_id: item.id, output_index: 0, content_index: 0, delta: text },
+        { type: 'response.output_item.done', output_index: 0, item },
+        {
+          type: 'response.completed',
+          response: {
+            id: 'resp_1',
+            object: 'response',
+            created_at: 1,
+            model: modelId,
+            status: 'completed',
+            output: [item],
+            usage: { input_tokens: 10, output_tokens: 5 }
+          }
+        }
+      ]
+      return new Response(events.map((event) => `data: ${JSON.stringify(event)}\n\n`).join(''), {
+        headers: { 'content-type': 'text/event-stream' }
+      })
+    })
+    const settings = { apiKey: 'test-key', baseURL: 'https://capture.example/v1', fetch }
+    const model = (provider === 'openai' ? createOpenAI(settings) : createCherryIn(settings)).responses(modelId)
+    const result = streamText({ ...overrides, model, prompt: 'Answer ok', maxRetries: 0 })
+    for await (const chunk of result.toUIMessageStream()) {
+      if (chunk.type === 'error') throw new Error(chunk.errorText)
+      listener.onChunk(chunk)
+    }
+    await listener.onDone({} as StreamDoneResult)
+    const [url, init] = fetch.mock.calls[0]
+    expect(String(url)).toBe('https://capture.example/v1/responses')
+    const body = JSON.parse(String(init?.body))
+    expect(body.text.format).toEqual({
+      type: 'json_schema',
+      name: 'response',
+      schema: outputSchema(closed),
+      strict: closed
+    })
+    expect(body.tools).toMatchObject([{ name: 'lookup', strict: false }])
+    const response = await pending
+    expect(response.status).toBe(200)
+    const raw = await response.text()
+    const output = stream
+      ? raw
+          .split('\n')
+          .filter((line) => line.startsWith('data: '))
+          .map((line) => JSON.parse(line.slice(6)).delta?.text)
+          .join('')
+      : JSON.parse(raw).content[0].text
+    expect(JSON.parse(output)).toEqual({ answer: 'ok' })
+  })
+})
+
+function hasOpenObject(value: unknown): boolean {
+  if (!value || typeof value !== 'object') return false
+  if (
+    'type' in value &&
+    value.type === 'object' &&
+    (!('additionalProperties' in value) || value.additionalProperties !== false)
+  )
+    return true
+  return Object.values(value).some(hasOpenObject)
+}
+
 describe('processMessage (Anthropic client tools)', () => {
   it.each(
     [
@@ -284,6 +403,7 @@ describe('processMessage (Anthropic client tools)', () => {
       await processAndCaptureStreamMessages(params)
 
       const tools: ToolSet = mockStreamPrompt.mock.calls[0][0].callOverrides.tools
+      expect(mockStreamPrompt.mock.calls[0][0].callOverrides.providerOptions?.openai?.strictJsonSchema).toBeUndefined()
       expect(tools).toBeDefined()
       expect(Object.keys(tools)).toEqual(['get_weather'])
       if (endpoint === ENDPOINT_TYPE.OPENAI_RESPONSES) expect(tools.get_weather.strict).toBe(false)
