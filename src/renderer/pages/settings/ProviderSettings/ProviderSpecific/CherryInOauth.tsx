@@ -20,6 +20,8 @@ import type { CherryInBalance } from '@shared/ipc/schemas/cherryin'
 import { hasApiKeys } from '@shared/utils/provider'
 import { SystemProviderIds } from '@shared/utils/systemProviderId'
 
+import { CherryInTopupDialog } from './CherryInTopupDialog'
+
 const logger = loggerService.withContext('CherryInOauth')
 
 const CHERRYIN_OAUTH_SERVER = 'https://open.cherryin.ai'
@@ -46,6 +48,7 @@ const CherryInOauth: FC<CherryInOauthProps> = ({ providerId }) => {
   const [isLoggingOut, setIsLoggingOut] = useState(false)
   const [isLoadingData, setIsLoadingData] = useState(false)
   const [balanceInfo, setBalanceInfo] = useState<CherryInBalance | null>(null)
+  const [topupDialogOpen, setTopupDialogOpen] = useState(false)
   const [oauthTokenOverride, setOauthTokenOverride] = useState<boolean | null>(null)
   // `oauth.has_token` returns only a boolean — the access/refresh tokens stay in
   // the main process and never reach the renderer (null = status not loaded yet).
@@ -199,7 +202,14 @@ const CherryInOauth: FC<CherryInOauthProps> = ({ providerId }) => {
   }, [deleteApiKey, provider?.apiKeys, refreshHasToken, t])
 
   const handleTopup = useCallback(() => {
+    setTopupDialogOpen(true)
+  }, [])
+
+  // Confirming the pre-flight dialog is the single doorway to the external
+  // payment page; the focus-return balance refresh below stays unchanged.
+  const handleConfirmTopup = useCallback(() => {
     topupInProgressRef.current = true
+    setTopupDialogOpen(false)
     void openExternalWebsite(CHERRYIN_TOPUP_URL)
   }, [])
 
@@ -335,6 +345,11 @@ const CherryInOauth: FC<CherryInOauthProps> = ({ providerId }) => {
             }}
           />
         </p>
+        <CherryInTopupDialog
+          open={topupDialogOpen}
+          onOpenChange={setTopupDialogOpen}
+          onConfirmTopup={handleConfirmTopup}
+        />
       </div>
     </div>
   )

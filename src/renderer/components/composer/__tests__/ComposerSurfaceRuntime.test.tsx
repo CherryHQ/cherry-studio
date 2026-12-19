@@ -343,8 +343,13 @@ it('reveals an offscreen submenu selection at the same index as its parent', asy
   const viewport = mockViewportScroll()
 
   await waitForEditorFocus()
-  await user.keyboard('{ArrowDown}'.repeat(targetIndex))
-  expect(panel.getByRole('button', { current: true })).toHaveTextContent(`Tool ${targetIndex + 1}`)
+  // Let the opening render settle (row current, key handler registered) before navigating.
+  // Sending every ArrowDown in one burst can outrun that settle under CI load and drop keys.
+  expect(await panel.findByRole('button', { current: true })).toHaveTextContent('Tool 1')
+  for (let step = 1; step <= targetIndex; step++) {
+    await user.keyboard('{ArrowDown}')
+    expect(await panel.findByRole('button', { current: true })).toHaveTextContent(`Tool ${step + 1}`)
+  }
   await user.keyboard('{Enter}')
   expect(panel.getByRole('button', { current: true })).toHaveTextContent(`Option ${targetIndex + 1}`)
   expect(viewport.scrollTop).toBeGreaterThan(0)
