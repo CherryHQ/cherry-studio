@@ -65,6 +65,7 @@ const model = (
 })
 
 const ornithCapabilities: ModelCapability[] = ['function-call', 'reasoning']
+const geminiHeliumCapabilities: ModelCapability[] = ['function-call', 'reasoning', 'structured-output']
 
 export default openaiCompatible({
   id: 'voight',
@@ -91,7 +92,25 @@ export default openaiCompatible({
     model('z-ai/glm-4.7', 'glm-4-7', 200000, 32768, price(0.6, 2.2), { reasoningContracts: glm47Reasoning }),
     model('google/gemini-4-carbon', 'gemini-4-carbon', 1048576, 32768, price(2.8, 14)),
     model('google/gemini-4-neon', 'gemini-4-neon', 1048576, 32768, price(2.1, 10.5)),
-    model('google/gemini-4-hydrogen', 'gemini-4-hydrogen', 1048576, 32768, price(1.05, 5.25)),
+    // Not in models.json yet: Gemini Helium (gemini-helium, GA 2026-12-18), Google's successor to Gemini 4 Hydrogen.
+    // Voight passes reasoning_effort through to Google's Chat Completions endpoint, which takes none to xhigh.
+    model('google/gemini-helium', 'gemini-helium', 1048576, 32768, price(1.05, 5.25), {
+      name: 'Gemini Helium',
+      family: 'gemini',
+      ownedBy: 'google',
+      capabilities: { force: geminiHeliumCapabilities },
+      outputModalities: ['text'],
+      reasoningContracts: {
+        'openai-chat-completions': {
+          support: {
+            controls: [
+              { kind: 'effort', values: ['none', 'minimal', 'low', 'medium', 'high', 'xhigh'], default: 'high' }
+            ]
+          }
+        }
+      }
+    }),
+    model('google/gemini-4-hydrogen', 'gemini-4-hydrogen', 1048576, 32768, price(1.2, 6)),
     model('google/gemini-3.8-flash', 'gemini-3-8-flash', 1048576, 32768, price(0.75, 3.75)),
     model('google/gemini-3.6-flash', 'gemini-3-6-flash', 1048576, 32768, price(0.75, 3.75)),
     model('google/gemini-3.1-pro-preview', 'gemini-3-1-pro-preview', 200000, 32768, price(2, 12)),

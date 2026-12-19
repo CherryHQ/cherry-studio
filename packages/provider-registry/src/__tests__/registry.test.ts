@@ -97,7 +97,7 @@ describe('portable registry', () => {
     expect(provider?.endpointConfigs).not.toHaveProperty('openai-responses')
 
     const overrides = registry.getOverridesForProvider('voight')
-    expect(overrides).toHaveLength(17)
+    expect(overrides).toHaveLength(18)
     for (const override of overrides) {
       expect(override.inputModalities).toEqual(['text'])
       // Every prompt token is billed at the input price, so no creator cache rate may leak through.
@@ -142,6 +142,21 @@ describe('portable registry', () => {
       apiModelId: 'qwen/qwen3.8-27b',
       pricing: { input: { perMillionTokens: 0 }, output: { perMillionTokens: 0 } },
       reasoningContracts: { 'openai-chat-completions': { support: { controls: [] }, wire: { disabled: true } } }
+    })
+    expect(registry.findOverride('voight', 'gemini-4-hydrogen')).toMatchObject({
+      pricing: { input: { perMillionTokens: 1.2 }, output: { perMillionTokens: 6 } }
+    })
+    expect(registry.findOverride('voight', 'gemini-helium')).toMatchObject({
+      apiModelId: 'google/gemini-helium',
+      name: 'Gemini Helium',
+      ownedBy: 'google',
+      inputModalities: ['text'],
+      pricing: { input: { perMillionTokens: 1.05 }, output: { perMillionTokens: 5.25 } },
+      reasoningContracts: {
+        'openai-chat-completions': {
+          support: { controls: [{ kind: 'effort', values: ['none', 'minimal', 'low', 'medium', 'high', 'xhigh'] }] }
+        }
+      }
     })
     expect(registry.findModel('ornith-9b')).toBeNull()
     expect(registry.findOverride('voight', 'ornith-9b')).toMatchObject({

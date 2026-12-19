@@ -59255,19 +59255,19 @@
       "pricing": {
         "cacheRead": {
           "currency": "USD",
-          "perMillionTokens": 1.05
+          "perMillionTokens": 1.2
         },
         "cacheWrite": {
           "currency": "USD",
-          "perMillionTokens": 1.05
+          "perMillionTokens": 1.2
         },
         "input": {
           "currency": "USD",
-          "perMillionTokens": 1.05
+          "perMillionTokens": 1.2
         },
         "output": {
           "currency": "USD",
-          "perMillionTokens": 5.25
+          "perMillionTokens": 6
         }
       },
       "providerId": "voight"
@@ -59302,6 +59302,54 @@
         }
       },
       "providerId": "voight"
+    },
+    {
+      "apiModelId": "google/gemini-helium",
+      "capabilities": {
+        "force": ["function-call", "reasoning", "structured-output"]
+      },
+      "family": "gemini",
+      "inputModalities": ["text"],
+      "limits": {
+        "contextWindow": 1048576,
+        "maxOutputTokens": 32768
+      },
+      "modelId": "gemini-helium",
+      "name": "Gemini Helium",
+      "outputModalities": ["text"],
+      "ownedBy": "google",
+      "pricing": {
+        "cacheRead": {
+          "currency": "USD",
+          "perMillionTokens": 1.05
+        },
+        "cacheWrite": {
+          "currency": "USD",
+          "perMillionTokens": 1.05
+        },
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 1.05
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 5.25
+        }
+      },
+      "providerId": "voight",
+      "reasoningContracts": {
+        "openai-chat-completions": {
+          "support": {
+            "controls": [
+              {
+                "default": "high",
+                "kind": "effort",
+                "values": ["none", "minimal", "low", "medium", "high", "xhigh"]
+              }
+            ]
+          }
+        }
+      }
     },
     {
       "apiModelId": "z-ai/glm-4.7",
@@ -60319,5 +60367,5 @@
       "providerId": "zhipu"
     }
   ],
-  "version": "9719878bbab1c9cf"
+  "version": "4da3eb0868a8120a"
 }
