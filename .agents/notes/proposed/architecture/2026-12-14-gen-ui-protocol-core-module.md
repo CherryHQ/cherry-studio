@@ -24,12 +24,12 @@ The offering rule is only partly in one place. `resolveAgentMcpToolExposure` in 
 
 | Entry | Takes | Returns | Absorbs |
 | --- | --- | --- | --- |
-| Read | Tool arguments, either the partial string as it streams or a stored input object, and whether they are complete | A resolved document, or nothing until an element can render | partial-json parsing, lenient reading, tree building, the Stack and Card wrappers, Tabs pruning and the element written last |
+| Read | Tool arguments, either the partial string as it streams or a stored input object, and whether they are complete | A resolved document, or nothing until an element can render | partial-json parsing, decoding an `elements` array encoded as a string, lenient reading, holding back half-written components, tree building, the Stack and Card wrappers, Tabs pruning and the element written last |
 | Form | A document and the current field values | Each field's effective value and, for each Button, whether it is enabled and the message it sends | Placeholder parsing, value formatting, defaults and the required rule |
 | Text | A document | Markdown | The text form used wherever a UI cannot be drawn |
 | Check | A tool input the tool's input schema has accepted, and what the conversation can show, such as local images | A typed issue list (`GenUiIssue[]`) | The structural checks and the local-image rule |
 
-A resolved document is plain data: a root, nodes by ID with defaults filled in, children, the fields, and each node's platform-neutral decisions already made. An Image node carries its source kind (URL, file or refused) and whether it waits for a complete address. A Metric node carries the tone of its change. Every other node keeps the props the model wrote; an Icon keeps its meaning-based name.
+A resolved document is plain data: a root, nodes by ID with defaults filled in, children, the fields, and each node's platform-neutral decisions already made. An Image node carries its source kind (URL, file or refused) and whether it waits for a complete address, and a Chart node whether it waits for the rest of its series. A Grid node counts the children that have nothing to show yet, which stays 0 once the input is complete. A Metric node carries the tone of its change. Every other node keeps the props the model wrote; an Icon keeps its meaning-based name.
 
 The Form entry is a pure function: the adapter keeps field values in its own state and asks for Button states after each change. A Button is enabled when every required field that its message references has a value and the filled message is not blank, so a Button that references no field is enabled while other required fields are empty. A Button that references a field the UI lacks stays disabled, and the adapter still disables every Button while the reply is generating. Placeholders still name fields as `{name}`.
 
@@ -37,7 +37,7 @@ The Text entry writes Card and Tab titles in bold before their content. Text, Me
 
 Both `render_ui` entry points declare the strict input schema, so the tool framework rejects a malformed input before the tool runs. The tool then runs the Check entry and keeps returning a tool error that lists each issue in English, so the model can correct the UI in the same turn. The renderer reads the same typed issues to show the failure in the interface language.
 
-The package keeps exporting the catalog (Storybook controls read its Zod schema), the strict tool input schema, tool-name recognition, the issue formatter, the `GEN_UI_LUCIDE_ICONS` reference map and the types. Icon names stay meaning-based; Lucide is the icon set both apps use today, and the map is a reference for them, not part of the document. The other helpers leave the public surface. This is a breaking 0.x release; Desktop is its only consumer today.
+The package keeps exporting the catalog (Storybook controls read its Zod schema), the strict tool input schema, the repair that decodes an `elements` array encoded as a string before validation (`repairGenUiInput`, used by the tool adapters), tool-name recognition, the issue formatter, the `GEN_UI_LUCIDE_ICONS` reference map and the types. Icon names stay meaning-based; Lucide is the icon set both apps use today, and the map is a reference for them, not part of the document. The other helpers leave the public surface. This is a breaking 0.x release; Desktop is its only consumer today.
 
 ### Adapters
 
@@ -96,7 +96,7 @@ The catalog still grows only by addition, and stored inputs stay readable foreve
 
 ## Acceptance criteria
 
-- AC1 — The package's public interface is the Read, Form, Text and Check entries plus the catalog, the tool input schema, tool-name recognition, the issue formatter, the Lucide reference map and types; a stored `render_ui` input and partial tool arguments read through the Read entry into documents whose Image source kind and pending state and Metric tone are already decided, while every other node, Tabs, Table and Icon included, keeps the props as written (verification: unit)
+- AC1 — The package's public interface is the Read, Form, Text and Check entries plus the catalog, the tool input schema, the encoded-input repair, tool-name recognition, the issue formatter, the Lucide reference map and types; a stored `render_ui` input, one whose `elements` array is encoded as a string, and partial tool arguments read through the Read entry into documents whose Image source kind and pending state, Chart pending state, Grid waiting count and Metric tone are already decided, while every other node, Tabs, Table and Icon included, keeps the props as written (verification: unit)
 - AC2 — Every fixture renders every element as written through the Read entry, and an unknown prop, an unknown optional token, an unknown container and an unknown leaf each degrade only the affected element (verification: unit)
 - AC3 — A Button whose message references no field is enabled while another required field is empty; a Button stays disabled while a required field its message references is empty, when its filled message is blank, when it references a field the UI lacks, and while the reply is generating (verification: unit and renderer)
 - AC4 — The Text entry turns each fixture into Markdown that carries every Text, Metric, Badge, Progress, Alert, Table, List and Chart value and leaves out fields, Buttons, Icons and Dividers (verification: unit)
@@ -109,5 +109,5 @@ The catalog still grows only by addition, and stored inputs stay readable foreve
 ## Risks
 
 - **Breaking package release.** The public interface shrinks. Desktop is the only consumer and changes in the same layer; the Mobile app has not adopted the package.
-- **A moved decision changes what users see.** Moving the Image pending state from `toRenderSpec` into the reader could change a rendered UI. AC2 renders every fixture through the new path, and AC6 checks stored parts in Electron.
+- **A moved decision changes what users see.** Moving the Image and Chart pending states and the Grid waiting count from `toRenderSpec` and the view builder into the reader could change a rendered UI. AC2 renders every fixture through the new path, and AC6 checks stored parts in Electron.
 - **One rule becomes a dependency of every runtime.** A mistake in the offering rule now reaches all runtimes at once. The rule's tests cover each runtime's facts in one place, which is also what makes the mistake visible.
