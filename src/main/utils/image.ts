@@ -68,64 +68,63 @@ export async function reencodeAsJpeg(bytes: Uint8Array, quality = 80): Promise<B
   return sharp(bytes, { failOn: 'none' }).rotate().flatten({ background: '#ffffff' }).jpeg({ quality }).toBuffer()
 }
 
-/**
- * Re-encode static image bytes at the same pixel dimensions, choosing WebP for images with an alpha
- * channel and flattened JPEG otherwise. Returns `null` for animated multi-frame images so animations
- * pass through intact. Throws on undecodable input.
- */
-export async function reencodeImageSameDimensions(
-  bytes: Uint8Array,
-  quality = 80
-): Promise<{ data: Buffer; mimeType: 'image/jpeg' | 'image/webp' } | null> {
-  const sharp = (await import('sharp')).default
-  const { hasAlpha, pages } = await sharp(bytes, { failOn: 'none', pages: -1 }).metadata()
-  if ((pages ?? 1) > 1) return null
-  if (hasAlpha) {
-    const data = await sharp(bytes, { failOn: 'none' }).rotate().webp({ quality }).toBuffer()
-    return { data, mimeType: 'image/webp' }
-  }
-  const data = await sharp(bytes, { failOn: 'none' })
-    .rotate()
-    .flatten({ background: '#ffffff' })
-    .jpeg({ quality })
-    .toBuffer()
-  return { data, mimeType: 'image/jpeg' }
+export interface CompatibleImage {
+  data: Buffer
+  mimeType: 'image/jpeg' | 'image/png'
 }
 
 function base64WireLength(byteLength: number): number {
   return Math.ceil(byteLength / 3) * 4
 }
 
-/**
- * Downscale a static historical image inside `maxEdge` and re-encode via alpha-aware quality ladder
- * (`75 -> 60`) targeting at most `targetWireBytes` base64 length. Returns `null` for animated
- * multi-frame images so animations pass through intact. Throws on undecodable input.
- */
-export async function compactHistoricalImage(
+/** Skip animations and preserve transparency so white artwork stays visible. */
+export async function reencodeImageToCompatibleFormat(
   bytes: Uint8Array,
-  options?: { maxEdge?: number; targetWireBytes?: number }
-): Promise<{ data: Buffer; mimeType: 'image/jpeg' | 'image/webp' } | null> {
-  const maxEdge = options?.maxEdge ?? 1568
-  const targetWireBytes = options?.targetWireBytes ?? 384 * 1024
+  {
+    targetWireBytes,
+    jpegQuality = 85,
+    maxEdge
+  }: {
+    targetWireBytes?: number
+    jpegQuality?: number
+    maxEdge?: number
+  } = {}
+): Promise<CompatibleImage | null> {
   const sharp = (await import('sharp')).default
   const { hasAlpha, pages } = await sharp(bytes, { failOn: 'none', pages: -1 }).metadata()
   if ((pages ?? 1) > 1) return null
 
-  const renderAt = (quality: number) => {
-    const pipeline = sharp(bytes, { failOn: 'none' })
-      .rotate()
-      .resize(maxEdge, maxEdge, { fit: 'inside', withoutEnlargement: true })
-    return hasAlpha
-      ? pipeline.webp({ quality }).toBuffer()
-      : pipeline.flatten({ background: '#ffffff' }).jpeg({ quality }).toBuffer()
+  const source = sharp(bytes, { failOn: 'none' })
+  const render = () => {
+    const pipeline = source.clone().rotate()
+    return maxEdge ? pipeline.resize(maxEdge, maxEdge, { fit: 'inside', withoutEnlargement: true }) : pipeline
+  }
+  if (hasAlpha && !(await source.stats()).isOpaque) {
+    const data = await render().png({ compressionLevel: 9 }).toBuffer()
+    return { data, mimeType: 'image/png' }
   }
 
-  const mimeType: 'image/jpeg' | 'image/webp' = hasAlpha ? 'image/webp' : 'image/jpeg'
-  const q75 = await renderAt(75)
-  if (base64WireLength(q75.byteLength) <= targetWireBytes) {
-    return { data: q75, mimeType }
+  const jpeg = (quality: number) => render().jpeg({ quality }).toBuffer()
+  const data = await jpeg(jpegQuality)
+  if (maxEdge && targetWireBytes !== undefined && base64WireLength(data.byteLength) > targetWireBytes) {
+    return { data: await jpeg(60), mimeType: 'image/jpeg' }
   }
-  return { data: await renderAt(60), mimeType }
+  return { data, mimeType: 'image/jpeg' }
+}
+
+export function reencodeImageSameDimensions(bytes: Uint8Array, quality = 80): Promise<CompatibleImage | null> {
+  return reencodeImageToCompatibleFormat(bytes, { jpegQuality: quality })
+}
+
+export function compactHistoricalImage(
+  bytes: Uint8Array,
+  options?: { maxEdge?: number; targetWireBytes?: number }
+): Promise<CompatibleImage | null> {
+  return reencodeImageToCompatibleFormat(bytes, {
+    maxEdge: options?.maxEdge ?? 1568,
+    targetWireBytes: options?.targetWireBytes ?? 384 * 1024,
+    jpegQuality: 75
+  })
 }
 
 /**

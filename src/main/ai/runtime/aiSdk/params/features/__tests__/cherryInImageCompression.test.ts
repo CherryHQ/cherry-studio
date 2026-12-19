@@ -1,12 +1,15 @@
 import path from 'node:path'
 
-import { generateText, type UIMessage } from 'ai'
+import { createOpenAI } from '@ai-sdk/openai'
+import { generateText, type UIMessage, wrapLanguageModel } from 'ai'
 import sharp from 'sharp'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { resolveLanguageModel } from '@cherrystudio/ai-core'
+import { expectWhiteOnTransparent, whiteOnTransparent } from '@main/ai/__tests__/fixtures/oversizedTransparentPng'
 import { prepareChatMessages } from '@main/ai/messages/attachmentRouting'
 import { toModelMessages } from '@main/ai/messages/messageRules'
+import { compactOutboundMedia } from '@main/ai/messages/outboundMediaBudget'
 import { modelService } from '@main/data/services/ModelService'
 import { providerService } from '@main/data/services/ProviderService'
 import { ENDPOINT_TYPE, MODEL_CAPABILITY } from '@shared/data/types/model'
@@ -296,6 +299,51 @@ describe('cherryInImageCompressionFeature — adapter boundary & fallback isolat
     } finally {
       providerSpy.mockRestore()
       modelSpy.mockRestore()
+    }
+  })
+
+  it('preserves white lettering above a small shared budget on CherryIN and OpenAI fallback', async () => {
+    const png = await whiteOnTransparent(300).png({ compressionLevel: 0 }).toBuffer()
+    const url = `data:image/png;base64,${png.toString('base64')}`
+    const bodyLimit = 512 * 1024
+    const compacted = await compactOutboundMedia(
+      [{ id: 'u1', role: 'user', parts: [{ type: 'file', mediaType: 'image/png', url }] }],
+      { bodyLimit }
+    )
+    expect(compacted.reencodedCount).toBe(1)
+
+    const requests: string[] = []
+    const provider = (id: string) =>
+      createOpenAI({
+        apiKey: 'test',
+        name: id,
+        fetch: async (_url, init) => {
+          requests.push(extractImageDataUrlFromWireBody(JSON.parse(String(init?.body))))
+          return id === 'cherryin'
+            ? Response.json({ error: { message: 'cherryin failed' } }, { status: 400 })
+            : okChatCompletionResponse('gpt-4o')
+        }
+      }).chat('gpt-4o')
+    const primary = wrapLanguageModel({
+      model: provider('cherryin'),
+      middleware: createCherryInImageCompressionMiddleware('full')
+    })
+    const wrap = createRetryableWrap({
+      fallbacks: [async () => ({ model: provider('openai') })],
+      retryPolicy: { enabled: true, maxAttempts: 1, backoffEnabled: false, fallbackModelIds: ['openai::gpt-4o'] }
+    })!
+    const result = await generateText({
+      model: wrap(primary),
+      messages: await toModelMessages(compacted.messages),
+      maxRetries: 0
+    })
+    expect(result.text).toBe('ok')
+    expect(requests).toHaveLength(2)
+    for (const request of requests) {
+      const wire = await decodeWireDataUrl(request)
+      expect(wire.mediaType).toBe('image/png')
+      expect(wire.base64.length).toBeGreaterThan(bodyLimit / 8)
+      await expectWhiteOnTransparent(wire.bytes, 300)
     }
   })
 

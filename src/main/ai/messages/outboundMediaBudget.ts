@@ -185,7 +185,7 @@ export async function compactOutboundImageBase64(
   thresholdBytes: number
 ): Promise<{ base64: string; mimeType: string; savedBytes: number } | null> {
   if (mimeType === 'image/svg+xml' || base64.length <= thresholdBytes) return null
-  const profile = mode === 'current-turn' ? 'cur-q80' : 'hist-1568-384k'
+  const profile = mode === 'current-turn' ? 'cur-compat-v2-q80' : 'hist-compat-v2-1568-384k'
   const cacheKey = `${createHash('sha256').update(base64).digest('hex')}_${profile}`
 
   const memCached = getMemoryVariant(cacheKey)
@@ -336,6 +336,33 @@ export function inlineMediaWireBytes(part: UIMessage['parts'][number]): number {
 
 export function isInlineImagePart(part: UIMessage['parts'][number]): boolean {
   return part.type === 'file' && part.mediaType.startsWith('image/') && part.url.startsWith('data:')
+}
+
+export interface ProtectedBoundaryMessage {
+  role: string
+  providerOptions?: { cherry?: { toolResultMedia?: unknown } }
+}
+
+export function isSyntheticToolResultUserMessage(message: ProtectedBoundaryMessage): boolean {
+  return message.role === 'user' && message.providerOptions?.cherry?.toolResultMedia === true
+}
+
+function isGenuineUserMessage(message: ProtectedBoundaryMessage): boolean {
+  return message.role === 'user' && !isSyntheticToolResultUserMessage(message)
+}
+
+// Tool continuations separate the user's uploads from the latest tool results.
+// Older tool steps between them must remain eligible for retry pruning.
+export function createProtectedMessageMatcher(
+  messages: readonly ProtectedBoundaryMessage[]
+): (index: number) => boolean {
+  const lastUser = messages.findLastIndex(isGenuineUserMessage)
+  let userStart = lastUser
+  while (userStart > 0 && isGenuineUserMessage(messages[userStart - 1])) userStart--
+
+  const afterAssistant = messages.findLastIndex((message) => message.role === 'assistant') + 1
+  const stepStart = afterAssistant < messages.length ? afterAssistant : lastUser >= 0 ? lastUser : messages.length - 1
+  return (index) => index >= stepStart || (lastUser >= 0 && index >= userStart && index <= lastUser)
 }
 
 /**

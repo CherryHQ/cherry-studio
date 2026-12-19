@@ -15,6 +15,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 
 import { type InputState, runtimeId } from '@cherrystudio/agent-runtime'
 import { createPiDurableRuntime } from '@cherrystudio/agent-runtime-pi-durable'
+import { expectWhiteOnTransparent, whiteOnTransparent } from '@main/ai/__tests__/fixtures/oversizedTransparentPng'
 import {
   clearOutboundMediaVariantCacheForTest,
   compactOutboundMedia,
@@ -39,7 +40,7 @@ interface CapturedWireRequest {
   body: Record<string, unknown>
 }
 
-async function startWireTap(targetOrigin: string) {
+async function startWireTap(targetOrigin: string, beforeForward: (body: Record<string, unknown>) => void) {
   const requests: CapturedWireRequest[] = []
 
   const server = createServer((req: IncomingMessage, res: ServerResponse) => {
@@ -54,18 +55,19 @@ async function startWireTap(targetOrigin: string) {
         forwardHeaders[key] = Array.isArray(value) ? value.join(', ') : value
       }
 
-      const upstream = await fetch(`${targetOrigin}${req.url ?? '/'}`, {
-        method: req.method,
-        headers: forwardHeaders,
-        body: rawBody.byteLength > 0 ? rawBody : undefined
-      })
-
       let parsedBody: Record<string, unknown> = {}
       try {
         parsedBody = rawBody.byteLength > 0 ? (JSON.parse(rawBody.toString('utf8')) as Record<string, unknown>) : {}
       } catch {
         parsedBody = {}
       }
+
+      beforeForward(parsedBody)
+      const upstream = await fetch(`${targetOrigin}${req.url ?? '/'}`, {
+        method: req.method,
+        headers: forwardHeaders,
+        body: rawBody.byteLength > 0 ? rawBody : undefined
+      })
 
       requests.push({
         method: req.method ?? 'GET',
@@ -202,10 +204,17 @@ describe('multimedia pipeline end-to-end (@copilotkit/aimock)', () => {
   let mock: LLMock
   let tap: Awaited<ReturnType<typeof startWireTap>>
 
+  let rejectImage: ((url: string) => boolean) | undefined
+
   beforeEach(async () => {
     mock = new LLMock({ port: 0, host: '127.0.0.1', strict: true, logLevel: 'silent' })
     await mock.start()
-    tap = await startWireTap(mock.url)
+    rejectImage = undefined
+    tap = await startWireTap(mock.url, (body) => {
+      if (extractOpenAiWireParts(body).imageUrls.some(({ url }) => rejectImage?.(url))) {
+        mock.nextRequestError(400, { message: 'Unsupported image' })
+      }
+    })
   })
 
   afterEach(async () => {
@@ -404,6 +413,63 @@ describe('multimedia pipeline end-to-end (@copilotkit/aimock)', () => {
     }
   }, 60_000)
 
+  it.each(['alpha PNG', 'WebP', 'all rejected'])('keeps the current image on the wire for %s', async (scenario) => {
+    const png = scenario === 'alpha PNG'
+    const input = png
+      ? await whiteOnTransparent().png({ compressionLevel: 0 }).toBuffer()
+      : await sharp({ create: { width: 32, height: 16, channels: 3, background: 'red' } })
+          .webp()
+          .toBuffer()
+    const mediaType = png ? 'image/png' : 'image/webp'
+    const messages: CherryUIMessage[] = [
+      {
+        id: 'current',
+        role: 'user',
+        parts: [
+          {
+            type: 'file',
+            filename: png ? 'shot.png' : 'shot.webp',
+            mediaType,
+            url: `data:${mediaType};base64,${input.toString('base64')}`
+          }
+        ]
+      }
+    ]
+    const compacted = await compactOutboundMedia(messages, { bodyLimit: DEFAULT_UPSTREAM_BODY_LIMIT })
+    expect(compacted.reencodedCount).toBe(png ? 1 : 0)
+    rejectImage = (url) => scenario === 'all rejected' || url.startsWith('data:image/webp;')
+    mock.on({ model: 'aimock-vision' }, { content: 'OK' })
+    const wrap = createRetryableWrap({
+      fallbacks: [],
+      retryPolicy: { enabled: false, maxAttempts: 2, backoffEnabled: false, fallbackModelIds: [] },
+      requestRepairRetries: 2
+    })!
+    const model = wrap(createOpenAI({ baseURL: `${tap.origin}/v1`, apiKey: 'aimock-key' }).chat('aimock-vision'))
+    const response = generateText({ model, maxRetries: 0, messages: await convertToModelMessages(compacted.messages) })
+    if (scenario === 'all rejected') await expect(response).rejects.toThrow(/unsupported image/i)
+    else expect((await response).text).toBe('OK')
+    const attempts = tap.requests.map(({ status, body }) => [
+      status,
+      extractOpenAiWireParts(body).imageUrls.map(({ url }) => url.split(';')[0])
+    ])
+    const compatible = [expect.stringMatching(/^data:image\/(png|jpeg)$/)]
+    expect(attempts).toEqual(
+      png
+        ? [[200, ['data:image/png']]]
+        : [
+            [400, ['data:image/webp']],
+            [scenario === 'all rejected' ? 400 : 200, compatible]
+          ]
+    )
+    const url = extractOpenAiWireParts(tap.requests.at(-1)!.body).imageUrls[0].url
+    if (png) {
+      expect(url.length).toBeGreaterThan(1.5 * 1024 * 1024)
+      await expectWhiteOnTransparent(Buffer.from(url.split(',')[1], 'base64'))
+    }
+    const meta = await sharp(Buffer.from(url.split(',')[1], 'base64')).metadata()
+    expect(url.startsWith(`data:image/${meta.format};`)).toBe(true)
+  })
+
   it('recovers from live HTTP 413 payload-too-large and 400 bad-image rejections via L4 reactiveMediaRetry', async () => {
     const pngA = Buffer.from(await createNoisyPngBase64(24, 24, 10), 'base64')
     const pngB = Buffer.from(await createNoisyPngBase64(24, 24, 11), 'base64')
@@ -464,7 +530,7 @@ describe('multimedia pipeline end-to-end (@copilotkit/aimock)', () => {
     })
     expect(retry413Wire.imageUrls.map((u) => u.messageIndex)).toEqual([2, 4])
 
-    // 2. Live HTTP 400 bad-image -> omits newest rejected image while retaining historical image
+    // 2. Live HTTP 400 bad-image -> isolates a historical image and keeps the current upload
     tap.clear()
     mock.clearFixtures()
     mock.nextRequestError(400, { message: 'Could not process image: unsupported corrupt PNG' })
@@ -478,15 +544,15 @@ describe('multimedia pipeline end-to-end (@copilotkit/aimock)', () => {
           role: 'user',
           content: [
             { type: 'text', text: 'History' },
-            { type: 'file', data: pngA, mediaType: 'image/png', filename: 'good.png' }
+            { type: 'file', data: pngA, mediaType: 'image/png', filename: 'corrupt.png' }
           ]
         },
         { role: 'assistant', content: 'OK' },
         {
           role: 'user',
           content: [
-            { type: 'text', text: 'Analyze corrupted upload' },
-            { type: 'file', data: pngB, mediaType: 'image/png', filename: 'corrupt.png' }
+            { type: 'text', text: 'Analyze upload' },
+            { type: 'file', data: pngB, mediaType: 'image/png', filename: 'good.png' }
           ]
         }
       ]
@@ -499,9 +565,9 @@ describe('multimedia pipeline end-to-end (@copilotkit/aimock)', () => {
     ])
     const retry400Wire = extractOpenAiWireParts(tap.requests[1].body)
     expect(retry400Wire.imageUrls).toHaveLength(1)
-    expect(retry400Wire.imageUrls[0].messageIndex).toBe(0)
+    expect(retry400Wire.imageUrls[0].messageIndex).toBe(2)
     expect(retry400Wire.texts).toContainEqual({
-      messageIndex: 2,
+      messageIndex: 0,
       text: expect.stringContaining(
         '[media omitted because the provider rejected this image payload (rejected by provider media validation); "corrupt.png"'
       )

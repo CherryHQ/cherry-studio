@@ -1,6 +1,14 @@
 import type { LanguageModelV3, LanguageModelV3CallOptions } from '@ai-sdk/provider'
-import { APICallError, generateText } from 'ai'
+import { APICallError, generateText, type ModelMessage } from 'ai'
+import sharp from 'sharp'
 import { describe, expect, it, vi } from 'vitest'
+
+import { expectWhiteOnTransparent, whiteOnTransparent } from '@main/ai/__tests__/fixtures/oversizedTransparentPng'
+import {
+  ALL_MEDIA,
+  resolveToolResultMediaCapabilities,
+  routeToolResultMedia
+} from '@main/ai/messages/messageCapabilities'
 
 import { createRetryableWrap } from '../createRetryableWrap'
 import type { RetryPolicy } from '../retryPolicy'
@@ -33,6 +41,112 @@ function okResult(text = 'ok') {
     warnings: []
   }
 }
+
+function toolContinuation(steps: number, routed: boolean, webp?: Buffer): ModelMessage[] {
+  const messages: ModelMessage[] = [
+    {
+      role: 'user',
+      content: [{ type: 'file', data: Buffer.from('upload'), mediaType: 'image/png', filename: 'upload.png' }]
+    }
+  ]
+  for (let i = 0; i < steps; i++) {
+    const toolCallId = String(i)
+    const data = (webp ?? Buffer.from('shot' + i)).toString('base64')
+    messages.push(
+      { role: 'assistant', content: [{ type: 'tool-call', toolCallId, toolName: 'read', input: {} }] },
+      {
+        role: 'tool',
+        content: [
+          {
+            type: 'tool-result',
+            toolCallId,
+            toolName: 'read',
+            output: {
+              type: 'content',
+              value: [{ type: 'image-data', data, mediaType: webp ? 'image/webp' : 'image/png' }]
+            }
+          }
+        ]
+      }
+    )
+  }
+  return routed
+    ? routeToolResultMedia(messages, ALL_MEDIA, resolveToolResultMediaCapabilities(ALL_MEDIA, 'openai'))
+    : messages
+}
+
+function rejectContinuation(messages: ModelMessage[], statusCode: number, message: string, failures: number) {
+  const prompts: LanguageModelV3CallOptions['prompt'][] = []
+  const model = makeFakeModel(async ({ prompt }) => {
+    prompts.push(prompt)
+    if (prompts.length > failures) return okResult()
+    throw new APICallError({ message, statusCode, url: 'https://provider.invalid', requestBodyValues: {} })
+  })
+  const wrap = createRetryableWrap({ fallbacks: [], retryPolicy: policy(), requestRepairRetries: 2 })!
+  return { prompts, result: generateText({ model: wrap(model), maxRetries: 0, messages }) }
+}
+
+it('repairs a rejected oversized transparent WebP without losing white artwork', async () => {
+  const data = await whiteOnTransparent(1400).webp({ lossless: true }).toBuffer()
+  expect(data.toString('base64').length).toBeGreaterThan(1.5 * 1024 * 1024)
+  const { prompts, result } = rejectContinuation(
+    [{ role: 'user', content: [{ type: 'file', data, mediaType: 'image/webp' }] }],
+    400,
+    'Unsupported image',
+    1
+  )
+  await result
+  expect(prompts).toHaveLength(2)
+  const part = prompts[1][0].content[0]
+  if (typeof part === 'string' || part.type !== 'file' || !(part.data instanceof Uint8Array))
+    throw new Error('Expected image bytes')
+  expect(part.mediaType).toBe('image/png')
+  await expectWhiteOnTransparent(part.data, 1400)
+})
+
+describe('tool continuation media', () => {
+  const rejections = [
+    [400, 'Unsupported image'],
+    [400, 'Too many images'],
+    [413, 'Payload too large']
+  ] as const
+
+  it.each(rejections)('surfaces %s %s without dropping the upload for a routed screenshot', async (status, message) => {
+    const { prompts, result } = rejectContinuation(toolContinuation(1, true), status, message, 1)
+    await expect(result).rejects.toThrow(message)
+    expect(prompts).toHaveLength(1)
+  })
+
+  it('repairs a routed WebP while preserving its tool marker and the upload', async () => {
+    const webp = await sharp({ create: { width: 16, height: 16, channels: 3, background: 'red' } })
+      .webp()
+      .toBuffer()
+    const { prompts, result } = rejectContinuation(toolContinuation(1, true, webp), 400, 'Unsupported image', 1)
+    await result
+    expect(prompts).toHaveLength(2)
+    expect(prompts[1][0]).toEqual(prompts[0][0])
+    expect(prompts[1][3]).toMatchObject({
+      role: 'user',
+      providerOptions: { cherry: { toolResultMedia: true } },
+      content: [expect.anything(), { type: 'file', mediaType: 'image/jpeg' }]
+    })
+  })
+
+  describe.each([true, false])('routed = %s', (routed) => {
+    it.each(rejections)('omits only the older screenshot before surfacing %s %s', async (status, message) => {
+      const { prompts, result } = rejectContinuation(toolContinuation(2, routed), status, message, 2)
+      await expect(result).rejects.toThrow(message)
+      expect(prompts).toHaveLength(2)
+      expect(prompts[1][0]).toEqual(prompts[0][0])
+      expect(prompts[1].at(-1)).toEqual(prompts[0].at(-1))
+      if (routed) {
+        expect(prompts[1][3].content[1]).toMatchObject({ type: 'text' })
+      } else {
+        expect(prompts[1][2].content[0]).toMatchObject({ output: { value: [{ type: 'text' }] } })
+      }
+    })
+  })
+})
 
 describe('reactiveMediaRetry', () => {
   it('halves historical user and tool media on HTTP 413 while keeping current-turn images intact', async () => {
@@ -123,7 +237,7 @@ describe('reactiveMediaRetry', () => {
     expect(calls).toBe(2)
   })
 
-  it('isolates the newest bad media block on 400 corrupt-image rejection', async () => {
+  it('isolates the newest historical image block on 400 corrupt-image rejection', async () => {
     const prompts: LanguageModelV3CallOptions['prompt'][] = []
     let calls = 0
     const model = makeFakeModel(async (options) => {
@@ -147,25 +261,133 @@ describe('reactiveMediaRetry', () => {
       messages: [
         {
           role: 'user',
-          content: [{ type: 'file', data: Buffer.from('good'), mediaType: 'image/png', filename: 'good.png' }]
+          content: [{ type: 'file', data: Buffer.from('bad'), mediaType: 'image/png', filename: 'bad.png' }]
         },
         { role: 'assistant', content: [{ type: 'text', text: 'Ok' }] },
         {
           role: 'user',
-          content: [{ type: 'file', data: Buffer.from('bad'), mediaType: 'image/png', filename: 'bad.png' }]
+          content: [{ type: 'file', data: Buffer.from('good'), mediaType: 'image/png', filename: 'good.png' }]
         }
       ]
     })
 
     expect(result.text).toBe('isolated')
     expect(calls).toBe(2)
-    expect(prompts[1][0].content[0]).toMatchObject({ type: 'file', filename: 'good.png' })
-    expect(prompts[1][2].content[0]).toMatchObject({
+    expect(prompts[1][2].content[0]).toMatchObject({ type: 'file', filename: 'good.png' })
+    expect(prompts[1][0].content[0]).toMatchObject({
       type: 'text',
       text: expect.stringContaining(
         '[media omitted because the provider rejected this image payload (rejected by provider media validation); "bad.png"'
       )
     })
+  })
+
+  it('repairs user and tool WebP together without changing filenames or dropping images', async () => {
+    const webp = await sharp({ create: { width: 16, height: 16, channels: 3, background: 'red' } })
+      .webp()
+      .toBuffer()
+    const base64 = webp.toString('base64')
+    const prompts: LanguageModelV3CallOptions['prompt'][] = []
+    const model = makeFakeModel(async ({ prompt }) => {
+      prompts.push(prompt)
+      if (prompts.length === 1)
+        throw new APICallError({
+          message: 'Unsupported image',
+          statusCode: 400,
+          url: 'https://provider.invalid',
+          requestBodyValues: {}
+        })
+      return okResult()
+    })
+    const wrap = createRetryableWrap({ fallbacks: [], retryPolicy: policy(), requestRepairRetries: 2 })!
+    await generateText({
+      model: wrap(model),
+      maxRetries: 0,
+      messages: [
+        { role: 'user', content: [{ type: 'file', data: webp, mediaType: 'image/webp', filename: 'shot.webp' }] },
+        { role: 'assistant', content: [{ type: 'tool-call', toolCallId: 'c', toolName: 'read', input: {} }] },
+        {
+          role: 'tool',
+          content: [
+            {
+              type: 'tool-result',
+              toolCallId: 'c',
+              toolName: 'read',
+              output: {
+                type: 'content',
+                value: [
+                  { type: 'image-data', data: base64, mediaType: 'image/webp' },
+                  {
+                    type: 'file-data',
+                    data: `data:image/webp;base64,${base64}`,
+                    mediaType: 'image/webp',
+                    filename: 'tool.webp'
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    })
+    expect(prompts).toHaveLength(2)
+    expect(prompts[1][0].content[0]).toMatchObject({
+      type: 'file',
+      filename: 'shot.webp',
+      mediaType: 'image/jpeg',
+      data: expect.any(Uint8Array)
+    })
+    expect(prompts[1][2].content[0]).toMatchObject({
+      output: {
+        value: [
+          { type: 'image-data', data: expect.stringMatching(/^\/9j\//), mediaType: 'image/jpeg' },
+          {
+            type: 'file-data',
+            data: expect.stringMatching(/^data:image\/jpeg;base64,\/9j\//),
+            mediaType: 'image/jpeg',
+            filename: 'tool.webp'
+          }
+        ]
+      }
+    })
+  })
+
+  it.each([
+    [400, 'Unsupported image'],
+    [400, 'Too many images'],
+    [413, 'Payload too large']
+  ] as const)('surfaces %s %s without removing current user or tool images', async (statusCode, message) => {
+    let calls = 0
+    const model = makeFakeModel(async () => {
+      if (++calls > 1) return okResult()
+      throw new APICallError({ message, statusCode, url: 'https://provider.invalid', requestBodyValues: {} })
+    })
+    const wrap = createRetryableWrap({ fallbacks: [], retryPolicy: policy(), requestRepairRetries: 2 })!
+    await expect(
+      generateText({
+        model: wrap(model),
+        maxRetries: 0,
+        messages: [
+          {
+            role: 'user',
+            content: [{ type: 'file', data: Buffer.from('bad'), mediaType: 'image/png', filename: 'bad.png' }]
+          },
+          { role: 'assistant', content: [{ type: 'tool-call', toolCallId: 'c', toolName: 'read', input: {} }] },
+          {
+            role: 'tool',
+            content: [
+              {
+                type: 'tool-result',
+                toolCallId: 'c',
+                toolName: 'read',
+                output: { type: 'content', value: [{ type: 'image-data', data: 'AAAA', mediaType: 'image/webp' }] }
+              }
+            ]
+          }
+        ]
+      })
+    ).rejects.toThrow(message)
+    expect(calls).toBe(1)
   })
 
   it('stops after 2 reactive retries and refuses unrelated 400, 409 conflict, and text-only prompts', async () => {
@@ -185,7 +407,15 @@ describe('reactiveMediaRetry', () => {
         model: wrap(persistent413),
         maxRetries: 0,
         messages: [
-          { role: 'user', content: [{ type: 'file', data: Buffer.from('h1'), mediaType: 'image/png' }] },
+          {
+            role: 'user',
+            content: [
+              { type: 'file', data: Buffer.from('h1'), mediaType: 'image/png' },
+              { type: 'file', data: Buffer.from('h2'), mediaType: 'image/png' },
+              { type: 'file', data: Buffer.from('h3'), mediaType: 'image/png' },
+              { type: 'file', data: Buffer.from('h4'), mediaType: 'image/png' }
+            ]
+          },
           { role: 'assistant', content: [{ type: 'text', text: 'Ok' }] },
           { role: 'user', content: [{ type: 'file', data: Buffer.from('c1'), mediaType: 'image/png' }] }
         ]
@@ -252,7 +482,9 @@ describe('reactiveMediaRetry', () => {
             { type: 'file', data: Buffer.from('pdf-1'), mediaType: 'application/pdf', filename: 'doc1.pdf' },
             { type: 'file', data: Buffer.from('pdf-2'), mediaType: 'application/pdf', filename: 'doc2.pdf' }
           ]
-        }
+        },
+        { role: 'assistant', content: 'OK' },
+        { role: 'user', content: 'Continue' }
       ]
     })
     expect(badRes.text).toBe('recovered-bad-image')

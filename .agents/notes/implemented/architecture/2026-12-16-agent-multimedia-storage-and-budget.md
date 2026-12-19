@@ -37,8 +37,9 @@ The fix ships five complementary layers (`L0`–`L4`), partially superseding [ag
 ### L2 — Shared two-zone outbound compression and deterministic cache
 
 - `src/main/ai/messages/outboundMediaBudget.ts` and `src/main/utils/image.ts` (`reencodeImageSameDimensions`, `compactHistoricalImage`) split outbound images at `resolveProtectedMessageIndex`:
-  - **Current turn:** preserves exact pixel dimensions; only re-encodes images exceeding `currentTurnMaxBytes` (`min(1.5 MiB, bodyLimit / 8)`) at quality `80` (opaque to JPEG, alpha to WebP) when strictly smaller.
-  - **Historical turns:** downscales images above `HISTORICAL_IMAGE_COMPACT_THRESHOLD` (`256 KiB` wire) inside `1568 px` longest edge and encodes via quality ladder `75 -> 60` targeting `<= 384 KiB` wire (opaque to JPEG, alpha to WebP) when strictly smaller.
+  - **Current turns** keep pixel dimensions and re-encode only above `min(1.5 MiB, bodyLimit / 8)` with JPEG quality `80`.
+  - **Historical turns** resize images above `256 KiB` to a maximum edge of `1568 px` and target `384 KiB` with JPEG quality `75 -> 60`.
+  - Both zones skip animations and replace an image only when the result is smaller. Opaque images use JPEG even with an alpha channel. Transparent images use level-`9` PNG even above the threshold or target. This preserves white artwork and avoids sending WebP to providers that reject it. Both `v2` cache profiles exclude older variants that may have lost transparency. The current-turn threshold only triggers compression and no longer affects the cache key.
 - Deterministic variants cache by `${sha256(base64)}_${profile}` in a 64-entry memory LRU backed by the disposable `feature.ai.media_cache` (`Cache/AiMedia`) path registered in `src/main/core/paths/pathRegistry.ts`.
 
 ### L3 — `pi-durable` native `ContextEdit` offload, Chat-side budgeting, and stateless gateway fallback
@@ -51,8 +52,9 @@ The fix ships five complementary layers (`L0`–`L4`), partially superseding [ag
 ### L4 — Reactive rejection recovery (`reactiveMediaRetry.ts`)
 
 - `reactiveMediaRetry` in `src/main/ai/runtime/aiSdk/retry/reactiveMediaRetry.ts` is wired into `requestRepairs` in `src/main/ai/runtime/aiSdk/retry/createRetryableWrap.ts` (capped at `MAX_REACTIVE_MEDIA_RETRIES = 2` per call, never replaying Cherry Cloud 409 conflicts).
-- On HTTP `413` or classified budget-rejection `400`, it replaces half of the historical inline media (or the single largest inline payload if no historical media exists) with deterministic `[media omitted ...]` placeholders and retries without modifying persisted history.
-- On classified bad-media `400` (e.g., corrupt or unsupported image), it replaces the newest inline media block with `[media omitted because the provider rejected this <modality> payload ...]` and retries.
+- On HTTP `413` or a classified budget `400`, replace half the eligible historical inline media with placeholders and retry. Image limits target only images.
+- On a classified bad-image `400`, first convert all decodable static inline images outside PNG/JPEG to PNG or JPEG in one retry. If none can be converted, isolate only the newest historical inline image.
+- Retries leave persisted history unchanged. They protect uploads in the latest consecutive group of genuine user messages and media from the current tool step. A synthetic user message marked with `providerOptions.cherry.toolResultMedia === true` belongs to its tool step. Earlier tool steps remain eligible for budget reduction or bad-image isolation. When repair is impossible or retries run out, propagate the provider error through the existing `data-error` path so the user cannot receive a normal answer after losing the current image.
 
 ## Alternatives considered
 
@@ -71,6 +73,6 @@ The fix ships five complementary layers (`L0`–`L4`), partially superseding [ag
 
 - Regression — `pnpm test:main` (19 suites: `toolMediaStore`, `toolResultImageResources`, `mcpToolResources`, `outboundMediaBudget`, `multimediaPipeline.aimock.integration`, `utils` [mcp], `mcpToolResourceRead`, `trimToolOutputs`, `AgentSessionMessageBackend`, `failureFacts`, `reactiveMediaRetry`, `createRetryableWrap`, `durableMediaExtension`, `anthropicAgent.integration`, `pathRegistry`, `image`, `AgentSessionMessageService`, `MessageService`, `applyMigrations.populated`) and `AiService.test.ts`: all 666 tests across the 19 focused suites plus 203/203 `AiService` tests pass on rebased `origin/main` with `0060_absent_boom_boom.sql`.
 - Regression — `pnpm exec vitest run src/shared/utils/__tests__/errorCategory.test.ts`: 350/350 tests pass, covering `err_http2_*` stream classification without disturbing existing error categories.
-- Regression — `pnpm test:main src/main/ai/messages/__tests__/multimediaPipeline.aimock.integration.test.ts`: 3/3 live-HTTP tests against `@copilotkit/aimock` verify end-to-end `L2` historical JPEG downscaling (`1568x784`), `L3` `cherry.image_offload` monotonic KV-prefix preservation and non-vision downgrade/recovery, `L4` live HTTP 413/400 recovery, and Chat outbound budget pruning.
+- Regression — `pnpm test:main src/main/ai/messages/__tests__/multimediaPipeline.aimock.integration.test.ts`: 6/6 live-HTTP tests against `@copilotkit/aimock` verify end-to-end `L2` historical JPEG downscaling (`1568x784`), `L3` `cherry.image_offload` monotonic KV-prefix preservation and non-vision downgrade/recovery, `L4` live HTTP 413/400 recovery, Chat outbound pruning, alpha PNG delivery, WebP repair, and explicit failure when all formats are rejected.
 - Regression — `pnpm test:main src/main/ai/contextBuild/__tests__/toolMediaStore.test.ts`: 7/7 tests pass against `setupTestDatabase()` and real `FileManager`, covering `image`/`audio`/`video`/`resource.blob` deduplication, `resource.blobRef` MCP read-back, `agent_session_message_part` + `agent_session_tool_output` post-save externalization, and physical blob deletion via `fm.runEntryCleanup()` after message deletion and the 1-hour grace window.
 - Regression — `pnpm lint`, `pnpm db:migrations:check`, `pnpm docs:check`, and `git diff --check`: all pass cleanly with 0 warnings and 0 errors.
