@@ -22,6 +22,7 @@ const { deleteGroupMock, updateGroupMock, updateAssistantMock, updateSkillGlobal
     updateSkillGlobalEnabledMock: vi.fn(),
     extensionsContextMock: {
       value: {
+        truePluginIds: new Set(['skill-system-mcv-plugin-deadbeef']),
         localStandaloneSkillWrapperIds: new Set([
           'qa-skill-1215',
           'skill-mcv-origin-deadbeef',
@@ -74,6 +75,8 @@ vi.mock('react-i18next', () => ({
           'library.type.skill': '技能',
           'settings.skills.globalEnabled': '全局启用',
           'settings.skills.globalToggle': '全局启用技能',
+          'settings.skills.source.plugin': 'Plugin',
+          'settings.skills.source.system': 'System import',
           'settings.skills.source.local': '本地',
           'settings.skills.tryNow': '立即试用',
           'settings.skills.toggleFailed': '更新技能全局状态失败'
@@ -889,6 +892,18 @@ describe('ResourceGrid card actions', () => {
     }
   )
 
+  it('shows Plugin and offers plugin management for a manifest skill with a system wrapper ID', async () => {
+    const id = 'skill-system-mcv-plugin-deadbeef'
+    const skill = createSkillResource()
+    skill.raw = { ...skill.raw, source: 'plugin', sourcePluginId: id, namespace: id }
+    render(<ResourceCard resource={skill} variant="settings" {...getResourceCardProps()} />)
+
+    expect(screen.queryByText('System import')).not.toBeInTheDocument()
+    expect(screen.getByText('Plugin')).toBeVisible()
+    await userEvent.setup().click(screen.getByRole('button', { name: /common.more/ }))
+    expect(screen.getByRole('menuitem', { name: 'settings.skills.manageInPlugins' })).toBeInTheDocument()
+  })
+
   it('keeps Try Now and More visible on every settings Skill card', async () => {
     const user = userEvent.setup()
     const skill = createSkillResource()
@@ -1162,6 +1177,7 @@ describe('ResourceCardMenu group binding', () => {
     }
 
     extensionsContextMock.value = {
+      ...extensionsContextMock.value,
       localStandaloneSkillWrapperIds: new Set<string>(),
       standaloneSkillWrapperIds: new Set(['cherryin-writer-1a2b3c4d'])
     }
@@ -1183,6 +1199,7 @@ describe('ResourceCardMenu group binding', () => {
 
     // Failing closed when expanded or wrapper ownership is absent hides direct uninstall.
     extensionsContextMock.value = {
+      ...extensionsContextMock.value,
       localStandaloneSkillWrapperIds: new Set<string>(),
       standaloneSkillWrapperIds: new Set()
     }
