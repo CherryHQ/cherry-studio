@@ -133,6 +133,21 @@ describe('Chart pie empty state', () => {
     expect(screen.getByRole('status')).toBeTruthy()
   })
 
+  it('hides the deselection prompt while loading a timeline and restores it when loading finishes', () => {
+    const timeline = { currentIndex: 0, frames }
+    const { rerender } = render(<Chart type="pie" ariaLabel="Daily spending" data={data} timeline={timeline} />)
+
+    deselectAll()
+    expect(screen.getByRole('status').textContent).toBe('No categories selected')
+
+    rerender(<Chart type="pie" ariaLabel="Daily spending" data={data} timeline={timeline} loading />)
+    expect(screen.getByRole('img', { name: 'Daily spending', busy: true })).toBeTruthy()
+    expect(screen.queryByRole('status')).toBeNull()
+
+    rerender(<Chart type="pie" ariaLabel="Daily spending" data={data} timeline={timeline} />)
+    expect(screen.getByRole('status').textContent).toBe('No categories selected')
+  })
+
   it('clears the prompt when the active timeline frame adds a default-selected category', () => {
     const { rerender } = render(
       <Chart type="pie" ariaLabel="Daily spending" data={data} timeline={{ currentIndex: 0, frames }} />
