@@ -257,7 +257,7 @@ export interface RequestMeterHandler {
    * `requestsInRun` counts the requests this run already made, compaction requests included. `lineage` is `'child'`
    * for a conversation spawned as a child and `'root'` otherwise.
    */
-  allow(thread: ThreadId, requestsInRun: number, lineage: 'root' | 'child'): RequestAllowance
+  allow(requestsInRun: number, lineage: 'root' | 'child'): RequestAllowance
 }
 
 /**
@@ -291,9 +291,9 @@ export interface LifecycleHandlers {
 export interface BehaviorHandlers {
   readonly tools: readonly ToolDefinition[]
   readonly jobs: ReadonlyMap<JobKind, JobHandler>
-  readonly gate?: GateHandlers
-  readonly meter?: RequestMeterHandler
-  readonly lifecycle?: LifecycleHandlers
+  readonly gate: GateHandlers
+  readonly meter: RequestMeterHandler
+  readonly lifecycle: LifecycleHandlers
 }
 
 /** Outbound ports are valid only during the tool, job or lifecycle callback that received them. */

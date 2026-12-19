@@ -23,6 +23,7 @@ the texts of the results an adapter gives a child's open tool calls ([Applying a
 
 The gate passes the original call, its abort signal, a live plan reader and an answer memo to
 `Approvals.authorize`. Main owns the [approval rules](../../../../docs/dev/references/ai/tool-approval.md).
+The first plan read shares the call window's transaction. Retries and approval reviews read the current plan.
 The gate records the answer under the call key. A denial becomes a blocked tool result in history.
 A replay can reuse an answer only after the host checks the call again.
 

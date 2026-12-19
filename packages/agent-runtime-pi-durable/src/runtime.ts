@@ -56,10 +56,10 @@ import {
 
 import type { GoalNotice, SubagentOrigin } from './behavior/core/facts'
 import { goalCommandDescriptor } from './behavior/core/goal/goalCommand'
-import { projectGoalStatus } from './behavior/core/goal/goalStatus'
+import { currentGoal } from './behavior/core/goal/goalHistory'
 import type { CallRef } from './behavior/core/hostFacts'
 import { createPiDurableBehavior } from './behavior/harness'
-import { DurableFolds, HistoryFold, historyOf, pages, readFacts } from './behavior/history'
+import { DurableFolds, HistoryFold, historyOf, pages, readLive } from './behavior/history'
 import { meteredModels } from './behavior/models'
 import { createBehavior } from './behavior/orchestration/handlers'
 import type { HostPorts } from './behavior/ports/host'
@@ -107,7 +107,7 @@ export interface PiDurableRuntimeOptions {
   readonly onFollowupEdit?: (thread: ThreadId, inputId: InputId, edit: DurableFollowupEdit) => void
   readonly onError?: (error: unknown) => void
 }
-export interface PiDurableRuntimeBehavior {
+interface PiDurableRuntimeBehavior {
   readonly recovery?: DurableRecoveryWork
   readonly host: HostPorts
   configureChild(child: {
@@ -158,7 +158,7 @@ export interface PiDurableThreadHandle extends ThreadHandle {
   /** Committed conversation-owned history, including entries before reset/compaction. Does not resume work. */
   archive(): Promise<OperationResult<PiDurableArchive>>
 }
-export interface PiDurableArchive {
+interface PiDurableArchive {
   readonly through?: EntryId
   readonly responseIds?: Readonly<Record<string, string>>
   readonly legacy?: Readonly<Record<string, { readonly messageId: string; readonly parts: readonly number[] }>>
@@ -817,7 +817,6 @@ export async function createPiDurableRuntime(
     let released = false
     const observations = new Set<Observation>()
     const unavailable = () => released || closing
-    const readState = () => native.commit((tx) => readFacts(tx, folds, entry.conversation.id), context)
     const goalCommand = async (args: string, requestId: string) => {
       if (!behavior) throw new Error('Durable goal command is unavailable')
       const notice = await behavior.withCall(entry.ref.id, (ports) =>
@@ -1103,11 +1102,17 @@ export async function createPiDurableRuntime(
           return message.content.find((part) => part.type === 'text')?.text ?? ''
         },
         providerSessionId: async () => (await native.snapshot(ProviderDoc, entry.conversation.id, context))?.sessionId,
-        hasGoal: async () => projectGoalStatus(await readState()) !== null,
-        async runState() {
-          const { live } = await readState()
-          return live.idle ? (live.runEnd?.outcome ?? 'idle') : 'running'
-        },
+        hasGoal: () =>
+          native.commit(async (tx) => {
+            const fold = await folds.advance(tx, entry.conversation.id)
+            return currentGoal(fold.history) !== undefined
+          }, context),
+        runState: () =>
+          native.commit(async (tx) => {
+            const fold = await folds.advance(tx, entry.conversation.id)
+            const live = await readLive(fold, (token, id) => tx.doc(token, id))
+            return live.idle ? (live.runEnd?.outcome ?? 'idle') : 'running'
+          }, context),
         async behaviorToolCallId(call) {
           if (unavailable() || call.thread !== entry.ref.id || nativeId(call.key) === undefined) return undefined
           const task = await native.getTask(Number(call.key) as never, context)

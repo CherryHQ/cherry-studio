@@ -224,7 +224,9 @@ tasks newer than it has seen, plus point reads of unfinished jobs, the newest ge
 reservations whose submission has no run yet. A sequential tool round creates later calls' tasks after
 their assistant entry; folding such a task rewrites that call's key and the keys of results resolved
 through it. The tool gate, append validation and child message, answer and stop paths read folds or
-point state, never a child's history. A fold unused for 10 minutes is dropped on the next read and
+point state, never a child's history. `hasGoal()` checks the folded goal records. `runState()` uses the
+current generation, live run and inbox. Neither query projects child usage or copies the history.
+A fold unused for 10 minutes is dropped on the next read and
 rebuilt from empty; closing the Session drops every fold.
 
 Native Durable compaction generates its own summary. Its task captures the history boundary and initiating run;

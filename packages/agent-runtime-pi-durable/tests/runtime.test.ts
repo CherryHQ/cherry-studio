@@ -811,6 +811,7 @@ describe('Pi Durable runtime contract', () => {
     expect(current(events)?.inputs.find((input) => input.inputId === 'survive restart')?.outcome).toBeUndefined()
     await new Promise((resolve) => setTimeout(resolve, 40))
     expect(faux.state.callCount).toBe(before)
+    expect(await access.durable.runState()).toBe('running')
     expect(await reopened.resume()).toEqual({
       status: 'confirmed',
       value: undefined
@@ -1358,6 +1359,7 @@ it('predicts from durable context without committing prediction messages or task
     fauxAssistantMessage([fauxToolCall('bash', { command: 'echo forbidden' })], { stopReason: 'toolUse' })
   ])
   const root = confirmed(await runtime.create(sessionOptions))
+  expect(await root.durable.runState()).toBe('idle')
   expect((await root.input.submit!(draft('Fix the original issue'))).status).toBe('acknowledged')
   await runtime.settled()
   expect(await root.durable.predictPrompt('exact prediction instruction', new AbortController().signal)).toBe('')

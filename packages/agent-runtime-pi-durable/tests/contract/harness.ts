@@ -69,9 +69,9 @@ export interface ContractCase {
 export function testHandlers(install?: (ports: HarnessPorts) => void): BehaviorHandlers {
   const jobs = new Map<JobKind, JobHandler>()
   const tools: ToolDefinition[] = []
-  let gate: BehaviorHandlers['gate']
-  let meter: BehaviorHandlers['meter']
-  let lifecycle: BehaviorHandlers['lifecycle']
+  let gate: GateHandlers = { before: async () => ({}), after: async () => undefined }
+  let meter: RequestMeterHandler = { allow: () => ({ ok: true }) }
+  let lifecycle: LifecycleHandlers = { onOpen: async () => {}, onCompacted: async () => {} }
   install?.({
     jobs: { register: (kind, handler) => jobs.set(kind, handler) },
     tools: { register: (tool) => tools.push(tool) },
@@ -95,7 +95,7 @@ export function testHandlers(install?: (ports: HarnessPorts) => void): BehaviorH
 }
 
 /** Let scripted scenarios decorate a complete set of handlers with test probes. */
-export function registerHandlers(harness: HarnessPorts, behavior: Required<BehaviorHandlers>) {
+export function registerHandlers(harness: HarnessPorts, behavior: BehaviorHandlers) {
   for (const tool of behavior.tools) harness.tools.register(tool)
   for (const [kind, handler] of behavior.jobs) harness.jobs.register(kind, handler)
   harness.toolGate.register(behavior.gate)

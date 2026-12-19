@@ -18,18 +18,10 @@ export { createPiDurableRuntime } from './runtime'
 export type {
   PiDurableRuntime,
   PiDurableRuntimeOptions,
-  PiDurableRuntimeBehavior,
   PiDurableThreadHandle,
-  PiDurableSessionOptions,
-  PiDurableArchive
+  PiDurableSessionOptions
 } from './runtime'
 
 export type { DurableObservation } from './projection'
 
-export {
-  followupEdit,
-  followupSteerPlacement,
-  type DurableFollowup,
-  type DurableFollowupChange,
-  type DurableFollowupEdit
-} from './followups'
+export { followupEdit, followupSteerPlacement, type DurableFollowup, type DurableFollowupEdit } from './followups'

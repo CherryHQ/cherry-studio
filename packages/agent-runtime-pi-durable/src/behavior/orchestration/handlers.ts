@@ -13,7 +13,7 @@ import { recallTool } from './tools/recall'
 import { subagentTools } from './tools/subagents'
 
 /** Native tools and callbacks are bound as one complete set before recovery starts. */
-export function createBehavior(host: HostPorts): Required<BehaviorHandlers> & { entries: Entries } {
+export function createBehavior(host: HostPorts): BehaviorHandlers & { entries: Entries } {
   return {
     tools: [...goalTools(host), ...subagentTools(host), ...interactionTools(host), recallTool()],
     jobs: new Map<JobKind, JobHandler>([
@@ -21,7 +21,7 @@ export function createBehavior(host: HostPorts): Required<BehaviorHandlers> & { 
       ['subagent-report', subagentReport(host)]
     ]),
     gate: gateHandlers(host),
-    meter: { allow: (_thread, requests, lineage) => allowRequest(requests, lineage) },
+    meter: { allow: allowRequest },
     lifecycle: lifecycleHandlers(host),
     entries: entries(host)
   }

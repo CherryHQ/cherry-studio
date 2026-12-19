@@ -41,11 +41,11 @@ function spawnChild(harness: ContractHarness, parent: ThreadId, key: string) {
 
 describe('Durable behavior providerThread cache', () => {
   it('resolves fresh and forked children without full-store conversation scans and attributes child quota', async () => {
-    const meterCalls: Array<{ thread: ThreadId; requests: number; role: 'root' | 'child' }> = []
+    const meterCalls: Array<{ requests: number; role: 'root' | 'child' }> = []
     const h = await openDurableHarness((ports) => {
       ports.requestMeter.register({
-        allow: (thread, requests, role) => {
-          meterCalls.push({ thread, requests, role })
+        allow: (requests, role) => {
+          meterCalls.push({ requests, role })
           return { ok: true }
         }
       })
@@ -141,8 +141,10 @@ describe('Durable behavior providerThread cache', () => {
     measuring = false
 
     expect(scanConversationsCalls).toBe(0)
-    expect(meterCalls).toContainEqual({ thread: freshChild, requests: 0, role: 'child' })
-    expect(meterCalls).toContainEqual({ thread: forkedChild, requests: 0, role: 'child' })
+    expect(meterCalls).toEqual([
+      { requests: 0, role: 'child' },
+      { requests: 0, role: 'child' }
+    ])
 
     const freshFacts = await h.harness.withCall(freshChild, (ports) => ports.ledger.read(freshChild))
     const forkedFacts = await h.harness.withCall(forkedChild, (ports) => ports.ledger.read(forkedChild))

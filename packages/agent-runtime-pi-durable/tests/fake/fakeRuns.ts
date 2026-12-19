@@ -247,7 +247,7 @@ async function turn(
     if (!host.alive(epoch)) return never()
     if (loop.abort.signal.aborted) return ending(thread, 'aborted')
     const lineage = thread.lineage.kind === 'subagent' ? 'child' : 'root'
-    const allowance: RequestAllowance = epoch.meter?.allow(thread.id, active.requests, lineage) ?? { ok: true }
+    const allowance: RequestAllowance = epoch.meter.allow(active.requests, lineage)
     if (!allowance.ok) return fail(state, thread, 'limit_reached', allowance.text)
     thread.requests.push(modelEntries(thread).map(({ entry }) => entry.id))
     // The cursor moves in the same step that records the reply, so a replay never skips or repeats one.
@@ -308,11 +308,10 @@ async function callTool(
     if (!intent) {
       loop.window.push(call)
       const asked = { ...gated, signal: loop.abort.signal }
-      const verdict: GateVerdict =
-        (await epoch.gate?.before(asked, gateFacts(thread, loop.window), {
-          memory: scope.ports.memory,
-          readPlan: async () => latestPlan((await scope.ports.ledger.read(thread.id)).history)?.active === true
-        })) ?? {}
+      const verdict: GateVerdict = await epoch.gate.before(asked, gateFacts(thread, loop.window), {
+        memory: scope.ports.memory,
+        readPlan: async () => latestPlan((await scope.ports.ledger.read(thread.id)).history)?.active === true
+      })
       if (!host.alive(epoch)) return never()
       if (verdict.block !== undefined)
         return { isError: true, text: `Tool call blocked: ${verdict.block}`, blocked: verdict.block }
@@ -324,7 +323,7 @@ async function callTool(
     host.state.intents.set(key, { args: gated.args, replay: tool.replay })
     const result = await execute(tool, gated, loop.abort.signal, scope.ports)
     if (!host.alive(epoch)) return never()
-    return (await epoch.gate?.after(gated, result)) ?? result
+    return (await epoch.gate.after(gated, result)) ?? result
   } finally {
     scope.close()
   }

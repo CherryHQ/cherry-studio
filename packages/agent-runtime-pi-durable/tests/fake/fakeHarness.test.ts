@@ -357,7 +357,7 @@ describe('fake harness', () => {
     const fake = createFakeHarness({
       install: (p) => {
         p.tools.register(hold.tool)
-        p.requestMeter.register({ allow: (_thread, requests) => (seen.push(requests), { ok: true }) })
+        p.requestMeter.register({ allow: (requests) => (seen.push(requests), { ok: true }) })
         p.lifecycle.register(onReopen(async () => {}))
       }
     })

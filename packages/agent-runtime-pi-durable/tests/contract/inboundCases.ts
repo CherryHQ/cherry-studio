@@ -349,12 +349,12 @@ export const inboundCases: readonly ContractCase[] = [
     name: 'the request meter can refuse a request and end the run',
     covers: ['requestMeter.register'],
     async run(open) {
-      const asked: [ThreadId, number, 'root' | 'child'][] = []
+      const asked: [number, 'root' | 'child'][] = []
       const h = await open((p) => {
         p.tools.register(echoTool())
         p.requestMeter.register({
-          allow: (thread, requestsInRun, lineage) => {
-            asked.push([thread, requestsInRun, lineage])
+          allow: (requestsInRun, lineage) => {
+            asked.push([requestsInRun, lineage])
             return requestsInRun < 1 ? { ok: true } : { ok: false, text: 'request cap reached' }
           }
         })
@@ -366,8 +366,8 @@ export const inboundCases: readonly ContractCase[] = [
       same(
         asked,
         [
-          [t, 0, 'root'],
-          [t, 1, 'root']
+          [0, 'root'],
+          [1, 'root']
         ],
         'the meter must see each request with the count before it and the root lineage'
       )
@@ -385,7 +385,7 @@ export const inboundCases: readonly ContractCase[] = [
       h.script(child, [reply('child done')])
       await h.withCall(t, (p) => p.helpers.message(child, message('go'), key('c31-msg'), 1))
       await h.withCall(t, (p) => p.helpers.awaitAnswer(child, 1, key('c31-msg')))
-      same(asked.slice(2), [[child, 0, 'child']], "a spawned conversation's requests must be metered as a child's")
+      same(asked.slice(2), [[0, 'child']], "a spawned conversation's requests must be metered as a child's")
     }
   }
 ]

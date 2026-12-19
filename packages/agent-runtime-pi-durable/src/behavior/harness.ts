@@ -98,7 +98,7 @@ export function createPiDurableBehavior(options: PiDurableBehaviorOptions) {
       count.counts ??= count.run ? { [String(count.run)]: count.count } : {}
       const counts = count.counts
       const requests = counts[String(run)] ?? 0
-      const allowance = meter?.allow(thread, requests, record?.owner ? 'child' : 'root') ?? { ok: true as const }
+      const allowance = meter.allow(requests, record?.owner ? 'child' : 'root')
       if (!allowance.ok) return allowance
       if (run) counts[String(run)] = requests + 1
       count.run = run
@@ -119,9 +119,19 @@ export function createPiDurableBehavior(options: PiDurableBehaviorOptions) {
     if (!found) throw new Error('Unknown Durable provider session')
     return found
   }
-  const gatePorts = (api: HookApi, callContext: Context) => ({
-    readPlan: () =>
-      harness.commit(async (tx) => (await folds.advance(tx, api.conversationId)).plan?.active === true, callContext),
+  const gatePorts = (api: HookApi, callContext: Context, initialPlan: boolean | undefined) => ({
+    async readPlan() {
+      // Reuse the call window's snapshot once. Retries and pending approvals need the live plan.
+      if (initialPlan !== undefined) {
+        const active = initialPlan
+        initialPlan = undefined
+        return active
+      }
+      return harness.commit(
+        async (tx) => (await folds.advance(tx, api.conversationId)).plan?.active === true,
+        callContext
+      )
+    },
     memory: {
       async remember<T extends JsonValue>(name: string, produce: () => Promise<T>): Promise<T> {
         return ((await api.memo(name, callContext)) ??
@@ -727,12 +737,12 @@ export function createPiDurableBehavior(options: PiDurableBehaviorOptions) {
     hooks: [
       hook(ToolTask, {
         async beforeTool(call, api, callContext) {
-          if (!gate) return
-          const view = await harness.commit(async (tx) => {
+          const { planning, ...view } = await harness.commit(async (tx) => {
             const fold = await folds.advance(tx, api.conversationId)
             const turn = fold.history[fold.turn]
             const goalRound = turn?.kind === 'marker' && turn.marker.type === 'goal-round'
             return {
+              planning: fold.plan?.active === true,
               goalRound,
               callWindow: goalRound
                 ? fold.history.slice(fold.turn).flatMap((item) => (item.kind === 'assistant' ? item.toolCalls : []))
@@ -749,7 +759,7 @@ export function createPiDurableBehavior(options: PiDurableBehaviorOptions) {
               signal: callContext.abortSignal ?? new AbortController().signal
             },
             view,
-            gatePorts(api, callContext)
+            gatePorts(api, callContext, planning)
           )
           return {
             block: result.block,
@@ -757,7 +767,6 @@ export function createPiDurableBehavior(options: PiDurableBehaviorOptions) {
           }
         },
         async afterTool(call, result, api) {
-          if (!gate) return
           const output: NonNullable<typeof result.output> = []
           let isError = result.isError
           let details = result.details
@@ -865,7 +874,7 @@ export function createPiDurableBehavior(options: PiDurableBehaviorOptions) {
           const change = await options.configureRoot(thread)
           await harness.commit((tx) => configure(tx, id, change), context)
         }
-        await withCall(thread, (ports) => lifecycle?.onOpen(thread, { reopened: true }, ports) ?? Promise.resolve())
+        await withCall(thread, (ports) => lifecycle.onOpen(thread, { reopened: true }, ports))
       }
       if (work.needsInventory)
         await harness.commit(async (tx) => {
@@ -895,16 +904,14 @@ export function createPiDurableBehavior(options: PiDurableBehaviorOptions) {
             }
             if (change.type !== 'entry' || !CompactionEntry.is(change.value)) continue
             const thread = threadId(change.value.conversationId)
-            void withCall(thread, (ports) => lifecycle?.onCompacted(thread, ports) ?? Promise.resolve()).catch(
-              options.onError ?? (() => {})
-            )
+            void withCall(thread, (ports) => lifecycle.onCompacted(thread, ports)).catch(options.onError ?? (() => {}))
           }
         },
         end() {}
       }).detach
     },
     async open(thread: ThreadId) {
-      await withCall(thread, (ports) => lifecycle?.onOpen(thread, { reopened: false }, ports) ?? Promise.resolve())
+      await withCall(thread, (ports) => lifecycle.onOpen(thread, { reopened: false }, ports))
     },
     async close() {
       unsubscribe?.()

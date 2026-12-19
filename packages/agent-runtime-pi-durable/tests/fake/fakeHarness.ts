@@ -3,7 +3,7 @@ import type { ItemId, JsonValue, ThreadId } from '@cherrystudio/agent-runtime'
 import type { JobKind, Step } from '../../src/behavior/core/decisions'
 import type { ConversationFacts } from '../../src/behavior/core/facts'
 import { goalForRequest } from '../../src/behavior/core/goal/goalHistory'
-import { nativeSummaryKey, type Key } from '../../src/behavior/core/keys'
+import type { Key } from '../../src/behavior/core/keys'
 import type { BoundPorts, LifecycleHandlers, MessageResult, TransactResult } from '../../src/behavior/ports/harness'
 import type { ContractHarness, HarnessPorts, PortMethod, ScriptedReply } from '../contract/harness'
 import { message, never, resumeRun, retract, type RunHost, start, stopRun, submit, waitFor } from './fakeRuns'
@@ -242,8 +242,7 @@ export function createFakeHarness(options: FakeHarnessOptions = {}): FakeHarness
     call: (handlers: LifecycleHandlers, ports: BoundPorts) => Promise<void>,
     reopen?: JobRecord[]
   ): Promise<void> {
-    const handlers = epoch.lifecycle
-    if (handlers) await within((ports) => call(handlers, ports), reopen)
+    await within((ports) => call(epoch.lifecycle, ports), reopen)
   }
 
   return {
@@ -280,7 +279,7 @@ export function createFakeHarness(options: FakeHarnessOptions = {}): FakeHarness
       if (active) {
         // A compaction during a run is one of its model requests (H12, H11).
         const lineage = target.lineage.kind === 'subagent' ? 'child' : 'root'
-        if (!(epoch.meter?.allow(thread, active.requests, lineage).ok ?? true)) return
+        if (!epoch.meter.allow(active.requests, lineage).ok) return
         active.requests += 1
       }
       const queue = summaries.get(thread)
@@ -288,11 +287,9 @@ export function createFakeHarness(options: FakeHarnessOptions = {}): FakeHarness
       if (!reply || 'error' in reply || !reply.text.trim() || reply.toolCalls?.length) return
       if (reply.usage) {
         const owner = goalForRequest(buildFacts(state, thread).history)
-        const key = nativeSummaryKey(`${thread}:${target.entries.at(-1)?.entry.id ?? 'start'}`)
         append(target, {
           kind: 'record',
           id: nextItem(state),
-          key,
           record: { type: 'summary-usage', value: { ...owner, usage: reply.usage } }
         })
       }
