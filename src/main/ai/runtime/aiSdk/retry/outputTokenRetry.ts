@@ -13,7 +13,7 @@ const CEILING_PATTERNS = [
   /^(?:value,\s*the valid range of max_tokens is|invalid,\s*should be in|should be|参数非法：限制数值范围)\s*\[\s*\d+\s*,\s*(\d+)\s*\]/i,
   /^must be between \d+ and (\d+)/i,
   /^(?:must be at most|is too large:\s*\d+\.\s*This model supports at most)\s+(\d+)/i,
-  /^(?:must be less than or equal to|\(\d+\):\s*Input should be less than or equal to|is limited to|\d+ exceeds this model's maximum output of|specified in the request are not valid:\s*integer above maximum value,\s*expected a value\s*<=)\s*[\x60'"]?(\d+)/i,
+  /^(?:must be less than or equal to|\(\d+\):\s*Input should be less than or equal to|is limited to|\d+ exceeds this model's maximum output of|specified in the request are not valid:\s*integer above maximum value,\s*expected a value\s*<=|Too big:\s*expected (?:number|int(?:eger)?) to be\s*<=)\s*[\x60'"]?(\d+)/i,
   /^=\s*\d+\s+cannot be greater than (?:max_model_len=max_total_tokens=)?(\d+)/i,
   /^:\s*\d+\s*>\s*(\d+),\s*which is the maximum allowed number of output tokens/i
 ]
@@ -31,7 +31,14 @@ function parseJson(value: string): unknown {
 function lowerBudget(errorBody: string, current: number, fallbackMessage: string): number | undefined {
   const json = parseJson(errorBody)
   const error = isPlainObject(json) ? (json.error ?? json) : (json ?? errorBody)
-  const messages = isPlainObject(error) ? [error.message, error.param, fallbackMessage] : [error, fallbackMessage]
+  const details = isPlainObject(error) && isPlainObject(error.details) ? error.details : error
+  const fieldErrors = isPlainObject(details) && isPlainObject(details.fieldErrors) ? details.fieldErrors : undefined
+  const fieldMessages = Object.entries(fieldErrors ?? {}).flatMap(([key, list]) =>
+    (Array.isArray(list) ? list : []).flatMap((item) => (typeof item === 'string' ? [`${key} ${item}`] : []))
+  )
+  const messages = isPlainObject(error)
+    ? [...fieldMessages, error.message, error.param, fallbackMessage]
+    : [error, fallbackMessage]
   let explicitOverflow = false
   for (const message of messages) {
     if (typeof message !== 'string') continue

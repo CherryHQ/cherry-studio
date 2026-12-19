@@ -424,6 +424,37 @@ describe('createRetryableWrap', () => {
     expect(budgets).toEqual([8192, ceiling])
   })
 
+  it('recovers max_output_tokens from a flattened Zod fieldErrors Responses rejection', async () => {
+    const budgets: (number | undefined)[] = []
+    const responseBody = JSON.stringify({
+      error: {
+        message: 'Invalid responses request',
+        type: 'invalid_request_error',
+        details: { formErrors: [], fieldErrors: { max_output_tokens: ['Too big: expected number to be <=1000000'] } },
+        code: 'bad_request'
+      }
+    })
+    const model = makeFakeLanguageModel(
+      'primary',
+      vi.fn(async ({ maxOutputTokens }: LanguageModelV3CallOptions) => {
+        budgets.push(maxOutputTokens)
+        if (maxOutputTokens !== 1_000_000) {
+          throw budgetError('Invalid responses request', { max_output_tokens: maxOutputTokens }, 400, responseBody)
+        }
+        return okResult
+      })
+    )
+    const wrap = createRetryableWrap({
+      fallbacks: [],
+      retryPolicy: policy({ enabled: false }),
+      requestRepairRetries: 3
+    })!
+    await expect(wrap(model).doGenerate({ prompt: [], maxOutputTokens: 1_048_576 })).resolves.toMatchObject({
+      content: [{ type: 'text', text: 'ok' }]
+    })
+    expect(budgets).toEqual([1_048_576, 1_000_000])
+  })
+
   it.each([
     ['https://api.deepseek.com', true],
     ['https://relay.example', false]
