@@ -466,16 +466,19 @@ const Artboard: FC<ArtboardProps> = ({ painting, isLoading, imageCover, outputMo
   }, [currentFile?.id])
 
   const displayedImageBoxSize = (() => {
-    if (!displayedNaturalSize || !viewerContainer || viewerContainer.width <= 0) {
+    if (!displayedNaturalSize || !viewerContainer) {
       return null
     }
-    const availableHeight = Math.max(0, viewerContainer.height - promptBarHeight)
-    if (availableHeight <= 0) {
+    // Keep the shared 3px keyboard focus outline inside the clipped viewer.
+    const focusInset = 3
+    const availableWidth = viewerContainer.width - 2 * focusInset
+    const availableHeight = viewerContainer.height - promptBarHeight - 2 * focusInset
+    if (availableWidth <= 0 || availableHeight <= 0) {
       return null
     }
     const scale = Math.min(
       1,
-      viewerContainer.width / displayedNaturalSize.width,
+      availableWidth / displayedNaturalSize.width,
       availableHeight / displayedNaturalSize.height
     )
     return { width: displayedNaturalSize.width * scale, height: displayedNaturalSize.height * scale }
