@@ -23,7 +23,7 @@ Unavailable custom directories, corrupt databases, unreadable migration status, 
 
 ## Retained compatibility records
 
-`migration_v2_status` remains in `app_state`. `migrationStatus.ts` reads historical records for provider edition access and the legacy file-cleanup policy seeder. Transaction consumers pass their existing database context to the status reader, including during seeding before DbService is ready. These consumers do not load a conversion engine. Existing successful migrations remain valid; deleting the marker is not an upgrade procedure.
+`migration_v2_status` remains in `app_state`. `migrationStatus.ts` reads historical records for the legacy file-cleanup policy seeder. The seeder passes its database context to the status reader before DbService is ready. Existing successful migrations remain valid; deleting the marker is not an upgrade procedure.
 
 The migration renderer, exporters, conversion engine, migrators, migration IPC, and Settings remigration action are removed. Pending remigration reset markers from an older version are rejected and quarantined without deleting v2 data. Normal data reset and backup restoration remain available.
 

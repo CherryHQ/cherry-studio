@@ -1,10 +1,13 @@
-import { ArrowDown, ArrowUp, ArrowUpDown, CircleAlert, X } from 'lucide-react'
+import { ArrowDown, ArrowUp, ArrowUpDown, CircleAlert, Info, X } from 'lucide-react'
 import { useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import {
   Button,
   EmptyState,
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
   Skeleton,
   Table,
   TableBody,
@@ -22,6 +25,8 @@ import {
   type AiUsageRecordModality,
   getAiUsageRecordTotalTokens
 } from '@shared/data/types/aiUsageRecord'
+import type { UniqueModelId } from '@shared/data/types/model'
+import { isFreeUsageRecord } from '@shared/utils/usagePricing'
 
 import { displayModelId, getGenerationTokensPerSecond } from './usageAnalytics'
 import { formatCost } from './usageDisplay'
@@ -57,6 +62,7 @@ interface UsageEntriesTableProps {
   timeFormatter: Intl.DateTimeFormat
   activeFilterLabel?: string
   onClearFilter?: () => void
+  isCherryCloudModelFree?: (uniqueModelId: UniqueModelId) => boolean | undefined
 }
 
 export function UsageEntriesTable({
@@ -74,7 +80,8 @@ export function UsageEntriesTable({
   dateFormatter,
   timeFormatter,
   activeFilterLabel,
-  onClearFilter
+  onClearFilter,
+  isCherryCloudModelFree
 }: UsageEntriesTableProps) {
   const { t, i18n } = useTranslation()
   const locale = i18n.resolvedLanguage
@@ -190,6 +197,9 @@ export function UsageEntriesTable({
                   const providerName = getProviderInfo(entry.providerId ?? '', entry.providerName).name || EMPTY_VALUE
                   const createdAt = new Date(entry.createdAt)
                   const createdAtLabel = `${dateFormatter.format(createdAt)} ${timeFormatter.format(createdAt)}`
+                  const isFree = isFreeUsageRecord(entry, { isCherryCloudModelFree })
+                  const formattedCost =
+                    entry.cost !== null && entry.cost !== undefined ? formatCost(entry.cost, entry.costCurrency) : null
 
                   return (
                     <TableRow key={entry.id}>
@@ -233,14 +243,46 @@ export function UsageEntriesTable({
                         {totalTokens === null ? EMPTY_VALUE : formatCompactNumber(totalTokens)}
                       </TableCell>
                       <TableCell className="text-right whitespace-nowrap tabular-nums">
-                        {entry.cost !== null && entry.cost !== undefined ? (
+                        {isFree ? (
+                          <span className="inline-flex items-center justify-end gap-1">
+                            <span>{t('settings.usage.table.free')}</span>
+                            {entry.costSource === 'computed' && formattedCost !== null ? (
+                              <Popover>
+                                <PopoverTrigger asChild>
+                                  <Button
+                                    type="button"
+                                    variant="ghost"
+                                    size="icon"
+                                    className="size-5 shrink-0 text-muted-foreground hover:text-foreground"
+                                    aria-label={t('settings.usage.table.freeEstimateDetails')}>
+                                    <Info className="size-3.5" />
+                                  </Button>
+                                </PopoverTrigger>
+                                <PopoverContent align="end" className="w-72 space-y-2 p-3 text-left whitespace-normal">
+                                  <div className="font-medium text-foreground text-xs leading-4">
+                                    {t('settings.usage.table.freeNotCharged')}
+                                  </div>
+                                  <div className="flex items-center justify-between gap-3 text-xs leading-5">
+                                    <span className="text-muted-foreground">
+                                      {t('settings.usage.table.localEstimate')}
+                                    </span>
+                                    <span className="font-medium text-foreground tabular-nums">{formattedCost}</span>
+                                  </div>
+                                  <p className="text-[11px] text-muted-foreground leading-4">
+                                    {t('settings.usage.table.freeEstimateBasis')}
+                                  </p>
+                                </PopoverContent>
+                              </Popover>
+                            ) : null}
+                          </span>
+                        ) : formattedCost !== null ? (
                           <span className="inline-flex flex-wrap items-baseline justify-end gap-x-1.5">
                             {entry.costSource === 'computed' ? (
                               <span className="text-[11px] text-foreground-tertiary leading-5">
                                 {t('chat.message.token_details.cost_estimated')}
                               </span>
                             ) : null}
-                            <span>{formatCost(entry.cost, entry.costCurrency)}</span>
+                            <span>{formattedCost}</span>
                           </span>
                         ) : (
                           t('settings.usage.table.unpriced')

@@ -932,6 +932,46 @@ describe('QuickPanelView', () => {
     }
   })
 
+  it('shows a short MCP title beside the settings actions in a read-only panel', async () => {
+    let panel: QuickPanelContextType | undefined
+    render(
+      <QuickPanelProvider>
+        <CaptureQuickPanel onCapture={(value) => (panel = value)} />
+        <QuickPanelView />
+      </QuickPanelProvider>
+    )
+
+    act(() => {
+      panel?.open({
+        symbol: 'mcp-status',
+        title: 'MCP / Auto',
+        footerTitle: 'MCP',
+        readOnly: true,
+        list: [{ id: 'server', label: 'filesystem', icon: 'mcp' }],
+        footerActions: [
+          {
+            id: 'configure',
+            label: 'Global',
+            ariaLabel: 'Manage global MCP servers',
+            icon: 'settings',
+            action: vi.fn()
+          }
+        ]
+      })
+    })
+
+    const footer = await screen.findByTestId('quick-panel-footer')
+    expect(within(footer).getByText('MCP', { exact: true })).toBeInTheDocument()
+    expect(within(footer).getByRole('button', { name: 'Manage global MCP servers' })).toBeInTheDocument()
+    expect(screen.getByText('MCP / Auto')).toBeInTheDocument()
+
+    act(() => {
+      panel?.open({ symbol: '/', title: 'Commands', list: [] })
+    })
+    expect(within(footer).getByText('Commands')).toBeInTheDocument()
+    expect(within(footer).queryByText('MCP', { exact: true })).not.toBeInTheDocument()
+  })
+
   it('renders read-only panels without row selection or confirm footer actions', async () => {
     const action = vi.fn()
     const captureDispatch = vi.fn()
@@ -1451,6 +1491,38 @@ describe('QuickPanelView', () => {
     } finally {
       clientWidthSpy.mockRestore()
     }
+  })
+
+  it.each(['Enter', 'Tab'])('accepts the first loaded row with %s when footer actions arrive earlier', async (key) => {
+    const select = vi.fn()
+    const add = vi.fn()
+    let quickPanel: QuickPanelContextType | undefined
+    render(
+      <QuickPanelProvider>
+        <CaptureQuickPanel onCapture={(context) => (quickPanel = context)} />
+        <PanelHarness
+          captureDispatch={vi.fn()}
+          items={[{ id: 'pending', label: 'Loading', icon: null, disabled: true }]}
+          trackInputQuery
+        />
+      </QuickPanelProvider>
+    )
+
+    await screen.findByText('Loading')
+    act(() => {
+      quickPanel?.updateFooterActions([{ id: 'add', label: 'Add', ariaLabel: 'Add prompt', icon: '+', action: add }])
+    })
+    expect(await screen.findByRole('button', { name: 'Add prompt' })).not.toHaveAttribute('aria-current', 'true')
+
+    act(() => {
+      quickPanel?.updateList([{ id: 'phrase', label: 'Report', icon: null, action: select }])
+    })
+    await screen.findByText('Report')
+    act(() => {
+      quickPanel?.dispatchKeyDown(createKeyDownEvent(key).event)
+    })
+    expect(select).toHaveBeenCalledTimes(1)
+    expect(add).not.toHaveBeenCalled()
   })
 
   it('keeps the active footer action selected when results load', async () => {

@@ -1,5 +1,5 @@
 diff --git a/dist/index.js b/dist/index.js
-index 74fedcb995ae1955ba56b5bfd39e3f9785f90385..d6199cd4bbb2a2c30c9db23692f4802446fcded6 100644
+index 74fedcb995ae1955ba56b5bfd39e3f9785f90385..c79d92b0affc78b8e12b80c2084012ee97685397 100644
 --- a/dist/index.js
 +++ b/dist/index.js
 @@ -89,9 +89,32 @@ async function convertToOpenResponsesInput({
@@ -93,16 +93,74 @@ index 74fedcb995ae1955ba56b5bfd39e3f9785f90385..d6199cd4bbb2a2c30c9db23692f48024
      let hasToolCalls = false;
      let finishReason = {
        unified: "other",
-@@ -567,6 +609,7 @@ var OpenResponsesLanguageModel = class {
-                 id: chunk.item.id
+@@ -523,11 +565,22 @@ var OpenResponsesLanguageModel = class {
+             }
+             const chunk = parseResult.value;
+             if (chunk.type === "response.output_item.added" && chunk.item.type === "function_call") {
++              const pending = toolCallsByItemId.get(chunk.item.id);
++              if (pending?.toolCallId) return;
++              const args = pending?.arguments ?? chunk.item.arguments ?? "";
+               toolCallsByItemId.set(chunk.item.id, {
+                 toolName: chunk.item.name,
+                 toolCallId: chunk.item.call_id,
+-                arguments: chunk.item.arguments
++                arguments: args,
++              });
++              controller.enqueue({
++                type: "tool-input-start",
++                id: chunk.item.call_id,
++                toolName: chunk.item.name,
+               });
++              if (args) {
++                controller.enqueue({ type: "tool-input-delta", id: chunk.item.call_id, delta: args });
++              }
+             } else if (chunk.type === "response.function_call_arguments.delta") {
+               const functionCallChunk = chunk;
+               const toolCall = toolCallsByItemId.get(functionCallChunk.item_id);
+@@ -538,6 +591,13 @@ var OpenResponsesLanguageModel = class {
+                 return;
+               }
+               toolCall.arguments = ((_a = toolCall.arguments) != null ? _a : "") + functionCallChunk.delta;
++              if (toolCall.toolCallId) {
++                controller.enqueue({
++                  type: "tool-input-delta",
++                  id: toolCall.toolCallId,
++                  delta: functionCallChunk.delta,
++                });
++              }
+             } else if (chunk.type === "response.function_call_arguments.done") {
+               const functionCallChunk = chunk;
+               const toolCall = toolCallsByItemId.get(functionCallChunk.item_id);
+@@ -552,7 +612,10 @@ var OpenResponsesLanguageModel = class {
+               const toolCall = toolCallsByItemId.get(chunk.item.id);
+               const toolName = (_b = toolCall == null ? void 0 : toolCall.toolName) != null ? _b : chunk.item.name;
+               const toolCallId = (_c = toolCall == null ? void 0 : toolCall.toolCallId) != null ? _c : chunk.item.call_id;
+-              const input = (_e = (_d = toolCall == null ? void 0 : toolCall.arguments) != null ? _d : chunk.item.arguments) != null ? _e : "";
++              const input = chunk.item.arguments || toolCall?.arguments || "";
++              if (toolCall?.toolCallId) {
++                controller.enqueue({ type: "tool-input-end", id: toolCallId });
++              }
+               controller.enqueue({
+                 type: "tool-call",
+                 toolCallId,
+@@ -564,21 +627,31 @@ var OpenResponsesLanguageModel = class {
+             } else if (chunk.type === "response.output_item.added" && chunk.item.type === "reasoning") {
+               controller.enqueue({
+                 type: "reasoning-start",
+-                id: chunk.item.id
++                id: chunk.item.id,
++                providerMetadata: reasoningMetadata(chunk.item)
                });
                isActiveReasoning = true;
 +              activeReasoningId = chunk.item.id;
              } else if (chunk.type === "response.reasoning_text.delta") {
                const reasoningChunk = chunk;
                controller.enqueue({
-@@ -575,10 +618,17 @@ var OpenResponsesLanguageModel = class {
-                 delta: reasoningChunk.delta
+                 type: "reasoning-delta",
+                 id: reasoningChunk.item_id,
+-                delta: reasoningChunk.delta
++                delta: reasoningChunk.delta,
++                providerMetadata: { openai: { itemId: reasoningChunk.item_id, rawReasoningContent: true } }
                });
              } else if (chunk.type === "response.output_item.done" && chunk.item.type === "reasoning") {
 -              controller.enqueue({ type: "reasoning-end", id: chunk.item.id });
@@ -120,7 +178,7 @@ index 74fedcb995ae1955ba56b5bfd39e3f9785f90385..d6199cd4bbb2a2c30c9db23692f48024
              } else if (chunk.type === "response.output_text.delta") {
                controller.enqueue({
                  type: "text-delta",
-@@ -606,8 +656,8 @@ var OpenResponsesLanguageModel = class {
+@@ -606,8 +679,8 @@ var OpenResponsesLanguageModel = class {
              }
            },
            flush(controller) {
@@ -132,7 +190,7 @@ index 74fedcb995ae1955ba56b5bfd39e3f9785f90385..d6199cd4bbb2a2c30c9db23692f48024
              controller.enqueue({
                type: "finish",
 diff --git a/dist/index.mjs b/dist/index.mjs
-index c3b70bc3a46afbe82f704939e4b1ccc6d47706ee..9b66fa789b28cb213725ee1b8d15db1c06b3d70f 100644
+index c3b70bc3a46afbe82f704939e4b1ccc6d47706ee..a3722cf920557d45b4e69b2466b11487b2f1bf8d 100644
 --- a/dist/index.mjs
 +++ b/dist/index.mjs
 @@ -75,9 +75,32 @@ async function convertToOpenResponsesInput({
@@ -226,16 +284,74 @@ index c3b70bc3a46afbe82f704939e4b1ccc6d47706ee..9b66fa789b28cb213725ee1b8d15db1c
      let hasToolCalls = false;
      let finishReason = {
        unified: "other",
-@@ -556,6 +598,7 @@ var OpenResponsesLanguageModel = class {
-                 id: chunk.item.id
+@@ -512,11 +554,22 @@ var OpenResponsesLanguageModel = class {
+             }
+             const chunk = parseResult.value;
+             if (chunk.type === "response.output_item.added" && chunk.item.type === "function_call") {
++              const pending = toolCallsByItemId.get(chunk.item.id);
++              if (pending?.toolCallId) return;
++              const args = pending?.arguments ?? chunk.item.arguments ?? "";
+               toolCallsByItemId.set(chunk.item.id, {
+                 toolName: chunk.item.name,
+                 toolCallId: chunk.item.call_id,
+-                arguments: chunk.item.arguments
++                arguments: args,
++              });
++              controller.enqueue({
++                type: "tool-input-start",
++                id: chunk.item.call_id,
++                toolName: chunk.item.name,
+               });
++              if (args) {
++                controller.enqueue({ type: "tool-input-delta", id: chunk.item.call_id, delta: args });
++              }
+             } else if (chunk.type === "response.function_call_arguments.delta") {
+               const functionCallChunk = chunk;
+               const toolCall = toolCallsByItemId.get(functionCallChunk.item_id);
+@@ -527,6 +580,13 @@ var OpenResponsesLanguageModel = class {
+                 return;
+               }
+               toolCall.arguments = ((_a = toolCall.arguments) != null ? _a : "") + functionCallChunk.delta;
++              if (toolCall.toolCallId) {
++                controller.enqueue({
++                  type: "tool-input-delta",
++                  id: toolCall.toolCallId,
++                  delta: functionCallChunk.delta,
++                });
++              }
+             } else if (chunk.type === "response.function_call_arguments.done") {
+               const functionCallChunk = chunk;
+               const toolCall = toolCallsByItemId.get(functionCallChunk.item_id);
+@@ -541,7 +601,10 @@ var OpenResponsesLanguageModel = class {
+               const toolCall = toolCallsByItemId.get(chunk.item.id);
+               const toolName = (_b = toolCall == null ? void 0 : toolCall.toolName) != null ? _b : chunk.item.name;
+               const toolCallId = (_c = toolCall == null ? void 0 : toolCall.toolCallId) != null ? _c : chunk.item.call_id;
+-              const input = (_e = (_d = toolCall == null ? void 0 : toolCall.arguments) != null ? _d : chunk.item.arguments) != null ? _e : "";
++              const input = chunk.item.arguments || toolCall?.arguments || "";
++              if (toolCall?.toolCallId) {
++                controller.enqueue({ type: "tool-input-end", id: toolCallId });
++              }
+               controller.enqueue({
+                 type: "tool-call",
+                 toolCallId,
+@@ -553,21 +616,31 @@ var OpenResponsesLanguageModel = class {
+             } else if (chunk.type === "response.output_item.added" && chunk.item.type === "reasoning") {
+               controller.enqueue({
+                 type: "reasoning-start",
+-                id: chunk.item.id
++                id: chunk.item.id,
++                providerMetadata: reasoningMetadata(chunk.item)
                });
                isActiveReasoning = true;
 +              activeReasoningId = chunk.item.id;
              } else if (chunk.type === "response.reasoning_text.delta") {
                const reasoningChunk = chunk;
                controller.enqueue({
-@@ -564,10 +607,17 @@ var OpenResponsesLanguageModel = class {
-                 delta: reasoningChunk.delta
+                 type: "reasoning-delta",
+                 id: reasoningChunk.item_id,
+-                delta: reasoningChunk.delta
++                delta: reasoningChunk.delta,
++                providerMetadata: { openai: { itemId: reasoningChunk.item_id, rawReasoningContent: true } }
                });
              } else if (chunk.type === "response.output_item.done" && chunk.item.type === "reasoning") {
 -              controller.enqueue({ type: "reasoning-end", id: chunk.item.id });
@@ -253,7 +369,7 @@ index c3b70bc3a46afbe82f704939e4b1ccc6d47706ee..9b66fa789b28cb213725ee1b8d15db1c
              } else if (chunk.type === "response.output_text.delta") {
                controller.enqueue({
                  type: "text-delta",
-@@ -595,8 +645,8 @@ var OpenResponsesLanguageModel = class {
+@@ -595,8 +668,8 @@ var OpenResponsesLanguageModel = class {
              }
            },
            flush(controller) {
@@ -330,7 +446,7 @@ index 2e06c35c5d13146dbb42ba9bbe61828bb4bd1a66..b5e3b84ab7882ae6364acd9cf16b5be0
          if (assistantContent.length > 0) {
            input.push({
 diff --git a/src/responses/open-responses-language-model.ts b/src/responses/open-responses-language-model.ts
-index 2650edaed75f2bb981f584f702b5da2894241b70..bb5d3242d4b473efa6f0567ab3215d81bdb2243e 100644
+index 2650edaed75f2bb981f584f702b5da2894241b70..93302afa6f24965cfda077bef76733b1748bfde8 100644
 --- a/src/responses/open-responses-language-model.ts
 +++ b/src/responses/open-responses-language-model.ts
 @@ -27,12 +27,24 @@ import {
@@ -391,15 +507,80 @@ index 2650edaed75f2bb981f584f702b5da2894241b70..bb5d3242d4b473efa6f0567ab3215d81
      let hasToolCalls = false;
      let finishReason: LanguageModelV3FinishReason = {
        unified: 'other',
-@@ -440,6 +457,7 @@ export class OpenResponsesLanguageModel implements LanguageModelV3 {
+@@ -373,16 +390,27 @@ export class OpenResponsesLanguageModel implements LanguageModelV3 {
+
+             const chunk = parseResult.value;
+
+-            // Tool call events (single-shot tool-call when complete)
++            // Tool call events
+             if (
+               chunk.type === 'response.output_item.added' &&
+               chunk.item.type === 'function_call'
+             ) {
++              const pending = toolCallsByItemId.get(chunk.item.id);
++              if (pending?.toolCallId) return;
++              const args = pending?.arguments ?? chunk.item.arguments ?? '';
+               toolCallsByItemId.set(chunk.item.id, {
+                 toolName: chunk.item.name,
+                 toolCallId: chunk.item.call_id,
+-                arguments: chunk.item.arguments,
++                arguments: args,
+               });
++              controller.enqueue({
++                type: 'tool-input-start',
++                id: chunk.item.call_id,
++                toolName: chunk.item.name,
++              });
++              if (args) {
++                controller.enqueue({ type: 'tool-input-delta', id: chunk.item.call_id, delta: args });
++              }
+             } else if (
+               chunk.type === 'response.function_call_arguments.delta'
+             ) {
+@@ -398,6 +426,13 @@ export class OpenResponsesLanguageModel implements LanguageModelV3 {
+
+               toolCall.arguments =
+                 (toolCall.arguments ?? '') + functionCallChunk.delta;
++              if (toolCall.toolCallId) {
++                controller.enqueue({
++                  type: 'tool-input-delta',
++                  id: toolCall.toolCallId,
++                  delta: functionCallChunk.delta,
++                });
++              }
+             } else if (chunk.type === 'response.function_call_arguments.done') {
+               const functionCallChunk = chunk;
+               const toolCall = toolCallsByItemId.get(functionCallChunk.item_id);
+@@ -417,7 +452,10 @@ export class OpenResponsesLanguageModel implements LanguageModelV3 {
+               const toolCall = toolCallsByItemId.get(chunk.item.id);
+               const toolName = toolCall?.toolName ?? chunk.item.name;
+               const toolCallId = toolCall?.toolCallId ?? chunk.item.call_id;
+-              const input = toolCall?.arguments ?? chunk.item.arguments ?? '';
++              const input = chunk.item.arguments || toolCall?.arguments || '';
++              if (toolCall?.toolCallId) {
++                controller.enqueue({ type: 'tool-input-end', id: toolCallId });
++              }
+
+               controller.enqueue({
+                 type: 'tool-call',
+@@ -438,8 +476,10 @@ export class OpenResponsesLanguageModel implements LanguageModelV3 {
+               controller.enqueue({
+                 type: 'reasoning-start',
                  id: chunk.item.id,
++                providerMetadata: reasoningMetadata(chunk.item)
                });
                isActiveReasoning = true;
 +              activeReasoningId = chunk.item.id;
              } else if (
                (chunk as { type: string }).type ===
                'response.reasoning_text.delta'
-@@ -457,8 +475,13 @@ export class OpenResponsesLanguageModel implements LanguageModelV3 {
+@@ -452,13 +492,19 @@ export class OpenResponsesLanguageModel implements LanguageModelV3 {
+                 type: 'reasoning-delta',
+                 id: reasoningChunk.item_id,
+                 delta: reasoningChunk.delta,
++                providerMetadata: { openai: { itemId: reasoningChunk.item_id, rawReasoningContent: true } }
+               });
+             } else if (
                chunk.type === 'response.output_item.done' &&
                chunk.item.type === 'reasoning'
              ) {
@@ -414,7 +595,7 @@ index 2650edaed75f2bb981f584f702b5da2894241b70..bb5d3242d4b473efa6f0567ab3215d81
              }
 
              // Text events
-@@ -467,6 +490,12 @@ export class OpenResponsesLanguageModel implements LanguageModelV3 {
+@@ -467,6 +513,12 @@ export class OpenResponsesLanguageModel implements LanguageModelV3 {
                chunk.item.type === 'message'
              ) {
                controller.enqueue({ type: 'text-start', id: chunk.item.id });
@@ -427,7 +608,7 @@ index 2650edaed75f2bb981f584f702b5da2894241b70..bb5d3242d4b473efa6f0567ab3215d81
              } else if (chunk.type === 'response.output_text.delta') {
                controller.enqueue({
                  type: 'text-delta',
-@@ -501,8 +530,9 @@ export class OpenResponsesLanguageModel implements LanguageModelV3 {
+@@ -501,8 +553,9 @@ export class OpenResponsesLanguageModel implements LanguageModelV3 {
            },
 
            flush(controller) {

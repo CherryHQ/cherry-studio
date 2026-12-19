@@ -15,6 +15,9 @@ import {
   Skeleton
 } from '@cherrystudio/ui'
 import { usePersistCache } from '@data/hooks/useCache'
+import { SettingsPageHeader } from '@renderer/components/SettingsPrimitives'
+import { useCherryCloudModelAvailability } from '@renderer/hooks/useCherryCloudModelAvailability'
+import { useCherryCloudReceipt } from '@renderer/hooks/useCherryCloudReceipt'
 import { useCurrentDayStart } from '@renderer/hooks/useCurrentDayStart'
 import { useProviders } from '@renderer/hooks/useProvider'
 import { formatCompactNumber } from '@renderer/utils/number'
@@ -25,7 +28,8 @@ import type {
   AiUsageRecordListSortBy,
   AiUsageRecordStatsBucket
 } from '@shared/data/api/schemas/aiUsageRecords'
-import type { Currency } from '@shared/data/types/model'
+import { isManagedCherryCloudModel } from '@shared/data/presets/cherryai'
+import type { Currency, UniqueModelId } from '@shared/data/types/model'
 
 import { LocalAgentUsage } from './LocalAgentUsage'
 import {
@@ -86,6 +90,7 @@ const CHART_TYPE_ICONS: Record<UsageChartType, LucideIcon> = {
 
 interface UsageEntryFilter {
   selectionKey: string
+  windowScope: string
   range?: BoundedTimeRange
   groupFilter?: AiUsageRecordGroupFilter
   label: string
@@ -119,6 +124,34 @@ const UsageEntriesSection = memo(function UsageEntriesSection({
     sortOrder,
     groupFilter
   })
+  const hasUnresolvedCherryCloudEntries = useMemo(
+    () =>
+      entries.some(
+        (entry) =>
+          entry.costSource !== 'provider' &&
+          entry.pricingSnapshot?.isFreeQuota === undefined &&
+          entry.providerId !== null &&
+          isManagedCherryCloudModel(entry.providerId)
+      ),
+    [entries]
+  )
+  useCherryCloudModelAvailability(hasUnresolvedCherryCloudEntries)
+  const { receipt } = useCherryCloudReceipt(hasUnresolvedCherryCloudEntries)
+  const isCherryCloudModelFree = useCallback(
+    (uniqueModelId: UniqueModelId): boolean | undefined => {
+      const modelsFact = receipt?.models
+      if (!modelsFact || modelsFact.freshness === 'unknown') return undefined
+      if (modelsFact.value.freeModelIds.includes(uniqueModelId)) return true
+      if (
+        modelsFact.value.entitledModelIds.includes(uniqueModelId) ||
+        modelsFact.value.catalogModelIds?.includes(uniqueModelId)
+      ) {
+        return false
+      }
+      return undefined
+    },
+    [receipt?.models]
+  )
   const handleSort = (nextSortBy: AiUsageRecordListSortBy) => {
     setSortOrder((currentOrder) => (sortBy === nextSortBy && currentOrder === 'desc' ? 'asc' : 'desc'))
     setSortBy(nextSortBy)
@@ -141,6 +174,7 @@ const UsageEntriesSection = memo(function UsageEntriesSection({
       timeFormatter={timeFormatter}
       activeFilterLabel={activeFilterLabel}
       onClearFilter={onClearFilter}
+      isCherryCloudModelFree={isCherryCloudModelFree}
     />
   )
 })
@@ -162,6 +196,10 @@ function UsageSettings() {
 
   const today = useCurrentDayStart()
   const windowRange = useMemo(() => getWindowRange(windowKey, today), [windowKey, today])
+  const windowScope = `${windowRange.from}:${windowRange.to}`
+  if (entryFilter && entryFilter.windowScope !== windowScope) {
+    setEntryFilter(undefined)
+  }
   const previousWindowRange = useMemo(
     () => getWindowRange(windowKey, windowRange.from - 1),
     [windowKey, windowRange.from]
@@ -185,6 +223,7 @@ function UsageSettings() {
     exploreTotals,
     timelineLoading,
     overviewLoading,
+    exploreTimelineError,
     exploreTimelineLoading
   } = useUsageData({
     windowRange,
@@ -418,13 +457,6 @@ function UsageSettings() {
     },
     [getApiKeyLabel, getProviderName, getSourceLabel, groupBy, t]
   )
-  const handleWindowChange = useCallback(
-    (nextWindowKey: typeof windowKey) => {
-      setWindowKey(nextWindowKey)
-      setEntryFilter(undefined)
-    },
-    [setWindowKey]
-  )
   const handleClearEntryFilter = useCallback(() => setEntryFilter(undefined), [])
   const handleSelectChartPoint = useCallback(
     (selection: UsageChartPointSelection) => {
@@ -437,13 +469,14 @@ function UsageSettings() {
         if (!range && !groupFilter) return
         return {
           selectionKey: selection.selectionKey,
+          windowScope,
           range,
           groupFilter,
           label
         }
       })
     },
-    [getBucketLabel, groupBy, rollup, windowRange]
+    [getBucketLabel, groupBy, rollup, windowRange, windowScope]
   )
 
   const formatChartValue = (value: number) =>
@@ -452,31 +485,30 @@ function UsageSettings() {
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <UsageResponsiveShell>
-        <div
-          id="setting-usage-overview"
-          className="flex min-w-0 @[640px]/usage:flex-row flex-col @[640px]/usage:items-start @[640px]/usage:justify-between gap-3">
-          <div className="min-w-0">
-            <UsageSectionTitle>{t('settings.usage.overview.title')}</UsageSectionTitle>
-            <p className="mt-1 text-muted-foreground text-sm">
-              {t('settings.usage.summary', {
-                window: t(WINDOW_LABEL_KEYS[windowKey]),
-                tokens: formatCompactNumber(totalTokens),
-                requests: formatCompactNumber(totalRequests)
-              })}
-            </p>
-          </div>
-          <div className="flex min-w-0 flex-wrap items-center gap-2">
-            {currencyOptions.length > 1 && (
-              <SegmentedControl
-                aria-label={t('settings.usage.currency')}
-                options={currencyOptions}
-                value={costCurrency}
-                onValueChange={setSelectedCurrency}
-                size="sm"
-              />
-            )}
-            <SegmentedControl options={windowOptions} value={windowKey} onValueChange={handleWindowChange} size="sm" />
-          </div>
+        <div id="setting-usage-overview" className="scroll-mt-6">
+          <SettingsPageHeader
+            className="mb-0 pl-0"
+            title={t('settings.usage.overview.title')}
+            description={t('settings.usage.summary', {
+              window: t(WINDOW_LABEL_KEYS[windowKey]),
+              tokens: formatCompactNumber(totalTokens),
+              requests: formatCompactNumber(totalRequests)
+            })}
+            action={
+              <>
+                {currencyOptions.length > 1 && (
+                  <SegmentedControl
+                    aria-label={t('settings.usage.currency')}
+                    options={currencyOptions}
+                    value={costCurrency}
+                    onValueChange={setSelectedCurrency}
+                    size="sm"
+                  />
+                )}
+                <SegmentedControl options={windowOptions} value={windowKey} onValueChange={setWindowKey} size="sm" />
+              </>
+            }
+          />
         </div>
 
         <UsageSection>
@@ -486,8 +518,8 @@ function UsageSettings() {
             ) : (
               <div
                 className={cn(
-                  'grid min-w-0 @[560px]/usage:grid-cols-2 @[900px]/usage:grid-cols-4 grid-cols-1 gap-px bg-border',
-                  hasUsage && 'border-border border-b'
+                  'grid min-w-0 grid-cols-1 gap-px bg-border @[560px]/usage:grid-cols-2 @[900px]/usage:grid-cols-4',
+                  hasUsage && 'border-b border-border'
                 )}>
                 <MetricCell
                   label={t('settings.usage.cards.totalCost')}
@@ -539,7 +571,7 @@ function UsageSettings() {
             )}
 
             {!isInitialLoading && hasUsage && (
-              <div className="grid min-w-0 @[560px]/usage:grid-cols-2 @[900px]/usage:grid-cols-4 grid-cols-1 gap-px bg-border">
+              <div className="grid min-w-0 grid-cols-1 gap-px bg-border @[560px]/usage:grid-cols-2 @[900px]/usage:grid-cols-4">
                 <InsightCell
                   label={t('settings.usage.cards.activeDays')}
                   value={activeDays}
@@ -584,7 +616,7 @@ function UsageSettings() {
           )}
 
           {!hasUsage && !isInitialLoading && (
-            <UsagePanel className="@[640px]/usage:p-4 p-3">
+            <UsagePanel className="p-3 @[640px]/usage:p-4">
               <EmptyState
                 compact
                 title={t('settings.usage.empty.title')}
@@ -598,7 +630,7 @@ function UsageSettings() {
           <UsageSectionHeader>
             <div className="min-w-0">
               <UsageSectionTitle>{t('settings.usage.explore.analysis')}</UsageSectionTitle>
-              <div className="mt-1 flex min-w-0 flex-wrap items-center gap-1 text-foreground-tertiary text-xs">
+              <div className="mt-1 flex min-w-0 flex-wrap items-center gap-1 text-xs text-foreground-tertiary">
                 <span>{t(WINDOW_LABEL_KEYS[windowKey])}</span>
                 {exploreStatsError ? (
                   <span className="ml-1 text-muted-foreground">· {t('common.error')}</span>
@@ -685,6 +717,7 @@ function UsageSettings() {
                 </UsageControlRow>
               </UsagePanelHeader>
               <UsageDistributionChart
+                sortLegendOnHover={groupBy === 'model' && rollup === 'daily'}
                 range={windowRange}
                 timelineBuckets={timelineBuckets}
                 exploreTimelineRows={exploreTimelineRows}
@@ -698,6 +731,7 @@ function UsageSettings() {
                 chartType={chartType}
                 topCount={topCount}
                 costCurrency={costCurrency}
+                exploreTimelineError={exploreTimelineError}
                 exploreTimelineLoading={exploreTimelineLoading}
                 dateFormatter={dateFormatter}
                 monthFormatter={monthFormatter}

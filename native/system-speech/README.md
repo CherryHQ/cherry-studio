@@ -32,6 +32,7 @@ pnpm --filter @cherrystudio/system-speech typecheck
 pnpm --filter @cherrystudio/system-speech test:native
 pnpm --filter @cherrystudio/system-speech build
 pnpm --filter @cherrystudio/system-speech build:native -- --arch arm64
+pnpm --filter @cherrystudio/system-speech smoke:macos
 pnpm --filter @cherrystudio/system-speech smoke:packaged -- '/path/Cherry Studio.app'
 ```
 

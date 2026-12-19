@@ -6,6 +6,7 @@ import {
   type AcpJsonModelProfile,
   type AcpLaunch
 } from '@cherrystudio/agent-runtime-acp/profile'
+import type { AcpHarnessAdapter } from '@cherrystudio/agent-runtime-acp/v1'
 
 import { zcodeCli } from './cli'
 
@@ -86,6 +87,21 @@ export const zcodePreset = {
   id: zcodeCli.id,
   profile: zcodeProfile,
   catalogId: zcodeModelId,
+  protocol: {
+    // ZCode reports a missing native thread as a localized placeholder-alias error under -32603.
+    isMissingSessionError: ({ code, message }, sessionId) =>
+      code === -32603 &&
+      (message.includes(`placeholder alias for ${sessionId} was lost or expired`) ||
+        message.includes(`会话 ${sessionId} 的占位别名已丢失或过期`)),
+    bind: () => ({
+      describeCommand: ({ name }) => {
+        if (/^\$\S+$/.test(name)) return { skill: true, aliases: [name.slice(1)] }
+        if (name === 'compact') return { argsAsMessage: true }
+        if (name === 'init') return { submitAsMessage: true }
+        return undefined
+      }
+    })
+  } satisfies AcpHarnessAdapter,
   hostBinary: zcodeHostBinary,
   prepareLoginCommand: prepareZCodeLoginCommand
 } as const

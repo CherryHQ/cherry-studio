@@ -924,6 +924,13 @@ describe('AgentPage', () => {
     })
     expect(agentPageMocks.dataApiPost).not.toHaveBeenCalled()
 
+    act(() => {
+      agentPageMocks.composerLaunchOptions.onQueued('queued-launch-item')
+    })
+    await waitFor(() =>
+      expect(agentPageMocks.composerLaunchOptions).toMatchObject({ queuedItemId: 'queued-launch-item' })
+    )
+
     agentPageMocks.routeSearch = { sessionId: 'session-task-chat' }
     act(() => {
       agentPageMocks.composerLaunchOptions.onSent()
@@ -1196,6 +1203,35 @@ describe('AgentPage', () => {
       })
       await Promise.resolve()
     })
+  })
+
+  it('opens management once after a migrated tab finishes loading its bound session', async () => {
+    const user = userEvent.setup()
+    agentPageMocks.tabMetadata = { manageAgentsPending: true, retained: true }
+    activeSessionMocks.isLoading = true
+    const { rerender } = render(<AgentPage />)
+
+    activeSessionMocks.isLoading = false
+    activeSessionMocks.session = { ...agentPageMocks.persistedSession, id: 'session-initial' }
+    activeSessionMocks.sessionSource = 'query'
+    rerender(<AgentPage />)
+    const catalog = screen.getByTestId('resource-catalog-agent')
+    expect(agentPageMocks.tabMetadata).toEqual({ retained: true })
+    await user.click(within(catalog).getByRole('button', { name: '返回' }))
+    rerender(<AgentPage />)
+    expect(screen.queryByTestId('resource-catalog-agent')).not.toBeInTheDocument()
+  })
+
+  it('restores management when there is no session or agent to select', () => {
+    agentPageMocks.tabMetadata = { manageAgentsPending: true }
+    agentPageMocks.routeSearch = {}
+    agentPageMocks.tabUrl = '/app/agents'
+    agentPageMocks.agents = []
+
+    render(<AgentPage />)
+
+    expect(screen.getByTestId('resource-catalog-agent')).toBeInTheDocument()
+    expect(agentPageMocks.dataApiPost).not.toHaveBeenCalled()
   })
 
   it('returns from agent management with the sidebar restored', () => {

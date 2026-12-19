@@ -9,7 +9,7 @@ import { Table } from '@cherrystudio/extension-table-plus'
  * `@cherrystudio/extension-table-plus` ships no markdown hooks, so without this the marked `table`
  * token has no node to map to and `@tiptap/markdown` falls back to rendering it as a raw-text
  * paragraph. We extend the base Table node to map the token to/from the
- * `table -> tableRow -> tableHeader|tableCell -> paragraph` tree.
+ * editor's table rows and cells.
  *
  * Alignment metadata is intentionally not serialized (parity with the previous turndown-based
  * conversion, which also emitted plain `---` separators).
@@ -23,8 +23,17 @@ export const createMarkdownTable = (getSchema: () => Schema) =>
         header?: Array<{ tokens?: MarkdownToken[] }>
         rows?: Array<Array<{ tokens?: MarkdownToken[] }>>
       }
-      const cell = (type: 'tableHeader' | 'tableCell', tokens?: MarkdownToken[]) =>
-        helpers.createNode(type, {}, [helpers.createNode('paragraph', {}, helpers.parseInline(tokens || []))])
+      const cell = (type: 'tableHeader' | 'tableCell', tokens?: MarkdownToken[]) => {
+        const blocks: JSONContent[] = []
+        for (const part of helpers.parseInline(tokens || [])) {
+          // Markdown images are inline tokens, but the editor stores them as blocks.
+          const last = blocks.at(-1)
+          if (part.type === 'image') blocks.push(part)
+          else if (last?.type === 'paragraph' && last.content) last.content.push(part)
+          else blocks.push(helpers.createNode('paragraph', {}, [part]))
+        }
+        return helpers.createNode(type, {}, blocks.length ? blocks : [helpers.createNode('paragraph')])
+      }
 
       const headerRow = helpers.createNode(
         'tableRow',
@@ -45,9 +54,18 @@ export const createMarkdownTable = (getSchema: () => Schema) =>
       const rows = (node.content || []).filter((n) => n.type === 'tableRow')
       if (rows.length === 0) return ''
 
-      // Pipe tables have no cell spans. Keep the HTML table so a narrower header
-      // cannot truncate body cells and a rowspan cannot shift their columns.
-      if (rows.some((row) => row.content?.some((cell) => cell.attrs?.colspan > 1 || cell.attrs?.rowspan > 1))) {
+      // A pipe cell holds one line of inline content. Preserve richer cells and spans in HTML.
+      const needsHtml = (cell: JSONContent) => {
+        const paragraph = cell.content?.[0]
+        return (
+          cell.attrs?.colspan > 1 ||
+          cell.attrs?.rowspan > 1 ||
+          cell.content?.length !== 1 ||
+          paragraph?.type !== 'paragraph' ||
+          paragraph.content?.some((part) => part.type === 'hardBreak')
+        )
+      }
+      if (rows.some((row) => row.content?.some(needsHtml))) {
         const schema = getSchema()
         return `${getHTMLFromFragment(Fragment.from(schema.nodeFromJSON(node)), schema)}\n\n`
       }

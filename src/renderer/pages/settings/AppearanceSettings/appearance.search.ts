@@ -94,6 +94,11 @@ export const entries: SettingsSearchEntry[] = [
     groupKey: inputGroup
   },
   {
+    anchorId: 'context-usage-format',
+    titleKey: 'settings.messages.input.context_usage_format.label',
+    groupKey: inputGroup
+  },
+  {
     anchorId: 'markdown-rendering-input-message',
     titleKey: 'settings.messages.markdown_rendering_input_message',
     groupKey: inputGroup
@@ -107,6 +112,12 @@ export const entries: SettingsSearchEntry[] = [
     anchorId: 'wide-mode',
     titleKey: 'settings.messages.wide_mode',
     groupKey: messagesGroup
+  },
+  {
+    anchorId: 'narrow-mode-resizable',
+    titleKey: 'settings.messages.narrow_mode_resizable.label',
+    groupKey: messagesGroup,
+    aliases: ['narrow width', 'resize width', 'drag width', '拖拽宽度', '对话宽度', '窄模式宽度']
   },
   {
     anchorId: 'use-serif-font',
@@ -171,6 +182,11 @@ export const entries: SettingsSearchEntry[] = [
   {
     anchorId: 'code-editor-style',
     titleKey: 'chat.settings.code_editor.title',
+    groupKey: 'chat.settings.code.title'
+  },
+  {
+    anchorId: 'html-artifact-default-view',
+    titleKey: 'chat.settings.html_artifact_default_view.label',
     groupKey: 'chat.settings.code.title'
   },
   {

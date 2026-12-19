@@ -26,7 +26,7 @@ export function sizeOptionLabel(
  * the composer's summary chips and the skeleton's aspect-ratio/size-label
  * derivation so the two never drift.
  */
-export const SIZE_PREVIEW_KEYS = ['size', 'imageResolution', 'aspectRatio'] as const
+export const SIZE_PREVIEW_KEYS = ['size', 'imageResolution', 'resolution', 'aspectRatio'] as const
 
 /**
  * Aspect ratio of the image about to be generated, taken from the same

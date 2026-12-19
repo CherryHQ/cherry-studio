@@ -16,6 +16,7 @@ const PlantUmlPreview = ({
   children,
   enableToolbar = false,
   isStreaming = false,
+  onImageReadyChange,
   ref
 }: BasicPreviewProps & { ref?: React.RefObject<BasicPreviewHandles | null> }) => {
   const { t } = useTranslation()
@@ -33,6 +34,7 @@ const PlantUmlPreview = ({
     setSvgs([])
     setPage(0)
     setIsLoading(Boolean(source))
+    onImageReadyChange?.(false)
     if (!container || !source) return
 
     const controller = new AbortController()
@@ -45,14 +47,23 @@ const PlantUmlPreview = ({
           setError(result.line ? `${result.line}: ${result.error}` : result.error)
           setSvgs([])
         } else {
-          setSvgs(result.svgs)
-          setPage(0)
-          renderSvgInShadowHost(result.svgs[0], container, {
-            sanitize: {
-              USE_PROFILES: { svg: true, svgFilters: true },
-              FORBID_TAGS: ['style', 'image', 'feImage', 'use', 'animate', 'animateMotion', 'animateTransform', 'set']
-            }
-          })
+          const firstSvg = result.svgs[0]
+          if (!firstSvg) {
+            setSvgs([])
+            setError(t('error.render.block'))
+          } else {
+            setSvgs(result.svgs)
+            setPage(0)
+            renderSvgInShadowHost(firstSvg, container, {
+              sanitize: {
+                USE_PROFILES: { svg: true, svgFilters: true },
+                FORBID_TAGS: ['style', 'image', 'feImage', 'use', 'animate', 'animateMotion', 'animateTransform', 'set']
+              }
+            })
+            const attached = Boolean(container.shadowRoot?.querySelector('svg'))
+            onImageReadyChange?.(attached)
+            if (!attached) setError(t('error.render.block'))
+          }
         }
       } catch (error) {
         if (signal.aborted) return
@@ -73,7 +84,7 @@ const PlantUmlPreview = ({
       clearTimeout(timer)
       controller.abort()
     }
-  }, [source, t])
+  }, [source, t, onImageReadyChange])
 
   const goToPage = (next: number) => {
     const svg = svgs[next]

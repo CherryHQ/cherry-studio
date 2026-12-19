@@ -15,7 +15,7 @@ import type { RetryPartData } from '@shared/data/types/uiParts'
 import { type ReasoningEffortOption, ReasoningEffortOptionSchema } from '@shared/types/aiSdk'
 
 import type { InputFormat, InputParamsMap, OutputFormat } from './adapters'
-import { resolveGatewayModelAddress } from './utils/models'
+import { type ResolvedGatewayModelAddress, resolveGatewayModelAddress } from './utils/models'
 
 const logger = loggerService.withContext('GatewayRequest')
 
@@ -147,12 +147,14 @@ export function readGatewayRequest(config: MessageConfig) {
 export async function resolveGatewayRequest(
   config: MessageConfig,
   incoming: ReturnType<typeof readGatewayRequest>,
-  continuation?: { source: { modelAddress: string; endpointType?: EndpointType }; routeId: string }
+  continuation?: { source: { modelAddress: string; endpointType?: EndpointType }; routeId: string },
+  resolvedTarget?: ResolvedGatewayModelAddress
 ) {
   const { inputFormat, outputFormat, isInternalRequest, isInternalAnthropicAgentRequest, isStreaming, agentSessionId } =
     incoming
   const modelAddress = continuation?.source.modelAddress ?? incoming.modelString
-  const resolvedAddress = await resolveGatewayModelAddress(modelAddress, isInternalRequest)
+  const resolvedAddress =
+    !continuation && resolvedTarget ? resolvedTarget : await resolveGatewayModelAddress(modelAddress, isInternalRequest)
   const { providerId, apiModelId: modelId, uniqueModelId, provider: resolvedProvider } = resolvedAddress
   const logContext = { providerId, modelId, ...(agentSessionId ? { agentSessionId } : {}) }
 

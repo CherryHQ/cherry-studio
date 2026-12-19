@@ -10,6 +10,7 @@ vi.mock('@renderer/i18n/resolver', () => ({
         'agent.sidebar_title': '任务',
         'title.work': '工作',
         'title.paintings': '绘画',
+        'extensions.title': '扩展',
         'title.translate': '翻译',
         'title.apps': '小程序',
         'title.knowledge': '知识库',
@@ -18,12 +19,15 @@ vi.mock('@renderer/i18n/resolver', () => ({
         'code.api_gateway.title': '统一网关',
         'title.notes': '笔记',
         'settings.about.releases.title': '更新日志',
+        'settings.usage.title': '用量',
         'title.settings': '设置'
       }
       return translations[key] || key
     })
   }
 }))
+
+import { getSidebarIconLabelKey } from '@renderer/i18n/label'
 
 import { getDefaultRouteTitle, getRouteTitleKey, isTopLevelRoute } from '../routeTitle'
 
@@ -32,10 +36,27 @@ describe('routeTitle', () => {
     vi.clearAllMocks()
   })
 
+  it('names the mini app tab like its sidebar entry', () => {
+    expect(getRouteTitleKey('/app/mini-app')).toBe(getSidebarIconLabelKey('mini_app'))
+  })
+
+  it('names the Extensions Center tab like its sidebar entry', () => {
+    expect(getRouteTitleKey('/app/marketplace')).toBe(getSidebarIconLabelKey('marketplace'))
+    expect(getRouteTitleKey('/app/marketplace/plugins')).toBe('extensions.title')
+    expect(getDefaultRouteTitle('/app/marketplace')).toBe('扩展')
+    expect(isTopLevelRoute('/app/marketplace')).toBe(true)
+  })
+
   it('localizes the gateway tab title', () => {
     expect(getRouteTitleKey('/app/api-gateway')).toBe('code.api_gateway.title')
     expect(getDefaultRouteTitle('/app/api-gateway')).toBe('统一网关')
     expect(isTopLevelRoute('/app/api-gateway')).toBe(true)
+  })
+
+  it('localizes the usage app tab title', () => {
+    expect(getRouteTitleKey('/app/usage')).toBe('settings.usage.title')
+    expect(getDefaultRouteTitle('/app/usage')).toBe('用量')
+    expect(isTopLevelRoute('/app/usage')).toBe(true)
   })
 
   describe('getDefaultRouteTitle', () => {

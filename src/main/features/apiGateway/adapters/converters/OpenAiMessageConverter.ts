@@ -5,10 +5,12 @@
  * Handles messages, tools, and extended features like reasoning_content.
  */
 
+import { UnsupportedFunctionalityError } from '@ai-sdk/provider'
 import type { JSONValue } from '@ai-sdk/provider'
 import type { ProviderOptions } from '@ai-sdk/provider-utils'
 import type { DynamicToolUIPart, FileUIPart, ReasoningUIPart, TextUIPart, ToolSet } from 'ai'
 import { jsonSchema, tool } from 'ai'
+import mime from 'mime'
 
 import type {
   ChatCompletionAssistantMessageParam,
@@ -23,6 +25,7 @@ import type { Provider } from '@shared/data/types/provider'
 import { parseDataUrl } from '@shared/utils/dataUrl'
 
 import type { IMessageConverter, StreamTextOptions } from '../interfaces'
+import { openAiOutput } from './openAiOutput'
 import { mapReasoningEffortToProviderOptions } from './providerOptionsMapper'
 import { isBlankToolName } from './toolName'
 
@@ -51,6 +54,10 @@ interface ExtendedAssistantMessage extends ChatCompletionAssistantMessageParam {
   reasoning_content?: string | null
   encrypted_content?: string | null
   reasoning_details?: JSONValue[]
+}
+
+function hasBase64PdfHeader(data: string): boolean {
+  return Buffer.from(data.trimStart().slice(0, 16), 'base64').toString('latin1', 0, 5) === '%PDF-'
 }
 
 /**
@@ -149,6 +156,40 @@ export class OpenAiMessageConverter implements IMessageConverter<ExtendedChatCom
           const mediaType = parseDataUrl(url)?.mediaType ?? 'image/*'
           const p: FileUIPart = { type: 'file', mediaType, url }
           parts.push(p)
+        } else if (part.type === 'input_audio') {
+          const mediaType = part.input_audio.format === 'wav' ? 'audio/wav' : 'audio/mpeg'
+          parts.push({ type: 'file', mediaType, url: `data:${mediaType};base64,${part.input_audio.data}` })
+        } else if (part.type === 'file') {
+          if (part.file.file_id || !part.file.file_data) {
+            throw new UnsupportedFunctionalityError({ functionality: 'Provider-bound Chat file_id; supply file_data' })
+          }
+          const fileData = part.file.file_data
+          const parsed = parseDataUrl(fileData)
+          const declaredMediaType = parsed?.mediaType ?? mime.getType(part.file.filename ?? '')
+          // AI SDK's splitDataUrl overwrites part.mediaType with '' when a data URL omits it;
+          // only backfill PDF when the base64 payload itself carries a %PDF- header.
+          const isSniffedPdfDataUrl =
+            parsed !== null &&
+            !parsed.mediaType &&
+            parsed.isBase64 &&
+            (declaredMediaType === null || declaredMediaType === 'application/pdf') &&
+            hasBase64PdfHeader(parsed.data)
+          const mediaType = declaredMediaType ?? (isSniffedPdfDataUrl ? 'application/pdf' : 'application/octet-stream')
+          let url = fileData
+          if (parsed === null) {
+            url = `data:${mediaType};base64,${fileData}`
+          } else if (parsed.mediaType === 'application/pdf' || isSniffedPdfDataUrl) {
+            const mediaTypeEnd = fileData.search(/[;,]/)
+            if (fileData.slice(0, mediaTypeEnd) !== 'data:application/pdf') {
+              url = `data:application/pdf${fileData.slice(mediaTypeEnd)}`
+            }
+          }
+          parts.push({
+            type: 'file',
+            mediaType,
+            filename: part.file.filename,
+            url
+          })
         }
       }
       if (parts.length > 0) return { id: nextUIMessageId(), role: 'user', parts }
@@ -271,6 +312,13 @@ export class OpenAiMessageConverter implements IMessageConverter<ExtendedChatCom
       temperature: params.temperature ?? undefined,
       topP: params.top_p ?? undefined,
       stopSequences,
+      ...(params.response_format && {
+        output: openAiOutput(
+          params.response_format.type === 'json_schema'
+            ? { type: 'json_schema', ...params.response_format.json_schema }
+            : params.response_format
+        )
+      }),
       ...(choice === 'auto' || choice === 'none' || choice === 'required'
         ? { toolChoice: choice }
         : typeof choice === 'object' && choice?.type === 'function' && typeof choice.function?.name === 'string'

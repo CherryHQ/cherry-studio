@@ -9,9 +9,11 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vite
 import { preferenceService } from '@data/PreferenceService'
 import en from '@renderer/i18n/locales/en-us.json'
 import { messageProjectionService } from '@renderer/services/aiTransport'
+import { commandService, menuRegistryService, type ProjectedItem } from '@renderer/services/command'
 import type { Topic } from '@renderer/types/topic'
 import type { CherryMessagePart } from '@shared/data/types/message'
 
+import type { MenuCommandBinding } from '../../../actions/bindMenu'
 import { useMessageExportActions } from '../../hooks/useMessageExportActions'
 import { MessageListProvider } from '../../MessageListProvider'
 import {
@@ -63,14 +65,30 @@ vi.mock('@renderer/components/command', async () => {
   return {
     CommandPopupMenu: ({
       children,
-      extraItems = [],
+      contributions,
+      target,
       onOpenChange
-    }: {
+    }: MenuCommandBinding & {
       children: ReactNode
-      extraItems?: ExtraMenuItem[]
       onOpenChange?: (open: boolean) => void
     }) => {
       const [open, setOpen] = React.useState(false)
+      const convert = (items: ProjectedItem[]): ExtraMenuItem[] =>
+        items.flatMap((item): ExtraMenuItem[] => {
+          if (item.type === 'separator') return []
+          if (item.type === 'submenu')
+            return [{ id: String(item.submenu), label: item.label, children: convert(item.children) }]
+          return [
+            {
+              id: item.command,
+              label: item.label,
+              onSelect: () => void commandService.execute(item.command, target, item.args)
+            }
+          ]
+        })
+      const resolvedItems = open
+        ? convert(menuRegistryService.resolve('chat.message.context', target, {}, contributions).items)
+        : []
       const child = React.isValidElement<{ onClick?: (event: MouseEvent) => void }>(children) ? children : null
       const close = () => {
         setOpen(false)
@@ -90,7 +108,7 @@ vi.mock('@renderer/components/command', async () => {
       return (
         <>
           {trigger}
-          {open && <div role="menu">{renderExtraItems(extraItems, close)}</div>}
+          {open && <div role="menu">{renderExtraItems(resolvedItems, close)}</div>}
         </>
       )
     }

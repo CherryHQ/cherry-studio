@@ -631,7 +631,9 @@
 }
 
 .markdown a:hover,
-.markdown .link:hover {
+.markdown .link:hover,
+.markdown a:focus-visible,
+.markdown .link:focus-visible {
   text-decoration: underline;
   text-decoration-thickness: 1px;
   text-underline-offset: 0.18em;
@@ -639,9 +641,42 @@
 
 .markdown a:focus-visible,
 .markdown .link:focus-visible {
-  border-radius: 2px;
-  outline: none;
-  box-shadow: 0 0 0 2px var(--ring);
+  border-radius: var(--radius-sm);
+}
+
+/* Text links mark focus with the underline above, not the halo. Citation badges and footnote markers keep
+   the halo, because an underline there is too small to see. */
+.markdown :is(a, .link):focus-visible:not(sup[data-citation] *, [data-footnote-ref], [data-footnote-backref]) {
+  outline-style: none;
+}
+
+/* Same as Tailwind's outline-hidden: forced colors mode paints the transparent outline. */
+@media (forced-colors: active) {
+  .markdown
+    :is(a, .link):focus-visible:not(
+      :has(> sup[data-citation]),
+      sup[data-citation] *,
+      [data-footnote-ref],
+      [data-footnote-backref]
+    ) {
+    outline: 2px solid transparent;
+    outline-offset: 2px;
+  }
+}
+
+/* Chromium paints no outline for an inline link around a block image, so the image draws the halo. */
+.markdown a:focus-visible img:not(.markdown-link-favicon img) {
+  outline-style: solid;
+  outline-width: 3px;
+}
+
+/* A web citation's link box is taller than its raised badge, so the badge draws the halo, edged in the ring color
+   against its blue fill. It rises above the next badge, which sits closer than the halo is wide. */
+.markdown a:focus-visible > sup[data-citation] {
+  z-index: 1;
+  outline-style: solid;
+  outline-width: 3px;
+  box-shadow: inset 0 0 0 1px var(--ring);
 }
 
 /* Streamdown renders bold as `<span data-streamdown="strong">` (not a `<strong>`
@@ -864,10 +899,6 @@
 /* CodeMirror 相关样式 */
 .cm-editor {
   border-radius: inherit;
-}
-
-.cm-editor.cm-focused {
-  outline: none;
 }
 
 .code-editor .cm-editor .cm-scroller {

@@ -84,8 +84,8 @@ function requiresApproval(mode: PermissionMode, tool: string, host: ApprovalHost
 /**
  * Disabled tools, protected SQLite and direct mise mutations are blocked in every mode.
  * Ordinary global installs require approval under the root session's mode, with Full Access
- * as the deliberate exception. Plan mode stays read-only; unavailable responders block
- * approval-bound calls. Host rewrites apply in every mode.
+ * as the deliberate exception. Plan mode stays read-only. With no responder,
+ * only an explicit host grant can lift routine approval within auto-mode limits. Host rewrites apply in every mode.
  */
 export function decideApproval(
   call: GateCall,
@@ -99,7 +99,11 @@ export function decideApproval(
   if (host.disabled) return { kind: 'block', reason: `Tool "${call.tool}" is disabled for this agent.` }
   if (host.sqliteGuard) return { kind: 'block', reason: host.sqliteGuard }
   if (host.delegation === 'unattended')
-    return { kind: 'block', reason: 'Cross-Session delegation requires an interactive user turn.' }
+    return {
+      kind: 'block',
+      reason:
+        'Cross-Session delegation requires an interactive user turn and is denied in delivery-, channel-, or scheduled-triggered turns. The call did not run; do not retry it in this turn. If this turn was started by a delivery with reply policy "completion", your final assistant output is returned to the sender automatically — write your answer as normal output instead.'
+    }
   if (host.delegation === 'interactive' && mode !== 'auto' && mode !== 'bypassPermissions')
     host = { ...host, approvalRequired: true }
   if (host.miseMutation) return { kind: 'block', reason: `Blocked: ${host.miseMutation}.` }
@@ -116,16 +120,20 @@ export function decideApproval(
   )
     return { kind: 'block', reason: PLAN_BLOCK }
   if (mode === 'bypassPermissions' && !host.nonBypassable) return { kind: 'allow', ...rewritten }
-  if (autoAllowed || !requiresApproval(mode, call.tool, host)) return { kind: 'allow', ...rewritten }
+  if (autoAllowed || (host.sandboxed && !host.approvalRequired) || !requiresApproval(mode, call.tool, host))
+    return { kind: 'allow', ...rewritten }
   if (attendance === 'unavailable') {
+    if (host.allowUnattended && !host.nonBypassable && !requiresApproval('auto', call.tool, host))
+      return { kind: 'allow', ...rewritten }
     return {
       kind: 'block',
       reason:
-        host.globalInstall && !host.nonBypassable
+        host.unattendedReason ??
+        (host.globalInstall && !host.nonBypassable
           ? UNATTENDED
           : host.approvalRequired
             ? UNATTENDED_REQUIRED
-            : UNATTENDED
+            : UNATTENDED)
     }
   }
   return {
@@ -142,7 +150,7 @@ export function answerVerdict(
   args: JsonValue | undefined
 ): { readonly block?: string; readonly args?: JsonValue } {
   if (answer.kind === 'denied') return { block: deniedReason(answer.feedback) }
-  if (answer.kind === 'unavailable') return { block: NOBODY_TO_APPROVE }
+  if (answer.kind === 'unavailable' || answer.kind === 'recheck') return { block: NOBODY_TO_APPROVE }
   const edited = answer.args ?? args
   return edited === undefined ? {} : { args: edited }
 }

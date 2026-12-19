@@ -4,6 +4,8 @@ Status: implemented
 
 [English](2026-11-28-chat-context-request-footprint.md) | 中文
 
+下文记录的桌面端决策已由[上下文用量回退](2026-12-01-chat-context-usage-rollback.md)取代。
+
 ## 问题
 
 持久聊天用上一条回复的 token 用量估算上下文。供应商可能在一次响应中汇总多个内部推理步骤的用量。换模型、切换分支、压缩历史或转换工具结果后，回放的历史也可能与上一次请求不同。这会让输入框显示虚高的占用，并可能提前触发自动压缩。

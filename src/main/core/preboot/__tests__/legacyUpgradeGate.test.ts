@@ -15,7 +15,7 @@ vi.mock('@data/migration/legacyUpgrade', async (importOriginal) => ({
   findLegacyUpgradeProfile: vi.fn()
 }))
 
-vi.mock('@main/utils/appEdition', () => ({ getAppEdition: () => 'global' }))
+vi.mock('@main/utils/appEdition', () => ({ getPackageEdition: () => 'global' }))
 
 vi.mock('@main/core/platform', async (importOriginal) => ({
   ...(await importOriginal<typeof PlatformModule>()),

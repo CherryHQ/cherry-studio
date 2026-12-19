@@ -12,6 +12,33 @@ describe('safeSerialize', () => {
     )
   })
 
+  it('preserves shared children when a bigint forces lenient serialization', () => {
+    const child = { message: 'details' }
+    const value = { first: child, second: child, offset: 42n }
+
+    expect(safeSerialize(value, { pretty: false })).toBe(
+      '{"first":{"message":"details"},"second":{"message":"details"},"offset":"42"}'
+    )
+  })
+
+  it('expands a shared map on each branch and marks only back references through a set', () => {
+    const links = new Set<unknown>()
+    const node = new Map([['links', links]])
+    links.add(node)
+
+    expect(safeSerialize([node, node, links], { pretty: false })).toBe(
+      '[{"links":["[Circular]"]},{"links":["[Circular]"]},[{"links":"[Circular]"}]]'
+    )
+  })
+
+  it('preserves large integers as decimal strings in lenient mode', () => {
+    const value = { cause: { offset: 9_007_199_254_740_993n } }
+
+    expect(safeSerialize(value, { pretty: false })).toBe('{"cause":{"offset":"9007199254740993"}}')
+    expect(safeSerialize(value, { onError: 'omit' })).toBeNull()
+    expect(() => safeSerialize(value, { onError: 'error' })).toThrow(TypeError)
+  })
+
   it('still handles true cycles according to the selected mode', () => {
     const value: Record<string, unknown> = { message: 'details' }
     value.self = value

@@ -230,7 +230,7 @@ export function LocalAgentModelList({
 
             const { label, model } = row
             const source = model?.source ?? 'native'
-            const restriction = sourceRestrictions?.[source]
+            const restriction = model?.restriction ?? sourceRestrictions?.[source]
             const details = [model?.description, restriction].filter(Boolean).join(' · ') || undefined
             const rowTags = model?.tags ?? (model && /free/i.test(`${model.id} ${label}`) ? (['free'] as const) : [])
             const checked = value === model?.id
@@ -247,7 +247,9 @@ export function LocalAgentModelList({
                     aria-description={details}
                     aria-pressed={checked}
                     disabled={disabled || !!restriction}
-                    onClick={() => void onSelect(model?.id)}>
+                    onClick={() => {
+                      if (!checked) void onSelect(model?.id)
+                    }}>
                     <LocalAgentModelAvatar model={model} presetId={presetId} size={26} className={styles.rowAvatar} />
                     <span className={cn(styles.rowLabel, 'min-w-0 flex-1 truncate text-left')}>{label}</span>
                     {rowTags.length > 0 && (

@@ -1,8 +1,9 @@
+import { application } from '@application'
 import { modelService } from '@data/services/ModelService'
 import { providerService } from '@data/services/ProviderService'
 import { loggerService } from '@logger'
 import { OAuthAuthenticationRequiredError } from '@main/services/oauth/errors'
-import { isManagedCherryAiDefaultModel } from '@shared/data/presets/cherryai'
+import { isManagedCherryAiDefaultModel, isManagedCherryCloudModel } from '@shared/data/presets/cherryai'
 import { type Model, parseUniqueModelId, type UniqueModelId } from '@shared/data/types/model'
 import type { Provider } from '@shared/data/types/provider'
 import { formatGatewayModelId } from '@shared/utils/apiGateway'
@@ -10,6 +11,7 @@ import { isGatewayRoutableModel, isPublicGatewayRoutableModel, stripClaudeContex
 import { isAgentOnlyProvider, isExternalCliProvider, isLoginBasedProvider } from '@shared/utils/provider'
 
 const logger = loggerService.withContext('ApiGatewayModels')
+const CLOUD_CATALOG_WAIT_MS = 1_000
 
 /**
  * OpenAI `/v1/models`-shaped model entry surfaced by the gateway. Defined locally —
@@ -45,6 +47,25 @@ function gatewayModelError(message: string, status: number): Error & { status: n
   const error = new Error(message) as Error & { status: number }
   error.status = status
   return error
+}
+
+async function getEntitledCherryCloudModelIds(): Promise<Set<UniqueModelId>> {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  try {
+    const sync = application.get('CherryCloudService').syncEntitledModelsIfStale()
+    const result = await Promise.race([
+      sync,
+      new Promise<undefined>((resolve) => {
+        timer = setTimeout(resolve, CLOUD_CATALOG_WAIT_MS, undefined)
+      })
+    ])
+    return new Set(result?.entitledModelIds)
+  } catch (error) {
+    logger.warn('Failed to check Cherry Cloud gateway model access', error as Error)
+    return new Set()
+  } finally {
+    clearTimeout(timer)
+  }
 }
 
 /** Enabled providers from the data layer (`ProviderService`, not Redux). */
@@ -148,13 +169,16 @@ export async function resolveGatewayModelAddress(
   return { providerId, apiModelId: match.id, uniqueModelId: match.candidate.id, provider, model: match.candidate }
 }
 
-export async function getGatewayModelCatalog(): Promise<{ apiModel: ApiModel; name: string }[]> {
+export async function getGatewayModelCatalog(): Promise<{ apiModel: ApiModel; name: string; model: Model }[]> {
   try {
     const providers = getAvailableProviders()
+    const entitledCloudModels = providers.some((provider) => isManagedCherryCloudModel(provider.id))
+      ? await getEntitledCherryCloudModelIds()
+      : null
     const models = await listAllAvailableModels(providers)
 
     // Deduplicate by the gateway-addressable id ("providerId:apiModelId").
-    const uniqueModels = new Map<string, { apiModel: ApiModel; name: string }>()
+    const uniqueModels = new Map<string, { apiModel: ApiModel; name: string; model: Model }>()
     for (const model of models) {
       const provider = providers.find((p) => p.id === model.providerId)
       // External-CLI providers carry no app-side credentials and cannot be proxied.
@@ -166,10 +190,13 @@ export async function getGatewayModelCatalog(): Promise<{ apiModel: ApiModel; na
       if (!isPublicGatewayRoutableModel(model)) {
         continue
       }
+      if (isManagedCherryCloudModel(model.providerId) && !entitledCloudModels?.has(model.id)) {
+        continue
+      }
 
       const apiModel = transformModelToOpenAi(model, provider)
       if (!uniqueModels.has(apiModel.id)) {
-        uniqueModels.set(apiModel.id, { apiModel, name: model.name })
+        uniqueModels.set(apiModel.id, { apiModel, name: model.name, model })
       }
     }
 

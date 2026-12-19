@@ -2,7 +2,7 @@ import { BACKGROUND_CONTEXT as context } from '@earendil-works/chord/context'
 import { ToolResultEntry } from '@earendil-works/pi-durable'
 import { expect, it } from 'vitest'
 
-import { harnessContract } from '@cherrystudio/agent-behavior'
+import { harnessContract } from '@cherrystudio/agent-behavior/testing'
 
 import { pages } from '../src/behavior/history'
 import { openDurableHarness } from './behaviorHarness'

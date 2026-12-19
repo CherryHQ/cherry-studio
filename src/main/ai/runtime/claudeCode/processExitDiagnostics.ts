@@ -1,6 +1,9 @@
 import { randomUUID } from 'node:crypto'
 
+import { getExitStatusName } from '@shared/ai/claudeCodeExitStatus'
 import { classifyErrorCategory, type ErrorCategory, extractHttpStatus } from '@shared/utils/errorCategory'
+
+export { getExitStatusName } from '@shared/ai/claudeCodeExitStatus'
 
 export interface ClaudeCodeProcessDiagnostics {
   readonly reference: string
@@ -10,6 +13,7 @@ export interface ClaudeCodeProcessDiagnostics {
   exitCode?: number
   exitSignal?: NodeJS.Signals
   spawnFailed?: true
+  spawnErrorCode?: string
 }
 
 export function createClaudeCodeProcessDiagnostics(reference: string = randomUUID()): ClaudeCodeProcessDiagnostics {
@@ -22,6 +26,13 @@ export function resetClaudeCodeProcessDiagnostics(diagnostics: ClaudeCodeProcess
   delete diagnostics.exitCode
   delete diagnostics.exitSignal
   delete diagnostics.spawnFailed
+  delete diagnostics.spawnErrorCode
+}
+
+/** Windows reports NTSTATUS exits as unsigned (3221225501) or signed (-1073741795); `>>> 0` normalizes both. */
+export function formatExitCode(code: number): string {
+  const name = getExitStatusName(code)
+  return name ? `${code} (${name})` : String(code)
 }
 
 /** CLI stderr carries no structured status, so the status is recovered from the text itself. */
@@ -36,7 +47,7 @@ export function recordClaudeCodeProcessExit(
   stderrTail: string
 ): void {
   const stderr = stderrTail.trim()
-  const status = code !== null ? `exited with code ${code}` : `terminated by signal ${String(signal)}`
+  const status = code !== null ? `exited with code ${formatExitCode(code)}` : `terminated by signal ${String(signal)}`
   diagnostics.terminalReason = `Claude Code process ${status}${stderr ? `. stderr: ${stderr}` : ''}`
   diagnostics.category = classifyClaudeCodeTerminalReason(stderr)
   if (code !== null) diagnostics.exitCode = code
@@ -47,6 +58,11 @@ export function recordClaudeCodeSpawnError(diagnostics: ClaudeCodeProcessDiagnos
   diagnostics.terminalReason = `Failed to spawn Claude Code process: ${error.message}`
   diagnostics.category = classifyClaudeCodeTerminalReason(diagnostics.terminalReason)
   diagnostics.spawnFailed = true
+  const code = (error as NodeJS.ErrnoException).code
+  // UNKNOWN is a valid symbolic code here: libuv produces UV_UNKNOWN for system
+  // errors it has no mapping for (e.g. unmapped Windows process-creation
+  // failures), and Node exposes it as code 'UNKNOWN', which does not start with E.
+  if (typeof code === 'string' && /^(?:E[A-Z0-9_]{1,63}|UNKNOWN)$/.test(code)) diagnostics.spawnErrorCode = code
 }
 
 export function isClaudeCodeProcessFailure(error: unknown, diagnostics?: ClaudeCodeProcessDiagnostics): error is Error {
@@ -65,7 +81,7 @@ export function createClaudeCodeProcessExitError(
 ): Error {
   const status =
     diagnostics.exitCode !== undefined
-      ? `exited with code ${diagnostics.exitCode}`
+      ? `exited with code ${formatExitCode(diagnostics.exitCode)}`
       : diagnostics.exitSignal
         ? `terminated by signal ${diagnostics.exitSignal}`
         : 'failed to start'
@@ -74,6 +90,7 @@ export function createClaudeCodeProcessExitError(
     claudeCodeExitCategory:
       diagnostics.category ?? classifyClaudeCodeTerminalReason(diagnostics.terminalReason ?? originalError.message),
     diagnosticReference: diagnostics.reference,
+    ...(diagnostics.spawnFailed && diagnostics.spawnErrorCode ? { code: diagnostics.spawnErrorCode } : {}),
     ...(diagnostics.exitCode !== undefined ? { processExitCode: diagnostics.exitCode } : {}),
     ...(diagnostics.exitSignal ? { processExitSignal: diagnostics.exitSignal } : {})
   })

@@ -2,10 +2,15 @@ import type { FC } from 'react'
 import { memo, useCallback, useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
 
+import { menuEntries } from '@renderer/components/chat/actions/bindMenu'
+import { useCommandView } from '@renderer/components/chat/actions/useCommandView'
 import { useTemporaryValue } from '@renderer/hooks/useTemporaryValue'
+import { commandService } from '@renderer/services/command'
+import type { MessageExportView } from '@renderer/types/messageExport'
 import { getComposerTextFromParts } from '@renderer/utils/message/composerTokens'
 import { canEditAssistantMessageParts, hasTextParts, hasTranslationParts } from '@renderer/utils/message/partsHelpers'
 import { classNames } from '@renderer/utils/style'
+import { isAgentSessionTopic, extractAgentSessionId } from '@shared/ai/agentSessionTopic'
 
 import { useMessageParts } from '../blocks/MessagePartsContext'
 import { useOptionalMessageMountLease } from '../list/MessageMountLeaseContext'
@@ -19,7 +24,10 @@ import {
 import { defaultMessageMenuConfig, type MessageListItem } from '../types'
 import { createMessageExportView } from '../utils/messageListItem'
 import {
-  executeMessageMenuBarAction,
+  messageCommandIds,
+  resolveMessageInvocation,
+  hasMessageMenuBarMenuActions,
+  hasMessageMenuBarTranslationItems,
   type MessageMenuBarActionContext,
   type MessageMenuBarResolvedAction,
   resolveMessageMenuBarMenuActions,
@@ -33,6 +41,7 @@ interface Props {
   message: MessageListItem
   isGrouped?: boolean
   isLastMessage: boolean
+  aiDisclaimer?: string
   forceVisible?: boolean
   isAssistantMessage: boolean
   isProcessing: boolean
@@ -48,6 +57,7 @@ const MessageMenuBar: FC<Props> = (props) => {
     message,
     isGrouped,
     isLastMessage,
+    aiDisclaimer,
     forceVisible = false,
     isAssistantMessage,
     isProcessing,
@@ -72,12 +82,6 @@ const MessageMenuBar: FC<Props> = (props) => {
 
   const messageParts = useMessageParts(message.id)
   const priorCitationParts = useMessagePriorCitationParts(message.id)
-  const messageForExport = useMemo(
-    () => createMessageExportView(message, messageParts, priorCitationParts),
-    [message, messageParts, priorCitationParts]
-  )
-
-  const mainTextContent = useMemo(() => getComposerTextFromParts(messageParts), [messageParts])
 
   const isTranslating = messageUi.isMessageTranslating?.(message.id) ?? false
 
@@ -92,16 +96,25 @@ const MessageMenuBar: FC<Props> = (props) => {
   const showMessageTokens = variant === 'footer' && (!isBubbleStyle || isAssistantMessage)
   const isUserBubbleStyleMessage = variant === 'footer' && isBubbleStyle && isUserMessage
 
-  const actionContext = useMemo<MessageMenuBarActionContext>(
-    () => ({
+  const actionContext = useMemo<MessageMenuBarActionContext>(() => {
+    let cachedMessageForExport: MessageExportView | undefined
+    let cachedMainTextContent: string | undefined
+
+    return {
       actions: actions.canDeleteMessage?.(message) === false ? { ...actions, deleteMessage: undefined } : actions,
       message,
       messageParts,
-      messageForExport,
+      get messageForExport() {
+        cachedMessageForExport ??= createMessageExportView(message, messageParts, priorCitationParts)
+        return cachedMessageForExport
+      },
       messageContainerRef,
       acquireMessageCaptureLease: messageMountLease?.acquireMessageMountLease,
       getRenderedMessageElement: messageMountLease?.getRenderedMessageElement,
-      mainTextContent,
+      get mainTextContent() {
+        cachedMainTextContent ??= getComposerTextFromParts(messageParts)
+        return cachedMainTextContent
+      },
       selection,
       menuConfig,
       copied,
@@ -121,71 +134,121 @@ const MessageMenuBar: FC<Props> = (props) => {
       startEditingMessage: onStartEditing,
       onSelectContext,
       t
-    }),
-    [
-      actions,
-      copied,
-      hasTranslationBlocks,
-      isAssistantMessage,
-      isEditable,
-      isGrouped,
-      isLastMessage,
-      isProcessing,
-      isTranslating,
-      isSelectedForContext,
-      isUserMessage,
-      mainTextContent,
-      menuConfig,
-      message,
-      messageContainerRef,
-      messageMountLease,
-      messageUi.getTranslationLanguageLabel,
-      messageUi.translationLanguagesStatus,
-      messageForExport,
-      messageParts,
-      onStartEditing,
-      onSelectContext,
-      selection,
-      setCopied,
-      t,
-      translateLanguages
-    ]
-  )
+    }
+  }, [
+    actions,
+    copied,
+    hasTranslationBlocks,
+    isAssistantMessage,
+    isEditable,
+    isGrouped,
+    isLastMessage,
+    isProcessing,
+    isTranslating,
+    isSelectedForContext,
+    isUserMessage,
+    menuConfig,
+    message,
+    messageContainerRef,
+    messageMountLease,
+    messageParts,
+    messageUi.getTranslationLanguageLabel,
+    messageUi.translationLanguagesStatus,
+    onStartEditing,
+    onSelectContext,
+    priorCitationParts,
+    selection,
+    setCopied,
+    t,
+    translateLanguages
+  ])
 
-  const menuActions = useMemo(() => resolveMessageMenuBarMenuActions(actionContext), [actionContext])
+  const hasMenuActions = useMemo(() => hasMessageMenuBarMenuActions(actionContext), [actionContext])
+  const getMenuActions = useCallback(() => resolveMessageMenuBarMenuActions(actionContext), [actionContext])
   const toolbarActions = useMemo(() => resolveMessageMenuBarToolbarActions(actionContext), [actionContext])
-  const translationItems = useMemo(() => resolveMessageMenuBarTranslationItems(actionContext), [actionContext])
+  const hasTranslationItems = useMemo(() => hasMessageMenuBarTranslationItems(actionContext), [actionContext])
+  const getTranslationItems = useCallback(() => resolveMessageMenuBarTranslationItems(actionContext), [actionContext])
 
-  const executeAction = useCallback(
-    async (action: MessageMenuBarResolvedAction) => {
-      await executeMessageMenuBarAction(action.id, actionContext)
-    },
-    [actionContext]
+  const fork = useMemo(() => actions.forkSession?.menu?.(message), [actions.forkSession, message])
+  const sessionId =
+    message.topicId && isAgentSessionTopic(message.topicId) ? extractAgentSessionId(message.topicId) : undefined
+  const location = actions.forkSession || sessionId ? 'agent.message.footer' : 'chat.message.context'
+  const target = useCommandView(
+    fork?.target ?? { messageId: message.sourceMessageId ?? message.id, topicId: message.topicId, sessionId },
+    messageCommandIds,
+    (id, args, origin) => {
+      if (id === fork?.command) return { run: () => fork.run(origin, args) }
+      return resolveMessageInvocation(actionContext, id, args)
+    }
   )
+  const menu = menuEntries(
+    location,
+    target,
+    fork ? () => getMenuActions().filter((item) => item.id !== 'fork-session') : getMenuActions,
+    fork,
+    { 'row.selected': selection?.selectedMessageIds?.includes(message.id) ?? false }
+  )
+  const executeAction = async (action: MessageMenuBarResolvedAction) => {
+    if (action.commandId) await commandService.execute(action.commandId, target, action.id)
+  }
+
+  const toolbar = (
+    <div
+      data-ui="part:message-actions"
+      className={classNames(
+        'menubar flex select-none flex-row items-center justify-end gap-1.5 @max-[19rem]/message-footer:gap-0',
+        isUserBubbleStyleMessage && 'user-bubble-style mt-[5px]',
+        (isLastMessage || forceVisible) && 'show'
+      )}>
+      {toolbarActions.map((action) => (
+        <MessageMenuBarToolbarAction
+          key={action.id}
+          action={action}
+          actionContext={{
+            t,
+            message,
+            messageParts,
+            isTranslating,
+            actions: {
+              requestTranslationLanguages: actions.requestTranslationLanguages,
+              renderRegenerateModelPicker: actions.renderRegenerateModelPicker
+            }
+          }}
+          executeAction={executeAction}
+          hasMenuActions={hasMenuActions}
+          menu={menu}
+          onMenuOpenChange={onMenuOpenChange}
+          softHoverBg={softHoverBg}
+          hasTranslationItems={hasTranslationItems}
+          getTranslationItems={getTranslationItems}
+        />
+      ))}
+    </div>
+  )
+  const tokens = showMessageTokens && <MessageTokens message={message} />
+
+  if (aiDisclaimer) {
+    return (
+      <div className="@container/message-footer flex w-full min-w-0 items-center gap-1.5">
+        {toolbar}
+        <div className="@container/message-meta flex min-w-12 flex-1 items-center justify-end text-xs leading-5 whitespace-nowrap text-muted-foreground">
+          <span className="truncate" title={aiDisclaimer}>
+            {aiDisclaimer}
+          </span>
+          <span
+            aria-hidden
+            className="mx-1.5 h-3 w-px shrink-0 bg-border-strong last:hidden @[15rem]/message-meta:mx-2"
+          />
+          {tokens}
+        </div>
+      </div>
+    )
+  }
 
   return (
     <>
-      <div
-        data-ui="part:message-actions"
-        className={classNames(
-          'menubar flex select-none flex-row items-center justify-end gap-1.5',
-          isUserBubbleStyleMessage && 'user-bubble-style mt-[5px]',
-          (isLastMessage || forceVisible) && 'show'
-        )}>
-        {toolbarActions.map((action) => (
-          <MessageMenuBarToolbarAction
-            key={action.id}
-            action={action}
-            actionContext={actionContext}
-            executeAction={executeAction}
-            menuActions={menuActions}
-            onMenuOpenChange={onMenuOpenChange}
-            softHoverBg={softHoverBg}
-            translationItems={translationItems}
-          />
-        ))}
-      </div>
-      {showMessageTokens && <MessageTokens message={message} />}
+      {toolbar}
+      {tokens}
     </>
   )
 }

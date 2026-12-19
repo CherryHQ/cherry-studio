@@ -1,5 +1,5 @@
 import { first } from 'es-toolkit/compat'
-import { CircleSlash, Maximize2, Minimize2, Pin, Settings2 } from 'lucide-react'
+import { CircleSlash, Maximize2, Minimize2, ListFilter, Star, Settings2 } from 'lucide-react'
 import {
   type KeyboardEvent,
   type ReactNode,
@@ -39,6 +39,7 @@ import { ModelSelectorRow, ModelSelectorRowActionButton } from './ModelSelectorR
 import { computeCollapsedSelection, computeToggledSelection } from './selection'
 import type {
   FlatListItem,
+  ModelSelectorActionItem,
   ModelSelectorFilter,
   ModelSelectorModelItem,
   ModelSelectorNavigableItem,
@@ -48,6 +49,7 @@ import type {
 import { useModelListKeyboardNav } from './useModelListKeyboardNav'
 import { useModelSelectorData } from './useModelSelectorData'
 import { getProviderDisplayName } from './utils'
+import { resolveWebSearchCapabilityState } from './webSearchCapability'
 
 const logger = loggerService.withContext('ModelSelector')
 
@@ -196,6 +198,8 @@ function ModelRow({
   item,
   disabled,
   badge,
+  endBadge,
+  onNavigateToWebSearchSettings,
   description,
   tags,
   optionId,
@@ -212,6 +216,8 @@ function ModelRow({
   item: ModelSelectorModelItem
   disabled: boolean
   badge?: ReactNode
+  endBadge?: ReactNode
+  onNavigateToWebSearchSettings: () => void
   description?: ReactNode
   tags: readonly ModelSelectorTag[]
   optionId: string
@@ -228,10 +234,9 @@ function ModelRow({
   const icon = useIcon(getModelLogoRef(item.model, item.provider.id))
   const [nameRef, isNameOverflowing] = useTextOverflow<HTMLSpanElement>()
   const providerName = getProviderDisplayName(item.provider)
+  // Two providers can serve the same model under the same API identifier.
   const disambiguationLabel = item.showIdentifier
-    ? item.groupKind === 'pinned'
-      ? `${providerName} · ${item.modelIdentifier}`
-      : item.modelIdentifier
+    ? `${providerName} · ${item.modelIdentifier}`
     : item.groupKind === 'pinned'
       ? providerName
       : undefined
@@ -257,11 +262,12 @@ function ModelRow({
     />
   ) : null
 
+  const orderedTags = tags.includes('free') ? [...tags.filter((tag) => tag !== 'free'), 'free' as const] : tags
   const trailing =
-    badge || tags.length > 0 ? (
+    badge || endBadge || tags.length > 0 ? (
       <div className="ml-2 flex h-[18px] max-w-[65%] shrink-0 items-center justify-end gap-1 overflow-hidden">
         {badge}
-        {tags.map((tag) => (
+        {orderedTags.map((tag) => (
           <ModelTag
             key={`${item.key}-${tag}`}
             tag={tag}
@@ -271,6 +277,7 @@ function ModelRow({
             className="h-full items-center"
           />
         ))}
+        {endBadge}
       </div>
     ) : null
 
@@ -282,13 +289,33 @@ function ModelRow({
       pinned={item.isPinned}
       selected={isSelected}
       onClick={() => onPin(item.modelId)}>
-      <Pin className="size-3" />
+      <Star className={cn('size-3', item.isPinned && 'fill-warning text-warning')} aria-hidden="true" />
     </ModelSelectorRowActionButton>
   )
+  // The hover card skips tab stops, so keep settings keyboard-accessible on the row.
+  const webSearchState = useMemo(
+    () => resolveWebSearchCapabilityState(item.model, item.provider),
+    [item.model, item.provider]
+  )
+  const webSearchSettingsAction =
+    webSearchState === 'external' ? (
+      <ModelSelectorRowActionButton
+        aria-label={t('models.detail.web_search_open_settings')}
+        className="size-4 rounded-sm hover:bg-transparent"
+        pinned={false}
+        selected={isSelected}
+        onClick={(event) => {
+          event.stopPropagation()
+          onNavigateToWebSearchSettings()
+        }}>
+        <Settings2 className="size-3" />
+      </ModelSelectorRowActionButton>
+    ) : null
   const actions =
-    pinAction || hasDescription ? (
+    pinAction || webSearchSettingsAction || hasDescription ? (
       <>
         {pinAction}
+        {webSearchSettingsAction}
         {hasDescription ? (
           <span id={descriptionId} className="sr-only">
             {description}
@@ -303,6 +330,7 @@ function ModelRow({
       provider={item.provider}
       portalContainer={detailPortalContainer}
       description={description}
+      onNavigateToWebSearchSettings={onNavigateToWebSearchSettings}
       tags={tags}>
       <ModelSelectorRow
         disabled={disabled}
@@ -395,11 +423,50 @@ export function ModelSelectorFilterTags({
           size={FILTER_TAG_SIZE}
           showLabel
           inactive={!tagSelection[tag]}
+          aria-pressed={Boolean(tagSelection[tag])}
           onClick={() => onToggleTag(tag)}
           className="h-5 shrink-0 items-center transition-colors"
         />
       ))}
     </div>
+  )
+}
+
+export function ModelSelectorFilterToggleButton({
+  expanded,
+  activeCount,
+  onToggle
+}: {
+  expanded: boolean
+  activeCount: number
+  onToggle: () => void
+}) {
+  const { t } = useTranslation()
+  const hasActiveFilters = activeCount > 0
+
+  return (
+    <Tooltip content={t('models.filter')} delay={600}>
+      <Button
+        type="button"
+        variant="ghost"
+        size="sm"
+        aria-label={t('models.filter')}
+        aria-expanded={expanded}
+        aria-pressed={expanded || hasActiveFilters}
+        data-testid="model-selector-filter-toggle"
+        className={cn(
+          'h-6 min-h-6 shrink-0 rounded-md text-xs',
+          hasActiveFilters
+            ? 'gap-1 bg-primary/12 px-1.5 font-medium text-primary hover:bg-primary/16 hover:text-primary'
+            : expanded
+              ? 'w-6 justify-center bg-accent px-0 text-accent-foreground hover:bg-accent'
+              : 'w-6 justify-center px-0 text-muted-foreground hover:bg-accent/60 hover:text-foreground'
+        )}
+        onClick={onToggle}>
+        <ListFilter className="size-3.5 shrink-0" aria-hidden="true" />
+        {hasActiveFilters ? <span className="tabular-nums">{activeCount}</span> : null}
+      </Button>
+    </Tooltip>
   )
 }
 
@@ -433,6 +500,9 @@ export function ModelSelector(props: ModelSelectorProps) {
   const [savedPresentation, setPresentation] = usePersistCache('ui.model_selector.presentation')
   const presentation = allowPresentationSwitch ? savedPresentation : 'popover'
   const isDialog = presentation === 'dialog'
+  const [filterExpandedOverride, setFilterExpandedOverride] = useState<boolean | null>(null)
+  const isFilterExpanded = filterExpandedOverride ?? isDialog
+
   const listboxId = useId()
   // `multiple` is required-literal on the union, so reading it directly gives
   // a proper boolean for conditional UI branches. Narrowing to the specific
@@ -563,6 +633,10 @@ export function ModelSelector(props: ModelSelectorProps) {
     [multiple, selectionType, selectedValue]
   )
 
+  const actionVisibilityFilter = useCallback(
+    (action: ModelSelectorActionItem) => !recoveryProviderId || action.providerId === recoveryProviderId,
+    [recoveryProviderId]
+  )
   const {
     availableTags,
     getModelPresentation,
@@ -593,7 +667,7 @@ export function ModelSelector(props: ModelSelectorProps) {
     showPinnedModels,
     showTagFilter,
     composition,
-    actionVisibilityFilter: (action) => !recoveryProviderId || action.providerId === recoveryProviderId
+    actionVisibilityFilter
   })
   const isSelectionDisabled = useCallback(
     (model: Model, provider?: Provider) =>
@@ -773,6 +847,10 @@ export function ModelSelector(props: ModelSelectorProps) {
     [closeBeforeSettingsNavigation]
   )
 
+  const handleNavigateToWebSearchSettings = useCallback(() => {
+    closeBeforeSettingsNavigation('/settings/websearch')
+  }, [closeBeforeSettingsNavigation])
+
   const handleNavigateToCustomModelSettings = useCallback(() => {
     closeBeforeSettingsNavigation('/settings/provider')
   }, [closeBeforeSettingsNavigation])
@@ -886,6 +964,7 @@ export function ModelSelector(props: ModelSelectorProps) {
       skipNextFocusScroll.current = false
       setSearchText('')
       setFocusedItemKey('')
+      setFilterExpandedOverride(null)
       resetTags()
     }
   }, [open, resetTags, setFocusedItemKey])
@@ -943,7 +1022,7 @@ export function ModelSelector(props: ModelSelectorProps) {
                   variant="ghost"
                   size="icon-sm"
                   aria-label={t('navigate.provider_settings')}
-                  className="size-4 shrink-0 translate-y-[2px] p-0 text-muted-foreground opacity-0 transition hover:opacity-100! group-hover:opacity-60"
+                  className="size-4 shrink-0 translate-y-[2px] p-0 text-muted-foreground opacity-0 transition hover:opacity-100! group-hover:opacity-60 focus-visible:opacity-100"
                   onClick={(event) => {
                     event.stopPropagation()
                     handleNavigateToProviderSettings(item.provider!.id)
@@ -1003,6 +1082,8 @@ export function ModelSelector(props: ModelSelectorProps) {
             item={item}
             disabled={isSelectionDisabled(item.model, item.provider)}
             badge={presentation.badge}
+            endBadge={presentation.endBadge}
+            onNavigateToWebSearchSettings={handleNavigateToWebSearchSettings}
             description={presentation.description}
             tags={presentation.tags}
             optionId={getModelSelectorOptionDomId(listboxId, item.key)}
@@ -1022,6 +1103,7 @@ export function ModelSelector(props: ModelSelectorProps) {
     [
       focusedItemKey,
       handleNavigateToProviderSettings,
+      handleNavigateToWebSearchSettings,
       handleSelectItem,
       handleTogglePin,
       getModelPresentation,
@@ -1060,13 +1142,31 @@ export function ModelSelector(props: ModelSelectorProps) {
     [focusedItemKey, handleSearchKeyDown, listboxId, navigableItems, open, searchText, t]
   )
 
-  const filterContent = useMemo(() => {
+  const handleToggleFilterExpanded = useCallback(() => {
+    setFilterExpandedOverride(!isFilterExpanded)
+  }, [isFilterExpanded])
+
+  const searchEnd = useMemo(() => {
     if (!showTagFilter || availableTags.length === 0) {
       return undefined
     }
 
+    return (
+      <ModelSelectorFilterToggleButton
+        expanded={isFilterExpanded}
+        activeCount={selectedTags.length}
+        onToggle={handleToggleFilterExpanded}
+      />
+    )
+  }, [availableTags.length, handleToggleFilterExpanded, isFilterExpanded, selectedTags.length, showTagFilter])
+
+  const filterContent = useMemo(() => {
+    if (!showTagFilter || availableTags.length === 0 || !isFilterExpanded) {
+      return undefined
+    }
+
     return <ModelSelectorFilterTags tags={availableTags} tagSelection={tagSelection} onToggleTag={toggleTag} />
-  }, [availableTags, showTagFilter, tagSelection, toggleTag])
+  }, [availableTags, toggleTag, isFilterExpanded, showTagFilter, tagSelection])
 
   const multiSelectConfig = useMemo(
     () =>
@@ -1123,16 +1223,22 @@ export function ModelSelector(props: ModelSelectorProps) {
         presentation={presentation}
         dialogLabel={t('button.select_model')}
         width={isDialog ? MODEL_SELECTOR_DIALOG_WIDTH : MODEL_SELECTOR_WIDTH}
-        footerEnd={
+        searchEnd={searchEnd}
+        headerEnd={
           allowPresentationSwitch ? (
-            <Tooltip content={t(isDialog ? 'models.action.switch_to_dropdown' : 'models.action.switch_to_dialog')}>
+            <Tooltip
+              content={t(isDialog ? 'models.action.switch_to_dropdown' : 'models.action.switch_to_dialog')}
+              delay={600}>
               <Button
                 type="button"
                 variant="ghost"
-                size="icon-sm"
-                className="text-muted-foreground"
+                size="sm"
+                className="h-6 min-h-6 w-6 shrink-0 justify-center rounded-md px-0 text-muted-foreground hover:bg-accent/60 hover:text-foreground"
                 aria-label={t(isDialog ? 'models.action.switch_to_dropdown' : 'models.action.switch_to_dialog')}
-                onClick={() => setPresentation(isDialog ? 'popover' : 'dialog')}>
+                onClick={() => {
+                  setFilterExpandedOverride(null)
+                  setPresentation(isDialog ? 'popover' : 'dialog')
+                }}>
                 {isDialog ? <Minimize2 className="size-3.5" /> : <Maximize2 className="size-3.5" />}
               </Button>
             </Tooltip>

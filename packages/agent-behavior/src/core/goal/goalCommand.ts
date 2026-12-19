@@ -32,6 +32,7 @@ export const goalCommandDescriptor = {
   description: 'Set a goal to work toward until it is completed',
   argumentHint: '',
   builtin: true,
+  goalStatus: true,
   subcommands: Object.values(goalActions)
 } as const
 const NUMBER = /^-?\d+(?:\.\d+)?$/

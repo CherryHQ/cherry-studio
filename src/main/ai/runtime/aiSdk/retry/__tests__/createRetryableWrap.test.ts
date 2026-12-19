@@ -1,10 +1,13 @@
 import { createOpenAI } from '@ai-sdk/openai'
+import { createOpenAICompatible } from '@ai-sdk/openai-compatible'
 import type { LanguageModelV3, LanguageModelV3CallOptions } from '@ai-sdk/provider'
 import { mockMainLoggerService } from '@test-mocks/MainLoggerService'
 import { APICallError, generateText, type ModelMessage, wrapLanguageModel } from 'ai'
 import { describe, expect, it, vi } from 'vitest'
 
 import { resolveLanguageModel } from '@cherrystudio/ai-core'
+import { providerRegistryService } from '@data/services/ProviderRegistryService'
+import { ENDPOINT_TYPE } from '@shared/data/types/model'
 
 import { routeToolResultMedia } from '../../../../messages/messageCapabilities'
 import { createCustomParamsFetch } from '../../params/customParamsFetch'
@@ -88,6 +91,96 @@ function budgetError(message: string, body: unknown, statusCode = 400, responseB
 }
 
 describe('createRetryableWrap', () => {
+  const toolChoiceMessage = '"auto" tool choice requires --enable-auto-tool-choice and --tool-call-parser to be set'
+  const toolRequest: LanguageModelV3CallOptions = {
+    prompt: [],
+    tools: [{ type: 'function', name: 'fs_read', inputSchema: { type: 'object' } }]
+  }
+  const rejection = new APICallError({
+    message: toolChoiceMessage,
+    url: 'https://api.test/v1/chat/completions?version=1',
+    statusCode: 400,
+    requestBodyValues: { tools: [{ type: 'function', function: { name: 'fs_read' } }] }
+  })
+
+  it('preserves an explicit auto choice injected by the fallback fetch', async () => {
+    const bodies: Record<string, unknown>[] = []
+    const provider = createOpenAICompatible({
+      name: 'local',
+      baseURL: 'https://local.test/v1',
+      fetch: createCustomParamsFetch(
+        async (_url, init) => {
+          bodies.push(JSON.parse(String(init?.body)))
+          return Response.json({ error: { message: toolChoiceMessage } }, { status: 400 })
+        },
+        { tool_choice: 'auto' },
+        true
+      )
+    })
+    const wrap = createRetryableWrap({
+      fallbacks: [async () => ({ model: provider.chatModel('local'), repairUnsupportedAutoToolChoice: false })],
+      retryPolicy: policy(),
+      requestRepairRetries: 3,
+      primaryToolChoice: { endpointType: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS, model: {} }
+    })!
+    const model = wrap(makeFakeLanguageModel('primary', vi.fn().mockRejectedValue(makeApiError(500))))
+    await expect(model.doGenerate(toolRequest)).rejects.toMatchObject({
+      lastError: { statusCode: 400, message: toolChoiceMessage }
+    })
+    expect(bodies).toHaveLength(1)
+    expect(bodies[0]).toMatchObject({ tool_choice: 'auto', tools: [{ function: { name: 'fs_read' } }] })
+  })
+
+  it.each(['ineligible primary', 'repaired primary', 'replacement key'])(
+    'allows one tool repair after switching from %s',
+    async (scenario) => {
+      const key = scenario === 'replacement key'
+      const primary = vi.fn().mockRejectedValue(makeApiError(key ? 401 : 503))
+      if (scenario === 'repaired primary') primary.mockRejectedValueOnce(rejection)
+      const generate = vi.fn().mockRejectedValueOnce(rejection).mockResolvedValue(okResult)
+      const model = makeFakeLanguageModel(key ? 'primary' : 'fallback', generate)
+      const wrap = createRetryableWrap({
+        apiKeyFallbacks: key ? [fallbackOf(model)] : [],
+        fallbacks: key
+          ? []
+          : [async () => ({ model, repairUnsupportedAutoToolChoice: true, options: { temperature: undefined } })],
+        retryPolicy: policy(),
+        shouldRetryError: () => false,
+        requestRepairRetries: 3,
+        primaryToolChoice: {
+          endpointType:
+            scenario === 'ineligible primary' ? ENDPOINT_TYPE.OPENAI_RESPONSES : ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+          model: {}
+        }
+      })!
+      await expect(wrap(makeFakeLanguageModel('primary', primary)).doGenerate(toolRequest)).resolves.toMatchObject({
+        content: okResult.content
+      })
+      expect(generate.mock.calls.map(([params]) => params.tools?.length ?? 0)).toEqual([1, 0])
+    }
+  )
+
+  it.each([400, 503])('keeps the tool repair bounded after HTTP %i', async (status) => {
+    const generate = vi
+      .fn()
+      .mockRejectedValueOnce(rejection)
+      .mockRejectedValueOnce(status === 400 ? rejection : makeApiError(503))
+      .mockResolvedValue(okResult)
+    const wrap = createRetryableWrap({
+      fallbacks: [],
+      retryPolicy: policy({ maxAttempts: 3 }),
+      requestRepairRetries: 3,
+      primaryToolChoice: { endpointType: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS, model: {} }
+    })!
+    const model = wrap(makeFakeLanguageModel('local', generate))
+    const result = model.doGenerate(toolRequest)
+    if (status === 400) await expect(result).rejects.toThrow('tool choice')
+    else await expect(result).resolves.toMatchObject({ content: okResult.content })
+    expect(generate.mock.calls.map(([params]) => params.tools?.length ?? 0)).toEqual(
+      status === 400 ? [1, 0] : [1, 0, 0]
+    )
+  })
+
   it('reports a terminal provider failure without starting retry status', async () => {
     const rejection = makeApiError(400)
     const onRetryEvent = vi.fn()
@@ -200,6 +293,91 @@ describe('createRetryableWrap', () => {
       content: [{ type: 'text', text: 'ok' }]
     })
     expect(budgets).toEqual([8192, ceiling])
+  })
+
+  it.each([
+    ['https://api.deepseek.com', true],
+    ['https://relay.example', false]
+  ])('caps the rejected DeepSeek u32 budget only on the official endpoint (%s)', async (baseURL, shouldRetry) => {
+    const budgets: unknown[] = []
+    const rejectedBudget = 9_999_998_385_071
+    const fetch: typeof globalThis.fetch = async (_url, init) => {
+      const body = JSON.parse(String(init?.body))
+      budgets.push(body.max_tokens)
+      if (body.max_tokens > 393_216) {
+        return new Response(
+          'Failed to deserialize the JSON body into the target type: max_tokens: invalid value: integer `9999998385071`, expected u32',
+          { status: 422 }
+        )
+      }
+      const chunk = {
+        id: 'completion',
+        created: 0,
+        model: 'deepseek-flash',
+        choices: [{ index: 0, delta: { role: 'assistant', content: 'Recovered' }, finish_reason: 'stop' }]
+      }
+      return new Response(`data: ${JSON.stringify(chunk)}\n\ndata: [DONE]\n\n`, {
+        headers: { 'Content-Type': 'text/event-stream' }
+      })
+    }
+    const model = createOpenAI({ apiKey: 'fixture', baseURL, fetch }).chat('deepseek-flash')
+    const wrap = createRetryableWrap({
+      fallbacks: [],
+      retryPolicy: policy({ enabled: false }),
+      requestRepairRetries: 3
+    })!
+    const result = wrap(model).doStream({ prompt: [], maxOutputTokens: rejectedBudget })
+    if (shouldRetry) {
+      expect(await collectStream((await result).stream)).toContainEqual(
+        expect.objectContaining({ type: 'text-delta', delta: 'Recovered' })
+      )
+      expect(budgets).toEqual([rejectedBudget, 393_216])
+    } else {
+      await expect(result).rejects.toMatchObject({ statusCode: 422 })
+      expect(budgets).toEqual([rejectedBudget])
+    }
+  })
+
+  it('uses the current DeepSeek catalog limit for an SDK budget overflow', async () => {
+    const modelId = 'deepseek-flash'
+    const preset = providerRegistryService.findPresetModel(modelId)
+    if (!preset) throw new Error('Expected the DeepSeek Flash catalog entry')
+    const ceiling = 200_000
+    const catalog = vi
+      .spyOn(providerRegistryService, 'findPresetModel')
+      .mockReturnValue({ ...preset, maxOutputTokens: ceiling })
+    const originalBudget = 9_999_998_385_071
+    const budgets: unknown[] = []
+    const model = createOpenAI({
+      apiKey: 'fixture',
+      baseURL: 'https://api.deepseek.com/v1',
+      fetch: async (_url, init) => {
+        const { max_tokens } = JSON.parse(String(init?.body))
+        budgets.push(max_tokens)
+        if (max_tokens > ceiling) {
+          return new Response('max_tokens: invalid value: integer `9999998385071`, expected u32', { status: 422 })
+        }
+        return Response.json({
+          id: 'completion',
+          created: 0,
+          model: modelId,
+          choices: [{ index: 0, message: { role: 'assistant', content: 'Recovered' }, finish_reason: 'stop' }]
+        })
+      }
+    }).chat(modelId)
+    const wrap = createRetryableWrap({
+      fallbacks: [],
+      retryPolicy: policy({ enabled: false }),
+      requestRepairRetries: 3
+    })!
+    try {
+      await expect(wrap(model).doGenerate({ prompt: [], maxOutputTokens: originalBudget })).resolves.toMatchObject({
+        content: [{ type: 'text', text: 'Recovered' }]
+      })
+      expect(budgets).toEqual([originalBudget, ceiling])
+    } finally {
+      catalog.mockRestore()
+    }
   })
 
   it('decreases the budget on each explicit overflow and preserves the last provider error on exhaustion', async () => {
@@ -460,6 +638,104 @@ describe('createRetryableWrap', () => {
     expect(createRetryableWrap({ fallbacks: [], retryPolicy: policy({ enabled: false }) })).toBeUndefined()
   })
 
+  it('switches a plain-reasoning tool continuation only to fallbacks not requiring plain reasoning and keeps opaque blocking lazy', async () => {
+    const primary = vi.fn().mockRejectedValue(
+      new APICallError({
+        message: 'Quota exhausted',
+        url: 'https://primary.invalid',
+        requestBodyValues: {},
+        statusCode: 429,
+        responseHeaders: {},
+        isRetryable: true
+      })
+    )
+    const plainFallback = vi.fn().mockResolvedValue(okResult)
+    const anthropicFallback = vi.fn().mockResolvedValue(okResult)
+    const wrap = createRetryableWrap({
+      primaryReplayRouteId: 'primary-ds',
+      primaryRequiresPlainReasoning: true,
+      retryPolicy: policy({ maxAttempts: 1 }),
+      fallbacks: [
+        async () => ({
+          model: makeFakeLanguageModel('peer-ds', plainFallback),
+          replayRouteId: 'peer-ds',
+          requiresPlainReasoning: true
+        }),
+        async () => ({
+          model: makeFakeLanguageModel('anth-fallback', anthropicFallback),
+          replayRouteId: 'anth-fallback',
+          requiresPlainReasoning: false
+        })
+      ]
+    })!
+
+    const plainParams: LanguageModelV3CallOptions = {
+      prompt: [
+        { role: 'user', content: [{ type: 'text', text: 'Run echo' }] },
+        {
+          role: 'assistant',
+          content: [
+            {
+              type: 'tool-call',
+              toolCallId: 'call-plain',
+              toolName: 'echo',
+              input: {},
+              providerOptions: { cherry: { replayRouteId: 'primary-ds', replayBinding: 'plain-reasoning' } }
+            }
+          ]
+        },
+        {
+          role: 'tool',
+          content: [
+            { type: 'tool-result', toolCallId: 'call-plain', toolName: 'echo', output: { type: 'text', value: 'ok' } }
+          ]
+        }
+      ]
+    }
+
+    await expect(wrap(makeFakeLanguageModel('primary-ds', primary)).doGenerate(plainParams)).resolves.toBe(okResult)
+    expect(plainFallback).not.toHaveBeenCalled()
+    expect(anthropicFallback).toHaveBeenCalledTimes(1)
+
+    const lazyResolver = vi.fn(async () => ({
+      model: makeFakeLanguageModel('anth-fallback', anthropicFallback),
+      replayRouteId: 'anth-fallback',
+      requiresPlainReasoning: false
+    }))
+    const opaqueWrap = createRetryableWrap({
+      primaryReplayRouteId: 'primary-gemini',
+      retryPolicy: policy({ maxAttempts: 1 }),
+      fallbacks: [lazyResolver]
+    })!
+    const opaqueParams: LanguageModelV3CallOptions = {
+      prompt: [
+        { role: 'user', content: [{ type: 'text', text: 'Run echo' }] },
+        {
+          role: 'assistant',
+          content: [
+            {
+              type: 'tool-call',
+              toolCallId: 'call-opaque',
+              toolName: 'echo',
+              input: {},
+              providerOptions: { cherry: { replayRouteId: 'primary-gemini', replayBinding: 'opaque-state' } }
+            }
+          ]
+        },
+        {
+          role: 'tool',
+          content: [
+            { type: 'tool-result', toolCallId: 'call-opaque', toolName: 'echo', output: { type: 'text', value: 'ok' } }
+          ]
+        }
+      ]
+    }
+    await expect(opaqueWrap(makeFakeLanguageModel('primary-gemini', primary)).doGenerate(opaqueParams)).rejects.toThrow(
+      'Quota exhausted'
+    )
+    expect(lazyResolver).not.toHaveBeenCalled()
+  })
+
   it('keeps a signed tool continuation on its fallback after relocating the tool image', async () => {
     const primary = vi.fn().mockResolvedValue(okResult)
     const fallback = vi.fn().mockResolvedValue(okResult)
@@ -637,6 +913,88 @@ describe('createRetryableWrap', () => {
     } finally {
       vi.useRealTimers()
     }
+  })
+
+  it.each([
+    { responseHeaders: { 'Cherry-Error-Code': 'QUOTA_EXHAUSTED' } },
+    { data: { error: { code: 'QUOTA_EXHAUSTED' } } },
+    { responseBody: JSON.stringify({ error: { code: 'QUOTA_EXHAUSTED' } }) }
+  ])('stops same-model retries for quota exhaustion via %j', async (details) => {
+    const error = new APICallError({
+      url: 'https://cloud.invalid',
+      requestBodyValues: {},
+      message: 'Quota exhausted',
+      statusCode: 429,
+      ...details
+    })
+    const request = vi.fn().mockRejectedValue(error)
+    const model = wrapLanguageModel({
+      model: makeFakeLanguageModel('chat', request, request),
+      middleware: providerErrorBoundaryMiddleware
+    })
+    const wrap = createRetryableWrap({ fallbacks: [], retryPolicy: policy() })!
+    for (const method of ['doStream', 'doGenerate'] as const) {
+      request.mockClear()
+      await expect(wrap(model)[method]({ prompt: [] })).rejects.toMatchObject({
+        ...details,
+        statusCode: 429,
+        message: error.message,
+        isRetryable: false
+      })
+      expect(request).toHaveBeenCalledTimes(1)
+    }
+  })
+
+  it.each(['REQUEST_ALREADY_COMPLETED', 'REQUEST_OUTCOME_UNKNOWN', 'REQUEST_IN_PROGRESS'])(
+    'does not replay a Cloud generation after %s, including on a fallback model',
+    async (code) => {
+      const attempts: string[] = []
+      const provider = createOpenAICompatible({
+        name: 'cherryai-subscription',
+        baseURL: 'https://cloud.invalid/v1',
+        fetch: async (_, init) => {
+          attempts.push(JSON.parse(String(init?.body)).model)
+          return Response.json(
+            { type: 'error', error: { code, message: 'The idempotent request cannot be accepted.' } },
+            { status: 409, headers: { 'Cherry-Error-Code': code, 'Retry-After': '0.001' } }
+          )
+        }
+      })
+      const model = wrapLanguageModel({
+        model: provider.chatModel('qwen3.8-flash'),
+        middleware: providerErrorBoundaryMiddleware
+      })
+      const wrap = createRetryableWrap({
+        fallbacks: [fallbackOf(provider.chatModel('backup'))],
+        retryPolicy: policy({ maxAttempts: 3 })
+      })!
+      const conflict = { statusCode: 409, isRetryable: false, responseHeaders: { 'cherry-error-code': code } }
+      await expect(wrap(model).doStream({ prompt: [] })).rejects.toMatchObject(conflict)
+      expect(attempts).toEqual(['qwen3.8-flash'])
+
+      attempts.length = 0
+      await expect(generateText({ model, prompt: 'Hello', maxRetries: 3 })).rejects.toMatchObject(conflict)
+      expect(attempts).toEqual(['qwen3.8-flash'])
+    }
+  )
+
+  it.each([409, 429])('keeps ordinary HTTP %i eligible for retry', async (statusCode) => {
+    const error = new APICallError({
+      url: 'https://provider.invalid',
+      requestBodyValues: {},
+      message: statusCode === 429 ? 'Rate limited' : 'Conflict',
+      statusCode,
+      responseBody: statusCode === 429 ? 'rate_limit_exceeded' : undefined,
+      responseHeaders: { 'retry-after': '0.001' }
+    })
+    const generate = vi.fn().mockRejectedValueOnce(error).mockResolvedValue(okResult)
+    const model = wrapLanguageModel({
+      model: makeFakeLanguageModel('chat', generate),
+      middleware: providerErrorBoundaryMiddleware
+    })
+    const wrap = createRetryableWrap({ fallbacks: [], retryPolicy: policy() })!
+    await expect(wrap(model).doGenerate({ prompt: [] })).resolves.toMatchObject({ content: okResult.content })
+    expect(generate).toHaveBeenCalledTimes(2)
   })
 
   it('surfaces context overflow even when the provider marks it retryable', async () => {

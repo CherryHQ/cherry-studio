@@ -69,12 +69,12 @@ class ReleaseCosTests(unittest.TestCase):
         Path("release-upload.json").write_text(json.dumps(files), encoding="utf-8")
         self.store.fail_key = self.prefix + "/attempt-1/global/windows/two.exe"
         with self.assertRaisesRegex(RuntimeError, "interrupted upload"):
-            release.stage_build(self.store, self.prefix, "global", "windows")
+            release.stage_build(self.store, self.prefix, "windows")
         self.assertNotIn(self.prefix + "/global/windows.json", self.store.objects)
 
         self.store.fail_key = None
         os.environ["GITHUB_RUN_ATTEMPT"] = "2"
-        release.stage_build(self.store, self.prefix, "global", "windows")
+        release.stage_build(self.store, self.prefix, "windows")
         inventory = json.loads(self.store.objects[self.prefix + "/global/windows.json"])
         self.assertEqual(set(inventory), set(files))
         self.assertEqual(self.store.objects[inventory["global/windows/one.exe"]["key"]], b"first")
@@ -88,108 +88,114 @@ class ReleaseCosTests(unittest.TestCase):
             ("linux", ["x64"]),
             ("linux", ["arm64"]),
         ]
-        for edition in release.EDITIONS:
-            for platform, architecture in targets:
-                relative = f"{edition}/{platform}/installer.bin"
-                Path("installer.bin").write_bytes(b"installer")
-                Path("release-upload.json").write_text(json.dumps({relative: "installer.bin"}), encoding="utf-8")
-                self.store.objects.clear()
-                with (
-                    self.subTest(edition=edition, platform=platform, architecture=architecture),
-                    patch.object(sys, "argv", ["release-cos.py", "upload", edition, platform, *architecture]),
-                    patch.dict(os.environ, {"TAG": "v2.2.1", "TENCENT_CLOUD_SECRET_ID": "id", "TENCENT_CLOUD_SECRET_KEY": "key"}),
-                    patch.object(release, "CosConfig") as config,
-                    patch.object(release, "CosS3Client", return_value=self.store),
-                ):
-                    release.main()
-                    endpoint = "ap-shanghai" if platform == "windows" else "accelerate"
-                    self.assertEqual(config.call_args.kwargs["Domain"], f"{release.BUCKET}.cos.{endpoint}.myqcloud.com")
-                    group = f"{edition}/{platform}"
-                    if architecture and architecture[0] != "all":
-                        group += f"/{architecture[0]}"
-                    inventory = json.loads(self.store.objects[f"{self.prefix}/{group}.json"])
-                    self.assertEqual(inventory[relative], {"key": f"{self.prefix}/attempt-1/{relative}", "size": 9})
-                    self.assertEqual(self.store.objects[inventory[relative]["key"]], b"installer")
+        for platform, architecture in targets:
+            relative = f"global/{platform}/installer.bin"
+            Path("installer.bin").write_bytes(b"installer")
+            Path("release-upload.json").write_text(json.dumps({relative: "installer.bin"}), encoding="utf-8")
+            self.store.objects.clear()
+            with (
+                self.subTest(platform=platform, architecture=architecture),
+                patch.object(sys, "argv", ["release-cos.py", "upload", platform, *architecture]),
+                patch.dict(os.environ, {"TAG": "v2.2.1", "TENCENT_CLOUD_SECRET_ID": "id", "TENCENT_CLOUD_SECRET_KEY": "key"}),
+                patch.object(release, "CosConfig") as config,
+                patch.object(release, "CosS3Client", return_value=self.store),
+            ):
+                release.main()
+                endpoint = "ap-shanghai" if platform == "windows" else "accelerate"
+                self.assertEqual(config.call_args.kwargs["Domain"], f"{release.BUCKET}.cos.{endpoint}.myqcloud.com")
+                group = f"global/{platform}"
+                if architecture and architecture[0] != "all":
+                    group += f"/{architecture[0]}"
+                inventory = json.loads(self.store.objects[f"{self.prefix}/{group}.json"])
+                self.assertEqual(inventory[relative], {"key": f"{self.prefix}/attempt-1/{relative}", "size": 9})
+                self.assertEqual(self.store.objects[inventory[relative]["key"]], b"installer")
 
     def test_partial_build_reuses_only_other_platforms_and_downloads_global(self):
         baseline = {}
-        for edition in release.EDITIONS:
-            for platform in release.PLATFORMS:
-                relative = f"{edition}/{platform}/{edition}-{platform}.bin"
-                key = f"{self.base}/100/{relative}"
-                baseline[relative] = {"key": key, "size": 3}
-                self.store.objects[key] = b"old"
-            relative = f"{edition}/windows/{edition}-windows.bin"
-            key = f"{self.prefix}/{relative}"
-            self.store.objects[key] = b"new"
-            release.write_json(self.store, f"{self.prefix}/{edition}/windows.json", {relative: {"key": key, "size": 3}})
+        for platform in release.PLATFORMS:
+            relative = f"global/{platform}/global-{platform}.bin"
+            key = f"{self.base}/100/{relative}"
+            baseline[relative] = {"key": key, "size": 3}
+            self.store.objects[key] = b"old"
+        relative = "global/windows/global-windows.bin"
+        key = f"{self.prefix}/{relative}"
+        self.store.objects[key] = b"new"
+        release.write_json(self.store, f"{self.prefix}/global/windows.json", {relative: {"key": key, "size": 3}})
 
-        release.write_json(self.store, f"{self.base}/baselines/{os.environ['RELEASE_SHA']}.json", {"files": baseline})
+        release.write_json(self.store, f"{self.base}/baselines/{os.environ['RELEASE_SHA']}.json", {"unified": True, "files": baseline})
         Path("release_body.txt").write_text("release notes", encoding="utf-8")
         release.assemble(self.store, self.base, self.prefix, "windows")
         inventory = json.loads(Path("cos-release.json").read_text(encoding="utf-8"))
         self.assertEqual(set(inventory["files"]), set(baseline))
-        self.assertEqual(inventory["files"]["cn/mac/cn-mac.bin"], baseline["cn/mac/cn-mac.bin"])
-        self.assertTrue(inventory["files"]["cn/windows/cn-windows.bin"]["key"].startswith(self.prefix))
+        self.assertEqual(inventory["files"]["global/mac/global-mac.bin"], baseline["global/mac/global-mac.bin"])
+        self.assertTrue(inventory["files"]["global/windows/global-windows.bin"]["key"].startswith(self.prefix))
         draft = Path("github-release-artifacts")
         self.assertEqual({file.name for file in draft.iterdir()}, {"global-windows.bin", "global-mac.bin", "global-linux.bin"})
         self.assertEqual((draft / "global-windows.bin").read_bytes(), b"new")
 
-    def test_partial_retry_requires_the_same_mac_bridge_mode(self):
+    def test_partial_retry_rejects_historical_dual_package_inventories(self):
         baseline = f"{self.base}/baselines/{os.environ['RELEASE_SHA']}.json"
-        for previous, retry in ((False, "true"), (True, "false")):
-            with self.subTest(previous=previous, retry=retry):
-                release.write_json(self.store, baseline, {"macCnRegionBridge": previous, "files": {}})
-                with patch.dict(os.environ, {"MAC_CN_REGION_BRIDGE": retry}):
-                    with self.assertRaisesRegex(ValueError, "Run an all-platform build"):
-                        release.assemble(self.store, self.base, self.prefix, "windows")
+        for inventory in (
+            {"files": {}},
+            {"unified": False, "macCnRegionBridge": True, "files": {}},
+            {"unified": True, "files": {"cn/windows/legacy.exe": {}}},
+        ):
+            with self.subTest(inventory=inventory):
+                release.write_json(self.store, baseline, inventory)
+                with self.assertRaisesRegex(ValueError, "Run an all-platform build"):
+                    release.assemble(self.store, self.base, self.prefix, "windows")
                 self.assertFalse(Path("cos-release.json").exists())
 
     def populate_targets(self):
-        for edition in release.EDITIONS:
-            product = "Cherry-Studio" if edition == "global" else "Cherry-Studio-CN"
-            channel = "latest" if edition == "global" else "latest-cn"
-            for platform in release.PLATFORMS:
-                for group in release.inventory_groups(platform):
-                    arch = group.split("/")[-1]
-                    name = f"{product}-2.2.1-{platform}-{arch}.bin"
-                    content = arch.encode()
-                    if platform == "mac":
-                        name = f"{product}-2.2.1-mac-{arch}.zip"
-                    relative = f"{edition}/{platform}/{name}"
-                    key = f"{self.prefix}/attempt-1/{relative}"
-                    self.store.objects[key] = content
-                    files = {relative: {"key": key, "size": len(content)}}
-                    if platform == "mac":
-                        manifest = f"{edition}/mac/{channel}-mac-{arch}.yml"
-                        manifest_key = f"{self.prefix}/attempt-1/{manifest}"
-                        body = json.dumps({"version": "2.2.1", "files": [{"url": name, "sha512": arch, "size": len(content)}], "releaseNotes": "notes"}).encode()
-                        self.store.objects[manifest_key] = body
-                        files[manifest] = {"key": manifest_key, "size": len(body)}
-                    release.write_json(self.store, f"{self.prefix}/{edition}/{group}.json", files)
+        for platform in release.PLATFORMS:
+            for group in release.inventory_groups(platform):
+                arch = group.split("/")[-1]
+                extension = "zip" if platform == "mac" else "bin"
+                name = f"Cherry-Studio-2.2.1-{platform}-{arch}.{extension}"
+                content = arch.encode()
+                relative = f"global/{platform}/{name}"
+                key = f"{self.prefix}/attempt-1/{relative}"
+                self.store.objects[key] = content
+                files = {relative: {"key": key, "size": len(content)}}
+                if platform == "mac":
+                    manifest = f"global/mac/latest-mac-{arch}.yml"
+                    manifest_key = f"{self.prefix}/attempt-1/{manifest}"
+                    body = json.dumps({"version": "2.2.1", "files": [{"url": name, "sha512": arch, "size": len(content)}], "releaseNotes": "notes"}).encode()
+                    self.store.objects[manifest_key] = body
+                    files[manifest] = {"key": manifest_key, "size": len(body)}
+                release.write_json(self.store, f"{self.prefix}/global/{group}.json", files)
         Path("release_body.txt").write_text("notes", encoding="utf-8")
 
-    def test_all_targets_merge_manifests_without_downloading_cn_installers(self):
+    def test_all_targets_merge_manifests_and_ignore_old_cn_staging(self):
         self.populate_targets()
+        release.write_json(self.store, f"{self.prefix}/cn/windows.json", {"cn/windows/old.exe": {"key": "old", "size": 1}})
         release.assemble(self.store, self.base, self.prefix, "all")
         inventory = json.loads(Path("cos-release.json").read_text(encoding="utf-8"))
-        for edition in release.EDITIONS:
-            channel = "latest" if edition == "global" else "latest-cn"
-            canonical = f"{edition}/mac/{channel}-mac.yml"
-            self.assertIn(canonical, inventory["files"])
-            self.assertNotIn(f"{edition}/mac/{channel}-mac-x64.yml", inventory["files"])
-            self.assertNotIn(f"{edition}/mac/{channel}-mac-arm64.yml", inventory["files"])
-            body = self.store.objects[inventory["files"][canonical]["key"]].decode()
-            self.assertIn("mac-x64.zip", body)
-            self.assertIn("mac-arm64.zip", body)
-            self.assertIn("releaseNotes: notes", body)
-        downloads = list(Path("github-release-artifacts").iterdir())
-        self.assertTrue(any(file.name == "latest-mac.yml" for file in downloads))
-        self.assertFalse(any("CN" in file.name for file in downloads))
+        self.assertTrue(all(name.startswith("global/") for name in inventory["files"]))
+        canonical = "global/mac/latest-mac.yml"
+        self.assertIn(canonical, inventory["files"])
+        self.assertNotIn("global/mac/latest-mac-x64.yml", inventory["files"])
+        self.assertNotIn("global/mac/latest-mac-arm64.yml", inventory["files"])
+        body = self.store.objects[inventory["files"][canonical]["key"]].decode()
+        self.assertIn("mac-x64.zip", body)
+        self.assertIn("mac-arm64.zip", body)
+        self.assertIn("releaseNotes: notes", body)
+
+    def test_sync_only_preserves_the_original_historical_inventory(self):
+        files = {
+            "cn/mac/latest-cn-mac.yml": {"key": "old/manifest", "size": 9},
+            "global/mac/latest-mac.yml": {"key": "old/global-manifest", "size": 7},
+        }
+        original = {"platform": "all", "files": files, "body": "historical release notes"}
+        release.write_json(self.store, f"{self.base}/103/release.json", original)
+        with patch.dict(os.environ, {"SOURCE_RUN_ID": "103"}):
+            self.run_cli("prepare-sync")
+        self.assertEqual(json.loads(Path("cos-release.json").read_text()), original)
+        self.assertEqual(Path("release-assets.txt").read_text().splitlines(), sorted(files))
 
     def test_missing_architecture_cannot_create_a_complete_inventory(self):
         self.populate_targets()
-        del self.store.objects[f"{self.prefix}/cn/linux/arm64.json"]
+        del self.store.objects[f"{self.prefix}/global/linux/arm64.json"]
         with self.assertRaises(MissingObject):
             release.assemble(self.store, self.base, self.prefix, "all")
         self.assertFalse(Path("cos-release.json").exists())
@@ -202,7 +208,7 @@ class ReleaseCosTests(unittest.TestCase):
         )
         inventory = json.loads(Path("cos-release.json").read_text())
         self.assertTrue(any(name.endswith(".zip") for name in inventory["files"]))
-        self.assertIn("cn/mac/latest-cn-mac.yml", inventory["files"])
+        self.assertIn("global/mac/latest-mac.yml", inventory["files"])
 
     def test_target_download_excludes_manifests_and_other_targets(self):
         self.populate_targets()
@@ -247,11 +253,89 @@ class ReleaseCosTests(unittest.TestCase):
         for arch in ("x64", "arm64"):
             name = f"{arch}.bin"
             Path(name).write_bytes(arch.encode())
-            Path("release-upload.json").write_text(json.dumps({f"cn/mac/{name}": name}), encoding="utf-8")
-            release.stage_build(self.store, self.prefix, "cn", "mac", arch)
+            Path("release-upload.json").write_text(json.dumps({f"global/mac/{name}": name}), encoding="utf-8")
+            release.stage_build(self.store, self.prefix, "mac", arch)
         for arch in ("x64", "arm64"):
-            inventory = release.read_json(self.store, f"{self.prefix}/cn/mac/{arch}.json")
-            self.assertEqual(list(inventory), [f"cn/mac/{arch}.bin"])
+            inventory = release.read_json(self.store, f"{self.prefix}/global/mac/{arch}.json")
+            self.assertEqual(list(inventory), [f"global/mac/{arch}.bin"])
+
+    def test_cache_save_and_restore_roundtrip_with_excludes(self):
+        key = "a" * 64
+        src = Path("src-renderer")
+        (src / "assets").mkdir(parents=True)
+        (src / "assets" / "app.js").write_text("console.log('app')", encoding="utf-8")
+        (src / "release-metadata.js").write_text("globalThis.__APP_RELEASE_VERSION__ = '1.0.0';", encoding="utf-8")
+
+        self.run_cli("cache-save", "renderer", key, str(src), "--exclude", "release-metadata.js")
+        manifest = release.read_json(self.store, f"{release.BUNDLE_CACHE_PREFIX}/renderer/{key}.json")
+        self.assertEqual(list(manifest["files"]), ["assets/app.js"])
+
+        dest = Path("restored-renderer")
+        (dest / "stale.js").parent.mkdir(parents=True, exist_ok=True)
+        (dest / "stale.js").write_text("stale", encoding="utf-8")
+        self.assertTrue(release.cache_restore(self.store, "renderer", key, str(dest)))
+        self.assertEqual((dest / "assets" / "app.js").read_text(encoding="utf-8"), "console.log('app')")
+        self.assertFalse((dest / "stale.js").exists())
+        self.assertFalse((dest / "release-metadata.js").exists())
+
+    def test_cache_restore_misses_when_manifest_absent_or_archive_fails(self):
+        key = "b" * 64
+        dest = Path("dest-miss")
+        self.assertFalse(release.cache_restore(self.store, "main", key, str(dest)))
+        self.assertFalse(dest.exists())
+
+        src = Path("src-main")
+        src.mkdir()
+        (src / "main.js").write_text("console.log('main')", encoding="utf-8")
+        self.store.fail_key = f"{release.BUNDLE_CACHE_PREFIX}/main/{key}.tar.gz"
+        with self.assertRaisesRegex(RuntimeError, "interrupted upload"):
+            release.cache_save(self.store, "main", key, str(src))
+        self.assertNotIn(f"{release.BUNDLE_CACHE_PREFIX}/main/{key}.json", self.store.objects)
+
+    def test_cache_restore_rejects_corrupted_archive_and_traversal_and_cleans_dest(self):
+        import io
+        import tarfile
+
+        key = "c" * 64
+        src = Path("src-preload")
+        src.mkdir()
+        (src / "preload.js").write_text("ok", encoding="utf-8")
+        release.cache_save(self.store, "preload", key, str(src))
+
+        archive_key = f"{release.BUNDLE_CACHE_PREFIX}/preload/{key}.tar.gz"
+        manifest_key = f"{release.BUNDLE_CACHE_PREFIX}/preload/{key}.json"
+        dest = Path("dest-corrupt")
+
+        # Corrupt archive bytes
+        orig_archive = self.store.objects[archive_key]
+        self.store.objects[archive_key] = b"not-a-valid-archive"
+        self.assertFalse(release.cache_restore(self.store, "preload", key, str(dest)))
+        self.assertFalse(dest.exists())
+
+        # Symlink / path traversal inside archive even if archive hash matches manifest
+        buf = io.BytesIO()
+        with tarfile.open(fileobj=buf, mode="w:gz") as tar:
+            info = tarfile.TarInfo("../escape.js")
+            info.type = tarfile.SYMTYPE
+            info.linkname = "/etc/passwd"
+            tar.addfile(info)
+        bad_bytes = buf.getvalue()
+        import hashlib
+
+        manifest = json.loads(self.store.objects[manifest_key])
+        manifest["archiveSize"] = len(bad_bytes)
+        manifest["archiveSha256"] = hashlib.sha256(bad_bytes).hexdigest()
+        self.store.objects[archive_key] = bad_bytes
+        self.store.objects[manifest_key] = json.dumps(manifest).encode("utf-8")
+        self.assertFalse(release.cache_restore(self.store, "preload", key, str(dest)))
+        self.assertFalse(dest.exists())
+
+        # Restore original valid archive -> succeeds
+        self.store.objects[archive_key] = orig_archive
+        manifest["archiveSize"] = len(orig_archive)
+        manifest["archiveSha256"] = hashlib.sha256(orig_archive).hexdigest()
+        self.store.objects[manifest_key] = json.dumps(manifest).encode("utf-8")
+        self.assertTrue(release.cache_restore(self.store, "preload", key, str(dest)))
 
 
 if __name__ == "__main__":

@@ -110,18 +110,31 @@ describe('BasicInfoStep', () => {
     )
   })
 
-  it.each(['pi', 'claude-code'] as const)('still displays the runtime summary for an existing %s agent', (runtime) => {
-    function ExistingAgentRuntime() {
-      const { t } = useTranslation()
-      return <AgentRuntimeSummary value={runtime} t={t} />
+  it.each(['pi-durable', 'claude-code'] as const)(
+    'still displays the runtime summary for an existing %s agent',
+    (runtime) => {
+      function ExistingAgentRuntime() {
+        const { t } = useTranslation()
+        return <AgentRuntimeSummary value={runtime} t={t} />
+      }
+
+      render(<ExistingAgentRuntime />)
+
+      const key = runtime === 'pi-durable' ? 'pi_durable' : 'claude_code'
+      expect(screen.getByText(`library.config.agent.field.runtime.option.${key}`)).toBeVisible()
+      expect(screen.getByText(`library.config.agent.field.runtime.option_description.${key}`)).toBeVisible()
+      expect(screen.queryByRole('radio')).not.toBeInTheDocument()
     }
+  )
 
-    render(<ExistingAgentRuntime />)
+  it('shows the model runtime hint only when agent fields are shown', () => {
+    const agentView = render(<Harness showAgentFields />)
 
-    const key = runtime === 'pi' ? 'pi' : 'claude_code'
-    expect(screen.getByText(`library.config.agent.field.runtime.option.${key}`)).toBeVisible()
-    expect(screen.getByText(`library.config.agent.field.runtime.option_description.${key}`)).toBeVisible()
-    expect(screen.queryByRole('radio')).not.toBeInTheDocument()
+    expect(screen.getByText('library.config.agent.field.model.runtime_hint')).toBeVisible()
+    agentView.unmount()
+
+    render(<Harness />)
+    expect(screen.queryByText('library.config.agent.field.model.runtime_hint')).not.toBeInTheDocument()
   })
 
   it('clears the missing-model warning when a prefilled model resolves asynchronously', async () => {

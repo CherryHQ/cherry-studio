@@ -7,9 +7,39 @@
  * - Common utility methods
  */
 
+import { isDeepStrictEqual } from 'node:util'
+
 import type { UIMessageChunk } from 'ai'
 
 import type { AdapterState, ContentBlockState, IStreamAdapter, StreamAdapterOptions } from '../interfaces'
+
+function serializeToolArguments(input: unknown, allowRawString = false): string {
+  if (allowRawString && typeof input === 'string') {
+    try {
+      JSON.parse(input)
+      // Valid JSON string literal unwrapped by AI SDK (e.g. '"{}"' -> '{}') must remain a JSON string.
+      return JSON.stringify(input)
+    } catch {
+      return input
+    }
+  }
+  return input === undefined ? '{}' : JSON.stringify(input)
+}
+
+export function remainingToolArguments(streamed: string, input: unknown, allowRawString = false): string {
+  const json = serializeToolArguments(input, allowRawString)
+  if (json.startsWith(streamed)) return json.slice(streamed.length)
+  if (allowRawString && typeof input === 'string') {
+    const quoted = JSON.stringify(input)
+    if (quoted.startsWith(streamed)) return quoted.slice(streamed.length)
+  }
+  try {
+    if (isDeepStrictEqual(JSON.parse(streamed), input === undefined ? {} : input)) return ''
+  } catch {
+    // A partial fragment can only be completed by appending to it.
+  }
+  throw Object.assign(new Error('Upstream tool arguments changed after streaming'), { statusCode: 502 })
+}
 
 /**
  * Abstract base class for stream adapters
@@ -102,16 +132,12 @@ export abstract class BaseStreamAdapter<TOutputEvent> implements IStreamAdapter<
         statusCode: 502
       })
     }
-    // JSON schemas may omit SDK validation, so both tool events must enforce the wire object shape.
+    // Never substitute `{}` for missing/empty tool-input-error; non-object inputs continue downstream for client validation.
     if (
-      (chunk.type === 'tool-input-error' || (chunk.type === 'tool-input-available' && chunk.input !== undefined)) &&
-      (chunk.input === null || typeof chunk.input !== 'object' || Array.isArray(chunk.input))
+      chunk.type === 'tool-input-error' &&
+      (chunk.input === undefined || (typeof chunk.input === 'string' && chunk.input.trim().length === 0))
     ) {
-      throw new Error(
-        chunk.type === 'tool-input-error'
-          ? chunk.errorText
-          : `Invalid tool arguments for ${chunk.toolName}: expected an object`
-      )
+      throw new Error(chunk.errorText)
     }
     this.emitMessageStart()
     const opening = this.drainPending()

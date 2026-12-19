@@ -11,12 +11,12 @@ import {
 import type { ComposerToolFooterAction } from '@renderer/components/composer/toolLauncher'
 import { KNOWLEDGE_BASE_TOOLBAR_MANIFEST } from '@renderer/components/composer/tools/toolbarManifests'
 import type { ToolLauncherApi } from '@renderer/components/composer/tools/types'
-import {
-  type QuickPanelCallBackOptions,
-  type QuickPanelInputAdapter,
-  type QuickPanelListItem,
-  type QuickPanelOpenOptions,
-  useQuickPanel
+import { useComposerToolPanel } from '@renderer/components/composer/tools/useComposerToolPanel'
+import type {
+  QuickPanelCallBackOptions,
+  QuickPanelInputAdapter,
+  QuickPanelListItem,
+  QuickPanelOpenOptions
 } from '@renderer/components/QuickPanel'
 import { useKnowledgeBases } from '@renderer/hooks/useKnowledgeBase'
 import { openRoute } from '@renderer/services/mainWindowNavigation'
@@ -47,12 +47,9 @@ const useKnowledgeBaseToolController = ({
 }: Props) => {
   const { i18n, t } = useTranslation()
   const language = i18n.resolvedLanguage ?? i18n.language
-  const { isVisible: isQuickPanelVisible, symbol: quickPanelSymbol, updateList: updateQuickPanelList } = useQuickPanel()
+  const { isOpen, isRootOpen, updateList } = useComposerToolPanel(ComposerPanelSymbol.KnowledgeBase)
   const [dataRequested, setDataRequested] = useState(false)
-  const panelNeedsData =
-    isQuickPanelVisible &&
-    (quickPanelSymbol === ComposerPanelSymbol.Root || quickPanelSymbol === ComposerPanelSymbol.KnowledgeBase)
-  const knowledgeBasesEnabled = dataRequested || panelNeedsData || (selectedBases?.length ?? 0) > 0
+  const knowledgeBasesEnabled = dataRequested || isRootOpen || isOpen || (selectedBases?.length ?? 0) > 0
   const { bases: knowledgeBases, isLoading: isKnowledgeBasesLoading } = useKnowledgeBases({
     enabled: knowledgeBasesEnabled
   })
@@ -119,7 +116,7 @@ const useKnowledgeBaseToolController = ({
       description: tRef.current('library.config.knowledge.doc_count', { count: base.itemCount ?? 0 }),
       filterText: [base.name, base.id].join(' '),
       icon: <FileSearch />,
-      suffix: tRef.current('chat.input.knowledge_base'),
+      suffix: tRef.current('chat.input.knowledge_base_retrieval_label'),
       isSelected: selectedBaseIds.has(base.id),
       action: ({ context, inputAdapter, item }) => {
         const nextSelectedIds = new Set(selectedBasesRef.current.map((selectedBase) => selectedBase.id))
@@ -131,6 +128,7 @@ const useKnowledgeBaseToolController = ({
         const nextSelectedBases = configuredBasesRef.current.filter((candidate) => nextSelectedIds.has(candidate.id))
         selectedBasesRef.current = nextSelectedBases
         onSelectRef.current(nextSelectedBases)
+        inputAdapter?.focus()
         if (context.symbol === ComposerPanelSymbol.KnowledgeBase) {
           closeKnowledgeBasePanelOnNextInput({ context, inputAdapter })
         }
@@ -163,10 +161,8 @@ const useKnowledgeBaseToolController = ({
   }, [t])
 
   useEffect(() => {
-    if (isQuickPanelVisible && quickPanelSymbol === ComposerPanelSymbol.KnowledgeBase) {
-      updateQuickPanelList(knowledgeBaseItems)
-    }
-  }, [isQuickPanelVisible, knowledgeBaseItems, quickPanelSymbol, updateQuickPanelList])
+    if (isOpen) updateList(knowledgeBaseItems)
+  }, [isOpen, knowledgeBaseItems, updateList])
 
   const openKnowledgeBasePanel = useCallback(
     ({
@@ -186,7 +182,7 @@ const useKnowledgeBaseToolController = ({
       setDataRequested(true)
       disposeCloseOnInputAfterSelection()
       actionQuickPanel.open({
-        title: t('chat.input.knowledge_base'),
+        title: t('chat.input.knowledge_base_retrieve'),
         list: knowledgeBaseItems,
         symbol: ComposerPanelSymbol.KnowledgeBase,
         parentPanel,
@@ -210,7 +206,7 @@ const useKnowledgeBaseToolController = ({
         {
           ...KNOWLEDGE_BASE_TOOLBAR_MANIFEST.toolbar,
           sources: ['popover', 'root-panel'],
-          label: t('chat.input.knowledge_base'),
+          label: t('chat.input.knowledge_base_retrieve'),
           description: resolvedDisabledReason ?? '',
           searchAliases: getQuickPanelSearchAliases(t, 'chat.input.knowledge_base', ['knowledge base']),
           disabledReason: resolvedDisabledReason,

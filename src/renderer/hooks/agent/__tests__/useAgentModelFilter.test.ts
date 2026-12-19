@@ -46,7 +46,7 @@ describe('useAgentModelFilter', () => {
     expect(result.current(model([MODEL_CAPABILITY.EMBEDDING]))).toBe(false)
   })
 
-  describe.each(['pi', 'pi-durable'] as const)('%s agents', (agentType) => {
+  describe.each(['pi-durable'] as const)('%s agents', (agentType) => {
     it('allows models on providers pi can drive', () => {
       const { result } = renderHook(() => useAgentModelFilter(agentType))
 
