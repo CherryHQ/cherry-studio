@@ -915,6 +915,36 @@ describe('createRetryableWrap', () => {
     }
   })
 
+  it.each([
+    { responseHeaders: { 'Cherry-Error-Code': 'QUOTA_EXHAUSTED' } },
+    { data: { error: { code: 'QUOTA_EXHAUSTED' } } },
+    { responseBody: JSON.stringify({ error: { code: 'QUOTA_EXHAUSTED' } }) }
+  ])('stops same-model retries for quota exhaustion via %j', async (details) => {
+    const error = new APICallError({
+      url: 'https://cloud.invalid',
+      requestBodyValues: {},
+      message: 'Quota exhausted',
+      statusCode: 429,
+      ...details
+    })
+    const request = vi.fn().mockRejectedValue(error)
+    const model = wrapLanguageModel({
+      model: makeFakeLanguageModel('chat', request, request),
+      middleware: providerErrorBoundaryMiddleware
+    })
+    const wrap = createRetryableWrap({ fallbacks: [], retryPolicy: policy() })!
+    for (const method of ['doStream', 'doGenerate'] as const) {
+      request.mockClear()
+      await expect(wrap(model)[method]({ prompt: [] })).rejects.toMatchObject({
+        ...details,
+        statusCode: 429,
+        message: error.message,
+        isRetryable: false
+      })
+      expect(request).toHaveBeenCalledTimes(1)
+    }
+  })
+
   it.each(['REQUEST_ALREADY_COMPLETED', 'REQUEST_OUTCOME_UNKNOWN', 'REQUEST_IN_PROGRESS'])(
     'does not replay a Cloud generation after %s, including on a fallback model',
     async (code) => {
@@ -948,21 +978,23 @@ describe('createRetryableWrap', () => {
     }
   )
 
-  it('keeps an ordinary HTTP conflict eligible for retry', async () => {
-    const conflict = new APICallError({
+  it.each([409, 429])('keeps ordinary HTTP %i eligible for retry', async (statusCode) => {
+    const error = new APICallError({
       url: 'https://provider.invalid',
       requestBodyValues: {},
-      message: 'Conflict',
-      statusCode: 409,
+      message: statusCode === 429 ? 'Rate limited' : 'Conflict',
+      statusCode,
+      responseBody: statusCode === 429 ? 'rate_limit_exceeded' : undefined,
       responseHeaders: { 'retry-after': '0.001' }
     })
-    const generate = vi.fn().mockRejectedValueOnce(conflict).mockResolvedValue(okResult)
+    const generate = vi.fn().mockRejectedValueOnce(error).mockResolvedValue(okResult)
     const model = wrapLanguageModel({
       model: makeFakeLanguageModel('chat', generate),
       middleware: providerErrorBoundaryMiddleware
     })
     const wrap = createRetryableWrap({ fallbacks: [], retryPolicy: policy() })!
     await expect(wrap(model).doGenerate({ prompt: [] })).resolves.toMatchObject({ content: okResult.content })
+    expect(generate).toHaveBeenCalledTimes(2)
   })
 
   it('surfaces context overflow even when the provider marks it retryable', async () => {
