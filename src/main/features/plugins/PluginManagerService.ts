@@ -22,6 +22,7 @@ import { normalizeFolderKey, resolvePluginSkillFolderName } from '@main/utils/sk
 import type { InstalledSkill } from '@shared/data/api/schemas/skills'
 import { IpcError, IpcErrorCode } from '@shared/ipc/errors/IpcError'
 import { pluginErrorCodes } from '@shared/ipc/errors/plugin'
+import { skillErrorCodes } from '@shared/ipc/errors/skill'
 import type { PluginCatalogItem, PluginInstallPreview, PluginInstallSourceRequest } from '@shared/ipc/schemas/plugin'
 import type { WindowId } from '@shared/ipc/types'
 import type {
@@ -685,6 +686,15 @@ export class PluginManagerService extends BaseService {
     readonly allowUpgrade?: boolean
     readonly initialEnabled?: boolean
     readonly initialMcpEnabled?: boolean
+    readonly expectExistingInstallation?: boolean
+    readonly expectedSkillIds?: readonly string[]
+    readonly expectedSkillContentHashes?: ReadonlyMap<string, string>
+    /**
+     * Re-validate caller-owned state (e.g. the installed skill tree on disk) inside the
+     * plugin commit lock, immediately before the package swap. Throwing aborts the commit
+     * with the installed package untouched.
+     */
+    readonly beforeSwapGuard?: () => Promise<void>
   }): Promise<{ catalogItem: PluginCatalogItem; projectedSkills: readonly InstalledSkill[] }> {
     const parsed = await parsePluginPackage(options.fetched.packageRoot, {
       fallbackName: options.fetched.fallbackName,
@@ -711,7 +721,11 @@ export class PluginManagerService extends BaseService {
       minProjectedSkills: options.minProjectedSkills,
       allowUpgrade: options.allowUpgrade,
       initialEnabled: options.initialEnabled,
-      initialMcpEnabled: options.initialMcpEnabled
+      initialMcpEnabled: options.initialMcpEnabled,
+      expectExistingInstallation: options.expectExistingInstallation,
+      expectedSkillIds: options.expectedSkillIds,
+      expectedSkillContentHashes: options.expectedSkillContentHashes,
+      beforeSwapGuard: options.beforeSwapGuard
     })
   }
 
@@ -730,6 +744,15 @@ export class PluginManagerService extends BaseService {
     readonly initialEnabled?: boolean
     readonly initialMcpEnabled?: boolean
     readonly senderId?: WindowId | null
+    readonly expectExistingInstallation?: boolean
+    readonly expectedSkillIds?: readonly string[]
+    readonly expectedSkillContentHashes?: ReadonlyMap<string, string>
+    /**
+     * Re-validate caller-owned state (e.g. the installed skill tree on disk) inside the
+     * plugin commit lock, immediately before the package swap. Throwing aborts the commit
+     * with the installed package untouched.
+     */
+    readonly beforeSwapGuard?: () => Promise<void>
   }): Promise<{ catalogItem: PluginCatalogItem; projectedSkills: readonly InstalledSkill[] }> {
     const pluginId = params.parsed.id
     return this.getPluginLock(pluginId).runExclusive(async () => {
@@ -756,6 +779,29 @@ export class PluginManagerService extends BaseService {
       const tmpDest = `${finalPackageDir}.tmp-${randomUUID()}`
       const backupDir = `${finalPackageDir}.bak-${randomUUID()}`
       const previousRow = pluginInstallationService.getById(pluginId)
+      // A staged refresh must not resurrect a concurrently uninstalled plugin: fail inside
+      // the plugin commit lock instead of creating a fresh installation.
+      if (!previousRow && params.expectExistingInstallation) {
+        throw new IpcError(
+          IpcErrorCode.VALIDATION_FAILED,
+          `Plugin "${pluginId}" was uninstalled; refresh aborted instead of recreating it`
+        )
+      }
+      // Overlapping refreshes serialize on this lock, so re-check the checked baseline here:
+      // the loser must abort stale instead of overwriting the winner's committed tree.
+      if (params.expectedSkillContentHashes) {
+        for (const [expectedSkillId, expectedContentHash] of params.expectedSkillContentHashes) {
+          const currentSkill = agentGlobalSkillService.getById(expectedSkillId)
+          if (!currentSkill || currentSkill.contentHash !== expectedContentHash) {
+            // A newer refresh already committed: report stale (like the caller's own
+            // revision checks) so the renderer re-checks instead of surfacing a generic failure.
+            throw new IpcError(
+              skillErrorCodes.REMOTE_STALE,
+              `Plugin "${pluginId}" refresh aborted: skill "${expectedSkillId}" baseline changed since it was checked`
+            )
+          }
+        }
+      }
       if (previousRow) {
         if (params.isUpgrade === false) {
           throw new IpcError(
@@ -769,7 +815,12 @@ export class PluginManagerService extends BaseService {
             `Plugin "${pluginId}" is already installed; confirm upgrade via preview before replacing it`
           )
         }
-        await this.assertCompatibleUpgradeIdentity(previousRow, params.parsed, params.fetched)
+        await this.assertCompatibleUpgradeIdentity(previousRow, params.parsed, params.fetched, {
+          // Only a staged refresh of the already-registered package (system-skill Apply /
+          // re-import) may carry a bare-SKILL.md author-only change; an ordinary previewed
+          // install with a different author is a different package and must not replace it.
+          allowBareSkillAuthorChange: params.expectExistingInstallation === true
+        })
       }
       const enabled = previousRow ? previousRow.installState === 'installed-enabled' : (params.initialEnabled ?? true)
       const initialMcpEnabled = params.initialMcpEnabled ?? true
@@ -782,6 +833,10 @@ export class PluginManagerService extends BaseService {
 
       try {
         await copyDirectoryRecursive(params.fetched.packageRoot, tmpDest)
+
+        // Last-moment filesystem re-validation inside the plugin lock: an external edit
+        // saved while the package was parsed/copied must abort here, not be swapped away.
+        await params.beforeSwapGuard?.()
 
         if (await this.pathExists(finalPackageDir)) {
           await fs.promises.rename(finalPackageDir, backupDir)
@@ -843,6 +898,20 @@ export class PluginManagerService extends BaseService {
             IpcErrorCode.VALIDATION_FAILED,
             `Plugin "${pluginId}" expected at least ${params.minProjectedSkills} projected skill(s), but projected ${preparedSkills.skills.length}`
           )
+        }
+
+        // A staged refresh must preserve the expected skill identity inside this lock,
+        // before any DB commit, instead of leaving a recreated installation behind.
+        if (params.expectedSkillIds && params.expectedSkillIds.length > 0) {
+          const projectedIds = new Set(preparedSkills.skills.map((entry) => entry.id))
+          for (const expectedId of params.expectedSkillIds) {
+            if (!projectedIds.has(expectedId)) {
+              throw new IpcError(
+                IpcErrorCode.VALIDATION_FAILED,
+                `Plugin "${pluginId}" refresh changed skill identity; expected ${expectedId} to be preserved`
+              )
+            }
+          }
         }
 
         savedRow = application.get('DbService').withWriteTx((tx) => {
@@ -1414,7 +1483,8 @@ export class PluginManagerService extends BaseService {
   private async assertCompatibleUpgradeIdentity(
     existingRow: PluginInstallationRow,
     incomingParsed: ParsedPluginPackage,
-    incomingFetched: FetchedPluginSource
+    incomingFetched: FetchedPluginSource,
+    options?: { readonly allowBareSkillAuthorChange?: boolean }
   ): Promise<void> {
     const existingPackageDir = application.getPath('feature.plugins.packages', existingRow.id)
     const existingDataDir = application.getPath('feature.plugins.data', existingRow.id)
@@ -1459,7 +1529,16 @@ export class PluginManagerService extends BaseService {
         mismatch()
       }
     } else {
-      if (existingDev && incomingDev && existingDev !== incomingDev) {
+      // A bare SKILL.md package copies the mutable skill `author` frontmatter into
+      // developerName. Only a staged refresh of the already-registered package (whose
+      // provenance was re-validated by the caller) may treat an author-only change as the
+      // same package; an ordinary previewed install by a different author must not
+      // silently replace the registered one while keeping its skill id and enablement.
+      const isBareSkillPackage =
+        options?.allowBareSkillAuthorChange === true &&
+        existingParsed.manifestSource === 'SKILL.md' &&
+        incomingParsed.manifestSource === 'SKILL.md'
+      if (!isBareSkillPackage && existingDev && incomingDev && existingDev !== incomingDev) {
         mismatch()
       }
       if (existingRepo && incomingRepo && existingRepo !== incomingRepo) {
