@@ -3,10 +3,11 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { usePersistCache, usePluginRpcClient } from '@cherrystudio/plugin-sdk/ui'
 import type { AgentSessionScope } from '@cherrystudio/plugin-sdk/ui/agent'
 
-import type { GitHubRpcContract, PullRequestCheck } from '../server/rpcContract'
+import type { GitHubRpcContract } from '../server/rpcContract'
 import { getSessionBoundPrs, subscribeGitHubWorkspaceRefresh, useVcsTargetBranchChanged } from './events'
 import {
   clearGhUnavailableBackoff,
+  countPullRequestChecksByState,
   dedupeSessionOverviewPrEntries,
   isGhUnavailableBackoffActive,
   markGhUnavailableBackoff,
@@ -15,26 +16,37 @@ import {
   sessionOverviewPrKey,
   sessionPrListCache,
   sessionPrListCacheKey,
-  subscribeGitHubCacheCleared,
+  subscribeGitHubPrCacheReset,
   workspaceStatusCache,
   workspaceStatusCacheKey
 } from './githubDataCache'
 import { PrStateIcon } from './githubVisuals'
 
-function countChecksByState(checks: readonly PullRequestCheck[]): {
-  readonly checksFailed: number
-  readonly checksPending: number
-  readonly checksPassed: number
-} {
-  let checksFailed = 0
-  let checksPending = 0
-  let checksPassed = 0
-  for (const check of checks) {
-    if (check.normalizedState === 'FAILURE' || check.normalizedState === 'CANCELLED') checksFailed += 1
-    else if (check.normalizedState === 'PENDING') checksPending += 1
-    else if (check.normalizedState === 'SUCCESS') checksPassed += 1
+const EMPTY_SESSIONS_BY_PR: Readonly<Record<string, readonly string[]>> = {}
+const EMPTY_ENTRIES: readonly SessionOverviewPrEntry[] = []
+const EMPTY_BOUND_PR_REFS: ReturnType<typeof getSessionBoundPrs> = []
+
+function awaitWithSignal<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
+  if (signal.aborted) {
+    void promise.catch(() => {})
+    return Promise.reject(new DOMException('Aborted', 'AbortError'))
   }
-  return { checksFailed, checksPending, checksPassed }
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = () => {
+      reject(new DOMException('Aborted', 'AbortError'))
+    }
+    signal.addEventListener('abort', onAbort, { once: true })
+    promise.then(
+      (value) => {
+        signal.removeEventListener('abort', onAbort)
+        resolve(value)
+      },
+      (err) => {
+        signal.removeEventListener('abort', onAbort)
+        reject(err)
+      }
+    )
+  })
 }
 
 function getCheckStatusDotClass(entry: SessionOverviewPrEntry): string | null {
@@ -78,7 +90,7 @@ function readInitialEntries(
       ]
     }
   }
-  return []
+  return EMPTY_ENTRIES
 }
 
 /**
@@ -87,15 +99,25 @@ function readInitialEntries(
  */
 export function GitHubPrSidebarBadge({ scope }: { readonly scope: AgentSessionScope }) {
   const client = usePluginRpcClient<GitHubRpcContract>()
-  const [sessionsByPr] = usePersistCache<Record<string, readonly string[]>>('pr_agent_sessions', {})
+  const [sessionsByPr] = usePersistCache<Readonly<Record<string, readonly string[]>>>(
+    'pr_agent_sessions',
+    EMPTY_SESSIONS_BY_PR
+  )
   const workspacePath = scope.workspacePath
   const cacheKey = sessionPrListCacheKey(scope.sessionId, workspacePath)
-  const boundPrRefs = useMemo(() => getSessionBoundPrs(sessionsByPr, scope.sessionId), [scope.sessionId, sessionsByPr])
+  const boundPrRefs = useMemo(() => {
+    const refs = getSessionBoundPrs(sessionsByPr, scope.sessionId)
+    return refs.length === 0 ? EMPTY_BOUND_PR_REFS : refs
+  }, [scope.sessionId, sessionsByPr])
 
   const [entries, setEntries] = useState<readonly SessionOverviewPrEntry[]>(() =>
     readInitialEntries(cacheKey, workspacePath, scope.sessionId)
   )
   const [syncedKey, setSyncedKey] = useState(cacheKey)
+
+  const clearEntries = useCallback(() => {
+    setEntries((prev) => (prev.length === 0 ? prev : EMPTY_ENTRIES))
+  }, [])
 
   if (syncedKey !== cacheKey) {
     setSyncedKey(cacheKey)
@@ -105,7 +127,7 @@ export function GitHubPrSidebarBadge({ scope }: { readonly scope: AgentSessionSc
   const load = useCallback(
     (signal: AbortSignal, force = false) => {
       if (!workspacePath && boundPrRefs.length === 0) {
-        setEntries([])
+        clearEntries()
         return
       }
       const cached = sessionPrListCache.get(cacheKey)
@@ -114,9 +136,10 @@ export function GitHubPrSidebarBadge({ scope }: { readonly scope: AgentSessionSc
         if (!force && !cached.isStale) return
       }
       if (!force && isGhUnavailableBackoffActive()) return
+      const startGeneration = sessionPrListCache.getGeneration()
 
       void scheduleSidebarPrFetch(async () => {
-        if (signal.aborted) return
+        if (signal.aborted || sessionPrListCache.getGeneration() !== startGeneration) return
         if (!force && isGhUnavailableBackoffActive()) return
 
         try {
@@ -125,16 +148,25 @@ export function GitHubPrSidebarBadge({ scope }: { readonly scope: AgentSessionSc
 
           if (workspacePath) {
             const shouldForce = force || Boolean(cached?.isStale)
-            const status = await workspaceStatusCache.fetch(
-              workspaceStatusCacheKey(workspacePath, scope.sessionId),
-              () => client.workspace.status({ workspacePath, sessionId: scope.sessionId, force: shouldForce }),
-              { force: shouldForce }
+            const status = await awaitWithSignal(
+              workspaceStatusCache.fetch(
+                workspaceStatusCacheKey(workspacePath, scope.sessionId),
+                () =>
+                  client.workspace.status(
+                    { workspacePath, sessionId: scope.sessionId, force: shouldForce },
+                    { signal }
+                  ),
+                { force: shouldForce }
+              ),
+              signal
             )
-            if (signal.aborted) return
-            if (!status.ghInstalled || !status.ghAuthenticated) {
-              markGhUnavailableBackoff()
-            } else {
-              clearGhUnavailableBackoff()
+            if (signal.aborted || sessionPrListCache.getGeneration() !== startGeneration) return
+            if (status.isGitHubRepo) {
+              if (!status.ghInstalled || !status.ghAuthenticated) {
+                markGhUnavailableBackoff()
+              } else {
+                clearGhUnavailableBackoff()
+              }
             }
             if (status.isGitHubRepo && status.ghInstalled && status.ghAuthenticated && status.pr) {
               const entry: SessionOverviewPrEntry = {
@@ -161,18 +193,21 @@ export function GitHubPrSidebarBadge({ scope }: { readonly scope: AgentSessionSc
                 .filter((ref) => !seen.has(sessionOverviewPrKey(ref)))
                 .map(async (ref) => {
                   const detail = await client.inbox
-                    .detail({
-                      ...(ref.host ? { host: ref.host } : {}),
-                      owner: ref.owner,
-                      repo: ref.repo,
-                      number: ref.number,
-                      force
-                    })
+                    .detail(
+                      {
+                        ...(ref.host ? { host: ref.host } : {}),
+                        owner: ref.owner,
+                        repo: ref.repo,
+                        number: ref.number,
+                        force
+                      },
+                      { signal }
+                    )
                     .catch(() => null)
                   return detail ? { detail, boundHost: ref.host } : null
                 })
             )
-            if (signal.aborted) return
+            if (signal.aborted || sessionPrListCache.getGeneration() !== startGeneration) return
             for (const resolved of details) {
               if (!resolved) continue
               const { detail, boundHost } = resolved
@@ -193,21 +228,23 @@ export function GitHubPrSidebarBadge({ scope }: { readonly scope: AgentSessionSc
                 title: detail.title,
                 state: detail.state,
                 isDraft: detail.isDraft,
-                ...countChecksByState(detail.checks),
+                ...countPullRequestChecksByState(detail.checks),
                 reviewDecision: detail.reviewDecision
               })
             }
           }
 
+          if (signal.aborted || sessionPrListCache.getGeneration() !== startGeneration) return
           const deduped = dedupeSessionOverviewPrEntries(merged)
           sessionPrListCache.set(cacheKey, deduped)
-          if (!signal.aborted) setEntries(deduped)
+          setEntries(deduped)
         } catch {
-          if (!signal.aborted && !cached) setEntries([])
+          if (signal.aborted || sessionPrListCache.getGeneration() !== startGeneration) return
+          if (!cached) clearEntries()
         }
       }, signal)
     },
-    [boundPrRefs, cacheKey, client, scope.sessionId, workspacePath]
+    [boundPrRefs, cacheKey, clearEntries, client, scope.sessionId, workspacePath]
   )
 
   const activeRefreshControllerRef = useRef<AbortController | null>(null)
@@ -239,10 +276,12 @@ export function GitHubPrSidebarBadge({ scope }: { readonly scope: AgentSessionSc
 
   useEffect(
     () =>
-      subscribeGitHubCacheCleared(() => {
-        setEntries([])
+      subscribeGitHubPrCacheReset(() => {
+        activeRefreshControllerRef.current?.abort()
+        activeRefreshControllerRef.current = null
+        clearEntries()
       }),
-    []
+    [clearEntries]
   )
 
   useVcsTargetBranchChanged(workspacePath, scope.sessionId, () => {

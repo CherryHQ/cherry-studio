@@ -6,6 +6,7 @@ import type {
   AccountPullRequestDetail,
   AccountPullRequestInbox,
   GhAuthStatus,
+  PullRequestCheck,
   PullRequestSummary,
   WorkspaceGitHubStatus
 } from '../server/rpcContract'
@@ -30,6 +31,7 @@ export interface SwrCacheOptions {
 
 export interface SwrCache<T> {
   get(key: string): CachedSnapshot<T> | null
+  getGeneration(): number
   set(key: string, value: T): void
   fetch(
     key: string,
@@ -144,6 +146,10 @@ export function createSwrCache<T>(options: SwrCacheOptions): SwrCache<T> {
         isStale: Date.now() - mem.updatedAt >= options.staleTimeMs,
         source: 'memory'
       }
+    },
+
+    getGeneration() {
+      return generation
     },
 
     set(key, value) {
@@ -265,6 +271,22 @@ export interface SessionOverviewPrEntry {
   readonly reviewDecision: PullRequestSummary['reviewDecision']
 }
 
+export function countPullRequestChecksByState(checks: readonly PullRequestCheck[]): {
+  readonly checksFailed: number
+  readonly checksPending: number
+  readonly checksPassed: number
+} {
+  let checksFailed = 0
+  let checksPending = 0
+  let checksPassed = 0
+  for (const check of checks) {
+    if (check.normalizedState === 'FAILURE' || check.normalizedState === 'CANCELLED') checksFailed += 1
+    else if (check.normalizedState === 'PENDING') checksPending += 1
+    else if (check.normalizedState === 'SUCCESS') checksPassed += 1
+  }
+  return { checksFailed, checksPending, checksPassed }
+}
+
 export function sessionOverviewPrKey(entry: {
   readonly host?: string
   readonly owner?: string
@@ -336,12 +358,20 @@ export const issueDetailCache = createSwrCache<AccountIssueDetail>({
 })
 
 const cacheClearListeners = new Set<() => void>()
+const prCacheResetListeners = new Set<() => void>()
 let lastActiveIdentityKey: string | null = null
 
 export function subscribeGitHubCacheCleared(listener: () => void): () => void {
   cacheClearListeners.add(listener)
   return () => {
     cacheClearListeners.delete(listener)
+  }
+}
+
+export function subscribeGitHubPrCacheReset(listener: () => void): () => void {
+  prCacheResetListeners.add(listener)
+  return () => {
+    prCacheResetListeners.delete(listener)
   }
 }
 
@@ -429,6 +459,13 @@ export function clearAllGitHubUiCaches(opts?: { readonly preserveAuth?: boolean 
   issueDetailCache.clear()
   reviewDraftStore.clearAll()
   purgeLegacyGitHubLocalStorage()
+  for (const listener of [...prCacheResetListeners]) {
+    try {
+      listener()
+    } catch {
+      // Isolate subscriber errors.
+    }
+  }
   if (!opts?.preserveAuth) {
     for (const listener of [...cacheClearListeners]) {
       try {

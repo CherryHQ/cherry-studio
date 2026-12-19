@@ -1,3 +1,4 @@
+import type { AgentType } from '@shared/data/api/schemas/agents'
 import {
   type AgentSessionShowConfig,
   type AgentSessionShowField,
@@ -68,10 +69,34 @@ export function resolveEffectiveSessionShow(
 
 export function resolveSessionDisplayModelLabel(
   session: { readonly model?: string | null },
-  agent: { readonly model?: string | null; readonly modelName?: string | null } | undefined,
+  agent:
+    | {
+        readonly type?: AgentType
+        readonly model?: string | null
+        readonly modelName?: string | null
+        readonly localRuntime?: {
+          readonly nativeModel?: string
+          readonly sourceModelId?: string
+          readonly sourceModelViaGateway?: boolean
+        }
+      }
+    | undefined,
   modelNameById: ReadonlyMap<string, string> | undefined,
   defaultModelId?: string | null
 ): string | null {
+  if (agent?.type === 'local') {
+    const runtime = agent.localRuntime
+    if (runtime?.sourceModelViaGateway && runtime.sourceModelId) {
+      return (
+        modelNameById?.get(runtime.sourceModelId) ??
+        (isUniqueModelId(runtime.sourceModelId)
+          ? parseUniqueModelId(runtime.sourceModelId).modelId
+          : runtime.sourceModelId)
+      )
+    }
+    return runtime?.nativeModel?.trim() || null
+  }
+
   const effectiveModelId = session.model ?? agent?.model ?? defaultModelId ?? null
   if (!effectiveModelId) return null
 

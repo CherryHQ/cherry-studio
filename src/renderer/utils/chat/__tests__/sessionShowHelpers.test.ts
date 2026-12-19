@@ -104,4 +104,63 @@ describe('sessionShowHelpers', () => {
     expect(resolveSessionDisplayModelLabel({}, undefined, catalog, 'provider-b::gpt-5')).toBe('GPT-5')
     expect(resolveSessionDisplayModelLabel({}, undefined, catalog, null)).toBeNull()
   })
+
+  it('never falls back to global chat default model for local agents', () => {
+    const catalog = new Map([
+      ['provider-a::claude-sonnet', 'Claude Sonnet 4'],
+      ['provider-b::gpt-5', 'GPT-5']
+    ])
+
+    expect(
+      resolveSessionDisplayModelLabel(
+        { model: null },
+        { type: 'local', model: null, modelName: null, localRuntime: {} },
+        catalog,
+        'provider-b::gpt-5'
+      )
+    ).toBeNull()
+
+    expect(
+      resolveSessionDisplayModelLabel(
+        { model: null },
+        { type: 'local', model: null, modelName: null, localRuntime: { nativeModel: 'claude-code-opus' } },
+        catalog,
+        'provider-b::gpt-5'
+      )
+    ).toBe('claude-code-opus')
+
+    expect(
+      resolveSessionDisplayModelLabel(
+        { model: null },
+        {
+          type: 'local',
+          model: null,
+          modelName: null,
+          localRuntime: {
+            sourceModelViaGateway: true,
+            sourceModelId: 'provider-a::claude-sonnet'
+          }
+        },
+        catalog,
+        'provider-b::gpt-5'
+      )
+    ).toBe('Claude Sonnet 4')
+
+    expect(
+      resolveSessionDisplayModelLabel(
+        { model: null },
+        {
+          type: 'local',
+          model: null,
+          modelName: null,
+          localRuntime: {
+            sourceModelViaGateway: true,
+            sourceModelId: 'provider-x::gateway-model'
+          }
+        },
+        undefined,
+        'provider-b::gpt-5'
+      )
+    ).toBe('gateway-model')
+  })
 })

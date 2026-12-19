@@ -5824,4 +5824,51 @@ describe('Sessions', () => {
     expect(screen.getByTestId('agent-session-meta-time')).toBeInTheDocument()
     expect(screen.getByTestId('agent-session-meta-model')).toHaveTextContent('Model A')
   })
+
+  it('gates the /models catalog fetch on agent.session.show.model without filtering enabled models', () => {
+    agentDataMocks.useAgents.mockReturnValue({
+      agents: [{ id: 'agent-a', name: 'Alpha agent', model: 'provider-a::model-a', modelName: 'Model A' }],
+      isLoading: false,
+      error: undefined
+    })
+    setupSessions({
+      sessions: [
+        createSession({
+          id: 'session-model-gate',
+          name: 'Model gate session',
+          agentId: 'agent-a',
+          workspaceId: 'ws-a',
+          workspace: makeWorkspace('/work/alpha', { id: 'ws-a', name: 'Alpha Repo', type: 'user' }),
+          orderKey: 'a'
+        })
+      ]
+    })
+
+    preferenceMocks.values.set('agent.session.show', {
+      agentAvatar: true,
+      time: false,
+      project: false,
+      model: false,
+      slots: {}
+    })
+    dataApiMocks.useQuery.mockClear()
+    const offView = render(<SessionsForTest />)
+    const offModelCalls = dataApiMocks.useQuery.mock.calls.filter(([path]) => path === '/models')
+    expect(offModelCalls.length).toBeGreaterThan(0)
+    expect(offModelCalls.every(([, options]) => options?.enabled === false && options?.query === undefined)).toBe(true)
+    offView.unmount()
+
+    preferenceMocks.values.set('agent.session.show', {
+      agentAvatar: true,
+      time: false,
+      project: false,
+      model: true,
+      slots: {}
+    })
+    dataApiMocks.useQuery.mockClear()
+    render(<SessionsForTest />)
+    const onModelCalls = dataApiMocks.useQuery.mock.calls.filter(([path]) => path === '/models')
+    expect(onModelCalls.length).toBeGreaterThan(0)
+    expect(onModelCalls.every(([, options]) => options?.enabled === true && options?.query === undefined)).toBe(true)
+  })
 })

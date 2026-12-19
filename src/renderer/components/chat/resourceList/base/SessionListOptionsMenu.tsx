@@ -1,17 +1,19 @@
 import { Bot, FolderPlus, History } from 'lucide-react'
-import { useMemo } from 'react'
+import { useCallback, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { getPluginI18nNamespace } from '@cherrystudio/plugin-sdk/ui'
 import { useAgentSessionSidebarBadgeContributions } from '@renderer/components/plugins/AgentSessionSidebarBadgeSlots'
 import { PluginIcon } from '@renderer/components/plugins/PluginIcon'
 import { usePreference } from '@renderer/data/hooks/usePreference'
+import { usePluginsI18nVersion } from '@renderer/services/plugins/uiPluginRegistry'
 import {
   getSidebarBadgeSlotPreferenceKey,
   isSessionShowSlotEnabled,
   normalizeAgentSessionShowConfig
 } from '@renderer/utils/chat/sessionShowHelpers'
 import type { AgentSessionDisplayMode, AgentSessionShowField } from '@shared/data/preference/preferenceTypes'
+import type { AgentSessionShowConfig } from '@shared/data/types/conversationList'
 
 import { ConversationListOptionsMenu, type ConversationListShowMenu } from './ConversationListOptionsMenu'
 
@@ -54,15 +56,52 @@ export function SessionListOptionsMenu({
   const [sort, setSort] = usePreference('agent.session.sort')
   const [rawShowConfig, setShowConfig] = usePreference('agent.session.show')
   const badgeContributions = useAgentSessionSidebarBadgeContributions()
-  const showConfig = useMemo(() => normalizeAgentSessionShowConfig(rawShowConfig), [rawShowConfig])
+  const badgePluginIds = useMemo(() => badgeContributions.map((entry) => entry.pluginId), [badgeContributions])
+  const pluginI18nVersion = usePluginsI18nVersion(badgePluginIds)
+  const committedShowConfig = useMemo(() => normalizeAgentSessionShowConfig(rawShowConfig), [rawShowConfig])
+  const [pendingShowConfig, setPendingShowConfig] = useState<AgentSessionShowConfig | null>(null)
+  const committedShowConfigRef = useRef<AgentSessionShowConfig>(committedShowConfig)
+  const latestShowConfigRef = useRef<AgentSessionShowConfig>(committedShowConfig)
+  const pendingWriteCountRef = useRef(0)
+
+  committedShowConfigRef.current = committedShowConfig
+  if (pendingWriteCountRef.current === 0) {
+    latestShowConfigRef.current = committedShowConfig
+  }
+  const displayShowConfig = pendingShowConfig ?? committedShowConfig
+
+  const updateShowConfig = useCallback(
+    (updater: (current: AgentSessionShowConfig) => AgentSessionShowConfig) => {
+      const next = updater(latestShowConfigRef.current)
+      latestShowConfigRef.current = next
+      setPendingShowConfig(next)
+      pendingWriteCountRef.current += 1
+      let failed = false
+      void Promise.resolve(setShowConfig(next))
+        .catch(() => {
+          failed = true
+        })
+        .finally(() => {
+          pendingWriteCountRef.current = Math.max(0, pendingWriteCountRef.current - 1)
+          if (pendingWriteCountRef.current === 0) {
+            if (failed) {
+              latestShowConfigRef.current = committedShowConfigRef.current
+            }
+            setPendingShowConfig(null)
+          }
+        })
+    },
+    [setShowConfig]
+  )
 
   const showMenu = useMemo<ConversationListShowMenu>(() => {
+    void pluginI18nVersion
     const groupedHint = t('agent.session.show.grouped_hint')
     const toggleBuiltin = (field: AgentSessionShowField, checked: boolean) => {
-      void setShowConfig({
-        ...showConfig,
+      updateShowConfig((current) => ({
+        ...current,
         [field]: checked
-      })
+      }))
     }
     const builtinOptions = (
       [
@@ -74,7 +113,7 @@ export function SessionListOptionsMenu({
     ).map(({ field, suppressed }) => ({
       id: field,
       label: t(SESSION_SHOW_FIELD_LABEL_KEYS[field]),
-      checked: showConfig[field],
+      checked: displayShowConfig[field],
       suppressedByGroup: suppressed,
       suppressedLabel: suppressed ? groupedHint : undefined,
       onToggle: (checked: boolean) => toggleBuiltin(field, checked)
@@ -92,7 +131,7 @@ export function SessionListOptionsMenu({
       return {
         id: slotKey,
         label,
-        checked: isSessionShowSlotEnabled(showConfig, slotKey, entry.contribution.defaultVisible ?? false),
+        checked: isSessionShowSlotEnabled(displayShowConfig, slotKey, entry.contribution.defaultVisible ?? false),
         icon: hasIcon ? (
           <PluginIcon
             icon={entry.contribution.icon}
@@ -102,13 +141,13 @@ export function SessionListOptionsMenu({
           />
         ) : undefined,
         onToggle: (checked: boolean) => {
-          void setShowConfig({
-            ...showConfig,
+          updateShowConfig((current) => ({
+            ...current,
             slots: {
-              ...showConfig.slots,
+              ...current.slots,
               [slotKey]: checked
             }
-          })
+          }))
         }
       }
     })
@@ -123,7 +162,7 @@ export function SessionListOptionsMenu({
         ...(pluginOptions.length > 0 ? [{ id: 'plugins', options: pluginOptions }] : [])
       ]
     }
-  }, [badgeContributions, i18n, mode, setShowConfig, showConfig, t])
+  }, [badgeContributions, displayShowConfig, i18n, mode, pluginI18nVersion, t, updateShowConfig])
 
   return (
     <ConversationListOptionsMenu

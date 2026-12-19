@@ -326,7 +326,7 @@ const Sessions = ({
   )
   const hasSessionMetaRow =
     effectiveShow.time || effectiveShow.project || effectiveShow.model || enabledSidebarBadgeEntries.length > 0
-  const { models: catalogModels } = useModels({ enabled: dataEnabled && effectiveShow.model })
+  const { models: catalogModels } = useModels(undefined, { fetchEnabled: dataEnabled && effectiveShow.model })
   const modelNameById = useMemo(() => {
     if (!effectiveShow.model || !catalogModels?.length) return undefined
     return new Map(catalogModels.map((model) => [model.id, model.name] as const))
