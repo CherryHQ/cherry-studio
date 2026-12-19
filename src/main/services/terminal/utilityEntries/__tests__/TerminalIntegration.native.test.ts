@@ -252,9 +252,25 @@ describe.skipIf(process.platform === 'win32').each([
     }
   )
 
-  it.skipIf(shell !== 'bash')('passes command status to the user Bash prompt hook and prompt marker', async () => {
+  it.skipIf(shell !== 'bash').each([
+    {
+      name: 'passes status to the scalar hook',
+      profile: `PROMPT_COMMAND='printf "HOOK_STATUS=%s\\n" "$?"'`,
+      expectedHooks: ['HOOK_STATUS=0', 'HOOK_STATUS=1', 'HOOK_STATUS=0']
+    },
+    {
+      name: 'resets status for each array hook',
+      profile: `PROMPT_COMMAND=('printf "HOOK_FIRST=%s\\n" "$?"; false' 'printf "HOOK_STATUS=%s\\n" "$?"')`,
+      expectedHooks: ['HOOK_FIRST=0', 'HOOK_STATUS=0', 'HOOK_FIRST=1', 'HOOK_STATUS=1', 'HOOK_FIRST=0', 'HOOK_STATUS=0']
+    },
+    {
+      name: 'keeps exit code after result assignment',
+      profile: `PROMPT_COMMAND='if (( $? != 0 )); then result=failed; PS1="$result > "; printf "HOOK_RESULT=%s\\n" "$result"; fi'`,
+      expectedHooks: ['HOOK_RESULT=failed']
+    }
+  ])('Bash PROMPT_COMMAND $name', async ({ profile, expectedHooks }) => {
     const rc = path.join(home, '.bashrc')
-    await writeFile(rc, `PROMPT_COMMAND='printf "HOOK_STATUS=%s\\n" "$?"'\n`)
+    await writeFile(rc, `${profile}\n`)
     try {
       const output = execFileSync(
         '/bin/bash',
@@ -266,9 +282,16 @@ describe.skipIf(process.platform === 'win32').each([
           env: { ...process.env, HOME: home, CHERRY_TERMINAL_USER_SHELL: '1', CHERRY_TERMINAL_TOKEN: 'check' }
         }
       )
-      const exitCodes = ['0', '1', '0']
-      expect(Array.from(output.matchAll(/]633;Cherry;check;\d+;P;(\d+);/g), (match) => match[1])).toEqual(exitCodes)
-      expect(Array.from(output.matchAll(/HOOK_STATUS=(\d+)\n/g), (match) => match[1])).toEqual(exitCodes)
+      const exitCodes: number[] = []
+      const integration = new ShellIntegration('check', (event) => {
+        if (event.kind === 'prompt') exitCodes.push(event.exitCode)
+      })
+      let visible = ''
+      integration.push(Buffer.from(output), (data) => {
+        visible += Buffer.from(data).toString()
+      })
+      expect(visible.match(/^HOOK_.+$/gm)).toEqual(expectedHooks)
+      expect(exitCodes).toEqual([0, 1, 0])
     } finally {
       await rm(rc)
     }
