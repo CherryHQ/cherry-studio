@@ -52,7 +52,6 @@ interface Props {
   messageParts?: CherryMessagePart[]
   index?: number
   total?: number
-  hideMenuBar?: boolean
   style?: React.CSSProperties
   isGrouped?: boolean
   isStreaming?: boolean
@@ -71,7 +70,6 @@ const MessageItemContent: FC<Omit<Props, 'messageParts'>> = ({
   message,
   // assistant,
   index,
-  hideMenuBar = false,
   isGrouped,
   onSelectContext,
   isGroupContextMessage,
@@ -131,7 +129,7 @@ const MessageItemContent: FC<Omit<Props, 'messageParts'>> = ({
   const isProcessing = activityState.isProcessing
   const isStreamTarget = activityState.isStreamTarget
   const isApprovalAnchor = activityState.isApprovalAnchor
-  const showMenuBar = !hideMenuBar && !isEditing && !isStreamTarget && !isApprovalAnchor
+  const showMenuBar = !isEditing && !isStreamTarget && !isApprovalAnchor
   const isDeliveredAgentMessage = isUserMessage && Boolean(message.delivery) && !isMultiSelectMode && !isEditing
   const firstUserTextPart = isUserMessage
     ? messageParts.find((part): part is Extract<CherryMessagePart, { type: 'text' }> => part.type === 'text')
@@ -343,8 +341,6 @@ const MessageItemContent: FC<Omit<Props, 'messageParts'>> = ({
       </HorizontalScrollContainer>
       <SiblingNavigator messageId={message.id} />
     </div>
-  ) : hideMenuBar && aiDisclaimer ? (
-    <div className="mt-1 text-end text-xs leading-5 text-muted-foreground">{aiDisclaimer}</div>
   ) : undefined
 
   return (
