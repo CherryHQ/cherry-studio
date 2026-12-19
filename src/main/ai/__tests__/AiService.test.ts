@@ -4808,7 +4808,8 @@ describe('AiService.listModels', () => {
       const providerId = 'custom-provider'
       const other = { apiModelId: 'gemini-4-neon' }
       const helium = { apiModelId: 'gemini-helium' }
-      const discoveredHelium = { apiModelId: 'google/gemini-helium' }
+      // Native discovery returns a bare ID; keep a qualified ID in the rejection cases.
+      const discoveredHelium = { apiModelId: showHelium ? helium.apiModelId : 'google/gemini-helium' }
       mockProviderGetByProviderId.mockReturnValueOnce({
         id: providerId,
         authType,
