@@ -78,6 +78,57 @@ describe('Gateway adapter preview', () => {
   })
 })
 
+describe('GitHub Copilot preview', () => {
+  const copilotEndpointConfigs = {
+    [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: {
+      baseUrl: 'https://api.githubcopilot.com/',
+      adapterFamily: 'github-copilot-openai-compatible'
+    }
+  }
+
+  it('shows no preview for the canonical Copilot provider (path is model-dependent)', () => {
+    const { hostPreview } = buildHostEndpointPreviews({
+      provider: {
+        id: 'copilot',
+        name: 'Github Copilot',
+        authType: 'oauth',
+        apiKeys: [],
+        reportsActualCost: false,
+        isEnabled: true,
+        settings: {},
+        endpointConfigs: copilotEndpointConfigs
+      },
+      primaryEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+      apiHost: 'https://api.githubcopilot.com/',
+      anthropicApiHost: '',
+      providerAnthropicHost: ''
+    })
+
+    expect(hostPreview).toBe('')
+  })
+
+  it('shows no preview for a custom-id provider on the Copilot adapter', () => {
+    const { hostPreview } = buildHostEndpointPreviews({
+      provider: {
+        id: 'my-copilot',
+        name: 'My Copilot',
+        authType: 'oauth',
+        apiKeys: [],
+        reportsActualCost: false,
+        isEnabled: true,
+        settings: {},
+        endpointConfigs: copilotEndpointConfigs
+      },
+      primaryEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+      apiHost: 'https://api.githubcopilot.com/',
+      anthropicApiHost: '',
+      providerAnthropicHost: ''
+    })
+
+    expect(hostPreview).toBe('')
+  })
+})
+
 describe('Repeated trailing slashes', () => {
   const customProvider: Parameters<typeof buildHostEndpointPreviews>[0]['provider'] = {
     id: 'custom',
@@ -112,6 +163,29 @@ describe('Repeated trailing slashes', () => {
 
     expect(hostPreview).toBe('https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent')
   })
+
+  it.each(['https://relay.example/v1beta//', 'https://relay.example/v1beta// ', 'https://relay.example/v1//'])(
+    're-derives the NewAPI version for a host with repeated trailing slashes (%s)',
+    (apiHost) => {
+      const { hostPreview } = buildHostEndpointPreviews({
+        provider: {
+          ...customProvider,
+          endpointConfigs: {
+            [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: {
+              baseUrl: 'https://relay.example',
+              adapterFamily: 'newapi'
+            }
+          }
+        },
+        primaryEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+        apiHost,
+        anthropicApiHost: '',
+        providerAnthropicHost: ''
+      })
+
+      expect(hostPreview).toBe('https://relay.example/v1/chat/completions')
+    }
+  )
 
   it('collapses repeated trailing slashes on the Anthropic preview', () => {
     const { anthropicHostPreview } = buildHostEndpointPreviews({

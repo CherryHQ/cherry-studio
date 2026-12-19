@@ -26,8 +26,12 @@ import {
 function formatNewApiPreviewBaseURL(baseURL: string, endpointType: EndpointType): string {
   // Trim first so a trailing space can't hide the version from the
   // end-anchored `withoutTrailingApiVersion` (production inputs arrive
-  // pre-trimmed via `formatApiHost`/`routeToEndpoint`).
-  const host = withoutTrailingApiVersion(trim(baseURL))
+  // pre-trimmed via `formatApiHost`/`routeToEndpoint`), and strip every
+  // trailing slash for the same reason: the regex tolerates only one, while
+  // `routeToEndpoint` removes all of them before the NewAPI builder runs.
+  // Without this, `…/v1beta//` would keep its typed version in the preview
+  // instead of being re-rooted to `/v1` like production.
+  const host = withoutTrailingApiVersion(trim(baseURL).replace(/\/+$/, ''))
   return endpointType === ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT
     ? formatSharedApiHost(host, true, 'v1beta')
     : formatSharedApiHost(host, true)
@@ -52,6 +56,15 @@ export function buildHostEndpointPreviews(params: {
   // (`resolveAiSdkProviderId`), so a migrated custom row can route through
   // the gateway adapter without carrying the canonical `gateway` id.
   const isGatewayAdapter = adapterFamily === 'gateway' || provider.id === 'gateway'
+  // Copilot's adapter picks the wire path per model id (`gpt-5*`/`gpt-6*` go
+  // to `/responses`, everything else to `/chat/completions` — see
+  // `copilotEndpointPatch.test.ts`), so no single static preview is exact.
+  // Production routes by provider id (`buildCopilotConfig`) and by
+  // `adapterFamily` (`resolveAiSdkProviderId`), so check both.
+  const isCopilotAdapter =
+    adapterFamily === 'github-copilot-openai-compatible' ||
+    provider.id === 'copilot' ||
+    provider.presetProviderId === 'copilot'
   let formattedHost: string
 
   if (primaryEndpoint === ENDPOINT_TYPE.ANTHROPIC_MESSAGES) {
@@ -102,6 +115,7 @@ export function buildHostEndpointPreviews(params: {
 
   const hostPreview = (() => {
     if (!trim(apiHost) || !validateApiHost(apiHost)) return ''
+    if (isCopilotAdapter) return ''
     if (primaryEndpoint === ENDPOINT_TYPE.OLLAMA_CHAT) return `${formattedHost}/chat`
     if (isGatewayAdapter) return `${formattedHost}/language-model`
     if (isAzureOpenAIProvider(provider)) {

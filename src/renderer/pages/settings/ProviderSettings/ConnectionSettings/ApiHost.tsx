@@ -36,12 +36,20 @@ export default function ApiHost({ providerId, onRequestModelPullGuide }: ApiHost
   // Azure, Vertex and the Vercel AI Gateway share the chat/responses protocol
   // ids but own their URL contracts (deployment URLs, publisher base URLs,
   // `/language-model`), so a generic `<host>/chat/completions` preview would
-  // mislead. Only show the preview where the path is derivable. The gateway
-  // adapter check covers migrated custom rows whose id is not the canonical
-  // `gateway` id: production routes by `adapterFamily`, not provider id.
+  // mislead. GitHub Copilot is excluded for a different reason: its adapter
+  // chooses `/responses` vs `/chat/completions` per model id (`gpt-5*`/
+  // `gpt-6*` take Responses), so no static preview path is exact either.
+  // Only show the preview where the path is derivable. The gateway/copilot
+  // adapter checks cover migrated custom rows whose id is not the canonical
+  // id: production routes by `adapterFamily`, not provider id.
   const isGatewayAdapter =
     provider !== undefined &&
     (provider.endpointConfigs?.[primaryEndpoint]?.adapterFamily === 'gateway' || isAIGatewayProvider(provider))
+  const isCopilotAdapter =
+    provider !== undefined &&
+    (provider.endpointConfigs?.[primaryEndpoint]?.adapterFamily === 'github-copilot-openai-compatible' ||
+      provider.id === 'copilot' ||
+      provider.presetProviderId === 'copilot')
   const isHostPreviewable =
     (primaryEndpoint === ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS ||
       primaryEndpoint === ENDPOINT_TYPE.OPENAI_RESPONSES ||
@@ -49,7 +57,8 @@ export default function ApiHost({ providerId, onRequestModelPullGuide }: ApiHost
     provider !== undefined &&
     !isAzureOpenAIProvider(provider) &&
     !isVertexProvider(provider) &&
-    !isGatewayAdapter
+    !isGatewayAdapter &&
+    !isCopilotAdapter
   const hostPreview = useProviderHostPreview({
     provider,
     apiHost,
