@@ -138,3 +138,19 @@ describe('DataApiService local read timeouts', () => {
     }
   )
 })
+
+it('retains an uncancelled write timeout when a retry fails with a different error', async () => {
+  const service = await createService()
+  const error = DataApiErrorFactory.notFound('Topic', 'deleted')
+  request
+    .mockImplementationOnce(
+      (req) => new Promise((resolve) => setTimeout(() => resolve({ id: req.id, status: 200 }), 6000))
+    )
+    .mockImplementationOnce(async (req) => ({ id: req.id, status: error.status, error: error.toJSON() }))
+
+  const result = expect(service.patch('/topics/deleted', { body: { name: 'Edited' } })).rejects.toMatchObject({
+    code: 'NOT_FOUND',
+    cause: { code: 'TIMEOUT' }
+  })
+  await Promise.all([result, vi.advanceTimersByTimeAsync(6000)])
+})

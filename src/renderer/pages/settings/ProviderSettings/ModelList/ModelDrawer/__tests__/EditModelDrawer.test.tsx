@@ -2,6 +2,7 @@ import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { DataApiErrorFactory } from '@shared/data/api/errors'
 import { CURRENCY, ENDPOINT_TYPE, MODALITY, type Model, MODEL_CAPABILITY } from '@shared/data/types/model'
 import { isAudioModel, isVideoModel, isVisionModel } from '@shared/utils/model'
 import { computeLanguageCost, createAiUsagePricingSnapshot } from '@shared/utils/usagePricing'
@@ -1147,6 +1148,139 @@ describe('EditModelDrawer', () => {
     expect(input(2)).toHaveAccessibleDescription('models.price.validation_price')
     expect(input(3)).toHaveAttribute('aria-invalid', 'false')
     expect(updateModelMock).not.toHaveBeenCalled()
+  })
+
+  it.each([false, true])(
+    'saves the base rate after clearing a new tier whose save failed (remount: %s)',
+    async (remount) => {
+      const user = userEvent.setup()
+      updateModelMock.mockRejectedValueOnce(new Error('save failed'))
+      const model = { ...makePricingModel(), pricing: basePricing }
+      render(<EditModelDrawer providerId="openai" open onClose={vi.fn()} model={model} />)
+      const threshold = () => screen.getByLabelText('models.price.min_input_tokens, tier 2')
+      await user.click(screen.getByRole('button', { name: 'models.price.add_tier' }))
+      await user.type(threshold(), '1000')
+      await user.keyboard('{Enter}')
+      expect(updateModelMock.mock.lastCall?.[2].pricing.inputTokenTiers[0].minInputTokens).toBe(1000)
+
+      if (remount) {
+        const toggle = screen.getByRole('button', { name: 'settings.moresetting.label' })
+        await user.click(toggle)
+        await user.click(toggle)
+      }
+      await user.clear(threshold())
+      await user.keyboard('{Enter}')
+      const input = screen.getByLabelText('models.price.input')
+      await user.clear(input)
+      await user.type(input, '7')
+      await user.keyboard('{Enter}')
+
+      expect(threshold()).toHaveAttribute('aria-invalid', 'false')
+      expect(updateModelMock.mock.lastCall?.[2].pricing).toEqual({
+        ...basePricing,
+        input: { perMillionTokens: 7, currency: CURRENCY.USD }
+      })
+    }
+  )
+
+  it.each([false, true])(
+    'protects a potentially persisted tier after timeout (later rejection: %s)',
+    async (laterRejection) => {
+      const user = userEvent.setup()
+      const timeout = DataApiErrorFactory.timeout('/models/openai/model', 3000)
+      updateModelMock.mockRejectedValueOnce(laterRejection ? new Error('retry failed', { cause: timeout }) : timeout)
+      const model = { ...makePricingModel(), pricing: basePricing }
+      render(<EditModelDrawer providerId="openai" open onClose={vi.fn()} model={model} />)
+      await user.click(screen.getByRole('button', { name: 'models.price.add_tier' }))
+      const threshold = screen.getByLabelText('models.price.min_input_tokens, tier 2')
+      await user.type(threshold, '1000{Enter}')
+      await user.clear(threshold)
+      await user.keyboard('{Enter}')
+      expect(threshold).toHaveAttribute('aria-invalid', 'true')
+      expect(
+        updateModelMock.mock.calls.map(([, , patch]) => patch.pricing.inputTokenTiers?.[0].minInputTokens)
+      ).toEqual([1000])
+
+      await user.click(screen.getByRole('button', { name: 'Remove pricing tier 2' }))
+      expect(updateModelMock.mock.lastCall?.[2].pricing).toEqual(basePricing)
+    }
+  )
+
+  it('keeps pricing absent when abandoning the only rejected tier', async () => {
+    const user = userEvent.setup()
+    updateModelMock.mockRejectedValueOnce(new Error('save failed'))
+    const model = { ...makePricingModel(), pricing: undefined }
+    render(<EditModelDrawer providerId="openai" open onClose={vi.fn()} model={model} />)
+    await user.click(screen.getByRole('button', { name: 'models.price.add_tier' }))
+    const threshold = screen.getByLabelText('models.price.min_input_tokens, tier 2')
+    await user.type(threshold, '1000{Enter}')
+    await user.clear(threshold)
+    await user.keyboard('{Enter}')
+    const toggle = screen.getByRole('button', { name: 'settings.moresetting.label' })
+    await user.click(toggle)
+    await user.click(toggle)
+    expect(screen.queryByLabelText('models.price.min_input_tokens, tier 2')).toBeNull()
+    await user.type(screen.getByLabelText('models.price.input'), '7{Enter}')
+    expect(updateModelMock.mock.calls.map(([, , patch]) => patch.pricing.input.perMillionTokens)).toEqual([null, 7])
+    expect(updateModelMock.mock.lastCall?.[2].pricing.inputTokenTiers).toBeUndefined()
+  })
+
+  it('retries clearing a base rate saved during this session on an initially unpriced model', async () => {
+    const user = userEvent.setup()
+    const model = { ...makePricingModel(), pricing: undefined }
+    render(<EditModelDrawer providerId="openai" open onClose={vi.fn()} model={model} />)
+    const input = screen.getByLabelText('models.price.input')
+    await user.type(input, '7{Enter}')
+    updateModelMock.mockRejectedValueOnce(new Error('save failed'))
+    await user.clear(input)
+    await user.keyboard('{Enter}')
+    await user.click(input)
+    await user.tab()
+    expect(updateModelMock.mock.calls.map(([, , patch]) => patch.pricing.input.perMillionTokens)).toEqual([
+      7,
+      null,
+      null
+    ])
+  })
+
+  it('does not transfer a late save to a replacement tier at the same position', async () => {
+    const user = userEvent.setup()
+    const first = Promise.withResolvers<void>()
+    updateModelMock.mockReturnValueOnce(first.promise)
+    const model = { ...makePricingModel(), pricing: basePricing }
+    render(<EditModelDrawer providerId="openai" open onClose={vi.fn()} model={model} />)
+    const add = screen.getByRole('button', { name: 'models.price.add_tier' })
+    const threshold = () => screen.getByLabelText('models.price.min_input_tokens, tier 2')
+    await user.click(add)
+    await user.type(threshold(), '1000{Enter}')
+    await user.click(screen.getByRole('button', { name: 'Remove pricing tier 2' }))
+    await user.click(add)
+    await user.type(threshold(), '2000{Enter}')
+    updateModelMock.mockRejectedValueOnce(new Error('save failed'))
+    first.resolve()
+    await waitFor(() => expect(updateModelMock.mock.lastCall?.[2].pricing.inputTokenTiers[0].minInputTokens).toBe(2000))
+
+    await user.clear(threshold())
+    await user.keyboard('{Enter}')
+    expect(threshold()).toHaveAttribute('aria-invalid', 'false')
+    expect(updateModelMock.mock.lastCall?.[2].pricing).toEqual(basePricing)
+  })
+
+  it('still requires the threshold after an edit to a saved tier fails', async () => {
+    const user = userEvent.setup()
+    updateModelMock.mockRejectedValueOnce(new Error('save failed'))
+    const model = { ...makePricingModel(), pricing: unknownTierPricing }
+    render(<EditModelDrawer providerId="openai" open onClose={vi.fn()} model={model} />)
+    const threshold = screen.getByLabelText('models.price.min_input_tokens, tier 2')
+    await user.type(threshold, '0')
+    await user.keyboard('{Enter}')
+    await user.clear(threshold)
+    await user.keyboard('{Enter}')
+
+    expect(threshold).toHaveAttribute('aria-invalid', 'true')
+    expect(updateModelMock.mock.calls.map(([, , patch]) => patch.pricing.inputTokenTiers[0].minInputTokens)).toEqual([
+      10000
+    ])
   })
 
   it('keeps a saved unknown-rate tier when its threshold is cleared, blocks currency commits, reloads it, and preserves unestimable usage pricing', async () => {

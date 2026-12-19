@@ -223,7 +223,13 @@ export class DataApiService implements ApiClient {
 
         // Create new request with new ID for retry
         const retryRequest = { ...request, id: this.generateRequestId() }
-        return this.sendRequest<T>(retryRequest, retryCount + 1, readDeadline)
+        try {
+          return await this.sendRequest<T>(retryRequest, retryCount + 1, readDeadline)
+        } catch (retryError) {
+          // The timed-out IPC can still commit even when a later attempt is rejected.
+          if (didTimeout && retryError instanceof Error) retryError.cause ??= apiError
+          throw retryError
+        }
       }
 
       throw apiError
