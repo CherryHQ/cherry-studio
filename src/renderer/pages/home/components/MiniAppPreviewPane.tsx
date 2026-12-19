@@ -90,6 +90,19 @@ export const MiniAppPreviewPane: FC<{ topicId: string; open: boolean }> = ({ top
     [topicId, refresh]
   )
 
+  // A preview left mounted but hidden keeps running (display: none), so report the pane state
+  // the same way installed apps do; without it, ai.chat and file.export ignore visibility.
+  const shownRuntimeId = open && selected && preparedId === selected.previewId ? selected.runtimeId : null
+  useEffect(() => {
+    if (!shownRuntimeId) return
+    const report = (visible: boolean) =>
+      ipcApi.request('mini_app.runtime.set_visible', { appId: shownRuntimeId, visible }).catch((error: unknown) => {
+        logger.warn('Failed to report mini app preview visibility', { error })
+      })
+    void report(true)
+    return () => void report(false)
+  }, [shownRuntimeId])
+
   return (
     <div style={{ display: 'flex', flexDirection: 'column', height: '100%', minHeight: 0 }}>
       <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: 8 }}>

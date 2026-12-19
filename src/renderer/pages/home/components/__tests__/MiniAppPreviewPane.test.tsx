@@ -52,6 +52,7 @@ function mockRequest(list: unknown[] = [PREVIEW]) {
   vi.mocked(ipcApi.request).mockImplementation((route: string) => {
     if (route === 'mini_app.authoring.list') return Promise.resolve(list)
     if (route === 'mini_app.runtime.prepare') return Promise.resolve(undefined)
+    if (route === 'mini_app.runtime.set_visible') return Promise.resolve(undefined)
     if (route === 'mini_app.authoring.close') return Promise.resolve(undefined)
     return Promise.reject(new Error(`unexpected route ${route}`))
   })
@@ -121,5 +122,22 @@ describe('MiniAppPreviewPane', () => {
   it('loads nothing while the pane is closed', () => {
     render(<MiniAppPreviewPane topicId="topic-1" open={false} />)
     expect(ipcApi.request).not.toHaveBeenCalled()
+  })
+
+  it('reports the shown preview visible, and hidden when the pane closes', async () => {
+    const { rerender } = render(<MiniAppPreviewPane topicId="topic-1" open />)
+    await waitFor(() => expect(screen.getByTestId('webview-host')).toBeInTheDocument())
+    expect(ipcApi.request).toHaveBeenCalledWith('mini_app.runtime.set_visible', {
+      appId: 'preview-p1',
+      visible: true
+    })
+
+    rerender(<MiniAppPreviewPane topicId="topic-1" open={false} />)
+    await waitFor(() =>
+      expect(ipcApi.request).toHaveBeenCalledWith('mini_app.runtime.set_visible', {
+        appId: 'preview-p1',
+        visible: false
+      })
+    )
   })
 })
