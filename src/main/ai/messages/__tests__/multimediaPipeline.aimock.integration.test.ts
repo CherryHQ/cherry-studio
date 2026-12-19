@@ -15,6 +15,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 
 import { type InputState, runtimeId } from '@cherrystudio/agent-runtime'
 import { createPiDurableRuntime } from '@cherrystudio/agent-runtime-pi-durable'
+import { expectWhiteOnTransparent, whiteOnTransparent } from '@main/ai/__tests__/fixtures/oversizedTransparentPng'
 import {
   clearOutboundMediaVariantCacheForTest,
   compactOutboundMedia,
@@ -415,10 +416,7 @@ describe('multimedia pipeline end-to-end (@copilotkit/aimock)', () => {
   it.each(['alpha PNG', 'WebP', 'all rejected'])('keeps the current image on the wire for %s', async (scenario) => {
     const png = scenario === 'alpha PNG'
     const input = png
-      ? await sharp(Buffer.from(await createNoisyPngBase64(1100, 1100), 'base64'))
-          .ensureAlpha(0.7)
-          .png()
-          .toBuffer()
+      ? await whiteOnTransparent().png({ compressionLevel: 0 }).toBuffer()
       : await sharp({ create: { width: 32, height: 16, channels: 3, background: 'red' } })
           .webp()
           .toBuffer()
@@ -457,13 +455,17 @@ describe('multimedia pipeline end-to-end (@copilotkit/aimock)', () => {
     const compatible = [expect.stringMatching(/^data:image\/(png|jpeg)$/)]
     expect(attempts).toEqual(
       png
-        ? [[200, compatible]]
+        ? [[200, ['data:image/png']]]
         : [
             [400, ['data:image/webp']],
             [scenario === 'all rejected' ? 400 : 200, compatible]
           ]
     )
     const url = extractOpenAiWireParts(tap.requests.at(-1)!.body).imageUrls[0].url
+    if (png) {
+      expect(url.length).toBeGreaterThan(1.5 * 1024 * 1024)
+      await expectWhiteOnTransparent(Buffer.from(url.split(',')[1], 'base64'))
+    }
     const meta = await sharp(Buffer.from(url.split(',')[1], 'base64')).metadata()
     expect(url.startsWith(`data:image/${meta.format};`)).toBe(true)
   })

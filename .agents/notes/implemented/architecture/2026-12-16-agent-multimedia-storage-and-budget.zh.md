@@ -39,7 +39,7 @@ Status: implemented
 - `src/main/ai/messages/outboundMediaBudget.ts` 与 `src/main/utils/image.ts`（`reencodeImageSameDimensions`、`compactHistoricalImage`）按 `resolveProtectedMessageIndex` 区分两个区域：
   - **当前轮**仅在图片超过 `min(1.5 MiB, bodyLimit / 8)` 时同尺寸重编码，JPEG 质量为 `80`。
   - **历史轮**将超过 `256 KiB` 的图片缩至最长边不超过 `1568 px`，目标为 `384 KiB`，JPEG 质量按 `75 -> 60` 调整。
-  - 两区均跳过动图，仅在编码结果更小时替换。全不透明的图片即使带 alpha 通道也转为 JPEG。实际透明的图片先尝试压缩级别为 `9` 的 PNG，若 base64 长度超过当前轮阈值或历史轮目标，则铺白底转 JPEG。这样可以避免把上游接受的 PNG 转成它可能拒绝的 WebP。缓存使用新版格式标识，当前轮标识还包含阈值。
+  - 两区均跳过动图，仅在编码结果更小时替换。全不透明的图片即使带 alpha 通道也转为 JPEG。实际透明的图片即使超过阈值或目标大小，也只编码为压缩级别 `9` 的 PNG，以保留白色前景，并避免向不支持 WebP 的上游发送 WebP。两区的 `v2` 缓存标识均排除了可能丢失透明度的旧版本。当前轮阈值仅用于触发压缩，不再参与缓存键计算。
 - 以 `${sha256(base64)}_${profile}` 为键在 64 项内存 LRU 与 `src/main/core/paths/pathRegistry.ts` 注册的可丢弃磁盘目录 `feature.ai.media_cache`（`Cache/AiMedia`）间确定性缓存变体，保障多轮重放 KV 缓存前缀一致。
 
 ### L3 — `pi-durable` 原生 `ContextEdit` 卸载、Chat 侧预算与无状态网关兜底

@@ -185,7 +185,7 @@ export async function compactOutboundImageBase64(
   thresholdBytes: number
 ): Promise<{ base64: string; mimeType: string; savedBytes: number } | null> {
   if (mimeType === 'image/svg+xml' || base64.length <= thresholdBytes) return null
-  const profile = mode === 'current-turn' ? `cur-compat-q80-${thresholdBytes}` : 'hist-compat-1568-384k'
+  const profile = mode === 'current-turn' ? 'cur-compat-v2-q80' : 'hist-compat-v2-1568-384k'
   const cacheKey = `${createHash('sha256').update(base64).digest('hex')}_${profile}`
 
   const memCached = getMemoryVariant(cacheKey)
@@ -214,7 +214,7 @@ export async function compactOutboundImageBase64(
     const rawBytes = Buffer.from(base64, 'base64')
     const result =
       mode === 'current-turn'
-        ? await reencodeImageSameDimensions(rawBytes, 80, { targetWireBytes: thresholdBytes })
+        ? await reencodeImageSameDimensions(rawBytes, 80)
         : await compactHistoricalImage(rawBytes, {
             maxEdge: HISTORICAL_IMAGE_MAX_EDGE,
             targetWireBytes: HISTORICAL_IMAGE_TARGET_WIRE_BYTES

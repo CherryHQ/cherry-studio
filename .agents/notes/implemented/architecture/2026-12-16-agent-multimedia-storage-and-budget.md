@@ -39,7 +39,7 @@ The fix ships five complementary layers (`L0`–`L4`), partially superseding [ag
 - `src/main/ai/messages/outboundMediaBudget.ts` and `src/main/utils/image.ts` (`reencodeImageSameDimensions`, `compactHistoricalImage`) split outbound images at `resolveProtectedMessageIndex`:
   - **Current turns** keep pixel dimensions and re-encode only above `min(1.5 MiB, bodyLimit / 8)` with JPEG quality `80`.
   - **Historical turns** resize images above `256 KiB` to a maximum edge of `1568 px` and target `384 KiB` with JPEG quality `75 -> 60`.
-  - Both zones skip animations and only replace images when smaller. Opaque pixels use JPEG even with an alpha channel. Transparent images use PNG at compression level `9` if the base64 length fits the current threshold or historical target. Otherwise they use JPEG on white. This avoids converting accepted PNGs to WebP that a provider may reject. Both cache profiles are versioned and the current profile includes the threshold.
+  - Both zones skip animations and replace an image only when the result is smaller. Opaque images use JPEG even with an alpha channel. Transparent images use level-`9` PNG even above the threshold or target. This preserves white artwork and avoids sending WebP to providers that reject it. Both `v2` cache profiles exclude older variants that may have lost transparency. The current-turn threshold only triggers compression and no longer affects the cache key.
 - Deterministic variants cache by `${sha256(base64)}_${profile}` in a 64-entry memory LRU backed by the disposable `feature.ai.media_cache` (`Cache/AiMedia`) path registered in `src/main/core/paths/pathRegistry.ts`.
 
 ### L3 — `pi-durable` native `ContextEdit` offload, Chat-side budgeting, and stateless gateway fallback

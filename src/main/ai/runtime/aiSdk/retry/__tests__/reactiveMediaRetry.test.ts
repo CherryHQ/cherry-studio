@@ -3,6 +3,7 @@ import { APICallError, generateText, type ModelMessage } from 'ai'
 import sharp from 'sharp'
 import { describe, expect, it, vi } from 'vitest'
 
+import { expectWhiteOnTransparent, whiteOnTransparent } from '@main/ai/__tests__/fixtures/oversizedTransparentPng'
 import {
   ALL_MEDIA,
   resolveToolResultMediaCapabilities,
@@ -84,6 +85,24 @@ function rejectContinuation(messages: ModelMessage[], statusCode: number, messag
   const wrap = createRetryableWrap({ fallbacks: [], retryPolicy: policy(), requestRepairRetries: 2 })!
   return { prompts, result: generateText({ model: wrap(model), maxRetries: 0, messages }) }
 }
+
+it('repairs a rejected oversized transparent WebP without losing white artwork', async () => {
+  const data = await whiteOnTransparent(1400).webp({ lossless: true }).toBuffer()
+  expect(data.toString('base64').length).toBeGreaterThan(1.5 * 1024 * 1024)
+  const { prompts, result } = rejectContinuation(
+    [{ role: 'user', content: [{ type: 'file', data, mediaType: 'image/webp' }] }],
+    400,
+    'Unsupported image',
+    1
+  )
+  await result
+  expect(prompts).toHaveLength(2)
+  const part = prompts[1][0].content[0]
+  if (typeof part === 'string' || part.type !== 'file' || !(part.data instanceof Uint8Array))
+    throw new Error('Expected image bytes')
+  expect(part.mediaType).toBe('image/png')
+  await expectWhiteOnTransparent(part.data, 1400)
+})
 
 describe('tool continuation media', () => {
   const rejections = [

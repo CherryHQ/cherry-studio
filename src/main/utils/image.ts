@@ -77,15 +77,15 @@ function base64WireLength(byteLength: number): number {
   return Math.ceil(byteLength / 3) * 4
 }
 
-/** Preserve animation by skipping multi-frame inputs. Only spend the PNG budget on actual transparency. */
+/** Skip animations and preserve transparency so white artwork stays visible. */
 export async function reencodeImageToCompatibleFormat(
   bytes: Uint8Array,
   {
-    maxPngWireBytes = 1.5 * 1024 * 1024,
+    targetWireBytes,
     jpegQuality = 85,
     maxEdge
   }: {
-    maxPngWireBytes?: number
+    targetWireBytes?: number
     jpegQuality?: number
     maxEdge?: number
   } = {}
@@ -101,23 +101,19 @@ export async function reencodeImageToCompatibleFormat(
   }
   if (hasAlpha && !(await source.stats()).isOpaque) {
     const data = await render().png({ compressionLevel: 9 }).toBuffer()
-    if (base64WireLength(data.byteLength) <= maxPngWireBytes) return { data, mimeType: 'image/png' }
+    return { data, mimeType: 'image/png' }
   }
 
-  const jpeg = (quality: number) => render().flatten({ background: '#ffffff' }).jpeg({ quality }).toBuffer()
+  const jpeg = (quality: number) => render().jpeg({ quality }).toBuffer()
   const data = await jpeg(jpegQuality)
-  if (maxEdge && base64WireLength(data.byteLength) > maxPngWireBytes) {
+  if (maxEdge && targetWireBytes !== undefined && base64WireLength(data.byteLength) > targetWireBytes) {
     return { data: await jpeg(60), mimeType: 'image/jpeg' }
   }
   return { data, mimeType: 'image/jpeg' }
 }
 
-export function reencodeImageSameDimensions(
-  bytes: Uint8Array,
-  quality = 80,
-  options?: { targetWireBytes?: number }
-): Promise<CompatibleImage | null> {
-  return reencodeImageToCompatibleFormat(bytes, { jpegQuality: quality, maxPngWireBytes: options?.targetWireBytes })
+export function reencodeImageSameDimensions(bytes: Uint8Array, quality = 80): Promise<CompatibleImage | null> {
+  return reencodeImageToCompatibleFormat(bytes, { jpegQuality: quality })
 }
 
 export function compactHistoricalImage(
@@ -126,7 +122,7 @@ export function compactHistoricalImage(
 ): Promise<CompatibleImage | null> {
   return reencodeImageToCompatibleFormat(bytes, {
     maxEdge: options?.maxEdge ?? 1568,
-    maxPngWireBytes: options?.targetWireBytes ?? 384 * 1024,
+    targetWireBytes: options?.targetWireBytes ?? 384 * 1024,
     jpegQuality: 75
   })
 }

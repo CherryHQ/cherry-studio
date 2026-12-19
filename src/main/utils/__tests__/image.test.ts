@@ -1,6 +1,8 @@
 import sharp from 'sharp'
 import { describe, expect, it } from 'vitest'
 
+import { expectWhiteOnTransparent, whiteOnTransparent } from '@main/ai/__tests__/fixtures/oversizedTransparentPng'
+
 import {
   clampImageForModel,
   compactHistoricalImage,
@@ -129,14 +131,14 @@ describe('reencodeAsJpeg', () => {
 })
 
 describe('outbound image compatibility', () => {
-  it.each([1, 0.5])('keeps transparency only when needed and within budget (alpha %s)', async (alpha) => {
+  it.each([1, 0.5])('keeps transparency for non-opaque pixels (alpha %s)', async (alpha) => {
     const png = await sharp({
       create: { width: 40, height: 20, channels: 4, background: { r: 255, g: 0, b: 0, alpha } }
     })
       .png()
       .toBuffer()
     expect((await sharp(png).metadata()).hasAlpha).toBe(true)
-    const current = await reencodeImageSameDimensions(png, 80, { targetWireBytes: 4096 })
+    const current = await reencodeImageSameDimensions(png, 80)
     const history = await compactHistoricalImage(png, { maxEdge: 20, targetWireBytes: 4096 })
     const webp = await sharp(png).webp().toBuffer()
     const retry = await reencodeImageToCompatibleFormat(webp)
@@ -151,14 +153,16 @@ describe('outbound image compatibility', () => {
     }
   })
 
-  it('flattens transparent pixels onto white when the PNG exceeds the wire budget', async () => {
-    const png = await sharp({ create: { width: 40, height: 20, channels: 4, background: '#00000000' } })
-      .png()
-      .toBuffer()
-    const history = await compactHistoricalImage(png, { maxEdge: 20, targetWireBytes: 1 })
-    expect(history?.mimeType).toBe('image/jpeg')
-    expect(await sharp(history!.data).metadata()).toMatchObject({ format: 'jpeg', width: 20 })
-    expect((await sharp(history!.data).stats()).channels.map((c) => c.min)).toEqual([255, 255, 255])
+  it.each([
+    ['current turn', reencodeImageSameDimensions],
+    ['history', compactHistoricalImage],
+    ['retry', reencodeImageToCompatibleFormat]
+  ] as const)('%s preserves white artwork even when the compressed PNG exceeds the budget', async (_mode, encode) => {
+    const png = await whiteOnTransparent().png({ compressionLevel: 9 }).toBuffer()
+    expect(png.toString('base64').length).toBeGreaterThan(1.5 * 1024 * 1024)
+    const result = await encode(png)
+    expect(result?.mimeType).toBe('image/png')
+    await expectWhiteOnTransparent(result!.data)
   })
 })
 

@@ -1,6 +1,7 @@
 import sharp from 'sharp'
 import { afterEach, describe, expect, it } from 'vitest'
 
+import { expectWhiteOnTransparent, whiteOnTransparent } from '@main/ai/__tests__/fixtures/oversizedTransparentPng'
 import type { CherryUIMessage } from '@shared/data/types/message'
 
 import {
@@ -27,14 +28,14 @@ function fakeDataUrl(mimeType: string, wireBytes: number, seed = 'A'): string {
   return prefix + seed.repeat(Math.ceil(payloadLen / Math.max(1, seed.length))).slice(0, payloadLen)
 }
 
-async function noisyPngDataUrl(width: number, height: number, withAlpha = false): Promise<string> {
-  const channels = withAlpha ? 4 : 3
+async function noisyPngDataUrl(width: number, height: number): Promise<string> {
+  const channels = 3
   const raw = Buffer.alloc(width * height * channels)
   let seed = 12345
   for (let pixel = 0; pixel < width * height; pixel++) {
     const x = pixel % width
     const y = Math.floor(pixel / width)
-    const vals = [(x * 255) / width, (y * 255) / height, 128, 210]
+    const vals = [(x * 255) / width, (y * 255) / height, 128]
     for (let channel = 0; channel < channels; channel++) {
       seed = (seed * 1103515245 + 12345) & 0x7fffffff
       raw[pixel * channels + channel] = Math.max(0, Math.min(255, Math.round(vals[channel]) + ((seed >> 16) % 24) - 12))
@@ -107,7 +108,7 @@ describe('outboundMediaBudget resolvers', () => {
 })
 
 describe('compactOutboundMedia', () => {
-  it('does not reuse a transparent PNG cached under a larger wire budget', async () => {
+  it('keeps the same transparent PNG across different compaction thresholds', async () => {
     const png = await sharp({ create: { width: 256, height: 256, channels: 4, background: '#ff000080' } })
       .png({ compressionLevel: 0 })
       .toBuffer()
@@ -116,13 +117,35 @@ describe('compactOutboundMedia', () => {
     expect(large?.mimeType).toBe('image/png')
     expect(large!.base64.length).toBeLessThanOrEqual(4096)
     const small = await compactOutboundImageBase64(data, 'image/png', 'current-turn', large!.base64.length - 1)
-    expect(small?.mimeType).toBe('image/jpeg')
+    expect(small).toEqual(large)
   })
 
-  it('preserves current-turn dimensions (JPEG for opaque and over-budget alpha) while downscaling oversized historical images <= 1568px', async () => {
-    const histUrl = await noisyPngDataUrl(2200, 1100, false)
-    const currOpaqueUrl = await noisyPngDataUrl(1100, 1100, false)
-    const currAlphaUrl = await noisyPngDataUrl(1100, 1100, true)
+  it('keeps the original oversized transparent PNG when re-encoding saves nothing', async () => {
+    const data = (await whiteOnTransparent().png({ compressionLevel: 9 }).toBuffer()).toString('base64')
+    expect(data.length).toBeGreaterThan(1.5 * MiB)
+    const variant = await compactOutboundImageBase64(data, 'image/png', 'current-turn', 1.5 * MiB)
+    expect(variant).toBeNull()
+  })
+
+  it('preserves white artwork when historical resizing still exceeds the JPEG target', async () => {
+    const data = (await whiteOnTransparent(1800).png().toBuffer()).toString('base64')
+    const variant = await compactOutboundImageBase64(
+      data,
+      'image/png',
+      'historical',
+      HISTORICAL_IMAGE_COMPACT_THRESHOLD
+    )
+    expect(variant?.mimeType).toBe('image/png')
+    expect(variant!.base64.length).toBeLessThan(data.length)
+    expect(variant!.base64.length).toBeGreaterThan(384 * KiB)
+    await expectWhiteOnTransparent(Buffer.from(variant!.base64, 'base64'), 1568)
+  })
+
+  it('preserves current-turn dimensions and transparency while downscaling oversized history', async () => {
+    const histUrl = await noisyPngDataUrl(2200, 1100)
+    const currOpaqueUrl = await noisyPngDataUrl(1100, 1100)
+    const alpha = await whiteOnTransparent().png({ compressionLevel: 0 }).toBuffer()
+    const currAlphaUrl = `data:image/png;base64,${alpha.toString('base64')}`
     expect(histUrl.length).toBeGreaterThan(HISTORICAL_IMAGE_COMPACT_THRESHOLD)
     expect(currOpaqueUrl.length).toBeGreaterThan(1.5 * MiB)
     expect(currAlphaUrl.length).toBeGreaterThan(1.5 * MiB)
@@ -156,14 +179,14 @@ describe('compactOutboundMedia', () => {
     const currOpaqueMeta = await sharp(Buffer.from(currOpaquePart.url.split(',')[1], 'base64')).metadata()
     expect([currOpaqueMeta.width, currOpaqueMeta.height]).toEqual([1100, 1100])
 
-    expect(currAlphaPart.mediaType).toBe('image/jpeg')
+    expect(currAlphaPart.mediaType).toBe('image/png')
     expect(currAlphaPart.url.length).toBeLessThan(currAlphaUrl.length)
-    const currAlphaMeta = await sharp(Buffer.from(currAlphaPart.url.split(',')[1], 'base64')).metadata()
-    expect(currAlphaMeta.format).toBe('jpeg')
-    expect([currAlphaMeta.width, currAlphaMeta.height]).toEqual([1100, 1100])
+    expect(currAlphaPart.url.length).toBeGreaterThan(1.5 * MiB)
+    await expectWhiteOnTransparent(Buffer.from(currAlphaPart.url.split(',')[1], 'base64'))
 
     // Second pass hits the deterministic variant cache and produces byte-identical URLs.
     const second = await compactOutboundMedia(messages, { bodyLimit: DEFAULT_UPSTREAM_BODY_LIMIT })
+    expect((second.messages[2].parts[0] as { url: string }).url).toBe(currOpaquePart.url)
     expect((second.messages[2].parts[1] as { url: string }).url).toBe(currAlphaPart.url)
     expect((second.messages[0].parts[0] as { url: string }).url).toBe(histPart.url)
   })
