@@ -246,6 +246,13 @@ export interface DirectoryListOptions {
   includeDirectories?: boolean
   maxEntries?: number
   searchPattern?: string
+  /**
+   * Follow symbolic links (and Windows junctions) during enumeration.
+   * When `true` (default), link-to-directory entries are listed and
+   * traversed; a visited-target set guards against link cycles.
+   * When `false`, symlink entries are skipped.
+   */
+  followSymlinks?: boolean
 }
 
 /** A listed directory entry with its kind, so callers don't need a follow-up `isDirectory` per path. */

@@ -1,7 +1,7 @@
 import type * as NodeChildProcess from 'node:child_process'
 import { EventEmitter } from 'node:events'
 import type * as NodeFs from 'node:fs'
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { PassThrough } from 'node:stream'
@@ -127,6 +127,44 @@ const createMockRipgrepChild = (
   return child as unknown as NodeChildProcess.ChildProcessWithoutNullStreams
 }
 
+/**
+ * Builds `choiceLevels` nested levels where each level offers the real next
+ * directory plus two symlinks to it, so `--follow` enumerates
+ * `3 ** choiceLevels` lexical paths for the single `target.md` at the bottom.
+ * Returns the real target path and every lexical row (relative, `./`-style).
+ */
+const createNestedAliasFixture = async (
+  root: string,
+  choiceLevels: number
+): Promise<{ targetPath: string; rows: string[] }> => {
+  const levelDirs: string[] = []
+  let current = root
+  for (let i = 0; i <= choiceLevels; i++) {
+    current = path.join(current, `d${i}`)
+    await mkdir(current)
+    levelDirs.push(current)
+  }
+  for (let i = 1; i <= choiceLevels; i++) {
+    await symlink(levelDirs[i], path.join(levelDirs[i - 1], `s${i}a`), 'junction')
+    await symlink(levelDirs[i], path.join(levelDirs[i - 1], `s${i}b`), 'junction')
+  }
+  const targetPath = path.join(levelDirs[choiceLevels], 'target.md')
+  await writeFile(targetPath, 'payload')
+
+  let prefixes = ['d0']
+  for (let i = 1; i <= choiceLevels; i++) {
+    const next: string[] = []
+    for (const prefix of prefixes) {
+      next.push(`${prefix}/d${i}`, `${prefix}/s${i}a`, `${prefix}/s${i}b`)
+    }
+    prefixes = next
+  }
+  return {
+    targetPath: targetPath.replace(/\\/g, '/'),
+    rows: prefixes.map((prefix) => `./${prefix}/target.md`)
+  }
+}
+
 const writeMany = async (root: string, count: number, prefix = 'file', ext = '.txt'): Promise<string[]> => {
   const created: string[] = []
   for (let i = 0; i < count; i++) {
@@ -202,6 +240,68 @@ describe.skipIf(!ripgrepAvailable)('listDirectory (list mode, no searchPattern)'
     const basenames = results.map((p) => path.basename(p))
     expect(basenames).toContain('top.md')
     expect(basenames).not.toContain('nested.md')
+  })
+
+  it('follows symlink-to-directory entries and their content by default', async () => {
+    await writeFile(path.join(tmp, 'root.md'), 'root')
+    const target = path.join(tmp, 'real')
+    await mkdir(target)
+    await writeFile(path.join(target, 'inner.md'), 'inner')
+    // `junction` works on Windows without elevated privileges and behaves
+    // like a directory symlink on POSIX for this test.
+    await symlink(target, path.join(tmp, 'linked'), 'junction')
+
+    const results = await listDirectory(tmp)
+    const normalized = results.map((p) => p.replace(/\\/g, '/'))
+    expect(normalized).toContain(path.join(tmp, 'linked').replace(/\\/g, '/'))
+    expect(normalized).toContain(path.join(tmp, 'linked', 'inner.md').replace(/\\/g, '/'))
+  })
+
+  it('skips symlink entries when followSymlinks=false', async () => {
+    const target = path.join(tmp, 'real')
+    await mkdir(target)
+    await writeFile(path.join(target, 'inner.md'), 'inner')
+    await symlink(target, path.join(tmp, 'linked'), 'junction')
+
+    const results = await listDirectory(tmp, { followSymlinks: false })
+    const normalized = results.map((p) => p.replace(/\\/g, '/'))
+    expect(normalized).not.toContain(path.join(tmp, 'linked').replace(/\\/g, '/'))
+    expect(normalized).not.toContain(path.join(tmp, 'linked', 'inner.md').replace(/\\/g, '/'))
+  })
+
+  it('terminates on link cycles without hanging', async () => {
+    const sub = path.join(tmp, 'sub')
+    await mkdir(sub)
+    await writeFile(path.join(sub, 'inner.md'), 'inner')
+    await symlink(tmp, path.join(sub, 'loop'), 'junction')
+
+    const results = await listDirectory(tmp, { maxDepth: 10 })
+    const normalized = results.map((p) => p.replace(/\\/g, '/'))
+    // The cycle link itself is listed, but recursion stops — no infinite
+    // `sub/loop/sub/loop/...` expansion.
+    expect(normalized).toContain(path.join(sub, 'loop').replace(/\\/g, '/'))
+    expect(normalized.filter((p) => p.includes('loop/sub'))).toEqual([])
+  })
+
+  it('loads an empty tree for a dangling link with no regular files (depth 1)', async () => {
+    // Workspace Files panel depth: base `rg --files` exits 1 (no matches),
+    // head `--follow` exits 2 with empty stdout + ENOENT stderr. Must not
+    // throw — the directory walk skips the dangling link.
+    await symlink(path.join(tmp, 'missing-target'), path.join(tmp, 'dangling'), 'junction')
+
+    const results = await listDirectory(tmp, { maxDepth: 1 })
+    expect(results).toEqual([])
+  })
+
+  it('preserves a top-level cycle entry with no regular files (depth 1)', async () => {
+    // Same zero-file shape as above but with a self-cycle: `rg --follow`
+    // exits 2 (`File system loop found ... points to an ancestor`) with empty
+    // stdout. The walk must still list the cycle entry without recursing.
+    await symlink(tmp, path.join(tmp, 'loop'), 'junction')
+
+    const results = await listDirectory(tmp, { maxDepth: 1 })
+    const normalized = results.map((p) => p.replace(/\\/g, '/'))
+    expect(normalized).toContain(path.join(tmp, 'loop').replace(/\\/g, '/'))
   })
 })
 
@@ -325,6 +425,357 @@ describe.skipIf(!ripgrepAvailable)('listDirectory (search mode, fuzzy + maxEntri
         searchPattern: 'readable'
       })
     ).rejects.toThrow(/Ripgrep failed with exit code 2:.*Access is denied/)
+  })
+
+  it('tolerates a dangling-link traversal error without usable files (list mode)', async () => {
+    // Head `--follow` with a top-level dangling link and no regular files
+    // exits 2 with empty stdout + ENOENT stderr. Must degrade to an empty
+    // file list (directories still come from the walk) instead of throwing.
+    mockRipgrepResultOnce({
+      exitCode: 2,
+      stdoutChunks: [],
+      stderr: 'rg: ./dangling: The system cannot find the file specified. (os error 2)\n'
+    })
+
+    await expect(
+      listDirectory(tmp, {
+        includeDirectories: false,
+        searchPattern: '.'
+      })
+    ).resolves.toEqual([])
+  })
+
+  it('tolerates a filesystem-loop traversal error without usable files (fuzzy mode)', async () => {
+    // Same zero-file shape via the fuzzy path: `searchFuzzyFiles` shares the
+    // `getUsableRipgrepOutput` error path and must not fail the search.
+    mockRipgrepResultOnce({
+      exitCode: 2,
+      stdoutChunks: [],
+      stderr: 'rg: File system loop found: ./loop points to an ancestor .\n'
+    })
+
+    await expect(
+      listDirectory(tmp, {
+        includeFiles: true,
+        includeDirectories: false,
+        searchPattern: 'loop'
+      })
+    ).resolves.toEqual([])
+  })
+
+  it('preserves exact matches beyond any enumeration window (no pre-ranking truncation)', async () => {
+    // Regression for the 5,000-entry cap: an exact filename emitted after row
+    // 5,000 must still match. Results honor the caller's maxEntries only.
+    const total = 6000
+    const targetIndex = 5999
+    const lines =
+      Array.from({ length: total }, (_, i) => `${tmp.replace(/\\/g, '/')}/alias-${String(i).padStart(4, '0')}.md`).join(
+        '\n'
+      ) + '\n'
+    mockRipgrepResultOnce({ exitCode: 0, stdoutChunks: [lines], stderr: '' })
+
+    const results = await listDirectory(tmp, {
+      includeFiles: true,
+      includeDirectories: false,
+      searchPattern: `alias-${String(targetIndex).padStart(4, '0')}`,
+      maxEntries: 6000
+    })
+    expect(results).toContain(`${tmp.replace(/\\/g, '/')}/alias-${String(targetIndex).padStart(4, '0')}.md`)
+  })
+
+  it('rejects permission errors even when the path contains a recoverable phrase', async () => {
+    // `rg: ./logs from os error 2: Permission denied (os error 13)` must not
+    // be misclassified as a dangling link just because the filename contains
+    // `os error 2`. The trailing diagnostic code is authoritative.
+    mockRipgrepResultOnce({
+      exitCode: 2,
+      stdoutChunks: [],
+      stderr: 'rg: ./logs from os error 2: Permission denied (os error 13)\n'
+    })
+
+    await expect(
+      listDirectory(tmp as AbsoluteFilePath, {
+        includeDirectories: false,
+        searchPattern: 'logs'
+      })
+    ).rejects.toThrow(/Ripgrep failed with exit code 2/)
+  })
+
+  it('tolerates macOS ELOOP (os error 62) without usable files (fuzzy mode)', async () => {
+    // Pinned ripgrep 14.1.1 emits `Too many levels of symbolic links
+    // (os error 62)` on macOS for nested symlink loops with empty stdout.
+    // Must degrade to an empty file list (directories still come from the
+    // walk) instead of rejecting the default Files search.
+    mockRipgrepResultOnce({
+      exitCode: 2,
+      stdoutChunks: [],
+      stderr: 'rg: ./nested/loop-a: Too many levels of symbolic links (os error 62)\n'
+    })
+
+    await expect(
+      listDirectory(tmp as AbsoluteFilePath, {
+        includeFiles: true,
+        includeDirectories: false,
+        searchPattern: 'query'
+      })
+    ).resolves.toEqual([])
+  })
+
+  it('rejects fatal errors even when the path contains a recoverable phrase', async () => {
+    // A directory named `file system loop` must not turn
+    // `File name too long (os error 63)` into a recoverable link error.
+    // Only the diagnostic after the final `: ` is matched; the path prefix
+    // is ignored. Same-length `file system tree` control restores the same
+    // rejection, proving the pathname is not consulted.
+    for (const dirname of ['file system loop', 'file system tree']) {
+      mockRipgrepResultOnce({
+        exitCode: 2,
+        stdoutChunks: [],
+        stderr: `rg: ./${dirname}/overlong-child: File name too long (os error 63)\n`
+      })
+
+      await expect(
+        listDirectory(tmp as AbsoluteFilePath, {
+          includeFiles: true,
+          includeDirectories: false,
+          searchPattern: 'query'
+        })
+      ).rejects.toThrow(/Ripgrep failed with exit code 2/)
+    }
+  })
+
+  it('tolerates a loop diagnostic whose ancestor path contains ": " (macOS)', async () => {
+    // Pinned ripgrep 14.1.1 reports `rg: File system loop found:
+    // ./sub: x/loop points to an ancestor ./sub: x` when the ancestor path
+    // itself contains `: `. Splitting on the last `: ` would truncate the
+    // diagnostic to `x` and reject the default Files search; the anchored
+    // `File system loop found:` prefix keeps the whole cycle diagnostic.
+    mockRipgrepResultOnce({
+      exitCode: 2,
+      stdoutChunks: [],
+      stderr: 'rg: File system loop found: ./sub: x/loop points to an ancestor ./sub: x\n'
+    })
+
+    await expect(
+      listDirectory(tmp as AbsoluteFilePath, {
+        includeFiles: true,
+        includeDirectories: false,
+        searchPattern: 'query'
+      })
+    ).resolves.toEqual([])
+  })
+
+  it('tolerates an anchored loop diagnostic whose link name contains "Permission denied: "', async () => {
+    // Pinned ripgrep 14.1.1 reports `rg: File system loop found:
+    // ./sub/Permission denied: retry points to an ancestor ./sub` for a
+    // cyclic symlink with that name and no eligible files. The anchored
+    // cycle prefix must win over the permission text embedded in the link
+    // name; a genuine permission diagnostic still rejects (covered above).
+    mockRipgrepResultOnce({
+      exitCode: 2,
+      stdoutChunks: [],
+      stderr: 'rg: File system loop found: ./sub/Permission denied: retry points to an ancestor ./sub\n'
+    })
+
+    await expect(
+      listDirectory(tmp as AbsoluteFilePath, {
+        includeFiles: true,
+        includeDirectories: false,
+        searchPattern: 'query'
+      })
+    ).resolves.toEqual([])
+  })
+
+  it('collapses nested-alias rows for one file to a single fuzzy result (real ripgrep)', async () => {
+    // 6 choice levels make `--follow` emit 729 lexical rows for one file.
+    // Fuzzy search keeps only the best-scoring path per canonical target,
+    // so the alias flood cannot fill the ranking with copies of one file.
+    const { targetPath } = await createNestedAliasFixture(tmp, 6)
+
+    const results = await listDirectory(tmp, {
+      includeFiles: true,
+      includeDirectories: false,
+      searchPattern: 'target',
+      maxEntries: 200
+    })
+
+    expect(results).toHaveLength(1)
+    expect(results[0]).toContain('target.md')
+    expect(targetPath).toContain('target.md')
+  })
+
+  it('continues consuming alias-amplified output and preserves distinct matches', async () => {
+    // 6 choice levels produce 729 rows for one canonical file. Consumption
+    // is streamed and duplicates are skipped, but consumption never stops
+    // early: unrelated distinct matches emitted later must still be found
+    // (no pre-ranking truncation — see the distinct-match contract). A
+    // smaller fixture keeps the Windows run under the per-test timeout;
+    // the 5,000-duplicate mocked test below covers the large-count case.
+    const { rows, targetPath } = await createNestedAliasFixture(tmp, 6)
+    expect(rows.length).toBe(729)
+
+    const kill = vi.fn()
+    const child = Object.assign(new EventEmitter(), {
+      stdin: new PassThrough(),
+      stdout: new PassThrough(),
+      stderr: new PassThrough(),
+      kill
+    })
+    mockSpawn.mockImplementationOnce(() => {
+      queueMicrotask(() => {
+        child.stdout.write(`${rows.join('\n')}\n`)
+        child.stdout.end()
+        child.stderr.end()
+        child.emit('close', 0, null)
+      })
+      return child
+    })
+
+    const results = await listDirectory(tmp, {
+      includeFiles: true,
+      includeDirectories: false,
+      searchPattern: 'target',
+      maxEntries: 200
+    })
+
+    expect(kill).not.toHaveBeenCalled()
+    expect(results).toEqual([targetPath])
+  })
+
+  it('preserves a distinct high-ranking match emitted after 5,000 alias duplicates', async () => {
+    // Blocking regression: duplicate counting must not terminate the scan.
+    // 5,001 alias duplicates for one target followed by one distinct
+    // high-ranking file must still return the distinct file. Both rows match
+    // `doc` so the duplicates count toward the alias tally. The 5,001 count
+    // matters: the first row establishes the canonical target, leaving 5,000
+    // duplicates — exactly the old 5,000-duplicate stop threshold — so this
+    // fixture fails against the previous cutoff implementation.
+    const duplicateRow = `${tmp.replace(/\\/g, '/')}/doc-dup.md`
+    const distinctRow = `${tmp.replace(/\\/g, '/')}/doc-distinct.md`
+    const lines = `${Array.from({ length: 5001 }, () => duplicateRow).join('\n')}\n${distinctRow}\n`
+    mockRipgrepResultOnce({ exitCode: 0, stdoutChunks: [lines], stderr: '' })
+
+    const results = await listDirectory(tmp, {
+      includeFiles: true,
+      includeDirectories: false,
+      searchPattern: 'doc',
+      maxEntries: 200
+    })
+    expect(results).toContain(distinctRow)
+  })
+
+  it('ranks a late high-scoring file first even after 50,000 distinct rows', async () => {
+    // Blocking regression for the 50,000-distinct cap: with 51,000 ordinary
+    // files plus `doc65` under `doc/`, every parent path matches `doc`.
+    // The scan must examine all candidates and rank globally, so `doc65`
+    // (emitted last) still ranks first instead of being truncated.
+    const totalOrdinary = 51000
+    const ordinary = Array.from(
+      { length: totalOrdinary },
+      (_, i) => `${tmp.replace(/\\/g, '/')}/doc/file-${String(i).padStart(5, '0')}.txt`
+    )
+    const late = `${tmp.replace(/\\/g, '/')}/doc/doc65.txt`
+    const lines = [...ordinary, late].join('\n') + '\n'
+    mockRipgrepResultOnce({ exitCode: 0, stdoutChunks: [lines], stderr: '' })
+
+    const results = await listDirectory(tmp, {
+      includeFiles: true,
+      includeDirectories: false,
+      searchPattern: 'doc',
+      maxEntries: 200
+    })
+    // `doc65` filename-starts match must outrank parent-only matches.
+    expect(results[0]).toBe(late)
+  })
+
+  it('prefers the exact filename over an alias path regardless of enumeration order', async () => {
+    // Blocking regression for first-path dedup: `real/doc` (file) and
+    // `doc/other.md -> ../real/doc` share one canonical target. The alias
+    // path is emitted first by ripgrep in the wild; the exact filename must
+    // still win in both orders because scoring precedes canonical selection.
+    const realDir = path.join(tmp, 'real')
+    const docDir = path.join(tmp, 'doc')
+    await mkdir(realDir, { recursive: true })
+    await mkdir(docDir, { recursive: true })
+    const realFile = path.join(realDir, 'doc')
+    await writeFile(realFile, 'payload')
+    await symlink(realFile, path.join(docDir, 'other.md'), 'file')
+    const realLexical = `${tmp.replace(/\\/g, '/')}/real/doc`
+    const aliasLexical = `${tmp.replace(/\\/g, '/')}/doc/other.md`
+
+    for (const orderedRows of [
+      [aliasLexical, realLexical],
+      [realLexical, aliasLexical]
+    ]) {
+      mockRipgrepResultOnce({
+        exitCode: 0,
+        stdoutChunks: [orderedRows.join('\n') + '\n'],
+        stderr: ''
+      })
+      const results = await listDirectory(tmp, {
+        includeFiles: true,
+        includeDirectories: false,
+        searchPattern: 'doc',
+        maxEntries: 200
+      })
+      expect(results).toContain(realLexical)
+      // The alias basename does not match `doc`, so the exact filename must
+      // outrank it and appear first.
+      expect(results[0]).toBe(realLexical)
+    }
+  })
+
+  it('prefers the exact filename over a nested alias path that outscores it', async () => {
+    // Blocking regression for segment-stacked scoring: `real/doc` (file) and
+    // `doc/doc/doc/other.md -> ../../../real/doc` share one canonical target.
+    // The alias has three `doc` parent segments (~232.82) outscoring the exact
+    // filename (~216.21) for query `doc`, but the Files basename filter drops
+    // `other.md`, so the exact filename must still win in both orders via the
+    // basename-substring dedup preference.
+    const realDir = path.join(tmp, 'real-nested')
+    const nestedDir = path.join(tmp, 'doc-nested', 'doc', 'doc', 'doc')
+    await mkdir(realDir, { recursive: true })
+    await mkdir(nestedDir, { recursive: true })
+    const realFile = path.join(realDir, 'doc')
+    await writeFile(realFile, 'payload')
+    await symlink(realFile, path.join(nestedDir, 'other.md'), 'file')
+    const realLexical = `${tmp.replace(/\\/g, '/')}/real-nested/doc`
+    const aliasLexical = `${tmp.replace(/\\/g, '/')}/doc-nested/doc/doc/doc/other.md`
+
+    for (const orderedRows of [
+      [aliasLexical, realLexical],
+      [realLexical, aliasLexical]
+    ]) {
+      mockRipgrepResultOnce({
+        exitCode: 0,
+        stdoutChunks: [orderedRows.join('\n') + '\n'],
+        stderr: ''
+      })
+      const results = await listDirectory(tmp, {
+        includeFiles: true,
+        includeDirectories: false,
+        searchPattern: 'doc',
+        maxEntries: 200
+      })
+      expect(results).toContain(realLexical)
+      expect(results[0]).toBe(realLexical)
+    }
+  })
+
+  it('preserves a trailing carriage-return filename via NUL-delimited output', async () => {
+    // Non-blocking regression: a valid POSIX name ending in `\r`
+    // (`sub/report.md\r`) must round-trip. Newline splitting would confuse
+    // the trailing `\r` with a CRLF ending; NUL-delimited output preserves it.
+    const crRow = `${tmp.replace(/\\/g, '/')}/sub/report.md\r`
+    mockRipgrepResultOnce({ exitCode: 0, stdoutChunks: [`${crRow}\0`], stderr: '' })
+
+    const results = await listDirectory(tmp, {
+      includeFiles: true,
+      includeDirectories: false,
+      searchPattern: 'report',
+      maxEntries: 200
+    })
+    expect(results).toContain(crRow)
   })
 
   it('does not fuzzy-match candidates through the absolute search-root prefix', async () => {
