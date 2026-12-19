@@ -61,7 +61,8 @@ function toTaskSummary(task: ScheduledTaskEntity): TaskSummary {
 function toTaskTrigger(trigger: ScheduledTaskEntity['trigger']): TaskTrigger {
   switch (trigger.kind) {
     case 'cron':
-      return { kind: 'cron', expr: trigger.expr, timezone: trigger.timezone, limit: trigger.limit }
+      // The wire format holds one expression; `nextRunAt` already covers every rule.
+      return { kind: 'cron', expr: trigger.exprs[0], timezone: trigger.timezone, limit: trigger.limit }
     case 'interval':
       return { kind: 'interval', ms: trigger.ms, anchor: trigger.anchor }
     case 'once':

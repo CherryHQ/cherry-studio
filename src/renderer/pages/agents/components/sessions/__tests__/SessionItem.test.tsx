@@ -7,6 +7,7 @@ import type * as CherryStudioUi from '@cherrystudio/ui'
 import type { menuEntries } from '@renderer/components/chat/actions/bindMenu'
 import { ResourceList } from '@renderer/components/chat/resourceList/base'
 import { SessionHoverPreviewGroup } from '@renderer/components/chat/resourceList/SessionHoverPreview'
+import type { TaskConversation } from '@renderer/hooks/agent/useTaskRuns'
 import * as topicStreamStatus from '@renderer/hooks/useTopicStreamStatus'
 import { commandService, menuRegistryService } from '@renderer/services/command'
 import type { AgentSessionEntity } from '@shared/data/api/schemas/agentSessions'
@@ -157,13 +158,13 @@ describe('SessionItem', () => {
   it("ends a bound conversation's row with its task status, marking it unread, unless the stream needs attention", () => {
     using statusSpy = vi.spyOn(topicStreamStatus, 'useTopicStreamStatus')
     const Provider = ResourceList.Provider<AgentSessionEntity>
-    const taskConversation = {
+    const taskConversation: TaskConversation = {
       task: {
         id: 'daily',
         agentId: 'agent-a',
         name: 'Daily digest',
         prompt: 'Report',
-        trigger: { kind: 'cron', expr: '0 9 * * *' },
+        trigger: { kind: 'cron', exprs: ['0 9 * * *'] },
         timeoutMinutes: 10,
         workspace: { type: 'system' },
         reuseSession: true,
@@ -173,7 +174,7 @@ describe('SessionItem', () => {
         createdAt: '2026-01-01T00:00:00.000Z',
         updatedAt: '2026-01-01T00:00:00.000Z'
       }
-    } as const
+    }
     const row = () => (
       <Provider items={[session]} selectedId="another-session">
         <SessionHoverPreviewGroup>

@@ -50,13 +50,23 @@ export type JobError = z.infer<typeof JobErrorSchema>
 // Trigger (discriminated union: cron / interval / once)
 // ============================================================================
 
+/**
+ * A cron trigger's rules: one or more distinct expressions. The schedule runs
+ * whenever any rule is due, once per moment when several are due together.
+ */
+export const CronExpressionsSchema = z
+  .array(z.string().min(1))
+  .min(1)
+  .refine((exprs) => new Set(exprs).size === exprs.length, { message: 'cron expressions must be distinct' })
+
 export const CronTriggerSchema = z.strictObject({
   kind: z.literal('cron'),
-  expr: z.string().min(1),
+  exprs: CronExpressionsSchema,
   timezone: z.string().optional(),
-  /** Stop after N firings (croner maxRuns). For trial/test windows. */
+  /** Stop after N runs of the schedule, counted across all rules. For trial/test windows. */
   limit: z.number().int().min(1).optional()
 })
+export type CronTrigger = z.infer<typeof CronTriggerSchema>
 
 export const IntervalTriggerSchema = z.strictObject({
   kind: z.literal('interval'),
@@ -101,7 +111,12 @@ export type Trigger = z.infer<typeof TriggerSchema>
  */
 export const triggersEqual = (a: Trigger, b: Trigger): boolean => {
   if (a.kind === 'cron' && b.kind === 'cron') {
-    return a.expr === b.expr && a.timezone === b.timezone && a.limit === b.limit
+    return (
+      a.exprs.length === b.exprs.length &&
+      a.exprs.every((expr, index) => expr === b.exprs[index]) &&
+      a.timezone === b.timezone &&
+      a.limit === b.limit
+    )
   }
   if (a.kind === 'interval' && b.kind === 'interval') {
     return a.ms === b.ms && a.anchor === b.anchor

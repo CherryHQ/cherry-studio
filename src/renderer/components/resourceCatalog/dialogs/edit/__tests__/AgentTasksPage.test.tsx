@@ -21,13 +21,14 @@ vi.mock('@renderer/ipc', () => ({
 
 let completed = false
 let manyTasks = false
+let dailyReviewExtra: Record<string, unknown> = {}
 
 const task = (id: string, name: string, extra: Record<string, unknown> = {}) => ({
   id,
   agentId: 'agent-1',
   name,
   prompt: 'Summarize new PRs',
-  trigger: { kind: 'cron', expr: '0 9 * * 1-5' },
+  trigger: { kind: 'cron', exprs: ['0 9 * * 1-5'] },
   timeoutMinutes: 10,
   workspace: { type: 'system' },
   reuseSession: false,
@@ -53,6 +54,7 @@ beforeAll(() => {
 beforeEach(() => {
   completed = false
   manyTasks = false
+  dailyReviewExtra = {}
   MockUseDataApiUtils.resetMocks()
   ipcRequest.mockReset().mockResolvedValue({})
   mockUseQuery.mockImplementation((path, options) => ({
@@ -62,11 +64,14 @@ beforeEach(() => {
             items:
               manyTasks && options?.query && 'page' in options.query && options.query.page === 2
                 ? [task('t51', 'On the second page')]
-                : [task('t1', 'Daily review'), task('t2', 'Weekly report', { enabled: false, status: 'paused' })],
+                : [
+                    task('t1', 'Daily review', dailyReviewExtra),
+                    task('t2', 'Weekly report', { enabled: false, status: 'paused' })
+                  ],
             total: manyTasks ? 51 : 2
           }
         : path === '/agent-tasks/:taskId'
-          ? task('t1', 'Daily review', { status: completed ? 'completed' : 'active' })
+          ? task('t1', 'Daily review', { ...dailyReviewExtra, status: completed ? 'completed' : 'active' })
           : path === '/agents/:agentId/tasks/:taskId/logs'
             ? {
                 items: [
@@ -194,6 +199,29 @@ describe('AgentTasksPage', () => {
         agentId: 'agent-1',
         taskId: 't1',
         deleteConversations: false
+      })
+    )
+  })
+
+  it('shows the first rule of a multi-rule task and keeps every rule when the schedule is not edited', async () => {
+    dailyReviewExtra = { trigger: { kind: 'cron', exprs: ['0 9 * * *', '30 18 * * *'] } }
+    const user = userEvent.setup()
+    render(
+      <AgentTasksPage agentId="agent-1" agentName="Reviewer" agentType="claude-code" onCreateWithAgent={vi.fn()} />
+    )
+    expect(screen.getByText('每天 09:00')).toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: /Daily review/ }))
+    const form = await screen.findByRole('dialog')
+    const name = within(form).getByRole('textbox', { name: /名称/ })
+    await user.clear(name)
+    await user.type(name, 'Twice daily')
+    await user.click(within(form).getByRole('button', { name: '保存' }))
+    await waitFor(() =>
+      expect(ipcRequest).toHaveBeenCalledWith('ai.agent.task.update', {
+        agentId: 'agent-1',
+        taskId: 't1',
+        patch: { name: 'Twice daily' }
       })
     )
   })

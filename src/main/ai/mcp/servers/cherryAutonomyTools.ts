@@ -84,7 +84,7 @@ import type { ScheduledTaskEntity } from '@shared/data/api/schemas/agents'
 import type { AgentSessionEntity } from '@shared/data/api/schemas/agentSessions'
 import { AgentTaskRunStatusSchema } from '@shared/data/api/schemas/agentTaskRuns'
 import { AGENT_WORKSPACE_TYPE, type AgentSessionWorkspaceSource } from '@shared/data/api/schemas/agentWorkspaces'
-import { JOB_ERROR_CODES, type TimeTrigger } from '@shared/data/api/schemas/jobs'
+import { CronExpressionsSchema, JOB_ERROR_CODES, type TimeTrigger } from '@shared/data/api/schemas/jobs'
 import { ChannelConfigSchema } from '@shared/data/types/channel'
 import { McpTaskStatusSchema } from '@shared/types/mcpTasks'
 
@@ -142,11 +142,14 @@ const CronInputSchema = z.object({
     .optional()
     .describe('Name of the job (required for add). Names are unique across all Agents, including disabled jobs.'),
   message: z.string().min(1).optional().describe('The prompt/instruction to execute on schedule (required for add)'),
-  cron: z
-    .string()
-    .min(1)
-    .optional()
-    .describe("Cron expression, e.g. '0 9 * * 1-5' for weekdays at 9am (use cron OR every, not both)"),
+  // Advertised as a list only (no string/array union, which some providers reject);
+  // preprocess still accepts the single expression older callers send.
+  cron: z.preprocess(
+    (value) => (typeof value === 'string' ? [value] : value),
+    CronExpressionsSchema.optional().describe(
+      "Cron expressions; the job runs whenever any matches, e.g. ['0 9 * * *', '30 18 * * *'] for 9:00 and 18:30 daily. On update, replaces all of the job's expressions (use cron OR every, not both)"
+    )
+  ),
   every: z
     .string()
     .min(1)
@@ -973,7 +976,7 @@ function saveJob(ctx: AutonomyToolsContext, args: CronInput, action: 'add' | 'up
   const {
     name,
     message,
-    cron: cronExpr,
+    cron: cronExprs,
     every,
     at,
     timeout_minutes: timeoutMinutes,
@@ -989,14 +992,14 @@ function saveJob(ctx: AutonomyToolsContext, args: CronInput, action: 'add' | 'up
   if (action === 'add' && !message) throw new Error("'message' is required for add")
 
   // Determine trigger shape (cron expression / interval ms / one-shot timestamp)
-  const scheduleCount = [cronExpr, every, at].filter(Boolean).length
+  const scheduleCount = [cronExprs, every, at].filter(Boolean).length
   if (action === 'add' && scheduleCount === 0) throw new Error("One of 'cron', 'every', or 'at' is required")
   if (scheduleCount > 1) throw new Error("Use only one of 'cron', 'every', or 'at'")
 
   let trigger: TimeTrigger | undefined
 
-  if (cronExpr) {
-    trigger = { kind: 'cron', expr: cronExpr }
+  if (cronExprs) {
+    trigger = { kind: 'cron', exprs: cronExprs }
   } else if (every) {
     trigger = { kind: 'interval', ms: parseDurationToMs(every) }
   } else if (at) {

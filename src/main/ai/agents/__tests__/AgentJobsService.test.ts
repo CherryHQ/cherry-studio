@@ -357,7 +357,7 @@ describe('AgentJobsService', () => {
     try {
       const tasks = [
         service.createTask(AGENT_ID, form),
-        service.createTask(AGENT_ID, { ...form, name: 'cron', trigger: { kind: 'cron', expr: '* * * * *' } }),
+        service.createTask(AGENT_ID, { ...form, name: 'cron', trigger: { kind: 'cron', exprs: ['* * * * *'] } }),
         service.createTask(AGENT_ID, { ...form, name: 'future', trigger: { kind: 'once', at: Date.now() + 3_600_000 } })
       ]
       await lifecycle.archiveAgent(AGENT_ID, { archiveSessions: true })
@@ -547,7 +547,7 @@ describe('AgentJobsService', () => {
       expect(() =>
         service.createTask(AGENT_ID, {
           ...form,
-          trigger: { kind: 'cron', expr: 'not a cron' },
+          trigger: { kind: 'cron', exprs: ['not a cron'] },
           channelIds: [CHANNEL_ID]
         })
       ).toThrow(JOB_ERROR_CODES.SCHEDULE_TRIGGER_INVALID)
@@ -562,7 +562,7 @@ describe('AgentJobsService', () => {
       expect(() =>
         service.createTask(AGENT_ID, {
           ...form,
-          trigger: { kind: 'cron', expr: '0 0 31 2 *' },
+          trigger: { kind: 'cron', exprs: ['0 0 31 2 *'] },
           channelIds: [CHANNEL_ID]
         })
       ).toThrow(JOB_ERROR_CODES.SCHEDULE_TRIGGER_INVALID)
@@ -675,7 +675,9 @@ describe('AgentJobsService', () => {
       const originalEntry = getIntervalEntry(task.id)
 
       expect(() =>
-        service.updateTask(AGENT_ID, task.id, { trigger: { kind: 'cron', expr: '0 0 * * *', timezone: 'Not/AZone' } })
+        service.updateTask(AGENT_ID, task.id, {
+          trigger: { kind: 'cron', exprs: ['0 0 * * *'], timezone: 'Not/AZone' }
+        })
       ).toThrow(JOB_ERROR_CODES.SCHEDULE_TRIGGER_INVALID)
 
       expect(jobScheduleService.getById(task.id)?.trigger).toEqual(intervalTrigger)
