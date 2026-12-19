@@ -46,6 +46,12 @@ describe('renderer i18n lazy init', () => {
     expect(i18n.t('common.copy')).toBe('Copia')
   })
 
+  it('uses natural Japanese wording for the copy source code tooltip', async () => {
+    await i18n.changeLanguage('ja-JP')
+
+    expect(i18n.t('code_block.copy.source')).toBe('ソースコードをコピー')
+  })
+
   it('offers Korean and loads Korean text when selected', async () => {
     expect(appLanguageOptions.find((option) => option.value === 'ko-KR')?.label).toBe('한국어')
     expect(isAppLanguage('ko-KR')).toBe(true)
