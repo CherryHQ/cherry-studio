@@ -12,6 +12,8 @@ import { type AgentTaskRunOutcome, agentTaskRunService as runs } from '@data/ser
 import { isCircuitBreakerPaused } from '@data/services/AgentTaskService'
 import { assistantPublicationService as publications } from '@data/services/AssistantPublicationService'
 import { jobScheduleService as schedules } from '@data/services/JobScheduleService'
+import { claimMissingResponses, publishToUser } from '@main/ai/agentSession/coordinatorPublication'
+import { coordinatorInputRef, type TrustedTurn } from '@main/ai/agentSession/paAccess'
 import type { PaPlan } from '@shared/data/api/schemas/paSchedules'
 import type { CherryMessagePart } from '@shared/data/types/message'
 
@@ -30,6 +32,7 @@ type Result = 'completed' | 'failed' | 'cancelled'
 
 describe('managed schedule settlement', () => {
   const dbh = setupTestDatabase()
+  let origin: TrustedTurn
   let plan: PaPlan
   let taskId: string
   let sequence = 0
@@ -39,7 +42,7 @@ describe('managed schedule settlement', () => {
     vi.mocked(verifyPaPlanTx).mockReturnValue(true)
     vi.mocked(completePaObservationTx).mockReturnValue(null)
     const owner = seedCoordinatorTurn(dbh.db)
-    owner.next('origin', 'Tell me when the report changes')
+    origin = owner.next('origin', 'Tell me when the report changes')
     plan = {
       revision: 1,
       operationKey: 'save',
@@ -385,7 +388,8 @@ describe('managed schedule settlement', () => {
     expect(completePaObservationTx).toHaveBeenCalledTimes(1)
   })
 
-  it('publishes a pure reminder once without a claimed native turn', () => {
+  it('publishes a pure reminder once without answering its still active user request', async () => {
+    publications.recordInputTx(dbh.db, origin.sessionId, origin.sourceRef)
     updatePlan({
       execution: 'remind',
       delivery: 'always',
@@ -414,5 +418,13 @@ describe('managed schedule settlement', () => {
     expect(flushScheduledPublications(plan.reportSessionId)).toBe(true)
     expect(flushScheduledPublications(plan.reportSessionId)).toBe(false)
     expect(notices()).toMatchObject([{ text: plan.instruction }])
+    expect(publications.conversation().entries).toMatchObject([
+      { kind: 'input', state: 'processing' },
+      { kind: 'notice', text: plan.instruction }
+    ])
+    expect(claimMissingResponses([origin])).toEqual([coordinatorInputRef(origin.sessionId, origin.sourceRef)])
+    expect(claimMissingResponses([origin])).toEqual([])
+    await publishToUser(origin, { kind: 'notice', message: 'The reminder has been set.' })
+    expect(publications.conversation().entries[0]).not.toHaveProperty('state')
   })
 })

@@ -75,10 +75,12 @@ async function launch() {
   }
 }
 
-async function configure(page: Page, model: PersonalAssistantModel) {
+type WorkerPermission = 'default' | 'acceptEdits'
+
+async function configure(page: Page, model: PersonalAssistantModel, workerPermission: WorkerPermission) {
   const fixtureProviderId = 'pa-smoke-loopback'
   const statuses = await page.evaluate(
-    async ({ providerId, id, modelId, baseUrl, privacy }) => {
+    async ({ providerId, id, modelId, baseUrl, privacy, workerPermission }) => {
       await window.api.preference.setMultiple({
         'app.privacy.policy_version': privacy,
         'app.onboarding.provider_setup.status': 'skipped',
@@ -124,7 +126,7 @@ async function configure(page: Page, model: PersonalAssistantModel) {
           id: 'pa-worker-model',
           method: 'PATCH',
           path: `/agents/${agent.id}`,
-          body: { model: id, configuration: { permission_mode: 'acceptEdits' } }
+          body: { model: id, configuration: { permission_mode: workerPermission } }
         }))
       if (models.status === 201) await window.api.preference.set('chat.default_model_id', id)
       return [created.status, enabled.status, models.status, agents.status, updated?.status]
@@ -134,7 +136,8 @@ async function configure(page: Page, model: PersonalAssistantModel) {
       id: createUniqueModelId(fixtureProviderId, model.modelId),
       modelId: model.modelId,
       baseUrl: model.baseUrl,
-      privacy: LATEST_PRIVACY_POLICY_VERSION
+      privacy: LATEST_PRIVACY_POLICY_VERSION,
+      workerPermission
     }
   )
   expect(statuses, 'The scratch PA and Cherry Assistant must use the local provider').toEqual([201, 200, 201, 200, 200])
@@ -142,6 +145,7 @@ async function configure(page: Page, model: PersonalAssistantModel) {
 }
 
 const test = smoke.extend<{
+  workerPermission: WorkerPermission
   desktop: {
     first: Awaited<ReturnType<typeof launch>>
     model: PersonalAssistantModel
@@ -151,8 +155,8 @@ const test = smoke.extend<{
     record: (step: string) => void
   }
 }>({
-  // oxlint-disable-next-line eslint/no-empty-pattern -- Playwright requires a destructured fixture argument.
-  desktop: async ({}, provide, testInfo) => {
+  workerPermission: ['acceptEdits', { option: true }],
+  desktop: async ({ workerPermission }, provide, testInfo) => {
     const model = await startPersonalAssistantModel()
     const steps: string[] = []
     const record = (step: string) => steps.push(step)
@@ -161,7 +165,7 @@ const test = smoke.extend<{
     try {
       const first = await launch()
       running = first.app
-      await configure(first.page, model)
+      await configure(first.page, model, workerPermission)
       record('Isolated desktop and loopback models configured')
       await provide({
         first,
@@ -470,21 +474,13 @@ async function assign(page: Page, model: PersonalAssistantModel, prompt: string,
     const wrong = options.work.find((work) => work.title === title && work.ref !== args.work)
     if (!wrong) throw new Error('Expected an independent work item with the same title')
     const denied = model.call(next, 'attempt wrong same-title revision', paTools.dispatch, { ...args, work: wrong.ref })
-    await expect(approval.getByText(/action couldn.t be verified/i)).toBeVisible({ timeout })
-    await expect(approval.getByRole('button', { name: 'Approve', exact: true })).toHaveCount(0)
-    await approval.getByRole('button', { name: 'Deny', exact: true }).click()
-    next = await model.follow('wrong same-title revision denied', denied)
-    expect(toolText(next, denied)).toMatch(/denied|declined|rejected/i)
+    next = await model.follow('wrong same-title revision rejected', denied)
+    expect(toolText(next, denied)).toMatch(/list_work|could not be verified/i)
+    await expect(approval).toHaveCount(0)
   }
   const id = model.call(next, 'dispatch selected work', paTools.dispatch, args)
-  if (file) {
-    const files = approval.getByRole('list', { name: 'Attachments' })
-    await expect(files.getByRole('listitem')).toHaveCount(1, { timeout })
-    await expect(files.getByText(file, { exact: true })).toBeVisible()
-    if (options.materials.length > 1) await expect(files).toContainText('#1')
-  }
-  await approval.getByRole('button', { name: 'Approve', exact: true }).click({ timeout })
-  const accepted = await model.follow('approved dispatch result', id)
+  const accepted = await model.follow('accepted dispatch result', id)
+  await expect(approval).toHaveCount(0)
   const receipt = toolJson(accepted, id, acceptedShape)
   if (revise) {
     const replay = await callTool(model, accepted, 'retrieve previously accepted revision', paTools.dispatch, args)

@@ -95,15 +95,18 @@ describe('PA schedule contracts', () => {
     runtimeDriverRegistry.clearForTest()
   })
 
-  it('creates from the original interactive PA wording and returns the saved scoped card', async () => {
-    const origin = seedCoordinatorTurn(fixture.db).next('schedule-request', instruction)
+  it('persists a rephrased reminder once for a live interactive PA request', async () => {
+    const origin = seedCoordinatorTurn(fixture.db).next('schedule-request', '上海时间每周五早上九点提醒我提交周报。')
     await expect(create({ ...origin }, input)).resolves.toMatchObject({ isError: true })
-    await expect(create(origin, { ...input, instruction: 'Invent another task' })).resolves.toMatchObject({
+    await expect(create(origin, { ...input, instruction: '   ' })).resolves.toMatchObject({
       isError: true
     })
     expect(listPaPlans()).toEqual([])
     await expect(create(origin, input)).resolves.not.toHaveProperty('isError')
     await expect(create(origin, input)).resolves.not.toHaveProperty('isError')
+    await expect(create(origin, { ...input, instruction: 'Send the report.' })).resolves.toMatchObject({
+      isError: true
+    })
     await expect(paScheduleHandlers['/pa/schedules'].GET({})).resolves.toMatchObject([
       {
         owner: 'global',
@@ -121,6 +124,27 @@ describe('PA schedule contracts', () => {
     const workspace = agentWorkspaceService.findOrCreateByPath('/tmp/pa-contract-fixture')
     personalAssistantService.enableProject({ workspaceId: workspace.id })
     await expect(paScheduleHandlers['/pa/schedules'].GET({ query: { workspaceId: workspace.id } })).resolves.toEqual([])
+  })
+
+  it('saves the coordinator’s executable condition without a verbatim quote', async () => {
+    const origin = seedCoordinatorTurn(fixture.db).next('conditional-request', '每周五九点看周报，风险变高了再通知我。')
+    const plan = {
+      ...input,
+      execution: 'coordinate',
+      instruction: '检查本周的项目周报。',
+      delivery: 'conditional',
+      condition: '仅在风险较上次上升时通知。'
+    }
+    await expect(create(origin, { ...plan, condition: ' ' })).resolves.toMatchObject({ isError: true })
+    expect(listPaPlans()).toEqual([])
+    await expect(create(origin, plan)).resolves.not.toHaveProperty('isError')
+    const [saved] = listPaPlans()
+    expect(readPaPlan(jobScheduleService.getById(saved.id)!.metadata)).toMatchObject({
+      instruction: plan.instruction,
+      delivery: 'conditional',
+      condition: plan.condition,
+      originSourceRef: origin.sourceRef
+    })
   })
 
   it('requires a live window, changes only timing, and acknowledges the original run across later revision', async () => {
@@ -218,11 +242,7 @@ describe('PA schedule contracts', () => {
       createTool.execute(turn, { ...input, instruction: 'Pause the report reminder.' }, signal)
     ).resolves.toMatchObject({ isError: true })
     await expect(
-      changeTool.execute(
-        turn,
-        { action: 'pause', plan: ref, expectedRevision: plan.revision, quote: 'Pause the report reminder.' },
-        signal
-      )
+      changeTool.execute(turn, { action: 'pause', plan: ref, expectedRevision: plan.revision }, signal)
     ).resolves.toMatchObject({ isError: true })
     await expect(
       invokeChange({ action: 'pause', id: plan.id, expectedRevision: plan.revision }, { senderId: 'gone' })
@@ -261,7 +281,7 @@ describe('PA schedule contracts', () => {
       create(origin, { ...projectInput, target: { kind: 'coordinator', project: project.ref } })
     ).resolves.toMatchObject({ isError: true })
 
-    await expect(create(origin, { ...projectInput, instruction: 'Invent another task' })).resolves.toMatchObject({
+    await expect(create(origin, { ...projectInput, attachments: ['f1'] })).resolves.toMatchObject({
       isError: true
     })
     expect(personalAssistantService.resolveProject(workspace.id).binding).toBe('unbound')
@@ -276,7 +296,7 @@ describe('PA schedule contracts', () => {
     expect(listPaPlans(workspace.id)).toHaveLength(1)
   })
 
-  it('requires fixed project targets to already exist and checks the model change against the current wording', async () => {
+  it('requires an existing fixed target and a current plan reference and revision for changes', async () => {
     const workspace = agentWorkspaceService.findOrCreateByPath('/tmp/pa-contract-fixed-target')
     personalAssistantService.enableProject({ workspaceId: workspace.id })
     const host = seedCoordinatorTurn(fixture.db)
@@ -295,13 +315,11 @@ describe('PA schedule contracts', () => {
     const [{ ref, revision }] = JSON.parse(listed.output)
     const change = scheduleTool('change_schedule_plan')
     const args = { action: 'pause', plan: ref, expectedRevision: revision }
-    await expect(
-      change.execute(turn, { ...args, quote: 'Resume the report reminder.' }, signal)
-    ).resolves.toMatchObject({
+    await expect(change.execute(turn, { ...args, expectedRevision: revision + 1 }, signal)).resolves.toMatchObject({
       isError: true
     })
     expect(listPaPlans()).toMatchObject([{ state: 'active' }])
-    const result = await change.execute(turn, { ...args, quote: 'Pause the report reminder.' }, signal)
+    const result = await change.execute(turn, args, signal)
     expect(JSON.parse(result.output)).toMatchObject({ state: 'paused' })
   })
 
@@ -495,8 +513,7 @@ describe('PA schedule contracts', () => {
       assistantPublicationService.recordInputTx(fixture.db, origin.sessionId, origin.sourceRef, undefined, workspaceId)
       await expect(create(origin, { ...input, owner: 'project' })).resolves.not.toHaveProperty('isError')
     }
-    const quote = 'Pause the reminder for ' + projects[0].name
-    const turn = host.next('identify-reminder', quote)
+    const turn = host.next('identify-reminder', 'Pause the reminder for ' + projects[0].name)
     const list = await scheduleTool('list_schedule_plans').execute(turn, {}, signal)
     const plans: { projectName: string; project: string; ref: string; revision: number }[] = JSON.parse(list.output)
     expect(plans).toHaveLength(2)
@@ -511,7 +528,7 @@ describe('PA schedule contracts', () => {
     await expect(
       scheduleTool('change_schedule_plan').execute(
         turn,
-        { plan: selected.ref, expectedRevision: selected.revision, action: 'pause', quote },
+        { plan: selected.ref, expectedRevision: selected.revision, action: 'pause' },
         signal
       )
     ).resolves.not.toHaveProperty('isError')

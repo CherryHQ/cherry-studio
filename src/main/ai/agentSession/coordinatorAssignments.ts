@@ -6,7 +6,6 @@ import type { DbOrTx } from '@data/db/types'
 import { agentSessionMessageService as messages } from '@data/services/AgentSessionMessageService'
 import { agentWorkspaceService as workspaces } from '@data/services/AgentWorkspaceService'
 import { MAX_WORK_ITEMS, readAssignmentTx } from '@data/services/assistantAssignments'
-import { readMaterialSourcePartsTx } from '@data/services/assistantMaterials'
 import { assertProjectWorkAllowedTx, readProjectTx } from '@data/services/assistantProjects'
 import { assistantWorkService as works } from '@data/services/AssistantWorkService'
 import { personalAssistantService as pa } from '@data/services/PersonalAssistantService'
@@ -19,14 +18,7 @@ import {
 import { DataApiErrorFactory } from '@shared/data/api/errors'
 import type { PersonalAssistantApprovalPreview } from '@shared/ipc/schemas/ai'
 
-import {
-  assertSelectedWork,
-  digest,
-  directoryIdentity,
-  dispatchWork,
-  type WorkInput,
-  type WorkReceipt
-} from './coordinatorDispatch'
+import { assertSelectedWork, digest, directoryIdentity, type WorkInput } from './coordinatorDispatch'
 import { assertMaterialReader } from './coordinatorMaterialAccess'
 import { selectedProjectTx } from './coordinatorProjects'
 import { assertCoordinatorTurn, assertScheduledDispatchTx, type TrustedTurn } from './paAccess'
@@ -35,9 +27,10 @@ export { readJointWorkTx } from '@data/services/assistantAssignments'
 
 export type CoordinateProjectInput = Pick<
   WorkInput,
-  'message' | 'attachments' | 'source_excerpts' | 'title' | 'item' | 'group' | 'workRef' | 'expectedRevision'
+  'attachments' | 'title' | 'item' | 'group' | 'workRef' | 'expectedRevision'
 > & {
   project: string
+  message?: string
   acceptance: string
 }
 export type AssignmentReceipt = { assignmentRef: string; revision: number; deliveryId: string }
@@ -63,12 +56,12 @@ export function assertProjectActive(tx: DbOrTx, workspaceId: string, expectedRev
 function intent(origin: TrustedTurn, input: CoordinateProjectInput) {
   const { project, workRef, expectedRevision } = input
   const item = input.item ?? 1
-  const title = (input.title ?? input.message.slice(0, 140)).trim()
-  const message = input.message.trim()
+  const message = input.message?.trim()
   const acceptance = input.acceptance.trim()
+  const title = (input.title ?? (message ?? acceptance).slice(0, 140)).trim()
   if (
     !project ||
-    !message ||
+    message === '' ||
     !title ||
     title.length > 140 ||
     !acceptance ||
@@ -78,16 +71,11 @@ function intent(origin: TrustedTurn, input: CoordinateProjectInput) {
     (workRef === undefined) !== (expectedRevision === undefined)
   )
     conflict()
-  const selection = {
-    source_excerpts: [...new Set([...(input.source_excerpts?.length ? input.source_excerpts : [message]), acceptance])],
-    attachments: input.attachments
-  }
+  const selection = { message, acceptance, attachments: input.attachments }
   const fingerprint = digest([
     'coordinate_project',
     project,
-    message,
     title,
-    acceptance,
     workRef,
     expectedRevision,
     selection,
@@ -161,7 +149,7 @@ export function describeProjectAssignment(origin: TrustedTurn, input: Coordinate
     workTitle: entry.title,
     ...(prior && { revision: prior.revision, workRef: prior.workRef }),
     workingDirectory: workspace.path,
-    excerpts: material.excerpts,
+    instructions: material.instructions,
     attachments: material.attachments
   }
   return {
@@ -256,28 +244,4 @@ export async function coordinateProject(
     application.get('AgentSessionDeliveryService').kick(result.row.sessionId)
   }
   return receipt(result.row)
-}
-
-/** Only the newly authorized input goes to the explicit recipient. Never copy the previous thread. */
-export async function transferWork(
-  origin: TrustedTurn,
-  workRef: string,
-  expectedRevision: number,
-  targetSessionId: string
-): Promise<WorkReceipt> {
-  if (origin.scheduledRun) conflict()
-  assertAvailable(origin)
-  const tx = application.get('DbService').getDb()
-  const excerpts = readMaterialSourcePartsTx(tx, origin).flatMap((part) =>
-    part.type === 'text' && part.text.trim() ? [part.text.trim()] : []
-  )
-  if (!excerpts.length) conflict()
-  return dispatchWork(origin, {
-    workRef,
-    expectedRevision,
-    target_session_id: targetSessionId,
-    message: excerpts[0],
-    source_excerpts: excerpts,
-    transfer: true
-  })
 }

@@ -1,4 +1,4 @@
-import { and, eq, isNull } from 'drizzle-orm'
+import { and, desc, eq, inArray, isNull, lt } from 'drizzle-orm'
 
 import { agentSessionTable } from '@data/db/schemas/agentSession'
 import {
@@ -10,13 +10,18 @@ import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
 import { agentWorkspaceEnvironmentTable as environments } from '@data/db/schemas/agentWorkspaceEnvironment'
 import { fileEntryTable } from '@data/db/schemas/file'
 import { agentSessionMessageFileRefTable as refs } from '@data/db/schemas/fileRelations'
-import type { AssistantWorkspaceFile, AssistantWorkRow } from '@data/db/schemas/personalAssistant'
+import {
+  type AssistantWorkspaceFile,
+  type AssistantWorkRow,
+  assistantWorkTable as works
+} from '@data/db/schemas/personalAssistant'
 import type { DbOrTx } from '@data/db/types'
 import { DataApiErrorFactory, ErrorCode, isDataApiError } from '@shared/data/api/errors'
 import type { CherryMessagePart, FileUIPart } from '@shared/data/types/message'
 import { readCherryMeta, withCherryMeta } from '@shared/data/types/uiParts'
 import { AbsoluteFilePathSchema, type AbsoluteFilePath } from '@shared/types/file'
 
+import { agentSessionPathIds } from './agentSessionMessageTree'
 import { readAssignmentTx } from './assistantAssignments'
 import { assistantWorkService } from './AssistantWorkService'
 import { personalAssistantService } from './PersonalAssistantService'
@@ -57,14 +62,6 @@ export function readMaterialPartsTx(tx: DbOrTx, sessionId: string, messageId: st
     .orderBy(parts.seq)
     .all()
     .map(({ part }) => part)
-}
-
-/** A global title can include text that the user never shared with the project. */
-export function projectWorkTitleTx(tx: DbOrTx, work: AssistantWorkRow): string {
-  const fragments = readMaterialPartsTx(tx, work.sessionId, work.deliveryId).flatMap((part) =>
-    part.type === 'text' ? [part.text] : []
-  )
-  return fragments.some((text) => text.includes(work.title)) ? work.title : (fragments[0]?.trim().slice(0, 140) ?? '')
 }
 
 export function readMaterialSourcePartsTx(tx: DbOrTx, source: MaterialSourceIdentity): CherryMessagePart[] {
@@ -135,8 +132,8 @@ export function readCoordinatedMaterialDeliveryTx(tx: DbOrTx, sessionId: string,
   return delivery?.delivery?.coordinated ? delivery : undefined
 }
 
-export function verifyMaterialWorkTx(tx: DbOrTx, work: AssistantWorkRow): void {
-  const request = assistantWorkService.verifyTx(tx, work, work.ownerSessionId, work.sessionId)
+function verifyMaterialWorkRevisionTx(tx: DbOrTx, work: AssistantWorkRow, requireCurrent: boolean): void {
+  const request = assistantWorkService.verifyTx(tx, work, work.ownerSessionId, work.sessionId, requireCurrent)
   const binding = personalAssistantService.getCoordinatorBindingTx(tx, work.ownerSessionId)
   const parent = readAssignmentTx(tx, work.parentDeliveryId ?? work.deliveryId)
   const scheduled = personalAssistantService.assertScheduledWorkTx(tx, work)
@@ -153,6 +150,10 @@ export function verifyMaterialWorkTx(tx: DbOrTx, work: AssistantWorkRow): void {
     throw unavailableMaterial()
 }
 
+export function verifyMaterialWorkTx(tx: DbOrTx, work: AssistantWorkRow): void {
+  verifyMaterialWorkRevisionTx(tx, work, true)
+}
+
 export function authorizedMaterialWorkTx(tx: DbOrTx, requestId: string): AssistantWorkRow | undefined {
   const work = assistantWorkService.byDeliveryTx(tx, requestId)
   if (!work) return
@@ -163,6 +164,102 @@ export function authorizedMaterialWorkTx(tx: DbOrTx, requestId: string): Assista
     if (isUnavailableMaterial(error)) return
     throw error
   }
+}
+
+/** Only an unbroken chain of revisions delivered to this private worker can inherit uploaded materials. */
+export function historicalMaterialWorksTx(tx: DbOrTx, sessionId: string, deliveryId: string): AssistantWorkRow[] {
+  const current = assistantWorkService.byDeliveryTx(tx, deliveryId)
+  if (
+    !current ||
+    current.sessionId !== sessionId ||
+    current.revision === 1 ||
+    current.grantId ||
+    assistantWorkService.targetTx(tx, sessionId)?.purpose !== 'worker' ||
+    !assistantWorkService.isPublicTx(tx, current)
+  )
+    return []
+  if (
+    current.parentDeliveryId &&
+    (!authorizedMaterialWorkTx(tx, current.parentDeliveryId) ||
+      readAssignmentTx(tx, current.parentDeliveryId)?.outcome !== null)
+  )
+    return []
+
+  try {
+    verifyMaterialWorkTx(tx, current)
+    personalAssistantService.assertWorkDeliveryTx(tx, sessionId, deliveryId, 'delivering')
+  } catch (error) {
+    if (isDataApiError(error)) return []
+    throw error
+  }
+  const request = tx.select().from(messages).where(eq(messages.id, deliveryId)).get()
+  if (!request || !request.deliveryTurnRef || request.replyId !== request.deliveryTurnRef) return []
+  const revisions = tx
+    .select({ work: works, input: messages })
+    .from(works)
+    .innerJoin(messages, and(eq(messages.id, works.deliveryId), eq(messages.sessionId, works.sessionId)))
+    .where(
+      and(
+        eq(works.workRef, current.workRef),
+        lt(works.revision, current.revision),
+        inArray(works.deliveryId, agentSessionPathIds(sessionId, deliveryId, { stopAtContextBoundary: true })),
+        inArray(
+          works.sourceId,
+          agentSessionPathIds(current.ownerSessionId, current.sourceId, { stopAtContextBoundary: true })
+        )
+      )
+    )
+    .orderBy(desc(works.revision))
+    .all()
+  const authorized: AssistantWorkRow[] = []
+  let revision = current.revision
+  let input = request
+  for (const { work, input: previous } of revisions) {
+    if (
+      work.revision !== revision - 1 ||
+      work.ownerSessionId !== current.ownerSessionId ||
+      work.sessionId !== current.sessionId ||
+      work.agentId !== current.agentId ||
+      work.workspaceId !== current.workspaceId ||
+      work.environmentId !== current.environmentId ||
+      work.grantId !== current.grantId ||
+      work.parentDeliveryId !== current.parentDeliveryId ||
+      !assistantWorkService.isPublicTx(tx, work) ||
+      previous.status !== 'success' ||
+      previous.deliveryStatus !== 'consumed' ||
+      !previous.replyId ||
+      input.parentId !== previous.replyId ||
+      previous.delivery?.checkoutIdentity !== request.delivery?.checkoutIdentity ||
+      (previous.delivery?.outcome !== 'success' && previous.delivery?.outcome !== 'failed') ||
+      previous.delivery?.error?.code === 'CANCELLED' ||
+      previous.delivery?.delegation
+    )
+      break
+    const reply = tx
+      .select({ id: messages.id })
+      .from(messages)
+      .where(
+        and(
+          eq(messages.id, previous.replyId),
+          eq(messages.sessionId, sessionId),
+          eq(messages.parentId, work.deliveryId),
+          eq(messages.role, 'assistant'),
+          inArray(messages.status, ['success', 'error'])
+        )
+      )
+      .get()
+    if (!reply) break
+    try {
+      verifyMaterialWorkRevisionTx(tx, work, false)
+    } catch (error) {
+      if (isDataApiError(error)) break
+      throw error
+    }
+    authorized.push(work)
+    revision = work.revision
+    input = previous
+  }
+  return authorized
 }
 
 export function recordCoordinatorArtifactsTx(

@@ -24,7 +24,7 @@ export function readProjectBrief(origin: TrustedTurn, workspaceId: string) {
   assertCoordinatorTurn(origin)
   const tx = application.get('DbService').getDb()
   const selected = origin.scheduledRun
-    ? readScheduledCoordinateTx(tx, origin).plan.workspaceId
+    ? readScheduledCoordinateTx(tx, origin).dispatchWorkspaceId
     : selectedProjectTx(tx, origin)
   if (origin.scheduledRun && selected !== workspaceId) throw DataApiErrorFactory.notFound('Project')
   const scope = pa.resolveProject(workspaceId)

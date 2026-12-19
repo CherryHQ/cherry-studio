@@ -81,15 +81,15 @@ async function isAuthorizedOutsideWorkspace(context: CherryDocumentContext, requ
 async function resolveDocumentSource(
   context: CherryDocumentContext,
   sourcePath: string
-): Promise<{ source: FileAttachment; selectedPath?: string }> {
+): Promise<{ source: FileAttachment; selectedPath?: string; handle?: string }> {
   if (/^file_[a-f0-9]{16}$/.test(sourcePath) && liveCoordinatorDeliveryId(context.sessionId)) {
-    const attachments = await liveCoordinatedAttachments(context.sessionId)
+    const attachments = await liveCoordinatedAttachments(context.sessionId, { reference: sourcePath })
     const selected = attachments?.find(({ handle }) => handle === sourcePath)
     if (!selected) throw new Error('Attachment is unavailable')
     const selectedPath = application.get('FileManager').getPhysicalPath(selected.fileEntryId)
     const source = await readLiveCoordinatorMaterial(context.sessionId, selectedPath)
     if (!source) throw new Error('Attachment is unavailable')
-    return { source, selectedPath }
+    return { source, selectedPath, handle: selected.handle }
   }
   try {
     return { source: await resolveWorkspaceFile(context.workspacePath, sourcePath) }
@@ -105,8 +105,8 @@ async function resolveDocumentSource(
   }
 }
 
-async function assertDocumentMaterial(sessionId: string, selectedPath: string) {
-  const entries = await liveCoordinatedAttachments(sessionId)
+async function assertDocumentMaterial(sessionId: string, selectedPath: string, handle?: string) {
+  const entries = await liveCoordinatedAttachments(sessionId, handle ? { reference: handle } : undefined)
   const files = application.get('FileManager')
   if (!entries?.some(({ fileEntryId }) => files.getPhysicalPath(fileEntryId) === selectedPath))
     throw new Error('Attachment is unavailable')
@@ -195,12 +195,12 @@ export function registerDocumentTools(
       const scope = getLiveCoordinatorToolScope(context.sessionId)
       const coordinated = Boolean(scope || liveCoordinatorDeliveryId(context.sessionId))
       try {
-        const { source, selectedPath } = await resolveDocumentSource(context, sourcePath)
+        const { source, selectedPath, handle } = await resolveDocumentSource(context, sourcePath)
         signal.throwIfAborted()
 
         const assertCurrent = async () => {
           if (scope && !scope.isCurrent()) throw new Error('Attachment is unavailable')
-          if (selectedPath) await assertDocumentMaterial(context.sessionId, selectedPath)
+          if (selectedPath) await assertDocumentMaterial(context.sessionId, selectedPath, handle)
         }
         const writeOutput = async (markdownText: string, signal: AbortSignal) => {
           const markdown = markdownText.trim()

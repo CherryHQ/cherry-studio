@@ -2,14 +2,19 @@ import { ShieldCheck } from 'lucide-react'
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import useSWR from 'swr'
+import * as z from 'zod'
 
 import { Button } from '@cherrystudio/ui'
+import { projectToolCall } from '@renderer/components/chat/messages/tools/model/projectToolCall'
+import { ToolArgsTable } from '@renderer/components/chat/messages/tools/shared/ArgsTable'
 import {
+  PermissionPreview,
   PermissionRiskSummary,
   ShellCommandPreview
 } from '@renderer/components/composer/variants/PermissionRequestComposer'
 import { ipcApi, useIpcOn } from '@renderer/ipc'
 import { toast } from '@renderer/services/toast'
+import { getPermissionRiskEffects } from '@shared/ai/permissionRisk'
 import type { PersonalAssistantApprovalPreview } from '@shared/ipc/schemas/ai'
 
 const shellScopeKeys = {
@@ -31,11 +36,12 @@ const workScopeKeys = {
 } as const
 
 type PreviewProps = {
+  approvalId: string
   preview: PersonalAssistantApprovalPreview
   onPreviewWork: (workRef: string) => void
 }
 
-function Preview({ preview, onPreviewWork }: PreviewProps) {
+function Preview({ approvalId, preview, onPreviewWork }: PreviewProps) {
   const { t } = useTranslation()
   if (preview.kind === 'preview-unavailable') return <p>{t('personal_assistant.approval.preview_unavailable')}</p>
   if (preview.kind === 'shell')
@@ -51,6 +57,35 @@ function Preview({ preview, onPreviewWork }: PreviewProps) {
         <PermissionRiskSummary effects={preview.risks} />
       </>
     )
+  if (preview.kind === 'tool') {
+    const canonical = z.json().safeParse(preview.canonicalTool)
+    const toolCall =
+      canonical.success &&
+      projectToolCall({
+        type: 'dynamic-tool',
+        toolName: preview.toolName,
+        toolCallId: approvalId,
+        input: preview.input,
+        state: 'input-available',
+        providerExecuted: true,
+        callProviderMetadata: { cherry: { canonicalTool: canonical.data } }
+      })
+    return (
+      <>
+        <p className="break-all font-mono text-xs">{preview.toolName}</p>
+        <PermissionRiskSummary
+          effects={getPermissionRiskEffects(toolCall ? toolCall.identity.displayName : preview.toolName, preview.input)}
+        />
+        <div className="rounded-lg bg-muted">
+          {toolCall ? (
+            <PermissionPreview toolCall={toolCall} showOriginalInput />
+          ) : (
+            <ToolArgsTable args={preview.input} title={t('message.tools.sections.input')} />
+          )}
+        </div>
+      </>
+    )
+  }
   const { workRef } = preview
   return (
     <>
@@ -82,9 +117,9 @@ function Preview({ preview, onPreviewWork }: PreviewProps) {
         </Button>
       ) : null}
       {preview.workingDirectory ? <p className="font-mono text-xs break-all">{preview.workingDirectory}</p> : null}
-      {preview.excerpts.length ? (
+      {preview.instructions.length ? (
         <div className="border-l-2 pl-3">
-          {preview.excerpts.map((text, index) => (
+          {preview.instructions.map((text, index) => (
             <p className="whitespace-pre-wrap [overflow-wrap:anywhere]" dir="auto" key={index}>
               {text}
             </p>
@@ -152,7 +187,7 @@ export function PersonalAssistantApprovals({
   if (!data?.length) return null
   return (
     <div className="mx-auto mb-3 flex max-h-[40vh] w-full max-w-3xl flex-col gap-2 overflow-y-auto p-1">
-      {data.map(({ approvalId, preview }) => (
+      {data.map(({ approvalId, preview, source }) => (
         <section
           key={approvalId}
           data-ui="personal-assistant.approval"
@@ -162,8 +197,16 @@ export function PersonalAssistantApprovals({
             <ShieldCheck aria-hidden size={16} className="text-muted-foreground" />
             {t('personal_assistant.approval.title')}
           </h3>
+          {source ? (
+            <p className="mb-1.5 flex flex-wrap items-baseline gap-x-1.5 break-all text-xs text-muted-foreground">
+              <span>{t('agent.toolPermission.source')}</span>
+              <span className="text-foreground">{source.agentName}</span>
+              <span aria-hidden="true">·</span>
+              <span>{source.workTitle}</span>
+            </p>
+          ) : null}
           <div className="max-h-40 space-y-1.5 overflow-auto p-0.5">
-            <Preview preview={preview} onPreviewWork={onPreviewWork} />
+            <Preview approvalId={approvalId} preview={preview} onPreviewWork={onPreviewWork} />
           </div>
           <div className="mt-3 flex justify-end gap-2">
             <Button variant="outline" disabled={!!pending} onClick={() => void respond(approvalId, false)}>

@@ -24,7 +24,8 @@ import { reconcileAssignments } from '../coordinatorAssignmentRecovery'
 import { coordinateProject } from '../coordinatorAssignments'
 import { cancelWork, dispatchWork, listWorkTargets, type WorkReceipt } from '../coordinatorDispatch'
 import { claimMissingResponses, publishToUser } from '../coordinatorPublication'
-import { coordinatorInputRef, createTrustedTurn, readCoordinatorFacts } from '../paAccess'
+import { replyToParent } from '../coordinatorReply'
+import { coordinatorInputRef, createTrustedTurn, readCoordinatorFacts, type TrustedTurn } from '../paAccess'
 
 describe('Personal Assistant public conversation', () => {
   const dbh = setupTestDatabase()
@@ -158,7 +159,30 @@ describe('Personal Assistant public conversation', () => {
     expect(JSON.stringify(publications.conversation())).not.toContain('secret')
     expect(publications.conversation().entries[0]).not.toHaveProperty('state')
   })
-  it('reports a blocked project assignment after its one review in the card and list_work', async () => {
+  async function listWork(origin: TrustedTurn) {
+    const tool = createCoordinatorTools().find(({ name }) => name === 'list_work')!
+    const result = await tool.execute(origin, {}, new AbortController().signal)
+    return JSON.parse(result.output).work
+  }
+  function settle(turn: TrustedTurn) {
+    dbh.db.update(messageTable).set({ status: 'success' }).where(eq(messageTable.id, turn.turnRef)).run()
+    messages.finalizeSessionDelivery({
+      requestSessionId: turn.sessionId,
+      requestMessageId: turn.sourceRef,
+      assistantMessageId: turn.turnRef,
+      outcome: 'success'
+    })
+  }
+  it('keeps verified success and flags an unanswered receipt for review in list_work', async () => {
+    const work = await dispatchWork(input('start'), { message: 'Create report' })
+    settle(host.receive(finish(work).id))
+    const followUp = input('follow-up', 'Is the report ready?')
+    expect(publications.work(work.workRef)).toMatchObject({ status: 'completed', blocker: 'needs_review' })
+    expect(await listWork(followUp)).toMatchObject([
+      { status: 'consumed', outcome: 'success', blocker: 'needs_review' }
+    ])
+  })
+  async function startAssignment() {
     const original = vi.mocked(application.getPath).getMockImplementation()!
     vi.spyOn(application, 'getPath').mockImplementation((key, file) =>
       key === 'feature.agents.builtin' ? path.resolve('resources/builtin-agents', file ?? '') : original(key, file)
@@ -171,31 +195,38 @@ describe('Personal Assistant public conversation', () => {
       message: 'Check the release notes.',
       acceptance: 'Confirm which changes are ready to ship.'
     })
-    const projectHost = seedCoordinatorTurn(dbh.db, project)
-    function settle(id: string) {
-      const turn = projectHost.receive(id)
-      dbh.db.update(messageTable).set({ status: 'success' }).where(eq(messageTable.id, turn.turnRef)).run()
-      messages.finalizeSessionDelivery({
-        requestSessionId: turn.sessionId,
-        requestMessageId: turn.sourceRef,
-        assistantMessageId: turn.turnRef,
-        outcome: 'success'
-      })
-    }
-    settle(deliveryId)
+    return { origin, assignmentRef, deliveryId, projectHost: seedCoordinatorTurn(dbh.db, project) }
+  }
+  it('reports a blocked project assignment after its one review in the card and list_work', async () => {
+    const { origin, assignmentRef, deliveryId, projectHost } = await startAssignment()
+    settle(projectHost.receive(deliveryId))
     expect(messages.getSessionMessage(projectHost.sessionId, deliveryId).delivery?.status).toBe('consumed')
     expect(publications.work(assignmentRef)).toMatchObject({ status: 'running' })
     await reconcileAssignments()
     const review = readAssignmentTx(dbh.db, deliveryId)?.reviewDeliveryId
     if (!review) throw new Error('Expected the assignment to receive one review')
-    settle(review)
+    settle(projectHost.receive(review))
     await reconcileAssignments()
     expect(publications.work(assignmentRef)).toMatchObject({ status: 'blocked', blocker: 'needs_review' })
-    const tool = createCoordinatorTools().find(({ name }) => name === 'list_work')!
-    const result = await tool.execute(origin, {}, new AbortController().signal)
-    expect(JSON.parse(result.output).work).toMatchObject([
-      { status: 'blocked', blocker: 'needs_review', outcome: null }
-    ])
+    expect(await listWork(origin)).toMatchObject([{ status: 'blocked', blocker: 'needs_review', outcome: null }])
+  })
+  it('keeps a partial project report visible when the assignment needs review', async () => {
+    const { origin, deliveryId, projectHost } = await startAssignment()
+    await replyToParent(projectHost.receive(deliveryId), {
+      message: 'Only some changes are ready.',
+      final: true,
+      outcome: 'partial'
+    })
+    expect(await listWork(origin)).toMatchObject([{ status: 'blocked', blocker: 'needs_review', outcome: 'partial' }])
+  })
+  it('withdraws project success from list_work when its final receipt is no longer verifiable', async () => {
+    const { origin, assignmentRef, deliveryId, projectHost } = await startAssignment()
+    const report = await replyToParent(projectHost.receive(deliveryId), {
+      message: 'Ready.',
+      final: true,
+      outcome: 'success'
+    })
+    await checkReceipt(origin, assignmentRef, report.deliveryId)
   })
   it('uses a selected card only for its current revision and disallows silent redirection', async () => {
     const work = await dispatchWork(input('one'), { message: 'Write a report' })
@@ -243,30 +274,39 @@ describe('Personal Assistant public conversation', () => {
     expect(publications.work(second.workRef).status).toBe('accepted')
     await cancelWork(edit, first.deliveryId)
     expect(publications.work(first.workRef).status).toBe('cancelled')
+    expect(await listWork(edit)).toContainEqual(expect.objectContaining({ status: 'failed', outcome: 'interrupted' }))
   })
   it.each([
     ['APPROVAL_EXPIRED', 'approval'],
+    ['POST_APPROVAL_WRITE_FAILED', 'execution_failed'],
     ['EXECUTION_FAILED', 'execution_failed'],
     ['EXTERNAL_OUTCOME_UNKNOWN', 'needs_review']
   ])('reports %s without disclosing the internal error', async (code, blocker) => {
-    const work = await dispatchWork(input('start'), { message: 'Create report' })
+    const origin = input('start')
+    const work = await dispatchWork(origin, { message: 'Create report' })
     messages.failSessionDelivery(messages.getSessionMessage(work.sessionId, work.deliveryId), {
       code,
       message: 'secret internal error'
     })
     const card = publications.work(work.workRef)
-    expect(card).toMatchObject({
-      status: code === 'EXTERNAL_OUTCOME_UNKNOWN' ? 'blocked' : 'failed',
-      blocker,
-      artifacts: []
-    })
-    expect(JSON.stringify(card)).not.toContain('secret')
+    const listed = await listWork(origin)
+    const status = code === 'EXTERNAL_OUTCOME_UNKNOWN' ? 'blocked' : 'failed'
+    expect(card).toMatchObject({ status, blocker, artifacts: [] })
+    expect(listed).toMatchObject([{ status, blocker, outcome: status === 'blocked' ? null : 'failed' }])
+    expect(JSON.stringify([card, listed])).not.toContain('secret')
   })
-  it('requires a verified receipt before presenting completion', async () => {
-    const work = await dispatchWork(input('start'), { message: 'Create report' })
-    const result = finish(work)
-    dbh.db.update(messageTable).set({ deliveryInReplyTo: null }).where(eq(messageTable.id, result.id)).run()
-    expect(publications.work(work.workRef)).toMatchObject({ status: 'blocked', blocker: 'needs_review', artifacts: [] })
+  async function checkReceipt(origin: TrustedTurn, workRef: string, receiptId: string) {
+    expect(publications.work(workRef)).toMatchObject({ status: 'completed' })
+    expect(await listWork(origin)).toMatchObject([{ status: 'consumed', outcome: 'success' }])
+
+    dbh.db.update(messageTable).set({ deliveryInReplyTo: null }).where(eq(messageTable.id, receiptId)).run()
+    expect(publications.work(workRef)).toMatchObject({ status: 'blocked', blocker: 'needs_review', artifacts: [] })
+    expect(await listWork(origin)).toMatchObject([{ status: 'blocked', blocker: 'needs_review', outcome: null }])
+  }
+  it('requires a verified receipt before reporting completion in the card and list_work', async () => {
+    const origin = input('start')
+    const work = await dispatchWork(origin, { message: 'Create report' })
+    await checkReceipt(origin, work.workRef, finish(work).id)
   })
   it('shows a durable blocker on lost linked permission and leaves the ordinary entry usable', async () => {
     const linked = sessions.create({ agentId: 'assistant', name: 'My original chat', workspace: { type: 'system' } })
@@ -275,10 +315,12 @@ describe('Personal Assistant public conversation', () => {
       message: { role: 'user', status: 'success', data: { parts: [{ type: 'text', text: 'existing' }] } }
     })
     pa.setLinkedSession(linked.id, true)
-    const work = await dispatchWork(input('link'), { message: 'Write a report', target_session_id: linked.id })
+    const origin = input('link')
+    const work = await dispatchWork(origin, { message: 'Write a report', target_session_id: linked.id })
     pa.setLinkedSession(linked.id, false)
     expect(publications.destination(linked.id)).toEqual({ kind: 'ordinary' })
     expect(publications.work(work.workRef)).toMatchObject({ status: 'blocked', blocker: 'unavailable', artifacts: [] })
+    expect(await listWork(origin)).toEqual([])
     expect(() => publications.work('never-granted')).toThrow()
   })
 })

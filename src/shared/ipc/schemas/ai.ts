@@ -2,6 +2,7 @@ import type { EmbeddingModelUsage, LanguageModelUsage, ModelMessage } from 'ai'
 import * as z from 'zod'
 
 import type { RuntimeAccountResult, SubscriptionUsageResult } from '@cherrystudio/agent-runtime'
+import { CanonicalToolCallSchema } from '@cherrystudio/agent-runtime/tools'
 import { imageParamsSchema } from '@cherrystudio/provider-registry'
 import type { AgentAttachmentSelection } from '@cherrystudio/remote-protocol/agent'
 import { AgentConfigChangePreviewSchema } from '@shared/ai/agentConfigToolOutput'
@@ -282,12 +283,25 @@ const personalAssistantApprovalPreviewSchema = z.discriminatedUnion('kind', [
     conversationName: z.string().optional(),
     conversationLabel: z.string().optional(),
     workingDirectory: z.string().optional(),
-    excerpts: z.array(z.string()),
+    instructions: z.array(z.string()),
     attachments: z.array(z.strictObject({ name: z.string(), position: z.int().positive().optional() }))
+  }),
+  z.strictObject({
+    kind: z.literal('tool'),
+    toolName: z.string().min(1),
+    input: z.record(z.string(), z.json()),
+    canonicalTool: CanonicalToolCallSchema
   }),
   z.strictObject({ kind: z.literal('preview-unavailable') })
 ])
 export type PersonalAssistantApprovalPreview = z.infer<typeof personalAssistantApprovalPreviewSchema>
+
+const personalAssistantApprovalSchema = z.strictObject({
+  approvalId: z.string(),
+  preview: personalAssistantApprovalPreviewSchema,
+  source: z.strictObject({ workTitle: z.string(), agentName: z.string() }).optional()
+})
+export type PersonalAssistantApproval = z.infer<typeof personalAssistantApprovalSchema>
 
 const aiStreamRegenerateShape = {
   trigger: z.literal('regenerate-message'),
@@ -554,7 +568,7 @@ export const aiRequestSchemas = {
   }),
   'ai.personal_assistant.approvals.list': defineRoute({
     input: CoordinatorQuerySchema.optional(),
-    output: z.array(z.strictObject({ approvalId: z.string(), preview: personalAssistantApprovalPreviewSchema }))
+    output: z.array(personalAssistantApprovalSchema)
   }),
   'ai.personal_assistant.approvals.respond': defineRoute({
     input: z.strictObject({

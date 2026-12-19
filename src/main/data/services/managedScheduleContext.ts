@@ -17,7 +17,7 @@ import { ensureAgentSessionRootTx } from '@data/services/agentSessionMessageTree
 import { agentTaskRunService } from '@data/services/AgentTaskRunService'
 import { jobScheduleService } from '@data/services/JobScheduleService'
 import { DataApiErrorFactory } from '@shared/data/api/errors'
-import { readPaPlan } from '@shared/data/api/schemas/paSchedules'
+import { type PaPlan, readPaPlan } from '@shared/data/api/schemas/paSchedules'
 
 export { isManagedScheduleContext, type ManagedScheduleScope } from '@data/db/schemas/agentSessionContext'
 
@@ -152,6 +152,12 @@ export function retireManagedScheduleContextsTx(tx: DbOrTx, sessionId: string, t
   agentSessionContextService.retireManagedScheduleContextsTx(tx, sessionId, taskId)
 }
 
+/** A project executor is confined to its project. A global executor keeps the plan's project restriction. */
+export function coordinatorDispatchWorkspace(plan: PaPlan) {
+  if (plan.workspaceId && plan.targetWorkspaceId && plan.workspaceId !== plan.targetWorkspaceId) unavailable()
+  return plan.targetWorkspaceId ?? plan.workspaceId
+}
+
 type ScheduleRoute =
   | { kind: 'dispatch'; workspaceId: string; purpose: 'coordinator' | 'worker' | 'ordinary' }
   | { kind: 'review' | 'receipt'; deliveryId: string; peerSessionId: string }
@@ -273,8 +279,9 @@ export function managedCoordinatorAnchorTx(tx: DbOrTx, sessionId: string, anchor
       unavailable()
     if (route.kind === 'dispatch') {
       if (run.reasonCode === 'reviewing-work' || run.reasonCode === 'awaiting-work') unavailable()
-      if (plan.workspaceId) {
-        if (route.workspaceId !== plan.workspaceId) unavailable()
+      const workspaceId = coordinatorDispatchWorkspace(plan)
+      if (workspaceId) {
+        if (route.workspaceId !== workspaceId) unavailable()
       } else if (
         route.purpose !== 'worker' ||
         !tx

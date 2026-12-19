@@ -41,6 +41,7 @@ const POLICY_CHANGED = 'Tool permissions changed. Review the current permissions
 const APPROVAL_MEMO = 'cherry.coordinator.approval-policy'
 const APPROVED_WORK_MEMO = 'cherry.coordinator.approved-work'
 export type CoordinatorWorkApproval = {
+  name: string
   view: ReturnType<typeof describeDispatchWork>
   canApprove: () => boolean
 }
@@ -242,10 +243,13 @@ export function createDurableCoordinatorTools(
               const reserved = await api.memo(APPROVED_WORK_MEMO, view.identity, context)
               if (reserved !== view.identity) return { block: POLICY_CHANGED }
               workApprovals.set(String(api.taskId), {
+                name: call.name,
                 view,
                 canApprove: () => {
                   try {
-                    return read().identity === view.identity
+                    return (
+                      policy === durableToolPolicySnapshot(approval, call.name) && read().identity === view.identity
+                    )
                   } catch {
                     return false
                   }
@@ -253,7 +257,7 @@ export function createDurableCoordinatorTools(
               })
             } catch (error) {
               if (error instanceof DispatchInputCorrection) return { block: error.message }
-              // An unreviewable call still enters the existing approval gate as deny-only.
+              return { block: 'The dispatch could not be verified. Refresh references with list_work before retrying.' }
             }
           }
           return undefined

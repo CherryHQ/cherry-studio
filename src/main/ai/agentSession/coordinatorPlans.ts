@@ -3,7 +3,6 @@ import { createHash } from 'node:crypto'
 import { omit } from 'es-toolkit'
 
 import { application } from '@application'
-import { readMaterialSourcePartsTx } from '@data/services/assistantMaterials'
 import { personalAssistantService as pa } from '@data/services/PersonalAssistantService'
 import { applyPaPlanChange, listPaPlansTx } from '@main/ai/agents/paScheduleManagement'
 import { DataApiErrorFactory } from '@shared/data/api/errors'
@@ -29,7 +28,6 @@ export type ModelPlanChange = {
   plan: string
   expectedRevision: number
   action: PlanChangeAction
-  quote: string
   patch?: PlanEditPatch
 }
 
@@ -86,12 +84,7 @@ export function createCoordinatorPlan(origin: TrustedTurn, input: ModelPlanCreat
 
 export function changeCoordinatorPlan(origin: TrustedTurn, input: ModelPlanChange) {
   const { db, workspaceId } = globalPlanTurn(origin)
-  const { quote, action, expectedRevision, patch } = input
-  if (
-    !quote.trim() ||
-    !readMaterialSourcePartsTx(db, origin).some((part) => part.type === 'text' && part.text.includes(quote))
-  )
-    throw DataApiErrorFactory.notFound('Schedule request')
+  const { action, expectedRevision, patch } = input
   const card = listPaPlansTx(db, workspaceId).find(({ id }) => reference(origin, id, expectedRevision) === input.plan)
   if (!card || (action !== 'edit' && patch)) throw DataApiErrorFactory.notFound('Schedule reference')
   const operationId = createHash('sha256')

@@ -19,9 +19,9 @@ import { currentChildWorkTx, readAssignmentTx, readJointWorkTx } from '@data/ser
 import {
   coordinatorResultFilePartsTx,
   hasMaterialFileRefTx,
-  projectWorkTitleTx,
   recordCoordinatorArtifactsTx
 } from '@data/services/assistantMaterials'
+import { projectWorkTitleTx } from '@data/services/AssistantPublicationService'
 import { assistantWorkService as workService } from '@data/services/AssistantWorkService'
 import { personalAssistantService as pa } from '@data/services/PersonalAssistantService'
 import { DataApiErrorFactory, isDataApiError } from '@shared/data/api/errors'

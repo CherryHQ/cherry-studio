@@ -58,7 +58,7 @@ export type SaveAttachmentInput = z.infer<typeof saveAttachmentInputSchema>
  * Handles are unique, filenames are not: a unique display name is a valid alias, while a duplicate
  * must ask for the handle instead of guessing which attachment the model meant.
  */
-function resolveAttachment(
+export function resolveAttachment(
   attachments: ReadonlyArray<FileAttachmentRef>,
   reference: string
 ): FileAttachmentRef | undefined {

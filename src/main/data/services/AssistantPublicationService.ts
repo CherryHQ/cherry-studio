@@ -1,4 +1,4 @@
-import { and, desc, eq, inArray } from 'drizzle-orm'
+import { and, desc, eq, inArray, notLike } from 'drizzle-orm'
 import { alias } from 'drizzle-orm/sqlite-core'
 import mime from 'mime'
 
@@ -32,8 +32,7 @@ import {
   matchesWorkspaceFilePart,
   hasMaterialFileRefTx,
   readMaterialFileEntryTx,
-  readMaterialPartsTx,
-  projectWorkTitleTx
+  readMaterialPartsTx
 } from './assistantMaterials'
 import { readProjectTx, findProjectTx } from './assistantProjects'
 import { assistantWorkService as works } from './AssistantWorkService'
@@ -61,18 +60,47 @@ function inputTx(tx: DbOrTx, sessionId: string, sourceId: string) {
     .get()
 }
 
-function answeredTx(tx: DbOrTx, sessionId: string, sourceId: string) {
-  return tx
-    .select({ id: publications.id })
+/** Only a request admitted in this project shares its card title. A workspace alone can include older global work. */
+export function projectWorkTitleTx(tx: DbOrTx, work: AssistantWorkRow): string {
+  if (inputTx(tx, work.ownerSessionId, work.sourceId)?.project?.workspaceId === work.workspaceId) return work.title
+  const assignment = readAssignmentTx(tx, work.deliveryId)
+  if (assignment) return assignment.acceptance.slice(0, 140)
+  const part = readMaterialPartsTx(tx, work.sessionId, work.deliveryId).find(
+    (part) => part.type === 'text' && part.text.trim()
+  )
+  return part?.type === 'text' ? part.text.trim().slice(0, 140) : ''
+}
+
+const answersRequest = and(
+  inArray(publications.kind, ['answer', 'notice']),
+  notLike(publications.intent, 'schedule:%')
+)!.mapWith(Boolean)
+
+function originalResultTx(tx: DbOrTx, work: AssistantWorkRow) {
+  const row = tx
+    .select()
     .from(publications)
     .where(
       and(
-        eq(publications.sessionId, sessionId),
-        eq(publications.sourceId, sourceId),
-        inArray(publications.kind, ['answer', 'notice'])
+        eq(publications.sessionId, work.ownerSessionId),
+        eq(publications.sourceId, work.sourceId),
+        eq(publications.intent, 'response'),
+        eq(publications.workRef, work.workRef),
+        eq(publications.revision, work.revision)
       )
     )
     .get()
+  // A work reference alone can acknowledge acceptance. Only verified output files prove delivery here.
+  return row?.files.length ? row : undefined
+}
+
+function answeredTx(tx: DbOrTx, sessionId: string, sourceId: string, work?: AssistantWorkRow) {
+  const direct = tx
+    .select({ id: publications.id })
+    .from(publications)
+    .where(and(eq(publications.sessionId, sessionId), eq(publications.sourceId, sourceId), answersRequest))
+    .get()
+  return direct ?? (work && originalResultTx(tx, work))
 }
 
 function receiptTx(tx: DbOrTx, work: AssistantWorkRow) {
@@ -159,7 +187,7 @@ function currentCardTx(tx: DbOrTx, work: AssistantWorkRow, projectId?: string | 
     if (!assignment && (code === 'CANCELLED' || request.envelope.outcome === 'interrupted'))
       return { ...card, status: 'cancelled' }
     if (!assignment && (request.status === 'failed' || request.envelope.outcome === 'failed')) {
-      return { ...card, status: 'failed', blocker: code?.includes('APPROVAL') ? 'approval' : 'execution_failed' }
+      return { ...card, status: 'failed', blocker: code === 'APPROVAL_EXPIRED' ? 'approval' : 'execution_failed' }
     }
     const receipt = receiptTx(tx, work)
     const joint = jointResponseTx(tx, work.ownerSessionId, work.sourceId, work)
@@ -172,7 +200,7 @@ function currentCardTx(tx: DbOrTx, work: AssistantWorkRow, projectId?: string | 
       artifacts: resultsTx(tx, work, receipt.id),
       ...(receipt.status === 'consumed' &&
         (!joint || (joint.ready && !joint.sent)) &&
-        !answeredTx(tx, work.ownerSessionId, receipt.id) && { blocker: 'needs_review' as const })
+        !answeredTx(tx, work.ownerSessionId, receipt.id, work) && { blocker: 'needs_review' as const })
     }
   } catch (error) {
     if (!isDataApiError(error)) throw error
@@ -358,7 +386,7 @@ class AssistantPublicationService {
 
   claimMissingTx(tx: DbOrTx, sessionId: string, sourceId: string) {
     const target = this.recipientTx(tx, sessionId, sourceId)
-    if (!target || target.progress || answeredTx(tx, sessionId, sourceId)) return false
+    if (!target || target.progress || answeredTx(tx, sessionId, sourceId, target.work)) return false
     const group = jointResponseTx(tx, sessionId, sourceId, target.work)
     if (group && (!group.ready || group.sent)) return false
     if (
@@ -422,13 +450,14 @@ class AssistantPublicationService {
       kind === 'progress' ? (work ? `progress:${work.workRef}:${work.revision}` : kind) : (joint?.intent ?? 'response')
     const workRef = work?.workRef ?? null
     const revision = work?.revision ?? null
-    const row = tx
+    const previous = tx
       .select()
       .from(publications)
       .where(
         and(eq(publications.sessionId, sessionId), eq(publications.sourceId, sourceId), eq(publications.intent, intent))
       )
       .get()
+    const row = previous ?? (target.work && intent === 'response' ? originalResultTx(tx, target.work) : undefined)
     if (row) {
       if (
         row.kind !== kind ||
@@ -499,18 +528,20 @@ class AssistantPublicationService {
     if (!binding) unavailable()
     const sessionId = binding.mainSessionId
     const rows = tx
-      .select({ row: publications, replyId: messages.replyId, status: replies.status, data: messages.data })
+      .select({
+        row: publications,
+        replyId: messages.replyId,
+        status: replies.status,
+        data: messages.data,
+        answersRequest
+      })
       .from(publications)
       .innerJoin(messages, and(eq(messages.id, publications.sourceId), eq(messages.sessionId, publications.sessionId)))
       .leftJoin(replies, and(eq(replies.id, messages.replyId), eq(replies.sessionId, messages.sessionId)))
       .where(eq(publications.sessionId, sessionId))
       .orderBy(publications.id)
       .all()
-    const covered = new Set(
-      rows
-        .filter(({ row }) => !row.intent.startsWith('schedule:') && (row.kind === 'answer' || row.kind === 'notice'))
-        .map(({ row }) => row.sourceId)
-    )
+    const covered = new Set(rows.filter((item) => item.answersRequest).map(({ row }) => row.sourceId))
     const accepted = tx
       .select({ sourceId: assignments.sourceId })
       .from(assignments)

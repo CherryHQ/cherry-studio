@@ -12,7 +12,7 @@ import en from '@renderer/i18n/locales/en-us.json'
 import { ipcApi } from '@renderer/ipc'
 import { toast } from '@renderer/services/toast'
 import type { WorkArtifact, WorkCardData } from '@shared/data/api/schemas/personalAssistant'
-import type { PersonalAssistantApprovalPreview } from '@shared/ipc/schemas/ai'
+import type { PersonalAssistantApproval, PersonalAssistantApprovalPreview } from '@shared/ipc/schemas/ai'
 
 import type { PersonalAssistantComposerProps } from '../PersonalAssistantComposer'
 import PersonalAssistantPage from '../PersonalAssistantPage'
@@ -65,13 +65,15 @@ async function openPage({
   failAgentOnce = false,
   attachments = [],
   work = [makeWork('first', 1), makeWork('second', 2)],
-  approval
+  approval,
+  approvalSource
 }: {
   url?: string
   failAgentOnce?: boolean
   attachments?: WorkArtifact[]
   work?: WorkCardData[]
   approval?: PersonalAssistantApprovalPreview | Promise<PersonalAssistantApprovalPreview>
+  approvalSource?: PersonalAssistantApproval['source']
 } = {}) {
   MockDataApiUtils.resetMocks()
   MockDataApiUtils.setCustomResponse('/pa/scopes/ensure', 'POST', { agentId: 'pa', mainSessionId: 'root' })
@@ -129,8 +131,9 @@ async function openPage({
   })
   const send = vi.spyOn(ipcApi, 'request').mockImplementation(async (route) => {
     if (route === 'ai.personal_assistant.approvals.list') {
-      return approval ? [{ approvalId: 'preview', preview: await approval }] : []
+      return approval ? [{ approvalId: 'preview', preview: await approval, source: approvalSource }] : []
     }
+    if (route === 'ai.personal_assistant.approvals.respond') return { ok: true }
     if (route === 'file.get_physical_path') return '/tmp/selected.pdf'
     return { mode: 'accepted' }
   })
@@ -237,7 +240,7 @@ it.each([
       scope: 'private',
       workTitle: 'Figures',
       agentName: 'Reports',
-      excerpts: [],
+      instructions: [],
       attachments: []
     }
   } as const
@@ -252,6 +255,112 @@ it.each([
   expect(send).toHaveBeenCalledWith('ai.personal_assistant.approvals.respond', { approvalId: 'a', approved: true })
   if (expired) expect(notify).toHaveBeenCalledWith(en['personal_assistant.approval.unavailable'])
   else expect(notify).not.toHaveBeenCalled()
+})
+
+it('identifies the worker awaiting shell permission and submits its decision from the Personal Assistant', async () => {
+  const user = userEvent.setup()
+  const { send } = await openPage({
+    approvalSource: { workTitle: 'Prepare the report', agentName: 'Report writer' },
+    approval: {
+      kind: 'shell',
+      shell: 'bash',
+      command: 'printf hello',
+      cwd: '/tmp/report-workspace',
+      scope: 'sandbox',
+      timeoutSeconds: 60,
+      risks: []
+    }
+  })
+  const panel = await screen.findByRole('region', { name: 'Approval required' })
+  expect(panel).toHaveTextContent('Report writer')
+  expect(panel).toHaveTextContent('Prepare the report')
+  expect(panel).toHaveTextContent('printf hello')
+  expect(panel).toHaveTextContent('/tmp/report-workspace')
+  await user.click(within(panel).getByRole('button', { name: 'Approve' }))
+  expect(send).toHaveBeenCalledWith('ai.personal_assistant.approvals.respond', {
+    approvalId: 'preview',
+    approved: true
+  })
+})
+
+it('previews the worker’s proposed file contents and allows the Personal Assistant to deny the tool', async () => {
+  const user = userEvent.setup()
+  const { send } = await openPage({
+    approvalSource: { workTitle: 'Prepare the report', agentName: 'Report writer' },
+    approval: {
+      kind: 'tool',
+      toolName: 'write',
+      input: { path: '/tmp/report.md', content: 'Quarterly findings' },
+      canonicalTool: { kind: 'write', filePath: '/tmp/report.md', content: 'Quarterly findings' }
+    }
+  })
+  const panel = await screen.findByRole('region', { name: 'Approval required' })
+  expect(panel).toHaveTextContent('Report writer')
+  expect(panel).toHaveTextContent('Prepare the report')
+  expect(panel).toHaveTextContent('write')
+  expect(panel).toHaveTextContent('/tmp/report.md')
+  expect(panel).toHaveTextContent('Quarterly findings')
+  await user.click(within(panel).getByRole('button', { name: 'Deny' }))
+  expect(send).toHaveBeenCalledWith('ai.personal_assistant.approvals.respond', {
+    approvalId: 'preview',
+    approved: false
+  })
+})
+
+it('shows the actual read range alongside the worker tool preview', async () => {
+  await openPage({
+    approval: {
+      kind: 'tool',
+      toolName: 'read',
+      input: { path: '/tmp/report.md', offset: 17, limit: 23 },
+      canonicalTool: { kind: 'read', filePath: '/tmp/report.md', offset: 17, limit: 23 }
+    }
+  })
+  const panel = await screen.findByRole('region', { name: 'Approval required' })
+  expect(panel).toHaveTextContent('/tmp/report.md')
+  expect(panel).toHaveTextContent('read')
+  expect(within(panel).getByRole('row', { name: 'offset 17' })).toBeVisible()
+  expect(within(panel).getByRole('row', { name: 'limit 23' })).toBeVisible()
+})
+
+it('lets the user review the actual edit arguments including replacement scope', async () => {
+  const user = userEvent.setup()
+  await openPage({
+    approval: {
+      kind: 'tool',
+      toolName: 'edit',
+      input: { path: '/tmp/report.md', oldText: 'Draft result', newText: 'Reviewed result', replaceAll: true },
+      canonicalTool: {
+        kind: 'edit',
+        filePath: '/tmp/report.md',
+        oldString: 'Draft result',
+        newString: 'Reviewed result',
+        replaceAll: true
+      }
+    }
+  })
+  const panel = await screen.findByRole('region', { name: 'Approval required' })
+  expect(panel).toHaveTextContent('/tmp/report.md')
+  await user.click(within(panel).getByText('Tool input preview', { exact: true }))
+  expect(within(panel).getByRole('row', { name: 'oldText Draft result' })).toBeVisible()
+  expect(within(panel).getByRole('row', { name: 'newText Reviewed result' })).toBeVisible()
+  expect(within(panel).getByRole('row', { name: 'replaceAll true' })).toBeVisible()
+})
+
+it('shows the worker’s MCP tool identity and original arguments', async () => {
+  await openPage({
+    approval: {
+      kind: 'tool',
+      toolName: 'mcp__reports__publish',
+      input: { destination: 'Draft reports', content: 'Prepared figures' },
+      canonicalTool: { kind: 'generic', title: 'publish' }
+    }
+  })
+  const panel = await screen.findByRole('region', { name: 'Approval required' })
+  expect(panel).toHaveTextContent('mcp__reports__publish')
+  expect(panel).toHaveTextContent('destination')
+  expect(panel).toHaveTextContent('Draft reports')
+  expect(panel).toHaveTextContent('Prepared figures')
 })
 
 it('links an ordinary conversation only after the user selects it', async () => {
@@ -311,7 +420,7 @@ it('matches duplicate attachment positions to the files a user can preview', asy
       scope: 'private',
       workTitle: 'Figures',
       agentName: 'Reports',
-      excerpts: [],
+      instructions: [],
       attachments: [
         { name: 'Report.pdf', position: 2 },
         { name: 'Report.pdf', position: 4 }
@@ -341,7 +450,7 @@ it.each([
       agentName: 'Reports',
       workTitle: 'Figures',
       revision: 2,
-      excerpts: [],
+      instructions: [],
       attachments: []
     }
   })
@@ -358,13 +467,14 @@ it('shows both project coordination and the source revision on a continued proje
       workRef: 'old-item',
       agentName: 'Accounting',
       revision: 15,
-      excerpts: ['Review previous work'],
+      instructions: ['Review previous work'],
       attachments: []
     }
   })
   const panel = await screen.findByRole('region', { name: 'Approval required' })
   expect(within(panel).getByText(/Let project “Accounting” coordinate/)).toBeInTheDocument()
   expect(panel).toHaveTextContent('Version 15')
+  expect(within(panel).getByText('Review previous work')).toBeVisible()
 })
 
 it.each([undefined, 'Quarterly updates'])(
@@ -381,7 +491,7 @@ it.each([undefined, 'Quarterly updates'])(
         agentLabel: 'abc123ef',
         conversationName,
         conversationLabel: 'ser-chat',
-        excerpts: [],
+        instructions: [],
         attachments: []
       }
     })
@@ -418,7 +528,7 @@ it('opens the exact work named in a revision approval for two same-name, same-ve
       agentName: 'Reports',
       revision: 2,
       workRef: 'work-second-abc123ef',
-      excerpts: [],
+      instructions: [],
       attachments: []
     }
   })

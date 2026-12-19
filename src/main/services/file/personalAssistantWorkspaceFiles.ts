@@ -57,6 +57,14 @@ function inspectWorkspaceFile(workspacePath: AbsoluteFilePath, source: Assistant
   return { file, stat }
 }
 
+export function personalAssistantWorkspaceFilePath(workspacePath: AbsoluteFilePath, source: AssistantWorkspaceFile) {
+  try {
+    return inspectWorkspaceFile(workspacePath, source).file
+  } catch {
+    unavailable()
+  }
+}
+
 export async function selectPersonalAssistantWorkspaceFile(workspaceId: string, windowId: WindowId | null) {
   const owner = requirePersonalAssistantSender(windowId)
   const db = application.get('DbService').getDb()

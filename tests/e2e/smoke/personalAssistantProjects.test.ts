@@ -54,9 +54,8 @@ import { uiLocator } from './utils/uiLocator'
 
 test.use({ trace: 'off' })
 test.describe.configure({ timeout: 240_000, retries: 0 })
-test('routes selected material via a project and returns one file from its worker after the start is consumed', async ({
-  desktop
-}) => {
+const reviewTest = test.extend({ workerPermission: 'default' })
+reviewTest('routes selected material via a project and approves the worker write globally', async ({ desktop }) => {
   const { first, model, record, evidence } = desktop
   const page = first.page
   await openAssistant(page)
@@ -81,20 +80,17 @@ test('routes selected material via a project and returns one file from its worke
   const id = model.call(list.request, 'project handoff', 'mcp__cherry_tools__coordinate_project', {
     title,
     item: 1,
-    message: originalPrompt,
-    acceptance: originalPrompt,
+    acceptance: 'A single report based on the selected template.',
     project: slot.ref,
     attachments: [inputMaterialLabel(catalog.materials, template.name)]
   })
-  const approval = surface(page).getByRole('region', { name: 'Approval required' })
-  await expect(approval.getByText(template.name, { exact: true })).toBeVisible({ timeout })
-  await expect(approval).not.toContainText(independent.name)
-  await approval.getByRole('button', { name: 'Approve', exact: true }).click({ timeout })
   const assigned = await model.follow('assigned project', id)
+  const approval = surface(page).getByRole('region', { name: 'Approval required' })
+  await expect(approval).toHaveCount(0)
   const receipt = toolJson(assigned, id, acceptedShape)
   model.answer(assigned, 'release global coordinator', privateText)
   const [mainWork] = (await conversation(page)).work
-  record('Global root received an approval for one selected input and created the fixed project')
+  record('Global root assigned the selected input to the project without a prompt')
   expect(mainWork).toMatchObject({
     workspaceId: project.data.workspaceId,
     status: expect.stringMatching(/accepted|running/)
@@ -102,15 +98,17 @@ test('routes selected material via a project and returns one file from its worke
   const start = await workerRequest(model, originalPrompt)
   const projectUser = inspectRequest(start)
   expect(projectUser.containsText(independent.name)).toBe(false)
-  expect(projectUser.containsText('Leave the second file out.')).toBe(false)
+  expect(projectUser.containsUserText(globalText)).toBe(true)
   const projectList = await callTool(model, start, 'inspect project assignment', paTools.list, {})
   const relevant = JSON.parse(toolText(projectList.request, projectList.call))
   expect(relevant.assignments).toHaveLength(1)
   expect(relevant.sessions).toHaveLength(0)
+  const workerInstruction = 'Compile this week’s report using the attached template.'
+  const workerTitle = 'Template totals'
   const dispatch = await callTool(model, projectList.request, 'launch project worker', paTools.dispatch, {
-    title,
+    title: workerTitle,
     item: 1,
-    message: originalPrompt,
+    message: workerInstruction,
     attachments: [inputMaterialLabel(relevant.materials, template.name)]
   })
   toolJson(dispatch.request, dispatch.call, acceptedShape)
@@ -127,7 +125,9 @@ test('routes selected material via a project and returns one file from its worke
   )
   expect(toolText(early.request, early.call)).toContain('CHILD_WORK_PENDING')
   model.answer(early.request, 'release project while child runs', privateText)
-  const child = await workerRequest(model, originalPrompt)
+  const child = await workerRequest(model, workerInstruction)
+  expect(inspectRequest(child).containsText(originalPrompt)).toBe(false)
+  expect(inspectRequest(child).containsText('Leave the second file out.')).toBe(false)
   expect(inspectRequest(child).containsText(independent.name)).toBe(false)
   const root = () =>
     profileRows<{ upstream: string; project: string; delivery: string; transport: string; outcome: string | null }>(
@@ -144,7 +144,22 @@ test('routes selected material via a project and returns one file from its worke
     }
   ])
   record('Start was consumed without closing the responsibility or releasing both input files')
-  await writeResult(model, child, report, template)
+  async function approveReport() {
+    await expect(approval).toContainText(workerTitle, { timeout })
+    await expect(approval).toContainText(paTools.write)
+    await expect(approval).toContainText(report.name)
+    await expect(approval).toContainText(report.visible)
+    const projectApprovals = await page.evaluate(
+      (coordinatorWorkspaceId) =>
+        window.api.ipcApi.request('ai.personal_assistant.approvals.list', { coordinatorWorkspaceId }),
+      project.data.workspaceId
+    )
+    expect(projectApprovals).toMatchObject({ ok: true, data: [] })
+    await approval.getByRole('button', { name: 'Approve', exact: true }).click()
+  }
+  await Promise.all([writeResult(model, child, report, template), approveReport()])
+  await expect(approval).toHaveCount(0)
+  record('Only the original global assistant received the project worker’s write request')
   const feedback = await receiptResult(model, report.name, 'Verified and returned.')
   const final = await callTool(
     model,
@@ -202,15 +217,12 @@ test('asks once for missing project evidence and keeps the unanswered review blo
     project: slot.ref,
     attachments: [inputMaterialLabel(catalog.materials, template.name)]
   })
-  const approval = surface(page).getByRole('region', { name: 'Approval required' })
-  await expect(approval.getByText(template.name, { exact: true })).toBeVisible({ timeout })
-  await expect(approval).not.toContainText(independent.name)
-  await approval.getByRole('button', { name: 'Approve', exact: true }).click({ timeout })
   const assigned = await model.follow('assigned project', id)
+  await expect(surface(page).getByRole('region', { name: 'Approval required' })).toHaveCount(0)
   const receipt = toolJson(assigned, id, acceptedShape)
   model.answer(assigned, 'release global coordinator', privateText)
   const [mainWork] = (await conversation(page)).work
-  record('Global root received an approval for one selected input and created the fixed project')
+  record('Global root assigned the selected input to the project without a prompt')
   expect(mainWork).toMatchObject({
     workspaceId: project.data.workspaceId,
     status: expect.stringMatching(/accepted|running/)
@@ -218,7 +230,7 @@ test('asks once for missing project evidence and keeps the unanswered review blo
   const start = await workerRequest(model, originalPrompt)
   const projectUser = inspectRequest(start)
   expect(projectUser.containsText(independent.name)).toBe(false)
-  expect(projectUser.containsText('Leave the second file out.')).toBe(false)
+  expect(projectUser.containsUserText(globalText)).toBe(true)
 
   model.answer(start, 'project yields without claiming progress', privateText)
   const review = await model.next(
@@ -309,17 +321,15 @@ async function selectProject(page: Page, name: string) {
   await expect(picker).toHaveText(name)
 }
 
-async function approveWork(
+async function assignProjectWork(
   page: Page,
   model: PersonalAssistantModel,
   request: MockChatRequest,
   tool: string,
   args: Record<string, unknown>
 ) {
-  const call = model.call(request, 'request approval for project work', tool, args)
-  const approval = surface(page).getByRole('region', { name: 'Approval required' })
-  await approval.getByRole('button', { name: 'Approve', exact: true }).click({ timeout })
-  const next = await model.follow('accept approved project work', call)
+  const { request: next, call } = await callTool(model, request, 'assign project work', tool, args)
+  await expect(surface(page).getByRole('region', { name: 'Approval required' })).toHaveCount(0)
   return { request: next, call, receipt: toolJson(next, call, acceptedShape) }
 }
 
@@ -415,7 +425,7 @@ test('keeps a direct handoff, another project question and out-of-order joint wo
   const available = await currentProjectWork(model, global, request)
   const project = available.catalog.workspaces.find(({ name, project }) => name === north.name && project === 'active')
   if (!project) throw new Error('North Release was not available in the selected scope')
-  const started = await approveWork(page, model, available.request, projectTools.coordinate, {
+  const started = await assignProjectWork(page, model, available.request, projectTools.coordinate, {
     request,
     project: project.ref,
     message: plan,
@@ -575,7 +585,7 @@ test('recovers a promised joint item after crashing immediately after the first 
   const root = await model.user('receive the joint user request', plan)
   const request = modelReference(inspectRequest(root).currentUserText, 'request')
   const args = { request, message: migration, item: 1, title, group }
-  const firstItem = await approveWork(first.page, model, root, paTools.dispatch, args)
+  const firstItem = await assignProjectWork(first.page, model, root, paTools.dispatch, args)
   const accepted = await newlyAcceptedWork(first.page, project.workspaceId)
   const [before] = revisions(accepted.workRef)
   await workerRequest(model, migration)
@@ -597,7 +607,7 @@ test('recovers a promised joint item after crashing immediately after the first 
   const replay = await callTool(model, recovered.request, 'replay the first item after restart', paTools.dispatch, args)
   expect(toolJson(replay.request, replay.call, acceptedShape)).toEqual(firstItem.receipt)
   expect(revisions(accepted.workRef)).toEqual([before])
-  const second = await approveWork(page, model, replay.request, paTools.dispatch, {
+  const second = await assignProjectWork(page, model, replay.request, paTools.dispatch, {
     ...args,
     message: testing,
     item: 2

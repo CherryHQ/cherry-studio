@@ -128,7 +128,12 @@ function personalAssistantApprovalSession(coordinatorWorkspaceId?: string) {
 
 function currentPersonalAssistantApproval(approvalId: string, sessionId: string) {
   const pending = toolApprovalRegistry.peekCoordinatorApproval(approvalId)
-  if (!pending || sessionId !== pending.sessionId) return
+  if (!pending || sessionId !== pending.ownerSessionId) return
+  if (pending.worker) {
+    if (pending.worker.isCurrent()) return pending
+    toolApprovalRegistry.withdraw(approvalId, 'The original work is no longer active')
+    return
+  }
   const runtime = application.get('AgentSessionRuntimeService')
   const interaction = runtime.getInteractionState(pending.sessionId, pending.contextId)
   if (
@@ -440,7 +445,9 @@ export const aiHandlers: IpcHandlersFor<typeof aiRequestSchemas> = {
     if (!sessionId) return []
     return toolApprovalRegistry.listCoordinatorApprovalIds(sessionId).flatMap((approvalId) => {
       const pending = currentPersonalAssistantApproval(approvalId, sessionId)
-      return pending ? [{ approvalId, preview: pending.preview }] : []
+      return pending
+        ? [{ approvalId, preview: pending.preview, ...(pending.worker && { source: pending.worker.source }) }]
+        : []
     })
   },
   'ai.personal_assistant.approvals.respond': async (
@@ -520,7 +527,10 @@ export const aiHandlers: IpcHandlersFor<typeof aiRequestSchemas> = {
     return readToolResult(request)
   },
   // The continuation dispatch streams to the caller window, so it needs that window's WebContents.
-  'ai.tool.respond_approval': (payload, { senderId }) => {
+  'ai.tool.respond_approval': async (payload, { senderId }) => {
+    // A linked ordinary session may be executing PA work. Only the originating PA entry can answer it.
+    if (toolApprovalRegistry.peekCoordinatorApproval(payload.approvalId)?.worker)
+      return { ok: false, reason: 'rejected' }
     const pending = toolApprovalRegistry.peek(payload.approvalId)
     if (pending) assertOrdinarySession(pending.sessionId)
     if (payload.topicId) assertOrdinarySessionTopic(payload.topicId)

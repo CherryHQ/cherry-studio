@@ -31,8 +31,10 @@ import { finishManagedScheduleTurn, eligibleScheduledRunTx } from '@main/ai/agen
 import { readManagedScheduleTx, requireScheduledScopeTx } from '@main/ai/agents/paScheduleRuns'
 import { reconcileAssignments } from '@main/ai/agentSession/coordinatorAssignmentRecovery'
 import { coordinateProject } from '@main/ai/agentSession/coordinatorAssignments'
-import { listWorkTargets } from '@main/ai/agentSession/coordinatorDispatch'
+import { dispatchWork, listWorkTargets } from '@main/ai/agentSession/coordinatorDispatch'
+import { readProjectBrief } from '@main/ai/agentSession/coordinatorProjects'
 import { listParentAssignments, replyToParent } from '@main/ai/agentSession/coordinatorReply'
+import { createTrustedTurn, mayDispatchScheduledWork } from '@main/ai/agentSession/paAccess'
 import { runtimeDriverRegistry } from '@main/ai/runtime/registry'
 import { BUILTIN_AGENT_ROLE } from '@shared/ai/builtinAgent'
 import type { PaPlan } from '@shared/data/api/schemas/paSchedules'
@@ -45,20 +47,22 @@ describe('private schedule coordinator receipts', () => {
     runtimeDriverRegistry.clearForTest()
     MockApplicationUtils.resetServices()
   })
-  function seed(workspaceId?: string) {
+  function seed(workspaceId?: string, targetWorkspaceId?: string) {
     const owner = seedCoordinatorTurn(dbh.db)
     const origin = owner.next('origin')
-    const sessionId = owner.sessionId
+    const { mainSessionId: sessionId, agentId } = targetWorkspaceId
+      ? pa.ensureProjectCoordinator(targetWorkspaceId)
+      : pa.getGlobalBinding()!
     const head = getAgentSessionHead(dbh.db, sessionId)
     const plan: PaPlan = {
       revision: 1,
       owner: workspaceId ? 'project' : 'global',
       workspaceId,
-      ownerSessionId: workspaceId ? pa.ensureProjectCoordinator(workspaceId).mainSessionId : sessionId,
-      reportSessionId: sessionId,
-      originSessionId: sessionId,
+      ownerSessionId: workspaceId ? pa.ensureProjectCoordinator(workspaceId).mainSessionId : owner.sessionId,
+      reportSessionId: owner.sessionId,
+      originSessionId: owner.sessionId,
       originSourceRef: origin.sourceRef,
-      targetAuthoritySessionId: sessionId,
+      targetAuthoritySessionId: owner.sessionId,
       operationKey: 'save',
       intentDigest: 'digest',
       execution: 'coordinate',
@@ -68,7 +72,8 @@ describe('private schedule coordinator receipts', () => {
       timezone: 'UTC',
       sources: [],
       observeOnCreate: false,
-      targetAgentId: owner.agentId,
+      targetWorkspaceId,
+      targetAgentId: agentId,
       targetSessionId: sessionId
     }
     const task = schedules.create({
@@ -85,7 +90,7 @@ describe('private schedule coordinator receipts', () => {
       .values({
         id: runId,
         taskId: task.id,
-        agentId: owner.agentId,
+        agentId,
         targetSessionId: sessionId,
         planRevision: 1,
         trigger: 'schedule',
@@ -115,7 +120,7 @@ describe('private schedule coordinator receipts', () => {
       requireScheduledScopeTx,
       readManagedScheduleTx
     })
-    const sender = { senderSessionId: sessionId, senderAgentId: owner.agentId, senderMessageId: replyId }
+    const sender = { senderSessionId: sessionId, senderAgentId: agentId, senderMessageId: replyId }
     const remember = (id: string, target: { sessionId: string; agentId: string; workspaceId: string }) =>
       works.recordTx(dbh.db, {
         deliveryId: id,
@@ -296,13 +301,76 @@ describe('private schedule coordinator receipts', () => {
     ).toThrow()
     expect(messages.listAcceptedSessionDeliveries(f.sessionId)).toEqual([])
   })
-  function projectStart() {
+  function enableProject() {
     const original = vi.mocked(application.getPath).getMockImplementation()!
     vi.spyOn(application, 'getPath').mockImplementation((key, file) =>
       key === 'feature.agents.builtin' ? resolve('resources/builtin-agents', file ?? '') : original(key, file)
     )
     const workspaceId = spaces.findOrCreateByPath(tmpdir()).id
     pa.enableProject({ workspaceId })
+    return workspaceId
+  }
+
+  it('limits a globally managed plan to its bound project executor through dispatch, claim and private receipt', async () => {
+    const workspaceId = enableProject()
+    const other = pa.enableProject({ workspaceId: spaces.findOrCreateByPath(resolve('.')).id }).workspaceId
+    const f = seed(undefined, workspaceId)
+    MockApplicationUtils.setService('AgentSessionRuntimeService', {
+      inspect: () => ({ status: 'active', assistantMessageId: f.replyId }),
+      getInteractionState: () => ({ currentTurn: 'headless' })
+    })
+    const origin = createTrustedTurn({
+      sessionId: f.sessionId,
+      agentId: f.sender.senderAgentId,
+      sourceRef: f.inputId,
+      turnRef: f.replyId,
+      contextId: f.branch.contextId,
+      nativeRoot: '1',
+      headless: true,
+      permission: {}
+    })
+    if (!origin?.scheduledRun) throw new Error('Missing scheduled project turn')
+    const message = 'Private assignment'
+    const work = await dispatchWork(origin, { message })
+    expect(works.byDeliveryTx(dbh.db, work.deliveryId)).toMatchObject({
+      ownerSessionId: f.sessionId,
+      workspaceId,
+      sourceId: f.inputId
+    })
+    const choices = listWorkTargets(origin)
+    expect(choices.visible.workspaces).toHaveLength(1)
+    expect(choices.workspace(choices.visible.workspaces[0].ref)).toBe(workspaceId)
+    expect(readProjectBrief(origin, workspaceId)).toEqual([])
+    expect(() => readProjectBrief(origin, other)).toThrow()
+    expect(mayDispatchScheduledWork(dbh.db, origin, 'coordinate_project')).toBe(false)
+    await expect(dispatchWork(origin, { message, item: 2, workspace_id: other })).rejects.toThrow()
+    const claim = () => pa.assertWorkDeliveryTx(dbh.db, work.sessionId, work.deliveryId)
+    const setProjectState = (state: 'active' | 'paused') =>
+      dbh.db
+        .update(assistantProjectTable)
+        .set({ state })
+        .where(eq(assistantProjectTable.workspaceId, workspaceId))
+        .run()
+    setProjectState('paused')
+    await expect(dispatchWork(origin, { message, item: 2 })).rejects.toThrow()
+    expect(claim).toThrow(expect.objectContaining({ code: 'RESOURCE_LOCKED' }))
+    expect(f.receipt(work.deliveryId)?.deliveryStatus).toBe('accepted')
+    setProjectState('active')
+    expect(claim).not.toThrow()
+    dbh.db
+      .update(assistantProjectTable)
+      .set({ agentId: null, mainSessionId: null })
+      .where(eq(assistantProjectTable.workspaceId, workspaceId))
+      .run()
+    expect(claim).toThrow()
+    await expect(dispatchWork(origin, { message, item: 2 })).rejects.toThrow()
+    const request = messages.getSessionMessage(work.sessionId, work.deliveryId)
+    const result = messages.failSessionDelivery(request, { code: 'TARGET_UNAVAILABLE', message: 'Unavailable' })
+    f.check(result!.id)
+  })
+
+  function projectStart() {
+    const workspaceId = enableProject()
     const f = seed(workspaceId)
     const project = seedCoordinatorTurn(dbh.db, workspaceId)
     const start = messages.acceptCoordinatorNoticeTx(dbh.db, {

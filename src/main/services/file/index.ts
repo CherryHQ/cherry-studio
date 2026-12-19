@@ -99,6 +99,7 @@ export {
   claimPersonalAssistantWorkspaceFiles,
   openPersonalAssistantWorkspaceFile,
   type PendingWorkspaceFile,
+  personalAssistantWorkspaceFilePath,
   resolveWorkspaceFileProjectTx,
   selectPersonalAssistantWorkspaceFile,
   workspaceFilePart

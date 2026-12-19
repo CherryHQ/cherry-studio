@@ -1,6 +1,6 @@
 import { loggerService } from '@logger'
 import { Emitter, type Event } from '@main/core/lifecycle'
-import type { PersonalAssistantApprovalPreview } from '@shared/ipc/schemas/ai'
+import type { PersonalAssistantApproval, PersonalAssistantApprovalPreview } from '@shared/ipc/schemas/ai'
 
 const logger = loggerService.withContext('ToolApprovalRegistry')
 
@@ -26,6 +26,12 @@ type CoordinatorApproval = {
   turnRef: string
   preview: PersonalAssistantApprovalPreview
   canApprove: () => boolean
+  /** The execution session still owns the call, cancellation and policy changes. */
+  worker?: {
+    ownerSessionId: string
+    source: NonNullable<PersonalAssistantApproval['source']>
+    isCurrent(): boolean
+  }
 }
 
 type PendingApproval = {
@@ -134,16 +140,22 @@ class ToolApprovalRegistry {
     }
   }
 
-  peekCoordinatorApproval(approvalId: string): (CoordinatorApproval & { sessionId: string }) | undefined {
+  peekCoordinatorApproval(approvalId: string) {
     const pending = this.pending.get(approvalId)
     if (!pending?.coordinator || pending.presentation !== 'stream') return
-    return { ...pending.coordinator, sessionId: pending.sessionId }
+    return {
+      ...pending.coordinator,
+      sessionId: pending.sessionId,
+      ownerSessionId: pending.coordinator.worker?.ownerSessionId ?? pending.sessionId
+    }
   }
 
   listCoordinatorApprovalIds(sessionId: string): string[] {
-    return [...this.pending.values()]
-      .filter((pending) => pending.sessionId === sessionId && pending.coordinator !== undefined)
-      .map(({ approvalId }) => approvalId)
+    return [...this.pending.keys()].filter((id) => this.peekCoordinatorApproval(id)?.ownerSessionId === sessionId)
+  }
+
+  withdraw(approvalId: string, reason: string): void {
+    this.cancel([approvalId], reason)
   }
 
   listForSession(sessionId: string) {

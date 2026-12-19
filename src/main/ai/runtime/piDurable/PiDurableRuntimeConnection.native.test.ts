@@ -412,7 +412,7 @@ describe('desktop Pi Durable connection', () => {
 
     async function mainTurn(
       user: ReturnType<typeof message>,
-      permissionModeOverride: 'bypassPermissions' | 'default' | 'plan',
+      permissionModeOverride: 'bypassPermissions' | 'default' | 'acceptEdits' | 'plan',
       headless = false
     ) {
       BaseService.resetInstances()
@@ -441,7 +441,7 @@ describe('desktop Pi Durable connection', () => {
     function beginMainTurn(
       service: AgentSessionRuntimeService,
       user: ReturnType<typeof message>,
-      permissionModeOverride: 'bypassPermissions' | 'default' | 'plan',
+      permissionModeOverride: 'bypassPermissions' | 'default' | 'acceptEdits' | 'plan',
       headless: boolean
     ) {
       const assistant = messages.saveMessage({
@@ -478,11 +478,14 @@ describe('desktop Pi Durable connection', () => {
       return { assistant, settled, service, listeners: run.listeners }
     }
 
-    async function setupManagedWorker(useCheckout = false) {
+    async function setupManagedWorker(
+      useCheckout = false,
+      mode: 'default' | 'bypassPermissions' = 'bypassPermissions'
+    ) {
       const workerInput = input
       dbh.db
         .update(agentTable)
-        .set({ configuration: { permission_mode: 'bypassPermissions', builtin_role: BUILTIN_AGENT_ROLE.ASSISTANT } })
+        .set({ configuration: { permission_mode: mode, builtin_role: BUILTIN_AGENT_ROLE.ASSISTANT } })
         .where(eq(agentTable.id, workerInput.agentId))
         .run()
       const workerSnapshot: PiConnectionSnapshot = {
@@ -550,6 +553,7 @@ describe('desktop Pi Durable connection', () => {
       personalAssistantService.setLinkedSession(workerInput.sessionId, true)
       const { dispatchWork } = await import('@main/ai/agentSession/coordinatorDispatch')
       const { deliveryId } = await dispatchWork(origin, {
+        title: 'Compare figures',
         message: text,
         target_session_id: workerInput.sessionId,
         attachments: ['f1']
@@ -563,7 +567,13 @@ describe('desktop Pi Durable connection', () => {
         const servers = buildAgentMcpServers(...args)
         return { 'cherry-tools': servers['cherry-tools'], 'assistant-files': servers['assistant-files'] }
       })
-      return { delivery: messages.getSessionMessage(input.sessionId, deliveryId), files, selected, workspace }
+      return {
+        delivery: messages.getSessionMessage(input.sessionId, deliveryId),
+        files,
+        selected,
+        workspace,
+        coordinatorId: origin.sessionId
+      }
     }
 
     function findToolOutput(callId: string) {
@@ -571,6 +581,141 @@ describe('desktop Pi Durable connection', () => {
         .flatMap((modelCall) => modelCall.messages)
         .find((part) => part.role === 'toolResult' && part.toolCallId === callId)
     }
+
+    async function approvalDesktop() {
+      const existing = application.get('WindowManager')
+      MockApplicationUtils.setService('WindowManager', {
+        ...existing,
+        getWindow: (windowId: string) =>
+          windowId === 'pa-window' ? { webContents: { isDestroyed: () => false } } : existing.getWindow(windowId),
+        getWindowType: (windowId: string) => (windowId === 'pa-window' ? 'main' : undefined)
+      })
+      const { IpcRouter } = await import('@main/ipc/IpcRouter')
+      const { aiRequestSchemas } = await import('@shared/ipc/schemas/ai')
+      const { aiHandlers } = await import('@main/ipc/handlers/ai')
+      const router = new IpcRouter(aiRequestSchemas, aiHandlers)
+      const context = { senderId: 'pa-window' }
+      const list = async () =>
+        aiRequestSchemas['ai.personal_assistant.approvals.list'].output.parse(
+          await router.dispatch('ai.personal_assistant.approvals.list', undefined, context)
+        )
+      return {
+        list,
+        respond: (approvalId: string, approved: boolean) =>
+          router.dispatch('ai.personal_assistant.approvals.respond', { approvalId, approved }, context),
+        respondFromChat: (approvalId: string) =>
+          router.dispatch('ai.tool.respond_approval', { approvalId, approved: true }, context),
+        async pending(callId: string) {
+          await expect.poll(async () => (await list()).length > 0 || !!findToolOutput(callId), APPROVAL_WAIT).toBe(true)
+          const pending = await list()
+          expect(pending).toHaveLength(1)
+          return pending[0]
+        }
+      }
+    }
+
+    it.each(['approve', 'deny', 'stop', 'relink'] as const)(
+      'routes a linked worker write to the idle Personal Assistant and accepts only a current decision (%s)',
+      async (decision) => {
+        const { delivery, workspace, coordinatorId } = await setupManagedWorker(false, 'default')
+        const desktop = await approvalDesktop()
+        const args = { path: 'worker-output.md', content: 'Selected total: 41' }
+        const file = join(workspace, args.path)
+        setScript([
+          assistantReply([toolCallPart('worker-write', 'write', args)], 'toolUse'),
+          assistantReply('Worker finished')
+        ])
+        const { settled, service } = await mainTurn(delivery, 'default', true)
+        const pending = await desktop.pending('worker-write')
+        expect(service.getInteractionState(coordinatorId).currentTurn).toBe('none')
+        expect(service.getInteractionState(input.sessionId).currentTurn).toBe('headless')
+        expect(pending).toMatchObject({
+          source: { workTitle: 'Compare figures', agentName: 'Pi' },
+          preview: {
+            kind: 'tool',
+            toolName: 'write',
+            input: args,
+            canonicalTool: { kind: 'write', filePath: args.path, content: args.content }
+          }
+        })
+        const { approvalId } = pending
+        const rejected = { ok: false, reason: 'rejected' }
+        await expect(desktop.respondFromChat(approvalId)).resolves.toEqual(rejected)
+        expect(existsSync(file)).toBe(false)
+        if (decision === 'stop') {
+          await Promise.all([service.stopSession(input.sessionId, 'user-requested'), settled])
+        } else {
+          if (decision === 'relink') {
+            personalAssistantService.setLinkedSession(input.sessionId, false)
+            expect(toolApprovalRegistry.peek(approvalId)).toBeUndefined()
+            personalAssistantService.setLinkedSession(input.sessionId, true)
+            await expect(desktop.respond(approvalId, true)).resolves.toEqual(rejected)
+          } else {
+            await expect(desktop.respond(approvalId, decision === 'approve')).resolves.toEqual({ ok: true })
+          }
+          expect((await settled).threw).toBeUndefined()
+          expect(findToolOutput('worker-write')).toMatchObject({ isError: decision !== 'approve' })
+          if (decision === 'relink')
+            expect(messageText(findToolOutput('worker-write')!)).toContain('Nobody can approve')
+        }
+        await expect(desktop.list()).resolves.toEqual([])
+        await expect(desktop.respond(approvalId, true)).resolves.toEqual(rejected)
+        if (decision === 'approve') expect(readFileSync(file, 'utf8')).toBe(args.content)
+        else expect(existsSync(file)).toBe(false)
+      }
+    )
+
+    it('retires a worker prompt if the changed mode still requires a fresh decision', async () => {
+      const { delivery, workspace } = await setupManagedWorker(false, 'default')
+      const ui = await approvalDesktop()
+      const prepare = vi.spyOn(DurableDesktopModule, 'prepareDurableDesktop')
+      setScript([
+        assistantReply([toolCallPart('worker-policy', 'bash', { command: 'printf draft > policy.txt' })], 'toolUse'),
+        assistantReply('Worker finished')
+      ])
+      const { settled } = await mainTurn(delivery, 'default', true)
+      const { approvalId } = await ui.pending('worker-policy')
+      const desktop = await prepare.mock.results[0].value
+      await desktop.reconcile({ ...input, permissionModeOverride: 'acceptEdits' }, true)
+      await toolApprovalRegistry.reevaluate(input.sessionId)
+      expect(toolApprovalRegistry.peek(approvalId)).toBeUndefined()
+      await expect(ui.respond(approvalId, true)).resolves.toEqual({ ok: false, reason: 'rejected' })
+      expect((await settled).threw).toBeUndefined()
+      expect(findToolOutput('worker-policy')).toMatchObject({ isError: true })
+      expect(existsSync(join(workspace, 'policy.txt'))).toBe(false)
+    })
+
+    it('routes a foreground worker subagent shell command back to Personal Assistant', async () => {
+      const { delivery, workspace } = await setupManagedWorker(false, 'default')
+      const desktop = await approvalDesktop()
+      const command = 'printf approved >> child-output.txt'
+      const file = join(workspace, 'child-output.txt')
+      setScript([
+        assistantReply(
+          [
+            subagentCall('spawn', { description: 'write', prompt: 'Write the result.', background: false, fork: false })
+          ],
+          'toolUse'
+        ),
+        assistantReply([toolCallPart('worker-child-shell', 'bash', { command })], 'toolUse'),
+        assistantReply('Child done'),
+        assistantReply('Worker finished')
+      ])
+      const { settled } = await mainTurn(delivery, 'default', true)
+      const pending = await desktop.pending('worker-child-shell')
+      expect(script.calls[1].sessionId).not.toBe(script.calls[0].sessionId)
+      expect(pending).toMatchObject({
+        source: { workTitle: 'Compare figures', agentName: 'Pi' },
+        preview: { kind: 'shell', shell: 'bash', command }
+      })
+      expect(existsSync(file)).toBe(false)
+      await expect(desktop.respond(pending.approvalId, true)).resolves.toEqual({ ok: true })
+      expect((await settled).threw).toBeUndefined()
+      const result = findToolOutput('worker-child-shell')
+      expect(result, result && messageText(result)).toMatchObject({ isError: false })
+      expect(readFileSync(file, 'utf8')).toBe('approved')
+      await expect(desktop.list()).resolves.toEqual([])
+    })
 
     it('protects a linked PA delivery original after a real native read and saves only to a new path', async () => {
       const { delivery, workspace } = await setupManagedWorker()
@@ -870,13 +1015,15 @@ describe('desktop Pi Durable connection', () => {
       )
     })
 
-    it.each([
-      { permissionMode: 'default', revoked: false },
-      { permissionMode: 'default', revoked: true },
-      { permissionMode: 'bypassPermissions', revoked: false }
-    ] as const)(
-      'dispatches real work through desktop approval ($permissionMode, revoked=$revoked)',
-      async ({ permissionMode, revoked }) => {
+    async function expectDispatchWithoutApproval(callId: string) {
+      const pending = () => toolApprovalRegistry.listForSession(input.sessionId)
+      await expect.poll(() => pending().length > 0 || !!findToolOutput(callId), APPROVAL_WAIT).toBe(true)
+      expect(pending()).toEqual([])
+    }
+
+    it.each(['default', 'acceptEdits', 'bypassPermissions'] as const)(
+      'dispatches real work once without prompting on submission or replay in %s mode',
+      async (permissionMode) => {
         await selectCoordinator()
         mocks.useActualCoordinatorTools = true
         const kick = vi.fn()
@@ -897,71 +1044,11 @@ describe('desktop Pi Durable connection', () => {
         const args = { message: 'Check the figures', title: 'Figures report', item: 1 }
         setScript([
           assistantReply([toolCallPart('dispatch-real-work', dispatch, args)], 'toolUse'),
-          ...(!revoked ? [assistantReply([toolCallPart('replay-real-work', dispatch, args)], 'toolUse')] : []),
+          assistantReply([toolCallPart('replay-real-work', dispatch, args)], 'toolUse'),
           assistantReply('I assigned the figures report.')
         ])
-        const existing = application.get('WindowManager')
-        MockApplicationUtils.setService('WindowManager', {
-          ...existing,
-          getWindow: (windowId: string) =>
-            windowId === 'pa-window' ? { webContents: { isDestroyed: () => false } } : existing.getWindow(windowId),
-          getWindowType: (windowId: string) => (windowId === 'pa-window' ? 'main' : undefined)
-        })
         const { assistant, settled } = await mainTurn(user, permissionMode)
-        const { IpcRouter } = await import('@main/ipc/IpcRouter')
-        const { aiRequestSchemas } = await import('@shared/ipc/schemas/ai')
-        const { aiHandlers } = await import('@main/ipc/handlers/ai')
-        const router = new IpcRouter(aiRequestSchemas, aiHandlers)
-        const context = { senderId: 'pa-window' }
-        const list = () => router.dispatch('ai.personal_assistant.approvals.list', undefined, context)
-        if (permissionMode === 'default') {
-          await expect.poll(list, APPROVAL_WAIT).toMatchObject([
-            {
-              approvalId: expect.any(String),
-              preview: {
-                kind: 'dispatch-work',
-                effect: 'create',
-                scope: 'private',
-                agentName: 'Cherry Assistant',
-                workTitle: 'Figures report',
-                excerpts: [],
-                attachments: []
-              }
-            }
-          ])
-          expect(dbh.db.select().from(assistantWorkTable).all()).toEqual([])
-          expect(kick).not.toHaveBeenCalled()
-          const [{ approvalId }] = (await list()) as Array<{ approvalId: string }>
-          const respond = (approved: boolean) =>
-            router.dispatch('ai.personal_assistant.approvals.respond', { approvalId, approved }, context)
-          if (revoked) {
-            dbh.db
-              .update(agentSessionMessageTable)
-              .set({ replyId: null })
-              .where(eq(agentSessionMessageTable.id, user.id))
-              .run()
-            await expect(respond(true)).resolves.toEqual({ ok: false, reason: 'rejected' })
-            await expect(respond(false)).resolves.toEqual({ ok: true })
-          } else {
-            await expect(respond(true)).resolves.toEqual({ ok: true })
-          }
-        }
-        if (!revoked && permissionMode === 'default') {
-          await expect
-            .poll(
-              async () => ((await list()) as unknown[]).length > 0 || !!findToolOutput('replay-real-work'),
-              APPROVAL_WAIT
-            )
-            .toBe(true)
-        }
-        await expect(list()).resolves.toEqual([])
-        if (revoked) {
-          expect((await settled).threw).toBeUndefined()
-          expect(findToolOutput('dispatch-real-work')).toMatchObject({ isError: true })
-          expect(dbh.db.select().from(assistantWorkTable).all()).toEqual([])
-          expect(kick).not.toHaveBeenCalled()
-          return
-        }
+        await expectDispatchWithoutApproval('replay-real-work')
         expect((await settled).threw).toBeUndefined()
         const toolResult = script.calls[1].messages.find(
           (part) => part.role === 'toolResult' && part.toolName === dispatch
@@ -992,6 +1079,9 @@ describe('desktop Pi Durable connection', () => {
           .where(eq(agentSessionMessageTable.id, deliveryId))
           .get()
         expect(request?.data).toMatchObject({ deliveryReplyAnchor: assistant.id })
+        expect(messages.getSessionMessage(sessionId, deliveryId).data.parts).toEqual([
+          { type: 'text', text: args.message }
+        ])
         const answer = messages.saveMessage({
           sessionId,
           parentId: deliveryId,
@@ -1020,7 +1110,57 @@ describe('desktop Pi Durable connection', () => {
       }
     )
 
-    it('returns correctable dispatch errors to the model and approves the repaired batch separately', async () => {
+    it('requires approval for a new Git checkout and rechecks its source before creating it', async () => {
+      await selectCoordinator()
+      const kick = await useActualProjectTools()
+      const user = message('Create a separate checkout for the figures report.')
+      script = respondingModel((_request, index) => {
+        if (index === 1)
+          return assistantReply([toolCallPart('find-workspace', 'mcp__cherry_tools__list_work')], 'toolUse')
+        if (index === 2) {
+          const listed = findToolOutput('find-workspace')
+          if (!listed || listed.role !== 'toolResult' || listed.isError) throw new Error('Workspace discovery failed')
+          const { workspaces } = JSON.parse(messageText(listed)) as { workspaces: Array<{ name: string; ref: string }> }
+          const workspace = workspaces.find(({ name }) => name === 'Work')?.ref
+          if (!workspace) throw new Error('Missing workspace reference')
+          return assistantReply(
+            [
+              toolCallPart('checkout', dispatch, {
+                workspace,
+                new_worktree: true,
+                item: 1,
+                title: 'Figures',
+                message: 'Check the figures'
+              })
+            ],
+            'toolUse'
+          )
+        }
+        return assistantReply('No checkout was created.')
+      })
+      const { settled, service } = await mainTurn(user, 'default')
+      const provision = vi.spyOn(service, 'withDispatchWorktree')
+      const pending = () => toolApprovalRegistry.listForSession(input.sessionId)
+      await expect.poll(pending, APPROVAL_WAIT).toMatchObject([{ toolCallId: 'checkout' }])
+      const [{ approvalId }] = pending()
+      const approval = toolApprovalRegistry.peekCoordinatorApproval(approvalId)
+      expect(approval?.preview).toMatchObject({ kind: 'dispatch-work', effect: 'new-worktree' })
+      expect(approval?.canApprove()).toBe(true)
+      dbh.db
+        .update(agentSessionMessageTable)
+        .set({ replyId: null })
+        .where(eq(agentSessionMessageTable.id, user.id))
+        .run()
+      expect(approval?.canApprove()).toBe(false)
+      toolApprovalRegistry.dispatch(approvalId, { approved: true })
+      expect((await settled).threw).toBeUndefined()
+      expect(findToolOutput('checkout')).toMatchObject({ isError: true })
+      expect(dbh.db.select().from(assistantWorkTable).all()).toEqual([])
+      expect(provision).not.toHaveBeenCalled()
+      expect(kick).not.toHaveBeenCalled()
+    })
+
+    it('dispatches distinct coordinator instructions with selected files after correcting invalid arguments', async () => {
       await selectCoordinator()
       mocks.useActualCoordinatorTools = true
       const kick = vi.fn()
@@ -1040,7 +1180,8 @@ describe('desktop Pi Durable connection', () => {
       const files = new FileManager()
       MockApplicationUtils.setService('FileManager', files)
       const filenames = ['quotes.csv', 'checkout.csv']
-      const excerpts = ['Review the quotation total.', 'Review the checkout total.']
+      const text = 'Compare the two pricing tables independently and report each total.'
+      const instructions = ['Calculate the total in the quotation CSV.', 'Calculate the total in the checkout CSV.']
       const uploads = await Promise.all(
         filenames.map((filename, index) =>
           files.createInternalEntry({
@@ -1060,7 +1201,7 @@ describe('desktop Pi Durable connection', () => {
           status: 'success',
           data: {
             parts: [
-              { type: 'text', text: excerpts.join('\n') },
+              { type: 'text', text },
               ...uploads.map(({ id }, index) =>
                 withCherryMeta(
                   { type: 'file' as const, url: files.getUrl(id), filename: filenames[index], mediaType: 'text/csv' },
@@ -1071,11 +1212,10 @@ describe('desktop Pi Durable connection', () => {
           }
         }
       })
-      const job = (index: number, label: string, excerpt = excerpts[index]) => ({
+      const job = (index: number, label: string) => ({
         item: index + 1,
         title: filenames[index],
-        message: excerpt,
-        source_excerpts: [excerpt],
+        message: instructions[index],
         attachments: [label]
       })
       script = respondingModel((_request, index) => {
@@ -1084,7 +1224,6 @@ describe('desktop Pi Durable connection', () => {
             [
               toolCallPart('batch-list', 'mcp__cherry_tools__list_work'),
               toolCallPart('bad-label', dispatch, job(0, 'f99')),
-              toolCallPart('bad-excerpt', dispatch, job(1, 'f2', 'Review the checkout total!')),
               toolCallPart('bad-schema', dispatch, { ...job(0, 'f1'), message: '   ' })
             ],
             'toolUse'
@@ -1096,7 +1235,6 @@ describe('desktop Pi Durable connection', () => {
           expect(materials).toEqual(['f1 "quotes.csv"', 'f2 "checkout.csv"'])
           for (const [id, guidance] of [
             ['bad-label', /list_work.*f[0-9]+/i],
-            ['bad-excerpt', /verbatim.*source_excerpts/i],
             ['bad-schema', /arguments.*fields/i]
           ] as const) {
             const result = findToolOutput(id)
@@ -1114,48 +1252,10 @@ describe('desktop Pi Durable connection', () => {
         return assistantReply('The two requests were assigned.')
       })
 
-      const existing = application.get('WindowManager')
-      MockApplicationUtils.setService('WindowManager', {
-        ...existing,
-        getWindow: (windowId: string) =>
-          windowId === 'pa-window' ? { webContents: { isDestroyed: () => false } } : existing.getWindow(windowId),
-        getWindowType: (windowId: string) => (windowId === 'pa-window' ? 'main' : undefined)
-      })
       const { settled } = await mainTurn(user, 'default')
-      const { IpcRouter } = await import('@main/ipc/IpcRouter')
-      const { aiRequestSchemas } = await import('@shared/ipc/schemas/ai')
-      const { aiHandlers } = await import('@main/ipc/handlers/ai')
-      const router = new IpcRouter(aiRequestSchemas, aiHandlers)
-      const context = { senderId: 'pa-window' }
-      const list = () => router.dispatch('ai.personal_assistant.approvals.list', undefined, context)
-      await expect.poll(async () => ((await list()) as unknown[]).length, APPROVAL_WAIT).toBeGreaterThanOrEqual(2)
-      const pending = (await list()) as Array<{ approvalId: string; preview: { kind: string; workTitle?: string } }>
-      expect(pending.map(({ preview }) => preview.kind)).toEqual(['dispatch-work', 'dispatch-work'])
-      expect(pending).toEqual(
-        expect.arrayContaining(
-          filenames.map((name, index) =>
-            expect.objectContaining({
-              preview: expect.objectContaining({
-                kind: 'dispatch-work',
-                workTitle: name,
-                excerpts: [excerpts[index]],
-                attachments: [{ name, position: index + 1 }]
-              })
-            })
-          )
-        )
-      )
-      expect(dbh.db.select().from(assistantWorkTable).all()).toEqual([])
-      expect(kick).not.toHaveBeenCalled()
-
-      for (const title of [...filenames].reverse()) {
-        const { approvalId } = pending.find(({ preview }) => preview.workTitle === title)!
-        await expect(
-          router.dispatch('ai.personal_assistant.approvals.respond', { approvalId, approved: true }, context)
-        ).resolves.toEqual({ ok: true })
-      }
+      await expectDispatchWithoutApproval('repaired-1')
       expect((await settled).threw).toBeUndefined()
-      expect(await list()).toEqual([])
+      expect(kick).toHaveBeenCalledTimes(2)
       const work = dbh.db.select().from(assistantWorkTable).all()
       expect(work).toHaveLength(2)
       expect(new Set(work.map(({ sessionId }) => sessionId)).size).toBe(2)
@@ -1165,7 +1265,7 @@ describe('desktop Pi Durable connection', () => {
         expect(delivery).toMatchObject({ item: index + 1, ownerSessionId: input.sessionId, sourceId: user.id })
         const parts = messages.getSessionMessage(delivery.sessionId, delivery.deliveryId).data.parts!
         expect(parts).toEqual([
-          { type: 'text', text: excerpts[index] },
+          { type: 'text', text: instructions[index] },
           expect.objectContaining({ type: 'file', filename: title })
         ])
         const file = parts[1]
@@ -1492,32 +1592,14 @@ describe('desktop Pi Durable connection', () => {
         assistantReply([toolCallPart('approval-fixture-send', tool, sinkArgs)], 'toolUse'),
         assistantReply('工具未获批准。')
       ])
-      const existing = application.get('WindowManager')
-      MockApplicationUtils.setService('WindowManager', {
-        ...existing,
-        getWindow: (windowId: string) =>
-          windowId === 'pa-window' ? { webContents: { isDestroyed: () => false } } : existing.getWindow(windowId),
-        getWindowType: (windowId: string) => (windowId === 'pa-window' ? 'main' : undefined)
-      })
+      const { list, respond } = await approvalDesktop()
       const { settled } = await mainTurn(message('发出去'), 'default')
-      const { IpcRouter } = await import('@main/ipc/IpcRouter')
-      const { aiRequestSchemas } = await import('@shared/ipc/schemas/ai')
-      const { aiHandlers } = await import('@main/ipc/handlers/ai')
-      const router = new IpcRouter(aiRequestSchemas, aiHandlers)
-      const context = { senderId: 'pa-window' }
-      const list = async () =>
-        (await router.dispatch('ai.personal_assistant.approvals.list', undefined, context)) as Array<{
-          approvalId: string
-          preview: { kind: string }
-        }>
       await expect
         .poll(list, CHILD_WAIT)
         .toMatchObject([{ approvalId: expect.any(String), preview: { kind: 'preview-unavailable' } }])
       const [{ approvalId }] = await list()
-      const respond = (approved: boolean) =>
-        router.dispatch('ai.personal_assistant.approvals.respond', { approvalId, approved }, context)
-      await expect(respond(true)).resolves.toEqual({ ok: false, reason: 'rejected' })
-      await expect(respond(false)).resolves.toEqual({ ok: true })
+      await expect(respond(approvalId, true)).resolves.toEqual({ ok: false, reason: 'rejected' })
+      await expect(respond(approvalId, false)).resolves.toEqual({ ok: true })
       expect((await settled).threw).toBeUndefined()
       expect(findToolOutput('approval-fixture-send')).toMatchObject({ isError: true })
       expect(sink.attempts).toEqual([])
@@ -1983,35 +2065,34 @@ console.log(JSON.stringify({ visible, denied }));`
       ])
     })
 
-    it.each([false, true])(
-      'requires a user grant in default mode and rechecks its source after approval (revoked=%s)',
-      async (revoked) => {
-        await selectCoordinator()
-        setScript([call('manual-dispatch'), assistantReply('Finished')])
-        const user = message('Check the figures')
-        const { settled } = await mainTurn(user, 'default')
-        const pending = () => toolApprovalRegistry.listForSession(input.sessionId)
-        await expect.poll(pending, APPROVAL_WAIT).toMatchObject([{ toolName: dispatch, toolCallId: 'manual-dispatch' }])
-        expect(mocks.coordinatorDispatch).not.toHaveBeenCalled()
-        if (revoked) {
-          dbh.db
-            .update(agentSessionMessageTable)
-            .set({ replyId: null })
-            .where(eq(agentSessionMessageTable.id, user.id))
-            .run()
-        }
-        toolApprovalRegistry.dispatch(pending()[0].approvalId, { approved: true })
-        expect((await settled).threw).toBeUndefined()
-        expect(script.calls[1].messages).toContainEqual(
-          expect.objectContaining({
-            role: 'toolResult',
-            toolName: dispatch,
-            isError: revoked
-          })
-        )
-        expect(mocks.coordinatorDispatch).toHaveBeenCalledTimes(revoked ? 0 : 1)
-      }
-    )
+    it('returns an unknown dispatch target to the model without requesting an approval', async () => {
+      await selectCoordinator()
+      mocks.useActualCoordinatorTools = true
+      const kick = vi.fn()
+      MockApplicationUtils.setService('AgentSessionDeliveryService', { kick })
+      setScript([
+        assistantReply(
+          [
+            toolCallPart('unknown-target', dispatch, {
+              message: 'Check the figures',
+              item: 1,
+              title: 'Figures',
+              session: 'missing'
+            })
+          ],
+          'toolUse'
+        ),
+        assistantReply('The target is unavailable.')
+      ])
+      const { settled } = await mainTurn(message('Check the figures'), 'default')
+      await expectDispatchWithoutApproval('unknown-target')
+      expect((await settled).threw).toBeUndefined()
+      const result = findToolOutput('unknown-target')
+      expect(result).toMatchObject({ isError: true })
+      expect(messageText(result!)).toContain('list_work')
+      expect(dbh.db.select().from(assistantWorkTable).all()).toEqual([])
+      expect(kick).not.toHaveBeenCalled()
+    })
 
     const coordinateProjectTool = 'mcp__cherry_tools__coordinate_project'
     const parentReplyTool = 'mcp__cherry_tools__reply'
@@ -2033,9 +2114,9 @@ console.log(JSON.stringify({ visible, denied }));`
       await selectCoordinator()
       personalAssistantService.enableProject({ workspaceId })
       const kick = await useActualProjectTools()
-      const workText = 'Check the figures.'
-      const acceptance = 'Report the total.'
-      const user = message(workText + ' ' + acceptance)
+      const text = 'Check the figures and let me know the total.'
+      const acceptance = 'Return the total with a calculation.'
+      const user = message(text)
       script = respondingModel((request, index) => {
         if (index === 1)
           return assistantReply([toolCallPart('find-project-for-handoff', 'mcp__cherry_tools__list_work')], 'toolUse')
@@ -2055,7 +2136,6 @@ console.log(JSON.stringify({ visible, denied }));`
                 project,
                 item: 1,
                 title: 'Figures',
-                message: workText,
                 acceptance
               })
             ],
@@ -2084,7 +2164,65 @@ console.log(JSON.stringify({ visible, denied }));`
         replyPolicy: 'none',
         inReplyTo: null
       })
+      expect(messages.getSessionMessage(project.mainSessionId, work.deliveryId).data.parts).toEqual([
+        { type: 'text', text: `User request:\n${text}\nEnd of user request.` },
+        { type: 'text', text: `Acceptance criteria:\n${acceptance}` }
+      ])
       expect(kick).toHaveBeenCalledExactlyOnceWith(project.mainSessionId)
+    })
+
+    it('returns invalid project selections to the model and assigns corrected work without approval', async () => {
+      const workspaceId = snapshot.session.workspaceId
+      await selectCoordinator()
+      personalAssistantService.enableProject({ workspaceId })
+      const kick = await useActualProjectTools()
+      const text = 'Check the figures and let me know the total.'
+      const assignment = 'Review the figures with a worker.'
+      const acceptance = 'Return the sum and a calculation.'
+      const user = message(text)
+      script = respondingModel((_request, index) => {
+        if (index === 1)
+          return assistantReply([toolCallPart('find-project', 'mcp__cherry_tools__list_work')], 'toolUse')
+        const listed = findToolOutput('find-project')
+        if (!listed || listed.role !== 'toolResult' || listed.isError) throw new Error('Project discovery failed')
+        const { workspaces } = JSON.parse(messageText(listed)) as { workspaces: Array<{ name: string; ref: string }> }
+        const project = workspaces.find(({ name }) => name === 'Work')?.ref
+        if (!project) throw new Error('Missing project reference')
+        const job = { project, item: 1, title: 'Figures', message: assignment, acceptance }
+        if (index === 2)
+          return assistantReply(
+            [
+              toolCallPart('bad-label', coordinateProjectTool, { ...job, attachments: ['f99'] }),
+              toolCallPart('bad-schema', coordinateProjectTool, { ...job, acceptance: '   ' })
+            ],
+            'toolUse'
+          )
+        if (index === 3)
+          return assistantReply([toolCallPart('corrected-project', coordinateProjectTool, job)], 'toolUse')
+        return assistantReply('The project received the request.')
+      })
+
+      const { settled } = await mainTurn(user, 'default')
+      await expectDispatchWithoutApproval('corrected-project')
+      expect((await settled).threw).toBeUndefined()
+      for (const [id, guidance] of [
+        ['bad-label', /list_work.*f[0-9]+/i],
+        ['bad-schema', /arguments.*fields/i]
+      ] as const) {
+        const result = findToolOutput(id)
+        if (!result) throw new Error('Expected a tool result for ' + id)
+        expect(result).toMatchObject({ isError: true })
+        expect(messageText(result)).toMatch(guidance)
+      }
+      expect(findToolOutput('corrected-project')).toMatchObject({ isError: false })
+      const work = dbh.db.select().from(assistantWorkTable).all()
+      expect(work).toMatchObject([{ sourceId: user.id, workspaceId }])
+      expect(messages.getSessionMessage(work[0].sessionId, work[0].deliveryId).data.parts).toEqual([
+        { type: 'text', text: `User request:\n${text}\nEnd of user request.` },
+        { type: 'text', text: `Coordinator assignment:\n${assignment}` },
+        { type: 'text', text: `Acceptance criteria:\n${acceptance}` }
+      ])
+      expect(kick).toHaveBeenCalledTimes(1)
     })
 
     it('runs default project work and returns one terminal reply from the authorized headless native project root', async () => {

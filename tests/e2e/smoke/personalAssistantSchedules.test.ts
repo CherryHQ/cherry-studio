@@ -222,7 +222,7 @@ test('creates, edits, pauses and removes exactly the selected Personal Assistant
   const primary = 'Remind me to send the weekly desk report.'
   const sibling = 'Remind me to check the weekly inventory.'
   const { trigger, day, nextRun } = nextWeeklyTrigger()
-  const prompt = `Create both reminders every ${day} at 09:00 UTC. ${primary} ${sibling}`
+  const prompt = `Every ${day} at 09:00 UTC, remind me separately to send the weekly desk report and check inventory.`
   const finishObservation = await trackUnexpectedDialogs(first)
   try {
     await sendAssistantMessage(first, prompt)
@@ -298,7 +298,7 @@ test('creates, edits, pauses and removes exactly the selected Personal Assistant
     ({ instruction }) => instruction === primary
   )
   if (!target) throw new Error('The intended reminder was not visible to the model')
-  const runArgs = { request, plan: target.ref, expectedRevision: target.revision, action: 'run', quote: runPrompt }
+  const runArgs = { request, plan: target.ref, expectedRevision: target.revision, action: 'run' }
   const firstRun = await callTool(model, list.request, 'register the authorized manual reminder', tools.change, runArgs)
   expect(toolJson(firstRun.request, firstRun.call, modelPlan).ref).toBe(target.ref)
   const replay = await callTool(model, firstRun.request, 'repeat the exact manual run request', tools.change, runArgs)
@@ -951,12 +951,14 @@ test('collects two scheduled assignments before publishing one Personal Assistan
       item: 1,
       title: 'English report',
       message: 'Write an English report confirming that the sample register contains four entries.',
+      workerMessage: 'Verify that the example register has four entries and report your findings in English.',
       result: 'The English report confirms four sample entries.'
     },
     {
       item: 2,
       title: 'Budget check',
       message: 'Calculate the sample budget from 20 dollars plus 30 dollars.',
+      workerMessage: 'Add 20 and 30 dollars and return the combined sample budget.',
       result: 'The sample budget totals 50 dollars.'
     }
   ]
@@ -1001,7 +1003,7 @@ test('collects two scheduled assignments before publishing one Personal Assistan
 
   let current = coordinator
   const work = new Set<string>()
-  for (const { item, title, message } of assignments) {
+  for (const { item, title, workerMessage } of assignments) {
     const dispatched = await callTool(
       model,
       current,
@@ -1010,8 +1012,7 @@ test('collects two scheduled assignments before publishing one Personal Assistan
       {
         item,
         title,
-        message,
-        source_excerpts: [message]
+        message: workerMessage
       }
     )
     work.add(toolJson(dispatched.request, dispatched.call, acceptedShape).work)
@@ -1020,9 +1021,13 @@ test('collects two scheduled assignments before publishing one Personal Assistan
   expect(work.size).toBe(2)
   model.answer(current, 'finish dispatching without publishing an interim answer', interim)
   const [heldReport, heldBudget] = await Promise.all([
-    workerRequest(model, report.message),
-    workerRequest(model, budget.message)
+    workerRequest(model, report.workerMessage),
+    workerRequest(model, budget.workerMessage)
   ])
+  expect(inspectRequest(heldReport).currentUserText).toContain(report.workerMessage)
+  expect(inspectRequest(heldBudget).currentUserText).toContain(budget.workerMessage)
+  expect(inspectRequest(heldReport).currentUserText).not.toContain(budget.workerMessage)
+  expect(inspectRequest(heldBudget).currentUserText).not.toContain(report.workerMessage)
   expect(inspectRequest(heldReport).currentUserText).not.toContain(budget.message)
   expect(inspectRequest(heldBudget).currentUserText).not.toContain(report.message)
 

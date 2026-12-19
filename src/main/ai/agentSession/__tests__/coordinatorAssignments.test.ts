@@ -15,13 +15,14 @@ import {
   assistantWorkTable as works
 } from '@data/db/schemas/personalAssistant'
 import { agentSessionMessageService as messages } from '@data/services/AgentSessionMessageService'
+import { replaceAgentSessionMessagePartsTx } from '@data/services/agentSessionMessageTree'
 import { agentSessionService as sessions } from '@data/services/AgentSessionService'
 import { agentWorkspaceService as workspaces } from '@data/services/AgentWorkspaceService'
 import { assistantPublicationService as publications } from '@data/services/AssistantPublicationService'
 import { personalAssistantService as pa } from '@data/services/PersonalAssistantService'
 import { runtimeDriverRegistry } from '@main/ai/runtime/registry'
 
-import { coordinateProject, readJointWorkTx, transferWork } from '../coordinatorAssignments'
+import { coordinateProject, describeProjectAssignment, readJointWorkTx } from '../coordinatorAssignments'
 import { dispatchWork, type WorkReceipt } from '../coordinatorDispatch'
 import { claimMissingResponses, publishToUser } from '../coordinatorPublication'
 
@@ -31,7 +32,7 @@ describe('project assignment admission', () => {
   let root: string
   let project: string
   const text = 'Prepare the report. Verify risks.'
-  const reserve = (item = 1) => ({ project, item, title: 'Report', message: text, acceptance: 'Verify risks.' })
+  const reserve = (item = 1) => ({ project, item, title: 'Report', acceptance: 'Include a risk matrix.' })
   const group = { items: ['Report', 'Resume'] }
   const all = () => dbh.db.select().from(works).all()
   beforeEach(async () => {
@@ -68,8 +69,58 @@ describe('project assignment admission', () => {
     })
   }
 
+  it('delivers the current request intact and separates the assignment and acceptance in preview and storage', async () => {
+    host.next('earlier', 'Private history')
+    const origin = host.next('current')
+    const first = '  请核对季度数据。\n    保留缩进。'
+    const last = 'Do not translate.  '
+    replaceAgentSessionMessagePartsTx(dbh.db, {
+      sessionId: origin.sessionId,
+      messageId: origin.sourceRef,
+      timestampMs: Date.now(),
+      parts: [
+        { type: 'text', text: first },
+        { type: 'text', text: last }
+      ]
+    })
+    const input = { project, message: 'Inspect the March numbers.', acceptance: 'Return a table.' }
+    const { preview, identity } = describeProjectAssignment(origin, input)
+    const instructions = [
+      `User request:\n${first}\n${last}\nEnd of user request.`,
+      'Coordinator assignment:\nInspect the March numbers.',
+      'Acceptance criteria:\nReturn a table.'
+    ]
+    expect(preview).toMatchObject({ instructions })
+    const receipt = await coordinateProject(origin, input, undefined, identity)
+    const { mainSessionId } = pa.ensureProjectCoordinator(project)
+    expect(messages.getSessionMessage(mainSessionId, receipt.deliveryId).data.parts).toEqual(
+      instructions.map((text) => ({ type: 'text', text }))
+    )
+    expect(dbh.db.select().from(assignments).get()?.acceptance).toBe(input.acceptance)
+    await expect(coordinateProject(origin, { ...input, message: 'Do something else.' })).rejects.toThrow()
+  })
+
+  it('rejects a changed user request during preparation and rolls back the stale assignment', async () => {
+    const origin = host.next('changed', text)
+    const { mainSessionId } = pa.ensureProjectCoordinator(project)
+    const { identity } = describeProjectAssignment(origin, reserve())
+    const pending = coordinateProject(origin, reserve())
+    replaceAgentSessionMessagePartsTx(dbh.db, {
+      sessionId: origin.sessionId,
+      messageId: origin.sourceRef,
+      timestampMs: Date.now(),
+      parts: [{ type: 'text', text: text + ' Exclude the draft.' }]
+    })
+    await expect(pending).rejects.toThrow('Selected work material')
+    await expect(coordinateProject(origin, reserve(), undefined, identity)).rejects.toThrow()
+    expect(messages.listAcceptedSessionDeliveries(mainSessionId)).toEqual([])
+    expect(dbh.db.select().from(assignments).all()).toEqual([])
+    expect(all()).toEqual([])
+    expect(host.kick).not.toHaveBeenCalled()
+  })
+
   it('persists two distinct items for the same project and returns an exact receipt only once', async () => {
-    const origin = host.next('one', text + ' Private note.')
+    const origin = host.next('one', text + ' Include costs.')
     publications.recordInputTx(dbh.db, origin.sessionId, origin.sourceRef)
     const [a, b, retry] = await Promise.all([
       coordinateProject(origin, reserve()),
@@ -83,7 +134,10 @@ describe('project assignment admission', () => {
     expect(dbh.db.select().from(assignments).all()).toHaveLength(2)
     const { mainSessionId } = pa.ensureProjectCoordinator(project)
     const start = messages.getSessionMessage(mainSessionId, a.deliveryId)
-    expect(JSON.stringify(start.data)).not.toContain('Private note.')
+    expect(start.data.parts).toEqual([
+      { type: 'text', text: `User request:\n${text} Include costs.\nEnd of user request.` },
+      { type: 'text', text: 'Acceptance criteria:\nInclude a risk matrix.' }
+    ])
     expect(start.delivery).toMatchObject({
       status: 'accepted',
       replyPolicy: 'none',
@@ -188,10 +242,10 @@ describe('project assignment admission', () => {
     expect(messages.listAcceptedSessionDeliveries(parent.sessionId)).toHaveLength(63)
   })
 
-  it('does not allocate for a paused target, leak unrelated context, or accept ungrounded criteria', async () => {
-    const origin = host.next('scope', text + ' Personal salary.')
+  it('does not allocate for a paused target or accept empty criteria', async () => {
+    const origin = host.next('scope', text)
     const selected = pa.resolveProject(project)
-    await expect(coordinateProject(origin, { ...reserve(), acceptance: 'Call the broker.' })).rejects.toThrow()
+    await expect(coordinateProject(origin, { ...reserve(), acceptance: '  ' })).rejects.toThrow()
     pa.updateProject(project, { expectedRevision: selected.revision, state: 'paused' })
     await expect(coordinateProject(origin, reserve())).rejects.toThrow()
     expect(pa.resolveProject(project).binding).toBe('unbound')
@@ -215,7 +269,15 @@ describe('project assignment admission', () => {
       b = target()
     for (const session of [a, b]) pa.setLinkedSession(session.id, true)
     const next = host.next('move', 'Take over this work.')
-    const moved = await Promise.allSettled([a, b].map(({ id }) => transferWork(next, work.workRef, 1, id)))
+    const transfer = (target_session_id: string) =>
+      dispatchWork(next, {
+        transfer: true,
+        target_session_id,
+        workRef: work.workRef,
+        expectedRevision: 1,
+        message: 'Take over the draft.'
+      })
+    const moved = await Promise.allSettled([a, b].map(({ id }) => transfer(id)))
     expect(moved.filter((r) => r.status === 'fulfilled')).toHaveLength(1)
     const current = all().find((w) => w.revision === 2)!
     expect(current.workRef).toBe(work.workRef)
@@ -223,7 +285,10 @@ describe('project assignment admission', () => {
     expect(
       messages.listAcceptedSessionDeliveries(a.id).length + messages.listAcceptedSessionDeliveries(b.id).length
     ).toBe(1)
-    expect(await transferWork(next, work.workRef, 1, current.sessionId)).toMatchObject({
+    expect(messages.getSessionMessage(current.sessionId, current.deliveryId).data.parts).toEqual([
+      { type: 'text', text: 'Take over the draft.' }
+    ])
+    expect(await transfer(current.sessionId)).toMatchObject({
       deliveryId: current.deliveryId,
       revision: 2
     })

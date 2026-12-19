@@ -19,9 +19,11 @@ import {
   readAssignmentTx,
   readJointWorkTx
 } from '@data/services/assistantAssignments'
-import { projectWorkTitleTx } from '@data/services/assistantMaterials'
 import { assertProjectWorkAllowedTx, findProjectTx, readProjectTx } from '@data/services/assistantProjects'
-import { assistantPublicationService as publications } from '@data/services/AssistantPublicationService'
+import {
+  assistantPublicationService as publications,
+  projectWorkTitleTx
+} from '@data/services/AssistantPublicationService'
 import { assistantWorkService as works } from '@data/services/AssistantWorkService'
 import { personalAssistantService as pa } from '@data/services/PersonalAssistantService'
 import { pluginStorageService } from '@data/services/PluginStorageService'
@@ -58,7 +60,6 @@ import {
 export type WorkInput = {
   message: string
   attachments?: readonly string[]
-  source_excerpts?: readonly string[]
   title?: string
   item?: number
   group?: { items: string[] }
@@ -127,7 +128,7 @@ function projectHandoffTx(tx: DbOrTx, origin: TrustedTurn) {
 
 function scopedInput(tx: DbOrTx, origin: TrustedTurn, input: WorkInput): WorkInput {
   if (origin.scheduledRun) {
-    const { plan } = assertScheduledDispatchTx(tx, origin)
+    const { dispatchWorkspaceId } = assertScheduledDispatchTx(tx, origin)
     if (
       input.target_agent_id !== undefined ||
       input.target_session_id !== undefined ||
@@ -136,10 +137,10 @@ function scopedInput(tx: DbOrTx, origin: TrustedTurn, input: WorkInput): WorkInp
       input.environment !== undefined ||
       input.transfer !== undefined ||
       input.new_worktree !== undefined ||
-      (input.workspace_id !== undefined && input.workspace_id !== plan.workspaceId)
+      (input.workspace_id !== undefined && input.workspace_id !== dispatchWorkspaceId)
     )
       conflict()
-    return { ...input, workspace_id: plan.workspaceId }
+    return { ...input, workspace_id: dispatchWorkspaceId }
   }
   const scope = selectedProjectTx(tx, origin)
   const parent = projectHandoffTx(tx, origin)
@@ -186,7 +187,7 @@ function dispatchIntent(origin: TrustedTurn, input: WorkInput) {
     input.workRef,
     input.expectedRevision,
     input.attachments ?? [],
-    input.source_excerpts ?? [],
+    [], // Preserve the fingerprint of previously accepted message-only dispatches.
     ...(input.group || input.transfer ? [input.group?.items, input.transfer] : []),
     ...(input.new_worktree ? ['new-worktree'] : [])
   ])
@@ -198,7 +199,7 @@ function dispatchIntent(origin: TrustedTurn, input: WorkInput) {
     works.verifyTx(tx, row, origin.sessionId, row.sessionId, false)
     return row
   }
-  return { item, title, message, fingerprint, existing }
+  return { item, title, selection: { message, attachments: input.attachments }, fingerprint, existing }
 }
 
 /** Read the exact recipient and selected material using the original native input's authority. */
@@ -206,7 +207,8 @@ export function describeDispatchWork(origin: TrustedTurn, requested: WorkInput) 
   assertAvailable(origin)
   const tx = application.get('DbService').getDb()
   const input = scopedInput(tx, origin, requested)
-  const accepted = dispatchIntent(origin, input).existing(tx)
+  const entry = dispatchIntent(origin, input)
+  const accepted = entry.existing(tx)
   if (accepted) {
     return {
       preview: { kind: 'work-receipt' as const },
@@ -254,22 +256,7 @@ export function describeDispatchWork(origin: TrustedTurn, requested: WorkInput) 
   if (environment && (environment.releasedAt || environment.workspaceId !== workspace?.id)) conflict()
   const environmentId = environment?.id ?? target?.environmentId
   const session = sessionId && sessions.getById(sessionId)
-  const scopedTarget =
-    input.target_session_id ||
-    input.target_agent_id ||
-    input.workspace_id ||
-    prior?.grantId ||
-    (prior && !works.isDefaultPrivateTargetTx(tx, prior))
-  const hasFiles =
-    !origin.scheduledRun &&
-    messages.getSessionMessage(origin.sessionId, origin.sourceRef).data.parts?.some((part) => part.type === 'file')
-  const material =
-    origin.scheduledRun || scopedTarget || input.attachments?.length || input.source_excerpts?.length || hasFiles
-      ? describeSelectedMaterials(origin, {
-          attachments: input.attachments,
-          source_excerpts: input.source_excerpts?.length ? input.source_excerpts : [input.message.trim()]
-        })
-      : undefined
+  const material = describeSelectedMaterials(origin, entry.selection)
   const preview: Extract<PersonalAssistantApprovalPreview, { kind: 'dispatch-work' }> = {
     kind: 'dispatch-work',
     effect: input.new_worktree
@@ -289,7 +276,7 @@ export function describeDispatchWork(origin: TrustedTurn, requested: WorkInput) 
           : 'private',
     agentName: agent?.name ?? 'Cherry Assistant',
     ...(input.target_agent_id && { agentLabel: input.target_agent_id.slice(-8) }),
-    workTitle: prior?.title ?? (input.title ?? input.message.slice(0, 140)).trim(),
+    workTitle: prior?.title ?? entry.title,
     ...(prior && { revision: prior.revision, workRef: prior.workRef }),
     ...(target?.purpose === 'ordinary' && {
       conversationName: target.name,
@@ -300,8 +287,8 @@ export function describeDispatchWork(origin: TrustedTurn, requested: WorkInput) 
       : environment || workspace
         ? { workingDirectory: environment?.path ?? workspace!.path }
         : {}),
-    excerpts: material?.excerpts ?? [],
-    attachments: material?.attachments ?? []
+    instructions: material.instructions,
+    attachments: material.attachments
   }
   return {
     preview,
@@ -320,7 +307,7 @@ export function describeDispatchWork(origin: TrustedTurn, requested: WorkInput) 
       agent?.id,
       workspace?.id,
       environment?.id,
-      material?.materialIdentity,
+      material.materialIdentity,
       destination && findProjectTx(tx, destination)?.revision
     ])
   }
@@ -338,35 +325,15 @@ export async function dispatchWork(
   signal?.throwIfAborted()
   const db = application.get('DbService')
   const input = scopedInput(db.getDb(), origin, requested)
-  const { item, title, message, fingerprint, existing } = dispatchIntent(origin, input)
+  const { item, title, selection, fingerprint, existing } = dispatchIntent(origin, input)
   const accepted = existing(db.getDb())
   if (accepted) return receipt(accepted)
-  const priorWork = input.workRef
-    ? currentWork(db.getDb(), origin.sessionId, input.workRef, input.expectedRevision)
-    : undefined
-  const scopedTarget =
-    input.target_session_id ||
-    input.target_agent_id ||
-    input.workspace_id ||
-    priorWork?.grantId ||
-    (priorWork && !works.isDefaultPrivateTargetTx(db.getDb(), priorWork))
-  const selected =
-    origin.scheduledRun ||
-    scopedTarget ||
-    input.attachments?.length ||
-    input.source_excerpts?.length ||
-    messages.getSessionMessage(origin.sessionId, origin.sourceRef).data.parts?.some((part) => part.type === 'file')
+  if (input.workRef) currentWork(db.getDb(), origin.sessionId, input.workRef, input.expectedRevision)
   const linked = input.target_session_id
     ? works.linkedTx(db.getDb(), origin.sessionId, input.target_session_id)
     : undefined
-  const materials = selected
-    ? await prepareMaterials(origin, {
-        attachments: input.attachments,
-        source_excerpts: input.source_excerpts?.length ? input.source_excerpts : [message]
-      })
-    : []
+  const materials = await prepareMaterials(origin, selection)
   signal?.throwIfAborted()
-  const payload = materials.length ? coordinatorMaterialPayload(materials) : { content: message }
   const defaults =
     !input.workRef &&
     !input.target_session_id &&
@@ -423,7 +390,8 @@ export async function dispatchWork(
           sessionId,
           {
             agentId,
-            name: materials.length ? '' : title,
+            // The sender's card title can mention other work in the same request.
+            name: selection.message.slice(0, 140),
             ...(fallbackModel && { model: fallbackModel }),
             workspace: input.workspace_id ? { type: 'user', workspaceId: input.workspace_id } : { type: 'system' }
           },
@@ -479,7 +447,7 @@ export async function dispatchWork(
         receiverPurpose: target.purpose,
         checkoutIdentity,
         parentId: anchor,
-        ...payload
+        ...coordinatorMaterialPayload(materials)
       })
       const row = works.recordTx(tx, {
         deliveryId: request.id,
@@ -498,7 +466,7 @@ export async function dispatchWork(
         parentDeliveryId: parent?.deliveryId,
         jointItems: input.group?.items
       })
-      if (materials.length) bindMaterialsTx(tx, request.id, materials)
+      bindMaterialsTx(tx, request.id, materials)
       return { row, request, seeded }
     })
 
@@ -606,7 +574,7 @@ export function listWorkTargets(origin: TrustedTurn) {
   const files = new Map<string, { deliveryId: string; fileEntryId: string }>()
   const db = application.get('DbService').getDb()
   const scheduled = origin.scheduledRun ? readScheduledCoordinateTx(db, origin) : undefined
-  const scope = scheduled ? scheduled.plan.workspaceId : selectedProjectTx(db, origin)
+  const scope = scheduled ? scheduled.dispatchWorkspaceId : selectedProjectTx(db, origin)
   const project = scope ? readProjectTx(db, scope).scope : undefined
   const binding = pa.getCoordinatorBindingTx(db, origin.sessionId)
   const asProject = binding?.workspaceId !== undefined
@@ -622,7 +590,7 @@ export function listWorkTargets(origin: TrustedTurn) {
     const assignment = readAssignmentTx(db, work.deliveryId)
     let card: ReturnType<typeof publications.work> | undefined
     try {
-      if (!privateSource && (assignment || (status === 'consumed' && delivery?.outcome === 'success'))) {
+      if (!privateSource && (assignment || status === 'consumed' || status === 'failed')) {
         card = publications.work(work.workRef, scope)
         if (card.revision !== work.revision || card.blocker === 'unavailable') return []
       } else {
@@ -641,13 +609,15 @@ export function listWorkTargets(origin: TrustedTurn) {
       return { ref, name }
     })
     const assignmentStatus = assignment?.outcome ? 'consumed' : status === 'accepted' ? 'accepted' : 'delivering'
+    const blocked = card?.status === 'blocked'
+    const outcome = assignment ? assignment.outcome : card?.status === 'cancelled' ? 'interrupted' : delivery?.outcome
     return [
       {
         ref,
         title: card?.title ?? (scope ? projectWorkTitleTx(db, work) : work.title),
-        status: assignment ? (card?.status === 'blocked' ? 'blocked' : assignmentStatus) : status,
-        outcome: assignment ? assignment.outcome : delivery?.outcome,
-        ...(assignment && card?.blocker && { blocker: card.blocker }),
+        status: blocked ? 'blocked' : assignment ? assignmentStatus : status,
+        outcome: blocked && (!assignment || outcome === 'success') ? null : outcome,
+        ...(card?.blocker && { blocker: card.blocker }),
         ...(assignment && { projectAssignment: true }),
         ...(joint && { joint: { ready: joint.ready, missing: joint.missing } }),
         ...(results?.length ? { results } : {})

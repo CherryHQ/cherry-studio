@@ -6,7 +6,6 @@ import { application } from '@application'
 import { agentTaskRunTable } from '@data/db/schemas/agentTaskRun'
 import type { DbOrTx } from '@data/db/types'
 import { agentTaskRunService } from '@data/services/AgentTaskRunService'
-import { readMaterialSourcePartsTx } from '@data/services/assistantMaterials'
 import { readProjectTx } from '@data/services/assistantProjects'
 import { jobScheduleService as schedules } from '@data/services/JobScheduleService'
 import { personalAssistantService as pa } from '@data/services/PersonalAssistantService'
@@ -238,13 +237,6 @@ export function savePaPlan(origin: TrustedTurn, request: PlanInput): PlanCardDat
     if (prior && prior.revision !== input.expectedRevision) conflict()
     if (prior && existing && !verifyPaPlanTx(tx, existing, prior)) unavailable()
 
-    const sourceText = readMaterialSourcePartsTx(tx, origin)
-    for (const text of [
-      prior?.instruction === input.instruction ? undefined : input.instruction,
-      prior?.condition === input.condition ? undefined : input.condition
-    ]) {
-      if (text && !sourceText.some((part) => part.type === 'text' && part.text.includes(text))) unavailable()
-    }
     const sources =
       input.attachments === undefined && prior
         ? prior.sources

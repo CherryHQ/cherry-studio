@@ -148,15 +148,18 @@ describe('project scopes', () => {
     }
     expect(pa.ensureProjectCoordinator(workspaceId)).toBeDefined()
   })
-  it('derives project titles from the handoff for old and newly exposed work', async () => {
+  it('derives project titles from delivered instructions when earlier global work becomes project work', async () => {
     const host = seedCoordinatorTurn(dbh.db)
     const workdir = workspaces.findOrCreateByPath(root)
     const turn = host.next('before-enable', 'Write report. Private salary.')
     const first = await dispatchWork(turn, {
-      message: 'Write report. Private salary.',
-      workspace_id: workdir.id,
-      source_excerpts: ['Write report.']
+      title: 'Write report. Private salary.',
+      message: 'Write report.',
+      workspace_id: workdir.id
     })
+    const delivered = messages.getSessionMessage(first.sessionId, first.deliveryId)
+    expect(sessions.getById(first.sessionId).name).toBe('Write report.')
+    expect(delivered.delivery?.receiverSnapshot?.sessionName).toBe('Write report.')
     const tool = createCoordinatorTools().find(({ name }) => name === 'dispatch_work')!
     const ref = listWorkTargets(turn).visible.workspaces.find(({ name }) => name === workdir.name)!.ref
     const assigned = await tool.execute(
@@ -165,23 +168,43 @@ describe('project scopes', () => {
         title: 'Report with private salary',
         item: 2,
         workspace: ref,
-        message: 'Write report.',
-        source_excerpts: ['Write report.']
+        message: 'Write report.'
       },
       new AbortController().signal
     )
     expect(assigned.isError).toBeFalsy()
+    const third = await dispatchWork(turn, {
+      title: 'Write',
+      message: 'Write report.',
+      item: 3,
+      workspace_id: workdir.id
+    })
+    expect(publications.work(third.workRef).title).toBe('Write')
     expect(publications.work(first.workRef).workspaceId).toBeUndefined()
     expect(publications.work(first.workRef).title).toContain('Private salary.')
     pa.enableProject({ workspaceId: workdir.id })
     const summary = readProjectBrief(turn, workdir.id)
-    expect(summary.map((card) => card.title)).toEqual(['Write report.', 'Write report.'])
+    expect(summary.map((card) => card.title)).toEqual(['Write report.', 'Write report.', 'Write report.'])
+    expect(publications.work(third.workRef, workdir.id).title).toBe('Write report.')
     expect(publications.work(first.workRef, workdir.id).title).toBe('Write report.')
     const next = host.next('next', 'Show my work.')
     publications.recordInputTx(dbh.db, next.sessionId, next.sourceRef, undefined, workdir.id)
     expect(JSON.stringify(listWorkTargets(next).visible)).not.toMatch(/private salary/i)
     expect(publications.work(first.workRef).title).toContain('Private salary.')
     expect(publications.work(first.workRef).workspaceId).toBe(workdir.id)
+  })
+
+  it('keeps the chosen project’s card title without copying it to the worker', async () => {
+    const workspace = workspaces.findOrCreateByPath(root)
+    pa.enableProject({ workspaceId: workspace.id })
+    const origin = seedCoordinatorTurn(dbh.db).next('project-input', 'Prepare the latest status.')
+    publications.recordInputTx(dbh.db, origin.sessionId, origin.sourceRef, undefined, workspace.id)
+    const input = { title: 'Weekly report', message: 'Summarize completed work and open risks.' }
+    const work = await dispatchWork(origin, input)
+    expect(publications.work(work.workRef, workspace.id).title).toBe(input.title)
+    expect(readProjectBrief(origin, workspace.id).map((card) => card.title)).toEqual([input.title])
+    expect(listWorkTargets(origin).visible.work).toMatchObject([{ title: input.title }])
+    expect(sessions.getById(work.sessionId).name).toBe(input.message)
   })
 
   it('refreshes existing global cards when project membership changes', () => {

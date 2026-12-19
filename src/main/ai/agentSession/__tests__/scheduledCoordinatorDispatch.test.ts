@@ -1,12 +1,13 @@
 import { randomUUID } from 'node:crypto'
-import { mkdir, mkdtemp, rm } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 
 import { insertAgentSessionMessages, setupTestDatabase } from '@test-helpers/db'
 import { seedCoordinatorTurn } from '@test-helpers/db/coordinatorTurn'
+import { connectMcpTestClient } from '@test-helpers/mcp/client'
 import { MockApplicationUtils } from '@test-mocks/main/application'
-import { eq } from 'drizzle-orm'
+import { and, eq } from 'drizzle-orm'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { application } from '@application'
@@ -18,6 +19,7 @@ import { agentSessionMessageFileRefTable } from '@data/db/schemas/fileRelations'
 import { assistantProjectTable, assistantWorkTable } from '@data/db/schemas/personalAssistant'
 import { agentSessionMessageService as messages } from '@data/services/AgentSessionMessageService'
 import { getAgentSessionHead, replaceAgentSessionMessagePartsTx } from '@data/services/agentSessionMessageTree'
+import { agentSessionService } from '@data/services/AgentSessionService'
 import { agentTaskRunService } from '@data/services/AgentTaskRunService'
 import { agentWorkspaceService } from '@data/services/AgentWorkspaceService'
 import { assistantPublicationService as publications } from '@data/services/AssistantPublicationService'
@@ -28,7 +30,10 @@ import { personalAssistantService as pa } from '@data/services/PersonalAssistant
 import { eligibleScheduledRunTx, finishManagedScheduleTurn } from '@main/ai/agents/paScheduleAdmission'
 import { readManagedScheduleTx, requireScheduledScopeTx } from '@main/ai/agents/paScheduleRuns'
 import { flushScheduledPublications } from '@main/ai/agents/paScheduleSettlement'
+import { createAssistantFileToolsServer } from '@main/ai/mcp/servers/AssistantFileToolsServer'
+import { createAssistantFileAttachmentHandle } from '@main/ai/messages/assistantFileAttachments'
 import { readPaPlanSourceTx } from '@main/ai/messages/coordinatorAttachments'
+import { runWithCoordinatorToolScope } from '@main/ai/runtime/piDurable/durableCoordinatorToolScope'
 import { readPiApprovalFacts, type PiApprovalContext } from '@main/ai/runtime/piDurable/piApprovalFacts'
 import { runtimeDriverRegistry } from '@main/ai/runtime/registry'
 import { BaseService } from '@main/core/lifecycle'
@@ -85,7 +90,7 @@ describe('scheduled coordinator work delivery', () => {
   async function upload(name: string) {
     const file = await files.createInternalEntry({
       source: 'bytes',
-      data: Buffer.from(name),
+      data: Buffer.from(`item,total\n${name},453\n`),
       name,
       ext: 'csv',
       cleanupPolicy: 'delete_when_unreferenced'
@@ -241,9 +246,52 @@ describe('scheduled coordinator work delivery', () => {
       contextId,
       schedule,
       selected,
+      uploadSourceId: request.sourceRef,
       setInteractive: () => {
         headless = false
       }
+    }
+  }
+
+  async function expectWorkerUpload(
+    { sessionId, deliveryId }: Awaited<ReturnType<typeof dispatchWork>>,
+    fileEntryId: string,
+    uploadSourceId: string
+  ) {
+    const reply = messages.saveMessage({
+      sessionId,
+      parentId: deliveryId,
+      message: { role: 'assistant', status: 'pending', data: { parts: [] } }
+    })
+    messages.linkReply(sessionId, [deliveryId], reply.id)
+    expect(messages.claimSessionDeliveryTx(fixture.db, sessionId, deliveryId, reply.id)).toBeTruthy()
+    MockApplicationUtils.setService('AgentSessionRuntimeService', {
+      getLiveAssistantMessageId: (id: string) => (id === sessionId ? reply.id : undefined)
+    })
+    const { workspace } = agentSessionService.getById(sessionId)
+    await mkdir(workspace.path, { recursive: true })
+    const client = await connectMcpTestClient(() =>
+      createAssistantFileToolsServer({ sessionId, workspacePath: workspace.path, workspaceType: workspace.type })
+    )
+    const save = (output_path: string) =>
+      runWithCoordinatorToolScope({ sessionId, deliveryId, isCurrent: () => true }, () =>
+        client.callTool({
+          name: 'save_attachment',
+          arguments: { filename: createAssistantFileAttachmentHandle(fileEntryId), output_path }
+        })
+      )
+    try {
+      expect((await save('received.csv')).isError).toBeFalsy()
+      expect(await readFile(join(workspace.path, 'received.csv'))).toEqual(Buffer.from('item,total\nselected,453\n'))
+      const refs = agentSessionMessageFileRefTable
+      fixture.db
+        .delete(refs)
+        .where(and(eq(refs.sourceId, uploadSourceId), eq(refs.fileEntryId, fileEntryId)))
+        .run()
+      expect((await save('revoked.csv')).isError).toBe(true)
+      await expect(readFile(join(workspace.path, 'revoked.csv'))).rejects.toMatchObject({ code: 'ENOENT' })
+    } finally {
+      await client.close()
     }
   }
 
@@ -393,16 +441,16 @@ describe('scheduled coordinator work delivery', () => {
     expect(assistantWorkService.hasScheduledDeliveryHistoryTx(db, origin.sessionId, undefined, nativeRoot)).toBe(false)
   })
 
-  it('keeps only exact saved excerpts and selected uploads in a default private worker, with one receipt per item', async () => {
-    const { origin, selected } = await scheduled({ uploads: true })
+  it('keeps the authored assignment and selected saved uploads in a default private worker, with one receipt per item', async () => {
+    const { origin, selected, uploadSourceId } = await scheduled({ uploads: true })
     const db = fixture.db
     const hints = listWorkTargets(origin).visible
     expect(hints.materials).toEqual(['f2 "selected.csv"'])
     expect(hints.workspaces).toEqual([])
     expect(hints.sessions).toEqual([])
     expect(hints.agents).toEqual([])
-    expect(() => describeDispatchWork(origin, { message: 'Private extra.' })).toThrow()
-    await expect(dispatchWork(origin, { message: 'Private extra.' })).rejects.toThrow()
+    expect(() => describeDispatchWork(origin, { message: '   ' })).toThrow()
+    await expect(dispatchWork(origin, { message: '   ' })).rejects.toThrow()
     await expect(dispatchWork(origin, { message: 'Verify risks.', attachments: ['f1'] })).rejects.toThrow()
     await expect(dispatchWork(origin, { message: 'Verify risks.', target_session_id: 'existing' })).rejects.toThrow()
     await expect(dispatchWork(origin, { message: 'Verify risks.', workspace_id: workspaceId })).rejects.toThrow()
@@ -411,8 +459,9 @@ describe('scheduled coordinator work delivery', () => {
       coordinateProject(origin, { project: workspaceId, message: instruction, acceptance: 'Verify risks.' })
     ).rejects.toThrow()
     expect(mayDispatchScheduledWork(db, origin, 'coordinate_project')).toBe(false)
-    const args = { message: 'Verify risks.', attachments: ['f2'] }
-    const { identity } = describeDispatchWork(origin, args)
+    const args = { message: 'Assess the risks and report blocking findings.', attachments: ['f2'] }
+    const { identity, preview } = describeDispatchWork(origin, args)
+    expect(preview).toMatchObject({ instructions: [args.message] })
     const result = await dispatchWork(origin, args, undefined, identity)
     expect(await dispatchWork(origin, args)).toEqual(result)
     const [row] = db.select().from(assistantWorkTable).all()
@@ -423,11 +472,12 @@ describe('scheduled coordinator work delivery', () => {
     expect(persistedAnchor(result.deliveryId)).toBe(origin.turnRef)
     expect(delivery.delivery).toMatchObject({ replyPolicy: 'completion', status: 'accepted' })
     const contents = delivery.data.parts ?? []
-    expect(contents[0]).toEqual({ type: 'text', text: 'Verify risks.' })
+    expect(contents[0]).toEqual({ type: 'text', text: args.message })
     const uploadPart = contents.find((part) => part.type === 'file')
     expect(uploadPart && readCherryMeta(uploadPart)?.fileEntryId).toBe(selected?.id)
     expect(contents).toHaveLength(2)
     expect(() => pa.assertWorkDeliveryTx(db, result.sessionId, result.deliveryId)).not.toThrow()
+    await expectWorkerUpload(result, selected!.id, uploadSourceId)
   })
 
   it('preserves an accepted local worker on pause and denies new dispatch after phase or root changes', async () => {
@@ -475,32 +525,49 @@ describe('scheduled coordinator work delivery', () => {
 
   it('restricts global project coordination to the saved project and preserves the authorized M2 recursive handoff', async () => {
     const db = fixture.db
-    const { origin, selected } = await scheduled({ project: true, globalTarget: true, uploads: true })
+    const { origin, selected, uploadSourceId } = await scheduled({ project: true, globalTarget: true, uploads: true })
     const projects = listWorkTargets(origin).visible.workspaces
     expect(projects).toHaveLength(1)
     expect(() => readProjectBrief(origin, unrelated)).toThrow()
     expect(mayDispatchScheduledWork(db, origin, 'coordinate_project')).toBe(true)
-    const request = { project: workspaceId, message: instruction, acceptance: 'Verify risks.', attachments: ['f2'] }
+    const request = {
+      project: workspaceId,
+      message: 'Coordinate drafting and a separate risk assessment.',
+      acceptance: 'Report blockers with proposed mitigations.',
+      attachments: ['f2']
+    }
     await expect(coordinateProject(origin, { ...request, project: unrelated })).rejects.toThrow()
     const assignment = await coordinateProject(origin, request)
     const project = seedCoordinatorTurn(db, workspaceId)
     expect(() => pa.assertCoordinatorClaimTx(db, project.sessionId, assignment.deliveryId)).not.toThrow()
     const envelope = messages.getSessionMessage(project.sessionId, assignment.deliveryId)
     expect(envelope.delivery).toMatchObject({ replyPolicy: 'none', status: 'accepted' })
+    const textParts = envelope.data.parts?.flatMap((part) => (part.type === 'text' ? [part.text] : []))
+    expect(textParts).toEqual([
+      expect.stringContaining(`Scheduled instruction:\n${instruction}`),
+      expect.stringContaining(request.message),
+      expect.stringContaining(request.acceptance)
+    ])
+    expect(JSON.stringify(textParts)).not.toContain('Private extra.')
+    const fileParts = envelope.data.parts?.filter((part) => part.type === 'file')
+    expect(fileParts?.map((part) => readCherryMeta(part)?.fileEntryId)).toEqual([selected!.id])
     expect(persistedAnchor(assignment.deliveryId)).toBe(origin.turnRef)
     const handoff = project.receive(assignment.deliveryId)
     expect(mayDispatchScheduledWork(db, handoff, 'coordinate_project')).toBe(false)
     expect(listWorkTargets(handoff).visible.materials).toEqual(['f1 "selected.csv"'])
-    const child = await dispatchWork(handoff, { message: 'Verify risks.', attachments: ['f1'] })
+    const childMessage = 'Independently review the key risks.'
+    const child = await dispatchWork(handoff, { message: childMessage, attachments: ['f1'] })
     expect(assistantWorkService.byDeliveryTx(db, child.deliveryId)).toMatchObject({
       parentDeliveryId: assignment.deliveryId
     })
     const payload = messages.getSessionMessage(child.sessionId, child.deliveryId)
+    expect(payload.data.parts?.filter((part) => part.type === 'text')).toEqual([{ type: 'text', text: childMessage }])
     const uploadPart = payload.data.parts?.find((part) => part.type === 'file')
     expect(uploadPart && readCherryMeta(uploadPart)?.fileEntryId).toBe(selected?.id)
     expect(() => pa.assertWorkDeliveryTx(db, child.sessionId, child.deliveryId)).not.toThrow()
-    expect(listWorkTargets(handoff).visible.work.map((w) => w.title)).toEqual(['Verify risks.'])
+    expect(listWorkTargets(handoff).visible.work.map((w) => w.title)).toEqual([childMessage])
     expect(publications.works(workspaceId)).toEqual([])
+    await expectWorkerUpload(child, selected!.id, uploadSourceId)
   })
 
   it('grants unattended approval only to the authorized coordinator call shape', async () => {

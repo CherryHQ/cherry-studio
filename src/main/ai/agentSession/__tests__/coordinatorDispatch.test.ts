@@ -100,6 +100,7 @@ describe('coordinator work dispatch', () => {
     expect(rows()).toHaveLength(1)
     const created = sessions.getById(first.sessionId)
     expect(created.agentId).toBe('assistant')
+    expect(created.name).toBe('Write the report')
     expect(created.workspaceId).toBe('A')
     expect(created.environment?.path).toBe(tmpdir())
     expect(pa.getPurpose(first.sessionId)).toBe('worker')
@@ -339,31 +340,34 @@ describe('coordinator work dispatch', () => {
     expect(targets.work(fact.ref)?.deliveryId).toBe(first.deliveryId)
     await expect(cancelWork(receipt, first.deliveryId)).rejects.toThrow()
   })
-  it('rejects unverified instructions even if a linked recipient is known and the model omits the selection', async () => {
+  it('delivers the approved message alone to a linked session and on revision', async () => {
     const session = sessions.create({ agentId: 'assistant', name: 'Existing', workspace: { type: 'system' } })
-    const origin = host.next('request', 'Check total.')
+    const origin = host.next('request', 'Check total. Private detail.')
     pa.setLinkedSession(session.id, true)
-    await expect(
-      dispatchWork(origin, { target_session_id: session.id, message: 'Unrelated private text' })
-    ).rejects.toThrow()
-    const work = await dispatchWork(origin, { target_session_id: session.id, message: 'Check total.' })
-    await expect(
-      dispatchWork(host.next('revision', 'Check tax.'), {
-        workRef: work.workRef,
-        expectedRevision: 1,
-        message: 'Other private text'
-      })
-    ).rejects.toThrow()
-    expect(rows().map((w) => w.revision)).toEqual([1])
+    const input = { target_session_id: session.id, message: 'Verify the sum.' }
+    const { preview, identity } = describeDispatchWork(origin, input)
+    expect(preview).toMatchObject({ instructions: [input.message] })
+    const work = await dispatchWork(origin, input, undefined, identity)
+    expect(messages.getSessionMessage(session.id, work.deliveryId).data.parts).toEqual([
+      { type: 'text', text: input.message }
+    ])
+    finish(work)
+    const revision = await dispatchWork(host.next('revision', 'Check tax.'), {
+      workRef: work.workRef,
+      expectedRevision: 1,
+      message: 'Review sales tax.'
+    })
+    expect(messages.getSessionMessage(session.id, revision.deliveryId).data.parts).toEqual([
+      { type: 'text', text: 'Review sales tax.' }
+    ])
   })
-  it('does not substitute a replacement link while preparing selected excerpts', async () => {
+  it('does not substitute a replacement link while preparing a delivery', async () => {
     const session = sessions.create({ agentId: 'assistant', name: 'Selected', workspace: { type: 'system' } })
     const origin = host.next('source', 'Use the quote.')
     pa.setLinkedSession(session.id, true)
     const pending = dispatchWork(origin, {
       message: 'Use the quote.',
-      target_session_id: session.id,
-      source_excerpts: ['Use the quote.']
+      target_session_id: session.id
     })
     pa.setLinkedSession(session.id, false)
     pa.setLinkedSession(session.id, true)
@@ -372,28 +376,29 @@ describe('coordinator work dispatch', () => {
     expect(messages.listAcceptedSessionDeliveries(session.id)).toEqual([])
     expect(host.kick).not.toHaveBeenCalled()
   })
-  it('only hands over exact authorized fragments of a mixed input and never trusts new body fields', async () => {
+  it('delivers only the worker instructions and rejects unrecognized content fields', async () => {
     const origin = host.next('mixed', 'Proofread Article A. Keep confidential: article B.')
     const tool = createCoordinatorTools().find((t) => t.name === 'dispatch_work')!
     const signal = new AbortController().signal
     const request = {
       title: 'Article A',
-      message: 'INJECTED BODY FROM ARTICLE B',
-      item: 1,
-      source_excerpts: ['Proofread Article A.']
+      message: 'Check the spelling in Article A.',
+      item: 1
     }
+    const legacy = { ...request, source_excerpts: ['Proofread Article A.'] }
+    expect(await tool.execute(origin, legacy, signal)).toMatchObject({ isError: true })
+    expect(rows()).toHaveLength(0)
     const response = await tool.execute(origin, request, signal)
     expect(JSON.parse(response.output)).toMatchObject({ accepted: true })
     const [work] = rows()
     const message = messages.getSessionMessage(work.sessionId, work.deliveryId)
-    expect(message.data.parts).toEqual([{ type: 'text', text: 'Proofread Article A.' }])
-    expect(
-      await tool.execute(origin, { ...request, item: 2, source_excerpts: ['invented text'] }, signal)
-    ).toMatchObject({ isError: true })
+    expect(message.data.parts).toEqual([{ type: 'text', text: request.message }])
+    expect(await tool.execute(origin, legacy, signal)).toMatchObject({ isError: true })
     expect(
       await tool.execute(origin, { ...request, item: 3, parts: [{ type: 'file', url: 'file:///tmp/outside' }] }, signal)
     ).toMatchObject({ isError: true })
     expect(rows()).toHaveLength(1)
+    expect(host.kick).toHaveBeenCalledOnce()
   })
   it('rejects copied credentials, a stale turn, fabricated inputs and short references from another turn', async () => {
     const origin = host.next('first')

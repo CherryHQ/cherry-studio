@@ -19,6 +19,7 @@ import {
   personalAssistantTable
 } from '@data/db/schemas/personalAssistant'
 import type { DbOrTx } from '@data/db/types'
+import { Emitter } from '@main/core/lifecycle'
 import { t } from '@main/i18n'
 import {
   AgentSessionDeliveryEnvelopeSchema,
@@ -63,7 +64,7 @@ import {
 import { assistantWorkService as works } from './AssistantWorkService'
 import { buildBuiltinAgentEnsureInput, parseBuiltinAgentDefaults } from './builtinAgentDefaults'
 import { jobScheduleService } from './JobScheduleService'
-import { retireManagedScheduleContextsTx } from './managedScheduleContext'
+import { coordinatorDispatchWorkspace, retireManagedScheduleContextsTx } from './managedScheduleContext'
 
 const inputMessages = agentSessionMessageTable
 const replyMessages = alias(agentSessionMessageTable, 'reply')
@@ -125,6 +126,9 @@ function readReply(db: DbOrTx, sessionId: string, id: string) {
 export type CoordinatorBinding = PersonalAssistantBinding & { workspaceId?: string }
 
 class PersonalAssistantService {
+  private readonly workAccessChanged = new Emitter<void>()
+  readonly onWorkAccessChanged = this.workAccessChanged.event
+
   listProjects(): ProjectScope[] {
     return listProjectsTx(application.get('DbService').getDb())
   }
@@ -178,6 +182,7 @@ class PersonalAssistantService {
         scheduleIds
       }
     })
+    this.workAccessChanged.fire()
     const effects: DataApiDataChangeEffect[] = [
       { endpoint: '/pa/scopes', kind: 'projection', entityIds: [workspaceId] }
     ]
@@ -405,6 +410,7 @@ class PersonalAssistantService {
         retireManagedScheduleContextsTx(tx, sessionId)
       }
     })
+    if (!linked) this.workAccessChanged.fire()
   }
 
   projectTurnTx(tx: DbOrTx, sessionId: string, inputId: string, turnRef?: string) {
@@ -522,19 +528,20 @@ class PersonalAssistantService {
       saved.revision !== run.planRevision ||
       saved.targetSessionId !== sessionId ||
       saved.targetAgentId !== binding.agentId ||
-      (binding.workspaceId !== undefined && binding.workspaceId !== saved.workspaceId)
+      binding.workspaceId !== saved.targetWorkspaceId
     )
       throw DataApiErrorFactory.notFound('Scheduled work source')
 
     const jobs = application.getExisting('AgentJobsService')
-    const project = saved.workspaceId && findProjectTx(tx, saved.workspaceId)
+    const dispatchWorkspaceId = coordinatorDispatchWorkspace(saved)
+    const project = dispatchWorkspaceId && findProjectTx(tx, dispatchWorkspaceId)
     if (!jobs || !schedule.enabled || (project && project.state !== 'active'))
       throw DataApiErrorFactory.resourceLocked('Schedule', run.taskId, 'schedule or project paused')
     const plan = jobs.readManagedScheduleTx(tx, run)
     const scope = plan && jobs.requireScheduledScopeTx(tx, sessionId, run.id)
     if (!plan || !scope || marker.scopeKey !== scope.scopeKey)
       throw DataApiErrorFactory.notFound('Scheduled work source')
-    return { run, plan }
+    return { run, plan, dispatchWorkspaceId }
   }
 
   assertScheduledWorkTx(tx: DbOrTx, work: AssistantWorkRow) {
@@ -542,16 +549,16 @@ class PersonalAssistantService {
     if (!root) throw DataApiErrorFactory.notFound('Work source')
     const scheduled = this.readScheduledWorkSourceTx(tx, root.ownerSessionId, root.sourceId)
     if (!scheduled) return
-    const { plan } = scheduled
+    const { dispatchWorkspaceId } = scheduled
     const assignment = readAssignmentTx(tx, root.deliveryId)
     const target = !assignment && works.targetTx(tx, root.sessionId)
     if (
       root.revision !== 1 ||
       root.grantId ||
       root.environmentId ||
-      (plan.workspaceId === undefined
+      (dispatchWorkspaceId === undefined
         ? !!assignment || !works.isDefaultPrivateTargetTx(tx, root)
-        : root.workspaceId !== plan.workspaceId) ||
+        : root.workspaceId !== dispatchWorkspaceId) ||
       (assignment
         ? this.getGlobalBindingTx(tx)?.mainSessionId !== root.ownerSessionId
         : !target || target.purpose !== 'worker' || target.configuration.builtin_role !== BUILTIN_AGENT_ROLE.ASSISTANT)

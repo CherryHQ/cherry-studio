@@ -89,20 +89,13 @@ const dispatch = z.strictObject({
     .trim()
     .min(1)
     .describe(
-      'Only the authorized instructions. For a selected executor, conversation, project or file, use the exact user wording or supply source_excerpts.'
+      'Instructions for this deliverable, formulated from the current request. Include the context this recipient needs.'
     ),
   attachments: z
     .array(z.string().regex(/^f[1-9][0-9]*$/))
     .min(1)
     .optional()
     .describe('Selected current input labels from list_work, such as f2. Do not use paths or file names.'),
-  source_excerpts: z
-    .array(z.string().trim().min(1))
-    .min(1)
-    .optional()
-    .describe(
-      'Verbatim excerpts for this recipient. These replace the message body. For separate tasks, give each recipient only the relevant excerpts and files.'
-    ),
   title: z.string().trim().min(1).max(140).describe('Short user-visible title for the work.'),
   item: z
     .number()
@@ -146,7 +139,6 @@ function resolveDispatchInput(origin: TrustedTurn, args: z.output<typeof dispatc
       group: args.group,
       transfer: args.transfer,
       attachments: args.attachments,
-      source_excerpts: args.source_excerpts,
       target_agent_id: targets.agent(args.agent),
       target_session_id: targets.session(args.session),
       workspace_id: targets.workspace(args.workspace),
@@ -162,11 +154,16 @@ const projectRequest = dispatch
   .omit({ new_worktree: true, transfer: true, session: true, agent: true, workspace: true, environment: true })
   .extend({
     project: ref.describe('An active project reference from list_work.'),
+    message: dispatch.shape.message
+      .optional()
+      .describe(
+        'Optional assignment for the project coordinator. The current user request accompanies it automatically.'
+      ),
     acceptance: z
       .string()
       .trim()
       .min(1)
-      .describe('Use the exact part of the user request that defines the expected result.')
+      .describe('Concrete criteria for accepting the result of this project assignment.')
   })
 function resolveProject(origin: TrustedTurn, args: z.output<typeof projectRequest>) {
   const targets = listWorkTargets(origin)
@@ -179,9 +176,26 @@ function resolveProject(origin: TrustedTurn, args: z.output<typeof projectReques
     group: args.group,
     acceptance: args.acceptance,
     attachments: args.attachments,
-    source_excerpts: args.source_excerpts,
     workRef: work?.workRef,
     expectedRevision: work?.revision
+  }
+}
+
+function describeDelegation<S extends z.ZodObject>(
+  schema: S,
+  args: Record<string, unknown>,
+  describe: (input: z.output<S>) => ReturnType<typeof describeDispatchWork>
+) {
+  const parsed = schema.safeParse(args)
+  if (!parsed.success)
+    throw new DispatchInputCorrection('Invalid dispatch arguments. Use the listed fields and required values.')
+  try {
+    return describe(parsed.data)
+  } catch (error) {
+    if (!(error instanceof InvalidWorkMaterialError)) throw error
+    throw new DispatchInputCorrection(
+      'Attachment selection is unavailable. Wait for list_work and pass only the f labels, such as f1, for the current request.'
+    )
   }
 }
 
@@ -207,8 +221,12 @@ const createSchedule = z.strictObject({
     ),
   awareness: scheduleFields.awareness,
   delivery: scheduleFields.delivery,
-  instruction: scheduleFields.instruction.describe('Verbatim instruction from the current user input.'),
-  condition: scheduleFields.condition.describe('Verbatim condition from the current user input.'),
+  instruction: scheduleFields.instruction.describe(
+    'Write the reminder or the task to run. Preserve the user’s constraints and any wording they explicitly requested.'
+  ),
+  condition: scheduleFields.condition.describe(
+    'For conditional delivery, specify exactly when to notify the user. Keep their thresholds and exceptions.'
+  ),
   attachments: scheduleFields.attachments.describe('Authorized attachment references from this input, such as f1.'),
   timezone: scheduleFields.timezone,
   trigger: scheduleFields.trigger,
@@ -223,7 +241,6 @@ const changeSchedule = z.strictObject({
   plan: ref,
   expectedRevision: z.int().positive(),
   action: PlanChangeActionSchema,
-  quote: z.string().trim().min(1).max(10_000).describe('Verbatim user authorization for this specific plan change.'),
   patch: PlanEditPatchSchema.optional()
 })
 
@@ -271,7 +288,7 @@ export function createCoordinatorTools(): CoordinatorTool[] {
     {
       ...tool(
         'dispatch_work',
-        'Assign one independent deliverable asynchronously or revise existing work. For references and attachments, call list_work first and wait for its result. Use its f labels and copy verbatim user excerpts. Acceptance does not mean completion.',
+        'Assign one independent deliverable asynchronously or revise existing work. For references and attachments, call list_work first and wait for its result. Use its f labels and write instructions for each recipient with the relevant context. Acceptance does not mean completion.',
         dispatch,
         async (origin, args, signal, approvedIdentity) => {
           const { input } = resolveDispatchInput(origin, args)
@@ -280,25 +297,15 @@ export function createCoordinatorTools(): CoordinatorTool[] {
         }
       ),
       describeApproval(origin, args) {
-        const parsed = dispatch.safeParse(args)
-        if (!parsed.success)
-          throw new DispatchInputCorrection('Invalid dispatch arguments. Use the listed fields and required values.')
-        try {
-          return describeDispatchWork(origin, resolveDispatchInput(origin, parsed.data).input)
-        } catch (error) {
-          if (!(error instanceof InvalidWorkMaterialError)) throw error
-          throw new DispatchInputCorrection(
-            error.field === 'attachments'
-              ? 'Attachment selection is unavailable. Wait for list_work and pass only the f labels, such as f1, for the current request.'
-              : 'The instruction does not match the current request. Copy verbatim user text into source_excerpts.'
-          )
-        }
+        return describeDelegation(dispatch, args, (input) =>
+          describeDispatchWork(origin, resolveDispatchInput(origin, input).input)
+        )
       }
     },
     {
       ...tool(
         'coordinate_project',
-        'Ask a project coordinator to manage related work and report back. Use only for a project decision or coordination across work, with selected user excerpts.',
+        'Ask a project coordinator to manage related work and report back. Use only for a project decision or coordination across work. The current user request is included automatically. Supply the acceptance criteria and optionally specify the assignment.',
         projectRequest,
         async (origin, args, signal, approvedIdentity) => {
           const receipt = await coordinateProject(origin, resolveProject(origin, args), signal, approvedIdentity)
@@ -306,7 +313,9 @@ export function createCoordinatorTools(): CoordinatorTool[] {
         }
       ),
       describeApproval(origin, args) {
-        return describeProjectAssignment(origin, resolveProject(origin, projectRequest.parse(args)))
+        return describeDelegation(projectRequest, args, (input) =>
+          describeProjectAssignment(origin, resolveProject(origin, input))
+        )
       }
     },
     tool(

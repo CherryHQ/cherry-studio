@@ -1,15 +1,19 @@
 import path from 'node:path'
+import { addAbortSignal } from 'node:stream'
 import { buffer as readStreamToBuffer } from 'node:stream/consumers'
+import { pipeline } from 'node:stream/promises'
 import { fileURLToPath } from 'node:url'
 import { isDeepStrictEqual } from 'node:util'
 
 import { application } from '@application'
 import type { CoordinatorArtifactRegistration } from '@data/db/schemas/agentSessionMessage'
+import type { AssistantWorkRow } from '@data/db/schemas/personalAssistant'
 import type { DbOrTx } from '@data/db/types'
 import {
   authorizedMaterialWorkTx,
   coordinatorResultFilePartsTx,
   hasMaterialFileRefTx,
+  historicalMaterialWorksTx,
   isUnavailableMaterial,
   matchesWorkspaceFilePart,
   type MaterialSourceIdentity,
@@ -20,7 +24,8 @@ import {
   readMaterialWorkspaceTx,
   recordCoordinatorArtifactsTx,
   unavailableMaterial,
-  verifyMaterialWorkTx
+  verifyMaterialWorkTx,
+  workspaceFileUrl
 } from '@data/services/assistantMaterials'
 import { assistantPublicationService } from '@data/services/AssistantPublicationService'
 import { assistantWorkService } from '@data/services/AssistantWorkService'
@@ -30,12 +35,16 @@ import { assertCoordinatorTurn, readScheduledCoordinateTx, type TrustedTurn } fr
 import { resolveWorkspaceFile } from '@main/ai/channels'
 import { getLiveCoordinatorToolScope } from '@main/ai/runtime/piDurable/durableCoordinatorToolScope'
 import type { Disposable } from '@main/core/lifecycle'
-import { resolveWorkspaceFileProjectTx } from '@main/services/file'
+import {
+  openPersonalAssistantWorkspaceFile,
+  personalAssistantWorkspaceFilePath,
+  resolveWorkspaceFileProjectTx
+} from '@main/services/file'
 import { type FileAttachment, MAX_FILE_SIZE_BYTES } from '@main/utils/downloadAsBase64'
-import { isOutsidePath, lstat, openReadableFileSnapshot, realpath } from '@main/utils/file'
+import { isOutsidePath, lstat, openReadableFileSnapshot, type ReadableFileSnapshot, realpath } from '@main/utils/file'
 import type { DeliveryPayload } from '@shared/ai/agentSessionDelivery'
 import type { ReportArtifactsInput } from '@shared/ai/builtinTools'
-import { DataApiError, DataApiErrorFactory, type ErrorCode } from '@shared/data/api/errors'
+import { DataApiError, type ErrorCode } from '@shared/data/api/errors'
 import type { PaPlanSource } from '@shared/data/api/schemas/paSchedules'
 import type { FileEntryId } from '@shared/data/types/file'
 import type { CherryMessagePart, FileUIPart, TextUIPart } from '@shared/data/types/message'
@@ -48,13 +57,13 @@ import { collectComposerFileTokenIds, isActiveManagedFilePart } from './composer
 
 const logger = loggerService.withContext('CoordinatorMaterials')
 
-interface MaterialSelection {
-  attachments?: readonly string[]
-  source_excerpts?: readonly string[]
-}
+type MaterialSelection = { attachments?: readonly string[] } & (
+  | { message: string }
+  | { message?: string; acceptance: string }
+)
 
 export class InvalidWorkMaterialError extends DataApiError<ErrorCode.NOT_FOUND> {
-  constructor(readonly field: keyof MaterialSelection) {
+  constructor() {
     const error = unavailableMaterial()
     super(error.code, error.message, error.status, error.details)
   }
@@ -66,13 +75,23 @@ interface SourceFile {
 }
 
 type PreparedSource =
+  | ReturnType<typeof pickedWorkspaceSourceTx>
   | { kind: 'upload'; fileEntryId: string }
   | { kind: 'workspace'; originalPath: AbsoluteFilePath; canonicalPath: AbsoluteFilePath; workspace: AbsoluteFilePath }
 
-export type PreparedMaterial = { source: MaterialSourceIdentity } & (
-  | { part: TextUIPart }
-  | { part: FileUIPart; selection: string; authorizedSource: PreparedSource; fileEntryId: string }
-)
+interface PreparedFile {
+  part: FileUIPart
+  selection: string
+  authorizedSource: PreparedSource
+  fileEntryId: string
+}
+
+export interface PreparedMaterials {
+  source: MaterialSourceIdentity
+  selection: MaterialSelection
+  instructions: string[]
+  files: PreparedFile[]
+}
 
 /** Labels are local to this input. Parts removed from its composer snapshot remain unselectable. */
 function sourceFiles(body: readonly CherryMessagePart[]): SourceFile[] {
@@ -88,8 +107,23 @@ export function coordinatorAttachmentLabels(body: readonly CherryMessagePart[] =
   return sourceFiles(body).map(({ id, filePart }) => `${id} ${JSON.stringify(filePart.filename ?? 'file')}`)
 }
 
-function containsExcerpt(body: readonly CherryMessagePart[], text: string): boolean {
-  return text.trim().length > 0 && body.some((part) => part.type === 'text' && part.text.includes(text))
+function deliveryInstructions(
+  body: readonly CherryMessagePart[],
+  input: MaterialSelection,
+  scheduled: boolean
+): string[] {
+  if (!('acceptance' in input)) return [input.message]
+
+  const text = body.flatMap((part) => (part.type === 'text' ? [part.text] : [])).join('\n')
+  // The delivery writer trims each part. Keep the original whitespace inside the request boundaries.
+  const request = scheduled
+    ? `Scheduled instruction:\n${text}\nEnd of scheduled instruction.`
+    : `User request:\n${text}\nEnd of user request.`
+  return [
+    ...(text ? [request] : []),
+    ...(input.message ? [`Coordinator assignment:\n${input.message}`] : []),
+    `Acceptance criteria:\n${input.acceptance}`
+  ]
 }
 
 function localFilePartPath(part: FileUIPart): AbsoluteFilePath | undefined {
@@ -115,19 +149,35 @@ async function isRegularMaterialFile(filePath: AbsoluteFilePath): Promise<boolea
   )
 }
 
-async function readSelectedFile(part: FileUIPart, requestedPath: string): Promise<FileAttachment> {
-  const snapshot = await openReadableFileSnapshot(AbsoluteFilePathSchema.parse(requestedPath))
+async function withSelectedSnapshot<T>(
+  requestedPath: string,
+  picked: ReturnType<typeof pickedWorkspaceSourceTx> | undefined,
+  consume: (snapshot: ReadableFileSnapshot) => Promise<T>
+): Promise<T> {
+  const live = picked && (await openPersonalAssistantWorkspaceFile(picked.workspacePath, picked.grant))
+  const snapshot = live?.opened ?? (await openReadableFileSnapshot(AbsoluteFilePathSchema.parse(requestedPath)))
   try {
-    if (snapshot.size > MAX_FILE_SIZE_BYTES) throw unavailableMaterial()
-    const bytes = await readStreamToBuffer(snapshot.createReadStream())
-    return {
-      filename: part.filename || path.basename(requestedPath),
-      data: bytes.toString('base64'),
-      media_type: part.mediaType,
-      size: bytes.length
-    }
+    const result = await consume(snapshot)
+    live?.assertCurrent()
+    return result
   } finally {
     await snapshot.close()
+  }
+}
+
+async function readSelectedFile(
+  part: FileUIPart,
+  requestedPath: string,
+  snapshot: ReadableFileSnapshot
+): Promise<FileAttachment> {
+  if (snapshot.size > MAX_FILE_SIZE_BYTES) throw unavailableMaterial()
+  const bytes = await readStreamToBuffer(snapshot.createReadStream())
+  if (bytes.length !== snapshot.size) throw unavailableMaterial()
+  return {
+    filename: part.filename || path.basename(requestedPath),
+    data: bytes.toString('base64'),
+    media_type: part.mediaType,
+    size: bytes.length
   }
 }
 
@@ -154,7 +204,7 @@ async function prepareFile(
   source: MaterialSourceIdentity,
   selection: string,
   part: FileUIPart
-): Promise<PreparedMaterial> {
+): Promise<PreparedFile> {
   const files = application.get('FileManager')
   const upload = readCherryMeta(part)?.fileEntryId
   let authorizedSource: PreparedSource
@@ -168,7 +218,9 @@ async function prepareFile(
       const grant = materialReadGrant(source.sessionId, source.sourceRef, filename)
       if (!grant || grant.fileEntryId !== upload || grant.work.deliveryId !== source.sourceRef)
         throw unavailableMaterial()
-      if (grant.entry.origin === 'external') {
+      if (grant.picked) {
+        authorizedSource = grant.picked
+      } else if (grant.entry.origin === 'external') {
         const match = await matchesDirectSource(grant, filename)
         if (!match) throw unavailableMaterial()
         authorizedSource = {
@@ -189,29 +241,32 @@ async function prepareFile(
     fileEntryId = upload
   } else {
     const originalPath = workspacePartPath(part)
-    if (!originalPath) throw unavailableMaterial()
-    const workspace = readMaterialWorkspaceTx(tx, source.sessionId)
-    const canonicalPath = await canonicalWorkspaceFile(workspace, originalPath)
+    if (originalPath) {
+      const workspace = readMaterialWorkspaceTx(tx, source.sessionId)
+      const canonicalPath = await canonicalWorkspaceFile(workspace, originalPath)
+      authorizedSource = { kind: 'workspace', originalPath, canonicalPath, workspace }
+    } else {
+      authorizedSource = pickedWorkspaceSourceTx(tx, source, part)
+    }
     const entry = await files.ensureExternalEntry({
-      externalPath: canonicalPath,
+      externalPath: authorizedSource.canonicalPath,
       cleanupPolicy: 'delete_when_unreferenced'
     })
     fileEntryId = entry.id
-    authorizedSource = { kind: 'workspace', originalPath, canonicalPath, workspace }
   }
 
   const file = await files.getById(fileEntryId)
   const metadata = await files.getMetadata(fileEntryId)
   if (metadata.kind !== 'file') throw unavailableMaterial()
   return {
-    source,
     selection,
     authorizedSource,
     fileEntryId,
     part: withCherryMeta(
       {
         type: 'file',
-        url: files.getUrl(fileEntryId),
+        url:
+          authorizedSource.kind === 'picked' ? workspaceFileUrl(authorizedSource.grant.id) : files.getUrl(fileEntryId),
         filename: file.ext ? `${file.name}.${file.ext}` : file.name,
         mediaType: metadata.mime
       },
@@ -220,21 +275,13 @@ async function prepareFile(
   }
 }
 
-function selectMaterials<T extends SourceFile>(
-  body: readonly CherryMessagePart[],
-  input: MaterialSelection,
-  sources: readonly T[]
-) {
-  const excerpts = [...new Set(input.source_excerpts)]
-  for (const text of excerpts) if (!containsExcerpt(body, text)) throw new InvalidWorkMaterialError('source_excerpts')
-
+function selectFiles<T extends SourceFile>(sources: readonly T[], attachments?: readonly string[]) {
   const available = new Map(sources.map((source) => [source.id, source]))
-  const selected = [...new Set(input.attachments)].map((id) => {
+  return [...new Set(attachments)].map((id) => {
     const source = available.get(id)
-    if (!source) throw new InvalidWorkMaterialError('attachments')
+    if (!source) throw new InvalidWorkMaterialError()
     return source
   })
-  return { excerpts, selected }
 }
 
 export function coordinatorMaterialSource(tx: DbOrTx, origin: TrustedTurn): MaterialSourceIdentity {
@@ -255,22 +302,22 @@ export function describeSelectedMaterials(origin: TrustedTurn, input: MaterialSe
   assertCoordinatorTurn(origin)
   const db = application.get('DbService').getDb()
   const { body, files } = dispatchMaterialsTx(db, origin)
-  const { excerpts, selected } = selectMaterials(body, input, files)
+  const selected = selectFiles(files, input.attachments)
   const multiple = files.length > 1 || files.some(({ id }) => id !== 'f1')
   return {
-    excerpts: excerpts.map((text) => text.trim()),
+    instructions: deliveryInstructions(body, input, !!origin.scheduledRun),
     attachments: selected.map(({ id, filePart }) => ({
       name: filePart.filename ?? 'file',
       ...(multiple && { position: Number(id.slice(1)) })
     })),
     materialIdentity: selected.map(({ filePart }) => [
       filePart.filename,
-      readCherryMeta(filePart)?.fileEntryId ?? workspacePartPath(filePart)
+      readCherryMeta(filePart)?.fileEntryId ?? workspacePartPath(filePart) ?? filePart.url
     ])
   }
 }
 
-function trustedWorkspacePlanFileTx(
+function trustedWorkspaceFileTx(
   tx: DbOrTx,
   sessionId: string,
   sourceRef: string,
@@ -281,21 +328,52 @@ function trustedWorkspacePlanFileTx(
   if (!id || !workspaceId) throw unavailableMaterial()
   const grant = assistantPublicationService.inputWorkspaceFileTx(tx, sessionId, sourceRef, workspaceId, id)
   if (!grant || !matchesWorkspaceFilePart(filePart, grant)) throw unavailableMaterial()
-  const { workspacePath } = resolveWorkspaceFileProjectTx(tx, workspaceId)
-  return { grant, workspacePath }
+  const { workspacePath, revision } = resolveWorkspaceFileProjectTx(tx, workspaceId)
+  return { grant, workspacePath, revision }
+}
+
+function pickedWorkspaceSourceTx(tx: DbOrTx, source: MaterialSourceIdentity, part: FileUIPart) {
+  const { sessionId, sourceRef } = source
+  const project = assistantPublicationService.inputProjectTx(tx, sessionId, sourceRef)
+  if (!project) throw unavailableMaterial()
+  const { grant, workspacePath, revision } = trustedWorkspaceFileTx(tx, sessionId, sourceRef, part, project.workspaceId)
+  if (revision !== project.revision) throw unavailableMaterial()
+  const canonicalPath = personalAssistantWorkspaceFilePath(workspacePath, grant)
+  return { kind: 'picked' as const, grant, workspacePath, workspaceId: project.workspaceId, canonicalPath }
+}
+
+// A forwarded picker URL still names the original input, never an independent grant to an external entry.
+function deliveredPickerSourceTx(
+  tx: DbOrTx,
+  original: AssistantWorkRow,
+  active: FileUIPart[],
+  delivered: FileUIPart,
+  fileEntryId: string
+) {
+  const part = active.find((file) => file.url === delivered.url)
+  if (!part) throw unavailableMaterial()
+  const picked = pickedWorkspaceSourceTx(tx, { sessionId: original.ownerSessionId, sourceRef: original.sourceId }, part)
+  const entry = readMaterialFileEntryTx(tx, fileEntryId)
+  if (
+    original.workspaceId !== picked.workspaceId ||
+    entry?.origin !== 'external' ||
+    entry.externalPath !== picked.canonicalPath
+  )
+    throw unavailableMaterial()
+  return picked
 }
 
 function selectedPlanFileTx(tx: DbOrTx, sessionId: string, sourceRef: string, ref: string) {
   const body = readMaterialSourcePartsTx(tx, { sessionId, sourceRef })
-  return selectMaterials(body, { attachments: [ref] }, sourceFiles(body)).selected[0].filePart
+  return selectFiles(sourceFiles(body), [ref])[0].filePart
 }
 
 export function readPaWorkspaceFileTx(tx: DbOrTx, source: PaPlanSource, workspaceId?: string) {
   const { sessionId, sourceRef, ref, workspaceFileId } = source
   const filePart = selectedPlanFileTx(tx, sessionId, sourceRef, ref)
-  const match = trustedWorkspacePlanFileTx(tx, sessionId, sourceRef, filePart, workspaceId)
+  const match = trustedWorkspaceFileTx(tx, sessionId, sourceRef, filePart, workspaceId)
   if (workspaceFileId !== match.grant.id) throw unavailableMaterial()
-  return match
+  return { grant: match.grant, workspacePath: match.workspacePath }
 }
 
 export function readPaPlanSourceTx(
@@ -312,7 +390,7 @@ export function readPaPlanSourceTx(
     if (!stillUploaded(tx, sourceRef, filePart, fileEntryId)) throw unavailableMaterial()
     return { ...source, fileEntryId }
   }
-  const { grant } = trustedWorkspacePlanFileTx(tx, sessionId, sourceRef, filePart, workspaceId)
+  const { grant } = trustedWorkspaceFileTx(tx, sessionId, sourceRef, filePart, workspaceId)
   return { ...source, workspaceFileId: grant.id }
 }
 
@@ -344,31 +422,28 @@ export function scheduledDispatchAttachmentLabels(tx: DbOrTx, origin: TrustedTur
   return scheduledUploadsTx(tx, plan).map(({ id, filePart }) => `${id} ${JSON.stringify(filePart.filename ?? 'file')}`)
 }
 
-export async function prepareMaterials(origin: TrustedTurn, input: MaterialSelection): Promise<PreparedMaterial[]> {
+export async function prepareMaterials(origin: TrustedTurn, selection: MaterialSelection): Promise<PreparedMaterials> {
   assertCoordinatorTurn(origin)
   const db = application.get('DbService').getDb()
   const { source, body, files: available } = dispatchMaterialsTx(db, origin)
-  const { excerpts, selected } = selectMaterials(body, input, available)
+  const instructions = deliveryInstructions(body, selection, !!origin.scheduledRun)
   const files = await Promise.all(
-    selected.map(async ({ id, filePart, source: authorization }) => {
-      const prepared = await prepareFile(db, authorization, id, filePart)
-      return { ...prepared, source }
-    })
+    selectFiles(available, selection.attachments).map(({ id, filePart, source }) =>
+      prepareFile(db, source, id, filePart)
+    )
   )
   assertCoordinatorTurn(origin)
-  return [...excerpts.map((text): PreparedMaterial => ({ source, part: { type: 'text', text } })), ...files]
+  return { source, selection, instructions, files }
 }
 
-export function coordinatorMaterialPayload(materials: readonly PreparedMaterial[]): DeliveryPayload {
-  if (materials.length === 0)
-    throw DataApiErrorFactory.validation({ source_excerpts: ['select an excerpt or attachment from this input'] })
+export function coordinatorMaterialPayload({ instructions, files }: PreparedMaterials): DeliveryPayload {
   return {
-    parts: materials.map(({ part }) => (part.type === 'text' ? { type: 'text', text: part.text.trim() } : part))
+    parts: [...instructions.map((text): TextUIPart => ({ type: 'text', text })), ...files.map(({ part }) => part)]
   }
 }
 
 /** The delivery writer creates refs from the clean parts. Confirm them and the source in the same transaction. */
-export function bindMaterialsTx(tx: DbOrTx, deliveryId: string, materials: readonly PreparedMaterial[]): void {
+export function bindMaterialsTx(tx: DbOrTx, deliveryId: string, materials: PreparedMaterials): void {
   const work = assistantWorkService.byDeliveryTx(tx, deliveryId)
   if (!work) throw unavailableMaterial()
   verifyMaterialWorkTx(tx, work)
@@ -382,6 +457,12 @@ export function bindMaterialsTx(tx: DbOrTx, deliveryId: string, materials: reado
   const body: CherryMessagePart[] = directSchedule
     ? [{ type: 'text', text: scheduled.plan.instruction }]
     : readMaterialSourcePartsTx(tx, { sessionId: work.ownerSessionId, sourceRef })
+  if (
+    materials.source.sourceRef !== sourceRef ||
+    materials.source.sessionId !== work.ownerSessionId ||
+    !isDeepStrictEqual(materials.instructions, deliveryInstructions(body, materials.selection, !!directSchedule))
+  )
+    throw unavailableMaterial()
   const original = work.parentDeliveryId ? authorizedMaterialWorkTx(tx, work.parentDeliveryId) : work
   if (!original) throw unavailableMaterial()
   const originalBody =
@@ -391,13 +472,7 @@ export function bindMaterialsTx(tx: DbOrTx, deliveryId: string, materials: reado
   const selections = new Map(
     (directSchedule ? (originFiles ?? []) : sourceFiles(body)).map(({ id, filePart }) => [id, filePart])
   )
-  for (const material of materials) {
-    if (material.source.sourceRef !== sourceRef || material.source.sessionId !== work.ownerSessionId)
-      throw unavailableMaterial()
-    if (!('fileEntryId' in material)) {
-      if (!containsExcerpt(body, material.part.text)) throw unavailableMaterial()
-      continue
-    }
+  for (const material of materials.files) {
     const { authorizedSource, fileEntryId, selection } = material
     if (!hasMaterialFileRefTx(tx, deliveryId, fileEntryId)) throw unavailableMaterial()
     const selected = selections.get(selection)
@@ -413,6 +488,13 @@ export function bindMaterialsTx(tx: DbOrTx, deliveryId: string, materials: reado
         ? originFiles.some(({ filePart, source }) => stillUploaded(tx, source.sourceRef, filePart, fileEntryId))
         : active.some((file) => stillUploaded(tx, original.sourceId, file, fileEntryId))
       if (authorizedSource.fileEntryId !== fileEntryId || !valid) throw unavailableMaterial()
+    } else if (authorizedSource.kind === 'picked') {
+      if (
+        scheduled ||
+        (work.parentDeliveryId && selected.url !== material.part.url) ||
+        !isDeepStrictEqual(deliveredPickerSourceTx(tx, original, active, material.part, fileEntryId), authorizedSource)
+      )
+        throw unavailableMaterial()
     } else if (
       scheduled ||
       !active.some((file) => workspacePartPath(file) === authorizedSource.originalPath) ||
@@ -429,15 +511,17 @@ function materialReadGrant(sessionId: string, deliveryId: string, requestedPath:
   const work = assistantWorkService.byDeliveryTx(db, deliveryId)
   if (!work || work.sessionId !== sessionId) return
   verifyMaterialWorkTx(db, work)
+  return materialReadGrantForWork(db, work, requestedPath)
+}
+
+function materialReadGrantForWork(db: DbOrTx, work: AssistantWorkRow, requestedPath: string) {
+  const { sessionId, deliveryId } = work
   const files = application.get('FileManager')
   const delivered = readMaterialPartsTx(db, sessionId, deliveryId).find((part): part is FileUIPart => {
     if (part.type !== 'file') return false
     const id = readCherryMeta(part)?.fileEntryId
     if (!id || !hasMaterialFileRefTx(db, deliveryId, id)) return false
-    const entry = readMaterialFileEntryTx(db, id)
-    if (!entry || files.getPhysicalPath(id) !== requestedPath) return false
-    // Rebinding an external entry cannot move the exact path selected for this request.
-    return entry.origin !== 'external' || localFilePartPath(part) === requestedPath
+    return !!readMaterialFileEntryTx(db, id) && files.getPhysicalPath(id) === requestedPath
   })
   if (!delivered) return
   const fileEntryId = readCherryMeta(delivered)!.fileEntryId!
@@ -457,16 +541,91 @@ function materialReadGrant(sessionId: string, deliveryId: string, requestedPath:
   }
   const scheduled = personalAssistantService.assertScheduledWorkTx(db, work)
   const source = { sessionId: original.ownerSessionId, sourceRef: original.sourceId }
+  const filesInSource = scheduled
+    ? scheduledUploadsTx(db, scheduled.plan)
+    : sourceFiles(readMaterialSourcePartsTx(db, source)).map((file) => ({ ...file, source }))
+  const entry = readMaterialFileEntryTx(db, fileEntryId)!
+  // External entries must match either the delivered local path or the original picker's private URL.
+  let picked: ReturnType<typeof pickedWorkspaceSourceTx> | undefined
+  if (entry.origin === 'external' && localFilePartPath(delivered) !== requestedPath) {
+    if (scheduled) throw unavailableMaterial()
+    picked = deliveredPickerSourceTx(
+      db,
+      original,
+      filesInSource.map(({ filePart }) => filePart),
+      delivered,
+      fileEntryId
+    )
+  }
   return {
     db,
     work: original,
+    deliveryId,
+    requestedPath,
     fileEntryId,
     part: delivered,
-    entry: readMaterialFileEntryTx(db, fileEntryId)!,
-    source: scheduled
-      ? scheduledUploadsTx(db, scheduled.plan)
-      : sourceFiles(readMaterialSourcePartsTx(db, source)).map((file) => ({ ...file, source }))
+    entry,
+    source: filesInSource,
+    picked
   }
+}
+
+function hasUploadedSource(grant: NonNullable<ReturnType<typeof materialReadGrant>>): boolean {
+  return grant.source.some(({ filePart, source }) =>
+    stillUploaded(grant.db, source.sourceRef, filePart, grant.fileEntryId)
+  )
+}
+
+interface LiveAttachmentLookup {
+  reference: string
+  allowDisplayName?: boolean
+}
+
+function matchesAttachmentPart(part: FileUIPart, lookup?: LiveAttachmentLookup): boolean {
+  if (!lookup) return true
+  const id = readCherryMeta(part)?.fileEntryId
+  return Boolean(
+    id &&
+    (createAssistantFileAttachmentHandle(id) === lookup.reference ||
+      (lookup.allowDisplayName && (part.filename || 'file') === lookup.reference))
+  )
+}
+
+function historicalMaterialReadGrants(
+  sessionId: string,
+  deliveryId: string,
+  requestedPath?: string,
+  lookup?: LiveAttachmentLookup
+) {
+  const db = application.get('DbService').getDb()
+  const works = historicalMaterialWorksTx(db, sessionId, deliveryId)
+  if (!works.length) return []
+  const seen = new Set(
+    readMaterialPartsTx(db, sessionId, deliveryId).flatMap((part) =>
+      part.type === 'file' ? [readCherryMeta(part)?.fileEntryId] : []
+    )
+  )
+  const grants: NonNullable<ReturnType<typeof materialReadGrant>>[] = []
+  const files = application.get('FileManager')
+  for (const work of works) {
+    for (const part of readMaterialPartsTx(db, sessionId, work.deliveryId)) {
+      if (part.type !== 'file') continue
+      const id = readCherryMeta(part)?.fileEntryId
+      if (!id || seen.has(id)) continue
+      // A newer explicit selection owns this ID even when its grant has since been revoked.
+      seen.add(id)
+      if (!matchesAttachmentPart(part, lookup) || readMaterialFileEntryTx(db, id)?.origin !== 'internal') continue
+      const physicalPath = files.getPhysicalPath(id)
+      if (requestedPath && physicalPath !== requestedPath) continue
+      try {
+        const grant = materialReadGrantForWork(db, work, physicalPath)
+        if (grant?.fileEntryId === id && hasUploadedSource(grant)) grants.push(grant)
+      } catch (error) {
+        if (!isUnavailableMaterial(error)) throw error
+      }
+    }
+  }
+  return grants
 }
 
 async function matchesDirectSource(grant: NonNullable<ReturnType<typeof materialReadGrant>>, requestedPath: string) {
@@ -479,39 +638,31 @@ async function matchesDirectSource(grant: NonNullable<ReturnType<typeof material
   return undefined
 }
 
-async function readGrantedMaterial(
-  sessionId: string,
-  deliveryId: string,
-  requestedPath: string
-): Promise<FileAttachment | undefined> {
-  const grant = materialReadGrant(sessionId, deliveryId, requestedPath)
+async function readGrantedMaterial<T>(
+  readGrant: () => ReturnType<typeof materialReadGrant>,
+  requestedPath: string,
+  consume: (part: FileUIPart, path: string, snapshot: ReadableFileSnapshot) => Promise<T>
+): Promise<T | undefined> {
+  const grant = readGrant()
   if (!grant) return
-  let result: FileAttachment
-  if (grant.entry.origin === 'internal') {
-    const hasSource = grant.source.some(({ filePart, source }) =>
-      stillUploaded(grant.db, source.sourceRef, filePart, grant.fileEntryId)
-    )
-    if (!hasSource) return
-    result = await readSelectedFile(grant.part, requestedPath)
-  } else {
-    const matched = await matchesDirectSource(grant, requestedPath)
-    if (!matched) return
-    const { original, workspace } = matched
-    result = await readSelectedFile(grant.part, requestedPath)
-    if ((await canonicalWorkspaceFile(workspace, original)) !== requestedPath) return
-    const current = materialReadGrant(sessionId, deliveryId, requestedPath)
-    return current &&
-      readMaterialWorkspaceTx(current.db, current.work.ownerSessionId) === workspace &&
-      current.source.some(({ filePart }) => workspacePartPath(filePart) === original)
+  const direct = grant.entry.origin === 'external' && !grant.picked
+  const matched = direct ? await matchesDirectSource(grant, requestedPath) : undefined
+  if ((direct && !matched) || (grant.entry.origin === 'internal' && !hasUploadedSource(grant))) return
+
+  const result = await withSelectedSnapshot(requestedPath, grant.picked, (snapshot) =>
+    consume(grant.part, requestedPath, snapshot)
+  )
+  if (matched && (await canonicalWorkspaceFile(matched.workspace, matched.original)) !== requestedPath) return
+  const current = readGrant()
+  if (current?.deliveryId !== grant.deliveryId || current.fileEntryId !== grant.fileEntryId) return
+  if (grant.picked) return isDeepStrictEqual(current.picked, grant.picked) ? result : undefined
+  if (matched) {
+    return readMaterialWorkspaceTx(current.db, current.work.ownerSessionId) === matched.workspace &&
+      current.source.some(({ filePart }) => workspacePartPath(filePart) === matched.original)
       ? result
       : undefined
   }
-  const current = materialReadGrant(sessionId, deliveryId, requestedPath)
-  return current?.source.some(({ filePart, source }) =>
-    stillUploaded(current.db, source.sourceRef, filePart, grant.fileEntryId)
-  )
-    ? result
-    : undefined
+  return hasUploadedSource(current) ? result : undefined
 }
 
 /** Exact-file access, after the calling tool binds `deliveryId` to its live root execution. */
@@ -521,7 +672,13 @@ async function readCoordinatorMaterial(
   requestedPath: string
 ): Promise<FileAttachment | undefined> {
   try {
-    return await readGrantedMaterial(sessionId, deliveryId, requestedPath)
+    return await readGrantedMaterial(
+      () =>
+        materialReadGrant(sessionId, deliveryId, requestedPath) ??
+        historicalMaterialReadGrants(sessionId, deliveryId, requestedPath)[0],
+      requestedPath,
+      readSelectedFile
+    )
   } catch (error) {
     if (isUnavailableMaterial(error)) return
     if (error instanceof Error && 'code' in error && (error.code === 'ENOENT' || error.code === 'ENOTDIR')) return
@@ -545,7 +702,9 @@ async function readReceiptMaterial(
     })
   const part = granted()
   if (!part || !(await isRegularMaterialFile(AbsoluteFilePathSchema.parse(requestedPath)))) return
-  const result = await readSelectedFile(part, requestedPath)
+  const result = await withSelectedSnapshot(requestedPath, undefined, (snapshot) =>
+    readSelectedFile(part, requestedPath, snapshot)
+  )
   return liveCoordinatorDeliveryId(sessionId) === receiptId && granted() ? result : undefined
 }
 
@@ -582,68 +741,164 @@ export async function readLiveCoordinatorMaterial(
     : undefined
 }
 
+/** Feed live external bytes to existing entry-based tools without reopening the source path. */
+export async function withLiveCoordinatorAttachmentSnapshot<T>(
+  sessionId: string,
+  attachment: FileAttachmentRef,
+  signal: AbortSignal,
+  consumeSnapshot: (snapshot: FileAttachmentRef) => Promise<T>
+): Promise<T> {
+  const files = application.get('FileManager')
+  const delivery = liveCoordinatedDelivery(sessionId)
+  const scope = getLiveCoordinatorToolScope(sessionId)
+  if (!delivery || delivery.deliveryInReplyTo || !matchesLiveScope(scope, delivery.id)) throw unavailableMaterial()
+  const sourcePath = files.getPhysicalPath(attachment.fileEntryId)
+  const readGrant = () => {
+    if (!matchesLiveScope(scope, delivery.id) || liveCoordinatorDeliveryId(sessionId) !== delivery.id) return
+    const grant = materialReadGrant(sessionId, delivery.id, sourcePath)
+    return grant?.fileEntryId === attachment.fileEntryId && grant.entry.origin === 'external' ? grant : undefined
+  }
+  const entry = readGrant()?.entry
+  if (!entry) throw unavailableMaterial()
+  signal.throwIfAborted()
+  const snapshot = await files.createInternalEntry({
+    source: 'bytes',
+    data: new Uint8Array(0),
+    name: entry.name,
+    ext: entry.ext,
+    cleanupPolicy: 'delete_when_unreferenced'
+  })
+  let retention: Disposable | undefined
+  try {
+    retention = files.retainTemporaryEntry(snapshot.id)
+    const copied = await readGrantedMaterial(readGrant, sourcePath, async (_part, _path, source) => {
+      signal.throwIfAborted()
+      const output = await files.createWriteStream(snapshot.id)
+      // Abort the source only. Let the file manager settle an atomic commit already in progress.
+      await pipeline(addAbortSignal(signal, source.createReadStream()), output)
+      const stored = await files.getById(snapshot.id)
+      return stored.origin === 'internal' && stored.size === source.size
+    })
+    if (!copied) throw unavailableMaterial()
+    signal.throwIfAborted()
+    return await consumeSnapshot({ ...attachment, fileEntryId: snapshot.id })
+  } finally {
+    try {
+      await files.deleteUnreferencedInternalEntry(snapshot.id)
+    } catch (error) {
+      logger.warn('Could not discard a temporary work material', { error })
+    } finally {
+      retention?.dispose()
+    }
+  }
+}
+
 async function liveInputRef(
   sessionId: string,
   deliveryId: string,
   part: FileUIPart
 ): Promise<FileAttachmentRef | undefined> {
-  const id = readCherryMeta(part)?.fileEntryId
-  const db = application.get('DbService').getDb()
-  if (!id || !readMaterialFileEntryTx(db, id)) return
-  const requestedPath = application.get('FileManager').getPhysicalPath(id)
-  const grant = materialReadGrant(sessionId, deliveryId, requestedPath)
-  if (!grant) return
-  if (!(await isRegularMaterialFile(requestedPath))) return
-  const current = materialReadGrant(sessionId, deliveryId, requestedPath)
-  if (!current) return
-  const external = current.entry.origin === 'external'
-  const valid = external
-    ? await matchesDirectSource(current, requestedPath)
-    : current.source.some(({ filePart }) => stillUploaded(db, current.work.sourceId, filePart, id))
-  return valid
-    ? {
-        fileEntryId: id,
-        handle: createAssistantFileAttachmentHandle(id),
-        displayName: part.filename || 'file',
-        ...(external && { readCurrent: true })
-      }
-    : undefined
+  try {
+    const id = readCherryMeta(part)?.fileEntryId
+    const db = application.get('DbService').getDb()
+    if (!id || !readMaterialFileEntryTx(db, id)) return
+    const requestedPath = application.get('FileManager').getPhysicalPath(id)
+    const grant = materialReadGrant(sessionId, deliveryId, requestedPath)
+    if (grant?.fileEntryId !== id) return
+    if (!(await isRegularMaterialFile(requestedPath))) return
+    const current = materialReadGrant(sessionId, deliveryId, requestedPath)
+    if (current?.fileEntryId !== id) return
+    const external = current.entry.origin === 'external'
+    const valid = external
+      ? (current.picked ?? (await matchesDirectSource(current, requestedPath)))
+      : current.source.some(({ filePart, source }) => stillUploaded(db, source.sourceRef, filePart, id))
+    return valid
+      ? {
+          fileEntryId: id,
+          handle: createAssistantFileAttachmentHandle(id),
+          displayName: part.filename || 'file',
+          ...(external && { readCurrent: true })
+        }
+      : undefined
+  } catch (error) {
+    if (isUnavailableMaterial(error)) return
+    throw error
+  }
 }
 
 /** An empty list deliberately suppresses the ordinary history fallback for this turn. */
-export async function liveCoordinatedAttachments(sessionId: string): Promise<FileAttachmentRef[] | undefined> {
+export async function liveCoordinatedAttachments(
+  sessionId: string,
+  lookup?: LiveAttachmentLookup
+): Promise<FileAttachmentRef[] | undefined> {
   const delivery = liveCoordinatedDelivery(sessionId)
   if (!delivery) return
   const scope = getLiveCoordinatorToolScope(sessionId)
   if (!matchesLiveScope(scope, delivery.id)) return []
   try {
     const db = application.get('DbService').getDb()
+    if (!authorizedMaterialWorkTx(db, delivery.deliveryInReplyTo ?? delivery.id)) return []
     let candidates: (FileAttachmentRef | undefined)[]
     if (delivery.deliveryInReplyTo) {
       const receipt = personalAssistantService.readCoordinatorReceipt(sessionId, delivery.id, db)
       const parts = receipt?.status === 'delivering' ? coordinatorResultFilePartsTx(db, receipt.requestId) : []
       const files = application.get('FileManager')
       candidates = await Promise.all(
-        parts.map(async (part) => {
-          const id = readCherryMeta(part)?.fileEntryId
-          if (
-            !id ||
-            !(await isRegularMaterialFile(files.getPhysicalPath(id))) ||
-            !hasMaterialFileRefTx(db, delivery.id, id)
-          )
-            return undefined
-          return {
-            fileEntryId: id,
-            handle: createAssistantFileAttachmentHandle(id),
-            displayName: part.filename || 'file'
-          }
-        })
+        parts
+          .filter((part) => matchesAttachmentPart(part, lookup))
+          .map(async (part) => {
+            const id = readCherryMeta(part)?.fileEntryId
+            if (
+              !id ||
+              !(await isRegularMaterialFile(files.getPhysicalPath(id))) ||
+              !hasMaterialFileRefTx(db, delivery.id, id)
+            )
+              return undefined
+            return {
+              fileEntryId: id,
+              handle: createAssistantFileAttachmentHandle(id),
+              displayName: part.filename || 'file'
+            }
+          })
       )
     } else {
       const files = readMaterialPartsTx(db, sessionId, delivery.id).filter(
         (part): part is FileUIPart => part.type === 'file'
       )
-      candidates = await Promise.all(files.map((part) => liveInputRef(sessionId, delivery.id, part)))
+      // A handle in this delivery takes precedence over history, including when it is no longer valid.
+      const exact = lookup ? files.filter((part) => matchesAttachmentPart(part, { reference: lookup.reference })) : []
+      const selected = exact.length ? exact : files.filter((part) => matchesAttachmentPart(part, lookup))
+      const history = exact.length ? [] : historicalMaterialReadGrants(sessionId, delivery.id, undefined, lookup)
+      const [current, available] = await Promise.all([
+        Promise.all(selected.map((part) => liveInputRef(sessionId, delivery.id, part))),
+        Promise.all(
+          history.map(async (grant) =>
+            (await isRegularMaterialFile(AbsoluteFilePathSchema.parse(grant.requestedPath))) ? grant : undefined
+          )
+        )
+      ])
+      const latest = new Map(
+        available.some(Boolean)
+          ? historicalMaterialReadGrants(sessionId, delivery.id, undefined, lookup).map((grant) => [
+              grant.fileEntryId,
+              grant.deliveryId
+            ])
+          : []
+      )
+      candidates = [
+        ...current,
+        ...available.flatMap((grant): FileAttachmentRef[] =>
+          grant && latest.get(grant.fileEntryId) === grant.deliveryId
+            ? [
+                {
+                  fileEntryId: grant.fileEntryId,
+                  handle: createAssistantFileAttachmentHandle(grant.fileEntryId),
+                  displayName: grant.part.filename || 'file'
+                }
+              ]
+            : []
+        )
+      ]
     }
     const approved = candidates.filter((ref): ref is FileAttachmentRef => ref !== undefined)
     if (!authorizedMaterialWorkTx(db, delivery.deliveryInReplyTo ?? delivery.id)) return []

@@ -1,21 +1,37 @@
 import { insertAgentSessionMessages, seedSessionRoot, setupTestDatabase } from '@test-helpers/db'
+import { seedCoordinatorTurn } from '@test-helpers/db/coordinatorTurn'
 import { MockApplicationUtils } from '@test-mocks/main/application'
 import { eq } from 'drizzle-orm'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, onTestFinished } from 'vitest'
 
+import { application } from '@application'
+import { callKeyOf } from '@cherrystudio/agent-behavior'
+import { runtimeId } from '@cherrystudio/agent-runtime'
 import { agentTable } from '@data/db/schemas/agent'
 import { agentDurableStoreTable } from '@data/db/schemas/agentDurableStore'
 import { agentSessionTable } from '@data/db/schemas/agentSession'
 import { agentSessionContextTable } from '@data/db/schemas/agentSessionContext'
 import { agentSessionMessageTable } from '@data/db/schemas/agentSessionMessage'
+import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
 import type { DbType } from '@data/db/types'
 import { agentSessionMessageService } from '@data/services/AgentSessionMessageService'
 import { agentSessionService } from '@data/services/AgentSessionService'
+import { assistantPublicationService } from '@data/services/AssistantPublicationService'
 import { personalAssistantService } from '@data/services/PersonalAssistantService'
+import { createPiInteractionPorts } from '@main/ai/runtime/piDurable/piBehaviorHost'
+import { runtimeDriverRegistry } from '@main/ai/runtime/registry'
 import type { AgentSessionDeliveryEnvelope } from '@shared/ai/agentSessionDelivery'
 import { ErrorCode } from '@shared/data/api/errors'
 
-import { assertCoordinatorReceipt, assertSessionAccess, createTrustedTurn, readCoordinatorFacts } from '../paAccess'
+import { coordinateProject } from '../coordinatorAssignments'
+import { dispatchWork } from '../coordinatorDispatch'
+import {
+  assertCoordinatorReceipt,
+  assertSessionAccess,
+  createTrustedTurn,
+  readCoordinatorFacts,
+  resolveWorkerApprovalRoute
+} from '../paAccess'
 
 const requestId = 'worker-request'
 const sourceId = 'worker-answer'
@@ -29,6 +45,9 @@ describe('PA Main access', () => {
     db = dbh.db
     activeTurn = undefined
     MockApplicationUtils.setService('AgentSessionRuntimeService', {
+      getLiveAssistantMessageId(sessionId: string) {
+        return activeTurn?.sessionId === sessionId ? activeTurn.turnRef : undefined
+      },
       inspect(sessionId: string) {
         if (activeTurn?.sessionId === sessionId) return { status: 'active', assistantMessageId: activeTurn.turnRef }
         return undefined
@@ -315,7 +334,7 @@ describe('PA Main access', () => {
     const contextId = 'pi-context'
     const nativeRoot = '4123'
     const turnRef = 'live-reply'
-    db.insert(agentDurableStoreTable).values({ id: 'native-store', fileName: 'fixture.sqlite', state: 'bound' }).run()
+    db.insert(agentDurableStoreTable).values({ id: 'access-store', fileName: 'access.sqlite', state: 'bound' }).run()
     db.insert(agentSessionContextTable)
       .values({
         id: contextId,
@@ -323,7 +342,7 @@ describe('PA Main access', () => {
         runtimeKind: 'pi-durable',
         status: 'active',
         nativeThreadId: nativeRoot,
-        durableStoreId: 'native-store'
+        durableStoreId: 'access-store'
       })
       .run()
     insertAgentSessionMessages(db, {
@@ -341,6 +360,145 @@ describe('PA Main access', () => {
     activeTurn = { sessionId, contextId, turnRef, headless }
     return { ...activeTurn, agentId, nativeRoot, sourceRef, permission: callPermission }
   }
+
+  async function claimWorker(scope: 'linked' | 'project' | 'delegated') {
+    const runtime = application.get('AgentSessionRuntimeService')
+    onTestFinished(() => runtimeDriverRegistry.clearForTest())
+    const global = seedCoordinatorTurn(db)
+    db.insert(agentTable)
+      .values({
+        id: 'writer',
+        type: 'pi-durable',
+        name: 'Report Writer',
+        instructions: '',
+        orderKey: 'a2',
+        configuration: { builtin_role: 'assistant' }
+      })
+      .run()
+    const workspaceId = 'reports'
+    db.insert(agentWorkspaceTable)
+      .values({ id: workspaceId, name: 'Reports', path: '/tmp/reports', type: 'user', orderKey: 'b1' })
+      .run()
+    personalAssistantService.enableProject({ workspaceId })
+    const project = seedCoordinatorTurn(db, workspaceId)
+    const owner = scope === 'project' ? project : global
+    const origin = owner.next(
+      'report-request',
+      'Write the report',
+      scope === 'linked'
+        ? undefined
+        : (sessionId, inputId) => assistantPublicationService.recordInputTx(db, sessionId, inputId)
+    )
+    const assignment =
+      scope === 'delegated'
+        ? await coordinateProject(origin, {
+            project: workspaceId,
+            acceptance: 'A finished report',
+            message: 'Write the report'
+          })
+        : undefined
+    const sender = assignment ? project.receive(assignment.deliveryId) : origin
+    const linked =
+      scope === 'linked'
+        ? agentSessionService.create({
+            agentId: 'writer',
+            name: 'Selected conversation',
+            workspace: { type: 'system' }
+          })
+        : undefined
+    if (linked) personalAssistantService.setLinkedSession(linked.id, true)
+    const { sessionId, deliveryId } = await dispatchWork(sender, {
+      message: 'Write the report',
+      title: 'Weekly report',
+      target_session_id: linked?.id
+    })
+    if (assignment) {
+      db.update(agentSessionMessageTable)
+        .set({ status: 'success' })
+        .where(eq(agentSessionMessageTable.id, sender.turnRef))
+        .run()
+      agentSessionMessageService.finalizeSessionDelivery({
+        requestSessionId: sender.sessionId,
+        requestMessageId: assignment.deliveryId,
+        assistantMessageId: sender.turnRef,
+        outcome: 'success'
+      })
+    }
+    MockApplicationUtils.setService('AgentSessionRuntimeService', runtime)
+    const live = seedNativeTurn(sessionId, 'writer', deliveryId, true)
+    expect(resolveWorkerApprovalRoute(live)).toBeUndefined()
+    db.transaction((tx) => agentSessionMessageService.claimSessionDeliveryTx(tx, sessionId, deliveryId, live.turnRef))
+    expect(resolveWorkerApprovalRoute(live)).toEqual({
+      ownerSessionId: owner.sessionId,
+      deliveryId,
+      source: { workTitle: 'Weekly report', agentName: 'Report Writer' }
+    })
+    expect(resolveWorkerApprovalRoute({ ...live, nativeRoot: 'wrong-root' })).toBeUndefined()
+    expect(resolveWorkerApprovalRoute({ ...live, turnRef: 'stale-turn' })).toBeUndefined()
+    return { live, origin, workspaceId }
+  }
+
+  it('withdraws linked worker approvals when the original grant is replaced', async () => {
+    const { live } = await claimWorker('linked')
+    personalAssistantService.setLinkedSession(live.sessionId, false)
+    personalAssistantService.setLinkedSession(live.sessionId, true)
+    expect(resolveWorkerApprovalRoute(live)).toBeUndefined()
+  })
+
+  it('withdraws a pending worker call if unlinking races a more permissive mode during identity lookup', async () => {
+    const { live } = await claimWorker('linked')
+    const thread = runtimeId<'thread'>(live.nativeRoot)
+    const key = callKeyOf('worker-call')
+    let mode: 'default' | 'acceptEdits' = 'default'
+    const { approvals } = createPiInteractionPorts({
+      input: { agentId: live.agentId, sessionId: live.sessionId, modelId: 'test::model' },
+      root: () => thread,
+      contextId: live.contextId,
+      approval: {
+        sessionId: live.sessionId,
+        workspacePath: '/tmp/reports',
+        agentDataPath: '/tmp/data',
+        additionalReadOnlyRoots: [],
+        getInteractionState: () => ({ currentTurn: 'headless', userResponse: 'unavailable' }),
+        getPermissionMode: () => mode,
+        isDisabled: () => false,
+        autoApprovedTools: new Set(),
+        approvalRequiredTools: new Set(),
+        nonBypassableApprovalTools: new Set(),
+        delegationTools: new Set()
+      },
+      toolCallIdentity: async () => {
+        personalAssistantService.setLinkedSession(live.sessionId, false)
+        mode = 'acceptEdits'
+        return { toolCallId: 'worker-write' }
+      },
+      emit: () => {}
+    })
+    const result = await approvals.ask(
+      {
+        call: { thread, key },
+        tool: { callId: 'worker-write', callKey: key, name: 'write', args: { path: 'report.md', content: 'draft' } },
+        presentation: 'stream'
+      },
+      new AbortController().signal
+    )
+    expect(result.kind).toBe('unavailable')
+  })
+
+  it('routes a project worker to its project only while the project is active', async () => {
+    const { live, workspaceId } = await claimWorker('project')
+    personalAssistantService.updateProject(workspaceId, { expectedRevision: 1, state: 'paused' })
+    expect(resolveWorkerApprovalRoute(live)).toBeUndefined()
+  })
+
+  it('routes a project child back to the original global user input and excludes scheduled origins', async () => {
+    const { live, origin } = await claimWorker('delegated')
+    db.update(agentSessionMessageTable)
+      .set({ data: { managedScheduleRunId: 'scheduled' } })
+      .where(eq(agentSessionMessageTable.id, origin.sourceRef))
+      .run()
+    expect(resolveWorkerApprovalRoute(live)).toBeUndefined()
+  })
 
   it('binds foreground PA authority to the active native root, original input and live reply', () => {
     const { binding } = seedRequest()
@@ -377,6 +535,7 @@ describe('PA Main access', () => {
     db.transaction((tx) => agentSessionMessageService.claimSessionDeliveryTx(tx, worker.id, requestId, live.turnRef))
     expect(() => assertSessionAccess(worker.id, { ...access, turnRef: live.turnRef })).not.toThrow()
     expect(createTrustedTurn(live)?.permission).toBe(callPermission)
+    expect(resolveWorkerApprovalRoute(live)).toBeUndefined()
     expect(createTrustedTurn({ ...live, headless: false })).toBeUndefined()
     setEnvelope(requestId, { wakeupKind: 'mcp-events', autoApproveHeadlessTools: true })
     expect(createTrustedTurn(live)).toBeUndefined()

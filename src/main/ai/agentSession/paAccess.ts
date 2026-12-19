@@ -2,6 +2,9 @@ import { createHash } from 'node:crypto'
 
 import { application } from '@application'
 import type { DbOrTx } from '@data/db/types'
+import { agentService } from '@data/services/AgentService'
+import { assertProjectClaimTx } from '@data/services/assistantAssignments'
+import { readCoordinatedMaterialDeliveryTx } from '@data/services/assistantMaterials'
 import { assertProjectWorkAllowedTx } from '@data/services/assistantProjects'
 import { assistantPublicationService as publications } from '@data/services/AssistantPublicationService'
 import { assistantWorkService } from '@data/services/AssistantWorkService'
@@ -257,6 +260,40 @@ export function createTrustedTurn<Permission extends object>(
   })
   issuedTurns.set(turn, headless)
   return turn
+}
+
+/** Revalidate the delivery on each lookup. Its original owner can be idle while the worker runs. */
+export function resolveWorkerApprovalRoute(
+  live: Pick<TurnIdentity<unknown>, 'agentId' | 'sessionId' | 'contextId' | 'nativeRoot' | 'turnRef'>
+): { ownerSessionId: string; deliveryId: string; source: { workTitle: string; agentName: string } } | undefined {
+  const tx = application.get('DbService').getDb()
+  const delivery = readCoordinatedMaterialDeliveryTx(tx, live.sessionId, live.turnRef)
+  if (delivery?.delivery?.replyPolicy !== 'completion') return
+  const work = assistantWorkService.byDeliveryTx(tx, delivery.id)
+  if (!work || !assistantWorkService.isPublicTx(tx, work)) return
+  try {
+    // Trusted turns check the current revision, linked-session grant and checkout, including parent revisions.
+    if (!createTrustedTurn({ ...live, headless: true, sourceRef: delivery.id, permission: live })) return
+    assertProjectClaimTx(tx, work)
+    const root = work.parentDeliveryId ? assistantWorkService.byDeliveryTx(tx, work.parentDeliveryId) : work
+    if (!root || !personalAssistantService.isCoordinatorUserInput(root.ownerSessionId, root.sourceId, tx)) return
+    if (work.parentDeliveryId) {
+      const receipt = personalAssistantService.readCoordinatorReceipt(work.ownerSessionId, work.sourceId, tx)
+      if (!receipt || receipt.status === 'accepted') return
+      const source = assistantWorkService.byDeliveryTx(tx, receipt.requestId)
+      if (!source || (source.parentDeliveryId ?? source.deliveryId) !== root.deliveryId) return
+    }
+    const agentName = agentService.getNameIncludingDeletedTx(tx, live.agentId)
+    if (!agentName) return
+    return {
+      ownerSessionId: root.ownerSessionId,
+      deliveryId: work.deliveryId,
+      source: { workTitle: work.title, agentName }
+    }
+  } catch (error) {
+    if (isDataApiError(error)) return
+    throw error
+  }
 }
 
 /** Check the precise Main-issued object again after any asynchronous preparation. */

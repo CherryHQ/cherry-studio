@@ -98,8 +98,11 @@ conversation before resending.
 
 `ai.personal_assistant.approvals.changed` carries no arguments. Windows
 read pending previews through `ai.personal_assistant.approvals.list` and
-respond through `ai.personal_assistant.approvals.respond`. Only the live
-root may receive the decision. See [Tool approval](./tool-approval.md#personal-assistant-approvals).
+respond through `ai.personal_assistant.approvals.respond`. For worker tools,
+the list includes the work title and agent name at the originating PA
+entry. Main routes the decision to the worker's original live tool call
+even if the coordinator is idle. A linked conversation cannot submit the
+decision through `ai.tool.respond_approval`. See [Tool approval](./tool-approval.md#personal-assistant-approvals).
 
 ## Tool result reads
 

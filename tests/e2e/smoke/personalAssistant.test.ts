@@ -1,4 +1,7 @@
 import { createHash } from 'node:crypto'
+import { existsSync } from 'node:fs'
+import { readFile } from 'node:fs/promises'
+import { join } from 'node:path'
 
 import type { Page } from '@playwright/test'
 
@@ -32,13 +35,16 @@ import {
   title
 } from './fixtures/personalAssistantDesktop'
 import {
+  acceptedShape,
   callTool,
   inspectRequest,
   isCompletion,
+  modelReference,
   paTools,
   publicationShape,
   receiptResult,
   toolJson,
+  toolText,
   workerRequest,
   workListShape,
   writeResult
@@ -50,6 +56,84 @@ const separate = { ...report, visible: 'The independent total is 99.' }
 
 test.use({ trace: 'off' })
 test.describe.configure({ timeout: 240_000 })
+test.describe('Worker tool approvals', () => {
+  test.use({ workerPermission: 'default' })
+
+  test('reviews worker writes in Personal Assistant after the coordinator has finished', async ({ desktop }) => {
+    const {
+      first: { page },
+      model
+    } = desktop
+    await openAssistant(page)
+    const prompt = 'Prepare a weekly report in a new file.'
+    await send(page, prompt)
+    const turn = await model.user('receive the report request', prompt)
+    const request = modelReference(inspectRequest(turn).currentUserText, 'request')
+    const dispatch = model.call(turn, 'assign the report', paTools.dispatch, {
+      request,
+      title,
+      item: 1,
+      message: prompt
+    })
+    const approval = surface(page).getByRole('region', { name: 'Approval required' })
+    const work = surface(page).getByRole('article', { name: title, exact: true })
+    await expect(work.or(approval).first()).toBeVisible({ timeout })
+    await expect(approval).toHaveCount(0)
+    const assigned = await model.follow('receive the assignment without approval', dispatch)
+    toolJson(assigned, dispatch, acceptedShape)
+    model.answer(assigned, 'finish coordinator turn', privateText)
+
+    const worker = await workerRequest(model, prompt)
+    const [{ workRef }] = (await conversation(page)).work
+    const details = () =>
+      profileRows<{ path: string; agent: string; status: string }>(
+        `SELECT ws.path, a.name AS agent, reply.status
+         FROM assistant_work w
+         JOIN agent_session s ON s.id = w.session_id
+         JOIN agent a ON a.id = s.agent_id
+         JOIN agent_workspace ws ON ws.id = s.workspace_id
+         JOIN agent_session_message source ON source.id = w.source_id
+         JOIN agent_session_message reply ON reply.id = source.reply_id
+        WHERE w.work_ref = ?`,
+        workRef
+      )
+    await expect.poll(() => details()[0]?.status, { timeout }).toBe('success')
+    const [{ path, agent }] = details()
+    const draft = { path: 'draft.md', content: 'An unverified draft.' }
+    const final = { path: 'report.md', content: 'The reviewed weekly report.' }
+    const denied = model.call(worker, 'offer the draft', paTools.write, draft)
+    await expect(approval).toContainText(draft.path, { timeout })
+    await expect(approval).toContainText(draft.content)
+    await approval.getByRole('button', { name: 'Deny', exact: true }).click()
+    const next = await model.follow('worker receives the denial', denied)
+    expect(toolText(next, denied)).toMatch(/denied|declined|rejected/i)
+    expect(existsSync(join(path, draft.path))).toBe(false)
+
+    const approved = model.call(next, 'offer the final report', paTools.write, final)
+    await expect(approval).toContainText(final.path, { timeout })
+    await expect(approval).toContainText(final.content)
+    await expect(approval).toContainText(title)
+    await expect(approval).toContainText(agent)
+    await expect(approval).toContainText(/write/i)
+    expect(existsSync(join(path, final.path))).toBe(false)
+    await approval.getByRole('button', { name: 'Approve', exact: true }).click()
+    const written = await model.follow('worker receives the write result', approved)
+    expect(toolText(written, approved)).toMatch(/successfully wrote/i)
+    expect(await readFile(join(path, final.path), 'utf8')).toBe(final.content)
+    await expect(approval).toHaveCount(0)
+    model.answer(written, 'finish worker', 'Saved the reviewed report.')
+    const receipt = await model.next('receive the completed report', isCompletion)
+    const answer = 'The reviewed report is ready.'
+    const published = await callTool(model, receipt, 'publish the result', paTools.publish, {
+      message: answer,
+      work: modelReference(inspectRequest(receipt).currentUserText, 'result')
+    })
+    toolJson(published.request, published.call, publicationShape)
+    model.answer(published.request, 'finish receipt', privateText)
+    await expect(surface(page).getByText(answer, { exact: true })).toBeVisible({ timeout })
+  })
+})
+
 test('keeps an explicit follow-up and its file out of the active Personal Assistant turn', async ({ desktop }) => {
   const { first, model, record } = desktop
   const page = first.page
@@ -125,7 +209,7 @@ test('publishes one revisable result across two Personal Assistant windows and r
   const original = revisions(accepted.workRef)[0]
   expect(original.ownerSessionId).toBe(scope.mainSessionId)
   evidence.original = original
-  record('Uploaded both inputs and approved the template-only work')
+  record('Uploaded both inputs and assigned the template-only work')
 
   const statusText = 'The weekly report is accepted and running.'
   const statusId = await answerStatus(otherPage, model, 'What is the status of the weekly report?', statusText, true)
@@ -143,7 +227,7 @@ test('publishes one revisable result across two Personal Assistant windows and r
   await otherPage.close()
   const digest = createHash('sha256').update(omittedFile.fileEntryId).digest('hex').slice(0, 16)
   await writeResult(model, worker, report, template, { handle: `file_${digest}`, file: independent })
-  record('Worker read the approved CSV and the other file was denied')
+  record('Worker read the selected CSV and the other file was denied')
   const reported = 'Your weekly report is ready.'
   const originalAnswer = await publish(firstPage, model, await receiptResult(model, report.name, reported))
   await checkResult(firstPage, original.workRef, 1, originalAnswer, reported, report)
@@ -186,7 +270,7 @@ test('publishes one revisable result across two Personal Assistant windows and r
   const correction = '改成英文'
   await send(page, correction)
   const revising = await assign(page, model, correction, undefined, true)
-  record('Same-name misrouting was deny-only and the intended revision started')
+  record('Same-name misrouting was blocked and the intended revision started')
   expect(inspectRequest(revising).containsUserText(originalPrompt)).toBe(true)
   await writeResult(model, revising, english, undefined, undefined, report)
   const revisedText = 'Your report has been revised in English.'

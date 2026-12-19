@@ -245,10 +245,11 @@ remain stable in reminders. `list_work` returns current instructions and
 authorized destinations. Main rechecks the workspace on acceptance.
 `GET /pa/works` and `GET /pa/works/:id` accept a `workspaceId` query to
 read project-visible work, including direct global assignments. These
-reads do not start the coordinator or copy the global transcript. A
-project sees a work title only if the text appears in its handoff.
-Otherwise, its card uses an excerpt of the delivered text, including for
-work that predates project activation. Ordinary session queries exclude
+reads do not start the coordinator or copy the global transcript. A request
+admitted in the project keeps its work card title. For other work in the
+same workspace, including work that predates project activation, the project
+shows the assignment's acceptance criteria or the first nonempty worker
+instruction. The global card keeps its original title. Ordinary session queries exclude
 both kinds of bound coordinator even if the purpose field is damaged.
 
 ## Scheduled task runs
@@ -394,7 +395,9 @@ When an interrupted scheduled turn has reserved its local messages but Pi has no
 
 Managed Pi Durable execution and recovery use private contexts. Public and remote history, forks and reference-history handoff exclude their inputs and replies. Model diagnostics suppress request tracing and AI SDK DevTools and redact provider errors.
 
-The interactive global coordinator can create, list and change [plans](../job-and-scheduler/scheduled-tasks-page.md) in the desktop app. Management tools use the current user request and return references scoped to that request. A scheduled turn cannot call those tools. The local Plans dialog reads `GET /pa/schedules`. The `ai.pa.schedule.change` command verifies the window and the plan revision before accepting a change. A manual run has an operation ID so a repeated submission can acknowledge the original run.
+The interactive global coordinator can create, list and change [plans](../job-and-scheduler/scheduled-tasks-page.md) in the desktop app. The coordinator writes an executable instruction and, for conditional delivery, the notification condition. Main checks the current interactive request, scope and plan parameters. A change requires a reference from this request and the expected revision. The coordinator need not quote the user. A scheduled turn cannot call management tools.
+
+The local Plans dialog reads `GET /pa/schedules`. The `ai.pa.schedule.change` command verifies the window and the plan revision before accepting a change. A manual run has an operation ID so a repeated submission can acknowledge the original run.
 
 A user can ask a project coordinator about runs of plans it owns. The native
 `schedule_run_status` tool returns status facts for the verified input. A plan
@@ -402,7 +405,7 @@ with `next_turn` awareness contributes a status once to the next eligible
 owner input. Opening an overview or talking to a different project leaves it
 pending.
 
-A scheduled coordinator can delegate authorized excerpts to new built-in workers. The global coordinator can also assign work to the plan’s project coordinator. Only that project can issue the next level of work. The existing delivery service keeps scheduled requests and their receipts at P2. Project progress leaves the original obligation open. Final receipts stay on private branches outside ordinary work cards.
+A scheduled coordinator can issue instructions to new built-in workers. The global coordinator can also assign work to the plan’s project coordinator. Main forwards the saved instruction for that occurrence and leaves the original setup conversation out. Only that project can issue the next level of work. The existing delivery service keeps scheduled requests and their receipts at P2. Project progress leaves the original obligation open. Final receipts stay on private branches outside ordinary work cards.
 
 For a run that delegated work, the first turn releases the model and leaves the execution open. Once its assignments have settled, the same private root receives one review turn. Missing or incomplete results carry an explicit status. Review cannot dispatch new work. Only this final turn can request delivery. The host checks the saved evidence and authorization before publishing at the original local entry.
 
@@ -571,7 +574,7 @@ requests are active. A read-only listing can recover missing references.
 A fork, a script or a guessed tool name cannot grant access. The host rejects a
 call when its approval policy changes before execution. New global dispatches
 and cancellations require an interactive coordinator turn. A project may
-dispatch within an approved, live assignment using the default worker in
+dispatch within a verified, live assignment using the default worker in
 that workspace. This authority excludes custom agents, linked conversations,
 worktrees, other projects and child threads. Ordinary unattended turns keep
 their delegation restrictions.
@@ -594,6 +597,12 @@ revocable grant. That conversation stays available through its usual entry.
 Main rechecks the grant and revision at claim time and when reading the
 completion. Relinking does not restore old grants. A work delivery grants
 neither unattended approval nor access to notification channels.
+
+Internal routing does not prompt the user. When the worker needs a tool
+decision, Main follows the current delivery and its parent assignment
+back to the initiating PA conversation. The worker owns the pending call
+while the coordinator can finish or accept other input. See
+[Personal Assistant approvals](./tool-approval.md#personal-assistant-approvals).
 
 Cancellation settles a queued request once. A running request needs a matching,
 independently interruptible turn. If ownership is unclear, Main leaves the
@@ -694,33 +703,56 @@ still race a filesystem operation.
 
 ### Selected work materials
 
-The coordinator can enumerate the files attached to one request through
+When the global coordinator calls `coordinate_project`, Main forwards the
+complete text of the selected user input to the project's fixed session.
+Separate parts carry optional project guidance and the acceptance criteria.
+If one input mentions several projects, each assigned project coordinator
+can see the full input in its session history. Other inputs in the same
+turn remain separate. Use `request` to identify the intended input.
+
+Either coordinator can use `dispatch_work` to send a worker a self-contained
+`message`. The worker receives that instruction and the selected files.
+Main does not append the parent request or check whether the instruction
+appears in it. The work card's global title stays with the sender.
+
+The coordinator can enumerate files attached to one request through
 `list_work`. Labels such as `f2` refer to positions in that input, including
-when two uploads share a name. `dispatch_work` accepts those labels and
-verbatim `source_excerpts`. When the target is a selected executor, linked
-conversation, or workspace, Main verifies the excerpts against the original
-user text. Selected excerpts replace free-form handoff text. File selection
-is part of the intent fingerprint. The transaction rechecks the actual
-delivery, source, destination grant and attachment references together.
+when two uploads share a name. File selection is part of the intent
+fingerprint. The transaction rechecks the delivered parts, source,
+destination grant and attachment references together.
 
 On a Pi Durable coordinator turn, wait for `list_work` before using references
-from its result. Invalid dispatch arguments, a label missing from the current
-input, or an excerpt that does not occur in the user text return a tool error
-to the model. No work is created. A corrected call still goes through the
-normal approval policy and delivery checks. Unverified grants and other
-unavailable previews remain ineligible for approval.
+from its result. Invalid dispatch arguments or a label missing from the current
+input return a tool error to the model. No work or approval card is
+created. A corrected call goes through the same delivery checks.
 
-A managed Pi delivery presents file handles for `read_file` and `to_markdown`.
-The active root tool call must still own the delivery. The host verifies each
-handle against that input, without scanning older attachments. Uploaded files
-retain their stored bytes. A second handoff rechecks the first delivery and
-the user's original selection. A project can return only the selected output
-files of the assignment's current workers. A directly referenced workspace file is read at
-its authorized path at execution time without relying on cached text. A changed
-binding, escaping symlink,
-removed source or revoked grant prevents another authorized read. Saving a
-copy also rechecks the grant during publication. Main checks mounted readers
-and disabled tools at acceptance and again when the executor claims the input.
+A managed Pi delivery uses attachment handles for `read_file`,
+`to_markdown` and `save_attachment`. The active root tool call must own the
+delivery. A private PA worker revising the same work in the same session can
+reuse a previously selected upload along an unbroken chain of authorized
+revisions. Main rechecks the original selection and any project handoff.
+Changing the recipient or clearing the relevant history breaks continuity.
+A linked ordinary session keeps its own chat history separate from PA work.
+Scheduled work uses only its plan's sources.
+
+An upload retains its stored bytes. A project file selected in the desktop
+picker stays linked to its authorized path. A direct assignment or a handoff
+through the project coordinator can pass the selected file within that
+project. Main rechecks the source, project and file when reading it. A
+changed binding, escaping symlink, removed source or revoked grant prevents
+another authorized read. An invalid selection does not hide other files
+with valid grants. Main checks mounted readers and disabled tools at
+acceptance and again when the executor claims the input.
+
+Main streams a verified snapshot of a live workspace attachment into a
+temporary internal entry for `read_file` and `save_attachment`. It releases
+the entry after the call. The next call reads the source again. The 100 MB
+limit for document conversion applies to `to_markdown` only on this path.
+
+Saving a copy rechecks the grant during publication. A saved copy follows
+the access rules of the destination workspace. Sessions using other
+worktrees may see different files. A project can return only the selected
+output files of the assignment's current workers.
 
 The worker reports files explicitly through `report_artifacts`. Only files
 under its execution workspace can become retained snapshots. A successful
@@ -1009,7 +1041,9 @@ sender's workspace when that Agent has no Session. The new Session starts with i
 Agent's default model. Deliveries to existing Sessions use the target's configured model
 with the Agent default as a fallback. Claude Code delivery connections retain the Agent's configured
 Plan and Small models when the captured primary still matches that effective target model.
-Headless execution continues to disable interactive prompt suggestions and approval responders.
+Headless execution keeps interactive prompt suggestions off. Ordinary
+headless sessions have no approval responder. A verified PA worker can
+route tool approvals to the originating PA conversation.
 
 `agent_delegate` uses an enabled local target's Agent Services configuration. It
 uses the caller's user project or an explicitly selected existing user workspace.

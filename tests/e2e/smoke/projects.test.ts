@@ -562,16 +562,15 @@ async function dispatchWork(view: Locator, model: PersonalAssistantModel, prompt
   const { work } = toolJson(list.request, list.call, workListShape)
   const selected = revise ? modelReference(current, 'assignment') : undefined
   expect(work.map(({ ref }) => ref)).toEqual(selected ? [selected] : [])
-  const id = model.call(list.request, 'ask to dispatch in the fixed project', paTools.dispatch, {
+  const id = model.call(list.request, 'dispatch in the fixed project', paTools.dispatch, {
     request,
     title,
     message: prompt,
     item: 1,
     ...(selected && { work: selected })
   })
-  const approval = view.getByRole('region', { name: 'Approval required', exact: true })
-  await approval.getByRole('button', { name: 'Approve', exact: true }).click({ timeout: 45_000 })
-  const accepted = await model.follow('dispatch approval from the owning project window', id)
+  const accepted = await model.follow('dispatch result from the owning project window', id)
+  await expect(view.getByRole('region', { name: 'Approval required', exact: true })).toHaveCount(0)
   toolJson(accepted, id, acceptedShape)
   const publicIntake = await callTool(
     model,

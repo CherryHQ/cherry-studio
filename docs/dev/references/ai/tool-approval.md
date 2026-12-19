@@ -313,20 +313,31 @@ requires approval.
 
 ## Personal Assistant approvals
 
-The existing Pi policy decides whether a call needs a decision. Under
-the default policy, the global coordinator waits for a reviewed
-delegation for both `dispatch_work` and `coordinate_project`. A user who
-asks a project directly reviews `dispatch_work` in that project conversation.
-Main lists and accepts decisions only for the live root of the selected
-scope. A paused or archived project cannot approve new work.
-Main shows the authorized destination, selected material and work
-revision. Linked conversations have a matching short label in the picker
-and preview. File numbers refer to the original input, even when only
-one of several files is selected. The preview distinguishes project
-coordination, a transfer from a specific revision, and creation of an
-isolated Git checkout. Main checks the native call, current
-input, policy and recipient again when a decision arrives. A changed directory or replaced grant
-invalidates the old preview. Unsupported requests permit denial only.
+The Pi Durable coordinator can assign, resume and transfer work within
+its existing grants. A verified `dispatch_work` or `coordinate_project`
+call needs no separate confirmation for routing. Main binds the native
+call to its request, target, revision, policy and selected files. An
+invalid destination or attachment returns a tool error without opening
+an approval card. Creating an isolated Git checkout still follows the
+configured approval policy. Its preview includes the destination,
+instructions and selected files.
+
+Pi applies the worker's own tool policy. When a tool needs a decision,
+the original PA conversation shows the agent, work title and operation.
+This also covers foreground subagent calls within the live worker turn.
+Work started in a project returns there. Work started globally returns
+to the global PA even when a project coordinator assigned the worker.
+Neither coordinator has to be running. A linked conversation's ordinary
+chat cannot answer the request.
+
+The worker remains headless. Main uses the same pending approval ID and
+the original tool call for both approval and denial. It verifies the
+current turn, delivery, grant and project chain again before accepting
+the decision. Stopping the turn, revoking the link or pausing the project
+withdraws affected requests. A second click cannot repeat the action.
+The PA route handles tool decisions only. Unsupported shell previews
+and agent configuration changes that require a separate review cannot
+be authorized through a generic worker preview.
 
 In a live interactive root with a responder, Pi can read a managed plan's
 status using the [native status tool](./agent-session-runtime.md#personal-assistant-managed-plans).
@@ -339,12 +350,12 @@ asking again. Main checks the original sender, input, item, argument
 fingerprint and current grant before returning it. A changed request
 cannot reuse the receipt.
 
-An approved project assignment lets the fixed project root use
+A verified project assignment lets the fixed project root use
 `dispatch_work` for its default executor in that workspace. Main verifies
-the active input, assignment, project revision and selected excerpts at
-the point of use. A custom executor, linked conversation, separate
-worktree or changed project needs a new user decision. Ordinary background
-turns, child threads and calls from Code Mode have no such authority.
+the active input, assignment, project revision and selected file grants at
+the point of use. This assignment cannot select a custom executor, linked
+conversation, separate checkout or different project. Ordinary background
+turns, child threads and calls from Code Mode have no such delegation authority.
 The project's `reply` tool can return a result only to its verified
 direct caller.
 
@@ -358,7 +369,9 @@ pending. An explicit question can be published through the conversation.
 Ordinary scheduled tasks (including Heartbeat) and ordinary validated
 cross-session deliveries grant `autoApproveHeadlessTools` for their active
 headless turn. Managed Personal Assistant work and its completion receipts
-do not acquire that grant. Pi can run native file
+do not acquire that grant. Only a live worker on a user-initiated PA request
+can route a tool decision to the owning conversation. Scheduled work and its
+descendants have no such responder. With the unattended grant, Pi can run native file
 tools within their allowed roots without a card. The same applies to mounted
 external MCP tools with Auto Approve enabled. Tools in `disabledAutoApproveTools`
 require manual approval (`prompt`). Unattended turns block these calls both

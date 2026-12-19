@@ -495,7 +495,7 @@ export async function prepareDurableDesktop(
           : managed && getCoordinatorRootThreadId
             ? [
                 prompt.instructions,
-                'For this scheduled request use only verbatim excerpts of the saved instruction and the upload labels shown by list_work.',
+                'For this scheduled request, formulate work instructions from the saved instruction and use the upload labels shown by list_work.',
                 'For direct work create a new default worker. For project coordination use the one authorized project shown by list_work.'
               ].join('\n')
             : prompt.instructions
