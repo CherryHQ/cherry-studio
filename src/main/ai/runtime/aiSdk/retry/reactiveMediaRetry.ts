@@ -49,7 +49,10 @@ const GENERIC_MEDIA_FORMAT_ERROR_CODES = new Set([
 ])
 const IMAGE_PARAM_RE = /(?:^|[.[/])(?:image_url|input_image|image_data|image)(?:[\]./]|$)/i
 const GENERIC_MEDIA_FORMAT_RE =
-  /(?:(?:unsupported|invalid|unrecognized)\s+(?:mime|media|file|image)\s+type|(?:unsupported|invalid|unrecognized)\s+(?:file|media|image)?\s*format|mime\s+type\s+(?:is\s+)?(?:not\s+supported|unsupported|invalid))/i
+  /\b(?:(?:unsupported|invalid|unrecognized)\s+(?:mime|media|file|image)\s+(?:type|format)|mime\s+type\s+(?:is\s+)?(?:not\s+supported|unsupported|invalid))\b/i
+const NON_FORMAT_IMAGE_URL_CODES = new Set(['invalid_image_url', 'invalid_url', 'url_invalid', 'image_url_invalid'])
+const URL_SYNTAX_ERROR_RE =
+  /\b(?:invalid|malformed|unsupported|unrecognized)\s+(?:image\s+)?url(?:\s+(?:syntax|format|scheme|host))?\b|\burl\s+(?:has\s+an?\s+|is\s+in\s+an?\s+|is\s+)?(?:invalid|malformed|unsupported)(?:\s+(?:syntax|format))?\b/i
 
 const MAX_STRUCTURED_ERROR_DEPTH = 4
 const ERROR_WRAPPER_KEYS = ['error', 'errors', 'detail', 'details', 'data', 'metadata', 'raw', 'cause']
@@ -66,6 +69,7 @@ function parseJsonWithinLimit(value: string): unknown {
 function collectStructuredErrorRecords(error: APICallError) {
   const records: Record<string, unknown>[] = []
   const seen = new Set<object>()
+  let hasArray = false
 
   function visit(value: unknown, depth: number) {
     if (depth > MAX_STRUCTURED_ERROR_DEPTH) return
@@ -73,6 +77,7 @@ function collectStructuredErrorRecords(error: APICallError) {
     if (!node || typeof node !== 'object' || seen.has(node)) return
     seen.add(node)
     if (Array.isArray(node)) {
+      hasArray = true
       for (const item of node.slice(0, 8)) visit(item, depth + 1)
     } else if (isPlainObject(node)) {
       records.push(node)
@@ -83,23 +88,38 @@ function collectStructuredErrorRecords(error: APICallError) {
   // Gateways may wrap the original JSON in metadata.raw or bypass the SDK's error schema.
   visit(error.data, 0)
   visit(error.responseBody, 0)
-  return records
+  return { records, hasArray }
+}
+
+function extractParamPath(record: Record<string, unknown>) {
+  const param = record.param ?? record.parameter ?? record.field
+  if (Array.isArray(param) && param.every((part) => typeof part === 'string' || typeof part === 'number')) {
+    return param.join('.')
+  }
+  return typeof param === 'string' ? param.replace(/\[(\d+)\]/g, '.$1') : undefined
 }
 
 function isStructuredBadImageRejection(error: APICallError): boolean {
-  return collectStructuredErrorRecords(error).some((record) => {
+  const { records, hasArray } = collectStructuredErrorRecords(error)
+  const paths = records.map(extractParamPath)
+  // SDK data and the raw body may describe the same parameter, but the SDK message can belong to another error.
+  const canFallbackToErrorMessage =
+    !hasArray &&
+    !records.some((record) => typeof record.message === 'string' && record.message.trim()) &&
+    new Set(paths.filter(Boolean)).size === 1
+
+  return records.some((record, index) => {
     const codes = [record.code, record.type].flatMap((v) => (typeof v === 'string' ? [v.trim().toLowerCase()] : []))
     if (codes.some((code) => BAD_IMAGE_ERROR_CODES.has(code))) return true
+    if (codes.some((code) => NON_FORMAT_IMAGE_URL_CODES.has(code))) return false
 
-    const param = record.param ?? record.parameter ?? record.field
-    const path =
-      Array.isArray(param) && param.every((part) => typeof part === 'string' || typeof part === 'number')
-        ? param.join('.')
-        : param
-    if (typeof path !== 'string' || !IMAGE_PARAM_RE.test(path)) return false
+    const path = paths[index]
+    if (!path || !IMAGE_PARAM_RE.test(path)) return false
+    if (codes.some((code) => GENERIC_MEDIA_FORMAT_ERROR_CODES.has(code))) return true
 
-    const message = typeof record.message === 'string' ? record.message : error.message
-    return codes.some((code) => GENERIC_MEDIA_FORMAT_ERROR_CODES.has(code)) || GENERIC_MEDIA_FORMAT_RE.test(message)
+    const message =
+      typeof record.message === 'string' ? record.message : canFallbackToErrorMessage ? error.message : undefined
+    return !!message && !URL_SYNTAX_ERROR_RE.test(message) && GENERIC_MEDIA_FORMAT_RE.test(message)
   })
 }
 
