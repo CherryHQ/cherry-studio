@@ -37,6 +37,31 @@ export function boundAnthropicDefaultMaxOutputTokens(model: Model): number | und
 }
 
 /**
+ * Raw custom wire fields that bill output tokens against the window.
+ * `max_completion_tokens` first: when both chat-completions budgets land on the
+ * body, the fetch merge keeps it over `max_tokens`.
+ */
+const RAW_MAX_OUTPUT_TOKEN_KEYS = ['max_completion_tokens', 'max_tokens', 'max_output_tokens'] as const
+
+/**
+ * Numeric output cap from raw custom wire fields. These bypass the AI-SDK
+ * standard `maxOutputTokens` slot (`extractAiSdkStandardParams` routes them to
+ * provider params) but `createCustomParamsFetch` still puts them on the wire,
+ * so the reservation must count them as the custom parameter when no standard
+ * one is set.
+ */
+export function resolveRawCustomMaxOutputTokens(
+  providerParams: Record<string, unknown> | undefined
+): number | undefined {
+  if (!providerParams) return undefined
+  for (const key of RAW_MAX_OUTPUT_TOKEN_KEYS) {
+    const value = providerParams[key]
+    if (typeof value === 'number' && Number.isFinite(value) && value > 0) return value
+  }
+  return undefined
+}
+
+/**
  * The `max_tokens` this request will put on the wire, or `undefined` when it
  * will send none. Precedence: explicit call override → custom parameter →
  * the assistant's own limit when enabled → the model's ceiling, but only on the
