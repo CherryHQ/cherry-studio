@@ -12,7 +12,7 @@ import type { CherryMessagePart, ContentReference } from '@shared/data/types/mes
 import type { CodePartData, ErrorPartData, TranslationPartData } from '@shared/data/types/uiParts'
 import { readCherryMeta } from '@shared/data/types/uiParts'
 
-import { toExportableCitations } from './citations'
+import { toExportableCitationParts } from './citations'
 
 function getParts(message: ExportableMessage): CherryMessagePart[] {
   return message.parts ?? []
@@ -123,10 +123,10 @@ export const getCitationContent = (message: ExportableMessage): string => {
  * be derived here — the text with each marker rewritten to a plain `[N]`, and the
  * matching sources list, which {@link getCitationContent} cannot produce.
  */
-export const getToolCitationExport = (
+export const getToolCitationExportParts = (
   message: ExportableMessage,
-  content: string
-): { content: string; citation: string } => {
+  contents: readonly string[]
+): { contents: string[]; citation: string } => {
   // Legacy reference metadata wins, mirroring MainTextBlock: those messages number
   // their `[N]` markers from the stored references, so resolving them here would
   // renumber the text by first appearance and drift from that sources list.
@@ -137,8 +137,16 @@ export const getToolCitationExport = (
     const references = readCherryMeta(part)?.references as ContentReference[] | undefined
     return !!references?.length && convertReferencesToCitations(references).length > 0
   })
-  if (rendersLegacyCitations) return { content, citation: '' }
+  if (rendersLegacyCitations) return { contents: [...contents], citation: '' }
   const priorParts = 'priorCitationParts' in message ? (message.priorCitationParts ?? []) : []
-  const { content: exported, cited } = toExportableCitations(content, getParts(message), priorParts)
-  return { content: exported, citation: cited.map(formatCitationLine).join('\n\n') }
+  const { contents: exported, cited } = toExportableCitationParts(contents, getParts(message), priorParts)
+  return { contents: exported, citation: cited.map(formatCitationLine).join('\n\n') }
+}
+
+export const getToolCitationExport = (
+  message: ExportableMessage,
+  content: string
+): { content: string; citation: string } => {
+  const { contents, citation } = getToolCitationExportParts(message, [content])
+  return { content: contents[0], citation }
 }

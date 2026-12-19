@@ -24,7 +24,13 @@ import type {
 } from '@renderer/types/messageExport'
 import type { Topic } from '@renderer/types/topic'
 import { fetchMessagesSummary } from '@renderer/utils/aiGeneration'
-import { getTitleFromString, messagesToPlainText, processCitations } from '@renderer/utils/export'
+import {
+  getTitleFromString,
+  mapMarkdownProseBlocks,
+  messagesToPlainText,
+  processCitations,
+  processCitationSegments
+} from '@renderer/utils/export'
 import { readTextFile, removeSpecialCharactersForFileName } from '@renderer/utils/file'
 import {
   captureScrollableAsBlob as captureScrollableAsBlobUtil,
@@ -38,7 +44,7 @@ import {
   getMainTextContent,
   getNamingTextContent,
   getThinkingContent,
-  getToolCitationExport
+  getToolCitationExportParts
 } from '@renderer/utils/message/find'
 import { getTopicMessages } from '@renderer/utils/message/getTopicMessages'
 import type { ContentHash } from '@shared/data/types/file'
@@ -328,18 +334,22 @@ const createBaseMarkdown = async (
     rawContentOverride !== undefined
       ? rawContentOverride
       : getComposerTextFromMessage(message, getMainTextContent(message))
-  // Tool-derived citations live as `[cite:id]` markers in the text with no persisted
-  // reference metadata, so resolve them to plain `[N]` here — otherwise the internal
-  // marker leaks into the export and the sources list comes back empty. Messages that
-  // do carry reference metadata keep the legacy path (see `getToolCitationExport`).
-  const { content, citation: toolCitation } = getToolCitationExport(message, rawContent)
+  // Only prose can contribute sources or consume display numbers.
+  const {
+    content,
+    segments: resolvedSegments,
+    citation: toolCitation
+  } = mapMarkdownProseBlocks(rawContent, (proseParts) => getToolCitationExportParts(message, proseParts))
   let citation = excludeCitations ? '' : getCitationContent(message) || toolCitation
 
   let processedContent = forceDollarMathInMarkdown ? convertLatexMathToDollars(content) : content
+  const mathChanged = processedContent !== content
 
   // 处理引用标记
   if (excludeCitations) {
-    processedContent = processCitations(processedContent, 'remove')
+    processedContent = mathChanged
+      ? processCitations(processedContent, 'remove')
+      : processCitationSegments(resolvedSegments, 'remove')
   } else if (normalizeCitations) {
     let formatLabel: ((num: string) => string) | undefined
     if (footnotePrefix && citation.trim()) {
@@ -350,7 +360,9 @@ const createBaseMarkdown = async (
       }
       formatLabel = (num) => (defined.has(num) ? `${footnotePrefix}-${num}` : num)
     }
-    processedContent = processCitations(processedContent, 'normalize', formatLabel)
+    processedContent = mathChanged
+      ? processCitations(processedContent, 'normalize', formatLabel)
+      : processCitationSegments(resolvedSegments, 'normalize', formatLabel)
     citation = formatCitationsAsFootnotes(citation, formatLabel)
   }
 
