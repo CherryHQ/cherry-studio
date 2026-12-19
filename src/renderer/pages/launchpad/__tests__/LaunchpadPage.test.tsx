@@ -303,12 +303,6 @@ describe('LaunchpadPage', () => {
         }
       )
 
-      it('opens the gateway with Enter on the first focus stop', async () => {
-        const { user } = await tabToGateway()
-        await user.keyboard('{Enter}')
-        expect(mocks.navigate).toHaveBeenCalledWith({ to: '/app/api-gateway' })
-      })
-
       it('opens the gateway after resize ends a keyboard drag and click suppression expires', async () => {
         const { user, button } = await tabToGateway()
         await user.keyboard('[Space]')
@@ -371,6 +365,12 @@ describe('LaunchpadPage', () => {
         await user.keyboard('[Space]')
         await waitFor(() => expect(button).toHaveAttribute('aria-grabbed', 'false'))
         expect(mocks.navigate).not.toHaveBeenCalled()
+      })
+
+      it('opens the gateway with Enter on the first focus stop', async () => {
+        const { user } = await tabToGateway()
+        await user.keyboard('{Enter}')
+        expect(mocks.navigate).toHaveBeenCalledWith({ to: '/app/api-gateway' })
       })
 
       it.each(['Space', 'pointer'])('hides the tooltip during a %s drag without opening the gateway', async (input) => {

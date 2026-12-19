@@ -97,23 +97,36 @@ function releaseRowLongPress(activatorEvent: Event | null) {
  * An overlay that steals focus without hiding the page (Windows `Win+Shift+S`) swallows the
  * `pointerup`, so the dragged item would stay glued to the cursor, swallowing every later click.
  */
-function CancelDragOnWindowBlur() {
+function CancelDragOnWindowBlur({ onHiddenDragEnd }: { onHiddenDragEnd: NonNullable<DragDropRootProps['onDragEnd']> }) {
   const manager = useDragDropManager()
+  const onHiddenDragEndRef = useRef(onHiddenDragEnd)
+
+  useEffect(() => {
+    onHiddenDragEndRef.current = onHiddenDragEnd
+  }, [onHiddenDragEnd])
 
   useEffect(() => {
     if (!manager) return
 
     const cancelDrag = () => {
-      manager.actions.stop({ canceled: true })
-      // Sensors stay attached after an outside stop, and only they know about a press that has not activated.
-      manager.sensors.forEach((sensor) => sensor.destroy())
+      try {
+        manager.actions.stop({ canceled: true })
+      } finally {
+        // Sensors stay attached after an outside stop, and only they know about a press that has not activated.
+        manager.sensors.forEach((sensor) => sensor.destroy())
+      }
     }
 
     window.addEventListener('blur', cancelDrag)
     return () => {
       window.removeEventListener('blur', cancelDrag)
-      // Activity hides a tab without blurring its window or destroying the manager.
-      cancelDrag()
+      // Activity disconnects the provider's monitor before this cleanup cancels the hidden drag.
+      const unsubscribe = manager.monitor.addEventListener('dragend', onHiddenDragEndRef.current)
+      try {
+        cancelDrag()
+      } finally {
+        unsubscribe()
+      }
     }
   }, [manager])
 
@@ -128,6 +141,10 @@ export type DragDropRootProps = Omit<ComponentProps<typeof DragDropProvider>, 's
  */
 export function DragDropRoot({ children, onDragStart, onDragMove, onDragEnd, ...props }: DragDropRootProps) {
   const longPressReleased = useRef(false)
+  const handleDragEnd: NonNullable<DragDropRootProps['onDragEnd']> = (event, manager) => {
+    releaseRowLongPress(event.operation.activatorEvent)
+    onDragEnd?.(event, manager)
+  }
 
   return (
     <DragDropProvider
@@ -145,11 +162,8 @@ export function DragDropRoot({ children, onDragStart, onDragMove, onDragEnd, ...
         }
         onDragMove?.(event, manager)
       }}
-      onDragEnd={(event, manager) => {
-        releaseRowLongPress(event.operation.activatorEvent)
-        onDragEnd?.(event, manager)
-      }}>
-      <CancelDragOnWindowBlur />
+      onDragEnd={handleDragEnd}>
+      <CancelDragOnWindowBlur onHiddenDragEnd={handleDragEnd} />
       {children}
     </DragDropProvider>
   )
