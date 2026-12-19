@@ -41,6 +41,7 @@ import {
 import {
   type AgentSessionMessageRow,
   agentSessionMessagePartTable as sessionMessagePartsTable,
+  type CoordinatorInputOptions,
   agentSessionMessageTable as sessionMessagesTable,
   agentSessionToolOutputTable as sessionToolOutputsTable,
   type InsertAgentSessionMessageRow as InsertSessionMessageRow
@@ -376,6 +377,7 @@ type SaveAgentSessionMessageBaseParams = {
   parentId?: string
   contextId?: string
   stageFollowup?: true
+  coordinatorInput?: CoordinatorInputOptions
   deliveryReplyAnchor?: string
   runtimeAnchor?: unknown
   nativeThreadId?: string
@@ -605,6 +607,7 @@ function publicMessageData(data: AgentSessionMessageData): AgentSessionMessageEn
   delete result.nativePlaced
   delete result.locallyHandled
   delete result.stagedFollowup
+  delete result.coordinatorInput
   return result
 }
 
@@ -3613,6 +3616,7 @@ export class AgentSessionMessageService {
     delete data.localSessionCost
     const sessionCost = params.localSessionCost ?? existingRow?.data.localSessionCost
     if (sessionCost) data.localSessionCost = sessionCost
+    if (params.coordinatorInput) data.coordinatorInput = params.coordinatorInput
     if (params.deliveryReplyAnchor) data.deliveryReplyAnchor = params.deliveryReplyAnchor
 
     const resolvedContextId =
@@ -3629,6 +3633,7 @@ export class AgentSessionMessageService {
       if (existingRow.data.nativePlaced) data.nativePlaced = true
       if (existingRow.data.locallyHandled) data.locallyHandled = true
       if (existingRow.data.stagedFollowup) data.stagedFollowup = true
+      if (existingRow.data.coordinatorInput) data.coordinatorInput = existingRow.data.coordinatorInput
       const { storedBody, offloaded, retainedArchiveKeys, hasDeferredInput } = this.extractMessageToolOutputs(
         sessionId,
         messageId,
@@ -4314,6 +4319,97 @@ export class AgentSessionMessageService {
       outcome === 'failed' ? 'relay-failed' : 'relayed'
     )
     return delivery.scheduledRun
+  }
+
+  /** On restart a staged Follow-up still belongs to its original parent, outside the visible path. */
+  prepareCoordinatorReplayTx(tx: DbOrTx, sessionId: string, inputId: string): void {
+    if (!this.getPendingCoordinatorInputTx(tx, sessionId, inputId))
+      throw DataApiErrorFactory.resourceLocked('Message', inputId, 'a changed input')
+    this.publishStagedFollowupTx(tx, sessionId, inputId)
+  }
+
+  /** Keep a verified terminal submission bound to Pi without holding the next coordinator turn. */
+  confirmCoordinatorInputTx(
+    tx: DbOrTx,
+    sessionId: string,
+    inputId: string,
+    contextId: string,
+    nativeInputId: string
+  ): void {
+    const owner = this.getCoordinatorInputOwnerTx(tx, sessionId)
+    if (!nativeInputId || owner?.id !== inputId || owner.contextId !== contextId)
+      throw DataApiErrorFactory.resourceLocked('Message', inputId, 'a changed input binding')
+    const m = sessionMessagesTable
+    tx.update(m)
+      .set({ nativeInputId, data: sql`json_remove(${m.data}, '$.coordinatorInput')` })
+      .where(and(eq(m.sessionId, sessionId), eq(m.id, inputId), eq(m.inputContextId, contextId)))
+      .run()
+  }
+
+  /** Link a queued coordinator input atomically with creation of its reply placeholder. */
+  claimCoordinatorInputTx(tx: DbOrTx, sessionId: string, inputId: string, replyId: string): void {
+    if (!this.getPendingCoordinatorInputTx(tx, sessionId, inputId))
+      throw DataApiErrorFactory.resourceLocked('Message', inputId, 'an existing claimant')
+    const m = sessionMessagesTable
+    tx.update(m)
+      .set({ replyId, data: sql`json_remove(${m.data}, '$.coordinatorInput')` })
+      .where(and(eq(m.sessionId, sessionId), eq(m.id, inputId)))
+      .run()
+  }
+
+  /** A native binding, including a submission without a receipt, keeps ownership in Pi. */
+  getPendingCoordinatorInput(sessionId: string, inputId?: string) {
+    return this.getPendingCoordinatorInputTx(application.get('DbService').getDb(), sessionId, inputId)
+  }
+
+  getPendingCoordinatorInputTx(tx: DbOrTx, sessionId: string, inputId?: string) {
+    const owner = this.getCoordinatorInputOwnerTx(tx, sessionId, inputId)
+    return owner?.contextId === null ? owner : undefined
+  }
+
+  getCoordinatorInputOwner(sessionId: string) {
+    return this.getCoordinatorInputOwnerTx(application.get('DbService').getDb(), sessionId)
+  }
+
+  /** Select the earliest retained user input before deciding whether Main or Pi still owns it. */
+  getCoordinatorInputOwnerTx(tx: DbOrTx, sessionId: string, inputId?: string) {
+    const m = sessionMessagesTable
+    const head = getAgentSessionHead(tx, sessionId)
+    if (!head) return undefined
+    const row = tx
+      .select({ id: m.id, contextId: m.inputContextId, data: m.data, updatedAt: m.updatedAt, createdAt: m.createdAt })
+      .from(m)
+      .where(
+        and(
+          eq(m.sessionId, sessionId),
+          inputId ? eq(m.id, inputId) : undefined,
+          eq(m.role, 'user'),
+          eq(m.status, 'success'),
+          isNull(m.deliveryStatus),
+          isNull(m.nativeInputId),
+          isNull(m.replyId),
+          isNull(m.pos),
+          sql`json_type(${m.data}, '$.coordinatorInput') = 'object'`,
+          inArray(
+            sql`case when json_extract(${m.data},'$.stagedFollowup')=1 then ${m.parentId} else ${m.id} end`,
+            agentSessionPathIds(sessionId, head)
+          ),
+          sql`json_extract(${m.data}, '$.locallyHandled') IS NOT 1`,
+          sql`json_extract(${m.data}, '$.nativePlaced') IS NOT 1`
+        )
+      )
+      .orderBy(m.createdAt, m.id)
+      .limit(1)
+      .get()
+    if (row?.data.coordinatorInput)
+      return {
+        id: row.id,
+        contextId: row.contextId,
+        options: row.data.coordinatorInput,
+        updatedAt: row.updatedAt,
+        createdAt: row.createdAt
+      }
+    return undefined
   }
 
   listRecoverableSessionDeliveries(sessionId?: string): AgentSessionMessageEntity[] {

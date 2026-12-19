@@ -3,6 +3,13 @@ description: Host/driver split for agent sessions — turn lifecycle, follow-up 
 sources:
   - src/main/ai/agentSession/AgentSessionRuntimeService.ts
   - src/main/ai/agents/prompt/pluginTurnHooks.ts
+  - src/main/ai/agentSession/CoordinatorService.ts
+  - src/main/ai/agentSession/recoverCoordinatorInput.ts
+  - src/main/ai/agentSession/coordinatorEvents.ts
+  - src/main/ai/agentSession/coordinatorScheduler.ts
+  - src/main/ai/agentSession/paAccess.ts
+  - src/main/ai/agentSession/AgentSessionDeliveryService.ts
+  - src/main/data/services/PersonalAssistantService.ts
   - src/renderer/pages/agents/messages
   - src/main/ai/agentSession/sessionHistory.ts
   - src/main/ai/agentSession/import
@@ -332,7 +339,7 @@ The common materializer owns Cherry policy content, semantic authority, and the 
 7. final-deliverable declaration through `mcp__cherry-tools__report_artifacts`;
 8. the effective agent reply language (global `agent.language` default + per-agent `configuration.language` override, when set — otherwise no language constraint; `getEffectiveAgentLanguage` with `AgentLanguageSchema` single-line validation).
 
-Built-in Agent resolution and provisioning are part of this common path: an empty DB instruction field resolves the current localized bundled definition, the Assistant has a minimal fail-safe role if that bundle is unavailable, and persona/memory files are initialized under the Agent data directory before `PromptBuilder` reads them. A non-empty DB instruction remains user-owned. Prompt variables such as `{{username}}` and `{{model_name}}` are resolved identically for every Cherry-managed prompt runtime.
+Built-in Agent resolution and provisioning are part of this common path: an empty DB instruction field resolves the current localized bundled definition, the Assistant has a minimal fail-safe role if that bundle is unavailable, and persona/memory files are initialized under the Agent data directory before `PromptBuilder` reads them. A non-empty DB instruction remains user-owned. The bound Personal Assistant root uses its [bundled coordinator role](agent-prompt-layers.md#personal-assistant) even when the database contains other instructions. Prompt variables such as `{{username}}` and `{{model_name}}` are resolved identically for every Cherry-managed prompt runtime.
 
 Runtime adapters own only native mechanics:
 
@@ -424,6 +431,41 @@ queued turns and late output retain their originating branch.
 Renderer acknowledgements refresh the selected path from Main. Live assistant
 overlays apply only to messages on that path, so a late acknowledgement or stream
 chunk cannot insert another branch's answer into the current view.
+
+### Personal Assistant admission
+
+Main submits a user's message through `coordinatorService.submit` for the fixed
+global session. The ordinary renderer stream cannot grant this access by passing
+a session ID. A caller waiting on the topic lock retains its request. Main tracks
+only its identity and order during that wait.
+
+The existing delivery service owns the event subscription, startup recovery,
+idle notifications and retry sweep. Notifications carry references to committed
+input or delivery records. A wake-up asks the owner to recheck one session.
+Repeated wake-ups can share one check. Each distinct message keeps its own ID.
+
+Both the delivery owner and the runtime's queued-turn launcher take the same
+topic lock and wait for terminal persistence. An eligible user input takes
+priority over a work receipt. Receipts on other branches stay pending without
+blocking the selected branch. A receipt arriving during a turn waits. Main
+rechecks the branch, the original completion request, both participants and the
+current binding before claiming a receipt. A receipt opens a headless turn
+without a user response channel or implicit tool approval.
+
+A busy user submission records its options on the existing user row. A native
+Steer or explicit Follow-up keeps its original ID. An unknown receipt requires
+reconciliation. A live rejection can return an input to the front of the queue
+only after Main releases its native binding.
+
+On restart, an older unclaimed input on the selected branch takes precedence
+over a fresh submission. Pi leaves later Main-owned Follow-ups staged. If a
+binding survived a crash, Main checks the original store, thread and input ID.
+It releases the binding only when that store proves the input was never
+accepted and the binding still matches under the topic lock. A verified
+terminal input keeps its binding and native ID but no longer blocks the next
+message. An inconclusive check keeps later work waiting. Main rechecks the input version and links the
+reply placeholder in the same transaction as the claim. Paused or answered
+inputs are excluded from this fallback.
 
 ### Follow-up admission
 
@@ -976,7 +1018,7 @@ The user row ID identifies the input. Main records the dispatch target in `input
 the reply it opened in `replyId`. A steer can be saved before its reply. Native `placed` evidence
 assigns its timeline position once. Pi Durable accepts the product ID as its request key.
 For child commands, the original parent records which child submission key it selected.
-Stop and recovery query that submission on its original conversation. Older rows may supply
+Stop and recovery query that submission on its original conversation. A legacy row or a coordinator input reconciled after interruption may supply
 a saved `nativeInputId` for lookup on the same conversation. Explicit non-admission releases
 the attempted target. Uncertain inputs retain their target. Native snapshots establish the content
 baseline. Only pending product replies need their native outcomes at attachment.
