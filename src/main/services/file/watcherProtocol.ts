@@ -6,6 +6,7 @@ const filterSchema = z.discriminatedUnion('kind', [
     kind: z.literal('tree'),
     root: z.string(),
     includeHidden: z.boolean(),
+    respectGitignore: z.boolean().optional(),
     gitignoreRules: z.array(z.string()).readonly().optional(),
     missingRoot: z.boolean()
   })

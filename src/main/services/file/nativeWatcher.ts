@@ -1,3 +1,4 @@
+import type { Stats } from 'node:fs'
 import path from 'node:path'
 
 import { type FSWatcher, watch } from 'chokidar'
@@ -7,11 +8,15 @@ import type { WatcherInput, WatcherMessage } from './watcherProtocol'
 
 const BUILTIN_IGNORE_BASENAMES = new Set(['.DS_Store', '.localized', 'Thumbs.db', 'desktop.ini'])
 
-function createIgnore({ root, options }: WatcherInput): (candidate: string) => boolean {
+function createIgnore({ root, options }: WatcherInput): (candidate: string, stats?: Stats) => boolean {
   const filter = options.filter
-  const rules = filter?.kind === 'tree' && filter.gitignoreRules ? ignore().add([...filter.gitignoreRules]) : null
+  const defaultsOnly = filter?.kind === 'tree' && filter.respectGitignore === false
+  const rules =
+    filter?.kind === 'tree' && filter.gitignoreRules
+      ? (defaultsOnly ? ignore({ ignorecase: false }) : ignore()).add([...filter.gitignoreRules])
+      : null
   const normalizedRoot = root.replace(/\\/g, '/')
-  return (candidate) => {
+  return (candidate, stats) => {
     if (BUILTIN_IGNORE_BASENAMES.has(path.basename(candidate))) return true
     if (!filter) return false
     const normalized = candidate.replace(/\\/g, '/')
@@ -29,7 +34,8 @@ function createIgnore({ root, options }: WatcherInput): (candidate: string) => b
     if (!filter.includeHidden && isDescendant && relative.split('/').some((segment) => segment.startsWith('.'))) {
       return true
     }
-    return relative !== '' && isDescendant && (rules?.ignores(relative) ?? false)
+    if (relative === '' || !isDescendant) return false
+    return rules?.ignores(defaultsOnly && stats?.isDirectory() ? `${relative}/` : relative) ?? false
   }
 }
 
@@ -40,7 +46,7 @@ export class NativeWatcher {
   private closed = false
   private closing?: Promise<void>
   private readonly retired: Promise<void>[] = []
-  private readonly ignored: (candidate: string) => boolean
+  private readonly ignored: (candidate: string, stats?: Stats) => boolean
 
   constructor(
     private readonly input: WatcherInput,

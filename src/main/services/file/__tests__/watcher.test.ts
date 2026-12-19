@@ -253,6 +253,39 @@ describe('createDirectoryWatcher', () => {
     35_000
   )
 
+  it('applies case-sensitive default exclusions to initial tree events', async () => {
+    const excluded = path.join(dir, 'build')
+    const visible = path.join(dir, 'ordinary', 'BUILD')
+    const excludedNote = path.join(excluded, 'generated.md')
+    const visibleNote = path.join(visible, 'note.md')
+    await mkdir(excluded)
+    await mkdir(visible, { recursive: true })
+    await writeFile(excludedNote, 'excluded')
+    await writeFile(visibleNote, 'visible')
+
+    const predicate = await loadGitignorePredicate(dir, false)
+    const watcher = watchDirectory({
+      emitInitial: true,
+      filter: {
+        kind: 'tree',
+        root: dir.replace(/\\/g, '/'),
+        includeHidden: false,
+        respectGitignore: false,
+        missingRoot: false,
+        gitignoreRules: predicate?.rules
+      }
+    })
+    const events: WatcherEvent[] = []
+    const off = watcher.onEvent((event) => events.push(event))
+    await waitForEvent(watcher, (event) => event.kind === 'ready')
+    off()
+
+    expect(events).not.toContainEqual({ kind: 'addDir', path: excluded })
+    expect(events).not.toContainEqual({ kind: 'add', path: excludedNote })
+    expect(events).toContainEqual({ kind: 'addDir', path: visible })
+    expect(events).toContainEqual({ kind: 'add', path: visibleNote })
+  })
+
   it('transfers the loaded gitignore rules while preserving explicit negation and the forced .git exclusion', async () => {
     await writeFile(path.join(dir, '.gitignore'), 'blocked.txt\n!node_modules/\n!.git/\n')
     await mkdir(path.join(dir, 'node_modules'))
