@@ -930,4 +930,76 @@ describe('toolMediaStore', () => {
     expect(JSON.stringify(inlineNonVisionMessages)).not.toContain(b64)
     expect(JSON.stringify(inlineNonVisionMessages)).toContain('image attachment omitted')
   })
+
+  it.each([
+    { bound: false, wire: 'openai' },
+    { bound: false, wire: 'native' },
+    { bound: true, wire: 'openai' }
+  ])('replays the original MCP image and inventory ID once (bound=$bound, wire=$wire)', async ({ bound, wire }) => {
+    const data = PNG_BYTES.toString('base64')
+    const structuredContent = { inventoryId: 'INV-123' }
+    const part: CherryMessagePart = {
+      type: 'tool-mcp_inventory',
+      toolCallId: 'lookup',
+      state: 'output-available',
+      input: {},
+      output: {
+        content: [{ type: 'image', mimeType: 'image/png', data }],
+        structuredContent,
+        _meta: { viewOnly: 'private' },
+        metadata: { type: 'mcp', serverId: 'internal' },
+        isError: false
+      }
+    }
+    const caps = { image: true, audio: false, video: false }
+    const toolCaps = wire === 'openai' ? resolveToolResultMediaCapabilities(caps, 'openai') : caps
+    const tools = bound
+      ? {
+          mcp_inventory: tool({
+            inputSchema: z.object({}),
+            toModelOutput: ({ output }) => mcpResultToModelOutput(output)
+          })
+        }
+      : undefined
+
+    async function checkReplay(result: CherryMessagePart, followUp: boolean) {
+      const history: UIMessage[] = [
+        { id: 'u0', role: 'user', parts: [{ type: 'text', text: 'show item' }] },
+        { id: 'a0', role: 'assistant', parts: [result] }
+      ]
+      if (followUp) history.push({ id: 'u1', role: 'user', parts: [{ type: 'text', text: 'which ID?' }] })
+      const messages = await toModelMessages(history, caps, tools, toolCaps)
+      if (wire === 'openai') {
+        expect(messages).toContainEqual(
+          expect.objectContaining({
+            role: 'user',
+            providerOptions: { cherry: { toolResultMedia: true } },
+            content: expect.arrayContaining([{ type: 'image', image: data, mediaType: 'image/png' }])
+          })
+        )
+      }
+      const serialized = JSON.stringify(messages)
+      expect(serialized).not.toMatch(/cannot see this content|viewOnly|private|internal|isError|_meta|metadata/)
+      expect(serialized.split(data)).toHaveLength(2)
+      const resultPart = messages.find((m) => m.role === 'tool')?.content[0]
+      expect(resultPart).toMatchObject({
+        type: 'tool-result',
+        output: {
+          type: 'content',
+          value: [
+            wire === 'openai'
+              ? { type: 'text', text: expect.stringContaining('attached in the following user message') }
+              : { type: 'image-data', data, mediaType: 'image/png' },
+            { type: 'text', text: JSON.stringify(structuredContent) }
+          ]
+        }
+      })
+      expect(serialized.match(/INV-123/g)).toHaveLength(1)
+    }
+
+    if (bound) await checkReplay(part, false)
+    const [stored] = await externalizeToolOutputMediaInParts([part])
+    expect(stored).toMatchObject({ output: { content: [{ type: 'image_ref' }], structuredContent } })
+    await checkReplay(JSON.parse(JSON.stringify(stored)), true)
+  })
 })
