@@ -140,9 +140,11 @@ const inflight = new Map<number, Set<AbortController>>()
 
 export const networkCapability = {
   async fetch(appId: string, params: unknown, senderId: number) {
+    if (application.getExisting('MiniAppPreviewService')?.getPreviewByRuntimeId(appId)) {
+      throw new PermissionDeniedError(appId, 'network.fetch')
+    }
     const { url, method, headers, body } = FetchParams.parse(params)
-    // The MANIFEST, not the grant table: hosts are the scope of `network.fetch`, not
-    // grants of their own. The revocable half is the capability, checked at the bridge.
+    // The manifest scopes the host; the bridge checks the revocable capability.
     const hosts = MiniAppManifestSchema.parse(installationOf(appId).manifestJson).network
     if (!isAllowedUrl(url, hosts)) {
       throw new PermissionDeniedError(

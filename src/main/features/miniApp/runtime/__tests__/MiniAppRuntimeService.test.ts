@@ -51,7 +51,7 @@ vi.mock('../network', () => ({
 
 // `unregisterGuest` aborts the guest's AI streams — the mock must be the one the
 // service actually reaches, or the abort assertions measure nothing.
-const abort = vi.hoisted(() => vi.fn())
+const { abort, resolvePreviewPath } = vi.hoisted(() => ({ abort: vi.fn(), resolvePreviewPath: vi.fn() }))
 import { mockMiniAppApplication } from '../../__tests__/applicationMock'
 
 vi.mock('../../activityLog', () => ({
@@ -65,7 +65,8 @@ vi.mock('../../activityLog', () => ({
 }))
 vi.mock('@application', () =>
   mockMiniAppApplication({
-    AiStreamManager: { abort }
+    AiStreamManager: { abort },
+    MiniAppPreviewService: { resolvePreviewPath }
   })
 )
 
@@ -74,6 +75,7 @@ const { MiniAppRuntimeService } = await import('../MiniAppRuntimeService')
 const { application } = await import('@application')
 const { aiCapability } = await import('../../capabilities/ai')
 const { networkCapability } = await import('../../capabilities/network')
+const { miniAppInstallPath } = await import('../../paths')
 
 // `BaseService` throws on the second `new` of the same class, so without this reset the
 // file dies at case two — naming the singleton guard, not anything under test.
@@ -82,6 +84,7 @@ beforeEach(() => {
   sessions.clear()
   handle.mockClear()
   abort.mockClear()
+  resolvePreviewPath.mockReset()
 })
 
 describe('MiniAppRuntimeService', () => {
@@ -308,6 +311,31 @@ describe('attention state', () => {
 
   beforeEach(() => {
     setShared().mockClear()
+  })
+
+  it('stops resolving a closed preview that has no installation', () => {
+    const svc = new MiniAppRuntimeService()
+    const appId = 'preview-standalone'
+    resolvePreviewPath.mockReturnValueOnce('/tmp/standalone-preview')
+    expect(svc['resolveInstallPath'](appId)).toBe('/tmp/standalone-preview')
+    expect(svc['resolveInstallPath'](appId)).toBeUndefined()
+  })
+
+  it('checks for a live preview before an installed namesake, including after a cache hit', async () => {
+    const svc = new MiniAppRuntimeService()
+    const appId = 'preview-installed'
+    seed(appId, fullyConsented)
+    const installed = miniAppInstallPath(appId)
+    expect(svc['resolveInstallPath'](appId)).toBe(installed)
+    expect(svc['resolveInstallPath'](appId)).toBe(installed)
+
+    resolvePreviewPath.mockReturnValueOnce('/tmp/live-preview')
+    expect(svc['resolveInstallPath'](appId)).toBe('/tmp/live-preview')
+    expect(svc['resolveInstallPath'](appId)).toBe(installed)
+
+    dbh.db.delete(miniAppTable).run()
+    await svc.forgetApp(appId)
+    expect(svc['resolveInstallPath'](appId)).toBeUndefined()
   })
 
   it('flags only the app whose declared wildcard grew past what the user consented to', () => {

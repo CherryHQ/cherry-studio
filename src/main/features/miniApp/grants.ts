@@ -42,11 +42,20 @@ export function listGrantsTx(tx: DbOrTx, appId: string): string[] {
 }
 
 export function listGrants(appId: string): string[] {
+  // A live preview has no grant rows BY DESIGN: its grants are the declared set
+  // minus PREVIEW_WITHHELD_GRANTS, held in memory by the preview service for the
+  // preview's life. A closed
+  // preview's runtime id stops resolving here and falls through to the DB — which
+  // is also what an INSTALLED app that happens to be named `preview-foo` needs.
+  const preview = application.getExisting('MiniAppPreviewService')?.getPreviewByRuntimeId(appId)
+  if (preview) return preview.grants
   return listGrantsTx(application.get('DbService').getDb(), appId)
 }
 
 /** Indexed point lookup against `mag_app_permission_unique_idx` for bridge hot-path authorization. */
 export function hasGrant(appId: string, permission: string): boolean {
+  const preview = application.getExisting('MiniAppPreviewService')?.getPreviewByRuntimeId(appId)
+  if (preview) return preview.grants.includes(permission)
   return (
     application
       .get('DbService')
@@ -189,6 +198,11 @@ export function assertMethodAllowed(appId: string, method: MiniAppMethod): void 
   // `sibling`: introspection, allowed once the app holds anything in the namespace.
   // Refusing it narrows nothing — it only makes the app fail blind.
   const ns = method.split('.')[0]
+  const preview = application.getExisting('MiniAppPreviewService')?.getPreviewByRuntimeId(appId)
+  if (preview) {
+    if (!preview.grants.some((grant) => grant.startsWith(`${ns}.`))) throw new PermissionDeniedError(appId, method)
+    return
+  }
   const hasSibling =
     application
       .get('DbService')
