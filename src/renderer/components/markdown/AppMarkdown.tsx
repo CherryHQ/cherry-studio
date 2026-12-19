@@ -1,4 +1,5 @@
 import '@cherrystudio/ui/components/composites/markdown/styles'
+import '@cherrystudio/ui/styles/paragraph-layout.css'
 import '@renderer/assets/styles/vendor/katex.css'
 import { use, useId, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -20,10 +21,12 @@ import { streamFenceMarker } from '@renderer/utils/streamUnits'
 import { EXTERNAL_LINK_PROTOCOLS } from '@shared/utils/externalUrlSafety'
 
 import { useMarkdownComponents } from './MarkdownRenderers'
+import { copyComposedParagraphs } from './paragraphCopy'
 import { createLatexMarkdownBlockParser } from './parseLatexMarkdownBlocks'
 import { remarkLiteralAutolinkFix } from './remarkLiteralAutolinkFix'
 import { useMarkdownHost } from './useMarkdownHost'
 import { MarkdownStreamingContext } from './useMarkdownStreaming'
+import { ParagraphLayoutContext } from './useParagraphLayout'
 
 export interface AppMarkdownProps {
   children: string
@@ -37,6 +40,7 @@ export interface AppMarkdownProps {
   rehypePlugins?: Pluggable[]
   /** Replaces default source cleanup when the host protects embedded content. */
   transformSource?: (source: string) => string
+  paragraphLayout?: 'native' | 'justified'
 }
 
 const REMARK_PLUGINS: Pluggable[] = [remarkLiteralAutolinkFix, remarkLatexMath]
@@ -79,7 +83,8 @@ function MarkdownContent({
   components,
   remarkPlugins,
   rehypePlugins,
-  transformSource = removeSvgEmptyLines
+  transformSource = removeSvgEmptyLines,
+  paragraphLayout = 'native'
 }: AppMarkdownProps & { id: string }) {
   const { t } = useTranslation()
   const { openFilePath, resolveImageSrc } = useMarkdownHost()
@@ -118,7 +123,7 @@ function MarkdownContent({
     preserveFileLinkHrefs: Boolean(openFilePath)
   }
 
-  return (
+  const markdown = (
     <MarkdownStreamingContext value={isStreaming}>
       {hasStreamed || isStreaming ? (
         <StreamingMarkdown
@@ -135,5 +140,14 @@ function MarkdownContent({
         </Markdown>
       )}
     </MarkdownStreamingContext>
+  )
+  return paragraphLayout === 'justified' ? (
+    <ParagraphLayoutContext value={!isStreaming}>
+      <div className="contents" onCopy={copyComposedParagraphs}>
+        {markdown}
+      </div>
+    </ParagraphLayoutContext>
+  ) : (
+    markdown
   )
 }

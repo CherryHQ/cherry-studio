@@ -144,7 +144,9 @@ function MarkdownPreviewContent({
 
   const markdown = (
     <div className="mx-auto w-full max-w-4xl px-4 pt-4">
-      <StaticMarkdown id={`${markdownId}:${loadState.renderVersion}`}>{content}</StaticMarkdown>
+      <StaticMarkdown id={`${markdownId}:${loadState.renderVersion}`} paragraphLayout="justified">
+        {content}
+      </StaticMarkdown>
     </div>
   )
 

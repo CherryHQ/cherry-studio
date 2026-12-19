@@ -9,10 +9,12 @@ export default defineConfig({
     chart: 'src/chart.ts',
     'gen-ui': 'src/gen-ui.ts',
     'components/index': 'src/components/index.ts',
+    'components/composites/justified-paragraph': 'src/components/composites/justified-paragraph.tsx',
     'icons/index': 'src/components/icons/index.ts',
     'icons/providers/index': 'src/components/icons/providers/index.ts',
     'hooks/index': 'src/hooks/index.ts',
-    'utils/index': 'src/utils/index.ts'
+    'utils/index': 'src/utils/index.ts',
+    'utils/paragraph-layout': 'src/utils/paragraph-layout.ts'
   },
   outDir: 'dist',
   format: ['esm', 'cjs'],
@@ -22,6 +24,7 @@ export default defineConfig({
   deps: {
     // Bundle eager ESM-only imports for CommonJS consumers on Node 18.
     alwaysBundle: [
+      /^justif(?:\/|$)/,
       'remark-mark-highlight',
       'remark-definition-list',
       'remark-github-blockquote-alert',

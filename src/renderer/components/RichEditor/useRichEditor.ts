@@ -42,6 +42,7 @@ export interface UseRichEditorOptions {
   placeholder?: string
   /** Whether the editor is editable */
   editable?: boolean
+  paragraphLayout?: 'native' | 'justified'
   /** Whether to focus the end of the document when the editor mounts or becomes editable */
   autoFocus?: boolean
   /** Whether to enable table of contents functionality */
@@ -107,6 +108,7 @@ export const useRichEditor = (options: UseRichEditorOptions = {}): UseRichEditor
     onPaste,
     placeholder = '',
     editable = true,
+    paragraphLayout = 'native',
     autoFocus = true,
     enableSpellCheck = false,
     ariaLabel,
@@ -169,6 +171,7 @@ export const useRichEditor = (options: UseRichEditorOptions = {}): UseRichEditor
     () =>
       createRichEditorExtensions({
         editable,
+        paragraphLayout,
         placeholder,
         codeTheme: activeCodeTheme,
         onLinkHover: handleLinkHover,
@@ -291,7 +294,8 @@ export const useRichEditor = (options: UseRichEditorOptions = {}): UseRichEditor
       handleLinkHoverEnd,
       imageBaseDir,
       enableImageInsertion,
-      disabledCommands
+      disabledCommands,
+      paragraphLayout
     ]
   )
 

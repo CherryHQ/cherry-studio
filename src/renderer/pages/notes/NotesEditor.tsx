@@ -263,6 +263,7 @@ const NotesEditor: FC<NotesEditorProps> = memo(
                   onMarkdownChange={tmpViewMode === 'preview' ? acceptMarkdown : undefined}
                   showToolbar={tmpViewMode === 'preview' && !readOnly}
                   editable={tmpViewMode === 'preview' && !readOnly}
+                  paragraphLayout={tmpViewMode === 'read' ? 'justified' : 'native'}
                   autoFocus={currentContent.trim().length === 0}
                   showTableOfContents={settings.showTableOfContents}
                   lineBreaks={settings.lineBreaks}
