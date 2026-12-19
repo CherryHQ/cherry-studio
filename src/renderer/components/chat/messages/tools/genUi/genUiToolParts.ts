@@ -1,6 +1,6 @@
 import { getToolName, isToolUIPart } from 'ai'
 
-import { buildGenUiView, isGenUiToolName } from '@cherrystudio/gen-ui-protocol'
+import { isGenUiToolName, readGenUi } from '@cherrystudio/gen-ui-protocol'
 import type { CherryMessagePart } from '@shared/data/types/message'
 
 import { MAX_PARTIAL_JSON_LENGTH } from '../model/textBudget'
@@ -29,12 +29,12 @@ export function genUiSource(view: ToolCallView): unknown {
 export function projectGenUiPartForCopy(part: CherryMessagePart): CherryMessagePart {
   if (!isToolUIPart(part) || part.state === 'output-error' || !isGenUiToolName(getToolName(part))) return part
 
-  const view = buildGenUiView(part.input)
-  if (!view) return part
+  const document = readGenUi(part.input)
+  if (!document) return part
 
   const lines: string[] = []
   const visit = (id: string) => {
-    const element = view.elements[id]
+    const element = document.nodes[id]
     switch (element.type) {
       case 'Card':
         if (element.props.title) lines.push(element.props.title)
@@ -56,6 +56,6 @@ export function projectGenUiPartForCopy(part: CherryMessagePart): CherryMessageP
     }
     element.children.forEach(visit)
   }
-  visit(view.root)
+  visit(document.root)
   return lines.length ? { type: 'text', text: lines.join('\n') } : part
 }

@@ -215,7 +215,7 @@ describe('GenUiRenderer', () => {
   ])(
     'allows horizontal actions to wrap without overriding layout choices ($sibling, wrap=$wrap)',
     ({ wrap, sibling, expected }) => {
-      const view = buildGenUiView({
+      const ui = readGenUi({
         elements: [
           { id: 'row', type: 'Stack', props: { direction: 'horizontal', wrap }, children: ['reserve', 'other'] },
           { id: 'reserve', type: 'Button', props: { label: 'Reservieren', message: 'Reserve {city}' } },
@@ -224,7 +224,7 @@ describe('GenUiRenderer', () => {
             : { id: 'other', type: 'Text', props: { text: 'Details' } }
         ]
       })!
-      expect(toRenderSpec(view).elements.row.props.wrap).toBe(expected)
+      expect(toRenderSpec(ui).elements.row.props.wrap).toBe(expected)
     }
   )
 

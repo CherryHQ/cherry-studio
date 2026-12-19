@@ -13,7 +13,7 @@ export interface GenUiRendererProps {
   input: unknown
   /** Whether fields and Buttons accept input. Pass false while the UI streams or a reply is generating. */
   interactive: boolean
-  /** While input streams, text is read as far as it has arrived, an unfinished Image shows a placeholder and missing-field hints wait. */
+  /** While input streams, text is read as far as it has arrived, space is held for what is still to come and missing-field hints wait. */
   streaming?: boolean
   /** Explains how to reply when a Button needs a missing field. */
   missingFieldHint?: string

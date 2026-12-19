@@ -247,10 +247,12 @@ component entry never loads ECharts; consumers usually load it lazily.
 `@cherrystudio/ui/gen-ui` renders a `render_ui` tool input as Cherry Studio components through
 json-render. `@cherrystudio/gen-ui-protocol` owns the catalog and reads the input into a document with
 every platform-neutral decision made, so this entry maps node types to components, adds the Tab labels and
-column-ordered Table cells json-render needs, and holds form values. Callers supply whether controls accept input, where a Button's message goes, and an optional draft.
-For pictures, callers can also say whether the input is still streaming, turn a local file path into a
-loadable address, and replace the plain `img` with their own component; without a path resolver, a local
-picture shows its alt text. The Gen UI section of Storybook documents each catalog component, with controls
+column-ordered Table cells json-render needs, the placeholders of a Grid row still being written, and holds
+form values. Callers supply the tool arguments, as text while they stream, whether controls accept input,
+where a Button's message goes, and an optional draft. While `streaming` is set, text is read as far as it has
+arrived and placeholders hold space for what is still to come. For pictures, callers can also turn a local
+file path into a loadable address and replace the plain `img` with their own component; without a path
+resolver, a local picture shows its alt text. The Gen UI section of Storybook documents each catalog component, with controls
 generated from the protocol schema.
 
 ### Icon Generation

@@ -11,11 +11,16 @@ enter through the package exports.
 ## Interface
 
 - `readGenUi(source, { complete })` reads a UI leniently into the document every reader renders. The source
-  is the tool arguments as text or a stored input; text that is not complete is read as far as it has arrived,
-  and complete text that does not parse reads as nothing. The document has a root, nodes by ID with defaults
-  filled in, and the form fields. An Image carries its source kind (URL, file, or absent when no reader may
-  load it) and whether it waits for a complete address, and a Metric carries the tone of its change. Every
-  other node keeps the props the model wrote; a reader converts them further only for its own renderer.
+  is the tool arguments as text or a stored input, and a JSON-encoded `elements` array is decoded without
+  changing the original. Complete text that does not parse reads as nothing. The document has a root, nodes by
+  ID with defaults filled in, and the form fields. An Image carries its source kind (URL, file, or absent when
+  no reader may load it), a Metric carries the tone of its change, and an Image or Chart says whether it
+  waits for the rest of its props. Every other node keeps the props the model wrote; a reader converts them
+  further only for its own renderer.
+- Pass `{ complete: false }` while input streams. It is then read as far as it has arrived: a Metric, Progress,
+  Badge, Button or Icon appears only once it is complete, an Image or Chart written last is listed with its
+  size so a placeholder can hold its space, each Grid counts in `waiting` the children with nothing to show yet,
+  and the document stays `undefined` until something other than a Stack can render.
 - `resolveGenUiForm(document, values)` turns the values a user entered into each field's shown value and each
   Button's state: the message a click sends, or none while a required field the message references is empty
   or the filled message is blank. A message that references a field the form lacks can never send.
@@ -35,6 +40,8 @@ enter through the package exports.
   with today, for reference; documents keep the meaning-based name.
 - `genUiInputSchema` is the strict `render_ui` tool input schema. It admits only the current catalog and leaves
   defaults out, so a stored input is exactly what the model sent.
+- `repairGenUiInput` decodes a JSON-encoded `elements` array once, returning a repaired input only if it
+  satisfies the strict schema. Tool adapters use it before validation.
 - `isGenUiToolName` recognizes the tool by its wire name in Assistant topics and Agent sessions.
 
 Icons are decorative: readers hide them from screen readers, and the model says in text anything an icon means.
@@ -46,6 +53,8 @@ old inputs and installed apps cannot all update together.
 
 - The catalog grows only by addition. A new prop is optional and its default reproduces the old
   behavior. An incompatible change needs a new component name. There is no version field.
+- Within a component, tokens come before content. Models mostly write props in catalog order, and a token
+  that arrives after its text restyles what the user is already reading. Stored inputs keep their own order.
 - Reading is lenient. Unknown props are ignored; an unknown or invalid optional value falls back to
   its default; invalid array items and record entries are skipped. An element this reader cannot
   render gives way to its children, and one without children is skipped. A Button without a message

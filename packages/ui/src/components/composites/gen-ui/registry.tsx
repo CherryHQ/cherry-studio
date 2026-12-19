@@ -29,6 +29,7 @@ import {
   SelectValue
 } from '@cherrystudio/ui/components/primitives/select'
 import { Separator } from '@cherrystudio/ui/components/primitives/separator'
+import { Skeleton } from '@cherrystudio/ui/components/primitives/skeleton'
 import {
   Table,
   TableBody,
@@ -54,10 +55,12 @@ type Cell = string | number | null
 /**
  * Props the desktop components receive: each node's props as the protocol resolved them, plus what json-render
  * needs. Tabs get their Tab labels because json-render hands them already rendered children, and Table gets
- * cells ordered by column, so no model-written object reaches json-render's `$`-expression resolution. A Button
- * also gets its node ID, under which the form keeps its state.
+ * cells ordered by column, so no model-written object reaches json-render's `$`-expression resolution. A Grid
+ * gets the cells of its current row that hold a placeholder, and a Button gets its node ID, under which the form
+ * keeps its state.
  */
 type RenderProps = { [K in GenUiComponentName]: GenUiNodeProps<K> } & {
+  Grid: { placeholders: number[] }
   Tabs: { labels: string[] }
   Table: Omit<GenUiNodeProps<'Table'>, 'rows'> & { cells: Cell[][] }
   Button: { id: string }
@@ -73,6 +76,23 @@ const catalog = defineCatalog(schema, {
 
 function renderProps(node: GenUiNode, nodes: GenUiDocument['nodes']): Record<string, unknown> {
   switch (node.type) {
+    case 'Stack': {
+      const { direction, wrap } = node.props
+      const buttonRow =
+        direction === 'horizontal' &&
+        wrap === undefined &&
+        node.children.length > 1 &&
+        node.children.every((id) => Object.hasOwn(nodes, id) && nodes[id].type === 'Button')
+      return buttonRow ? { ...node.props, wrap: true } : node.props
+    }
+    case 'Grid': {
+      // Only the row being written: a growing card would push the placeholders of later rows down.
+      const { columns, waiting } = node.props
+      const shown = node.children.length
+      const rowLeft = shown > 0 ? (columns - (shown % columns)) % columns : columns
+      const count = Math.min(waiting, rowLeft)
+      return { ...node.props, placeholders: Array.from({ length: count }, (_, index) => shown + index) }
+    }
     case 'Tabs':
       return {
         labels: node.children.map((id) => {
@@ -198,6 +218,9 @@ export const { registry: genUiRegistry } = defineRegistry(catalog, {
     Grid: ({ props, children }) => (
       <div className={cn('grid min-w-0', COLUMNS[props.columns as keyof typeof COLUMNS], GAP[props.gap])}>
         {children}
+        {props.placeholders.map((cell) => (
+          <Skeleton key={cell} className="min-h-16 rounded-lg" />
+        ))}
       </div>
     ),
     Card: ({ props, children }) => (
@@ -335,7 +358,9 @@ export const { registry: genUiRegistry } = defineRegistry(catalog, {
       const className = cn('w-full', CHART_HEIGHT[props.height])
       const ariaLabel = props.title ?? props.type
       let chart: ReactNode
-      if (props.type === 'pie') {
+      if (props.pending) {
+        chart = <Skeleton className={cn(className, 'rounded-lg')} />
+      } else if (props.type === 'pie') {
         const values = props.series[0]?.values
         chart =
           values !== undefined && values.length === props.categories.length && values.every((v) => v === 0) ? (
@@ -482,7 +507,7 @@ export const { registry: genUiRegistry } = defineRegistry(catalog, {
       const showMissingFieldHint = !form.streaming && state?.missingField === true
       const button = (
         <Button
-          className="w-fit shrink whitespace-normal"
+          className="w-fit max-w-full min-w-0 shrink wrap-anywhere whitespace-normal"
           variant={BUTTON_VARIANT[props.variant]}
           disabled={!form.interactive || message === undefined}
           aria-describedby={showMissingFieldHint ? hintId : undefined}
