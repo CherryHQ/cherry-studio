@@ -2,6 +2,7 @@ import { fireEvent, render, screen } from '@testing-library/react'
 import type { ReactNode } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { BackgroundShellProvider } from '@renderer/components/chat/messages/blocks/BackgroundShellContext'
 import { MessagePartsScopeProvider } from '@renderer/components/chat/messages/blocks/MessagePartsContext'
 
 import AgentSessionBackgroundTasks from '../AgentSessionBackgroundTasks'
@@ -39,6 +40,31 @@ describe('AgentSessionBackgroundTasks', () => {
     mocks.backgroundTasks = []
     mocks.taskEvents = {}
     mocks.openAgentToolFlow.mockReset()
+  })
+
+  it('keeps unlinked shells visible until their exact launch row arrives, across replacement snapshots', () => {
+    mocks.backgroundTasks = [
+      { id: 'worker', type: 'local_bash', description: 'pnpm test', toolCallId: 'launch' },
+      { id: 'launch', type: 'local_bash', description: 'pnpm test' }
+    ]
+    const tree = (callId: string) => (
+      <BackgroundShellProvider
+        sessionId="session-1"
+        messageIds={['old']}
+        rows={{
+          old: [{ type: 'tool-Bash', state: 'input-available', toolCallId: callId, input: { command: 'pnpm test' } }]
+        }}>
+        <AgentSessionBackgroundTasks sessionId="session-1" />
+      </BackgroundShellProvider>
+    )
+    const { rerender } = render(tree('other'))
+    expect(screen.getAllByText('pnpm test')).toHaveLength(2)
+    expect(screen.queryByRole('button')).toBeNull()
+    rerender(tree('launch'))
+    expect(screen.getAllByText('pnpm test')).toHaveLength(1)
+    mocks.backgroundTasks = []
+    rerender(tree('launch'))
+    expect(screen.queryByText('pnpm test')).toBeNull()
   })
 
   it('renders only the authoritative task level and opens a subagent from its launch receipt', () => {

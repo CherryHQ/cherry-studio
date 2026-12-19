@@ -344,9 +344,10 @@ export function isInlineImagePart(part: UIMessage['parts'][number]): boolean {
  */
 export function resolveProtectedMessageIndex(messages: readonly { role: string }[]): number {
   if (messages.length === 0) return 0
-  const lastUser = messages.findLastIndex((message) => message.role === 'user')
   const lastAssistant = messages.findLastIndex((message) => message.role === 'assistant')
-  return Math.min(lastAssistant + 1, lastUser >= 0 ? lastUser : messages.length - 1)
+  if (lastAssistant < messages.length - 1) return lastAssistant + 1
+  const lastUser = messages.findLastIndex((message) => message.role === 'user')
+  return lastUser >= 0 ? lastUser : messages.length - 1
 }
 
 export async function compactOutboundMedia<T extends UIMessage>(

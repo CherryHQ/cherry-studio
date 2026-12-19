@@ -3,6 +3,7 @@ import { randomBytes } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import { createServer } from 'node:net'
 import { setTimeout as delay } from 'node:timers/promises'
+import { MIMEType } from 'node:util'
 
 import { Mutex } from 'async-mutex'
 
@@ -142,10 +143,22 @@ export class CodeBuddyWebUiService extends BaseService {
   }
 }
 
+function isHtmlContentType(contentType: string | null): boolean {
+  if (!contentType) return false
+  try {
+    return new MIMEType(contentType).essence === 'text/html'
+  } catch {
+    return false
+  }
+}
+
 async function isCodeBuddyWebUi(url: string): Promise<boolean> {
   try {
     const response = await fetch(url, { signal: AbortSignal.timeout(1000), redirect: 'error' })
-    if (!response.ok) return false
+    if (!response.ok || !isHtmlContentType(response.headers.get('content-type'))) {
+      await response.body?.cancel()
+      return false
+    }
     const html = await response.text()
     const { load } = await import('cheerio')
     const $ = load(html)
