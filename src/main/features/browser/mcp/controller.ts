@@ -91,6 +91,10 @@ export class CdpBrowserController extends BrowserPageController {
     return sanitizeRemoteUrl(url, undefined, true)
   }
 
+  public getHistoryBridge() {
+    return this.service.history
+  }
+
   private getWindowKey(privateMode: boolean): string {
     return privateMode ? SESSION_KEY_PRIVATE : SESSION_KEY_DEFAULT
   }
