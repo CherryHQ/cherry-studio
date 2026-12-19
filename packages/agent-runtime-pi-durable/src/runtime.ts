@@ -79,7 +79,7 @@ import {
   type DurableFollowupChange,
   type DurableFollowupEdit
 } from './followups'
-import { productInputId, readDurableInput, submissionState } from './inputLookup'
+import { answerCheckpoint, productInputId, readDurableInput, submissionState } from './inputLookup'
 import { previewContentIndices, previewTextAppends } from './previewTextAppends'
 import { DurableProjection, type DurableObservation } from './projection'
 import { readDurableWork, registerFollowupProjection, type DurableRecoveryWork } from './recovery'
@@ -606,8 +606,10 @@ export async function createPiDurableRuntime(
                   record.status === 'done' ? (await committed.entry(record.answer, context))?.entry : undefined
                 const state = submissionState(refFor(conversation.id), record, answer, logicalId)
                 states.push(state)
-                if (logicalId && state.outcome === 'completed' && record.status === 'done')
-                  answers.push({ inputId: logicalId, entryId: String(record.answer) })
+                if (logicalId && state.outcome === 'completed' && answer) {
+                  const position = answerCheckpoint(answer, view.entries)
+                  if (position !== undefined) answers.push({ inputId: logicalId, entryId: String(position) })
+                }
               }
               cursor = page.next
             } while (cursor)
@@ -683,8 +685,10 @@ export async function createPiDurableRuntime(
                       : undefined
                   const state = submissionState(refFor(conversation.id), record, answer, logicalId)
                   changed.push(state)
-                  if (logicalId && state.outcome === 'completed' && record.status === 'done')
-                    answers.push({ inputId: logicalId, entryId: String(record.answer) })
+                  if (logicalId && state.outcome === 'completed' && answer) {
+                    const position = answerCheckpoint(answer, after.entries)
+                    if (position !== undefined) answers.push({ inputId: logicalId, entryId: String(position) })
+                  }
                 }
                 const previous = publishedView
                 publishedView = after

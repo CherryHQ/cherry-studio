@@ -36,6 +36,7 @@ import {
 
 import {
   createPiDurableRuntime,
+  readDurableReply,
   type DurableObservation,
   type PiDurableRuntimeOptions,
   type PiDurableThreadHandle
@@ -577,6 +578,57 @@ describe('Pi Durable runtime contract', () => {
       inputId: 'recoverable',
       outcome: 'completed'
     })
+  })
+
+  it('settles a terminating tool round at the last result and keeps the next input separate', async () => {
+    const storage = new MemoryStorage()
+    const { runtime, faux, registry } = await setup(async () => storage)
+    const executing = gate()
+    const finish = gate()
+    onTestFinished(() => finish.resolve())
+    registry.install(
+      defineExtension({
+        name: 'assign',
+        tools: [
+          defineTool({
+            name: 'assign',
+            description: 'Assign work and return control.',
+            parameters: obj({}),
+            async execute() {
+              executing.resolve()
+              await finish.promise
+              return { output: [{ type: 'text', text: 'work accepted' }], control: { terminate: true } }
+            }
+          })
+        ]
+      })
+    )
+    faux.setResponses([
+      fauxAssistantMessage([fauxToolCall('assign', {}, { id: 'one' }), fauxToolCall('assign', {}, { id: 'two' })], {
+        stopReason: 'toolUse'
+      }),
+      fauxAssistantMessage('next answer')
+    ])
+    const handle = confirmed(await runtime.create(sessionOptions))
+    const batches: DurableObservation[] = []
+    confirmed(
+      await handle.durable.observe((batch) => {
+        batches.push(batch)
+      })
+    )
+    const first = draft('first')
+    await handle.input.submit!(first)
+    await executing.promise
+    await handle.input.steer.submit(draft('next'))
+    finish.resolve()
+    const answers = () => batches.flatMap((b) => b.answers ?? [])
+    await expect.poll(() => answers().some((a) => a.inputId === 'next')).toBe(true)
+    const reply = await readDurableReply(storage, handle.thread, [{ inputId: first.inputId }])
+    expect(reply?.outcome.outcome).toBe('completed')
+    expect(answers().map((a) => a.inputId)).toEqual(['first', 'next'])
+    expect(reply?.answerEntryId).toBe(answers()[0].entryId)
+    expect(JSON.stringify(reply?.messages)).not.toContain('next answer')
+    expect(JSON.stringify(reply?.messages).match(/work accepted/g)).toHaveLength(2)
   })
 
   it('shares a native final answer across the original input and steering after a tool', async () => {

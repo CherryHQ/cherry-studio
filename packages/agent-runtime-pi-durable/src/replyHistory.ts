@@ -5,7 +5,7 @@ import type { InputId, NativeInputId, Thread, ThreadId } from '@cherrystudio/age
 
 import { conversationId } from './behavior/history'
 import { ContentProjection } from './content'
-import { lookupSubmission, productInputId, submissionState } from './inputLookup'
+import { consumeToolResults, lookupSubmission, productInputId, submissionState, terminalToolCalls } from './inputLookup'
 import { nonterminalTaskStates } from './recovery'
 
 /** Reads the committed response to one product Run without opening a Harness. */
@@ -31,6 +31,8 @@ export async function readDurableReply(
   if (!outcome.outcome) return
   const anchors = new Set(records.flatMap((record) => (record.entry === undefined ? [] : [record.entry])))
   if (primary.status === 'done' && (!anchors.size || !answer)) return
+  const pending = terminalToolCalls(answer || undefined)
+  let end = pending ? undefined : primary.answer
   const content = ContentProjection.empty()
   if (anchors.size) {
     const minEntryId = Math.min(...anchors) as EntryId
@@ -38,7 +40,7 @@ export async function readDurableReply(
     let nextInput = false
     do {
       const page = await storage.scanEntries(
-        { conversationId: id, minEntryId, maxEntryId: primary.answer, order: 'ascending' },
+        { conversationId: id, minEntryId, maxEntryId: end, order: 'ascending' },
         128,
         cursor,
         ctx
@@ -56,16 +58,24 @@ export async function readDurableReply(
           break
         }
         content.entry(entry)
+        if (pending && answer && entry.id > answer.id) {
+          if (entry.model?.some((m) => m.role === 'assistant' || m.role === 'user')) return
+          if (consumeToolResults(pending, entry)) {
+            end = entry.id
+            break
+          }
+        }
       }
-      cursor = page.next
+      cursor = pending && end ? undefined : page.next
     } while (cursor && !nextInput)
   }
+  if (pending?.size) return
   return {
     outcome,
     placedInputIds: records.flatMap((record, index) =>
       submissionState(thread, record, answer || undefined).facts.includes('placed') ? [inputs[index].inputId] : []
     ),
-    ...(outcome.outcome === 'completed' && primary.answer !== undefined && { answerEntryId: String(primary.answer) }),
+    ...(outcome.outcome === 'completed' && end !== undefined && { answerEntryId: String(end) }),
     messages: content.seal().filter((message) => message.role === 'assistant')
   }
 }
