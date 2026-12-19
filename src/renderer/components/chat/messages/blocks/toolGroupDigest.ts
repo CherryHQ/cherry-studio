@@ -1,3 +1,5 @@
+import { isEqual } from 'es-toolkit/compat'
+
 import type { CanonicalToolCall } from '@cherrystudio/agent-runtime/tools'
 import {
   FS_READ_TOOL_NAME,
@@ -313,6 +315,25 @@ export function digestToolItems(items: readonly ToolRenderItem[]): ToolGroupDige
   }
   if (reads.size) digest.readPaths = Array.from(reads)
   return digest
+}
+
+// Only a later success for the same operation resolves a failed attempt.
+export function digestCompletedTools(items: readonly ToolRenderItem[]): ToolGroupDigest {
+  const digest = digestToolItems(items)
+  if (!digest.errorCount) return digest
+  let failures: ToolCallView[] = []
+  for (const { view } of items) {
+    if (isToolCallError(view)) failures.push(view)
+    else if (failures.length && view.execution.phase === 'done') {
+      failures = failures.filter(
+        (failed) =>
+          failed.identity.wireName !== view.identity.wireName ||
+          failed.identity.mcp?.serverId !== view.identity.mcp?.serverId ||
+          !isEqual(failed.input, view.input)
+      )
+    }
+  }
+  return { ...digest, errorCount: failures.length }
 }
 
 export function formatExploreFoldTitle(digest: ToolGroupDigest, t: DigestTranslateFn): string {

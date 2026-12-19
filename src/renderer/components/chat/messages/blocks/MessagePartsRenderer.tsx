@@ -106,7 +106,7 @@ import {
 } from './addressedPartLayout'
 import { AgentPlanBlock } from './AgentPlanBlock'
 import AgentSessionForkBlock from './AgentSessionForkBlock'
-import { BackgroundActivity, BackgroundShellContext } from './BackgroundShellContext'
+import { BackgroundShellContext } from './BackgroundShellContext'
 import BlockErrorFallback from './BlockErrorFallback'
 import CompactBlock from './CompactBlock'
 import CompactionAnchorBlock from './CompactionAnchorBlock'
@@ -141,6 +141,7 @@ import RetryStatusBlock from './RetryStatusBlock'
 import { SubtasksSection } from './SubtasksSection'
 import ThinkingBlock, { ThinkingBlockContent } from './ThinkingBlock'
 import { ExploreToolFold, ToolBlockGroupContent, ToolBlockGroupRow } from './ToolBlockGroup'
+import { digestCompletedTools } from './toolGroupDigest'
 import TranslationBlock from './TranslationBlock'
 
 const logger = loggerService.withContext('MessagePartsRenderer')
@@ -1473,6 +1474,7 @@ function ProcessHistory({
     )
   const running = active && (unsettled || !message.isBeforeLatestRunInput)
   const toolItems = useMemo(() => buildToolRenderItems(entries, message.id, !running), [entries, message.id, running])
+  const digest = useMemo(() => (running ? undefined : digestCompletedTools(toolItems)), [running, toolItems])
   const last = entries.at(-1)
   const reasoning = entries.some((entry) => isReasoningMessagePart(entry.part))
   const render = () =>
@@ -1502,11 +1504,15 @@ function ProcessHistory({
       waitingForInput={latest && running && options.waitingForInput}
       phase={running ? 'active' : 'completed'}
       collapsedContent={shortcuts.length ? <SessionResultCards toolCalls={shortcuts} /> : null}
+      digest={digest}
       outcome={error ? 'error' : 'success'}
       showElapsed={latest && !message.isBeforeLatestRunInput}
       defaultExpanded={
         (reasoning && !thoughtAutoCollapse) ||
-        (running ? options.expandLiveToolGroups : expandToolSteps && !isCompletedHistoryOversized(entries))
+        (running
+          ? options.expandLiveToolGroups
+          : (expandToolSteps || (message.status !== 'paused' && (error || !!digest?.errorCount))) &&
+            !isCompletedHistoryOversized(entries))
       }
       thinkingPart={live && last?.part.type === 'reasoning' ? last : undefined}
       message={message}
@@ -2028,9 +2034,7 @@ const MessagePartsRendererContent = React.memo(function MessagePartsRendererCont
         renderOptions={renderOptions}
       />
       {buildToolRenderItems(background, message.id).map((item) => (
-        <BackgroundActivity key={item.id} toolCallId={item.view.identity.toolCallId}>
-          <ToolBlockGroupRow item={item} />
-        </BackgroundActivity>
+        <ToolBlockGroupRow key={item.id} item={item} />
       ))}
       {unsettledTextPlayoutPartIds.size === 0 && sessionToolResponses.length > 0 && (
         <AnimatedBlockWrapper key={`session-results-${message.id}`} enableAnimation={false} animation="fade">
@@ -2103,7 +2107,12 @@ const AddressedHistoryRun = React.memo(function AddressedHistoryRun({
     (unit: ProcessDisplayUnit, current: boolean) => {
       if (unit.kind === 'entry') return renderEntry(unit.entry)
       return (
-        <ExploreToolFold current={current} key={unit.key} digest={unit.digest} firstItem={unit.first}>
+        <ExploreToolFold
+          current={current}
+          key={unit.key}
+          digest={unit.digest}
+          firstItem={unit.first}
+          items={unit.items}>
           <PartRange range={unit.items} render={renderToolRow} />
         </ExploreToolFold>
       )
@@ -2169,6 +2178,17 @@ function AddressedProcessHistory({
         <PartRuns runs={section.runs} render={renderHistory} last={last && isStreamLive && !hasTail && !completed} />
       )
       if (completed && !collapseHistory) return render()
+      // Only materialize a settled projection when an error needs retry reconciliation.
+      let digest = section.digest
+      let expandFailure = false
+      if (completed && digest?.errorCount) {
+        const { first, middle, last: end } = section.runs
+        const entries = [first, ...collect(middle), ...(end ? [end] : [])]
+          .flatMap((run) => collect(run.entries))
+          .map(({ key, part }, index) => ({ partId: key, part, index }))
+        digest = digestCompletedTools(buildToolRenderItems(entries, message.id, true))
+        expandFailure = message.status !== 'paused' && digest.errorCount > 0 && !isCompletedHistoryOversized(entries)
+      }
       const thinkingPart =
         last && isStreamLive && !hasTail && section.lastThinkingEntry
           ? { partId: section.lastThinkingEntry.key, part: section.lastThinkingEntry.part }
@@ -2182,9 +2202,11 @@ function AddressedProcessHistory({
             completed && section.shortcuts ? <SessionResultCards toolCalls={collect(section.shortcuts)} /> : null
           }
           defaultExpanded={
-            (!completed && options.expandLiveToolGroups) || (section.hasReasoning && !options.thoughtAutoCollapse)
+            expandFailure ||
+            (!completed && options.expandLiveToolGroups) ||
+            (section.hasReasoning && !options.thoughtAutoCollapse)
           }
-          digest={section.digest}
+          digest={digest}
           groupId={section.key}
           message={message}
           showElapsed={last && !message.isBeforeLatestRunInput}

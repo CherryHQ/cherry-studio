@@ -178,7 +178,7 @@ const MessageProcessGroup = React.memo(function MessageProcessGroup(props: Props
   const active = props.phase === 'active'
   const effectiveDigest = useMemo(() => digest ?? digestToolItems(toolItems), [digest, toolItems])
   const disclosureKey = groupId === undefined ? 'completed-process' : `completed-process:${groupId}`
-  const failure = message.status !== 'paused' && (props.outcome === 'error' || effectiveDigest.errorCount > 0)
+  const failure = active && message.status !== 'paused' && (props.outcome === 'error' || effectiveDigest.errorCount > 0)
   return (
     <ProcessDisclosure
       disclosureKey={disclosureKey}
@@ -202,7 +202,7 @@ export function ProcessDisclosure({
   header,
   collapsedContent,
   children,
-  explore = false,
+  containsTool,
   single = false
 }: {
   disclosureKey: string
@@ -213,9 +213,10 @@ export function ProcessDisclosure({
   header: (expanded: boolean) => React.ReactNode
   collapsedContent?: React.ReactNode
   children: () => React.ReactNode
-  explore?: boolean
+  containsTool?: (id: string) => boolean
   single?: boolean
 }) {
+  const explore = !!containsTool
   const parent = React.use(DisclosureScopeContext)
   const scope = parent ? parent + '\0' + disclosureKey : disclosureKey
   const { anchorRef, withScrollAnchor } = useScrollAnchor<HTMLDivElement>()
@@ -224,7 +225,8 @@ export function ProcessDisclosure({
   const [expanded, setIsExpanded] = useMessageDisclosureState(
     disclosureKey,
     !!defaultExpanded || focused || selecting,
-    messageId
+    messageId,
+    containsTool
   )
   const [previousPreference, setPreference] = useMessageDisclosureState(
     syncReasoning === undefined ? undefined : `reasoning-preference:${disclosureKey}`,

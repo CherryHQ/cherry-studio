@@ -29,7 +29,8 @@ function choiceKey(choices: Record<string, boolean> | undefined, path: string): 
 function readExpanded(
   messageId: string | undefined,
   disclosureId: string | undefined,
-  defaultExpanded: boolean
+  defaultExpanded: boolean,
+  containsTool?: (id: string) => boolean
 ): boolean {
   if (!messageId || !disclosureId) return defaultExpanded
   const choices = getCachedMessageUiState(messageId).disclosures
@@ -37,7 +38,13 @@ function readExpanded(
   if (explicit !== undefined || !choices || defaultExpanded) return explicit ?? defaultExpanded
   // Explicit descendants keep automatic parents open, even after the live projection is replaced.
   const prefix = disclosureId + '\0'
-  return Object.keys(choices).some((key) => key.startsWith(prefix) && choices[key])
+  return Object.keys(choices).some((key) => {
+    if (!choices[key]) return false
+    if (!containsTool) return key.startsWith(prefix)
+    // A late failure can split or rename the fold. Check where the opened call belongs now.
+    const leaf = key.slice(key.lastIndexOf('\0') + 1)
+    return /^(search|agent-tool|mcp):/.test(leaf) && containsTool(leaf.slice(leaf.indexOf(':') + 1))
+  })
 }
 
 /**
@@ -48,7 +55,8 @@ function readExpanded(
 export function useMessageDisclosureState(
   key: string | undefined,
   defaultExpanded = false,
-  ownerMessageId?: string
+  ownerMessageId?: string,
+  containsTool?: (id: string) => boolean
 ): readonly [boolean, Dispatch<SetStateAction<boolean>>] {
   const scope = use(DisclosureScopeContext)
   const disclosureId = key && scope && !key.startsWith('reasoning-preference:') ? scope + '\0' + key : key
@@ -66,9 +74,9 @@ export function useMessageDisclosureState(
   const getSnapshot = useCallback(
     () =>
       messageId && disclosureId
-        ? readExpanded(messageId, disclosureId, defaultExpanded)
+        ? readExpanded(messageId, disclosureId, defaultExpanded, containsTool)
         : (unscopedExpanded ?? defaultExpanded),
-    [defaultExpanded, disclosureId, messageId, unscopedExpanded]
+    [containsTool, defaultExpanded, disclosureId, messageId, unscopedExpanded]
   )
   const isExpanded = useSyncExternalStore(subscribe, getSnapshot, getSnapshot)
 

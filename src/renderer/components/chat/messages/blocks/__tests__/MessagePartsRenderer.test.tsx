@@ -3460,7 +3460,32 @@ describe('MessagePartsRenderer', () => {
       expect(screen.getByTestId('mock-thinking-block')).toHaveAttribute('data-streaming', 'false')
     })
 
-    it('shows a recovered result as processed while preserving the failed tool detail', () => {
+    it('collapses a successful retry while keeping the original failure available', () => {
+      const lookup = toolPart('failed', 'output-error', 'lookup')
+      renderParts([
+        lookup,
+        { ...toolPart('retry', 'output-available', 'lookup'), input: lookup.input },
+        { type: 'text', text: 'Recovered answer' }
+      ] as unknown as CherryMessagePart[])
+      const trigger = screen.getByTestId('completed-process-trigger')
+      expect(trigger).toHaveAttribute('aria-expanded', 'false')
+      expect(trigger).toHaveTextContent('Processed')
+      fireEvent.click(trigger)
+      expect(screen.getAllByTestId('mock-message-tools')[0]).toHaveAttribute('data-status', 'error')
+    })
+
+    it('keeps an unrelated failure visible without eagerly mounting oversized history', () => {
+      renderParts([
+        toolPart('missing', 'output-error', 'lookup'),
+        { ...toolPart('other', 'output-available', 'lookup'), output: 'x'.repeat(120_000) }
+      ] as unknown as CherryMessagePart[])
+      const trigger = screen.getByTestId('completed-process-trigger')
+      expect(trigger).toHaveTextContent('1 failed')
+      expect(trigger).toHaveAttribute('aria-expanded', 'false')
+      expect(screen.queryByTestId('mock-message-tools')).toBeNull()
+    })
+
+    it('keeps the failure visible when a different tool succeeds', () => {
       renderParts(
         [
           toolPart('failed', 'output-error'),

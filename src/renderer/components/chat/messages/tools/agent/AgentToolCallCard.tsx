@@ -13,8 +13,7 @@ import {
 import { isDeferredToolOutput, isPersistedToolOutput } from '@shared/ai/transport'
 import { isPlainRecord } from '@shared/utils/type'
 
-import { BackgroundActivityContext, BackgroundShellContext } from '../../blocks/BackgroundShellContext'
-import { PlaceholderShimmerText } from '../../blocks/PlaceholderShimmerText'
+import { BackgroundLabel, BackgroundShellContext } from '../../blocks/BackgroundShellContext'
 import { useOptionalMessageListActions } from '../../MessageListProvider'
 import { ToolRowFrame } from '../frame/ToolRowFrame'
 import { extractEditPayloads, getEditLineStats } from '../model/fileEdits'
@@ -312,10 +311,9 @@ export function AgentToolCallCard({
 
   const shell = presentation.key === AgentToolsType.Bash || presentation.key === AgentToolsType.BashOutput
   const background = shell && toolCallId && use(BackgroundShellContext).has(toolCallId)
-  const BackgroundLabel = background && use(BackgroundActivityContext) ? PlaceholderShimmerText : 'span'
   const statusIndicator =
     background && !hasError ? (
-      <BackgroundLabel className="shrink-0 text-xs">{t('message.tools.agent_background')}</BackgroundLabel>
+      <BackgroundLabel id={toolCallId}>{t('message.tools.agent_background')}</BackgroundLabel>
     ) : canonicalTool?.turnEnded ||
       (shell && isPlainRecord(output) && 'backgroundTaskId' in output && output.backgroundTaskId) ? (
       <span className="text-muted-foreground text-xs">{t('local_agents.tool_result_unknown')}</span>

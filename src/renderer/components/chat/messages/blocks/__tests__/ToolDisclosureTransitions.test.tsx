@@ -1,5 +1,6 @@
 import { projectionIpc } from '@test-mocks/renderer/ProjectionIpc'
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import i18n from 'i18next'
 import { afterEach, expect, it, vi } from 'vitest'
 
 import { ProjectionReaderProvider } from '@renderer/hooks/agent/ProjectionReaderProvider'
@@ -10,7 +11,7 @@ import type { CherryMessagePart } from '@shared/data/types/message'
 
 import { MessageListProvider } from '../../MessageListProvider'
 import { defaultMessageRenderConfig, type MessageListItem, type MessageListProviderValue } from '../../types'
-import { BackgroundShellContext } from '../BackgroundShellContext'
+import { BackgroundActivityProvider, BackgroundShellContext } from '../BackgroundShellContext'
 import { MessagePartsScopeProvider } from '../MessagePartsContext'
 import MessagePartsRenderer from '../MessagePartsRenderer'
 
@@ -20,7 +21,7 @@ afterEach(() => invalidateCachedMessageUiStates([id, 'previous']))
 
 function tree(
   parts: CherryMessagePart[],
-  { background = false, beforeSteer = false, earlier = false, live = true } = {}
+  { background = false, beforeSteer = false, earlier = false, offscreen = false, live = true } = {}
 ) {
   const message = {
     id,
@@ -63,11 +64,13 @@ function tree(
   return (
     <MessageListProvider value={value}>
       <BackgroundShellContext value={new Set([...(earlier ? ['other'] : []), ...(background ? ['shell'] : [])])}>
-        {messages.map((row) => (
-          <MessagePartsScopeProvider key={row.id} messageId={row.id} parts={partsByMessageId[row.id]}>
-            <MessagePartsRenderer message={row} />
-          </MessagePartsScopeProvider>
-        ))}
+        <BackgroundActivityProvider>
+          {messages.slice(offscreen ? 1 : 0).map((row) => (
+            <MessagePartsScopeProvider key={row.id} messageId={row.id} parts={partsByMessageId[row.id]}>
+              <MessagePartsRenderer message={row} />
+            </MessagePartsScopeProvider>
+          ))}
+        </BackgroundActivityProvider>
       </BackgroundShellContext>
     </MessageListProvider>
   )
@@ -136,17 +139,36 @@ it('preserves an explicit close when the first addressed command detaches', asyn
   }
 })
 
-it('keeps the terminal expanded without reviving legacy intent on promotion', async () => {
-  const parts = [shell, read]
+it('keeps the terminal reading position and displayed output when a running command detaches', async () => {
+  const output = Array.from({ length: 60 }, (_, index) => 'download test ' + index).join('\n')
+  const parts = [{ ...shell, output } as CherryMessagePart, read]
   const { rerender } = render(tree(parts))
   const trigger = () => screen.getByText('pnpm test').closest('button')!
   await screen.findByText('pnpm test')
   fireEvent.click(trigger())
   expect(trigger()).toHaveAttribute('aria-expanded', 'true')
+  const viewport = () => trigger().closest('[data-block-id]')!.querySelector<HTMLElement>('[data-stream-text] > div')!
+  // Give both terminal mounts the same scroll range in jsdom.
+  using height = vi.spyOn(HTMLElement.prototype, 'scrollHeight', 'get')
+  height.mockReturnValue(240)
+  await waitFor(() => {
+    expect(viewport()?.textContent?.length).toBeGreaterThan(120)
+    expect(viewport().scrollTop).toBe(240)
+  })
+  const visible = viewport().textContent
+  fireEvent.scroll(viewport(), { target: { scrollTop: 42 } })
   rerender(tree(parts, { background: true }))
   await screen.findByText('pnpm test')
   expect(trigger()).toHaveAttribute('aria-expanded', 'true')
   expect(screen.queryByText('Run the suite')).toBeNull()
+  expect(viewport().textContent.startsWith(visible)).toBe(true)
+  expect(viewport().scrollTop).toBe(42)
+  rerender(tree(parts, { background: true, earlier: true, live: false }))
+  await screen.findByText('pnpm lint')
+  const displayed = viewport().textContent
+  rerender(tree(parts, { background: true, live: false }))
+  expect(viewport().textContent.startsWith(displayed)).toBe(true)
+  expect(viewport().scrollTop).toBe(42)
 })
 
 it('hands off motion from the foreground to just one background command across messages', async () => {
@@ -159,6 +181,9 @@ it('hands off motion from the foreground to just one background command across m
   rerender(tree([shell, read], { earlier: true, background: true, live: false }))
   expect(animated()).toHaveLength(1)
   expect(animated()[0].closest('[data-block-id]')).toHaveTextContent('pnpm lint')
+  rerender(tree([shell, read], { earlier: true, offscreen: true, background: true, live: false }))
+  expect(animated()).toHaveLength(1)
+  expect(animated()[0].closest('[data-block-id]')).toHaveTextContent('pnpm test')
 })
 
 it('keeps the other search result open and focused when a preceding search fails', async () => {
@@ -175,16 +200,39 @@ it('keeps the other search result open and focused when a preceding search fails
     input: { query: 'second query' },
     output: [{ id: 1, title: 'Source B', url: 'https://example.com', content: 'details' }]
   } as CherryMessagePart
-  const { rerender } = render(tree([a, b]))
+  const c = { ...b, toolCallId: 'c', input: { query: 'third query' } } as CherryMessagePart
+  const { rerender } = render(tree([a, b, c]))
   const trigger = () => screen.getByText('second query').closest('button')!
   await screen.findByText('second query')
   trigger().focus()
   fireEvent.click(trigger())
   expect(await screen.findByText('Source B')).toBeVisible()
-  rerender(tree([{ ...a, state: 'output-error', errorText: 'failed' } as CherryMessagePart, b]))
+  rerender(tree([a, b, c, shell]))
+  expect(screen.getByText('Source B')).toBeVisible()
+  rerender(tree([{ ...a, state: 'output-error', errorText: 'failed' } as CherryMessagePart, b, c, shell]))
   await waitFor(() => expect(trigger()).toHaveAttribute('aria-expanded', 'true'))
   expect(trigger()).toHaveFocus()
   expect(screen.getByText('Source B')).toBeVisible()
+})
+
+it('settles a retried lookup in a projected section before a steer', async () => {
+  const failed = {
+    ...read,
+    toolCallId: 'fail',
+    state: 'output-error',
+    errorText: 'timeout',
+    output: undefined
+  } as CherryMessagePart
+  const parts = [failed, read]
+  const { reader, stop } = await project(parts)
+  try {
+    render(<ProjectionReaderProvider reader={reader}>{tree(parts, { beforeSteer: true })}</ProjectionReaderProvider>)
+    const header = screen.getByTestId('completed-process-trigger')
+    expect(header).toHaveAttribute('aria-expanded', 'false')
+    expect(header).toHaveTextContent(i18n.t('message.tools.processed'))
+  } finally {
+    stop()
+  }
 })
 
 it('keeps an addressed session shortcut after a steer until its group opens', async () => {

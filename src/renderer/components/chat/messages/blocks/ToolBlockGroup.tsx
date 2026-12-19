@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next'
 
 import { ErrorBoundary } from '@renderer/components/ErrorBoundary'
 import { useProjectionPart } from '@renderer/hooks/agent/useProjectionPart'
+import type { Range } from '@renderer/utils/message/projectionRange'
 
 import ToolPartRenderer from '../tools/frame/ToolPartRenderer'
 import { projectToolCall } from '../tools/model/projectToolCall'
@@ -54,22 +55,32 @@ export const ToolBlockGroupRow = React.memo(function ToolBlockGroupRow({ item }:
   )
 })
 
+function hasTool(range: Range<ToolRenderItem>, id: string): boolean {
+  return 'item' in range ? range.item.view.id === id : hasTool(range.left, id) || hasTool(range.right, id)
+}
+
 export const ExploreToolFold = React.memo(function ExploreToolFold({
   digest,
   firstItem,
+  items,
   current,
   children
 }: {
   digest: ToolGroupDigest
   firstItem: ToolRenderItem
+  items: ToolRenderItem[] | Range<ToolRenderItem>
   current: boolean
   children: React.ReactNode
 }) {
   const { t } = useTranslation()
+  const containsTool = React.useCallback(
+    (id: string) => (Array.isArray(items) ? items.some((item) => item.view.id === id) : hasTool(items, id)),
+    [items]
+  )
   const Icon = digest.webCount ? Globe : FileSearch
   return (
     <ProcessDisclosure
-      explore
+      containsTool={containsTool}
       single={digest.total === 1}
       disclosureKey={`explore:${firstItem.view.identity.toolCallId || firstItem.id}`}
       defaultExpanded={current || digest.runningCount > 0}
@@ -101,7 +112,8 @@ export const ToolBlockGroupContent = React.memo(function ToolBlockGroupContent({
             key={fold.key}
             digest={fold.digest}
             current={current && index === folds.length - 1}
-            firstItem={fold.items[0]}>
+            firstItem={fold.items[0]}
+            items={fold.items}>
             {fold.items.map((item) => (
               <ToolBlockGroupRow key={item.id} item={item} />
             ))}
