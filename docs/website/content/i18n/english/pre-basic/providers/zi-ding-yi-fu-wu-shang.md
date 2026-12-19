@@ -86,6 +86,18 @@ vLLM is a fast and easy-to-use LLM inference library similar to Ollama. Here are
     *   **Model Management:** Add the name of the model you loaded in vLLM. In the example of running `python -m vllm.entrypoints.openai.api_server --model gpt2` above, you should enter `gpt2` here.
 5.  **Start Conversation:** Now, you can select the vLLM provider and the `gpt2` model in Cherry Studio to start a conversation with your vLLM-powered LLM!
 
+## Using ModelPop AI as a Custom AI Service Provider
+
+[ModelPop AI](https://modelpop.dev/) is a unified multimodal AI API gateway providing OpenAI-compatible (`/v1/chat/completions`, `/v1/images/generations`, `/v1/videos`) and native Anthropic (`/v1/messages`) endpoints under a single pay-as-you-go USD API key, with no gateway media archiving or model training (optional Enterprise ZDR routing & DPA via [ModelPop Enterprise](https://modelpop.dev/enterprise)) and automatic `$0` refunds on failed media tasks (see [live pricing](https://modelpop.dev/pricing)).
+
+1.  **Get an API Key:** Create an API key in the [ModelPop AI console](https://modelpop.dev/).
+2.  **Add ModelPop AI in Cherry Studio:**
+    *   **Provider Name:** `ModelPop AI`
+    *   **API Key:** Paste your ModelPop AI API key (`sk-...`).
+    *   **Endpoint settings → OpenAI:** `https://modelpop.dev/v1` (Cherry Studio appends `/chat/completions` automatically).
+    *   **Endpoint settings → Anthropic:** `https://modelpop.dev/v1` (optional, for native Claude `/v1/messages`; Cherry Studio appends `/messages` automatically — do not include `/messages`).
+3.  **Sync Models:** Click **Sync models** on the provider's model toolbar to discover active models via `GET /v1/models`, or add canonical IDs manually such as `claude-opus-5`, `claude-sonnet-5`, `gpt-6.1-terra`, `deepseek-v4.1-flash`, `gemini-4-argon`, `gpt-image-2.6-flare`, and `nano-banana-pro`. Live model catalog & pricing JSON is published at `https://modelpop.dev/api/pricing`.
+
 ## Tips and Tricks
 
 *   **Read the Documentation Carefully:** Before adding a custom service provider, be sure to carefully read the official documentation of the AI service provider you are using to understand key information such as API keys, access addresses, and model names.
