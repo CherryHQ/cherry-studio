@@ -15,6 +15,7 @@ import { agentSessionMessageService } from '@data/services/AgentSessionMessageSe
 import { getAgentSessionHead, readAgentSessionAncestry } from '@data/services/agentSessionMessageTree'
 import { agentSessionService } from '@data/services/AgentSessionService'
 import type { SourceSnapshot } from '@data/services/AiUsageRecordService'
+import { mcpServerService } from '@data/services/McpServerService'
 import { modelService } from '@data/services/ModelService'
 import { attachErrorPartIfMissing } from '@data/services/utils/terminalSentinel'
 import { loggerService } from '@logger'
@@ -23,7 +24,7 @@ import {
   externalizePersistedAgentSessionToolMedia,
   hasInlineToolOutputMedia
 } from '@main/ai/contextBuild/toolMediaStore'
-import type { NotifyChannel } from '@main/ai/runtime/agentMcpServers'
+import { type NotifyChannel, warmAgentMcpToolCatalogs } from '@main/ai/runtime/agentMcpServers'
 import type { RuntimeForkAnchor } from '@main/ai/runtime/fork'
 import { resolveKnowledgeBaseScope } from '@main/ai/utils/knowledgeScope'
 import { serializeError } from '@main/ai/utils/serializeError'
@@ -555,6 +556,7 @@ class AgentSessionRuntimeTerminalListener implements StreamListener {
 @ServicePhase(Phase.WhenReady)
 // Process and prewarm owners must outlive this runtime's shutdown barriers.
 @DependsOn([
+  'McpCatalogService',
   'ClaudeCodeProcessManager',
   'ClaudeCodeWarmQueryManager',
   'AutomationReplService',
@@ -767,6 +769,37 @@ export class AgentSessionRuntimeService extends BaseService {
 
     this.registerDisposable(
       application.get('WindowManager').onWindowDestroyed(({ id }) => this.releaseLocalSessionInterest(id))
+    )
+    const reconcileMcp = (serverId: string, options?: { eagerReconnect: boolean }) => {
+      let mounted = false
+      const agents = new Map<string, AgentEntity | null>()
+      for (const entry of this.entries.values()) {
+        if (entry.agentType !== 'pi-durable' || !this.currentConnection(entry)) continue
+        if (!agents.has(entry.agentId)) agents.set(entry.agentId, agentService.getAgent(entry.agentId))
+        const agent = agents.get(entry.agentId)
+        if (!agent?.mcps?.includes(serverId)) continue
+        mounted = true
+        void this.reconcileEntryConnection(entry, agent, options).catch((error) =>
+          logger.warn('MCP reconcile failed', { serverId, error })
+        )
+      }
+      return mounted
+    }
+    this.registerDisposable(
+      application.get('McpCatalogService').onToolsCacheUpdated(({ serverId }) => {
+        // A stop clears the catalog before closing the transport. Reconnecting here would restart it.
+        reconcileMcp(serverId, { eagerReconnect: false })
+      })
+    )
+    this.registerDisposable(
+      mcpServerService.onChanged(({ serverId, kind }) => {
+        if (kind === 'projected' || !reconcileMcp(serverId)) return
+        if (kind === 'updated' && mcpServerService.findByIdOrName(serverId)?.isActive) {
+          void warmAgentMcpToolCatalogs([serverId]).catch((error) =>
+            logger.warn('MCP warm failed', { serverId, error })
+          )
+        }
+      })
     )
     this.registerDisposable(
       agentService.onAgentUpdated(({ agentId, updates, agent }) => {
@@ -1717,7 +1750,11 @@ export class AgentSessionRuntimeService extends BaseService {
     await Promise.all(reconciles)
   }
 
-  private async reconcileEntryConnection(entry: AgentSessionRuntimeEntry, agent?: AgentEntity): Promise<void> {
+  private async reconcileEntryConnection(
+    entry: AgentSessionRuntimeEntry,
+    agent?: AgentEntity,
+    { eagerReconnect = true } = {}
+  ): Promise<void> {
     const connection = this.currentConnection(entry)
     if (!connection) return
 
@@ -1757,6 +1794,7 @@ export class AgentSessionRuntimeService extends BaseService {
         if (!hasLiveTurn) {
           this.closeConnectionAsync(entry)
           if (
+            eagerReconnect &&
             (entry.pendingInputs?.size || this.hasInteractiveLocalSession(entry.sessionId)) &&
             !entry.closing &&
             !this.isShuttingDown
@@ -2971,6 +3009,11 @@ export class AgentSessionRuntimeService extends BaseService {
           (turn && isAgentSessionRuntimeTurnAdmitted(entry.runtimeState, turn) && this.isTurnLive(entry, turn))
         ) {
           return true
+        }
+
+        // Retry an empty catalog after backoff without delaying this input.
+        if (entry.agentType === 'pi-durable' && agent?.mcps?.length) {
+          void warmAgentMcpToolCatalogs(agent.mcps).catch((error) => logger.warn('MCP warm failed', { error }))
         }
 
         // TOCTOU discipline: reconcile acts on the CAPTURED connection (its live patches land on

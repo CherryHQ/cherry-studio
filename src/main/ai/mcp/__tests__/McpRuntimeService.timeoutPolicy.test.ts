@@ -17,7 +17,7 @@ const mcpCatalogMock = vi.hoisted(() => ({
 
 vi.mock('@application', async () => {
   const { mockApplicationFactory } = await import('@test-mocks/main/application')
-  return mockApplicationFactory({ McpCatalogService: mcpCatalogMock } as Record<string, unknown>)
+  return mockApplicationFactory({ McpCatalogService: mcpCatalogMock })
 })
 
 const getByIdMock = vi.fn<(id: string) => McpServerEntity>()

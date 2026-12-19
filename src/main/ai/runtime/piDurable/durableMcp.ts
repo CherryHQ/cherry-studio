@@ -1,8 +1,8 @@
 import type { JsonValue } from '@earendil-works/chord/json'
 import type { TextContent, ImageContent } from '@earendil-works/pi-ai'
-import type { ToolRegistration } from '@earendil-works/pi-durable'
+import type { Extension, ToolRegistration } from '@earendil-works/pi-durable'
 import type { Schema } from '@earendil-works/pi-schema'
-import { Client, InMemoryTransport } from '@modelcontextprotocol/client'
+import { Client, InMemoryTransport, type Tool } from '@modelcontextprotocol/client'
 
 import { application } from '@application'
 import { repairGenUiInput } from '@cherrystudio/gen-ui-protocol'
@@ -13,25 +13,36 @@ import { MCP_FORWARDING_TIMEOUT_MS } from '@main/ai/mcp/mcpRequestOptions'
 import { isAlwaysLoadMcpTool } from '@main/ai/mcp/mcpToolLoading'
 import { CHERRY_MCP_SERVER } from '@main/ai/toolApproval/builtinToolPolicy'
 import { GEN_UI_TOOL_NAME } from '@main/ai/tools/genUi'
+import { Sequencer } from '@shared/utils/async'
 
 import type { AgentMcpServer } from '../agentMcpServers'
 import { buildPiMcpToolName } from './piMcpExtension'
 
 const logger = loggerService.withContext('DurableMcp')
 
+type McpMetadata = {
+  type: 'mcp'
+  name: string
+  serverId: string
+  serverName: string
+  connector?: AgentMcpServer['connector']
+}
+
 /** Native Durable tools retain replay policy; MCP remains a desktop transport. */
 export async function createDurableMcp(
   servers: Record<string, AgentMcpServer>,
-  options?: { interactionContext?: McpInteractionContext }
+  options?: {
+    interactionContext?: McpInteractionContext
+    onToolsChanged?: (update: { extension: Extension; metadata: ReadonlyMap<string, McpMetadata> }) => void
+  }
 ) {
   const { defineTool, defineExtension } = await import('@earendil-works/pi-durable')
   const clients: Client[] = []
   const tasksExts: TasksClientExtension[] = []
-  const metadata = new Map<
-    string,
-    { type: 'mcp'; name: string; serverId: string; serverName: string; connector?: AgentMcpServer['connector'] }
-  >()
+  const metadata = new Map<string, McpMetadata>()
+  let closed = false
   const close = () => {
+    closed = true
     try {
       const taskService = application.get('McpTaskService')
       for (const ext of tasksExts) {
@@ -42,40 +53,85 @@ export async function createDurableMcp(
     }
     return Promise.all(clients.map((client) => client.close())).then(() => undefined)
   }
-  const tools: ToolRegistration[] = []
+
+  type DiscoveredTool = {
+    server: AgentMcpServer
+    client: Client
+    tasksExt?: TasksClientExtension
+    serverId: string
+    tool: Tool
+  }
+  const snapshots = new Map<Client, DiscoveredTool[]>()
+  let extension: Extension | undefined
   try {
-    type DiscoveredTool = {
-      server: AgentMcpServer
-      client: Client
-      tasksExt?: TasksClientExtension
-      serverId: string
-      tool: Awaited<ReturnType<Client['listTools']>>['tools'][number]
-    }
-    const discovered: DiscoveredTool[] = []
-    const seenServerTools = new Map<string, { serverName: string }>()
     for (const server of Object.values(servers)) {
       const serverId = server.id ?? server.name
       const tasksExt = serverId === CHERRY_MCP_SERVER.CHERRY_TOOLS ? new TasksClientExtension() : undefined
       if (tasksExt) tasksExts.push(tasksExt)
+      const sequence = new Sequencer()
       const client = new Client(
         { name: 'cherry-pi-durable', version: '1' },
         {
           ...(tasksExt ? { extensions: [tasksExt] } : {}),
-          versionNegotiation: { mode: { pin: '2026-07-28' }, probe: { timeoutMs: 10_000, maxRetries: 0 } }
+          listChanged: {
+            tools: {
+              autoRefresh: false,
+              onChanged: () => {
+                if (closed) return
+                void sequence.queue(refresh).catch((error) => {
+                  if (!closed) logger.warn('Failed to refresh MCP tools', { serverId, error })
+                })
+              }
+            }
+          },
+          // The catalog bridge subscribes on notifications/initialized, absent from the modern handshake.
+          versionNegotiation: server.catalogBridge
+            ? { mode: 'legacy' }
+            : { mode: { pin: '2026-07-28' }, probe: { timeoutMs: 10_000, maxRetries: 0 } }
         }
       )
       clients.push(client)
       const [local, remote] = InMemoryTransport.createLinkedPair()
       await server.connect(remote)
       await client.connect(local)
-      const catalog: Awaited<ReturnType<Client['listTools']>>['tools'] = []
-      let cursor: string | undefined
-      do {
-        const page = await client.listTools(cursor ? { cursor } : {})
-        catalog.push(...page.tools)
-        cursor = page.nextCursor
-      } while (cursor)
-      for (const tool of catalog) {
+
+      async function refresh() {
+        if (closed) return
+        // Without a cursor the SDK aggregates every page, including after a list change.
+        const { tools } = await client.listTools({}, { cacheMode: 'refresh' })
+        if (closed) return
+        snapshots.set(
+          client,
+          tools.map((tool) => ({ server, client, tasksExt, serverId, tool }))
+        )
+        if (extension) {
+          extension = rebuildExtension()
+          options?.onToolsChanged?.({ extension, metadata })
+        }
+      }
+      await sequence.queue(refresh)
+    }
+    extension = rebuildExtension()
+    return {
+      get extension() {
+        return extension!
+      },
+      metadata,
+      close
+    }
+  } catch (error) {
+    await close()
+    throw error
+  }
+
+  function rebuildExtension() {
+    const tools: ToolRegistration[] = []
+    metadata.clear()
+    const discovered: DiscoveredTool[] = []
+    const seenServerTools = new Map<string, { serverName: string }>()
+    for (const catalog of snapshots.values()) {
+      for (const entry of catalog) {
+        const { server, serverId, tool } = entry
         const identity = `${serverId}\0${tool.name}`
         const existing = seenServerTools.get(identity)
         if (existing) {
@@ -88,7 +144,7 @@ export async function createDurableMcp(
           continue
         }
         seenServerTools.set(identity, { serverName: server.name })
-        discovered.push({ server, client, tasksExt, serverId, tool })
+        discovered.push(entry)
       }
     }
     const rawNameCounts = new Map<string, number>()
@@ -125,7 +181,9 @@ export async function createDurableMcp(
         defineTool({
           name,
           contextSource: { kind: 'mcp-tools', source: server.name },
-          description: tool.description ?? tool.name,
+          description: server.catalogBridge
+            ? `[${server.catalogBridge.serverDisplayName}] ${tool.description ?? tool.name}`
+            : (tool.description ?? tool.name),
           parameters,
           ...(cherryTool && tool.name === GEN_UI_TOOL_NAME
             ? { prepareArguments: (args: unknown) => (repairGenUiInput(args) ?? args) as Record<string, unknown> }
@@ -189,9 +247,6 @@ export async function createDurableMcp(
         })
       )
     }
-    return { extension: defineExtension({ name: 'cherry.mcp', tools }), metadata, close }
-  } catch (error) {
-    await close()
-    throw error
+    return defineExtension({ name: 'cherry.mcp', tools })
   }
 }

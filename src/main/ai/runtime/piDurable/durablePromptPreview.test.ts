@@ -131,6 +131,31 @@ describe('previewAgentSystemPrompt', () => {
     )
   }
 
+  it.each([
+    { disabled: [], search: true, code: true },
+    { disabled: ['codemode'], search: true, code: false },
+    { disabled: ['tool_search'], search: false, code: true },
+    { disabled: ['tool_search', 'codemode'], search: false, code: false }
+  ])('limits MCP discovery guidance when $disabled are disabled', async ({ disabled, search, code }) => {
+    const { sections } = await buildDurablePrompt(await loadPiSdk(), {
+      agent: { type: 'pi-durable', name: '', instructions: '', configuration: {}, modelName: null },
+      cwd: root,
+      agentDataPath: root,
+      effectiveLanguage: 'English',
+      channelLinked: false,
+      disabledTools: new Set(disabled),
+      knowledgeBaseScope: [],
+      skillPaths: [],
+      mcpInstructions: 'Use Nora'
+    })
+    const section = await sections.find((section) => section.key === 'mcp_instructions')?.render()
+    const text = typeof section === 'object' ? section.text : section
+    expect(text).toContain('Use Nora')
+    expect(text?.includes('tool_search')).toBe(search)
+    expect(text?.includes('searchTools in codemode')).toBe(code)
+    if (!search && !code) expect(text).toBe('Use Nora')
+  })
+
   it('uses the selected session workspace instead of the Agent’s latest workspace', async () => {
     const agent = agentService.createAgentWithId(randomUUID(), { type: 'pi-durable', name: 'Reviewer', model })
     const createSession = async (name: string) => {
