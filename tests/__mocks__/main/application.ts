@@ -143,7 +143,10 @@ export const defaultServiceInstances = {
   LocalAgentInstallService: { isUninstalling: vi.fn(() => false) },
   AgentDelegationService: { cancelOwnedBy: vi.fn(async () => {}) },
   // Runtime startup subscribes to cache updates. Tests that need events override this inert subscription.
-  McpCatalogService: { onToolsCacheUpdated: vi.fn(() => ({ dispose: vi.fn() })) },
+  McpCatalogService: {
+    warmToolsCache: vi.fn().mockResolvedValue(undefined),
+    onToolsCacheUpdated: vi.fn(() => ({ dispose: vi.fn() }))
+  },
   AgentSessionRuntimeService: {
     closeIdleSessions: vi.fn(async () => true),
     listClaimedResumeTokens: vi.fn(() => new Set<string>()),

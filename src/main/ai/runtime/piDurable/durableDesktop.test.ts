@@ -154,20 +154,50 @@ describe('Pi Durable desktop tools of a user Agent', () => {
       })
       const lookup = buildPiMcpToolName(server.id, 'lookup')
       expect(desktop.mcp.metadata.has(lookup)).toBe(false)
+      const warm = vi.spyOn(catalog, 'warmToolsCache')
       await desktop.reconcile(input, true)
+      expect.soft(warm).not.toHaveBeenCalled()
       expect(listTools).toHaveBeenCalledTimes(1)
       const now = Date.now()
       vi.spyOn(Date, 'now').mockImplementation(() => now + 31000)
-      await desktop.reconcile(input, true)
+      await catalog.warmToolsCache(server.id)
       await expect.poll(() => desktop.mcp.metadata.has(lookup)).toBe(true)
       expect(desktop.mcp.metadata.has(buildPiMcpToolName(server.id, 'blocked'))).toBe(false)
       expect(desktop.approval.isDisabled(restricted)).toBe(true)
-      expect(
-        desktop.registry
-          .snapshot()
-          .extension('root/cherry.mcp')
-          ?.tools?.find((tool) => tool.name === lookup)?.description
-      ).toContain('Nora')
+      const tools = desktop.registry.snapshot().extension('root/cherry.mcp')?.tools
+      expect(tools?.find((tool) => tool.name === lookup)?.description).toContain('Nora')
+      expect.soft(tools?.map((tool) => tool.name)).not.toContain(restricted)
+
+      const fake = fauxProvider({ tokensPerSecond: 100_000 })
+      fake.setResponses([
+        fauxAssistantMessage(fauxToolCall('tool_search', { query: 'Nora' }), { stopReason: 'toolUse' }),
+        fauxAssistantMessage('Done.')
+      ])
+      const models = createModels()
+      models.setProvider(fake.provider)
+      const native = await Harness.open(new MemoryStorage(), { registry: desktop.registry, models }, BACKGROUND_CONTEXT)
+      try {
+        const conversation = await native.createConversation(
+          {
+            ownership: { kind: 'ownerless' },
+            agent: { ...desktop.agentConfig, model: { provider: 'faux', modelId: 'faux-1' } }
+          },
+          BACKGROUND_CONTEXT
+        )
+        const submission = await conversation.submit(
+          { type: 'input', content: 'Find Nora tools', requestId: 'search' },
+          BACKGROUND_CONTEXT
+        )
+        native.resume()
+        await submission.wait(BACKGROUND_CONTEXT)
+        const entries = await conversation.entries({ order: 'ascending' }, 100, undefined, BACKGROUND_CONTEXT)
+        const result = entries.items
+          .flatMap((entry) => entry.model ?? [])
+          .find((message) => message.role === 'toolResult')
+        expect(result).toMatchObject({ toolName: 'tool_search', isError: false, details: { loaded: [lookup] } })
+      } finally {
+        await native.close(BACKGROUND_CONTEXT)
+      }
     } finally {
       await desktop.close()
     }

@@ -19,6 +19,7 @@ import type * as SessionMessageModule from '@data/services/AgentSessionMessageSe
 import type * as SessionModule from '@data/services/AgentSessionService'
 import { agentWorkspaceService } from '@data/services/AgentWorkspaceService'
 import type * as UsageRecordModule from '@data/services/AiUsageRecordService'
+import { mcpServerService } from '@data/services/McpServerService'
 import type { AgentSessionForkResources } from '@main/ai/agentSession/fork/resources'
 import {
   ACP_HOST_PERMISSION_MODE_ID,
@@ -218,6 +219,7 @@ vi.mock('@application', async () => {
   return result
 })
 
+const warmToolsCache = vi.fn().mockResolvedValue(undefined)
 const catalogUpdates = new Emitter<{ serverId: string }>()
 const realFs = await vi.importActual<typeof FsPromises>('node:fs/promises')
 const { AgentSessionForkOperations } = await import('../fork')
@@ -710,7 +712,7 @@ describe('AgentSessionRuntimeService', () => {
           terminateHeldTopicStream: mocks.terminateHeldTopicStream
         }
       }
-      if (name === 'McpCatalogService') return { onToolsCacheUpdated: catalogUpdates.event }
+      if (name === 'McpCatalogService') return { onToolsCacheUpdated: catalogUpdates.event, warmToolsCache }
       if (name === 'PreferenceService') return defaultServiceInstances.PreferenceService
       if (name === 'CacheService')
         return {
@@ -3245,19 +3247,58 @@ describe('AgentSessionRuntimeService', () => {
     expect(getEntry(service).connection).toBe(connection)
   })
 
-  it('reconciles only mounted Pi catalogs and keeps a running turn alive', async () => {
+  it.each(['running', 'idle'])('never reconnects a mounted %s Pi session on catalog clear', async (state) => {
     const service = new AgentSessionRuntimeService()
     await service['onInit']()
     service.beginTurn({ ...baseTurnInput, agentType: 'pi-durable' })
     mocks.getAgent.mockReturnValue({ id: 'agent-1', type: 'pi-durable', model: baseTurnInput.modelId, mcps: ['docs'] })
     const connection = { reconcile: vi.fn().mockResolvedValue('rebuild'), close: vi.fn() }
-    getEntry(service).connection = connection
+    const entry = getEntry(service)
+    entry.connection = connection
+    if (state === 'idle') {
+      entry.currentTurn = undefined
+      service['interactiveLocalSessions'].set('window', entry.sessionId)
+    }
+    const reconnect = vi.spyOn(service as any, 'ensureConnection').mockResolvedValue(true)
     catalogUpdates.fire({ serverId: 'other' })
     expect(connection.reconcile).not.toHaveBeenCalled()
     catalogUpdates.fire({ serverId: 'docs' })
     await Promise.resolve()
     expect(connection.reconcile).toHaveBeenCalledOnce()
-    expect(connection.close).not.toHaveBeenCalled()
+    expect(connection.close).toHaveBeenCalledTimes(state === 'idle' ? 1 : 0)
+    expect(reconnect).not.toHaveBeenCalled()
+    expect(warmToolsCache).not.toHaveBeenCalled()
+    await service._doDestroy()
+  })
+
+  it('warms only updated mounted Pi servers and retries without blocking new input', async () => {
+    const service = new AgentSessionRuntimeService()
+    await service['onInit']()
+    const server = mcpServerService.create({
+      name: 'Nora',
+      type: 'streamableHttp',
+      baseUrl: 'http://localhost/bad',
+      isActive: true
+    })
+    mocks.getAgent.mockReturnValue({
+      id: 'agent-1',
+      type: 'pi-durable',
+      model: baseTurnInput.modelId,
+      mcps: [server.id]
+    })
+    service.beginTurn({ ...baseTurnInput, agentType: 'pi-durable' })
+    const entry = getEntry(service)
+    const reconcile = vi.fn().mockResolvedValue('current')
+    entry.connection = { reconcile, close: vi.fn() }
+    mcpServerService.notifyAvailabilityChanged([server.id], 'projected')
+    expect.soft(reconcile).not.toHaveBeenCalled()
+    mcpServerService.update(server.id, { baseUrl: 'http://localhost/mcp' })
+    expect.soft(reconcile).toHaveBeenCalledOnce()
+    expect.soft(warmToolsCache).toHaveBeenCalledExactlyOnceWith(server.id)
+    warmToolsCache.mockClear().mockReturnValueOnce(new Promise(() => {}))
+    await expect(service['ensureConnection'](entry)).resolves.toBe(true)
+    expect.soft(warmToolsCache).toHaveBeenCalledExactlyOnceWith(server.id)
+    await service._doDestroy()
   })
 
   it('reconciles the connection on any agent update without closing a current one', async () => {

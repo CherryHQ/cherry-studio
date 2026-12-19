@@ -54,7 +54,7 @@ vi.mock('@application', async () => {
 })
 
 vi.mock('@data/services/McpServerService', () => ({
-  mcpServerService: { onChanged: changes.event, getById, list: listServers }
+  mcpServerService: { onChanged: changes.event, findByIdOrName: getById, getById, list: listServers }
 }))
 
 vi.mock('@logger', () => ({
@@ -259,9 +259,11 @@ describe('McpCatalogService', () => {
     getById.mockReturnValue(server({ baseUrl: 'http://localhost/bad' }))
     listTools.mockRejectedValueOnce(new Error('404')).mockResolvedValue([sdkTool('search')])
     await service.warmToolsCache(id)
+    getById.mockReturnValue(server({ baseUrl: 'http://localhost/bad', disabledTools: ['blocked'] }))
+    changes.fire({ serverId: id, kind: 'updated' })
     await service.warmToolsCache(id)
-    expect(service.listTools(id)).toEqual([])
     expect(listTools).toHaveBeenCalledTimes(1)
+    expect(service.listTools(id)).toEqual([])
     getById.mockReturnValue(server({ baseUrl: 'http://localhost/mcp' }))
     changes.fire({ serverId: id, kind: 'updated' })
     await service.warmToolsCache(id)

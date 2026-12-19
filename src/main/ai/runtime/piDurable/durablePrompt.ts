@@ -11,6 +11,7 @@ import {
 import { collectAgentPluginContext } from '@main/ai/agents/prompt/pluginContext'
 import { PromptBuilder } from '@main/ai/agents/prompt/promptContext'
 import { isEditablePromptSection } from '@shared/ai/agentPromptSections'
+import { PI_TOOL_EXEC_TOOL_NAME, PI_TOOL_SEARCH_TOOL_NAME } from '@shared/ai/piBuiltinTools'
 import type { AgentEntity } from '@shared/data/api/schemas/agents'
 import { AGENT_WORKSPACE_TYPE, type AgentWorkspaceType } from '@shared/data/api/schemas/agentWorkspaces'
 
@@ -51,6 +52,16 @@ interface DurablePromptOptions {
   mcpInstructions?: string
   /** Preview only; see `BuildAgentPromptOptions.instructionsSlot`. */
   instructionsSlot?: string
+}
+
+function mcpDiscoveryHint(disabled: ReadonlySet<string>): string | undefined {
+  const codemode = !disabled.has(PI_TOOL_EXEC_TOOL_NAME)
+  if (disabled.has(PI_TOOL_SEARCH_TOOL_NAME)) {
+    return codemode ? 'MCP tools load on demand. Use searchTools in codemode.' : undefined
+  }
+  const search =
+    'MCP tools load on demand. Use tool_search with the server name or tool name to load them before calling them'
+  return search + (codemode ? ', or use searchTools in codemode.' : '.')
 }
 
 /** Cherry's part of a Pi Durable system prompt, shared by the runtime and the prompt preview. */
@@ -127,10 +138,7 @@ export async function buildDurablePrompt(pi: PiSdk, options: DurablePromptOption
       render: () =>
         options.mcpInstructions
           ? {
-              text: [
-                'MCP tools load on demand. Use tool_search with the server name or tool name to load them before calling them, or use searchTools in codemode.',
-                options.mcpInstructions
-              ].join('\n\n'),
+              text: [mcpDiscoveryHint(options.disabledTools), options.mcpInstructions].filter(Boolean).join('\n\n'),
               source: { kind: 'mcp-instructions' }
             }
           : undefined

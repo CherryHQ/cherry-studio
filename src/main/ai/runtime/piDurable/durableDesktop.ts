@@ -143,9 +143,13 @@ export async function prepareDurableDesktop(
           logger.warn('Could not resolve refreshed MCP tool policy', { error })
         }
         if (!installedMcp) return
-        const next = namespace
-          ? native.defineExtension({ ...extension, name: `${namespace}/${extension.name}` })
-          : extension
+        const next = native.defineExtension({
+          ...extension,
+          name: namespace ? `${namespace}/${extension.name}` : extension.name,
+          tools: (extension.tools ?? []).filter(
+            (tool) => !isPiToolDisabled(disabled, tool.name, metadata.get(tool.name))
+          )
+        })
         registry.install(next)
         root?.onExtensionUpdated?.(next)
       },
@@ -344,9 +348,6 @@ export async function prepareDurableDesktop(
       },
       async reconcile(next: AgentRuntimeConnectInput, active: boolean) {
         if (!isUniqueModelId(next.modelId)) throw new Error('Provider model required')
-        // Empty catalogs retry after backoff. The bridge pushes results without holding up this turn.
-        if (agent.mcps?.length)
-          void warmAgentMcpToolCatalogs(agent.mcps).catch((error) => logger.warn('MCP warm failed', { error }))
         const current = await capturePiConnectionSnapshot(
           next.sessionId,
           next.agentId,

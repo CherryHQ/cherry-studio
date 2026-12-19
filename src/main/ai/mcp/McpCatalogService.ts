@@ -59,11 +59,9 @@ export class McpCatalogService extends BaseService {
     this.registerDisposable(
       mcpServerService.onChanged(({ serverId, kind }) => {
         if (kind === 'projected' || !this.serverKeys.has(serverId)) return
-        const server = kind === 'deleted' ? undefined : this.getServerById(serverId)
+        const server = kind === 'deleted' ? undefined : mcpServerService.findByIdOrName(serverId)
         if (!server?.isActive || this.serverKeys.get(serverId) !== this.runtimeService().getServerKey(server)) {
           this.clearSharedToolsCache(serverId)
-        } else {
-          application.get('CacheService').delete(failedToolsBackoffKey(serverId))
         }
       })
     )
