@@ -159,6 +159,10 @@ if (projects.length) {
     }
     run(['--filter', '@cherrystudio/system-speech', 'build:native'])
     run(['--filter', '@cherrystudio/system-speech', `smoke:${platform}`])
+    // PR CI has no macOS runner and macOS builds skip its tests, so the calendar helper is tested only here.
+    if (platform === 'macos')
+      for (const script of ['build:native', 'smoke:macos', 'test:native'])
+        run(['--filter', '@cherrystudio/apple-calendar', script])
     run([
       'exec',
       'vitest',
