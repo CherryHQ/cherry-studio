@@ -1,5 +1,6 @@
 import * as z from 'zod'
 
+import type { FileProcessorCapabilityOverride } from '@shared/data/preference/preferenceTypes'
 import type { FileInfo } from '@shared/types/file'
 
 export const MineruApiResponseSchema = <T extends z.ZodTypeAny>(data: T) =>
@@ -44,11 +45,15 @@ export type PreparedMineruContext = {
   signal?: AbortSignal
 }
 
-export type PreparedMineruStartContext = PreparedMineruContext & {
-  dataId: string
-  file: FileInfo
-  modelVersion?: string
-}
+export type PreparedMineruStartContext = PreparedMineruContext &
+  Pick<
+    FileProcessorCapabilityOverride,
+    'isOcr' | 'enableFormula' | 'enableTable' | 'language' | 'pageRanges' | 'extraFormats' | 'keepExtractedImages'
+  > & {
+    dataId: string
+    file: FileInfo
+    modelVersion?: string
+  }
 
 export type PreparedMineruQueryContext = PreparedMineruContext
 export type MineruTaskContext = Omit<PreparedMineruQueryContext, 'signal'> & {

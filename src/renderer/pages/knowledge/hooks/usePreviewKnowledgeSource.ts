@@ -8,7 +8,11 @@ import { toast } from '@renderer/services/toast'
 import { formatErrorMessageWithPrefix } from '@renderer/utils/error'
 import { normalizeFilePreviewPath } from '@renderer/utils/filePreview'
 import { normalizeKnowledgeError } from '@renderer/utils/knowledgeError'
-import { getKnowledgeItemDisplayTitle, type KnowledgeItem } from '@shared/data/types/knowledge'
+import {
+  getKnowledgePathBasename,
+  getKnowledgeItemDisplayTitle,
+  type KnowledgeItem
+} from '@shared/data/types/knowledge'
 import { IpcError } from '@shared/ipc/errors/IpcError'
 import { knowledgeErrorCodes } from '@shared/ipc/errors/knowledge'
 
@@ -42,7 +46,7 @@ export const usePreviewKnowledgeSource = (
   }, [invalidatePreviewRequests, navigationKey])
 
   const previewSource = useCallback(
-    async (item: KnowledgeItem): Promise<void> => {
+    async (item: KnowledgeItem, variant?: 'processed'): Promise<void> => {
       const requestVersion = ++requestVersionRef.current
       const isCurrentRequest = () => requestVersionRef.current === requestVersion
       const source = item.data.source.trim()
@@ -54,10 +58,14 @@ export const usePreviewKnowledgeSource = (
 
       try {
         if (item.type === 'file' || (item.type === 'url' && item.data.relativePath)) {
-          const physicalPath = await ipcApi.request('knowledge.get_file_path', { itemId: item.id })
+          const physicalPath = await ipcApi.request('knowledge.get_file_path', {
+            itemId: item.id,
+            ...(variant ? { variant } : {})
+          })
           if (!isCurrentRequest()) return
           onPreviewFile({
-            fileName: getKnowledgeItemDisplayTitle(item),
+            fileName:
+              variant === 'processed' ? getKnowledgePathBasename(physicalPath) : getKnowledgeItemDisplayTitle(item),
             filePath: normalizeFilePreviewPath(physicalPath)
           })
           return

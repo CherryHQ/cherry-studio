@@ -6,6 +6,7 @@ import { loggerService } from '@logger'
 import type { FileProcessingTaskId, StartedFileProcessingTask } from '@main/features/fileProcessing'
 import { t } from '@main/i18n'
 import { getFileExt } from '@main/utils/legacyFile'
+import { markdownAssetsPath, ownsMarkdownAssets } from '@main/utils/markdownAssets'
 import { DataApiErrorFactory } from '@shared/data/api/errors'
 import { ACTIVE_JOB_STATUSES } from '@shared/data/api/schemas/jobs'
 import type { UpdateKnowledgeBaseDto } from '@shared/data/api/schemas/knowledges'
@@ -29,15 +30,18 @@ import { knowledgeSupportedFileExts } from '@shared/utils/file'
 import { assertBaseCanRunRuntimeOperation } from '../base/baseGuards'
 import { classifyKnowledgeItemReacquireSource } from '../items'
 import {
+  assertKnowledgeAssetsDirAvailable,
   assertKnowledgeFileTargetAvailable,
   collectKnowledgeReservedRelativePaths,
   copyFileIntoKnowledgeBaseAt,
   deleteKnowledgeItemFilesBestEffort,
   getKnowledgeBaseFilePath,
   getKnowledgeSourceRelativePath,
+  getProcessedMarkdownAssetsRelativeDir,
   getProcessedMarkdownRelativePath,
   needsProcessedArtifactReservation,
-  reserveImportedFileRelativePath
+  reserveImportedFileRelativePath,
+  restoreMarkdownAssets
 } from '../pathStorage'
 import { type KnowledgeSourcePlanOptions, planKnowledgeItemSource } from '../pipeline/sources/sourcePlanning'
 import type { KnowledgeSourceCopy } from '../tasks/jobTypes'
@@ -157,7 +161,7 @@ export class KnowledgeIngestionService implements KnowledgeItemScheduler {
         // throws — earlier inputs are visible when deduping later ones.
         const reservedPaths = this.loadReservedKnowledgeFilePaths(base.id, base.fileProcessorId)
         for (const input of itemsToAdd) {
-          const { createInput, copies } = this.planRuntimeAddItemInput(base.fileProcessorId, input, reservedPaths)
+          const { createInput, copies } = await this.planRuntimeAddItemInput(base.fileProcessorId, input, reservedPaths)
           if (options.copyInline) {
             for (const copy of copies) {
               await copyFileIntoKnowledgeBaseAt(base.id, copy.from, copy.relativePath)
@@ -168,6 +172,17 @@ export class KnowledgeIngestionService implements KnowledgeItemScheduler {
             // (the add-side twin of the delete-side leak fixed in deleteKnowledgeItemFiles).
             if (copies.length > 0) {
               copiedFileItems.push(createInput)
+              if (
+                input.type === 'file' &&
+                input.data.indexedPath &&
+                createInput.type === 'file' &&
+                createInput.data.indexedRelativePath
+              ) {
+                await restoreMarkdownAssets(
+                  input.data.indexedPath,
+                  getKnowledgeBaseFilePath(base.id, createInput.data.indexedRelativePath)
+                )
+              }
             }
           }
           const pendingCopies = options.copyInline ? [] : copies
@@ -427,7 +442,7 @@ export class KnowledgeIngestionService implements KnowledgeItemScheduler {
         knowledgeItemService.clearIndexedRelativePath(itemId)
         await deleteKnowledgeItemFilesBestEffort(
           baseId,
-          [{ type: 'file', data: { relativePath: staleRelativePath } }],
+          [{ type: 'file', data: { indexedRelativePath: staleRelativePath } }],
           {
             baseId,
             itemId,
@@ -459,8 +474,12 @@ export class KnowledgeIngestionService implements KnowledgeItemScheduler {
       const fileProcessing = application.get('FileProcessingService')
       const sourcePath = getKnowledgeBaseFilePath(baseId, item.data.relativePath)
       const processedRelativePath = getProcessedMarkdownRelativePath(item.data.relativePath)
-      if (item.data.indexedRelativePath !== processedRelativePath) {
-        this.assertKnowledgeRelativePathNotReserved(baseId, base.fileProcessorId, item.id, processedRelativePath)
+      const newOutput = item.data.indexedRelativePath !== processedRelativePath
+      if (newOutput || processorId === 'mineru') {
+        this.assertKnowledgeRelativePathNotReserved(baseId, processorId, item.id, processedRelativePath)
+      }
+      if (processorId === 'mineru') await assertKnowledgeAssetsDirAvailable(baseId, processedRelativePath)
+      if (newOutput) {
         await assertKnowledgeFileTargetAvailable(baseId, processedRelativePath)
       }
       const processedPath = getKnowledgeBaseFilePath(baseId, processedRelativePath)
@@ -700,11 +719,11 @@ export class KnowledgeIngestionService implements KnowledgeItemScheduler {
   }
 
   /** Reserve an input's `raw/` names and return the row to create plus the byte copies it is owed. */
-  private planRuntimeAddItemInput(
+  private async planRuntimeAddItemInput(
     fileProcessorId: string | null | undefined,
     input: KnowledgeAddItemInput,
     reservedPaths: Set<string>
-  ): { createInput: CreateKnowledgeItemDto; copies: KnowledgeSourceCopy[] } {
+  ): Promise<{ createInput: CreateKnowledgeItemDto; copies: KnowledgeSourceCopy[] }> {
     if (input.type === 'url') {
       if (!input.data.snapshotPath) {
         return { createInput: input, copies: [] }
@@ -734,7 +753,10 @@ export class KnowledgeIngestionService implements KnowledgeItemScheduler {
     // the destination base has no processor configured, so the copied `.md` cannot collide.
     const reserveArtifact =
       needsProcessedArtifactReservation(fileProcessorId, fileName) || Boolean(input.data.indexedPath)
-    const relativePath = reserveImportedFileRelativePath(fileName, reserveArtifact, reservedPaths)
+    const reserveAssets =
+      fileProcessorId === 'mineru' ||
+      (!!input.data.indexedPath && (await ownsMarkdownAssets(markdownAssetsPath(input.data.indexedPath))))
+    const relativePath = reserveImportedFileRelativePath(fileName, reserveArtifact, reservedPaths, reserveAssets)
     const sourceCopy: KnowledgeSourceCopy = { from: input.data.path, relativePath }
 
     if (input.data.indexedPath) {
@@ -779,7 +801,11 @@ export class KnowledgeIngestionService implements KnowledgeItemScheduler {
     // A deleting row's pending cleanup still unlinks its paths, so the processed output must not claim them.
     const items = knowledgeItemService.getItemsByBaseId(baseId, { includeDeleting: true })
     const reserved = collectKnowledgeReservedRelativePaths(items, { fileProcessorId, excludeItemId: itemId })
-    if (reserved.has(relativePath)) {
+    const assets = fileProcessorId === 'mineru' ? getProcessedMarkdownAssetsRelativeDir(relativePath) : undefined
+    if (
+      reserved.has(relativePath) ||
+      (assets && (reserved.has(assets) || [...reserved].some((entry) => entry.startsWith(assets + '/'))))
+    ) {
       throw new Error(t('knowledge.file.already_exists', { path: relativePath }))
     }
   }

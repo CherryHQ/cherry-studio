@@ -16,6 +16,7 @@ export type DocumentToMarkdownHandlerOutput =
       kind: 'remote-zip-url'
       downloadUrl: string
       configuredApiHost: string
+      extractImages?: boolean
     }
   | {
       kind: 'response-zip'

@@ -22,6 +22,8 @@ export async function createUploadTask(context: PreparedMineruStartContext): Pro
 }> {
   const endpoint = `${context.apiHost}/api/v4/file-urls/batch`
 
+  const supportsRecognition =
+    !context.modelVersion || context.modelVersion === 'pipeline' || context.modelVersion === 'vlm'
   const response = await net.fetch(endpoint, {
     method: 'POST',
     headers: {
@@ -33,10 +35,16 @@ export async function createUploadTask(context: PreparedMineruStartContext): Pro
       files: [
         {
           name: context.file.ext ? `${context.file.name}.${context.file.ext}` : context.file.name,
-          data_id: context.dataId
+          data_id: context.dataId,
+          is_ocr: supportsRecognition ? context.isOcr : undefined,
+          page_ranges: context.pageRanges?.replace(/\s/g, '') || undefined
         }
       ],
-      model_version: context.modelVersion
+      model_version: context.modelVersion,
+      enable_formula: supportsRecognition ? context.enableFormula : undefined,
+      enable_table: supportsRecognition ? context.enableTable : undefined,
+      language: supportsRecognition ? context.language : undefined,
+      extra_formats: context.extraFormats?.length ? context.extraFormats : undefined
     }),
     signal: context.signal
   })

@@ -8,6 +8,7 @@ import { KNOWLEDGE_ITEM_ERROR_LOCAL_OCR_MODEL_NOT_DOWNLOADED } from '@shared/dat
 import type { KeyedMutex } from '@shared/utils/async'
 
 import type { KnowledgeItemScheduler } from '../ingestion/KnowledgeIngestionService'
+import { deleteProcessedMarkdownAssets } from '../pathStorage'
 import { knowledgeQueueName, reportKnowledgeProgress, toKnowledgeBaseId, toKnowledgeItemId } from '../types'
 import type { KnowledgeCheckFileProcessingResultPayload } from './jobTypes'
 import { cancelFileProcessingTaskOrThrow } from './utils/cancel'
@@ -78,6 +79,12 @@ export function createCheckFileProcessingResultJobHandler(
           return false
         }
 
+        // A reindex with a different processor can replace a previous MinerU document.
+        if (task.processorId !== 'mineru') {
+          await deleteProcessedMarkdownAssets(baseId, indexedRelativePath).catch((error) =>
+            logger.warn('Failed to clean up previous MinerU assets', error)
+          )
+        }
         knowledgeItemService.updateIndexedRelativePath(itemId, indexedRelativePath)
         await ingestionService.scheduleIndexing(
           toKnowledgeBaseId(baseId),

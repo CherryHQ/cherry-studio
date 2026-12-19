@@ -38,6 +38,7 @@ import { cn } from '@renderer/utils/style'
 import type { FileProcessorFeature, FileProcessorId } from '@shared/data/preference/preferenceTypes'
 import { FILE_PROCESSOR_LOCAL_MODEL, type DocumentToMarkdownCapability } from '@shared/data/presets/fileProcessing'
 
+import type { useFileProcessingPreferences } from '../hooks/useFileProcessingPreferences'
 import {
   type FileProcessingMenuEntry,
   getProcessorApiKeyWebsite,
@@ -50,6 +51,7 @@ import {
 } from '../utils/fileProcessingMeta'
 import { FileProcessingApiKeyListPopup } from './FileProcessingApiKeyList'
 import { LocalModelRequirement } from './LocalModelRequirement'
+import { MineruSettings } from './MineruSettings'
 import { PaddleOcrDeploymentInfo } from './PaddleOcrDeploymentInfo'
 import { PaddleOcrModelSettings } from './PaddleOcrModelSettings'
 import { TesseractLanguagePacks } from './TesseractLanguagePacks'
@@ -62,12 +64,7 @@ type ProcessorPanelProps = {
   selectionDisabled?: boolean
   onSelectEntry: (entry: FileProcessingMenuEntry) => void
   onSetApiKeys: (processorId: FileProcessorId, apiKeys: string[]) => Promise<void>
-  onSetCapabilityField: (
-    processorId: FileProcessorId,
-    feature: FileProcessorFeature,
-    field: 'apiHost' | 'modelId' | 'formulaLevel' | 'mergeCrossPageForms',
-    value: string | number | boolean
-  ) => Promise<void>
+  onSetCapabilityField: ReturnType<typeof useFileProcessingPreferences>['setCapabilityField']
   onSetDefaultProcessor: (feature: FileProcessorFeature, processorId: FileProcessorId) => Promise<void>
   onSetLanguageOptions: (
     processorId: Extract<FileProcessorId, 'system' | 'tesseract'>,
@@ -196,7 +193,7 @@ export function ProcessorPanel({
   )
 
   const setDoc2xOptionAndPersist = useCallback(
-    async (field: 'modelId' | 'formulaLevel' | 'mergeCrossPageForms', value: string | number | boolean) => {
+    async (field: 'modelId' | 'formulaLevel' | 'mergeCrossPageForms', value: string | 0 | 1 | 2 | boolean) => {
       await persist(() => onSetCapabilityField(processor.id, entry.feature, field, value), `save Doc2X ${field}`)
     },
     [entry.feature, onSetCapabilityField, persist, processor.id]
@@ -353,6 +350,15 @@ export function ProcessorPanel({
         />
       ) : null}
 
+      {processor.id === 'mineru' && entry.capability.feature === 'document_to_markdown' ? (
+        <MineruSettings
+          capability={entry.capability}
+          onChange={(field, value) =>
+            persist(() => onSetCapabilityField('mineru', 'document_to_markdown', field, value), 'save MinerU ' + field)
+          }
+        />
+      ) : null}
+
       {doc2xCapability ? (
         <>
           <SettingRow>
@@ -380,7 +386,7 @@ export function ProcessorPanel({
             <Select
               value={String(doc2xCapability.formulaLevel ?? 0)}
               disabled={!advancedDoc2x}
-              onValueChange={(value) => void setDoc2xOptionAndPersist('formulaLevel', Number(value))}>
+              onValueChange={(value) => void setDoc2xOptionAndPersist('formulaLevel', Number(value) as 0 | 1 | 2)}>
               <SelectTrigger
                 size="sm"
                 className={cn(settingsControlClasses.compact, 'ml-auto')}

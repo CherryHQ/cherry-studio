@@ -41,8 +41,60 @@ export const ImageToTextCapabilitySchema = z
   .strict()
 export type ImageToTextCapability = z.infer<typeof ImageToTextCapabilitySchema>
 
+export const MINERU_MODEL_VERSIONS = ['pipeline', 'vlm'] as const
+export const MINERU_EXTRA_FORMATS = ['docx', 'html', 'latex'] as const
+export const MINERU_LANGUAGES = [
+  'ch',
+  'ch_server',
+  'en',
+  'japan',
+  'korean',
+  'chinese_cht',
+  'ta',
+  'te',
+  'ka',
+  'el',
+  'th',
+  'latin',
+  'arabic',
+  'cyrillic',
+  'east_slavic',
+  'devanagari'
+] as const
+
+export const MineruPageRangesSchema = z
+  .string()
+  .trim()
+  .max(2048)
+  .refine(
+    (value) =>
+      !value ||
+      value.split(',').every((part) => {
+        const match = /^(-?[1-9]\d*)(?:-(-?[1-9]\d*))?$/.exec(part.trim())
+        if (!match) return false
+        const start = Number(match[1])
+        const end = Number(match[2] ?? match[1])
+        if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end)) return false
+        return Math.sign(start) === Math.sign(end) ? start <= end : start > 0
+      })
+  )
+
+const mineruOptions = {
+  isOcr: z.boolean().optional(),
+  enableFormula: z.boolean().optional(),
+  enableTable: z.boolean().optional(),
+  language: z
+    .string()
+    .refine((value) => MINERU_LANGUAGES.some((code) => code === value))
+    .optional(),
+  pageRanges: MineruPageRangesSchema.optional(),
+  extraFormats: z.array(z.enum(MINERU_EXTRA_FORMATS)).optional(),
+  keepExtractedImages: z.boolean().optional()
+}
+
 export const DocumentToMarkdownCapabilitySchema = z
   .object({
+    ...mineruOptions,
     feature: z.literal('document_to_markdown'),
     inputs: z.array(FileTypeSchema.extract([FILE_TYPE.DOCUMENT])).min(1),
     output: z.literal('markdown'),
@@ -133,7 +185,8 @@ export const FileProcessorCapabilityOverrideSchema: z.ZodType<FileProcessorCapab
     apiHost: z.string().optional(),
     modelId: z.string().min(1).optional(),
     formulaLevel: z.union([z.literal(0), z.literal(1), z.literal(2)]).optional(),
-    mergeCrossPageForms: z.boolean().optional()
+    mergeCrossPageForms: z.boolean().optional(),
+    ...mineruOptions
   })
   .strict()
 
@@ -238,6 +291,7 @@ export const FILE_PROCESSOR_PRESET_MAP = {
         output: 'markdown',
         apiHost: 'https://mineru.net',
         modelId: 'pipeline',
+        keepExtractedImages: true,
         maxInputBytes: 200 * MB,
         maxInputPages: 600
       }

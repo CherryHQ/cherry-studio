@@ -251,3 +251,22 @@ describe('FileProcessingOutputTargetSchema', () => {
     )
   })
 })
+
+it('accepts MinerU settings and rejects malformed or reversed page ranges', () => {
+  const options = {
+    modelId: 'vlm',
+    language: 'en',
+    extraFormats: ['docx'],
+    isOcr: true,
+    enableFormula: false,
+    enableTable: false,
+    keepExtractedImages: false
+  }
+  const parse = (pageRanges: string) =>
+    FileProcessorOverrideSchema.safeParse({ capabilities: { document_to_markdown: { ...options, pageRanges } } })
+      .success
+  expect(parse('1-5, 8')).toBe(true)
+  expect(parse('')).toBe(true)
+  expect(parse('2--2, 2--1, -1, -3--1')).toBe(true)
+  for (const invalid of ['0', '-0', '1-0', '-2-5', '-1--3', '3-1', '1,,2', '2x']) expect(parse(invalid)).toBe(false)
+})

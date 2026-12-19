@@ -37,6 +37,17 @@ export function getFileProcessorConfigById(processorId: FileProcessorId): FilePr
 
       return {
         ...capability,
+        ...(processorId === 'mineru' && capability.feature === 'document_to_markdown' && capabilityOverride
+          ? {
+              isOcr: capabilityOverride.isOcr ?? capability.isOcr,
+              enableFormula: capabilityOverride.enableFormula ?? capability.enableFormula,
+              enableTable: capabilityOverride.enableTable ?? capability.enableTable,
+              language: capabilityOverride.language ?? capability.language,
+              pageRanges: capabilityOverride.pageRanges ?? capability.pageRanges,
+              extraFormats: capabilityOverride.extraFormats ?? capability.extraFormats,
+              keepExtractedImages: capabilityOverride.keepExtractedImages ?? capability.keepExtractedImages
+            }
+          : {}),
         ...(capabilityOverride?.apiHost !== undefined ? { apiHost: capabilityOverride.apiHost } : {}),
         ...(capabilityOverride?.modelId !== undefined ? { modelId: capabilityOverride.modelId } : {}),
         ...(capabilityOverride?.formulaLevel !== undefined ? { formulaLevel: capabilityOverride.formulaLevel } : {}),
