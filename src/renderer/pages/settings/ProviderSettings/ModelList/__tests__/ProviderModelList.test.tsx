@@ -68,6 +68,11 @@ vi.mock('../ModelListGroup', () => ({
 vi.mock('../useProviderModelList', () => ({
   useProviderModelList: () => ({
     header: {
+      freeOnly: true,
+      freeModelCount: 1,
+      setFreeOnly: vi.fn(),
+      selectedFilter: 'all',
+      typeCounts: { all: 1 },
       modelCount: 1,
       hasVisibleModels: modelListStateMock.hasVisibleModels,
       hasNoModels: modelListStateMock.hasNoModels,
@@ -102,6 +107,12 @@ describe('ProviderModelList', () => {
     modelListStateMock.hasVisibleModels = true
     providerMetaState.provider = { id: 'openai', authOptional: false, apiKeys: [] }
     searchTextMock.value = ''
+  })
+
+  it('exposes the active price filter from the provider list', () => {
+    render(<ProviderModelList providerId="openai" disabled={false} />)
+    fireEvent.click(screen.getByRole('button', { name: 'settings.models.filter.label' }))
+    expect(screen.getByRole('button', { name: 'settings.models.filter.free', pressed: true })).toHaveTextContent('1')
   })
 
   it('shows guidance to get models when the provider has no models', () => {

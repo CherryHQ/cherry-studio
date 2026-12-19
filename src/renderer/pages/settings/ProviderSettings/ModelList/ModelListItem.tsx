@@ -1,4 +1,4 @@
-import { Bolt, Minus } from 'lucide-react'
+import { Bolt, Minus, Coins } from 'lucide-react'
 import React, { memo, useCallback } from 'react'
 import { useTranslation } from 'react-i18next'
 
@@ -14,6 +14,7 @@ import ModelTagsWithLabel from '../components/ModelTagsWithLabel'
 import { modelListClasses } from '../primitives/ProviderSettingsPrimitives'
 import { getModelOperationErrorMessage } from './errorMessage'
 import ModelCheckStatus from './ModelCheckStatus'
+import { classifyModelPricing } from './modelPricingStatus'
 
 interface ModelListItemProps {
   ref?: React.RefObject<HTMLDivElement>
@@ -43,6 +44,17 @@ const ModelListItem: React.FC<ModelListItemProps> = ({
   onDelete
 }) => {
   const { t } = useTranslation()
+  const pricing = classifyModelPricing(model)
+  const fetched = pricing.fetchedAt
+    ? t('settings.models.pricing.fetched_at', { time: new Date(pricing.fetchedAt).toLocaleString() })
+    : t('settings.models.pricing.fetched_at_unknown')
+  const pricingHint = [
+    pricing.isManual && t('settings.models.pricing.manual_hint'),
+    pricing.status === 'unknown' && t('settings.models.pricing.unknown_hint'),
+    fetched
+  ]
+    .filter(Boolean)
+    .join(' ')
   const deleteTooltip = isDefaultModel
     ? t('settings.models.manage.default_model_cannot_remove')
     : t('settings.models.manage.remove_model')
@@ -64,11 +76,32 @@ const ModelListItem: React.FC<ModelListItemProps> = ({
   }, [model, onDelete, t])
 
   return (
-    <ModelListRow ref={ref} model={model}>
+    <ModelListRow
+      ref={ref}
+      model={model}
+      data-pricing-status={pricing.status}
+      data-pricing-manual={String(pricing.isManual)}
+      data-pricing-fetched-at={pricing.fetchedAt ?? ''}>
       <div className={modelListClasses.rowActionsCluster}>
         <div className={modelListClasses.rowCapabilityStrip}>
+          <Tooltip content={pricingHint}>
+            <span
+              className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded bg-muted px-1.5 py-1 text-xs text-muted-foreground"
+              aria-label={pricingHint}>
+              {pricing.isManual && t('settings.models.pricing.manual')}
+              {pricing.status === 'unknown' && <span>{t('settings.models.pricing.unknown')}</span>}
+              {pricing.isOfficialFree && t('settings.models.filter.free')}
+              {!pricing.isManual && pricing.status === 'paid' && <Coins className="size-3.5" />}
+            </span>
+          </Tooltip>
           <div className={modelListClasses.rowCapabilityTagCluster}>
-            <ModelTagsWithLabel model={model} provider={provider} size={12} style={{ flexWrap: 'nowrap' }} />
+            <ModelTagsWithLabel
+              showFree={false}
+              model={model}
+              provider={provider}
+              size={12}
+              style={{ flexWrap: 'nowrap' }}
+            />
           </div>
           <FreeTrialModelTag modelId={model.id} providerId={model.providerId} />
         </div>

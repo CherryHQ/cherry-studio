@@ -120,7 +120,7 @@ export async function capturePiConnectionSnapshot(
           taskRunResult,
           modelId,
           provider,
-          model,
+          model: { ...model, pricingFetchedAt: undefined },
           apiKeys,
           enabledSkills,
           workspaceSkillPaths,

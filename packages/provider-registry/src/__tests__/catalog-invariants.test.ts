@@ -16,13 +16,19 @@ import { describe, expect, it } from 'vitest'
 import { canonOf, isModelsDevRoutingAlias } from '../../scripts/canonicalize'
 import { isServerToolModelEligible } from '../patterns/serverToolModelEligibility'
 import { PROVIDERS } from '../providers'
-import { ProviderModelIndex } from '../registry-index'
+import { ProviderModelIndex, providersWithListingPrices } from '../registry-index'
 import { SERVER_TOOL } from '../schemas/enums'
 import { ModelListSchema } from '../schemas/model'
 import { ProviderListSchema } from '../schemas/provider'
 import { ProviderModelListSchema } from '../schemas/provider-models'
 import { ReasoningWireProfileSchema } from '../schemas/reasoningWire'
 import { getServiceTierCatalogErrors } from '../utils/serviceTierCatalog'
+
+it('requires provider listing prices for every models.dev provider', () => {
+  expect(providersWithListingPrices).toEqual(
+    new Set(PROVIDERS.filter((provider) => provider.modelsDevProvider).map((provider) => provider.id))
+  )
+})
 
 const dataDir = join(fileURLToPath(import.meta.url), '..', '..', '..', 'data')
 const modelsRaw = JSON.parse(readFileSync(join(dataDir, 'models.json'), 'utf8'))

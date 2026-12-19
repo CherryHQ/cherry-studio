@@ -7,6 +7,35 @@ import {
   providerOfferCanonicalPriority
 } from './utils/normalize'
 
+const freeVariant = /(?:[:-]free|\(free\))$/i
+
+// modelsDevProvider is generation-only. The catalog invariant checks this set against PROVIDERS.
+export const providersWithListingPrices = new Set([
+  '302ai',
+  'cerebras',
+  'copilot',
+  'fireworks',
+  'gateway',
+  'groq',
+  'huggingface',
+  'modelscope',
+  'nvidia',
+  'opencode',
+  'openrouter',
+  'qiniu',
+  'silicon',
+  'vertexai'
+])
+
+export function canInheritZeroPricing(providerId: string, modelId: string, preset: ModelConfig): boolean {
+  return (
+    providerId === preset.ownedBy &&
+    !providersWithListingPrices.has(providerId) &&
+    freeVariant.test(modelId) === freeVariant.test(preset.id) &&
+    normalizeModelId(modelId) === normalizeModelId(preset.id)
+  )
+}
+
 function prefersCanonicalOffer(candidate: ProviderModelOverride, current: ProviderModelOverride | undefined): boolean {
   if (!current) return true
   const priority = providerOfferCanonicalPriority(candidate) - providerOfferCanonicalPriority(current)
@@ -96,9 +125,19 @@ export class ProviderModelIndex {
     if (exact) return exact
 
     const fallback = this.findModelOverride(providerId, modelId, key)
-    if (fallback?.providerId !== 'cherryin' || !fallback.apiModelId || !fallback.pricing) return fallback
-    if (modelId.includes('/')) return null
-    return { ...fallback, apiModelId: undefined, pricing: undefined }
+    if (!fallback?.apiModelId || !fallback.pricing) return fallback
+    if (providerId === 'cherryin') {
+      if (modelId.includes('/')) return null
+      return { ...fallback, apiModelId: undefined, pricing: undefined }
+    }
+    const { input, output } = fallback.pricing
+    if (
+      freeVariant.test(fallback.apiModelId) !== freeVariant.test(modelId) ||
+      (input?.perMillionTokens === 0 && output?.perMillionTokens === 0)
+    ) {
+      return { ...fallback, pricing: undefined }
+    }
+    return fallback
   }
 
   private findModelOverride(providerId: string, modelId: string, key: string): ProviderModelOverride | null {

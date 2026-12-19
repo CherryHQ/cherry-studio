@@ -793,11 +793,18 @@ class ModelService {
    * capabilities while recognized models receive narrow metadata/reasoning
    * enrichment plus missing limits and pricing. Nothing is written back.
    */
-  private enrichRowsFromRegistryTx(tx: Pick<DbType, 'select'>, rows: UserModelRow[]): Model[] {
+  private enrichRowsFromRegistryTx(
+    tx: Pick<DbType, 'select'>,
+    rows: UserModelRow[],
+    { includePricingMetadata = true } = {}
+  ): Model[] {
+    if (rows.length === 0) return []
     const providerContexts = providerService.getReasoningContextsByProviderIdsTx(
       tx,
       rows.map((row) => row.providerId)
     )
+    if (providerContexts.size === 0) return []
+    const catalogPricingFetchedAt = includePricingMetadata ? providerRegistryService.getPricingFetchedAtTx() : null
     const models = rows.flatMap((row) => {
       const providerContext = providerContexts.get(row.providerId)
       if (!providerContext) return []
@@ -821,6 +828,7 @@ class ModelService {
             serviceTierControl
           )
           const resolved = applyStoredPresetDeltas(baseline, row)
+          resolved.pricingFetchedAt = baseline.pricing && !row.pricing ? catalogPricingFetchedAt : null
           const imageGeneration = registryOverride?.imageGeneration ?? presetModel.imageGeneration
           return applyStoredModelState(imageGeneration ? { ...resolved, imageGeneration } : resolved, row)
         } catch (error) {
@@ -879,6 +887,7 @@ class ModelService {
         }
         if (model.pricing === undefined && registryModel?.pricing !== undefined) {
           updates.pricing = registryModel.pricing
+          updates.pricingFetchedAt = catalogPricingFetchedAt
         }
         if (registryOverride?.supportsFastMode) updates.supportsFastMode = true
         if (serviceTierControl) {
@@ -977,7 +986,8 @@ class ModelService {
 
     for (const model of this.enrichRowsFromRegistryTx(
       tx,
-      rows.map((row) => row.model)
+      rows.map((row) => row.model),
+      { includePricingMetadata: false }
     )) {
       if (model.name) result.set(model.id, model.name)
     }

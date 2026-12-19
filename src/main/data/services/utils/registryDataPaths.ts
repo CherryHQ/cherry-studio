@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from 'node:fs'
+import { existsSync, readFileSync, statSync } from 'node:fs'
 
 import { app } from 'electron'
 
@@ -17,6 +17,35 @@ import {
  * Provider routing always remains bundled.
  */
 export const OVERRIDE_MANIFEST = 'manifest.json'
+export const FETCH_META = 'fetch-meta.json'
+
+export function readPricingFetchedAt(
+  models: string | null,
+  providerModels: string | null,
+  activeOverride: boolean
+): string | null {
+  if (!models || !providerModels) return null
+  const directory = 'feature.provider_registry.override'
+  const path = application.getPath(directory, FETCH_META)
+  try {
+    if (existsSync(path)) {
+      const meta = JSON.parse(readFileSync(path, 'utf8'))
+      if (
+        meta.files?.['models.json'] === models &&
+        meta.files?.['provider-models.json'] === providerModels &&
+        typeof meta.fetchedAt === 'string' &&
+        Number.isFinite(Date.parse(meta.fetchedAt))
+      )
+        return meta.fetchedAt
+    }
+  } catch {
+    // Invalid metadata must not prevent reading an otherwise valid snapshot.
+  }
+  return activeOverride
+    ? (statSync(application.getPath(directory, OVERRIDE_MANIFEST), { throwIfNoEntry: false })?.mtime.toISOString() ??
+        null)
+    : null
+}
 
 /**
  * Reason an existing override snapshot on disk is rejected. `file` names the

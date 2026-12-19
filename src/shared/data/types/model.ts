@@ -450,6 +450,8 @@ export const ModelSchema = z.object({
   pricing: RuntimeModelPricingSchema.optional(),
   /** Runtime provenance; never inferred by comparing prices with the catalog. */
   hasCustomPricing: z.boolean().optional(),
+  /** Last successful remote catalog check for this automatic price. */
+  pricingFetchedAt: z.string().nullable().optional(),
 
   /**
    * Painting-page metadata (per-mode `supports.*` widget specs).

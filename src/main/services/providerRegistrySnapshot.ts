@@ -1,9 +1,9 @@
 import { rmSync } from 'node:fs'
 
 import { application } from '@application'
-import type { RemoteRegistryFileName } from '@cherrystudio/provider-registry/node'
+import type { CatalogManifest, RemoteRegistryFileName } from '@cherrystudio/provider-registry/node'
 import { providerRegistryService } from '@main/data/services/ProviderRegistryService'
-import { OVERRIDE_MANIFEST } from '@main/data/services/utils/registryDataPaths'
+import { FETCH_META, OVERRIDE_MANIFEST } from '@main/data/services/utils/registryDataPaths'
 import { atomicWriteFile } from '@main/utils/file'
 import { AbsoluteFilePathSchema } from '@shared/types/file'
 
@@ -22,4 +22,13 @@ export async function writeProviderRegistrySnapshot(
   }
   await atomicWriteFile(AbsoluteFilePathSchema.parse(application.getPath(directory, OVERRIDE_MANIFEST)), manifestBody)
   providerRegistryService.clearCache()
+}
+
+export async function writeRegistryFetchMetadata(files: CatalogManifest['files']): Promise<void> {
+  const path = application.getPath('feature.provider_registry.override', FETCH_META)
+  await atomicWriteFile(
+    AbsoluteFilePathSchema.parse(path),
+    JSON.stringify({ files, fetchedAt: new Date().toISOString() })
+  )
+  providerRegistryService.invalidatePricingFetchedAtCache()
 }

@@ -36,8 +36,12 @@ const baseProps = {
   setSearchText: vi.fn(),
   selectedFilter: 'all' as const,
   setSelectedFilter: vi.fn(),
+  freeOnly: false,
+  setFreeOnly: vi.fn(),
+  freeModelCount: 2,
   typeCounts: emptyTypeCounts,
   failedModelCount: 0,
+  totalFailedModelCount: 0,
   groupsExpanded: true,
   onToggleGroupsExpanded: vi.fn()
 }
@@ -48,6 +52,18 @@ describe('ModelListHeader', () => {
     ;(window as any).toast = {
       error: vi.fn()
     }
+  })
+
+  it('shows a counted Free toggle independent of the type tabs', () => {
+    const { rerender } = render(<ModelListHeader {...baseProps} />)
+    fireEvent.click(screen.getByRole('button', { name: 'settings.models.filter.label' }))
+    const toggle = screen.getByRole('button', { name: 'settings.models.filter.free', pressed: false })
+    expect(toggle).toHaveTextContent('2')
+    fireEvent.click(toggle)
+    expect(baseProps.setFreeOnly).toHaveBeenCalledWith(true)
+    rerender(<ModelListHeader {...baseProps} freeOnly />)
+    fireEvent.click(screen.getByRole('button', { name: 'settings.models.filter.free', pressed: true }))
+    expect(baseProps.setFreeOnly).toHaveBeenLastCalledWith(false)
   })
 
   it('disables billing and filtering together when the provider has no models', () => {
@@ -127,7 +143,9 @@ describe('ModelListHeader', () => {
     fireEvent.click(screen.getByRole('button', { name: 'settings.models.filter.label' }))
     expect(screen.queryByRole('tab', { name: 'settings.models.check.filter_failed' })).not.toBeInTheDocument()
 
-    rerender(<ModelListHeader {...baseProps} failedModelCount={2} />)
+    rerender(<ModelListHeader {...baseProps} failedModelCount={2} totalFailedModelCount={2} />)
     expect(screen.getByRole('tab', { name: 'settings.models.check.filter_failed' })).toBeInTheDocument()
+    rerender(<ModelListHeader {...baseProps} freeOnly totalFailedModelCount={2} />)
+    expect(screen.getByRole('tab', { name: 'settings.models.check.filter_failed' })).toHaveTextContent('0')
   })
 })

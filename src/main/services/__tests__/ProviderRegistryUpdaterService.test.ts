@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+const writeMetadataMock = vi.hoisted(() => vi.fn())
 const {
   netFetchMock,
   getCatalogVersionMock,
@@ -59,6 +60,7 @@ vi.mock('@main/data/services/utils/registryDataPaths', () => ({
   readActiveOverrideManifest: readActiveManifestMock
 }))
 vi.mock('@main/services/providerRegistrySnapshot', () => ({
+  writeRegistryFetchMetadata: writeMetadataMock,
   writeProviderRegistrySnapshot: writeSnapshotMock
 }))
 // Keep the real manifest contract / remote file list / schema version;
@@ -143,6 +145,7 @@ describe('ProviderRegistryUpdaterService.check', () => {
     notifyDataChangeMock.mockReset()
     probeOverrideSnapshotMock.mockReset().mockReturnValue(null)
     readActiveManifestMock.mockReset()
+    writeMetadataMock.mockReset()
     writeSnapshotMock.mockReset()
     getCatalogVersionMock.mockReturnValue('v1') // current on-disk catalog is at v1
     readActiveManifestMock.mockReturnValue(null)
@@ -160,6 +163,7 @@ describe('ProviderRegistryUpdaterService.check', () => {
     const manifest = JSON.parse(manifestBody)
     expect(manifest.minAppVersion).toBe('1.0.0')
     expect(manifest.sourceAppVersion).toBe('2.0.0')
+    expect(writeMetadataMock).toHaveBeenCalledWith(manifest.files)
     expect(manifest.revision).toBe(2)
     expect(manifest.files['models.json']).toBe('v2')
     expect(netFetchMock).not.toHaveBeenCalledWith(expect.stringContaining('/providers.json'), expect.anything())
@@ -173,12 +177,19 @@ describe('ProviderRegistryUpdaterService.check', () => {
     )
   })
 
-  it('is a no-op when the remote version matches the current one', async () => {
+  it('refreshes model timestamps without rewriting unchanged catalog files', async () => {
     mockRemote({ dataVersion: 'v1' })
 
     await service.check()
 
     expect(writeSnapshotMock).not.toHaveBeenCalled()
+    expect(writeMetadataMock).toHaveBeenCalledWith(
+      expect.objectContaining({ 'models.json': 'v1', 'provider-models.json': 'v1' })
+    )
+    expect(notifyDataChangeMock).toHaveBeenCalledWith([
+      { endpoint: '/models', kind: 'projection' },
+      { endpoint: '/models/:uniqueModelId*' }
+    ])
   })
 
   it('commits a newer manifest revision even when model content is unchanged', async () => {
@@ -217,6 +228,7 @@ describe('ProviderRegistryUpdaterService.check', () => {
 
     await service.check()
 
+    expect(writeMetadataMock).not.toHaveBeenCalled()
     expect(writeSnapshotMock).not.toHaveBeenCalled()
   })
 
@@ -299,14 +311,58 @@ describe('ProviderRegistryUpdaterService.check', () => {
     expect(netFetchMock).not.toHaveBeenCalledWith(expect.stringContaining('/models.json'), expect.anything())
   })
 
-  it.each([3, 4])('rejects revision 3 when the healthy override is at revision %i', async (revision) => {
-    readActiveManifestMock.mockReturnValue({ revision })
+  it('refreshes timestamps without downloading a matching healthy override', async () => {
+    const files = { 'models.json': 'v2', 'providers.json': 'v2', 'provider-models.json': 'v2' }
+    readActiveManifestMock.mockReturnValue({ revision: 3, files })
+    getCatalogVersionMock.mockReturnValue('v2')
     mockRemote({ revision: 3, dataVersion: 'v2' })
 
     await service.check()
 
+    expect(netFetchMock).not.toHaveBeenCalledWith(
+      expect.stringMatching(/\/(provider-)?models\.json$/),
+      expect.anything()
+    )
     expect(writeSnapshotMock).not.toHaveBeenCalled()
-    expect(netFetchMock).not.toHaveBeenCalledWith(expect.stringContaining('/models.json'), expect.anything())
+    expect(writeMetadataMock).toHaveBeenCalledWith(files)
+    expect(notifyDataChangeMock).toHaveBeenCalledWith([
+      { endpoint: '/models', kind: 'projection' },
+      { endpoint: '/models/:uniqueModelId*' }
+    ])
+  })
+
+  it('rejects changed files at the same healthy revision without refreshing timestamps', async () => {
+    readActiveManifestMock.mockReturnValue({
+      revision: 3,
+      files: { 'models.json': 'v2', 'provider-models.json': 'v2' }
+    })
+    getCatalogVersionMock.mockReturnValue('v2')
+    mockRemote({ revision: 3, dataVersion: 'v3' })
+
+    await service.check()
+
+    expect(netFetchMock).not.toHaveBeenCalledWith(
+      expect.stringMatching(/\/(provider-)?models\.json$/),
+      expect.anything()
+    )
+    expect(writeSnapshotMock).not.toHaveBeenCalled()
+    expect(writeMetadataMock).not.toHaveBeenCalled()
+    expect(notifyDataChangeMock).not.toHaveBeenCalled()
+  })
+
+  it('rejects revision 3 without refreshing timestamps when the healthy override is at revision 4', async () => {
+    readActiveManifestMock.mockReturnValue({ revision: 4 })
+    mockRemote({ revision: 3, dataVersion: 'v2' })
+
+    await service.check()
+
+    expect(netFetchMock).not.toHaveBeenCalledWith(
+      expect.stringMatching(/\/(provider-)?models\.json$/),
+      expect.anything()
+    )
+    expect(writeSnapshotMock).not.toHaveBeenCalled()
+    expect(writeMetadataMock).not.toHaveBeenCalled()
+    expect(notifyDataChangeMock).not.toHaveBeenCalled()
   })
 
   it('re-downloads the current revision when the service has fallen back from an unreadable override', async () => {
@@ -480,7 +536,16 @@ describe('ProviderRegistryUpdaterService.check (real filesystem)', () => {
         return statSync(filePath).ino
       })
 
+      const previousFetch = sentinelTime.toISOString()
+      writeFileSync(
+        path.join(overrideRoot, 'fetch-meta.json'),
+        JSON.stringify({ files: versions, fetchedAt: previousFetch })
+      )
+      expect(realRegistryService.getPricingFetchedAtTx()).toBe(previousFetch)
       await updater.check()
+      const refreshed = realRegistryService.getPricingFetchedAtTx()
+      expect(refreshed).toBeTruthy()
+      expect(refreshed).not.toBe(previousFetch)
 
       snapshotFiles.forEach((filePath, index) => {
         const stats = statSync(filePath)

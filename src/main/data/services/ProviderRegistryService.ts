@@ -34,6 +34,7 @@ import type {
 import type { EndpointType, Modality, ModelCapability } from '@cherrystudio/provider-registry'
 import {
   buildPersistedEndpointConfigs,
+  canInheritZeroPricing,
   configureOpenAIResponsesSummary,
   deriveLegacyReasoningFields,
   ENDPOINT_TYPE,
@@ -70,7 +71,7 @@ import type { EndpointConfig, Provider, ProviderWebsites } from '@shared/data/ty
 import { projectModelParameterSupport } from '@shared/utils/model'
 
 import { getDataService, registerDataService } from './dataServiceRegistry'
-import { resolveRegistryPaths } from './utils/registryDataPaths'
+import { readPricingFetchedAt, resolveRegistryPaths } from './utils/registryDataPaths'
 import { describeRegistryLoadFailure } from './utils/registryLoadFailure'
 
 const logger = loggerService.withContext('DataApi:ProviderRegistryService')
@@ -783,6 +784,7 @@ class ProviderRegistryService {
   private bundledLoader: RegistryLoader | null = null
   private overrideLoader: RegistryLoader | null = null
   private overridePaths: RegistryPaths | null = null
+  private pricingMetadata?: { models: string; providerModels: string; override: boolean; fetchedAt: string | null }
   private retryOverrideAt = 0
   private readonly registryFallbacks = new Map<string, RegistryFallback>()
   private readonly fallbackLogTimes = new Map<RegistryFileName, number>()
@@ -845,7 +847,36 @@ class ProviderRegistryService {
     return override
   }
 
+  /** Reads only the active catalog, without querying the database during model projection. */
+  getPricingFetchedAtTx(): string | null {
+    try {
+      const loader = this.getModelLoader()
+      const models = loader.getModelsVersion()
+      const providerModels = loader.getProviderModelsVersion()
+      const override = loader === this.overrideLoader
+      const cached = this.pricingMetadata
+      if (
+        cached &&
+        cached.models === models &&
+        cached.providerModels === providerModels &&
+        cached.override === override
+      ) {
+        return cached.fetchedAt
+      }
+      const fetchedAt = readPricingFetchedAt(models, providerModels, override)
+      this.pricingMetadata = { models, providerModels, override, fetchedAt }
+      return fetchedAt
+    } catch {
+      return null
+    }
+  }
+
+  invalidatePricingFetchedAtCache(): void {
+    this.pricingMetadata = undefined
+  }
+
   clearCache(): void {
+    this.invalidatePricingFetchedAtCache()
     this.bundledLoader?.invalidate()
     this.overrideLoader?.invalidate()
     this.bundledLoader = null
@@ -1265,9 +1296,19 @@ class ProviderRegistryService {
     }
     const loader = this.getModelLoader()
     const registryOverride = presetProvider ? loader.findOverride(presetProvider.id, modelId) : null
-    const presetModel =
+    let presetModel =
       loader.findModel(registryOverride?.modelId ?? modelId) ??
       (registryOverride ? synthesizePresetFromOverride(registryOverride) : null)
+
+    // A canonical zero price can originate from another provider's free offer.
+    if (
+      !registryOverride?.pricing &&
+      presetModel?.pricing?.input?.perMillionTokens === 0 &&
+      presetModel.pricing.output?.perMillionTokens === 0 &&
+      (!presetProvider || !canInheritZeroPricing(presetProvider.id, modelId, presetModel))
+    ) {
+      presetModel = { ...presetModel, pricing: undefined }
+    }
 
     return {
       presetModel,

@@ -31,9 +31,13 @@ export interface ProviderModelListHeaderSurface {
   hasNoModels: boolean
   searchText: string
   setSearchText: (text: string) => void
+  freeOnly: boolean
+  setFreeOnly: (value: boolean) => void
+  freeModelCount: number
   selectedFilter: ModelListFilter
   setSelectedFilter: (filter: ModelListFilter) => void
   typeCounts: ModelListCapabilityCounts
+  totalFailedModelCount: number
   failedModelCount: number
 }
 
@@ -98,6 +102,8 @@ export function useProviderModelList({ providerId, disabled = false }: UseProvid
   const [translateModelId] = usePreference('feature.translate.model_id')
   const [searchInputText, setSearchInputText] = useState('')
   const searchText = useDeferredValue(searchInputText)
+  const [freeOnly, setFreeOnly] = useState(false)
+  useEffect(() => setFreeOnly(false), [providerId])
   const [selectedFilter, setSelectedFilter] = useState<ModelListFilter>('all')
   const [editingModel, setEditingModel] = useState<Model | null>(null)
   const [optimisticDeletedByModelId, setOptimisticDeletedByModelId] = useState<Record<string, true>>({})
@@ -128,17 +134,18 @@ export function useProviderModelList({ providerId, disabled = false }: UseProvid
       calculateModelListDerivedState({
         models: optimisticModels,
         searchText,
+        freeOnly,
         selectedFilter,
         failedModelIds: fullyFailedModelIds
       }),
-    [fullyFailedModelIds, optimisticModels, searchText, selectedFilter]
+    [freeOnly, fullyFailedModelIds, optimisticModels, searchText, selectedFilter]
   )
 
   useEffect(() => {
-    if (selectedFilter === 'failed' && derivedState.failedModelCount === 0) {
+    if (selectedFilter === 'failed' && derivedState.totalFailedModelCount === 0) {
       setSelectedFilter('all')
     }
-  }, [derivedState.failedModelCount, selectedFilter])
+  }, [derivedState.totalFailedModelCount, selectedFilter])
 
   useEffect(() => {
     const validModelIds = new Set(models.map((model) => model.id))
@@ -292,8 +299,12 @@ export function useProviderModelList({ providerId, disabled = false }: UseProvid
     searchText: searchInputText,
     setSearchText: setSearchInputText,
     selectedFilter,
+    freeOnly,
+    setFreeOnly,
+    freeModelCount: derivedState.freeModelCount,
     setSelectedFilter,
     typeCounts: derivedState.capabilityModelCounts,
+    totalFailedModelCount: derivedState.totalFailedModelCount,
     failedModelCount: derivedState.failedModelCount
   }
 

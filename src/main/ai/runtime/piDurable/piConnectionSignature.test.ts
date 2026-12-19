@@ -96,6 +96,15 @@ beforeEach(() => {
 
 describe('capturePiConnectionSnapshot', () => {
   // AC6: the result check is part of the connection, so a session that becomes a run session rebuilds.
+  it('keeps a warm connection when only the catalog fetch time changes', async () => {
+    const id = 'provider::model'
+    mocks.getModel.mockReturnValueOnce({ id, pricingFetchedAt: '2026-12-18T00:00:00.000Z' })
+    const before = await capturePiConnectionSnapshot('session-1', agent.id, id)
+    mocks.getModel.mockReturnValueOnce({ id, pricingFetchedAt: '2026-12-18T06:00:00.000Z' })
+    const after = await capturePiConnectionSnapshot('session-1', agent.id, id)
+    expect(after.signature).toBe(before.signature)
+  })
+
   it('reports and signs whether the session is a task run session', async () => {
     const conversation = await capturePiConnectionSnapshot('session-1', agent.id, 'provider::model')
     mocks.isRunSession.mockReturnValue(true)
