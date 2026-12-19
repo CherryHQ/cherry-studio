@@ -3,7 +3,7 @@ import type { FileHandle } from 'node:fs/promises'
 import fs from 'node:fs/promises'
 import path from 'node:path'
 
-import { Document, isAlias, isMap, isScalar, isSeq, parseDocument, type YAMLError } from 'yaml'
+import { Document, isAlias, isMap, isPair, isScalar, isSeq, parseDocument, type Pair, type YAMLError } from 'yaml'
 
 import { atomicWriteFile } from '@main/utils/file'
 import { CLI_CONFIG_FILE_SPECS } from '@shared/cliConfig'
@@ -577,8 +577,8 @@ function hasExternalYamlAliasReference(roots: readonly unknown[], index: YamlAnc
   )
 }
 
-/** Resolves a YAML node (following aliases) to its scalar value or the node itself. */
-function resolveYamlNodeValue(node: unknown, index: YamlAnchorIndex): unknown {
+/** Follows aliases to the exact node each alias resolves to under the index. */
+function resolveYamlNode(node: unknown, index: YamlAnchorIndex): unknown {
   let current = node
   const seen = new Set<string>()
   while (isAlias(current)) {
@@ -590,7 +590,54 @@ function resolveYamlNodeValue(node: unknown, index: YamlAnchorIndex): unknown {
     if (target === undefined) return current
     current = target
   }
-  return isScalar(current) ? current.value : current
+  return current
+}
+
+/** Resolves a YAML node (following aliases) to its scalar value or the node itself. */
+function resolveYamlNodeValue(node: unknown, index: YamlAnchorIndex): unknown {
+  const resolved = resolveYamlNode(node, index)
+  return isScalar(resolved) ? resolved.value : resolved
+}
+
+/**
+ * Finds the effective entry for a key, resolving alias keys the way DSH's
+ * `toJS()` does. YAMLMap's string-keyed lookups only match plain scalar keys,
+ * so an alias key (`*k : value`) is invisible to them and a plain-keyed
+ * `set`/`setIn` would append a shadowing duplicate instead of seeing the
+ * existing entry. When several entries resolve to the key, the last one is
+ * the one `toJS()` exposes.
+ */
+function findYamlMapPair(mapNode: unknown, key: string, index: YamlAnchorIndex): Pair | undefined {
+  if (!isMap(mapNode)) return undefined
+  let found: Pair | undefined
+  for (const pair of mapNode.items) {
+    if (isPair(pair) && resolveYamlNodeValue(pair.key, index) === key) found = pair
+  }
+  return found
+}
+
+function removeYamlMapPair(mapNode: unknown, pair: Pair): void {
+  if (!isMap(mapNode)) return
+  const pairIndex = mapNode.items.indexOf(pair)
+  if (pairIndex >= 0) mapNode.items.splice(pairIndex, 1)
+}
+
+/**
+ * Rewrites the pair's own value in place — an existing scalar keeps its node
+ * (and anchor), any other node is replaced — mirroring what YAMLMap.set does
+ * for an existing key without going through a string-keyed lookup that
+ * cannot see an alias key.
+ */
+function setYamlMapPairValue(document: Document, pair: Pair, value: string | number): void {
+  if (isScalar(pair.value)) pair.value.value = value
+  else pair.value = document.createNode(value)
+}
+
+/** The credentials document's `version` value, following an alias key or value if present. */
+function getCredentialsVersion(document: Document): unknown {
+  const index = buildYamlAnchorIndex(document.contents)
+  const pair = findYamlMapPair(document.contents, 'version', index)
+  return pair ? resolveYamlNodeValue(pair.value, index) : undefined
 }
 
 /**
@@ -599,73 +646,99 @@ function resolveYamlNodeValue(node: unknown, index: YamlAnchorIndex): unknown {
  * managed top-level keys Cherry used to write there, and nests any other valid
  * top-level string entry under `refs:`. A usable nested string wins on conflict,
  * a null/empty nested entry is replaced by the top-level value unless an alias
- * outside that entry references its anchor (`setIn` mutates an anchored scalar
- * in place and would rewrite every such alias), and any other nested value (or
- * a top-level entry still anchored for an outside alias) is left untouched, as
+ * outside that entry references its anchor (rewriting an anchored scalar in
+ * place would rewrite every such alias), and any other nested value (or a
+ * top-level entry still anchored for an outside alias) is left untouched, as
  * is any document whose root map or `refs` section itself anchors an outside
- * alias. Returns whether the document was mutated.
+ * alias. Keys are resolved through aliases (`findYamlMapPair`), so an
+ * alias-keyed `refs` entry is seen — and updated in place — instead of being
+ * shadowed by a duplicate plain entry. Passes repeat until stable so an
+ * anchor-holder entry that precedes the alias-keyed entry referencing it
+ * does not survive just because its alias was discarded later in the pass.
+ * Returns whether the document was mutated.
  */
 function healVersionedCredentialsDocument(document: Document): boolean {
   let mutated = false
   const anchorIndex = buildYamlAnchorIndex(document.contents)
   // Mutating an anchored root map would rewrite every alias referencing it.
   if (isReferencedYamlAnchor(document.contents, anchorIndex)) return false
-  const refsNode = document.getIn(['refs'], true)
-  let refsUnrepairable = false
-  if (!isMap(refsNode)) {
-    if (refsNode == null || (isScalar(refsNode) && refsNode.value == null)) {
-      // Absent or null `refs` is valid to DSH; create it lazily only when nesting,
-      // unless the null node is an anchor other entries still reference.
-      refsUnrepairable = hasExternalYamlAliasReference([refsNode], anchorIndex)
-    } else if (isScalar(refsNode) && !hasExternalYamlAliasReference([refsNode], anchorIndex)) {
-      // A scalar holds no structured user data, so resetting it cannot discard any.
-      document.setIn(['refs'], document.createNode({}))
-      mutated = true
-    } else {
-      // A sequence, collection, or referenced anchor could hold user data.
-      refsUnrepairable = true
-    }
-  }
   if (!isMap(document.contents)) return mutated
-  for (const pair of [...document.contents.items]) {
-    const rawKey = (pair.key as { value?: unknown })?.value
-    const key = typeof rawKey === 'string' ? rawKey : String(pair.key)
-    if (key === 'version' || key === 'refs' || key === 'records') continue
-    // Rebuild per entry so aliases discarded with an earlier entry stop counting.
-    const index = buildYamlAnchorIndex(document.contents)
-    const externallyAnchored = hasExternalYamlAliasReference([pair.key, pair.value], index)
-    if (MANAGED_CREDENTIAL_REF_RE.test(key)) {
-      if (!externallyAnchored) {
-        document.delete(key)
+  let passMutated = true
+  while (passMutated) {
+    passMutated = false
+    const passIndex = buildYamlAnchorIndex(document.contents)
+    const refsPair = findYamlMapPair(document.contents, 'refs', passIndex)
+    const refsRaw = refsPair?.value
+    const refsNode = refsPair ? resolveYamlNode(refsRaw, passIndex) : undefined
+    let refsUnrepairable = false
+    if (!isMap(refsNode)) {
+      if (refsPair === undefined || refsNode == null || (isScalar(refsNode) && refsNode.value == null)) {
+        // Absent or null `refs` is valid to DSH; create it lazily only when nesting,
+        // unless the null node is an anchor other entries still reference.
+        refsUnrepairable = hasExternalYamlAliasReference([refsRaw], passIndex)
+      } else if (isScalar(refsNode) && !hasExternalYamlAliasReference([refsRaw], passIndex)) {
+        // A scalar holds no structured user data, so resetting it cannot discard any.
+        if (refsPair) refsPair.value = document.createNode({})
         mutated = true
+        passMutated = true
+      } else {
+        // A sequence, collection, or referenced anchor could hold user data.
+        refsUnrepairable = true
       }
-      continue
     }
-    if (refsUnrepairable) continue
-    const value = resolveYamlNodeValue(pair.value, index)
-    if (typeof value !== 'string' || value.length === 0 || !CREDENTIAL_REF_RE.test(key)) continue
-    const refsNow = document.getIn(['refs'], true)
-    const nestedRaw = isMap(refsNow) ? refsNow.get(key, true) : undefined
-    const hasNested = nestedRaw !== undefined
-    const nestedValue = hasNested ? resolveYamlNodeValue(nestedRaw, index) : undefined
-    const nestedUsable = typeof nestedValue === 'string' && nestedValue.length > 0
-    const nestedEmpty = hasNested && (nestedValue == null || nestedValue === '')
-    // A non-string, non-empty nested entry is user data; preserve both entries.
-    if (hasNested && !nestedUsable && !nestedEmpty) continue
-    // `setIn` mutates an existing anchored scalar in place, so replacing an
-    // anchored null/empty nested entry would rewrite every outside alias referencing
-    // it (e.g. a grant record payload) to the top-level value. Preserve both.
-    if (nestedEmpty && hasExternalYamlAliasReference([nestedRaw], index)) continue
-    // The nested entry may alias this very anchor; deleting it would break the alias.
-    if (nestedUsable && externallyAnchored) continue
-    // `setIn` mutates an anchored `refs` map in place, rewriting aliases to the section itself.
-    if (!nestedUsable && isReferencedYamlAnchor(refsNow, index)) continue
-    if (!isMap(refsNow)) document.setIn(['refs'], document.createNode({}))
-    if (!nestedUsable) document.setIn(['refs', key], value)
-    if (!externallyAnchored) document.delete(key)
-    mutated = true
-    // Anything else (non-strings, empty values, invalid names) cannot live in
-    // `refs:` either; leave it for DSH to report rather than destroying data.
+    for (const pair of [...document.contents.items]) {
+      // Rebuild per entry so aliases discarded with an earlier entry stop counting.
+      const index = buildYamlAnchorIndex(document.contents)
+      const key = resolveYamlNodeValue(pair.key, index)
+      if (typeof key !== 'string') continue
+      if (key === 'version' || key === 'refs' || key === 'records') continue
+      const externallyAnchored = hasExternalYamlAliasReference([pair.key, pair.value], index)
+      if (MANAGED_CREDENTIAL_REF_RE.test(key)) {
+        if (!externallyAnchored) {
+          removeYamlMapPair(document.contents, pair)
+          mutated = true
+          passMutated = true
+        }
+        continue
+      }
+      if (refsUnrepairable) continue
+      const value = resolveYamlNodeValue(pair.value, index)
+      if (typeof value !== 'string' || value.length === 0 || !CREDENTIAL_REF_RE.test(key)) continue
+      const refsNowPair = findYamlMapPair(document.contents, 'refs', index)
+      const refsNow = refsNowPair ? resolveYamlNode(refsNowPair.value, index) : undefined
+      const nestedPair = isMap(refsNow) ? findYamlMapPair(refsNow, key, index) : undefined
+      const nestedRaw = nestedPair?.value
+      const hasNested = nestedPair !== undefined
+      const nestedValue = hasNested ? resolveYamlNodeValue(nestedRaw, index) : undefined
+      const nestedUsable = typeof nestedValue === 'string' && nestedValue.length > 0
+      const nestedEmpty = hasNested && (nestedValue == null || nestedValue === '')
+      // A non-string, non-empty nested entry is user data; preserve both entries.
+      if (hasNested && !nestedUsable && !nestedEmpty) continue
+      // Rewriting an existing anchored scalar in place would rewrite every
+      // outside alias referencing it (e.g. a grant record payload) to the
+      // top-level value. Preserve both.
+      if (nestedEmpty && hasExternalYamlAliasReference([nestedRaw], index)) continue
+      // The nested entry may alias this very anchor; deleting it would break the alias.
+      if (nestedUsable && externallyAnchored) continue
+      // Adding to an anchored `refs` map in place rewrites aliases to the section itself.
+      if (!nestedUsable && isReferencedYamlAnchor(refsNow, index)) continue
+      let refsMap = isMap(refsNow) ? refsNow : undefined
+      if (!refsMap) {
+        const created = document.createNode({})
+        if (refsNowPair) refsNowPair.value = created
+        else document.contents.set('refs', created)
+        refsMap = created
+      }
+      if (!nestedUsable) {
+        if (nestedPair) setYamlMapPairValue(document, nestedPair, value)
+        else refsMap.set(key, value)
+      }
+      if (!externallyAnchored) removeYamlMapPair(document.contents, pair)
+      mutated = true
+      passMutated = true
+      // Anything else (non-strings, empty values, invalid names) cannot live in
+      // `refs:` either; leave it for DSH to report rather than destroying data.
+    }
   }
   return mutated
 }
@@ -684,65 +757,76 @@ function renderCredentials(snapshot: FileSnapshot, credentialRef: string, creden
   // DSH 0.1.1 nests entries under `version: 1` + `refs:` and rejects unknown
   // top-level keys. Any other document stays flat: pre-0.1.1 builds read it,
   // and 0.1.1 migrates it itself.
-  if (document.get('version') === 1) {
+  if (getCredentialsVersion(document) === 1) {
     healVersionedCredentialsDocument(document)
-    const refsAfter = document.getIn(['refs'], true)
-    if (refsAfter == null || (isScalar(refsAfter) && refsAfter.value == null)) {
+    let anchorIndex = buildYamlAnchorIndex(document.contents)
+    let refsPair = findYamlMapPair(document.contents, 'refs', anchorIndex)
+    let refs = refsPair ? resolveYamlNode(refsPair.value, anchorIndex) : undefined
+    if (refsPair === undefined || refs == null || (isScalar(refs) && refs.value == null)) {
       // Replacing a referenced anchored null would leave its aliases unresolved.
-      const anchorIndex = buildYamlAnchorIndex(document.contents)
-      if (!hasExternalYamlAliasReference([refsAfter], anchorIndex)) document.set('refs', document.createNode({}))
+      if (!hasExternalYamlAliasReference([refsPair?.value], anchorIndex)) {
+        const created = document.createNode({})
+        if (refsPair) refsPair.value = created
+        else document.set('refs', created)
+        refs = created
+      }
     }
-    const refs = document.getIn(['refs'], true)
     if (!isMap(refs)) {
       throw new Error(`DeepSeek Harness ${path.basename(snapshot.path)} refs must contain a YAML mapping`)
     }
-    const anchorIndex = buildYamlAnchorIndex(document.contents)
-    const existing = refs.get(credentialRef, true)
-    const existingValue = existing === undefined ? undefined : resolveYamlNodeValue(existing, anchorIndex)
+    anchorIndex = buildYamlAnchorIndex(document.contents)
+    refsPair = findYamlMapPair(document.contents, 'refs', anchorIndex)
+    if (refsPair) refs = resolveYamlNode(refsPair.value, anchorIndex)
+    if (!isMap(refs)) {
+      throw new Error(`DeepSeek Harness ${path.basename(snapshot.path)} refs must contain a YAML mapping`)
+    }
+    const existingPair = findYamlMapPair(refs, credentialRef, anchorIndex)
+    const existing = existingPair?.value
+    const existingValue = existingPair ? resolveYamlNodeValue(existing, anchorIndex) : undefined
     if (existingValue !== credentialValue && isReferencedYamlAnchor(document.contents, anchorIndex)) {
       throw new Error(
         `DeepSeek Harness ${path.basename(snapshot.path)} document is anchored and referenced elsewhere; refusing to overwrite it`
       )
     }
-    // `setIn` mutates an anchored `refs` map in place, rewriting aliases to the section itself.
+    // Writing into an anchored `refs` map in place rewrites aliases to the section itself.
     if (existingValue !== credentialValue && isReferencedYamlAnchor(refs, anchorIndex)) {
       throw new Error(
         `DeepSeek Harness ${path.basename(snapshot.path)} refs section is anchored and referenced elsewhere; refusing to overwrite it`
       )
     }
-    if (existing !== undefined) {
-      // `setIn` mutates an existing anchored scalar in place; overwriting an
-      // entry another alias references would rewrite that alias to the new
-      // secret. Refuse instead of silently corrupting the referencing entry.
+    if (existingPair) {
+      // Rewriting an existing anchored scalar in place would rewrite every
+      // alias to the new secret. Refuse instead of silently corrupting the
+      // referencing entry.
       if (hasExternalYamlAliasReference([existing], anchorIndex) && existingValue !== credentialValue) {
         throw new Error(
           `DeepSeek Harness ${path.basename(snapshot.path)} refs entry ${credentialRef} is anchored and referenced elsewhere; refusing to overwrite it`
         )
       }
-      if (existingValue !== credentialValue) document.setIn(['refs', credentialRef], credentialValue)
+      if (existingValue !== credentialValue) setYamlMapPairValue(document, existingPair, credentialValue)
     } else {
-      document.setIn(['refs', credentialRef], credentialValue)
+      refs.set(credentialRef, credentialValue)
     }
   } else {
     const anchorIndex = buildYamlAnchorIndex(document.contents)
-    const existing = document.getIn([credentialRef], true)
-    const existingValue = existing === undefined ? undefined : resolveYamlNodeValue(existing, anchorIndex)
+    const existingPair = findYamlMapPair(document.contents, credentialRef, anchorIndex)
+    const existing = existingPair?.value
+    const existingValue = existingPair ? resolveYamlNodeValue(existing, anchorIndex) : undefined
     if (existingValue !== credentialValue && isReferencedYamlAnchor(document.contents, anchorIndex)) {
       throw new Error(
         `DeepSeek Harness ${path.basename(snapshot.path)} document is anchored and referenced elsewhere; refusing to overwrite it`
       )
     }
-    // `setIn` mutates an anchored scalar in place, rewriting every alias to the new secret.
-    if (
-      existing !== undefined &&
-      hasExternalYamlAliasReference([existing], anchorIndex) &&
-      existingValue !== credentialValue
-    ) {
+    // Rewriting an anchored scalar in place rewrites every alias to the new secret.
+    if (existingPair && hasExternalYamlAliasReference([existing], anchorIndex) && existingValue !== credentialValue) {
       throw new Error(
         `DeepSeek Harness ${path.basename(snapshot.path)} entry ${credentialRef} is anchored and referenced elsewhere; refusing to overwrite it`
       )
     }
-    if (existingValue !== credentialValue) document.setIn([credentialRef], credentialValue)
+    if (existingValue !== credentialValue) {
+      if (existingPair) setYamlMapPairValue(document, existingPair, credentialValue)
+      else document.set(credentialRef, credentialValue)
+    }
   }
   return document.toString()
 }
@@ -761,7 +845,7 @@ export async function healDeepSeekHarnessCredentials(configDir: AbsoluteFilePath
     const snapshot = await readSnapshot(credentialsPath)
     if (snapshot.content === undefined) return false
     const document = parseMappingDocument(snapshot)
-    if (document.get('version') !== 1) return false
+    if (getCredentialsVersion(document) !== 1) return false
     if (!healVersionedCredentialsDocument(document)) return false
     await atomicWriteFile(credentialsPath, document.toString(), { mode: FILE_MODE })
     return true
