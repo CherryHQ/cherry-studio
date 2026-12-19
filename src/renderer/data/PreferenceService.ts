@@ -78,9 +78,9 @@ export class PreferenceService {
       const write = this.writes.get(key)
       if (write) {
         // Both sender echoes and external pushes confirm the rollback value.
-        // A newer unsent snapshot stays visible until its own IPC settles.
+        // Keep the latest local snapshot visible until all writes for this key settle.
         write.originalValue = value
-        if (write.pending) return
+        return
       }
       this.publish(key, value)
     })
@@ -129,7 +129,10 @@ export class PreferenceService {
     try {
       // Fetch from main process if not cached
       const value = await window.api.preference.get(key)
-      if (this.isCached(key)) return this.cache[key]
+      if (this.isCached(key)) {
+        if (!this.subscribedKeys.has(key)) await this.subscribeToKeyInternal([key])
+        return this.cache[key]
+      }
       this.cache[key] = value
 
       // since not cached, notify change listeners to receive the value
@@ -209,7 +212,9 @@ export class PreferenceService {
       if (this.writes.get(key) !== write) return
       if (!write.pending) {
         this.writes.delete(key)
-        if (failed) this.publish(key, write.originalValue)
+        if (failed || this.pushVersions.get(key) !== version) {
+          this.publish(key, write.originalValue)
+        }
         return
       }
       completion = write.pending.completion

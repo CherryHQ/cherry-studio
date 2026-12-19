@@ -263,7 +263,7 @@ describe('DictationService recording lifecycle', () => {
     }
   )
 
-  it.each(['', undefined])('blocks Off after a push and optimistic rollback to %s', async (oldValue) => {
+  it.each(['', undefined])('blocks Off after a push and failed optimistic write from %s', async (oldValue) => {
     const real = await vi.importActual<typeof PreferenceServiceModule>('@renderer/data/PreferenceService')
     const previousApi = window.api
     const key = 'feature.voice.recognition.model_id' as const
@@ -300,7 +300,7 @@ describe('DictationService recording lifecycle', () => {
       push(key, 'off')
       write.reject(new Error('write failed'))
       await failedWrite
-      expect(preferences.getCachedValue(key)).toBe(oldValue)
+      expect(preferences.getCachedValue(key)).toBe('off')
       const run = h.service.startScoped()
       await vi.waitFor(() => expect(fresh).toHaveBeenCalledOnce())
       read.resolve('off')

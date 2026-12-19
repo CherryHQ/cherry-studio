@@ -125,6 +125,20 @@ describe('renderer PreferenceService keyed subscription batching', () => {
     expect(subscribe).toHaveBeenLastCalledWith(['app.language'])
   })
 
+  it('subscribes when an optimistic write fills the cache during a cold read', async () => {
+    const service = await createService()
+    const request = Promise.withResolvers<void>()
+    set.mockReturnValueOnce(request.promise)
+    get.mockResolvedValueOnce('en-US')
+    const read = service.get('app.language')
+    const write = service.set('app.language', 'zh-CN')
+
+    await expect(read).resolves.toBe('zh-CN')
+    expect(subscribe).toHaveBeenCalledExactlyOnceWith(['app.language'])
+    request.resolve()
+    await write
+  })
+
   it('get() on a cached-but-unsubscribed key heals the subscription exactly once', async () => {
     subscribe.mockRejectedValueOnce(new Error('ipc down'))
     const service = await createService()
@@ -227,6 +241,40 @@ describe('renderer PreferenceService write consistency', () => {
     expect(service.getPendingOptimisticUpdates()).toEqual([])
   })
 
+  it.each(['edit again', 'fail'])('keeps a promoted selection through an external push: %s', async (outcome) => {
+    const key = 'agent.session.show'
+    const initial = { agentAvatar: true, time: false, project: false, model: false, slots: {} }
+    get.mockResolvedValue(initial)
+    const service = await createService()
+    await service.get(key)
+    const first = Promise.withResolvers<void>()
+    const second = Promise.withResolvers<void>()
+    set.mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise)
+    const time = service.set(key, (prev) => ({ ...prev, time: true }))
+    const project = service.set(key, (prev) => ({ ...prev, project: true }))
+    first.resolve()
+    await time
+
+    const promoted = { ...initial, time: true, project: true }
+    expect(set).toHaveBeenNthCalledWith(2, key, promoted)
+    emitChanged?.(key, initial)
+    expect.soft(service.getCachedValue(key)).toEqual(promoted)
+    if (outcome === 'fail') {
+      second.reject(new Error('save failed'))
+      await expect(project).rejects.toThrow('save failed')
+      expect(service.getCachedValue(key)).toEqual(initial)
+      return
+    }
+
+    const model = service.set(key, (prev) => ({ ...prev, model: true }))
+    const expected = { ...promoted, model: true }
+    expect.soft(service.getCachedValue(key)).toEqual(expected)
+    second.resolve()
+    await Promise.all([project, model])
+    expect(set).toHaveBeenLastCalledWith(key, expected)
+    expect(service.getCachedValue(key)).toEqual(expected)
+  })
+
   const key = 'app.spell_check.languages'
   it.each([
     { headFails: true, tailFails: false, external: false, final: 'de' },
@@ -277,7 +325,8 @@ describe('renderer PreferenceService write consistency', () => {
     ipc.mockReturnValueOnce(request.promise)
     const write = batch ? service.setMultiple({ [key]: ['fr'] }) : service.set(key, ['fr'])
     emitChanged?.(key, ['ja'])
-    expect(listener).toHaveLastReturnedWith(['ja'])
+    expect(service.getCachedValue(key)).toEqual(batch ? ['ja'] : ['fr'])
+    expect(listener).toHaveLastReturnedWith(batch ? ['ja'] : ['fr'])
     if (outcome === 'success') {
       request.resolve()
       await write
@@ -286,6 +335,7 @@ describe('renderer PreferenceService write consistency', () => {
       await expect(write).rejects.toThrow('failed')
     }
     expect(service.getCachedValue(key)).toEqual(['ja'])
+    expect(listener).toHaveLastReturnedWith(['ja'])
     expect(listener).toHaveBeenCalledTimes(2)
   })
 
@@ -487,6 +537,13 @@ describe('subscription alignment and admission truth', () => {
     expect(await service.ensureFreshSubscription(key)).toEqual({ ok: false })
     expect(service.isCached(key)).toBe(false)
     service.cleanup()
+  })
+
+  it('passes an explicit null to a functional updater in the shared mock', async () => {
+    const mock = createMockPreferenceService({ 'app.language': null })
+    const update = vi.fn(() => 'en-US')
+    await mock.set('app.language', update)
+    expect(update).toHaveBeenCalledExactlyOnceWith(null)
   })
 
   it.each(['real', 'mock'] as const)(

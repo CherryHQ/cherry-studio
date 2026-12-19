@@ -138,10 +138,12 @@ export const createMockPreferenceService = (
     }),
 
     set: vi.fn(async (key: string, action: any) => {
-      const value =
-        typeof action === 'function'
-          ? action(state.get(key) ?? mockPreferenceDefaults[key] ?? getDefaultValue(key as UnifiedPreferenceKeyType))
-          : action
+      let value = action
+      if (typeof action === 'function') {
+        const cached = state.get(key)
+        const previous = cached !== undefined ? cached : mockPreferenceDefaults[key]
+        value = action(previous !== undefined ? previous : getDefaultValue(key as UnifiedPreferenceKeyType))
+      }
       alignedValues.set(key, value)
       state.set(key, value)
       listeners.get(key)?.forEach((listener) => listener())

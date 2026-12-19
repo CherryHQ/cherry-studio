@@ -76,9 +76,10 @@ as soon as the active write settles, even if the active write failed. All
 callers whose writes were combined share the result of that save.
 
 Main broadcasts to the sender and other subscribed windows. Each broadcast
-updates the rollback value. A pending snapshot stays visible through these
-broadcasts. If the final write fails, the renderer restores the last confirmed
-value or clears the entry if it had no previous value.
+updates the rollback value. The latest optimistic snapshot, active or pending,
+stays visible until local writes for that key settle. If the final write fails,
+the renderer restores the last confirmed value or clears the entry if it had
+no previous value.
 
 With `{ optimistic: false }`, the renderer waits for Main to confirm persistence
 before changing its cache. Use this when the UI must not present an unconfirmed
