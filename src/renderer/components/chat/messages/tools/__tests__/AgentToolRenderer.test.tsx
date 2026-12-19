@@ -166,12 +166,14 @@ describe('AgentExecutionTimeline', () => {
     'message.tools.activity.handle': 'Handle',
     'message.tools.activity.handling': 'Handling',
     'message.tools.activity.installing': 'Installing',
+    'message.tools.activity.modify': 'Modify',
     'message.tools.activity.projectDependencies': 'project requirements',
     'message.tools.activity.searching': 'Finding',
     'message.tools.activity.taskId': 'Task {{id}}',
     'message.tools.activity.taskList': 'task list',
     'message.tools.activity.view': 'View',
     'message.tools.activity.viewing': 'Viewing',
+    'message.tools.activity.write': 'Write',
     'message.tools.error': 'Error',
     'message.tools.sections.command': 'Command',
     'message.tools.sections.output': 'Output',
@@ -417,6 +419,31 @@ describe('AgentExecutionTimeline', () => {
   })
 
   describe('completed tool rendering', () => {
+    it.each([
+      ['Read', 'View'],
+      ['Edit', 'Modify'],
+      ['Write', 'Write']
+    ])('gives the completed %s path only the space left after its label', async (name, label) => {
+      const openArtifactFile = vi.fn()
+      mockMessageListActions.mockReturnValue({ openArtifactFile })
+      const path = `/workspace/${'long-directory-name/'.repeat(8)}settings.ts`
+      const toolResponse = createToolResponse({
+        tool: { name, type: 'provider' },
+        status: 'done',
+        arguments: { file_path: path, content: 'after', old_string: 'before', new_string: 'after' },
+        response: 'Done'
+      })
+
+      render(<AgentExecutionTimeline view={toolResponse} />)
+
+      expect(screen.getByText(label)).toHaveClass('truncate')
+      const link = screen.getByRole('link', { name: path })
+      // A content-sized flex basis lets the path shrink the action label.
+      expect(link.parentElement).toHaveClass('basis-0', 'min-w-0', 'truncate')
+      await userEvent.setup().click(link)
+      expect(openArtifactFile).toHaveBeenCalledWith(path)
+    })
+
     it.each(['Read', 'Write', 'Edit', 'MultiEdit'])('shows the Windows filename in a completed %s card', (name) => {
       const toolResponse = createToolResponse({
         tool: { id: name, name, description: 'Access a file', type: 'provider' },
