@@ -40,6 +40,17 @@ function getEndpointActionErrorMessage(error: unknown, fallback: string): string
   return fallback
 }
 
+function readPersistedAnthropicHost(result: unknown): string | undefined {
+  if (!result || typeof result !== 'object') {
+    return undefined
+  }
+  if ('endpointConfigs' in result) {
+    const { endpointConfigs } = result as Pick<Provider, 'endpointConfigs'>
+    return trim(endpointConfigs?.[ENDPOINT_TYPE.ANTHROPIC_MESSAGES]?.baseUrl ?? '')
+  }
+  return 'id' in result ? '' : undefined
+}
+
 interface UseProviderEndpointActionsParams {
   provider: Provider | undefined
   primaryEndpoint: string
@@ -49,6 +60,8 @@ interface UseProviderEndpointActionsParams {
   providerAnthropicHost?: string
   anthropicApiHost: string
   setAnthropicApiHost: (value: string) => void
+  syncAnthropicApiHost?: (value: string, expectedRevision?: number) => void
+  getAnthropicApiHostRevision?: () => number
   apiVersion: string
   /** Registry factory-default host for the primary endpoint; '' when none. */
   defaultApiHost: string
@@ -65,6 +78,8 @@ export function useProviderEndpointActions({
   providerAnthropicHost,
   anthropicApiHost,
   setAnthropicApiHost,
+  syncAnthropicApiHost,
+  getAnthropicApiHostRevision,
   apiVersion,
   defaultApiHost,
   patchProvider
@@ -208,46 +223,116 @@ export function useProviderEndpointActions({
   const persistedAnthropicApiHost =
     providerAnthropicHost ?? provider?.endpointConfigs?.[ENDPOINT_TYPE.ANTHROPIC_MESSAGES]?.baseUrl ?? ''
 
+  const lastPersistedAnthropicApiHostRef = useRef(trim(persistedAnthropicApiHost))
+
+  const latestProviderRef = useRef(provider)
+  const anthropicQueueRef = useRef<{ tail: Promise<boolean> | null; sequence: number }>({ tail: null, sequence: 0 })
+
+  useEffect(() => {
+    latestProviderRef.current = provider
+  }, [provider])
+
+  useEffect(() => {
+    anthropicQueueRef.current = { tail: null, sequence: 0 }
+  }, [provider?.id])
+
+  useEffect(() => {
+    lastPersistedAnthropicApiHostRef.current = trim(persistedAnthropicApiHost)
+  }, [provider?.id, persistedAnthropicApiHost])
+
   const commitAnthropicApiHost = useCallback(
     async (explicitNext?: string): Promise<boolean> => {
       if (!provider) {
         return false
       }
 
-      const rawHost = explicitNext !== undefined ? explicitNext : anthropicApiHost
-      const trimmedHost = trim(rawHost)
-      if (!validateApiHost(trimmedHost)) {
-        setAnthropicApiHost(persistedAnthropicApiHost)
-        toast.error(t('settings.provider.api_host_no_valid'))
-        return false
+      const commitRevision = getAnthropicApiHostRevision?.()
+      const trimmedHost = trim(explicitNext ?? anthropicApiHost)
+      const queue = anthropicQueueRef.current
+      const sequence = ++queue.sequence
+      const isCurrentProvider = () =>
+        queue === anthropicQueueRef.current && latestProviderRef.current?.id === provider.id
+      const isCurrentDraft = () =>
+        sequence === queue.sequence &&
+        (commitRevision === undefined || getAnthropicApiHostRevision?.() === commitRevision)
+      const syncDraft = (value: string) => {
+        if (!isCurrentDraft()) {
+          return false
+        }
+        if (syncAnthropicApiHost) {
+          syncAnthropicApiHost(value, commitRevision)
+        } else {
+          setAnthropicApiHost(value)
+        }
+        return true
       }
 
-      try {
-        if (trimmedHost) {
-          const nextEndpointConfigs = {
-            ...provider.endpointConfigs,
-            [ENDPOINT_TYPE.ANTHROPIC_MESSAGES]: {
-              ...provider.endpointConfigs?.[ENDPOINT_TYPE.ANTHROPIC_MESSAGES],
-              baseUrl: trimmedHost
-            }
-          }
-          await patchProvider({ endpointConfigs: nextEndpointConfigs })
-          setAnthropicApiHost(trimmedHost)
-          return true
+      const executeCommit = async () => {
+        if (!isCurrentProvider()) {
+          return false
         }
 
-        const nextConfigs = { ...provider.endpointConfigs }
-        delete nextConfigs[ENDPOINT_TYPE.ANTHROPIC_MESSAGES]
-        await patchProvider({ endpointConfigs: nextConfigs })
-        setAnthropicApiHost('')
-        return true
-      } catch (error) {
-        logger.error('Failed to commit Anthropic API host', { providerId: provider?.id, error })
-        toast.error(getEndpointActionErrorMessage(error, t('settings.provider.save_failed')))
-        return false
+        const previous = lastPersistedAnthropicApiHostRef.current
+        if (!validateApiHost(trimmedHost)) {
+          if (syncDraft(previous)) {
+            toast.error(t('settings.provider.api_host_no_valid'))
+          }
+          return false
+        }
+
+        if (trimmedHost === previous) {
+          syncDraft(trimmedHost)
+          return false
+        }
+
+        const endpoint = ENDPOINT_TYPE.ANTHROPIC_MESSAGES
+        const endpointConfigs = { ...latestProviderRef.current?.endpointConfigs }
+        if (trimmedHost) {
+          endpointConfigs[endpoint] = { ...endpointConfigs[endpoint], baseUrl: trimmedHost }
+        } else {
+          delete endpointConfigs[endpoint]
+        }
+
+        try {
+          const updated = await patchProvider({ endpointConfigs })
+          if (!isCurrentProvider()) {
+            return false
+          }
+          if (updated && typeof updated === 'object' && 'id' in updated && updated.id === provider.id) {
+            latestProviderRef.current = updated as Provider
+          }
+          // Removing an override can restore a preset even when the provider prop doesn't change.
+          const persistedHost = readPersistedAnthropicHost(updated) ?? trimmedHost
+          lastPersistedAnthropicApiHostRef.current = persistedHost
+          syncDraft(persistedHost)
+          return persistedHost !== previous
+        } catch (error) {
+          logger.error('Failed to commit Anthropic API host', { providerId: provider.id, error })
+          toast.error(getEndpointActionErrorMessage(error, t('settings.provider.save_failed')))
+          return false
+        }
+      }
+
+      // Compare each blur against the completed write ahead of it, including a reversal to the original host.
+      const commit = queue.tail ? queue.tail.then(executeCommit, executeCommit) : executeCommit()
+      queue.tail = commit
+      try {
+        return await commit
+      } finally {
+        if (queue.tail === commit) {
+          queue.tail = null
+        }
       }
     },
-    [anthropicApiHost, patchProvider, persistedAnthropicApiHost, provider, setAnthropicApiHost, t]
+    [
+      anthropicApiHost,
+      getAnthropicApiHostRevision,
+      patchProvider,
+      provider,
+      setAnthropicApiHost,
+      syncAnthropicApiHost,
+      t
+    ]
   )
 
   const commitApiVersion = useCallback(async (): Promise<boolean> => {
