@@ -321,10 +321,17 @@ Chat maps the decision to AI SDK approval and checks access at execution.
 A missing or inactive server invalidates a bound handle. A remote Skill uses
 its server ID and Skill URI, independently of the wrapper tool's default.
 
-On interactive turns, enabled tools with Auto Approve run without a card.
+For ordinary external MCP tools, Auto Approve leaves the decision to the
+session. Interactive Default and Accept Edits still ask. Pi Auto can run
+these calls directly. Chat and remote Skills use their source settings.
 Manual tools ask in Default, Accept Edits and Auto. Full Access lifts ordinary
 manual approval. Disabled tools, explicit SDK asks and read-only restrictions
 still apply. Plan blocks external MCP calls whose read-only status is unknown.
+
+Claude Channel turns can run ordinary calls with Auto Approve without a Pi
+headless grant. A background child can still request consent by standalone
+message after the foreground stream ends. With no turn and no responder,
+a stale grant cannot authorize a call.
 
 A pending Pi approval keeps its original call key and thread. Main reads the
 current plan and restrictions on mode changes and after consent. A decision

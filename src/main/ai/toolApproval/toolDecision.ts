@@ -17,18 +17,12 @@ export type ApprovalHostFacts = {
   readonly withinAllowedRoots: boolean
   /** Why the SQLite guard blocks this call, when it does. */
   readonly sqliteGuard?: string
-  /** Rewritten tool arguments supplied by the host, when it rewrote them. */
-  readonly rewrittenArgs?: JsonValue
   /** A summary of the global-install command the host's detector found in the call; absent when it found none. */
   readonly globalInstall?: string
   /** Direct mutation of Cherry-managed tool state; blocked in every mode. */
   readonly miseMutation?: string
-  /** The root session's effective permission mode also governs child installation decisions. */
-  readonly globalInstallPermissionMode?: PermissionMode
   /** The mode these facts were derived under; the gate gathers them again if it changed meanwhile. */
   readonly permissionMode?: PermissionMode
-  /** The host's destructive-command detector flagged the call. */
-  readonly destructive: boolean
   /** The call runs in an OS sandbox the host verified, so it needs no approval outside plan mode. */
   readonly sandboxed?: boolean
   /** A host block enforced before every permission-mode shortcut, such as a mandatory command denial. */
@@ -43,15 +37,9 @@ export type ApprovalHostFacts = {
   readonly delegation?: 'interactive' | 'unattended'
 }
 
-/** What the gate does with one call (D34): run it (perhaps with rewritten arguments), ask a person, or block it. */
 export type ApprovalDecision =
-  | { readonly kind: 'allow'; readonly args?: JsonValue }
-  | {
-      readonly kind: 'ask'
-      readonly presentation: 'stream' | 'message'
-      readonly args?: JsonValue
-      readonly details?: JsonValue
-    }
+  | { readonly kind: 'allow' }
+  | { readonly kind: 'ask'; readonly details?: JsonValue }
   | { readonly kind: 'block'; readonly reason: string }
 
 export const UNATTENDED =
@@ -67,57 +55,44 @@ export function decideMcpApproval(
   access: McpSourceToolAccess,
   mode: PermissionMode | undefined,
   interaction: ToolGuardInteractionState,
-  options: { planning?: boolean; readOnly?: boolean; explicitAsk?: boolean } = {}
+  options: { sessionAllows: boolean; planning?: boolean; readOnly?: boolean; explicitAsk?: boolean }
 ): ApprovalDecision {
   if (!access.enabled) return { kind: 'block', reason: 'This MCP tool is disabled or its server is unavailable.' }
   if ((mode === 'plan' || options.planning) && !options.readOnly) return { kind: 'block', reason: PLAN_BLOCK }
-  if (interaction.currentTurn === 'none') return { kind: 'block', reason: UNATTENDED }
-  if (!options.explicitAsk && mode === 'bypassPermissions') return { kind: 'allow' }
-  if (!options.explicitAsk && access.approval === 'auto') {
-    if (
-      interaction.currentTurn === 'headless' &&
-      interaction.userResponse === 'unavailable' &&
-      mode !== 'auto' &&
-      !interaction.autoApproveHeadlessTools
-    )
-      return { kind: 'block', reason: UNATTENDED }
+  if (interaction.currentTurn === 'none' && interaction.userResponse === 'unavailable')
+    return { kind: 'block', reason: UNATTENDED }
+  // An empty MCP ask list removes a source restriction. The session must still permit the call.
+  if (!options.explicitAsk && (mode === 'bypassPermissions' || (options.sessionAllows && access.approval === 'auto')))
     return { kind: 'allow' }
+  if (interaction.userResponse !== 'unavailable') return { kind: 'ask' }
+  return {
+    kind: 'block',
+    reason: !options.explicitAsk && access.approval === 'prompt' ? MCP_MANUAL_APPROVAL_UNATTENDED_DENIAL : UNATTENDED
   }
-  return interaction.userResponse === 'unavailable'
-    ? { kind: 'block', reason: options.explicitAsk ? UNATTENDED : MCP_MANUAL_APPROVAL_UNATTENDED_DENIAL }
-    : { kind: 'ask', presentation: interaction.userResponse }
 }
 
-/** P7: whether `mode` asks a person for this call; `auto` stops only outside the allowed roots and for destructive shell. */
-function requiresApproval(mode: PermissionMode, tool: string, host: ApprovalHostFacts): boolean {
+function requiresApproval(mode: PermissionMode, host: ApprovalHostFacts): boolean {
   if (host.approvalRequired) return true
   if (host.category === 'meta') return false
-  if (mode === 'auto') {
-    if (tool === 'bash' || tool === 'powershell') return host.destructive
-    if (host.category === 'read' || host.category === 'edit') return !host.withinAllowedRoots
-    return false
-  }
   if (host.category === 'read') return !host.withinAllowedRoots
-  if (mode === 'acceptEdits' && host.category === 'edit') return !host.withinAllowedRoots
-  // `default` and `plan` gate everything else (P13).
-  return true
+  if (host.category === 'edit' && (mode === 'acceptEdits' || mode === 'auto')) return !host.withinAllowedRoots
+  return mode !== 'auto'
 }
 
 /**
  * Disabled tools, protected SQLite and direct mise mutations are blocked in every mode.
  * Ordinary global installs require approval under the root session's mode, with Full Access
  * as the deliberate exception. Plan mode stays read-only. With no responder,
- * only an explicit host grant can lift routine approval within auto-mode limits. Host rewrites apply in every mode.
+ * only an explicit host grant can lift routine approval within auto-mode limits.
  */
 export function decideApproval(
   call: { readonly tool: string },
   host: ApprovalHostFacts,
-  permissionMode: PermissionMode,
+  mode: PermissionMode,
   interaction: ToolGuardInteractionState,
   planning = false
 ): ApprovalDecision {
   const attendance = interaction.userResponse
-  let mode = permissionMode
   if (host.mandatoryBlock) return { kind: 'block', reason: host.mandatoryBlock }
   if (host.disabled) return { kind: 'block', reason: `Tool "${call.tool}" is disabled for this agent.` }
   if (host.sqliteGuard) return { kind: 'block', reason: host.sqliteGuard }
@@ -130,36 +105,36 @@ export function decideApproval(
   if (host.delegation === 'interactive' && mode !== 'auto' && mode !== 'bypassPermissions')
     host = { ...host, approvalRequired: true }
   if (host.miseMutation) return { kind: 'block', reason: `Blocked: ${host.miseMutation}.` }
-  if (host.globalInstall) {
-    host = { ...host, approvalRequired: true }
-    mode = host.globalInstallPermissionMode ?? mode
-  }
+  if (host.globalInstall) host = { ...host, approvalRequired: true }
   if (host.mcp)
     return decideMcpApproval(host.mcp, mode, interaction, {
       planning,
+      sessionAllows:
+        host.autoApproved ||
+        mode === 'auto' ||
+        (interaction.currentTurn === 'headless' && interaction.autoApproveHeadlessTools === true),
       readOnly: host.readOnly,
       explicitAsk: host.approvalRequired
     })
-  const rewritten = host.rewrittenArgs === undefined ? {} : { args: host.rewrittenArgs }
   const autoAllowed = host.autoApproved && !host.approvalRequired
   // Plan mode is read-only whatever the permission mode: what would ask in `default` is blocked too.
   if (
     (mode === 'plan' || planning) &&
-    (host.category === 'edit' || (!autoAllowed && requiresApproval('default', call.tool, host)))
+    (host.category === 'edit' || (!autoAllowed && requiresApproval('default', host)))
   )
     return { kind: 'block', reason: PLAN_BLOCK }
-  if (mode === 'bypassPermissions' && !host.nonBypassable) return { kind: 'allow', ...rewritten }
-  if (autoAllowed || (host.sandboxed && !host.approvalRequired) || !requiresApproval(mode, call.tool, host))
-    return { kind: 'allow', ...rewritten }
+  if (mode === 'bypassPermissions' && !host.nonBypassable) return { kind: 'allow' }
+  if (autoAllowed || (host.sandboxed && !host.approvalRequired) || !requiresApproval(mode, host))
+    return { kind: 'allow' }
   if (attendance === 'unavailable') {
     if (
       interaction.currentTurn === 'headless' &&
       interaction.autoApproveHeadlessTools &&
       (host.category === 'read' || host.category === 'edit') &&
       !host.nonBypassable &&
-      !requiresApproval('auto', call.tool, host)
+      !requiresApproval('auto', host)
     )
-      return { kind: 'allow', ...rewritten }
+      return { kind: 'allow' }
     return {
       kind: 'block',
       reason: host.approvalRequired && (!host.globalInstall || host.nonBypassable) ? UNATTENDED_REQUIRED : UNATTENDED
@@ -167,8 +142,6 @@ export function decideApproval(
   }
   return {
     kind: 'ask',
-    presentation: attendance,
-    ...rewritten,
     ...(host.commandPolicy === undefined ? {} : { details: host.commandPolicy.details })
   }
 }
@@ -222,31 +195,28 @@ export async function authorizeTool(
   if (!initial) return changed()
   const { decision, facts, mode } = initial
   if (decision.kind === 'block') return decision
-  if (decision.kind === 'allow') return { kind: 'granted', args: decision.args }
+  if (decision.kind === 'allow') return { kind: 'granted' }
+  let pendingMode = mode
   let blocked: Extract<ApprovalDecision, { kind: 'block' }> | undefined
   const reevaluate = async () => {
-    const next = (await evaluate(call.args))?.decision ?? changed()
+    const review = await evaluate(call.args)
+    if (review?.decision.kind === 'ask') pendingMode = review.mode
+    const next = review?.decision ?? changed()
     if (next.kind === 'block') blocked = next
     return next
   }
   const answer = await context.ask(decision, mode, reevaluate)
   if (answer.kind === 'denied' || answer.kind === 'unavailable') return answer
-  const args = answer.kind === 'granted' ? (answer.args ?? decision.args ?? call.args) : call.args
+  const args = answer.kind === 'granted' ? (answer.args ?? call.args) : call.args
   if (blocked) return blocked
   if (facts.mcp && JSON.stringify(args) !== original) return changed()
   const current = await evaluate(args)
   if (!current) return changed()
   if (current.decision.kind === 'block') return current.decision
   if (answer.kind === 'recheck') {
-    return current.decision.kind === 'allow'
-      ? { kind: 'granted', args: current.decision.args }
-      : changed(facts.commandPolicy?.changedReason)
+    return current.decision.kind === 'allow' ? { kind: 'granted' } : changed(facts.commandPolicy?.changedReason)
   }
-  if (
-    current.mode !== mode ||
-    current.facts.commandPolicy?.context !== facts.commandPolicy?.context ||
-    (current.decision.args !== undefined && JSON.stringify(current.decision.args) !== JSON.stringify(args))
-  )
+  if (current.mode !== pendingMode || current.facts.commandPolicy?.context !== facts.commandPolicy?.context)
     return changed(facts.commandPolicy?.changedReason)
-  return { kind: 'granted', args: answer.args ?? decision.args }
+  return answer
 }

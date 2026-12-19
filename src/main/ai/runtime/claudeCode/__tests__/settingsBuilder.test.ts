@@ -2794,7 +2794,14 @@ describe('buildClaudeCodeSessionSettings', () => {
           matchedAskRule: undefined
         }
       )
-    await expect(run()).resolves.toMatchObject({ behavior: 'allow' })
+    await expect(hook()).resolves.toContainEqual(
+      expect.objectContaining({ hookSpecificOutput: expect.objectContaining({ permissionDecision: 'ask' }) })
+    )
+    const first = run()
+    await vi.waitFor(() => expect(mocks.approvalRegister).toHaveBeenCalled())
+    mocks.approvalRegister.mock.lastCall![0].resolve({ approved: true })
+    await expect(first).resolves.toMatchObject({ behavior: 'allow' })
+    mocks.approvalRegister.mockClear()
     server.disabledAutoApproveTools = ['lookup']
     await expect(hook()).resolves.toContainEqual(
       expect.objectContaining({ hookSpecificOutput: expect.objectContaining({ permissionDecision: 'ask' }) })
@@ -2874,14 +2881,26 @@ describe('buildClaudeCodeSessionSettings', () => {
       workspace: { type: 'user', path: '/workspace/project' }
     }
 
+    mocks.findByIdOrName.mockReturnValue({ id: 'docs', name: 'docs', isActive: true })
     mocks.createToolPolicySnapshot.mockResolvedValueOnce({
-      resolve: vi.fn((name: string) => (name === 'mcp__docs__lookup' ? { approval: 'prompt' } : undefined)),
+      resolve: vi.fn((name: string) =>
+        name === 'mcp__docs__lookup'
+          ? { id: name, origin: 'mcp', name: 'lookup', sourceId: 'docs', approval: 'prompt' }
+          : undefined
+      ),
       isDisabled: vi.fn(() => false),
       getPermissionMode: vi.fn(() => 'default'),
       update: vi.fn(),
       setPermissionMode: vi.fn()
     })
     const settings = await buildClaudeCodeSessionSettings(session as never, {} as never)
+    const guard = settings.hooks!.PreToolUse![0].hooks.find((hook) => hook.name === 'toolGuardHook')!
+    const result = await guard(
+      { hook_event_name: 'PreToolUse', tool_name: 'mcp__docs__lookup', tool_input: {} } as never,
+      'headless-tool',
+      {} as never
+    )
+    expect(result).not.toHaveProperty('hookSpecificOutput.permissionDecision')
     const options = { signal: new AbortController().signal, toolUseID: 'headless-tool' }
     await expect(settings.canUseTool?.('mcp__docs__lookup', {}, options as never)).resolves.toMatchObject({
       behavior: 'allow'

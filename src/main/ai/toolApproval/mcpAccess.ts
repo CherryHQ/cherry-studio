@@ -51,19 +51,27 @@ export function decideCatalogTool(
   const skill = resolveMcpSkillToolAccess(runtimeName, input)
   if (skill)
     return {
-      ...decideMcpApproval(skill, mode, interaction, { readOnly: true, explicitAsk }),
+      ...decideMcpApproval(skill, mode, interaction, { sessionAllows: true, readOnly: true, explicitAsk }),
       sourceId: skill.sourceId
     }
   if (tool?.origin !== 'mcp' || !tool.sourceId || tool.id !== runtimeName) return undefined
   return {
-    ...decideMcpApproval(readMcpAccess(tool.sourceId, tool.name), mode, interaction, { explicitAsk }),
+    ...decideMcpApproval(readMcpAccess(tool.sourceId, tool.name), mode, interaction, {
+      sessionAllows: interaction.currentTurn === 'headless',
+      explicitAsk
+    }),
     sourceId: tool.sourceId
   }
 }
 
 export function decideChatMcpTool(server: McpServer, tool: { id?: string; name: string }) {
-  return decideMcpApproval(resolveMcpSourceToolAccess(server, tool), 'default', {
-    currentTurn: 'interactive',
-    userResponse: 'stream'
-  })
+  return decideMcpApproval(
+    resolveMcpSourceToolAccess(server, tool),
+    'default',
+    {
+      currentTurn: 'interactive',
+      userResponse: 'stream'
+    },
+    { sessionAllows: true }
+  )
 }

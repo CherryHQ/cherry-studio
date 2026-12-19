@@ -889,6 +889,39 @@ describe('desktop facts and approvals through the shared behavior gate', () => {
       }
     )
 
+    it.each(['default', 'acceptEdits'] as const)('asks for ordinary external MCP access in %s', async (mode) => {
+      const { handler, emitted } = buildGate({ getPermissionMode: () => mode, getExternalMcpAccess })
+      const pending = handler(toolEvent(allowed, {}), extCtx)
+      await flush()
+      expect(emitted).toHaveLength(1)
+      toolApprovalRegistry.dispatch(emitted[0].request.approvalId, { approved: true })
+      await expect(pending).resolves.toBeUndefined()
+    })
+
+    it('accepts the original manual MCP card when the new mode still asks', async () => {
+      let mode: AgentPermissionMode = 'default'
+      const { handler, emitted } = buildGate({ getPermissionMode: () => mode, getExternalMcpAccess })
+      const pending = handler(toolEvent(restricted, {}), extCtx)
+      await flush()
+      mode = 'acceptEdits'
+      expect(await toolApprovalRegistry.reevaluate('s1')).toBe(0)
+      toolApprovalRegistry.dispatch(emitted[0].request.approvalId, { approved: true })
+      await expect(pending).resolves.toBeUndefined()
+      expect(emitted).toHaveLength(1)
+    })
+
+    it('lets a background call ask via a standalone message without a streaming turn', async () => {
+      const { handler, emitted } = buildGate({
+        getInteractionState: () => ({ currentTurn: 'none', userResponse: 'message' }),
+        getExternalMcpAccess
+      })
+      const pending = handler(toolEvent(restricted, {}), extCtx)
+      await flush()
+      expect(emitted.map(({ request }) => request.presentation)).toEqual(['message'])
+      toolApprovalRegistry.dispatch(emitted[0].request.approvalId, { approved: true })
+      await expect(pending).resolves.toBeUndefined()
+    })
+
     it('requires a headless grant before using automatic MCP access in default mode', async () => {
       const { handler } = buildGate({ getInteractionState: unattended, getExternalMcpAccess })
       await expect(handler(toolEvent(allowed, {}), extCtx)).resolves.toMatchObject({ block: true })

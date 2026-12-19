@@ -326,7 +326,7 @@ export class DurableBackend {
     if (this.stopping) throw new Error('Durable backend is closing')
     const previous = this.roots.get(context.id)
     if (previous?.input === input) return previous
-    const desktop = await prepareDurableDesktop(input, (event) => this.roots.get(context.id)?.sink?.event(event), {
+    const desktop = await prepareDurableDesktop(input, {
       contextId: context.id,
       namespace: randomUUID()
     })

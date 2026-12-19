@@ -137,7 +137,7 @@ describe('Pi Durable desktop tools of a user Agent', () => {
       name: 'Session',
       workspace: { type: 'user', workspaceId: workspace.id }
     })
-    const desktop = await prepareDurableDesktop({ sessionId: session.id, agentId: agent.id, modelId: MODEL }, () => {})
+    const desktop = await prepareDurableDesktop({ sessionId: session.id, agentId: agent.id, modelId: MODEL })
     try {
       const dangerousPiName = buildPiMcpToolName(server.id, dangerousWrite)
       const safePiName = buildPiMcpToolName(server.id, safeRead)
@@ -196,7 +196,7 @@ describe('Pi Durable desktop tools of a user Agent', () => {
     const input: AgentRuntimeConnectInput = { sessionId: session.id, agentId: agent.id, modelId: MODEL }
     const reads = ['mcp__cherry_tools__kb_search', 'mcp__cherry_tools__kb_list', 'mcp__cherry_tools__kb_read']
     const manage = 'mcp__cherry_tools__kb_manage'
-    const desktop = await prepareDurableDesktop(input, () => {})
+    const desktop = await prepareDurableDesktop(input)
     try {
       expect(desktop.agentConfig.tools).toMatchObject({
         remove: expect.arrayContaining(reads.map((name) => expect.objectContaining({ name })))
@@ -215,7 +215,7 @@ describe('Pi Durable desktop tools of a user Agent', () => {
       await desktop.close()
     }
 
-    const reopened = await prepareDurableDesktop(input, () => {})
+    const reopened = await prepareDurableDesktop(input)
     try {
       expect(reopened.agentConfig.tools).toEqual({ remove: [] })
       for (const name of reads) {
@@ -236,7 +236,7 @@ describe('Pi Durable desktop tools of a user Agent', () => {
       name: 'Session',
       workspace: { type: 'user', workspaceId: workspace.id }
     })
-    const desktop = await prepareDurableDesktop({ sessionId: session.id, agentId: agent.id, modelId: MODEL }, () => {})
+    const desktop = await prepareDurableDesktop({ sessionId: session.id, agentId: agent.id, modelId: MODEL })
     try {
       const removesRenderUi = {
         remove: expect.arrayContaining([expect.objectContaining({ name: 'mcp__cherry_tools__render_ui' })])
@@ -260,7 +260,7 @@ describe('Pi Durable desktop tools of a user Agent', () => {
       name: 'Session',
       workspace: { type: 'user', workspaceId: workspace.id }
     })
-    const desktop = await prepareDurableDesktop({ sessionId: session.id, agentId: agent.id, modelId: MODEL }, () => {})
+    const desktop = await prepareDurableDesktop({ sessionId: session.id, agentId: agent.id, modelId: MODEL })
     try {
       // A window capture inside the 2000 px edge but above `read`'s 1.5 MiB cap; a byte fitter would shrink it.
       const png = await sharp({
@@ -323,12 +323,10 @@ describe('Pi Durable desktop tools of a user Agent', () => {
     })
     const input: AgentRuntimeConnectInput = { sessionId: session.id, agentId: agent.id, modelId: MODEL }
 
-    await expect(prepareDurableDesktop(input, () => {})).rejects.toThrow(
-      t('agent.session.pi.legacy_tool_policy_unresolved')
-    )
+    await expect(prepareDurableDesktop(input)).rejects.toThrow(t('agent.session.pi.legacy_tool_policy_unresolved'))
 
     agentService.updateAgent(agent.id, { disabledTools: ['legacy-dsh:mcp__cherry-tools__agent_create'] })
-    const desktop = await prepareDurableDesktop(input, () => {})
+    const desktop = await prepareDurableDesktop(input)
     try {
       expect(desktop.agentConfig.tools).toMatchObject({
         remove: expect.arrayContaining([expect.objectContaining({ name: 'mcp__cherry_tools__agent_create' })])
@@ -352,7 +350,7 @@ describe('Pi Durable desktop tools of a user Agent', () => {
       workspace: { type: 'user', workspaceId: workspace.id }
     })
     const input: AgentRuntimeConnectInput = { sessionId: session.id, agentId: agent.id, modelId: MODEL }
-    const desktop = await prepareDurableDesktop(input, () => {})
+    const desktop = await prepareDurableDesktop(input)
     try {
       agentService.updateAgent(agent.id, { disabledTools: ['legacy-dsh:mcp__old-cherry-tools__agent_create'] })
       await expect(desktop.reconcile(input, active)).rejects.toThrow(
@@ -381,7 +379,7 @@ describe('Pi Durable desktop tools of a user Agent', () => {
       name: 'Session',
       workspace: { type: 'user', workspaceId: workspace.id }
     })
-    const desktop = await prepareDurableDesktop({ sessionId: session.id, agentId: agent.id, modelId: MODEL }, () => {})
+    const desktop = await prepareDurableDesktop({ sessionId: session.id, agentId: agent.id, modelId: MODEL })
     const fake = fauxProvider({ tokensPerSecond: 100_000 })
     let systemPrompt = ''
     // The model follows only what its system prompt says: the `await tools.<name>(` calls it names.
@@ -456,7 +454,6 @@ describe('Pi Durable desktop tools of a user Agent', () => {
     })
     const desktop = await prepareDurableDesktop(
       { sessionId: session.id, agentId: agent.id, modelId: MODEL },
-      () => {},
       { contextId: 'ctx-1', namespace: 'ns-1' }
     )
     try {
@@ -518,7 +515,7 @@ describe('Pi Durable desktop tools of a user Agent', () => {
         name: 'Session',
         workspace: { type: 'user', workspaceId: workspace.id }
       })
-      return prepareDurableDesktop({ sessionId: session.id, agentId, modelId: MODEL }, () => {})
+      return prepareDurableDesktop({ sessionId: session.id, agentId, modelId: MODEL })
     }
     const bashOf = (desktop: Awaited<ReturnType<typeof open>>) =>
       desktop.registry

@@ -21,7 +21,7 @@ import { getRawModelId } from '@shared/utils/model'
 import { buildAgentMcpServers, warmAgentMcpToolCatalogs } from '../agentMcpServers'
 import { prepareAgentSessionWorkspaceDirectory } from '../agentSessionWorkspace'
 import { TerminalTools, terminalToolSchemas } from '../terminal/TerminalTools'
-import type { AgentRuntimeConnectInput, AgentRuntimeEvent } from '../types'
+import type { AgentRuntimeConnectInput } from '../types'
 import { createDurableMcp } from './durableMcp'
 import { createDurableMediaExtension, resolvePiDurableMediaPolicy } from './durableMediaExtension'
 import { buildDurablePrompt } from './durablePrompt'
@@ -35,7 +35,6 @@ import { taskRunResultHooks } from './taskRunResultHooks'
 
 export async function prepareDurableDesktop(
   input: AgentRuntimeConnectInput,
-  emit: (event: AgentRuntimeEvent) => void,
   root?: { contextId: string; namespace: string }
 ) {
   const namespace = root?.namespace
@@ -297,7 +296,6 @@ export async function prepareDurableDesktop(
         sessionId: input.sessionId,
         workspacePath: cwd,
         agentDataPath,
-        emit,
         getInteractionState: () =>
           application.get('AgentSessionRuntimeService').getInteractionState(input.sessionId, root?.contextId),
         getPermissionMode: () => permissionMode,

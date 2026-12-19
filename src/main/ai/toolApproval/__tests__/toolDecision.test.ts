@@ -34,7 +34,6 @@ const host = (patch: Partial<ApprovalHostFacts> = {}): ApprovalHostFacts => ({
   approvalRequired: false,
   nonBypassable: false,
   withinAllowedRoots: true,
-  destructive: false,
   ...patch
 })
 const decide = (
@@ -45,16 +44,15 @@ const decide = (
 ) => decideApproval(gateCall(tool), host(facts), mode, attendance, undefined).kind
 
 describe('approval decisions (D34)', () => {
-  it('limits explicit unattended grants to the auto baseline and preserves rewrites', () => {
-    const facts = host({ category: 'edit', rewrittenArgs: { value: 1 } })
+  it('limits explicit unattended grants to the auto baseline', () => {
+    const facts = host({ category: 'edit' })
     const unattended = { currentTurn: 'headless', userResponse: 'unavailable', autoApproveHeadlessTools: true } as const
     const check = (patch: Partial<ApprovalHostFacts>, planning = false) =>
       decideTool(gateCall('write'), { ...facts, ...patch }, 'default', unattended, planning)
-    expect(check({})).toEqual({ kind: 'allow', args: { value: 1 } })
+    expect(check({})).toEqual({ kind: 'allow' })
     for (const attendance of ['message', 'stream'] as const) {
       expect(decideApproval(gateCall('write'), facts, 'default', attendance)).toMatchObject({
-        kind: 'ask',
-        presentation: attendance
+        kind: 'ask'
       })
     }
     expect(check({}, true)).toEqual({ kind: 'block', reason: PLAN_BLOCK })
@@ -65,7 +63,7 @@ describe('approval decisions (D34)', () => {
       { category: 'other' }
     ] as const)
       expect(check(patch).kind).toBe('block')
-    expect(decideTool(gateCall('bash'), host({ destructive: true }), 'auto', unattended).kind).toBe('block')
+    expect(decideTool(gateCall('bash'), host({ approvalRequired: true }), 'auto', unattended).kind).toBe('block')
     expect(decideTool(gateCall('bash'), host({ globalInstall: 'npm' }), 'auto', unattended).kind).toBe('block')
   })
 
@@ -113,28 +111,8 @@ describe('approval decisions (D34)', () => {
                 ? { kind: 'allow' }
                 : attendance === 'unavailable'
                   ? { kind: 'block', reason: UNATTENDED }
-                  : { kind: 'ask', presentation: attendance }
+                  : { kind: 'ask' }
           )
-        }
-      }
-    )
-
-    it.each(['default', 'acceptEdits', 'auto', 'plan', 'bypassPermissions'] as const)(
-      'uses root fact %s over incidental child bypass',
-      (globalInstallPermissionMode) => {
-        for (const attendance of ['stream', 'message', 'unavailable'] as const) {
-          const facts = host({ globalInstall: 'npm i -g x', globalInstallPermissionMode })
-          const result = decideApproval(gateCall(tool), facts, 'bypassPermissions', attendance, undefined)
-          expect(result).toEqual(
-            globalInstallPermissionMode === 'plan'
-              ? { kind: 'block', reason: PLAN_BLOCK }
-              : globalInstallPermissionMode === 'bypassPermissions'
-                ? { kind: 'allow' }
-                : attendance === 'unavailable'
-                  ? { kind: 'block', reason: UNATTENDED }
-                  : { kind: 'ask', presentation: attendance }
-          )
-          expect(facts.approvalRequired).toBe(false)
         }
       }
     )
@@ -148,11 +126,11 @@ describe('approval decisions (D34)', () => {
           'stream',
           undefined
         )
-      ).toEqual({ kind: 'ask', presentation: 'stream' })
+      ).toEqual({ kind: 'ask' })
     })
 
     it('preserves active plans and higher-authority blocks', () => {
-      const facts = host({ globalInstall: 'install', globalInstallPermissionMode: 'bypassPermissions' })
+      const facts = host({ globalInstall: 'install' })
       expect(decideApproval(gateCall(tool), facts, 'bypassPermissions', 'stream', true)).toEqual({
         kind: 'block',
         reason: PLAN_BLOCK
@@ -223,27 +201,14 @@ describe('approval decisions (D34)', () => {
 
   // Catches auto mode running a command the host flagged as destructive, or stopping every shell command (P7).
   it('asks in auto mode only for destructive shell commands', () => {
-    expect(decide('bash', { destructive: true }, 'auto')).toBe('ask')
+    expect(decide('bash', { approvalRequired: true }, 'auto')).toBe('ask')
     expect(decide('bash', {}, 'auto')).toBe('allow')
   })
 
-  // Catches an unattended run waiting forever for a person, and the host rewrite getting lost on an allowed call.
-  it('blocks when nobody can answer and carries the rewritten arguments', () => {
+  it('blocks when nobody can answer', () => {
     expect(decideApproval(gateCall('x'), host(), 'default', 'unavailable', undefined)).toEqual({
       kind: 'block',
       reason: UNATTENDED
-    })
-    expect(
-      decideApproval(
-        gateCall('x'),
-        host({ autoApproved: true, rewrittenArgs: { c: 1 } }),
-        'default',
-        'stream',
-        undefined
-      )
-    ).toEqual({
-      kind: 'allow',
-      args: { c: 1 }
     })
   })
 
@@ -304,7 +269,7 @@ describe('approval decisions (D34)', () => {
     expect(decide('bash', { sandboxed: true }, 'default')).toBe('allow')
     expect(decide('bash', { sandboxed: true }, 'acceptEdits')).toBe('allow')
     expect(decide('bash', { sandboxed: true, approvalRequired: true }, 'default')).toBe('ask')
-    expect(decide('bash', { sandboxed: true, destructive: true, approvalRequired: true }, 'acceptEdits')).toBe('ask')
+    expect(decide('bash', { sandboxed: true, approvalRequired: true }, 'acceptEdits')).toBe('ask')
     expect(decide('bash', { sandboxed: true }, 'plan')).toBe('block')
     expect(decideApproval(gateCall('bash'), host({ sandboxed: true }), 'default', 'stream', true)).toEqual({
       kind: 'block',

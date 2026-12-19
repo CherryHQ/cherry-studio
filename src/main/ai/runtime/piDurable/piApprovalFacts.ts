@@ -155,7 +155,7 @@ export async function readPiApprovalFacts(
     category,
     disabled,
     ...(mcp && { mcp, readOnly: !!skillAccess }),
-    autoApproved: browser === 'allow' || ctx.autoApprovedTools.has(name),
+    autoApproved: !!skillAccess || browser === 'allow' || ctx.autoApprovedTools.has(name),
     approvalRequired: (!skillAccess && ctx.approvalRequiredTools.has(name)) || policyAsk || guard?.effect === 'ask',
     nonBypassable: ctx.nonBypassableApprovalTools.has(name),
     withinAllowedRoots:
@@ -170,9 +170,7 @@ export async function readPiApprovalFacts(
     sqliteGuard: sqlite?.reason,
     globalInstall,
     miseMutation,
-    ...(globalInstall ? { globalInstallPermissionMode: ctx.getPermissionMode() ?? 'default' } : {}),
     permissionMode: mode,
-    destructive: policyAsk,
     ...(!readonlyEventTurn && name === 'bash' && runsInSandbox({ toolName: 'Bash', input, sandboxed: ctx.sandboxed })
       ? { sandboxed: true }
       : {}),

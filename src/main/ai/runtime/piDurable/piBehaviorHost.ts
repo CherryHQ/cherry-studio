@@ -9,6 +9,7 @@ import { modelService } from '@data/services/ModelService'
 import { providerService } from '@data/services/ProviderService'
 import { toolApprovalRegistry, type DispatchDecision } from '@main/ai/toolApproval/ToolApprovalRegistry'
 import { authorizeTool } from '@main/ai/toolApproval/toolDecision'
+import { projectPiCanonicalToolCall } from '@main/utils/builtinToolAdapter'
 import { isPiCompatibleModel } from '@shared/ai/piModelCompatibility'
 import { MODEL_CAPABILITY, type Model } from '@shared/data/types/model'
 import { formatGatewayModelId } from '@shared/utils/apiGateway'
@@ -17,7 +18,7 @@ import { getRawModelId } from '@shared/utils/model'
 import type { AgentRuntimeConnectInput, AgentRuntimeEvent } from '../types'
 import { createPiGatewayModelBinding } from './gatewayModelBinding'
 import { readPiApprovalFacts, type PiApprovalContext } from './piApprovalFacts'
-import { PI_TRANSPORT, projectPiCanonicalToolCall } from './PiMessageMetadata'
+import { PI_TRANSPORT } from './PiMessageMetadata'
 import { matchPiSubagentModel } from './piSubagentModelMatch'
 
 type Binding = Awaited<ReturnType<typeof createPiGatewayModelBinding>>
@@ -222,20 +223,12 @@ export function createPiInteractionPorts(
                 const next = await review()
                 if (next.kind === 'ask') return undefined
                 if (next.kind === 'block') return { approved: false, reevaluated: true, reason: next.reason }
-                return {
-                  approved: true,
-                  reevaluated: true,
-                  ...(next.args !== undefined && { updatedInput: recordSchema.parse(next.args) })
-                }
+                return { approved: true, reevaluated: true }
               }
-              const decision = await ask(
-                call,
-                call.tool,
-                recordSchema.parse(request.args ?? call.args),
-                call.signal,
-                request.details,
-                { modeAtAsk, reevaluate }
-              )
+              const decision = await ask(call, call.tool, recordSchema.parse(call.args), call.signal, request.details, {
+                modeAtAsk,
+                reevaluate
+              })
               if (!decision) return { kind: 'unavailable' }
               if (decision.reevaluated) return { kind: 'recheck' }
               return decision.approved

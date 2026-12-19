@@ -930,7 +930,7 @@ describe('desktop Pi Durable connection', () => {
       const servers = buildAgentMcpServers(...args)
       return { assistant: servers.assistant }
     })
-    const desktop = await prepareDurableDesktop(input, () => {})
+    const desktop = await prepareDurableDesktop(input)
     try {
       const tool = desktop.mcp.extension.tools!.find((tool) => tool.name === 'mcp__assistant__create_agent')!
       const result = await tool.execute(
