@@ -257,6 +257,9 @@ interface MockBrowserWindow extends EventEmitter {
     setZoomFactor: ReturnType<typeof vi.fn>
     on: ReturnType<typeof vi.fn>
     once: ReturnType<typeof vi.fn>
+    off: ReturnType<typeof vi.fn>
+    emit: ReturnType<typeof vi.fn<(event: string, ...args: unknown[]) => boolean>>
+    listenerCount: ReturnType<typeof vi.fn<(event: string) => number>>
     setWindowOpenHandler: ReturnType<typeof vi.fn>
     send: ReturnType<typeof vi.fn>
   }
@@ -284,16 +287,36 @@ function createMockWindow(): MockBrowserWindow {
   win.getMinimumSize = vi.fn(() => [960, 600])
   win.setMinimumSize = vi.fn()
   win.setBounds = vi.fn()
+  // Event-capable webContents: `on`/`once`/`removeListener` record calls (for
+  // mock.calls-based listener capture) and actually register/remove so tests
+  // can deliver native events via `emit` and assert via `listenerCount`.
+  const webContentsEmitter = new EventEmitter()
+  webContentsEmitter.setMaxListeners(0)
+  type WebContentsListener = (...args: any[]) => void
+  const on = vi.fn((event: string, listener: WebContentsListener) => {
+    webContentsEmitter.on(event, listener)
+  })
+  const once = vi.fn((event: string, listener: WebContentsListener) => {
+    webContentsEmitter.once(event, listener)
+  })
+  const removeListener = vi.fn((event: string, listener: WebContentsListener) => {
+    webContentsEmitter.removeListener(event, listener)
+  })
+  const off = vi.fn((event: string, listener: WebContentsListener) => {
+    webContentsEmitter.removeListener(event, listener)
+  })
   win.webContents = {
     id: 1,
     getURL: vi.fn(() => 'https://app.local/index.html'),
     isDestroyed: vi.fn(() => false),
-    removeListener: vi.fn(),
+    removeListener,
     reload: vi.fn(),
     setZoomFactor: vi.fn(),
-    // capture render-process-gone listener for crash-recovery tests
-    on: vi.fn(),
-    once: vi.fn(),
+    on,
+    once,
+    off,
+    emit: vi.fn((event: string, ...args: unknown[]) => webContentsEmitter.emit(event, ...args)),
+    listenerCount: vi.fn((event: string) => webContentsEmitter.listenerCount(event)),
     setWindowOpenHandler: vi.fn(),
     send: vi.fn()
   }
@@ -1934,6 +1957,80 @@ describe('MainWindowService', () => {
       const rebuilt = rebuildAndShow(svc, created)
       rebuilt.emit('ready-to-show')
       expect(rebuilt.show).toHaveBeenCalledTimes(1)
+    })
+
+    it('restores a tray-hidden window on explicit request once mounted, without waiting for painted (#26960)', async () => {
+      platformState.isWin = true
+      const { created } = await bootWith(true)
+      const initial = createMockWindow()
+      windowManagerMock.getWindow.mockReturnValue(initial)
+      created({ window: initial })
+      // Drawable + mounted arrive, but the `painted` signal never does.
+      initial.emit('ready-to-show')
+      svc.reportStartupState('main', 'mounted')
+      expect(initial.show).not.toHaveBeenCalled()
+
+      svc.showMainWindow()
+
+      expect(initial.show).toHaveBeenCalledTimes(1)
+      expect(initial.setOpacity).toHaveBeenCalledWith(1)
+      expect(initial.setSkipTaskbar).toHaveBeenCalledWith(false)
+    })
+
+    it('forces show after an explicit restore timeout when first paint never arrives (#26960)', async ({
+      onTestFinished
+    }) => {
+      vi.useFakeTimers()
+      onTestFinished(() => {
+        vi.useRealTimers()
+      })
+      vi.mocked(dialog.showMessageBox).mockResolvedValue({ response: 1, checkboxChecked: false })
+      vi.mocked(dialog.showMessageBox).mockClear()
+      const { created } = await bootWith(true)
+      const initial = createMockWindow()
+      windowManagerMock.getWindow.mockReturnValue(initial)
+      created({ window: initial })
+      // Slow boot: neither ready-to-show nor mounted/painted has arrived yet.
+      svc.showMainWindow()
+      expect(initial.show).not.toHaveBeenCalled()
+
+      await vi.advanceTimersByTimeAsync(2000)
+
+      expect(initial.show).toHaveBeenCalledTimes(1)
+      // Failure recovery must stay armed after the forced show. Deliver a real
+      // native main-frame failure through the event-capable webContents mock:
+      // removing the production `did-fail-load` registration makes this emit a
+      // no-op, so the dialog assertion below fails.
+      expect(initial.webContents.listenerCount('did-fail-load')).toBe(1)
+      expect(initial.webContents.listenerCount('preload-error')).toBe(1)
+      initial.webContents.emit('did-fail-load', {}, -6, 'ERR_FILE_NOT_FOUND', 'file:///index.html', true)
+      expect(dialog.showMessageBox).toHaveBeenCalledTimes(1)
+      // Exactly one dialog: further native/renderer failure reports are no-ops.
+      initial.webContents.emit('preload-error', {}, '/preload/index.js', new Error('preload failed'))
+      svc.reportStartupState('main', 'failed')
+      expect(dialog.showMessageBox).toHaveBeenCalledTimes(1)
+    })
+
+    it('keeps preload-error recovery armed after an explicit restore timeout (#26960)', async ({ onTestFinished }) => {
+      vi.useFakeTimers()
+      onTestFinished(() => {
+        vi.useRealTimers()
+      })
+      vi.mocked(dialog.showMessageBox).mockResolvedValue({ response: 1, checkboxChecked: false })
+      vi.mocked(dialog.showMessageBox).mockClear()
+      const { created } = await bootWith(true)
+      const initial = createMockWindow()
+      windowManagerMock.getWindow.mockReturnValue(initial)
+      created({ window: initial })
+      svc.showMainWindow()
+      await vi.advanceTimersByTimeAsync(2000)
+      expect(initial.show).toHaveBeenCalledTimes(1)
+
+      // Delivering the native preload failure proves the registration itself
+      // survived the forced show (a renderer `failed` report cannot).
+      expect(initial.webContents.listenerCount('preload-error')).toBe(1)
+      initial.webContents.emit('preload-error', {}, '/preload/index.js', new Error('preload failed'))
+      expect(dialog.showMessageBox).toHaveBeenCalledTimes(1)
     })
   })
 

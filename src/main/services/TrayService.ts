@@ -84,17 +84,30 @@ export class TrayService extends BaseService implements Activatable {
       }
     })
 
-    this.tray.on('click', () => {
+    this.tray.on('click', () => this.handleTrayClick())
+    // Windows users often double-click the tray icon; without this the second
+    // click of a double-click has no handler and restore feels flaky (#26960).
+    this.tray.on('double-click', () => this.handleTrayClick())
+  }
+
+  private handleTrayClick(): void {
+    try {
       const preferenceService = application.get('PreferenceService')
       const quickAssistantEnabled = preferenceService.get('feature.quick_assistant.enabled')
       const clickTrayToShowQuickAssistant = preferenceService.get('feature.quick_assistant.click_tray_to_show')
 
       if (quickAssistantEnabled && clickTrayToShowQuickAssistant) {
+        logger.info('Tray click opening quick assistant')
         application.get('QuickAssistantService').showQuickAssistant()
       } else {
+        logger.info('Tray click restoring main window')
         application.get('MainWindowService').showMainWindow()
       }
-    })
+    } catch (error) {
+      // A tray click must never fail silently (see #26960): the icon is the
+      // only visible UI when launched to tray, so log loudly instead.
+      logger.error('Failed to handle tray click', error as Error)
+    }
   }
 
   onDeactivate(): void {
