@@ -3,7 +3,7 @@
 import MarkdownIt from 'markdown-it'
 import rehypeParse from 'rehype-parse'
 import { unified } from 'unified'
-import { SKIP, visit } from 'unist-util-visit'
+import { CONTINUE, SKIP, visit } from 'unist-util-visit'
 
 import { findTextMatches } from '@renderer/utils/contentSearch'
 import { parseFileLinkTarget } from '@renderer/utils/filePath'
@@ -83,6 +83,7 @@ function htmlBlockSearchText(source: string): string {
       if (node.tagName === 'script' || node.tagName === 'style') return SKIP
       if (node.tagName === 'br') chunks.push('\n')
     }
+    return CONTINUE
   })
   return chunks.join('')
 }
