@@ -802,6 +802,13 @@ export const REGRESSION_CASES = [
     tasks: ['settings', 'daily-1219', 'daily-20261219'],
     phase: 'settings',
     capabilities: []
+  },
+  {
+    id: 'MP-155',
+    title: 'Resolve on-disk file conflicts from the side preview and Notes',
+    tasks: ['agents', 'daily-1219', 'daily-20261219'],
+    phase: 'agentRuntimes',
+    capabilities: []
   }
 ] as const
 

@@ -30,6 +30,7 @@ import { agentRuntimeMessages } from '../scenarios/agentRuntimeMessages'
 import { agentSessionList } from '../scenarios/agentSessionList'
 import { agentStatusPanel } from '../scenarios/agentStatusPanel'
 import { agentTaskPlanProjection } from '../scenarios/agentTaskPlanProjection'
+import { fileEditConflictRecovery } from '../scenarios/fileEditConflictRecovery'
 import { scheduledTasks } from '../scenarios/scheduledTasks'
 import { workspaceLifecycle } from '../scenarios/workspaceLifecycle'
 
@@ -142,4 +143,9 @@ test(...caseDefinition('MP-170'), async ({ app, mainWindow: page }, testInfo) =>
   test.setTimeout(10 * 60_000)
   const { model, providerId } = await ensureAgentModel(app, page)
   await agentMemoryEditor(app, page, testInfo, { model, providerId })
+})
+
+test(...caseDefinition('MP-155'), async ({ app, mainWindow: page }, testInfo) => {
+  test.setTimeout(10 * 60_000)
+  await fileEditConflictRecovery(app, page, testInfo)
 })
