@@ -41,6 +41,25 @@ function isSpentOnce(schedule: JobScheduleSnapshot): boolean {
 
 const logger = loggerService.withContext('JobManager')
 
+function isErrorStructurallyRetryable(err: unknown): boolean {
+  if (typeof err === 'object' && err !== null) {
+    if ('retryable' in err && typeof err.retryable === 'boolean') return err.retryable
+    if ('isRetryable' in err && typeof err.isRetryable === 'boolean') return err.isRetryable
+  }
+  return true
+}
+
+function classifyHandlerErrorRetryable(err: unknown, handler: JobHandler, jobId: string, type: string): boolean {
+  if (handler.isRetryableError) {
+    try {
+      return handler.isRetryableError(err)
+    } catch (classificationError) {
+      logger.warn('Job error classifier failed, falling back to error flags', { jobId, type, classificationError })
+    }
+  }
+  return isErrorStructurallyRetryable(err)
+}
+
 /** Default retry policy used when handler does not declare one. */
 const DEFAULT_RETRY_POLICY: RetryPolicy = {
   maxAttempts: 3,
@@ -1978,7 +1997,7 @@ export class JobManager extends BaseService {
             : {
                 code: isTimeout ? JOB_ERROR_CODES.HANDLER_TIMEOUT : JOB_ERROR_CODES.HANDLER_THREW,
                 message: (err as Error).message || String(err),
-                retryable: true
+                retryable: isTimeout || classifyHandlerErrorRetryable(err, handler, row.id, row.type)
               }
 
         const retryPolicy = handler.defaultRetryPolicy ?? DEFAULT_RETRY_POLICY
