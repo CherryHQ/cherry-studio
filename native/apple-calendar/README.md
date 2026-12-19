@@ -12,8 +12,12 @@ subcommands exist for Main's settings page:
 - `cherry-apple-calendar request-access` shows the system prompt only while access is
   undetermined, then prints the resulting status.
 
-Calendar date parsing and event output are adapted from iMCP under the MIT license; see
-[LICENSE-iMCP.md](./LICENSE-iMCP.md).
+The write tools (`events_create`, `events_update`, `events_delete`) are listed in the preset's
+`disabledAutoApproveTools`, so agents ask before running them. Installed rows keep the list they
+were installed with: a new or renamed write tool needs that list and a seeder for installed rows.
+
+The calendar tools, date parsing and event output are adapted from iMCP under the MIT license;
+see [LICENSE-iMCP.md](./LICENSE-iMCP.md).
 
 ## Build and test
 
