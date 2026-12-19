@@ -21,29 +21,13 @@ vi.mock('@cherrystudio/ui', async (importOriginal) => {
 })
 
 const CNY_OPTIONS = {
-  methods: [{ name: 'Alipay', type: 'alipay', currency: 'CNY', minCredit: 10, unitPrice: 6.78 }],
+  methods: [{ name: 'Online payment', type: 'epay', currency: 'CNY', minCredit: 1, unitPrice: 6.78 }],
   amountOptions: [10, 50]
 }
 
-const CNY_QUOTE = {
-  supported: true,
-  unsupportedReason: null,
-  paymentMethodType: 'alipay',
-  paymentMethodName: 'Alipay',
-  payCurrency: 'CNY',
-  // Deliberately differs from the typed ¥67.80 pay amount so the assertion
-  // proves the dialog renders the server-returned total, not a local recompute.
-  totalCharge: 62.34,
-  creditAmount: 10,
-  conversionRate: 6.78,
-  minCredit: 10,
-  discount: null
-}
-
-function mockTopupRoutes(options: unknown, quote: unknown = CNY_QUOTE) {
+function mockTopupOptions(options: unknown) {
   ipcApiRequestMock.mockImplementation((route: string) => {
     if (route === 'cherryin.get_topup_options') return Promise.resolve(options)
-    if (route === 'cherryin.get_topup_quote') return Promise.resolve(quote)
     return Promise.resolve(undefined)
   })
 }
@@ -58,21 +42,20 @@ describe('CherryInTopupDialog', () => {
     vi.clearAllMocks()
   })
 
-  it('quotes a custom CNY pay amount and confirms to the payment page exactly once', async () => {
-    mockTopupRoutes(CNY_OPTIONS)
+  it('estimates a custom CNY pay amount and confirms to the payment page exactly once', async () => {
+    mockTopupOptions(CNY_OPTIONS)
     const onConfirmTopup = renderDialog()
     const user = userEvent.setup()
 
     const amountInput = await screen.findByTestId('cherryin-topup-amount-input')
     await user.type(amountInput, '67.8')
 
-    expect(await screen.findByTestId('cherryin-topup-total')).toHaveTextContent(/62\.34/)
+    // 67.80 CNY at the published 6.78/credit is exactly 10 whole credits.
+    expect(await screen.findByTestId('cherryin-topup-total')).toHaveTextContent(/67\.80/)
     expect(screen.getByTestId('cherryin-topup-credit')).toHaveTextContent(/\$10\.00/)
-    expect(ipcApiRequestMock).toHaveBeenCalledWith('cherryin.get_topup_quote', {
-      apiHost: 'https://open.cherryin.ai',
-      creditAmount: 10,
-      paymentMethodType: 'alipay'
-    })
+    // The estimate is computed in-app from public prices; no dashboard
+    // quote endpoint is ever called.
+    expect(ipcApiRequestMock).not.toHaveBeenCalledWith('cherryin.get_topup_quote', expect.anything())
 
     const confirm = screen.getByTestId('cherryin-topup-confirm')
     fireEvent.click(confirm)
@@ -80,21 +63,8 @@ describe('CherryInTopupDialog', () => {
     expect(onConfirmTopup).toHaveBeenCalledTimes(1)
   })
 
-  it('blocks amounts below the method minimum before quoting', async () => {
-    mockTopupRoutes(CNY_OPTIONS)
-    renderDialog()
-    const user = userEvent.setup()
-
-    const amountInput = await screen.findByTestId('cherryin-topup-amount-input')
-    await user.type(amountInput, '10')
-
-    expect(await screen.findByRole('alert')).toHaveTextContent(/67\.8|below|低于|最低/)
-    expect(screen.getByTestId('cherryin-topup-confirm')).toBeDisabled()
-    expect(ipcApiRequestMock).not.toHaveBeenCalledWith('cherryin.get_topup_quote', expect.anything())
-  })
-
   it('explains unavailable USD payment and offers the CNY fallback', async () => {
-    mockTopupRoutes(CNY_OPTIONS)
+    mockTopupOptions(CNY_OPTIONS)
     renderDialog()
     const user = userEvent.setup()
 
@@ -108,23 +78,19 @@ describe('CherryInTopupDialog', () => {
   })
 
   it('parses a decimal-comma pay amount instead of multiplying it by 100', async () => {
-    mockTopupRoutes(CNY_OPTIONS)
+    mockTopupOptions(CNY_OPTIONS)
     renderDialog()
     const user = userEvent.setup()
 
     const amountInput = await screen.findByTestId('cherryin-topup-amount-input')
     await user.type(amountInput, '67,80')
 
-    expect(await screen.findByTestId('cherryin-topup-total')).toHaveTextContent(/62\.34/)
-    expect(ipcApiRequestMock).toHaveBeenCalledWith('cherryin.get_topup_quote', {
-      apiHost: 'https://open.cherryin.ai',
-      creditAmount: 10,
-      paymentMethodType: 'alipay'
-    })
+    expect(await screen.findByTestId('cherryin-topup-total')).toHaveTextContent(/67\.80/)
+    expect(screen.getByTestId('cherryin-topup-credit')).toHaveTextContent(/\$10\.00/)
   })
 
   it('visibly rejects an ambiguous amount instead of guessing', async () => {
-    mockTopupRoutes(CNY_OPTIONS)
+    mockTopupOptions(CNY_OPTIONS)
     renderDialog()
     const user = userEvent.setup()
 
@@ -133,34 +99,25 @@ describe('CherryInTopupDialog', () => {
 
     expect(await screen.findByRole('alert')).toHaveTextContent(/valid|有效/)
     expect(screen.getByTestId('cherryin-topup-confirm')).toBeDisabled()
-    expect(ipcApiRequestMock).not.toHaveBeenCalledWith('cherryin.get_topup_quote', expect.anything())
   })
 
-  it('quotes only whole credits that checkout can submit', async () => {
-    mockTopupRoutes(CNY_OPTIONS)
+  it('estimates only whole credits that checkout can submit', async () => {
+    mockTopupOptions(CNY_OPTIONS)
     renderDialog()
     const user = userEvent.setup()
 
     // ¥71.19 at 6.78/credit is 10.5 credits — unpayable at checkout, which
-    // binds an integer amount. The quote must be for 10 whole credits.
+    // binds an integer amount. The estimate covers 10 whole credits
+    // (¥67.80), never more credit than the entered amount pays for.
     const amountInput = await screen.findByTestId('cherryin-topup-amount-input')
     await user.type(amountInput, '71.19')
 
-    expect(await screen.findByTestId('cherryin-topup-total')).toBeInTheDocument()
-    expect(ipcApiRequestMock).toHaveBeenCalledWith('cherryin.get_topup_quote', {
-      apiHost: 'https://open.cherryin.ai',
-      creditAmount: 10,
-      paymentMethodType: 'alipay'
-    })
-    expect(ipcApiRequestMock).not.toHaveBeenCalledWith('cherryin.get_topup_quote', {
-      apiHost: 'https://open.cherryin.ai',
-      creditAmount: 10.5,
-      paymentMethodType: 'alipay'
-    })
+    expect(await screen.findByTestId('cherryin-topup-total')).toHaveTextContent(/67\.80/)
+    expect(screen.getByTestId('cherryin-topup-credit')).toHaveTextContent(/\$10\.00/)
   })
 
-  it('keeps a valid quote when the active currency is reselected', async () => {
-    mockTopupRoutes(CNY_OPTIONS)
+  it('keeps a valid estimate when the active currency is reselected', async () => {
+    mockTopupOptions(CNY_OPTIONS)
     renderDialog()
     const user = userEvent.setup()
 
@@ -173,25 +130,14 @@ describe('CherryInTopupDialog', () => {
     expect(screen.getByTestId('cherryin-topup-confirm')).not.toBeDisabled()
   })
 
-  it('quotes the Stripe channel with its server total in CNY', async () => {
-    mockTopupRoutes(
-      {
-        methods: [
-          { name: 'Alipay', type: 'alipay', currency: 'CNY', minCredit: 10, unitPrice: 6.78 },
-          { name: 'Stripe', type: 'stripe', currency: 'CNY', minCredit: 5, unitPrice: 7 }
-        ],
-        amountOptions: [10]
-      },
-      {
-        ...CNY_QUOTE,
-        paymentMethodType: 'stripe',
-        paymentMethodName: 'Stripe',
-        payCurrency: 'CNY',
-        totalCharge: 66.6,
-        conversionRate: 7,
-        minCredit: 5
-      }
-    )
+  it('estimates the Stripe channel in CNY at its published unit price', async () => {
+    mockTopupOptions({
+      methods: [
+        { name: 'Online payment', type: 'epay', currency: 'CNY', minCredit: 1, unitPrice: 6.78 },
+        { name: 'Stripe', type: 'stripe', currency: 'CNY', minCredit: 1, unitPrice: 7 }
+      ],
+      amountOptions: [10]
+    })
     renderDialog()
     const user = userEvent.setup()
 
@@ -199,16 +145,13 @@ describe('CherryInTopupDialog', () => {
     const amountInput = await screen.findByTestId('cherryin-topup-amount-input')
     await user.type(amountInput, '70')
 
-    expect(await screen.findByTestId('cherryin-topup-total')).toHaveTextContent(/66\.6/)
-    expect(ipcApiRequestMock).toHaveBeenCalledWith('cherryin.get_topup_quote', {
-      apiHost: 'https://open.cherryin.ai',
-      creditAmount: 10,
-      paymentMethodType: 'stripe'
-    })
+    // 70 CNY at the Stripe unit price of 7/credit is 10 credits.
+    expect(await screen.findByTestId('cherryin-topup-total')).toHaveTextContent(/70\.00/)
+    expect(screen.getByTestId('cherryin-topup-credit')).toHaveTextContent(/\$10\.00/)
   })
 
   it('keeps browser checkout reachable when no payment method is recognized', async () => {
-    mockTopupRoutes({ methods: [], amountOptions: [] })
+    mockTopupOptions({ methods: [], amountOptions: [] })
     const onConfirmTopup = renderDialog()
 
     const fallback = await screen.findByTestId('cherryin-topup-fallback')
@@ -218,8 +161,20 @@ describe('CherryInTopupDialog', () => {
   })
 
   it('keeps browser checkout reachable when the unit price is not positive', async () => {
-    mockTopupRoutes({
-      methods: [{ name: 'Alipay', type: 'alipay', currency: 'CNY', minCredit: 10, unitPrice: 0 }],
+    mockTopupOptions({
+      methods: [{ name: 'Online payment', type: 'epay', currency: 'CNY', minCredit: 1, unitPrice: 0 }],
+      amountOptions: [10]
+    })
+    const onConfirmTopup = renderDialog()
+
+    const fallback = await screen.findByTestId('cherryin-topup-fallback')
+    fireEvent.click(fallback)
+    expect(onConfirmTopup).toHaveBeenCalledTimes(1)
+  })
+
+  it('keeps browser checkout reachable when unit prices are unavailable', async () => {
+    mockTopupOptions({
+      methods: [{ name: 'Online payment', type: 'epay', currency: 'CNY', minCredit: 1, unitPrice: null }],
       amountOptions: [10]
     })
     const onConfirmTopup = renderDialog()
@@ -230,10 +185,7 @@ describe('CherryInTopupDialog', () => {
   })
 
   it('explains amounts that do not buy a whole credit', async () => {
-    mockTopupRoutes({
-      methods: [{ name: 'Alipay', type: 'alipay', currency: 'CNY', minCredit: 0, unitPrice: 6.78 }],
-      amountOptions: [10]
-    })
+    mockTopupOptions(CNY_OPTIONS)
     renderDialog()
     const user = userEvent.setup()
 
@@ -244,62 +196,7 @@ describe('CherryInTopupDialog', () => {
 
     expect(await screen.findByRole('alert')).toHaveTextContent(/below|6\.78|低于|最低/)
     expect(screen.getByTestId('cherryin-topup-confirm')).toBeDisabled()
-    expect(ipcApiRequestMock).not.toHaveBeenCalledWith('cherryin.get_topup_quote', expect.anything())
-  })
-
-  it('keeps confirm disabled when a supported quote carries no total', async () => {
-    mockTopupRoutes(CNY_OPTIONS, { ...CNY_QUOTE, totalCharge: null })
-    renderDialog()
-    const user = userEvent.setup()
-
-    const amountInput = await screen.findByTestId('cherryin-topup-amount-input')
-    await user.type(amountInput, '67.8')
-
-    await waitFor(() =>
-      expect(ipcApiRequestMock).toHaveBeenCalledWith('cherryin.get_topup_quote', {
-        apiHost: 'https://open.cherryin.ai',
-        creditAmount: 10,
-        paymentMethodType: 'alipay'
-      })
-    )
-    await waitFor(() => expect(screen.getByTestId('cherryin-topup-confirm')).toBeDisabled())
     expect(screen.queryByTestId('cherryin-topup-total')).not.toBeInTheDocument()
-  })
-
-  it('keeps browser checkout reachable when unit prices are unavailable', async () => {
-    mockTopupRoutes({
-      methods: [{ name: 'Alipay', type: 'alipay', currency: 'CNY', minCredit: 10, unitPrice: null }],
-      amountOptions: [10]
-    })
-    const onConfirmTopup = renderDialog()
-
-    const fallback = await screen.findByTestId('cherryin-topup-fallback')
-    fireEvent.click(fallback)
-    expect(onConfirmTopup).toHaveBeenCalledTimes(1)
-  })
-
-  it('keeps browser checkout reachable when the quote reports the method unavailable', async () => {
-    mockTopupRoutes(CNY_OPTIONS, {
-      supported: false,
-      unsupportedReason: 'payment_method_unavailable',
-      paymentMethodType: null,
-      paymentMethodName: null,
-      payCurrency: null,
-      totalCharge: null,
-      creditAmount: 10,
-      conversionRate: null,
-      minCredit: null,
-      discount: null
-    })
-    const onConfirmTopup = renderDialog()
-    const user = userEvent.setup()
-
-    const amountInput = await screen.findByTestId('cherryin-topup-amount-input')
-    await user.type(amountInput, '67.8')
-
-    const fallback = await screen.findByTestId('cherryin-topup-fallback')
-    fireEvent.click(fallback)
-    expect(onConfirmTopup).toHaveBeenCalledTimes(1)
   })
 
   it('keeps a usable path to the payment page when options cannot be loaded', async () => {

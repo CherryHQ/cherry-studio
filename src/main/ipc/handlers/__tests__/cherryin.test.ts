@@ -4,20 +4,6 @@ const { cherryInOAuthService, runtimeService } = vi.hoisted(() => ({
   cherryInOAuthService: {
     getBalance: vi.fn(() => Promise.resolve({ balance: 1, profile: null })),
     getTopupOptions: vi.fn(() => Promise.resolve({ methods: [], amountOptions: [] })),
-    getTopupQuote: vi.fn(() =>
-      Promise.resolve({
-        supported: true,
-        unsupportedReason: null,
-        paymentMethodType: 'alipay',
-        paymentMethodName: 'Alipay',
-        payCurrency: 'CNY',
-        totalCharge: 67.8,
-        creditAmount: 10,
-        conversionRate: 6.78,
-        minCredit: 10,
-        discount: null
-      })
-    ),
     logout: vi.fn(() => Promise.resolve())
   },
   runtimeService: {
@@ -96,22 +82,11 @@ describe('cherryinHandlers', () => {
     expect(cherryInOAuthService.getBalance).toHaveBeenCalledWith('https://open.cherryin.ai')
   })
 
-  it('dispatches top-up options and quote to the service', async () => {
+  it('dispatches top-up options to the service', async () => {
     await expect(
       cherryinHandlers['cherryin.get_topup_options']({ apiHost: 'https://open.cherryin.ai' }, { senderId: 'w1' })
     ).resolves.toEqual({ methods: [], amountOptions: [] })
     expect(cherryInOAuthService.getTopupOptions).toHaveBeenCalledWith('https://open.cherryin.ai')
-
-    await expect(
-      cherryinHandlers['cherryin.get_topup_quote'](
-        { apiHost: 'https://open.cherryin.ai', creditAmount: 10, paymentMethodType: 'alipay' },
-        { senderId: 'w1' }
-      )
-    ).resolves.toMatchObject({ supported: true, totalCharge: 67.8, payCurrency: 'CNY' })
-    expect(cherryInOAuthService.getTopupQuote).toHaveBeenCalledWith('https://open.cherryin.ai', {
-      creditAmount: 10,
-      paymentMethodType: 'alipay'
-    })
   })
 
   it('dispatches logout to the service', async () => {

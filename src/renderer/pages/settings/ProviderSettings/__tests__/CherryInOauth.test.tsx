@@ -37,21 +37,8 @@ const DEFAULT_BALANCE = {
 const TOPPED_UP_BALANCE = { ...DEFAULT_BALANCE, balance: 256 }
 
 const TOPUP_OPTIONS = {
-  methods: [{ name: 'Alipay', type: 'alipay', currency: 'CNY', minCredit: 10, unitPrice: 6.78 }],
+  methods: [{ name: 'Online payment', type: 'epay', currency: 'CNY', minCredit: 1, unitPrice: 6.78 }],
   amountOptions: [10, 50]
-}
-
-const TOPUP_QUOTE = {
-  supported: true,
-  unsupportedReason: null,
-  paymentMethodType: 'alipay',
-  paymentMethodName: 'Alipay',
-  payCurrency: 'CNY',
-  totalCharge: 67.8,
-  creditAmount: 10,
-  conversionRate: 6.78,
-  minCredit: 10,
-  discount: null
 }
 
 vi.mock('@renderer/services/oauth', async (importOriginal) => ({
@@ -81,7 +68,6 @@ describe('CherryInOauth', () => {
     ipcApiRequestMock.mockImplementation((route: string) => {
       if (route === 'cherryin.get_balance') return Promise.resolve(DEFAULT_BALANCE)
       if (route === 'cherryin.get_topup_options') return Promise.resolve(TOPUP_OPTIONS)
-      if (route === 'cherryin.get_topup_quote') return Promise.resolve(TOPUP_QUOTE)
       if (route === 'oauth.has_token') return Promise.resolve(true)
       return Promise.resolve(undefined)
     })
@@ -343,7 +329,6 @@ describe('CherryInOauth', () => {
     ipcApiRequestMock.mockImplementation((route: string) => {
       if (route === 'cherryin.get_balance') return Promise.resolve(TOPPED_UP_BALANCE)
       if (route === 'cherryin.get_topup_options') return Promise.resolve(TOPUP_OPTIONS)
-      if (route === 'cherryin.get_topup_quote') return Promise.resolve(TOPUP_QUOTE)
       if (route === 'oauth.has_token') return Promise.resolve(true)
       return Promise.resolve(undefined)
     })

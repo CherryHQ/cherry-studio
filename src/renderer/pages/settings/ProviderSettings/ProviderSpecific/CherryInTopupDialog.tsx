@@ -1,4 +1,3 @@
-import { LoaderCircle } from 'lucide-react'
 import type { FC } from 'react'
 import { useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -20,12 +19,7 @@ import {
 } from '@cherrystudio/ui'
 import { loggerService } from '@logger'
 import { ipcApi } from '@renderer/ipc'
-import type {
-  CherryInTopupCurrency,
-  CherryInTopupMethod,
-  CherryInTopupOptions,
-  CherryInTopupQuote
-} from '@shared/ipc/schemas/cherryin'
+import type { CherryInTopupCurrency, CherryInTopupMethod, CherryInTopupOptions } from '@shared/ipc/schemas/cherryin'
 
 const logger = loggerService.withContext('CherryInTopupDialog')
 
@@ -97,10 +91,6 @@ const CherryInTopupDialogContent: FC<{ onConfirmTopup: () => void }> = ({ onConf
   const [currency, setCurrency] = useState<CherryInTopupCurrency>('CNY')
   const [methodType, setMethodType] = useState<string | null>(null)
   const [payInput, setPayInput] = useState('')
-  const [quote, setQuote] = useState<CherryInTopupQuote | null>(null)
-  const [quoteLoading, setQuoteLoading] = useState(false)
-  const [quoteError, setQuoteError] = useState(false)
-  const quoteRequestRef = useRef(0)
   const confirmingRef = useRef(false)
 
   useEffect(() => {
@@ -137,57 +127,34 @@ const CherryInTopupDialogContent: FC<{ onConfirmTopup: () => void }> = ({ onConf
   const invalidPayAmount = payInput.trim() !== '' && !Number.isFinite(payAmount)
   const hasPayAmount = Number.isFinite(payAmount) && payAmount > 0
   const unitPrice = selectedMethod?.unitPrice ?? null
-  // The pay amount is the primary input; credit is derived from the server-published
-  // unit price, while the exact total charge always comes from the server quote.
-  // Checkout submits an integer credit amount, so only whole credits can be
-  // quoted: floor the derived credit (never quote more credit than the
-  // entered amount pays for) and let the server total for that integer
-  // credit be reviewed before confirming.
+  // The pay amount is the primary input; credit is derived from the published
+  // unit price. Checkout submits an integer credit amount, so only whole
+  // credits can be purchased: floor the derived credit (never estimate more
+  // credit than the entered amount pays for at the published price).
   const derivedCredit =
     hasPayAmount && unitPrice !== null && unitPrice > 0 ? Math.floor(payAmount / unitPrice + 1e-9) : null
   // Checkout submits a positive integer amount, so the effective minimum is
-  // at least 1 credit even when the server publishes no minimum; otherwise a
-  // sub-credit payment would derive 0 credits with no explanation.
+  // at least 1 credit; otherwise a sub-credit payment would derive 0 credits
+  // with no explanation. The web page may enforce a higher channel minimum.
   const effectiveMinCredit = selectedMethod !== null ? Math.max(selectedMethod.minCredit, 1) : null
   const belowMinimum =
     derivedCredit !== null && effectiveMinCredit !== null && derivedCredit < effectiveMinCredit - 1e-9
   const minPayAmount =
     effectiveMinCredit !== null && unitPrice !== null && unitPrice > 0 ? effectiveMinCredit * unitPrice : null
-
-  useEffect(() => {
-    quoteRequestRef.current += 1
-    if (!selectedMethod || derivedCredit === null || derivedCredit <= 0 || belowMinimum) {
-      setQuote(null)
-      setQuoteLoading(false)
-      setQuoteError(false)
-      return
-    }
-    const requestId = quoteRequestRef.current
-    setQuoteLoading(true)
-    setQuoteError(false)
-    const timer = window.setTimeout(() => {
-      void (async () => {
-        try {
-          const result = await ipcApi.request('cherryin.get_topup_quote', {
-            apiHost: CHERRYIN_OAUTH_SERVER,
-            creditAmount: derivedCredit,
-            paymentMethodType: selectedMethod.type
-          })
-          if (quoteRequestRef.current !== requestId) return
-          setQuote(result)
-        } catch (error) {
-          logger.warn('Failed to get CherryIN top-up quote:', error as Error)
-          if (quoteRequestRef.current === requestId) {
-            setQuote(null)
-            setQuoteError(true)
-          }
-        } finally {
-          if (quoteRequestRef.current === requestId) setQuoteLoading(false)
-        }
-      })()
-    }, 350)
-    return () => window.clearTimeout(timer)
-  }, [derivedCredit, selectedMethod, belowMinimum])
+  // Estimated charge from the published unit price. This is deliberately an
+  // estimate, not a server quote: CherryIN's dashboard amount endpoints
+  // require dashboard session auth, which the OAuth session cannot provide
+  // (see CherryInOAuthService.getTopupOptions), so the exact charge —
+  // including any channel minimum or promotion — is confirmed on the
+  // CherryIN payment page instead of being promised here.
+  const estimatedTotal =
+    derivedCredit !== null &&
+    effectiveMinCredit !== null &&
+    derivedCredit >= effectiveMinCredit &&
+    unitPrice !== null &&
+    unitPrice > 0
+      ? derivedCredit * unitPrice
+      : null
 
   const handleConfirm = () => {
     if (confirmingRef.current) return
@@ -196,33 +163,21 @@ const CherryInTopupDialogContent: FC<{ onConfirmTopup: () => void }> = ({ onConf
   }
 
   const selectCurrency = (next: CherryInTopupCurrency) => {
-    // Reselecting the active currency changes no effective request
-    // parameter; keep the valid quote instead of clearing it.
+    // Reselecting the active currency changes nothing; keep the estimate.
     if (next === currency) return
     setCurrency(next)
     const first = (options?.methods ?? []).find((method) => method.currency === next)
     setMethodType(first?.type ?? null)
-    setQuote(null)
   }
 
-  const quoteUnavailable =
-    quote?.supported === false && quote.unsupportedReason !== null && quote.unsupportedReason !== 'amount_below_minimum'
-  // Preflight is best-effort: whenever it cannot produce a quote (no
-  // recognized methods, missing unit prices, unavailable method), the
-  // browser top-up page must remain reachable instead of a dead end.
+  // Preflight is best-effort: whenever it cannot produce an estimate (no
+  // usable channel or published price), the browser top-up page must remain
+  // reachable instead of a dead end.
   const preflightUnavailable =
     options !== null &&
     (options.methods.length === 0 || selectedMethod === null || unitPrice === null || !(unitPrice > 0))
-  const showFallbackContinue =
-    optionsError || currencyUnavailable || quoteError || quoteUnavailable || preflightUnavailable
-  // Confirming requires the server total to actually be present: a supported
-  // quote without a total/currency must never enable a blind Go Pay.
-  const canConfirm =
-    quote?.supported === true &&
-    quote.totalCharge !== null &&
-    quote.payCurrency !== null &&
-    !quoteLoading &&
-    !confirmingRef.current
+  const showFallbackContinue = optionsError || currencyUnavailable || preflightUnavailable
+  const canConfirm = estimatedTotal !== null && selectedMethod !== null
 
   return (
     <DialogContent closeLabel={t('common.close')} className="max-h-[85dvh] overflow-y-auto overscroll-contain">
@@ -339,62 +294,35 @@ const CherryInTopupDialogContent: FC<{ onConfirmTopup: () => void }> = ({ onConf
                 ) : null}
               </div>
 
-              {quoteLoading ? (
-                <div className="flex items-center gap-2 text-sm text-muted-foreground" role="status">
-                  <LoaderCircle aria-hidden="true" className="size-4 motion-safe:animate-spin" />
-                  {t('settings.provider.oauth.topupQuoting')}
-                </div>
-              ) : quoteError ? (
-                <p role="alert" className="text-sm text-error">
-                  {t('settings.provider.oauth.topupQuoteError')}
-                </p>
-              ) : quote?.supported && quote.totalCharge !== null && quote.payCurrency ? (
+              {estimatedTotal !== null && derivedCredit !== null && selectedMethod && unitPrice !== null ? (
                 <dl className="space-y-2 rounded-lg border border-border-subtle px-3 py-2.5 text-sm">
                   <div className="flex items-baseline justify-between gap-3">
                     <dt className="text-muted-foreground">{t('settings.provider.oauth.topupTotalCharge')}</dt>
                     <dd className="font-medium text-foreground tabular-nums" data-testid="cherryin-topup-total">
-                      {formatMoney(quote.totalCharge, quote.payCurrency)}
+                      {formatMoney(estimatedTotal, currency)}
                     </dd>
                   </div>
                   <div className="flex items-baseline justify-between gap-3">
                     <dt className="text-muted-foreground">{t('settings.provider.oauth.topupCreditYouReceive')}</dt>
                     <dd className="font-medium text-foreground tabular-nums" data-testid="cherryin-topup-credit">
-                      {formatCredit(quote.creditAmount)} {t('settings.provider.oauth.cherryIn.credit_unit')}
+                      {formatCredit(derivedCredit)} {t('settings.provider.oauth.cherryIn.credit_unit')}
                     </dd>
                   </div>
-                  {quote.paymentMethodName ? (
-                    <div className="flex items-baseline justify-between gap-3">
-                      <dt className="text-muted-foreground">{t('settings.provider.oauth.topupPaymentMethod')}</dt>
-                      <dd className="text-foreground">{quote.paymentMethodName}</dd>
-                    </div>
-                  ) : null}
-                  {quote.conversionRate !== null ? (
-                    <div className="flex items-baseline justify-between gap-3">
-                      <dt className="text-muted-foreground">{t('settings.provider.oauth.topupConversionBasis')}</dt>
-                      <dd className="text-foreground tabular-nums">
-                        {t('settings.provider.oauth.topupPerCredit', {
-                          rate: formatMoney(quote.conversionRate, quote.payCurrency),
-                          credit: formatCredit(1)
-                        })}
-                      </dd>
-                    </div>
-                  ) : null}
-                  {quote.discount !== null && quote.discount < 1 ? (
-                    <div className="flex items-baseline justify-between gap-3">
-                      <dt className="text-muted-foreground">{t('settings.provider.oauth.topupDiscount')}</dt>
-                      <dd className="text-foreground tabular-nums">×{quote.discount}</dd>
-                    </div>
-                  ) : null}
+                  <div className="flex items-baseline justify-between gap-3">
+                    <dt className="text-muted-foreground">{t('settings.provider.oauth.topupPaymentMethod')}</dt>
+                    <dd className="text-foreground">{selectedMethod.name}</dd>
+                  </div>
+                  <div className="flex items-baseline justify-between gap-3">
+                    <dt className="text-muted-foreground">{t('settings.provider.oauth.topupConversionBasis')}</dt>
+                    <dd className="text-foreground tabular-nums">
+                      {t('settings.provider.oauth.topupPerCredit', {
+                        rate: formatMoney(unitPrice, currency),
+                        credit: formatCredit(1)
+                      })}
+                    </dd>
+                  </div>
                   <p className="pt-1 text-xs text-muted-foreground">{t('settings.provider.oauth.topupQuoteNote')}</p>
                 </dl>
-              ) : quote?.supported === false && quote.unsupportedReason === 'amount_below_minimum' ? (
-                <p role="alert" className="text-sm text-error">
-                  {t('settings.provider.oauth.topupBelowMinimum')}
-                </p>
-              ) : quoteUnavailable ? (
-                <p role="alert" className="text-sm text-error">
-                  {t('settings.provider.oauth.topupQuoteError')}
-                </p>
               ) : null}
             </>
           )}
