@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write .agents/notes/proposed/feature/2026-12-11-local-cyrillic-ocr.md
+2026-12-11-local-cyrillic-ocr.md: 3f5619160afce8b389812432da2bc130e3b8bce9
+2026-12-11-local-cyrillic-ocr.zh.md: 08126868a508965c63cb213e9efc1a79a94de772
