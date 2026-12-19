@@ -58,7 +58,7 @@ import {
   type AgentTaskRunTrigger,
   isActiveAgentTaskRunStatus
 } from '@shared/data/api/schemas/agentTaskRuns'
-import type { JobSnapshot } from '@shared/data/api/schemas/jobs'
+import type { JobSnapshot, Trigger } from '@shared/data/api/schemas/jobs'
 import type { DataApiDataChangeEffect } from '@shared/data/api/types'
 
 const AGENT_TASK_TYPE = 'agent.task'
@@ -582,7 +582,15 @@ export class AgentTaskRunService {
    */
   recordMissedTx(
     tx: DbOrTx,
-    input: { taskId: string; agentId: string; missedCount: number; lastFireAt: number | null; detectedAt: number }
+    input: {
+      taskId: string
+      agentId: string
+      missedCount: number
+      lastFireAt: number | null
+      firstMissedAt?: number | null
+      missedTrigger?: Trigger | null
+      detectedAt: number
+    }
   ): string {
     return tx
       .insert(agentTaskRunTable)
@@ -594,6 +602,8 @@ export class AgentTaskRunService {
         reasonCode: 'app-not-running',
         missedCount: input.missedCount,
         lastFireAt: input.lastFireAt,
+        firstMissedAt: input.firstMissedAt ?? null,
+        missedTrigger: input.missedTrigger ?? null,
         scheduledAt: input.detectedAt
       })
       .returning({ id: agentTaskRunTable.id })
@@ -797,15 +807,27 @@ export class AgentTaskRunService {
     const sum = (...statuses: AgentTaskRunRow['status'][]) =>
       rows.reduce((total, row) => (statuses.includes(row.status) ? total + row.total : total), 0)
     // A missed record is dated when the app noticed it, and its fires can start before the window.
-    const trigger = jobScheduleService.getById(taskId)?.trigger
+    const currentTrigger = jobScheduleService.getById(taskId)?.trigger
     const missed = db
-      .select({ missedCount: agentTaskRunTable.missedCount, detectedAt: agentTaskRunTable.scheduledAt })
+      .select({
+        missedCount: agentTaskRunTable.missedCount,
+        detectedAt: agentTaskRunTable.scheduledAt,
+        missedTrigger: agentTaskRunTable.missedTrigger,
+        firstMissedAt: agentTaskRunTable.firstMissedAt
+      })
       .from(agentTaskRunTable)
       .where(and(inWindow, eq(agentTaskRunTable.status, 'missed')))
       .all()
       .reduce((total, record) => {
         const fires = record.missedCount ?? 1
-        return total + (trigger ? countFiresBetween(trigger, since, record.detectedAt, fires) : fires)
+        const trigger = record.missedTrigger ?? currentTrigger
+        if (!trigger) return total + fires
+        // Only the original interval explains the first due time. Legacy rows keep the unanchored upper bound.
+        const anchorMs =
+          record.missedTrigger?.kind === 'interval' && record.firstMissedAt !== null
+            ? record.firstMissedAt - record.missedTrigger.ms
+            : undefined
+        return total + countFiresBetween(trigger, since, record.detectedAt, fires, anchorMs)
       }, 0)
     return { completed: sum('completed'), failed: sum('failed', 'interrupted'), missed }
   }

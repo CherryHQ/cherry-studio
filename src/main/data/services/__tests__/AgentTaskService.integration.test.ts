@@ -20,6 +20,8 @@ import {
 import { agentTaskService, writeTaskSessionReuse } from '@data/services/AgentTaskService'
 import { jobScheduleService } from '@data/services/JobScheduleService'
 import { jobService } from '@data/services/JobService'
+import { agentTaskJobHandler } from '@main/ai/agents/agentTaskJobHandler'
+import { computeCatchUpAction } from '@main/core/job/runtime/catchUp'
 import { createScheduledRunReportPart } from '@shared/data/types/uiParts'
 
 const { notifyDataApiDataChangeMock } = vi.hoisted(() => ({ notifyDataApiDataChangeMock: vi.fn() }))
@@ -348,6 +350,69 @@ describe('AgentTaskService active-Agent read contract', () => {
       startedAt: new Date(50_000).toISOString(),
       durationMs: null
     })
+  })
+
+  it.each([
+    ['restart on day 4', 29, 14],
+    ['schedule edit to eight days', 25.5, 10]
+  ] as const)('keeps one recent miss and both historical misses after a %s', async (_scenario, elapsed, first) => {
+    const day = 86_400_000
+    const now = Date.now()
+    const createdAt = now - elapsed * day
+    seedAgent('owner')
+    const taskId = seedTask('ten-day', 'owner')
+    jobScheduleService.update(taskId, { trigger: { kind: 'interval', ms: 10 * day } })
+    // Restarting on day 4 moves the first automatic fire to day 14 without changing creation time.
+    dbh.db
+      .update(jobScheduleTable)
+      .set({ createdAt, nextRun: createdAt + first * day })
+      .where(eq(jobScheduleTable.id, taskId))
+      .run()
+    const schedule = jobScheduleService.getById(taskId)!
+    const { missEvent } = computeCatchUpAction(schedule, agentTaskJobHandler, now)
+    expect(missEvent).toMatchObject({ missedCount: 2, lastFireAt: null })
+    await agentTaskJobHandler.onMissed!(missEvent!)
+    if (first === 10) {
+      expect(agentTaskService.getTaskDetail(taskId)?.recentOutcomes.missed).toBe(1)
+      jobScheduleService.update(taskId, { trigger: { kind: 'interval', ms: 8 * day } })
+    } else {
+      jobScheduleService.setNextRun(taskId, now + 10 * day)
+    }
+
+    const detection = { status: 'missed', missedCount: 2 }
+    expect(agentTaskService.listAllRuns({ taskId, limit: 50 }).runs).toMatchObject([detection])
+    expect(agentTaskService.getTaskLogs(taskId).logs).toMatchObject([detection])
+    const detail = await agentHandlers['/agent-tasks/:taskId'].GET({ params: { taskId } })
+    expect(detail).toMatchObject({ recentOutcomes: { missed: 1 } })
+  })
+
+  it.each([
+    [28, 0],
+    [25, 1]
+  ])('limits task detail to recent misses but keeps both in history after %i days offline', async (days, missed) => {
+    const day = 86_400_000
+    const now = Date.now()
+    seedAgent('owner')
+    const taskId = seedTask('ten-day', 'owner')
+    jobScheduleService.update(taskId, { trigger: { kind: 'interval', ms: 10 * day } })
+    const id = dbh.db.transaction((tx) =>
+      agentTaskRunService.recordMissedTx(tx, {
+        taskId,
+        agentId: 'owner',
+        missedCount: 2,
+        lastFireAt: now - days * day,
+        firstMissedAt: now - (days - 10) * day,
+        missedTrigger: { kind: 'interval', ms: 10 * day },
+        detectedAt: now
+      })
+    )
+
+    const detection = { id, status: 'missed', missedCount: 2 }
+    expect(agentTaskService.listAllRuns({ taskId, limit: 50 }).runs).toMatchObject([detection])
+    expect(agentTaskService.getTaskLogs(taskId).logs).toMatchObject([detection])
+    const detail = await agentHandlers['/agent-tasks/:taskId'].GET({ params: { taskId } })
+    expect(detail).toMatchObject({ recentOutcomes: { missed } })
+    expect(agentTaskService.getTaskDetail(taskId)?.recentOutcomes.missed).toBe(missed)
   })
 
   // Catches a missed fire reaching remote clients, whose published schema has no status for it.

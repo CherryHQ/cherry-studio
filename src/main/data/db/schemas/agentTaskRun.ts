@@ -6,6 +6,7 @@ import {
   AGENT_TASK_RUN_STATUSES,
   AGENT_TASK_RUN_TRIGGERS
 } from '@shared/data/api/schemas/agentTaskRuns'
+import type { Trigger } from '@shared/data/api/schemas/jobs'
 
 import { createUpdateTimestamps, uuidPrimaryKeyOrdered } from './_columnHelpers'
 import { agentSessionTable } from './agentSession'
@@ -46,6 +47,8 @@ export const agentTaskRunTable = sqliteTable(
     reasonCode: text(),
     reason: text(),
     missedCount: integer(),
+    firstMissedAt: integer(),
+    missedTrigger: text({ mode: 'json' }).$type<Trigger>(),
     lastFireAt: integer(),
     // Planned fire time; for a missed record, the time the miss was detected.
     scheduledAt: integer().notNull(),

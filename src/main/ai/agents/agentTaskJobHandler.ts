@@ -99,7 +99,8 @@ function recordRunSettled(jobId: string): void {
 }
 
 function recordRunsMissed(event: JobMissEvent): void {
-  const template = jobScheduleService.getById(event.scheduleId)?.jobInputTemplate
+  const schedule = jobScheduleService.getById(event.scheduleId)
+  const template = schedule?.jobInputTemplate
   const agentId =
     typeof template === 'object' && template !== null ? (template as { agentId?: unknown }).agentId : undefined
   if (typeof agentId !== 'string') return
@@ -109,7 +110,9 @@ function recordRunsMissed(event: JobMissEvent): void {
       agentId,
       missedCount: event.missedCount,
       lastFireAt: event.lastFireAt,
-      detectedAt: Date.now()
+      firstMissedAt: event.firstMissedAt ?? null,
+      missedTrigger: event.trigger ?? schedule?.trigger ?? null,
+      detectedAt: event.detectedAt ?? Date.now()
     })
   )
   if (runId) agentTaskService.notifyRunChange(event.scheduleId, runId, 'membership')
