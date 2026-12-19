@@ -126,6 +126,47 @@ describe('CherryInOauth', () => {
     expect(screen.getByText('-')).toBeInTheDocument()
   })
 
+  it.each([false, true])('recovers an expired session when the next balance fetch fails: %s', async (balanceFails) => {
+    const user = userEvent.setup()
+    const updateProvider = vi.fn()
+    const deleteApiKey = vi.fn()
+    useProviderMock.mockReturnValue({
+      provider: {
+        id: 'cherryin',
+        name: 'CherryIN',
+        apiKeys: [{ id: 'saved-key', label: 'Manual', isEnabled: true }],
+        isEnabled: true
+      },
+      updateProvider,
+      addApiKey: vi.fn(),
+      deleteApiKey
+    })
+    let reauthorized = false
+    ipcApiRequestMock.mockImplementation((route: string) => {
+      if (route === 'oauth.has_token') return Promise.resolve(true)
+      if (route === 'cherryin.get_balance' && reauthorized) {
+        return balanceFails ? Promise.reject(new Error('Network unavailable')) : Promise.resolve(DEFAULT_BALANCE)
+      }
+      return Promise.reject(new IpcError(oauthErrorCodes.AUTHENTICATION_REQUIRED))
+    })
+    oauthWithCherryInMock.mockImplementationOnce(async () => {
+      reauthorized = true
+      return ''
+    })
+
+    render(<CherryInOauth providerId="cherryin" />)
+
+    expect(await screen.findByText(/CherryIN authorization expired|CherryIN 授权已过期/)).toBeVisible()
+    expect(screen.getByText(/Your saved API keys are still configured|已保存的 API 密钥仍保留在配置中/)).toBeVisible()
+    expect(screen.queryByText(/^Not logged in$|^未登录$/)).not.toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: /Authorize with CherryIN|CherryIN 授权登录/ }))
+    expect(await screen.findByRole('button', { name: /退出登录|Logout/i })).toBeVisible()
+    if (!balanceFails) expect(await screen.findByText('$128.50')).toBeVisible()
+    expect(screen.queryByText(/CherryIN authorization expired|CherryIN 授权已过期/)).not.toBeInTheDocument()
+    expect(deleteApiKey).not.toHaveBeenCalled()
+    expect(updateProvider).not.toHaveBeenCalled()
+  })
+
   it('offers key setup when authorization succeeds with no API keys', async () => {
     let authorized = false
     oauthWithCherryInMock.mockImplementationOnce(async () => {
