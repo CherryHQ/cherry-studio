@@ -69,6 +69,11 @@ const MODEL_METADATA = {
     nameKey: 'settings.dependencies.localModels.embedding.name',
     sources: ['onnx-community/Qwen3-Embedding-0.6B-ONNX']
   },
+  'harrier-oss-v1-270m': {
+    icon: <Boxes className="size-5" />,
+    nameKey: 'settings.dependencies.localModels.harrier.name',
+    sources: ['onnx-community/harrier-oss-v1-270m-ONNX']
+  },
   'pp-ocrv6-medium': {
     nameKey: 'settings.dependencies.localModels.ocr.name',
     sources: ['PaddlePaddle/PP-OCRv6_medium_det_onnx', 'PaddlePaddle/PP-OCRv6_medium_rec_onnx']
