@@ -128,20 +128,25 @@ const Selector = <V extends string | number>({
     []
   )
 
-  // Stable callback ref: it runs once when the popover content mounts (not on every re-render), before the popover's
-  // own focus handling, so the selected (or first) option takes focus and is scrolled into view.
-  const setListboxNode = useCallback(
-    (node: HTMLDivElement | null) => {
-      listboxRef.current = node
-      if (!node) return
+  const handleOpenAutoFocus = useCallback(
+    (event: Event) => {
       const enabled = getEnabledOptions()
       const target = enabled.find((el) => el.getAttribute('aria-selected') === 'true') ?? enabled[0]
-      target?.focus({ preventScroll: true })
+      if (!target) return
+      event.preventDefault()
+      target.focus({ preventScroll: true })
       // The popover is still being positioned on mount, so reveal the row once layout has settled.
-      requestAnimationFrame(() => target?.scrollIntoView?.({ block: 'nearest' }))
+      requestAnimationFrame(() => target.scrollIntoView?.({ block: 'nearest' }))
     },
     [getEnabledOptions]
   )
+
+  const handleContentKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (event.key === 'Tab' && !event.altKey && !event.ctrlKey && !event.metaKey) {
+      event.preventDefault()
+      setOpen(false)
+    }
+  }
 
   const handleListboxKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     const enabled = getEnabledOptions()
@@ -248,12 +253,14 @@ const Selector = <V extends string | number>({
       <PopoverContent
         align={popoverPlacement.align}
         side={popoverPlacement.side}
-        className="w-auto min-w-(--radix-popover-trigger-width) p-1">
+        className="w-auto min-w-(--radix-popover-trigger-width) p-1"
+        onOpenAutoFocus={handleOpenAutoFocus}
+        onKeyDown={handleContentKeyDown}>
         <ScrollArea
           type="auto"
           className="max-h-[min(20rem,calc(var(--radix-popover-content-available-height)-0.5rem))]"
           viewportProps={{
-            ref: setListboxNode,
+            ref: listboxRef,
             role: 'listbox',
             'aria-multiselectable': multiple || undefined,
             onKeyDown: handleListboxKeyDown
