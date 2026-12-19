@@ -3,6 +3,9 @@ import type * as z from 'zod'
 import { loggerService } from '@logger'
 import type {
   BrowserCertStatusFlagSchema,
+  BrowserCredentialSummarySchema,
+  BrowserExtensionActionStateSchema,
+  BrowserExtensionPermissionsSchema,
   BrowserHistoryItemSchema,
   BrowserMaliciousContentStatusSchema,
   BrowserSecurityLevelSchema
@@ -130,17 +133,118 @@ export interface NativeSessionHistory {
   ): unknown
 }
 
+export interface NativeExtensionActionState {
+  title: string
+  badgeText: string
+  badgeBgColor: string
+  badgeTextColor: string
+  enabled: boolean
+  popupUrl?: string
+  iconDataUrl?: string
+}
+
+export interface NativeExtensionPermissions {
+  apis: string[]
+  hosts: string[]
+}
+
+export interface NativeExtensionTabMeta {
+  windowId?: number
+  index?: number
+  active?: boolean
+}
+
+export interface NativeExtensionBrowserDelegate {
+  onActionUpdated?: (extensionId: string, tabId: number | null, state: NativeExtensionActionState) => void
+  createTab?: (details: { url?: string; windowId?: number; active: boolean }) => Promise<number> | number
+  closeTab?: (tabId: number) => Promise<boolean> | boolean
+  activateTab?: (tabId: number) => Promise<boolean> | boolean
+}
+
+export interface NativeCredentialSummary {
+  id: string
+  origin: string
+  username: string
+  displayName?: string
+  createdAt: number
+  lastUsedAt?: number
+  blockedByUser: boolean
+}
+
+export interface NativeCredentialSecret extends NativeCredentialSummary {
+  password: string
+}
+
+export interface NativePasswordSavePrompt {
+  promptId: string
+  origin: string
+  username: string
+  isUpdate: boolean
+  accept: () => void
+  reject: () => void
+  neverForSite: () => void
+}
+
+export interface NativeAutofillSuggestionItem {
+  id: string
+  label: string
+  sublabel?: string
+  credentialId?: string
+}
+
+export interface NativeAutofillSuggestionRequest {
+  requestId: string
+  frameId: number
+  processId?: number
+  origin: string
+  bounds: { x: number; y: number; width: number; height: number }
+  kind: 'username' | 'password'
+  items: NativeAutofillSuggestionItem[]
+  select: (itemId: string) => void
+  dismiss: () => void
+}
+
+export type NativeFillFailureReason = 'origin_mismatch' | 'insecure_context' | 'no_login_form' | 'not_found'
+
+export interface NativeFillCredentialResult {
+  filled: boolean
+  reason?: NativeFillFailureReason
+}
+
+export interface NativeSessionPasswords {
+  enable(): void
+  listSummaries(filter?: { origin?: string }): Promise<NativeCredentialSummary[]>
+  getSecret(id: string): Promise<NativeCredentialSecret | null>
+  save(entry: {
+    origin: string
+    username: string
+    password: string
+    displayName?: string
+  }): Promise<NativeCredentialSummary>
+  remove(id: string): Promise<void>
+  importEntries(
+    entries: Array<{ origin: string; username: string; password: string; displayName?: string }>
+  ): Promise<{ imported: number; skipped: number }>
+  generatePassword(length?: number): string
+}
+
 export interface NativeBrowserCapabilities {
   contractVersion: string | undefined
   versionCompatible: boolean
   hasSecurityState: boolean
+  hasCertificateViewer: boolean
   hasNavigationSafetyHandler: boolean
   hasCorrelatedDownload: boolean
   hasDownloadPolicyHandler: boolean
   hasSessionDownloads: boolean
   hasSessionHistory: boolean
+  hasExtensionsPhase3: boolean
+  hasSessionPasswords: boolean
+  hasFillSavedCredential: boolean
   allPhase1Supported: boolean
   allPhase2Supported: boolean
+  allPhase3Supported: boolean
+  allPhase4Supported: boolean
 }
 
 // Compile-time assertions locking Electron fork contract types to shared Zod IPC schemas.
@@ -150,8 +254,12 @@ const _ASSERT_ALIGNED: [
   AssertExact<NativeSecurityLevel, z.infer<typeof BrowserSecurityLevelSchema>>,
   AssertExact<NativeCertStatusFlag, z.infer<typeof BrowserCertStatusFlagSchema>>,
   AssertExact<NativeMaliciousContentStatus, z.infer<typeof BrowserMaliciousContentStatusSchema>>,
-  AssertExact<NativeHistoryItem, BrowserHistoryCore>
-] = [true, true, true, true]
+  AssertExact<NativeHistoryItem, BrowserHistoryCore>,
+  AssertExact<NativeExtensionActionState, z.infer<typeof BrowserExtensionActionStateSchema>>,
+  AssertExact<NativeExtensionPermissions, z.infer<typeof BrowserExtensionPermissionsSchema>>,
+  AssertExact<NativeCredentialSummary, z.infer<typeof BrowserCredentialSummarySchema>>,
+  AssertExact<Omit<NativeCredentialSecret, 'password'>, NativeCredentialSummary>
+] = [true, true, true, true, true, true, true, true]
 void _ASSERT_ALIGNED
 
 function parseSemver(version: string | undefined): [number, number, number] | undefined {
@@ -183,6 +291,10 @@ export function detectNativeBrowserCapabilities(
 
   const sesRecord = ses as unknown as Record<string, unknown> | undefined
   const wcRecord = wc as unknown as Record<string, unknown> | undefined
+  const extensionsRecord =
+    typeof sesRecord?.extensions === 'object' && sesRecord.extensions !== null
+      ? (sesRecord.extensions as Record<string, unknown>)
+      : undefined
 
   const hasNavigationSafetyHandler = typeof sesRecord?.setNavigationSafetyHandler === 'function'
   const hasDownloadPolicyHandler = typeof sesRecord?.setDownloadPolicyHandler === 'function'
@@ -195,9 +307,36 @@ export function detectNativeBrowserCapabilities(
     sesRecord.history !== null &&
     typeof (sesRecord.history as Record<string, unknown>).enable === 'function' &&
     typeof (sesRecord.history as Record<string, unknown>).autocomplete === 'function'
+  const hasExtensionsPhase3 =
+    Boolean(extensionsRecord) &&
+    typeof extensionsRecord?.setBrowserDelegate === 'function' &&
+    typeof extensionsRecord?.isExtensionEnabled === 'function' &&
+    typeof extensionsRecord?.getPermissions === 'function' &&
+    typeof extensionsRecord?.registerTab === 'function' &&
+    typeof extensionsRecord?.unregisterTab === 'function' &&
+    typeof extensionsRecord?.setExtensionEnabled === 'function' &&
+    typeof extensionsRecord?.getActionState === 'function' &&
+    typeof extensionsRecord?.triggerAction === 'function' &&
+    typeof extensionsRecord?.installCrx === 'function'
+
+  const passwordsRecord =
+    typeof sesRecord?.passwords === 'object' && sesRecord.passwords !== null
+      ? (sesRecord.passwords as Record<string, unknown>)
+      : undefined
+  const hasSessionPasswords =
+    Boolean(passwordsRecord) &&
+    typeof passwordsRecord?.enable === 'function' &&
+    typeof passwordsRecord?.listSummaries === 'function' &&
+    typeof passwordsRecord?.getSecret === 'function' &&
+    typeof passwordsRecord?.save === 'function' &&
+    typeof passwordsRecord?.remove === 'function' &&
+    typeof passwordsRecord?.importEntries === 'function' &&
+    typeof passwordsRecord?.generatePassword === 'function'
 
   const hasSecurityState = wcRecord ? typeof wcRecord.getSecurityState === 'function' : versionCompatible
+  const hasCertificateViewer = wcRecord ? typeof wcRecord.showCertificateViewer === 'function' : versionCompatible
   const hasCorrelatedDownload = wcRecord ? typeof wcRecord.download === 'function' : versionCompatible
+  const hasFillSavedCredential = wcRecord ? typeof wcRecord.fillSavedCredential === 'function' : versionCompatible
 
   const allPhase1Supported =
     versionCompatible &&
@@ -207,18 +346,26 @@ export function detectNativeBrowserCapabilities(
     hasSecurityState &&
     hasCorrelatedDownload
   const allPhase2Supported = allPhase1Supported && hasSessionHistory
+  const allPhase3Supported = allPhase2Supported && hasExtensionsPhase3
+  const allPhase4Supported = allPhase3Supported && hasSessionPasswords && hasFillSavedCredential
 
   return {
     contractVersion,
     versionCompatible,
     hasSecurityState,
+    hasCertificateViewer,
     hasNavigationSafetyHandler,
     hasCorrelatedDownload,
     hasDownloadPolicyHandler,
     hasSessionDownloads,
     hasSessionHistory,
+    hasExtensionsPhase3,
+    hasSessionPasswords,
+    hasFillSavedCredential,
     allPhase1Supported,
-    allPhase2Supported
+    allPhase2Supported,
+    allPhase3Supported,
+    allPhase4Supported
   }
 }
 

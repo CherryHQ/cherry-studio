@@ -136,5 +136,105 @@ describe('browserApiContract', () => {
     expect(caps.allPhase1Supported).toBe(true)
     expect(caps.hasSessionHistory).toBe(true)
     expect(caps.allPhase2Supported).toBe(true)
+    expect(caps.hasExtensionsPhase3).toBe(false)
+    expect(caps.allPhase3Supported).toBe(false)
+  })
+
+  it('detects full Phase 3 surface when cherry-browser-api >= 1.2.0 and Phase 3 extension APIs exist', () => {
+    stubProcessVersions({ 'cherry-browser-api': '1.2.0' })
+    const ses = Object.assign(new EventEmitter(), {
+      setNavigationSafetyHandler: vi.fn(),
+      setDownloadPolicyHandler: vi.fn(),
+      downloads: { getAll: vi.fn(() => []), getByGuid: vi.fn(() => null) },
+      history: {
+        enable: vi.fn(),
+        query: vi.fn(async () => []),
+        autocomplete: vi.fn(async () => []),
+        getVisits: vi.fn(async () => []),
+        addUrl: vi.fn(async () => {}),
+        deleteUrl: vi.fn(async () => {}),
+        deleteRange: vi.fn(async () => {}),
+        deleteAll: vi.fn(async () => {})
+      },
+      extensions: {
+        installCrx: vi.fn(),
+        setExtensionEnabled: vi.fn(),
+        isExtensionEnabled: vi.fn(),
+        getPermissions: vi.fn(),
+        setBrowserDelegate: vi.fn(),
+        registerTab: vi.fn(),
+        unregisterTab: vi.fn(),
+        getActionState: vi.fn(),
+        triggerAction: vi.fn()
+      }
+    }) as unknown as Electron.Session
+    const wc = {
+      isDestroyed: () => false,
+      getURL: () => 'https://example.com',
+      getSecurityState: vi.fn(),
+      download: vi.fn()
+    } as unknown as Electron.WebContents
+
+    const caps = detectNativeBrowserCapabilities(ses, wc)
+    expect(caps.allPhase2Supported).toBe(true)
+    expect(caps.hasExtensionsPhase3).toBe(true)
+    expect(caps.allPhase3Supported).toBe(true)
+    expect(caps.hasSessionPasswords).toBe(false)
+    expect(caps.allPhase4Supported).toBe(false)
+  })
+
+  it('detects full Phase 4 surface when cherry-browser-api >= 1.3.0 and Phase 4 password APIs exist', () => {
+    stubProcessVersions({ 'cherry-browser-api': '1.3.0' })
+    const ses = Object.assign(new EventEmitter(), {
+      setNavigationSafetyHandler: vi.fn(),
+      setDownloadPolicyHandler: vi.fn(),
+      downloads: { getAll: vi.fn(() => []), getByGuid: vi.fn(() => null) },
+      history: {
+        enable: vi.fn(),
+        query: vi.fn(async () => []),
+        autocomplete: vi.fn(async () => []),
+        getVisits: vi.fn(async () => []),
+        addUrl: vi.fn(async () => {}),
+        deleteUrl: vi.fn(async () => {}),
+        deleteRange: vi.fn(async () => {}),
+        deleteAll: vi.fn(async () => {})
+      },
+      extensions: {
+        installCrx: vi.fn(),
+        setExtensionEnabled: vi.fn(),
+        isExtensionEnabled: vi.fn(),
+        getPermissions: vi.fn(),
+        setBrowserDelegate: vi.fn(),
+        registerTab: vi.fn(),
+        unregisterTab: vi.fn(),
+        getActionState: vi.fn(),
+        triggerAction: vi.fn()
+      },
+      passwords: {
+        enable: vi.fn(),
+        listSummaries: vi.fn(async () => []),
+        getSecret: vi.fn(async () => null),
+        save: vi.fn(async () => ({})),
+        remove: vi.fn(async () => {}),
+        importEntries: vi.fn(async () => ({ imported: 0, skipped: 0 })),
+        generatePassword: vi.fn(() => 'Secret!123456')
+      }
+    }) as unknown as Electron.Session
+    const wc = {
+      isDestroyed: () => false,
+      getURL: () => 'https://example.com',
+      getSecurityState: vi.fn(),
+      download: vi.fn(),
+      fillSavedCredential: vi.fn()
+    } as unknown as Electron.WebContents
+
+    const caps = detectNativeBrowserCapabilities(ses, wc)
+    expect(caps.allPhase3Supported).toBe(true)
+    expect(caps.hasSessionPasswords).toBe(true)
+    expect(caps.hasFillSavedCredential).toBe(true)
+    expect(caps.allPhase4Supported).toBe(true)
+
+    delete (ses.extensions as unknown as Record<string, unknown>).getPermissions
+    expect(detectNativeBrowserCapabilities(ses, wc).allPhase3Supported).toBe(false)
   })
 })
