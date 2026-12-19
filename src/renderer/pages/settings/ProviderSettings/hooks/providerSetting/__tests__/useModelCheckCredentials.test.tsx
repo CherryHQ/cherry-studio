@@ -1,6 +1,8 @@
+import { MockCacheUtils } from '@test-mocks/renderer/CacheService'
 import { act, renderHook, waitFor } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { cherryInAvailabilityService } from '@renderer/services/cherryInAvailabilityService'
 import type { ApiKeyEntry } from '@shared/data/types/provider'
 
 import { useModelCheckCredentials } from '../useModelCheckCredentials'
@@ -32,6 +34,7 @@ vi.mock('../useProviderMeta', () => ({
 describe('useModelCheckCredentials', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    MockCacheUtils.resetMocks()
     apiKeyEntries = [
       { id: 'key-1', key: 'sk-primary', label: 'Primary', isEnabled: true },
       { id: 'key-2', key: 'sk-backup', label: 'Backup', isEnabled: true }
@@ -62,7 +65,10 @@ describe('useModelCheckCredentials', () => {
       result.current.prepareCredentials({ mode: 'single', keyId: 'key-2' }, new AbortController().signal)
     ).resolves.toEqual({
       credentials: [{ kind: 'api-key', entry: refreshedEntry }],
-      totalEnabledKeyCount: 2
+      totalEnabledKeyCount: 2,
+      // The refreshed key value differs from the rendered list, so prior
+      // evidence collected under the old credential set is reported stale.
+      credentialSetChanged: true
     })
 
     expect(commitInputApiKeyNowMock.mock.invocationCallOrder[0]).toBeLessThan(
@@ -107,6 +113,9 @@ describe('useModelCheckCredentials', () => {
     })
 
     expect(result.current.credentialChangeVersion).toBe(0)
+    // The label change was discovered by preparation, so completed rows from
+    // the old set are dropped via the discovery version instead of aborting.
+    expect(result.current.credentialDiscoveryVersion).toBe(1)
   })
 
   it('invalidates enablement and credential identity changes', async () => {
@@ -140,16 +149,99 @@ describe('useModelCheckCredentials', () => {
     // The refreshed list disables the selected key, so resolution throws
     // before any probe runs. The refreshed fingerprint must not be accepted:
     // stale health summaries from the previous credential set are invalidated.
+    // Invalidation rides the discovery version, not the change version, so
+    // the failure toast reporting this error is not dismissed by its own bump.
     const refreshed = apiKeyEntries.map((entry) => (entry.id === 'key-2' ? { ...entry, isEnabled: false } : entry))
     refetchApiKeysMock.mockResolvedValueOnce({ keys: refreshed })
     const { result, rerender } = renderHook(() => useModelCheckCredentials('openai'))
 
     await expect(
       result.current.prepareCredentials({ mode: 'single', keyId: 'key-2' }, new AbortController().signal)
-    ).rejects.toMatchObject({ code: 'api_key_unavailable' })
+    ).rejects.toMatchObject({ code: 'api_key_unavailable', credentialSetChanged: true })
 
     apiKeyEntries = refreshed
     rerender()
-    await waitFor(() => expect(result.current.credentialChangeVersion).toBeGreaterThan(0))
+    expect(result.current.credentialChangeVersion).toBe(0)
+    await waitFor(() => expect(result.current.credentialDiscoveryVersion).toBe(1))
+  })
+
+  it('reports an added key first seen by preparation and clears prior summaries', async () => {
+    // A key was added while the rendered list was stale (its refresh failed
+    // or a concurrent preparation suppressed the bump). Preparation is the
+    // first observer of the new set: evidence collected before the key
+    // existed must not keep models disabled, while this run proceeds.
+    const model = {
+      id: 'cherryin::model-x',
+      providerId: 'cherryin',
+      apiModelId: 'model-x',
+      name: 'Model X',
+      capabilities: [],
+      supportsStreaming: true,
+      isEnabled: true,
+      isHidden: false
+    } as never
+    cherryInAvailabilityService.write({
+      modelId: model.id,
+      providerId: 'cherryin',
+      kind: 'failed',
+      checkedAt: 1,
+      fingerprint: cherryInAvailabilityService.createModelFingerprint(model),
+      errorText: 'model unavailable'
+    })
+    const addedKey = { id: 'key-3', key: 'sk-added', label: 'Added', isEnabled: true }
+    refetchApiKeysMock.mockResolvedValueOnce({ keys: [...apiKeyEntries, addedKey] })
+    const { result } = renderHook(() => useModelCheckCredentials('cherryin'))
+
+    await act(async () => {
+      await expect(
+        result.current.prepareCredentials({ mode: 'single', keyId: 'key-1' }, new AbortController().signal)
+      ).resolves.toMatchObject({ totalEnabledKeyCount: 3, credentialSetChanged: true })
+    })
+
+    expect(cherryInAvailabilityService.read(model.id)).toBeUndefined()
+    expect(result.current.credentialChangeVersion).toBe(0)
+    expect(result.current.credentialDiscoveryVersion).toBe(1)
+  })
+
+  it('keeps prior evidence untouched when the refreshed set is unchanged', async () => {
+    const { result } = renderHook(() => useModelCheckCredentials('openai'))
+
+    await expect(
+      result.current.prepareCredentials({ mode: 'all' }, new AbortController().signal)
+    ).resolves.toMatchObject({ totalEnabledKeyCount: 2, credentialSetChanged: false })
+
+    expect(result.current.credentialDiscoveryVersion).toBe(0)
+  })
+
+  it('refuses a snapshot that a concurrent credential move has overtaken', async () => {
+    // The rendered list moves to a third key while preparation's refetch
+    // still returns the original two: probing from that snapshot would
+    // ignore the newest credential, so preparation fails closed instead.
+    let resolveRefetch!: (value: { keys: ApiKeyEntry[] }) => void
+    refetchApiKeysMock.mockReturnValueOnce(
+      new Promise<{ keys: ApiKeyEntry[] }>((resolve) => {
+        resolveRefetch = resolve
+      })
+    )
+    const { result, rerender } = renderHook(() => useModelCheckCredentials('openai'))
+
+    let preparation!: Promise<unknown>
+    act(() => {
+      preparation = result.current.prepareCredentials({ mode: 'single', keyId: 'key-1' }, new AbortController().signal)
+    })
+    await waitFor(() => expect(refetchApiKeysMock).toHaveBeenCalled())
+
+    apiKeyEntries = [...apiKeyEntries, { id: 'key-3', key: 'sk-added', label: 'Added', isEnabled: true }]
+    rerender()
+
+    await act(async () => {
+      resolveRefetch({ keys: apiKeyEntries.slice(0, 2) })
+      await expect(preparation).rejects.toMatchObject({
+        code: 'api_key_unavailable',
+        credentialSetChanged: true
+      })
+    })
+    expect(result.current.credentialDiscoveryVersion).toBe(1)
+    expect(result.current.credentialChangeVersion).toBe(0)
   })
 })

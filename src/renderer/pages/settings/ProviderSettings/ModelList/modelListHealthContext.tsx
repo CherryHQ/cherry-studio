@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react'
-import { createContext, use, useCallback, useEffect, useMemo, useState } from 'react'
+import { createContext, use, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { loggerService } from '@logger'
@@ -14,7 +14,7 @@ import { toast } from '@renderer/services/toast'
 import type { Model } from '@shared/data/types/model'
 import type { ApiKeyEntry } from '@shared/data/types/provider'
 
-import { writeModelHealthStatus } from './modelHealthStatusCache'
+import { clearModelHealthStatus, writeModelHealthStatus } from './modelHealthStatusCache'
 import { useHealthCheck } from './useHealthCheck'
 
 const logger = loggerService.withContext('ProviderSettings:ModelCheckContext')
@@ -78,6 +78,20 @@ export function ModelListHealthProvider({ providerId, children }: { providerId: 
     }
     writeModelHealthStatus(single.singleModelResult)
   }, [single.singleModelResult])
+
+  // Preparation that discovers a credential set different from the rendered
+  // list bumps only the discovery version (never the change version, so no
+  // run is aborted and no failure toast is dismissed). Volatile rows were
+  // collected under the old set and are stale: drop them for every model.
+  // The discovering run repopulates its rows through its own publication
+  // (batch initial statuses / the single-result write above), and persistent
+  // summaries were already cleared synchronously by preparation.
+  const lastDiscoveryVersionRef = useRef(credentials.credentialDiscoveryVersion)
+  useEffect(() => {
+    if (lastDiscoveryVersionRef.current === credentials.credentialDiscoveryVersion) return
+    lastDiscoveryVersionRef.current = credentials.credentialDiscoveryVersion
+    for (const { id } of single.models) clearModelHealthStatus(id)
+  }, [credentials.credentialDiscoveryVersion, single.models])
 
   const openModelCheck = useCallback(() => {
     resetSingleModelResult()

@@ -98,7 +98,7 @@ function createInitialStatuses(models: readonly Model[]) {
 export function useHealthCheck(providerId: string, credentialsState: ModelCheckCredentialsState) {
   const { provider } = useProviderById(providerId)
   const { models } = useModels({ providerId }, { swrOptions: PROVIDER_SETTINGS_MODEL_SWR_OPTIONS })
-  const { canSelectApiKey, credentialChangeVersion, prepareCredentials } = credentialsState
+  const { canSelectApiKey, credentialChangeVersion, credentialDiscoveryVersion, prepareCredentials } = credentialsState
   // Effective connection identity: any endpoint/header/auth change invalidates evidence.
   const connectionFingerprint = useMemo(
     () => cherryInAvailabilityService.createConnectionFingerprint(provider),
@@ -286,6 +286,15 @@ export function useHealthCheck(providerId: string, credentialsState: ModelCheckC
         if (error instanceof ModelCheckCredentialsSaveError) {
           logger.error('Failed to save API keys before all-model check', { providerId, error: error.cause })
         } else if (error instanceof ModelCheckCredentialsError) {
+          if (error.credentialSetChanged) {
+            // Preparation failed under a newly discovered credential set:
+            // prior batch rows were collected under the old set (persistent
+            // summaries were already cleared by preparation). Drop them
+            // synchronously; no credential version bump is involved, so this
+            // does not abort anything or dismiss the error toast below.
+            publishStatuses([])
+            setCompletedModelStatuses([])
+          }
           toast.error(i18n.t('message.error.enter.api.label'))
         } else {
           logger.error('Failed to prepare all-model check', { providerId, error })
@@ -335,6 +344,18 @@ export function useHealthCheck(providerId: string, credentialsState: ModelCheckC
     }
     lastInvalidationConfigRef.current = { connectionFingerprint, credentialChangeVersion }
   }, [connectionFingerprint, credentialChangeVersion, providerId])
+
+  // A preparation (batch or single) that discovers a credential set different
+  // from the rendered one bumps the discovery version instead of the change
+  // version, so no run is aborted. Completed batch rows from the old set are
+  // stale and dropped here; the discovering run repopulates rows through its
+  // own publication (batch initial statuses / single volatile write).
+  const lastDiscoveryVersionRef = useRef(credentialDiscoveryVersion)
+  useEffect(() => {
+    if (lastDiscoveryVersionRef.current === credentialDiscoveryVersion) return
+    lastDiscoveryVersionRef.current = credentialDiscoveryVersion
+    setCompletedModelStatuses([])
+  }, [credentialDiscoveryVersion])
 
   useEffect(() => {
     if (isChecking) return

@@ -108,12 +108,14 @@ function okResult(model = chatModel, key = primaryKey): ModelWithStatus {
 describe('useHealthCheck', () => {
   let models = [chatModel, imageModel, rerankModel]
   let credentialChangeVersion = 0
+  let credentialDiscoveryVersion = 0
 
   const getCredentialsState = (): ModelCheckCredentialsState => ({
     apiKeyEntries: [primaryKey, backupKey],
     canSelectApiKey: true,
     requiresApiKey: true,
     credentialChangeVersion,
+    credentialDiscoveryVersion,
     prepareCredentials: prepareCredentialsMock
   })
 
@@ -126,12 +128,14 @@ describe('useHealthCheck', () => {
     MockCacheUtils.resetMocks()
     models = [chatModel, imageModel, rerankModel]
     credentialChangeVersion = 0
+    credentialDiscoveryVersion = 0
     prepareCredentialsMock.mockResolvedValue({
       credentials: [
         { kind: 'api-key', entry: primaryKey },
         { kind: 'api-key', entry: backupKey }
       ],
-      totalEnabledKeyCount: 2
+      totalEnabledKeyCount: 2,
+      credentialSetChanged: false
     })
     useProviderByIdMock.mockReturnValue({ provider: { id: 'openai', name: 'OpenAI' } })
     useModelsMock.mockImplementation(() => ({ models }))
@@ -192,7 +196,8 @@ describe('useHealthCheck', () => {
         resolveCommit = resolve
       }).then(() => ({
         credentials: [{ kind: 'api-key' as const, entry: primaryKey }],
-        totalEnabledKeyCount: 1
+        totalEnabledKeyCount: 1,
+        credentialSetChanged: false
       }))
     )
     const reclassifiedModel = { ...imageModel, name: 'Image Model Reclassified', capabilities: [] }
@@ -280,6 +285,41 @@ describe('useHealthCheck', () => {
     expect(result.current.completedModelStatuses).toEqual(previousResults)
     expect(checkModelsHealthMock).toHaveBeenCalledTimes(1)
     expect(toastErrorMock).toHaveBeenCalled()
+  })
+
+  it('drops previous results when preparation fails under a changed credential set', async () => {
+    checkModelsHealthMock.mockResolvedValueOnce([okResult(chatModel), okResult(rerankModel)])
+    const { result } = renderHook(() => useHealthCheck('openai', getCredentialsState()))
+    await act(async () => {
+      await result.current.startHealthCheck({ keySelection: { mode: 'all' }, isConcurrent: true, timeout: 15000 })
+    })
+    expect(readStatuses()).not.toEqual([])
+
+    const error = new ModelCheckCredentialsError('api_key_unavailable')
+    error.credentialSetChanged = true
+    prepareCredentialsMock.mockRejectedValueOnce(error)
+    await act(async () => {
+      await expect(
+        result.current.startHealthCheck({ keySelection: { mode: 'all' }, isConcurrent: true, timeout: 15000 })
+      ).resolves.toBe(false)
+    })
+
+    expect(readStatuses()).toEqual([])
+    expect(result.current.completedModelStatuses).toEqual([])
+  })
+
+  it('drops completed rows when a single-model preparation discovers a new credential set', async () => {
+    checkModelsHealthMock.mockResolvedValueOnce([okResult(chatModel), okResult(rerankModel)])
+    const { result, rerender } = renderHook(() => useHealthCheck('openai', getCredentialsState()))
+    await act(async () => {
+      await result.current.startHealthCheck({ keySelection: { mode: 'all' }, isConcurrent: true, timeout: 15000 })
+    })
+    expect(result.current.completedModelStatuses).not.toEqual([])
+
+    credentialDiscoveryVersion += 1
+    rerender()
+
+    expect(result.current.completedModelStatuses).toEqual([])
   })
 
   it('retains an active run while the shared credential version is unchanged', async () => {

@@ -102,6 +102,10 @@ export function useProviderConnectionCheck(providerId: string, credentialsState:
         const prepared = await prepareCredentials(keySelection, controller.signal)
         if (runId !== runIdRef.current || controller.signal.aborted) return 'failed' as const
 
+        // When preparation discovered a new credential set, the health
+        // provider drops volatile rows from the old set on the discovery
+        // version bump (summaries were already cleared synchronously by
+        // preparation), so only results probed under the refreshed set remain.
         const credentials = prepared.credentials
         const keyResults = await checkModelWithMultipleKeys(model, credentials, 15000, controller.signal)
         if (runId !== runIdRef.current || controller.signal.aborted) return 'failed' as const
@@ -172,6 +176,10 @@ export function useProviderConnectionCheck(providerId: string, credentialsState:
         return 'failed' as const
       } catch (error) {
         if (runId !== runIdRef.current || controller.signal.aborted) return 'failed' as const
+        // A preparation failure under a newly discovered credential set is
+        // reported below without any credential version bump, so the toast
+        // survives with a working retry; the health provider drops the stale
+        // volatile rows on the discovery version bump.
         if (error instanceof ModelCheckCredentialsSaveError) {
           logger.error('Failed to persist pending API key before model check', {
             providerId: provider.id,
