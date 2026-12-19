@@ -19,7 +19,12 @@ import { createToolInvokeTool } from '@main/ai/tools/adapters/aiSdk/meta/toolInv
 import { createToolSearchTool } from '@main/ai/tools/adapters/aiSdk/meta/toolSearch'
 import { ToolRegistry } from '@main/ai/tools/adapters/aiSdk/registry'
 import { serializeError } from '@main/ai/utils/serializeError'
-import { isPortableSchemaPattern, stripIncompatibleSchemaPatterns } from '@main/ai/utils/toolSchema'
+import {
+  hasSchemaResourceId,
+  isPortableSchemaPattern,
+  resolveLocalPointer,
+  stripIncompatibleSchemaPatterns
+} from '@main/ai/utils/toolSchema'
 import { t } from '@main/i18n'
 import { readFileInputSchema } from '@shared/ai/builtinTools'
 import { ENDPOINT_TYPE, type EndpointType, type Model } from '@shared/data/types/model'
@@ -2207,6 +2212,86 @@ describe('toolSchemaCompatibilityFeature', () => {
       const nested = requests[0].tools?.[0]?.functionDeclarations?.[0]?.parameters?.properties?.nested
       expect(nested).toMatchObject({ properties: { selected: number } })
       expect(requests[0].tools?.[0]?.functionDeclarations?.[0]?.parameters?.properties?.selected).toEqual(number)
+    })
+
+    it('treats malformed nested resource ids as boundaries instead of throwing', () => {
+      expect(hasSchemaResourceId({ $id: 'http://[::1' })).toBe(true)
+      expect(hasSchemaResourceId({ id: 'https://example.com:invalid/schema' })).toBe(true)
+      for (const nestedId of [{ $id: 'http://[::1' }, { id: 'https://example.com:invalid/schema' }]) {
+        const schema = {
+          type: 'object',
+          properties: {
+            nested: {
+              ...nestedId,
+              type: 'object',
+              properties: { value: string }
+            }
+          }
+        }
+        expect(
+          resolveLocalPointer(schema, '#/properties/nested/properties/value', { stopAtNestedResource: true })
+        ).toBeUndefined()
+      }
+    })
+
+    it.each(['$id', 'id'] as const)(
+      'keeps reference-free Gemini tools whose nested %s is a malformed URI',
+      async (idKey) => {
+        const { model, requests } = await captureGoogleTools()
+        mockNotificationService.publish.mockClear()
+        const nestedId = idKey === '$id' ? { $id: 'http://[::1' } : { id: 'http://[::1' }
+        const schema = {
+          type: 'object',
+          properties: {
+            nested: {
+              ...nestedId,
+              type: 'object',
+              properties: { value: string }
+            }
+          }
+        } as JSONSchema7
+        const result = await generateText({
+          model,
+          prompt: 'Answer',
+          tools: { lookup: tool({ inputSchema: jsonSchema(schema) }) }
+        })
+        expect(result.text).toBe('ok')
+        expect(requests[0].tools?.[0]?.functionDeclarations?.map(({ name }) => name)).toEqual(['lookup'])
+        expect(requests[0].tools?.[0]?.functionDeclarations?.[0]?.parameters?.properties?.nested).toEqual({
+          type: 'object',
+          properties: { value: string }
+        })
+        expect(mockNotificationService.publish).not.toHaveBeenCalled()
+      }
+    )
+
+    it('omits only the tool whose malformed nested resource id scopes a local reference', async () => {
+      const { model, requests } = await captureGoogleTools()
+      mockNotificationService.publish.mockClear()
+      const brokenSchema: JSONSchema7 = {
+        type: 'object',
+        properties: {
+          value: number,
+          nested: {
+            $id: 'http://[::1',
+            type: 'object',
+            properties: { value: string, selected: { $ref: '#/properties/value' } }
+          }
+        }
+      }
+      const result = await generateText({
+        model,
+        prompt: 'Use a tool',
+        tools: {
+          broken_lookup: tool({ inputSchema: jsonSchema(brokenSchema) }),
+          working_lookup: tool({ inputSchema: jsonSchema({ type: 'object', properties: { value: string } }) })
+        }
+      })
+      expect(result.text).toBe('ok')
+      expect(requests[0].tools?.[0]?.functionDeclarations?.map(({ name }) => name)).toEqual(['working_lookup'])
+      const notification = mockNotificationService.publish.mock.calls[0]?.[0]
+      expect(notification?.message).toContain('broken_lookup')
+      expect(notification?.message).not.toContain('working_lookup')
     })
 
     it('preserves a pointer into an object before its nullable type array is expanded', async () => {
