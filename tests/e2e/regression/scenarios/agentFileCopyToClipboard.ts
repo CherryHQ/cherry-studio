@@ -325,10 +325,16 @@ export async function agentFileCopyToClipboard(app: RegressionApp, page: Page, t
     expect(await labels(submenu), 'tree folder row Copy submenu').toEqual(FILE_LABELS)
     await copyFile(submenu, folderPath, 'tree folder row Copy File')
 
-    // 6) The tab of an open file outlives the file on disk, which keeps a deleted target reachable.
-    await expect(fileTab(innerName)).toHaveAttribute('aria-selected', 'true')
+    // 6) The pane closes the active tab once its file leaves the tree; a deleted target stays reachable
+    //    through the tab of a file that was deleted while another file was active.
+    await revealTree()
+    await row(rootName).click()
+    await expect(fileTab(rootName)).toHaveAttribute('aria-selected', 'true')
     await unlink(innerPath)
     await expect(row(innerName)).toHaveCount(0)
+    await header.getByRole('button', { name: `Close ${rootName}`, exact: true }).click()
+    await expect(fileTab(rootName)).toHaveCount(0)
+    await expect(fileTab(innerName)).toHaveAttribute('aria-selected', 'true')
     submenu = await openCopySubmenu(fileTab(innerName), 'deleted target')
     expect(await labels(submenu), 'deleted target Copy submenu').toEqual([
       'Absolute Path',
