@@ -162,15 +162,32 @@ function getReadablePathTarget(filePath: string | undefined, t: Translate): stri
 
 const SEARCH_PATTERN_META_RE = /[\\^$.*+?()[\]{}|]/
 const COMMAND_PREVIEW_MAX_LENGTH = 160
+const RAW_SHELL_COMMAND_KEYS = ['command', 'cmd', 'CommandLine', 'code'] as const
 
 function getRawCommandArg(args: unknown): string | undefined {
   if (!args || typeof args !== 'object' || Array.isArray(args) || !('command' in args)) return undefined
   return typeof args.command === 'string' && args.command.trim() ? args.command : undefined
 }
 
+function findMatchingRawCommand(input: unknown, canonicalCommand: string): string | undefined {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) return undefined
+  const record = input as Record<string, unknown>
+  // Restore whitespace only when the canonical command hasn't assembled argv or removed a shell wrapper.
+  const trimmedCanonical = canonicalCommand.trim()
+  for (const key of RAW_SHELL_COMMAND_KEYS) {
+    const value = record[key]
+    if (typeof value === 'string' && value.trim() === trimmedCanonical) return value
+  }
+  return undefined
+}
+
 export function getDeniedBashCommand({ canonical, identity, input }: ToolCallView): string | undefined {
   if (identity.displayName !== AgentToolsType.Bash) return undefined
-  return (canonical?.kind === 'shell' ? getRawCommandArg(canonical) : undefined) ?? getRawCommandArg(input)
+  const canonicalCommand = canonical?.kind === 'shell' ? getRawCommandArg(canonical) : undefined
+  if (canonicalCommand) {
+    return findMatchingRawCommand(input, canonicalCommand) ?? canonicalCommand
+  }
+  return getRawCommandArg(input)
 }
 
 function truncateCommandPreview(command: string): string {
