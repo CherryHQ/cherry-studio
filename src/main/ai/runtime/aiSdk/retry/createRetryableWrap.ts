@@ -33,7 +33,7 @@ import type { RetryPartData } from '@shared/data/types/uiParts'
 import { getPendingReplayRoute, ToolContinuationRouteError } from '../../../replay/routePolicy'
 import { attachErrorAttribution, type ErrorAttribution } from '../../../utils/errorAttribution'
 import { getTerminalModelError } from '../../../utils/retryError'
-import { isCloudGenerationConflict } from '../params/features/providerErrorBoundary'
+import { isCloudGenerationConflict, isPermanentRequestShapeRejection } from '../params/features/providerErrorBoundary'
 import { canRepairAutoToolChoice, chatAutoToolChoiceRetry } from './chatAutoToolChoiceRetry'
 import { chatStreamOptionsRetry } from './chatStreamOptionsRetry'
 import { chatTokenFieldRetry } from './chatTokenFieldRetry'
@@ -221,6 +221,7 @@ export function createRetryableWrap(options: CreateRetryableWrapOptions): WrapLa
   const transientRetry = and(
     error((cause) => options.shouldRetryError?.(cause) !== false),
     error.isRetryable(true),
+    error((cause) => !isPermanentRequestShapeRejection(getTerminalModelError(cause))),
     ...(apiKeyFallbacks.length > 0 ? [not(error.statusCode(401, 429))] : [])
   ).retry({
     maxAttempts: retryCount + 1,

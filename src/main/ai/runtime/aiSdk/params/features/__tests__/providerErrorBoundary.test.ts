@@ -1,4 +1,4 @@
-import { wrapLanguageModel } from 'ai'
+import { APICallError, wrapLanguageModel } from 'ai'
 import { describe, expect, it } from 'vitest'
 
 import { coreExtensions, ExtensionRegistry } from '@cherrystudio/ai-core/provider'
@@ -87,5 +87,47 @@ describe('provider request header errors', () => {
     const result = await model.doGenerate({ prompt: [{ role: 'user', content: [{ type: 'text', text: '你好' }] }] })
     expect(JSON.parse(body).messages).toEqual([{ role: 'user', content: '你好' }])
     expect(result.content).toContainEqual({ type: 'text', text: '你好' })
+  })
+})
+
+describe('permanent request shape rejections', () => {
+  const conversion =
+    'Claude server-side tool type "web_search_20250305" is not supported by OpenAI-compatible conversion'
+  const base = {
+    url: 'https://relay.test/v1/messages',
+    requestBodyValues: { tools: [{ type: 'web_search_20250305' }] },
+    statusCode: 500,
+    message: 'Internal Server Error',
+    responseHeaders: { 'request-id': 'test' },
+    cause: new Error('relay')
+  }
+
+  it.each([
+    { message: conversion },
+    { responseBody: JSON.stringify({ error: { message: conversion } }) },
+    { data: { error: { message: conversion } } },
+    { responseBody: conversion },
+    { data: { message: 'Server error', detail: { error: { message: 'Tool type “web_fetch_20250910” is unknown' } } } },
+    { responseBody: JSON.stringify({ detail: 'Unsupported server-side tool type "web_search_20250305"' }) },
+    { message: 'content block type "document" is not supported by OpenAI-compatible conversion' },
+    { statusCode: 501, message: 'Invalid content block for OpenAI conversion' }
+  ])('preserves diagnostics while disabling retries for %j', (details) => {
+    const error = new APICallError({ ...base, ...details })
+    expect(normalizeProviderError(error)).toMatchObject({ ...base, ...details, isRetryable: false })
+  })
+
+  it.each([
+    {},
+    { message: 'Upstream temporarily unavailable' },
+    { message: 'Model overloaded' },
+    { responseBody: '' },
+    { responseBody: '<html>Internal Server Error</html>' },
+    { responseBody: JSON.stringify({ request: { prompt: conversion } }) },
+    { statusCode: 503, message: conversion },
+    { statusCode: 429, message: conversion, responseHeaders: { 'retry-after': '1.6' } }
+  ])('keeps retryable errors unchanged for %j', (details) => {
+    const error = new APICallError({ ...base, ...details })
+    expect(normalizeProviderError(error)).toBe(error)
+    expect(error.isRetryable).toBe(true)
   })
 })
