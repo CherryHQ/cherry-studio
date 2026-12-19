@@ -1,3 +1,4 @@
+import { InvalidResponseDataError } from '@ai-sdk/provider'
 import type { FetchFunction } from '@ai-sdk/provider-utils'
 import { net, session } from 'electron'
 
@@ -170,6 +171,15 @@ export const customFetch: FetchFunction = (input: RequestInfo | URL, init?: Requ
     try {
       return await net.fetch(requestTarget, requestInit)
     } catch (error) {
+      if (
+        error instanceof RangeError &&
+        error.message === 'init["status"] must be in the range of 200 to 599, inclusive.'
+      ) {
+        throw new InvalidResponseDataError({
+          message: 'Invalid response: the provider returned an invalid HTTP status code.',
+          data: error.message
+        })
+      }
       if (error instanceof Error && error.name === 'Error' && /^net::ERR_[A-Z0-9_]+$/.test(error.message)) {
         const reason = classifyErrorCategory({ text: error.message })
         if (reason === 'network' || reason === 'stream' || reason === 'proxy') {
