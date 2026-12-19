@@ -53,7 +53,7 @@ export function extractHttpStatus(text: string): number | undefined {
 
 /** Recover only a provider-request 400 prefix, never a status mentioned inside its diagnostic. */
 export function extractProviderRequestStatus(text: string): 400 | undefined {
-  return /^\s*(?:400:|HTTP(?:\/\d+(?:\.\d+)?)?\s+400\b|API Error:\s*400\b|Error code:\s*400(?=\s|:|$)|(?:cherry-gateway\s+)?(?:Request rejected|API error) \(400\))/i.test(
+  return /^\s*(?:400:|HTTP(?:\/\d+(?:\.\d+)?)?\s+400\b|API Error:\s*400\b|Error code:\s*400(?=\s|:|$)|(?:cherry-gateway(?:\/[a-z0-9:._-]+)*\s+)?(?:Request rejected|API error) \(400\))/i.test(
     text
   )
     ? 400

@@ -5,6 +5,7 @@ import { describe, expect, it } from 'vitest'
 import type { SerializedError } from '../../types/error'
 import { toExecutionFailure } from '../executionFailure'
 import {
+  getProviderErrorCodes,
   getSafeProviderErrorMessage,
   PROXY_413_ERROR_MESSAGE,
   serializeNestedProviderError,
@@ -959,9 +960,13 @@ describe('compaction summarization 400 issues diagnostics (#26256)', () => {
     expect(getSafeProviderErrorMessage({ message: plainText })).toBe(plainText)
   })
 
-  it('extracts flattened fieldErrors from a cherry-gateway 400 Responses rejection', () => {
+  it.each([
+    'cherry-gateway API error (400):',
+    'cherry-gateway/8f14e45fceea167a5a36dedd4bea2543550e8400e29b41d4a716446655440000 API error (400):',
+    'cherry-gateway/session-1/550e8400-e29b-41d4-a716-446655440000 API error (400):'
+  ])('extracts flattened fieldErrors and codes from %s 400 Responses rejection', (prefix) => {
     const message =
-      'cherry-gateway API error (400): ' +
+      `${prefix} ` +
       JSON.stringify({
         error: {
           message: 'Invalid responses request',
@@ -971,5 +976,6 @@ describe('compaction summarization 400 issues diagnostics (#26256)', () => {
         }
       })
     expect(getSafeProviderErrorMessage({ message })).toBe('max_output_tokens: Too big: expected number to be <=1000000')
+    expect(getProviderErrorCodes({ message })).toBe('bad_request\ninvalid_request_error')
   })
 })

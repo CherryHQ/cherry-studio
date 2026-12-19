@@ -290,6 +290,24 @@ describe('redactSecretText', () => {
     expect(redactSecretText('max_output_tokens: Too big: expected number to be <=1000000')).toBe(
       'max_output_tokens: Too big: expected number to be <=1000000'
     )
+    expect(redactSecretText('maxOutputTokens: Input should be less than or equal to 1000000')).toBe(
+      'maxOutputTokens: Input should be less than or equal to 1000000'
+    )
+    expect(redactSecretText('"max_tokens": 4096, "api_key": "abc123"')).toBe(
+      '"max_tokens": 4096, "api_key": "<redacted>"'
+    )
+  })
+
+  it('redacts ADMIN_TOKENS, qualifier-suffixed identifiers, and credential-bearing plural token keys', () => {
+    expect(redactSecretText('ADMIN_TOKENS=opaque-admin-value')).toBe('ADMIN_TOKENS="<redacted>"')
+    expect(redactSecretText('USER_MIN_TOKENS=opaque-min-value')).toBe('USER_MIN_TOKENS="<redacted>"')
+    expect(redactSecretText('APP_MAX_TOKENS=opaque-max-value')).toBe('APP_MAX_TOKENS="<redacted>"')
+    expect(redactSecretText('API_TOKENS=opaque-api-value')).toBe('API_TOKENS="<redacted>"')
+    expect(redactSecretText('ACCESS_TOKENS: "opaque-access-value"')).toBe('ACCESS_TOKENS: "<redacted>"')
+    expect(redactSecretText('REFRESH_TOKENS=opaque-refresh-value')).toBe('REFRESH_TOKENS="<redacted>"')
+    expect(redactSecretText('TOKENS=opaque-bare-value')).toBe('TOKENS="<redacted>"')
+    expect(redactSecretText('MAX_TOKENS=opaque-credential-value')).toBe('MAX_TOKENS="<redacted>"')
+    expect(redactSecretText('"max_tokens": "opaque-credential-value"')).toBe('"max_tokens": "<redacted>"')
   })
 
   it('fully redacts a multiline TOML triple-quoted secret', () => {

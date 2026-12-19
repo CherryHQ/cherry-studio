@@ -124,9 +124,12 @@ describe('classifyErrorCategory HTTP 400', () => {
     expect(classifyErrorCategory({ status: 400, text })).toBe('bad_request')
   })
 
-  it('recovers a cherry-gateway 400 Invalid responses request from status-less text', () => {
-    const text =
-      'cherry-gateway API error (400): {"error":{"message":"Invalid responses request","type":"invalid_request_error","details":{"formErrors":[],"fieldErrors":{"max_output_tokens":["Too big: expected number to be <=1000000"]}},"code":"bad_request"}}'
+  it.each([
+    'cherry-gateway API error (400):',
+    'cherry-gateway/8f14e45fceea167a5a36dedd4bea2543550e8400e29b41d4a716446655440000 API error (400):',
+    'cherry-gateway/session-1/550e8400-e29b-41d4-a716-446655440000 API error (400):'
+  ])('recovers a %s 400 Invalid responses request from status-less text', (prefix) => {
+    const text = `${prefix} {"error":{"message":"Invalid responses request","details":{"formErrors":[],"fieldErrors":{"max_output_tokens":["Too big: expected number to be <=1000000"]}}}}`
     expect(extractProviderRequestStatus(text)).toBe(400)
     expect(classifyErrorCategory({ text })).toBe('bad_request')
   })
