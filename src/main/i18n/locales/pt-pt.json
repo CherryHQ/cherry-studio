@@ -318,6 +318,7 @@
   "local_agent.runtime_required": "É necessário {{runtime}} {{version}} ou posterior.",
   "local_agent.scheduled_output_limit": "O agente ACP atingiu o limite de saída ou de pedidos antes de concluir a tarefa agendada.",
   "local_agent.scheduled_refusal": "O agente ACP recusou-se a concluir a tarefa agendada.",
+  "mcp.server.configuration_changed": "A configuração do servidor MCP foi alterada. A ligação anterior deixou de ser válida.",
   "mcp.skills.dynamic": "As competências MCP dinâmicas não são suportadas porque os seus ficheiros não podem ser verificados com um manifesto fixo.",
   "notification.action_required.agent": "O agente precisa da sua intervenção",
   "notification.action_required.assistant": "O assistente precisa da sua intervenção",
