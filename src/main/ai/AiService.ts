@@ -8,10 +8,13 @@ import {
   type EmbeddingModelUsage,
   type FinishReason,
   isToolUIPart,
+  JSONParseError,
   type JSONValue,
   type LanguageModelUsage,
   type ModelMessage,
-  NoImageGeneratedError
+  NoImageGeneratedError,
+  RetryError,
+  TypeValidationError
 } from 'ai'
 import { isPlainObject } from 'es-toolkit'
 import type { Metadata } from 'sharp'
@@ -38,6 +41,7 @@ import { assistantDataService } from '@data/services/AssistantService'
 import { jobService } from '@data/services/JobService'
 import { providerRegistryService } from '@data/services/ProviderRegistryService'
 import { loggerService } from '@logger'
+import { ImageResponseContractError } from '@main/ai/imageResponseContractError'
 import type { JobHandle } from '@main/core/job/types'
 import { BaseService, DependsOn, Injectable, Phase, ServicePhase } from '@main/core/lifecycle'
 import { messageService } from '@main/data/services/MessageService'
@@ -197,18 +201,14 @@ export function resolveRequiredNativeFileSupport(
 
 // ── Model listing ──────────────────────────────────────────────────
 
-/**
- * Bare model id used to dedup a live API list against the registry catalog: the
- * upstream `/models` strips the publisher prefix (`deepseek-v3.1-maas`) while the
- * registry keeps it (`deepseek-ai/deepseek-v3.1-maas`), so both collapse to the
- * last path segment, lowercased.
- * ponytail: last-segment + lowercase covers the known convention gap (publisher
- * prefix); widen (e.g. `.`→`-`) only if a real collision surfaces.
- */
+function normalizeModelId(apiModelId: string | undefined): string {
+  return apiModelId?.trim().toLowerCase() ?? ''
+}
+
+/** Match the registry's last segment only when the API omits the publisher prefix. */
 function bareModelKey(apiModelId: string | undefined): string {
-  const id = apiModelId?.trim() ?? ''
-  const afterSlash = id.includes('/') ? id.slice(id.lastIndexOf('/') + 1) : id
-  return afterSlash.toLowerCase()
+  const id = normalizeModelId(apiModelId)
+  return id.slice(id.lastIndexOf('/') + 1)
 }
 
 function sourceSnapshotForAssistant(assistant: Assistant | undefined): SourceSnapshot | undefined {
@@ -356,21 +356,30 @@ function createProviderCallHandler(context: AiUsageCaptureContext, hasInputImage
 }
 
 /**
- * Union a provider's live API models with its registry catalog. Live models win;
- * registry models the API never returns are appended — vendor-exclusive entries
- * the upstream `/models` doesn't list (ppio's Z-Image/Jimeng image models,
- * Claude-on-Vertex). Enrichment-type overrides collapse onto their live twin via
- * `bareModelKey`, so only genuinely-missing models are added.
+ * Append registry models the API neither lists nor explicitly excludes.
+ * Namespaced API IDs match only by full ID. Bare IDs (e.g. PPIO's flat
+ * model names) also match the last segment of a registry ID.
  */
 export function mergeProviderModelsWithRegistry(
   remote: Partial<Model>[],
   registry: Model[],
   excludedModelIds: readonly string[] = []
 ): Partial<Model>[] {
-  const seen = new Set(
-    [...remote.map((m) => bareModelKey(m.apiModelId)), ...excludedModelIds.map(bareModelKey)].filter(Boolean)
-  )
-  const missing = registry.filter((m) => !seen.has(bareModelKey(m.apiModelId)))
+  const seenFull = new Set<string>()
+  const seenBare = new Set<string>()
+  for (const id of [...remote.map((m) => m.apiModelId), ...excludedModelIds]) {
+    const full = normalizeModelId(id)
+    if (!full) continue
+    seenFull.add(full)
+    if (!full.includes('/')) seenBare.add(full)
+  }
+  const missing = registry.filter((m) => {
+    const full = normalizeModelId(m.apiModelId)
+    if (!full) return true
+    if (seenFull.has(full)) return false
+    const bare = bareModelKey(full)
+    return !bare || !seenBare.has(bare)
+  })
   return missing.length > 0 ? [...remote, ...missing] : remote
 }
 
@@ -461,6 +470,48 @@ export interface AiImageRequest extends AiRequest {
 /** Image generation result — persisted file entries (main writes the bytes). */
 export interface AiImageResult {
   files: FileEntry[]
+}
+
+/** True when the cause chain holds the SDK's NoImageGeneratedError. Depth-capped so a cyclic chain cannot hang. */
+const MAX_IMAGE_ERROR_CAUSE_DEPTH = 10
+
+/** Next link in an image error chain; the AI SDK retry wrapper keeps the final attempt in `lastError`, not `cause`. */
+function nextImageErrorLink(error: Error): unknown {
+  return RetryError.isInstance(error) ? error.lastError : error.cause
+}
+
+function isEmptyImageResponseError(error: unknown): boolean {
+  let current: unknown = error
+  for (let depth = 0; depth < MAX_IMAGE_ERROR_CAUSE_DEPTH && current instanceof Error; depth++) {
+    if (NoImageGeneratedError.isInstance(current)) return true
+    current = nextImageErrorLink(current)
+  }
+  return false
+}
+
+/**
+ * True when an HTTP-200 APICallError reports that the body could not be parsed/validated, as opposed to an
+ * explicit provider rejection carried in a 200 body (e.g. MiniMax `base_resp.status_code` errors), whose
+ * actionable message must reach the user unchanged.
+ */
+function isResponseProcessingFailure(error: APICallError): boolean {
+  const cause = error.cause
+  if (JSONParseError.isInstance(cause) || TypeValidationError.isInstance(cause) || cause instanceof SyntaxError) {
+    return true
+  }
+  return /^Invalid JSON response\b/i.test(error.message)
+}
+
+/** Find an HTTP-success rejection the SDK could not use — a response-contract failure, never a retryable timeout. */
+function findUnusableSuccessResponseError(error: unknown): APICallError | undefined {
+  let current: unknown = error
+  for (let depth = 0; depth < MAX_IMAGE_ERROR_CAUSE_DEPTH && current instanceof Error; depth++) {
+    if (APICallError.isInstance(current) && current.statusCode === 200 && isResponseProcessingFailure(current)) {
+      return current
+    }
+    current = nextImageErrorLink(current)
+  }
+  return undefined
 }
 
 function resolveEffectiveNanoBanana3ImageSize(
@@ -977,6 +1028,8 @@ export class AiService extends BaseService {
       throw new ToolContinuationRouteError()
     }
     const agentRef: { current?: Agent } = {}
+    const primaryErrorContext = { providerId: provider.id, modelId: model.apiModelId ?? model.id }
+    let activeErrorContext = primaryErrorContext
     let activeRepairToolCall = options.repairToolCall
     const repairToolCall = options.repairToolCall
       ? (repairOptions: Parameters<NonNullable<typeof options.repairToolCall>>[0]) =>
@@ -1052,9 +1105,13 @@ export class AiService extends BaseService {
             )
         }),
         onFallbackActivated: (fallback) => {
+          activeErrorContext = fallback.providerId
+            ? { providerId: fallback.providerId, modelId: fallback.modelId ?? fallback.model.modelId }
+            : primaryErrorContext
           activeRepairToolCall = fallback.repairToolCall ?? options.repairToolCall
         },
         onPrimaryActivated: () => {
+          activeErrorContext = primaryErrorContext
           activeRepairToolCall = options.repairToolCall
         },
         // Stable `id` so repeated retries reconcile into one live status part (latest wins).
@@ -1076,7 +1133,7 @@ export class AiService extends BaseService {
       providerId: sdkConfig.providerId,
       providerSettings: sdkConfig.providerSettings,
       modelId: sdkConfig.modelId,
-      errorContext: { providerId: provider.id, modelId: model.apiModelId ?? model.id },
+      errorContext: () => activeErrorContext,
       messageId: request.messageId,
       plugins: [...plugins, usagePlugin],
       wrapModel,
@@ -1655,19 +1712,12 @@ export class AiService extends BaseService {
           onProviderCallStart: () => createProviderCallHandler(imageUsageContext(), Boolean(inputImages?.length))
         }
       ).catch((error: unknown) => {
-        // `@cherrystudio/ai-core`'s executor wraps every SDK image failure in a
-        // plain ImageGenerationError (original error as `cause`), and the SDK
-        // itself may interpose a RetryError — unwrap before matching SDK error
-        // types, or both branches below are unreachable in production.
-        const noImageGeneratedError = findErrorInChain(error, (candidate): candidate is NoImageGeneratedError =>
-          NoImageGeneratedError.isInstance(candidate)
-        )
-        if (
-          (sdkConfig.providerId === 'google' || imageDownloadSettings) &&
-          imageDownloadFailed &&
-          !signal?.aborted &&
-          noImageGeneratedError
-        ) {
+        if (signal?.aborted) throw error
+        // `isEmptyImageResponseError` unwraps the executor's ImageGenerationError
+        // cause chain (and any RetryError interposition) before matching SDK
+        // error types, so this branch stays reachable in production.
+        const emptyResponse = isEmptyImageResponseError(error)
+        if ((sdkConfig.providerId === 'google' || imageDownloadSettings) && imageDownloadFailed && emptyResponse) {
           const message = t('paintings.image_download_failed')
           throw createPaintingGenerateError('REMOTE_ERROR', {
             message: imageDownloadErrorDetails ? `${message} (${imageDownloadErrorDetails})` : message
@@ -1678,7 +1728,9 @@ export class AiService extends BaseService {
         // openai-compatible path can honor the dialect setting, so only it gets
         // the hint. Base it on the safe extracted message: the serializer
         // re-extracts from `responseBody` (kept for error-code classification)
-        // and preserves guidance appended to that message.
+        // and preserves guidance appended to that message. `@cherrystudio/ai-core`'s
+        // executor wraps every SDK failure in a plain ImageGenerationError, so
+        // unwrap the cause chain before matching APICallError.
         const apiCallError = findErrorInChain(
           error,
           (candidate): candidate is APICallError => APICallError.isInstance(candidate) && candidate.statusCode === 400
@@ -1702,14 +1754,23 @@ export class AiService extends BaseService {
             isRetryable: apiCallError.isRetryable
           })
         }
+        // Do not attach provider causes: the generic IPC serializer stringifies them.
+        const params = { provider: sdkConfig.providerId, model: sdkConfig.modelId }
+        if (emptyResponse) {
+          throw new ImageResponseContractError(t('ai.image.error.empty_response', params))
+        }
+        if (findUnusableSuccessResponseError(error)) {
+          throw new ImageResponseContractError(t('ai.image.error.unusable_response', params), 200)
+        }
         throw error
       })
 
       const dataUrls: Base64String[] = []
       let filteredCount = 0
       for (const image of result.images ?? []) {
-        if (image.base64) {
-          dataUrls.push(`data:${resolveGeneratedImageMediaType(image.base64, image.mediaType)};base64,${image.base64}`)
+        const payload = image?.base64?.trim()
+        if (payload) {
+          dataUrls.push(`data:${resolveGeneratedImageMediaType(payload, image.mediaType)};base64,${payload}`)
           continue
         }
 
@@ -1723,6 +1784,12 @@ export class AiService extends BaseService {
           modelId: sdkConfig.modelId,
           filteredCount
         })
+      }
+      if (dataUrls.length === 0) {
+        signal?.throwIfAborted()
+        throw new ImageResponseContractError(
+          t('ai.image.error.empty_response', { provider: sdkConfig.providerId, model: sdkConfig.modelId })
+        )
       }
       const fileManager = application.get('FileManager')
       const files = await Promise.all(

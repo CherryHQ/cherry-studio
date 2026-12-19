@@ -105,6 +105,7 @@ export async function prepareDurableDesktop(
   const prompt = await buildDurablePrompt(pi, {
     agent,
     cwd,
+    workspaceType: session.workspace?.type,
     agentDataPath,
     effectiveLanguage: snapshot.effectiveLanguage,
     modelName: snapshot.model.name ?? snapshot.model.id,
