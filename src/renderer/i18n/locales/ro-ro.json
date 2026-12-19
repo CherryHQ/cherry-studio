@@ -874,6 +874,8 @@
   "apiGateway.connections.no_address": "Nu s-a găsit nicio adresă de rețea locală.",
   "apiGateway.description": "Expune capacitățile AI ale Cherry Studio prin API-uri HTTP compatibile cu OpenAI",
   "apiGateway.documentation.title": "Documentație API",
+  "apiGateway.embedding.download": "Modelul nu a fost descărcat. Descărcați-l din Setări → Modele locale.",
+  "apiGateway.embedding.title": "Vectori locali · {{dimensions}} dimensiuni",
   "apiGateway.fields.apiKey.copyTooltip": "Copiază cheia API",
   "apiGateway.fields.apiKey.label": "Cheie API",
   "apiGateway.fields.apiKey.placeholder": "Cheia API va fi generată automat",

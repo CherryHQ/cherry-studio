@@ -874,6 +874,8 @@
   "apiGateway.connections.no_address": "Yerel ağ adresi bulunamadı.",
   "apiGateway.description": "Cherry Studio'nun yapay zekâ özelliklerini OpenAI ve Anthropic uyumlu HTTP API'leri üzerinden sunar",
   "apiGateway.documentation.title": "API Belgeleri",
+  "apiGateway.embedding.download": "Henüz indirilmedi. Ayarlar → Yerel Modeller bölümünden indirin.",
+  "apiGateway.embedding.title": "Yerel vektörler · {{dimensions}} boyut",
   "apiGateway.fields.apiKey.copyTooltip": "API Anahtarını Kopyala",
   "apiGateway.fields.apiKey.label": "API Anahtarı",
   "apiGateway.fields.apiKey.placeholder": "API anahtarı otomatik olarak oluşturulacak",

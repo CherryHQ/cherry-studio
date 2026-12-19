@@ -89,6 +89,7 @@
   "apiGateway.docs.language_switcher_label": "Γλώσσα τεκμηρίωσης",
   "apiGateway.docs.operations.chat_completions": "Δημιουργεί ένα chat completion. Το σώμα αιτήματος και απόκρισης ακολουθεί τη μορφή OpenAI Chat Completions· με `stream: true` η έξοδος γίνεται σταδιακά.",
   "apiGateway.docs.operations.count_tokens": "Υπολογίζει πόσα tokens εισόδου καταναλώνει ένα σύνολο μηνυμάτων σε μορφή Anthropic.",
+  "apiGateway.docs.operations.embeddings": "Δημιουργήστε διανύσματα με το `qwen3-embedding-0.6b` μόνο σε αυτόν τον υπολογιστή.",
   "apiGateway.docs.operations.generate_content": "Παράγει περιεχόμενο μέσω της μεθόδου `generateContent` του Gemini. Το σώμα αιτήματος και απόκρισης ακολουθεί τη μορφή του Gemini API· το `streamGenerateContent` εξυπηρετείται από την ίδια διαδρομή.",
   "apiGateway.docs.operations.get_knowledge_base": "Ανακτά μία βάση γνώσης με βάση το ID της.",
   "apiGateway.docs.operations.get_mcp_server": "Λήψη λεπτομερειών ενός διακομιστή MCP και της λίστας εργαλείων του.",

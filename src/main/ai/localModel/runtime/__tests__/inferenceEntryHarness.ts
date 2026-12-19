@@ -11,6 +11,9 @@ import type { InferenceInitData } from '../protocol'
  */
 
 export interface EmbeddingHandlers {
+  embedWithUsage(
+    input: EmbeddingInferenceContract['methods']['embedWithUsage']['input']
+  ): Promise<EmbeddingInferenceContract['methods']['embedWithUsage']['output']>
   embed(input: EmbeddingInferenceContract['methods']['embed']['input']): Promise<number[][]>
   countTokens(input: EmbeddingInferenceContract['methods']['countTokens']['input']): Promise<number[]>
 }
@@ -65,6 +68,7 @@ export async function loadInferenceEntries(initData: InferenceInitData): Promise
   return {
     logs,
     embedding: {
+      embedWithUsage: async (input) => embeddingHandlers.embedWithUsage(input, context()),
       embed: async (input) => embeddingHandlers.embed(input, context()),
       countTokens: async (input) => embeddingHandlers.countTokens(input, context())
     },

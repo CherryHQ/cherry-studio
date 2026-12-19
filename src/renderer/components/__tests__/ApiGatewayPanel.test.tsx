@@ -8,6 +8,11 @@ import en from '@renderer/i18n/locales/en-us.json'
 
 import ApiGatewayPanel from '../ApiGatewayPanel'
 
+const localStatus = vi.fn()
+vi.mock('@renderer/hooks/useLocalModel', () => ({
+  useLocalModel: () => ({ status: localStatus(), isStatusResolved: true })
+}))
+
 const useApiGatewayMock = vi.fn()
 
 vi.mock(import('@cherrystudio/ui'), async (importOriginal) => ({
@@ -64,13 +69,14 @@ const gatewayState = () => ({
 
 describe('ApiGatewayPanel', () => {
   beforeEach(() => {
+    localStatus.mockReturnValue('ready')
     MockUsePreferenceUtils.resetMocks()
     useApiGatewayMock.mockReturnValue(gatewayState())
   })
 
   afterEach(() => vi.restoreAllMocks())
 
-  it('copies all four client URLs using the bound port', async () => {
+  it('copies all local client URLs using the bound port', async () => {
     const user = userEvent.setup()
     const config = gatewayState()
     const { rerender } = render(<ApiGatewayPanel />)
@@ -88,11 +94,36 @@ describe('ApiGatewayPanel', () => {
       ['Base URL', '/v1'],
       ['OpenAI', '/v1/chat/completions'],
       ['OpenAI Responses', '/v1/responses'],
-      ['Anthropic', '/v1/messages']
+      ['Anthropic', '/v1/messages'],
+      [en['endpoint_type.openai-embeddings'], '/v1/embeddings']
     ]) {
       await user.click(screen.getByRole('button', { name: `Copy · ${label}` }))
       expect(await navigator.clipboard.readText()).toBe(`http://127.0.0.1:24444${path}`)
     }
+  })
+
+  it('shows local embedding readiness and copies the standalone ID only on supported platforms', async () => {
+    const user = userEvent.setup()
+    const { rerender } = render(<ApiGatewayPanel />)
+    const id = 'qwen3-embedding-0.6b'
+    expect(screen.getByText('Qwen3 Embedding 0.6B')).toBeVisible()
+    expect(screen.getByText(id)).toBeVisible()
+    expect(screen.getByText(en['settings.dependencies.localModels.status.ready'])).toBeVisible()
+    await user.click(screen.getByRole('button', { name: 'Copy · ' + id }))
+    expect(await navigator.clipboard.readText()).toBe(id)
+    localStatus.mockReturnValue('not_downloaded')
+    rerender(<ApiGatewayPanel />)
+    expect(screen.getByText(en['apiGateway.embedding.download'])).toBeVisible()
+    localStatus.mockReturnValue('downloading')
+    rerender(<ApiGatewayPanel />)
+    expect(screen.getByText(en['settings.dependencies.localModels.status.downloading'])).toBeVisible()
+    localStatus.mockReturnValue('error')
+    rerender(<ApiGatewayPanel />)
+    expect(screen.getByText(en['settings.dependencies.localModels.notice.downloadFailed'])).toBeVisible()
+    localStatus.mockReturnValue('unsupported')
+    rerender(<ApiGatewayPanel />)
+    expect(screen.queryByText(id)).toBeNull()
+    expect(screen.queryByText(/embeddings$/i)).toBeNull()
   })
 
   it('shows the model list inline, filters it, and copies the exact provider-qualified ID', async () => {
@@ -240,6 +271,7 @@ describe('ApiGatewayPanel', () => {
     expect(within(lanRegion).getByText(en['apiGateway.connections.lan_description'])).toBeVisible()
     expect(within(lanRegion).getByText(en['deviceConnections.pairing.address'])).toBeVisible()
     expect(trigger).toHaveTextContent(firstOrigin)
+    expect(lanRegion).not.toHaveTextContent('/v1/embeddings')
 
     await user.click(trigger)
     await user.click(await screen.findByRole('option', { name: secondOrigin }))
