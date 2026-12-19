@@ -33,6 +33,10 @@ import {
 } from '@main/ai/toolApproval/commandPolicy'
 import { detectGlobalInstall, detectMiseMutation } from '@main/ai/toolApproval/dependencyGuard'
 import {
+  isAllowedInReadonlyEventTurn,
+  READONLY_EVENT_TURN_BLOCK_REASON
+} from '@main/ai/toolApproval/readonlyEventPolicy'
+import {
   type GuardHit,
   SANDBOX_ESCAPE_GUARD_RULE,
   type ToolGuardContext,
@@ -59,6 +63,13 @@ export const SHELL_PLAN_DENIAL =
 export const CLAUDE_FILE_WRITE_TOOLS: ReadonlySet<string> = new Set(['Edit', 'MultiEdit', 'NotebookEdit', 'Write'])
 export const GLOBAL_INSTALL_UNATTENDED_DENIAL =
   'Global package installation requires approval and cannot run without a responder. Retry interactively or use Full Access.'
+/**
+ * Session-delegation twin of {@link HEADLESS_INTERACTIVE_TOOL_DENIAL}: tells delivered Agents the
+ * call did not run under the one-hop interactive-turn ceiling and points completion replies at
+ * normal assistant output.
+ */
+export const CROSS_SESSION_DELEGATION_HEADLESS_DENIAL =
+  'Cross-Session delegation (session_send, session_create, agent_delegate) requires an interactive user turn and is denied in delivery-, channel-, or scheduled-triggered turns. The tool call did not run; do not retry it in this turn. If this turn was started by a delivery with reply policy "completion", your final assistant output is returned to the sender automatically — write your answer as normal output instead.'
 export const WORKSPACE_PATH_FIELDS = {
   Edit: 'file_path',
   Glob: 'path',
@@ -171,6 +182,16 @@ function commandDecision(ctx: ToolGuardContext): Promise<CommandCheck> | undefin
 }
 
 const CROSS_CUTTING_TOOL_GUARD_RULES: readonly ToolGuardRule[] = [
+  {
+    id: 'readonly-event-turn',
+    bypassBehavior: 'enforce',
+    match: {
+      when: (ctx) =>
+        ctx.interaction.readonlyEventTurn === true && !isAllowedInReadonlyEventTurn(ctx.toolName) ? {} : null
+    },
+    effect: 'deny',
+    reason: READONLY_EVENT_TURN_BLOCK_REASON
+  },
   // First so its reason wins ties with other asks: the card must say the command leaves the sandbox.
   SANDBOX_ESCAPE_GUARD_RULE,
   {
@@ -340,7 +361,8 @@ const CROSS_CUTTING_TOOL_GUARD_RULES: readonly ToolGuardRule[] = [
     },
     effect: 'ask',
     reason: (_hit, ctx) => `The ${ctx.toolName} tool requires approval in this permission mode.`,
-    headless: { predicate: 'either', reason: HEADLESS_INTERACTIVE_TOOL_DENIAL }
+    // Delegation cannot be answered by "proceed without asking the user".
+    headless: { predicate: 'either', reason: CROSS_SESSION_DELEGATION_HEADLESS_DENIAL }
   },
   {
     id: 'non-bypassable-approval',

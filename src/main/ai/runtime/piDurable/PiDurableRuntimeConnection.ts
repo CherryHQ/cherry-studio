@@ -113,6 +113,10 @@ export class PiDurableRuntimeConnection implements AgentRuntimeConnection {
     return this.input.sessionId
   }
 
+  ownsRecoveryUsage(id: string): boolean {
+    return this.access?.owner.ownsRecoveryUsage(id) ?? false
+  }
+
   get isClosing(): boolean {
     return this.closing
   }
@@ -311,7 +315,6 @@ export class PiDurableRuntimeConnection implements AgentRuntimeConnection {
       this.active ||
       this.compacting ||
       this.editingFollowups.size > 0 ||
-      toolApprovalRegistry.hasSession(this.input.sessionId) ||
       this.hasActiveChildren() ||
       this.hasActiveBackgroundWork()
 
@@ -1304,8 +1307,8 @@ export class PiDurableRuntimeConnection implements AgentRuntimeConnection {
         if (
           this.failure ||
           next.signature !== this.desktop!.snapshot.signature ||
-          input.reasoningEffort !== this.input.reasoningEffort ||
-          input.serviceTier !== this.input.serviceTier ||
+          (input.reasoningEffort ?? 'default') !== (this.input.reasoningEffort ?? 'default') ||
+          (input.serviceTier ?? 'standard') !== (this.input.serviceTier ?? 'standard') ||
           Boolean(input.fastMode) !== Boolean(this.input.fastMode)
         )
           return 'rebuild'

@@ -133,6 +133,14 @@ export function useCherryCloudModelSelectorOffers(
     { shouldRetryOnError: false }
   )
   const paidPlan = activePaid ?? upcomingPaid
+  // Raw Cloud model ids, kept unconverted: the plans schema accepts ids `createUniqueModelId` rejects.
+  // An entitlement may omit its model list; then the catalog plan, then its quota pools name the models.
+  const activePlanModelIds = useMemo(() => {
+    if (!activePaid) return new Set<string>()
+    const planModels =
+      activePaid.plan.models ?? plansQuery.data?.available_plans.find((plan) => plan.id === activePaid.plan.id)?.models
+    return new Set(planModels?.map((model) => model.id) ?? activePaid.quota_pools.flatMap((pool) => pool.model_ids))
+  }, [activePaid, plansQuery.data])
   const canOfferSubscription = showOffers && (signedOut || (isPlansReady && !paidPlan))
   const offers = useMemo(() => {
     const publicModels = (free: boolean) =>
@@ -180,5 +188,5 @@ export function useCherryCloudModelSelectorOffers(
     includeAgentOnlyModels,
     offerFilter
   ])
-  return { offers, paidPlan, canOfferSubscription, signedOut }
+  return { offers, paidPlan, activePaid, activePlanModelIds, canOfferSubscription, signedOut }
 }

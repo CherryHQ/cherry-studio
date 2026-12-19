@@ -93,13 +93,7 @@ export const MoveAgentSessionSchema = z.strictObject({
 })
 export type MoveAgentSessionDto = z.infer<typeof MoveAgentSessionSchema>
 
-/**
- * Body for `PUT /agent-sessions/:sessionId/workspace`. Replacing a session's
- * workspace creates/deletes the backing system workspace row and is only
- * allowed before any message exists, so it lives on a dedicated sub-resource
- * rather than the generic PATCH (see api-design-guidelines: complex
- * side-effects / resource creation → dedicated endpoint).
- */
+/** Workspace replacement is an IPC command limited to empty conversations. */
 export const SetAgentSessionWorkspaceSchema = AgentSessionWorkspaceSourceSchema
 export type SetAgentSessionWorkspaceDto = AgentSessionWorkspaceSource
 
@@ -118,12 +112,6 @@ export const ListAgentSessionsQuerySchema = z.strictObject({
 })
 export type ListAgentSessionsQueryParams = z.input<typeof ListAgentSessionsQuerySchema>
 export type ListAgentSessionsQuery = z.output<typeof ListAgentSessionsQuerySchema>
-
-/** Ordinary conversation entry can reject task-owned sessions without restricting task history reads. */
-export const GetAgentSessionQuerySchema = z.strictObject({
-  excludeTaskSessions: z.boolean().optional()
-})
-export type GetAgentSessionQuery = z.infer<typeof GetAgentSessionQuerySchema>
 
 /** Optional owner scope for `GET /agent-sessions/latest`; omitted means global latest. */
 export const LatestAgentSessionQuerySchema = z.strictObject({
@@ -190,7 +178,6 @@ export type AgentSessionSchemas = {
   '/agent-sessions/:sessionId': {
     GET: {
       params: { sessionId: string }
-      query?: GetAgentSessionQuery
       response: AgentSessionEntity
     }
     PATCH: {
@@ -205,23 +192,6 @@ export type AgentSessionSchemas = {
     POST: {
       params: { sessionId: string }
       body: MoveAgentSessionDto
-      response: AgentSessionEntity
-    }
-  }
-
-  '/agent-sessions/:sessionId/workspace': {
-    /**
-     * Replace the session's workspace. Only permitted while the session has no
-     * messages — once a conversation has started the binding is permanent
-     * (NOT_FOUND if the session is missing, INVALID_OPERATION if it already has
-     * messages).
-     *
-     * Side effects: switching away from a system workspace deletes that backing
-     * row; switching to `{ type: 'system' }` creates a fresh system workspace.
-     */
-    PUT: {
-      params: { sessionId: string }
-      body: SetAgentSessionWorkspaceDto
       response: AgentSessionEntity
     }
   }

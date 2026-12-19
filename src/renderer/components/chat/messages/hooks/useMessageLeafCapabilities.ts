@@ -154,9 +154,10 @@ export function useMessageLeafCapabilities({
   }, [])
 
   const subscribeToolProgress = useCallback<NonNullable<MessageListActions['subscribeToolProgress']>>(
-    (toolId, onProgress) => {
+    (toolId, onProgress, topicId) => {
       const removeListener = ipcApi.on('mcp.tool.call_progress', (data) => {
-        if (data.callId === toolId) {
+        if (data.topicId && topicId && data.topicId !== topicId) return
+        if (data.callId === toolId && data.progress >= 0) {
           onProgress(data.progress)
         }
       })

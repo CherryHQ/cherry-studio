@@ -71,6 +71,19 @@ describe('renderer i18n lazy init', () => {
     expect(i18n.t('common.copy')).toBe('Kopyala')
   })
 
+  it('uses the Turkish dialog term Ajan in the model runtime hint', async () => {
+    await i18n.changeLanguage('tr-TR')
+
+    const runtime = i18n.t('library.config.agent.field.runtime.option.pi_durable')
+    const hint = i18n.t('library.config.agent.field.model.runtime_hint', { runtime })
+
+    expect(i18n.t('library.config.dialogs.create.agent_title')).toMatch(/ajan/i)
+    expect(hint.match(/Pi Durable/g)).toHaveLength(1)
+    expect(hint).not.toContain('{{runtime}}')
+    expect(hint).not.toMatch(/aracı/i)
+    expect(hint).toMatch(/ajan/i)
+  })
+
   it('lazy-loads the Thai pack when switching language', async () => {
     await i18n.changeLanguage('th-TH')
 
@@ -105,6 +118,27 @@ describe('renderer i18n plural forms', () => {
   afterAll(async () => {
     await i18n.changeLanguage('zh-CN')
   })
+
+  it.each([
+    [1, '1 file is not supported'],
+    [2, '2 files are not supported']
+  ])('formats the English rejection for count %i', async (count, message) => {
+    await i18n.changeLanguage('en-US')
+    expect(i18n.t('chat.input.file_not_supported_count', { count })).toBe(message)
+  })
+
+  it.each(['ru-RU', 'pl-PL', 'cs-CZ', 'ro-RO'])(
+    'counts unsupported files in %s without falling back to English',
+    async (language) => {
+      await i18n.changeLanguage(language)
+      const key = 'chat.input.file_not_supported_count'
+      for (const count of [1, 2, 5, 25]) {
+        const text = i18n.t(key, { count })
+        expect(text).toContain(String(count))
+        expect(text).not.toBe(i18n.t(key, { count, lng: 'en-US' }))
+      }
+    }
+  )
 
   it.each([
     ['ru-RU', 2],

@@ -25,6 +25,7 @@ import { ErrorBoundary } from '@renderer/components/ErrorBoundary'
 import { useProjectionPart, useProjectionPartValue } from '@renderer/hooks/agent/useProjectionPart'
 import { SESSION_CREATE_TOOL_NAME } from '@shared/ai/agentSessionDelivery'
 import { PROVIDER_WEB_SEARCH_TOOL_NAME } from '@shared/ai/builtinTools'
+import { CHERRY_CUSTOM_TOOL_TYPE, stripCherryBuiltinPrefixes } from '@shared/ai/tools/cherryToolIdentity'
 import type { CherryMessagePart } from '@shared/data/types/message'
 
 import { useMessageDisclosureState } from '../hooks/useMessageDisclosureState'
@@ -88,9 +89,26 @@ function getToolHeaderCandidateKey(candidate: ToolHeaderCandidate): string {
   return candidate.key
 }
 
+const TOOL_GROUP_ICON_BY_CANONICAL_KIND: Partial<Record<CanonicalToolCall['kind'], LucideIcon>> = {
+  read: FileText,
+  write: FileText,
+  edit: FileText,
+  multi_edit: FileText,
+  grep: FileSearch,
+  glob: FileSearch,
+  shell: SquareTerminal,
+  shell_output: SquareTerminal,
+  web_search: Globe,
+  web_fetch: Globe,
+  subagent: Sparkles,
+  skill: ToolCase,
+  todo_write: ListChecks,
+  exit_plan_mode: ListChecks,
+  task_control: ListChecks
+}
+
 const TOOL_GROUP_ICON_BY_NAME: Record<string, LucideIcon> = {
   [SESSION_CREATE_TOOL_NAME]: GitBranchPlus,
-  [`mcp__cherry-tools__${SESSION_CREATE_TOOL_NAME}`]: GitBranchPlus,
   [AgentToolsType.Agent]: Sparkles,
   [AgentToolsType.Bash]: SquareTerminal,
   [AgentToolsType.BashOutput]: SquareTerminal,
@@ -273,15 +291,32 @@ export function getToolGroupIcon(
   if (canonicalTool?.kind === 'subagent_control') {
     return getSubagentControlActionIcon(canonicalTool.action)
   }
-  const mappedIcon = tool && (TOOL_GROUP_ICON_BY_NAME[tool.displayName] ?? TOOL_GROUP_ICON_BY_NAME[tool.wireName])
-  if (mappedIcon) {
-    return mappedIcon
+  if (canonicalTool?.kind === 'custom') {
+    if (canonicalTool.customType === CHERRY_CUSTOM_TOOL_TYPE.SESSION_CREATE) {
+      return GitBranchPlus
+    }
+    if (canonicalTool.customType === 'claude:workflow') {
+      return Workflow
+    }
+    if (canonicalTool.customType === 'claude:notebook_edit') {
+      return FileText
+    }
+    return genericCategoryIcon(canonicalTool.fallback.category)
   }
   if (canonicalTool?.kind === 'generic') {
     return genericCategoryIcon(canonicalTool.category)
   }
-  if (canonicalTool?.kind === 'custom') {
-    return genericCategoryIcon(canonicalTool.fallback.category)
+  if (canonicalTool) {
+    const canonicalIcon = TOOL_GROUP_ICON_BY_CANONICAL_KIND[canonicalTool.kind]
+    if (canonicalIcon) return canonicalIcon
+  }
+  const mappedIcon =
+    tool &&
+    (TOOL_GROUP_ICON_BY_NAME[tool.displayName] ??
+      TOOL_GROUP_ICON_BY_NAME[tool.wireName] ??
+      TOOL_GROUP_ICON_BY_NAME[stripCherryBuiltinPrefixes(tool.wireName)])
+  if (mappedIcon) {
+    return mappedIcon
   }
   return getMcpToolGroupPresentation(tool, toolArguments)?.icon || Wrench
 }

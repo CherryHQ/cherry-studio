@@ -50,7 +50,7 @@ vi.mock('@renderer/hooks/useProvider', () => ({
 vi.mock('@renderer/hooks/useModel', () => ({
   useModels: () => ({ models: mocks.models, isLoading: mocks.modelsLoading })
 }))
-vi.mock('@renderer/services/mainWindowNavigation', () => ({ openSettingsTab: mocks.openSettings }))
+vi.mock('@renderer/services/mainWindowNavigation', () => ({ openRoute: mocks.openSettings }))
 vi.mock('@renderer/services/modelHealthCheck', () => ({
   checkDoctorAgentModel: mocks.checkDoctorAgentModel,
   healthCheckErrorToDisplayString: (error: { message?: string | null; name?: string | null } | string) =>

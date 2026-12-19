@@ -151,6 +151,7 @@ function injectedRuntimeToolRequiringApproval(runtimeName: string): Tool {
 export interface ClaudeAgentToolPolicySnapshot {
   resolve(runtimeName: string): Tool | undefined
   isDisabled(runtimeName: string): boolean
+  permissionModePending?: 'startup' | 'switch'
   getPermissionMode(): AgentPermissionMode | undefined
   setPermissionMode(permissionMode: AgentPermissionMode | undefined): void
   update(agent: Pick<AgentEntity, 'mcps' | 'disabledTools'>): Promise<void>

@@ -127,7 +127,7 @@ export interface ChatVirtualizerRuntime<T> {
   isScrollToBottomButtonVisible: boolean
   /** Enter reading mode for an explicit reading action and freeze its anchor. */
   takeUserControl(reason: ReadingReason, preferredAnchor?: Element | null): void
-  scrollToBottom(): void
+  scrollToBottom(behavior?: 'instant' | 'smooth'): void
   /** Navigate within the outer message scroller under the reading-mode owner. */
   scrollToElement(element: HTMLElement): void
   /** Mark a wheel that will reach this viewport through native boundary chaining. */
@@ -1073,11 +1073,15 @@ export function useChatVirtualizerRuntime<T>({
     [clampToReachable, prepareReadingNavigation, smoothScroll, suppressNextAutoscrollConfirm, takeUserControl]
   )
 
-  const scrollToBottom = useCallback(() => {
-    readNavigationActiveRef.current = false
-    enterFollowingMode('scroll-to-bottom')
-    stickToEffectiveBottom('smooth')
-  }, [enterFollowingMode, stickToEffectiveBottom])
+  const scrollToBottom = useCallback(
+    (behavior: 'instant' | 'smooth' = 'smooth') => {
+      readNavigationActiveRef.current = false
+      if (behavior === 'instant') cancelBottomScroll()
+      enterFollowingMode('scroll-to-bottom')
+      stickToEffectiveBottom(behavior)
+    },
+    [cancelBottomScroll, enterFollowingMode, stickToEffectiveBottom]
+  )
 
   const scrollToTop = useCallback(
     (behavior: ScrollBehavior = 'instant') => {

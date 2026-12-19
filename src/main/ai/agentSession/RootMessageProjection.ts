@@ -139,7 +139,7 @@ export class RootMessageProjection {
     for (const [sourceId, replyId] of next) this.sourceOwner.set(sourceId, replyId)
   }
 
-  private sourcePartReader(messageId: string) {
+  private sourcePartReader(messageId: string, options?: { hydrateTaskPlanOutputs?: boolean }) {
     let stored: Map<string, Part> | undefined
     return (slot: {
       partId: string
@@ -147,7 +147,9 @@ export class RootMessageProjection {
     }): Part | undefined => {
       if (slot.value.kind === 'live') return slot.value.payload
       stored ??= new Map(
-        messages.getStoredMessageParts(this.sessionId, messageId).map(({ partId, payload }) => [partId, payload])
+        messages
+          .getStoredMessageParts(this.sessionId, messageId, options)
+          .map(({ partId, payload }) => [partId, payload])
       )
       return stored.get(slot.partId)
     }
@@ -163,6 +165,7 @@ export class RootMessageProjection {
   }
 
   private syncReplyTaskPlan(replyId: AgentReplyId, ledger: ReplyLedger): AcceptedRootPart | undefined {
+    // The current reply resolves deferred outputs on demand so an unavailable one still protects the plan.
     const currentParts = ledger
       .entries(this.sourcePartReader(replyId), this.storedFactsReader(replyId))
       .map((entry) => entry.payload)
@@ -176,9 +179,13 @@ export class RootMessageProjection {
         let earlierParts: readonly Part[]
         if (entry.kind === 'active') {
           earlierParts = entry.ledger
-            .entries(this.sourcePartReader(earlierId), this.storedFactsReader(earlierId))
+            .entries(
+              this.sourcePartReader(earlierId, { hydrateTaskPlanOutputs: true }),
+              this.storedFactsReader(earlierId)
+            )
             .map((e) => e.payload)
         } else {
+          // Cached archived parts stay compact; the projector resolves their deferred outputs during replay.
           let cached = this.archivedPlanParts.get(earlierId)
           if (!cached) {
             try {
@@ -190,7 +197,7 @@ export class RootMessageProjection {
           }
           earlierParts = cached
         }
-        projector.applyMessage(earlierId, earlierParts)
+        projector.replayMessage(earlierId, earlierParts)
       }
     }
 
