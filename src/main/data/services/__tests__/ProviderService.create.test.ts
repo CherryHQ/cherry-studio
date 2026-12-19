@@ -81,9 +81,12 @@ describe('ProviderService.create — endpoint config overrides', () => {
       }
     })
 
-    // baseUrls are preserved; adapterFamily is derived.
+    // baseUrls are preserved; adapterFamily is derived. The custom host
+    // differs from the CherryIN preset, so the runtime config is marked
+    // customized (the persisted row below stays override-only).
     expect(created.endpointConfigs?.[ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT]).toEqual({
       baseUrl: 'https://express-ent-admin.cherryin.ai/v1beta',
+      baseUrlCustomized: true,
       adapterFamily: 'cherryin'
     })
     expect(created.endpointConfigs?.[ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]?.adapterFamily).toBe('cherryin')

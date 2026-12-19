@@ -416,6 +416,13 @@ export const ModelSchema = z.object({
   maxInputTokens: z.number().optional(),
   /** Supported endpoint types */
   endpointTypes: z.array(z.enum(objectValues(ENDPOINT_TYPE))).optional(),
+  /**
+   * Endpoint elected by the internal gateway for this request, carried on the
+   * gateway-materialized model so preference-less re-resolution elects the
+   * same transport. Runtime-only provenance set by `materializeGatewayModel`
+   * in main; DB/registry models leave it undefined and it is never persisted.
+   */
+  gatewayElectedEndpointType: z.enum(objectValues(ENDPOINT_TYPE)).optional(),
   /** Whether streaming is supported */
   supportsStreaming: z.boolean(),
   /** Runtime chat eligibility for this provider and model. */

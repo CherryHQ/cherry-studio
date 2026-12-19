@@ -259,6 +259,55 @@ describe('server-tool model eligibility', () => {
     expect(isBuiltinWebSearchAvailable(model('deepseek/deepseek-v3.2'), cherryin)).toBe(false)
   })
 
+  // CherryIN's Chat transport (OpenAI-compatible) discards provider-defined
+  // tools, so native search/fetch must not elect it: the supported Chat
+  // default flips a Google-first Gemini model onto Chat, and eligibility
+  // there would suppress the client fallback while serving nothing.
+  it('withholds CherryIN native tools on the Chat transport and falls back to client', () => {
+    const cherryin = bundledProviders.providers.find((p) => p.id === 'cherryin')! as unknown as Provider
+    const gemini = model('google/gemini-3-1-pro-preview', {
+      capabilities: [MODEL_CAPABILITY.FUNCTION_CALL],
+      endpointTypes: [
+        ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT,
+        ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+        ENDPOINT_TYPE.ANTHROPIC_MESSAGES
+      ]
+    })
+
+    // Canonical resolution elects the supported Chat default.
+    expect(isBuiltinWebSearchAvailable(gemini, cherryin)).toBe(false)
+    expect(isBuiltinWebSearchAvailable(gemini, cherryin, ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS)).toBe(false)
+    // The Google transport still delivers the native tool.
+    expect(isBuiltinWebSearchAvailable(gemini, cherryin, ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT)).toBe(true)
+
+    const routes = resolveWebToolRoutes(gemini, cherryin, {
+      webSearchEnabled: true,
+      modelToolsPreferred: true,
+      clientSearchAvailable: true,
+      clientFetchAvailable: true,
+      endpointType: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS
+    })
+    expect(routes.webSearch).toBe('client')
+    expect(routes.webFetch).toBe('client')
+
+    // URL context follows the same transport rule.
+    const allChatCherryin = {
+      id: 'cherryin',
+      presetProviderId: 'cherryin',
+      defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+      endpointConfigs: {
+        [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: { baseUrl: 'https://open.cherryin.net' },
+        [ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT]: { baseUrl: 'https://open.cherryin.net' }
+      },
+      serverTools: [
+        { id: SERVER_TOOL.WEB_SEARCH, modelScope: 'all-chat-models' },
+        { id: SERVER_TOOL.URL_CONTEXT, modelScope: 'all-chat-models' }
+      ]
+    } as unknown as Provider
+    expect(isBuiltinWebFetchAvailable(gemini, allChatCherryin)).toBe(false)
+    expect(isBuiltinWebFetchAvailable(gemini, allChatCherryin, ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT)).toBe(true)
+  })
+
   // Ark's wire ids are dated snapshots (`doubao-seed-2-1-pro-260628`), while the catalog keys the
   // undated canonical — eligibility must survive the date stamp or built-in search vanishes for
   // exactly the models that carry it.
