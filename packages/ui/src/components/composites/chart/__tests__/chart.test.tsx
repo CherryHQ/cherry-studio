@@ -152,3 +152,17 @@ describe('Chart pie empty state', () => {
     expect(screen.getByRole('status')).toBeTruthy()
   })
 })
+
+describe('Chart pie legend overflow (#27054)', () => {
+  it('truncates long default legend names to one line and shows the full name in the legend tooltip', () => {
+    render(<Chart type="pie" ariaLabel="Usage" data={[{ name: 'W'.repeat(190), value: 3 }, ...data]} />)
+
+    const legend = getChart().getOption().legend as Array<{
+      textStyle: { overflow: string; width: number }
+      tooltip: { show: boolean; extraCssText: string }
+    }>
+    expect(legend[0]?.textStyle).toMatchObject({ overflow: 'truncate', width: 240 })
+    expect(legend[0]?.tooltip).toMatchObject({ show: true })
+    expect(legend[0]?.tooltip.extraCssText).toContain('max-width: 360px')
+  })
+})
