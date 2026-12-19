@@ -582,7 +582,14 @@ export class AgentTaskRunService {
    */
   recordMissedTx(
     tx: DbOrTx,
-    input: { taskId: string; agentId: string; missedCount: number; lastFireAt: number | null; detectedAt: number }
+    input: {
+      taskId: string
+      agentId: string
+      missedCount: number
+      lastFireAt: number | null
+      firstMissedAt?: number | null
+      detectedAt: number
+    }
   ): string {
     return tx
       .insert(agentTaskRunTable)
@@ -594,6 +601,7 @@ export class AgentTaskRunService {
         reasonCode: 'app-not-running',
         missedCount: input.missedCount,
         lastFireAt: input.lastFireAt,
+        firstMissedAt: input.firstMissedAt ?? null,
         scheduledAt: input.detectedAt
       })
       .returning({ id: agentTaskRunTable.id })
@@ -804,14 +812,19 @@ export class AgentTaskRunService {
       .select({
         missedCount: agentTaskRunTable.missedCount,
         detectedAt: agentTaskRunTable.scheduledAt,
-        lastFireAt: agentTaskRunTable.lastFireAt
+        lastFireAt: agentTaskRunTable.lastFireAt,
+        firstMissedAt: agentTaskRunTable.firstMissedAt
       })
       .from(agentTaskRunTable)
       .where(and(inWindow, eq(agentTaskRunTable.status, 'missed')))
       .all()
       .reduce((total, record) => {
         const fires = record.missedCount ?? 1
-        const anchorMs = record.lastFireAt ?? (Number.isFinite(createdMs) ? createdMs : undefined)
+        // Re-arming and manual runs can separate the automatic cadence from creation and last fire.
+        const anchorMs =
+          trigger?.kind === 'interval' && record.firstMissedAt !== null
+            ? record.firstMissedAt - trigger.ms
+            : (record.lastFireAt ?? (Number.isFinite(createdMs) ? createdMs : undefined))
         return total + (trigger ? countFiresBetween(trigger, since, record.detectedAt, fires, anchorMs) : fires)
       }, 0)
     return { completed: sum('completed'), failed: sum('failed', 'interrupted'), missed }

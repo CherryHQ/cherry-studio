@@ -20,6 +20,8 @@ import {
 import { agentTaskService, writeTaskSessionReuse } from '@data/services/AgentTaskService'
 import { jobScheduleService } from '@data/services/JobScheduleService'
 import { jobService } from '@data/services/JobService'
+import { agentTaskJobHandler } from '@main/ai/agents/agentTaskJobHandler'
+import { computeCatchUpAction } from '@main/core/job/runtime/catchUp'
 import { createScheduledRunReportPart } from '@shared/data/types/uiParts'
 
 const { notifyDataApiDataChangeMock } = vi.hoisted(() => ({ notifyDataApiDataChangeMock: vi.fn() }))
@@ -344,6 +346,32 @@ describe('AgentTaskService active-Agent read contract', () => {
       startedAt: new Date(50_000).toISOString(),
       durationMs: null
     })
+  })
+
+  it('counts only day 24 from a rearmed interval after recovery on day 29', async () => {
+    const day = 86_400_000
+    const now = Date.now()
+    const createdAt = now - 29 * day
+    seedAgent('owner')
+    const taskId = seedTask('ten-day', 'owner')
+    jobScheduleService.update(taskId, { trigger: { kind: 'interval', ms: 10 * day } })
+    // Restarting on day 4 moves the first automatic fire to day 14 without changing creation time.
+    dbh.db
+      .update(jobScheduleTable)
+      .set({ createdAt, nextRun: createdAt + 14 * day })
+      .where(eq(jobScheduleTable.id, taskId))
+      .run()
+    const schedule = jobScheduleService.getById(taskId)!
+    const { missEvent } = computeCatchUpAction(schedule, agentTaskJobHandler, now)
+    expect(missEvent).toMatchObject({ missedCount: 2, lastFireAt: null })
+    await agentTaskJobHandler.onMissed!(missEvent!)
+    jobScheduleService.setNextRun(taskId, now + 10 * day)
+
+    const detection = { status: 'missed', missedCount: 2 }
+    expect(agentTaskService.listAllRuns({ taskId, limit: 50 }).runs).toMatchObject([detection])
+    expect(agentTaskService.getTaskLogs(taskId).logs).toMatchObject([detection])
+    const detail = await agentHandlers['/agent-tasks/:taskId'].GET({ params: { taskId } })
+    expect(detail).toMatchObject({ recentOutcomes: { missed: 1 } })
   })
 
   it.each([

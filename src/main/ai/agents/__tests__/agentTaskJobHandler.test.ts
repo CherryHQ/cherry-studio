@@ -205,19 +205,37 @@ describe('AgentTaskJobHandler', () => {
     })
 
     // Catches a missed fire that leaves no record, or one record per missed fire.
-    it('records one missed row with the missed count', async () => {
-      dbh.db
-        .update(jobScheduleTable)
-        .set({ jobInputTemplate: { agentId: 'a1' } })
-        .run()
+    it.each([{}, { firstMissedAt: 2000, detectedAt: 8500 }])(
+      'records one missed row with the missed count and timing %o',
+      async (timing) => {
+        dbh.db
+          .update(jobScheduleTable)
+          .set({ jobInputTemplate: { agentId: 'a1' } })
+          .run()
 
-      await agentTaskJobHandler.onMissed?.({ scheduleId: 's1', type: 'agent.task', missedCount: 7, lastFireAt: 1000 })
+        const before = Date.now()
+        await agentTaskJobHandler.onMissed?.({
+          scheduleId: 's1',
+          type: 'agent.task',
+          missedCount: 7,
+          lastFireAt: 1000,
+          ...timing
+        })
 
-      const [missed] = audit()
-      expect(missed).toMatchObject({ taskId: 's1', agentId: 'a1', status: 'missed', missedCount: 7, jobId: null })
-      expect(vi.mocked(agentTaskService.notifyRunChange).mock.calls).toEqual([['s1', missed.id, 'membership']])
-      expect(runAgentTask).not.toHaveBeenCalled()
-    })
+        const [missed] = audit()
+        expect(missed.lastFireAt).toBe(1000)
+        expect(missed.firstMissedAt).toBe(timing.firstMissedAt ?? null)
+        if (timing.detectedAt !== undefined) {
+          expect(missed.scheduledAt).toBe(timing.detectedAt)
+        } else {
+          expect(missed.scheduledAt).toBeGreaterThanOrEqual(before)
+          expect(missed.scheduledAt).toBeLessThanOrEqual(Date.now())
+        }
+        expect(missed).toMatchObject({ taskId: 's1', agentId: 'a1', status: 'missed', missedCount: 7, jobId: null })
+        expect(vi.mocked(agentTaskService.notifyRunChange).mock.calls).toEqual([['s1', missed.id, 'membership']])
+        expect(runAgentTask).not.toHaveBeenCalled()
+      }
+    )
   })
 
   describe('execute', () => {

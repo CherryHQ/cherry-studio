@@ -190,7 +190,11 @@ describe('computeCatchUpAction — missedCount', () => {
       // NOW is 22:13:20Z, so 21:00 and 22:00 were both missed.
       nextRun: '2023-11-14T21:00:00.000Z'
     })
-    expect(computeCatchUpAction(schedule, handlerWithMissed(), NOW).missEvent?.missedCount).toBe(2)
+    expect(computeCatchUpAction(schedule, handlerWithMissed(), NOW).missEvent).toMatchObject({
+      missedCount: 2,
+      firstMissedAt: Date.parse('2023-11-14T21:00:00.000Z'),
+      detectedAt: NOW
+    })
   })
 
   it('counts interval due times from the persisted nextRun through now', () => {
@@ -199,7 +203,11 @@ describe('computeCatchUpAction — missedCount', () => {
       catchUpPolicy: { kind: 'skip-missed' },
       nextRun: new Date(NOW - 150_000).toISOString()
     })
-    expect(computeCatchUpAction(schedule, handlerWithMissed(), NOW).missEvent?.missedCount).toBe(3)
+    expect(computeCatchUpAction(schedule, handlerWithMissed(), NOW).missEvent).toMatchObject({
+      missedCount: 3,
+      firstMissedAt: NOW - 150_000,
+      detectedAt: NOW
+    })
   })
 
   it('stops counting at the cap', () => {

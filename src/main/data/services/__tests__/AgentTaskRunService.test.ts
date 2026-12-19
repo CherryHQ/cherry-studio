@@ -1,7 +1,10 @@
+import { resolve } from 'node:path'
+
 import { seedSessionRoot, setupTestDatabase } from '@test-helpers/db'
 import { eq } from 'drizzle-orm'
 import { describe, expect, it, vi } from 'vitest'
 
+import { applyMigrations } from '@data/db/applyMigrations'
 import { agentSessionTable } from '@data/db/schemas/agentSession'
 import { agentTaskConversationTable } from '@data/db/schemas/agentTaskConversation'
 import { agentTaskRunTable } from '@data/db/schemas/agentTaskRun'
@@ -921,6 +924,28 @@ describe('AgentTaskRunService', () => {
     }
   )
 
+  it.each([
+    ['restart', 29, null, 14, 2, 1],
+    ['manual run', 18, 8, 10, 1, 0]
+  ] as const)('uses the automatic due time after a %s', (_cause, detected, last, first, missedCount, expected) => {
+    const day = 86_400_000
+    const taskId = seedTask()
+    jobScheduleService.update(taskId, { trigger: { kind: 'interval', ms: 10 * day } })
+    dbh.db.update(jobScheduleTable).set({ createdAt: 0 }).where(eq(jobScheduleTable.id, taskId)).run()
+    dbh.db.transaction((tx) =>
+      agentTaskRunService.recordMissedTx(tx, {
+        taskId,
+        agentId: 'agent-1',
+        missedCount,
+        lastFireAt: last === null ? null : last * day,
+        firstMissedAt: first * day,
+        detectedAt: detected * day
+      })
+    )
+
+    expect(agentTaskRunService.countOutcomesSince(taskId, (detected - 7) * day).missed).toBe(expected)
+  })
+
   // Catches a long offline stretch, noticed inside the window, counting fires that were due before it.
   it.each([
     ['interval', { kind: 'interval', ms: 24 * 60 * 60_000 }],
@@ -962,5 +987,36 @@ describe('AgentTaskRunService', () => {
     expect(runSessionClearsAt({ status: 'failed', report: 'none', finishedAt, scheduledAt })).toBe(
       finishedAt + RETAINED_RUN_SESSION_MS
     )
+  })
+})
+
+describe('missed run migration', () => {
+  const dbh = setupTestDatabase({ beforeMigration: '0064_ambitious_paibok' })
+
+  it('keeps the original miss count and falls back to the last fire for existing rows', () => {
+    const day = 86_400_000
+    const { id } = jobScheduleService.create({
+      type: 'agent.task',
+      name: 'legacy',
+      trigger: { kind: 'interval', ms: 10 * day },
+      jobInputTemplate: { agentId: 'agent-1' },
+      catchUpPolicy: { kind: 'skip-missed' }
+    })
+    dbh.sqlite
+      .prepare(`INSERT INTO agent_task_run
+      (id, task_id, agent_id, trigger, status, missed_count, last_fire_at, scheduled_at, created_at, updated_at)
+      VALUES ('legacy', ?, 'agent-1', 'missed', 'missed', 2, 0, ?, ?, ?)`)
+      .run(id, 28 * day, 28 * day, 28 * day)
+
+    applyMigrations(dbh.db, resolve('migrations/sqlite-drizzle'))
+
+    expect(dbh.db.select().from(agentTaskRunTable).get()).toMatchObject({
+      missedCount: 2,
+      lastFireAt: 0,
+      scheduledAt: 28 * day,
+      firstMissedAt: null
+    })
+    expect(agentTaskRunService.countOutcomesSince(id, 21 * day).missed).toBe(0)
+    expect(agentTaskRunService.countOutcomesSince(id, 20 * day).missed).toBe(1)
   })
 })

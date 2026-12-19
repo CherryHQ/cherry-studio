@@ -46,6 +46,7 @@ export const agentTaskRunTable = sqliteTable(
     reasonCode: text(),
     reason: text(),
     missedCount: integer(),
+    firstMissedAt: integer(),
     lastFireAt: integer(),
     // Planned fire time; for a missed record, the time the miss was detected.
     scheduledAt: integer().notNull(),

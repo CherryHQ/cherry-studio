@@ -109,7 +109,8 @@ function recordRunsMissed(event: JobMissEvent): void {
       agentId,
       missedCount: event.missedCount,
       lastFireAt: event.lastFireAt,
-      detectedAt: Date.now()
+      firstMissedAt: event.firstMissedAt ?? null,
+      detectedAt: event.detectedAt ?? Date.now()
     })
   )
   if (runId) agentTaskService.notifyRunChange(event.scheduleId, runId, 'membership')

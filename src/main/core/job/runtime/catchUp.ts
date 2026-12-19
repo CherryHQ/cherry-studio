@@ -44,11 +44,15 @@ export interface CatchUpAction {
  *
  * `after-idle` is deferred (requires PowerMonitor.getSystemIdleTime API).
  */
-export function computeCatchUpAction(schedule: JobScheduleSnapshot, handler: JobHandler, nowMs: number): CatchUpAction {
+export function computeCatchUpAction(
+  schedule: JobScheduleSnapshot,
+  handler: Pick<JobHandler, 'onMissed'>,
+  nowMs: number
+): CatchUpAction {
   const lastRunMs = schedule.lastRun ? Date.parse(schedule.lastRun) : null
-  const isOverdue = isScheduleOverdue(schedule, lastRunMs, nowMs)
+  const firstDueMs = resolveFirstDueMs(schedule, lastRunMs)
 
-  if (!isOverdue) {
+  if (firstDueMs === null || firstDueMs > nowMs) {
     return { scheduleId: schedule.id, type: schedule.type, shouldEnqueue: false, enqueueDelayMs: 0, missEvent: null }
   }
 
@@ -58,7 +62,9 @@ export function computeCatchUpAction(schedule: JobScheduleSnapshot, handler: Job
     ? {
         scheduleId: schedule.id,
         type: schedule.type,
-        missedCount: countMissedFires(schedule, lastRunMs, nowMs),
+        missedCount: countMissedFires(schedule, firstDueMs, nowMs),
+        firstMissedAt: firstDueMs,
+        detectedAt: nowMs,
         lastFireAt: lastRunMs
       }
     : null
@@ -79,19 +85,17 @@ export function computeCatchUpAction(schedule: JobScheduleSnapshot, handler: Job
  * `MAX_COUNTED_MISSED_FIRES`. Only called for an overdue schedule, so at least
  * one fire was missed.
  */
-function countMissedFires(schedule: JobScheduleSnapshot, lastRunMs: number | null, nowMs: number): number {
+function countMissedFires(schedule: JobScheduleSnapshot, firstDueMs: number, nowMs: number): number {
   const trigger = schedule.trigger
-  const nextRunMs = schedule.nextRun ? Date.parse(schedule.nextRun) : null
   if (trigger.kind === 'interval') {
-    const firstDueMs = nextRunMs ?? (lastRunMs ?? Date.parse(schedule.createdAt)) + trigger.ms
     return Math.min(MAX_COUNTED_MISSED_FIRES, Math.floor((nowMs - firstDueMs) / trigger.ms) + 1)
   }
-  if (trigger.kind !== 'cron' || nextRunMs === null) return 1
+  if (trigger.kind !== 'cron') return 1
   let cron: Cron | null = null
   try {
     cron = new Cron(trigger.expr, { timezone: trigger.timezone })
     let count = 1
-    let cursor = new Date(nextRunMs)
+    let cursor = new Date(firstDueMs)
     while (count < MAX_COUNTED_MISSED_FIRES) {
       const next = cron.nextRun(cursor)
       if (!next || next.getTime() > nowMs) break
@@ -109,7 +113,7 @@ function countMissedFires(schedule: JobScheduleSnapshot, lastRunMs: number | nul
 
 /**
  * Counts fires in the inclusive window, capped at the number recorded at detection.
- * For intervals the anchor is the last fire, or creation time before the first run.
+ * For intervals the anchor is one period before the first missed fire when known.
  */
 export function countFiresBetween(
   trigger: Trigger,
@@ -154,27 +158,13 @@ export function countFiresBetween(
   }
 }
 
-/**
- * Per-trigger overdue rule. Separated out so the trigger-kind switch is one
- * place and computeCatchUpAction stays focused on policy.
- */
-function isScheduleOverdue(schedule: JobScheduleSnapshot, lastRunMs: number | null, nowMs: number): boolean {
-  const trigger = schedule.trigger
-  if (trigger.kind === 'cron') {
-    const nextRunMs = schedule.nextRun ? Date.parse(schedule.nextRun) : null
-    return nextRunMs !== null && nextRunMs <= nowMs
+function resolveFirstDueMs(schedule: JobScheduleSnapshot, lastRunMs: number | null): number | null {
+  const { trigger, nextRun } = schedule
+  if (trigger.kind !== 'interval' && trigger.kind !== 'cron') return null
+  let dueMs = nextRun ? Date.parse(nextRun) : null
+  // Older interval schedules did not persist nextRun.
+  if (dueMs === null && trigger.kind === 'interval') {
+    dueMs = (lastRunMs ?? Date.parse(schedule.createdAt)) + trigger.ms
   }
-  if (trigger.kind === 'interval') {
-    const nextRunMs = schedule.nextRun ? Date.parse(schedule.nextRun) : null
-    if (nextRunMs !== null) return nextRunMs <= nowMs
-    // Compatibility for rows written before interval nextRun was persisted.
-    const anchorMs = lastRunMs ?? Date.parse(schedule.createdAt)
-    return anchorMs + trigger.ms <= nowMs
-  }
-  if (trigger.kind === 'external') {
-    return false
-  }
-  // once: armed in SchedulerService via setTimeout. If it hasn't fired by now,
-  // the timer is still pending — not overdue from catch-up's perspective.
-  return false
+  return Number.isFinite(dueMs) ? dueMs : null
 }

@@ -1,0 +1,1 @@
+ALTER TABLE `agent_task_run` ADD `first_missed_at` integer;
