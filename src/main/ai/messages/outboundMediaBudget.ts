@@ -338,6 +338,33 @@ export function isInlineImagePart(part: UIMessage['parts'][number]): boolean {
   return part.type === 'file' && part.mediaType.startsWith('image/') && part.url.startsWith('data:')
 }
 
+export interface ProtectedBoundaryMessage {
+  role: string
+  providerOptions?: { cherry?: { toolResultMedia?: unknown } }
+}
+
+export function isSyntheticToolResultUserMessage(message: ProtectedBoundaryMessage): boolean {
+  return message.role === 'user' && message.providerOptions?.cherry?.toolResultMedia === true
+}
+
+function isGenuineUserMessage(message: ProtectedBoundaryMessage): boolean {
+  return message.role === 'user' && !isSyntheticToolResultUserMessage(message)
+}
+
+// Tool continuations separate the user's uploads from the latest tool results.
+// Older tool steps between them must remain eligible for retry pruning.
+export function createProtectedMessageMatcher(
+  messages: readonly ProtectedBoundaryMessage[]
+): (index: number) => boolean {
+  const lastUser = messages.findLastIndex(isGenuineUserMessage)
+  let userStart = lastUser
+  while (userStart > 0 && isGenuineUserMessage(messages[userStart - 1])) userStart--
+
+  const afterAssistant = messages.findLastIndex((message) => message.role === 'assistant') + 1
+  const stepStart = afterAssistant < messages.length ? afterAssistant : lastUser >= 0 ? lastUser : messages.length - 1
+  return (index) => index >= stepStart || (lastUser >= 0 && index >= userStart && index <= lastUser)
+}
+
 /**
  * Current-turn boundary invariant: every message after the last assistant message,
  * or the last user message when an assistant message ends history.

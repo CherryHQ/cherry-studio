@@ -6,7 +6,7 @@ import {
   computeShortSha256,
   formatBudgetOmittedMediaPlaceholder,
   formatRejectedMediaPlaceholder,
-  resolveProtectedMessageIndex
+  createProtectedMessageMatcher
 } from '@main/ai/messages/outboundMediaBudget'
 import { type CompatibleImage, reencodeImageToCompatibleFormat } from '@main/utils/image'
 import { parseDataUrl } from '@shared/utils/dataUrl'
@@ -183,8 +183,8 @@ export function reactiveMediaRetry(maxRetries: number): Retryable<LanguageModel>
       rejectionKind === 'payload-budget' ? locations : locations.filter((loc) => loc.mediaType.startsWith('image/'))
     if (candidates.length === 0) return
 
-    const protectedIndex = resolveProtectedMessageIndex(current.options.prompt)
-    const historical = candidates.filter((loc) => loc.messageIndex < protectedIndex)
+    const isProtectedMessage = createProtectedMessageMatcher(current.options.prompt)
+    const historical = candidates.filter((loc) => !isProtectedMessage(loc.messageIndex))
     const replacements = new Map<string, string | CompatibleImage>()
 
     if (rejectionKind === 'bad-image') {

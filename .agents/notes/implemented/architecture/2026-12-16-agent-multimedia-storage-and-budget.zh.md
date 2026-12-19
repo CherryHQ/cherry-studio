@@ -54,7 +54,7 @@ Status: implemented
 - `src/main/ai/runtime/aiSdk/retry/reactiveMediaRetry.ts` 接入 `createRetryableWrap.ts` 的 `requestRepairs`（单次调用最多触发 `MAX_REACTIVE_MEDIA_RETRIES = 2` 次，且绝不重放 Cherry Cloud 409 冲突）。
 - 收到 HTTP `413` 或可识别的超限 `400` 时，将一半符合条件的历史内联媒体替换为占位文本后重试。图片超限时只处理图片。
 - 收到可识别的坏图 `400` 时，先将能转码的非 PNG/JPEG 内联静态图片一起转为 PNG 或 JPEG 后重试。若没有图片可转码，仅隔离最新的历史内联图片。
-- 重试不改写持久化历史，也不删除当前轮的用户或工具媒体。无法修复或达到重试上限时，保留上游错误供现有 `data-error` 流程展示，避免模型在缺图时给出看似正常的回复。
+- 重试不改写持久化历史，保留最近一组连续真实用户消息中的上传内容和当前工具步骤的媒体。带有 `providerOptions.cherry.toolResultMedia === true` 标记的合成用户消息归入对应的工具步骤。超限时仍可减半裁剪旧工具步骤的媒体，遇到坏图时也可隔离其中的图片。无法修复或达到重试上限时，保留上游错误供现有 `data-error` 流程展示，避免模型在缺图时给出看似正常的回复。
 
 ## Alternatives considered
 

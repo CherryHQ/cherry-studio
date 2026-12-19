@@ -7,6 +7,7 @@ import {
   clearOutboundMediaVariantCacheForTest,
   compactOutboundImageBase64,
   compactOutboundMedia,
+  createProtectedMessageMatcher,
   currentTurnMaxImageBytesFor,
   DEFAULT_UPSTREAM_BODY_LIMIT,
   HISTORICAL_IMAGE_COMPACT_THRESHOLD,
@@ -45,6 +46,28 @@ async function noisyPngDataUrl(width: number, height: number, withAlpha = false)
 
 afterEach(() => {
   clearOutboundMediaVariantCacheForTest()
+})
+
+describe('createProtectedMessageMatcher', () => {
+  const user = { role: 'user' }
+  const assistant = { role: 'assistant' }
+  const tool = { role: 'tool' }
+  const screenshot = { role: 'user', providerOptions: { cherry: { toolResultMedia: true } } }
+
+  it.each([
+    ['routed tool result', [user, assistant, tool, screenshot], [0, 2, 3]],
+    ['native tool loop', [user, assistant, tool, assistant, tool], [0, 4]],
+    [
+      'previous turn and routed tool loop',
+      [user, assistant, user, assistant, tool, screenshot, assistant, tool, screenshot],
+      [2, 7, 8]
+    ],
+    ['consecutive uploads', [user, assistant, user, user, assistant, tool], [2, 3, 5]],
+    ['assistant-ended history', [user, assistant, tool, screenshot, assistant], [0, 1, 2, 3, 4]]
+  ] as const)('protects the current uploads and step for %s', (_, messages, expected) => {
+    const isProtected = createProtectedMessageMatcher(messages)
+    expect([...messages.keys()].filter(isProtected)).toEqual(expected)
+  })
 })
 
 describe('outboundMediaBudget resolvers', () => {

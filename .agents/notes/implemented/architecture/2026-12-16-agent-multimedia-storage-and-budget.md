@@ -54,7 +54,7 @@ The fix ships five complementary layers (`L0`–`L4`), partially superseding [ag
 - `reactiveMediaRetry` in `src/main/ai/runtime/aiSdk/retry/reactiveMediaRetry.ts` is wired into `requestRepairs` in `src/main/ai/runtime/aiSdk/retry/createRetryableWrap.ts` (capped at `MAX_REACTIVE_MEDIA_RETRIES = 2` per call, never replaying Cherry Cloud 409 conflicts).
 - On HTTP `413` or a classified budget `400`, replace half the eligible historical inline media with placeholders and retry. Image limits target only images.
 - On a classified bad-image `400`, first convert all decodable static inline images outside PNG/JPEG to PNG or JPEG in one retry. If none can be converted, isolate only the newest historical inline image.
-- Retries preserve persisted history and all current user and tool media. When repair is impossible or retries run out, propagate the provider error through the existing `data-error` path so the user cannot receive a normal answer after losing the current image.
+- Retries leave persisted history unchanged. They protect uploads in the latest consecutive group of genuine user messages and media from the current tool step. A synthetic user message marked with `providerOptions.cherry.toolResultMedia === true` belongs to its tool step. Earlier tool steps remain eligible for budget reduction or bad-image isolation. When repair is impossible or retries run out, propagate the provider error through the existing `data-error` path so the user cannot receive a normal answer after losing the current image.
 
 ## Alternatives considered
 

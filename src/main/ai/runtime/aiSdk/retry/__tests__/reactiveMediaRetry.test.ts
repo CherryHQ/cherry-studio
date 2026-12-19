@@ -1,7 +1,13 @@
 import type { LanguageModelV3, LanguageModelV3CallOptions } from '@ai-sdk/provider'
-import { APICallError, generateText } from 'ai'
+import { APICallError, generateText, type ModelMessage } from 'ai'
 import sharp from 'sharp'
 import { describe, expect, it, vi } from 'vitest'
+
+import {
+  ALL_MEDIA,
+  resolveToolResultMediaCapabilities,
+  routeToolResultMedia
+} from '@main/ai/messages/messageCapabilities'
 
 import { createRetryableWrap } from '../createRetryableWrap'
 import type { RetryPolicy } from '../retryPolicy'
@@ -34,6 +40,94 @@ function okResult(text = 'ok') {
     warnings: []
   }
 }
+
+function toolContinuation(steps: number, routed: boolean, webp?: Buffer): ModelMessage[] {
+  const messages: ModelMessage[] = [
+    {
+      role: 'user',
+      content: [{ type: 'file', data: Buffer.from('upload'), mediaType: 'image/png', filename: 'upload.png' }]
+    }
+  ]
+  for (let i = 0; i < steps; i++) {
+    const toolCallId = String(i)
+    const data = (webp ?? Buffer.from('shot' + i)).toString('base64')
+    messages.push(
+      { role: 'assistant', content: [{ type: 'tool-call', toolCallId, toolName: 'read', input: {} }] },
+      {
+        role: 'tool',
+        content: [
+          {
+            type: 'tool-result',
+            toolCallId,
+            toolName: 'read',
+            output: {
+              type: 'content',
+              value: [{ type: 'image-data', data, mediaType: webp ? 'image/webp' : 'image/png' }]
+            }
+          }
+        ]
+      }
+    )
+  }
+  return routed
+    ? routeToolResultMedia(messages, ALL_MEDIA, resolveToolResultMediaCapabilities(ALL_MEDIA, 'openai'))
+    : messages
+}
+
+function rejectContinuation(messages: ModelMessage[], statusCode: number, message: string, failures: number) {
+  const prompts: LanguageModelV3CallOptions['prompt'][] = []
+  const model = makeFakeModel(async ({ prompt }) => {
+    prompts.push(prompt)
+    if (prompts.length > failures) return okResult()
+    throw new APICallError({ message, statusCode, url: 'https://provider.invalid', requestBodyValues: {} })
+  })
+  const wrap = createRetryableWrap({ fallbacks: [], retryPolicy: policy(), requestRepairRetries: 2 })!
+  return { prompts, result: generateText({ model: wrap(model), maxRetries: 0, messages }) }
+}
+
+describe('tool continuation media', () => {
+  const rejections = [
+    [400, 'Unsupported image'],
+    [400, 'Too many images'],
+    [413, 'Payload too large']
+  ] as const
+
+  it.each(rejections)('surfaces %s %s without dropping the upload for a routed screenshot', async (status, message) => {
+    const { prompts, result } = rejectContinuation(toolContinuation(1, true), status, message, 1)
+    await expect(result).rejects.toThrow(message)
+    expect(prompts).toHaveLength(1)
+  })
+
+  it('repairs a routed WebP while preserving its tool marker and the upload', async () => {
+    const webp = await sharp({ create: { width: 16, height: 16, channels: 3, background: 'red' } })
+      .webp()
+      .toBuffer()
+    const { prompts, result } = rejectContinuation(toolContinuation(1, true, webp), 400, 'Unsupported image', 1)
+    await result
+    expect(prompts).toHaveLength(2)
+    expect(prompts[1][0]).toEqual(prompts[0][0])
+    expect(prompts[1][3]).toMatchObject({
+      role: 'user',
+      providerOptions: { cherry: { toolResultMedia: true } },
+      content: [expect.anything(), { type: 'file', mediaType: 'image/jpeg' }]
+    })
+  })
+
+  describe.each([true, false])('routed = %s', (routed) => {
+    it.each(rejections)('omits only the older screenshot before surfacing %s %s', async (status, message) => {
+      const { prompts, result } = rejectContinuation(toolContinuation(2, routed), status, message, 2)
+      await expect(result).rejects.toThrow(message)
+      expect(prompts).toHaveLength(2)
+      expect(prompts[1][0]).toEqual(prompts[0][0])
+      expect(prompts[1].at(-1)).toEqual(prompts[0].at(-1))
+      if (routed) {
+        expect(prompts[1][3].content[1]).toMatchObject({ type: 'text' })
+      } else {
+        expect(prompts[1][2].content[0]).toMatchObject({ output: { value: [{ type: 'text' }] } })
+      }
+    })
+  })
+})
 
 describe('reactiveMediaRetry', () => {
   it('halves historical user and tool media on HTTP 413 while keeping current-turn images intact', async () => {
