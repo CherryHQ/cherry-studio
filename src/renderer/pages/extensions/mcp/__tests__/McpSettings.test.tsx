@@ -387,6 +387,34 @@ describe('McpSettings', () => {
     )
   })
 
+  it.each(['removed', 'retained', 'unknown'])(
+    'waits for a removal in another window before reporting a startup failure (%s)',
+    async (outcome) => {
+      currentSearch = {}
+      currentServer = { id: 'server-a', name: 'Server A', type: 'stdio', command: 'server-a', isActive: false }
+      const removal = Promise.withResolvers<boolean>()
+      mocks.request.mockImplementation((channel: string, input) => {
+        if (channel === 'mcp.server.refresh_tools') return Promise.reject(new Error('Connection closed'))
+        if (channel === 'mcp.server.was_removed' && input.serverId === 'server-a') return removal.promise
+        return Promise.resolve([])
+      })
+
+      const user = userEvent.setup()
+      render(<McpSettings />)
+      await user.click(screen.getByRole('switch'))
+      expect(mocks.popupError).not.toHaveBeenCalled()
+      await act(async () => {
+        if (outcome === 'unknown') removal.reject(new Error('IPC unavailable'))
+        else removal.resolve(outcome === 'removed')
+      })
+      if (outcome === 'removed') expect(mocks.popupError).not.toHaveBeenCalled()
+      else
+        expect(mocks.popupError).toHaveBeenCalledWith(
+          expect.objectContaining({ title: 'settings.mcp.startError', content: 'Connection closed' })
+        )
+    }
+  )
+
   it.each(['deleted', 'pending', 'failed', 'cancelled'])(
     'handles startup failure when removal is %s',
     async (outcome) => {
@@ -398,6 +426,13 @@ describe('McpSettings', () => {
       mocks.request.mockImplementation((channel: string) => {
         if (channel === 'mcp.server.refresh_tools') return startup.promise
         if (channel === 'mcp.server.remove') return removal.promise
+        if (channel === 'mcp.server.was_removed') {
+          if (outcome === 'cancelled') return Promise.resolve(false)
+          return removal.promise.then(
+            () => true,
+            () => false
+          )
+        }
         return Promise.resolve([])
       })
 

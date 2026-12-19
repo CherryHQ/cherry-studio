@@ -29,6 +29,7 @@ export const mcpHandlers: IpcHandlersFor<typeof mcpRequestSchemas> = {
   'mcp.server.remove': async ({ serverId }) => {
     await application.get('McpRuntimeService').removeServer(serverId)
   },
+  'mcp.server.was_removed': ({ serverId }) => application.get('McpRuntimeService').wasRemoved(serverId),
   'mcp.server.restart': async ({ serverId }) => {
     await application.get('McpRuntimeService').restartServer(serverId)
   },
