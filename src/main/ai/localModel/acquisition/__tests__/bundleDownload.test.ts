@@ -1,5 +1,6 @@
 import path from 'node:path'
 
+import { net } from 'electron'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { BundleFile, ModelBundle } from '../../catalog/types'
@@ -72,6 +73,72 @@ beforeEach(() => {
 })
 
 describe('downloadBundleFiles', () => {
+  const pinnedGguf = (name: string): BundleFile => ({
+    key: name,
+    relPath: name,
+    sizeBytes: 1000,
+    minBytes: 1000,
+    weight: 1,
+    sha256: WEIGHTS.sha256,
+    sources: [
+      { source: 'huggingface', repo: 'org/model', remoteFile: name, revision: 'a'.repeat(40) },
+      { source: 'hf-mirror', repo: 'org/model', remoteFile: name, revision: 'a'.repeat(40) },
+      { source: 'modelscope', repo: 'org/model', remoteFile: name, revision: 'b'.repeat(40) }
+    ]
+  })
+
+  it('probes a missing GGUF once per source and reuses the fastest valid route for every shard', async () => {
+    const fetch = vi.mocked(net.fetch)
+    const clock = vi.spyOn(performance, 'now').mockReturnValue(0)
+    const pending = Promise.withResolvers<Response>()
+    try {
+      fetch.mockImplementation(async (url) => {
+        if (String(url).includes('huggingface.co')) return new Response('<html>')
+        if (String(url).includes('hf-mirror.com')) return pending.promise
+        return new Response('GGUF')
+      })
+      const files = [pinnedGguf('part-1.gguf'), pinnedGguf('part-2.gguf')]
+      const installing = downloadBundleFiles(
+        BUNDLE,
+        files,
+        options({ sourceOrder: ['huggingface', 'hf-mirror', 'modelscope'] })
+      )
+      await new Promise<void>((resolve) => setImmediate(resolve))
+      clock.mockReturnValue(25)
+      pending.resolve(new Response('GGUF'))
+      streamToFileVerified.mockRejectedValueOnce(new Error('checksum mismatch'))
+      await installing
+      expect(fetch).toHaveBeenCalledTimes(3)
+      expect(
+        fetch.mock.calls.every(
+          ([url, init]) =>
+            String(url).endsWith('part-1.gguf') && new Headers(init?.headers).get('Range') === 'bytes=0-3'
+        )
+      ).toBe(true)
+      expect(streamToFileVerified.mock.calls.map(([url]) => new URL(url).hostname)).toEqual([
+        'www.modelscope.cn',
+        'hf-mirror.com',
+        'www.modelscope.cn'
+      ])
+    } finally {
+      clock.mockRestore()
+    }
+  })
+
+  it('cancels a mirror probe without starting the full download', async () => {
+    const controller = new AbortController()
+    vi.mocked(net.fetch).mockImplementation(
+      (_url, init) =>
+        new Promise((_resolve, reject) => {
+          init!.signal!.addEventListener('abort', () => reject(init!.signal!.reason), { once: true })
+        })
+    )
+    const installing = downloadBundleFiles(BUNDLE, [pinnedGguf('weights.gguf')], options({ signal: controller.signal }))
+    controller.abort()
+    await expect(installing).rejects.toMatchObject({ name: 'AbortError' })
+    expect(streamToFileVerified).not.toHaveBeenCalled()
+  })
+
   it('streams a plain file to its install path from the first requested source', async () => {
     await downloadBundleFiles(BUNDLE, [WEIGHTS], options())
 
