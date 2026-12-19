@@ -115,14 +115,22 @@ export async function fileEditConflictRecovery(app: RegressionApp, page: Page, t
     await expect(fileTab).toHaveAttribute('aria-selected', 'true')
     await expect(overlay).toBeVisible()
     await overlay.getByRole('button', { name: 'Edit', exact: true }).click()
-    const editor = overlay.getByRole('textbox', { name: FILE, exact: true })
+    // The conflict dialog is modal: while it is open the draft behind it is hidden from the accessibility tree.
+    const editor = overlay.getByRole('textbox', { name: FILE, exact: true, includeHidden: true })
     await expect(editor).toContainText(CREATED)
     const appendPaneLine = async (line: string) => {
-      // The last row plus the bare End key put the caret at the document end on every platform.
-      await editor.locator('[data-line]').last().click()
-      await page.keyboard.press('End')
-      await page.keyboard.press('Enter')
+      // Pierre types only at its own selection; a click can stop at moving focus, so a command moves the caret too.
+      const lastLine = editor.locator('[data-line]').last()
+      await lastLine.click()
+      await expect(editor).toBeFocused()
+      await editor.press('ControlOrMeta+End')
+      await expect(lastLine, 'The editor caret did not land on the last line').toHaveAttribute(
+        'data-editor-active-line',
+        ''
+      )
+      await editor.press('Enter')
       await page.keyboard.insertText(line)
+      await expect(editor).toContainText(line)
     }
 
     // 2) A pane edit reaches the disk unchanged.
@@ -138,8 +146,12 @@ export async function fileEditConflictRecovery(app: RegressionApp, page: Page, t
     await expect(paneConflict).toContainText(PANE_CONFLICT_DESCRIPTION)
     await expect(paneConflict.getByRole('button', { name: 'Keep draft', exact: true })).toBeVisible()
     await expect(paneConflict.getByRole('button', { name: 'Reload file', exact: true })).toBeVisible()
-    await expect(editor).toContainText('MP-155 draft before reload')
-    await expect(overlay.getByRole('status').filter({ hasText: 'Saving paused' })).toBeVisible()
+    await expect(editor, 'The draft stays in the editor behind the conflict dialog').toContainText(
+      'MP-155 draft before reload'
+    )
+    await expect(
+      overlay.getByRole('status', { includeHidden: true }).filter({ hasText: 'Saving paused' })
+    ).toBeVisible()
     expect(await readFile(target, 'utf8')).toBe(external1)
     await screenshot('MP-155 pane conflict dialog')
 
