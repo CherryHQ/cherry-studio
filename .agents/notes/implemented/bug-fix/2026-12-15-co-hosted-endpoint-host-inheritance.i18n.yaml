@@ -1,5 +1,5 @@
 # Bilingual-pair consistency record (docs/dev/i18n/README.md).
 # After editing either side, update its counterpart and re-record with:
 #   pnpm docs:check-pairing --write .agents/notes/implemented/bug-fix/2026-12-15-co-hosted-endpoint-host-inheritance.md
-2026-12-15-co-hosted-endpoint-host-inheritance.md: 93438d7c8f8321d05a2e22eaa41295edf56e83d4
-2026-12-15-co-hosted-endpoint-host-inheritance.zh.md: 3a703cce79331aade1b47259e1b09effcc8de3f9
+2026-12-15-co-hosted-endpoint-host-inheritance.md: 2128433c96ad83ed831b4686b621b6107a492232
+2026-12-15-co-hosted-endpoint-host-inheritance.zh.md: 67879ae609104b8170f1b70c09e016509402004c

@@ -250,7 +250,14 @@ function projectEndpointConfigOverrides(
   providerId: string,
   presetProviderId: string | null,
   storedConfigs?: Partial<Record<EndpointType, StoredEndpointConfigOverride>> | null,
-  effectiveDefaultChatEndpoint?: EndpointType | null
+  effectiveDefaultChatEndpoint?: EndpointType | null,
+  // Creation DTOs are built only from non-empty form fields, so a present
+  // entry is typed input rather than a runtime echo to delta-reduce.
+  isCreation = false,
+  // The row's stored default before this write, so echo/divergence checks
+  // judge stored pins against the primary they were stored under — a PATCH
+  // that promotes a distinct-host endpoint must not reclassify them.
+  storedDefaultChatEndpoint?: EndpointType | null
 ): Partial<Record<EndpointType, StoredEndpointConfigOverride>> | null {
   if (!configs || Object.keys(configs).length === 0) return null
 
@@ -273,8 +280,17 @@ function projectEndpointConfigOverrides(
       ? effectiveDefaultChatEndpoint
       : presetPrimary
   const coHostedSiblings = primary ? getCoHostedSiblingEndpoints(presetConfigs, primary) : new Set<EndpointType>()
+  // Previous effective primary (the stored default before this write):
+  // stored pins/mirrors are judged against it, since a promotion PATCH
+  // changes `primary` without touching the sibling values it echoes.
+  const previousPrimary: EndpointType | null =
+    storedDefaultChatEndpoint && presetConfigs?.[storedDefaultChatEndpoint] ? storedDefaultChatEndpoint : presetPrimary
+  const previousCoHostedSiblings = previousPrimary
+    ? getCoHostedSiblingEndpoints(presetConfigs, previousPrimary)
+    : new Set<EndpointType>()
   const incomingPrimaryBaseUrl = primary ? configs[primary]?.baseUrl : undefined
   const storedPrimaryBaseUrl = primary ? storedConfigs?.[primary]?.baseUrl : undefined
+  const storedPreviousPrimaryBaseUrl = previousPrimary ? storedConfigs?.[previousPrimary]?.baseUrl : undefined
   const presetPrimaryBaseUrl = primary ? presetConfigs?.[primary]?.baseUrl : undefined
   // Effective primary for explicit-vendor detection: the in-flight primary
   // when the PATCH touches it, otherwise the currently stored primary.
@@ -289,25 +305,28 @@ function projectEndpointConfigOverrides(
     if (config.baseUrl !== undefined && config.baseUrl !== presetConfig?.baseUrl) override.baseUrl = config.baseUrl
     const storedSiblingBaseUrl = storedConfigs?.[ep]?.baseUrl
     // Runtime sibling before this PATCH: a stored row value wins, else the
-    // co-hosted inheritance from the stored primary, else the preset. An
-    // echoed sibling equal to that value was not edited in this PATCH.
-    const preEditSiblingBaseUrl = storedSiblingBaseUrl ?? storedPrimaryBaseUrl ?? presetConfig?.baseUrl
-    // Mirroring requires a stored primary row: a sibling-only preset pin
-    // (no primary row stored) is an explicit pin, not a frozen snapshot.
-    const storedSiblingMirrorsPrimary =
+    // co-hosted inheritance from the previous primary's stored row, else the
+    // preset. An echoed sibling equal to that value was not edited here.
+    const preEditSiblingBaseUrl = storedSiblingBaseUrl ?? storedPreviousPrimaryBaseUrl ?? presetConfig?.baseUrl
+    // Mirroring is judged against the *previous* primary row: a sibling-only
+    // preset pin (no primary row stored) mirrors nothing and is an explicit
+    // pin, not a frozen snapshot, and a promotion must not reclassify a
+    // frozen snapshot (mirroring the previous primary) as diverged merely
+    // because the new primary has no stored row.
+    const storedSiblingMirrorsPreviousPrimary =
       storedSiblingBaseUrl !== undefined &&
-      storedPrimaryBaseUrl !== undefined &&
+      storedPreviousPrimaryBaseUrl !== undefined &&
       normalizePresetBaseUrlForComparison(storedSiblingBaseUrl) ===
-        normalizePresetBaseUrlForComparison(storedPrimaryBaseUrl)
+        normalizePresetBaseUrlForComparison(storedPreviousPrimaryBaseUrl)
     // An unchanged echo of a stored sibling pin that diverges from the
-    // stored primary (normalized comparison: read-time mirroring may have
-    // normalized a trailing-slash variant away). This survives a primary
-    // reset too: while the primary sits at the preset, the pin and the
-    // inherited value coincide, but dropping the pin would make the sibling
-    // inherit the *next* primary host instead of staying on the vendor URL.
+    // previous primary row (normalized comparison: read-time mirroring may
+    // have normalized a trailing-slash variant away). This survives a
+    // primary reset too: while the primary sits at the preset, the pin and
+    // the inherited value coincide, but dropping the pin would make the
+    // sibling inherit the *next* primary host instead of staying pinned.
     const echoesStoredDivergedSiblingPin =
       storedSiblingBaseUrl !== undefined &&
-      !storedSiblingMirrorsPrimary &&
+      !storedSiblingMirrorsPreviousPrimary &&
       normalizePresetBaseUrlForComparison(config.baseUrl) === normalizePresetBaseUrlForComparison(storedSiblingBaseUrl)
     // The sibling changed in this PATCH relative to its pre-edit runtime
     // value (normalized, so a trailing-slash-only difference from a mirrored
@@ -323,22 +342,28 @@ function projectEndpointConfigOverrides(
     // sibling from the runtime snapshot, so a change in this PATCH only
     // counts while the effective primary is custom — resetting the primary
     // to the preset still reverts inherited siblings. But an unchanged echo
-    // of a stored pin that already diverged from the stored primary is kept
-    // even on reset, or the next primary move would silently re-host it.
-    // A stored sibling mirroring the stored primary is a frozen snapshot
-    // echo, not a split. Without this the first edit pins the preset sibling.
+    // of a stored pin that already diverged from the previous primary is
+    // kept regardless of the new primary's grouping — even when a promotion
+    // moves the effective primary out of the co-hosted group — or the next
+    // primary move would silently re-host it. A stored sibling mirroring
+    // the previous primary is a frozen snapshot echo, not a split. Without
+    // this the first edit pins the preset sibling.
+    // On creation there is no echo to reduce: the duplicate form submits
+    // only non-empty fields, so a present catalog-equal sibling is typed
+    // input and is preserved even though it equals the preset.
+    const isCatalogEqualSiblingValue =
+      override.baseUrl === undefined && config.baseUrl !== undefined && config.baseUrl === presetConfig?.baseUrl
     if (
-      primary &&
       ep !== primary &&
-      coHostedSiblings.has(ep) &&
-      override.baseUrl === undefined &&
-      config.baseUrl !== undefined &&
-      config.baseUrl === presetConfig?.baseUrl &&
+      isCatalogEqualSiblingValue &&
       (echoesStoredDivergedSiblingPin ||
-        (effectivePrimaryBaseUrl !== undefined &&
-          presetPrimaryBaseUrl !== undefined &&
-          effectivePrimaryBaseUrl !== presetPrimaryBaseUrl &&
-          siblingChangedInPatch))
+        (primary !== null &&
+          coHostedSiblings.has(ep) &&
+          (isCreation ||
+            (effectivePrimaryBaseUrl !== undefined &&
+              presetPrimaryBaseUrl !== undefined &&
+              effectivePrimaryBaseUrl !== presetPrimaryBaseUrl &&
+              siblingChangedInPatch))))
     ) {
       override.baseUrl = config.baseUrl
     }
@@ -349,8 +374,9 @@ function projectEndpointConfigOverrides(
       if (storedSiblingBaseUrl === undefined) {
         // A PATCH without the primary (e.g. Responses-only replacement) is
         // not a Host-editor echo: never treat its sibling as stale (#27843/1).
-        if (incomingPrimaryBaseUrl !== undefined && override.baseUrl === incomingPrimaryBaseUrl) {
-          // Same-as-primary echo: inherited, not an explicit pin.
+        if (!isCreation && incomingPrimaryBaseUrl !== undefined && override.baseUrl === incomingPrimaryBaseUrl) {
+          // Same-as-primary echo: inherited, not an explicit pin. Creation
+          // entries are typed form input, never echoes, so they stay.
           delete override.baseUrl
         } else if (
           incomingPrimaryBaseUrl !== undefined &&
@@ -381,6 +407,26 @@ function projectEndpointConfigOverrides(
       ) {
         delete override.baseUrl
       }
+    }
+    // Leaving the co-hosted group by promotion: an unchanged frozen snapshot
+    // that mirrors the previous primary row is not an explicit pin, so drop
+    // it and let the sibling resolve to the current catalog host instead of
+    // leaking to the seed-time host. A diverged stored pin (kept above) and
+    // a sibling changed in this PATCH are unaffected.
+    if (
+      !isCreation &&
+      primary !== null &&
+      previousPrimary !== null &&
+      primary !== previousPrimary &&
+      ep !== primary &&
+      ep !== previousPrimary &&
+      previousCoHostedSiblings.has(ep) &&
+      !coHostedSiblings.has(ep) &&
+      storedSiblingMirrorsPreviousPrimary &&
+      override.baseUrl !== undefined &&
+      normalizePresetBaseUrlForComparison(config.baseUrl) === normalizePresetBaseUrlForComparison(storedSiblingBaseUrl)
+    ) {
+      delete override.baseUrl
     }
     // Same delta rule per dialect key: a value equal to the registry's is not an override.
     const baselineDialect = resolveEndpointDialect({ endpointConfigs: presetConfigs ?? undefined }, ep)
@@ -642,7 +688,8 @@ class ProviderService {
       dto.providerId,
       dto.presetProviderId ?? null,
       undefined,
-      dto.defaultChatEndpoint ?? presetMetadata.defaultChatEndpoint ?? null
+      dto.defaultChatEndpoint ?? presetMetadata.defaultChatEndpoint ?? null,
+      true
     )
     const defaultChatEndpoint =
       dto.defaultChatEndpoint !== presetMetadata.defaultChatEndpoint ? (dto.defaultChatEndpoint ?? null) : null
@@ -730,7 +777,9 @@ class ProviderService {
           providerId,
           current.presetProviderId,
           current.endpointConfigs,
-          effectiveDefaultChatEndpoint
+          effectiveDefaultChatEndpoint,
+          false,
+          current.defaultChatEndpoint ?? null
         )
       }
       if (dto.authConfig !== undefined) updates.authConfig = dto.authConfig

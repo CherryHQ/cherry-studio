@@ -70,8 +70,8 @@ describe('ProviderService co-hosted sibling inheritance (#27221)', () => {
       .run()
   }
 
-  function rowConfigs() {
-    const [row] = dbh.db.select().from(userProviderTable).where(eq(userProviderTable.providerId, 'cohost')).all()
+  function rowConfigs(providerId = 'cohost') {
+    const [row] = dbh.db.select().from(userProviderTable).where(eq(userProviderTable.providerId, providerId)).all()
     return row?.endpointConfigs as Record<string, { baseUrl?: string }> | null
   }
 
@@ -368,5 +368,109 @@ describe('ProviderService co-hosted sibling inheritance (#27221)', () => {
     const next = providerService.getByProviderId('cohost')
     expect(next.endpointConfigs?.[CHAT]?.baseUrl).toBe(CUSTOM_B)
     expect(next.endpointConfigs?.[RESPONSES]?.baseUrl).toBe(PRESET_BASE)
+  })
+
+  it('preserves a sibling-only preset pin when the effective primary leaves the co-hosted group', () => {
+    // Promoting a distinct-host endpoint (anthropic-messages) to the default
+    // chat endpoint must not delete the stored Responses pin: the drawer
+    // merely echoes it, and dropping it would silently re-host Responses on
+    // the next primary move after switching back.
+    seedRow({ [RESPONSES]: { baseUrl: PRESET_BASE } })
+    const runtime = providerService.getByProviderId('cohost')
+
+    providerService.update('cohost', {
+      endpointConfigs: { ...runtime.endpointConfigs },
+      defaultChatEndpoint: ANTHROPIC
+    })
+
+    expect(rowConfigs()).toEqual({ [RESPONSES]: { baseUrl: PRESET_BASE } })
+    const promoted = providerService.getByProviderId('cohost')
+    expect(promoted.defaultChatEndpoint).toBe(ANTHROPIC)
+    expect(promoted.endpointConfigs?.[RESPONSES]?.baseUrl).toBe(PRESET_BASE)
+
+    providerService.update('cohost', {
+      endpointConfigs: { ...promoted.endpointConfigs, [CHAT]: { baseUrl: CUSTOM_B } },
+      defaultChatEndpoint: CHAT
+    })
+
+    expect(rowConfigs()).toEqual({ [CHAT]: { baseUrl: CUSTOM_B }, [RESPONSES]: { baseUrl: PRESET_BASE } })
+    expect(providerService.getByProviderId('cohost').endpointConfigs?.[RESPONSES]?.baseUrl).toBe(PRESET_BASE)
+  })
+
+  it('preserves a stored preset pin across promotion when the primary row is custom', () => {
+    seedRow({ [CHAT]: { baseUrl: CUSTOM_A }, [RESPONSES]: { baseUrl: PRESET_BASE } })
+    const runtime = providerService.getByProviderId('cohost')
+
+    providerService.update('cohost', {
+      endpointConfigs: { ...runtime.endpointConfigs },
+      defaultChatEndpoint: ANTHROPIC
+    })
+
+    expect(rowConfigs()).toEqual({ [CHAT]: { baseUrl: CUSTOM_A }, [RESPONSES]: { baseUrl: PRESET_BASE } })
+    expect(providerService.getByProviderId('cohost').endpointConfigs?.[RESPONSES]?.baseUrl).toBe(PRESET_BASE)
+  })
+
+  it('drops a frozen sibling snapshot when the effective primary leaves the co-hosted group', () => {
+    const OLD_CATALOG = 'https://dashscope.aliyuncs.com/compatible-mode/v1/'
+    const OLD_ANTHROPIC = 'https://dashscope.aliyuncs.com/apps/anthropic'
+    seedRow({
+      [CHAT]: { baseUrl: OLD_CATALOG },
+      [RESPONSES]: { baseUrl: OLD_CATALOG },
+      [ANTHROPIC]: { baseUrl: OLD_ANTHROPIC }
+    })
+    const runtime = providerService.getByProviderId('cohost')
+
+    providerService.update('cohost', {
+      endpointConfigs: { ...runtime.endpointConfigs },
+      defaultChatEndpoint: ANTHROPIC
+    })
+
+    // The frozen Responses snapshot mirrors the previous primary row, so it
+    // is not an explicit pin: it drops and resolves to the current catalog
+    // host instead of leaking to the old one.
+    expect(rowConfigs()).toEqual({ [CHAT]: { baseUrl: OLD_CATALOG }, [ANTHROPIC]: { baseUrl: OLD_ANTHROPIC } })
+    expect(providerService.getByProviderId('cohost').endpointConfigs?.[RESPONSES]?.baseUrl).toBe(PRESET_BASE)
+  })
+
+  it('keeps an explicitly entered preset sibling on creation of a preset-backed duplicate', () => {
+    // The duplicate form builds endpointConfigs only from non-empty fields,
+    // so a present preset URL is typed input, not a runtime echo: dropping
+    // it as catalog-equal would re-host Responses on the custom primary.
+    providerService.create({
+      providerId: 'cohost-copy',
+      presetProviderId: 'cohost',
+      name: 'Cohost Copy',
+      defaultChatEndpoint: CHAT,
+      endpointConfigs: {
+        [CHAT]: { baseUrl: CUSTOM_A },
+        [RESPONSES]: { baseUrl: PRESET_BASE }
+      }
+    })
+
+    expect(rowConfigs('cohost-copy')).toEqual({
+      [CHAT]: { baseUrl: CUSTOM_A },
+      [RESPONSES]: { baseUrl: PRESET_BASE }
+    })
+    const created = providerService.getByProviderId('cohost-copy')
+    expect(created.endpointConfigs?.[CHAT]?.baseUrl).toBe(CUSTOM_A)
+    expect(created.endpointConfigs?.[RESPONSES]?.baseUrl).toBe(PRESET_BASE)
+  })
+
+  it('keeps an explicitly entered same-as-primary sibling on creation', () => {
+    providerService.create({
+      providerId: 'cohost-copy-same',
+      presetProviderId: 'cohost',
+      name: 'Cohost Copy Same',
+      defaultChatEndpoint: CHAT,
+      endpointConfigs: {
+        [CHAT]: { baseUrl: CUSTOM_A },
+        [RESPONSES]: { baseUrl: CUSTOM_A }
+      }
+    })
+
+    expect(rowConfigs('cohost-copy-same')).toEqual({
+      [CHAT]: { baseUrl: CUSTOM_A },
+      [RESPONSES]: { baseUrl: CUSTOM_A }
+    })
   })
 })
