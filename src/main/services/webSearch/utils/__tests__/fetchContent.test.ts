@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-const fetchRemoteTextMock = vi.hoisted(() => vi.fn())
+const fetchRemoteBytesWithUrlMock = vi.hoisted(() => vi.fn())
 const extractReadableMarkdownMock = vi.hoisted(() => vi.fn())
 
 vi.mock('@logger', () => ({
@@ -15,7 +15,7 @@ vi.mock('@logger', () => ({
 }))
 
 vi.mock('@main/utils/remoteFetch', () => ({
-  fetchRemoteText: fetchRemoteTextMock
+  fetchRemoteBytesWithUrl: fetchRemoteBytesWithUrlMock
 }))
 
 vi.mock('@main/services/readableContent', () => ({
@@ -24,15 +24,19 @@ vi.mock('@main/services/readableContent', () => ({
 
 import { fetchWebSearchContent } from '../fetchContent'
 
+function htmlResponse(html: string, url = 'https://example.com/article') {
+  return { body: Buffer.from(html), headers: { 'content-type': 'text/html; charset=utf-8' }, url }
+}
+
 describe('fetchWebSearchContent', () => {
   beforeEach(() => {
-    fetchRemoteTextMock.mockReset()
+    fetchRemoteBytesWithUrlMock.mockReset()
     extractReadableMarkdownMock.mockReset()
     extractReadableMarkdownMock.mockResolvedValue({ title: '', content: '' })
   })
 
   it('normalizes empty readability output to an empty string', async () => {
-    fetchRemoteTextMock.mockResolvedValue('<html><body><div></div></body></html>')
+    fetchRemoteBytesWithUrlMock.mockResolvedValue(htmlResponse('<html><body><div></div></body></html>'))
 
     const result = await fetchWebSearchContent('https://example.com/article')
 
@@ -47,21 +51,24 @@ describe('fetchWebSearchContent', () => {
   it('parses fetched HTML in the shared worker and passes through the abort signal', async () => {
     const html = '<html><body><article><p>hello</p></article></body></html>'
     const controller = new AbortController()
-    fetchRemoteTextMock.mockResolvedValue(html)
+    fetchRemoteBytesWithUrlMock.mockResolvedValue(htmlResponse(html))
     extractReadableMarkdownMock.mockResolvedValue({ title: 'Worker title', content: 'hello' })
 
     const result = await fetchWebSearchContent('https://example.com/article', { signal: controller.signal })
 
-    expect(extractReadableMarkdownMock).toHaveBeenCalledWith(html, { signal: controller.signal })
+    expect(extractReadableMarkdownMock).toHaveBeenCalledWith(html, {
+      baseUrl: 'https://example.com/article',
+      signal: controller.signal
+    })
     expect(result.title).toBe('Worker title')
     expect(result.content).toBe('hello')
   })
 
-  it('follows a redirect instead of dropping the search result', async () => {
-    // Mirrors fetchRemoteText: hops are opt-in, and 0 turns any 3xx into an error.
-    fetchRemoteTextMock.mockImplementation(async (_url: string, options: { maxRedirects?: number }) => {
+  it('follows a redirect and resolves page links against the final URL', async () => {
+    // Mirrors fetchRemoteBytesWithUrl: hops are opt-in, and 0 turns any 3xx into an error.
+    fetchRemoteBytesWithUrlMock.mockImplementation(async (_url: string, options: { maxRedirects?: number }) => {
       if (!options.maxRedirects) throw new Error('HTTP error: 301')
-      return '<html><body><article><p>hello</p></article></body></html>'
+      return htmlResponse('<html><body><article><p>hello</p></article></body></html>', 'https://www.example.com/a/')
     })
     extractReadableMarkdownMock.mockResolvedValue({ title: 'Moved article', content: 'hello' })
 
@@ -69,23 +76,31 @@ describe('fetchWebSearchContent', () => {
       title: 'Moved article',
       content: 'hello'
     })
+    expect(extractReadableMarkdownMock).toHaveBeenCalledWith(
+      expect.any(String),
+      expect.objectContaining({ baseUrl: 'https://www.example.com/a/' })
+    )
   })
 
   it('throws when fetching content fails', async () => {
-    fetchRemoteTextMock.mockRejectedValue(new Error('HTTP error: 500'))
+    fetchRemoteBytesWithUrlMock.mockRejectedValue(new Error('HTTP error: 500'))
 
     await expect(fetchWebSearchContent('https://example.com/article')).rejects.toThrow('HTTP error: 500')
   })
 
   it('propagates remote fetch safety errors', async () => {
-    fetchRemoteTextMock.mockRejectedValue(new Error('Unsafe remote url: local or private addresses are not allowed'))
+    fetchRemoteBytesWithUrlMock.mockRejectedValue(
+      new Error('Unsafe remote url: local or private addresses are not allowed')
+    )
 
     await expect(fetchWebSearchContent('http://169.254.169.254/latest/meta-data/')).rejects.toThrow(/local or private/)
   })
 
   it('propagates caller aborts from the shared worker', async () => {
     const abortError = Object.assign(new Error('request aborted'), { name: 'AbortError' })
-    fetchRemoteTextMock.mockResolvedValue('<html><body><article><p>hello</p></article></body></html>')
+    fetchRemoteBytesWithUrlMock.mockResolvedValue(
+      htmlResponse('<html><body><article><p>hello</p></article></body></html>')
+    )
     extractReadableMarkdownMock.mockRejectedValue(abortError)
 
     await expect(fetchWebSearchContent('https://example.com/article')).rejects.toBe(abortError)
