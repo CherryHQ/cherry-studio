@@ -1449,8 +1449,7 @@ function ProcessHistory({
   options,
   active,
   latest,
-  live,
-  tail
+  live
 }: {
   entries: readonly PartEntry[]
   groupId: string | number
@@ -1460,7 +1459,6 @@ function ProcessHistory({
   active: boolean
   latest: boolean
   live: boolean
-  tail?: readonly PartEntry[]
 }) {
   const { expandToolSteps, thoughtAutoCollapse } = useMessageRenderConfig()
   const unsettled =
@@ -1495,8 +1493,8 @@ function ProcessHistory({
         .map((item) => item.view)
         .filter((view) => isCherrySessionToolResponse(view) && hasSessionHeaderTarget(view))
     : []
-  const error =
-    entries.some((entry) => entry.part.type === 'data-error') || tail?.some((entry) => entry.part.type === 'data-error')
+  // A separate result such as an output-limit notice must not reopen the preceding process.
+  const error = entries.some((entry) => entry.part.type === 'data-error')
   return (
     <MessageProcessGroup
       groupId={groupId}
@@ -1611,7 +1609,6 @@ const MessageProcessLayout = React.memo(function MessageProcessLayout({
               live={isActive && isStreamLive && position === boundary && !hasTrailingContent}
               entries={item.entries}
               collapseHistory={collapseHistory}
-              tail={position === boundary ? tail : undefined}
               message={message}
               options={resultOptions}
             />
