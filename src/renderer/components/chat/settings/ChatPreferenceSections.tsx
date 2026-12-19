@@ -5,6 +5,7 @@ import { useTranslation } from 'react-i18next'
 import {
   Flex,
   InputNumber,
+  SegmentedControl,
   Select,
   SelectContent,
   SelectItem,
@@ -42,6 +43,7 @@ import type {
 } from '@shared/data/preference/preferenceTypes'
 import { ThemeMode } from '@shared/data/preference/preferenceTypes'
 
+import MessageStylePreview from './MessageStylePreview'
 import { SettingRowTitleSmall, SettingSwitch } from './settingsPanelPrimitives'
 
 type SelectOption<T extends string = string> = {
@@ -102,6 +104,7 @@ const ChatPreferenceSections: FC<ChatPreferenceSectionsProps> = ({ sectionClassN
     'chat.message.render_as_markdown'
   )
   const [scrollToBottomOnSend, setScrollToBottomOnSend] = usePreference('chat.message.scroll_to_bottom_on_send')
+  const [showMessageHeader, setShowMessageHeader] = usePreference('chat.message.show_header')
   const [showMessageOutline, setShowMessageOutline] = usePreference('chat.message.show_outline')
   const [codeShowLineNumbers, setCodeShowLineNumbers] = usePreference('chat.code.show_line_numbers')
   const [codeCollapsible, setCodeCollapsible] = usePreference('chat.code.collapsible')
@@ -431,19 +434,32 @@ const ChatPreferenceSections: FC<ChatPreferenceSectionsProps> = ({ sectionClassN
           <SettingDivider className={settingsFlatDividerClassName} />
           <SettingRow id="setting-appearance-message-style" className="scroll-mt-6">
             <SettingRowTitleSmall>{t('message.message.style.label')}</SettingRowTitleSmall>
-            <Select value={messageStyle} onValueChange={setMessageStyle}>
-              <SelectTrigger size="sm" className={settingsFlatFieldClassName}>
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent className="text-sm">
-                {messageStyleItems.map((item) => (
-                  <SelectItem className="text-sm" key={item.value} value={item.value}>
-                    {item.label}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
+            <SegmentedControl
+              value={messageStyle}
+              onValueChange={setMessageStyle}
+              options={messageStyleItems}
+              aria-label={t('message.message.style.label')}
+              size="sm"
+            />
           </SettingRow>
+          <div className="mt-2 mb-1 rounded-lg border border-border">
+            <MessageStylePreview />
+            <SettingRow
+              id="setting-appearance-show-message-header"
+              className="scroll-mt-6 border-t border-border px-4 py-2.5">
+              <SettingRowTitleSmall
+                className={messageStyle === 'bubble' ? undefined : 'text-muted-foreground'}
+                hint={t('settings.messages.show_header.hint')}>
+                {t('settings.messages.show_header.label')}
+              </SettingRowTitleSmall>
+              <Switch
+                checked={showMessageHeader}
+                disabled={messageStyle !== 'bubble'}
+                onCheckedChange={setShowMessageHeader}
+                aria-label={t('settings.messages.show_header.label')}
+              />
+            </SettingRow>
+          </div>
           <SettingDivider className={settingsFlatDividerClassName} />
           <SettingRow id="setting-appearance-multi-model-style" className="scroll-mt-6">
             <SettingRowTitleSmall>{t('message.message.multi_model_style.label')}</SettingRowTitleSmall>

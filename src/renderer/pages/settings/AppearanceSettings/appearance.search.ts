@@ -155,6 +155,13 @@ export const entries: SettingsSearchEntry[] = [
     aliases: ['bubble', 'bubble mode', 'message style', 'conversation bubbles', '气泡', '气泡样式', '对话样式']
   },
   {
+    anchorId: 'show-message-header',
+    titleKey: 'settings.messages.show_header.label',
+    descriptionKey: 'settings.messages.show_header.hint',
+    groupKey: messagesGroup,
+    aliases: ['message header', 'avatar', 'model name', '消息头部', '头像', '模型名称']
+  },
+  {
     anchorId: 'multi-model-style',
     titleKey: 'message.message.multi_model_style.label',
     groupKey: messagesGroup
