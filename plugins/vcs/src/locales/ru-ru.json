@@ -93,7 +93,7 @@
   "workspace.source.git_clone.branch_label": "Ветка (необязательно)",
   "workspace.source.git_clone.branch_placeholder": "Ветка по умолчанию",
   "workspace.source.git_clone.invalid_branch": "Введите допустимое имя ветки Git.",
-  "workspace.source.git_clone.invalid_url": "Введите допустимый удалённый URL Git (https://, ssh://, git:// или SCP host:owner/repo).",
+  "workspace.source.git_clone.invalid_url": "Введите допустимый удалённый URL Git (https://, http://, ssh://, git:// или SCP host:owner/repo).",
   "workspace.source.git_clone.label": "Git",
   "workspace.source.git_clone.url_label": "URL репозитория",
   "workspace.source.git_clone.url_placeholder": "https://github.com/owner/repo.git",

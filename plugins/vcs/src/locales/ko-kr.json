@@ -93,7 +93,7 @@
   "workspace.source.git_clone.branch_label": "브랜치(선택 사항)",
   "workspace.source.git_clone.branch_placeholder": "기본 브랜치",
   "workspace.source.git_clone.invalid_branch": "유효한 Git 브랜치 이름을 입력하세요.",
-  "workspace.source.git_clone.invalid_url": "유효한 Git 원격 URL(https://, ssh://, git:// 또는 SCP 형식 host:owner/repo)을 입력하세요.",
+  "workspace.source.git_clone.invalid_url": "유효한 Git 원격 URL(https://, http://, ssh://, git:// 또는 SCP 형식 host:owner/repo)을 입력하세요.",
   "workspace.source.git_clone.label": "Git",
   "workspace.source.git_clone.url_label": "저장소 URL",
   "workspace.source.git_clone.url_placeholder": "https://github.com/owner/repo.git",

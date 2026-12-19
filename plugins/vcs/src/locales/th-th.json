@@ -93,7 +93,7 @@
   "workspace.source.git_clone.branch_label": "แบรนช์ (ไม่บังคับ)",
   "workspace.source.git_clone.branch_placeholder": "แบรนช์เริ่มต้น",
   "workspace.source.git_clone.invalid_branch": "กรอกชื่อแบรนช์ Git ที่ถูกต้อง",
-  "workspace.source.git_clone.invalid_url": "กรอก URL ระยะไกลของ Git ที่ถูกต้อง (https://, ssh://, git:// หรือแบบ SCP host:owner/repo)",
+  "workspace.source.git_clone.invalid_url": "กรอก URL ระยะไกลของ Git ที่ถูกต้อง (https://, http://, ssh://, git:// หรือแบบ SCP host:owner/repo)",
   "workspace.source.git_clone.label": "Git",
   "workspace.source.git_clone.url_label": "URL ของคลังโค้ด",
   "workspace.source.git_clone.url_placeholder": "https://github.com/owner/repo.git",

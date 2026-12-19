@@ -93,7 +93,7 @@
   "workspace.source.git_clone.branch_label": "Branche (optionnel)",
   "workspace.source.git_clone.branch_placeholder": "Branche par défaut",
   "workspace.source.git_clone.invalid_branch": "Saisissez un nom de branche Git valide.",
-  "workspace.source.git_clone.invalid_url": "Saisissez une URL distante Git valide (https://, ssh://, git:// ou SCP host:owner/repo).",
+  "workspace.source.git_clone.invalid_url": "Saisissez une URL distante Git valide (https://, http://, ssh://, git:// ou SCP host:owner/repo).",
   "workspace.source.git_clone.label": "Git",
   "workspace.source.git_clone.url_label": "URL du dépôt",
   "workspace.source.git_clone.url_placeholder": "https://github.com/owner/repo.git",
