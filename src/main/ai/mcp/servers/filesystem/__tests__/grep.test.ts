@@ -319,6 +319,67 @@ describe('grep MCP ripgrep integration', () => {
 
   const rgPath = tryTestRipgrepPath()
 
+  it('reports denied search-directory entry and finds the match once entry is restored', async ({ skip }) => {
+    if (process.platform === 'win32') return skip('Windows does not enforce POSIX directory mode bits')
+    if (!rgPath) return skip('A real ripgrep binary is required to verify recovery')
+    vi.spyOn(binaryResolver, 'getBinaryPath').mockResolvedValue(rgPath)
+
+    const root = await fs.realpath(await createTempDir('grep-directory-permission-'))
+    const searchDir = path.join(root, 'search')
+    const matchedFile = path.join(searchDir, 'match.txt')
+    const matchText = 'unique permission fixture match'
+    await fs.mkdir(searchDir, { mode: 0o700 })
+    await fs.writeFile(matchedFile, `first line\n${matchText}\n`)
+    const args = { pattern: matchText, path: searchDir }
+
+    try {
+      await fs.chmod(searchDir, 0o600)
+      await fs.access(searchDir, fs.constants.X_OK).then(
+        () => skip('Directory mode bits do not deny entry for this user'),
+        (error: NodeJS.ErrnoException) => {
+          if (error.code !== 'EACCES' && error.code !== 'EPERM') throw error
+        }
+      )
+
+      const denied = await callBuiltinTool(() => createFileSystemServer(root), 'grep', args)
+      const deniedText = getTextContent(denied)
+      expect(denied.isError).toBe(true)
+      expect(deniedText).toContain('Permission denied entering search directory')
+      expect(deniedText).toContain(searchDir)
+      expect(deniedText).not.toContain('the bundled ripgrep binary could not be started')
+      expect(deniedText).not.toContain('No matches found')
+
+      await fs.chmod(searchDir, 0o700)
+      const recoveredText = getTextContent(await grepTool(args, root))
+      expect(recoveredText).toContain(matchedFile)
+      expect(recoveredText).toContain(`2: ${matchText}`)
+    } finally {
+      await fs.chmod(searchDir, 0o700)
+    }
+  })
+
+  it.for(['missing', 'non-executable'])(
+    'reports a bundled ripgrep launch failure for a %s binary in an enterable directory',
+    async (kind, { skip }) => {
+      if (kind === 'non-executable' && process.platform === 'win32') {
+        return skip('Windows does not enforce POSIX executable mode bits')
+      }
+      const root = await fs.realpath(await createTempDir('grep-binary-launch-'))
+      const binary = path.join(root, 'rg')
+      if (kind === 'non-executable') await fs.writeFile(binary, '', { mode: 0o600 })
+      vi.spyOn(binaryResolver, 'getBinaryPath').mockResolvedValue(binary)
+
+      const result = await callBuiltinTool(() => createFileSystemServer(root), 'grep', {
+        pattern: 'needle',
+        path: root
+      })
+      const errorText = getTextContent(result)
+      expect(result.isError).toBe(true)
+      expect(errorText).toContain('grep is unavailable: the bundled ripgrep binary could not be started')
+      expect(errorText).not.toContain('Permission denied entering search directory')
+    }
+  )
+
   it.skipIf(!rgPath)('matches path-scoped include patterns relative to the searched directory', async () => {
     vi.spyOn(binaryResolver, 'getBinaryPath').mockResolvedValue(rgPath!)
     const root = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'grep-path-include-')))
