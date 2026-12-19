@@ -1256,6 +1256,7 @@ export class CherryCloudService extends BaseService {
         t('notification.cherry_cloud.login_rejected_message')
       ]
     }
+    logger.warn('Cherry Cloud sign-in ended', { reason })
     const [title, message] = notices[reason]
     const now = Date.now()
     try {
@@ -1537,7 +1538,10 @@ export class CherryCloudService extends BaseService {
   ): Promise<T> {
     const generation = this.sessionGeneration
     const response = await this.authenticatedFetch(path, { method: 'GET', ...init })
-    if (!response.ok) throw new Error(`Cherry Cloud request failed (${response.status})`)
+    if (!response.ok) {
+      const code = response.headers.get('Cherry-Error-Code')
+      throw new Error(`Cherry Cloud request failed (${response.status}${code ? ` ${code}` : ''})`)
+    }
     const body = await response.json()
     // A response that outlived its session belongs to another account; never hand it to the caller.
     if (generation !== this.sessionGeneration) {
