@@ -162,6 +162,8 @@ it('reads a completed goal from its saved native branch and never projects it in
     (tx) => tx.appendEntry(conversationId(active.thread.id), { ...record, data: copyJson(record.data) }),
     BACKGROUND_CONTEXT
   )
+  expect(await active.durable.hasGoal()).toBe(true)
+  expect(await other.durable.hasGoal()).toBe(false)
   confirmed(await runtime.shutdown())
 
   const openReadOnly = async () => SqliteStorage.openExisting(await openNodeSqliteDatabase(file, { mode: 'read-only' }))

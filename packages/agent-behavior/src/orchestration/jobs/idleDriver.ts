@@ -36,7 +36,10 @@ export function idleDriver(host: HostPorts): JobHandler {
       const decision = decided.result
       if (decision.kind === 'done') {
         // A permission change can reuse this still-live job before its exit record advances the generation.
-        if (decision.reason === 'plan-mode' && host.settings.permissionMode(thread) !== inputs.settings.permissionMode)
+        if (
+          decision.reason === 'plan-mode' &&
+          host.forThread(thread).permissionMode() !== inputs.settings.permissionMode
+        )
           await step(context, thread, decidePermissionModeChanged)
         return
       }

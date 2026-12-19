@@ -85,7 +85,7 @@ export function createFakeHarness(options: FakeHarnessOptions = {}): FakeHarness
   const state = createState()
   const summaries = new Map<ThreadId, ScriptedReply[]>()
   const seed: Seed = (thread, lineage) => options.scripts?.(thread, lineage) ?? []
-  let epoch = createEpoch()
+  let epoch = createEpoch(options.install)
   let awaitPoints = 0
   let crash: { readonly at: number; readonly fired: Promise<void>; fire(): void } | undefined
   let closed = false
@@ -194,45 +194,13 @@ export function createFakeHarness(options: FakeHarnessOptions = {}): FakeHarness
     return scope.reopen ? reopenPorts(ports) : ports
   }
 
-  function installPorts(e: Epoch): HarnessPorts {
-    return {
-      ...bound({ epoch: e, ended: false }),
-      jobs: {
-        register: (kind, handler) => {
-          e.jobHandlers.set(kind, handler)
-        }
-      },
-      tools: {
-        register: (tool) => {
-          e.tools.set(tool.name, tool)
-        }
-      },
-      toolGate: {
-        register: (handlers) => {
-          e.gate = handlers
-        }
-      },
-      requestMeter: {
-        register: (handler) => {
-          e.meter = handler
-        }
-      },
-      lifecycle: {
-        register: (handlers) => {
-          e.lifecycle = handlers
-        }
-      }
-    }
-  }
-  let installed = installPorts(epoch)
-
   function commit<R extends JsonValue>(
     scope: Scope,
     thread: ThreadId,
     decide: (facts: ConversationFacts) => Step<R>
   ): TransactResult<R> {
     const step = decide(buildFacts(state, thread))
-    const hasJob = (kind: JobKind) => scope.epoch.jobHandlers.has(kind)
+    const hasJob = (kind: JobKind) => scope.epoch.jobs.has(kind)
     const applied = applyOps(state, thread, step.ops, { owner: scope.owner, hasJob, seed })
     if (scope.reopen) scope.reopen.push(...applied.jobs)
     else for (const job of applied.jobs) startJob(job)
@@ -244,7 +212,7 @@ export function createFakeHarness(options: FakeHarnessOptions = {}): FakeHarness
     const e = epoch
     const scope = openScope()
     const run = Promise.resolve()
-      .then(() => e.jobHandlers.get(job.spec.kind)!(bound(scope), job.spec))
+      .then(() => e.jobs.get(job.spec.kind)!(bound(scope), job.spec))
       .then(
         () => 'done' as const,
         () => 'failed' as const
@@ -285,8 +253,6 @@ export function createFakeHarness(options: FakeHarnessOptions = {}): FakeHarness
     const handlers = epoch.lifecycle
     if (handlers) await within((ports) => call(handlers, ports), reopen)
   }
-
-  options.install?.(installed)
 
   return {
     get awaitPoints() {
@@ -358,9 +324,7 @@ export function createFakeHarness(options: FakeHarnessOptions = {}): FakeHarness
       const cut = [...state.threads.values()].flatMap((thread) =>
         thread.active ? [{ thread, run: thread.active }] : []
       )
-      epoch = createEpoch()
-      installed = installPorts(epoch)
-      options.install?.(installed)
+      epoch = createEpoch(options.install)
       for (const job of state.jobs.values())
         if (job.state === 'live' && job.spec.onRestart === 'abandon') job.state = 'abandoned'
       // The 'resume' jobs, then those each onOpen ensures: Durable runs no task before resume.

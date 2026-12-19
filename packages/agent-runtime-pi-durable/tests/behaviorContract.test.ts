@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 
-import { install, type Entries } from '@cherrystudio/agent-behavior'
-import { createScriptedHost, harnessContract } from '@cherrystudio/agent-behavior/testing'
+import { createBehavior } from '@cherrystudio/agent-behavior'
+import { registerHandlers, createScriptedHost, harnessContract } from '@cherrystudio/agent-behavior/testing'
 
 import { openDurableHarness } from './behaviorHarness'
 
@@ -21,25 +21,19 @@ async function openBehavior() {
       offloadThreshold: 4000
     }
   })
-  let entries: Entries
-  const { harness } = await openDurableHarness(
-    (ports) => {
-      entries = install(ports, host).entries
-    },
-    [],
-    {
-      modelId: 'test',
-      configureChild: (_child, parent) => ({ model: { provider: `thread-${parent}`, modelId: 'test' } })
-    }
-  )
+  const behavior = createBehavior(host)
+  const { harness } = await openDurableHarness((ports) => registerHandlers(ports, behavior), [], {
+    modelId: 'test',
+    configureChild: (_child, parent) => ({ model: { provider: `thread-${parent}`, modelId: 'test' } })
+  })
   const parent = await harness.createThread()
   const read = () => harness.withCall(parent, (ports) => ports.ledger.read(parent))
-  return { harness, parent, read, entries: () => entries }
+  return { harness, parent, read, entries: behavior.entries }
 }
 
 it('records a stop only once across a retry and SQLite reopen', async () => {
   const { harness, parent, read, entries } = await openBehavior()
-  const stop = () => harness.withCall(parent, (ports) => entries().userStop(ports, parent, 'same-request'))
+  const stop = () => harness.withCall(parent, (ports) => entries.userStop(ports, parent, 'same-request'))
   await stop()
   await stop()
   await harness.restart()
@@ -65,7 +59,7 @@ it('rejects a detached continuation before recording another foreground child ru
   expect(before.children.get(child)?.runUsage).toHaveLength(1)
   await expect(
     harness.withCall(parent, (ports) =>
-      entries().messageSubagent(ports, child, 'more', 'retry', new AbortController().signal)
+      entries.messageSubagent(ports, child, 'more', 'retry', new AbortController().signal)
     )
   ).rejects.toThrow('cannot detach a foreground child')
   const after = await read()

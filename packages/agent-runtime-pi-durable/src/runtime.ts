@@ -34,12 +34,11 @@ import {
 
 import {
   goalCommandDescriptor,
-  install,
+  createBehavior,
   type HostPorts,
   type GoalNotice,
-  type Entries,
   type CallRef,
-  type ConversationFacts,
+  projectGoalStatus,
   type SubagentOrigin
 } from '@cherrystudio/agent-behavior'
 import {
@@ -64,7 +63,7 @@ import {
   type SubmitResult
 } from '@cherrystudio/agent-runtime'
 
-import { createPiDurableBehavior, type PiDurableBehavior } from './behavior/harness'
+import { createPiDurableBehavior } from './behavior/harness'
 import { DurableFolds, HistoryFold, historyOf, pages, readFacts } from './behavior/history'
 import { meteredModels } from './behavior/models'
 import { ContentProjection } from './content'
@@ -111,6 +110,13 @@ export interface PiDurableRuntimeOptions {
   readonly onFollowupEdit?: (thread: ThreadId, inputId: InputId, edit: DurableFollowupEdit) => void
   readonly onError?: (error: unknown) => void
 }
+export type {
+  ThreadHost as DurableThreadHost,
+  BehaviorEvent,
+  CallRef,
+  SubagentView
+} from '@cherrystudio/agent-behavior'
+
 export interface PiDurableRuntimeBehavior {
   readonly recovery?: DurableRecoveryWork
   readonly host: HostPorts
@@ -148,7 +154,8 @@ export interface PiDurableThreadHandle extends ThreadHandle {
       }>
     >
     predictPrompt(prompt: string, signal: AbortSignal): Promise<string>
-    facts(): Promise<ConversationFacts>
+    hasGoal(): Promise<boolean>
+    runState(): Promise<'running' | 'idle' | 'completed' | 'error' | 'aborted'>
     providerSessionId(): Promise<string | undefined>
     behaviorToolCallId(call: CallRef): Promise<string | undefined>
     configure(change: AgentChange): Promise<void>
@@ -265,20 +272,16 @@ export async function createPiDurableRuntime(
       /* Diagnostics cannot affect durable work. */
     }
   }
-  let behavior: PiDurableBehavior | undefined
-  let behaviorEntries: Entries | undefined
   let stopRegistry: (() => void) | undefined
   let harnessOptions = options.harness
   const refFor = (id: number): Thread =>
     Object.freeze({ backendId: options.backendId, id: runtimeId<'thread'>(String(id)) })
   const folds = new DurableFolds()
-  if (options.behavior) {
-    const config = options.behavior
-    behavior = createPiDurableBehavior({
+  function bindBehavior(config: PiDurableRuntimeBehavior) {
+    const { entries, ...handlers } = createBehavior(config.host)
+    const nativeBehavior = createPiDurableBehavior({
       folds,
-      install: (ports) => {
-        behaviorEntries = install(ports, config.host).entries
-      },
+      handlers,
       configureChild: async (child, parent, origin) =>
         withBehavior(
           await config.configureChild({
@@ -292,11 +295,14 @@ export async function createPiDurableRuntime(
       owns: config.owns,
       onError: report
     })
+    return { ...nativeBehavior, entries }
+  }
+  const behavior = options.behavior && bindBehavior(options.behavior)
+  if (behavior) {
     const models = options.harness.models
-    const meter = behavior
     harnessOptions = {
       ...options.harness,
-      models: typeof models === 'function' ? () => meteredModels(models(), meter) : meteredModels(models, meter)
+      models: typeof models === 'function' ? () => meteredModels(models(), behavior) : meteredModels(models, behavior)
     }
   }
   function withBehavior(change: AgentChange): AgentChange {
@@ -821,11 +827,11 @@ export async function createPiDurableRuntime(
     let released = false
     const observations = new Set<Observation>()
     const unavailable = () => released || closing
+    const readState = () => native.commit((tx) => readFacts(tx, folds, entry.conversation.id), context)
     const goalCommand = async (args: string, requestId: string) => {
-      const goalEntries = behaviorEntries
-      if (!behavior || !goalEntries) throw new Error('Durable goal command is unavailable')
+      if (!behavior) throw new Error('Durable goal command is unavailable')
       const notice = await behavior.withCall(entry.ref.id, (ports) =>
-        goalEntries.goalCommand(ports, entry.ref.id, args, requestId)
+        behavior.entries.goalCommand(ports, entry.ref.id, args, requestId)
       )
       native.resume()
       return notice
@@ -859,12 +865,12 @@ export async function createPiDurableRuntime(
           return { ...rejected('submit', 'closed'), inputId: input.inputId }
         }
         try {
-          if (behavior && behaviorEntries) {
+          if (behavior) {
             if (entry.managedChild) {
               const receipt = await behavior.withCall(
                 entry.ref.id,
                 (ports) =>
-                  behaviorEntries!.messageSubagent(
+                  behavior.entries.messageSubagent(
                     ports,
                     entry.ref.id,
                     input.text,
@@ -1107,7 +1113,11 @@ export async function createPiDurableRuntime(
           return message.content.find((part) => part.type === 'text')?.text ?? ''
         },
         providerSessionId: async () => (await native.snapshot(ProviderDoc, entry.conversation.id, context))?.sessionId,
-        facts: () => native.commit((tx) => readFacts(tx, folds, entry.conversation.id), context),
+        hasGoal: async () => projectGoalStatus(await readState()) !== null,
+        async runState() {
+          const { live } = await readState()
+          return live.idle ? (live.runEnd?.outcome ?? 'idle') : 'running'
+        },
         async behaviorToolCallId(call) {
           if (unavailable() || call.thread !== entry.ref.id || nativeId(call.key) === undefined) return undefined
           const task = await native.getTask(Number(call.key) as never, context)
@@ -1148,7 +1158,7 @@ export async function createPiDurableRuntime(
           if (unavailable()) return rejected('permission-mode-changed', 'closed')
           if (behavior)
             await behavior.withCall(entry.ref.id, (ports) =>
-              behaviorEntries!.permissionModeChanged(ports, entry.ref.id)
+              behavior.entries.permissionModeChanged(ports, entry.ref.id)
             )
           return { status: 'confirmed', value: undefined }
         }
@@ -1182,8 +1192,8 @@ export async function createPiDurableRuntime(
             ? behavior.withCall(entry.ref.id, async (ports) => {
                 const facts = await ports.ledger.read(entry.ref.id)
                 if (facts.lineage.kind === 'subagent')
-                  await behaviorEntries!.stopSubagent(ports, entry.ref.id, randomUUID())
-                else await behaviorEntries!.userStop(ports, entry.ref.id, randomUUID())
+                  await behavior.entries.stopSubagent(ports, entry.ref.id, randomUUID())
+                else await behavior.entries.userStop(ports, entry.ref.id, randomUUID())
               })
             : entry.conversation.abort(context)
           ).then(

@@ -1315,7 +1315,9 @@ reopening native compaction history. Electron acceptance is checked separately.
 
 ### Pi behavior host
 
-`piBehaviorHost.ts` implements the existing `HostPorts` using Cherry services.
+`piBehaviorHost.ts` implements the Pi Durable adapter's `DurableThreadHost` for one root.
+`DurableBackend` resolves that root by thread and owns the common settings and output store.
+The connection queries `hasGoal()` and `runState()` through the adapter. It does not read the behavior ledger.
 Approvals and questions use existing cards; a person's answer stays in their
 message parts, and the shared rules read a denial only from the call's blocked
 result in the conversation history, never from those parts. Environment facts
@@ -1399,7 +1401,7 @@ its archive cannot open as an independent writable root. Public projection code 
 
 ### Pi Durable behavior host
 
-`PiDurableRuntimeDriver` owns one native backend per store and connections borrow root accesses. `DurableBackend` installs the same `agent-behavior` rules and routes host ports by the native conversation ownership tree through `agent-runtime-pi-durable`. It reuses gateway model routing, approval facts,
+`PiDurableRuntimeDriver` owns one native backend per store and connections borrow root accesses. `agent-runtime-pi-durable` binds the behavior handlers before native recovery. It reuses gateway model routing, approval facts,
 question cards and tool rendering. Native SQLite owns execution history and task state;
 the existing backend/context tables bind it to product sessions. Reopen validates the existing
 native identity. A new turn can start a fresh context when the bound history is missing.

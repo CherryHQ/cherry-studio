@@ -37,9 +37,18 @@ import {
 import {
   createPiDurableRuntime,
   type DurableObservation,
+  type PiDurableRuntime,
   type PiDurableRuntimeOptions,
   type PiDurableThreadHandle
 } from '../src'
+import { conversationId, DurableFolds, readFacts } from '../src/behavior/history'
+
+function factsOf(runtime: PiDurableRuntime, handle: PiDurableThreadHandle) {
+  return runtime.durable.commit(
+    (tx) => readFacts(tx, new DurableFolds(), conversationId(handle.thread.id)),
+    BACKGROUND_CONTEXT
+  )
+}
 
 function gate() {
   let resolve!: () => void
@@ -153,7 +162,7 @@ describe('Pi Durable runtime contract', () => {
     await handle.durable.initializeContext('Remember reference mango')
     expect(faux.state.callCount).toBe(0)
     expect(confirmed(await handle.archive()).messages).toEqual([])
-    expect((await handle.durable.facts()).history.filter((entry) => entry.kind === 'user')).toEqual([])
+    expect((await factsOf(runtime, handle)).history.filter((entry) => entry.kind === 'user')).toEqual([])
     await runtime.shutdown()
     const recovered = confirmed(await createPiDurableRuntime(options))
     onTestFinished(async () => {
@@ -1355,13 +1364,15 @@ it('predicts from durable context without committing prediction messages or task
   await root.input.submit!(draft('Check the fix'))
   await runtime.settled()
   const before = confirmed(await root.archive())
-  const facts = await root.durable.facts()
+  expect(await root.durable.runState()).toBe('completed')
+  expect(await root.durable.hasGoal()).toBe(false)
+  const facts = await factsOf(runtime, root)
   expect(await root.durable.predictPrompt('exact prediction instruction', new AbortController().signal)).toBe(
     'run the tests'
   )
   expect(confirmed(await root.archive())).toEqual(before)
-  expect(await root.durable.facts()).toEqual(facts)
+  expect(await factsOf(runtime, root)).toEqual(facts)
   expect(await root.durable.predictPrompt('exact prediction instruction', new AbortController().signal)).toBe('')
   expect(confirmed(await root.archive())).toEqual(before)
-  expect(await root.durable.facts()).toEqual(facts)
+  expect(await factsOf(runtime, root)).toEqual(facts)
 })

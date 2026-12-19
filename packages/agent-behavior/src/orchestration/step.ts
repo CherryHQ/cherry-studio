@@ -7,7 +7,7 @@ import { projectGoalStatus } from '../core/goal/goalStatus'
 import type { CallInputs } from '../core/hostFacts'
 import { subagentViews } from '../core/subagents/subagentLedger'
 import type { BoundPorts, MessageResult, RetractResult, StartResult, TransactResult } from '../ports/harness'
-import type { HostPorts, Settings } from '../ports/host'
+import type { HostPorts } from '../ports/host'
 
 /** The ports of one tool call, job run, lifecycle callback or host entry, with the host's. */
 export type Context = { readonly ports: BoundPorts; readonly host: HostPorts }
@@ -47,7 +47,7 @@ async function execute(
     case 'stop-child':
       return ports.helpers.stop(effect.child, effect.run)
     case 'emit':
-      host.observation.emit(effect.event)
+      host.forThread(effect.event.thread).observation.emit(effect.event)
   }
 }
 
@@ -91,21 +91,19 @@ export async function step<R extends JsonValue>(
   }
 }
 
-/** C3–C6, C14: each setting read once for one decision. */
-const settingsSnapshot = (settings: Settings, thread: ThreadId): CallInputs['settings'] => ({
-  goalDefaults: settings.goalDefaults(),
-  autonomy: settings.autonomy(),
-  permissionMode: settings.permissionMode(thread),
-  maxBackground: settings.maxBackground()
-})
-
 /** Design §7.1 point 1: the host facts one decision needs, gathered before its commit. */
 export function gatherInputs(
   context: Context,
   thread: ThreadId,
   extra: Pick<CallInputs, 'models' | 'verdict' | 'args'> = {}
 ): CallInputs {
-  return { now: context.ports.clock.now(), settings: settingsSnapshot(context.host.settings, thread), ...extra }
+  const { goalDefaults, autonomy, maxBackground } = context.host.settings
+  const permissionMode = context.host.forThread(thread).permissionMode()
+  return {
+    now: context.ports.clock.now(),
+    settings: { goalDefaults, autonomy, maxBackground, permissionMode },
+    ...extra
+  }
 }
 
 /** Publish presentation snapshots from committed facts. */
@@ -116,7 +114,7 @@ export async function emitViews(
   includeEmptyGoal = true
 ): Promise<void> {
   const facts = await context.ports.ledger.read(thread)
-  const { observation } = context.host
+  const { observation } = context.host.forThread(thread)
   if (includeSubagents) observation.emit({ type: 'subagents', thread, views: subagentViews(facts) })
   if (facts.lineage.kind === 'subagent') return
   const status = projectGoalStatus(facts)

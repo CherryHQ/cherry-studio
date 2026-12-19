@@ -5,9 +5,8 @@ Tests run the harness contract against both an in-memory fake
 and Pi Durable. The original [Agent Note](../../.agents/notes/proposed/architecture/2026-10-18-agent-behavior-package.md)
 records the design history. This README describes the current contract.
 
-When a committed child's native session fails to open, the adapter reports `onChildOpenFailed` before
-starting that commit's jobs. Behavior records the first run as failed through the normal run-end decision,
-freeing background capacity and allowing the idle driver to continue. Successful siblings retain their work.
+Pi Durable configures a child in the spawn transaction. A configuration failure rolls back the child,
+the parent's run record and the provider mapping together.
 
 ## What this package is
 
@@ -25,25 +24,24 @@ one job:
 | ---------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `core/`          | Facts, host facts, entry codecs, `Step` / `TxOp` / `Effect`, key derivation, `sha256Hex`, and the rule topics `goal/`, `subagents/`, `approval/`, `interaction/`, `context/`, `driver/` | Synchronous and pure: imports no other layer, has no `async`, `await`, `Promise` or `yield`, and touches no clock, randomness, process, `fetch` or timers.     |
 | `ports/`         | The harness ports (`harness.ts`) and the host ports (`host.ts`)                                                                                                                         | Interfaces and TSDoc only; imports core types only.                                                                                                            |
-| `orchestration/` | `install`: the tools, jobs, tool gate, lifecycle handlers and host entries                                                                                                              | Runs the rules over the ports: one decision per `Ledger.transact`, then the step's effects in order; no module or instance state, no timers, no `new Promise`. |
+| `orchestration/` | `createBehavior`: the tools, jobs, tool gate, lifecycle handlers and host entries                                                                                                              | Runs the rules over the ports: one decision per `Ledger.transact`, then the step's effects in order; no module or instance state, no timers, no `new Promise`. |
 | `fake/`          | `createFakeHarness`, `createScriptedHost`                                                                                                                                               | The in-memory second implementation of the ports.                                                                                                              |
 | `contract/`      | `harnessContract` and the `ContractHarness` an adapter implements                                                                                                                       | The cases every harness must pass.                                                                                                                             |
 
 The rule functions live in `core/`: each topic folder maps facts to a `Step` or a plain result, synchronously and
 without I/O ([The rule core](#the-rule-core)). `orchestration/` runs them over the ports,
-and `install` wires them into a harness ([Installing the package](#installing-the-package)). Pi Durable uses these
+and `createBehavior(host)` returns the handlers ([Installing the package](#installing-the-package)). Pi Durable uses these
 rules in production. The fake exercises the same ports in tests. The root entry exposes the types and functions
-used by adapters and the host. For example,
+used by the Pi Durable adapter. For example,
 `subagentResults(history, active, notification?)` derives pending results and current notification origins
 from run records and native triggering calls, including continuations. Only confirmed empty pending results
 prove drainage; missing provenance stays unknown. A host-initiated continuation retains native work without
-assigning its result to the original model call. `DEFAULT_MAX_BACKGROUND` is
-the default of the host's `Settings.maxBackground()`, and `FORK_PLACEHOLDER_RESULT` and `INTERRUPTED_CALL_RESULT` are
+assigning its result to the original model call. `FORK_PLACEHOLDER_RESULT` and `INTERRUPTED_CALL_RESULT` are
 the texts of the results an adapter gives a child's open tool calls ([Applying a step](#applying-a-step)).
 
 The package has two exports. `"."` is the production entry: everything an adapter needs at runtime comes from
 `@cherrystudio/agent-behavior`. `"./testing"` holds only the fake and the contract cases (`createFakeHarness`,
-`createScriptedHost`, `harnessContract` and their types), so production code never loads them; only tests import it.
+`createScriptedHost`, `harnessContract`, their fixtures and types), so production code never loads them; only tests import it.
 A deep import such as `@cherrystudio/agent-behavior/core/facts` is a lint error (`barrel/closed`). An adapter depends on the package as
 `workspace:*` and resolves it through its built `dist/`, so build it before the adapter's tests import it:
 `pnpm --filter @cherrystudio/agent-behavior build`.
@@ -57,8 +55,8 @@ A replay can reuse an answer only after the host checks the call again.
 
 ## Ports
 
-The ports are the whole surface between the package and a harness or the host. Harness ports are `HarnessPorts` in
-`src/ports/harness.ts`; host ports are `HostPorts` in `src/ports/host.ts`.
+Pi Durable consumes `BehaviorHandlers` and binds `BoundPorts` to each call. Only the test harnesses use
+`HarnessPorts` to register individual probes. The host supplies `HostPorts` from `src/ports/host.ts`.
 
 Each port's TSDoc is its specification: the intent, one `@harness` section each for `durable` and
 `fake` saying how that implementation realises it, and `@keys` and `@waits` where the port has keys or waits. This
@@ -79,17 +77,14 @@ are named as a verb and an object and carry no harness noun (hook, commit, sessi
 | H8  | `Tools`         | `register`                         | Put the package's model-only tools on the harness.                                                        |
 | H9  | `ToolGate`      | `register`                         | Before a call runs, allow it, block it or change its arguments; after it ran, replace its result.         |
 | H11 | `RequestMeter`  | `register`                         | Meter every model request with its conversation's lineage; refuse a child's next one once its run reached the cap. |
-| H12 | `Lifecycle`     | `register`                         | Handle conversation open, child open failure and completed compaction. |
+| H12 | `Lifecycle`     | `register`                         | Handle conversation open and completed compaction. |
 
 The outbound ports (`ledger`, `turns`, `helpers`, `waits`, `memory`, `clock`) are bound per call. A tool call, a job
 run and a lifecycle callback each receive their own `BoundPorts`, and once that call returns its asynchronous methods
 reject, so hold no reference past it. The tool gate's `before` handler receives `GatePorts` with `memory` and `readPlan`.
 
-The other five ports (`jobs`, `tools`, `toolGate`, `requestMeter`, `lifecycle`) are inbound: each has
-only `register`, called at install (in the contract, by the `install` callback, at open and again after every
-restart). The harness calls the registered handlers when it has something to decide. The Agent Note lists `Jobs` with
-the outbound ports because jobs are created by the `ensure-job` operation of `Ledger.transact`, but the port itself
-only says what a job kind runs.
+The contract fixtures register tools, jobs, a tool gate, a request meter and lifecycle callbacks at open and
+after restart. A case can provide just the handlers it exercises. Production receives the complete set directly.
 
 `PortMethod` names every harness method as `port.method`; the contract must cover each one.
 
@@ -99,7 +94,8 @@ What a child's run is and how a steer joins one (H3), what `onOpen` may do on re
 ### Host ports (P1 to P8)
 
 The host (Cherry) implements these, and `createScriptedHost` does for tests. `Approvals.authorize` uses `call.signal`.
-`Questions.ask` and `Verifier.verify` take `(request, signal)`. `Settings` and `Observation.emit` are synchronous.
+`Questions.ask` and `Verifier.verify` take `(request, signal)`. `HostPorts.forThread(thread)` resolves the current root's
+`ThreadHost`, including its live permission mode. The output store and static settings belong to the backend.
 
 | #   | Port          | Methods                                                                                         | Intent                                                                                    |
 | --- | ------------- | ----------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------- |
@@ -109,7 +105,7 @@ The host (Cherry) implements these, and `createScriptedHost` does for tests. `Ap
 | P4  | `Verifier`    | `verify`                                                                                        | Judge whether a goal is met.                                                              |
 | P5  | `OutputStore` | `save`                                                                                          | Store an oversized output and return a path the model's read tool can open.               |
 | P7  | `Observation` | `emit`                                                                                          | Tell the host what happened, for display only; results never reach a parent through here. |
-| P8  | `Settings`    | `goalDefaults`, `autonomy`, `permissionMode`, `maxBackground`, `offloadThreshold` | Read behavior settings and output thresholds when needed.                                                          |
+| P8  | `ThreadHost` | `permissionMode` | Read the owning root's current permission mode. |
 
 ## Keys
 
@@ -272,17 +268,15 @@ Beyond [History projection](#history-projection):
 
 ## Installing the package
 
-`install(harness, host)` registers everything the package runs on a harness and returns the `Installation` the host
-keeps. The adapter calls it with its `HarnessPorts` and the host's `HostPorts` when it opens, and again after every
-restart, since registrations do not survive one. Nothing it returns holds state, so the entries of any installation
-serve any call.
+`createBehavior(host)` returns tools, jobs, gate, meter, lifecycle callbacks and host entries.
+Pi Durable binds them to native extension hooks before recovery begins.
 
-| Registered on   | What runs                                                                                                                                                                                                                                                                                                                                                                                                                                  |
+| Handler         | What runs                                                                                                                                                                                                                                                                                                                                                                                                                                  |
 | --------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `tools`         | The nine tools below.                                                                                                                                                                                                                                                                                                                                                                                                                      |
-| `toolGate`      | `before`: the repeated-call block (D8), then approvals and the plan gate (D34, D35, D37). The host authorizes the call through `Approvals.authorize` and memoizes any answer under `cherry.approval:<callKey>`. `call.signal` aborts when the call's turn stops: the ask is withdrawn, nothing is memoized (a rerun asks again) and the call is blocked with the text of `ASK_WITHDRAWN`. `after`: offload (D31).                                           |
+| `gate`          | `before`: the repeated-call block (D8), then approvals and the plan gate (D34, D35, D37). The host authorizes the call through `Approvals.authorize` and memoizes any answer under `cherry.approval:<callKey>`. `call.signal` aborts when the call's turn stops: the ask is withdrawn, nothing is memoized (a rerun asks again) and the call is blocked with the text of `ASK_WITHDRAWN`. `after`: offload (D31).                                           |
 | `jobs`          | `idle-driver`: wait until idle, decide (D38), run the step; a goal round `Turns` took is admitted or withdrawn, and one withdrawn after it began gets a stop record and is stopped by the entry it began with (H2). A start `Turns` refused as `busy` goes back to waiting; a `started` or `queued` one waits with `Waits.untilDone` until its input has run; `done` ends the job. `subagent-report`: unless the run's end is already recorded, send it its input (stopping the run at once if a stop came first), await its end, record it. |
-| `requestMeter`  | Refuses a child's next model request once its run reached the request cap (D24); a root conversation has none.                                                                                                                                                                                                                                                                                                                             |
+| `meter`         | Refuses a child's next model request once its run reached the request cap (D24); a root conversation has none.                                                                                                                                                                                                                                                                                                                             |
 | `lifecycle`     | `onOpen`: `decideOnOpen`, then the subagent views again on reopen. `onCompacted`: ensures the idle driver, which exits at once, leaving one `idle-driver-exit` record, when there is no status to write. |
 
 | Tool                                     | `replay` | `executionMode` | `availability` |
@@ -320,7 +314,7 @@ With no selection it lists recent entries; `scope: 'all'` is the same as `'linea
 Each schema carries the constraints today's tools have. The rules check the arguments again themselves, so a harness
 that does not validate against the schema loses nothing.
 
-`Installation.entries` is what the host calls. Each entry takes the ports of one host call (the adapter's `withCall`)
+The adapter calls `entries` for host requests. Each entry takes the ports of one host call (the adapter's `withCall`)
 and, where it takes one, the host's key for the request, which makes a repeated call harmless. Those ports must read,
 transact and stop on any conversation, not only the one the call was opened on: `stopSubagent` reads the child, then
 commits on its parent and stops the child or the parent's turn (on Durable, the handle commits through the
@@ -351,14 +345,12 @@ The host must also:
 - Keep the original thread, call key and nesting throughout authorization. Use the supplied `remember`
   callback for a person's answer and read current restrictions before acting on it.
 - Answer `Models.current(thread)` with both keys non-empty and whether the conversation's model can call tools.
-- Keep `Settings` cheap to read: every decision reads each setting once.
+- Supply goal defaults, autonomy, background capacity and the output threshold as backend settings.
 - Apply the root conversation's current interaction state, permission mode and tool restrictions to child calls.
-- Recompute the views with the exported `subagentViews` when a child's approval state changes (an ask starts or is
-  answered): the package emits views only after its own steps, and no step of the parent sees that change.
 
 Beyond [What the adapters provide](#what-the-adapters-provide), each adapter must:
 
-- Call `install` at open and after every restart, and forward every child thread's `interrupt()` to
+- Bind the handlers before recovery and forward every child thread's `interrupt()` to
   `entries.stopSubagent`.
 - Use the runtime's native compaction. Meter every native summary request, capture its goal and run owner, and
   persist reported usage once so replay, restart and child attribution do not duplicate or lose it.

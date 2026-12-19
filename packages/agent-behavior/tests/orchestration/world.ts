@@ -1,15 +1,14 @@
 import type { ThreadId } from '@cherrystudio/agent-runtime'
 
-import type { ScriptedReply } from '../../src/contract/harness'
+import { registerHandlers, type ScriptedReply } from '../../src/contract/harness'
 import type { JobKind } from '../../src/core/decisions'
 import type { ConversationFacts, HistoryEntry, MarkerFact, PolicyRecord } from '../../src/core/facts'
 import type { HostSettingsSnapshot } from '../../src/core/hostFacts'
 import { createFakeHarness, type FakeHarness } from '../../src/fake/fakeHarness'
 import { createScriptedHost, type ScriptedHost, type ScriptedHostOptions } from '../../src/fake/scriptedHost'
 import type { Entries } from '../../src/orchestration/entries'
-import { install } from '../../src/orchestration/install'
+import { createBehavior } from '../../src/orchestration/install'
 import type { BoundPorts, HarnessPorts, ToolDefinition } from '../../src/ports/harness'
-import type { HostPorts } from '../../src/ports/host'
 
 export const SETTINGS: HostSettingsSnapshot = {
   goalDefaults: { maxGoalRounds: 8, maxGoalRoundsCeiling: 50, blockedAfter: 3 },
@@ -29,7 +28,7 @@ export type WorldOptions = {
   /** Wraps the ports a host entry receives. */
   readonly wrapCall?: (ports: BoundPorts) => BoundPorts
   /** Replaces host ports the package gets, keeping the scripted host's controls. */
-  readonly patchHost?: (host: ScriptedHost) => HostPorts
+  readonly patchHost?: (host: ScriptedHost) => ScriptedHost
 }
 export type World = {
   readonly fake: FakeHarness
@@ -66,12 +65,12 @@ export function world(options: WorldOptions = {}): World {
     settings: { ...SETTINGS, ...options.settings },
     ...options.host
   })
-  let entries: Entries | undefined
+  const behavior = createBehavior(options.patchHost?.(host) ?? host)
   const fake = createFakeHarness({
     scripts: options.scripts,
     install: (ports) => {
       const wrapped = capCommits(options.wrap ? options.wrap(ports) : ports)
-      entries = install(wrapped, options.patchHost?.(host) ?? host).entries
+      registerHandlers(wrapped, behavior)
       options.extra?.(ports)
     }
   })
@@ -79,7 +78,7 @@ export function world(options: WorldOptions = {}): World {
     fake,
     host,
     enter: (thread, use) =>
-      fake.withCall(thread, (ports) => use(entries!, options.wrapCall ? options.wrapCall(ports) : ports)),
+      fake.withCall(thread, (ports) => use(behavior.entries, options.wrapCall ? options.wrapCall(ports) : ports)),
     read: (thread) => fake.withCall(thread, (ports) => ports.ledger.read(thread))
   }
 }

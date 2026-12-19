@@ -283,6 +283,8 @@ describe('Durable behavior providerThread cache', () => {
         options as never
       )) as typeof native.commit
 
+    const readParent = () => h.harness.withCall(parent, (ports) => ports.ledger.read(parent))
+    const before = await readParent()
     failChildConfig = true
     await expect(
       h.harness.withCall(parent, (ports) =>
@@ -297,6 +299,7 @@ describe('Durable behavior providerThread cache', () => {
       )
     ).rejects.toThrow('configure child failed')
 
+    expect(await readParent()).toEqual(before)
     expect(stagedChildSessionId).toBeTruthy()
     await expect(h.behavior().providerThread(stagedChildSessionId!)).rejects.toThrow('Unknown Durable provider session')
   })

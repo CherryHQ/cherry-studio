@@ -7,7 +7,7 @@ import type {
   SubagentModelCandidate,
   VerifierVerdict
 } from '../core/hostFacts'
-import type { HostPorts, OutputFile } from '../ports/host'
+import type { HostPorts, OutputFile, ThreadHost } from '../ports/host'
 
 export type ScriptedHostOptions = {
   readonly settings: HostSettingsSnapshot
@@ -16,7 +16,7 @@ export type ScriptedHostOptions = {
   readonly modelKeys?: Pick<ModelFacts, 'parentModelKey' | 'defaultChildModelKey'>
   readonly approval?: (tool: string, planning: boolean) => 'ask' | 'allow' | { block: string }
 }
-export interface ScriptedHost extends HostPorts {
+export interface ScriptedHost extends HostPorts, ThreadHost {
   answerApproval(answer: Exclude<ApprovalAnswer, { kind: 'recheck' }>): void
   answerQuestion(answer: QuestionAnswer): void
   giveVerdict(verdict: VerifierVerdict): void
@@ -110,12 +110,12 @@ export function createScriptedHost(options: ScriptedHostOptions): ScriptedHost {
       }
     },
     observation: { emit: (event) => void emitted.push(event) },
-    settings: {
-      goalDefaults: () => settings.goalDefaults,
-      autonomy: () => settings.autonomy,
-      permissionMode: () => settings.permissionMode,
-      maxBackground: () => settings.maxBackground,
-      offloadThreshold: () => settings.offloadThreshold
+    forThread() {
+      return this
+    },
+    permissionMode: () => settings.permissionMode,
+    get settings() {
+      return settings
     },
     answerApproval: (answer) => approvalAnswers.give(answer),
     answerQuestion: (answer) => questionAnswers.give(answer),

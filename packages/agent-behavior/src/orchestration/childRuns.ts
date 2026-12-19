@@ -15,7 +15,7 @@ export const SUBAGENT_TOOL_NAME = 'subagent'
 
 /** D22: a report or partial output over the threshold goes to the output store; the run record keeps the marker. */
 async function shortened(host: HostPorts, call: CallKey, report: RunReport): Promise<RunReport> {
-  const threshold = host.settings.offloadThreshold()
+  const threshold = host.settings.offloadThreshold
   const shorten = async (text: string | undefined) =>
     text === undefined || !exceedsThreshold(text, threshold)
       ? text

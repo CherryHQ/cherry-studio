@@ -220,7 +220,7 @@ export interface Tools {
 
 export type GateVerdict = { readonly block?: string; readonly args?: JsonValue }
 /** Read the current plan on each review, even when a call has been waiting for consent. */
-export type GatePorts = Pick<HarnessPorts, 'memory'> & { readPlan(): Promise<boolean> }
+export type GatePorts = Pick<BoundPorts, 'memory'> & { readPlan(): Promise<boolean> }
 export interface GateHandlers {
   /**
    * Block the call (the reason becomes its error result) or rewrite its arguments. `call.signal` aborts when the call's
@@ -278,8 +278,6 @@ export interface RequestMeter {
 
 export interface LifecycleHandlers {
   onOpen(thread: ThreadId, open: { readonly reopened: boolean }, ports: BoundPorts): Promise<void>
-  /** A committed child's native session failed to open; runs before that commit's jobs start. */
-  onChildOpenFailed?(parent: ThreadId, child: ThreadId, error: string, ports: BoundPorts): Promise<void>
   onCompacted(thread: ThreadId, ports: BoundPorts): Promise<void>
 }
 /**
@@ -310,23 +308,34 @@ export interface Lifecycle {
   register(handlers: LifecycleHandlers): void
 }
 
-/** The harness side (design §6.1–6.2), bound to the installation; each call gets its own `BoundPorts`. */
+/* Only contract fixtures register partial behavior. Native runtimes consume handlers directly. */
 export interface HarnessPorts {
-  readonly ledger: Ledger
-  readonly turns: Turns
-  readonly helpers: Helpers
   readonly jobs: Jobs
-  readonly waits: Waits
-  readonly memory: Memory
-  readonly clock: Clock
   readonly tools: Tools
   readonly toolGate: ToolGate
   readonly requestMeter: RequestMeter
   readonly lifecycle: Lifecycle
 }
-/** Outbound ports bound to one tool call, job run or lifecycle callback; they reject once it returns. */
-export type BoundPorts = Pick<HarnessPorts, 'ledger' | 'turns' | 'helpers' | 'waits' | 'memory' | 'clock'>
+
+export interface BehaviorHandlers {
+  readonly tools: readonly ToolDefinition[]
+  readonly jobs: ReadonlyMap<JobKind, JobHandler>
+  readonly gate?: GateHandlers
+  readonly meter?: RequestMeterHandler
+  readonly lifecycle?: LifecycleHandlers
+}
+
+/** Outbound ports are valid only during the tool, job or lifecycle callback that received them. */
+export interface BoundPorts {
+  readonly ledger: Ledger
+  readonly turns: Turns
+  readonly helpers: Helpers
+  readonly waits: Waits
+  readonly memory: Memory
+  readonly clock: Clock
+}
+type TestPorts = BoundPorts & HarnessPorts
 /** Every harness port method as `port.method`; the contract must cover each one (guardrail 5). */
 export type PortMethod = {
-  [P in keyof HarnessPorts]: `${P}.${Extract<keyof HarnessPorts[P], string>}`
-}[keyof HarnessPorts]
+  [P in keyof TestPorts]: `${P}.${Extract<keyof TestPorts[P], string>}`
+}[keyof TestPorts]

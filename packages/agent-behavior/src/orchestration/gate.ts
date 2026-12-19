@@ -11,9 +11,9 @@ export function gateHandlers(host: HostPorts): GateHandlers {
       const repeated = repeatBlock(call, facts)
       if (repeated !== undefined) return { block: repeated }
       try {
-        const answer = await host.approvals.authorize(call, ports.readPlan, (ask) =>
-          ports.memory.remember(keys.approvalMemo(call.key), ask)
-        )
+        const answer = await host
+          .forThread(call.thread)
+          .approvals.authorize(call, ports.readPlan, (ask) => ports.memory.remember(keys.approvalMemo(call.key), ask))
         if (call.signal.aborted) return { block: ASK_WITHDRAWN }
         return answer.kind === 'block' ? { block: answer.reason } : answerVerdict(answer)
       } catch (error) {
@@ -22,7 +22,7 @@ export function gateHandlers(host: HostPorts): GateHandlers {
       }
     },
     async after(call, result) {
-      const name = offloadPlan(call, result, host.settings.offloadThreshold())
+      const name = offloadPlan(call, result, host.settings.offloadThreshold)
       if (name === undefined) return undefined
       const text = await storedMarker(host, { name, content: result.text, key: call.key, tool: call.tool })
       return { ...result, text }

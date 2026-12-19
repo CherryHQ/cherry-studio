@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import * as z from 'zod'
 
 import { application } from '@application'
-import { callKeyOf, install, type GateHandlers } from '@cherrystudio/agent-behavior'
+import { callKeyOf, createBehavior } from '@cherrystudio/agent-behavior'
 import { createFakeHarness, createScriptedHost } from '@cherrystudio/agent-behavior/testing'
 import { agentTable } from '@data/db/schemas/agent'
 import { agentMcpServerTable } from '@data/db/schemas/assistantRelations'
@@ -112,7 +112,6 @@ describe('remote skills MCP tools', () => {
   }
 
   async function piRead(mode: AgentPermissionMode, toolName: string) {
-    let gate!: GateHandlers
     let prompts = 0
     const host = createScriptedHost({
       settings: {
@@ -146,21 +145,8 @@ describe('remote skills MCP tools', () => {
         toolApprovalRegistry.dispatch(event.request.approvalId, { approved: true })
       }
     })
-    const harness = createFakeHarness({
-      install: (ports) =>
-        install(
-          {
-            ...ports,
-            lifecycle: { register: () => {} },
-            toolGate: {
-              register: (handlers) => {
-                gate = handlers
-              }
-            }
-          },
-          { ...host, ...interactions }
-        )
-    })
+    const harness = createFakeHarness()
+    const { gate } = createBehavior({ ...host, ...interactions })
     const thread = await harness.createThread()
     const result = await harness.withCall(thread, (ports) =>
       gate.before(

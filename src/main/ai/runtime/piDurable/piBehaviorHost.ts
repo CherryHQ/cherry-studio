@@ -1,11 +1,10 @@
 import { randomUUID } from 'node:crypto'
-import { writeFile } from 'node:fs/promises'
 
 import * as z from 'zod'
 
 import { application } from '@application'
-import type { CallRef, HostPorts, BehaviorEvent } from '@cherrystudio/agent-behavior'
 import type { JsonValue, ThreadId, Thread } from '@cherrystudio/agent-runtime'
+import type { CallRef, DurableThreadHost, BehaviorEvent } from '@cherrystudio/agent-runtime-pi-durable'
 import { modelService } from '@data/services/ModelService'
 import { providerService } from '@data/services/ProviderService'
 import { toolApprovalRegistry, type DispatchDecision } from '@main/ai/toolApproval/ToolApprovalRegistry'
@@ -46,17 +45,16 @@ const verdictSchema = z.object({ verdict: z.enum(['met', 'not_met', 'impossible'
 const approvalId = () => `behavior:${randomUUID()}`
 
 /** Desktop services for one root's behavior tree; no tool loop or policy decisions live here. */
-export async function createPiBehaviorHost(options: HostOptions): Promise<{
-  host: HostPorts
+export function createPiBehaviorHost(options: HostOptions): {
+  host: DurableThreadHost
   configureChild(child: { thread: Thread; modelKey: string }): Promise<Binding>
-}> {
-  const { DEFAULT_MAX_BACKGROUND } = await import('@cherrystudio/agent-behavior')
+} {
   const { input, approval, binding } = options
   const rootKey = options.rootModelKey ?? `${binding.model.provider}/${binding.model.id}`
   const models = new Map<string, Model>([[rootKey, options.model]])
   const bindings = new Map<string, Binding>([[rootKey, binding]])
   const threads = new Map<ThreadId, string>([[options.root(), rootKey]])
-  const host: HostPorts = {
+  const host: DurableThreadHost = {
     ...createPiInteractionPorts(options),
     models: {
       async find(query) {
@@ -118,21 +116,8 @@ export async function createPiBehaviorHost(options: HostOptions): Promise<{
         return verdictSchema.parse(JSON.parse(json))
       }
     },
-    outputStore: {
-      async save(file) {
-        const path = application.getPath('feature.agents.outputs', file.name)
-        await writeFile(path, file.content, 'utf8')
-        return path
-      }
-    },
     observation: { emit: options.observe },
-    settings: {
-      goalDefaults: () => ({ maxGoalRounds: 100, maxGoalRoundsCeiling: 1000, blockedAfter: 3 }),
-      autonomy: () => 'auto',
-      permissionMode: () => approval.getPermissionMode() ?? 'default',
-      maxBackground: () => DEFAULT_MAX_BACKGROUND,
-      offloadThreshold: () => 20_000
-    }
+    permissionMode: () => approval.getPermissionMode() ?? 'default'
   }
   return {
     host,
@@ -161,7 +146,7 @@ export async function createPiBehaviorHost(options: HostOptions): Promise<{
 
 export function createPiInteractionPorts(
   options: Pick<HostOptions, 'input' | 'root' | 'approval' | 'emit' | 'toolCallIdentity' | 'contextId'>
-): Pick<HostPorts, 'approvals' | 'questions'> {
+): Pick<DurableThreadHost, 'approvals' | 'questions'> {
   const { input, approval } = options
   async function ask(
     call: CallRef,

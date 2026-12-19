@@ -4101,10 +4101,10 @@ describe('desktop Pi Durable connection', () => {
     try {
       connection = await finishedChild(reply)
       const [child] = await connection['childResources']()
-      const facts = child.handle.durable.facts.bind(child.handle.durable)
-      vi.spyOn(child.handle.durable, 'facts').mockImplementation(async () => {
-        const result = await facts()
-        return result.live.idle && result.live.runEnd ? terminal.wait(result) : result
+      const runState = child.handle.durable.runState.bind(child.handle.durable)
+      vi.spyOn(child.handle.durable, 'runState').mockImplementation(async () => {
+        const state = await runState()
+        return state === 'running' || state === 'idle' ? state : terminal.wait(state)
       })
       const owner = connection['access']!.owner
       const acknowledgeChild = owner.acknowledgeChild.bind(owner)

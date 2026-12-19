@@ -203,10 +203,11 @@ of polling retained inputs or deriving completion from idle activity.
 
 ## Shared behavior
 
-The optional `behavior` factory option installs `agent-behavior` with Cherry's
-`HostPorts` and a `configureChild({ thread, parent, modelKey, fork })` callback. Native tools, transactional
-records, hooks, memo, jobs and waits implement the harness ports. Product rules remain
-in `agent-behavior`; this adapter contains no second subagent or goal policy engine.
+The optional `behavior` configuration supplies backend settings, output storage, a thread-to-host resolver and
+`configureChild({ thread, parent, modelKey, fork })`. Pi Durable binds the handlers from `createBehavior` to native
+tools, jobs and hooks before recovery. Only the contract tests register individual handlers.
+Desktop connections read `hasGoal()` and `runState()` through the thread handle. The full history and ledger
+stay inside the adapter.
 
 Managed child input calls the shared `messageSubagent` entry, so background continuation
 keeps the native child identity and creates the shared result job. Root `/goal` input

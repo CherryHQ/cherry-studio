@@ -95,7 +95,9 @@ async function askUser(context: Context, call: ToolCall): Promise<ToolOutcome> {
   const { questions } = decision
   const answer = await context.ports.memory
     .remember(keys.askMemo(call.key), () =>
-      context.host.questions.ask({ call: { thread: call.thread, key: call.key }, questions }, call.signal)
+      context.host
+        .forThread(call.thread)
+        .questions.ask({ call: { thread: call.thread, key: call.key }, questions }, call.signal)
     )
     .catch((error: unknown) => {
       if (call.signal.aborted) return undefined

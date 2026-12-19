@@ -34,14 +34,10 @@ import {
   goalForRequest,
   createLegacyIntentFilter,
   type BoundPorts,
-  type HarnessPorts,
-  type JobHandler,
-  type JobKind,
+  type BehaviorHandlers,
   type JobSpec,
   type Key,
-  type LifecycleHandlers,
   type SubagentOrigin,
-  type ToolDefinition,
   FORK_PLACEHOLDER_RESULT,
   INTERRUPTED_CALL_RESULT
 } from '@cherrystudio/agent-behavior'
@@ -55,7 +51,7 @@ export interface PiDurableBehaviorOptions {
   /** Shared with the runtime that owns the storage. */
   readonly folds: DurableFolds
   readonly onError?: (error: unknown) => void
-  readonly install: (ports: HarnessPorts) => void
+  readonly handlers: BehaviorHandlers
   readonly owns?: (thread: ThreadId) => boolean
   readonly configureRoot?: (thread: ThreadId) => AgentChange | Promise<AgentChange>
   readonly configureChild: (
@@ -77,11 +73,7 @@ export function createPiDurableBehavior(options: PiDurableBehaviorOptions) {
   let harness: Harness
   let closed = false
   let recovering = true
-  let lifecycle: LifecycleHandlers | undefined
-  let meter: Parameters<HarnessPorts['requestMeter']['register']>[0] | undefined
-  let gate: Parameters<HarnessPorts['toolGate']['register']>[0] | undefined
-  const tools: ToolDefinition[] = []
-  const jobs = new Map<JobKind, JobHandler>()
+  const { tools, jobs, lifecycle, meter, gate } = options.handlers
   const context = BACKGROUND_CONTEXT
   const meterDoc = defineDoc({
     kind: 'cherry.request-meter',
@@ -693,37 +685,6 @@ export function createPiDurableBehavior(options: PiDurableBehaviorOptions) {
       clock: { now: () => Date.now() }
     }
   }
-  options.install({
-    ...bound({
-      ended: false,
-      context,
-      commit: (run) => harness.commit(run, context),
-      memo: async () => {
-        throw new Error('Memory requires a call')
-      }
-    }),
-    tools: { register: (tool) => tools.push(tool) },
-    jobs: {
-      register: (kind, handler) => {
-        jobs.set(kind, handler)
-      }
-    },
-    lifecycle: {
-      register: (handlers) => {
-        lifecycle = handlers
-      }
-    },
-    toolGate: {
-      register: (handlers) => {
-        gate = handlers
-      }
-    },
-    requestMeter: {
-      register(handler) {
-        meter = handler
-      }
-    }
-  })
   const extension: Extension = defineExtension({
     name: 'cherry.behavior',
     tasks: [jobTask, backgroundOwner],

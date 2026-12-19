@@ -1,7 +1,15 @@
 import type { JsonValue, ThreadId } from '@cherrystudio/agent-runtime'
 
+import type { JobKind } from '../core/decisions'
 import type { UsageFact } from '../core/facts'
-import type { BoundPorts, HarnessPorts, PortMethod } from '../ports/harness'
+import type {
+  BehaviorHandlers,
+  BoundPorts,
+  HarnessPorts,
+  JobHandler,
+  PortMethod,
+  ToolDefinition
+} from '../ports/harness'
 
 export type ScriptedToolCall = { readonly name: string; readonly args: JsonValue }
 /** One model reply: text with optional tool calls and usage, or a failed request. */
@@ -41,4 +49,42 @@ export interface ContractCase {
   readonly name: string
   readonly covers: readonly PortMethod[]
   run(open: OpenContractHarness): Promise<void>
+}
+
+/** A contract case can supply just the callbacks it exercises, on either harness. */
+export function testHandlers(install?: (ports: HarnessPorts) => void): BehaviorHandlers {
+  const jobs = new Map<JobKind, JobHandler>()
+  const tools: ToolDefinition[] = []
+  let gate: BehaviorHandlers['gate']
+  let meter: BehaviorHandlers['meter']
+  let lifecycle: BehaviorHandlers['lifecycle']
+  install?.({
+    jobs: { register: (kind, handler) => jobs.set(kind, handler) },
+    tools: { register: (tool) => tools.push(tool) },
+    toolGate: {
+      register: (handler) => {
+        gate = handler
+      }
+    },
+    requestMeter: {
+      register: (handler) => {
+        meter = handler
+      }
+    },
+    lifecycle: {
+      register: (handler) => {
+        lifecycle = handler
+      }
+    }
+  })
+  return { jobs, tools, gate, meter, lifecycle }
+}
+
+/** Let scripted scenarios decorate a complete set of handlers with test probes. */
+export function registerHandlers(harness: HarnessPorts, behavior: Required<BehaviorHandlers>) {
+  for (const tool of behavior.tools) harness.tools.register(tool)
+  for (const [kind, handler] of behavior.jobs) harness.jobs.register(kind, handler)
+  harness.toolGate.register(behavior.gate)
+  harness.requestMeter.register(behavior.meter)
+  harness.lifecycle.register(behavior.lifecycle)
 }

@@ -37,7 +37,7 @@ const PACKAGE_BANS: readonly (readonly [string, string, string])[] = [
 ]
 
 describe('agent-behavior boundary guards', () => {
-  it.each(['runtime/claudeCode', 'tools/adapters/aiSdk', 'toolApproval', 'mcp'])(
+  it.each(['runtime/piDurable', 'runtime/claudeCode', 'tools/adapters/aiSdk', 'toolApproval', 'mcp'])(
     'keeps %s independent of Pi behavior',
     (path) => {
       expect(
@@ -46,11 +46,20 @@ describe('agent-behavior boundary guards', () => {
     }
   )
 
-  it('allows the Pi host to implement the behavior contract', () => {
+  it('rejects the former lazy behavior import in the desktop Pi host', () => {
     expect(
       guardHits(
         'src/main/ai/runtime/piDurable/probe.ts',
-        "import type { HostPorts } from '@cherrystudio/agent-behavior'\nexport type Host = HostPorts"
+        "export const load = () => import('@cherrystudio/agent-behavior')"
+      )
+    ).toContain(IMPORTS)
+  })
+
+  it('allows the Pi host to consume the adapter contract', () => {
+    expect(
+      guardHits(
+        'src/main/ai/runtime/piDurable/probe.ts',
+        "import type { DurableThreadHost } from '@cherrystudio/agent-runtime-pi-durable'\nexport type Host = DurableThreadHost"
       )
     ).not.toContain(IMPORTS)
   })
@@ -63,7 +72,7 @@ describe('agent-behavior boundary guards', () => {
   })
 
   // Catches a guard that silently stops firing (flat-config last-wins override, a glob typo), letting harness, host
-  // or environment code into a package that must run unchanged on coding-agent, Durable and the fake.
+  // or environment code into a package that must run unchanged on Durable and the fake.
   it.each([
     [
       'adapter deep import',

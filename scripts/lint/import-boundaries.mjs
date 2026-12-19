@@ -352,8 +352,14 @@ const baseMainImportPatterns = [
   BAN_DRIZZLE_MIGRATOR,
   BAN_PLUGIN_MAIN_CONTRACTS
 ]
-const mainImportPatterns = [...baseMainImportPatterns, ...BAN_CONCRETE_PLUGINS_IN_MAIN]
+const BAN_AGENT_BEHAVIOR = {
+  regex: '(?:^|/)agent-behavior(?:/|$)',
+  message: 'Main consumes Pi behavior through @cherrystudio/agent-runtime-pi-durable.'
+}
+const mainTestImportPatterns = [...baseMainImportPatterns, ...BAN_CONCRETE_PLUGINS_IN_MAIN]
+const mainImportPatterns = [...mainTestImportPatterns, BAN_AGENT_BEHAVIOR]
 const utilityImportPatterns = [
+  BAN_AGENT_BEHAVIOR,
   BAN_WEB_SEARCH_INTERNALS,
   BAN_CLASSIC_TYPESCRIPT,
   BAN_RENDERER_FROM_MAIN,
@@ -378,11 +384,6 @@ const FILE_PREVIEW_HOST_IMPORTS = [
   '**/src/shared/**',
   '**/src/main/**'
 ]
-
-const piBehaviorBoundary = {
-  regex: '(?:^|/)agent-behavior(?:/|$)',
-  message: 'Only the Pi Durable adapter uses agent-behavior. Tool approval belongs to Main.'
-}
 
 // Pi Durable and the fake share the harness contract.
 const AGENT_BEHAVIOR_PORTABLE =
@@ -1023,18 +1024,7 @@ export const overrides = [
       'no-restricted-imports': [
         'error',
         {
-          patterns: [
-            ...mainImportPatterns,
-            {
-              group: ['@agentclientprotocol/sdk', '@agentclientprotocol/sdk/**'],
-              message: 'Use @cherrystudio/agent-runtime-acp/v1 for desktop ACP sessions and host callbacks.'
-            },
-            {
-              regex: '(?:^|/)verifiedStorageUnlink(?:\\.[cm]?[jt]s)?$',
-              message:
-                'Physical storage unlink requires a VerifiedStorageReclaim proof inside orphan sweep or driver autoGC.'
-            }
-          ]
+          patterns: [...mainImportPatterns, BAN_ACP_SDK, BAN_VERIFIED_STORAGE_UNLINK]
         }
       ]
     },
@@ -1046,18 +1036,7 @@ export const overrides = [
       'no-restricted-imports': [
         'error',
         {
-          patterns: [
-            ...utilityImportPatterns,
-            {
-              group: ['@agentclientprotocol/sdk', '@agentclientprotocol/sdk/**'],
-              message: 'Use @cherrystudio/agent-runtime-acp/v1 for desktop ACP sessions and host callbacks.'
-            },
-            {
-              regex: '(?:^|/)verifiedStorageUnlink(?:\\.[cm]?[jt]s)?$',
-              message:
-                'Physical storage unlink requires a VerifiedStorageReclaim proof inside orphan sweep or driver autoGC.'
-            }
-          ]
+          patterns: [...utilityImportPatterns, BAN_ACP_SDK, BAN_VERIFIED_STORAGE_UNLINK]
         }
       ]
     }
@@ -1066,23 +1045,16 @@ export const overrides = [
     files: [
       'src/main/ai/agents/agentOrphanSweep.ts',
       'src/main/ai/runtime/piDurable/PiDurableRuntimeDriver.ts',
-      'src/main/ai/runtime/registerDrivers.ts',
-      'src/main/**/__tests__/*.test.ts',
-      'src/main/**/*.test.ts'
+      'src/main/ai/runtime/registerDrivers.ts'
     ],
     rules: {
-      'no-restricted-imports': [
-        'error',
-        {
-          patterns: [
-            ...mainImportPatterns,
-            {
-              group: ['@agentclientprotocol/sdk', '@agentclientprotocol/sdk/**'],
-              message: 'Use @cherrystudio/agent-runtime-acp/v1 for desktop ACP sessions and host callbacks.'
-            }
-          ]
-        }
-      ]
+      'no-restricted-imports': ['error', { patterns: [...mainImportPatterns, BAN_ACP_SDK] }]
+    }
+  },
+  {
+    files: ['src/main/**/__tests__/*.test.ts', 'src/main/**/*.test.ts'],
+    rules: {
+      'no-restricted-imports': ['error', { patterns: [...mainTestImportPatterns, BAN_ACP_SDK] }]
     }
   },
   {
@@ -1093,15 +1065,8 @@ export const overrides = [
         {
           patterns: [
             ...mainImportPatterns,
-            {
-              group: ['@agentclientprotocol/sdk', '@agentclientprotocol/sdk/**'],
-              message: 'Use @cherrystudio/agent-runtime-acp/v1 for desktop ACP sessions and host callbacks.'
-            },
-            {
-              regex: '(?:^|/)verifiedStorageUnlink(?:\\.[cm]?[jt]s)?$',
-              message:
-                'Physical storage unlink requires a VerifiedStorageReclaim proof inside orphan sweep or driver autoGC.'
-            },
+            BAN_ACP_SDK,
+            BAN_VERIFIED_STORAGE_UNLINK,
             {
               regex: '(?:^|/)agentSessionContextCheckpoint(?:\\.[cm]?[jt]s)?$',
               message: 'AgentSessionService must not query harness checkpoint internals directly.'
@@ -1119,15 +1084,8 @@ export const overrides = [
         {
           patterns: [
             ...mainImportPatterns,
-            {
-              group: ['@agentclientprotocol/sdk', '@agentclientprotocol/sdk/**'],
-              message: 'Use @cherrystudio/agent-runtime-acp/v1 for desktop ACP sessions and host callbacks.'
-            },
-            {
-              regex: '(?:^|/)verifiedStorageUnlink(?:\\.[cm]?[jt]s)?$',
-              message:
-                'Physical storage unlink requires a VerifiedStorageReclaim proof inside orphan sweep or driver autoGC.'
-            },
+            BAN_ACP_SDK,
+            BAN_VERIFIED_STORAGE_UNLINK,
             {
               regex: '^@main/ai/runtime(?:/|$)',
               message: 'AgentSessionMessageService stays decoupled from runtime drivers.'
@@ -1138,13 +1096,6 @@ export const overrides = [
     }
   },
   {
-    files: ['src/main/ai/{toolApproval,tools,agentSession,mcp}/**/*.{ts,tsx}'],
-    excludeFiles: ['**/__tests__/**', '**/*.test.*'],
-    rules: {
-      'no-restricted-imports': ['error', { patterns: [...mainImportPatterns, piBehaviorBoundary] }]
-    }
-  },
-  {
     files: ['src/main/ai/runtime/{claudeCode,codex,cursor}/**/*.{ts,tsx}'],
     rules: {
       'no-restricted-imports': [
@@ -1152,7 +1103,6 @@ export const overrides = [
         {
           patterns: [
             ...mainImportPatterns,
-            piBehaviorBoundary,
             {
               group: ['@agentclientprotocol/sdk', '@agentclientprotocol/sdk/**'],
               message: 'Use the runtime package for protocol operations.'
@@ -1466,7 +1416,7 @@ export const overrides = [
       'no-restricted-imports': [
         'error',
         {
-          patterns: [...baseMainImportPatterns, BAN_ACP_SDK, BAN_VERIFIED_STORAGE_UNLINK]
+          patterns: [...baseMainImportPatterns, BAN_AGENT_BEHAVIOR, BAN_ACP_SDK, BAN_VERIFIED_STORAGE_UNLINK]
         }
       ]
     }

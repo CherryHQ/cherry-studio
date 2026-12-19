@@ -312,7 +312,7 @@ async function callTool(
         return { isError: true, text: `Tool call blocked: ${verdict.block}`, blocked: verdict.block }
       if (verdict.args !== undefined) gated = { ...gated, args: verdict.args }
     }
-    const found = epoch.tools.get(call.name)
+    const found = epoch.tools.findLast((tool) => tool.name === call.name)
     const tool = thread.lineage.kind === 'subagent' && found?.availability === 'parent-only' ? undefined : found
     if (!tool) return { isError: true, text: `No tool named ${call.name} is registered` }
     host.state.intents.set(key, { args: gated.args, replay: tool.replay })

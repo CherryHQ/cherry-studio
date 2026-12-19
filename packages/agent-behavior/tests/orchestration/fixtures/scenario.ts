@@ -87,10 +87,10 @@ function inputsOf(w: World, facts: ConversationFacts): CallInputs {
   return {
     now: 0,
     settings: {
-      goalDefaults: settings.goalDefaults(),
-      autonomy: settings.autonomy(),
-      permissionMode: settings.permissionMode(facts.thread),
-      maxBackground: settings.maxBackground()
+      goalDefaults: settings.goalDefaults,
+      autonomy: settings.autonomy,
+      permissionMode: w.host.forThread(facts.thread).permissionMode(),
+      maxBackground: settings.maxBackground
     }
   }
 }

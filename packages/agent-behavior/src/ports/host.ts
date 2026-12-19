@@ -4,9 +4,8 @@ import type { BehaviorEvent } from '../core/decisions'
 import type { CallKey, GateCall } from '../core/facts'
 import type {
   ApprovalAnswer,
-  Autonomy,
+  HostSettingsSnapshot,
   CallRef,
-  GoalDefaults,
   ModelFacts,
   PermissionMode,
   QuestionAnswer,
@@ -109,27 +108,18 @@ export interface Observation {
   emit(event: BehaviorEvent): void
 }
 
-/**
- * P8. Settings read once per decision.
- *
- * @harness durable The host supplies settings on demand.
- * @harness fake A snapshot the test replaces.
- */
-export interface Settings {
-  goalDefaults(): GoalDefaults
-  autonomy(): Autonomy
-  permissionMode(thread: ThreadId): PermissionMode
-  maxBackground(): number
-  offloadThreshold(): number
-}
-
-/** The host side (design §6.3). */
-export interface HostPorts {
+/* Resolve a thread's owner at use time. A live backend can replace one root while retaining others. */
+export interface ThreadHost {
   readonly approvals: Approvals
   readonly questions: Questions
   readonly models: Models
   readonly verifier: Verifier
-  readonly outputStore: OutputStore
   readonly observation: Observation
-  readonly settings: Settings
+  permissionMode(): PermissionMode
+}
+
+export interface HostPorts {
+  forThread(thread: ThreadId): ThreadHost
+  readonly outputStore: OutputStore
+  readonly settings: Omit<HostSettingsSnapshot, 'permissionMode'>
 }

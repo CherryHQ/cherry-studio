@@ -66,17 +66,20 @@ function portInterfaces(): InterfaceDeclaration[] {
   for (const file of files)
     for (const statement of file.sourceFile.statements)
       if (isInterfaceDeclaration(statement)) declared.set(statement.name.text, statement)
-  return ['HarnessPorts', 'HostPorts'].flatMap((group) => {
+  return ['HarnessPorts', 'BoundPorts', 'HostPorts', 'ThreadHost'].flatMap((group) => {
     const ports = declared.get(group)
     assert(ports, group)
-    return ports.members.map((member) => {
-      assert(isPropertySignatureDeclaration(member) && member.type && isTypeReferenceNode(member.type))
-      assert(isIdentifier(member.type.typeName))
-      const name = member.type.typeName.text
-      const port = declared.get(name)
-      assert(port, name)
-      return port
-    })
+    return ports.members
+      .filter(isPropertySignatureDeclaration)
+      .filter((member) => !(isIdentifier(member.name) && member.name.text === 'settings'))
+      .map((member) => {
+        assert(isPropertySignatureDeclaration(member) && member.type && isTypeReferenceNode(member.type))
+        assert(isIdentifier(member.type.typeName))
+        const name = member.type.typeName.text
+        const port = declared.get(name)
+        assert(port, name)
+        return port
+      })
   })
 }
 

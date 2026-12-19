@@ -1,6 +1,6 @@
 import type { ItemId, JsonValue, ThreadId } from '@cherrystudio/agent-runtime'
 
-import type { ScriptedReply } from '../contract/harness'
+import { testHandlers, type ScriptedReply } from '../contract/harness'
 import { isFields } from '../core/args'
 import type { JobKind, JobSpec, TurnInput, TxOp } from '../core/decisions'
 import { decodeEntry } from '../core/entryCodec'
@@ -19,16 +19,7 @@ import type {
 } from '../core/facts'
 import type { Key } from '../core/keys'
 import { FORK_PLACEHOLDER_RESULT } from '../core/subagents/subagentText'
-import type {
-  GateHandlers,
-  JobHandler,
-  LifecycleHandlers,
-  MessageResult,
-  ModelContext,
-  RequestMeterHandler,
-  StartResult,
-  ToolDefinition
-} from '../ports/harness'
+import type { BehaviorHandlers, HarnessPorts, MessageResult, ModelContext, StartResult } from '../ports/harness'
 
 export type Lineage = ConversationFacts['lineage']
 export type Seed = (thread: ThreadId, lineage: Lineage) => readonly ScriptedReply[]
@@ -84,13 +75,8 @@ export type FakeState = {
 /** One run loop of the epoch that started it. */
 export type Loop = { readonly abort: AbortController; readonly window: ToolCallFact[]; done: Promise<void> }
 /** What a restart loses: handlers, run loops, running jobs and waiters. */
-export type Epoch = {
+export type Epoch = BehaviorHandlers & {
   dead: boolean
-  readonly tools: Map<string, ToolDefinition>
-  readonly jobHandlers: Map<JobKind, JobHandler>
-  gate?: GateHandlers
-  meter?: RequestMeterHandler
-  lifecycle?: LifecycleHandlers
   readonly loops: Map<ThreadId, Loop>
   readonly jobRuns: Map<string, Promise<void>>
   /** Each waiter resolves and returns true once its condition holds. */
@@ -108,10 +94,9 @@ export const createState = (): FakeState => ({
   intents: new Map(),
   counters: { threads: 0, items: 0, users: 0 }
 })
-export const createEpoch = (): Epoch => ({
+export const createEpoch = (install?: (ports: HarnessPorts) => void): Epoch => ({
+  ...testHandlers(install),
   dead: false,
-  tools: new Map(),
-  jobHandlers: new Map(),
   loops: new Map(),
   jobRuns: new Map(),
   waiters: new Map()

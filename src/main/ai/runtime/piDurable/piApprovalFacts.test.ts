@@ -6,7 +6,7 @@ import { MockApplicationUtils } from '@test-mocks/main/application'
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { application } from '@application'
-import { callKeyOf, install, type GateHandlers } from '@cherrystudio/agent-behavior'
+import { callKeyOf, createBehavior } from '@cherrystudio/agent-behavior'
 import { createFakeHarness, createScriptedHost } from '@cherrystudio/agent-behavior/testing'
 import type { JsonValue, ThreadId } from '@cherrystudio/agent-runtime'
 import { checkCommand } from '@main/ai/toolApproval/commandPolicy'
@@ -96,7 +96,6 @@ function buildGate(
     delegationTools: new Set(),
     ...overrides
   }
-  let gate: GateHandlers
   let root: ThreadId | undefined
   let sequence = 0
   const calls = new Map<string, string>()
@@ -119,29 +118,16 @@ function buildGate(
         if (event.type === 'tool-approval-request') emitted.push(event)
       }
     })
-    const fake = createFakeHarness({
-      install: (ports) =>
-        install(
-          {
-            ...ports,
-            lifecycle: { register: () => {} },
-            toolGate: {
-              register: (handlers) => {
-                gate = handlers
-              }
-            }
-          },
-          { ...host, ...interactions }
-        )
-    })
+    const fake = createFakeHarness()
+    const { gate } = createBehavior({ ...host, ...interactions })
     root = await fake.createThread()
-    return { fake, root, child: await fake.createThread() }
+    return { fake, gate, root, child: await fake.createThread() }
   })()
   const handler = async (
     event: ToolEvent,
     ctx: { signal?: AbortSignal; child?: boolean; readPlan?: () => Promise<boolean> }
   ) => {
-    const { fake, ...threads } = await setup
+    const { fake, gate, ...threads } = await setup
     const thread = ctx.child ? threads.child : threads.root
     const key = callKeyOf(String(++sequence))
     calls.set(key, event.toolCallId)

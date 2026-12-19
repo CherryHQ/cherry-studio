@@ -44,7 +44,7 @@ export function entries(host: HostPorts): Entries {
   return {
     async goalCommand(ports, thread, text, requestKey) {
       const context = { ports, host }
-      const current = await host.models.current(thread)
+      const current = await host.forThread(thread).models.current(thread)
       const inputs = gatherInputs(context, thread, { models: { candidates: [], ...current } })
       const decided = await step(context, thread, (facts) => decideGoalCommand(facts, inputs, text, requestKey))
       return decided.result

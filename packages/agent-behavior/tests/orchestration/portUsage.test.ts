@@ -6,7 +6,7 @@ import { describe, expect, expectTypeOf, it } from 'vitest'
 
 import { HARNESS_PORT_METHODS } from '../../src/contract/portMethods'
 import { keys } from '../../src/core/keys'
-import type { HostPorts } from '../../src/ports/host'
+import type { HostPorts, ThreadHost } from '../../src/ports/host'
 
 const files = (dir: string): string[] =>
   readdirSync(dir).flatMap((name) => {
@@ -19,9 +19,13 @@ const sources = (dir: string, except = '') =>
     .map((path) => readFileSync(path, 'utf8'))
     .join('\n')
 const orchestration = sources('../../src/orchestration/')
+const fixtures = sources('../../src/contract/')
 const writers = `${sources('../../src/core/', 'keys.ts')}\n${orchestration}`
 
-type HostPortMethod = { [P in keyof HostPorts]: `${P}.${Extract<keyof HostPorts[P], string>}` }[keyof HostPorts]
+type Methods<T> = {
+  [P in keyof T & string]: T[P] extends (...args: never[]) => unknown ? P : `${P}.${Extract<keyof T[P], string>}`
+}[keyof T & string]
+type HostPortMethod = Methods<Omit<HostPorts, 'settings'>> | Methods<ThreadHost>
 const HOST_PORT_METHODS = [
   'approvals.authorize',
   'questions.ask',
@@ -30,14 +34,12 @@ const HOST_PORT_METHODS = [
   'verifier.verify',
   'outputStore.save',
   'observation.emit',
-  'settings.goalDefaults',
-  'settings.autonomy',
-  'settings.permissionMode',
-  'settings.maxBackground',
-  'settings.offloadThreshold'
+  'forThread',
+  'permissionMode'
 ] as const satisfies readonly HostPortMethod[]
 const called = (method: string) => {
   const [port, name] = method.split('.')
+  if (!name) return new RegExp(`\\b${port}\\(`)
   return new RegExp(`\\b${port}\\s*\\.\\s*${name}\\(`)
 }
 
@@ -48,8 +50,8 @@ describe('port usage (guardrail 2)', () => {
   })
 
   // Catches a port method no orchestration code calls: every adapter would implement and test an unused operation.
-  it.each([...HARNESS_PORT_METHODS, ...HOST_PORT_METHODS])('orchestration calls %s', (method) => {
-    expect(orchestration).toMatch(called(method))
+  it.each([...HARNESS_PORT_METHODS, ...HOST_PORT_METHODS])('behavior or the contract uses %s', (method) => {
+    expect(method.endsWith('.register') ? fixtures : orchestration).toMatch(called(method))
   })
 
   // Catches a key format nothing derives any more, which adapters and the README would still carry (Stage C Task 1).

@@ -13,6 +13,10 @@ export { readDurableGoalStatus } from './goalStatus'
 export { areDurableInputsAbsent, readDurableReply } from './replyHistory'
 export { createPiDurableRuntime } from './runtime'
 export type {
+  DurableThreadHost,
+  BehaviorEvent,
+  CallRef,
+  SubagentView,
   PiDurableRuntime,
   PiDurableRuntimeOptions,
   PiDurableRuntimeBehavior,

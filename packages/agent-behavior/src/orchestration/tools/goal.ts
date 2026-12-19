@@ -47,10 +47,12 @@ async function updateGoal(context: Context, call: ToolCall): Promise<ToolOutcome
   const { objective, claim } = draft.result.verify
   const verdict = await context.ports.memory
     .remember(keys.verdictMemo(call.key), async () =>
-      context.host.verifier.verify(
-        { thread: call.thread, objective, claim, context: await context.ports.ledger.modelContext(call.thread) },
-        call.signal
-      )
+      context.host
+        .forThread(call.thread)
+        .verifier.verify(
+          { thread: call.thread, objective, claim, context: await context.ports.ledger.modelContext(call.thread) },
+          call.signal
+        )
     )
     .catch((error: unknown) => reasonOf(error))
   if (typeof verdict === 'string') return { text: unverifiedText(verdict), isError: true }

@@ -88,8 +88,8 @@ describe('scripted host', () => {
   it('serves the latest settings', () => {
     const host = createScriptedHost({ settings, approval: () => 'ask' })
     host.setSettings({ permissionMode: 'plan', autonomy: 'confirm-each-round' })
-    expect(host.settings.permissionMode(thread)).toBe('plan')
-    expect(host.settings.autonomy()).toBe('confirm-each-round')
-    expect(host.settings.maxBackground()).toBe(2)
+    expect(host.forThread(thread).permissionMode()).toBe('plan')
+    expect(host.settings.autonomy).toBe('confirm-each-round')
+    expect(host.settings.maxBackground).toBe(2)
   })
 })
