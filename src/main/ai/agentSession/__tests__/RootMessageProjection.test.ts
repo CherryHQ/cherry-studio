@@ -1781,6 +1781,49 @@ it('synthesizes data-agent-plan for live todo_write and cross-turn TaskUpdate af
   })
 })
 
+it.each([{}, { status: 'bogus' }])(
+  'preserves the live TodoWrite plan through a no-op update %j and reopen',
+  (fields) => {
+    const f = fixture()
+    const first = f.reply()
+    const todo = { content: 'Review deployment checklist', status: 'pending' }
+    const write = {
+      type: 'dynamic-tool',
+      toolName: 'TodoWrite',
+      toolCallId: 'write',
+      state: 'output-available',
+      input: { todos: [todo] },
+      output: 'ok'
+    } as const
+    f.projection.accept(f.update([{ id: 'previous', role: 'assistant', parts: [write] }]), first)
+    f.save(first)
+    const second = f.reply()
+    const pending = {
+      type: 'dynamic-tool',
+      toolName: 'TaskUpdate',
+      toolCallId: 'update',
+      state: 'input-available',
+      input: { taskId: '91', ...fields }
+    } as const
+    f.projection.accept(f.update([{ id: 'current', role: 'assistant', parts: [pending] }]), second)
+    const plans = () => f.projection.parts(second)?.filter((part) => part.type === 'data-agent-plan')
+    expect(plans()).toEqual([])
+    f.projection.changePart({
+      type: 'message.tool-output',
+      part: 0,
+      ref: { session: { backendId: runtimeId('test'), id: runtimeId('thread') }, id: runtimeId('current') },
+      tool: { ...pending, state: 'output-available', output: { success: true } }
+    })
+    expect(plans()).toEqual([])
+    f.save(second)
+    const reopened = f.reopen()
+    expect(reopened.parts(first)?.filter((part) => part.type === 'data-agent-plan')).toMatchObject([
+      { data: { entries: [todo] } }
+    ])
+    expect(reopened.parts(second)?.filter((part) => part.type === 'data-agent-plan')).toEqual([])
+  }
+)
+
 it.each(['live', 'interrupted'])('rolls back an optimistic TodoWrite on %s failure through save and reopen', (mode) => {
   const f = fixture()
   const first = f.reply()
@@ -2103,5 +2146,207 @@ it('keeps an archived task title when an offloaded failed TaskList replays', () 
     type: 'data-agent-plan',
     id: 'task-plan',
     data: { entries: [{ id: '7', content: 'Keep this title', status: 'completed' }] }
+  })
+})
+
+it('does not publish phantom fallback tasks for empty TaskUpdate and reconciles synthetic plans when a slot fails', () => {
+  const f = fixture()
+  const reply1 = f.reply()
+  f.projection.accept(
+    f.update([
+      {
+        id: 'turn-1',
+        role: 'assistant',
+        parts: [
+          {
+            type: 'dynamic-tool',
+            toolCallId: 'create-1',
+            toolName: 'TaskCreate',
+            state: 'output-available',
+            input: { subject: 'Ship fix' },
+            output: { task: { id: '1', subject: 'Ship fix' } }
+          }
+        ]
+      }
+    ]),
+    reply1
+  )
+  f.save(reply1)
+
+  // Same-slot CodeBuddy streaming sequence: empty input-available {} then failed deletion.
+  const reply2 = f.reply()
+  f.projection.accept(
+    f.update([
+      {
+        id: 'turn-2',
+        role: 'assistant',
+        parts: [
+          {
+            type: 'dynamic-tool',
+            toolCallId: 'slot-del',
+            toolName: 'TaskUpdate',
+            state: 'input-available',
+            input: {}
+          }
+        ]
+      }
+    ]),
+    reply2
+  )
+  const reply2InitialParts = f.projection.parts(reply2)
+  expect(reply2InitialParts).toBeDefined()
+  expect(
+    reply2InitialParts?.filter((part) => part.type === 'data-agent-plan' && 'id' in part && part.id === 'task-plan')
+  ).toEqual([])
+
+  f.projection.changePart({
+    type: 'message.parts',
+    ref: {
+      session: { backendId: runtimeId<'backend'>('test'), id: runtimeId<'thread'>('thread') },
+      id: runtimeId<'item'>('turn-2')
+    },
+    changes: [
+      {
+        type: 'put',
+        part: 0,
+        value: {
+          type: 'dynamic-tool',
+          toolCallId: 'slot-del',
+          toolName: 'TaskUpdate',
+          state: 'output-error',
+          input: { taskId: '1', status: 'deleted' },
+          errorText: 'delete failed'
+        }
+      }
+    ]
+  })
+  const reply2FailedParts = f.projection.parts(reply2)
+  expect(reply2FailedParts).toBeDefined()
+  expect(
+    reply2FailedParts?.filter((part) => part.type === 'data-agent-plan' && 'id' in part && part.id === 'task-plan')
+  ).toEqual([])
+  f.save(reply2)
+
+  // When an optimistic live update publishes a synthetic plan and the same slot later fails,
+  // reconcile the synthetic slot to an empty rollback while preserving the prior plan.
+  const reply3 = f.reply()
+  f.projection.accept(
+    f.update([
+      {
+        id: 'turn-3',
+        role: 'assistant',
+        parts: [
+          {
+            type: 'dynamic-tool',
+            toolCallId: 'slot-opt',
+            toolName: 'TaskUpdate',
+            state: 'input-available',
+            input: { taskId: '1', status: 'in_progress' }
+          }
+        ]
+      }
+    ]),
+    reply3
+  )
+  expect(f.projection.parts(reply3)).toContainEqual({
+    type: 'data-agent-plan',
+    id: 'task-plan',
+    data: { entries: [{ id: '1', content: 'Ship fix', status: 'in_progress' }] }
+  })
+
+  f.projection.changePart({
+    type: 'message.parts',
+    ref: {
+      session: { backendId: runtimeId<'backend'>('test'), id: runtimeId<'thread'>('thread') },
+      id: runtimeId<'item'>('turn-3')
+    },
+    changes: [
+      {
+        type: 'put',
+        part: 0,
+        value: {
+          type: 'dynamic-tool',
+          toolCallId: 'slot-opt',
+          toolName: 'TaskUpdate',
+          state: 'output-available',
+          input: { taskId: '1', status: 'deleted' },
+          output: { success: false }
+        }
+      }
+    ]
+  })
+  expect(f.projection.parts(reply1)).toContainEqual({
+    type: 'data-agent-plan',
+    id: 'task-plan',
+    data: { entries: [{ id: '1', content: 'Ship fix', status: 'pending' }] }
+  })
+  expect(f.projection.parts(reply3)).toContainEqual({
+    type: 'data-agent-plan',
+    id: 'task-plan',
+    data: {}
+  })
+
+  // Competing native data-agent-plan case: clear the optimistic synthetic slot while preserving the native plan.
+  const fNative = fixture()
+  const nativeReply = fNative.reply()
+  fNative.projection.accept(
+    fNative.update([
+      {
+        id: 'native-turn',
+        role: 'assistant',
+        parts: [
+          {
+            type: 'data-agent-plan',
+            id: 'acp-plan-1',
+            data: { entries: [{ content: 'Native step', status: 'in_progress' }] }
+          },
+          {
+            type: 'dynamic-tool',
+            toolCallId: 'slot-native-opt',
+            toolName: 'TaskCreate',
+            state: 'input-available',
+            input: { subject: 'Optimistic task' }
+          }
+        ]
+      }
+    ]),
+    nativeReply
+  )
+  expect(fNative.projection.parts(nativeReply)).toContainEqual({
+    type: 'data-agent-plan',
+    id: 'task-plan',
+    data: { entries: [{ id: '1', content: 'Optimistic task', status: 'pending' }] }
+  })
+
+  fNative.projection.changePart({
+    type: 'message.parts',
+    ref: {
+      session: { backendId: runtimeId<'backend'>('test'), id: runtimeId<'thread'>('thread') },
+      id: runtimeId<'item'>('native-turn')
+    },
+    changes: [
+      {
+        type: 'put',
+        part: 1,
+        value: {
+          type: 'dynamic-tool',
+          toolCallId: 'slot-native-opt',
+          toolName: 'TaskUpdate',
+          state: 'output-error',
+          input: { taskId: '1', status: 'deleted' },
+          errorText: 'delete failed'
+        }
+      }
+    ]
+  })
+  expect(fNative.projection.parts(nativeReply)).toContainEqual({
+    type: 'data-agent-plan',
+    id: 'acp-plan-1',
+    data: { entries: [{ content: 'Native step', status: 'in_progress' }] }
+  })
+  expect(fNative.projection.parts(nativeReply)).toContainEqual({
+    type: 'data-agent-plan',
+    id: 'task-plan',
+    data: {}
   })
 })

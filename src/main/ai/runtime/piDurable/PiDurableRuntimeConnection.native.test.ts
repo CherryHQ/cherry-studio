@@ -5037,6 +5037,56 @@ describe('desktop Pi Durable connection', () => {
     expect(nativeInputs.some((state) => state.inputId === queued.id && state.outcome === 'completed')).toBe(true)
   })
 
+  it('reconciles omitted durable defaults without rebuilding', async () => {
+    const { connection } = await connect()
+    expect(
+      await connection.reconcile({ modelId: input.modelId, reasoningEffort: 'default', serviceTier: 'standard' })
+    ).toBe('current')
+  })
+
+  it('prepares the selected model once after quota exhaustion with a queued follow-up', async () => {
+    const held = gate()
+    script = respondingModel(() => held.wait({ ...assistantReply('', 'error'), errorMessage: '429 QUOTA_EXHAUSTED' }))
+    const { connection, events, nativeInputs } = await connect()
+    const first = message('first')
+    await connection.send({ message: first })
+    await held.reached
+    try {
+      await expect(submitBusy(connection, 'followUp', message('queued'))).resolves.toMatchObject({
+        status: 'acknowledged'
+      })
+    } finally {
+      held.open()
+    }
+    await done(events)
+    expect(script.calls).toHaveLength(1)
+    expect(nativeInputs.findLast((state) => state.inputId === first.id)).toMatchObject({
+      outcome: 'failed',
+      error: { message: '429 QUOTA_EXHAUSTED' }
+    })
+    const terminal = events.filter((event) => event.type === 'turn-complete' || event.type === 'error')
+    expect(terminal).toMatchObject([
+      { type: 'turn-complete', nativeRun: { inputs: [{ inputId: first.id, outcome: 'failed' }] } }
+    ])
+    expect(terminal[0]).not.toHaveProperty('status', 'paused')
+    await connection.close()
+
+    const replacement = 'test::replacement'
+    input = { ...input, modelId: replacement, reasoningEffort: 'default', serviceTier: 'standard' }
+    snapshot = { ...snapshot, model: { ...snapshot.model, id: replacement }, signature: 'replacement' }
+    mocks.prompt.mockClear()
+    mocks.mcpServers.mockClear()
+    setScript([assistantReply('recovered answer'), assistantReply('queued answer')])
+    const reopened = await connect()
+    expect(reopened.connection.preparedFor?.(input)).toBe(true)
+    await reopened.connection.send({ message: message('try again') })
+    await done(reopened.events)
+    expect(text(reopened.events)).toContain('recovered answer')
+    expect(mocks.prompt).toHaveBeenCalledTimes(1)
+    expect(mocks.mcpServers).toHaveBeenCalledTimes(1)
+    expect(mocks.binding.mock.calls.at(-1)?.[0].modelId).toBe(replacement)
+  })
+
   it('reports a failed run while its follow-up stays queued', async () => {
     const held = gate()
     script = respondingModel(() =>

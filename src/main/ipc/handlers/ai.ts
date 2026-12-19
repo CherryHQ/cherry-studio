@@ -522,8 +522,12 @@ export const aiHandlers: IpcHandlersFor<typeof aiRequestSchemas> = {
       throw new IpcError(aiErrorCodes.AI_AGENT_SESSION_FORK_FAILED, reason, { reason })
     }
   },
-  'ai.agent.workspace.register': async ({ path, name }) =>
-    application.get('AgentWorkspaceStorageService').registerWorkspace(path, { name }),
+  'ai.agent.workspace.register': async ({ path, name, icon }) =>
+    application.get('AgentWorkspaceStorageService').registerWorkspace(path, { name, icon }),
+  'ai.agent.workspace.get_create_defaults': () =>
+    application.get('AgentWorkspaceStorageService').getWorkspaceCreateDefaults(),
+  'ai.agent.workspace.create_empty': (input) =>
+    application.get('AgentWorkspaceStorageService').createEmptyWorkspace(input),
   'ai.agent.workspace.delete': ({ workspaceId }) =>
     application.get('AgentLifecycleService').deleteWorkspace(workspaceId),
 

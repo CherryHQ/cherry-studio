@@ -117,6 +117,7 @@ export class ClaudeOwner {
   private readonly archives = new Map<string, ClaudeArchive>()
   private reading?: Promise<boolean>
   private buffered?: SDKMessage[]
+  private knownSkills?: ReadonlySet<string>
 
   constructor(
     private readonly runtime: ClaudeCodeRuntimeOptions,
@@ -130,11 +131,15 @@ export class ClaudeOwner {
     this.projection(sessionId)
   }
 
+  setKnownSkills(skills: ReadonlySet<string>): void {
+    this.knownSkills = skills
+  }
+
   projection(sessionId: string, agentId?: string): ClaudeProjection {
     const thread = claudeThread(this.runtime.backendId, sessionId, agentId)
     let projection = this.projections.get(thread.id)
     if (!projection) {
-      projection = new ClaudeProjection(thread, this.report)
+      projection = new ClaudeProjection(thread, this.report, () => this.knownSkills)
       this.projections.set(thread.id, projection)
     }
     return projection

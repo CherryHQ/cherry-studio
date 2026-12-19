@@ -71,6 +71,19 @@ describe('renderer i18n lazy init', () => {
     expect(i18n.t('common.copy')).toBe('Kopyala')
   })
 
+  it('uses the Turkish dialog term Ajan in the model runtime hint', async () => {
+    await i18n.changeLanguage('tr-TR')
+
+    const runtime = i18n.t('library.config.agent.field.runtime.option.pi_durable')
+    const hint = i18n.t('library.config.agent.field.model.runtime_hint', { runtime })
+
+    expect(i18n.t('library.config.dialogs.create.agent_title')).toMatch(/ajan/i)
+    expect(hint.match(/Pi Durable/g)).toHaveLength(1)
+    expect(hint).not.toContain('{{runtime}}')
+    expect(hint).not.toMatch(/aracı/i)
+    expect(hint).toMatch(/ajan/i)
+  })
+
   it('lazy-loads the Thai pack when switching language', async () => {
     await i18n.changeLanguage('th-TH')
 
