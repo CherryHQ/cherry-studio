@@ -37,7 +37,6 @@ export const SERVER_TOOL_FUNCTION_MIXING_MODEL_IDS: readonly string[] = [
   'gemini-4-neon',
   'gemini-4-neon-fast',
   'gemini-flash-latest',
-  'gemini-helium',
   'gemini-pro-latest'
 ]
 

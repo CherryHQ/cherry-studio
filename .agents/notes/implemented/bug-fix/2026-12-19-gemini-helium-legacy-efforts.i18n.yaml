@@ -1,5 +1,0 @@
-# Bilingual-pair consistency record (docs/dev/i18n/README.md).
-# After editing either side, update its counterpart and re-record with:
-#   pnpm docs:check-pairing --write .agents/notes/implemented/bug-fix/2026-12-19-gemini-helium-legacy-efforts.md
-2026-12-19-gemini-helium-legacy-efforts.md: be1028d738ba2e22b703f44f772dece1ad8e9e59
-2026-12-19-gemini-helium-legacy-efforts.zh.md: 03e60a273326c31ec6d55d39f411639b01f87e43

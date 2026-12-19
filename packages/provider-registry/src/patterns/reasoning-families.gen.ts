@@ -178,7 +178,7 @@ export const REASONING_FAMILY_RULES: readonly ReasoningFamilyRule[] = [
   { pattern: '^gemini-4-neon(?:$|[ @:-])', effort: ['low', 'medium', 'high', 'xhigh'], toggle: false },
   {
     pattern: '^gemini-helium(?:$|[ @:-])',
-    effort: ['minimal', 'low', 'medium', 'high', 'xhigh'],
+    effort: ['minimal', 'low', 'medium', 'high'],
     toggle: false,
     wireDialect: 'effort'
   },

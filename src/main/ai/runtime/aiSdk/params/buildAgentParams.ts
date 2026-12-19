@@ -1,4 +1,3 @@
-import { isJSONObject } from '@ai-sdk/provider'
 import type { ProviderOptions } from '@ai-sdk/provider-utils'
 import { stepCountIs, type StopCondition, type ToolSet, type UIMessage } from 'ai'
 import { isPlainObject, omit } from 'es-toolkit'
@@ -34,7 +33,7 @@ import {
 } from '@shared/data/types/assistant'
 import { createUniqueModelId, ENDPOINT_TYPE, type EndpointType, type Model } from '@shared/data/types/model'
 import type { Provider } from '@shared/data/types/provider'
-import { getBaseModelName, isFunctionCallingModel, isGemini4Model } from '@shared/utils/model'
+import { getBaseModelName, isFunctionCallingModel } from '@shared/utils/model'
 import {
   finalizeWebToolRoutes,
   isSupportFastMode,
@@ -786,7 +785,7 @@ function buildAgentOptions(
   // One path for both callers, so protocol/model defaults (store, safetySettings, num_ctx…)
   // can't diverge. Assistant-less callers (translate, prompt streams) carry no capabilities;
   // they opt into reasoning by setting `request.reasoningEffort` explicitly.
-  const baseProviderOptions = buildCapabilityProviderOptions(
+  let providerOptions = buildCapabilityProviderOptions(
     model,
     provider,
     {
@@ -802,7 +801,6 @@ function buildAgentOptions(
       reasoning
     }
   )
-  let providerOptions = baseProviderOptions
   const {
     temperature = assistant && getTemperature(assistant.settings, model, reasoning),
     topP = assistant && getTopP(assistant.settings, model, reasoning),
@@ -913,24 +911,6 @@ function buildAgentOptions(
     { standardParams, providerOptions: effectiveProviderOptions, bodyParams },
     model
   )
-  if (endpointType === ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT && isGemini4Model(model)) {
-    // The SDK nests thinkingConfig under generationConfig. Budget-only overrides replace the whole object.
-    delete sanitized.bodyParams.thinkingConfig
-    for (const [key, options] of Object.entries(sanitized.providerOptions)) {
-      const config = options.thinkingConfig
-      if (!isJSONObject(config) || !('thinkingBudget' in config)) continue
-      const defaults = baseProviderOptions[key]?.thinkingConfig
-      const custom = providerOptions[key]?.thinkingConfig
-      const supported = {
-        ...(isJSONObject(defaults) && defaults),
-        ...(isJSONObject(custom) && custom),
-        ...config
-      }
-      delete supported.thinkingBudget
-      if (Object.keys(supported).length) options.thinkingConfig = supported
-      else delete options.thinkingConfig
-    }
-  }
   const chatCompletions = endpointType === ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS
   // The SDK adapter owns stream_options so raw parameters cannot restore it after repair.
   const customBodyParams = chatCompletions ? omit(sanitized.bodyParams, ['stream_options']) : sanitized.bodyParams

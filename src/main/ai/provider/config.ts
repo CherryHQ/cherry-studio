@@ -66,7 +66,7 @@ import { dmxapiUsesCustomTransport } from './custom/dmxapi/dmxapiImageRouting'
 import { resolveAiSdkProviderId, type ResolvedEndpoint, resolveEffectiveEndpoint } from './endpoint'
 import { buildGrokCliRequestHeaders, rewriteGrokCliResponsesBody } from './grokCli'
 import { createLmStudioAnthropicFetch, transformLmStudioRequestBody } from './lmstudio'
-import { isVertexMaasModelId, normalizeVertexCredentials } from './vertex'
+import { isVertexMaasModelId, isVertexModelAvailableInLocation, normalizeVertexCredentials } from './vertex'
 import { transformZhipuRequestBody } from './zhipuWebSearch'
 
 interface BaseConfig {
@@ -773,6 +773,10 @@ function buildVertexConfig(
   }
 
   const { project, location, credentials } = authConfig
+  const modelId = ctx.model.apiModelId ?? ctx.model.id
+  if (!isVertexModelAvailableInLocation(modelId, location)) {
+    throw new Error('Gemini Helium currently requires the global location in Cherry Studio’s Vertex AI settings.')
+  }
   const googleCredentials = credentials as Record<string, string> | undefined
 
   const { privateKey, clientEmail } = normalizeVertexCredentials(googleCredentials)
@@ -780,7 +784,6 @@ function buildVertexConfig(
     ? { ...googleCredentials, clientEmail, privateKey: formatPrivateKey(privateKey ?? '') }
     : undefined
 
-  const modelId = ctx.model.apiModelId ?? ctx.model.id
   const isAnthropic = ctx.aiSdkProviderId === 'google-vertex-anthropic' || modelId.startsWith('claude')
 
   // MaaS open/partner models (Llama, DeepSeek, Qwen, GLM, Kimi, gpt-oss) are served over

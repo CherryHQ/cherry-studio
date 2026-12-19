@@ -147,17 +147,17 @@ describe('Gemini 4 Neon', () => {
 })
 
 describe('Gemini Helium', () => {
-  it('exposes multimodal input, text output, and the five documented thinking levels', () => {
+  it('exposes multimodal input, text output, and the baseline thinking levels', () => {
     expect(catalog.models.find((entry) => entry.id === 'gemini-helium')).toMatchObject({
       name: 'Gemini Helium',
       contextWindow: 1_048_576,
-      maxOutputTokens: 1_048_576,
+      maxOutputTokens: 65_536,
       inputModalities: ['text', 'image', 'audio', 'video'],
       outputModalities: ['text'],
       capabilities: expect.arrayContaining(['reasoning', 'function-call', 'structured-output', 'file-input']),
       reasoning: {
         wireDialect: 'effort',
-        controls: [{ kind: 'effort', values: ['minimal', 'low', 'medium', 'high', 'xhigh'], default: 'high' }],
+        controls: [{ kind: 'effort', values: ['minimal', 'low', 'medium', 'high'], default: 'high' }],
         defaultEffort: 'high'
       }
     })
@@ -167,9 +167,7 @@ describe('Gemini Helium', () => {
     'recognizes %s on custom providers without inferring a thinking budget',
     (id) => {
       expect(inferReasoningMembership(id)).toBe(true)
-      expect(inferReasoningControls(id)).toEqual([
-        { kind: 'effort', values: ['minimal', 'low', 'medium', 'high', 'xhigh'] }
-      ])
+      expect(inferReasoningControls(id)).toEqual([{ kind: 'effort', values: ['minimal', 'low', 'medium', 'high'] }])
       expect(matchWireDialect(id, REASONING_FAMILY_RULES)).toBe('effort')
     }
   )

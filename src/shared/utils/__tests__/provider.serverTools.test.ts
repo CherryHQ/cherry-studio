@@ -72,14 +72,9 @@ describe('Qwen Anthropic web tools', () => {
 })
 
 describe('server-tool model eligibility', () => {
-  it.each([
-    ['gemini', 'gemini-4-neon'],
-    ['vertexai', 'gemini-4-neon'],
-    ['gemini', 'gemini-helium'],
-    ['vertexai', 'gemini-helium']
-  ])('serves %s native tools alongside function calls for %s', (providerId, apiModelId) => {
+  it.each(['gemini', 'vertexai'])('serves Neon native tools alongside function calls on %s', (providerId) => {
     const provider = bundledProviders.providers.find((entry) => entry.id === providerId)! as unknown as Provider
-    const selected = model(apiModelId, { providerId, capabilities: [MODEL_CAPABILITY.FUNCTION_CALL] })
+    const selected = model('gemini-4-neon', { providerId, capabilities: [MODEL_CAPABILITY.FUNCTION_CALL] })
 
     expect(
       resolveWebToolRoutes(selected, provider, {

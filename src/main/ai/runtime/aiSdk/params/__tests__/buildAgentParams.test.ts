@@ -19,7 +19,7 @@ import {
   resolveLanguageModel,
   streamText
 } from '@cherrystudio/ai-core'
-import { mergePresetModel, providerRegistryService } from '@data/services/ProviderRegistryService'
+import { providerRegistryService } from '@data/services/ProviderRegistryService'
 import { materializeNativeFilePart } from '@main/ai/messages/fileProcessor'
 import { modelService } from '@main/data/services/ModelService'
 import { providerService } from '@main/data/services/ProviderService'
@@ -3237,8 +3237,6 @@ describe('buildAgentParams native-dialect resolution for catalog-backed custom r
 })
 
 describe('buildAgentParams Gemini 4 requests', () => {
-  const budget = { thinkingBudget: 512 }
-
   it.each([
     ['gemini-4-argon', 'low'],
     ['gemini-4-argon', 'medium'],
@@ -3249,14 +3247,8 @@ describe('buildAgentParams Gemini 4 requests', () => {
     ['gemini-4-hydrogen', 'medium'],
     ['gemini-4-hydrogen', 'high'],
     ['gemini-4-hydrogen', 'xhigh'],
-    ['gemini-4-hydrogen', undefined],
-    ['gemini-4-neon', 'high', undefined, budget],
-    ['gemini-helium', 'minimal', budget],
-    ['gemini-helium', 'high', { ...budget, thinkingLevel: 'low' }],
-    ['gemini-helium', 'medium', { thinkingLevel: 'low' }, budget],
-    ['gemini-helium', 'xhigh', undefined, budget],
-    ['gemini-helium', undefined, undefined, budget]
-  ] as const)('serializes %s thinking=%s', async (...[id, effort, modelConfig, callConfig]) => {
+    ['gemini-4-hydrogen', undefined]
+  ] as const)('serializes %s thinking=%s without sampling, budget, or explicit cache fields', async (id, effort) => {
     let body: Record<string, any> | undefined
     resolveProviderAiSdkConfigMock.mockResolvedValue({
       config: {
@@ -3275,18 +3267,6 @@ describe('buildAgentParams Gemini 4 requests', () => {
       defaultChatEndpoint: ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT,
       endpointConfigs: { [ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT]: { adapterFamily: 'google' } }
     })
-    const { presetModel, registryOverride, reasoningProfile } = providerRegistryService.resolveModel(provider, id)
-    assert.isNotNull(presetModel)
-    const model = mergePresetModel(
-      presetModel,
-      registryOverride,
-      provider.id,
-      reasoningProfile.wire,
-      reasoningProfile.support
-    )
-    if (modelConfig) {
-      model.customParameters = [{ name: 'thinkingConfig', type: 'json', value: JSON.stringify(modelConfig) }]
-    }
     const result = await buildAgentParams({
       request: {
         conversation: CONVERSATION,
@@ -3295,17 +3275,28 @@ describe('buildAgentParams Gemini 4 requests', () => {
           topP: 0.9,
           topK: 40,
           maxOutputTokens: 131_072,
-          providerOptions: {
-            google: {
-              cachedContent: 'cachedContents/old',
-              ...(callConfig && { thinkingConfig: callConfig })
-            }
-          }
+          providerOptions: { google: { cachedContent: 'cachedContents/old' } }
         }
       },
       signal: undefined,
       provider,
-      model,
+      model: makeModel({
+        id: `gemini::${id}`,
+        providerId: 'gemini',
+        apiModelId: id,
+        capabilities: [MODEL_CAPABILITY.REASONING],
+        reasoning: {
+          controls: [
+            {
+              kind: 'effort',
+              values: id === 'gemini-4-hydrogen' ? ['low', 'medium', 'high', 'xhigh'] : ['low', 'medium', 'high'],
+              default: id === 'gemini-4-hydrogen' ? 'high' : 'medium'
+            }
+          ],
+          defaultEffort: id === 'gemini-4-hydrogen' ? 'high' : 'medium',
+          selectableEfforts: id === 'gemini-4-hydrogen' ? ['low', 'medium', 'high', 'xhigh'] : ['low', 'medium', 'high']
+        }
+      }),
       assistant: makeAssistant({ settings: { reasoning_effort: effort } })
     })
     const sdkModel = createGoogleGenerativeAI({
@@ -3324,12 +3315,10 @@ describe('buildAgentParams Gemini 4 requests', () => {
       })
     ).rejects.toThrow('request captured')
     expect(body?.generationConfig).toMatchObject({ maxOutputTokens: 131_072 })
-    const expectedLevel = modelConfig && 'thinkingLevel' in modelConfig ? modelConfig.thinkingLevel : effort
-    if (expectedLevel) expect(body?.generationConfig.thinkingConfig).toMatchObject({ thinkingLevel: expectedLevel })
+    if (effort) expect(body?.generationConfig.thinkingConfig).toMatchObject({ thinkingLevel: effort })
     else expect(body?.generationConfig).not.toHaveProperty('thinkingConfig')
     for (const name of ['temperature', 'topP', 'topK']) expect(body?.generationConfig).not.toHaveProperty(name)
     expect(body?.generationConfig.thinkingConfig ?? {}).not.toHaveProperty('thinkingBudget')
-    expect(body).not.toHaveProperty('thinkingConfig')
     expect(body).not.toHaveProperty('cachedContent')
   })
 })

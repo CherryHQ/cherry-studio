@@ -3,7 +3,7 @@ import type { ImageModeDef } from '../schemas/model'
 import { googleModels } from './_api'
 import { defineCreator } from './types'
 
-const heliumThinkingLevels: ReasoningEffort[] = ['minimal', 'low', 'medium', 'high', 'xhigh']
+const heliumThinkingLevels: ReasoningEffort[] = ['minimal', 'low', 'medium', 'high']
 
 const nanoBanana3Supports = {
   aspectRatio: {
@@ -110,7 +110,6 @@ export default defineCreator({
     'gemini-4-argon',
     'gemini-4-hydrogen',
     'gemini-4-neon',
-    'gemini-helium',
     'gemini-flash-latest',
     'gemini-pro-latest'
   ],
@@ -263,7 +262,7 @@ export default defineCreator({
       inputModalities: ['text', 'image', 'audio', 'video'],
       outputModalities: ['text'],
       contextWindow: 1_048_576,
-      maxOutputTokens: 1_048_576,
+      maxOutputTokens: 65_536,
       reasoning: {
         controls: [{ kind: 'effort', values: heliumThinkingLevels, default: 'high' }]
       },

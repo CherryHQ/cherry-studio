@@ -6,7 +6,6 @@ const webToolModels = [
   'gemini-4-argon',
   'gemini-4-hydrogen',
   'gemini-4-neon',
-  'gemini-helium',
   'gemini-flash-latest',
   'gemini-pro-latest',
   'gemini-flash-lite-latest'

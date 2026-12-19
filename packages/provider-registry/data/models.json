@@ -11467,7 +11467,7 @@
       "family": "gemini-4",
       "id": "gemini-helium",
       "inputModalities": ["text", "image", "audio", "video"],
-      "maxOutputTokens": 1048576,
+      "maxOutputTokens": 65536,
       "metadata": {},
       "name": "Gemini Helium",
       "outputModalities": ["text"],
@@ -11489,6 +11489,10 @@
         }
       },
       "pricing": {
+        "cacheRead": {
+          "currency": "USD",
+          "perMillionTokens": 0.075
+        },
         "input": {
           "currency": "USD",
           "perMillionTokens": 1.5
@@ -11503,11 +11507,11 @@
           {
             "default": "high",
             "kind": "effort",
-            "values": ["minimal", "low", "medium", "high", "xhigh"]
+            "values": ["minimal", "low", "medium", "high"]
           }
         ],
         "defaultEffort": "high",
-        "supportedEfforts": ["minimal", "low", "medium", "high", "xhigh"],
+        "supportedEfforts": ["minimal", "low", "medium", "high"],
         "wireDialect": "effort"
       }
     },
@@ -26971,5 +26975,5 @@
       "ownedBy": "zhipu"
     }
   ],
-  "version": "6f887beb590e1ceb"
+  "version": "11ff1afc17d9f4c4"
 }

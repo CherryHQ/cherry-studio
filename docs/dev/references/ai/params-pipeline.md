@@ -307,10 +307,7 @@ body passthrough bypass the final capability check. Service tier values override
 custom body values, and SDK-produced fields override both.
 
 Native Gemini GenerateContent requests omit the flat model custom parameter
-`store`. For Gemini 4 models, the SDK serializes `thinkingConfig` only within
-`generationConfig`. When custom thinking settings contain `thinkingBudget`, the
-request builder drops that field and fills in the selected thinking level if the
-custom settings omit `thinkingLevel`.
+`store`. Other custom body fields use the usual passthrough rules.
 
 On Responses requests, a flat model custom parameter named
 `reasoning_effort` uses the SDK reasoning option. The SDK serializes it as

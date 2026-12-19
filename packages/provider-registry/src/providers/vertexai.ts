@@ -17,8 +17,7 @@ const geminiWebToolModels = [
   'gemini-flash-lite-latest',
   'gemini-4-hydrogen',
   'gemini-4-neon',
-  'gemini-4-carbon',
-  'gemini-helium'
+  'gemini-4-carbon'
 ]
 
 export default defineProvider({
@@ -39,7 +38,7 @@ export default defineProvider({
   overrides: [
     {
       apiModelId: 'gemini-helium',
-      // Standard PayGo rates for the global endpoint.
+      // Standard PayGo rates; the Helium offer is limited to the global endpoint.
       pricing: {
         input: { currency: 'USD', perMillionTokens: 1.5 },
         output: { currency: 'USD', perMillionTokens: 7.5 },

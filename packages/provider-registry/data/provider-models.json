@@ -36880,7 +36880,25 @@
     },
     {
       "apiModelId": "google/gemini-helium",
+      "limits": {
+        "contextWindow": 1048576,
+        "maxOutputTokens": 65536
+      },
       "modelId": "gemini-helium",
+      "pricing": {
+        "cacheRead": {
+          "currency": "USD",
+          "perMillionTokens": 0.075
+        },
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 1.5
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 7.5
+        }
+      },
       "providerId": "openrouter",
       "reasoningContracts": {
         "openai-chat-completions": {
@@ -59717,5 +59735,5 @@
       "providerId": "zhipu"
     }
   ],
-  "version": "2d2bb9cbdbca9705"
+  "version": "c43d3caeedbc7a35"
 }
