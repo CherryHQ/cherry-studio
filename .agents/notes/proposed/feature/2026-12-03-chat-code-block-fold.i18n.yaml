@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write .agents/notes/proposed/feature/2026-12-03-chat-code-block-fold.md
+2026-12-03-chat-code-block-fold.md: 566ecb8fa4e8777ca2d010fe404b9458aaa68a4e
+2026-12-03-chat-code-block-fold.zh.md: 7442a562b6c680c3208b5773870fdd5a5a30f434
