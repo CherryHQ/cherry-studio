@@ -51,6 +51,7 @@ vi.mock('@main/utils/file', async () => {
 
 const {
   createDeepSeekHarnessDirectIdentity,
+  healDeepSeekHarnessCredentials,
   resolveDeepSeekHarnessEndpoint,
   rollbackDeepSeekHarnessConfig,
   writeDeepSeekHarnessConfig,
@@ -278,7 +279,7 @@ describe('DeepSeek Harness config transaction', () => {
     })
   })
 
-  it('heals every stale managed key at top-level of a version: 1 document while preserving user keys', async () => {
+  it('heals every stale managed key at top-level of a version: 1 document while nesting user keys under refs', async () => {
     const identity = createDeepSeekHarnessDirectIdentity('anthropic', 'anthropic-messages')
     const staleHex = 'CHERRY_STUDIO_CODEMATE_AAAAAAAAAAAA_API_KEY'
     const staleGateway = 'CHERRY_STUDIO_CODEMATE_GATEWAY_API_KEY'
@@ -292,9 +293,568 @@ describe('DeepSeek Harness config transaction', () => {
 
     expect(parse(await readFile(path.join(dir, '.credentials.yaml'), 'utf8'))).toEqual({
       version: 1,
-      refs: { OTHER_KEY: 'keep', [identity.credentialRef]: 'sk-sensitive' },
-      DEEPSEEK_API_KEY: 'sk-user'
+      refs: { OTHER_KEY: 'keep', DEEPSEEK_API_KEY: 'sk-user', [identity.credentialRef]: 'sk-sensitive' }
     })
+  })
+
+  it('keeps the flat layout for an emptied file so DSH 0.1.0 keeps reading it', async () => {
+    await writeFile(path.join(dir, '.credentials.yaml'), '', { mode: 0o600 })
+
+    await writeDeepSeekHarnessConfig(dir, projection())
+
+    expect(parse(await readFile(path.join(dir, '.credentials.yaml'), 'utf8'))).toEqual({
+      [projection().credentialRef]: 'sk-sensitive'
+    })
+  })
+
+  it('repairs a scalar refs section and nests stray user keys so DSH 0.1.1 accepts the file', async () => {
+    await writeFile(path.join(dir, '.credentials.yaml'), 'version: 1\nrefs: oops\nUSER_KEY: sk-user\n', {
+      mode: 0o600
+    })
+
+    await writeDeepSeekHarnessConfig(dir, projection())
+
+    expect(parse(await readFile(path.join(dir, '.credentials.yaml'), 'utf8'))).toEqual({
+      version: 1,
+      refs: { USER_KEY: 'sk-user', [projection().credentialRef]: 'sk-sensitive' }
+    })
+  })
+
+  it('preserves the nested value when a top-level duplicate conflicts with it', async () => {
+    await writeFile(
+      path.join(dir, '.credentials.yaml'),
+      'version: 1\nrefs:\n  DEEPSEEK_API_KEY: current-value\nDEEPSEEK_API_KEY: stale-value\n',
+      { mode: 0o600 }
+    )
+
+    await writeDeepSeekHarnessConfig(dir, projection())
+
+    expect(parse(await readFile(path.join(dir, '.credentials.yaml'), 'utf8'))).toEqual({
+      version: 1,
+      refs: { DEEPSEEK_API_KEY: 'current-value', [projection().credentialRef]: 'sk-sensitive' }
+    })
+  })
+
+  it.each([
+    ['null', 'null'],
+    ['empty', '""']
+  ])('moves the only usable credential into refs when the nested entry is %s', async (_label, nested) => {
+    await writeFile(
+      path.join(dir, '.credentials.yaml'),
+      `version: 1\nrefs:\n  USER_KEY: ${nested}\nUSER_KEY: saved-value\n`,
+      { mode: 0o600 }
+    )
+
+    await writeDeepSeekHarnessConfig(dir, projection())
+
+    expect(parse(await readFile(path.join(dir, '.credentials.yaml'), 'utf8'))).toEqual({
+      version: 1,
+      refs: { USER_KEY: 'saved-value', [projection().credentialRef]: 'sk-sensitive' }
+    })
+  })
+
+  it('preserves a non-string nested entry and its top-level duplicate instead of deleting the usable credential', async () => {
+    const polluted = 'version: 1\nrefs:\n  USER_KEY: 123\nUSER_KEY: saved-value\n'
+    await writeFile(path.join(dir, '.credentials.yaml'), polluted, { mode: 0o600 })
+
+    await expect(healDeepSeekHarnessCredentials(dir)).resolves.toBe(false)
+    expect(await readFile(path.join(dir, '.credentials.yaml'), 'utf8')).toBe(polluted)
+  })
+
+  it('keeps an anchored top-level credential that the nested entry aliases', async () => {
+    const polluted = 'version: 1\nUSER_KEY: &shared saved-value\nrefs:\n  USER_KEY: *shared\n'
+    await writeFile(path.join(dir, '.credentials.yaml'), polluted, { mode: 0o600 })
+
+    await expect(healDeepSeekHarnessCredentials(dir)).resolves.toBe(false)
+    expect(await readFile(path.join(dir, '.credentials.yaml'), 'utf8')).toBe(polluted)
+
+    await writeDeepSeekHarnessConfig(dir, projection())
+
+    expect(parse(await readFile(path.join(dir, '.credentials.yaml'), 'utf8'))).toEqual({
+      version: 1,
+      USER_KEY: 'saved-value',
+      refs: { USER_KEY: 'saved-value', [projection().credentialRef]: 'sk-sensitive' }
+    })
+  })
+
+  it('nests a literal copy of an anchored credential still referenced from records', async () => {
+    await writeFile(
+      path.join(dir, '.credentials.yaml'),
+      'version: 1\nrefs: {}\nUSER_KEY: &shared saved-value\nrecords:\n  copy: *shared\n',
+      { mode: 0o600 }
+    )
+
+    await expect(healDeepSeekHarnessCredentials(dir)).resolves.toBe(true)
+
+    expect(parse(await readFile(path.join(dir, '.credentials.yaml'), 'utf8'))).toEqual({
+      version: 1,
+      USER_KEY: 'saved-value',
+      refs: { USER_KEY: 'saved-value' },
+      records: { copy: 'saved-value' }
+    })
+  })
+
+  it('keeps a top-level entry whose key node is anchored and referenced elsewhere', async () => {
+    await writeFile(
+      path.join(dir, '.credentials.yaml'),
+      'version: 1\nrefs: {}\n&k USER_KEY: saved-value\nrecords:\n  copy: *k\n',
+      { mode: 0o600 }
+    )
+
+    await expect(healDeepSeekHarnessCredentials(dir)).resolves.toBe(true)
+
+    expect(parse(await readFile(path.join(dir, '.credentials.yaml'), 'utf8'))).toEqual({
+      version: 1,
+      USER_KEY: 'saved-value',
+      refs: { USER_KEY: 'saved-value' },
+      records: { copy: 'USER_KEY' }
+    })
+  })
+
+  it('keeps a managed entry holding an anchor referenced from records', async () => {
+    const polluted =
+      'version: 1\nrefs: {}\nCHERRY_STUDIO_CODEMATE_GATEWAY_API_KEY:\n  inner: &shared sk-stale\nrecords:\n  copy: *shared\n'
+    await writeFile(path.join(dir, '.credentials.yaml'), polluted, { mode: 0o600 })
+
+    await expect(healDeepSeekHarnessCredentials(dir)).resolves.toBe(false)
+    expect(await readFile(path.join(dir, '.credentials.yaml'), 'utf8')).toBe(polluted)
+  })
+
+  it.each([
+    ['empty', '""'],
+    ['null', 'null']
+  ])(
+    'keeps an anchored %s nested credential referenced from records instead of rewriting its aliases',
+    async (_label, nested) => {
+      const polluted =
+        `version: 1\nrefs:\n  USER_KEY: &shared ${nested}\nUSER_KEY: saved-value\n` +
+        'records:\n  llm-pi-ai/foo:\n    kind: grant\n    payload:\n      token: *shared\n'
+      await writeFile(path.join(dir, '.credentials.yaml'), polluted, { mode: 0o600 })
+
+      await expect(healDeepSeekHarnessCredentials(dir)).resolves.toBe(false)
+      expect(await readFile(path.join(dir, '.credentials.yaml'), 'utf8')).toBe(polluted)
+    }
+  )
+
+  it('yields an empty nested credential whose refs key node is anchored and referenced elsewhere', async () => {
+    await writeFile(
+      path.join(dir, '.credentials.yaml'),
+      'version: 1\nrefs:\n  &k USER_KEY: ""\nUSER_KEY: saved-value\nrecords:\n  copy: *k\n',
+      { mode: 0o600 }
+    )
+
+    await expect(healDeepSeekHarnessCredentials(dir)).resolves.toBe(true)
+
+    expect(parse(await readFile(path.join(dir, '.credentials.yaml'), 'utf8'))).toEqual({
+      version: 1,
+      refs: { USER_KEY: 'saved-value' },
+      records: { copy: 'USER_KEY' }
+    })
+  })
+
+  it('replaces a nested alias to an anchored empty value without mutating the anchor target', async () => {
+    await writeFile(
+      path.join(dir, '.credentials.yaml'),
+      'version: 1\nrecords:\n  copy: &shared ""\nrefs:\n  USER_KEY: *shared\nUSER_KEY: saved-value\n',
+      { mode: 0o600 }
+    )
+
+    await expect(healDeepSeekHarnessCredentials(dir)).resolves.toBe(true)
+
+    expect(parse(await readFile(path.join(dir, '.credentials.yaml'), 'utf8'))).toEqual({
+      version: 1,
+      records: { copy: '' },
+      refs: { USER_KEY: 'saved-value' }
+    })
+  })
+
+  it('refuses to overwrite a managed refs entry anchored and referenced from records', async () => {
+    const polluted = `version: 1\nrefs:\n  ${projection().credentialRef}: &shared ""\nrecords:\n  copy: *shared\n`
+    await writeFile(path.join(dir, '.credentials.yaml'), polluted, { mode: 0o600 })
+
+    await expect(writeDeepSeekHarnessConfig(dir, projection())).rejects.toThrow(/anchored/)
+    expect(await readFile(path.join(dir, '.credentials.yaml'), 'utf8')).toBe(polluted)
+  })
+
+  it.each([
+    ['anchored scalar', (ref: string) => `${ref}: &shared old-secret\nOTHER_KEY: *shared\n`],
+    [
+      'entry containing an anchored scalar',
+      (ref: string) => `${ref}:\n  inner: &shared old-secret\nOTHER_KEY: *shared\n`
+    ]
+  ])('refuses to overwrite a flat credential with an %s referenced elsewhere', async (_label, build) => {
+    const identity = createDeepSeekHarnessDirectIdentity('anthropic', 'anthropic-messages')
+    const polluted = build(identity.credentialRef)
+    await writeFile(path.join(dir, '.credentials.yaml'), polluted, { mode: 0o600 })
+
+    await expect(writeDeepSeekHarnessConfig(dir, projection())).rejects.toThrow(/anchored/)
+    expect(await readFile(path.join(dir, '.credentials.yaml'), 'utf8')).toBe(polluted)
+  })
+
+  it('replaces a flat alias credential without mutating the anchor target', async () => {
+    const identity = createDeepSeekHarnessDirectIdentity('anthropic', 'anthropic-messages')
+    await writeFile(
+      path.join(dir, '.credentials.yaml'),
+      `OTHER_KEY: &shared old-other\n${identity.credentialRef}: *shared\n`,
+      { mode: 0o600 }
+    )
+
+    await writeDeepSeekHarnessConfig(dir, projection())
+
+    expect(parse(await readFile(path.join(dir, '.credentials.yaml'), 'utf8'))).toEqual({
+      OTHER_KEY: 'old-other',
+      [identity.credentialRef]: 'sk-sensitive'
+    })
+  })
+
+  it('leaves a stray credential in place when the refs section is anchored and referenced from records', async () => {
+    const polluted = 'version: 1\nrefs: &refs\n  USER_KEY: ""\nUSER_KEY: saved-value\nrecords:\n  copy: *refs\n'
+    await writeFile(path.join(dir, '.credentials.yaml'), polluted, { mode: 0o600 })
+
+    await expect(healDeepSeekHarnessCredentials(dir)).resolves.toBe(false)
+    expect(await readFile(path.join(dir, '.credentials.yaml'), 'utf8')).toBe(polluted)
+  })
+
+  it('refuses to write into a refs section anchored and referenced from records', async () => {
+    const polluted = 'version: 1\nrefs: &refs\n  OTHER: keep\nrecords:\n  copy: *refs\n'
+    await writeFile(path.join(dir, '.credentials.yaml'), polluted, { mode: 0o600 })
+
+    await expect(writeDeepSeekHarnessConfig(dir, projection())).rejects.toThrow(/anchored/)
+    expect(await readFile(path.join(dir, '.credentials.yaml'), 'utf8')).toBe(polluted)
+  })
+
+  it('writes other config files when the anchored refs section already holds the credential', async () => {
+    const identity = createDeepSeekHarnessDirectIdentity('anthropic', 'anthropic-messages')
+    await writeFile(
+      path.join(dir, '.credentials.yaml'),
+      `version: 1\nrefs: &refs\n  ${identity.credentialRef}: sk-sensitive\nrecords:\n  copy: *refs\n`,
+      { mode: 0o600 }
+    )
+
+    await writeDeepSeekHarnessConfig(dir, projection())
+
+    expect(parse(await readFile(path.join(dir, '.credentials.yaml'), 'utf8'))).toEqual({
+      version: 1,
+      refs: { [identity.credentialRef]: 'sk-sensitive' },
+      records: { copy: { [identity.credentialRef]: 'sk-sensitive' } }
+    })
+  })
+
+  it('leaves an anchored document referenced from its own records untouched', async () => {
+    const polluted =
+      '--- &root\nversion: 1\nrefs: {}\nCHERRY_STUDIO_CODEMATE_GATEWAY_API_KEY: sk-stale\nrecords:\n  self: *root\n'
+    await writeFile(path.join(dir, '.credentials.yaml'), polluted, { mode: 0o600 })
+
+    await expect(healDeepSeekHarnessCredentials(dir)).resolves.toBe(false)
+    expect(await readFile(path.join(dir, '.credentials.yaml'), 'utf8')).toBe(polluted)
+    await expect(writeDeepSeekHarnessConfig(dir, projection())).rejects.toThrow(/anchored/)
+    expect(await readFile(path.join(dir, '.credentials.yaml'), 'utf8')).toBe(polluted)
+  })
+
+  it('resolves a nested alias to the anchor definition preceding it when anchors are redefined', async () => {
+    await writeFile(
+      path.join(dir, '.credentials.yaml'),
+      'version: 1\nrecords:\n  first: &shared ""\n  second: &shared usable-value\nrefs:\n  USER_KEY: *shared\nUSER_KEY: stale-value\n',
+      { mode: 0o600 }
+    )
+
+    await expect(healDeepSeekHarnessCredentials(dir)).resolves.toBe(true)
+
+    expect(parse(await readFile(path.join(dir, '.credentials.yaml'), 'utf8'))).toEqual({
+      version: 1,
+      records: { first: '', second: 'usable-value' },
+      refs: { USER_KEY: 'usable-value' }
+    })
+  })
+
+  it('yields a nested alias resolving to a redefined empty anchor to the saved top-level value', async () => {
+    await writeFile(
+      path.join(dir, '.credentials.yaml'),
+      'version: 1\nrecords:\n  first: &shared usable-value\n  second: &shared ""\nrefs:\n  USER_KEY: *shared\nUSER_KEY: saved-value\n',
+      { mode: 0o600 }
+    )
+
+    await expect(healDeepSeekHarnessCredentials(dir)).resolves.toBe(true)
+
+    expect(parse(await readFile(path.join(dir, '.credentials.yaml'), 'utf8'))).toEqual({
+      version: 1,
+      records: { first: 'usable-value', second: '' },
+      refs: { USER_KEY: 'saved-value' }
+    })
+  })
+
+  it('heals a top-level alias credential by nesting its resolved value without touching the anchor target', async () => {
+    await writeFile(
+      path.join(dir, '.credentials.yaml'),
+      'version: 1\nrecords:\n  copy: &shared saved-value\nrefs: {}\nUSER_KEY: *shared\n',
+      { mode: 0o600 }
+    )
+
+    await expect(healDeepSeekHarnessCredentials(dir)).resolves.toBe(true)
+
+    expect(parse(await readFile(path.join(dir, '.credentials.yaml'), 'utf8'))).toEqual({
+      version: 1,
+      records: { copy: 'saved-value' },
+      refs: { USER_KEY: 'saved-value' }
+    })
+  })
+
+  it('preserves the usable credential behind an alias-keyed refs entry instead of shadowing it', async () => {
+    await writeFile(
+      path.join(dir, '.credentials.yaml'),
+      'version: 1\nrefs:\n  KEY_HOLDER: &k USER_KEY\n  *k : current-value\nUSER_KEY: stale-value\n',
+      { mode: 0o600 }
+    )
+
+    await expect(healDeepSeekHarnessCredentials(dir)).resolves.toBe(true)
+
+    const text = await readFile(path.join(dir, '.credentials.yaml'), 'utf8')
+    expect(text).toContain('*k')
+    expect(text).not.toContain('\n  USER_KEY:')
+    expect(parse(text)).toEqual({
+      version: 1,
+      refs: { KEY_HOLDER: 'USER_KEY', USER_KEY: 'current-value' }
+    })
+  })
+
+  it('yields an empty alias-keyed refs entry to the saved top-level value without duplicating the key', async () => {
+    await writeFile(
+      path.join(dir, '.credentials.yaml'),
+      'version: 1\nrefs:\n  KEY_HOLDER: &k USER_KEY\n  *k : ""\nUSER_KEY: saved-value\n',
+      { mode: 0o600 }
+    )
+
+    await expect(healDeepSeekHarnessCredentials(dir)).resolves.toBe(true)
+
+    const text = await readFile(path.join(dir, '.credentials.yaml'), 'utf8')
+    expect(text).toContain('*k')
+    expect(text).not.toContain('\n  USER_KEY:')
+    expect(parse(text)).toEqual({
+      version: 1,
+      refs: { KEY_HOLDER: 'USER_KEY', USER_KEY: 'saved-value' }
+    })
+  })
+
+  it('keeps an anchored empty alias-keyed refs entry referenced from records instead of rewriting its aliases', async () => {
+    const polluted =
+      'version: 1\nrefs:\n  KEY_HOLDER: &k USER_KEY\n  *k : &shared ""\nUSER_KEY: saved-value\nrecords:\n  copy: *shared\n'
+    await writeFile(path.join(dir, '.credentials.yaml'), polluted, { mode: 0o600 })
+
+    await expect(healDeepSeekHarnessCredentials(dir)).resolves.toBe(false)
+    expect(await readFile(path.join(dir, '.credentials.yaml'), 'utf8')).toBe(polluted)
+  })
+
+  it('heals alias-keyed version and refs sections whose anchors are defined under records', async () => {
+    await writeFile(
+      path.join(dir, '.credentials.yaml'),
+      'records:\n  version-holder: &v version\n  refs-holder: &r refs\n  key-holder: &k USER_KEY\n*v : 1\n*r :\n  *k : current-value\nUSER_KEY: stale-value\n',
+      { mode: 0o600 }
+    )
+
+    await expect(healDeepSeekHarnessCredentials(dir)).resolves.toBe(true)
+
+    expect(parse(await readFile(path.join(dir, '.credentials.yaml'), 'utf8'))).toEqual({
+      records: { 'version-holder': 'version', 'refs-holder': 'refs', 'key-holder': 'USER_KEY' },
+      version: 1,
+      refs: { USER_KEY: 'current-value' }
+    })
+  })
+
+  it('heals a top-level alias-keyed credential whose anchor is defined under refs', async () => {
+    await writeFile(
+      path.join(dir, '.credentials.yaml'),
+      'version: 1\nrefs:\n  KEY_HOLDER: &k USER_KEY\n*k : saved-value\n',
+      { mode: 0o600 }
+    )
+
+    await expect(healDeepSeekHarnessCredentials(dir)).resolves.toBe(true)
+
+    expect(parse(await readFile(path.join(dir, '.credentials.yaml'), 'utf8'))).toEqual({
+      version: 1,
+      refs: { KEY_HOLDER: 'USER_KEY', USER_KEY: 'saved-value' }
+    })
+  })
+
+  it('updates an alias-keyed managed refs entry in place on a direct write', async () => {
+    const identity = createDeepSeekHarnessDirectIdentity('anthropic', 'anthropic-messages')
+    await writeFile(
+      path.join(dir, '.credentials.yaml'),
+      `version: 1\nrefs:\n  KEY_HOLDER: &k ${identity.credentialRef}\n  *k : old-secret\n`,
+      { mode: 0o600 }
+    )
+
+    await writeDeepSeekHarnessConfig(dir, projection())
+
+    const text = await readFile(path.join(dir, '.credentials.yaml'), 'utf8')
+    expect(text).toContain('*k')
+    expect(text).not.toContain(`\n  ${identity.credentialRef}:`)
+    expect(parse(text)).toEqual({
+      version: 1,
+      refs: { KEY_HOLDER: identity.credentialRef, [identity.credentialRef]: 'sk-sensitive' }
+    })
+  })
+
+  it('refuses to overwrite an alias-keyed managed refs entry anchored and referenced from records', async () => {
+    const identity = createDeepSeekHarnessDirectIdentity('anthropic', 'anthropic-messages')
+    const polluted = `version: 1\nrefs:\n  KEY_HOLDER: &k ${identity.credentialRef}\n  *k : &shared old-secret\nrecords:\n  copy: *shared\n`
+    await writeFile(path.join(dir, '.credentials.yaml'), polluted, { mode: 0o600 })
+
+    await expect(writeDeepSeekHarnessConfig(dir, projection())).rejects.toThrow(/anchored/)
+    expect(await readFile(path.join(dir, '.credentials.yaml'), 'utf8')).toBe(polluted)
+  })
+
+  it('updates an alias-keyed flat credential in place on a direct write', async () => {
+    const identity = createDeepSeekHarnessDirectIdentity('anthropic', 'anthropic-messages')
+    await writeFile(path.join(dir, '.credentials.yaml'), `OTHER_KEY: &k ${identity.credentialRef}\n*k : old-secret\n`, {
+      mode: 0o600
+    })
+
+    await writeDeepSeekHarnessConfig(dir, projection())
+
+    const text = await readFile(path.join(dir, '.credentials.yaml'), 'utf8')
+    expect(text).toContain('*k')
+    expect(text).not.toContain(`\n${identity.credentialRef}:`)
+    expect(parse(text)).toEqual({
+      OTHER_KEY: identity.credentialRef,
+      [identity.credentialRef]: 'sk-sensitive'
+    })
+  })
+
+  it('deletes a managed entry whose anchor is only referenced inside itself', async () => {
+    await writeFile(
+      path.join(dir, '.credentials.yaml'),
+      'version: 1\nrefs: {}\nCHERRY_STUDIO_CODEMATE_GATEWAY_API_KEY:\n  inner: &shared sk-stale\n  copy: *shared\n',
+      { mode: 0o600 }
+    )
+
+    await expect(healDeepSeekHarnessCredentials(dir)).resolves.toBe(true)
+
+    expect(parse(await readFile(path.join(dir, '.credentials.yaml'), 'utf8'))).toEqual({ version: 1, refs: {} })
+  })
+
+  it('overwrites a flat credential whose anchor is only referenced inside itself', async () => {
+    const identity = createDeepSeekHarnessDirectIdentity('anthropic', 'anthropic-messages')
+    await writeFile(
+      path.join(dir, '.credentials.yaml'),
+      `${identity.credentialRef}:\n  inner: &shared old-secret\n  copy: *shared\nOTHER_KEY: keep\n`,
+      { mode: 0o600 }
+    )
+
+    await writeDeepSeekHarnessConfig(dir, projection())
+
+    expect(parse(await readFile(path.join(dir, '.credentials.yaml'), 'utf8'))).toEqual({
+      OTHER_KEY: 'keep',
+      [identity.credentialRef]: 'sk-sensitive'
+    })
+  })
+
+  it('overwrites a flat credential whose anchor was redefined after the referencing alias', async () => {
+    const identity = createDeepSeekHarnessDirectIdentity('anthropic', 'anthropic-messages')
+    await writeFile(
+      path.join(dir, '.credentials.yaml'),
+      `OTHER_KEY: &shared first-value\nrecords:\n  copy: *shared\n${identity.credentialRef}: &shared old-secret\n`,
+      { mode: 0o600 }
+    )
+
+    await writeDeepSeekHarnessConfig(dir, projection())
+
+    expect(parse(await readFile(path.join(dir, '.credentials.yaml'), 'utf8'))).toEqual({
+      OTHER_KEY: 'first-value',
+      records: { copy: 'first-value' },
+      [identity.credentialRef]: 'sk-sensitive'
+    })
+  })
+
+  it('heals a top-level credential whose anchor was redefined after the referencing alias', async () => {
+    await writeFile(
+      path.join(dir, '.credentials.yaml'),
+      'version: 1\nrecords:\n  first: &shared other-value\n  copy: *shared\nrefs: {}\nUSER_KEY: &shared saved-value\n',
+      { mode: 0o600 }
+    )
+
+    await expect(healDeepSeekHarnessCredentials(dir)).resolves.toBe(true)
+
+    expect(parse(await readFile(path.join(dir, '.credentials.yaml'), 'utf8'))).toEqual({
+      version: 1,
+      records: { first: 'other-value', copy: 'other-value' },
+      refs: { USER_KEY: 'saved-value' }
+    })
+  })
+
+  it('yields an empty nested credential whose anchor was redefined after the referencing alias', async () => {
+    await writeFile(
+      path.join(dir, '.credentials.yaml'),
+      'version: 1\nrecords:\n  first: &shared other-value\n  copy: *shared\nrefs:\n  USER_KEY: &shared ""\nUSER_KEY: saved-value\n',
+      { mode: 0o600 }
+    )
+
+    await expect(healDeepSeekHarnessCredentials(dir)).resolves.toBe(true)
+
+    expect(parse(await readFile(path.join(dir, '.credentials.yaml'), 'utf8'))).toEqual({
+      version: 1,
+      records: { first: 'other-value', copy: 'other-value' },
+      refs: { USER_KEY: 'saved-value' }
+    })
+  })
+
+  it('leaves a sequence refs section untouched instead of discarding user data', async () => {
+    const polluted = 'version: 1\nrefs:\n  - USER_KEY: saved-value\nUSER_KEY: sk-user\n'
+    await writeFile(path.join(dir, '.credentials.yaml'), polluted, { mode: 0o600 })
+
+    await expect(healDeepSeekHarnessCredentials(dir)).resolves.toBe(false)
+    expect(await readFile(path.join(dir, '.credentials.yaml'), 'utf8')).toBe(polluted)
+  })
+
+  it('leaves a healthy records-only store untouched when healing', async () => {
+    const healthy = 'version: 1\nrecords: {}\n'
+    await writeFile(path.join(dir, '.credentials.yaml'), healthy, { mode: 0o600 })
+
+    await expect(healDeepSeekHarnessCredentials(dir)).resolves.toBe(false)
+    expect(await readFile(path.join(dir, '.credentials.yaml'), 'utf8')).toBe(healthy)
+  })
+
+  it('drops managed pollution with non-string values but leaves foreign entries for DSH to report', async () => {
+    await writeFile(
+      path.join(dir, '.credentials.yaml'),
+      'version: 1\nrefs: {}\nCHERRY_STUDIO_CODEMATE_GATEWAY_API_KEY: 123\ncount: 5\n',
+      { mode: 0o600 }
+    )
+
+    await writeDeepSeekHarnessConfig(dir, projection())
+
+    expect(parse(await readFile(path.join(dir, '.credentials.yaml'), 'utf8'))).toEqual({
+      version: 1,
+      refs: { [projection().credentialRef]: 'sk-sensitive' },
+      count: 5
+    })
+  })
+
+  it('heals stale top-level entries without writing a new secret', async () => {
+    await writeFile(
+      path.join(dir, '.credentials.yaml'),
+      'version: 1\nrefs:\n  OTHER: keep\nCHERRY_STUDIO_CODEMATE_GATEWAY_API_KEY: sk-stale\nUSER_KEY: sk-user\n',
+      { mode: 0o600 }
+    )
+
+    await expect(healDeepSeekHarnessCredentials(dir)).resolves.toBe(true)
+    expect(parse(await readFile(path.join(dir, '.credentials.yaml'), 'utf8'))).toEqual({
+      version: 1,
+      refs: { OTHER: 'keep', USER_KEY: 'sk-user' }
+    })
+    await expect(healDeepSeekHarnessCredentials(dir)).resolves.toBe(false)
+  })
+
+  it('leaves a missing, flat, or empty credentials file untouched when healing', async () => {
+    await expect(healDeepSeekHarnessCredentials(dir)).resolves.toBe(false)
+    await expect(readFile(path.join(dir, '.credentials.yaml'), 'utf8')).rejects.toMatchObject({ code: 'ENOENT' })
+
+    await writeFile(path.join(dir, '.credentials.yaml'), 'FLAT_KEY: flat\n', { mode: 0o600 })
+    await expect(healDeepSeekHarnessCredentials(dir)).resolves.toBe(false)
+    expect(await readFile(path.join(dir, '.credentials.yaml'), 'utf8')).toBe('FLAT_KEY: flat\n')
+
+    await writeFile(path.join(dir, '.credentials.yaml'), '', { mode: 0o600 })
+    await expect(healDeepSeekHarnessCredentials(dir)).resolves.toBe(false)
+    expect(await readFile(path.join(dir, '.credentials.yaml'), 'utf8')).toBe('')
   })
 
   it('keeps the flat layout pre-0.1.1 DSH reads, including a credential named version', async () => {
@@ -599,6 +1159,44 @@ describe('DeepSeek Harness config transaction', () => {
       await expect(pendingWrite).resolves.toBeDefined()
     }
   )
+
+  it('heals credentials without waiting for an unrelated profile lock', async () => {
+    const lockPath = path.join(dir, 'profiles/headless/package.json.lock')
+    await mkdir(path.dirname(lockPath), { recursive: true })
+    await writeFile(lockPath, 'external owner', { mode: 0o600 })
+    await writeFile(
+      path.join(dir, '.credentials.yaml'),
+      'version: 1\nrefs: {}\nCHERRY_STUDIO_CODEMATE_GATEWAY_API_KEY: sk-stale\n',
+      { mode: 0o600 }
+    )
+
+    await expect(healDeepSeekHarnessCredentials(dir)).resolves.toBe(true)
+
+    expect(parse(await readFile(path.join(dir, '.credentials.yaml'), 'utf8'))).toEqual({ version: 1, refs: {} })
+    expect(await readFile(lockPath, 'utf8')).toBe('external owner')
+  })
+
+  it('waits past the generic lock timeout for a credentials lock held by a live DSH writer', async () => {
+    // DSH record mutations can hold the shared credentials lock across a
+    // provider round trip; its own writers wait 30s for this lock.
+    const lockPath = path.join(dir, '.credentials.yaml.lock')
+    await writeFile(lockPath, 'external owner', { mode: 0o600 })
+    await writeFile(
+      path.join(dir, '.credentials.yaml'),
+      'version: 1\nrefs: {}\nCHERRY_STUDIO_CODEMATE_GATEWAY_API_KEY: sk-stale\n',
+      { mode: 0o600 }
+    )
+
+    const outcome = healDeepSeekHarnessCredentials(dir).then(
+      () => 'resolved',
+      () => 'rejected'
+    )
+    await new Promise((resolve) => setTimeout(resolve, 2100))
+    await unlink(lockPath)
+
+    await expect(outcome).resolves.toBe('resolved')
+    expect(parse(await readFile(path.join(dir, '.credentials.yaml'), 'utf8'))).toEqual({ version: 1, refs: {} })
+  })
 
   it('reclaims a managed lock after its owner process has exited', async () => {
     const lockPath = path.join(dir, '.credentials.yaml.lock')
