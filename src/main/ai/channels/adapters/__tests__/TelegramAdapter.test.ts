@@ -78,6 +78,36 @@ describe('TelegramAdapter', () => {
     })
   }
 
+  function createMockBotInstance() {
+    return {
+      use: vi.fn(),
+      command: vi.fn(),
+      on: vi.fn(),
+      api: {
+        config: {
+          use: vi.fn()
+        },
+        setMyCommands: vi.fn().mockResolvedValue(undefined),
+        sendMessage: vi.fn().mockResolvedValue(undefined),
+        sendChatAction: vi.fn().mockResolvedValue(undefined),
+        sendDocument: vi.fn().mockResolvedValue(undefined)
+      },
+      catch: vi.fn(),
+      start: vi.fn().mockImplementation(async (options) => {
+        await options?.onStart?.({})
+      }),
+      stop: vi.fn().mockResolvedValue(undefined)
+    }
+  }
+
+  function restoreDefaultBotMock() {
+    vi.mocked(Bot)
+      .mockReset()
+      .mockImplementation(function BotMock() {
+        return mockBot
+      })
+  }
+
   it('reports connected only after grammY confirms polling startup', async () => {
     let onStart: (() => void) | undefined
     mockBot.start.mockImplementationOnce((options) => {
@@ -498,5 +528,316 @@ describe('TelegramAdapter', () => {
       userName: 'TestUser',
       text: 'Hello bot'
     })
+  })
+
+  it('forwards AbortSignal to setMyCommands during connect() and skips polling when disconnect() or abortConnect() interrupts setup', async () => {
+    const bot1 = createMockBotInstance()
+    let signal1: AbortSignal | undefined
+    let resolveCommands1: (() => void) | undefined
+    bot1.api.setMyCommands.mockImplementationOnce((_commands: unknown, _other: unknown, signal?: AbortSignal) => {
+      signal1 = signal
+      return new Promise<true>((resolve) => {
+        resolveCommands1 = () => resolve(true)
+      })
+    })
+
+    const bot2 = createMockBotInstance()
+    let signal2: AbortSignal | undefined
+    bot2.api.setMyCommands.mockImplementationOnce((_commands: unknown, _other: unknown, signal?: AbortSignal) => {
+      signal2 = signal
+      return new Promise<true>((_resolve, reject) => {
+        signal?.addEventListener('abort', () => reject(Object.assign(new Error('Aborted'), { name: 'AbortError' })), {
+          once: true
+        })
+      })
+    })
+
+    vi.mocked(Bot)
+      .mockImplementationOnce(function () {
+        return bot1 as unknown as Bot
+      })
+      .mockImplementationOnce(function () {
+        return bot2 as unknown as Bot
+      })
+
+    const adapter1 = createAdapter()
+    const adapter2 = createAdapter()
+    try {
+      const connecting1 = adapter1.connect()
+      await vi.waitFor(() => expect(bot1.api.setMyCommands).toHaveBeenCalledOnce())
+      expect(signal1).toBeInstanceOf(AbortSignal)
+      expect(signal1!.aborted).toBe(false)
+
+      await adapter1.disconnect()
+      expect(signal1!.aborted).toBe(true)
+
+      resolveCommands1?.()
+      await connecting1
+      expect(bot1.start).not.toHaveBeenCalled()
+      expect(adapter1.connected).toBe(false)
+
+      const logSpy2 = vi.fn()
+      adapter2.on('log', logSpy2)
+      const connecting2 = adapter2.connect()
+      await vi.waitFor(() => expect(bot2.api.setMyCommands).toHaveBeenCalledOnce())
+      expect(signal2).toBeInstanceOf(AbortSignal)
+      expect(signal2!.aborted).toBe(false)
+
+      adapter2.abortConnect()
+      await connecting2
+      expect(signal2!.aborted).toBe(true)
+      expect(bot2.start).not.toHaveBeenCalled()
+      expect(adapter2.connected).toBe(false)
+      expect(logSpy2).not.toHaveBeenCalledWith(expect.objectContaining({ level: 'error' }))
+    } finally {
+      resolveCommands1?.()
+      await adapter1.disconnect()
+      await adapter2.disconnect()
+      restoreDefaultBotMock()
+    }
+  })
+
+  it('aborts an in-flight reconnect setMyCommands request on disconnect() and abortConnect()', async () => {
+    vi.useFakeTimers()
+    const bot1 = createMockBotInstance()
+    bot1.start.mockRejectedValueOnce(new Error('409: Conflict'))
+    const bot2 = createMockBotInstance()
+    let signal1: AbortSignal | undefined
+    bot2.api.setMyCommands.mockImplementationOnce((_commands: unknown, _other: unknown, signal?: AbortSignal) => {
+      signal1 = signal
+      return new Promise<true>((_resolve, reject) => {
+        signal?.addEventListener('abort', () => reject(Object.assign(new Error('Aborted'), { name: 'AbortError' })), {
+          once: true
+        })
+      })
+    })
+
+    const bot3 = createMockBotInstance()
+    bot3.start.mockRejectedValueOnce(new Error('409: Conflict'))
+    const bot4 = createMockBotInstance()
+    let signal2: AbortSignal | undefined
+    bot4.api.setMyCommands.mockImplementationOnce((_commands: unknown, _other: unknown, signal?: AbortSignal) => {
+      signal2 = signal
+      return new Promise<true>((_resolve, reject) => {
+        signal?.addEventListener('abort', () => reject(Object.assign(new Error('Aborted'), { name: 'AbortError' })), {
+          once: true
+        })
+      })
+    })
+
+    vi.mocked(Bot)
+      .mockImplementationOnce(function () {
+        return bot1 as unknown as Bot
+      })
+      .mockImplementationOnce(function () {
+        return bot2 as unknown as Bot
+      })
+      .mockImplementationOnce(function () {
+        return bot3 as unknown as Bot
+      })
+      .mockImplementationOnce(function () {
+        return bot4 as unknown as Bot
+      })
+
+    const adapter1 = createAdapter()
+    const adapter2 = createAdapter()
+    try {
+      await adapter1.connect()
+      await vi.advanceTimersByTimeAsync(0)
+      await vi.advanceTimersByTimeAsync(1_000)
+
+      expect(signal1).toBeInstanceOf(AbortSignal)
+      expect(signal1!.aborted).toBe(false)
+
+      const statusSpy1 = vi.fn()
+      const logSpy1 = vi.fn()
+      adapter1.on('statusChange', statusSpy1)
+      adapter1.on('log', logSpy1)
+      await adapter1.disconnect()
+      await vi.advanceTimersByTimeAsync(0)
+
+      expect(signal1!.aborted).toBe(true)
+      expect(statusSpy1).not.toHaveBeenCalled()
+      expect(logSpy1).not.toHaveBeenCalledWith(expect.objectContaining({ level: 'error' }))
+      expect(bot2.start).not.toHaveBeenCalled()
+      expect(vi.getTimerCount()).toBe(0)
+
+      await adapter2.connect()
+      await vi.advanceTimersByTimeAsync(0)
+      await vi.advanceTimersByTimeAsync(1_000)
+
+      expect(signal2).toBeInstanceOf(AbortSignal)
+      expect(signal2!.aborted).toBe(false)
+
+      const statusSpy2 = vi.fn()
+      const logSpy2 = vi.fn()
+      adapter2.on('statusChange', statusSpy2)
+      adapter2.on('log', logSpy2)
+      adapter2.abortConnect()
+      await vi.advanceTimersByTimeAsync(0)
+
+      expect(signal2!.aborted).toBe(true)
+      expect(statusSpy2).not.toHaveBeenCalled()
+      expect(logSpy2).not.toHaveBeenCalledWith(expect.objectContaining({ level: 'error' }))
+      expect(bot4.start).not.toHaveBeenCalled()
+      expect(vi.getTimerCount()).toBe(0)
+    } finally {
+      await adapter1.disconnect()
+      await adapter2.disconnect()
+      restoreDefaultBotMock()
+    }
+  })
+
+  it('allows a fresh connect() after disconnect() while an earlier reconnect setup is still unsettled and ignores late settlement', async () => {
+    vi.useFakeTimers()
+    const bot1 = createMockBotInstance()
+    bot1.start.mockRejectedValueOnce(new Error('409: Conflict'))
+    const bot2 = createMockBotInstance()
+    let staleSignal1: AbortSignal | undefined
+    let resolveStaleCommands: (() => void) | undefined
+    bot2.api.setMyCommands.mockImplementationOnce((_commands: unknown, _other: unknown, signal?: AbortSignal) => {
+      staleSignal1 = signal
+      return new Promise<true>((resolve) => {
+        resolveStaleCommands = () => resolve(true)
+      })
+    })
+    const bot3 = createMockBotInstance()
+
+    const bot4 = createMockBotInstance()
+    bot4.start.mockRejectedValueOnce(new Error('409: Conflict'))
+    const bot5 = createMockBotInstance()
+    let staleSignal2: AbortSignal | undefined
+    let rejectStaleCommands: ((err: Error) => void) | undefined
+    bot5.api.setMyCommands.mockImplementationOnce((_commands: unknown, _other: unknown, signal?: AbortSignal) => {
+      staleSignal2 = signal
+      return new Promise<true>((_resolve, reject) => {
+        rejectStaleCommands = reject
+      })
+    })
+    const bot6 = createMockBotInstance()
+
+    vi.mocked(Bot)
+      .mockImplementationOnce(function () {
+        return bot1 as unknown as Bot
+      })
+      .mockImplementationOnce(function () {
+        return bot2 as unknown as Bot
+      })
+      .mockImplementationOnce(function () {
+        return bot3 as unknown as Bot
+      })
+      .mockImplementationOnce(function () {
+        return bot4 as unknown as Bot
+      })
+      .mockImplementationOnce(function () {
+        return bot5 as unknown as Bot
+      })
+      .mockImplementationOnce(function () {
+        return bot6 as unknown as Bot
+      })
+
+    const adapter = createAdapter()
+    try {
+      await adapter.connect()
+      await vi.advanceTimersByTimeAsync(0)
+      await vi.advanceTimersByTimeAsync(1_000)
+
+      expect(staleSignal1).toBeInstanceOf(AbortSignal)
+      expect(staleSignal1!.aborted).toBe(false)
+
+      await adapter.disconnect()
+      expect(staleSignal1!.aborted).toBe(true)
+
+      await adapter.connect()
+      expect(bot3.start).toHaveBeenCalledOnce()
+      expect(adapter.connected).toBe(true)
+
+      const logSpy1 = vi.fn()
+      adapter.on('log', logSpy1)
+      resolveStaleCommands?.()
+      await vi.advanceTimersByTimeAsync(0)
+
+      expect(bot2.start).not.toHaveBeenCalled()
+      expect(adapter.connected).toBe(true)
+      expect(logSpy1).not.toHaveBeenCalledWith(expect.objectContaining({ level: 'error' }))
+
+      await adapter.disconnect()
+
+      await adapter.connect()
+      await vi.advanceTimersByTimeAsync(0)
+      await vi.advanceTimersByTimeAsync(1_000)
+
+      expect(staleSignal2).toBeInstanceOf(AbortSignal)
+      expect(staleSignal2!.aborted).toBe(false)
+
+      await adapter.disconnect()
+      expect(staleSignal2!.aborted).toBe(true)
+
+      await adapter.connect()
+      expect(bot6.start).toHaveBeenCalledOnce()
+      expect(adapter.connected).toBe(true)
+
+      const statusSpy2 = vi.fn()
+      const logSpy2 = vi.fn()
+      adapter.on('statusChange', statusSpy2)
+      adapter.on('log', logSpy2)
+      rejectStaleCommands?.(new Error('late stale failure'))
+      await vi.advanceTimersByTimeAsync(0)
+
+      expect(statusSpy2).not.toHaveBeenCalled()
+      expect(logSpy2).not.toHaveBeenCalledWith(expect.objectContaining({ level: 'error' }))
+      expect(adapter.connected).toBe(true)
+      expect(bot5.start).not.toHaveBeenCalled()
+
+      await vi.advanceTimersByTimeAsync(60_000)
+      expect(Bot).toHaveBeenCalledTimes(6)
+    } finally {
+      resolveStaleCommands?.()
+      await adapter.disconnect()
+      restoreDefaultBotMock()
+    }
+  })
+
+  it('clears pending resume state on disconnect() so a subsequent connect() still handles system resume', async () => {
+    const bot1 = createMockBotInstance()
+    let resolvePolling1: (() => void) | undefined
+    bot1.start.mockImplementationOnce(async (options: { onStart?: (info: unknown) => void }) => {
+      options?.onStart?.({})
+      await new Promise<void>((resolve) => {
+        resolvePolling1 = resolve
+      })
+    })
+    const bot2 = createMockBotInstance()
+
+    vi.mocked(Bot)
+      .mockImplementationOnce(function () {
+        return bot1 as unknown as Bot
+      })
+      .mockImplementationOnce(function () {
+        return bot2 as unknown as Bot
+      })
+
+    const adapter = createAdapter()
+    try {
+      await adapter.connect()
+      adapter.handleSystemResume()
+      await adapter.disconnect()
+
+      await adapter.connect()
+      expect(adapter.connected).toBe(true)
+
+      adapter.handleSystemResume()
+      await vi.waitFor(() => expect(bot2.start).toHaveBeenCalledTimes(2))
+      expect(bot2.stop).toHaveBeenCalledOnce()
+
+      resolvePolling1?.()
+      await Promise.resolve()
+      expect(bot1.start).toHaveBeenCalledOnce()
+      expect(adapter.connected).toBe(true)
+    } finally {
+      resolvePolling1?.()
+      await adapter.disconnect()
+      restoreDefaultBotMock()
+    }
   })
 })

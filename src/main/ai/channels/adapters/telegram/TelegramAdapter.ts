@@ -56,6 +56,10 @@ class TelegramAdapter extends ChannelAdapter {
   private shouldStop = false
   private reconnectAttempts = 0
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null
+  private reconnectAbort: AbortController | null = null
+  // Bumped on disconnect and each startBot attempt so unsettled setups cannot hijack a newer session.
+  private connectAttemptId = 0
+  private isConnecting = false
   private stabilityTimer: ReturnType<typeof setTimeout> | null = null
   private resumePromise: Promise<void> | null = null
   private pollingGeneration = 0
@@ -79,145 +83,178 @@ class TelegramAdapter extends ChannelAdapter {
     return !!this.botToken
   }
 
-  protected override async performConnect(_signal: AbortSignal): Promise<void> {
+  protected override async performConnect(signal: AbortSignal): Promise<void> {
     if (!this.botToken) {
       throw new Error('Telegram bot token is required')
     }
+    if (signal.aborted) return
     this.shouldStop = false
     this.reconnectAttempts = 0
-    await this.startBot()
+    this.clearReconnectTimer()
+    this.clearStabilityTimer()
+    this.abortReconnect()
+    await this.startBot(undefined, signal)
   }
 
-  private async startBot(existingBot?: Bot): Promise<void> {
+  private async startBot(existingBot?: Bot, signal?: AbortSignal, isReconnect = false): Promise<void> {
     if (existingBot) {
+      if (this.shouldStop || this.bot !== existingBot) return
       this.bot = existingBot
       this.startPolling(existingBot)
       return
     }
 
-    const bot = new Bot(this.botToken)
-    this.bot = bot
-    bot.api.config.use(withGetUpdatesTimeout)
+    if (this.isConnecting || this.shouldStop || signal?.aborted) return
+    this.isConnecting = true
+    const attemptId = ++this.connectAttemptId
 
-    // Auth middleware — must be first
-    bot.use(async (ctx, next) => {
-      const chatId = ctx.chat?.id?.toString()
-      if (this.allowedChatIds.length > 0 && (!chatId || !this.allowedChatIds.includes(chatId))) {
-        this.log.debug('Dropping message from unauthorized chat', { chatId })
-        return
+    try {
+      const bot = new Bot(this.botToken)
+      bot.api.config.use(withGetUpdatesTimeout)
+
+      // Auth middleware — must be first
+      bot.use(async (ctx, next) => {
+        const chatId = ctx.chat?.id?.toString()
+        if (this.allowedChatIds.length > 0 && (!chatId || !this.allowedChatIds.includes(chatId))) {
+          this.log.debug('Dropping message from unauthorized chat', { chatId })
+          return
+        }
+        await next()
+      })
+
+      // Command handlers
+      bot.command('new', (ctx) => {
+        this.emit('command', {
+          chatId: ctx.chat.id.toString(),
+          userId: ctx.from?.id?.toString() ?? '',
+          userName: ctx.from?.first_name ?? '',
+          command: 'new'
+        })
+      })
+
+      bot.command('compact', (ctx) => {
+        this.emit('command', {
+          chatId: ctx.chat.id.toString(),
+          userId: ctx.from?.id?.toString() ?? '',
+          userName: ctx.from?.first_name ?? '',
+          command: 'compact'
+        })
+      })
+
+      bot.command('help', (ctx) => {
+        this.emit('command', {
+          chatId: ctx.chat.id.toString(),
+          userId: ctx.from?.id?.toString() ?? '',
+          userName: ctx.from?.first_name ?? '',
+          command: 'help'
+        })
+      })
+
+      bot.command('whoami', (ctx) => {
+        this.emit('command', {
+          chatId: ctx.chat.id.toString(),
+          userId: ctx.from?.id?.toString() ?? '',
+          userName: ctx.from?.first_name ?? '',
+          command: 'whoami'
+        })
+      })
+
+      // Text message handler
+      bot.on('message:text', (ctx) => {
+        this.emit('message', {
+          chatId: ctx.chat.id.toString(),
+          userId: ctx.from?.id?.toString() ?? '',
+          userName: ctx.from?.first_name ?? '',
+          text: ctx.message.text
+        })
+      })
+
+      // Photo message handler — download the largest resolution and emit with caption
+      bot.on('message:photo', async (ctx) => {
+        const photos = ctx.message.photo
+        if (!photos || photos.length === 0) return
+
+        // Last element is the highest resolution
+        const largest = photos[photos.length - 1]
+        const images = await this.downloadTelegramFile(largest.file_id)
+        const text = ctx.message.caption?.trim() ?? ''
+
+        if (!text && images.length === 0) return
+
+        this.emit('message', {
+          chatId: ctx.chat.id.toString(),
+          userId: ctx.from?.id?.toString() ?? '',
+          userName: ctx.from?.first_name ?? '',
+          text,
+          ...(images.length > 0 ? { images } : {})
+        })
+      })
+
+      // Document/file handler — download and emit as file attachment
+      bot.on('message:document', async (ctx) => {
+        const doc = ctx.message.document
+        if (!doc) return
+
+        // Skip files that are too large
+        if (doc.file_size && doc.file_size > MAX_FILE_SIZE_BYTES) {
+          this.log.warn('Document too large, skipping', { filename: doc.file_name, size: doc.file_size })
+          return
+        }
+
+        const files = await this.downloadTelegramDocument(doc.file_id, doc.file_name ?? 'document', doc.mime_type)
+        const text = ctx.message.caption?.trim() ?? ''
+
+        if (!text && files.length === 0) return
+
+        this.emit('message', {
+          chatId: ctx.chat.id.toString(),
+          userId: ctx.from?.id?.toString() ?? '',
+          userName: ctx.from?.first_name ?? '',
+          text,
+          ...(files.length > 0 ? { files } : {})
+        })
+      })
+
+      // Register bot commands with Telegram
+      await bot.api.setMyCommands(
+        [
+          { command: 'new', description: 'Start a new conversation' },
+          { command: 'compact', description: 'Compact conversation history' },
+          { command: 'help', description: 'Show help information' },
+          { command: 'whoami', description: 'Show the current chat ID' }
+        ],
+        undefined,
+        signal ? (signal as unknown as GrammyAbortSignal) : undefined
+      )
+
+      if (signal?.aborted || this.shouldStop || this.connectAttemptId !== attemptId) return
+
+      // Error handler — err is a BotError wrapping the original cause in err.error
+      bot.catch((err) => {
+        const cause = err.error
+        const msg = cause instanceof Error ? cause.message : String(cause)
+        this.log.error(`Bot error: ${msg}`)
+      })
+
+      this.bot = bot
+      this.startPolling(bot)
+    } catch (err) {
+      if (signal?.aborted || this.shouldStop || this.connectAttemptId !== attemptId) return
+      if (!isReconnect) throw err
+      const msg = err instanceof Error ? err.message : String(err)
+      this.markDisconnected(msg)
+      this.log.error(`Telegram reconnect failed: ${msg}`)
+      if (!this.shouldStop && this.connectAttemptId === attemptId) {
+        this.scheduleReconnect()
       }
-      await next()
-    })
-
-    // Command handlers
-    bot.command('new', (ctx) => {
-      this.emit('command', {
-        chatId: ctx.chat.id.toString(),
-        userId: ctx.from?.id?.toString() ?? '',
-        userName: ctx.from?.first_name ?? '',
-        command: 'new'
-      })
-    })
-
-    bot.command('compact', (ctx) => {
-      this.emit('command', {
-        chatId: ctx.chat.id.toString(),
-        userId: ctx.from?.id?.toString() ?? '',
-        userName: ctx.from?.first_name ?? '',
-        command: 'compact'
-      })
-    })
-
-    bot.command('help', (ctx) => {
-      this.emit('command', {
-        chatId: ctx.chat.id.toString(),
-        userId: ctx.from?.id?.toString() ?? '',
-        userName: ctx.from?.first_name ?? '',
-        command: 'help'
-      })
-    })
-
-    bot.command('whoami', (ctx) => {
-      this.emit('command', {
-        chatId: ctx.chat.id.toString(),
-        userId: ctx.from?.id?.toString() ?? '',
-        userName: ctx.from?.first_name ?? '',
-        command: 'whoami'
-      })
-    })
-
-    // Text message handler
-    bot.on('message:text', (ctx) => {
-      this.emit('message', {
-        chatId: ctx.chat.id.toString(),
-        userId: ctx.from?.id?.toString() ?? '',
-        userName: ctx.from?.first_name ?? '',
-        text: ctx.message.text
-      })
-    })
-
-    // Photo message handler — download the largest resolution and emit with caption
-    bot.on('message:photo', async (ctx) => {
-      const photos = ctx.message.photo
-      if (!photos || photos.length === 0) return
-
-      // Last element is the highest resolution
-      const largest = photos[photos.length - 1]
-      const images = await this.downloadTelegramFile(largest.file_id)
-      const text = ctx.message.caption?.trim() ?? ''
-
-      if (!text && images.length === 0) return
-
-      this.emit('message', {
-        chatId: ctx.chat.id.toString(),
-        userId: ctx.from?.id?.toString() ?? '',
-        userName: ctx.from?.first_name ?? '',
-        text,
-        ...(images.length > 0 ? { images } : {})
-      })
-    })
-
-    // Document/file handler — download and emit as file attachment
-    bot.on('message:document', async (ctx) => {
-      const doc = ctx.message.document
-      if (!doc) return
-
-      // Skip files that are too large
-      if (doc.file_size && doc.file_size > MAX_FILE_SIZE_BYTES) {
-        this.log.warn('Document too large, skipping', { filename: doc.file_name, size: doc.file_size })
-        return
+    } finally {
+      if (this.connectAttemptId === attemptId) {
+        this.isConnecting = false
+        if (this.reconnectAbort?.signal === signal) {
+          this.reconnectAbort = null
+        }
       }
-
-      const files = await this.downloadTelegramDocument(doc.file_id, doc.file_name ?? 'document', doc.mime_type)
-      const text = ctx.message.caption?.trim() ?? ''
-
-      if (!text && files.length === 0) return
-
-      this.emit('message', {
-        chatId: ctx.chat.id.toString(),
-        userId: ctx.from?.id?.toString() ?? '',
-        userName: ctx.from?.first_name ?? '',
-        text,
-        ...(files.length > 0 ? { files } : {})
-      })
-    })
-
-    // Register bot commands with Telegram
-    await bot.api.setMyCommands([
-      { command: 'new', description: 'Start a new conversation' },
-      { command: 'compact', description: 'Compact conversation history' },
-      { command: 'help', description: 'Show help information' },
-      { command: 'whoami', description: 'Show the current chat ID' }
-    ])
-
-    // Error handler — err is a BotError wrapping the original cause in err.error
-    bot.catch((err) => {
-      const cause = err.error
-      const msg = cause instanceof Error ? cause.message : String(cause)
-      this.log.error(`Bot error: ${msg}`)
-    })
-
-    this.startPolling(bot)
+    }
   }
 
   private startPolling(bot: Bot): void {
@@ -306,14 +343,21 @@ class TelegramAdapter extends ChannelAdapter {
 
     this.reconnectTimer = setTimeout(() => {
       this.reconnectTimer = null
-      if (this.shouldStop) return
-      this.startBot().catch((err) => {
-        const msg = err instanceof Error ? err.message : String(err)
-        this.markDisconnected(msg)
-        this.log.error(`Telegram reconnect failed: ${msg}`)
-        this.scheduleReconnect()
-      })
+      if (this.shouldStop || this.isConnecting) return
+      const controller = new AbortController()
+      this.reconnectAbort = controller
+      void this.startBot(undefined, controller.signal, true)
     }, delay)
+  }
+
+  override abortConnect(): void {
+    super.abortConnect()
+    this.abortReconnect()
+  }
+
+  private abortReconnect(): void {
+    this.reconnectAbort?.abort()
+    this.reconnectAbort = null
   }
 
   private clearReconnectTimer(): void {
@@ -325,13 +369,19 @@ class TelegramAdapter extends ChannelAdapter {
 
   protected override async performDisconnect(): Promise<void> {
     this.shouldStop = true
+    this.connectAttemptId++
+    this.isConnecting = false
     this.pollingGeneration++
     this.pollingBot = null
+    this.pollingPromise = null
+    this.resumePromise = null
     this.clearReconnectTimer()
     this.clearStabilityTimer()
-    if (this.bot) {
-      await this.bot.stop()
-      this.bot = null
+    this.abortReconnect()
+    const bot = this.bot
+    this.bot = null
+    if (bot) {
+      await bot.stop()
       this.log.info('Telegram bot stopped')
     }
   }
