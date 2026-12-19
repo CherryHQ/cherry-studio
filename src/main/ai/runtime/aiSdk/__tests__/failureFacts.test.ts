@@ -1,12 +1,12 @@
 import { createOpenAICompatible } from '@ai-sdk/openai-compatible'
-import { APICallError, generateText, InvalidResponseDataError, RetryError } from 'ai'
+import { APICallError, generateText, InvalidResponseDataError, NoImageGeneratedError, RetryError } from 'ai'
 import { net } from 'electron'
 import { describe, expect, it, vi } from 'vitest'
 
 import { customFetch } from '@main/ai/utils/customFetch'
 import { shouldReportFailure } from '@shared/utils/errorReporting'
 
-import { classifyAiSdkFailure, recoverableModelTransportFailure } from '../failureFacts'
+import { classifyAiSdkFailure, findErrorInChain, recoverableModelTransportFailure } from '../failureFacts'
 import { createRetryableWrap } from '../retry/createRetryableWrap'
 
 describe('AI SDK failure classification', () => {
@@ -124,6 +124,45 @@ describe('AI SDK failure classification', () => {
     const invalidResponse = new InvalidResponseDataError({ data: {}, message: 'Response missing a finish reason' })
     expect(shouldReportFailure(classifyAiSdkFailure(badRequest))).toBe(true)
     expect(classifyAiSdkFailure(invalidResponse)).toMatchObject({ kind: 'reliability', reason: 'invalid_response' })
+  })
+
+  it('finds SDK errors through executor and retry wrappers', () => {
+    const apiError = new APICallError({
+      message: 'invalid arguments',
+      url: 'https://provider.invalid',
+      requestBodyValues: {},
+      statusCode: 400
+    })
+    const isApi400 = (candidate: unknown): candidate is APICallError =>
+      APICallError.isInstance(candidate) && candidate.statusCode === 400
+    // Mirror the ai-core image executor: SDK failures surface as a plain
+    // ImageGenerationError with the original error as `cause`.
+    const wrapped = new Error(`Failed to generate image: ${apiError.message}`, { cause: apiError })
+    wrapped.name = 'ImageGenerationError'
+    const retry = new RetryError({
+      message: 'Retries exhausted',
+      reason: 'maxRetriesExceeded',
+      errors: [apiError]
+    })
+    const wrappedRetry = new Error('Failed to generate image: Retries exhausted', { cause: retry })
+
+    expect(findErrorInChain(apiError, isApi400)).toBe(apiError)
+    expect(findErrorInChain(wrapped, isApi400)).toBe(apiError)
+    expect(findErrorInChain(retry, isApi400)).toBe(apiError)
+    expect(findErrorInChain(wrappedRetry, isApi400)).toBe(apiError)
+    expect(findErrorInChain(new Error('unrelated', { cause: new Error('inner') }), isApi400)).toBeUndefined()
+    expect(findErrorInChain('not an error', isApi400)).toBeUndefined()
+  })
+
+  it('finds NoImageGeneratedError through the executor wrapper', () => {
+    const noImage = new NoImageGeneratedError({ responses: [] })
+    const wrapped = new Error(`Failed to generate image: ${noImage.message}`, { cause: noImage })
+    wrapped.name = 'ImageGenerationError'
+    expect(
+      findErrorInChain(wrapped, (candidate): candidate is NoImageGeneratedError =>
+        NoImageGeneratedError.isInstance(candidate)
+      )
+    ).toBe(noImage)
   })
 
   it('does not mistake application bugs for provider failures from their text or causes', () => {

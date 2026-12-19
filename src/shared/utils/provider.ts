@@ -219,8 +219,69 @@ export function resolveEndpointDialect(
   return {
     streamOptions: declared?.streamOptions ?? true,
     developerRole: declared?.developerRole ?? false,
-    reasoningSummary: declared?.reasoningSummary ?? false
+    reasoningSummary: declared?.reasoningSummary ?? false,
+    imageEditDialect: declared?.imageEditDialect ?? 'openai-multipart'
   }
+}
+
+/**
+ * Image-edit request body dialect for `/images/edits`.
+ * Reads the `OPENAI_IMAGE_EDIT` endpoint's dialect; every other endpoint falls
+ * back to OpenAI multipart. Centralizes the default so `AiService` and UI
+ * cannot disagree on it.
+ */
+export function resolveImageEditDialect(
+  provider: Pick<Provider, 'endpointConfigs'>
+): 'openai-multipart' | 'json-images' {
+  return provider.endpointConfigs?.[ENDPOINT_TYPE.OPENAI_IMAGE_EDIT]?.dialect?.imageEditDialect ?? 'openai-multipart'
+}
+
+/**
+ * Presets whose image generation never reaches the direct `openai-compatible`
+ * SDK path the JSON dialect is patched onto:
+ * - always-job transports (`imageTransportRegistry` registers
+ *   `supports: () => true` for these), so `AiService.generateImage` returns
+ *   via `generateImageViaJob` before the dialect is ever read;
+ * - image-extension presets silicon/doubao, whose image models main resolves
+ *   to their own extension `providerId` (`IMAGE_EXTENSION_PRESETS` in
+ *   `provider/config.ts`), so `sdkConfig.providerId` is never
+ *   `openai-compatible` for an image-capable model.
+ *
+ * DMXAPI is intentionally absent: its transport is per-model, so other
+ * models still take the SDK path.
+ */
+const JSON_IMAGE_EDIT_UNREACHABLE_PRESETS = [
+  'ppio',
+  'dashscope',
+  'qwencloud',
+  'modelscope',
+  'tokenhub',
+  'comfyui',
+  'silicon',
+  'doubao'
+] as const
+
+/**
+ * Whether the JSON image-edit dialect can take effect for this provider.
+ * `AiService` only activates it on the direct `openai-compatible` SDK path;
+ * a missing adapter family falls back to `openai-compatible` in main-process
+ * endpoint resolution, while an explicit non-compatible family (built-in
+ * OpenAI's `openai`, `newapi`, …) silently ignores the setting. Job-transport
+ * and image-extension presets never reach the SDK path at all.
+ */
+export function supportsJsonImageEditDialect(
+  provider: Pick<Provider, 'endpointConfigs' | 'id' | 'presetProviderId'>
+): boolean {
+  if (JSON_IMAGE_EDIT_UNREACHABLE_PRESETS.some((presetId) => matchesPreset(provider, presetId))) return false
+  const configs = provider.endpointConfigs
+  const editFamily = configs?.[ENDPOINT_TYPE.OPENAI_IMAGE_EDIT]?.adapterFamily
+  if (editFamily) return editFamily === 'openai-compatible'
+  // No edit-endpoint family declared: edits resolve through the provider's
+  // image-generation endpoint family when one is declared (e.g. OpenRouter's
+  // bespoke `openrouter` adapter), which keeps the resolved SDK provider off
+  // the `openai-compatible` path the JSON model requires.
+  const generationFamily = configs?.[ENDPOINT_TYPE.OPENAI_IMAGE_GENERATION]?.adapterFamily
+  return !generationFamily || generationFamily === 'openai-compatible'
 }
 
 // These hosted SKUs search through Responses or Anthropic, never Chat enable_search.

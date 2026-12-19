@@ -70,6 +70,20 @@ export function recoverableModelTransportFailure(error: unknown): RecoverableMod
   return undefined
 }
 
+/**
+ * First error in a wrapper chain matching `predicate`, walking `cause` links
+ * (and `RetryError.lastError`). The ai-core image executor rethrows SDK
+ * failures as a plain ImageGenerationError with the original error as
+ * `cause`, so callers matching bare SDK error types must unwrap first.
+ */
+export function findErrorInChain<T>(error: unknown, predicate: (candidate: unknown) => candidate is T): T | undefined {
+  for (let current = error, depth = 0; current instanceof Error && depth < 12; depth++) {
+    if (predicate(current)) return current
+    current = RetryError.isInstance(current) ? current.lastError : current.cause
+  }
+  return undefined
+}
+
 export function classifyAiSdkFailure(error: unknown, depth = 0): FailureFacts {
   const facts: FailureFacts = {
     runtime: 'ai-sdk',
