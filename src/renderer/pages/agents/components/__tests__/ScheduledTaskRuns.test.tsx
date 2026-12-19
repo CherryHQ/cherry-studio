@@ -70,6 +70,26 @@ function runList(items: AgentTaskRunListItem[], showTask: boolean, instance = i1
   )
 }
 
+it('shows a queued run without elapsed time until it starts', () => {
+  const now = Date.now()
+  const queued = run('Waiting for a worker', {
+    status: 'queued',
+    startedAt: new Date(now - 12 * 60_000).toISOString(),
+    durationMs: null
+  })
+  const view = render(runList([queued], false))
+
+  expect(screen.getByText('Waiting to run')).toBeInTheDocument()
+  expect(screen.queryByText('Running')).not.toBeInTheDocument()
+  expect(screen.queryByText(/\d+ min/)).not.toBeInTheDocument()
+
+  const running = { ...queued, status: 'running' as const, startedAt: new Date(now - 2 * 60_000).toISOString() }
+  view.rerender(runList([running], false))
+
+  expect(screen.getByText('Running')).toBeInTheDocument()
+  expect(screen.getByText('2 min')).toBeInTheDocument()
+})
+
 it.each([
   { lng: 'zh-CN', catalog: zh, result: 'Skipped (another run is running)' },
   { lng: 'en-US', catalog: en, result: null }

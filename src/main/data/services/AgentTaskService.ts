@@ -783,12 +783,7 @@ export class AgentTaskService {
 
   private toTaskRunLogEntity(run: AgentTaskRunRecord): TaskRunLogEntity {
     // Live cancel and startup recovery both end a cancel-requested run as cancelled, so show that early.
-    // Queued runs are already in flight and show as running.
-    const status: TaskRunLogEntity['status'] = run.cancelRequested
-      ? 'cancelled'
-      : run.status === 'queued'
-        ? 'running'
-        : run.status
+    const status = run.cancelRequested ? 'cancelled' : run.status
     const endMs = run.cancelRequested ? run.cancelRequestedAt : run.finishedAt
     const durationMs = run.startedAt !== null && endMs !== null ? Math.max(0, endMs - run.startedAt) : null
     const settledWithoutResult = status === 'failed' || status === 'interrupted' || status === 'cancelled'
