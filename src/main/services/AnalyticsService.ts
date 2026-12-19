@@ -10,6 +10,8 @@ import { isDataCollectionConsented } from '@main/utils/privacyConsent'
 import { generateUserAgent, getClientId } from '@main/utils/systemInfo'
 import { APP_NAME } from '@shared/utils/constants'
 
+import { LoginExperiment } from './LoginExperiment'
+
 const logger = loggerService.withContext('AnalyticsService')
 
 // Distinct name so the SDK retry classifier treats it as non-retriable.
@@ -37,6 +39,7 @@ function linkSignals(first: AbortSignal, second?: AbortSignal | null): AbortSign
 @Injectable('AnalyticsService')
 @ServicePhase(Phase.WhenReady)
 export class AnalyticsService extends BaseService implements Activatable {
+  readonly loginExperiment = new LoginExperiment()
   private client: AnalyticsClient | null = null
   private revokeController: AbortController | null = null
   private hasTrackedAppLaunch = false
@@ -68,6 +71,7 @@ export class AnalyticsService extends BaseService implements Activatable {
       preferenceService.get('app.privacy.data_collection.enabled'),
       preferenceService.get('app.privacy.policy_version')
     )
+    this.loginExperiment.syncConsent(this.desiredEnabled)
     this.reconciler.request()
   }
 

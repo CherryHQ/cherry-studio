@@ -279,6 +279,8 @@
   "dialog.legacy_upgrade.quit": "Έξοδος",
   "dialog.legacy_upgrade.retry": "Επανάληψη",
   "dialog.legacy_upgrade.title": "Η αναβάθμιση απαιτεί μεταφορά δεδομένων",
+  "dialog.login_attribution.detail": "Το {{provider}} συνδέει την ομάδα δοκιμής με τον λογαριασμό για πληρωμές και επιστροφές των πρώτων 30 ημερών από την ένταξη. Το Analytics λαμβάνει μόνο σύνολα ομάδων. Η άρνηση δεν επηρεάζει την πρόσβαση. Για ανάκληση απενεργοποιήστε τη συλλογή δεδομένων στο απόρρητο.",
+  "dialog.login_attribution.message": "Να επιτρέπεται στο {{provider}} η ανάλυση πληρωμών μετά την εισαγωγή;",
   "dialog.mini_app_export": "Εξαγωγή από {{name}}",
   "dialog.open_file": "Άνοιγμα Αρχείου",
   "dialog.pdf_files": "Αρχεία PDF",

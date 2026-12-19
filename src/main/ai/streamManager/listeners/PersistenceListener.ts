@@ -3,6 +3,8 @@
  * errors into `finalMessage.parts`, carries message-owned runtime stats, and
  * delegates the write to a `PersistenceBackend`.
  */
+
+import { application } from '@application'
 import type { ExecutionFailure } from '@cherrystudio/remote-protocol/failure'
 import { createTerminalSentinelError } from '@data/services/utils/terminalSentinel'
 import { loggerService } from '@logger'
@@ -38,6 +40,7 @@ export interface PersistenceListenerOptions {
   topicId: string
   /** Multi-model: one listener per execution, filter by modelId. Undefined = single-model "any". */
   modelId?: ExecutionId
+  userAgentTurn?: boolean
   backend: PersistenceBackend
   /** The content owner may normalize grouped sources before their checkpoint is saved. */
   prepareMessage?: (message: CherryUIMessage, status: 'success' | 'paused' | 'error') => CherryUIMessage | undefined
@@ -228,6 +231,18 @@ export class PersistenceListener implements StreamListener {
         })
       }
       throw new TerminalPersistenceError('Terminal persistence failed after attempting to surface the error')
+    }
+
+    if (
+      status === 'success' &&
+      (this.opts.backend.kind !== 'agents-db' || this.opts.userAgentTurn) &&
+      finalMessageForPersistence?.parts.some((part) => part.type === 'text' && part.text.trim().length > 0)
+    ) {
+      try {
+        application.get('AnalyticsService').loginExperiment.track('activated')
+      } catch {
+        /* Optional telemetry. */
+      }
     }
 
     if (status === 'success' && finalMessageForPersistence && this.opts.backend.afterPersist) {

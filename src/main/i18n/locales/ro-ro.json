@@ -279,6 +279,8 @@
   "dialog.legacy_upgrade.quit": "Ieșire",
   "dialog.legacy_upgrade.retry": "Reîncearcă",
   "dialog.legacy_upgrade.title": "Actualizarea necesită migrarea datelor",
+  "dialog.login_attribution.detail": "{{provider}} asociază grupul de test cu acest cont pentru a măsura plățile și rambursările în primele 30 de zile de la înscriere. Analytics primește doar totaluri pe grup. Refuzul nu limitează accesul. Pentru retragere, dezactivați colectarea datelor din setările de confidențialitate.",
+  "dialog.login_attribution.message": "Permiteți {{provider}} să analizeze plățile după introducere?",
   "dialog.mini_app_export": "Exportă din {{name}}",
   "dialog.open_file": "Deschide fișier",
   "dialog.pdf_files": "Fișiere PDF",

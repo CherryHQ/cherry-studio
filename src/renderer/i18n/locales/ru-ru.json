@@ -4189,6 +4189,7 @@
   "onboarding.cloud.no_available_models": "Для этой учётной записи нет доступных моделей. Настройте другого поставщика, чтобы продолжить.",
   "onboarding.privacy.accept_and_continue": "Принять и продолжить",
   "onboarding.privacy.accept_policy": "Принять Политику конфиденциальности",
+  "onboarding.privacy.experiment": "Разрешите сбор статистики использования и отчётов об ошибках, чтобы помочь нам улучшить приложение.",
   "onboarding.privacy.notice": "Я прочитал(-а) и принимаю",
   "onboarding.privacy.period": ".",
   "onboarding.privacy.policy": "Политику конфиденциальности",

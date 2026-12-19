@@ -4124,6 +4124,7 @@
   "onboarding.cloud.no_available_models": "Nu există modele disponibile pentru acest cont. Configurează un alt furnizor pentru a continua.",
   "onboarding.privacy.accept_and_continue": "Acceptă și continuă",
   "onboarding.privacy.accept_policy": "Acceptă Politica de confidențialitate",
+  "onboarding.privacy.experiment": "Permiteți colectarea statisticilor de utilizare și a rapoartelor de eroare pentru a ne ajuta să îmbunătățim aplicația.",
   "onboarding.privacy.notice": "Am citit și sunt de acord cu",
   "onboarding.privacy.period": ".",
   "onboarding.privacy.policy": "Politica de confidențialitate",

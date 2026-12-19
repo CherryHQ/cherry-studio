@@ -279,6 +279,8 @@
   "dialog.legacy_upgrade.quit": "Выйти",
   "dialog.legacy_upgrade.retry": "Повторить",
   "dialog.legacy_upgrade.title": "Перед обновлением нужен перенос данных",
+  "dialog.login_attribution.detail": "{{provider}} свяжет группу эксперимента с этим аккаунтом для подсчёта платежей и возвратов за 30 дней с момента включения. Analytics получит только итоги по группам. Отказ не ограничивает доступ. Для отзыва отключите сбор данных в настройках конфиденциальности.",
+  "dialog.login_attribution.message": "Разрешить {{provider}} анализ платежей после знакомства с приложением?",
   "dialog.mini_app_export": "Экспорт из {{name}}",
   "dialog.open_file": "Открыть файл",
   "dialog.pdf_files": "Файлы PDF",

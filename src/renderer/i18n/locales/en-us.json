@@ -4119,6 +4119,7 @@
   "onboarding.cloud.no_available_models": "No models are available for this account. Set up another provider to continue.",
   "onboarding.privacy.accept_and_continue": "Accept and Continue",
   "onboarding.privacy.accept_policy": "Agree to the Privacy Policy",
+  "onboarding.privacy.experiment": "Allow us to collect usage statistics and error reports to improve the app.",
   "onboarding.privacy.notice": "I have read and agree to the",
   "onboarding.privacy.period": ".",
   "onboarding.privacy.policy": "Privacy Policy",

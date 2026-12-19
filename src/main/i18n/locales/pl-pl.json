@@ -279,6 +279,8 @@
   "dialog.legacy_upgrade.quit": "Zakończ",
   "dialog.legacy_upgrade.retry": "Spróbuj ponownie",
   "dialog.legacy_upgrade.title": "Aktualizacja wymaga migracji",
+  "dialog.login_attribution.detail": "{{provider}} połączy grupę testową z tym kontem, aby mierzyć płatności i zwroty przez 30 dni od dołączenia. Analytics otrzyma tylko sumy grupowe. Odmowa nie ogranicza dostępu. Aby wycofać zgodę, wyłącz zbieranie danych w ustawieniach prywatności.",
+  "dialog.login_attribution.message": "Zezwolić {{provider}} na analizę płatności po wprowadzeniu?",
   "dialog.mini_app_export": "Eksportuj z {{name}}",
   "dialog.open_file": "Otwórz plik",
   "dialog.pdf_files": "Pliki PDF",

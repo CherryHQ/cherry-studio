@@ -49,6 +49,26 @@ const logger = loggerService.withContext('MainApp')
 const OnboardingPage = lazy(() => import('./onboarding/OnboardingPage'))
 
 function MainContentReady(): null {
+  useEffect(() => {
+    let lastDay = ''
+    const active = () => {
+      const day = new Date().toISOString().slice(0, 10)
+      if (day === lastDay || document.hidden || !document.hasFocus()) return
+      lastDay = day
+      void ipcApi.request('app.login_experiment.event', { kind: 'foreground' }).catch(() => {
+        lastDay = ''
+      })
+    }
+    window.addEventListener('focus', active)
+    window.addEventListener('pointerdown', active)
+    window.addEventListener('keydown', active)
+    active()
+    return () => {
+      window.removeEventListener('focus', active)
+      window.removeEventListener('pointerdown', active)
+      window.removeEventListener('keydown', active)
+    }
+  }, [])
   useLayoutEffect(() => {
     const logo = document.getElementById('spinner')
     if (logo) {

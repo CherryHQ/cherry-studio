@@ -33,6 +33,17 @@ const cacheCleanupGroupsInputSchema = z
   })
 
 export const appRequestSchemas = {
+  'app.login_experiment.decide': defineRoute({
+    input: z.enum(['prepare', 'accept', 'decline', 'check']),
+    output: z.enum(['consent', 'outside', 'cherryai', 'cherryin'])
+  }),
+  'app.login_experiment.event': defineRoute({
+    input: z.object({
+      kind: z.enum(['exposure', 'click', 'authorized', 'ready', 'skip', 'other_provider', 'foreground']),
+      route: z.enum(['cherryin', 'cherryai']).optional()
+    }),
+    output: z.void()
+  }),
   'app.quit_confirmation.ack': defineRoute({
     input: z.object({ requestId: z.string().min(1) }),
     output: z.boolean()

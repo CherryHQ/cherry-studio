@@ -279,6 +279,8 @@
   "dialog.legacy_upgrade.quit": "Ukončit",
   "dialog.legacy_upgrade.retry": "Zkusit znovu",
   "dialog.legacy_upgrade.title": "Upgrade vyžaduje migraci dat",
+  "dialog.login_attribution.detail": "{{provider}} spojí experimentální skupinu s tímto účtem a vyhodnotí platby a vrácené částky za 30 dní od zařazení. Do Analytics odešle jen součty skupin. Odmítnutí neomezí přístup. Souhlas odvoláte vypnutím sběru dat v nastavení soukromí.",
+  "dialog.login_attribution.message": "Povolit službě {{provider}} vyhodnocení plateb po úvodním nastavení?",
   "dialog.mini_app_export": "Exportovat z {{name}}",
   "dialog.open_file": "Otevřít soubor",
   "dialog.pdf_files": "Soubory PDF",

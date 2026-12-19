@@ -4189,6 +4189,7 @@
   "onboarding.cloud.no_available_models": "Brak dostępnych modeli dla tego konta. Skonfiguruj innego dostawcę, aby kontynuować.",
   "onboarding.privacy.accept_and_continue": "Zaakceptuj i kontynuuj",
   "onboarding.privacy.accept_policy": "Zaakceptuj Politykę prywatności",
+  "onboarding.privacy.experiment": "Zezwól na zbieranie statystyk użytkowania i raportów o błędach, aby pomóc nam ulepszyć aplikację.",
   "onboarding.privacy.notice": "Przeczytałem(-am) i akceptuję",
   "onboarding.privacy.period": ".",
   "onboarding.privacy.policy": "Politykę prywatności",

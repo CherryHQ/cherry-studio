@@ -279,6 +279,8 @@
   "dialog.legacy_upgrade.quit": "종료",
   "dialog.legacy_upgrade.retry": "다시 시도",
   "dialog.legacy_upgrade.title": "업그레이드에 데이터 마이그레이션이 필요합니다",
+  "dialog.login_attribution.detail": "{{provider}}에서 실험 그룹을 이 계정과 연결하여 참여 후 30일간의 결제 및 환불 금액을 집계합니다. Analytics에는 그룹 합계만 전송합니다. 거부해도 이용에 영향이 없습니다. 개인정보 설정에서 데이터 수집을 끄면 동의가 철회됩니다.",
+  "dialog.login_attribution.message": "{{provider}}에서 시작 안내 후 결제를 분석하도록 허용할까요?",
   "dialog.mini_app_export": "{{name}}에서 내보내기",
   "dialog.open_file": "파일 열기",
   "dialog.pdf_files": "PDF 파일",

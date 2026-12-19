@@ -1,5 +1,6 @@
 import { net } from 'electron'
 
+import { application } from '@application'
 import { SystemProviderIds } from '@shared/utils/systemProviderId'
 
 import { ApiKeysResponseSchema, CHERRYIN_CONFIG, validateCherryInApiHost } from '../../CherryInOAuthConfig'
@@ -69,6 +70,28 @@ export const cherryInOAuthProvider = {
   },
   afterPersistTokens: async (tokenData, context) => {
     const { apiHost } = resolveCherryInContext(context)
-    return { apiKeys: await fetchCherryInApiKeys(tokenData.access_token, apiHost) }
+    const accessToken = tokenData.access_token
+    const apiKeys = await fetchCherryInApiKeys(accessToken, apiHost)
+    if (import.meta.env.MAIN_VITE_LOGIN_EXPERIMENT === 'true' && apiHost === CHERRYIN_CONFIG.ALLOWED_HOSTS[0]) {
+      void Promise.resolve()
+        .then(() =>
+          application.get('AnalyticsService').loginExperiment.offerAttribution('cherryin', async (ticket, signal) => {
+            const current = await application
+              .get('OAuthRuntimeService')
+              .getValidAccessToken(SystemProviderIds.cherryin, context)
+            if (current?.accessToken !== accessToken) throw new Error('CherryIN session changed')
+            return net.fetch(apiHost + '/api/v1/oauth/login-experiment', {
+              method: 'POST',
+              headers: { Authorization: 'Bearer ' + accessToken, 'Content-Type': 'application/json' },
+              credentials: 'omit',
+              redirect: 'error',
+              signal,
+              body: JSON.stringify({ ticket })
+            })
+          })
+        )
+        .catch(() => undefined)
+    }
+    return { apiKeys }
   }
 } satisfies OAuthRuntimeProviderDefinition<CherryInOAuthContext, Pick<CherryInSignInResult, 'apiKeys'>>
