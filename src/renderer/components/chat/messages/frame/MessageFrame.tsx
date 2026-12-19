@@ -1,5 +1,5 @@
 import dayjs from 'dayjs'
-import { LoaderCircle } from 'lucide-react'
+import { LoaderCircle, Target } from 'lucide-react'
 import type { FC } from 'react'
 import React, { memo, useCallback, useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -270,6 +270,9 @@ const MessageItemContent: FC<Omit<Props, 'messageParts'>> = ({
 
   const plainMessageContent = (
     <>
+      {isAssistantMessage && message.turnOrigin?.kind === 'goal-round' && (
+        <GoalRoundLabel round={message.turnOrigin.round} />
+      )}
       {isHorizontalMultiModelLayout ? (
         <ScrollArea
           data-ui="part:message-content"
@@ -426,6 +429,17 @@ const MessageItem: FC<Props> = ({ message, messageParts, ...props }) => {
 }
 
 export default memo(MessageItem)
+
+/** Sits with the content because it explains a reply that has no user message above it, with or without a header. */
+const GoalRoundLabel: FC<{ round: number }> = ({ round }) => {
+  const { t } = useTranslation()
+  return (
+    <div className="mb-1 flex min-h-5 items-center gap-1 text-xs text-foreground-tertiary">
+      <Target aria-hidden="true" className="size-3.5 shrink-0" />
+      <span className="min-w-0 truncate">{t('agent.session_turn_origin.goal_round', { round })}</span>
+    </div>
+  )
+}
 
 const UserMessageNotice: FC<{ message: MessageListItem }> = ({ message }) => {
   const { t } = useTranslation()

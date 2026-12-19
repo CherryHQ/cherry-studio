@@ -464,6 +464,20 @@ describe('MessageGroup', () => {
     expect(screen.queryAllByTestId('message-footer-time')).toHaveLength(times)
   })
 
+  it.each([1, 2])('while selecting, marks the context reply only among %s replies', (replies) => {
+    mocks.messageListSelection.mockReturnValue({ isMultiSelectMode: true, selectedMessageIds: [] })
+    const messages = Array.from({ length: replies }, (_, index) => ({
+      ...createMessage(`reply-${index}`, index, 'horizontal'),
+      isActiveBranch: index === replies - 1
+    }))
+
+    render(<MessageGroup messages={messages} />)
+
+    expect(screen.getAllByTestId('message-parts-content')).toHaveLength(replies)
+    const marked = mocks.MessageHeader.mock.calls.filter(([props]) => props.isGroupContextMessage)
+    expect([...new Set(marked.map(([props]) => props.message.id))]).toEqual(replies > 1 ? ['reply-1'] : [])
+  })
+
   it('with message headers off, keeps the sender of a delivered message while selecting', () => {
     mocks.settings.mockReturnValue({ ...mocks.settings(), messageStyle: 'bubble', showMessageHeader: false })
     mocks.messageListSelection.mockReturnValue({ isMultiSelectMode: true, selectedMessageIds: [] })

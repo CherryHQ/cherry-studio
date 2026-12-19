@@ -1,5 +1,5 @@
 import dayjs from 'dayjs'
-import { ArrowUpRight, MessagesSquare, Sparkle, Target, Terminal } from 'lucide-react'
+import { ArrowUpRight, MessagesSquare, Sparkle, Terminal } from 'lucide-react'
 import type { FC, ReactNode } from 'react'
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -40,19 +40,6 @@ interface Props {
   actionsSlot?: ReactNode
   contentSlot?: ReactNode
   footerSlot?: ReactNode
-}
-
-const GoalRoundBadge: FC<{ round: number }> = ({ round }) => {
-  const { t } = useTranslation()
-  const label = t('agent.session_turn_origin.goal_round', { round })
-  return (
-    <Tooltip content={label}>
-      <span className="text-foreground-tertiary flex h-5 max-w-[min(18rem,45vw)] min-w-0 items-center gap-1 text-xs">
-        <Target aria-hidden="true" className="size-3.5 shrink-0" />
-        <span className="min-w-0 truncate">{label}</span>
-      </span>
-    </Tooltip>
-  )
 }
 
 export const AgentSessionDeliveryBadge: FC<{
@@ -290,9 +277,6 @@ const MessageHeader: FC<Props> = memo(
                 </span>
               )}
               {!isAssistantMessage && delivery && <AgentSessionDeliveryBadge delivery={delivery} />}
-              {isAssistantMessage && message.turnOrigin?.kind === 'goal-round' && (
-                <GoalRoundBadge round={message.turnOrigin.round} />
-              )}
               {isAssistantMessage && showModelIdentity && displayModelName && (
                 <span className="text-foreground-tertiary flex min-w-0 shrink items-center gap-1 text-xs leading-5">
                   <span aria-hidden="true" className="shrink-0">

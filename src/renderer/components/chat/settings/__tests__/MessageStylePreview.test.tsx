@@ -6,7 +6,7 @@ import MessageStylePreview from '../MessageStylePreview'
 
 vi.mock('react-i18next', () => ({
   initReactI18next: { type: '3rdParty', init: vi.fn() },
-  useTranslation: () => ({ t: (key: string) => key })
+  useTranslation: () => ({ t: (key: string) => key, i18n: { language: 'en-US' } })
 }))
 
 describe('MessageStylePreview', () => {

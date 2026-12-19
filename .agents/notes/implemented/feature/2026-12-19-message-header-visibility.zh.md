@@ -14,7 +14,9 @@ Status: implemented
 
 头部隐藏后，消息时间移到底部操作按钮之后。并排回答和多选时保留简化头部，只显示模型和上下文标记，因为这些布局需要靠它们区分消息。从其他会话投递来的消息在多选时仍显示发送者。
 
-在设置页中，这个开关是消息样式的子选项。消息样式那一行的正下方有一个面板，里面是这个开关和只展示当前效果的预览。这种布局是仓库中子选项的统一做法，定义在 `cherry-settings-ui` skill 中。
+目标轮次标签放在消息正文上方，不放在头部，因为它说明的是一条上方没有用户消息的回复。为显示而合并的导入回复保留底部操作栏，因此也能看到时间。
+
+在设置页中，这个开关是消息样式的子选项。消息样式那一行的正下方有一个面板，里面是这个开关和只展示当前效果的预览。预览用聊天自己的消息组件渲染一段示例对话，因此会跟随消息日后的改动。这种布局是仓库中子选项的统一做法，定义在 `cherry-settings-ui` skill 中。
 
 ## Alternatives considered
 
@@ -30,6 +32,6 @@ Pull request #25679 提出七个独立选项，分别控制头像、服务商名
 
 - AC1 — `ChatPreferenceSections.test.tsx` 覆盖偏好写入，以及简洁样式下开关置灰且保留原值。
 - AC2 — `MessageGroup.test.tsx` 覆盖气泡样式下单条回复和折叠回复隐藏头部，以及简洁样式下显示完整头部。
-- AC3 — `MessageGroup.test.tsx` 和 `MessageHeader.test.tsx` 覆盖并排回答和多选时的简化头部，包括投递消息的发送者。
-- AC4 — `MessageGroup.test.tsx` 检查仅在头部隐藏时底部才显示时间。
+- AC3 — `MessageGroup.test.tsx` 和 `MessageHeader.test.tsx` 覆盖并排回答和多选时的简化头部，包括投递消息的发送者和上下文标记。
+- AC4 — `MessageFrame.headerVisibility.test.tsx` 渲染真实的头部和底部操作栏，检查两种状态下时间都只出现一次，且目标轮次标签始终保留。`MessageGroup.test.tsx` 覆盖合并后的导入回复的底部操作栏。
 - AC5 — `MessageStylePreview.test.tsx` 检查预览与所选样式和头部设置一致。
