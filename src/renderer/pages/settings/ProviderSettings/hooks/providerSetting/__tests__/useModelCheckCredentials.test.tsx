@@ -3,6 +3,7 @@ import { act, renderHook, waitFor } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { cherryInAvailabilityService } from '@renderer/services/cherryInAvailabilityService'
+import type { Model } from '@shared/data/types/model'
 import type { ApiKeyEntry } from '@shared/data/types/provider'
 
 import { useModelCheckCredentials } from '../useModelCheckCredentials'
@@ -179,7 +180,7 @@ describe('useModelCheckCredentials', () => {
       supportsStreaming: true,
       isEnabled: true,
       isHidden: false
-    } as never
+    } as unknown as Model
     cherryInAvailabilityService.write({
       modelId: model.id,
       providerId: 'cherryin',
