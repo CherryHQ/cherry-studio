@@ -610,11 +610,14 @@ process.exit(Number(process.env.INSTALL_EXIT)); }
 
   it('reports missing system prerequisites without silently installing managed runtimes', async () => {
     state.manager = ''
-    expect(await new LocalAgentInstallService().install('kilo')).toEqual({
+    const result = await new LocalAgentInstallService().install('kilo')
+    expect(result).toMatchObject({
       ok: false,
       reason: 'missing_runtime',
-      manager: 'npm'
+      manager: 'npm',
+      package: '@kilocode/cli@7.8.1'
     })
+    expect((result as { detail?: string }).detail).toBeUndefined()
   })
   // oxlint-disable-next-line native-platform/explicit-tags -- These uninstall fixtures use the POSIX CLI layout.
   it.skipIf(process.platform === 'win32')('uninstalls only the npm package owning the detected CLI', async () => {
