@@ -171,7 +171,7 @@ export async function prepareGatewayMessage(config: MessageConfig) {
     })
   }
   const imageBudget = compacted
-    ? pruneOutboundMedia(compacted.messages, outboundMediaBudgetFor(bodyLimit, model))
+    ? pruneOutboundMedia(compacted.messages, outboundMediaBudgetFor(bodyLimit, model), { bodyLimit })
     : undefined
   if (imageBudget?.omittedCount) {
     logger.info('Omitted historical outbound media over request budget', {

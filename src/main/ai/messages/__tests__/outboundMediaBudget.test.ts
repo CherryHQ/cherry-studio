@@ -43,6 +43,22 @@ async function noisyPngDataUrl(width: number, height: number, withAlpha = false)
   return `data:image/png;base64,${png.toString('base64')}`
 }
 
+async function densePngDataUrl(width: number, height: number, seedOffset = 0): Promise<string> {
+  const raw = Buffer.alloc(width * height * 3)
+  let seed = (0x12345678 + seedOffset * 2654435761) >>> 0
+  for (let i = 0; i < raw.length; i += 4) {
+    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0
+    raw[i] = seed & 0xff
+    if (i + 1 < raw.length) raw[i + 1] = (seed >>> 8) & 0xff
+    if (i + 2 < raw.length) raw[i + 2] = (seed >>> 16) & 0xff
+    if (i + 3 < raw.length) raw[i + 3] = (seed >>> 24) & 0xff
+  }
+  const png = await sharp(raw, { raw: { width, height, channels: 3 } })
+    .png({ compressionLevel: 1 })
+    .toBuffer()
+  return `data:image/png;base64,${png.toString('base64')}`
+}
+
 afterEach(() => {
   clearOutboundMediaVariantCacheForTest()
 })
@@ -164,6 +180,51 @@ describe('compactOutboundMedia', () => {
     // Second pass hits the deterministic variant cache and produces byte-identical URLs.
     const second = await compactOutboundMedia(messages, { bodyLimit: DEFAULT_UPSTREAM_BODY_LIMIT })
     expect((second.messages[0].parts[0] as { url: string }).url).toBe(histPart.url)
+  })
+
+  it('fits two dense 3300x2400 current-turn images within the 5 MiB Radeon Cloud body limit while leaving under-cap turns unchanged (#28715)', async () => {
+    const denseA = await densePngDataUrl(3300, 2400, 1)
+    const denseB = await densePngDataUrl(3300, 2400, 2)
+    const denseMessages: CherryUIMessage[] = [
+      {
+        id: 'u1',
+        role: 'user',
+        parts: [
+          { type: 'text', text: 'Compare these dense renders' },
+          { type: 'file', mediaType: 'image/png', url: denseA, filename: 'dense-a.png' },
+          { type: 'file', mediaType: 'image/png', url: denseB, filename: 'dense-b.png' }
+        ]
+      }
+    ]
+
+    const compacted = await compactOutboundMedia(denseMessages, { bodyLimit: RADEON_CLOUD_BODY_LIMIT })
+    const serializedBytes = Buffer.byteLength(JSON.stringify(compacted.messages), 'utf8')
+    expect(serializedBytes).toBeLessThanOrEqual(RADEON_CLOUD_BODY_LIMIT)
+
+    // Both images stay legible decodable images and repeat runs hit deterministic cache.
+    for (const partIndex of [1, 2]) {
+      const part = compacted.messages[0].parts[partIndex] as { type: string; mediaType: string; url: string }
+      expect(part.type).toBe('file')
+      const meta = await sharp(Buffer.from(part.url.split(',')[1], 'base64')).metadata()
+      expect(meta.width ?? 0).toBeGreaterThanOrEqual(512)
+      expect(meta.height ?? 0).toBeGreaterThanOrEqual(384)
+    }
+    const repeated = await compactOutboundMedia(denseMessages, { bodyLimit: RADEON_CLOUD_BODY_LIMIT })
+    expect(repeated.messages).toEqual(compacted.messages)
+
+    // Under-cap typical screenshots on Radeon keep exact original pixel dimensions.
+    const normalShot = await noisyPngDataUrl(1200, 900, false)
+    const underCapMessages: CherryUIMessage[] = [
+      {
+        id: 'u-normal',
+        role: 'user',
+        parts: [{ type: 'file', mediaType: 'image/png', url: normalShot, filename: 'shot.png' }]
+      }
+    ]
+    const underCap = await compactOutboundMedia(underCapMessages, { bodyLimit: RADEON_CLOUD_BODY_LIMIT })
+    const normalPart = underCap.messages[0].parts[0] as { url: string }
+    const normalMeta = await sharp(Buffer.from(normalPart.url.split(',')[1], 'base64')).metadata()
+    expect([normalMeta.width, normalMeta.height]).toEqual([1200, 900])
   })
 })
 
@@ -295,5 +356,88 @@ describe('pruneOutboundMedia', () => {
     expect(pdfPlaceholder).toContain('Use the read_file tool')
     expect(audioPlaceholder).not.toContain('read_file')
     expect(unmanagedPlaceholder).not.toContain('read_file')
+  })
+
+  it('converges on prunable step boundaries on Radeon 5 MiB even when current-turn media exceeds the 1.5 MiB target (#28714)', () => {
+    const budget = outboundMediaBudgetFor(RADEON_CLOUD_BODY_LIMIT) // high 3 MiB, target 1.5 MiB, step 768 KiB
+    const historicalImgBytes = 216 * KiB // ~432 KiB per 2-image historical turn
+    const currentImgBytes = 1350 * KiB // ~2.64 MiB per 2-image current turn (> 1.5 MiB target)
+
+    const buildTurn = (turnCount: number): CherryUIMessage[] => {
+      const msgs: CherryUIMessage[] = []
+      for (let t = 0; t < turnCount; t++) {
+        const isCurrent = t === turnCount - 1
+        const size = isCurrent ? currentImgBytes : historicalImgBytes
+        msgs.push({
+          id: `u${t}`,
+          role: 'user',
+          parts: [
+            { type: 'text', text: `Turn ${t + 1}` },
+            {
+              type: 'file',
+              mediaType: 'image/jpeg',
+              url: fakeDataUrl('image/jpeg', size, `A${t}`),
+              filename: `a-${t}.jpg`
+            },
+            {
+              type: 'file',
+              mediaType: 'image/jpeg',
+              url: fakeDataUrl('image/jpeg', size, `B${t}`),
+              filename: `b-${t}.jpg`
+            }
+          ]
+        })
+        if (!isCurrent) {
+          msgs.push({ id: `a${t}`, role: 'assistant', parts: [{ type: 'text', text: `Ack ${t + 1}` }] })
+        }
+      }
+      return msgs
+    }
+
+    const results = Array.from({ length: 10 }, (_, idx) => pruneOutboundMedia(buildTurn(idx + 1), budget))
+    const omittedCounts = results.map((r) => r.omittedCount)
+
+    // Must settle on 768 KiB prunable step plateaus instead of pruning 2 more images on every single turn (2..18).
+    expect(omittedCounts[2]).toBe(4) // Turn 3: 864 KiB historical crosses 768 KiB step -> omit turns 1-2
+    expect(omittedCounts[3]).toBe(4) // Turn 4: 1296 KiB historical still in same 768 KiB step -> cut point holds!
+    expect(omittedCounts[4]).toBe(8) // Turn 5: 1728 KiB historical crosses 1536 KiB step -> advances cleanly
+    expect(omittedCounts[5]).toBe(8) // Turn 6: holds again
+
+    // Prefix on Turn 4 matches Turn 3's omitted turns byte-for-byte, and Turn 3's historical images stay inline.
+    expect(results[3].messages.slice(0, 4)).toEqual(results[2].messages.slice(0, 4))
+    expect(results[3].messages[4].parts.filter((p) => p.type === 'file')).toHaveLength(2)
+
+    // Repeated call on the same payload is deterministic, and protected current-turn images are never pruned.
+    const replay = pruneOutboundMedia(buildTurn(4), budget)
+    expect(replay.messages).toEqual(results[3].messages)
+    expect(results[9].messages.at(-1)!.parts.filter((p) => p.type === 'file')).toHaveLength(2)
+  })
+
+  it('replaces uncompressible oversized current-turn media with a visible omission note when bodyLimit is exceeded (#28715)', () => {
+    const budget = outboundMediaBudgetFor(RADEON_CLOUD_BODY_LIMIT)
+    const messages: CherryUIMessage[] = [
+      {
+        id: 'u1',
+        role: 'user',
+        parts: [
+          { type: 'text', text: 'Summarize this PDF' },
+          {
+            type: 'file',
+            mediaType: 'application/pdf',
+            filename: 'giant.pdf',
+            url: fakeDataUrl('application/pdf', 6 * MiB, 'P')
+          }
+        ]
+      }
+    ]
+
+    const result = pruneOutboundMedia(messages, budget, { bodyLimit: RADEON_CLOUD_BODY_LIMIT })
+    expect(result.omittedCount).toBe(1)
+    expect(Buffer.byteLength(JSON.stringify(result.messages), 'utf8')).toBeLessThanOrEqual(RADEON_CLOUD_BODY_LIMIT)
+    expect(result.messages[0].parts[1]).toMatchObject({
+      type: 'text',
+      text: expect.stringContaining('"giant.pdf" (application/pdf')
+    })
+    expect((result.messages[0].parts[1] as { text: string }).text).toContain('exceeds provider payload limit')
   })
 })

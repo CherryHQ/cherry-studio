@@ -1007,7 +1007,8 @@ export class AiService extends BaseService {
           ? new Map(fileAttachments.map((attachment) => [attachment.fileEntryId, attachment.handle]))
           : new Map<string, string>()
       const budgeted = pruneOutboundMedia(compacted.messages, budget, {
-        readFileHandles
+        readFileHandles,
+        bodyLimit
       })
       if (budgeted.omittedCount > 0) {
         logger.info('Omitted historical outbound media over Chat request budget', {
