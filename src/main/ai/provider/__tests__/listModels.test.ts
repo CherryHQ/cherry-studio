@@ -1963,6 +1963,30 @@ describe('listModels — openAICompatibleFetcher display names', () => {
     expect(models.map((model) => model.name)).toEqual(['Named Model', 'unnamed-model'])
   })
 
+  it('keeps a text record that shares an id with an earlier decision-only record', async () => {
+    aiSdkGetFromApiMock.mockResolvedValue({
+      value: {
+        data: [
+          { id: 'mcv-route-duplicate', output: ['decision'] },
+          { id: 'mcv-route-duplicate', output: ['text'], name: 'Duplicate Text' },
+          { id: 'control-text-model', output: ['text'] }
+        ]
+      }
+    })
+
+    const { models } = await listModels(
+      makeProvider({
+        id: 'custom-openai-compatible',
+        defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+        endpointConfigs: {
+          [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: { baseUrl: 'https://example.com/v1' }
+        }
+      })
+    )
+
+    expect(models.map((model) => model.apiModelId)).toEqual(['mcv-route-duplicate', 'control-text-model'])
+  })
+
   it('omits automatic attribution for a custom provider while preserving auth and user headers', async () => {
     getRotatedApiKeyMock.mockReturnValue('sk-tokenrhythm')
     aiSdkGetFromApiMock.mockResolvedValue({ value: { data: [{ id: 'deepseek-v4-flash' }] } })

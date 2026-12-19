@@ -1075,6 +1075,11 @@ function partitionOpenAIModels(provider: Provider, entries: OpenAIModelResponseI
       excluded.add(entry.id.trim())
     }
   }
+  // A decision-only record can precede a usable one for the same ID: the ID is
+  // still listed, so it must not stay in the supplementation exclusion list.
+  for (const entry of supported) {
+    excluded.delete(entry.id.trim())
+  }
   return { supported, excluded }
 }
 
@@ -1090,12 +1095,9 @@ async function listOpenAICompatibleModels(
     abortSignal: signal
   })
   warnSkippedOpenAIModelEntries(provider.id, response)
-  const { supported, excluded } = partitionOpenAIModels(
-    provider,
-    dedup(response.data, (m) => m.id)
-  )
+  const { supported, excluded } = partitionOpenAIModels(provider, response.data)
   return listing(
-    supported.map((m) =>
+    dedup(supported, (m) => m.id).map((m) =>
       toModel(m.id, provider, {
         name: m.name || m.id,
         ownedBy: m.owned_by
