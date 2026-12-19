@@ -8,6 +8,7 @@ import { application } from '@application'
 import { notifyDataApiDataChange } from '@data/dataApiDataChange'
 import { agentTable as agentsTable } from '@data/db/schemas/agent'
 import {
+  type AgentSessionPurpose,
   type AgentSessionRow as SessionRow,
   type AgentSessionType,
   agentSessionTable as sessionsTable
@@ -472,7 +473,9 @@ export class AgentSessionService {
     tx: DbOrTx,
     id: string,
     dto: CreateAgentSessionInput,
-    type: AgentSessionType = 'conversation',
+    kind:
+      | AgentSessionType
+      | { type: AgentSessionType; purpose: Exclude<AgentSessionPurpose, 'ordinary'> } = 'conversation',
     createdAt = Date.now(),
     taskId: string | null = null,
     localModel: LocalAgentModelSelection | null = null,
@@ -540,7 +543,7 @@ export class AgentSessionService {
 
     this.insertTx(tx, {
       id,
-      type,
+      ...(typeof kind === 'string' ? { type: kind } : kind),
       agentId: dto.agentId,
       name: dto.name,
       description: dto.description,
@@ -1653,6 +1656,7 @@ export class AgentSessionService {
     tx: DbOrTx,
     values: {
       type: AgentSessionType
+      purpose?: AgentSessionPurpose
       id: string
       agentId: string | null
       ownerSessionId?: string

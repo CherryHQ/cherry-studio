@@ -149,11 +149,14 @@ describe('structured command policy', () => {
     expect(result.hits).toMatchObject([{ ruleId: 'inline-interpreter' }])
   })
 
-  it.each(['assistant', 'support', 'doctor'])('enforces protected role %s across the whole call', async (role) => {
-    const result = await evaluate('echo ok > marker; rm -rf build; git status && (', role)
-    expect(result.effect).toBe('deny')
-    expect(result.hits).toMatchObject([{ ruleId: 'builtin-destructive-command' }])
-  })
+  it.each(['assistant', 'support', 'doctor', 'personal-assistant'])(
+    'enforces protected role %s across the whole call',
+    async (role) => {
+      const result = await evaluate('echo ok > marker; rm -rf build; git status && (', role)
+      expect(result.effect).toBe('deny')
+      expect(result.hits).toMatchObject([{ ruleId: 'builtin-destructive-command' }])
+    }
+  )
 
   it.each([
     "bash -c 'rm -rf build'",
