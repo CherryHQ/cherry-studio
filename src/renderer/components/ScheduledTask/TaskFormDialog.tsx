@@ -418,11 +418,12 @@ const TaskConversationPicker: FC<{
 }> = ({ agentId, value, disabled, onChange }) => {
   const { t } = useTranslation()
   // Another Agent's conversations cannot be bound, so none show while the chosen Agent's load.
-  const { data: sessions } = useQuery('/agent-sessions', {
+  const { data: sessions, refetch } = useQuery('/agent-sessions', {
     query: { agentId: agentId ?? '', limit: 200 },
     enabled: !!agentId,
     swrOptions: { keepPreviousData: false }
   })
+  useDataChange('/agent-sessions', () => void refetch())
   const items = sessions?.items ?? []
 
   return (
@@ -545,6 +546,25 @@ export const TaskFormDialog: FC<TaskFormDialogProps> = (props) => {
   const initialDraftRef = useRef<TaskDraftSnapshot | null>(null)
   const { data: workspaces, refetch: refetchWorkspaces } = useQuery('/agent-workspaces')
   useDataChange('/agent-workspaces', () => void refetchWorkspaces())
+  const {
+    data: selectedSession,
+    error: selectedSessionError,
+    isLoading: loadingSession,
+    isRefreshing: refreshingSession,
+    refetch: refetchSession
+  } = useQuery('/agent-sessions/:sessionId', {
+    params: { sessionId: reuseSessionId ?? '' },
+    enabled: open && reuseSession && !!reuseSessionId,
+    swrOptions: { keepPreviousData: false }
+  })
+  useDataChange('/agent-sessions', () => {
+    if (reuseSession && reuseSessionId) void refetchSession()
+  })
+  const checkingSession = reuseSession && !!reuseSessionId && (loadingSession || refreshingSession)
+  const unavailableSession =
+    reuseSession &&
+    !!reuseSessionId &&
+    (!!selectedSessionError || (!!selectedSession && selectedSession.agentId !== agentId))
 
   useEffect(() => {
     if (open && !wasOpenRef.current) {
@@ -615,7 +635,14 @@ export const TaskFormDialog: FC<TaskFormDialogProps> = (props) => {
 
   const handleSave = useCallback(async () => {
     setSubmitted(true)
-    if (!agentId || !name.trim() || !prompt.trim() || !resolvedTrigger) return
+    if (
+      !agentId ||
+      !name.trim() ||
+      !prompt.trim() ||
+      !resolvedTrigger ||
+      (reuseSession && reuseSessionId && (!selectedSession || unavailableSession || checkingSession))
+    )
+      return
 
     setSaving(true)
     try {
@@ -673,7 +700,10 @@ export const TaskFormDialog: FC<TaskFormDialogProps> = (props) => {
     reuseSessionId,
     schedule,
     resolvedTrigger,
-    workspaceId
+    workspaceId,
+    selectedSession,
+    unavailableSession,
+    checkingSession
   ])
 
   const agentTrigger = (
@@ -823,6 +853,15 @@ export const TaskFormDialog: FC<TaskFormDialogProps> = (props) => {
               }
             />
 
+            {unavailableSession && (
+              <div>
+                <FieldError>{t('agent.tasks.runMode.conversation.unavailable')}</FieldError>
+                <Button type="button" variant="ghost" size="sm" onClick={() => void refetchSession()}>
+                  {t('common.retry')}
+                </Button>
+              </div>
+            )}
+
             <TaskChannelSelector
               channels={availableChannels}
               channelIds={channelIds}
@@ -840,7 +879,7 @@ export const TaskFormDialog: FC<TaskFormDialogProps> = (props) => {
           <Button
             type="button"
             variant="emphasis"
-            disabled={saving}
+            disabled={saving || checkingSession}
             loading={saving}
             aria-busy={saving}
             onClick={handleSave}>

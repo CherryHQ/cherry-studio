@@ -595,6 +595,7 @@
   "agent.tasks.run": "Chạy",
   "agent.tasks.runMode.conversation.label": "Phiên",
   "agent.tasks.runMode.conversation.new": "Tạo mới ở lần chạy đầu tiên",
+  "agent.tasks.runMode.conversation.unavailable": "Cuộc trò chuyện này không còn khả dụng. Hãy chọn cuộc trò chuyện khác hoặc bắt đầu cuộc trò chuyện mới.",
   "agent.tasks.runMode.existing.description": "Mỗi lần chạy gửi kết quả vào cùng một phiên",
   "agent.tasks.runMode.existing.label": "Dùng phiên hiện có",
   "agent.tasks.runMode.hint": "Tác nhân có thể chỉ thông báo cho bạn khi tác vụ có tiến triển cần bạn chú ý và không làm phiền bạn khi không có gì cần chú ý. Hãy mô tả trong lời nhắc những trường hợp bạn muốn được thông báo.",

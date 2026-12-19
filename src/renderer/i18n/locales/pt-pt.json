@@ -595,6 +595,7 @@
   "agent.tasks.run": "Executar",
   "agent.tasks.runMode.conversation.label": "Sessão",
   "agent.tasks.runMode.conversation.new": "Criar uma na primeira execução",
+  "agent.tasks.runMode.conversation.unavailable": "Esta conversa já não está disponível. Selecione outra conversa ou inicie uma nova.",
   "agent.tasks.runMode.existing.description": "Cada execução envia o resultado para a mesma sessão",
   "agent.tasks.runMode.existing.label": "Usar a sessão existente",
   "agent.tasks.runMode.hint": "O agente pode avisá-lo apenas quando a tarefa tiver progressos que exijam a sua atenção e não o incomodar quando não houver. Indique no prompt em que casos pretende ser avisado.",

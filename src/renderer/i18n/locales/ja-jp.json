@@ -595,6 +595,7 @@
   "agent.tasks.run": "実行",
   "agent.tasks.runMode.conversation.label": "セッション",
   "agent.tasks.runMode.conversation.new": "初回の実行時に作成",
+  "agent.tasks.runMode.conversation.unavailable": "この会話は利用できなくなりました。別の会話を選択するか、新しい会話を開始してください。",
   "agent.tasks.runMode.existing.description": "各実行の結果を同じセッションに送ります",
   "agent.tasks.runMode.existing.label": "既存のセッションを使う",
   "agent.tasks.runMode.hint": "エージェントは、タスクに確認が必要な進展があるときだけ通知し、確認が必要なことがないときは邪魔をしないようにできます。どのような場合に通知してほしいかをプロンプトに書いてください。",

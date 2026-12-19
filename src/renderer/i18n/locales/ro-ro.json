@@ -595,6 +595,7 @@
   "agent.tasks.run": "Rulează",
   "agent.tasks.runMode.conversation.label": "Sesiune",
   "agent.tasks.runMode.conversation.new": "Creează una la prima rulare",
+  "agent.tasks.runMode.conversation.unavailable": "Această conversație nu mai este disponibilă. Selectați altă conversație sau începeți una nouă.",
   "agent.tasks.runMode.existing.description": "Fiecare rulare trimite rezultatul în aceeași sesiune",
   "agent.tasks.runMode.existing.label": "Folosește sesiunea existentă",
   "agent.tasks.runMode.hint": "Agentul vă poate anunța doar când sarcina are progrese care necesită atenția dvs. și nu vă deranjează când nu există. Descrieți în prompt în ce situații doriți să fiți anunțat.",

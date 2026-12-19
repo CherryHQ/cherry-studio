@@ -595,6 +595,7 @@
   "agent.tasks.run": "Εκτέλεση",
   "agent.tasks.runMode.conversation.label": "Συνεδρία",
   "agent.tasks.runMode.conversation.new": "Δημιουργία στην πρώτη εκτέλεση",
+  "agent.tasks.runMode.conversation.unavailable": "Αυτή η συνομιλία δεν είναι πλέον διαθέσιμη. Επιλέξτε άλλη συνομιλία ή ξεκινήστε μια νέα.",
   "agent.tasks.runMode.existing.description": "Κάθε εκτέλεση στέλνει το αποτέλεσμα στην ίδια συνεδρία",
   "agent.tasks.runMode.existing.label": "Χρήση υπάρχουσας συνεδρίας",
   "agent.tasks.runMode.hint": "Ο πράκτορας μπορεί να σας ειδοποιεί μόνο όταν η εργασία έχει εξελίξεις που χρειάζονται την προσοχή σας και να μη σας ενοχλεί όταν δεν υπάρχουν. Περιγράψτε στο prompt σε ποιες περιπτώσεις θέλετε να ειδοποιείστε.",
