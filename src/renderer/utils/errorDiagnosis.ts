@@ -9,6 +9,7 @@ import type { DiagnosisResult } from '@shared/data/types/uiParts'
 import {
   classifyErrorCategory,
   isGroqServiceTierPermissionErrorMessage,
+  isInvalidInlineImageMessage,
   isMcpErrorMessage,
   isProxyErrorMessage,
   isQuotaErrorMessage,
@@ -139,6 +140,12 @@ function buildContextHint(errorInfo: Record<string, unknown>, context?: Diagnosi
   if (status === 403 || msg.includes('forbidden')) {
     const provider = errorInfo.provider || context?.providerId || 'the provider'
     return `## Context\n${provider} refused this request with HTTP 403. The API key was NOT rejected as invalid, so this is usually an account plan, key permission, or resource-access restriction rather than a wrong key. Read the provider's own error text in the error data before concluding. DO NOT tell the user their API key is invalid or suggest regenerating it unless the provider's error text says so.\n`
+  }
+
+  // A malformed inline image is a request error; "too many requests" in the same text is not a 429 (#25923).
+  if (isInvalidInlineImageMessage(msg, status)) {
+    const provider = errorInfo.provider || context?.providerId || 'the provider'
+    return `## Context\n${provider} could not decode the inline image in this request: its data is not valid base64, often because it holds non-ASCII characters. This is a request error, so suggest checking the attachment and re-attaching or re-encoding the image. Do not suggest waiting out throttling, slowing requests, or switching models for higher limits.\n`
   }
 
   if (status === 429 || msg.includes('rate_limit') || msg.includes('rate limit') || msg.includes('too many requests')) {
