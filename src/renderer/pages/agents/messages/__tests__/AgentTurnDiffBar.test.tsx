@@ -4,7 +4,7 @@ import { describe, expect, it, vi } from 'vitest'
 
 import { AgentToolCallCard } from '@renderer/components/chat/messages/tools/agent/AgentToolCallCard'
 
-import type { AgentTurnDiffSummary } from '../../diff/agentTurnDiffModel'
+import { buildAgentSessionTurnDiffModel, type AgentTurnDiffSummary } from '../../diff/agentTurnDiffModel'
 import { AgentTurnDiffBar } from '../AgentTurnDiffBar'
 
 const openDiffReviewMock = vi.fn()
@@ -81,7 +81,61 @@ describe('AgentTurnDiffBar', () => {
   })
 })
 
+function makeReorder(partial: boolean) {
+  const lines = Array.from({ length: 1500 }, (_, i) => String(i))
+  const a = 'a\n'.repeat(3000)
+  const b = 'b\n'.repeat(3000)
+  const input = {
+    file_path: '/repo/reorder.txt',
+    old_string: partial ? a + b : lines.join('\n'),
+    new_string: partial ? b + a : lines.reverse().join('\n')
+  }
+  const model = buildAgentSessionTurnDiffModel(
+    [
+      {
+        id: 'turn',
+        role: 'assistant',
+        parts: [
+          {
+            type: 'dynamic-tool',
+            toolCallId: 'edit',
+            toolName: 'Edit',
+            state: 'output-available',
+            input,
+            output: 'ok'
+          }
+        ]
+      }
+    ],
+    {},
+    '/repo'
+  )
+  return { model, input }
+}
+
 describe('AgentToolCallCard inline diff trigger', () => {
+  it.each([false, true])('shows reorder counts or partial feedback on the card and turn (partial=%s)', (partial) => {
+    const { model, input } = makeReorder(partial)
+    render(
+      <>
+        <AgentToolCallCard toolCallId="edit" toolName="Edit" status="done" input={input} output="ok" />
+        <AgentTurnDiffBar summary={model.turns[0]} onReview={vi.fn()} />
+      </>
+    )
+    expect(screen.getByRole('button', { name: 'agent.diff.open_in_panel' })).toHaveTextContent(
+      partial ? 'agent.diff.turn_bar.review' : '+1499−1499'
+    )
+    expect(screen.getByText('reorder.txt', { selector: 'button' })).toBeInTheDocument()
+    if (partial) {
+      expect(screen.getByText('agent.diff.partial')).toBeInTheDocument()
+      expect(screen.queryByText(/^[+-]0$/)).toBeNull()
+    } else {
+      expect(screen.getByText('agent.diff.turn_bar.files_changed')).toBeInTheDocument()
+      expect(screen.getByText('-1499')).toBeInTheDocument()
+      expect(screen.getByTestId('agent-turn-diff-bar-turn')).toHaveTextContent('+1499')
+    }
+  })
+
   it('renders Open in diff panel for completed non-error Edit/Write calls and omits for errors, streaming, or Bash', () => {
     openDiffReviewMock.mockReset()
 

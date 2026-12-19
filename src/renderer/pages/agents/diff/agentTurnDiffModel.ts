@@ -224,8 +224,11 @@ export function buildAgentSessionTurnDiffModel(
       if (payloads.length === 0) continue
 
       const toolMap = new Map<string, MutableFileAccumulator>()
+      // A statistics budget limit does not prevent reversing a complete edit.
+      const nonReversiblePaths = new Set<string>()
       for (const payload of payloads) {
         const displayPath = normalizeDiffDisplayPath(payload.filePath, workspacePath)
+        if (payload.partial) nonReversiblePaths.add(displayPath)
         const stats = getEditLineStats(payload)
         for (const map of [toolMap, turnMap, sessionMap]) {
           appendFileEdit(map, displayPath, payload.changeKind, payload.hunks, stats)
@@ -249,7 +252,7 @@ export function buildAgentSessionTurnDiffModel(
           toolCallId: view.id,
           changeKind: fileEntry.kind,
           hunks: stepHunks,
-          partial: fileEntry.partial
+          partial: nonReversiblePaths.has(fileEntry.path) || undefined
         })
         fileTimeline.set(fileEntry.path, list)
       }
