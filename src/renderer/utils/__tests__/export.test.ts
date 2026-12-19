@@ -719,6 +719,72 @@ Final paragraph [^8].`
     expect(processCitations(input, 'normalize')).toBe(`1. Run this [^1]:\n${code}\n2. Done [^2].`)
   })
 
+  describe.each(['remove', 'normalize'] as const)('fence boundaries in %s mode', (mode) => {
+    const body = mode === 'remove' ? 'Body .' : 'Body [^3].'
+    const run = mode === 'remove' ? 'Run :' : 'Run [^1]:'
+    const code = '    ~~~ts\n    values[2]\n    ~~~'
+
+    test('preserves a four-space fence inside a two-digit list item', () => {
+      const input = `10. Run:\n${code}\n11. Body [3].`
+
+      expect(processCitations(input, mode)).toBe(`10. Run:\n${code}\n11. ${body}`)
+    })
+
+    test('preserves a fenced block in a GFM footnote', () => {
+      const prefix = `See the example[^note].\n\n[^note]: Example code:\n${code}`
+
+      expect(processCitations(`${prefix}\n\nBody [3].`, mode)).toBe(`${prefix}\n\n${body}`)
+    })
+
+    test('measures closing indentation relative to the list item after U+2028 in the info string', () => {
+      const block = '       ~~~ts\u2028meta\n        ~~~\n    values[2]\n       ~~~'
+      const input = `10. Run:\n${block}\n    After [4].\n11. Body [3].`
+      const after = mode === 'remove' ? 'After .' : 'After [^4].'
+
+      expect(processCitations(input, mode)).toBe(`10. Run:\n${block}\n    ${after}\n11. ${body}`)
+    })
+
+    test('processes indented code alongside fenced code', () => {
+      const input = 'Intro.\n\n    values[7]\n\n~~~ts\nvalues[2]\n~~~\nBody [3].'
+      const indented = mode === 'remove' ? '    values' : '    values[^7]'
+
+      expect(processCitations(input, mode)).toBe(`Intro.\n\n${indented}\n\n~~~ts\nvalues[2]\n~~~\n${body}`)
+    })
+
+    test('preserves the space between a list marker and a same-line opener', () => {
+      const block = '10. ~~~ts\n    values[2]\n    ~~~'
+
+      expect(processCitations(`${block}\n11. Body [3].`, mode)).toBe(`${block}\n11. ${body}`)
+    })
+
+    test('ends an unclosed fence at the list item boundary', () => {
+      const block = '10. Run:\n    ~~~ts\n    values[2]'
+
+      expect(processCitations(`${block}\n11. Body [3].`, mode)).toBe(`${block}\n11. ${body}`)
+    })
+
+    test('aligns fence offsets after a leading BOM', () => {
+      const input = `\uFEFF10. Run [1]:\n${code}\n11. Body [3].`
+
+      expect(processCitations(input, mode)).toBe(`10. ${run}\n${code}\n11. ${body}`)
+    })
+
+    test('preserves a list fence inside a blockquote', () => {
+      const block = '>     ~~~ts\n>     values[2]\n>     ~~~'
+      const input = `> 10. Run [1]:\n${block}\n> 11. Body [3].`
+
+      expect(processCitations(input, mode)).toBe(`> 10. ${run}\n${block}\n> 11. ${body}`)
+    })
+  })
+
+  test('keeps a code block whose delimiter is indented by 4 spaces unchanged', () => {
+    const input = '~~~ts\u2028meta\n    ~~~\nvalues[2]\n~~~\nBody [3].'
+    const code = '~~~ts\u2028meta\n    ~~~\nvalues[2]\n~~~'
+
+    expect(processCitations(input, 'remove')).toBe(`${code}\nBody .`)
+    expect(processCitations(input, 'normalize')).toBe(`${code}\nBody [^3].`)
+  })
+
   test('should handle complex nested HTML-like citation formats', () => {
     const input = `Text with [<sup data-citation='{"source": "test", "page": 1}'>1</sup>](http://example.com) citation.`
     const expectedRemove = 'Text with citation.'
@@ -785,6 +851,34 @@ const arr = [3, 4, 5];
 
     expect(processCitations(input, 'remove')).toBe(`Intro .\n${code}`)
     expect(processCitations(input, 'normalize')).toBe(`Intro [^1].\n${code}`)
+  })
+
+  describe.each([
+    ['```', 'ts\u2028meta'],
+    ['```', 'ts\u2029meta'],
+    ['```', '\u2028'],
+    ['~~~', 'ts\u2028meta']
+  ])('Unicode separator in fence %s with info %j', (fence, info) => {
+    test.each(['remove', 'normalize'] as const)('preserves code and processes prose in %s mode', (mode) => {
+      const block = `${fence}${info}\nconst x = values[2]\n${fence}`
+      const body = mode === 'remove' ? 'Body .' : 'Body [^3].'
+
+      expect(processCitations(`${block}\n\nBody [3].`, mode)).toBe(`${block}\n\n${body}`)
+    })
+  })
+
+  test('preserves a line-leading inline triple-backtick span containing U+2028', () => {
+    const input = '```values[1]\u2028``` [2].'
+
+    expect(processCitations(input, 'remove')).toBe('```values[1]\u2028``` .')
+    expect(processCitations(input, 'normalize')).toBe('```values[1]\u2028``` [^2].')
+  })
+
+  test('keeps the fence open when U+2028 follows the closing delimiter', () => {
+    const input = '```ts\nvalues[2]\n```\u2028\nBody [3].'
+
+    expect(processCitations(input, 'remove')).toBe(input)
+    expect(processCitations(input, 'normalize')).toBe(input)
   })
 
   test('does not treat a line-leading inline triple-backtick span as a fenced code block', () => {
