@@ -97,7 +97,7 @@ const NotesEditor: FC<NotesEditorProps> = memo(
     const activeViewModeRef = useRef(tmpViewMode)
     activeViewModeRef.current = tmpViewMode
     const userViewModeOverrideRef = useRef(false)
-    const composingRef = useRef(false)
+    const [isComposing, setIsComposing] = useState(false)
     const readButtonRef = useRef<HTMLButtonElement>(null)
     const voiceIdentityRef = useRef(voiceNoteId)
     voiceIdentityRef.current = voiceNoteId
@@ -195,10 +195,10 @@ const NotesEditor: FC<NotesEditorProps> = memo(
 
     useEffect(() => {
       currentViewModeRef.current = currentViewMode
-      if (!userViewModeOverrideRef.current && !composingRef.current && !readOnly) {
+      if (!userViewModeOverrideRef.current && !isComposing && !readOnly) {
         setTmpViewMode(currentViewMode)
       }
-    }, [currentViewMode, readOnly])
+    }, [currentViewMode, isComposing, readOnly])
 
     useEffect(() => {
       userViewModeOverrideRef.current = false
@@ -227,10 +227,10 @@ const NotesEditor: FC<NotesEditorProps> = memo(
           data-ui="notes.editor"
           data-file-edit
           onCompositionStartCapture={() => {
-            composingRef.current = true
+            setIsComposing(true)
           }}
           onCompositionEndCapture={() => {
-            composingRef.current = false
+            setIsComposing(false)
           }}
           data-note-id={activeNodeId}
           data-voice-target-id={voiceTargetId}
@@ -328,7 +328,7 @@ const NotesEditor: FC<NotesEditorProps> = memo(
               <Selector
                 value={tmpViewMode}
                 onChange={(value: EditorView) => {
-                  if (composingRef.current || readOnly) return
+                  if (isComposing || readOnly) return
                   userViewModeOverrideRef.current = true
                   setTmpViewMode(value)
                 }}
