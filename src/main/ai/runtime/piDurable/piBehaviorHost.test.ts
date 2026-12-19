@@ -1,8 +1,7 @@
 import { setupTestDatabase } from '@test-helpers/db'
-import { createTestBinding, scriptedModel } from '@test-helpers/piTestSupport'
+import { callKeyOf, createTestBinding, scriptedModel } from '@test-helpers/piTestSupport'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { callKeyOf } from '@cherrystudio/agent-behavior'
 import { runtimeId } from '@cherrystudio/agent-runtime'
 import { userModelTable } from '@data/db/schemas/userModel'
 import { userProviderTable } from '@data/db/schemas/userProvider'

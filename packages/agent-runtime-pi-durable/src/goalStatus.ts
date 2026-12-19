@@ -7,9 +7,10 @@ import {
   type Storage
 } from '@earendil-works/pi-durable'
 
-import { type GoalStatus, projectGoalStatus } from '@cherrystudio/agent-behavior'
 import type { ThreadId } from '@cherrystudio/agent-runtime'
 
+import type { GoalStatus } from './behavior/core/decisions'
+import { projectGoalStatus } from './behavior/core/goal/goalStatus'
 import { conversationId, DurableFolds, readFacts } from './behavior/history'
 
 /** Read a saved goal without creating a Harness or running recovery. Takes ownership of the storage handle. */

@@ -2,12 +2,11 @@ import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
+import { callKeyOf, createPiTestGate } from '@test-helpers/piTestSupport'
 import { MockApplicationUtils } from '@test-mocks/main/application'
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { application } from '@application'
-import { callKeyOf, createBehavior } from '@cherrystudio/agent-behavior'
-import { createFakeHarness, createScriptedHost } from '@cherrystudio/agent-behavior/testing'
 import type { JsonValue, ThreadId } from '@cherrystudio/agent-runtime'
 import { checkCommand } from '@main/ai/toolApproval/commandPolicy'
 import { READONLY_EVENT_TURN_BLOCK_REASON } from '@main/ai/toolApproval/readonlyEventPolicy'
@@ -100,15 +99,6 @@ function buildGate(
   let sequence = 0
   const calls = new Map<string, string>()
   const setup = (async () => {
-    const host = createScriptedHost({
-      settings: {
-        goalDefaults: { maxGoalRounds: 1, maxGoalRoundsCeiling: 50, blockedAfter: 3 },
-        autonomy: 'auto',
-        permissionMode: context.getPermissionMode() ?? 'default',
-        maxBackground: 4,
-        offloadThreshold: 20000
-      }
-    })
     const interactions = createPiInteractionPorts({
       input: { sessionId: 's1', agentId: 'agent', modelId: 'test::model' },
       root: () => root!,
@@ -118,8 +108,7 @@ function buildGate(
         if (event.type === 'tool-approval-request') emitted.push(event)
       }
     })
-    const fake = createFakeHarness()
-    const { gate } = createBehavior({ ...host, ...interactions })
+    const { fake, gate } = createPiTestGate(interactions)
     root = await fake.createThread()
     return { fake, gate, root, child: await fake.createThread() }
   })()

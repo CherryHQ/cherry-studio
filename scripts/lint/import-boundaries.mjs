@@ -352,14 +352,14 @@ const baseMainImportPatterns = [
   BAN_DRIZZLE_MIGRATOR,
   BAN_PLUGIN_MAIN_CONTRACTS
 ]
-const BAN_AGENT_BEHAVIOR = {
-  regex: '(?:^|/)agent-behavior(?:/|$)',
+const BAN_PI_INTERNALS = {
+  regex: '(?:^|/)agent-runtime-pi-durable/(?:src|tests)(?:/|$)',
   message: 'Main consumes Pi behavior through @cherrystudio/agent-runtime-pi-durable.'
 }
 const mainTestImportPatterns = [...baseMainImportPatterns, ...BAN_CONCRETE_PLUGINS_IN_MAIN]
-const mainImportPatterns = [...mainTestImportPatterns, BAN_AGENT_BEHAVIOR]
+const mainImportPatterns = [...mainTestImportPatterns, BAN_PI_INTERNALS]
 const utilityImportPatterns = [
-  BAN_AGENT_BEHAVIOR,
+  BAN_PI_INTERNALS,
   BAN_WEB_SEARCH_INTERNALS,
   BAN_CLASSIC_TYPESCRIPT,
   BAN_RENDERER_FROM_MAIN,
@@ -425,7 +425,7 @@ const AGENT_BEHAVIOR_IMPORTS = {
     }
   ]
 }
-// One import rule per layer: flat config replaces a rule wholesale, so each layer repeats the package bans.
+// Flat config replaces a rule wholesale. Each portable layer repeats the dependency restrictions.
 const agentBehaviorLayer = (regex, message) => [
   'error',
   { ...AGENT_BEHAVIOR_IMPORTS, patterns: [...AGENT_BEHAVIOR_IMPORTS.patterns, { regex, message }] }
@@ -725,17 +725,35 @@ export const overrides = [
     }
   },
   {
-    files: ['packages/agent-behavior/src/**/*.ts'],
+    files: ['packages/agent-runtime-pi-durable/src/**/*.ts'],
+    rules: {
+      'eslint/no-restricted-imports': [
+        'error',
+        {
+          patterns: [
+            ...workspaceImportPatterns,
+            { regex: '(?:^|/)tests(?:/|$)', message: 'Keep Pi Durable test fixtures outside production.' }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    files: [
+      'packages/agent-runtime-pi-durable/src/behavior/{core,ports,orchestration}/**/*.ts',
+      'packages/agent-runtime-pi-durable/tests/{fake,contract}/**/*.ts'
+    ],
+    excludeFiles: ['**/*.test.ts'],
     rules: {
       'eslint/no-restricted-imports': ['error', AGENT_BEHAVIOR_IMPORTS],
       'syntax/no-restricted-syntax': ['error', ...AGENT_RUNTIME_SELECTORS]
     }
   },
   {
-    files: ['packages/agent-behavior/src/core/**/*.ts'],
+    files: ['packages/agent-runtime-pi-durable/src/behavior/core/**/*.ts'],
     rules: {
       'eslint/no-restricted-imports': agentBehaviorLayer(
-        '(?:^|/)(?:ports|orchestration|fake|contract|index)(?:[./]|$)|^(?:\\.\\./)*\\.\\.?/?$',
+        '(?:^|/)(?:ports|orchestration|fake|contract|index|harness|history|runtime)(?:[./]|$)|^(?:\\.\\./)*\\.\\.?/?$',
         'core/ imports only core/.'
       ),
       'syntax/no-restricted-syntax': [
@@ -766,7 +784,7 @@ export const overrides = [
     }
   },
   {
-    files: ['packages/agent-behavior/src/ports/**/*.ts'],
+    files: ['packages/agent-runtime-pi-durable/src/behavior/ports/**/*.ts'],
     rules: {
       'eslint/no-restricted-imports': agentBehaviorLayer(
         '(?:^|/)(?:orchestration|fake|contract|index)(?:[./]|$)|^(?:\\.\\./)*\\.\\.?/?$',
@@ -785,7 +803,7 @@ export const overrides = [
     }
   },
   {
-    files: ['packages/agent-behavior/src/orchestration/**/*.ts'],
+    files: ['packages/agent-runtime-pi-durable/src/behavior/orchestration/**/*.ts'],
     rules: {
       'eslint/no-restricted-imports': agentBehaviorLayer(
         '(?:^|/)(?:fake|contract|index)(?:[./]|$)|^(?:\\.\\./)*\\.\\.?/?$',
@@ -823,7 +841,8 @@ export const overrides = [
     }
   },
   {
-    files: ['packages/agent-behavior/src/contract/**/*.ts'],
+    files: ['packages/agent-runtime-pi-durable/tests/contract/**/*.ts'],
+    excludeFiles: ['**/*.test.ts'],
     rules: {
       'eslint/no-restricted-imports': agentBehaviorLayer(
         '(?:^|/)(?:orchestration|fake|index)(?:[./]|$)|^(?:\\.\\./)*\\.\\.?/?$',
@@ -1416,7 +1435,7 @@ export const overrides = [
       'no-restricted-imports': [
         'error',
         {
-          patterns: [...baseMainImportPatterns, BAN_AGENT_BEHAVIOR, BAN_ACP_SDK, BAN_VERIFIED_STORAGE_UNLINK]
+          patterns: [...baseMainImportPatterns, BAN_PI_INTERNALS, BAN_ACP_SDK, BAN_VERIFIED_STORAGE_UNLINK]
         }
       ]
     }

@@ -24,7 +24,6 @@ sources:
   - src/shared/ai/agentSessionRuntimeControls.ts
   - src/shared/ai/promptSuggestion.ts
   - src/shared/ai/piBuiltinTools.ts
-  - packages/agent-behavior/src
   - packages/agent-runtime-pi-durable/src
   - src/main/ai/agents/prompt
   - src/main/ai/toolApproval/userDataSqliteGuard.ts
@@ -1298,7 +1297,7 @@ after any applicable live tightening has landed.
 
 ### Pi conversation compaction
 
-The desktop Pi connection installs `agent-behavior` through the Runtime adapter. Pi generates its own
+The Pi Durable adapter binds its internal behavior handlers before recovery. Pi generates its own
 summaries through Cherry's gateway for automatic compaction and `/compact`; text after `/compact` becomes
 summary instructions, never another user turn. Each summary request is metered and its usage is attributed to
 the originating goal and child run. Empty or failed summaries cancel compaction.

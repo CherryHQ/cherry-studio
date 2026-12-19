@@ -26,26 +26,20 @@ import {
   CompactionTask
 } from '@earendil-works/pi-durable'
 
-import {
-  callKeyOf,
-  needsReopen,
-  subagentMessageKey,
-  encodeEntry,
-  goalForRequest,
-  createLegacyIntentFilter,
-  type BoundPorts,
-  type BehaviorHandlers,
-  type JobSpec,
-  type Key,
-  type SubagentOrigin,
-  FORK_PLACEHOLDER_RESULT,
-  INTERRUPTED_CALL_RESULT
-} from '@cherrystudio/agent-behavior'
 import { type JsonValue, type InputId, type ThreadId } from '@cherrystudio/agent-runtime'
 
 import { childInputRoute } from '../inputLookup'
 import { recoveryIndex, type DurableRecoveryWork } from '../recovery'
+import type { JobSpec } from './core/decisions'
+import { needsReopen } from './core/driver/lifecycle'
+import { encodeEntry } from './core/entryCodec'
+import { callKeyOf, type SubagentOrigin } from './core/facts'
+import { goalForRequest } from './core/goal/goalHistory'
+import { subagentMessageKey, type Key } from './core/keys'
+import { FORK_PLACEHOLDER_RESULT, INTERRUPTED_CALL_RESULT } from './core/subagents/subagentText'
 import { conversationId, nativeSummaryUsage, pages, readFacts, threadId, type DurableFolds } from './history'
+import { createLegacyIntentFilter } from './orchestration/toolIntent'
+import type { BoundPorts, BehaviorHandlers } from './ports/harness'
 
 export interface PiDurableBehaviorOptions {
   /** Shared with the runtime that owns the storage. */

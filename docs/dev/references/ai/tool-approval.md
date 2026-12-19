@@ -29,7 +29,7 @@ sources:
   - src/main/ai/toolApproval/commandPolicy/command-policy.json
   - src/main/ai/toolApproval/commandPolicy/builtinDestructiveDetector.ts
   - src/main/ai/runtime/piDurable/piApprovalFacts.ts
-  - packages/agent-behavior/src/orchestration/gate.ts
+  - packages/agent-runtime-pi-durable/src/behavior/orchestration/gate.ts
   - src/main/ai/toolApproval/builtinToolPolicy.ts
   - src/main/ai/toolApproval/toolGuards.ts
   - src/main/ai/toolApproval/dependencyGuard.ts

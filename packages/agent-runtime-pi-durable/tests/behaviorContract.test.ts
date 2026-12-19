@@ -1,11 +1,12 @@
 import { describe, expect, it } from 'vitest'
 
-import { createBehavior } from '@cherrystudio/agent-behavior'
-import { registerHandlers, createScriptedHost, harnessContract } from '@cherrystudio/agent-behavior/testing'
-
+import { createBehavior } from '../src/behavior/orchestration/handlers'
 import { openDurableHarness } from './behaviorHarness'
+import { harnessContract } from './contract/cases'
+import { registerHandlers } from './contract/harness'
+import { createScriptedHost } from './fake/scriptedHost'
 
-describe('agent-behavior contract on Pi Durable', () => {
+describe('behavior contract on Pi Durable', () => {
   for (const test of harnessContract) {
     it(test.name, async () => test.run(async (install) => (await openDurableHarness(install)).harness), 10000)
   }

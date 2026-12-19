@@ -33,15 +33,6 @@ import {
 } from '@earendil-works/pi-durable'
 
 import {
-  goalCommandDescriptor,
-  createBehavior,
-  type HostPorts,
-  type GoalNotice,
-  type CallRef,
-  projectGoalStatus,
-  type SubagentOrigin
-} from '@cherrystudio/agent-behavior'
-import {
   immutable,
   runtimeId,
   type AgentRuntime,
@@ -63,9 +54,15 @@ import {
   type SubmitResult
 } from '@cherrystudio/agent-runtime'
 
+import type { GoalNotice, SubagentOrigin } from './behavior/core/facts'
+import { goalCommandDescriptor } from './behavior/core/goal/goalCommand'
+import { projectGoalStatus } from './behavior/core/goal/goalStatus'
+import type { CallRef } from './behavior/core/hostFacts'
 import { createPiDurableBehavior } from './behavior/harness'
 import { DurableFolds, HistoryFold, historyOf, pages, readFacts } from './behavior/history'
 import { meteredModels } from './behavior/models'
+import { createBehavior } from './behavior/orchestration/handlers'
+import type { HostPorts } from './behavior/ports/host'
 import { ContentProjection } from './content'
 import { readContextUsage } from './contextUsage'
 import {
@@ -110,13 +107,6 @@ export interface PiDurableRuntimeOptions {
   readonly onFollowupEdit?: (thread: ThreadId, inputId: InputId, edit: DurableFollowupEdit) => void
   readonly onError?: (error: unknown) => void
 }
-export type {
-  ThreadHost as DurableThreadHost,
-  BehaviorEvent,
-  CallRef,
-  SubagentView
-} from '@cherrystudio/agent-behavior'
-
 export interface PiDurableRuntimeBehavior {
   readonly recovery?: DurableRecoveryWork
   readonly host: HostPorts

@@ -24,8 +24,6 @@ import { openNodeSqliteStorage } from '@earendil-works/pi-durable/storage/sqlite
 import { obj, str } from '@earendil-works/pi-schema'
 import { describe, expect, it, onTestFinished } from 'vitest'
 
-import { callKeyOf } from '@cherrystudio/agent-behavior'
-import { createScriptedHost } from '@cherrystudio/agent-behavior/testing'
 import {
   isLivePartInput,
   runtimeId,
@@ -41,7 +39,9 @@ import {
   type PiDurableRuntimeOptions,
   type PiDurableThreadHandle
 } from '../src'
+import { callKeyOf } from '../src/behavior/core/facts'
 import { conversationId, DurableFolds, readFacts } from '../src/behavior/history'
+import { createScriptedHost } from './fake/scriptedHost'
 
 function factsOf(runtime: PiDurableRuntime, handle: PiDurableThreadHandle) {
   return runtime.durable.commit(

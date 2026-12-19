@@ -23,18 +23,13 @@ import {
 import { openNodeSqliteStorage } from '@earendil-works/pi-durable/storage/sqlite/node'
 import { onTestFinished } from 'vitest'
 
-import {
-  testHandlers,
-  type OpenContractHarness,
-  type ContractHarness,
-  type ScriptedReply
-} from '@cherrystudio/agent-behavior/testing'
 import type { ThreadId } from '@cherrystudio/agent-runtime'
 
 import { createPiDurableBehavior, type PiDurableBehavior, type PiDurableBehaviorOptions } from '../src/behavior/harness'
 import { conversationId, DurableFolds, pages, threadId } from '../src/behavior/history'
 import { meteredModels } from '../src/behavior/models'
 import { readDurableWork } from '../src/recovery'
+import { testHandlers, type OpenContractHarness, type ContractHarness, type ScriptedReply } from './contract/harness'
 
 export async function openDurableHarness(
   install: Parameters<OpenContractHarness>[0],

@@ -3,12 +3,11 @@ import { serveStdio } from '@modelcontextprotocol/server/stdio'
 import { setupTestDatabase } from '@test-helpers/db'
 import { connectMcpTestClient } from '@test-helpers/mcp/client'
 import { createMcpSkillsFixture } from '@test-helpers/mcpSkills'
+import { callKeyOf, createPiTestGate } from '@test-helpers/piTestSupport'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import * as z from 'zod'
 
 import { application } from '@application'
-import { callKeyOf, createBehavior } from '@cherrystudio/agent-behavior'
-import { createFakeHarness, createScriptedHost } from '@cherrystudio/agent-behavior/testing'
 import { agentTable } from '@data/db/schemas/agent'
 import { agentMcpServerTable } from '@data/db/schemas/assistantRelations'
 import { agentService } from '@data/services/AgentService'
@@ -113,15 +112,6 @@ describe('remote skills MCP tools', () => {
 
   async function piRead(mode: AgentPermissionMode, toolName: string) {
     let prompts = 0
-    const host = createScriptedHost({
-      settings: {
-        permissionMode: mode,
-        goalDefaults: { maxGoalRounds: 1, maxGoalRoundsCeiling: 50, blockedAfter: 3 },
-        autonomy: 'auto',
-        maxBackground: 4,
-        offloadThreshold: 20000
-      }
-    })
     const interactions = createPiInteractionPorts({
       input: { sessionId, agentId, modelId: 'test::model' },
       root: () => thread,
@@ -145,8 +135,7 @@ describe('remote skills MCP tools', () => {
         toolApprovalRegistry.dispatch(event.request.approvalId, { approved: true })
       }
     })
-    const harness = createFakeHarness()
-    const { gate } = createBehavior({ ...host, ...interactions })
+    const { fake: harness, gate } = createPiTestGate(interactions)
     const thread = await harness.createThread()
     const result = await harness.withCall(thread, (ports) =>
       gate.before(

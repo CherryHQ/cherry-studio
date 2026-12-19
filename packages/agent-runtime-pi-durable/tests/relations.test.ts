@@ -23,8 +23,6 @@ import { openNodeSqliteDatabase, openNodeSqliteStorage } from '@earendil-works/p
 import { obj } from '@earendil-works/pi-schema'
 import { expect, it, onTestFinished } from 'vitest'
 
-import { encodeEntry } from '@cherrystudio/agent-behavior'
-import { createScriptedHost } from '@cherrystudio/agent-behavior/testing'
 import { runtimeId, type ObservationPayload, type OperationResult } from '@cherrystudio/agent-runtime'
 
 import {
@@ -34,7 +32,9 @@ import {
   recoveryIndex,
   type PiDurableThreadHandle
 } from '../src'
+import { encodeEntry } from '../src/behavior/core/entryCodec'
 import { conversationId } from '../src/behavior/history'
+import { createScriptedHost } from './fake/scriptedHost'
 
 function confirmed<T>(result: OperationResult<T>): T {
   if (result.status !== 'confirmed') throw new Error(result.error.message)

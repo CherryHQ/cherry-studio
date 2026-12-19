@@ -2,12 +2,13 @@ import { BACKGROUND_CONTEXT as context } from '@earendil-works/chord/context'
 import { ProviderDoc, type Tx } from '@earendil-works/pi-durable'
 import { describe, expect, it } from 'vitest'
 
-import type { ChildSpec, Key, Step } from '@cherrystudio/agent-behavior'
-import type { ContractHarness } from '@cherrystudio/agent-behavior/testing'
 import type { ThreadId } from '@cherrystudio/agent-runtime'
 
+import type { ChildSpec, Step } from '../src/behavior/core/decisions'
+import type { Key } from '../src/behavior/core/keys'
 import { conversationId, threadId } from '../src/behavior/history'
 import { openDurableHarness } from './behaviorHarness'
+import type { ContractHarness } from './contract/harness'
 
 const childSpec = (
   boundary: 'foreground' | 'background',

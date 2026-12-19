@@ -22,17 +22,18 @@ import {
   type Tx
 } from '@earendil-works/pi-durable'
 
+import { runtimeId, type JsonValue, type ThreadId } from '@cherrystudio/agent-runtime'
+
+import { decodeEntry } from './core/entryCodec'
 import {
   callKeyOf,
-  decodeEntry,
   type ConversationFacts,
+  type GoalOwner,
   type HistoryEntry,
   type PlanState,
   type SubagentOrigin,
   type UsageFact
-} from '@cherrystudio/agent-behavior'
-import type { GoalOwner } from '@cherrystudio/agent-behavior'
-import { runtimeId, type JsonValue, type ThreadId } from '@cherrystudio/agent-runtime'
+} from './core/facts'
 
 export const threadId = (id: ConversationId): ThreadId => runtimeId(String(id))
 
