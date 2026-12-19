@@ -3,6 +3,8 @@ description: Endpoint resolution chain from provider.endpointConfigs and adapter
 sources:
   - src/main/ai/provider/endpoint.ts
   - src/main/ai/provider/config.ts
+  - src/main/features/apiGateway/gatewayRequest.ts
+  - src/shared/data/types/model.ts
   - packages/aiCore/src/core/providers/core/initialization.ts
 ---
 
@@ -49,8 +51,16 @@ carried through `SdkConfig`; reasoning encoders consume the resolved namespace
 and never inspect provider or model ids themselves.
 
 Chat precedence is `preferredEndpointType` (single-dialect callers only) →
-supported provider default (model declares it and the provider configures a base
-URL) → gateway/model routing → relay default → model fallback. The relay step
+gateway-elected endpoint (carried as the runtime-only
+`model.gatewayElectedEndpointType` on gateway-materialized models, see
+`materializeGatewayModel`) → supported provider default (model declares it and
+the provider configures a base URL) → gateway/model routing → relay default →
+model fallback. The gateway election is explicit rather than inferred from the
+collapsed `endpointTypes`: a collapsed native-only model is indistinguishable
+from a genuine native-only relay model, so inference would let the relay step
+re-collapse a gateway election (e.g. a Poe duplicate retargeted to a distinct
+relay origin at duplication). Fresh DB/registry models never carry the field.
+The relay step
 covers #25759 single-protocol stations: a user-manageable provider (or known
 single-host relay family) whose default is an OpenAI endpoint with an
 OpenAI-compatible adapter routes every chat model through the edited default

@@ -24,12 +24,21 @@ const logger = loggerService.withContext('GatewayRequest')
  * Project the gateway-elected endpoint onto the materialized model so later
  * `resolveEffectiveEndpoint(provider, model)` calls without the single-dialect
  * preference (e.g. `buildAgentParams`) elect the same transport and compute
- * the same replay route id. Single source of truth for the collapse — the
+ * the same replay route id. Single source of truth for the projection — the
  * endpoint regression tests exercise this helper directly so reverting the
  * projection fails them.
+ *
+ * The election is carried explicitly (`gatewayElectedEndpointType`, honored
+ * ahead of supported-default/relay precedence in `resolveEffectiveEndpoint`),
+ * not only by collapsing `endpointTypes`: a collapsed native-only model is
+ * indistinguishable from a genuine native-only relay model, so a duplicated
+ * provider retargeted at duplication (default URL on a distinct relay origin,
+ * native URL still the preset leftover) would otherwise re-collapse a
+ * Pi-elected Anthropic transport onto the customized default. The collapse
+ * stays so direct `endpointTypes[0]` readers agree with the election.
  */
 export function materializeGatewayModel(model: Model, endpointType: EndpointType | undefined): Model {
-  return endpointType ? { ...model, endpointTypes: [endpointType] } : model
+  return endpointType ? { ...model, endpointTypes: [endpointType], gatewayElectedEndpointType: endpointType } : model
 }
 
 /** Union of all supported input params. */
@@ -184,8 +193,8 @@ export async function resolveGatewayRequest(
     continuation?.source.endpointType ??
       (isInternalAnthropicAgentRequest ? ENDPOINT_TYPE.ANTHROPIC_MESSAGES : undefined)
   )
-  // Carry the elected endpoint through SDK materialization: collapse the
-  // materialized model to the single elected endpoint so a later
+  // Carry the elected endpoint through SDK materialization (collapse plus
+  // the explicit `gatewayElectedEndpointType`) so a later
   // `resolveEffectiveEndpoint(provider, model)` without the single-dialect
   // preference (e.g. `buildAgentParams`) elects the same endpoint and
   // computes the same replay route id. This matters when a supported
@@ -193,7 +202,9 @@ export async function resolveGatewayRequest(
   // (e.g. CherryIN `anthropic/claude-sonnet-4.6` declares Anthropic first
   // and Chat second with a Chat default: Pi elects Anthropic, the gateway
   // must keep Anthropic through the chat pipeline or `AiService` throws
-  // `ToolContinuationRouteError`). See `materializeGatewayModel`.
+  // `ToolContinuationRouteError`), and when the relay override (#25759)
+  // would otherwise claim the collapsed model (a Poe duplicate retargeted
+  // to a distinct relay origin at duplication). See `materializeGatewayModel`.
   const model = materializeGatewayModel(resolvedAddress.model, endpoint.endpointType)
   const resolvedModel = { provider, model, replayRouteId: continuation?.routeId ?? config.agentContext?.replayRouteId }
   return {

@@ -507,6 +507,73 @@ describe('resolveEffectiveEndpoint', () => {
     expect(resolveEffectiveEndpoint(poeDuplicate, resolved.model).endpointType).toBe(ENDPOINT_TYPE.ANTHROPIC_MESSAGES)
   })
 
+  it('routes a Poe duplicate retargeted at duplication through resolveGatewayRequest without losing Anthropic (#27513)', async () => {
+    // Duplicating Poe and entering a different OpenAI relay URL in the
+    // duplication dialog writes that URL only into Poe's default Responses
+    // endpoint (marked customized at read-time merge); Anthropic and Chat
+    // keep their preset Poe URLs. Pi elects Anthropic, and the gateway
+    // materializes `[anthropic]`. Preference-less re-resolution must stay on
+    // Anthropic: the collapsed model is indistinguishable from a genuine
+    // native-only relay model, so only the gateway election carried on the
+    // materialized model can keep the relay override from collapsing the
+    // Pi-elected transport onto the customized Responses default (which
+    // differs in origin and is not same-origin-guarded).
+    const poeDuplicateId = '3f8a2c1e-0000-4000-8000-000000000003'
+    const poeRetargeted = makeProvider({
+      id: poeDuplicateId,
+      presetProviderId: 'poe',
+      defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_RESPONSES,
+      endpointConfigs: {
+        [ENDPOINT_TYPE.OPENAI_RESPONSES]: {
+          baseUrl: 'https://relay.example.com/v1/',
+          baseUrlCustomized: true,
+          adapterFamily: 'openai'
+        },
+        [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: {
+          baseUrl: 'https://api.poe.com/v1/',
+          adapterFamily: 'openai-compatible'
+        },
+        [ENDPOINT_TYPE.ANTHROPIC_MESSAGES]: { baseUrl: 'https://api.poe.com', adapterFamily: 'anthropic' }
+      }
+    })
+    const model = makeModel({
+      id: `${poeDuplicateId}::Claude-Sonnet-4.6`,
+      providerId: poeDuplicateId,
+      apiModelId: 'Claude-Sonnet-4.6',
+      endpointTypes: [ENDPOINT_TYPE.ANTHROPIC_MESSAGES, ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]
+    })
+    // Preference-less resolution on the original model keeps Anthropic
+    // (first declared; the model also declares Chat, so no relay override).
+    expect(resolveEffectiveEndpoint(poeRetargeted, model).endpointType).toBe(ENDPOINT_TYPE.ANTHROPIC_MESSAGES)
+    const incoming = readGatewayRequest({
+      params: { model: `${poeDuplicateId}:Claude-Sonnet-4.6` },
+      agentContext: {
+        agentSessionId: 'agent-session',
+        reasoningEffort: 'default',
+        fastMode: false,
+        resolveUsage: () => undefined
+      }
+    })
+    const resolved = await resolveGatewayRequest({ params: {} }, incoming, undefined, {
+      providerId: poeDuplicateId,
+      apiModelId: 'Claude-Sonnet-4.6',
+      uniqueModelId: createUniqueModelId(poeDuplicateId, 'Claude-Sonnet-4.6'),
+      provider: poeRetargeted,
+      model
+    })
+    expect(resolved.endpoint.endpointType).toBe(ENDPOINT_TYPE.ANTHROPIC_MESSAGES)
+    expect(resolved.model.endpointTypes).toEqual([ENDPOINT_TYPE.ANTHROPIC_MESSAGES])
+    expect(resolved.model.gatewayElectedEndpointType).toBe(ENDPOINT_TYPE.ANTHROPIC_MESSAGES)
+    expect(resolveEffectiveEndpoint(poeRetargeted, resolved.model).endpointType).toBe(ENDPOINT_TYPE.ANTHROPIC_MESSAGES)
+    // The same collapsed shape WITHOUT a gateway election is a genuine
+    // native-only relay model on this provider and still relays (#25759):
+    // only the carried election distinguishes the gateway case.
+    expect(
+      resolveEffectiveEndpoint(poeRetargeted, { ...model, endpointTypes: [ENDPOINT_TYPE.ANTHROPIC_MESSAGES] })
+        .endpointType
+    ).toBe(ENDPOINT_TYPE.OPENAI_RESPONSES)
+  })
+
   it('routes a CherryIN Pi request through resolveGatewayRequest without losing Anthropic (#27513)', async () => {
     // Production gateway path for the declaration order the helper-only tests
     // cannot pin: CherryIN `anthropic/claude-sonnet-4.6` declares Anthropic

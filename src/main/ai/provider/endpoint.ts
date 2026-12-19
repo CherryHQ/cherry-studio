@@ -39,7 +39,8 @@ export function resolveWireModelId(model: Model, endpointType: EndpointType | un
 }
 
 /**
- * Priority for chat models: `preferredEndpointType` → supported provider
+ * Priority for chat models: `preferredEndpointType` → gateway-elected
+ * endpoint (only on a gateway-materialized model) → supported provider
  * default (#19688) → gateway-aware relay/model routing (#25759) → `undefined`.
  * The gateway step resolves the wire endpoint from the model id for
  * multi-backend gateways (AiHubMix, …) whose models carry no explicit
@@ -99,6 +100,18 @@ export function resolveEffectiveEndpoint(
   let endpointType: EndpointType | undefined
   if (preferred) {
     endpointType = preferred
+  } else if (model.gatewayElectedEndpointType) {
+    // A gateway-materialized model carries the endpoint the gateway already
+    // elected for this request. Honoring it ahead of the supported-default
+    // and relay steps keeps that election sticky through preference-less
+    // re-resolution: collapsing `endpointTypes` alone is indistinguishable
+    // from a genuine native-only relay model, so a retargeted duplicate
+    // (e.g. Poe duplicated with a different relay URL written only into its
+    // Responses default) would otherwise collapse a Pi-elected Anthropic
+    // transport onto the customized default despite the relay guards.
+    // Fresh DB/registry models never carry the field, so genuine relay
+    // routing below is unaffected.
+    endpointType = model.gatewayElectedEndpointType
   } else if (nonChat && firstEndpoint !== undefined) {
     endpointType = firstEndpoint
   } else if (defaultConfigured && defaultEndpoint !== undefined && model.endpointTypes?.includes(defaultEndpoint)) {
