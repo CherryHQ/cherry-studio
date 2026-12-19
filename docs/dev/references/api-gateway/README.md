@@ -240,7 +240,7 @@ guard, described below.
 | `POST /v1beta/models/{provider:model}:generateContent` | Gemini | `gemini` → Gemini JSON |
 | `POST /v1beta/models/{provider:model}:streamGenerateContent?alt=sse` | Gemini | `gemini` → Gemini SSE |
 | `POST /v1beta/models/{provider:model}:countTokens` | Gemini | local converted-request estimate |
-| `GET /v1/models` | OpenAI list | `{ object:'list', data:[…] }`, ids are `providerId:modelId` (offset/limit) |
+| `GET /v1/models` | OpenAI list | `{ object:'list', data:[…] }`, ids are `provider:modelId` (offset/limit) |
 | `GET /v1/knowledge-bases` | Cherry REST | list (offset/limit) |
 | `POST /v1/knowledge-bases/search` | Cherry REST | semantic search across bases |
 | `GET /v1/knowledge-bases/:id` | Cherry REST | single base |
@@ -248,8 +248,28 @@ guard, described below.
 | `GET /v1/mcps/:id` | Cherry REST | one active server plus its warmed tool catalog |
 | `POST /v1/mcps/:id/mcp` | MCP Streamable HTTP | modern discovery/requests/subscriptions or legacy initialize/session requests |
 
-The model in every chat/messages/responses body is `"<providerId>:<modelId>"`
-(split on the **first** `:`), e.g. `anthropic:claude-sonnet-4-6`.
+The model in every chat/messages/responses body is `"<provider>:<modelId>"`
+(split on the **first** `:`), e.g. `anthropic:claude-sonnet-4-6`. The provider
+segment is the human-readable gateway slug: stable registry ids verbatim
+(`openai`, `anthropic`), and the slugified provider name plus the reserved `~`
+separator and the owner's full id for manually added (UUID) providers (e.g.
+`work-provider~fae1d7524c88412092424968c74847b2:model` instead of
+`12345678-…:model`). `~` is reserved — provider creation rejects ids containing
+it — so a later provider can never claim an advertised readable slug as its raw
+id, and the slug (a pure function of its owner) never moves when providers are
+added or disabled. Renaming a provider changes the name prefix of newly
+advertised slugs, but a readable address saved before the rename keeps routing
+to the same owner: the segment's full-id suffix identifies the owner regardless
+of prefix, and allocation keeps a stale segment reserved by pattern, so a
+restored raw id equal to it stays suffixed rather than claiming it. The legacy
+opaque `providerId:apiModelId` address likewise remains
+routable as an alias and stays stable for persistence, so existing clients keep
+working; long-lived internal DeepSeek Harness sessions address models in this
+legacy form (matching their patch catalog) rather than the readable slug, so a
+rename cannot strand a running session. Generated provider slugs never contain
+`:` or `@` (stable registry ids pass through verbatim; native model ids keep
+their own punctuation after the first `:`), and the machine hostname never
+appears in the id.
 
 Agent-specific routes share authentication, model resolution and protocol conversion
 with the standard gateway routes. The Grok Build route requests reasoning effort

@@ -5,7 +5,18 @@ import {
   normalizeAntigravityModelPath
 } from '@cherrystudio/agent-runtime-antigravity-acp/terminal'
 import { CHERRYAI_DEFAULT_MODEL_ID, CHERRYAI_PROVIDER_ID } from '@shared/data/presets/cherryai'
-import { formatGatewayModelId, gatewayClientOrigin } from '@shared/utils/apiGateway'
+import {
+  buildGatewayProviderSlugMap,
+  findGatewayProviderIdByReadableSegmentOwner,
+  formatGatewayModelId,
+  gatewayClientOrigin,
+  getGatewayLegacyProviderSegment,
+  getGatewayProviderSlug,
+  isGatewayReadableProviderSegment,
+  isUuidLikeProviderId,
+  parseGatewayModelAddress,
+  slugifyGatewayProviderSegment
+} from '@shared/utils/apiGateway'
 
 /** The gateway proxy's parse side (proxyStream.ts): split on the FIRST ':'. */
 function parseByFirstColon(gatewayModelId: string): { providerId: string; modelId: string } {
@@ -64,5 +75,152 @@ describe('gatewayClientOrigin', () => {
   it('leaves an ordinary host untouched', () => {
     expect(gatewayClientOrigin('127.0.0.1', 23333)).toBe('http://127.0.0.1:23333')
     expect(gatewayClientOrigin('localhost', 8080)).toBe('http://localhost:8080')
+  })
+})
+
+describe('gateway provider slugs (#27432)', () => {
+  it('detects opaque UUID provider ids', () => {
+    expect(isUuidLikeProviderId('fae1d752-4c88-4120-9242-4968c74847b2')).toBe(true)
+    expect(isUuidLikeProviderId('openai')).toBe(false)
+    expect(isUuidLikeProviderId('cherryai-subscription')).toBe(false)
+  })
+
+  it('slugifies display names into gateway-safe segments without ":" or "@"', () => {
+    expect(slugifyGatewayProviderSegment('Work Provider')).toBe('work-provider')
+    expect(slugifyGatewayProviderSegment('mlx-serve')).toBe('mlx-serve')
+    const slug = slugifyGatewayProviderSegment('My Provider @home!')
+    expect(slug).not.toContain(':')
+    expect(slug).not.toContain('@')
+    expect(slug).toBe('my-provider-home')
+  })
+
+  it('keeps stable registry ids verbatim and binds UUID slugs to their owner', () => {
+    expect(getGatewayProviderSlug({ id: 'openai', name: 'OpenAI' })).toBe('openai')
+    expect(getGatewayProviderSlug({ id: 'fae1d752-4c88-4120-9242-4968c74847b2', name: 'Work Provider' })).toBe(
+      'work-provider~fae1d7524c88412092424968c74847b2'
+    )
+  })
+
+  it('never shadows a raw id: a custom "OpenAI" keeps its owner suffix', () => {
+    const map = buildGatewayProviderSlugMap([
+      { id: 'openai', name: 'OpenAI' },
+      { id: 'fae1d752-4c88-4120-9242-4968c74847b2', name: 'OpenAI' }
+    ])
+    expect(map.get('openai')).toBe('openai')
+    expect(map.get('fae1d752-4c88-4120-9242-4968c74847b2')).toBe('openai~fae1d7524c88412092424968c74847b2')
+  })
+
+  it('reserves UUID-form raw ids before assigning readable aliases', () => {
+    const otherId = 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee'
+    const map = buildGatewayProviderSlugMap([
+      { id: otherId, name: 'Other', presetProviderId: null },
+      { id: 'fae1d752-4c88-4120-9242-4968c74847b2', name: otherId }
+    ])
+    expect(map.get('fae1d752-4c88-4120-9242-4968c74847b2')).not.toBe(otherId)
+  })
+
+  it('detects readable segments by the reserved separator', () => {
+    expect(isGatewayReadableProviderSegment('work~fae1d7524c88412092424968c74847b2')).toBe(true)
+    expect(isGatewayReadableProviderSegment('openai')).toBe(false)
+    expect(isGatewayReadableProviderSegment('fae1d752-4c88-4120-9242-4968c74847b2')).toBe(false)
+  })
+
+  // Fault evidence: this fails on the pre-fix allocation, which reserved every
+  // raw id first and moved the UUID provider to a `-2` suffix when a later
+  // provider claimed its advertised slug as a raw id.
+  it('never moves an advertised readable slug when a later provider claims it as a raw id', () => {
+    const owner = { id: 'fae1d752-4c88-4120-9242-4968c74847b2', name: 'Work' }
+    const advertised = 'work~fae1d7524c88412092424968c74847b2'
+    expect(buildGatewayProviderSlugMap([owner]).get(owner.id)).toBe(advertised)
+
+    const claimant = { id: advertised, name: 'Claimant' }
+    const map = buildGatewayProviderSlugMap([owner, claimant])
+    expect(map.get(owner.id)).toBe(advertised)
+    expect(map.get(claimant.id)).toBe(`${advertised}-2`)
+  })
+
+  it('never moves an existing slug when an earlier-sorting sibling is added', () => {
+    const existing = { id: 'fae1d752-4c88-4120-9242-4968c74847b2', name: 'Work' }
+    const before = buildGatewayProviderSlugMap([existing]).get(existing.id)
+    const earlierSibling = { id: '0ae1d752-4c88-4120-9242-4968c74847b2', name: 'Work' }
+    const map = buildGatewayProviderSlugMap([existing, earlierSibling])
+    expect(map.get(existing.id)).toBe(before)
+    // Same name and same first UUID segment still produce distinct slugs:
+    // the suffix is the owner's full id, not a short prefix.
+    expect(map.get(earlierSibling.id)).toBe('work~0ae1d7524c88412092424968c74847b2')
+    expect(map.get(earlierSibling.id)).not.toBe(before)
+  })
+
+  it('identifies a readable segment owner by its full-id suffix, ignoring a stale name prefix', () => {
+    const ownerId = 'fae1d752-4c88-4120-9242-4968c74847b2'
+    const ids = [ownerId, 'openai']
+    // Current spelling, pre-rename spelling, and any other prefix all carry
+    // the same owner suffix emitted by `getGatewayProviderSlug`.
+    expect(findGatewayProviderIdByReadableSegmentOwner('work~fae1d7524c88412092424968c74847b2', ids)).toBe(ownerId)
+    expect(findGatewayProviderIdByReadableSegmentOwner('studio~fae1d7524c88412092424968c74847b2', ids)).toBe(ownerId)
+    // No separator, a short/non-UUID suffix, or an unknown owner never resolve.
+    expect(findGatewayProviderIdByReadableSegmentOwner('openai', ids)).toBeUndefined()
+    expect(findGatewayProviderIdByReadableSegmentOwner('claimant~deadbeef', ids)).toBeUndefined()
+    expect(findGatewayProviderIdByReadableSegmentOwner('work~00000000000000000000000000000000', ids)).toBeUndefined()
+    expect(findGatewayProviderIdByReadableSegmentOwner('~fae1d7524c88412092424968c74847b2', ids)).toBeUndefined()
+  })
+
+  it('keeps the legacy segment rename-invariant unless another provider owns it as a slug', () => {
+    const owner = { id: 'fae1d752-4c88-4120-9242-4968c74847b2', name: 'Work' }
+    const claimantId = 'work~fae1d7524c88412092424968c74847b2'
+    const map = buildGatewayProviderSlugMap([owner, { id: claimantId, name: 'Claimant' }, { id: 'openai' }])
+    // Ordinary providers keep their raw id as the legacy segment.
+    expect(getGatewayLegacyProviderSegment(owner.id, map)).toBe(owner.id)
+    expect(getGatewayLegacyProviderSegment('openai', map)).toBe('openai')
+    // The claimant's raw id is the owner's allocated readable slug, so the
+    // raw segment would misroute: fall back to the claimant's allocated slug.
+    expect(getGatewayLegacyProviderSegment(claimantId, map)).toBe(`${claimantId}-2`)
+  })
+
+  // Fault evidence: renaming the owner frees its old slug in the allocation,
+  // so without the pattern reservation a restored claimant whose raw id
+  // equals the stale segment would claim it unsuffixed, and addresses saved
+  // before the rename would route to the claimant instead of the owner.
+  it('keeps a stale readable segment reserved for its owner after the owner is renamed', () => {
+    const ownerId = 'fae1d752-4c88-4120-9242-4968c74847b2'
+    const staleSegment = 'work~fae1d7524c88412092424968c74847b2'
+    const map = buildGatewayProviderSlugMap([
+      { id: ownerId, name: 'Studio' },
+      { id: staleSegment, name: 'Claimant' },
+      { id: 'openai' }
+    ])
+    expect(map.get(ownerId)).toBe('studio~fae1d7524c88412092424968c74847b2')
+    expect(map.get(staleSegment)).toBe(`${staleSegment}-2`)
+    // The stale segment still identifies its owner by full-id suffix, and
+    // neither provider's legacy segment is the ambiguous raw segment.
+    expect(findGatewayProviderIdByReadableSegmentOwner(staleSegment, map.keys())).toBe(ownerId)
+    expect(getGatewayLegacyProviderSegment(ownerId, map)).toBe(ownerId)
+    expect(getGatewayLegacyProviderSegment(staleSegment, map)).toBe(`${staleSegment}-2`)
+  })
+
+  // Allocation claims slugs case-insensitively, so a case-variant claimant
+  // id (restored database) is suffixed in the map; its legacy segment must
+  // use that suffixed slug rather than the raw segment, which the resolver
+  // reads as the owner's readable address.
+  it('keeps a case-variant claimant on its suffixed legacy segment', () => {
+    const owner = { id: 'fae1d752-4c88-4120-9242-4968c74847b2', name: 'Work' }
+    const claimantId = 'WORK~FAE1D7524C88412092424968C74847B2'
+    const map = buildGatewayProviderSlugMap([owner, { id: claimantId, name: 'Claimant' }])
+    expect(map.get(owner.id)).toBe('work~fae1d7524c88412092424968c74847b2')
+    expect(map.get(claimantId)).toBe(`${claimantId}-2`)
+    expect(getGatewayLegacyProviderSegment(claimantId, map)).toBe(`${claimantId}-2`)
+    expect(getGatewayLegacyProviderSegment(owner.id, map)).toBe(owner.id)
+  })
+
+  it('parses a gateway address on the first colon', () => {
+    expect(parseGatewayModelAddress('work-provider:Qwen3-32B')).toEqual({
+      providerSegment: 'work-provider',
+      apiModelId: 'Qwen3-32B'
+    })
+    expect(parseGatewayModelAddress('vertexai:publishers/google:gemini-2.5-pro')).toEqual({
+      providerSegment: 'vertexai',
+      apiModelId: 'publishers/google:gemini-2.5-pro'
+    })
+    expect(parseGatewayModelAddress('no-separator')).toBeNull()
   })
 })

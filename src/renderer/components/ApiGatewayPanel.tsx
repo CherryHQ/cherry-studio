@@ -115,7 +115,9 @@ function GatewayModels({ theme }: { theme?: ThemeMode }) {
   const { data, error, isLoading } = useSWR('api_gateway.models', () => ipcApi.request('api_gateway.models'))
   const query = search.trim().toLowerCase()
   const models =
-    data?.filter(({ id, name, owned_by }) => `${name} ${id} ${owned_by}`.toLowerCase().includes(query)) ?? []
+    data?.filter(({ id, name, owned_by, legacyId }) =>
+      `${name} ${id} ${owned_by} ${legacyId ?? ''}`.toLowerCase().includes(query)
+    ) ?? []
   const showScrollbar = models.length > MODEL_LIST_MAX_ROWS
 
   return (
