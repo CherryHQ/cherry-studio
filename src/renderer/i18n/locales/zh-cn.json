@@ -4398,6 +4398,7 @@
   "provider.aionly": "唯一AI (AiOnly)",
   "provider.alayanew": "Alaya NeW",
   "provider.amd-tokenlab": "AMD GPU Cloud (Global)",
+  "provider.aniron": "Aniron",
   "provider.anthropic": "Anthropic",
   "provider.aws-bedrock": "AWS Bedrock",
   "provider.azure-openai": "Azure OpenAI",
