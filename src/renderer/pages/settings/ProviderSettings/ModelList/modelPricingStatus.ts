@@ -1,6 +1,15 @@
-import { ENDPOINT_TYPE, MODEL_CAPABILITY, type Model } from '@shared/data/types/model'
+import { ENDPOINT_TYPE, MODALITY, MODEL_CAPABILITY, type Model } from '@shared/data/types/model'
 
-type PricingModel = Pick<Model, 'pricing' | 'hasCustomPricing' | 'pricingFetchedAt' | 'capabilities' | 'endpointTypes'>
+type PricingModel = Pick<
+  Model,
+  | 'pricing'
+  | 'hasCustomPricing'
+  | 'pricingFetchedAt'
+  | 'capabilities'
+  | 'endpointTypes'
+  | 'inputModalities'
+  | 'outputModalities'
+>
 
 export interface ModelPricingClassification {
   status: 'free' | 'paid' | 'unknown'
@@ -9,7 +18,13 @@ export interface ModelPricingClassification {
   fetchedAt: string | null
 }
 
-function pricingStatus({ pricing, capabilities, endpointTypes }: PricingModel): ModelPricingClassification['status'] {
+function pricingStatus({
+  pricing,
+  capabilities,
+  endpointTypes,
+  inputModalities,
+  outputModalities
+}: PricingModel): ModelPricingClassification['status'] {
   if (!pricing) return 'unknown'
   const rates: (number | null | undefined)[] = []
   for (const tier of [pricing, ...(pricing.inputTokenTiers ?? [])]) {
@@ -20,12 +35,24 @@ function pricingStatus({ pricing, capabilities, endpointTypes }: PricingModel): 
   if (pricing.perImage) rates.push(pricing.perImage.price)
   if (pricing.perMinute) rates.push(pricing.perMinute.price)
   if (rates.some((rate) => typeof rate === 'number' && Number.isFinite(rate) && rate > 0)) return 'paid'
-  // Zero token rates alone do not establish the price of media generation.
-  if (capabilities.includes(MODEL_CAPABILITY.IMAGE_GENERATION) && !pricing.perImage) return 'unknown'
-  if (capabilities.includes(MODEL_CAPABILITY.VIDEO_GENERATION)) return 'unknown'
+  // Switching the model type to Text can remove media capabilities while retaining catalog modalities.
+  if (
+    !pricing.perImage &&
+    (capabilities.includes(MODEL_CAPABILITY.IMAGE_GENERATION) || outputModalities?.includes(MODALITY.IMAGE))
+  )
+    return 'unknown'
+  if (capabilities.includes(MODEL_CAPABILITY.VIDEO_GENERATION) || outputModalities?.includes(MODALITY.VIDEO))
+    return 'unknown'
+  const isTranscription =
+    capabilities.includes(MODEL_CAPABILITY.AUDIO_TRANSCRIPT) ||
+    (inputModalities?.includes(MODALITY.AUDIO) === true &&
+      !inputModalities.includes(MODALITY.TEXT) &&
+      outputModalities?.includes(MODALITY.TEXT) === true)
   if (
     !pricing.perMinute &&
     (capabilities.includes(MODEL_CAPABILITY.AUDIO_GENERATION) ||
+      outputModalities?.includes(MODALITY.AUDIO) ||
+      isTranscription ||
       endpointTypes?.includes(ENDPOINT_TYPE.OPENAI_TEXT_TO_SPEECH) ||
       endpointTypes?.includes(ENDPOINT_TYPE.OPENAI_AUDIO_TRANSCRIPTION))
   )

@@ -798,10 +798,12 @@ class ModelService {
     rows: UserModelRow[],
     { includePricingMetadata = true } = {}
   ): Model[] {
+    if (rows.length === 0) return []
     const providerContexts = providerService.getReasoningContextsByProviderIdsTx(
       tx,
       rows.map((row) => row.providerId)
     )
+    if (providerContexts.size === 0) return []
     const catalogPricingFetchedAt = includePricingMetadata ? providerRegistryService.getPricingFetchedAtTx() : null
     const models = rows.flatMap((row) => {
       const providerContext = providerContexts.get(row.providerId)

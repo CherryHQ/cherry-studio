@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest'
 
-import { ENDPOINT_TYPE, MODEL_CAPABILITY } from '@shared/data/types/model'
+import { ENDPOINT_TYPE, MODALITY, MODEL_CAPABILITY } from '@shared/data/types/model'
 
+import { buildModelCapabilities } from '../ModelDrawer/helpers'
 import { classifyModelPricing } from '../modelPricingStatus'
 
 const zero = { perMillionTokens: 0 }
@@ -49,6 +50,68 @@ describe('model pricing', () => {
       expect(classifyModelPricing({ ...model, pricing: { ...pricing, ...extra } }).status).toBe('paid')
     }
   })
+  it('keeps OpenRouter Lyria 3 pricing unknown after selecting Text in More Settings', () => {
+    const capabilities = buildModelCapabilities(
+      [
+        MODEL_CAPABILITY.IMAGE_RECOGNITION,
+        MODEL_CAPABILITY.AUDIO_GENERATION,
+        MODEL_CAPABILITY.STRUCTURED_OUTPUT,
+        MODEL_CAPABILITY.FILE_INPUT
+      ],
+      { primaryType: 'text', capabilities: new Set(), inputModalities: new Set([MODALITY.IMAGE]) }
+    )
+    expect(
+      classifyModelPricing({
+        capabilities,
+        inputModalities: [MODALITY.TEXT, MODALITY.IMAGE],
+        outputModalities: [MODALITY.TEXT, MODALITY.AUDIO],
+        pricing,
+        hasCustomPricing: false,
+        pricingFetchedAt
+      })
+    ).toEqual({ status: 'unknown', isOfficialFree: false, isManual: false, fetchedAt: pricingFetchedAt })
+  })
+
+  it.each([MODALITY.IMAGE, MODALITY.VIDEO])('does not infer free %s output from token rates alone', (output) => {
+    expect(classifyModelPricing({ ...model, outputModalities: [output] })).toMatchObject({
+      status: 'unknown',
+      isOfficialFree: false
+    })
+  })
+
+  it.each([
+    {
+      capabilities: [MODEL_CAPABILITY.AUDIO_RECOGNITION, MODEL_CAPABILITY.FILE_INPUT],
+      inputModalities: [MODALITY.AUDIO],
+      outputModalities: [MODALITY.TEXT]
+    },
+    {
+      capabilities: [MODEL_CAPABILITY.FILE_INPUT],
+      inputModalities: [MODALITY.AUDIO],
+      outputModalities: [MODALITY.TEXT]
+    },
+    { capabilities: [MODEL_CAPABILITY.AUDIO_TRANSCRIPT] }
+  ])('requires minute pricing for transcription with $capabilities', (transcription) => {
+    expect(classifyModelPricing({ ...transcription, pricing })).toMatchObject({
+      status: 'unknown',
+      isOfficialFree: false
+    })
+    expect(
+      classifyModelPricing({ ...transcription, pricing: { ...pricing, perMinute: { price: 0 } } }).isOfficialFree
+    ).toBe(true)
+  })
+
+  it('allows free multimodal chat with both text and audio input', () => {
+    expect(
+      classifyModelPricing({
+        capabilities: [MODEL_CAPABILITY.AUDIO_RECOGNITION],
+        inputModalities: [MODALITY.TEXT, MODALITY.AUDIO],
+        outputModalities: [MODALITY.TEXT],
+        pricing
+      }).isOfficialFree
+    ).toBe(true)
+  })
+
   it.each([MODEL_CAPABILITY.AUDIO_GENERATION, MODEL_CAPABILITY.VIDEO_GENERATION])(
     'does not infer free %s from zero token rates',
     (capability) => {

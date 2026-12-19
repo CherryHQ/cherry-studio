@@ -1200,6 +1200,14 @@ describe('ModelService.list', () => {
     expect(models[0].apiModelId).toBe('gpt-4o')
   })
 
+  it('skips catalog pricing lookup for an available provider with no configured models', () => {
+    dbh.db.insert(userProviderTable).values(providerRow('openai', 'OpenAI')).run()
+    getPricingFetchedAtTx.mockClear()
+
+    expect(modelService.list({ providerId: 'openai' })).toEqual([])
+    expect(getPricingFetchedAtTx).not.toHaveBeenCalled()
+  })
+
   it('returns empty array when no models match', async () => {
     await seedMultipleModels()
 
