@@ -3628,6 +3628,8 @@
   "message.tools.sections.prompt": "Προτροπή",
   "message.tools.sections.response": "Απόκριση",
   "message.tools.sections.signal": "Σήμα",
+  "message.tools.sections.stderr": "Τυπική έξοδος σφαλμάτων",
+  "message.tools.sections.stdout": "Τυπική έξοδος",
   "message.tools.sessionCreate.created": "Ξεκίνησε νέα συνεδρία",
   "message.tools.sessionCreate.creating": "Έναρξη νέας συνεδρίας",
   "message.tools.sessionCreate.firstMessage": "Πρώτο μήνυμα",

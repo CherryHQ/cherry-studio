@@ -3628,6 +3628,8 @@
   "message.tools.sections.prompt": "Aufforderung",
   "message.tools.sections.response": "Antwort",
   "message.tools.sections.signal": "Signal",
+  "message.tools.sections.stderr": "Standardfehlerausgabe",
+  "message.tools.sections.stdout": "Standardausgabe",
   "message.tools.sessionCreate.created": "Neue Sitzung gestartet",
   "message.tools.sessionCreate.creating": "Neue Sitzung wird gestartet",
   "message.tools.sessionCreate.firstMessage": "Erste Nachricht",

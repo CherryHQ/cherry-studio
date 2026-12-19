@@ -3628,6 +3628,8 @@
   "message.tools.sections.prompt": "Prompt",
   "message.tools.sections.response": "Response",
   "message.tools.sections.signal": "Signal",
+  "message.tools.sections.stderr": "Standard Error",
+  "message.tools.sections.stdout": "Standard Output",
   "message.tools.sessionCreate.created": "Started a new session",
   "message.tools.sessionCreate.creating": "Starting a new session",
   "message.tools.sessionCreate.firstMessage": "First message",

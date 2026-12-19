@@ -3628,6 +3628,8 @@
   "message.tools.sections.prompt": "提示",
   "message.tools.sections.response": "回應",
   "message.tools.sections.signal": "訊號",
+  "message.tools.sections.stderr": "標準錯誤",
+  "message.tools.sections.stdout": "標準輸出",
   "message.tools.sessionCreate.created": "已啟動新工作階段",
   "message.tools.sessionCreate.creating": "正在啟動新工作階段",
   "message.tools.sessionCreate.firstMessage": "第一則訊息",
