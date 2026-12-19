@@ -297,7 +297,13 @@ describe('cherryInAvailabilityService.createModelFingerprint', () => {
       })
     ).not.toBe(base)
     expect(
-      cherryInAvailabilityService.createModelFingerprint({ ...model, parameterSupport: { frequencyPenalty: true } })
+      cherryInAvailabilityService.createModelFingerprint({
+        ...model,
+        parameterSupport: {
+          ...(model.parameterSupport ?? { maxTokens: true, stopSequences: true, systemMessage: true }),
+          frequencyPenalty: model.parameterSupport?.frequencyPenalty !== true
+        }
+      })
     ).not.toBe(base)
   })
 

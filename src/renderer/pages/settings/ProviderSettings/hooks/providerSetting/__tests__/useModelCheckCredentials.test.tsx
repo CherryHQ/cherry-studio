@@ -204,6 +204,112 @@ describe('useModelCheckCredentials', () => {
     expect(result.current.credentialDiscoveryVersion).toBe(1)
   })
 
+  it('invalidates prior summaries when a key lands while preparation fails to save', async () => {
+    // The key is added (and the rendered list catches up) while a preparation
+    // is still saving the pending key. The fingerprint effect accepts the new
+    // set silently because preparation is in flight, and the save then fails
+    // before any refetch/resolution could discover the change. A later check
+    // starts from the already-updated rendered list, so it must not need to
+    // rediscover the change to drop evidence collected before the key existed.
+    const model = {
+      id: 'cherryin::model-x',
+      providerId: 'cherryin',
+      apiModelId: 'model-x',
+      name: 'Model X',
+      capabilities: [],
+      supportsStreaming: true,
+      isEnabled: true,
+      isHidden: false
+    } as unknown as Model
+    cherryInAvailabilityService.write({
+      modelId: model.id,
+      providerId: 'cherryin',
+      kind: 'failed',
+      checkedAt: 1,
+      fingerprint: cherryInAvailabilityService.createModelFingerprint(model),
+      errorText: 'model unavailable'
+    })
+    let rejectCommit!: (error: unknown) => void
+    commitInputApiKeyNowMock.mockReturnValueOnce(
+      new Promise((_resolve, reject) => {
+        rejectCommit = reject
+      })
+    )
+    const { result, rerender } = renderHook(() => useModelCheckCredentials('cherryin'))
+
+    let preparation!: Promise<unknown>
+    act(() => {
+      preparation = result.current.prepareCredentials({ mode: 'single', keyId: 'key-1' }, new AbortController().signal)
+    })
+    apiKeyEntries = [...apiKeyEntries, { id: 'key-3', key: 'sk-added', label: 'Added', isEnabled: true }]
+    rerender()
+
+    await act(async () => {
+      rejectCommit(new Error('save failed'))
+      await expect(preparation).rejects.toMatchObject({ name: 'ModelCheckCredentialsSaveError' })
+    })
+
+    expect(cherryInAvailabilityService.read(model.id)).toBeUndefined()
+    expect(result.current.credentialChangeVersion).toBe(0)
+    expect(result.current.credentialDiscoveryVersion).toBe(1)
+
+    // A later check of another model with the originally failing key sees the
+    // same rendered/refreshed set; the earlier invalidation must stick.
+    await act(async () => {
+      await expect(
+        result.current.prepareCredentials({ mode: 'single', keyId: 'key-1' }, new AbortController().signal)
+      ).resolves.toMatchObject({ totalEnabledKeyCount: 3, credentialSetChanged: false })
+    })
+    expect(cherryInAvailabilityService.read(model.id)).toBeUndefined()
+    expect(result.current.credentialDiscoveryVersion).toBe(1)
+  })
+
+  it('invalidates prior summaries when a key lands while the refetch fails', async () => {
+    const model = {
+      id: 'cherryin::model-x',
+      providerId: 'cherryin',
+      apiModelId: 'model-x',
+      name: 'Model X',
+      capabilities: [],
+      supportsStreaming: true,
+      isEnabled: true,
+      isHidden: false
+    } as unknown as Model
+    cherryInAvailabilityService.write({
+      modelId: model.id,
+      providerId: 'cherryin',
+      kind: 'failed',
+      checkedAt: 1,
+      fingerprint: cherryInAvailabilityService.createModelFingerprint(model),
+      errorText: 'model unavailable'
+    })
+    let rejectRefetch!: (error: unknown) => void
+    refetchApiKeysMock.mockReturnValueOnce(
+      new Promise((_resolve, reject) => {
+        rejectRefetch = reject
+      })
+    )
+    const { result, rerender } = renderHook(() => useModelCheckCredentials('cherryin'))
+
+    let preparation!: Promise<unknown>
+    act(() => {
+      preparation = result.current.prepareCredentials({ mode: 'single', keyId: 'key-1' }, new AbortController().signal)
+    })
+    await waitFor(() => expect(refetchApiKeysMock).toHaveBeenCalled())
+
+    apiKeyEntries = [...apiKeyEntries, { id: 'key-3', key: 'sk-added', label: 'Added', isEnabled: true }]
+    rerender()
+
+    await act(async () => {
+      rejectRefetch(new Error('refresh failed'))
+      await expect(preparation).rejects.toThrow('refresh failed')
+    })
+
+    expect(cherryInAvailabilityService.read(model.id)).toBeUndefined()
+    expect(result.current.credentialChangeVersion).toBe(0)
+    expect(result.current.credentialDiscoveryVersion).toBe(1)
+  })
+
   it('keeps prior evidence untouched when the refreshed set is unchanged', async () => {
     const { result } = renderHook(() => useModelCheckCredentials('openai'))
 
