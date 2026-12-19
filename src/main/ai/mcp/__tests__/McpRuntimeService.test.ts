@@ -1856,6 +1856,89 @@ describe('McpRuntimeService.restartServer (issue #16242)', () => {
     getByIdMock.mockReturnValue({ id: 'server-1', name: 'docs', isActive: true })
   })
 
+  async function slowStdioConnection() {
+    const service = new McpRuntimeService()
+    await (service as any).onInit()
+    const server = {
+      id: 'server-1',
+      name: 'docs',
+      type: 'stdio',
+      command: 'node',
+      args: ['old.js'],
+      isActive: true,
+      timeout: 60
+    } as McpServer
+    getByIdMock.mockReturnValue(server)
+    const closing = createDeferred<void>()
+    const exited = createDeferred<void>()
+    const connection = {
+      health: vi.fn().mockRejectedValue(new Error('unhealthy')),
+      close: () => {
+        closing.resolve()
+        return exited.promise
+      }
+    }
+    ;(service as any).connections.set(service.getServerKey(server), connection)
+    service.setServerStatus(server.id, 'connected')
+    const connect = vi
+      .spyOn(service as any, 'createConnection')
+      .mockResolvedValue({ era: 'modern', health: vi.fn(), close: vi.fn() })
+    const save = (updated: McpServer) => {
+      getByIdMock.mockReturnValue(updated)
+      onServerChangedMock.mock.calls.at(-1)![0]({ serverId: server.id, kind: 'updated' })
+    }
+    return { service, server, closing, exited, connect, save }
+  }
+
+  it.each([
+    { args: ['new.js'], restartAgain: false },
+    { args: ['new.js'], restartAgain: true },
+    { args: ['old.js'], restartAgain: false },
+    { args: ['old.js'], restartAgain: true }
+  ])(
+    'connects once with the latest stdio settings saved during shutdown ($args, restart again: $restartAgain)',
+    async ({ args, restartAgain }) => {
+      const { service, server, closing, exited, connect, save } = await slowStdioConnection()
+      const restarting = service.restartServer(server.id, null)
+      await closing.promise
+      const updated = { ...server, args, timeout: 75 }
+      save(updated)
+      const second = restartAgain ? service.restartServer(server.id, null) : undefined
+      exited.resolve()
+      await Promise.all([restarting, second])
+
+      expect(connect).toHaveBeenCalledTimes(1)
+      expect(connect.mock.calls[0][0]).toEqual(updated)
+      expect(mcpCatalogMock.refreshTools).toHaveBeenCalledWith(server.id)
+      expect(MockMainCacheServiceUtils.getSharedCacheValue('mcp.status.server-1')).toMatchObject({ state: 'connected' })
+      expect((await service.getServerLogs(server.id)).some((entry) => entry.level === 'error')).toBe(false)
+    }
+  )
+
+  it('does not launch a server disabled during shutdown even before the change notification arrives', async () => {
+    const { service, server, closing, exited, connect } = await slowStdioConnection()
+    const restarting = service.restartServer(server.id)
+    await closing.promise
+    getByIdMock.mockReturnValue({ ...server, isActive: false })
+    exited.resolve()
+    await restarting
+    expect(connect).not.toHaveBeenCalled()
+    expect(MockMainCacheServiceUtils.getSharedCacheValue('mcp.status.server-1')).toMatchObject({ state: 'disabled' })
+  })
+
+  it('drops the health failure backoff when settings change during a non-restart close', async () => {
+    const { service, server, closing, exited, connect, save } = await slowStdioConnection()
+    const probing = service.getServerCapabilities(server.id)
+    await closing.promise
+    save({ ...server, args: ['new.js'] })
+    exited.resolve()
+    await expect(probing).rejects.toThrow('unhealthy')
+
+    save(server)
+    await service.getServerCapabilities(server.id)
+    expect(connect).toHaveBeenCalledTimes(1)
+  })
+
   // listTools is cache-only, so a failed restart must clear the shared tools cache —
   // otherwise the old config's tools would stay visible to agents/chat forever.
   it('clears the shared tools cache and does not refresh when restart fails', async () => {
