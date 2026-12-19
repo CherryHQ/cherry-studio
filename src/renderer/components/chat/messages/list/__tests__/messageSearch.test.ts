@@ -132,6 +132,16 @@ describe('computeMessageSearchMatches', () => {
     expect(computeMessageSearchMatches(messages, parts, 'foo.example', DEFAULT_OPTIONS)).toEqual([])
   })
 
+  it('counts literal break tags in code and escaped text alongside a rendered break', () => {
+    const messages = [message('a1', 'assistant')]
+    const source = ['**Re**ady<BR />Ready', '`<br>` and \\<br>', '~~~html', '<br>', '~~~'].join('\n\n')
+    const parts = { a1: [textPart(source)] }
+    expect(computeMessageSearchMatches(messages, parts, 'Ready', { ...DEFAULT_OPTIONS, wholeWord: true })).toHaveLength(
+      2
+    )
+    expect(computeMessageSearchMatches(messages, parts, '<br>', DEFAULT_OPTIONS)).toHaveLength(3)
+  })
+
   it('includes full user text only when requested and preserves plain-text rendering semantics', () => {
     const messages = [message('u1', 'user')]
     const parts = { u1: [textPart('preview\nline 2\nline 3\nline 4\nline 5\nhidden apple')] }
