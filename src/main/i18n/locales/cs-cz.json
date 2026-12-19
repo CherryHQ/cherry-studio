@@ -87,6 +87,7 @@
   "apiGateway.docs.language_switcher_label": "Jazyk dokumentace",
   "apiGateway.docs.operations.chat_completions": "Vytvoří dokončení chatu. Tělo požadavku i odpovědi odpovídá formátu OpenAI Chat Completions; pro postupný výstup nastavte `stream: true`.",
   "apiGateway.docs.operations.count_tokens": "Odhadne, kolik vstupních tokenů spotřebuje sada zpráv ve formátu Anthropic.",
+  "apiGateway.docs.operations.embeddings": "Vytvářejte vektory pomocí modelu `qwen3-embedding-0.6b` pouze na tomto počítači.",
   "apiGateway.docs.operations.generate_content": "Vygeneruje obsah pomocí metody `generateContent` rozhraní Gemini. Tělo požadavku i odpovědi odpovídá Gemini API; `streamGenerateContent` je dostupné na stejné cestě.",
   "apiGateway.docs.operations.get_knowledge_base": "Načte jednu znalostní bázi podle ID.",
   "apiGateway.docs.operations.get_mcp_server": "Načte podrobnosti MCP serveru a jeho seznam nástrojů.",

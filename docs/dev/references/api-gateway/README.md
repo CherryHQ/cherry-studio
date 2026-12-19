@@ -174,6 +174,7 @@ src/main/features/apiGateway/        ← the HTTP server (Elysia + @elysia/node)
 │   └── auth.ts                      ← desktop API-key auth
 ├── routes/
 │   ├── messages.ts                  ← POST /v1/messages, POST /v1/messages/count_tokens (Anthropic)
+│   ├── embeddings.ts                ← POST /v1/embeddings (loopback only)
 │   ├── chat.ts                      ← POST /v1/chat/completions (OpenAI Chat)
 │   ├── responses.ts                 ← POST /v1/responses (OpenAI Responses)
 │   ├── gemini.ts                    ← POST /v1beta/models/{model}:{method}
@@ -234,6 +235,7 @@ guard, described below.
 |---|---|---|
 | `POST /v1/messages` | Anthropic | `anthropic` → `anthropic` |
 | `POST /v1/messages/count_tokens` | Anthropic | token estimate over the converted request; anthropic-dialect endpoints forward it to the provider's own `count_tokens` (via the app proxy/auth), other dialects stay local; no stream |
+| `POST /v1/embeddings` | OpenAI Embeddings | One string or an array of strings → ordered 1024-dimensional vectors and token usage |
 | `POST /v1/chat/completions` | OpenAI Chat | `openai` → `openai` |
 | `POST /v1/agents/grok-build/session-summary/chat/completions` | Grok Build session summary | OpenAI Chat with a route-specific reasoning default for the forced `session_title` tool |
 | `POST /v1/responses` | OpenAI Responses | `openai-responses` → `openai-responses` |
@@ -250,6 +252,17 @@ guard, described below.
 
 The model in every chat/messages/responses body is `"<providerId>:<modelId>"`
 (split on the **first** `:`), e.g. `anthropic:claude-sonnet-4-6`.
+
+On the public loopback listener, send `{"model":"qwen3-embedding-0.6b","input":["hello","world"]}`
+to `POST /v1/embeddings`. The alias `local-embedding:qwen3-embedding-0.6b` also works.
+The response always uses the short ID. The chat catalog at `GET /v1/models` excludes this model.
+Supply 1–2048 nonempty strings. The only supported `dimensions` value is 1024.
+The default `encoding_format` is `float`. Use `base64` for encoded float32 vectors.
+
+Install the model in **Settings → Local Models** first. An unavailable model returns
+HTTP 503 without starting a download. Requests share the knowledge base's serial inference
+queue and cached ONNX q8 pipeline. Large batches can delay indexing. The tokenizer may
+truncate long inputs. Usage counts the tokens processed by the model.
 
 Agent-specific routes share authentication, model resolution and protocol conversion
 with the standard gateway routes. The Grok Build route requests reasoning effort
@@ -290,7 +303,7 @@ are off, the listener returns to loopback.
 The root guard checks the socket peer before CORS. LAN model API sharing allows
 model listing, generation, and token counting after API key verification.
 Device Connections allows the encrypted `/v1/remote/connect` WebSocket upgrade.
-MCP, knowledge bases, and OpenAPI docs remain loopback-only. Plain HTTP does
+Embeddings, MCP, knowledge bases, and OpenAPI docs remain loopback-only. Plain HTTP does
 not encrypt the gateway key.
 
 Enabling sharing prepares the key before opening access. Disabling it rejects
@@ -587,7 +600,9 @@ Preferences and `running` from the shared cache, exposes `loading`, and wraps
 the three IpcApi actions plus `setApiGatewayConfig`. Main owns writes to the
 `enabled` key inside start/stop. The shared `ApiGatewayPanel` renders copyable
 protocol URLs based on the listening port, model IDs from the gateway catalog, a LAN sharing switch, and
-advanced port and credential controls.
+advanced port and credential controls. On supported platforms the local connection section
+includes the embeddings URL. A separate section shows the built-in model ID, name,
+dimensions, and installation status from `useLocalModel`.
 
 `DeviceConnectionsSettings` owns device pairing and access revocation. When
 the gateway is stopped, it links to Unified Gateway settings.
@@ -677,7 +692,7 @@ request **path**, so every endpoint speaks its caller's dialect:
 | Path prefix | Envelope | Builder |
 |---|---|---|
 | `/v1/messages` | Anthropic `{ type:'error', error:{ type, message } }` | `anthropicErrorHandler` |
-| `/v1/chat`, `/v1/responses` | OpenAI `{ error:{ message, type, code } }` | `openaiErrorHandler` |
+| `/v1/chat`, `/v1/responses`, `/v1/embeddings` | OpenAI `{ error:{ message, type, code } }` | `openaiErrorHandler` |
 | `/v1beta` | Google `{ error:{ code, message, status } }` | `googleErrorHandler` |
 | everything else | Cherry REST `{ error:{ code, message, details? } }` | `restErrorHandler` |
 

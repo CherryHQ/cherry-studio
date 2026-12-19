@@ -874,6 +874,8 @@
   "apiGateway.connections.no_address": "ไม่พบที่อยู่เครือข่ายภายใน",
   "apiGateway.description": "เปิดเผยความสามารถ AI ของ Cherry Studio ผ่าน HTTP API ที่เข้ากันได้กับ OpenAI และ Anthropic",
   "apiGateway.documentation.title": "เอกสาร API",
+  "apiGateway.embedding.download": "ยังไม่ได้ดาวน์โหลด ไปที่การตั้งค่า → โมเดลในเครื่องเพื่อดาวน์โหลด",
+  "apiGateway.embedding.title": "เวกเตอร์ในเครื่อง · {{dimensions}} มิติ",
   "apiGateway.fields.apiKey.copyTooltip": "คัดลอก API Key",
   "apiGateway.fields.apiKey.label": "API Key",
   "apiGateway.fields.apiKey.placeholder": "API key จะถูกสร้างอัตโนมัติ",

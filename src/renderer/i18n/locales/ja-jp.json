@@ -874,6 +874,8 @@
   "apiGateway.connections.no_address": "ローカルネットワークのアドレスが見つかりません。",
   "apiGateway.description": "OpenAI 互換の HTTP API を通じて Cherry Studio の AI 機能を公開します",
   "apiGateway.documentation.title": "API ドキュメント",
+  "apiGateway.embedding.download": "未ダウンロードです。設定 → ローカルモデルからダウンロードしてください。",
+  "apiGateway.embedding.title": "ローカル埋め込み · {{dimensions}} 次元",
   "apiGateway.fields.apiKey.copyTooltip": "API キーをコピー",
   "apiGateway.fields.apiKey.label": "API キー",
   "apiGateway.fields.apiKey.placeholder": "API キーは自動生成されます",

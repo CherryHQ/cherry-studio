@@ -87,6 +87,7 @@
   "apiGateway.docs.language_switcher_label": "Язык документации",
   "apiGateway.docs.operations.chat_completions": "Создаёт ответ чата. Формат запроса и ответа соответствует OpenAI Chat Completions; с `stream: true` вывод передаётся по частям.",
   "apiGateway.docs.operations.count_tokens": "Оценивает, сколько входных токенов занимает набор сообщений в формате Anthropic.",
+  "apiGateway.docs.operations.embeddings": "Создавайте векторы с помощью `qwen3-embedding-0.6b` только на этом компьютере.",
   "apiGateway.docs.operations.generate_content": "Генерирует контент методом `generateContent` из Gemini. Формат запроса и ответа соответствует Gemini API; `streamGenerateContent` доступен по тому же пути.",
   "apiGateway.docs.operations.get_knowledge_base": "Возвращает базу знаний по её идентификатору.",
   "apiGateway.docs.operations.get_mcp_server": "Получить сведения о сервере MCP и список его инструментов.",

@@ -60,6 +60,7 @@ export const DOC_TAGS = {
  * compile rather than rendering a raw key in the docs.
  */
 export const DOC_DESCRIPTIONS = {
+  embeddings: 'apiGateway.docs.operations.embeddings',
   chat_completions: 'apiGateway.docs.operations.chat_completions',
   count_tokens: 'apiGateway.docs.operations.count_tokens',
   generate_content: 'apiGateway.docs.operations.generate_content',
@@ -86,6 +87,7 @@ type DocDescriptionSlot = keyof typeof DOC_DESCRIPTIONS
  */
 function docDescriptions(lang: LanguageVarious): Record<DocDescriptionSlot, string> {
   return {
+    embeddings: t('apiGateway.docs.operations.embeddings', undefined, lang),
     chat_completions: t('apiGateway.docs.operations.chat_completions', undefined, lang),
     count_tokens: t('apiGateway.docs.operations.count_tokens', undefined, lang),
     generate_content: t('apiGateway.docs.operations.generate_content', undefined, lang),

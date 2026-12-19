@@ -50,12 +50,18 @@ import {
 } from '@renderer/components/SettingsPrimitives'
 import { DynamicVirtualList, type DynamicVirtualListRef } from '@renderer/components/VirtualList'
 import { useApiGateway } from '@renderer/hooks/useApiGateway'
+import { useLocalModel } from '@renderer/hooks/useLocalModel'
 import { useTheme } from '@renderer/hooks/useTheme'
 import { ipcApi } from '@renderer/ipc'
 import { toast } from '@renderer/services/toast'
 import { openExternalWebsite } from '@renderer/services/website'
 import { cn } from '@renderer/utils/style'
 import type { ThemeMode } from '@shared/data/preference/preferenceTypes'
+import {
+  LOCAL_EMBEDDING_DIMENSIONS,
+  LOCAL_EMBEDDING_MODEL_ID,
+  LOCAL_EMBEDDING_MODEL_NAME
+} from '@shared/data/presets/localEmbedding'
 import { gatewayClientOrigin } from '@shared/utils/apiGateway'
 
 const PORT_MIN = 1000
@@ -66,13 +72,14 @@ const settingsInputGroupClassName = 'ml-auto h-8 bg-transparent dark:bg-input/30
 
 const settingsDivider = <SettingDivider className={settingsFlatDividerClassName} />
 
-function GatewayEndpoints({ origin }: { origin: string }) {
+function GatewayEndpoints({ origin, showLocalEmbedding = false }: { origin: string; showLocalEmbedding?: boolean }) {
   const { t } = useTranslation()
   const endpoints = [
     [t('settings.models.base_url'), '/v1'],
     [t('settings.provider.more_endpoints.openai_chat'), '/v1/chat/completions'],
     [t('settings.provider.more_endpoints.openai_responses'), '/v1/responses'],
-    [t('endpoint_type.anthropic'), '/v1/messages']
+    [t('endpoint_type.anthropic'), '/v1/messages'],
+    ...(showLocalEmbedding ? [[t('endpoint_type.openai-embeddings'), '/v1/embeddings']] : [])
   ] as const
 
   return (
@@ -279,6 +286,8 @@ export default function ApiGatewayPanel() {
     restartApiGateway,
     setApiGatewayConfig
   } = useApiGateway()
+  const { status: embeddingStatus, isStatusResolved, errorCode, hintCode } = useLocalModel(LOCAL_EMBEDDING_MODEL_ID)
+  const showLocalEmbedding = isStatusResolved && embeddingStatus !== 'unsupported'
   const [lanEnabled] = usePreference('feature.api_gateway.lan_http_enabled')
   const lanDescriptionId = useId()
   const lanDescription = t('apiGateway.connections.lan_description')
@@ -430,11 +439,48 @@ export default function ApiGatewayPanel() {
             </Button>
           </SettingTitle>
           {settingsDivider}
-          <GatewayEndpoints origin={localOrigin} />
+          <GatewayEndpoints origin={localOrigin} showLocalEmbedding={showLocalEmbedding} />
           {settingsDivider}
         </SettingGroup>
 
         <GatewayModels theme={theme} />
+
+        {showLocalEmbedding && (
+          <SettingGroup theme={theme} variant="plain" className={settingsFlatGroupClassName}>
+            <SettingTitle role="heading" aria-level={2}>
+              {t('apiGateway.embedding.title', { dimensions: LOCAL_EMBEDDING_DIMENSIONS })}
+            </SettingTitle>
+            {settingsDivider}
+            <SettingRow>
+              <div className="min-w-0">
+                <SettingRowTitle>{LOCAL_EMBEDDING_MODEL_NAME}</SettingRowTitle>
+                <SettingDescription>
+                  {embeddingStatus === 'ready' && t('settings.dependencies.localModels.status.ready')}
+                  {embeddingStatus === 'downloading' && t('settings.dependencies.localModels.status.downloading')}
+                  {embeddingStatus === 'error' &&
+                    (errorCode === 'incomplete_cache'
+                      ? t('settings.dependencies.localModels.notice.incompleteCache')
+                      : t('settings.dependencies.localModels.notice.downloadFailed'))}
+                  {embeddingStatus === 'not_downloaded' &&
+                    (hintCode === 'missing_shared_runtime'
+                      ? t('settings.dependencies.localModels.notice.missingRuntime')
+                      : t('apiGateway.embedding.download'))}
+                </SettingDescription>
+              </div>
+              <div className="flex min-w-0 items-center gap-2">
+                <code className="text-xs wrap-anywhere select-text">{LOCAL_EMBEDDING_MODEL_ID}</code>
+                <Button variant="ghost" size="icon-sm" className="size-8 text-muted-foreground" asChild>
+                  <CopyButton
+                    textToCopy={LOCAL_EMBEDDING_MODEL_ID}
+                    aria-label={`${t('common.copy')} · ${LOCAL_EMBEDDING_MODEL_ID}`}
+                    successFeedback="icon"
+                  />
+                </Button>
+              </div>
+            </SettingRow>
+            {settingsDivider}
+          </SettingGroup>
+        )}
 
         <SettingGroup
           theme={theme}

@@ -22,7 +22,12 @@ const COREML_PROFILE = resolveLocalInferenceProfile(true, { platform: 'darwin', 
 const TRANSFORMERS_FAKE = String.raw`
 const env = {}
 
+let loaded = false
 async function pipeline(_task, model, options = {}) {
+  if (model === '/shared') {
+    if (loaded) throw new Error('duplicate pipeline')
+    loaded = true
+  }
   const device = options.device
   if (device === 'dml') {
     const session = options.session_options || {}
@@ -37,7 +42,8 @@ async function pipeline(_task, model, options = {}) {
     if (providers !== expected) throw new Error('invalid CoreML embedding session options')
   }
 
-  const extractor = async () => {
+  const extractor = async (text) => {
+    if (text === 'two tokens') return { dims: [1, 2, 2], tolist: () => [[[3, 4], [0, 1]]] }
     if (String(model).includes('hardware-fail') && device !== 'cpu') throw new Error('embedding hardware failed')
     if (String(model).includes('both-fail')) throw new Error('embedding failed on ' + device)
     return { dims: [1, 1, 2], tolist: () => [[[3, 4]]] }
@@ -134,6 +140,18 @@ afterEach(async () => {
 })
 
 describe('inference entry hardware acceleration', () => {
+  it('shares a q8 pipeline across ordinary and metered embeddings and counts every sequence', async () => {
+    const model = { modelDir: '/shared', dtype: 'q8' }
+    await embedding.embed({ ...model, texts: ['hello'] })
+    await expect(embedding.embedWithUsage({ ...model, texts: ['two tokens', 'hello'] })).resolves.toEqual({
+      embeddings: [
+        [0, 1],
+        [0.6, 0.8]
+      ],
+      promptTokens: 3
+    })
+  })
+
   it('uses runtime-specific CoreML session options for embedding and OCR', async () => {
     await start(COREML_PROFILE)
 

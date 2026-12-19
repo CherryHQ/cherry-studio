@@ -20,7 +20,7 @@ function readRemoteAddress(request: Request): string | undefined {
   return carrier.ip ?? carrier.runtime?.node?.req?.socket?.remoteAddress
 }
 
-function isModelApiRequest(request: Request, pathname: string): boolean {
+function isLanShareableModelApiRequest(request: Request, pathname: string): boolean {
   if (request.method === 'GET') return /^\/v1\/models\/?$/.test(pathname)
   return (
     request.method === 'POST' &&
@@ -36,7 +36,8 @@ export function allowsKeylessModelRequest(request: Request): boolean {
   if (!['localhost', '127.0.0.1', '[::1]'].includes(url.hostname)) return false
   const host = request.headers.get('host')
   if (host !== null && host.toLowerCase() !== url.host) return false
-  if (!isModelApiRequest(request, url.pathname)) return false
+  const localEmbedding = request.method === 'POST' && /^\/v1\/embeddings\/?$/.test(url.pathname)
+  if (!localEmbedding && !isLanShareableModelApiRequest(request, url.pathname)) return false
   const origin = request.headers.get('origin')
   const fetchSite = request.headers.get('sec-fetch-site')
   const hasCredential = ['authorization', 'x-api-key', 'x-goog-api-key'].some((name) => request.headers.has(name))
@@ -61,7 +62,10 @@ export function screenLanRequest(request: Request, pathname: string): { error: s
     request.headers.get('upgrade')?.toLowerCase() === 'websocket'
   )
     return undefined
-  if (preferences.get('feature.api_gateway.lan_http_enabled') === true && isModelApiRequest(request, pathname)) {
+  if (
+    preferences.get('feature.api_gateway.lan_http_enabled') === true &&
+    isLanShareableModelApiRequest(request, pathname)
+  ) {
     return undefined
   }
   return { error: 'Forbidden: this endpoint is not reachable over the LAN' }

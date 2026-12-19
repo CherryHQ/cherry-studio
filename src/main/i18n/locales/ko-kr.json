@@ -87,6 +87,7 @@
   "apiGateway.docs.language_switcher_label": "문서 언어",
   "apiGateway.docs.operations.chat_completions": "채팅 완성을 생성합니다. 요청 및 응답 본문은 OpenAI Chat Completions 형식을 따릅니다. 점진적으로 출력하려면 `stream: true`를 설정하세요.",
   "apiGateway.docs.operations.count_tokens": "Anthropic 형식 메시지 집합이 사용하는 입력 토큰 수를 추정합니다.",
+  "apiGateway.docs.operations.embeddings": "이 컴퓨터에서만 `qwen3-embedding-0.6b` 모델로 임베딩을 생성합니다.",
   "apiGateway.docs.operations.generate_content": "Gemini의 `generateContent` 메서드로 콘텐츠를 생성합니다. 요청 및 응답 본문은 Gemini API 형식을 따르며, `streamGenerateContent`도 같은 경로에서 제공됩니다.",
   "apiGateway.docs.operations.get_knowledge_base": "ID로 지식 베이스 하나를 가져옵니다.",
   "apiGateway.docs.operations.get_mcp_server": "MCP 서버의 상세 정보와 도구 목록을 가져옵니다.",

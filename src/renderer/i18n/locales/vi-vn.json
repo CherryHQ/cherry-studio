@@ -874,6 +874,8 @@
   "apiGateway.connections.no_address": "Không tìm thấy địa chỉ mạng nội bộ.",
   "apiGateway.description": "Phơi bày khả năng AI của Cherry Studio qua các API HTTP tương thích với OpenAI",
   "apiGateway.documentation.title": "Tài liệu API",
+  "apiGateway.embedding.download": "Chưa tải xuống. Hãy tải xuống trong Cài đặt → Mô hình cục bộ.",
+  "apiGateway.embedding.title": "Vectơ cục bộ · {{dimensions}} chiều",
   "apiGateway.fields.apiKey.copyTooltip": "Sao chép Khóa API",
   "apiGateway.fields.apiKey.label": "Khóa API",
   "apiGateway.fields.apiKey.placeholder": "Khóa API sẽ được tạo tự động",
