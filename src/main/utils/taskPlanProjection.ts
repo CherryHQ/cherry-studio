@@ -13,7 +13,8 @@ export const SYNTHETIC_TASK_PLAN_DATA_ID = 'task-plan'
 
 const PARENT_METADATA_NAMESPACES = ['claude-code', 'cherry'] as const
 const PARENT_METADATA_FIELDS = ['providerMetadata', 'callProviderMetadata', 'resultProviderMetadata'] as const
-const TITLE_KEYS = ['subject', 'task', 'description', 'activeForm'] as const
+const EXPLICIT_TITLE_KEYS = ['subject', 'task'] as const
+const TITLE_KEYS = [...EXPLICIT_TITLE_KEYS, 'description', 'activeForm'] as const
 const ID_KEYS = ['id', 'taskId', 'task_id'] as const
 
 type ToolPart = Extract<CherryMessagePart, { type: string; toolCallId: string }>
@@ -49,24 +50,46 @@ function firstTaskString(record: Record<string, unknown>, keys: readonly string[
   return undefined
 }
 
+function normalizeOrdinalTaskId(value: string | undefined): string | undefined {
+  if (!value) return undefined
+  const trimmed = value.trim()
+  if (!/^#?\d+$/.test(trimmed)) return undefined
+  return trimmed.startsWith('#') ? trimmed.slice(1) : trimmed
+}
+
 function isOrdinalTaskTitle(value: string | undefined): boolean {
-  return !!value && /^#?\d+$/.test(value.trim())
+  return normalizeOrdinalTaskId(value) !== undefined
+}
+
+function isTaskIdEcho(value: string | undefined, taskId: string | undefined): boolean {
+  const normalizedValue = normalizeOrdinalTaskId(value)
+  const normalizedId = normalizeOrdinalTaskId(taskId)
+  return normalizedValue !== undefined && normalizedValue === normalizedId
 }
 
 function getTaskId(record: Record<string, unknown>): string | undefined {
   return firstTaskString(record, ID_KEYS)
 }
 
-function getTaskTitle(record: Record<string, unknown>): string | undefined {
-  for (const key of TITLE_KEYS) {
+interface GetTaskTitleOptions {
+  keys?: readonly string[]
+  ignoreIdEchoOf?: string
+}
+
+function getTaskTitle(record: Record<string, unknown>, options?: GetTaskTitleOptions): string | undefined {
+  const keys = options?.keys ?? TITLE_KEYS
+  for (const key of keys) {
     const value = record[key]
     if (isPlainRecord(value)) {
-      const nested = getTaskTitle(value)
+      const nested = getTaskTitle(value, options)
       if (nested) return nested
     }
     const title = asTaskString(value)
     if (!title) continue
-    if (key === 'subject' && typeof value === 'string') return title
+    if (key === 'subject' && typeof value === 'string') {
+      if (!isTaskIdEcho(title, options?.ignoreIdEchoOf)) return title
+      continue
+    }
     if (!isOrdinalTaskTitle(title)) return title
   }
   return undefined
@@ -289,7 +312,11 @@ function applyTaskLedgerPart(
       typeof output === 'string' ? output.match(/^Task #(\S+) created successfully:/)?.[1] : undefined
     const id =
       (outputTask ? getTaskId(outputTask) : undefined) ?? outputTextId ?? getNextTaskOrdinalId(taskMap) ?? fallbackId
-    const content = (outputTask ? getTaskTitle(outputTask) : undefined) ?? getTaskTitle(inputRecord)
+    const content =
+      (outputTask ? getTaskTitle(outputTask, { keys: EXPLICIT_TITLE_KEYS, ignoreIdEchoOf: id }) : undefined) ??
+      getTaskTitle(inputRecord, { keys: EXPLICIT_TITLE_KEYS }) ??
+      (outputTask ? getTaskTitle(outputTask, { ignoreIdEchoOf: id }) : undefined) ??
+      getTaskTitle(inputRecord)
     const activeForm = getTaskActiveText(inputRecord)
     taskMap.set(id, {
       id,
@@ -321,8 +348,11 @@ function applyTaskLedgerPart(
     if (!status && !explicitTitle && !explicitActiveText) return 'ignored'
     state.planMessageId ??= messageId
     // Description and spinner text can supply a missing title, but they do not rename a task.
-    const titleSource = existing?.content ? { subject: inputRecord.subject, task: inputRecord.task } : inputRecord
-    const content = getTaskTitle(titleSource) ?? existing?.content
+    const content =
+      getTaskTitle(inputRecord, {
+        keys: existing?.content ? EXPLICIT_TITLE_KEYS : TITLE_KEYS,
+        ignoreIdEchoOf: id
+      }) ?? existing?.content
     const activeForm = explicitActiveText ?? existing?.activeForm
     taskMap.set(id, {
       id,
@@ -357,8 +387,13 @@ function applyTaskLedgerPart(
         state.currentPlanTaskIds?.delete(id)
         continue
       }
-      const content = getTaskTitle(task)
-      if (!content && isOrdinalTaskTitle(id)) continue
+      const existing = taskMap.get(id)
+      const content =
+        getTaskTitle(task, {
+          keys: existing?.content ? EXPLICIT_TITLE_KEYS : TITLE_KEYS,
+          ignoreIdEchoOf: id
+        }) ?? existing?.content
+      if (!existing && !content && isOrdinalTaskTitle(id)) continue
       if (state.currentPlanTaskIds && !state.currentPlanTaskIds.has(id)) continue
       taskMap.set(id, {
         id,

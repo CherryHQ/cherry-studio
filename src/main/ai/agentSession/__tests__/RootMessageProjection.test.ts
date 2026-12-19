@@ -1616,6 +1616,50 @@ it.each([
   }
 })
 
+it.each(['#24', '24'])('keeps the live title through list echo %s and archived completion', (subject) => {
+  const f = fixture()
+  const content = 'Review pagination regressions'
+  const turn = (toolName: string, input: unknown, output: unknown) =>
+    f.update([
+      {
+        id: toolName,
+        role: 'assistant',
+        parts: [
+          {
+            type: 'dynamic-tool',
+            toolCallId: toolName,
+            toolName,
+            state: 'output-available',
+            input,
+            output
+          }
+        ]
+      }
+    ])
+  const plan = (status: string) => ({
+    type: 'data-agent-plan',
+    id: 'task-plan',
+    data: { entries: [{ id: '24', content, status }] }
+  })
+  const created = f.reply()
+  f.projection.accept(turn('TaskCreate', { subject: content }, { task: { id: '24', subject } }), created)
+  expect(f.projection.parts(created)).toContainEqual(plan('pending'))
+  f.save(created)
+
+  const listed = f.reply()
+  f.projection.accept(
+    turn('TaskList', {}, { tasks: [{ id: '24', subject, description: 'List details', status: 'in_progress' }] }),
+    listed
+  )
+  expect(f.projection.parts(listed)).toContainEqual(plan('in_progress'))
+  f.save(listed)
+
+  const reopened = f.reopen()
+  const completed = f.reply()
+  reopened.accept(turn('TaskUpdate', { taskId: '24', subject, status: 'completed' }, { success: true }), completed)
+  expect(reopened.parts(completed)).toContainEqual(plan('completed'))
+})
+
 it('synthesizes data-agent-plan for live todo_write and cross-turn TaskUpdate after reopen, and fills legacy history on read', () => {
   const f = fixture()
   const reply1 = f.reply()
