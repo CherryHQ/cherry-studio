@@ -25,6 +25,7 @@ import { codeBlockToolbar } from '../scenarios/codeBlockToolbar'
 import { deleteMessageBranch } from '../scenarios/deleteMessageBranch'
 import { documentAttachments } from '../scenarios/documentAttachments'
 import { dragDropPasteAttachments } from '../scenarios/dragDropPasteAttachments'
+import { htmlArtifactPreview } from '../scenarios/htmlArtifactPreview'
 import { imageAttachments } from '../scenarios/imageAttachments'
 import { manageChatContext } from '../scenarios/manageChatContext'
 import { mcpPromptsAndResources } from '../scenarios/mcpPromptsAndResources'
@@ -895,4 +896,9 @@ test(...caseDefinition('MP-40'), async ({ app, mainWindow }, testInfo) => {
 test(...caseDefinition('MP-160'), async ({ app, mainWindow }, testInfo) => {
   test.setTimeout(6 * 60_000)
   await deleteMessageBranch(app, mainWindow, testInfo)
+})
+
+test(...caseDefinition('MP-41'), async ({ app, mainWindow }, testInfo) => {
+  test.setTimeout(6 * 60_000)
+  await htmlArtifactPreview(app, mainWindow, testInfo)
 })

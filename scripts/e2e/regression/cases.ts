@@ -781,6 +781,20 @@ export const REGRESSION_CASES = [
     tasks: ['chat-core', 'daily-1218', 'daily-20261218'],
     phase: 'chatCore',
     capabilities: []
+  },
+  {
+    id: 'MP-41',
+    title: 'HTML artifact preview renders a clickable page, opens externally and survives view switching',
+    tasks: ['chat-core', 'daily-1219', 'daily-20261219'],
+    phase: 'chatCore',
+    capabilities: []
+  },
+  {
+    id: 'MP-03',
+    title: 'Custom provider lifecycle: setup, model check, billing multiplier, image pricing, persistence and deletion',
+    tasks: ['settings', 'daily-1219', 'daily-20261219'],
+    phase: 'settings',
+    capabilities: []
   }
 ] as const
 
