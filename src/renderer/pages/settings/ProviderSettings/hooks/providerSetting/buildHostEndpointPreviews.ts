@@ -1,14 +1,41 @@
+import { trim } from 'es-toolkit/compat'
+
 import { formatApiHost, formatVertexApiHost, isWithTrailingSharp, validateApiHost } from '@renderer/utils/api'
 import { ENDPOINT_TYPE, type EndpointType } from '@shared/data/types/model'
 import type { AuthConfig, Provider } from '@shared/data/types/provider'
-import { formatOllamaApiHost } from '@shared/utils/api'
+import {
+  formatApiHost as formatSharedApiHost,
+  formatOllamaApiHost,
+  withoutTrailingApiVersion,
+  withoutTrailingSlash
+} from '@shared/utils/api'
 import {
   isAzureOpenAIProvider,
   isCherryAIProvider,
-  isNewApiProvider,
   isPerplexityProvider,
   isVertexProvider
 } from '@shared/utils/provider'
+
+/**
+ * Mirrors `formatNewApiBaseURL` in `src/main/ai/provider/config.ts`: NewAPI
+ * multiplexes every protocol over one host, so the version belongs to the
+ * route (`/v1`, `/v1beta` for Gemini) and is re-derived per endpoint. A `#`
+ * terminator still opts out entirely (handled by the caller falling through
+ * to the verbatim path).
+ */
+function formatNewApiPreviewBaseURL(baseURL: string, endpointType: EndpointType): string {
+  // Trim first so a trailing space can't hide the version from the
+  // end-anchored `withoutTrailingApiVersion` (production inputs arrive
+  // pre-trimmed via `formatApiHost`/`routeToEndpoint`), and strip every
+  // trailing slash for the same reason: the regex tolerates only one, while
+  // `routeToEndpoint` removes all of them before the NewAPI builder runs.
+  // Without this, `…/v1beta//` would keep its typed version in the preview
+  // instead of being re-rooted to `/v1` like production.
+  const host = withoutTrailingApiVersion(trim(baseURL).replace(/\/+$/, ''))
+  return endpointType === ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT
+    ? formatSharedApiHost(host, true, 'v1beta')
+    : formatSharedApiHost(host, true)
+}
 
 export function buildHostEndpointPreviews(params: {
   provider: Provider
@@ -20,16 +47,47 @@ export function buildHostEndpointPreviews(params: {
   providerAnthropicHost: string
 }) {
   const { provider, authConfig, primaryEndpoint, apiHost, anthropicApiHost, providerAnthropicHost } = params
-  const appendVersion = !isWithTrailingSharp(apiHost)
+  // Trim before the `#` check: production sees the saved (trimmed) host via
+  // `routeToEndpoint`, so `https://host# ` must still opt out of versioning.
+  const appendVersion = !isWithTrailingSharp(trim(apiHost))
+  const adapterFamily = primaryEndpoint ? provider.endpointConfigs?.[primaryEndpoint]?.adapterFamily : undefined
+  const isNewApiAdapter = adapterFamily === 'newapi'
+  // Production resolves the AI SDK provider from `adapterFamily`
+  // (`resolveAiSdkProviderId`), so a migrated custom row can route through
+  // the gateway adapter without carrying the canonical `gateway` id.
+  const isGatewayAdapter = adapterFamily === 'gateway' || provider.id === 'gateway'
+  // Copilot's adapter picks the wire path per model id (`gpt-5*`/`gpt-6*` go
+  // to `/responses`, everything else to `/chat/completions` — see
+  // `copilotEndpointPatch.test.ts`), so no single static preview is exact.
+  // Production routes by provider id (`buildCopilotConfig`) and by
+  // `adapterFamily` (`resolveAiSdkProviderId`), so check both.
+  const isCopilotAdapter =
+    adapterFamily === 'github-copilot-openai-compatible' ||
+    provider.id === 'copilot' ||
+    provider.presetProviderId === 'copilot'
   let formattedHost: string
 
   if (primaryEndpoint === ENDPOINT_TYPE.ANTHROPIC_MESSAGES) {
     formattedHost = formatApiHost(anthropicApiHost || apiHost, appendVersion)
   } else if (
+    primaryEndpoint === ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS &&
+    withoutTrailingSlash(trim(apiHost)) === 'https://generativelanguage.googleapis.com/v1beta'
+  ) {
+    // Google serves OpenAI-compatible chat under a separate `/openai` prefix
+    // from native Gemini (`main/ai/provider/config.ts` `formatBaseURL`).
+    // Ahead of the NewAPI branch: production applies this exact-host rule
+    // before NewAPI version routing, so a relay pointed at Google keeps
+    // `/v1beta/openai` instead of being re-rooted to `/v1`.
+    formattedHost = 'https://generativelanguage.googleapis.com/v1beta/openai'
+  } else if (isNewApiAdapter && appendVersion) {
+    // Relay endpoints need newapi's version-prefix routing, not a verbatim host:
+    // `https://api.example.com` serves chat at `/v1/chat/completions` and
+    // Gemini at `/v1beta/...`, regardless of the version the user typed.
+    formattedHost = formatNewApiPreviewBaseURL(apiHost, primaryEndpoint)
+  } else if (
     provider.id === 'copilot' ||
     isCherryAIProvider(provider) ||
     isPerplexityProvider(provider) ||
-    isNewApiProvider(provider) ||
     isAzureOpenAIProvider(provider)
   ) {
     formattedHost = formatApiHost(apiHost, false)
@@ -50,9 +108,16 @@ export function buildHostEndpointPreviews(params: {
     formattedHost = formatApiHost(apiHost, appendVersion)
   }
 
+  // Production strips every trailing slash (`routeToEndpoint`) before the
+  // SDK appends its path, while `formatApiHost` removes only one — collapse
+  // repeats here so `…/v1//` previews as production requests it.
+  formattedHost = formattedHost.replace(/\/+$/, '')
+
   const hostPreview = (() => {
+    if (!trim(apiHost) || !validateApiHost(apiHost)) return ''
+    if (isCopilotAdapter) return ''
     if (primaryEndpoint === ENDPOINT_TYPE.OLLAMA_CHAT) return `${formattedHost}/chat`
-    if (provider.id === 'gateway') return `${formattedHost}/language-model`
+    if (isGatewayAdapter) return `${formattedHost}/language-model`
     if (isAzureOpenAIProvider(provider)) {
       const version = provider.settings?.apiVersion?.trim() || ''
       const path = primaryEndpoint === ENDPOINT_TYPE.OPENAI_RESPONSES ? '/v1/responses' : '/v1/chat/completions'
@@ -62,7 +127,8 @@ export function buildHostEndpointPreviews(params: {
     if (primaryEndpoint === ENDPOINT_TYPE.OPENAI_RESPONSES) return `${formattedHost}/responses`
     if (primaryEndpoint === ENDPOINT_TYPE.ANTHROPIC_MESSAGES) return `${formattedHost}/messages`
     if (isVertexProvider(provider)) return `${formattedHost}/publishers/google`
-    if (primaryEndpoint === ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT) return `${formattedHost}/models`
+    if (primaryEndpoint === ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT)
+      return `${formattedHost}/models/{model}:generateContent`
 
     return formattedHost
   })()
@@ -70,7 +136,9 @@ export function buildHostEndpointPreviews(params: {
   const previewAnthropicHost = [anthropicApiHost, providerAnthropicHost].find(
     (host) => host.trim() && validateApiHost(host)
   )
-  const anthropicHostPreview = previewAnthropicHost ? `${formatApiHost(previewAnthropicHost)}/messages` : ''
+  const anthropicHostPreview = previewAnthropicHost
+    ? `${formatApiHost(previewAnthropicHost).replace(/\/+$/, '')}/messages`
+    : ''
 
   return {
     hostPreview,
