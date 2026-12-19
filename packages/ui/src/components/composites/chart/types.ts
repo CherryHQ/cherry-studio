@@ -87,11 +87,6 @@ export interface PieChartProps extends ChartPropsBase {
   data: PieChartDatum[]
   /** Shown in place of the chart when every legend category is deselected. */
   emptyLabel?: string
-  /** Replaces the canvas legend with a scrollable list of category toggles. */
-  externalLegend?: {
-    label: string
-    entries: ReadonlyArray<{ id: string; name: string }>
-  }
   option?: ChartTooltipOptionExtension & ChartLegendOptionExtension
   timeline?: {
     currentIndex: number

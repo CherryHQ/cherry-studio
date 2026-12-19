@@ -1,6 +1,5 @@
 // @vitest-environment jsdom
-import { act, cleanup, render, screen, within } from '@testing-library/react'
-import userEvent from '@testing-library/user-event'
+import { act, cleanup, render, screen } from '@testing-library/react'
 import type * as EchartsCore from 'echarts/core'
 import { init, use as registerEchartsModules } from 'echarts/core'
 import { SVGRenderer } from 'echarts/renderers'
@@ -154,78 +153,16 @@ describe('Chart pie empty state', () => {
   })
 })
 
-describe('Chart external pie legend', () => {
-  it('keeps the full name keyboard-operable and preserves visibility by id across timeline updates', async () => {
-    const user = userEvent.setup()
-    const longName = 'W'.repeat(190)
-    const entries = [
-      { id: 'a', name: longName },
-      { id: 'b', name: 'Other model' }
-    ]
-    const frames = [4, 8].map((value) => ({
-      label: String(value),
-      data: entries.map(({ name }, index) => ({ name, value: value + index }))
-    }))
-    const chart = (currentIndex: number) => (
-      <Chart
-        type="pie"
-        ariaLabel="Usage pie"
-        data={frames[currentIndex].data}
-        timeline={{ currentIndex, frames }}
-        externalLegend={{ label: 'Chart legend', entries }}
-      />
-    )
-    const { rerender } = render(chart(0))
-    const legend = screen.getByRole('group', { name: 'Chart legend' })
-    const longButton = within(legend).getByRole('button', { name: longName })
-    expect(longButton.textContent).toBe(longName)
-    await user.tab()
-    await user.tab()
-    expect(document.activeElement).toBe(longButton)
-    await user.keyboard('[Space]')
-    expect(longButton.getAttribute('aria-pressed')).toBe('false')
-    rerender(chart(1))
-    expect(document.activeElement).toBe(longButton)
-    expect(longButton.getAttribute('aria-pressed')).toBe('false')
-    await user.click(within(legend).getByRole('button', { name: 'Other model' }))
-    expect(screen.getByRole('status').textContent).toBe('No categories selected')
-    await user.click(longButton)
-    expect(screen.queryByRole('status')).toBeNull()
-  })
+describe('Chart pie legend overflow (#27054)', () => {
+  it('truncates long default legend names to one line and shows the full name in the legend tooltip', () => {
+    render(<Chart type="pie" ariaLabel="Usage" data={[{ name: 'W'.repeat(190), value: 3 }, ...data]} />)
 
-  it('restores the canvas legend when leaving the external timeline legend', async () => {
-    const user = userEvent.setup()
-    const externalLegend = { label: 'Chart legend', entries: data.map(({ name }) => ({ id: name, name })) }
-    const chart = (external: boolean) => (
-      <Chart
-        type="pie"
-        ariaLabel="Usage pie"
-        data={data}
-        timeline={{ currentIndex: 0, frames }}
-        externalLegend={external ? externalLegend : undefined}
-      />
-    )
-    const currentLegend = () => {
-      const instance = vi.mocked(init).mock.results.at(-1)?.value
-      if (!instance) throw new Error('Expected ECharts to be initialized')
-      const legends = instance.getOption().legend as Array<{ show: boolean; selected: Record<string, boolean> }>
-      const legend = legends[0]
-      if (!legend) throw new Error('Expected a pie legend')
-      return legend
-    }
-    const { rerender } = render(chart(false))
-    expect(currentLegend().show).toBe(true)
-    rerender(chart(true))
-    await user.click(screen.getByRole('button', { name: 'A' }))
-    expect(currentLegend()).toMatchObject({ show: false, selected: { A: false } })
-    rerender(chart(false))
-    expect(screen.queryByRole('group', { name: 'Chart legend' })).toBeNull()
-    expect(currentLegend().show).toBe(true)
-    expect(currentLegend().selected.A).not.toBe(false)
-  })
-
-  it('does not add DOM legend buttons to default pie charts', () => {
-    render(<Chart type="pie" ariaLabel="Spending" data={data} />)
-    expect(screen.queryByRole('button')).toBeNull()
+    const legend = getChart().getOption().legend as Array<{
+      textStyle: { overflow: string; width: number }
+      tooltip: { show: boolean; extraCssText: string }
+    }>
+    expect(legend[0]?.textStyle).toMatchObject({ overflow: 'truncate', width: 240 })
+    expect(legend[0]?.tooltip).toMatchObject({ show: true })
+    expect(legend[0]?.tooltip.extraCssText).toContain('max-width: 360px')
   })
 })

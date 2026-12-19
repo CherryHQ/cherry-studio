@@ -248,12 +248,6 @@ export const UsageDistributionChart = memo(function UsageDistributionChart({
     chartSeries.map((item) => (item.identity ? getBucketLabel(item.identity) : t('common.other')))
   )
 
-  const externalLegend = {
-    label: t('settings.usage.explore.legend'),
-    entries: chartSeries.map((item, index) => ({ id: item.key, name: names[index] }))
-  }
-  const emptyLabel = t('settings.usage.explore.noCategoriesSelected')
-
   if (rollup === 'total') {
     return (
       <div className="min-w-0 p-3">
@@ -262,15 +256,15 @@ export const UsageDistributionChart = memo(function UsageDistributionChart({
         ) : (
           <>
             <div className="mb-3 text-center">
-              <p className="text-sm text-muted-foreground">
+              <p className="text-muted-foreground text-sm">
                 {t('settings.usage.rollup.total')} · {t(METRIC_LABEL_KEYS[chartMetric])}
               </p>
               <output
                 aria-label={`${t('settings.usage.rollup.total')} · ${t(METRIC_LABEL_KEYS[chartMetric])}`}
-                className="block text-2xl font-medium tabular-nums">
+                className="block font-medium text-2xl tabular-nums">
                 {formatChartValue(getMetricValue(exploreTotals, chartMetric))}
               </output>
-              <p className="text-xs text-foreground-tertiary">
+              <p className="text-foreground-tertiary text-xs">
                 {dateFormatter.format(range.from)} – {dateFormatter.format(range.to)}
               </p>
             </div>
@@ -287,8 +281,6 @@ export const UsageDistributionChart = memo(function UsageDistributionChart({
                   ariaLabel={t(CHART_TYPE_LABEL_KEYS.pie)}
                   className="h-80"
                   data={chartSeries.map((item, index) => ({ name: names[index], value: item.total }))}
-                  emptyLabel={emptyLabel}
-                  externalLegend={externalLegend}
                   onDataPointClick={chartClickHandler}
                   option={{ tooltip, legend: {} }}
                 />
@@ -333,8 +325,6 @@ export const UsageDistributionChart = memo(function UsageDistributionChart({
             ariaLabel={t(CHART_TYPE_LABEL_KEYS.pie)}
             className="h-80"
             data={frames[activePieIndex]?.data ?? []}
-            emptyLabel={rollup === 'daily' ? emptyLabel : undefined}
-            externalLegend={rollup === 'daily' ? externalLegend : undefined}
             loading={exploreTimelineLoading}
             loadingLabel={t('settings.usage.explore.loading')}
             onDataPointClick={chartClickHandler}

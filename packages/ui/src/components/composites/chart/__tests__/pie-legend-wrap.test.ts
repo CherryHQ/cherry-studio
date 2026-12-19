@@ -20,14 +20,14 @@ const data = [
 ]
 
 describe('buildPieChart legend text wrapping', () => {
-  it('wraps long category names instead of clipping them on legend pages (#26923, #26900)', () => {
+  it('truncates long category names to one line on legend pages (#26923, #26900, #27054)', () => {
     const option = buildPieChart({ data }, false, theme)
     const legend = option.legend as { textStyle?: { width?: number; overflow?: string } }
     expect(legend.textStyle?.width).toBe(240)
-    expect(legend.textStyle?.overflow).toBe('break')
+    expect(legend.textStyle?.overflow).toBe('truncate')
   })
 
-  it('wraps long category names for timeline pies too (#26923, #26900)', () => {
+  it('truncates long category names for timeline pies too (#26923, #26900, #27054)', () => {
     const option = buildPieChart(
       {
         data,
@@ -44,7 +44,7 @@ describe('buildPieChart legend text wrapping', () => {
     )
     const baseOption = option.baseOption as { legend?: { textStyle?: { width?: number; overflow?: string } } }
     expect(baseOption.legend?.textStyle?.width).toBe(240)
-    expect(baseOption.legend?.textStyle?.overflow).toBe('break')
+    expect(baseOption.legend?.textStyle?.overflow).toBe('truncate')
   })
 })
 

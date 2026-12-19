@@ -34,8 +34,7 @@ function buildSeries(data: PieChartDatum[], hasTimeline: boolean, theme: ChartTh
 export function buildPieChart(
   props: Omit<PieChartProps, 'ariaLabel' | 'className' | 'loading' | 'loadingLabel' | 'type'>,
   animation: boolean,
-  theme: ChartTheme,
-  externalLegend?: { selected: Record<string, boolean>; colors: ReadonlyMap<string, string> }
+  theme: ChartTheme
 ): EChartsCoreOption {
   const option = props.option ?? {}
   const tooltip = toOptionObject(option.tooltip)
@@ -82,30 +81,6 @@ export function buildPieChart(
         }
       }
     : undefined
-  // Give the DOM swatches and slices the same color even after filtering or changing frames.
-  const colorData = (data: PieChartDatum[]) =>
-    externalLegend
-      ? data.map((datum) => ({ ...datum, itemStyle: { color: externalLegend.colors.get(datum.name) } }))
-      : data
-  // A hidden ECharts legend still filters the same data and preserves click indices.
-  const canvasLegend = {
-    type: 'scroll' as const,
-    left: 'center' as const,
-    bottom: hasTimeline ? 46 : 0,
-    icon: 'circle',
-    itemWidth: 8,
-    itemHeight: 8,
-    itemGap: 16,
-    // Keep the scrolled legend in lockstep with the synchronous page indicator update (#27055).
-    animationDurationUpdate: 0,
-    formatter: legend?.formatter,
-    // Long category names wrap instead of being clipped when the scroll
-    // legend paginates (#26923, #26900).
-    textStyle: { color: theme.mutedForeground, width: 240, overflow: 'break' as const },
-    pageIconColor: theme.mutedForeground,
-    pageIconInactiveColor: theme.border,
-    pageTextStyle: { color: theme.foregroundTertiary }
-  }
   const baseOption: EChartsCoreOption = {
     ...option,
     animation,
@@ -121,9 +96,31 @@ export function buildPieChart(
         ...toOptionObject(tooltip.textStyle)
       }
     },
-    legend: externalLegend ? { show: false, selected: externalLegend.selected } : canvasLegend,
+    // Pie charts hide sector labels and lack axes, so they always render a category legend.
+    legend: {
+      type: 'scroll',
+      left: 'center',
+      bottom: hasTimeline ? 46 : 0,
+      icon: 'circle',
+      itemWidth: 8,
+      itemHeight: 8,
+      itemGap: 16,
+      // Keep the scrolled legend in lockstep with the synchronous page indicator update (#27055).
+      animationDurationUpdate: 0,
+      formatter: legend?.formatter,
+      // Long names truncate to one line so a wrapped name cannot grow over the sectors (#27054).
+      // The legend tooltip shows the full name, wrapped so it stays inside the viewport.
+      textStyle: { color: theme.mutedForeground, width: 240, overflow: 'truncate' },
+      tooltip: {
+        show: true,
+        extraCssText: 'max-width: 360px; white-space: normal; word-break: break-all;'
+      },
+      pageIconColor: theme.mutedForeground,
+      pageIconInactiveColor: theme.border,
+      pageTextStyle: { color: theme.foregroundTertiary }
+    },
     timeline,
-    series: [buildSeries(colorData(props.data), hasTimeline, theme)]
+    series: [buildSeries(props.data, hasTimeline, theme)]
   }
 
   if (!hasTimeline) return baseOption
@@ -131,7 +128,7 @@ export function buildPieChart(
   return {
     baseOption,
     options: frames.map((frame) => ({
-      series: [{ id: 'distribution', type: 'pie', data: colorData(frame.data) }]
+      series: [{ id: 'distribution', type: 'pie', data: frame.data }]
     }))
   }
 }
