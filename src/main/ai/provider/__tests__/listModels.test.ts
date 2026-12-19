@@ -2519,4 +2519,20 @@ describe('listModels — Infer chat routes', () => {
     expect(request.abortSignal).toBe(signal)
     expect(new Headers(request.headers).get('authorization')).toBe('Bearer AIza-secret-key')
   })
+
+  it('lists models from an overridden API host, not the preset models URL', async () => {
+    aiSdkGetFromApiMock.mockResolvedValueOnce({ value: { data: [{ id: 'infer/grok-4.7:low-cost' }] } })
+    await listModels(
+      makeProvider({
+        ...provider,
+        endpointConfigs: {
+          [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: {
+            baseUrl: 'https://relay.example.test/v1',
+            modelsApiUrls: { default: 'https://infer.flow7.org/v1/models' }
+          }
+        }
+      })
+    )
+    expect(aiSdkGetFromApiMock.mock.calls[0][0].url).toBe('https://relay.example.test/v1/models')
+  })
 })

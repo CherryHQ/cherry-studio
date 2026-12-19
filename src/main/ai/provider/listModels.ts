@@ -1196,11 +1196,9 @@ const commandCodeFetcher: ModelFetcher = {
 const inferFetcher: ModelFetcher = {
   match: (p) => matchesPreset(p, SystemProviderIds.infer),
   fetch: async (provider, signal) => {
-    const modelsUrl =
-      provider.endpointConfigs?.[ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]?.modelsApiUrls?.default ??
-      `${formatApiHost(getBaseUrl(provider))}/models`
+    // Follow the configured API host so a host override never sends its key to the preset's public URL.
     const response = await getFromApi({
-      url: modelsUrl,
+      url: `${formatApiHost(getBaseUrl(provider))}/models`,
       headers: defaultHeaders(provider),
       responseSchema: InferModelsResponseSchema,
       abortSignal: signal
