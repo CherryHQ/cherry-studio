@@ -17,7 +17,6 @@ async function openBehavior() {
       goalDefaults: { maxGoalRounds: 5, maxGoalRoundsCeiling: 10, blockedAfter: 2 },
       autonomy: 'auto',
       permissionMode: 'bypassPermissions',
-      attendance: 'stream',
       maxBackground: 2,
       offloadThreshold: 4000
     }

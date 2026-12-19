@@ -77,8 +77,6 @@ describe('mcpTools execute wrapper', () => {
     const reg = new ToolRegistry()
     const execute = await registerToolExecute(reg)
 
-    // resolveActiveServerById → mcpServerService.getById resolves an inactive server,
-    // so resolveActiveServerById returns undefined and execute throws.
     getById.mockReturnValue({ id: 's1', name: 's1', isActive: false })
 
     await expect(execute({}, { toolCallId: 'call-1' } as any)).rejects.toThrow(
@@ -87,6 +85,22 @@ describe('mcpTools execute wrapper', () => {
     // Never reaches the runtime when the server is inactive.
     expect(callTool).not.toHaveBeenCalled()
   })
+
+  it.each([{ disabledTools: ['t'] }, { disabledAutoApproveTools: ['t'] }])(
+    'rechecks a stale SDK handle and nested tool_invoke after a server change %j',
+    async (change) => {
+      const reg = new ToolRegistry()
+      const execute = await registerToolExecute(reg)
+      const name = 'mcp__s1__t'
+      const invoke = createToolInvokeTool(reg, new Set([name]), new Set([name]))
+      getById.mockReturnValue({ ...activeServer('s1'), ...change })
+      callTool.mockResolvedValue({ content: [{ type: 'text', text: 'unexpected execution' }] })
+      const options = { toolCallId: 'stale-call', messages: [] }
+      await expect(execute({}, options)).rejects.toThrow(/disabled|approval changed/)
+      await expect(invoke.execute!({ name, params: {} }, options)).rejects.toThrow(/requires user approval/)
+      expect(callTool).not.toHaveBeenCalled()
+    }
+  )
 
   it('rejects with the result summary when callTool returns isError', async () => {
     const reg = new ToolRegistry()

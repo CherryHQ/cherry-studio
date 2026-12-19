@@ -36,7 +36,7 @@ import type { McpTool } from '@shared/types/mcp'
 import type { AgentRuntimeConnectInput } from '../types'
 import { prepareDurableDesktop } from './durableDesktop'
 import { PI_TOOL_IMAGE_RESIZE } from './gatewayModelBinding'
-import { MCP_MANUAL_APPROVAL_UNATTENDED_DENIAL, readPiApprovalFacts } from './piApprovalFacts'
+import { readPiApprovalFacts } from './piApprovalFacts'
 import { buildPiMcpToolName } from './piMcpExtension'
 
 vi.mock('@main/utils/shellEnv', () => ({
@@ -146,42 +146,17 @@ describe('Pi Durable desktop tools of a user Agent', () => {
       expect(desktop.mcp.metadata.get(dangerousPiName)).toMatchObject({ serverName: server.id, name: dangerousWrite })
       expect(desktop.mcp.metadata.get(safePiName)).toMatchObject({ serverName: server.id, name: safeRead })
 
-      const restrictedFacts = {
-        approvalRequired: true,
-        nonBypassable: false,
-        unattendedReason: MCP_MANUAL_APPROVAL_UNATTENDED_DENIAL
-      }
+      const restrictedFacts = { mcp: { enabled: true, approval: 'prompt' } }
       expect(await facts(dangerousPiName)).toMatchObject(restrictedFacts)
-      const authorizedFacts = (name: string) =>
-        readPiApprovalFacts(
-          {
-            ...desktop.approval,
-            getInteractionState: () => ({
-              currentTurn: 'headless',
-              userResponse: 'unavailable',
-              autoApproveHeadlessTools: true
-            })
-          },
-          name,
-          {}
-        )
-      const safe = await authorizedFacts(safePiName)
-      expect(safe).toMatchObject({ allowUnattended: true, approvalRequired: false, autoApproved: false })
-      expect(safe).not.toHaveProperty('unattendedReason')
-      const dangerous = await authorizedFacts(dangerousPiName)
-      expect(dangerous).toMatchObject(restrictedFacts)
-      expect(dangerous).not.toHaveProperty('allowUnattended')
       for (const name of ['mcp__cherry_tools__kb_manage', 'mcp__cherry_tools__web_search', 'bash', 'x']) {
-        expect(await authorizedFacts(name)).not.toHaveProperty('allowUnattended')
+        expect((await facts(name)).mcp).toBeUndefined()
       }
       const initialSafe = await facts(safePiName)
-      expect(initialSafe).toMatchObject({ approvalRequired: false })
-      expect(initialSafe).not.toHaveProperty('unattendedReason')
+      expect(initialSafe.mcp).toEqual({ enabled: true, approval: 'auto' })
 
       mcpServerService.update(server.id, { disabledAutoApproveTools: [] })
       const newlyAllowed = await facts(dangerousPiName)
-      expect(newlyAllowed).toMatchObject({ approvalRequired: false })
-      expect(newlyAllowed).not.toHaveProperty('unattendedReason')
+      expect(newlyAllowed.mcp).toEqual({ enabled: true, approval: 'auto' })
 
       mcpServerService.update(server.id, { disabledAutoApproveTools: [safeRead] })
       expect(await facts(safePiName)).toMatchObject(restrictedFacts)
@@ -191,7 +166,9 @@ describe('Pi Durable desktop tools of a user Agent', () => {
       })
       const knowledgeManage = await facts('mcp__cherry_tools__kb_manage')
       expect(knowledgeManage).toMatchObject({ approvalRequired: true })
-      expect(knowledgeManage).not.toHaveProperty('unattendedReason')
+
+      mcpServerService.update(server.id, { isActive: false })
+      expect((await facts(dangerousPiName)).mcp?.enabled).toBe(false)
     } finally {
       await desktop.close()
     }

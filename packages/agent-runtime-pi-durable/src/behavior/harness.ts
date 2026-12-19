@@ -134,7 +134,8 @@ export function createPiDurableBehavior(options: PiDurableBehaviorOptions) {
     return found
   }
   const gatePorts = (api: HookApi, callContext: Context) => ({
-    clock: { now: () => Date.now() },
+    readPlan: () =>
+      harness.commit(async (tx) => (await folds.advance(tx, api.conversationId)).plan?.active === true, callContext),
     memory: {
       async remember<T extends JsonValue>(name: string, produce: () => Promise<T>): Promise<T> {
         return ((await api.memo(name, callContext)) ??
@@ -777,7 +778,6 @@ export function createPiDurableBehavior(options: PiDurableBehaviorOptions) {
             const turn = fold.history[fold.turn]
             const goalRound = turn?.kind === 'marker' && turn.marker.type === 'goal-round'
             return {
-              plan: fold.plan,
               goalRound,
               callWindow: goalRound
                 ? fold.history.slice(fold.turn).flatMap((item) => (item.kind === 'assistant' ? item.toolCalls : []))
@@ -801,7 +801,7 @@ export function createPiDurableBehavior(options: PiDurableBehaviorOptions) {
             arguments: result.args === undefined ? undefined : (nativeValue(result.args) as Record<string, NativeJson>)
           }
         },
-        async afterTool(call, result, api, callContext) {
+        async afterTool(call, result, api) {
           if (!gate) return
           const output: NonNullable<typeof result.output> = []
           let isError = result.isError
@@ -830,8 +830,7 @@ export function createPiDurableBehavior(options: PiDurableBehaviorOptions) {
                 args: call.arguments,
                 nested: !!call.parent
               },
-              { text, isError: isError ?? false, details },
-              gatePorts(api, callContext)
+              { text, isError: isError ?? false, details }
             )
             output.push(...(replaced ? [{ type: 'text' as const, text: replaced.text }] : blocks.slice(start, index)))
             if (replaced) {

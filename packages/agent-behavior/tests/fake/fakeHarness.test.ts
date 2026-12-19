@@ -293,7 +293,6 @@ describe('fake harness', () => {
         goalDefaults: { maxGoalRounds: 5, maxGoalRoundsCeiling: 10, blockedAfter: 2 },
         autonomy: 'auto',
         permissionMode: 'default',
-        attendance: 'stream',
         maxBackground: 2,
         offloadThreshold: 4000
       }

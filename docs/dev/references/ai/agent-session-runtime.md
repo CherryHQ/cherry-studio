@@ -1320,8 +1320,9 @@ Approvals and questions use existing cards; a person's answer stays in their
 message parts, and the shared rules read a denial only from the call's blocked
 result in the conversation history, never from those parts. Environment facts
 (disabled tools, protected paths, delegation attendance and shell
-classification) come from `piApprovalFacts.ts`; shared behavior decides whether
-to run, ask or block. No new approval table is required.
+classification) come from `piApprovalFacts.ts`. Main decides whether to run,
+ask or block. The behavior gate supplies the original call, a live plan reader
+and the per-call answer memo. See [Tool Approval](./tool-approval.md).
 
 Pi and Pi Durable child threads use the root's live permission mode, interaction
 state and tool restrictions. Delegation does not grant Full Access. A child call

@@ -379,7 +379,12 @@ const FILE_PREVIEW_HOST_IMPORTS = [
   '**/src/main/**'
 ]
 
-// Agent behavior must run unchanged on coding-agent, Durable and the fake (packages/agent-behavior/README.md).
+const piBehaviorBoundary = {
+  regex: '(?:^|/)agent-behavior(?:/|$)',
+  message: 'Only the Pi Durable adapter uses agent-behavior. Tool approval belongs to Main.'
+}
+
+// Pi Durable and the fake share the harness contract.
 const AGENT_BEHAVIOR_PORTABLE =
   'Agent behavior is harness-neutral: no Pi, Node, Electron, host, logger or AI SDK modules.'
 const AGENT_BEHAVIOR_IMPORTS = {
@@ -1133,6 +1138,13 @@ export const overrides = [
     }
   },
   {
+    files: ['src/main/ai/{toolApproval,tools,agentSession,mcp}/**/*.{ts,tsx}'],
+    excludeFiles: ['**/__tests__/**', '**/*.test.*'],
+    rules: {
+      'no-restricted-imports': ['error', { patterns: [...mainImportPatterns, piBehaviorBoundary] }]
+    }
+  },
+  {
     files: ['src/main/ai/runtime/{claudeCode,codex,cursor}/**/*.{ts,tsx}'],
     rules: {
       'no-restricted-imports': [
@@ -1140,6 +1152,7 @@ export const overrides = [
         {
           patterns: [
             ...mainImportPatterns,
+            piBehaviorBoundary,
             {
               group: ['@agentclientprotocol/sdk', '@agentclientprotocol/sdk/**'],
               message: 'Use the runtime package for protocol operations.'

@@ -23,8 +23,7 @@ const writers = `${sources('../../src/core/', 'keys.ts')}\n${orchestration}`
 
 type HostPortMethod = { [P in keyof HostPorts]: `${P}.${Extract<keyof HostPorts[P], string>}` }[keyof HostPorts]
 const HOST_PORT_METHODS = [
-  'approvals.facts',
-  'approvals.ask',
+  'approvals.authorize',
   'questions.ask',
   'models.find',
   'models.current',
@@ -34,7 +33,6 @@ const HOST_PORT_METHODS = [
   'settings.goalDefaults',
   'settings.autonomy',
   'settings.permissionMode',
-  'settings.attendance',
   'settings.maxBackground',
   'settings.offloadThreshold'
 ] as const satisfies readonly HostPortMethod[]

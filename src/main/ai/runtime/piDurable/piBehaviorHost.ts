@@ -4,11 +4,12 @@ import { writeFile } from 'node:fs/promises'
 import * as z from 'zod'
 
 import { application } from '@application'
-import { decideApproval, type CallRef, type HostPorts, type BehaviorEvent } from '@cherrystudio/agent-behavior'
+import type { CallRef, HostPorts, BehaviorEvent } from '@cherrystudio/agent-behavior'
 import type { JsonValue, ThreadId, Thread } from '@cherrystudio/agent-runtime'
 import { modelService } from '@data/services/ModelService'
 import { providerService } from '@data/services/ProviderService'
 import { toolApprovalRegistry, type DispatchDecision } from '@main/ai/toolApproval/ToolApprovalRegistry'
+import { authorizeTool } from '@main/ai/toolApproval/toolDecision'
 import { isPiCompatibleModel } from '@shared/ai/piModelCompatibility'
 import { MODEL_CAPABILITY, type Model } from '@shared/data/types/model'
 import { formatGatewayModelId } from '@shared/utils/apiGateway'
@@ -129,7 +130,6 @@ export async function createPiBehaviorHost(options: HostOptions): Promise<{
       goalDefaults: () => ({ maxGoalRounds: 100, maxGoalRoundsCeiling: 1000, blockedAfter: 3 }),
       autonomy: () => 'auto',
       permissionMode: () => approval.getPermissionMode() ?? 'default',
-      attendance: () => approval.getInteractionState().userResponse,
       maxBackground: () => DEFAULT_MAX_BACKGROUND,
       offloadThreshold: () => 20_000
     }
@@ -159,15 +159,6 @@ export async function createPiBehaviorHost(options: HostOptions): Promise<{
   }
 }
 
-async function readCurrentPiApprovalFacts(approval: PiApprovalContext, name: string, args: Record<string, JsonValue>) {
-  for (let attempt = 1; ; attempt++) {
-    const facts = await readPiApprovalFacts(approval, name, args)
-    if (facts.permissionMode === undefined || facts.permissionMode === (approval.getPermissionMode() ?? 'default'))
-      return facts
-    if (attempt === 3) return { ...facts, approvalRequired: true }
-  }
-}
-
 export function createPiInteractionPorts(
   options: Pick<HostOptions, 'input' | 'root' | 'approval' | 'emit' | 'toolCallIdentity' | 'contextId'>
 ): Pick<HostPorts, 'approvals' | 'questions'> {
@@ -186,7 +177,7 @@ export function createPiInteractionPorts(
     signal.throwIfAborted()
     const { toolCallId, parentToolCallId } = await options.toolCallIdentity(call)
     signal.throwIfAborted()
-    if (modeReevaluation && approval.getPermissionMode() !== modeReevaluation.modeAtAsk) {
+    if (modeReevaluation && (approval.getPermissionMode() ?? 'default') !== modeReevaluation.modeAtAsk) {
       const immediate = await modeReevaluation.reevaluate()
       if (immediate) return immediate
     }
@@ -233,40 +224,40 @@ export function createPiInteractionPorts(
 
   return {
     approvals: {
-      facts: (call, tool) =>
-        readPiApprovalFacts(approval, tool.name, recordSchema.parse(tool.args), {
-          fromSubagent: call.thread !== options.root()
-        }),
-      async ask({ call, tool, details }, signal) {
-        const parsedArgs = recordSchema.parse(tool.args)
-        const modeAtAsk = approval.getPermissionMode()
-        const reevaluate = async (): Promise<DispatchDecision | undefined> => {
-          const facts = await readCurrentPiApprovalFacts(approval, tool.name, parsedArgs)
-          const decision = decideApproval(
-            { ...call, nested: false, tool: tool.name, args: parsedArgs },
-            facts,
-            approval.getPermissionMode() ?? 'default',
-            approval.getInteractionState().userResponse,
-            undefined
-          )
-          if (decision.kind === 'allow') {
-            return {
-              approved: true,
-              reevaluated: true,
-              ...(decision.args !== undefined ? { updatedInput: recordSchema.parse(decision.args) } : {})
-            }
-          }
-          if (decision.kind === 'block') {
-            return { approved: false, reevaluated: true, reason: decision.reason }
-          }
-          return undefined
-        }
-        const decision = await ask(call, tool.name, parsedArgs, signal, details, { modeAtAsk, reevaluate })
-        if (!decision) return { kind: 'unavailable' }
-        if (decision.reevaluated) return { kind: 'recheck' }
-        return decision.approved
-          ? { kind: 'granted', ...(decision.updatedInput && { args: recordSchema.parse(decision.updatedInput) }) }
-          : { kind: 'denied', feedback: decision.reasonSource === 'user' ? decision.reason : undefined }
+      authorize(call, readPlan, remember) {
+        const fromSubagent = call.thread !== options.root()
+        return authorizeTool(call, {
+          getPermissionMode: () => approval.getPermissionMode(),
+          getInteractionState: () => approval.getInteractionState(),
+          readPlan,
+          readFacts: (args) => readPiApprovalFacts(approval, call.tool, recordSchema.parse(args), { fromSubagent }),
+          ask: (request, modeAtAsk, review) =>
+            remember(async () => {
+              const reevaluate = async (): Promise<DispatchDecision | undefined> => {
+                const next = await review()
+                if (next.kind === 'ask') return undefined
+                if (next.kind === 'block') return { approved: false, reevaluated: true, reason: next.reason }
+                return {
+                  approved: true,
+                  reevaluated: true,
+                  ...(next.args !== undefined && { updatedInput: recordSchema.parse(next.args) })
+                }
+              }
+              const decision = await ask(
+                call,
+                call.tool,
+                recordSchema.parse(request.args ?? call.args),
+                call.signal,
+                request.details,
+                { modeAtAsk, reevaluate }
+              )
+              if (!decision) return { kind: 'unavailable' }
+              if (decision.reevaluated) return { kind: 'recheck' }
+              return decision.approved
+                ? { kind: 'granted', ...(decision.updatedInput && { args: recordSchema.parse(decision.updatedInput) }) }
+                : { kind: 'denied', feedback: decision.reasonSource === 'user' ? decision.reason : undefined }
+            })
+        })
       }
     },
     questions: {

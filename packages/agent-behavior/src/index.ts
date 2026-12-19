@@ -8,8 +8,7 @@ export type {
   ConversationFacts
 } from './core/facts'
 export { callKeyOf } from './core/facts'
-export { decideApproval } from './core/approval/approval'
-export type { CallRef, ApprovalHostFacts } from './core/hostFacts'
+export type { CallRef } from './core/hostFacts'
 export { needsReopen } from './core/driver/lifecycle'
 export { decodeEntry, encodeEntry } from './core/entryCodec'
 export type { ChildSpec, JobKind, JobSpec, SubagentView, GoalStatus, BehaviorEvent, Step } from './core/decisions'

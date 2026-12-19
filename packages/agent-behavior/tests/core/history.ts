@@ -122,7 +122,6 @@ export const SETTINGS: HostSettingsSnapshot = {
   goalDefaults: { maxGoalRounds: 20, maxGoalRoundsCeiling: 100, blockedAfter: 3 },
   autonomy: 'auto',
   permissionMode: 'default',
-  attendance: 'stream',
   maxBackground: 20,
   offloadThreshold: 20_000
 }

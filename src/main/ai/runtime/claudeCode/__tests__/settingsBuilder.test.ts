@@ -113,6 +113,7 @@ vi.mock('@data/services/AgentChannelService', () => ({
 vi.mock('@data/services/McpServerService', () => ({
   mcpServerService: {
     list: vi.fn(() => ({ items: [] })),
+    getById: mocks.findByIdOrName,
     findByIdOrName: mocks.findByIdOrName
   }
 }))
@@ -2748,6 +2749,66 @@ describe('buildClaudeCodeSessionSettings', () => {
 
     expect(settings.disallowedTools).toEqual(expect.arrayContaining(['Bash', 'Read']))
     // The injected cherry-tools/agent-memory servers are always pre-approved via the allowlist.
+  })
+
+  it('uses current MCP access for a warm hook, a pending card and the final grant', async () => {
+    const name = 'mcp__docs__lookup'
+    const agent = { ...mocks.getAgent(), mcps: ['docs'], configuration: { permission_mode: 'default' } }
+    mocks.getAgent.mockReturnValue(agent)
+    const actual = await vi.importActual<typeof AgentTools>('@main/ai/tools/adapters/claudeCode/agentTools')
+    mocks.createToolPolicySnapshot.mockImplementation(actual.createClaudeAgentToolPolicySnapshot)
+    const server = { id: 'docs', name: 'docs', isActive: true, disabledAutoApproveTools: [] as string[] }
+    mocks.findByIdOrName.mockReturnValue(server)
+    mocks.listMcpTools.mockReturnValue([{ id: name, name: 'lookup', serverId: 'docs' }])
+    const settings = await buildClaudeCodeSessionSettings(
+      {
+        id: 'live-mcp',
+        agentId: 'agent-1',
+        workspace: { type: 'user', path: '/workspace/project' }
+      } as never,
+      {} as never
+    )
+    settings.approvalEmitter!.emit = vi.fn()
+    const hook = () =>
+      Promise.all(
+        settings.hooks!.PreToolUse![0].hooks.map((run) =>
+          run(
+            {
+              hook_event_name: 'PreToolUse',
+              tool_name: name,
+              tool_input: {}
+            } as never,
+            'lookup',
+            {} as never
+          )
+        )
+      )
+    const run = () =>
+      settings.canUseTool!(
+        name,
+        {},
+        {
+          toolUseID: 'lookup',
+          requestId: 'lookup-request',
+          signal: new AbortController().signal,
+          matchedAskRule: undefined
+        }
+      )
+    await expect(run()).resolves.toMatchObject({ behavior: 'allow' })
+    server.disabledAutoApproveTools = ['lookup']
+    await expect(hook()).resolves.toContainEqual(
+      expect.objectContaining({ hookSpecificOutput: expect.objectContaining({ permissionDecision: 'ask' }) })
+    )
+    const pending = run()
+    await vi.waitFor(() => expect(mocks.approvalRegister).toHaveBeenCalled())
+    const card = mocks.approvalRegister.mock.lastCall![0]
+    expect(await card.reevaluate()).toBeUndefined()
+    server.isActive = false
+    card.resolve({ approved: true })
+    await expect(pending).resolves.toMatchObject({ behavior: 'deny' })
+    await expect(hook()).resolves.toContainEqual(
+      expect.objectContaining({ hookSpecificOutput: expect.objectContaining({ permissionDecision: 'deny' }) })
+    )
   })
 
   it('does not auto-approve disabled MCP tools', async () => {

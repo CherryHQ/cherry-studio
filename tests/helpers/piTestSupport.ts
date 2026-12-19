@@ -184,7 +184,6 @@ export function createTestBehavior(model: Pick<AgentRuntimeModel, 'provider' | '
         goalDefaults: { maxGoalRounds: 3, maxGoalRoundsCeiling: 50, blockedAfter: 3 },
         autonomy: 'auto',
         permissionMode: 'auto',
-        attendance: 'stream',
         maxBackground: 4,
         offloadThreshold: 20_000
       },

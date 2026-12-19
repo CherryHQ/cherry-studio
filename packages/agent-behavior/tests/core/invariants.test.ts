@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url'
 
 import { describe, expect, it } from 'vitest'
 
-import { answerVerdict, decideApproval, repeatBlock } from '../../src/core/approval/approval'
+import { answerVerdict, repeatBlock } from '../../src/core/approval/approval'
 import { offloadPlan } from '../../src/core/context/offload'
 import { recallText } from '../../src/core/context/recall'
 import { admitRound, decideAtIdle, decideRoundWithdrawn } from '../../src/core/driver/idle'
@@ -243,15 +243,6 @@ function lockCollections<T>(value: T): T {
 describe('purity (AC7)', () => {
   const live = { children: { a: { running: true, runUsage: [usage(1)] } } }
   const asked = [user(), assistant('x')]
-  const host = {
-    category: 'other' as const,
-    disabled: false,
-    autoApproved: false,
-    approvalRequired: false,
-    nonBypassable: false,
-    withinAllowedRoots: true,
-    destructive: false
-  }
   const question = {
     questions: [
       {
@@ -352,22 +343,13 @@ describe('purity (AC7)', () => {
   add('runStopping', [runEntry(run('a', { stoppedBy: 'model' }))], (h) => runStopping(h, 'a' as never, 1))
   add('interruptRoute', facts([runEntry(run('a'))], live), (f: ConversationFacts) => interruptRoute(f, 'a' as never))
   const repeated = callTo('read', { path: 'x' })
-  add('repeatBlock', { goalRound: true, plan: undefined, callWindow: [repeated, repeated, repeated] }, (f) =>
+  add('repeatBlock', { goalRound: true, callWindow: [repeated, repeated, repeated] }, (f) =>
     repeatBlock(
       { key: repeated.callKey, thread: 'parent' as never, tool: 'read', args: { path: 'x' }, nested: false },
       f
     )
   )
-  add('answerVerdict', { kind: 'granted' as const, args: { path: 'y' } }, (a) => answerVerdict(a, { path: 'x' }))
-  add('decideApproval', host, (h) =>
-    decideApproval(
-      { key: call('k'), thread: 'parent' as never, tool: 'x', args: {}, nested: false },
-      h,
-      'default',
-      'stream',
-      undefined
-    )
-  )
+  add('answerVerdict', { kind: 'granted' as const, args: { path: 'y' } }, answerVerdict)
   add('decideAskUser', question, (q) => decideAskUser({ kind: 'root' }, q))
   add('decideTodos', { todos: [{ content: 'a', status: 'pending' }] }, (t) => decideTodos(t))
   add('recallText', drive(4).history, (h) => recallText(h, { query: 'text' }))

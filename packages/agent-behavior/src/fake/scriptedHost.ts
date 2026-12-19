@@ -1,9 +1,6 @@
 import type { BehaviorEvent } from '../core/decisions'
-import type { ToolCallFact } from '../core/facts'
 import type {
   ApprovalAnswer,
-  ApprovalHostFacts,
-  CallRef,
   HostSettingsSnapshot,
   ModelFacts,
   QuestionAnswer,
@@ -17,10 +14,10 @@ export type ScriptedHostOptions = {
   readonly models?: readonly SubagentModelCandidate[]
   readonly supportsTools?: boolean
   readonly modelKeys?: Pick<ModelFacts, 'parentModelKey' | 'defaultChildModelKey'>
-  readonly approvalFacts?: (call: CallRef, tool: ToolCallFact) => ApprovalHostFacts
+  readonly approval?: (tool: string, planning: boolean) => 'ask' | 'allow' | { block: string }
 }
 export interface ScriptedHost extends HostPorts {
-  answerApproval(answer: ApprovalAnswer): void
+  answerApproval(answer: Exclude<ApprovalAnswer, { kind: 'recheck' }>): void
   answerQuestion(answer: QuestionAnswer): void
   giveVerdict(verdict: VerifierVerdict): void
   setSettings(patch: Partial<HostSettingsSnapshot>): void
@@ -33,15 +30,6 @@ export interface ScriptedHost extends HostPorts {
   readonly saved: readonly OutputFile[]
 }
 
-const DEFAULT_APPROVAL_FACTS: ApprovalHostFacts = {
-  category: 'other',
-  disabled: false,
-  autoApproved: false,
-  approvalRequired: false,
-  nonBypassable: false,
-  withinAllowedRoots: false,
-  destructive: false
-}
 const DEFAULT_MODEL_KEYS = { parentModelKey: 'scripted/parent-model', defaultChildModelKey: 'scripted/child-model' }
 
 /** Scripted answers, first in, first out; a request with none queued waits until one is given or its signal aborts. */
@@ -85,10 +73,15 @@ export function createScriptedHost(options: ScriptedHostOptions): ScriptedHost {
 
   return {
     approvals: {
-      facts: async (call, tool) => options.approvalFacts?.(call, tool) ?? DEFAULT_APPROVAL_FACTS,
-      ask: (_request, signal) => {
-        counts.approvals += 1
-        return approvalAnswers.take(signal)
+      async authorize(call, readPlan, remember) {
+        const decision = options.approval?.(call.tool, await readPlan()) ?? 'allow'
+        if (decision === 'allow') return { kind: 'granted' }
+        if (decision !== 'ask') return { kind: 'block', reason: decision.block }
+        const answer = await remember(() => {
+          counts.approvals += 1
+          return approvalAnswers.take(call.signal)
+        })
+        return answer.kind === 'recheck' ? { kind: 'unavailable' } : answer
       }
     },
     questions: {
@@ -121,7 +114,6 @@ export function createScriptedHost(options: ScriptedHostOptions): ScriptedHost {
       goalDefaults: () => settings.goalDefaults,
       autonomy: () => settings.autonomy,
       permissionMode: () => settings.permissionMode,
-      attendance: () => settings.attendance,
       maxBackground: () => settings.maxBackground,
       offloadThreshold: () => settings.offloadThreshold
     },

@@ -275,7 +275,6 @@ export type GateCall = {
   readonly nested: boolean
 }
 export type GateFacts = {
-  readonly plan: PlanState | undefined
   readonly goalRound: boolean
   /** [plan choice] In a goal round: that round's calls in call order, up to and including this one; otherwise empty (C16). */
   readonly callWindow: readonly ToolCallFact[]

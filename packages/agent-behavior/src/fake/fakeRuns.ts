@@ -1,6 +1,7 @@
 import type { ThreadId } from '@cherrystudio/agent-runtime'
 
 import type { ScriptedReply } from '../contract/harness'
+import { latestPlan } from '../core/approval/approval'
 import type { TurnInput } from '../core/decisions'
 import { callKeyOf, ENTRY_KINDS, type GateCall, type ToolCallFact, type ToolResultFact } from '../core/facts'
 import { INTERRUPTED_CALL_RESULT } from '../core/subagents/subagentText'
@@ -301,7 +302,11 @@ async function callTool(
     if (!intent) {
       loop.window.push(call)
       const asked = { ...gated, signal: loop.abort.signal }
-      const verdict: GateVerdict = (await epoch.gate?.before(asked, gateFacts(thread, loop.window), scope.ports)) ?? {}
+      const verdict: GateVerdict =
+        (await epoch.gate?.before(asked, gateFacts(thread, loop.window), {
+          memory: scope.ports.memory,
+          readPlan: async () => latestPlan((await scope.ports.ledger.read(thread.id)).history)?.active === true
+        })) ?? {}
       if (!host.alive(epoch)) return never()
       if (verdict.block !== undefined)
         return { isError: true, text: `Tool call blocked: ${verdict.block}`, blocked: verdict.block }
@@ -313,7 +318,7 @@ async function callTool(
     host.state.intents.set(key, { args: gated.args, replay: tool.replay })
     const result = await execute(tool, gated, loop.abort.signal, scope.ports)
     if (!host.alive(epoch)) return never()
-    return (await epoch.gate?.after(gated, result, scope.ports)) ?? result
+    return (await epoch.gate?.after(gated, result)) ?? result
   } finally {
     scope.close()
   }

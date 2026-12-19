@@ -94,7 +94,6 @@ it('closes a blocked shared-behavior child with an admitted steer without cancel
             goalDefaults: { maxGoalRounds: 5, maxGoalRoundsCeiling: 10, blockedAfter: 2 },
             autonomy: 'auto',
             permissionMode: 'bypassPermissions',
-            attendance: 'stream',
             maxBackground: 2,
             offloadThreshold: 4000
           }
@@ -193,7 +192,6 @@ it('completes native close, registry teardown, and commit observer end when beha
             goalDefaults: { maxGoalRounds: 5, maxGoalRoundsCeiling: 10, blockedAfter: 2 },
             autonomy: 'auto',
             permissionMode: 'bypassPermissions',
-            attendance: 'stream',
             maxBackground: 2,
             offloadThreshold: 4000
           }

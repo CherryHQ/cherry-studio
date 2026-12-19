@@ -19,7 +19,7 @@ export const harness: HarnessPorts = {
   lifecycle: { register }
 }
 export const host: HostPorts = {
-  approvals: { facts: unused, ask: unused },
+  approvals: { authorize: unused },
   questions: { ask: unused },
   models: { find: unused, current: unused },
   verifier: { verify: unused },
@@ -29,7 +29,6 @@ export const host: HostPorts = {
     goalDefaults: () => ({ maxGoalRounds: 1, maxGoalRoundsCeiling: 1, blockedAfter: 1 }),
     autonomy: () => 'auto',
     permissionMode: () => 'default',
-    attendance: () => 'unavailable',
     maxBackground: () => 0,
     offloadThreshold: () => 0
   }

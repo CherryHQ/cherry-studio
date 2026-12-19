@@ -2,11 +2,10 @@ import { expect, it } from 'vitest'
 
 import { callTool, holds, reply, toolBase, toolResults } from '../../../src/contract/fixtures'
 import { deniedReason, REPEATED_CALL } from '../../../src/core/approval/approval'
-import type { ConversationFacts, GoalStopCode, ToolCallFact } from '../../../src/core/facts'
+import type { ConversationFacts, GoalStopCode } from '../../../src/core/facts'
 import { currentGoal } from '../../../src/core/goal/goalHistory'
-import type { CallRef } from '../../../src/core/hostFacts'
 import type { HarnessPorts } from '../../../src/ports/harness'
-import { ALLOWED, markers, type World, world } from '../world'
+import { markers, type World, world } from '../world'
 import { describeScenario } from './scenario'
 
 const SETTINGS = { goalDefaults: { maxGoalRounds: 8, maxGoalRoundsCeiling: 50, blockedAfter: 3 } }
@@ -161,12 +160,11 @@ describeScenario({
 })
 
 // Fixture 6.
-const asking = (_call: CallRef, tool: ToolCallFact) =>
-  tool.name === 'danger' ? { ...ALLOWED, autoApproved: false, approvalRequired: true } : ALLOWED
+const asking = (tool: string) => (tool === 'danger' ? 'ask' : 'allow')
 describeScenario({
   name: 'a person denies a call while a goal runs',
   catches: 'a denial that does not stop the goal (D9)',
-  options: { settings: SETTINGS, extra: register, host: { approvalFacts: asking } },
+  options: { settings: SETTINGS, extra: register, host: { approval: asking } },
   async setup(w) {
     const thread = await w.fake.createThread()
     w.fake.script(thread, [callTool('danger', {}), reply('it was denied'), reply('never')])

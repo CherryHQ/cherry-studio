@@ -11,7 +11,6 @@ import type {
   GateFacts,
   HistoryEntry,
   LiveFacts,
-  PlanState,
   PolicyRecord,
   RunEndFacts,
   ToolCallFact,
@@ -277,11 +276,8 @@ export function buildFacts(state: FakeState, id: ThreadId): ConversationFacts {
 }
 
 export function gateFacts(thread: ThreadState, window: readonly ToolCallFact[]): GateFacts {
-  let plan: PlanState | undefined
-  for (const { entry } of thread.entries)
-    if (entry.kind === 'record' && entry.record.type === 'plan') plan = entry.record.value
   const goalRound = thread.active?.goalRound === true
-  return { plan, goalRound, callWindow: goalRound ? [...window] : [] }
+  return { goalRound, callWindow: goalRound ? [...window] : [] }
 }
 
 export type CommitContext = {

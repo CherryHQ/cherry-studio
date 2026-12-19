@@ -172,12 +172,12 @@ export const inboundCases: readonly ContractCase[] = [
     name: "the gate sees plan state and the goal round's call window",
     covers: ['toolGate.register'],
     async run(open) {
-      const facts: GateFacts[] = []
+      const facts: (GateFacts & { planning: boolean })[] = []
       const h = await open((p) => {
         p.tools.register(echoTool())
         p.toolGate.register(
-          passGate(async (_call, f) => {
-            facts.push(f)
+          passGate(async (_call, f, ports) => {
+            facts.push({ ...f, planning: await ports.readPlan() })
             return {}
           })
         )
@@ -221,10 +221,7 @@ export const inboundCases: readonly ContractCase[] = [
       await h.settle()
       await h.sendUser(t, 'human')
       await h.settle()
-      check(
-        facts[1]?.goalRound === true && facts[1].plan?.active === true,
-        'the gate must see the goal round and the plan state'
-      )
+      check(facts[1]?.goalRound === true && facts[1].planning, 'the gate must see the goal round and the plan state')
       same(
         facts[1]?.callWindow.map((c) => c.args),
         [{ n: 1 }, { n: 2 }],

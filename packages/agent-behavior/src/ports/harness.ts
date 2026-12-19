@@ -219,8 +219,8 @@ export interface Tools {
 }
 
 export type GateVerdict = { readonly block?: string; readonly args?: JsonValue }
-/** For handlers that run where the harness cannot commit, such as Durable's tool gate. */
-export type GatePorts = Pick<HarnessPorts, 'memory' | 'clock'>
+/** Read the current plan on each review, even when a call has been waiting for consent. */
+export type GatePorts = Pick<HarnessPorts, 'memory'> & { readPlan(): Promise<boolean> }
 export interface GateHandlers {
   /**
    * Block the call (the reason becomes its error result) or rewrite its arguments. `call.signal` aborts when the call's
@@ -231,13 +231,13 @@ export interface GateHandlers {
    * Replace the result, or keep it by returning `undefined`. `call` is the call `before` saw, `nested` included, with
    * the arguments it ran with.
    */
-  after(call: GateCall, result: ToolResultFact, ports: GatePorts): Promise<ToolResultFact | undefined>
+  after(call: GateCall, result: ToolResultFact): Promise<ToolResultFact | undefined>
 }
 /**
  * H9. Before a call runs, ask the rules whether to allow it or change its arguments; after it ran, whether to replace
  * its result.
  *
- * @harness durable `beforeTool` reads the plan and goal-round calls from the history fold. The tool task supplies
+ * @harness durable `beforeTool` reads goal-round calls and supplies a live plan reader from the history fold. The tool task supplies
  * the abort signal. `afterTool` applies any replacement result.
  * @harness fake Called by the run loop with facts computed from its log; the window is kept in memory; the signal is
  * the run's abort signal.

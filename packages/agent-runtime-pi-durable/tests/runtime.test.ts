@@ -957,7 +957,6 @@ it('resolves a fresh model registry for each request with shared behavior enable
       goalDefaults: { maxGoalRounds: 5, maxGoalRoundsCeiling: 10, blockedAfter: 2 },
       autonomy: 'auto',
       permissionMode: 'default',
-      attendance: 'stream',
       maxBackground: 2,
       offloadThreshold: 4000
     }

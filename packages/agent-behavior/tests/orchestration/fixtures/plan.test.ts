@@ -1,13 +1,11 @@
 import { expect } from 'vitest'
 
 import { callTool, reply } from '../../../src/contract/fixtures'
-import { PLAN_BLOCK } from '../../../src/core/approval/approval'
 import { ensureDriver } from '../../../src/core/driver/jobs'
-import type { ConversationFacts, ToolCallFact } from '../../../src/core/facts'
-import type { CallRef } from '../../../src/core/hostFacts'
+import type { ConversationFacts } from '../../../src/core/facts'
 import type { Key } from '../../../src/core/keys'
 import type { HarnessPorts } from '../../../src/ports/harness'
-import { ALLOWED, markers, type World } from '../world'
+import { markers, type World } from '../world'
 import { describeScenario } from './scenario'
 
 // Seed the stored plan directly to exercise the read-only gate.
@@ -27,8 +25,7 @@ const plan = (w: World, thread: ConversationFacts['thread'], active: boolean) =>
       result: null
     }))
   )
-const edits = (_call: CallRef, tool: ToolCallFact) =>
-  tool.name === 'write' ? { ...ALLOWED, category: 'edit' as const } : ALLOWED
+const PLAN_BLOCK = 'Read-only while planning'
 const register = (ports: HarnessPorts) =>
   ports.tools.register({
     name: 'write',
@@ -46,7 +43,7 @@ describeScenario({
   catches: 'an edit or a goal round while planning, or a goal left still after planning ends (D37, G-c)',
   options: {
     settings: { goalDefaults: { maxGoalRounds: 1, maxGoalRoundsCeiling: 50, blockedAfter: 3 } },
-    host: { approvalFacts: edits },
+    host: { approval: (tool, planning) => (planning && tool === 'write' ? { block: PLAN_BLOCK } : 'allow') },
     extra: register
   },
   async setup(w) {

@@ -3,7 +3,7 @@ import type { ThreadId } from '@cherrystudio/agent-runtime'
 import type { ScriptedReply } from '../../src/contract/harness'
 import type { JobKind } from '../../src/core/decisions'
 import type { ConversationFacts, HistoryEntry, MarkerFact, PolicyRecord } from '../../src/core/facts'
-import type { ApprovalHostFacts, HostSettingsSnapshot } from '../../src/core/hostFacts'
+import type { HostSettingsSnapshot } from '../../src/core/hostFacts'
 import { createFakeHarness, type FakeHarness } from '../../src/fake/fakeHarness'
 import { createScriptedHost, type ScriptedHost, type ScriptedHostOptions } from '../../src/fake/scriptedHost'
 import type { Entries } from '../../src/orchestration/entries'
@@ -15,21 +15,9 @@ export const SETTINGS: HostSettingsSnapshot = {
   goalDefaults: { maxGoalRounds: 8, maxGoalRoundsCeiling: 50, blockedAfter: 3 },
   autonomy: 'auto',
   permissionMode: 'default',
-  attendance: 'stream',
   maxBackground: 4,
   offloadThreshold: 20_000
 }
-/** Every call runs without asking unless a test says otherwise. */
-export const ALLOWED: ApprovalHostFacts = {
-  category: 'other',
-  disabled: false,
-  autoApproved: true,
-  approvalRequired: false,
-  nonBypassable: false,
-  withinAllowedRoots: true,
-  destructive: false
-}
-
 export type WorldOptions = {
   readonly settings?: Partial<HostSettingsSnapshot>
   readonly host?: Omit<ScriptedHostOptions, 'settings'>
@@ -76,7 +64,6 @@ const capCommits = (ports: HarnessPorts): HarnessPorts => ({
 export function world(options: WorldOptions = {}): World {
   const host = createScriptedHost({
     settings: { ...SETTINGS, ...options.settings },
-    approvalFacts: () => ALLOWED,
     ...options.host
   })
   let entries: Entries | undefined

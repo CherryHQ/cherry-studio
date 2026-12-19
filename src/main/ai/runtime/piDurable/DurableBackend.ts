@@ -524,8 +524,7 @@ export class DurableBackend {
     const global = () => this.roots.values().next().value!.behavior.host
     return {
       approvals: {
-        facts: (call, tool) => host(call.thread).approvals.facts(call, tool),
-        ask: (request, signal) => host(request.call.thread).approvals.ask(request, signal)
+        authorize: (call, readPlan, remember) => host(call.thread).approvals.authorize(call, readPlan, remember)
       },
       questions: { ask: (request, signal) => host(request.call.thread).questions.ask(request, signal) },
       models: {
@@ -537,7 +536,6 @@ export class DurableBackend {
       observation: { emit: (event) => host(event.thread).observation.emit(event) },
       settings: {
         permissionMode: (thread) => host(thread).settings.permissionMode(thread),
-        attendance: (thread) => host(thread).settings.attendance(thread),
         goalDefaults: () => global().settings.goalDefaults(),
         autonomy: () => global().settings.autonomy(),
         maxBackground: () => global().settings.maxBackground(),

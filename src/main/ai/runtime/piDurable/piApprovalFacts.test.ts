@@ -11,11 +11,12 @@ import { createFakeHarness, createScriptedHost } from '@cherrystudio/agent-behav
 import type { JsonValue, ThreadId } from '@cherrystudio/agent-runtime'
 import { checkCommand } from '@main/ai/toolApproval/commandPolicy'
 import { READONLY_EVENT_TURN_BLOCK_REASON } from '@main/ai/toolApproval/readonlyEventPolicy'
+import { MCP_MANUAL_APPROVAL_UNATTENDED_DENIAL } from '@main/ai/toolApproval/toolDecision'
 import { GEN_UI_SUBAGENT_DENIAL } from '@main/ai/tools/genUi'
 import type { AgentPermissionMode } from '@shared/data/api/schemas/agents'
 
 import type { AgentRuntimeEvent } from '../types'
-import { MCP_MANUAL_APPROVAL_UNATTENDED_DENIAL, type PiApprovalContext, readPiApprovalFacts } from './piApprovalFacts'
+import { type PiApprovalContext, readPiApprovalFacts } from './piApprovalFacts'
 import { createPiInteractionPorts } from './piBehaviorHost'
 
 const { toolApprovalRegistry } = await import('@main/ai/toolApproval/ToolApprovalRegistry')
@@ -71,7 +72,7 @@ function buildGate(
     getPermissionMode: () => AgentPermissionMode | undefined
     getInteractionState: PiApprovalContext['getInteractionState']
     isDisabled: (toolName: string) => boolean
-    getExternalMcpApproval: PiApprovalContext['getExternalMcpApproval']
+    getExternalMcpAccess: PiApprovalContext['getExternalMcpAccess']
     autoApprovedTools: ReadonlySet<string>
     approvalRequiredTools: ReadonlySet<string>
     nonBypassableApprovalTools: ReadonlySet<string>
@@ -105,7 +106,6 @@ function buildGate(
         goalDefaults: { maxGoalRounds: 1, maxGoalRoundsCeiling: 50, blockedAfter: 3 },
         autonomy: 'auto',
         permissionMode: context.getPermissionMode() ?? 'default',
-        attendance: context.getInteractionState().userResponse,
         maxBackground: 4,
         offloadThreshold: 20000
       }
@@ -137,7 +137,10 @@ function buildGate(
     root = await fake.createThread()
     return { fake, root, child: await fake.createThread() }
   })()
-  const handler = async (event: ToolEvent, ctx: { signal?: AbortSignal; child?: boolean }) => {
+  const handler = async (
+    event: ToolEvent,
+    ctx: { signal?: AbortSignal; child?: boolean; readPlan?: () => Promise<boolean> }
+  ) => {
     const { fake, ...threads } = await setup
     const thread = ctx.child ? threads.child : threads.root
     const key = callKeyOf(String(++sequence))
@@ -152,8 +155,8 @@ function buildGate(
           nested: Boolean(event.parentToolCallId),
           signal: ctx.signal ?? new AbortController().signal
         },
-        { goalRound: false, callWindow: [], plan: undefined },
-        ports
+        { goalRound: false, callWindow: [] },
+        { memory: ports.memory, readPlan: ctx.readPlan ?? (async () => false) }
       )
     )
     if (result.block) return { block: true, reason: result.block }
@@ -244,6 +247,39 @@ describe('desktop facts and approvals through the shared behavior gate', () => {
     })
     await expect(handler(toolEvent(tool, {}), extCtx)).resolves.toBeUndefined()
     expect(emitted).toHaveLength(0)
+  })
+
+  it.each([true, false])(
+    'rechecks the active plan (%s) on a nested mode change without a second card',
+    async (planning) => {
+      let mode: AgentPermissionMode = 'default'
+      let active = false
+      const { handler, emitted } = buildGate({ getPermissionMode: () => mode })
+      const pending = handler(
+        { ...toolEvent('external', {}), parentToolCallId: 'parent' },
+        { child: true, readPlan: async () => active }
+      )
+      await flush()
+      mode = 'acceptEdits'
+      expect(await toolApprovalRegistry.reevaluate('s1')).toBe(0)
+      active = planning
+      mode = 'bypassPermissions'
+      expect(await toolApprovalRegistry.reevaluate('s1')).toBe(1)
+      if (planning)
+        await expect(pending).resolves.toMatchObject({ block: true, reason: expect.stringContaining('Plan mode') })
+      else await expect(pending).resolves.toBeUndefined()
+      expect(emitted).toHaveLength(1)
+    }
+  )
+
+  it('rejects a late grant for a nested tool disabled while the card was open', async () => {
+    let disabled = false
+    const { handler, emitted } = buildGate({ isDisabled: () => disabled })
+    const pending = handler({ ...toolEvent('external', {}), parentToolCallId: 'parent' }, { child: true })
+    await vi.waitFor(() => expect(emitted).toHaveLength(1))
+    disabled = true
+    toolApprovalRegistry.dispatch(emitted[0].request.approvalId, { approved: true })
+    await expect(pending).resolves.toMatchObject({ block: true, reason: expect.stringContaining('disabled') })
   })
 
   it('rejects an approval whose root mode changed while waiting', async () => {
@@ -822,8 +858,12 @@ describe('desktop facts and approvals through the shared behavior gate', () => {
   describe('bridged MCP tools (namespaced names)', () => {
     const restricted = 'mcp__docs__restricted_tool'
     const allowed = 'mcp__docs__allowed_tool'
-    const getExternalMcpApproval: PiApprovalContext['getExternalMcpApproval'] = (name) =>
-      name === restricted ? 'prompt' : name === allowed ? 'auto' : undefined
+    const getExternalMcpAccess: PiApprovalContext['getExternalMcpAccess'] = (name) =>
+      name === restricted
+        ? { enabled: true, approval: 'prompt' }
+        : name === allowed
+          ? { enabled: true, approval: 'auto' }
+          : undefined
     const unattended = () => ({ currentTurn: 'headless', userResponse: 'unavailable' }) as const
 
     const authorized = () => ({ ...unattended(), autoApproveHeadlessTools: true })
@@ -847,7 +887,7 @@ describe('desktop facts and approvals through the shared behavior gate', () => {
         const { handler } = buildGate({
           getInteractionState: authorized,
           getPermissionMode: () => mode,
-          getExternalMcpApproval
+          getExternalMcpAccess
         })
         for (const name of ['bash', 'powershell', 'x', 'mcp__unknown__tool']) {
           await expect(handler(toolEvent(name, { command: 'echo ok' }), extCtx)).resolves.toMatchObject({ block: true })
@@ -861,7 +901,7 @@ describe('desktop facts and approvals through the shared behavior gate', () => {
         const { handler, emitted } = buildGate({
           getInteractionState: authorized,
           getPermissionMode: () => mode,
-          getExternalMcpApproval
+          getExternalMcpAccess
         })
         const event = toolEvent(restricted, {})
         for (const call of [event, { ...event, parentToolCallId: 'codemode-parent' }]) {
@@ -874,10 +914,23 @@ describe('desktop facts and approvals through the shared behavior gate', () => {
       }
     )
 
+    it('requires a headless grant before using automatic MCP access in default mode', async () => {
+      const { handler } = buildGate({ getInteractionState: unattended, getExternalMcpAccess })
+      await expect(handler(toolEvent(allowed, {}), extCtx)).resolves.toMatchObject({ block: true })
+    })
+
+    it('rejects replacement arguments on a managed MCP grant', async () => {
+      const { handler, emitted } = buildGate({ getExternalMcpAccess })
+      const pending = handler(toolEvent(restricted, { path: 'first' }), extCtx)
+      await flush()
+      toolApprovalRegistry.dispatch(emitted[0].request.approvalId, { approved: true, updatedInput: { path: 'second' } })
+      await expect(pending).resolves.toMatchObject({ block: true })
+    })
+
     it('denies tools without a live turn even if a stale grant is supplied', async () => {
       const { handler } = buildGate({
         getInteractionState: () => ({ ...authorized(), currentTurn: 'none' }),
-        getExternalMcpApproval
+        getExternalMcpAccess
       })
       await expect(handler(toolEvent(allowed, {}), extCtx)).resolves.toMatchObject({ block: true })
       await expect(handler(toolEvent('write', { path: 'inside.txt' }), extCtx)).resolves.toMatchObject({ block: true })
@@ -890,7 +943,7 @@ describe('desktop facts and approvals through the shared behavior gate', () => {
         buildGate({
           getInteractionState: authorized,
           getPermissionMode: () => mode,
-          getExternalMcpApproval,
+          getExternalMcpAccess,
           approvalRequiredTools: new Set([required, enforced]),
           nonBypassableApprovalTools: new Set([enforced]),
           isDisabled: (name) => name === allowed
@@ -908,7 +961,7 @@ describe('desktop facts and approvals through the shared behavior gate', () => {
     })
 
     it.each([true, false])('waits for MCP approval in auto mode (approved=%s)', async (approved) => {
-      const { handler, emitted } = buildGate({ getPermissionMode: () => 'auto', getExternalMcpApproval })
+      const { handler, emitted } = buildGate({ getPermissionMode: () => 'auto', getExternalMcpAccess })
       await expect(handler(toolEvent(allowed, {}), extCtx)).resolves.toBeUndefined()
       expect(emitted).toHaveLength(0)
 
@@ -928,7 +981,7 @@ describe('desktop facts and approvals through the shared behavior gate', () => {
       const { handler, emitted } = buildGate({
         getPermissionMode: () => 'auto',
         getInteractionState: unattended,
-        getExternalMcpApproval
+        getExternalMcpAccess
       })
       const result = await handler(toolEvent(restricted, {}), extCtx)
       expect(result).toEqual({ block: true, reason: MCP_MANUAL_APPROVAL_UNATTENDED_DENIAL })
@@ -947,13 +1000,11 @@ describe('desktop facts and approvals through the shared behavior gate', () => {
     ] as const)('allows manual-approval MCP tools in Full Access (%s)', async (_, getInteractionState) => {
       const { context, handler, emitted } = buildGate({
         getPermissionMode: () => 'bypassPermissions',
-        getExternalMcpApproval,
+        getExternalMcpAccess,
         ...(getInteractionState ? { getInteractionState } : {})
       })
       await expect(readPiApprovalFacts(context, restricted, {})).resolves.toMatchObject({
-        approvalRequired: true,
-        autoApproved: false,
-        nonBypassable: false
+        mcp: { enabled: true, approval: 'prompt' }
       })
       await expect(handler(toolEvent(restricted, {}), extCtx)).resolves.toBeUndefined()
       expect(emitted).toHaveLength(0)

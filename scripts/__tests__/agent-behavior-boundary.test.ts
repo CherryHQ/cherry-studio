@@ -37,6 +37,24 @@ const PACKAGE_BANS: readonly (readonly [string, string, string])[] = [
 ]
 
 describe('agent-behavior boundary guards', () => {
+  it.each(['runtime/claudeCode', 'tools/adapters/aiSdk', 'toolApproval', 'mcp'])(
+    'keeps %s independent of Pi behavior',
+    (path) => {
+      expect(
+        guardHits(`src/main/ai/${path}/probe.ts`, "export type { HostPorts } from '@cherrystudio/agent-behavior'")
+      ).toContain(IMPORTS)
+    }
+  )
+
+  it('allows the Pi host to implement the behavior contract', () => {
+    expect(
+      guardHits(
+        'src/main/ai/runtime/piDurable/probe.ts',
+        "import type { HostPorts } from '@cherrystudio/agent-behavior'\nexport type Host = HostPorts"
+      )
+    ).not.toContain(IMPORTS)
+  })
+
   // Catches a layer block that drops a package-level ban: each layer rewrites the import rule (flat config is last-wins).
   it.each(
     LAYERS.flatMap((layer) => PACKAGE_BANS.map(([name, code, rule]) => [`${name} in ${layer}`, layer, code, rule]))

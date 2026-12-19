@@ -1,11 +1,9 @@
-import type { JsonValue, ThreadId } from '@cherrystudio/agent-runtime'
+import type { ThreadId } from '@cherrystudio/agent-runtime'
 
 import type { BehaviorEvent } from '../core/decisions'
-import type { CallKey, ToolCallFact } from '../core/facts'
+import type { CallKey, GateCall } from '../core/facts'
 import type {
   ApprovalAnswer,
-  ApprovalHostFacts,
-  Attendance,
   Autonomy,
   CallRef,
   GoalDefaults,
@@ -18,30 +16,20 @@ import type {
 } from '../core/hostFacts'
 import type { ModelContext } from './harness'
 
-/** `presentation`: show the ask inline in the conversation's stream, or as a message (from `Settings.attendance`). */
-export type ApprovalRequest = {
-  readonly call: CallRef
-  readonly tool: ToolCallFact
-  readonly presentation: 'stream' | 'message'
-  readonly details?: JsonValue
-}
 /**
- * P1. Ask a person whether a call may run.
+ * P1. Authorize the original call against the current plan and host state.
  *
- * Decisions never read answers back from the host: a denied or unanswerable call reaches them only as its blocked
- * result in the thread's own history, and a parent never reads its children's calls.
- *
- * @harness durable `beforeTool` waits before the intent and reruns after a crash; `Memory` is `api.memo`, and the host
- * deduplicates a repeated ask by `CallRef`.
- * @harness fake Scripted answers; an ask with none queued stays pending; `Memory` is the fake's persistent memo table.
- * @keys `CallRef` (thread and call key) identifies a call to the host. The gate always records each answer through
- * `Memory.remember` under `cherry.approval:<callKey>`.
- * @waits `ask` waits for a person until answered or `signal` aborts.
+ * @harness durable The host owns policy and re-evaluation. Only the answer is stored in the native task memo.
+ * @harness fake Scripted outcomes can wait for an answer or return immediately.
+ * @keys The gate binds `remember` to `cherry.approval:<callKey>` for this call.
+ * @waits Pending authorization ends when the user responds or the call aborts.
  */
 export interface Approvals {
-  /** A child's call comes with the child's thread; answer it by the agent tool policy of its root conversation. */
-  facts(call: CallRef, tool: ToolCallFact): Promise<ApprovalHostFacts>
-  ask(request: ApprovalRequest, signal: AbortSignal): Promise<ApprovalAnswer>
+  authorize(
+    call: GateCall & { readonly signal: AbortSignal },
+    readPlan: () => Promise<boolean>,
+    remember: (ask: () => Promise<ApprovalAnswer>) => Promise<ApprovalAnswer>
+  ): Promise<Exclude<ApprovalAnswer, { kind: 'recheck' }> | { kind: 'block'; reason: string }>
 }
 
 export type QuestionRequest = { readonly call: CallRef; readonly questions: readonly QuestionItem[] }
@@ -124,12 +112,6 @@ export interface Observation {
 /**
  * P8. Settings read once per decision.
  *
- * The gate reads `permissionMode` and `attendance` with the thread of the conversation that made the call, a child's
- * included; answer a child's as its root conversation's (its permission mode and whether a person attends it).
- * `attendance` is `'unavailable'` only when nobody can respond. Approval-bound calls then block by default.
- * An explicit `allowUnattended` grant can lift routine approval only within auto-mode limits and never
- * for non-bypassable calls.
- *
  * @harness durable The host supplies settings on demand.
  * @harness fake A snapshot the test replaces.
  */
@@ -137,7 +119,6 @@ export interface Settings {
   goalDefaults(): GoalDefaults
   autonomy(): Autonomy
   permissionMode(thread: ThreadId): PermissionMode
-  attendance(thread: ThreadId): Attendance
   maxBackground(): number
   offloadThreshold(): number
 }

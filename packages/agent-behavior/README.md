@@ -1,7 +1,7 @@
 # Agent behavior
 
-Pi Durable installs this package to run goal rounds, subagents, tool gates and recovery. The desktop host
-also imports approval decisions directly. Tests run the harness contract against both an in-memory fake
+Pi Durable installs this package to run goal rounds, subagents, tool gates and recovery. Main owns approval decisions.
+Tests run the harness contract against both an in-memory fake
 and Pi Durable. The original [Agent Note](../../.agents/notes/proposed/architecture/2026-10-18-agent-behavior-package.md)
 records the design history. This README describes the current contract.
 
@@ -13,7 +13,7 @@ freeing background capacity and allowing the idle driver to continue. Successful
 
 ```text
 Cherry host -> Pi Durable -> agent-behavior -> agent-runtime (types only)
-Cherry host ---------------> agent-behavior (approval decisions)
+Cherry host <- Approvals.authorize <- agent-behavior
 ```
 
 Dependencies point one way. The package imports no adapter, Pi, Node, Electron, AI SDK, logger or host code, and from
@@ -48,14 +48,12 @@ A deep import such as `@cherrystudio/agent-behavior/core/facts` is a lint error 
 `workspace:*` and resolves it through its built `dist/`, so build it before the adapter's tests import it:
 `pnpm --filter @cherrystudio/agent-behavior build`.
 
-## Command approval facts
+## Tool authorization
 
-The desktop host checks shell input and supplies a `mandatoryBlock` for denials and a
-`commandPolicy` fact carrying the approval-card details and a `context` fingerprint. A block
-precedes mode shortcuts. After a grant, the gate reads current host facts and rejects the call
-when the block now applies or the context changed. Facts that name the `permissionMode` they were derived under
-are gathered again, before the decision and after a grant, if the mode changed meanwhile; a mode that keeps changing
-makes the call require approval. It does not save executable, command-prefix or shell-wide consent.
+The gate passes the original call, its abort signal, a live plan reader and an answer memo to
+`Approvals.authorize`. Main owns the [approval rules](../../docs/dev/references/ai/tool-approval.md).
+The gate records the answer under the call key. A denial becomes a blocked tool result in history.
+A replay can reuse an answer only after the host checks the call again.
 
 ## Ports
 
@@ -85,8 +83,7 @@ are named as a verb and an object and carry no harness noun (hook, commit, sessi
 
 The outbound ports (`ledger`, `turns`, `helpers`, `waits`, `memory`, `clock`) are bound per call. A tool call, a job
 run and a lifecycle callback each receive their own `BoundPorts`, and once that call returns its asynchronous methods
-reject, so hold no reference past it. The tool gate's handlers receive `GatePorts` instead, which is `memory` and
-`clock` only.
+reject, so hold no reference past it. The tool gate's `before` handler receives `GatePorts` with `memory` and `readPlan`.
 
 The other five ports (`jobs`, `tools`, `toolGate`, `requestMeter`, `lifecycle`) are inbound: each has
 only `register`, called at install (in the contract, by the `install` callback, at open and again after every
@@ -101,19 +98,18 @@ What a child's run is and how a steer joins one (H3), what `onOpen` may do on re
 
 ### Host ports (P1 to P8)
 
-The host (Cherry) implements these, and `createScriptedHost` does for tests. The three calls that wait for a person or
-a model (`Approvals.ask`, `Questions.ask`, `Verifier.verify`) take `(request, signal)` and
-wait until answered or the signal aborts. `Settings` and `Observation.emit` are synchronous.
+The host (Cherry) implements these, and `createScriptedHost` does for tests. `Approvals.authorize` uses `call.signal`.
+`Questions.ask` and `Verifier.verify` take `(request, signal)`. `Settings` and `Observation.emit` are synchronous.
 
 | #   | Port          | Methods                                                                                         | Intent                                                                                    |
 | --- | ------------- | ----------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------- |
-| P1  | `Approvals`   | `facts`, `ask`                                                                                  | Ask a person whether a call may run.                                                      |
+| P1  | `Approvals`   | `authorize`                                                                                  | Authorize a call against live host state.                                                      |
 | P2  | `Questions`   | `ask`                                                                                           | Ask a person questions (AskUserQuestion).                                                 |
 | P3  | `Models`      | `find`, `current`                                                                               | Find models by the name a person said; tell what a conversation's model is now (tool support, its key, the key a child gets by default). |
 | P4  | `Verifier`    | `verify`                                                                                        | Judge whether a goal is met.                                                              |
 | P5  | `OutputStore` | `save`                                                                                          | Store an oversized output and return a path the model's read tool can open.               |
 | P7  | `Observation` | `emit`                                                                                          | Tell the host what happened, for display only; results never reach a parent through here. |
-| P8  | `Settings`    | `goalDefaults`, `autonomy`, `permissionMode`, `attendance`, `maxBackground`, `offloadThreshold` | Read attendance at the gate and output thresholds when needed.                                                          |
+| P8  | `Settings`    | `goalDefaults`, `autonomy`, `permissionMode`, `maxBackground`, `offloadThreshold` | Read behavior settings and output thresholds when needed.                                                          |
 
 ## Keys
 
@@ -232,7 +228,7 @@ text and `isError: true`, unless that entry ended in an error or was aborted (H3
 `a message that starts a child run first answers the calls its last reply left open` and
 `an explicit child fork answers open calls as interrupted, not as still running`).
 
-The tool gate reads the same history through `GateFacts`. `plan` is the latest `plan` record in the history fold.
+The gate receives recent calls in `GateFacts`. `readPlan()` reads the latest committed plan flag on demand.
 `goalRound` says whether the run started from a `cherry.goal-round` input. Durable reads the run's
 first input and detects nested calls by their `parent`. The fake reads the starting input and makes no nested
 calls. Both gate handlers receive the same `GateCall.nested` flag and `after` receives the arguments that ran.
@@ -284,7 +280,7 @@ serve any call.
 | Registered on   | What runs                                                                                                                                                                                                                                                                                                                                                                                                                                  |
 | --------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `tools`         | The nine tools below.                                                                                                                                                                                                                                                                                                                                                                                                                      |
-| `toolGate`      | `before`: the repeated-call block (D8), then approvals and the plan gate (D34, D35, D37). A person is asked through `Approvals.ask` once per call, memoized under `cherry.approval:<callKey>`. `call.signal` aborts when the call's turn stops: the ask is withdrawn, nothing is memoized (a rerun asks again) and the call is blocked with the text of `ASK_WITHDRAWN`. `after`: offload (D31).                                           |
+| `toolGate`      | `before`: the repeated-call block (D8), then approvals and the plan gate (D34, D35, D37). The host authorizes the call through `Approvals.authorize` and memoizes any answer under `cherry.approval:<callKey>`. `call.signal` aborts when the call's turn stops: the ask is withdrawn, nothing is memoized (a rerun asks again) and the call is blocked with the text of `ASK_WITHDRAWN`. `after`: offload (D31).                                           |
 | `jobs`          | `idle-driver`: wait until idle, decide (D38), run the step; a goal round `Turns` took is admitted or withdrawn, and one withdrawn after it began gets a stop record and is stopped by the entry it began with (H2). A start `Turns` refused as `busy` goes back to waiting; a `started` or `queued` one waits with `Waits.untilDone` until its input has run; `done` ends the job. `subagent-report`: unless the run's end is already recorded, send it its input (stopping the run at once if a stop came first), await its end, record it. |
 | `requestMeter`  | Refuses a child's next model request once its run reached the request cap (D24); a root conversation has none.                                                                                                                                                                                                                                                                                                                             |
 | `lifecycle`     | `onOpen`: `decideOnOpen`, then the subagent views again on reopen. `onCompacted`: ensures the idle driver, which exits at once, leaving one `idle-driver-exit` record, when there is no status to write. |
@@ -352,19 +348,11 @@ ensures a new job when necessary; deduplicating the old live job must not lose t
 
 The host must also:
 
-- Identify a call by its `CallRef`. The `ToolCallFact` the gate passes carries the call key as its `callId`, because
-  the gate sees no provider call id. The package never asks how a person answered: the gate records the answer under
-  `cherry.approval:<callKey>` and a denial becomes the call's blocked result, so the host keeps no outcome for the rules.
-- Show an ask the way `ApprovalRequest.presentation` says, and compute `withinAllowedRoots` per permission mode and tool
-  category in `Approvals.facts`.
+- Keep the original thread, call key and nesting throughout authorization. Use the supplied `remember`
+  callback for a person's answer and read current restrictions before acting on it.
 - Answer `Models.current(thread)` with both keys non-empty and whether the conversation's model can call tools.
 - Keep `Settings` cheap to read: every decision reads each setting once.
-- Answer `Settings.attendance`, `Settings.permissionMode` and `Approvals.facts` for a child's thread as for its root
-  conversation: the gate asks with the thread of the conversation that made the call, a child's included, and a
-  child's calls follow the root conversation's interaction state, permission mode and agent tool policy. Return
-  `'unavailable'` only when nobody can respond. Calls requiring approval then block by default.
-  The host can set `ApprovalHostFacts.allowUnattended` for a specific call that passes the `auto` checks
-  and has no non-bypassable restriction.
+- Apply the root conversation's current interaction state, permission mode and tool restrictions to child calls.
 - Recompute the views with the exported `subagentViews` when a child's approval state changes (an ask starts or is
   answered): the package emits views only after its own steps, and no step of the parent sees that change.
 
@@ -498,7 +486,7 @@ To check that a flow survives a crash at any step, sweep the crash over every aw
 `createScriptedHost(options)` implements `HostPorts` for tests and is independent of the fake harness.
 `options.settings` (a `HostSettingsSnapshot`) is required; `models` (default none), `supportsTools` (default true) and
 `modelKeys` (default `scripted/parent-model` and `scripted/child-model`), which `Models.current` answers, and
-`approvalFacts` (default: category `other`, everything else off) are optional. Its controls:
+`approval` (defaults to allowing calls) are optional. Its controls:
 
 - `answerApproval`, `answerQuestion`, `giveVerdict`: queue an answer, first in, first out. A request with nothing
   queued stays pending until an answer is given or its signal aborts, which rejects it with the signal's reason. An

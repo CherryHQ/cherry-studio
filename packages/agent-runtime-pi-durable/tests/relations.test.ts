@@ -788,7 +788,6 @@ it('reads child creation evidence without scanning the child history after it', 
             goalDefaults: { maxGoalRounds: 5, maxGoalRoundsCeiling: 10, blockedAfter: 2 },
             autonomy: 'auto',
             permissionMode: 'default',
-            attendance: 'stream',
             maxBackground: 2,
             offloadThreshold: 4000
           }

@@ -201,13 +201,10 @@ describe('Pi approval identity', () => {
         emit: (event: AgentRuntimeEvent) => {
           if (event.type === 'tool-approval-request') requests.push({ sessionId, approvalId: event.request.approvalId })
         }
-      }).approvals.ask(
-        {
-          call,
-          tool: { callId: 'c1', callKey: call.key, name: 'Bash', args: { command: 'ls' } },
-          presentation: 'stream'
-        },
-        new AbortController().signal
+      }).approvals.authorize(
+        { ...call, tool: 'Bash', args: { command: 'ls' }, nested: false, signal: new AbortController().signal },
+        async () => false,
+        (ask) => ask()
       )
 
     const first = ask('s1')
@@ -248,13 +245,10 @@ describe('Pi approval identity', () => {
       }
     })
     const askOnce = async () => {
-      const answer = ports.approvals.ask(
-        {
-          call,
-          tool: { callId: 'c1', callKey: call.key, name: 'Bash', args: { command: 'ls' } },
-          presentation: 'stream'
-        },
-        new AbortController().signal
+      const answer = ports.approvals.authorize(
+        { ...call, tool: 'Bash', args: { command: 'ls' }, nested: false, signal: new AbortController().signal },
+        async () => false,
+        (ask) => ask()
       )
       await vi.waitFor(() => expect(toolApprovalRegistry.peek(ids.at(-1) ?? '')).toBeDefined())
       toolApprovalRegistry.dispatch(ids.at(-1)!, { approved: true })
