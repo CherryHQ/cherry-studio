@@ -283,6 +283,18 @@ export const CommandCodeModelsResponseSchema = z.object({
   )
 })
 
+// === Infer (OpenAI-compatible with route metadata under `relay`) ===
+
+export const InferModelsResponseSchema = z.object({
+  data: z.array(
+    z.looseObject({
+      id: z.string(),
+      owned_by: z.string().optional(),
+      relay: z.looseObject({ kind: z.string().optional() }).optional()
+    })
+  )
+})
+
 // === OVMS (OpenVINO Model Server) ===
 
 export const OVMSConfigResponseSchema = z.record(

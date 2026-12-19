@@ -3026,7 +3026,39 @@
         }
       },
       "name": "Command Code"
+    },
+    {
+      "availableInEditions": ["global"],
+      "defaultChatEndpoint": "openai-chat-completions",
+      "description": "Infer - AI model provider",
+      "endpointConfigs": {
+        "anthropic-messages": {
+          "adapterFamily": "anthropic",
+          "baseUrl": "https://infer.flow7.org/v1"
+        },
+        "openai-chat-completions": {
+          "adapterFamily": "openai-compatible",
+          "baseUrl": "https://infer.flow7.org/v1",
+          "modelsApiUrls": {
+            "default": "https://infer.flow7.org/v1/models"
+          }
+        },
+        "openai-responses": {
+          "adapterFamily": "openai",
+          "baseUrl": "https://infer.flow7.org/v1"
+        }
+      },
+      "id": "infer",
+      "metadata": {
+        "website": {
+          "apiKey": "https://infer.flow7.org/app#keys",
+          "docs": "https://infer.flow7.org/docs",
+          "models": "https://infer.flow7.org/models",
+          "official": "https://infer.flow7.org"
+        }
+      },
+      "name": "Infer"
     }
   ],
-  "version": "4a5c189a267b8c77"
+  "version": "40a4beaf6be5e114"
 }
