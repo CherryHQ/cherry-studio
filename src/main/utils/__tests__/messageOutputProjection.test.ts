@@ -3,11 +3,13 @@ import type { UIMessageChunk } from 'ai'
 import { describe, expect, it } from 'vitest'
 
 import { MessageProjection } from '@main/ai/messages/MessageProjection'
+import { projectStreamMessageForRenderer } from '@main/ai/streamManager/rendererPayload'
 import { applyMessageProjectionUpdate, type TopicProjectionState } from '@shared/ai/messageProjection'
-import { isDeferredToolOutput } from '@shared/ai/transport'
+import { isDeferredToolOutput, isDeferredToolResultRef } from '@shared/ai/transport'
 import type { CherryMessagePart } from '@shared/data/types/message'
 
 import {
+  computePersistedToolPartDigest,
   DEFER_TOOL_OUTPUT_BYTES,
   projectAgentNonTextPart,
   projectMessagePartsForRenderer,
@@ -555,7 +557,17 @@ describe('deferred plan outcomes', () => {
     const parts = [first, second]
     const ref = { topicId: 'topic', messageId: MESSAGE_ID, toolCallId: TOOL_CALL_ID }
     const path = 'resultProviderMetadata.cherry.projectedToolMediaRef'
-    expect(projectMessagePartsForRenderer(parts, 'topic', MESSAGE_ID)[1]).toHaveProperty(path, { ...ref, partIndex: 1 })
+    expect(projectMessagePartsForRenderer(parts, 'topic', MESSAGE_ID)[1]).toHaveProperty(path, {
+      ...ref,
+      partIndex: 1,
+      partDigest: expect.stringMatching(/^[a-f0-9]{32}$/)
+    })
+    expect(
+      projectMessagePartsForRenderer(parts, 'topic', MESSAGE_ID, undefined, { bindChatSlots: false })[1]
+    ).toHaveProperty(path, ref)
+    expect(isDeferredToolResultRef({ ...ref, partIndex: 1 })).toBe(false)
+    expect(isDeferredToolResultRef({ ...ref, partDigest: 'digest' })).toBe(false)
+    expect(isDeferredToolResultRef({ ...ref, partIndex: 1, partDigest: '' })).toBe(false)
     expect(projectMessagePartsForRenderer(parts, TOPIC_ID, MESSAGE_ID, ['one', 'two'])[1]).toHaveProperty(path, {
       ...ref,
       topicId: TOPIC_ID,
@@ -563,12 +575,34 @@ describe('deferred plan outcomes', () => {
     })
   })
 
-  it('rebinds stale deferred references even at Chat index zero', () => {
+  it('leaves live Chat results addressable after persistence trims their output', () => {
+    const part = { ...base, toolName: 'mcp_shot', output: large }
+    const message = projectStreamMessageForRenderer('topic', { id: MESSAGE_ID, role: 'assistant', parts: [part] })
+    expect(message.parts[0]).toHaveProperty('output.$deferredToolResult', {
+      topicId: 'topic',
+      messageId: MESSAGE_ID,
+      toolCallId: TOOL_CALL_ID
+    })
+  })
+
+  it('binds nested inputs independently of JSON object key order', () => {
+    const part = { ...base, toolName: 'mcp_shot', input: { args: [{ x: 1, y: 2 }] }, output: large }
+    const digest = computePersistedToolPartDigest(part)
+    expect(digest).toBeDefined()
+    expect(computePersistedToolPartDigest({ ...part, input: { args: [{ y: 2, x: 1 }] } })).toBe(digest)
+    expect(computePersistedToolPartDigest({ ...part, input: { args: [{ y: 2, x: 3 }] } })).not.toBe(digest)
+  })
+
+  it.each([0, 1])('rebinds stale deferred references from Chat index %i to zero', (partIndex) => {
     const ref = { topicId: 'topic', messageId: MESSAGE_ID, toolCallId: TOOL_CALL_ID }
-    const part = { ...base, toolName: 'mcp_shot', output: { $deferredToolResult: { ...ref, partIndex: 1 } } }
+    const part = {
+      ...base,
+      toolName: 'mcp_shot',
+      output: { $deferredToolResult: { ...ref, partIndex, partDigest: 'stale' } }
+    }
     expect(projectMessagePartsForRenderer([part], 'topic', MESSAGE_ID)[0]).toHaveProperty(
       'output.$deferredToolResult',
-      { ...ref, partIndex: 0 }
+      { ...ref, partIndex: 0, partDigest: computePersistedToolPartDigest(part) }
     )
   })
 

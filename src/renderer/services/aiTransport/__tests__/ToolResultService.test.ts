@@ -34,12 +34,23 @@ describe('ToolResultService', () => {
   it('caches duplicate Chat calls independently by slot', async () => {
     bridge((request) => ready(request.partIndex === 1 ? 'B' : 'A'))
     const service = new ToolResultService()
-    const one = { ...ref, partIndex: 0 }
-    const two = { ...ref, partIndex: 1 }
+    const one = { ...ref, partIndex: 0, partDigest: 'same' }
+    const two = { ...ref, partIndex: 1, partDigest: 'same' }
     await service.read(one)
     await service.read(two)
     expect(service.getSnapshot(one)).toEqual(ready('A'))
     expect(service.getSnapshot(two)).toEqual(ready('B'))
+  })
+
+  it('keeps results for different occupants of the same Chat slot separate', async () => {
+    bridge((request) => ready(request.partDigest === 'digest-A' ? 'A' : 'B'))
+    const service = new ToolResultService()
+    const first = { ...ref, partIndex: 1, partDigest: 'digest-A' }
+    const second = { ...first, partDigest: 'digest-B' }
+    await service.read(first)
+    await service.read(second)
+    expect(service.getSnapshot(first)).toEqual(ready('A'))
+    expect(service.getSnapshot(second)).toEqual(ready('B'))
   })
 
   it('publishes replacement B when the same identity receives a late response for A', async () => {

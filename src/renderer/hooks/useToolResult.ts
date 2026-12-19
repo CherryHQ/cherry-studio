@@ -15,6 +15,7 @@ export function useToolResult(
   const toolCallId = ref?.toolCallId
   const partId = ref?.partId
   const partIndex = ref?.partIndex
+  const partDigest = ref?.partDigest
   const readPurpose = typeof purpose === 'string' ? purpose : purpose.purpose
   const cursor = typeof purpose === 'object' && purpose.purpose === 'text-range' ? purpose.cursor : undefined
   const selection = useMemo(() => {
@@ -22,10 +23,17 @@ export function useToolResult(
     const options: AiToolResultReadOptions =
       readPurpose === 'text-range' ? { purpose: readPurpose, cursor } : { purpose: readPurpose }
     return {
-      ref: { topicId, messageId, toolCallId, ...(partId && { partId }), ...(partIndex !== undefined && { partIndex }) },
+      ref: {
+        topicId,
+        messageId,
+        toolCallId,
+        ...(partId && { partId }),
+        ...(partIndex !== undefined && { partIndex }),
+        ...(partDigest && { partDigest })
+      },
       options
     }
-  }, [topicId, messageId, toolCallId, partId, partIndex, readPurpose, cursor])
+  }, [topicId, messageId, toolCallId, partId, partIndex, partDigest, readPurpose, cursor])
   const [result, setResult] = useState<{ selection: typeof selection; state: ToolResultSnapshot; generation: number }>({
     selection,
     state: selection ? toolResultService.getSnapshot(selection.ref, selection.options) : IDLE,

@@ -2113,7 +2113,13 @@ describe('MessageService', () => {
         input: {},
         output: 'preview'
       } as const
-      const projectedToolMediaRef = { topicId, messageId: message.id, toolCallId: 'call', partIndex: 0 }
+      const projectedToolMediaRef = {
+        topicId,
+        messageId: message.id,
+        toolCallId: 'call',
+        partIndex: 0,
+        partDigest: 'digest'
+      }
       const parts: MessageData['parts'] = [
         { ...part, resultProviderMetadata: { cherry: { projectedToolMediaRef, keep: true } } },
         { ...part, resultProviderMetadata: { cherry: { projectedToolMediaRef } } },

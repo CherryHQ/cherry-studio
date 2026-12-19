@@ -13,6 +13,7 @@ export interface DeferredToolResultRef {
   partId?: string
   /** Slot in a persisted Chat message's parts array when no stable part ID exists. */
   partIndex?: number
+  partDigest?: string
 }
 
 /** Head/tail preview carried alongside a deferred reference so the renderer
@@ -47,6 +48,8 @@ export function isDeferredToolResultRef(ref: unknown): ref is DeferredToolResult
     typeof ref.toolCallId === 'string' &&
     !!ref.toolCallId &&
     (ref.partId === undefined || (typeof ref.partId === 'string' && !!ref.partId)) &&
+    (ref.partIndex === undefined) === (ref.partDigest === undefined) &&
+    (ref.partDigest === undefined || (typeof ref.partDigest === 'string' && !!ref.partDigest)) &&
     (ref.partIndex === undefined ||
       (typeof ref.partIndex === 'number' && Number.isInteger(ref.partIndex) && ref.partIndex >= 0))
   )

@@ -1,5 +1,5 @@
 import { APICallError, RetryError } from 'ai'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { assert, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { generateImage as aiCoreGenerateImage } from '@cherrystudio/ai-core'
 import { AgentSessionForkSourceError } from '@data/services/AgentSessionForkService'
@@ -7,10 +7,16 @@ import { temporaryChatService } from '@data/services/TemporaryChatService'
 import { AgentSessionArchiveBusyError } from '@main/ai/agents/AgentLifecycleService'
 import { AgentSessionForkError } from '@main/ai/runtime/fork/checkpoint'
 import { AiStreamAdmissionError } from '@main/ai/streamManager'
-import { aiStreamAdmissionReasons } from '@shared/ai/transport'
+import {
+  computePersistedToolPartDigest,
+  projectMessagePartsForRenderer,
+  stripProjectedToolMediaRefsFromParts
+} from '@main/utils/messageOutputProjection'
+import { readProjectedToolMediaRef, aiStreamAdmissionReasons } from '@shared/ai/transport'
 import { DataApiErrorFactory } from '@shared/data/api/errors'
 import { aiErrorCodes, aiErrorDetail } from '@shared/ipc/errors/ai'
 import { IpcError, type SerializedIpcError } from '@shared/ipc/errors/IpcError'
+import { aiRequestSchemas } from '@shared/ipc/schemas/ai'
 
 const {
   appGetMock,
@@ -88,10 +94,10 @@ const aiStreamManager = {
 
 /** A settled tool part as the persistence layer actually stores it. */
 const toolPart = (toolCallId: string, output: unknown) => ({
-  type: 'dynamic-tool',
+  type: 'dynamic-tool' as const,
   toolName: 'Read',
   toolCallId,
-  state: 'output-available',
+  state: 'output-available' as const,
   input: {},
   output
 })
@@ -789,6 +795,71 @@ describe('aiHandlers — streaming', () => {
     }
   }
 
+  it('rejects a stale Chat slot after dropping step-start shifts a duplicate call into it', async () => {
+    const image = { type: 'image_ref', fileEntryId: 'fe-img', mimeType: 'image/png', bytes: 68 }
+    const a = { ...toolPart('call-1', { content: [{ type: 'text', text: 'A' }, image] }), input: { id: 'A' } }
+    const b = { ...toolPart('call-1', { content: [{ type: 'text', text: 'B-only' }] }), input: { id: 'B' } }
+    const projected = projectMessagePartsForRenderer(
+      [{ type: 'step-start' }, a, b, { type: 'text', text: 'original' }],
+      'topic-42',
+      'msg-1'
+    )
+    const row = projected[1]
+    assert(row.type === 'dynamic-tool' && row.state === 'output-available')
+    const ref = readProjectedToolMediaRef(row.resultProviderMetadata)
+    assert(ref?.partIndex === 1)
+    const parts = stripProjectedToolMediaRefsFromParts([row, b, { type: 'text', text: 'edited' }])
+    aiStreamManager.getDeferredToolOutput.mockReturnValue({ found: false })
+    messageService.getById.mockReturnValue({ topicId: ref.topicId, data: { parts } })
+    await expect(aiHandlers['ai.tool.get_result']({ ...ref, purpose: 'full' }, { senderId: null })).resolves.toEqual({
+      status: 'unavailable'
+    })
+  })
+
+  it.each([false, true])(
+    'rejects a replacement with the same call ID and input but a different output (live hit %s)',
+    async (liveHit) => {
+      const old = toolPart('call-1', 'A')
+      const ref = {
+        topicId: 'topic-42',
+        messageId: 'msg-1',
+        toolCallId: old.toolCallId,
+        partIndex: 0,
+        partDigest: computePersistedToolPartDigest(old),
+        purpose: 'full'
+      } as const
+      aiStreamManager.getDeferredToolOutput.mockReturnValue(
+        liveHit ? { found: true, output: 'live-B' } : { found: false }
+      )
+      messageService.getById.mockReturnValue({ topicId: ref.topicId, data: { parts: [{ ...old, output: 'B' }] } })
+      await expect(
+        aiHandlers['ai.tool.get_result'](aiRequestSchemas['ai.tool.get_result'].input.parse(ref), { senderId: null })
+      ).resolves.toEqual({ status: 'unavailable' })
+    }
+  )
+
+  it.each([{ partIndex: 0 }, { partDigest: 'digest' }, { partIndex: 0, partDigest: '' }])(
+    'rejects incomplete Chat slot identity %j',
+    async (slot) => {
+      const request = {
+        topicId: 'topic-42',
+        messageId: 'msg-1',
+        toolCallId: 'call-1',
+        purpose: 'full',
+        ...slot
+      } as const
+      expect(aiRequestSchemas['ai.tool.get_result'].input.safeParse(request).success).toBe(false)
+      aiStreamManager.getDeferredToolOutput.mockReturnValue({ found: false })
+      messageService.getById.mockReturnValue({
+        topicId: request.topicId,
+        data: { parts: [toolPart('call-1', 'wrong')] }
+      })
+      await expect(aiHandlers['ai.tool.get_result'](request, { senderId: null })).resolves.toEqual({
+        status: 'unavailable'
+      })
+    }
+  )
+
   it('hydrates only the requested Chat slot when call IDs repeat', async () => {
     const data = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC'
     const bytes = Buffer.from(data, 'base64')
@@ -806,7 +877,8 @@ describe('aiHandlers — streaming', () => {
       messageId: 'assistant-1',
       toolCallId: 'call-1',
       purpose: 'full',
-      partIndex: 1
+      partIndex: 1,
+      partDigest: computePersistedToolPartDigest(parts[1])
     } as const
     await expect(aiHandlers['ai.tool.get_result'](request, { senderId: null })).resolves.toEqual({
       status: 'ready',
@@ -825,8 +897,10 @@ describe('aiHandlers — streaming', () => {
     ]
     aiStreamManager.getDeferredToolOutput.mockReturnValue({ found: false })
     messageService.getById.mockReturnValue({ topicId: ref.topicId, data: { parts } })
+    const partDigest = computePersistedToolPartDigest(toolPart('call-1', { $deferredToolResult: ref }))
+    assert(partDigest)
     await expect(
-      aiHandlers['ai.tool.get_result']({ ...ref, partIndex, purpose: 'full' }, { senderId: null })
+      aiHandlers['ai.tool.get_result']({ ...ref, partIndex, partDigest, purpose: 'full' }, { senderId: null })
     ).resolves.toEqual({ status: 'unavailable' })
   })
 

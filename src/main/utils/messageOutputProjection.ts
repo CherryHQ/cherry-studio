@@ -3,6 +3,8 @@
  * Full oversized values remain addressable through `ai.tool.get_result`.
  */
 
+import { createHash } from 'node:crypto'
+
 import type { ProviderMetadata, UIMessageChunk } from 'ai'
 import { isToolUIPart } from 'ai'
 
@@ -258,26 +260,49 @@ function withCitationSkeleton(deferred: DeferredToolOutput, output: unknown): De
   return best ?? deferred
 }
 
+export function computePersistedToolPartDigest(part: CherryMessagePart): string | undefined {
+  if (!isToolUIPart(part) || part.state !== 'output-available') return undefined
+  try {
+    const toolName = part.type === 'dynamic-tool' ? part.toolName : null
+    const fields = [part.type, toolName, part.toolCallId, part.state, part.input ?? null, part.output ?? null]
+    const serialized = JSON.stringify(fields, (_, value: unknown) =>
+      isPlainRecord(value)
+        ? Object.fromEntries(
+            Object.keys(value)
+              .sort()
+              .map((key) => [key, value[key]])
+          )
+        : value
+    )
+    return createHash('sha256').update(serialized).digest('hex').slice(0, 32)
+  } catch {
+    return undefined
+  }
+}
+
 function projectToolOutputForRenderer(
   output: unknown,
   ref: DeferredToolResultRef,
-  acceptedSerialized?: string
+  acceptedSerialized?: string,
+  getDeferredRef: () => DeferredToolResultRef = () => ref
 ): unknown {
   if (isDeferredToolOutput(output)) {
+    const bound = getDeferredRef()
     const stored = output.$deferredToolResult
-    return (ref.partId || ref.partIndex !== undefined) &&
-      (stored.topicId !== ref.topicId ||
-        stored.messageId !== ref.messageId ||
-        stored.partIndex !== ref.partIndex ||
-        stored.partId !== ref.partId ||
-        stored.toolCallId !== ref.toolCallId)
-      ? { ...output, $deferredToolResult: ref }
+    return (bound.partId || bound.partIndex !== undefined) &&
+      (stored.topicId !== bound.topicId ||
+        stored.messageId !== bound.messageId ||
+        stored.partIndex !== bound.partIndex ||
+        stored.partDigest !== bound.partDigest ||
+        stored.partId !== bound.partId ||
+        stored.toolCallId !== bound.toolCallId)
+      ? { ...output, $deferredToolResult: bound }
       : output
   }
   if (isPersistedToolOutput(output)) {
     const persisted = output.$persistedToolOutput
     const deferred = {
-      $deferredToolResult: ref,
+      $deferredToolResult: getDeferredRef(),
       ...(hasMcpAppResult(output) && { hasMcpApp: true }),
       excerpt: envelopeDisplayExcerpt(persisted)
     } satisfies DeferredToolOutput
@@ -291,7 +316,10 @@ function projectToolOutputForRenderer(
   if (!oversized) {
     return hasPersistedToolMediaRef(output) ? projectToolResultMediaForRenderer(output, ref) : output
   }
-  return withCitationSkeleton({ $deferredToolResult: ref, ...(hasMcpAppResult(output) && { hasMcpApp: true }) }, output)
+  return withCitationSkeleton(
+    { $deferredToolResult: getDeferredRef(), ...(hasMcpAppResult(output) && { hasMcpApp: true }) },
+    output
+  )
 }
 
 export function isAgentToolResult(part: CherryMessagePart): part is ToolResult {
@@ -364,7 +392,8 @@ export function stripProjectedToolMediaRefsFromParts(parts: CherryMessagePart[])
 function projectResult<T extends Extract<CherryMessagePart, { state: 'output-error' | 'output-available' }>>(
   part: T,
   ref: DeferredToolResultRef,
-  serialized?: string
+  serialized?: string,
+  partIndex?: number
 ): T {
   const callMeta = stripCanonicalOutputFromMeta(part.callProviderMetadata)
   const resultMeta = stripProjectedToolMediaRefFromMeta(stripCanonicalOutputFromMeta(part.resultProviderMetadata))
@@ -377,7 +406,13 @@ function projectResult<T extends Extract<CherryMessagePart, { state: 'output-err
     : undefined
 
   if (part.state === 'output-available') {
-    const output = projectToolOutputForRenderer(part.output, ref, serialized)
+    // Only deferred outputs and projected media need a persisted slot identity.
+    const resultRef = (): DeferredToolResultRef => {
+      if (ref.partId || partIndex === undefined) return ref
+      const partDigest = computePersistedToolPartDigest(part)
+      return partDigest ? { ...ref, partIndex, partDigest } : ref
+    }
+    const output = projectToolOutputForRenderer(part.output, ref, serialized, resultRef)
     const archiveMeta =
       resultMeta &&
       ref.topicId.startsWith('agent-session:') &&
@@ -397,7 +432,10 @@ function projectResult<T extends Extract<CherryMessagePart, { state: 'output-err
       ...metaPatch,
       ...(archiveMeta && { resultProviderMetadata: undefined }),
       ...(projectedMedia && {
-        resultProviderMetadata: { ...resultMeta, cherry: { ...resultMeta?.cherry, projectedToolMediaRef: { ...ref } } }
+        resultProviderMetadata: {
+          ...resultMeta,
+          cherry: { ...resultMeta?.cherry, projectedToolMediaRef: { ...resultRef() } }
+        }
       }),
       ...(nextOutput !== part.output && { output: nextOutput })
     }
@@ -424,6 +462,7 @@ function projectResult<T extends Extract<CherryMessagePart, { state: 'output-err
     body.$deferredToolResult.messageId === ref.messageId &&
     body.$deferredToolResult.topicId === ref.topicId &&
     body.$deferredToolResult.partIndex === ref.partIndex &&
+    body.$deferredToolResult.partDigest === ref.partDigest &&
     body.$deferredToolResult.partId === ref.partId &&
     body.$deferredToolResult.toolCallId === ref.toolCallId
   )
@@ -455,9 +494,10 @@ export function projectMessagePartForRenderer(
       topicId,
       messageId,
       toolCallId: part.toolCallId,
-      ...(partId ? { partId } : partIndex !== undefined ? { partIndex } : {})
+      ...(partId && { partId })
     },
-    acceptedSerialized
+    acceptedSerialized,
+    partIndex
   )
 }
 
@@ -466,12 +506,14 @@ export function projectMessagePartsForRenderer(
   parts: CherryMessagePart[],
   topicId: string,
   messageId: string,
-  partIds?: readonly string[]
+  partIds?: readonly string[],
+  options?: { bindChatSlots?: boolean }
 ): CherryMessagePart[] {
   let projected: CherryMessagePart[] | undefined
   for (let index = 0; index < parts.length; index += 1) {
     const partId = partIds?.[index]
-    const partIndex = !partId && !topicId.startsWith('agent-session:') ? index : undefined
+    const partIndex =
+      (options?.bindChatSlots ?? true) && !partId && !topicId.startsWith('agent-session:') ? index : undefined
     const part = projectMessagePartForRenderer(parts[index], topicId, messageId, undefined, partId, partIndex)
     if (part === parts[index]) continue
     projected ??= [...parts]

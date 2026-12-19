@@ -47,7 +47,11 @@ Quick Assistant keeps submitted inputs in its temporary conversation. Home and A
 
 ## Tool result reads
 
-A deferred result is addressed by `{ topicId, messageId, toolCallId }`. The reference identifies the latest value; it carries no content revision and cannot retrieve an older result. `ai.tool.get_result` requires an explicit `purpose`:
+Every tool result reference includes `{ topicId, messageId, toolCallId }`. Live Chat uses these fields alone. Legacy persisted Chat reads without a slot scan the message in order for the first completed output with that call ID. Agent sessions can also supply a stable `partId`.
+
+Persisted Chat projections can include `{ partIndex, partDigest }` together. These reads go directly to the stored message. The index selects one part and the digest binds its tool identity, state, input and output. If the slot moves, disappears or no longer matches, the read returns `unavailable` without scanning other calls. Copy then uses the selected row's own inline media preview when available. References cannot retrieve historical results.
+
+Each `ai.tool.get_result` request specifies a `purpose`.
 
 | Purpose | Ready response | Limit |
 |---|---|---|
@@ -59,7 +63,7 @@ A deferred result is addressed by `{ topicId, messageId, toolCallId }`. The refe
 
 Ordinary deferred cards fetch details when opened. Generic readers page serialized text and load bounded media previews; specialized cards use bounded previews. Legacy entity ranges retain the skeleton and inline values, followed by blob bodies labeled with their field paths. Copy and export request `full` explicitly, including meta-tool cards that display bounded previews. A replacement invalidates the current reader and restarts pagination from byte zero; cursors do not pin historical values.
 
-Each renderer shares a latest-value LRU bounded to 16 MiB of serialized UTF-8 responses. It deduplicates active reads and fences obsolete completions locally, without an immutable SWR cache or content-version keys. A full response larger than that budget reaches its explicit mounted consumer but is not retained in the shared cache. Closing the last conversation observer releases that topic's cached and in-flight ownership while preserving other observers. Projection replacement, reattachment and relevant persisted-message changes invalidate retained details; ordered delivery is described in [Execution Overlay](./execution-overlay.md).
+Each renderer shares a latest-value LRU bounded to 16 MiB of serialized UTF-8 responses. Cache keys distinguish topics, read purposes and range cursors. Within a topic they use the Agent part ID when present, otherwise the message and call IDs plus both Chat slot fields when supplied. The cache deduplicates active reads and fences obsolete completions locally. A full response larger than that budget reaches its explicit mounted consumer but is not retained in the shared cache. Closing the last conversation observer releases that topic's cached and in-flight ownership while preserving other observers. Projection replacement, reattachment and relevant persisted-message changes invalidate retained details; ordered delivery is described in [Execution Overlay](./execution-overlay.md).
 
 ## Status and other transports
 

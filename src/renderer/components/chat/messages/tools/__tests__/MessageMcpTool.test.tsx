@@ -167,12 +167,19 @@ describe('MessageMcpTool', () => {
       ...base,
       input: { step: 2 },
       output: preview,
-      resultProviderMetadata: { cherry: { projectedToolMediaRef: { ...ref, partIndex: 1 } } }
+      resultProviderMetadata: { cherry: { projectedToolMediaRef: { ...ref, partIndex: 1, partDigest: 'digest-B' } } }
     })!
     const request = vi.mocked(window.api.ipcApi.request)
     request.mockImplementation(async (_, input) => {
       const parsed = aiRequestSchemas['ai.tool.get_result'].input.parse(input)
-      return { ok: true, data: { status: 'ready', purpose: 'full', output: parsed.partIndex === 1 ? full : first } }
+      return {
+        ok: true,
+        data: {
+          status: 'ready',
+          purpose: 'full',
+          output: parsed.partIndex === 1 && parsed.partDigest === 'digest-B' ? full : first
+        }
+      }
     })
     render(
       <>
@@ -187,7 +194,34 @@ describe('MessageMcpTool', () => {
     await user.click(buttons[1])
     await waitFor(() => expect(copyText).toHaveBeenCalledTimes(2))
     expect(JSON.parse(copyText.mock.lastCall![0])).toEqual({ params: { step: 2 }, response: full })
-    expect(request).toHaveBeenCalledWith('ai.tool.get_result', { ...ref, partIndex: 1, purpose: 'full' })
+    expect(request).toHaveBeenCalledWith('ai.tool.get_result', {
+      ...ref,
+      partIndex: 1,
+      partDigest: 'digest-B',
+      purpose: 'full'
+    })
+  })
+
+  it('copies only the original input and preview when a shifted Chat slot is unavailable', async () => {
+    const copyText = vi.fn()
+    mockActions.mockReturnValue({ copyText })
+    const stale = { ...ref, partIndex: 1, partDigest: 'digest-A' }
+    const view = projectToolCall({
+      type: 'dynamic-tool',
+      toolName: 'mcp__example__lookup',
+      toolCallId: ref.toolCallId,
+      input: { id: 'A' },
+      state: 'output-available',
+      output: preview,
+      resultProviderMetadata: { cherry: { projectedToolMediaRef: stale } }
+    })!
+    const request = vi.mocked(window.api.ipcApi.request)
+    request.mockResolvedValue({ ok: true, data: { status: 'unavailable' } })
+    render(<MessageMcpTool view={view} />)
+    await userEvent.setup().click(screen.getByRole('button', { name: 'common.copy' }))
+    await waitFor(() => expect(copyText).toHaveBeenCalledTimes(1))
+    expect(request).toHaveBeenCalledWith('ai.tool.get_result', { ...stale, purpose: 'full' })
+    expect(JSON.parse(copyText.mock.lastCall![0])).toEqual({ params: { id: 'A' }, response: preview })
   })
 
   it.each([
