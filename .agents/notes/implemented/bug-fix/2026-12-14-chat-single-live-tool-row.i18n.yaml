@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write .agents/notes/implemented/bug-fix/2026-12-14-chat-single-live-tool-row.md
+2026-12-14-chat-single-live-tool-row.md: 59333a63703f1bea089bc5ae29c1fd450cf0465d
+2026-12-14-chat-single-live-tool-row.zh.md: 1e8522468c19b635d25a61e8c6042158988cf46c
