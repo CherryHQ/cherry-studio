@@ -22,6 +22,31 @@ const catalog = (): RegistryCatalog => ({
 })
 
 describe('portable registry', () => {
+  it('ships GenMagic as a keyed OpenAI-compatible aggregator', () => {
+    const provider = createRegistry(bundledCatalog).findProvider('genmagic')
+
+    expect(provider).toMatchObject({
+      name: 'GenMagic',
+      availableInEditions: ['global'],
+      defaultChatEndpoint: 'openai-chat-completions',
+      endpointConfigs: {
+        'openai-chat-completions': {
+          adapterFamily: 'openai-compatible',
+          baseUrl: 'https://genmagic.co/api/v1',
+          modelsApiUrls: { default: 'https://genmagic.co/api/v1/models?category=text' }
+        }
+      },
+      metadata: {
+        website: {
+          apiKey: 'https://genmagic.co/get-api-key',
+          docs: 'https://genmagic.co/developers',
+          models: 'https://genmagic.co/models',
+          official: 'https://genmagic.co'
+        }
+      }
+    })
+  })
+
   it('ships AMD GPU Cloud (Global) (AMD Token Lab) next to AMD GPU Cloud as a separate OpenAI-compatible provider', () => {
     const registry = createRegistry(bundledCatalog)
     const provider = registry.findProvider('amd-tokenlab')
