@@ -90,6 +90,7 @@
   "settings.worktree.root_dir.description": "Thư mục tùy chỉnh để lưu các worktree cô lập. Để trống để dùng ~/.cherrystudio/worktrees.",
   "settings.worktree.root_dir.label": "Thư mục lưu worktree",
   "settings.worktree.root_dir.placeholder": "~/.cherrystudio/worktrees",
+  "sidebar.badge.worktree.label": "Worktree",
   "workspace.source.git_clone.branch_label": "Nhánh (tùy chọn)",
   "workspace.source.git_clone.branch_placeholder": "Nhánh mặc định",
   "workspace.source.git_clone.invalid_branch": "Nhập tên nhánh Git hợp lệ.",

@@ -1862,6 +1862,19 @@
       "defaultValue": "compact",
       "status": "classified",
       "description": "Display format for token counts in composer context usage indicator"
+    },
+    {
+      "targetKey": "agent.session.show",
+      "type": "PreferenceTypes.AgentSessionShowConfig",
+      "defaultValue": {
+        "agentAvatar": true,
+        "time": false,
+        "project": false,
+        "model": false,
+        "slots": {}
+      },
+      "status": "classified",
+      "description": "Visible metadata fields and plugin badge slots on Agent session sidebar rows"
     }
   ]
 }
