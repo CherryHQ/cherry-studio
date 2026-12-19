@@ -674,19 +674,23 @@ describe('DiffReviewPanel', () => {
     })
   })
 
-  it('upgrades hunks to contents via loadFileContents and toggles expandUnchanged when available', async () => {
+  it('shows hunks while full contents are pending and enables expansion when they arrive', async () => {
     const registry = new UiPluginRegistry()
-    const baseSource = makeTurnBuiltInSource()
+    const pending = Promise.withResolvers<{ oldContents: string; newContents: string }>()
     const hydratedSource: AgentDiffSourceContribution = {
-      ...baseSource,
-      loadFileContents: vi.fn(async (_ctx, _scopeId, file) =>
-        file.path === 'src/a.ts' ? { oldContents: 'full old a', newContents: 'full new a' } : null
-      )
+      ...makeTurnBuiltInSource(),
+      loadFileContents: async (_ctx, _scopeId, file) => (file.path === 'src/a.ts' ? pending.promise : null)
     }
 
     render(<DiffReviewPanel active scope={baseSessionScope} builtInSource={hydratedSource} registry={registry} />)
 
-    const diffView = await screen.findByTestId('styled-diff-view')
+    expect(await screen.findByText('old:session:all->new:src/a.ts')).toBeVisible()
+    expect(screen.queryByTestId('diff-expand-full-file-toggle')).not.toBeInTheDocument()
+
+    await act(async () => {
+      pending.resolve({ oldContents: 'full old a', newContents: 'full new a' })
+    })
+    const diffView = screen.getByTestId('styled-diff-view')
     expect(diffView).toHaveAttribute('data-kind', 'contents')
     expect(diffView).toHaveAttribute('data-expand-unchanged', 'false')
     expect(diffView).toHaveTextContent('contents:full old a=>full new a')
