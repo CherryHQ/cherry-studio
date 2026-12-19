@@ -21,10 +21,31 @@ const wrapper = ({ children }: { children: ReactNode }) => (
 
 afterEach(() => {
   vi.restoreAllMocks()
+  servers.items = []
+})
+
+const calendar = BuiltinMcpServerNames.appleCalendar
+
+function answerUnsupported(names: string[]) {
+  return vi.spyOn(window.api.ipcApi, 'request').mockImplementation(async (route) => {
+    if (route !== 'mcp.preset.list_unsupported') throw new Error(`Unexpected route: ${route}`)
+    return { ok: true, data: names }
+  })
+}
+
+it('features Apple Calendar only where it can run', async () => {
+  answerUnsupported([])
+  const supported = renderHook(() => useBuiltinMcpCatalog(), { wrapper })
+  await waitFor(() => expect(supported.result.current.featured.map((preset) => preset.name)).toContain(calendar))
+  supported.unmount()
+
+  answerUnsupported([calendar])
+  const unsupported = renderHook(() => useBuiltinMcpCatalog(), { wrapper })
+  await waitFor(() => expect(unsupported.result.current.presets.map((preset) => preset.name)).not.toContain(calendar))
+  expect(unsupported.result.current.featured.map((preset) => preset.name)).not.toContain(calendar)
 })
 
 it('drops the presets and installed rows of builtin servers this machine cannot run', async () => {
-  const calendar = BuiltinMcpServerNames.appleCalendar
   const installed: McpServer = { id: 'calendar', name: calendar, installSource: 'builtin', isActive: true }
   const custom: McpServer = { id: 'custom', name: 'custom', installSource: 'manual', isActive: true }
   servers.items = [installed, custom]

@@ -1,6 +1,6 @@
 import { MockUseDataApiUtils } from '@test-mocks/renderer/useDataApi'
 import { renderHook } from '@testing-library/react'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { useResourceAutoConfigure } from '../useResourceAutoConfigure'
 
@@ -44,6 +44,10 @@ describe('useResourceAutoConfigure', () => {
     MockUseDataApiUtils.resetMocks()
     installPreset.mockReset()
     MockUseDataApiUtils.mockMutationWithTrigger('POST', '/mcp-servers/install-preset', installPreset)
+  })
+
+  afterEach(() => {
+    vi.restoreAllMocks()
   })
 
   it('never links builtin or disabled skills, or inactive or browser MCP servers', async () => {
@@ -111,6 +115,21 @@ describe('useResourceAutoConfigure', () => {
 
     expect(ids).toEqual(['mcp-github', 'mcp-fetch-new'])
     expect(installPreset).toHaveBeenCalledWith({ body: { name: '@cherry/fetch', activate: true } })
+  })
+
+  // The user did not pick it, so a system prompt would come out of nowhere; its tools say where to grant access.
+  it('installs a picked Apple Calendar without asking for calendar access', async () => {
+    const request = vi.spyOn(window.api.ipcApi, 'request').mockImplementation(async (route) => ({
+      ok: true,
+      data: route === 'system.mac.calendar_access_status' ? 'not-determined' : []
+    }))
+    installPreset.mockResolvedValue({ id: 'mcp-calendar-new', name: '@cherry/apple-calendar' })
+    const { result } = renderHook(() => useResourceAutoConfigure('agent'))
+
+    const ids = await result.current.installFeaturedMcpServers(['preset:@cherry/apple-calendar'])
+
+    expect(ids).toEqual(['mcp-calendar-new'])
+    expect(request).not.toHaveBeenCalledWith('system.mac.request_calendar_access', undefined)
   })
 
   it('fails when a featured server cannot be installed', async () => {

@@ -5,11 +5,10 @@ import useSWRMutation from 'swr/mutation'
 
 import { Button } from '@cherrystudio/ui'
 import { loggerService } from '@logger'
+import { CALENDAR_ACCESS_KEY } from '@renderer/hooks/useRequestCalendarAccessOnEnable'
 import { ipcApi } from '@renderer/ipc'
 import { cn } from '@renderer/utils/style'
 import type { CalendarAccessStatus } from '@shared/ipc/schemas/system'
-
-import { CALENDAR_ACCESS_KEY } from './useRequestCalendarAccessOnEnable'
 
 const logger = loggerService.withContext('AppleCalendarAccessRow')
 
