@@ -28,6 +28,7 @@ function server(id: string, overrides: Partial<McpServer> = {}): McpServer {
 
 beforeEach(() => {
   vi.clearAllMocks()
+  runtime.restartServer.mockResolvedValue('completed')
   vi.mocked(application.get).mockImplementation(((name: string) => {
     if (name === 'CacheService') return cache
     if (name === 'McpRuntimeService') return runtime
@@ -98,7 +99,17 @@ describe('mcp-servers-connected', () => {
     cache.getShared.mockReturnValue({ state: 'connected', lastCheckedAt: 1 })
 
     await expect(mcpServersConnected.fixes.restart({ ...ctx, target: 'broken' })).resolves.toEqual({ status: 'fixed' })
-    expect(runtime.restartServer).toHaveBeenCalledWith('broken')
+    expect(runtime.restartServer).toHaveBeenCalledWith('broken', null, { followSuperseding: true, signal })
+  })
+
+  it('rejects a superseded repair even when the cache still says connected', async () => {
+    mcpServers.getById.mockReturnValue(server('broken'))
+    cache.getShared.mockReturnValue({ state: 'connected' })
+    runtime.restartServer.mockResolvedValueOnce('superseded')
+
+    await expect(mcpServersConnected.fixes.restart({ ...ctx, target: 'broken' })).resolves.toMatchObject({
+      status: 'failed'
+    })
   })
 
   it('reports restart fix as failed when restart resolves without leaving the server connected', async () => {
