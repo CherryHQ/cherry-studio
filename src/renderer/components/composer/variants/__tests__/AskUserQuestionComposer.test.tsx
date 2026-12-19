@@ -4,9 +4,11 @@ import userEvent from '@testing-library/user-event'
 import type * as ReactI18next from 'react-i18next'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { TabRouteActiveContext, TabRouteReadyContext } from '@renderer/hooks/tab'
 import { toast } from '@renderer/services/toast'
 import type { CherryMessagePart } from '@shared/data/types/message'
 
+import { ComposerLayerActiveProvider } from '../../ComposerContext'
 import AskUserQuestionComposer, { type AskUserQuestionComposerRequest } from '../AskUserQuestionComposer'
 
 vi.mock('react-i18next', async (importOriginal) => ({
@@ -263,17 +265,121 @@ describe('AskUserQuestionComposer', () => {
     expect(screen.getByRole('button', { name: /Pino$/ })).toBeInTheDocument()
   })
 
-  it('limits numbered shortcuts to the focused, expanded decision', () => {
-    const onRespond = vi.fn()
-    render(<AskUserQuestionComposer request={makeRequest()} onRespond={onRespond} />)
-    const shortcut = { altKey: true, code: 'Digit1' }
-    fireEvent.keyDown(document.body, shortcut)
-    const field = screen.getByRole('textbox')
-    fireEvent.keyDown(field, { ...shortcut, isComposing: true })
+  const shortcut = { altKey: true, code: 'Digit1' }
+
+  it('answers from the conversation tab and leaves unmatched numbers to window shortcuts', () => {
+    render(
+      <>
+        <button type="button" role="tab">
+          Chat
+        </button>
+        <AskUserQuestionComposer request={makeRequest()} onRespond={vi.fn()} />
+      </>
+    )
+    const tab = screen.getByRole('tab')
+    tab.focus()
+    expect(tab).toHaveFocus()
+    const onWindowKey = vi.fn()
+    window.addEventListener('keydown', onWindowKey)
+    try {
+      expect(fireEvent.keyDown(tab, { ...shortcut, code: 'Digit5' })).toBe(true)
+      expect(onWindowKey).toHaveBeenCalledTimes(1)
+      expect(fireEvent.keyDown(tab, shortcut)).toBe(false)
+      expect(onWindowKey).toHaveBeenCalledTimes(1)
+      expect(fireEvent.keyDown(tab, { ...shortcut, code: 'Digit2' })).toBe(true)
+      expect(onWindowKey).toHaveBeenCalledTimes(2)
+    } finally {
+      window.removeEventListener('keydown', onWindowKey)
+    }
+    expect(screen.getByRole('heading', { name: 'Add context' })).toBeVisible()
+    fireEvent.click(screen.getByRole('button', { name: 'Previous' }))
+    expect(screen.getByRole('button', { name: /Winston/ })).toHaveAttribute('aria-pressed', 'true')
+  })
+
+  it('toggles only the nine advertised choices from the page or an option without advancing', () => {
+    const options = Array.from({ length: 10 }, (_, i) => ({ label: `Choice ${i + 1}` }))
+    const request = makeRequest([{ ...questions[0], multiSelect: true, options }, questions[1]])
+    render(<AskUserQuestionComposer request={request} onRespond={vi.fn()} />)
+    expect(screen.getAllByText(/^(⌥|Alt\+)\d+$/)).toHaveLength(9)
+    expect(fireEvent.keyDown(document.body, { ...shortcut, code: 'Digit0' })).toBe(true)
+    expect(screen.getByRole('button', { name: 'Choice 10' })).toHaveAttribute('aria-pressed', 'false')
+    for (let i = 1; i <= 9; i++) {
+      const row = screen.getByRole('button', { name: `Choice ${i}` })
+      expect(within(row).getByText(new RegExp(`^(⌥|Alt\\+)${i}$`))).toBeVisible()
+      const key = { ...shortcut, code: `Digit${i}` }
+      fireEvent.keyDown(document.body, key)
+      expect(row).toHaveAttribute('aria-pressed', 'true')
+      row.focus()
+      fireEvent.keyDown(row, key)
+      expect(row).toHaveAttribute('aria-pressed', 'false')
+    }
     expect(screen.getByRole('heading', { name: 'Choose logger' })).toBeVisible()
-    fireEvent.keyDown(field, shortcut)
-    expect(screen.queryByRole('heading', { name: 'Choose logger' })).toBeNull()
-    expect(onRespond).not.toHaveBeenCalled()
+  })
+
+  it('leaves editable fields and dialog controls alone', () => {
+    render(
+      <>
+        <input aria-label="Search" />
+        <div contentEditable aria-label="Editor" />
+        <div role="dialog">
+          <button type="button">Confirm</button>
+        </div>
+        <AskUserQuestionComposer request={makeRequest()} onRespond={vi.fn()} />
+      </>
+    )
+    for (const target of [
+      screen.getByPlaceholderText('Enter your answer...'),
+      screen.getByLabelText('Search'),
+      screen.getByLabelText('Editor'),
+      screen.getByText('Confirm')
+    ]) {
+      target.focus()
+      expect(fireEvent.keyDown(target, shortcut)).toBe(true)
+    }
+    expect(screen.getByRole('heading', { name: 'Choose logger' })).toBeVisible()
+  })
+
+  it('ignores composition, repeats, other modifiers and already consumed keystrokes', () => {
+    render(<AskUserQuestionComposer request={makeRequest()} onRespond={vi.fn()} />)
+    const option = screen.getByRole('button', { name: /Winston/ })
+    for (const flags of [
+      { isComposing: true },
+      { keyCode: 229 },
+      { repeat: true },
+      { altKey: false },
+      { ctrlKey: true },
+      { metaKey: true },
+      { shiftKey: true }
+    ]) {
+      expect(fireEvent.keyDown(option, { ...shortcut, ...flags })).toBe(true)
+    }
+    option.addEventListener('keydown', (event) => event.preventDefault(), { once: true })
+    fireEvent.keyDown(option, shortcut)
+    expect(screen.getByRole('heading', { name: 'Choose logger' })).toBeVisible()
+  })
+
+  it('ignores page shortcuts in inactive layers, inactive routes, pending routes and inert containers', () => {
+    const composer = <AskUserQuestionComposer request={makeRequest()} onRespond={vi.fn()} />
+    const { rerender } = render(<ComposerLayerActiveProvider value={false}>{composer}</ComposerLayerActiveProvider>)
+    expect(fireEvent.keyDown(document.body, shortcut)).toBe(true)
+    rerender(<TabRouteActiveContext value={false}>{composer}</TabRouteActiveContext>)
+    expect(fireEvent.keyDown(document.body, shortcut)).toBe(true)
+    rerender(<TabRouteReadyContext value={false}>{composer}</TabRouteReadyContext>)
+    expect(fireEvent.keyDown(document.body, shortcut)).toBe(true)
+    rerender(<div hidden>{composer}</div>)
+    expect(fireEvent.keyDown(document.body, shortcut)).toBe(true)
+    rerender(<div aria-hidden="true">{composer}</div>)
+    expect(fireEvent.keyDown(document.body, shortcut)).toBe(true)
+    rerender(<div inert>{composer}</div>)
+    expect(fireEvent.keyDown(document.body, shortcut)).toBe(true)
+    expect(screen.getByRole('heading', { name: 'Choose logger' })).toBeVisible()
+  })
+
+  it('omits hints and leaves shortcuts unhandled when disabled', () => {
+    render(<AskUserQuestionComposer keyboardShortcuts={false} request={makeRequest()} onRespond={vi.fn()} />)
+    expect(screen.queryByText(/^(⌥|Alt\+)1$/)).toBeNull()
+    expect(fireEvent.keyDown(document.body, shortcut)).toBe(true)
+    expect(screen.getByRole('heading', { name: 'Choose logger' })).toBeVisible()
   })
 
   it('keeps Space and Enter toggling a multi-select option without submitting', async () => {
@@ -311,6 +417,7 @@ describe('AskUserQuestionComposer', () => {
     fireEvent.change(field, { target: { value: 'keep this answer' } })
     fireEvent.click(screen.getByRole('button', { name: 'common.collapse' }))
     expect(screen.queryByRole('heading', { name: 'Choose logger' })).toBeNull()
+    expect(fireEvent.keyDown(document.body, shortcut)).toBe(true)
     expect(field).toHaveValue('keep this answer')
     fireEvent.click(screen.getByRole('button', { name: 'common.expand' }))
     expect(screen.getByRole('heading', { name: 'Choose logger' })).toBeVisible()

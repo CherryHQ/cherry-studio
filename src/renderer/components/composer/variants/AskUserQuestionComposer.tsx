@@ -23,6 +23,7 @@ const logger = loggerService.withContext('AskUserQuestionComposer')
 type AskUserQuestionComposerProps = {
   request: AskUserQuestionComposerRequest
   onRespond: (input: MessageToolApprovalInput) => void | Promise<void>
+  keyboardShortcuts?: boolean
   className?: string
 }
 
@@ -44,7 +45,12 @@ export function createAskUserQuestionComposerOverride({
   }
 }
 
-export default function AskUserQuestionComposer({ request, onRespond, className }: AskUserQuestionComposerProps) {
+export default function AskUserQuestionComposer({
+  request,
+  onRespond,
+  className,
+  keyboardShortcuts = true
+}: AskUserQuestionComposerProps) {
   const { t } = useTranslation()
   const questions = request.input.questions
   const form = request.input.elicitation?.schema
@@ -349,10 +355,16 @@ export default function AskUserQuestionComposer({ request, onRespond, className 
       className={cn('pointer-events-auto relative z-2 flex min-w-0 flex-col px-4.5 pt-0 pb-4.5', className)}>
       <DecisionDock
         maxHeight={panelMaxHeight}
-        onOptionShortcut={(index) => {
-          const option = currentQuestion.options[index]
-          if (option) handleSelectOption(option.id ?? option.label)
-        }}
+        onOptionShortcut={
+          keyboardShortcuts && !isSubmitting && currentQuestion.options.length > 0
+            ? (index) => {
+                const option = currentQuestion.options[index]
+                if (!option) return false
+                handleSelectOption(option.id ?? option.label)
+                return true
+              }
+            : undefined
+        }
         title={
           <>
             <CircleHelp size={14} aria-hidden className="shrink-0" />
@@ -522,7 +534,7 @@ export default function AskUserQuestionComposer({ request, onRespond, className 
                     )}
                   </span>
 
-                  {optionIndex < 9 && (
+                  {keyboardShortcuts && optionIndex < 9 && (
                     <Kbd aria-hidden className="shrink-0 bg-muted text-muted-foreground">
                       {isMac ? '⌥' : 'Alt+'}
                       {optionIndex + 1}
