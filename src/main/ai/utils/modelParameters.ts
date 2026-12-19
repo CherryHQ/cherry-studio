@@ -11,6 +11,7 @@ import type { SamplingSettings } from '@main/ai/types'
 import { ENDPOINT_TYPE, type EndpointType, type Model } from '@shared/data/types/model'
 import type { AiSdkParam } from '@shared/types/aiSdk'
 import {
+  getLowerBaseModelName,
   getRawModelId,
   isClaudeFixedSamplingModel,
   isClaudeReasoningModel,
@@ -30,9 +31,92 @@ const logger = loggerService.withContext('modelParameters')
 /** The two sampling fields these gates read; `maxTokens` has no gate of its own. */
 export type GatedSampling = Pick<SamplingSettings, 'temperature' | 'enableTemperature' | 'topP' | 'enableTopP'>
 
+type OpenAIReasoningSamplingPolicy = 'none' | 'always-omit' | 'omit-when-active'
+
+const OPENAI_GPT_REASONING_VERSION_PATTERN =
+  /^gpt-([5-9]|\d{2,})(?:\.(\d+)(?=[.-]|$)|-(\d{1,2})(?=[.-]|$)|(?=-|$))(?:[.-](.+))?$/
+
+function normalizeOpenAIModelId(model: Model): string {
+  return getLowerBaseModelName(getRawModelId(model))
+    .trim()
+    .replace(/^openai:/, '')
+    .replace(/:.*$/, '')
+    .replace(/\(free\)$/, '')
+    .trim()
+}
+
+function getOpenAIReasoningSamplingPolicy(model: Model): OpenAIReasoningSamplingPolicy {
+  const id = normalizeOpenAIModelId(model)
+  if (/^o\d+(?:[-.]|$)/.test(id)) return 'always-omit'
+
+  const gpt = OPENAI_GPT_REASONING_VERSION_PATTERN.exec(id)
+  if (!gpt) return 'none'
+
+  const major = Number(gpt[1])
+  const minorText = gpt[2] ?? gpt[3]
+  const minor = minorText === undefined ? undefined : Number(minorText)
+  const variant = gpt[4] ?? ''
+
+  if (/(?:^|-)image(?:-|$)/.test(variant)) return 'none'
+  if (/(?:^|-)chat(?:-|$)/.test(variant)) {
+    const selectable = model.reasoning?.selectableEfforts
+    if (selectable && selectable.length > 0) {
+      return selectable.includes('none') ? 'omit-when-active' : 'always-omit'
+    }
+    return 'none'
+  }
+
+  // GPT-6+ and GPT-5.0 reject explicit sampling even without a reasoning tier
+  // (matches @ai-sdk/openai's supportsNonReasoningParameters gate).
+  if (major >= 6 || minor === undefined || minor === 0) return 'always-omit'
+
+  const selectable = model.reasoning?.selectableEfforts
+  if (selectable && selectable.length > 0) {
+    return selectable.includes('none') ? 'omit-when-active' : 'always-omit'
+  }
+
+  // Fallback when registry reasoning metadata is absent on GPT-5.1+ SKUs.
+  if (minor <= 2 && /(?:^|-)codex(?:-|$)/.test(variant)) return 'always-omit'
+  if (minor <= 5 && /(?:^|-)pro(?:-|$)/.test(variant)) return 'always-omit'
+
+  return 'omit-when-active'
+}
+
+function getCatalogDefaultReasoningEffort(model: Model): string | undefined {
+  const controlDefault = model.reasoning?.controls?.find(
+    (control): control is Extract<typeof control, { kind: 'effort' }> => control.kind === 'effort'
+  )?.default
+  if (controlDefault !== undefined) return controlDefault
+  // ProviderRegistryService and ModelService copy userDefaultReasoningEffort onto
+  // reasoning.defaultEffort; ignore that UI preference when checking server defaults.
+  if (model.userDefaultReasoningEffort !== undefined) return undefined
+  return model.reasoning?.defaultEffort
+}
+
+function shouldOmitOpenAIReasoningSampling(
+  model: Model,
+  reasoning: Pick<ResolvedReasoningInvocation, 'kind'> | undefined
+): boolean {
+  const policy = getOpenAIReasoningSamplingPolicy(model)
+  if (policy === 'always-omit') return true
+  if (policy !== 'omit-when-active') return false
+  if (isReasoningActive(reasoning)) return true
+  const catalogDefault = getCatalogDefaultReasoningEffort(model)
+  return reasoning?.kind === 'omit' && catalogDefault !== undefined && catalogDefault !== 'none'
+}
+
+function isReasoningActive(reasoning: Pick<ResolvedReasoningInvocation, 'kind'> | undefined): boolean {
+  return reasoning !== undefined && reasoning.kind !== 'omit' && reasoning.kind !== 'off'
+}
+
 /** Registry support plus the existing family policies for omitting explicit sampling. */
-function modelAcceptsSamplingParam(model: Model, key: 'temperature' | 'topP'): boolean {
+function modelAcceptsSamplingParam(
+  model: Model,
+  key: 'temperature' | 'topP',
+  reasoning?: Pick<ResolvedReasoningInvocation, 'kind'>
+): boolean {
   if (isGemini3Model(model) || isClaudeFixedSamplingModel(model)) return false
+  if (shouldOmitOpenAIReasoningSampling(model, reasoning)) return false
   return key === 'temperature' ? isSupportTemperatureModel(model) : isSupportTopPModel(model)
 }
 
@@ -43,9 +127,13 @@ type SamplingParams = {
 }
 
 /** Sanitize model parameters after all request overrides have been merged. */
-export function stripUnsupportedModelParams(params: SamplingParams, model: Model): SamplingParams {
-  const acceptsTemperature = modelAcceptsSamplingParam(model, 'temperature')
-  const acceptsTopP = modelAcceptsSamplingParam(model, 'topP')
+export function stripUnsupportedModelParams(
+  params: SamplingParams,
+  model: Model,
+  reasoning?: Pick<ResolvedReasoningInvocation, 'kind'>
+): SamplingParams {
+  const acceptsTemperature = modelAcceptsSamplingParam(model, 'temperature', reasoning)
+  const acceptsTopP = modelAcceptsSamplingParam(model, 'topP', reasoning)
   const gemini4 = isGemini4Model(model)
   const normalizeTemperature = model.providerId === 'dashscope' && isQwenModel(model)
   // Older model records can lack the BigModel limit or carry a wider range.
@@ -139,7 +227,10 @@ export function getTemperature(
     return undefined
   }
 
-  if (isClaudeReasoningModel(model) && reasoning.kind !== 'omit' && reasoning.kind !== 'off') {
+  if (
+    (isClaudeReasoningModel(model) && isReasoningActive(reasoning)) ||
+    shouldOmitOpenAIReasoningSampling(model, reasoning)
+  ) {
     logger.info(`Model ${model.id} does not support reasoning with temperature, disabling temperature`)
     return undefined
   }
@@ -186,6 +277,11 @@ export function getTopP(
     return undefined
   }
 
+  if (shouldOmitOpenAIReasoningSampling(model, reasoning)) {
+    logger.info(`Model ${model.id} does not support reasoning with topP, disabling topP.`)
+    return undefined
+  }
+
   if (isTemperatureTopPMutuallyExclusiveModel(model) && settings.enableTemperature) {
     logger.info(`Model ${model.id} only accepts one of temperature and topP, disabling topP.`)
     return undefined
@@ -193,7 +289,7 @@ export function getTopP(
 
   let topP = settings.topP
 
-  if (isClaudeReasoningModel(model) && reasoning.kind !== 'omit' && reasoning.kind !== 'off') {
+  if (isClaudeReasoningModel(model) && isReasoningActive(reasoning)) {
     const clampedTopP = Math.max(0.95, Math.min(topP, 1))
     if (clampedTopP !== topP) {
       logger.info(`Claude Model ${model.id} has reasoning enabled, clamping topP from ${topP} to ${clampedTopP}`)
