@@ -14,6 +14,7 @@ import { logFailure } from '@main/core/logger/logFailure'
 import { classifyDatabaseFailure } from '@main/data/failureFacts'
 
 import { applyMigrations } from './applyMigrations'
+import { checkDatabaseVersion } from './checkDatabaseVersion'
 import { hasPendingDatabaseUpgrade, runDatabaseUpgrade } from './databaseUpgrade'
 import { checkpointTruncateAssert } from './restore/checkpoint'
 import { snapshotTo } from './restore/snapshot'
@@ -147,6 +148,7 @@ export class DbService extends BaseService {
    * Lifecycle: Initialize database with WAL mode, run migrations and seeds
    */
   protected async onInit(): Promise<void> {
+    checkDatabaseVersion(this.sqlite, application.getPath('app.database.migrations'))
     this.configurePragmas()
     await this.migrateDb()
     new SeedRunner(this.db).runAll(seeders)
