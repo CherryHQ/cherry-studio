@@ -94,7 +94,14 @@ export function AgentDelegationCard({ output }: { output: unknown }) {
         </div>
       )}
       {data?.delivery.error && <div className="text-error text-xs">{data.delivery.error.message}</div>}
-      {question && <AskUserQuestionComposer key={question.approvalId} request={question} onRespond={respond} />}
+      {question && (
+        <AskUserQuestionComposer
+          key={question.approvalId}
+          keyboardShortcuts={false}
+          request={question}
+          onRespond={respond}
+        />
+      )}
       {permission && (
         <PermissionRequestComposer
           keyboardShortcuts={false}

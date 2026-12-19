@@ -50,7 +50,7 @@ function mount(errorRetryInterval?: number) {
 afterEach(() => vi.restoreAllMocks())
 
 describe('delegated task card', () => {
-  it('returns a selected answer to the original delegated question', async () => {
+  it('ignores page shortcuts and returns a clicked answer to the original delegated question', async () => {
     const current = snapshot()
     current.approvals = [
       {
@@ -80,7 +80,11 @@ describe('delegated task card', () => {
       return structuredClone(current) as never
     })
     mount()
-    await userEvent.click(await screen.findByText('TypeScript'))
+    const option = await screen.findByText('TypeScript')
+    expect(fireEvent.keyDown(document, { altKey: true, code: 'Digit1' })).toBe(true)
+    expect(decision).toBeUndefined()
+    expect(screen.queryByText(/^(⌥|Alt\+)1$/)).toBeNull()
+    await userEvent.click(option)
     expect(decision).toMatchObject({
       originSessionId: 'origin',
       requestId: 'request',
