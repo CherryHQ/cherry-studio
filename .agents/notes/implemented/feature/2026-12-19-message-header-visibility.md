@@ -14,7 +14,9 @@ The global preference `chat.message.show_header` defaults to `true`. It takes ef
 
 When the header is hidden, the message time moves to the footer after the actions. Side-by-side replies and multi-select keep a simplified header with the model and the context mark, because these layouts need them to tell messages apart. A message delivered from another session keeps its sender in multi-select.
 
-In settings, the switch is a child option of message style. A panel directly below the message style row holds the switch and a preview that only displays the current result. This layout is the repository pattern for child options and is defined in the `cherry-settings-ui` skill.
+The goal round label sits above the message body instead of in the header, because it explains a reply that has no user message above it. Imported replies that are merged for display keep the footer, so their time stays available too.
+
+In settings, the switch is a child option of message style. A panel directly below the message style row holds the switch and a preview that only displays the current result. The preview renders a sample conversation with the chat's own message component, so it follows later changes to messages. This layout is the repository pattern for child options and is defined in the `cherry-settings-ui` skill.
 
 ## Alternatives considered
 
@@ -30,6 +32,6 @@ Individual elements cannot be hidden separately, so the issue stays open for the
 
 - AC1 — `ChatPreferenceSections.test.tsx` covers the preference write and the dimmed switch that keeps its value in plain style.
 - AC2 — `MessageGroup.test.tsx` covers hidden headers for single and folded replies in bubble style and full headers in plain style.
-- AC3 — `MessageGroup.test.tsx` and `MessageHeader.test.tsx` cover the simplified header in side-by-side replies and multi-select, including the sender of a delivered message.
-- AC4 — `MessageGroup.test.tsx` checks that the footer shows the time only when the header is hidden.
+- AC3 — `MessageGroup.test.tsx` and `MessageHeader.test.tsx` cover the simplified header in side-by-side replies and multi-select, including the sender of a delivered message and the context mark.
+- AC4 — `MessageFrame.headerVisibility.test.tsx` renders the real header and footer and checks that the time appears once and the goal round label stays in both states. `MessageGroup.test.tsx` covers the footer of merged imported replies.
 - AC5 — `MessageStylePreview.test.tsx` checks that the preview matches the selected style and header setting.
