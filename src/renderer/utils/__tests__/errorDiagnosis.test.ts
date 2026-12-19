@@ -46,6 +46,28 @@ describe('Error diagnosis', () => {
   })
 
   describe('diagnoseError', () => {
+    it('guides an MCP schema rejection toward the rejected tool schema', async () => {
+      respondWith(
+        JSON.stringify({
+          summary: 'Schema rejected',
+          category: 'bad_request',
+          explanation: 'Invalid schema',
+          steps: []
+        })
+      )
+      await diagnoseError(
+        makeError({
+          message:
+            "API Error: 400 Invalid schema for function 'mcp__fixture__search': Pointer '/$defs/Sort' does not exist"
+        }),
+        'en'
+      )
+
+      const system = requestInput().system
+      expect(system).toContain("The model provider rejected an MCP tool's input schema.")
+      expect(system).not.toContain('MCP (Model Context Protocol) server error.')
+    })
+
     it.each(['Request payload is too large', '413 Failed to buffer the request body: length limit exceeded'])(
       'selects request-size guidance for %s',
       async (message) => {

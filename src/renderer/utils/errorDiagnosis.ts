@@ -10,6 +10,7 @@ import {
   classifyErrorCategory,
   isGroqServiceTierPermissionErrorMessage,
   isMcpErrorMessage,
+  isMcpToolSchemaRejection,
   isProxyErrorMessage,
   isQuotaErrorMessage,
   parseInsufficientCreditMaxTokens
@@ -88,6 +89,10 @@ function buildContextHint(errorInfo: Record<string, unknown>, context?: Diagnosi
 
   if (['content-filter', 'content_filter', 'safety', 'recitation'].includes(finishReason)) {
     return `## Context\nThe provider's safety system blocked this response (finishReason=${finishReason}). Suggest rephrasing the prompt or removing sensitive content. DO NOT suggest checking the API key or billing.\n`
+  }
+
+  if (isMcpToolSchemaRejection(msg, status || undefined)) {
+    return `## Context\nThe model provider rejected an MCP tool's input schema. Use the provider error to identify the tool and invalid schema reference. Suggest checking the tool schema or temporarily disabling the rejected tool and retrying. The error concerns request validation.\n`
   }
 
   // Geo-block responses often use HTTP 403, so region signals must win over auth.
