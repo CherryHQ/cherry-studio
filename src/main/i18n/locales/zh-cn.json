@@ -206,6 +206,7 @@
   "common.agent_compaction_unavailable": "当前 Agent 无法压缩会话。",
   "common.agent_compaction_unchanged": "未写入摘要，对话内容保持不变。",
   "common.agent_session_cleared": "已开启全新对话，上下文已清空。",
+  "common.channel_attachment_dropped": "⚠️ 部分附件未能送达，请重新发送。",
   "common.channel_available_commands": "可用命令：",
   "common.channel_command_processing_error": "⚠️ 处理命令时发生错误，请稍后重试。",
   "common.channel_error": "错误：{{error}}",

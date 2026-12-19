@@ -206,6 +206,7 @@
   "common.agent_compaction_unavailable": "Este agente não pode compactar a conversa.",
   "common.agent_compaction_unchanged": "Não foi guardado nenhum resumo; a conversa mantém-se inalterada.",
   "common.agent_session_cleared": "Nova conversa iniciada com contexto vazio.",
+  "common.channel_attachment_dropped": "⚠️ Não foi possível entregar alguns anexos. Envie-os novamente.",
   "common.channel_available_commands": "Comandos disponíveis:",
   "common.channel_command_processing_error": "⚠️ Ocorreu um erro ao processar o comando. Tente novamente mais tarde.",
   "common.channel_error": "Erro: {{error}}",
