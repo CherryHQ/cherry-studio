@@ -70,12 +70,12 @@ export const MineruPageRangesSchema = z
     (value) =>
       !value ||
       value.split(',').every((part) => {
-        const match = /^([1-9]\d*)(?:-([1-9]\d*))?$/.exec(part.trim())
-        return (
-          match &&
-          Number.isSafeInteger(Number(match[1])) &&
-          (!match[2] || (Number.isSafeInteger(Number(match[2])) && Number(match[1]) <= Number(match[2])))
-        )
+        const match = /^(-?[1-9]\d*)(?:-(-?[1-9]\d*))?$/.exec(part.trim())
+        if (!match) return false
+        const start = Number(match[1])
+        const end = Number(match[2] ?? match[1])
+        if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end)) return false
+        return Math.sign(start) === Math.sign(end) ? start <= end : start > 0
       })
   )
 

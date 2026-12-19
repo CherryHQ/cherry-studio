@@ -1,4 +1,4 @@
-import { Fragment, useState } from 'react'
+import { Fragment, type SetStateAction, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import {
@@ -33,7 +33,7 @@ type Props = {
   capability: DocumentToMarkdownCapability
   onChange: <K extends keyof FileProcessorCapabilityOverride>(
     field: K,
-    value: FileProcessorCapabilityOverride[K]
+    value: SetStateAction<FileProcessorCapabilityOverride[K]>
   ) => Promise<boolean>
 }
 
@@ -144,9 +144,8 @@ export function MineruSettings({ capability, onChange }: Props) {
               <Checkbox
                 checked={formats.includes(format)}
                 onCheckedChange={(checked) =>
-                  void onChange(
-                    'extraFormats',
-                    checked ? [...formats, format] : formats.filter((item) => item !== format)
+                  void onChange('extraFormats', (previous = []) =>
+                    checked ? [...new Set([...previous, format])] : previous.filter((item) => item !== format)
                   )
                 }
               />

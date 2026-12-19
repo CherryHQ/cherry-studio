@@ -280,7 +280,7 @@ describe('cherry-tools to_markdown', () => {
     const outputDirectory = path.join(agentDataPath, 'tmp', 'to-markdown')
     await mkdir(outputDirectory, { recursive: true })
     const stale = path.join(outputDirectory, 'stale.md')
-    const assets = path.join(outputDirectory, 'stale.assets')
+    const assets = path.join(outputDirectory, '.stale.assets')
     await mkdir(assets)
     await writeFile(path.join(assets, '.cherry-mineru'), '')
     await writeFile(path.join(assets, 'figure.png'), 'image')

@@ -135,7 +135,7 @@ describe('to_markdown with MinerU as default processor', () => {
 
   it('converts a textless PDF with a generated data_id and polls by batch ID', async () => {
     const { output, content } = await convert('scan.pdf', await pdf())
-    const assets = path.basename(output.path, '.md') + '.assets'
+    const assets = '.' + path.basename(output.path, '.md') + '.assets'
     expect(content).toBe(markdown + '![](' + assets + '/a.png)')
     expect(await readFile(path.join(path.dirname(output.path), assets, 'a.png'), 'utf8')).toBe('image')
 
@@ -186,7 +186,7 @@ describe('to_markdown with MinerU as default processor', () => {
       extra_formats: ['latex']
     })
     expect(remoteJobs()).toMatchObject([{ input: { context: { dataId: 'kb-item-001' } } }])
-    expect(await readFile(output, 'utf8')).toBe(markdown + '![](item.assets/a.png)')
+    expect(await readFile(output, 'utf8')).toBe(markdown + '![](.item.assets/a.png)')
   })
 
   it.skipIf(isWinArm64).each(['text.pdf', 'report.docx'])('converts %s locally', async (filename) => {

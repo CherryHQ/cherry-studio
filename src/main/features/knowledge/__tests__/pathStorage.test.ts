@@ -151,11 +151,17 @@ describe('pathStorage relative-path safety', () => {
     })
   })
 
+  it('keeps a Doc2X source name when only the image directory is taken', () => {
+    const reserved = new Set(['paper.assets', '.paper.assets'])
+    expect(reserveImportedFileRelativePath('paper.pdf', true, reserved, false)).toBe('paper.pdf')
+    expect(reserved.has('paper.md')).toBe(true)
+  })
+
   describe('reserveImportedFileRelativePath', () => {
     it('keeps processed images separate from existing material directories', () => {
-      const reserved = new Set(['paper.assets'])
+      const reserved = new Set(['.paper.assets'])
       expect(reserveImportedFileRelativePath('paper.pdf', true, reserved)).toBe('paper_1.pdf')
-      expect(reserved.has('paper_1.assets')).toBe(true)
+      expect(reserved.has('.paper_1.assets')).toBe(true)
     })
     it('returns and reserves the bare name when free', () => {
       const reserved = new Set<string>()
@@ -359,7 +365,7 @@ describe('pathStorage relative-path safety', () => {
         { type: 'directory', data: { source: 'd', path: '/d' } }
       ])
 
-      expect(reserved).toEqual(new Set(['a.pdf', 'a.md', 'a.assets', 'x.md', 'n.md']))
+      expect(reserved).toEqual(new Set(['a.pdf', 'a.md', '.a.assets', 'x.md', 'n.md']))
     })
 
     it('ignores items with non-string or missing path fields', () => {
@@ -380,7 +386,7 @@ describe('pathStorage relative-path safety', () => {
         }
       )
 
-      expect(reserved).toEqual(new Set(['paper.pdf', 'paper.md', 'paper.assets']))
+      expect(reserved).toEqual(new Set(['paper.pdf', 'paper.md']))
     })
 
     it('does not reserve a prospective slot without a processor', () => {
@@ -404,10 +410,10 @@ describe('pathStorage relative-path safety', () => {
     it('reserves the prospective processed-markdown slot for a .pdf source', () => {
       const reserved = collectKnowledgeReservedRelativePaths(
         [{ id: 'i1', type: 'file', data: { relativePath: 'report.pdf' } }],
-        { fileProcessorId: 'some-processor' }
+        { fileProcessorId: 'mineru' }
       )
 
-      expect(reserved).toEqual(new Set(['report.pdf', 'report.md', 'report.assets']))
+      expect(reserved).toEqual(new Set(['report.pdf', 'report.md', '.report.assets']))
     })
 
     it('does not reserve a prospective slot for an .xls source', () => {
@@ -447,7 +453,7 @@ describe('pathStorage relative-path safety', () => {
         { fileProcessorId: 'some-processor' }
       )
 
-      expect(reserved).toEqual(new Set(['paper.pdf', 'paper-out.md', 'paper-out.assets']))
+      expect(reserved).toEqual(new Set(['paper.pdf', 'paper-out.md', '.paper-out.assets']))
       expect(reserved.has('paper.md')).toBe(false)
     })
 

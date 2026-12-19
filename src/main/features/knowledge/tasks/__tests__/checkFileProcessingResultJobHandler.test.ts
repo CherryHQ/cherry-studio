@@ -77,7 +77,7 @@ describe('check-file-processing-result job handler', () => {
     try {
       const { removeDir } = await vi.importActual<typeof FsUtils>('@main/utils/file')
       removeDirMock.mockImplementationOnce(removeDir)
-      const assets = path.join(root, 'kb-1', 'raw', 'source.assets')
+      const assets = path.join(root, 'kb-1', 'raw', '.source.assets')
       await fs.mkdir(assets, { recursive: true })
       await fs.writeFile(path.join(assets, '.cherry-mineru'), '')
       const handler = createCheckFileProcessingResultJobHandler(knowledgeLockManager as never, ingestionService)

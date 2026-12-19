@@ -186,7 +186,8 @@ export async function restoreMarkdownAssets(source: string, destination: Absolut
 export function reserveImportedFileRelativePath(
   sourceRelativePath: string,
   reserveProcessedArtifact: boolean,
-  reservedPaths: Set<string>
+  reservedPaths: Set<string>,
+  reserveAssets = reserveProcessedArtifact
 ): PosixRelativeFilePath {
   const chosen = nextFreeKnowledgeRelativePath(sourceRelativePath, (candidate) => {
     if (reservedPaths.has(candidate)) {
@@ -194,7 +195,10 @@ export function reserveImportedFileRelativePath(
     }
     if (!reserveProcessedArtifact) return true
     const processed = getProcessedMarkdownRelativePath(candidate)
-    return !reservedPaths.has(processed) && !reservedPaths.has(getProcessedMarkdownAssetsRelativeDir(processed))
+    return (
+      !reservedPaths.has(processed) &&
+      (!reserveAssets || !reservedPaths.has(getProcessedMarkdownAssetsRelativeDir(processed)))
+    )
   })
 
   // `nextFreeKnowledgeRelativePath` derives the suffixed name itself, so the
@@ -205,7 +209,7 @@ export function reserveImportedFileRelativePath(
   if (reserveProcessedArtifact) {
     const processed = getProcessedMarkdownRelativePath(chosen)
     reservedPaths.add(processed)
-    reservedPaths.add(getProcessedMarkdownAssetsRelativeDir(processed))
+    if (reserveAssets) reservedPaths.add(getProcessedMarkdownAssetsRelativeDir(processed))
   }
   return chosen
 }
@@ -314,7 +318,8 @@ export function collectKnowledgeReservedRelativePaths(
       ) {
         const processed = getProcessedMarkdownRelativePath(data.relativePath)
         reserved.add(processed)
-        if (!options.filesOnly) reserved.add(getProcessedMarkdownAssetsRelativeDir(processed))
+        if (!options.filesOnly && options.fileProcessorId === 'mineru')
+          reserved.add(getProcessedMarkdownAssetsRelativeDir(processed))
       }
     }
     if (typeof data.indexedRelativePath === 'string') {
@@ -330,38 +335,53 @@ export async function assertKnowledgeFileTargetAvailable(baseId: string, relativ
   await assertTargetAvailable(getKnowledgeBaseFilePath(baseId, relativePath))
 }
 
+export async function assertKnowledgeAssetsDirAvailable(baseId: string, relativePath: string): Promise<void> {
+  const assets = getKnowledgeBaseFilePath(baseId, getProcessedMarkdownAssetsRelativeDir(relativePath))
+  if (!(await ownsMarkdownAssets(assets))) await assertTargetAvailable(assets)
+}
+
 export async function deleteKnowledgeItemFiles(
   baseId: string,
   items: Array<{ id?: string; type: string; data: unknown }>
 ): Promise<void> {
-  // A directory container owns a whole `raw/<prefix>` subtree (its files plus nested
-  // dirs) under its `relativePath`; remove it recursively in one shot.
-  const directoryPrefixes = items
-    .filter((item) => item.type === 'directory')
-    .map((item) => (item.data as { relativePath?: unknown }).relativePath)
-    .filter((relativePath): relativePath is string => typeof relativePath === 'string')
-  await Promise.all(directoryPrefixes.map((prefix) => removeDir(getKnowledgeBaseFilePath(baseId, prefix))))
-
-  // url/note snapshots and file leaves persist a `raw/{relativePath}` file too, so unlink
-  // every stored path (mirroring collectKnowledgeReservedRelativePaths). Directory prefixes
-  // are excluded here — `remove` is unlink-only and would EISDIR on a directory; the
-  // removeDir above already took their files with them.
-  const directoryPrefixSet = new Set(directoryPrefixes)
   const paths = collectKnowledgeReservedRelativePaths(items, { filesOnly: true })
+  const directories = new Set<string>()
+  const markdown = new Set<string>()
   for (const item of items) {
-    const indexed = (item.data as { indexedRelativePath?: unknown } | null)?.indexedRelativePath
-    if (item.type === 'file' && typeof indexed === 'string' && /\.md$/i.test(indexed)) {
-      await deleteProcessedMarkdownAssets(baseId, indexed)
+    const data = item.data as { relativePath?: unknown; indexedRelativePath?: unknown } | null
+    if (item.type === 'directory' && typeof data?.relativePath === 'string') directories.add(data.relativePath)
+    if (item.type !== 'file' || !data) continue
+    const { relativePath, indexedRelativePath } = data
+    if (typeof indexedRelativePath === 'string') {
+      if (/\.md$/i.test(indexedRelativePath)) markdown.add(indexedRelativePath)
+    } else if (
+      typeof relativePath === 'string' &&
+      KNOWLEDGE_FILE_PROCESSING_EXT_SET.has(getFileExt(relativePath).toLowerCase())
+    ) {
+      markdown.add(getProcessedMarkdownRelativePath(relativePath))
     }
   }
-  await Promise.all(
-    [...paths]
-      .filter((relativePath) => !directoryPrefixSet.has(relativePath))
-      .map((relativePath) => remove(getKnowledgeBaseFilePath(baseId, relativePath)))
+
+  // Publication can precede the indexed path write. Only a marked directory authorizes
+  // removing an otherwise unrecorded Markdown sibling.
+  const probes = await Promise.allSettled(
+    [...markdown].map(async (relativePath) => {
+      const assets = getProcessedMarkdownAssetsRelativeDir(relativePath)
+      if (await ownsMarkdownAssets(getKnowledgeBaseFilePath(baseId, assets))) {
+        directories.add(assets)
+        paths.add(relativePath)
+      }
+    })
   )
-  // Backstop: prune any now-empty ancestor directories left behind — a migrated/legacy
-  // directory predating the stored relativePath, or nested empties — deepest-first.
+  const removals = await Promise.allSettled([
+    ...[...directories].map(async (dir) => removeDir(getKnowledgeBaseFilePath(baseId, dir))),
+    ...[...paths]
+      .filter((file) => !directories.has(file))
+      .map(async (file) => remove(getKnowledgeBaseFilePath(baseId, file)))
+  ])
   await pruneEmptyKnowledgeMaterialDirs(baseId, paths)
+  const failure = [...probes, ...removals].find((result) => result.status === 'rejected')
+  if (failure) throw failure.reason
 }
 
 /**

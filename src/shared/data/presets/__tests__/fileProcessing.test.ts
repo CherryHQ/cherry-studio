@@ -267,5 +267,6 @@ it('accepts MinerU settings and rejects malformed or reversed page ranges', () =
       .success
   expect(parse('1-5, 8')).toBe(true)
   expect(parse('')).toBe(true)
-  for (const invalid of ['0', '3-1', '1,,2', '2x']) expect(parse(invalid)).toBe(false)
+  expect(parse('2--2, 2--1, -1, -3--1')).toBe(true)
+  for (const invalid of ['0', '-0', '1-0', '-2-5', '-1--3', '3-1', '1,,2', '2x']) expect(parse(invalid)).toBe(false)
 })

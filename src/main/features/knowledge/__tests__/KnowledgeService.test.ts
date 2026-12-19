@@ -1447,6 +1447,45 @@ describe('KnowledgeService', () => {
     })
   })
 
+  it.each(['paper.assets', '.paper.assets'])('starts Doc2X despite a sibling %s directory', async (name) => {
+    const file = createFileItem('file-1', 'kb-1', resolvePath('/docs/paper.pdf'), 'processing')
+    const dir = createDirectoryItem()
+    dir.data.relativePath = name as PosixRelativeFilePath
+    knowledgeBaseGetByIdMock.mockReturnValue(createBase({ fileProcessorId: 'doc2x' }))
+    knowledgeItemGetByIdMock.mockReturnValueOnce(file)
+    knowledgeItemGetItemsByBaseIdMock.mockReturnValue([file, dir])
+    fileProcessingStartTaskMock.mockResolvedValueOnce(startedTask(createDeferred<SettledFileProcessingTask>().promise))
+    await ingestionOf(new KnowledgeService()).scheduleItem('kb-1', file.id)
+    expect(fileProcessingStartTaskMock).toHaveBeenCalledWith(expect.objectContaining({ processorId: 'doc2x' }))
+  })
+
+  it.each(['reserved directory', 'reserved descendant', 'unmarked disk directory'])(
+    'blocks MinerU before starting for a %s',
+    async (collision) => {
+      const file = createFileItem('file-1', 'kb-1', resolvePath('/docs/paper.pdf'), 'processing')
+      file.data.relativePath = 'docs/paper.pdf' as PosixRelativeFilePath
+      knowledgeBaseGetByIdMock.mockReturnValue(createBase({ fileProcessorId: 'mineru' }))
+      knowledgeItemGetByIdMock.mockReturnValueOnce(file)
+      const sibling =
+        collision === 'reserved directory'
+          ? createDirectoryItem()
+          : createFileItem('notes', 'kb-1', resolvePath('/docs/notes.md'))
+      sibling.data.relativePath = (
+        collision === 'reserved directory' ? 'docs/.paper.assets' : 'docs/.paper.assets/notes.md'
+      ) as PosixRelativeFilePath
+      if (collision === 'unmarked disk directory') {
+        fsLstatMock.mockImplementation(async (target: string) => {
+          if (target.endsWith('.paper.assets')) return { isDirectory: () => true }
+          throw Object.assign(new Error('missing'), { code: 'ENOENT' })
+        })
+      } else knowledgeItemGetItemsByBaseIdMock.mockReturnValue([file, sibling])
+      await expect(ingestionOf(new KnowledgeService()).scheduleItem('kb-1', file.id)).rejects.toThrow(
+        'Knowledge file already exists'
+      )
+      expect(fileProcessingStartTaskMock).not.toHaveBeenCalled()
+    }
+  )
+
   it('throws when a file’s processed-markdown name collides with an existing note snapshot', async () => {
     const service = new KnowledgeService()
     const processingFile = createFileItem('file-1', 'kb-1', resolvePath('/docs/source.pdf'), 'processing')

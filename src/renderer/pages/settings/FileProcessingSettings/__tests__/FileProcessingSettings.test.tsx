@@ -453,6 +453,20 @@ describe('processing settings pages', () => {
     }
   )
 
+  it('keeps docx and html when the first MinerU format save is pending', async () => {
+    preferencesMock.defaultDocumentProcessor = 'mineru'
+    const pending = Promise.withResolvers<void>()
+    setOverridesMock.mockReturnValueOnce(pending.promise)
+    const user = userEvent.setup()
+    render(<DocumentProcessingSettings />)
+    await user.click(await screen.findByRole('checkbox', { name: 'docx' }))
+    await user.click(screen.getByRole('checkbox', { name: 'html' }))
+    pending.resolve()
+    expect(setOverridesMock.mock.calls.at(-1)?.[0]).toMatchObject({
+      mineru: { capabilities: { document_to_markdown: { extraFormats: ['docx', 'html'] } } }
+    })
+  })
+
   it('loads saved MinerU controls and clears only the page override', async () => {
     preferencesMock.defaultDocumentProcessor = 'mineru'
     const options = { modelId: 'vlm', language: 'en', isOcr: true, enableTable: false, extraFormats: ['docx'] }

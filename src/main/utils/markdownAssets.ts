@@ -9,7 +9,8 @@ import { visit } from 'unist-util-visit'
 export const ASSET_MARKER = '.cherry-mineru'
 
 export function markdownAssetsPath(markdownPath: string) {
-  return markdownPath.replace(/\.md$/i, '') + '.assets'
+  const name = path.basename(markdownPath)
+  return markdownPath.slice(0, -name.length) + '.' + name.replace(/\.md$/i, '') + '.assets'
 }
 
 export async function ownsMarkdownAssets(directory: string) {
@@ -27,6 +28,9 @@ function encodeSegment(value: string) {
 }
 
 export function rewriteMarkdownImages(markdown: string, source: string, directory: string, names: Map<string, string>) {
+  // remark drops a leading BOM before calculating node offsets.
+  const bom = markdown.startsWith('\uFEFF') ? '\uFEFF' : ''
+  markdown = markdown.slice(bom.length)
   const edits: { start: number; end: number; value: string }[] = []
   const rewrite = (url: string) => {
     let decoded: string
@@ -52,16 +56,16 @@ export function rewriteMarkdownImages(markdown: string, source: string, director
     if (start === undefined || end === undefined) return
     const original = markdown.slice(start, end)
     let value: string
-    if (node.type === 'image') {
-      const offset = original.lastIndexOf('](') + 2
-      value =
-        original.slice(0, offset) +
-        original.slice(offset).replace(/^(\s*<?)([^>]*?)(?=>|\s+["']|\)$)/, (_, before, url) => before + rewrite(url))
-    } else if (node.type === 'definition' && references.has(node.identifier)) {
-      const offset = original.indexOf(']:') + 2
-      value =
-        original.slice(0, offset) +
-        original.slice(offset).replace(/^(\s*<?)([^>]*?)(?=>|\s+["']|$)/, (_, before, url) => before + rewrite(url))
+    if (node.type === 'image' || (node.type === 'definition' && references.has(node.identifier))) {
+      const inline = node.type === 'image'
+      const offset = (inline ? original.lastIndexOf('](') : original.indexOf(']:')) + 2
+      const tail = original.slice(offset)
+      const destination = /^\s*</.test(tail)
+        ? /^(\s*<)([^>]*)(?=>)/
+        : inline
+          ? /^(\s*)(.+?)(?=\s+["'(]|\)$)/
+          : /^(\s*)(.+?)(?=\s+["'(]|$)/
+      value = original.slice(0, offset) + tail.replace(destination, (_, before, url) => before + rewrite(url))
     } else if (node.type === 'html') {
       value = original.replace(
         /(<img\b[^>]*?\ssrc\s*=\s*)(?:"([^"]*)"|'([^']*)'|([^\s>]+))/gi,
@@ -85,5 +89,5 @@ export function rewriteMarkdownImages(markdown: string, source: string, director
     result.push(markdown.slice(cursor, edit.start), edit.value)
     cursor = edit.end
   }
-  return result.join('') + markdown.slice(cursor)
+  return bom + result.join('') + markdown.slice(cursor)
 }

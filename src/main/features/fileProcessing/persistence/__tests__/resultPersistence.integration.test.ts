@@ -43,7 +43,7 @@ describe('MinerU assets', () => {
     const root = await fs.mkdtemp(path.join(os.tmpdir(), 'mineru-images-'))
     tempRoots.push(root)
     const output = AbsoluteFilePathSchema.parse(path.join(root, 'a #1.md'))
-    const assets = path.join(root, 'a #1.assets')
+    const assets = path.join(root, '.a #1.assets')
     const persist = async (zip: JSZip, enabled = true) => {
       const file = path.join(root, 'test.zip')
       await fs.writeFile(
@@ -54,6 +54,27 @@ describe('MinerU assets', () => {
     }
     return { root, output, assets, persist }
   }
+
+  it('publishes hidden images beside an existing user assets folder', async () => {
+    const { root, persist, output, assets } = await fixture()
+    const userDir = path.join(root, 'a #1.assets')
+    await fs.mkdir(userDir)
+    await fs.writeFile(path.join(userDir, 'notes.md'), 'notes')
+    await persist(new JSZip().file('full.md', '![](images/x.png)').file('images/x.png', 'image'))
+    expect(await fs.readFile(output, 'utf8')).toBe('![](.a%20%231.assets/x.png)')
+    expect(await fs.readFile(path.join(assets, 'x.png'), 'utf8')).toBe('image')
+    expect(await fs.readFile(path.join(userDir, 'notes.md'), 'utf8')).toBe('notes')
+  })
+
+  it.each([
+    '\uFEFF![figure](images/x.png)\nend',
+    '![figure](images/x.png (Caption))',
+    '![figure][id]\n\n[id]: images/x.png (Caption)'
+  ])('preserves BOM and titles when rewriting %s', async (md) => {
+    const { persist, output } = await fixture()
+    await persist(new JSZip().file('full.md', md).file('images/x.png', 'image'))
+    expect(await fs.readFile(output, 'utf8')).toBe(md.replace('images/', '.a%20%231.assets/'))
+  })
 
   it('rewrites extracted images, preserving titles, code and unrelated destinations', async () => {
     const { persist, assets, output } = await fixture()
@@ -87,12 +108,12 @@ describe('MinerU assets', () => {
     )
     expect(await fs.readFile(output, 'utf8')).toBe(
       [
-        '![a](a%20%231.assets/x.png "title")',
-        '![b](<a%20%231.assets/a%20b.jpg>)',
-        '![](a%20%231.assets/a%20b.jpg)',
+        '![a](.a%20%231.assets/x.png "title")',
+        '![b](<.a%20%231.assets/a%20b.jpg>)',
+        '![](.a%20%231.assets/a%20b.jpg)',
         '![ref][figure]',
-        '[figure]: a%20%231.assets/x.png',
-        '<img src="a%20%231.assets/x.png">',
+        '[figure]: .a%20%231.assets/x.png',
+        '<img src=".a%20%231.assets/x.png">',
         ...unchanged
       ].join('\n\n')
     )
