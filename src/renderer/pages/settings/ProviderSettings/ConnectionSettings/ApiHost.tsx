@@ -25,8 +25,17 @@ export default function ApiHost({ providerId, onRequestModelPullGuide }: ApiHost
   const [apiHostEdited, setApiHostEdited] = useState(false)
   const [anthropicApiHostEdited, setAnthropicApiHostEdited] = useState(false)
   const meta = useProviderMeta(providerId)
-  const { primaryEndpoint, apiHost, setApiHost, anthropicApiHost, setAnthropicApiHost, apiVersion, setApiVersion } =
-    useProviderEndpoints(provider)
+  const {
+    primaryEndpoint,
+    apiHost,
+    setApiHost,
+    anthropicApiHost,
+    setAnthropicApiHost,
+    syncAnthropicApiHost,
+    getAnthropicApiHostRevision,
+    apiVersion,
+    setApiVersion
+  } = useProviderEndpoints(provider)
   const topology = getProviderHostTopology(provider)
   const { data: preset } = useProviderPreset(providerId, ENDPOINT_CONFIG_PRESET_FIELDS)
   // Factory-default host for the primary endpoint (registry-sourced); '' for custom providers.
@@ -47,6 +56,8 @@ export default function ApiHost({ providerId, onRequestModelPullGuide }: ApiHost
     providerAnthropicHost: topology.anthropicBaseUrl,
     anthropicApiHost,
     setAnthropicApiHost,
+    syncAnthropicApiHost,
+    getAnthropicApiHostRevision,
     apiVersion,
     defaultApiHost,
     patchProvider: updateProvider

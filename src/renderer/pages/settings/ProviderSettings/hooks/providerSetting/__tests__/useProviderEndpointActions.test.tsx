@@ -659,8 +659,9 @@ describe('commitAnthropicApiHost', () => {
   }
 
   function setup(baseUrl: string, id = 'custom') {
-    const provider = makeProvider(baseUrl, id)
-    return renderHook(() => useDraftEndpointActions(provider, '')).result
+    return renderHook((provider: Provider) => useDraftEndpointActions(provider, ''), {
+      initialProps: makeProvider(baseUrl, id)
+    })
   }
 
   beforeEach(() => {
@@ -677,7 +678,7 @@ describe('commitAnthropicApiHost', () => {
   ])(
     'restores "$effective" after clearing $id from "$initial" and entering an invalid host',
     async ({ id, initial, effective, changed }) => {
-      const result = setup(initial, id)
+      const { result } = setup(initial, id)
       const updated = makeProvider(effective, id)
       patchProviderMock.mockResolvedValueOnce(effective ? updated : { ...updated, endpointConfigs: undefined })
       act(() => result.current.setAnthropicApiHost(''))
@@ -698,13 +699,13 @@ describe('commitAnthropicApiHost', () => {
     }
   )
 
-  function startSave() {
-    const result = setup(savedHost)
+  function startSave(initial = savedHost) {
+    const { result, rerender } = setup(initial)
     const pending = Promise.withResolvers<Provider>()
     patchProviderMock.mockReturnValueOnce(pending.promise)
     act(() => result.current.setAnthropicApiHost(nextHost))
     const first = result.current.commitAnthropicApiHost()
-    return { result, pending, first }
+    return { result, rerender, pending, first }
   }
 
   it('saves a reversal after the pending host using the returned endpoint configuration', async () => {
@@ -742,6 +743,38 @@ describe('commitAnthropicApiHost', () => {
     expect(result.current.anthropicApiHost).toBe(savedHost)
   })
 
+  it.each([savedHost, ''])('saves the unblurred reversal to "%s" after refresh and completion', async (initial) => {
+    const { result, rerender, pending, first } = startSave(initial)
+    act(() => result.current.setAnthropicApiHost(initial))
+    const updated = makeProvider(nextHost)
+    rerender(updated)
+    expect.soft(result.current.anthropicApiHost).toBe(initial)
+    await act(async () => {
+      pending.resolve(updated)
+      expect(await first).toBe(true)
+    })
+    expect.soft(result.current.anthropicApiHost).toBe(initial)
+    await act(async () => {
+      expect.soft(await result.current.commitAnthropicApiHost()).toBe(true)
+    })
+    expect.soft(patchProviderMock).toHaveBeenCalledTimes(2)
+    expect(patchProviderMock).toHaveBeenLastCalledWith({
+      endpointConfigs: initial ? makeProvider(initial).endpointConfigs : {}
+    })
+  })
+
+  it('accepts external changes after re-entering the saved host and blurring', async () => {
+    const { result, rerender } = setup(savedHost)
+    act(() => result.current.setAnthropicApiHost(''))
+    act(() => result.current.setAnthropicApiHost(savedHost))
+    await act(async () => {
+      expect(await result.current.commitAnthropicApiHost()).toBe(false)
+    })
+    expect(patchProviderMock).not.toHaveBeenCalled()
+    rerender(makeProvider('https://d.example.com'))
+    expect(result.current.anthropicApiHost).toBe('https://d.example.com')
+  })
+
   it('keeps a newer unsubmitted draft when a save completes', async () => {
     const { result, pending, first } = startSave()
     const draft = 'https://c.example.com'
@@ -760,7 +793,7 @@ describe('commitAnthropicApiHost', () => {
     ['javascript:alert(1)', savedHost],
     ['ftp://invalid', '']
   ])('rejects "%s" and restores "%s" without saving', async (draft, previous) => {
-    const result = setup(previous)
+    const { result } = setup(previous)
     act(() => result.current.setAnthropicApiHost(draft))
     await act(async () => {
       expect(await result.current.commitAnthropicApiHost()).toBe(false)
@@ -780,7 +813,7 @@ describe('commitAnthropicApiHost', () => {
     [savedHost, ` ${savedHost} `],
     ['', '']
   ])('keeps the existing endpoint for unchanged "%s" with draft "%s"', async (previous, draft) => {
-    const result = setup(previous)
+    const { result } = setup(previous)
     act(() => result.current.setAnthropicApiHost(draft))
     await act(async () => {
       expect(await result.current.commitAnthropicApiHost()).toBe(false)
@@ -792,7 +825,7 @@ describe('commitAnthropicApiHost', () => {
   it.each([' https://new.example.com ', 'http://localhost:8080', 'https://proxy.example.com/#', '', '   '])(
     'saves "%s" preserving dialect or removes the cleared endpoint',
     async (draft) => {
-      const result = setup(savedHost)
+      const { result } = setup(savedHost)
       await act(async () => {
         expect(await result.current.commitAnthropicApiHost(draft)).toBe(true)
       })

@@ -1,6 +1,7 @@
 import { act, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { expect, it, vi } from 'vitest'
+import { useSyncExternalStore } from 'react'
+import { beforeEach, expect, it, vi } from 'vitest'
 
 import { toast } from '@renderer/services/toast'
 import { ENDPOINT_TYPE } from '@shared/data/types/model'
@@ -24,13 +25,46 @@ const openAIProvider = {
   defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
   endpointConfigs: openAIConfig
 }
-const updateProvider = vi.fn().mockResolvedValue(undefined)
+type TestProvider = Pick<typeof provider, 'id' | 'name'> & {
+  defaultChatEndpoint: typeof anthropic | typeof ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS
+  endpointConfigs: Record<string, { baseUrl: string }>
+}
+const listeners = new Set<() => void>()
+const providerStore = {
+  providers: new Map<string, TestProvider>(),
+  subscribe(listener: () => void) {
+    listeners.add(listener)
+    return () => listeners.delete(listener)
+  },
+  set(value: TestProvider) {
+    this.providers.set(value.id, value)
+    listeners.forEach((listener) => listener())
+  }
+}
+const updateProvider = vi.fn()
+
+beforeEach(() => {
+  providerStore.providers.clear()
+  for (const item of [provider, presetProvider, openAIProvider]) providerStore.set(item)
+  updateProvider.mockReset()
+})
 
 vi.mock('@renderer/hooks/useProvider', () => ({
   useProvider: (id: string) => ({
-    provider: [openAIProvider, presetProvider, provider].find((item) => item.id === id)
+    provider: useSyncExternalStore(providerStore.subscribe, () => providerStore.providers.get(id))
   }),
-  useProviderMutations: () => ({ updateProvider }),
+  useProviderMutations: (id: string) => ({
+    updateProvider: async (patch: Pick<TestProvider, 'endpointConfigs'>) => {
+      await updateProvider(patch)
+      const updated = { ...providerStore.providers.get(id)!, ...patch }
+      if (id === presetProvider.id && !updated.endpointConfigs[anthropic]) {
+        updated.endpointConfigs = { ...updated.endpointConfigs, ...presetProvider.endpointConfigs }
+      }
+      // DataApi refreshes subscribers before the mutation promise resolves.
+      providerStore.set(updated)
+      return updated
+    }
+  }),
   useProviderPreset: () => ({}),
   useProviderAuthConfig: () => ({})
 }))
@@ -110,7 +144,6 @@ it('does not request a guide on unchanged blur after an invalid primary API addr
 it('restores the effective preset on invalid blur after clearing without requesting a guide', async () => {
   const user = userEvent.setup()
   const requestGuide = vi.fn()
-  updateProvider.mockResolvedValueOnce(presetProvider)
   render(<ApiHost providerId={presetProvider.id} onRequestModelPullGuide={requestGuide} />)
   const input = screen.getByRole('textbox', { name: 'settings.provider.anthropic_api_host' })
   await user.clear(input)
@@ -126,7 +159,7 @@ it('restores the effective preset on invalid blur after clearing without request
 
 it('persists and displays the restored address when the first blur is still saving', async () => {
   const user = userEvent.setup()
-  const pending = Promise.withResolvers<typeof provider>()
+  const pending = Promise.withResolvers<void>()
   updateProvider.mockReturnValueOnce(pending.promise)
   render(<ApiHost providerId={provider.id} onRequestModelPullGuide={vi.fn()} />)
   const input = screen.getByRole('textbox', { name: 'settings.provider.anthropic_api_host' })
@@ -139,9 +172,46 @@ it('persists and displays the restored address when the first blur is still savi
   await user.tab()
   expect(updateProvider).toHaveBeenCalledTimes(1)
   await act(async () => {
-    pending.resolve({ ...provider, endpointConfigs: { ...openAIConfig, [anthropic]: { baseUrl } } })
+    pending.resolve()
   })
   expect.soft(input).toHaveValue(savedHost)
   expect(updateProvider).toHaveBeenCalledTimes(2)
   expect(updateProvider).toHaveBeenLastCalledWith({ endpointConfigs: provider.endpointConfigs })
 })
+
+it.each([savedHost, ''])(
+  'keeps "%s" until the next blur when the previous save refreshes the provider',
+  async (initial) => {
+    const user = userEvent.setup()
+    const endpointConfigs = initial ? provider.endpointConfigs : openAIConfig
+    providerStore.set({ ...provider, endpointConfigs })
+    const pending = Promise.withResolvers<void>()
+    updateProvider.mockReturnValueOnce(pending.promise)
+    render(<ApiHost providerId={provider.id} onRequestModelPullGuide={vi.fn()} />)
+    const input = screen.getByRole('textbox', { name: 'settings.provider.anthropic_api_host' })
+    expect(input).toHaveValue(initial)
+    await user.clear(input)
+    await user.paste('https://b.example.com')
+    await user.tab()
+    expect(updateProvider).toHaveBeenCalledWith({
+      endpointConfigs: { ...openAIConfig, [anthropic]: { baseUrl: 'https://b.example.com' } }
+    })
+    await user.clear(input)
+    if (initial) await user.paste(initial)
+    await act(async () => {
+      pending.resolve()
+    })
+    expect.soft(input).toHaveValue(initial)
+    expect(updateProvider).toHaveBeenCalledTimes(1)
+    await user.tab()
+    expect.soft(updateProvider).toHaveBeenCalledTimes(2)
+    expect.soft(updateProvider).toHaveBeenLastCalledWith({ endpointConfigs })
+    expect(input).toHaveValue(initial)
+
+    const externalHost = 'https://external.example.com'
+    act(() => {
+      providerStore.set({ ...provider, endpointConfigs: { ...openAIConfig, [anthropic]: { baseUrl: externalHost } } })
+    })
+    expect(input).toHaveValue(externalHost)
+  }
+)
