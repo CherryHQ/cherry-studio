@@ -85,6 +85,7 @@ describe.each(tools)('%s persistent model configuration', (tool) => {
     expect(text).not.toContain('provider:org/test-model')
 
     if (tool === 'kilo') {
+      expect(json(next, 'kilo-config')).not.toHaveProperty('providers')
       expect(json(next, 'kilo-config')).toMatchObject({
         theme: 'dark',
         model: 'cherry-Test/provider:next',
@@ -187,6 +188,61 @@ describe.each(tools)('%s persistent model configuration', (tool) => {
       })
     }
   })
+})
+
+it.each([
+  ['anthropic-messages', '@ai-sdk/anthropic', { thinking: { budgetTokens: 10000, type: 'enabled' } }],
+  ['google-generate-content', '@ai-sdk/google', { thinkingConfig: { includeThoughts: true, thinkingBudget: -1 } }],
+  ['openai-responses', '@ai-sdk/openai', { reasoningEffort: 'medium' }]
+] as const)('keeps Kilo V1 config and reasoning options after %s config-only edits', async (endpoint, npm, options) => {
+  const adapter = getAdapter('kilo')!
+  const draft = await adapter.buildDraft(
+    { cliTool: 'kilo', modelId: 'test::model', files: initialFiles('kilo') },
+    {
+      ...context,
+      provider: { ...context.provider, endpointConfigs: { [endpoint]: { baseUrl: 'https://example.test/v1' } } },
+      modelRecord: { ...context.modelRecord!, endpointTypes: [endpoint] }
+    },
+    reader
+  )
+  const edited = adapter.updateDraftConfig(draft, adapter.extractConnection(draft)!, {
+    env: { OPENCODE_REASONING: 'true' }
+  })
+  const config = json(edited, 'kilo-config')
+  expect(config.$schema).toBe('https://app.kilo.ai/config.json')
+  expect(config.theme).toBe('dark')
+  expect(config.provider.user.options.apiKey).toBe('user-key')
+  expect(config).not.toHaveProperty('providers')
+  expect(config.provider['cherry-Test']).toMatchObject({
+    npm,
+    options: { apiKey: 'gateway-key', baseURL: 'https://example.test/v1' },
+    models: {
+      [context.model]: { name: 'Test Model', limit: { context: 128000, output: 8000 }, options }
+    }
+  })
+  expect(config.provider['cherry-Test'].models[context.model]).not.toHaveProperty('settings')
+  expect(config.provider['cherry-Test'].models[context.model]).not.toHaveProperty('modelID')
+  const extracted = adapter.extractConfig(edited)
+  expect(extracted?.env).toEqual({ OPENCODE_REASONING: 'true' })
+  expect(config.provider['cherry-Test'].models[context.model].reasoning).toBe(true)
+  const unrelatedEdit = adapter.updateDraftConfig(edited, adapter.extractConnection(edited)!, {
+    ...extracted,
+    autoCompact: false,
+    permissionMode: 'ask'
+  })
+  const updated = json(unrelatedEdit, 'kilo-config')
+  expect(updated.compaction.auto).toBe(false)
+  expect(updated.permission).toBe('ask')
+  expect(updated.provider['cherry-Test'].models[context.model]).toMatchObject({ reasoning: true, options })
+  expect(adapter.extractConfig(unrelatedEdit)?.env).toEqual({ OPENCODE_REASONING: 'true' })
+  const disabled = adapter.updateDraftConfig(unrelatedEdit, adapter.extractConnection(unrelatedEdit)!, {
+    ...adapter.extractConfig(unrelatedEdit),
+    env: { OPENCODE_REASONING: 'false' }
+  })
+  const disabledModel = json(disabled, 'kilo-config').provider['cherry-Test'].models[context.model]
+  expect(disabledModel).not.toHaveProperty('reasoning')
+  expect(disabledModel).not.toHaveProperty('options')
+  expect(adapter.extractConfig(disabled)?.env).toBeUndefined()
 })
 
 it('does not overwrite a Droid user model with the same API ID', async () => {
