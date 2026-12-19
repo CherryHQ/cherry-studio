@@ -71,13 +71,16 @@ export async function ensureCustomAssistant(app: RegressionApp, page: Page): Pro
   await expect(assistant).toBeVisible()
 }
 
+export function assistantConversationGroup(topics: Locator, name: string): Locator {
+  return topics
+    .locator('[data-slot="context-menu-trigger"]')
+    .filter({ has: topics.page().getByRole('button', { name, exact: true }) })
+}
+
 export async function openAssistantEditor(page: Page, name: string): Promise<Locator> {
   const chat = page.locator('[data-ui~="chat.view"]:visible')
   const topics = await showConversationSidebar(chat)
-  const group = topics
-    .locator('[data-ui~="chat.group-header"][data-ui~="part:context-menu-trigger"]')
-    .filter({ has: page.getByText(name, { exact: true }) })
-  await group.click({ button: 'right' })
+  await assistantConversationGroup(topics, name).click({ button: 'right' })
   await page.getByRole('menuitem', { name: 'Edit Assistant', exact: true }).click()
   const dialog = page.getByRole('dialog', { name: 'Edit Assistant', exact: true })
   await expect(dialog.getByRole('textbox', { name: 'Name', exact: true })).toHaveValue(name)

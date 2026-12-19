@@ -10,11 +10,12 @@ import type { IpcResult } from '@shared/ipc/errors/IpcError'
 import { caseDefinition } from '../../../../scripts/e2e/regression/cases'
 import { getSensitiveConfigValues } from '../../../../scripts/e2e/regression/config'
 import { captureMaskedScreenshot } from '../../../../scripts/e2e/regression/screenshotEvidence'
+import { chooseNativeFile } from '../../../../scripts/e2e/regression/systemAutomation'
 import type { Message } from '../../../../src/shared/data/types/message'
 import { startMockChatServer } from '../../../helpers/http/mockChatServer'
 import { expect, test } from '../fixture'
 import { builtinAssistantAgent, startNewAgentTask } from '../helpers/agents'
-import { openAssistantEditor } from '../helpers/assistants'
+import { assistantConversationGroup, openAssistantEditor } from '../helpers/assistants'
 import { sendChatMarker } from '../helpers/chat'
 import { ensureCustomChatProvider, selectVisibleModel } from '../helpers/models'
 import { dismissOnboarding, openLaunchpadApp, selectSidebarApp } from '../helpers/navigation'
@@ -54,9 +55,10 @@ test(...caseDefinition('MCP-01'), async ({ app, mainWindow: page }, testInfo) =>
   expect(servers.status).toBe(200)
   const existing = (servers.data as McpServerSchemas['/mcp-servers']['GET']['response']).items
   if (!existing.some(({ name }) => name === 'everything')) {
+    const legacy = await management.and(page.locator('[data-ui~="settings.content"]')).isVisible()
     await management.getByRole('button', { name: 'Add', exact: true }).click()
-    await page.getByRole('menuitem', { name: /^Add custom MCP server\b/ }).click()
-    const dialog = page.getByRole('dialog', { name: 'Add custom MCP server', exact: true })
+    await page.getByRole('menuitem', { name: legacy ? /^Quick Create$/ : /^Add custom MCP server\b/ }).click()
+    const dialog = page.getByRole('dialog', { name: legacy ? 'Quick Create' : 'Add custom MCP server', exact: true })
     await dialog.locator('input[name="name"]').fill('everything')
     await dialog.getByLabel('Command*').fill('npx')
     await dialog.getByLabel('Arguments').fill('-y\n@modelcontextprotocol/server-everything@1.0.0')
@@ -157,7 +159,7 @@ test(...caseDefinition('MCP-01'), async ({ app, mainWindow: page }, testInfo) =>
     const topics = chat.locator('[data-ui~="chat.topic-list"]:visible')
     if (!(await topics.isVisible())) await chat.getByRole('button', { name: 'Show Sidebar', exact: true }).click()
     await expect(topics).toBeVisible()
-    const group = chat.locator('[data-ui~="chat.group-header"]').filter({ hasText: assistantName }).first()
+    const group = assistantConversationGroup(topics, assistantName)
     await group.hover()
     const expand = group.getByRole('button', { name: 'Expand', exact: true })
     if (await expand.isVisible()) await expand.click()
@@ -273,16 +275,26 @@ test(...caseDefinition('A-02'), async ({ app, mainWindow: page }) => {
   const library = await openSkillsLibrary(page)
   const installedSkill = library.getByRole('heading', { name: 'cherry-regression-fixture', exact: true })
   if (!(await installedSkill.isVisible().catch(() => false))) {
+    const legacy = await library.and(page.locator('[data-ui~="settings.content"]')).isVisible()
+    const folder = join(app.paths.fixtures, 'cherry-regression-fixture')
     await library.getByRole('button', { name: 'Add', exact: true }).click()
-    await page.getByRole('menuitem', { name: /^Install from link or file\b/ }).click()
-    const importDialog = page.getByTestId('install-extension-dialog')
-    await importDialog.getByRole('tab', { name: 'Local Folder', exact: true }).click()
-    await importDialog
-      .getByRole('textbox', { name: 'Local Folder', exact: true })
-      .fill(join(app.paths.fixtures, 'cherry-regression-fixture'))
-    await importDialog.getByRole('button', { name: 'Preview', exact: true }).click()
-    await importDialog.getByRole('button', { name: 'Install', exact: true }).click()
-    await expect(importDialog).toBeHidden({ timeout: 60_000 })
+    if (legacy) {
+      await page.getByRole('menuitem', { name: 'Local import', exact: true }).click()
+      const importDialog = page.getByRole('dialog').filter({
+        has: page.getByRole('heading', { name: 'Import skill', exact: true })
+      })
+      await importDialog.getByRole('button', { name: 'Install from directory', exact: true }).click()
+      chooseNativeFile(app.record.platform, app.paths, folder)
+      await expect(importDialog).toBeHidden({ timeout: 60_000 })
+    } else {
+      await page.getByRole('menuitem', { name: /^Install from link or file\b/ }).click()
+      const importDialog = page.getByTestId('install-extension-dialog')
+      await importDialog.getByRole('tab', { name: 'Local Folder', exact: true }).click()
+      await importDialog.getByRole('textbox', { name: 'Local Folder', exact: true }).fill(folder)
+      await importDialog.getByRole('button', { name: 'Preview', exact: true }).click()
+      await importDialog.getByRole('button', { name: 'Install', exact: true }).click()
+      await expect(importDialog).toBeHidden({ timeout: 60_000 })
+    }
   }
   await expect(installedSkill).toBeVisible()
 

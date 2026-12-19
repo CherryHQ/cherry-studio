@@ -110,7 +110,7 @@ export async function quickAssistantActions(app: RegressionApp, page: Page, test
     // 2. The hotkey opens the window on the clipboard text without pulling focus from it afterwards.
     sendSystemHotkey(platform, hotkey)
     const quick = await app.window('/windows/quickassistant/')
-    const view = quick.locator('[data-ui="quick-assistant.view"]')
+    const view = quick.locator('[data-ui~="quick-assistant.view"]')
     const footerButton = (name: string) => view.getByRole('button', { name, exact: true })
     const input = quick.getByRole('textbox').first()
     await expect(input).toBeVisible()
