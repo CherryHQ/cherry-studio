@@ -843,9 +843,11 @@ export const QuickPanelView = React.memo(function QuickPanelView({ inputAdapter 
             !hasSearch &&
             !ctx.multiple &&
             list.length === 1 &&
-            list[0].action
+            list[0].action &&
+            !list[0].isMenu &&
+            !list[0].keepOpenOnAction
           ) {
-            // A sole loaded row can be confirmed even while mouse mode has no keyboard selection.
+            // Only a one-shot selection can be confirmed without an active row.
             handleItemAction(list[0], 'enter')
           }
           return true

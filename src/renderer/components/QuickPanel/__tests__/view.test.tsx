@@ -1572,6 +1572,53 @@ describe('QuickPanelView', () => {
     }
   )
 
+  it('leaves an MCP binding unchanged on the first Tab after its row loads in mouse mode', async () => {
+    const user = userEvent.setup()
+    const saveBinding = vi.fn()
+    let quickPanel: QuickPanelContextType | undefined
+
+    render(
+      <QuickPanelProvider>
+        <CaptureQuickPanel onCapture={(context) => (quickPanel = context)} />
+        <PanelHarness
+          captureDispatch={vi.fn()}
+          title="MCP / Manual"
+          items={[{ id: 'pending', label: 'Loading servers', icon: null, disabled: true }]}
+        />
+      </QuickPanelProvider>
+    )
+
+    await screen.findByText('Loading servers')
+    await user.hover(screen.getByTestId('quick-panel-body'))
+    act(() => {
+      quickPanel?.updateList([
+        {
+          id: 'mcp-status:filesystem',
+          label: 'Filesystem',
+          icon: null,
+          isSelected: false,
+          keepOpenOnAction: true,
+          action: () => saveBinding('filesystem', true)
+        }
+      ])
+    })
+
+    await screen.findByRole('button', { name: 'Filesystem', pressed: false })
+    act(() => {
+      quickPanel?.dispatchKeyDown(createKeyDownEvent('Tab').event)
+    })
+
+    expect(saveBinding).not.toHaveBeenCalled()
+
+    act(() => {
+      quickPanel?.dispatchKeyDown(createKeyDownEvent('ArrowDown').event)
+    })
+    act(() => {
+      quickPanel?.dispatchKeyDown(createKeyDownEvent('Tab').event)
+    })
+    expect(saveBinding).toHaveBeenCalledExactlyOnceWith('filesystem', true)
+  })
+
   it('keeps the active footer action selected when results load', async () => {
     const footerAction = vi.fn()
     const rowAction = vi.fn()
