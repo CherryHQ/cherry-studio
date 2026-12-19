@@ -37,7 +37,7 @@ import type { McpTool } from '@shared/types/mcp'
 import type { AgentRuntimeConnectInput } from '../types'
 import { prepareDurableDesktop } from './durableDesktop'
 import { PI_TOOL_IMAGE_RESIZE } from './gatewayModelBinding'
-import { MCP_MANUAL_APPROVAL_UNATTENDED_DENIAL, readPiApprovalFacts } from './piApprovalFacts'
+import { readPiApprovalFacts } from './piApprovalFacts'
 import { buildPiMcpToolName } from './piMcpExtension'
 
 vi.mock('@main/utils/shellEnv', () => ({
@@ -148,8 +148,7 @@ describe('Pi Durable desktop tools of a user Agent', () => {
       expect(desktop.mcp.metadata.get(safePiName)).toMatchObject({ serverName: server.id, name: safeRead })
 
       const restrictedFacts = {
-        approvalRequired: true,
-        unattendedReason: MCP_MANUAL_APPROVAL_UNATTENDED_DENIAL
+        mcp: { approval: 'prompt' }
       }
       expect(await facts(dangerousPiName)).toMatchObject(restrictedFacts)
       const authorizedFacts = (name: string) =>
@@ -166,8 +165,7 @@ describe('Pi Durable desktop tools of a user Agent', () => {
           {}
         )
       const safe = await authorizedFacts(safePiName)
-      expect(safe).toMatchObject({ allowUnattended: true, approvalRequired: false, autoApproved: false })
-      expect(safe).not.toHaveProperty('unattendedReason')
+      expect(safe).toMatchObject({ mcp: { approval: 'auto' } })
       const dangerous = await authorizedFacts(dangerousPiName)
       expect(dangerous).toMatchObject(restrictedFacts)
       expect(dangerous).not.toHaveProperty('allowUnattended')
@@ -175,29 +173,24 @@ describe('Pi Durable desktop tools of a user Agent', () => {
         expect(await authorizedFacts(name)).not.toHaveProperty('allowUnattended')
       }
       const initialSafe = await facts(safePiName)
-      expect(initialSafe).toMatchObject({ approvalRequired: false })
-      expect(initialSafe).not.toHaveProperty('unattendedReason')
+      expect(initialSafe).toMatchObject({ mcp: { approval: 'auto' } })
 
       mcpServerService.update(server.id, { toolSettings: {} })
       const newlyAllowed = await facts(dangerousPiName)
-      expect(newlyAllowed).toMatchObject({ approvalRequired: false })
-      expect(newlyAllowed).not.toHaveProperty('unattendedReason')
+      expect(newlyAllowed).toMatchObject({ mcp: { approval: 'auto' } })
 
       mcpServerService.update(server.id, { toolSettings: { [safeRead]: { autoApprove: false } } })
       expect(await facts(safePiName)).toMatchObject(restrictedFacts)
       expect(await facts('mcp__cherry_tools__web_search')).toMatchObject({
-        autoApproved: true,
-        approvalRequired: false
+        mcp: { approval: 'auto' }
       })
       expect(desktop.mcp.metadata.has('mcp__cherry_tools__kb_manage')).toBe(false)
       expect(await facts('mcp__cherry_tools__kb_manage')).toMatchObject({
-        autoApproved: false,
         approvalRequired: false
       })
       mockBuiltinPlugins([], { 'builtin.web-search': { tools: { mcp: { web_search: { autoApprove: false } } } } })
       expect(await facts('mcp__cherry_tools__web_search')).toMatchObject({
-        autoApproved: false,
-        approvalRequired: true
+        mcp: { approval: 'prompt' }
       })
     } finally {
       await desktop.close()
@@ -233,8 +226,7 @@ describe('Pi Durable desktop tools of a user Agent', () => {
       })
       expect(desktop.mcp.metadata.has(manage)).toBe(true)
       expect(await readPiApprovalFacts(desktop.approval, manage, {})).toMatchObject({
-        disabled: false,
-        approvalRequired: true
+        mcp: { enabled: true, approval: 'prompt' }
       })
 
       agentService.updateAgent(agent.id, { disabledTools: [] })
@@ -354,9 +346,7 @@ describe('Pi Durable desktop tools of a user Agent', () => {
     })
     const input: AgentRuntimeConnectInput = { sessionId: session.id, agentId: agent.id, modelId: MODEL }
 
-    await expect(prepareDurableDesktop(input)).rejects.toThrow(
-      t('agent.session.pi.legacy_tool_policy_unresolved')
-    )
+    await expect(prepareDurableDesktop(input)).rejects.toThrow(t('agent.session.pi.legacy_tool_policy_unresolved'))
 
     agentService.updateAgent(agent.id, { disabledTools: ['legacy-dsh:mcp__cherry-tools__agent_create'] })
     const desktop = await prepareDurableDesktop(input)

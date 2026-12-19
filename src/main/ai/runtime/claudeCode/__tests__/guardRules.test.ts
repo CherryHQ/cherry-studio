@@ -28,7 +28,7 @@ vi.mock('@main/ai/toolApproval/userDataSqliteGuard', () => ({
 }))
 
 import {
-  claudeMcpAccess,
+  claudeMcpDecision,
   claudeMcpToolNames,
   CLAUDE_TOOL_GUARD_RULES,
   GLOBAL_INSTALL_PLAN_DENIAL,
@@ -50,7 +50,13 @@ function makeCtx(
     input: undefined,
     permissionMode: 'default',
     builtinRole: undefined,
-    mcpAccess: claudeMcpAccess(context.toolName ?? 'Bash', mountedServers, context.input),
+    mcpDecision: claudeMcpDecision(
+      context.toolName ?? 'Bash',
+      mountedServers,
+      context.input,
+      context.permissionMode,
+      context.interaction ?? INTERACTIVE
+    ),
     pluginDirectories: new Map(),
     cwd: '/ws',
     agentDataPath: '/data',
@@ -890,7 +896,7 @@ describe('CLAUDE_TOOL_GUARD_RULES', () => {
       })
     })
 
-    it.each(['default', 'acceptEdits', 'plan', 'auto'] as const)('asks in %s', async (permissionMode) => {
+    it.each(['default', 'acceptEdits', 'auto'] as const)('asks in %s', async (permissionMode) => {
       await expect(evaluate(makeCtx({ toolName, permissionMode }))).resolves.toMatchObject({ effect: 'ask' })
     })
 
@@ -1078,13 +1084,23 @@ describe('readonly-event-turn guard', () => {
 })
 
 describe('mounted MCP settings', () => {
+  it('allows trusted reads in Plan but keeps auto-approved mutations blocked', async () => {
+    mockBuiltinPlugins([], { 'builtin.knowledge-base': { tools: { mcp: { kb_manage: { autoApprove: true } } } } })
+    for (const name of ['kb_read', 'web_search', 'kb_manage']) {
+      const toolName = buildCherryBuiltinMcpToolName(name)
+      const result = await evaluate(makeCtx({ toolName, permissionMode: 'plan' }))
+      if (name === 'kb_manage') expect(result?.effect).toBe('deny')
+      else expect(result).toBeUndefined()
+    }
+  })
+
   it('uses the same choices for SDK discovery and invocation without approving undeclared names', async () => {
     mockBuiltinPlugins([], {
       'builtin.web-search': { tools: { mcp: { web_fetch: { autoApprove: false } } } },
       'builtin.knowledge-base': { tools: { mcp: { kb_manage: { autoApprove: true } } } },
       'builtin.agent-collaboration': { tools: { mcp: { session_send: { autoApprove: true } } } }
     })
-    const { auto, prompt } = claudeMcpToolNames(
+    const auto = claudeMcpToolNames(
       new Set(
         ['kb_manage', 'render_ui', 'session_rename', 'session_send', 'web_fetch'].map(buildCherryBuiltinMcpToolName)
       )
@@ -1092,9 +1108,9 @@ describe('mounted MCP settings', () => {
     for (const name of ['kb_manage', 'render_ui', 'session_rename', 'session_send']) {
       const id = buildCherryBuiltinMcpToolName(name)
       expect(auto).toContain(id)
-      expect(claudeMcpAccess(id, WITHOUT_HOST_TOOLS)?.approval).toBe('auto')
+      expect(claudeMcpDecision(id, WITHOUT_HOST_TOOLS, undefined, 'default', INTERACTIVE)?.kind).toBe('allow')
     }
-    expect(prompt).toContain('mcp__cherry-tools__web_fetch')
+    expect(auto).not.toContain('mcp__cherry-tools__web_fetch')
     await expect(
       evaluate(
         makeCtx({
@@ -1110,7 +1126,7 @@ describe('mounted MCP settings', () => {
       )
     ).resolves.toBeUndefined()
     for (const name of ['mcp__cherry-tools__future_mutator', 'mcp__assistant__navigate', 'mcp__weather__render_ui']) {
-      expect(claudeMcpAccess(name, WITHOUT_HOST_TOOLS)).toBeUndefined()
+      expect(claudeMcpDecision(name, WITHOUT_HOST_TOOLS, undefined, 'default', INTERACTIVE)).toBeUndefined()
       expect(auto).not.toContain(name)
     }
   })

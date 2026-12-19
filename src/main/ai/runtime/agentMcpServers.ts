@@ -27,7 +27,6 @@ import {
   genUiPlugin,
   automationPreferences,
   builtinAgentPlugins,
-  builtinToolAccess,
   isBuiltinEnabled,
   allowsMcpTool,
   resolveCherryMcp
@@ -36,12 +35,7 @@ import { buildAgentSessionTopicId } from '@shared/ai/agentSessionTopic'
 import { MCP_TASK_TOOL_NAMES } from '@shared/ai/builtinTools'
 import { CHERRY_MCP_SERVER, buildRawMcpToolName } from '@shared/ai/tools/cherryToolIdentity'
 import { type McpConnector, resolveMcpConnector } from '@shared/ai/tools/mcpConnector'
-import {
-  remoteSkillTools,
-  resolveMcpSourceSkillAccess,
-  toMcpToolAccess,
-  type McpSourceToolAccess
-} from '@shared/ai/tools/mcpSourcePolicy'
+import { remoteSkillTools } from '@shared/ai/tools/mcpSourcePolicy'
 import type { AgentEntity } from '@shared/data/api/schemas/agents'
 import { type AgentSessionEntity, getSessionWorkingDirectory } from '@shared/data/api/schemas/agentSessions'
 import { AGENT_WORKSPACE_TYPE, type AgentSessionWorkspaceSource } from '@shared/data/api/schemas/agentWorkspaces'
@@ -132,29 +126,6 @@ export function builtinMcpContext(
   }
 }
 
-// Host tasks and remote skill reads have no owning plugin. Reads are scoped to a URI.
-export function sessionToolAccess(
-  server: string,
-  name: string,
-  input?: Readonly<Record<string, unknown>>
-): (McpSourceToolAccess & { interactiveOnly?: boolean }) | undefined {
-  if (server === CHERRY_MCP_SERVER.SKILLS) {
-    if (name === remoteSkillTools.list) return { enabled: true, approval: 'auto' }
-    if (name === remoteSkillTools.load || name === remoteSkillTools.read) {
-      if (typeof input?.server_id !== 'string' || typeof input.skill_uri !== 'string')
-        return { enabled: true, approval: 'prompt' }
-      const source = mcpServerService.findByIdOrName(input.server_id)
-      return source?.id === input.server_id && source.isActive
-        ? resolveMcpSourceSkillAccess(source, input.skill_uri)
-        : { enabled: false, approval: 'prompt' }
-    }
-  }
-  if (server === CHERRY_MCP_SERVER.CHERRY_TOOLS && MCP_TASK_TOOL_NAMES.some((tool) => tool === name))
-    return { enabled: true, approval: 'auto' }
-  const access = builtinToolAccess(server, name)
-  return access && { ...toMcpToolAccess(access), interactiveOnly: access.interactiveOnly }
-}
-
 /** Build the complete MCP server set exposed by an agent session, independent of runtime transport. */
 export function buildAgentMcpServers(
   session: AgentSessionEntity,
@@ -205,6 +176,7 @@ export function buildAgentMcpServers(
       if (mcpServerSnapshots && !serverSnapshot) {
         throw new Error(`MCP server not found in request snapshot: ${mcpId}`)
       }
+      if (legacyServer?.isActive === false) continue
       if (!legacyServer) throw new Error(`MCP server not found: ${mcpId}`)
       const existingMount = mountedMcpServerIds.get(legacyServer.id)
       if (existingMount !== undefined) {

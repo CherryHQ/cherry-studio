@@ -2,7 +2,6 @@ import { realpath } from 'node:fs/promises'
 import path from 'node:path'
 
 import { application } from '@application'
-import type { ApprovalHostFacts } from '@main/ai/toolApproval/toolDecision'
 import type { JsonValue } from '@cherrystudio/agent-runtime'
 import { isGenUiToolName } from '@cherrystudio/gen-ui-protocol'
 import { BUILTIN_AGENT_TOOL_GUARD_RULES } from '@main/ai/agents/builtin/builtinAgentGuardRules'
@@ -12,6 +11,7 @@ import {
   isAllowedInReadonlyEventTurn,
   READONLY_EVENT_TURN_BLOCK_REASON
 } from '@main/ai/toolApproval/readonlyEventPolicy'
+import type { ApprovalHostFacts, McpAccess } from '@main/ai/toolApproval/toolDecision'
 import type { ToolGuardInteractionState } from '@main/ai/toolApproval/toolGuards'
 import { evaluateToolGuards, runsInSandbox, SANDBOX_ESCAPE_GUARD_RULE } from '@main/ai/toolApproval/toolGuards'
 import { evaluateUserDataSqliteGuard, normalizePiNativePathInput } from '@main/ai/toolApproval/userDataSqliteGuard'
@@ -20,7 +20,6 @@ import { t } from '@main/i18n'
 import { terminalConversationId } from '@main/services/terminal/contracts'
 import { canonicalizePathForContainment } from '@main/utils/file'
 import { PI_BUILTIN_TOOLS } from '@shared/ai/piBuiltinTools'
-import type { McpSourceToolAccess } from '@shared/ai/tools/mcpSourcePolicy'
 import type { AgentPermissionMode } from '@shared/data/api/schemas/agents'
 
 export interface PiApprovalContext {
@@ -32,16 +31,10 @@ export interface PiApprovalContext {
   getPermissionMode(): AgentPermissionMode | undefined
   isDisabled(toolName: string): boolean
   builtinRole?: string
-  getMcpAccess?(
-    name: string,
-    input: Readonly<Record<string, unknown>>
-  ): (McpSourceToolAccess & { interactiveOnly?: boolean; external?: boolean }) | undefined
+  getMcpAccess?(name: string, input: Readonly<Record<string, unknown>>): McpAccess | undefined
   /** Contained `bash` calls run in the connection's shell sandbox. */
   sandboxed?: boolean
 }
-
-export const MCP_MANUAL_APPROVAL_UNATTENDED_DENIAL =
-  'This MCP tool requires manual approval in MCP settings and cannot run in an unattended turn. Turn on Auto Approve for this tool in MCP settings so unattended runs can use it when the agent permission mode allows, or retry interactively.'
 
 const BEHAVIOR_META_TOOLS = new Set([
   'AskUserQuestion',
@@ -54,7 +47,7 @@ const BEHAVIOR_META_TOOLS = new Set([
   'stop_subagent'
 ])
 
-/** Gather environment facts; the shared behavior gate decides whether the call may run. */
+/** Gather environment facts; Main evaluates them against live session restrictions. */
 export async function readPiApprovalFacts(
   ctx: PiApprovalContext,
   name: string,
@@ -86,7 +79,6 @@ export async function readPiApprovalFacts(
     terminal.shellFacts.programRevision === input.program_revision
   const disabled =
     ctx.isDisabled(name) ||
-    access?.enabled === false ||
     (name === 'terminal_send' &&
       ((!terminalCommand && !blockInput) ||
         !terminal ||
@@ -140,9 +132,6 @@ export async function readPiApprovalFacts(
     readonlyEventTurn && !isAllowedInReadonlyEventTurn(name, category) ? READONLY_EVENT_TURN_BLOCK_REASON : undefined
   const mandatoryBlock =
     readonlyEventBlock ??
-    (access?.interactiveOnly && (interaction.currentTurn === 'headless' || interaction.userResponse === 'unavailable')
-      ? 'This MCP tool requires an interactive user turn.'
-      : undefined) ??
     (call.fromSubagent && isGenUiToolName(name)
       ? GEN_UI_SUBAGENT_DENIAL
       : commandPolicy?.effect === 'deny'
@@ -155,7 +144,6 @@ export async function readPiApprovalFacts(
     category,
     disabled,
     ...(access && { mcp: access }),
-    autoApproved: !access?.external && access?.approval === 'auto',
     approvalRequired: policyAsk || guard?.effect === 'ask',
     withinAllowedRoots:
       (category === 'read' || category === 'edit') &&

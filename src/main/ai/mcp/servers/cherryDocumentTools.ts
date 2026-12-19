@@ -12,7 +12,6 @@ import type { TasksServerExtension } from '@main/ai/mcp/extensions/tasks'
 import { listAgentSessionAttachments } from '@main/ai/messages/agentSessionAttachments'
 import { isWinArm64 } from '@main/core/platform'
 import { t } from '@main/i18n'
-import { assertPluginEnabled, office } from '@main/services/plugins/builtinAgentPlugins'
 import type { FileAttachment } from '@main/utils/downloadAsBase64'
 import { isSameOrInside, realpath } from '@main/utils/file'
 import {
@@ -164,7 +163,6 @@ export function registerDocumentTools(
     TO_MARKDOWN_TOOL_NAME,
     { title: 'Convert to Markdown', description: TO_MARKDOWN_DESCRIPTION, inputSchema: toMarkdownInputSchema },
     async ({ path: sourcePath }, ctx) => {
-      assertPluginEnabled(office)
       const writeOutput = async (markdownText: string, signal: AbortSignal) => {
         const markdown = markdownText.trim()
         if (!markdown) throw new Error('Document conversion produced no text')

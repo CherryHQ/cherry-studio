@@ -11,7 +11,6 @@ export interface ClaudeToolDescriptor {
   sourceId?: string
   sourceName?: string
   sourceToolName?: string
-  sourceApproval?: ToolApproval
 }
 
 export interface ClaudeToolDecision {
@@ -55,20 +54,10 @@ export function matchesClaudeToolRule(rule: string, descriptor: ClaudeToolDescri
   return false
 }
 
-function sourceDecision(descriptor: ClaudeToolDescriptor): ClaudeToolDecision | undefined {
-  if (descriptor.sourceApproval === 'prompt') {
-    return { id: descriptor.id, approval: 'prompt' }
-  }
-  return undefined
-}
-
 export function resolveClaudeToolAccess(
   descriptor: ClaudeToolDescriptor,
   policy: ClaudeToolPolicy
 ): ClaudeToolDecision {
-  const source = sourceDecision(descriptor)
-  if (source) return source
-
   if (policy.permissionMode === 'bypassPermissions') {
     return { id: descriptor.id, approval: 'auto' }
   }

@@ -3,11 +3,11 @@ import { serveStdio } from '@modelcontextprotocol/server/stdio'
 import { setupTestDatabase } from '@test-helpers/db'
 import { connectMcpTestClient } from '@test-helpers/mcp/client'
 import { createMcpSkillsFixture } from '@test-helpers/mcpSkills'
+import { callKeyOf, createPiTestGate } from '@test-helpers/piTestSupport'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import * as z from 'zod'
 
 import { application } from '@application'
-import { callKeyOf, createPiTestGate } from '@test-helpers/piTestSupport'
 import { agentTable } from '@data/db/schemas/agent'
 import { agentMcpServerTable } from '@data/db/schemas/assistantRelations'
 import { agentService } from '@data/services/AgentService'
@@ -16,9 +16,9 @@ import { ClientMcpConnection } from '@main/ai/mcp/connections/ClientMcpConnectio
 import type { McpConnection } from '@main/ai/mcp/connections/McpConnection'
 import { McpCatalogService } from '@main/ai/mcp/McpCatalogService'
 import { McpRuntimeService } from '@main/ai/mcp/McpRuntimeService'
-import { sessionToolAccess } from '@main/ai/runtime/agentMcpServers'
-import { CLAUDE_TOOL_GUARD_RULES, claudeMcpAccess } from '@main/ai/runtime/claudeCode/guardRules'
+import { CLAUDE_TOOL_GUARD_RULES, claudeMcpDecision } from '@main/ai/runtime/claudeCode/guardRules'
 import { createPiInteractionPorts } from '@main/ai/runtime/piDurable/piBehaviorHost'
+import { sessionToolAccess } from '@main/ai/toolApproval/mcpAccess'
 import { toolApprovalRegistry } from '@main/ai/toolApproval/ToolApprovalRegistry'
 import { evaluateToolGuards } from '@main/ai/toolApproval/toolGuards'
 import { BaseService } from '@main/core/lifecycle'
@@ -164,7 +164,10 @@ describe('remote skills MCP tools', () => {
           const decision = await evaluateToolGuards(CLAUDE_TOOL_GUARD_RULES, {
             toolName: name,
             input,
-            mcpAccess: claudeMcpAccess(name, mountedServers, input),
+            mcpDecision: claudeMcpDecision(name, mountedServers, input, mode, {
+              currentTurn: 'interactive',
+              userResponse: 'stream'
+            }),
             permissionMode: mode,
             builtinRole: undefined,
             pluginDirectories: new Map(),

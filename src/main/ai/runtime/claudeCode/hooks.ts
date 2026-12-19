@@ -21,7 +21,7 @@ import { SAVE_ATTACHMENT_TOOL_NAME } from '@main/ai/tools/saveAttachment'
 import { CHERRY_MCP_SERVER, buildRawMcpToolName } from '@shared/ai/tools/cherryToolIdentity'
 
 import { BASH_NO_PROGRESS_HARD_THRESHOLD, BASH_NO_PROGRESS_THRESHOLD, BASH_RUN_BREAK_TOOLS } from './bashNoProgress'
-import { CLAUDE_TOOL_GUARD_RULES, claudeMcpAccess } from './guardRules'
+import { CLAUDE_TOOL_GUARD_RULES, claudeMcpDecision } from './guardRules'
 import { createClaudeCodeIdentityHooks } from './identityHooks'
 import { sandboxEscapeGuidance } from './sandboxSettings'
 import { checkSkillRuntimeDependencies, SKILL_TOOL_NAME } from './skillDependencies'
@@ -96,7 +96,14 @@ export function buildClaudeCodeHooks(ctx: ClaudeCodeHookContext): ClaudeCodeSett
       input: toolInput,
       permissionMode,
       builtinRole: ctx.builtinRole,
-      mcpAccess: claudeMcpAccess(toolName, ctx.mountedServers, toolInput),
+      mcpDecision: claudeMcpDecision(
+        toolName,
+        ctx.mountedServers,
+        toolInput,
+        permissionMode,
+        interaction,
+        snapshot.resolveMcp
+      ),
       pluginDirectories: ctx.pluginDirectories,
       cwd,
       agentDataPath,

@@ -28,7 +28,7 @@ vi.mock('@main/core/lifecycle', async () => {
 // hooks.ts module-load deps the outcome hook never touches.
 vi.mock('@main/ai/steerReminder', () => ({ wrapSteerReminder: (text: string) => text }))
 vi.mock('@main/ai/toolApproval/toolGuards', () => ({ evaluateToolGuards: vi.fn(async () => undefined) }))
-vi.mock('../guardRules', () => ({ CLAUDE_TOOL_GUARD_RULES: [], claudeMcpAccess: vi.fn() }))
+vi.mock('../guardRules', () => ({ CLAUDE_TOOL_GUARD_RULES: [], claudeMcpDecision: vi.fn() }))
 vi.mock('../skillDependencies', () => ({ SKILL_TOOL_NAME: 'Skill', checkSkillRuntimeDependencies: vi.fn() }))
 
 import { evaluateToolGuards } from '@main/ai/toolApproval/toolGuards'

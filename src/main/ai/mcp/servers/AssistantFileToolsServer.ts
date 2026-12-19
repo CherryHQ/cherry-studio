@@ -21,7 +21,6 @@ import {
   saveAttachmentToWorkspace
 } from '@main/ai/tools/saveAttachment'
 import { withComponentPreferences } from '@main/services/plugins/builtin/mcpPreferences'
-import { assertPluginEnabled, assistantFilesPlugin } from '@main/services/plugins/builtinAgentPlugins'
 import { isAbortError } from '@main/utils/error'
 import { READ_FILE_TOOL_NAME, readFileInputSchema } from '@shared/ai/builtinTools'
 import type { AgentWorkspaceType } from '@shared/data/api/schemas/agentWorkspaces'
@@ -50,7 +49,6 @@ function failureText(error: unknown): string {
 
 async function runTool(name: string, signal: AbortSignal, run: () => Promise<unknown>): Promise<CallToolResult> {
   try {
-    assertPluginEnabled(assistantFilesPlugin)
     const value = await run()
     return { content: [{ type: 'text', text: typeof value === 'string' ? value : JSON.stringify(value) }] }
   } catch (error) {

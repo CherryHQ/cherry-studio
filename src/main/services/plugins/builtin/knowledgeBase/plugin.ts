@@ -3,6 +3,7 @@ import { CHERRY_MCP_SERVER } from '@shared/ai/tools/cherryToolIdentity'
 
 export const knowledgeMcp = {
   key: 'mcp',
+  readOnlyTools: [KB_LIST_TOOL_NAME, KB_SEARCH_TOOL_NAME, KB_READ_TOOL_NAME],
   promptTools: [KB_MANAGE_TOOL_NAME],
   register: 'registerKnowledgeTools',
   name: CHERRY_MCP_SERVER.CHERRY_TOOLS,

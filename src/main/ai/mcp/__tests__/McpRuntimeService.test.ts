@@ -32,6 +32,7 @@ import { mcpPackageService } from '../McpPackageService'
 
 const mcpCatalogMock = vi.hoisted(() => ({
   clearSharedToolsCache: vi.fn(),
+  listTools: () => [],
   refreshTools: vi.fn().mockResolvedValue(undefined)
 }))
 const interactionMocks = vi.hoisted(() => ({
@@ -319,6 +320,27 @@ describe('McpRuntimeService connection ownership', () => {
           )
     await expect(call).rejects.toThrow('MCP tool is disabled: search_docs')
     expect(connectionFactoryMocks.createExternal).not.toHaveBeenCalled()
+  })
+
+  it.each(['direct', 'forwarded'])('rechecks revocation during connection setup before %s dispatch', async (route) => {
+    const service = new McpRuntimeService()
+    const dispatch = vi.fn().mockResolvedValue({ content: [] })
+    vi.spyOn(service as any, 'getOrCreateConnection').mockImplementation(async () => {
+      getByIdMock.mockReturnValue({ ...server, toolSettings: { search_docs: { enabled: false } } })
+      return { callTool: dispatch, forwardRequest: dispatch }
+    })
+    const name = 'search_docs'
+    const call =
+      route === 'direct'
+        ? service.callToolByServer({ server, name, args: {} })
+        : service.forwardRequest(
+            server.id,
+            'tools/call',
+            { name },
+            { capabilities: {}, signal: new AbortController().signal }
+          )
+    await expect(call).rejects.toThrow('MCP tool is disabled: search_docs')
+    expect(dispatch).not.toHaveBeenCalled()
   })
 
   it('blocks stale plugin server snapshots after the parent is disabled', async () => {

@@ -8,7 +8,7 @@
  * same reason deterministically that the SDK's parallel severity fold produced by race before.
  * `bypassBehavior` is the single authority on what bypassPermissions lifts: it skips the
  * interactive effect of 'skipInteractiveEffect' rules and nothing else — headless denials hold in
- * every mode except approval-required and global-install, whose `skipHeadlessDenyInBypass`
+ * every mode except global-install, whose `skipHeadlessDenyInBypass`
  * opt-outs allow unattended Full Access. A rule whose only decision is a headless
  * denial declares no `bypassBehavior`; there is no effect for bypass to skip.
  */
@@ -17,7 +17,6 @@ import path from 'node:path'
 
 import { isGenUiToolName } from '@cherrystudio/gen-ui-protocol'
 import { BUILTIN_AGENT_TOOL_GUARD_RULES } from '@main/ai/agents/builtin/builtinAgentGuardRules'
-import { sessionToolAccess } from '@main/ai/runtime/agentMcpServers'
 import {
   type CommandCheck,
   checkCommand,
@@ -25,14 +24,17 @@ import {
   isReadOnlyCommand
 } from '@main/ai/toolApproval/commandPolicy'
 import { detectGlobalInstall, detectMiseMutation } from '@main/ai/toolApproval/dependencyGuard'
+import { chatMcpDecision, sessionToolAccess } from '@main/ai/toolApproval/mcpAccess'
 import {
   isAllowedInReadonlyEventTurn,
   READONLY_EVENT_TURN_BLOCK_REASON
 } from '@main/ai/toolApproval/readonlyEventPolicy'
+import { decideMcpApproval, type McpAccess } from '@main/ai/toolApproval/toolDecision'
 import {
   type GuardHit,
   SANDBOX_ESCAPE_GUARD_RULE,
   type ToolGuardContext,
+  type ToolGuardInteractionState,
   type ToolGuardRule
 } from '@main/ai/toolApproval/toolGuards'
 import { evaluateUserDataSqliteGuard, USER_DATA_SQLITE_GUARD_REASON } from '@main/ai/toolApproval/userDataSqliteGuard'
@@ -68,7 +70,7 @@ export const WORKSPACE_PATH_FIELDS = {
   Write: 'file_path'
 } as const
 
-export function claudeMcpAccess(
+function claudeMcpAccess(
   runtimeName: string,
   mountedServers: ReadonlySet<string>,
   input?: Readonly<Record<string, unknown>>
@@ -78,18 +80,35 @@ export function claudeMcpAccess(
   return sessionToolAccess(parts.serverPart, parts.toolPart, input)
 }
 
+export function claudeMcpDecision(
+  runtimeName: string,
+  mountedServers: ReadonlySet<string>,
+  input: Readonly<Record<string, unknown>> | undefined,
+  permissionMode: ToolGuardContext['permissionMode'],
+  interaction: ToolGuardInteractionState,
+  resolveExternal?: (name: string) => McpAccess,
+  explicitAsk = false
+) {
+  if (!runtimeName.startsWith('mcp__')) return undefined
+  const access = claudeMcpAccess(runtimeName, mountedServers, input) ?? resolveExternal?.(runtimeName)
+  if (!access) return undefined
+  return decideMcpApproval(access, permissionMode, interaction, {
+    sessionAllows: interaction.currentTurn === 'headless',
+    explicitAsk
+  })
+}
+
 // The SDK needs explicit names: a prefix would silently allow future tools.
 export function claudeMcpToolNames(visible: ReadonlySet<string>, disallowedTools: readonly string[] = []) {
-  const auto: string[] = [],
-    prompt: string[] = []
+  const auto: string[] = []
   for (const runtimeName of visible) {
     if (isAgentMcpToolDisabled(runtimeName, disallowedTools)) continue
     const parts = parseFunctionCallToolName(runtimeName)
     if (!parts) continue
     const access = sessionToolAccess(parts.serverPart, parts.toolPart)
-    if (access?.enabled) (access.approval === 'auto' ? auto : prompt).push(runtimeName)
+    if (access && chatMcpDecision(access) === 'allow') auto.push(runtimeName)
   }
-  return { auto, prompt }
+  return auto
 }
 
 function shellCommand(ctx: ToolGuardContext): string | undefined {
@@ -227,7 +246,7 @@ const CROSS_CUTTING_TOOL_GUARD_RULES: readonly ToolGuardRule[] = [
     id: 'disabled-tool',
     bypassBehavior: 'enforce',
     match: {
-      when: (ctx) => (ctx.isDisabled(ctx.toolName) || ctx.mcpAccess?.enabled === false ? {} : null)
+      when: (ctx) => (ctx.isDisabled(ctx.toolName) ? {} : null)
     },
     effect: 'deny',
     reason: (_hit, ctx) => `The ${ctx.toolName} tool is disabled for this agent.`
@@ -334,25 +353,18 @@ const CROSS_CUTTING_TOOL_GUARD_RULES: readonly ToolGuardRule[] = [
     reason: 'AskUserQuestion requires a live user response.'
   },
   {
-    id: 'interactive-mcp-only',
-    match: {
-      when: (ctx) => (ctx.mcpAccess?.interactiveOnly ? {} : null)
-    },
-    headless: { predicate: 'either', reason: HEADLESS_INTERACTIVE_TOOL_DENIAL }
+    id: 'mcp-block',
+    bypassBehavior: 'enforce',
+    match: { when: ({ mcpDecision }) => (mcpDecision?.kind === 'block' ? { evidence: mcpDecision.reason } : null) },
+    effect: 'deny',
+    reason: (hit) => hit.evidence!
   },
   {
     id: 'approval-required',
-    bypassBehavior: 'skipInteractiveEffect',
-    match: {
-      when: (ctx) => (ctx.mcpAccess?.approval === 'prompt' ? {} : null)
-    },
+    bypassBehavior: 'enforce',
+    match: { when: ({ mcpDecision }) => (mcpDecision?.kind === 'ask' ? {} : null) },
     effect: 'ask',
-    reason: (_hit, ctx) => `The ${ctx.toolName} tool requires per-call user approval.`,
-    headless: {
-      predicate: 'responder-unavailable',
-      reason: HEADLESS_INTERACTIVE_TOOL_DENIAL,
-      skipHeadlessDenyInBypass: true
-    }
+    reason: (_hit, ctx) => `The ${ctx.toolName} tool requires per-call user approval.`
   },
   {
     // `cwd` establishes the default SDK working directory but does not itself prevent an absolute

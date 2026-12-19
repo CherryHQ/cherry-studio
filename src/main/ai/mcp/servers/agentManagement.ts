@@ -32,7 +32,6 @@ import type { TasksServerExtension } from '@main/ai/mcp/extensions/tasks'
 import { managementMcp } from '@main/services/plugins/builtin/agentManagement/plugin'
 import { onboardingMcp } from '@main/services/plugins/builtin/onboarding/plugin'
 import {
-  assertPluginEnabled,
   isBuiltinEnabled,
   isPluginToolEnabled,
   managementPlugin,
@@ -473,11 +472,7 @@ function configSetBootstrap(ctx: AutonomyToolsContext, completed: boolean): Call
   return { content: [{ type: 'text', text }] }
 }
 
-function assertConfigMutationAuthorized(
-  ctx: AutonomyToolsContext,
-  owner: typeof managementPlugin | typeof onboardingPlugin = managementPlugin
-): void {
-  assertPluginEnabled(owner)
+function assertConfigMutationAuthorized(ctx: AutonomyToolsContext): void {
   const interaction = application.get('AgentSessionRuntimeService').getInteractionState(ctx.sessionId)
   if (interaction.currentTurn === 'headless') {
     throw new Error(
@@ -493,9 +488,8 @@ async function runConfig(
   serverCtx?: ServerContext
 ): Promise<CallToolResult> {
   const owner = onboardingActions.some((action) => action === args.action) ? onboardingPlugin : managementPlugin
-  assertPluginEnabled(owner)
   if (!isPluginToolEnabled(owner, CONFIG_TOOL_NAME)) throw new Error('Config action disabled in plugin settings')
-  if (args.action !== 'status') assertConfigMutationAuthorized(ctx, owner)
+  if (args.action !== 'status') assertConfigMutationAuthorized(ctx)
   switch (args.action) {
     case 'status':
       return configStatus(ctx)

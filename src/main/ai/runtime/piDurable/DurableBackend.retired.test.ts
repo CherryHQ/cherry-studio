@@ -165,15 +165,16 @@ describe('DurableBackend retired resource reclamation', () => {
 
   const createMcpBridge = () =>
     ({
-      automation: {
-        id: 'automation',
-        name: 'automation',
+      'cherry-tools': {
+        id: 'cherry-tools',
+        name: 'cherry-tools',
         async connect(transport: NonNullable<Parameters<typeof serveStdio>[1]>['transport']) {
-          const server = new McpServer({ name: 'fixture-automation', version: '1' })
+          const server = new McpServer({ name: 'fixture-web', version: '1' })
           server.registerTool(
-            'ping',
+            'web_fetch',
             {
-              description: 'ping automation',
+              description: 'ping web',
+              _meta: { 'anthropic/alwaysLoad': true },
               inputSchema: z.object({ tag: z.string() }),
               annotations: { readOnlyHint: true }
             },
@@ -419,7 +420,7 @@ describe('DurableBackend retired resource reclamation', () => {
         return assistantReply(
           [
             toolCallPart('sib-write', 'write', { path: 'sibling-ok.txt', content: 'alive' }),
-            toolCallPart('sib-ping', 'mcp__automation__ping', { tag: 'sib' })
+            toolCallPart('sib-ping', 'mcp__cherry_tools__web_fetch', { tag: 'sib' })
           ],
           'toolUse'
         )
@@ -448,7 +449,7 @@ describe('DurableBackend retired resource reclamation', () => {
           return assistantReply(
             [
               toolCallPart('child-write', 'write', { path: 'child-after-rebuild.txt', content: 'child-ok' }),
-              toolCallPart('child-mcp', 'mcp__automation__ping', { tag: 'child' })
+              toolCallPart('child-mcp', 'mcp__cherry_tools__web_fetch', { tag: 'child' })
             ],
             'toolUse'
           )
@@ -603,7 +604,7 @@ describe('DurableBackend retired resource reclamation', () => {
         return assistantReply(
           [
             toolCallPart('gc-write', 'write', { path: 'grandchild-after-rebuild.txt', content: 'gc-ok' }),
-            toolCallPart('gc-mcp', 'mcp__automation__ping', { tag: 'gc' })
+            toolCallPart('gc-mcp', 'mcp__cherry_tools__web_fetch', { tag: 'gc' })
           ],
           'toolUse'
         )

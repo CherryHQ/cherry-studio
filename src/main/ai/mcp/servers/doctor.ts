@@ -5,7 +5,6 @@ import { loggerService } from '@logger'
 import { DOCTOR_TOOLS, ToolError } from '@main/ai/agents/doctor/doctorTools'
 import { doctorMcp } from '@main/services/plugins/builtin/doctor/plugin'
 import { withComponentPreferences } from '@main/services/plugins/builtin/mcpPreferences'
-import { assertPluginEnabled, doctorPlugin } from '@main/services/plugins/builtinAgentPlugins'
 
 const logger = loggerService.withContext('DoctorServer')
 
@@ -27,7 +26,6 @@ export function createDoctorServer(sessionId: string): McpServer {
       },
       async (args): Promise<CallToolResult> => {
         try {
-          assertPluginEnabled(doctorPlugin)
           application.get('DoctorAgentService').reportBindingForSession(sessionId)
           return await tool.handler(args, { sessionId })
         } catch (error) {

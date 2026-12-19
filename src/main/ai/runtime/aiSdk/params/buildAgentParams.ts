@@ -654,7 +654,7 @@ export async function resolveTools(
     producers.length === 1 &&
     producers[0].name === FS_READ_TOOL_NAME
       ? selected.filter((entry) => entry.name !== FS_READ_TOOL_NAME)
-      : selected
+      : selected.filter((entry) => !clientToolNames.has(entry.name))
   let tools: ToolSet | undefined
   if (activeEntries.length > 0) {
     tools = {}
@@ -670,9 +670,7 @@ export async function resolveTools(
   const requestRegistry = new ToolRegistry()
   for (const entry of activeEntries) requestRegistry.register(entry)
   const exposed = await applyDeferExposition(tools, requestRegistry, model.contextWindow)
-  const citableTools = activeEntries
-    .map((entry) => entry.name)
-    .filter((name) => citableToolNames.has(name) && !clientToolNames.has(name))
+  const citableTools = activeEntries.map((entry) => entry.name).filter((name) => citableToolNames.has(name))
   return {
     tools: exposed.tools,
     deferredEntries: exposed.deferredEntries,
@@ -681,9 +679,7 @@ export async function resolveTools(
     mcpResourceServerIds,
     mcpServerIds: new Set([
       ...mcpResourceServerIds,
-      ...activeEntries.flatMap((entry) =>
-        entry.namespace.startsWith('mcp:') && !clientToolNames.has(entry.name) ? [entry.namespace.slice(4)] : []
-      )
+      ...activeEntries.flatMap((entry) => (entry.namespace.startsWith('mcp:') ? [entry.namespace.slice(4)] : []))
     ])
   }
 }

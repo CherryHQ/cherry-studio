@@ -19,6 +19,7 @@ export const webPlugin = {
       register: 'registerWebTools',
       name: CHERRY_MCP_SERVER.CHERRY_TOOLS,
       tools: lookups,
+      readOnlyTools: lookups,
       citations: lookups,
       guidance: {
         key: 'pictures',

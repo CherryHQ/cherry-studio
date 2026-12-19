@@ -180,7 +180,7 @@ describe('Claude MCP approval defaults', () => {
         allowAnyOwnedChannel: false
       }
     )
-    return claudeMcpToolNames(context.visible, disabledTools).auto
+    return claudeMcpToolNames(context.visible, disabledTools)
   }
   it('lists only explicitly enabled auto-approvals by default', () => {
     const allowed = allowedFor([])

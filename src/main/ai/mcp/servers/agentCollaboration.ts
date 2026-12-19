@@ -9,11 +9,7 @@ import { conversationEvidence } from '@main/ai/messages/conversationEvidence'
 import { findPersistedToolOutput } from '@main/ai/messages/persistedToolOutput'
 import { readConversation, type ReadConversationInput } from '@main/ai/messages/readConversation'
 import { runtimeDriverRegistry } from '@main/ai/runtime/registry'
-import {
-  assertPluginEnabled,
-  collaborationPlugin,
-  AGENT_LIST_TOOL_NAME
-} from '@main/services/plugins/builtinAgentPlugins'
+import { AGENT_LIST_TOOL_NAME } from '@main/services/plugins/builtinAgentPlugins'
 import {
   AGENT_DELEGATE_TOOL_NAME,
   DELEGATION_CANCEL_TOOL_NAME,
@@ -118,7 +114,6 @@ async function runSessionTool(
   run: () => CallToolResult | Promise<CallToolResult>
 ): Promise<CallToolResult> {
   try {
-    assertPluginEnabled(collaborationPlugin)
     assertCurrentSessionIdentity(ctx)
     assertSessionToolsAuthorized(ctx)
     return await run()

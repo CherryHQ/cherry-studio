@@ -5,15 +5,18 @@ import type { AgentPermissionMode as PermissionMode } from '@shared/data/api/sch
 import type { ToolGuardInteractionState } from './toolGuards'
 
 type ToolCategory = 'read' | 'edit' | 'meta' | 'other'
-/** C10, C11: what the host knows about one call. */
+export type McpAccess = McpSourceToolAccess & {
+  readonly readOnly?: boolean
+  readonly interactiveOnly?: boolean
+  /** Automatic access on an external server leaves consent to the session. */
+  readonly requiresSessionGrant?: boolean
+}
+
 export type ApprovalHostFacts = {
   readonly category: ToolCategory
-  readonly mcp?: McpSourceToolAccess & { readOnly?: boolean }
-  readonly readOnly?: boolean
+  readonly mcp?: McpAccess
   readonly disabled: boolean
-  readonly autoApproved: boolean
   readonly approvalRequired: boolean
-  readonly nonBypassable?: boolean
   readonly withinAllowedRoots: boolean
   /** Why the SQLite guard blocks this call, when it does. */
   readonly sqliteGuard?: string
@@ -33,8 +36,6 @@ export type ApprovalHostFacts = {
     readonly context: string
     readonly changedReason: string
   }
-  /** Cross-session delegation must originate in an interactive turn, even under full access. */
-  readonly delegation?: 'interactive' | 'unattended'
 }
 
 export type ApprovalDecision =
@@ -52,18 +53,23 @@ export const MCP_MANUAL_APPROVAL_UNATTENDED_DENIAL =
   'This MCP tool requires manual approval in MCP settings and cannot run in an unattended turn. Turn on Auto Approve for this tool in MCP settings so unattended runs can use it when the agent permission mode allows, or retry interactively.'
 
 export function decideMcpApproval(
-  access: McpSourceToolAccess,
+  access: McpAccess,
   mode: PermissionMode | undefined,
   interaction: ToolGuardInteractionState,
-  options: { sessionAllows: boolean; planning?: boolean; readOnly?: boolean; explicitAsk?: boolean }
+  options: { sessionAllows: boolean; planning?: boolean; explicitAsk?: boolean }
 ): ApprovalDecision {
   if (!access.enabled) return { kind: 'block', reason: 'This MCP tool is disabled or its server is unavailable.' }
-  if ((mode === 'plan' || options.planning) && !options.readOnly) return { kind: 'block', reason: PLAN_BLOCK }
+  if ((mode === 'plan' || options.planning) && !access.readOnly) return { kind: 'block', reason: PLAN_BLOCK }
   if (interaction.currentTurn === 'none' && interaction.userResponse === 'unavailable')
-    return { kind: 'block', reason: UNATTENDED }
-  // An empty MCP ask list removes a source restriction. The session must still permit the call.
-  if (!options.explicitAsk && (mode === 'bypassPermissions' || (options.sessionAllows && access.approval === 'auto')))
-    return { kind: 'allow' }
+    return { kind: 'block', reason: 'This MCP call has no active turn.' }
+  if (access.interactiveOnly && (interaction.currentTurn === 'headless' || interaction.userResponse === 'unavailable'))
+    return {
+      kind: 'block',
+      reason:
+        'Cross-Session delegation requires an interactive user turn and is denied in delivery-, channel-, or scheduled-triggered turns. The call did not run; do not retry it in this turn. If this turn was started by a delivery with reply policy "completion", your final assistant output is returned to the sender automatically — write your answer as normal output instead.'
+    }
+  const automatic = access.approval === 'auto' && (!access.requiresSessionGrant || options.sessionAllows)
+  if (!options.explicitAsk && (mode === 'bypassPermissions' || automatic)) return { kind: 'allow' }
   if (interaction.userResponse !== 'unavailable') return { kind: 'ask' }
   return {
     kind: 'block',
@@ -96,48 +102,31 @@ export function decideApproval(
   if (host.mandatoryBlock) return { kind: 'block', reason: host.mandatoryBlock }
   if (host.disabled) return { kind: 'block', reason: `Tool "${call.tool}" is disabled for this agent.` }
   if (host.sqliteGuard) return { kind: 'block', reason: host.sqliteGuard }
-  if (host.delegation === 'unattended')
-    return {
-      kind: 'block',
-      reason:
-        'Cross-Session delegation requires an interactive user turn and is denied in delivery-, channel-, or scheduled-triggered turns. The call did not run; do not retry it in this turn. If this turn was started by a delivery with reply policy "completion", your final assistant output is returned to the sender automatically — write your answer as normal output instead.'
-    }
-  if (host.delegation === 'interactive' && mode !== 'auto' && mode !== 'bypassPermissions')
-    host = { ...host, approvalRequired: true }
   if (host.miseMutation) return { kind: 'block', reason: `Blocked: ${host.miseMutation}.` }
   if (host.globalInstall) host = { ...host, approvalRequired: true }
-  if (host.mcp)
+  if (host.mcp && !host.commandPolicy && !host.globalInstall)
     return decideMcpApproval(host.mcp, mode, interaction, {
       planning,
       sessionAllows:
-        host.autoApproved ||
-        mode === 'auto' ||
-        (interaction.currentTurn === 'headless' && interaction.autoApproveHeadlessTools === true),
-      readOnly: host.mcp.readOnly ?? host.readOnly,
+        mode === 'auto' || (interaction.currentTurn === 'headless' && interaction.autoApproveHeadlessTools === true),
       explicitAsk: host.approvalRequired
     })
-  const autoAllowed = host.autoApproved && !host.approvalRequired
   // Plan mode is read-only whatever the permission mode: what would ask in `default` is blocked too.
-  if (
-    (mode === 'plan' || planning) &&
-    (host.category === 'edit' || (!autoAllowed && requiresApproval('default', host)))
-  )
+  if ((mode === 'plan' || planning) && (host.category === 'edit' || requiresApproval('default', host)))
     return { kind: 'block', reason: PLAN_BLOCK }
-  if (mode === 'bypassPermissions' && !host.nonBypassable) return { kind: 'allow' }
-  if (autoAllowed || (host.sandboxed && !host.approvalRequired) || !requiresApproval(mode, host))
-    return { kind: 'allow' }
+  if (mode === 'bypassPermissions') return { kind: 'allow' }
+  if ((host.sandboxed && !host.approvalRequired) || !requiresApproval(mode, host)) return { kind: 'allow' }
   if (attendance === 'unavailable') {
     if (
       interaction.currentTurn === 'headless' &&
       interaction.autoApproveHeadlessTools &&
       (host.category === 'read' || host.category === 'edit') &&
-      !host.nonBypassable &&
       !requiresApproval('auto', host)
     )
       return { kind: 'allow' }
     return {
       kind: 'block',
-      reason: host.approvalRequired && (!host.globalInstall || host.nonBypassable) ? UNATTENDED_REQUIRED : UNATTENDED
+      reason: host.approvalRequired && !host.globalInstall ? UNATTENDED_REQUIRED : UNATTENDED
     }
   }
   return {

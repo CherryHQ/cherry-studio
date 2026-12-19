@@ -4,7 +4,6 @@ import * as z from 'zod'
 import { application } from '@application'
 import { modelOutputToMcpResult } from '@main/ai/mcp/toolResult'
 import { cliMcp } from '@main/services/plugins/builtin/cliManager/plugin'
-import { cliPlugin, assertPluginEnabled } from '@main/services/plugins/builtinAgentPlugins'
 import { CODE_CLI_TOOL_PRESET_BY_EXECUTABLE } from '@shared/data/presets/codeCliTools'
 
 export const [CLI_LIST_TOOL_NAME, CLI_SEARCH_TOOL_NAME, CLI_INSTALL_TOOL_NAME] = cliMcp.tools
@@ -50,7 +49,6 @@ export function registerCliTools(server: McpServer): void {
       inputSchema: z.strictObject({})
     },
     async (_args, ctx) => {
-      assertPluginEnabled(cliPlugin)
       return modelOutputToMcpResult({
         type: 'json',
         value: { tools: await listCliInventory(ctx.mcpReq.signal) }
@@ -67,7 +65,6 @@ export function registerCliTools(server: McpServer): void {
       inputSchema: cliSearchInputSchema
     },
     async ({ query }) => {
-      assertPluginEnabled(cliPlugin)
       return modelOutputToMcpResult({
         type: 'json',
         value: await application.get('BinaryManager').searchRegistry(query)
@@ -84,12 +81,10 @@ export function registerCliTools(server: McpServer): void {
       inputSchema: cliInstallInputSchema
     },
     async (definition, ctx) => {
-      assertPluginEnabled(cliPlugin)
       const signal = ctx.mcpReq.signal
       const binaryManager = application.get('BinaryManager')
       const existing = (await binaryManager.getToolInventory(signal)).find((entry) => entry.name === definition.name)
 
-      assertPluginEnabled(cliPlugin)
       if (existing?.recipe === definition.tool) {
         const request = {
           name: definition.name,

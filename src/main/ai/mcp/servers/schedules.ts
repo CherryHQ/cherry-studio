@@ -7,7 +7,6 @@ import { type AgentTaskRunRecord, agentTaskRunService } from '@data/services/Age
 import { agentTaskService as taskService } from '@data/services/AgentTaskService'
 import { loggerService } from '@logger'
 import { schedulesMcp } from '@main/services/plugins/builtin/schedules/plugin'
-import { isBuiltinEnabled, schedules } from '@main/services/plugins/builtinAgentPlugins'
 import type { ScheduledTaskEntity } from '@shared/data/api/schemas/agents'
 import { AgentTaskRunStatusSchema } from '@shared/data/api/schemas/agentTaskRuns'
 import { JOB_ERROR_CODES, type TimeTrigger } from '@shared/data/api/schemas/jobs'
@@ -351,7 +350,6 @@ export function registerScheduleTools(server: McpServer, ctx: ScheduleContext) {
     schedulesMcp.tools[0],
     { title: 'Manage schedules', description: CRON_DESCRIPTION, inputSchema: CronInputSchema },
     (args) => {
-      if (!isBuiltinEnabled(schedules.id)) throw new Error('Schedules plugin disabled')
       return runCron(ctx, args)
     }
   )

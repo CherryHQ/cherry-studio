@@ -11,7 +11,7 @@ import { skillService } from '@main/ai/skills/SkillService'
 import { t } from '@main/i18n'
 import { withComponentPreferences } from '@main/services/plugins/builtin/mcpPreferences'
 import { skillManagerMcp } from '@main/services/plugins/builtin/skillManager/plugin'
-import { assertPluginEnabled, skillManagerPlugin, isBuiltinEnabled } from '@main/services/plugins/builtinAgentPlugins'
+import { skillManagerPlugin, isBuiltinEnabled } from '@main/services/plugins/builtinAgentPlugins'
 import { remoteSkillTools } from '@shared/ai/tools/mcpSourcePolicy'
 import { resolveMcpSourceSkillAccess } from '@shared/ai/tools/mcpSourcePolicy'
 import { buildGithubSkillResult, searchSkillMarketplaces } from '@shared/utils/skillMarketplace'
@@ -54,7 +54,6 @@ function registerMarketplaceTools(server: McpServer, agentId: string) {
       })
     },
     async ({ query }) => {
-      assertPluginEnabled(skillManagerPlugin)
       // A GitHub SKILL.md URL already identifies exactly one skill, so the registries have nothing to
       // add — and a skill they never indexed is only reachable this way.
       const githubResult = buildGithubSkillResult(query)
@@ -112,7 +111,6 @@ function registerMarketplaceTools(server: McpServer, agentId: string) {
       })
     },
     async ({ install_source: installSource }) => {
-      assertPluginEnabled(skillManagerPlugin)
       if (!issuedInstallSources.has(installSource)) {
         throw new Error(
           "'install_source' was not returned by search_skills in this session; search again and use the exact result"

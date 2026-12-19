@@ -43,12 +43,6 @@ describe('Claude Code tool rules', () => {
     expect(matchesClaudeToolRule('mcp__other__searchDocs', mcpSearch)).toBe(false)
   })
 
-  it('lets source force-prompt override mode defaults', () => {
-    expect(
-      resolveClaudeToolAccess({ ...read, sourceApproval: 'prompt' }, { permissionMode: 'bypassPermissions' }).approval
-    ).toBe('prompt')
-  })
-
   it('applies mode, safe, and manual defaults in order', () => {
     expect(resolveClaudeToolAccess(webSearch, { permissionMode: 'bypassPermissions' }).approval).toBe('auto')
     expect(resolveClaudeToolAccess(edit, { permissionMode: 'acceptEdits' }).approval).toBe('auto')

@@ -1152,7 +1152,7 @@ export class McpRuntimeService extends BaseService {
           }
         }
 
-        if (!mcpToolService.resolveExternal(this.getLatestSourcePolicy(server), { name }).enabled) {
+        if (!this.canDispatchTool(server.id, name)) {
           throw new McpConfigurationError(`MCP tool is disabled: ${name}`)
         }
 
@@ -1201,6 +1201,8 @@ export class McpRuntimeService extends BaseService {
           }
         }
 
+        // Connection setup and discovery can outlive the grant used to start the request.
+        if (!this.canDispatchTool(server.id, name)) throw new McpConfigurationError(`MCP tool is disabled: ${name}`)
         if (mode === 'task') {
           const outcome = await connection.callToolOrTask(name, normalizedArgs, callOptions)
           if (outcome.kind === 'task') return outcome
@@ -1418,10 +1420,7 @@ export class McpRuntimeService extends BaseService {
     options: Pick<McpForwardOptions, 'signal' | 'capabilities' | 'onProgress' | 'callerKey'>
   ): Promise<McpForwardResult> {
     const server = this.getServerById(serverId)
-    if (
-      method === 'tools/call' &&
-      !mcpToolService.resolveExternal(this.getLatestSourcePolicy(server), { name: String(params.name) }).enabled
-    ) {
+    if (method === 'tools/call' && !this.canDispatchTool(server.id, String(params.name))) {
       const error = new McpConfigurationError(`MCP tool is disabled: ${String(params.name)}`)
       this.logFailure(server, 'mcp.forward', error)
       throw error
@@ -1430,13 +1429,18 @@ export class McpRuntimeService extends BaseService {
     const result = await this.runRequest(
       server,
       'mcp.forward',
-      async () =>
-        (await this.getOrCreateConnection(server, null, options.signal)).forwardRequest(method, params, {
+      async () => {
+        const connection = await this.getOrCreateConnection(server, null, options.signal)
+        if (method === 'tools/call' && !this.canDispatchTool(server.id, String(params.name))) {
+          throw new McpConfigurationError(`MCP tool is disabled: ${String(params.name)}`)
+        }
+        return connection.forwardRequest(method, params, {
           ...options,
           timeoutMs: policy.timeout,
           resetTimeoutOnProgress: policy.resetTimeoutOnProgress,
           maxTotalTimeoutMs: policy.maxTotalTimeout
-        }),
+        })
+      },
       options.signal
     )
     if (method === 'tools/call' && !isInputRequiredResult(result) && 'content' in result) {
@@ -1919,12 +1923,9 @@ export class McpRuntimeService extends BaseService {
     return true
   }
 
-  private getLatestSourcePolicy(server: McpServer): McpServer {
-    try {
-      return mcpServerService.getById(server.id)
-    } catch {
-      return server
-    }
+  private canDispatchTool(serverId: string, name: string): boolean {
+    const current = this.getServerById(serverId)
+    return current.isActive && mcpToolService.resolveExternal(current, { name }).enabled
   }
 
   private abortActiveToolCalls(serverId?: string): void {

@@ -247,6 +247,9 @@ These are the choices nothing enforces:
   regression to guard against. See
   [pi driver resource boundary](./agent-session-runtime.md#pi-driver-resource-boundary)
   for the concrete enforcement pattern.
+- **Use the shared MCP decision.** Map `decideMcpApproval` to the SDK's
+  allow, ask and deny paths. Exercise the cases in `tests/helpers/mcpApprovalCases.ts`
+  and verify that disabling a tool while approval is pending prevents execution.
 - **Permission posture matches the shared policy.** Claude Code and Pi Durable use
   `auto` with the same [command policy](./tool-approval.md#shell-command-policy).
   A runtime must evaluate the whole invocation before starting any command, preserve forced

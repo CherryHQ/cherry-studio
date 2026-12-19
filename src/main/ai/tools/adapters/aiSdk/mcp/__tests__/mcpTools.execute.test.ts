@@ -1,4 +1,5 @@
 import type { CallToolResult } from '@modelcontextprotocol/client'
+import { mcpApprovalCases } from '@test-helpers/mcpApprovalCases'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { createToolInvokeTool } from '@main/ai/tools/adapters/aiSdk/meta/toolInvoke'
@@ -78,6 +79,41 @@ describe('mcpTools execute wrapper', () => {
     callTool.mockReset()
   })
 
+  it.each(mcpApprovalCases.filter(([mode]) => mode === 'default'))(
+    'materializes %s, enabled=%s, %s on the SDK tool',
+    async (_, enabled, approval, expected) => {
+      const reg = new ToolRegistry()
+      const server = activeServer('s1', approval === 'prompt' ? ['t'] : [])
+      list.mockReturnValue({ items: [enabled ? server : { ...server, toolSettings: { t: { enabled: false } } }] })
+      listTools.mockReturnValue([mcpTool('s1', 't')])
+      await syncMcpToolsToRegistry(reg)
+      if (expected === 'deny') {
+        expect(reg.getByName('mcp__s1__t')).toBeUndefined()
+        return
+      }
+      const entry = reg.getByName('mcp__s1__t')!
+      getById.mockReturnValue(server)
+      const needsApproval = entry.tool.needsApproval
+      if (typeof needsApproval !== 'function') throw new Error('expected a live approval check')
+      expect(await needsApproval({}, { toolCallId: 'tc', messages: [] })).toBe(expected === 'ask')
+      expect(entry.defer).toBe(expected === 'ask' ? 'never' : 'auto')
+    }
+  )
+
+  it('refuses a stale automatic call after the user switches to manual approval', async () => {
+    const reg = new ToolRegistry()
+    const execute = await registerToolExecute(reg)
+    getById.mockReturnValue(activeServer('s1', ['t']))
+    callTool.mockResolvedValue({ content: [] })
+    await expect(execute({}, { toolCallId: 'before-change', messages: [] })).rejects.toThrow(/approval/)
+    const name = 'mcp__s1__t'
+    const invoke = createToolInvokeTool(reg, new Set([name]), new Set([name]))
+    await expect(invoke.execute!({ name, params: {} }, { toolCallId: 'deferred', messages: [] })).rejects.toThrow(
+      /approval/
+    )
+    expect(callTool).not.toHaveBeenCalled()
+  })
+
   it('rejects when the server is no longer active or registered', async () => {
     const reg = new ToolRegistry()
     const execute = await registerToolExecute(reg)
@@ -91,14 +127,14 @@ describe('mcpTools execute wrapper', () => {
     expect(callTool).not.toHaveBeenCalled()
   })
 
-  it.each([{ disabledTools: ['t'] }, { disabledAutoApproveTools: ['t'] }])(
+  it.each([{ enabled: false }, { autoApprove: false }])(
     'rechecks a stale SDK handle and nested tool_invoke after a server change %j',
     async (change) => {
       const reg = new ToolRegistry()
       const execute = await registerToolExecute(reg)
       const name = 'mcp__s1__t'
       const invoke = createToolInvokeTool(reg, new Set([name]), new Set([name]))
-      getById.mockReturnValue({ ...activeServer('s1'), ...change })
+      getById.mockReturnValue({ ...activeServer('s1'), toolSettings: { t: change } })
       callTool.mockResolvedValue({ content: [{ type: 'text', text: 'unexpected execution' }] })
       const options = { toolCallId: 'stale-call', messages: [] }
       await expect(execute({}, options)).rejects.toThrow(/disabled|approval changed/)

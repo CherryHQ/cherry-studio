@@ -6,7 +6,6 @@ import { mcpServerService } from '@data/services/McpServerService'
 import { loggerService } from '@logger'
 import { mcpManagerMcp } from '@main/services/plugins/builtin/mcpManager/plugin'
 import { withComponentPreferences } from '@main/services/plugins/builtin/mcpPreferences'
-import { assertPluginEnabled, mcpManagerPlugin } from '@main/services/plugins/builtinAgentPlugins'
 import { CreateMcpServerSchema } from '@shared/data/api/schemas/mcpServers'
 import { McpServerTypeSchema } from '@shared/data/types/mcpServer'
 
@@ -83,7 +82,6 @@ export function createMcpManagerServer(agentId: string): McpServer {
     mcpManagerMcp.tools[0],
     { title: 'Install MCP server', description: INSTALL_TOOL_DESCRIPTION, inputSchema: InstallMcpServerInputSchema },
     async ({ activate = false, ...config }) => {
-      assertPluginEnabled(mcpManagerPlugin)
       const type = config.type ?? 'stdio'
 
       // Fail before creating anything when the agent is gone — otherwise the row would

@@ -1,7 +1,6 @@
 import type { McpServer } from '@modelcontextprotocol/server'
 
 import { recordReportedArtifacts, type ReportArtifactsContext } from '@main/ai/mcp/servers/cherryReportArtifacts'
-import { artifactsPlugin, assertPluginEnabled } from '@main/services/plugins/builtinAgentPlugins'
 import {
   REPORT_ARTIFACTS_DESCRIPTION,
   REPORT_ARTIFACTS_TOOL_NAME,
@@ -15,7 +14,6 @@ export function registerArtifacts(server: McpServer, context: ReportArtifactsCon
     REPORT_ARTIFACTS_TOOL_NAME,
     { title: 'Report artifacts', description: REPORT_ARTIFACTS_DESCRIPTION, inputSchema: reportArtifactsInputSchema },
     ({ artifacts }) => {
-      assertPluginEnabled(artifactsPlugin)
       recordReportedArtifacts(context, { artifacts })
       return { content: [{ type: 'text', text: `Recorded ${artifacts.length} artifact(s).` }] }
     }

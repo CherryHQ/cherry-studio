@@ -8,7 +8,7 @@ import { builtinPluginService } from '@data/services/BuiltinPluginService'
 import { mcpServerService } from '@data/services/McpServerService'
 import { pluginComponentService } from '@data/services/PluginComponentService'
 import { pluginInstallationService } from '@data/services/PluginInstallationService'
-import { sessionToolAccess } from '@main/ai/runtime/agentMcpServers'
+import { sessionToolAccess } from '@main/ai/toolApproval/mcpAccess'
 import { initializeBuiltinPlugins } from '@main/services/plugins/builtinAgentPlugins'
 import type { ComponentChange, McpComponentAccess } from '@shared/data/api/schemas/mcpServers'
 

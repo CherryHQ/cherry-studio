@@ -46,7 +46,6 @@ import {
   readOrGrepConcept,
   searchKnowledge
 } from '@main/ai/tools/knowledgeLookup'
-import { knowledgePlugin, assertPluginEnabled } from '@main/services/plugins/builtinAgentPlugins'
 import {
   KB_LIST_TOOL_NAME,
   KB_MANAGE_TOOL_NAME,
@@ -106,7 +105,6 @@ export function registerKnowledgeTools(server: McpServer, { getKnowledgeAccess }
   // Fail-closed: an unscoped lookup must never reach the shared core with an empty `allowedIds`,
   // which that core would treat as "all bases".
   const allowedIds = (tool: string): readonly string[] => {
-    assertPluginEnabled(knowledgePlugin)
     const scope = resolveKnowledgeScope(getKnowledgeAccess())
     if (scope.kind === 'none') {
       logger.warn('Rejected knowledge tool call with an empty knowledge scope', { tool })

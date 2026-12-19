@@ -190,3 +190,34 @@ it('rejects direct agentWorkspaceService.findOrCreateByPath calls outside AgentW
   expect(good.status).toBe(0)
   expect(good.diagnostics).toEqual([])
 })
+
+it('keeps MCP settings, tool origins and fixed consent outside approval adapters', () => {
+  const runtime = 'src/main/ai/runtime/piDurable/probe.ts'
+  const core = 'src/main/ai/toolApproval/toolDecision.ts'
+  const tool = 'src/main/ai/tools/adapters/aiSdk/builtin/probe.ts'
+  const invalid = lintSources({
+    [runtime]: `
+      import { mcpToolService as settings } from '@data/services/McpToolService'
+      export const enabled = settings.resolve().autoApprove
+      export const stale = settings['autoApprove']
+      export const gate = (access: any) => !access.external
+      export const allow = (tool: any) => tool.approval === 'auto'
+      export const ask = (tool: any) => 'prompt' === tool.approval
+    `,
+    [core]: 'export const decide = (access: any) => !access.external',
+    [tool]: 'export const tool = { needsApproval: true }'
+  })
+  expect(
+    invalid.diagnostics
+      .filter((d) => d.message.startsWith('MCP '))
+      .map((d) => d.filename)
+      .sort()
+  ).toEqual([runtime, runtime, runtime, runtime, runtime, runtime, core, tool].sort())
+  expect(
+    lintSources({
+      [runtime]: 'export const run = (decision: string) => decision === "allow"',
+      [core]: 'export const decide = (access: {approval:string}) => access.approval',
+      [tool]: 'export const tool = (ask: boolean) => ({ needsApproval: ask })'
+    }).status
+  ).toBe(0)
+})

@@ -665,11 +665,10 @@ settles interrupted work without replay.
 
 ### Deliberate security ceiling
 
-`session_send`, `session_create` and `agent_delegate` follow the calling Session's permission mode: interactive calls
-are auto-approved in `auto` and `bypassPermissions`, including the first send; other modes require
-per-call approval. Existing Agents in either automatic mode adopt this behavior without migration.
-Claude SDK approval requests, including explicit `permissions.ask` rules, still require a user
-decision in automatic modes; ordinary delegation is approved by `PreToolUse` before that callback.
+The Agent Collaboration plugin defaults `session_send`, `session_create` and
+`agent_delegate` to manual approval. Users can change each choice. Interactive
+calls follow the [MCP approval contract](./tool-approval.md#mcp-approval-contract).
+Claude SDK explicit ask rules still require a user decision.
 A headless delivery, channel turn, scheduled turn, or execution without an approval responder is
 denied in every mode before either tool runs. Runtime-generated completion
 results do not call a model tool and route only to the immutable sender Session stored on the
@@ -688,7 +687,7 @@ scheduled, and delivery-triggered turns are denied in code; Task sub-agents may 
 and delegate under the calling Session's permission mode and interaction boundary. Knowing a Session or message id never grants
 access by itself. `session_list` pages only addressable Sessions and returns an opaque cursor.
 
-`session_rename` is auto-approved within this interactive boundary. It changes only
+`session_rename` defaults to automatic approval within this interactive boundary. It changes only
 Session name metadata and does not create a delivery or start a target turn.
 
 `session_read` shares this caller authorization boundary. It reads current source data, without a

@@ -10,7 +10,6 @@ import {
   WEB_SEARCH_DESCRIPTION,
   webLookupModelOutput
 } from '@main/ai/tools/webLookup'
-import { assertPluginEnabled, webPlugin } from '@main/services/plugins/builtinAgentPlugins'
 import {
   WEB_FETCH_TOOL_NAME,
   WEB_SEARCH_TOOL_NAME,
@@ -23,7 +22,6 @@ export function registerWebTools(server: McpServer): void {
     WEB_SEARCH_TOOL_NAME,
     { title: WEB_SEARCH_TITLE, description: WEB_SEARCH_DESCRIPTION, inputSchema: webSearchInputSchema },
     async ({ query }, ctx) => {
-      assertPluginEnabled(webPlugin)
       return modelOutputToMcpResult(webLookupModelOutput(await searchWeb(query, ctx.mcpReq.signal)))
     }
   )
@@ -31,7 +29,6 @@ export function registerWebTools(server: McpServer): void {
     WEB_FETCH_TOOL_NAME,
     { title: WEB_FETCH_TITLE, description: WEB_FETCH_DESCRIPTION, inputSchema: webFetchInputSchema },
     async ({ urls }, ctx) => {
-      assertPluginEnabled(webPlugin)
       return modelOutputToMcpResult(webLookupModelOutput(await fetchWeb(urls, ctx.mcpReq.signal)))
     }
   )

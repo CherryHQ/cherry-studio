@@ -2,24 +2,22 @@ import type { AgentChange } from '@earendil-works/pi-durable'
 
 import { application } from '@application'
 import { isGenUiToolName } from '@cherrystudio/gen-ui-protocol'
-import { mcpServerService } from '@data/services/McpServerService'
-import { mcpToolService } from '@data/services/McpToolService'
 import { providerService } from '@data/services/ProviderService'
 import { ensureAgentDataDirectory } from '@main/ai/agents/agentDataDirectory'
 import { resolveAgentCapabilities } from '@main/ai/agents/builtin/builtinAgentCapabilities'
 import { outboundMediaBudgetFor, upstreamBodyLimit } from '@main/ai/messages/outboundMediaBudget'
+import { liveExternalToolAccess, sessionToolAccess, unavailableMcpTool } from '@main/ai/toolApproval/mcpAccess'
 import { resolveKnowledgeBaseScope } from '@main/ai/utils/knowledgeScope'
 import { autoDiscoverGitBash } from '@main/utils/commandResolver'
 import { getPathFromEnvironment, getShellEnv } from '@main/utils/shellEnv'
 import { buildAgentSessionTopicId } from '@shared/ai/agentSessionTopic'
 import { normalizePiDisabledToolId } from '@shared/ai/piBuiltinTools'
-import { toMcpToolAccess } from '@shared/ai/tools/mcpSourcePolicy'
 import { getSessionWorkingDirectory } from '@shared/data/api/schemas/agentSessions'
 import { isUniqueModelId } from '@shared/data/types/model'
 import { formatGatewayModelId } from '@shared/utils/apiGateway'
 import { getRawModelId } from '@shared/utils/model'
 
-import { buildAgentMcpServers, sessionToolAccess } from '../agentMcpServers'
+import { buildAgentMcpServers } from '../agentMcpServers'
 import { prepareAgentSessionWorkspaceDirectory } from '../agentSessionWorkspace'
 import { TerminalTools, terminalToolSchemas } from '../terminal/TerminalTools'
 import type { AgentRuntimeConnectInput } from '../types'
@@ -139,20 +137,10 @@ export async function prepareDurableDesktop(
       const meta = mcp.metadata.get(toolName)
       if (!meta) return undefined
       const snapshotServer = snapshot.mcpServerSnapshots.get(meta.serverName)
-      if (!snapshotServer || snapshotServer.id !== meta.serverId) {
-        return mountedServers.has(meta.serverId) ? sessionToolAccess(meta.serverId, meta.name, input) : undefined
-      }
-      let server = snapshotServer
-      try {
-        server = mcpServerService.getById(snapshotServer.id)
-      } catch {
-        // Last-known policy: keep the snapshot's rule if the row is missing or unreadable mid-turn.
-        server = snapshotServer
-      }
-      return {
-        ...toMcpToolAccess(mcpToolService.resolveExternal(server, { name: meta.name })),
-        external: true
-      }
+      if (snapshotServer?.id === meta.serverId) return liveExternalToolAccess(meta.serverId, { name: meta.name })
+      return mountedServers.has(meta.serverId)
+        ? (sessionToolAccess(meta.serverId, meta.name, input) ?? unavailableMcpTool)
+        : unavailableMcpTool
     }
     const registry = native.createRegistry()
     const coding = tools.createCodingTools({ images: await images.createNodePhotonImages() })

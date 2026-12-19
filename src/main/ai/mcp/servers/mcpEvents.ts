@@ -2,7 +2,6 @@ import type { CallToolResult, McpServer } from '@modelcontextprotocol/server'
 import * as z from 'zod'
 
 import { application } from '@application'
-import { assertPluginEnabled, eventsPlugin } from '@main/services/plugins/builtinAgentPlugins'
 import {
   MCP_EVENTS_LIST_TOOL_NAME,
   MCP_EVENTS_WATCH_TOOL_NAME,
@@ -140,7 +139,6 @@ export function registerMcpEvents(server: McpServer, ctx: AutonomyToolsContext) 
       inputSchema: McpEventsListInputSchema
     },
     async (args) => {
-      assertPluginEnabled(eventsPlugin)
       assertCurrentSessionIdentity(ctx)
       return listMcpEventCatalog(args)
     }
@@ -154,7 +152,6 @@ export function registerMcpEvents(server: McpServer, ctx: AutonomyToolsContext) 
       inputSchema: McpEventsWatchInputSchema
     },
     async (args) => {
-      assertPluginEnabled(eventsPlugin)
       assertCurrentSessionIdentity(ctx)
       return watchMcpEvent(ctx, args)
     }
@@ -167,7 +164,6 @@ export function registerMcpEvents(server: McpServer, ctx: AutonomyToolsContext) 
       inputSchema: McpEventsUnwatchInputSchema
     },
     (args) => {
-      assertPluginEnabled(eventsPlugin)
       assertCurrentSessionIdentity(ctx)
       return unwatchMcpEvent(ctx, args)
     }

@@ -1,18 +1,69 @@
+const commonSelectors = [
+  {
+    selector: 'CallExpression[callee.object.name="console"]',
+    message: '❗CherryStudio uses unified LoggerService: 📖 docs/dev/references/logging/README.md\n\n'
+  },
+  {
+    selector: 'CallExpression[callee.property.name="registerDisposable"] > NewExpression[callee.name="Emitter"]',
+    message:
+      '❗Do not registerDisposable() an Emitter the service owns: stop would dispose it for good. Dispose it in onDestroy(): 📖 docs/dev/references/lifecycle/lifecycle-usage.md\n\n'
+  }
+]
+
 export const overrides = [
   {
     files: ['src/**/*.{ts,tsx,js,jsx}'],
     excludeFiles: ['src/**/__tests__/**', 'src/**/__mocks__/**', 'src/**/*.test.*', 'src/preload/**'],
     rules: {
+      'syntax/no-restricted-syntax': [process.env.CI ? 'error' : 'warn', ...commonSelectors]
+    }
+  },
+  {
+    files: ['src/main/ai/toolApproval/toolDecision.ts'],
+    rules: {
       'syntax/no-restricted-syntax': [
-        process.env.CI ? 'error' : 'warn',
+        'error',
+        ...commonSelectors,
         {
-          selector: 'CallExpression[callee.object.name="console"]',
-          message: '❗CherryStudio uses unified LoggerService: 📖 docs/dev/references/logging/README.md\n\n'
+          selector:
+            'MemberExpression[property.name=/^(external|sourceApproval|autoApprove|toolSettings|pluginId|serverId)$/], TSPropertySignature[key.name=/^(external|sourceApproval|autoApprove|toolSettings|pluginId|serverId)$/]',
+          message: 'MCP approval receives access facts only. Resolve tool identity and source settings in the host.'
+        }
+      ]
+    }
+  },
+  {
+    files: [
+      'src/main/ai/runtime/**/*.ts',
+      'src/main/ai/tools/adapters/**/*.ts',
+      'src/main/ai/mcp/servers/**/*.ts',
+      'src/main/services/plugins/builtin/**/mcp.ts',
+      'src/main/services/plugins/builtin/aiSdk.ts'
+    ],
+    excludeFiles: ['**/__tests__/**', '**/__mocks__/**', '**/*.test.*'],
+    rules: {
+      'syntax/no-restricted-syntax': [
+        'error',
+        ...commonSelectors,
+        {
+          selector:
+            'ImportDeclaration[source.value=/(McpToolService|BuiltinPluginService)(\\.[cm]?[jt]s)?$/], ImportSpecifier[imported.name=/^(builtinToolAccess|pluginToolSettings|resolveMcpSourceToolSettings|resolveMcpSourceToolAccess)$/]',
+          message: 'MCP adapters consume resolved access from toolApproval/mcpAccess.'
         },
         {
-          selector: 'CallExpression[callee.property.name="registerDisposable"] > NewExpression[callee.name="Emitter"]',
-          message:
-            '❗Do not registerDisposable() an Emitter the service owns: stop would dispose it for good. Dispose it in onDestroy(): 📖 docs/dev/references/lifecycle/lifecycle-usage.md\n\n'
+          selector:
+            'MemberExpression[property.name=/^(autoApprove|toolSettings|sourceApproval)$/], MemberExpression[property.value=/^(autoApprove|toolSettings|sourceApproval)$/], ObjectPattern > Property[key.name=/^(autoApprove|toolSettings|sourceApproval)$/]',
+          message: 'MCP preferences belong to the access resolver.'
+        },
+        {
+          selector:
+            'MemberExpression[object.name=/^(access|mcpAccess)$/][property.name=/^(external|approval)$/], BinaryExpression[left.property.name="approval"][right.value=/^(auto|prompt)$/], BinaryExpression[right.property.name="approval"][left.value=/^(auto|prompt)$/]',
+          message: 'MCP consent and source restrictions belong to the shared decision.'
+        },
+        {
+          selector:
+            'Property[key.name="needsApproval"][value.type="Literal"], AssignmentExpression[left.property.name="needsApproval"][right.type="Literal"]',
+          message: 'MCP tools must derive consent from the shared decision.'
         }
       ]
     }

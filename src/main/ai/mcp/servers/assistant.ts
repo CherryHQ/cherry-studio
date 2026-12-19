@@ -27,14 +27,7 @@ import { type AssistantToolName, DEFAULT_ASSISTANT_TOOL_NAMES } from '@main/ai/t
 import { compareLogFileNames, type LogFileName, parseLogFileName } from '@main/core/logger/logFileName'
 import { feedbackMcp } from '@main/services/plugins/builtin/feedback/plugin'
 import { withComponentPreferences } from '@main/services/plugins/builtin/mcpPreferences'
-import {
-  managementPlugin,
-  isAssistantToolEnabled,
-  assistantPlugin,
-  doctorPlugin,
-  feedbackPlugin,
-  assertPluginEnabled
-} from '@main/services/plugins/builtinAgentPlugins'
+import { isAssistantToolEnabled } from '@main/services/plugins/builtinAgentPlugins'
 import { readTailLines } from '@main/utils/file'
 import { providerChatBaseUrl } from '@main/utils/providerEndpoint'
 import { AgentConfigToolOutputSchema, AssistantCreateToolOutputSchema } from '@shared/ai/agentConfigToolOutput'
@@ -648,7 +641,6 @@ const ASSISTANT_TOOLS: Record<AssistantToolName, (server: McpServer, defaultMode
         inputSchema: NavigateInputSchema
       },
       async (args) => {
-        assertPluginEnabled(assistantPlugin)
         return navigate(args)
       }
     ),
@@ -662,7 +654,6 @@ const ASSISTANT_TOOLS: Record<AssistantToolName, (server: McpServer, defaultMode
         inputSchema: DiagnoseInputSchema
       },
       async (args, ctx) => {
-        assertPluginEnabled(doctorPlugin)
         return diagnose(args, ctx.mcpReq.signal)
       }
     ),
@@ -675,7 +666,6 @@ const ASSISTANT_TOOLS: Record<AssistantToolName, (server: McpServer, defaultMode
         inputSchema: ProductInfoInputSchema
       },
       async (args) => {
-        assertPluginEnabled(assistantPlugin)
         return productInfo(args)
       }
     ),
@@ -693,7 +683,6 @@ ${Object.values(APPLY_SETTING_REGISTRY)
         inputSchema: ApplySettingInputSchema
       },
       async (args) => {
-        assertPluginEnabled(assistantPlugin)
         return applySetting(args)
       }
     ),
@@ -707,7 +696,6 @@ ${Object.values(APPLY_SETTING_REGISTRY)
         outputSchema: AgentConfigToolOutputSchema
       },
       async (args) => {
-        assertPluginEnabled(managementPlugin)
         return toolOutput(await createAgentFromTool(args, { fallbackModel: defaultModel }))
       }
     ),
@@ -721,7 +709,6 @@ ${Object.values(APPLY_SETTING_REGISTRY)
         outputSchema: AssistantCreateToolOutputSchema
       },
       async (args) => {
-        assertPluginEnabled(managementPlugin)
         return toolOutput(createAssistantFromTool(args, { fallbackModel: defaultModel }))
       }
     ),
@@ -736,7 +723,6 @@ ${Object.values(APPLY_SETTING_REGISTRY)
         outputSchema: AgentConfigToolOutputSchema
       },
       async ({ agentId, ...settings }) => {
-        assertPluginEnabled(managementPlugin)
         return toolOutput(updateAgentFromTool(agentId, settings, { self: false }))
       }
     ),
@@ -751,7 +737,6 @@ ${Object.values(APPLY_SETTING_REGISTRY)
         outputSchema: PrepareDiagnosticReportOutputSchema
       },
       async (args) => {
-        assertPluginEnabled(feedbackPlugin)
         return prepareDiagnosticReport(args)
       }
     )

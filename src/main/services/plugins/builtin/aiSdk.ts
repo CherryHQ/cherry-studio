@@ -1,3 +1,9 @@
+import {
+  chatMcpDecision,
+  checkChatMcpCall,
+  sessionToolAccess,
+  unavailableMcpTool
+} from '@main/ai/toolApproval/mcpAccess'
 import { createAutomationReplToolEntries } from '@main/ai/tools/adapters/aiSdk/builtin/AutomationReplTools'
 import { createGenUiToolEntry } from '@main/ai/tools/adapters/aiSdk/builtin/GenUiTool'
 import { createKbListToolEntry } from '@main/ai/tools/adapters/aiSdk/builtin/KnowledgeListTool'
@@ -9,13 +15,7 @@ import { createWebFetchToolEntry } from '@main/ai/tools/adapters/aiSdk/builtin/W
 import { createWebSearchToolEntry } from '@main/ai/tools/adapters/aiSdk/builtin/WebSearchTool'
 import type { ToolApplyScope, ToolEntry } from '@main/ai/tools/adapters/aiSdk/types'
 
-import {
-  builtinAgentPlugins,
-  builtinToolAccess,
-  isPluginToolEnabled,
-  browserPlugin,
-  computerUsePlugin
-} from '../builtinAgentPlugins'
+import { builtinAgentPlugins, isPluginToolEnabled, browserPlugin, computerUsePlugin } from '../builtinAgentPlugins'
 
 // Keep executable adapters out of catalog imports. Each request still evaluates the entry's applies predicate.
 const factories = {
@@ -41,29 +41,28 @@ function withPreferences(entry: ToolEntry): ToolEntry {
   const automation = entry.namespace === 'automation'
   const server = automation ? 'automation' : 'cherry-tools'
   const name = automation ? (entry.name === 'automation_repl_reset' ? 'reset' : 'js') : entry.name
-  const available = (scope: ToolApplyScope, access = builtinToolAccess(server, name)) => {
+  const available = (scope: ToolApplyScope) => {
     if (entry.applies && !entry.applies(scope)) return false
     if (automation)
       return Boolean(
         (scope.browserEnabled && isPluginToolEnabled(browserPlugin, name)) ||
         (scope.computerUseEnabled && isPluginToolEnabled(computerUsePlugin, name))
       )
-    return access?.enabled ?? true
+    return true
   }
   return {
     ...entry,
-    applies: (scope) => available(scope),
+    applies: available,
     buildTool(scope) {
       const tool = { ...(entry.buildTool?.(scope) ?? entry.tool) }
-      const auto = builtinToolAccess(server, name)?.autoApprove
-      if (auto !== undefined) tool.needsApproval = !auto
+      const decision = chatMcpDecision(sessionToolAccess(server, name) ?? unavailableMcpTool)
+      if (decision === 'block') return undefined
+      tool.needsApproval = decision === 'ask'
       const execute = tool.execute
       if (execute) {
         tool.execute = (input, options) => {
-          const access = builtinToolAccess(server, name)
-          if (!available(scope, access) || (!tool.needsApproval && access?.autoApprove === false)) {
-            throw new Error(name + ' disabled or requires new approval')
-          }
+          if (!available(scope)) throw new Error(name + ' disabled or requires new approval')
+          checkChatMcpCall(sessionToolAccess(server, name) ?? unavailableMcpTool, tool.needsApproval === true)
           return execute(input, options)
         }
       }

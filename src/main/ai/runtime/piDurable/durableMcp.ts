@@ -30,7 +30,14 @@ export async function createDurableMcp(
   const tasksExts: TasksClientExtension[] = []
   const metadata = new Map<
     string,
-    { type: 'mcp'; title?: string; name: string; serverId: string; serverName: string; connector?: AgentMcpServer['connector'] }
+    {
+      type: 'mcp'
+      title?: string
+      name: string
+      serverId: string
+      serverName: string
+      connector?: AgentMcpServer['connector']
+    }
   >()
   const close = () => {
     try {

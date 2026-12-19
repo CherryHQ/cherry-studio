@@ -119,7 +119,10 @@ const ToolPartRenderer = React.memo(function ToolPartRenderer({ view }: ToolPart
         data-testid="tool-call-aborted-row"
         header={
           <div className="flex min-w-0 items-center gap-1.5">
-            <ToolIdentity identity={view.identity} label={getAbortedDisplayLabel(view, toolDisplayTitle(view.identity, t))} />
+            <ToolIdentity
+              identity={view.identity}
+              label={getAbortedDisplayLabel(view, toolDisplayTitle(view.identity, t))}
+            />
             <ToolStatusBadge phase="aborted" showLabel />
           </div>
         }

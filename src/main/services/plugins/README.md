@@ -32,7 +32,10 @@ workflows in skills and parameter details in tool descriptions. Use the
 It receives a predicate over the tools available in the current session.
 The connection builder captures the component keys, tool names and provider
 selection together. Mounting, prompts and connection reuse consume that result.
-Execution rechecks current settings and resource access.
+Execution rechecks current settings and resource access. Declare only
+unconditionally read-only operations in `readOnlyTools`. Plan mode denies
+other operations even when the user enables automatic approval. Each
+runtime consumes the [shared decision](../../../../docs/dev/references/ai/tool-approval.md#mcp-approval-contract).
 
 The plugin owns the settings for its contribution to a shared MCP server.
 For example, disabling Knowledge Base on `cherry-tools` leaves Web Search available.

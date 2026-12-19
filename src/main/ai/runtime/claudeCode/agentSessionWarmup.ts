@@ -513,6 +513,7 @@ function deriveMcpDefinitionFacts(mcpIds: string[] | null | undefined, snapshots
     return {
       mcpId,
       id: server.id,
+      isActive: server.isActive,
       name: server.name,
       instructions: application.get('McpRuntimeService').getConnectedServerInstructions(server.id) ?? null,
       type: server.type,

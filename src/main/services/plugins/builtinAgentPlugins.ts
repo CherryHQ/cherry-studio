@@ -162,6 +162,7 @@ type ToolPreset = {
   toolName: string
   autoApprove: boolean
   owner: string
+  readOnly: boolean
   interactiveOnly: boolean
   componentKeys: ReadonlyMap<string, string>
 }
@@ -173,6 +174,7 @@ for (const plugin of builtinAgentPlugins) {
     const interactiveOnly = 'interactiveOnly' in endpoint && endpoint.interactiveOnly
     for (const tool of endpoint.tools) {
       const key = endpoint.name + '/' + tool
+      const readOnly = 'readOnlyTools' in endpoint && endpoint.readOnlyTools.some((name) => name === tool)
       const autoApprove = !('promptTools' in endpoint && endpoint.promptTools.some((name) => name === tool))
       const owner = 'sharedApprovalWith' in endpoint ? endpoint.sharedApprovalWith : plugin.id
       const previous = defaults.get(key)
@@ -180,6 +182,7 @@ for (const plugin of builtinAgentPlugins) {
         previous &&
         (previous.autoApprove !== autoApprove ||
           previous.owner !== owner ||
+          previous.readOnly !== readOnly ||
           previous.interactiveOnly !== interactiveOnly)
       )
         throw new Error('Conflicting tool preset for ' + key)
@@ -189,6 +192,7 @@ for (const plugin of builtinAgentPlugins) {
         autoApprove,
         owner,
         interactiveOnly,
+        readOnly,
         componentKeys: new Map(previous?.componentKeys).set(plugin.id, endpoint.key)
       })
     }
@@ -245,7 +249,12 @@ export function builtinToolAccess(server: string, name: string) {
   if (!preset) return undefined
   const settings = pluginToolSettings(preset.owner, preset)
   const enabled = [...preset.componentKeys].some(([id, key]) => isBuiltinEnabled(id) && allowsComponent(id, key, name))
-  return { enabled, autoApprove: settings.autoApprove, interactiveOnly: preset.interactiveOnly }
+  return {
+    enabled,
+    autoApprove: settings.autoApprove,
+    interactiveOnly: preset.interactiveOnly,
+    readOnly: preset.readOnly
+  }
 }
 
 export function isAssistantToolEnabled(name: string) {

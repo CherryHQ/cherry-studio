@@ -5,7 +5,6 @@ import { application } from '@application'
 import { agentChannelService as channelService } from '@data/services/AgentChannelService'
 import { loggerService } from '@logger'
 import { type ChannelAdapter, resolveWorkspaceFile, sanitizeChannelOutput } from '@main/ai/channels'
-import { assertPluginEnabled, notificationsPlugin } from '@main/services/plugins/builtinAgentPlugins'
 import { NOTIFY_TOOL_NAME } from '@shared/ai/builtinTools'
 
 import type { AutonomyToolsContext } from './cherryAutonomyTools'
@@ -54,7 +53,6 @@ export function getNotifyChannelAccess(
 }
 
 async function sendNotification(ctx: AutonomyToolsContext, args: NotifyInput): Promise<CallToolResult> {
-  assertPluginEnabled(notificationsPlugin)
   const message = args.message?.trim()
   const filePath = args.file_path?.trim()
   if (!message && !filePath) {

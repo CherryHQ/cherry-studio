@@ -14,7 +14,6 @@ import {
   paintingModelOutput,
   resolveConfiguredPaintingModel
 } from '@main/ai/tools/painting'
-import { assertPluginEnabled, imagePlugin } from '@main/services/plugins/builtinAgentPlugins'
 import { GENERATE_IMAGE_TOOL_NAME } from '@shared/ai/builtinTools'
 
 const logger = loggerService.withContext('McpServer:CherryBuiltinTools')
@@ -55,7 +54,6 @@ export function registerImageTool(server: McpServer, _options: CherryToolsOption
     },
     async (input, ctx) => {
       const execute = async (signal: AbortSignal) => {
-        assertPluginEnabled(imagePlugin)
         const result = await generateImageFromPrompt(input as GenerateImageToolInput, signal)
         const text = paintingModelOutput(result).value
         // On failure `result` is the model-facing note — text only, no image to attach.

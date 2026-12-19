@@ -5,6 +5,15 @@ implementation and its file scopes and options in its topic module. Configure
 overlapping import restrictions together in `import-boundaries.mjs` because
 later overrides replace the options of earlier matching rules.
 
+## MCP approval
+
+The restricted syntax checks keep tool preference reads and fixed approval
+flags out of runtime adapters and server handlers. The shared decision in
+`src/main/ai/toolApproval/toolDecision.ts` rejects source-specific fields. Resolve access in
+`src/main/ai/toolApproval/mcpAccess.ts` and adapt `decideMcpApproval`.
+Lint checks known syntax. Use `tests/helpers/mcpApprovalCases.ts` and live
+revocation tests to verify execution across adapter boundaries.
+
 ## Native platform tests
 
 `native-platform/explicit-tags` requires `native/macos` and `native/windows`

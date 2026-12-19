@@ -78,6 +78,7 @@ export class ToolRegistry {
           continue
         }
         const tool = entry.buildTool(scope)
+        if (!tool) continue
         // Request-time approval must reach the SDK directly, including after a preference change.
         out.push({ ...entry, tool, defer: tool.needsApproval ? 'never' : entry.defer })
       } catch (err) {

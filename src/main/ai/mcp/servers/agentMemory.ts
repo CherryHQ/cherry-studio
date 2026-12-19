@@ -13,7 +13,6 @@ import { withAgentMemoryFileLock } from '@main/ai/agents/agentMemoryFileLock'
 import { isWin } from '@main/core/platform'
 import { withComponentPreferences } from '@main/services/plugins/builtin/mcpPreferences'
 import { memoryMcp } from '@main/services/plugins/builtin/memory/plugin'
-import { assertPluginEnabled, memoryPlugin } from '@main/services/plugins/builtinAgentPlugins'
 
 const logger = loggerService.withContext('McpServer:AgentMemory')
 
@@ -223,7 +222,6 @@ export function createAgentMemoryServer(ctx: MemoryToolContext): McpServer {
       inputSchema: MemoryInputSchema
     },
     async (args) => {
-      assertPluginEnabled(memoryPlugin)
       const text =
         args.action === 'update'
           ? await memoryUpdate(args.content!, ctx)
