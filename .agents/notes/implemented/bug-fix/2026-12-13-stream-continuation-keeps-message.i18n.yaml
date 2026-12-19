@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write .agents/notes/implemented/bug-fix/2026-12-13-stream-continuation-keeps-message.md
+2026-12-13-stream-continuation-keeps-message.md: d61a5098c1a17f5a35a461ee3437272cef4fc7b1
+2026-12-13-stream-continuation-keeps-message.zh.md: a6dcde46d6a13027210a2275f94f6e8a49fd7034
