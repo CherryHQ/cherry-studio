@@ -2,7 +2,9 @@ import type { CanonicalToolCall, ToolContentBlock } from '@cherrystudio/agent-ru
 import type { DiffFileChangeKind, DiffFileHunk } from '@cherrystudio/plugin-sdk/ui/agent'
 import { isPlainRecord } from '@shared/utils/type'
 
-const MAX_LCS_CELLS = 2_000_000
+const MAX_LCS_MATCH_PAIRS = 500_000
+const MAX_MYERS_EDIT_DISTANCE = 2_000
+const MAX_MYERS_STEPS = 2_000_000
 
 function splitNormalizedLines(text: string): string[] {
   if (!text) return []
@@ -10,43 +12,77 @@ function splitNormalizedLines(text: string): string[] {
   return normalized.endsWith('\n') ? normalized.slice(0, -1).split('\n') : normalized.split('\n')
 }
 
-function countMultisetOverlap(oldSlice: readonly string[], newSlice: readonly string[]): number {
-  const counts = new Map<string, number>()
-  for (const line of oldSlice) {
-    counts.set(line, (counts.get(line) ?? 0) + 1)
+function computeSparseLcsLength(indexed: readonly string[], scanned: readonly string[]): number | null {
+  const positions = new Map<string, number[]>()
+  for (let i = 0; i < indexed.length; i++) {
+    const matches = positions.get(indexed[i])
+    if (matches) matches.push(i)
+    else positions.set(indexed[i], [i])
   }
-  let matched = 0
-  for (const line of newSlice) {
-    const remaining = counts.get(line) ?? 0
-    if (remaining > 0) {
-      counts.set(line, remaining - 1)
-      matched++
+
+  let matchPairs = 0
+  for (const line of scanned) {
+    matchPairs += positions.get(line)?.length ?? 0
+    if (matchPairs > MAX_LCS_MATCH_PAIRS) return null
+  }
+  if (!matchPairs) return 0
+
+  // Hunt–Szymanski: descending positions prevent one scanned line from extending a subsequence twice.
+  const tails: number[] = []
+  for (const line of scanned) {
+    const matches = positions.get(line)
+    if (!matches) continue
+    for (let i = matches.length - 1; i >= 0; i--) {
+      const position = matches[i]
+      let low = 0
+      let high = tails.length
+      while (low < high) {
+        const mid = Math.floor((low + high) / 2)
+        if (tails[mid] < position) low = mid + 1
+        else high = mid
+      }
+      tails[low] = position
     }
   }
-  return matched
+  return tails.length
 }
 
-function computeLcsLength(oldSlice: readonly string[], newSlice: readonly string[]): number {
-  const m = oldSlice.length
-  const n = newSlice.length
-  if (m === 0 || n === 0) return 0
-  if (m * n > MAX_LCS_CELLS) {
-    return countMultisetOverlap(oldSlice, newSlice)
-  }
-  const prev = new Uint32Array(n + 1)
-  const curr = new Uint32Array(n + 1)
-  for (let i = 1; i <= m; i++) {
-    const a = oldSlice[i - 1]
-    for (let j = 1; j <= n; j++) {
-      curr[j] = a === newSlice[j - 1] ? prev[j - 1] + 1 : Math.max(prev[j], curr[j - 1])
+function computeMyersLcsLength(a: readonly string[], b: readonly string[]): number | null {
+  const maxD = Math.min(a.length + b.length, MAX_MYERS_EDIT_DISTANCE)
+  const offset = maxD + 1
+  const furthest = new Int32Array(2 * maxD + 3)
+  furthest.fill(-1)
+  furthest[offset + 1] = 0
+  let steps = 0
+  for (let d = 0; d <= maxD; d++) {
+    for (let k = -d; k <= d; k += 2) {
+      if (++steps > MAX_MYERS_STEPS) return null
+      const index = offset + k
+      const insert = k === -d || (k !== d && furthest[index - 1] < furthest[index + 1])
+      let x = insert ? furthest[index + 1] : furthest[index - 1] + 1
+      let y = x - k
+      while (x < a.length && y < b.length && a[x] === b[y]) {
+        if (++steps > MAX_MYERS_STEPS) return null
+        x++
+        y++
+      }
+      furthest[index] = x
+      if (x >= a.length && y >= b.length) return (a.length + b.length - d) / 2
     }
-    prev.set(curr)
-    curr.fill(0)
   }
-  return prev[n]
+  return null
 }
 
-export function computeHunkLineStats(oldString: string, newString: string): { additions: number; deletions: number } {
+function computeLcsLength(a: readonly string[], b: readonly string[]): number | null {
+  if (!a.length || !b.length) return 0
+  const sparse = a.length <= b.length ? computeSparseLcsLength(a, b) : computeSparseLcsLength(b, a)
+  return sparse ?? computeMyersLcsLength(a, b)
+}
+
+export function computeHunkLineStats(
+  oldString: string,
+  newString: string
+): { additions: number; deletions: number } | null {
   if (oldString === newString) return { additions: 0, deletions: 0 }
   const oldLines = splitNormalizedLines(oldString)
   const newLines = splitNormalizedLines(newString)
@@ -70,7 +106,9 @@ export function computeHunkLineStats(oldString: string, newString: string): { ad
 
   const oldSlice = oldLines.slice(prefix, oldLines.length - suffix)
   const newSlice = newLines.slice(prefix, newLines.length - suffix)
+  if (!oldSlice.length && !newSlice.length) return { additions: 0, deletions: 0 }
   const lcs = computeLcsLength(oldSlice, newSlice)
+  if (lcs === null) return null
   return {
     additions: newSlice.length - lcs,
     deletions: oldSlice.length - lcs
@@ -90,6 +128,7 @@ export function getEditLineStats(change: ExtractedEditPayload) {
   let deletions = 0
   for (const hunk of change.hunks) {
     const delta = computeHunkLineStats(hunk.oldString ?? '', hunk.newString ?? '')
+    if (delta === null) return null
     additions += delta.additions
     deletions += delta.deletions
   }

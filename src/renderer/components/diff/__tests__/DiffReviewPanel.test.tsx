@@ -500,6 +500,32 @@ describe('DiffReviewPanel', () => {
     expect(screen.getByTestId('styled-diff-view')).toHaveTextContent('old:session:all')
   })
 
+  it.each([false, true])('shows reorder stats in the file tree and header (partial=%s)', async (partial) => {
+    const source: AgentDiffSourceContribution = {
+      ...makeTurnBuiltInSource(),
+      listFiles: async () => [
+        {
+          path: 'reorder.txt',
+          previousPath: null,
+          kind: 'modified',
+          additions: partial ? 0 : 1499,
+          deletions: partial ? 0 : 1499,
+          partial,
+          binary: false
+        }
+      ]
+    }
+    render(<DiffReviewPanel active scope={baseSessionScope} builtInSource={source} registry={new UiPluginRegistry()} />)
+    await screen.findByTestId('styled-diff-view')
+    if (partial) {
+      expect(screen.getAllByText('agent.diff.partial')).toHaveLength(2)
+    } else {
+      expect(screen.getAllByText('+1499')).toHaveLength(2)
+      expect(screen.getAllByText('-1499')).toHaveLength(2)
+    }
+    expect(screen.queryByText(/^[+-]0$/)).toBeNull()
+  })
+
   it('renders built-in non-Git scopes, tree search, diff rendering, and line comments without plugins', async () => {
     capturedDiffViews.length = 0
     const registry = new UiPluginRegistry()

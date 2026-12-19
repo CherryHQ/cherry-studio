@@ -58,6 +58,48 @@ describe('agentTurnDiffModel helpers', () => {
     expect(computeHunkLineStats('same', 'same')).toEqual({ additions: 0, deletions: 0 })
   })
 
+  it('counts large moves and ignores normalized line endings', () => {
+    const lines = Array.from({ length: 1500 }, (_, i) => String(i))
+    const original = lines.join('\n')
+    expect(computeHunkLineStats(original, original)).toEqual({ additions: 0, deletions: 0 })
+    expect(computeHunkLineStats(original, lines.join('\r\n'))).toEqual({ additions: 0, deletions: 0 })
+    expect(computeHunkLineStats(original, [...lines.slice(1), lines[0]].join('\n'))).toEqual({
+      additions: 1,
+      deletions: 1
+    })
+    expect(computeHunkLineStats(original, [...lines.slice(750), ...lines.slice(0, 750)].join('\n'))).toEqual({
+      additions: 750,
+      deletions: 750
+    })
+  })
+
+  it('counts sparse edits among many repeated blank lines', () => {
+    const blanks = '\n'.repeat(601)
+    expect(computeHunkLineStats(`a${blanks}b${blanks}c`, `x${blanks}y${blanks}z`)).toEqual({
+      additions: 3,
+      deletions: 3
+    })
+  })
+
+  it('matches a dynamic programming oracle for short sequences with duplicate lines', () => {
+    const sequences = Array.from({ length: 30 }, (_, i) => (i + 2).toString(2).slice(1).split(''))
+    for (const a of sequences) {
+      for (const b of sequences) {
+        const dp = Array.from({ length: a.length + 1 }, () => new Uint32Array(b.length + 1))
+        for (let i = 1; i <= a.length; i++) {
+          for (let j = 1; j <= b.length; j++) {
+            dp[i][j] = a[i - 1] === b[j - 1] ? dp[i - 1][j - 1] + 1 : Math.max(dp[i - 1][j], dp[i][j - 1])
+          }
+        }
+        const common = dp[a.length][b.length]
+        expect(computeHunkLineStats(a.join('\n'), b.join('\n')), `${a} -> ${b}`).toEqual({
+          additions: b.length - common,
+          deletions: a.length - common
+        })
+      }
+    }
+  })
+
   it('normalizes paths relative to workspacePath and avoids sibling prefix false positives', () => {
     expect(normalizeDiffDisplayPath('/repo/app/src/index.ts', '/repo/app')).toBe('src/index.ts')
     expect(normalizeDiffDisplayPath('/repo/app/', '/repo/app')).toBe('/repo/app/')
@@ -74,6 +116,71 @@ describe('agentTurnDiffModel helpers', () => {
 })
 
 describe('buildAgentSessionTurnDiffModel', () => {
+  function reorder(oldString: string, newString: string) {
+    const input = { file_path: '/ws/reorder.txt', old_string: oldString, new_string: newString }
+    const part = makeToolPart({ toolCallId: 'edit', toolName: 'Edit', input })
+    const model = buildAgentSessionTurnDiffModel([makeMessage('turn', 'assistant', [part])], {}, '/ws')
+    const source = createBuiltInSessionDiffSource(model, {
+      sessionAll: 'All',
+      turnLabel: () => 'Turn',
+      emptyMessage: 'Empty',
+      partial: 'Partial'
+    })
+    const ctx = {
+      scope: { sessionId: 's', workspaceId: 'w', workspacePath: '/ws', isStreaming: false },
+      signal: new AbortController().signal
+    }
+    return { model, source, ctx }
+  }
+
+  it('counts a 1500-line reversal in the hunk, tool call, turn and review files', async () => {
+    const lines = Array.from({ length: 1500 }, (_, i) => String(i))
+    const original = lines.join('\n')
+    const reversed = lines.reverse().join('\n')
+    const counts = { additions: 1499, deletions: 1499 }
+    expect(computeHunkLineStats(original, reversed)).toEqual(counts)
+    const { model, source, ctx } = reorder(original, reversed)
+    expect(model.turns[0]).toMatchObject({ partial: false, totalAdditions: 1499, totalDeletions: 1499 })
+    expect(model.toolDiffById.get('edit')).toMatchObject({ displayPath: 'reorder.txt', ...counts })
+    for (const scope of [TOOL_CALL_SCOPE_PREFIX + 'edit', TURN_SCOPE_PREFIX + 'turn', SESSION_ALL_SCOPE_ID]) {
+      expect(await source.listFiles(ctx, scope)).toMatchObject([{ path: 'reorder.txt', ...counts }])
+    }
+  })
+
+  it('marks an over-budget reorder partial but still reconstructs the full file', async () => {
+    const a = 'a\n'.repeat(3000)
+    const b = 'b\n'.repeat(3000)
+    expect(computeHunkLineStats(a + b, b + a)).toBeNull()
+    const { model, source, ctx } = reorder(a + b, b + a)
+    expect(model.partial).toBe(true)
+    expect(model.turns[0]).toMatchObject({ partial: true, files: [{ partial: true }] })
+    const scope = TOOL_CALL_SCOPE_PREFIX + 'edit'
+    expect(await source.listFiles(ctx, scope)).toMatchObject([{ path: 'reorder.txt', partial: true }])
+    expect((await source.listScopes(ctx)).map((s) => s.badge)).toEqual(['Partial', 'Partial'])
+    expect(reconstructScopedFileContents(model, scope, 'reorder.txt', 'start\n' + b + a + 'end')).toEqual({
+      oldContents: 'start\n' + a + b + 'end',
+      newContents: 'start\n' + b + a + 'end'
+    })
+  })
+
+  it('does not report just the small hunk when a MultiEdit exceeds the budget', () => {
+    const a = 'a\n'.repeat(3000)
+    const b = 'b\n'.repeat(3000)
+    const part = makeToolPart({
+      toolCallId: 'multi',
+      toolName: 'MultiEdit',
+      input: {
+        file_path: '/ws/reorder.txt',
+        edits: [
+          { old_string: 'old', new_string: 'new' },
+          { old_string: a + b, new_string: b + a }
+        ]
+      }
+    })
+    const model = buildAgentSessionTurnDiffModel([makeMessage('turn', 'assistant', [part])], {}, '/ws')
+    expect(model.turns[0]).toMatchObject({ partial: true, totalAdditions: 0, totalDeletions: 0 })
+  })
+
   it('aggregates canonical and legacy edits across turns, skipping errored/denied/streaming calls', () => {
     const turn1Parts = [
       makeToolPart({
