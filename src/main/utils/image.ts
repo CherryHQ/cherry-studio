@@ -8,12 +8,6 @@ const MAX_ENTITY_INPUT_PIXELS = 100_000_000
  *  (Anthropic 1568, DeepSeek ~1300-equivalent), but an 8192+ edge is a hard provider reject.
  *  ponytail: one constant for all providers; make it a `Model` field if one ever needs more. */
 export const MODEL_IMAGE_MAX_EDGE = 2000
-/** Single-image raw-byte cap observed at an OpenAI-compatible endpoint
- *  (`Image at index N exceeds the single image size limit of 10485760 bytes`).
- *  Not a universal provider ceiling: Anthropic/Bedrock base64-encoded limits
- *  are lower, so those transports can still reject a near-cap image.
- *  ponytail: one constant for all providers; make it a `Model` field if one ever needs more. */
-export const MODEL_IMAGE_MAX_BYTES = 10_485_760
 /** Decode-work bound for model-bound resizes: a small file can still declare huge dimensions (bomb). */
 const MAX_MODEL_INPUT_PIXELS = 100_000_000
 /** Floor for byte-budget downscales. 256² random pixels cannot approach the byte cap,
@@ -75,7 +69,7 @@ export async function clampImageForModel(
 export class ImageByteBudgetExceededError extends Error {
   readonly originalBytes: number
   readonly maxBytes: number
-  constructor(originalBytes: number, maxBytes: number = MODEL_IMAGE_MAX_BYTES) {
+  constructor(originalBytes: number, maxBytes: number) {
     super(`Image exceeds the per-image byte limit (${originalBytes} > ${maxBytes} bytes)`)
     this.name = 'ImageByteBudgetExceededError'
     this.originalBytes = originalBytes
@@ -129,7 +123,7 @@ function isAnimatedPng(bytes: Uint8Array): boolean {
  */
 export async function clampImageToByteBudget(
   bytes: Uint8Array,
-  maxBytes: number = MODEL_IMAGE_MAX_BYTES,
+  maxBytes: number,
   maxEdge: number = MODEL_IMAGE_MAX_EDGE
 ): Promise<Uint8Array | null> {
   const sharp = (await import('sharp')).default
@@ -195,13 +189,17 @@ export async function reencodeAsJpeg(bytes: Uint8Array, quality = 80): Promise<B
  * Re-encode static image bytes at the same pixel dimensions, choosing WebP for images with an alpha
  * channel and flattened JPEG otherwise. Returns `null` for animated multi-frame images so animations
  * pass through intact — including animated PNGs, whose frames sharp's single-page probe cannot see
- * and a still re-encode would silently drop. Throws on undecodable input.
+ * and a still re-encode would silently drop. Callers transporting an APNG that otherwise cannot be
+ * sent (its base64 wire length over the provider encoded ceiling) may pass `allowAnimatedPng` to
+ * rescue the first frame as a still instead of dispatching the oversized original. Throws on
+ * undecodable input.
  */
 export async function reencodeImageSameDimensions(
   bytes: Uint8Array,
-  quality = 80
+  quality = 80,
+  options?: { allowAnimatedPng?: boolean }
 ): Promise<{ data: Buffer; mimeType: 'image/jpeg' | 'image/webp' } | null> {
-  if (isAnimatedPng(bytes)) return null
+  if (!options?.allowAnimatedPng && isAnimatedPng(bytes)) return null
   const sharp = (await import('sharp')).default
   const { hasAlpha, pages } = await sharp(bytes, { failOn: 'none', pages: -1 }).metadata()
   if ((pages ?? 1) > 1) return null
@@ -225,13 +223,15 @@ function base64WireLength(byteLength: number): number {
  * Downscale a static historical image inside `maxEdge` and re-encode via alpha-aware quality ladder
  * (`75 -> 60`) targeting at most `targetWireBytes` base64 length. Returns `null` for animated
  * multi-frame images so animations pass through intact — including animated PNGs, whose frames
- * sharp's single-page probe cannot see. Throws on undecodable input.
+ * sharp's single-page probe cannot see. Callers transporting an APNG that otherwise cannot be
+ * sent may pass `allowAnimatedPng` to rescue the first frame as a still. Throws on undecodable
+ * input.
  */
 export async function compactHistoricalImage(
   bytes: Uint8Array,
-  options?: { maxEdge?: number; targetWireBytes?: number }
+  options?: { maxEdge?: number; targetWireBytes?: number; allowAnimatedPng?: boolean }
 ): Promise<{ data: Buffer; mimeType: 'image/jpeg' | 'image/webp' } | null> {
-  if (isAnimatedPng(bytes)) return null
+  if (!options?.allowAnimatedPng && isAnimatedPng(bytes)) return null
   const maxEdge = options?.maxEdge ?? 1568
   const targetWireBytes = options?.targetWireBytes ?? 384 * 1024
   const sharp = (await import('sharp')).default

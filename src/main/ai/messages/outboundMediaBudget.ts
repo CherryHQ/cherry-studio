@@ -35,6 +35,15 @@ export const HISTORICAL_IMAGE_TARGET_WIRE_BYTES = 384 * KiB
 const VARIANT_MEMORY_CACHE_SIZE = 64
 const VARIANT_DISK_CACHE_MAX_FILES = 128
 
+/** Base64 wire length above which an animated PNG is rescued as a first-frame still instead of
+ *  passing through intact: Anthropic documents a 10 MB (10,000,000-byte) base64-encoded
+ *  per-image ceiling, and a byte-fitting raw APNG (up to the 10 MiB raw cap enforced at
+ *  materialization) serializes to up to ~13.3 MiB on the wire. Below this length APNG frames
+ *  pass through untouched; above it the alternative is a provider rejection, so the first frame
+ *  is sent as a still (the pre-existing compaction behavior for these images). Lower encoded
+ *  ceilings (Bedrock) remain a documented limitation, as with the raw cap. */
+const APNG_STILL_RESCUE_WIRE_BYTES = 10_000_000
+
 export type OutboundImageVariantMode = 'current-turn' | 'historical'
 
 export interface OutboundMediaBudget {
@@ -185,7 +194,11 @@ export async function compactOutboundImageBase64(
   thresholdBytes: number
 ): Promise<{ base64: string; mimeType: string; savedBytes: number } | null> {
   if (mimeType === 'image/svg+xml' || base64.length <= thresholdBytes) return null
-  const profile = mode === 'current-turn' ? 'cur-q80' : 'hist-1568-384k'
+  // Profile v2 invalidates disk variants written by earlier builds whose APNG decision differed
+  // (flattened unconditionally, then skipped unconditionally), so the rescue rule below is
+  // re-derived instead of served from cache. The disk cache is disposable; one recompute per
+  // distinct image is the cost.
+  const profile = mode === 'current-turn' ? 'cur-q80-v2' : 'hist-1568-384k-v2'
   const cacheKey = `${createHash('sha256').update(base64).digest('hex')}_${profile}`
 
   const memCached = getMemoryVariant(cacheKey)
@@ -212,12 +225,14 @@ export async function compactOutboundImageBase64(
   let entry: VariantCacheEntry | null = null
   try {
     const rawBytes = Buffer.from(base64, 'base64')
+    const allowAnimatedPng = base64.length > APNG_STILL_RESCUE_WIRE_BYTES
     const result =
       mode === 'current-turn'
-        ? await reencodeImageSameDimensions(rawBytes, 80)
+        ? await reencodeImageSameDimensions(rawBytes, 80, { allowAnimatedPng })
         : await compactHistoricalImage(rawBytes, {
             maxEdge: HISTORICAL_IMAGE_MAX_EDGE,
-            targetWireBytes: HISTORICAL_IMAGE_TARGET_WIRE_BYTES
+            targetWireBytes: HISTORICAL_IMAGE_TARGET_WIRE_BYTES,
+            allowAnimatedPng
           })
     if (result) {
       const candidateBase64 = result.data.toString('base64')

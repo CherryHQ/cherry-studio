@@ -77,8 +77,8 @@ Decided per file part in `prepareChatMessages`
   checks; video remains gated because its Files API cannot host these uploads.
   Locally decoded PNG, JPEG, WebP, and GIF images are byte-clamped in
   `validateImage` before the request bytes leave the main process: sizes over
-  the raw per-image byte cap (`MODEL_IMAGE_MAX_BYTES`, the observed
-  OpenAI-compatible limit) first try a same-dimension JPEG/WebP re-encode
+  the raw per-image byte cap (`MODEL_IMAGE_MAX_BYTES` in `fileProcessor.ts`,
+  the observed OpenAI-compatible limit) first try a same-dimension JPEG/WebP re-encode
   (`reencodeImageSameDimensions`, EXIF orientation applied) and use it when
   it fits the cap, preserving the presented geometry; only when that still
   exceeds the cap are they downscaled until they fit (format-preserving,
@@ -93,7 +93,10 @@ Decided per file part in `prepareChatMessages`
   (`clampImageToByteBudget` itself still enforces the 2000 px model-bound
   edge by default for callers that want both caps.) An animated PNG over the
   byte cap cannot be shrunk, because a sharp resize would drop its frames.
-  An
+  Within the raw cap it passes materialization intact; downstream outbound
+  compaction likewise preserves its frames unless its base64 wire length
+  exceeds the encoded ceiling (10 MB), where the first frame is rescued as
+  a still rather than dispatching a payload the provider would reject. An
   image that still exceeds the byte cap after downscaling to the 256 px
   floor is replaced by a named omission note (agent runtimes keep the local
   file reference) instead of reaching the provider. The raw-byte cap is not

@@ -37,14 +37,13 @@ vi.mock('@application', async () => {
   return mockApplicationFactory(overrides)
 })
 
-import { MODEL_IMAGE_MAX_BYTES } from '@main/utils/image'
-
 import { makeWhiteLetterPng } from '../../__tests__/fixtures/transparentPng'
 import {
   AttachmentImageTooLargeError,
   CompressedImageCache,
   compressImagePayload,
-  materializeNativeFilePart
+  materializeNativeFilePart,
+  MODEL_IMAGE_MAX_BYTES
 } from '../fileProcessor'
 
 const filePart = (p: Partial<FileUIPart>): FileUIPart => ({

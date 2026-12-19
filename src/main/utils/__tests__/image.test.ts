@@ -9,11 +9,13 @@ import {
   compactHistoricalImage,
   cropPng,
   ImageByteBudgetExceededError,
-  MODEL_IMAGE_MAX_BYTES,
   reencodeAsJpeg,
   reencodeImageSameDimensions,
   transcodeToEntityWebp
 } from '../image'
+
+/** Attachment-layer per-image byte cap under test; the utility takes it as a parameter. */
+const MODEL_IMAGE_MAX_BYTES = 10_485_760
 
 /** A valid 1×1 PNG. */
 const PNG_1X1 = Buffer.from(
@@ -130,7 +132,7 @@ describe('clampImageToByteBudget', () => {
   }
 
   it('returns null when edge and bytes already fit', async () => {
-    await expect(clampImageToByteBudget(new Uint8Array(PNG_1X1))).resolves.toBeNull()
+    await expect(clampImageToByteBudget(new Uint8Array(PNG_1X1), MODEL_IMAGE_MAX_BYTES)).resolves.toBeNull()
   })
 
   it('enforces the edge cap even when bytes already fit', async () => {
@@ -139,7 +141,7 @@ describe('clampImageToByteBudget', () => {
       .toBuffer()
     expect(tall.length).toBeLessThan(MODEL_IMAGE_MAX_BYTES)
 
-    const out = await clampImageToByteBudget(tall)
+    const out = await clampImageToByteBudget(tall, MODEL_IMAGE_MAX_BYTES)
 
     expect(out).not.toBeNull()
     const meta = await sharp(out!).metadata()
@@ -155,7 +157,7 @@ describe('clampImageToByteBudget', () => {
     const before = await sharp(noisy).metadata()
     expect(Math.max(before.width ?? 0, before.height ?? 0)).toBeLessThanOrEqual(2000)
 
-    const out = await clampImageToByteBudget(noisy)
+    const out = await clampImageToByteBudget(noisy, MODEL_IMAGE_MAX_BYTES)
 
     expect(out).not.toBeNull()
     expect(out!.length).toBeLessThanOrEqual(MODEL_IMAGE_MAX_BYTES)
@@ -211,7 +213,7 @@ describe('clampImageToByteBudget', () => {
     expect(apng.length).toBeLessThan(MODEL_IMAGE_MAX_BYTES)
     expect((await sharp(apng).metadata()).pages ?? 1).toBe(1)
 
-    await expect(clampImageToByteBudget(apng)).resolves.toBeNull()
+    await expect(clampImageToByteBudget(apng, MODEL_IMAGE_MAX_BYTES)).resolves.toBeNull()
   })
 
   it('fails closed for an animated PNG over the byte cap instead of dropping frames', async () => {
@@ -229,7 +231,7 @@ describe('clampImageToByteBudget', () => {
     const base = await sharp({ create: { width: 40, height: 20, channels: 3, background: '#00ff00' } })
       .png()
       .toBuffer()
-    await expect(clampImageToByteBudget(withAnimationHeader(base, 2))).resolves.toBeNull()
+    await expect(clampImageToByteBudget(withAnimationHeader(base, 2), MODEL_IMAGE_MAX_BYTES)).resolves.toBeNull()
   })
 
   it('preserves animation frames when downscaling an animated image', async () => {
@@ -253,7 +255,7 @@ describe('clampImageToByteBudget', () => {
   })
 
   it('throws on undecodable input', async () => {
-    await expect(clampImageToByteBudget(new Uint8Array([1, 2, 3]))).rejects.toThrow()
+    await expect(clampImageToByteBudget(new Uint8Array([1, 2, 3]), MODEL_IMAGE_MAX_BYTES)).rejects.toThrow()
   })
 })
 
@@ -343,5 +345,25 @@ describe('animated image guards (Finding #11)', () => {
 
     await expect(reencodeImageSameDimensions(apng)).resolves.toBeNull()
     await expect(compactHistoricalImage(apng)).resolves.toBeNull()
+  })
+
+  it('rescues an animated PNG as a first-frame still when the caller allows it', async () => {
+    // Transport path for an APNG whose base64 wire length exceeds the provider
+    // encoded ceiling: unreachable intact, so the first frame is sent as a
+    // still at the same dimensions instead of the oversized original.
+    const base = await sharp({ create: { width: 40, height: 20, channels: 3, background: '#00ff00' } })
+      .png()
+      .toBuffer()
+    const apng = withAnimationHeader(base, 2)
+
+    const reencoded = await reencodeImageSameDimensions(apng, 80, { allowAnimatedPng: true })
+    expect(reencoded).not.toBeNull()
+    expect(reencoded!.mimeType).toBe('image/jpeg')
+    const meta = await sharp(reencoded!.data).metadata()
+    expect(meta).toMatchObject({ width: 40, height: 20 })
+
+    const compacted = await compactHistoricalImage(apng, { allowAnimatedPng: true })
+    expect(compacted).not.toBeNull()
+    expect(compacted!.mimeType).toBe('image/jpeg')
   })
 })

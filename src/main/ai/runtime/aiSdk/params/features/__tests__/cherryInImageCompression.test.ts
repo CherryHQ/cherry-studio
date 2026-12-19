@@ -6,10 +6,10 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { resolveLanguageModel } from '@cherrystudio/ai-core'
 import { prepareChatMessages } from '@main/ai/messages/attachmentRouting'
+import { MODEL_IMAGE_MAX_BYTES } from '@main/ai/messages/fileProcessor'
 import { toModelMessages } from '@main/ai/messages/messageRules'
 import { modelService } from '@main/data/services/ModelService'
 import { providerService } from '@main/data/services/ProviderService'
-import { MODEL_IMAGE_MAX_BYTES } from '@main/utils/image'
 import { ENDPOINT_TYPE, MODEL_CAPABILITY } from '@shared/data/types/model'
 
 import { makeModel, makeProvider } from '../../../../../__tests__/fixtures'

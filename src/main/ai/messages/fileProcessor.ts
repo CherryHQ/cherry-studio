@@ -22,17 +22,18 @@ import mime from 'mime'
 import { application } from '@application'
 import { loggerService } from '@logger'
 import { read as fsRead } from '@main/utils/file'
-import {
-  clampImageToByteBudget,
-  ImageByteBudgetExceededError,
-  MODEL_IMAGE_MAX_BYTES,
-  reencodeImageSameDimensions
-} from '@main/utils/image'
+import { clampImageToByteBudget, ImageByteBudgetExceededError, reencodeImageSameDimensions } from '@main/utils/image'
 import type { FileUIPart } from '@shared/data/types/message'
 import { readCherryMeta } from '@shared/data/types/uiParts'
 import { AbsoluteFilePathSchema } from '@shared/types/file'
 
 const logger = loggerService.withContext('ai:fileProcessor')
+/** Single-image raw-byte cap observed at an OpenAI-compatible endpoint
+ *  (`Image at index N exceeds the single image size limit of 10485760 bytes`).
+ *  Not a universal provider ceiling: Anthropic/Bedrock base64-encoded limits
+ *  are lower, so those transports can still reject a near-cap image.
+ *  ponytail: one constant for all providers; make it a `Model` field if one ever needs more. */
+export const MODEL_IMAGE_MAX_BYTES = 10_485_760
 // Ark documents edges >14 px; 15 also satisfies an inclusive 14 px floor.
 // This is an attachment compatibility target, not a universal provider minimum.
 const MIN_ATTACHMENT_IMAGE_EDGE = 15
