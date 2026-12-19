@@ -39,6 +39,7 @@ const rangeRects = Object.getOwnPropertyDescriptor(Range.prototype, 'getClientRe
 const rangeBounds = Object.getOwnPropertyDescriptor(Range.prototype, 'getBoundingClientRect')
 beforeEach(() => {
   MockUsePreferenceUtils.resetMocks()
+  MockUsePreferenceUtils.setPreferenceValue('feature.personal_assistant.model_id', 'p::m')
   MockUsePreferenceUtils.setPreferenceValue('chat.message.font_size', 14)
   MockUsePreferenceUtils.setPreferenceValue('chat.input.send_message_shortcut', ['Enter'])
   Object.defineProperties(Range.prototype, {

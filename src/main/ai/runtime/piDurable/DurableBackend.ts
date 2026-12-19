@@ -22,6 +22,7 @@ import { getAgentSessionHead } from '@data/services/agentSessionMessageTree'
 import { agentSessionService } from '@data/services/AgentSessionService'
 import { assistantWorkService } from '@data/services/AssistantWorkService'
 import { isManagedScheduleContext } from '@data/services/managedScheduleContext'
+import { personalAssistantService } from '@data/services/PersonalAssistantService'
 import { providerService } from '@data/services/ProviderService'
 import { loggerService } from '@logger'
 import { openDurableStorage, prepareDurableRoot } from '@main/ai/agentSession/durableNativeContext'
@@ -113,6 +114,8 @@ export class DurableBackend {
     const session = agentSessionService.getById(context.sessionId)
     const agent = session.agentId ? agentService.getAgent(session.agentId) : undefined
     const saved = context.nativeThreadId && (await readDurableRequest(storage, context.nativeThreadId))
+    if (!saved && personalAssistantService.getPurpose(session.id) !== 'ordinary')
+      throw new Error('Recovering a managed root requires its original request model')
     const modelId = (saved && saved.modelId) || session.model || agent?.model
     if (!agent || !modelId) throw new Error('Durable root has no executable product configuration')
     const db = application.get('DbService').getDb()

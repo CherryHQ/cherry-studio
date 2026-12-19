@@ -1,6 +1,7 @@
 import { resolve } from 'node:path'
 
 import { setupTestDatabase } from '@test-helpers/db'
+import { MockMainPreferenceServiceUtils } from '@test-mocks/main/PreferenceService'
 import { eq } from 'drizzle-orm'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -13,9 +14,16 @@ import { userModelTable } from '@data/db/schemas/userModel'
 import { userProviderTable } from '@data/db/schemas/userProvider'
 import { agentService } from '@data/services/AgentService'
 import { agentSessionService } from '@data/services/AgentSessionService'
+import { agentWorkspaceService } from '@data/services/AgentWorkspaceService'
 import { createBuiltinAssistantSession } from '@main/ai/agents/createBuiltinAssistantSession'
 import { ErrorCode } from '@shared/data/api/errors'
 
+import {
+  coordinatorModelKey,
+  getCoordinatorModelTx,
+  initializeCoordinatorModel,
+  resolveSessionModel
+} from '../coordinatorModel'
 import { personalAssistantService } from '../PersonalAssistantService'
 
 const bindingsSql = 'SELECT agent_id, main_session_id FROM personal_assistant WHERE scope = ?'
@@ -34,6 +42,7 @@ describe('Personal Assistant global identity', () => {
 
   afterEach(() => {
     getPath.mockImplementation(originalGetPath)
+    MockMainPreferenceServiceUtils.resetMocks()
   })
 
   it('converges simultaneous opens without adopting an unrelated coordinator', async () => {
@@ -77,11 +86,13 @@ describe('Personal Assistant global identity', () => {
     expect(personalAssistantService.getPurpose(first.mainSessionId)).toBe('coordinator')
   })
 
-  it('retains the binding after editing the selected model', () => {
-    const initial = personalAssistantService.ensureGlobal()
+  const modelId = 'anthropic::claude-sonnet'
 
-    const modelId = 'anthropic::claude-sonnet'
-    dbh.db.insert(userProviderTable).values({ providerId: 'anthropic', name: 'Anthropic', orderKey: 'a0' }).run()
+  function seedModel() {
+    dbh.db
+      .insert(userProviderTable)
+      .values({ providerId: 'anthropic', name: 'Anthropic', isEnabled: true, orderKey: 'a0' })
+      .run()
     dbh.db
       .insert(userModelTable)
       .values({
@@ -94,9 +105,77 @@ describe('Personal Assistant global identity', () => {
         orderKey: 'a0'
       })
       .run()
-    agentService.updateAgent(initial.agentId, { model: modelId })
+  }
 
-    expect(agentService.getAgent(initial.agentId)?.model).toBe(modelId)
+  function enableProject(name: string) {
+    const workspaceId = agentWorkspaceService.findOrCreateByPath(resolve('test', name)).id
+    personalAssistantService.enableProject({ workspaceId })
+    return workspaceId
+  }
+
+  it('keeps the chat default available until the first project is bound', async () => {
+    seedModel()
+    MockMainPreferenceServiceUtils.setPreferenceValue('chat.default_model_id', modelId)
+    enableProject('unbound')
+    await initializeCoordinatorModel()
+    MockMainPreferenceServiceUtils.setPreferenceValue('chat.default_model_id', null)
+    expect(getCoordinatorModelTx(dbh.db)).toBe(modelId)
+  })
+
+  it('never adopts an invalid project binding or replaces it with the chat default', async () => {
+    seedModel()
+    MockMainPreferenceServiceUtils.setPreferenceValue('chat.default_model_id', modelId)
+    const { mainSessionId } = personalAssistantService.ensureProjectCoordinator(enableProject('broken'))
+    dbh.db.update(agentSessionTable).set({ deletedAt: Date.now() }).where(eq(agentSessionTable.id, mainSessionId)).run()
+    await initializeCoordinatorModel()
+    expect(getCoordinatorModelTx(dbh.db)).toBeNull()
+  })
+
+  it('uses only verified bindings when reconciling conflicting project settings', async () => {
+    seedModel()
+    const broken = personalAssistantService.ensureProjectCoordinator(enableProject('broken'))
+    const valid = personalAssistantService.ensureProjectCoordinator(enableProject('valid'))
+    dbh.db.update(agentTable).set({ model: modelId }).where(eq(agentTable.id, valid.agentId)).run()
+    expect(getCoordinatorModelTx(dbh.db)).toBeNull()
+    dbh.db
+      .update(agentSessionTable)
+      .set({ deletedAt: Date.now() })
+      .where(eq(agentSessionTable.id, broken.mainSessionId))
+      .run()
+    await initializeCoordinatorModel()
+    expect(getCoordinatorModelTx(dbh.db)).toBe(modelId)
+  })
+
+  it.each(['global', 'project'])('validates a legacy %s selection on background turns before first open', (scope) => {
+    seedModel()
+    MockMainPreferenceServiceUtils.setPreferenceValue('chat.default_model_id', modelId)
+    const binding =
+      scope === 'global'
+        ? personalAssistantService.ensureGlobal()
+        : personalAssistantService.ensureProjectCoordinator(enableProject('legacy'))
+    const agent = agentService.getAgent(binding.agentId)!
+    expect(resolveSessionModel(binding.mainSessionId, agent)).toBe(modelId)
+    dbh.db.update(userProviderTable).set({ isEnabled: false }).run()
+    expect(resolveSessionModel(binding.mainSessionId, agent)).toBeNull()
+  })
+
+  it('adopts the legacy global model only once and rejects model changes through the ordinary agent endpoint', async () => {
+    const initial = personalAssistantService.ensureGlobal()
+    seedModel()
+    expect(() => agentService.updateAgent(initial.agentId, { model: modelId })).toThrow(
+      expect.objectContaining({ code: ErrorCode.NOT_FOUND })
+    )
+
+    expect(agentService.getAgent(initial.agentId)?.model).not.toBe(modelId)
+    dbh.db.update(agentTable).set({ model: modelId }).where(eq(agentTable.id, initial.agentId)).run()
+    await initializeCoordinatorModel()
+    expect(getCoordinatorModelTx(dbh.db)).toBe(modelId)
+    dbh.db.update(userProviderTable).set({ isEnabled: false }).run()
+    expect(getCoordinatorModelTx(dbh.db)).toBeNull()
+    dbh.db.update(userProviderTable).set({ isEnabled: true }).run()
+    MockMainPreferenceServiceUtils.setPreferenceValue(coordinatorModelKey, '')
+    await initializeCoordinatorModel()
+    expect(getCoordinatorModelTx(dbh.db)).toBeNull()
     expect(personalAssistantService.ensureGlobal()).toEqual(initial)
   })
 

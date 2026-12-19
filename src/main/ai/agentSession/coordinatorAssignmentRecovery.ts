@@ -17,7 +17,7 @@ import { assistantWorkService as works } from '@data/services/AssistantWorkServi
 import { personalAssistantService as pa } from '@data/services/PersonalAssistantService'
 import { ErrorCode, isDataApiError } from '@shared/data/api/errors'
 
-import { closeExpiredScheduleAssignmentTx } from './coordinatorReply'
+import { closeExpiredScheduleAssignmentTx, closeFailedProjectStartTx } from './coordinatorReply'
 
 function deliveryTx(tx: DbOrTx, sessionId: string, id: string) {
   return tx
@@ -66,16 +66,16 @@ function checkTx(tx: DbOrTx, work: AssistantWorkRow, now: number) {
       !owner ||
       owner.mainSessionId !== ownerSessionId ||
       owner.agentId !== start.envelope.sender.agentId ||
-      assignment.deadlineAt <= now ||
-      assignment.projectRevision !== scope.revision ||
-      start.status === 'failed'
+      (scheduled && assignment.deadlineAt <= now) ||
+      assignment.projectRevision !== scope.revision
     )
       return 'unresolved' as const
-    if (start.status !== 'consumed') return
-    if (start.envelope.outcome !== 'success') return 'unresolved' as const
+    if (start.status !== 'consumed' && start.status !== 'failed') return
     const children = pa.assignmentChildrenStateTx(tx, work)
     if (children === 'pending') return
     if (children === 'unverified') return 'unresolved' as const
+    if (start.status === 'failed') return scheduled ? ('unresolved' as const) : ('failed-start' as const)
+    if (start.envelope.outcome !== 'success') return 'unresolved' as const
     if (assignment.reviewDeliveryId) {
       const prior = deliveryTx(tx, sessionId, assignment.reviewDeliveryId)
       if (prior?.status === 'accepted' || prior?.status === 'delivering') return
@@ -115,10 +115,12 @@ export async function reconcileAssignments(sessionId?: string): Promise<void> {
   for (const { work } of open) {
     const result = db.withWriteTx((tx) => {
       const check = checkTx(tx, work, Date.now())
-      if (check !== 'unresolved') return check
-      if (!works.isScheduledDeliveryTx(tx, work.deliveryId)) return needsReview(tx, work.deliveryId)
+      if (check !== 'unresolved' && check !== 'failed-start') return check
       const assignment = readAssignmentTx(tx, work.deliveryId)
       if (!assignment || assignment.outcome) return
+      if (check === 'failed-start')
+        return closeFailedProjectStartTx(tx, work, assignment) ?? needsReview(tx, work.deliveryId)
+      if (!works.isScheduledDeliveryTx(tx, work.deliveryId)) return needsReview(tx, work.deliveryId)
       return closeExpiredScheduleAssignmentTx(tx, work, assignment)
     })
     if (!result) continue

@@ -3,11 +3,11 @@ import path from 'node:path'
 import { seedSessionRoot, setupTestDatabase } from '@test-helpers/db'
 import { seedCoordinatorReceipt } from '@test-helpers/db/coordinatorReceipt'
 import { MockApplicationUtils } from '@test-mocks/main/application'
+import { MockMainPreferenceServiceUtils } from '@test-mocks/main/PreferenceService'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { userModelTable } from '@data/db/schemas/userModel'
 import { userProviderTable } from '@data/db/schemas/userProvider'
-import { agentService } from '@data/services/AgentService'
 import { agentSessionMessageService as messages } from '@data/services/AgentSessionMessageService'
 import { agentWorkspaceService as workspaces } from '@data/services/AgentWorkspaceService'
 import { assistantPublicationService as publications } from '@data/services/AssistantPublicationService'
@@ -18,6 +18,7 @@ import { AiStreamManager } from '@main/ai/streamManager/AiStreamManager'
 import { BaseService } from '@main/core/lifecycle/BaseService'
 import { Emitter } from '@main/core/lifecycle/event'
 import { buildAgentSessionTopicId } from '@shared/ai/agentSessionTopic'
+import { ErrorCode } from '@shared/data/api/errors'
 import { createUniqueModelId } from '@shared/data/types/model'
 
 import { AgentSessionDeliveryService } from '../AgentSessionDeliveryService'
@@ -48,7 +49,10 @@ describe('coordinator admission through Main', () => {
       }
     })
     const model = createUniqueModelId('pa-provider', 'model')
-    dbh.db.insert(userProviderTable).values({ providerId: 'pa-provider', name: 'PA', orderKey: 'a0' }).run()
+    dbh.db
+      .insert(userProviderTable)
+      .values({ providerId: 'pa-provider', name: 'PA', isEnabled: true, orderKey: 'a0' })
+      .run()
     dbh.db
       .insert(userModelTable)
       .values({
@@ -63,7 +67,7 @@ describe('coordinator admission through Main', () => {
       .run()
     const binding = pa.ensureGlobal()
     sessionId = binding.mainSessionId
-    agentService.updateAgent(binding.agentId, { model })
+    MockMainPreferenceServiceUtils.setPreferenceValue('feature.personal_assistant.model_id', model)
     launched.length = 0
     busy = false
     manager = new AiStreamManager()
@@ -89,6 +93,7 @@ describe('coordinator admission through Main', () => {
     await manager?._doStop()
     vi.restoreAllMocks()
     MockApplicationUtils.resetServices()
+    MockMainPreferenceServiceUtils.resetMocks()
     runtimeDriverRegistry.clearForTest()
     BaseService.resetInstances()
   })
@@ -98,6 +103,68 @@ describe('coordinator admission through Main', () => {
   function parts(text: string) {
     return { parts: input(text).userMessageParts }
   }
+
+  function addSecondModel() {
+    const model = createUniqueModelId('pa-provider', 'changed')
+    dbh.db
+      .insert(userModelTable)
+      .values({
+        id: model,
+        providerId: 'pa-provider',
+        modelId: 'changed',
+        name: 'changed',
+        orderKey: 'a1',
+        capabilities: [],
+        supportsStreaming: true
+      })
+      .run()
+    return model
+  }
+
+  it.each(['before submit', 'during branch preparation'])(
+    'uses a shared model changed %s for exactly one input on the existing project',
+    async (when) => {
+      const workspaceId = workspaces.findOrCreateByPath(path.resolve('test', 'preexisting')).id
+      pa.enableProject({ workspaceId })
+      const binding = pa.ensureProjectCoordinator(workspaceId)
+      const model = addSecondModel()
+      const changeModel = () =>
+        MockMainPreferenceServiceUtils.setPreferenceValue('feature.personal_assistant.model_id', model)
+      if (when === 'before submit') changeModel()
+      else
+        vi.mocked(runtime.prepareBranch).mockImplementationOnce(async () => {
+          changeModel()
+        })
+      const dispatch = vi.spyOn(manager, 'dispatch')
+      await coordinatorService.submit({ ...input('new turn'), coordinatorWorkspaceId: workspaceId }, subscriber)
+      const originalId = dispatch.mock.calls[0][2]!.ref
+      expect(launched).toHaveLength(1)
+      expect(launched[0]).toMatchObject({
+        modelId: model,
+        sessionId: binding.mainSessionId,
+        userMessage: { id: originalId }
+      })
+      expect(publications.conversation(workspaceId).entries.map(({ text }) => text)).toEqual(['new turn'])
+      expect(pa.ensureProjectCoordinator(workspaceId)).toEqual(binding)
+    }
+  )
+
+  it('leaves no input or reply when the shared selection changes again during revalidation', async () => {
+    const model = addSecondModel()
+    const driver = runtimeDriverRegistry.getAgentSessionDriver('pi-durable')!
+    vi.mocked(runtime.prepareBranch).mockImplementationOnce(async () => {
+      MockMainPreferenceServiceUtils.setPreferenceValue('feature.personal_assistant.model_id', model)
+      vi.spyOn(driver, 'validateSession').mockImplementationOnce(async () => {
+        MockMainPreferenceServiceUtils.setPreferenceValue('feature.personal_assistant.model_id', 'pa-provider::model')
+      })
+    })
+    await expect(coordinatorService.submit(input('do not duplicate'), subscriber)).rejects.toMatchObject({
+      code: ErrorCode.CONCURRENT_MODIFICATION
+    })
+    expect(launched).toHaveLength(0)
+    expect(publications.conversation().entries).toEqual([])
+    expect(messages.hasSessionMessages(sessionId)).toBe(false)
+  })
 
   it('preserves different project selections for both a fresh input and a Steer in the same coordinator', async () => {
     const [a, b] = ['a', 'b'].map((name) => {
@@ -158,7 +225,12 @@ describe('coordinator admission through Main', () => {
     idle.fire({ sessionId })
     await delivery.drainSessionQueues([sessionId])
     expect(launched).toHaveLength(2)
-    expect(launched[1]).toMatchObject({ headless: true, userMessage: { id: receipt.id }, trustedNotifyChannels: [] })
+    expect(launched[1]).toMatchObject({
+      modelId: 'pa-provider::model',
+      headless: true,
+      userMessage: { id: receipt.id },
+      trustedNotifyChannels: []
+    })
     expect(
       vi
         .mocked(manager.send)

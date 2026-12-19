@@ -15,7 +15,12 @@ import {
 } from '@data/db/schemas/personalAssistant'
 import type { DbOrTx } from '@data/db/types'
 import { agentSessionMessageService as messages } from '@data/services/AgentSessionMessageService'
-import { currentChildWorkTx, readAssignmentTx, readJointWorkTx } from '@data/services/assistantAssignments'
+import {
+  confirmedStartFailureTx,
+  currentChildWorkTx,
+  readAssignmentTx,
+  readJointWorkTx
+} from '@data/services/assistantAssignments'
 import {
   coordinatorResultFilePartsTx,
   hasMaterialFileRefTx,
@@ -87,7 +92,7 @@ function candidatesTx(tx: DbOrTx, origin: TrustedTurn, closed = false) {
       if (
         !obligation.outcome &&
         (obligation.needsReview ||
-          obligation.deadlineAt <= Date.now() ||
+          ((!same || !publicSource) && obligation.deadlineAt <= Date.now()) ||
           (obligation.projectRevision !== source.project.revision && source.mode !== 'settle'))
       )
         return []
@@ -193,7 +198,7 @@ function reportTx(
   if (
     !message ||
     input.final !== (input.outcome !== undefined) ||
-    (input.attachments?.length && (!input.final || input.outcome !== 'success' || !origin))
+    (input.attachments?.length && (!origin || (input.outcome !== 'success' && input.outcome !== 'partial')))
   )
     unavailable()
   const startId = work.deliveryId
@@ -302,6 +307,20 @@ export async function replyToParent(origin: TrustedTurn, input: ParentReply): Pr
     return reportTx(tx, match.work, match.obligation, origin.sourceRef, origin.turnRef, input, origin)
   })
   return publish(report)
+}
+
+export function closeFailedProjectStartTx(tx: DbOrTx, work: AssistantWorkRow, assignment: AssistantAssignmentRow) {
+  if (
+    assignment.deliveryId !== work.deliveryId ||
+    assignment.reviewDeliveryId ||
+    !confirmedStartFailureTx(tx, work.deliveryId)
+  )
+    return
+  return reportTx(tx, work, assignment, work.deliveryId, work.deliveryId, {
+    final: true,
+    outcome: 'failed',
+    message: 'The project assignment could not start.'
+  })
 }
 
 /** Private obligations have no public review card. Close an unresolvable one at its original private anchor. */

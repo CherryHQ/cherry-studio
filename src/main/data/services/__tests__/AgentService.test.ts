@@ -599,9 +599,12 @@ describe('AgentService', () => {
       )
     })
 
-    it('keeps model selection on the bound Agent while rejecting generic configuration edits', () => {
+    it('rejects both model and generic configuration edits on the bound project Agent', () => {
       const { agentId, mainSessionId } = createCoordinator('active')
-      expect(agentService.updateAgent(agentId, { model: TEST_MODEL_ID })?.model).toBe(TEST_MODEL_ID)
+      const original = agentService.getAgent(agentId)?.model
+      expect(captureError(() => agentService.updateAgent(agentId, { model: TEST_MODEL_ID }))).toMatchObject({
+        code: ErrorCode.NOT_FOUND
+      })
       expect(
         captureError(() =>
           agentService.updateAgent(agentId, {
@@ -610,7 +613,7 @@ describe('AgentService', () => {
           })
         )
       ).toMatchObject({ code: ErrorCode.NOT_FOUND })
-      expect(agentService.getAgent(agentId)?.model).toBe(TEST_MODEL_ID)
+      expect(agentService.getAgent(agentId)?.model).toBe(original)
       expect(dbh.db.select().from(assistantProjectTable).get()).toMatchObject({ agentId, mainSessionId })
     })
 

@@ -29,6 +29,8 @@ type CoordinatorApproval = {
   /** The execution session still owns the call, cancellation and policy changes. */
   worker?: {
     ownerSessionId: string
+    deliveryId: string
+    rootDeliveryId: string
     source: NonNullable<PersonalAssistantApproval['source']>
     isCurrent(): boolean
   }
@@ -148,6 +150,15 @@ class ToolApprovalRegistry {
       sessionId: pending.sessionId,
       ownerSessionId: pending.coordinator.worker?.ownerSessionId ?? pending.sessionId
     }
+  }
+
+  hasPendingWorkApproval(deliveryId: string): boolean {
+    for (const entry of this.pending.values()) {
+      const worker = entry.coordinator?.worker
+      if (entry.presentation !== 'stream' || !worker) continue
+      if ((worker.deliveryId === deliveryId || worker.rootDeliveryId === deliveryId) && worker.isCurrent()) return true
+    }
+    return false
   }
 
   listCoordinatorApprovalIds(sessionId: string): string[] {

@@ -21,6 +21,7 @@ import { getAgentSessionHead } from '@data/services/agentSessionMessageTree'
 import { agentSessionService } from '@data/services/AgentSessionService'
 import { assistantPublicationService as publications } from '@data/services/AssistantPublicationService'
 import { assistantWorkService } from '@data/services/AssistantWorkService'
+import { readSessionModelTx, resolveSessionModel } from '@data/services/coordinatorModel'
 import { requireManagedScheduleContextTx, reserveManagedScheduleContextTx } from '@data/services/managedScheduleContext'
 import { modelService } from '@data/services/ModelService'
 import { personalAssistantService } from '@data/services/PersonalAssistantService'
@@ -255,7 +256,7 @@ export class AgentChatContextProvider implements ChatContextProvider {
         deliveryMessage?.delivery?.readonlyEventTurn === true)
     const useAgentDefaultModel = isHeadless && !deliveryMessage && !managedScheduleRunId
     const candidate =
-      agent.type === 'local' ? null : useAgentDefaultModel ? agent.model : (session.model ?? agent.model)
+      agent.type === 'local' ? null : resolveSessionModel(sessionId, agent, useAgentDefaultModel ? null : session.model)
     let providerUniqueModelId: UniqueModelId | null = null
     if (candidate) {
       try {
@@ -378,6 +379,17 @@ export class AgentChatContextProvider implements ChatContextProvider {
     intent: 'append' | 'edit' = 'append',
     contextId?: string
   ): PersistedAgentDispatch {
+    if (
+      validated.agentType === 'pi-durable' &&
+      (validated.coordinatorInput ||
+        validated.coordinatorReceipt ||
+        validated.deliveryMessage?.delivery?.coordinated ||
+        validated.managedScheduleRunId)
+    ) {
+      const session = readSessionModelTx(tx, validated.sessionId)
+      if (session.agentId !== validated.agentId || session.model !== validated.uniqueModelId)
+        throw DataApiErrorFactory.concurrentModification('Session', validated.sessionId)
+    }
     if (validated.coordinatorInput)
       coordinatorService.assertInputTx(tx, validated.sessionId, validated.coordinatorInput)
     if (validated.coordinatorReceipt) assertCoordinatorReceipt(validated.sessionId, validated.userMessageId, tx)
@@ -579,7 +591,7 @@ export class AgentChatContextProvider implements ChatContextProvider {
     ctx?: DispatchContext,
     onPersist?: (tx: DbOrTx, messages: { assistantMessageId: string; userMessageId: string }) => void
   ): Promise<PreparedDispatch> {
-    const validated = await this.validateDispatch(req, authority)
+    let validated = await this.validateDispatch(req, authority)
     const runtime = application.get('AgentSessionRuntimeService')
     runtime.assertSessionWritable(validated.sessionId)
     if (req.trigger === 'edit-agent-message') {
@@ -637,6 +649,21 @@ export class AgentChatContextProvider implements ChatContextProvider {
 
     const replay = validated.managedScheduleReplay
     await runtime.prepareBranch(validated.sessionId, validated.deliveryMessage?.id ?? validated.parentMessageId)
+    // Another window may change the shared selection while the branch opens. Revalidate once
+    // with the original admission before reserving either message, never retargeting a changed branch.
+    if (validated.coordinatorInput && !validated.coordinatorInput.recover) {
+      const current = readSessionModelTx(application.get('DbService').getDb(), validated.sessionId)
+      if (current.agentId === validated.agentId && current.model !== validated.uniqueModelId) {
+        const refreshed = await this.validateDispatch(req, authority)
+        if (
+          refreshed.parentMessageId !== validated.parentMessageId ||
+          refreshed.agentId !== validated.agentId ||
+          refreshed.agentUpdatedAt !== validated.agentUpdatedAt
+        )
+          throw DataApiErrorFactory.concurrentModification('Session', validated.sessionId)
+        validated = refreshed
+      }
+    }
     if (runtime.isSlashCommandPending(validated.sessionId))
       throw DataApiErrorFactory.resourceLocked('Agent session', validated.sessionId, 'a pending slash command')
 

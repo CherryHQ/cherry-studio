@@ -11,6 +11,7 @@ import type { AgentSessionContextRow } from '@data/db/schemas/agentSessionContex
 import { agentService } from '@data/services/AgentService'
 import { agentSessionContextService as contexts } from '@data/services/AgentSessionContextService'
 import { agentSessionMessageService as messages } from '@data/services/AgentSessionMessageService'
+import { resolveSessionModel } from '@data/services/coordinatorModel'
 import { isManagedScheduleContext } from '@data/services/managedScheduleContext'
 import { loggerService } from '@logger'
 import { resolveAgentCapabilities } from '@main/ai/agents/builtin/builtinAgentCapabilities'
@@ -119,7 +120,8 @@ export class PiDurableRuntimeDriver implements AgentSessionRuntimeDriver {
 
   async validateSession(session: AgentSessionEntity, opts?: { useAgentDefaultModel?: boolean }): Promise<void> {
     const agent = session.agentId ? agentService.getAgent(session.agentId) : undefined
-    const effectiveModel = opts?.useAgentDefaultModel ? agent?.model : (session.model ?? agent?.model)
+    const effectiveModel =
+      agent && resolveSessionModel(session.id, agent, opts?.useAgentDefaultModel ? null : session.model)
     if (!agent || !session.workspace?.path || !effectiveModel)
       throw new Error('Pi Durable requires an agent, workspace and model')
     await prepareAgentSessionWorkspaceDirectory(session)

@@ -1,4 +1,4 @@
-import { and, desc, eq, gt, inArray, isNull, notExists, or } from 'drizzle-orm'
+import { and, desc, eq, gt, inArray, isNotNull, isNull, lte, notExists, or } from 'drizzle-orm'
 import { alias } from 'drizzle-orm/sqlite-core'
 
 import { agentSessionMessageTable as messages } from '@data/db/schemas/agentSessionMessage'
@@ -20,6 +20,29 @@ export const MAX_WORK_ITEMS = 64
 
 export function readAssignmentTx(tx: DbOrTx, deliveryId: string) {
   return tx.select().from(assignments).where(eq(assignments.deliveryId, deliveryId)).get()
+}
+
+export function confirmedStartFailureTx(tx: DbOrTx, deliveryId: string): boolean {
+  const start = tx
+    .select({ envelope: messages.delivery })
+    .from(messages)
+    .where(and(eq(messages.id, deliveryId), eq(messages.deliveryStatus, 'failed'), isNull(messages.replyId)))
+    .get()
+  const code = start?.envelope?.error?.code
+  if (
+    start?.envelope?.outcome !== 'failed' ||
+    !code ||
+    ![
+      'TARGET_UNAVAILABLE',
+      'SENDER_FORBIDDEN',
+      'SESSION_TOOL_FORBIDDEN',
+      'TARGET_AGENT_DELETED',
+      'TARGET_SESSION_ORPHANED',
+      'TARGET_SESSION_NOT_FOUND'
+    ].includes(code)
+  )
+    return false
+  return !tx.select({ id: works.deliveryId }).from(works).where(eq(works.parentDeliveryId, deliveryId)).get()
 }
 
 export function verifyAssignmentHolderTx(tx: DbOrTx, work: AssistantWorkRow) {
@@ -107,17 +130,28 @@ export function admitItemTx(tx: DbOrTx, input: InsertAssistantWorkRow) {
   return manifest ? { ...input, jointItems: null } : input
 }
 
-/** The original manifest survives a revision or an explicit transfer of one member. */
+/** A revision inherits the last declared group unless its request declares a new one. */
 export function readJointWorkTx(tx: DbOrTx, deliveryId: string) {
   const match = tx.select().from(works).where(eq(works.deliveryId, deliveryId)).get()
   if (!match) return
+  const declared = tx
+    .select({ source: works.sourceId })
+    .from(works)
+    .where(and(eq(works.ownerSessionId, match.ownerSessionId), isNotNull(works.jointItems)))
   const original =
     match.revision === 1
       ? match
       : tx
           .select()
           .from(works)
-          .where(and(eq(works.workRef, match.workRef), eq(works.revision, 1)))
+          .where(
+            and(
+              eq(works.workRef, match.workRef),
+              lte(works.revision, match.revision),
+              or(eq(works.revision, 1), inArray(works.sourceId, declared))
+            )
+          )
+          .orderBy(desc(works.revision))
           .get()
   if (!original) return
   const accepted = itemsTx(tx, original)
@@ -235,12 +269,13 @@ export function advanceProjectRevisionTx(
     .run()
 }
 
-export function assertProjectClaimTx(tx: DbOrTx, work: AssistantWorkRow) {
+export function assertProjectClaimTx(tx: DbOrTx, work: AssistantWorkRow, scheduled: boolean) {
   assertProjectWorkAllowedTx(tx, work.workspaceId)
   const start = readAssignmentTx(tx, work.parentDeliveryId ?? work.deliveryId)
   if (!start) return
   const project = readProjectTx(tx, work.workspaceId)
-  if (start.needsReview || start.deadlineAt <= Date.now() || start.projectRevision !== project.revision)
+  // Public assignments have a review checkpoint, not a user-specified execution deadline.
+  if (start.needsReview || (scheduled && start.deadlineAt <= Date.now()) || start.projectRevision !== project.revision)
     throw DataApiErrorFactory.resourceLocked('Project', work.workspaceId, 'assignment needs review')
 }
 

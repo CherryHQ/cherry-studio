@@ -157,6 +157,17 @@ function resultsTx(tx: DbOrTx, work: AssistantWorkRow, receiptId: string): WorkA
   })
 }
 
+function workCard(tx: DbOrTx, work: AssistantWorkRow, projectId?: string | null): WorkCardData {
+  const card = currentCardTx(tx, work, projectId)
+  if (
+    card.status === 'running' &&
+    application.getExisting('AgentSessionRuntimeService')?.hasPendingWorkApproval?.(work.deliveryId)
+  ) {
+    return { ...card, status: 'blocked', blocker: 'awaiting_approval' }
+  }
+  return card
+}
+
 function currentCardTx(tx: DbOrTx, work: AssistantWorkRow, projectId?: string | null): WorkCardData {
   const { workRef, revision, title, createdAt } = work
   const card: WorkCardData = { workRef, revision, title, owner: '', createdAt, status: 'blocked', artifacts: [] }
@@ -174,9 +185,9 @@ function currentCardTx(tx: DbOrTx, work: AssistantWorkRow, projectId?: string | 
       if (assignment.needsReview) return { ...card, blocker: 'needs_review' }
       if (assignment.outcome === 'cancelled') return { ...card, status: 'cancelled' }
       if (assignment.outcome === 'failed') return { ...card, status: 'failed', blocker: 'execution_failed' }
-      if (assignment.outcome === 'partial') return { ...card, blocker: 'needs_review' }
       if (!assignment.outcome) {
-        if (request.status === 'failed') return { ...card, blocker: 'needs_review' }
+        if (request.status === 'failed' && pa.assignmentChildrenStateTx(tx, work) !== 'pending')
+          return { ...card, blocker: 'needs_review' }
         return { ...card, status: request.status === 'accepted' ? 'accepted' : 'running' }
       }
     }
@@ -191,9 +202,10 @@ function currentCardTx(tx: DbOrTx, work: AssistantWorkRow, projectId?: string | 
     }
     const receipt = receiptTx(tx, work)
     const joint = jointResponseTx(tx, work.ownerSessionId, work.sourceId, work)
-    if (!receipt || pa.readCoordinatorReceipt(work.ownerSessionId, receipt.id, tx)?.outcome !== 'success') {
-      return { ...card, blocker: 'needs_review' }
-    }
+    const outcome = receipt && pa.readCoordinatorReceipt(work.ownerSessionId, receipt.id, tx)?.outcome
+    if (receipt && outcome === 'partial')
+      return { ...card, blocker: 'needs_review', artifacts: resultsTx(tx, work, receipt.id) }
+    if (!receipt || outcome !== 'success') return { ...card, blocker: 'needs_review' }
     return {
       ...card,
       status: 'completed',
@@ -226,7 +238,7 @@ function scopedCardTx(tx: DbOrTx, work: AssistantWorkRow, project: ReturnType<ty
   const binding = pa.getCoordinatorBindingTx(tx, work.ownerSessionId)
   if (work.workspaceId !== workspaceId || !binding || (binding.workspaceId && binding.workspaceId !== workspaceId))
     unavailable()
-  const card = currentCardTx(tx, work, workspaceId)
+  const card = workCard(tx, work, workspaceId)
   if (card.blocker === 'unavailable') unavailable()
   const canContinue =
     project.state === 'active' &&
@@ -616,7 +628,7 @@ class AssistantPublicationService {
   works(workspaceId?: string): WorkCardData[] {
     const tx = application.get('DbService').getDb()
     if (workspaceId === undefined)
-      return works.listCurrent(globalSession(tx), tx).map(({ work, projectId }) => currentCardTx(tx, work, projectId))
+      return works.listCurrent(globalSession(tx), tx).map(({ work, projectId }) => workCard(tx, work, projectId))
     const project = readProjectTx(tx, workspaceId)
     const global = pa.getGlobalBindingTx(tx, 'empty')
     const owners = [global?.mainSessionId, project.scope.binding === 'bound' ? project.mainSessionId : undefined]
@@ -646,13 +658,12 @@ class AssistantPublicationService {
       .sort((a, b) => b.createdAt - a.createdAt)
   }
 
-  work(workRef: string, workspaceId?: string) {
-    const tx = application.get('DbService').getDb()
+  work(workRef: string, workspaceId?: string, tx: DbOrTx = application.get('DbService').getDb()) {
     const work = works.currentTx(tx, workRef)
     if (!work || !works.isPublicTx(tx, work)) unavailable()
     if (workspaceId === undefined) {
       if (work.ownerSessionId !== globalSession(tx)) unavailable()
-      return currentCardTx(tx, work, findProjectTx(tx, work.workspaceId)?.workspaceId)
+      return workCard(tx, work, findProjectTx(tx, work.workspaceId)?.workspaceId)
     }
     return scopedCardTx(tx, work, readProjectTx(tx, workspaceId))
   }

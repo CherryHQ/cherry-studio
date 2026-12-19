@@ -102,6 +102,105 @@ describe('coordinator responsibility recovery', () => {
     expect(all()).toHaveLength(1)
   })
 
+  it.each(['TARGET_UNAVAILABLE', 'EXTERNAL_OUTCOME_UNKNOWN'])(
+    'reconciles an unclaimed start with %s without replay',
+    async (code) => {
+      const origin = begin()
+      const a = await coordinateProject(origin, reserve())
+      const owner = seedCoordinatorTurn(dbh.db, project)
+      const pending = messages.getSessionMessage(owner.sessionId, a.deliveryId)
+      expect(messages.failSessionDelivery(pending, { code, message: 'private error detail' })).toBeNull()
+      await reconcileAssignments()
+      await reconcileAssignments()
+      expect(all()).toHaveLength(1)
+      if (code === 'EXTERNAL_OUTCOME_UNKNOWN') {
+        expect(replies()).toHaveLength(0)
+        expect(publications.work(a.assignmentRef)).toMatchObject({ status: 'blocked', blocker: 'needs_review' })
+        expect(listWorkTargets(origin).visible.work).toMatchObject([{ status: 'blocked', outcome: null }])
+        return
+      }
+      expect(replies()).toHaveLength(1)
+      expect(JSON.stringify(messages.getSessionMessage(origin.sessionId, replies()[0].id))).not.toContain(
+        'private error detail'
+      )
+      const receipt = replies()[0]
+      assertCoordinatorReceipt(origin.sessionId, receipt.id)
+      expect(pa.readCoordinatorReceipt(origin.sessionId, receipt.id)).toMatchObject({
+        kind: 'final',
+        outcome: 'failed',
+        requestId: a.deliveryId
+      })
+      expect(publications.work(a.assignmentRef)).toMatchObject({ status: 'failed', blocker: 'execution_failed' })
+      expect(listWorkTargets(origin).visible.work).toMatchObject([{ outcome: 'failed', blocker: 'execution_failed' }])
+      settle(host.receive(receipt.id))
+      await reconcileAssignments()
+      expect(replies()).toHaveLength(1)
+    }
+  )
+
+  it.each(['failed', 'interrupted'] as const)(
+    'keeps a child and its receipt claimable when the project start ended with %s',
+    async (outcome) => {
+      const a = await coordinateProject(begin(), reserve())
+      const owner = seedCoordinatorTurn(dbh.db, project)
+      const start = owner.receive(a.deliveryId)
+      const child = await dispatchWork(start, { message: text })
+      dbh.db
+        .update(inputs)
+        .set({ status: outcome === 'failed' ? 'error' : 'paused' })
+        .where(eq(inputs.id, start.turnRef))
+        .run()
+      messages.finalizeSessionDelivery({
+        requestSessionId: start.sessionId,
+        requestMessageId: start.sourceRef,
+        assistantMessageId: start.turnRef,
+        outcome
+      })
+      await reconcileAssignments()
+      expect(state(a.deliveryId)).toMatchObject({ needsReview: false, reviewDeliveryId: null })
+      pa.assertWorkDeliveryTx(dbh.db, child.sessionId, child.deliveryId)
+      const receipt = messages.failSessionDelivery(messages.getSessionMessage(child.sessionId, child.deliveryId), {
+        code: 'TARGET_UNAVAILABLE',
+        message: 'Unavailable'
+      })!
+      await reconcileAssignments()
+      pa.assertCoordinatorClaimTx(dbh.db, owner.sessionId, receipt.id)
+      const turn = owner.receive(receipt.id)
+      await replyToParent(turn, { ...done, outcome: 'failed' })
+      settle(turn)
+      await reconcileAssignments()
+      expect(publications.work(a.assignmentRef)).toMatchObject({ status: 'failed', blocker: 'execution_failed' })
+      expect(replies()).toHaveLength(1)
+      expect(all()).toHaveLength(2)
+    }
+  )
+
+  it('accepts a queued child and its reply after a long pause across the review checkpoint', async () => {
+    const a = await coordinateProject(begin(), reserve())
+    const owner = seedCoordinatorTurn(dbh.db, project)
+    const start = owner.receive(a.deliveryId)
+    const child = await dispatchWork(start, { message: text })
+    settle(start)
+    pa.updateProject(project, { expectedRevision: 1, state: 'paused' })
+    vi.spyOn(Date, 'now').mockReturnValue(state(a.deliveryId)!.deadlineAt + 100)
+    await reconcileAssignments()
+    expect(() => pa.assertWorkDeliveryTx(dbh.db, child.sessionId, child.deliveryId)).toThrow()
+    pa.updateProject(project, { expectedRevision: 2, state: 'active' })
+    await reconcileAssignments()
+    expect(state(a.deliveryId)?.needsReview).toBe(false)
+    pa.assertWorkDeliveryTx(dbh.db, child.sessionId, child.deliveryId)
+    const receipt = messages.failSessionDelivery(messages.getSessionMessage(child.sessionId, child.deliveryId), {
+      code: 'TARGET_UNAVAILABLE',
+      message: 'Unavailable'
+    })!
+    await reconcileAssignments()
+    pa.assertCoordinatorClaimTx(dbh.db, owner.sessionId, receipt.id)
+    const turn = owner.receive(receipt.id)
+    await replyToParent(turn, { ...done, outcome: 'partial' })
+    expect(state(a.deliveryId)?.outcome).toBe('partial')
+    expect(replies()).toHaveLength(1)
+  })
+
   it('never restarts a task while a child or a still unread receipt explains the wait', async () => {
     const a = await coordinateProject(begin(), reserve())
     const owner = seedCoordinatorTurn(dbh.db, project)
@@ -255,7 +354,7 @@ describe('coordinator responsibility recovery', () => {
     expect(all()).toHaveLength(1)
   })
 
-  it('does not renew an expired assignment or interrupt a newer turn during cancellation', async () => {
+  it('cancels an assignment past its review checkpoint without interrupting a newer turn', async () => {
     const origin = begin()
     const a = await coordinateProject(origin, reserve())
     const owner = seedCoordinatorTurn(dbh.db, project)
@@ -265,8 +364,8 @@ describe('coordinator responsibility recovery', () => {
     dbh.db.update(assignments).set({ deadlineAt: 1 }).where(eq(assignments.deliveryId, a.deliveryId)).run()
     await reconcileAssignments()
     expect(replies()).toHaveLength(0)
-    expect(state(a.deliveryId)?.needsReview).toBe(true)
-    expect(() => pa.assertWorkDeliveryTx(dbh.db, child.sessionId, child.deliveryId)).toThrow()
+    expect(state(a.deliveryId)?.needsReview).toBe(false)
+    pa.assertWorkDeliveryTx(dbh.db, child.sessionId, child.deliveryId)
     await cancelWork(origin, a.deliveryId)
     expect(messages.getSessionMessage(child.sessionId, child.deliveryId).delivery?.error?.code).toBe('CANCELLED')
     expect(owner.abort).not.toHaveBeenCalled()

@@ -1,3 +1,4 @@
+import { MockUsePreferenceUtils } from '@test-mocks/renderer/usePreference'
 import { act, screen, waitFor, within } from '@testing-library/react'
 import { expect, it, vi } from 'vitest'
 
@@ -35,11 +36,11 @@ it('only opens fixed project conversations explicitly and drops a late response 
   await page.user.click(screen.getByRole('link', { name: 'Reports · #87654321' }))
   expect(await screen.findByText('Beta fixed history')).toBeVisible()
   expect(await screen.findByRole('textbox', { name: en['personal_assistant.input.placeholder'] })).toBeEnabled()
-  expect(screen.queryByRole('button', { name: 'Test model' })).not.toBeInTheDocument()
+  expect(await screen.findByRole('button', { name: /Test model/ })).toBeEnabled()
   expect(
     screen.queryByRole('button', { name: en['personal_assistant.input.link_workspace_file'] })
   ).not.toBeInTheDocument()
-  expect(page.requests.some(({ path }) => path === '/models/p::m')).toBe(false)
+  expect(screen.getByText(en['personal_assistant.model.all'])).toBeVisible()
   await act(async () => {
     late.resolve(
       dataReply(lateId, {
@@ -142,15 +143,21 @@ it('sends an explicit next-turn input to the selected project without changing o
 })
 
 it('lets a fixed project with no model become usable without changing its binding', async () => {
-  let model: string | null = null
+  MockUsePreferenceUtils.setPreferenceValue('feature.personal_assistant.model_id', '')
   const page = await startProjects(`/app/projects?workspaceId=${beta.workspaceId}`, async (req) => {
     if (req.path !== '/agents/agent-beta') return
-    return dataReply(req.id, { id: 'agent-beta', name: 'Coordinator', type: 'pi-durable', model, configuration: {} })
+    return dataReply(req.id, {
+      id: 'agent-beta',
+      name: 'Coordinator',
+      type: 'pi-durable',
+      model: 'p::legacy',
+      configuration: {}
+    })
   })
   expect(await screen.findByText(en['personal_assistant.model_required'])).toBeVisible()
   expect(screen.getByRole('button', { name: en['personal_assistant.select_model'] })).toBeEnabled()
-  model = 'p::m'
-  act(() => emitDataChange({ endpoint: '/agents/:agentId', entityIds: ['agent-beta'] }))
+  MockUsePreferenceUtils.setPreferenceValue('feature.personal_assistant.model_id', 'p::m')
+  act(() => emitDataChange({ endpoint: '/pa/conversation' }))
   await waitFor(() => expect(screen.queryByText(en['personal_assistant.model_required'])).not.toBeInTheDocument())
   await page.type('Use this project')
   await page.user.click(screen.getByRole('button', { name: en['chat.input.send'] }))

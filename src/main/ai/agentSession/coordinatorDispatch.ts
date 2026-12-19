@@ -25,6 +25,7 @@ import {
   projectWorkTitleTx
 } from '@data/services/AssistantPublicationService'
 import { assistantWorkService as works } from '@data/services/AssistantWorkService'
+import { getCoordinatorModelTx } from '@data/services/coordinatorModel'
 import { personalAssistantService as pa } from '@data/services/PersonalAssistantService'
 import { pluginStorageService } from '@data/services/PluginStorageService'
 import { isCoordinatorAgentTx } from '@data/services/utils/coordinatorAgent'
@@ -42,6 +43,7 @@ import { buildAgentSessionTopicId } from '@shared/ai/agentSessionTopic'
 import { BUILTIN_AGENT_ROLE } from '@shared/ai/builtinAgent'
 import { DataApiErrorFactory, isDataApiError } from '@shared/data/api/errors'
 import { getSessionWorkingDirectory } from '@shared/data/api/schemas/agentSessions'
+import { isUniqueModelId } from '@shared/data/types/model'
 import type { PersonalAssistantApprovalPreview } from '@shared/ipc/schemas/ai'
 import { KeyedMutex } from '@shared/utils/async'
 
@@ -381,9 +383,12 @@ export async function dispatchWork(
           agentService.findBuiltinAgentByRoleTx(tx, BUILTIN_AGENT_ROLE.ASSISTANT)?.id
         if (!agentId) throw DataApiErrorFactory.notFound('Agent')
         // A fresh profile can have a seeded Assistant with no model. Keep the fallback local to this worker.
+        const turnModel = messages.getSessionMessage(origin.sessionId, origin.turnRef).modelId
         const fallbackModel =
           !input.target_agent_id && !agentService.getAgent(agentId)?.model
-            ? (sessions.getById(origin.sessionId).model ?? agentService.getAgent(origin.agentId)?.model)
+            ? isUniqueModelId(turnModel)
+              ? turnModel
+              : getCoordinatorModelTx(tx)
             : undefined
         sessions.createTx(
           tx,
@@ -590,7 +595,7 @@ export function listWorkTargets(origin: TrustedTurn) {
     const assignment = readAssignmentTx(db, work.deliveryId)
     let card: ReturnType<typeof publications.work> | undefined
     try {
-      if (!privateSource && (assignment || status === 'consumed' || status === 'failed')) {
+      if (!privateSource && (assignment || status !== 'accepted')) {
         card = publications.work(work.workRef, scope)
         if (card.revision !== work.revision || card.blocker === 'unavailable') return []
       } else {
@@ -725,7 +730,14 @@ export function listWorkTargets(origin: TrustedTurn) {
       return file.fileEntryId
     },
     agent: (ref?: string) => resolve(agents, ref),
-    session: (ref?: string) => resolve(linked, ref),
+    session: (ref?: string) => {
+      const id = resolve(linked, ref)
+      if (!id) return
+      // A later item may run after the user unlinked and relinked the same session.
+      const grant = works.linkedTx(db, origin.sessionId, id)
+      if (!grant || key('s', id, grant.grantId) !== ref) throw DataApiErrorFactory.notFound('Current work reference')
+      return id
+    },
     workspace: (ref?: string) => resolve(workspace, ref),
     environment: (ref?: string) => resolve(env, ref),
     referenceFor: (workRef: string) => Array.from(current).find(([, row]) => row.workRef === workRef)?.[0]

@@ -19,6 +19,7 @@ import { assistantPublicationService as publications } from '@data/services/Assi
 import { personalAssistantService as pa } from '@data/services/PersonalAssistantService'
 import { createCoordinatorTools } from '@main/ai/mcp/servers/coordinatorTools'
 import { runtimeDriverRegistry } from '@main/ai/runtime/registry'
+import { toolApprovalRegistry } from '@main/ai/toolApproval/ToolApprovalRegistry'
 
 import { reconcileAssignments } from '../coordinatorAssignmentRecovery'
 import { coordinateProject } from '../coordinatorAssignments'
@@ -45,6 +46,7 @@ describe('Personal Assistant public conversation', () => {
       .run()
   })
   afterEach(() => {
+    toolApprovalRegistry.clear()
     vi.restoreAllMocks()
     MockApplicationUtils.resetServices()
     runtimeDriverRegistry.clearForTest()
@@ -195,8 +197,86 @@ describe('Personal Assistant public conversation', () => {
       message: 'Check the release notes.',
       acceptance: 'Confirm which changes are ready to ship.'
     })
-    return { origin, assignmentRef, deliveryId, projectHost: seedCoordinatorTurn(dbh.db, project) }
+    return {
+      origin,
+      assignmentRef,
+      deliveryId,
+      workspaceId: project,
+      projectHost: seedCoordinatorTurn(dbh.db, project)
+    }
   }
+  it.each(['direct', 'delegated'])(
+    'shows only the live approval blocker for %s work until withdrawal',
+    async (route) => {
+      const project = route === 'delegated' ? await startAssignment() : undefined
+      const origin = project?.origin ?? input('request')
+      const sender = project ? project.projectHost.receive(project.deliveryId) : origin
+      const worker = await dispatchWork(sender, { message: 'Write a report' })
+      if (project) settle(sender)
+      const { sessionId, deliveryId } = worker
+      const answer = messages.saveMessage({
+        sessionId,
+        parentId: deliveryId,
+        message: { role: 'assistant', status: 'pending', data: { parts: [] } }
+      })
+      messages.linkReply(sessionId, [deliveryId], answer.id)
+      messages.claimSessionDeliveryTx(dbh.db, sessionId, deliveryId, answer.id)
+      const runtime = application.get('AgentSessionRuntimeService')
+      MockApplicationUtils.setService('AgentSessionRuntimeService', {
+        ...runtime,
+        hasPendingWorkApproval: (id: string) => toolApprovalRegistry.hasPendingWorkApproval(id)
+      })
+      const workRef = project?.assignmentRef ?? worker.workRef
+      expect(publications.work(workRef).status).toBe('running')
+      let current = true
+      const args = { path: 'secret-path', content: 'secret-content' }
+      const register = (approvalId: string) =>
+        toolApprovalRegistry.register({
+          sessionId,
+          approvalId,
+          toolCallId: approvalId + '-call',
+          toolName: 'write',
+          originalInput: args,
+          resolve: vi.fn(),
+          coordinator: {
+            contextId: 'secret-context',
+            turnRef: answer.id,
+            preview: {
+              kind: 'tool',
+              toolName: 'write',
+              input: args,
+              canonicalTool: { kind: 'write', filePath: args.path, content: args.content }
+            },
+            canApprove: () => current,
+            worker: {
+              ownerSessionId: origin.sessionId,
+              deliveryId,
+              rootDeliveryId: project?.deliveryId ?? deliveryId,
+              source: { workTitle: 'secret-title', agentName: 'secret-agent' },
+              isCurrent: () => current
+            }
+          }
+        })
+      register('secret-approval')
+      const waiting = { status: 'blocked', blocker: 'awaiting_approval' }
+      const card = publications.conversation().work
+      const listed = await listWork(origin)
+      expect(card).toMatchObject([waiting])
+      if (project) expect(publications.work(worker.workRef, project.workspaceId)).toMatchObject(waiting)
+      expect(listed).toMatchObject([{ ...waiting, outcome: null }])
+      expect(JSON.stringify([card, listed])).not.toContain('secret')
+      current = false
+      expect(publications.work(workRef).status).toBe('running')
+      current = true
+      register('other')
+      toolApprovalRegistry.withdraw('secret-approval', 'access changed')
+      expect(publications.work(workRef)).toMatchObject(waiting)
+      toolApprovalRegistry.dispatch('other', { approved: true })
+      expect(publications.work(workRef).status).toBe('running')
+      expect(await listWork(origin)).toMatchObject([{ status: 'delivering' }])
+    }
+  )
+
   it('reports a blocked project assignment after its one review in the card and list_work', async () => {
     const { origin, assignmentRef, deliveryId, projectHost } = await startAssignment()
     settle(projectHost.receive(deliveryId))

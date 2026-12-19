@@ -265,7 +265,14 @@ export function createTrustedTurn<Permission extends object>(
 /** Revalidate the delivery on each lookup. Its original owner can be idle while the worker runs. */
 export function resolveWorkerApprovalRoute(
   live: Pick<TurnIdentity<unknown>, 'agentId' | 'sessionId' | 'contextId' | 'nativeRoot' | 'turnRef'>
-): { ownerSessionId: string; deliveryId: string; source: { workTitle: string; agentName: string } } | undefined {
+):
+  | {
+      ownerSessionId: string
+      deliveryId: string
+      rootDeliveryId: string
+      source: { workTitle: string; agentName: string }
+    }
+  | undefined {
   const tx = application.get('DbService').getDb()
   const delivery = readCoordinatedMaterialDeliveryTx(tx, live.sessionId, live.turnRef)
   if (delivery?.delivery?.replyPolicy !== 'completion') return
@@ -274,7 +281,7 @@ export function resolveWorkerApprovalRoute(
   try {
     // Trusted turns check the current revision, linked-session grant and checkout, including parent revisions.
     if (!createTrustedTurn({ ...live, headless: true, sourceRef: delivery.id, permission: live })) return
-    assertProjectClaimTx(tx, work)
+    assertProjectClaimTx(tx, work, false)
     const root = work.parentDeliveryId ? assistantWorkService.byDeliveryTx(tx, work.parentDeliveryId) : work
     if (!root || !personalAssistantService.isCoordinatorUserInput(root.ownerSessionId, root.sourceId, tx)) return
     if (work.parentDeliveryId) {
@@ -287,6 +294,7 @@ export function resolveWorkerApprovalRoute(
     if (!agentName) return
     return {
       ownerSessionId: root.ownerSessionId,
+      rootDeliveryId: root.deliveryId,
       deliveryId: work.deliveryId,
       source: { workTitle: work.title, agentName }
     }

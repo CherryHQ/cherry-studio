@@ -1,5 +1,7 @@
 import * as z from 'zod'
 
+import { type UniqueModelId, UniqueModelIdSchema } from '@shared/data/types/model'
+
 import { AgentWorkspaceNameSchema } from './agentWorkspaces'
 
 export const ProjectStateSchema = z.enum(['active', 'paused', 'archived'])
@@ -48,7 +50,7 @@ export type WorkCardData = {
   title: string
   owner: string
   status: 'accepted' | 'running' | 'completed' | 'failed' | 'cancelled' | 'blocked'
-  blocker?: 'unavailable' | 'needs_review' | 'execution_failed' | 'approval'
+  blocker?: 'unavailable' | 'needs_review' | 'execution_failed' | 'approval' | 'awaiting_approval'
   missingItems?: string[]
   artifacts: WorkArtifact[]
   continuation?: CoordinatorQuery
@@ -82,7 +84,26 @@ export type AssistantDestination =
 
 export const LinkConversationSchema = z.strictObject({ linked: z.boolean() })
 
+export const WorkModelQuerySchema = ProjectQuerySchema.extend({ expectedRevision: z.int().positive() })
+export const UpdateWorkModelSchema = WorkModelQuerySchema.extend({
+  expectedVersion: z.string().min(1),
+  model: UniqueModelIdSchema.nullable()
+})
+export type UpdateWorkModel = z.infer<typeof UpdateWorkModelSchema>
+export type WorkModel = {
+  source: 'worker' | 'ordinary' | 'external' | 'coordinator'
+  model: UniqueModelId | null
+  recordedModel?: UniqueModelId
+  version?: string
+  overridden?: boolean
+  canReset?: boolean
+}
+
 export type PersonalAssistantSchemas = {
+  '/pa/works/:id/model': {
+    GET: { params: { id: string }; query: z.infer<typeof WorkModelQuerySchema>; response: WorkModel }
+    PUT: { params: { id: string }; body: UpdateWorkModel; response: void }
+  }
   '/pa/scopes': { GET: { response: ProjectScope[] } }
   '/pa/projects': { POST: { body: EnableProject; response: ProjectScope } }
   '/pa/projects/:workspaceId': {

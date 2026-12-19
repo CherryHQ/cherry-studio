@@ -1,5 +1,6 @@
 import { createMemoryHistory, createRootRoute, createRoute, createRouter, RouterProvider } from '@tanstack/react-router'
 import { MockDataApiUtils } from '@test-mocks/renderer/DataApiService'
+import { MockUsePreferenceUtils } from '@test-mocks/renderer/usePreference'
 import { act, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { createInstance } from 'i18next'
@@ -75,6 +76,7 @@ async function openPage({
   approval?: PersonalAssistantApprovalPreview | Promise<PersonalAssistantApprovalPreview>
   approvalSource?: PersonalAssistantApproval['source']
 } = {}) {
+  MockUsePreferenceUtils.setPreferenceValue('feature.personal_assistant.model_id', 'p::chat')
   MockDataApiUtils.resetMocks()
   MockDataApiUtils.setCustomResponse('/pa/scopes/ensure', 'POST', { agentId: 'pa', mainSessionId: 'root' })
   const conversation = {
@@ -208,6 +210,35 @@ it('does not silently retarget a selected version after another window publishes
   expect(screen.getByRole('button', { name: 'Send' })).toBeDisabled()
   expect(send).not.toHaveBeenCalledWith('ai.personal_assistant.submit', expect.anything())
 })
+it('loads the selected work model on demand and confirms a session-only reset', async () => {
+  const user = userEvent.setup()
+  const { reads } = await openPage({ work: [makeWork('first', 3)] })
+  reads['/pa/works/first/model'] = {
+    model: 'p::chat',
+    recordedModel: 'p::old',
+    version: 'v1',
+    source: 'worker',
+    overridden: true,
+    canReset: true
+  }
+  const card = await screen.findByRole('article', { name: 'Weekly report' })
+  expect(vi.mocked(dataApiService.get).mock.calls.some(([path]) => path.endsWith('/model'))).toBe(false)
+  await user.click(within(card).getByRole('button', { name: 'Weekly report' }))
+  const dialog = await screen.findByRole('dialog', { name: 'Weekly report' })
+  expect(await within(dialog).findByText('p::old')).toBeVisible()
+  await user.click(within(dialog).getByRole('button', { name: en['personal_assistant.model.default'] }))
+  expect(dataApiService.put).not.toHaveBeenCalled()
+  await user.click(await screen.findByRole('button', { name: en['agent.session.model_switch_confirm.confirm'] }))
+  await waitFor(() =>
+    expect(dataApiService.put).toHaveBeenCalledWith(
+      '/pa/works/first/model',
+      expect.objectContaining({
+        body: expect.objectContaining({ expectedRevision: 3, expectedVersion: 'v1', model: null })
+      })
+    )
+  )
+})
+
 it('opens a read-only deep link with no extra composer or access to a worker session', async () => {
   await openPage({ url: '/app/personal-assistant?workRef=second' })
   const dialog = await screen.findByRole('dialog', { name: 'Weekly report' })

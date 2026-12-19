@@ -476,7 +476,10 @@ class ProviderService {
    * Get a provider by its provider ID
    */
   getByProviderId(providerId: string): Provider {
-    const db = application.get('DbService').getDb()
+    return this.getByProviderIdTx(application.get('DbService').getDb(), providerId)
+  }
+
+  getByProviderIdTx(db: Pick<DbType, 'select'>, providerId: string): Provider {
     const [result] = db
       .select({
         provider: userProviderTable,

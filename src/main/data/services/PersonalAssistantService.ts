@@ -38,7 +38,6 @@ import type {
   UpdateProject
 } from '@shared/data/api/schemas/personalAssistant'
 import type { DataApiDataChangeEffect } from '@shared/data/api/types'
-import { isUniqueModelId } from '@shared/data/types/model'
 
 import definition from '../../../../resources/builtin-agents/personal-assistant/agent.json'
 import { agentService } from './AgentService'
@@ -50,6 +49,7 @@ import { agentWorkspaceService as workspaces } from './AgentWorkspaceService'
 import {
   advanceProjectRevisionTx,
   assertProjectClaimTx,
+  confirmedStartFailureTx,
   currentChildWorkTx,
   readAssignmentTx
 } from './assistantAssignments'
@@ -274,15 +274,6 @@ class PersonalAssistantService {
         return { binding: { agentId: project.agentId, mainSessionId: project.mainSessionId } }
       if (project.state !== 'active') throw DataApiErrorFactory.resourceLocked('Project', workspaceId, project.state)
       workspaces.assertWorkspaceCanEnableProject(workspaceId)
-      const global = this.getGlobalBindingTx(tx, 'empty')
-      if (global) {
-        const selected = tx
-          .select({ model: agentTable.model })
-          .from(agentTable)
-          .where(eq(agentTable.id, global.agentId))
-          .get()
-        if (isUniqueModelId(selected?.model)) ensureInput.preferredModelId = selected.model
-      }
     }
     const { agent } = agentService.ensureBuiltinAgentTx(tx, ensureInput, { createScopedIdentity: true })
     const mainSessionId = uuidv4()
@@ -429,7 +420,7 @@ class PersonalAssistantService {
       if (final?.replyAnchor !== receipt.turnRef || final?.envelope.projectEvent?.sourceId !== inputId) return
       return { parent, project, mode: 'replay' as const }
     }
-    if (assignment.needsReview || assignment.deadlineAt <= Date.now()) return
+    if (assignment.needsReview || (assignment.deadlineAt <= Date.now() && !works.isPublicTx(tx, parent))) return
     if (project.state === 'paused' && project.revision === assignment.projectRevision + 1)
       return { parent, project, mode: 'settle' as const }
     if (project.state !== 'active' || project.revision !== assignment.projectRevision) return
@@ -572,7 +563,7 @@ class PersonalAssistantService {
     const binding = work && this.getCoordinatorBindingTx(tx, work.ownerSessionId)
     if (!work || !binding || readAssignmentTx(tx, id)) throw DataApiErrorFactory.notFound('Work')
     const scheduled = this.assertScheduledWorkTx(tx, work)
-    if (phase === 'accepted') assertProjectClaimTx(tx, work)
+    if (phase === 'accepted') assertProjectClaimTx(tx, work, !!scheduled)
     if (binding.workspaceId) {
       const parent = work.parentDeliveryId ? readAssignmentTx(tx, work.parentDeliveryId) : undefined
       if (
@@ -648,9 +639,9 @@ class PersonalAssistantService {
     if (receipt?.status !== 'accepted') throw DataApiErrorFactory.notFound('Delivery', inputId)
     const work = works.byDeliveryTx(tx, receipt.requestId)
     if (!work) return
-    this.assertScheduledWorkTx(tx, work)
+    const scheduled = this.assertScheduledWorkTx(tx, work)
     if (receipt.kind === 'final') assertProjectWorkAllowedTx(tx, work.workspaceId)
-    else assertProjectClaimTx(tx, work)
+    else assertProjectClaimTx(tx, work, !!scheduled)
     if (work.parentDeliveryId && readAssignmentTx(tx, work.parentDeliveryId)?.outcome)
       throw DataApiErrorFactory.notFound('Project assignment')
   }
@@ -724,12 +715,13 @@ class PersonalAssistantService {
         if (kind === 'final' && assignment.finalDeliveryId !== inputId) return
         if (!readAgentSessionAncestry(db, sessionId, inputId).some((row) => row.id === assignment.replyAnchor)) return
         const original = projectEvent && readDelivery(db, project.mainSessionId, projectEvent.sourceId)
-        const cancellation =
+        const systemFinal =
           kind === 'final' &&
-          assignment.outcome === 'cancelled' &&
           receipt.replyAnchor === startId &&
-          projectEvent?.sourceId === startId
-        if (!cancellation && (!original || original.replyId !== receipt.replyAnchor)) return
+          projectEvent?.sourceId === startId &&
+          (assignment.outcome === 'cancelled' ||
+            (assignment.outcome === 'failed' && confirmedStartFailureTx(db, startId)))
+        if (!systemFinal && (!original || original.replyId !== receipt.replyAnchor)) return
       }
       const outcome = kind === 'final' ? assignment.outcome : null
       return {

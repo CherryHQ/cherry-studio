@@ -19,6 +19,7 @@ import { agentTaskRunService } from '@data/services/AgentTaskRunService'
 import type { SourceSnapshot } from '@data/services/AiUsageRecordService'
 import { assistantWorkService } from '@data/services/AssistantWorkService'
 import { hasRunningCoordinatedDeliveryTx, isManagedSessionTx } from '@data/services/coordinatedMessageVisibility'
+import { resolveSessionModel } from '@data/services/coordinatorModel'
 import { requireManagedScheduleContextTx } from '@data/services/managedScheduleContext'
 import { modelService } from '@data/services/ModelService'
 import { loggerService } from '@logger'
@@ -938,6 +939,10 @@ export class AgentSessionRuntimeService extends BaseService {
     return entry ? this.liveTurn(entry)?.runId : undefined
   }
 
+  hasPendingWorkApproval(deliveryId: string): boolean {
+    return toolApprovalRegistry.hasPendingWorkApproval(deliveryId)
+  }
+
   isDeliverySettlementPending(sessionId: string, turnRef: string): boolean {
     return Iterator.from(this.allEntries()).some(
       (entry) => entry.sessionId === sessionId && entry.stopping?.input?.replyId === turnRef
@@ -1486,12 +1491,15 @@ export class AgentSessionRuntimeService extends BaseService {
   }
 
   private getAgentExecutionId(
+    sessionId: string,
     agent: AgentEntity | null | undefined,
     sessionModelOverride?: UniqueModelId | null
   ): ExecutionId | undefined {
     if (!agent) return
     const driver = runtimeDriverRegistry.getAgentSessionDriver(agent.type)
-    return driver?.getExecutionId ? driver.getExecutionId(agent) : (sessionModelOverride ?? agent.model ?? undefined)
+    return driver?.getExecutionId
+      ? driver.getExecutionId(agent)
+      : (resolveSessionModel(sessionId, agent, sessionModelOverride) ?? undefined)
   }
 
   /**
@@ -1704,7 +1712,7 @@ export class AgentSessionRuntimeService extends BaseService {
     if (!entry) {
       const session = agentSessionService.getById(sessionId)
       const agent = session.agentId ? agentService.getAgent(session.agentId) : undefined
-      const modelId = agent && this.getAgentExecutionId(agent, session.model)
+      const modelId = agent && this.getAgentExecutionId(sessionId, agent, session.model)
       if (!agent || !modelId) return
       entry = {
         sessionId,
@@ -1746,7 +1754,11 @@ export class AgentSessionRuntimeService extends BaseService {
 
       // A cleared model (`PATCH { model: null }`) is unroutable only when no
       // session override remains — a session with its own model stays routable.
-      const effectiveModel = this.getAgentExecutionId(agent, this.readSessionModelOverride(entry.sessionId))
+      const effectiveModel = this.getAgentExecutionId(
+        entry.sessionId,
+        agent,
+        this.readSessionModelOverride(entry.sessionId)
+      )
       if (modelEdited && !effectiveModel) {
         this.invalidateModelClearedEntry(entry)
         continue
@@ -1971,6 +1983,7 @@ export class AgentSessionRuntimeService extends BaseService {
     // Scheduled headless inputs continue to use the Agent default.
     const latestEffectiveModel =
       this.getAgentExecutionId(
+        sessionId,
         agentService.getAgent(entry.agentId),
         headless && !message.delivery ? null : this.readSessionModelOverride(sessionId)
       ) ?? entry.modelId
@@ -5842,16 +5855,16 @@ export class AgentSessionRuntimeService extends BaseService {
     const liveAgent = agentService.getAgent(entry.agentId)
     const sessionOverride =
       pending.headless && !pending.message.delivery ? null : this.readSessionModelOverride(entry.sessionId)
-    const effectiveModel = this.getAgentExecutionId(liveAgent, sessionOverride)
+    const effectiveModel = this.getAgentExecutionId(entry.sessionId, liveAgent, sessionOverride)
     if (effectiveModel && effectiveModel !== entry.modelId) {
       entry.modelId = effectiveModel
       this.invalidateContextUsage(entry)
     }
     const effectiveModelName =
-      sessionOverride && sessionOverride !== liveAgent?.model
+      effectiveModel && isUniqueModelId(effectiveModel) && effectiveModel !== liveAgent?.model
         ? (modelService
-            .getNamesByUniqueIdsTx(application.get('DbService').getDb(), [sessionOverride])
-            .get(sessionOverride) ?? parseUniqueModelId(sessionOverride).modelId)
+            .getNamesByUniqueIdsTx(application.get('DbService').getDb(), [effectiveModel])
+            .get(effectiveModel) ?? parseUniqueModelId(effectiveModel).modelId)
         : liveAgent?.modelName
     const turn = createSessionRun({
       coordinatorInput: pending.coordinatorInput,

@@ -946,13 +946,6 @@ export class AgentService {
       localAccount !== undefined ||
       encryptedLocalEnv !== undefined ||
       expectedLocalProvider !== undefined
-    // The PA composer uses this endpoint to select its model.
-    const modelOnly =
-      !replaceAvatarImage &&
-      !updatesLocalBinding &&
-      updates.model !== undefined &&
-      Object.entries(updates).every(([key, value]) => key === 'model' || value === undefined)
-
     if (newSkillUpdates !== undefined) {
       this.assertSkillsExist(newSkillUpdates.map((update) => update.skillId))
     }
@@ -966,13 +959,7 @@ export class AgentService {
           const [current] = tx
             .select()
             .from(agentsTable)
-            .where(
-              and(
-                eq(agentsTable.id, id),
-                isNull(agentsTable.deletedAt),
-                modelOnly ? undefined : notCoordinatorAgent(tx)
-              )
-            )
+            .where(and(eq(agentsTable.id, id), isNull(agentsTable.deletedAt), notCoordinatorAgent(tx)))
             .limit(1)
             .all()
           if (!current) throw DataApiErrorFactory.notFound('Agent', id)

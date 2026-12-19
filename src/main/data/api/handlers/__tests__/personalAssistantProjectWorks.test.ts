@@ -10,10 +10,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { application } from '@application'
 import { personalAssistantHandlers as api } from '@data/api/handlers/personalAssistant'
+import { agentTable } from '@data/db/schemas/agent'
 import { agentSessionTable } from '@data/db/schemas/agentSession'
 import { agentSessionMessageTable } from '@data/db/schemas/agentSessionMessage'
 import { assistantWorkTable } from '@data/db/schemas/personalAssistant'
+import { userModelTable } from '@data/db/schemas/userModel'
+import { userProviderTable } from '@data/db/schemas/userProvider'
 import { agentSessionMessageService as messages } from '@data/services/AgentSessionMessageService'
+import { agentSessionService } from '@data/services/AgentSessionService'
 import { agentWorkspaceService as workspaces } from '@data/services/AgentWorkspaceService'
 import { assistantPublicationService as publications } from '@data/services/AssistantPublicationService'
 import { personalAssistantService as pa } from '@data/services/PersonalAssistantService'
@@ -95,6 +99,55 @@ describe('Projects read models and work continuation', () => {
     })!
     return { reply, receipt }
   }
+
+  it('changes only the selected private worker, rejects an old window and restores the current agent default', async () => {
+    const workspaceId = await project('A')
+    const host = seedCoordinatorTurn(dbh.db, workspaceId)
+    const origin = request(host, 'work-model')
+    const work = await dispatchWork(origin, { message: instruction })
+    const sibling = await dispatchWork(origin, { message: instruction, item: 2 })
+    const agentId = agentSessionService.getById(work.sessionId).agentId!
+    dbh.db
+      .insert(userProviderTable)
+      .values({ providerId: 'p', name: 'Provider', isEnabled: true, orderKey: 'a0' })
+      .run()
+    dbh.db
+      .insert(userModelTable)
+      .values(
+        ['a', 'b'].map((modelId, i) => ({
+          id: 'p::' + modelId,
+          providerId: 'p',
+          modelId,
+          name: modelId,
+          capabilities: [],
+          supportsStreaming: true,
+          orderKey: 'a' + i
+        }))
+      )
+      .run()
+    const endpoint = api['/pa/works/:id/model']
+    const params = { id: work.workRef }
+    const query = { workspaceId, expectedRevision: 1 }
+    const read = () => endpoint.GET({ params, query }).then(payload)
+    const initial = await read()
+    expect(initial).toMatchObject({ model: null, canReset: false, source: 'worker' })
+    expect(initial).not.toHaveProperty('sessionId')
+    const change = (model: 'p::a' | 'p::b' | null, expectedVersion = initial.version!) =>
+      endpoint.PUT({ params, body: { ...query, expectedVersion, model } })
+    await change('p::a')
+    expect(agentSessionService.getById(work.sessionId).model).toBe('p::a')
+    expect(agentSessionService.getById(sibling.sessionId).model).toBeNull()
+    await expect(change('p::b')).rejects.toMatchObject({ code: ErrorCode.CONCURRENT_MODIFICATION })
+    await expect(change(null, (await read()).version)).rejects.toMatchObject(notFound)
+    dbh.db.update(agentTable).set({ model: 'p::b' }).where(eq(agentTable.id, agentId)).run()
+    await change(null, (await read()).version)
+    expect(agentSessionService.getById(work.sessionId).model).toBeNull()
+    expect(await read()).toMatchObject({ model: 'p::b', overridden: false })
+    const active = await read()
+    pa.updateProject(workspaceId, { state: 'archived', expectedRevision: 1 })
+    await expect(change('p::a', active.version)).rejects.toThrow()
+    expect(agentSessionService.getById(work.sessionId).model).toBeNull()
+  })
 
   it('has distinct public history and keeps unopened, forged and damaged bindings unavailable', async () => {
     const a = await project('A')

@@ -7,11 +7,13 @@ import { Button, Popover, PopoverContent, PopoverTrigger, Tooltip } from '@cherr
 import { DefaultModelSelector } from '@renderer/components/DefaultModelSelector'
 import { StaticMarkdown } from '@renderer/components/markdown'
 import { useDataChange, useQuery } from '@renderer/data/hooks/useDataApi'
-import { useAgent, useUpdateAgent } from '@renderer/hooks/agent/useAgent'
+import { usePreference } from '@renderer/data/hooks/usePreference'
+import { useAgent } from '@renderer/hooks/agent/useAgent'
 import { useAgentModelFilter } from '@renderer/hooks/agent/useAgentModelFilter'
 import { useModelById } from '@renderer/hooks/useModel'
 import { useProviders } from '@renderer/hooks/useProvider'
 import { ipcApi } from '@renderer/ipc'
+import { toast } from '@renderer/services/toast'
 import { cn } from '@renderer/utils/style'
 import type {
   AssistantConversation,
@@ -19,7 +21,7 @@ import type {
   PersonalAssistantBinding,
   WorkCardData
 } from '@shared/data/api/schemas/personalAssistant'
-import type { AgentEntity } from '@shared/data/types/agent'
+import { isUniqueModelId, type UniqueModelId } from '@shared/data/types/model'
 
 import { LinkedConversations } from './LinkedConversations'
 import { PersonalAssistantApprovals } from './PersonalAssistantApprovals'
@@ -134,24 +136,32 @@ function Timeline({
   )
 }
 
-function CoordinatorModelSelector({ agentId, modelId }: { agentId: string; modelId: AgentEntity['model'] }) {
+function CoordinatorModelSelector({
+  modelId,
+  onSelect
+}: {
+  modelId: UniqueModelId | null
+  onSelect: (modelId: UniqueModelId) => Promise<void>
+}) {
   const { t } = useTranslation()
   const { model } = useModelById(modelId)
   const { providers } = useProviders()
   const filter = useAgentModelFilter('pi-durable')
-  const { updateModel } = useUpdateAgent()
   return (
-    <DefaultModelSelector
-      model={model}
-      providers={providers}
-      filter={filter}
-      placeholder={t('personal_assistant.select_model')}
-      includeAgentOnlyModels
-      className="max-w-60 rounded-full border-transparent bg-transparent"
-      onSelect={(next) => {
-        if (next) void updateModel({ agentId, modelId: next.id }, { showSuccessToast: false })
-      }}
-    />
+    <div className="flex min-w-0 items-center gap-1.5">
+      <DefaultModelSelector
+        model={model}
+        providers={providers}
+        filter={filter}
+        placeholder={t('personal_assistant.select_model')}
+        includeAgentOnlyModels
+        className="max-w-60 rounded-full border-transparent bg-transparent"
+        onSelect={(next) => {
+          if (next) void onSelect(next.id).catch(() => toast.error(t('personal_assistant.model.failed')))
+        }}
+      />
+      <span className="truncate text-xs text-muted-foreground">{t('personal_assistant.model.all')}</span>
+    </div>
   )
 }
 
@@ -178,6 +188,8 @@ export function CoordinatorConversation({
   const { agentId } = binding
   const isProject = coordinatorWorkspaceId !== undefined
   const { agent, error: agentError, revalidate: refetchAgent } = useAgent(agentId)
+  const [sharedModel, setSharedModel] = usePreference('feature.personal_assistant.model_id', { optimistic: false })
+  const modelId = isUniqueModelId(sharedModel) ? sharedModel : null
   const [projectConversationReady, setProjectConversationReady] = useState(false)
   const { data, error, refetch } = useQuery('/pa/conversation', {
     query: isProject ? { coordinatorWorkspaceId } : undefined,
@@ -276,7 +288,7 @@ export function CoordinatorConversation({
     setSubmissionError(undefined)
   }
   const submit: PersonalAssistantComposerProps['onSubmit'] = async (userMessageParts, options) => {
-    if (continuationPending || blocked || !agent?.model) return false
+    if (continuationPending || blocked || !modelId) return false
     const reportError = (text: string, blockedRevision?: number) =>
       setSubmissionError({
         text,
@@ -419,7 +431,7 @@ export function CoordinatorConversation({
       )}
       <div className="mx-auto w-full max-w-[52rem] shrink-0 px-3 pb-4">
         <PersonalAssistantApprovals onPreviewWork={preview} coordinatorWorkspaceId={coordinatorWorkspaceId} />
-        {!agent.model ? (
+        {!modelId ? (
           <p className="mb-2 text-center text-sm text-muted-foreground" role="status">
             {t('personal_assistant.model_required')}
           </p>
@@ -431,10 +443,8 @@ export function CoordinatorConversation({
         ) : null}
         <PersonalAssistantComposer
           onSubmit={submit}
-          leftControls={
-            isProject && agent.model ? undefined : <CoordinatorModelSelector agentId={agentId} modelId={agent.model} />
-          }
-          disabled={continuationPending || !agent.model || !!blocked}
+          leftControls={<CoordinatorModelSelector modelId={modelId} onSelect={setSharedModel} />}
+          disabled={continuationPending || !modelId || !!blocked}
           focusKey={selected ? selected.workRef + selected.revision : undefined}
           workspaceId={!isProject && data.schedulingEnabled === true && !selected && !blocked ? workspaceId : undefined}
           topContent={

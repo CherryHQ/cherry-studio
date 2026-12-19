@@ -430,6 +430,7 @@ describe('PA Main access', () => {
     db.transaction((tx) => agentSessionMessageService.claimSessionDeliveryTx(tx, sessionId, deliveryId, live.turnRef))
     expect(resolveWorkerApprovalRoute(live)).toEqual({
       ownerSessionId: owner.sessionId,
+      rootDeliveryId: assignment?.deliveryId ?? deliveryId,
       deliveryId,
       source: { workTitle: 'Weekly report', agentName: 'Report Writer' }
     })

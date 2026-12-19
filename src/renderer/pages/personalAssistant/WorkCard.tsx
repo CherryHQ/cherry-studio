@@ -10,6 +10,8 @@ import { toast } from '@renderer/services/toast'
 import { cn } from '@renderer/utils/style'
 import type { AssistantEntry, WorkArtifact, WorkCardData } from '@shared/data/api/schemas/personalAssistant'
 
+import { WorkModelPanel } from './WorkModelPanel'
+
 export const workStatusKeys = {
   accepted: 'personal_assistant.work.status.accepted',
   running: 'personal_assistant.work.status.running',
@@ -22,7 +24,8 @@ const blockerKeys = {
   unavailable: 'personal_assistant.work.blocker.unavailable',
   needs_review: 'personal_assistant.work.blocker.needs_review',
   execution_failed: 'personal_assistant.work.blocker.execution_failed',
-  approval: 'personal_assistant.work.blocker.approval'
+  approval: 'personal_assistant.work.blocker.approval',
+  awaiting_approval: 'personal_assistant.work.awaiting_approval'
 } as const
 
 const statusIcons = {
@@ -228,7 +231,9 @@ export function WorkDetails({
       onOpenChange={(open) => {
         if (!open) onClose()
       }}>
-      <DialogContent className="max-h-[80vh] overflow-auto">
+      <DialogContent
+        size="compact"
+        className="content-start md:right-3 md:left-auto md:h-[calc(100dvh-2rem)] md:translate-x-0">
         <DialogHeader>
           <DialogTitle className="break-words">{work?.title || t('personal_assistant.work.details')}</DialogTitle>
           <DialogDescription className="flex flex-wrap items-baseline gap-x-2">
@@ -249,6 +254,9 @@ export function WorkDetails({
             artifactScope={artifactScope}
             onContinue={onContinue}
           />
+        ) : null}
+        {work && work.blocker !== 'unavailable' ? (
+          <WorkModelPanel key={work.workRef + ':' + work.revision} work={work} workspaceId={artifactScope} />
         ) : null}
       </DialogContent>
     </Dialog>

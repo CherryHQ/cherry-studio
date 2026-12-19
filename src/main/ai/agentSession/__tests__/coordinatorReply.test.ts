@@ -263,19 +263,7 @@ describe('scoped project replies', () => {
     expect(publications.work(b.assignmentRef).status).toBe('running')
   })
 
-  it('refreshes result references for an open sibling only on its authorized reply target', async () => {
-    const origin = begin()
-    const a = await coordinateProject(origin, reserve())
-    const b = await coordinateProject(origin, {
-      ...reserve(2),
-      title: 'Verify risks.',
-      message: 'Verify risks.',
-      acceptance: risksAcceptance
-    })
-    const owner = seedCoordinatorTurn(dbh.db, project)
-    const start = owner.receive(a.deliveryId)
-    const child = await dispatchWork(start, { message: text })
-    settle(start)
+  function finishWithFile(child: Awaited<ReturnType<typeof dispatchWork>>) {
     const answer = messages.saveMessage({
       sessionId: child.sessionId,
       parentId: child.deliveryId,
@@ -301,6 +289,67 @@ describe('scoped project replies', () => {
       assistantMessageId: answer.id,
       outcome: 'success'
     })!
+    return { receipt, file }
+  }
+
+  it('publishes a verified successful file with a partial project result after a sibling failure', async () => {
+    const a = await coordinateProject(begin(), reserve())
+    const owner = seedCoordinatorTurn(dbh.db, project)
+    const start = owner.receive(a.deliveryId)
+    const child = await dispatchWork(start, { message: 'Prepare the report.' })
+    const failed = await dispatchWork(start, { item: 2, message: 'Verify risks.' })
+    settle(start)
+    const failure = messages.failSessionDelivery(messages.getSessionMessage(failed.sessionId, failed.deliveryId), {
+      code: 'TARGET_UNAVAILABLE',
+      message: 'Unavailable'
+    })!
+    settle(owner.receive(failure.id))
+    const { receipt, file } = finishWithFile(child)
+    const feedback = owner.receive(receipt.id)
+    const [item] = listWorkTargets(feedback).visible.work.filter((entry) => entry.results?.length)
+    const attachments = [item.results![0].ref]
+    await expect(replyToParent(feedback, { ...done, outcome: 'failed', attachments })).rejects.toThrow()
+    await expect(replyToParent(feedback, { ...done, outcome: 'partial', attachments: ['forged'] })).rejects.toThrow()
+    const report = await replyToParent(feedback, {
+      message: 'Report ready, risks not verified',
+      final: true,
+      outcome: 'partial',
+      attachments
+    })
+    settle(feedback)
+    const global = host.receive(report.deliveryId)
+    expect(publications.work(a.assignmentRef)).toMatchObject({
+      status: 'blocked',
+      blocker: 'needs_review',
+      artifacts: [{ fileEntryId: file.id }]
+    })
+    const [projectResult] = listWorkTargets(global).visible.work
+    expect(projectResult).toMatchObject({ outcome: 'partial', results: [{ name: 'approved.csv' }] })
+    await publishToUser(global, {
+      message: 'Partial report',
+      work: projectResult.ref,
+      attachments: [projectResult.results![0].ref]
+    })
+    expect(publications.conversation().entries.at(-1)).toMatchObject({
+      kind: 'answer',
+      attachments: [{ fileEntryId: file.id }]
+    })
+  })
+
+  it('refreshes result references for an open sibling only on its authorized reply target', async () => {
+    const origin = begin()
+    const a = await coordinateProject(origin, reserve())
+    const b = await coordinateProject(origin, {
+      ...reserve(2),
+      title: 'Verify risks.',
+      message: 'Verify risks.',
+      acceptance: risksAcceptance
+    })
+    const owner = seedCoordinatorTurn(dbh.db, project)
+    const start = owner.receive(a.deliveryId)
+    const child = await dispatchWork(start, { message: text })
+    settle(start)
+    const { receipt, file } = finishWithFile(child)
     const feedback = owner.receive(receipt.id)
     const own = listWorkTargets(feedback).visible
     const [result] = own.work[0].results!

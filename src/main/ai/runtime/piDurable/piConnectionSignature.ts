@@ -4,6 +4,7 @@ import { application } from '@application'
 import { agentService } from '@data/services/AgentService'
 import { agentSessionService } from '@data/services/AgentSessionService'
 import { agentTaskRunService } from '@data/services/AgentTaskRunService'
+import { resolveSessionModel } from '@data/services/coordinatorModel'
 import { mcpServerService } from '@data/services/McpServerService'
 import { modelService } from '@data/services/ModelService'
 import { providerService } from '@data/services/ProviderService'
@@ -76,7 +77,7 @@ export async function capturePiConnectionSnapshot(
   const agent = agentService.getAgent(agentId)
   // A cleared agent default still routes when the caller passes the session's
   // own override — only a session with no effective model is unroutable.
-  const modelId = requestedModelId ?? agent?.model
+  const modelId = requestedModelId ?? (agent && resolveSessionModel(sessionId, agent, session.model))
   if (!session?.agentId || session.agentId !== agentId || !agent || !modelId) {
     throw new PiInvalidConnectionSnapshotError(`Invalid Pi session snapshot: ${sessionId}`)
   }
