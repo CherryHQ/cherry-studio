@@ -1,17 +1,18 @@
 import { ChevronDown, ChevronUp } from 'lucide-react'
-import { type ComponentProps, type ReactNode, use, useState } from 'react'
+import { type ComponentProps, type ReactNode, use, useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Button } from '@cherrystudio/ui'
 
-import { DecisionToolbarRefContext } from '../../ComposerContext'
+import { DecisionToolbarRefContext, useComposerLayerActive } from '../../ComposerContext'
 import { ComposerSurfaceFrame, ComposerTextInput } from '../../ComposerSurfaceFrame'
 
 type DecisionDockProps = {
   title: ReactNode
   navigation?: ReactNode
   close?: ReactNode
-  onOptionShortcut?: (index: number) => void
+  onOptionShortcut?: (index: number) => boolean
+  conversationShortcuts?: boolean
   children: ReactNode
   input?: ComponentProps<'textarea'>
   actions: ReactNode
@@ -23,6 +24,7 @@ export function DecisionDock({
   navigation,
   close,
   onOptionShortcut,
+  conversationShortcuts,
   children,
   input,
   actions,
@@ -31,28 +33,45 @@ export function DecisionDock({
   const { t } = useTranslation()
   const [collapsed, setCollapsed] = useState(false)
   const toolbarRef = use(DecisionToolbarRefContext)
+  const dockRef = useRef<HTMLDivElement>(null)
+  const layerActive = useComposerLayerActive()
+
+  useEffect(() => {
+    const dock = dockRef.current
+    if (!dock || !onOptionShortcut || collapsed || !layerActive) return
+
+    const handleKeyDown = (event: Event) => {
+      if (!(event instanceof KeyboardEvent)) return
+      if (!event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return
+      if (event.repeat || event.defaultPrevented || event.isComposing) return
+      const digit = /^Digit([1-9])$/.exec(event.code)?.[1]
+      const target = event.composedPath()[0]
+      if (!digit || !(target instanceof Element) || dock.closest('[inert]')) return
+      if (
+        target.closest('input, textarea, select') ||
+        (target instanceof HTMLElement && target.isContentEditable) ||
+        target
+          .closest('[contenteditable]')
+          ?.matches('[contenteditable=""], [contenteditable="true" i], [contenteditable="plaintext-only" i]')
+      )
+        return
+      if (!dock.contains(target) && target.closest('[data-composer-decision], [role="dialog"], [role="menu"]')) return
+      if (!onOptionShortcut(Number(digit) - 1)) return
+      event.preventDefault()
+      // The window command handler also uses Alt+number for tab navigation on some platforms.
+      event.stopPropagation()
+    }
+
+    const shortcutTarget = conversationShortcuts ? dock.ownerDocument : dock
+    shortcutTarget.addEventListener('keydown', handleKeyDown)
+    return () => shortcutTarget.removeEventListener('keydown', handleKeyDown)
+  }, [collapsed, conversationShortcuts, layerActive, onOptionShortcut])
+
   const Toggle = collapsed ? ChevronUp : ChevronDown
   return (
     <div
+      ref={dockRef}
       data-composer-decision=""
-      onKeyDown={(event) => {
-        if (
-          !onOptionShortcut ||
-          collapsed ||
-          !event.altKey ||
-          event.ctrlKey ||
-          event.metaKey ||
-          event.shiftKey ||
-          event.repeat ||
-          event.defaultPrevented ||
-          event.nativeEvent.isComposing
-        )
-          return
-        const digit = /^Digit([1-9])$/.exec(event.code)?.[1]
-        if (!digit) return
-        event.preventDefault()
-        onOptionShortcut(Number(digit) - 1)
-      }}
       className="flex min-h-0 min-w-0 flex-col"
       style={{ maxHeight: maxHeight ?? '75vh' }}>
       <div className="mx-4 -mb-4 flex min-h-0 flex-col rounded-t-2xl border border-border bg-composer-surface p-1 pb-4">
