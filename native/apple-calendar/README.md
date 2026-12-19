@@ -4,6 +4,11 @@ Private native boundary for the built-in `@cherry/apple-calendar` MCP server on 
 or later. Main launches the `cherry-apple-calendar` executable as a stdio MCP server; this
 package owns EventKit, the MCP protocol, and the tool results. There is no TypeScript client.
 
+Other systems never see the server. `src/main/data/services/mcpServerSupport.ts` holds the
+macOS 14 rule; Main refuses to install the preset there and treats an installed row, such as
+one restored from a Mac backup, as disabled, including in the API gateway. The UI hides both,
+and the server's settings page, through `mcp.preset.list_unsupported`.
+
 The server mode never requests calendar access. When access is missing, every tool returns
 English guidance that names where to grant it, so the model cannot invent events. Two
 subcommands exist for Main's settings page:

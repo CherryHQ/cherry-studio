@@ -42,6 +42,10 @@ vi.mock('@main/ai/agents/createAgent', () => ({
 vi.mock('@data/services/McpServerService', () => ({
   mcpServerService: { list: mocks.mcpList }
 }))
+// Stands for a host that cannot run the Apple Calendar helper (Windows, Linux, macOS 13).
+vi.mock('@data/services/mcpServerSupport', () => ({
+  isMcpServerSupportedHere: (server: { name: string }) => server.name !== '@cherry/apple-calendar'
+}))
 
 vi.mock('@data/services/ProviderService', () => ({
   providerService: { getByProviderId: mocks.providerGetById }
@@ -440,6 +444,23 @@ describe('diagnose mcp_status', () => {
     expect(text).not.toContain('password')
     expect(text).not.toContain('/api')
     expect(text).not.toContain('token=secret')
+  })
+
+  // The UI hides such a server, so the model must not send the user looking for it.
+  it('marks a built-in server this system cannot run', async () => {
+    mocks.mcpList.mockReturnValue({
+      items: [
+        { id: 'calendar', name: '@cherry/apple-calendar', type: 'stdio', installSource: 'builtin', isActive: true },
+        { id: 'search', name: 'Search', type: 'stdio', installSource: 'manual', isActive: true }
+      ]
+    })
+
+    const status = JSON.parse(toolResultText(await callTool('diagnose', { action: 'mcp_status' }))) as {
+      servers: Array<{ id: string; supportedOnThisSystem?: boolean }>
+    }
+
+    expect(status.servers.find((server) => server.id === 'calendar')?.supportedOnThisSystem).toBe(false)
+    expect(status.servers.find((server) => server.id === 'search')).not.toHaveProperty('supportedOnThisSystem')
   })
 })
 

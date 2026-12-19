@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next'
 
 import { SkillMarketplaceDialog } from '@renderer/components/resourceCatalog/dialogs/skill'
 import { useDataChange, useQuery } from '@renderer/data/hooks/useDataApi'
+import { useIsMcpServerSupported } from '@renderer/hooks/useIsMcpServerSupported'
 import { useMcpServers } from '@renderer/hooks/useMcpServer'
 import { useSkillLauncher } from '@renderer/hooks/useSkillLauncher'
 import { ipcApi, useIpcOn } from '@renderer/ipc'
@@ -139,7 +140,12 @@ export function ExtensionsProvider({ children }: PropsWithChildren) {
     void refetchSkills()
   })
 
-  const nonBrowserMcpServers = useMemo(() => mcpServers.filter((server) => !isBrowserMcpServer(server)), [mcpServers])
+  const isMcpServerSupported = useIsMcpServerSupported()
+  // The rows the MCP list shows: it hides browser servers and builtin servers this machine cannot run.
+  const listedMcpServers = useMemo(
+    () => mcpServers.filter((server) => !isBrowserMcpServer(server) && isMcpServerSupported(server)),
+    [mcpServers, isMcpServerSupported]
+  )
   const truePlugins = useMemo(() => pluginsCatalog.filter(isTruePlugin), [pluginsCatalog])
   const truePluginIds = useMemo(() => new Set(truePlugins.map((plugin) => plugin.id)), [truePlugins])
   const { standaloneSkillWrapperIds, localStandaloneSkillWrapperIds } = useMemo(() => {
@@ -163,9 +169,9 @@ export function ExtensionsProvider({ children }: PropsWithChildren) {
     () => ({
       plugins: truePlugins.length,
       skills: skills.length,
-      mcp: nonBrowserMcpServers.length
+      mcp: listedMcpServers.length
     }),
-    [truePlugins.length, skills.length, nonBrowserMcpServers.length]
+    [truePlugins.length, skills.length, listedMcpServers.length]
   )
 
   const recentInstalls = useMemo<RecentExtensionItem[]>(() => {
@@ -201,7 +207,7 @@ export function ExtensionsProvider({ children }: PropsWithChildren) {
       })
     }
 
-    for (const server of nonBrowserMcpServers) {
+    for (const server of listedMcpServers) {
       if (server.installSource === 'builtin' || server.sourcePluginId) continue
       const timestamp = server.installedAt ?? (server.createdAt ? Date.parse(server.createdAt) || 0 : 0)
       if (timestamp <= 0) continue
@@ -215,7 +221,7 @@ export function ExtensionsProvider({ children }: PropsWithChildren) {
     }
 
     return items.sort((a, b) => b.timestamp - a.timestamp).slice(0, 5)
-  }, [nonBrowserMcpServers, skills, standaloneSkillWrapperIds, truePlugins])
+  }, [listedMcpServers, skills, standaloneSkillWrapperIds, truePlugins])
 
   const openInstallPackage = useCallback((opts: ExtensionsInstallPackageOptions = {}) => {
     setInstallDialogOpts(opts)

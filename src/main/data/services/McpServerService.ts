@@ -18,6 +18,7 @@ import { type PluginComponentRow, pluginComponentTable } from '@data/db/schemas/
 import { pluginInstallationTable } from '@data/db/schemas/pluginInstallation'
 import type { DbOrTx, DbType } from '@data/db/types'
 import { agentService } from '@data/services/AgentService'
+import { isMcpServerSupportedHere } from '@data/services/mcpServerSupport'
 import { pluginComponentService } from '@data/services/PluginComponentService'
 import { loggerService } from '@logger'
 import { Emitter } from '@main/core/lifecycle'
@@ -388,6 +389,12 @@ export class McpServerService {
   installPreset({ name, activate }: InstallMcpServerPresetDto): McpServer {
     const preset = PRESET_MCP_SERVERS.find((item) => item.name === name)
     if (!preset) throw DataApiErrorFactory.notFound('McpServerPreset', name)
+    if (!isMcpServerSupportedHere(preset)) {
+      throw DataApiErrorFactory.invalidOperation(
+        'Install MCP server preset',
+        'The preset is not supported on this system'
+      )
+    }
     if (activate && !FEATURED_MCP_PRESETS.includes(preset)) {
       throw DataApiErrorFactory.invalidOperation('Install MCP server preset', 'The preset requires manual setup')
     }

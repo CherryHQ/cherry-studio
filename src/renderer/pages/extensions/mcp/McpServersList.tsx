@@ -34,6 +34,7 @@ import {
   SettingTitle
 } from '@renderer/components/SettingsPrimitives'
 import { useExitPresence } from '@renderer/hooks/useExitPresence'
+import { useIsMcpServerSupported } from '@renderer/hooks/useIsMcpServerSupported'
 import { useMcpServers } from '@renderer/hooks/useMcpServer'
 import { ipcApi } from '@renderer/ipc'
 import { toast } from '@renderer/services/toast'
@@ -64,6 +65,7 @@ const FILTER_OPTIONS: { value: McpServerFilter; labelKey?: string; label?: strin
 
 const McpServersList: FC = () => {
   const { mcpServers, addMcpServer, importMcpServers, reorderMcpServers, refetch } = useMcpServers()
+  const isMcpServerSupported = useIsMcpServerSupported()
   const { t } = useTranslation()
   const navigate = useNavigate()
   const extensionsCtx = useOptionalExtensionsContext()
@@ -150,7 +152,7 @@ const McpServersList: FC = () => {
     const keywords = deferredSearchText.toLowerCase().split(/\s+/).filter(Boolean)
 
     return mcpServers.filter((server) => {
-      if (isBrowserMcpServer(server)) return false
+      if (isBrowserMcpServer(server) || !isMcpServerSupported(server)) return false
       if (filter === 'enabled' && !server.isActive) return false
       if (filter === 'disabled' && server.isActive) return false
       if (filter === 'stdio' && server.type !== 'stdio') return false
@@ -163,7 +165,7 @@ const McpServersList: FC = () => {
       const searchTarget = `${server.name} ${server.description} ${server.tags?.join(' ')} ${server.provider ?? ''}`
       return matchKeywordsInString(keywords, searchTarget)
     })
-  }, [deferredSearchText, filter, mcpServers])
+  }, [deferredSearchText, filter, isMcpServerSupported, mcpServers])
 
   const { primaryServers, pluginServers } = useMemo(() => {
     const primary: McpServer[] = []

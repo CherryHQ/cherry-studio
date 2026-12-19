@@ -79,6 +79,9 @@ vi.mock('@main/i18n', () => ({
 vi.mock('@data/services/McpServerService', () => ({
   mcpServerService: { list: mockList, findByIdOrName: mockFindByIdOrName }
 }))
+vi.mock('@data/services/mcpServerSupport', () => ({
+  isMcpServerSupportedHere: (server: { name: string }) => server.name !== '@cherry/apple-calendar'
+}))
 
 // Sibling routes pulled in by buildApp — stubbed so this suite stays hermetic.
 vi.mock('../../proxyStream', () => ({
@@ -329,6 +332,18 @@ describe('/v1/mcps', () => {
       ]
     })
     expect(mockList).toHaveBeenCalledWith({ isActive: true })
+  })
+
+  // A Calendar row restored from a Mac backup stays enabled in data but cannot run on this machine.
+  it('leaves out a server this machine cannot run, from the list and by id', async () => {
+    const calendar = { ...ACTIVE_SERVER, id: 'calendar', name: '@cherry/apple-calendar', installSource: 'builtin' }
+    mockList.mockReturnValue({ items: [ACTIVE_SERVER, calendar], total: 2, page: 1 })
+    mockFindByIdOrName.mockImplementation((id: string) => (id === 'calendar' ? calendar : undefined))
+
+    const listed = (await (await get(app, '/v1/mcps')).json()) as { servers: { id: string }[] }
+    expect(listed.servers.map((server) => server.id)).toEqual(['server-1'])
+    expect((await get(app, '/v1/mcps/calendar')).status).toBe(404)
+    expect((await rpc(app, '/v1/mcps/calendar/mcp', INITIALIZE)).status).toBe(404)
   })
 
   it('GET /v1/mcps requires credentials', async () => {

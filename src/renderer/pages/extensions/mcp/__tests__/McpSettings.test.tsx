@@ -294,6 +294,23 @@ describe('McpSettings', () => {
     expect(clipboardWriteText).toHaveBeenCalledWith(formatMcpLogs([...logs, liveLog]))
   })
 
+  // Lists hide it, but the settings route stays reachable by link, and saving there restarts the server.
+  it('renders nothing for a builtin server this machine cannot run', async () => {
+    currentSearch = {}
+    currentServer = { ...currentServer, name: '@cherry/apple-calendar', installSource: 'builtin', isActive: true }
+    mocks.request.mockImplementation(async (route: string) =>
+      route === 'mcp.preset.list_unsupported' ? ['@cherry/apple-calendar'] : undefined
+    )
+    const { container } = render(
+      <SWRConfig value={{ provider: () => new Map() }}>
+        <McpSettings />
+      </SWRConfig>
+    )
+
+    await waitFor(() => expect(container).toBeEmptyDOMElement())
+    expect(mocks.request).toHaveBeenCalledWith('mcp.preset.list_unsupported')
+  })
+
   it('places server instructions immediately after resources', () => {
     currentSearch = {}
     currentServer = { ...currentServer, isActive: true }

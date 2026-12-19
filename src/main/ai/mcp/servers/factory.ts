@@ -1,6 +1,7 @@
 import type { McpServer as McpProtocolServer } from '@modelcontextprotocol/server'
 
 import { application } from '@application'
+import { isMcpServerSupportedHere } from '@data/services/mcpServerSupport'
 import { loggerService } from '@logger'
 import type { McpServer } from '@shared/data/types/mcpServer'
 import { type BuiltinMcpServerName, BuiltinMcpServerNames, isBuiltinMcpServerName } from '@shared/utils/mcp'
@@ -42,6 +43,7 @@ export function resolveBuiltinExternalMcpServer(server: McpServer): McpServer {
       return apiKey ? { ...resolved, headers: { ...resolved.headers, Authorization: `Bearer ${apiKey}` } } : resolved
     }
     case BuiltinMcpServerNames.appleCalendar:
+      if (!isMcpServerSupportedHere(server)) return server
       return {
         ...server,
         type: 'stdio',

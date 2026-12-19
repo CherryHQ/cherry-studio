@@ -8,6 +8,7 @@ import * as z from 'zod'
 
 import { application } from '@application'
 import { mcpServerService } from '@data/services/McpServerService'
+import { isMcpServerSupportedHere } from '@data/services/mcpServerSupport'
 import { loggerService } from '@logger'
 import { createMcpBridgeServer } from '@main/ai/mcp/createMcpBridgeServer'
 import { DataApiErrorFactory } from '@shared/data/api/errors'
@@ -94,10 +95,13 @@ const JSON_RPC_RESPONSE_DOC = {
   }
 } as const
 
-/** Resolve by id or name (v1 accepted both), 404 via the global `onError` when absent. */
+/**
+ * Resolve by id or name (v1 accepted both), 404 via the global `onError` when absent. A server
+ * this machine cannot run is absent too, as it is from every other list.
+ */
 function resolveServer(idOrName: string): McpServer {
   const server = mcpServerService.findByIdOrName(idOrName)
-  if (!server) throw DataApiErrorFactory.notFound('McpServer', idOrName)
+  if (!server || !isMcpServerSupportedHere(server)) throw DataApiErrorFactory.notFound('McpServer', idOrName)
   return server
 }
 
@@ -141,7 +145,7 @@ export function createMcpRoutes(sessions: McpSessionStore) {
           const origin = new URL(request.url).origin
           const { items } = mcpServerService.list({ isActive: true })
           return {
-            servers: items.map((server) => ({
+            servers: items.filter(isMcpServerSupportedHere).map((server) => ({
               id: server.id,
               name: server.name,
               // Always `streamableHttp`: this is the transport the client speaks to *us*,

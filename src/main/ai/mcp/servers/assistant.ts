@@ -8,6 +8,7 @@ import * as z from 'zod'
 
 import { application } from '@application'
 import { mcpServerService } from '@data/services/McpServerService'
+import { isMcpServerSupportedHere } from '@data/services/mcpServerSupport'
 import { providerService } from '@data/services/ProviderService'
 import { loggerService } from '@logger'
 import {
@@ -525,6 +526,8 @@ function diagnoseMcpStatus(): CallToolResult {
       name: s.name,
       type: s.type ?? 'stdio',
       isActive: s.isActive,
+      // The UI hides a built-in server this system cannot run, so the model must not suggest fixing it.
+      ...(isMcpServerSupportedHere(s) ? {} : { supportedOnThisSystem: false }),
       command: s.command,
       baseUrl: s.baseUrl ? redactUrlToOrigin(s.baseUrl) : undefined
     }))

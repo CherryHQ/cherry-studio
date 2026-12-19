@@ -1,5 +1,6 @@
 import { act, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { SWRConfig } from 'swr'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { toast } from '@renderer/services/toast'
@@ -58,7 +59,7 @@ vi.mock('@renderer/components/mcp/AddMcpServerModal', () => ({
     ) : null
 }))
 vi.mock('@renderer/components/mcp/QuickCreateMcpServerDialog', () => ({ default: () => null }))
-vi.mock('../McpServerCard', () => ({ default: () => null }))
+vi.mock('../McpServerCard', () => ({ default: ({ server }: { server: McpServer }) => <span>{server.name}</span> }))
 
 vi.mock('react-i18next', async (importOriginal) => {
   const actual = await importOriginal<object>()
@@ -108,6 +109,7 @@ describe('McpServersList protocol install', () => {
       if (route === 'mcp.protocol_install.list_pending') {
         return mocks.pendingProtocolInstalls
       }
+      if (route === 'mcp.preset.list_unsupported') return []
 
       const request = mocks.pendingProtocolInstalls.find(({ requestId }) => requestId === input?.requestId)
       if (route === 'mcp.protocol_install.install') {
@@ -265,6 +267,27 @@ describe('McpServersList protocol install', () => {
         search: { autoEnable: 'true' }
       })
     )
+  })
+})
+
+describe('McpServersList platform support', () => {
+  it('hides an installed builtin server this machine cannot run', async () => {
+    mocks.servers = [
+      { id: 'calendar', name: '@cherry/apple-calendar', type: 'stdio', installSource: 'builtin', isActive: true },
+      { id: 'user', name: 'User server', type: 'stdio', command: 'node', installSource: 'manual', isActive: true }
+    ]
+    mocks.ipcRequest.mockImplementation(async (route: string) =>
+      route === 'mcp.preset.list_unsupported' ? ['@cherry/apple-calendar'] : []
+    )
+
+    render(
+      <SWRConfig value={{ provider: () => new Map() }}>
+        <McpServersList />
+      </SWRConfig>
+    )
+
+    await waitFor(() => expect(screen.queryByText('@cherry/apple-calendar')).not.toBeInTheDocument())
+    expect(screen.getByText('User server')).toBeInTheDocument()
   })
 })
 

@@ -5,14 +5,18 @@ import { FEATURED_MCP_PRESETS, PRESET_MCP_SERVERS, type McpServerPreset } from '
 import type { McpServer } from '@shared/data/types/mcpServer'
 import { isBrowserMcpServer } from '@shared/utils/mcp'
 
+import { useIsMcpServerSupported } from './useIsMcpServerSupported'
 import { useMcpServers } from './useMcpServer'
 
-const presets = PRESET_MCP_SERVERS.filter((server) => !isBrowserMcpServer(server)).sort(
+const browsablePresets = PRESET_MCP_SERVERS.filter((server) => !isBrowserMcpServer(server)).sort(
   (a, b) => Number(Boolean(a.shouldConfig)) - Number(Boolean(b.shouldConfig))
 )
 
 export function useBuiltinMcpCatalog() {
-  const { mcpServers, isLoading, error, refetch } = useMcpServers()
+  const { mcpServers: allServers, isLoading, error, refetch } = useMcpServers()
+  const isSupported = useIsMcpServerSupported()
+  const presets = useMemo(() => browsablePresets.filter(isSupported), [isSupported])
+  const mcpServers = useMemo(() => allServers.filter(isSupported), [allServers, isSupported])
   const { trigger: installPreset } = useMutation('POST', '/mcp-servers/install-preset', { refresh: ['/mcp-servers'] })
   const pending = useRef(new Map<string, Promise<McpServer>>())
   const [adding, setAdding] = useState<ReadonlySet<string>>(() => new Set())

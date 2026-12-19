@@ -30,6 +30,8 @@ import { createSkillsServer } from '../skills'
 
 const transport = vi.hoisted(() => ({ connect: vi.fn<() => Promise<McpConnection>>() }))
 vi.mock('@main/ai/mcp/connections/ExternalMcpConnection', () => ({ createExternalMcpConnection: transport.connect }))
+const support = vi.hoisted(() => ({ supported: true }))
+vi.mock('@data/services/mcpServerSupport', () => ({ isMcpServerSupportedHere: () => support.supported }))
 
 const agentId = 'skill-agent'
 const sessionId = 'skill-session'
@@ -44,6 +46,7 @@ describe('remote skills MCP tools', () => {
 
   beforeEach(async () => {
     BaseService.resetInstances()
+    support.supported = true
     fixture = createMcpSkillsFixture()
     dbh.db.insert(agentTable).values({ id: agentId, type: 'pi', name: 'Agent', instructions: '', orderKey: 'a0' }).run()
     serverId = mcpServerService.create({
@@ -371,6 +374,13 @@ describe('remote skills MCP tools', () => {
         cacheMode: 'refresh'
       })
     ).toMatchObject({ contents: [{ serverId: other.id, text: 'Ordinary resource' }] })
+  })
+
+  // A server carried over from a Mac is treated as disabled, not reported to the model as failing.
+  it('leaves a server this system cannot run out of discovery', async () => {
+    support.supported = false
+    expect(payload(await client.callTool({ name: 'list_mcp_skills', arguments: {} }))).toEqual([])
+    expect(fixture.requests).toEqual([])
   })
 
   it('reports a failed catalog separately from an empty successful catalog', async () => {
