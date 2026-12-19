@@ -3,11 +3,13 @@ import { describe, expect, it } from 'vitest'
 
 import {
   isSensitiveKey,
+  maskSecretTokens,
   redactDeep,
   REDACTED,
   redactLiteral,
   redactRecord,
   redactSecretText,
+  redactSecretTokens,
   redactServerKey,
   redactUrlParams,
   redactUrlToOrigin
@@ -354,5 +356,64 @@ describe('redactLiteral', () => {
   it('ignores an empty secret instead of destroying the text', () => {
     expect(redactLiteral('text', '')).toBe('text')
     expect(redactLiteral('text', undefined)).toBe('text')
+  })
+})
+
+describe('maskSecretTokens', () => {
+  // Built from parts so the fixture itself never contains a complete key literal.
+  const openai = ['sk-', 'abcdefghijklmnopqrstuvwxyz0123456789'].join('')
+  const google = ['AIza', '0123456789abcdefghijklmnopqrstuvwxy'].join('')
+  const jwt = [
+    'eyJhbGciOiJIUzI1NiJ9',
+    'eyJzdWIiOiIxMjM0NTY3ODkwIn0',
+    'dozjgNryP4J3jVmNHl0w5N0XgL0n3I9PlFUP0THsR8U'
+  ].join('.')
+  const shape = (head: string, tail: string) => [head, '****', tail].join('')
+
+  it('keeps the first two and last four characters of a recognized key', () => {
+    expect(maskSecretTokens(`calling vendor with ${openai} now`)).toBe(`calling vendor with ${shape('sk', '6789')} now`)
+  })
+
+  it('keeps the scheme of a Bearer token and masks only the token', () => {
+    expect(maskSecretTokens('Authorization: Bearer abcdefghijklmnopqrstuvwxyz012345')).toBe(
+      `Authorization: Bearer ${shape('ab', '2345')}`
+    )
+  })
+
+  it('masks a short recognized token entirely', () => {
+    expect(maskSecretTokens('Bearer abcdefgh')).toBe('Bearer ****')
+  })
+
+  it('recognizes Google and JWT shapes', () => {
+    expect(maskSecretTokens(`key ${google}`)).toBe(`key ${shape('AI', 'vwxy')}`)
+    expect(maskSecretTokens(`secret ${jwt}`)).toBe(`secret ${shape('ey', 'sR8U')}`)
+  })
+
+  it('keeps the key of a key=value secret and masks the value', () => {
+    expect(maskSecretTokens(`api_key=${openai}`)).toBe(`api_key=${shape('sk', '6789')}`)
+  })
+
+  it('recognizes a Google key that ends in a dash', () => {
+    const dashed = ['AIza', 'abcdefghijklmnopqrstuvwxyz01234567', '-'].join('')
+    expect(maskSecretTokens(`key ${dashed} next`)).toBe(`key ${shape('AI', '567-')} next`)
+  })
+
+  it('does not expand $ sequences of a masked value back into the line', () => {
+    const dollarSecret = ['api_key=', 'abcdefghijklmnopqrstuvwxyz', '$&'].join('')
+    expect(maskSecretTokens(dollarSecret)).toBe('api_key=ab****yz$&')
+  })
+
+  it('redacts a PEM block whole', () => {
+    const pem = ['-----BEGIN RSA PRIVATE KEY-----', 'AAAA', '-----END RSA PRIVATE KEY-----'].join('\n')
+    expect(maskSecretTokens(pem)).toBe(REDACTED)
+  })
+
+  it('leaves ordinary diagnostic detail untouched', () => {
+    const text = 'GET /v1/models 200 in 42ms promptTokens=123 hash=xxh3-64:0c44f40705618cba id=sk-short'
+    expect(maskSecretTokens(text)).toBe(text)
+  })
+
+  it('still replaces whole tokens when given a string', () => {
+    expect(redactSecretTokens(`key ${openai}`, '[hidden]')).toBe('key [hidden]')
   })
 })
