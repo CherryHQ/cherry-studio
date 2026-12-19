@@ -281,7 +281,7 @@ const AppShellContent = () => {
     <>
       <div
         className={cn(
-          'flex min-h-0 min-w-0 flex-1 flex-col pr-(--shell-content-inset) pb-(--shell-content-inset)',
+          'shell-content-area flex min-h-0 min-w-0 flex-1 flex-col pr-(--shell-content-inset) pb-(--shell-content-inset)',
           isSettingsTabActive && 'pl-(--shell-content-inset)'
         )}>
         <main

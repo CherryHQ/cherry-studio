@@ -13,6 +13,7 @@ import { MODEL_IMAGE_MAX_BYTES } from '@main/utils/image'
 import { ENDPOINT_TYPE, MODEL_CAPABILITY } from '@shared/data/types/model'
 
 import { makeModel, makeProvider } from '../../../../../__tests__/fixtures'
+import { makeWhiteLetterPng } from '../../../../../__tests__/fixtures/transparentPng'
 import type { AppProviderSettingsMap } from '../../../../../types'
 import { buildFallbackModels } from '../../../retry/buildFallbackModels'
 import { createRetryableWrap } from '../../../retry/createRetryableWrap'
@@ -110,6 +111,14 @@ describe('cherryInImageCompressionFeature — adapter boundary & fallback isolat
 
   it.each([
     {
+      name: 'CherryIN preserves white lettering on transparent PNG and OpenAI fallback receives the original bytes',
+      primaryId: 'cherryin' as const,
+      fallbackId: 'openai' as const,
+      contextOwner: undefined,
+      transparent: true,
+      expectCherryInDims: { width: 420, height: 280 }
+    },
+    {
       name: 'CherryIN primary -> OpenAI fallback sends compressed JPEG to CherryIN and uncompressed PNG to OpenAI',
       primaryId: 'cherryin' as const,
       fallbackId: 'openai' as const,
@@ -130,8 +139,8 @@ describe('cherryInImageCompressionFeature — adapter boundary & fallback isolat
       contextOwner: 'caller' as const,
       expectCherryInDims: { width: 2880, height: 1800 }
     }
-  ])('$name', async ({ primaryId, fallbackId, contextOwner, expectCherryInDims }) => {
-    const png = await makeTexturedPng(2880, 1800)
+  ])('$name', async ({ primaryId, fallbackId, contextOwner, expectCherryInDims, transparent }) => {
+    const png = transparent ? await makeWhiteLetterPng() : await makeTexturedPng(2880, 1800)
     // Fixture guard: materialize passes byte-fitting images through unchanged.
     expect(png.length).toBeLessThan(MODEL_IMAGE_MAX_BYTES)
     const originalBase64 = png.toString('base64')
@@ -277,15 +286,17 @@ describe('cherryInImageCompressionFeature — adapter boundary & fallback isolat
       const openAiReq = capturedRequests.find((r) => r.providerId === 'openai')!
 
       const cherryDecoded = await decodeWireDataUrl(extractImageDataUrlFromWireBody(cherryReq.body))
-      expect(cherryDecoded.mediaType).toBe('image/jpeg')
+      expect(cherryDecoded.mediaType).toBe(transparent ? 'image/png' : 'image/jpeg')
+      if (transparent) {
+        const pixels = await sharp(cherryDecoded.bytes).raw().toBuffer()
+        expect(pixels.equals(await sharp(png).raw().toBuffer())).toBe(true)
+      }
       expect(cherryDecoded.width).toBe(expectCherryInDims.width)
       expect(cherryDecoded.height).toBe(expectCherryInDims.height)
       expect(cherryDecoded.base64.length).toBeLessThan(originalBase64.length)
 
       const openAiDecoded = await decodeWireDataUrl(extractImageDataUrlFromWireBody(openAiReq.body))
       expect(openAiDecoded.mediaType).toBe('image/png')
-      expect(openAiDecoded.width).toBe(2880)
-      expect(openAiDecoded.height).toBe(1800)
       expect(openAiDecoded.base64).toBe(originalBase64)
       expect(fallbackModel.providerId).toBe(fallbackProvider.id)
     } finally {

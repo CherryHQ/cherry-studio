@@ -307,10 +307,10 @@
     "@lezer/markdown": "1.6.3",
     "@manypkg/get-packages": "^3.1.0",
     "@mistralai/mistralai": "^1.7.5",
-    "@modelcontextprotocol/client": "2.5.0",
-    "@modelcontextprotocol/core": "2.5.0",
+    "@modelcontextprotocol/client": "2.6.0",
+    "@modelcontextprotocol/core": "2.6.0",
     "@modelcontextprotocol/ext-apps": "2.0.4",
-    "@modelcontextprotocol/server": "2.5.0",
+    "@modelcontextprotocol/server": "2.6.0",
     "@mozilla/readability": "^0.6.0",
     "@notionhq/client": "^2.2.15",
     "@openrouter/ai-sdk-provider": "^2.10.0",
@@ -403,6 +403,7 @@
     "@xyflow/react": "^12.4.4",
     "acorn": "8.15.0",
     "ai-retry": "^1.11.0",
+    "ajv": "8.20.0",
     "ansi-to-react": "^6.2.6",
     "archiver": "^8.0.0",
     "async-mutex": "^0.5.0",
@@ -433,7 +434,7 @@
     "drizzle-kit": "^0.31.4",
     "drizzle-orm": "^0.44.5",
     "echarts": "^6.1.0",
-    "electron": "45.2.2",
+    "electron": "45.8.2",
     "electron-builder": "26.15.6",
     "electron-devtools-installer": "^3.2.0",
     "electron-reload": "^2.0.0-alpha.1",
@@ -641,7 +642,7 @@
     "node-screenshots-win32-x64-msvc": "0.2.8"
   },
   "engines": {
-    "node": ">=26.15.0 <27"
+    "node": ">=26.15.1 <27"
   },
   "packageManager": "pnpm@12.6.0+sha512.3ef68f951cb111ac204b4a5a16f0b2ddf0da56a96e0413e81d855d9f0b55ef926714709028e1cd00c405c2c5fb7b9e8ec4dc46777c805d0373c2f2ff00fd20ec",
   "desktopName": "CherryStudio.desktop"
