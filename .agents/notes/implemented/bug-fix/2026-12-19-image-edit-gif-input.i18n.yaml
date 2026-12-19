@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write .agents/notes/implemented/bug-fix/2026-12-19-image-edit-gif-input.md
+2026-12-19-image-edit-gif-input.md: dee5c24e1c0845c8e345637a063b46d2646b1cbd
+2026-12-19-image-edit-gif-input.zh.md: a1ed7422176d1621d3e1fa95fa19d9666a6e84ca
