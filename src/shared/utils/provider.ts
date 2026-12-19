@@ -237,19 +237,28 @@ export function resolveImageEditDialect(
 }
 
 /**
- * Presets whose image generation always runs through an async job transport
- * (main's `imageTransportRegistry` registers `supports: () => true` for
- * these), so `AiService.generateImage` returns via `generateImageViaJob`
- * before the dialect is ever read. DMXAPI is intentionally absent: its
- * transport is per-model, so other models still take the SDK path.
+ * Presets whose image generation never reaches the direct `openai-compatible`
+ * SDK path the JSON dialect is patched onto:
+ * - always-job transports (`imageTransportRegistry` registers
+ *   `supports: () => true` for these), so `AiService.generateImage` returns
+ *   via `generateImageViaJob` before the dialect is ever read;
+ * - image-extension presets silicon/doubao, whose image models main resolves
+ *   to their own extension `providerId` (`IMAGE_EXTENSION_PRESETS` in
+ *   `provider/config.ts`), so `sdkConfig.providerId` is never
+ *   `openai-compatible` for an image-capable model.
+ *
+ * DMXAPI is intentionally absent: its transport is per-model, so other
+ * models still take the SDK path.
  */
-const ALWAYS_JOB_IMAGE_TRANSPORT_PRESETS = [
+const JSON_IMAGE_EDIT_UNREACHABLE_PRESETS = [
   'ppio',
   'dashscope',
   'qwencloud',
   'modelscope',
   'tokenhub',
-  'comfyui'
+  'comfyui',
+  'silicon',
+  'doubao'
 ] as const
 
 /**
@@ -258,12 +267,12 @@ const ALWAYS_JOB_IMAGE_TRANSPORT_PRESETS = [
  * a missing adapter family falls back to `openai-compatible` in main-process
  * endpoint resolution, while an explicit non-compatible family (built-in
  * OpenAI's `openai`, `newapi`, …) silently ignores the setting. Job-transport
- * presets never reach the SDK path at all.
+ * and image-extension presets never reach the SDK path at all.
  */
 export function supportsJsonImageEditDialect(
   provider: Pick<Provider, 'endpointConfigs' | 'id' | 'presetProviderId'>
 ): boolean {
-  if (ALWAYS_JOB_IMAGE_TRANSPORT_PRESETS.some((presetId) => matchesPreset(provider, presetId))) return false
+  if (JSON_IMAGE_EDIT_UNREACHABLE_PRESETS.some((presetId) => matchesPreset(provider, presetId))) return false
   const configs = provider.endpointConfigs
   const editFamily = configs?.[ENDPOINT_TYPE.OPENAI_IMAGE_EDIT]?.adapterFamily
   if (editFamily) return editFamily === 'openai-compatible'

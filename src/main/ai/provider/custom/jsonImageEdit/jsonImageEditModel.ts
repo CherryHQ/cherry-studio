@@ -60,6 +60,23 @@ function hasDefaultResponseFormat(modelId: string): boolean {
   return DEFAULT_RESPONSE_FORMAT_PREFIXES.some((prefix) => modelId.startsWith(prefix))
 }
 
+/**
+ * Only a rejection that actually implicates `response_format` may be retried
+ * without it. A bare 400/422 usually means invalid size, oversized input, a
+ * moderation refusal, or a malformed vendor parameter — resubmitting the same
+ * paid edit in a second shape could double-charge for an ambiguous outcome.
+ * Match against the extracted provider message only: a raw body echoing the
+ * request would contain `response_format` regardless of the real cause. The
+ * message here is `getSafeProviderErrorMessage` output (see `postJson`).
+ */
+function isResponseFormatRejection(error: unknown): boolean {
+  if (!error || typeof error !== 'object' || !('statusCode' in error)) return false
+  const { statusCode } = error as { statusCode?: unknown }
+  if (statusCode !== 400 && statusCode !== 422) return false
+  const message = 'message' in error && typeof error.message === 'string' ? error.message : ''
+  return /response[_\s-]?format/i.test(message)
+}
+
 function imageUsageMetadata(raw: unknown): Record<string, unknown> {
   if (raw == null || typeof raw !== 'object' || Array.isArray(raw)) return {}
   return { providerMetadata: { openaiCompatible: { images: [], usage: raw } } }
@@ -211,13 +228,10 @@ export class JsonImageEditModel implements ImageModelV3 {
     try {
       posted = await postJson(defaultResponseFormat)
     } catch (error) {
-      const isRejectedRequest =
-        !!error &&
-        typeof error === 'object' &&
-        'statusCode' in error &&
-        ((error as { statusCode?: unknown }).statusCode === 400 ||
-          (error as { statusCode?: unknown }).statusCode === 422)
-      if (defaultResponseFormat == null || !isRejectedRequest) throw error
+      // No blind retry: only resubmit when the rejection itself names
+      // `response_format` (unknown/unsupported parameter). Any other 400/422
+      // surfaces immediately instead of submitting a second paid request.
+      if (defaultResponseFormat == null || !isResponseFormatRejection(error)) throw error
       try {
         posted = await postJson(null)
       } catch {

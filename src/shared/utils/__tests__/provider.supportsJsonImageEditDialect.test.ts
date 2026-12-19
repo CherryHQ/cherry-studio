@@ -49,6 +49,20 @@ describe('supportsJsonImageEditDialect', () => {
     )
   })
 
+  it('does not support silicon/doubao, whose image models resolve to their own extension provider', () => {
+    const compatibleEdit = { [edit]: { adapterFamily: 'openai-compatible' as const } }
+    expect(supportsJsonImageEditDialect({ id: 'silicon', endpointConfigs: compatibleEdit })).toBe(false)
+    expect(
+      supportsJsonImageEditDialect({ id: 'user-copy-uuid', presetProviderId: 'doubao', endpointConfigs: {} })
+    ).toBe(false)
+    expect(
+      supportsJsonImageEditDialect({
+        id: 'doubao',
+        endpointConfigs: { [generation]: { adapterFamily: 'openai-compatible' as const } }
+      })
+    ).toBe(false)
+  })
+
   it('keeps the per-model DMXAPI transport eligible at provider level', () => {
     expect(supportsJsonImageEditDialect({ ...base, presetProviderId: 'dmxapi', endpointConfigs: {} })).toBe(true)
   })

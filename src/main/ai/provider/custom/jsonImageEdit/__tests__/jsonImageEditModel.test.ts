@@ -119,9 +119,10 @@ describe('JsonImageEditModel (SenseNova dialect, #21316)', () => {
     expect((error as Error).stack ?? '').not.toContain('data:image')
   })
 
-  it('retries without response_format on 400 and surfaces the original error when the retry also fails', async () => {
+  it('retries without response_format when the 400 rejection names response_format, surfacing the original error when the retry also fails', async () => {
     const bodies: Array<Record<string, unknown>> = []
-    const { image } = model(async () => fail(400, 'invalid arguments'))
+    const rejecting = "Unknown parameter: 'response_format'"
+    const { image } = model(async () => fail(400, rejecting))
     // capture bodies via second wrapper
     const capturing = new JsonImageEditModel('sensenova-u1.5-fast', {
       provider: 'custom',
@@ -129,7 +130,7 @@ describe('JsonImageEditModel (SenseNova dialect, #21316)', () => {
       headers: () => ({}),
       fetch: async (_input: RequestInfo | URL, init?: RequestInit) => {
         bodies.push(JSON.parse(String(init?.body)))
-        return fail(400, 'invalid arguments')
+        return fail(400, rejecting)
       }
     })
 
@@ -140,6 +141,29 @@ describe('JsonImageEditModel (SenseNova dialect, #21316)', () => {
     expect(bodies[0]).toHaveProperty('response_format', 'b64_json')
     expect(bodies[1]).not.toHaveProperty('response_format')
     await expect(image.doGenerate(opts({ files: [file(1)] }))).rejects.toBeInstanceOf(APICallError)
+  })
+
+  it.each([
+    // A bare 400/422 with no `response_format` in the provider message must not
+    // resubmit the same paid edit in a second shape.
+    [400, 'invalid size'],
+    [422, 'image too large'],
+    [400, 'invalid arguments']
+  ])('does not retry a paid edit on a generic %s rejection', async (status, message) => {
+    const bodies: Array<Record<string, unknown>> = []
+    const capturing = new JsonImageEditModel('sensenova-u1.5-fast', {
+      provider: 'custom',
+      url: ({ path }) => `https://token.sensenova.cn/v1${path}`,
+      headers: () => ({}),
+      fetch: async (_input: RequestInfo | URL, init?: RequestInit) => {
+        bodies.push(JSON.parse(String(init?.body)))
+        return fail(status, message)
+      }
+    })
+
+    await expect(capturing.doGenerate(opts({ files: [file(1)] }))).rejects.toMatchObject({ statusCode: status })
+    expect(bodies).toHaveLength(1)
+    expect(bodies[0]).toHaveProperty('response_format', 'b64_json')
   })
 
   it('rejects more than 5 reference images and n!=1 client-side', async () => {
