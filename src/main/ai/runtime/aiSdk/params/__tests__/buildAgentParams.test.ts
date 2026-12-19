@@ -20,6 +20,7 @@ import {
   resolveLanguageModel,
   streamText
 } from '@cherrystudio/ai-core'
+import { createCherryIn } from '@cherrystudio/ai-sdk-provider'
 import { providerRegistryService } from '@data/services/ProviderRegistryService'
 import { materializeNativeFilePart } from '@main/ai/messages/fileProcessor'
 import { modelService } from '@main/data/services/ModelService'
@@ -5310,5 +5311,580 @@ describe('model custom reasoning opt-out vocabulary', () => {
       { name: 'reasoning_effort', type: 'string', value: 'none' }
     ])
     expect(body).toHaveProperty('reasoning_effort', 'none')
+  })
+})
+
+describe('buildAgentParams — OpenAI reasoning sampling params on Responses', () => {
+  async function captureResponsesBody(params: {
+    apiModelId: string
+    reasoningEffort?: 'default' | 'medium' | 'none'
+    withoutAssistant?: boolean
+    selectableEfforts?: NonNullable<Model['reasoning']>['selectableEfforts']
+    userDefaultReasoningEffort?: Model['userDefaultReasoningEffort']
+    parameterSupport?: Model['parameterSupport']
+    enableTopP?: boolean
+    topP?: number
+    callOverrides?: CallOverrides
+    customParameters?: Model['customParameters']
+  }) {
+    let requestBody: Record<string, unknown> | undefined
+    const fetch: typeof globalThis.fetch = async (_input, init) => {
+      requestBody = JSON.parse(String(init?.body))
+      throw new Error('request captured')
+    }
+    resolveProviderAiSdkConfigMock.mockResolvedValueOnce({
+      config: { providerId: 'cherryin', providerSettings: { apiKey: 'sk-test', fetch } },
+      credentialReceipt: { attribution: 'unknown' }
+    })
+    const provider = makeProvider({
+      id: 'cherryin',
+      presetProviderId: 'cherryin',
+      defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_RESPONSES,
+      endpointConfigs: { [ENDPOINT_TYPE.OPENAI_RESPONSES]: { adapterFamily: 'cherryin' } }
+    })
+    const selectableEfforts = params.selectableEfforts ?? ['none', 'low', 'medium', 'high']
+    const model = makeModel({
+      id: `cherryin::${params.apiModelId}`,
+      providerId: 'cherryin',
+      apiModelId: params.apiModelId,
+      endpointTypes: [ENDPOINT_TYPE.OPENAI_RESPONSES],
+      capabilities: [MODEL_CAPABILITY.REASONING],
+      reasoning: {
+        controls: [{ kind: 'effort', values: selectableEfforts }],
+        selectableEfforts
+      },
+      ...(params.userDefaultReasoningEffort !== undefined
+        ? { userDefaultReasoningEffort: params.userDefaultReasoningEffort }
+        : {}),
+      ...(params.parameterSupport !== undefined ? { parameterSupport: params.parameterSupport } : {}),
+      customParameters: params.customParameters
+    })
+    const assistant = params.withoutAssistant
+      ? undefined
+      : makeAssistant({
+          settings: {
+            enableTemperature: true,
+            temperature: 0.7,
+            ...(params.enableTopP ? { enableTopP: true, topP: params.topP ?? 0.9 } : {}),
+            reasoning_effort: params.reasoningEffort ?? 'default'
+          }
+        })
+
+    const built = await buildAgentParams({
+      request: {
+        conversation: CONVERSATION,
+        ...(params.callOverrides ? { callOverrides: params.callOverrides } : {})
+      },
+      signal: undefined,
+      provider,
+      model,
+      assistant
+    })
+    const sdkFetch = built.sdkConfig.providerSettings.fetch ?? fetch
+    const sdkModel = createCherryIn({
+      apiKey: 'sk-test',
+      baseURL: 'https://example.com/v1',
+      fetch: sdkFetch
+    }).responses(params.apiModelId)
+
+    await expect(
+      sdkModel.doGenerate({
+        prompt: [{ role: 'user', content: [{ type: 'text', text: 'Hi' }] }],
+        temperature: built.options.temperature,
+        topP: built.options.topP,
+        providerOptions: built.options.providerOptions
+      })
+    ).rejects.toThrow('request captured')
+
+    return requestBody!
+  }
+
+  it.each([
+    { apiModelId: 'openai/gpt-5.5', enableTopP: true },
+    { apiModelId: 'openai/gpt-5.6-luna', enableTopP: false }
+  ])(
+    'omits temperature and top_p for $apiModelId on Responses when reasoning effort is active',
+    async ({ apiModelId, enableTopP }) => {
+      const body = await captureResponsesBody({
+        apiModelId,
+        reasoningEffort: 'medium',
+        enableTopP,
+        topP: 0.9
+      })
+
+      expect(body.reasoning).toEqual({ effort: 'medium' })
+      expect(body).not.toHaveProperty('temperature')
+      expect(body).not.toHaveProperty('top_p')
+    }
+  )
+
+  it('strips callOverrides temperature for openai/gpt-5.5 when reasoning effort is active', async () => {
+    const body = await captureResponsesBody({
+      apiModelId: 'openai/gpt-5.5',
+      reasoningEffort: 'medium',
+      callOverrides: { temperature: 0.7 }
+    })
+
+    expect(body.reasoning).toEqual({ effort: 'medium' })
+    expect(body).not.toHaveProperty('temperature')
+  })
+
+  it('strips customParameters temperature for openai/gpt-5.5 when reasoning effort is active', async () => {
+    const body = await captureResponsesBody({
+      apiModelId: 'openai/gpt-5.5',
+      reasoningEffort: 'medium',
+      customParameters: [{ name: 'temperature', type: 'number', value: 0.7 }]
+    })
+
+    expect(body.reasoning).toEqual({ effort: 'medium' })
+    expect(body).not.toHaveProperty('temperature')
+  })
+
+  it('strips customParameters top_p body passthrough for openai/gpt-5.5 when reasoning effort is active', async () => {
+    const body = await captureResponsesBody({
+      apiModelId: 'openai/gpt-5.5',
+      reasoningEffort: 'medium',
+      customParameters: [{ name: 'top_p', type: 'number', value: 0.9 }]
+    })
+
+    expect(body.reasoning).toEqual({ effort: 'medium' })
+    expect(body).not.toHaveProperty('top_p')
+  })
+
+  it('strips temperature and top_p for assistant-less API gateway overrides enabling reasoning', async () => {
+    const body = await captureResponsesBody({
+      apiModelId: 'openai/gpt-5.5',
+      withoutAssistant: true,
+      callOverrides: {
+        temperature: 0.7,
+        topP: 0.9,
+        providerOptions: { openai: { reasoningEffort: 'medium', forceReasoning: true } }
+      }
+    })
+
+    expect(body.reasoning).toEqual({ effort: 'medium' })
+    expect(body).not.toHaveProperty('temperature')
+    expect(body).not.toHaveProperty('top_p')
+  })
+
+  it('strips temperature when customParameters reasoning_effort activates reasoning on a default assistant', async () => {
+    const body = await captureResponsesBody({
+      apiModelId: 'openai/gpt-5.5',
+      reasoningEffort: 'default',
+      customParameters: [{ name: 'reasoning_effort', type: 'string', value: 'medium' }]
+    })
+
+    expect(body.reasoning).toEqual({ effort: 'medium' })
+    expect(body).not.toHaveProperty('temperature')
+  })
+
+  it('preserves temperature when callOverrides disables reasoning on a medium assistant', async () => {
+    const body = await captureResponsesBody({
+      apiModelId: 'openai/gpt-5.5',
+      reasoningEffort: 'medium',
+      callOverrides: { providerOptions: { openai: { reasoningEffort: 'none' } } }
+    })
+
+    expect(body.reasoning).toEqual({ effort: 'none' })
+    expect(body.temperature).toBe(0.7)
+  })
+
+  it('lets active assistant reasoning override customParameters JSON reasoning effort none on Responses', async () => {
+    const body = await captureResponsesBody({
+      apiModelId: 'openai/gpt-5.5',
+      reasoningEffort: 'medium',
+      customParameters: [{ name: 'reasoning', type: 'json', value: '{"effort":"none"}' }]
+    })
+
+    expect(body.reasoning).toEqual({ effort: 'medium' })
+    expect(body).not.toHaveProperty('temperature')
+  })
+
+  it('preserves callOverrides temperature for assistant-less calls with userDefaultReasoningEffort when reasoning is omitted', async () => {
+    const body = await captureResponsesBody({
+      apiModelId: 'openai/gpt-5.5',
+      withoutAssistant: true,
+      userDefaultReasoningEffort: 'medium',
+      callOverrides: { temperature: 0.7 }
+    })
+
+    expect(body).not.toHaveProperty('reasoning')
+    expect(body.temperature).toBe(0.7)
+  })
+
+  it('strips temperature when customParameters extra_body.reasoning_effort activates reasoning on a default assistant', async () => {
+    const body = await captureResponsesBody({
+      apiModelId: 'openai/gpt-5.5',
+      reasoningEffort: 'default',
+      customParameters: [{ name: 'extra_body', type: 'json', value: '{"reasoning_effort":"medium"}' }]
+    })
+
+    expect(body.extra_body).toEqual({ reasoning_effort: 'medium' })
+    expect(body).not.toHaveProperty('temperature')
+  })
+
+  it('ignores providerOptions.openai.extra_body when schema-filtering Responses SDK forwards bodyParams.extra_body', async () => {
+    const body = await captureResponsesBody({
+      apiModelId: 'openai/gpt-5.5',
+      reasoningEffort: 'default',
+      customParameters: [{ name: 'extra_body', type: 'json', value: '{"reasoning_effort":"medium"}' }],
+      callOverrides: { providerOptions: { openai: { extra_body: { reasoning_effort: 'none' } } } }
+    })
+
+    expect(body.extra_body).toEqual({ reasoning_effort: 'medium' })
+    expect(body).not.toHaveProperty('temperature')
+  })
+
+  it('preserves temperature while omitting top_p for openai/gpt-5.6-luna with catalog parameterSupport when reasoning is none', async () => {
+    const body = await captureResponsesBody({
+      apiModelId: 'openai/gpt-5.6-luna',
+      reasoningEffort: 'none',
+      enableTopP: true,
+      topP: 0.9,
+      parameterSupport: {
+        temperature: { supported: true },
+        topP: { supported: false },
+        maxTokens: true,
+        stopSequences: true,
+        systemMessage: true
+      }
+    })
+
+    expect(body.reasoning).toEqual({ effort: 'none' })
+    expect(body.temperature).toBe(0.7)
+    expect(body).not.toHaveProperty('top_p')
+  })
+
+  it.each([
+    { apiModelId: 'openai/gpt-5-codex', selectableEfforts: ['low', 'medium', 'high'] },
+    { apiModelId: 'openai/gpt-6-sol', selectableEfforts: ['none', 'low', 'medium', 'high', 'xhigh', 'max'] }
+  ] as const)(
+    'omits temperature for always-omitted $apiModelId on Responses when reasoning effort is default',
+    async ({ apiModelId, selectableEfforts }) => {
+      const body = await captureResponsesBody({
+        apiModelId,
+        reasoningEffort: 'default',
+        selectableEfforts: [...selectableEfforts]
+      })
+
+      expect(body).not.toHaveProperty('temperature')
+    }
+  )
+
+  it.each(['openai/gpt-5.5', 'openai/gpt-5.6-luna'])(
+    'preserves temperature for %s on Responses when reasoning effort is none',
+    async (apiModelId) => {
+      const body = await captureResponsesBody({
+        apiModelId,
+        reasoningEffort: 'none'
+      })
+
+      expect(body.reasoning).toEqual({ effort: 'none' })
+      expect(body.temperature).toBe(0.7)
+    }
+  )
+
+  it('keeps temperature for third-party reasoning model qwen3-max on Responses when reasoning effort is active', async () => {
+    const body = await captureResponsesBody({
+      apiModelId: 'qwen3-max',
+      reasoningEffort: 'medium'
+    })
+
+    expect(body.reasoning).toEqual({ effort: 'medium' })
+    expect(body.temperature).toBe(0.7)
+  })
+})
+
+describe('buildAgentParams — post-override reasoning precedence across adapters', () => {
+  it.each([
+    { customEffort: 'none', overrideEffort: 'medium', expectedTemperature: undefined },
+    { customEffort: 'medium', overrideEffort: 'none', expectedTemperature: 0.7 }
+  ] as const)(
+    'lets callOverrides reasoningEffort=$overrideEffort beat customParameters reasoning_effort=$customEffort on Chat Completions',
+    async ({ customEffort, overrideEffort, expectedTemperature }) => {
+      resolveProviderAiSdkConfigMock.mockResolvedValueOnce({
+        config: { providerId: 'cherryin-chat', providerSettings: {} },
+        credentialReceipt: { attribution: 'unknown' }
+      })
+      const provider = makeProvider({
+        id: 'cherryin',
+        presetProviderId: 'cherryin',
+        defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+        endpointConfigs: { [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: { adapterFamily: 'cherryin' } }
+      })
+      const model = makeModel({
+        id: 'cherryin::openai/gpt-5.5',
+        providerId: 'cherryin',
+        apiModelId: 'openai/gpt-5.5',
+        endpointTypes: [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS],
+        capabilities: [MODEL_CAPABILITY.REASONING],
+        reasoning: {
+          controls: [{ kind: 'effort', values: ['none', 'low', 'medium', 'high'] }],
+          selectableEfforts: ['none', 'low', 'medium', 'high']
+        },
+        customParameters: [{ name: 'reasoning_effort', type: 'string', value: customEffort }]
+      })
+
+      const built = await buildAgentParams({
+        request: {
+          conversation: CONVERSATION,
+          callOverrides: {
+            temperature: 0.7,
+            providerOptions: { cherryin: { reasoningEffort: overrideEffort } }
+          }
+        },
+        signal: undefined,
+        provider,
+        model
+      })
+
+      expect(built.options.providerOptions?.cherryin?.reasoningEffort).toBe(overrideEffort)
+      expect(built.options.temperature).toBe(expectedTemperature)
+    }
+  )
+
+  it('falls through blank reasoningEffort to reasoning_effort on Chat Completions', async () => {
+    resolveProviderAiSdkConfigMock.mockResolvedValueOnce({
+      config: { providerId: 'cherryin-chat', providerSettings: {} },
+      credentialReceipt: { attribution: 'unknown' }
+    })
+    const provider = makeProvider({
+      id: 'cherryin',
+      presetProviderId: 'cherryin',
+      defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+      endpointConfigs: { [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: { adapterFamily: 'cherryin' } }
+    })
+    const model = makeModel({
+      id: 'cherryin::openai/gpt-5.5',
+      providerId: 'cherryin',
+      apiModelId: 'openai/gpt-5.5',
+      endpointTypes: [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS],
+      capabilities: [MODEL_CAPABILITY.REASONING],
+      reasoning: {
+        controls: [{ kind: 'effort', values: ['none', 'low', 'medium', 'high'] }],
+        selectableEfforts: ['none', 'low', 'medium', 'high']
+      }
+    })
+
+    const built = await buildAgentParams({
+      request: {
+        conversation: CONVERSATION,
+        callOverrides: {
+          temperature: 0.7,
+          providerOptions: { cherryin: { reasoningEffort: '   ', reasoning_effort: 'medium' } }
+        }
+      },
+      signal: undefined,
+      provider,
+      model
+    })
+
+    expect(built.options.temperature).toBeUndefined()
+  })
+
+  it('uses endpoint-projected selectableEfforts from invocationModel for openai-codex gpt-5.5', async () => {
+    const codexPreset = providerRegistryService.getProviderPreset(OPENAI_CODEX_PROVIDER_ID, [
+      'endpointConfigs',
+      'models'
+    ])
+    const presetModel = codexPreset.models?.find((entry) => entry.apiModelId === 'gpt-5.5')
+    expect(presetModel).toBeDefined()
+    resolveProviderAiSdkConfigMock.mockResolvedValueOnce({
+      config: { providerId: 'openai', providerSettings: {} },
+      credentialReceipt: { attribution: 'unknown' }
+    })
+    const provider = makeProvider({
+      id: OPENAI_CODEX_PROVIDER_ID,
+      presetProviderId: OPENAI_CODEX_PROVIDER_ID,
+      authType: 'oauth',
+      defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_RESPONSES,
+      endpointConfigs: codexPreset.endpointConfigs ?? undefined
+    })
+    // Simulate a stale stored row whose base efforts still include 'none'.
+    const model: Model = {
+      ...presetModel!,
+      reasoning: {
+        controls: [{ kind: 'effort', values: ['none', 'low', 'medium', 'high', 'xhigh'] }],
+        selectableEfforts: ['none', 'low', 'medium', 'high', 'xhigh']
+      }
+    }
+    const assistant = makeAssistant({
+      settings: { enableTemperature: true, temperature: 0.7, reasoning_effort: 'none' }
+    })
+
+    const built = await buildAgentParams({
+      request: { conversation: CONVERSATION },
+      signal: undefined,
+      provider,
+      model,
+      assistant
+    })
+
+    expect(built.options.temperature).toBeUndefined()
+  })
+
+  it.each([
+    { reasoning: { effort: 'medium' }, expectedTemperature: undefined },
+    { reasoning: { max_tokens: 1024 }, expectedTemperature: undefined },
+    { reasoning: { enabled: true }, expectedTemperature: undefined },
+    { reasoning: { enabled: false }, expectedTemperature: 0.7 }
+  ])('handles OpenRouter reasoning override $reasoning', async ({ reasoning, expectedTemperature }) => {
+    resolveProviderAiSdkConfigMock.mockResolvedValueOnce({
+      config: { providerId: 'openrouter', providerSettings: {} },
+      credentialReceipt: { attribution: 'unknown' }
+    })
+    const provider = makeProvider({
+      id: 'openrouter',
+      presetProviderId: 'openrouter',
+      defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+      endpointConfigs: { [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: { adapterFamily: 'openrouter' } }
+    })
+    const model = makeModel({
+      id: 'openrouter::openai/gpt-5.5',
+      providerId: 'openrouter',
+      apiModelId: 'openai/gpt-5.5',
+      endpointTypes: [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS],
+      capabilities: [MODEL_CAPABILITY.REASONING],
+      reasoning: {
+        controls: [{ kind: 'effort', values: ['none', 'low', 'medium', 'high'] }],
+        selectableEfforts: ['none', 'low', 'medium', 'high']
+      }
+    })
+
+    const built = await buildAgentParams({
+      request: {
+        conversation: CONVERSATION,
+        callOverrides: {
+          temperature: 0.7,
+          providerOptions: { openrouter: { reasoning } }
+        }
+      },
+      signal: undefined,
+      provider,
+      model
+    })
+
+    expect(built.options.temperature).toBe(expectedTemperature)
+  })
+
+  it('prefers OpenRouter nested reasoning over unrecognized reasoning_effort none', async () => {
+    resolveProviderAiSdkConfigMock.mockResolvedValueOnce({
+      config: { providerId: 'openrouter', providerSettings: {} },
+      credentialReceipt: { attribution: 'unknown' }
+    })
+    const provider = makeProvider({
+      id: 'openrouter',
+      presetProviderId: 'openrouter',
+      defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+      endpointConfigs: { [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: { adapterFamily: 'openrouter' } }
+    })
+    const model = makeModel({
+      id: 'openrouter::openai/gpt-5.5',
+      providerId: 'openrouter',
+      apiModelId: 'openai/gpt-5.5',
+      endpointTypes: [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS],
+      capabilities: [MODEL_CAPABILITY.REASONING],
+      reasoning: {
+        controls: [{ kind: 'effort', values: ['none', 'low', 'medium', 'high'] }],
+        selectableEfforts: ['none', 'low', 'medium', 'high']
+      },
+      customParameters: [{ name: 'reasoning_effort', type: 'string', value: 'none' }]
+    })
+    const assistant = makeAssistant({
+      settings: { enableTemperature: true, temperature: 0.7, reasoning_effort: 'medium' }
+    })
+
+    const built = await buildAgentParams({
+      request: { conversation: CONVERSATION },
+      signal: undefined,
+      provider,
+      model,
+      assistant
+    })
+
+    expect(built.options.providerOptions?.openrouter?.reasoning).toEqual({ effort: 'medium' })
+    expect(built.options.temperature).toBeUndefined()
+  })
+
+  it('lets callOverrides Anthropic thinking enabled beat customParameters thinking disabled', async () => {
+    resolveProviderAiSdkConfigMock.mockResolvedValueOnce({
+      config: { providerId: 'anthropic', providerSettings: {} },
+      credentialReceipt: { attribution: 'unknown' }
+    })
+    const provider = makeProvider({
+      id: 'anthropic',
+      presetProviderId: 'anthropic',
+      defaultChatEndpoint: ENDPOINT_TYPE.ANTHROPIC_MESSAGES,
+      endpointConfigs: { [ENDPOINT_TYPE.ANTHROPIC_MESSAGES]: { adapterFamily: 'anthropic' } }
+    })
+    const model = makeModel({
+      id: 'anthropic::claude-sonnet-4-5-20250101',
+      providerId: 'anthropic',
+      apiModelId: 'claude-sonnet-4-5-20250101',
+      endpointTypes: [ENDPOINT_TYPE.ANTHROPIC_MESSAGES],
+      capabilities: [MODEL_CAPABILITY.REASONING],
+      customParameters: [{ name: 'thinking', type: 'json', value: '{"type":"disabled"}' }]
+    })
+    const assistant = makeAssistant({
+      settings: { enableTemperature: true, temperature: 0.7, reasoning_effort: 'default' }
+    })
+
+    const built = await buildAgentParams({
+      request: {
+        conversation: CONVERSATION,
+        callOverrides: {
+          providerOptions: { anthropic: { thinking: { type: 'enabled', budgetTokens: 2048 } } }
+        }
+      },
+      signal: undefined,
+      provider,
+      model,
+      assistant
+    })
+
+    expect(built.options.temperature).toBeUndefined()
+  })
+
+  it('preserves Claude temperature when callOverrides disables thinking on a high-effort assistant', async () => {
+    resolveProviderAiSdkConfigMock.mockResolvedValueOnce({
+      config: { providerId: 'anthropic', providerSettings: {} },
+      credentialReceipt: { attribution: 'unknown' }
+    })
+    const provider = makeProvider({
+      id: 'anthropic',
+      presetProviderId: 'anthropic',
+      defaultChatEndpoint: ENDPOINT_TYPE.ANTHROPIC_MESSAGES,
+      endpointConfigs: { [ENDPOINT_TYPE.ANTHROPIC_MESSAGES]: { adapterFamily: 'anthropic' } }
+    })
+    const model = makeModel({
+      id: 'anthropic::claude-sonnet-4-5-20250101',
+      providerId: 'anthropic',
+      apiModelId: 'claude-sonnet-4-5-20250101',
+      endpointTypes: [ENDPOINT_TYPE.ANTHROPIC_MESSAGES],
+      capabilities: [MODEL_CAPABILITY.REASONING],
+      reasoning: {
+        controls: [{ kind: 'budget', min: 1024, max: 16000 }],
+        selectableEfforts: ['none', 'low', 'medium', 'high'],
+        thinkingTokenLimits: { min: 1024, max: 16000 }
+      }
+    })
+    const assistant = makeAssistant({
+      settings: { enableTemperature: true, temperature: 0.7, reasoning_effort: 'high' }
+    })
+
+    const built = await buildAgentParams({
+      request: {
+        conversation: CONVERSATION,
+        callOverrides: {
+          providerOptions: { anthropic: { thinking: { type: 'disabled' } } }
+        }
+      },
+      signal: undefined,
+      provider,
+      model,
+      assistant
+    })
+
+    expect(built.options.temperature).toBe(0.7)
   })
 })

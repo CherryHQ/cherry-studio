@@ -259,10 +259,13 @@ Declared temperature/topP ranges clamp finite numeric values after all overrides
 including the `top_p` body alias. Unsupported penalty fields are removed in both
 camelCase and snake_case; Gemini 3/4 omit penalties even without registry metadata.
 The filter does not mutate its inputs or traverse arbitrary nested custom data.
-Assistant enable flags, reasoning-aware limits, and mutual-exclusion rules stay
-in `getTemperature` / `getTopP`; this final step enforces sampling omission
-regardless of which input supplied the value. Undeclared support retains the
-existing default behavior.
+Assistant enable flags, Claude reasoning-aware `temperature` omission and `topP`
+clamping, and mutual-exclusion rules stay in `getTemperature` / `getTopP`; this
+final step enforces sampling omission—including omitting `temperature` and
+`topP` for OpenAI reasoning models (bare, namespaced, or route-suffixed) that
+never accept sampling, have active post-override reasoning, or omit reasoning
+with an active catalog `defaultEffort`—regardless of which input supplied the
+value. Undeclared support retains the existing default behavior.
 
 Chat Completions sends one output-token field. An explicitly supplied
 `max_completion_tokens` takes precedence over `max_tokens`, including when a

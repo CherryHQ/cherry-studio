@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write .agents/notes/implemented/bug-fix/2026-12-26-openai-reasoning-sampling-params.md
+2026-12-26-openai-reasoning-sampling-params.md: 7d5527f0b2e23a1cf8701bf06c2b0ba1d6ef0949
+2026-12-26-openai-reasoning-sampling-params.zh.md: 76a58be9c6836d8718d38218482ce992fedddf3f

@@ -96,7 +96,11 @@ import {
   resolveServiceTierWireValue
 } from '../../../utils/options'
 import { getCustomParameters } from '../../../utils/reasoning'
-import { normalizeRequestedSelection, resolveReasoningInvocation } from '../../../utils/reasoningSerializers'
+import {
+  normalizeRequestedSelection,
+  resolveReasoningInvocation,
+  type ResolvedReasoningKind
+} from '../../../utils/reasoningSerializers'
 import { createToolCallLimitStopCondition } from '../loop/toolLoopTermination'
 import type { AgentLoopHooks, AgentOptions } from '../loop/types'
 import { observeChatBodyPlugin } from '../retry/chatBodyRetry'
@@ -443,6 +447,7 @@ export async function buildAgentParams(input: BuildAgentParamsInput): Promise<Bu
           })
   const options = buildAgentOptions(
     scope,
+    invocationModel,
     contributions,
     customParameters,
     requestedMaxOutputTokens,
@@ -802,6 +807,7 @@ function resolveHasAnyKnowledgeBase(): boolean {
  */
 function buildAgentOptions(
   scope: RequestScope,
+  invocationModel: Model,
   contributions: FeatureContributions,
   customParameters: ReturnType<typeof extractAiSdkStandardParams>,
   requestedMaxOutputTokens: number | undefined,
@@ -824,11 +830,12 @@ function buildAgentOptions(
   // One path for both callers, so protocol/model defaults (store, safetySettings, num_ctx…)
   // can't diverge. Assistant-less callers (translate, prompt streams) carry no capabilities;
   // they opt into reasoning by setting `request.reasoningEffort` explicitly.
+  const enableReasoning = capabilities ? capabilities.enableReasoning : request.reasoningEffort !== undefined
   let providerOptions = buildCapabilityProviderOptions(
     model,
     provider,
     {
-      enableReasoning: capabilities ? capabilities.enableReasoning : request.reasoningEffort !== undefined,
+      enableReasoning,
       enableGenerateImage: capabilities?.enableGenerateImage ?? false,
       enableWebSearch: capabilities ? scope.webToolRoutes?.webSearch === 'server' : false
     },
@@ -840,16 +847,6 @@ function buildAgentOptions(
       reasoning
     }
   )
-  const {
-    temperature = assistant && getTemperature(assistant.settings, model, reasoning),
-    topP = assistant && getTopP(assistant.settings, model, reasoning),
-    ...customRest
-  } = customParameters.standardParams
-  let standardParams: Partial<Record<string, unknown>> = {
-    ...customRest,
-    ...(temperature !== undefined && { temperature }),
-    ...(topP !== undefined && { topP })
-  }
   let bodyParams: Record<string, unknown> = {}
   let { providerParams } = customParameters
   if (Object.keys(providerParams).length > 0) {
@@ -915,9 +912,29 @@ function buildAgentOptions(
 
   // Highest-precedence per-request overrides (assistant-less callers, e.g. the API gateway).
   const callOverrides = request.callOverrides
-  const overridden = applyCallOverrides({ standardParams, providerOptions }, callOverrides, model)
-  standardParams = overridden.standardParams
-  let effectiveProviderOptions = overridden.providerOptions
+  let effectiveProviderOptions = mergeCallOverrideProviderOptions(providerOptions, callOverrides?.providerOptions)
+  const effectiveReasoning = {
+    kind: resolveEffectiveReasoningKind(
+      effectiveProviderOptions,
+      bodyParams,
+      sdkConfig.providerOptionsKey,
+      enableReasoning ? reasoning.kind : 'omit'
+    )
+  }
+  const {
+    temperature = assistant && getTemperature(assistant.settings, invocationModel, effectiveReasoning),
+    topP = assistant && getTopP(assistant.settings, invocationModel, effectiveReasoning),
+    ...customRest
+  } = customParameters.standardParams
+  let standardParams: Partial<Record<string, unknown>> = applyCallOverrideStandardParams(
+    {
+      ...customRest,
+      ...(temperature !== undefined && { temperature }),
+      ...(topP !== undefined && { topP })
+    },
+    callOverrides,
+    model
+  )
   if (
     request.fastMode === true &&
     isSupportFastMode(provider, model) &&
@@ -949,8 +966,9 @@ function buildAgentOptions(
 
   const sanitized = stripUnsupportedModelParams(
     { standardParams, providerOptions: effectiveProviderOptions, bodyParams },
-    model,
-    provider
+    invocationModel,
+    provider,
+    effectiveReasoning
   )
   const chatCompletions = endpointType === ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS
   // The SDK adapter owns stream_options so raw parameters cannot restore it after repair.
@@ -1027,6 +1045,108 @@ function buildAgentOptions(
   }
 }
 
+function parseReasoningEffortKind(value: unknown): ResolvedReasoningKind | undefined {
+  if (typeof value !== 'string') return undefined
+  const normalized = value.trim().toLowerCase()
+  if (!normalized) return undefined
+  if (normalized === 'none' || normalized === 'disabled') return 'off'
+  if (normalized === 'auto' || normalized === 'adaptive') return 'auto'
+  return 'effort'
+}
+
+const SCHEMA_FILTERED_PROVIDER_OPTIONS_KEYS: ReadonlySet<string> = new Set([
+  'openai',
+  'anthropic',
+  'google',
+  'vertex',
+  'xai',
+  'bedrock'
+])
+
+function readNestedReasoningKind(record: Record<string, unknown>): ResolvedReasoningKind | undefined {
+  const reasoning = record.reasoning
+  if (!isPlainObject(reasoning)) return undefined
+
+  const nestedEffort = parseReasoningEffortKind(reasoning.effort)
+  if (nestedEffort !== undefined) return nestedEffort
+  if (typeof reasoning.max_tokens === 'number' && Number.isFinite(reasoning.max_tokens)) {
+    return reasoning.max_tokens > 0 ? 'budget' : 'off'
+  }
+  if (typeof reasoning.enabled === 'boolean') {
+    return reasoning.enabled ? 'auto' : 'off'
+  }
+  return undefined
+}
+
+function readReasoningKindFromRecord(
+  record: Record<string, unknown> | undefined,
+  preferNestedReasoning = false
+): ResolvedReasoningKind | undefined {
+  if (!record) return undefined
+
+  if (preferNestedReasoning) {
+    const nestedFirst = readNestedReasoningKind(record)
+    if (nestedFirst !== undefined) return nestedFirst
+  }
+
+  const directEffort =
+    parseReasoningEffortKind(record.reasoningEffort) ?? parseReasoningEffortKind(record.reasoning_effort)
+  if (directEffort !== undefined) return directEffort
+
+  if (!preferNestedReasoning) {
+    const nested = readNestedReasoningKind(record)
+    if (nested !== undefined) return nested
+  }
+
+  const thinking = record.thinking
+  if (isPlainObject(thinking)) {
+    if (thinking.type === 'disabled') return 'off'
+    if (thinking.type === 'adaptive') return 'auto'
+    if (thinking.type === 'enabled') {
+      return typeof thinking.budgetTokens === 'number' || typeof thinking.budget_tokens === 'number'
+        ? 'budget'
+        : 'effort'
+    }
+  }
+
+  return undefined
+}
+
+function resolveEffectiveReasoningKind(
+  providerOptions: ProviderOptions,
+  bodyParams: Record<string, unknown>,
+  providerOptionsKey: string,
+  fallbackKind: ResolvedReasoningKind
+): ResolvedReasoningKind {
+  const preferNestedReasoning = providerOptionsKey === 'openrouter'
+  // SDK-serialized providerOptions override bodyParams in createCustomParamsFetch; inspect them first.
+  const primaryNamespace = providerOptions[providerOptionsKey]
+  const fromPrimary = isPlainObject(primaryNamespace)
+    ? readReasoningKindFromRecord(primaryNamespace, preferNestedReasoning)
+    : undefined
+  if (fromPrimary !== undefined) return fromPrimary
+
+  // Schema-filtering native SDKs drop unknown providerOptions.extra_body keys; only spreading adapters forward them.
+  if (!SCHEMA_FILTERED_PROVIDER_OPTIONS_KEYS.has(providerOptionsKey)) {
+    const extraBody = isPlainObject(primaryNamespace) ? primaryNamespace.extra_body : undefined
+    if (isPlainObject(extraBody) && !Array.isArray(extraBody)) {
+      const fromExtraBody = readReasoningKindFromRecord(extraBody, preferNestedReasoning)
+      if (fromExtraBody !== undefined) return fromExtraBody
+    }
+  }
+
+  const fromBody = readReasoningKindFromRecord(bodyParams, preferNestedReasoning)
+  if (fromBody !== undefined) return fromBody
+
+  const bodyExtraBody = bodyParams.extra_body
+  if (isPlainObject(bodyExtraBody) && !Array.isArray(bodyExtraBody)) {
+    const fromBodyExtraBody = readReasoningKindFromRecord(bodyExtraBody, preferNestedReasoning)
+    if (fromBodyExtraBody !== undefined) return fromBodyExtraBody
+  }
+
+  return fallbackKind
+}
+
 /**
  * `@ai-sdk/anthropic` defaults `budget_tokens` to 1024 when `thinking.type === 'enabled'`
  * omits `budgetTokens` and adds it onto `maxOutputTokens` (`max_tokens = maxOutputTokens + 1024`).
@@ -1051,6 +1171,37 @@ function resolveEffectiveThinkingBudget(
   return endpointType === ENDPOINT_TYPE.ANTHROPIC_MESSAGES ? ANTHROPIC_DEFAULT_THINKING_BUDGET_TOKENS : undefined
 }
 
+function mergeCallOverrideProviderOptions(
+  base: ProviderOptions,
+  override: ProviderOptions | undefined
+): ProviderOptions {
+  if (!override) return base
+  const merged: ProviderOptions = { ...base }
+  for (const [pid, opts] of Object.entries(override)) {
+    merged[pid] = { ...merged[pid], ...opts }
+  }
+  return merged
+}
+
+function applyCallOverrideStandardParams(
+  baseStandardParams: Partial<Record<string, unknown>>,
+  callOverrides: CallOverrides | undefined,
+  model: Model
+): Partial<Record<string, unknown>> {
+  if (!callOverrides) return baseStandardParams
+
+  const sampling: Partial<Record<string, unknown>> = {}
+  if (callOverrides.temperature !== undefined) sampling.temperature = callOverrides.temperature
+  if (callOverrides.maxOutputTokens !== undefined) sampling.maxOutputTokens = callOverrides.maxOutputTokens
+  if (callOverrides.topP !== undefined) sampling.topP = callOverrides.topP
+  if (callOverrides.topK !== undefined) sampling.topK = callOverrides.topK
+  if (callOverrides.stopSequences !== undefined) sampling.stopSequences = callOverrides.stopSequences
+  if (callOverrides.presencePenalty !== undefined) sampling.presencePenalty = callOverrides.presencePenalty
+  if (callOverrides.frequencyPenalty !== undefined) sampling.frequencyPenalty = callOverrides.frequencyPenalty
+  if (callOverrides.seed !== undefined) sampling.seed = callOverrides.seed
+  return { ...baseStandardParams, ...filterStandardParams(sampling, model) }
+}
+
 /**
  * Merge per-request `callOverrides` (highest precedence) onto base sampling params +
  * providerOptions. Sampling passes through `filterStandardParams` for model-capability
@@ -1063,27 +1214,10 @@ export function applyCallOverrides(
   model: Model
 ): { standardParams: Partial<Record<string, unknown>>; providerOptions: ProviderOptions } {
   if (!callOverrides) return base
-
-  const sampling: Partial<Record<string, unknown>> = {}
-  if (callOverrides.temperature !== undefined) sampling.temperature = callOverrides.temperature
-  if (callOverrides.maxOutputTokens !== undefined) sampling.maxOutputTokens = callOverrides.maxOutputTokens
-  if (callOverrides.topP !== undefined) sampling.topP = callOverrides.topP
-  if (callOverrides.topK !== undefined) sampling.topK = callOverrides.topK
-  if (callOverrides.stopSequences !== undefined) sampling.stopSequences = callOverrides.stopSequences
-  if (callOverrides.presencePenalty !== undefined) sampling.presencePenalty = callOverrides.presencePenalty
-  if (callOverrides.frequencyPenalty !== undefined) sampling.frequencyPenalty = callOverrides.frequencyPenalty
-  if (callOverrides.seed !== undefined) sampling.seed = callOverrides.seed
-  const standardParams = { ...base.standardParams, ...filterStandardParams(sampling, model) }
-
-  let providerOptions = base.providerOptions
-  if (callOverrides.providerOptions) {
-    const merged: ProviderOptions = { ...providerOptions }
-    for (const [pid, opts] of Object.entries(callOverrides.providerOptions)) {
-      merged[pid] = { ...merged[pid], ...opts }
-    }
-    providerOptions = merged
+  return {
+    standardParams: applyCallOverrideStandardParams(base.standardParams, callOverrides, model),
+    providerOptions: mergeCallOverrideProviderOptions(base.providerOptions, callOverrides.providerOptions)
   }
-  return { standardParams, providerOptions }
 }
 
 /** Mirrors the AI SDK / `ToolLoopAgent` default step cap (`stepCountIs(20)`). Used as the fallback
