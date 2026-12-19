@@ -1620,7 +1620,7 @@
   "code.working_directory": "作業フォルダー",
   "code_block.collapse": "折りたたむ",
   "code_block.copy.failed": "コピーに失敗しました",
-  "code_block.copy.source": "コピー源コード",
+  "code_block.copy.source": "ソースコードをコピー",
   "code_block.copy.success": "コピーしました",
   "code_block.download.label": "ダウンロード",
   "code_block.download.png": "PNGとしてダウンロード",
