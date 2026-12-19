@@ -271,6 +271,24 @@ describe('toolGroupDigest', () => {
       expect(formatToolGroupDigest(digest, t)).toEqual({ summary: 'Updated plan', errorLabel: undefined })
     })
 
+    it.each([
+      { name: 'batch', buildDigest: digestToolItems },
+      {
+        name: 'merged',
+        buildDigest: (items: ToolRenderItem[]) => items.map(digestToolItem).reduce(mergeToolGroupDigest)
+      }
+    ])('omits execution claims for denied writes and commands in a $name digest', ({ buildDigest }) => {
+      const items = [
+        makeToolItem('w1', { canonicalTool: { kind: 'write', filePath: 'qa-target.txt' }, phase: 'denied' }),
+        makeToolItem('w2', { name: 'Write', arguments: { file_path: 'legacy-target.txt' }, phase: 'denied' }),
+        ...['printf first', 'printf second', 'printf third'].map((command, index) =>
+          makeToolItem(`s${index}`, { canonicalTool: { kind: 'shell', command }, phase: 'denied' })
+        )
+      ]
+
+      expect(formatToolGroupDigest(buildDigest(items), t)).toEqual({ summary: undefined, errorLabel: undefined })
+    })
+
     it('orders segments by semantic impact and keeps errors visible', () => {
       const digest = digestToolItems([
         makeToolItem('r1', { canonicalTool: { kind: 'read', filePath: 'a.ts' } }),

@@ -13,7 +13,7 @@ import {
 } from '@shared/ai/builtinTools'
 import type { CherryMessagePart } from '@shared/data/types/message'
 
-import { isToolCallError, type ToolCallView } from '../tools/model/toolCallView'
+import { isToolCallDenied, isToolCallError, type ToolCallView } from '../tools/model/toolCallView'
 import { AgentToolsType } from '../tools/shared/agentToolTypes'
 import { toolPhaseToStatus, type ToolStatus } from '../tools/shared/GenericTools'
 import type { ToolRenderItem } from '../tools/toolResponse'
@@ -363,6 +363,7 @@ function appendItemToDigestBuilder(builder: DigestBuilder, item: ToolRenderItem)
       }
       break
     case 'edit':
+      if (isToolCallDenied(view)) break
       if (paths.length === 0) {
         builder.editAnonCount += 1
       } else {
@@ -373,7 +374,7 @@ function appendItemToDigestBuilder(builder: DigestBuilder, item: ToolRenderItem)
       builder.searchCount += 1
       break
     case 'shell':
-      builder.shellCount += 1
+      if (!isToolCallDenied(view)) builder.shellCount += 1
       break
     case 'web':
       builder.webCount += 1
@@ -428,6 +429,8 @@ export function digestToolItem(item: ToolRenderItem): ToolGroupDigest {
   const isWaiting = effectiveStatus === 'waiting'
   const isRunning = effectiveStatus === 'invoking' || effectiveStatus === 'streaming'
   const isVisible = bucket !== 'silent'
+  const isDenied = isToolCallDenied(view)
+  const isCountedEdit = bucket === 'edit' && !isDenied
 
   return {
     total: 1,
@@ -436,10 +439,10 @@ export function digestToolItem(item: ToolRenderItem): ToolGroupDigest {
     cancelledCount: isCancelled ? 1 : 0,
     readPaths: bucket === 'read' ? paths : EMPTY_PATHS,
     readAnonCount: bucket === 'read' && paths.length === 0 ? 1 : 0,
-    editedPaths: bucket === 'edit' ? paths : EMPTY_PATHS,
-    editAnonCount: bucket === 'edit' && paths.length === 0 ? 1 : 0,
+    editedPaths: isCountedEdit ? paths : EMPTY_PATHS,
+    editAnonCount: isCountedEdit && paths.length === 0 ? 1 : 0,
     searchCount: bucket === 'search' ? 1 : 0,
-    shellCount: bucket === 'shell' ? 1 : 0,
+    shellCount: bucket === 'shell' && !isDenied ? 1 : 0,
     webCount: bucket === 'web' ? 1 : 0,
     subagentCount: bucket === 'subagent' ? 1 : 0,
     extensionCount: bucket === 'extension' ? 1 : 0,
