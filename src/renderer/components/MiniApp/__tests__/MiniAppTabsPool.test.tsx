@@ -10,7 +10,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { useSidebarActivationGateway } from '@renderer/components/app/sidebarShortcuts'
 import { TabsProvider } from '@renderer/components/layout/TabsProvider'
 import { cacheService } from '@renderer/data/CacheService'
-import { createMiniApp } from '@renderer/hooks/__tests__/fixtures/miniApp'
+import { createMiniApp, createPresetMiniApp } from '@renderer/hooks/__tests__/fixtures/miniApp'
 import { useTabs } from '@renderer/hooks/tab'
 import { useMiniAppPopup } from '@renderer/hooks/useMiniAppPopup'
 import { useMiniAppRuntime } from '@renderer/hooks/useMiniAppRuntime'
@@ -153,6 +153,74 @@ const mount = () =>
   )
 
 describe('MiniApp guest ownership', () => {
+  it.each([
+    ['Global', 'kling', 'https://kling.ai/app/'],
+    ['CN', 'kling', 'https://app.klingai.com/'],
+    ['Global', null, 'https://app.klingai.com/']
+  ] as const)('opens the %s guest for preset %s at %s', async (region, presetMiniAppId, url) => {
+    MockUsePreferenceUtils.setPreferenceValue('feature.mini_app.region', region)
+    MockUseDataApiUtils.mockQueryData('/mini-apps', [{ ...createPresetMiniApp('kling'), appId: 'a', presetMiniAppId }])
+    const user = userEvent.setup()
+    mount()
+    await user.click(screen.getByText('Open A'))
+
+    expect(getGuest('a')).toHaveAttribute('src', url)
+  })
+
+  it.each([
+    ['Global', 'CN', 'https://kling.ai/app/work/123', 'https://app.klingai.com/', false],
+    ['Global', 'CN', 'https://kling.ai/app/work/123', 'https://app.klingai.com/', true],
+    ['CN', 'Global', 'https://klingai.com/app/work/123', 'https://kling.ai/app/', false],
+    ['CN', 'Global', 'https://klingai.com/app/work/123', 'https://kling.ai/app/', true]
+  ] as const)(
+    'retains a navigated Kling guest from %s to %s at %s (reopen: %s, hidden: %s)',
+    async (from, to, navigatedUrl, reopenedUrl, hidden) => {
+      MockUsePreferenceUtils.setPreferenceValue('feature.mini_app.region', from)
+      MockUseDataApiUtils.mockQueryData('/mini-apps', [{ ...createPresetMiniApp('kling'), appId: 'a' }])
+      const user = userEvent.setup()
+      const view = mount()
+      await user.click(screen.getByText('Open A'))
+      const guest = getGuest('a')
+      guest.setAttribute('src', navigatedUrl)
+      if (hidden) await user.click(screen.getByText('Show home'))
+
+      MockUsePreferenceUtils.setPreferenceValue('feature.mini_app.region', to)
+      view.rerender(
+        <TabsProvider>
+          <Controls />
+        </TabsProvider>
+      )
+
+      expect(getGuest('a')).toBe(guest)
+      expect(guest).toHaveAttribute('src', navigatedUrl)
+      await user.click(screen.getByText('Show A'))
+      expect(guest).toHaveAttribute('src', navigatedUrl)
+      await user.click(screen.getByText('Close A'))
+      await user.click(screen.getByText('Open A'))
+      expect(getGuest('a')).not.toBe(guest)
+      expect(getGuest('a')).toHaveAttribute('src', reopenedUrl)
+    }
+  )
+
+  it('updates an open custom site when its configured URL changes', async () => {
+    const app = createMiniApp('a', { presetMiniAppId: null })
+    MockUseDataApiUtils.mockQueryData('/mini-apps', [app])
+    const user = userEvent.setup()
+    const view = mount()
+    await user.click(screen.getByText('Open A'))
+    const guest = getGuest('a')
+
+    MockUseDataApiUtils.mockQueryData('/mini-apps', [{ ...app, url: 'https://updated.example' }])
+    view.rerender(
+      <TabsProvider>
+        <Controls />
+      </TabsProvider>
+    )
+
+    expect(getGuest('a')).toBe(guest)
+    expect(guest).toHaveAttribute('src', 'https://updated.example')
+  })
+
   it.each([false, true])('restarts only the requested guest from its configured URL (ready: %s)', async (ready) => {
     const user = userEvent.setup()
     mount()
