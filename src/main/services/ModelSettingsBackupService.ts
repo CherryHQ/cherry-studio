@@ -98,6 +98,7 @@ function toExportedModel(row: UserModelRow): ExportedModel {
     supportsStreaming: row.supportsStreaming ?? undefined,
     parameterSupport: row.parameters ?? undefined,
     pricing: row.pricing ?? undefined,
+    customParameters: row.customParameters ?? undefined,
     isEnabled: row.isEnabled,
     isHidden: row.isHidden
   }

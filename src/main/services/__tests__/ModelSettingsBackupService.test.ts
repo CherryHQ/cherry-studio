@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os'
 import path from 'node:path'
 
 import { setupTestDatabase } from '@test-helpers/db'
+import { eq } from 'drizzle-orm'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { userModelTable } from '@data/db/schemas/userModel'
@@ -114,6 +115,23 @@ describe('ModelSettingsBackupService', () => {
     expect(exported.providers.map((provider) => provider.providerId)).toEqual(['relay'])
     expect(exported.models.map((model) => `${model.providerId}::${model.modelId}`)).toEqual(['relay::gpt'])
     expect(exported.providers[0].apiKeys).toEqual([{ id: 'key-1', key: 'sk-relay', isEnabled: true }])
+  })
+
+  it('round-trips per-model custom parameters through export and import', async () => {
+    seedRelay()
+    const customParameters = [{ name: 'temperature', type: 'number' as const, value: 0.2 }]
+    dbh.db.update(userModelTable).set({ customParameters }).where(eq(userModelTable.id, 'relay::gpt')).run()
+    const filePath = path.join(workDir, 'export.json')
+    dialogMock.showSaveDialog.mockResolvedValue({ canceled: false, filePath })
+    await modelSettingsBackupService.exportToFile()
+    const exported = JSON.parse(readFileSync(filePath, 'utf-8')) as ModelSettingsDocument
+    dbh.db.delete(userModelTable).run()
+    dbh.db.delete(userProviderTable).run()
+
+    modelSettingsBackupService.applyImport(exported, {})
+
+    const [model] = dbh.db.select().from(userModelTable).all()
+    expect(model.customParameters).toEqual(customParameters)
   })
 
   it('restores providers, API keys, and hidden model state into an empty database', async () => {
