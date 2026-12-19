@@ -1,9 +1,10 @@
-import type { AgentChange } from '@earendil-works/pi-durable'
+import type { AgentChange, Extension } from '@earendil-works/pi-durable'
 
 import { application } from '@application'
 import { isGenUiToolName } from '@cherrystudio/gen-ui-protocol'
 import { mcpServerService } from '@data/services/McpServerService'
 import { providerService } from '@data/services/ProviderService'
+import { loggerService } from '@logger'
 import { ensureAgentDataDirectory } from '@main/ai/agents/agentDataDirectory'
 import { resolveAgentCapabilities, resolveMountedMcpServers } from '@main/ai/agents/builtin/builtinAgentCapabilities'
 import { buildMcpToolWireId } from '@main/ai/mcp/mcpToolId'
@@ -35,10 +36,12 @@ import { loadPiSdk } from './piSdk'
 import { buildPiLoginPathPrefix, mergePiShellExecutionEnv } from './piShell'
 import { taskRunResultHooks } from './taskRunResultHooks'
 
+const logger = loggerService.withContext('DurableDesktop')
+
 export async function prepareDurableDesktop(
   input: AgentRuntimeConnectInput,
   emit: (event: AgentRuntimeEvent) => void,
-  root?: { contextId: string; namespace: string }
+  root?: { contextId: string; namespace: string; onExtensionUpdated?: (extension: Extension) => void }
 ) {
   const namespace = root?.namespace
   if (!isUniqueModelId(input.modelId)) throw new Error('Provider model required')
@@ -116,6 +119,8 @@ export async function prepareDurableDesktop(
     skillPaths: snapshot.additionalSkillPaths,
     mcpInstructions: snapshot.mcpInstructions
   })
+  const registry = native.createRegistry()
+  let installedMcp = false
   const mcp = await createDurableMcp(
     buildAgentMcpServers(
       session,
@@ -130,6 +135,24 @@ export async function prepareDurableDesktop(
       root?.contextId
     ),
     {
+      onToolsChanged: ({ extension, metadata }) => {
+        try {
+          disabled = resolvePiDisabledTools([...disabled], metadata)
+        } catch (error) {
+          // Keep all restrictions when a legacy marker loses its unique match.
+          logger.warn('Could not resolve refreshed MCP tool policy', { error })
+        }
+        if (!installedMcp) return
+        const next = native.defineExtension({
+          ...extension,
+          name: namespace ? `${namespace}/${extension.name}` : extension.name,
+          tools: (extension.tools ?? []).filter(
+            (tool) => !isPiToolDisabled(disabled, tool.name, metadata.get(tool.name))
+          )
+        })
+        registry.install(next)
+        root?.onExtensionUpdated?.(next)
+      },
       interactionContext: {
         sessionId: session.id,
         agentId: agent.id,
@@ -169,7 +192,6 @@ export async function prepareDurableDesktop(
         ? 'prompt'
         : 'auto'
     }
-    const registry = native.createRegistry()
     const coding = tools.createCodingTools({ images: await images.createNodePhotonImages() })
     const loginPath = getPathFromEnvironment(env)
     // The prefix appends the login PATH inside the command, past the sandbox's own PATH.
@@ -254,6 +276,7 @@ export async function prepareDurableDesktop(
         registry.install(native.defineExtension({ ...extension, name: `${namespace}/${extension.name}` }))
       }
     }
+    installedMcp = true
     const installed = registry.snapshot().installed()
     const rootDesktopName = namespace ? `${namespace}/${desktopExtensionName}` : desktopExtensionName
     const childDesktopName = namespace ? `${namespace}/${childDesktopExtensionName}` : childDesktopExtensionName

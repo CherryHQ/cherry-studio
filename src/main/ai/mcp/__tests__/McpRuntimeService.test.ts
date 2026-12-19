@@ -49,7 +49,7 @@ vi.mock('@application', async () => {
     McpCatalogService: mcpCatalogMock,
     WindowManager: { getWindow: interactionMocks.getWindow },
     IpcApiService: { send: interactionMocks.send, broadcastToType: interactionMocks.broadcastToType }
-  } as Record<string, unknown>)
+  })
 })
 
 vi.mock('../connections/ExternalMcpConnection', async (importOriginal) => {

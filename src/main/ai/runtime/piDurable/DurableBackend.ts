@@ -305,9 +305,13 @@ export class DurableBackend {
     if (this.stopping) throw new Error('Durable backend is closing')
     const previous = this.roots.get(context.id)
     if (previous?.input === input) return previous
+    let host: DurableRoot | undefined
     const desktop = await prepareDurableDesktop(input, (event) => this.roots.get(context.id)?.sink?.event(event), {
       contextId: context.id,
-      namespace: randomUUID()
+      namespace: randomUUID(),
+      onExtensionUpdated: (extension) => {
+        if (host && !this.stopping && this.roots.get(context.id) === host) this.registry.install(extension)
+      }
     })
     try {
       const bindModel = (model: Model, provider = providerService.getByProviderId(model.providerId)) => {
@@ -325,9 +329,9 @@ export class DurableBackend {
           input,
           provider,
           model,
-          (...args) => host.sink?.usage?.(...args),
+          (...args) => host?.sink?.usage?.(...args),
           this.models,
-          (...args) => host.sink?.retry?.(...args),
+          (...args) => host?.sink?.retry?.(...args),
           { nativeProviders: [name, ...aliases], transportFailures: this.transportFailures }
         )
       }
@@ -342,12 +346,12 @@ export class DurableBackend {
         rootModelKey: `${desktop.snapshot.model.providerId}/${formatGatewayModelId(desktop.snapshot.model.providerId, getRawModelId(desktop.snapshot.model))}`,
         approval: desktop.approval,
         bindModel,
-        emit: (event) => host.sink?.event(event),
-        observe: (event) => host.sink?.behavior(event),
+        emit: (event) => host?.sink?.event(event),
+        observe: (event) => host?.sink?.behavior(event),
         usageSessionId: (thread) => this.usageSessionId(thread),
         toolCallIdentity: (call) => this.toolCallIdentity(context.durableStoreId!, call)
       })
-      const host: DurableRoot = {
+      host = {
         context,
         input,
         desktop,
@@ -416,6 +420,10 @@ export class DurableBackend {
               this.preparedRoots.delete(id)
               this.retired.add(this.roots.get(id)!)
               this.roots.set(id, host)
+              // A prepared replacement may have refreshed while configure was awaiting the native handle.
+              for (const extension of host.desktop.registry.snapshot().installed()) {
+                if (this.registry.snapshot().extension(extension.name) !== extension) this.registry.install(extension)
+              }
             })
           }
         },
