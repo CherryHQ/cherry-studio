@@ -198,7 +198,10 @@ export async function providerLifecycle(app: RegressionApp, page: Page, testInfo
     await detailShell(page).getByRole('button', { name: 'Model Check', exact: true }).click()
     const check = page.getByRole('dialog', { name: 'Select the model to use for detection', exact: true })
     await expect(check).toBeVisible()
-    await expect(check.getByRole('combobox', { name: 'Select Model', exact: true })).toContainText(modelName)
+    // The model picker is the ui Combobox trigger: a button whose accessible name joins the
+    // "Select Model" label and the selected value, so key on the label prefix and read the value.
+    const checkModel = check.getByRole('button', { name: /^Select Model\b/ })
+    await expect(checkModel).toContainText(modelName)
     await Promise.all([
       check.getByRole('button', { name: 'Start', exact: true }).click(),
       answerNext((request) => request.fail(`${CHECK_FAILURE_MARKER}: the mock upstream rejected this probe`))
