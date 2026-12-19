@@ -781,6 +781,41 @@ export const REGRESSION_CASES = [
     tasks: ['chat-core', 'daily-1218', 'daily-20261218'],
     phase: 'chatCore',
     capabilities: []
+  },
+  {
+    id: 'MP-41',
+    title: 'HTML artifact preview renders a clickable page, opens externally and survives view switching',
+    tasks: ['chat-core', 'daily-1219', 'daily-20261219'],
+    phase: 'chatCore',
+    capabilities: []
+  },
+  {
+    id: 'MP-03',
+    title: 'Custom provider lifecycle: setup, model check, billing multiplier, image pricing, persistence and deletion',
+    tasks: ['settings', 'daily-1219', 'daily-20261219'],
+    phase: 'settings',
+    capabilities: []
+  },
+  {
+    id: 'MP-06',
+    title: 'Settings changes apply immediately, persist after restart, and every section opens',
+    tasks: ['settings', 'daily-1219', 'daily-20261219'],
+    phase: 'settings',
+    capabilities: []
+  },
+  {
+    id: 'MP-155',
+    title: 'Resolve on-disk file conflicts from the side preview and Notes',
+    tasks: ['agents', 'daily-1219', 'daily-20261219'],
+    phase: 'agentRuntimes',
+    capabilities: []
+  },
+  {
+    id: 'MP-167',
+    title: 'File pane Copy File puts the file itself on the system clipboard',
+    tasks: ['agents', 'daily-1219', 'daily-20261219'],
+    phase: 'agentRuntimes',
+    capabilities: []
   }
 ] as const
 

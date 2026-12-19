@@ -11,6 +11,7 @@ import {
 import { ensureCustomChatProvider, selectVisibleModel } from '../helpers/models'
 import { dismissOnboarding } from '../helpers/navigation'
 import { closeSettings } from '../helpers/settings'
+import { agentFileCopyToClipboard } from '../scenarios/agentFileCopyToClipboard'
 import { agentFilePreview } from '../scenarios/agentFilePreview'
 import { agentGlobalInstallApproval } from '../scenarios/agentGlobalInstallApproval'
 import { agentMemoryEditor } from '../scenarios/agentMemoryEditor'
@@ -30,6 +31,7 @@ import { agentRuntimeMessages } from '../scenarios/agentRuntimeMessages'
 import { agentSessionList } from '../scenarios/agentSessionList'
 import { agentStatusPanel } from '../scenarios/agentStatusPanel'
 import { agentTaskPlanProjection } from '../scenarios/agentTaskPlanProjection'
+import { fileEditConflictRecovery } from '../scenarios/fileEditConflictRecovery'
 import { scheduledTasks } from '../scenarios/scheduledTasks'
 import { workspaceLifecycle } from '../scenarios/workspaceLifecycle'
 
@@ -142,4 +144,14 @@ test(...caseDefinition('MP-170'), async ({ app, mainWindow: page }, testInfo) =>
   test.setTimeout(10 * 60_000)
   const { model, providerId } = await ensureAgentModel(app, page)
   await agentMemoryEditor(app, page, testInfo, { model, providerId })
+})
+
+test(...caseDefinition('MP-155'), async ({ app, mainWindow: page }, testInfo) => {
+  test.setTimeout(10 * 60_000)
+  await fileEditConflictRecovery(app, page, testInfo)
+})
+
+test(...caseDefinition('MP-167'), async ({ app, mainWindow: page }, testInfo) => {
+  test.setTimeout(5 * 60_000)
+  await agentFileCopyToClipboard(app, page, testInfo)
 })
