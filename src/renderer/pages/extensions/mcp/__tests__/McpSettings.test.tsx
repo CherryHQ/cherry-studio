@@ -387,6 +387,35 @@ describe('McpSettings', () => {
     )
   })
 
+  it.each(['connected', 'failed'])('finishes enabling after leaving during the update (%s)', async (outcome) => {
+    currentSearch = {}
+    currentServer = { id: 'server-a', name: 'Server A', type: 'stdio', command: 'server-a', isActive: false }
+    const update = Promise.withResolvers<McpServer>()
+    mocks.updateMcpServer.mockReturnValueOnce(update.promise)
+    mocks.request.mockImplementation(async (channel: string) => {
+      if (channel !== 'mcp.server.refresh_tools') return []
+      if (outcome === 'failed') throw new Error('ECONNREFUSED')
+      return { superseded: false }
+    })
+
+    const user = userEvent.setup()
+    const { unmount } = render(<McpSettings />)
+    await user.click(screen.getByRole('switch'))
+    expect(mocks.updateMcpServer).toHaveBeenCalledWith({ body: { isActive: true } })
+    unmount()
+    await act(async () => update.resolve({ ...currentServer, isActive: true }))
+
+    expect(mocks.request).toHaveBeenCalledWith('mcp.server.refresh_tools', { serverId: currentServer.id })
+    if (outcome === 'failed') {
+      expect(mocks.popupError).toHaveBeenCalledWith(expect.objectContaining({ title: 'settings.mcp.startError' }))
+    } else {
+      expect(mocks.popupError).not.toHaveBeenCalled()
+      for (const method of ['list_prompts', 'list_resources', 'list_resource_templates', 'get_version']) {
+        expect(mocks.request).not.toHaveBeenCalledWith('mcp.server.' + method, expect.anything())
+      }
+    }
+  })
+
   it.each(['superseded', 'saved', 'failed'])('handles pending enable when startup is %s', async (outcome) => {
     currentSearch = {}
     currentServer = { id: 'server-a', name: 'Server A', type: 'stdio', command: 'server-a', isActive: false }
