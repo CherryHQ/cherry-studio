@@ -4927,6 +4927,7 @@ describe('AiStreamManager', () => {
               turnId?: string
               activeExecutions: Array<{ executionId: string; anchorMessageId?: string }>
               lastCompletedAt?: number
+              abortRequested?: boolean
             } | null
         )
 
@@ -5368,6 +5369,47 @@ describe('AiStreamManager', () => {
       await vi.runAllTimersAsync()
 
       expect(statusSequence('t')).toEqual(['pending', 'aborted'])
+    })
+
+    it('marks abortRequested when Stop lands after a sibling failed, surviving the error fold', async () => {
+      // Failed-sibling-then-Stop through the real status calculation: model A errors while
+      // model B is still streaming, then the user presses Stop (`abort()` aborts only the
+      // streaming sibling). `computeTopicStatus` folds the mixed error/aborted set into
+      // `error`, so the broadcast `abortRequested` signal is the only thing separating this
+      // terminal from a genuine provider failure that a follow-up queue may drain on.
+      const stopTopic = 't-stop-after-error'
+      mgr.send({
+        topicId: stopTopic,
+        models: [
+          { modelId: 'p::a', request: req(stopTopic) },
+          { modelId: 'p::b', request: req(stopTopic) }
+        ],
+        listeners: [new FakeListener('l:stop-after-error')]
+      })
+      await mgr.onExecutionError(stopTopic, 'p::a', error('boom'))
+      mgr.abort(stopTopic, 'user-stop')
+      await mgr.onExecutionPaused(stopTopic, 'p::b')
+
+      const stopped = statusWritesFor(stopTopic).at(-1)
+      expect(stopped?.status).toBe('error')
+      expect(stopped?.abortRequested).toBe(true)
+
+      // Contrast: the same mixed error terminal with no Stop carries no cancellation signal.
+      const errorTopic = 't-error-no-stop'
+      mgr.send({
+        topicId: errorTopic,
+        models: [
+          { modelId: 'p::a', request: req(errorTopic) },
+          { modelId: 'p::b', request: req(errorTopic) }
+        ],
+        listeners: [new FakeListener('l:error-no-stop')]
+      })
+      await mgr.onExecutionError(errorTopic, 'p::a', error('boom'))
+      await mgr.onExecutionDone(errorTopic, 'p::b')
+
+      const pureError = statusWritesFor(errorTopic).at(-1)
+      expect(pureError?.status).toBe('error')
+      expect(pureError?.abortRequested).toBeUndefined()
     })
 
     it('records error when an execution errors before any chunk', async () => {
