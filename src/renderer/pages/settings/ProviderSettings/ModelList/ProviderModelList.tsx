@@ -69,6 +69,7 @@ const ProviderModelList: React.FC<ProviderModelListProps> = ({
           selectedFilter={modelList.header.selectedFilter}
           setSelectedFilter={modelList.header.setSelectedFilter}
           typeCounts={modelList.header.typeCounts}
+          succeededModelCount={modelList.header.succeededModelCount}
           failedModelCount={modelList.header.failedModelCount}
           groupsExpanded={groupExpansionCommand.expanded}
           onToggleGroupsExpanded={toggleGroupsExpanded}
