@@ -2530,6 +2530,42 @@ describe('AgentSessionService', () => {
       expect(agentSessionService.getById(sessionA.id).groupId).toBe(SESSION_GROUP_A)
     })
   })
+
+  it('persists explicit completion without bumping lastActivityAt, auto-reopens on activity, and skips completed placeholders', async () => {
+    const workspace = await createWorkspace('status-completion')
+    const session = await createSession('Task to complete', workspace.id)
+    const initialActivityAt = session.lastActivityAt
+    expect(session.completedAt).toBeNull()
+
+    const completed = agentSessionService.update(session.id, { completed: true })
+    expect(completed.completedAt).toBeTypeOf('string')
+    expect(completed.lastActivityAt).toBe(initialActivityAt)
+
+    const reopenedByUser = agentSessionService.update(session.id, { completed: false })
+    expect(reopenedByUser.completedAt).toBeNull()
+    expect(reopenedByUser.lastActivityAt).toBe(initialActivityAt)
+
+    agentSessionService.update(session.id, { completed: true })
+    const nextActivityMs = Date.parse(initialActivityAt) + 5_000
+    dbh.db.transaction((tx) => agentSessionService.advanceLastActivityAtTx(tx, session.id, nextActivityMs))
+    expect(agentSessionService.getById(session.id).completedAt).toBeNull()
+    expect(agentSessionService.getById(session.id).lastActivityAt).toBe(new Date(nextActivityMs).toISOString())
+
+    const emptyCompleted = agentSessionService.create({
+      agentId: 'agent-session-test',
+      name: '',
+      workspace: { type: 'user', workspaceId: workspace.id }
+    })
+    agentSessionService.update(emptyCompleted.id, { completed: true })
+
+    const reused = agentSessionService.reuseOrCreatePlaceholderWithImpact({
+      agentId: 'agent-session-test',
+      workspace: { type: 'user', workspaceId: workspace.id }
+    })
+    expect(reused.created).toBe(true)
+    expect(reused.session.id).not.toBe(emptyCompleted.id)
+    expect(agentSessionService.getById(emptyCompleted.id).completedAt).toBeTypeOf('string')
+  })
 })
 
 describe('task session ownership migration', () => {

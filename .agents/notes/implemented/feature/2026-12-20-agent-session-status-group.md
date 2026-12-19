@@ -1,0 +1,56 @@
+# Agent Note: Agent session status grouping (Needs you / Active / Done)
+
+Status: implemented
+
+English | [中文](2026-12-20-agent-session-status-group.zh.md)
+
+## Problem
+
+The Agent session sidebar could group conversations by time, project, or agent, but users running multiple sessions in parallel had no way to separate sessions waiting for their attention from active work and explicitly finished conversations. `Ready / Unread` already appears as an inline green dot at the end of a row, whereas `Done` requires an explicit user action that persists across restarts.
+
+## Decision
+
+Add a fourth `Group by` mode, `status`, organizing unpinned and ungrouped sessions into **Needs you**, **Active**, and **Done** with `Done` collapsed by default, backed by a nullable `completed_at` column on `agent_session`.
+
+1. **Persisted completion state (`completed_at`)**:
+   - Store `completedAt` (epoch ms, nullable) on `agent_session` via appended migration `0064_agent_session_completed_at.sql`. Historical sessions default to `NULL` (`Active`).
+   - Expose `completedAt` on `AgentSessionEntity` and accept boolean intent `completed` on `PATCH /agent-sessions/:sessionId` (`UpdateAgentSessionSchema`), letting the main process write `Date.now()` or `null` without bumping `lastActivityAt`.
+   - Clear `completedAt` atomically inside `AgentSessionService.advanceLastActivityAtTx` so new messages, published staged follow-ups, and scheduled-task runs automatically reopen completed sessions.
+   - Exclude completed empty placeholders from `reuseOrCreatePlaceholderWithImpact` so creating a new task does not silently reopen a session marked `Done`.
+2. **Three-state priority model**:
+   - `resolveAgentSessionStatusBucket(session, streamState)` resolves sessions in strict order:
+     1. Awaiting tool approval (`awaitingApprovalAnchors.length > 0` or `status === 'awaiting-approval'`) → **Needs you**.
+     2. Live stream (`pending` / `streaming`) → **Active** (never hides a running session inside **Done**).
+     3. Explicit completion (`completedAt != null`) → **Done** (takes precedence over historical `error` so users can dismiss failed sessions).
+     4. Terminal stream `error` → **Needs you**.
+     5. Everything else (including unread completion dots, aborted turns, and historical sessions) → **Active**.
+   - Extend `useAgentSessionStreamStatuses` with `isStreaming` and `isAwaitingApproval` (keeping `isPending` semantics as `isTurnActive` for existing callers), and subscribe in `Sessions.tsx` only while `displayMode === 'status'`.
+3. **Flat group order, default collapse, and drag rules**:
+   - Order: `Pinned` (if any) → custom groups (if any) → `Needs you` → `Active` → `Done`, hiding empty status groups.
+   - Store collapse state independently under `ui.agent.session.expansion.status` / `ui.window.agent.session.expansion.status`, defaulting to `[SESSION_STATUS_DONE_GROUP_ID]` so only **Done** starts collapsed.
+   - Disallow cross-status-group drags so completion remains an explicit menu action while keeping custom-group drags and manual within-group reordering.
+4. **Context-menu-only toggle and quiet row indicator**:
+   - Add `session.toggle-done` (`Mark as done` / `Mark as active`, disabled while `isBusy` or `isDeleting`) inside the session context menu only; do not add hover shortcut buttons or header buttons.
+   - Show a quiet `CheckCircle2` indicator (`status: 'completed'`) in `ConversationRowStatus` across all grouping modes when a session is marked `Done` and has no higher-priority live state.
+
+## Alternatives considered
+
+- **Adding a fourth `Ready / Unread` group**: rejected because unread completion is already communicated cleanly by the inline green dot and would make rows jump when clicked.
+- **Deriving `Done` automatically from `topic.stream.statuses`**: rejected because stream status is ephemeral in-memory state and cannot represent user-acknowledged completion across restarts.
+- **Inline hover / header quick-complete buttons**: rejected to keep row density and visual chrome minimal; the context menu action is sufficient.
+- **Allowing drag-and-drop between status groups**: rejected because changing completion state should stay explicit through the context menu.
+
+## Consequences
+
+- Existing sessions remain `Active` after upgrading (`completed_at IS NULL`).
+- Switching between `time`, `workdir`, `agent`, and `status` preserves each mode's independent expansion state.
+- `Sessions.tsx` incurs zero extra stream-status subscriptions outside `status` mode.
+- The quiet `completed` checkmark appears in every grouping mode whenever a session has `completedAt != null` and no higher-priority live state.
+
+## Verification
+
+- AC1 — `AgentSessionService.test.ts` verifies `completedAt` persistence via `completed: true / false`, unchanged `lastActivityAt`, automatic clearing on `advanceLastActivityAtTx`, and skipping completed placeholders in `reuseOrCreatePlaceholderWithImpact`.
+- AC2 — `sessionListHelpers.test.ts` verifies all five priority rules of `resolveAgentSessionStatusBucket`, flat group order (`Pinned` → custom → `Needs you` → `Active` → `Done`), and cross-status drag rejection.
+- AC3 — `useAgentSessionStreamStatuses.test.ts` verifies `isStreaming` and `isAwaitingApproval` for both terminal `'awaiting-approval'` and mid-stream `awaitingApprovalAnchors`.
+- AC4 — `sessionItemActions.test.tsx`, `SessionItem.test.tsx`, and `Sessions.test.tsx` verify context-menu toggle behavior, busy disabling, quiet row indicator precedence, `Status` grouping, default-collapsed `Done`, and persisted expansion state.
+- AC5 — Manual Electron check pending against a running dev instance (`Status` grouping toggle, restart persistence, and sending a new message to reopen a `Done` session).

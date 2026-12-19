@@ -46,6 +46,7 @@ import { dataApiService } from '@renderer/data/DataApiService'
 import { useDataChange, useInvalidateCache, useMutation, useQuery } from '@renderer/data/hooks/useDataApi'
 import { usePreference } from '@renderer/data/hooks/usePreference'
 import { useAgents } from '@renderer/hooks/agent/useAgent'
+import { useAgentSessionStreamStatuses } from '@renderer/hooks/agent/useAgentSessionStreamStatuses'
 import { useUpdateSession } from '@renderer/hooks/agent/useSession'
 import { useBoundTasks } from '@renderer/hooks/agent/useTaskRuns'
 import { useDeleteTask } from '@renderer/hooks/agent/useTasks'
@@ -194,6 +195,7 @@ function permanentAgentDeleteError(err: unknown, message: (key: string) => strin
 }
 
 const EMPTY_WORKSPACE_ROWS: AgentWorkspaceEntity[] = []
+const EMPTY_SESSION_IDS: string[] = []
 // Let the context menu close before mounting the heavier offscreen message list.
 const IMAGE_CAPTURE_START_DELAY_MS = 160
 const DEFAULT_SESSION_GROUP_VISIBLE_COUNT = 5
@@ -303,7 +305,7 @@ const Sessions = ({
 
   const displayMode: AgentSessionDisplayMode = isRightPanel
     ? 'time'
-    : sessionDisplayMode === 'workdir' || sessionDisplayMode === 'agent'
+    : sessionDisplayMode === 'workdir' || sessionDisplayMode === 'agent' || sessionDisplayMode === 'status'
       ? sessionDisplayMode
       : 'time'
   const effectiveShow = useMemo(
@@ -361,7 +363,7 @@ const Sessions = ({
 
   const defaultGroupVisibleCount = isRightPanel
     ? Number.POSITIVE_INFINITY
-    : displayMode === 'time'
+    : displayMode === 'time' || displayMode === 'status'
       ? LEFT_PANEL_TIME_SESSION_GROUP_VISIBLE_COUNT
       : DEFAULT_SESSION_GROUP_VISIBLE_COUNT
   const baseDragReady = isFullyLoaded && !isLoadingAll && !isLoadingMore && !isValidating && !isLoading
@@ -515,7 +517,10 @@ const Sessions = ({
   const isWorkdirMetadataRefreshing = displayMode === 'workdir' && isWorkspacesRefreshing
   const hasPinnedSessions = useMemo(() => sessionItems.some((session) => session.pinned === true), [sessionItems])
   const isDraggableMode =
-    displayMode !== 'time' || sessionSort.by === 'orderKey' || orderedSessionGroups.length > 0 || hasPinnedSessions
+    (displayMode !== 'time' && displayMode !== 'status') ||
+    sessionSort.by === 'orderKey' ||
+    orderedSessionGroups.length > 0 ||
+    hasPinnedSessions
   const dragReady = isDraggableMode && baseDragReady
   const modeDragReady =
     displayMode === 'workdir'
@@ -544,6 +549,12 @@ const Sessions = ({
     [agents]
   )
 
+  const statusSubscriptionSessionIds = useMemo(
+    () => (displayMode === 'status' ? sessionItems.map((session) => session.id) : EMPTY_SESSION_IDS),
+    [displayMode, sessionItems]
+  )
+  const streamStateBySessionId = useAgentSessionStreamStatuses(statusSubscriptionSessionIds)
+
   const sessionListViewOptions = useMemo<SessionListViewOptions>(
     () => ({
       agentById,
@@ -562,12 +573,18 @@ const Sessions = ({
         },
         workdir: {
           none: t('agent.session.group.no_workdir')
+        },
+        status: {
+          'needs-you': t('agent.session.group.status.needs_you'),
+          active: t('agent.session.group.status.active'),
+          done: t('agent.session.group.status.done')
         }
       },
       mode: displayMode,
       now: groupNow,
       sort: sessionSort,
       sortLocale,
+      streamStateBySessionId: displayMode === 'status' ? streamStateBySessionId : undefined,
       visibleAgentId: isRightPanel ? (agentIdFilter ?? null) : undefined,
       workspaces: workspaceRowsForDisplay
     }),
@@ -581,6 +598,7 @@ const Sessions = ({
       orderedSessionGroups,
       sessionSort,
       sortLocale,
+      streamStateBySessionId,
       t,
       workspaceRowsForDisplay
     ]
@@ -931,6 +949,13 @@ const Sessions = ({
       })
     },
     [deleteSessionGroup, t]
+  )
+
+  const handleToggleSessionDone = useCallback(
+    async (session: AgentSessionEntity, completed: boolean) => {
+      await updateSession({ id: session.id, completed }, { showSuccessToast: false })
+    },
+    [updateSession]
   )
 
   const handleMoveSessionToCustomGroup = useCallback(
@@ -2199,6 +2224,7 @@ const Sessions = ({
           onOpenRenameDialog={handleOpenRenameSessionDialog}
           onRetry={handleRetry}
           onSetPanePosition={canSetPanePosition ? setResolvedPanePosition : undefined}
+          onToggleDone={handleToggleSessionDone}
           onTogglePin={handleToggleSessionPin}
           onToggleSidebar={handleToggleSessionSidebar}
           panePosition={canSetPanePosition ? resolvedPanePosition : undefined}
