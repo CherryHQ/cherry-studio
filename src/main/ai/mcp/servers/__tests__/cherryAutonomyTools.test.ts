@@ -35,6 +35,7 @@ const mockDeleteChannel = vi.fn()
 const mockReconnectChannel = vi.fn()
 const mockReconnectChannelWithQr = vi.fn()
 const mockGetSession = vi.fn()
+const mockGetPurpose = vi.fn()
 const mockGetLatestActive = vi.fn()
 const mockReadConversation = vi.fn()
 const mockFindPersistedToolOutput = vi.fn()
@@ -73,6 +74,10 @@ vi.mock('@main/ai/messages/readConversation', () => ({
 }))
 vi.mock('@main/ai/messages/persistedToolOutput', () => ({
   findPersistedToolOutput: mockFindPersistedToolOutput
+}))
+
+vi.mock('@data/services/PersonalAssistantService', () => ({
+  personalAssistantService: { getPurpose: mockGetPurpose }
 }))
 
 vi.mock('@data/services/AgentSessionService', () => ({
@@ -206,6 +211,7 @@ describe('cherry-tools autonomy tools', () => {
     mockGetChannel.mockImplementation((channelId: string) => ({ id: channelId, agentId: 'agent_1' }))
     mockGetSession.mockReturnValue({ id: 'session_test', agentId: 'agent_test' })
     mockGetLatestActive.mockReturnValue(null)
+    mockGetPurpose.mockReturnValue('ordinary')
     mockGetAgent.mockReturnValue({ id: 'agent_test', name: 'Agent A', model: 'provider::model' })
     mockListAgents.mockReturnValue({ agents: [], total: 0 })
     mockListSessions.mockReturnValue({ items: [], nextCursor: undefined })
@@ -245,6 +251,15 @@ describe('cherry-tools autonomy tools', () => {
   })
 
   describe('session tools', () => {
+    it('keeps an interactive worker out of cross-session discovery', async () => {
+      mockGetPurpose.mockReturnValue('worker')
+
+      const result = await callTool(createServer(), {}, 'agent_list')
+
+      expect(result.isError).toBe(true)
+      expect(mockListAgents).not.toHaveBeenCalled()
+    })
+
     it('lists public Agent identity and runtime readiness without configuration', async () => {
       mockListAgents.mockReturnValue({
         agents: [

@@ -342,6 +342,10 @@ export function getSession(sessionId: string): AgentSessionEntity {
   return notFound(() => agentSessionService.getConversationById(sessionId))
 }
 
+export function assertUnmanagedSession(sessionId: string): void {
+  notFound(() => agentSessionService.assertUnmanagedSessions([sessionId]))
+}
+
 export type ProjectedPart = { part: AgentPart; text: string }
 
 export function wireToolName(name: string): string {
@@ -715,6 +719,7 @@ export async function listParts(
   cursor?: string,
   limit?: number
 ): Promise<{ items: AgentPart[]; nextCursor: string | null }> {
+  getSession(sessionId)
   const message = notFound(() => agentSessionMessageService.getSessionMessage(sessionId, messageId))
   if (revisionOf(message.updatedAt) !== messageRevision)
     throw new RemoteRpcError('REVISION_EXPIRED', 'Message revision expired')

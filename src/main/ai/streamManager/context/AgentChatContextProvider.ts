@@ -20,6 +20,8 @@ import {
 import { getAgentSessionHead } from '@data/services/agentSessionMessageTree'
 import { agentSessionService } from '@data/services/AgentSessionService'
 import { modelService } from '@data/services/ModelService'
+import { personalAssistantService } from '@data/services/PersonalAssistantService'
+import { assertSessionAccess } from '@main/ai/agentSession/paAccess'
 import type { NotifyChannel } from '@main/ai/runtime/agentMcpServers'
 import { reserveClaudeBranchTx } from '@main/ai/runtime/claudeCode'
 import { reserveDurableBranchTx } from '@main/ai/runtime/piDurable/durableContext'
@@ -126,7 +128,10 @@ export class AgentChatContextProvider implements ChatContextProvider {
     const sessionId = extractAgentSessionId(req.topicId)
     let session
     try {
-      session = agentSessionService.getById(sessionId)
+      if (req.agentDeliveryMessage && personalAssistantService.getPurpose(sessionId) !== 'ordinary') {
+        assertSessionAccess(sessionId, { kind: 'authorized-delivery', deliveryId: req.agentDeliveryMessage.id })
+      }
+      session = agentSessionService.getById(sessionId, { ordinaryOnly: !req.agentDeliveryMessage })
     } catch (error) {
       if (isDataApiError(error) && error.code === ErrorCode.NOT_FOUND) {
         throw new AgentSessionDeliveryRoutingError('TARGET_UNAVAILABLE', `Target Session is unavailable: ${sessionId}`)
