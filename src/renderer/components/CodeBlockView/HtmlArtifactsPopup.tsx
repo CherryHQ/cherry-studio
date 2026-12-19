@@ -352,10 +352,11 @@ const HtmlArtifactsPopup: React.FC<HtmlArtifactsPopupProps> = ({
             ? 'top-0! left-0! z-10000 h-screen w-screen max-w-none translate-x-0! translate-y-0! rounded-none border-0 shadow-none sm:max-w-none'
             : 'h-[80vh] w-[90vw] max-w-350 sm:max-w-350'
         )}>
-        <div className="grid h-full min-h-0 grid-rows-[45px_minmax(0,1fr)]">
+        <div className="@container grid h-full min-h-0 grid-rows-[auto_minmax(0,1fr)]">
           <header
             className={cn(
-              'relative flex items-center justify-between gap-4 border-b border-border bg-background px-2.5',
+              'grid grid-cols-[minmax(0,1fr)_auto_minmax(max-content,1fr)] grid-rows-[44px] items-center gap-x-4 border-b border-border bg-background px-2.5',
+              '@max-xl:grid-cols-[minmax(0,1fr)_auto] @max-xl:grid-rows-[44px_auto]',
               isFullscreen && '[-webkit-app-region:drag]'
             )}
             style={
@@ -370,7 +371,7 @@ const HtmlArtifactsPopup: React.FC<HtmlArtifactsPopupProps> = ({
               <DialogTitle className="max-w-[45vw] truncate text-sm font-bold text-foreground">{title}</DialogTitle>
             </div>
 
-            <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 [-webkit-app-region:no-drag]">
+            <div className="justify-self-center [-webkit-app-region:no-drag] @max-xl:col-span-2 @max-xl:row-start-2 @max-xl:mb-1.5">
               <SegmentedControl<ViewMode>
                 size="sm"
                 value={viewMode}
@@ -412,7 +413,7 @@ const HtmlArtifactsPopup: React.FC<HtmlArtifactsPopupProps> = ({
             </div>
 
             <div
-              className="flex flex-1 items-center justify-end gap-2 pr-1"
+              className="flex items-center justify-end gap-2 pr-1"
               onDoubleClick={(event) => event.stopPropagation()}>
               {effectiveCanCapturePreview && viewMode !== 'code' && (
                 <DropdownMenu open={captureOpen} onOpenChange={setCaptureOpen}>
