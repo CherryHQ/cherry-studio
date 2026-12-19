@@ -27,6 +27,11 @@ vi.mock('@renderer/components/LazyCodeEditor', () => ({
   LazyCodeEditor: mocks.CodeEditor
 }))
 
+vi.mock('@renderer/utils/image', () => ({
+  captureScrollableIframeAsDataUrl: vi.fn().mockResolvedValue(undefined),
+  captureScrollableIframeAsBlob: vi.fn().mockResolvedValue(undefined)
+}))
+
 vi.mock('@renderer/components/CodeViewer', () => ({
   default: mocks.CodeViewer
 }))
@@ -75,6 +80,30 @@ describe('HtmlArtifactsPopup', () => {
       expect(await navigator.clipboard.readText()).toBe(html)
     }
   })
+
+  it.each(['to_file', 'to_clipboard'])(
+    'keeps popup %s capture inside the restricted iframe policy',
+    async (destination) => {
+      const user = userEvent.setup()
+      render(
+        <HtmlArtifactsPopup open editable={false} title="HTML Artifacts" html="<h1>Hello</h1>" onClose={vi.fn()} />
+      )
+      await user.click(screen.getByRole('radio', { name: 'html_artifacts.preview' }))
+      await user.click(screen.getByRole('button', { name: 'html_artifacts.capture.label' }))
+      await user.click(
+        await screen.findByRole('menuitem', { name: new RegExp(`html_artifacts\\.capture\\.${destination}`) })
+      )
+      if (destination === 'to_file') {
+        expect(captureScrollableIframeAsDataUrl).toHaveBeenCalledWith(expect.anything(), {
+          restrictToLocalResources: true
+        })
+      } else {
+        expect(captureScrollableIframeAsBlob).toHaveBeenCalledWith(expect.anything(), expect.any(Function), {
+          restrictToLocalResources: true
+        })
+      }
+    }
+  )
 
   it('switches to read-only source', async () => {
     const user = userEvent.setup()
