@@ -488,7 +488,12 @@ const MessageGroup = ({
           data-message-id={anchor.id}
           messageId={anchor.id}
           onElementChange={registerHistoricalElement}>
-          <MessageItem message={anchor} messageParts={historicalParts} aiDisclaimer={aiDisclaimer} hideMenuBar />
+          <MessageItem
+            message={anchor}
+            messageParts={historicalParts}
+            isLatestAssistantMessage={isLatestAssistantGroup}
+            aiDisclaimer={aiDisclaimer}
+          />
         </MessageWrapper>
       </GroupContainer>
     )

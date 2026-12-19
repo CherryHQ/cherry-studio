@@ -410,10 +410,9 @@ describe('MessageGroup', () => {
     expect(screen.getByTestId('message-parts-content')).toHaveAttribute('data-tool-outputs', '["call","result"]')
     expect(screen.getByTestId('message-parts-content')).toHaveAttribute('data-part-text', 'Final answer')
     expect(screen.getByText('AI-generated content')).toBeVisible()
-    expect(screen.queryByText('menubar')).not.toBeInTheDocument()
+    expect(screen.getByText('menubar')).toBeVisible()
     expect(elements.get('call')).toBeInstanceOf(HTMLElement)
     expect(elements.get('result')).toBe(elements.get('call'))
-    expect(screen.queryByText('menu')).toBeNull()
     mocks.messageListSelection.mockReturnValue({ isMultiSelectMode: true, selectedMessageIds: [] })
     rerender(
       <MessageGroup
