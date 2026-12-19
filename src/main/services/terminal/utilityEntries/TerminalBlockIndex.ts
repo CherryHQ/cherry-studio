@@ -217,48 +217,58 @@ export class TerminalBlockIndex {
     if (!summary.prompt && !partial.includes('history')) partial.push('history')
     const mapping: Extract<TerminalBlockRead, { kind: 'content' }>['mapping'] = []
     const output = text
+    const lastRow = end.x > 0 ? end.y : end.y - 1
     let mapped = '',
-      mappingBytes = 0
+      mappingBytes = 0,
+      pendingSpaces = 0
     try {
       const cols = this.core.dimensions().cols
-      for (let y = start.y; y < end.y || (y === end.y && end.x > 0);) {
-        const rows = this.core.sourceRows(y, Math.min(128, end.y - y + 1))
+      scan: for (let y = start.y; y <= lastRow;) {
+        const rows = this.core.sourceRows(y, Math.min(128, lastRow - y + 1))
         if (!rows.length) break
         for (const row of rows) {
-          if (y > end.y) break
           const first = y === start.y ? start.x : 0
           const last = y === end.y ? end.x : cols
           const cells = row.cells.slice(first, last)
-          let line = ''
-          const lineMapping: typeof mapping = []
           for (let x = 0; x < cells.length; x++) {
             const cell = cells[x]
             if (cell.wide === 2 || cell.wide === 3) continue
             const value = cell.text || ' '
+            const offset = mapped.length + pendingSpaces
+            const spanEnd = offset + value.length
+            // Ghostty emits deferred blanks only when more content follows on the logical line.
+            if (value === ' ') pendingSpaces++
+            else {
+              if (spanEnd > output.length) {
+                mapping.length = 0
+                break scan
+              }
+              mapped += ' '.repeat(pendingSpaces) + value
+              pendingSpaces = 0
+            }
+            if (spanEnd > output.length) continue
             const span = {
-              start: mapped.length + line.length,
-              end: mapped.length + line.length + value.length,
+              start: offset,
+              end: spanEnd,
               from: { x: first + x, y },
               to: { x: Math.min(cols - 1, first + x + Number(cell.wide === 1 || cells[x + 1]?.wide === 2)), y }
             }
-            if (mappingBytes + size(span) < 8192) {
-              lineMapping.push(span)
-              mappingBytes += size(span)
+            const spanBytes = size(span)
+            if (mappingBytes + spanBytes < 8192) {
+              mapping.push(span)
+              mappingBytes += spanBytes
             }
-            line += value
           }
-          // Ghostty preserves spaces inside an unwrapped logical line.
-          if (!row.wrapsToNext) line = line.trimEnd()
-          for (const span of lineMapping) {
-            if (span.end <= mapped.length + line.length) mapping.push(span)
-            else mappingBytes -= size(span)
+          if (!row.wrapsToNext || y === lastRow) {
+            while (mapping.length && mapping[mapping.length - 1].end > mapped.length) {
+              mappingBytes -= size(mapping.pop())
+            }
+            pendingSpaces = 0
+            if (y < lastRow) mapped += '\n'
           }
-          mapped += line
-          if (!row.wrapsToNext && y < (end.x > 0 ? end.y : end.y - 1)) mapped += '\n'
           y++
-          if (mapped.length > output.length + cols) break
+          if (mapped.length > output.length) break scan
         }
-        if (mapped.length > output.length + cols) break
       }
     } finally {
       this.core.scrollToBottom()

@@ -318,25 +318,26 @@ describe('headless Ghostty engine', () => {
     expect(index.summaries()[0]).toMatchObject({ outputEmpty: true, status: 'completed' })
     index.dispose()
   })
+  const alignedOutput = `ABC${' '.repeat(77)}ZZZ`
   it.each([
-    { cols: 80, x: 0, y: 2 },
-    { cols: 100, x: 80, y: 1 }
-  ])('highlights aligned block output at $cols columns', ({ cols, x, y }) => {
+    { scenario: 'aligned', cols: 80, output: alignedOutput, padding: 3, needle: 'ZZZ', x: 0, y: 2 },
+    { scenario: 'aligned', cols: 100, output: alignedOutput, padding: 3, needle: 'ZZZ', x: 80, y: 1 },
+    { scenario: 'padding-only wrap', cols: 80, output: 'ABC', padding: 78, needle: 'ABC', x: 0, y: 1 }
+  ])('highlights $scenario block output at $cols columns', ({ cols, output, padding, needle, x, y }) => {
     const core = terminal()
     core.resize(cols, 8, 8, 16)
     const index = new TerminalBlockIndex(core, 'aligned-output')
     index.boundary({ kind: 'prompt', revision: 1, exitCode: 0, cwd: '/tmp' })
     core.write('❯ run\r\n')
     index.boundary({ kind: 'program', revision: 2, command: 'run' })
-    const output = `ABC${' '.repeat(77)}ZZZ`
-    core.write(`${output}   \r\n`)
+    core.write(`${output}${' '.repeat(padding)}\r\n`)
     index.written()
     index.boundary({ kind: 'prompt', revision: 3, exitCode: 0, cwd: '/tmp' })
     const blockId = index.summaries()[0].id
-    const query = new TerminalSearch('aligned-output-query', 1, { kind: 'block', blockId }, 'ZZZ', core, index)
+    const query = new TerminalSearch('aligned-output-query', 1, { kind: 'block', blockId }, needle, core, index)
     try {
       expect(index.read(blockId, 'output')).toMatchObject({ kind: 'content', text: output })
-      const range = { start: { x, y }, end: { x: x + 2, y } }
+      const range = { start: { x, y }, end: { x: x + needle.length - 1, y } }
       expect(query.step(core.revision)).toMatchObject({
         status: 'caught-up',
         count: 1,
