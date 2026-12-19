@@ -49,6 +49,7 @@ export interface McpTaskJobMetadata extends Record<string, unknown> {
   pollIntervalMs: number | null
   expiresAt: number | null
   pendingInputRequests: Record<string, unknown> | null
+  fulfilledInputKeys?: Record<string, string> | null
   questionDigest: string | null
   errorText: string | null
   detached: boolean
@@ -75,6 +76,7 @@ export interface McpTaskRecord {
   ttlMs: number | null
   expiresAt: number | null
   pendingInputRequests: Record<string, unknown> | null
+  fulfilledInputKeys: Record<string, string> | null
   questionDigest: string | null
   result: CallToolResult | null
   errorText: string | null
@@ -174,6 +176,16 @@ export function extractMcpTaskJobMetadata(job: Pick<JobSnapshot | JobRow, 'metad
     job.metadata && typeof job.metadata === 'object' && !Array.isArray(job.metadata)
       ? (job.metadata as Partial<McpTaskJobMetadata>)
       : {}
+  let fulfilledInputKeys: Record<string, string> | null = null
+  if (raw.fulfilledInputKeys && typeof raw.fulfilledInputKeys === 'object' && !Array.isArray(raw.fulfilledInputKeys)) {
+    const parsed: Record<string, string> = {}
+    for (const [key, value] of Object.entries(raw.fulfilledInputKeys)) {
+      if (typeof value === 'string') parsed[key] = value
+    }
+    if (Object.keys(parsed).length > 0) {
+      fulfilledInputKeys = parsed
+    }
+  }
   return {
     taskStatus:
       raw.taskStatus === 'input_required' ||
@@ -191,6 +203,7 @@ export function extractMcpTaskJobMetadata(job: Pick<JobSnapshot | JobRow, 'metad
       !Array.isArray(raw.pendingInputRequests)
         ? raw.pendingInputRequests
         : null,
+    fulfilledInputKeys,
     questionDigest: typeof raw.questionDigest === 'string' ? raw.questionDigest : null,
     errorText: typeof raw.errorText === 'string' ? raw.errorText : null,
     detached: raw.detached === true,
@@ -253,6 +266,7 @@ export function jobToMcpTaskRecord(
     ttlMs: typeof input.ttlMs === 'number' ? input.ttlMs : null,
     expiresAt: meta.expiresAt,
     pendingInputRequests: meta.pendingInputRequests,
+    fulfilledInputKeys: meta.fulfilledInputKeys ?? null,
     questionDigest: meta.questionDigest,
     result: job.output && typeof job.output === 'object' ? (job.output as CallToolResult) : null,
     errorText,
