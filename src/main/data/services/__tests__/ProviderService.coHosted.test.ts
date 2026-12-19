@@ -294,6 +294,67 @@ describe('ProviderService co-hosted sibling inheritance (#27221)', () => {
     expect(next.endpointConfigs?.[RESPONSES]?.baseUrl).toBe(PRESET_BASE)
   })
 
+  it('preserves an explicit preset pin across a primary reset and a later move (#27843 follow-up)', () => {
+    // Resetting only the primary back to the preset must not delete the
+    // diverged sibling pin: the pin is indistinguishable from the preset
+    // while the primary sits at the preset, but dropping it would make the
+    // sibling inherit the next primary host instead of staying pinned.
+    seedRow({ [CHAT]: { baseUrl: CUSTOM_A }, [RESPONSES]: { baseUrl: PRESET_BASE } })
+    const runtime = providerService.getByProviderId('cohost')
+    expect(runtime.endpointConfigs?.[RESPONSES]?.baseUrl).toBe(PRESET_BASE)
+
+    providerService.update('cohost', {
+      endpointConfigs: { ...runtime.endpointConfigs, [CHAT]: { baseUrl: PRESET_BASE } }
+    })
+
+    expect(rowConfigs()).toEqual({ [RESPONSES]: { baseUrl: PRESET_BASE } })
+    const reset = providerService.getByProviderId('cohost')
+    expect(reset.endpointConfigs?.[CHAT]?.baseUrl).toBe(PRESET_BASE)
+    expect(reset.endpointConfigs?.[RESPONSES]?.baseUrl).toBe(PRESET_BASE)
+
+    providerService.update('cohost', {
+      endpointConfigs: { ...reset.endpointConfigs, [CHAT]: { baseUrl: CUSTOM_B } }
+    })
+
+    expect(rowConfigs()).toEqual({ [CHAT]: { baseUrl: CUSTOM_B }, [RESPONSES]: { baseUrl: PRESET_BASE } })
+    expect(providerService.getByProviderId('cohost').endpointConfigs?.[RESPONSES]?.baseUrl).toBe(PRESET_BASE)
+  })
+
+  it('preserves a sibling-only preset pin across an echo PATCH at the preset primary', () => {
+    seedRow({ [RESPONSES]: { baseUrl: PRESET_BASE } })
+    const runtime = providerService.getByProviderId('cohost')
+
+    // A full-map echo while the primary already sits at the preset host
+    // must not drop the sibling-only pin either.
+    providerService.update('cohost', { endpointConfigs: { ...runtime.endpointConfigs } })
+
+    expect(rowConfigs()).toEqual({ [RESPONSES]: { baseUrl: PRESET_BASE } })
+
+    providerService.update('cohost', {
+      endpointConfigs: { ...runtime.endpointConfigs, [CHAT]: { baseUrl: CUSTOM_B } }
+    })
+
+    expect(rowConfigs()).toEqual({ [CHAT]: { baseUrl: CUSTOM_B }, [RESPONSES]: { baseUrl: PRESET_BASE } })
+    expect(providerService.getByProviderId('cohost').endpointConfigs?.[RESPONSES]?.baseUrl).toBe(PRESET_BASE)
+  })
+
+  it('drops a frozen preset sibling differing only by trailing slash on the first primary move', () => {
+    // Read-time mirroring normalizes the stored slash variant away, so the
+    // Host editor echoes the primary row's exact preset string. That echo
+    // is unchanged (normalized) and must drop, not pin the preset host.
+    const PRESET_NO_SLASH = PRESET_BASE.replace(/\/$/, '')
+    seedRow({ [CHAT]: { baseUrl: PRESET_BASE }, [RESPONSES]: { baseUrl: PRESET_NO_SLASH } })
+    const runtime = providerService.getByProviderId('cohost')
+    expect(runtime.endpointConfigs?.[RESPONSES]?.baseUrl).toBe(PRESET_BASE)
+
+    providerService.update('cohost', {
+      endpointConfigs: { ...runtime.endpointConfigs, [CHAT]: { baseUrl: CUSTOM_B } }
+    })
+
+    expect(rowConfigs()).toEqual({ [CHAT]: { baseUrl: CUSTOM_B } })
+    expect(providerService.getByProviderId('cohost').endpointConfigs?.[RESPONSES]?.baseUrl).toBe(CUSTOM_B)
+  })
+
   it('preserves a stored explicit preset pin across later primary edits', () => {
     seedRow({ [CHAT]: { baseUrl: CUSTOM_A }, [RESPONSES]: { baseUrl: PRESET_BASE } })
     const runtime = providerService.getByProviderId('cohost')

@@ -299,16 +299,32 @@ function projectEndpointConfigOverrides(
       storedPrimaryBaseUrl !== undefined &&
       normalizePresetBaseUrlForComparison(storedSiblingBaseUrl) ===
         normalizePresetBaseUrlForComparison(storedPrimaryBaseUrl)
+    // An unchanged echo of a stored sibling pin that diverges from the
+    // stored primary (normalized comparison: read-time mirroring may have
+    // normalized a trailing-slash variant away). This survives a primary
+    // reset too: while the primary sits at the preset, the pin and the
+    // inherited value coincide, but dropping the pin would make the sibling
+    // inherit the *next* primary host instead of staying on the vendor URL.
+    const echoesStoredDivergedSiblingPin =
+      storedSiblingBaseUrl !== undefined &&
+      !storedSiblingMirrorsPrimary &&
+      normalizePresetBaseUrlForComparison(config.baseUrl) === normalizePresetBaseUrlForComparison(storedSiblingBaseUrl)
+    // The sibling changed in this PATCH relative to its pre-edit runtime
+    // value (normalized, so a trailing-slash-only difference from a mirrored
+    // frozen row is still an unchanged echo, not an edit).
+    const siblingChangedInPatch =
+      normalizePresetBaseUrlForComparison(config.baseUrl) !== normalizePresetBaseUrlForComparison(preEditSiblingBaseUrl)
     // Explicitly re-selecting the preset host for a co-hosted sibling while
     // the primary stays custom is an intentional split (Request Configuration
     // drawer): the delta would otherwise drop it as catalog-equal and the
     // read-time inheritance would then replace it with the custom primary.
     // Preserve it so the sibling resolves to the vendor URL (#27843/3).
-    // Reset (primary back to preset) is not custom, so both drop — reverting
-    // siblings to the preset. A first Host edit is not a split: the PATCH
-    // echoes the untouched preset sibling from the runtime snapshot, so only
-    // preserve when the sibling changed relative to its pre-edit runtime
-    // value, or when a stored sibling pin diverges from the stored primary.
+    // A first Host edit is not a split: the PATCH echoes the untouched preset
+    // sibling from the runtime snapshot, so a change in this PATCH only
+    // counts while the effective primary is custom — resetting the primary
+    // to the preset still reverts inherited siblings. But an unchanged echo
+    // of a stored pin that already diverged from the stored primary is kept
+    // even on reset, or the next primary move would silently re-host it.
     // A stored sibling mirroring the stored primary is a frozen snapshot
     // echo, not a split. Without this the first edit pins the preset sibling.
     if (
@@ -318,10 +334,11 @@ function projectEndpointConfigOverrides(
       override.baseUrl === undefined &&
       config.baseUrl !== undefined &&
       config.baseUrl === presetConfig?.baseUrl &&
-      effectivePrimaryBaseUrl !== undefined &&
-      presetPrimaryBaseUrl !== undefined &&
-      effectivePrimaryBaseUrl !== presetPrimaryBaseUrl &&
-      (config.baseUrl !== preEditSiblingBaseUrl || (storedSiblingBaseUrl !== undefined && !storedSiblingMirrorsPrimary))
+      (echoesStoredDivergedSiblingPin ||
+        (effectivePrimaryBaseUrl !== undefined &&
+          presetPrimaryBaseUrl !== undefined &&
+          effectivePrimaryBaseUrl !== presetPrimaryBaseUrl &&
+          siblingChangedInPatch))
     ) {
       override.baseUrl = config.baseUrl
     }
