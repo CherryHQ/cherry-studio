@@ -99,6 +99,12 @@ const CAPABILITIES_BY_ROLE: Record<BuiltinAgentRole, AgentCapabilities> = {
       files: false,
       doctor: true
     }
+  },
+  [BUILTIN_AGENT_ROLE.PERSONAL_ASSISTANT]: {
+    environment: 'sealed',
+    allKnowledgeBases: false,
+    createResources: false,
+    genUi: false
   }
 }
 

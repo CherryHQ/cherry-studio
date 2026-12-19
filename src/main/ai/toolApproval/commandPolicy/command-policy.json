@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "revision": "2026-11-13.1",
+  "revision": "2026-12-17.1",
   "auto": {
     "defaultDecision": "allow",
     "incompleteAnalysisDecision": "ask"
@@ -15,7 +15,7 @@
       "effect": "deny",
       "reasonCode": "builtin-destructive-command",
       "appliesTo": {
-        "builtinRoles": ["assistant", "support", "doctor"]
+        "builtinRoles": ["assistant", "support", "doctor", "personal-assistant"]
       }
     },
     {

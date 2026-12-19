@@ -19,6 +19,9 @@ export const agentSessionTable = sqliteTable(
     type: text({ enum: ['conversation', 'background'] })
       .notNull()
       .default('conversation'),
+    purpose: text({ enum: ['ordinary', 'coordinator', 'worker'] })
+      .notNull()
+      .default('ordinary'),
     agentId: text().references(() => agentTable.id, { onDelete: 'set null' }),
     // Optional custom group for organizing sessions across all group views.
     groupId: text().references(() => groupTable.id, { onDelete: 'set null' }),
@@ -74,3 +77,4 @@ export const agentSessionTable = sqliteTable(
 export type AgentSessionRow = typeof agentSessionTable.$inferSelect
 export type InsertAgentSessionRow = typeof agentSessionTable.$inferInsert
 export type AgentSessionType = AgentSessionRow['type']
+export type AgentSessionPurpose = AgentSessionRow['purpose']
