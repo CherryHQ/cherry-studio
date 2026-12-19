@@ -1,8 +1,63 @@
 import { codeLanguages } from '@shared/utils/codeLanguages'
 
-export const imageExts = ['.jpg', '.jpeg', '.png', '.gif', '.bmp', '.webp']
-export const videoExts = ['.mp4', '.webm', '.ogv', '.mov', '.m4v', '.avi', '.mkv', '.wmv', '.flv']
-export const audioExts = ['.mp3', '.wav', '.ogg', '.flac', '.aac']
+/**
+ * Unambiguous consumer media catalogs, verified against `mime` in `fileExtensions.test.ts`.
+ * Extensions that collide with source/text formats (such as `.ts`, `.mts`, `.svg`, `.svgz`,
+ * `.dts`, `.mid`, `.asf`, `.caf`, `.amr`, `.jxl`, `.ra`, `.aif`, `.au`) stay excluded so
+ * extension-first classification never blocks text attachments before content sniffing runs.
+ */
+export const imageExts = [
+  '.apng',
+  '.avif',
+  '.bmp',
+  '.gif',
+  '.heic',
+  '.heif',
+  '.ico',
+  '.jpeg',
+  '.jpg',
+  '.png',
+  '.tif',
+  '.tiff',
+  '.webp'
+]
+export const browserImageExts = ['.apng', '.avif', '.bmp', '.gif', '.ico', '.jpeg', '.jpg', '.png', '.webp'] as const
+const browserImageExtSet = new Set<string>(browserImageExts)
+
+export function isBrowserImageExt(ext: string | null | undefined): boolean {
+  if (!ext) return false
+  const normalized = ext.trim().toLowerCase()
+  if (!normalized) return false
+  return browserImageExtSet.has(normalized.startsWith('.') ? normalized : `.${normalized}`)
+}
+export const videoExts = [
+  '.3gp',
+  '.avi',
+  '.flv',
+  '.m4v',
+  '.mkv',
+  '.mov',
+  '.mp4',
+  '.mpeg',
+  '.mpg',
+  '.ogv',
+  '.webm',
+  '.wmv'
+]
+export const audioExts = [
+  '.aac',
+  '.aiff',
+  '.flac',
+  '.m4a',
+  '.m4b',
+  '.midi',
+  '.mp3',
+  '.oga',
+  '.ogg',
+  '.opus',
+  '.wav',
+  '.wma'
+]
 export const documentExts = ['.pdf', '.doc', '.docx', '.pptx', '.xlsx', '.xls', '.odt', '.odp', '.ods']
 export const archiveExts = ['.zip', '.rar', '.7z', '.tar', '.gz', '.tgz', '.bz2', '.xz'] as const
 export const knowledgeSupportedFileExts = [

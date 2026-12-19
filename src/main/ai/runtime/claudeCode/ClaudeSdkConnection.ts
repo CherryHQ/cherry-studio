@@ -1166,8 +1166,7 @@ async function materializeUserContent(
       attachments,
       nativeSupport: { image: supportsImages, pdf: false, audio: false, video: false },
       isToolCapable: supportsAttachmentReads,
-      // An unlisted-extension image (AVIF/HEIC — accepted wildcard on the agent surface) must
-      // stay a file part so the local-path fallback below still holds its file reference.
+      // Keep unroutable image parts (unlisted ext, failed inline, or unreadable OCR) for local-path fallback.
       keepUnroutableFileParts: true
     })
     preparedParts = prepared.parts
