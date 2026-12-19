@@ -22,6 +22,16 @@ export function useClaudeCodeBinary(enabled: boolean) {
     }
   }, [])
 
+  const cancel = useCallback(async () => {
+    const started = revision.current.value
+    try {
+      const next = await ipcApi.request('ai.claude_code.binary.cancel')
+      if (revision.current.value === started) setStatus(next)
+    } catch (error) {
+      logger.warn('Failed to cancel Claude Code installation', { error })
+    }
+  }, [])
+
   useEffect(() => {
     if (!enabled) return
     const tracker = revision.current
@@ -36,5 +46,10 @@ export function useClaudeCodeBinary(enabled: boolean) {
     }
   }, [enabled, request])
 
-  return { status, blocked: enabled && status?.phase !== 'ready', retry: () => void request(true) }
+  return {
+    status,
+    blocked: enabled && status?.phase !== 'ready',
+    retry: () => void request(true),
+    cancel: () => void cancel()
+  }
 }

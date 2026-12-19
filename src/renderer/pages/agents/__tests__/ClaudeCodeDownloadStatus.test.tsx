@@ -108,6 +108,23 @@ it('keeps failures blocked and retries explicitly; switching runtime restores it
   expect(screen.queryByRole('status')).not.toBeInTheDocument()
 })
 
+it('cancels an in-flight download and offers retry after cancellation', async () => {
+  render(<AgentComposerSlot {...props} />)
+  await screen.findByRole('progressbar')
+  await userEvent.click(screen.getByRole('button', { name: /cancel|取消/i }))
+  expect(
+    vi.mocked(window.api.ipcApi.request).mock.calls.some(([route]) => route === 'ai.claude_code.binary.cancel')
+  ).toBe(true)
+  act(() => publish({ ...state('error'), error: 'cancelled' }))
+  expect(screen.getByRole('button', { name: 'Send' })).toBeDisabled()
+  expect(screen.queryByRole('button', { name: /cancel|取消/i })).not.toBeInTheDocument()
+  await userEvent.click(screen.getByRole('button', { name: /retry|重试/i }))
+  expect(
+    vi.mocked(window.api.ipcApi.request).mock.calls.some(([route]) => route === 'ai.claude_code.binary.retry')
+  ).toBe(true)
+  await screen.findByRole('progressbar')
+})
+
 it('does not overwrite a completed download with a stale ensure response', async () => {
   let resolve!: (value: unknown) => void
   vi.mocked(window.api.ipcApi.request).mockImplementation(

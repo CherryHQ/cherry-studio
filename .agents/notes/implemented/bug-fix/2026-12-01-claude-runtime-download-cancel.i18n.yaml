@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write .agents/notes/implemented/bug-fix/2026-12-01-claude-runtime-download-cancel.md
+2026-12-01-claude-runtime-download-cancel.md: 05a86edd14ec7b24d74fbf67d59c84de6f95dfff
+2026-12-01-claude-runtime-download-cancel.zh.md: 5bdf73b864283b4ceb84457f5b8df96fcd9a0020
