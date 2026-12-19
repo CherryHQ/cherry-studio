@@ -1176,7 +1176,7 @@ describe('local agent settings navigation', () => {
     render(<LocalAgentDirectory />)
     const toggle = await screen.findByRole('switch', { name: '启用此智能体' })
     expect(toggle).not.toBeChecked()
-    expect(screen.getByRole('button', { name: '高级设置' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: '高级设置' })).toBeEnabled()
     await userEvent.click(toggle)
     await waitFor(() => expect(screen.getByRole('switch', { name: '启用此智能体' })).toBeEnabled())
     expect(screen.getByRole('switch', { name: '启用此智能体' })).toHaveAttribute('aria-checked', String(!fails))
@@ -1501,5 +1501,162 @@ describe('local agent settings navigation', () => {
     render(<LocalAgentDirectory />)
     expect(await screen.findAllByText('内置')).not.toHaveLength(0)
     expect(screen.queryByText('已检测到')).not.toBeInTheDocument()
+  })
+
+  it('reconciles a stale preset executable override on manual Re-detect and clears connection failure state', async () => {
+    const user = userEvent.setup()
+    navigation.search = { id: 'codex' }
+    const staleStorePath =
+      'C:\\Program Files\\WindowsApps\\OpenAI.Codex_26.1212.4238.0_x64__2p2nqsd0c76g0\\app\\resources\\codex.exe'
+    const updatedStorePath =
+      'C:\\Program Files\\WindowsApps\\OpenAI.Codex_26.1215.4371.0_x64__2p2nqsd0c76g0\\app\\resources\\codex.exe'
+    let agent = localAgent('Codex', {
+      presetId: 'codex',
+      executableOverride: staleStorePath
+    })
+    publishAgent(agent)
+    const detectInputs: unknown[] = []
+    vi.mocked(ipcApi.request).mockImplementation(async (route, input) => {
+      if (route === 'ai.local_agents.detect') {
+        detectInputs.push(input)
+        if ((input as { reconcileOverrides?: boolean } | undefined)?.reconcileOverrides) {
+          agent = {
+            ...agent,
+            localRuntime: { ...agent.localRuntime!, executableOverride: updatedStorePath }
+          }
+          publishAgent(agent)
+        }
+        return [{ presetId: 'codex', source: 'system', path: 'C:\\Tools\\codex.cmd' }] as never
+      }
+      if (route === 'ai.local_agents.check') {
+        return {
+          ok: false,
+          status: 'failed',
+          error: `ENOENT: no such file or directory, stat '${staleStorePath}'`
+        }
+      }
+      return { models: [] }
+    })
+
+    render(<LocalAgentDirectory />)
+    expect(await screen.findByRole('button', { name: '程序' })).toHaveTextContent(staleStorePath)
+
+    await user.click(screen.getByRole('button', { name: '检查连接' }))
+    expect(await screen.findByText('连接失败')).toBeVisible()
+
+    await user.click(screen.getByRole('button', { name: '重新检测' }))
+    await waitFor(() => expect(screen.getByRole('button', { name: '程序' })).toHaveTextContent(updatedStorePath))
+    expect(detectInputs).toEqual([{}, { reconcileOverrides: true }])
+    expect(screen.queryByText('连接失败')).not.toBeInTheDocument()
+  })
+
+  it('opens Advanced Settings for an archived Codex preset from the path bar or gear, resets the custom path, and restores the agent', async () => {
+    const user = userEvent.setup()
+    navigation.search = { id: 'codex' }
+    const staleStorePath =
+      'C:\\Program Files\\WindowsApps\\OpenAI.Codex_26.1212.4238.0_x64__2p2nqsd0c76g0\\app\\resources\\codex.exe'
+    let agent: AgentEntity = {
+      ...localAgent('Codex', {
+        presetId: 'codex',
+        executableOverride: staleStorePath
+      }),
+      deletedAt: '2026-12-19T00:00:00.000Z'
+    }
+    publishAgent(agent)
+    vi.mocked(ipcApi.request).mockImplementation(async (route, input) => {
+      if (route === 'ai.local_agents.detect') {
+        return [{ presetId: 'codex', source: 'system', path: '/usr/local/bin/codex' }] as never
+      }
+      if (route === 'ai.local_agents.check') {
+        const exec = (input as { executableOverride?: string }).executableOverride
+        return exec === staleStorePath
+          ? { ok: false, status: 'failed', error: `ENOENT: ${exec}` }
+          : { ok: true, status: 'ready' }
+      }
+      if (route === 'ai.agent.restore') {
+        const launch = (input as { launchSettings?: Partial<LocalAgentConfiguration> }).launchSettings
+        agent = {
+          ...agent,
+          deletedAt: undefined,
+          localRuntime: {
+            ...agent.localRuntime!,
+            enabled: true,
+            executableOverride: launch?.executableOverride
+          }
+        }
+        publishAgent(agent)
+        return agent
+      }
+      if (route === 'ai.local_agents.update_settings') {
+        const settings = (input as { settings: Partial<LocalAgentConfiguration> }).settings
+        agent = {
+          ...agent,
+          localRuntime: {
+            ...agent.localRuntime!,
+            ...settings
+          }
+        }
+        publishAgent(agent)
+        return agent
+      }
+      return { models: [] }
+    })
+
+    render(<LocalAgentDirectory />)
+    const pathButton = await screen.findByRole('button', { name: '程序' })
+    expect(pathButton).toHaveTextContent(staleStorePath)
+
+    // Path bar opens Advanced Settings even when the preset is archived.
+    await user.click(pathButton)
+    let dialog = await screen.findByRole('dialog')
+    expect(within(dialog).getByLabelText('自定义可执行程序路径')).toHaveValue(staleStorePath)
+    await user.click(within(dialog).getByRole('button', { name: '取消' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+
+    // Gear icon also opens Advanced Settings, where Reset clears the stale override and restores the agent.
+    await user.click(screen.getByRole('button', { name: '高级设置' }))
+    dialog = await screen.findByRole('dialog')
+    expect(within(dialog).getByLabelText('名称')).toBeDisabled()
+    const resetButton = within(dialog).getByRole('button', { name: '重置' })
+    expect(resetButton).toBeEnabled()
+    await user.click(resetButton)
+    expect(within(dialog).getByLabelText('自定义可执行程序路径')).toHaveValue('')
+    expect(resetButton).toBeDisabled()
+
+    await user.click(within(dialog).getByRole('button', { name: '启用此智能体' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+    expect(ipcApi.request).toHaveBeenCalledWith('ai.agent.restore', {
+      agentId: agent.id,
+      launchSettings: {
+        executableOverride: undefined,
+        args: ['app-server'],
+        env: {}
+      }
+    })
+    expect(screen.getByRole('button', { name: '程序' })).toHaveTextContent('/usr/local/bin/codex')
+    expect(screen.getByRole('switch', { name: '启用此智能体' })).toBeChecked()
+
+    // Active Codex preset also supports editing a custom override and resetting it back to the detected path.
+    await user.click(screen.getByRole('button', { name: '程序' }))
+    dialog = await screen.findByRole('dialog')
+    await user.type(within(dialog).getByLabelText('自定义可执行程序路径'), '/valid/custom-codex')
+    await user.click(within(dialog).getByRole('button', { name: '保存' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+    expect(screen.getByRole('button', { name: '程序' })).toHaveTextContent('/valid/custom-codex')
+
+    await user.click(screen.getByRole('button', { name: '高级设置' }))
+    dialog = await screen.findByRole('dialog')
+    expect(within(dialog).getByLabelText('自定义可执行程序路径')).toHaveValue('/valid/custom-codex')
+    await user.click(within(dialog).getByRole('button', { name: '重置' }))
+    await user.click(within(dialog).getByRole('button', { name: '保存' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+    expect(ipcApi.request).toHaveBeenCalledWith(
+      'ai.local_agents.update_settings',
+      expect.objectContaining({
+        agentId: agent.id,
+        settings: expect.objectContaining({ executableOverride: undefined })
+      })
+    )
+    expect(screen.getByRole('button', { name: '程序' })).toHaveTextContent('/usr/local/bin/codex')
   })
 })

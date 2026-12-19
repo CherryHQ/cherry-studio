@@ -8,6 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { application } from '@application'
 import type { StdioProcess } from '@cherrystudio/agent-runtime/stdio'
+import { agentProviderService } from '@data/services/AgentProviderService'
 import { bindAccount } from '@main/ai/runtime/acp/acpDriver'
 import type * as AcpDriver from '@main/ai/runtime/acp/acpDriver'
 import { resolveAcpLaunch, resolveAcpModelLaunch } from '@main/ai/runtime/acp/acpLaunch'
@@ -1137,5 +1138,104 @@ agent_servers:
     await openLocalAgentTerminal({ ...config, presetId: 'claude' })
     const systemEnv = inventory.openTerminal.mock.calls.at(-1)?.[0]?.env
     expect(systemEnv).not.toHaveProperty('DISABLE_AUTOUPDATER')
+  })
+
+  it('resolves a newer Microsoft Store WindowsApps version on Windows while keeping valid overrides and non-Windows behavior intact', async () => {
+    inventory.isWin = true
+    const windowsAppsRoot = path.join(directory, 'Program Files', 'WindowsApps')
+    const staleOverride = path.join(
+      windowsAppsRoot,
+      'OpenAI.Codex_26.1212.4238.0_x64__2p2nqsd0c76g0',
+      'app',
+      'resources',
+      'codex.exe'
+    )
+    const intermediateExecutable = path.join(
+      windowsAppsRoot,
+      'OpenAI.Codex_26.1214.1000.0_x64__2p2nqsd0c76g0',
+      'app',
+      'resources',
+      'codex.exe'
+    )
+    const currentStoreExecutable = path.join(
+      windowsAppsRoot,
+      'OpenAI.Codex_26.1215.4371.0_x64__2p2nqsd0c76g0',
+      'app',
+      'resources',
+      'codex.exe'
+    )
+    const differentPublisherExecutable = path.join(
+      windowsAppsRoot,
+      'OpenAI.Codex_99.0.0.0_x64__3q3prte1d87h1',
+      'app',
+      'resources',
+      'codex.exe'
+    )
+    for (const candidate of [intermediateExecutable, currentStoreExecutable, differentPublisherExecutable]) {
+      await mkdir(path.dirname(candidate), { recursive: true })
+      await writeFile(candidate, '#!/bin/sh\n', { mode: 0o755 })
+    }
+
+    const resolved = await resolveLocalAgentLaunch({ ...config, executableOverride: staleOverride })
+    expect(resolved.executable).toBe(currentStoreExecutable)
+
+    await openLocalAgentTerminal({ ...config, executableOverride: staleOverride })
+    expect(inventory.openTerminal).toHaveBeenLastCalledWith(
+      expect.objectContaining({ executable: currentStoreExecutable })
+    )
+
+    await mkdir(path.dirname(staleOverride), { recursive: true })
+    await writeFile(staleOverride, '#!/bin/sh\n', { mode: 0o755 })
+    expect((await resolveLocalAgentLaunch({ ...config, executableOverride: staleOverride })).executable).toBe(
+      staleOverride
+    )
+
+    await rm(staleOverride)
+    inventory.isWin = false
+    await expect(resolveLocalAgentLaunch({ ...config, executableOverride: staleOverride })).rejects.toThrow(/ENOENT/)
+  })
+
+  it('keeps command-name overrides and uninstalled presets untouched during Re-detect reconciliation', async () => {
+    const customDir = path.join(directory, 'custom-bin')
+    const customCommand = path.join(customDir, `my-codex${process.platform === 'win32' ? '.cmd' : ''}`)
+    await mkdir(customDir, { recursive: true })
+    await writeFile(customCommand, '#!/bin/sh\n', { mode: 0o755 })
+    installSystemCommands('codex')
+    inventory.snapshots.opencode = { name: 'opencode', availability: { source: 'none' } }
+
+    using listSpy = vi.spyOn(agentProviderService, 'listPresetOverrideBindings').mockReturnValue([
+      {
+        agentId: 'codex-cmd-override',
+        runtime: {
+          providerId: 'prov-1',
+          presetId: 'codex',
+          enabled: true,
+          executableOverride: 'my-codex',
+          args: [],
+          env: { PATH: customDir }
+        }
+      },
+      {
+        agentId: 'uninstalled-opencode',
+        runtime: {
+          providerId: 'prov-2',
+          presetId: 'opencode',
+          enabled: false,
+          executableOverride: path.join(directory, 'missing-opencode'),
+          args: [],
+          env: {}
+        }
+      }
+    ])
+    using setBindingSpy = vi.spyOn(agentProviderService, 'setBindingTx')
+    using updateSameSpy = vi.spyOn(agentProviderService, 'updateSameTargetExecutableTx')
+
+    await detectLocalAgents()
+    expect(listSpy).not.toHaveBeenCalled()
+
+    await detectLocalAgents({ reconcileOverrides: true })
+    expect(listSpy).toHaveBeenCalledOnce()
+    expect(setBindingSpy).not.toHaveBeenCalled()
+    expect(updateSameSpy).not.toHaveBeenCalled()
   })
 })

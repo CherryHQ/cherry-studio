@@ -1,5 +1,5 @@
 import '@data/services/AgentGlobalSkillService'
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 
@@ -23,9 +23,19 @@ import { AgentSessionMessageBackend } from '@main/ai/agentSession/persistence/Ag
 import { LocalRuntimeDriver } from '@main/ai/runtime/LocalRuntimeDriver'
 import { runtimeDriverRegistry } from '@main/ai/runtime/registry'
 import { AgentChatContextProvider } from '@main/ai/streamManager/context/AgentChatContextProvider'
+import type * as Platform from '@main/core/platform'
+import { detectLocalAgents } from '@main/services/localRuntime/localAgentCli'
 import { getProviderModelId } from '@shared/ai/executionIdentity'
 import type { LocalAgentConfiguration } from '@shared/ai/localAgent'
 import { CreateAgentCommandSchema } from '@shared/ipc/schemas/ai'
+
+const platformState = vi.hoisted(() => ({ isWin: process.platform === 'win32' }))
+vi.mock('@main/core/platform', async (importOriginal) => ({
+  ...(await importOriginal<typeof Platform>()),
+  get isWin() {
+    return platformState.isWin
+  }
+}))
 
 const config: LocalAgentConfiguration = { presetId: 'codex', enabled: true, args: [], env: {} }
 
@@ -38,6 +48,7 @@ describe('local agents on migrated SQLite', () => {
     runtimeDriverRegistry.register(new LocalRuntimeDriver())
   })
   afterEach(async () => {
+    platformState.isWin = process.platform === 'win32'
     await rm(directory, { recursive: true, force: true })
   })
 
@@ -454,5 +465,165 @@ describe('local agents on migrated SQLite', () => {
       sourceModelId: undefined,
       sourceModelViaGateway: undefined
     })
+  })
+
+  it('restores an archived preset local agent while clearing or updating its executable override', async () => {
+    const agent = await createAgent({
+      ...request(),
+      localRuntime: {
+        ...config,
+        executableOverride: '/stale/WindowsApps/OpenAI.Codex_26.1212.4238.0_x64__2p2nqsd0c76g0/app/resources/codex.exe',
+        args: ['app-server', '--legacy'],
+        env: { OLD_FLAG: '1' },
+        nativeModel: 'gpt-5-codex'
+      }
+    })
+    agentService.deleteAgent(agent.id)
+    expect(agentService.getAgent(agent.id)).toBeNull()
+
+    const { agent: restored } = database.db.transaction((tx) =>
+      agentService.restoreAgentTx(tx, agent.id, {
+        executableOverride: undefined,
+        args: ['app-server'],
+        env: { CODEX_HOME: '/custom/codex-home' }
+      })
+    )
+
+    expect(restored.deletedAt).toBeUndefined()
+    expect(restored.localRuntime).toMatchObject({
+      presetId: 'codex',
+      enabled: true,
+      executableOverride: undefined,
+      args: [],
+      env: { CODEX_HOME: '/custom/codex-home' },
+      nativeModel: 'gpt-5-codex'
+    })
+  })
+
+  it('reconciles stale preset executable overrides on manual detection while preserving same-package credentials and valid overrides', async () => {
+    platformState.isWin = true
+    const windowsAppsRoot = path.join(directory, 'Program Files', 'WindowsApps')
+    const staleCodexPath = path.join(
+      windowsAppsRoot,
+      'OpenAI.Codex_26.1212.4238.0_x64__2p2nqsd0c76g0',
+      'app',
+      'resources',
+      'codex.exe'
+    )
+    const updatedCodexPath = path.join(
+      windowsAppsRoot,
+      'OpenAI.Codex_26.1215.4371.0_x64__2p2nqsd0c76g0',
+      'app',
+      'resources',
+      'codex.exe'
+    )
+    const validCustomClaudePath = path.join(directory, 'custom-claude.exe')
+    const detectedOpencodePath = path.join(directory, 'system-bin', 'opencode.exe')
+    for (const file of [updatedCodexPath, validCustomClaudePath, detectedOpencodePath]) {
+      await mkdir(path.dirname(file), { recursive: true })
+      await writeFile(file, '#!/bin/sh\n', { mode: 0o755 })
+    }
+
+    const codexAgent = await createAgent({
+      ...request(),
+      localRuntime: {
+        ...config,
+        executableOverride: staleCodexPath,
+        nativeModel: 'gpt-5-codex'
+      }
+    })
+    const originalCodexBinding = database.db.transaction((tx) =>
+      agentProviderService.setBindingTx(tx, codexAgent.id, {
+        encryptedEnv: 'sealed-codex-secret',
+        account: { methodId: 'codex-browser', accountId: 'acct-codex' }
+      })
+    )
+    const sessionId = crypto.randomUUID()
+    database.db.transaction((tx) =>
+      agentSessionService.createTx(
+        tx,
+        sessionId,
+        { name: 'Codex Session', agentId: codexAgent.id, workspace: { type: 'system' } },
+        'conversation',
+        Date.now(),
+        null,
+        { kind: 'native', modelId: 'gpt-5-codex-session' }
+      )
+    )
+    // Archive Codex to reproduce the exact archived-preset state from Issue #29004.
+    agentService.deleteAgent(codexAgent.id)
+
+    const claudeAgent = await createAgent({
+      type: 'local',
+      name: 'Claude Code',
+      model: null,
+      localRuntime: {
+        presetId: 'claude',
+        enabled: true,
+        executableOverride: validCustomClaudePath,
+        args: [],
+        env: {}
+      }
+    })
+    const opencodeAgent = await createAgent({
+      type: 'local',
+      name: 'OpenCode',
+      model: null,
+      localRuntime: {
+        presetId: 'opencode',
+        enabled: true,
+        executableOverride: path.join(directory, 'deleted-custom', 'opencode.exe'),
+        args: [],
+        env: {}
+      }
+    })
+
+    const binaryManager = application.get('BinaryManager')
+    vi.mocked(binaryManager.getToolSnapshots).mockResolvedValue({
+      codex: {
+        name: 'codex',
+        availability: { source: 'system', path: path.join(directory, 'system-bin', 'codex.exe') }
+      },
+      claude: {
+        name: 'claude',
+        availability: { source: 'system', path: path.join(directory, 'system-bin', 'claude.exe') }
+      },
+      opencode: { name: 'opencode', availability: { source: 'system', path: detectedOpencodePath } }
+    })
+
+    // Passive detection without reconcileOverrides must remain read-only.
+    await detectLocalAgents()
+    expect(agentProviderService.getBinding(codexAgent.id)?.executableOverride).toBe(staleCodexPath)
+
+    // Manual Re-detect reconciles invalid overrides across both active and archived presets.
+    await detectLocalAgents({ reconcileOverrides: true })
+
+    // 1. Stale Store WindowsApps path updates in-place to the new Store version (Option 1A) without losing credentials or session model.
+    const repairedCodex = agentProviderService.getBinding(codexAgent.id)
+    expect(repairedCodex).toMatchObject({
+      providerId: originalCodexBinding.providerId,
+      executableOverride: updatedCodexPath,
+      encryptedEnv: 'sealed-codex-secret',
+      account: { methodId: 'codex-browser', accountId: 'acct-codex' },
+      nativeModel: 'gpt-5-codex'
+    })
+    agentService.restoreAgent(codexAgent.id)
+    expect(agentSessionService.getLocalModel(sessionId)).toEqual({
+      kind: 'native',
+      modelId: 'gpt-5-codex-session'
+    })
+
+    // 2. Valid custom executableOverride is left untouched.
+    expect(agentProviderService.getBinding(claudeAgent.id)?.executableOverride).toBe(validCustomClaudePath)
+
+    // 3. Invalid non-Store executableOverride clears back to undefined when a valid preset installation is detected.
+    expect(agentProviderService.getBinding(opencodeAgent.id)?.executableOverride).toBeUndefined()
+
+    // 4. On macOS/Linux (isWin = false), WindowsApps paths are treated as ordinary missing paths rather than Store packages.
+    platformState.isWin = false
+    await rm(updatedCodexPath)
+    await detectLocalAgents({ reconcileOverrides: true })
+    expect(agentProviderService.getBinding(codexAgent.id)?.executableOverride).toBeUndefined()
+    expect(agentSessionService.getLocalModel(sessionId)).toBeUndefined()
   })
 })

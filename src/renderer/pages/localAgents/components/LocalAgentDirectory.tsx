@@ -225,43 +225,53 @@ export function LocalAgentDirectory({
     void navigate({ to: routePath, search: { id: selected }, replace: true })
   }, [navigate, routePath, selected])
   const detectionRequest = useRef(0)
-  const refresh = useCallback(async (manual = false) => {
-    const request = ++detectionRequest.current
-    setDetecting(true)
-    try {
-      const localDetections = await ipcApi.request('ai.local_agents.detect', {})
-      if (request !== detectionRequest.current) return
-      setInventory(({ detections }) => {
-        const next = new Map(detections)
-        const confirmed = new Set<string>()
-        for (const detection of localDetections) {
-          if (!detection.uncertain) confirmed.add(detection.presetId)
-          if (
-            !detection.uncertain ||
-            (detection.path && !detection.missingChatExecutable) ||
-            !next.has(detection.presetId)
-          )
-            next.set(detection.presetId, detection)
+  const refresh = useCallback(
+    async (manual = false) => {
+      const request = ++detectionRequest.current
+      setDetecting(true)
+      try {
+        const localDetections = await ipcApi.request(
+          'ai.local_agents.detect',
+          manual ? { reconcileOverrides: true } : {}
+        )
+        if (manual) await Promise.allSettled([refetch(), refetchArchivedAgents()])
+        if (request !== detectionRequest.current) return
+        setInventory(({ detections }) => {
+          const next = new Map(detections)
+          const confirmed = new Set<string>()
+          for (const detection of localDetections) {
+            if (!detection.uncertain) confirmed.add(detection.presetId)
+            if (
+              !detection.uncertain ||
+              (detection.path && !detection.missingChatExecutable) ||
+              !next.has(detection.presetId)
+            )
+              next.set(detection.presetId, detection)
+          }
+          return { detections: next, confirmed }
+        })
+      } catch (error) {
+        logger.warn('Failed to refresh local agent installations', error as Error)
+        if (request === detectionRequest.current) {
+          setInventory(({ detections }) => ({ detections, confirmed: new Set<string>() }))
+          if (manual) toast.error(getErrorMessage(error))
         }
-        return { detections: next, confirmed }
-      })
-    } catch (error) {
-      logger.warn('Failed to refresh local agent installations', error as Error)
-      if (request === detectionRequest.current) {
-        setInventory(({ detections }) => ({ detections, confirmed: new Set<string>() }))
-        if (manual) toast.error(getErrorMessage(error))
+      } finally {
+        if (request === detectionRequest.current) setDetecting(false)
       }
-    } finally {
-      if (request === detectionRequest.current) setDetecting(false)
-    }
-  }, [])
+    },
+    [refetch, refetchArchivedAgents]
+  )
   const invalidateDetections = useCallback(() => {
     detectionRequest.current++
   }, [])
-  useEffect(() => {
+  const refreshOnMount = useEffectEvent(() => {
     void refresh()
+  })
+  useEffect(() => {
+    refreshOnMount()
     return invalidateDetections
-  }, [refresh, invalidateDetections])
+  }, [invalidateDetections])
   useIpcOn('binary.availability_changed', () => void refresh())
   useIpcOn('ai.claude_code.binary.changed', ({ phase }) => {
     if (phase === 'ready') void refresh()
@@ -712,6 +722,13 @@ export function LocalAgentDetails({
   const clearResult = () => setResult(({ ok }) => ({ ok }))
   const showError = (message: string) => setResult({ ok: false, message })
   const [connection, setConnection] = useState<{ status: LocalAgentCheckResult['status']; peerVersion?: string }>()
+  const previousExecutableOverride = useRef(initial.executableOverride)
+  useEffect(() => {
+    if (previousExecutableOverride.current === initial.executableOverride) return
+    previousExecutableOverride.current = initial.executableOverride
+    setConnection(undefined)
+    setResult({ ok: false })
+  }, [initial.executableOverride])
   const [programHovered, setProgramHovered] = useState(false)
   const feedbackTimer = useRef({ connection, remaining: 4000 })
   useEffect(() => {
@@ -789,7 +806,6 @@ export function LocalAgentDetails({
     </Tooltip>
   )
   const openEditor = () => {
-    if (archived && preset) return
     setConnection(undefined)
     clearResult()
     setEditing(true)
@@ -1196,7 +1212,7 @@ export function LocalAgentDetails({
                     size="icon-sm"
                     className={workspaceToolClassName}
                     aria-label={t('common.advanced_settings')}
-                    disabled={busy || (archived && !!preset)}
+                    disabled={busy}
                     onClick={openEditor}>
                     <Settings2 className="size-3.5" aria-hidden />
                   </Button>

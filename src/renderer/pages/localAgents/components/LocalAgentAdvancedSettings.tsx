@@ -198,13 +198,31 @@ export function LocalAgentAdvancedSettings({
           <>
             <div className="space-y-2">
               <Label htmlFor="local-agent-path">{t('local_agents.executable')}</Label>
-              <Input
-                id="local-agent-path"
-                className="h-8 font-mono text-xs"
-                placeholder={detection?.path ?? preset?.executable}
-                value={executableOverride ?? ''}
-                onChange={(e) => setExecutableOverride(e.target.value || undefined)}
-              />
+              <div className="flex items-center gap-2">
+                <Input
+                  id="local-agent-path"
+                  className="h-8 flex-1 font-mono text-xs"
+                  placeholder={detection?.path ?? preset?.executable}
+                  value={executableOverride ?? ''}
+                  onChange={(e) => setExecutableOverride(e.target.value || undefined)}
+                />
+                {preset && (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    className="h-8 shrink-0"
+                    disabled={busy || !executableOverride}
+                    onClick={() => {
+                      setExecutableOverride(undefined)
+                      setDirty(true)
+                      setConfirmClose(false)
+                      onChange()
+                    }}>
+                    {t('common.reset')}
+                  </Button>
+                )}
+              </div>
             </div>
             <div className="space-y-2">
               <Label htmlFor="local-agent-args">{t('local_agents.arguments')}</Label>

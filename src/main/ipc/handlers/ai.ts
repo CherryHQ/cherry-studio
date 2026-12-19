@@ -329,7 +329,11 @@ export const aiHandlers: IpcHandlersFor<typeof aiRequestSchemas> = {
     if (senderId)
       await application.get('AgentSessionRuntimeService').setLocalSessionInteractive(senderId, sessionId, active)
   },
-  'ai.local_agents.detect': detectLocalAgents,
+  'ai.local_agents.detect': ({ reconcileOverrides }) =>
+    detectLocalAgents({
+      reconcileOverrides,
+      onRepairedAgent: (agentId) => application.get('LocalAgentAuthService').invalidateAgentSubscriptionUsage(agentId)
+    }),
   'ai.local_agents.web_start': ({ agentId, ...config }) =>
     application.get('LocalAgentWebUiService').start(resolveLocalAgentRequest(config, agentId)),
   'ai.local_agents.web_stop': ({ presetId }) => application.get('LocalAgentWebUiService').stop(presetId),
