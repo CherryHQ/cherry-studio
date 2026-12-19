@@ -989,8 +989,8 @@
     }
   ],
   "providers": {
-    "version": "4a5c189a267b8c77",
-    "count": 70,
+    "version": "832c43c15edce7fc",
+    "count": 71,
     "entries": [
       {
         "id": "cherryin",
@@ -1271,6 +1271,10 @@
       {
         "id": "commandcode",
         "name": "Command Code"
+      },
+      {
+        "id": "nodehelix",
+        "name": "NodeHelix"
       }
     ]
   },
