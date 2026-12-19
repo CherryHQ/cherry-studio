@@ -30,6 +30,10 @@ describe('conversationTitle', () => {
     expect(source).toBe('字'.repeat(49))
   })
 
+  it('uses meaningful text after an opening run of quotes', () => {
+    expect(buildFirstUserMessageTitle('"'.repeat(50) + 'Project plan')).toBe('Project plan')
+  })
+
   it('returns an empty title for whitespace-only input', () => {
     expect(buildFirstUserMessageTitle(' \n\t ')).toBe('')
   })
