@@ -252,6 +252,136 @@ describe.skipIf(process.platform === 'win32').each([
     }
   )
 
+  if (shell === 'bash') {
+    const profile = `trap 'printf "[PROFILE-DEBUG:%s]\\n" "$BASH_COMMAND"' DEBUG\n`
+
+    it('chains the profile DEBUG trap and restores the empty user prompt after one command', async () => {
+      const userContext = { contextId: 'user-terminal', bindingId: 'user-terminal', revision: 0 }
+      const item = create()
+      const id = terminalResourceId.parse(randomUUID())
+      const actor = { kind: 'user' } as const
+      const state = () => item.states.get(id)!
+      const rc = path.join(home, '.bashrc')
+      try {
+        await writeFile(rc, profile)
+        await item.run({ kind: 'bind', context: userContext })
+        await item.run({
+          kind: 'start',
+          id,
+          context: userContext,
+          retention: { kind: 'session' },
+          launch: {
+            kind: 'pty',
+            shell,
+            file: '/bin/bash',
+            args: [],
+            cwd: root,
+            env: { HOME: home, PATH: '/usr/bin:/bin' },
+            cols: 80,
+            rows: 24
+          }
+        })
+        await waitForHost(() =>
+          expect(state()).toMatchObject({ shellFacts: { kind: 'prompt' }, editor: { kind: 'empty' } })
+        )
+        const prompt = state().shellFacts
+        if (prompt?.kind !== 'prompt') throw new Error('Missing Bash prompt')
+        await item.run({ kind: 'control', id, actor, controlRevision: state().controlRevision, target: actor })
+        await item.run({ kind: 'input', id, actor, controlRevision: state().controlRevision, data: 'printf SUCCESS\r' })
+        await waitForHost(() =>
+          expect(state()).toMatchObject({
+            shellFacts: { kind: 'prompt', revision: prompt.revision + 2 },
+            editor: { kind: 'empty' }
+          })
+        )
+        const output = Buffer.from(item.host.read(item.host.init.host, id, 0, 60 * 1024).data).toString()
+        expect(output).toContain('[PROFILE-DEBUG:printf SUCCESS]\r\nSUCCESS')
+        expect(output).not.toContain('[PROFILE-DEBUG:__cherry_prompt]')
+        expect(output).not.toContain(']633;Cherry;')
+      } finally {
+        await item.dispose()
+        await rm(rc, { force: true })
+      }
+    })
+
+    async function runBash(rc: string | undefined, input: string, userShell: string | undefined) {
+      const file = path.join(home, '.bashrc')
+      if (rc !== undefined) await writeFile(file, rc)
+      try {
+        return execFileSync(
+          '/bin/bash',
+          ['--noprofile', '--rcfile', path.join(root, 'resources/terminal/shellIntegration/bash.bash'), '-i'],
+          {
+            input,
+            encoding: 'utf8',
+            timeout: 5000,
+            env: {
+              PATH: '/usr/bin:/bin',
+              HOME: home,
+              CHERRY_TERMINAL_USER_SHELL: userShell,
+              CHERRY_TERMINAL_TOKEN: 'check'
+            }
+          }
+        )
+      } finally {
+        if (rc !== undefined) await rm(file)
+      }
+    }
+
+    it('runs a multiline DEBUG trap for each simple command with the previous status and last argument', async () => {
+      const output = await runBash(
+        `log_command() { printf '[%s:%s:%s]' "$1" "$2" "$3"; }
+trap "log_command \\"\\$BASH_COMMAND\\" \\"\\$?\\" \\"\\$_\\" # quoted arguments
+printf '!' " DEBUG
+`,
+        `printf A; printf B; false; printf 'body:%s:%s' "$?" "$_"\n`,
+        '1'
+      )
+      expect(output).toContain('2;B\x07[printf A:')
+      expect(output).toContain(']!A[printf B:0:A]!B[false:0:B]!')
+      expect(output).toContain(':1:false]!body:1:false')
+      expect(output.split(';B\x07')).toHaveLength(2)
+      expect(output).toContain('3;P;0;')
+    })
+
+    it('keeps running under set -euT when a conditional DEBUG trap returns nonzero', async () => {
+      const output = await runBash(
+        `set -euT
+trap 'printf "[%s]" "$BASH_COMMAND"; test "$BASH_COMMAND" != "printf DONE"; [[ $BASH_COMMAND != "printf DONE2" ]]' DEBUG
+`,
+        'if false; then :; else printf TARGET; fi\nprintf DONE\nfalse || printf DONE\nprintf DONE2\n',
+        '1'
+      )
+      const commands = output.slice(output.indexOf('1;P;'))
+      expect(commands).toContain('[false][printf TARGET]TARGET')
+      expect(commands).toContain('4;B\x07[printf DONE]DONE')
+      expect(commands).toContain('5;P;0;')
+      expect(commands).toContain('6;B\x07[false][printf DONE]DONE')
+      expect(commands).toContain('7;P;0;')
+      expect(commands).toContain('8;B\x07[printf DONE2]DONE2')
+      expect(commands).toContain('9;P;0;')
+      expect(commands).not.toContain('__cherry')
+      expect(commands).not.toContain('bind')
+      expect(commands).not.toContain('jobs ')
+    })
+
+    it.each([
+      { rc: undefined, userShell: '1' },
+      { rc: '', userShell: '1' },
+      { rc: "trap '' DEBUG\n", userShell: '1' },
+      { rc: profile, userShell: '0' },
+      { rc: profile, userShell: undefined }
+    ])(
+      'emits only command output and expected frames for rc=$rc and userShell=$userShell',
+      async ({ rc, userShell }) => {
+        const output = await runBash(rc, 'printf SUCCESS\n', userShell)
+        const marker = '\x1b]633;Cherry;check;'
+        const prompt = `;P;0;${Buffer.from(root).toString('base64')};accept-line;no-jobs\x07`
+        expect(output).toBe(`${marker}1${prompt}${marker}2;B\x07SUCCESS${marker}3${prompt}`)
+      }
+    )
+  }
+
   it.skipIf(shell !== 'bash')('keeps an interactive prompt when accept-line is unbound under errexit', async () => {
     const rc = path.join(home, '.bashrc')
     await writeFile(rc, `bind -u accept-line\nbind '"\\C-m": operate-and-get-next'\nset -e\n`)
