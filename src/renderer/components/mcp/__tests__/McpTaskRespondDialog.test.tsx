@@ -127,4 +127,57 @@ describe('McpTaskRespondDialog', () => {
     await waitFor(() => expect(close).toHaveBeenCalledOnce())
     expect(request).not.toHaveBeenCalledWith('mcp.task.respond_input', expect.anything())
   })
+
+  it('reveals an invalid collapsed task answer before refreshing and accepts the correction', async () => {
+    const user = userEvent.setup()
+    const task = {
+      ...detail,
+      pendingInputRequests: {
+        count: {
+          method: 'elicitation/create',
+          params: {
+            mode: 'form',
+            requestedSchema: {
+              type: 'object',
+              properties: { count: { type: 'integer', title: 'Count', minimum: 2, maximum: 5 } },
+              required: ['count']
+            }
+          }
+        }
+      }
+    }
+    const fresh = vi.spyOn(dataApiService, 'get').mockResolvedValue(task)
+    const request = vi.spyOn(ipcApi, 'request').mockResolvedValue(true)
+    const close = vi.fn()
+    render(<McpTaskRespondDialog inline detail={task} onClose={close} />)
+    const field = screen.getByRole<HTMLInputElement>('spinbutton')
+    await user.type(field, '1')
+    const toggle = screen.getByRole('button', { name: /Collapse|折叠/ })
+    await user.click(toggle)
+    expect(field).not.toBeVisible()
+    const confirm = screen.getByRole('button', { name: /Confirm|确认/ })
+    await user.click(confirm)
+    expect(toggle).toHaveAttribute('aria-expanded', 'true')
+    expect(field).toBeVisible()
+    expect(field).toHaveFocus()
+    expect(field).toHaveValue(1)
+    expect(screen.getByRole('alert')).toBeVisible()
+    expect(screen.getByRole('alert')).toHaveTextContent(field.validationMessage)
+    expect(fresh).not.toHaveBeenCalled()
+    expect(request).not.toHaveBeenCalled()
+    expect(close).not.toHaveBeenCalled()
+
+    await user.clear(field)
+    await user.type(field, '3')
+    expect(screen.queryByRole('alert')).toBeNull()
+    await user.click(confirm)
+    await waitFor(() => expect(close).toHaveBeenCalledOnce())
+    expect(request).toHaveBeenCalledExactlyOnceWith('mcp.task.respond_input', {
+      taskId: detail.id,
+      decision: 'accept',
+      value: { count: 3 },
+      responses: { count: { decision: 'accept', value: { count: 3 } } },
+      questionDigest: detail.questionDigest
+    })
+  })
 })
