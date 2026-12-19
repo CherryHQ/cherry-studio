@@ -1,6 +1,7 @@
 import { writeFile } from 'node:fs/promises'
 
 import { expect, type Locator, type Page, type TestInfo } from '@playwright/test'
+import { escapeRegExp } from 'es-toolkit'
 
 import { AssistantSchema } from '@shared/data/types/assistant'
 import { createUniqueModelId, type Model } from '@shared/data/types/model'
@@ -24,6 +25,13 @@ const CHAT_MARKER = 'MP03_QA_PROVIDER_REPLY'
 const providerItem = (page: Page, id: string) => page.locator(`[data-testid="provider-list-item-${id}"]`)
 const detailShell = (page: Page) => page.locator('[data-testid="provider-detail-shell"]:visible')
 
+/** The selected provider's h1, matched on its rendered name: an official preset wraps the name in a link whose
+ * accessible name appends " · Official Website" (ProviderHeader.tsx), so the role name alone is not stable. */
+const providerHeading = (page: Page, name: string) =>
+  detailShell(page)
+    .getByRole('heading', { level: 1 })
+    .filter({ hasText: new RegExp(`^\\s*${escapeRegExp(name)}\\s*$`) })
+
 function modelRow(page: Page, ...modelNames: string[]): Locator {
   return page
     .getByTestId('provider-model-list')
@@ -39,15 +47,11 @@ async function selectProvider(page: Page, id: string, name: string): Promise<voi
     await search.fill(name)
   }
   await expect(item).toBeVisible()
-  if (
-    !(await page
-      .getByRole('heading', { name, exact: true, level: 1 })
-      .isVisible()
-      .catch(() => false))
-  ) {
+  const heading = providerHeading(page, name)
+  if (!(await heading.isVisible().catch(() => false))) {
     await item.click()
   }
-  await expect(page.getByRole('heading', { name, exact: true, level: 1 })).toBeVisible()
+  await expect(heading).toBeVisible()
 }
 
 /** Opens the model edit drawer with its pricing section revealed. */
