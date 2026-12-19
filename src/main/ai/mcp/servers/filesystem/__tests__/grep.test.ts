@@ -351,40 +351,72 @@ describe('grep MCP ripgrep integration', () => {
     expect(subText).not.toContain(srcTop)
   })
 
-  it.skipIf(!rgPath)('excludes default ignored directories both with and without include globs', async () => {
+  async function createGrepExclusionFixture() {
     vi.spyOn(binaryResolver, 'getBinaryPath').mockResolvedValue(rgPath!)
     // Create temp workspaces outside the repo so `.gitignore` does not mask missing `--glob` exclusions.
     const root = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'grep-default-excludes-')))
     tempDirs.push(root)
-    await Promise.all([
-      fs.mkdir(path.join(root, 'src'), { recursive: true }),
-      fs.mkdir(path.join(root, 'node_modules', 'pkg'), { recursive: true }),
-      fs.mkdir(path.join(root, '.git'), { recursive: true }),
-      fs.mkdir(path.join(root, 'dist'), { recursive: true }),
-      fs.mkdir(path.join(root, 'build'), { recursive: true }),
-      fs.mkdir(path.join(root, '__pycache__'), { recursive: true })
-    ])
-    const kept = path.join(root, 'src', 'a.ts')
-    const excluded = [
-      path.join(root, 'node_modules', 'top.ts'),
-      path.join(root, 'node_modules', 'pkg', 'deep.ts'),
-      path.join(root, '.git', 'config.ts'),
-      path.join(root, 'dist', 'bundle.ts'),
-      path.join(root, 'build', 'out.ts'),
-      path.join(root, '__pycache__', 'mod.ts')
+    const kept = [
+      path.join(root, 'ok.ts'),
+      path.join(root, 'src', 'ok.ts'),
+      path.join(root, 'src', 'plain', 'build.ts')
     ]
-    await Promise.all([fs.writeFile(kept, 'needle'), ...excluded.map((filePath) => fs.writeFile(filePath, 'needle'))])
-
-    const noIncludeText = getTextContent(await grepTool({ pattern: 'needle', path: root }, root))
-    expect(noIncludeText).toContain(kept)
-    for (const filePath of excluded) {
-      expect(noIncludeText).not.toContain(filePath)
+    const buildFile = path.join(root, 'src', 'build')
+    const packageDir = path.join(root, 'src', 'node_modules', 'pkg')
+    const excluded = [
+      ...[root, path.join(root, 'src', 'nested')].flatMap((parent) =>
+        ['.git', 'node_modules', 'dist', 'build', '__pycache__'].map((name) => path.join(parent, name, 'ignored.ts'))
+      ),
+      path.join(root, 'node_modules', 'pkg', 'deep.ts'),
+      path.join(root, 'src', 'plain', 'build', 'keep.ts'),
+      path.join(packageDir, 'keep.ts'),
+      path.join(packageDir, 'build', 'leak.ts')
+    ]
+    for (const filePath of [...kept, buildFile, ...excluded]) {
+      await fs.mkdir(path.dirname(filePath), { recursive: true })
+      await fs.writeFile(filePath, 'needle')
     }
+    return { root, kept, buildFile, excluded, packageDir }
+  }
 
-    const withIncludeText = getTextContent(await grepTool({ pattern: 'needle', path: root, include: '*.ts' }, root))
-    expect(withIncludeText).toContain(kept)
-    for (const filePath of excluded) {
-      expect(withIncludeText).not.toContain(filePath)
+  it.skipIf(!rgPath).each([
+    { label: 'without include', include: undefined },
+    { label: 'with include=*.ts', include: '*.ts' },
+    { label: 'with include=**', include: '**' }
+  ])('excludes default directories at any depth $label', async ({ include }) => {
+    const { root, kept, buildFile, excluded } = await createGrepExclusionFixture()
+    const text = getTextContent(
+      await grepTool({ pattern: 'needle', path: root, ...(include ? { include } : {}) }, root)
+    )
+
+    for (const filePath of kept) {
+      expect(text).toContain(`${filePath}:\n  1: needle`)
     }
+    if (include === '**') {
+      expect(text).toContain(`${buildFile}:\n  1: needle`)
+    }
+    expect(excluded.filter((filePath) => text.includes(`${filePath}:`))).toEqual([])
   })
+
+  it.skipIf(!rgPath)(
+    'excludes default directories at any depth when grep starts in a normal subdirectory',
+    async () => {
+      const { root } = await createGrepExclusionFixture()
+      const src = path.join(root, 'src')
+      const text = getTextContent(await grepTool({ pattern: 'needle', path: src, include: 'ok.ts' }, root))
+
+      expect(text.trim()).toBe(`${path.join(src, 'ok.ts')}:\n  1: needle`)
+    }
+  )
+
+  it.skipIf(!rgPath).each(['node_modules', 'pkg'])(
+    'excludes default directories at any depth below the explicit grep root %s',
+    async (directory) => {
+      const { root, packageDir } = await createGrepExclusionFixture()
+      const searchRoot = directory === 'pkg' ? packageDir : path.dirname(packageDir)
+      const text = getTextContent(await grepTool({ pattern: 'needle', path: searchRoot, include: '*.ts' }, root))
+
+      expect(text.trim()).toBe(`${path.join(packageDir, 'keep.ts')}:\n  1: needle`)
+    }
+  )
 })

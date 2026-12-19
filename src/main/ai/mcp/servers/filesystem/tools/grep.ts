@@ -162,15 +162,15 @@ export async function handleGrepTool(data: z.infer<typeof GrepToolSchema>, baseD
   // Apply default exclusions after user includes so broad patterns like `*.ts` do not re-include them.
   rgArgs.push(
     '--glob',
-    '!.git/**',
+    '!**/.git/',
     '--glob',
-    '!node_modules/**',
+    '!**/node_modules/',
     '--glob',
-    '!dist/**',
+    '!**/dist/',
     '--glob',
-    '!build/**',
+    '!**/build/',
     '--glob',
-    '!__pycache__/**'
+    '!**/__pycache__/'
   )
 
   // `--` ends ripgrep option parsing so a pattern like `--pre=<cmd>` is treated as a
