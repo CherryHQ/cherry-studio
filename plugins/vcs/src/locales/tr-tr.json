@@ -93,7 +93,7 @@
   "workspace.source.git_clone.branch_label": "Dal (isteğe bağlı)",
   "workspace.source.git_clone.branch_placeholder": "Varsayılan dal",
   "workspace.source.git_clone.invalid_branch": "Geçerli bir Git dalı adı girin.",
-  "workspace.source.git_clone.invalid_url": "Geçerli bir Git uzak URL girin (https://, ssh://, git:// veya SCP host:owner/repo).",
+  "workspace.source.git_clone.invalid_url": "Geçerli bir Git uzak URL girin (https://, http://, ssh://, git:// veya SCP host:owner/repo).",
   "workspace.source.git_clone.label": "Git",
   "workspace.source.git_clone.url_label": "Depo URL",
   "workspace.source.git_clone.url_placeholder": "https://github.com/owner/repo.git",
