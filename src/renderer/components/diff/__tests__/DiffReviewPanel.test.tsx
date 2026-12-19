@@ -157,7 +157,9 @@ const directTarget = { ...workspaceTarget.target, filePath: 'src/slow-workspace.
 
 function makeReviewPanel(workspace: Pick<AgentDiffSourceContribution, 'listScopes' | 'listFiles'>) {
   const registry = new UiPluginRegistry()
-  const source = { ...makeTurnBuiltInSource(), listFiles: async () => savedFiles }
+  const builtIn = makeTurnBuiltInSource()
+  const loadFileDiff = vi.fn(builtIn.loadFileDiff)
+  const source = { ...builtIn, loadFileDiff, listFiles: async () => savedFiles }
   registry.registerPlugin(
     defineUiPlugin({
       id: 'plugin.git',
@@ -166,16 +168,16 @@ function makeReviewPanel(workspace: Pick<AgentDiffSourceContribution, 'listScope
       }
     })
   )
-  const panel = (seq?: number) => (
+  const panel = (seq?: number, target = directTarget) => (
     <DiffReviewPanel
       active
       scope={baseSessionScope}
       builtInSource={source}
       registry={registry}
-      targetRequest={seq === undefined ? undefined : { seq, target: directTarget }}
+      targetRequest={seq === undefined ? undefined : { seq, target }}
     />
   )
-  return { registry, panel }
+  return { registry, panel, loadFileDiff }
 }
 
 function expectSelection(scopeId: string, path: string) {
@@ -251,6 +253,136 @@ describe('DiffReviewPanel direct file requests', () => {
     await act(async () => slow.resolve(workspaceFiles))
     expect(screen.getByRole('button', { name: /slow-workspace/ })).toBeInTheDocument()
     expectSelection('vcs:working', 'src/mcv-saved-b.txt')
+  })
+
+  it('keeps a missing file picked during refresh until it returns', async () => {
+    const user = userEvent.setup()
+    const slow = Promise.withResolvers<typeof savedFiles>()
+    let files = Promise.resolve(savedFiles)
+    const { panel, loadFileDiff } = makeReviewPanel({ listScopes: () => workspaceScopes, listFiles: () => files })
+    render(panel())
+    expect(await screen.findByTestId('styled-diff-view')).toHaveTextContent('old:vcs:working->new:src/a.ts')
+    const refresh = screen.getByRole('button', { name: 'agent.diff.refresh' })
+    files = slow.promise
+    await user.click(refresh)
+    await user.click(screen.getByRole('button', { name: /mcv-saved-b/ }))
+    loadFileDiff.mockClear()
+    await act(async () => slow.resolve([savedFiles[0]]))
+
+    expect.soft(screen.queryByTestId('styled-diff-view')).toBeNull()
+    expect.soft(loadFileDiff).not.toHaveBeenCalled()
+    expect.soft(screen.queryByRole('treeitem', { selected: true })).toBeNull()
+    const notice = screen.getByTestId('diff-file-unavailable-notice')
+    expect(notice).toHaveTextContent('src/mcv-saved-b.txt')
+    expect(notice).toHaveTextContent('agent.diff.file_unavailable.title')
+    expect(notice).toHaveTextContent('agent.diff.file_unavailable.description')
+    await user.click(refresh)
+    expect(screen.getByTestId('diff-file-unavailable-notice')).toHaveTextContent('src/mcv-saved-b.txt')
+    expect(loadFileDiff).not.toHaveBeenCalled()
+
+    files = Promise.resolve(savedFiles)
+    await user.click(refresh)
+    expectSelection('vcs:working', 'src/mcv-saved-b.txt')
+    expect(screen.queryByTestId('diff-file-unavailable-notice')).toBeNull()
+  })
+
+  const alpha = { ...savedFiles[0], path: 'alpha.ts' }
+  const rootTool = { ...savedFiles[0], path: 'tool.ts' }
+  const nestedTool = { ...savedFiles[0], path: 'src/tool.ts' }
+
+  it('keeps the missing nested file when a root file appears and restores only the original path', async () => {
+    const user = userEvent.setup()
+    let files = [alpha, nestedTool]
+    const { panel, loadFileDiff } = makeReviewPanel({ listScopes: () => workspaceScopes, listFiles: async () => files })
+    render(panel())
+    await user.click(await screen.findByTitle(nestedTool.path))
+    await waitFor(() => expectSelection('vcs:working', nestedTool.path))
+    const refresh = screen.getByRole('button', { name: 'agent.diff.refresh' })
+    files = [alpha]
+    await user.click(refresh)
+    expect(screen.getByTestId('diff-file-unavailable-notice')).toHaveTextContent(nestedTool.path)
+
+    loadFileDiff.mockClear()
+    files = [alpha, rootTool]
+    await user.click(refresh)
+    expect(within(screen.getByRole('tree')).getByTitle(rootTool.path)).toBeInTheDocument()
+    expect.soft(loadFileDiff).not.toHaveBeenCalled()
+    expect.soft(screen.queryByTestId('styled-diff-view')).toBeNull()
+    expect.soft(screen.queryByRole('treeitem', { selected: true })).toBeNull()
+    expect(screen.getByTestId('diff-file-unavailable-notice')).toHaveTextContent(nestedTool.path)
+
+    files = [alpha, rootTool, nestedTool]
+    await user.click(refresh)
+    await waitFor(() => expectSelection('vcs:working', nestedTool.path))
+    expect(screen.queryByTestId('diff-file-unavailable-notice')).toBeNull()
+  })
+
+  it('does not reopen the root file when the nested file picked during refresh disappears', async () => {
+    const user = userEvent.setup()
+    const slow = Promise.withResolvers<typeof savedFiles>()
+    const listFiles = vi.fn().mockResolvedValueOnce([rootTool, nestedTool]).mockReturnValue(slow.promise)
+    const { panel, loadFileDiff } = makeReviewPanel({ listScopes: () => workspaceScopes, listFiles })
+    render(panel())
+    await screen.findByTestId('styled-diff-view')
+    await user.click(screen.getByRole('button', { name: 'agent.diff.refresh' }))
+    await user.click(screen.getByTitle(nestedTool.path))
+    expect(within(screen.getByRole('treeitem', { selected: true })).getByTitle(nestedTool.path)).toBeInTheDocument()
+    loadFileDiff.mockClear()
+    await act(async () => slow.resolve([rootTool]))
+    expect.soft(loadFileDiff).not.toHaveBeenCalled()
+    expect.soft(screen.queryByTestId('styled-diff-view')).toBeNull()
+    expect(screen.getByTestId('diff-file-unavailable-notice')).toHaveTextContent(nestedTool.path)
+  })
+
+  it('does not open a root file for a missing absolute target inside the workspace', async () => {
+    const { panel, loadFileDiff } = makeReviewPanel({
+      listScopes: () => workspaceScopes,
+      listFiles: async () => [rootTool]
+    })
+    const filePath = '/repo/src/tool.ts'
+    render(panel(1, { ...directTarget, filePath }))
+    await screen.findByRole('button', { name: /tool.ts/ })
+    expect.soft(loadFileDiff).not.toHaveBeenCalled()
+    expect.soft(screen.queryByTestId('styled-diff-view')).toBeNull()
+    expect(screen.getByTestId('diff-file-unavailable-notice')).toHaveTextContent(filePath)
+  })
+
+  it('keeps the missing target across reselecting the checked scope and refreshing', async () => {
+    const user = userEvent.setup()
+    const { panel, loadFileDiff } = makeReviewPanel({
+      listScopes: () => workspaceScopes,
+      listFiles: async () => [alpha]
+    })
+    render(panel(1, { ...directTarget, filePath: nestedTool.path }))
+    expect(await screen.findByTestId('diff-file-unavailable-notice')).toHaveTextContent(nestedTool.path)
+    await user.click(screen.getByTestId('diff-scope-picker'))
+    await user.click(await screen.findByRole('menuitemradio', { name: 'Working tree', checked: true }))
+    expect.soft(screen.queryByTestId('diff-file-unavailable-notice')).toHaveTextContent(nestedTool.path)
+    await user.click(screen.getByRole('button', { name: 'agent.diff.refresh' }))
+    expect.soft(loadFileDiff).not.toHaveBeenCalled()
+    expect(screen.getByTestId('diff-file-unavailable-notice')).toHaveTextContent(nestedTool.path)
+  })
+
+  it('lets the user select another file after a direct target disappears', async () => {
+    const user = userEvent.setup()
+    const { panel } = makeReviewPanel({ listScopes: () => workspaceScopes, listFiles: async () => savedFiles })
+    render(panel(1))
+    expect(await screen.findByTestId('diff-file-unavailable-notice')).toHaveTextContent(directTarget.filePath)
+    await user.click(screen.getByRole('button', { name: /a.ts/ }))
+    expectSelection('vcs:working', 'src/a.ts')
+    expect(screen.queryByTestId('diff-file-unavailable-notice')).toBeNull()
+  })
+
+  it('opens the first file when switching to a scope without the selected file', async () => {
+    const user = userEvent.setup()
+    const { panel } = makeReviewPanel({ listScopes: () => workspaceScopes, listFiles: async () => workspaceFiles })
+    render(panel())
+    await user.click(await screen.findByRole('button', { name: /slow-workspace/ }))
+    expectSelection('vcs:working', directTarget.filePath)
+    await user.click(screen.getByTestId('diff-scope-picker'))
+    await user.click(await screen.findByRole('menuitemradio', { name: /Turn 1/ }))
+    expect(screen.getByTestId('styled-diff-view')).toHaveTextContent('old:turn:m1->new:src/a.ts')
+    expect(screen.queryByTestId('diff-file-unavailable-notice')).toBeNull()
   })
 
   it('dismisses a failed target on manual file selection and keeps the file after refresh', async () => {

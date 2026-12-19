@@ -160,6 +160,8 @@
   "agent.diff.empty.description": "Las ediciones de archivos de esta sesión aparecerán aquí.",
   "agent.diff.empty.title": "Aún no hay cambios",
   "agent.diff.expand_full_file": "Expandir archivo completo",
+  "agent.diff.file_unavailable.description": "Este archivo ya no está en la lista de archivos modificados. Selecciona otro archivo para ver sus diferencias.",
+  "agent.diff.file_unavailable.title": "No hay diferencias disponibles para este archivo",
   "agent.diff.hide_file_tree": "Ocultar árbol de archivos",
   "agent.diff.hunk_section_label": "Cambio {{index}} de {{total}}",
   "agent.diff.load_full_diff": "Cargar diff completo",

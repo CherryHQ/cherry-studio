@@ -160,6 +160,8 @@
   "agent.diff.empty.description": "Οι επεξεργασίες αρχείων από αυτή τη συνεδρία θα εμφανιστούν εδώ.",
   "agent.diff.empty.title": "Δεν υπάρχουν ακόμη αλλαγές",
   "agent.diff.expand_full_file": "Ανάπτυξη πλήρους αρχείου",
+  "agent.diff.file_unavailable.description": "Αυτό το αρχείο δεν βρίσκεται πλέον στη λίστα τροποποιημένων αρχείων. Επιλέξτε άλλο αρχείο για να δείτε τις διαφορές του.",
+  "agent.diff.file_unavailable.title": "Δεν υπάρχουν διαθέσιμες διαφορές για αυτό το αρχείο",
   "agent.diff.hide_file_tree": "Απόκρυψη δέντρου αρχείων",
   "agent.diff.hunk_section_label": "Αλλαγή {{index}} από {{total}}",
   "agent.diff.load_full_diff": "Φόρτωση πλήρους diff",

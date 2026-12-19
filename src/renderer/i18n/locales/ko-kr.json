@@ -160,6 +160,8 @@
   "agent.diff.empty.description": "이 세션의 파일 편집 내용이 여기에 표시됩니다.",
   "agent.diff.empty.title": "아직 변경 사항이 없습니다",
   "agent.diff.expand_full_file": "전체 파일 펼치기",
+  "agent.diff.file_unavailable.description": "이 파일은 더 이상 변경된 파일 목록에 없습니다. 다른 파일을 선택하여 변경 내역을 확인하세요.",
+  "agent.diff.file_unavailable.title": "이 파일의 변경 내역이 없습니다",
   "agent.diff.hide_file_tree": "파일 트리 숨기기",
   "agent.diff.hunk_section_label": "변경 {{index}} / {{total}}",
   "agent.diff.load_full_diff": "전체 diff 불러오기",
