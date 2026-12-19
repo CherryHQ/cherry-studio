@@ -83,6 +83,7 @@ import {
   PoeModelsResponseSchema,
   TogetherModelsResponseSchema,
   TokenDanceModelsResponseSchema,
+  TrustedRouterModelsResponseSchema,
   VercelGatewayModelsResponseSchema,
   VertexPublisherModelsResponseSchema
 } from './listModelsSchemas'
@@ -1215,6 +1216,60 @@ const poeFetcher: ModelFetcher = {
   }
 }
 
+// TrustedRouter's catalog mixes chat models with video/embedding/speech/decision
+// models. This preset only declares the chat endpoint, so discovery asks the
+// API for text-output models (`output_modalities=text` keeps `trustedrouter/auto`
+// and excludes e.g. the video-only `lightricks/ltx-2.3`) and drops any entry
+// whose declared output modalities still exclude text — a proxy that ignores
+// the query must not resurrect non-chat rows into the generic importer, which
+// would otherwise present them as chat models. `output_modalities=text` still
+// returns tool/embedding rows (e.g. `deepseek/fetch` with `supports_chat:false`
+// on `/v1/tools/fetch`), so entries that explicitly declare no chat support
+// are also dropped; rows without that metadata stay included so a proxy that
+// strips fields cannot hide chat models.
+const trustedRouterFetcher: ModelFetcher = {
+  match: (p) => matchesPreset(p, SystemProviderIds.trustedrouter),
+  fetch: async (provider, signal) => {
+    const baseUrl = formatApiHost(getBaseUrl(provider))
+    const presetBaseUrl = providerRegistryService.getProviderPreset(SystemProviderIds.trustedrouter, [
+      'endpointConfigs'
+    ]).endpointConfigs?.[ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]?.baseUrl
+    const registryModelsUrl = provider.endpointConfigs?.[ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]?.modelsApiUrls?.default
+    // A duplicated provider keeps the preset's absolute `modelsApiUrls.default`
+    // while its base URL may point at a user proxy (see `mergeEndpointConfigs`):
+    // preferring the registry URL would send the proxy-specific key to
+    // api.trustedrouter.com. Only trust the registry URL for the canonical
+    // host; otherwise derive the text-filtered URL from the provider's own
+    // base URL so credentials stay on the configured host.
+    const modelsUrl =
+      presetBaseUrl && baseUrl === formatApiHost(presetBaseUrl) && registryModelsUrl
+        ? registryModelsUrl
+        : `${baseUrl}/models?output_modalities=text`
+    const response = await getFromApi({
+      url: modelsUrl,
+      headers: defaultHeaders(provider),
+      responseSchema: TrustedRouterModelsResponseSchema,
+      abortSignal: signal
+    })
+    warnSkippedOpenAIModelEntries(provider.id, response)
+    return listing(
+      dedup(response.data, (m) => m.id)
+        .filter((m) => {
+          const outputModalities = m.architecture?.output_modalities
+          if (outputModalities?.length && !outputModalities.includes('text')) return false
+          if (m.trustedrouter?.supports_chat === false) return false
+          return true
+        })
+        .map((m) =>
+          toModel(m.id, provider, {
+            name: m.name || m.id,
+            ownedBy: m.owned_by
+          })
+        )
+    )
+  }
+}
+
 const openAICompatibleFetcher: ModelFetcher = {
   match: () => true,
   fetch: (provider, signal) => listOpenAICompatibleModels(provider, formatApiHost(getBaseUrl(provider)), signal)
@@ -1407,6 +1462,7 @@ const fetchers: ModelFetcher[] = [
   openAIFetcher,
   poeFetcher,
   commandCodeFetcher,
+  trustedRouterFetcher,
   openAICompatibleFetcher // always-match fallback, must be last
 ]
 

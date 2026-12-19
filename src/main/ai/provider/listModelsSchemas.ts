@@ -57,6 +57,45 @@ export const PoeModelsResponseSchema = z
     return { ...response, data, skippedModelCount: response.data.length - data.length }
   })
 
+// === TrustedRouter (/models?output_modalities=text) ===
+// Same envelope as OpenRouter; `architecture.output_modalities` marks models
+// that cannot serve chat (video, embeddings, speech, …) even when a proxy
+// ignores the server-side text filter. `trustedrouter.supports_chat` marks
+// tool/embedding entries that still advertise `output_modalities: ["text"]`
+// (e.g. `deepseek/fetch` on `/v1/tools/fetch`) so chat discovery can drop
+// them while keeping rows when a proxy strips the metadata.
+
+const TrustedRouterModelSchema = OpenAIModelSchema.extend({
+  architecture: z
+    .looseObject({
+      output_modalities: z.array(z.string()).optional()
+    })
+    .optional(),
+  trustedrouter: z
+    .looseObject({
+      supports_chat: z.boolean().optional()
+    })
+    .nullish()
+    .transform((v) => v ?? undefined)
+})
+
+export const TrustedRouterModelsResponseSchema = z
+  .looseObject({
+    data: z.array(
+      z.unknown().transform((model) => {
+        const parsed = TrustedRouterModelSchema.safeParse(model)
+        return parsed.success ? parsed.data : undefined
+      })
+    ),
+    object: z.string().optional()
+  })
+  .transform((response) => {
+    const data = response.data.filter(
+      (model): model is z.output<typeof TrustedRouterModelSchema> => model !== undefined
+    )
+    return { ...response, data, skippedModelCount: response.data.length - data.length }
+  })
+
 // === OpenAI Codex (/models?client_version=) ===
 export const CodexModelsResponseSchema = z.object({
   models: z.array(
