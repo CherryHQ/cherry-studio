@@ -11,6 +11,23 @@ import { getDefaultValue } from '@shared/data/preference/preferenceUtils'
 
 const logger = loggerService.withContext('PreferenceService')
 
+type ReadonlyPreferenceValue<T> = T extends object ? Readonly<T> : T
+export type PreferenceSetStateAction<T> = T | ((prev: ReadonlyPreferenceValue<T>) => T)
+
+type OptimisticUpdate = {
+  value: any
+  originalValue: any
+  timestamp: number
+  requestId: string
+  isFirst: boolean
+}
+
+type WriteSnapshot = { value: any; completion: PromiseWithResolvers<void> }
+
+type OptimisticWrite = OptimisticUpdate & {
+  pending?: WriteSnapshot
+}
+
 /**
  * Renderer-side PreferenceService providing cached access to preferences with real-time synchronization
  *
@@ -37,28 +54,8 @@ export class PreferenceService {
 
   private fullCacheLoaded = false
 
-  // Optimistic update tracking
-  private optimisticValues = new Map<
-    UnifiedPreferenceKeyType,
-    {
-      value: any
-      originalValue: any
-      timestamp: number
-      requestId: string
-      isFirst: boolean
-    }
-  >()
-
-  // Request queues for managing concurrent updates to the same key
-  private requestQueues = new Map<
-    UnifiedPreferenceKeyType,
-    Array<{
-      requestId: string
-      value: any
-      resolve: (value: void | PromiseLike<void>) => void
-      reject: (reason?: any) => void
-    }>
-  >()
+  private writes = new Map<UnifiedPreferenceKeyType, OptimisticWrite>()
+  private batchOptimisticValues = new Map<UnifiedPreferenceKeyType, OptimisticUpdate>()
 
   constructor() {
     this.setupChangeListeners()
@@ -76,18 +73,24 @@ export class PreferenceService {
 
     this.changeListenerCleanup = window.api.preference.onChanged((key, value) => {
       this.pushVersions.set(key, (this.pushVersions.get(key) ?? 0) + 1)
-      const oldValue = this.cache[key]
-
-      // Deep equality filters self-induced IPC echoes: the main-process broadcast
-      // intentionally does NOT exclude the sender (it relies on this gate to drop
-      // own-echoes), so for object/array preferences the payload is a fresh JS
-      // reference even when the value is unchanged.
-      if (!isEqual(oldValue, value)) {
-        this.cache[key] = value
-        this.notifyChangeListeners(key)
-        logger.debug(`Preference ${key} updated to:`, { value })
+      const batch = this.batchOptimisticValues.get(key)
+      if (batch) batch.originalValue = value
+      const write = this.writes.get(key)
+      if (write) {
+        // Both sender echoes and external pushes confirm the rollback value.
+        // A newer unsent snapshot stays visible until its own IPC settles.
+        write.originalValue = value
+        if (write.pending) return
       }
+      this.publish(key, value)
     })
+  }
+
+  private publish(key: UnifiedPreferenceKeyType, value: any) {
+    if (isEqual(this.cache[key], value)) return
+    if (value === undefined) delete this.cache[key]
+    else this.cache[key] = value
+    this.notifyChangeListeners(key)
   }
 
   /**
@@ -126,6 +129,7 @@ export class PreferenceService {
     try {
       // Fetch from main process if not cached
       const value = await window.api.preference.get(key)
+      if (this.isCached(key)) return this.cache[key]
       this.cache[key] = value
 
       // since not cached, notify change listeners to receive the value
@@ -150,69 +154,70 @@ export class PreferenceService {
    */
   public async set<K extends UnifiedPreferenceKeyType>(
     key: K,
-    value: UnifiedPreferenceType[K],
+    value: PreferenceSetStateAction<UnifiedPreferenceType[K]>,
     options: PreferenceUpdateOptions = { optimistic: true }
   ): Promise<void> {
-    if (options.optimistic) {
-      return this.setOptimistic(key, value)
-    } else {
-      return this.setPessimistic(key, value)
+    const next =
+      typeof value === 'function' ? value(this.isCached(key) ? this.cache[key] : getDefaultValue(key)) : value
+    return options.optimistic ? this.setOptimistic(key, next) : this.setPessimistic(key, next)
+  }
+
+  private setOptimistic(key: UnifiedPreferenceKeyType, value: any): Promise<void> {
+    const active = this.writes.get(key)
+    if (active) {
+      // Superseded callers settle together when the latest snapshot is persisted.
+      const completion = active.pending?.completion ?? Promise.withResolvers<void>()
+      active.pending = { value, completion }
+      this.publish(key, value)
+      return completion.promise
     }
-  }
 
-  /**
-   * Optimistic update: Queue request to prevent race conditions
-   * Updates UI immediately, then syncs to database with rollback on failure
-   * @param key The preference key to update
-   * @param value The new value to set
-   * @returns Promise that resolves when update completes
-   */
-  private async setOptimistic<K extends UnifiedPreferenceKeyType>(
-    key: K,
-    value: UnifiedPreferenceType[K]
-  ): Promise<void> {
-    const requestId = this.generateRequestId()
-    return this.enqueueRequest(key, requestId, value)
-  }
-
-  /**
-   * Execute optimistic update with proper race condition handling
-   * @param key The preference key to update
-   * @param value The new value to set
-   * @param requestId Unique identifier for this update request
-   * @returns Promise that resolves when update completes
-   */
-  private async executeOptimisticUpdate(key: UnifiedPreferenceKeyType, value: any, requestId: string): Promise<void> {
-    const existingState = this.optimisticValues.get(key)
-    const isFirst = !existingState
-    const originalValue = isFirst ? this.cache[key] : existingState.originalValue
-
-    // Update cache immediately for responsive UI
-    this.cache[key] = value
-    this.notifyChangeListeners(key)
-
-    // Track optimistic state with proper original value protection
-    this.optimisticValues.set(key, {
+    const batch = this.batchOptimisticValues.get(key)
+    const write: OptimisticWrite = {
       value,
-      originalValue, // Use real original value (from first request) or current if first
+      originalValue: batch ? batch.originalValue : this.cache[key],
       timestamp: Date.now(),
-      requestId,
-      isFirst
-    })
+      requestId: this.generateRequestId(),
+      isFirst: true
+    }
+    this.writes.set(key, write)
+    this.publish(key, value)
+    const completion = Promise.withResolvers<void>()
+    void this.persistOptimistic(key, write, completion)
+    return completion.promise
+  }
 
-    logger.debug(`Optimistic update for ${key} (${requestId})${isFirst ? ' [FIRST]' : ''}`)
+  private async persistOptimistic(
+    key: UnifiedPreferenceKeyType,
+    write: OptimisticWrite,
+    completion: PromiseWithResolvers<void>
+  ): Promise<void> {
+    while (true) {
+      const version = this.pushVersions.get(key)
+      let failed = false
+      try {
+        await window.api.preference.set(key, write.value)
+        // A broadcast during the IPC already supplied the latest confirmed value.
+        if (this.pushVersions.get(key) === version) write.originalValue = write.value
+        completion.resolve()
+      } catch (error) {
+        failed = true
+        completion.reject(error)
+        logger.error(`Optimistic update failed for ${key}:`, error as Error)
+      }
 
-    // Attempt to persist to main process
-    try {
-      await window.api.preference.set(key, value)
-      // Success: confirm optimistic update
-      this.confirmOptimistic(key, requestId)
-      logger.debug(`Optimistic update for ${key} (${requestId}) confirmed`)
-    } catch (error) {
-      // Failure: rollback optimistic update
-      this.rollbackOptimistic(key, requestId)
-      logger.error(`Optimistic update failed for ${key} (${requestId}), rolling back:`, error as Error)
-      throw error
+      if (this.writes.get(key) !== write) return
+      if (!write.pending) {
+        this.writes.delete(key)
+        if (failed) this.publish(key, write.originalValue)
+        return
+      }
+      completion = write.pending.completion
+      write.value = write.pending.value
+      write.pending = undefined
+      write.isFirst = false
+      write.requestId = this.generateRequestId()
+      write.timestamp = Date.now()
     }
   }
 
@@ -349,36 +354,19 @@ export class PreferenceService {
    */
   private async setMultipleOptimistic(updates: Partial<UnifiedPreferenceType>): Promise<void> {
     const batchRequestId = this.generateRequestId()
-    const originalValues: Record<string, any> = {}
     const keysToUpdate = Object.keys(updates) as UnifiedPreferenceKeyType[]
-
-    // For batch updates, we need to check for existing optimistic states
-    // and preserve the original values from first requests
-    for (const key of keysToUpdate) {
-      const existingState = this.optimisticValues.get(key)
-      originalValues[key] = existingState ? existingState.originalValue : this.cache[key]
-    }
-
-    // Update cache immediately and track original values
-    for (const [key, value] of Object.entries(updates)) {
-      this.cache[key as UnifiedPreferenceKeyType] = value
-      this.notifyChangeListeners(key)
-    }
-
-    // Track optimistic states for all keys with proper original value protection
     const timestamp = Date.now()
-    keysToUpdate.forEach((key) => {
-      const existingState = this.optimisticValues.get(key)
-      const isFirst = !existingState
-
-      this.optimisticValues.set(key, {
+    for (const key of keysToUpdate) {
+      const existing = this.batchOptimisticValues.get(key) ?? this.writes.get(key)
+      this.batchOptimisticValues.set(key, {
         value: updates[key],
-        originalValue: originalValues[key], // Use protected original value
+        originalValue: existing ? existing.originalValue : this.cache[key],
         timestamp,
-        requestId: `${batchRequestId}_${key}`, // Unique ID per key in batch
-        isFirst
+        requestId: `${batchRequestId}_${key}`,
+        isFirst: !existing
       })
-    })
+      this.publish(key, updates[key])
+    }
 
     logger.debug(`Optimistic batch update for ${keysToUpdate.length} preferences (${batchRequestId})`)
 
@@ -386,11 +374,11 @@ export class PreferenceService {
     try {
       await window.api.preference.setMultiple(updates)
       // Success: confirm all optimistic updates
-      keysToUpdate.forEach((key) => this.confirmOptimistic(key, `${batchRequestId}_${key}`))
+      keysToUpdate.forEach((key) => this.finishBatch(key, `${batchRequestId}_${key}`, true))
       logger.debug(`Optimistic batch update confirmed for ${keysToUpdate.length} preferences (${batchRequestId})`)
     } catch (error) {
       // Failure: rollback all optimistic updates
-      keysToUpdate.forEach((key) => this.rollbackOptimistic(key, `${batchRequestId}_${key}`))
+      keysToUpdate.forEach((key) => this.finishBatch(key, `${batchRequestId}_${key}`, false))
       logger.error(
         `Optimistic batch update failed, rolling back ${keysToUpdate.length} preferences (${batchRequestId}):`,
         error as Error
@@ -474,6 +462,7 @@ export class PreferenceService {
           }
           // Reread on races; never return cache values that may have been rolled back.
           if (this.pushVersions.get(key) !== version) continue
+          if (this.writes.has(key)) return { ok: false } as const
           this.alignedKeys.add(key)
           const changed = !isEqual(this.cache[key], value)
           this.cache[key] = value
@@ -618,143 +607,29 @@ export class PreferenceService {
     }
   }
 
-  /**
-   * Confirm an optimistic update when main process confirms the update
-   * @param key The preference key that was updated
-   * @param requestId The unique identifier for the update request
-   */
-  private confirmOptimistic(key: UnifiedPreferenceKeyType, requestId: string): void {
-    const optimisticState = this.optimisticValues.get(key)
-    if (optimisticState && optimisticState.requestId === requestId) {
-      this.optimisticValues.delete(key)
-      logger.debug(`Optimistic update confirmed for ${key} (${requestId})`)
-
-      // Process next queued request
-      this.completeQueuedRequest(key)
-    } else {
-      logger.warn(
-        `Attempted to confirm mismatched request for ${key}: expected ${optimisticState?.requestId}, got ${requestId}`
-      )
-    }
+  private finishBatch(key: UnifiedPreferenceKeyType, requestId: string, success: boolean) {
+    const batch = this.batchOptimisticValues.get(key)
+    if (batch?.requestId !== requestId) return
+    this.batchOptimisticValues.delete(key)
+    if (!success && !this.writes.has(key)) this.publish(key, batch.originalValue)
   }
 
-  /**
-   * Rollback an optimistic update when main process update fails
-   * @param key The preference key to rollback
-   * @param requestId The unique identifier for the failed update request
-   */
-  private rollbackOptimistic(key: UnifiedPreferenceKeyType, requestId: string): void {
-    const optimisticState = this.optimisticValues.get(key)
-    if (optimisticState && optimisticState.requestId === requestId) {
-      // Restore original value (the real original value from first request)
-      this.cache[key] = optimisticState.originalValue
-      this.notifyChangeListeners(key)
-
-      // Clear optimistic state
-      this.optimisticValues.delete(key)
-
-      const duration = Date.now() - optimisticState.timestamp
-      logger.warn(`Optimistic update rolled back for ${key} (${requestId}) after ${duration}ms to original value`)
-
-      // Process next queued request
-      this.completeQueuedRequest(key)
-    } else {
-      logger.warn(
-        `Attempted to rollback mismatched request for ${key}: expected ${optimisticState?.requestId}, got ${requestId}`
-      )
-    }
+  public getPendingOptimisticUpdates(): Array<OptimisticUpdate & { key: string }> {
+    return [
+      ...Array.from(this.batchOptimisticValues, ([key, update]) => ({ key, ...update })),
+      ...Array.from(this.writes, ([key, { value, originalValue, timestamp, requestId, isFirst }]) => ({
+        key,
+        value,
+        originalValue,
+        timestamp,
+        requestId,
+        isFirst
+      }))
+    ]
   }
 
-  /**
-   * Get all pending optimistic updates for debugging purposes
-   * @returns Array of pending optimistic update information
-   */
-  public getPendingOptimisticUpdates(): Array<{
-    key: string
-    value: any
-    originalValue: any
-    timestamp: number
-    requestId: string
-    isFirst: boolean
-  }> {
-    return Array.from(this.optimisticValues.entries()).map(([key, state]) => ({
-      key,
-      value: state.value,
-      originalValue: state.originalValue,
-      timestamp: state.timestamp,
-      requestId: state.requestId,
-      isFirst: state.isFirst
-    }))
-  }
-
-  /**
-   * Generate unique request ID for tracking concurrent requests
-   * @returns Unique request identifier string
-   */
   private generateRequestId(): string {
     return `req_${Date.now()}_${Math.random().toString(36).substring(2, 11)}`
-  }
-
-  /**
-   * Add request to queue for a specific key to prevent race conditions
-   * @param key The preference key to update
-   * @param requestId Unique identifier for this request
-   * @param value The value to set
-   * @returns Promise that resolves when the request is processed
-   */
-  private enqueueRequest(key: UnifiedPreferenceKeyType, requestId: string, value: any): Promise<void> {
-    return new Promise<void>((resolve, reject) => {
-      if (!this.requestQueues.has(key)) {
-        this.requestQueues.set(key, [])
-      }
-
-      const queue = this.requestQueues.get(key)!
-      queue.push({ requestId, value, resolve, reject })
-
-      // If this is the first request in queue, process it immediately
-      if (queue.length === 1) {
-        void this.processNextQueuedRequest(key)
-      }
-    })
-  }
-
-  /**
-   * Process the next queued request for a key
-   * @param key The preference key to process requests for
-   * @returns Promise that resolves when processing completes
-   */
-  private async processNextQueuedRequest(key: UnifiedPreferenceKeyType): Promise<void> {
-    const queue = this.requestQueues.get(key)
-    if (!queue || queue.length === 0) {
-      return
-    }
-
-    const currentRequest = queue[0]
-    try {
-      await this.executeOptimisticUpdate(key, currentRequest.value, currentRequest.requestId)
-      currentRequest.resolve()
-    } catch (error) {
-      currentRequest.reject(error)
-    }
-  }
-
-  /**
-   * Complete current request and process next in queue
-   * @param key The preference key to complete processing for
-   */
-  private completeQueuedRequest(key: UnifiedPreferenceKeyType): void {
-    const queue = this.requestQueues.get(key)
-    if (queue && queue.length > 0) {
-      queue.shift() // Remove completed request
-
-      // Process next request if any
-      if (queue.length > 0) {
-        void this.processNextQueuedRequest(key)
-      } else {
-        // Clean up empty queue
-        this.requestQueues.delete(key)
-      }
-    }
   }
 
   /**
@@ -777,8 +652,11 @@ export class PreferenceService {
     }
 
     // Clear all optimistic states and request queues
-    this.optimisticValues.clear()
-    this.requestQueues.clear()
+    for (const write of this.writes.values()) {
+      write.pending?.completion.reject(new Error('Preference service shut down'))
+    }
+    this.writes.clear()
+    this.batchOptimisticValues.clear()
 
     this.clearCache()
     this.allChangesListeners.clear()

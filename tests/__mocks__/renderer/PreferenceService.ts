@@ -1,5 +1,6 @@
 import { vi } from 'vitest'
 
+import type { UnifiedPreferenceKeyType } from '@shared/data/preference/preferenceTypes'
 import { getDefaultValue } from '@shared/data/preference/preferenceUtils'
 
 /**
@@ -62,6 +63,7 @@ export const mockPreferenceDefaults: Record<string, any> = {
   'feature.agent.file_pane.scroll_past_end': false,
   'feature.agent.file_pane.tab_size': 2,
   'chat.topics.sort': getDefaultValue('chat.topics.sort'),
+  'agent.session.show': getDefaultValue('agent.session.show'),
   'agent.session.sort': getDefaultValue('agent.session.sort'),
   'agent.details.sections': getDefaultValue('agent.details.sections'),
   'agent.workbench.config': getDefaultValue('agent.workbench.config'),
@@ -135,11 +137,14 @@ export const createMockPreferenceService = (
       return Promise.resolve(result)
     }),
 
-    set: vi.fn((key: string, value: any) => {
+    set: vi.fn(async (key: string, action: any) => {
+      const value =
+        typeof action === 'function'
+          ? action(state.get(key) ?? mockPreferenceDefaults[key] ?? getDefaultValue(key as UnifiedPreferenceKeyType))
+          : action
       alignedValues.set(key, value)
       state.set(key, value)
       listeners.get(key)?.forEach((listener) => listener())
-      return Promise.resolve()
     }),
 
     setMultiple: vi.fn((values: Record<string, any>) => {

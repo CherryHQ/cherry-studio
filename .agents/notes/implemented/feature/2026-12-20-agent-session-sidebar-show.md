@@ -19,6 +19,8 @@ Add a reusable `showMenu` prop to `ConversationListOptionsMenu` and wire a **Sho
    - `builtin.vcs` registers `worktree` displaying `scope.environment.name` when provisioned by `builtin.vcs` / `worktree` (no RPCs).
    - `builtin.github` registers `pr-status` displaying the primary PR state icon, `#number`, optional CI check status dot, and `+N` overflow count from branch detection (`workspace.status`) and existing `pr_agent_sessions` links, using a concurrency-limited (max 2) abortable scheduler and a 30-second unavailable backoff. Manual PR linking is intentionally out of scope for this change.
 
+Each Show toggle uses a functional updater. Keeping a second copy in the menu would leave other subscribers reading stale values. The renderer preference service publishes each edit immediately and combines pending saves per key. A failed final save restores the latest confirmation, including changes from another window.
+
 ## Alternatives considered
 
 - **Separate Show preferences per grouping mode**: rejected because users expect toggling an item (such as Model or Worktree) to persist when switching grouping modes; automatic suppression avoids redundant display without forcing repeated reconfiguration.
@@ -40,3 +42,4 @@ Add a reusable `showMenu` prop to `ConversationListOptionsMenu` and wire a **Sho
 - AC3 — `SessionItem.test.tsx` and `Sessions.test.tsx` verify right-side agent avatars (including coexistence with channel icons), grouping suppression, and second-line metadata rendering (hiding Project on system workspaces).
 - AC4 — `PluginHostIntegration.test.tsx` and `packages/plugin-sdk/tests/boundary/dependencies.test.ts` verify plugin slot registration, error isolation, and domain-neutral SDK/protocol boundaries.
 - AC5 — `VcsWorktreeSidebarBadge.test.tsx` and `GitHubPrSidebarBadge.test.tsx` verify worktree rendering, workspace PR detection, `pr_agent_sessions` bindings, overflow counts, and cache-clear resets.
+- AC6 — `SessionListOptionsMenu.test.tsx` checks three immediate toggles with two saves. `PreferenceService.test.ts` covers sender echoes, external changes and rollback.

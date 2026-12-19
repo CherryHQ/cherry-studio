@@ -1,5 +1,5 @@
 import { Bot, FolderPlus, History } from 'lucide-react'
-import { useCallback, useMemo, useRef, useState } from 'react'
+import { useCallback, useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { getPluginI18nNamespace } from '@cherrystudio/plugin-sdk/ui'
@@ -58,38 +58,13 @@ export function SessionListOptionsMenu({
   const badgeContributions = useAgentSessionSidebarBadgeContributions()
   const badgePluginIds = useMemo(() => badgeContributions.map((entry) => entry.pluginId), [badgeContributions])
   const pluginI18nVersion = usePluginsI18nVersion(badgePluginIds)
-  const committedShowConfig = useMemo(() => normalizeAgentSessionShowConfig(rawShowConfig), [rawShowConfig])
-  const [pendingShowConfig, setPendingShowConfig] = useState<AgentSessionShowConfig | null>(null)
-  const committedShowConfigRef = useRef<AgentSessionShowConfig>(committedShowConfig)
-  const latestShowConfigRef = useRef<AgentSessionShowConfig>(committedShowConfig)
-  const pendingWriteCountRef = useRef(0)
-
-  committedShowConfigRef.current = committedShowConfig
-  if (pendingWriteCountRef.current === 0) {
-    latestShowConfigRef.current = committedShowConfig
-  }
-  const displayShowConfig = pendingShowConfig ?? committedShowConfig
+  const showConfig = useMemo(() => normalizeAgentSessionShowConfig(rawShowConfig), [rawShowConfig])
 
   const updateShowConfig = useCallback(
     (updater: (current: AgentSessionShowConfig) => AgentSessionShowConfig) => {
-      const next = updater(latestShowConfigRef.current)
-      latestShowConfigRef.current = next
-      setPendingShowConfig(next)
-      pendingWriteCountRef.current += 1
-      let failed = false
-      void Promise.resolve(setShowConfig(next))
-        .catch(() => {
-          failed = true
-        })
-        .finally(() => {
-          pendingWriteCountRef.current = Math.max(0, pendingWriteCountRef.current - 1)
-          if (pendingWriteCountRef.current === 0) {
-            if (failed) {
-              latestShowConfigRef.current = committedShowConfigRef.current
-            }
-            setPendingShowConfig(null)
-          }
-        })
+      void setShowConfig((current) => updater(normalizeAgentSessionShowConfig(current))).catch(() => {
+        // usePreference logs failures and PreferenceService restores the confirmed value.
+      })
     },
     [setShowConfig]
   )
@@ -113,7 +88,7 @@ export function SessionListOptionsMenu({
     ).map(({ field, suppressed }) => ({
       id: field,
       label: t(SESSION_SHOW_FIELD_LABEL_KEYS[field]),
-      checked: displayShowConfig[field],
+      checked: showConfig[field],
       suppressedByGroup: suppressed,
       suppressedLabel: suppressed ? groupedHint : undefined,
       onToggle: (checked: boolean) => toggleBuiltin(field, checked)
@@ -131,7 +106,7 @@ export function SessionListOptionsMenu({
       return {
         id: slotKey,
         label,
-        checked: isSessionShowSlotEnabled(displayShowConfig, slotKey, entry.contribution.defaultVisible ?? false),
+        checked: isSessionShowSlotEnabled(showConfig, slotKey, entry.contribution.defaultVisible ?? false),
         icon: hasIcon ? (
           <PluginIcon
             icon={entry.contribution.icon}
@@ -162,7 +137,7 @@ export function SessionListOptionsMenu({
         ...(pluginOptions.length > 0 ? [{ id: 'plugins', options: pluginOptions }] : [])
       ]
     }
-  }, [badgeContributions, displayShowConfig, i18n, mode, pluginI18nVersion, t, updateShowConfig])
+  }, [badgeContributions, showConfig, i18n, mode, pluginI18nVersion, t, updateShowConfig])
 
   return (
     <ConversationListOptionsMenu

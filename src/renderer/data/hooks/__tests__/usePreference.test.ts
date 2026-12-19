@@ -1,7 +1,7 @@
 import { act, renderHook } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import { useMultiplePreferences } from '@data/hooks/usePreference'
+import { useMultiplePreferences, usePreference } from '@data/hooks/usePreference'
 import { preferenceService } from '@data/PreferenceService'
 import type { UnifiedPreferenceKeyType } from '@shared/data/preference/preferenceTypes'
 
@@ -37,6 +37,52 @@ function installPreferenceBoundary() {
 
 afterEach(() => {
   vi.restoreAllMocks()
+})
+
+describe('usePreference', () => {
+  const key = 'chat.message.font_size'
+  afterEach(() => {
+    preferenceService.clearCache()
+    vi.unstubAllGlobals()
+  })
+
+  it('composes same-frame updates and rejects a throwing updater without writing', async () => {
+    const set = vi.fn(async () => {})
+    vi.stubGlobal('api', { preference: { set } })
+    await preferenceService.set(key, 12)
+    const { result } = renderHook(() => usePreference(key))
+    const update = result.current[1]
+    await act(async () => {
+      await Promise.all([update(14), update((prev) => prev + 1), update((prev) => prev + 1)])
+    })
+    expect(result.current[0]).toBe(16)
+    expect(set).toHaveBeenLastCalledWith(key, 16)
+    set.mockClear()
+    await expect(
+      update(() => {
+        throw new Error('invalid')
+      })
+    ).rejects.toThrow('invalid')
+    expect(set).not.toHaveBeenCalled()
+    expect(result.current[0]).toBe(16)
+  })
+
+  it('waits for pessimistic persistence and preserves the previous value on failure', async () => {
+    const set = vi.fn(async () => {})
+    vi.stubGlobal('api', { preference: { set } })
+    await preferenceService.set(key, 12)
+    const { result } = renderHook(() => usePreference(key, { optimistic: false }))
+    const request = Promise.withResolvers<void>()
+    set.mockReturnValueOnce(request.promise)
+    const update = result.current[1]((prev) => prev + 1)
+    expect(set).toHaveBeenLastCalledWith(key, 13)
+    expect(preferenceService.getCachedValue(key)).toBe(12)
+    request.reject(new Error('failed'))
+    await expect(update).rejects.toThrow('failed')
+    expect(result.current[0]).toBe(12)
+    await act(() => result.current[1](14))
+    expect(result.current[0]).toBe(14)
+  })
 })
 
 describe('useMultiplePreferences', () => {
