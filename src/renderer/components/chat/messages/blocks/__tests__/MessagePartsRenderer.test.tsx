@@ -3570,6 +3570,20 @@ describe('MessagePartsRenderer', () => {
       expect(screen.getByTestId('mock-message-tools')).toHaveAttribute('data-status', 'error')
     })
 
+    it.each([false, true])('shows output truncation outside collapsed reasoning (partial answer: %s)', (hasAnswer) => {
+      const answer = { type: 'text', text: 'partial answer' } as const
+      const data = { message: 'Output limit reached', i18nKey: 'output_token_limit_reached' }
+      renderParts([
+        ...(hasAnswer ? [answer] : []),
+        { type: 'reasoning', text: 'Investigating', state: 'done' },
+        { type: 'data-error', data }
+      ])
+
+      expect(screen.queryByTestId('mock-thinking-block')).toBeNull()
+      if (hasAnswer) expect(screen.getByText(answer.text)).toBeVisible()
+      expect(screen.getByTestId('mock-error-block')).toBeVisible()
+    })
+
     it('keeps terminal reasoning alongside the process error', () => {
       renderParts([
         { type: 'text', text: 'partial answer' },

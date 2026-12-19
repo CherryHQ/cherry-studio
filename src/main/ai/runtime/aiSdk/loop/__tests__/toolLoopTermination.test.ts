@@ -165,6 +165,17 @@ describe('tool-loop termination', () => {
 })
 
 describe('resolveOutputTokenLimitTerminalError', () => {
+  it('exempts only the exact step that yielded to a queued steer from the output limit', async () => {
+    const steps = makeSteps([{ ok: true }])
+    const steer = trackSteerYieldStopCondition(() => true)
+    await steer({ steps })
+
+    expect(resolveOutputTokenLimitTerminalError(steps, 'length', [steer])).toBeUndefined()
+    expect(resolveOutputTokenLimitTerminalError(makeSteps([]), 'length', [steer])).toMatchObject({
+      i18nKey: 'output_token_limit_reached'
+    })
+  })
+
   it('classifies only a truncated final step as an expected provider failure', () => {
     const stop = { finishReason: 'stop' } as StepResult<ToolSet>
     const length = { finishReason: 'length' } as StepResult<ToolSet>

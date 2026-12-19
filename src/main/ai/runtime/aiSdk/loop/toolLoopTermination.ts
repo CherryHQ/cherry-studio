@@ -144,7 +144,10 @@ export class OutputTokenLimitTerminalError extends Error {
 
 export function resolveOutputTokenLimitTerminalError(
   steps: Array<StepResult<ToolSet>>,
-  finishReason?: FinishReason
+  finishReason?: FinishReason,
+  stopWhen?: ToolLoopStopWhen
 ): OutputTokenLimitTerminalError | undefined {
-  return (steps.at(-1)?.finishReason ?? finishReason) === 'length' ? new OutputTokenLimitTerminalError() : undefined
+  if ((steps.at(-1)?.finishReason ?? finishReason) !== 'length') return undefined
+  if (wasStopReasonTriggered(stopWhen, 'steer-yield', steps)) return undefined
+  return new OutputTokenLimitTerminalError()
 }

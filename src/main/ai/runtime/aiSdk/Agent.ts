@@ -468,7 +468,7 @@ export class Agent<T extends AppProviderKey = AppProviderKey> {
               stopWhen: params.options?.stopWhen
             }) ??
             resolveContentFilterTerminalError(steps ?? []) ??
-            resolveOutputTokenLimitTerminalError(steps ?? [], pendingFinish?.finishReason))
+            resolveOutputTokenLimitTerminalError(steps ?? [], pendingFinish?.finishReason, params.options?.stopWhen))
       if (terminalError) throw terminalError
       if (pendingFinish) {
         if (!(await commitFinish(pendingFinish))) {

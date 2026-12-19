@@ -10,7 +10,7 @@ import { serializeError } from '@main/ai/utils/serializeError'
 import { getSentryLogContext } from '@shared/utils/sentry'
 
 import { markTrustedLocalToolTerminalFailure } from '../localToolTerminalOutcome'
-import { createToolCallLimitStopCondition } from '../toolLoopTermination'
+import { createToolCallLimitStopCondition, trackSteerYieldStopCondition } from '../toolLoopTermination'
 import type { AgentLoopParams } from '../types'
 
 const mockCreateAgent = vi.fn()
@@ -453,6 +453,23 @@ describe('Agent', () => {
 
     await expect(reader.read()).resolves.toMatchObject({ value: { type: 'finish' }, done: false })
     await expect(reader.read()).resolves.toEqual({ value: undefined, done: true })
+  })
+
+  it('commits a length finish cleanly when the final tool step yields to a queued steer', async () => {
+    const finish = { type: 'finish', finishReason: 'length' } as const
+    const steps = [{ finishReason: 'length', toolResults: [{ toolCallId: 'lookup', output: 'done' }] }]
+    const stopWhen = trackSteerYieldStopCondition(() => true)
+    await stopWhen({ steps: steps as never })
+    mockStream([finish], { steps, finishReason: 'length' })
+    const onFinish = vi.fn()
+    const onError = vi.fn(() => 'abort' as const)
+    const agent = await makeAgent({ options: { stopWhen }, hookParts: [{ onFinish, onError }] })
+    const reader = agent.stream([], new AbortController().signal).getReader()
+
+    await expect(reader.read()).resolves.toEqual({ value: finish, done: false })
+    await expect(reader.read()).resolves.toEqual({ value: undefined, done: true })
+    expect(onFinish).toHaveBeenCalledOnce()
+    expect(onError).not.toHaveBeenCalled()
   })
 
   it('forwards an approval finish at maxToolCalls=1 when the cap condition was not evaluated', async () => {

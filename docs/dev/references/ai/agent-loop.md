@@ -155,7 +155,8 @@ see [Agent Session Runtime](./agent-session-runtime.md#live-follow-up).
   localizes the message. A filtered step that already streamed text still
   finishes normally.
 - `Agent.stream` raises `OutputTokenLimitTerminalError` when the final step
-  ends with `length`. If the step has no finish reason, it uses the held
+  ends with `length`. A tracked steer yield on that step takes precedence so the
+  queued steer can continue. If the step has no finish reason, it uses the held
   `finish` chunk's reason. With `contextOwner: 'caller'`, it forwards the
   `finish` chunk unchanged.
 - The writer is settled exactly once via the `then`/`catch` of the
