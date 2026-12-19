@@ -29,13 +29,13 @@ function parseToolSchemaDepthRejection(error: APICallError) {
   return Number.isSafeInteger(limit) && limit > 0 ? limit : 12
 }
 
-async function warnSkippedTool(error: APICallError, name: string) {
+async function warnSkippedTool(error: APICallError, name: string, eventKey: string) {
   const tool =
     error instanceof ProviderToolSchemaError ? [error.mcpServerName, error.toolName].filter(Boolean).join(' / ') : name
   try {
     await application.get('NotificationService').publish(
       {
-        eventKey: 'tool-schema-depth:' + crypto.randomUUID(),
+        eventKey,
         category: 'system',
         kind: 'tool-schema-warning',
         title: t('ai.tool_schema.skipped_title'),
@@ -55,6 +55,7 @@ function canSkip(
   custom: CustomToolChoiceConstraint | undefined
 ) {
   if (!tools?.some((tool) => tool.type === 'function' && tool.name === name)) return false
+  if (toolChoice?.type === 'tool' && toolChoice.toolName === name) return false
   if (custom === 'unknown-mandatory' || (typeof custom === 'object' && custom.name === name)) return false
   if (tools.length === 1 && (custom || toolChoice?.type === 'required' || toolChoice?.type === 'tool')) return false
   return !prompt.some(
@@ -107,20 +108,23 @@ export function toolSchemaDepthRetry(
     })
     const skip = changed ? undefined : rejectedToolName(error)
     if (!changed && (!skip || !constraints.has(base) || !canSkip(current.options, skip, constraints.get(base)))) return
-    // ai-retry does not merge tools or toolChoice. Apply each repair to the original call at the model boundary.
+    const warningEventKey = skip ? `tool-schema-depth:${crypto.randomUUID()}` : undefined
+    let warned = false
+    // ai-retry does not merge tools. Apply each repair to the original call at the model boundary.
     const model = wrapLanguageModel({
       model: base,
       middleware: {
         specificationVersion: 'v3',
         transformParams: async ({ params }) => {
           const updated = skip ? repaired.filter((tool) => tool.name !== skip) : repaired
-          if (skip) await warnSkippedTool(error, skip)
-          const reset = params.toolChoice?.type === 'tool' && params.toolChoice.toolName === skip
+          if (skip && warningEventKey && !warned) {
+            warned = true
+            await warnSkippedTool(error, skip, warningEventKey)
+          }
           return {
             ...params,
             prompt: skip === GEN_UI_TOOL_NAME ? withoutInlineUi(params.prompt) : params.prompt,
-            tools: updated,
-            toolChoice: reset ? { type: 'auto' } : params.toolChoice
+            tools: updated
           }
         }
       }

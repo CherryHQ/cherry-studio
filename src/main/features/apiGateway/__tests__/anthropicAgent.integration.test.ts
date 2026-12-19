@@ -588,6 +588,44 @@ describe('internal Anthropic agent through the production gateway and SDK', () =
     })
   })
 
+  it('retains the tool named by an OpenAI caller when another tool is available', async () => {
+    const publish = vi.mocked(application.get('NotificationService').publish)
+    publish.mockClear()
+    const name = 'mcp__docs__search'
+    const choice = { type: 'function', function: { name } } as const
+    let parameters: Record<string, unknown> = toolSchema
+    for (let i = 0; i < 7; i++) parameters = { type: 'object', properties: { child: parameters } }
+    mocks.transport.mockImplementation(async () =>
+      Response.json(
+        { error: { message: depthMessage.replace('tools[0]', 'tools[1]'), type: 'invalid_request_error' } },
+        { status: 400 }
+      )
+    )
+    const error = await processMessage({
+      params: {
+        model: 'wire:wire-model',
+        messages: [{ role: 'user', content: 'Hello' }],
+        tools: [
+          { type: 'function', function: { name: 'read', parameters: toolSchema } },
+          { type: 'function', function: { name, parameters } }
+        ],
+        tool_choice: choice,
+        stream: true
+      },
+      inputFormat: 'openai',
+      outputFormat: 'openai',
+      requestHeaders: new Headers()
+    }).catch((cause: unknown) => cause)
+    expect(mocks.transport).toHaveBeenCalledTimes(3)
+    for (const [, init] of mocks.transport.mock.calls) {
+      const body = JSON.parse(String(init?.body))
+      expect(body.tools).toHaveLength(2)
+      expect(body.tool_choice).toEqual(choice)
+    }
+    expect(JSON.parse(buildStreamErrorFrame('openai', error).slice(6)).error.message).toContain('docs / search')
+    expect(publish).not.toHaveBeenCalled()
+  })
+
   it('recovers a Work turn when the upstream rejects tools[9] beyond twelve levels', async () => {
     const model = 'depth-limited'
     addModel(model, ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS)

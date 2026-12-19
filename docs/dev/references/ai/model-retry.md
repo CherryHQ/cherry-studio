@@ -54,7 +54,7 @@ Only collapsed schemas lose strict mode. Local validation stays unchanged.
 After two reductions, or sooner if no safe reduction preserves typed array
 items, the repair can omit one uniquely identified function and warn the user
 within the shared attempt budget. It preserves tools used in the prompt
-history, tools named by custom choices and the sole tool when the SDK or
+history, tools named by SDK or custom choices and the sole tool when the SDK or
 model configuration requires a call.
 
 Authenticated Claude Code Responses requests can repair an explicit HTTP 400

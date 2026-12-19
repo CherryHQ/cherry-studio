@@ -27,11 +27,17 @@ const options: LanguageModelV3CallOptions = {
   tools: [
     { type: 'function', name: 'read', inputSchema: shallow, strict: true },
     { type: 'function', name, inputSchema: deep, strict: true }
-  ],
-  toolChoice: { type: 'tool', toolName: name }
+  ]
 }
 
-function chat(retries: number, rejectUntil: number, rejection = message, status = 400, choice?: unknown) {
+function chat(
+  retries: number,
+  rejectUntil: number,
+  rejection = message,
+  status = 400,
+  choice?: unknown,
+  transientAt?: number
+) {
   const requests: Array<{
     tools: { function: { name: string; parameters: JSONSchema7; strict?: boolean } }[]
     messages: { role: string; content: string }[]
@@ -41,6 +47,8 @@ function chat(retries: number, rejectUntil: number, rejection = message, status 
     apiKey: 'test',
     fetch: async (_url, init) => {
       requests.push(JSON.parse(String(init?.body)))
+      if (requests.length === transientAt)
+        return Response.json({ error: { message: 'Unavailable', type: 'server_error' } }, { status: 503 })
       if (requests.length <= rejectUntil)
         return Response.json(
           { error: { message: rejection, type: 'invalid_request_error', param: null, code: null } },
@@ -66,7 +74,12 @@ function chat(retries: number, rejectUntil: number, rejection = message, status 
   })
   const wrap = createRetryableWrap({
     fallbacks: [],
-    retryPolicy: { enabled: false, maxAttempts: 1, backoffEnabled: false, fallbackModelIds: [] },
+    retryPolicy: {
+      enabled: transientAt !== undefined,
+      maxAttempts: transientAt ?? 1,
+      backoffEnabled: false,
+      fallbackModelIds: []
+    },
     primaryToolChoice: {
       endpointType: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
       model: {
@@ -106,11 +119,54 @@ it('bounds strict Chat tools twice before skipping only the identified tool and 
   expect(depth(schemas[1].parameters)).toBeLessThanOrEqual(12)
   expect(depth(schemas[2].parameters)).toBeLessThanOrEqual(10)
   expect(requests[3].tools).toEqual([requests[0].tools[0]])
-  expect(requests[3].tool_choice).toBe('auto')
+  expect(requests[3].tool_choice).toBeUndefined()
   const warning = mockNotificationService.publish.mock.calls[0]?.[0]
   expect(warning?.kind).toBe('tool-schema-warning')
   expect(warning?.message).toContain('lookup')
   expect(warning?.message).toContain('library')
+})
+
+it('keeps the SDK-named tool after two rejected depth reductions even with another tool available', async () => {
+  mockNotificationService.publish.mockClear()
+  const { model, requests } = chat(3, 4)
+  await expect(model.doGenerate({ ...options, toolChoice: { type: 'tool', toolName: name } })).rejects.toThrow(
+    /library \/ lookup/
+  )
+  expect(requests).toHaveLength(3)
+  for (const request of requests) {
+    expect(request.tools).toHaveLength(2)
+    expect(request.tool_choice).toEqual({ type: 'function', function: { name } })
+  }
+  expect(depth(requests[1].tools[1].function.parameters)).toBeLessThanOrEqual(12)
+  expect(depth(requests[2].tools[1].function.parameters)).toBeLessThanOrEqual(10)
+  expect(mockNotificationService.publish).not.toHaveBeenCalled()
+})
+
+it('omits the rejected tool while preserving a different SDK-named tool', async () => {
+  const { model, requests } = chat(3, 3)
+  await model.doGenerate({ ...options, toolChoice: { type: 'tool', toolName: 'read' } })
+  expect(requests).toHaveLength(4)
+  expect(requests[3].tools).toEqual([requests[0].tools[0]])
+  expect(requests[3].tool_choice).toEqual({ type: 'function', function: { name: 'read' } })
+})
+
+it('can recover by reducing the SDK-named tool schema without omitting it', async () => {
+  const { model, requests } = chat(3, 1)
+  const result = await model.doGenerate({ ...options, toolChoice: { type: 'tool', toolName: name } })
+  expect(result.content).toContainEqual({ type: 'text', text: 'answer' })
+  expect(requests).toHaveLength(2)
+  expect(requests[1].tool_choice).toEqual({ type: 'function', function: { name } })
+  expect(depth(requests[1].tools[1].function.parameters)).toBeLessThanOrEqual(12)
+})
+
+it('warns only once when a transient failure retries the request without the rejected tool', async () => {
+  mockNotificationService.publish.mockClear()
+  const { model, requests } = chat(3, 3, message, 400, undefined, 4)
+  const result = await model.doGenerate(options)
+  expect(result.content).toContainEqual({ type: 'text', text: 'answer' })
+  expect(requests).toHaveLength(5)
+  for (const request of requests.slice(3)) expect(request.tools).toEqual([requests[0].tools[0]])
+  expect(mockNotificationService.publish).toHaveBeenCalledTimes(1)
 })
 
 it('preserves the MCP identity through serialization and gateway errors when repairs are disabled', async () => {
