@@ -10,6 +10,12 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value)
 }
 
+function hasRequestTools(body: Record<string, unknown>): boolean {
+  return (
+    (Array.isArray(body.tools) && body.tools.length > 0) || (Array.isArray(body.functions) && body.functions.length > 0)
+  )
+}
+
 /**
  * Keep flat custom parameters for HTTP-body passthrough while excluding
  * provider-scoped option bags that only belong inside `providerOptions`.
@@ -69,6 +75,14 @@ export function createCustomParamsFetch(
             merged = applyReasoningModelMaxTokensConversion(merged)
           }
           applyChatTokenFieldRetry(merged)
+          // vLLM can reject a custom tool_choice even after the user disables tools.
+          if (
+            body.tool_choice === undefined &&
+            customParamsSnapshot.tool_choice !== undefined &&
+            !hasRequestTools(merged)
+          ) {
+            delete merged.tool_choice
+          }
         }
         return innerFetch(input, {
           ...init,

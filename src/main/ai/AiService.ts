@@ -193,18 +193,14 @@ export function resolveRequiredNativeFileSupport(
 
 // ── Model listing ──────────────────────────────────────────────────
 
-/**
- * Bare model id used to dedup a live API list against the registry catalog: the
- * upstream `/models` strips the publisher prefix (`deepseek-v3.1-maas`) while the
- * registry keeps it (`deepseek-ai/deepseek-v3.1-maas`), so both collapse to the
- * last path segment, lowercased.
- * ponytail: last-segment + lowercase covers the known convention gap (publisher
- * prefix); widen (e.g. `.`→`-`) only if a real collision surfaces.
- */
+function normalizeModelId(apiModelId: string | undefined): string {
+  return apiModelId?.trim().toLowerCase() ?? ''
+}
+
+/** Match the registry's last segment only when the API omits the publisher prefix. */
 function bareModelKey(apiModelId: string | undefined): string {
-  const id = apiModelId?.trim() ?? ''
-  const afterSlash = id.includes('/') ? id.slice(id.lastIndexOf('/') + 1) : id
-  return afterSlash.toLowerCase()
+  const id = normalizeModelId(apiModelId)
+  return id.slice(id.lastIndexOf('/') + 1)
 }
 
 function sourceSnapshotForAssistant(assistant: Assistant | undefined): SourceSnapshot | undefined {
@@ -352,21 +348,30 @@ function createProviderCallHandler(context: AiUsageCaptureContext, hasInputImage
 }
 
 /**
- * Union a provider's live API models with its registry catalog. Live models win;
- * registry models the API never returns are appended — vendor-exclusive entries
- * the upstream `/models` doesn't list (ppio's Z-Image/Jimeng image models,
- * Claude-on-Vertex). Enrichment-type overrides collapse onto their live twin via
- * `bareModelKey`, so only genuinely-missing models are added.
+ * Append registry models the API neither lists nor explicitly excludes.
+ * Namespaced API IDs match only by full ID. Bare IDs (e.g. PPIO's flat
+ * model names) also match the last segment of a registry ID.
  */
 export function mergeProviderModelsWithRegistry(
   remote: Partial<Model>[],
   registry: Model[],
   excludedModelIds: readonly string[] = []
 ): Partial<Model>[] {
-  const seen = new Set(
-    [...remote.map((m) => bareModelKey(m.apiModelId)), ...excludedModelIds.map(bareModelKey)].filter(Boolean)
-  )
-  const missing = registry.filter((m) => !seen.has(bareModelKey(m.apiModelId)))
+  const seenFull = new Set<string>()
+  const seenBare = new Set<string>()
+  for (const id of [...remote.map((m) => m.apiModelId), ...excludedModelIds]) {
+    const full = normalizeModelId(id)
+    if (!full) continue
+    seenFull.add(full)
+    if (!full.includes('/')) seenBare.add(full)
+  }
+  const missing = registry.filter((m) => {
+    const full = normalizeModelId(m.apiModelId)
+    if (!full) return true
+    if (seenFull.has(full)) return false
+    const bare = bareModelKey(full)
+    return !bare || !seenBare.has(bare)
+  })
   return missing.length > 0 ? [...remote, ...missing] : remote
 }
 
@@ -973,6 +978,8 @@ export class AiService extends BaseService {
       throw new ToolContinuationRouteError()
     }
     const agentRef: { current?: Agent } = {}
+    const primaryErrorContext = { providerId: provider.id, modelId: model.apiModelId ?? model.id }
+    let activeErrorContext = primaryErrorContext
     let activeRepairToolCall = options.repairToolCall
     const repairToolCall = options.repairToolCall
       ? (repairOptions: Parameters<NonNullable<typeof options.repairToolCall>>[0]) =>
@@ -1048,9 +1055,13 @@ export class AiService extends BaseService {
             )
         }),
         onFallbackActivated: (fallback) => {
+          activeErrorContext = fallback.providerId
+            ? { providerId: fallback.providerId, modelId: fallback.modelId ?? fallback.model.modelId }
+            : primaryErrorContext
           activeRepairToolCall = fallback.repairToolCall ?? options.repairToolCall
         },
         onPrimaryActivated: () => {
+          activeErrorContext = primaryErrorContext
           activeRepairToolCall = options.repairToolCall
         },
         // Stable `id` so repeated retries reconcile into one live status part (latest wins).
@@ -1072,7 +1083,7 @@ export class AiService extends BaseService {
       providerId: sdkConfig.providerId,
       providerSettings: sdkConfig.providerSettings,
       modelId: sdkConfig.modelId,
-      errorContext: { providerId: provider.id, modelId: model.apiModelId ?? model.id },
+      errorContext: () => activeErrorContext,
       messageId: request.messageId,
       plugins: [...plugins, usagePlugin],
       wrapModel,

@@ -6,7 +6,8 @@ export const piBuiltinCommands = [
     name: 'clear',
     description: 'Start a new conversation with empty context',
     argumentHint: '',
-    builtin: true
+    builtin: true,
+    requiresIdle: true
   },
   {
     name: 'compact',

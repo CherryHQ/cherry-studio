@@ -229,7 +229,7 @@ export function ModelSelectorDetailCardContent({
 
       {hasCapabilityDetails ? (
         <dl className="mt-3 space-y-1.5 border-t border-border pt-3">
-          <DetailRow label={t('assistants.settings.reasoning_effort.label')} value={reasoningEfforts} />
+          <DetailRow label={t('assistants.settings.reasoning_effort.label')} value={reasoningEfforts} wrap />
           <DetailRow label={t('models.detail.image_modes')} value={imageModes} />
           <DetailRow label={t('agent.speed.service_tier.label')} value={serviceTiers} wrap />
           <DetailRow label={t('agent.speed.label')} value={fastModeDetail} />

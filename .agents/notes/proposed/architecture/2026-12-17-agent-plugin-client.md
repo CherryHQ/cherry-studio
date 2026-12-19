@@ -10,6 +10,8 @@ A GitHub review, a selection in Notes and a translation can all supply context f
 
 ## Proposal
 
+The [official plugin proposal](2026-12-18-official-plugin-platform.md) keeps these client entry points and moves structured page context and revocation checks to the Harness request boundary.
+
 ### Choose an integration
 
 Apply the [unified plugin model](2026-12-02-plugin-module-boundaries.md). All three integrations share the host session and turn runtime. Pages may omit Agent entirely.
