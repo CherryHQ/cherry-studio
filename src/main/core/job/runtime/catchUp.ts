@@ -63,6 +63,7 @@ export function computeCatchUpAction(
         scheduleId: schedule.id,
         type: schedule.type,
         missedCount: countMissedFires(schedule, firstDueMs, nowMs),
+        trigger: schedule.trigger,
         firstMissedAt: firstDueMs,
         detectedAt: nowMs,
         lastFireAt: lastRunMs

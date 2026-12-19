@@ -49,6 +49,8 @@ export interface JobMissEvent {
   type: string
   /** Number of fires that were missed during the down period. */
   missedCount: number
+  /** Trigger used to calculate the missed fires at detection time. */
+  trigger?: Trigger
   /** First automatic due time included in the miss count (epoch ms). */
   firstMissedAt?: number | null
   /** Detection time used to compute the miss count (epoch ms). */

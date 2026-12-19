@@ -901,28 +901,27 @@ describe('AgentTaskRunService', () => {
     [28, 0],
     [25, 1],
     [null, 0]
-  ] as const)(
-    'counts ten-day misses using the last fire (%s days ago) or creation before the first run',
-    (days, expected) => {
-      const day = 86_400_000
-      const now = Date.now()
-      const taskId = seedTask()
-      jobScheduleService.update(taskId, { trigger: { kind: 'interval', ms: 10 * day } })
-      const createdAt = now - (days === null ? 28 : 35) * day
-      dbh.db.update(jobScheduleTable).set({ createdAt }).where(eq(jobScheduleTable.id, taskId)).run()
-      dbh.db.transaction((tx) =>
-        agentTaskRunService.recordMissedTx(tx, {
-          taskId,
-          agentId: 'agent-1',
-          missedCount: 2,
-          lastFireAt: days === null ? null : now - days * day,
-          detectedAt: now
-        })
-      )
+  ] as const)('counts ten-day misses from the first due time (%s days since last run)', (days, expected) => {
+    const day = 86_400_000
+    const now = Date.now()
+    const taskId = seedTask()
+    jobScheduleService.update(taskId, { trigger: { kind: 'interval', ms: 10 * day } })
+    const createdAt = now - (days === null ? 28 : 35) * day
+    dbh.db.update(jobScheduleTable).set({ createdAt }).where(eq(jobScheduleTable.id, taskId)).run()
+    dbh.db.transaction((tx) =>
+      agentTaskRunService.recordMissedTx(tx, {
+        taskId,
+        agentId: 'agent-1',
+        missedCount: 2,
+        lastFireAt: days === null ? null : now - days * day,
+        firstMissedAt: (days === null ? createdAt : now - days * day) + 10 * day,
+        missedTrigger: { kind: 'interval', ms: 10 * day },
+        detectedAt: now
+      })
+    )
 
-      expect(agentTaskRunService.countOutcomesSince(taskId, now - 7 * day).missed).toBe(expected)
-    }
-  )
+    expect(agentTaskRunService.countOutcomesSince(taskId, now - 7 * day).missed).toBe(expected)
+  })
 
   it.each([
     ['restart', 29, null, 14, 2, 1],
@@ -939,11 +938,62 @@ describe('AgentTaskRunService', () => {
         missedCount,
         lastFireAt: last === null ? null : last * day,
         firstMissedAt: first * day,
+        missedTrigger: { kind: 'interval', ms: 10 * day },
         detectedAt: detected * day
       })
     )
 
     expect(agentTaskRunService.countOutcomesSince(taskId, (detected - 7) * day).missed).toBe(expected)
+  })
+
+  it('keeps the original interval boundaries across trigger edits', () => {
+    const day = 86_400_000
+    const taskId = seedTask()
+    const trigger = { kind: 'interval', ms: 10 * day } as const
+    jobScheduleService.update(taskId, { trigger })
+    dbh.db.transaction((tx) =>
+      agentTaskRunService.recordMissedTx(tx, {
+        taskId,
+        agentId: 'agent-1',
+        missedCount: 2,
+        lastFireAt: 0,
+        firstMissedAt: 10 * day,
+        missedTrigger: trigger,
+        detectedAt: 25.5 * day
+      })
+    )
+    for (const edited of [
+      { kind: 'interval', ms: 8 * day },
+      { kind: 'interval', ms: 12 * day },
+      { kind: 'once', at: 30 * day },
+      { kind: 'cron', expr: '0 9 * * *', timezone: 'UTC' }
+    ] as const) {
+      jobScheduleService.update(taskId, { trigger: edited })
+      expect(agentTaskRunService.countOutcomesSince(taskId, 18.5 * day).missed).toBe(1)
+      expect(agentTaskRunService.countOutcomesSince(taskId, 20 * day).missed).toBe(1)
+      expect(agentTaskRunService.countOutcomesSince(taskId, 21 * day).missed).toBe(0)
+    }
+  })
+
+  it('counts the original daily cron fires after switching to an interval', () => {
+    const taskId = seedTask()
+    const day = 86_400_000
+    const trigger = { kind: 'cron', expr: '0 9 * * *', timezone: 'UTC' } as const
+    jobScheduleService.update(taskId, { trigger })
+    const first = Date.UTC(2026, 11, 1, 9)
+    dbh.db.transaction((tx) =>
+      agentTaskRunService.recordMissedTx(tx, {
+        taskId,
+        agentId: 'agent-1',
+        missedCount: 10,
+        lastFireAt: null,
+        firstMissedAt: first,
+        missedTrigger: trigger,
+        detectedAt: first + 9.5 * day
+      })
+    )
+    jobScheduleService.update(taskId, { trigger: { kind: 'interval', ms: 8 * day } })
+    expect(agentTaskRunService.countOutcomesSince(taskId, first + 2.5 * day).missed).toBe(7)
   })
 
   // Catches a long offline stretch, noticed inside the window, counting fires that were due before it.
@@ -991,32 +1041,44 @@ describe('AgentTaskRunService', () => {
 })
 
 describe('missed run migration', () => {
-  const dbh = setupTestDatabase({ beforeMigration: '0064_ambitious_paibok' })
+  const dbh = setupTestDatabase({ beforeMigration: '0064_unknown_yellow_claw' })
 
-  it('keeps the original miss count and falls back to the last fire for existing rows', () => {
-    const day = 86_400_000
-    const { id } = jobScheduleService.create({
-      type: 'agent.task',
-      name: 'legacy',
-      trigger: { kind: 'interval', ms: 10 * day },
-      jobInputTemplate: { agentId: 'agent-1' },
-      catchUpPolicy: { kind: 'skip-missed' }
-    })
-    dbh.sqlite
-      .prepare(`INSERT INTO agent_task_run
+  it.each([
+    [28, 2, 0, 21],
+    [19, 1, null, 12.5],
+    [19, 1, 0, 12.5]
+  ] as const)(
+    'preserves legacy misses detected on day %i (count %i, last fire %s)',
+    (detected, missedCount, lastFireAt, since) => {
+      const day = 86_400_000
+      const { id } = jobScheduleService.create({
+        type: 'agent.task',
+        name: 'legacy',
+        trigger: { kind: 'interval', ms: 10 * day },
+        jobInputTemplate: { agentId: 'agent-1' },
+        catchUpPolicy: { kind: 'skip-missed' }
+      })
+      // A restart on day 4 can move the next fire to day 14 without changing either timestamp.
+      dbh.db.update(jobScheduleTable).set({ createdAt: 0 }).where(eq(jobScheduleTable.id, id)).run()
+      const scheduledAt = detected * day
+      dbh.sqlite
+        .prepare(`INSERT INTO agent_task_run
       (id, task_id, agent_id, trigger, status, missed_count, last_fire_at, scheduled_at, created_at, updated_at)
-      VALUES ('legacy', ?, 'agent-1', 'missed', 'missed', 2, 0, ?, ?, ?)`)
-      .run(id, 28 * day, 28 * day, 28 * day)
+      VALUES ('legacy', ?, 'agent-1', 'missed', 'missed', ?, ?, ?, ?, ?)`)
+        .run(id, missedCount, lastFireAt, scheduledAt, scheduledAt, scheduledAt)
 
-    applyMigrations(dbh.db, resolve('migrations/sqlite-drizzle'))
+      applyMigrations(dbh.db, resolve('migrations/sqlite-drizzle'))
 
-    expect(dbh.db.select().from(agentTaskRunTable).get()).toMatchObject({
-      missedCount: 2,
-      lastFireAt: 0,
-      scheduledAt: 28 * day,
-      firstMissedAt: null
-    })
-    expect(agentTaskRunService.countOutcomesSince(id, 21 * day).missed).toBe(0)
-    expect(agentTaskRunService.countOutcomesSince(id, 20 * day).missed).toBe(1)
-  })
+      expect(dbh.db.select().from(agentTaskRunTable).get()).toMatchObject({
+        missedCount,
+        lastFireAt,
+        scheduledAt,
+        firstMissedAt: null,
+        missedTrigger: null
+      })
+      expect(agentTaskRunService.countOutcomesSince(id, since * day).missed).toBe(1)
+      expect(agentTaskRunService.countOutcomesSince(id, scheduledAt + 1).missed).toBe(0)
+      if (detected === 28) expect(agentTaskRunService.countOutcomesSince(id, 20 * day).missed).toBe(1)
+    }
+  )
 })

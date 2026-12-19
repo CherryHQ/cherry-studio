@@ -205,7 +205,7 @@ describe('AgentTaskJobHandler', () => {
     })
 
     // Catches a missed fire that leaves no record, or one record per missed fire.
-    it.each([{}, { firstMissedAt: 2000, detectedAt: 8500 }])(
+    it.each([{}, { firstMissedAt: 2000, detectedAt: 8500, trigger: { kind: 'interval' as const, ms: 1000 } }])(
       'records one missed row with the missed count and timing %o',
       async (timing) => {
         dbh.db
@@ -224,6 +224,7 @@ describe('AgentTaskJobHandler', () => {
 
         const [missed] = audit()
         expect(missed.lastFireAt).toBe(1000)
+        expect(missed.missedTrigger).toEqual(timing.trigger ?? { kind: 'interval', ms: 60_000 })
         expect(missed.firstMissedAt).toBe(timing.firstMissedAt ?? null)
         if (timing.detectedAt !== undefined) {
           expect(missed.scheduledAt).toBe(timing.detectedAt)

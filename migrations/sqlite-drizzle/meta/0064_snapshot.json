@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "1d1d8317-2164-4601-92a0-60d04efcf8a1",
+  "id": "0bfab317-fdab-4bea-b491-5950cfc4af47",
   "prevId": "11834b5b-a809-4a0e-b685-c8306a19f1ca",
   "tables": {
     "agent": {
@@ -2590,6 +2590,13 @@
         "first_missed_at": {
           "name": "first_missed_at",
           "type": "integer",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "missed_trigger": {
+          "name": "missed_trigger",
+          "type": "text",
           "primaryKey": false,
           "notNull": false,
           "autoincrement": false

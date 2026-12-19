@@ -348,24 +348,32 @@ describe('AgentTaskService active-Agent read contract', () => {
     })
   })
 
-  it('counts only day 24 from a rearmed interval after recovery on day 29', async () => {
+  it.each([
+    ['restart on day 4', 29, 14],
+    ['schedule edit to eight days', 25.5, 10]
+  ] as const)('keeps one recent miss and both historical misses after a %s', async (_scenario, elapsed, first) => {
     const day = 86_400_000
     const now = Date.now()
-    const createdAt = now - 29 * day
+    const createdAt = now - elapsed * day
     seedAgent('owner')
     const taskId = seedTask('ten-day', 'owner')
     jobScheduleService.update(taskId, { trigger: { kind: 'interval', ms: 10 * day } })
     // Restarting on day 4 moves the first automatic fire to day 14 without changing creation time.
     dbh.db
       .update(jobScheduleTable)
-      .set({ createdAt, nextRun: createdAt + 14 * day })
+      .set({ createdAt, nextRun: createdAt + first * day })
       .where(eq(jobScheduleTable.id, taskId))
       .run()
     const schedule = jobScheduleService.getById(taskId)!
     const { missEvent } = computeCatchUpAction(schedule, agentTaskJobHandler, now)
     expect(missEvent).toMatchObject({ missedCount: 2, lastFireAt: null })
     await agentTaskJobHandler.onMissed!(missEvent!)
-    jobScheduleService.setNextRun(taskId, now + 10 * day)
+    if (first === 10) {
+      expect(agentTaskService.getTaskDetail(taskId)?.recentOutcomes.missed).toBe(1)
+      jobScheduleService.update(taskId, { trigger: { kind: 'interval', ms: 8 * day } })
+    } else {
+      jobScheduleService.setNextRun(taskId, now + 10 * day)
+    }
 
     const detection = { status: 'missed', missedCount: 2 }
     expect(agentTaskService.listAllRuns({ taskId, limit: 50 }).runs).toMatchObject([detection])
@@ -389,6 +397,8 @@ describe('AgentTaskService active-Agent read contract', () => {
         agentId: 'owner',
         missedCount: 2,
         lastFireAt: now - days * day,
+        firstMissedAt: now - (days - 10) * day,
+        missedTrigger: { kind: 'interval', ms: 10 * day },
         detectedAt: now
       })
     )

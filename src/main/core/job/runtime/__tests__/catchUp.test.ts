@@ -192,6 +192,7 @@ describe('computeCatchUpAction — missedCount', () => {
     })
     expect(computeCatchUpAction(schedule, handlerWithMissed(), NOW).missEvent).toMatchObject({
       missedCount: 2,
+      trigger: schedule.trigger,
       firstMissedAt: Date.parse('2023-11-14T21:00:00.000Z'),
       detectedAt: NOW
     })
@@ -205,6 +206,7 @@ describe('computeCatchUpAction — missedCount', () => {
     })
     expect(computeCatchUpAction(schedule, handlerWithMissed(), NOW).missEvent).toMatchObject({
       missedCount: 3,
+      trigger: schedule.trigger,
       firstMissedAt: NOW - 150_000,
       detectedAt: NOW
     })
