@@ -172,6 +172,16 @@ import {
   validateAgentSessionParent,
   writeAgentSessionMessagePartsTx
 } from './agentSessionMessageTree'
+import {
+  capAgentMessagePartForPersist,
+  capAgentMessagePartsForPersist,
+  capToolOutputSerializedForPersist,
+  capToolOutputValueForPersist,
+  enforceAgentMessagePersistBudget,
+  MAX_PERSISTED_MESSAGE_BYTES,
+  MAX_PERSISTED_TOOL_OUTPUT_BYTES,
+  utf8ByteLength
+} from './agentSessionPersistLimits'
 import { aiUsageRecordService, mergeMessageRuntimeStats } from './AiUsageRecordService'
 import { presentCodexHistory } from './importedCodexText'
 import { presentClaudeHistory, presentImportedTools } from './importedHistoryText'
@@ -257,11 +267,15 @@ function storedToolOutput(partId?: string): SQL {
         eq(p.messageId, t.messageId),
         sql`((${t.partId} != '' AND ${p.id} = ${t.partId}) OR (${t.partId} = '' AND json_extract(${p.payload}, '$.toolCallId') = ${t.toolCallId}))`
       )
+  // Archived wrappers store `{ output, resultProviderMetadata }`; capped
+  // sidecars may be a generic truncation envelope with no `$.output`.
+  // Coalesce to the whole envelope so dedicated tool-output reads never see a
+  // missing `$.output`.
   return sql`case when exists (
     select 1 from ${p} where ${owner}
       and json_extract(${p.payload}, '$.toolCallId') = ${t.toolCallId}
       and json_extract(${p.payload}, '$.output.archivedProviderMetadata')
-  ) then ${t.output} -> '$.output' else ${t.output} end`
+  ) then coalesce(${t.output} -> '$.output', ${t.output}) else ${t.output} end`
 }
 
 function agentSessionMessageEntityJsonBytes(): SQL<number> {
@@ -612,8 +626,58 @@ type OffloadedToolOutput = {
 
 type AcceptedToolPart = { messageId: string; partId: string; projected: CherryMessagePart; serialized: string }
 
+const ARCHIVE_KEY_SEPARATOR = '\u0000'
+
 function archiveKey(toolCallId: string, partId: string): string {
-  return `${toolCallId}\0${partId}`
+  return `${toolCallId}${ARCHIVE_KEY_SEPARATOR}${partId}`
+}
+
+/**
+ * Rebuild a budgeted message body keeping each retained part's ID, position
+ * and sidecar ownership (#24453). The budget fallback may drop parts, so the
+ * original ID array cannot be reused as-is (`fromParallel` throws
+ * `part-length-mismatch`); only the retained indices' IDs/positions survive,
+ * and sidecars of dropped parts are shed with them (their part row is gone,
+ * so every sidecar read — which joins the part table — would miss anyway).
+ * Returns the kept IDs so callers can also prune key sets and write orders.
+ */
+function rebuildBudgetedBody(
+  storedBody: MessagePartBody,
+  budgeted: {
+    parts: CherryMessagePart[]
+    offloaded: { toolCallId: string; partId?: string; serialized: string }[]
+    retainedOriginalIndices: number[]
+  },
+  sessionId: string,
+  messageId: string
+): { body: MessagePartBody; offloaded: OffloadedToolOutput[]; keptIds: string[] } {
+  const allIds = storedBody.partIds()
+  const allPositions = storedBody.positions()
+  const keptIds = budgeted.retainedOriginalIndices.map((index) => allIds[index] as string)
+  const keptIdSet = new Set(keptIds)
+  const keptPositions = new Map<string, number>()
+  for (const [id, pos] of allPositions) {
+    if (keptIdSet.has(id)) keptPositions.set(id, pos)
+  }
+  return {
+    body: MessagePartBody.fromParallel(budgeted.parts, keptIds, keptPositions, { sessionId, messageId }),
+    offloaded: budgeted.offloaded
+      .filter((item) => !item.partId || keptIdSet.has(item.partId))
+      .map((item) => ({ toolCallId: item.toolCallId, partId: item.partId ?? '', serialized: item.serialized })),
+    keptIds
+  }
+}
+
+/**
+ * Drop retained archive keys whose part was shed by the budget fallback, so
+ * `syncMessageToolOutputsTx` does not preserve orphan sidecars for them.
+ */
+function pruneArchiveKeysToKeptParts(retainedArchiveKeys: Set<string>, keptIds: readonly string[]): void {
+  const keptIdSet = new Set(keptIds)
+  for (const key of [...retainedArchiveKeys]) {
+    const separator = key.lastIndexOf(ARCHIVE_KEY_SEPARATOR)
+    if (separator >= 0 && !keptIdSet.has(key.slice(separator + 1))) retainedArchiveKeys.delete(key)
+  }
 }
 
 function extractMessageToolOutputs(
@@ -633,9 +697,24 @@ function extractMessageToolOutputs(
   let hasDeferredInput = false
   if (!body.size) return { storedBody: body, offloaded, retainedArchiveKeys, hasDeferredInput }
 
+  // #24453: enforce per-part write caps before anything is persisted, so a
+  // single turn (whole reasoning block, entire PDF, base64 image) cannot grow
+  // the local database by hundreds of megabytes.
+  const cappedBody = body.mapParts((part) => capAgentMessagePartForPersist(part))
+
   const topicId = `agent-session:${sessionId}`
   let changed = false
-  const storedBody = body.mapParts((part, partId) => {
+  {
+    const originalParts = body.parts()
+    const cappedParts = cappedBody.parts()
+    for (let index = 0; index < originalParts.length; index += 1) {
+      if (originalParts[index] !== cappedParts[index]) {
+        changed = true
+        break
+      }
+    }
+  }
+  const storedBody = cappedBody.mapParts((part, partId) => {
     if (!isToolUIPart(part) || (part.state !== 'output-available' && part.state !== 'output-error')) return part
     const result = toolResultValue(part)
     if (isDeferredToolOutput(result)) {
@@ -676,20 +755,38 @@ function extractMessageToolOutputs(
     ) {
       serialized = JSON.stringify({ output: result ?? null, resultProviderMetadata: part.resultProviderMetadata })
     }
-    if (isAcceptedToolPart(part)) acceptedParts.set(part, { messageId, partId, projected, serialized })
+    // #24453: the sidecar row itself was unbounded (493 MB rows). Cap the
+    // serialized value; the deferred ref + excerpt stay small by design.
+    const cappedSerialized = capToolOutputSerializedForPersist(serialized)
+    if (isAcceptedToolPart(part))
+      acceptedParts.set(part, { messageId, partId, projected, serialized: cappedSerialized })
     if (!isAcceptedToolPart(part) || !unchangedToolCallIds?.has(part.toolCallId))
       offloaded.push({
         toolCallId: part.toolCallId,
         partId,
-        serialized
+        serialized: cappedSerialized
       })
     changed = true
     return projected
   })
 
+  // #24453: enforce the per-message total budget across already per-part-capped
+  // parts plus their offloaded sidecar values.
+  const partsArray = [...storedBody.parts()]
+  const budgeted = enforceAgentMessagePersistBudget(partsArray, offloaded)
+  let finalBody = storedBody
+  let finalOffloaded: OffloadedToolOutput[] = offloaded
+  if (budgeted.parts !== partsArray || budgeted.offloaded !== offloaded) {
+    const rebuilt = rebuildBudgetedBody(storedBody, budgeted, sessionId, messageId)
+    finalBody = rebuilt.body
+    finalOffloaded = rebuilt.offloaded
+    pruneArchiveKeysToKeptParts(retainedArchiveKeys, rebuilt.keptIds)
+    changed = true
+  }
+
   return {
-    storedBody: changed ? storedBody : body,
-    offloaded,
+    storedBody: changed ? finalBody : body,
+    offloaded: finalOffloaded,
     retainedArchiveKeys,
     hasDeferredInput
   }
@@ -3625,12 +3722,70 @@ export class AgentSessionMessageService {
       if (existingRow.data.nativePlaced) data.nativePlaced = true
       if (existingRow.data.locallyHandled) data.locallyHandled = true
       if (existingRow.data.stagedFollowup) data.stagedFollowup = true
-      const { storedBody, offloaded, retainedArchiveKeys, hasDeferredInput } = this.extractMessageToolOutputs(
+      const extractedFinal = this.extractMessageToolOutputs(
         sessionId,
         messageId,
         incomingBody,
         params.unchangedToolCallIds
       )
+      let storedBody = extractedFinal.storedBody
+      let offloaded = extractedFinal.offloaded
+      const retainedArchiveKeys = extractedFinal.retainedArchiveKeys
+      const hasDeferredInput = extractedFinal.hasDeferredInput
+      // #24453: budget the final part rows together with retained + new
+      // sidecars in the same write transaction. `extract` only counts the new
+      // parts/offloads; already-persisted sidecars preserved via
+      // `retainedArchiveKeys` would otherwise push the stored total over the
+      // 5 MiB cap (e.g. five ~960 KiB tool results + streaming text).
+      try {
+        const existingToolRows = db
+          .select({
+            toolCallId: sessionToolOutputsTable.toolCallId,
+            partId: sessionToolOutputsTable.partId,
+            rawBytes: sql<number>`length(cast(${sessionToolOutputsTable.output} as blob))`
+          })
+          .from(sessionToolOutputsTable)
+          .where(eq(sessionToolOutputsTable.messageId, messageId))
+          .all()
+        const offloadedKeys = new Set(offloaded.map((item) => archiveKey(item.toolCallId, item.partId)))
+        let retainedOldBytes = 0
+        for (const row of existingToolRows) {
+          const key = archiveKey(row.toolCallId, row.partId)
+          if (offloadedKeys.has(key)) continue
+          if (!retainedArchiveKeys.has(key)) continue
+          // Measure serialized SQLite bytes (quoted + escaped), not the
+          // Drizzle-decoded value: JSON-string sidecars (escape-heavy) occupy
+          // far more bytes on disk than their decoded length.
+          const rawBytes = typeof row.rawBytes === 'number' ? row.rawBytes : Number(row.rawBytes ?? 0)
+          retainedOldBytes += Number.isFinite(rawBytes) && rawBytes > 0 ? rawBytes : 1024
+        }
+        if (retainedOldBytes > 0) {
+          const partsBytes = [...storedBody.parts()].reduce((sum, part) => {
+            try {
+              return sum + Buffer.byteLength(JSON.stringify(part) ?? '', 'utf8')
+            } catch {
+              return sum + 1024
+            }
+          }, 0)
+          const offloadedBytes = offloaded.reduce((sum, item) => sum + Buffer.byteLength(item.serialized, 'utf8'), 0)
+          if (partsBytes + offloadedBytes + retainedOldBytes > MAX_PERSISTED_MESSAGE_BYTES) {
+            const remaining = MAX_PERSISTED_MESSAGE_BYTES - retainedOldBytes
+            const budget = remaining > 0 ? remaining : 64 * 1024
+            const partsArray = [...storedBody.parts()]
+            const rebased = enforceAgentMessagePersistBudget(partsArray, offloaded, budget, {
+              minItemBytes: 64
+            })
+            if (rebased.parts !== partsArray || rebased.offloaded !== offloaded) {
+              const rebuilt = rebuildBudgetedBody(storedBody, rebased, sessionId, messageId)
+              storedBody = rebuilt.body
+              offloaded = rebuilt.offloaded
+              pruneArchiveKeysToKeptParts(retainedArchiveKeys, rebuilt.keptIds)
+            }
+          }
+        }
+      } catch {
+        // Best-effort sizing only; per-part caps in `extract` still apply.
+      }
       const storedParts = [...storedBody.parts()]
       if (
         existingRow.inputContextId &&
@@ -3867,10 +4022,22 @@ export class AgentSessionMessageService {
     let parentId = ensureAgentSessionRootTx(tx, sessionId)
     for (const { provenance, ...row } of rows) {
       const { data, parts } = splitAgentSessionMessageData(row.data)
+      // #24453: local history imports (e.g. a 3 MiB Codex reasoning block that
+      // fits the importer's 4 MiB line limit) must share the persistence caps.
+      // Cap per-part payloads and the per-message total before writing so the
+      // stored size stays bounded through the import entry point.
+      const cappedParts = capAgentMessagePartsForPersist(parts)
+      const budgeted = enforceAgentMessagePersistBudget(cappedParts, [])
+      const finalParts = budgeted.parts
       tx.insert(sessionMessagesTable)
         .values({ ...row, data, sessionId, parentId })
         .run()
-      replaceAgentSessionMessagePartsTx(tx, { sessionId, messageId: row.id, parts, timestampMs: row.updatedAt })
+      replaceAgentSessionMessagePartsTx(tx, {
+        sessionId,
+        messageId: row.id,
+        parts: finalParts,
+        timestampMs: row.updatedAt
+      })
       setMessageProvenanceTx(tx, sessionId, row.id, provenance)
       advanceAgentSessionHeadTx(tx, sessionId, parentId, row.id)
       parentId = row.id
@@ -5017,7 +5184,9 @@ export class AgentSessionMessageService {
   /**
    * Saves parts that completed while their reply is still pending. An admission position can
    * insert one completed part without rebuilding the reply order in the runtime.
-   * Returns false when the reply no longer accepts part saves (deleted or already settled).
+   * Returns false when the reply no longer accepts part saves (deleted or already settled);
+   * otherwise returns the IDs actually persisted so the runtime releases only
+   * those live payloads and final settlement can still budget the rest.
    */
   saveCompletedMessageParts(
     sessionId: string,
@@ -5027,7 +5196,7 @@ export class AgentSessionMessageService {
       parts: ReadonlyMap<string, CherryMessagePart>
       positions?: ReadonlyMap<string, number>
     }
-  ): boolean {
+  ): string[] | false {
     return application.get('DbService').withWriteTx((tx) => {
       const row = tx
         .select({ status: sessionMessagesTable.status })
@@ -5041,13 +5210,116 @@ export class AgentSessionMessageService {
           { payload: part, pos: input.positions?.get(id) ?? null }
         ])
       )
-      const { storedBody, offloaded, retainedArchiveKeys } = this.extractMessageToolOutputs(sessionId, messageId, body)
+      const extracted = this.extractMessageToolOutputs(sessionId, messageId, body)
+      // #24453: `extract` budgets only the incoming batch. Successive large
+      // tool results in one turn could collectively exceed the cap, so enforce
+      // the limit across the entire persisted message (existing parts +
+      // sidecars plus incoming) in this write transaction.
+      let storedBody = extracted.storedBody
+      let offloaded = extracted.offloaded
+      const retainedArchiveKeys = extracted.retainedArchiveKeys
+      let order = input.order
+      let positions = input.positions
+      let existingBytes: number | undefined
+      let existingIds: Set<string> | undefined
+      try {
+        const existingPartRows = tx
+          .select({
+            id: sessionMessagePartsTable.id,
+            rawBytes: sql<number>`length(cast(${sessionMessagePartsTable.payload} as blob))`
+          })
+          .from(sessionMessagePartsTable)
+          .where(eq(sessionMessagePartsTable.messageId, messageId))
+          .all()
+        const existingToolRows = tx
+          .select({ rawBytes: sql<number>`length(cast(${sessionToolOutputsTable.output} as blob))` })
+          .from(sessionToolOutputsTable)
+          .where(eq(sessionToolOutputsTable.messageId, messageId))
+          .all()
+        // Measure serialized SQLite bytes (quoted + escaped), not Drizzle-decoded
+        // values: JSON-string sidecars occupy more bytes on disk than their
+        // decoded length.
+        const rawBytesOf = (value: unknown): number => {
+          const numeric = typeof value === 'number' ? value : Number(value ?? 0)
+          return Number.isFinite(numeric) && numeric > 0 ? numeric : 1024
+        }
+        existingBytes =
+          existingPartRows.reduce((sum, r) => sum + rawBytesOf(r.rawBytes), 0) +
+          existingToolRows.reduce((sum, r) => sum + rawBytesOf(r.rawBytes), 0)
+        existingIds = new Set(existingPartRows.map((r) => r.id))
+      } catch {
+        // Best-effort sizing only; the per-batch caps in `extract` still apply.
+      }
+      if (existingBytes !== undefined) {
+        const incomingParts = [...storedBody.parts()]
+        const persistedBytesOf = (part: CherryMessagePart): number => {
+          try {
+            return Buffer.byteLength(JSON.stringify(part) ?? '', 'utf8')
+          } catch {
+            return 1024
+          }
+        }
+        const incomingBytes =
+          incomingParts.reduce((sum, part) => sum + persistedBytesOf(part), 0) +
+          offloaded.reduce((sum, item) => sum + Buffer.byteLength(item.serialized, 'utf8'), 0)
+        if (existingBytes + incomingBytes > MAX_PERSISTED_MESSAGE_BYTES) {
+          // Squeeze the incoming batch into the remaining budget with no
+          // floor: even a 300-byte completion must shrink when only 100 bytes
+          // remain. When nothing fits, shed the batch (returning no persisted
+          // IDs so the runtime keeps the live payload for final settlement)
+          // instead of breaching the cap or dropping persisted history.
+          const remaining = MAX_PERSISTED_MESSAGE_BYTES - existingBytes
+          const shedIncoming = (reason: string): string[] => {
+            logger.warn(`Shed agent reply completion under persist cap: ${reason}`, {
+              sessionId,
+              messageId,
+              existingBytes,
+              incomingBytes
+            })
+            return []
+          }
+          if (remaining <= 0) return shedIncoming('message already at cap')
+          const rebased = enforceAgentMessagePersistBudget(incomingParts, offloaded, remaining, { minItemBytes: 64 })
+          const rebuilt = rebuildBudgetedBody(storedBody, rebased, sessionId, messageId)
+          const rebasedBytes =
+            rebuilt.body.parts().reduce((sum, part) => sum + persistedBytesOf(part), 0) +
+            rebuilt.offloaded.reduce((sum, item) => sum + Buffer.byteLength(item.serialized, 'utf8'), 0)
+          if (rebuilt.keptIds.length === 0 || existingBytes + rebasedBytes > MAX_PERSISTED_MESSAGE_BYTES)
+            return shedIncoming('incoming batch cannot fit remaining budget')
+          // The write order may reference pre-existing parts (incremental
+          // completion extends the stored order). Shed IDs that already exist
+          // stay in the order (their old rows are kept, only the oversized
+          // update is dropped); only truly new IDs are removed so existing
+          // rows are never deleted by the budget.
+          const incomingIds = new Set<string>()
+          for (const id of storedBody.partIds()) incomingIds.add(id)
+          for (const id of rebuilt.keptIds) incomingIds.delete(id)
+          const droppedIdSet = incomingIds
+          const orderDropSet =
+            existingIds !== undefined ? new Set([...droppedIdSet].filter((id) => !existingIds.has(id))) : droppedIdSet
+          storedBody = rebuilt.body
+          offloaded = rebuilt.offloaded
+          pruneArchiveKeysToKeptParts(retainedArchiveKeys, rebuilt.keptIds)
+          if ('partId' in order) {
+            if (droppedIdSet.has(order.partId)) return shedIncoming('part shed by budget')
+          } else {
+            order = orderDropSet.size > 0 ? order.filter((id) => !orderDropSet.has(id)) : order
+          }
+          if (positions && droppedIdSet.size > 0) {
+            const keptPositions = new Map<string, number>()
+            for (const [id, pos] of positions) {
+              if (!droppedIdSet.has(id)) keptPositions.set(id, pos)
+            }
+            positions = keptPositions
+          }
+        }
+      }
       const timestampMs = Date.now()
       writeAgentSessionMessagePartsTx(tx, {
         sessionId,
         messageId,
-        order: input.order,
-        positions: input.positions,
+        order,
+        positions,
         parts: storedBody.toPartsMap(),
         timestampMs
       })
@@ -5086,7 +5358,7 @@ export class AgentSessionMessageService {
       }
       if (body.parts().some((part) => part.type === 'file'))
         replaceAgentSessionMessageFileRefsTx(tx, messageId, this.findExistingMessageRow(tx, sessionId, messageId)!.data)
-      return true
+      return [...storedBody.partIds()]
     })
   }
 
@@ -5303,7 +5575,17 @@ export class AgentSessionMessageService {
     return targets
   }
 
-  /** Replaces inline tool outputs (in parts or offloaded rows) with image_ref markers and syncs file refs. */
+  /**
+   * Replaces inline tool outputs (in parts or offloaded rows) with image_ref markers and syncs file refs.
+   *
+   * Externalization can expand a result that fit the save-time budgets —
+   * each ref repeats the tool input's `sourcePath` — so every replacement is
+   * re-capped here before it is rewritten: 1 MiB per tool result and 5 MiB
+   * per message (parts plus sidecars), the same budgets as
+   * `extractMessageToolOutputs`. The largest replacements are squeezed first;
+   * if the pre-existing message alone is over budget, the shared
+   * whole-message budget pass is applied inside this transaction.
+   */
   replaceToolOutputMedia(
     sessionId: string,
     messageId: string,
@@ -5319,72 +5601,277 @@ export class AgentSessionMessageService {
       if (!messageRow) return false
 
       const now = Date.now()
-      let updated = false
-      for (const { partId, toolCallId, output } of replacements) {
-        const archived = tx
-          .select({ output: sessionToolOutputsTable.output })
-          .from(sessionToolOutputsTable)
-          .where(
-            and(
-              eq(sessionToolOutputsTable.messageId, messageId),
-              eq(sessionToolOutputsTable.toolCallId, toolCallId),
-              eq(sessionToolOutputsTable.partId, partId)
-            )
-          )
-          .get()
-        const partRow = tx
-          .select({ payload: sessionMessagePartsTable.payload })
-          .from(sessionMessagePartsTable)
-          .where(and(eq(sessionMessagePartsTable.messageId, messageId), eq(sessionMessagePartsTable.id, partId)))
-          .get()
+      const partRows = tx
+        .select({ id: sessionMessagePartsTable.id, payload: sessionMessagePartsTable.payload })
+        .from(sessionMessagePartsTable)
+        .where(eq(sessionMessagePartsTable.messageId, messageId))
+        .orderBy(asc(sessionMessagePartsTable.seq))
+        .all()
+      const sidecarRows = tx
+        .select({
+          partId: sessionToolOutputsTable.partId,
+          toolCallId: sessionToolOutputsTable.toolCallId,
+          output: sessionToolOutputsTable.output
+        })
+        .from(sessionToolOutputsTable)
+        .where(eq(sessionToolOutputsTable.messageId, messageId))
+        .all()
 
-        if (archived) {
+      const partsById = new Map(partRows.map((row) => [row.id, row.payload]))
+      const sidecarKey = (toolCallId: string, partId: string): string => `${toolCallId}\0${partId}`
+      const sidecarsByKey = new Map(sidecarRows.map((row) => [sidecarKey(row.toolCallId, row.partId), row.output]))
+
+      type ReplacementPlan = {
+        kind: 'archived' | 'inline'
+        partId: string
+        toolCallId: string
+        output: unknown
+        allowance: number
+        stored: unknown
+        cappedOutput: unknown
+        metadata?: unknown
+        hasMetadata: boolean
+        partPayload?: CherryMessagePart
+      }
+      const plans: ReplacementPlan[] = []
+      const archivedPlanByKey = new Map<string, ReplacementPlan>()
+      const inlinePlanByPartId = new Map<string, ReplacementPlan>()
+      for (const { partId, toolCallId, output } of replacements) {
+        const partPayload = partsById.get(partId)
+        if (sidecarsByKey.has(sidecarKey(toolCallId, partId))) {
+          const existingArchived = sidecarsByKey.get(sidecarKey(toolCallId, partId))
           const preserveArchivedMeta =
-            partRow !== undefined &&
-            isToolUIPart(partRow.payload) &&
-            partRow.payload.state === 'output-available' &&
-            isDeferredToolOutput(partRow.payload.output) &&
-            Boolean(partRow.payload.output.archivedProviderMetadata)
-          const existingArchived = archived.output
-          const nextStored =
-            preserveArchivedMeta &&
+            partPayload !== undefined &&
+            isToolUIPart(partPayload) &&
+            partPayload.state === 'output-available' &&
+            isDeferredToolOutput(partPayload.output) &&
+            Boolean(partPayload.output.archivedProviderMetadata) &&
             typeof existingArchived === 'object' &&
             existingArchived !== null &&
             !Array.isArray(existingArchived) &&
             'resultProviderMetadata' in existingArchived
-              ? { output, resultProviderMetadata: (existingArchived as Record<string, unknown>).resultProviderMetadata }
-              : output
+          const existingPlan = archivedPlanByKey.get(sidecarKey(toolCallId, partId))
+          if (existingPlan) {
+            existingPlan.output = output
+            continue
+          }
+          const plan: ReplacementPlan = {
+            kind: 'archived',
+            partId,
+            toolCallId,
+            output,
+            allowance: MAX_PERSISTED_TOOL_OUTPUT_BYTES,
+            stored: undefined,
+            cappedOutput: undefined,
+            metadata: preserveArchivedMeta
+              ? (existingArchived as Record<string, unknown>).resultProviderMetadata
+              : undefined,
+            hasMetadata: preserveArchivedMeta
+          }
+          plans.push(plan)
+          archivedPlanByKey.set(sidecarKey(toolCallId, partId), plan)
+          continue
+        }
+        if (
+          partPayload &&
+          isToolUIPart(partPayload) &&
+          partPayload.toolCallId === toolCallId &&
+          partPayload.state === 'output-available' &&
+          !isDeferredToolOutput(partPayload.output) &&
+          !isPersistedToolOutput(partPayload.output)
+        ) {
+          const existingPlan = inlinePlanByPartId.get(partId)
+          if (existingPlan) {
+            existingPlan.output = output
+            continue
+          }
+          const plan: ReplacementPlan = {
+            kind: 'inline',
+            partId,
+            toolCallId,
+            output,
+            allowance: MAX_PERSISTED_TOOL_OUTPUT_BYTES,
+            stored: undefined,
+            cappedOutput: undefined,
+            hasMetadata: false,
+            partPayload
+          }
+          plans.push(plan)
+          inlinePlanByPartId.set(partId, plan)
+        }
+      }
+      if (plans.length === 0) return false
+
+      const parseCappedSerialized = (serialized: string, allowance: number): unknown => {
+        try {
+          return JSON.parse(capToolOutputSerializedForPersist(serialized, allowance))
+        } catch {
+          return { _cherryTruncated: 'tool-output', originalBytes: utf8ByteLength(serialized) }
+        }
+      }
+      const serializedBytesOf = (value: unknown): number => {
+        try {
+          return utf8ByteLength(JSON.stringify(value) ?? 'null')
+        } catch {
+          return Number.MAX_SAFE_INTEGER
+        }
+      }
+      const buildArchivedStored = (plan: ReplacementPlan): unknown => {
+        if (!plan.hasMetadata) {
+          const capped = capToolOutputValueForPersist(plan.output, plan.allowance)
+          return serializedBytesOf(capped) <= plan.allowance
+            ? capped
+            : parseCappedSerialized(JSON.stringify(capped) ?? 'null', plan.allowance)
+        }
+        const metadataBytes = utf8ByteLength(JSON.stringify(plan.metadata) ?? '{}')
+        const innerAllowance = plan.allowance - metadataBytes - 512
+        if (innerAllowance < 1024) {
+          return parseCappedSerialized(
+            JSON.stringify({ output: plan.output, resultProviderMetadata: plan.metadata }) ?? 'null',
+            plan.allowance
+          )
+        }
+        const inner = capToolOutputValueForPersist(plan.output, innerAllowance)
+        const wrapped = { output: inner, resultProviderMetadata: plan.metadata }
+        return serializedBytesOf(wrapped) <= plan.allowance
+          ? wrapped
+          : parseCappedSerialized(JSON.stringify(wrapped) ?? 'null', plan.allowance)
+      }
+      const rebuildPlan = (plan: ReplacementPlan, allowance: number): void => {
+        plan.allowance = allowance
+        if (plan.kind === 'archived') {
+          plan.stored = buildArchivedStored(plan)
+        } else {
+          plan.cappedOutput = capToolOutputValueForPersist(plan.output, allowance)
+        }
+      }
+      for (const plan of plans) rebuildPlan(plan, MAX_PERSISTED_TOOL_OUTPUT_BYTES)
+
+      const currentPartPayload = (partId: string): CherryMessagePart => {
+        const plan = inlinePlanByPartId.get(partId)
+        if (plan?.partPayload) return { ...plan.partPayload, output: plan.cappedOutput } as CherryMessagePart
+        return partsById.get(partId) as CherryMessagePart
+      }
+      const currentSidecarStored = (toolCallId: string, partId: string): unknown => {
+        const plan = archivedPlanByKey.get(sidecarKey(toolCallId, partId))
+        return plan ? plan.stored : sidecarsByKey.get(sidecarKey(toolCallId, partId))
+      }
+      const totalPersistedBytes = (): number =>
+        partRows.reduce(
+          (sum, row) => sum + serializedBytesOf(currentPartPayload(row.id)),
+          sidecarRows.reduce((sum, row) => sum + serializedBytesOf(currentSidecarStored(row.toolCallId, row.partId)), 0)
+        )
+
+      // Squeeze the largest replacements until the whole message fits. The
+      // message was within budget before externalization, so shrinking the
+      // expanded replacements is sufficient in the normal case.
+      let total = totalPersistedBytes()
+      for (let iteration = 0; total > MAX_PERSISTED_MESSAGE_BYTES && iteration < 64; iteration += 1) {
+        let target: ReplacementPlan | undefined
+        let targetBytes = -1
+        for (const plan of plans) {
+          const bytes = serializedBytesOf(plan.kind === 'archived' ? plan.stored : plan.cappedOutput)
+          if (bytes > targetBytes) {
+            targetBytes = bytes
+            target = plan
+          }
+        }
+        if (!target || target.allowance <= 512) break
+        const allowance = Math.max(512, Math.floor(target.allowance / 2))
+        if (allowance === target.allowance) break
+        rebuildPlan(target, allowance)
+        total = totalPersistedBytes()
+      }
+
+      if (total <= MAX_PERSISTED_MESSAGE_BYTES) {
+        for (const plan of plans) {
+          if (plan.kind === 'archived') {
+            tx.update(sessionToolOutputsTable)
+              .set({ output: plan.stored, updatedAt: now })
+              .where(
+                and(
+                  eq(sessionToolOutputsTable.messageId, messageId),
+                  eq(sessionToolOutputsTable.toolCallId, plan.toolCallId),
+                  eq(sessionToolOutputsTable.partId, plan.partId)
+                )
+              )
+              .run()
+          } else {
+            tx.update(sessionMessagePartsTable)
+              .set({ payload: currentPartPayload(plan.partId), updatedAt: now })
+              .where(
+                and(eq(sessionMessagePartsTable.messageId, messageId), eq(sessionMessagePartsTable.id, plan.partId))
+              )
+              .run()
+          }
+        }
+      } else {
+        // The pre-existing message alone exceeds the budget (e.g. a legacy
+        // oversized row): apply the shared whole-message budget pass so this
+        // rewrite never leaves the message over cap.
+        const partsArray = partRows.map((row) => currentPartPayload(row.id))
+        const offloaded = sidecarRows.map((row) => ({
+          toolCallId: row.toolCallId,
+          partId: row.partId,
+          serialized: JSON.stringify(currentSidecarStored(row.toolCallId, row.partId)) ?? 'null'
+        }))
+        const budgeted = enforceAgentMessagePersistBudget(partsArray, offloaded)
+        const retainedIndices = new Set(budgeted.retainedOriginalIndices)
+        budgeted.parts.forEach((part, budgetedIndex) => {
+          const originalIndex = budgeted.retainedOriginalIndices[budgetedIndex]
+          const partId = partRows[originalIndex]?.id
+          if (partId === undefined) return
+          if (JSON.stringify(part) === JSON.stringify(partsArray[originalIndex])) return
+          tx.update(sessionMessagePartsTable)
+            .set({ payload: part, updatedAt: now })
+            .where(and(eq(sessionMessagePartsTable.messageId, messageId), eq(sessionMessagePartsTable.id, partId)))
+            .run()
+        })
+        partRows.forEach((row, index) => {
+          if (retainedIndices.has(index)) return
+          tx.delete(sessionMessagePartsTable)
+            .where(and(eq(sessionMessagePartsTable.messageId, messageId), eq(sessionMessagePartsTable.id, row.id)))
+            .run()
+        })
+        const budgetedSidecarsByKey = new Map(
+          budgeted.offloaded.map((item) => [sidecarKey(item.toolCallId, item.partId ?? ''), item])
+        )
+        for (const item of budgeted.offloaded) {
+          const key = sidecarKey(item.toolCallId, item.partId ?? '')
+          if (!sidecarsByKey.has(key)) continue
+          const currentSerialized = JSON.stringify(currentSidecarStored(item.toolCallId, item.partId ?? '')) ?? 'null'
+          if (item.serialized === currentSerialized) continue
+          let parsed: unknown
+          try {
+            parsed = JSON.parse(item.serialized)
+          } catch {
+            parsed = { _cherryTruncated: 'tool-output' }
+          }
           tx.update(sessionToolOutputsTable)
-            .set({ output: nextStored, updatedAt: now })
+            .set({ output: parsed, updatedAt: now })
             .where(
               and(
                 eq(sessionToolOutputsTable.messageId, messageId),
-                eq(sessionToolOutputsTable.toolCallId, toolCallId),
-                eq(sessionToolOutputsTable.partId, partId)
+                eq(sessionToolOutputsTable.toolCallId, item.toolCallId),
+                eq(sessionToolOutputsTable.partId, item.partId ?? '')
               )
             )
             .run()
-          updated = true
-          continue
         }
-
-        if (
-          partRow &&
-          isToolUIPart(partRow.payload) &&
-          partRow.payload.toolCallId === toolCallId &&
-          partRow.payload.state === 'output-available' &&
-          !isDeferredToolOutput(partRow.payload.output) &&
-          !isPersistedToolOutput(partRow.payload.output)
-        ) {
-          tx.update(sessionMessagePartsTable)
-            .set({ payload: { ...partRow.payload, output }, updatedAt: now })
-            .where(and(eq(sessionMessagePartsTable.messageId, messageId), eq(sessionMessagePartsTable.id, partId)))
+        for (const row of sidecarRows) {
+          if (budgetedSidecarsByKey.has(sidecarKey(row.toolCallId, row.partId))) continue
+          tx.delete(sessionToolOutputsTable)
+            .where(
+              and(
+                eq(sessionToolOutputsTable.messageId, messageId),
+                eq(sessionToolOutputsTable.toolCallId, row.toolCallId),
+                eq(sessionToolOutputsTable.partId, row.partId)
+              )
+            )
             .run()
-          updated = true
         }
       }
 
-      if (!updated) return false
       const currentParts = tx
         .select({ payload: sessionMessagePartsTable.payload })
         .from(sessionMessagePartsTable)
