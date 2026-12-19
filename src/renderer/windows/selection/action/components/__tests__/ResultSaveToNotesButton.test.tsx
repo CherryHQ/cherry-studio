@@ -41,7 +41,8 @@ describe('ResultSaveToNotesButton', () => {
       expect(addNote).toHaveBeenCalledWith(
         'Selected passage',
         '> Selected passage\n> Second line\n\nExplained result content',
-        '/synthetic-notes'
+        '/synthetic-notes',
+        { reuseIdenticalContent: true }
       )
     )
     await waitFor(() =>
@@ -73,7 +74,8 @@ describe('ResultSaveToNotesButton', () => {
       expect(addNote).toHaveBeenCalledWith(
         'const x = 1',
         '> ```ts\n> const x = 1\n> ```\n\nDeclares x',
-        '/synthetic-notes'
+        '/synthetic-notes',
+        { reuseIdenticalContent: true }
       )
     )
 
@@ -81,7 +83,9 @@ describe('ResultSaveToNotesButton', () => {
     rerender(<ResultSaveToNotesButton selectedText={undefined} resultText="Standalone result" />)
     await user.click(screen.getByRole('button', { name: 'notes.save' }))
     await waitFor(() =>
-      expect(addNote).toHaveBeenCalledWith('Standalone result', 'Standalone result', '/synthetic-notes')
+      expect(addNote).toHaveBeenCalledWith('Standalone result', 'Standalone result', '/synthetic-notes', {
+        reuseIdenticalContent: true
+      })
     )
   })
 
