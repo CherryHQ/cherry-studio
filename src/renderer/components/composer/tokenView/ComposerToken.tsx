@@ -429,16 +429,21 @@ function getPastedTextPreviewPath(
 
 function TokenPathTooltipContent({ path, sizeLabel }: { path: string; sizeLabel?: string }) {
   return (
-    <span className="inline-flex max-w-full items-start gap-2.5 text-left" data-token-path-tooltip="">
-      <span className="min-w-0 break-all" data-token-path="">
-        {path}
-      </span>
-      {sizeLabel && (
-        <span className="shrink-0 whitespace-nowrap" data-token-size="">
-          {sizeLabel}
+    <ScrollArea
+      type="auto"
+      className="max-h-[min(24rem,calc(var(--radix-tooltip-content-available-height)-0.75rem))] [--scrollbar-thumb:currentColor]"
+      contentProps={{ className: 'pr-3' }}>
+      <span className="inline-flex max-w-full items-start gap-2.5 text-left" data-token-path-tooltip="">
+        <span className="min-w-0 break-all" data-token-path="">
+          {path}
         </span>
-      )}
-    </span>
+        {sizeLabel && (
+          <span className="shrink-0 whitespace-nowrap" data-token-size="">
+            {sizeLabel}
+          </span>
+        )}
+      </span>
+    </ScrollArea>
   )
 }
 
