@@ -53,6 +53,7 @@ function WorkspaceBaseRefPicker({ parentPath, value, onChange, disabled }: Agent
 
   return (
     <GitRefPickerPopover
+      pinActiveRef={Boolean(selectedBaseRef)}
       parentPath={parentPath}
       activeRef={activeRef}
       loadInitialBranch={false}

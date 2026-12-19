@@ -22,9 +22,12 @@ import type { BranchPage, BranchRow, GitRefItem, VcsRpcContract } from '../serve
 import { REF_PAGE_SIZE as PAGE_SIZE } from '../shared/refList'
 import type { PickerReadMode } from './useWorkspaceBranch'
 
+const OPEN_HEAD_POLL_MS = 2_500
+
 export interface GitRefPickerPopoverProps {
   readonly parentPath: string
   readonly activeRef?: string
+  readonly pinActiveRef?: boolean
   readonly triggerText: string
   readonly triggerTestId: string
   readonly triggerClassName?: string
@@ -40,6 +43,7 @@ export interface GitRefPickerPopoverProps {
 export function GitRefPickerPopover({
   parentPath,
   activeRef,
+  pinActiveRef = true,
   triggerText,
   triggerTestId,
   side,
@@ -115,6 +119,7 @@ export function GitRefPickerPopover({
             parentPath={parentPath}
             query={query.trim()}
             activeRef={activeRef}
+            pinActiveRef={pinActiveRef}
             compare={compare}
             onInitialSelection={renderFooter ? setFooterItem : undefined}
             onCurrentBranchChange={onCurrentBranchChange}
@@ -140,18 +145,23 @@ function BranchList({
   parentPath,
   query,
   activeRef,
+  pinActiveRef,
   compare,
   onInitialSelection,
   onSelect,
   onCurrentBranchChange
-}: Pick<GitRefPickerPopoverProps, 'parentPath' | 'activeRef' | 'compare' | 'onSelect' | 'onCurrentBranchChange'> & {
+}: Pick<
+  GitRefPickerPopoverProps,
+  'parentPath' | 'activeRef' | 'pinActiveRef' | 'compare' | 'onSelect' | 'onCurrentBranchChange'
+> & {
   query: string
   onInitialSelection?: (item: GitRefItem | undefined) => void
 }) {
   const { t } = usePluginTranslation()
   const rpc = usePluginRpcClient<VcsRpcContract>()
   // Keep the pinned order stable if the selected base changes between pages.
-  const [pinnedRef] = useState(activeRef)
+  const [pinnedRef] = useState(pinActiveRef ? activeRef : undefined)
+  const checkedCache = useRef(false)
   const [cached, setCached] = useState<BranchPage>()
   const [ready, setReady] = useState(!query)
   const pending = useRef<AbortController | null>(null)
@@ -171,7 +181,8 @@ function BranchList({
     async ([, path, search, active, offset]: readonly [string, string, string, string | undefined, number]) => {
       const controller = new AbortController()
       pending.current = controller
-      if (!offset && !search) {
+      if (!offset && !search && !checkedCache.current) {
+        checkedCache.current = true
         const page = await rpc.worktree.getCachedRefs(
           { parentPath: path, activeRef: active, limit: PAGE_SIZE },
           { signal: controller.signal }
@@ -197,6 +208,44 @@ function BranchList({
       first.items.find(({ local }) => (pinnedRef ? local?.ref === pinnedRef : local?.isCurrent))?.local
     )
   }, [first, cached, query, pinnedRef, onCurrentBranchChange, onInitialSelection])
+
+  const currentBranch = first?.currentBranch
+  useEffect(() => {
+    if (query || currentBranch === undefined || isValidating) return
+    const controller = new AbortController()
+    const { signal } = controller
+    let checking = false
+    const checkHead = async () => {
+      if (checking) return
+      checking = true
+      try {
+        const { branch } = await rpc.worktree.getCurrentBranch(
+          { workspacePath: parentPath, readMode: 'refresh' },
+          { signal }
+        )
+        if (signal.aborted || branch === currentBranch) return
+        onCurrentBranchChange?.(branch, 'refresh')
+        // A new HEAD can move from a later page to the first row.
+        await mutate()
+      } catch {
+        // Keep the visible rows on transient failures and retry on the next tick.
+      } finally {
+        checking = false
+      }
+    }
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'visible') void checkHead()
+    }
+    const timer = window.setInterval(checkHead, OPEN_HEAD_POLL_MS)
+    window.addEventListener('focus', checkHead)
+    document.addEventListener('visibilitychange', onVisibilityChange)
+    return () => {
+      controller.abort()
+      window.clearInterval(timer)
+      window.removeEventListener('focus', checkHead)
+      document.removeEventListener('visibilitychange', onVisibilityChange)
+    }
+  }, [query, currentBranch, isValidating, rpc, parentPath, onCurrentBranchChange, mutate])
 
   const rows = useMemo(() => {
     const unique = new Map<string, BranchRow>()
@@ -289,7 +338,7 @@ function BranchList({
             {t('changes.refresh')}
           </Button>
         ) : (
-          (!ready || isValidating || !rows.length) && (
+          (!ready || !rows.length || (size > 1 && isValidating && data?.length !== size)) && (
             <div role="status" className="px-3 py-3 text-center text-xs text-muted-foreground">
               {t(!ready || isValidating ? 'common.loading' : 'worktree.options.no_refs')}
             </div>
