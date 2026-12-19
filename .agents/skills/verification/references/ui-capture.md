@@ -47,7 +47,7 @@ keeps an alpha channel where the system material shows through, and the material
 the file. Composite a dark capture on `#181818` before comparing or attaching it; on a white page it
 reads several shades lighter than the window.
 
-## Conversation or Message
+## Conversation
 
 To show a topic or an agent session, prompts included, export it as an image:
 
@@ -56,10 +56,11 @@ node .agents/skills/verification/scripts/capture.mjs conversation "<name or id>"
 ```
 
 It uses the app's own "Export as image" without touching the window, so the conversation does not have
-to be open. The image shows every message at a fixed width, so a before and after line up whatever the
+to be open. The image has a fixed width, so a before and after line up whatever the
 window sizes are. When several conversations share the name, the error lists their ids.
 
-Add `--message=<n>` for a single message: `1` is the first, usually the prompt, and `-1` the last.
+To keep only some messages, add their positions: `--messages=1` is the first, `--messages=-1` the last,
+and `--messages=-2,-1` the last prompt with its reply.
 
 By default the image holds the whole conversation, so check it for private content before attaching it.
 

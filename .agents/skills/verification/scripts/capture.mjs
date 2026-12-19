@@ -1,4 +1,4 @@
-/** Capture the running Cherry Studio renderer over CDP: list elements, run steps with stills or a recording, encode it, export a conversation or message. */
+/** Capture the running Cherry Studio renderer over CDP: list elements, run steps with stills or a recording, encode it, export a conversation or some of its messages. */
 import { spawnSync } from 'node:child_process'
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
@@ -11,7 +11,7 @@ const USAGE = `Run from the repository root:
   capture.mjs describe --port <cdp_port> [--pid <electron_pid>] [--target <url_or_fragment>]
   capture.mjs run <steps.mjs> --port <cdp_port> --out <dir> [--pid <electron_pid>] [--target <url_or_fragment>] [--record] [--viewport <w>x<h>]
   capture.mjs encode <dir> <out.gif|out.mp4> [--crop <x>,<y>,<w>,<h>]
-  capture.mjs conversation <name_or_id> <out.png> --port <cdp_port> [--message=<n>] [--pid <electron_pid>] [--target <url_or_fragment>]`
+  capture.mjs conversation <name_or_id> <out.png> --port <cdp_port> [--messages=<n>,...] [--pid <electron_pid>] [--target <url_or_fragment>]`
 
 const NO_FFMPEG = 'ffmpeg is not installed. Ask the user whether to install it, for example with `brew install ffmpeg`.'
 
@@ -164,7 +164,7 @@ function installOverlays() {
 }
 
 // Mounts the app's own off-screen export host, and takes the image before the save dialog opens.
-async function renderConversation([target, position]) {
+async function renderConversation([target, positions]) {
   const [{ dataApiService }, { createPopup }, { exportService }] = await Promise.all([
     import('/data/DataApiService.ts'),
     import('/services/popup/index.ts'),
@@ -214,9 +214,19 @@ async function renderConversation([target, position]) {
       setTimeout(() => failed(new Error('The export did not finish in 60 s.')), 60_000)
       exportService.captureScrollableAsDataUrl = async function (ref, ...rest) {
         const messages = [...ref.current.querySelectorAll('.message')].filter((el) => el.offsetHeight)
-        const current = position ? messages.at(position > 0 ? position - 1 : position) : ref.current
-        if (current) await capture.call(this, { current }, ...rest).then(done, failed)
-        else failed(new Error(`No message ${position}: the conversation shows ${messages.length}.`))
+        const chosen = positions.map((position) => messages.at(position > 0 ? position - 1 : position))
+        if (chosen.includes(undefined)) {
+          failed(new Error(`No message ${positions[chosen.indexOf(undefined)]}: there are ${messages.length}.`))
+          return
+        }
+        if (chosen.length) {
+          // This off-screen copy is thrown away. Hide each other message, and the spacing of its group.
+          for (const el of messages) if (!chosen.includes(el)) el.closest('[data-message-id]').style.display = 'none'
+          for (const group of ref.current.children) {
+            if (!chosen.some((el) => group.contains(el))) group.style.display = 'none'
+          }
+        }
+        await capture.call(this, ref, ...rest).then(done, failed)
       }
       // Without an image the export rejects after `done`, instead of asking where to save.
       request().promise.catch(failed)
@@ -228,15 +238,15 @@ async function renderConversation([target, position]) {
   }
 }
 
-async function conversation(page, target, outFile, message) {
+async function conversation(page, target, outFile, messages) {
   if (!outFile.endsWith('.png')) fail('The output must end in .png.')
-  const position = message === undefined ? 0 : Number(message)
-  if (message !== undefined && (!Number.isInteger(position) || position === 0)) {
-    fail('--message takes a position: 1 is the first message, -1 the last.')
+  const positions = messages === undefined ? [] : messages.split(',').map(Number)
+  if (!positions.every((position) => Number.isInteger(position) && position !== 0)) {
+    fail('--messages takes positions such as 1,2: 1 is the first message, -1 the last.')
   }
   if (!/^https?:/.test(page.url())) fail('Exporting a conversation needs a development build.')
   const image = await page
-    .evaluate(renderConversation, [target, position])
+    .evaluate(renderConversation, [target, positions])
     .catch((error) => fail(error.message.split('\n')[0]))
   const png = Buffer.from(image?.split(',')[1] ?? '', 'base64')
   if (png.length === 0) fail('The export is empty.')
@@ -378,7 +388,7 @@ const { values, positionals } = parseArgs({
     record: { type: 'boolean', default: false },
     viewport: { type: 'string' },
     crop: { type: 'string' },
-    message: { type: 'string' }
+    messages: { type: 'string' }
   }
 })
 const [command, ...rest] = positionals
@@ -390,7 +400,7 @@ if (command === 'doctor' && values.port && values.pid && isExactUrl(values.targe
 } else if (command === 'run' && values.port && values.out && rest.length === 1) {
   await run(await connect(values.port, values.target, values.pid), rest[0], values.out, values.record, values.viewport)
 } else if (command === 'conversation' && values.port && rest.length === 2) {
-  await conversation(await connect(values.port, values.target, values.pid), rest[0], rest[1], values.message)
+  await conversation(await connect(values.port, values.target, values.pid), rest[0], rest[1], values.messages)
 } else if (command === 'encode' && rest.length === 2) {
   encode(rest[0], rest[1], values.crop)
 } else {
