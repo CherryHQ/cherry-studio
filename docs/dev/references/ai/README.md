@@ -108,8 +108,8 @@ src/main/ai/
 ├── tools/                        ← unified tool registry
 │   └── adapters/
 │       ├── aiSdk/                ← registry.ts, repair.ts; builtin/ (web_search/web_fetch/kb_*),
-│       │                            mcp/ (server → ToolEntry sync), meta/ (tool_search/inspect/invoke;
-│       │                            tool_exec defined but not injected), exposition/ (shouldDefer + applyDefer)
+│       │                            mcp/ (server → ToolEntry sync), meta/ (tool_search/inspect/invoke),
+│       │                            exposition/ (shouldDefer + applyDefer)
 │       └── claudeCode/           ← agentTools.ts (registry → Claude Code runtime)
 ├── observability/                ← AI trace adapters (aiSdk / claudeCode), local projection, sinks
 ├── messages/                     ← UI part → AI SDK part conversion

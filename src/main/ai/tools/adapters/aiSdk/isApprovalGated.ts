@@ -15,8 +15,8 @@ export interface ApprovalGateOptions {
 /**
  * Whether `tool` would require user approval before executing — the gate the AI SDK enforces
  * natively for tools it dispatches itself (`needsApproval`). Cherry must evaluate it explicitly
- * wherever a registry tool runs OUTSIDE that native dispatch (the `tool_invoke` / `tool_exec`
- * meta-tools and defer-exposition), otherwise a deferred tool slips past the approval card.
+ * wherever a registry tool runs OUTSIDE that native dispatch (the `tool_invoke` meta-tool and
+ * defer-exposition), otherwise a deferred tool slips past the approval card.
  *
  * Fail-closed: an absent gate is `false`, but a throwing one returns `true` (treat as gated) so
  * a broken policy never silently auto-runs a tool.

@@ -40,7 +40,7 @@ unambiguous):
 |---|---|---|
 | Built-in | fixed wire name (`<namespace>_<verb>`) | `web_search`, `kb_search` |
 | MCP (AI SDK) | `mcp__<server-slug>__<tool-slug>_<identity-digest>` | `mcp__gmail__sendMessage_a1b2c3d4e5f60718293a` |
-| Meta | `tool_<verb>` | `tool_search`, `tool_invoke`, `tool_inspect` (`tool_exec` is defined but not injected — see below) |
+| Meta | `tool_<verb>` | `tool_search`, `tool_invoke`, `tool_inspect` |
 
 The built-in wire names live in `@shared/ai/builtinTools` (single-underscore,
 e.g. `web_search`); they are not derived from a `__` segment convention like MCP.
@@ -130,19 +130,17 @@ session, so this cannot be made live mid-session.
 
 ## Meta-tools
 
-`src/main/ai/tools/adapters/aiSdk/meta/` defines four tools that turn the
-registry into a search-then-call interface for the model. Only the first
-three are injected:
+`src/main/ai/tools/adapters/aiSdk/meta/` defines three tools that turn the
+registry into a search-then-call interface for the model:
 
-| Tool | Injected? | Use |
-|---|---|---|
-| `tool_search` | yes | Browse the deferred pool by namespace + query, returns brief descriptions |
-| `tool_inspect` | yes | Emit a JSDoc stub for one tool — enough to call it correctly |
-| `tool_invoke` | yes | Invoke any registry tool by name with a JSON arg blob |
-| `tool_exec` | **no** | Sandboxed JS exec with the full registry as a global API (`meta/exec/runtime.ts`, `meta/exec/worker.ts`) — defined but intentionally not injected |
+| Tool | Use |
+|---|---|
+| `tool_search` | Browse the deferred pool by namespace + query, returns brief descriptions |
+| `tool_inspect` | Emit a JSDoc stub for one tool — enough to call it correctly |
+| `tool_invoke` | Invoke any registry tool by name with a JSON arg blob |
 
-The injected three are added to the tool set by `applyDeferExposition` when
-(and only when) the request actually defers tools. See below.
+`applyDeferExposition` adds them to the tool set when (and only when) the
+request actually defers tools. See below.
 
 ## Defer exposition
 
@@ -167,19 +165,12 @@ with `defer: 'never'` — `mcp/mcpTools.ts` reads `isMcpToolForcePromptBySource`
 to drive both `defer` and `needsApproval` — so it stays inline and the SDK's native
 approval gate fires on it. Deferring it would drop it from the SDK tool-set, so the
 gate would never fire and it would be reachable only through `tool_invoke` with no
-approval card. As a runtime backstop the `tool_invoke` / `tool_exec` meta-tools also
-call `isApprovalGated` at execution time and refuse a gated tool (covering the
+approval card. As a runtime backstop the `tool_invoke` meta-tool also
+calls `isApprovalGated` at execution time and refuses a gated tool (covering the
 `registry.getByName(any-name)` vector), steering the model to call it inline. See
 [Tool Approval](./tool-approval.md).
 
-`tool_exec` is **not injected** by `applyDeferExposition` — there is no
-`metaTools.exec` flag. The injection site (`applyDeferExposition.ts:50-53`)
-deliberately leaves it out: its `worker_threads` + `new Function` sandbox
-runs model-authored code with full Node privileges, a privilege-escalation
-surface vs the renderer's prior restrictions. It is meant to be re-enabled
-behind an explicit Preference key once there is a concrete need.
-
-This statement is specific to the AI SDK registry. The Pi agent runtime has a
+The AI SDK registry has no code-execution meta-tool. The Pi agent runtime has a
 native Pi 1.0 `codemode`, `tool_search`, and MCP extensions over its session tools;
 see [Pi code mode](./agent-session-runtime.md#pi-code-mode).
 
