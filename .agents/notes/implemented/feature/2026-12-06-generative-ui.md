@@ -16,7 +16,7 @@ The Cherry Studio mobile app displays Agent session tool calls, with their full 
 
 ### Protocol
 
-The model calls a `render_ui` tool. Its input is `{ elements }`, a flat list of `{ id, type, props, children? }`, where `children` lists element IDs in display order. Elements that no other element lists as a child are top-level and stack vertically in order. The model lists every parent before its children, so a streaming UI grows from the top.
+The model calls a `render_ui` tool. Its input is `{ elements }`, a flat list of `{ id, type, props, children? }`, where `children` lists element IDs in display order. Elements that no other element lists as a child are top-level and stack vertically in order. The model lists every parent before its children, so a streaming UI grows from the top. Within a component, the tokens that set its look come before its content, and the tool input asks the model to write props in that order, so text does not change style after the user starts reading it.
 
 A Zod definition owns the catalog, and the tool's input schema, structural checks and rendering derive from it. It ships as `@cherrystudio/gen-ui-protocol`, a package under `packages/` published like `remote-protocol`, because mobile renders the same stored input: paired phones receive Agent `render_ui` calls. Desktop main and the renderer import the package, and mobile installs it from npm. The package holds the catalog, both schemas, the structural checks and the platform-neutral logic described below. It depends on Zod only, never on React or json-render. Tool descriptions and prompt text stay in main, and desktop rendering lives in `packages/ui`. json-render's Spec is an internal desktop rendering format that is never stored or transmitted. Only the tool is named `render_ui`; packages, directories and documentation use the feature name gen-ui.
 
@@ -97,12 +97,21 @@ Pictures have a section of their own, because most pictures need no layout and b
 
 ### Rendering
 
-The message list shows a `render_ui` call as part of the reply, not as a tool card. While the call streams, the renderer parses the partial input and draws each element once it parses. A placeholder holds the space until the first element arrives. While the input streams, the element written last shows a placeholder if it is an Image, because its address may still be cut short; earlier pictures load right away. Runtimes that do not stream tool input render the UI when the call completes. A failed call shows as an ordinary tool card that lists the issues the model received.
+The message list shows a `render_ui` call as part of the reply, not as a tool card. While the call streams, the renderer parses the partial input and draws each element once it parses. Runtimes that do not stream tool input render the UI when the call completes. A failed call shows as an ordinary tool card that lists the issues the model received.
+
+A half-written element shows only what will not change:
+
+- A placeholder holds the space until something other than a Stack can render, because Stacks draw nothing themselves.
+- A Grid fills the row being written with placeholder cells, since a parent lists its children before they arrive.
+- Text, Alert, Table, List and the fields grow as they are written.
+- Metric, Progress, Badge, Button and Icon appear once they are complete. Half of one shows a wrong number or an unstyled label.
+- Image and Chart show a placeholder of their final size until they are complete. Half an address loads nothing, and a Chart would replay its entrance for every value.
 
 The package also owns the platform-neutral rendering logic, so that desktop and mobile behave alike:
 
 - tool-name recognition, including the MCP-prefixed names used in Agent sessions;
 - building the tree, with a Stack around several top-level elements;
+- deciding which parts of an unfinished UI can show;
 - a Card around a UI that has form fields but no Card;
 - formatting field values and checking required fields;
 - choosing the color of a Metric's change;
@@ -143,6 +152,9 @@ Fields and Buttons form a lightweight form. Clicking a Button sends its `message
 - **Drawing a table on its own through `render_ui`.** In evaluations with DeepSeek V4.1 Flash, 17 of 41 calls drew little more than one table, including every product comparison. Cherry Studio already renders Markdown tables, which cost fewer tokens and copy and export as text. When the guidance only asked for Table inside a larger UI, the model still put a product comparison into a Card with a line of Text, so it now names what a Table must sit beside.
 - **Leaving pictures to Markdown.** Markdown shows a picture but cannot lay several out beside their details. Asked for three gardens to visit, DeepSeek V4.1 Flash wrote full-width pictures between paragraphs and moved the facts into a table at the end.
 - **Images by generated-image ID.** `generate_image` already shows its result in the reply, so the same picture would appear twice. A later version can accept an ID as one more form of `src`; older readers would show the `alt` text.
+- **Asking the model for every container first, then the contents.** The layout would be complete sooner, but the first content would come later: in the four main fixtures, containers alone take 22–39% of the tokens, against 0–22% before the first content now. The model would also have to keep every ID in mind for longer. In 19 stored calls, 18 from DeepSeek V4.1 Flash, 18 were written one branch at a time.
+- **Placeholders for every row of a Grid.** Row heights are unknown until the cells arrive, so each growing card pushed the placeholders below it down.
+- **Drawing a Chart while its values arrive.** Every batch of values cleared the line and started its entrance again.
 - **Free HTML, CSS or class names.** Classes written by a model do not exist in the build. Arbitrary markup breaks theme consistency, and it is the case for which HTML previews and MCP Apps already exist.
 - **Storing json-render's Spec.** json-render is pre-1.0. Mobile should not depend on a desktop renderer's format.
 - **A private package for desktop rendering, or a Storybook in the app.** Only the desktop app consumes `packages/ui`, so rendering can sit beside the components it uses and share their Storybook. An app-level Storybook would need its own configuration for renderer aliases and styles.
