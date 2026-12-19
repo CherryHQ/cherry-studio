@@ -103,7 +103,8 @@ rejection and does nothing when blank or during IME composition.
 
 For knowledge base imports, the approval card shows each write destination in
 input order. A batch item inherits the request folder unless the item specifies
-its own folder. If no folder is specified, the destination is the knowledge base root.
+its own folder. If no folder is specified, the card shows the target knowledge
+base name with a root label or a generic root label if it cannot resolve the name.
 
 ## End-to-end flow
 
