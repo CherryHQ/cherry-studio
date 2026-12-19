@@ -32,9 +32,13 @@ const registrySchema = z.object({
   )
 })
 
-function withDefaultNpmTag(spec: string, preset?: CodeCliToolPreset): string {
-  // A bare npm range can exclude every version of a prerelease-only package.
-  return preset?.install === 'npm' && preset.misePrerelease && !/@[^@/]+$/.test(spec) ? `${spec}@latest` : spec
+function npmInstallRecipe(spec: string, preset?: CodeCliToolPreset) {
+  const prerelease = preset?.install === 'npm' && preset.misePrerelease
+  // An explicit tag includes prereleases but bypasses npm's engine-aware version selection.
+  const packageSpec = prerelease && !/@[^@/]+$/.test(spec) ? spec + '@latest' : spec
+  const args = ['install', '--global']
+  if (prerelease) args.push('--engine-strict')
+  return { manager: 'npm' as const, package: packageSpec, args: [...args, packageSpec] }
 }
 
 export function resolveInstallRecipe(
@@ -59,8 +63,7 @@ export function resolveInstallRecipe(
     if (!/^(@[a-z0-9._-]+\/)?[a-z0-9][a-z0-9._-]*(?:@[a-zA-Z0-9.+_-]+)?$/.test(npmPackage)) {
       throw new Error('Invalid npm package in ACP registry')
     }
-    const packageSpec = withDefaultNpmTag(npmPackage, cliPreset)
-    return { manager: 'npm', package: packageSpec, args: ['install', '--global', packageSpec] }
+    return npmInstallRecipe(npmPackage, cliPreset)
   }
   const pythonPackage = entry?.distribution.uvx?.package
   if (pythonPackage) {
@@ -92,10 +95,8 @@ export function resolveCliInstallRecipe(
   const python = preset.install === 'pipx'
   const packageName =
     python && preset.pipxExtras?.length ? `${preset.packageName}[${preset.pipxExtras.join(',')}]` : preset.packageName
-  const packageSpec = targetVersion
-    ? `${packageName}${python ? '==' : '@'}${targetVersion}`
-    : withDefaultNpmTag(packageName, preset)
+  const packageSpec = targetVersion ? `${packageName}${python ? '==' : '@'}${targetVersion}` : packageName
   return python
     ? { manager: 'uv', package: packageSpec, args: ['tool', 'install', '--upgrade', packageSpec] }
-    : { manager: 'npm', package: packageSpec, args: ['install', '--global', packageSpec] }
+    : npmInstallRecipe(packageSpec, preset)
 }

@@ -144,12 +144,18 @@ export function formatInstallErrorDetail(raw: string): string {
   return filtered.join('\n').trim().slice(-2000)
 }
 
-function classifyInstallFailureReason(detail: string): 'package_resolution' | 'failed' {
-  return /\b(?:ETARGET|notarget|No matching version found|E404|No solution found|was not found in the package registry)\b/i.test(
-    detail
-  )
-    ? 'package_resolution'
-    : 'failed'
+function classifyInstallFailureReason(detail: string): 'package_resolution' | 'incompatible_runtime' | 'failed' {
+  if (/^\s*npm (?:error|ERR!) (?:code EBADENGINE\b|engine Unsupported engine\b)/m.test(detail)) {
+    return 'incompatible_runtime'
+  }
+  if (
+    /^\s*npm (?:error|ERR!) (?:code (?:ETARGET|E404)\b|(?:notarget|404)\b)/m.test(detail) ||
+    /^\s*(?:×\s*)?No solution found when resolving dependencies\b/m.test(detail) ||
+    /^\s*(?:╰─▶\s*)?Because .+ was not found in the package registry\b/m.test(detail)
+  ) {
+    return 'package_resolution'
+  }
+  return 'failed'
 }
 
 @Injectable('LocalAgentInstallService')
@@ -747,7 +753,8 @@ export class LocalAgentInstallService extends BaseService {
 
   private async verifyInstalledExecutable(executablePath: string, env: Record<string, string>): Promise<void> {
     try {
-      await this.run(executablePath, ['--version'], env, 15_000, true)
+      const output = await this.run(executablePath, ['--version'], env, 15_000, true)
+      if (!output.trim()) throw new Error('Executable exited without version output')
     } catch (error) {
       const detail = error instanceof Error ? error.message : String(error)
       throw new Error(`Installed executable failed verification (--version): ${detail}`)
