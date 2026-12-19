@@ -3,6 +3,7 @@ import userEvent from '@testing-library/user-event'
 import { type RefObject, useState } from 'react'
 import { describe, expect, it, vi } from 'vitest'
 
+import type { CodeEditorHandles } from '@cherrystudio/ui'
 import type { RichEditorRef } from '@renderer/components/RichEditor/types'
 
 vi.mock('@cherrystudio/ui', async (importOriginal) => importOriginal())
@@ -91,6 +92,64 @@ describe('NotesEditor RichEditor integration', () => {
     await waitFor(() => expect(undoButton).toBeEnabled())
     fireEvent.click(undoButton)
     await waitFor(() => expect(screen.getByText('notes.characters: 20')).toBeInTheDocument())
+  })
+
+  it.each(['preview', 'source'] as const)('inserts an editable local timestamp in %s mode', async (mode) => {
+    const user = userEvent.setup()
+    const editorRef: RefObject<RichEditorRef | null> = { current: null }
+    const codeEditorRef: RefObject<CodeEditorHandles | null> = { current: null }
+    const initialContent = 'Event: '
+    let saved = initialContent
+    function TestEditor() {
+      const [content, setContent] = useState(initialContent)
+      return (
+        <NotesEditor
+          activeNodeId="/notes/date.md"
+          currentContent={content}
+          tokenCount={content.length}
+          editorRef={editorRef}
+          codeEditorRef={codeEditorRef}
+          onMarkdownChange={(next) => {
+            saved = next
+            setContent(next)
+          }}
+        />
+      )
+    }
+    render(<TestEditor />)
+    const action = () => screen.getByRole('button', { name: 'notes.insert_date_time' })
+    await waitFor(() => expect(action()).toBeEnabled(), { timeout: 10_000 })
+    if (mode === 'source') {
+      await user.click(screen.getByRole('combobox'))
+      await user.click(screen.getByRole('option', { name: 'notes.settings.editor.edit_mode.source_mode' }))
+      await waitFor(() => expect(action()).toBeEnabled(), { timeout: 10_000 })
+    } else {
+      act(() => {
+        editorRef.current?.focus()
+        editorRef.current?.executeCommand('setTextSelection', { from: 1, to: 6 })
+      })
+    }
+
+    vi.useFakeTimers({ toFake: ['Date'] })
+    try {
+      vi.setSystemTime(new Date(2026, 11, 3, 9, 7))
+      await user.click(action())
+    } finally {
+      vi.useRealTimers()
+    }
+    const expected = mode === 'source' ? '2026-12-03 09:07Event:' : '2026-12-03 09:07:'
+    await waitFor(() => expect(saved.trimEnd()).toBe(expected))
+    if (mode === 'preview') {
+      await user.click(screen.getByTestId('toolbar-undo'))
+      await waitFor(() => expect(saved.trimEnd()).toBe('Event:'))
+      await user.click(screen.getByTestId('toolbar-redo'))
+      await waitFor(() => expect(saved.trimEnd()).toBe(expected))
+    }
+
+    await user.click(screen.getByRole('combobox'))
+    await user.click(screen.getByRole('option', { name: 'notes.settings.editor.view_mode.read_mode' }))
+    expect(screen.queryByRole('button', { name: 'notes.insert_date_time' })).toBeNull()
+    expect(saved.trimEnd()).toBe(expected)
   })
 
   it('renders loaded bracket math in preview and read without rewriting, and preserves it on text edits', async () => {
