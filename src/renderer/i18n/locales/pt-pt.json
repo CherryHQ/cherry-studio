@@ -6184,6 +6184,7 @@
   "settings.mcp.resources.blobInvisible": "Ocultar dados binários",
   "settings.mcp.resources.mimeType": "Tipo MIME",
   "settings.mcp.resources.noResourcesAvailable": "Nenhum recurso disponível",
+  "settings.mcp.resources.refreshFailed": "Não foi possível atualizar a pré-visualização. É apresentado o último conteúdo carregado.",
   "settings.mcp.resources.size": "Tamanho",
   "settings.mcp.resources.text": "Texto",
   "settings.mcp.runtimeStatus.authRequired": "Início de sessão necessário",

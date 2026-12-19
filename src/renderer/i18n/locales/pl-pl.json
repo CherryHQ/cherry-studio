@@ -6284,6 +6284,7 @@
   "settings.mcp.resources.blobInvisible": "Niewidoczny Blob",
   "settings.mcp.resources.mimeType": "Typ MIME",
   "settings.mcp.resources.noResourcesAvailable": "Brak dostępnych zasobów",
+  "settings.mcp.resources.refreshFailed": "Nie udało się odświeżyć podglądu. Wyświetlana jest ostatnio wczytana treść.",
   "settings.mcp.resources.size": "Rozmiar",
   "settings.mcp.resources.text": "Tekst",
   "settings.mcp.runtimeStatus.authRequired": "Wymagane logowanie",

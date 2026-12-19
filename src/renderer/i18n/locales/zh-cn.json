@@ -6184,6 +6184,7 @@
   "settings.mcp.resources.blobInvisible": "隐藏二进制数据",
   "settings.mcp.resources.mimeType": "MIME 类型",
   "settings.mcp.resources.noResourcesAvailable": "无可用资源",
+  "settings.mcp.resources.refreshFailed": "无法刷新预览，正在显示上次加载的内容。",
   "settings.mcp.resources.size": "大小",
   "settings.mcp.resources.text": "文本",
   "settings.mcp.runtimeStatus.authRequired": "待授权",
