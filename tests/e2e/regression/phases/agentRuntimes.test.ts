@@ -11,6 +11,7 @@ import {
 import { ensureCustomChatProvider, selectVisibleModel } from '../helpers/models'
 import { dismissOnboarding } from '../helpers/navigation'
 import { closeSettings } from '../helpers/settings'
+import { agentFileCopyToClipboard } from '../scenarios/agentFileCopyToClipboard'
 import { agentFilePreview } from '../scenarios/agentFilePreview'
 import { agentGlobalInstallApproval } from '../scenarios/agentGlobalInstallApproval'
 import { agentMemoryEditor } from '../scenarios/agentMemoryEditor'
@@ -148,4 +149,9 @@ test(...caseDefinition('MP-170'), async ({ app, mainWindow: page }, testInfo) =>
 test(...caseDefinition('MP-155'), async ({ app, mainWindow: page }, testInfo) => {
   test.setTimeout(10 * 60_000)
   await fileEditConflictRecovery(app, page, testInfo)
+})
+
+test(...caseDefinition('MP-167'), async ({ app, mainWindow: page }, testInfo) => {
+  test.setTimeout(5 * 60_000)
+  await agentFileCopyToClipboard(app, page, testInfo)
 })

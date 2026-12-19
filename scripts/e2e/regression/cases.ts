@@ -809,6 +809,13 @@ export const REGRESSION_CASES = [
     tasks: ['agents', 'daily-1219', 'daily-20261219'],
     phase: 'agentRuntimes',
     capabilities: []
+  },
+  {
+    id: 'MP-167',
+    title: 'File pane Copy File puts the file itself on the system clipboard',
+    tasks: ['agents', 'daily-1219', 'daily-20261219'],
+    phase: 'agentRuntimes',
+    capabilities: []
   }
 ] as const
 
