@@ -2,6 +2,7 @@ import { first } from 'es-toolkit/compat'
 import { CircleSlash, Maximize2, Minimize2, ListFilter, Star, Settings2 } from 'lucide-react'
 import {
   type KeyboardEvent,
+  type MouseEventHandler,
   type ReactNode,
   startTransition,
   useCallback,
@@ -205,6 +206,7 @@ function ModelRow({
   tags,
   optionId,
   isFocused,
+  onMouseEnter,
   onPin,
   onSelect,
   showCheckbox,
@@ -223,6 +225,7 @@ function ModelRow({
   tags: readonly ModelSelectorTag[]
   optionId: string
   isFocused: boolean
+  onMouseEnter: MouseEventHandler<HTMLDivElement>
   onPin: (modelId: UniqueModelId) => void
   onSelect: (item: ModelSelectorModelItem) => void
   showCheckbox: boolean
@@ -342,8 +345,9 @@ function ModelRow({
         leading={leading}
         trailing={trailing}
         actions={actions}
+        onMouseEnter={onMouseEnter}
         onSelect={() => onSelect(item)}
-        rootProps={{ className: 'pr-0.5' }}
+        rootProps={{ className: 'pr-0.5', 'data-model-selector-item-key': item.key }}
         optionProps={{
           id: optionId,
           'aria-describedby': descriptionId,
@@ -1141,6 +1145,12 @@ export function ModelSelector(props: ModelSelectorProps) {
         )
       }
 
+      const handleMouseEnter: MouseEventHandler<HTMLDivElement> = ({ clientX, clientY }) => {
+        if (clientX || clientY) lastPointerRef.current = { x: clientX, y: clientY }
+        // 滚动期间延迟同步焦点，避免与 virtualizer flushSync 竞争。
+        if (!isScrollingRef.current) setFocusedItemKey(item.key)
+      }
+
       if (item.type === 'action') {
         const row = (
           <ModelSelectorRow
@@ -1149,8 +1159,9 @@ export function ModelSelector(props: ModelSelectorProps) {
             leading={item.leading}
             trailing={item.trailing}
             actions={showPinActions ? <span aria-hidden="true" className="size-4 shrink-0" /> : undefined}
+            onMouseEnter={handleMouseEnter}
             onSelect={() => handleSelectItem(item)}
-            rootProps={{ className: 'pr-0.5' }}
+            rootProps={{ className: 'pr-0.5', 'data-model-selector-item-key': item.key }}
             optionProps={{ id: getModelSelectorOptionDomId(listboxId, item.key) }}>
             <span className="min-w-0 max-w-full shrink-0 truncate" title={item.label}>
               {item.label}
@@ -1158,13 +1169,7 @@ export function ModelSelector(props: ModelSelectorProps) {
           </ModelSelectorRow>
         )
         return (
-          <div
-            className="px-1 py-0.5"
-            data-model-selector-item-key={item.key}
-            onMouseEnter={({ clientX, clientY }) => {
-              if (clientX || clientY) lastPointerRef.current = { x: clientX, y: clientY }
-              if (!isScrollingRef.current) setFocusedItemKey(item.key)
-            }}>
+          <div className="px-1 py-0.5">
             {item.detail ? (
               <ModelSelectorHoverCard content={item.detail} portalContainer={detailPortalContainer}>
                 {row}
@@ -1177,16 +1182,7 @@ export function ModelSelector(props: ModelSelectorProps) {
       }
       const presentation = getModelPresentation(item.model, item.provider)
       return (
-        // 静态时 onMouseEnter 同步 focusedItemKey（让 Enter 命中鼠标所在行）。
-        // 滚动中通过 isScrollingRef 跳过 setState，避免与 virtualizer flushSync 竞争。
-        <div
-          className="px-1 py-0.5"
-          data-model-selector-item-key={item.key}
-          onMouseEnter={({ clientX, clientY }) => {
-            if (clientX || clientY) lastPointerRef.current = { x: clientX, y: clientY }
-            if (isScrollingRef.current) return
-            setFocusedItemKey(item.key)
-          }}>
+        <div className="px-1 py-0.5">
           <ModelRow
             item={item}
             disabled={isSelectionDisabled(item.model, item.provider)}
@@ -1199,6 +1195,7 @@ export function ModelSelector(props: ModelSelectorProps) {
             isFocused={focusedItemKey === item.key}
             isPinActionDisabled={isPinActionDisabled}
             isSelected={visibleSelectedModelIdSet.has(item.modelId)}
+            onMouseEnter={handleMouseEnter}
             onPin={handleTogglePin}
             onSelect={handleSelectItem}
             showCheckbox={multiple && multiSelectMode}

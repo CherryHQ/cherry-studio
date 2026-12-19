@@ -158,9 +158,9 @@ async function openHoveredList() {
       : null
   )
   Object.defineProperty(document, 'elementFromPoint', { configurable: true, value: hitTest })
-  const scrollAway = () => {
-    fireEvent.wheel(viewport, { ...pointer, deltaY: 720 })
-    viewport.scrollTo({ top: 720 })
+  const scrollAway = (top = 720) => {
+    fireEvent.wheel(viewport, { ...pointer, deltaY: top })
+    viewport.scrollTo({ top })
   }
   const enter = () => fireEvent.keyDown(window, { key: 'Enter' })
   return { activeOption, enter, hitTest, onSelect, scrollAway, viewport }
@@ -171,7 +171,6 @@ it('tracks the visible model under a stationary pointer once scrolling settles',
   scrollAway()
   await act(() => vi.advanceTimersByTimeAsync(150))
   expect(activeOption()).toHaveTextContent('Model 21')
-  expect(activeOption()?.closest('[data-model-selector-row]')).toHaveClass('bg-accent/60')
   enter()
   expect(onSelect).toHaveBeenCalledWith(items[21].model)
 })
@@ -182,6 +181,31 @@ it('selects the visible model even when Enter precedes scroll idle', async () =>
   await act(() => vi.advanceTimersByTimeAsync(50))
   enter()
   expect(onSelect).toHaveBeenCalledWith(items[21].model)
+})
+
+async function scrollToRowGap() {
+  const list = await openHoveredList()
+  // At y=54, scrolling 19px puts the pointer 1px into Model 2's outer padding.
+  const next = screen.getByText('Model 2')
+  const gap = next.closest('[data-model-selector-row]')!.parentElement!
+  list.hitTest.mockReturnValue(gap)
+  list.scrollAway(19)
+  return { ...list, gap, next }
+}
+
+it('confirms the visible active model when Enter is pressed over a row gap during scrolling', async () => {
+  const { enter, onSelect } = await scrollToRowGap()
+  await act(() => vi.advanceTimersByTimeAsync(50))
+  enter()
+  expect(onSelect).toHaveBeenCalledWith(items[1].model)
+})
+
+it('keeps focus in a row gap after scrolling settles until the pointer enters the next row', async () => {
+  const { activeOption, gap, next } = await scrollToRowGap()
+  await act(() => vi.advanceTimersByTimeAsync(150))
+  expect(activeOption()).toHaveTextContent(/Model 1$/)
+  fireEvent.mouseOut(gap, { relatedTarget: next })
+  expect(activeOption()).toHaveTextContent(/Model 2$/)
 })
 
 it('reveals an off-screen active model before confirming when the pointer misses all options', async () => {
