@@ -39,6 +39,7 @@ export interface AihubmixProviderSettings {
   endpointBaseURLs?: Partial<Record<EndpointType, string>>
   headers?: Record<string, string>
   fetch?: FetchFunction
+  fetchForEndpoint?: (type: EndpointType, baseURL: string, baseFetch?: FetchFunction) => FetchFunction
 }
 
 export interface AihubmixProvider extends ProviderV3 {
@@ -102,13 +103,21 @@ export function createAihubmix(options: AihubmixProviderSettings = {}): Aihubmix
   const rootURL = (withoutTrailingSlash(baseURL) ?? baseURL).replace(/\/v1$/, '')
   const geminiBaseURL = options.endpointBaseURLs?.[ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT] ?? `${rootURL}/gemini/v1beta`
 
+  const forEndpoint = (type: EndpointType, url: string) =>
+    options.fetchForEndpoint?.(type, url, customFetch) ?? customFetch
+  const chatFetch = forEndpoint(ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS, chatBaseURL)
+  const imageFetch = forEndpoint(ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS, chatBaseURL.replace(/\/v1\/?$/, ''))
+  const responsesFetch = options.endpointBaseURLs?.[ENDPOINT_TYPE.OPENAI_RESPONSES]
+    ? forEndpoint(ENDPOINT_TYPE.OPENAI_RESPONSES, responsesBaseURL)
+    : chatFetch
+
   const createAnthropicModel = (modelId: string) => {
     const headers = authHeaders()
     return new AihubmixAnthropicMessagesLanguageModel(modelId, {
       provider: `${AIHUBMIX_PROVIDER_NAME}.anthropic`,
       baseURL: anthropicBaseURL,
       headers: () => ({ ...headers, 'x-api-key': resolveApiKey() }),
-      fetch: customFetch,
+      fetch: forEndpoint(ENDPOINT_TYPE.ANTHROPIC_MESSAGES, anthropicBaseURL),
       supportedUrls: () => ({ 'image/*': [/^https?:\/\/.*$/] }),
       // AiHubMix may route Claude models to Vertex/Bedrock backends, which reject the
       // `structured-outputs-2025-11-13` beta header added by @ai-sdk/anthropic for
@@ -125,7 +134,7 @@ export function createAihubmix(options: AihubmixProviderSettings = {}): Aihubmix
       provider: `${AIHUBMIX_PROVIDER_NAME}.google`,
       baseURL: geminiBaseURL,
       headers: () => ({ ...headers, 'x-goog-api-key': resolveApiKey() }),
-      fetch: customFetch,
+      fetch: forEndpoint(ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT, geminiBaseURL),
       generateId: generateGeminiId,
       supportedUrls: () => ({})
     })
@@ -136,7 +145,7 @@ export function createAihubmix(options: AihubmixProviderSettings = {}): Aihubmix
       provider: `${AIHUBMIX_PROVIDER_NAME}.chat`,
       url: chatUrl,
       headers: authHeaders,
-      fetch: customFetch
+      fetch: chatFetch
     })
 
   const createOpenAIChatModel = (modelId: string): LanguageModelV3 =>
@@ -144,7 +153,7 @@ export function createAihubmix(options: AihubmixProviderSettings = {}): Aihubmix
       provider: `${AIHUBMIX_PROVIDER_NAME}.chat`,
       url: chatUrl,
       headers: authHeaders,
-      fetch: customFetch
+      fetch: chatFetch
     })
 
   const createResponsesModel = (modelId: string): LanguageModelV3 =>
@@ -152,7 +161,7 @@ export function createAihubmix(options: AihubmixProviderSettings = {}): Aihubmix
       provider: `${AIHUBMIX_PROVIDER_NAME}.openai-response`,
       url: responsesUrl,
       headers: authHeaders,
-      fetch: customFetch,
+      fetch: responsesFetch,
       fileIdPrefixes: ['file-']
     })
 
@@ -181,18 +190,18 @@ export function createAihubmix(options: AihubmixProviderSettings = {}): Aihubmix
       provider: `${AIHUBMIX_PROVIDER_NAME}.embedding`,
       url: chatUrl,
       headers: authHeaders,
-      fetch: customFetch
+      fetch: chatFetch
     })
 
   provider.imageModel = (modelId: string) =>
-    createAihubmixImageModel(modelId, { baseURL: chatBaseURL, resolveApiKey, headers: authHeaders, fetch: customFetch })
+    createAihubmixImageModel(modelId, { baseURL: chatBaseURL, resolveApiKey, headers: authHeaders, fetch: imageFetch })
 
   provider.speechModel = (modelId: string) =>
     new OpenAISpeechModel(modelId, {
       provider: `${AIHUBMIX_PROVIDER_NAME}.speech`,
       url: chatUrl,
       headers: authHeaders,
-      fetch: customFetch
+      fetch: chatFetch
     })
 
   provider.rerankingModel = (modelId: string) =>
@@ -200,7 +209,7 @@ export function createAihubmix(options: AihubmixProviderSettings = {}): Aihubmix
       provider: `${AIHUBMIX_PROVIDER_NAME}.rerank`,
       url: chatUrl,
       headers: authHeaders,
-      fetch: customFetch
+      fetch: chatFetch
     })
 
   return provider

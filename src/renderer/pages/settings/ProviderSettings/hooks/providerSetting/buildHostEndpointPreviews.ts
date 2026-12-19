@@ -1,7 +1,13 @@
-import { formatApiHost, formatVertexApiHost, isWithTrailingSharp, validateApiHost } from '@renderer/utils/api'
+import {
+  appendUrlPath,
+  formatApiHost,
+  formatVertexApiHost,
+  isWithTrailingSharp,
+  validateApiHost
+} from '@renderer/utils/api'
 import { ENDPOINT_TYPE, type EndpointType } from '@shared/data/types/model'
 import type { AuthConfig, Provider } from '@shared/data/types/provider'
-import { formatOllamaApiHost } from '@shared/utils/api'
+import { formatOllamaApiHost, formatOpenAIChatBaseHost } from '@shared/utils/api'
 import {
   isAzureOpenAIProvider,
   isCherryAIProvider,
@@ -46,23 +52,26 @@ export function buildHostEndpointPreviews(params: {
     formattedHost = formatVertexApiHost({ apiHost, project, location })
   } else if (primaryEndpoint === ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT) {
     formattedHost = formatApiHost(apiHost, appendVersion, 'v1beta')
+  } else if (primaryEndpoint === ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS) {
+    formattedHost = formatOpenAIChatBaseHost(apiHost, appendVersion)
   } else {
     formattedHost = formatApiHost(apiHost, appendVersion)
   }
 
   const hostPreview = (() => {
-    if (primaryEndpoint === ENDPOINT_TYPE.OLLAMA_CHAT) return `${formattedHost}/chat`
-    if (provider.id === 'gateway') return `${formattedHost}/language-model`
+    if (primaryEndpoint === ENDPOINT_TYPE.OLLAMA_CHAT) return appendUrlPath(formattedHost, '/chat')
+    if (provider.id === 'gateway') return appendUrlPath(formattedHost, '/language-model')
     if (isAzureOpenAIProvider(provider)) {
       const version = provider.settings?.apiVersion?.trim() || ''
       const path = primaryEndpoint === ENDPOINT_TYPE.OPENAI_RESPONSES ? '/v1/responses' : '/v1/chat/completions'
-      return `${formattedHost}${path}?apiVersion=${version || 'v1'}`
+      return appendUrlPath(formattedHost, `${path}?apiVersion=${version || 'v1'}`)
     }
-    if (primaryEndpoint === ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS) return `${formattedHost}/chat/completions`
-    if (primaryEndpoint === ENDPOINT_TYPE.OPENAI_RESPONSES) return `${formattedHost}/responses`
-    if (primaryEndpoint === ENDPOINT_TYPE.ANTHROPIC_MESSAGES) return `${formattedHost}/messages`
-    if (isVertexProvider(provider)) return `${formattedHost}/publishers/google`
-    if (primaryEndpoint === ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT) return `${formattedHost}/models`
+    if (primaryEndpoint === ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS)
+      return appendUrlPath(formattedHost, '/chat/completions')
+    if (primaryEndpoint === ENDPOINT_TYPE.OPENAI_RESPONSES) return appendUrlPath(formattedHost, '/responses')
+    if (primaryEndpoint === ENDPOINT_TYPE.ANTHROPIC_MESSAGES) return appendUrlPath(formattedHost, '/messages')
+    if (isVertexProvider(provider)) return appendUrlPath(formattedHost, '/publishers/google')
+    if (primaryEndpoint === ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT) return appendUrlPath(formattedHost, '/models')
 
     return formattedHost
   })()
@@ -70,7 +79,9 @@ export function buildHostEndpointPreviews(params: {
   const previewAnthropicHost = [anthropicApiHost, providerAnthropicHost].find(
     (host) => host.trim() && validateApiHost(host)
   )
-  const anthropicHostPreview = previewAnthropicHost ? `${formatApiHost(previewAnthropicHost)}/messages` : ''
+  const anthropicHostPreview = previewAnthropicHost
+    ? appendUrlPath(formatApiHost(previewAnthropicHost), '/messages')
+    : ''
 
   return {
     hostPreview,

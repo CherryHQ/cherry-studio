@@ -9,7 +9,9 @@ import { createOpenAI } from '@ai-sdk/openai'
 import { createOpenAICompatible } from '@ai-sdk/openai-compatible'
 import type { LanguageModelV3CallOptions } from '@ai-sdk/provider'
 import type { ProviderOptions } from '@ai-sdk/provider-utils'
+import { trace } from '@opentelemetry/api'
 import { generateText, InvalidToolInputError, type ModelMessage, type Tool, type ToolSet } from 'ai'
+import { net } from 'electron'
 import { afterEach, assert, beforeEach, describe, expect, it, vi } from 'vitest'
 import * as z from 'zod'
 
@@ -4756,4 +4758,61 @@ describe('assistant automation tool selection', () => {
     const automation = requests[0].tools.find((entry) => entry.function.name === 'automation_repl')
     expectDescription(automation?.function.description, false, true)
   })
+})
+
+it('traces AiHubMix chat and sends custom parameters when only Gemini has a query', async () => {
+  const { resolveProviderAiSdkConfig } =
+    await vi.importActual<typeof ProviderConfigModule>('../../../../provider/config')
+  resolveProviderAiSdkConfigMock.mockImplementationOnce(resolveProviderAiSdkConfig)
+  const key = vi
+    .spyOn(providerService, 'resolveApiKey')
+    .mockReturnValue({ value: 'test-key', apiKeySelection: { attribution: 'unknown' } })
+  const tracer = trace.getTracer('test')
+  const getTracer = vi.spyOn(trace, 'getTracer').mockReturnValue(tracer)
+  const spans = vi.spyOn(tracer, 'startSpan')
+  try {
+    const chat = ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS
+    const provider = makeProvider({
+      id: 'aihubmix',
+      defaultChatEndpoint: chat,
+      endpointConfigs: {
+        [chat]: { adapterFamily: 'aihubmix', baseUrl: 'https://relay.test/team-a/v1' },
+        [ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT]: {
+          adapterFamily: 'aihubmix',
+          baseUrl: 'https://relay.test/team-b/gemini/v1beta?tenant=B'
+        }
+      }
+    })
+    const { sdkConfig, options } = await buildAgentParams({
+      request: { conversation: CONVERSATION },
+      signal: undefined,
+      provider,
+      model: makeModel({
+        providerId: provider.id,
+        id: 'aihubmix::gpt-4o-search-preview',
+        apiModelId: 'gpt-4o-search-preview',
+        endpointTypes: [chat],
+        customParameters: [
+          { name: 'seed', type: 'number', value: 42 },
+          { name: 'route_hint', type: 'string', value: 'team-a' }
+        ]
+      })
+    })
+    vi.mocked(net.fetch).mockResolvedValueOnce(
+      Response.json({ choices: [{ index: 0, message: { role: 'assistant', content: 'OK' }, finish_reason: 'stop' }] })
+    )
+    await aiCoreGenerateText<AppProviderSettingsMap>(sdkConfig.providerId, sdkConfig.providerSettings, {
+      ...options,
+      model: sdkConfig.modelId,
+      prompt: 'hello'
+    })
+    const [url, init] = vi.mocked(net.fetch).mock.calls.at(-1)!
+    expect(String(url)).toBe('https://relay.test/team-a/v1/chat/completions')
+    expect.soft(JSON.parse(String(init?.body))).toMatchObject({ seed: 42, route_hint: 'team-a' })
+    expect(spans.mock.calls.map(([name]) => name)).toContain('http.request')
+  } finally {
+    spans.mockRestore()
+    getTracer.mockRestore()
+    key.mockRestore()
+  }
 })

@@ -1,4 +1,5 @@
 import type { StringKeys } from '@cherrystudio/ai-core/provider'
+import type { EndpointType } from '@shared/data/types/model'
 
 import type { AppProviderSettingsMap, AppRuntimeConfig } from './merged'
 
@@ -16,6 +17,8 @@ export type ProviderConfig<T extends StringKeys<AppProviderSettingsMap> = String
    * @example 'chat/completions', 'images/generations', 'predict'
    */
   endpoint?: string
+  baseQuery?: string
+  endpointQueries?: Partial<Record<EndpointType, string>>
   /**
    * Header this provider keys on the conversation (OpenCode's `x-opencode-session`).
    * A builder declares it; the chat pipeline fills it from `request.conversation.id`.
