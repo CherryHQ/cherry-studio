@@ -25,10 +25,14 @@ import {
   isPublicBootConfigKey,
   toBootConfigKey
 } from '@shared/data/preference/preferenceUtils'
+import { isUniqueModelId, parseUniqueModelId } from '@shared/data/types/model'
 import { IpcChannel } from '@shared/IpcChannel'
 
 import { preferenceTable } from './db/schemas/preference'
 import { translateLanguageTable } from './db/schemas/translateLanguage'
+import { userModelTable } from './db/schemas/userModel'
+import { userProviderTable } from './db/schemas/userProvider'
+import { isRetiredProvider } from './retiredProviders'
 import { getTranslateLanguagePreferenceRepairs } from './translateLanguagePreferences'
 
 const logger = loggerService.withContext('PreferenceService')
@@ -229,6 +233,7 @@ export class PreferenceService extends BaseService {
       }
 
       await this.repairTranslateLanguagePreferences()
+      await this.repairPaintingModelPreference()
       this.setupWindowCleanup()
       logger.info(`Preference cache initialized with ${results.length} values`)
     } catch (error) {
@@ -256,6 +261,28 @@ export class PreferenceService extends BaseService {
     if (removing !== undefined && !available.delete(removing)) return
     const updates = getTranslateLanguagePreferenceRepairs(this.cache, available)
     if (Object.keys(updates).length) await this.setMultiple(updates)
+  }
+
+  /** Clear a stale painting model selection at startup or after deleting models. */
+  public async repairPaintingModelPreference(): Promise<void> {
+    const key = 'feature.paintings.default_model_id'
+    const uniqueModelId = this.cache[key]
+    if (uniqueModelId === null) return
+
+    if (isUniqueModelId(uniqueModelId)) {
+      const { providerId, modelId } = parseUniqueModelId(uniqueModelId)
+      const provider = application
+        .get('DbService')
+        .getDb()
+        .select({ presetProviderId: userProviderTable.presetProviderId })
+        .from(userModelTable)
+        .innerJoin(userProviderTable, eq(userProviderTable.providerId, userModelTable.providerId))
+        .where(and(eq(userModelTable.providerId, providerId), eq(userModelTable.modelId, modelId)))
+        .get()
+      if (provider && !isRetiredProvider(providerId, provider.presetProviderId)) return
+    }
+
+    await this.set(key, null)
   }
 
   /**
