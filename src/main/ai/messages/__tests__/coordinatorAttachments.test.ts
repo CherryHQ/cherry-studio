@@ -67,6 +67,18 @@ import {
   type PreparedMaterials
 } from '../coordinatorAttachments'
 
+vi.mock('@main/ai/messages/attachmentWorker?nodeWorker', async () => {
+  const { Worker } = await import('node:worker_threads')
+  return {
+    default: (options: ConstructorParameters<typeof Worker>[1]) =>
+      new Worker('./src/main/ai/messages/attachmentWorker.ts', {
+        ...options,
+        execArgv: ['--require', 'tsx/cjs'],
+        env: { ...process.env, TSX_TSCONFIG_PATH: 'tsconfig.node.json' }
+      })
+  }
+})
+
 describe('coordinator attachment delivery', () => {
   const db = setupTestDatabase()
   let host: ReturnType<typeof seedCoordinatorTurn>
@@ -294,6 +306,57 @@ describe('coordinator attachment delivery', () => {
     const usable = await dispatchWork(turn, args)
     expect(host.kick.mock.calls).toEqual([[usable.sessionId]])
     expect(sessions.getById(usable.sessionId).agentId).toBe('pi-without-files')
+  })
+
+  it('reads the current coordinator uploads by handle and rejects history and revoked references', async () => {
+    const previous = await managed('quote', 'old data')
+    const first = await managed('quote', 'first,10')
+    const second = await managed('quote', 'second,20')
+    const [previousId, firstId, secondId] = [previous, first, second].map((part) => readCherryMeta(part)!.fileEntryId!)
+    setSource(host.next('earlier'), [previous], [previousId])
+    const turn = host.next('current')
+    setSource(turn, [{ type: 'text', text: 'Read the second quote.' }, first, second], [firstId, secondId])
+    const prompt = buildAgentUserContent(messages.getSessionMessage(turn.sessionId, turn.sourceRef), undefined, true)
+    expect(prompt).not.toContain(files.getPhysicalPath(secondId))
+    expect(prompt).toContain('read_file')
+    expect(prompt.match(/file_[a-f0-9]{16}/g)).toEqual([firstId, secondId].map(createAssistantFileAttachmentHandle))
+    const client = await connectMcpTestClient(() =>
+      createAssistantFileToolsServer({
+        sessionId: turn.sessionId,
+        workspacePath: source,
+        workspaceType: 'system',
+        currentInputOnly: true
+      })
+    )
+    const read = (id: string) =>
+      client.callTool({ name: 'read_file', arguments: { filename: createAssistantFileAttachmentHandle(id) } })
+    const scoped = (id: string) =>
+      runWithCoordinatorToolScope(
+        {
+          sessionId: turn.sessionId,
+          inputRefs: [turn.sourceRef],
+          isCurrent: () => true
+        },
+        () => read(id)
+      )
+    try {
+      expect((await client.listTools()).tools.map((tool) => tool.name)).toEqual(['read_file'])
+      expect((await read(secondId)).isError).toBe(true)
+      expect((await scoped(previousId)).isError).toBe(true)
+      expect((await scoped(secondId)).content).toEqual([{ type: 'text', text: 'second,20' }])
+      db.db
+        .delete(agentSessionMessageFileRefTable)
+        .where(eq(agentSessionMessageFileRefTable.fileEntryId, secondId))
+        .run()
+      expect((await scoped(secondId)).isError).toBe(true)
+      expect((await scoped(firstId)).content).toEqual([{ type: 'text', text: 'first,10' }])
+      const physical = files.getPhysicalPath(firstId)
+      await rm(physical)
+      await symlink(files.getPhysicalPath(previousId), physical)
+      expect((await scoped(firstId)).isError).toBe(true)
+    } finally {
+      await client.close()
+    }
   })
 
   it('retains only the selected managed upload and sends the worker instructions', async () => {

@@ -198,7 +198,8 @@ export function buildAgentMcpServers(
         createAssistantFileToolsServer({
           sessionId: session.id,
           workspacePath: workingDirectory,
-          workspaceType: session.workspace.type
+          workspaceType: session.workspace.type,
+          currentInputOnly: resolveAgentCapabilities(agent).hostTools?.files === 'current-input'
         })
       )
     }

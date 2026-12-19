@@ -308,7 +308,11 @@ export class PiDurableRuntimeConnection implements AgentRuntimeConnection {
       if (context?.length) {
         const anchor = messages.getSessionMessage(this.input.sessionId, branchHead)
         await handle.durable.initializeContext(
-          buildAgentUserContent({ ...anchor, delivery: undefined, data: { parts: context } })
+          buildAgentUserContent(
+            { ...anchor, delivery: undefined, data: { parts: context } },
+            undefined,
+            this.desktop?.coordinatorRoot
+          )
         )
       }
       const notice = await handle.durable.executeCommand({ name, args, inputId: runtimeId(requestId) })
@@ -497,7 +501,7 @@ export class PiDurableRuntimeConnection implements AgentRuntimeConnection {
         ? input.message
         : await expandPiSkillPrompt(this.input.sessionId, input.message)
     if (this.stopGeneration !== stopGeneration || this.closing) return
-    const text = buildAgentUserContent(message)
+    const text = buildAgentUserContent(message, undefined, this.desktop?.coordinatorRoot)
     const manual = !this.managedSchedule && !initializing && !input.systemReminder && isCompactCommand(text)
     if (manual && this.sending) throw new Error('Durable cannot compact while native work is running')
     // Compaction is not an input run; the host holds input behind its compaction occupancy.
@@ -602,7 +606,7 @@ export class PiDurableRuntimeConnection implements AgentRuntimeConnection {
       async ({ inputId, message }) => {
         const native = kind === 'steer' ? handle.input.steer.submit : followUp?.submit
         const prompt = await expandPiSkillPrompt(this.input.sessionId, message)
-        const text = buildAgentUserContent(prompt)
+        const text = buildAgentUserContent(prompt, undefined, this.desktop?.coordinatorRoot)
         if (
           !native ||
           this.closing ||
@@ -778,7 +782,7 @@ export class PiDurableRuntimeConnection implements AgentRuntimeConnection {
         inputId,
         revision,
         hold,
-        content: wrapSteerReminder(buildAgentUserContent(prompt)),
+        content: wrapSteerReminder(buildAgentUserContent(prompt, undefined, this.desktop?.coordinatorRoot)),
         parts: JSON.stringify(parts)
       })
       if (edited) messages.applyNativeFollowupEdit(this.input.sessionId, context.id, inputId, parts)
@@ -811,7 +815,11 @@ export class PiDurableRuntimeConnection implements AgentRuntimeConnection {
           throw new Error('Unverified native schedule binding')
       } else if (input.context?.length)
         await handle.durable.initializeContext(
-          buildAgentUserContent({ ...input.message, data: { parts: input.context } })
+          buildAgentUserContent(
+            { ...input.message, data: { parts: input.context } },
+            undefined,
+            this.desktop?.coordinatorRoot
+          )
         )
       const draft = prepareNativeSubmission(this.input.sessionId, input.message.id, this.context!.id, {
         text,

@@ -20,15 +20,20 @@ export function withAgentContext(
  * Build model-facing input. A managed delivery exposes only the selected files as handles.
  * Ordinary filesystem agents keep the filenames and local paths from the composer.
  */
-export function buildAgentUserContent(message: AgentSessionMessageEntity, context?: CherryMessagePart[]): string {
-  if (message.delivery?.coordinated) {
+export function buildAgentUserContent(
+  message: AgentSessionMessageEntity,
+  context?: CherryMessagePart[],
+  coordinatorRoot = false
+): string {
+  if (message.delivery?.coordinated || coordinatorRoot) {
     const parts = message.data.parts ?? []
     const text = extractAgentMessageText(parts)
     const files = collectAssistantFileAttachments([{ id: message.id, role: 'user', parts }])
     const rows = files.map(({ handle, displayName }) => `- ${handle} ${JSON.stringify(displayName)}`)
-    const body = rows.length
-      ? [text, 'Use these handles as the filename for read_file or the path for to_markdown.', ...rows].join('\n')
-      : text
+    const guidance = message.delivery?.coordinated
+      ? 'Use these handles as the filename for read_file or the path for to_markdown.'
+      : 'To read an upload, find read_file with tool_search and pass its handle as filename. For delegation use the attachment references from list_work.'
+    const body = rows.length ? [text, guidance, ...rows].join('\n') : text
     return wrapAgentSessionDeliveryContent(message, body)
   }
   message = withAgentContext(message, context)

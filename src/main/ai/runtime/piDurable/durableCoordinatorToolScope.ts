@@ -1,10 +1,9 @@
 import { AsyncLocalStorage } from 'node:async_hooks'
 
-interface CoordinatorToolScope {
+type CoordinatorToolScope = {
   sessionId: string
-  deliveryId: string
   isCurrent(): boolean
-}
+} & ({ deliveryId: string; inputRefs?: never } | { inputRefs: readonly string[]; deliveryId?: never })
 
 const currentTool = new AsyncLocalStorage<CoordinatorToolScope>()
 

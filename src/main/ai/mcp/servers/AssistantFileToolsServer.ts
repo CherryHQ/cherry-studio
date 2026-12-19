@@ -9,11 +9,7 @@ import {
   withLiveCoordinatorAttachmentSnapshot
 } from '@main/ai/messages/coordinatorAttachments'
 import { getLiveCoordinatorToolScope } from '@main/ai/runtime/piDurable/durableCoordinatorToolScope'
-import {
-  READ_FILE_DESCRIPTION,
-  readFile,
-  readFileModelOutput
-} from '@main/ai/tools/adapters/aiSdk/builtin/ReadFileTool'
+import { readFile, readFileModelOutput } from '@main/ai/tools/adapters/aiSdk/builtin/ReadFileTool'
 import {
   MOVE_TO_TRASH_DESCRIPTION,
   MOVE_TO_TRASH_TOOL_NAME,
@@ -37,6 +33,7 @@ interface AssistantFileToolContext {
   sessionId: string
   workspacePath: string
   workspaceType: AgentWorkspaceType
+  currentInputOnly?: boolean
 }
 
 const MAX_FAILURE_TEXT = 500
@@ -80,9 +77,13 @@ export function createAssistantFileToolsServer(context: AssistantFileToolContext
 
   server.registerTool(
     READ_FILE_TOOL_NAME,
-    { description: READ_FILE_DESCRIPTION, inputSchema: readFileInputSchema },
+    {
+      description:
+        'Read text from an attached file using its file handle as filename. Continue with offset and limit for long files.',
+      inputSchema: readFileInputSchema
+    },
     async (input, ctx) => {
-      const managed = coordinated()
+      const managed = context.currentInputOnly || coordinated()
       return runTool(
         READ_FILE_TOOL_NAME,
         ctx.mcpReq.signal,
@@ -110,6 +111,8 @@ export function createAssistantFileToolsServer(context: AssistantFileToolContext
       )
     }
   )
+
+  if (context.currentInputOnly) return server
 
   server.registerTool(
     SAVE_ATTACHMENT_TOOL_NAME,

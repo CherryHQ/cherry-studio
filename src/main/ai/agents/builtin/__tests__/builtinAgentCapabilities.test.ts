@@ -55,6 +55,21 @@ describe('hostToolsEnabled', () => {
     expect(hostToolsEnabled(agentOf(type, BUILTIN_AGENT_ROLE.ASSISTANT), { channelLinked: true })).toBe(false)
   })
 
+  it('offers local Pi coordinators only the read-only Assistant subset', () => {
+    const agent = agentOf('pi-durable', BUILTIN_AGENT_ROLE.PERSONAL_ASSISTANT)
+    const local = { channelLinked: false, genUiEnabled: true }
+    expect(resolveMountedMcpServers(agent, local)).toContain('assistant-files')
+    const exposure = resolveAgentMcpToolExposure(agent, local)
+    expect(exposure.allowsTool('assistant', 'product_info')).toBe(true)
+    for (const tool of ['create_agent', 'update_agent', 'apply_setting']) {
+      expect(exposure.allowsTool('assistant', tool)).toBe(false)
+    }
+    expect(exposure.genUiEnabled).toBe(false)
+    expect(resolveAgentCapabilities(agent)).toMatchObject({ environment: 'sealed', allKnowledgeBases: false })
+    expect(hostToolsEnabled(agent, { channelLinked: true })).toBe(false)
+    expect(hostToolsEnabled(agentOf('claude-code', BUILTIN_AGENT_ROLE.PERSONAL_ASSISTANT), local)).toBe(false)
+  })
+
   it('keeps Cherry Support host tools on Claude Code and Pi Durable, including channel-linked sessions', () => {
     for (const channelLinked of [false, true]) {
       expect(hostToolsEnabled(agentOf('claude-code', BUILTIN_AGENT_ROLE.SUPPORT), { channelLinked })).toBe(true)

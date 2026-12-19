@@ -204,7 +204,11 @@ export async function prepareDurableDesktop(
     ),
     {
       reservedToolNames: coordinatorToolNames,
-      coordinator: durableRoot && { root: durableRoot, policy: toolPolicy },
+      coordinator: durableRoot && {
+        root: durableRoot,
+        policy: toolPolicy,
+        coordinatorRoot: Boolean(getCoordinatorRootThreadId)
+      },
       interactionContext: {
         sessionId: session.id,
         agentId: agent.id,

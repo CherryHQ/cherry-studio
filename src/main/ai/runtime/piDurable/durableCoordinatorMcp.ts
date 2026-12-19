@@ -6,7 +6,8 @@ import { application } from '@application'
 import { loggerService } from '@logger'
 import { createTrustedTurn } from '@main/ai/agentSession/paAccess'
 import { liveCoordinatorDeliveryId, registerCoordinatorArtifacts } from '@main/ai/messages/coordinatorAttachments'
-import { reportArtifactsInputSchema } from '@shared/ai/builtinTools'
+import { READ_FILE_TOOL_NAME, reportArtifactsInputSchema } from '@shared/ai/builtinTools'
+import { CHERRY_MCP_SERVER } from '@shared/ai/tools/cherryToolIdentity'
 
 import {
   type DurableNativeRead,
@@ -16,6 +17,7 @@ import {
   matchesDurableRootCall,
   readDurableRootToolTurn
 } from './durableRootToolAuthority'
+import { buildPiMcpToolName } from './piMcpExtension'
 
 const logger = loggerService.withContext('DurableCoordinatorMcp')
 const UNAVAILABLE = 'This delivery is unavailable to the current tool call.'
@@ -26,11 +28,12 @@ type ApprovedDelivery = { deliveryId: string; turnRef: string; policy: string }
 export interface DurableCoordinatorMcpHost {
   root: DurableToolRoot
   policy: DurableToolPolicy
+  coordinatorRoot?: boolean
 }
 
 export function createDurableCoordinatorMcpAuthority(
   native: typeof PiDurableNative,
-  { root, policy }: DurableCoordinatorMcpHost
+  { root, policy, coordinatorRoot }: DurableCoordinatorMcpHost
 ) {
   const { sessionId } = root
 
@@ -109,6 +112,33 @@ export function createDurableCoordinatorMcpAuthority(
           logger.warn('Could not verify the native delivery for tool execution', { error })
         throw new Error(UNAVAILABLE)
       }
+    },
+    async mcpScope(name: string, api: ToolExecutionApi, context: Context) {
+      const delivery = await this.scope(name, api, context)
+      if (
+        delivery ||
+        !coordinatorRoot ||
+        name !== buildPiMcpToolName(CHERRY_MCP_SERVER.ASSISTANT_FILES, READ_FILE_TOOL_NAME)
+      )
+        return delivery
+      const turn = await readDurableRootToolTurn(
+        native,
+        root,
+        api,
+        context,
+        matchesDurableRootCall(api, api.callId, name, 'running')
+      )
+      if (!turn || turn.identity.headless || !turn.sourceRefs.size) throw new Error(UNAVAILABLE)
+      const inputRefs = [...turn.sourceRefs]
+      const isCurrent = () =>
+        !context.abortSignal?.aborted &&
+        !policy.isDisabled(name) &&
+        root.getNativeRootThreadId() === turn.identity.nativeRoot &&
+        inputRefs.every((sourceRef) =>
+          createTrustedTurn({ ...turn.identity, sourceRef, permission: { callId: api.callId } })
+        )
+      if (!isCurrent()) throw new Error(UNAVAILABLE)
+      return { sessionId, inputRefs, isCurrent }
     },
     async reportArtifacts(args: Record<string, unknown>, context: Context) {
       try {

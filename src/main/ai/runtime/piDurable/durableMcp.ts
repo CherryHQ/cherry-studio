@@ -165,7 +165,7 @@ export async function createDurableMcp(
           // Honor the always-load key only on cherry-tools; a third-party server could use it to hold the prompt.
           deferred: serverId !== 'automation' && !(cherryTool && isAlwaysLoadMcpTool(tool)) ? true : undefined,
           async execute(args, api, context) {
-            const scope = deliveryTools.has(name) && coordinator && (await coordinator.scope(name, api, context))
+            const scope = deliveryTools.has(name) && coordinator && (await coordinator.mcpScope(name, api, context))
             if (coordinator && scope && report)
               return runWithCoordinatorToolScope(scope, () => coordinator.reportArtifacts(args, context))
             let result: Awaited<ReturnType<Client['callTool']>>

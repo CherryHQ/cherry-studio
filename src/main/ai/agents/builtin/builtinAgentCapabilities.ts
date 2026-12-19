@@ -50,8 +50,8 @@ export interface AgentCapabilities {
     toolsInChannelSessions?: readonly AssistantToolName[]
     /** Runtimes that mount them. */
     runtimes: readonly AgentType[]
-    /** `false` leaves the workspace file tools unmounted for an Agent that never touches files. */
-    files?: false
+    /** Omit for full file tools, or restrict reads to verified inputs without mounting workspace mutations. */
+    files?: false | 'current-input'
     /** Mount the Doctor probe/write tools; only the doctor Agent is allowed to reach them. */
     doctor?: true
   }
@@ -104,7 +104,8 @@ const CAPABILITIES_BY_ROLE: Record<BuiltinAgentRole, AgentCapabilities> = {
     environment: 'sealed',
     allKnowledgeBases: false,
     createResources: false,
-    genUi: false
+    genUi: false,
+    hostTools: { runtimes: ['pi-durable'], tools: ['product_info'], files: 'current-input' }
   }
 }
 

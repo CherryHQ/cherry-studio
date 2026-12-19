@@ -708,7 +708,7 @@ async function readReceiptMaterial(
   return liveCoordinatorDeliveryId(sessionId) === receiptId && granted() ? result : undefined
 }
 
-type LiveMaterialScope = { deliveryId: string; isCurrent: () => boolean }
+type LiveMaterialScope = { deliveryId?: string; isCurrent: () => boolean }
 
 function liveCoordinatedDelivery(sessionId: string, tx?: DbOrTx) {
   const turn = application.getExisting('AgentSessionRuntimeService')?.getLiveAssistantMessageId?.(sessionId)
@@ -831,9 +831,29 @@ export async function liveCoordinatedAttachments(
   sessionId: string,
   lookup?: LiveAttachmentLookup
 ): Promise<FileAttachmentRef[] | undefined> {
+  const scope = getLiveCoordinatorToolScope(sessionId)
+  if (scope?.inputRefs) {
+    const tx = application.get('DbService').getDb()
+    const files = application.get('FileManager')
+    for (const sourceRef of scope.inputRefs) {
+      const parts = readMaterialSourcePartsTx(tx, { sessionId, sourceRef })
+      const part = sourceFiles(parts).find(({ filePart }) => matchesAttachmentPart(filePart, lookup))?.filePart
+      const id = part && readCherryMeta(part)?.fileEntryId
+      if (!part || !id || !stillUploaded(tx, sourceRef, part, id)) continue
+      if (
+        !(await isRegularMaterialFile(files.getPhysicalPath(id))) ||
+        !scope.isCurrent() ||
+        !stillUploaded(tx, sourceRef, part, id)
+      )
+        return []
+      return [
+        { fileEntryId: id, handle: createAssistantFileAttachmentHandle(id), displayName: part.filename || 'file' }
+      ]
+    }
+    return []
+  }
   const delivery = liveCoordinatedDelivery(sessionId)
   if (!delivery) return
-  const scope = getLiveCoordinatorToolScope(sessionId)
   if (!matchesLiveScope(scope, delivery.id)) return []
   try {
     const db = application.get('DbService').getDb()
