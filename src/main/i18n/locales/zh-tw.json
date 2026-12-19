@@ -81,6 +81,7 @@
   "agent.session.workspace_status.unsupported_type": "不支援的工作區類型：{{type}}",
   "agent.task.converted_heartbeat_name": "{{agentName}} 的心跳",
   "agent.tools.to_markdown.unsupported_windows_arm64": "Windows ARM64 不支援 to_markdown，因為內建文件轉換器沒有適用於此平台的原生建置版本。重新安裝相依套件無法解決此限制。",
+  "ai.tool_schema.limit_message": "Gemini 已略過下列工具，因為其結構描述超出大小或複雜度限制：{{tools}}。",
   "ai.tool_schema.skipped_message": "Gemini 無法使用這些工具的結構描述參照：{{tools}}。對話將不使用這些工具繼續進行。",
   "ai.tool_schema.skipped_title": "部分工具無法使用",
   "apiGateway.docs.description": "與 OpenAI、Anthropic 和 Gemini 相容的 Cherry Studio HTTP API，並提供 Cherry 專用端點（模型、知識庫）",

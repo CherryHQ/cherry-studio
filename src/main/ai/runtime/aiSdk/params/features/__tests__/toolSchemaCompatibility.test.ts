@@ -5,12 +5,13 @@ import { createOpenAI } from '@ai-sdk/openai'
 import { createOpenAICompatible } from '@ai-sdk/openai-compatible'
 import type { JSONSchema7, LanguageModelV3CallOptions } from '@ai-sdk/provider'
 import { mockNotificationService } from '@test-mocks/main/application'
-import type { LanguageModelMiddleware } from 'ai'
+import type { LanguageModelMiddleware, ToolSet } from 'ai'
 import { asSchema, generateText, jsonSchema, streamText, tool, wrapLanguageModel } from 'ai'
 import { describe, expect, it } from 'vitest'
 import * as z from 'zod'
 
 import { createCherryIn } from '@cherrystudio/ai-sdk-provider'
+import { buildMcpToolWireId } from '@main/ai/mcp/mcpToolId'
 import { createAihubmix } from '@main/ai/provider/custom/aihubmix/aihubmixProvider'
 import { createNewApi } from '@main/ai/provider/custom/newapiProvider'
 import { createMcpInputSchema } from '@main/ai/tools/adapters/aiSdk/mcpSchema'
@@ -42,10 +43,12 @@ type TestScope = {
   endpointType?: EndpointType
   runtimeProviderId?: string
   model?: Model
+  registry?: ToolRegistry
 }
 
 async function getMiddleware(scope: TestScope = {}): Promise<LanguageModelMiddleware> {
   const [plugin] = toolSchemaCompatibilityFeature.contributeModelAdapters!({
+    registry: new ToolRegistry(),
     ...scope,
     model: scope.model ?? { ...GEMINI_MODEL, id: 'custom::gpt-4o', apiModelId: 'gpt-4o', name: 'GPT-4o' },
     sdkConfig: { providerId: scope.runtimeProviderId ?? scope.aiSdkProviderId ?? 'openai-compatible' }
@@ -1839,7 +1842,7 @@ describe('toolSchemaCompatibilityFeature', () => {
     const string = { type: 'string' } as const
     const number = { type: 'number' } as const
 
-    async function captureGoogleTools() {
+    async function captureGoogleTools(registry = new ToolRegistry()) {
       type Declaration = { name: string; parameters?: JSONSchema7; parametersJsonSchema?: JSONSchema7 }
       const requests: {
         tools: { functionDeclarations?: Declaration[] }[]
@@ -1856,7 +1859,7 @@ describe('toolSchemaCompatibilityFeature', () => {
       }
       const model = wrapLanguageModel({
         model: createGoogleGenerativeAI({ apiKey: 'test-key', fetch })('gemini-4-hydrogen'),
-        middleware: await getMiddleware(googleScope)
+        middleware: await getMiddleware({ ...googleScope, registry })
       })
       return { model, requests }
     }
@@ -1886,6 +1889,66 @@ describe('toolSchemaCompatibilityFeature', () => {
         })
       }
     )
+
+    it('names skipped MCP tools by server and original name while preserving other names and wire ids', async () => {
+      const registry = new ToolRegistry()
+      const tools: ToolSet = {}
+      const brokenSchema: JSONSchema7 = { type: 'object', properties: { value: { $ref: '#/$defs/missing' } } }
+      const entries = [
+        { serverId: 'server-a', serverName: 'Schema All', toolName: 'missing_lookup', schema: brokenSchema },
+        {
+          serverId: 'server-b',
+          serverName: 'Schema 二',
+          toolName: 'missing_lookup',
+          schema: { $ref: '#/$defs/absent' }
+        },
+        { serverId: 'server-a', serverName: 'Schema All', toolName: 'working_lookup', schema: { type: 'object' } },
+        {
+          serverId: 'server-a',
+          serverName: 'Schema All',
+          toolName: 'large_lookup',
+          schema: { type: 'object', properties: { query: { type: 'string', description: 'x'.repeat(170_000) } } }
+        }
+      ] as const
+      for (const entry of entries) {
+        const name = buildMcpToolWireId(entry)
+        const mcpTool = tool({
+          inputSchema: jsonSchema(entry.schema),
+          metadata: {
+            cherry: {
+              tool: { type: 'mcp', name: entry.toolName, serverName: entry.serverName, serverId: entry.serverId }
+            }
+          }
+        })
+        registry.register({
+          name,
+          namespace: `mcp:${entry.serverId}`,
+          namespaceLabel: `mcp:${entry.serverName}`,
+          description: '',
+          defer: 'auto',
+          tool: mcpTool
+        })
+        tools[name] = mcpTool
+      }
+      tools.builtin_lookup = tool({ inputSchema: jsonSchema(brokenSchema) })
+      const { model, requests } = await captureGoogleTools(registry)
+      mockNotificationService.publish.mockClear()
+      const result = await generateText({ model, prompt: 'Use tools', tools })
+      expect(result.text).toBe('ok')
+      expect(requests[0].tools[0].functionDeclarations?.map(({ name }) => name)).toEqual([
+        buildMcpToolWireId(entries[2])
+      ])
+      expect(mockNotificationService.publish.mock.calls).toHaveLength(1)
+      const notification = mockNotificationService.publish.mock.calls[0][0]
+      expect(notification.message).toContain(t('ai.tool_schema.limit_message', { tools: 'Schema All: large_lookup' }))
+      expect(notification.message).toContain(
+        t('ai.tool_schema.skipped_message', {
+          tools: 'Schema All: missing_lookup, Schema 二: missing_lookup, builtin_lookup'
+        })
+      )
+      expect(notification.message).not.toContain('mcp__')
+      expect(notification.message).not.toContain('server-a')
+    })
 
     it.each(['generate', 'stream'])('returns an answer through %s when every tool is omitted', async (mode) => {
       const { model, requests } = await captureGoogleTools()
@@ -2399,7 +2462,7 @@ describe('toolSchemaCompatibilityFeature', () => {
       if (count === 250) {
         expect(mockNotificationService.publish).toHaveBeenCalledTimes(2)
         expect(mockNotificationService.publish).toHaveBeenCalledWith(
-          expect.objectContaining({ message: t('ai.tool_schema.skipped_message', { tools: 'shared' }) }),
+          expect.objectContaining({ message: t('ai.tool_schema.limit_message', { tools: 'shared' }) }),
           { source: 'assistant' }
         )
       } else {
@@ -2427,7 +2490,7 @@ describe('toolSchemaCompatibilityFeature', () => {
       expect(requests).toHaveLength(1)
       expect(requests[0].tools[0].functionDeclarations?.map(({ name }) => name)).toEqual(['working'])
       expect(mockNotificationService.publish).toHaveBeenCalledWith(
-        expect.objectContaining({ message: t('ai.tool_schema.skipped_message', { tools: 'constant' }) }),
+        expect.objectContaining({ message: t('ai.tool_schema.limit_message', { tools: 'constant' }) }),
         { source: 'assistant' }
       )
     })
@@ -2452,7 +2515,7 @@ describe('toolSchemaCompatibilityFeature', () => {
       expect(requests).toHaveLength(1)
       expect(requests[0].tools[0].functionDeclarations?.map(({ name }) => name)).toEqual(['working'])
       expect(mockNotificationService.publish).toHaveBeenCalledWith(
-        expect.objectContaining({ message: t('ai.tool_schema.skipped_message', { tools: 'large' }) }),
+        expect.objectContaining({ message: t('ai.tool_schema.limit_message', { tools: 'large' }) }),
         { source: 'assistant' }
       )
     })

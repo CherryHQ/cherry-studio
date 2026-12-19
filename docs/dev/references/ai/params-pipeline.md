@@ -85,8 +85,10 @@ to root `$defs` entries accepted by the Google adapter. Original tool validators
 unchanged. A tool with an unresolved or external reference reached by the Google converter is omitted, and a localized
 notification names it while the request continues with the remaining tools. A forced
 choice of an omitted tool is reset to automatic selection. The same omission rule
-applies when promotion would lose a nested resource scope or shared references
-exceed the Google adapter's node, size, or depth budgets. The preflight accounts
+applies when promotion would lose a nested resource scope or a schema exceeds
+the Google adapter's node, size, or depth limits. The notification lists tools
+that exceed these limits separately from tools with unsupported references.
+It identifies MCP tools by server and original tool name. The preflight accounts
 for both raw schema metadata and repeated reference expansion after enum and
 `anyOf.required` normalization.
 For native Gemini, the middleware also normalizes reachable `anyOf[*].required`
