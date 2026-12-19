@@ -556,7 +556,9 @@ export function useHomeMessageListProviderValue({
           ...(sourceLanguage && { sourceLanguage })
         }
       }
-      await write.editMessage(messageId, [...baseParts, loadingPart])
+      if (baseParts.length === currentParts.length) {
+        await write.editMessage(messageId, [...baseParts, loadingPart])
+      }
       if (!isCurrentTranslation()) return null
 
       let pendingUpdate = Promise.resolve()
@@ -598,6 +600,8 @@ export function useHomeMessageListProviderValue({
     async (messageId, language, sourceText) => {
       if (!sourceText.trim()) return
 
+      const previousTranslations =
+        messagePartsAt(partsByMessageIdRef.current, messageId)?.filter((part) => part.type === 'data-translation') ?? []
       const controller = new AbortController()
       let translationUpdater: Awaited<ReturnType<typeof createTranslationUpdater>> = null
       try {
@@ -637,7 +641,10 @@ export function useHomeMessageListProviderValue({
             const baseParts = currentParts.filter((part) => part.type !== 'data-translation')
             if (translationUpdater || baseParts.length !== currentParts.length) {
               try {
-                await requireChatWrite('removeMessageTranslation').editMessage(messageId, baseParts)
+                await requireChatWrite('removeMessageTranslation').editMessage(messageId, [
+                  ...baseParts,
+                  ...previousTranslations
+                ])
               } catch (cleanupError) {
                 logger.error('Failed to clean up translation loading part:', cleanupError as Error, { messageId })
               }

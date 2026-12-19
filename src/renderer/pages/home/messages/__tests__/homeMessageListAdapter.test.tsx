@@ -726,10 +726,83 @@ describe('useHomeMessageListProviderValue topic image actions', () => {
     await waitFor(() => expect(value?.state.isMessageTranslating?.('message-1')).toBe(false))
   })
 
-  it.each(['', 'Partial translation'])(
-    'stops inline translation with output %j before the query refreshes',
+  it.each(['', 'Incomplete replacement'])(
+    'restores the previous translation when retranslation fails after output %j',
     async (partial) => {
       const sourcePart: CherryMessagePart = { type: 'text', text: 'Original reply' }
+      const previousParts: CherryMessagePart[] = [
+        sourcePart,
+        { type: 'data-translation', data: { content: '已有译文', targetLanguage: 'zh-cn' } }
+      ]
+      let value: MessageListProviderValue | undefined
+      vi.mocked(isAbortError).mockReturnValueOnce(false)
+      vi.mocked(translateText).mockImplementationOnce(async (_text, _language, onResponse) => {
+        if (partial) onResponse?.(partial, false)
+        throw new Error('Model is disabled')
+      })
+      render(
+        <MessageListAdapterHarness
+          topic={createTopic('topic-a')}
+          partsByMessageId={{ 'message-1': previousParts }}
+          onValue={(nextValue) => (value = nextValue)}
+        />
+      )
+
+      await act(async () => {
+        await value?.actions.translateMessage?.(
+          'message-1',
+          { langCode: 'en-us' } as TranslateLanguage,
+          'Original reply'
+        )
+      })
+
+      expect(chatWriteMock.editMessage).toHaveBeenLastCalledWith('message-1', previousParts)
+      expect(value?.state.isMessageTranslating?.('message-1')).toBe(false)
+    }
+  )
+
+  it('replaces the previous translation with the completed translation and target language', async () => {
+    const sourcePart: CherryMessagePart = { type: 'text', text: 'Original reply' }
+    let value: MessageListProviderValue | undefined
+    vi.mocked(translateText).mockImplementationOnce(async (_text, _language, onResponse) => {
+      onResponse?.('New translation', true)
+      return 'New translation'
+    })
+    render(
+      <MessageListAdapterHarness
+        topic={createTopic('topic-a')}
+        partsByMessageId={{
+          'message-1': [
+            sourcePart,
+            { type: 'data-translation', data: { content: '已有译文', targetLanguage: 'zh-cn' } }
+          ]
+        }}
+        onValue={(nextValue) => (value = nextValue)}
+      />
+    )
+
+    await act(async () => {
+      await value?.actions.translateMessage?.('message-1', { langCode: 'en-us' } as TranslateLanguage, 'Original reply')
+    })
+
+    expect(chatWriteMock.editMessage).toHaveBeenLastCalledWith('message-1', [
+      sourcePart,
+      { type: 'data-translation', data: { content: 'New translation', targetLanguage: 'en-us' } }
+    ])
+    expect(value?.state.isMessageTranslating?.('message-1')).toBe(false)
+  })
+
+  it.each([
+    { partial: '', hasPreviousTranslation: false },
+    { partial: 'Partial translation', hasPreviousTranslation: false },
+    { partial: '', hasPreviousTranslation: true }
+  ])(
+    'stops inline translation with $partial and previous translation $hasPreviousTranslation before the query refreshes',
+    async ({ partial, hasPreviousTranslation }) => {
+      const sourcePart: CherryMessagePart = { type: 'text', text: 'Original reply' }
+      const previousParts: CherryMessagePart[] = hasPreviousTranslation
+        ? [sourcePart, { type: 'data-translation', data: { content: '已有译文', targetLanguage: 'zh-cn' } }]
+        : [sourcePart]
       let value: MessageListProviderValue | undefined
       vi.mocked(isAbortError).mockReturnValueOnce(true)
       vi.mocked(translateText).mockImplementationOnce(
@@ -743,7 +816,7 @@ describe('useHomeMessageListProviderValue topic image actions', () => {
       render(
         <MessageListAdapterHarness
           topic={createTopic('topic-a')}
-          partsByMessageId={{ 'message-1': [sourcePart] }}
+          partsByMessageId={{ 'message-1': previousParts }}
           onValue={(nextValue) => (value = nextValue)}
         />
       )
@@ -765,7 +838,7 @@ describe('useHomeMessageListProviderValue topic image actions', () => {
 
       const expected = partial
         ? [sourcePart, { type: 'data-translation', data: { content: partial, targetLanguage: 'en-us' } }]
-        : [sourcePart]
+        : previousParts
       expect(chatWriteMock.editMessage).toHaveBeenLastCalledWith('message-1', expected)
       expect(value?.state.isMessageTranslating?.('message-1')).toBe(false)
     }
