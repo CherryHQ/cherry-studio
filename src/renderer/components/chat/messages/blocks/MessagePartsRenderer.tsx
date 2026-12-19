@@ -75,7 +75,7 @@ import {
   isReportArtifactsToolResponse,
   MessageReportArtifacts
 } from '../tools/agent/ReportArtifacts'
-import { isCherrySessionToolResponse } from '../tools/agent/sessionToolResult'
+import { hasSessionHeaderTarget, isCherrySessionToolResponse } from '../tools/agent/sessionToolResult'
 import ToolPartRenderer from '../tools/frame/ToolPartRenderer'
 import { McpAppResultCards } from '../tools/mcp/McpAppResultCards'
 import { projectToolCall } from '../tools/model/projectToolCall'
@@ -1043,6 +1043,10 @@ function renderPart(
       // Context boundaries render at the message-frame level as a divider.
       return null
 
+    case 'data-scheduled-run-report':
+      // Scheduled run reports render at the message-frame level via ScheduledRunReportCard.
+      return null
+
     case 'file': {
       const filePart = part as { url?: string; mediaType?: string; filename?: string }
       const subagentMeta = getCherryMeta(part)?.subagentMessage
@@ -1774,6 +1778,9 @@ function CompletedProcessHistory({
   if (!collapseHistory) return renderHistory(true)
 
   const toolItems = buildToolRenderItems(entries, message.id, true)
+  const sessionShortcuts = toolItems
+    .map((item) => item.view)
+    .filter((view) => isCherrySessionToolResponse(view) && hasSessionHeaderTarget(view))
   const shouldCheckOutcome = (entry: PartEntry) =>
     !isReasoningMessagePart(entry.part) && isPotentiallyVisibleEntry(entry, message.id)
   const lastOutcome = tail?.findLast(shouldCheckOutcome) ?? entries.findLast(shouldCheckOutcome)
@@ -1788,6 +1795,7 @@ function CompletedProcessHistory({
     <MessageProcessGroup
       groupId={groupId}
       phase="completed"
+      collapsedContent={sessionShortcuts.length ? <SessionResultCards toolCalls={sessionShortcuts} /> : null}
       outcome={hasError ? 'error' : 'success'}
       showElapsed={tail !== undefined}
       defaultExpanded={reasoningSyncTarget === true || (!isCompletedHistoryOversized(entries) && expandToolSteps)}
@@ -2009,7 +2017,7 @@ const MessagePartsRendererContent = React.memo(function MessagePartsRendererCont
         ? []
         : buildToolRenderItems(partEntries, message.id, true)
             .map((item) => item.view)
-            .filter(isCherrySessionToolResponse),
+            .filter((view) => isCherrySessionToolResponse(view) && !hasSessionHeaderTarget(view)),
     [isActiveTurnProcessing, message.id, partEntries]
   )
   const explicitReadOnlyFilePreviews = useMemo(() => getReadOnlyFileTokenPreviews(messageParts), [messageParts])

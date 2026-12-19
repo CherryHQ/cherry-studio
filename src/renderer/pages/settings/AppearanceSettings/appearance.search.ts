@@ -185,6 +185,11 @@ export const entries: SettingsSearchEntry[] = [
     groupKey: 'chat.settings.code.title'
   },
   {
+    anchorId: 'html-artifact-default-view',
+    titleKey: 'chat.settings.html_artifact_default_view.label',
+    groupKey: 'chat.settings.code.title'
+  },
+  {
     anchorId: 'code-fancy-block',
     titleKey: 'chat.settings.code_fancy_block.label',
     groupKey: 'chat.settings.code.title'

@@ -3,6 +3,7 @@ import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { toast } from '@renderer/services/toast'
+import { DataApiErrorFactory, ErrorCode } from '@shared/data/api/errors'
 import type { ProtocolMcpInstallRequest, ProtocolMcpServerInstall } from '@shared/data/types/mcpProtocolInstall'
 import type { McpServer } from '@shared/data/types/mcpServer'
 
@@ -10,6 +11,8 @@ import McpServersList from '../McpServersList'
 
 const mocks = vi.hoisted(() => ({
   addMcpServer: vi.fn(),
+  importMcpServers: vi.fn(),
+  importError: vi.fn(),
   ipcRequest: vi.fn(),
   navigate: vi.fn(),
   pendingProtocolInstalls: [] as ProtocolMcpInstallRequest[],
@@ -30,6 +33,7 @@ vi.mock('@renderer/hooks/useMcpServer', () => ({
   useMcpServers: () => ({
     mcpServers: mocks.servers,
     addMcpServer: mocks.addMcpServer,
+    importMcpServers: mocks.importMcpServers,
     reorderMcpServers: vi.fn(),
     refetch: mocks.refetch
   })
@@ -45,7 +49,14 @@ vi.mock('@tanstack/react-router', () => ({
 }))
 
 vi.mock('@renderer/components/dependencies/EnvironmentDependencies', () => ({ default: () => null }))
-vi.mock('@renderer/components/mcp/AddMcpServerModal', () => ({ default: () => null }))
+vi.mock('@renderer/components/mcp/AddMcpServerModal', () => ({
+  default: ({ visible, onSuccess }: { visible: boolean; onSuccess: (dtos: object[]) => Promise<unknown> }) =>
+    visible ? (
+      <button type="button" onClick={() => void onSuccess([{ name: 'A' }, { name: 'B' }]).catch(mocks.importError)}>
+        Import two
+      </button>
+    ) : null
+}))
 vi.mock('@renderer/components/mcp/QuickCreateMcpServerDialog', () => ({ default: () => null }))
 vi.mock('../McpServerCard', () => ({ default: () => null }))
 
@@ -257,12 +268,29 @@ describe('McpServersList protocol install', () => {
   })
 })
 
-describe('MCP JSON export', () => {
+describe('MCP JSON transfer', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     mocks.servers = []
     mocks.ipcRequest.mockResolvedValue([])
     Object.assign(window.api.file, { save: vi.fn() })
+  })
+
+  it('keeps the batch open after a conflict and closes it after a successful import', async () => {
+    const user = userEvent.setup()
+    const conflict = DataApiErrorFactory.create(ErrorCode.CONFLICT, 'Duplicate server')
+    mocks.importMcpServers.mockRejectedValueOnce(conflict).mockResolvedValueOnce([{ id: 'a' }, { id: 'b' }])
+    render(<McpServersList />)
+    await user.click(screen.getByRole('button', { name: 'Add' }))
+    await user.click(screen.getByRole('menuitem', { name: 'settings.mcp.addServer.importFrom.json' }))
+    await user.click(screen.getByRole('button', { name: 'Import two' }))
+    expect(mocks.importMcpServers).toHaveBeenCalledExactlyOnceWith([{ name: 'A' }, { name: 'B' }])
+    expect(mocks.importError).toHaveBeenCalledWith(conflict)
+    expect(toast.success).not.toHaveBeenCalled()
+
+    await user.click(screen.getByRole('button', { name: 'Import two' }))
+    expect(screen.queryByRole('button', { name: 'Import two' })).not.toBeInTheDocument()
+    expect(toast.success).toHaveBeenCalledOnce()
   })
 
   it('disables export for builtins only and exports the complete list when search hides every row', async () => {

@@ -47,6 +47,23 @@ export type AgentFilePaneTreePosition = 'left' | 'right'
 
 export type AgentDetailsSectionConfig = { id: string; visible: boolean }
 
+export type AgentWorkbenchDockPosition = 'right' | 'bottom'
+
+export type AgentWorkbenchConfig = {
+  order: string[]
+  pinnedIds: string[]
+  hiddenIds: string[]
+  dockPosition: AgentWorkbenchDockPosition
+}
+
+export type AgentWorkbenchHintsConfig = {
+  launcherHintDismissed: boolean
+  terminalDockHintDismissed: boolean
+  hasMovedDock: boolean
+  tipsDisabled: boolean
+  seenToolIds: string[] | null
+}
+
 export type OnboardingProviderSetupStatus = 'pending' | 'completed' | 'skipped'
 
 export type RetryFallbackModelId = UniqueModelId
@@ -518,5 +535,7 @@ export type AdvertisedRemoteEndpoint = DirectEndpoint & {
   /** Original validated input for display; transport endpoints omit this field. */
   inputUrl?: string
 }
+
+export type HtmlArtifactDefaultView = 'preview' | 'code'
 
 export type ContextUsageDisplayFormat = 'compact' | 'exact'

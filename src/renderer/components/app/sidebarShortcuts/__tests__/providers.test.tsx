@@ -3,9 +3,11 @@ import { mockPreferenceService } from '@test-mocks/renderer/PreferenceService'
 import { render, screen } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { appLaunchpadPageSlot, defineUiPlugin } from '@cherrystudio/plugin-sdk/ui'
 import { SidebarIcon } from '@renderer/components/app/sidebarIcons'
 import { dataApiService } from '@renderer/data/DataApiService'
 import { preferenceService } from '@renderer/data/PreferenceService'
+import { uiPluginRegistry } from '@renderer/services/plugins/uiPluginRegistry'
 // @vitest-environment jsdom
 import type { SidebarShortcutTarget } from '@shared/data/preference/preferenceTypes'
 import { CodeCli } from '@shared/types/codeCli'
@@ -88,7 +90,7 @@ describe('core sidebar shortcut providers', () => {
     expect(app.isActive?.(target, { url: '/app/usage' })).toBe(true)
   })
 
-  it('resolves the marketplace shortcut as Extensions with Blocks icon and /app/marketplace* tab reuse', async () => {
+  it('resolves the marketplace shortcut as Extensions with a cable icon and /app/marketplace* tab reuse', async () => {
     const app = provider('core.app')
     const target = createSidebarShortcutTarget('core.app', 'marketplace')
     expect(app.validate(target)).toBe(true)
@@ -118,14 +120,12 @@ describe('core sidebar shortcut providers', () => {
     expect(filesCall.matchesTab('/app/files')).toBe(false)
 
     const outline = render(<SidebarIcon icon="marketplace" size={16} />)
-    expect(outline.container.querySelector('svg.lucide-blocks')).toBeInTheDocument()
+    expect(outline.container.querySelector('svg.lucide-cable')).toBeInTheDocument()
 
     const active = render(<SidebarIcon icon="marketplace" active size={16} />)
     const activeSvg = active.container.querySelector('svg')!
-    expect(activeSvg).toHaveAttribute('fill', 'currentColor')
-    expect(activeSvg).toHaveAttribute('stroke', 'none')
-    expect(activeSvg).toHaveAttribute('fill-rule', 'evenodd')
-    expect(activeSvg).toHaveAttribute('viewBox', '-1 -1 26 26')
+    expect(activeSvg).toHaveAttribute('fill', 'none')
+    expect(activeSvg).toHaveClass('lucide-cable')
   })
 
   it.each(CORE_SIDEBAR_SHORTCUT_PROVIDERS)('rejects unknown activations for $id', (shortcutProvider) => {
@@ -348,10 +348,84 @@ describe('core sidebar shortcut providers', () => {
       'core.file-entry',
       '018f47d2-e657-7b4c-a7c1-8b52cbb9d114',
       '/app/files?entryId=018f47d2-e657-7b4c-a7c1-8b52cbb9d114'
-    ]
+    ],
+    ['core.plugin-page', 'fixture.inbox/pr-review', '/app/plugins/fixture.inbox/pr-review?tab=files']
   ])('matches the active reveal route for %s', (providerId, resourceId, url) => {
     const shortcutProvider = provider(providerId)
 
     expect(shortcutProvider.isActive?.(createSidebarShortcutTarget(providerId, resourceId), { url })).toBe(true)
+  })
+
+  it('validates, resolves, subscribes, and activates core.plugin-page shortcuts', async () => {
+    const shortcutProvider = provider('core.plugin-page')
+    expect(shortcutProvider.validate(createSidebarShortcutTarget('core.plugin-page', 'fixture.inbox/pr-review'))).toBe(
+      true
+    )
+    expect(shortcutProvider.validate(createSidebarShortcutTarget('core.plugin-page', 'missing-slash'))).toBe(false)
+    expect(shortcutProvider.validate(createSidebarShortcutTarget('core.plugin-page', 'a/b/c'))).toBe(false)
+    expect(shortcutProvider.validate(createSidebarShortcutTarget('core.plugin-page', '%E0%A4%A/page'))).toBe(false)
+
+    const GlyphIcon = ({ size }: { size?: number }) => <svg data-testid="glyph-icon" width={size} height={size} />
+    const PageBody = () => null
+    const invalidate = vi.fn()
+    const targetWithGlyph = createSidebarShortcutTarget('core.plugin-page', 'fixture.inbox/pr-review')
+    const targetSvgOnly = createSidebarShortcutTarget('core.plugin-page', 'fixture.inbox/svg-only')
+    const cleanup = shortcutProvider.subscribe?.([targetWithGlyph, targetSvgOnly], invalidate)
+
+    const registration = uiPluginRegistry.registerPlugin(
+      defineUiPlugin({
+        id: 'fixture.inbox',
+        setup(ctx) {
+          ctx.slots.register(appLaunchpadPageSlot, {
+            id: 'pr-review',
+            titleKey: 'inbox.title',
+            icon: GlyphIcon,
+            svgIcon: '<svg viewBox="0 0 16 16"></svg>',
+            component: PageBody
+          })
+          ctx.slots.register(appLaunchpadPageSlot, {
+            id: 'svg-only',
+            titleKey: 'svg.title',
+            svgIcon: '<svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="6"/></svg>',
+            component: PageBody
+          })
+        }
+      })
+    )
+
+    try {
+      expect(invalidate).toHaveBeenCalled()
+
+      const resolved = await shortcutProvider.resolveMany([targetWithGlyph, targetSvgOnly])
+      expect(resolved.size).toBe(2)
+
+      const glyphShortcut = resolved.get('sidebar-shortcut:core.plugin-page:fixture.inbox%2Fpr-review')!
+      expect(glyphShortcut.label).toBe('inbox.title')
+      const glyphRender = render(glyphShortcut.renderIcon({ slotSize: 24, glyphSize: 18, active: false }))
+      expect(glyphRender.getByTestId('glyph-icon')).toBeInTheDocument()
+
+      const svgShortcut = resolved.get('sidebar-shortcut:core.plugin-page:fixture.inbox%2Fsvg-only')!
+      expect(svgShortcut.label).toBe('svg.title')
+      const svgRender = render(svgShortcut.renderIcon({ slotSize: 24, glyphSize: 18, active: false }))
+      const img = svgRender.container.querySelector('img')!
+      expect(img).toHaveAttribute('src', expect.stringMatching(/^data:image\/svg\+xml;charset=utf-8,/))
+
+      await shortcutProvider.activate(targetWithGlyph, gateway)
+      expect(openWorkspace).toHaveBeenCalledTimes(1)
+      const [destination] = openWorkspace.mock.calls[0]
+      expect(destination).toMatchObject({
+        url: '/app/plugins/fixture.inbox/pr-review',
+        title: 'inbox.title'
+      })
+      expect(destination.matchesCurrent?.('/app/plugins/fixture.inbox/pr-review?tab=files')).toBe(true)
+      expect(destination.matchesTab?.('/app/plugins/fixture.inbox/other')).toBe(false)
+
+      uiPluginRegistry.disablePlugin('fixture.inbox')
+      const missingResolved = await shortcutProvider.resolveMany([targetWithGlyph])
+      expect(missingResolved.size).toBe(0)
+    } finally {
+      cleanup?.()
+      registration.dispose()
+    }
   })
 })

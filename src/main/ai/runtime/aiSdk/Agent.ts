@@ -375,7 +375,8 @@ export class Agent<T extends AppProviderKey = AppProviderKey> {
           preserveEmptyAnthropicThinking: usesAnthropicMessagesSdk(params.providerId, {
             endpointType: params.endpointType,
             sdkConfig: { modelId: params.modelId }
-          })
+          }),
+          mediaBudget: params.mediaBudget
         }
       )
       let hasUsedProvidedMessageId = false
@@ -490,10 +491,11 @@ export class Agent<T extends AppProviderKey = AppProviderKey> {
           return
         }
 
+        const errorContext = typeof params.errorContext === 'function' ? params.errorContext() : params.errorContext
         const streamError = normalizeStreamError(
           getTerminalModelError(err),
-          params.errorContext?.providerId ?? params.providerId,
-          params.errorContext?.modelId ?? params.modelId
+          errorContext?.providerId ?? params.providerId,
+          errorContext?.modelId ?? params.modelId
         )
         const action = await invokeOnError(streamError)
         const failure = classifyAiSdkFailure(err)

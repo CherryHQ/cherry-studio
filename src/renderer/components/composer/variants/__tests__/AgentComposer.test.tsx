@@ -16,7 +16,6 @@ import * as ui from '@cherrystudio/ui'
 import { Button } from '@cherrystudio/ui/components/primitives/button'
 import { Popover, PopoverContent, PopoverTrigger } from '@cherrystudio/ui/components/primitives/popover'
 import { RadioGroup, RadioGroupItem } from '@cherrystudio/ui/components/primitives/radio-group'
-import { Slider } from '@cherrystudio/ui/components/primitives/slider'
 import { cacheService } from '@data/CacheService'
 import { dataApiService } from '@data/DataApiService'
 import { ChatSidePaddingProvider } from '@renderer/components/chat/layout/ChatLayoutModeContext'
@@ -26,6 +25,7 @@ import type { CherryCloudQuotaExhaustion } from '@renderer/hooks/useCherryCloudQ
 import enUs from '@renderer/i18n/locales/en-us.json'
 import zhCn from '@renderer/i18n/locales/zh-cn.json'
 import { handOffAgentDraft } from '@renderer/services/agentDraftHandoff'
+import { agentWorkspaceProvisioningService } from '@renderer/services/AgentWorkspaceProvisioningService'
 import { attachGeneratedText, EVENT_NAMES, EventEmitter } from '@renderer/services/EventService'
 import { toast } from '@renderer/services/toast'
 import type { FileMetadata } from '@renderer/types/file'
@@ -644,7 +644,7 @@ vi.mock('@renderer/components/cherryCloud/CherryCloudModelSelector', async () =>
 })
 
 vi.mock('@renderer/components/ModelSelector', () => ({
-  ModelSelector: ({ onSelect, trigger, open, onOpenChange, shortcut, reasoning }: any) => (
+  ModelSelector: ({ onSelect, trigger, open, onOpenChange, shortcut }: any) => (
     <div data-testid="agent-model-selector" data-open={String(Boolean(open))} data-shortcut={shortcut ?? ''}>
       {trigger}
       {onOpenChange ? (
@@ -693,31 +693,6 @@ vi.mock('@renderer/components/ModelSelector', () => ({
         }>
         select reasoning model
       </button>
-      {reasoning ? (
-        <button
-          type="button"
-          onClick={() =>
-            reasoning.onSelect(
-              {
-                id: 'anthropic::claude-reasoning',
-                providerId: 'anthropic',
-                apiModelId: 'claude-reasoning',
-                name: 'Claude Reasoning',
-                capabilities: ['reasoning'],
-                supportsStreaming: true,
-                isEnabled: true,
-                isHidden: false,
-                reasoning: {
-                  controls: [{ kind: 'effort', values: ['low', 'high'] }],
-                  selectableEfforts: ['low', 'high']
-                }
-              },
-              'high'
-            )
-          }>
-          select reasoning model with high effort
-        </button>
-      ) : null}
     </div>
   )
 }))
@@ -807,7 +782,8 @@ vi.mock('@renderer/components/composer/composerDraft', async (importOriginal) =>
 
 // AgentComposer reads the quick panel to refresh an open skills submenu; drive it from the mock.
 vi.mock('@renderer/components/QuickPanel/useQuickPanel', () => ({
-  useOptionalQuickPanel: () => mocks.optionalQuickPanel,
+  useOptionalQuickPanelSession: () =>
+    mocks.optionalQuickPanel && { ...mocks.optionalQuickPanel, getSnapshot: () => mocks.optionalQuickPanel },
   useQuickPanel: () => mocks.optionalQuickPanel
 }))
 
@@ -1599,8 +1575,7 @@ describe('AgentComposer', () => {
       vi.spyOn(ui, 'PopoverContent').mockImplementation(PopoverContent),
       vi.spyOn(ui, 'PopoverTrigger').mockImplementation(PopoverTrigger),
       vi.spyOn(ui, 'RadioGroup').mockImplementation(RadioGroup),
-      vi.spyOn(ui, 'RadioGroupItem').mockImplementation(RadioGroupItem),
-      vi.spyOn(ui, 'Slider').mockImplementation(Slider)
+      vi.spyOn(ui, 'RadioGroupItem').mockImplementation(RadioGroupItem)
     ]
     mocks.useRealSpeedControl = true
     mocks.agentConfiguration = { reasoning_effort: 'low' }
@@ -1635,7 +1610,7 @@ describe('AgentComposer', () => {
       await user.click(screen.getByRole('radio', { name: 'agent.speed.service_tier.flex' }))
       // Publish the saved Agent configuration as the owning page would.
       view.rerender(<AgentComposer {...props} />)
-      await user.click(screen.getByRole('button', { name: 'agent.speed.fast' }))
+      await user.click(screen.getByRole('radio', { name: 'agent.speed.fast' }))
       await user.click(screen.getByRole('button', { name: 'send' }))
 
       expect(mocks.sendMessage).toHaveBeenCalledWith(
@@ -1685,6 +1660,47 @@ describe('AgentComposer', () => {
     )
   })
 
+  it('keeps the saved Default choice when editing a queued middle-effort request', async () => {
+    mocks.modelResult = {
+      ...model,
+      capabilities: [MODEL_CAPABILITY.REASONING],
+      reasoning: {
+        controls: [{ kind: 'effort', values: ['none', 'low', 'high'] }],
+        selectableEfforts: ['none', 'low', 'high']
+      }
+    }
+    render(
+      <AgentComposer
+        agentId="agent-1"
+        sessionId="session-1"
+        sendMessage={mocks.sendMessage}
+        stop={mocks.stop}
+        isStreaming
+      />
+    )
+    await act(async () => {
+      await mocks.surfaceProps?.onSendDraft({ text: 'queued with Default', tokens: [] })
+    })
+
+    const dock = getQueueDock()
+    expect(dock.props.items[0].payload.reasoningEffort).toBe('low')
+    mocks.updateAgent.mockClear()
+    await act(async () => dock.props.onEdit(dock.props.items[0].id))
+
+    expect(mocks.speedControlProps?.reasoningEffort).toBe('default')
+    expect(mocks.updateAgent).not.toHaveBeenCalledWith(
+      expect.objectContaining({ configuration: expect.objectContaining({ reasoning_effort: expect.anything() }) }),
+      expect.anything()
+    )
+    await act(async () => {
+      await mocks.surfaceProps?.onSendDraft({ text: 'edited text only', tokens: [] })
+    })
+    expect(getQueueDock().props.items[0].payload).toMatchObject({
+      reasoningEffort: 'low',
+      reasoningEffortSelection: 'default'
+    })
+  })
+
   it('restores queued reasoning and Fast controls when editing the item', async () => {
     mocks.updateAgent.mockReturnValue(new Promise(() => undefined))
     mocks.modelResult = {
@@ -1731,7 +1747,7 @@ describe('AgentComposer', () => {
     expect(mocks.speedControlProps?.fastMode).toBe(true)
   })
 
-  it('preserves Default when a multi-tier model has no declared default effort', async () => {
+  it('submits the lower middle application tier when the model has no declared default', async () => {
     mocks.modelResult = {
       ...model,
       capabilities: [MODEL_CAPABILITY.REASONING],
@@ -1756,7 +1772,7 @@ describe('AgentComposer', () => {
 
     expect(mocks.sendMessage).toHaveBeenCalledWith(
       { text: 'match the UI' },
-      { body: expect.objectContaining({ reasoningEffort: 'default' }) }
+      { body: expect.objectContaining({ reasoningEffort: 'low' }) }
     )
   })
 
@@ -3013,10 +3029,49 @@ describe('AgentComposer', () => {
       />
     )
 
+    expect(mocks.runtimeHostProps?.session).toMatchObject({ mcpServerIds: ['server-1'] })
     expect(within(screen.getByTestId('composer-left-controls')).getByRole('button', { name: 'MCP' })).toHaveAttribute(
       'data-active',
       'true'
     )
+  })
+
+  it('keeps the editor usable during workspace creation and restores the cancelled turn alongside new edits', async () => {
+    const acceptance = createDeferred<boolean>()
+    mocks.sendMessage.mockImplementationOnce(() => acceptance.promise)
+    agentWorkspaceProvisioningService.setPendingProvision('session-1', 'workspace-1', {
+      pluginId: 'example',
+      provisionerId: 'example',
+      labelKey: 'label',
+      options: {}
+    })
+    try {
+      render(
+        <AgentComposer
+          agentId="agent-1"
+          sessionId="session-1"
+          sendMessage={mocks.sendMessage}
+          stop={mocks.stop}
+          isStreaming={false}
+        />
+      )
+      mocks.getDraft.mockReturnValue({ text: 'first', tokens: [] })
+      let submitted!: Promise<void>
+      act(() => {
+        submitted = mocks.surfaceProps!.onSendDraft({ text: 'first', tokens: [] }) as Promise<void>
+      })
+      await waitFor(() => expect(mocks.sendMessage).toHaveBeenCalledOnce())
+      expect(mocks.surfaceProps?.editable).toBe(true)
+      expect(mocks.surfaceProps?.text).toBe('')
+      mocks.getDraft.mockReturnValue({ text: 'new edits', tokens: [] })
+      await act(async () => {
+        acceptance.resolve(false)
+        await submitted
+      })
+      expect(mocks.replaceDraft).toHaveBeenCalledWith({ text: 'new edits\nfirst', tokens: [] })
+    } finally {
+      agentWorkspaceProvisioningService.reset()
+    }
   })
 
   it('wires input history navigation into the composer surface', async () => {
@@ -7666,7 +7721,7 @@ describe('AgentComposer', () => {
           }
           return undefined
         })
-        const { rerender } = render(
+        const composer = () => (
           <AgentComposer
             agentId="agent-grok"
             sessionId="session-grok"
@@ -7683,13 +7738,23 @@ describe('AgentComposer', () => {
             resolvedModel={undefined}
           />
         )
+        const { rerender } = render(composer())
         await waitFor(() =>
           expect(mocks.ipcApiRequest).toHaveBeenCalledWith(
             'ai.agent.session.predict_prompt',
             expect.objectContaining({ sessionId: 'session-grok', replyId: 'reply-1', localModelId: 'grok-4' })
           )
         )
+        // The shared test double for useCache stores writes without subscribing the component.
+        rerender(composer())
         await waitFor(() => expect(mocks.surfaceProps?.promptSuggestion).toBe('run the tests'))
+        act(() => mocks.surfaceProps?.onTextChange('x'))
+        expect(mocks.surfaceProps?.promptSuggestion).toBe('')
+        act(() => mocks.surfaceProps?.onTextChange(''))
+        expect(mocks.surfaceProps?.promptSuggestion).toBe('run the tests')
+        expect(
+          mocks.ipcApiRequest.mock.calls.filter(([route]) => route === 'ai.agent.session.predict_prompt')
+        ).toHaveLength(1)
 
         MockUseCacheUtils.setSharedCacheValue('agent.session.runtime_controls.session-grok', {
           generation: 'gen-1',
@@ -7698,23 +7763,7 @@ describe('AgentComposer', () => {
           promptSuggestion: { source: 'unavailable', reason: 'No predictPrompt' },
           durableFollowUp: false
         })
-        rerender(
-          <AgentComposer
-            agentId="agent-grok"
-            sessionId="session-grok"
-            sendMessage={mocks.sendMessage}
-            stop={mocks.stop}
-            isStreaming={false}
-            messages={[completedReply]}
-            resolvedAgent={{
-              ...createControlledAgent(),
-              id: 'agent-grok',
-              type: 'local',
-              localRuntime: { presetId: 'grok-build', enabled: true, args: [], env: {}, providerId: 'grok' }
-            }}
-            resolvedModel={undefined}
-          />
-        )
+        rerender(composer())
         await waitFor(() => expect(mocks.surfaceProps?.promptSuggestion).toBe(''))
       } finally {
         mocks.promptSuggestionsEnabled = false
@@ -7722,7 +7771,7 @@ describe('AgentComposer', () => {
     })
   })
 
-  it('keeps the model selector in sendAccessory with externalContextControls and forwards model + reasoning effort', async () => {
+  it('keeps the model selector in sendAccessory with externalContextControls and forwards only the selected model', async () => {
     const user = userEvent.setup()
     const onModelSelect = vi.fn()
     render(
@@ -7748,11 +7797,11 @@ describe('AgentComposer', () => {
     expect(within(sendAccessory).getByTestId('agent-model-selector')).toBeInTheDocument()
     expect(within(sendAccessory).getByTitle(/^Claude Sonnet 4.5 \|/)).toBeInTheDocument()
 
-    await user.click(within(sendAccessory).getByText('select reasoning model with high effort'))
-    expect(onModelSelect).toHaveBeenCalledWith(expect.objectContaining({ id: 'anthropic::claude-reasoning' }), 'high')
+    await user.click(within(sendAccessory).getByText('select reasoning model'))
+    expect(onModelSelect).toHaveBeenCalledWith(expect.objectContaining({ id: 'anthropic::claude-reasoning' }))
   })
 
-  it('skips delayed agent reasoning update from a superseded model switch once a newer effort edit occurs', async () => {
+  it('preserves a newer effort edit while the model switch is pending', async () => {
     let resolveSession!: (value: { id: string }) => void
     mocks.updateSession.mockImplementationOnce(
       () =>
@@ -7773,7 +7822,7 @@ describe('AgentComposer', () => {
     )
 
     const sendAccessory = screen.getByTestId('composer-send-accessory')
-    fireEvent.click(within(sendAccessory).getByText('select reasoning model with high effort'))
+    fireEvent.click(within(sendAccessory).getByText('select reasoning model'))
 
     await waitFor(() =>
       expect(mocks.updateSession).toHaveBeenCalledWith(
@@ -7797,7 +7846,6 @@ describe('AgentComposer', () => {
       resolveSession({ id: 'session-1' })
     })
 
-    // The superseded model switch's delayed updateAgent({ reasoning_effort: 'high' }) must not run.
     expect(mocks.updateAgent).toHaveBeenCalledTimes(1)
   })
 })

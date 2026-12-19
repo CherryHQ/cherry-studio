@@ -124,12 +124,26 @@ export default async function agentPanelIntent(context: ScenarioContext): Promis
       const view = page.locator('[data-ui~="agent.view"]').filter({ visible: true }).first()
       await view.getByText(name, { exact: true }).first().click()
       const pane = view.locator('[data-right-pane]')
-      const shortcut = view.getByRole('button', {
-        name: zh[scenario === 'browser' ? 'agent.right_pane.tabs.browser' : 'agent.right_pane.tabs.files'],
-        exact: true
-      })
-      await expect(shortcut).toBeVisible()
-      if ((await shortcut.getAttribute('aria-pressed')) !== 'true') await shortcut.click()
+      const workbenchToggle = view.getByTestId('agent-workbench-toggle')
+      await expect(workbenchToggle).toBeVisible()
+      const tileId = scenario === 'browser' ? 'workbench-tool-tile-browser' : 'workbench-tool-tile-files'
+      const existingPin = view.getByTestId(scenario === 'browser' ? 'workbench-pin-browser' : 'workbench-pin-files')
+      if (await existingPin.isVisible().catch(() => false)) {
+        if ((await existingPin.getAttribute('aria-pressed')) !== 'true') await existingPin.click()
+      } else {
+        if ((await workbenchToggle.getAttribute('aria-pressed')) !== 'true') await workbenchToggle.click()
+        const plusBtn = pane.getByTestId('agent-resources-plus')
+        if (
+          !(await pane
+            .getByTestId(tileId)
+            .isVisible()
+            .catch(() => false)) &&
+          (await plusBtn.isVisible().catch(() => false))
+        ) {
+          await plusBtn.click()
+        }
+        await pane.getByTestId(tileId).click()
+      }
       await expect(pane).toHaveAttribute('data-right-pane-mode', 'docked')
       if (scenario !== 'browser') await expect(pane.getByText('panel-intent.txt', { exact: true })).toBeVisible()
 
@@ -175,9 +189,10 @@ export default async function agentPanelIntent(context: ScenarioContext): Promis
         })
         .toBe(true)
       await expect(pane).toHaveAttribute('data-right-pane-mode', scenario === 'same-workspace' ? 'docked' : 'closed')
-      await expect(
-        view.getByRole('button', { name: zh['agent.right_pane.tabs.browser'], exact: true })
-      ).toHaveAttribute('aria-pressed', 'false')
+      await expect(view.getByTestId('agent-workbench-toggle')).toHaveAttribute(
+        'aria-pressed',
+        scenario === 'same-workspace' ? 'true' : 'false'
+      )
       if (scenario === 'same-workspace') await expect(pane.getByText('panel-intent.txt', { exact: true })).toBeVisible()
       await context.screenshot(`agent-panel-${scenario}`)
       // Keep the next scenario from reusing this empty task.

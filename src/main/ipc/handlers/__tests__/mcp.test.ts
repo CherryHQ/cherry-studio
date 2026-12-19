@@ -7,7 +7,12 @@ vi.mock('@application', () => ({ application: { get: appGetMock } }))
 
 import { mcpHandlers } from '../mcp'
 
-const runtime = { abortTool: vi.fn(), authorizeServer: vi.fn(), removeServer: vi.fn() }
+const runtime = {
+  abortTool: vi.fn(),
+  authorizeServer: vi.fn(),
+  removeServer: vi.fn(),
+  getEffectivePackageLaunchConfig: vi.fn()
+}
 const catalog = { refreshTools: vi.fn() }
 const ctx = { senderId: 'w1' }
 
@@ -41,5 +46,12 @@ describe('mcpHandlers', () => {
     runtime.removeServer.mockResolvedValue(undefined)
     await mcpHandlers['mcp.server.remove']({ serverId: 'srv-1' }, ctx)
     expect(runtime.removeServer).toHaveBeenCalledWith('srv-1')
+  })
+
+  it('get_resolved_config delegates to McpRuntimeService.getEffectivePackageLaunchConfig', async () => {
+    const expected = { command: 'node', args: ['/pkg/win.js'], env: { MODE: 'override' } }
+    runtime.getEffectivePackageLaunchConfig.mockReturnValue(expected)
+    await expect(mcpHandlers['mcp.package.get_resolved_config']({ serverId: 's1' }, ctx)).resolves.toEqual(expected)
+    expect(runtime.getEffectivePackageLaunchConfig).toHaveBeenCalledWith('s1')
   })
 })

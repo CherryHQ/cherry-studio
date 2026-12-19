@@ -366,6 +366,27 @@ const AgentPage = () => {
   const toggleAgentResourceView = useCallback(() => toggleResource('agent'), [toggleResource])
   const manageAgentsActive = activeResourceKind === 'agent'
   const onManageAgents = conversationResourcesEnabled ? toggleAgentResourceView : undefined
+  // A restored management tab must open against the final conversation key or loading clears it.
+  const restoreManagement = useRef(currentTab?.metadata?.manageAgentsPending === true)
+  const managementReady = routeSessionId
+    ? visibleSession?.id === routeSessionId
+    : agents.length > 0 || missingAgentSelection
+  useEffect(() => {
+    if (!restoreManagement.current || !managementReady || !currentTab || !conversationResourcesEnabled) return
+    restoreManagement.current = false
+    const metadata = { ...currentTab.metadata }
+    delete metadata.manageAgentsPending
+    updateTab(currentTab.id, { metadata })
+    if (!manageAgentsActive) toggleAgentResourceView()
+  }, [
+    conversationResourcesEnabled,
+    currentTab,
+    manageAgentsActive,
+    managementReady,
+    toggleAgentResourceView,
+    updateTab
+  ])
+
   // All non-dormant tabs mount at once (Activity keep-alive), so each agent tab runs its
   // own AgentPage.
   const clearSessionRevealRequestAfterPaint = useCallback((requestId: number) => {
@@ -514,11 +535,9 @@ const AgentPage = () => {
       })
       if (session.id === visibleSession?.id) {
         setActiveSession(session)
-      } else {
-        activateSession(session)
       }
     },
-    [activateSession, invalidateCache, setActiveSession, visibleSession?.id]
+    [invalidateCache, setActiveSession, visibleSession?.id]
   )
 
   const createAndActivateEmptySession = useCallback(
