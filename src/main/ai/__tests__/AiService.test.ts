@@ -1306,6 +1306,7 @@ describe('AiService', () => {
       mockNetRequest.mockReset()
       respondToDownload.mockReset()
       mockDownloadImageAsBase64.mockReset()
+      mockDownloadPublicImageAsBase64.mockReset()
       mockGenerateImage.mockReset()
     })
 
@@ -1390,6 +1391,68 @@ describe('AiService', () => {
       expect(mockNetRequest).toHaveBeenCalledTimes(3)
       expect(mockNetFetch).toHaveBeenCalledTimes(1)
     })
+
+    it.each(['google', 'openai-compatible'])(
+      'preserves the TokenDance %s download policy after model removal',
+      async (adapter) => {
+        const service = createService()
+        const url = 'https://cdn.example.com/image.png'
+        const payload = {
+          providerId: 'tokendance',
+          modelId: 'removed-model',
+          urls: [url],
+          cleanupPolicy: 'delete_when_unreferenced' as const
+        }
+        mockProviderGetByProviderId.mockReturnValue({
+          id: payload.providerId,
+          defaultChatEndpoint: 'openai-chat-completions',
+          endpointConfigs: {
+            'openai-chat-completions': { adapterFamily: 'openai-compatible' },
+            'google-generate-content': { adapterFamily: 'google' }
+          }
+        })
+        vi.spyOn(service as unknown as AiServicePrivate, 'resolveTransportFor')
+          .mockResolvedValueOnce({
+            sdkConfig: { providerId: adapter, providerSettings: { baseURL, apiKey }, modelId: payload.modelId }
+          })
+          .mockRejectedValue(new Error('Model removed'))
+        mockGenerateImage.mockImplementationOnce(async (_provider, _settings, options) => {
+          await options.experimental_download([{ url: new URL(url), isUrlSupportedByModel: false }])
+          throw new NoImageGeneratedError({ responses: [] })
+        })
+        mockDownloadPublicImageAsBase64.mockImplementation(async (_url, _signal, onFailure) => {
+          onFailure({ reason: 'http', httpStatus: 403 })
+          return null
+        })
+        respondToDownload.mockReturnValue({ status: 403 })
+        const failedDownloads = [{ url, httpStatus: 403 }]
+        await expect(
+          service.generateImage({
+            uniqueModelId: 'tokendance::removed-model',
+            cleanupPolicy: payload.cleanupPolicy,
+            prompt: 'draw a cat',
+            paramValues: {}
+          })
+        ).rejects.toMatchObject({ data: { failedDownloads } })
+
+        await expect(service.downloadGeneratedImages('retry', payload)).resolves.toMatchObject({
+          files: [],
+          failedDownloads
+        })
+        mockDownloadPublicImageAsBase64.mockResolvedValueOnce({ data: base64, media_type: 'image/png' })
+        respondToDownload.mockReturnValueOnce(imageResponse)
+        await expect(service.downloadGeneratedImages('retry-again', payload)).resolves.toEqual({ files: [fileEntry] })
+        if (adapter === 'google') {
+          expect(mockDownloadPublicImageAsBase64).toHaveBeenCalledTimes(3)
+          expect(mockNetRequest).not.toHaveBeenCalled()
+        } else {
+          expect(mockNetRequest).toHaveBeenCalledTimes(3)
+          expect(mockNetRequest).toHaveBeenLastCalledWith(expect.objectContaining({ url, headers: undefined }))
+          expect(mockDownloadPublicImageAsBase64).not.toHaveBeenCalled()
+        }
+        expect(mockGenerateImage).toHaveBeenCalledTimes(1)
+      }
+    )
 
     it.each(['gemini', 'custom-gemini'])(
       'keeps public-only recovery for %s after model removal',

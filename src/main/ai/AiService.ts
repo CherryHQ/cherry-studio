@@ -646,6 +646,10 @@ export interface AiRerankResult {
   'RuntimeActivityService'
 ])
 export class AiService extends BaseService {
+  private static readonly MAX_PUBLIC_ONLY_DOWNLOAD_URLS = 512
+  // A mixed-endpoint provider's default cannot identify the original adapter after model removal.
+  private readonly publicOnlyDownloadUrls = new Set<string>()
+
   // Per-request AbortControllers for the cancellable one-shot routes (`ai.image.generate`,
   // `ai.text.generate`), paired with their `*.abort` routes. Key is the renderer-generated
   // requestId. Entries are self-cleaning via `runWithAbort`'s `finally` block; abort on an
@@ -687,6 +691,7 @@ export class AiService extends BaseService {
   protected onStop(): void {
     const controllers = [...this.requests.values()]
     this.requests.clear()
+    this.publicOnlyDownloadUrls.clear()
     for (const controller of controllers) {
       controller.abort()
     }
@@ -1400,6 +1405,21 @@ export class AiService extends BaseService {
     )
   }
 
+  private canonicalizeDownloadUrl(url: string): string {
+    return URL.parse(url)?.href ?? url
+  }
+
+  private rememberPublicOnlyDownloadUrl(url: string): void {
+    const canonical = this.canonicalizeDownloadUrl(url)
+    this.publicOnlyDownloadUrls.delete(canonical)
+    this.publicOnlyDownloadUrls.add(canonical)
+    while (this.publicOnlyDownloadUrls.size > AiService.MAX_PUBLIC_ONLY_DOWNLOAD_URLS) {
+      const oldest = this.publicOnlyDownloadUrls.values().next().value
+      if (oldest === undefined) break
+      this.publicOnlyDownloadUrls.delete(oldest)
+    }
+  }
+
   private isGoogleImageProvider(providerId?: string): boolean {
     if (!providerId) return false
     if (providerId === 'google' || providerId === 'gemini') return true
@@ -1432,9 +1452,10 @@ export class AiService extends BaseService {
           : undefined
       const failedDownloads: PaintingFailedDownload[] = []
       const files: FileEntry[] = []
-      const publicOnly = config ? config.providerId === 'google' : this.isGoogleImageProvider(providerId)
+      const resolvedPublicOnly = config ? config.providerId === 'google' : this.isGoogleImageProvider(providerId)
       for (const url of new Set(payload.urls)) {
         signal.throwIfAborted()
+        const publicOnly = resolvedPublicOnly || this.publicOnlyDownloadUrls.has(this.canonicalizeDownloadUrl(url))
         const { image, failure } = await downloadImageWithRetry(url, {
           signal,
           publicOnly,
@@ -1623,9 +1644,10 @@ export class AiService extends BaseService {
         return Promise.all(
           downloads.map(async ({ url }) => {
             if (signal?.aborted) return null
+            const publicOnly = sdkConfig.providerId === 'google'
             const { image: downloaded, failure } = await downloadImageWithRetry(url.href, {
               signal,
-              publicOnly: sdkConfig.providerId === 'google',
+              publicOnly,
               baseURL: imageDownloadSettings?.baseURL,
               apiKey: imageDownloadSettings?.apiKey
             })
@@ -1633,6 +1655,7 @@ export class AiService extends BaseService {
             if (!downloaded) {
               imageDownloadFailed = true
               if (failure && !failedDownloads.some((item) => item.url === url.href)) {
+                if (publicOnly) this.rememberPublicOnlyDownloadUrl(url.href)
                 failedDownloads.push(failure)
                 imageDownloadErrorDetails ??= failure.httpStatus ? `${url.host}, HTTP ${failure.httpStatus}` : url.host
               }

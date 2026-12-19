@@ -7,11 +7,13 @@ import { temporaryChatService } from '@data/services/TemporaryChatService'
 import { AgentSessionArchiveBusyError } from '@main/ai/agents/AgentLifecycleService'
 import { AgentSessionForkError } from '@main/ai/runtime/fork/checkpoint'
 import { AiStreamAdmissionError } from '@main/ai/streamManager'
+import { IpcRouter } from '@main/ipc/IpcRouter'
 import { createPaintingGenerateError } from '@shared/ai/paintingGenerateError'
 import { aiStreamAdmissionReasons } from '@shared/ai/transport'
 import { DataApiErrorFactory } from '@shared/data/api/errors'
 import { aiErrorCodes, aiErrorDetail } from '@shared/ipc/errors/ai'
-import { IpcError, type SerializedIpcError } from '@shared/ipc/errors/IpcError'
+import { IpcError, IpcErrorCode, type SerializedIpcError } from '@shared/ipc/errors/IpcError'
+import { aiRequestSchemas } from '@shared/ipc/schemas/ai'
 
 const {
   appGetMock,
@@ -408,13 +410,43 @@ describe('aiHandlers', () => {
     expect(aiService.runTextRequest).not.toHaveBeenCalled()
   })
 
-  it('routes recovery separately from paid generation', async () => {
-    const payload = { urls: ['https://example.com/image'], cleanupPolicy: 'delete_when_unreferenced' as const }
-    const result = { files: [{ id: 'recovered' }] }
-    aiService.downloadGeneratedImages.mockResolvedValueOnce(result)
-    await expect(aiHandlers['ai.image.download']({ requestId: 'recovery', ...payload }, ctx)).resolves.toEqual(result)
-    expect(aiService.downloadGeneratedImages).toHaveBeenCalledWith('recovery', payload)
-    expect(aiService.runImageRequest).not.toHaveBeenCalled()
+  describe('ai.image.download', () => {
+    const router = new IpcRouter(aiRequestSchemas, aiHandlers)
+    const payload = {
+      urls: [
+        'https://example.com/image',
+        'https://93.184.216.34/image.png',
+        'https://[2606:2800:220:1:248:1893:25c8:1946]/image.png'
+      ],
+      providerId: 'tokendance',
+      modelId: 'removed-model',
+      cleanupPolicy: 'delete_when_unreferenced'
+    }
+
+    it('routes recovery separately from paid generation', async () => {
+      const result = { files: [{ id: 'recovered' }] }
+      aiService.downloadGeneratedImages.mockResolvedValueOnce(result)
+      await expect(router.dispatch('ai.image.download', { requestId: 'recovery', ...payload }, ctx)).resolves.toEqual(
+        result
+      )
+      expect(aiService.downloadGeneratedImages).toHaveBeenCalledExactlyOnceWith('recovery', payload)
+      expect(aiService.runImageRequest).not.toHaveBeenCalled()
+    })
+
+    it.each([
+      { urls: ['file:///image'] },
+      { urls: ['javascript:void(0)'] },
+      { urls: ['data:image/png;base64,AA=='] },
+      { urls: [] },
+      { urls: Array(11).fill(payload.urls[0]) },
+      { apiKey: 'key' }
+    ])('rejects invalid recovery input %j before delegation', async (invalid) => {
+      const request = router.dispatch('ai.image.download', { requestId: 'recovery', ...payload, ...invalid }, ctx)
+      await expect(request).rejects.toBeInstanceOf(IpcError)
+      await expect(request).rejects.toMatchObject({ code: IpcErrorCode.VALIDATION_FAILED })
+      expect(aiService.downloadGeneratedImages).not.toHaveBeenCalled()
+      expect(aiService.runImageRequest).not.toHaveBeenCalled()
+    })
   })
 
   it('delivers recoverable image URLs through the AI error envelope', async () => {

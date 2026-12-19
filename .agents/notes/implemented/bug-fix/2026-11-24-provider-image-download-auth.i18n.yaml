@@ -1,5 +1,5 @@
 # Bilingual-pair consistency record (docs/dev/i18n/README.md).
 # After editing either side, update its counterpart and re-record with:
 #   pnpm docs:check-pairing --write .agents/notes/implemented/bug-fix/2026-11-24-provider-image-download-auth.md
-2026-11-24-provider-image-download-auth.md: 3c6dfd12babc79535c1a310f4fe8bac2453abed8
-2026-11-24-provider-image-download-auth.zh.md: 0ba6deb00aac588181f371cbd603556eb5a7c2d8
+2026-11-24-provider-image-download-auth.md: f8c0cf50966d3af98cb3446e280973e15a043d77
+2026-11-24-provider-image-download-auth.zh.md: 51adde80dcb3cb7a014b66cec3d2aaedb1e2161d

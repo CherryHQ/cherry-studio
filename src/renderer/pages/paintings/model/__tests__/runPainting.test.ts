@@ -41,7 +41,14 @@ describe('runPainting error surfacing', () => {
       name: 'PaintingGenerateError',
       message: 'Download failed',
       stack: null,
-      data: { failedDownloads: [{ url: 'file:///image' }, ...failedDownloads] }
+      data: {
+        failedDownloads: [
+          { url: 'file:///image' },
+          { url: 'javascript:void(0)' },
+          { url: 'data:image/png;base64,AA==' },
+          ...failedDownloads
+        ]
+      }
     })
     await expect(fail(err)).rejects.toMatchObject({ data: { failedDownloads } })
   })
