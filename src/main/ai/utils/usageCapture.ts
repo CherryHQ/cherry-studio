@@ -11,10 +11,23 @@ import {
   isManagedCherryCloudModel
 } from '@shared/data/presets/cherryai'
 import { type AiUsagePricingSnapshot, AiUsagePricingSnapshotSchema } from '@shared/data/types/aiUsageRecord'
+import type { Assistant } from '@shared/data/types/assistant'
 import { createUniqueModelId, type Currency, type RuntimeModelPricing } from '@shared/data/types/model'
 import type { ProviderBilling } from '@shared/data/types/providerBilling'
 import { resolveProviderBilling } from '@shared/utils/providerBilling'
 import { createAiUsagePricingSnapshot as buildPricingSnapshot, hasFreeVariantModelId } from '@shared/utils/usagePricing'
+
+/** Assistant source attribution for usage rows recorded outside `AiService` (e.g. compaction calls). */
+export function assistantSourceSnapshot(assistant: Assistant | undefined): SourceSnapshot | undefined {
+  return assistant
+    ? {
+        type: 'assistant',
+        id: assistant.id,
+        name: assistant.name,
+        icon: assistant.emoji
+      }
+    : undefined
+}
 
 export interface CreateAiUsageCaptureContextInput {
   providerId: string

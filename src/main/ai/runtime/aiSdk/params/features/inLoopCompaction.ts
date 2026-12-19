@@ -40,6 +40,7 @@ import {
   COMPACTION_MIN_INPUT_BUDGET,
   CONTEXT_COMPACT_KEEP_BUDGET_OF_TRIGGER
 } from '@main/ai/constants'
+import { wrapCompressionModelForUsageTracking } from '@main/ai/contextBuild/compressionUsage'
 import { resolveContextWindow } from '@main/ai/contextBuild/resolveContextWindow'
 import { resolveInputRoom } from '@main/ai/contextBuild/resolveInputRoom'
 import { resolveRequestedMaxOutputTokens } from '@main/ai/contextBuild/resolveOutputReservation'
@@ -52,6 +53,7 @@ import { isAbortError } from '@main/utils/error'
 import { isAgentSessionTopic } from '@shared/ai/agentSessionTopic'
 import { compactionAnchorChunkId } from '@shared/ai/compaction'
 
+import { addAuxiliaryTokenUsage } from '../../loop/toolLoopTermination'
 import type { RequestFeature } from '../feature'
 import { createOverflowRecoveryMiddleware } from './contextOverflowRecovery'
 
@@ -160,6 +162,14 @@ export const inLoopCompactionFeature: RequestFeature = {
       resolveContextWindow(compressor?.contextWindow ?? undefined) ?? resolveContextWindow(scope.model.contextWindow)
     if (!compressor || !window) return []
     const maxOutputTokens = resolveCompressionOutputTokens(window)
+    // Overflow-recovery summaries are billed calls outside the loop's steps:
+    // record + count them like every other invocation in this task.
+    const trackedCompressor = wrapCompressionModelForUsageTracking({
+      descriptor: compressor,
+      messageId: scope.request.messageId,
+      assistant: scope.assistant,
+      onTotalTokens: (totalTokens) => addAuxiliaryTokenUsage(scope.taskAuxiliaryTokenUsage, totalTokens)
+    })
     const middleware = createOverflowRecoveryMiddleware(async (prompt, signal) => {
       const history = fromAISDK(prompt)
       const conversation = history.filter((message) => message.role !== 'system')
@@ -173,7 +183,7 @@ export const inLoopCompactionFeature: RequestFeature = {
       try {
         const compacted = await compactHistory(
           history,
-          createCompressionAdapter(compressor.languageModel, maxOutputTokens, signal ?? scope.signal),
+          createCompressionAdapter(trackedCompressor, maxOutputTokens, signal ?? scope.signal),
           {
             keepRecentTurns,
             maxInputTokens: Math.max(
@@ -232,7 +242,14 @@ export const inLoopCompactionFeature: RequestFeature = {
     const compressor = scope.compressionModel
     // `applies()` already guards compressionModel; this narrows the type.
     if (!compressor) return {}
-    const model = compressor.languageModel
+    // Same tracking as the overflow path: a mid-loop fold is a billed call
+    // outside `steps`, so record it and charge the auxiliary counter.
+    const model = wrapCompressionModelForUsageTracking({
+      descriptor: compressor,
+      messageId: scope.request.messageId,
+      assistant: scope.assistant,
+      onTotalTokens: (totalTokens) => addAuxiliaryTokenUsage(scope.taskAuxiliaryTokenUsage, totalTokens)
+    })
     // A budget against a known window is the whole point of compaction, but
     // `contextWindow` is optional on `Model` (custom / v1-imported / CherryAI
     // rows can omit it). Casting it made `trigger`/`keepBudget` `NaN`, and

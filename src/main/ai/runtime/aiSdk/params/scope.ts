@@ -23,13 +23,14 @@ import type { ToolRegistry } from '../../../tools/adapters/aiSdk/registry'
 import type { ToolApplyScope } from '../../../tools/adapters/aiSdk/types'
 import type { AiChatRequest, AiStreamRequest, AppProviderId } from '../../../types'
 import type { ResolvedReasoningInvocation } from '../../../utils/reasoningSerializers'
+import type { TaskAuxiliaryTokenUsage } from '../loop/toolLoopTermination'
 import type { ResolvedCapabilities } from './capabilities'
 
 export type { AppProviderKey, SdkConfig, ToolApplyScope }
 
 export interface RequestScope extends ToolApplyScope {
   readonly traceContext?: AgentRuntimeTraceContext
-  readonly request: AiChatRequest & Pick<AiStreamRequest, 'messages'>
+  readonly request: AiChatRequest & Pick<AiStreamRequest, 'messages' | 'messageId'>
   readonly signal: AbortSignal | undefined
   readonly registry: ToolRegistry
   readonly model: Model
@@ -51,4 +52,11 @@ export interface RequestScope extends ToolApplyScope {
   readonly compressionModel: CompressionModelDescriptor | null
   /** Reports compaction progress to the UI (see CompactionSink). */
   readonly compactionSink?: CompactionSink
+  /**
+   * Mutable per-request counter for billed calls whose usage never lands in
+   * the AI SDK `steps` (compaction summaries, tool-call repair). The task
+   * token-budget stop reads it live; the same calls are persisted as usage
+   * rows, so seeding/breakdown agree with the in-loop cap.
+   */
+  readonly taskAuxiliaryTokenUsage?: TaskAuxiliaryTokenUsage
 }

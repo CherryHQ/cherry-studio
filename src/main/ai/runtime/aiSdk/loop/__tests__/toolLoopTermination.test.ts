@@ -223,6 +223,36 @@ describe('tool-loop termination', () => {
     expect(resolveToolLoopTerminalError({ steps, stopWhen })).toBeUndefined()
   })
 
+  it('charges auxiliary (compression/repair) tokens the steps never report', async () => {
+    const steps = [{ usage: { inputTokens: 40, outputTokens: 10, totalTokens: 50 }, toolResults: [] }] as never
+    const auxiliary = { totalTokens: 0 }
+    const stopWhen = createTokenBudgetStopCondition(100, 0, auxiliary)
+    expect(stopWhen).toBeDefined()
+    // 50 step tokens alone stay under the cap.
+    expect(await stopWhen!({ steps })).toBe(false)
+
+    // A mid-loop compaction bills 60 more outside the steps.
+    auxiliary.totalTokens += 60
+    expect(await stopWhen!({ steps })).toBe(true)
+    expect(resolveToolLoopTerminalError({ steps, stopWhen })).toMatchObject({
+      name: 'ToolLoopTerminalError',
+      i18nKey: 'task_token_budget_reached'
+    })
+  })
+
+  it('errors on an over-budget final response when only auxiliary tokens push it over', async () => {
+    // No tool call: the predicate never evaluates on the final text step, so
+    // the terminal classifier must add the live auxiliary counter itself.
+    const steps = [{ usage: { inputTokens: 400, outputTokens: 100, totalTokens: 500 }, toolResults: [] }] as never
+    const auxiliary = { totalTokens: 600 }
+    const stopWhen = createTokenBudgetStopCondition(1000, 0, auxiliary)
+
+    expect(resolveToolLoopTerminalError({ steps, stopWhen })).toMatchObject({
+      name: 'ToolLoopTerminalError',
+      i18nKey: 'task_token_budget_reached'
+    })
+  })
+
   it('keeps the steer win when the final step also exceeds the token budget', async () => {
     const steps = [{ usage: { inputTokens: 900, outputTokens: 600, totalTokens: 1500 }, toolResults: [] }] as never
     const budget = createTokenBudgetStopCondition(1000)

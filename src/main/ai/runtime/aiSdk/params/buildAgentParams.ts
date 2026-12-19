@@ -98,9 +98,11 @@ import {
 import { getCustomParameters } from '../../../utils/reasoning'
 import { normalizeRequestedSelection, resolveReasoningInvocation } from '../../../utils/reasoningSerializers'
 import {
+  addAuxiliaryTokenUsage,
   createTaskTokenBudgetReachedError,
   createTokenBudgetStopCondition,
-  createToolCallLimitStopCondition
+  createToolCallLimitStopCondition,
+  type TaskAuxiliaryTokenUsage
 } from '../loop/toolLoopTermination'
 import type { AgentLoopHooks, AgentOptions } from '../loop/types'
 import { withoutChatStreamUsage } from '../retry/chatStreamOptionsRetry'
@@ -263,7 +265,13 @@ export async function buildAgentParams(input: BuildAgentParamsInput): Promise<Bu
           knowledgeBaseIds,
           // Same gates that enable the file-read tools in `resolveTools`:
           // attachments enable `read_file`, persisted outputs enable `fs_read`.
-          hasFileAttachments || hasPersistedOutputs
+          hasFileAttachments || hasPersistedOutputs,
+          // Same gate that mounts `generate_image` (PaintingTool.applies):
+          // painting enabled for this assistant and a painting model configured.
+          // The tool only mounts on the function-calling path (`toolSignals`).
+          toolSignals !== undefined &&
+            assistant.settings.enableGenerateImage === true &&
+            resolveConfiguredPaintingModel() != null
         )
       : { required: false, masterSwitchForced: false }
   const taskConfirmRequired = taskConfirm.required
@@ -430,9 +438,14 @@ export async function buildAgentParams(input: BuildAgentParamsInput): Promise<Bu
     toolOutputCharCap: contextSettings.truncateThreshold
   }
 
+  // Billed calls made outside the SDK steps (compaction summaries performed
+  // by features, tool-call repairs) accumulate here so the token-budget stop
+  // can charge them live; the same calls are persisted as usage rows.
+  const taskAuxiliaryTokenUsage: TaskAuxiliaryTokenUsage = { totalTokens: 0 }
   const scope: RequestScope = {
     request,
     signal,
+    taskAuxiliaryTokenUsage,
     registry,
     assistant,
     model,
@@ -1091,18 +1104,25 @@ function buildAgentOptions(
     request.contextOwner === 'caller' || request.utilityTask || !assistant
       ? undefined
       : resolveTaskTokenBudget(assistant)
-  // Prior-task usage only seeds an approval continuation: a fresh submit has
-  // no recorded usage yet, and an in-place retry of a failed reply keeps the
-  // reply id (and its failed attempt's usage) but must start a fresh budget.
+  // Seed from the persisted usage projection minus the retry baseline on
+  // every assistant stream: a fresh submit normally has no recorded usage
+  // yet, EXCEPT turn-start compaction summaries, which are persisted against
+  // the new placeholder before the stream starts and must count toward this
+  // task's cap. An in-place retry reuses the reply id, but
+  // `resetAssistantForRetry` stamps the failed attempt's total as the
+  // baseline, so seeding stays scoped to the current attempt; an approval
+  // continuation carries its earlier streams the same way.
   const isApprovalContinuation = tokenBudget !== undefined && isTaskBudgetApprovalContinuation(request)
-  const priorUsedTokens = isApprovalContinuation ? resolveTaskBudgetPriorUsedTokens(request) : 0
+  const priorUsedTokens = tokenBudget !== undefined ? resolveTaskBudgetPriorUsedTokens(request) : 0
   // Refuse before the resumed stream starts: AI SDK 6 replays the approved
   // local call and opens the next billed model request before evaluating
   // `stopWhen`, so a seed-only check would still execute the tool and spend
   // again after the cap was already reached on the approval-requesting step.
   assertTaskTokenBudgetAllowsApprovalReplay({ budgetTokens: tokenBudget, priorUsedTokens, isApprovalContinuation })
   const tokenBudgetStopWhen =
-    tokenBudget === undefined ? undefined : createTokenBudgetStopCondition(tokenBudget, priorUsedTokens)
+    tokenBudget === undefined
+      ? undefined
+      : createTokenBudgetStopCondition(tokenBudget, priorUsedTokens, scope.taskAuxiliaryTokenUsage)
   const stopWhen =
     request.contextOwner === 'caller'
       ? undefined
@@ -1133,7 +1153,8 @@ function buildAgentOptions(
             headers,
             signal: scope.signal,
             retryInvalidOutput: maxRetries !== 0,
-            getUsagePlugins: getRepairUsagePlugins
+            getUsagePlugins: getRepairUsagePlugins,
+            onAuxiliaryTokenUsage: (totalTokens) => addAuxiliaryTokenUsage(scope.taskAuxiliaryTokenUsage, totalTokens)
           })
   }
 }
@@ -1274,7 +1295,8 @@ export function resolveTaskConfirmRequired(
   toolSignals: Awaited<ReturnType<typeof resolveRequestToolSignals>> | undefined,
   webToolRoutes: WebToolRoutes,
   knowledgeBaseIds: readonly string[],
-  hasFileTools: boolean = false
+  hasFileTools: boolean = false,
+  hasImageGeneration: boolean = false
 ): { required: boolean; masterSwitchForced: boolean } {
   const notRequired = { required: false, masterSwitchForced: false }
   if (request.contextOwner === 'caller' || !assistant) return notRequired
@@ -1291,6 +1313,7 @@ export function resolveTaskConfirmRequired(
       mcpResourceServerCount: toolSignals?.mcpResourceServerIds.size ?? 0,
       hasKnowledgeBase: (toolSignals?.hasAnyKnowledgeBase ?? false) && knowledgeBaseIds.length > 0,
       hasFileTools,
+      hasImageGeneration,
       hasDelegation: toolSignals?.browserEnabled === true || toolSignals?.computerUseEnabled === true,
       maxToolCalls: resolveToolCallLimit(assistant)
     })
@@ -1367,11 +1390,11 @@ export function assertTaskTokenBudgetAllowsApprovalReplay(input: {
 }
 
 /**
- * Tokens already recorded against this task's message by earlier streams.
- * Approval resumes with a fresh stream whose `steps` start empty; seeding the
- * budget stop with the persisted usage projection keeps the cap task-wide.
- * Only approval continuations consult this — see the caller in
- * `buildAgentOptions`. Fail-open: unreadable usage means starting from zero.
+ * Tokens already recorded against this task's message before this stream:
+ * an approval resume starts with empty `steps`, and turn-start compaction
+ * summaries are persisted against the placeholder before the stream starts,
+ * so seeding the budget stop with the persisted usage projection keeps the
+ * cap task-wide in both cases. Fail-open: unreadable usage means zero.
  *
  * An in-place retry reuses the same message row, so the projection also
  * contains the failed attempt's usage. `resetAssistantForRetry` stamps that

@@ -24,6 +24,8 @@ export interface TaskToolSignals {
   hasKnowledgeBase: boolean
   /** Assistant owns file attachments or persisted-output tools (fs_read etc). */
   hasFileTools: boolean
+  /** `generate_image` is mounted: painting enabled per-assistant and a painting model configured. */
+  hasImageGeneration: boolean
   /** Task may delegate to sub-tasks / sub-agents (agent sessions, tool_invoke chains). */
   hasDelegation: boolean
   /** Upper bound on tool steps for this request (assistant maxToolCalls or SDK default). */
@@ -78,11 +80,20 @@ export function describeTaskConsumptionRisk(signals: TaskToolSignals): TaskRisk 
   // master switch ("every tool task asks first") can force confirmation for
   // a file-only task instead of auto-running `read_file`.
   if (signals.hasFileTools) reasons.push('file_tools')
+  // Image generation is a remote, billed call (the painting model) even when
+  // it is the only tool this request can invoke — a maxToolCalls=1 assistant
+  // with painting on must not read as a plain single-step message.
+  if (signals.hasImageGeneration) reasons.push('image_generation')
   if (signals.hasDelegation) reasons.push('subtask')
   if (signals.maxToolCalls > 1) reasons.push(`multi_step:${signals.maxToolCalls}`)
 
   if (reasons.length === 0) return { level: 'none', reasons }
-  const high = signals.hasWebSearch || signals.hasWebFetch || signals.hasMcpTools || signals.hasDelegation
+  const high =
+    signals.hasWebSearch ||
+    signals.hasWebFetch ||
+    signals.hasMcpTools ||
+    signals.hasDelegation ||
+    signals.hasImageGeneration
   return { level: high ? 'high' : 'low', reasons }
 }
 
@@ -143,6 +154,7 @@ export function buildTaskToolSignals(input: {
   mcpResourceServerCount?: number
   hasKnowledgeBase?: boolean
   hasFileTools?: boolean
+  hasImageGeneration?: boolean
   hasDelegation?: boolean
   maxToolCalls?: number
 }): TaskToolSignals {
@@ -156,6 +168,7 @@ export function buildTaskToolSignals(input: {
     mcpResourceServerCount,
     hasKnowledgeBase: input.hasKnowledgeBase ?? false,
     hasFileTools: input.hasFileTools ?? false,
+    hasImageGeneration: input.hasImageGeneration ?? false,
     hasDelegation: input.hasDelegation ?? false,
     maxToolCalls: Math.max(1, Math.floor(input.maxToolCalls ?? 1))
   }

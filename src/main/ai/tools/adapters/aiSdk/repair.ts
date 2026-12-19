@@ -34,6 +34,12 @@ export interface AiRepairContext<T extends AppProviderId = AppProviderId> {
   retryInvalidOutput?: boolean
   /** Reuse the request's usage middleware so repair is its own invocation. */
   getUsagePlugins?: () => AiPlugin[]
+  /**
+   * Reports each repair generation's total tokens to the owning stream's
+   * auxiliary budget counter. Repair usage is already persisted as its own
+   * invocation row; without this the in-loop token budget never charges it.
+   */
+  onAuxiliaryTokenUsage?: (totalTokens: number) => void
 }
 
 export function createAiRepair<T extends AppProviderId>(ctx: AiRepairContext<T>): ToolCallRepairFunction<ToolSet> {
@@ -148,6 +154,15 @@ export function createAiRepair<T extends AppProviderId>(ctx: AiRepairContext<T>)
           : undefined
       )
       repaired = generated.output
+      const usage = generated.usage as
+        | { totalTokens?: unknown; inputTokens?: unknown; outputTokens?: unknown }
+        | undefined
+      const totalTokens =
+        typeof usage?.totalTokens === 'number' && Number.isFinite(usage.totalTokens)
+          ? usage.totalTokens
+          : (typeof usage?.inputTokens === 'number' ? usage.inputTokens : 0) +
+            (typeof usage?.outputTokens === 'number' ? usage.outputTokens : 0)
+      if (totalTokens > 0) ctx.onAuxiliaryTokenUsage?.(totalTokens)
     } catch (err) {
       logger.warn('AI repair generateText failed', err as Error, {
         toolName: toolCall.toolName,

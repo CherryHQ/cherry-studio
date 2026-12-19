@@ -74,6 +74,32 @@ describe('createAiRepair', () => {
     expect(params.output).toBeDefined()
   })
 
+  it('reports the repair generation usage to the auxiliary budget counter', async () => {
+    const onAuxiliaryTokenUsage = vi.fn()
+    const trackedRepair = createAiRepair({
+      providerId: 'openai',
+      providerSettings: { apiKey: 'test' },
+      modelId: 'gpt-4o-mini',
+      onAuxiliaryTokenUsage
+    })
+    generateText.mockResolvedValue({
+      output: { query: 'hello world' },
+      usage: { inputTokens: 30, outputTokens: 12, totalTokens: 42 }
+    })
+
+    const repaired = await trackedRepair({
+      system: undefined,
+      messages: [],
+      toolCall: makeToolCall(KB_SEARCH_TOOL_NAME, { q: 'hello world' }),
+      tools: { [KB_SEARCH_TOOL_NAME]: { inputSchema: querySchema } },
+      inputSchema: async () => ({ type: 'object', properties: { query: { type: 'string' } } }) as never,
+      error: inputErr
+    })
+
+    expect(repaired).not.toBeNull()
+    expect(onAuxiliaryTokenUsage).toHaveBeenCalledWith(42)
+  })
+
   it('re-parses a double-encoded original call without asking the model', async () => {
     const doubleEncoded = JSON.stringify(JSON.stringify({ query: 'hello world' }))
     const repaired = await callRepair(makeToolCall(KB_SEARCH_TOOL_NAME, doubleEncoded))

@@ -87,6 +87,30 @@ describe('taskTokenControl', () => {
     expect(shouldRequireTaskConfirm(fileOnly, { confirmEnabled: false, autoMultiStepEnabled: false })).toBe(true)
   })
 
+  it('treats image generation as high risk even for a single-step task', () => {
+    const imageOnly = signals({ hasImageGeneration: true, maxToolCalls: 1 })
+    expect(describeTaskConsumptionRisk(imageOnly)).toEqual({ level: 'high', reasons: ['image_generation'] })
+    // Default-on confirm fires for the remote painting call...
+    expect(shouldRequireTaskConfirm(imageOnly, { confirmEnabled: true, autoMultiStepEnabled: true })).toBe(true)
+    // ...opt-outs suppress it while the master switch is on...
+    expect(
+      shouldRequireTaskConfirm(imageOnly, {
+        confirmEnabled: true,
+        autoMultiStepEnabled: true,
+        assistantConfirmEnabled: false
+      })
+    ).toBe(false)
+    // ...and the master switch (the reviewer's scenario: switch off,
+    // maxToolCalls=1, painting on) forces it regardless.
+    expect(
+      shouldRequireTaskConfirm(imageOnly, {
+        confirmEnabled: true,
+        autoMultiStepEnabled: false,
+        assistantConfirmEnabled: false
+      })
+    ).toBe(true)
+  })
+
   it('resolves budget with assistant precedence and 0 = unlimited', () => {
     expect(resolveTaskTokenBudget({})).toBeUndefined()
     expect(resolveTaskTokenBudget({ globalBudget: 0 })).toBeUndefined()

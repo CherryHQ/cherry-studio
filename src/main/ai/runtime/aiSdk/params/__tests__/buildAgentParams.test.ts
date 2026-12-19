@@ -48,6 +48,7 @@ import { registry } from '../../../../tools/adapters/aiSdk/registry'
 import type { ToolEntry } from '../../../../tools/adapters/aiSdk/types'
 import type { AppProviderSettingsMap } from '../../../../types'
 import type { AiChatRequest, CallOverrides } from '../../../../types/requests'
+import { resolveToolLoopTerminalError } from '../../loop/toolLoopTermination'
 import type { AgentOptions } from '../../loop/types'
 import { buildFallbackModels } from '../../retry/buildFallbackModels'
 import { createRetryableWrap } from '../../retry/createRetryableWrap'
@@ -2893,8 +2894,12 @@ describe('buildAgentParams web-tool routing', () => {
     preferenceGetMock.mockImplementation((key: string) => preferences.get(key) ?? null)
     registry.register(clientSearchEntry)
     registry.register(clientFetchEntry)
-    // Historical usage on the kept reply id must not consume the retry's budget.
+    // Historical usage on the kept reply id must not consume the retry's
+    // budget: `resetAssistantForRetry` stamped the pre-retry total (999,999)
+    // as the baseline, so the attempt seed is the trailing projection minus
+    // that baseline — zero here.
     getMessageUsageProjectionMock.mockReturnValue({ totalTokens: 999_999, inputTokens: 0, outputTokens: 0 })
+    getMessageTaskTokenBudgetBaselineMock.mockReturnValue(999_999)
 
     const result = await buildAgentParams({
       request: {
@@ -2910,7 +2915,39 @@ describe('buildAgentParams web-tool routing', () => {
     })
 
     expect(Array.isArray(result.options.stopWhen)).toBe(true)
-    expect(getMessageUsageProjectionMock).not.toHaveBeenCalled()
+    // Seed after baseline subtraction is zero, so the budget never trips.
+    expect(resolveToolLoopTerminalError({ steps: [], stopWhen: result.options.stopWhen })).toBeUndefined()
+  })
+
+  it('seeds a fresh submit with turn-start compaction usage recorded before the stream', async () => {
+    const preferences = taskBudgetPreferences()
+    preferenceGetMock.mockImplementation((key: string) => preferences.get(key) ?? null)
+    registry.register(clientSearchEntry)
+    registry.register(clientFetchEntry)
+    // The durable-compaction summarize call for this turn already billed
+    // 60k tokens against the fresh placeholder (50k cap) before the stream
+    // started. A fresh submit is not an approval continuation, so building
+    // params must not refuse — but the budget stop must already trip.
+    getMessageUsageProjectionMock.mockReturnValue({ totalTokens: 60_000, inputTokens: 50_000, outputTokens: 10_000 })
+    getMessageTaskTokenBudgetBaselineMock.mockReturnValue(0)
+
+    const result = await buildAgentParams({
+      request: {
+        conversation: CONVERSATION,
+        messageId: 'reply-1',
+        trigger: 'submit-message',
+        messages: [{ id: 'prompt-1', role: 'user', parts: [{ type: 'text', text: 'hello' }] }]
+      },
+      signal: undefined,
+      provider,
+      model,
+      assistant: taskBudgetAssistant()
+    })
+
+    expect(resolveToolLoopTerminalError({ steps: [], stopWhen: result.options.stopWhen })).toMatchObject({
+      name: 'ToolLoopTerminalError',
+      i18nKey: 'task_token_budget_reached'
+    })
   })
 
   it('detects approval continuations from the trigger or the last assistant approval part', () => {
@@ -3319,6 +3356,62 @@ describe('buildAgentParams web-tool routing', () => {
         { webSearch: 'none', webFetch: 'none' },
         [],
         true
+      )
+    ).toEqual({ required: false, masterSwitchForced: false })
+  })
+
+  it('requires confirm for an image-generation-only task', () => {
+    const noSignals = {
+      mcpToolIds: new Set<string>(),
+      mcpResourceServerIds: new Set<string>(),
+      hasAnyKnowledgeBase: false,
+      genUiEnabled: false
+    }
+    const preferences = new Map<string, unknown>([
+      ['chat.task.confirm_enabled', true],
+      ['chat.task.auto_multi_step_enabled', true]
+    ])
+    preferenceGetMock.mockImplementation((key: string) => preferences.get(key) ?? null)
+    const singleStepAssistant = makeAssistant({ settings: { maxToolCalls: 1, enableMaxToolCalls: true } })
+
+    // `generate_image` is the only executable tool (painting on, maxToolCalls=1):
+    // a remote billed call, so confirm fires by default and the master switch
+    // forces it even when the per-assistant opt-out is set.
+    expect(
+      resolveTaskConfirmRequired(
+        { conversation: CONVERSATION },
+        singleStepAssistant,
+        noSignals,
+        { webSearch: 'none', webFetch: 'none' },
+        [],
+        false,
+        true
+      )
+    ).toEqual({ required: true, masterSwitchForced: false })
+
+    preferences.set('chat.task.auto_multi_step_enabled', false)
+    expect(
+      resolveTaskConfirmRequired(
+        { conversation: CONVERSATION },
+        makeAssistant({ settings: { maxToolCalls: 1, enableMaxToolCalls: true, enableTaskConfirm: false } }),
+        noSignals,
+        { webSearch: 'none', webFetch: 'none' },
+        [],
+        false,
+        true
+      )
+    ).toEqual({ required: true, masterSwitchForced: true })
+
+    // Without `generate_image` there is nothing to confirm.
+    expect(
+      resolveTaskConfirmRequired(
+        { conversation: CONVERSATION },
+        singleStepAssistant,
+        noSignals,
+        { webSearch: 'none', webFetch: 'none' },
+        [],
+        false,
+        false
       )
     ).toEqual({ required: false, masterSwitchForced: false })
   })
