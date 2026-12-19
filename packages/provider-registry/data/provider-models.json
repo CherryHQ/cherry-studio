@@ -59332,7 +59332,42 @@
           "perMillionTokens": 2.2
         }
       },
-      "providerId": "voight"
+      "providerId": "voight",
+      "reasoningContracts": {
+        "openai-chat-completions": {
+          "support": {
+            "controls": [
+              {
+                "kind": "toggle"
+              }
+            ]
+          },
+          "wire": {
+            "auto": {
+              "operations": [
+                {
+                  "target": "thinking.type",
+                  "value": {
+                    "source": "literal",
+                    "value": "enabled"
+                  }
+                }
+              ]
+            },
+            "off": {
+              "operations": [
+                {
+                  "target": "thinking.type",
+                  "value": {
+                    "source": "literal",
+                    "value": "disabled"
+                  }
+                }
+              ]
+            }
+          }
+        }
+      }
     },
     {
       "apiModelId": "z-ai/glm-5.3-flash",
@@ -59363,7 +59398,33 @@
           "perMillionTokens": 0.4
         }
       },
-      "providerId": "voight"
+      "providerId": "voight",
+      "reasoningContracts": {
+        "openai-chat-completions": {
+          "support": {
+            "defaultEffort": "max"
+          },
+          "wire": {
+            "effort": {
+              "operations": [
+                {
+                  "target": "thinking.type",
+                  "value": {
+                    "source": "literal",
+                    "value": "enabled"
+                  }
+                },
+                {
+                  "target": "reasoningEffort",
+                  "value": {
+                    "source": "effort"
+                  }
+                }
+              ]
+            }
+          }
+        }
+      }
     },
     {
       "apiModelId": "z-ai/glm-5.4",
@@ -59394,7 +59455,33 @@
           "perMillionTokens": 4.4
         }
       },
-      "providerId": "voight"
+      "providerId": "voight",
+      "reasoningContracts": {
+        "openai-chat-completions": {
+          "support": {
+            "defaultEffort": "max"
+          },
+          "wire": {
+            "effort": {
+              "operations": [
+                {
+                  "target": "thinking.type",
+                  "value": {
+                    "source": "literal",
+                    "value": "enabled"
+                  }
+                },
+                {
+                  "target": "reasoningEffort",
+                  "value": {
+                    "source": "effort"
+                  }
+                }
+              ]
+            }
+          }
+        }
+      }
     },
     {
       "apiModelId": "openai/gpt-oss-20b",
@@ -60232,5 +60319,5 @@
       "providerId": "zhipu"
     }
   ],
-  "version": "4d5ee311a5121df2"
+  "version": "9719878bbab1c9cf"
 }

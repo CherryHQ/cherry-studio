@@ -103,8 +103,33 @@ describe('portable registry', () => {
       // Every prompt token is billed at the input price, so no creator cache rate may leak through.
       expect(override.pricing?.cacheRead).toEqual(override.pricing?.input)
       expect(override.pricing?.cacheWrite).toEqual(override.pricing?.input)
-      // Every override that names a catalog model must point at one that exists.
-      if (!override.name) expect(registry.findModel(override.modelId)).not.toBeNull()
+      // Every override that names a catalog model must point at one that exists and drop its non-text inputs.
+      if (!override.name) {
+        expect(registry.findModel(override.modelId)).not.toBeNull()
+        expect(override.capabilities?.remove).toEqual([
+          'image-recognition',
+          'audio-recognition',
+          'video-recognition',
+          'file-input'
+        ])
+      }
+    }
+
+    // GLM-4.7 only toggles thinking; Off must reach Z.ai as thinking.type = disabled, not reasoning_effort.
+    expect(registry.findOverride('voight', 'glm-4-7')?.reasoningContracts?.['openai-chat-completions']).toEqual({
+      support: { controls: [{ kind: 'toggle' }] },
+      wire: {
+        off: { operations: [{ target: 'thinking.type', value: { source: 'literal', value: 'disabled' } }] },
+        auto: { operations: [{ target: 'thinking.type', value: { source: 'literal', value: 'enabled' } }] }
+      }
+    })
+    for (const glm5 of ['glm-5-4', 'glm-5-3-flash']) {
+      expect(registry.findOverride('voight', glm5)?.reasoningContracts?.['openai-chat-completions']).toMatchObject({
+        support: { defaultEffort: 'max' },
+        wire: {
+          effort: { operations: expect.arrayContaining([expect.objectContaining({ target: 'reasoningEffort' })]) }
+        }
+      })
     }
 
     expect(registry.findOverride('voight', 'gemini-4-carbon')).toMatchObject({
