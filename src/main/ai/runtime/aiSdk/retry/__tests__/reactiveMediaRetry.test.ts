@@ -1,5 +1,5 @@
 import type { LanguageModelV3, LanguageModelV3CallOptions } from '@ai-sdk/provider'
-import { APICallError, generateText } from 'ai'
+import { APICallError, generateText, type ModelMessage } from 'ai'
 import { describe, expect, it, vi } from 'vitest'
 
 import { createRetryableWrap } from '../createRetryableWrap'
@@ -91,6 +91,125 @@ describe('reactiveMediaRetry', () => {
     })
     // Current-turn image preserved intact
     expect(retriedPrompt[4].content[0]).toMatchObject({ type: 'file', filename: 'curr.png' })
+  })
+
+  it.each([
+    {
+      sizes: [2, 3, 4, 15],
+      expected: [
+        [2, 3, 4, 15],
+        [2, 3, 4]
+      ]
+    },
+    {
+      sizes: [2, 11, 10],
+      expected: [
+        [2, 11, 10],
+        [2, 10]
+      ]
+    },
+    { sizes: [12, 2, 15], expected: [[12, 2, 15], [12, 2], [2]] },
+    { sizes: [12, 13, 15], expected: [[12, 13, 15], [12, 13], [12]] }
+  ])('removes only oversized native tool images within the retry cap for $sizes', async ({ sizes, expected }) => {
+    const sent: number[][] = []
+    const model = makeFakeModel(async ({ prompt }) => {
+      const bytes: number[] = []
+      for (const message of prompt) {
+        if (message.role !== 'tool') continue
+        for (const part of message.content) {
+          if (part.type !== 'tool-result' || part.output.type !== 'content') continue
+          for (const item of part.output.value) {
+            if (item.type === 'image-data') bytes.push(Buffer.byteLength(item.data, 'base64'))
+          }
+        }
+      }
+      sent.push(bytes)
+      if (bytes.some((size) => size > 10)) {
+        throw new APICallError({
+          statusCode: 400,
+          message: 'Image exceeds 10 bytes',
+          url: 'https://provider.invalid',
+          requestBodyValues: {}
+        })
+      }
+      return okResult()
+    })
+    const messages: ModelMessage[] = [{ role: 'user', content: 'Inspect screenshots' }]
+    for (const size of sizes) {
+      const toolCallId = String(size)
+      messages.push(
+        { role: 'assistant', content: [{ type: 'tool-call', toolCallId, toolName: 'read', input: {} }] },
+        {
+          role: 'tool',
+          content: [
+            {
+              type: 'tool-result',
+              toolCallId,
+              toolName: 'read',
+              output: {
+                type: 'content',
+                value: [{ type: 'image-data', mediaType: 'image/png', data: Buffer.alloc(size).toString('base64') }]
+              }
+            }
+          ]
+        }
+      )
+    }
+    const wrap = createRetryableWrap({ fallbacks: [], retryPolicy: policy(), requestRepairRetries: 3 })!
+    const result = generateText({ model: wrap(model), messages, maxRetries: 0 })
+    if (sizes.every((size) => size > 10)) await expect(result).rejects.toThrow()
+    else expect((await result).text).toBe('ok')
+    expect(sent).toEqual(expected)
+  })
+
+  it('compares binary and base64 image bytes without dropping a larger PDF or a valid tool image', async () => {
+    const prompts: LanguageModelV3CallOptions['prompt'][] = []
+    const model = makeFakeModel(async ({ prompt }) => {
+      prompts.push(prompt)
+      if (prompts.length === 1) {
+        throw new APICallError({
+          statusCode: 400,
+          message: 'Image exceeds 160 KiB',
+          url: 'https://provider.invalid',
+          requestBodyValues: {}
+        })
+      }
+      return okResult()
+    })
+    const wrap = createRetryableWrap({ fallbacks: [], retryPolicy: policy(), requestRepairRetries: 2 })!
+    await generateText({
+      model: wrap(model),
+      maxRetries: 0,
+      messages: [
+        {
+          role: 'user',
+          content: [
+            { type: 'file', mediaType: 'application/pdf', data: Buffer.alloc(200000) },
+            { type: 'file', mediaType: 'image/png', data: Buffer.alloc(163841) }
+          ]
+        },
+        { role: 'assistant', content: [{ type: 'tool-call', toolCallId: 'read', toolName: 'read', input: {} }] },
+        {
+          role: 'tool',
+          content: [
+            {
+              type: 'tool-result',
+              toolCallId: 'read',
+              toolName: 'read',
+              output: {
+                type: 'content',
+                value: [{ type: 'image-data', mediaType: 'image/png', data: Buffer.alloc(163840).toString('base64') }]
+              }
+            }
+          ]
+        }
+      ]
+    })
+    expect(prompts[1][0].content).toMatchObject([
+      { type: 'file', mediaType: 'application/pdf' },
+      { type: 'text', text: expect.stringContaining('exceeds provider image size limit') }
+    ])
+    expect(prompts[1][2]).toEqual(prompts[0][2])
   })
 
   it('tightens image count on 400 image-count rejection and recovers', async () => {
@@ -304,7 +423,9 @@ describe('reactiveMediaRetry', () => {
   it('halves historical tool media after an initial user message in multi-step tool loops while keeping current-step tool media intact', async () => {
     for (const failure of [
       { statusCode: 413, message: 'Request Entity Too Large' },
-      { statusCode: 400, message: '400: Too many images (at most 2 images allowed)' }
+      { statusCode: 400, message: '400: Too many images (at most 2 images allowed)' },
+      { statusCode: 400, message: 'Total image size is too large' },
+      { statusCode: 400, message: 'Combined image size exceeds 5 MB' }
     ]) {
       const prompts: LanguageModelV3CallOptions['prompt'][] = []
       let attempt = 0
