@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write .agents/notes/proposed/feature/2026-12-10-state-completion-colors.md
+2026-12-10-state-completion-colors.md: b0b37e436a3e1a10b8178a32a2365e06392128c8
+2026-12-10-state-completion-colors.zh.md: 03a4dd540364c4ec10bb23808a41a760a3319e67
