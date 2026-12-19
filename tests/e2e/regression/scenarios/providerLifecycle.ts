@@ -161,8 +161,9 @@ export async function providerLifecycle(app: RegressionApp, page: Page, testInfo
     const provider = await readProvider(providerId)
     expect(provider, 'The new provider must be persisted before setup').not.toBeNull()
 
-    // Step 3: the setup dialog lists the loopback models; the selected model is verified by a real probe.
-    const setup = page.getByRole('dialog').filter({ hasText: 'Choose models' })
+    // Step 3: the setup dialog's name is "<provider> · <step title>" and the title changes from
+    // "Choose models" to "Verify and enable" once the models are added, so key on the provider name only.
+    const setup = page.getByRole('dialog', { name: providerName })
     await expect(setup).toBeVisible()
     // The checkbox is named after the prettified display name ("Mock Chat"), so key the row on the
     // screen-reader raw id the product keeps next to it instead of the display name.
