@@ -2916,6 +2916,8 @@
   "library.config.dialogs.edit.count.linked": "Połączono {{on}} / {{total}}",
   "library.config.dialogs.edit.count.none": "Nie dodano",
   "library.config.dialogs.edit.knowledge_tab": "Wiedza",
+  "library.config.dialogs.edit.max_tokens_adjusted": "Ten model wymaga co najmniej {{min}} tokenów wyjściowych. Żądania będą używać limitu {{min}}.",
+  "library.config.dialogs.edit.max_tokens_min": "Minimum: {{min}}",
   "library.config.dialogs.edit.page.channels": "Kanały",
   "library.config.dialogs.edit.page.context": "Niestandardowy kontekst",
   "library.config.dialogs.edit.page.mcp": "Serwery MCP",

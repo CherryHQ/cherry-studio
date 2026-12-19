@@ -12,6 +12,7 @@ import { assistantDataService } from '@data/services/AssistantService'
 import { loggerService } from '@logger'
 import { MIN_INPUT_ROOM_RATIO } from '@main/ai/constants'
 import { providerService } from '@main/data/services/ProviderService'
+import { clampMinOutputTokens } from '@shared/ai/outputTokenLimits'
 import type { Assistant } from '@shared/data/types/assistant'
 import { DEFAULT_ASSISTANT_SETTINGS } from '@shared/data/types/assistant'
 import { ENDPOINT_TYPE, type EndpointType, type Model } from '@shared/data/types/model'
@@ -51,14 +52,26 @@ export function resolveRequestedMaxOutputTokens(
   model: Model,
   endpointType: EndpointType | undefined
 ): number | undefined {
-  if (requestMaxOutputTokens !== undefined) return requestMaxOutputTokens
-  if (typeof customMaxOutputTokens === 'number') return customMaxOutputTokens
+  let resolved = requestMaxOutputTokens
+  if (resolved === undefined && typeof customMaxOutputTokens === 'number') resolved = customMaxOutputTokens
+  if (resolved === undefined) {
+    if (assistant?.settings.enableMaxTokens ?? DEFAULT_ASSISTANT_SETTINGS.enableMaxTokens) {
+      resolved = assistant?.settings.maxTokens ?? DEFAULT_ASSISTANT_SETTINGS.maxTokens
+    } else if (endpointType === ENDPOINT_TYPE.ANTHROPIC_MESSAGES) {
+      resolved = boundAnthropicDefaultMaxOutputTokens(model)
+    }
+  }
+  if (resolved === undefined) return undefined
 
-  const enableMaxTokens = assistant?.settings.enableMaxTokens ?? DEFAULT_ASSISTANT_SETTINGS.enableMaxTokens
-  if (enableMaxTokens) return assistant?.settings.maxTokens ?? DEFAULT_ASSISTANT_SETTINGS.maxTokens
-
-  if (endpointType !== ENDPOINT_TYPE.ANTHROPIC_MESSAGES) return undefined
-  return boundAnthropicDefaultMaxOutputTokens(model)
+  const limit = clampMinOutputTokens(resolved, model, endpointType)
+  if (limit > resolved)
+    logger.debug('Raised output token limit to route minimum', {
+      modelId: model.id,
+      endpointType,
+      requested: resolved,
+      limit
+    })
+  return limit
 }
 
 /**

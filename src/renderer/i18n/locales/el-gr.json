@@ -2878,6 +2878,8 @@
   "library.config.dialogs.edit.count.linked": "Συνδεδεμένα {{on}} / {{total}}",
   "library.config.dialogs.edit.count.none": "Δεν έχει προστεθεί",
   "library.config.dialogs.edit.knowledge_tab": "Γνώση",
+  "library.config.dialogs.edit.max_tokens_adjusted": "Αυτό το μοντέλο απαιτεί τουλάχιστον {{min}} διακριτικά εξόδου. Τα αιτήματα θα χρησιμοποιούν όριο {{min}}.",
+  "library.config.dialogs.edit.max_tokens_min": "Ελάχιστο {{min}}",
   "library.config.dialogs.edit.page.channels": "Κανάλια",
   "library.config.dialogs.edit.page.context": "Προσαρμοσμένο πλαίσιο",
   "library.config.dialogs.edit.page.mcp": "Διακομιστές MCP",

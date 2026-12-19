@@ -19,6 +19,7 @@ import {
   resolveLanguageModel,
   streamText
 } from '@cherrystudio/ai-core'
+import { createCherryIn } from '@cherrystudio/ai-sdk-provider'
 import { providerRegistryService } from '@data/services/ProviderRegistryService'
 import { materializeNativeFilePart } from '@main/ai/messages/fileProcessor'
 import { modelService } from '@main/data/services/ModelService'
@@ -1842,6 +1843,69 @@ describe('buildAgentParams standard model parameters', () => {
     })
     return { provider, model }
   }
+
+  it.each([
+    [1, 16],
+    [15, 16],
+    [24_000, 24_000],
+    [128_000, 128_000]
+  ])('sends a saved limit of %i through CherryIN Messages with the route minimum', async (maxTokens, expected) => {
+    const endpoint = ENDPOINT_TYPE.ANTHROPIC_MESSAGES
+    const apiModelId = 'openai/gpt-5.6-luna'
+    const fetch = vi.fn<typeof globalThis.fetch>().mockRejectedValue(new Error('request captured'))
+    resolveProviderAiSdkConfigMock.mockResolvedValue({
+      config: { providerId: 'cherryin', providerSettings: { fetch } },
+      credentialReceipt: { attribution: 'unknown' }
+    })
+    const { sdkConfig, options } = await buildAgentParams({
+      request: { conversation: CONVERSATION },
+      signal: undefined,
+      provider: makeProvider({ id: 'cherryin', defaultChatEndpoint: endpoint }),
+      model: makeModel({
+        id: createUniqueModelId('cherryin', apiModelId),
+        providerId: 'cherryin',
+        apiModelId,
+        endpointTypes: [endpoint],
+        customParameters: [{ name: 'max_tokens', type: 'number', value: maxTokens }]
+      }),
+      assistant: makeAssistant({ settings: { enableMaxTokens: true, maxTokens } })
+    })
+    const send = sdkConfig.providerSettings.fetch as typeof globalThis.fetch
+    const sdkModel = createCherryIn({ apiKey: 'test', endpointType: 'anthropic', fetch: send })(apiModelId)
+    await expect(
+      sdkModel.doGenerate({
+        prompt: [{ role: 'user', content: [{ type: 'text', text: 'Hello' }] }],
+        maxOutputTokens: options.maxOutputTokens
+      })
+    ).rejects.toThrow('request captured')
+    expect(String(fetch.mock.calls[0][0])).toContain('/v1/messages')
+    expect(JSON.parse(String(fetch.mock.calls[0][1]?.body)).max_tokens).toBe(expected)
+    expect(options.maxOutputTokens).toBe(expected)
+  })
+
+  it.each([
+    [ENDPOINT_TYPE.ANTHROPIC_MESSAGES, 'max_tokens', 1, 16],
+    [ENDPOINT_TYPE.OPENAI_RESPONSES, 'max_output_tokens', 15, 16],
+    [ENDPOINT_TYPE.OPENAI_RESPONSES, 'max_output_tokens', 24_000, 24_000],
+    [ENDPOINT_TYPE.ANTHROPIC_MESSAGES, 'max_tokens', 24_000, 24_000]
+  ] as const)('bounds raw %s parameter %s=%i when the SDK omits it', async (endpoint, name, value, expected) => {
+    const { provider, model } = makeSetup(endpoint)
+    const fetch = vi.fn<typeof globalThis.fetch>().mockResolvedValue(Response.json({}))
+    resolveProviderAiSdkConfigMock.mockResolvedValue({
+      config: { providerId: 'cherryin', providerSettings: { fetch } },
+      credentialReceipt: { attribution: 'unknown' }
+    })
+    const { sdkConfig } = await buildAgentParams({
+      request: { conversation: CONVERSATION },
+      signal: undefined,
+      provider,
+      model: { ...model, apiModelId: 'openai/future', customParameters: [{ name, type: 'number', value }] },
+      assistant: makeAssistant({ settings: { enableMaxTokens: false } })
+    })
+    const send = sdkConfig.providerSettings.fetch as typeof globalThis.fetch
+    await send('https://example.test/v1', { method: 'POST', body: '{}' })
+    expect(JSON.parse(String(fetch.mock.calls[0][1]?.body))[name]).toBe(expected)
+  })
 
   it('passes enabled assistant sampling settings directly to ToolLoopAgent options', async () => {
     const { provider, model } = makeSetup(ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS)

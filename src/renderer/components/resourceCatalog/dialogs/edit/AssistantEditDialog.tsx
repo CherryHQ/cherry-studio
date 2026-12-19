@@ -27,7 +27,9 @@ import { useCloseBeforeAction } from '@renderer/hooks/useCloseBeforeAction'
 import { useGroupMutations, useGroups } from '@renderer/hooks/useGroups'
 import { useKnowledgeBases } from '@renderer/hooks/useKnowledgeBase'
 import { useMcpServers } from '@renderer/hooks/useMcpServer'
+import { useDefaultModel, useModelById } from '@renderer/hooks/useModel'
 import { usePromptProcessor } from '@renderer/hooks/usePromptProcessor'
+import { useProviderById } from '@renderer/hooks/useProvider'
 import { toast } from '@renderer/services/toast'
 import { MCP_MODE_OPTIONS, RESOURCE_PROMPT_POLISH_SYSTEM_PROMPT } from '@renderer/utils/resourceCatalog'
 import {
@@ -35,6 +37,7 @@ import {
   diffAssistantSaveIntent,
   initialAssistantFormState
 } from '@renderer/utils/resourceCatalog'
+import { resolveMinOutputTokens, resolveModelEffectiveEndpointForUi } from '@shared/ai/outputTokenLimits'
 import { AGENT_PROMPT } from '@shared/ai/prompts'
 import { DEFAULT_ASSISTANT_SETTINGS, MAX_TOOL_CALLS, MIN_TOOL_CALLS } from '@shared/data/types/assistant'
 import {
@@ -598,6 +601,20 @@ function AssistantSettingsCards({
   const set = <K extends keyof AssistantEditFormValues>(key: K, value: AssistantEditFormValues[K]) =>
     form.setValue(key, value as never, { shouldDirty: true })
   const modelDefault = t('library.config.basic.default_value')
+  const { model } = useModelById(values.modelId)
+  const { defaultModel } = useDefaultModel({ enabled: !values.modelId })
+  const targetModel = values.modelId ? model : defaultModel
+  const { provider } = useProviderById(targetModel?.endpointTypes?.[0] ? undefined : targetModel?.providerId)
+  const routeMin =
+    targetModel && resolveMinOutputTokens(targetModel, resolveModelEffectiveEndpointForUi(targetModel, provider))
+  const minMaxTokens = routeMin ?? 1
+  let maxTokensHint = values.enableMaxTokens ? undefined : modelDefault
+  if (values.enableMaxTokens && minMaxTokens > 1) {
+    maxTokensHint =
+      values.maxTokens < minMaxTokens
+        ? t('library.config.dialogs.edit.max_tokens_adjusted', { min: minMaxTokens })
+        : t('library.config.dialogs.edit.max_tokens_min', { min: minMaxTokens })
+  }
   const labels = {
     knowledge: t('library.config.dialogs.edit.knowledge_tab'),
     mcp: t('library.config.agent.section.tools.tab.mcp'),
@@ -713,18 +730,16 @@ function AssistantSettingsCards({
             onCheckedChange={(checked) => set('enableTopP', checked)}
           />
         </SettingsRow>
-        <SettingsRow label={labels.maxTokens} hint={values.enableMaxTokens ? undefined : modelDefault}>
+        <SettingsRow label={labels.maxTokens} hint={maxTokensHint}>
           {values.enableMaxTokens ? (
             <InputNumber
-              min={1}
+              min={minMaxTokens}
               max={Number.MAX_SAFE_INTEGER}
               step={1}
               aria-label={t('library.config.dialogs.edit.value_label', { name: labels.maxTokens })}
               className="h-8 w-24 rounded-lg px-2.5"
               value={values.maxTokens}
-              onBlur={(value) =>
-                set('maxTokens', typeof value === 'number' && value > 0 ? value : UI_DEFAULT_MAX_TOKENS)
-              }
+              onBlur={(value) => set('maxTokens', value ?? UI_DEFAULT_MAX_TOKENS)}
             />
           ) : null}
           <Switch
