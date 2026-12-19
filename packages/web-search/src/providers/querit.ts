@@ -4,21 +4,15 @@ import { WEB_SEARCH_PROVIDER_CATALOG } from '../catalog'
 import { apiUrl, bearer, checkProviderError, invalidResponse, protocolError, requestJson } from '../protocols/http'
 import type { ProtocolContext, WebSearchProviderModule } from '../types'
 
-const QueritErrorCodeSchema = z.union([
-  z.number().finite(),
-  z
-    .string()
-    .trim()
-    .min(1)
-    .transform((value, ctx) => {
-      const parsed = Number(value)
-      if (!Number.isFinite(parsed)) {
-        ctx.addIssue({ code: 'custom', message: 'Invalid Querit error_code' })
-        return z.NEVER
-      }
-      return parsed
-    })
-])
+const QueritErrorCodeSchema = z
+  .union([
+    z.number(),
+    z
+      .string()
+      .regex(/^(?:0|-?[1-9]\d*)$/)
+      .transform(Number)
+  ])
+  .pipe(z.int())
 
 const QueritStatusSchema = z.object({ error_code: QueritErrorCodeSchema })
 

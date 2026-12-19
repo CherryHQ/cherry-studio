@@ -14,6 +14,7 @@
 
 import type { ImagePart, ModelMessage, ToolResultPart, UIMessage } from 'ai'
 
+import { mcpModelContent } from '@main/ai/mcp/toolResult'
 import {
   hasInlineToolMedia,
   inlineToolAudioSchema,
@@ -196,6 +197,24 @@ function toContentItemFromUnformattedBlock(rawItem: unknown): ToolResultContentI
   return { type: 'text', text: typeof rawItem === 'string' ? rawItem : JSON.stringify(rawItem) }
 }
 
+const IGNORED_UNFORMATTED_ENVELOPE_KEYS = new Set(['content', 'structuredContent', 'isError', '_meta', 'metadata'])
+
+function unformattedMediaContent(raw: unknown): ToolResultContentItem[] {
+  if (!isObjectRecord(raw) || !Array.isArray(raw.content)) {
+    return (Array.isArray(raw) ? raw : [raw]).map(toContentItemFromUnformattedBlock)
+  }
+
+  const content = mcpModelContent({
+    content: raw.content.map(toContentItemFromUnformattedBlock),
+    structuredContent: raw.structuredContent
+  })
+  // Non-standard tool results can carry business fields alongside the MCP envelope.
+  const extraFields = Object.entries(raw).filter(
+    ([key, value]) => !IGNORED_UNFORMATTED_ENVELOPE_KEYS.has(key) && value !== undefined
+  )
+  return extraFields.length ? mcpModelContent({ content, structuredContent: Object.fromEntries(extraFields) }) : content
+}
+
 /**
  * When a historical tool is absent from the current `tools` set, AI SDK emits `output: { type: 'json' }`
  * without running `toModelOutput`. Convert recognized inline media into `{ type: 'content' }` so
@@ -210,12 +229,7 @@ export function normalizeUnformattedToolMediaOutputs(messages: ModelMessage[]): 
       const rawValue = part.output.value
       if (!hasInlineToolMedia(rawValue)) return part
 
-      const rawItems = Array.isArray(rawValue)
-        ? rawValue
-        : isObjectRecord(rawValue) && Array.isArray(rawValue.content)
-          ? rawValue.content
-          : [rawValue]
-      const value = rawItems.map(toContentItemFromUnformattedBlock)
+      const value = unformattedMediaContent(rawValue)
       messageChanged = true
       if (value.every((item) => item.type === 'text')) {
         return { ...part, output: { type: 'text' as const, value: value.map((item) => item.text).join('\n') } }

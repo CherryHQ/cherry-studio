@@ -189,6 +189,18 @@ function tmpNameFor(target: string): string {
   return `${target}.tmp-${randomUUID()}`
 }
 
+/** The tmp file's mode: the caller's, else an existing target's (POSIX only), else the umask default. */
+async function tmpFileMode(target: string, mode: number | undefined): Promise<number | undefined> {
+  if (mode !== undefined || process.platform === 'win32') return mode
+  try {
+    return (await fsStat(target)).mode & 0o777
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException).code
+    if (code !== 'ENOENT') logger.warn('tmpFileMode: stat failed, using umask default', { target, code, err })
+    return undefined
+  }
+}
+
 /**
  * Whether an errno from a directory-fsync attempt should be silently
  * swallowed instead of warn-logged. Only codes that mean "this FS semantically
@@ -302,7 +314,12 @@ async function bestEffortUnlinkTmp(tmp: string): Promise<void> {
  *
  * `options.mode` applies to the tmp file at open(2), so secret-bearing content
  * is never on disk under a looser mode; the rename carries the mode to the
- * target, replacing whatever mode a pre-existing target had.
+ * target, replacing whatever mode a pre-existing target had. Without an
+ * explicit mode (POSIX), an existing target keeps its current mode across the
+ * rename (through the umask, so it can only narrow), so saving a file never
+ * widens the permissions its owner gave it; a new target gets the umask
+ * default. Only this buffer path inherits: the stream variants open with the
+ * umask default when `options.mode` is omitted.
  */
 /** Shared option shape of the atomic-write family; see `atomicWriteFile` for the mode contract. */
 type AtomicWriteModeOptions = { mode?: number }
@@ -472,7 +489,7 @@ export async function prepareAtomicWrite(
   options?: AtomicWriteModeOptions
 ): Promise<PreparedAtomicWrite> {
   const tmp = tmpNameFor(target)
-  const tmpHandle = await fsOpen(tmp, 'w', options?.mode)
+  const tmpHandle = await fsOpen(tmp, 'w', await tmpFileMode(target, options?.mode))
   const bytes = typeof data === 'string' ? Buffer.from(data) : data
   try {
     try {
