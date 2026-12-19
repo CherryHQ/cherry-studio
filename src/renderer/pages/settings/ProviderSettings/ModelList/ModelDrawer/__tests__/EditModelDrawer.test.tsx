@@ -609,11 +609,43 @@ describe('EditModelDrawer', () => {
       })
     })
     const savedPricing = updateModelMock.mock.lastCall?.[2].pricing
+    updateModelMock.mockClear()
+    await user.click(screen.getByLabelText('currency-¥'))
+    expect(updateModelMock).not.toHaveBeenCalled()
+    expect(screen.getByLabelText('models.price.currency')).toHaveTextContent('$')
     await user.click(screen.getByRole('button', { name: 'currency-token' }))
     expect(screen.getByLabelText(/models\.price\.min_input_tokens/)).toHaveValue('0')
     unmount()
     render(<EditModelDrawer providerId="openai" open onClose={vi.fn()} model={{ ...model, pricing: savedPricing }} />)
     expect(screen.getByLabelText('models.price.per_image')).toHaveValue('0.08')
+  })
+
+  it('blocks currency changes in both units until a negative image price is corrected', async () => {
+    const user = userEvent.setup()
+    const model = makeTieredPricingModel()
+    render(<EditModelDrawer providerId="openai" open onClose={vi.fn()} model={model} />)
+    const imagePrice = () => screen.getByLabelText('models.price.per_image')
+    await user.clear(imagePrice())
+    await user.type(imagePrice(), '-1')
+    const currency = screen.getByLabelText('models.price.currency')
+    await user.click(screen.getByLabelText('currency-¥'))
+    expect.soft(updateModelMock).not.toHaveBeenCalled()
+    expect.soft(currency).toHaveAccessibleDescription('models.price.currency_save_blocked')
+
+    await user.click(screen.getByLabelText('currency-token'))
+    await user.click(screen.getByLabelText('currency-¥'))
+    expect.soft(updateModelMock).not.toHaveBeenCalled()
+    expect.soft(currency).toHaveTextContent('$')
+    expect.soft(currency).toHaveAccessibleDescription('models.price.currency_save_blocked')
+
+    await user.click(screen.getByLabelText('currency-image'))
+    await user.clear(imagePrice())
+    await user.type(imagePrice(), '0.08')
+    await user.tab()
+    expect(updateModelMock.mock.lastCall?.[2].pricing).toEqual({
+      ...model.pricing,
+      perImage: { price: 0.08, unit: 'image' }
+    })
   })
 
   it('rejects negative image prices and distinguishes free images from an unset rate', async () => {
@@ -1071,6 +1103,45 @@ describe('EditModelDrawer', () => {
         }
       ]
     })
+  })
+
+  it('blocks currency changes from Image while a Token tier is invalid and reopens the corrected price in USD', async () => {
+    const user = userEvent.setup()
+    const model = { ...makePricingModel(), pricing: undefined }
+    const { unmount } = render(<EditModelDrawer providerId="openai" open onClose={vi.fn()} model={model} />)
+    const input = screen.getByLabelText('models.price.input')
+    await user.type(input, '1.25')
+    await user.tab()
+    expect(updateModelMock.mock.lastCall?.[2].pricing.input).toEqual({ perMillionTokens: 1.25, currency: CURRENCY.USD })
+    updateModelMock.mockClear()
+
+    await user.click(screen.getByRole('button', { name: 'models.price.add_tier' }))
+    await user.type(screen.getByLabelText('models.price.min_input_tokens, tier 2'), '0')
+    await user.clear(input)
+    await user.type(input, '3.50')
+    await user.click(screen.getByLabelText('currency-¥'))
+    const currency = screen.getByLabelText('models.price.currency')
+    expect(currency).toHaveAccessibleDescription('models.price.currency_save_blocked')
+    expect(updateModelMock).not.toHaveBeenCalled()
+
+    await user.click(screen.getByLabelText('currency-image'))
+    await user.click(screen.getByLabelText('currency-¥'))
+    expect.soft(updateModelMock).not.toHaveBeenCalled()
+    expect.soft(currency).toHaveTextContent('$')
+    expect.soft(currency).toHaveAccessibleDescription('models.price.currency_save_blocked')
+
+    await user.click(screen.getByLabelText('currency-token'))
+    await user.click(screen.getByRole('button', { name: 'Remove pricing tier 2' }))
+    const savedPricing = updateModelMock.mock.lastCall?.[2].pricing
+    expect.soft(savedPricing.input).toEqual({ perMillionTokens: 3.5, currency: CURRENCY.USD })
+    expect(savedPricing).not.toHaveProperty('inputTokenTiers')
+    unmount()
+    render(<EditModelDrawer providerId="openai" open onClose={vi.fn()} model={{ ...model, pricing: savedPricing }} />)
+    expect.soft(screen.getByLabelText('models.price.currency')).toHaveTextContent('$')
+    expect(screen.getByLabelText('models.price.input')).toHaveValue('3.5')
+
+    await user.click(screen.getByLabelText('currency-¥'))
+    expect(updateModelMock.mock.lastCall?.[2].pricing.input).toEqual({ perMillionTokens: 3.5, currency: CURRENCY.CNY })
   })
 
   it('keeps the saved currency until an invalid new tier is corrected and the currency is selected again', async () => {
