@@ -45,8 +45,17 @@ function getTotalDurationMs(stats: MessageStats): number | undefined {
   return Math.max(0, completedAt - startedAt)
 }
 
+function getEndToEndOutputTokens(stats: MessageStats): number | undefined {
+  const { outputTokens } = getMessageTokenUsage(stats)
+  const prior = stats.priorAttemptOutputTokens
+  if (!stats.runtimeTiming || prior === undefined) return outputTokens
+  if (outputTokens === undefined || !Number.isFinite(prior) || prior < 0) return undefined
+  const attemptOutputTokens = outputTokens - prior
+  return attemptOutputTokens > 0 ? attemptOutputTokens : undefined
+}
+
 export function getMessageEndToEndTokensPerSecond(stats: MessageStats): number | undefined {
-  return computeRatePerSecond(getMessageTokenUsage(stats).outputTokens, getTotalDurationMs(stats))
+  return computeRatePerSecond(getEndToEndOutputTokens(stats), getTotalDurationMs(stats))
 }
 
 function intervalFromRuntimeSpan(span: MessageRuntimeSpan, rangeEnd: number): MessagePerformanceInterval | undefined {
@@ -143,7 +152,7 @@ function buildRuntimeViewModel(
   const timeFirstTokenMs = firstTokenRecord?.timeFirstTokenMs ?? undefined
   const modelTokensPerSecond = computeRatePerSecond(measuredOutputTokens, generationDuration)
   const totalDurationMs = getTotalDurationMs(stats)
-  const endToEndTokensPerSecond = computeRatePerSecond(getMessageTokenUsage(stats).outputTokens, totalDurationMs)
+  const endToEndTokensPerSecond = getMessageEndToEndTokensPerSecond(stats)
   const measuredIntervals = [...modelIntervals, ...runtimeIntervals]
 
   return {

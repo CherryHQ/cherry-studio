@@ -347,7 +347,33 @@ describe('MessageTokens', () => {
     expect(screen.getByTestId('message-secondary-metrics')).toHaveTextContent('End-to-end throughput31.8 Tokens/s')
   })
 
+  it('shows retry throughput alongside cumulative output and generation speed', () => {
+    renderWithProvider(
+      createMessage('assistant', {
+        inputTokens: 100,
+        outputTokens: 120,
+        priorAttemptOutputTokens: 100,
+        providerPerformance: { measuredOutputTokens: 120, generationDurationMs: 500 },
+        runtimeTiming: { startedAt: 10000, completedAt: 12000, spans: [] }
+      })
+    )
+    expect.soft(screen.getByRole('button')).toHaveAccessibleName('220 Tokens · 10 Tokens/s')
+    openDetails()
+    expect(screen.getByTestId('message-metric-output')).toHaveTextContent('120 Tokens')
+    expect(screen.getByTestId('message-metric-speed')).toHaveTextContent('240 Tokens/s')
+    expect(screen.getByTestId('message-secondary-metrics')).toHaveTextContent('End-to-end throughput10 Tokens/s')
+  })
+
   it.each<[string, NonNullable<MessageListItem['stats']>, string]>([
+    [
+      'no measured retry output',
+      {
+        outputTokens: 100,
+        priorAttemptOutputTokens: 100,
+        runtimeTiming: { startedAt: 10000, completedAt: 12000, spans: [] }
+      },
+      '200 Tokens'
+    ],
     ['missing completion', { outputTokens: 20, runtimeTiming: { startedAt: 1000, spans: [] } }, '120 Tokens'],
     ['provider timing only', { outputTokens: 20 }, '120 Tokens'],
     ['zero output', { outputTokens: 0, runtimeTiming: { startedAt: 1000, completedAt: 2000, spans: [] } }, '100 Tokens']

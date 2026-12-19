@@ -100,6 +100,28 @@ describe('message performance view model', () => {
     expect(view.intervals.some((interval) => interval.id.endsWith('2'))).toBe(false)
   })
 
+  it.each([
+    [undefined, 60],
+    [100, 10],
+    [120, undefined],
+    [121, undefined],
+    [-1, undefined],
+    [Infinity, undefined],
+    [NaN, undefined]
+  ])('uses only measured output since the retry baseline %s', (priorAttemptOutputTokens, expected) => {
+    const stats = {
+      outputTokens: 120,
+      priorAttemptOutputTokens,
+      runtimeTiming: { startedAt: 10000, completedAt: 12000, spans: [] }
+    }
+    const records = [
+      record({ id: 'first', createdAt: new Date(11000).toISOString(), outputTokens: 100 }),
+      record({ id: 'second', createdAt: new Date(12000).toISOString(), outputTokens: 20 })
+    ]
+    expect(getMessageEndToEndTokensPerSecond(stats)).toBe(expected)
+    expect(buildMessagePerformanceViewModel(stats, records).endToEndTokensPerSecond).toBe(expected)
+  })
+
   it.each([5709, 709])('includes %i ms of TTFT only in end-to-end throughput', (timeFirstTokenMs) => {
     const timeCompletionMs = timeFirstTokenMs + 291
     const completedAt = 1000 + timeCompletionMs
