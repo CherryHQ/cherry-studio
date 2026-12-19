@@ -4,7 +4,7 @@ import { MockCherrystudioUI } from '@test-mocks/renderer/CherrystudioUI'
 import '@testing-library/jest-dom/vitest'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import type { ReactNode } from 'react'
+import { Activity, type ReactNode } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { appLaunchpadPageSlot, defineUiPlugin } from '@cherrystudio/plugin-sdk/ui'
@@ -276,13 +276,13 @@ describe('LaunchpadPage', () => {
         mocks.useRealSortable = false
       })
 
-      async function tabToGateway() {
+      async function tabToGateway(content = <LaunchpadPage />) {
         const user = userEvent.setup()
-        render(<LaunchpadPage />)
+        const { rerender } = render(content)
         const button = screen.getByText(gateway).closest('button')!
         await waitFor(() => expect(button.closest('[aria-roledescription="draggable"]')).not.toBeNull())
         await user.tab()
-        return { user, button }
+        return { user, button, rerender }
       }
 
       it.each([103, 95])(
@@ -302,6 +302,70 @@ describe('LaunchpadPage', () => {
           }
         }
       )
+
+      it('opens the gateway after resize ends a keyboard drag and click suppression expires', async () => {
+        const { user, button } = await tabToGateway()
+        await user.keyboard('[Space]')
+        await waitFor(() => expect(button).toHaveAttribute('aria-grabbed', 'true'))
+        fireEvent(window, new Event('resize'))
+        await waitFor(() => expect(button).toHaveAttribute('aria-grabbed', 'false'))
+
+        vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 650)
+        button.focus()
+        await user.keyboard('{Enter}')
+        expect(mocks.navigate).toHaveBeenCalledWith({ to: '/app/api-gateway' })
+      })
+
+      it('releases keyboard input and restores the tile when switching tabs during a grab', async () => {
+        const onClick = vi.fn()
+        const onEscape = vi.fn()
+        const tabs = (visible: boolean) => (
+          <>
+            <Activity mode={visible ? 'visible' : 'hidden'}>
+              <LaunchpadPage />
+            </Activity>
+            <button
+              type="button"
+              onClick={onClick}
+              onKeyDown={(event) => {
+                if (event.key === 'Escape' && !event.defaultPrevented) onEscape()
+              }}>
+              Other tab
+            </button>
+          </>
+        )
+        const { user, button, rerender } = await tabToGateway(tabs(true))
+        await user.keyboard('[Space]')
+        await waitFor(() => expect(button).toHaveAttribute('aria-grabbed', 'true'))
+        rerender(tabs(false))
+        screen.getByRole('button', { name: 'Other tab' }).focus()
+        await user.keyboard('{Escape}{Enter}')
+        expect(onEscape).toHaveBeenCalledOnce()
+        expect(onClick).toHaveBeenCalledOnce()
+
+        rerender(tabs(true))
+        vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 650)
+        await user.click(button)
+        expect.soft(mocks.navigate).toHaveBeenCalledWith({ to: '/app/api-gateway' })
+        await user.keyboard('{Enter}')
+        expect(mocks.navigate).toHaveBeenCalledTimes(2)
+        expect(mocks.navigate).toHaveBeenLastCalledWith({ to: '/app/api-gateway' })
+      })
+
+      it('keeps the gateway grabbed when Enter is pressed after 650 ms', async () => {
+        const { user, button } = await tabToGateway()
+        await user.keyboard('[Space]')
+        await waitFor(() => expect(button).toHaveAttribute('aria-grabbed', 'true'))
+
+        vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 650)
+        await user.keyboard('{Enter}')
+        expect.soft(mocks.navigate).not.toHaveBeenCalled()
+        expect(button).toHaveAttribute('aria-grabbed', 'true')
+
+        await user.keyboard('[Space]')
+        await waitFor(() => expect(button).toHaveAttribute('aria-grabbed', 'false'))
+        expect(mocks.navigate).not.toHaveBeenCalled()
+      })
 
       it('opens the gateway with Enter on the first focus stop', async () => {
         const { user } = await tabToGateway()
