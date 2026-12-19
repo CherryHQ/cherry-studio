@@ -6,6 +6,7 @@ import * as z from 'zod'
 import { useMutation } from '@data/hooks/useDataApi'
 import { loggerService } from '@logger'
 import { useProviderActions, useProviders } from '@renderer/hooks/useProvider'
+import { clearEmptyProviderCatalog } from '@renderer/hooks/useProviderEmptyCatalog'
 import { toast } from '@renderer/services/toast'
 import { ProviderTypeSchema } from '@renderer/types/provider'
 import { validateApiHost } from '@renderer/utils/api'
@@ -111,6 +112,7 @@ export function useProviderDeepLinkImport(
             params: { providerId },
             body: { key: updatedProvider.apiKey.trim() }
           })
+          clearEmptyProviderCatalog(providerId)
         }
 
         onSelectProvider(providerId)

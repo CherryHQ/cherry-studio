@@ -11,6 +11,13 @@ import {
   useProviderPreset,
   useProviders
 } from '../useProvider'
+import {
+  beginProviderCatalogSync,
+  clearEmptyProviderCatalog,
+  getProviderCatalogConfigSignature,
+  markEmptyProviderCatalog,
+  useHasEmptySyncedCatalog
+} from '../useProviderEmptyCatalog'
 
 // ─── Mock data ────────────────────────────────────────────────────────
 const mockProvider1: any = {
@@ -196,6 +203,62 @@ describe('useProvider', () => {
 describe('useProviderMutations', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+  })
+
+  describe('empty catalog after credential changes', () => {
+    const provider = { authType: 'api-key', apiKeys: [{ id: 'key-1', isEnabled: true }] } as const
+    const signature = getProviderCatalogConfigSignature(provider)
+    const trigger = vi.fn()
+
+    beforeEach(() => {
+      clearEmptyProviderCatalog('openai')
+      markEmptyProviderCatalog('openai', signature)
+      trigger.mockResolvedValue(undefined)
+      mockUseMutation.mockImplementation(() => ({ trigger, isLoading: false, error: undefined }))
+    })
+
+    function renderCredentials() {
+      return renderHook(() => ({
+        mutations: useProviderMutations('openai'),
+        empty: useHasEmptySyncedCatalog('openai', provider)
+      }))
+    }
+
+    it('invalidates pending syncs when replacing a key under the same ID', async () => {
+      const { result } = renderCredentials()
+      expect(result.current.empty).toBe(true)
+      const token = beginProviderCatalogSync('openai')
+      await act(async () => {
+        await result.current.mutations.updateApiKeys([{ ...provider.apiKeys[0], key: 'sk-replaced' }])
+      })
+      expect(result.current.empty).toBe(false)
+      act(() => markEmptyProviderCatalog('openai', signature, token))
+      expect(result.current.empty).toBe(false)
+    })
+
+    type Mutations = ReturnType<typeof useProviderMutations>
+    it.each([
+      ['updateApiKey', (actions: Mutations) => actions.updateApiKey('key-1', { isEnabled: false })],
+      ['addApiKey', (actions: Mutations) => actions.addApiKey('sk-new')],
+      ['deleteApiKey', (actions: Mutations) => actions.deleteApiKey('key-1')],
+      ['updateAuthConfig', (actions: Mutations) => actions.updateAuthConfig({ type: 'api-key', headerName: 'X-Key' })]
+    ] as const)('clears the marker after %s succeeds', async (_, mutate) => {
+      const { result } = renderCredentials()
+      expect(result.current.empty).toBe(true)
+      await act(async () => {
+        await mutate(result.current.mutations)
+      })
+      expect(result.current.empty).toBe(false)
+    })
+
+    it('preserves the marker when a credential mutation rejects', async () => {
+      trigger.mockRejectedValueOnce(new Error('save failed'))
+      const { result } = renderCredentials()
+      await act(async () => {
+        await expect(result.current.mutations.deleteApiKey('key-1')).rejects.toThrow('save failed')
+      })
+      expect(result.current.empty).toBe(true)
+    })
   })
 
   it('should enable a provider through the generic PATCH mutation', async () => {
