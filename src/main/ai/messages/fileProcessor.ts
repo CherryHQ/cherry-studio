@@ -22,17 +22,59 @@ import mime from 'mime'
 import { application } from '@application'
 import { loggerService } from '@logger'
 import { read as fsRead } from '@main/utils/file'
+import { clampImageToByteBudget, ImageByteBudgetExceededError, reencodeImageSameDimensions } from '@main/utils/image'
 import type { FileUIPart } from '@shared/data/types/message'
 import { readCherryMeta } from '@shared/data/types/uiParts'
 import { AbsoluteFilePathSchema } from '@shared/types/file'
 
 const logger = loggerService.withContext('ai:fileProcessor')
+/** Single-image raw-byte cap observed at an OpenAI-compatible endpoint
+ *  (`Image at index N exceeds the single image size limit of 10485760 bytes`).
+ *  Not a universal provider ceiling: Anthropic/Bedrock base64-encoded limits
+ *  are lower, so those transports can still reject a near-cap image.
+ *  ponytail: one constant for all providers; make it a `Model` field if one ever needs more. */
+export const MODEL_IMAGE_MAX_BYTES = 10_485_760
 // Ark documents edges >14 px; 15 also satisfies an inclusive 14 px floor.
 // This is an attachment compatibility target, not a universal provider minimum.
 const MIN_ATTACHMENT_IMAGE_EDGE = 15
 const MAX_IMAGE_VALIDATIONS = 512
-/** Lightweight validation/padding decisions by data URL digest: `null` rejects, otherwise carries padded URL/mediaType. */
-const imageValidations = new Map<string, { url?: string; mediaType?: string } | null>()
+/** Total base64 payload retained: one 10 MiB result occupies ~13.3 MiB of base64. */
+const MAX_IMAGE_VALIDATION_BYTES = 33_554_432
+/** Larger payloads are recomputed per turn instead of retained process-wide. */
+const MAX_CACHED_IMAGE_URL_BYTES = 16_777_216
+/**
+ * Decisions by data URL digest: `null` rejects, `url` replaces the image with
+ * its padded form (with its mediaType), `tooLarge` rebuilds a byte-cap
+ * rejection (sizes only, so the filename is re-supplied by each caller)
+ * without re-decoding.
+ */
+type ImageValidation = {
+  url?: string
+  mediaType?: string
+  tooLarge?: { originalBytes: number; maxBytes: number }
+} | null
+const imageValidations = new Map<string, ImageValidation>()
+let imageValidationBytes = 0
+
+// The validation cache retains resized base64 URLs, so entries are evicted by
+// total retained bytes as well as count, and oversized payloads skip caching.
+function storeImageValidation(key: string, value: ImageValidation): void {
+  const previous = imageValidations.get(key)
+  if (previous !== undefined) {
+    imageValidationBytes -= previous?.url?.length ?? 0
+    imageValidations.delete(key)
+  }
+  if ((value?.url?.length ?? 0) > MAX_CACHED_IMAGE_URL_BYTES) return
+  imageValidations.set(key, value)
+  imageValidationBytes += value?.url?.length ?? 0
+  while (imageValidations.size > MAX_IMAGE_VALIDATIONS || imageValidationBytes > MAX_IMAGE_VALIDATION_BYTES) {
+    const oldest = imageValidations.keys().next().value
+    if (oldest === undefined) break
+    const evicted = imageValidations.get(oldest)
+    imageValidationBytes -= evicted?.url?.length ?? 0
+    imageValidations.delete(oldest)
+  }
+}
 const MAX_ATTACHMENT_IMAGE_PIXELS = 100_000_000
 const MAX_COMPRESSED_IMAGE_EDGE = 2000
 const MAX_LONG_SCREENSHOT_EDGE = 4096
@@ -134,6 +176,23 @@ export class CompressedImageCache {
 
 const compressedImages = new CompressedImageCache()
 
+/** Thrown when an attachment still exceeds the per-image byte cap after downscaling. */
+export class AttachmentImageTooLargeError extends Error {
+  readonly filename?: string
+  readonly originalBytes: number
+  readonly maxBytes: number
+  constructor(filename: string | undefined, originalBytes: number, maxBytes: number = MODEL_IMAGE_MAX_BYTES) {
+    super(
+      `Image attachment "${filename ?? 'file'}" is ${(originalBytes / 1024 / 1024).toFixed(1)} MiB, ` +
+        `exceeding the ${(maxBytes / 1024 / 1024).toFixed(0)} MiB per-image limit`
+    )
+    this.name = 'AttachmentImageTooLargeError'
+    this.filename = filename
+    this.originalBytes = originalBytes
+    this.maxBytes = maxBytes
+  }
+}
+
 // `type/subtype`, per RFC 6838; `*` in the subtype allows the `image/*`
 // placeholder the ai-sdk gateway converters emit for remote images with no
 // discoverable mime. Anything else (a bare extension like `.png`, a token
@@ -221,6 +280,12 @@ function hasJpegMultiPictureFormat(bytes: Buffer): boolean {
  * returning the rewritten part (or `null` if the bytes are unreadable, so the
  * caller can degrade to a note).
  *
+ * Images over the per-image byte cap are downscaled until they fit; when
+ * downscaling cannot fit the byte cap it throws
+ * {@link AttachmentImageTooLargeError} so callers can name the file and the
+ * limit instead of sending a provider-rejected turn. Edge sizing stays with
+ * the downstream provider-specific layers.
+ *
  * Today the only strategy is **inline base64 `data:` URL**. The boundary is
  * named for what it will become: when provider File-API upload lands (Gemini
  * File / OpenAI Files — see the module header), small files keep inlining while
@@ -242,6 +307,9 @@ export async function materializeNativeFilePart(part: FileUIPart): Promise<FileU
   if (known !== undefined) {
     imageValidations.delete(key)
     imageValidations.set(key, known)
+    if (known?.tooLarge) {
+      throw new AttachmentImageTooLargeError(normalized.filename, known.tooLarge.originalBytes, known.tooLarge.maxBytes)
+    }
     return (
       known &&
       (known.url
@@ -249,13 +317,21 @@ export async function materializeNativeFilePart(part: FileUIPart): Promise<FileU
         : normalized)
     )
   }
-  const validated = await validateImage(normalized)
-  imageValidations.set(
-    key,
-    validated && (validated === normalized ? {} : { url: validated.url, mediaType: validated.mediaType })
-  )
-  if (imageValidations.size > MAX_IMAGE_VALIDATIONS) imageValidations.delete(imageValidations.keys().next().value!)
-  return validated
+  try {
+    const validated = await validateImage(normalized)
+    storeImageValidation(
+      key,
+      validated && (validated === normalized ? {} : { url: validated.url, mediaType: validated.mediaType })
+    )
+    return validated
+  } catch (error) {
+    if (error instanceof AttachmentImageTooLargeError) {
+      storeImageValidation(key, {
+        tooLarge: { originalBytes: error.originalBytes, maxBytes: error.maxBytes }
+      })
+    }
+    throw error
+  }
 }
 
 function resolveCompressedDimensions(
@@ -405,6 +481,81 @@ async function validateImage(normalized: FileUIPart): Promise<FileUIPart | null>
       // Metadata alone accepts truncated pixel data. Decode before passing through.
       await image.stats()
     }
+    // Enforce the provider per-image byte cap before the tiny-image pad below
+    // (the pad only grows sub-15px images, which are far under the byte cap).
+    // A shrunk image replaces the prepared URL so history caching stores the
+    // sendable bytes. Edge sizing is deliberately not applied here: the
+    // downstream provider-specific layers (outbound media budget, CherryIN
+    // compression middleware) own edge policy, so a universal resize here
+    // would defeat their fallback isolation, tall-screenshot protection, and
+    // caller-owned preserve-geometry handling.
+    //
+    // Over-cap still images first try a same-dimension re-encode (JPEG/WebP):
+    // fitting the cap that way keeps the presented geometry — which
+    // coordinate-based callers read pixels against — instead of losing a
+    // resize step before downstream layers can re-encode at full size. Only
+    // when that still exceeds the cap does the format-preserving downscale
+    // below shrink dimensions. Animated images skip the re-encode (it
+    // returns null) and keep their animation through the resize path.
+    const originalBytes = bytes.length
+    let reencodedAtSameDimensions = false
+    if (originalBytes > MODEL_IMAGE_MAX_BYTES) {
+      try {
+        const reencoded = await reencodeImageSameDimensions(bytes)
+        if (reencoded && reencoded.data.length <= MODEL_IMAGE_MAX_BYTES && reencoded.data.length < originalBytes) {
+          bytes = Buffer.from(reencoded.data)
+          prepared = {
+            ...prepared,
+            mediaType: reencoded.mimeType,
+            url: `data:${reencoded.mimeType};base64,${bytes.toString('base64')}`
+          }
+          reencodedAtSameDimensions = true
+          logger.debug('Re-encoded oversized image attachment at same dimensions', {
+            filename: normalized.filename,
+            originalBytes,
+            finalBytes: bytes.length
+          })
+        }
+      } catch (error) {
+        logger.warn('Failed same-dimension re-encode of oversized image attachment; falling back to resize', {
+          filename: normalized.filename,
+          reason: error instanceof Error ? error.message : String(error)
+        })
+      }
+    }
+    try {
+      if (!reencodedAtSameDimensions) {
+        const clamped = await clampImageToByteBudget(bytes, MODEL_IMAGE_MAX_BYTES, Number.POSITIVE_INFINITY)
+        if (clamped) {
+          bytes = Buffer.from(clamped)
+          prepared = {
+            ...prepared,
+            url: `data:${prepared.mediaType};base64,${bytes.toString('base64')}`
+          }
+          logger.debug('Downscaled oversized image attachment', {
+            filename: normalized.filename,
+            originalBytes,
+            finalBytes: bytes.length
+          })
+        }
+      }
+    } catch (error) {
+      if (error instanceof ImageByteBudgetExceededError) {
+        throw new AttachmentImageTooLargeError(normalized.filename, error.originalBytes, error.maxBytes)
+      }
+      if (originalBytes > MODEL_IMAGE_MAX_BYTES) {
+        // Fail closed: the original already exceeds the provider cap, so
+        // forwarding it only moves the rejection to the provider.
+        throw new AttachmentImageTooLargeError(normalized.filename, originalBytes, MODEL_IMAGE_MAX_BYTES)
+      }
+      // Byte-cap clamping is best-effort for within-cap images: a failure here
+      // (e.g. decoder quirk) falls through to the original bytes and the pad
+      // attempt below.
+      logger.warn('Failed to clamp oversized image attachment; using original bytes', {
+        filename: normalized.filename,
+        reason: error instanceof Error ? error.message : String(error)
+      })
+    }
     try {
       const animated = /^image\/(?:gif|webp)$/i.test(prepared.mediaType)
       const metadata = await sharp(bytes, {
@@ -443,7 +594,8 @@ async function validateImage(normalized: FileUIPart): Promise<FileUIPart | null>
       })
       return prepared
     }
-  } catch {
+  } catch (error) {
+    if (error instanceof AttachmentImageTooLargeError) throw error
     logger.warn('Unreadable image attachment; using the existing file failure note', {
       filename: normalized.filename,
       mediaType: normalized.mediaType

@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write .agents/notes/implemented/bug-fix/2026-12-15-chat-image-byte-cap.md
+2026-12-15-chat-image-byte-cap.md: 4ba657d3592241e3f9a5ac356e5353f305806122
+2026-12-15-chat-image-byte-cap.zh.md: 770aa9f0746a4870e7fbf448fd56fcc93cf431ff

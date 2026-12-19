@@ -44,7 +44,7 @@ import type { AttachmentBudget } from './attachmentBudget'
 import { extractDocumentText, noExtractableTextNote } from './attachmentTextExtraction'
 import { runAttachmentWorker } from './attachmentWorkerClient'
 import { collectComposerFileTokenIds, isActiveManagedFilePart } from './composerFileParts'
-import { materializeNativeFilePart } from './fileProcessor'
+import { AttachmentImageTooLargeError, materializeNativeFilePart } from './fileProcessor'
 
 const logger = loggerService.withContext('ai:attachmentRouting')
 
@@ -204,6 +204,17 @@ function noteOf(handle: string): { type: 'text'; text: string } {
   return { type: 'text', text: `Attached file "${handle}": [could not read this file].` }
 }
 
+function oversizedImageNote(handle: string, error: AttachmentImageTooLargeError): { type: 'text'; text: string } {
+  const toMiB = (bytes: number): string => `${(bytes / 1024 / 1024).toFixed(1)} MiB`
+  return {
+    type: 'text',
+    text:
+      `[image attachment "${handle}" omitted: ` +
+      `"${error.filename ?? handle}" is ${toMiB(error.originalBytes)}, ` +
+      `exceeding the ${toMiB(error.maxBytes)} per-image limit]`
+  }
+}
+
 function rejectedMediaKind(mediaType: string, ns: NativeFileSupport): 'image' | 'audio' | 'video' | undefined {
   if (!ns.image && mediaType.startsWith('image/')) return 'image'
   if (!ns.audio && mediaType.startsWith('audio/')) return 'audio'
@@ -245,19 +256,32 @@ async function prepareChatMessage<T extends UIMessage>(
       // Legacy / gateway part — eager materialization, but do not let media
       // bypass the native-support gate applied to first-party attachments.
       const name = part.filename ?? 'file'
-      const inlined = await materializeNativeFilePart(part)
-      if (!inlined) {
-        logger.warn('Dropped unresolved legacy file part; degrading to note', { messageId: message.id })
-        kept.push(noteOf(name))
-      } else {
-        const rejectedKind = rejectedMediaKind(inlined.mediaType, ctx.nativeSupport)
-        if (rejectedKind) {
-          kept.push({
-            type: 'text',
-            text: `[${rejectedKind} attachment omitted: this model does not accept ${rejectedKind} input]`
-          })
+      try {
+        const inlined = await materializeNativeFilePart(part)
+        if (!inlined) {
+          logger.warn('Dropped unresolved legacy file part; degrading to note', { messageId: message.id })
+          kept.push(noteOf(name))
         } else {
-          kept.push(audioOmission(inlined, ctx.nativeSupport) ?? inlined)
+          const rejectedKind = rejectedMediaKind(inlined.mediaType, ctx.nativeSupport)
+          if (rejectedKind) {
+            kept.push({
+              type: 'text',
+              text: `[${rejectedKind} attachment omitted: this model does not accept ${rejectedKind} input]`
+            })
+          } else {
+            kept.push(audioOmission(inlined, ctx.nativeSupport) ?? inlined)
+          }
+        }
+      } catch (error) {
+        if (error instanceof AttachmentImageTooLargeError) {
+          logger.warn('Legacy image exceeds per-image byte limit; degrading to note', {
+            messageId: message.id,
+            filename: name,
+            originalBytes: error.originalBytes
+          })
+          kept.push(oversizedImageNote(name, error))
+        } else {
+          throw error
         }
       }
       continue
@@ -338,6 +362,18 @@ async function prepareChatMessage<T extends UIMessage>(
     } catch (error) {
       if (ctx.signal?.aborted || isAbortError(error)) throw error
       if (error instanceof NonVisionImageOcrError) throw error
+      if (error instanceof AttachmentImageTooLargeError) {
+        logger.warn('Image exceeds per-image byte limit; degrading to note', {
+          messageId: message.id,
+          displayName,
+          originalBytes: error.originalBytes
+        })
+        kept.push(oversizedImageNote(handle, error))
+        // Path-forwarding callers (agent runtimes) still route the file by
+        // local path downstream, so keep its reference alongside the note.
+        if (ctx.keepUnroutableFileParts) kept.push(part)
+        continue
+      }
       logger.error('Failed to prepare attached file', error as Error, { messageId: message.id, displayName })
       kept.push(noteOf(handle))
     }

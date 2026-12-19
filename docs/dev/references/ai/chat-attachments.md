@@ -75,14 +75,41 @@ Decided per file part in `prepareChatMessages`
   audio but excludes video; Vercel AI Gateway Astra keeps text/image only.
   AiHubMix Astra Responses accepts native audio with the same format and size
   checks; video remains gated because its Files API cannot host these uploads.
-  Locally decoded PNG, JPEG, WebP, and GIF images with a short edge below the
-  15 px attachment compatibility target are padded with opaque white before
-  the request bytes leave the main process; stored FileEntry and persisted message
-  part bytes remain unchanged. Compliant images and inputs outside the strict
-  decoder, including remote URLs and AVIF/HEIC, pass through unchanged; images
-  that cannot be padded are also sent unchanged. Each decision (valid, rejected or
-  padded) is cached by a SHA-256 digest of the data URL in a bounded 512-entry
-  LRU, so a history image repeated across model calls is decoded only once. This prevents providers such as
+  Locally decoded PNG, JPEG, WebP, and GIF images are byte-clamped in
+  `validateImage` before the request bytes leave the main process: sizes over
+  the raw per-image byte cap (`MODEL_IMAGE_MAX_BYTES` in `fileProcessor.ts`,
+  the observed OpenAI-compatible limit) first try a same-dimension JPEG/WebP re-encode
+  (`reencodeImageSameDimensions`, EXIF orientation applied) and use it when
+  it fits the cap, preserving the presented geometry; only when that still
+  exceeds the cap are they downscaled until they fit (format-preserving,
+  GIF/WebP animation preserved), with a short edge below the 15 px
+  attachment compatibility target padded with opaque white. Stored FileEntry
+  and persisted message part bytes remain unchanged. Edge sizing is
+  deliberately not applied in `validateImage`: the downstream
+  provider-specific layers (outbound media budget and the CherryIN
+  compression middleware below) own edge policy, so a universal resize here
+  would defeat their cross-provider fallback isolation, tall-screenshot
+  readability protection, and caller-owned preserve-geometry handling.
+  (`clampImageToByteBudget` itself still enforces the 2000 px model-bound
+  edge by default for callers that want both caps.) An animated PNG over the
+  byte cap cannot be shrunk, because a sharp resize would drop its frames.
+  Within the raw cap it passes materialization intact; downstream outbound
+  compaction likewise preserves its frames unless its base64 wire length
+  exceeds the encoded ceiling (10 MB), where the first frame is rescued as
+  a still rather than dispatching a payload the provider would reject. An
+  image that still exceeds the byte cap after downscaling to the 256 px
+  floor is replaced by a named omission note (agent runtimes keep the local
+  file reference) instead of reaching the provider. The raw-byte cap is not
+  a universal provider ceiling — transports with lower base64-encoded limits
+  (e.g. Anthropic/Bedrock) can still reject a near-cap image, and a
+  per-provider cap table is future work. Compliant images and inputs outside
+  the strict decoder, including remote URLs and AVIF/HEIC, pass through
+  unchanged; images that cannot be padded are also sent unchanged. Each
+  decision (valid, rejected, too-large, or padded) is cached by a SHA-256
+  digest of the data URL in a bounded 512-entry LRU (resized URLs also
+  byte-bounded), so a history image repeated across model calls is decoded
+  only once and a cached too-large rejection is rebuilt with the caller's
+  filename without re-decoding. This prevents providers such as
   Volcengine Ark from rejecting the whole request and aborting the turn when an
   image edge is below their minimum. For CherryIN requests, the serving model's
   `cherryin-image-compression` request middleware
@@ -101,9 +128,14 @@ Decided per file part in `prepareChatMessages`
   fallbacks never inherit compressed bytes from CherryIN, while a CherryIN
   fallback still compresses on its own attempt. Animated GIF/WebP inputs and
   image generation/editing paths stay untouched; `imageValidations` remains a
-  lightweight 512-entry validation/padding cache, while compressed payloads live
-  in a separate 32 MiB byte-bounded LRU (skipping single outputs above 4 MiB,
-  with a separate 512-entry lightweight cache for unchanged decisions).
+  512-entry validation cache (byte-bounded as described above), while compressed
+  payloads live in a separate 32 MiB byte-bounded LRU (skipping single outputs
+  above 4 MiB, with a separate 512-entry lightweight cache for unchanged
+  decisions). The middleware compresses whatever inline bytes reach it, so on
+  paths that pass through `materializeNativeFilePart` the byte-cap clamp has
+  already applied (same-dimension re-encode first, format-preserving
+  downscale only as fallback) and any CherryIN re-encode is a second,
+  provider-specific pass.
 - Unknown extensions undergo a conservative content sniff (binary detection +
   encoding confidence). Binary bytes or ambiguous legacy encodings get a short
   unsupported note instead of being decoded into mojibake.
