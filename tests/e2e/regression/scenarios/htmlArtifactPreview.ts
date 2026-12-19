@@ -338,13 +338,47 @@ export async function htmlArtifactPreview(app: RegressionApp, page: Page, testIn
       expect(painted, 'the preview surface must be painted, not covered by a blank layer').toBe(true)
     }
     const controls = artifact.getByTestId('html-artifact-controls')
-    // Synthesized pointer moves over the <webview> guest never update the host :hover chain, so the group-hover
-    // toolbar stays closed to Playwright; a keyboard-focused control opens it instead. Never retry around Enter.
+    const guestOwnsFocus = () => webview.evaluate((element) => element === document.activeElement)
+    const focusInsideControls = () => controls.evaluate((element) => element.contains(document.activeElement))
+    // CDP pointer moves over the <webview> guest never update the host :hover chain, and :focus-visible cannot
+    // match while the guest owns page focus. Tab hands focus from the guest to its embedder, which opens the toolbar.
+    const tabOutOfGuest = async () => {
+      for (let attempt = 1; attempt <= 3 && (await guestOwnsFocus()); attempt += 1) {
+        await webview.evaluate((element) => {
+          const guest = element as WebviewTag
+          guest.sendInputEvent({ type: 'keyDown', keyCode: 'Tab' })
+          guest.sendInputEvent({ type: 'keyUp', keyCode: 'Tab' })
+        })
+        await expect
+          .poll(guestOwnsFocus, { timeout: 3_000 })
+          .toBe(false)
+          .catch(() => undefined)
+      }
+      expect(await guestOwnsFocus(), 'Tab must move keyboard focus from the artifact guest back to the host').toBe(
+        false
+      )
+    }
+    // Never retry around Enter: a second activation would toggle the view again or reopen the popup.
     const clickControl = async (control: Locator) => {
       await expect(control).toBeEnabled()
-      // Chromium only matches :focus-visible for script focus after a key press.
-      await page.keyboard.press('Shift')
-      await control.focus()
+      if (await guestOwnsFocus()) await tabOutOfGuest()
+      if (!(await focusInsideControls())) {
+        // Script focus only counts as keyboard focus after a key press reached the host document.
+        await page.keyboard.press('Shift')
+        await controls.locator('button:enabled').first().focus()
+        await expect(controls).toHaveCSS('pointer-events', 'auto')
+      }
+      for (let presses = 0; !(await control.evaluate((element) => element === document.activeElement));) {
+        if (presses >= 8) throw new Error('MP-41 toolbar control is not reachable with Tab navigation')
+        presses += 1
+        const backwards = await control.evaluate((element) =>
+          Boolean(
+            element.compareDocumentPosition(document.activeElement ?? document.body) & Node.DOCUMENT_POSITION_FOLLOWING
+          )
+        )
+        await page.keyboard.press(backwards ? 'Shift+Tab' : 'Tab')
+        await expect(controls).toHaveCSS('pointer-events', 'auto')
+      }
       await expect(control).toBeFocused()
       await expect(controls).toHaveCSS('pointer-events', 'auto')
       await control.press('Enter')
