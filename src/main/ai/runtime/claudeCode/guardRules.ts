@@ -16,8 +16,8 @@
 import path from 'node:path'
 
 import { isGenUiToolName } from '@cherrystudio/gen-ui-protocol'
-import { sessionToolAccess, sessionToolNames } from '@data/services/McpAccessService'
 import { BUILTIN_AGENT_TOOL_GUARD_RULES } from '@main/ai/agents/builtin/builtinAgentGuardRules'
+import { sessionToolAccess } from '@main/ai/runtime/agentMcpServers'
 import {
   type CommandCheck,
   checkCommand,
@@ -39,7 +39,7 @@ import { evaluateUserDataSqliteGuard, USER_DATA_SQLITE_GUARD_REASON } from '@mai
 import { GEN_UI_SUBAGENT_DENIAL } from '@main/ai/tools/genUi'
 import { t } from '@main/i18n'
 import { claudeToolRequiresUserInteraction } from '@shared/ai/claudecode/toolRegistry'
-import { buildRawMcpToolName } from '@shared/ai/tools/cherryToolIdentity'
+import { isAgentMcpToolDisabled } from '@shared/ai/tools/cherryToolIdentity'
 import { parseFunctionCallToolName } from '@shared/ai/tools/mcpToolName'
 import { imageExts } from '@shared/utils/file'
 
@@ -79,12 +79,15 @@ export function claudeMcpAccess(
 }
 
 // The SDK needs explicit names: a prefix would silently allow future tools.
-export function claudeMcpToolNames(mountedServers: ReadonlySet<string>) {
+export function claudeMcpToolNames(visible: ReadonlySet<string>, disallowedTools: readonly string[] = []) {
   const auto: string[] = [],
     prompt: string[] = []
-  for (const [server, name] of sessionToolNames(mountedServers)) {
-    const access = sessionToolAccess(server, name)
-    if (access?.enabled) (access.approval === 'auto' ? auto : prompt).push(buildRawMcpToolName(server, name))
+  for (const runtimeName of visible) {
+    if (isAgentMcpToolDisabled(runtimeName, disallowedTools)) continue
+    const parts = parseFunctionCallToolName(runtimeName)
+    if (!parts) continue
+    const access = sessionToolAccess(parts.serverPart, parts.toolPart)
+    if (access?.enabled) (access.approval === 'auto' ? auto : prompt).push(runtimeName)
   }
   return { auto, prompt }
 }

@@ -771,6 +771,23 @@ describe('Agent create and configure tools', () => {
       expect(liveAgents().map((agent) => agent.id)).toContain(created.id)
     })
 
+    it('publishes the configuration fields through both MCP discovery paths', async () => {
+      seedAgent('plain')
+      for (const server of [cherryToolsServer('plain'), assistantServer]) {
+        const tools = await listBuiltinTools(server)
+        const schema = (...names: string[]) => tools.find((tool) => names.includes(tool.name))?.inputSchema
+        expect(schema('agent_create', 'create_agent')?.required).toEqual(
+          expect.arrayContaining(['name', 'instructions'])
+        )
+        expect(schema('assistant_create', 'create_assistant')?.required).toEqual(
+          expect.arrayContaining(['name', 'prompt'])
+        )
+        expect(Object.keys(schema('config_update', 'update_agent')?.properties ?? {})).toEqual(
+          expect.arrayContaining(['permissionMode', 'language', 'instructions'])
+        )
+      }
+    })
+
     it('lets a plain Agent create an Assistant', async () => {
       seedAgent('plain')
 

@@ -380,6 +380,11 @@ server and tool availability before execution. Browser control applies to the
 automation surface. An external tool named `mcp__browser__click` follows its own
 server settings.
 
+Claude builds the SDK allowlist and the approval snapshot together from the
+tools available to this session. Mounting a server does not grant access to
+every tool it hosts. Claude and Pi recheck access on each call. Remote skill
+reads also check the active source and requested URI.
+
 Agent restrictions apply to guidance, runtime tool selection and live calls.
 A global rule (`mcp__*`) covers all MCP servers. A server rule accepts
 `mcp__<server>` or `mcp__<server>__*`. Claude and Pi recognize the raw,

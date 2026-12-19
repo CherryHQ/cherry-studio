@@ -17,8 +17,9 @@ export const artifactsPlugin = {
       tools: [REPORT_ARTIFACTS_TOOL_NAME],
       guidance: {
         key: 'report_artifacts',
-        render: ({ referenceTool, toolCallHint }: GuidanceContext) =>
-          referenceTool && buildArtifactReportingInstructions(referenceTool, toolCallHint)
+        usesToolCallHint: true,
+        render: ({ referenceTool }: GuidanceContext) =>
+          referenceTool && buildArtifactReportingInstructions(referenceTool)
       }
     }
   ]

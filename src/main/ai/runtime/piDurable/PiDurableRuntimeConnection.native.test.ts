@@ -2738,6 +2738,24 @@ describe('desktop Pi Durable connection', () => {
 
     const callTool = (id: string, name: string, args = {}) => assistantReply([toolCallPart(id, name, args)], 'toolUse')
 
+    it('exposes configuration arguments to the model when tool_search loads the deferred tool', async () => {
+      snapshot.agent.disabledTools = ['codemode']
+      const name = 'mcp__cherry_tools__config_update'
+      setScript([callTool('search', 'tool_search', { query: name, limit: 1 }), assistantReply('Found settings')])
+      const { connection, events } = await connect()
+      await connection.send({ message: message('Find the settings tool') })
+      await done(events, 5000)
+      expect(script.calls[0].tools.some((tool) => tool.name === name)).toBe(false)
+      const loaded = script.calls[1].tools.find((tool) => tool.name === name)
+      expect(loaded?.parameters).toMatchObject({
+        properties: {
+          permissionMode: expect.any(Object),
+          instructions: expect.any(Object),
+          language: expect.any(Object)
+        }
+      })
+    })
+
     it('denies a cron update from an adopted secondary root without a grant while the foreground is interactive', async () => {
       const { user, sibling, root, connection, service } = await recoveredSecondaryRoot()
       const { sessionId, agentId } = input

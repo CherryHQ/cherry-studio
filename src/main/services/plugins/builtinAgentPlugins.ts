@@ -105,12 +105,18 @@ export const builtinAgentPlugins = [
 
 // SDKs with native tools and prompt previews use the same sections as MCP initialization.
 export function builtinMcpGuidance(context: GuidanceContext) {
+  let hint = context.toolCallHint
   const sections = builtinAgentPlugins.flatMap(({ mcpServers }) =>
     mcpServers.flatMap((mcp) => {
       if (!('guidance' in mcp)) return []
       const { key, render } = mcp.guidance
-      const text = render(context)
-      return text ? [[key, 'guidance', text] as const] : []
+      let text = render(context)
+      if (!text) return []
+      if (hint && 'usesToolCallHint' in mcp.guidance && context.overrides?.[key] === undefined) {
+        text += '\n\n' + hint
+        hint = undefined
+      }
+      return [[key, 'guidance', text] as const]
     })
   )
   const lookups = citationSources.flatMap((mcp) => {

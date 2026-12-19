@@ -67,8 +67,11 @@ inherit the citation contract. Native search still receives the current date
 when the local Web Search plugin is disabled. The prompt editor retains the original section
 keys and overrides, including an empty replacement. Schedules supplies its own
 cron instructions independently of Agent Management. Tool references follow
-the session's role, channel binding, and disabled tools. Configuration instructions list public argument
-names with optional ones marked because `codemode` does not show tool signatures.
+the session's role, channel binding, and disabled tools. Direct Claude tools and Pi Durable tools loaded
+via `tool_search` expose argument schemas through their tool definitions.
+Only `codemode` needs compact public configuration signatures in the prompt.
+Configuration and artifact guidance share one discovery hint in the first
+available section without a user override.
 Internal approval fields stay out of the generated instructions. Claude Code calls `mcp__cherry-tools__…` directly. Pi and
 Pi Durable take theirs from `resolvePiToolCallForm`, which follows the session's
 actual exposure: `tools.mcp__cherry_tools__…()` inside `codemode` while codemode

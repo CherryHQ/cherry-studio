@@ -12,7 +12,7 @@ function configInstructions(
   return buildAgentConfigInstructions((server, tool) => {
     const id = `${server}/${tool}`
     return allowsTool(server, tool) && !blocked.includes(id) ? `<${id}>` : undefined
-  }, 'RUNTIME_HINT.')
+  }, agent.type === 'pi-durable')
 }
 
 describe('Agent configuration instructions', () => {
@@ -22,7 +22,6 @@ describe('Agent configuration instructions', () => {
     expect(prompt).toContain('<cherry-tools/agent_create>')
     expect(prompt).toContain('<cherry-tools/assistant_create>')
     expect(prompt).toContain('<cherry-tools/config_update>')
-    expect(prompt).toContain('RUNTIME_HINT.')
   })
 
   // With the settings named only in prose, Kimi K2.6 guessed reply_language, permission_mode and system_prompt.
@@ -96,7 +95,7 @@ describe('Agent configuration instructions', () => {
       { type: 'claude-code', configuration: { builtin_role: BUILTIN_AGENT_ROLE.ASSISTANT } },
       { blocked: ['assistant/create_agent', 'cherry-tools/agent_list'] }
     )
-    expect(prompt).toContain('asks for a new Assistant')
+    expect(prompt).not.toContain('permissionMode?')
     expect(prompt).toContain('<assistant/create_assistant>')
     expect(prompt).not.toContain('<assistant/create_agent>')
     expect(prompt).not.toContain('<assistant/update_agent>')

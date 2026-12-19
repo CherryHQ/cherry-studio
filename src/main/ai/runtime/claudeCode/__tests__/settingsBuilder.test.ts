@@ -2783,6 +2783,28 @@ describe('buildClaudeCodeSessionSettings', () => {
     expect(settings.allowedTools).toContain('mcp__cherry-tools__web_search')
   })
 
+  it('only pre-approves tools available in this connection even on a shared server', async () => {
+    mocks.getAgent.mockReturnValue({
+      id: 'agent-1',
+      type: 'claude-code',
+      model: 'anthropic::claude-sonnet',
+      mcps: [],
+      knowledgeBaseIds: [],
+      disabledTools: [],
+      configuration: {}
+    })
+    const session = {
+      id: 'session-1',
+      agentId: 'agent-1',
+      workspace: { type: 'user', path: '/workspace/project' }
+    } as never
+    const unbound = await buildClaudeCodeSessionSettings(session, {} as never)
+    expect(unbound.allowedTools).toContain('mcp__cherry-tools__web_search')
+    expect(unbound.allowedTools).not.toContain('mcp__cherry-tools__kb_list')
+    const selected = await buildClaudeCodeSessionSettings(session, {} as never, { knowledgeBaseIds: ['kb-selected'] })
+    expect(selected.allowedTools).toContain('mcp__cherry-tools__kb_list')
+  })
+
   it('rechecks approval on a warm connection even for an initially allowed tool', async () => {
     mocks.getAgent.mockReturnValue({
       id: 'agent-1',
