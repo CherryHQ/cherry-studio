@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 
 import {
   answerVerdict,
+  blockedByApproval,
   decideApproval,
   NOBODY_TO_APPROVE,
   PLAN_BLOCK,
@@ -10,7 +11,7 @@ import {
 } from '../../../src/core/approval/approval'
 import type { GateCall, GateFacts } from '../../../src/core/facts'
 import type { ApprovalHostFacts, PermissionMode } from '../../../src/core/hostFacts'
-import { call, callTo, thread } from '../history'
+import { call, callTo, result, thread } from '../history'
 
 const gateCall = (tool: string, args = {}, nested = false): GateCall => ({
   key: call('k'),
@@ -305,6 +306,14 @@ describe('answers and repeats', () => {
     expect(answerVerdict({ kind: 'granted', args: { a: 2 } }, { a: 1 })).toEqual({ args: { a: 2 } })
     expect(answerVerdict({ kind: 'granted' }, { a: 1 })).toEqual({ args: { a: 1 } })
     expect(answerVerdict({ kind: 'unavailable' }, undefined)).toEqual({ block: NOBODY_TO_APPROVE })
+  })
+
+  it('keeps recovery guidance distinct from a user refusal', () => {
+    const reason = 'Use a reviewable action.'
+    const { block } = answerVerdict({ kind: 'unavailable', reason }, undefined)
+    expect(block).toContain(reason)
+    const entry = result('write', { isError: true, blocked: block })
+    expect(entry.kind === 'tool-result' && blockedByApproval(entry)).toBe('unavailable')
   })
 
   // Catches the third identical call running, a different call in between not resetting the count, or nested calls counted.

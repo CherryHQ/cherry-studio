@@ -41,7 +41,7 @@ export const deniedReason = (feedback?: string): string => {
 export function blockedByApproval(
   result: Extract<HistoryEntry, { kind: 'tool-result' }>
 ): 'denied' | 'unavailable' | undefined {
-  if (result.blocked === NOBODY_TO_APPROVE) return 'unavailable'
+  if (result.blocked === NOBODY_TO_APPROVE || result.blocked?.startsWith(NOBODY_TO_APPROVE + ' ')) return 'unavailable'
   return result.blocked?.startsWith(REJECTED_HEADER) ? 'denied' : undefined
 }
 
@@ -146,6 +146,7 @@ export function answerVerdict(
   args: JsonValue | undefined
 ): { readonly block?: string; readonly args?: JsonValue } {
   if (answer.kind === 'denied') return { block: deniedReason(answer.feedback) }
+  if (answer.kind === 'unavailable' && answer.reason) return { block: NOBODY_TO_APPROVE + ' ' + answer.reason }
   if (answer.kind === 'unavailable' || answer.kind === 'recheck') return { block: NOBODY_TO_APPROVE }
   const edited = answer.args ?? args
   return edited === undefined ? {} : { args: edited }
