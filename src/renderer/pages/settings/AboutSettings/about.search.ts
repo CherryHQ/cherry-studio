@@ -11,5 +11,11 @@ export const entries: SettingsSearchEntry[] = [
     titleKey: 'settings.general.auto_check_update.title',
     groupKey: 'settings.about.label',
     aliases: ['update', '更新']
+  },
+  {
+    anchorId: 'edition',
+    titleKey: 'settings.about.edition.label',
+    groupKey: 'settings.about.label',
+    aliases: ['edition', 'China', 'Global', '版本', '中国', '国际']
   }
 ]

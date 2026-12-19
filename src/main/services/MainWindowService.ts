@@ -28,6 +28,7 @@ import {
   isAllowedAgentDevPreviewEntryUrl,
   isAllowedAgentHtmlArtifactEntryUrl
 } from '@main/utils/agentWebviewRequest'
+import { getEditionDownloadUrl } from '@main/utils/editionDownload'
 import { isAllowedHtmlArtifactRequest } from '@main/utils/htmlArtifactRequest'
 import { getWindowsBackgroundMaterial, replaceDevtoolsFont } from '@main/utils/windowUtil'
 import type { InputFor, WindowId } from '@shared/ipc/types'
@@ -515,11 +516,7 @@ export class MainWindowService extends BaseService {
       noLink: true
     })
     if (response === 0) {
-      await shell.openExternal(
-        desktopRegionService.getEdition() === 'cn'
-          ? 'https://cherryai.com.cn/download'
-          : 'https://cherryai.com/download'
-      )
+      await shell.openExternal(getEditionDownloadUrl(desktopRegionService.getEdition()))
     }
   }
 
