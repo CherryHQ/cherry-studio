@@ -69,6 +69,19 @@ async function selectPriceUnit(page: Page, drawer: Locator, option: 'Image' | 'M
   await expect(drawer.getByRole('combobox', { name: 'Price unit', exact: true })).toContainText(option)
 }
 
+/** Cost calculation drawer locators. Built per call: a locator keeps the page it was created from,
+ * and a restart closes that page, so the pre-restart locators cannot be reused afterwards. */
+function billingDrawer(page: Page) {
+  const billing = page.getByRole('dialog', { name: /Cost calculation/ })
+  const preview = billing.getByRole('region', { name: 'Unit price preview', exact: true })
+  return {
+    billing,
+    multiplier: billing.getByRole('spinbutton', { name: 'Default multiplier', exact: true }),
+    preview,
+    previewRow: preview.getByRole('table').first().getByRole('row').filter({ hasText: '00:00–24:00' })
+  }
+}
+
 export async function providerLifecycle(app: RegressionApp, page: Page, testInfo: TestInfo): Promise<void> {
   const screenshot = async (name: string) => {
     const path = testInfo.outputPath(`${name}.png`)
@@ -217,7 +230,8 @@ export async function providerLifecycle(app: RegressionApp, page: Page, testInfo
     ])
     await expect(page.getByText('Connection successful', { exact: true })).toBeVisible()
     await expect(failure).toBeHidden()
-    await check.getByRole('button', { name: 'Cancel', exact: true }).click()
+    // A passed single-model check closes this dialog itself (ModelListHealthProvider.startSingleModelCheck),
+    // so no Cancel is left to click; assert the product's own close instead.
     await expect(check).toBeHidden()
     await closeSettings(page)
 
@@ -267,11 +281,8 @@ export async function providerLifecycle(app: RegressionApp, page: Page, testInfo
 
     // Step 5: the default multiplier drives the unit price preview; invalid input is rejected.
     await detailShell(page).getByRole('button', { name: 'Cost calculation', exact: true }).click()
-    const billing = page.getByRole('dialog', { name: /Cost calculation/ })
+    const { billing, multiplier, preview, previewRow } = billingDrawer(page)
     await expect(billing).toBeVisible()
-    const multiplier = billing.getByRole('spinbutton', { name: 'Default multiplier', exact: true })
-    const preview = billing.getByRole('region', { name: 'Unit price preview', exact: true })
-    const previewRow = preview.getByRole('table').first().getByRole('row').filter({ hasText: '00:00–24:00' })
     await expect(multiplier).toHaveValue('1')
     await expect(previewRow.getByRole('cell').nth(1)).toHaveText('2')
     await expect(previewRow.getByRole('cell').nth(2)).toHaveText('4')
@@ -424,11 +435,12 @@ export async function providerLifecycle(app: RegressionApp, page: Page, testInfo
     })
     await expect(detailShell(page).getByRole('switch').first()).toHaveAttribute('aria-checked', 'true')
     await detailShell(page).getByRole('button', { name: 'Cost calculation', exact: true }).click()
-    await expect(billing).toBeVisible()
-    await expect(multiplier).toHaveValue('1.2')
-    await expect(previewRow.getByRole('cell').nth(1)).toHaveText('2.4')
-    await billing.getByRole('button', { name: 'Cancel', exact: true }).click()
-    await expect(billing).toBeHidden()
+    const { billing: persistedBilling, multiplier: persistedMultiplier, previewRow: persistedRow } = billingDrawer(page)
+    await expect(persistedBilling).toBeVisible()
+    await expect(persistedMultiplier).toHaveValue('1.2')
+    await expect(persistedRow.getByRole('cell').nth(1)).toHaveText('2.4')
+    await persistedBilling.getByRole('button', { name: 'Cancel', exact: true }).click()
+    await expect(persistedBilling).toBeHidden()
     drawer = await openPricingDrawer(page, modelName)
     await expect(drawer.getByRole('combobox', { name: 'Price unit', exact: true })).toContainText('Image')
     await expect(drawer.getByLabel('Image price', { exact: true })).toHaveValue('0.04')
