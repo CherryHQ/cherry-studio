@@ -323,9 +323,20 @@ vi.mock('@renderer/hooks/useModel', async (importOriginal) => {
   const actual = await importOriginal<typeof UseModelModule>()
   return {
     ...actual,
+    useModelById: (id?: string) => ({
+      model: id?.startsWith('cherryin::')
+        ? { id, providerId: 'cherryin', endpointTypes: ['anthropic-messages'] }
+        : undefined
+    }),
     useDefaultModel: () => ({ defaultModel: DEFAULT_PROMPT_MODEL })
   }
 })
+
+vi.mock('@renderer/hooks/useProvider', () => ({
+  useProviderById: (id?: string) => ({
+    provider: id === 'openai' ? { defaultChatEndpoint: 'openai-responses' } : undefined
+  })
+}))
 
 vi.mock('@renderer/services/mainWindowNavigation', () => ({
   openSettingsTab: openSettingsTabMock
@@ -1812,6 +1823,52 @@ describe('edit dialogs', () => {
         }
       })
     )
+  })
+
+  it.each([
+    ['cherryin::openai/gpt-5.6-luna', '1', 16],
+    [null, '1', 16],
+    ['cherryin::openai/gpt-5.6-luna', '128000', 128_000],
+    ['cherryin::anthropic/claude-opus-4-6', '1', 1]
+  ] as const)('autosaves the routed output limit for model %s and input %s', async (modelId, value, expected) => {
+    render(
+      <AssistantEditDialog
+        open
+        resource={{
+          ...ASSISTANT,
+          modelId,
+          settings: { ...ASSISTANT.settings, enableMaxTokens: true }
+        }}
+        onOpenChange={vi.fn()}
+      />
+    )
+    const input = await screen.findByRole('spinbutton', { name: 'Max tokens value' })
+    expect(input).toHaveValue('4096')
+    vi.useFakeTimers()
+    fireEvent.focus(input)
+    fireEvent.change(input, { target: { value } })
+    fireEvent.blur(input)
+    expect(input).toHaveValue(String(expected))
+    expect(screen.queryByText('Minimum 16') !== null).toBe(expected !== 1)
+    await advanceAutosave()
+    expect(updateAssistantMock).toHaveBeenCalledWith({ body: { settings: { maxTokens: expected } } })
+  })
+
+  it('explains how a saved limit below the Messages minimum is sent', async () => {
+    render(
+      <AssistantEditDialog
+        open
+        resource={{
+          ...ASSISTANT,
+          modelId: 'cherryin::openai/gpt-5.6-luna',
+          settings: { ...ASSISTANT.settings, enableMaxTokens: true, maxTokens: 1 }
+        }}
+        onOpenChange={vi.fn()}
+      />
+    )
+    expect(
+      await screen.findByText('This model requires at least 16 output tokens. Requests will use 16.')
+    ).toBeVisible()
   })
 
   it('normalizes unsafe max tokens before auto-save persistence', async () => {

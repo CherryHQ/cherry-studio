@@ -28,6 +28,41 @@ function makeAssistant(settings: Partial<Assistant['settings']>): Assistant {
 describe('resolveRequestedMaxOutputTokens', () => {
   const model = makeModel()
 
+  const openAI = makeModel({ apiModelId: 'openai/gpt-6-astra', maxOutputTokens: 128_000 })
+  const messages = ENDPOINT_TYPE.ANTHROPIC_MESSAGES
+
+  it.each([
+    [1, 16],
+    [15, 16],
+    [16, 16],
+    [4096, 4096],
+    [128_000, 128_000]
+  ])('reserves the routed Messages limit for a saved cap of %i', (maxTokens, expected) => {
+    const assistant = makeAssistant({ enableMaxTokens: true, maxTokens })
+    expect(resolveRequestedMaxOutputTokens(undefined, undefined, assistant, openAI, messages)).toBe(expected)
+  })
+
+  it.each([
+    [1, 24_000, 16],
+    [32_000, 1, 32_000],
+    [undefined, 15, 16],
+    [undefined, 24_000, 24_000]
+  ] as const)('applies the floor after selecting call %s over custom %i', (call, custom, expected) => {
+    const assistant = makeAssistant({ enableMaxTokens: true, maxTokens: 4096 })
+    expect(resolveRequestedMaxOutputTokens(call, custom, assistant, openAI, messages)).toBe(expected)
+  })
+
+  it('keeps endpoint defaults and only raises explicit caps on affected routes', () => {
+    const off = makeAssistant({ enableMaxTokens: false })
+    const on = makeAssistant({ enableMaxTokens: true, maxTokens: 1 })
+    const responses = ENDPOINT_TYPE.OPENAI_RESPONSES
+    const claude = makeModel({ apiModelId: 'claude-opus-4-6' })
+    expect(resolveRequestedMaxOutputTokens(undefined, undefined, off, openAI, messages)).toBe(128_000)
+    expect(resolveRequestedMaxOutputTokens(undefined, undefined, off, openAI, responses)).toBeUndefined()
+    expect(resolveRequestedMaxOutputTokens(undefined, undefined, on, claude, messages)).toBe(1)
+    expect(resolveRequestedMaxOutputTokens(undefined, undefined, on, openAI, responses)).toBe(16)
+  })
+
   it('uses the model limit for Anthropic Messages when assistant max tokens are disabled', () => {
     const assistant = makeAssistant({ enableMaxTokens: false, maxTokens: 4_096 })
 
