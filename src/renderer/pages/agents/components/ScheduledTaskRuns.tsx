@@ -12,7 +12,7 @@ import {
   DialogFooter,
   DialogHeader,
   DialogTitle,
-  Tooltip
+  NormalTooltip
 } from '@cherrystudio/ui'
 import { formatTaskCardTime, TASK_RUN_STATUS_KEYS } from '@renderer/components/ScheduledTask/TaskRunSummaryLine'
 import { useQuery } from '@renderer/data/hooks/useDataApi'
@@ -234,17 +234,17 @@ function TaskRunRow({
   return (
     <div ref={ref} className={cn('flex flex-col rounded-lg transition-colors duration-700', flash && 'bg-primary/10')}>
       {open || showDetail || silentFocused ? (
-        <Tooltip
-          asChild
+        <NormalTooltip
           content={detail}
-          // Disabling the tooltip remounts its trigger and drops keyboard focus.
-          isOpen={showDetail ? undefined : false}
-          placement="bottom-start"
-          className="max-h-60 max-w-md overflow-y-auto whitespace-pre-wrap break-words">
+          // Keep the trigger mounted when a running row gains its first detail or changes size.
+          open={showDetail ? undefined : false}
+          side="bottom"
+          align="start"
+          contentProps={{ className: 'max-h-60 max-w-md overflow-y-auto whitespace-pre-wrap break-words' }}>
           <RovingFocusGroup.Item asChild focusable>
             {row}
           </RovingFocusGroup.Item>
-        </Tooltip>
+        </NormalTooltip>
       ) : (
         row
       )}

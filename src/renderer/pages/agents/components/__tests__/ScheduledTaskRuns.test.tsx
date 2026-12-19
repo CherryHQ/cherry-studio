@@ -193,6 +193,26 @@ it.each(['silent', 'relayed'])('reveals a clipped %s summary on keyboard focus a
   expect(item.result).toBe(summary)
 })
 
+it('keeps focus and opens the updated run when a running session times out', async () => {
+  const user = userEvent.setup()
+  const onViewProcess = vi.fn()
+  const running = run('first', { status: 'running', sessionId: 'bg-session', result: null })
+  const failed = { ...running, status: 'failed' as const, error: 'Timed out' }
+  const { rerender } = render(runList([running], true, i18n, onViewProcess))
+
+  await user.tab()
+  const row = screen.getByRole('button', { name: /View run process$/ })
+  expect(row).toHaveFocus()
+  expect(screen.queryByRole('tooltip')).not.toBeInTheDocument()
+
+  rerender(runList([failed], true, i18n, onViewProcess))
+  expect(screen.getByText('Timed out')).toBeInTheDocument()
+  expect.soft(row).toHaveFocus()
+  expect(screen.queryByRole('tooltip')).not.toBeInTheDocument()
+  await user.keyboard('{Enter}')
+  expect(onViewProcess).toHaveBeenCalledWith(failed)
+})
+
 it.each(['process', 'conversation', 'silent'])('keeps the focused %s run across summary resizes', async (kind) => {
   const user = userEvent.setup()
   const summary = 'Checked the scheduled reports and archived completed items. '.repeat(3).trim()
