@@ -283,6 +283,60 @@ export const CommandCodeModelsResponseSchema = z.object({
   )
 })
 
+// === X-APIKEY (OpenAI-compatible / New API with advertised endpoint routes or types) ===
+
+const XApiKeyModelSchema = z.looseObject({
+  id: z.string().min(1),
+  // Keep every optional extension field tolerant so unexpected upstream types (e.g. a
+  // stringified context_length) never cause a valid model ID to be dropped and flagged stale.
+  name: z
+    .unknown()
+    .optional()
+    .transform((v) => (typeof v === 'string' && v.length > 0 ? v : undefined)),
+  created: z
+    .unknown()
+    .optional()
+    .transform((v) => (typeof v === 'number' && Number.isFinite(v) ? v : undefined)),
+  owned_by: z
+    .unknown()
+    .optional()
+    .transform((v) => (typeof v === 'string' && v.length > 0 ? v : undefined)),
+  context_length: z
+    .unknown()
+    .optional()
+    .transform((v) => {
+      if (typeof v === 'number' && Number.isFinite(v) && v > 0) return v
+      if (typeof v === 'string' && v.trim() !== '') {
+        const parsed = Number(v.trim())
+        if (Number.isFinite(parsed) && parsed > 0) return parsed
+      }
+      return undefined
+    }),
+  supported_endpoints: z
+    .unknown()
+    .optional()
+    .transform((v) => (Array.isArray(v) ? v.filter((item): item is string => typeof item === 'string') : undefined)),
+  supported_endpoint_types: z
+    .unknown()
+    .optional()
+    .transform((v) => (Array.isArray(v) ? v.filter((item): item is string => typeof item === 'string') : undefined))
+})
+
+const XApiKeyModelItemSchema = z.unknown().transform((model) => {
+  const parsed = XApiKeyModelSchema.safeParse(model)
+  return parsed.success ? parsed.data : undefined
+})
+
+export const XApiKeyModelsResponseSchema = z
+  .looseObject({
+    data: z.array(XApiKeyModelItemSchema),
+    object: z.string().optional()
+  })
+  .transform((response) => {
+    const data = response.data.filter((model): model is z.output<typeof XApiKeyModelSchema> => model !== undefined)
+    return { ...response, data, skippedModelCount: response.data.length - data.length }
+  })
+
 // === OVMS (OpenVINO Model Server) ===
 
 export const OVMSConfigResponseSchema = z.record(

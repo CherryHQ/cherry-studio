@@ -3026,7 +3026,34 @@
         }
       },
       "name": "Command Code"
+    },
+    {
+      "availableInEditions": ["global"],
+      "defaultChatEndpoint": "openai-chat-completions",
+      "description": "X-APIKEY - AI model provider",
+      "endpointConfigs": {
+        "anthropic-messages": {
+          "adapterFamily": "anthropic"
+        },
+        "openai-chat-completions": {
+          "adapterFamily": "openai-compatible",
+          "baseUrl": "https://api.x-apikey.com/v1"
+        },
+        "openai-responses": {
+          "adapterFamily": "openai"
+        }
+      },
+      "id": "xapikey",
+      "metadata": {
+        "website": {
+          "apiKey": "https://x-apikey.com/console/token",
+          "docs": "https://x-apikey.com/docs",
+          "models": "https://x-apikey.com/pricing",
+          "official": "https://x-apikey.com"
+        }
+      },
+      "name": "X-APIKEY"
     }
   ],
-  "version": "4a5c189a267b8c77"
+  "version": "039ec780e1cca09b"
 }

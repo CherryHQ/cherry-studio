@@ -5,7 +5,7 @@
  * Bulk component lookup — ordinary icon rendering uses loaders.ts instead
  *
  * Generated at: 2026-12-11T08:45:21.525Z
- * Total icons: 178
+ * Total icons: 179
  */
 import { type CompoundIcon } from '../types'
 import { MinTop3Icon } from './3min-top'
@@ -186,6 +186,7 @@ import { YuanbaoIcon } from './yuanbao'
 import { ZAiIcon } from './z-ai'
 import { ZeroOneIcon } from './zero-one'
 import { ZhidaIcon } from './zhida'
+import { XapikeyIcon } from './xapikey/xapikey'
 import { ZhipuIcon } from './zhipu'
 
 export const PROVIDER_ICON_CATALOG = {
@@ -358,6 +359,7 @@ export const PROVIDER_ICON_CATALOG = {
   voyage: VoyageIcon,
   wenxin: WenxinIcon,
   'workers-ai': WorkersAiIcon,
+  xapikey: XapikeyIcon,
   xiaoyi: XiaoyiIcon,
   xinghuo: XinghuoIcon,
   xirang: XirangIcon,
@@ -368,3 +370,4 @@ export const PROVIDER_ICON_CATALOG = {
   zhida: ZhidaIcon,
   zhipu: ZhipuIcon
 } as const satisfies Record<ProviderIconKey, CompoundIcon>
+

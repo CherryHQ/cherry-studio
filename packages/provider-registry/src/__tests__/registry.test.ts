@@ -71,6 +71,32 @@ describe('portable registry', () => {
     })
   })
 
+  it('ships X-APIKEY as a keyed aggregator with chat, responses and Anthropic endpoints', () => {
+    const provider = createRegistry(bundledCatalog).findProvider('xapikey')
+
+    expect(provider).toMatchObject({
+      name: 'X-APIKEY',
+      availableInEditions: ['global'],
+      defaultChatEndpoint: 'openai-chat-completions',
+      endpointConfigs: {
+        'openai-chat-completions': {
+          adapterFamily: 'openai-compatible',
+          baseUrl: 'https://api.x-apikey.com/v1'
+        },
+        'openai-responses': { adapterFamily: 'openai' },
+        'anthropic-messages': { adapterFamily: 'anthropic' }
+      },
+      metadata: {
+        website: {
+          apiKey: 'https://x-apikey.com/console/token',
+          docs: 'https://x-apikey.com/docs',
+          models: 'https://x-apikey.com/pricing',
+          official: 'https://x-apikey.com'
+        }
+      }
+    })
+  })
+
   it('ships Command Code as a keyed aggregator with chat, responses and Anthropic endpoints', () => {
     const provider = createRegistry(bundledCatalog).findProvider('commandcode')
 
