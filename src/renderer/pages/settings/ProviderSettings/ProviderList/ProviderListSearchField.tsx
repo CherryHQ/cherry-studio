@@ -19,6 +19,7 @@ export default function ProviderListSearchField({
   trailing
 }: ProviderListSearchFieldProps) {
   const { t } = useTranslation()
+  const searchLabel = t('settings.provider.search')
 
   return (
     <div className={providerListClasses.searchRow}>
@@ -26,7 +27,8 @@ export default function ProviderListSearchField({
         <Search className={providerListClasses.searchIcon} />
         <input
           value={value}
-          placeholder={t('settings.provider.search')}
+          aria-label={searchLabel}
+          placeholder={searchLabel}
           onChange={(event: ChangeEvent<HTMLInputElement>) => onValueChange(event.target.value)}
           onKeyDown={(event: KeyboardEvent<HTMLInputElement>) => {
             if (event.key === 'Escape') {
