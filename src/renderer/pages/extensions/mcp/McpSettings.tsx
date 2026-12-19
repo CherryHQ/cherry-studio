@@ -35,8 +35,9 @@ import { cn } from '@renderer/utils/style'
 import type { UpdateMcpServerDto } from '@shared/data/api/schemas/mcpServers'
 import type { McpServer, McpServerType } from '@shared/data/types/mcpServer'
 import type { McpPrompt, McpResource, McpResourceTemplate, McpTool } from '@shared/types/mcp'
-import { isInMemoryBuiltinMcpServer } from '@shared/utils/mcp'
+import { isAppleCalendarMcpServer, isInMemoryBuiltinMcpServer } from '@shared/utils/mcp'
 
+import { AppleCalendarAccessRow } from './AppleCalendarAccessRow'
 import McpDescription from './McpDescription'
 import McpInstructions from './McpInstructions'
 import McpLogsTab from './McpLogsTab'
@@ -46,6 +47,7 @@ import McpResourceTemplateView from './McpResourceTemplate'
 import McpSkillsSection from './McpSkill'
 import McpToolsSection from './McpTool'
 import { useMcpServerTrust } from './useMcpServerTrust'
+import { useRequestCalendarAccessOnEnable } from './useRequestCalendarAccessOnEnable'
 import { toUpdateMcpServerDto } from './utils'
 
 const logger = loggerService.withContext('McpSettings')
@@ -78,6 +80,8 @@ const McpSettingsContent: React.FC<McpSettingsContentProps> = ({ server, updateM
   const updateServerBody = useCallback((body: UpdateMcpServerDto) => updateMcpServer({ body }), [updateMcpServer])
 
   const { ensureServerTrusted } = useMcpServerTrust(updateServerBody)
+  const requestCalendarAccessOnEnable = useRequestCalendarAccessOnEnable()
+  const isAppleCalendar = isAppleCalendarMcpServer(server)
   const [serverType, setServerType] = useState<McpServerType | undefined>(initialFormValues.serverType)
   const form = useForm<McpFormValues>({
     resolver: zodResolver(buildMcpSchema(t)) as any,
@@ -408,6 +412,7 @@ const McpSettingsContent: React.FC<McpSettingsContentProps> = ({ server, updateM
     }
 
     setLoadingServer(serverForUpdate.id)
+    if (active) await requestCalendarAccessOnEnable(serverForUpdate)
 
     try {
       if (active) {
@@ -580,21 +585,26 @@ const McpSettingsContent: React.FC<McpSettingsContentProps> = ({ server, updateM
               />
             )}
 
+            {isAppleCalendar && <AppleCalendarAccessRow />}
+
             <fieldset disabled={isPluginManaged} className="contents">
               <McpFormSection>
-                <McpIdentityFields {...fieldsProps} />
+                <McpIdentityFields {...fieldsProps} includeDescription={!isAppleCalendar} />
               </McpFormSection>
 
-              <McpFormSection>
-                <McpFormGrid>
-                  <McpEndpointField {...fieldsProps} />
-                  <McpTransportFields {...fieldsProps} />
-                </McpFormGrid>
-              </McpFormSection>
+              {/* Main launches the bundled helper itself, so these fields would accept edits that do nothing. */}
+              {!isAppleCalendar && (
+                <McpFormSection>
+                  <McpFormGrid>
+                    <McpEndpointField {...fieldsProps} />
+                    <McpTransportFields {...fieldsProps} />
+                  </McpFormGrid>
+                </McpFormSection>
+              )}
             </fieldset>
 
             <McpFormSection>
-              <McpRuntimeFields {...fieldsProps} />
+              <McpRuntimeFields {...fieldsProps} includeLongRunning={!isAppleCalendar} />
             </McpFormSection>
           </form>
         </Form>

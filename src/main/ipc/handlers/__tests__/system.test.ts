@@ -173,6 +173,32 @@ describe('systemHandlers', () => {
     expect(await systemHandlers['system.mac.request_screen_capture'](undefined, ctx('w1'))).toBe('denied')
   })
 
+  // The settings page reads the status every time it opens, so that read must never prompt.
+  it('mac calendar routes read, request and open settings through the access service', async () => {
+    const access = {
+      getStatus: vi.fn(async () => 'not-determined'),
+      requestAccess: vi.fn(async () => 'full-access'),
+      openSettings: vi.fn()
+    }
+    MockApplicationUtils.setService('AppleCalendarAccessService', access)
+
+    expect(await systemHandlers['system.mac.calendar_access_status'](undefined, ctx('w1'))).toBe('not-determined')
+    expect(access.requestAccess).not.toHaveBeenCalled()
+    expect(await systemHandlers['system.mac.request_calendar_access'](undefined, ctx('w1'))).toBe('full-access')
+    await systemHandlers['system.mac.open_calendar_settings'](undefined, ctx('w1'))
+    expect(access.getStatus).toHaveBeenCalledOnce()
+    expect(access.requestAccess).toHaveBeenCalledOnce()
+    expect(access.openSettings).toHaveBeenCalledOnce()
+  })
+
+  it('mac.open_calendar_settings reports a failure to open System Settings', async () => {
+    const openSettings = vi.fn(async () => Promise.reject(new Error('launch failed')))
+    MockApplicationUtils.setService('AppleCalendarAccessService', { openSettings })
+    await expect(systemHandlers['system.mac.open_calendar_settings'](undefined, ctx('w1'))).rejects.toThrow(
+      'launch failed'
+    )
+  })
+
   it('shell.open_path delegates to the file entry point that validates the path', async () => {
     await systemHandlers['system.shell.open_path']('/tmp/foo', ctx('w1'))
 

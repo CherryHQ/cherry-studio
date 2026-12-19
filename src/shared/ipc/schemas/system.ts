@@ -6,6 +6,16 @@ import { defineRoute } from '../define'
 
 const screenCapturePermissionStatusSchema = z.enum(['authorized', 'not-determined', 'denied', 'restricted'])
 
+/** The Calendars (TCC) status as the bundled Apple Calendar helper reports it. */
+export const CalendarAccessStatusSchema = z.enum([
+  'not-determined',
+  'full-access',
+  'write-only',
+  'denied',
+  'restricted'
+])
+export type CalendarAccessStatus = z.infer<typeof CalendarAccessStatusSchema>
+
 /**
  * System IPC schemas — host-environment queries, a caller-window devtools toggle, and
  * `system.shell.*` OS-shell integration (open a local path / external URL).
@@ -46,6 +56,10 @@ export const systemRequestSchemas = {
   // Takes no input on purpose: the pane URL is a fixed constant in main, and its
   // `x-apple.systempreferences:` scheme is not one `system.shell.open_website` accepts.
   'system.mac.open_screen_capture_settings': defineRoute({ input: z.void(), output: z.void() }),
+  // Calendar access is read through the Apple Calendar helper, so the grant lands on the process that uses it.
+  'system.mac.calendar_access_status': defineRoute({ input: z.void(), output: CalendarAccessStatusSchema }),
+  'system.mac.request_calendar_access': defineRoute({ input: z.void(), output: CalendarAccessStatusSchema }),
+  'system.mac.open_calendar_settings': defineRoute({ input: z.void(), output: z.void() }),
   // URL routes share MainWindowService's validation and external-application confirmation.
   'system.shell.open_path': defineRoute({ input: z.string(), output: z.void() }),
   'system.shell.open_external_website': defineRoute({

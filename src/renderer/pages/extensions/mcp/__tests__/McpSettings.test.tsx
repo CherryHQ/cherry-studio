@@ -1,6 +1,7 @@
 import { act, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import type { ReactNode } from 'react'
+import { SWRConfig } from 'swr'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type * as CherryStudioUi from '@cherrystudio/ui'
@@ -116,29 +117,43 @@ vi.mock('@renderer/components/mcp/McpServerFields', async (importOriginal) => {
   const actual = await importOriginal<Record<string, unknown>>()
   return {
     ...actual,
-    McpEndpointField: () => null,
-    McpIdentityFields: ({ form }: { form: { register: (name: 'name') => Record<string, unknown> } }) => (
-      <label>
-        Server name
-        <input {...form.register('name')} />
-      </label>
+    McpEndpointField: () => <span>Launch command</span>,
+    McpIdentityFields: ({
+      form,
+      includeDescription = true
+    }: {
+      form: { register: (name: 'name') => Record<string, unknown> }
+      includeDescription?: boolean
+    }) => (
+      <>
+        <label>
+          Server name
+          <input {...form.register('name')} />
+        </label>
+        {includeDescription && <span>Description field</span>}
+      </>
     ),
     McpRuntimeFields: ({
-      form
+      form,
+      includeLongRunning = true
     }: {
       form: { register: (name: 'timeout', opts?: { setValueAs?: (v: unknown) => unknown }) => Record<string, unknown> }
+      includeLongRunning?: boolean
     }) => (
-      <label>
-        Timeout
-        <input
-          type="number"
-          {...form.register('timeout', {
-            setValueAs: (v: unknown) => (v === '' || v == null ? undefined : Number(v))
-          })}
-        />
-      </label>
+      <>
+        {includeLongRunning && <span>Long running field</span>}
+        <label>
+          Timeout
+          <input
+            type="number"
+            {...form.register('timeout', {
+              setValueAs: (v: unknown) => (v === '' || v == null ? undefined : Number(v))
+            })}
+          />
+        </label>
+      </>
     ),
-    McpTransportFields: () => null
+    McpTransportFields: () => <span>Launch arguments and environment</span>
   }
 })
 
@@ -288,6 +303,25 @@ describe('McpSettings', () => {
     const resources = screen.getByRole('radio', { name: 'settings.mcp.tabs.resources' })
     const instructions = screen.getByRole('radio', { name: 'settings.mcp.instructions.title' })
     expect(tabs.indexOf(instructions)).toBe(tabs.indexOf(resources) + 1)
+  })
+
+  // A tab's fetch can hang on a stuck connection; turning the server off is how the user gets out.
+  it('keeps the switch usable while a tab loads', async () => {
+    currentSearch = {}
+    currentServer = { id: 'server-a', name: 'Server A', type: 'stdio', command: 'server-a', isActive: true }
+    mocks.request.mockImplementation((channel: string) =>
+      channel === 'mcp.server.refresh_tools' ? new Promise(() => {}) : Promise.resolve([])
+    )
+    const user = userEvent.setup()
+    render(<McpSettings />)
+
+    await user.click(screen.getByRole('radio', { name: 'settings.mcp.tabs.tools' }))
+    await waitFor(() =>
+      expect(mocks.request).toHaveBeenCalledWith('mcp.server.refresh_tools', { serverId: 'server-a' })
+    )
+    await user.click(screen.getByRole('switch'))
+
+    await waitFor(() => expect(mocks.updateMcpServer).toHaveBeenCalledWith({ body: { isActive: false } }))
   })
 
   it('defers tools/prompts/resources fetches until the matching tab is first opened', async () => {
@@ -695,5 +729,75 @@ describe('McpSettings', () => {
     await user.click(screen.getByRole('radio', { name: /settings\.mcp\.tabs\.resources/ }))
     expect(await screen.findByText('resource_v2')).toBeInTheDocument()
     expect(screen.queryByText('resource_v1')).not.toBeInTheDocument()
+  })
+
+  describe('Apple Calendar', () => {
+    const launchFields = [
+      'Launch command',
+      'Launch arguments and environment',
+      'Description field',
+      'Long running field'
+    ]
+
+    beforeEach(() => {
+      currentServer = {
+        id: 'apple-calendar-id',
+        name: '@cherry/apple-calendar',
+        type: 'stdio',
+        command: 'cherry-apple-calendar',
+        installSource: 'builtin',
+        isActive: false,
+        isTrusted: true
+      }
+      currentSearch = {}
+      mocks.request.mockImplementation(async (route: string) => {
+        if (route === 'system.mac.calendar_access_status') return 'not-determined'
+        if (route === 'system.mac.request_calendar_access') return 'full-access'
+        return []
+      })
+    })
+
+    const renderSettings = () =>
+      render(
+        <SWRConfig value={{ provider: () => new Map() }}>
+          <McpSettings />
+        </SWRConfig>
+      )
+
+    // Main launches the bundled helper itself, so editable launch fields would silently do nothing.
+    it('shows calendar access, the name, and the timeout instead of launch fields', async () => {
+      renderSettings()
+
+      expect(await screen.findByRole('group', { name: 'settings.mcp.calendar_access.title' })).toBeVisible()
+      expect(screen.getByLabelText('Server name')).toBeVisible()
+      expect(screen.getByLabelText('Timeout')).toBeVisible()
+      for (const field of launchFields) expect(screen.queryByText(field)).not.toBeInTheDocument()
+    })
+
+    it('keeps launch fields for other servers', () => {
+      currentServer = { ...currentServer, id: 'other-id', name: 'other', installSource: 'manual' }
+      renderSettings()
+
+      for (const field of launchFields) expect(screen.getByText(field)).toBeVisible()
+      expect(screen.queryByRole('group', { name: 'settings.mcp.calendar_access.title' })).not.toBeInTheDocument()
+    })
+
+    it('asks for calendar access before enabling while access is undetermined', async () => {
+      let answer: (status: string) => void = () => {}
+      mocks.request.mockImplementation(async (route: string) => {
+        if (route === 'system.mac.calendar_access_status') return 'not-determined'
+        if (route === 'system.mac.request_calendar_access') return new Promise<string>((resolve) => (answer = resolve))
+        return []
+      })
+      const user = userEvent.setup()
+      renderSettings()
+
+      await user.click(await screen.findByRole('switch'))
+
+      await waitFor(() => expect(mocks.request).toHaveBeenCalledWith('system.mac.request_calendar_access'))
+      expect(mocks.updateMcpServer).not.toHaveBeenCalled()
+      answer('full-access')
+      await waitFor(() => expect(mocks.updateMcpServer).toHaveBeenCalledWith({ body: { isActive: true } }))
+    })
   })
 })
