@@ -9,7 +9,7 @@ import { getSensitiveConfigValues } from '../../../../scripts/e2e/regression/con
 import { captureMaskedScreenshot } from '../../../../scripts/e2e/regression/screenshotEvidence'
 import en from '../../../../src/renderer/i18n/locales/en-us.json'
 import th from '../../../../src/renderer/i18n/locales/th-th.json'
-import { dismissOnboarding, selectSidebarApp } from '../helpers/navigation'
+import { dismissOnboarding, revealGlobalSidebar, selectSidebarApp } from '../helpers/navigation'
 import { closeSettings, openMcpServers, openSettingsSection, openSkillsLibrary, openUsage } from '../helpers/settings'
 import { inspectStartup, type StartupState } from '../helpers/startupInspection'
 import type { RegressionApp } from '../RegressionApp'
@@ -114,6 +114,10 @@ for (const [key, value] of Object.entries(en)) {
   candidates.add(translated)
   englishToThai.set(value, candidates)
 }
+const hasDistinctTranslation = (label: string): boolean => {
+  const candidates = englishToThai.get(label)
+  return !!candidates && [...candidates].some((candidate) => candidate !== label)
+}
 
 const escapeRegExp = (value: string) => value.replaceAll(/[.*+?^${}()|[\]\\]/g, String.raw`\$&`)
 const sidebarNames = (page: Page) =>
@@ -138,6 +142,13 @@ const foregroundBrightness = (page: Page) =>
     const [r, g, b, alpha] = context.getImageData(0, 0, 1, 1).data
     return alpha === 0 ? null : (r + g + b) / 3
   })
+// Entries still resolving carry the "loading" status as aria-description; resolved and missing ones do not.
+const loadingSidebarEntries = (page: Page) =>
+  page.locator(
+    [en['common.loading'], th['common.loading']]
+      .map((label) => `#app-sidebar button[aria-description="${label}"]`)
+      .join(', ')
+  )
 const visibleButtons = (scope: Locator) => scope.getByRole('button').filter({ visible: true })
 
 /** Every label that the catalogs translate must switch to one of its Thai values; none may stay a raw key or blank. */
@@ -152,7 +163,7 @@ function expectTranslatedText(english: readonly string[], translated: readonly s
     const candidates = englishToThai.get(label)
     if (!candidates) continue
     expect(candidates, `${surface} label "${label}" must use a Thai catalog value, got "${actual}"`).toContain(actual)
-    if ([...candidates].every((candidate) => candidate !== label)) changed += 1
+    if (actual !== label) changed += 1
   }
   expect(changed, `${surface} must switch to Thai text`).toBeGreaterThan(0)
 }
@@ -242,6 +253,36 @@ export async function settingsPersistence(app: RegressionApp, mainWindow: Page, 
     await expect(renderedControls().first(), `${section} must render controls`).toBeVisible()
     await expect(errorOverlay(), `${section} must not show an error overlay`).toHaveCount(0)
   }
+  // Settings swaps the global sidebar for its own navigation (AppShell.tsx), so the sidebar only mounts
+  // on a workspace tab and resolves its labels afresh on every mount.
+  const settledSidebarNames = async (): Promise<string[]> => {
+    await revealGlobalSidebar(page)
+    await expect(
+      page.locator('#app-sidebar button[aria-label]').first(),
+      'The global sidebar must render'
+    ).toBeVisible()
+    await expect(loadingSidebarEntries(page), 'The global sidebar must finish resolving its entries').toHaveCount(0, {
+      timeout: 10_000
+    })
+    return sidebarNames(page)
+  }
+  const leaveSettings = async () => {
+    await page.locator('[data-ui~="app.tab-bar"] [data-ui~="app.focused-tab-button"]').click()
+    await expect(settingsView()).toHaveCount(0)
+  }
+  // The shared account-menu helper only knows the English and Chinese entry names.
+  const openSettingsThroughAccountMenu = async () => {
+    const settingsItem = page.getByRole('menu').getByRole('menuitem', {
+      name: new RegExp(`^(?:${escapeRegExp(en['common.settings'])}|${escapeRegExp(th['common.settings'])})`)
+    })
+    await expect(async () => {
+      if (await settingsView().isVisible()) return
+      await revealGlobalSidebar(page)
+      await page.locator('#app-sidebar button[data-notification-anchor]:not([inert] *)').click()
+      await settingsItem.click({ timeout: 5_000 })
+      await expect(settingsView()).toBeVisible({ timeout: 5_000 })
+    }).toPass({ timeout: 30_000 })
+  }
 
   const original = await readPreferences()
   await testInfo.attach('MP-06 original preferences', {
@@ -287,6 +328,11 @@ export async function settingsPersistence(app: RegressionApp, mainWindow: Page, 
     await expect
       .poll(() => foregroundBrightness(page), { message: 'Dark theme must repaint the main interface with light text' })
       .toBeGreaterThan(128)
+    const englishSidebar = await settledSidebarNames()
+    expect(
+      englishSidebar.filter(hasDistinctTranslation).length,
+      'The global sidebar must show catalog-labelled entries before the language switch'
+    ).toBeGreaterThan(0)
     await screenshot('MP-06 dark theme applied to the main interface')
     await testInfo.attach('MP-06 main interface text brightness', {
       body: JSON.stringify({
@@ -324,7 +370,6 @@ export async function settingsPersistence(app: RegressionApp, mainWindow: Page, 
     expect(await navLabels(page)).toEqual(MENU_SECTION_LABELS)
     for (const { key } of TITLED_GROUPS) await expect(navigation().getByText(en[key], { exact: true })).toBeVisible()
     const englishNav = await navLabels(page)
-    const englishSidebar = await sidebarNames(page)
     await selectLanguage(THAI)
     await expect(navigation().getByRole('heading', { name: th['title.settings'], exact: true })).toBeVisible()
     await expect(
@@ -335,7 +380,6 @@ export async function settingsPersistence(app: RegressionApp, mainWindow: Page, 
       await expect(navigation().getByText(th[key], { exact: true })).toBeVisible()
       await expect(navigation().getByText(en[key], { exact: true })).toHaveCount(0)
     }
-    expectTranslatedText(englishSidebar, await sidebarNames(page), 'Global sidebar')
     await navigation().getByRole('button', { name: th['settings.general.common.title'], exact: true }).click()
     await expect(
       content().getByRole('heading', { name: th['settings.general.common.title'], exact: true })
@@ -360,6 +404,21 @@ export async function settingsPersistence(app: RegressionApp, mainWindow: Page, 
     await expect(themeButton(th['settings.theme.light'])).toBeVisible()
     await expect(themeButton(th['settings.theme.system'])).toBeVisible()
     await screenshot('MP-06 Thai appearance settings')
+    // The global sidebar is only mounted outside Settings: read it on the workspace tab, then reopen
+    // Settings through the account menu, whose entry name is now Thai.
+    await leaveSettings()
+    await expect(page.locator('[data-ui~="chat.view"]:visible')).toBeVisible()
+    let thaiSidebar: string[] = []
+    await expect(async () => {
+      thaiSidebar = await settledSidebarNames()
+      expectTranslatedText(englishSidebar, thaiSidebar, 'Global sidebar')
+    }).toPass({ timeout: 15_000 })
+    await testInfo.attach('MP-06 global sidebar labels', {
+      body: JSON.stringify({ english: englishSidebar, thai: thaiSidebar }, null, 2),
+      contentType: 'application/json'
+    })
+    await screenshot('MP-06 Thai global sidebar')
+    await openSettingsThroughAccountMenu()
     await navigation().getByRole('button', { name: th['settings.general.common.title'], exact: true }).click()
     await expect(page.locator('#setting-general-display-language')).toBeVisible()
     await selectLanguage(ENGLISH)

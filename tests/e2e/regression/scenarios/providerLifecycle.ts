@@ -118,6 +118,13 @@ export async function providerLifecycle(app: RegressionApp, page: Page, testInfo
         : null
     }, id)
 
+  /** The model list, check dialog and pricing drawer show the persisted display name, never the raw id. */
+  const readModelName = async (uniqueModelId: string) => {
+    const name = (await readModel(uniqueModelId))?.name
+    if (!name) throw new Error(`Model ${uniqueModelId} has no persisted display name yet`)
+    return name
+  }
+
   /** Answers the next loopback chat request; the caller drives the UI that sends it. */
   const answerNext = async (handle: (request: MockChatRequest) => void) =>
     (async () => {
@@ -150,13 +157,16 @@ export async function providerLifecycle(app: RegressionApp, page: Page, testInfo
     const prefix = 'provider-list-item-'
     if (!itemTestId?.startsWith(prefix)) throw new Error('QA provider ID is unavailable')
     providerId = itemTestId.slice(prefix.length)
+    const modelId = createUniqueModelId(providerId, server.modelId)
     const provider = await readProvider(providerId)
     expect(provider, 'The new provider must be persisted before setup').not.toBeNull()
 
     // Step 3: the setup dialog lists the loopback models; the selected model is verified by a real probe.
     const setup = page.getByRole('dialog').filter({ hasText: 'Choose models' })
     await expect(setup).toBeVisible()
-    const selectModel = setup.getByRole('checkbox', { name: `Select ${server.modelId}`, exact: true })
+    // The checkbox is named after the prettified display name ("Mock Chat"), so key the row on the
+    // screen-reader raw id the product keeps next to it instead of the display name.
+    const selectModel = setup.locator('label').filter({ hasText: server.modelId }).getByRole('checkbox')
     await expect(selectModel).toBeVisible()
     await selectModel.click()
     await expect(selectModel).toHaveAttribute('aria-checked', 'true')
@@ -172,7 +182,9 @@ export async function providerLifecycle(app: RegressionApp, page: Page, testInfo
     await expect(setup.getByRole('button', { name: 'Done', exact: true })).toBeVisible({ timeout: 30_000 })
     await setup.getByRole('button', { name: 'Done', exact: true }).click()
     await expect(setup).toBeHidden()
-    await expect(modelRow(page, server.modelId)).toBeVisible()
+    // The product prettifies the raw id into the display name ("Mock Chat") before persisting it.
+    const modelName = await readModelName(modelId)
+    await expect(modelRow(page, modelName)).toBeVisible()
     const enabledSwitch = detailShell(page).getByRole('switch').first()
     await expect(enabledSwitch).toHaveAttribute('aria-checked', 'true')
     const keyManagement = detailShell(page).getByRole('button', { name: 'API Key Management', exact: true }).first()
@@ -185,7 +197,7 @@ export async function providerLifecycle(app: RegressionApp, page: Page, testInfo
     await detailShell(page).getByRole('button', { name: 'Model Check', exact: true }).click()
     const check = page.getByRole('dialog', { name: 'Select the model to use for detection', exact: true })
     await expect(check).toBeVisible()
-    await expect(check.getByRole('combobox', { name: 'Select Model', exact: true })).toContainText(server.modelId)
+    await expect(check.getByRole('combobox', { name: 'Select Model', exact: true })).toContainText(modelName)
     await Promise.all([
       check.getByRole('button', { name: 'Start', exact: true }).click(),
       answerNext((request) => request.fail(`${CHECK_FAILURE_MARKER}: the mock upstream rejected this probe`))
@@ -238,9 +250,8 @@ export async function providerLifecycle(app: RegressionApp, page: Page, testInfo
     await screenshot('MP-03 QA provider model answers in a new conversation')
 
     // Step 6 (token tier): priced tokens are required before the billing preview can follow a multiplier.
-    const modelId = createUniqueModelId(providerId, server.modelId)
     await selectProvider(page, providerId, providerName)
-    let drawer = await openPricingDrawer(page, server.modelId)
+    let drawer = await openPricingDrawer(page, modelName)
     await drawer.getByLabel('Input Price', { exact: true }).fill('2')
     await drawer.getByLabel('Input Price', { exact: true }).blur()
     await drawer.getByLabel('Output Price', { exact: true }).fill('4')
@@ -298,7 +309,7 @@ export async function providerLifecycle(app: RegressionApp, page: Page, testInfo
     expect((await readProvider(providerId))?.settings?.billing?.defaultMultiplier).toBe(1.2)
 
     // Step 6 (image tier): both tiers survive reopening; blank, 0 and negative prices keep their contract.
-    drawer = await openPricingDrawer(page, server.modelId)
+    drawer = await openPricingDrawer(page, modelName)
     await expect(drawer.getByRole('combobox', { name: 'Price unit', exact: true })).toContainText('M Tokens')
     await selectPriceUnit(page, drawer, 'Image')
     const imagePrice = drawer.getByLabel('Image price', { exact: true })
@@ -309,7 +320,7 @@ export async function providerLifecycle(app: RegressionApp, page: Page, testInfo
       .toMatchObject({ price: 0.04, unit: 'image' })
     await closeOpenSettingsDrawer(page)
 
-    drawer = await openPricingDrawer(page, server.modelId)
+    drawer = await openPricingDrawer(page, modelName)
     await expect(drawer.getByRole('combobox', { name: 'Price unit', exact: true })).toContainText('Image')
     await expect(imagePrice).toHaveValue('0.04')
     await selectPriceUnit(page, drawer, 'M Tokens')
@@ -326,7 +337,7 @@ export async function providerLifecycle(app: RegressionApp, page: Page, testInfo
     await closeOpenSettingsDrawer(page)
 
     // A blank image price is unknown: reopening offers the token tier and no image price until one is entered.
-    drawer = await openPricingDrawer(page, server.modelId)
+    drawer = await openPricingDrawer(page, modelName)
     await expect(drawer.getByRole('combobox', { name: 'Price unit', exact: true })).toContainText('M Tokens')
     await selectPriceUnit(page, drawer, 'Image')
     await expect(imagePrice).toHaveValue('')
@@ -398,7 +409,7 @@ export async function providerLifecycle(app: RegressionApp, page: Page, testInfo
     page = await app.restart('authenticated')
     await dismissOnboarding(page)
     await selectProvider(page, providerId, providerName)
-    await expect(modelRow(page, server.modelId)).toBeVisible()
+    await expect(modelRow(page, modelName)).toBeVisible()
     expect(await readModel(modelId)).toMatchObject({
       isEnabled: true,
       pricing: {
@@ -414,7 +425,7 @@ export async function providerLifecycle(app: RegressionApp, page: Page, testInfo
     await expect(previewRow.getByRole('cell').nth(1)).toHaveText('2.4')
     await billing.getByRole('button', { name: 'Cancel', exact: true }).click()
     await expect(billing).toBeHidden()
-    drawer = await openPricingDrawer(page, server.modelId)
+    drawer = await openPricingDrawer(page, modelName)
     await expect(drawer.getByRole('combobox', { name: 'Price unit', exact: true })).toContainText('Image')
     await expect(drawer.getByLabel('Image price', { exact: true })).toHaveValue('0.04')
     await closeOpenSettingsDrawer(page)

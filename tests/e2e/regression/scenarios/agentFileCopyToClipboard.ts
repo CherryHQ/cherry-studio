@@ -22,6 +22,7 @@ const FILE_LABELS = ['Absolute Path', 'Relative Path', 'File Name', 'Copy File']
 const OPEN_FILE_LABELS = ['File Content', ...FILE_LABELS]
 const UNAVAILABLE_LABEL = 'Copy File (file unavailable…)'
 const COPIED_TOAST = 'Copied!'
+const TOGGLE_TREE = 'Toggle file tree'
 
 type Platform = RegressionApp['record']['platform']
 type FileRoute = 'file.get_clipboard_status' | 'file.copy_to_clipboard' | 'file.ensure_external_entry'
@@ -143,7 +144,6 @@ export async function agentFileCopyToClipboard(app: RegressionApp, page: Page, t
   const folderName = 'MP167 folder'
   const innerName = 'inner notes.txt'
   const innerRelative = `${folderName}/${innerName}`
-  const siblingName = 'MP167 sibling.txt'
   const lockedName = 'MP167 locked.txt'
   const innerContent = 'MP167 inner notes\n'
   const absolute = (...segments: string[]) => AbsoluteFilePathSchema.parse(join(app.paths.workspace, ...segments))
@@ -154,7 +154,6 @@ export async function agentFileCopyToClipboard(app: RegressionApp, page: Page, t
   await mkdir(folderPath, { recursive: true })
   await writeFile(rootPath, 'MP167 root notes\n')
   await writeFile(innerPath, innerContent)
-  await writeFile(join(app.paths.workspace, siblingName), 'MP167 sibling\n')
   await writeFile(lockedPath, 'MP167 locked\n')
 
   const menuMode = await page.evaluate(() => window.api.preference.get('menu.presentation_mode'))
@@ -189,6 +188,12 @@ export async function agentFileCopyToClipboard(app: RegressionApp, page: Page, t
     const row = (name: string) => tree.getByRole('treeitem', { name, exact: true })
     const fileTab = (name: string) => header.getByRole('tab', { name, exact: true })
     const crumb = (name: string) => breadcrumb.getByRole('button', { name, exact: true })
+    // A narrow pane covers the tree with the open file; the header toggle reveals it until another file opens.
+    const treeToggle = header.getByRole('button', { name: TOGGLE_TREE, exact: true })
+    const revealTree = async () => {
+      if ((await treeToggle.getAttribute('aria-pressed')) !== 'true') await treeToggle.click()
+      await expect(treeToggle).toHaveAttribute('aria-pressed', 'true')
+    }
 
     // Toasts auto-dismiss after 3 s, shorter than a clipboard poll, so record them as they mount.
     const toasts = await recordToasts(page)
@@ -289,7 +294,8 @@ export async function agentFileCopyToClipboard(app: RegressionApp, page: Page, t
 
     // 3) Folder segment of the breadcrumb copies the folder.
     const folderRow = row(folderName)
-    await folderRow.click()
+    await revealTree()
+    if ((await folderRow.getAttribute('aria-expanded')) !== 'true') await folderRow.click()
     await expect(folderRow).toHaveAttribute('aria-expanded', 'true')
     await row(innerName).click()
     await expect(fileTab(innerName)).toHaveAttribute('aria-selected', 'true')
@@ -314,13 +320,13 @@ export async function agentFileCopyToClipboard(app: RegressionApp, page: Page, t
     }
 
     // 5) Folder row of the file tree copies the folder.
+    await revealTree()
     submenu = await openCopySubmenu(folderRow, 'tree folder row')
     expect(await labels(submenu), 'tree folder row Copy submenu').toEqual(FILE_LABELS)
     await copyFile(submenu, folderPath, 'tree folder row Copy File')
 
-    // 6) Deleting the active file closes its preview, so a stale inactive tab keeps a missing target reachable.
-    await row(siblingName).click()
-    await expect(fileTab(siblingName)).toHaveAttribute('aria-selected', 'true')
+    // 6) The tab of an open file outlives the file on disk, which keeps a deleted target reachable.
+    await expect(fileTab(innerName)).toHaveAttribute('aria-selected', 'true')
     await unlink(innerPath)
     await expect(row(innerName)).toHaveCount(0)
     submenu = await openCopySubmenu(fileTab(innerName), 'deleted target')
@@ -337,6 +343,7 @@ export async function agentFileCopyToClipboard(app: RegressionApp, page: Page, t
     if (mac) {
       await chmod(lockedPath, 0o000)
       locked = true
+      await revealTree()
       submenu = await openCopySubmenu(row(lockedName), 'unreadable target')
       expect(await labels(submenu), 'unreadable target Copy submenu').toEqual([
         'Absolute Path',
