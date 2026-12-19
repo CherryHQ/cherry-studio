@@ -24,7 +24,7 @@ function ShellPreview({ text }: { text: string }) {
   // Bound the work before splitting a potentially very long single line.
   const tail = text.slice(-2048).trimEnd().split(/\r?\n/).slice(-6).join('\n')
   // oxlint-disable-next-line no-control-regex -- hide ANSI styling in the plain-text preview.
-  const plain = tail.replace(/\u001b\[[0-9;]*m/g, '')
+  const plain = tail.replace(/\u001b\[[0-9;:]*m/g, '')
   return (
     <div className="flex max-h-[7.5rem] flex-col justify-end overflow-hidden">
       <pre className="m-0 shrink-0 whitespace-pre-wrap break-all font-mono text-xs leading-5 text-muted-foreground">
