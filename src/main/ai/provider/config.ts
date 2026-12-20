@@ -39,6 +39,7 @@ import {
 } from '@shared/utils/provider'
 import { SystemProviderIds } from '@shared/utils/systemProviderId'
 
+import { upstreamBodyLimit } from '../messages/outboundMediaBudget'
 import type { ProviderConfig } from '../types'
 import { type AppProviderId, appProviderIds, type AppProviderSettingsMap } from '../types'
 import { customFetch } from '../utils/customFetch'
@@ -477,7 +478,21 @@ export async function resolveProviderAiSdkConfig(
   const isOpenAICompatibleChat =
     config.providerId === 'openai-compatible' &&
     (endpointType === ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS || endpointType === undefined)
-  config.providerSettings.fetch = isOpenAICompatibleChat ? withSseKeepaliveFilter(baseFetch) : baseFetch
+  if (endpointType === ENDPOINT_TYPE.ANTHROPIC_MESSAGES) {
+    const limit = upstreamBodyLimit(provider)
+    config.providerSettings.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
+      // Let the existing media repair policy handle the serialized payload before uploading it.
+      if (typeof init?.body === 'string' && Buffer.byteLength(init.body) > limit) {
+        return Response.json(
+          { type: 'error', error: { type: 'request_too_large', message: `Request body exceeds ${limit} bytes` } },
+          { status: 413 }
+        )
+      }
+      return baseFetch(input, init)
+    }
+  } else {
+    config.providerSettings.fetch = isOpenAICompatibleChat ? withSseKeepaliveFilter(baseFetch) : baseFetch
+  }
 
   return {
     config,

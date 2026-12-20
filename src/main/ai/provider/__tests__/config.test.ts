@@ -1019,6 +1019,23 @@ describe('providerToAiSdkConfig — builder dispatch matrix', () => {
     })
   })
 
+  it('allows exactly 32 MiB of Messages JSON and rejects one extra UTF-8 byte', async () => {
+    const provider = makeProvider({
+      id: 'anthropic',
+      defaultChatEndpoint: ENDPOINT_TYPE.ANTHROPIC_MESSAGES,
+      endpointConfigs: { [ENDPOINT_TYPE.ANTHROPIC_MESSAGES]: { baseUrl: 'https://api.anthropic.com' } }
+    })
+    const config = await providerToAiSdkConfig(provider, makeModel({ providerId: provider.id }))
+    const send = (body: string) =>
+      config.providerSettings.fetch!('https://api.anthropic.com/v1/messages', { method: 'POST', body })
+    vi.mocked(net.fetch).mockResolvedValue(Response.json({}))
+    const body = JSON.stringify({ messages: [{ role: 'user', content: '' }] })
+    const padding = 'a'.repeat(32 * 1024 * 1024 - body.length - 1)
+    expect((await send(body.replace('""', `"${padding}a"`))).status).toBe(200)
+    expect((await send(body.replace('""', `"${padding}é"`))).status).toBe(413)
+    expect(net.fetch).toHaveBeenCalledTimes(1)
+  })
+
   describe('CherryIn routing (default chat endpoint upgrades to cherryin-chat variant)', () => {
     it('routes the default cherryin chat endpoint to buildCherryinConfig, not the generic builder (REGRESSION)', async () => {
       // The resolver upgrades the default OpenAI chat endpoint to the `cherryin-chat` variant,
@@ -1081,6 +1098,28 @@ describe('providerToAiSdkConfig — builder dispatch matrix', () => {
 
       expect(config.providerId).toBe('cherryin')
       expect(config.providerSettings).toMatchObject({ endpointType: 'openai-response' })
+    })
+
+    it('rejects three 9 MiB PDFs before the first CherryIN Messages upload', async () => {
+      const provider = makeProvider({
+        id: 'cherryin',
+        endpointConfigs: {
+          [ENDPOINT_TYPE.ANTHROPIC_MESSAGES]: { baseUrl: 'https://open.cherryin.net', adapterFamily: 'cherryin' }
+        }
+      })
+      const model = makeModel({ providerId: provider.id, endpointTypes: [ENDPOINT_TYPE.ANTHROPIC_MESSAGES] })
+      const config = await providerToAiSdkConfig(provider, model)
+      const chat = createCherryIn(config.providerSettings as CherryInProviderSettings).languageModel(
+        'anthropic/claude-opus-5.5'
+      )
+      const data = new Uint8Array(9 * 1024 * 1024)
+      const pdf = { type: 'file' as const, mediaType: 'application/pdf', data }
+      vi.mocked(net.fetch).mockResolvedValue(new Response('Payload too large', { status: 413 }))
+
+      await expect(chat.doGenerate({ prompt: [{ role: 'user', content: [pdf, pdf, pdf] }] })).rejects.toMatchObject({
+        statusCode: 413
+      })
+      expect(vi.mocked(net.fetch).mock.calls.length).toBe(0)
     })
 
     it('generates Nano Banana 2.1 images at 2K via CherryIN generateContent', async () => {
