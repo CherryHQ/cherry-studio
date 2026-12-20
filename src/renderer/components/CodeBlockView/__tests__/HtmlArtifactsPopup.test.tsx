@@ -56,6 +56,15 @@ describe('HtmlArtifactsPopup', () => {
     MockUsePreferenceUtils.setPreferenceValue('chat.message.font_size', 14)
   })
 
+  it('gives the view selector its own header row at narrow widths', () => {
+    render(<HtmlArtifactsPopup open editable={false} title="HTML Artifacts" html="<h1>Hello</h1>" onClose={vi.fn()} />)
+
+    const selector = screen.getByRole('radiogroup', { name: 'html_artifacts.view_mode' }).parentElement
+    // Absolute centering let the selector overlap Capture Page at 200% zoom.
+    expect(selector).not.toHaveClass('absolute')
+    expect(selector).toHaveClass('@max-xl:row-start-2')
+  })
+
   it('defers preview and copies the full document in every layout', async () => {
     const user = userEvent.setup()
     const html = '  <script>run()</script>\n'.repeat(100)
