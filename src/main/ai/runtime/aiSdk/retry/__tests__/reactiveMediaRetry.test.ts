@@ -1,12 +1,13 @@
 import { createOpenAI } from '@ai-sdk/openai'
 import type { LanguageModelV3, LanguageModelV3CallOptions } from '@ai-sdk/provider'
 import { LLMock } from '@copilotkit/aimock'
-import { APICallError, generateText } from 'ai'
+import { APICallError, generateText, streamText, wrapLanguageModel } from 'ai'
 import { isEqual } from 'es-toolkit'
 import sharp from 'sharp'
 import { describe, expect, it, vi } from 'vitest'
 
 import { getTerminalModelError } from '../../../../utils/retryError'
+import { createCherryInImageCompressionMiddleware } from '../../params/features/cherryInImageCompression'
 import { createRetryableWrap } from '../createRetryableWrap'
 import type { RetryPolicy } from '../retryPolicy'
 
@@ -420,6 +421,23 @@ describe('structured image format rejections', () => {
   const png = { type: 'file', data: Buffer.from('png'), mediaType: 'image/png', filename: 'bad.png' } as const
   const pdf = { type: 'file', data: Buffer.from('pdf'), mediaType: 'application/pdf', filename: 'doc.pdf' } as const
 
+  const url = 'data:image/png;base64,' + png.data.toString('base64')
+  const image = { type: 'image_url', image_url: { url } }
+  const file = {
+    type: 'file',
+    file: { filename: pdf.filename, file_data: 'data:application/pdf;base64,' + pdf.data.toString('base64') }
+  }
+  const historyBody = {
+    messages: [
+      { role: 'user', content: [image] },
+      { role: 'assistant', content: 'OK' },
+      {
+        role: 'user',
+        content: [image, file]
+      }
+    ]
+  }
+
   function request(
     fields: Partial<ConstructorParameters<typeof APICallError>[0]>,
     { persistent = false, images = 1, history = false } = {}
@@ -430,7 +448,7 @@ describe('structured image format rejections', () => {
       if (persistent || prompts.length === 1) {
         throw new APICallError({
           url: 'https://provider.invalid/v1/chat/completions',
-          requestBodyValues: {},
+          requestBodyValues: history ? historyBody : { messages: [{ role: 'user', content: [image, file] }] },
           statusCode: 400,
           message: 'Bad Request',
           ...fields
@@ -457,13 +475,32 @@ describe('structured image format rejections', () => {
 
   it.each([
     ['OpenAI', { message, data, responseBody: JSON.stringify(data) }],
-    ['flat body', { responseBody: JSON.stringify({ code, param: null }) }],
+    ['flat body', { requestBodyValues: {}, responseBody: JSON.stringify({ code, param: null }) }],
     ['nested body', { responseBody: JSON.stringify({ detail: data }) }],
     ['gateway', { responseBody: JSON.stringify({ error: { code: 400, metadata: { raw: JSON.stringify(data) } } }) }],
     ['SDK data', { data: { errors: [{ type: ' Unsupported_Image_Format ' }] } }],
     ['MIME code', { data: { code: 'unsupported_mime_type', parameter: ['messages', 2, 'content', 0, 'image_url'] } }],
-    ['MIME message', { data: { type: 'invalid_request_error', param: 'image_url', message } }],
-    ['fallback message', { message, data: { field: 'input[2].content[0].input_image' } }],
+    ['MIME message', { requestBodyValues: {}, data: { type: 'invalid_request_error', param: 'image_url', message } }],
+    [
+      'fallback message',
+      {
+        message,
+        data: { field: 'input[2].content[0].input_image' },
+        requestBodyValues: {
+          input: [
+            { role: 'user', content: [{ type: 'input_image', image_url: url }] },
+            { role: 'assistant', content: 'OK' },
+            {
+              role: 'user',
+              content: [
+                { type: 'input_image', image_url: url },
+                { type: 'input_file', file_data: 'data:application/pdf;base64,cGRm' }
+              ]
+            }
+          ]
+        }
+      }
+    ],
     [
       'same path in SDK and body',
       {
@@ -490,7 +527,10 @@ describe('structured image format rejections', () => {
     [1, 2],
     [4, 3]
   ])('stops persistent rejections with %i images after %i calls', async (images, calls) => {
-    const { prompts, result } = request({ data: { code, param: null } }, { persistent: true, images })
+    const { prompts, result } = request(
+      { requestBodyValues: {}, data: { code, param: null } },
+      { persistent: true, images }
+    )
     await expect(result).rejects.toThrow()
     expect(prompts).toHaveLength(calls)
   })
@@ -521,10 +561,11 @@ describe('structured image format rejections', () => {
   const colors = ['red', 'green', 'blue'].map((name) => ({ ...png, filename: name + '.png', data: Buffer.from(name) }))
   const urls = colors.map((image) => 'data:image/png;base64,' + image.data.toString('base64'))
   const chat = urls.map((url) => ({ type: 'image_url', image_url: { url } }))
+  const chatBody = { messages: [{ role: 'user', content: chat }] }
   const system = { role: 'system', content: 'Inspect images' } as const
   const text = { type: 'text', text: 'Compare' } as const
 
-  function rejection(param: unknown, requestBodyValues: unknown = {}, data: unknown = { error: { code, param } }) {
+  function rejection(param: unknown, requestBodyValues: unknown, data: unknown = { error: { code, param } }) {
     return new APICallError({
       url: 'https://provider.invalid',
       statusCode: 400,
@@ -554,9 +595,9 @@ describe('structured image format rejections', () => {
       body: { messages: [system, { content: [text, ...chat] }] },
       prefix: true
     },
-    { path: ['messages', 0, 'content', 0], index: 0, body: {} },
-    { path: ['messages', 0, 'content', 2], index: 2, body: {} },
-    { path: 'messages/0/content/1', index: 1, body: {}, prefixSystem: true },
+    { path: ['messages', 0, 'content', 0], index: 0, body: chatBody },
+    { path: ['messages', 0, 'content', 2], index: 2, body: chatBody },
+    { path: 'messages/0/content/1', index: 1, body: chatBody, prefixSystem: true },
     {
       path: 'input[1].content[0].input_image',
       index: 0,
@@ -596,7 +637,7 @@ describe('structured image format rejections', () => {
   it('uses the main image message and a parameter without a code', async () => {
     const { prompts, result } = attempt(
       [{ role: 'user', content: colors }],
-      [rejection(null, {}, { field: 'messages[0].content[0]' })]
+      [rejection(null, chatBody, { field: 'messages[0].content[0]' })]
     )
     await result
     expect(prompts[1][0].content).toEqual([
@@ -606,13 +647,21 @@ describe('structured image format rejections', () => {
   })
 
   it.each(['messages[0].content[0].content[0]', 'input[0].output[0]'])(
-    'targets a nested tool image at %s without wire data',
+    'targets a nested tool image at %s',
     async (path) => {
       const value = colors.map((image) => ({
         type: 'image-data' as const,
         mediaType: image.mediaType,
         data: image.data.toString('base64')
       }))
+      const content = value.map(({ data }) => ({
+        type: 'image',
+        source: { type: 'base64', media_type: 'image/png', data }
+      }))
+      const output = urls.map((image_url) => ({ type: 'input_image', image_url }))
+      const body = path.startsWith('input')
+        ? { input: [{ type: 'function_call_output', output }] }
+        : { messages: [{ role: 'user', content: [{ type: 'tool_result', content }] }] }
       const { prompts, result } = attempt(
         [
           {
@@ -620,7 +669,7 @@ describe('structured image format rejections', () => {
             content: [{ type: 'tool-result', toolName: 'read', toolCallId: '1', output: { type: 'content', value } }]
           }
         ],
-        [rejection(path)]
+        [rejection(path, body)]
       )
       await result
       expect(prompts[1][0].content[0]).toMatchObject({
@@ -633,6 +682,220 @@ describe('structured image format rejections', () => {
       })
     }
   )
+
+  function redPng() {
+    return sharp({ create: { width: 512, height: 512, channels: 3, background: 'red' } })
+      .png({ compressionLevel: 0 })
+      .toBuffer()
+  }
+
+  it('keeps the original PNG for fallback after a compressed request fails without wire data', async () => {
+    const original = await redPng()
+    const attempts: LanguageModelV3CallOptions['prompt'][] = []
+    const primary = makeFakeModel(async ({ prompt }) => {
+      attempts.push(prompt)
+      throw rejection(param, {})
+    })
+    const fallback = makeFakeModel(async ({ prompt }) => {
+      attempts.push(prompt)
+      return okResult('fallback')
+    })
+    const wrap = createRetryableWrap({
+      fallbacks: [
+        async () => ({ model: { ...fallback, provider: 'backup', modelId: 'backup' }, providerId: 'backup' })
+      ],
+      retryPolicy: policy(true, 1),
+      requestRepairRetries: 2
+    })!
+    const model = wrap(
+      wrapLanguageModel({ model: primary, middleware: createCherryInImageCompressionMiddleware('full') })
+    )
+    const result = await model.doGenerate({ prompt: [{ role: 'user', content: [{ ...png, data: original }] }] })
+    expect(result.content).toEqual(okResult('fallback').content)
+    expect(attempts).toHaveLength(2)
+    expect(attempts[0][0].content[0]).toMatchObject({ mediaType: 'image/jpeg' })
+    expect(attempts[1][0].content[0]).toMatchObject({ mediaType: 'image/png', data: original })
+  })
+
+  it.each([
+    { stream: false, count: 1 },
+    { stream: true, count: 1 },
+    { stream: false, count: 3 },
+    { stream: true, count: 3 }
+  ])('repairs only the rejected JPEG among $count images (stream=$stream)', async ({ stream, count }) => {
+    const original = await redPng()
+    const files = await Promise.all(
+      ['red', 'green', 'blue'].slice(0, count).map(async (name, i) => ({
+        type: 'file' as const,
+        filename: name + '.png',
+        mediaType: 'image/png',
+        data:
+          i === 0
+            ? original
+            : await sharp({ create: { width: 2, height: 2, channels: 3, background: name } })
+                .png()
+                .toBuffer()
+      }))
+    )
+    const requests: { type: string; image_url?: { url: string }; text?: string }[][] = []
+    const model = createOpenAI({
+      apiKey: 'test',
+      fetch: async (_, init) => {
+        const body = JSON.parse(String(init?.body))
+        const content = body.messages[0].content
+        requests.push(typeof content === 'string' ? [{ type: 'text', text: content }] : content)
+        if (requests.length === 1) {
+          expect(requests[0][0].image_url?.url).toMatch(/^data:image\/jpeg;base64,/)
+          return Response.json(
+            {
+              error: {
+                type: 'invalid_request_error',
+                message: 'Invalid image format',
+                code: 'invalid_image_format',
+                param: 'messages[0].content[0].image_url'
+              }
+            },
+            { status: 400 }
+          )
+        }
+        if (!stream)
+          return Response.json({
+            choices: [{ index: 0, message: { role: 'assistant', content: 'ok' }, finish_reason: 'stop' }]
+          })
+        const chunk = { choices: [{ index: 0, delta: { content: 'ok' }, finish_reason: 'stop' }] }
+        return new Response('data: ' + JSON.stringify(chunk) + '\n\ndata: [DONE]\n\n', {
+          headers: { 'Content-Type': 'text/event-stream' }
+        })
+      }
+    }).chat('gpt-4o-mini')
+    const wrap = createRetryableWrap({
+      fallbacks: [],
+      retryPolicy: policy(),
+      requestRepairRetries: 2
+    })!
+    const options = {
+      model: wrap(wrapLanguageModel({ model, middleware: createCherryInImageCompressionMiddleware('full') })),
+      maxRetries: 0,
+      messages: [{ role: 'user' as const, content: files }]
+    }
+    const reply = stream ? await streamText(options).text : (await generateText(options)).text
+    expect(reply).toBe('ok')
+    expect(requests).toHaveLength(2)
+    expect(requests[0]).toHaveLength(count)
+    expect(requests[1]).toEqual([{ type: 'text', text: expect.stringContaining('red.png') }, ...requests[0].slice(1)])
+    expect(requests[1].slice(1).map((part) => part.image_url?.url)).toEqual(
+      files.slice(1).map((file) => 'data:image/png;base64,' + file.data.toString('base64'))
+    )
+  })
+
+  it.each(['empty', 'missing', 'expanded'])('handles %s wire data after three tool results', async (body) => {
+    const ids = ['1', '2', '3']
+    const prompt: LanguageModelV3CallOptions['prompt'] = [
+      system,
+      { role: 'user', content: [text] },
+      {
+        role: 'assistant',
+        content: ids.map((toolCallId) => ({ type: 'tool-call', toolCallId, toolName: 'read', input: {} }))
+      },
+      {
+        role: 'tool',
+        content: ids.map((toolCallId) => ({
+          type: 'tool-result',
+          toolCallId,
+          toolName: 'read',
+          output: { type: 'text', value: 'ok' }
+        }))
+      },
+      { role: 'assistant', content: [text] },
+      { role: 'user', content: [colors[0]] },
+      { role: 'assistant', content: [text] },
+      { role: 'user', content: [colors[1]] },
+      { role: 'assistant', content: [text] },
+      { role: 'user', content: [colors[2]] }
+    ]
+    const messages = [
+      system,
+      { role: 'user', content: text.text },
+      {
+        role: 'assistant',
+        tool_calls: ids.map((id) => ({ id, type: 'function', function: { name: 'read', arguments: '{}' } }))
+      },
+      ...ids.map((tool_call_id) => ({ role: 'tool', tool_call_id, content: 'ok' })),
+      ...chat.flatMap((part) => [
+        { role: 'assistant', content: text.text },
+        { role: 'user', content: [part] }
+      ])
+    ]
+    const error = rejection(
+      'messages[7].content[0].image_url',
+      body === 'expanded' ? { messages } : body === 'empty' ? {} : undefined
+    )
+    const { prompts, result } = attempt(prompt, [error])
+    if (body !== 'expanded') {
+      await expect(result).rejects.toBe(error)
+      expect(prompts).toHaveLength(1)
+    } else {
+      expect((await result).content).toEqual(okResult('recovered').content)
+      expect(prompts).toHaveLength(2)
+      expect(prompts[1][5].content).toEqual([{ type: 'text', text: expect.stringContaining('red.png') }])
+    }
+    expect(prompts.at(-1)?.[7].content).toEqual([colors[1]])
+    expect(prompts.at(-1)?.[9].content).toEqual([colors[2]])
+  })
+
+  const toolImages = colors
+    .slice(0, 2)
+    .map(({ data, mediaType }) => ({ type: 'image-data' as const, mediaType, data: data.toString('base64') }))
+  const geminiPrompt: LanguageModelV3CallOptions['prompt'] = [
+    { role: 'user', content: [colors[0]] },
+    { role: 'assistant', content: [{ type: 'tool-call', toolName: 'read', toolCallId: '1', input: {} }] },
+    {
+      role: 'tool',
+      content: [
+        { type: 'tool-result', toolName: 'read', toolCallId: '1', output: { type: 'content', value: toolImages } }
+      ]
+    }
+  ]
+  const inlineParts = toolImages.map(({ data, mediaType }) => ({ inlineData: { data, mimeType: mediaType } }))
+  function geminiBody(first: unknown, key = 'functionResponse') {
+    return {
+      contents: [
+        { role: 'user', parts: [inlineParts[0]] },
+        { role: 'model', parts: [{ functionCall: { name: 'read', args: {} } }] },
+        { role: 'user', parts: [{ [key]: { name: 'read', response: {}, parts: [first, inlineParts[1]] } }] }
+      ]
+    }
+  }
+
+  it.each([
+    ['contents[2].parts[0].functionResponse.parts[0].inlineData', 'functionResponse'],
+    ['contents[2].parts[0].function_response.parts[0].inline_data.data', 'functionResponse'],
+    ['contents[2].parts[0].functionResponse.parts[0].inlineData.mimeType', 'function_response'],
+    ['contents[0].parts[0].inlineData', 'functionResponse']
+  ])('distinguishes identical Gemini user and tool images for %s', async (path, key) => {
+    const first =
+      key === 'function_response'
+        ? { inline_data: { mime_type: 'image/png', data: toolImages[0].data } }
+        : inlineParts[0]
+    const { prompts, result } = attempt(geminiPrompt, [rejection(path, geminiBody(first, key))])
+    expect((await result).content).toEqual(okResult('recovered').content)
+    const user = path.startsWith('contents[0]')
+    const omitted = { type: 'text', text: expect.stringContaining('rejected by provider media validation') }
+    expect(prompts[1][0].content).toEqual([user ? omitted : colors[0]])
+    expect(prompts[1][2].content[0]).toMatchObject({
+      output: { value: [user ? toolImages[0] : omitted, toolImages[1]] }
+    })
+  })
+
+  it.each([
+    ['inlineData', { inlineData: { mimeType: 'application/pdf', data: toolImages[0].data } }],
+    ['fileData', { fileData: { mimeType: 'image/png', fileUri: 'gs://bucket/image.png' } }]
+  ] as const)('propagates Gemini non-inline-image %s errors', async (key, part) => {
+    const error = rejection('contents[2].parts[0].functionResponse.parts[0].' + key, geminiBody(part))
+    const { prompts, result } = attempt(geminiPrompt, [error])
+    await expect(result).rejects.toBe(error)
+    expect(prompts).toHaveLength(1)
+  })
 
   it.each([0, 1])('distinguishes equal bytes at position %i and ignores unrelated sibling errors', async (index) => {
     const duplicate = { ...colors[0], filename: 'copy.png' }
@@ -682,8 +945,10 @@ describe('structured image format rejections', () => {
   })
 
   it('does not remove another image when the provider names a placeholder again', async () => {
-    const error = rejection('messages[0].content[0]')
-    const { prompts, result } = attempt([{ role: 'user', content: colors }], [error, error])
+    const error = rejection('messages[0].content[0]', {
+      messages: [{ role: 'user', content: [text, ...chat.slice(1)] }]
+    })
+    const { prompts, result } = attempt([{ role: 'user', content: colors }], [rejection(param, chatBody), error])
     await expect(Promise.resolve(result).catch(getTerminalModelError)).resolves.toBe(error)
     expect(prompts).toHaveLength(2)
     expect(prompts[1][0].content).toEqual([
@@ -693,7 +958,11 @@ describe('structured image format rejections', () => {
   })
 
   it.each([2, 3])('limits successive indexed rejections of %i images to two repairs', async (count) => {
-    const errors = colors.slice(0, count).map((_, index) => rejection(`messages[0].content[${index}]`))
+    const errors = colors.slice(0, count).map((_, index) =>
+      rejection(`messages[0].content[${index}]`, {
+        messages: [{ role: 'user', content: chat.map((part, i) => (i < index ? text : part)) }]
+      })
+    )
     const { prompts, result } = attempt([{ role: 'user', content: colors }], errors)
     if (count === 2) expect((await result).content).toEqual(okResult('recovered').content)
     else await expect(Promise.resolve(result).catch(getTerminalModelError)).resolves.toBe(errors[2])
@@ -714,10 +983,19 @@ describe('structured image format rejections', () => {
     )
   }
 
-  async function expectNoRepair(body: unknown, errorMessage: string, prompt: LanguageModelV3CallOptions['prompt']) {
+  const inlineImage = {
+    type: 'image_url',
+    image_url: { url: 'data:image/png;base64,' + inline.data.toString('base64') }
+  }
+  async function expectNoRepair(
+    body: unknown,
+    errorMessage: string,
+    prompt: LanguageModelV3CallOptions['prompt'],
+    messages: unknown[]
+  ) {
     const error = new APICallError({
       url: 'https://provider.invalid/v1/chat/completions',
-      requestBodyValues: {},
+      requestBodyValues: { messages },
       statusCode: 400,
       message: errorMessage,
       data: body,
@@ -744,7 +1022,12 @@ describe('structured image format rejections', () => {
       message: urlMessage
     }
     const remote = { ...png, data: new URL('https://example.com/bad-url') }
-    await expectNoRepair({ error }, urlMessage, [{ role: 'user', content: [inline, remote] }])
+    await expectNoRepair(
+      { error },
+      urlMessage,
+      [{ role: 'user', content: [inline, remote] }],
+      [{ role: 'user', content: [inlineImage, { type: 'image_url', image_url: { url: remote.data.href } }] }]
+    )
   })
 
   const pdfError = { param: 'messages[1].content[0].file', code: 'unsupported_mime_type', message }
@@ -758,10 +1041,18 @@ describe('structured image format rejections', () => {
     ['array without messages', { errors: [{ param: urlError.param }] }],
     ['multiple parameters', { param: pdfError.param, detail: { param: urlError.param } }]
   ] as const)('does not borrow the SDK MIME message for %s', async (_, body) => {
-    await expectNoRepair(body, message, [
-      { role: 'user', content: [{ type: 'text', text: 'Compare' }, inline] },
-      { role: 'user', content: [pdf] }
-    ])
+    await expectNoRepair(
+      body,
+      message,
+      [
+        { role: 'user', content: [{ type: 'text', text: 'Compare' }, inline] },
+        { role: 'user', content: [pdf] }
+      ],
+      [
+        { role: 'user', content: [text, inlineImage] },
+        { role: 'user', content: [file] }
+      ]
+    )
   })
 
   it('keeps the existing image budget repair for image size errors even with a bad image code', async () => {

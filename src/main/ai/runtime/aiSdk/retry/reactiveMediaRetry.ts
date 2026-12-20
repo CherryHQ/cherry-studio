@@ -14,6 +14,7 @@ import {
 import { parseDataUrl } from '@shared/utils/dataUrl'
 
 import { getTerminalModelError } from '../../../utils/retryError'
+import { getCompressedUserImageHashAliases } from '../params/features/cherryInImageCompression'
 import { isCloudGenerationConflict } from '../params/features/providerErrorBoundary'
 
 export const MAX_REACTIVE_MEDIA_RETRIES = 2
@@ -106,7 +107,7 @@ function extractParamPath(record: Record<string, unknown>) {
 type MediaRejection =
   | { kind: 'image-budget' }
   | { kind: 'payload-budget' }
-  | { kind: 'bad-image'; paths: Set<string>; body: unknown }
+  | { kind: 'bad-image'; paths: Set<string>; body: unknown; wireHashAliases?: ReadonlyMap<string, string> }
 
 function classifyMediaRejection(error: unknown): MediaRejection | undefined {
   if (isCloudGenerationConflict(error) || !APICallError.isInstance(error)) return
@@ -146,7 +147,12 @@ function classifyMediaRejection(error: unknown): MediaRejection | undefined {
   })
   // A competing or unrecognized indexed error must never enable the unindexed fallback.
   if (!badImage || (!targets.size && paths.some((path) => path && INDEXED_PARAM_RE.test(path)))) return undefined
-  return { kind: 'bad-image', paths: targets, body: error.requestBodyValues }
+  return {
+    kind: 'bad-image',
+    paths: targets,
+    body: error.requestBodyValues,
+    wireHashAliases: getCompressedUserImageHashAliases(error)
+  }
 }
 
 function modalityOf(mediaType: string): 'image' | 'pdf' | 'video' | 'audio' | 'media' {
@@ -255,11 +261,13 @@ function wireImages(messages: unknown[], root: string) {
     if (!isPlainObject(node)) return
     const hash = wireImageHash(node)
     if (hash) images.push({ path, hash })
-    if (depth === 2) return
+    if (depth === 3) return
     for (const key of ['content', 'parts', 'output']) {
       const parts = node[key]
       if (Array.isArray(parts)) parts.forEach((part, i) => visit(part, `${path}.${key}.${i}`, depth + 1))
     }
+    const functionResponse = node.functionResponse ?? node.function_response
+    if (isPlainObject(functionResponse)) visit(functionResponse, `${path}.functionResponse`, depth + 1)
   }
   messages.forEach((message, i) => visit(message, `${root}.${i}`, 0))
   return images
@@ -267,61 +275,42 @@ function wireImages(messages: unknown[], root: string) {
 
 function resolveBadImageTargets(
   rejection: Extract<MediaRejection, { kind: 'bad-image' }>,
-  prompt: LanguageModelV3Prompt,
   candidates: MediaLocation[]
 ) {
-  const { paths, body } = rejection
+  const { paths, body, wireHashAliases } = rejection
   if (!paths.size) return [candidates.at(-1)!]
 
   const parts = new Set(
     [...paths].map((path) =>
-      path.replace(/\.(?:image_url(?:\.url)?|input_image|inline_data|inlineData|source)(?:\.data)?$/, '')
+      path
+        .replaceAll('.function_response.', '.functionResponse.')
+        .replace(
+          /\.(?:image_url(?:\.url)?|input_image|inline_data|inlineData|source)(?:\.(?:data|mimeType|mime_type|media_type))?$/,
+          ''
+        )
     )
   )
   const targets = new Set<MediaLocation>()
-  if (body != null && !isPlainObject(body)) return targets
-  if (body && Object.keys(body).length > 0) {
-    const byHash = Map.groupBy(candidates, (item) => contentHash(item.data))
-    for (const root of ['messages', 'input', 'contents']) {
-      const messages = body[root]
-      if (!Array.isArray(messages)) continue
-      const images = wireImages(messages, root)
-      for (const [hash, occurrences] of Map.groupBy(images, (image) => image.hash)) {
-        const matches = byHash.get(hash)
-        if (matches?.length !== occurrences.length) continue
-        occurrences.forEach(({ path }, index) => {
-          if (parts.has(path)) targets.add(matches[index])
-        })
-      }
+  // Providers can expand tool results or trim history, so wire indices cannot index the prompt.
+  if (!isPlainObject(body) || !Object.keys(body).length) return targets
+  const byHash = Map.groupBy(candidates, (item) => {
+    const hash = contentHash(item.data)
+    if (!hash) return undefined
+    return item.id.startsWith('u:') ? (wireHashAliases?.get(hash) ?? hash) : hash
+  })
+  for (const root of ['messages', 'input', 'contents']) {
+    const messages = body[root]
+    if (!Array.isArray(messages)) continue
+    const images = wireImages(messages, root)
+    for (const [hash, occurrences] of Map.groupBy(images, (image) => image.hash)) {
+      const matches = byHash.get(hash)
+      if (matches?.length !== occurrences.length) continue
+      occurrences.forEach(({ path }, index) => {
+        if (parts.has(path)) targets.add(matches[index])
+      })
     }
-    return targets
   }
 
-  for (const path of parts) {
-    const match =
-      /^(messages|input|contents)\.(\d+)\.(content|parts|output)\.(\d+)(?:\.(?:content|parts|output)\.(\d+))?$/.exec(
-        path
-      )
-    if (!match) continue
-    const [, root, messageIndex, key, partIndex, nestedIndex] = match
-    // Some providers move leading system instructions outside the message list.
-    let index = Number(messageIndex)
-    if (
-      prompt[0]?.role === 'system' &&
-      (root === 'contents' || prompt[index]?.role === 'system' || prompt[index]?.role === 'assistant')
-    ) {
-      index += prompt.findIndex((message) => message.role !== 'system')
-    }
-    const message = prompt[index]
-    let id: string | undefined
-    if (message?.role === 'user' && nestedIndex === undefined && key !== 'output') id = `u:${index}:${partIndex}`
-    if (message?.role === 'tool') {
-      if (nestedIndex !== undefined) id = `t:${index}:${partIndex}:${nestedIndex}`
-      else if (message.content.length === 1) id = `t:${index}:0:${partIndex}`
-    }
-    const target = candidates.find((item) => item.id === id)
-    if (target) targets.add(target)
-  }
   return targets
 }
 
@@ -419,7 +408,7 @@ export function reactiveMediaRetry(maxRetries: number): Retryable<LanguageModel>
         )
       }
     } else {
-      for (const target of resolveBadImageTargets(rejection, current.options.prompt, candidates)) {
+      for (const target of resolveBadImageTargets(rejection, candidates)) {
         replacements.set(
           target.id,
           formatRejectedMediaPlaceholder({
