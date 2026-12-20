@@ -29,9 +29,9 @@ Add a fourth `Group by` mode, `status`, organizing unpinned and ungrouped sessio
    - Order: `Pinned` (if any) → custom groups (if any) → `Needs you` → `Active` → `Done`, hiding empty status groups.
    - Store collapse state independently under `ui.agent.session.expansion.status` / `ui.window.agent.session.expansion.status`, defaulting to `[SESSION_STATUS_DONE_GROUP_ID]` so only **Done** starts collapsed.
    - Disallow cross-status-group drags so completion remains an explicit menu action while keeping custom-group drags and manual within-group reordering.
-4. **Context-menu-only toggle and quiet row indicator**:
+4. **Context-menu-only toggle and clean completed rows**:
    - Add `session.toggle-done` (`Mark as done` / `Mark as active`, disabled while `isBusy` or `isDeleting`) inside the session context menu only; do not add hover shortcut buttons or header buttons.
-   - Show a quiet `CheckCircle2` indicator (`status: 'completed'`) in `ConversationRowStatus` across all grouping modes when a session is marked `Done` and has no higher-priority live state.
+   - Completed sessions render no extra row icon (`conversationRowStatus` resolves to `null` when `completedAt != null` and no live state applies), suppressing stale historical `error` and unread `done` indicators while still yielding to live approval/streaming states.
 
 ## Alternatives considered
 
@@ -45,12 +45,12 @@ Add a fourth `Group by` mode, `status`, organizing unpinned and ungrouped sessio
 - Existing sessions remain `Active` after upgrading (`completed_at IS NULL`).
 - Switching between `time`, `workdir`, `agent`, and `status` preserves each mode's independent expansion state.
 - `Sessions.tsx` incurs zero extra stream-status subscriptions outside `status` mode.
-- The quiet `completed` checkmark appears in every grouping mode whenever a session has `completedAt != null` and no higher-priority live state.
+- Completed sessions suppress stale historical `error` and unread `done` indicators without adding a redundant checkmark icon.
 
 ## Verification
 
 - AC1 — `AgentSessionService.test.ts` verifies `completedAt` persistence via `completed: true / false`, unchanged `lastActivityAt`, automatic clearing on `advanceLastActivityAtTx`, and skipping completed placeholders in `reuseOrCreatePlaceholderWithImpact`.
 - AC2 — `sessionListHelpers.test.ts` verifies all five priority rules of `resolveAgentSessionStatusBucket`, flat group order (`Pinned` → custom → `Needs you` → `Active` → `Done`), and cross-status drag rejection.
 - AC3 — `useAgentSessionStreamStatuses.test.ts` verifies `isStreaming` and `isAwaitingApproval` for both terminal `'awaiting-approval'` and mid-stream `awaitingApprovalAnchors`.
-- AC4 — `sessionItemActions.test.tsx`, `SessionItem.test.tsx`, and `Sessions.test.tsx` verify context-menu toggle behavior, busy disabling, quiet row indicator precedence, `Status` grouping, default-collapsed `Done`, and persisted expansion state.
-- AC5 — Manual Electron check pending against a running dev instance (`Status` grouping toggle, restart persistence, and sending a new message to reopen a `Done` session).
+- AC4 — `sessionItemActions.test.tsx`, `SessionItem.test.tsx`, and `Sessions.test.tsx` verify context-menu toggle behavior, busy disabling, suppression of stale error indicators for completed sessions, `Status` grouping, default-collapsed `Done`, recessed bucket header styling, and persisted expansion state.
+- AC5 — Verified on a live isolated Electron dev instance (`Status` grouping toggle, context-menu-only `Mark as done` / `Mark as active`, default-collapsed `Done`, clean completed rows with no trailing checkmark, and SQLite/preference persistence across restart; auto-reopen on real LLM send is covered by `AgentSessionService.test.ts`).

@@ -1,7 +1,7 @@
-import { CheckCircle2, CircleAlert, Loader2 } from 'lucide-react'
+import { CircleAlert, Loader2 } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 
-export type ConversationRowStatusValue = 'approval' | 'completed' | 'done' | 'error' | 'pending'
+export type ConversationRowStatusValue = 'approval' | 'done' | 'error' | 'pending'
 
 type ConversationRowStatusProps = {
   status: ConversationRowStatusValue | null
@@ -36,9 +36,7 @@ export function ConversationRowStatus({ status, testId }: ConversationRowStatusP
       ? t('message.tools.status.running')
       : status === 'error'
         ? t('message.tools.status.error')
-        : status === 'completed'
-          ? t('agent.session.group.status.done')
-          : t('message.tools.status.done')
+        : t('message.tools.status.done')
 
   return (
     <span aria-label={statusLabel} className={CONVERSATION_ROW_STREAM_INDICATOR_CLASS} data-testid={testId} role="img">
@@ -46,8 +44,6 @@ export function ConversationRowStatus({ status, testId }: ConversationRowStatusP
         <Loader2 aria-hidden="true" className="size-3 animate-spin text-foreground-tertiary" />
       ) : status === 'error' ? (
         <CircleAlert aria-hidden="true" className="size-3 text-error" />
-      ) : status === 'completed' ? (
-        <CheckCircle2 aria-hidden="true" className="size-3 text-foreground-tertiary" />
       ) : (
         <span aria-hidden="true" className="size-1.25 rounded-full bg-success" />
       )}

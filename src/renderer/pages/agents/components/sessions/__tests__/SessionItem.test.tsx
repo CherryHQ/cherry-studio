@@ -614,7 +614,7 @@ describe('SessionItem', () => {
     expect(screen.queryByTestId('agent-session-meta-project')).not.toBeInTheDocument()
   })
 
-  it('renders a quiet completed indicator, lets users toggle done only from context menu, and yields to approval', async () => {
+  it('suppresses stale error indicators for completed sessions, toggles done only from context menu, and yields to approval', async () => {
     const user = userEvent.setup()
     const onToggleDone = vi.fn()
     const Provider = ResourceList.Provider<AgentSessionEntity>
@@ -648,7 +648,7 @@ describe('SessionItem', () => {
       </Provider>
     )
 
-    expect(screen.getByRole('img', { name: 'agent.session.group.status.done' })).toBeInTheDocument()
+    expect(screen.queryByTestId('agent-session-stream-indicator')).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'agent.session.mark_active' })).not.toBeInTheDocument()
     await user.click(screen.getByRole('menuitem', { name: 'agent.session.mark_active' }))
     expect(onToggleDone).toHaveBeenCalledWith(completedSession, false)

@@ -195,7 +195,7 @@ const SessionItem = ({
     : isStreamPending
       ? 'pending'
       : isCompleted
-        ? 'completed'
+        ? null
         : isStreamErrored
           ? 'error'
           : !isActive && isStreamFulfilled
