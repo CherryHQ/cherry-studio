@@ -5,6 +5,8 @@
   "scripts": {
     "build:native": "node scripts/build-native.cjs",
     "prepare:native": "node scripts/prepare-native.cjs",
+    "smoke:macos": "node scripts/smoke-packaged.cjs --native",
+    "smoke:packaged": "node scripts/smoke-packaged.cjs",
     "test": "vitest run",
     "test:native": "swift test --package-path native",
     "typecheck": "pnpm --workspace-root exec tsrs --noEmit -p native/apple-calendar/tsconfig.json"

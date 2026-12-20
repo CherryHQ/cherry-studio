@@ -189,6 +189,12 @@ mac:
   extraFiles:
     - from: native/system-speech/dist/native/darwin-${arch}/cherry-system-speech
       to: Helpers/cherry-system-speech
+    - from: native/apple-calendar/dist/native/darwin-${arch}/cherry-apple-calendar
+      to: Helpers/cherry-apple-calendar
+  extraResources:
+    # The calendar helper adapts iMCP's EventKit code; its MIT license must ship with it.
+    - from: native/apple-calendar/LICENSE-iMCP.md
+      to: licenses/apple-calendar/LICENSE-iMCP.md
   entitlementsInherit: build/entitlements.mac.plist
   sign: scripts/packaging/mac-sign.js
   notarize: false

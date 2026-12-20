@@ -1,16 +1,28 @@
 const { signAsync } = require('@electron/osx-sign')
 const path = require('node:path')
 
-const helperEntitlements = path.resolve(__dirname, '../..', 'build', 'entitlements.system-speech.plist')
+const buildDirectory = path.resolve(__dirname, '../..', 'build')
+
+// Each hardened helper gets only what it needs, never Electron's relaxed inherited set.
+const helperEntitlements = {
+  'cherry-apple-calendar': path.join(buildDirectory, 'entitlements.apple-calendar.plist'),
+  'cherry-system-speech': path.join(buildDirectory, 'entitlements.system-speech.plist')
+}
 
 function createOptionsForFile(appPath, originalOptionsForFile) {
-  const helperPath = path.join(appPath, 'Contents', 'Helpers', 'cherry-system-speech')
+  const entitlementsByPath = new Map(
+    Object.entries(helperEntitlements).map(([name, entitlements]) => [
+      path.join(appPath, 'Contents', 'Helpers', name),
+      entitlements
+    ])
+  )
 
   return (filePath) => {
     const options = originalOptionsForFile?.(filePath)
-    if (filePath !== helperPath) return options
+    const entitlements = entitlementsByPath.get(filePath)
+    if (!entitlements) return options
 
-    return { ...options, entitlements: helperEntitlements }
+    return { ...options, entitlements }
   }
 }
 

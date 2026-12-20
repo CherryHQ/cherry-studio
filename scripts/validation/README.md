@@ -102,7 +102,9 @@ Linux host and two Windows hosts to full CI and remains part of the required gen
 On macOS or Windows, run `pnpm check --all --group platform` for local native
 verification. It selects `.native.test` and `.native.spec` files by host tag and
 requires passing cases for the expected native contracts. It also builds and
-probes the real system speech helper. The Windows probe needs no installed SAPI
+probes the real system speech helper. On macOS it also builds, probes and tests the
+Apple Calendar helper: PR CI has no macOS runner, and the macOS release and nightly builds
+compile the helper without testing it. The Windows probe needs no installed SAPI
 voice or recognizer. The local platform command also runs sandbox tests. On Windows
 it selects the sandbox contract directory.
 
