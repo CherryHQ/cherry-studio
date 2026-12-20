@@ -2,10 +2,11 @@ import { createRequire } from 'node:module'
 import { dirname, join } from 'node:path'
 
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import EmojiPickerReact, { Categories, EmojiStyle, SuggestionMode } from 'emoji-picker-react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { convertEmojiRecords } from '../emojiData'
+import { BLOCKED_EMOJI_IDS, convertEmojiRecords } from '../emojiData'
 
 const require = createRequire(import.meta.url)
 const productionEntry = join(dirname(require.resolve('emoji-picker-react')), 'emoji-picker-react.cjs.production.min.js')
@@ -41,6 +42,57 @@ describe('emoji-picker-react controlled props patch', () => {
   beforeEach(() => {
     localStorage.clear()
   })
+
+  it('shows an unclipped empty prompt when the localized catalog has no selectable matches', async () => {
+    const emojiData = convertEmojiRecords([
+      { annotation: 'Taiwan', emoji: '🇹🇼', group: 9, order: 1, version: 2 },
+      { annotation: 'South Korea', emoji: '🇰🇷', group: 9, order: 2, version: 2 }
+    ])
+    render(<EmojiPickerReact emojiData={emojiData} emojiStyle={EmojiStyle.NATIVE} />)
+
+    fireEvent.change(screen.getByRole('textbox'), { target: { value: 'Taiwan' } })
+
+    const prompt = await screen.findByText('No results found')
+    expect(prompt).toHaveRole('status')
+    // The regression left the prompt in a clipped one-pixel box.
+    const style = getComputedStyle(prompt)
+    expect(style.clipPath || 'none').toBe('none')
+    expect(style.width).not.toBe('1px')
+  })
+
+  it.each([
+    { entry: 'default entry', Picker: EmojiPickerReact },
+    { entry: 'production CJS', Picker: ProductionEmojiPickerReact }
+  ])(
+    'announces zero selectable matches in the bundled catalog and keeps focus in search ($entry)',
+    async ({ Picker }) => {
+      const user = userEvent.setup()
+      const onEmojiClick = vi.fn()
+      render(
+        <Picker
+          categories={[{ category: Categories.FLAGS, name: 'Flags' }]}
+          emojiStyle={EmojiStyle.NATIVE}
+          hiddenEmojis={BLOCKED_EMOJI_IDS}
+          skinTonesDisabled
+          onEmojiClick={onEmojiClick}
+        />
+      )
+
+      const search = screen.getByRole('textbox')
+      await user.click(search)
+      fireEvent.change(search, { target: { value: 'Taiwan' } })
+
+      expect(await screen.findByRole('status')).toHaveTextContent('No results found')
+      await user.keyboard('{ArrowDown}{Enter}')
+      expect(search).toHaveFocus()
+      expect(onEmojiClick).not.toHaveBeenCalled()
+
+      fireEvent.change(search, { target: { value: 'South Korea' } })
+      const status = screen.getByRole('status')
+      await waitFor(() => expect(status).toHaveTextContent(/^1 result found\./))
+      expect(getComputedStyle(status).clipPath).toBe('inset(50%)')
+    }
+  )
 
   it('renders the controlled native emoji list instead of vendor local storage', async () => {
     localStorage.setItem('epr_suggested', JSON.stringify([{ unified: '1f916', original: '1f916', count: 1 }]))
