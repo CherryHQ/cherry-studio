@@ -56,6 +56,8 @@ export interface ToolDependencies {
 }
 
 export interface ToolContext {
+  /** ConversationComposerSlot owner for routing MCP questions and invalidating stale selections. */
+  topicId?: string
   scope: ComposerToolScope
   /** Absent in Agent Session scope — Sessions have an `agentId` (see `session`), not an assistant row. */
   assistant?: Assistant

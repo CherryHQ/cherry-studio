@@ -197,6 +197,25 @@ const renderRuntime = (tools: any[], node: ReactNode) => {
 }
 
 describe('ComposerToolRuntimeHost', () => {
+  it('updates the conversation owner when only the topic changes', () => {
+    mockGetToolsForScope.mockReturnValue([
+      {
+        key: 'conversation',
+        composer: { runtime: ({ context }: { context: { topicId?: string } }) => <output>{context.topicId}</output> }
+      }
+    ])
+    const actions = { addNewTopic: vi.fn(), onTextChange: vi.fn() }
+    const compose = (topicId: string) => (
+      <ComposerToolRuntimeProvider actions={actions}>
+        <ComposerToolRuntimeHost scope={TopicType.Chat} assistant={assistant} model={model} topicId={topicId} />
+      </ComposerToolRuntimeProvider>
+    )
+    const view = render(compose('topic-a'))
+    expect(screen.getByRole('status')).toHaveTextContent('topic-a')
+    view.rerender(compose('topic-b'))
+    expect(screen.getByRole('status')).toHaveTextContent('topic-b')
+  })
+
   it('mounts only explicitly model-independent tools when no chat model is available', () => {
     mockGetToolsForScope.mockReturnValue([
       {

@@ -2231,6 +2231,7 @@ const ChatComposerInner = ({
       extensions={supportedExts}
       selectableKnowledgeBases={selectableKnowledgeBases}>
       <ComposerToolRuntimeHost
+        topicId={topicId}
         scope={scope}
         assistant={displayAssistant}
         model={effectiveSubmittedModel ?? runtimeModel}

@@ -97,6 +97,7 @@ const mocks = vi.hoisted(() => ({
   awaitingApproval: false,
   surfaceProps: undefined as ComposerSurfaceProps | undefined,
   realSurface: undefined as ComponentType<ComposerSurfaceProps> | undefined,
+  toolRuntimeTopicId: undefined as string | undefined,
   toolRuntimeModel: undefined as Model | undefined,
   derivedToolState: undefined as { couldAddImageFile: boolean; extensions: string[] } | undefined,
   toolLaunchers: [] as any[],
@@ -329,7 +330,8 @@ vi.mock('@renderer/components/composer/ComposerToolRuntime', () => ({
     mocks.derivedToolState = { couldAddImageFile, extensions }
     return <>{children}</>
   },
-  ComposerToolRuntimeHost: ({ model }: { model?: Model }) => {
+  ComposerToolRuntimeHost: ({ model, topicId }: { model?: Model; topicId?: string }) => {
+    mocks.toolRuntimeTopicId = topicId
     mocks.toolRuntimeModel = model
     return null
   },
@@ -3205,12 +3207,14 @@ describe('ChatComposer', () => {
     }))
     const topicTwo = { ...topic, id: 'topic-2' }
     const view = render(<ChatComposer topic={topic} onSend={vi.fn()} />)
+    expect(mocks.toolRuntimeTopicId).toBe(topic.id)
     const composerControlsNode = screen.getByTestId('composer-below-controls')
 
     act(() => mocks.surfaceProps?.onTextChange('topic one draft'))
     await waitFor(() => expect(drafts.get('chat.composer_draft.topic-1')).toMatchObject({ text: 'topic one draft' }))
 
     view.rerender(<ChatComposer topic={topicTwo} onSend={vi.fn()} />)
+    expect(mocks.toolRuntimeTopicId).toBe(topicTwo.id)
     expect(screen.getByTestId('composer-below-controls')).toBe(composerControlsNode)
     expect(mocks.surfaceProps?.text).toBe('')
     act(() => mocks.surfaceProps?.onTextChange('topic two draft'))
