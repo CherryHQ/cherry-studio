@@ -130,6 +130,51 @@ describe('buildProviderBuiltinWebSearchConfig', () => {
       }
     )
   })
+
+  // A gateway-materialized model carries the endpoint the gateway elected
+  // for this request. On a CherryIN duplicate retargeted at a relay (Chat
+  // default with an openai-compatible adapter on a distinct origin),
+  // canonical re-resolution on the collapsed `[anthropic]` shape alone
+  // would elect the relay Chat default and suppress the tool; the carried
+  // Anthropic election must win so the proxied config matches the actual
+  // transport. The same collapsed shape without an election is a genuine
+  // native-only relay model and still suppresses.
+  it('honors the gateway-elected transport for a materialized CherryIN model (#27513)', () => {
+    const copyId = '3f8a2c1e-0000-4000-8000-000000000006'
+    const relayCherryin = {
+      id: copyId,
+      presetProviderId: 'cherryin',
+      defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+      endpointConfigs: {
+        [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: {
+          baseUrl: 'https://relay.example.com/v1/',
+          baseUrlCustomized: true,
+          adapterFamily: 'openai-compatible'
+        },
+        [ENDPOINT_TYPE.ANTHROPIC_MESSAGES]: { baseUrl: 'https://open.cherryin.net', adapterFamily: 'cherryin' }
+      }
+    } as unknown as Provider
+    const elected = model({
+      id: `${copyId}::anthropic/claude-sonnet-4.6`,
+      providerId: copyId,
+      apiModelId: 'anthropic/claude-sonnet-4.6',
+      capabilities: [],
+      endpointTypes: [ENDPOINT_TYPE.ANTHROPIC_MESSAGES],
+      gatewayElectedEndpointType: ENDPOINT_TYPE.ANTHROPIC_MESSAGES
+    })
+    expect(buildProviderBuiltinWebSearchConfig('cherryin', webSearchConfig, elected, relayCherryin)).toEqual({
+      anthropic: { maxUses: 50 }
+    })
+
+    const unelected = model({
+      id: `${copyId}::anthropic/claude-sonnet-4.6`,
+      providerId: copyId,
+      apiModelId: 'anthropic/claude-sonnet-4.6',
+      capabilities: [],
+      endpointTypes: [ENDPOINT_TYPE.ANTHROPIC_MESSAGES]
+    })
+    expect(buildProviderBuiltinWebSearchConfig('cherryin', webSearchConfig, unelected, relayCherryin)).toBeUndefined()
+  })
 })
 
 /**

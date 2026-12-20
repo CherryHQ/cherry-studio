@@ -574,6 +574,57 @@ describe('resolveEffectiveEndpoint', () => {
     ).toBe(ENDPOINT_TYPE.OPENAI_RESPONSES)
   })
 
+  it('ignores a gateway election the model does not declare (#27513)', () => {
+    // The carried election is only meaningful together with the collapse
+    // `materializeGatewayModel` performs: a stray `gatewayElectedEndpointType`
+    // on a model that does not declare that endpoint (fresh/manual rows)
+    // must not override the normal precedence. Here the undeclared Google
+    // election is ignored and declaration order (Anthropic first; the model
+    // also declares Chat, so no relay override) wins.
+    const poeRetargeted = makeProvider({
+      id: '3f8a2c1e-0000-4000-8000-000000000004',
+      presetProviderId: 'poe',
+      defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_RESPONSES,
+      endpointConfigs: {
+        [ENDPOINT_TYPE.OPENAI_RESPONSES]: {
+          baseUrl: 'https://relay.example.com/v1/',
+          baseUrlCustomized: true,
+          adapterFamily: 'openai'
+        },
+        [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: {
+          baseUrl: 'https://api.poe.com/v1/',
+          adapterFamily: 'openai-compatible'
+        },
+        [ENDPOINT_TYPE.ANTHROPIC_MESSAGES]: { baseUrl: 'https://api.poe.com', adapterFamily: 'anthropic' },
+        [ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT]: {
+          baseUrl: 'https://generative.example.com',
+          adapterFamily: 'google'
+        }
+      }
+    })
+    const model = makeModel({
+      id: '3f8a2c1e-0000-4000-8000-000000000004::Claude-Sonnet-4.6',
+      apiModelId: 'Claude-Sonnet-4.6',
+      endpointTypes: [ENDPOINT_TYPE.ANTHROPIC_MESSAGES, ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS],
+      gatewayElectedEndpointType: ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT
+    })
+    expect(resolveEffectiveEndpoint(poeRetargeted, model).endpointType).toBe(ENDPOINT_TYPE.ANTHROPIC_MESSAGES)
+  })
+
+  it('drops a stale gateway election when materializing without an elected endpoint (#27513)', () => {
+    const stale = makeModel({
+      id: 'cherryin::anthropic/claude-sonnet-4.6',
+      endpointTypes: [ENDPOINT_TYPE.ANTHROPIC_MESSAGES],
+      gatewayElectedEndpointType: ENDPOINT_TYPE.ANTHROPIC_MESSAGES
+    })
+    const rematerialized = materializeGatewayModel(stale, undefined)
+    expect(rematerialized.gatewayElectedEndpointType).toBeUndefined()
+    expect(rematerialized.endpointTypes).toEqual([ENDPOINT_TYPE.ANTHROPIC_MESSAGES])
+    // A fresh model without an election is returned untouched.
+    const fresh = makeModel({ id: 'cherryin::anthropic/claude-sonnet-4.6' })
+    expect(materializeGatewayModel(fresh, undefined)).toBe(fresh)
+  })
+
   it('routes a CherryIN Pi request through resolveGatewayRequest without losing Anthropic (#27513)', async () => {
     // Production gateway path for the declaration order the helper-only tests
     // cannot pin: CherryIN `anthropic/claude-sonnet-4.6` declares Anthropic

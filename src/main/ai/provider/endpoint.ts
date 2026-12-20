@@ -97,10 +97,19 @@ export function resolveEffectiveEndpoint(
     isChatEndpointType(defaultEndpoint) &&
     Boolean(provider.endpointConfigs?.[defaultEndpoint]?.baseUrl)
 
+  // A carried election is only honored together with the collapse that
+  // `materializeGatewayModel` performs alongside it: the elected endpoint
+  // must be the model's declared (only) endpoint. A stray field on a
+  // fresh/manual model can therefore never override the precedence below.
+  const gatewayElected =
+    model.gatewayElectedEndpointType && model.endpointTypes?.includes(model.gatewayElectedEndpointType)
+      ? model.gatewayElectedEndpointType
+      : undefined
+
   let endpointType: EndpointType | undefined
   if (preferred) {
     endpointType = preferred
-  } else if (model.gatewayElectedEndpointType) {
+  } else if (gatewayElected) {
     // A gateway-materialized model carries the endpoint the gateway already
     // elected for this request. Honoring it ahead of the supported-default
     // and relay steps keeps that election sticky through preference-less
@@ -111,7 +120,7 @@ export function resolveEffectiveEndpoint(
     // transport onto the customized default despite the relay guards.
     // Fresh DB/registry models never carry the field, so genuine relay
     // routing below is unaffected.
-    endpointType = model.gatewayElectedEndpointType
+    endpointType = gatewayElected
   } else if (nonChat && firstEndpoint !== undefined) {
     endpointType = firstEndpoint
   } else if (defaultConfigured && defaultEndpoint !== undefined && model.endpointTypes?.includes(defaultEndpoint)) {

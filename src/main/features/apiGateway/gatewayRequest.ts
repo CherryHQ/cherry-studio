@@ -38,7 +38,16 @@ const logger = loggerService.withContext('GatewayRequest')
  * stays so direct `endpointTypes[0]` readers agree with the election.
  */
 export function materializeGatewayModel(model: Model, endpointType: EndpointType | undefined): Model {
-  return endpointType ? { ...model, endpointTypes: [endpointType], gatewayElectedEndpointType: endpointType } : model
+  if (!endpointType) {
+    // No election for this request: drop any stale election a previous
+    // materialization left on the row so re-resolution cannot resurrect a
+    // transport elected for an earlier request.
+    if (!model.gatewayElectedEndpointType) return model
+    const rest = { ...model }
+    delete rest.gatewayElectedEndpointType
+    return rest
+  }
+  return { ...model, endpointTypes: [endpointType], gatewayElectedEndpointType: endpointType }
 }
 
 /** Union of all supported input params. */

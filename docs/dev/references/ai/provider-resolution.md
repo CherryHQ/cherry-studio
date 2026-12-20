@@ -59,7 +59,11 @@ model fallback. The gateway election is explicit rather than inferred from the
 collapsed `endpointTypes`: a collapsed native-only model is indistinguishable
 from a genuine native-only relay model, so inference would let the relay step
 re-collapse a gateway election (e.g. a Poe duplicate retargeted to a distinct
-relay origin at duplication). Fresh DB/registry models never carry the field.
+relay origin at duplication). Fresh DB/registry models never carry the field,
+and the election is honored only when the collapsed `endpointTypes` declare
+it. Re-derivations that receive a materialized model without an explicit
+endpoint (server-tool eligibility, the CherryIN web-search config) honor the
+same carried election instead of re-electing on the collapsed shape.
 The relay step
 covers #25759 single-protocol stations: a user-manageable provider (or known
 single-host relay family) whose default is an OpenAI endpoint with an

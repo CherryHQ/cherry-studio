@@ -308,6 +308,51 @@ describe('server-tool model eligibility', () => {
     expect(isBuiltinWebFetchAvailable(gemini, allChatCherryin, ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT)).toBe(true)
   })
 
+  // A gateway-materialized model (collapsed `[anthropic]` plus the carried
+  // election) on a Poe duplicate retargeted at duplication to a distinct
+  // relay origin: canonical re-resolution on the collapsed shape alone
+  // would elect the relay Responses default, but server-tool eligibility
+  // must follow the gateway-elected Anthropic transport that the request
+  // actually uses. Without the carried election the same collapsed shape
+  // is a genuine native-only relay model and still relays.
+  it('follows the gateway-elected transport for a materialized model on a retargeted duplicate (#27513)', () => {
+    const poeDuplicateId = '3f8a2c1e-0000-4000-8000-000000000005'
+    const host = {
+      id: poeDuplicateId,
+      presetProviderId: 'poe',
+      defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_RESPONSES,
+      endpointConfigs: {
+        [ENDPOINT_TYPE.OPENAI_RESPONSES]: {
+          baseUrl: 'https://relay.example.com/v1/',
+          baseUrlCustomized: true,
+          adapterFamily: 'openai'
+        },
+        [ENDPOINT_TYPE.ANTHROPIC_MESSAGES]: { baseUrl: 'https://api.poe.com', adapterFamily: 'anthropic' }
+      },
+      serverTools: [
+        {
+          id: SERVER_TOOL.WEB_SEARCH,
+          modelScope: 'all-chat-models',
+          endpointTypes: [ENDPOINT_TYPE.ANTHROPIC_MESSAGES]
+        }
+      ]
+    } as unknown as Provider
+    const elected = model('Claude-Sonnet-4.6', {
+      id: `${poeDuplicateId}::Claude-Sonnet-4.6`,
+      providerId: poeDuplicateId,
+      endpointTypes: [ENDPOINT_TYPE.ANTHROPIC_MESSAGES],
+      gatewayElectedEndpointType: ENDPOINT_TYPE.ANTHROPIC_MESSAGES
+    })
+    const unelected = model('Claude-Sonnet-4.6', {
+      id: `${poeDuplicateId}::Claude-Sonnet-4.6`,
+      providerId: poeDuplicateId,
+      endpointTypes: [ENDPOINT_TYPE.ANTHROPIC_MESSAGES]
+    })
+
+    expect(isBuiltinWebSearchAvailable(elected, host)).toBe(true)
+    expect(isBuiltinWebSearchAvailable(unelected, host)).toBe(false)
+  })
+
   // Ark's wire ids are dated snapshots (`doubao-seed-2-1-pro-260628`), while the catalog keys the
   // undated canonical — eligibility must survive the date stamp or built-in search vanishes for
   // exactly the models that carry it.

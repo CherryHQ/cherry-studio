@@ -447,6 +447,14 @@ function resolveServerToolEndpoint(
   endpointType: EndpointType | undefined
 ): EndpointType | undefined {
   if (endpointType !== undefined) return endpointType
+  // A gateway-materialized model carries the endpoint the gateway elected
+  // for this request (collapsed into `endpointTypes` by
+  // `materializeGatewayModel` in main). Canonical re-resolution on the
+  // collapsed shape alone could re-elect the relay default (e.g. a Poe
+  // duplicate retargeted at duplication), disagreeing with the actual
+  // transport — so the carried election, when declared, wins here too.
+  const elected = model.gatewayElectedEndpointType
+  if (elected && model.endpointTypes?.includes(elected)) return elected
   // Minimal test rows omit `capabilities`; `isNonChatModel` would throw on
   // them. Chat endpoints are never non-chat, so only read capabilities when
   // the endpoint check is inconclusive.

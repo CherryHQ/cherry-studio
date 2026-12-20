@@ -260,13 +260,21 @@ export function buildProviderBuiltinWebSearchConfig(
       // cherryin proxies to a real endpoint resolved through the shared
       // canonical precedence (supported default → relay default → model);
       // map it to the AppProviderId whose web-search case applies.
+      // A gateway-materialized model carries the endpoint the gateway
+      // elected for this request; honor it (when declared) so the proxied
+      // transport below matches the actual request transport instead of a
+      // canonical re-election on the collapsed shape (which could elect
+      // the relay Chat default and suppress a deliverable native tool).
+      const elected = model?.gatewayElectedEndpointType
       const endpoint =
         model && provider
-          ? (resolveCanonicalChatEndpoint(
-              provider,
-              model.endpointTypes,
-              model.capabilities ? { isNonChat: isNonChatModel(model) } : undefined
-            ) ?? model.endpointTypes?.[0])
+          ? elected && model.endpointTypes?.includes(elected)
+            ? elected
+            : (resolveCanonicalChatEndpoint(
+                provider,
+                model.endpointTypes,
+                model.capabilities ? { isNonChat: isNonChatModel(model) } : undefined
+              ) ?? model.endpointTypes?.[0])
           : model?.endpointTypes?.[0]
       // CherryIN's Chat endpoint is an OpenAI-compatible model whose
       // serializer discards provider-defined tools, so an `openai-chat`
