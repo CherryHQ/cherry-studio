@@ -953,7 +953,11 @@ describe('useAgentChatRuntimeState', () => {
         '@renderer/hooks/useConversationTurnController'
       )
       mocks.controllerOptions.mockImplementation(useConversationTurnController)
-      mocks.streamOpen.mockRejectedValueOnce(new Error('context window exceeded'))
+      mocks.streamOpen.mockRejectedValueOnce(
+        new Error(
+          'cherry-gateway API error (400): {"error":{"message":"Input is too long.","type":"invalid_request_error","param":"","code":"validation_error"}}'
+        )
+      )
       const { result } = renderHook(() =>
         useAgentChatRuntimeState({
           sessionId: 'session-1',

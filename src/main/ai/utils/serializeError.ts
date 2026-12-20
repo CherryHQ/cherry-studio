@@ -141,6 +141,18 @@ export function serializeError(error: unknown): SerializedError {
     if ('detailI18nValues' in e) serialized.detailI18nValues = toSerializable(e.detailI18nValues)
     if ('providerErrorCategory' in e && isErrorCategory(e.providerErrorCategory)) {
       serialized.providerErrorCategory = e.providerErrorCategory
+    } else if (
+      e.errorSource !== 'local' &&
+      typeof error.message === 'string' &&
+      error.message.includes('{') &&
+      /^input is too long[.!]?$/i.test(getSafeProviderErrorMessage({ message: error.message }))
+    ) {
+      const category = classifyErrorCategory({
+        text: error.message,
+        codes: getProviderErrorCodes(error),
+        status: readHttpStatus(e.statusCode, 100)
+      })
+      if (category !== 'unknown') serialized.providerErrorCategory = category
     }
     if ('providerErrorCodeCategory' in e && isErrorCategory(e.providerErrorCodeCategory)) {
       serialized.providerErrorCodeCategory = e.providerErrorCodeCategory

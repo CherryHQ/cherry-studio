@@ -1106,6 +1106,7 @@ const AgentChatSessionCenter = ({
       selectAllPagination={runtime.selectAllPagination}
       onOpenCitationsPanel={onOpenCitationsPanel}
       openDiagnosticReport={openDiagnosticReport}
+      trimContext={runtime.trimContext}
       sendMessage={sendText}
       getMessageSiblings={runtime.getMessageSiblings}
       setActiveBranch={runtime.setActiveBranch}

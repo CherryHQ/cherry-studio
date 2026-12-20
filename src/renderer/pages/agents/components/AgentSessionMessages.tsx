@@ -56,6 +56,7 @@ type Props = {
   openDiffReview?: MessageListActions['openDiffReview']
   openBrowserUrl?: MessageListActions['openBrowserUrl']
   openExternalUrl?: MessageListActions['openExternalUrl']
+  trimContext?: MessageListActions['trimContext']
   openDiagnosticReport?: MessageListActions['openDiagnosticReport']
   sendMessage?: MessageListActions['sendMessage']
   previewInputFile?: MessageListActions['previewInputFile']
@@ -92,6 +93,7 @@ const AgentSessionMessages = ({
   openDiffReview,
   openBrowserUrl,
   openExternalUrl,
+  trimContext,
   openDiagnosticReport,
   sendMessage,
   previewInputFile,
@@ -226,6 +228,7 @@ const AgentSessionMessages = ({
     openDiffReview,
     openBrowserUrl,
     openExternalUrl,
+    trimContext,
     openDiagnosticReport,
     sendMessage,
     diagnosticReport,

@@ -405,11 +405,13 @@ function transformOpenAiError(error: unknown): {
 } {
   const { statusCode, message, category } = normalizeProviderError(error)
   const details = detailsOf(error)
+  const overflow = statusCode === 400 && category === 'context_length'
+  const providerCode = details?.error.code
   // OpenAI's own quota code: clients such as Pi treat it as final instead of retrying a rate limit.
   const { type, code } =
     category === 'quota'
       ? { type: 'insufficient_quota', code: 'insufficient_quota' }
-      : statusCode === 400 && category === 'context_length'
+      : overflow
         ? { type: 'invalid_request_error', code: 'context_length_exceeded' }
         : openaiTypeAndCodeForStatus(statusCode)
   return {
@@ -420,7 +422,8 @@ function transformOpenAiError(error: unknown): {
         ...details?.error,
         message,
         type: typeof details?.error.type === 'string' ? details.error.type : type,
-        code: typeof details?.error.code === 'string' || details?.error.code === null ? details.error.code : code
+        ...(overflow && typeof providerCode === 'string' && providerCode !== code && { provider_code: providerCode }),
+        code: !overflow && (typeof providerCode === 'string' || providerCode === null) ? providerCode : code
       }
     }
   }

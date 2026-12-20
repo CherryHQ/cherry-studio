@@ -36,6 +36,7 @@ interface AgentChatMainProps {
   loadOlder?: () => void
   selectAllPagination?: MessageListSelectAllPagination
   onOpenCitationsPanel: (payload: { citations: Citation[] }) => void
+  trimContext?: MessageListActions['trimContext']
   openDiagnosticReport?: MessageListActions['openDiagnosticReport']
   sendMessage?: MessageListActions['sendMessage']
   getMessageSiblings?: MessageListState['getMessageSiblings']
@@ -65,6 +66,7 @@ export default function AgentChatMain({
   loadOlder,
   selectAllPagination,
   onOpenCitationsPanel,
+  trimContext,
   openDiagnosticReport,
   sendMessage,
   deleteMessage,
@@ -105,6 +107,7 @@ export default function AgentChatMain({
           loadOlder={loadOlder}
           selectAllPagination={selectAllPagination}
           onOpenCitationsPanel={onOpenCitationsPanel}
+          trimContext={agentId && !readOnly ? trimContext : undefined}
           openDiagnosticReport={openDiagnosticReport}
           sendMessage={agentId && !readOnly ? sendMessage : undefined}
           getMessageSiblings={getMessageSiblings}

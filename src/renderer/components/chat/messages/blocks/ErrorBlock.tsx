@@ -168,6 +168,7 @@ const MessageErrorInfo: React.FC<{
     diagnoseMessageError,
     removeMessageErrorPart,
     openErrorDetail,
+    trimContext,
     navigateErrorTarget,
     notifyError,
     renderLocalAgentUpgrade
@@ -177,6 +178,7 @@ const MessageErrorInfo: React.FC<{
   const [dataCollectionEnabled] = usePreference('app.privacy.data_collection.enabled')
   const [aiSummary, setAiSummary] = useState('')
   const [diagnosisError, setDiagnosisError] = useState('')
+  const [isTrimming, setIsTrimming] = useState(false)
   const [isDiagnosing, setIsDiagnosing] = useState(false)
 
   const errorMessage = error?.message ?? undefined
@@ -329,6 +331,19 @@ const MessageErrorInfo: React.FC<{
     })
   }
 
+  const onTrimContext = async (event: React.MouseEvent) => {
+    event.stopPropagation()
+    if (!trimContext || isTrimming) return
+    setIsTrimming(true)
+    try {
+      if (!(await trimContext())) notifyError?.(t('chat.compaction.failed'))
+    } catch (error) {
+      notifyError?.(formatErrorMessageWithPrefix(error, t('chat.compaction.failed')))
+    } finally {
+      setIsTrimming(false)
+    }
+  }
+
   const onNavigate = (e: React.MouseEvent) => {
     e.stopPropagation()
     if (classification.navTarget) {
@@ -398,6 +413,11 @@ const MessageErrorInfo: React.FC<{
         {canDiagnose && (
           <Button size="sm" type="button" variant="outline" disabled={isDiagnosing} onClick={onDiagnose}>
             {t(isDiagnosing ? 'error.diagnosis.ai_loading' : 'error.diagnosis.ai_button')}
+          </Button>
+        )}
+        {classification.category === 'context_length' && trimContext && (
+          <Button size="sm" type="button" variant="outline" disabled={isTrimming} onClick={onTrimContext}>
+            {t('toast.error.trimContext')}
           </Button>
         )}
         {canNavigate && (

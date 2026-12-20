@@ -1456,3 +1456,37 @@ describe('TypeValidationError carrying a provider error object (#27974)', () => 
     expect(JSON.stringify(err.error)).not.toContain(bareKey)
   })
 })
+
+it.each(['', 'name'])(
+  'maps the provider input rejection for param "%s" through the Responses object transport',
+  async (param) => {
+    const data = {
+      error: { message: 'Input is too long.', type: 'invalid_request_error', param, code: 'validation_error' }
+    }
+    const error = normalizeProviderError(
+      new APICallError({
+        message: data.error.message,
+        statusCode: 400,
+        data,
+        responseBody: JSON.stringify(data),
+        url: 'https://example.test',
+        requestBodyValues: {}
+      })
+    )
+    if (!param) expect(error).toMatchObject({ providerErrorCategory: 'context_length', isRetryable: false })
+    const serialized = serializeError(error)
+    expect(serialized.providerErrorCategory).toBe(param ? 'bad_request' : 'context_length')
+    const { fauxAssistantMessage, isContextOverflow } = await import('@earendil-works/pi-ai')
+    const rejection = objectGatewayError(error, serialized, 'openai-responses') as Error & { error: unknown }
+    const errorMessage = `cherry-gateway API error (400): ${JSON.stringify(rejection.error)}`
+    expect(isContextOverflow(fauxAssistantMessage('', { stopReason: 'error', errorMessage }))).toBe(!param)
+    expect(rejection).toMatchObject({
+      status: 400,
+      error: {
+        error: param
+          ? data.error
+          : { ...data.error, code: 'context_length_exceeded', provider_code: 'validation_error' }
+      }
+    })
+  }
+)

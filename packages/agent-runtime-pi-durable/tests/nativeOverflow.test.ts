@@ -1,4 +1,4 @@
-import { defineExtension, defineTool } from '@earendil-works/pi-durable'
+import { defineExtension, defineTool, GenerationTask, hook } from '@earendil-works/pi-durable'
 import { obj } from '@earendil-works/pi-schema'
 import { expect, it } from 'vitest'
 
@@ -48,3 +48,55 @@ it('recovers from a provider context overflow after a parallel tool batch', asyn
   expect(facts.history.some((entry) => entry.kind === 'compaction')).toBe(true)
   expect(facts.history.some((entry) => entry.kind === 'assistant' && entry.text === 'Recovered answer')).toBe(true)
 })
+
+it.each(['recover', 'still too long', 'no history'])(
+  'handles a normalized gateway overflow once: %s',
+  async (scenario) => {
+    const requests: string[] = []
+    const observe = defineExtension({
+      name: 'observe',
+      hooks: [
+        hook(GenerationTask, {
+          async beforeRequest(request) {
+            requests.push(JSON.stringify(request.messages))
+            return undefined
+          }
+        })
+      ]
+    })
+    const h = await openDurableHarness(() => {}, [observe], {
+      settings: { retry: { enabled: false }, compaction: { enabled: true, keepRecentTokens: 1, reserveTokens: 16384 } }
+    })
+    const thread = await h.harness.createThread()
+    const overflow = {
+      error:
+        'cherry-gateway API error (400): {"error":{"message":"Input is too long.","code":"context_length_exceeded","provider_code":"validation_error"}}'
+    }
+    const history = scenario !== 'no history'
+    if (history) {
+      h.harness.script(thread, [{ text: 'Previous response' }])
+      await h.harness.sendUser(thread, 'old content '.repeat(1000))
+      await h.harness.settle()
+      requests.length = 0
+    }
+    h.harness.script(thread, [
+      overflow,
+      { text: 'Summary of old content' },
+      scenario === 'recover' ? { text: 'Recovered' } : overflow,
+      { text: 'Unexpected retry' }
+    ])
+    await h.harness.sendUser(thread, 'Continue work')
+    await h.harness.settle()
+    const facts = await h.harness.withCall(thread, (ports) => ports.ledger.read(thread))
+    expect(requests).toHaveLength(history ? 2 : 1)
+    expect(facts.history.filter((entry) => entry.kind === 'compaction')).toHaveLength(history ? 1 : 0)
+    if (history) {
+      expect(requests[1]).toContain('Continue work')
+      expect(requests[1]).toContain('Summary of old content')
+      expect(requests[1]).not.toContain('old content old content')
+    }
+    expect(facts.history.some((entry) => entry.kind === 'assistant' && entry.text === 'Recovered')).toBe(
+      scenario === 'recover'
+    )
+  }
+)

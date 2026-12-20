@@ -53,7 +53,7 @@ export function extractHttpStatus(text: string): number | undefined {
 
 /** Recover only a provider-request 400 prefix, never a status mentioned inside its diagnostic. */
 export function extractProviderRequestStatus(text: string): 400 | undefined {
-  return /^\s*(?:400:|HTTP(?:\/\d+(?:\.\d+)?)?\s+400\b|API Error:\s*400\b|Error code:\s*400(?=\s|:|$)|(?:Request rejected|API error) \(400\))/i.test(
+  return /^\s*(?:400:|HTTP(?:\/\d+(?:\.\d+)?)?\s+400\b|API Error:\s*400\b|Error code:\s*400(?=\s|:|$)|(?:Request rejected|(?:[\w./-]+ )?API error) \(400\))/i.test(
     text
   )
     ? 400
@@ -922,7 +922,10 @@ export function classifyErrorCategory({ text, codes, status, finishReason }: Err
   // Recover only a provider-request marker; HTTP codes inside a validation diagnostic name other resources.
   // Without structured status, the provider's invalid_request_error type remains a request rejection.
   const recoveredStatus = status ?? extractProviderRequestStatus(text ?? '')
-  return recoveredStatus === 400 || (recoveredStatus === undefined && msg.includes('invalid_request_error'))
+  const inputValidation =
+    msg.includes('input is too long') && contentEvidence.structuredCodes.includes('validation_error')
+  return recoveredStatus === 400 ||
+    (recoveredStatus === undefined && (msg.includes('invalid_request_error') || inputValidation))
     ? 'bad_request'
     : 'unknown'
 }
