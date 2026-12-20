@@ -5,7 +5,7 @@ import path from 'node:path'
 
 import { Document, isMap, isSeq, parseDocument, type YAMLError } from 'yaml'
 
-import { atomicWriteFile } from '@main/utils/file'
+import { atomicWriteFile, isSameFile, resolveWriteTarget } from '@main/utils/file'
 import { CLI_CONFIG_FILE_SPECS } from '@shared/cliConfig'
 import { ENDPOINT_TYPE, type EndpointType, MODALITY, type Model, MODEL_CAPABILITY } from '@shared/data/types/model'
 import type { Provider } from '@shared/data/types/provider'
@@ -30,6 +30,7 @@ export interface DeepSeekHarnessProjection {
 
 interface FileSnapshot {
   path: AbsoluteFilePath
+  targetPath: AbsoluteFilePath
   content?: string
 }
 
@@ -194,15 +195,16 @@ async function releaseLocks(locks: HeldLock[]): Promise<void> {
 }
 
 async function readSnapshot(filePath: AbsoluteFilePath): Promise<FileSnapshot> {
+  const targetPath = await resolveWriteTarget(filePath)
   try {
-    return { path: filePath, content: await fs.readFile(filePath, 'utf8') }
+    return { path: filePath, targetPath, content: await fs.readFile(targetPath, 'utf8') }
   } catch (error) {
-    if (isMissing(error)) return { path: filePath }
+    if (isMissing(error)) return { path: filePath, targetPath }
     throw error
   }
 }
 
-function parseMappingDocument(snapshot: FileSnapshot): Document {
+function parseMappingDocument(snapshot: Pick<FileSnapshot, 'path' | 'content'>): Document {
   const document = snapshot.content === undefined ? new Document({}) : parseDocument(snapshot.content)
   if (document.errors.length > 0) {
     throw new Error(
@@ -306,7 +308,7 @@ function renderSettings(snapshot: FileSnapshot, projection: DeepSeekHarnessProje
   return document.toString()
 }
 
-function parseProfileDocument(snapshot: FileSnapshot) {
+function parseProfileDocument(snapshot: Pick<FileSnapshot, 'path' | 'content'>) {
   const document =
     snapshot.content === undefined
       ? new Document([])
@@ -500,11 +502,11 @@ function renderCredentials(snapshot: FileSnapshot, credentialRef: string, creden
 
 async function restoreSnapshot(snapshot: FileSnapshot): Promise<void> {
   if (snapshot.content === undefined) {
-    await fs.unlink(snapshot.path).catch((error) => {
+    await fs.unlink(snapshot.targetPath).catch((error) => {
       if (!isMissing(error)) throw error
     })
   } else {
-    await atomicWriteFile(snapshot.path, snapshot.content, { mode: FILE_MODE })
+    await atomicWriteFile(snapshot.targetPath, snapshot.content, { mode: FILE_MODE })
   }
 }
 
@@ -623,15 +625,23 @@ export async function writeDeepSeekHarnessConfig(
     const writtenHeadless = renderHeadlessProfile(headless)
     const writtenAcp = renderProfile(acp, projection, 'acp')
 
+    const writes: Array<[FileSnapshot, string]> = [
+      [credentials, writtenCredentials],
+      [settings, writtenSettings],
+      [profile, writtenProfile],
+      [headless, writtenHeadless],
+      [acp, writtenAcp]
+    ]
+    const written: FileSnapshot[] = []
+
     try {
-      await atomicWriteFile(credentialsPath, writtenCredentials, { mode: FILE_MODE })
-      await atomicWriteFile(settingsPath, writtenSettings, { mode: FILE_MODE })
-      await atomicWriteFile(profilePath, writtenProfile, { mode: FILE_MODE })
-      await atomicWriteFile(headlessPath, writtenHeadless, { mode: FILE_MODE })
-      await atomicWriteFile(acpPath, writtenAcp, { mode: FILE_MODE })
+      for (const [snapshot, content] of writes) {
+        await atomicWriteFile(snapshot.targetPath, content, { mode: FILE_MODE })
+        written.push(snapshot)
+      }
     } catch (error) {
       try {
-        await restoreSnapshots(acp, headless, profile, settings, credentials)
+        await restoreSnapshots(...written.toReversed())
       } catch (rollbackError) {
         throw new AggregateError([error, rollbackError], 'Failed to roll back DeepSeek Harness config transaction')
       }
@@ -659,7 +669,9 @@ export async function rollbackDeepSeekHarnessConfig(receipt: DeepSeekHarnessConf
   )
   try {
     for (const snapshot of snapshots) {
-      if (!sameSnapshotContent(await readSnapshot(snapshot.path), snapshot.written)) return false
+      const current = await readSnapshot(snapshot.path)
+      if (!sameSnapshotContent(current, snapshot.written)) return false
+      if (!(await isSameFile(current.targetPath, snapshot.targetPath))) return false
     }
     await restoreSnapshots(...snapshots.toReversed())
     return true

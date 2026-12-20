@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, readFile, rm, stat, unlink, writeFile } from 'node:fs/promises'
+import { lstat, mkdir, mkdtemp, readFile, readlink, rm, stat, symlink, unlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 
@@ -10,6 +10,9 @@ import type { Model } from '@shared/data/types/model'
 import { ENDPOINT_TYPE, MODALITY, MODEL_CAPABILITY } from '@shared/data/types/model'
 import type { Provider } from '@shared/data/types/provider'
 import type { AbsoluteFilePath } from '@shared/types/file'
+
+// Creating symlinks needs a privilege or Developer Mode on Windows.
+const cannotCreateSymlinks = process.platform === 'win32'
 
 const mocks = vi.hoisted(() => ({
   failSettingsWrite: false,
@@ -613,4 +616,156 @@ describe('DeepSeek Harness config transaction', () => {
     await expect(writeDeepSeekHarnessConfig(dir, projection())).resolves.toBeDefined()
     await expect(readFile(lockPath, 'utf8')).rejects.toMatchObject({ code: 'ENOENT' })
   })
+
+  it.skipIf(cannotCreateSymlinks)(
+    'preserves a dangling settings symlink and removes its newly written external YAML when a later config write fails on a missing directory',
+    async () => {
+      const configDir = path.join(dir, 'dsh') as AbsoluteFilePath
+      const externalDir = path.join(dir, 'external')
+      await mkdir(configDir, { recursive: true })
+      await mkdir(externalDir, { recursive: true })
+
+      const settingsLink = path.join(configDir, 'settings.yaml')
+      const externalSettings = path.join(externalDir, 'settings.yaml')
+      await symlink(externalSettings, settingsLink)
+
+      const profileLink = path.join(configDir, 'cordis.patch.yml')
+      const missingProfileTarget = path.join(dir, 'missing-dir', 'cordis.patch.yml')
+      await symlink(missingProfileTarget, profileLink)
+
+      await expect(writeDeepSeekHarnessConfig(configDir, projection())).rejects.toMatchObject({ code: 'ENOENT' })
+
+      expect((await lstat(settingsLink)).isSymbolicLink()).toBe(true)
+      expect(await readlink(settingsLink)).toBe(externalSettings)
+      await expect(lstat(externalSettings)).rejects.toMatchObject({ code: 'ENOENT' })
+
+      expect((await lstat(profileLink)).isSymbolicLink()).toBe(true)
+      expect(await readlink(profileLink)).toBe(missingProfileTarget)
+      await expect(lstat(path.join(configDir, '.credentials.yaml'))).rejects.toMatchObject({ code: 'ENOENT' })
+    }
+  )
+
+  it.skipIf(cannotCreateSymlinks)(
+    'preserves a relative dangling symlink chain and removes the newly written target on rollback',
+    async () => {
+      const configDir = path.join(dir, 'dsh') as AbsoluteFilePath
+      const linksDir = path.join(dir, 'links')
+      const externalDir = path.join(dir, 'external')
+      await mkdir(path.join(configDir, 'profiles', 'acp'), { recursive: true })
+      await mkdir(linksDir, { recursive: true })
+      await mkdir(externalDir, { recursive: true })
+
+      const midLink = path.join(linksDir, 'mid.yaml')
+      const settingsLink = path.join(configDir, 'settings.yaml')
+      await symlink('../external/settings.yaml', midLink)
+      await symlink('../links/mid.yaml', settingsLink)
+
+      const acpLink = path.join(configDir, 'profiles', 'acp', 'cordis.patch.yml')
+      await symlink('../../../missing-dir/acp.yml', acpLink)
+
+      await expect(writeDeepSeekHarnessConfig(configDir, projection())).rejects.toMatchObject({ code: 'ENOENT' })
+
+      expect((await lstat(settingsLink)).isSymbolicLink()).toBe(true)
+      expect(await readlink(settingsLink)).toBe('../links/mid.yaml')
+      expect((await lstat(midLink)).isSymbolicLink()).toBe(true)
+      expect(await readlink(midLink)).toBe('../external/settings.yaml')
+      await expect(lstat(path.join(externalDir, 'settings.yaml'))).rejects.toMatchObject({ code: 'ENOENT' })
+
+      expect((await lstat(acpLink)).isSymbolicLink()).toBe(true)
+      expect(await readlink(acpLink)).toBe('../../../missing-dir/acp.yml')
+      for (const name of ['.credentials.yaml', 'cordis.patch.yml', 'profiles/headless/cordis.patch.yml']) {
+        await expect(lstat(path.join(configDir, name))).rejects.toMatchObject({ code: 'ENOENT' })
+      }
+    }
+  )
+
+  it.skipIf(cannotCreateSymlinks)(
+    'preserves an existing settings symlink and restores its original external YAML content when a later write fails',
+    async () => {
+      const configDir = path.join(dir, 'dsh') as AbsoluteFilePath
+      const externalDir = path.join(dir, 'external')
+      await mkdir(path.join(configDir, 'profiles', 'acp'), { recursive: true })
+      await mkdir(externalDir, { recursive: true })
+
+      const externalSettings = path.join(externalDir, 'settings.yaml')
+      const originalSettings = 'unrelated: original\n'
+      await writeFile(externalSettings, originalSettings, { mode: 0o600 })
+      const settingsLink = path.join(configDir, 'settings.yaml')
+      await symlink(externalSettings, settingsLink)
+
+      const profileLink = path.join(configDir, 'cordis.patch.yml')
+      const missingProfileTarget = path.join(dir, 'missing-dir', 'cordis.patch.yml')
+      await symlink(missingProfileTarget, profileLink)
+
+      const acpPath = path.join(configDir, 'profiles', 'acp', 'cordis.patch.yml')
+      const originalAcp = '- id: keep\n'
+      await writeFile(acpPath, originalAcp, { mode: 0o600 })
+
+      await expect(writeDeepSeekHarnessConfig(configDir, projection())).rejects.toMatchObject({ code: 'ENOENT' })
+
+      expect((await lstat(settingsLink)).isSymbolicLink()).toBe(true)
+      expect(await readlink(settingsLink)).toBe(externalSettings)
+      expect(await readFile(externalSettings, 'utf8')).toBe(originalSettings)
+      expect((await lstat(profileLink)).isSymbolicLink()).toBe(true)
+      expect(await readlink(profileLink)).toBe(missingProfileTarget)
+      expect(await readFile(acpPath, 'utf8')).toBe(originalAcp)
+      await expect(lstat(path.join(configDir, '.credentials.yaml'))).rejects.toMatchObject({ code: 'ENOENT' })
+    }
+  )
+
+  it.skipIf(cannotCreateSymlinks)(
+    'preserves a dangling settings symlink and removes its newly written external YAML on receipt rollback',
+    async () => {
+      const configDir = path.join(dir, 'dsh') as AbsoluteFilePath
+      const externalDir = path.join(dir, 'external')
+      await mkdir(configDir, { recursive: true })
+      await mkdir(externalDir, { recursive: true })
+
+      const settingsLink = path.join(configDir, 'settings.yaml')
+      const externalSettings = path.join(externalDir, 'settings.yaml')
+      await symlink(externalSettings, settingsLink)
+
+      const receipt = await writeDeepSeekHarnessConfig(configDir, projection())
+      expect((await lstat(settingsLink)).isSymbolicLink()).toBe(true)
+      expect(await readlink(settingsLink)).toBe(externalSettings)
+      expect(parse(await readFile(externalSettings, 'utf8'))['agent-presets']).toEqual({ default: 'code' })
+
+      expect(await rollbackDeepSeekHarnessConfig(receipt)).toBe(true)
+      expect((await lstat(settingsLink)).isSymbolicLink()).toBe(true)
+      expect(await readlink(settingsLink)).toBe(externalSettings)
+      await expect(lstat(externalSettings)).rejects.toMatchObject({ code: 'ENOENT' })
+      for (const name of [
+        '.credentials.yaml',
+        'cordis.patch.yml',
+        'profiles/headless/cordis.patch.yml',
+        'profiles/acp/cordis.patch.yml'
+      ]) {
+        await expect(lstat(path.join(configDir, name))).rejects.toMatchObject({ code: 'ENOENT' })
+      }
+    }
+  )
+
+  it.skipIf(cannotCreateSymlinks)(
+    'skips receipt rollback if a config symlink was repointed to another file',
+    async () => {
+      const configDir = path.join(dir, 'dsh') as AbsoluteFilePath
+      const externalDir = path.join(dir, 'external')
+      await mkdir(configDir, { recursive: true })
+      await mkdir(externalDir, { recursive: true })
+
+      const settingsLink = path.join(configDir, 'settings.yaml')
+      const originalTarget = path.join(externalDir, 'original.yaml')
+      const replacementTarget = path.join(externalDir, 'replacement.yaml')
+      await symlink(originalTarget, settingsLink)
+
+      const receipt = await writeDeepSeekHarnessConfig(configDir, projection())
+      await writeFile(replacementTarget, receipt.settings.written, { mode: 0o600 })
+      await unlink(settingsLink)
+      await symlink(replacementTarget, settingsLink)
+
+      expect(await rollbackDeepSeekHarnessConfig(receipt)).toBe(false)
+      expect(await readlink(settingsLink)).toBe(replacementTarget)
+      expect(await readFile(originalTarget, 'utf8')).toBe(receipt.settings.written)
+    }
+  )
 })
