@@ -10,7 +10,7 @@ import { EVENT_NAMES, EventEmitter } from '@renderer/services/EventService'
 import { isDeferredToolOutput } from '@shared/ai/transport'
 import type { CherryMessagePart } from '@shared/data/types/message'
 
-import { ToolBlockGroup } from '../../blocks/ToolBlockGroup'
+import { ToolBlockGroupContent } from '../../blocks/ToolBlockGroup'
 import { AgentExecutionTimeline } from '../agent/AgentExecutionTimeline'
 import { agentInlineResultPresentationRegistry } from '../agent/agentInlineResultPresentationRegistry'
 import { AskUserQuestionOptimisticInputProvider } from '../agent/AskUserQuestionOptimisticContext'
@@ -351,6 +351,36 @@ describe('AgentExecutionTimeline', () => {
     })
   })
 
+  it.each(['session_create', 'session_send'])('opens the %s receiver independently of its disclosure', async (name) => {
+    const user = userEvent.setup()
+    const navigateToRoute = vi.fn()
+    mockMessageListActions.mockReturnValue({ navigateToRoute })
+    const view = createToolResponse({
+      tool: { name, type: 'mcp', serverId: 'cherry-tools' },
+      status: 'done',
+      arguments: { title: 'Build', message: 'Run checks', target_session_id: 'requested' },
+      response:
+        name === 'session_create'
+          ? { ok: true, sessionId: 'created' }
+          : { ok: true, delivery: { receiver: { sessionId: 'receiver' }, receiverSnapshot: { sessionName: 'Build' } } }
+    })
+    render(<AgentExecutionTimeline view={view} />)
+    const link = screen.getByRole('link', { name: /Build/ })
+    const toggle = screen.getByRole('button', { expanded: false })
+    await user.click(link)
+    expect(navigateToRoute).toHaveBeenCalledWith({
+      path: '/app/agents',
+      query: { sessionId: name === 'session_create' ? 'created' : 'receiver' }
+    })
+    expect(toggle).toHaveAttribute('aria-expanded', 'false')
+    await user.click(toggle)
+    expect(await screen.findByText('Run checks')).toBeInTheDocument()
+    expect(navigateToRoute).toHaveBeenCalledTimes(1)
+    link.focus()
+    await user.keyboard('{Enter}')
+    expect(navigateToRoute).toHaveBeenCalledTimes(2)
+  })
+
   describe('streaming tool rendering', () => {
     it('should render dedicated tool renderer with partial arguments during streaming', () => {
       const toolResponse = createToolResponse({
@@ -418,7 +448,7 @@ describe('AgentExecutionTimeline', () => {
       })
 
       render(<AgentExecutionTimeline view={toolResponse} />)
-      fireEvent.click(screen.getByRole('button'))
+      expect(screen.queryByRole('button', { name: /Allow/ })).toBeNull()
 
       expect(screen.getAllByText('Release plan')).toHaveLength(1)
       expect(screen.getAllByText('Run the focused tests')).toHaveLength(1)
@@ -434,7 +464,7 @@ describe('AgentExecutionTimeline', () => {
       })
 
       render(<AgentExecutionTimeline view={toolResponse} />)
-      fireEvent.click(screen.getByRole('button'))
+      expect(screen.queryByRole('button', { name: /Allow/ })).toBeNull()
 
       expect(screen.getAllByText('Release plan')).toHaveLength(1)
       expect(screen.getAllByText('Run the focused tests')).toHaveLength(1)
@@ -1130,10 +1160,7 @@ describe('AgentExecutionTimeline', () => {
           response: 'ok'
         })
 
-        render(<ToolBlockGroup items={[{ id: 'agent-group', view: toolResponse }]} />)
-
-        const groupTrigger = screen.getByTestId('child-tool-group').querySelector('button')!
-        fireEvent.click(groupTrigger)
+        render(<ToolBlockGroupContent items={[{ id: 'agent-group', view: toolResponse }]} />)
 
         const row = screen.getByRole('button', { name: /Inspect renderer/, pressed: false })
         expect(within(row).getByText('Requested model: OpenRouter Claude Sonnet 4.5')).toBeVisible()
@@ -1408,7 +1435,7 @@ describe('AgentExecutionTimeline', () => {
       })
     })
 
-    it('renders muted shimmer text while subagent is working and stays clickable, static muted when cancelled', async () => {
+    it('renders plain text while subagent is working and stays clickable, static muted when cancelled', async () => {
       const openAgentToolFlow = vi.fn()
       mockMessageListActions.mockReturnValue({ openAgentToolFlow })
       const baseCanonical = {
@@ -1431,9 +1458,9 @@ describe('AgentExecutionTimeline', () => {
 
       const workingBtn = screen.getByRole('button', { name: /Inspect module B/i })
       expect(workingBtn).not.toBeDisabled()
-      const shimmerSpan = within(workingBtn).getByText('Inspect module B')
-      expect(shimmerSpan.className).toContain('animation-shimmer')
-      expect(shimmerSpan.className).toContain('text-muted-foreground')
+      const workingSpan = within(workingBtn).getByText('Inspect module B')
+      expect(workingSpan.className).not.toContain('animation-shimmer')
+      expect(workingSpan.className).toContain('text-muted-foreground')
       await userEvent.setup().click(workingBtn)
       expect(openAgentToolFlow).toHaveBeenCalledTimes(1)
 
@@ -1468,7 +1495,7 @@ describe('AgentExecutionTimeline', () => {
   })
 
   describe('SubagentControlTool, Workflow custom dispatch, and GenericTool', () => {
-    it('renders live subagent_control wait as muted shimmer single-line without disclosure box', () => {
+    it('renders live subagent_control wait as a muted single line without disclosure box', () => {
       const waitLiveResponse = createToolResponse({
         tool: { id: 'wait', name: 'wait', description: '', type: 'provider' },
         status: 'invoking',
@@ -1482,8 +1509,9 @@ describe('AgentExecutionTimeline', () => {
 
       render(<AgentExecutionTimeline view={waitLiveResponse} />)
       const waitLabel = screen.getByText('Wait for subagent')
-      expect(waitLabel.className).toContain('animation-shimmer')
+      expect(waitLabel.className).not.toContain('animation-shimmer')
       expect(waitLabel.className).toContain('text-muted-foreground')
+      expect(screen.queryByRole('textbox')).toBeNull()
       expect(screen.queryByRole('button')).toBeNull()
       expect(screen.queryByTestId('collapse-content-subagent_control:wait')).not.toBeInTheDocument()
     })

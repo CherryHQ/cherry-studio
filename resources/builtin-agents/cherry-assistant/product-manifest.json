@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "package": {
     "name": "CherryStudio",
-    "version": "2.2.8",
+    "version": "2.2.9",
     "description": "A powerful AI assistant for producer.",
     "homepage": "https://github.com/CherryHQ/cherry-studio"
   },
@@ -117,7 +117,6 @@
       "/settings/usage",
       "/settings/voice",
       "/settings/websearch",
-      "/app/marketplace/agents",
       "/app/marketplace/scan",
       "/app/marketplace/sources",
       "/app/mini-app/$appId",
@@ -602,7 +601,8 @@
         "defaultBinding": [
           "CommandOrControl",
           "N"
-        ]
+        ],
+        "when": "!input.focused"
       }
     },
     {

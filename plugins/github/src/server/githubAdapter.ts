@@ -2761,7 +2761,8 @@ export function createGhCliGitHubAdapter(
       }
 
       const flightNsGen = namespaceGeneration
-      const token: FlightToken = { seq: ++flightSeq, invalidated: false }
+      // Ordinary reads share one flight per key and rank below every overlapping forced refresh.
+      const token: FlightToken = { seq: force ? ++flightSeq : 0, invalidated: false }
       let flights = activeFlights.get(key)
       if (!flights) {
         flights = new Set()
@@ -2792,7 +2793,6 @@ export function createGhCliGitHubAdapter(
             !token.invalidated &&
             (readOpts?.shouldCache?.(value) ?? true)
           ) {
-            // Fence older in-flight loads so a stale response cannot overwrite a newer forced reload.
             invalidateKeyFlights(key, token.seq)
             const currentFlight = inFlight.get(key)
             if (currentFlight && currentFlight.seq < token.seq) {

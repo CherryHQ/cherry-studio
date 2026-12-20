@@ -61,7 +61,13 @@ describe('buildApiKeyFallbackModels', () => {
     expect(buildAgentParams).not.toHaveBeenCalled()
 
     const resolved = await fallbacks[0]()
-    expect(resolved).toMatchObject({ model: resolvedModel, repairToolCall, replayRouteId: 'original-route' })
+    expect(resolved).toMatchObject({
+      model: resolvedModel,
+      providerId: 'provider',
+      modelId: 'model',
+      repairToolCall,
+      replayRouteId: 'original-route'
+    })
     expect(resolved?.isCredentialCurrent?.()).toBe(true)
     getApiKeys.mockReturnValue([])
     expect(resolved?.isCredentialCurrent?.()).toBe(false)

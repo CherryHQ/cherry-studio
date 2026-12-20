@@ -1,18 +1,9 @@
-import { Outlet, useLocation, useNavigate, useSearch } from '@tanstack/react-router'
-import { Blocks, Bot, Rss, ScanSearch, ToolCase } from 'lucide-react'
-import type { CSSProperties, MouseEvent, ReactNode } from 'react'
+import { Outlet, useLocation, useNavigate } from '@tanstack/react-router'
+import { Compass, Plug, Rss, ScanSearch, ToolCase } from 'lucide-react'
+import type { CSSProperties, MouseEvent } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import {
-  Avatar,
-  AvatarFallback,
-  AvatarImage,
-  Badge,
-  MenuDivider,
-  MenuList,
-  PageHeader,
-  ScrollArea
-} from '@cherrystudio/ui'
+import { Badge, MenuDivider, MenuList, ScrollArea } from '@cherrystudio/ui'
 import {
   ExtensionsProvider,
   type RecentExtensionItem,
@@ -21,44 +12,16 @@ import {
 import { McpLogo } from '@renderer/components/icons/SvgIcon'
 import {
   settingsSubmenuDividerClassName,
-  settingsSubmenuHeaderClassName,
   settingsSubmenuListClassName,
   settingsSubmenuSectionTitleClassName
 } from '@renderer/components/settingsLayoutStyles'
 import { SettingsSubmenuItem } from '@renderer/components/SettingsSubmenuItem'
 import useMacTransparentWindow from '@renderer/hooks/useMacTransparentWindow'
-import { useMarketplaceCounts } from '@renderer/hooks/useMarketplaceCounts'
 import { SkillLauncherProvider } from '@renderer/hooks/useSkillLauncher'
 import { openExternalWebsite } from '@renderer/services/website'
-import type { MarketplaceResourceType, MarketplaceView } from '@renderer/types/marketplace'
-import { getSkillSourceAvatarUrl } from '@renderer/utils/skillSourceAvatar'
 import { cn } from '@renderer/utils/style'
 
 import { ExtensionsSettingsPopover } from './ExtensionsSettingsPopover'
-
-// McpLogo is not a lucide icon, so it does not pick up the muted icon color on its own.
-const mcpIcon = <McpLogo width={16} height={16} className="text-muted-foreground" aria-hidden />
-
-function RecentIcon({ item }: { item: RecentExtensionItem }) {
-  if (item.kind === 'mcp') return mcpIcon
-  if (item.kind === 'plugin') return <Blocks />
-  const avatarUrl = getSkillSourceAvatarUrl(item.sourceUrl)
-  if (!avatarUrl) return <ToolCase />
-  return (
-    <Avatar className="size-4 rounded-sm" aria-hidden="true">
-      <AvatarImage src={avatarUrl} alt="" />
-      <AvatarFallback className="rounded-[inherit] bg-transparent">
-        <ToolCase />
-      </AvatarFallback>
-    </Avatar>
-  )
-}
-
-const DISCOVER_TYPES = [
-  { type: 'skill', label: 'settings.skills.title', icon: <ToolCase /> },
-  { type: 'agent', label: 'extensions.nav.agents', icon: <Bot /> },
-  { type: 'mcp', label: 'settings.mcp.shortTitle', icon: mcpIcon }
-] as const satisfies readonly { type: MarketplaceResourceType; label: string; icon: ReactNode }[]
 
 function ExtensionsShell() {
   const { t } = useTranslation()
@@ -66,21 +29,10 @@ function ExtensionsShell() {
   const navigate = useNavigate()
   const isMacTransparentWindow = useMacTransparentWindow()
   const { counts, recentInstalls } = useExtensionsContext()
-  const discoverCounts = useMarketplaceCounts()
-  const discoverSearch: { mcpView?: string; mcpProvider?: string; type?: MarketplaceView } = useSearch({
-    strict: false
-  })
 
   const isDiscoverActive = pathname === '/app/marketplace' || pathname === '/app/marketplace/'
-  const discoverType: MarketplaceResourceType =
-    discoverSearch.mcpView || discoverSearch.mcpProvider
-      ? 'mcp'
-      : discoverSearch.type && discoverSearch.type !== 'all'
-        ? discoverSearch.type
-        : 'skill'
   const isPluginsActive = pathname.startsWith('/app/marketplace/plugins')
   const isSkillsActive = pathname.startsWith('/app/marketplace/skills')
-  const isAgentsActive = pathname.startsWith('/app/marketplace/agents')
   const isMcpActive = pathname.startsWith('/app/marketplace/mcp')
   const isSourcesActive = pathname.startsWith('/app/marketplace/sources')
   const isScanActive = pathname.startsWith('/app/marketplace/scan')
@@ -119,14 +71,13 @@ function ExtensionsShell() {
     return pathname === `/app/marketplace/mcp/${encoded}` || pathname === `/app/marketplace/mcp/${item.entityId}`
   }
 
-  const countBadge = (count: number | null) =>
-    count === null ? undefined : (
-      <Badge
-        variant="secondary"
-        className="ml-auto shrink-0 border-0 bg-secondary px-1.5 py-0 text-xs font-normal text-muted-foreground tabular-nums">
-        {count}
-      </Badge>
-    )
+  const countBadge = (count: number) => (
+    <Badge
+      variant="secondary"
+      className="ml-auto shrink-0 border-0 bg-secondary px-1.5 py-0 text-xs font-normal text-muted-foreground tabular-nums">
+      {count}
+    </Badge>
+  )
 
   return (
     <div
@@ -139,62 +90,18 @@ function ExtensionsShell() {
         data-ui="extensions.navigation"
         aria-label={t('extensions.title')}
         className="flex min-h-0 w-(--settings-width) min-w-(--settings-width) flex-col border-r-[0.5px] border-border">
-        <div className={cn(settingsSubmenuHeaderClassName, 'h-10 border-b-0')}>
-          <PageHeader
-            title={t('extensions.title')}
-            className="my-0 w-full pl-4"
-            action={<ExtensionsSettingsPopover />}
-          />
-        </div>
-        <ScrollArea className="-mt-[3px] min-h-0 flex-1 select-none">
-          <MenuList className={cn(settingsSubmenuListClassName, 'pt-[3px]')}>
-            <div className={cn(settingsSubmenuSectionTitleClassName, 'first:pt-2')}>{t('extensions.nav.discover')}</div>
-            {DISCOVER_TYPES.map(({ type, label, icon }) => (
-              <SettingsSubmenuItem
-                key={type}
-                icon={icon}
-                label={t(label)}
-                suffix={countBadge(discoverCounts[type])}
-                active={isDiscoverActive && discoverType === type}
-                onClick={() => void navigate({ to: '/app/marketplace', search: { type } })}
-              />
-            ))}
-
-            <MenuDivider className={settingsSubmenuDividerClassName} />
-            <div className={settingsSubmenuSectionTitleClassName}>{t('extensions.my_extensions')}</div>
-
+        <ScrollArea className="min-h-0 flex-1 select-none">
+          <MenuList className={settingsSubmenuListClassName}>
+            <div className={cn(settingsSubmenuSectionTitleClassName, 'flex items-center justify-between gap-2')}>
+              <span>{t('extensions.get_extensions')}</span>
+              <ExtensionsSettingsPopover />
+            </div>
             <SettingsSubmenuItem
-              icon={<Blocks />}
-              label={t('settings.plugins.title')}
-              suffix={countBadge(counts.plugins)}
-              active={isPluginsActive}
-              onClick={() => void navigate({ to: '/app/marketplace/plugins' })}
+              icon={<Compass />}
+              label={t('extensions.nav.discover')}
+              active={isDiscoverActive}
+              onClick={() => void navigate({ to: '/app/marketplace' })}
             />
-            <SettingsSubmenuItem
-              icon={<ToolCase />}
-              label={t('settings.skills.title')}
-              suffix={countBadge(counts.skills)}
-              active={isSkillsActive}
-              onClick={() => void navigate({ to: '/app/marketplace/skills' })}
-            />
-            <SettingsSubmenuItem
-              icon={<Bot />}
-              label={t('extensions.nav.agents')}
-              suffix={countBadge(counts.agents)}
-              active={isAgentsActive}
-              onClick={() => void navigate({ to: '/app/marketplace/agents' })}
-            />
-            <SettingsSubmenuItem
-              icon={mcpIcon}
-              label={t('settings.mcp.shortTitle')}
-              suffix={countBadge(counts.mcp)}
-              active={isMcpActive}
-              onClick={() => void navigate({ to: '/app/marketplace/mcp' })}
-            />
-
-            <MenuDivider className={settingsSubmenuDividerClassName} />
-            <div className={settingsSubmenuSectionTitleClassName}>{t('extensions.sources_and_sync')}</div>
-
             <SettingsSubmenuItem
               icon={<Rss />}
               label={t('extensions.nav.sources')}
@@ -208,6 +115,31 @@ function ExtensionsShell() {
               onClick={() => void navigate({ to: '/app/marketplace/scan' })}
             />
 
+            <MenuDivider className={settingsSubmenuDividerClassName} />
+            <div className={settingsSubmenuSectionTitleClassName}>{t('extensions.my_extensions')}</div>
+
+            <SettingsSubmenuItem
+              icon={<ToolCase />}
+              label={t('settings.skills.title')}
+              suffix={countBadge(counts.skills)}
+              active={isSkillsActive}
+              onClick={() => void navigate({ to: '/app/marketplace/skills' })}
+            />
+            <SettingsSubmenuItem
+              icon={<McpLogo width={16} height={16} className="text-muted-foreground" aria-hidden />}
+              label={t('settings.mcp.shortTitle')}
+              suffix={countBadge(counts.mcp)}
+              active={isMcpActive}
+              onClick={() => void navigate({ to: '/app/marketplace/mcp' })}
+            />
+            <SettingsSubmenuItem
+              icon={<Plug />}
+              label={t('settings.plugins.title')}
+              suffix={countBadge(counts.plugins)}
+              active={isPluginsActive}
+              onClick={() => void navigate({ to: '/app/marketplace/plugins' })}
+            />
+
             {recentInstalls.length > 0 && (
               <>
                 <MenuDivider className={settingsSubmenuDividerClassName} />
@@ -215,7 +147,6 @@ function ExtensionsShell() {
                 {recentInstalls.map((item) => (
                   <SettingsSubmenuItem
                     key={item.id}
-                    icon={<RecentIcon item={item} />}
                     label={item.name}
                     active={isRecentActive(item)}
                     onClick={() => openRecent(item)}

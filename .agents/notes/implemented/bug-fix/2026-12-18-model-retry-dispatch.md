@@ -12,7 +12,9 @@ A replacement key can change while the model is being built or between tool step
 
 Keep the existing [dispatch boundary](../architecture/2026-11-28-model-retry.md). Check that the stored entry is still enabled and unchanged during resolution and at activation. Require a matching usage receipt. Skip unusable candidates in order, but do not rotate keys for a pinned tool continuation. Only a local pre-dispatch error can advance past a cached key that became unavailable.
 
-Apply the provider's refusal or minimum wait before replay, including request repair and fallback. Report an HTTP status or a fixed category, leaving the original error chain available to the caller.
+Check a configured fallback's stored key again after any wait, before activating its usage and repair hooks. A stale final replacement can advance to an eligible configured model, but a pinned continuation stops if its credential is unavailable.
+
+Apply the provider's refusal or minimum wait before replay, including request repair and fallback. When later tool steps reuse the exhausted pool's error, they inherit its deadline rather than starting a new wait. A fresh provider failure has its own deadline. Report an HTTP status or a fixed category, leaving the original error chain available to the caller.
 
 ## Alternatives considered
 
@@ -25,5 +27,6 @@ Replacement attempts perform extra local reads. A retry may wait longer than a m
 ## Verification
 
 - Regression — `buildApiKeyFallbackModels.test.ts`: rejects changed entries and mismatched receipts, including changes during asynchronous model construction.
-- Regression — `createRetryableWrap.apiKeyFailover.test.ts`: checks activation, ordered selection, cancellation, pinned continuations, provider refusals, delays and redaction against simulated failures.
-- Regression — `createRetryableWrap.test.ts`: checks the status-only retry reason and preservation of the original attempt errors.
+- Regression — `buildFallbackModels.test.ts`: checks disabled, removed and replaced keys, changes during setup and provider authentication without a stored key.
+- Regression — `createRetryableWrap.apiKeyFailover.test.ts`: checks delayed dispatch, stale candidates, cancellation, refusal, all three HTTP-date formats and separate deadlines for fresh failures.
+- Regression — `createRetryableWrap.test.ts`: checks status-only retry reasons, preservation of the original attempt errors and rejection of a revoked pinned fallback.

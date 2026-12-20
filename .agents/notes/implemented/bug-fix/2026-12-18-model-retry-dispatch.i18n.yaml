@@ -1,5 +1,5 @@
 # Bilingual-pair consistency record (docs/dev/i18n/README.md).
 # After editing either side, update its counterpart and re-record with:
 #   pnpm docs:check-pairing --write .agents/notes/implemented/bug-fix/2026-12-18-model-retry-dispatch.md
-2026-12-18-model-retry-dispatch.md: a2aa9fa8b5f3413b29379466942ba38b1261ff9f
-2026-12-18-model-retry-dispatch.zh.md: 2455f84e35804cd98ffd550cab6037ce8bf98804
+2026-12-18-model-retry-dispatch.md: 7eff9d9789ef7e2b2212e4333b71436116f1b97b
+2026-12-18-model-retry-dispatch.zh.md: 677279e7d033f9fc72a46e57f62d1b13d49b5d21

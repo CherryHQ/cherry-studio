@@ -12,7 +12,9 @@ Status: implemented
 
 保留现有的[派发边界](../architecture/2026-11-28-model-retry.md)。解析和激活备用密钥时，检查存储的条目是否仍启用、内容是否未变，并要求用量归属凭据与该条目匹配。按顺序跳过不可用的候选项，但工具续调已绑定路由时不轮换密钥。缓存的密钥失效后，只有本地在派发前产生的专用错误才能触发继续查找。
 
-重放前遵守提供商的禁止重试指令或最短等待时间，包括修正请求和切换备用目标。重试原因只上报 HTTP 状态码或固定分类，调用方仍可获取原始错误链。
+等待结束后，在激活已配置备用模型的用量统计和请求修正逻辑前，再次核对其存储密钥。最后一把备用密钥失效时，可继续尝试符合条件的备用模型；如果工具续调已经绑定路由，凭据不可用时就停止。
+
+重放前遵守提供商的禁止重试指令或最短等待时间，包括修正请求和切换备用目标。后续工具步骤沿用密钥池耗尽时的错误时，沿用原来的等待截止时间，不重新计时。提供商新返回的错误有独立的等待截止时间。重试原因只上报 HTTP 状态码或固定分类，调用方仍可获取原始错误链。
 
 ## Alternatives considered
 
@@ -25,5 +27,6 @@ Status: implemented
 ## Verification
 
 - Regression — `buildApiKeyFallbackModels.test.ts`：拒绝已变更的条目或归属不匹配的凭据，包括异步构建模型期间发生的变更。
-- Regression — `createRetryableWrap.apiKeyFailover.test.ts`：通过模拟失败验证激活、按序选择、取消、绑定路由的续调、提供商禁止重试指令、等待时间和脱敏。
-- Regression — `createRetryableWrap.test.ts`：验证重试原因只显示状态码，同时保留各次尝试的原始错误。
+- Regression — `buildFallbackModels.test.ts`：验证密钥停用、删除、替换及构建期间的变更，并覆盖不使用存储密钥的提供商认证。
+- Regression — `createRetryableWrap.apiKeyFailover.test.ts`：验证等待后派发、候选失效、取消、禁止重试、三种 HTTP 日期格式和新错误独立计时。
+- Regression — `createRetryableWrap.test.ts`：验证重试原因只显示状态码、保留各次尝试的原始错误，以及绑定的备用模型凭据被撤销后不再派发。

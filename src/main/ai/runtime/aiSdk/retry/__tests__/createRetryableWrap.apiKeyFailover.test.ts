@@ -18,6 +18,16 @@ function makeApiError(statusCode: number): APICallError {
   })
 }
 
+function rateLimit(value: string) {
+  return new APICallError({
+    message: 'rate limited',
+    statusCode: 429,
+    url: 'https://fixture.invalid',
+    requestBodyValues: {},
+    responseHeaders: { 'retry-after': value }
+  })
+}
+
 const okResult = {
   content: [{ type: 'text' as const, text: 'ok' }],
   finishReason: { unified: 'stop' as const, raw: 'stop' },
@@ -148,6 +158,151 @@ describe('createRetryableWrap API key failover', () => {
       expect(unavailable).toHaveBeenCalledOnce()
       expect(wrong).not.toHaveBeenCalled()
       expect(correct).toHaveBeenCalledOnce()
+    }
+  )
+
+  it.each(['generate', 'stream'])('rejects a configured fallback revoked during the wait before %s', async (mode) => {
+    vi.useFakeTimers()
+    try {
+      let current = true
+      const rejected = vi.fn().mockResolvedValue(mode === 'stream' ? streamResult([]) : okResult)
+      const next = vi.fn().mockResolvedValue(mode === 'stream' ? streamResult([]) : okResult)
+      const activated = vi.fn()
+      const resolve = vi.fn(async () => ({
+        model: makeFakeLanguageModel('retired', rejected, rejected),
+        isCredentialCurrent: () => current
+      }))
+      const primary = vi.fn().mockRejectedValue(rateLimit('90'))
+      const wrap = createRetryableWrap({
+        apiKeyFallbacks: [async () => null],
+        fallbacks: [resolve, fallbackOf(makeFakeLanguageModel('next', next, next))],
+        retryPolicy: policy(true),
+        onFallbackActivated: activated
+      })!
+      const model = wrap(makeFakeLanguageModel('primary', primary, primary))
+      const pending = mode === 'stream' ? model.doStream({ prompt: [] }) : model.doGenerate({ prompt: [] })
+      await vi.advanceTimersByTimeAsync(89_999)
+      expect(resolve).toHaveBeenCalledOnce()
+      expect(activated).not.toHaveBeenCalled()
+      current = false
+      await vi.advanceTimersByTimeAsync(1)
+      const result = await pending
+      if ('stream' in result) await collectStream(result.stream)
+      expect(rejected).not.toHaveBeenCalled()
+      expect(next).toHaveBeenCalledOnce()
+      expect(activated).toHaveBeenCalledOnce()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('continues to a configured model when the final local replacement goes stale during cooldown', async () => {
+    vi.useFakeTimers()
+    try {
+      let enabled = true
+      const stale = vi.fn().mockResolvedValue(okResult)
+      const backup = vi.fn().mockResolvedValue(okResult)
+      const wrap = createRetryableWrap({
+        apiKeyFallbacks: [
+          async () => ({ model: makeFakeLanguageModel('primary', stale), isCredentialCurrent: () => enabled })
+        ],
+        fallbacks: [fallbackOf(makeFakeLanguageModel('backup', backup))],
+        retryPolicy: policy(true)
+      })!
+      const primary = vi.fn().mockRejectedValue(rateLimit('90'))
+      const model = wrap(makeFakeLanguageModel('primary', primary))
+      const result = Promise.resolve(model.doGenerate({ prompt: [] })).catch(() => undefined)
+      await vi.advanceTimersByTimeAsync(89_999)
+      expect(backup).not.toHaveBeenCalled()
+      enabled = false
+      await vi.advanceTimersByTimeAsync(1)
+      expect(await result).toMatchObject(okResult)
+      expect(primary).toHaveBeenCalledOnce()
+      expect(stale).not.toHaveBeenCalled()
+      expect(backup).toHaveBeenCalledOnce()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('waits for a fresh fallback error even when the previous cooldown has elapsed', async () => {
+    vi.useFakeTimers()
+    try {
+      const firstBackup = vi.fn().mockResolvedValueOnce(toolCallResult).mockRejectedValueOnce(rateLimit('7'))
+      const next = vi.fn().mockResolvedValue(okResult)
+      const wrap = createRetryableWrap({
+        apiKeyFallbacks: [async () => null],
+        fallbacks: [
+          fallbackOf(makeFakeLanguageModel('backup', firstBackup)),
+          fallbackOf(makeFakeLanguageModel('next', next))
+        ],
+        retryPolicy: policy(true)
+      })!
+      const model = wrap(makeFakeLanguageModel('primary', vi.fn().mockRejectedValue(rateLimit('90'))))
+      const first = model.doGenerate({ prompt: [] })
+      await vi.advanceTimersByTimeAsync(90_000)
+      await first
+      const followUp = model.doGenerate({ prompt: [] })
+      await vi.advanceTimersByTimeAsync(6_999)
+      expect(firstBackup).toHaveBeenCalledTimes(2)
+      expect(next).not.toHaveBeenCalled()
+      await vi.advanceTimersByTimeAsync(1)
+      expect(next).toHaveBeenCalledOnce()
+      await followUp
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('does not restart a spent relative cooldown on the next tool step', async () => {
+    vi.useFakeTimers()
+    try {
+      const last = vi.fn().mockRejectedValue(rateLimit('90'))
+      const backup = vi.fn().mockResolvedValueOnce(toolCallResult).mockResolvedValue(okResult)
+      const wrap = createRetryableWrap({
+        apiKeyFallbacks: [fallbackOf(makeFakeLanguageModel('primary', last))],
+        fallbacks: [fallbackOf(makeFakeLanguageModel('backup', backup))],
+        retryPolicy: policy(true)
+      })!
+      const primary = vi.fn().mockRejectedValue(makeApiError(401))
+      const model = wrap(makeFakeLanguageModel('primary', primary))
+      const first = model.doGenerate({ prompt: [] })
+      await vi.advanceTimersByTimeAsync(89_999)
+      expect(backup).not.toHaveBeenCalled()
+      await vi.advanceTimersByTimeAsync(1)
+      expect((await first).content).toEqual(toolCallResult.content)
+      const second = model.doGenerate({ prompt: [] })
+      await vi.advanceTimersByTimeAsync(0)
+      expect(backup).toHaveBeenCalledTimes(2)
+      expect((await second).content).toEqual(okResult.content)
+      expect(primary).toHaveBeenCalledOnce()
+      expect(last).toHaveBeenCalledOnce()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it.each(['Sun, 06 Nov 1994 08:49:37 GMT', 'Sunday, 06-Nov-94 08:49:37 GMT', 'Sun Nov  6 08:49:37 1994'])(
+    'observes the UTC Retry-After deadline for %s',
+    async (value) => {
+      vi.useFakeTimers({ now: Date.UTC(1994, 10, 6, 8, 48, 7) })
+      try {
+        const backup = vi.fn().mockResolvedValue(okResult)
+        const wrap = createRetryableWrap({
+          apiKeyFallbacks: [fallbackOf(makeFakeLanguageModel('primary', backup))],
+          fallbacks: [],
+          retryPolicy: policy(false)
+        })!
+        const model = wrap(makeFakeLanguageModel('primary', vi.fn().mockRejectedValue(rateLimit(value))))
+        const result = model.doGenerate({ prompt: [] })
+        await vi.advanceTimersByTimeAsync(89_999)
+        expect(backup).not.toHaveBeenCalled()
+        await vi.advanceTimersByTimeAsync(1)
+        await result
+        expect(backup).toHaveBeenCalledOnce()
+      } finally {
+        vi.useRealTimers()
+      }
     }
   )
 

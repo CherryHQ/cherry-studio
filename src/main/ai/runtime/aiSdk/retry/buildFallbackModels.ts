@@ -42,6 +42,7 @@ import type { AgentOptions } from '../loop/types'
 import { buildAgentParams } from '../params/buildAgentParams'
 import type { RequestFeature } from '../params/feature'
 import { supportsOpenAIResponsesMedia, type NativeFileSupport } from '../params/nativeFileSupport'
+import { storedKeyGuard } from './buildApiKeyFallbackModels'
 import { canRepairAutoToolChoice } from './chatAutoToolChoiceRetry'
 import type { FallbackCallOptions, FallbackResolver, RetryFallback } from './createRetryableWrap'
 import type { RetryPolicy } from './retryPolicy'
@@ -184,6 +185,10 @@ async function resolveFallback(
     return null
   }
 
+  // Snapshot before asynchronous setup: an edit during setup must not bless an already-built client.
+  const keys = provider.apiKeys.some((entry) => entry.isEnabled)
+    ? providerService.getApiKeys(provider.id, { enabled: true })
+    : []
   const repairUsagePlugins: { current?: AiPlugin[] } = {}
   const { sdkConfig, replayRouteId, endpointType, credentialReceipt, plugins, system, options, nativeFileSupport } =
     await buildAgentParams({
@@ -219,6 +224,14 @@ async function resolveFallback(
     return null
   }
 
+  args.signal?.throwIfAborted()
+  let isCredentialCurrent: RetryFallback['isCredentialCurrent']
+  if ('id' in credentialReceipt) {
+    const selected = keys.find((entry) => entry.id === credentialReceipt.id && entry.isEnabled)
+    if (!selected) return null
+    isCredentialCurrent = storedKeyGuard(provider.id, selected.id, selected.key, args.signal)
+    if (!isCredentialCurrent()) return null
+  }
   const usagePlugin = args.createUsagePlugin({ provider, model, sdkModelId: sdkConfig.modelId, credentialReceipt })
   repairUsagePlugins.current = [usagePlugin]
   const resolved = await resolveLanguageModel<AppProviderSettingsMap>(
@@ -227,6 +240,8 @@ async function resolveFallback(
     sdkConfig.modelId,
     [...plugins, usagePlugin]
   )
+  args.signal?.throwIfAborted()
+  if (isCredentialCurrent?.() === false) return null
   const responsesNamespace = options.providerOptions?.[sdkConfig.providerOptionsKey]
   const fallbackModel =
     args.request.contextOwner !== 'caller' &&
@@ -238,6 +253,9 @@ async function resolveFallback(
       : resolved
   return {
     model: fallbackModel,
+    isCredentialCurrent,
+    providerId: provider.id,
+    modelId: model.apiModelId ?? model.id,
     replayRouteId,
     requiresPlainReasoning: needsPlainToolReasoning(endpointType, model),
     repairUnsupportedAutoToolChoice: canRepairAutoToolChoice(endpointType, model),

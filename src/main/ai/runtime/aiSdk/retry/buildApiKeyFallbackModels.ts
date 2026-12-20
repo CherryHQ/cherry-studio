@@ -23,6 +23,16 @@ export interface BuildApiKeyFallbackModelsArgs {
   createUsagePlugin: (credentialReceipt: ServingCredentialReceipt) => AiPlugin
 }
 
+/** Bind the original value privately; an unchanged ID or masked suffix cannot prove it is still the same key. */
+export function storedKeyGuard(providerId: string, id: string, key: string, signal?: AbortSignal) {
+  return () => {
+    signal?.throwIfAborted()
+    const entries = providerService.getApiKeys(providerId, { enabled: true })
+    const matches = entries.filter((entry) => entry.id === id)
+    return matches.length === 1 && matches[0].isEnabled && matches[0].key === key
+  }
+}
+
 /** Lazily builds the same provider/model with each remaining enabled key. */
 export function buildApiKeyFallbackModels(args: BuildApiKeyFallbackModelsArgs): FallbackResolver[] {
   if (args.request.apiKeyOverride !== undefined || !('id' in args.primaryCredentialReceipt)) return []
@@ -31,12 +41,7 @@ export function buildApiKeyFallbackModels(args: BuildApiKeyFallbackModelsArgs): 
     args.primaryCredentialReceipt
   )
   return keys.map(({ id, key }) => async () => {
-    const isCredentialCurrent = () => {
-      args.signal?.throwIfAborted()
-      const entries = providerService.getApiKeys(args.provider.id, { enabled: true })
-      const matches = entries.filter((entry) => entry.id === id)
-      return matches.length === 1 && matches[0].isEnabled && matches[0].key === key
-    }
+    const isCredentialCurrent = storedKeyGuard(args.provider.id, id, key, args.signal)
     if (!isCredentialCurrent()) return null
     const repairUsagePlugins: { current?: AiPlugin[] } = {}
     const built = await buildAgentParams({
@@ -63,6 +68,8 @@ export function buildApiKeyFallbackModels(args: BuildApiKeyFallbackModelsArgs): 
     if (!isCredentialCurrent()) return null
     return {
       model: resolved,
+      providerId: args.provider.id,
+      modelId: args.model.apiModelId ?? args.model.id,
       repairToolCall: built.options.repairToolCall,
       replayRouteId: built.replayRouteId,
       isCredentialCurrent

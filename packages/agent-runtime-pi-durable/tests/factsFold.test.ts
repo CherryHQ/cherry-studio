@@ -4,11 +4,10 @@ import { BACKGROUND_CONTEXT as context } from '@earendil-works/chord/context'
 import type { ConversationId, Tx } from '@earendil-works/pi-durable'
 import { afterAll, describe, expect, it } from 'vitest'
 
-import { type Key } from '@cherrystudio/agent-behavior'
-import { harnessContract } from '@cherrystudio/agent-behavior/testing'
-
+import type { Key } from '../src/behavior/core/keys'
 import { DurableFolds, pages, readFacts, threadId, type HistoryFold } from '../src/behavior/history'
 import { countingTx, openDurableHarness, type ReadCounts } from './behaviorHarness'
+import { harnessContract } from './contract/cases'
 
 /** Compares every warm fold with one rebuilt from empty in the same transaction. */
 class CheckedFolds extends DurableFolds {
@@ -24,9 +23,6 @@ class CheckedFolds extends DurableFolds {
   }
 }
 
-const unavailable = (test: (typeof harnessContract)[number]) =>
-  test.needs.some((need) => need === 'context-filter' || need === 'foreground-continuation')
-
 // Catches incremental fold state that drifts from a rebuild in any behavior the contract drives.
 describe('Durable facts folds equal a rebuild at every read', () => {
   let checks = 0
@@ -34,7 +30,7 @@ describe('Durable facts folds equal a rebuild at every read', () => {
     expect(checks).toBeGreaterThan(0)
   })
   for (const test of harnessContract)
-    (unavailable(test) ? it.skip : it)(
+    it(
       test.name,
       async () => {
         const folds: CheckedFolds[] = []

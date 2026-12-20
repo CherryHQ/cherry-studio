@@ -21,7 +21,7 @@ import { useTheme } from '@renderer/hooks/useTheme'
 import { settingsFlatDividerClassName, settingsFlatGroupClassName } from '@renderer/pages/settings/settingsStyles'
 import { cn } from '@renderer/utils/style'
 
-import { BackupIntervalRow, BackupRetentionRow, CompactBackupRow } from './BackupSettingsRows'
+import { BackupIntervalRow, BackupRetentionRow, BackupSyncStartRow, CompactBackupRow } from './BackupSettingsRows'
 import {
   dataSettingsFirstGroupClassName,
   dataSettingsActionsClassName,
@@ -42,6 +42,7 @@ const WebDavSettings: FC = () => {
   const [webdavPath, setWebdavPath] = usePreference('data.backup.webdav.path')
   const [webdavSkipBackupFile, setWebdavSkipBackupFile] = usePreference('data.backup.webdav.skip_backup_file')
   const [webdavSyncInterval, setWebdavSyncInterval] = usePreference('data.backup.webdav.sync_interval')
+  const [webdavSyncStart, setWebdavSyncStart] = usePreference('data.backup.webdav.sync_start')
   const [webdavUser, setWebdavUser] = usePreference('data.backup.webdav.user')
 
   const [backupManagerVisible, setBackupManagerVisible] = useState(false)
@@ -204,6 +205,12 @@ const WebDavSettings: FC = () => {
           value={webdavSyncInterval}
           onChange={onSyncIntervalChange}
           disabled={backupDisabled}
+        />
+        <SettingDivider className={settingsFlatDividerClassName} />
+        <BackupSyncStartRow
+          value={webdavSyncStart}
+          onChange={(value) => void setWebdavSyncStart(value)}
+          disabled={backupDisabled || webdavSyncInterval === 0}
         />
         <SettingDivider className={settingsFlatDividerClassName} />
         <BackupRetentionRow

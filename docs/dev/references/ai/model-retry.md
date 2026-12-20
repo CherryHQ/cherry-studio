@@ -121,10 +121,17 @@ continuation pins the route. A replacement must still be enabled, match the
 original entry and receive its own matched credential receipt. The wrapper skips
 missing or incompatible candidates in order, and checks cached replacements at
 activation. A changed candidate is never inferred from provider error text.
+Configured fallback models also recheck their stored key after a wait and
+before dispatch. If the last replacement becomes unavailable, an eligible
+configured model can still serve the call. A pinned continuation cannot use
+another route when its key is revoked.
 
 `X-Should-Retry: false` blocks retry, request repair and fallback in the wrapper.
 An eligible retry waits for the longest valid `Retry-After` or `Retry-After-Ms`
-header, including delays above 60 seconds. Delays outside the platform timer
+header, including delays above 60 seconds. HTTP dates use UTC and accept
+IMF-fixdate, RFC 850 and asctime formats. A later tool step that encounters
+the same exhausted key pool waits only until the original deadline. A new
+provider response can impose a new wait. Delays outside the platform timer
 range stop automatic replay instead of wrapping to an immediate dispatch.
 
 When model retry is enabled, a selected

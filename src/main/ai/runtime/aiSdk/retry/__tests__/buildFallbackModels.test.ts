@@ -7,10 +7,18 @@ import { ENDPOINT_TYPE, MODEL_CAPABILITY } from '@shared/data/types/model'
 import { makeModel, makeProvider } from '../../../../__tests__/fixtures'
 import type { RetryPolicy } from '../retryPolicy'
 
+function keyProvider(overrides: Parameters<typeof makeProvider>[0]) {
+  return makeProvider({ apiKeys: [{ id: 'fallback-key', isEnabled: true }], ...overrides })
+}
+
 const getByProviderId = vi.fn()
+const getApiKeys = vi.fn()
 const getByKey = vi.fn()
 vi.mock('@main/data/services/ProviderService', () => ({
-  providerService: { getByProviderId: (...a: unknown[]) => getByProviderId(...a) }
+  providerService: {
+    getByProviderId: (...a: unknown[]) => getByProviderId(...a),
+    getApiKeys: (...a: unknown[]) => getApiKeys(...a)
+  }
 }))
 vi.mock('@main/data/services/ModelService', () => ({
   modelService: { getByKey: (...a: unknown[]) => getByKey(...a) }
@@ -76,12 +84,13 @@ const baseArgs = {
 describe('buildFallbackModels', () => {
   beforeEach(() => {
     vi.clearAllMocks()
-    getByProviderId.mockReturnValue(makeProvider({ id: 'anthropic' }))
+    getApiKeys.mockReturnValue([{ id: 'fallback-key', key: 'fixture-original', isEnabled: true }])
+    getByProviderId.mockReturnValue(keyProvider({ id: 'anthropic' }))
     resolveLanguageModel.mockImplementation(async (_pid, _settings, modelId) => ({ modelId, _resolved: true }))
   })
 
   it('skips an Astra video fallback because retry retains the primary tools', async () => {
-    getByProviderId.mockReturnValue(makeProvider({ id: 'openai' }))
+    getByProviderId.mockReturnValue(keyProvider({ id: 'openai' }))
     getByKey.mockReturnValue(makeModel({ apiModelId: 'gpt-6.3-astra', capabilities: [VIDEO] }))
     stubBuildAgentParams('gpt-6.3-astra')
     const built = await buildAgentParams()
@@ -131,6 +140,63 @@ describe('buildFallbackModels', () => {
     expect((await resolve())?.repairUnsupportedAutoToolChoice).toBe(expected)
   })
 
+  it.each(['disabled', 'replaced', 'removed'])(
+    'invalidates a %s configured key even if the ID or masked value is reused',
+    async (change) => {
+      getByKey.mockReturnValue(makeModel({ id: 'anthropic::claude', providerId: 'anthropic' }))
+      stubBuildAgentParams('claude')
+      const entry = { id: 'fallback-key', key: 'demo-original-tail', isEnabled: true }
+      getApiKeys.mockImplementation(() => [{ ...entry }])
+      const [resolve] = buildFallbackModels({
+        ...baseArgs,
+        primaryUniqueModelId: 'openai::gpt-4',
+        retryPolicy: policy(['anthropic::claude'])
+      })
+      const fallback = await resolve()
+      expect(fallback?.isCredentialCurrent?.()).toBe(true)
+      if (change === 'disabled') entry.isEnabled = false
+      if (change === 'replaced') entry.key = 'demo-replaced-tail'
+      if (change === 'removed') getApiKeys.mockReturnValue([])
+      expect(fallback?.isCredentialCurrent?.()).toBe(false)
+      expect(JSON.stringify(fallback)).not.toContain('demo-original-tail')
+    }
+  )
+
+  it('rejects a configured key replaced during asynchronous parameter resolution', async () => {
+    getByKey.mockReturnValue(makeModel({ id: 'anthropic::claude', providerId: 'anthropic' }))
+    stubBuildAgentParams('claude')
+    const built = await buildAgentParams()
+    buildAgentParams.mockImplementationOnce(async () => {
+      getApiKeys.mockReturnValue([{ id: 'fallback-key', key: 'fixture-replaced', isEnabled: true }])
+      return built
+    })
+    const [resolve] = buildFallbackModels({
+      ...baseArgs,
+      primaryUniqueModelId: 'openai::gpt-4',
+      retryPolicy: policy(['anthropic::claude'])
+    })
+    await expect(resolve()).resolves.toBeNull()
+    expect(resolveLanguageModel).not.toHaveBeenCalled()
+    expect(createUsagePlugin).not.toHaveBeenCalled()
+  })
+
+  it('does not require a stored API key for a provider-authenticated fallback', async () => {
+    getByProviderId.mockReturnValue(makeProvider({ id: 'anthropic', apiKeys: [] }))
+    getByKey.mockReturnValue(makeModel({ id: 'anthropic::claude', providerId: 'anthropic' }))
+    stubBuildAgentParams('claude')
+    buildAgentParams.mockResolvedValueOnce({
+      ...(await buildAgentParams()),
+      credentialReceipt: { attribution: 'auth', method: 'oauth' }
+    })
+    const [resolve] = buildFallbackModels({
+      ...baseArgs,
+      primaryUniqueModelId: 'openai::gpt-4',
+      retryPolicy: policy(['anthropic::claude'])
+    })
+    expect((await resolve())?.model).toMatchObject({ modelId: 'claude' })
+    expect(getApiKeys).not.toHaveBeenCalled()
+  })
+
   it('resolves a fallback with its model, plugins and repair function', async () => {
     getByKey.mockReturnValue(makeModel({ id: 'anthropic::claude', providerId: 'anthropic', apiModelId: 'claude-x' }))
     const { repairToolCall, credentialReceipt } = stubBuildAgentParams('claude-x')
@@ -151,6 +217,7 @@ describe('buildFallbackModels', () => {
 
     const buildOptions = buildAgentParams.mock.calls[0][0]
     expect(buildOptions.getRepairUsagePlugins()).toEqual([usagePlugin])
+    expect(fallback).toMatchObject({ providerId: 'anthropic', modelId: 'claude-x' })
     expect(fallback?.model).toMatchObject({ modelId: 'claude-x' })
     expect(fallback?.repairToolCall).toBe(repairToolCall)
   })
@@ -175,9 +242,10 @@ describe('buildFallbackModels', () => {
       expected: primaryPrompt
     }
   ])('$name for a GPT-6.2 developer-message fallback', async ({ prompt, instructions, expected }) => {
-    getByProviderId.mockReturnValue(makeProvider({ id: 'openai' }))
+    getByProviderId.mockReturnValue(keyProvider({ id: 'openai' }))
     getByKey.mockReturnValue(makeModel({ id: 'openai::gpt-6-2-sol', providerId: 'openai', apiModelId: 'gpt-6.2-sol' }))
     buildAgentParams.mockResolvedValueOnce({
+      credentialReceipt: { attribution: 'unknown' },
       endpointType: ENDPOINT_TYPE.OPENAI_RESPONSES,
       system: 'Fallback prompt',
       sdkConfig: { providerId: 'openai', providerOptionsKey: 'openai', providerSettings: {}, modelId: 'gpt-6.2-sol' },
@@ -227,9 +295,10 @@ describe('buildFallbackModels', () => {
     'keeps the resolved $providerId fallback model instance',
     async ({ providerId, modelId, endpointType, providerOptions }) => {
       const id = `${providerId}::${modelId}` as const
-      getByProviderId.mockReturnValue(makeProvider({ id: providerId }))
+      getByProviderId.mockReturnValue(keyProvider({ id: providerId }))
       getByKey.mockReturnValue(makeModel({ id, providerId, apiModelId: modelId }))
       buildAgentParams.mockResolvedValueOnce({
+        credentialReceipt: { attribution: 'unknown' },
         endpointType,
         system: 'Fallback prompt',
         sdkConfig: { providerId, providerOptionsKey: providerId, providerSettings: {}, modelId },
@@ -318,7 +387,7 @@ describe('buildFallbackModels', () => {
   it('skips a saved Decisions fallback and resolves the next chat candidate', async () => {
     const legacy = 'openrouter::typesafe/jev-1.13'
     const router = 'openrouter::typesafe/jev-router'
-    getByProviderId.mockReturnValue(makeProvider({ id: 'openrouter' }))
+    getByProviderId.mockReturnValue(keyProvider({ id: 'openrouter' }))
     getByKey
       .mockReturnValueOnce(
         makeModel({
@@ -343,7 +412,7 @@ describe('buildFallbackModels', () => {
 
   it('gates a fallback on its provider being enabled', async () => {
     getByKey.mockReturnValue(makeModel({ id: 'anthropic::claude', providerId: 'anthropic', apiModelId: 'claude-x' }))
-    getByProviderId.mockReturnValue(makeProvider({ id: 'anthropic', isEnabled: false }))
+    getByProviderId.mockReturnValue(keyProvider({ id: 'anthropic', isEnabled: false }))
 
     const [resolveDisabled] = buildFallbackModels({
       ...baseArgs,
@@ -354,7 +423,7 @@ describe('buildFallbackModels', () => {
     expect(await resolveDisabled()).toBeNull()
     expect(buildAgentParams).not.toHaveBeenCalled()
 
-    getByProviderId.mockReturnValue(makeProvider({ id: 'anthropic', isEnabled: true }))
+    getByProviderId.mockReturnValue(keyProvider({ id: 'anthropic', isEnabled: true }))
     stubBuildAgentParams('claude-x')
     const [resolveEnabled] = buildFallbackModels({
       ...baseArgs,
@@ -395,6 +464,7 @@ describe('buildFallbackModels', () => {
     getByKey.mockReturnValue(makeModel({ id: 'anthropic::pdf', providerId: 'anthropic' }))
     stubBuildAgentParams('pdf-model')
     buildAgentParams.mockResolvedValueOnce({
+      credentialReceipt: { attribution: 'unknown' },
       sdkConfig: { providerId: 'anthropic', providerSettings: {}, modelId: 'pdf-model' },
       plugins: [],
       options: {},

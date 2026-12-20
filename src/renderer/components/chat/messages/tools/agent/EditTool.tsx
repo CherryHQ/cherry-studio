@@ -36,7 +36,7 @@ export function EditTool({ input }: { input?: EditToolInput; output?: EditToolOu
   return {
     key: AgentToolsType.Edit,
     header: <EditToolHeader input={input} />,
-    headerLink: input?.file_path ? <ClickableFilePath path={input.file_path} compact /> : undefined,
+    headerLink: input?.file_path ? <ClickableFilePath path={input.file_path} /> : undefined,
     headerTrailing:
       input?.file_path && input.replace_all ? (
         <span className="shrink-0 font-mono text-[11px] text-muted-foreground">replace_all</span>

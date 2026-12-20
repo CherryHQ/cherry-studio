@@ -15,7 +15,7 @@
  * Streaming caveat: ai-retry can only retry/fall back before the first
  * content chunk is emitted; mid-stream errors surface as stream errors.
  */
-import type { LanguageModelV3, LanguageModelV3CallOptions } from '@ai-sdk/provider'
+import type { LanguageModelV3, LanguageModelV3CallOptions, LanguageModelV3StreamPart } from '@ai-sdk/provider'
 import { APICallError, type ToolCallRepairFunction, type ToolSet, wrapLanguageModel } from 'ai'
 import {
   isErrorAttempt,
@@ -31,6 +31,7 @@ import type { Model } from '@shared/data/types/model'
 import type { RetryPartData } from '@shared/data/types/uiParts'
 
 import { getPendingReplayRoute, ToolContinuationRouteError } from '../../../replay/routePolicy'
+import { attachErrorAttribution, type ErrorAttribution } from '../../../utils/errorAttribution'
 import { getTerminalModelError } from '../../../utils/retryError'
 import { isCloudGenerationConflict } from '../params/features/providerErrorBoundary'
 import { canRepairAutoToolChoice, chatAutoToolChoiceRetry } from './chatAutoToolChoiceRetry'
@@ -52,6 +53,21 @@ class StaleCredentialError extends Error {
   }
 }
 
+// RFC 9110 §5.6.7: the obsolete asctime form is UTC, not host local time.
+function retryAfterDate(value: string, now: number): number {
+  if (/^[a-z]{3}, \d{2} [a-z]{3} \d{4} \d{2}:\d{2}:\d{2} GMT$/i.test(value)) return Date.parse(value)
+  if (/^[a-z]{3} [a-z]{3} [ \d]\d \d{2}:\d{2}:\d{2} \d{4}$/i.test(value)) return Date.parse(value + ' GMT')
+  const obsolete = /^[a-z]+, (\d{2})-([a-z]{3})-(\d{2}) (\d{2}:\d{2}:\d{2}) GMT$/i.exec(value)
+  if (!obsolete) return NaN
+  const [, day, month, shortYear, time] = obsolete
+  const limit = new Date(now)
+  limit.setUTCFullYear(limit.getUTCFullYear() + 50)
+  const year = Math.floor(limit.getUTCFullYear() / 100) * 100 + Number(shortYear)
+  const parse = (fullYear: number) => Date.parse([day, month, fullYear, time, 'GMT'].join(' '))
+  const date = parse(year)
+  return date > limit.getTime() ? parse(year - 100) : date
+}
+
 // A provider can set multiple deadlines. Never shorten one to the SDK's default 60-second cap.
 function retryFloor(error: unknown): number | undefined {
   const cause = getTerminalModelError(error)
@@ -65,22 +81,30 @@ function retryFloor(error: unknown): number | undefined {
     if (name !== 'retry-after' && name !== 'retry-after-ms') continue
     if (/^\d+(?:\.\d+)?$/.test(value)) {
       delay = Math.max(delay, Number(value) * (name === 'retry-after' ? 1000 : 1))
-    } else if (name === 'retry-after' && /^[a-z]{3},/i.test(value)) {
-      const date = Date.parse(value)
-      if (Number.isFinite(date)) delay = Math.max(delay, date - Date.now())
+    } else if (name === 'retry-after') {
+      const now = Date.now()
+      const date = retryAfterDate(value, now)
+      if (Number.isFinite(date)) delay = Math.max(delay, date - now)
     }
   }
   // Out-of-range setTimeout delays are treated as almost immediate by Node.
   return delay <= 2_147_483_647 ? Math.ceil(delay) : undefined
 }
 
-function respectProvider(rule: Retryable<LanguageModel>): Retryable<LanguageModel> {
+function respectProvider(
+  rule: Retryable<LanguageModel>,
+  crossModel?: { pool: LanguageModel; retryAt?: number }
+): Retryable<LanguageModel> {
   return async (context) => {
     const { current } = context
     if (current.options.abortSignal?.aborted) return
     if (!isErrorAttempt(current)) return rule(context)
-    if (getTerminalModelError(current.error) instanceof StaleCredentialError) return
-    const floor = retryFloor(current.error)
+    // Local invalidation may advance to a configured model, never to same-model retry or request repair.
+    if (!crossModel && getTerminalModelError(current.error) instanceof StaleCredentialError) return
+    const floor =
+      crossModel?.retryAt !== undefined && current.model === crossModel.pool
+        ? Math.max(0, crossModel.retryAt - Date.now())
+        : retryFloor(current.error)
     if (floor === undefined) return
     const retry = await rule(context)
     if (!retry || current.options.abortSignal?.aborted) return
@@ -99,6 +123,8 @@ export type FallbackCallOptions = LanguageModelRetryCallOptions
 /** A resolved fallback: a fully-resolved (middleware-applied) model + its own params. */
 export interface RetryFallback {
   model: LanguageModelV3
+  providerId?: string
+  modelId?: string
   replayRouteId?: string
   requiresPlainReasoning?: boolean
   repairUnsupportedAutoToolChoice?: boolean
@@ -160,7 +186,17 @@ function rememberFallback(resolve: FallbackResolver): FallbackResolver {
   }
 }
 
-function withActivation(model: LanguageModelV3, activate?: () => void): LanguageModelV3 {
+function fallbackAttribution(fallback: RetryFallback): ErrorAttribution | undefined {
+  return fallback.providerId
+    ? { providerId: fallback.providerId, modelId: fallback.modelId ?? fallback.model.modelId }
+    : undefined
+}
+
+function withActivation(
+  model: LanguageModelV3,
+  activate?: () => void,
+  attribution?: ErrorAttribution
+): LanguageModelV3 {
   if (!activate) return model
   return wrapLanguageModel({
     model,
@@ -170,7 +206,38 @@ function withActivation(model: LanguageModelV3, activate?: () => void): Language
         params.abortSignal?.throwIfAborted()
         activate()
         return params
-      }
+      },
+      wrapGenerate: attribution
+        ? async ({ doGenerate }) => {
+            try {
+              return await doGenerate()
+            } catch (error) {
+              attachErrorAttribution(error, attribution)
+              throw error
+            }
+          }
+        : undefined,
+      wrapStream: attribution
+        ? async ({ doStream }) => {
+            try {
+              const result = await doStream()
+              const boundary = new TransformStream<LanguageModelV3StreamPart, LanguageModelV3StreamPart>({
+                transform(part, controller) {
+                  if (part.type === 'error') attachErrorAttribution(part.error, attribution)
+                  controller.enqueue(part)
+                }
+              })
+              void result.stream.pipeTo(boundary.writable, { preventAbort: true }).catch((error: unknown) => {
+                attachErrorAttribution(error, attribution)
+                return boundary.writable.abort(error).catch(() => {})
+              })
+              return { ...result, stream: boundary.readable }
+            } catch (error) {
+              attachErrorAttribution(error, attribution)
+              throw error
+            }
+          }
+        : undefined
     }
   })
 }
@@ -201,7 +268,7 @@ export function createRetryableWrap(options: CreateRetryableWrapOptions): WrapLa
         outputTokenRetry(options.requestRepairRetries),
         insufficientCreditRetry(options.requestRepairRetries),
         reactiveMediaRetry(Math.min(options.requestRepairRetries, MAX_REACTIVE_MEDIA_RETRIES))
-      ].map(respectProvider)
+      ].map((rule) => respectProvider(rule))
     : []
   if (
     !options.primaryReplayRouteId &&
@@ -248,15 +315,22 @@ export function createRetryableWrap(options: CreateRetryableWrapOptions): WrapLa
       !getPendingReplayRoute(current.options.prompt, { targetRequiresPlainReasoning: false })
   )
   const crossModelRetries = options.retryPolicy.enabled
-    ? fallbackResolvers.map<Retryable<LanguageModel>>((resolve) => async (context) => {
+    ? fallbackResolvers.map<Retryable<LanguageModel>>((resolve, index) => async (context) => {
         if (!(await canSwitchModel.evaluate(context))) return
         const fallback = await resolve()
-        if (!fallback) return
+        if (!fallback || fallback.isCredentialCurrent?.() === false) return
         const required = getPendingReplayRoute(context.current.options.prompt, {
           targetRequiresPlainReasoning: fallback.requiresPlainReasoning ?? true
         })
         if (required && required !== fallback.replayRouteId) return
-        const model = withActivation(fallback.model, () => options.onFallbackActivated?.(fallback))
+        const model = withActivation(
+          fallback.model,
+          () => {
+            if (fallback.isCredentialCurrent?.() === false) throw new StaleCredentialError(index)
+            options.onFallbackActivated?.(fallback)
+          },
+          fallbackAttribution(fallback)
+        )
         const initialOptions = context.attempts[0].options
         // ai-retry inherits unset options from the initial call.
         const inheritedKeys = Object.keys(fallback.options ?? {}).filter(
@@ -286,7 +360,7 @@ export function createRetryableWrap(options: CreateRetryableWrapOptions): WrapLa
   return (base) => {
     const primary = withActivation(base, options.onPrimaryActivated)
     let activeCredential: { index: number; fallback: RetryFallback } | undefined
-    let exhaustedApiKeyError: APICallError | StaleCredentialError | undefined
+    let exhausted: { error: APICallError | StaleCredentialError; retryAt: number } | undefined
 
     const createCall = async (
       params: LanguageModelV3CallOptions,
@@ -329,7 +403,14 @@ export function createRetryableWrap(options: CreateRetryableWrapOptions): WrapLa
         for (const resolve of fallbackResolvers) {
           const fallback = await resolve()
           if (fallback?.replayRouteId === route) {
-            const model = withActivation(fallback.model, () => options.onFallbackActivated?.(fallback))
+            const model = withActivation(
+              fallback.model,
+              () => {
+                if (fallback.isCredentialCurrent?.() === false) throw new ToolContinuationRouteError()
+                options.onFallbackActivated?.(fallback)
+              },
+              fallbackAttribution(fallback)
+            )
             if (fallback.repairUnsupportedAutoToolChoice) autoToolChoiceEligible.add(model)
             return {
               model: requestRepairs.length ? wrapWithRetries(model, requestRepairs) : model,
@@ -352,11 +433,14 @@ export function createRetryableWrap(options: CreateRetryableWrapOptions): WrapLa
         return sameModelRetries.length ? createRetryableModel({ model, retries: sameModelRetries, onRetry }) : model
       }
 
+      // A later tool step reuses the failure, not a fresh relative Retry-After interval.
+      const priorExhaustion = exhausted
       const keyPoolModel = credentialResolvers.length
         ? createRetryableModel({
-            model: exhaustedApiKeyError
+            model: priorExhaustion
               ? withActivation(base, () => {
-                  throw exhaustedApiKeyError
+                  options.onPrimaryActivated?.()
+                  throw priorExhaustion.error
                 })
               : selectedCredential
                 ? wrapCredential(selectedCredential)
@@ -367,9 +451,10 @@ export function createRetryableWrap(options: CreateRetryableWrapOptions): WrapLa
                 const failure = getTerminalModelError(current.error)
                 const signal = current.options.abortSignal
                 signal?.throwIfAborted()
-                if (route || exhaustedApiKeyError) return
+                if (route || exhausted) return
                 const delay = retryFloor(failure)
                 if (delay === undefined) return
+                const retryAt = Date.now() + delay
                 let start: number
                 if (failure instanceof StaleCredentialError) {
                   start = failure.index + 1
@@ -391,7 +476,7 @@ export function createRetryableWrap(options: CreateRetryableWrapOptions): WrapLa
                     maxAttempts: credentialResolvers.length + 1
                   }
                 }
-                exhaustedApiKeyError = failure
+                exhausted = { error: failure, retryAt }
                 return
               }
             ],
@@ -407,7 +492,9 @@ export function createRetryableWrap(options: CreateRetryableWrapOptions): WrapLa
           (rule) => (context) =>
             selectedCredential && context.current.model === keyPoolModel ? undefined : rule(context)
         ),
-        ...crossModelRetries.map(respectProvider)
+        ...crossModelRetries.map((rule) =>
+          respectProvider(rule, { pool: keyPoolModel, retryAt: priorExhaustion?.retryAt })
+        )
       ]
       return { model: retries.length ? wrapWithRetries(keyPoolModel, retries) : keyPoolModel, params }
     }

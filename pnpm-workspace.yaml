@@ -17,10 +17,6 @@ packageExtensions:
   "langium@4.2.1":
     dependencies:
       vscode-jsonrpc: "8.2.0"
-  # Published declaration files import Shiki types, but upstream lists it only as a devDependency.
-  "streamdown@2.5.0":
-    dependencies:
-      shiki: "^4.0.0"
   # The published development export imports these but lists them only as devDependencies.
   "micromark-extension-definition-list@2.0.1":
     dependencies:
@@ -146,7 +142,7 @@ patchedDependencies:
   ai@6.0.185: patches/ai@6.0.185.patch
   ppu-paddle-ocr@6.0.0: patches/ppu-paddle-ocr@6.0.0.patch
   # Version-pinned: hunk targets a content-hashed dist chunk; bumps hard-fail install until key+hunk are re-derived.
-  streamdown@2.5.0: patches/streamdown@2.5.0.patch
+  streamdown@2.8.3: patches/streamdown@2.8.3.patch
   app-builder-lib@26.15.6: patches/app-builder-lib@26.15.6.patch
   builder-util@26.15.3: patches/builder-util@26.15.3.patch
   "@electron/asar@3.4.1": patches/@electron__asar@3.4.1.patch
@@ -187,6 +183,9 @@ patchedDependencies:
   # Omit IP-literal SNI servername in ProxyAgent CONNECT handshakes (Node 26 enforces RFC 6066 / DEP0123).
   # Remove once an upstream undici 7.x release runs util.getServerName(proxyHostname) in proxy-agent.js.
   undici@7.30.5: patches/undici@7.30.5.patch
+  # Drop task validators after terminal reads, pushed completion or abandoned waits.
+  # Remove when the SDK handles those paths without releaseTaskOutputCheck.
+  "@modelcontextprotocol/client@2.6.0": patches/@modelcontextprotocol__client@2.6.0.patch
 
 allowBuilds:
   "@google/genai": false
@@ -291,3 +290,6 @@ minimumReleaseAgeExclude:
   - "@typescript/typescript-win32-x64@7.1.1-rc"
   - typescript@7.1.1-rc
   - "@cherryinternal/accounts-portal@0.3.1"
+  - "@modelcontextprotocol/client@2.6.0"
+  - "@modelcontextprotocol/core@2.6.0"
+  - "@modelcontextprotocol/server@2.6.0"
