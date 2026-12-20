@@ -394,15 +394,19 @@ export async function agentStopTaskCleanup(app: RegressionApp, page: Page, testI
     // Step 7: stop while the app window is in the background.
     const background = await launch(false)
     await expect(pause, 'the launch turn finishes').toBeHidden({ timeout: 180_000 })
+    await openOverview()
     const blurred = await setOwnedMainWindowFocus(app.record, false)
     expect(blurred.focused, 'the main window leaves the foreground').toBe(false)
     await expect.poll(() => page.evaluate(() => document.hasFocus()), { timeout: 10_000 }).toBe(false)
     try {
-      await openOverview()
       const backgroundRow = rowFor(background.marker)
       await expect(backgroundRow.getByRole('img', { name: 'Running', exact: true })).toBeVisible()
       expect(isAlive(await sleeperPid(background))).toBe(true)
-      await backgroundRow.getByRole('button', { name: STOP_LABEL, exact: true }).click()
+      // Chromium's CDP input injector focuses the page before every injected mouse event, so a Playwright click
+      // would flip document.hasFocus() on every platform; a DOM click keeps the real focus state observable.
+      await backgroundRow
+        .getByRole('button', { name: STOP_LABEL, exact: true })
+        .evaluate((button: HTMLElement) => button.click())
       await expect(backgroundRow.getByRole('img', { name: 'Cancelled', exact: true })).toBeVisible({ timeout: 30_000 })
       expect(await page.evaluate(() => document.hasFocus()), 'the window stays in the background during the stop').toBe(
         false
