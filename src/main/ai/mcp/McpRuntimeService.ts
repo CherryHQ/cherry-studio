@@ -2135,7 +2135,7 @@ export class McpRuntimeService extends BaseService {
       | McpRuntimeStatus
       | undefined
     if (hadInFlight || current?.state === 'connecting' || current?.state === 'connected' || current?.authorizing) {
-      this.setServerStatus(serverId, 'error', new Error('MCP server configuration changed'))
+      this.setServerStatus(serverId, 'error', new Error(t('mcp.server.configuration_changed')))
     }
   }
 
