@@ -73,6 +73,7 @@ export type TerminalRejection =
   | 'closing'
   | 'capacity_exceeded'
   | 'admission_unavailable'
+  | 'shell_unavailable'
   | 'identity_conflict'
   | 'outcome_unknown'
   | 'unsupported'
