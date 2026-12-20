@@ -26,6 +26,7 @@ import { fileEntryTable } from '@data/db/schemas/file'
 import { agentSessionMessageFileRefTable } from '@data/db/schemas/fileRelations'
 import { userModelTable } from '@data/db/schemas/userModel'
 import { userProviderTable } from '@data/db/schemas/userProvider'
+import { agentProviderService } from '@data/services/AgentProviderService'
 import { agentService } from '@data/services/AgentService'
 import { agentSessionContextService } from '@data/services/AgentSessionContextService'
 import { agentSessionForkService } from '@data/services/AgentSessionForkService'
@@ -54,7 +55,10 @@ import { DEFER_TOOL_OUTPUT_BYTES } from '@main/utils/messageOutputProjection'
 import { asMessagePartId, MessagePartBody, newMessagePartId } from '@main/utils/MessagePartBody'
 import type { LocalAgentTurnUsage } from '@shared/ai/localAgentUsage'
 import { isDeferredToolOutput } from '@shared/ai/transport'
-import { AiUsageRecordStatsQuerySchema } from '@shared/data/api/schemas/aiUsageRecords'
+import {
+  AiUsageRecordStatsQuerySchema,
+  AiUsageRecordTimelineQuerySchema
+} from '@shared/data/api/schemas/aiUsageRecords'
 import type { CherryMessagePart } from '@shared/data/types/message'
 
 const { notifyDataApiDataChangeMock } = vi.hoisted(() => ({
@@ -303,6 +307,235 @@ describe('AgentSessionMessageService', () => {
     expect(
       agentSessionMessageService.getSessionMessage('native-fork', FILE_ENTRY_ID).data.localTurnUsage
     ).toBeUndefined()
+  })
+
+  it('includes non-gateway local agent turns in unified stats, timeline, and list without double-counting gateway turns', async () => {
+    const localAgentId = 'local-claude-agent'
+    await dbh.db.insert(agentTable).values({
+      id: localAgentId,
+      type: 'agent',
+      name: 'Claude Reviewer',
+      instructions: '',
+      orderKey: 'a0'
+    })
+    agentProviderService.setBindingTx(dbh.db, localAgentId, { enabled: true, presetId: 'claude' })
+    const localSessionId = 'local-claude-session'
+    await seedSession({ id: localSessionId, agentId: localAgentId, name: 'Local Review', orderKey: 'a2' })
+
+    const baseTs = Date.UTC(2026, 5, 10, 12, 0, 0)
+    // Regular provider call (100 tokens, $0.01, cacheRead=20, noCache=60)
+    aiUsageRecordService.recordInvocation({
+      requestId: 'provider-req-1',
+      context: createAiUsageCaptureContext({
+        providerId: 'openai',
+        providerName: 'OpenAI',
+        modelId: 'openai::gpt-4o',
+        modelName: 'GPT-4o',
+        credentialReceipt: { attribution: 'unknown' },
+        source: { type: 'assistant', id: 'assistant-1', name: 'Helper', icon: null },
+        messageRef: null
+      }),
+      modality: 'language',
+      usage: { inputTokens: 80, outputTokens: 20, totalTokens: 100, noCacheTokens: 60, cacheReadTokens: 20 },
+      localEstimate: { amount: 0.01, breakdown: { input: 0.005, output: 0.005 } },
+      completedAt: baseTs
+    })
+    // Legacy local-agent row in ai_usage_record (200 tokens)
+    aiUsageRecordService.recordInvocation({
+      requestId: 'legacy-local-req-1',
+      context: createAiUsageCaptureContext({
+        providerId: 'local-agent:codex',
+        providerName: 'Codex',
+        modelId: 'gpt-5-codex',
+        modelName: 'gpt-5-codex',
+        credentialReceipt: { attribution: 'auth', method: 'external-cli' },
+        source: { type: 'agent', id: 'codex-agent', name: 'Codex Agent', icon: null },
+        messageRef: null
+      }),
+      modality: 'language',
+      usage: { inputTokens: 150, outputTokens: 50, totalTokens: 200 },
+      completedAt: baseTs + 1_000
+    })
+    // Non-gateway native local agent turn (400 tokens, cacheRead=150, cacheWrite=50, noCache=100)
+    agentSessionMessageService.saveMessage({
+      sessionId: localSessionId,
+      localTurnUsage: {
+        nativeSessionId: 'claude-native-1',
+        model: 'claude-sonnet-4-5',
+        reportedAt: baseTs + 2_000,
+        correlation: 'unknown',
+        usage: {
+          inputTokens: 300,
+          outputTokens: 100,
+          totalTokens: 400,
+          noCacheTokens: 100,
+          cacheReadTokens: 150,
+          cacheWriteTokens: 50
+        }
+      },
+      message: {
+        id: ASSISTANT_MESSAGE_ID,
+        role: 'assistant',
+        data: { parts: [] },
+        messageSnapshot: { id: localAgentId, name: 'Claude Reviewer', emoji: '🤖' }
+      }
+    })
+    // Gateway-correlated native turn (999 tokens) — must NOT be double-counted in all/local-agent
+    agentSessionMessageService.saveMessage({
+      sessionId: localSessionId,
+      localTurnUsage: {
+        nativeSessionId: 'claude-native-1',
+        model: 'claude-sonnet-4-5',
+        reportedAt: baseTs + 3_000,
+        correlation: 'gateway',
+        usage: { inputTokens: 700, outputTokens: 299, totalTokens: 999 }
+      },
+      message: {
+        id: FILE_ENTRY_ID,
+        role: 'assistant',
+        data: { parts: [] },
+        messageSnapshot: { id: localAgentId, name: 'Claude Reviewer', emoji: '🤖' }
+      }
+    })
+
+    const range = { from: baseTs - 1_000, to: baseTs + 10_000, currency: 'USD' as const, metric: 'tokens' as const }
+
+    // Default / provider scope keeps only regular provider calls
+    const providerStats = aiUsageRecordService.stats(
+      AiUsageRecordStatsQuerySchema.parse({ ...range, groupBy: 'provider' })
+    )
+    expect(providerStats.totals).toMatchObject({ requestCount: 1, totalTokens: 100, totalCacheReadTokens: 20 })
+
+    // Local-agent scope counts non-gateway native turn + legacy local-agent row, excluding gateway-correlated turn
+    const localStats = aiUsageRecordService.stats(
+      AiUsageRecordStatsQuerySchema.parse({ ...range, scope: 'local-agent', groupBy: 'provider' })
+    )
+    expect(localStats.totals).toMatchObject({
+      requestCount: 2,
+      totalTokens: 600,
+      totalNoCacheTokens: 100,
+      totalCacheReadTokens: 150,
+      totalCacheWriteTokens: 50
+    })
+    expect(localStats.buckets).toEqual([
+      expect.objectContaining({
+        groupBy: 'provider',
+        providerId: 'local-agent:claude',
+        providerName: 'Claude Code',
+        totalTokens: 400
+      }),
+      expect.objectContaining({
+        groupBy: 'provider',
+        providerId: 'local-agent:codex',
+        providerName: 'Codex',
+        totalTokens: 200
+      })
+    ])
+
+    // Source grouping attributes native turns to the local agent
+    const localSourceStats = aiUsageRecordService.stats(
+      AiUsageRecordStatsQuerySchema.parse({ ...range, scope: 'local-agent', groupBy: 'source' })
+    )
+    expect(localSourceStats.buckets).toContainEqual(
+      expect.objectContaining({
+        groupBy: 'source',
+        sourceType: 'agent',
+        sourceId: localAgentId,
+        sourceName: 'Claude Reviewer',
+        totalTokens: 400
+      })
+    )
+
+    // All scope is the exact disjoint union of provider + local-agent (never double-counting the 999-token gateway turn)
+    const allStats = aiUsageRecordService.stats(
+      AiUsageRecordStatsQuerySchema.parse({ ...range, scope: 'all', groupBy: 'model' })
+    )
+    expect(allStats.totals).toMatchObject({
+      requestCount: 3,
+      totalTokens: 700,
+      totalNoCacheTokens: 160,
+      totalCacheReadTokens: 170,
+      totalCacheWriteTokens: 50
+    })
+    expect(allStats.buckets.map((bucket) => (bucket.groupBy === 'model' ? bucket.modelId : null))).toEqual([
+      'claude-sonnet-4-5',
+      'gpt-5-codex',
+      'openai::gpt-4o'
+    ])
+
+    // Unified timeline supports both ungrouped and grouped views
+    const allTimeline = aiUsageRecordService.timeline(
+      AiUsageRecordTimelineQuerySchema.parse({ ...range, scope: 'all', groupBy: 'provider' })
+    )
+    expect(allTimeline.buckets).toHaveLength(3)
+    expect(allTimeline.buckets.reduce((sum, b) => sum + b.totalTokens, 0)).toBe(700)
+
+    // Unified list supports sorting & keyset pagination
+    const page1 = aiUsageRecordService.list({
+      scope: 'local-agent',
+      from: range.from,
+      to: range.to,
+      sortBy: 'totalTokens',
+      sortOrder: 'desc',
+      limit: 1
+    })
+    expect(page1.total).toBe(2)
+    expect(page1.items).toHaveLength(1)
+    expect(page1.items[0]).toMatchObject({
+      providerId: 'local-agent:claude',
+      providerName: 'Claude Code',
+      modelId: 'claude-sonnet-4-5',
+      totalTokens: 400
+    })
+    expect(page1.nextCursor).toBeDefined()
+    const page2 = aiUsageRecordService.list({
+      scope: 'local-agent',
+      from: range.from,
+      to: range.to,
+      sortBy: 'totalTokens',
+      sortOrder: 'desc',
+      limit: 1,
+      cursor: page1.nextCursor
+    })
+    expect(page2.items).toHaveLength(1)
+    expect(page2.items[0]).toMatchObject({ providerId: 'local-agent:codex', totalTokens: 200 })
+    expect(page2.nextCursor).toBeUndefined()
+
+    // Local usage summary aggregates per-agent totals, models, cache tokens, and native vs gateway turn counts
+    const summary = aiUsageRecordService.localUsageSummary({ from: range.from, to: range.to })
+    expect(summary.totals).toMatchObject({
+      agentCount: 2,
+      turnCount: 3,
+      totalTokens: 1599,
+      noCacheTokens: 100,
+      cacheReadTokens: 150,
+      cacheWriteTokens: 50
+    })
+    expect(summary.agents[0]).toMatchObject({
+      agentName: 'Claude Reviewer',
+      presetId: 'claude',
+      turnCount: 2,
+      nativeTurnCount: 1,
+      gatewayTurnCount: 1,
+      totalTokens: 1399,
+      models: [{ model: 'claude-sonnet-4-5', turnCount: 2, totalTokens: 1399 }]
+    })
+    expect(summary.agents[1]).toMatchObject({
+      agentName: 'Codex Agent',
+      presetId: 'codex',
+      turnCount: 1,
+      totalTokens: 200
+    })
+    // Filtering listLocalUsage by agentName isolates that agent's turns
+    const filteredLocal = aiUsageRecordService.listLocalUsage({
+      from: range.from,
+      to: range.to,
+      scope: 'turn',
+      agentName: 'Claude Reviewer',
+      limit: 10
+    })
+    expect(filteredLocal.items).toHaveLength(2)
+    expect(filteredLocal.items.every((item) => item.agentName === 'Claude Reviewer')).toBe(true)
   })
 
   it('reads the latest native cumulative cost as a snapshot, retaining zero, unknown and currency changes', () => {

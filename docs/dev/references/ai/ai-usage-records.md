@@ -37,7 +37,7 @@ provider/model/credential selection
         v
       ai_usage_record
         |             |
-        |             +--> read-only DataApi --> Launchpad > Usage
+        |             +--> read-only DataApi --> Settings > Usage (`/app/usage` redirects here)
         |
         +--> SUM by messageKind/messageId --> MessageStats usage/cost
                                       and providerPerformance
@@ -58,14 +58,26 @@ invoices remain authoritative.
 - Capture factories: `src/main/ai/utils/usageCapture.ts`
 - Capture coverage: `src/main/ai/hooks/billingHook.ts`
 - Read-only DataApi:
-  - `GET /ai-usage-records`
-  - `GET /ai-usage-records/stats`
-  - `GET /ai-usage-records/timeline`
+  - `GET /ai-usage-records` (supports `scope`: `'provider'` default, `'local-agent'`, or `'all'`)
+  - `GET /ai-usage-records/stats` (supports `scope`: `'provider'` default, `'local-agent'`, or `'all'`)
+  - `GET /ai-usage-records/timeline` (supports `scope`: `'provider'` default, `'local-agent'`, or `'all'`)
+  - `GET /ai-usage-records/local`
+  - `GET /ai-usage-records/local/summary`
 
 ## Local Agent observations
 
 `GET /ai-usage-records/local` paginates local observations by report date using
-message JSON and legacy `local-agent:*` records.
+message JSON and legacy `local-agent:*` records. `GET /ai-usage-records/local/summary`
+aggregates per-agent turn counts, tokens, cache hits, models, channels, and native
+session costs for the Settings › Usage summary panel.
+
+When callers pass `scope=all` or `scope=local-agent` to `GET /ai-usage-records`,
+`GET /ai-usage-records/stats`, or `GET /ai-usage-records/timeline`, the service
+includes non-gateway `MessageData.localTurnUsage` entries and legacy `local-agent:*`
+rows while strictly excluding `correlation = 'gateway'` turns so gateway-backed
+traffic is never double-counted. The default DataApi `scope` remains `'provider'`;
+Settings › Usage defaults to `'all'` and provides a scope switcher (`All` /
+`Model Providers` / `Local Agents`) plus Requests Excel/CSV export.
 
 | Scope | Source and interpretation |
 | --- | --- |
