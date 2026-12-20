@@ -22,7 +22,10 @@ runs the AI SDK stream once and pipes it through, except when a recoverable
 transport failure (for example an upstream HTTP/2 stream cut) aborts before any
 semantic output was forwarded — framing chunks (`start`, `start-step`) do not
 count — the loop re-runs the execution exactly once and emits
-`data-retry` `retrying`/`settled` around the second attempt. The retry reuses
+`data-retry` `retrying`/`settled` around the second attempt. A
+missing-finish-reason failure (an empty or keepalive-only stream) is excluded
+from this retry: it deterministically ends without a finish reason, so a
+second attempt would only repeat the same empty response. The retry reuses
 the first attempt's response ID so the second `start` does not fork a duplicate
 message. Once semantic output (text/reasoning deltas, tool calls/outputs,
 sources, files) was forwarded, no second attempt runs and partial output is

@@ -1,6 +1,7 @@
 export { Agent } from './Agent'
 export {
   classifyAiSdkFailure,
+  isPreOutputTransportRetryable,
   isUpstreamHttp2StreamFailure,
   normalizeUpstreamTransportError,
   type RecoverableModelTransportFailure,

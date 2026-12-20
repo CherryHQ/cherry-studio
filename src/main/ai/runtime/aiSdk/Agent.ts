@@ -28,9 +28,9 @@ import { serializeError } from '../../utils/serializeError'
 import {
   classifyAiSdkFailure,
   isMissingFinishReason,
+  isPreOutputTransportRetryable,
   MissingFinishReasonError,
-  normalizeUpstreamTransportError,
-  recoverableModelTransportFailure
+  normalizeUpstreamTransportError
 } from './failureFacts'
 import { logger, safeCall, wrapForwardedHook, wrapToolsWithExecutionHooks } from './loop/hookRunner'
 import {
@@ -540,7 +540,10 @@ export class Agent<T extends AppProviderKey = AppProviderKey> {
           return
         } catch (error) {
           const terminal = getTerminalModelError(error)
-          const recoverable = recoverableModelTransportFailure(terminal) !== undefined
+          // Missing-finish-reason failures are excluded by the predicate: an
+          // empty/keepalive-only stream deterministically has no finish
+          // reason, so this loop must not issue a second identical request.
+          const recoverable = isPreOutputTransportRetryable(terminal)
           // Caller-owned requests (gateway object transports for Pi) delegate
           // transport recovery to the Harness/object layer
           // (`onModelTransportFailure`): retrying here as well would double

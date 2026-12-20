@@ -6,7 +6,12 @@ import { describe, expect, it, vi } from 'vitest'
 import { customFetch } from '@main/ai/utils/customFetch'
 import { shouldReportFailure } from '@shared/utils/errorReporting'
 
-import { classifyAiSdkFailure, recoverableModelTransportFailure } from '../failureFacts'
+import {
+  classifyAiSdkFailure,
+  isPreOutputTransportRetryable,
+  MissingFinishReasonError,
+  recoverableModelTransportFailure
+} from '../failureFacts'
 import { createRetryableWrap } from '../retry/createRetryableWrap'
 
 describe('AI SDK failure classification', () => {
@@ -124,6 +129,28 @@ describe('AI SDK failure classification', () => {
     const invalidResponse = new InvalidResponseDataError({ data: {}, message: 'Response missing a finish reason' })
     expect(shouldReportFailure(classifyAiSdkFailure(badRequest))).toBe(true)
     expect(classifyAiSdkFailure(invalidResponse)).toMatchObject({ kind: 'reliability', reason: 'invalid_response' })
+  })
+
+  it('excludes missing-finish-reason failures from the pre-output retry while keeping them recoverable', () => {
+    const missingFinish = new InvalidResponseDataError({
+      data: {},
+      message: 'Response stream ended without a finish reason.'
+    })
+    const wrappedMissingFinish = new Error('stream ended', { cause: missingFinish })
+    const classified = new MissingFinishReasonError(missingFinish, 'provider', 'model')
+
+    // Transport-aware callers still see these as interrupted...
+    expect(recoverableModelTransportFailure(missingFinish)).toBe('interrupted')
+    expect(recoverableModelTransportFailure(wrappedMissingFinish)).toBe('interrupted')
+    expect(recoverableModelTransportFailure(classified)).toBe('interrupted')
+    // ...but the unconditional one-shot pre-output retry must not re-issue the request.
+    expect(isPreOutputTransportRetryable(missingFinish)).toBe(false)
+    expect(isPreOutputTransportRetryable(wrappedMissingFinish)).toBe(false)
+    expect(isPreOutputTransportRetryable(classified)).toBe(false)
+
+    expect(isPreOutputTransportRetryable(new Error('Upstream HTTP/2 stream failed'))).toBe(true)
+    expect(isPreOutputTransportRetryable(new Error('net::ERR_CONNECTION_RESET'))).toBe(true)
+    expect(isPreOutputTransportRetryable(new Error('network failure'))).toBe(false)
   })
 
   it('does not mistake application bugs for provider failures from their text or causes', () => {

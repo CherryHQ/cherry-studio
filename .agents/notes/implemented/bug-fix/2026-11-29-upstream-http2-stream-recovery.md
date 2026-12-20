@@ -14,13 +14,14 @@ Upstream HTTP/2 transport texts (`upstream http/2 stream failed`, `http/2 stream
 
 Failures that match are normalized to `Connection interrupted while receiving the response. Retry the turn.`, preserving the original error as `cause` and carrying `providerErrorCategory: stream` with `isRetryable`, so execution failures report `stream_interrupted` instead of the raw upstream string.
 
-Retry happens once and only before the first observable output, so a retry can never duplicate partial content. The Agent stream loop re-runs the execution when a recoverable transport fails with nothing written, emitting `data-retry` retrying/settled around the second attempt. Gateway object transports retry a failed startup the same way when no transport-aware caller owns the retry; Pi Durable keeps its Harness budgeted retry and the gateway does not double it. Partial chunks already written stay in the writer and accumulator, and Pi turns that still fail keep the projection and leave the session usable for the next turn instead of retiring native state on transport errors. This note covers classification, pre-content retry, and the actionable message; Harness retry budget and offline-wait policy remain owned by the proposed [stream-recovery Spec](../../proposed/architecture/2026-11-28-agent-model-stream-recovery.md).
+Retry happens once and only before the first observable output, so a retry can never duplicate partial content. The Agent stream loop re-runs the execution when a recoverable transport fails with nothing written, emitting `data-retry` retrying/settled around the second attempt. Gateway object transports retry a failed startup the same way when no transport-aware caller owns the retry; Pi Durable keeps its Harness budgeted retry and the gateway does not double it. A missing-finish-reason failure (an empty or keepalive-only stream) is excluded from this one-shot retry in both layers by `isPreOutputTransportRetryable`: it remains `interrupted` for transport-aware callers, but retrying it would repeat a deterministic empty response with a second provider request. Partial chunks already written stay in the writer and accumulator, and Pi turns that still fail keep the projection and leave the session usable for the next turn instead of retiring native state on transport errors. This note covers classification, pre-content retry, and the actionable message; Harness retry budget and offline-wait policy remain owned by the proposed [stream-recovery Spec](../../proposed/architecture/2026-11-28-agent-model-stream-recovery.md).
 
 ## Alternatives considered
 
 - Retry after partial output was already forwarded: duplicates the truncated prefix on the second attempt and conflicts with native attempt boundaries once tools are dispatched.
 - Reclassify every `network`-looking text as expected transport: hides application bugs and changes Sentry reporting for raw `net::ERR_*` and `network failure` cases covered by existing tests.
 - Retry in both the gateway object transport and the Pi Durable Harness for the same failure: doubles budgeted attempts (3 becomes 6) for connection resets.
+- Retry missing-finish-reason failures in the Agent loop or object transport: an empty or keepalive-only stream deterministically ends without a finish reason, so the retry duplicates the request (and provider exchange) without changing the outcome; the `sseKeepalive` regression pins a single failed request and trace.
 - Force an HTTP/1.1 fallback per request: Electron `net.fetch` runs on the Chromium stack with no per-request version pin, so retry is the available recovery.
 
 ## Consequences
@@ -29,8 +30,8 @@ Upstream HTTP/2 stream cuts are reported as expected `stream`/`stream_interrupte
 
 ## Verification
 
-- Regression — `pnpm vitest run src/shared/utils/__tests__/errorCategory.test.ts`: 215 passed.
-- Regression — `pnpm vitest run src/main/ai/runtime/aiSdk/loop/__tests__/agentLoop.test.ts`: 27 passed, including the preserved onError-retry abort behavior.
-- Regression — `pnpm vitest run src/main/ai/runtime/aiSdk/__tests__/failureFacts.test.ts src/main/ai/runtime/__tests__/errorReporting.test.ts`: 24 passed, including raw `net::ERR_*` and `network failure` staying reportable.
-- Regression — `pnpm vitest run src/main/features/apiGateway/__tests__/objectStream.startup.test.ts`: 17 passed.
-- Regression — `pnpm vitest run src/main/ai/runtime/pi/gatewayIntegration.test.ts -t "uses the original failure"`: 3 passed, confirming Durable still bounds connection-reset recovery to 3 requests.
+- Regression — `pnpm vitest run src/shared/utils/__tests__/errorCategory.test.ts`: 435 passed.
+- Regression — `pnpm vitest run src/main/ai/runtime/aiSdk/loop/__tests__/agentLoop.test.ts`: 36 passed, including the preserved onError-retry abort behavior and the missing-finish no-retry case.
+- Regression — `pnpm vitest run src/main/ai/runtime/aiSdk/__tests__/failureFacts.test.ts src/main/ai/runtime/__tests__/errorReporting.test.ts`: 28 passed, including raw `net::ERR_*` and `network failure` staying reportable, and missing-finish failures staying recoverable while excluded from the pre-output retry.
+- Regression — `pnpm vitest run src/main/features/apiGateway/__tests__/objectStream.startup.test.ts`: 36 passed, including the delegated-caller no-retry and missing-finish no-retry cases (the former Pi `gatewayIntegration.test.ts` was removed upstream in #26394, so delegation is pinned here instead).
+- Regression — `pnpm vitest run src/main/ai/provider/__tests__/sseKeepalive.integration.test.ts`: 33 passed, confirming empty/keepalive-only streams fail with `MissingFinishReasonError` after a single provider request.

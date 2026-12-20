@@ -1,5 +1,6 @@
 import { UnsupportedFunctionalityError } from '@ai-sdk/provider'
 import { MockApplicationUtils } from '@test-mocks/main/application'
+import { InvalidResponseDataError } from 'ai'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { StreamListener } from '@main/ai/streamManager/types'
@@ -671,5 +672,48 @@ describe('createGatewayObjectTransports (tool-input-error & file startup commitm
     // must keep its identity and stay cause-less instead of becoming its own cause.
     expect((result as { error: unknown }).error).toBe(capability)
     expect((capability as { cause?: unknown }).cause).toBeUndefined()
+  })
+
+  it('does not retry a recoverable startup failure when a transport-aware caller owns the retry', async () => {
+    const onModelTransportFailure = vi.fn()
+    const transports = createGatewayObjectTransports({ agentContext: { ...agentContext, onModelTransportFailure } })
+    const pending = transports['openai-completions']({ model: 'openai:gpt-4', messages: [], stream: true }, {})
+    const settled = pending.then(
+      (value) => ({ value }),
+      (error: unknown) => ({ error })
+    )
+
+    await vi.waitFor(() => expect(captured.listener).toBeDefined())
+    const upstream = new Error('Upstream HTTP/2 stream failed')
+    await captured.listener!.onError({ status: 'error', error: serializeError(upstream) } as never, upstream)
+
+    const result = await settled
+    expect('error' in result).toBe(true)
+    // The Harness owns transport recovery when it supplies the callback, so
+    // the object transport must not issue a second request of its own.
+    expect(mockStreamPrompt).toHaveBeenCalledTimes(1)
+    expect(mockStreamPrompt).toHaveBeenCalledWith(expect.objectContaining({ onModelTransportFailure }))
+  })
+
+  it('does not retry a missing-finish-reason startup failure', async () => {
+    const transports = createGatewayObjectTransports({ agentContext })
+    const pending = transports['openai-completions']({ model: 'openai:gpt-4', messages: [], stream: true }, {})
+    const settled = pending.then(
+      (value) => ({ value }),
+      (error: unknown) => ({ error })
+    )
+
+    await vi.waitFor(() => expect(captured.listener).toBeDefined())
+    // An empty/keepalive-only SSE stream deterministically ends without a
+    // finish reason; the object retry must not issue a second request for it.
+    const missingFinish = new InvalidResponseDataError({
+      data: {},
+      message: 'Response stream ended without a finish reason.'
+    })
+    await captured.listener!.onError({ status: 'error', error: serializeError(missingFinish) } as never, missingFinish)
+
+    const result = await settled
+    expect('error' in result).toBe(true)
+    expect(mockStreamPrompt).toHaveBeenCalledTimes(1)
   })
 })

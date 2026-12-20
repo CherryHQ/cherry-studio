@@ -1,5 +1,5 @@
 import { mockMainLoggerService } from '@test-mocks/MainLoggerService'
-import { APICallError, type ModelMessage, tool, type UIMessageChunk } from 'ai'
+import { APICallError, InvalidResponseDataError, type ModelMessage, tool, type UIMessageChunk } from 'ai'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import * as z from 'zod'
 
@@ -1189,6 +1189,44 @@ describe('Agent', () => {
     expect(seenIds).toEqual(['response-1', 'response-1'])
     expect(chunks).toContainEqual(expect.objectContaining({ type: 'text-delta', delta: 'hello' }))
     expect(chunks).toContainEqual(expect.objectContaining({ type: 'data-retry' }))
+  })
+
+  it('does not retry a missing-finish-reason failure before any semantic output', async () => {
+    // An empty/keepalive-only SSE stream ends without a finish reason. That
+    // failure is recoverable for transport-aware callers, but this loop must
+    // not issue a second identical request for a deterministic empty stream.
+    const missingFinish = new InvalidResponseDataError({
+      data: {},
+      message: 'Response stream ended without a finish reason.'
+    })
+    let calls = 0
+    const streamMock = vi.fn().mockImplementation(async () => {
+      calls += 1
+      let pulled = false
+      return {
+        toUIMessageStream: () =>
+          new ReadableStream({
+            start(controller) {
+              controller.enqueue({ type: 'start', messageId: 'response-1' })
+            },
+            pull(controller) {
+              if (!pulled) {
+                pulled = true
+                controller.error(missingFinish)
+              }
+            }
+          }),
+        steps: Promise.resolve([])
+      }
+    })
+    mockCreateAgent.mockResolvedValue({ stream: streamMock })
+
+    const agent = await makeAgent()
+    const reader = agent.stream([], new AbortController().signal).getReader()
+
+    await expect(reader.read()).resolves.toMatchObject({ value: { type: 'start' }, done: false })
+    await expect(reader.read()).rejects.toMatchObject({ name: 'MissingFinishReasonError' })
+    expect(calls).toBe(1)
   })
 
   it('does not retry after semantic output was already forwarded', async () => {

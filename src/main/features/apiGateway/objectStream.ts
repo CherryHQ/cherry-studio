@@ -6,7 +6,7 @@ import { APICallError } from 'ai'
 
 import { application } from '@application'
 import { loggerService } from '@logger'
-import { recoverableModelTransportFailure } from '@main/ai/runtime/aiSdk'
+import { isPreOutputTransportRetryable } from '@main/ai/runtime/aiSdk'
 import type { StreamListener } from '@main/ai/streamManager'
 import type { InProcessUsageContext } from '@main/ai/types'
 import { getTerminalModelError } from '@main/ai/utils/retryError'
@@ -390,10 +390,10 @@ async function openObjectMessage<T>(
       // above carries the actionable message with no HTTP/2 marker.
       const delegated = config.agentContext?.onModelTransportFailure !== undefined
       const candidate = rawStartupError ?? error
+      // Same eligibility as the Agent loop: missing-finish-reason failures
+      // (empty/keepalive-only SSE) do not retry here either.
       const recoverable =
-        !delegated &&
-        !config.signal?.aborted &&
-        recoverableModelTransportFailure(getTerminalModelError(candidate)) !== undefined
+        !delegated && !config.signal?.aborted && isPreOutputTransportRetryable(getTerminalModelError(candidate))
       if (recoverable && attempt === 0) {
         manager.abort(streamId, 'object model transport retry')
         continue

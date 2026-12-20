@@ -14,13 +14,14 @@ Agent（Work 模式）与 Pi 运行时的轮次以原始传输字符串 `Upstrea
 
 命中失败被规范化为 `Connection interrupted while receiving the response. Retry the turn.`，原始错误保留在 `cause` 中，并携带 `providerErrorCategory: stream` 与 `isRetryable`，因此执行失败上报为 `stream_interrupted`，而非原始上游字符串。
 
-重试只发生一次，且仅在尚未产生可观察输出之前，因此重试不会复制已有部分内容。Agent 流循环在可恢复传输失败且尚未写入内容时重新执行，通过 `data-retry` 的 retrying/settled 包裹第二次尝试。网关对象传输在没有传输感知调用方负责重试时对启动失败重试一次；Pi Durable 保留 Harness 预算重试，网关不再重复。已写入的部分内容保留在写入器与累加器中；仍然失败的 Pi 轮次保留投影，不因传输错误退役原生状态，会话可继续用于下一轮。本记录仅覆盖分类、首包前重试与可操作消息；Harness 重试预算与离线等待策略仍归属提议中的 [stream-recovery Spec](../../proposed/architecture/2026-11-28-agent-model-stream-recovery.md)。
+重试只发生一次，且仅在尚未产生可观察输出之前，因此重试不会复制已有部分内容。Agent 流循环在可恢复传输失败且尚未写入内容时重新执行，通过 `data-retry` 的 retrying/settled 包裹第二次尝试。网关对象传输在没有传输感知调用方负责重试时对启动失败重试一次；Pi Durable 保留 Harness 预算重试，网关不再重复。缺少完成原因（finish reason）的失败（空流或仅心跳流）通过 `isPreOutputTransportRetryable` 从两层的一次性重试中排除：它对传输感知调用方仍为 `interrupted`，但重试只会以第二次 provider 请求重复一个确定性的空响应。已写入的部分内容保留在写入器与累加器中；仍然失败的 Pi 轮次保留投影，不因传输错误退役原生状态，会话可继续用于下一轮。本记录仅覆盖分类、首包前重试与可操作消息；Harness 重试预算与离线等待策略仍归属提议中的 [stream-recovery Spec](../../proposed/architecture/2026-11-28-agent-model-stream-recovery.md)。
 
 ## Alternatives considered
 
 - 在已转发部分输出后再重试：第二次尝试会复制被截断的前缀，且与工具已派发后的原生尝试边界冲突。
 - 把所有含 `network` 字样的文本都归为预期传输错误：会掩盖应用缺陷，并改变现有测试覆盖的原始 `net::ERR_*` 与 `network failure` 的上报行为。
 - 同一次失败同时在网关对象传输与 Pi Durable Harness 重试：连接重置的预算尝试会从 3 次翻倍为 6 次。
+- 在 Agent 流循环或对象传输中重试缺少完成原因的失败：空流或仅心跳流确定性地缺少完成原因，重试只会复制请求（及 provider 交换）而结果不变；`sseKeepalive` 回归测试锁定单次失败请求与失败跟踪。
 - 强制单次请求回退到 HTTP/1.1：Electron `net.fetch` 走 Chromium 网络栈，不支持按请求指定版本，重试是可用的恢复手段。
 
 ## Consequences
@@ -29,8 +30,8 @@ Agent（Work 模式）与 Pi 运行时的轮次以原始传输字符串 `Upstrea
 
 ## Verification
 
-- Regression — `pnpm vitest run src/shared/utils/__tests__/errorCategory.test.ts`：215 通过。
-- Regression — `pnpm vitest run src/main/ai/runtime/aiSdk/loop/__tests__/agentLoop.test.ts`：27 通过，包含既有 onError-retry 中止行为。
-- Regression — `pnpm vitest run src/main/ai/runtime/aiSdk/__tests__/failureFacts.test.ts src/main/ai/runtime/__tests__/errorReporting.test.ts`：24 通过，包含原始 `net::ERR_*` 与 `network failure` 仍可上报。
-- Regression — `pnpm vitest run src/main/features/apiGateway/__tests__/objectStream.startup.test.ts`：17 通过。
-- Regression — `pnpm vitest run src/main/ai/runtime/pi/gatewayIntegration.test.ts -t "uses the original failure"`：3 通过，确认 Durable 对连接重置的恢复仍限定为 3 次请求。
+- Regression — `pnpm vitest run src/shared/utils/__tests__/errorCategory.test.ts`：435 通过。
+- Regression — `pnpm vitest run src/main/ai/runtime/aiSdk/loop/__tests__/agentLoop.test.ts`：36 通过，包含既有 onError-retry 中止行为与缺少完成原因不重试用例。
+- Regression — `pnpm vitest run src/main/ai/runtime/aiSdk/__tests__/failureFacts.test.ts src/main/ai/runtime/__tests__/errorReporting.test.ts`：28 通过，包含原始 `net::ERR_*` 与 `network failure` 仍可上报，以及缺少完成原因的失败仍可恢复但被排除在首包前重试之外。
+- Regression — `pnpm vitest run src/main/features/apiGateway/__tests__/objectStream.startup.test.ts`：36 通过，包含委托调用方不重试与缺少完成原因不重试用例（原 Pi `gatewayIntegration.test.ts` 已在 #26394 中随上游移除，委托行为改在此锁定）。
+- Regression — `pnpm vitest run src/main/ai/provider/__tests__/sseKeepalive.integration.test.ts`：33 通过，确认空流/仅心跳流在单次 provider 请求后以 `MissingFinishReasonError` 失败。

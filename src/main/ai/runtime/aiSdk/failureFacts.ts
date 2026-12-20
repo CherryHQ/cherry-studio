@@ -114,6 +114,28 @@ export function recoverableModelTransportFailure(error: unknown): RecoverableMod
   return undefined
 }
 
+function isMissingFinishReasonFailure(error: unknown): boolean {
+  for (let current = error, depth = 0; current instanceof Error && depth < 12; depth++) {
+    if (current instanceof MissingFinishReasonError || isMissingFinishReason(current)) return true
+    current = RetryError.isInstance(current) ? current.lastError : current.cause
+  }
+  return false
+}
+
+/**
+ * Eligibility for the unconditional one-shot pre-output retry in the Agent
+ * loop and the gateway object transports. A missing-finish-reason failure
+ * stays recoverable for transport-aware callers (the Harness budgeted retry
+ * still receives it as `interrupted` via `recoverableModelTransportFailure`),
+ * but it must not trigger this retry: an empty or keepalive-only SSE stream
+ * deterministically ends without a finish reason, so retrying would issue a
+ * second identical request (and a second provider exchange) for a response
+ * shape the provider just proved it will repeat.
+ */
+export function isPreOutputTransportRetryable(error: unknown): boolean {
+  return recoverableModelTransportFailure(error) !== undefined && !isMissingFinishReasonFailure(error)
+}
+
 export function classifyAiSdkFailure(error: unknown, depth = 0): FailureFacts {
   const facts: FailureFacts = {
     runtime: 'ai-sdk',
