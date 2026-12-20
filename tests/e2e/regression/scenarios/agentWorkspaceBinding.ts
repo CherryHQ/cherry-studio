@@ -117,7 +117,8 @@ export async function agentWorkspaceBinding(app: RegressionApp, page: Page, test
   const messages = () => view().locator('[data-ui~="chat.message"]:visible')
   const composer = () => view().locator('[data-ui~="chat.composer"] [contenteditable="true"]').first()
   const send = () => view().getByRole('button', { name: 'Send', exact: true })
-  const getJson = async (id: string, path: string, params?: Record<string, string>) => {
+  // Query values keep their JSON type over IPC; `/agents` rejects a string `limit` with 422.
+  const getJson = async (id: string, path: string, params?: Record<string, string | number>) => {
     const response = await page.evaluate(
       ({ id, path, params }) => window.api.dataApi.request({ id, method: 'GET', path, params }),
       { id, path, params }
@@ -126,7 +127,7 @@ export async function agentWorkspaceBinding(app: RegressionApp, page: Page, test
     return response.data
   }
   const readAgent = async () => {
-    const matches = (await getJson('mp49-read-agent', '/agents', { search: agentName, limit: '500' })) as {
+    const matches = (await getJson('mp49-read-agent', '/agents', { search: agentName, limit: 500 })) as {
       items: unknown[]
     }
     expect(matches.items, 'The Agent is stored exactly once').toHaveLength(1)
@@ -218,7 +219,13 @@ export async function agentWorkspaceBinding(app: RegressionApp, page: Page, test
     expect(messageCount).toBeGreaterThanOrEqual(2)
 
     // 3) A full application restart must keep the name, the model and the work directory.
-    const modelControl = () => view().getByRole('button', { name: 'Select Model', exact: true })
+    // With a model chosen, the composer picker is named after the model, not "Select Model".
+    const modelControl = () =>
+      view()
+        .getByRole('button', { name: 'Select Model', exact: true })
+        .or(view().locator('button[data-composer-model-picker], button:has(span[title*=" | "])'))
+        .first()
+    await expect(modelControl()).toBeVisible()
     const modelLabelBefore = ((await modelControl().textContent()) ?? '').trim()
     expect(modelLabelBefore.toLowerCase()).toContain(chatModel.toLowerCase())
     page = await app.restart('authenticated')
