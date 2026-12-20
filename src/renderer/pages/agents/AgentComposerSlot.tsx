@@ -8,10 +8,10 @@ import AgentComposer, {
   type AgentComposerLaunchOptions,
   MissingAgentHomeComposer
 } from '@renderer/components/composer/variants/AgentComposer'
+import { useAgentSessionStreamTopic } from '@renderer/hooks/agent/useAgentSessionStreamTopic'
 import { ipcApi } from '@renderer/ipc'
 import { toast } from '@renderer/services/toast'
 import type { GetAgentResponse } from '@renderer/types/agent'
-import type { ThinkingOption } from '@renderer/types/reasoning'
 import type { AgentSessionFollowup } from '@shared/ai/agentSessionFollowups'
 import type { AgentSessionEntity } from '@shared/data/api/schemas/agentSessions'
 import type { CherryUIMessage } from '@shared/data/types/message'
@@ -37,7 +37,7 @@ interface AgentComposerSlotProps {
   sendDisabled: boolean
   onAgentChange?: (agentId: string | null) => void | Promise<void>
   agentChanging?: boolean
-  onModelSelect?: (model: Model | undefined, reasoningEffort?: ThinkingOption) => void | Promise<void>
+  onModelSelect?: (model: Model | undefined) => void | Promise<void>
   onCreateEmptySession?: () => void | Promise<unknown>
   composerContext: ComposerContextValue
   composerLaunchOptions?: AgentComposerLaunchOptions
@@ -79,6 +79,7 @@ function AgentComposerSlot({
   aboveControls,
   belowControls
 }: AgentComposerSlotProps) {
+  const streamTopic = useAgentSessionStreamTopic(sessionId)
   const binary = useClaudeCodeBinary(activeAgent?.type === 'claude-code')
   const compactWhenSingleLine = useRightPanelPresentationMaximized()
   const rightPaneActions = useOptionalAgentRightPaneActions()
@@ -212,7 +213,11 @@ function AgentComposerSlot({
       {!isMultiSelectMode && binary.blocked && (
         <ClaudeCodeDownloadStatus status={binary.status} onRetry={binary.retry} />
       )}
-      <ConversationComposerSlot composerContext={context} fallback={!isMultiSelectMode && renderComposer()} />
+      <ConversationComposerSlot
+        topicId={streamTopic}
+        composerContext={context}
+        fallback={!isMultiSelectMode && renderComposer()}
+      />
     </>
   )
 }

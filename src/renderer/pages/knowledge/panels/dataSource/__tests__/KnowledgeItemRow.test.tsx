@@ -1,11 +1,16 @@
 import '@testing-library/jest-dom/vitest'
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { createInstance } from 'i18next'
 import type { ReactNode } from 'react'
+import { useTranslation } from 'react-i18next'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
+import enUs from '@renderer/i18n/locales/en-us.json'
+import ptPt from '@renderer/i18n/locales/pt-pt.json'
+import zhCn from '@renderer/i18n/locales/zh-cn.json'
 import { toast } from '@renderer/services/toast'
-import { KNOWLEDGE_ITEM_ERROR_DIRECTORY_NOT_MIGRATED } from '@shared/data/types/knowledge'
+import { KNOWLEDGE_ITEM_ERROR_DIRECTORY_NOT_MIGRATED, KnowledgeRelativePathSchema } from '@shared/data/types/knowledge'
 
 import KnowledgeItemRow from '../KnowledgeItemRow'
 import { createDirectoryItem, createFileItem, createNoteItem, createUrlItem } from './testUtils'
@@ -68,14 +73,14 @@ vi.mock('@cherrystudio/ui', async () => {
 })
 
 // The row's actions live behind a whole-row right-click menu (CommandContextMenu). Stub it as a
-// wrapper that opens on contextMenu and renders the `extraItems` as plain buttons so tests can
+// wrapper that opens on contextMenu and renders the `contributions` as plain buttons so tests can
 // open the menu with a right-click and click an action.
-type StubExtraItem = {
-  type: 'item' | 'submenu' | 'separator'
+type StubMenuAction = {
+  type: 'command' | 'submenu' | 'separator'
   id?: string
   label?: string
   destructive?: boolean
-  onSelect?: () => void
+  run?: () => void
 }
 
 vi.mock('@renderer/components/command', async () => {
@@ -84,11 +89,11 @@ vi.mock('@renderer/components/command', async () => {
   return {
     CommandContextMenu: ({
       children,
-      extraItems = [],
+      contributions = [],
       onOpenChange
     }: {
       children: ReactNode
-      extraItems?: StubExtraItem[]
+      contributions?: StubMenuAction[]
       onOpenChange?: (open: boolean) => void
     }) => {
       const [open, setOpen] = React.useState(false)
@@ -105,14 +110,14 @@ vi.mock('@renderer/components/command', async () => {
           </div>
           {open ? (
             <div role="menu">
-              {extraItems
-                .filter((item) => item.type === 'item')
+              {contributions
+                .filter((item) => item.type === 'command')
                 .map((item) => (
                   <button
                     key={item.id}
                     type="button"
                     onClick={() => {
-                      item.onSelect?.()
+                      item.run?.()
                       setOpen(false)
                       onOpenChange?.(false)
                     }}>
@@ -126,7 +131,7 @@ vi.mock('@renderer/components/command', async () => {
     },
     // The hover "more" button opens the same item model on click. Stub it as a toggle on the
     // trigger (mirroring the real asChild) so tests can open the menu and click an action.
-    CommandPopupMenu: ({ children, extraItems = [] }: { children: ReactNode; extraItems?: StubExtraItem[] }) => {
+    CommandPopupMenu: ({ children, contributions = [] }: { children: ReactNode; contributions?: StubMenuAction[] }) => {
       const [open, setOpen] = React.useState(false)
       const trigger = React.isValidElement(children)
         ? // eslint-disable-next-line @eslint-react/no-clone-element -- Mirrors CommandPopupMenu's asChild trigger path.
@@ -143,14 +148,14 @@ vi.mock('@renderer/components/command', async () => {
           {trigger}
           {open ? (
             <div role="menu">
-              {extraItems
-                .filter((item) => item.type === 'item')
+              {contributions
+                .filter((item) => item.type === 'command')
                 .map((item) => (
                   <button
                     key={item.id}
                     type="button"
                     onClick={() => {
-                      item.onSelect?.()
+                      item.run?.()
                       setOpen(false)
                     }}>
                     {item.label}
@@ -165,7 +170,7 @@ vi.mock('@renderer/components/command', async () => {
 })
 
 vi.mock('react-i18next', () => ({
-  useTranslation: () => ({
+  useTranslation: vi.fn(() => ({
     i18n: {
       language: 'zh-CN'
     },
@@ -200,7 +205,7 @@ vi.mock('react-i18next', () => ({
       }
       return translations[key] ?? key
     }
-  })
+  }))
 }))
 
 const defaultHandlers = {
@@ -216,6 +221,7 @@ const defaultHandlers = {
 describe('KnowledgeItemRow', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    vi.mocked(useTranslation).mockReset()
     mockUseQuery.mockReturnValue({
       data: undefined,
       isLoading: false,
@@ -242,6 +248,93 @@ describe('KnowledgeItemRow', () => {
     expect(screen.getByText('文件')).toBeInTheDocument()
   })
 
+  it('distinguishes retained directory names with edge spaces while preserving their source paths', () => {
+    const names = ['Docs', 'Docs ', '   ', ' My Notes', 'A\\ ', 'B\\ ']
+    render(
+      <>
+        {names.map((name, index) => (
+          <KnowledgeItemRow
+            key={name}
+            item={{
+              ...createDirectoryItem({ id: String(index) }),
+              data: { source: `/tmp/${name}`, relativePath: KnowledgeRelativePathSchema.parse(name) }
+            }}
+            {...defaultHandlers}
+          />
+        ))}
+      </>
+    )
+
+    expect(screen.getByText('Docs')).toBeVisible()
+    expect(screen.getByText('Docs␣')).toHaveAttribute('title', '/tmp/Docs ')
+    expect(screen.getByText('␣␣␣')).toHaveAttribute('title', '/tmp/   ')
+    expect(screen.getByText('␣My Notes')).toBeVisible()
+    expect(screen.getByText('A\\␣')).toHaveAttribute('title', '/tmp/A\\ ')
+    expect(screen.getByText('B\\␣')).toHaveAttribute('title', '/tmp/B\\ ')
+  })
+
+  it('distinguishes retained Unicode edge spaces and exposes the original directory paths', () => {
+    const names = ['Unicode', 'Unicode\u00A0', 'Unicode\u2002', '\u00A0']
+    render(
+      <>
+        {names.map((name, index) => (
+          <KnowledgeItemRow
+            key={name}
+            item={{
+              ...createDirectoryItem({ id: String(index) }),
+              data: { source: `/tmp/${name}`, relativePath: KnowledgeRelativePathSchema.parse(name) }
+            }}
+            {...defaultHandlers}
+          />
+        ))}
+      </>
+    )
+
+    const labels = names.map((name) => {
+      const source = `/tmp/${name}`
+      const label = screen.getByTitle(source, { normalizer: (text) => text })
+      expect(label).toBeVisible()
+      expect(label).toHaveAttribute('title', source)
+      return label.textContent
+    })
+    expect(labels).toEqual(['Unicode', 'Unicode[U+00A0]', 'Unicode[U+2002]', '[U+00A0]'])
+    expect(new Set(labels).size).toBe(4)
+  })
+
+  it.each([
+    [' Hard', '␣Hard'],
+    ['\u00A0Hard', '[U+00A0]Hard'],
+    ['\u2002Hard', '[U+2002]Hard'],
+    [' \u00A0Mixed\u2002\t', '␣[U+00A0]Mixed[U+2002]␉'],
+    ['Notes\u3000', 'Notes[U+3000]'],
+    ['\u202F\u3000', '[U+202F][U+3000]'],
+    ['中文\u3000目录', '中文\u3000目录'],
+    ['\uFEFFNotes\u0085', '[U+FEFF]Notes[U+0085]']
+  ])('marks only edge whitespace in retained directory names (%s)', (name, expected) => {
+    const source = `/tmp/${name}`
+    const item = {
+      ...createDirectoryItem({ id: 'directory' }),
+      data: { source, relativePath: KnowledgeRelativePathSchema.parse(name) }
+    }
+    render(<KnowledgeItemRow item={item} {...defaultHandlers} />)
+
+    expect(screen.getByTitle(source, { normalizer: (text) => text }).textContent).toBe(expected)
+  })
+
+  it.each([
+    ['/tmp/parent/Unicode\u00A0', 'Unicode[U+00A0]'],
+    ['C:\\parent\\Unicode\u2002', 'Unicode[U+2002]'],
+    ['/tmp/parent/A\\ ', 'A\\␣'],
+    ['/tmp/parent/\t', '␉'],
+    ['C:\\parent\\Notes\\', 'Notes'],
+    ['\\\\server\\share\\My Notes', 'My Notes']
+  ])('renders nested directory basenames from source alone (%s)', (source, title) => {
+    render(
+      <KnowledgeItemRow item={{ ...createDirectoryItem({ id: 'nested' }), data: { source } }} {...defaultHandlers} />
+    )
+    expect(screen.getByText(title)).toHaveAttribute('title', source)
+  })
+
   it('renders the completed status label for ready items', () => {
     render(<KnowledgeItemRow item={createFileItem({ id: 'file-1', status: 'completed' })} {...defaultHandlers} />)
 
@@ -258,6 +351,55 @@ describe('KnowledgeItemRow', () => {
     const nameCell = within(screen.getByRole('row')).getAllByRole('gridcell')[1]
     expect(within(nameCell).getByText(failureReason)).toBeVisible()
     expect(screen.queryByRole('tooltip')).not.toBeInTheDocument()
+  })
+
+  it.each([
+    ['error code', 'local_ocr_model_not_downloaded'],
+    [
+      'Portuguese reindex failure',
+      'Não foi possível agendar a reindexação após a reposição: O modelo de OCR local ainda não foi transferido. Transfira-o em Configurações → Modelos Locais → OCR Local e, em seguida, selecione «Reindexar». As definições de idioma do OCR do sistema não afetam a análise local de documentos, que utiliza o modelo PaddleOCR.'
+    ]
+  ])('updates the same failed OCR row and tooltip when switching languages both ways (%s)', async (_, error) => {
+    const { useTranslation: useRealTranslation } = await vi.importActual<{ useTranslation: typeof useTranslation }>(
+      'react-i18next'
+    )
+    const i18n = createInstance()
+    await i18n.init({
+      lng: 'en-US',
+      keySeparator: false,
+      resources: { 'en-US': { translation: enUs }, 'zh-CN': { translation: zhCn }, 'pt-PT': { translation: ptPt } }
+    })
+    const user = userEvent.setup()
+    const item = {
+      ...createFileItem({ id: 'file-1' }),
+      status: 'failed' as const,
+      error
+    }
+    await vi.mocked(useTranslation).withImplementation(
+      () => useRealTranslation(undefined, { i18n }),
+      async () => {
+        render(<KnowledgeItemRow item={item} {...defaultHandlers} />)
+        const row = within(screen.getByRole('row'))
+        const key = 'knowledge.error.local_ocr_model_not_downloaded'
+        expect(row.getByText(enUs[key])).toBeVisible()
+        await user.hover(row.getByLabelText(enUs[key]))
+        expect(await screen.findByRole('tooltip')).toHaveTextContent(enUs[key])
+        for (const [language, expected] of [
+          ['zh-CN', zhCn[key]],
+          ['pt-PT', ptPt[key]],
+          ['en-US', enUs[key]]
+        ]) {
+          await act(async () => {
+            await i18n.changeLanguage(language)
+          })
+          expect(row.getByText(expected)).toBeVisible()
+          expect(screen.getByRole('tooltip').textContent).toBe(expected)
+        }
+        expect(row.getByText(enUs[key])).toHaveTextContent(
+          `Local Models → ${enUs['settings.dependencies.localModels.ocr.name']}`
+        )
+      }
+    )
   })
 
   it('keeps the complete failure reason accessible from the status badge', async () => {

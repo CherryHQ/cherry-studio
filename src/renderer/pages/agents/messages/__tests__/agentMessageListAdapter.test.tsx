@@ -1093,24 +1093,94 @@ describe('useAgentMessageListProviderValue', () => {
       )
     }
     expect(messagePartsAt(value?.state.partsByMessageId, 'assistant-error')).toEqual([
-      expect.objectContaining({ type: 'data-error', data: expect.objectContaining({ message: expect.any(String) }) })
+      expect.objectContaining({
+        type: 'data-error',
+        data: expect.objectContaining({
+          i18nKey: 'turn.interrupted',
+          errorSource: 'local',
+          message: expect.any(String)
+        })
+      })
     ])
     expect(messagePartsAt(value?.state.partsByMessageId, 'assistant-empty-success')).toEqual([
-      expect.objectContaining({ type: 'data-error', data: expect.objectContaining({ message: expect.any(String) }) })
+      expect.objectContaining({
+        type: 'data-error',
+        data: expect.objectContaining({ i18nKey: 'turn.no_content', errorSource: 'local', message: expect.any(String) })
+      })
     ])
     expect(messagePartsAt(value?.state.partsByMessageId, 'assistant-pending')).toEqual([])
     expect(messagePartsAt(value?.state.partsByMessageId, 'assistant-hidden-success')).toEqual([
       expect.objectContaining({ type: 'data-agent-task-event' }),
-      expect.objectContaining({ type: 'data-error', data: expect.objectContaining({ message: expect.any(String) }) })
+      expect.objectContaining({
+        type: 'data-error',
+        data: expect.objectContaining({ i18nKey: 'turn.no_content', errorSource: 'local', message: expect.any(String) })
+      })
     ])
     expect(messagePartsAt(value?.state.streamingLayers?.historyPartsByMessageId, 'assistant-error')).toEqual([
-      expect.objectContaining({ type: 'data-error', data: expect.objectContaining({ message: expect.any(String) }) })
+      expect.objectContaining({
+        type: 'data-error',
+        data: expect.objectContaining({
+          i18nKey: 'turn.interrupted',
+          errorSource: 'local',
+          message: expect.any(String)
+        })
+      })
     ])
     expect(messagePartsAt(value?.state.streamingLayers?.historyPartsByMessageId, 'assistant-hidden-success')).toEqual([
       expect.objectContaining({ type: 'data-agent-task-event' }),
-      expect.objectContaining({ type: 'data-error', data: expect.objectContaining({ message: expect.any(String) }) })
+      expect.objectContaining({
+        type: 'data-error',
+        data: expect.objectContaining({ i18nKey: 'turn.no_content', errorSource: 'local', message: expect.any(String) })
+      })
     ])
     expect(value?.state.streamingLayers?.liveMessageIds).toEqual([])
+  })
+
+  it('treats whitespace-only text and reasoning in legacy success rows as empty and attaches turn.no_content', () => {
+    const topic = {
+      id: 'agent-session:session-whitespace',
+      assistantId: 'agent-1',
+      name: 'Agent session',
+      lastActivityAt: '2026-01-01T00:00:00.000Z',
+      createdAt: '2026-01-01T00:00:00.000Z',
+      updatedAt: '2026-01-01T00:00:00.000Z',
+      messages: []
+    } as Topic
+    const messages = [
+      {
+        id: 'assistant-blank-text',
+        role: 'assistant',
+        parts: [
+          { type: 'reasoning', text: '   ', state: 'done' },
+          { type: 'text', text: '\n\t  ', state: 'done' }
+        ],
+        metadata: { createdAt: '2026-01-01T00:00:00.000Z', status: 'success' }
+      }
+    ] as CherryUIMessage[]
+    const partsByMessageId = { 'assistant-blank-text': messages[0].parts }
+    let value: MessageListProviderValue | undefined
+
+    const Probe = () => {
+      value = useAgentMessageListProviderValue({
+        topic,
+        messages,
+        partsByMessageId,
+        isLoading: false,
+        messageNavigation: 'none'
+      })
+      return null
+    }
+
+    render(<Probe />)
+
+    expect(messagePartsAt(value?.state.partsByMessageId, 'assistant-blank-text')).toEqual([
+      { type: 'reasoning', text: '   ', state: 'done' },
+      { type: 'text', text: '\n\t  ', state: 'done' },
+      expect.objectContaining({
+        type: 'data-error',
+        data: expect.objectContaining({ i18nKey: 'turn.no_content', errorSource: 'local' })
+      })
+    ])
   })
 
   describe('Agent delete presentation policy', () => {
@@ -1316,6 +1386,51 @@ describe('useAgentMessageListProviderValue', () => {
       await result.current.actions.deleteSelectedMessages?.([continuation.id])
       expect(deleteMessage).toHaveBeenCalledTimes(1)
       expect(deleteMessage.mock.calls[0][0]).toBe('run')
+    })
+
+    it('keeps the mapped delete callback stable when a part is appended to a run', async () => {
+      cacheHookMocks.selectedMessageIds = []
+      cacheHookMocks.setSelectedMessageIds.mockImplementation((value) => {
+        cacheHookMocks.selectedMessageIds =
+          typeof value === 'function' ? value(cacheHookMocks.selectedMessageIds) : value
+      })
+      const stableDelete = vi.fn<(messageId: string) => Promise<void>>(async () => {})
+      let trailMessages: CherryUIMessage[] = [
+        { id: 'user-1', role: 'user', parts: [{ type: 'text', text: 'question' }] },
+        { id: 'assistant-1', role: 'assistant', parts: [{ type: 'text', text: 'answer' }] }
+      ]
+      const { result, rerender } = renderHook(() =>
+        useAgentMessageListProviderValue({
+          topic,
+          messages: trailMessages,
+          partsByMessageId: Object.fromEntries(trailMessages.map((message) => [message.id, message.parts ?? []])),
+          isLoading: false,
+          messageNavigation: 'anchor',
+          deleteMessage: stableDelete
+        })
+      )
+      const before = result.current.actions.deleteMessage
+      expect(before).toBeDefined()
+
+      // Appending a part recreates timeline rows (and thus the source-id map)
+      // even though every durable mapping is unchanged.
+      trailMessages = [
+        trailMessages[0],
+        {
+          id: 'assistant-1',
+          role: 'assistant',
+          parts: [
+            { type: 'text', text: 'answer' },
+            { type: 'text', text: 'continued' }
+          ]
+        }
+      ]
+      rerender()
+      expect(result.current.actions.deleteMessage).toBe(before)
+
+      const segmentId = result.current.state.messages.find((row) => row.id.includes(':part:'))?.id ?? 'assistant-1'
+      await before?.(segmentId)
+      expect(stableDelete).toHaveBeenCalledWith('assistant-1', undefined)
     })
   })
 

@@ -28,4 +28,4 @@ export type {
   QuickPanelSortFn,
   QuickPanelTriggerInfo
 } from './types'
-export { useOptionalQuickPanel, useQuickPanel } from './useQuickPanel'
+export { useOptionalQuickPanelSession, useQuickPanel, useQuickPanelSession } from './useQuickPanel'

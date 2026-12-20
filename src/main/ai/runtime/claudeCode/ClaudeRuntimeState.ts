@@ -17,6 +17,8 @@ function normalizeGatewayProxy413Failure(failure: ClaudeResultFailure): ClaudeRe
 
 export class ClaudeCodeResultError extends Error {
   readonly exitCode = 1
+  readonly startupReason: ClaudeResultFailure['startupReason']
+  readonly unchecked: ClaudeResultFailure['unchecked']
   readonly subtype: ClaudeResultFailure['subtype']
   readonly errors: readonly string[]
   readonly terminalReason: ClaudeResultFailure['terminalReason']
@@ -26,6 +28,8 @@ export class ClaudeCodeResultError extends Error {
     const normalized = normalizeGatewayProxy413Failure(failure)
     super(normalized.message)
     this.name = 'ClaudeCodeResultError'
+    this.startupReason = failure.startupReason
+    this.unchecked = failure.unchecked
     this.subtype = failure.subtype
     this.errors = normalized.errors
     this.terminalReason = failure.terminalReason
