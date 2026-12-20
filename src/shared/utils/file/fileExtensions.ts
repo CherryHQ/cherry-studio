@@ -21,15 +21,6 @@ export const imageExts = [
   '.tiff',
   '.webp'
 ]
-export const browserImageExts = ['.apng', '.avif', '.bmp', '.gif', '.ico', '.jpeg', '.jpg', '.png', '.webp'] as const
-const browserImageExtSet = new Set<string>(browserImageExts)
-
-export function isBrowserImageExt(ext: string | null | undefined): boolean {
-  if (!ext) return false
-  const normalized = ext.trim().toLowerCase()
-  if (!normalized) return false
-  return browserImageExtSet.has(normalized.startsWith('.') ? normalized : `.${normalized}`)
-}
 export const videoExts = [
   '.3gp',
   '.avi',

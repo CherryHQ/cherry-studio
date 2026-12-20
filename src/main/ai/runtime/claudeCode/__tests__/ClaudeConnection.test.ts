@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto'
+import fsPromises from 'node:fs/promises'
 import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -164,7 +165,7 @@ async function session({
       message: { role: 'user', status: 'success', data: { parts: [{ type: 'text', text }] } }
     })
   })
-  return { ...test, connection, events, options, input }
+  return { ...test, sessionId, connection, events, options, input }
 }
 
 function result(sessionId: string, userId: string, extra: Partial<SDKResultSuccess> = {}) {
@@ -414,4 +415,44 @@ it('preserves requiresIdle only on builtin commands when SDK pushes commands_cha
     { name: 'clear', description: 'Project skill clear', argumentHint: '', builtin: false }
   ])
   expect(secondPush.commands[0]?.requiresIdle).toBeUndefined()
+})
+
+it('forwards unsupported image formats like TIFF by local path without reading file bytes', async () => {
+  const { connection, wire, directory, sessionId } = await session()
+  const tiffPath = join(directory, 'scan.tiff')
+  await writeFile(tiffPath, 'tiff-placeholder-bytes')
+  MockApplicationUtils.setService('FileManager', {
+    getById: vi.fn(),
+    getPhysicalPath: vi.fn(() => tiffPath)
+  })
+  const readFileSpy = vi.spyOn(fsPromises, 'readFile')
+
+  const turn = {
+    message: messages.saveMessage({
+      sessionId,
+      message: {
+        role: 'user',
+        status: 'success',
+        data: {
+          parts: [
+            { type: 'text', text: 'Inspect this scan' },
+            {
+              type: 'file',
+              url: 'file:///managed/scan.tiff',
+              mediaType: 'image/tiff',
+              filename: 'scan.tiff',
+              providerMetadata: { cherry: { fileEntryId: 'entry-tiff-1' } }
+            }
+          ]
+        }
+      }
+    })
+  }
+
+  await connection.send(turn)
+  await expect.poll(() => wire.inputs.at(-1)?.uuid).toBe(turn.message.id)
+  const sent = wire.inputs.at(-1)!
+  expect(readFileSpy).not.toHaveBeenCalled()
+  expect(sent.message.content).toContain(tiffPath)
+  wire.send(result(sent.session_id!, sent.uuid!))
 })
