@@ -261,12 +261,13 @@ async function verifyRemoteBranch(
 
   const refs = output.split(/\r?\n/).map((line) => line.split('\t')[1])
   if (refs.includes(head)) return
+  const isTag = refs.includes(tag) || refs.includes(`${tag}^{}`)
   throw new PluginError(
     PluginErrorCode.INVALID_ARGUMENT,
-    refs.includes(tag) || refs.includes(`${tag}^{}`)
+    isTag
       ? `"${branch}" is a Git tag, not a branch. Enter a remote branch name.`
       : `Remote branch "${branch}" was not found.`,
-    { outcome: 'not-dispatched' }
+    { outcome: 'not-dispatched', data: { reason: isTag ? 'tag_not_branch' : 'branch_not_found', branch } }
   )
 }
 
