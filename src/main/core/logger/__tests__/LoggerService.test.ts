@@ -60,6 +60,34 @@ describe('LoggerService file output', () => {
     flags.dev = false
   })
 
+  it('masks credential-shaped strings in the message and data but keeps other detail', async () => {
+    const { loggerService, lines, readLine } = await loadLogger()
+    const key = ['sk-', 'abcdefghijklmnopqrstuvwxyz0123456789'].join('')
+    loggerService.withContext('MaskTest').info(`calling vendor with ${key}`, {
+      note: `use ${key} for vendor`,
+      promptTokens: 123,
+      url: 'https://api.example.com/v1'
+    })
+
+    const line = await readLine()
+    expect(String(line.message)).toBe('calling vendor with sk****6789')
+    expect(line.note).toBe('use sk****6789 for vendor')
+    expect(line.promptTokens).toBe(123)
+    expect(line.url).toBe('https://api.example.com/v1')
+    expect(lines[0]).not.toContain(key)
+  })
+
+  it('masks credential-shaped strings on the Error path', async () => {
+    const { loggerService, lines, readLine } = await loadLogger()
+    const key = ['sk-', 'abcdefghijklmnopqrstuvwxyz0123456789'].join('')
+    loggerService.withContext('MaskTest').error('vendor call failed', new Error(`vendor rejected ${key}`))
+
+    const line = await readLine()
+    expect(line.errorMessage).toBe(`vendor rejected sk****6789`)
+    expect(String(line.stack)).not.toContain(key)
+    expect(lines[0]).not.toContain(key)
+  })
+
   it('keeps module/process when the call carries data arguments', async () => {
     const { loggerService, lines, readLine } = await loadLogger()
     const error = Object.assign(new Error('io fail'), { code: 'EFAKE' })

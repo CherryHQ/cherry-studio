@@ -37,6 +37,7 @@ import {
   computeBudgetOmissionTargets,
   currentTurnMaxImageBytesFor,
   formatBudgetOmittedMediaPlaceholder,
+  formatUnavailableMediaPlaceholder,
   HISTORICAL_IMAGE_COMPACT_THRESHOLD,
   inlineMediaWireBytes,
   isInlineImagePart,
@@ -550,8 +551,20 @@ async function hydratePersistedToolMediaForModel<T extends UIMessage>(
             mimeType
           }
         } catch {
-          // Entry already cleaned up or unreadable; fall back to mcpResultToTextSummary unseen text.
-          return block
+          // Persisted media file is missing or unreadable; emit an unavailable notice
+          // instead of falling back to a non-vision placeholder or raw ref JSON.
+          const modality = ref.type === 'image_ref' ? 'image' : ref.type === 'audio_ref' ? 'audio' : 'video'
+          return {
+            type: 'text',
+            text: formatUnavailableMediaPlaceholder({
+              modality,
+              name: ref.sourcePath ? path.basename(ref.sourcePath) : undefined,
+              mimeType: ref.mimeType,
+              width: ref.type === 'image_ref' ? ref.width : undefined,
+              height: ref.type === 'image_ref' ? ref.height : undefined,
+              sourcePath: ref.sourcePath
+            })
+          }
         }
       })
 

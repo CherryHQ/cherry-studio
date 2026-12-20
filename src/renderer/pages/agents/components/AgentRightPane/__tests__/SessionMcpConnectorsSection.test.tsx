@@ -1,6 +1,6 @@
 import '@testing-library/jest-dom/vitest'
 import { MockUseDataApiUtils, mockUseQuery } from '@test-mocks/renderer/useDataApi'
-import { act, cleanup, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { useState } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -140,6 +140,11 @@ describe('SessionMcpConnectorsSection', () => {
 
   const reason = 'MCP server was disabled, removed, or reconfigured; subscription paused and cursor cleared'
 
+  function openIdleAutomations() {
+    const button = screen.getByRole('button', { name: /自动化|Automations/ })
+    expect(button).toHaveAttribute('aria-expanded', 'false')
+    fireEvent.click(button)
+  }
   function renderWatches(...watches: McpEventSubscriptionSummary[]) {
     MockUseDataApiUtils.mockQueryData('/mcp-event-subscriptions', watches)
     render(
@@ -194,6 +199,7 @@ describe('SessionMcpConnectorsSection', () => {
 
   it('shows the paused status for a manual pause without a reason', () => {
     renderWatches(makeWatch({ status: 'paused' }))
+    openIdleAutomations()
     expect(screen.getByText(/everything-e2e · (Paused|已暂停)/)).toBeVisible()
     expect(screen.queryByText(/Alert on errors/)).not.toBeInTheDocument()
   })
@@ -207,6 +213,7 @@ describe('SessionMcpConnectorsSection', () => {
     server.isActive = state !== 'disabled'
     const request = vi.spyOn(ipcApi, 'request').mockResolvedValue(false)
     renderWatches(makeWatch({ status: 'paused', serverId, lastError: reason }))
+    openIdleAutomations()
     await user.click(screen.getByRole('button', { name: /Resume|恢复/ }))
     expect(request).toHaveBeenCalledWith('mcp.events.resume_subscription', { subscriptionId: 'sub-1' })
     expect(toast.warning).toHaveBeenCalledWith(expect.stringMatching(message))
@@ -228,6 +235,7 @@ describe('SessionMcpConnectorsSection', () => {
         expiresAt: Date.now() - 1000
       })
     )
+    openIdleAutomations()
     await user.click(screen.getByRole('button', { name: /Resume|恢复/ }))
     expect(vi.mocked(toast.warning).mock.calls).toEqual([
       [expect.stringMatching(/has expired and cannot be resumed|已过期，无法恢复/)]
@@ -239,6 +247,7 @@ describe('SessionMcpConnectorsSection', () => {
     const user = userEvent.setup()
     vi.spyOn(ipcApi, 'request').mockRejectedValue(new Error('IPC unavailable'))
     renderWatches(makeWatch({ status: 'paused' }))
+    openIdleAutomations()
     await user.click(screen.getByRole('button', { name: /Resume|恢复/ }))
     expect(toast.error).toHaveBeenCalledWith(expect.stringMatching(/Failed to resume event trigger|恢复事件触发器失败/))
     expect(screen.getByRole('button', { name: /Resume|恢复/ })).toBeEnabled()
@@ -267,6 +276,7 @@ describe('SessionMcpConnectorsSection', () => {
         <Harness />
       </SessionMcpActivityProvider>
     )
+    openIdleAutomations()
     await user.click(screen.getByRole('button', { name: /Resume|恢复/ }))
     expect(toast.success).toHaveBeenCalledWith(expect.stringMatching(/Event trigger resumed|已恢复事件触发器/))
     expect(screen.getByRole('button', { name: /Pause|暂停/ })).toBeEnabled()
@@ -376,6 +386,7 @@ describe('SessionMcpConnectorsSection', () => {
         </SessionMcpActivityProvider>
       )
 
+      openIdleAutomations()
       await waitFor(() => {
         expect(seenWatchQueries).toContainEqual({ agentId: 'agent-1' })
         expect(screen.getByText('everything-e2e')).toBeVisible()

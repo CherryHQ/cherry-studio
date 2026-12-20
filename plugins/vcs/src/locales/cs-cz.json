@@ -90,6 +90,7 @@
   "settings.worktree.root_dir.description": "Vlastní adresář pro ukládání izolovaných pracovních stromů. Ponechte prázdné pro použití ~/.cherrystudio/worktrees.",
   "settings.worktree.root_dir.label": "Adresář pracovních stromů",
   "settings.worktree.root_dir.placeholder": "~/.cherrystudio/worktrees",
+  "sidebar.badge.worktree.label": "Worktree",
   "workspace.source.git_clone.branch_label": "Větev (volitelné)",
   "workspace.source.git_clone.branch_placeholder": "Výchozí větev",
   "workspace.source.git_clone.invalid_branch": "Zadejte platný název větve Git.",
