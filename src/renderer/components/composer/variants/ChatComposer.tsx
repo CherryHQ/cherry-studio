@@ -808,12 +808,28 @@ const ChatComposerInner = ({
 
   const selectedModelForMissingAssistantDefault =
     assistant && !assistant.modelId ? mentionedModelSelectorValue[0] : undefined
+  const isEditingUserMessage = editingMessageForCurrentTopic?.message.role === 'user'
   const originalModels = editingMessageForCurrentTopic?.lockedMentionedModels ?? EMPTY_MODELS
   const lockedMentionedModels = originalModels.length > 1 ? originalModels : EMPTY_MODELS
   // forkAndResend also preserves a single original model on assistant-free topics.
   // The message snapshot has no capabilities, so resolve it before checking attachments.
   const inheritedModel = !assistantId && originalModels.length === 1 ? originalModels[0] : undefined
-  const { model: resolvedInheritedModel } = useModelById(inheritedModel?.id)
+  const { model: resolvedInheritedModel, isLoading: isInheritedModelLoading } = useModelById(inheritedModel?.id)
+  const shouldResolveLockedModels = isEditingUserMessage && lockedMentionedModels.length > 1
+  const { models: lockedModelCatalog, isLoading: isLockedModelsLoading } = useModels(undefined, {
+    fetchEnabled: shouldResolveLockedModels
+  })
+  const resolvedLockedMentionedModels = useMemo(() => {
+    if (lockedMentionedModels.length <= 1) return EMPTY_MODELS
+    if (lockedModelCatalog.length === 0) return lockedMentionedModels
+
+    const modelById = new Map(lockedModelCatalog.map((model) => [model.id, model]))
+    return lockedMentionedModels.map((snapshot) => modelById.get(snapshot.id) ?? snapshot)
+  }, [lockedMentionedModels, lockedModelCatalog])
+  const editingModelsPending =
+    isEditingUserMessage &&
+    ((lockedMentionedModels.length > 1 && Boolean(isLockedModelsLoading)) ||
+      (Boolean(inheritedModel) && Boolean(isInheritedModelLoading)))
   const shouldLoadProviders =
     !resolvedProviders &&
     Boolean(
@@ -1013,9 +1029,8 @@ const ChatComposerInner = ({
   const canSteer = isPending && !awaitingApproval
   const assistantName = displayAssistant?.name ?? (isAssistantLoading ? t('common.loading') : selectAssistantMessage)
   // forkAndResend uses inherited models or the runtime default, regardless of the current selector.
-  const isEditingUserMessage = editingMessageForCurrentTopic?.message.role === 'user'
   const { canAddImageFile, supportedExts, acceptsFile } = useComposerFileCapabilities({
-    models: isEditingUserMessage ? lockedMentionedModels : effectiveSubmittedModels,
+    models: isEditingUserMessage ? resolvedLockedMentionedModels : effectiveSubmittedModels,
     fallbackModel: isEditingUserMessage ? (resolvedInheritedModel ?? inheritedModel ?? runtimeModel) : runtimeModel
   })
 
@@ -1831,6 +1846,7 @@ const ChatComposerInner = ({
       if (editSaveInFlightSessionIdRef.current === editingSessionId) return
 
       const isAssistantReply = editingMessageForCurrentTopic.message.role === 'assistant'
+      if (resend && !isAssistantReply && editingModelsPending) return
       if (!chatWrite) {
         toast.error(t('message.error.operation_unavailable'))
         return
@@ -1907,6 +1923,7 @@ const ChatComposerInner = ({
       chatWrite,
       editingMessageForCurrentTopic,
       editingMessageForCurrentTopicRef,
+      editingModelsPending,
       editingReasoning,
       fastMode,
       isMentionedModelSelectorLocked,
@@ -2256,6 +2273,7 @@ const ChatComposerInner = ({
             (text.trim().length === 0 && files.length === 0) ||
             (loading && !canSteer) ||
             isSavingEdit ||
+            editingModelsPending ||
             isDirectSending ||
             sendDisabled ||
             searching ||
@@ -2267,7 +2285,7 @@ const ChatComposerInner = ({
             (quotaBlocksSend && !editingMessageForCurrentTopic)
           }
           sendBlockedReason={
-            isSavingEdit || isDirectSending || sendDisabled || hasPendingReference
+            isSavingEdit || editingModelsPending || isDirectSending || sendDisabled || hasPendingReference
               ? t('common.loading')
               : (missingAssistantMessage ?? missingModelMessage ?? missingSelectedModelMessage)
           }
