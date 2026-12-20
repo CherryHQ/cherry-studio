@@ -246,11 +246,17 @@ export function nextTimeRule(rules: readonly ScheduleRule[]): ScheduleRule {
 export function getUpcomingRuns(trigger: TimeTrigger | null, count: number): Date[] {
   if (trigger?.kind !== 'cron') return []
   const byMinute = new Map<number, Date>()
+  const now = new Date()
   for (const expr of trigger.exprs) {
     const cron = new Cron(expr, { paused: true, timezone: trigger.timezone })
-    let after: Date | undefined
+    let after = now
     for (let i = 0; i < count; i++) {
-      const date = cron.nextRun(after)
+      let date = cron.nextRun(after)
+      // Inside a DST fall-back hour Croner 10 can answer with a run already passed; the scheduler skips it too.
+      while (date && date <= after) {
+        const later = cron.nextRun(date)
+        date = later && later > date ? later : null
+      }
       if (!date) break
       const minute = Math.floor(date.getTime() / 60_000)
       if (!byMinute.has(minute)) byMinute.set(minute, date)

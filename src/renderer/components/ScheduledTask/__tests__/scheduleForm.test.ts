@@ -144,4 +144,12 @@ describe('schedule summary and preview', () => {
       '2030-01-01T00:02:00.000Z'
     ])
   })
+
+  it('leaves out a run the repeated DST fall-back hour already passed', () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    // 01:10 EST, after 01:30 EDT has already run.
+    vi.setSystemTime(new Date('2026-11-01T06:10:00Z'))
+    const runs = getUpcomingRuns({ kind: 'cron', exprs: ['30 1 * * *'], timezone: 'America/New_York' }, 2)
+    expect(runs.map((date) => date.toISOString())).toEqual(['2026-11-02T06:30:00.000Z', '2026-11-03T06:30:00.000Z'])
+  })
 })
