@@ -10,6 +10,7 @@ import type { AiUsageRecordEntry } from '@shared/data/types/aiUsageRecord'
 
 import { EMPTY_STATS_METRICS } from '../usageAnalytics'
 import UsageSettings from '../UsageSettings'
+import type * as UseUsageDataModule from '../useUsageData'
 import { useUsageData, type useUsageEntriesData } from '../useUsageData'
 
 const usageDataOverride = vi.hoisted(() => ({ current: {} as Record<string, unknown> }))
@@ -72,7 +73,8 @@ vi.mock('../UsageEntriesTable', () => ({
   )
 }))
 
-vi.mock('../useUsageData', () => {
+vi.mock('../useUsageData', async (importOriginal) => {
+  const actual = await importOriginal<typeof UseUsageDataModule>()
   const totals = {
     costCurrency: null,
     totalCost: 0,
@@ -89,6 +91,7 @@ vi.mock('../useUsageData', () => {
   }
 
   return {
+    ...actual,
     useUsageData: vi.fn(() => ({
       costTotals: [],
       costCurrency: undefined,
@@ -305,7 +308,7 @@ describe('UsageSettings', () => {
     expect(screen.queryByRole('button', { name: '头像' })).not.toBeInTheDocument()
   })
 
-  it('filters entries by the clicked line chart point and clears on repeat click or clear action', async () => {
+  it('opens the Requests secondary page filtered by the clicked line chart point and returns cleanly', async () => {
     const user = userEvent.setup()
     const today = new Date()
     const yyyy = today.getFullYear()
@@ -323,7 +326,7 @@ describe('UsageSettings', () => {
       ]
     })
     usageDataOverride.current = {
-      overviewTotals: { ...EMPTY_STATS_METRICS, totalTokens: 100, requestCount: 1 },
+      overviewTotals: { ...EMPTY_STATS_METRICS, totalTokens: 100, requestCount: 1, recordCount: 1 },
       timelineBuckets: [
         {
           date: todayKey,
@@ -361,8 +364,12 @@ describe('UsageSettings', () => {
 
     render(<UsageSettings />)
 
+    // Entries list is not mounted on the overview page
+    expect(useUsageEntriesDataMock).not.toHaveBeenCalled()
+
     await user.click(await screen.findByRole('button', { name: 'MockChartPoint' }))
 
+    expect(screen.getByRole('heading', { name: '请求' })).toBeVisible()
     expect(useUsageEntriesDataMock).toHaveBeenLastCalledWith(
       expect.objectContaining({
         windowRange: {
@@ -374,7 +381,7 @@ describe('UsageSettings', () => {
     )
     expect(screen.getByText(/gpt-4o/)).toBeInTheDocument()
 
-    await user.click(screen.getByRole('button', { name: 'MockChartPoint' }))
+    await user.click(screen.getByRole('button', { name: 'ClearFilter' }))
     expect(screen.queryByRole('button', { name: 'ClearFilter' })).not.toBeInTheDocument()
     expect(useUsageEntriesDataMock).toHaveBeenLastCalledWith(
       expect.objectContaining({
@@ -382,10 +389,8 @@ describe('UsageSettings', () => {
       })
     )
 
-    await user.click(screen.getByRole('button', { name: 'MockChartPoint' }))
-    expect(screen.getByRole('button', { name: 'ClearFilter' })).toBeInTheDocument()
-    await user.click(screen.getByRole('button', { name: 'ClearFilter' }))
-    expect(screen.queryByRole('button', { name: 'ClearFilter' })).not.toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: '返回' }))
+    expect(screen.getByRole('heading', { name: '概览' })).toBeVisible()
   })
 
   it('clears the Launchpad Requests drill-down when Settings changes the shared date window', async () => {
@@ -506,7 +511,7 @@ describe('UsageSettings', () => {
       expect(launchpad.queryByText('after-30d')).not.toBeInTheDocument()
       expect(launchpad.queryByRole('button', { name: 'ClearFilter' })).not.toBeInTheDocument()
       expect(launchpad.getByRole('radio', { name: '最近 30 天' })).toHaveAttribute('aria-checked', 'true')
-      expect(launchpad.getByText(/^最近 30 天 \/ /)).toBeVisible()
+      expect(launchpad.getByText(/^最近 30 天 · /)).toBeVisible()
 
       rerender(<TwoUsageTabs activeTab="settings" />)
       await user.click(settings.getByRole('radio', { name: '最近 90 天' }))
@@ -518,5 +523,63 @@ describe('UsageSettings', () => {
     } finally {
       vi.useRealTimers()
     }
+  })
+
+  it('defaults to all sources, opens the Requests secondary page, switches scopes, and clears drill-down on scope change', async () => {
+    const user = userEvent.setup()
+    MockCacheUtils.setInitialState({
+      persist: [
+        ['settings.usage.chart_type', 'bar'],
+        ['settings.usage.group_by', 'provider'],
+        ['settings.usage.rollup', 'total']
+      ]
+    })
+    const metrics = {
+      ...EMPTY_STATS_METRICS,
+      totalTokens: 400,
+      totalNoCacheTokens: 100,
+      requestCount: 1,
+      recordCount: 1
+    }
+    usageDataOverride.current = {
+      overviewTotals: metrics,
+      timelineBuckets: [{ ...metrics, date: '2026-06-10' }],
+      exploreBuckets: [
+        { ...metrics, groupBy: 'provider', providerId: 'local-agent:claude', providerName: 'Claude Code' }
+      ],
+      exploreTotals: metrics
+    }
+
+    render(<UsageSettings />)
+
+    expect(screen.getByRole('radio', { name: '全部' })).toHaveAttribute('aria-checked', 'true')
+    expect(vi.mocked(useUsageData)).toHaveBeenLastCalledWith(expect.objectContaining({ scope: 'all' }))
+    expect(useUsageEntriesDataMock).not.toHaveBeenCalled()
+    expect(screen.getByRole('heading', { name: '本地智能体' })).toBeVisible()
+
+    // Switching to provider scope on overview hides local agent panel
+    await user.click(screen.getByRole('radio', { name: '模型服务' }))
+    expect(vi.mocked(useUsageData)).toHaveBeenLastCalledWith(expect.objectContaining({ scope: 'provider' }))
+    expect(screen.queryByRole('heading', { name: '本地智能体' })).not.toBeInTheDocument()
+
+    // Switching back to all restores local agent panel, and clicking a chart point drills into the Requests secondary page
+    await user.click(screen.getByRole('radio', { name: '全部' }))
+    expect(screen.getByRole('heading', { name: '本地智能体' })).toBeVisible()
+    await user.click(screen.getByRole('button', { name: 'MockChartPoint' }))
+    expect(screen.getByRole('heading', { name: '请求' })).toBeVisible()
+    expect(screen.getByText('Claude Code')).toBeVisible()
+    expect(useUsageEntriesDataMock).toHaveBeenLastCalledWith(expect.objectContaining({ scope: 'all' }))
+
+    // Switching to local-agent scope on the Requests secondary page clears drill-down and forwards scope='local-agent'
+    await user.click(screen.getByRole('radio', { name: '本地智能体' }))
+    expect(useUsageEntriesDataMock).toHaveBeenLastCalledWith(expect.objectContaining({ scope: 'local-agent' }))
+    expect(screen.queryByRole('button', { name: 'ClearFilter' })).not.toBeInTheDocument()
+
+    // Returning to overview shows Local Agents directly below Analysis and opens Requests from the header button
+    await user.click(screen.getByRole('button', { name: '返回' }))
+    expect(screen.getByRole('heading', { name: '概览' })).toBeVisible()
+    expect(screen.getByRole('heading', { name: '本地智能体' })).toBeVisible()
+    await user.click(screen.getByRole('button', { name: /请求/ }))
+    expect(screen.getByRole('heading', { name: '请求' })).toBeVisible()
   })
 })

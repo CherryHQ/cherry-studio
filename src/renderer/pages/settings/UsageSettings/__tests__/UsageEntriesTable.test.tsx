@@ -437,4 +437,74 @@ describe('UsageEntriesTable', () => {
     expect(freedomRow.getByText('$0.0123')).toBeVisible()
     expect(freedomRow.queryByText('免费')).not.toBeInTheDocument()
   })
+
+  it('auto-loads the next page when the bottom sentinel intersects', () => {
+    let intersect: IntersectionObserverCallback | undefined
+    vi.stubGlobal(
+      'IntersectionObserver',
+      class {
+        constructor(callback: IntersectionObserverCallback) {
+          intersect = callback
+        }
+        observe() {}
+        disconnect() {}
+        unobserve() {}
+      }
+    )
+    try {
+      const onLoadNext = vi.fn()
+      render(
+        <UsageEntriesTable
+          entries={[entry]}
+          entryTotal={50}
+          isLoading={false}
+          isRefreshing={false}
+          hasNextPage
+          sortBy="createdAt"
+          sortOrder="desc"
+          onSort={vi.fn()}
+          onLoadNext={onLoadNext}
+          getProviderInfo={() => ({ id: 'minimax', name: 'MiniMax' })}
+          dateFormatter={formatter('Jul 28, 2026')}
+          timeFormatter={formatter('16:23')}
+        />
+      )
+      expect(screen.queryByRole('button', { name: '加载更多' })).not.toBeInTheDocument()
+      intersect?.([{ isIntersecting: true } as IntersectionObserverEntry], {} as IntersectionObserver)
+      expect(onLoadNext).toHaveBeenCalledTimes(1)
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it('invokes onExport for Excel and CSV from the export dropdown menu', async () => {
+    const user = userEvent.setup()
+    const onExport = vi.fn()
+    render(
+      <UsageEntriesTable
+        entries={[entry]}
+        entryTotal={1}
+        isLoading={false}
+        isRefreshing={false}
+        hasNextPage={false}
+        sortBy="createdAt"
+        sortOrder="desc"
+        onSort={vi.fn()}
+        onLoadNext={vi.fn()}
+        getProviderInfo={() => ({ id: 'minimax', name: 'MiniMax' })}
+        dateFormatter={formatter('Jul 28, 2026')}
+        timeFormatter={formatter('16:23')}
+        hideTitle
+        onExport={onExport}
+      />
+    )
+
+    await user.click(screen.getByRole('button', { name: '导出' }))
+    await user.click(screen.getByRole('menuitem', { name: '导出为 Excel (.xlsx)' }))
+    expect(onExport).toHaveBeenLastCalledWith('xlsx')
+
+    await user.click(screen.getByRole('button', { name: '导出' }))
+    await user.click(screen.getByRole('menuitem', { name: '导出为 CSV (.csv)' }))
+    expect(onExport).toHaveBeenLastCalledWith('csv')
+  })
 })

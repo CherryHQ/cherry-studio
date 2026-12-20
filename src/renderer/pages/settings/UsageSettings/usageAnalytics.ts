@@ -13,6 +13,7 @@ import { CURRENCY } from '@shared/data/types/model'
 import { DEFAULT_COST_CURRENCY, parseDateKey, startOfLocalDay, toDateKey } from './usageDisplay'
 
 export const WINDOW_KEYS = ['30d', '90d', '365d'] as const
+export const SCOPE_KEYS = ['all', 'provider', 'local-agent'] as const
 export const GROUP_BY_KEYS = ['provider', 'model', 'apiKey', 'source'] as const
 export const METRIC_KEYS = ['tokens', 'requests', 'cost'] as const
 export const CHART_TYPE_KEYS = ['bar', 'line', 'pie'] as const
@@ -20,6 +21,7 @@ export const ROLLUP_KEYS = ['total', 'daily', 'weekly', 'monthly'] as const
 export const TOP_COUNT_KEYS = [5, 10, 20] as const
 
 export type WindowKey = (typeof WINDOW_KEYS)[number]
+export type UsageScopeKey = (typeof SCOPE_KEYS)[number]
 export type GroupByKey = (typeof GROUP_BY_KEYS)[number]
 export type UsageMetricKey = (typeof METRIC_KEYS)[number]
 export type UsageChartType = (typeof CHART_TYPE_KEYS)[number]
@@ -57,6 +59,12 @@ export const WINDOW_LABEL_KEYS: Record<WindowKey, string> = {
   '30d': 'settings.usage.window.30d',
   '90d': 'settings.usage.window.90d',
   '365d': 'settings.usage.window.365d'
+}
+
+export const SCOPE_LABEL_KEYS: Record<UsageScopeKey, string> = {
+  all: 'settings.usage.scope.all',
+  provider: 'settings.usage.scope.provider',
+  'local-agent': 'settings.usage.scope.localAgent'
 }
 
 export const GROUP_BY_LABEL_KEYS: Record<GroupByKey, string> = {

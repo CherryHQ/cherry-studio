@@ -23,6 +23,7 @@ const initialOptions: Parameters<typeof useUsageData>[0] = {
 }
 
 it.each<Partial<typeof initialOptions>>([
+  { scope: 'local-agent' },
   { groupBy: 'model' },
   { chartMetric: 'requests' },
   { topCount: 5 },
