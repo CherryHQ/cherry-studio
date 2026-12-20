@@ -1,7 +1,7 @@
 [
   {
     "version": "2.2.9",
-    "releaseNotes": "<!--LANG:en-->\nCherry Studio 2.2.9 - Bug fixes\n\n<!--LANG:zh-CN-->\nCherry Studio 2.2.9 - 问题修复\n<!--LANG:END-->"
+    "releaseNotes": "<!--LANG:en-->\nCherry Studio 2.2.9 - Bug fixes\n\n🐛 Bug Fixes\n- [Chat] When an assistant has no default model, you can now send or regenerate replies with the model you select.\n- [Backup] Nutstore now lists folders beyond the first page when you choose a backup directory.\n- [Knowledge] Long webpage snapshot names no longer end in a broken character when shortened.\n- [Notes] Cancelling an image upload or choosing a different image no longer inserts the previous image when it finishes loading.\n- [Notes] Tab and Shift+Tab now move focus out of the table action menu.\n- [Notes] Turkish command searches now match words containing a dotted capital İ.\n- [Markdown] Single-line `$$...$$` formulas now render as display math in task lists marked with an uppercase X or a tab.\n- [API Gateway] Chat Completions now accepts PDF attachments whose data URLs omit the media type.\n- [Profile] The avatar picker no longer closes immediately when reopened.\n\n<!--LANG:zh-CN-->\nCherry Studio 2.2.9 - 问题修复\n\n🐛 问题修复\n- [聊天] 助手未设置默认模型时，也能使用手动选择的模型发送消息或重新生成回复。\n- [备份] 选择坚果云备份目录时，可以看到第一页之后的文件夹。\n- [知识库] 自动缩短网页快照名称时，末尾不再出现乱码。\n- [笔记] 取消上传或改选其他图片后，先前的图片加载完成时不再误插入笔记。\n- [笔记] 现在可以用 Tab 和 Shift+Tab 将焦点移出表格操作菜单。\n- [笔记] 土耳其语命令搜索现在能匹配含带点大写字母 İ 的词。\n- [Markdown] 使用大写 X 或制表符标记任务项时，单行 `$$...$$` 公式现在能正确显示为独立公式。\n- [API 网关] Chat Completions 现在可以接收数据 URL 中未声明媒体类型的 PDF 附件。\n- [个人资料] 再次打开头像选择面板时，面板不再立即关闭。\n<!--LANG:END-->"
   },
   {
     "version": "2.2.8",
