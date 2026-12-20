@@ -469,6 +469,49 @@ describe('GenUiRenderer', () => {
       expect(placeholders()).toBe(expected)
     })
 
+    it('replaces each Grid placeholder only when its Stack has content', () => {
+      const row = { ...grid, props: { columns: 2 }, children: ['left', 'right'] }
+      const left = { id: 'left', type: 'Stack', props: {}, children: ['metric', 'a', 'b'] }
+      const metric = { id: 'metric', type: 'Metric', props: { label: 'Sales', value: '42' } }
+      const right = { id: 'right', type: 'Stack', props: {}, children: ['c'] }
+      const draw = (elements: unknown[], streaming = true) => (
+        <GenUiRenderer input={{ elements }} interactive={false} streaming={streaming} onSend={vi.fn()} />
+      )
+      const { container, rerender } = render(draw([row]))
+      expect(placeholders()).toBe(2)
+      const rightPlaceholder = container.querySelectorAll('[data-slot="skeleton"]')[1]
+      const cells = rightPlaceholder.parentElement!.children
+      rerender(draw([row, left]))
+      expect(placeholders()).toBe(2)
+      rerender(draw([row, left, metric]))
+      expect(placeholders()).toBe(2)
+
+      const first = [row, left, metric, cell('a')]
+      rerender(draw(first))
+      expect(placeholders()).toBe(1)
+      expect(cells).toHaveLength(2)
+      expect(cells[0].textContent).toBe('Sales42a')
+      expect(cells[1]).toBe(rightPlaceholder)
+      const both = [...first, cell('b')]
+      rerender(draw(both))
+      expect(placeholders()).toBe(1)
+      rerender(draw([...both, right]))
+      expect(placeholders()).toBe(1)
+
+      const filled = [...both, right, cell('c')]
+      for (const streaming of [true, false]) {
+        rerender(draw(filled, streaming))
+        expect(placeholders()).toBe(0)
+        expect(Array.from(cells, (cell) => cell.textContent)).toEqual(['Sales42ab', 'c'])
+      }
+    })
+
+    it('does not start a new Grid row for an empty Stack', () => {
+      const next = { id: 'd', type: 'Stack', props: {}, children: ['text'] }
+      renderUi({ elements: [grid, cell('a'), cell('b'), cell('c'), next] }, { streaming: true })
+      expect(placeholders()).toBe(0)
+    })
+
     it('leaves no placeholder behind when the finished UI lacks a child', () => {
       renderUi({ elements: [grid, cell('a')] })
       expect(placeholders()).toBe(0)

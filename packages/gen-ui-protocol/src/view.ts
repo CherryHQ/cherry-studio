@@ -77,6 +77,8 @@ export function buildGenUiView(input: unknown, { streaming = false } = {}): GenU
     const slots = entry.children.map(place)
     const children = slots.flat()
     if (!entry.element) return children
+    // Stacks draw nothing themselves, so an empty one would displace a streaming placeholder.
+    if (streaming && entry.element.type === 'Stack' && children.length === 0) return []
     if (entry.element.type === 'Grid') waiting?.set(id, slots.filter((slot) => slot.length === 0).length)
     let own = children
     if (entry.element.type === 'Tabs') {
@@ -91,8 +93,6 @@ export function buildGenUiView(input: unknown, { streaming = false } = {}): GenU
   }
   const topLevel = [...read.keys()].filter((id) => !listed.has(id)).flatMap(place)
   if (topLevel.length === 0) return undefined
-  // Stacks draw nothing themselves, so a UI of Stacks alone would collapse the caller's placeholder.
-  if (streaming && [...elements.values()].every((element) => element.type === 'Stack')) return undefined
 
   const fields = new Map<string, GenUiField>()
   for (const element of elements.values()) {

@@ -288,9 +288,45 @@ describe('streaming input', () => {
     expect(view([grid, a]).waiting).toBeUndefined()
   })
 
+  it('keeps a Grid cell waiting until its Stack has a renderable child', () => {
+    const grid = { id: 'grid', type: 'Grid', props: { columns: 2 }, children: ['left', 'right'] }
+    const stack = { id: 'left', type: 'Stack', props: {} }
+    const left = { ...stack, children: ['a', 'b'] }
+    const right = { ...stack, id: 'right', children: ['c'] }
+    const text = (id: string) => ({ id, type: 'Text', props: { text: id } })
+
+    for (const pending of [
+      [stack],
+      [left],
+      [left, { id: 'a', type: 'Stack', props: {}, children: ['nested'] }],
+      [left, { id: 'a', type: 'Metric', props: { label: 'Revenue', value: '$1' } }],
+      [left, { id: 'a', type: 'Badge', props: { label: 'New' } }]
+    ]) {
+      const built = streamed([grid, ...pending])
+      expect(built?.waiting?.get('grid')).toBe(2)
+      expect(built?.elements.grid.children).toEqual([])
+      expect(built?.elements.left).toBeUndefined()
+    }
+
+    const first = streamed([grid, left, text('a')])
+    expect(first?.elements.grid.children).toEqual(['left'])
+    expect(first?.waiting?.get('grid')).toBe(1)
+    const row = [grid, left, text('a'), text('b'), right]
+    expect(streamed(row)?.waiting?.get('grid')).toBe(1)
+    const filled = streamed([...row, text('c')])
+    expect(filled?.elements.grid.children).toEqual(['left', 'right'])
+    expect(filled?.waiting?.get('grid')).toBe(0)
+
+    const stored = view([grid, stack])
+    expect(stored.elements.grid.children).toEqual(['left'])
+    expect(stored.elements.left.children).toEqual([])
+    expect(stored.waiting).toBeUndefined()
+  })
+
   it('reports nothing to render while only Stacks have arrived', () => {
     const stack = { id: 'root', type: 'Stack', props: {}, children: ['a'] }
     expect(streamed([stack])).toBeUndefined()
+    expect(streamed([stack, { id: 'a', type: 'Stack', props: {} }])).toBeUndefined()
     expect(streamed([stack, { id: 'a', type: 'Text', props: { text: 'A' } }])?.root).toBe('root')
   })
 })
