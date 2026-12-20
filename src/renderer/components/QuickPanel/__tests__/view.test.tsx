@@ -1796,6 +1796,63 @@ describe('QuickPanelView', () => {
     expect(action).toHaveBeenCalledOnce()
   })
 
+  it('announces loading and empty results in a status region that already exists', async () => {
+    let panel: QuickPanelContextType
+    const inputState = { text: '/', cursor: 1 }
+    const inputListeners = new Set<Parameters<NonNullable<QuickPanelInputAdapter['subscribeInput']>>[0]>()
+    const inputAdapter: QuickPanelInputAdapter = {
+      deleteTriggerRange: vi.fn(),
+      focus: vi.fn(),
+      getCursorOffset: () => inputState.cursor,
+      getText: () => inputState.text,
+      insertText: vi.fn(),
+      subscribeInput: (listener) => {
+        inputListeners.add(listener)
+        return () => inputListeners.delete(listener)
+      }
+    }
+
+    render(
+      <QuickPanelProvider>
+        <CaptureQuickPanel
+          onCapture={(context) => {
+            panel = context
+          }}
+        />
+        <QuickPanelView inputAdapter={inputAdapter} />
+      </QuickPanelProvider>
+    )
+    act(() =>
+      panel.open({
+        symbol: '/',
+        list: [{ id: 'alpha', label: 'Alpha', icon: 'icon', action: vi.fn() }],
+        isLoading: true,
+        trackInputQuery: true,
+        triggerInfo: { type: 'input', position: 0, originalText: '/' }
+      })
+    )
+
+    // Results are showing, so the panel has nothing to announce yet.
+    expect(await screen.findByText('Alpha')).toBeVisible()
+    const status = screen.getByRole('status')
+    expect(status.textContent).toBe('')
+
+    act(() => {
+      inputState.text = '/Zephyr'
+      inputState.cursor = inputState.text.length
+      inputListeners.forEach((listener) => listener())
+    })
+
+    // A status node created together with its text is never announced; the same node must persist.
+    expect(screen.getByRole('status')).toBe(status)
+    expect(status).toHaveTextContent('Loading...')
+
+    act(() => panel.updateList([]))
+
+    expect(screen.getByRole('status')).toBe(status)
+    expect(status).toHaveTextContent('No results')
+  })
+
   it('does not select always-visible items with Tab when the panel is collapsed', async () => {
     const action = vi.fn()
     const captureDispatch = vi.fn()

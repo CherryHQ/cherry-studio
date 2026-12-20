@@ -1161,18 +1161,22 @@ export const QuickPanelView = React.memo(function QuickPanelView({ inputAdapter 
             onClose={() => handleClose('click')}
           />
         ) : null}
-        {collapsed ? (
-          <div ref={emptyStateRef} className="p-4 text-center text-[13px] text-muted-foreground">
-            {ctx.isLoading ? (
-              <span role="status" className="flex items-center justify-center gap-1.5">
+        {/* Stay mounted while results show: a status node created together with its text is never announced. */}
+        <div
+          ref={emptyStateRef}
+          role="status"
+          className={classNames('text-center text-[13px] text-muted-foreground', collapsed ? 'p-4' : 'sr-only')}>
+          {collapsed ? (
+            ctx.isLoading ? (
+              <span className="flex items-center justify-center gap-1.5">
                 <Loader2 className="size-3.5 animate-spin" aria-hidden />
                 {t('common.loading', 'Loading...')}
               </span>
             ) : (
               t('settings.quickPanel.noResult', 'No results')
-            )}
-          </div>
-        ) : null}
+            )
+          ) : null}
+        </div>
         {!collapsed ? (
           <div className="relative shrink-0" data-testid="quick-panel-list-region" style={{ height: listHeight }}>
             {/* The closed viewport measures zero. Seed the fixed-height rows on open
