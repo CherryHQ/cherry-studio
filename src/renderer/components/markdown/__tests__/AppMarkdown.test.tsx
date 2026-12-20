@@ -244,3 +244,43 @@ it.each([false, true])('keeps knowledge hrefs through AppMarkdown (streaming: %s
     expect(screen.getByRole('link', { name: `Note ${index}` })).toHaveAttribute('href', href)
   )
 })
+
+describe('growing Markdown blocks', () => {
+  it('keeps the valid part of a display formula visible and reports invalid final input', () => {
+    const source = '$$\nx + \\frac{1}{'
+    const view = render(<AppMarkdown isStreaming>{source}</AppMarkdown>)
+    expect(view.container.querySelector('annotation')?.textContent?.trim()).toBe('x +')
+    expect(view.container.querySelector('.katex-error')).toBeNull()
+    view.rerender(<AppMarkdown isStreaming>{source + '2}\n$$'}</AppMarkdown>)
+    expect(view.container.querySelector('annotation')).toHaveTextContent('x + \\frac{1}{2}')
+    view.rerender(<AppMarkdown>{source + '\n$$'}</AppMarkdown>)
+    expect(view.container.querySelector('.katex-error')).not.toBeNull()
+  })
+
+  it('does not rerender a completed inline link for each plain suffix, and accepts corrections', () => {
+    const link = vi.fn(() => <a href="#result">result</a>)
+    const prefix = '请参考 [result](#result)。'.repeat(30)
+    const answer = (text: string) => (
+      <AppMarkdown isStreaming components={{ a: link }}>
+        {text}
+      </AppMarkdown>
+    )
+    const view = render(answer(prefix + '正在'))
+    const first = view.container.querySelector('a')
+    link.mockClear()
+    view.rerender(answer(prefix + '正在生成'))
+    expect(view.container.textContent).toMatch(/正在生成$/)
+    expect(view.container.querySelector('a')).toBe(first)
+    expect(link).not.toHaveBeenCalled()
+    view.rerender(answer(prefix + '更正为 **成功**'))
+    expect(view.container.querySelector('[data-streamdown="strong"], strong')).toHaveTextContent('成功')
+  })
+})
+
+it('keeps plain Unicode text intact when a later update turns it into Markdown', () => {
+  const text = '𠮷野家'.repeat(110)
+  const view = render(<AppMarkdown isStreaming>{text}</AppMarkdown>)
+  expect(view.container.querySelector('p')?.textContent).toBe(text)
+  view.rerender(<AppMarkdown isStreaming>{text + '\n---\n'}</AppMarkdown>)
+  expect(screen.getByRole('heading')).toHaveTextContent(text)
+})

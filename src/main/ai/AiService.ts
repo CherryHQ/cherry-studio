@@ -4,13 +4,17 @@ import { isDeepStrictEqual } from 'node:util'
 import { NoSuchModelError } from '@ai-sdk/provider'
 import type { CreateMessageRequestParamsBase, CreateMessageResult } from '@modelcontextprotocol/client'
 import {
+  APICallError,
   type EmbeddingModelUsage,
   type FinishReason,
   isToolUIPart,
+  JSONParseError,
   type JSONValue,
   type LanguageModelUsage,
   type ModelMessage,
-  NoImageGeneratedError
+  NoImageGeneratedError,
+  RetryError,
+  TypeValidationError
 } from 'ai'
 import { isPlainObject } from 'es-toolkit'
 import type { Metadata } from 'sharp'
@@ -37,6 +41,7 @@ import { assistantDataService } from '@data/services/AssistantService'
 import { jobService } from '@data/services/JobService'
 import { providerRegistryService } from '@data/services/ProviderRegistryService'
 import { loggerService } from '@logger'
+import { ImageResponseContractError } from '@main/ai/imageResponseContractError'
 import type { JobHandle } from '@main/core/job/types'
 import { BaseService, DependsOn, Injectable, Phase, ServicePhase } from '@main/core/lifecycle'
 import { messageService } from '@main/data/services/MessageService'
@@ -462,6 +467,48 @@ export interface AiImageRequest extends AiRequest {
 /** Image generation result — persisted file entries (main writes the bytes). */
 export interface AiImageResult {
   files: FileEntry[]
+}
+
+/** True when the cause chain holds the SDK's NoImageGeneratedError. Depth-capped so a cyclic chain cannot hang. */
+const MAX_IMAGE_ERROR_CAUSE_DEPTH = 10
+
+/** Next link in an image error chain; the AI SDK retry wrapper keeps the final attempt in `lastError`, not `cause`. */
+function nextImageErrorLink(error: Error): unknown {
+  return RetryError.isInstance(error) ? error.lastError : error.cause
+}
+
+function isEmptyImageResponseError(error: unknown): boolean {
+  let current: unknown = error
+  for (let depth = 0; depth < MAX_IMAGE_ERROR_CAUSE_DEPTH && current instanceof Error; depth++) {
+    if (NoImageGeneratedError.isInstance(current)) return true
+    current = nextImageErrorLink(current)
+  }
+  return false
+}
+
+/**
+ * True when an HTTP-200 APICallError reports that the body could not be parsed/validated, as opposed to an
+ * explicit provider rejection carried in a 200 body (e.g. MiniMax `base_resp.status_code` errors), whose
+ * actionable message must reach the user unchanged.
+ */
+function isResponseProcessingFailure(error: APICallError): boolean {
+  const cause = error.cause
+  if (JSONParseError.isInstance(cause) || TypeValidationError.isInstance(cause) || cause instanceof SyntaxError) {
+    return true
+  }
+  return /^Invalid JSON response\b/i.test(error.message)
+}
+
+/** Find an HTTP-success rejection the SDK could not use — a response-contract failure, never a retryable timeout. */
+function findUnusableSuccessResponseError(error: unknown): APICallError | undefined {
+  let current: unknown = error
+  for (let depth = 0; depth < MAX_IMAGE_ERROR_CAUSE_DEPTH && current instanceof Error; depth++) {
+    if (APICallError.isInstance(current) && current.statusCode === 200 && isResponseProcessingFailure(current)) {
+      return current
+    }
+    current = nextImageErrorLink(current)
+  }
+  return undefined
 }
 
 function resolveEffectiveNanoBanana3ImageSize(
@@ -1615,16 +1662,21 @@ export class AiService extends BaseService {
           onProviderCallStart: () => createProviderCallHandler(imageUsageContext(), Boolean(inputImages?.length))
         }
       ).catch((error: unknown) => {
-        if (
-          (sdkConfig.providerId === 'google' || imageDownloadSettings) &&
-          imageDownloadFailed &&
-          !signal?.aborted &&
-          NoImageGeneratedError.isInstance(error)
-        ) {
+        if (signal?.aborted) throw error
+        const emptyResponse = isEmptyImageResponseError(error)
+        if ((sdkConfig.providerId === 'google' || imageDownloadSettings) && imageDownloadFailed && emptyResponse) {
           const message = t('paintings.image_download_failed')
           throw createPaintingGenerateError('REMOTE_ERROR', {
             message: imageDownloadErrorDetails ? `${message} (${imageDownloadErrorDetails})` : message
           })
+        }
+        // Do not attach provider causes: the generic IPC serializer stringifies them.
+        const params = { provider: sdkConfig.providerId, model: sdkConfig.modelId }
+        if (emptyResponse) {
+          throw new ImageResponseContractError(t('ai.image.error.empty_response', params))
+        }
+        if (findUnusableSuccessResponseError(error)) {
+          throw new ImageResponseContractError(t('ai.image.error.unusable_response', params), 200)
         }
         throw error
       })
@@ -1632,8 +1684,9 @@ export class AiService extends BaseService {
       const dataUrls: Base64String[] = []
       let filteredCount = 0
       for (const image of result.images ?? []) {
-        if (image.base64) {
-          dataUrls.push(`data:${resolveGeneratedImageMediaType(image.base64, image.mediaType)};base64,${image.base64}`)
+        const payload = image?.base64?.trim()
+        if (payload) {
+          dataUrls.push(`data:${resolveGeneratedImageMediaType(payload, image.mediaType)};base64,${payload}`)
           continue
         }
 
@@ -1647,6 +1700,12 @@ export class AiService extends BaseService {
           modelId: sdkConfig.modelId,
           filteredCount
         })
+      }
+      if (dataUrls.length === 0) {
+        signal?.throwIfAborted()
+        throw new ImageResponseContractError(
+          t('ai.image.error.empty_response', { provider: sdkConfig.providerId, model: sdkConfig.modelId })
+        )
       }
       const fileManager = application.get('FileManager')
       const files = await Promise.all(

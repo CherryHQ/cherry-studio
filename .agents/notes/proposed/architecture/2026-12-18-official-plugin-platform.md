@@ -82,7 +82,6 @@ Use the [Agent Plugins 1.1.0 root](https://agent-plugins.org/specification) for 
     "com.cherryai.studio": {
       "$schema": "https://raw.githubusercontent.com/CherryHQ/cherry-studio-plugins/schema-v1.0.0/extension.schema.json",
       "engines": { "sdk": "^1.0.0", "cherry": ">=2.3.0 <3" },
-      "contracts": { "vcs.git": "^1.0.0" },
       "native": {
         "server": "./com.cherryai.studio/server/index.mjs",
         "ui": "./com.cherryai.studio/ui/index.mjs"
@@ -102,9 +101,11 @@ Use the [Agent Plugins 1.1.0 root](https://agent-plugins.org/specification) for 
 ```
 
 1. Pin the [upstream schema](https://agent-plugins.org/schemas/1.1.0/plugin.schema.json) by version and digest. Derive SDK types, extension and catalog schemas from data-only Zod inputs and the host capability directory. CI emits `extension.schema.json`, a composed `plugin.schema.json`, `catalog.schema.json` and examples. Compare repeated builds, positive and negative vectors and compatibility with the prior release. Changed output needs a new schema version.
-2. The nested `$schema` selects a known Cherry contract. Explicitly associate the composed schema in authoring tools. Do not assume automatic nested editor support. CLI, CI and host validate root and extension separately offline and report stage and JSON Pointer. Reject duplicate keys, unknown native versions, undeclared entries and incompatible contracts. Never resolve arbitrary URLs or fall back to a legacy execution path. Keep legacy imports and standalone Skills compatible.
+2. The nested `$schema` selects a known Cherry contract. Explicitly associate the composed schema in authoring tools. Do not assume automatic nested editor support. CLI, CI and host validate root and extension separately offline and report stage and JSON Pointer. Reject duplicate keys, unknown native versions, undeclared entries and incompatible host or SDK versions. Never resolve arbitrary URLs or fall back to a legacy execution path. Keep legacy imports and standalone Skills compatible.
 3. Validate, build, pack, verify and develop against the same layout. Build separate ESM entries and private dependencies, scoped CSS, translations, SVGs and App HTML under `com.cherryai.studio/`. Keep one root `plugin.json`. Produce a reproducible ZIP named `cherry.github-1.0.0.cherry` with fixed paths, order, timestamps and modes. Exclude install scripts, runtime package installation and arbitrary binaries. Unpack and verify the result.
-4. Map public SDK paths, React, JSX runtime, Cherry UI and the Git contract to versioned host exports. A second SDK instance has different WeakSets and fails host checks. These checks do not authenticate a package. Main authorizes immutable resources by window, digest and activation. Forbid arbitrary imports, renderer Node access and global CSP relaxation. Test without scanning GitHub sources in [host Tailwind](../../../../src/renderer/assets/styles/tailwind.css). Remove styles, portals and locales on disposal.
+4. Map public SDK paths, React, JSX runtime and Cherry UI to versioned host exports. A second SDK instance has different WeakSets and fails host checks. These checks do not authenticate a package. Main authorizes immutable resources by window, digest and activation. Forbid arbitrary imports, renderer Node access and global CSP relaxation. Test without scanning GitHub sources in [host Tailwind](../../../../src/renderer/assets/styles/tailwind.css). Remove styles, portals and locales on disposal.
+5. A plugin can export public types, tokens and pure helpers from `./contract` in its own npm package. Consumers declare the package in `package.json` and initially resolve it through the workspace. Bundle that export and its pure dependencies into the consumer's `.cherry`, keeping the SDK on the host. Check direct and transitive imports for peer implementations and private paths. The distribution repository supplies archives, catalog and schemas without installing npm dependencies on user devices.
+6. In `plugin.json`, use `engines` for host and SDK compatibility. Reject the old `contracts` field. Consumers call `ctx.getProviders(token)` on demand for both built-in and independently downloaded providers. Build dependencies never trigger installation, activation or consent. Missing or disabled providers affect only dependent actions. Independent builds can run against different versions. Check for optional methods before use and assign a new token to breaking changes. Providers may register both tokens during migration.
 
 ### Publication and trust
 
@@ -204,13 +205,14 @@ GitHub owns a single PR observation per account, host and repository identity. R
 
 ## Alternatives considered
 
+- Separate API packages add release coordination. Host mappings for contract IDs and modules tie each new domain to a host release. Bundling public exports duplicates some code and requires rebuilding consumers to pick up contract fixes.
 - Bundling GitHub indefinitely couples fixes to client releases. Fully isolated execution reduces trust but needs separate React, filesystem and CLI integration. A signature alone cannot supply isolation.
 - A separate marketplace, per-plugin release polling, live code replacement and a version ledger add infrastructure and failure modes before the first package. A signed catalog and restart switch trade immediate upgrades for a recoverable commit point.
 - Routing every page through MCP or every change through a blocking hook ties view lifetime to execution. Broadcasting cleanup commands loses admission and retry semantics. Prefer explicit domain commands, scoped notifications and state reconciliation.
 
 ## Acceptance criteria
 
-- AC1 — A single manifest determines IDs across both modules, signatures and catalog. Conflicting ownership, duplicate components and incompatible contracts fail before activation. (verification: contract tests, SDK owner)
+- AC1 — A single manifest determines IDs across both modules, signatures and catalog. Conflicting ownership, duplicate components and incompatible host or SDK versions fail before activation. Consumers load without host domain mappings. Builds reject direct and transitive imports of peer implementations. (verification: contract tests, SDK owner)
 - AC2 — Repeated CI builds produce identical schemas. Anonymous tag reads succeed. CLI, CI and offline host agree on valid and invalid fixtures including unknown native versions. (verification: release workflow, build owner)
 - AC3 — Tampered bytes, stale catalogs, wrong signing roles, development keys, duplicate JSON keys, traversal and expansion attacks fail before execution. (verification: adversarial package fixtures, release security owner)
 - AC4 — Concurrent install confirmations commit once. Cancellation, offline restart, disable, re-enable and uninstall preserve user files. Parent toggles preserve server choices. Every window rejects stale handles. (verification: SQLite and Electron, platform owner)

@@ -132,6 +132,77 @@ describe('2026-07-28 Tasks extension', () => {
     expect(normalizePollIntervalMs(2_500)).toBe(2_500)
   })
 
+  function createSteppingStore() {
+    let now = 0
+    return new InMemoryTaskStore({ now: () => (now += 1_000) })
+  }
+
+  it.each(['Rendering report', undefined])('matches the stored task for initial message %s', async (statusMessage) => {
+    const { clientTasks, store } = await setupPair({
+      store: createSteppingStore(),
+      setupExtraTools: (server, serverTasks) => {
+        server.registerTool('report', { inputSchema: z.object({}) }, async (_args, ctx) =>
+          serverTasks.runAsTaskIfSupported(
+            ctx,
+            { ttlMs: 30_000, pollIntervalMs: 1_000, statusMessage },
+            async (handle) => {
+              await new Promise<void>((resolve) => handle!.signal.addEventListener('abort', () => resolve()))
+              return { content: [] }
+            }
+          )
+        )
+      }
+    })
+
+    const outcome = await clientTasks.callTool({ name: 'report', arguments: {} })
+    if (outcome.kind !== 'task') throw new Error('Expected task outcome')
+    const { task } = outcome
+    const detailed = await clientTasks.getTask(task.taskId)
+    const stored = await store.get(task.taskId)
+    expect(task).toMatchObject({
+      resultType: 'task',
+      taskId: detailed.taskId,
+      status: 'working',
+      createdAt: detailed.createdAt,
+      ttlMs: 30_000,
+      pollIntervalMs: 1_000
+    })
+    expect(task.statusMessage).toBe(statusMessage)
+    expect(task.statusMessage).toBe(detailed.statusMessage)
+    expect(task.lastUpdatedAt).toBe(detailed.lastUpdatedAt)
+    expect(task.lastUpdatedAt).toBe(stored?.lastUpdatedAt)
+    if (statusMessage === undefined) {
+      expect(task).not.toHaveProperty('statusMessage')
+      expect(task.lastUpdatedAt).toBe(task.createdAt)
+    } else {
+      expect(task.lastUpdatedAt).not.toBe(task.createdAt)
+    }
+  })
+
+  it('returns the updated receipt for a task bound to an OAuth subject', async () => {
+    const { clientTasks, store } = await setupPair({
+      store: createSteppingStore(),
+      setupExtraTools: (server, serverTasks) => {
+        server.registerTool('private_report', { inputSchema: z.object({}) }, async (_args, ctx) => {
+          const authInfo = { token: 't', clientId: 'c1', scopes: [], extra: { sub: 'u1' } }
+          const { result } = await serverTasks.createTask(
+            { ...ctx, http: { authInfo } },
+            { statusMessage: 'Rendering report' }
+          )
+          return result
+        })
+      }
+    })
+    const outcome = await clientTasks.callTool({ name: 'private_report', arguments: {} })
+    if (outcome.kind !== 'task') throw new Error('Expected task outcome')
+    const { task: result } = outcome
+    expect(await store.get(result.taskId)).toBeUndefined()
+    const stored = await store.get(result.taskId, { principal: JSON.stringify(['c1', 'u1']) })
+    expect(result.lastUpdatedAt).toBe(stored?.lastUpdatedAt)
+    expect(result.lastUpdatedAt).not.toBe(result.createdAt)
+    expect(result.statusMessage).toBe('Rendering report')
+  })
+
   it('creates a task on tools/call even when tool has outputSchema and completes via tasks/get', async () => {
     const { clientTasks } = await setupPair()
     expect(clientTasks.supported).toBe(true)
