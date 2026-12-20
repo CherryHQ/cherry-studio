@@ -13,17 +13,24 @@ function executionId(value: unknown) {
   return id?.startsWith('runtime:') ? undefined : id
 }
 
-function normalizeModelId(id: string | undefined, providerId: string | undefined) {
-  return providerId && id?.startsWith(`${providerId}::`) ? identifier(id.slice(providerId.length + 2)) : id
+function decodeUniqueExecutionModelId(id: string | undefined, providerId: string) {
+  return id?.startsWith(`${providerId}::`) ? identifier(id.slice(providerId.length + 2)) : id
 }
 
 export function resolveErrorTarget(error?: SerializedError, context?: { providerId?: string; modelId?: string }) {
   const last = error && isSerializedAiSdkRetryError(error) ? error.lastError : undefined
   const terminal = last && typeof last === 'object' && !Array.isArray(last) ? last : undefined
-  const auth = identifier(getProviderAuthenticationFailure(error)?.providerId)
   const outerProvider = identifier(error?.providerId)
   const terminalProvider = identifier(terminal?.providerId)
   const explicit = outerProvider ?? terminalProvider
+  // A retry wrapper can retain the original model while only its last error identifies the backup.
+  const outerModel = outerProvider === explicit ? identifier(error?.modelId) : undefined
+  const terminalModel = terminalProvider === explicit ? identifier(terminal?.modelId) : undefined
+  const rawErrorModel = outerModel ?? terminalModel
+  if (explicit && rawErrorModel && error?.i18nKey !== 'chat.provider_sign_in_required') {
+    return { providerId: explicit, modelId: rawErrorModel, hasExplicitProvider: true }
+  }
+  const auth = identifier(getProviderAuthenticationFailure(error)?.providerId)
   const failure = error?.executionFailure as
     | { failure?: { context?: { providerId?: unknown; modelId?: unknown } } }
     | undefined
@@ -32,19 +39,13 @@ export function resolveErrorTarget(error?: SerializedError, context?: { provider
   // Execution metadata may truncate long provider IDs. Prefer the saved identity.
   const providerId = auth ?? explicit ?? context?.providerId ?? executionProvider
   const savedModel = providerId === context?.providerId ? context?.modelId : undefined
-  const executionModel =
-    providerId && providerId === executionProvider
-      ? normalizeModelId(executionId(execution?.modelId), providerId)
-      : undefined
-  // A retry wrapper can retain the original model while only its last error identifies the backup.
-  const outerModel = outerProvider === explicit ? identifier(error?.modelId) : undefined
-  const terminalModel = terminalProvider === explicit ? identifier(terminal?.modelId) : undefined
-  const model = normalizeModelId(outerModel ?? terminalModel, providerId)
+  const executionModel = providerId && providerId === executionProvider ? executionId(execution?.modelId) : undefined
   let modelId: string | undefined
   if (auth && auth !== explicit) modelId = savedModel
-  else if (explicit) modelId = model ?? executionModel ?? savedModel
-  else if (!context?.providerId && executionProvider) modelId = executionModel
-  else modelId = model ?? savedModel
+  else if (explicit) modelId = rawErrorModel ?? savedModel ?? executionModel
+  else if (!context?.providerId && executionProvider) {
+    modelId = rawErrorModel ?? decodeUniqueExecutionModelId(executionModel, executionProvider)
+  } else modelId = rawErrorModel ?? savedModel
   return { providerId, modelId, hasExplicitProvider: Boolean(auth ?? explicit) }
 }
 

@@ -200,7 +200,13 @@ describe('model connectivity against an HTTP provider', () => {
     return response
   }
 
-  it('probes only the last failed provider after a primary rejection and backup HTTP 400', async () => {
+  it.each(['wire-model', 'connectivity::wire-model'])('probes only backup %s after HTTP 400', async (apiId) => {
+    ids = [apiId]
+    dbh.db
+      .update(userModelTable)
+      .set({ id: `connectivity::${apiId}`, modelId: apiId })
+      .where(eq(userModelTable.providerId, 'connectivity'))
+      .run()
     const primaryPaths: string[] = []
     const primary = createServer((req, res) => {
       primaryPaths.push(`${req.method} ${req.url}`)
@@ -238,7 +244,7 @@ describe('model connectivity against an HTTP provider', () => {
       const backup = createOpenAICompatible({ name: 'connectivity', baseURL: url })
       const wrap = createRetryableWrap({
         retryPolicy: { enabled: true, maxAttempts: 2, backoffEnabled: false, fallbackModelIds: [] },
-        fallbacks: [async () => ({ model: backup.chatModel('wire-model'), providerId: 'connectivity' })]
+        fallbacks: [async () => ({ model: backup.chatModel(apiId), providerId: 'connectivity' })]
       })!
       const model = wrap(createOpenAICompatible({ name: 'primary', baseURL }).chatModel('original'))
       const failure = await Promise.resolve(
@@ -248,7 +254,7 @@ describe('model connectivity against an HTTP provider', () => {
         })
       ).catch(getTerminalModelError)
       const error = serializeError(failure)
-      expect(error).toMatchObject({ statusCode: 400, providerId: 'connectivity', modelId: 'wire-model' })
+      expect(error).toMatchObject({ statusCode: 400, providerId: 'connectivity', modelId: apiId })
       expect(primaryPaths).toEqual(['POST /v1/chat/completions'])
       expect(paths).toEqual(['POST /v1/chat/completions'])
       primaryPaths.length = paths.length = 0
@@ -256,6 +262,11 @@ describe('model connectivity against an HTTP provider', () => {
       if (typeof providerId !== 'string' || typeof modelId !== 'string') throw new Error('Missing attribution')
       const run = await doctor.runContextualDiagnosis({ kind: 'chat', providerId, modelId })
       expect(run.status).toBe('completed')
+      expect(run).toMatchObject({
+        report: {
+          results: expect.arrayContaining([expect.objectContaining({ id: 'provider-model-list', status: 'pass' })])
+        }
+      })
       expect(paths).toEqual(expect.arrayContaining(['GET /v1/models', 'HEAD /v1']))
       expect(primaryPaths).toEqual([])
     } finally {

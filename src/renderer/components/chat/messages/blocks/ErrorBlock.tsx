@@ -198,7 +198,8 @@ const MessageErrorInfo: React.FC<{
   const useAppOwnedHeading =
     hasAppOwnedI18nKey && (isOutputTruncation || (!errorProviderId && !t(appOwnedErrorKey).includes('<provider>')))
 
-  const { providerId } = resolveMessageErrorTarget(message, error)
+  const providerId =
+    getProviderAuthenticationFailure(error)?.providerId ?? resolveMessageErrorTarget(message, error).providerId
   const classification = useMemo(() => classifyError(error, providerId), [error, providerId])
   // A numbered 402 names the affordable budget, unlike a bare exhausted-quota
   // rejection; surface both numbers in the heading instead of the generic text.

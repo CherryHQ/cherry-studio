@@ -935,7 +935,14 @@ describe('useAgentMessageListProviderValue', () => {
       diagnosticReport: { location: string }
       getDoctorSubject: (
         message?: { model?: { id: string; provider: string; name: string } },
-        error?: { providerId: string; modelId?: string }
+        error?: {
+          providerId: string
+          modelId?: string
+          message?: string
+          statusCode?: number
+          name?: string
+          i18nKey?: string
+        }
       ) => unknown
     }
     const original = { model: { id: 'original', provider: 'primary', name: 'Original' } }
@@ -945,6 +952,33 @@ describe('useAgentMessageListProviderValue', () => {
       providerId: 'backup',
       modelId: 'last'
     })
+    const subject = { kind: 'agent', agentId: topic.assistantId }
+    const backup = { providerId: 'backup', modelId: 'backup::wire-model' }
+    expect.soft(options.getDoctorSubject(original, backup)).toEqual({ ...subject, ...backup })
+    const primary = { providerId: 'primary', modelId: 'primary::wire-model' }
+    expect
+      .soft(
+        options.getDoctorSubject(
+          { model: { ...original.model, id: 'primary::wire-model' } },
+          {
+            ...primary,
+            name: 'MissingFinishReasonError',
+            i18nKey: 'missing_finish_reason'
+          }
+        )
+      )
+      .toEqual({ ...subject, ...primary })
+    for (const quoted of ['oauth', 'primary']) {
+      const error = {
+        providerId: 'backup',
+        modelId: 'last',
+        statusCode: 400,
+        message: `Tool rejected. Upstream reported Authentication required for provider "${quoted}".`
+      }
+      expect
+        .soft(options.getDoctorSubject(original, error))
+        .toEqual({ ...subject, providerId: 'backup', modelId: 'last' })
+    }
     expect(options.getDoctorSubject(original, { providerId: 'backup' })).toBeUndefined()
     expect(options.getDoctorSubject()).toEqual({ kind: 'agent', agentId: topic.assistantId })
     expect(
