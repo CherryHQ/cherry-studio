@@ -823,6 +823,13 @@ export const REGRESSION_CASES = [
     tasks: ['agents', 'daily-1220', 'daily-20261220'],
     phase: 'agentRuntimes',
     capabilities: []
+  },
+  {
+    id: 'MP-140',
+    title: 'Computer Use permissions and desktop control toggle',
+    tasks: ['system-integration', 'daily-1220', 'daily-20261220'],
+    phase: 'system',
+    capabilities: []
   }
 ] as const
 

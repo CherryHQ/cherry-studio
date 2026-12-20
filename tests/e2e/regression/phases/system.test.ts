@@ -16,6 +16,7 @@ import { captureMaskedScreenshot } from '../../../../scripts/e2e/regression/scre
 import { expect, test } from '../fixture'
 import { openLaunchpad, openLaunchpadApp, resizeGlobalSidebar, selectSidebarApp } from '../helpers/navigation'
 import { openSettingsSection } from '../helpers/settings'
+import { computerUsePermissions } from '../scenarios/computerUsePermissions'
 import { launchpadPinning } from '../scenarios/launchpadPinning'
 
 test(...caseDefinition('MP-130'), async ({ app, mainWindow }, testInfo) => {
@@ -367,4 +368,10 @@ test(...caseDefinition('MP-141'), async ({ app, mainWindow: page }, testInfo) =>
       if (identityFixture) await rm(identityFixture, { force: true })
     }
   }
+})
+
+test(...caseDefinition('MP-140'), async ({ app, mainWindow }, testInfo) => {
+  // Reads the Computer Use page against the helper's live status, its failure contract, and the control switch.
+  test.setTimeout(8 * 60_000)
+  await computerUsePermissions(app, mainWindow, testInfo)
 })
