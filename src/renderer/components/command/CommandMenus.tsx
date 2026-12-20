@@ -215,6 +215,30 @@ const nativeActions = (items: readonly RenderedItem[]): Map<string, () => void> 
   return actions
 }
 
+function preventSelection(event: Event) {
+  event.preventDefault()
+}
+
+function getMenuItemProps(item: Exclude<RenderedItem, { type: 'separator' }>) {
+  const descriptionText = typeof item.description === 'string' ? item.description.trim() || undefined : undefined
+  const tooltipContent = typeof item.description === 'string' ? descriptionText : item.description
+  const isDisabled = item.enabled === false
+  // Radix skips disabled items during keyboard navigation. Keep reasons reachable without allowing activation.
+  const isFocusableDisabled = isDisabled && Boolean(tooltipContent)
+  const props = {
+    disabled: isDisabled && !isFocusableDisabled,
+    'aria-disabled': isDisabled || undefined,
+    'data-disabled': isDisabled ? '' : undefined,
+    'aria-description': descriptionText,
+    onKeyDown(event: React.KeyboardEvent) {
+      if (!isFocusableDisabled) return
+      const submenuArrow = item.type === 'submenu' && (event.key === 'ArrowLeft' || event.key === 'ArrowRight')
+      if (event.key === 'Enter' || event.key === ' ' || submenuArrow) event.preventDefault()
+    }
+  }
+  return { isDisabled, tooltipContent, props }
+}
+
 function ContextItemView({
   item,
   onSelectItem
@@ -226,10 +250,11 @@ function ContextItemView({
     return <ContextMenuSeparator />
   }
 
+  const { isDisabled, tooltipContent, props } = getMenuItemProps(item)
   if (item.type === 'submenu') {
     const submenu = (
-      <ContextMenuSub>
-        <ContextMenuSubTrigger disabled={item.enabled === false}>
+      <ContextMenuSub open={isDisabled ? false : undefined}>
+        <ContextMenuSubTrigger {...props} onClick={isDisabled ? (event) => event.preventDefault() : undefined}>
           <ContextMenuItemContent icon={item.icon}>{item.label}</ContextMenuItemContent>
         </ContextMenuSubTrigger>
         <ContextMenuSubContent>
@@ -245,16 +270,18 @@ function ContextItemView({
       </ContextMenuSub>
     )
 
-    return <MenuItemTooltip content={item.description}>{submenu}</MenuItemTooltip>
+    return <MenuItemTooltip content={tooltipContent}>{submenu}</MenuItemTooltip>
   }
 
+  const select = () => item.run(onSelectItem)
   if (item.checked !== undefined) {
     return (
-      <MenuItemTooltip content={item.description}>
+      <MenuItemTooltip content={tooltipContent}>
         <ContextMenuCheckboxItem
           checked={item.checked}
-          disabled={item.enabled === false}
-          onCheckedChange={() => item.run(onSelectItem)}>
+          {...props}
+          onSelect={isDisabled ? preventSelection : undefined}
+          onCheckedChange={isDisabled ? undefined : select}>
           <ContextMenuItemContent icon={item.icon} badge={item.badge} shortcut={item.shortcutLabel || undefined}>
             {item.label}
           </ContextMenuItemContent>
@@ -264,16 +291,16 @@ function ContextItemView({
   }
   const menuItem = (
     <ContextMenuItem
-      disabled={item.enabled === false}
+      {...props}
       variant={item.destructive ? 'destructive' : 'default'}
-      onSelect={() => item.run(onSelectItem)}>
+      onSelect={isDisabled ? preventSelection : select}>
       <ContextMenuItemContent icon={item.icon} badge={item.badge} shortcut={item.shortcutLabel || undefined}>
         {item.label}
       </ContextMenuItemContent>
     </ContextMenuItem>
   )
 
-  return <MenuItemTooltip content={item.description}>{menuItem}</MenuItemTooltip>
+  return <MenuItemTooltip content={tooltipContent}>{menuItem}</MenuItemTooltip>
 }
 
 function MenuItemTooltip({ children, content }: { children: React.ReactNode; content?: React.ReactNode }) {
@@ -806,10 +833,11 @@ function DropdownItemView({
     return <DropdownMenuSeparator />
   }
 
+  const { isDisabled, tooltipContent, props } = getMenuItemProps(item)
   if (item.type === 'submenu') {
     const submenu = (
-      <DropdownMenuSub>
-        <DropdownMenuSubTrigger disabled={item.enabled === false}>
+      <DropdownMenuSub open={isDisabled ? false : undefined}>
+        <DropdownMenuSubTrigger {...props} onClick={isDisabled ? (event) => event.preventDefault() : undefined}>
           <ContextMenuItemContent icon={item.icon}>{item.label}</ContextMenuItemContent>
         </DropdownMenuSubTrigger>
         <DropdownMenuSubContent>
@@ -830,14 +858,18 @@ function DropdownItemView({
       </DropdownMenuSub>
     )
 
-    return <MenuItemTooltip content={item.description}>{submenu}</MenuItemTooltip>
+    return <MenuItemTooltip content={tooltipContent}>{submenu}</MenuItemTooltip>
   }
 
   const select = () => item.run(item.executeImmediately ? onSelectImmediate : onSelectItem)
   if (item.checked !== undefined) {
     return (
-      <MenuItemTooltip content={item.description}>
-        <DropdownMenuCheckboxItem checked={item.checked} disabled={item.enabled === false} onCheckedChange={select}>
+      <MenuItemTooltip content={tooltipContent}>
+        <DropdownMenuCheckboxItem
+          checked={item.checked}
+          {...props}
+          onSelect={isDisabled ? preventSelection : undefined}
+          onCheckedChange={isDisabled ? undefined : select}>
           <ContextMenuItemContent icon={item.icon} badge={item.badge} shortcut={item.shortcutLabel || undefined}>
             {item.label}
           </ContextMenuItemContent>
@@ -847,16 +879,16 @@ function DropdownItemView({
   }
   const menuItem = (
     <DropdownMenuItem
-      disabled={item.enabled === false}
+      {...props}
       variant={item.destructive ? 'destructive' : 'default'}
-      onSelect={select}>
+      onSelect={isDisabled ? preventSelection : select}>
       <ContextMenuItemContent icon={item.icon} badge={item.badge} shortcut={item.shortcutLabel || undefined}>
         {item.label}
       </ContextMenuItemContent>
     </DropdownMenuItem>
   )
 
-  return <MenuItemTooltip content={item.description}>{menuItem}</MenuItemTooltip>
+  return <MenuItemTooltip content={tooltipContent}>{menuItem}</MenuItemTooltip>
 }
 
 /**
