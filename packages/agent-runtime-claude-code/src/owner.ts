@@ -106,6 +106,7 @@ export class ClaudeOwner {
   private readonly archives = new Map<string, ClaudeArchive>()
   private reading?: Promise<boolean>
   private buffered?: SDKMessage[]
+  private knownSkills?: ReadonlySet<string>
 
   constructor(
     private readonly runtime: ClaudeCodeRuntimeOptions,
@@ -119,11 +120,15 @@ export class ClaudeOwner {
     this.projection(sessionId)
   }
 
+  setKnownSkills(skills: ReadonlySet<string>): void {
+    this.knownSkills = skills
+  }
+
   projection(sessionId: string, agentId?: string): ClaudeProjection {
     const thread = claudeThread(this.runtime.backendId, sessionId, agentId)
     let projection = this.projections.get(thread.id)
     if (!projection) {
-      projection = new ClaudeProjection(thread, this.report)
+      projection = new ClaudeProjection(thread, this.report, () => this.knownSkills)
       this.projections.set(thread.id, projection)
     }
     return projection
@@ -757,6 +762,7 @@ export class ClaudeOwner {
         case 'elicitation_complete':
         case 'mirror_error':
         case 'informational':
+        case 'session_writes_lost':
           break
         default: {
           const exhaustive: never = message
@@ -975,7 +981,7 @@ export class ClaudeOwner {
           await this.exit
         })(),
         new Promise<void>((resolve) => {
-          // SDK 0.3.311 escalates after 2s + 5s; allow exit delivery and source drain afterward.
+          // The SDK escalates after 2s + 5s. Allow exit delivery and source drain afterward.
           timeout = setTimeout(resolve, 10_000)
         })
       ])

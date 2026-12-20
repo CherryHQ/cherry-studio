@@ -9,48 +9,31 @@ import {
   WEB_FETCH_TOOL_NAME
 } from '@shared/ai/builtinTools'
 
+import type { ToolCallView, ToolExecutionState } from '../../tools/model/toolCallView'
 import type { ToolRenderItem } from '../../tools/toolResponse'
 import {
   classifyToolActivity,
+  digestToolItem,
   digestToolItems,
   EMPTY_TOOL_GROUP_DIGEST,
   foldToolItems,
   formatExploreFoldTitle,
-  formatToolGroupDigest,
-  getDigestEditCount,
-  getDigestReadCount,
-  getToolIntent,
-  hasToolIntent,
-  isExploreFoldableTool,
-  mergeToolGroupDigest,
-  type DigestTranslateFn
+  mergeToolGroupDigest
 } from '../toolGroupDigest'
 
-const t: DigestTranslateFn = (key, options) => {
+function t(key: string, options?: Record<string, unknown>): string {
   const count = Number(options?.count ?? 0)
   switch (key) {
-    case 'message.tools.digest.editedFiles':
-      return count === 1 ? 'Edited 1 file' : `Edited ${count} files`
-    case 'message.tools.digest.ranCommands':
-      return count === 1 ? 'Ran 1 command' : `Ran ${count} commands`
     case 'message.tools.digest.readFiles':
       return count === 1 ? 'Read 1 file' : `Read ${count} files`
     case 'message.tools.digest.searches':
       return count === 1 ? '1 search' : `${count} searches`
     case 'message.tools.digest.webLookups':
       return count === 1 ? '1 web lookup' : `${count} web lookups`
-    case 'message.tools.digest.subagents':
-      return count === 1 ? '1 subagent' : `${count} subagents`
-    case 'message.tools.digest.extensions':
-      return count === 1 ? '1 tool call' : `${count} tool calls`
     case 'message.tools.digest.exploredFiles':
       return count === 1 ? 'Explored 1 file' : `Explored ${count} files`
-    case 'message.tools.digest.updatedPlan':
-      return 'Updated plan'
     case 'message.tools.digest.failedCount':
       return `${count} failed`
-    case 'message.tools.digest.moreSteps':
-      return `, +${count} more`
     case 'message.tools.digest.separator':
       return ', '
     case 'message.tools.groupHeader':
@@ -66,33 +49,41 @@ function makeToolItem(
     name?: string
     canonicalTool?: CanonicalToolCall
     arguments?: Record<string, unknown>
-    status?: ToolRenderItem['toolResponse']['status']
+    phase?: ToolExecutionState['phase']
     isError?: boolean
-    partState?: string
   } = {}
 ): ToolRenderItem {
   const name = overrides.name ?? 'Read'
-  const status = overrides.status ?? 'done'
-  return {
+  const phase = overrides.phase ?? (overrides.isError ? 'error' : 'done')
+  const execution: ToolExecutionState =
+    phase === 'running'
+      ? { phase: 'running' }
+      : phase === 'awaiting-approval'
+        ? { phase: 'awaiting-approval' }
+        : phase === 'denied'
+          ? { phase: 'denied' }
+          : phase === 'error'
+            ? {
+                phase: 'error',
+                errorText: 'failed',
+                output: { storage: 'inline', raw: { isError: true }, isError: true }
+              }
+            : { phase: 'done', output: { storage: 'inline', raw: {}, isError: false } }
+
+  const view: ToolCallView = {
     id,
-    part: overrides.partState
-      ? ({
-          type: `tool-${name}`,
-          toolCallId: id,
-          state: overrides.partState,
-          input: overrides.arguments ?? {}
-        } as unknown as ToolRenderItem['part'])
-      : undefined,
-    toolResponse: {
-      id,
+    identity: {
       toolCallId: id,
-      tool: { id, name, type: 'builtin' },
-      arguments: overrides.arguments ?? {},
-      status,
-      ...(overrides.canonicalTool ? { canonicalTool: overrides.canonicalTool } : {}),
-      response: overrides.isError ? { isError: true } : status === 'done' ? {} : undefined
-    }
+      wireName: name,
+      displayName: name,
+      toolType: 'builtin'
+    },
+    ...(overrides.canonicalTool ? { canonical: overrides.canonicalTool } : {}),
+    input: overrides.arguments ?? {},
+    execution,
+    turnEnded: false
   }
+  return { id, view }
 }
 
 describe('toolGroupDigest', () => {
@@ -102,7 +93,7 @@ describe('toolGroupDigest', () => {
         classifyToolActivity(
           makeToolItem('1', {
             canonicalTool: { kind: 'write', filePath: 'src\\a.ts' }
-          }).toolResponse
+          }).view
         )
       ).toEqual({ bucket: 'edit', paths: ['src/a.ts'] })
 
@@ -110,7 +101,7 @@ describe('toolGroupDigest', () => {
         classifyToolActivity(
           makeToolItem('2', {
             canonicalTool: { kind: 'shell', command: 'pnpm test' }
-          }).toolResponse
+          }).view
         )
       ).toEqual({ bucket: 'shell', paths: [] })
 
@@ -118,7 +109,7 @@ describe('toolGroupDigest', () => {
         classifyToolActivity(
           makeToolItem('3', {
             canonicalTool: { kind: 'read', filePath: 'src/b.ts' }
-          }).toolResponse
+          }).view
         )
       ).toEqual({ bucket: 'read', paths: ['src/b.ts'] })
 
@@ -126,7 +117,7 @@ describe('toolGroupDigest', () => {
         classifyToolActivity(
           makeToolItem('4', {
             canonicalTool: { kind: 'grep', pattern: 'foo' }
-          }).toolResponse
+          }).view
         )
       ).toEqual({ bucket: 'search', paths: [] })
 
@@ -134,7 +125,7 @@ describe('toolGroupDigest', () => {
         classifyToolActivity(
           makeToolItem('5', {
             canonicalTool: { kind: 'web_fetch', url: 'https://example.com' }
-          }).toolResponse
+          }).view
         )
       ).toEqual({ bucket: 'web', paths: [] })
 
@@ -142,7 +133,7 @@ describe('toolGroupDigest', () => {
         classifyToolActivity(
           makeToolItem('6', {
             canonicalTool: { kind: 'subagent', description: 'Explore repo' }
-          }).toolResponse
+          }).view
         )
       ).toEqual({ bucket: 'subagent', paths: [] })
 
@@ -150,7 +141,7 @@ describe('toolGroupDigest', () => {
         classifyToolActivity(
           makeToolItem('7', {
             canonicalTool: { kind: 'skill', name: 'checks' }
-          }).toolResponse
+          }).view
         )
       ).toEqual({ bucket: 'extension', paths: [] })
 
@@ -158,7 +149,7 @@ describe('toolGroupDigest', () => {
         classifyToolActivity(
           makeToolItem('8', {
             canonicalTool: { kind: 'todo_write', todos: [] }
-          }).toolResponse
+          }).view
         )
       ).toEqual({ bucket: 'silent', paths: [] })
 
@@ -171,7 +162,7 @@ describe('toolGroupDigest', () => {
               category: 'file',
               blocks: [{ type: 'diff', path: 'src/c.ts', newText: 'x' }]
             }
-          }).toolResponse
+          }).view
         )
       ).toEqual({ bucket: 'edit', paths: ['src/c.ts'] })
 
@@ -184,34 +175,30 @@ describe('toolGroupDigest', () => {
               payload: {},
               fallback: { kind: 'generic', title: 'Custom search', category: 'search' }
             }
-          }).toolResponse
+          }).view
         )
       ).toEqual({ bucket: 'search', paths: [] })
     })
 
     it('falls back cleanly for legacy and builtin tool names', () => {
       expect(
-        classifyToolActivity(
-          makeToolItem('l1', { name: READ_FILE_TOOL_NAME, arguments: { path: 'a.md' } }).toolResponse
-        )
+        classifyToolActivity(makeToolItem('l1', { name: READ_FILE_TOOL_NAME, arguments: { path: 'a.md' } }).view)
       ).toEqual({
         bucket: 'read',
         paths: ['a.md']
       })
-      expect(classifyToolActivity(makeToolItem('l2', { name: KB_READ_TOOL_NAME }).toolResponse).bucket).toBe('read')
-      expect(classifyToolActivity(makeToolItem('l3', { name: KB_LIST_TOOL_NAME }).toolResponse).bucket).toBe('search')
-      expect(
-        classifyToolActivity(makeToolItem('l4', { name: PROVIDER_WEB_SEARCH_TOOL_NAME }).toolResponse).bucket
-      ).toBe('web')
-      expect(classifyToolActivity(makeToolItem('l5', { name: WEB_FETCH_TOOL_NAME }).toolResponse).bucket).toBe('web')
-      expect(classifyToolActivity(makeToolItem('l6', { name: 'Bash' }).toolResponse).bucket).toBe('shell')
-      expect(classifyToolActivity(makeToolItem('l7', { name: 'NotebookEdit' }).toolResponse).bucket).toBe('edit')
-      expect(classifyToolActivity(makeToolItem('l8', { name: 'ExitPlanMode' }).toolResponse).bucket).toBe('silent')
+      expect(classifyToolActivity(makeToolItem('l2', { name: KB_READ_TOOL_NAME }).view).bucket).toBe('read')
+      expect(classifyToolActivity(makeToolItem('l3', { name: KB_LIST_TOOL_NAME }).view).bucket).toBe('search')
+      expect(classifyToolActivity(makeToolItem('l4', { name: PROVIDER_WEB_SEARCH_TOOL_NAME }).view).bucket).toBe('web')
+      expect(classifyToolActivity(makeToolItem('l5', { name: WEB_FETCH_TOOL_NAME }).view).bucket).toBe('web')
+      expect(classifyToolActivity(makeToolItem('l6', { name: 'Bash' }).view).bucket).toBe('shell')
+      expect(classifyToolActivity(makeToolItem('l7', { name: 'NotebookEdit' }).view).bucket).toBe('edit')
+      expect(classifyToolActivity(makeToolItem('l8', { name: 'ExitPlanMode' }).view).bucket).toBe('silent')
     })
   })
 
   describe('Monoid digestToolItems & mergeToolGroupDigest', () => {
-    it('deduplicates repeated reads and edits on the same normalized file path', () => {
+    it('counts only known paths and never presents anonymous reads as files', () => {
       const digest = digestToolItems([
         makeToolItem('r1', { canonicalTool: { kind: 'read', filePath: 'src\\app.ts' } }),
         makeToolItem('r2', { canonicalTool: { kind: 'read', filePath: 'src/app.ts' } }),
@@ -220,9 +207,8 @@ describe('toolGroupDigest', () => {
         makeToolItem('e2', { canonicalTool: { kind: 'multi_edit', filePath: 'src/app.ts', edits: [] } })
       ])
 
-      expect(getDigestReadCount(digest)).toBe(2) // 1 deduped path + 1 anon
-      expect(getDigestEditCount(digest)).toBe(1)
-      expect(digest.visibleCount).toBe(5)
+      expect(digest.readPaths).toEqual(['src/app.ts'])
+      expect(formatExploreFoldTitle(digest, t)).toBe('5 tool calls')
     })
 
     it('satisfies associativity and identity laws', () => {
@@ -232,12 +218,12 @@ describe('toolGroupDigest', () => {
       ])
       const b = digestToolItems([
         makeToolItem('b1', { canonicalTool: { kind: 'read', filePath: 'a.ts' } }),
-        makeToolItem('b2', { canonicalTool: { kind: 'edit', filePath: 'b.ts' }, status: 'error', isError: true }),
-        makeToolItem('b3', { name: 'Bash', status: 'pending', partState: 'approval-requested' })
+        makeToolItem('b2', { canonicalTool: { kind: 'edit', filePath: 'b.ts' }, phase: 'error', isError: true }),
+        makeToolItem('b3', { name: 'Bash', phase: 'awaiting-approval' })
       ])
       const c = digestToolItems([
         makeToolItem('c1', { canonicalTool: { kind: 'grep', pattern: 'foo' } }),
-        makeToolItem('c2', { name: 'Bash', status: 'invoking' })
+        makeToolItem('c2', { name: 'Bash', phase: 'running' })
       ])
 
       const leftAssoc = mergeToolGroupDigest(mergeToolGroupDigest(a, b), c)
@@ -249,49 +235,7 @@ describe('toolGroupDigest', () => {
     })
   })
 
-  describe('formatToolGroupDigest & formatExploreFoldTitle', () => {
-    it('leaves single visible tool without summary so specific tool title renders', () => {
-      const digest = digestToolItems([
-        makeToolItem('r1', { canonicalTool: { kind: 'read', filePath: 'package.json' } }),
-        makeToolItem('t1', { canonicalTool: { kind: 'todo_write', todos: [] } })
-      ])
-      expect(formatToolGroupDigest(digest, t)).toEqual({ summary: undefined, errorLabel: undefined })
-    })
-
-    it('formats silent-only tool calls as Updated plan', () => {
-      const digest = digestToolItems([
-        makeToolItem('t1', { canonicalTool: { kind: 'todo_write', todos: [] } }),
-        makeToolItem('t2', { canonicalTool: { kind: 'task_control', action: 'update' } })
-      ])
-      expect(formatToolGroupDigest(digest, t)).toEqual({ summary: 'Updated plan', errorLabel: undefined })
-    })
-
-    it('orders segments by semantic impact and keeps errors visible', () => {
-      const digest = digestToolItems([
-        makeToolItem('r1', { canonicalTool: { kind: 'read', filePath: 'a.ts' } }),
-        makeToolItem('s1', { canonicalTool: { kind: 'shell', command: 'pnpm test' }, status: 'error', isError: true }),
-        makeToolItem('e1', { canonicalTool: { kind: 'edit', filePath: 'b.ts' } })
-      ])
-      expect(formatToolGroupDigest(digest, t)).toEqual({
-        summary: 'Edited 1 file, Ran 1 command, Read 1 file',
-        errorLabel: '1 failed'
-      })
-    })
-
-    it('caps dense multi-bucket digests with +N more', () => {
-      const digest = digestToolItems([
-        makeToolItem('e1', { canonicalTool: { kind: 'edit', filePath: 'a.ts' } }),
-        makeToolItem('s1', { canonicalTool: { kind: 'shell', command: 'ls' } }),
-        makeToolItem('w1', { canonicalTool: { kind: 'web_search', query: 'docs' } }),
-        makeToolItem('x1', { name: 'mcp_tool' }),
-        makeToolItem('x2', { name: 'mcp_tool' })
-      ])
-      expect(formatToolGroupDigest(digest, t)).toEqual({
-        summary: 'Edited 1 file, Ran 1 command, +3 more',
-        errorLabel: undefined
-      })
-    })
-
+  describe('formatExploreFoldTitle', () => {
     it('formats explore fold titles for reads, searches, and combined runs', () => {
       const readsOnly = digestToolItems([
         makeToolItem('r1', { canonicalTool: { kind: 'read', filePath: 'a.ts' } }),
@@ -310,37 +254,69 @@ describe('toolGroupDigest', () => {
   })
 
   describe('foldToolItems & explore eligibility', () => {
-    it('folds 2+ consecutive done read/search calls while breaking on edits, errors, running tools, and intents', () => {
+    it('folds 2+ consecutive done read/search calls across legacy intent but breaks on edits and errors', () => {
       const items = [
         makeToolItem('r1', { canonicalTool: { kind: 'read', filePath: 'a.ts' } }),
         makeToolItem('g1', { canonicalTool: { kind: 'grep', pattern: 'x' } }),
         makeToolItem('e1', { canonicalTool: { kind: 'edit', filePath: 'a.ts' } }),
         makeToolItem('r2', { canonicalTool: { kind: 'read', filePath: 'b.ts' } }),
-        makeToolItem('r3', { canonicalTool: { kind: 'read', filePath: 'c.ts' }, status: 'error', isError: true }),
-        makeToolItem('r4', { canonicalTool: { kind: 'read', filePath: 'd.ts' }, status: 'invoking' }),
+        makeToolItem('r3', { canonicalTool: { kind: 'read', filePath: 'c.ts' }, phase: 'error', isError: true }),
+        makeToolItem('r4', { canonicalTool: { kind: 'read', filePath: 'd.ts' }, phase: 'running' }),
         makeToolItem('i1', { name: 'Read', arguments: { intent: 'Inspect diff', file_path: '1.ts' } }),
-        makeToolItem('i2', { name: 'Read', arguments: { intent: 'Inspect diff', file_path: '2.ts' } })
+        makeToolItem('i2', { name: 'Read', arguments: { intent: 'Check imports', file_path: '2.ts' } })
       ]
 
-      const folds = foldToolItems(items, {
-        getIntentTitle: (item) => getToolIntent(item.toolResponse.arguments)
-      })
+      const folds = foldToolItems(items)
 
-      expect(folds.map((fold) => fold.kind)).toEqual(['explore', 'single', 'single', 'single', 'single', 'intent'])
+      expect(folds.map((f) => f.key)).toEqual(['r1', 'e1', 'r2', 'r3', 'r4'])
       expect(folds[0].kind === 'explore' && folds[0].items.map((i) => i.id)).toEqual(['r1', 'g1'])
-      expect(folds[5].kind === 'intent' && folds[5].items.map((i) => i.id)).toEqual(['i1', 'i2'])
+      expect(folds[4].kind === 'explore' && folds[4].items.map((i) => i.id)).toEqual(['r4', 'i1', 'i2'])
     })
 
-    it('does not fold single reads or intent-annotated reads into explore', () => {
-      const intentRead = makeToolItem('i1', { arguments: { intent: 'Check package' } })
-      expect(hasToolIntent(intentRead)).toBe(true)
-      expect(isExploreFoldableTool(intentRead)).toBe(false)
-
-      const folds = foldToolItems([makeToolItem('r1', { canonicalTool: { kind: 'read', filePath: 'a.ts' } })], {
-        getIntentTitle: () => undefined
-      })
+    it('keeps one read as a single row', () => {
+      const folds = foldToolItems([makeToolItem('r1', { canonicalTool: { kind: 'read', filePath: 'a.ts' } })])
       expect(folds).toHaveLength(1)
-      expect(folds[0].kind).toBe('single')
+      expect(folds[0].kind === 'explore' && folds[0].digest.total).toBe(1)
+    })
+
+    it('folds and digests 2,000 items with distinct and duplicate paths linearly and matches tree reduction', () => {
+      const count = 2000
+      const items = Array.from({ length: count }, (_, index) =>
+        index % 5 === 0
+          ? makeToolItem(`s-${index}`, { canonicalTool: { kind: 'grep', pattern: `q-${index}` } })
+          : makeToolItem(`r-${index}`, {
+              canonicalTool: { kind: 'read', filePath: `src/file-${index % 500}.ts` }
+            })
+      )
+
+      const start = performance.now()
+      const linearDigest = digestToolItems(items)
+      const folds = foldToolItems(items)
+      const elapsedMs = performance.now() - start
+
+      const treeDigest = items.map(digestToolItem).reduce(mergeToolGroupDigest, EMPTY_TOOL_GROUP_DIGEST)
+
+      expect(linearDigest).toEqual(treeDigest)
+      expect(linearDigest.total).toBe(count)
+      expect(linearDigest.searchCount).toBe(400)
+      expect(linearDigest.readPaths.length).toBe(400) // indices % 5 !== 0 miss 1/5th of mod 500 = 400 unique paths
+      expect(folds).toHaveLength(1)
+      expect(folds[0].kind === 'explore' && folds[0].digest).toEqual(linearDigest)
+      expect(elapsedMs).toBeLessThan(1000)
     })
   })
+})
+
+it('keeps live local exploration, web sources and late failures in source order', () => {
+  const items = [
+    makeToolItem('a', { arguments: { file_path: 'a.ts' } }),
+    makeToolItem('b', { phase: 'running', arguments: { file_path: 'a.ts' } }),
+    makeToolItem('c', { name: 'WebSearch' }),
+    makeToolItem('d', { name: 'WebFetch' }),
+    makeToolItem('e', { isError: true })
+  ]
+  const folds = foldToolItems(items)
+  expect(folds.map((f) => f.key)).toEqual(['a', 'c', 'e'])
+  expect(folds[0].kind === 'explore' && formatExploreFoldTitle(folds[0].digest, t)).toBe('Read 1 file')
+  expect(folds[1].kind === 'explore' && formatExploreFoldTitle(folds[1].digest, t)).toBe('2 web lookups')
 })

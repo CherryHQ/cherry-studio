@@ -3583,6 +3583,34 @@ describe('BinaryManager', () => {
       expect(operations()).toEqual({})
     })
 
+    it.each([
+      ['aqua:rtk-ai/rtk', { status: 'applied', version: '0.31.0' }],
+      ['github:rtk-ai/rtk', { status: 'conflict' }]
+    ] as const)('matches the retired RTK preset only to the registry default (%s)', async (tool, application) => {
+      const service = makeService()
+      const installPath = '/mock/feature.binary.data/installs/rtk/0.31.0'
+      const definition = { name: 'rtk', tool }
+      mockFs.existsSync.mockImplementation(
+        (candidate?: string) => candidate === path.join('/mock/feature.binary.data', 'shims', 'rtk')
+      )
+      mockExecFileAsync.mockImplementation(async (_bin: string, args: string[]) => {
+        if (args[0] === 'ls') {
+          const rtk = [{ version: '0.31.0', active: true, installed: true, install_path: installPath }]
+          return { stdout: JSON.stringify({ rtk }), stderr: '' }
+        }
+        if (args[0] === 'which') return { stdout: path.join(installPath, 'rtk'), stderr: '' }
+        return { stdout: '', stderr: '' }
+      })
+
+      await service.addCustomTool(definition)
+
+      const snapshot = (await service.getToolSnapshots(['rtk'])).rtk
+      expect(snapshot.definition).toEqual(definition)
+      expect(snapshot.application).toEqual(application)
+      expect(snapshot.operation?.status).toBe(application.status === 'applied' ? undefined : 'failed')
+      expect(miseArgs().some(([command]) => ['use', 'install', 'uninstall'].includes(command))).toBe(false)
+    })
+
     it('is a no-op that keeps the definition when the custom tool is already applied', async () => {
       const service = makeService()
       mockExecFileAsync.mockImplementation(async (_bin: string, args: string[]) => {

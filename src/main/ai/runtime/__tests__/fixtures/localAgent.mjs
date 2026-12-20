@@ -1176,9 +1176,12 @@ createInterface({ input: process.stdin }).on('line', (line) => {
               ? 'process.kill(process.pid,"SIGTERM")'
               : scenario.startsWith('terminal-limit:')
                 ? 'process.stdout.write("prefix你好🌸!")'
-                : 'process.stdout.write("prefix你好🌸")'
+                : scenario === 'terminal-relative-cwd'
+                  ? 'process.stdout.write(process.cwd())'
+                  : 'process.stdout.write("prefix你好🌸")'
         const created = await requestClient('terminal/create', {
           sessionId: 'native-session',
+          ...(scenario === 'terminal-relative-cwd' && { cwd: 'sub' }),
           command:
             scenario === 'terminal-command'
               ? 'echo command result'
@@ -1903,6 +1906,7 @@ createInterface({ input: process.stdin }).on('line', (line) => {
         return reply(id, { stopReason: 'end_turn', _meta: { promptId: 'different-prompt' } })
       return reply(id, { stopReason: 'end_turn' })
     }
+    if (scenario === 'no-models') update({ sessionUpdate: 'usage_update', used: 10, size: 100 })
     if (scenario === 'config-extra') update({ sessionUpdate: 'config_option_update', configOptions: [] })
     if (scenario === 'session-title') {
       update({ sessionUpdate: 'session_info_update', title: 'Native updated title' })
