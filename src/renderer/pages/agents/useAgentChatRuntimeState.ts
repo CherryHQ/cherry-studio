@@ -116,6 +116,25 @@ export function buildAgentSubmitStreamRequest(topicId: string, input: AgentTurnI
   }
 }
 
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+
+/**
+ * Main's `resendUnsentMessageId` is UUID-validated and only meaningful for a
+ * row Main actually persisted. Retry forwards the id only for real row ids so
+ * synthetic/test anchors can never break the request schema.
+ */
+function resendUnsentMessageIdFor(id: string | undefined | null): string | undefined {
+  return id && UUID_PATTERN.test(id) ? id : undefined
+}
+
+function userMessageText(parts: CherryMessagePart[] | undefined): string {
+  return (parts ?? [])
+    .filter((part) => part.type === 'text')
+    .map((part) => (part as { text?: unknown }).text)
+    .join('\n')
+    .trim()
+}
+
 export async function dispatchAgentSessionTurnInBackground(
   sessionId: string,
   message?: { text: string },
@@ -355,8 +374,10 @@ export function useAgentChatRuntimeState({
   latestUiMessagesRef.current = uiMessages
   // Exact failed inputs keyed by recovery toast id. Retry resubmits the stored
   // payload so a stale history (or duplicate text with different attachments)
-  // can never redirect Retry to an older row.
-  const failedInputsRef = useRef(new Map<string, AgentTurnInput>())
+  // can never redirect Retry to an older row. When the failed input was
+  // already persisted by Main (busy rejection), its row id is kept alongside
+  // so Retry can ask Main to reuse that row instead of duplicating it.
+  const failedInputsRef = useRef(new Map<string, { input: AgentTurnInput; persistedUserMessageId?: string }>())
   // Authoritative persisted skeletons delivered by admission acknowledgements,
   // keyed by message id. A busy terminal event carries the persisted user row id
   // (`parentId`), but that row may not have reached renderer history yet when the
@@ -423,17 +444,19 @@ export function useAgentChatRuntimeState({
       const users = latestUiMessagesRef.current.filter((item) => item.role === 'user')
       const inputText = (input.text ?? '').trim()
       const match = inputText
-        ? [...users].reverse().find((item) => {
-            const itemText = (item.parts ?? [])
-              .filter((part) => part.type === 'text')
-              .map((part) => (part as { text?: unknown }).text)
-              .join('\n')
-              .trim()
-            return itemText === inputText
-          })
+        ? [...users].reverse().find((item) => userMessageText(item.parts) === inputText)
         : undefined
-      const recoveryId = `busy-retry:${match?.id ?? `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`}`
-      failedInputsRef.current.set(recoveryId, input)
+      // History may lag the admission acknowledgement: fall back to the exact
+      // persisted skeleton so Retry still knows which saved row to reuse.
+      const ackMatch =
+        !match && inputText
+          ? [...ackReservedRef.current.values()]
+              .reverse()
+              .find((item) => item.role === 'user' && userMessageText(item.parts) === inputText)
+          : undefined
+      const persistedUserMessageId = match?.id ?? ackMatch?.id
+      const recoveryId = `busy-retry:${persistedUserMessageId ?? `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`}`
+      failedInputsRef.current.set(recoveryId, { input, persistedUserMessageId })
       if (failedInputsRef.current.size > 20) {
         const oldest = failedInputsRef.current.keys().next().value
         if (oldest) failedInputsRef.current.delete(oldest)
@@ -442,7 +465,7 @@ export function useAgentChatRuntimeState({
         id: recoveryId,
         role: 'assistant',
         parts: [],
-        metadata: { parentId: match?.id ?? recoveryId }
+        metadata: { parentId: persistedUserMessageId ?? recoveryId }
       } as unknown as CherryUIMessage
       void errorToastsRef.current?.report(error, modelId, recoveryMessage)
     },
@@ -707,17 +730,28 @@ export function useAgentChatRuntimeState({
   const retryFailedAgentMessage = useCallback(
     async (message: CherryUIMessage, _modelId: UniqueModelId): Promise<void> => {
       void _modelId
-      const stored = failedInputsRef.current.get(message.id)
+      const storedEntry = failedInputsRef.current.get(message.id)
+      const stored = storedEntry?.input
       const storedParts = stored ? getAgentTurnParts(stored) : undefined
       const storedText = (stored?.text ?? '').trim()
       if (stored && storedParts && storedParts.length > 0) {
         const hasNonText = storedParts.some((part) => part.type !== 'text')
         if (storedText || hasNonText) {
+          // When Main already persisted this input before rejecting it as
+          // busy, name the saved row so Main reuses it in place instead of
+          // appending a duplicate user row for the same input (#26463).
+          const resendUnsentMessageId =
+            resendUnsentMessageIdFor(storedEntry.persistedUserMessageId) ??
+            resendUnsentMessageIdFor(message.metadata?.parentId)
           const accepted = await send({
             text: storedText,
             options: {
               ...stored.options,
-              body: { ...stored.options?.body, userMessageParts: storedParts } as unknown as AgentSendOptions['body']
+              body: {
+                ...stored.options?.body,
+                userMessageParts: storedParts,
+                ...(resendUnsentMessageId ? { resendUnsentMessageId } : {})
+              } as unknown as AgentSendOptions['body']
             }
           })
           if (!accepted) throw new Error('Retry was not accepted: session still busy')
@@ -745,9 +779,17 @@ export function useAgentChatRuntimeState({
         .trim()
       const hasNonTextPart = parts.some((part) => part.type !== 'text')
       if (parts.length === 0 || (!text && !hasNonTextPart)) throw new Error('Original message not found for retry')
+      // `sourceMessage` is the very row Main persisted before the busy
+      // rejection; naming it lets Main reuse it instead of duplicating it.
+      const resendUnsentMessageId = resendUnsentMessageIdFor(sourceMessage.id)
       const accepted = await send({
         text,
-        options: { body: { userMessageParts: parts } as unknown as AgentSendOptions['body'] }
+        options: {
+          body: {
+            userMessageParts: parts,
+            ...(resendUnsentMessageId ? { resendUnsentMessageId } : {})
+          } as unknown as AgentSendOptions['body']
+        }
       })
       if (!accepted) throw new Error('Retry was not accepted: session still busy')
     },
