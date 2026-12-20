@@ -1166,6 +1166,58 @@ describe('useAgentChatRuntimeState', () => {
     })
   })
 
+  it('names the persisted row on busy retry so Main reuses it instead of duplicating it', async () => {
+    renderHook(() =>
+      useAgentChatRuntimeState({ sessionId: 'session-1', sessionMessagesEnabled: true, reservedMessages: [] })
+    )
+    const userId = '01900000-0000-7000-8000-000000000009'
+    const userRow = {
+      id: userId,
+      role: 'user',
+      parts: [
+        { type: 'text', text: 'hello ack' },
+        { type: 'file', mediaType: 'text/plain', url: 'file:///fixture.txt' }
+      ]
+    } as unknown as CherryUIMessage
+    const execution = { executionId: 'runtime:agent-1', attemptId: 7, anchorMessageId: 'assistant-9' }
+    await act(async () => {
+      await mocks.controllerOptions.mock.lastCall![0].onAccepted(
+        {
+          mode: 'started',
+          activeExecutions: [execution],
+          reservedMessages: [userRow, { id: 'assistant-9', role: 'assistant', parts: [] }]
+        },
+        { text: 'hello ack' }
+      )
+    })
+    await act(async () => {
+      mocks.streamListeners.get('ai.stream.error')?.forEach((listener) =>
+        listener({
+          topicId: 'agent-session:session-1',
+          ...execution,
+          userMessageId: userId,
+          error: {
+            name: 'RequestError',
+            message: 'RequestError -32600: another turn is already in progress',
+            stack: null,
+            code: -32600,
+            data: { code: 'turn.agent_busy' }
+          }
+        })
+      )
+    })
+    const notification = toast.getToastQueue().toasts.at(-1)
+    expect(notification?.action).toBeDefined()
+    await act(async () => {
+      await notification!.action!.onClick()
+    })
+    expect(mocks.sendTurn).toHaveBeenCalledTimes(1)
+    expect(mocks.sendTurn.mock.calls[0][0]).toMatchObject({
+      text: 'hello ack',
+      options: { body: { userMessageParts: userRow.parts, resendUnsentMessageId: userId } }
+    })
+  })
+
   it('does not route a post-admission refresh failure through submit recovery', async () => {
     renderHook(() =>
       useAgentChatRuntimeState({ sessionId: 'session-1', sessionMessagesEnabled: true, reservedMessages: [] })
