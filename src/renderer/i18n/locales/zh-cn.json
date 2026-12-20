@@ -2055,6 +2055,7 @@
   "error.turn.no_content": "助手结束了本轮对话，但未生成任何回复。",
   "error.turn.orphaned_by_restart": "应用重启导致本轮对话中断。",
   "error.turn.persist_failed": "回复未能保存。",
+  "error.turn.persist_missing_reference": "会话 {{sessionId}} 中未找到引用的 {{resource}}（{{id}}）。",
   "error.unknown": "未知错误",
   "error.usage": "用量",
   "error.user_message_not_found": "无法找到原始用户消息",

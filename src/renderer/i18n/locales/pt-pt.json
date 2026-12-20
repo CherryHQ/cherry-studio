@@ -2055,6 +2055,7 @@
   "error.turn.no_content": "O assistente concluiu o turno sem produzir uma resposta.",
   "error.turn.orphaned_by_restart": "Este turno foi interrompido quando a aplicação foi reiniciada.",
   "error.turn.persist_failed": "Não foi possível guardar a resposta.",
+  "error.turn.persist_missing_reference": "Não foi possível encontrar o recurso referenciado {{resource}} ({{id}}) na sessão {{sessionId}}.",
   "error.unknown": "Erro desconhecido",
   "error.usage": "dosagem",
   "error.user_message_not_found": "Não foi possível encontrar a mensagem original do utilizador",

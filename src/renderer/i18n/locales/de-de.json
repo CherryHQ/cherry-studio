@@ -2055,6 +2055,7 @@
   "error.turn.no_content": "Der Assistent hat den Durchgang ohne Antwort abgeschlossen.",
   "error.turn.orphaned_by_restart": "Dieser Durchgang wurde beim Neustart der App unterbrochen.",
   "error.turn.persist_failed": "Die Antwort konnte nicht gespeichert werden.",
+  "error.turn.persist_missing_reference": "Der referenzierte Eintrag {{resource}} ({{id}}) wurde in der Sitzung {{sessionId}} nicht gefunden.",
   "error.unknown": "Unbekannter Fehler",
   "error.usage": "Nutzung",
   "error.user_message_not_found": "Ursprüngliche Benutzernachricht nicht gefunden",

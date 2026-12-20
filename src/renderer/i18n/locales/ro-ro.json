@@ -2058,6 +2058,7 @@
   "error.turn.no_content": "Asistentul a încheiat runda fără a genera un răspuns.",
   "error.turn.orphaned_by_restart": "Această rundă a fost întreruptă la repornirea aplicației.",
   "error.turn.persist_failed": "Răspunsul nu a putut fi salvat.",
+  "error.turn.persist_missing_reference": "În sesiunea {{sessionId}} nu s-a găsit resursa la care se face referire, {{resource}} ({{id}}).",
   "error.unknown": "Eroare necunoscută",
   "error.usage": "Utilizare",
   "error.user_message_not_found": "Nu se poate găsi mesajul original al utilizatorului pentru a retrimite",

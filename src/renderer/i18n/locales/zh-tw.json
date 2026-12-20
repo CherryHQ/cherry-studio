@@ -2055,6 +2055,7 @@
   "error.turn.no_content": "助手結束了本輪對話，但未產生任何回覆。",
   "error.turn.orphaned_by_restart": "應用程式重新啟動導致本輪對話中斷。",
   "error.turn.persist_failed": "無法儲存回覆。",
+  "error.turn.persist_missing_reference": "工作階段 {{sessionId}} 中找不到參照的 {{resource}}（{{id}}）。",
   "error.unknown": "未知錯誤",
   "error.usage": "用量",
   "error.user_message_not_found": "無法找到原始使用者訊息",
