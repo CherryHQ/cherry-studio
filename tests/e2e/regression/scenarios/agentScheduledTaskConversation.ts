@@ -3,9 +3,10 @@ import { writeFile } from 'node:fs/promises'
 import { expect, type Page, type TestInfo } from '@playwright/test'
 
 import { AgentEntitySchema } from '@shared/data/api/schemas/agents'
-import type { LatestAgentSessionResponse } from '@shared/data/api/schemas/agentSessions'
-import type { ScheduledTaskEntity, TaskRunLogEntity } from '@shared/data/types/agent'
+import type { AgentSessionEntity, LatestAgentSessionResponse } from '@shared/data/api/schemas/agentSessions'
+import type { AgentEntity, ScheduledTaskEntity, TaskRunLogEntity } from '@shared/data/types/agent'
 import { createUniqueModelId } from '@shared/data/types/model'
+import type { IpcResult } from '@shared/ipc/errors/IpcError'
 
 import { getSensitiveConfigValues } from '../../../../scripts/e2e/regression/config'
 import { captureMaskedScreenshot } from '../../../../scripts/e2e/regression/screenshotEvidence'
@@ -451,35 +452,113 @@ export async function agentScheduledTaskConversation(
     await expect(onceCard.getByText(DELETED, { exact: true })).toBeVisible()
     await screenshot('MP-145 one-time task card after deletion')
   } finally {
+    const cleanupErrors: string[] = []
     try {
-      if (agentId) {
-        for (const taskId of createdTaskIds) {
-          await page.evaluate(
-            ({ agentId, taskId }) => window.api.ipcApi.request('ai.agent.task.delete', { agentId, taskId }),
-            { agentId, taskId }
+      // Every step runs and reports: a throwing cleanup step would skip the rest and replace the step
+      // that failed first with its own error, so the verdict is a soft assertion after everything ran.
+      cleanupErrors.push(
+        ...(await page
+          .evaluate(
+            async ({ agentId, taskIds, taskNames, agentName, providerId }) => {
+              const errors: string[] = []
+              const failure = (result: Extract<IpcResult<unknown>, { ok: false }>) =>
+                `${result.error.code}: ${result.error.message}`
+              if (agentId) {
+                const sessions = await window.api.dataApi.request({
+                  id: 'mp145-cleanup-sessions',
+                  method: 'GET',
+                  path: '/agent-sessions',
+                  params: { limit: 200 }
+                })
+                if (sessions.status !== 200) errors.push(`Cannot list case sessions for cleanup (${sessions.status})`)
+                const ownedSessions = (
+                  (sessions.data as { items: AgentSessionEntity[] } | undefined)?.items ?? []
+                ).filter((session) => session.agentId === agentId)
+                // A turn the mock model never answered (or a run still in flight) holds the Session: the purge
+                // drains it, but only after the stream is aborted.
+                for (const session of ownedSessions) {
+                  const stopped = (await window.api.ipcApi.request('ai.stream.abort', {
+                    topicId: `agent-session:${session.id}`
+                  })) as IpcResult<void>
+                  if (!stopped.ok) errors.push(`Cannot stop case session ${session.id} (${failure(stopped)})`)
+                }
+                for (const taskId of taskIds) {
+                  const removed = (await window.api.ipcApi.request('ai.agent.task.delete', {
+                    agentId,
+                    taskId
+                  })) as IpcResult<void>
+                  if (!removed.ok) errors.push(`Cannot delete case task ${taskId} (${failure(removed)})`)
+                }
+                const deleted = (await window.api.ipcApi.request('ai.agent.delete_permanently', {
+                  agentId,
+                  deleteSessions: true
+                })) as IpcResult<{ deleted: boolean }>
+                if (!deleted.ok) errors.push(`Cannot delete case agent (${failure(deleted)})`)
+                else if (!deleted.data.deleted) errors.push('Case agent was not active, so the purge removed nothing')
+              }
+              const provider = await window.api.dataApi.request({
+                id: 'mp145-delete-provider',
+                method: 'DELETE',
+                path: `/providers/${providerId}`
+              })
+              if (provider.status !== 204 && provider.status !== 404)
+                errors.push(`Cannot delete case provider (${provider.status})`)
+              const agents = await window.api.dataApi.request({
+                id: 'mp145-verify-agents',
+                method: 'GET',
+                path: '/agents',
+                params: { limit: 500 }
+              })
+              if (
+                agents.status !== 200 ||
+                ((agents.data as { items: AgentEntity[] } | undefined)?.items ?? []).some(
+                  (agent) => agent.name === agentName
+                )
+              )
+                errors.push('Cleanup left the case agent active')
+              const tasks = await window.api.dataApi.request({
+                id: 'mp145-verify-tasks',
+                method: 'GET',
+                path: '/agent-tasks',
+                params: { limit: 500 }
+              })
+              if (
+                tasks.status !== 200 ||
+                ((tasks.data as { items: ScheduledTaskEntity[] } | undefined)?.items ?? []).some((task) =>
+                  taskNames.includes(task.name)
+                )
+              )
+                errors.push('Cleanup left case tasks active')
+              if (agentId) {
+                const remaining = await window.api.dataApi.request({
+                  id: 'mp145-verify-sessions',
+                  method: 'GET',
+                  path: '/agent-sessions',
+                  params: { limit: 200 }
+                })
+                if (
+                  remaining.status !== 200 ||
+                  ((remaining.data as { items: AgentSessionEntity[] } | undefined)?.items ?? []).some(
+                    (session) => session.agentId === agentId
+                  )
+                )
+                  errors.push('Cleanup left case sessions active')
+              }
+              return errors
+            },
+            { agentId, taskIds: [...createdTaskIds], taskNames: [interval.name, once.name], agentName, providerId }
           )
-        }
-        const deletedAgent = await page.evaluate(
-          (agentId) => window.api.ipcApi.request('ai.agent.delete_permanently', { agentId, deleteSessions: true }),
-          agentId
-        )
-        expect(deletedAgent).toMatchObject({ ok: true, data: { deleted: true } })
-      }
-      await page.evaluate(
-        (providerId) =>
-          window.api.dataApi.request({
-            id: 'mp145-delete-provider',
-            method: 'DELETE',
-            path: `/providers/${providerId}`
-          }),
-        providerId
+          .catch((error: unknown) => [String(error)]))
       )
     } finally {
       try {
         await page.evaluate((enabled) => window.api.preference.set('topic.naming.enabled', enabled), previousNaming)
+      } catch (error) {
+        cleanupErrors.push(`Cannot restore topic naming preference: ${String(error)}`)
       } finally {
         await server.close()
       }
     }
+    expect.soft(cleanupErrors, 'Case cleanup must not leave resources or mask the original failure').toEqual([])
   }
 }
