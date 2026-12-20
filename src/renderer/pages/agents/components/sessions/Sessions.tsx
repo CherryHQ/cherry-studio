@@ -1714,7 +1714,7 @@ const Sessions = ({
         )
       }
 
-      if (displayMode === 'time') return null
+      if (displayMode === 'time' || displayMode === 'status') return null
 
       const agentGroupId = displayMode === 'agent' ? getAgentIdFromSessionGroupId(group.id) : undefined
       const workspaceId = displayMode === 'workdir' ? workdirDisplay.workspaceIdByGroupId.get(group.id) : undefined
@@ -1908,7 +1908,7 @@ const Sessions = ({
   // Which headers name a task's owner (an agent, a folder) and which merely gather rows. Declared by
   // id rather than inferred from "does this header happen to have buttons": a group that is still
   // loading, or one that legitimately has no actions, is not thereby a bucket.
-  // Pinned, custom, time, missing-owner and no-workspace groups all use the recessed bucket voice
+  // Pinned, custom, time, status, missing-owner and no-workspace groups all use the recessed bucket voice
   // while staying on the shared row rhythm.
   const getGroupHeaderKind = useCallback((group: ResourceListGroup): ResourceListGroupHeaderKind => {
     return group.id === SESSION_UNKNOWN_AGENT_GROUP_ID ||
@@ -1916,7 +1916,8 @@ const Sessions = ({
       group.id === SESSION_NO_PROJECT_GROUP_ID ||
       group.id === SESSION_NO_WORKDIR_GROUP_ID ||
       isSessionCustomGroupId(group.id) ||
-      group.id.startsWith('session:time:')
+      group.id.startsWith('session:time:') ||
+      group.id.startsWith('session:status:')
       ? 'bucket'
       : 'entity'
   }, [])

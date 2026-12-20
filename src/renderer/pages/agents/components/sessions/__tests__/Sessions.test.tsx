@@ -5916,9 +5916,12 @@ describe('Sessions', () => {
 
     try {
       const view = render(<SessionsForTest />)
-      expect(screen.getByText('Needs you')).toBeInTheDocument()
-      expect(screen.getByText('Active')).toBeInTheDocument()
-      expect(screen.getByText('Done')).toBeInTheDocument()
+      for (const label of ['Needs you', 'Active', 'Done']) {
+        const headerButton = screen.getByRole('button', { name: label })
+        expect(headerButton.parentElement).toHaveClass('text-muted-foreground')
+        const groupContainer = headerButton.closest('[class*="group/resource-list-group"]') as HTMLElement
+        expect(within(groupContainer).queryByRole('button', { name: 'New task' })).not.toBeInTheDocument()
+      }
       expect(screen.getByText('Needs attention task')).toBeInTheDocument()
       expect(screen.getByText('Active task')).toBeInTheDocument()
       // Done group is collapsed by default.
