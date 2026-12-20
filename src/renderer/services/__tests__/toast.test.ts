@@ -1,5 +1,9 @@
+import { act, render, screen, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { createElement } from 'react'
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { ToastViewport } from '@cherrystudio/ui'
 import enUS from '@renderer/i18n/locales/en-us.json'
 import esES from '@renderer/i18n/locales/es-es.json'
 import zhCN from '@renderer/i18n/locales/zh-cn.json'
@@ -24,7 +28,7 @@ beforeAll(async () => {
 })
 
 afterEach(async () => {
-  toast.closeAll()
+  act(() => toast.closeAll())
   await i18n.changeLanguage('en')
 })
 
@@ -133,15 +137,21 @@ describe('provider sign-in toasts', () => {
 
   beforeEach(() => vi.mocked(openSettingsTab).mockClear())
 
-  it.each(['cherryai', 'cherryai-subscription'])('sends a %s sign-in refusal to Account settings', async (id) => {
-    const key = toast.errorFromException(signInRefusal(id), { provider: { id, name: 'CherryAI' } })
+  it.each(['cherryai', 'cherryai-subscription'])(
+    'offers Account settings without repeating the %s sign-in prompt',
+    async (id) => {
+      const user = userEvent.setup()
+      toast.errorFromException(signInRefusal(id), { provider: { id, name: 'CherryAI' }, modelName: 'Qwen' })
+      const detailsLabel = enUS['error.diagnosis.view_details']
+      render(createElement(ToastViewport, { labels: { details: detailsLabel } }))
 
-    const shown = toast.getToastQueue().toasts.find((item) => item.key === key)!
-    expect(shown.title).toBe(enUS['chat.input.quota_notice.sign_in_required'])
-    expect(shown.action?.label).toBe('Open Account settings')
-    await shown.action!.onClick()
-    expect(openSettingsTab).toHaveBeenCalledExactlyOnceWith('/settings/profile')
-  })
+      const shown = within(screen.getByRole('alert'))
+      expect(shown.queryByText(detailsLabel)).not.toBeInTheDocument()
+      expect(shown.getByText(enUS['chat.input.quota_notice.sign_in_required'])).toBeVisible()
+      await user.click(shown.getByRole('button', { name: 'Open Account settings' }))
+      expect(openSettingsTab).toHaveBeenCalledExactlyOnceWith('/settings/profile')
+    }
+  )
 
   it.each([
     ['es', esES['settings.profile.title']],
