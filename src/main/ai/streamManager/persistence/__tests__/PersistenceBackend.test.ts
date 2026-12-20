@@ -13,7 +13,6 @@ import type { CherryMessagePart } from '@shared/data/types/message'
 
 import {
   dropEmptyContentParts,
-  emptyAnswerError,
   finalizeInterruptedParts,
   hasRenderableAnswer,
   isReasoningWithoutAnswer,
@@ -376,20 +375,9 @@ describe('hasRenderableAnswer / isReasoningWithoutAnswer (#19314)', () => {
     ).toBe(true)
   })
 
-  it('detects reasoning-without-answer and builds a retryable error', () => {
+  it('detects reasoning-without-answer', () => {
     expect(isReasoningWithoutAnswer([reasoningPart('thought')])).toBe(true)
     expect(isReasoningWithoutAnswer([reasoningPart('thought'), textPart('answer')])).toBe(false)
     expect(isReasoningWithoutAnswer([textPart('')])).toBe(false)
-    expect(emptyAnswerError(true)).toMatchObject({
-      name: 'EmptyResponseError',
-      streamStage: 'response-stream',
-      isRetryable: true,
-      i18nKey: 'empty_response_after_reasoning'
-    })
-    expect(emptyAnswerError(true).message).toMatch(/reasoning/i)
-    expect(emptyAnswerError(false)).toMatchObject({
-      name: 'EmptyResponseError',
-      i18nKey: 'empty_response'
-    })
   })
 })

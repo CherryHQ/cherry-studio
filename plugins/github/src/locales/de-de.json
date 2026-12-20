@@ -418,6 +418,7 @@
   "setup.login_hint": "GitHub CLI ist installiert, aber nicht angemeldet. Führen Sie `gh auth login` im Terminal aus und klicken Sie dann auf „Erneut prüfen“.",
   "setup.login_title": "Mit GitHub CLI anmelden",
   "setup.open_docs": "gh-CLI-Dokumentation",
+  "sidebar.badge.pr_status.label": "PR-Status",
   "toast.action_failed": "GitHub-Aktion fehlgeschlagen",
   "toast.action_success": "Aktion abgeschlossen",
   "toast.agent_prompt_rejected": "Aufgabe konnte nicht an Agent gesendet werden",
@@ -433,5 +434,16 @@
   "toast.pr_reopened": "PR #{{number}} wieder geöffnet",
   "toast.pull_success": "Branch aktualisiert",
   "toast.review_submitted": "Review abgesendet",
-  "toast.sent_to_agent": "Aufgabe an Agent gesendet"
+  "toast.sent_to_agent": "Aufgabe an Agent gesendet",
+  "workspace.source.github_repo.added": "Hinzugefügt",
+  "workspace.source.github_repo.archived": "Archiviert",
+  "workspace.source.github_repo.cloned": "Geklont",
+  "workspace.source.github_repo.empty": "Keine GitHub-Repositories für dieses Konto gefunden.",
+  "workspace.source.github_repo.empty_search": "Keine passenden Repositories gefunden.",
+  "workspace.source.github_repo.label": "GitHub",
+  "workspace.source.github_repo.load_more": "Weitere laden",
+  "workspace.source.github_repo.private": "Privat",
+  "workspace.source.github_repo.search_placeholder": "Ihre GitHub-Repositories durchsuchen",
+  "workspace.source.github_repo.select_required": "Wählen Sie zuerst ein GitHub-Repository aus.",
+  "workspace.source.github_repo.truncated_hint": "Es werden die {{count}} zuletzt aktualisierten Repositorys angezeigt."
 }

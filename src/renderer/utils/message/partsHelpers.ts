@@ -54,7 +54,7 @@ export function hasTextParts(parts: CherryMessagePart[]): boolean {
 /**
  * Whether parts carry a user-visible answer (#19314). Delegates to the shared
  * owner (`@shared/data/types/uiParts`) so the renderer retry eligibility
- * matches the main-side guard and transactional reset. Non-empty text or any
+ * matches the persistence downgrade and transactional reset. Non-empty text or any
  * non-reasoning tool/file/visible-data part counts; reasoning alone and
  * `step-start` / `source-*` / hidden `data-*` markers do not.
  */
@@ -70,6 +70,8 @@ export function hasTranslationParts(parts: CherryMessagePart[]): boolean {
   return parts.some((p) => p.type === 'data-translation')
 }
 
+export type AssistantMessageEditUnavailableReason = 'no-text' | 'misplaced-file'
+
 /**
  * Assistant edits rebuild text parts as one Composer draft, with an anchor chip holding the place
  * of every `reasoning`/tool part between them, so saving moves text only. The edited text becomes
@@ -82,15 +84,22 @@ export function hasTranslationParts(parts: CherryMessagePart[]): boolean {
  * sit exactly there — a file anywhere else (`file → text`, `text → tool → file`) would be moved by
  * a save, and stays non-editable.
  */
-export function canEditAssistantMessageParts(parts: CherryMessagePart[]): boolean {
-  if (!hasTextParts(parts)) return false
+export function getAssistantMessageEditUnavailableReason(
+  parts: CherryMessagePart[]
+): AssistantMessageEditUnavailableReason | undefined {
+  if (!hasTextParts(parts)) return 'no-text'
 
   // Translations are derived and dropped by the same save, so they never displace a file.
   const kept = parts.filter((part) => part.type !== 'data-translation')
   const lastTextIndex = kept.findLastIndex((part) => part.type === 'text')
-  return kept
+  const filesInPlace = kept
     .flatMap((part, index) => (part.type === 'file' ? [index] : []))
     .every((fileIndex, offset) => fileIndex === lastTextIndex + 1 + offset)
+  return filesInPlace ? undefined : 'misplaced-file'
+}
+
+export function canEditAssistantMessageParts(parts: CherryMessagePart[]): boolean {
+  return getAssistantMessageEditUnavailableReason(parts) === undefined
 }
 
 /**

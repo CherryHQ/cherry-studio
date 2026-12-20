@@ -128,6 +128,19 @@ describe('createClaudeAgentToolPolicySnapshot — live disabledTools', () => {
     await snapshot.update(makeAgent([], ['mcp-1']))
 
     expect(snapshot.resolve('mcp__mcp-1__search_docs')).toBeUndefined()
+    expect(snapshot.isDisabled('mcp__mcp-1__search_docs')).toBe(true)
+  })
+
+  it('does not rebind a warm handle to a new server with the same name', async () => {
+    mocks.findMcpServer.mockReturnValue({ id: 'original', name: 'docs' })
+    mocks.listMcpTools.mockReturnValue([{ name: 'search' }])
+    const snapshot = await createClaudeAgentToolPolicySnapshot(makeAgent([], ['docs']))
+    mocks.findMcpServer.mockReturnValue({ id: 'replacement', name: 'docs' })
+    await snapshot.update(makeAgent([], ['docs']))
+    expect(snapshot.isDisabled('mcp__docs__search')).toBe(true)
+    mocks.findMcpServer.mockReturnValue({ id: 'original', name: 'docs' })
+    await snapshot.update(makeAgent([], ['docs']))
+    expect(snapshot.isDisabled('mcp__docs__search')).toBe(false)
   })
 
   it('preserves prior descriptors of a name-referenced server on a transient failure', async () => {

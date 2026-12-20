@@ -97,11 +97,11 @@ describe('ProviderQuotaNotice', () => {
     expect(screen.queryByRole('status')).not.toBeInTheDocument()
   })
 
-  it('stays hidden in the global edition', async () => {
+  it('suggests subscribing in the global edition too', async () => {
     mocks.edition = 'global'
     serveAccount('signed-out', unknownPlans)
     await renderNotice()
 
-    expect(screen.queryByRole('status')).not.toBeInTheDocument()
+    expect(screen.getByText(NOTICE_TEXT)).toBeInTheDocument()
   })
 })

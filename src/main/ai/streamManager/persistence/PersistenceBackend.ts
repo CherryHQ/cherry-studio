@@ -15,6 +15,7 @@ import {
   type AgentTaskEventPartData,
   type CherryReasoningMeta,
   hasRenderableAnswer as hasSharedRenderableAnswer,
+  hasRenderableTurnContent as hasSharedRenderableTurnContent,
   isReasoningWithoutAnswer as isSharedReasoningWithoutAnswer,
   readCherryMeta,
   withCherryMeta
@@ -107,57 +108,23 @@ export function finalizeInterruptedParts(
 }
 
 /**
- * Whether a terminal assistant message carries a user-visible answer.
- *
- * Delegates to the shared owner (`@shared/data/types/uiParts`) so the
- * stream-manager guard, the persistence fallback, the renderer retry
- * eligibility and the transactional reset share one rule. Text counts only
- * when non-empty after trimming. `step-start` / `source-*` boundaries and
- * hidden `data-*` timeline markers never count; tool calls, files and visible
- * data cards count as progress so agent tool-only turns are not mistaken for
- * the blank-after-reasoning failure (#19314).
- */
-export function hasRenderableAnswer(parts: CherryMessagePart[]): boolean {
-  return hasSharedRenderableAnswer(parts)
-}
-
-/**
  * Whether a terminal message holds reasoning content but no answer — the
  * silent blank state from #19314 (reasoning finished, final answer missing).
- * Shared owner lives in `@shared/data/types/uiParts`.
+ * Delegates to the shared owner (`@shared/data/types/uiParts`), which also
+ * owns `hasRenderableTurnContent` below; `PersistenceListener` treats this as
+ * an empty turn and downgrades it with the shared `turn.no_content` sentinel.
  */
-export function isReasoningWithoutAnswer(parts: CherryMessagePart[]): boolean {
+export function isReasoningWithoutAnswer(parts: readonly CherryMessagePart[] | undefined): boolean {
   return isSharedReasoningWithoutAnswer(parts)
 }
 
 /**
- * Retryable terminal error for a clean stream end with no renderable answer.
- * Shared by the stream manager guard and the persistence fallback so a
- * reasoning-only `success` can never persist as a silent blank bubble.
- *
- * Carries `i18nKey` so `ErrorBlock` renders the localized recovery text
- * (`error.*`) instead of the hard-coded English `message` fallback.
+ * Whether terminal parts carry a user-visible answer (stricter than
+ * {@link hasRenderableTurnContent}: reasoning alone does not count).
+ * Delegates to the shared owner in `@shared/data/types/uiParts`.
  */
-export function emptyAnswerError(hasReasoning: boolean): {
-  name: string
-  message: string
-  stack: null
-  streamStage: string
-  isRetryable: boolean
-  providerErrorCategory: string
-  i18nKey: string
-} {
-  return {
-    name: 'EmptyResponseError',
-    message: hasReasoning
-      ? 'The model finished reasoning but returned no final answer. Regenerate or retry the request.'
-      : 'The model returned an empty response. Regenerate or retry the request.',
-    stack: null,
-    streamStage: 'response-stream',
-    isRetryable: true,
-    providerErrorCategory: 'stream',
-    i18nKey: hasReasoning ? 'empty_response_after_reasoning' : 'empty_response'
-  }
+export function hasRenderableAnswer(parts: readonly CherryMessagePart[] | undefined): boolean {
+  return hasSharedRenderableAnswer(parts)
 }
 
 /**
@@ -190,6 +157,18 @@ export function dropEmptyContentParts(parts: CherryMessagePart[]): CherryMessage
   return filtered.length === parts.length ? parts : filtered
 }
 
+/**
+ * Whether persisted parts contain any user-visible or actionable turn output.
+ * Blank text/reasoning, hidden metadata, transient retry parts, and non-manual
+ * compaction markers do not count as a completed answer. Reasoning counts as
+ * turn content here; {@link isReasoningWithoutAnswer} is the stricter #19314
+ * check for a reasoning panel with no answer behind it. Shared owner lives in
+ * `@shared/data/types/uiParts`.
+ */
+export function hasRenderableTurnContent(parts: readonly CherryMessagePart[] | undefined): boolean {
+  return hasSharedRenderableTurnContent(parts)
+}
+
 export interface PersistAssistantInput {
   /** Undefined when the stream errored before producing any chunks. */
   finalMessage?: CherryUIMessage
@@ -213,6 +192,9 @@ export type PersistenceBackend<K extends keyof SavedByBackend = keyof SavedByBac
     persistAssistant(input: PersistAssistantInput): SavedByBackend[Kind] | Promise<SavedByBackend[Kind]>
   }
 }[K] & {
+  /** Pre-created assistant placeholder id owned by this backend, if any. */
+  readonly assistantMessageId?: string
+
   /**
    * True for backends that finalize a pre-created placeholder row. They must
    * still write terminal status when a stream is paused before producing chunks.

@@ -1,10 +1,13 @@
 import {
   ClaudePluginsSearchResponseSchema,
   ClawhubSearchResponseSchema,
+  type RepositorySkillRegistry,
   type SkillSearchResult,
   type SkillSearchSource,
   SkillsShSearchResponseSchema
 } from '@shared/types/skill'
+
+import { repairUtf8FromLatin1 } from './text'
 
 export const SKILL_SEARCH_FAILED_ERROR = 'skill_search_failed'
 export const SKILL_DIRECTORY_CONTENT_HASH_PREFIX = 'directory-sha256:'
@@ -66,6 +69,13 @@ function getDirectoryPathFromGithubTreeUrl(
   }
 }
 
+function skillDisplayText({ name, description }: { name: string; description?: string | null }) {
+  return {
+    name: repairUtf8FromLatin1(name),
+    description: description == null ? null : repairUtf8FromLatin1(description)
+  }
+}
+
 export function normalizeClaudePlugins(raw: unknown): SkillSearchResult[] {
   const parsed = ClaudePluginsSearchResponseSchema.safeParse(raw)
   if (!parsed.success) throw new Error('Invalid claude-plugins.dev search response')
@@ -81,15 +91,15 @@ export function normalizeClaudePlugins(raw: unknown): SkillSearchResult[] {
     if (!repoOwner || !repoName || !directoryPath) return []
     return {
       slug: s.id,
-      name: s.name,
-      description: s.description ?? null,
+      ...skillDisplayText(s),
       author: s.author ?? s.namespace ?? null,
       stars: s.stars ?? 0,
       downloads: s.installs ?? 0,
       sourceRegistry: 'claude-plugins.dev' as SkillSearchSource,
-      sourceUrl: s.sourceUrl ?? `https://github.com/${repoOwner}/${repoName}/tree/main/${directoryPath}`,
+      sourceUrl:
+        s.sourceUrl ?? `https://github.com/${repoOwner}/${repoName}/tree/main/${encodeGithubPath(directoryPath)}`,
       // The install identifier is owner/repo/directoryPath — the REAL directory, not the display name.
-      installSource: `claude-plugins:${repoOwner}/${repoName}/${directoryPath}`
+      installSource: repositorySkillSource('claude-plugins.dev', repoOwner + '/' + repoName, directoryPath)
     }
   })
 }
@@ -104,6 +114,35 @@ export type GithubSkillLocation = {
 }
 
 const GITHUB_REPO_PART = /^[a-zA-Z0-9_.-]+$/
+
+export function isGithubRepositoryPart(part: string): boolean {
+  return GITHUB_REPO_PART.test(part) && part !== '.' && part !== '..'
+}
+
+export function isSkillDirectoryPath(directory: string): boolean {
+  return !directory.split('/').some(invalidPathPart)
+}
+
+export function repositorySkillSource(registry: RepositorySkillRegistry, repository: string, member: string) {
+  const prefix = registry === 'skills.sh' ? 'skills.sh' : 'claude-plugins'
+  return prefix + ':' + repository + '/' + member
+}
+
+/** Repository identity is case-insensitive. Names and directory paths must retain their original case. */
+export function parseRepositorySkillSource(installSource: string) {
+  const colon = installSource.indexOf(':')
+  if (colon < 0) return null
+  const prefix = installSource.slice(0, colon)
+  const registry: RepositorySkillRegistry | null =
+    prefix === 'skills.sh' ? 'skills.sh' : prefix === 'claude-plugins' ? 'claude-plugins.dev' : null
+  if (!registry) return null
+  const [owner, repo, ...parts] = installSource.slice(colon + 1).split('/')
+  if (!owner || !repo || ![owner, repo].every(isGithubRepositoryPart)) return null
+  const member = parts.join('/')
+  if (registry === 'skills.sh' ? !isGithubRepositoryPart(member) : !isSkillDirectoryPath(member)) return null
+  const repository = owner + '/' + repo
+  return { registry, repository, member, key: repositorySkillSource(registry, repository.toLowerCase(), member) }
+}
 
 function invalidPathPart(part: string): boolean {
   // A decoded `/` would silently change the depth the installer resolves, `\` does the same on
@@ -259,7 +298,10 @@ export function parseSkillSourceUrl(sourceUrl: string): ParsedSkillSourceUrl | n
     ) {
       return null
     }
-    return { sourceRegistry: 'skills.sh', installSource: `skills.sh:${owner}/${repo}/${skillName}` }
+    return {
+      sourceRegistry: 'skills.sh',
+      installSource: repositorySkillSource('skills.sh', owner + '/' + repo, skillName)
+    }
   }
 
   if (host === 'clawhub.ai') {
@@ -293,7 +335,7 @@ export function parseSkillSourceUrl(sourceUrl: string): ParsedSkillSourceUrl | n
     }
     return {
       sourceRegistry: 'claude-plugins.dev',
-      installSource: `claude-plugins:${owner}/${repo}/${directoryParts.join('/')}`
+      installSource: repositorySkillSource('claude-plugins.dev', owner + '/' + repo, directoryParts.join('/'))
     }
   }
 
@@ -323,8 +365,7 @@ export function normalizeSkillsSh(raw: unknown): SkillSearchResult[] {
 
   return parsed.data.skills.map((skill) => ({
     slug: skill.id,
-    name: skill.name,
-    description: null,
+    ...skillDisplayText(skill),
     author: skill.source.split('/')[0] ?? null,
     stars: 0,
     downloads: skill.installs,

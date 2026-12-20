@@ -20,7 +20,7 @@ import {
   type ToolTodoItem
 } from '@cherrystudio/agent-runtime/tools'
 
-export interface PiTodoWriteInput {
+interface PiTodoWriteInput {
   todos: Array<{
     content: string
     status: 'pending' | 'in_progress' | 'completed'
@@ -29,7 +29,7 @@ export interface PiTodoWriteInput {
   }>
 }
 
-export interface PiSubagentInput {
+interface PiSubagentInput {
   description: string
   prompt: string
   fork?: boolean
@@ -37,25 +37,25 @@ export interface PiSubagentInput {
   model?: string
 }
 
-export interface PiMessageSubagentInput {
+interface PiMessageSubagentInput {
   id: string
   message: string
 }
 
-export interface PiStopSubagentInput {
+interface PiStopSubagentInput {
   id: string
 }
 
-export type PiGetGoalInput = Record<string, never>
+type PiGetGoalInput = Record<string, never>
 
-export interface PiCreateGoalInput {
+interface PiCreateGoalInput {
   objective: string
   max_goal_rounds?: number
   budget_tokens?: number
   budget_usd?: number
 }
 
-export interface PiUpdateGoalInput {
+interface PiUpdateGoalInput {
   goal_id: string
   revision: number
   action: 'edit' | 'pause' | 'resume' | 'complete' | 'blocked'
@@ -67,7 +67,7 @@ export interface PiUpdateGoalInput {
   evidence?: string
 }
 
-export interface PiVccRecallInput {
+interface PiVccRecallInput {
   query?: string
   range?: [number, number]
   expand?: number[]
@@ -76,22 +76,22 @@ export interface PiVccRecallInput {
   mode?: 'hybrid' | 'touched'
 }
 
-export interface PiToolSearchInput {
+interface PiToolSearchInput {
   query: string
   limit?: number
 }
 
-export interface PiExitPlanModeInput {
+interface PiExitPlanModeInput {
   plan?: string
 }
 
-export interface PiSkillInput {
+interface PiSkillInput {
   skill?: string
   name?: string
   args?: string
 }
 
-export interface PiBuiltinToolMap {
+interface PiBuiltinToolMap {
   read: { input: ReadToolInput; output: ReadToolDetails | string }
   write: { input: WriteToolInput; output: unknown }
   edit: { input: EditToolInput; output: EditToolDetails | string }
@@ -114,9 +114,9 @@ export interface PiBuiltinToolMap {
   tool_exec: { input: CodemodeToolInput & { description?: string }; output: CodemodeToolDetails | string }
 }
 
-export type PiBuiltinToolName = keyof PiBuiltinToolMap
+type PiBuiltinToolName = keyof PiBuiltinToolMap
 
-export type PiBuiltinToolCall = {
+type PiBuiltinToolCall = {
   [K in PiBuiltinToolName]: {
     name: K
     input: Partial<PiBuiltinToolMap[K]['input']>
@@ -147,7 +147,7 @@ const PI_BUILTIN_TOOL_NAMES = new Set<string>([
   'tool_exec'
 ] satisfies PiBuiltinToolName[])
 
-export function isPiBuiltinToolName(name: string): name is PiBuiltinToolName {
+function isPiBuiltinToolName(name: string): name is PiBuiltinToolName {
   return PI_BUILTIN_TOOL_NAMES.has(name)
 }
 
@@ -168,16 +168,6 @@ function normalizeTodoItems(raw: PiTodoWriteInput['todos'] | undefined): ToolTod
       }
     ]
   })
-}
-
-export function unwrapPiMcpToolResult(raw: unknown): unknown {
-  if (isPlainRecord(raw) && 'structuredContent' in raw && raw.structuredContent !== undefined) {
-    return raw.structuredContent
-  }
-  if (Array.isArray(raw)) {
-    return { content: raw }
-  }
-  return raw
 }
 
 type PiParsedDiffHunk = {
@@ -289,7 +279,7 @@ function genericFallback(
   }
 }
 
-export function projectPiBuiltinToolCall(call: PiBuiltinToolCall): CanonicalToolCall {
+function projectPiBuiltinToolCall(call: PiBuiltinToolCall): CanonicalToolCall {
   const { name, output } = call
 
   switch (call.name) {

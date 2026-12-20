@@ -777,6 +777,19 @@ describe('AiStreamManager', () => {
       expect(mockStreamText).toHaveBeenCalledWith(expect.objectContaining({ utilityTask: true }))
     })
 
+    it('keeps the Agent conversation without an active usage record', () => {
+      mgr.streamPrompt({
+        streamId: 'gateway-request-1',
+        conversationId: 'session-1',
+        uniqueModelId: 'provider-a::model-a',
+        prompt: 'hello',
+        listener: new FakeListener('gateway:request-1')
+      })
+      expect(mockStreamText).toHaveBeenCalledWith(
+        expect.objectContaining({ conversation: { id: 'session-1', topicId: 'gateway-request-1' } })
+      )
+    })
+
     it('keeps a trusted Agent SDK call in its agent session conversation', () => {
       mgr.streamPrompt({
         streamId: 'gateway-request-1',
@@ -5598,6 +5611,115 @@ describe('AiStreamManager', () => {
       // Grace-period cleanup is silent.
       vi.advanceTimersByTime(31_000)
       expect(deltas().length).toBe(deltasBeforeCleanup + 1)
+    })
+  })
+
+  describe('empty-turn downgrade propagation (P2)', () => {
+    it('propagates PersistenceListener empty-turn downgrade as onError, marks execution error, and fires unsuccessful event', async () => {
+      const observer = new FakeListener('observer')
+      const unsuccessful = vi.fn()
+      const dispose = mgr.onConversationUnsuccessful(unsuccessful)
+      const persisted: PersistAssistantInput[] = []
+      const persistence = new PersistenceListener({
+        topicId: 'empty-turn',
+        modelId: 'provider-a::model-a',
+        backend: {
+          kind: 'sqlite',
+          canPersistEmptyTerminal: true,
+          persistAssistant: (input) => {
+            persisted.push(input)
+            return { messageId: 'assistant-empty' }
+          }
+        },
+        onPersistFailed: vi.fn()
+      })
+
+      startSingle(mgr, {
+        topicId: 'empty-turn',
+        modelId: 'provider-a::model-a',
+        request: req('empty-turn'),
+        listeners: [persistence, observer],
+        isPersistentConversation: true
+      })
+
+      await mgr.onExecutionDone('empty-turn', 'provider-a::model-a')
+      dispose.dispose()
+
+      expect(persisted).toHaveLength(1)
+      expect(persisted[0].status).toBe('error')
+      expect(observer.doneResults).toEqual([])
+      expect(observer.errorResults).toHaveLength(1)
+      expect(observer.errorResults[0].error).toMatchObject({
+        i18nKey: 'turn.no_content',
+        errorSource: 'local'
+      })
+      expect(observer.errorResults[0].isTopicDone).toBe(true)
+      expect(mgr.inspect('empty-turn')?.status).toBe('error')
+      expect(mgr.inspect('empty-turn')?.executions[0].status).toBe('error')
+      expect(unsuccessful).toHaveBeenCalledWith(
+        expect.objectContaining({
+          topicId: 'empty-turn',
+          status: 'failed'
+        })
+      )
+    })
+
+    it('propagates reasoning-without-answer downgrade from a streamed reasoning-only turn (#19314)', async () => {
+      vi.useRealTimers()
+      const observer = new FakeListener('observer')
+      const persisted: PersistAssistantInput[] = []
+      const persistence = new PersistenceListener({
+        topicId: 'reasoning-only-turn',
+        modelId: 'provider-a::model-a',
+        backend: {
+          kind: 'sqlite',
+          canPersistEmptyTerminal: true,
+          persistAssistant: (input) => {
+            persisted.push(input)
+            return { messageId: 'assistant-reasoning-only' }
+          }
+        },
+        onPersistFailed: vi.fn()
+      })
+      const feed = controlledStream()
+      mockStreamText.mockResolvedValueOnce(feed.stream)
+
+      startSingle(mgr, {
+        topicId: 'reasoning-only-turn',
+        modelId: 'provider-a::model-a',
+        request: req('reasoning-only-turn'),
+        listeners: [persistence, observer],
+        isPersistentConversation: true
+      })
+
+      // AI SDK emits a hidden `start-step` boundary before the (missing) answer;
+      // it must not mask the reasoning-only terminal state.
+      feed.enqueue({ type: 'reasoning-start', id: 'r1' })
+      feed.enqueue({ type: 'reasoning-delta', id: 'r1', delta: 'deep thought' })
+      feed.enqueue({ type: 'reasoning-end', id: 'r1' })
+      feed.enqueue({ type: 'start-step' })
+      feed.enqueue({ type: 'finish' })
+      feed.close()
+
+      await vi.waitFor(() => expect(persisted).toHaveLength(1))
+      await vi.waitFor(() => expect(observer.errorResults).toHaveLength(1))
+
+      expect(persisted[0].status).toBe('error')
+      const persistedParts = persisted[0].finalMessage?.parts ?? []
+      expect(persistedParts.some((part) => part.type === 'reasoning')).toBe(true)
+      expect(persistedParts).toContainEqual(
+        expect.objectContaining({
+          type: 'data-error',
+          data: expect.objectContaining({ i18nKey: 'turn.no_content', errorSource: 'local' })
+        })
+      )
+      expect(observer.doneResults).toEqual([])
+      expect(observer.errorResults[0].error).toMatchObject({
+        i18nKey: 'turn.no_content',
+        errorSource: 'local'
+      })
+      expect(mgr.inspect('reasoning-only-turn')?.status).toBe('error')
+      expect(mgr.inspect('reasoning-only-turn')?.executions[0].status).toBe('error')
     })
   })
 })

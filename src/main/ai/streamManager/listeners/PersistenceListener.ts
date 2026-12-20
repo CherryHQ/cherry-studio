@@ -4,6 +4,7 @@
  * delegates the write to a `PersistenceBackend`.
  */
 import type { ExecutionFailure } from '@cherrystudio/remote-protocol/failure'
+import { createTerminalSentinelError } from '@data/services/utils/terminalSentinel'
 import { loggerService } from '@logger'
 import { serializeError } from '@main/ai/utils/serializeError'
 import { logFailure } from '@main/core/logger/logFailure'
@@ -20,8 +21,8 @@ import type { SerializedError } from '@shared/types/error'
 
 import {
   dropEmptyContentParts,
-  emptyAnswerError,
   finalizeInterruptedParts,
+  hasRenderableTurnContent,
   isReasoningWithoutAnswer,
   type PersistenceBackend,
   stripTransientStatusParts
@@ -41,6 +42,8 @@ export interface PersistenceListenerOptions {
   backend: PersistenceBackend
   /** The content owner may normalize grouped sources before their checkpoint is saved. */
   prepareMessage?: (message: CherryUIMessage, status: 'success' | 'paused' | 'error') => CherryUIMessage | undefined
+  /** Exempts explicit control-only turns (such as `/compact`) from empty-turn error downgrade. */
+  allowEmptySuccess?: boolean
   /**
    * Called when persistence fails after a terminal event. The DB row is already driven to
    * `error`; this lets the caller surface that error while the manager suppresses the original
@@ -68,30 +71,28 @@ export class PersistenceListener implements StreamListener {
 
   async onDone(result: StreamDoneResult): Promise<void> {
     if (!this.owns(result.modelId)) return
-    // #19314 fallback: a direct `onDone` with reasoning but no answer (e.g. a
-    // caller bypassing `AiStreamManager.runExecutionLoop`) must not persist as
-    // a silent blank `success`. Empty turns without reasoning (agent control
-    // flows) stay on the `success` path. Fold the same retryable error the
-    // manager uses.
-    const doneParts = (result.finalMessage?.parts ?? []) as CherryMessagePart[]
-    if (result.finalMessage && isReasoningWithoutAnswer(doneParts)) {
-      const emptyError = emptyAnswerError(true) as unknown as SerializedError
-      logger.warn('Terminal reasoning without answer, persisting as error', {
-        backend: this.opts.backend.kind,
-        topicId: this.opts.topicId,
-        hasReasoning: true
-      })
-      const failure = toExecutionFailure(emptyError, result.modelId)
-      const withErrorPart = mergeErrorIntoMessage(result.finalMessage, emptyError, failure, result.anchorMessageId)
-      return this.persistAssistant(withErrorPart, 'error', result.runtimeTiming, {
-        ...result,
-        status: 'error',
-        error: emptyError,
+    const prepared = this.prepareFinalMessage(result.finalMessage, 'success')
+    // Single empty-turn owner (see #21340): a turn with no renderable content
+    // downgrades here and the manager propagates `downgradedError` to later
+    // listeners. #19314 extends "no content" to reasoning-without-answer: a
+    // reasoning panel alone is turn content on main, but with no final answer
+    // behind it the turn must still end as a retryable error, not a blank
+    // `success`. Both cases use the one `turn.no_content` sentinel.
+    const isEmptyTurn = !hasRenderableTurnContent(prepared?.parts) || isReasoningWithoutAnswer(prepared?.parts)
+    if (!this.opts.allowEmptySuccess && isEmptyTurn) {
+      const error = createTerminalSentinelError('turn.no_content')
+      const failure = toExecutionFailure(error, result.modelId, 'host')
+      const withErrorPart = mergeErrorIntoMessage(
+        prepared,
+        error,
         failure,
-        finalMessage: withErrorPart
-      })
+        result.anchorMessageId ?? this.opts.backend.assistantMessageId
+      )
+      await this.persistAssistant(withErrorPart, 'error', result.runtimeTiming, result)
+      result.downgradedError = { error, failure }
+      return
     }
-    return this.persistAssistant(result.finalMessage, 'success', result.runtimeTiming, result)
+    return this.persistPreparedAssistant(prepared, 'success', result.runtimeTiming, result)
   }
 
   async onPaused(result: StreamPausedResult): Promise<void> {
@@ -107,7 +108,7 @@ export class PersistenceListener implements StreamListener {
       result.finalMessage,
       result.error,
       result.failure,
-      result.anchorMessageId
+      result.anchorMessageId ?? this.opts.backend.assistantMessageId
     )
     return this.persistAssistant(withErrorPart, 'error', result.runtimeTiming, result)
   }
@@ -118,6 +119,19 @@ export class PersistenceListener implements StreamListener {
 
   private owns(modelId: ExecutionId | undefined): boolean {
     return !modelId || !this.opts.modelId || modelId === this.opts.modelId
+  }
+
+  private prepareFinalMessage(
+    finalMessage: CherryUIMessage | undefined,
+    status: 'success' | 'paused' | 'error'
+  ): CherryUIMessage | undefined {
+    if (!finalMessage) return undefined
+    return (
+      this.opts.prepareMessage?.(finalMessage, status) ?? {
+        ...finalMessage,
+        parts: finalizeInterruptedParts(dropEmptyContentParts(stripTransientStatusParts(finalMessage.parts)), status)
+      }
+    )
   }
 
   private async persistAssistant(
@@ -139,12 +153,28 @@ export class PersistenceListener implements StreamListener {
       return
     }
 
-    const finalMessageForPersistence = finalMessage
-      ? (this.opts.prepareMessage?.(finalMessage, status) ?? {
-          ...finalMessage,
-          parts: finalizeInterruptedParts(dropEmptyContentParts(stripTransientStatusParts(finalMessage.parts)), status)
-        })
-      : finalMessage
+    const finalMessageForPersistence = this.prepareFinalMessage(finalMessage, status)
+    return this.persistPreparedAssistant(finalMessageForPersistence, status, runtimeTiming, result)
+  }
+
+  private async persistPreparedAssistant(
+    finalMessageForPersistence: CherryUIMessage | undefined,
+    status: 'success' | 'paused' | 'error',
+    runtimeTiming: MessageRuntimeTiming | undefined,
+    result: StreamDoneResult | StreamPausedResult | StreamErrorResult
+  ): Promise<void> {
+    const canPersistEmpty =
+      status === 'success'
+        ? this.opts.backend.canPersistEmptySuccessTerminal
+        : this.opts.backend.canPersistEmptyTerminal
+    if (!finalMessageForPersistence && !canPersistEmpty) {
+      logger.warn('Terminal event without finalMessage, skipping persistence', {
+        backend: this.opts.backend.kind,
+        topicId: this.opts.topicId,
+        status
+      })
+      return
+    }
     const contextTokens = finalMessageForPersistence?.metadata?.stats?.contextTokens
     result.finalMessage = finalMessageForPersistence
     const runtimeStats: MessageRuntimeStatsInput = {

@@ -84,7 +84,6 @@ import type { StreamLifecycle } from './lifecycle/StreamLifecycle'
 import { TerminalPersistenceError } from './listeners/PersistenceListener'
 import { isRendererListener, WebContentsListener } from './listeners/WebContentsListener'
 import { MessageRuntimeTimingCollector } from './MessageRuntimeTimingCollector'
-import { emptyAnswerError, isReasoningWithoutAnswer } from './persistence/PersistenceBackend'
 import { materializeAgentMessage, pipeMessageStream } from './pipeMessageStream'
 import { pipeStreamLoop } from './pipeStreamLoop'
 import { projectStreamChunkPayloadForRenderer, projectStreamMessageForRenderer } from './rendererPayload'
@@ -317,18 +316,6 @@ function errorFromStreamChunk(errorText: string): SerializedError {
     streamStage: 'response-stream',
     ...(statusCode !== undefined ? { statusCode } : {})
   }
-}
-
-/**
- * Terminal guard for #19314: reasoning finished but no final answer was
- * streamed. Persisting this as `success` leaves a silent blank bubble with
- * no actionable error. Surface it as a retryable stream error instead so the
- * UI renders the error block and regenerate can retry in place.
- * Shared factory lives in PersistenceBackend (`emptyAnswerError`) so the
- * persistence fallback uses the identical error shape.
- */
-function errorFromEmptyAnswer(hasReasoning: boolean): SerializedError {
-  return emptyAnswerError(hasReasoning)
 }
 
 function findBufferedToolInput(exec: StreamExecution, toolCallId: string): UIMessageChunk | undefined {
@@ -1098,6 +1085,8 @@ export class AiStreamManager extends BaseService {
    */
   streamPrompt(input: {
     streamId: string
+    /** Stable across gateway calls even outside an active agent turn. */
+    conversationId?: string
     uniqueModelId: UniqueModelId
     /** Trusted caller's admitted model snapshot, including its selected wire endpoint. */
     resolvedModel?: AsInProcess<AiStreamRequest>['resolvedModel']
@@ -1134,7 +1123,7 @@ export class AiStreamManager extends BaseService {
     const request: ManagedAiStreamRequest = {
       // A trusted Agent SDK call belongs to its agent session; anything else is its own conversation.
       conversation: {
-        id: input.usageContext ? input.usageContext.agentSessionId : input.streamId,
+        id: input.conversationId ?? input.usageContext?.agentSessionId ?? input.streamId,
         topicId: input.streamId
       },
       trigger: 'submit-message',
@@ -1771,8 +1760,9 @@ export class AiStreamManager extends BaseService {
       // the current stream generation only; a stale callback must not touch it.
       if (this.activeStreams.get(topicId) !== stream) return
 
-      if (chatChaining) this.scheduleNextChatTurn(topicId)
-      else if (topicDone && !chaining) {
+      const effectiveChatChaining = chatChaining && stream.status === 'done'
+      if (effectiveChatChaining) this.scheduleNextChatTurn(topicId)
+      else if (topicDone && !agentChaining) {
         // A sibling errored/aborted (this exec finished clean but the topic didn't): drop the queue,
         // matching onExecutionError/onExecutionPaused. A clean 'done' or an approval-park keeps it.
         if (stream.status === 'error' || stream.status === 'aborted') this.dropPendingSteers(topicId, stream.status)
@@ -2574,6 +2564,9 @@ export class AiStreamManager extends BaseService {
           ? errorFromStreamChunk(result.streamErrorText)
           : fromThrow
       if (fromThrow.reportingHandled === true) serialized.reportingHandled = true
+      if (typeof fromThrow.providerId === 'string' && !serialized.providerId)
+        serialized.providerId = fromThrow.providerId
+      if (typeof fromThrow.modelId === 'string' && !serialized.modelId) serialized.modelId = fromThrow.modelId
       if (!abortShaped) serialized.streamStage = 'response-stream'
       await this.onExecutionError(topicId, modelId, serialized, exec, result.threw.error)
       return
@@ -2602,30 +2595,10 @@ export class AiStreamManager extends BaseService {
       await this.onExecutionError(topicId, modelId, error, exec)
     } else {
       // #19314: a clean stream end with reasoning but no final answer must not
-      // persist as a silent blank `success`. Tool-only turns (agent), file
-      // attachments and completely empty turns (agent control flows) stay on
-      // the `done` path — only reasoning-without-answer fails here.
-      const terminalParts = (result.finalMessage?.parts ?? exec.finalMessage?.parts ?? []) as CherryMessagePart[]
-      if (isReasoningWithoutAnswer(terminalParts)) {
-        const emptyError = errorFromEmptyAnswer(true)
-        logAiFailure(
-          logger,
-          'AI stream error',
-          emptyError,
-          'chat.stream.consume',
-          { source: 'application', kind: 'defect', reason: 'empty_answer_after_reasoning', outcome: 'failed' },
-          {
-            topicId,
-            modelId,
-            attemptId: exec.attemptId,
-            stage: 'response-stream',
-            origin: 'empty-answer-guard',
-            hasReasoning: true
-          }
-        )
-        await this.onExecutionError(topicId, modelId, emptyError, exec)
-        return
-      }
+      // persist as a silent blank `success`. The single empty-turn owner is
+      // `PersistenceListener.onDone` (reasoning-only included, `turn.no_content`
+      // sentinel); `dispatchToListeners` propagates its downgrade as `error`
+      // to later listeners, so no separate manager guard is needed here.
       await this.onExecutionDone(topicId, modelId, exec)
     }
   }
@@ -2646,8 +2619,8 @@ export class AiStreamManager extends BaseService {
       timings: { ...exec.timings },
       runtimeTiming: exec.runtimeTiming.snapshot()
     }
-    await this.dispatchToListeners(stream, exec, result)
-    this.emitUnsuccessfulExecution(stream, exec, result)
+    const effectiveResult = await this.dispatchToListeners(stream, exec, result)
+    this.emitUnsuccessfulExecution(stream, exec, effectiveResult)
   }
 
   private async broadcastExecutionPaused(
@@ -2725,7 +2698,7 @@ export class AiStreamManager extends BaseService {
     exec: StreamExecution,
     result: StreamDoneResult | StreamPausedResult | StreamErrorResult,
     originalError?: unknown
-  ): Promise<void> {
+  ): Promise<StreamDoneResult | StreamPausedResult | StreamErrorResult> {
     const dead: string[] = []
     const listeners = [...stream.listeners]
     const orderedListeners = [
@@ -2734,6 +2707,7 @@ export class AiStreamManager extends BaseService {
       ...listeners.filter(([, listener]) => listener.terminalPhase === 'cleanup')
     ]
     let suppressNotification = false
+    let activeResult: StreamDoneResult | StreamPausedResult | StreamErrorResult = result
 
     for (const [id, listener] of orderedListeners) {
       if (!listener.isAlive()) {
@@ -2750,13 +2724,39 @@ export class AiStreamManager extends BaseService {
       }
       try {
         const dispatch =
-          result.status === 'success'
-            ? listener.onDone(result)
-            : result.status === 'paused'
-              ? listener.onPaused(result)
-              : listener.onError(result, stream.lifecycle === promptStreamLifecycle ? originalError : undefined)
-        exec.finalMessage = result.finalMessage
+          activeResult.status === 'success'
+            ? listener.onDone(activeResult)
+            : activeResult.status === 'paused'
+              ? listener.onPaused(activeResult)
+              : listener.onError(activeResult, stream.lifecycle === promptStreamLifecycle ? originalError : undefined)
+        exec.finalMessage = activeResult.finalMessage
         await dispatch
+        if (tracksPersistence && activeResult.status === 'success' && activeResult.downgradedError) {
+          const { error, failure } = activeResult.downgradedError
+          exec.status = 'error'
+          exec.error = error
+          this.markCompletionFailed(stream.topicId, exec.attemptId)
+          stream.completionFailed = true
+          stream.status = this.computeTopicStatus(stream)
+          const downgradedIsTopicDone = isAgentSessionTopic(stream.topicId)
+            ? activeResult.isTopicDone
+            : !isLiveStatus(stream.status)
+          activeResult = {
+            status: 'error',
+            error,
+            failure,
+            finalMessage: activeResult.finalMessage,
+            persistence: activeResult.persistence,
+            userMessageId: activeResult.userMessageId,
+            modelId: activeResult.modelId,
+            attemptId: activeResult.attemptId,
+            ...(downgradedIsTopicDone ? { topicAttemptWatermark: this.getTopicAttemptWatermark(stream) } : {}),
+            anchorMessageId: activeResult.anchorMessageId,
+            isTopicDone: downgradedIsTopicDone,
+            timings: activeResult.timings,
+            runtimeTiming: activeResult.runtimeTiming
+          }
+        }
       } catch (err) {
         if (listener.terminalPhase === 'persistence' && err instanceof TerminalPersistenceError) {
           this.markCompletionFailed(stream.topicId, exec.attemptId)
@@ -2764,10 +2764,10 @@ export class AiStreamManager extends BaseService {
           suppressNotification = true
           continue
         }
-        logger.warn('Listener threw', { topicId: stream.topicId, listenerId: id, status: result.status, err })
+        logger.warn('Listener threw', { topicId: stream.topicId, listenerId: id, status: activeResult.status, err })
       } finally {
-        exec.finalMessage = result.finalMessage
-        exec.persistence = result.persistence
+        exec.finalMessage = activeResult.finalMessage
+        exec.persistence = activeResult.persistence
         if (tracksPersistence) {
           const remaining = (this.terminalPersistenceCounts.get(stream.topicId) ?? 1) - 1
           if (remaining === 0) this.terminalPersistenceCounts.delete(stream.topicId)
@@ -2800,6 +2800,7 @@ export class AiStreamManager extends BaseService {
       }
     }
     for (const id of dead) stream.listeners.delete(id)
+    return activeResult
   }
 
   /**
