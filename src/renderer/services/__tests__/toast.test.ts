@@ -115,6 +115,30 @@ describe('app-owned localized toasts', () => {
       enUS['error.pi_retired_history_validation_failed_detail'].replace('{{sessionId}}', 'session-abc')
     )
   })
+
+  it('renders a stream-categorized Pi Durable interruption with its localized copy, not the generic stream diagnosis', async () => {
+    await i18n.changeLanguage('es')
+    const key = toast.errorFromException({
+      name: 'PiObservationError',
+      message:
+        'Pi durable runtime observation ended (source-lost). The turn stopped with an unknown outcome; if the original message does not resume automatically, send it again — the session reconnects automatically.',
+      providerErrorCategory: 'stream',
+      isRetryable: true,
+      runtime: 'pi-durable',
+      kind: 'closed',
+      sessionId: 'session-abc',
+      i18nKey: 'pi_durable_observation_interrupted',
+      detailI18nKey: 'pi_observation_interrupted_detail',
+      detailI18nValues: { reason: 'source-lost' }
+    })
+
+    const shown = toast.getToastQueue().toasts.find((item) => item.key === key)!
+    // The classifier buckets this app-owned loss as `stream`; the throwing
+    // code's localized headline/detail must still win over the generic
+    // stream diagnosis and the English fallback message.
+    expect(shown.title).toBe(esES['error.pi_durable_observation_interrupted'])
+    expect(shown.details).toBe(esES['error.pi_observation_interrupted_detail'].replace('{{reason}}', 'source-lost'))
+  })
 })
 
 describe('DSH runtime startup toasts', () => {

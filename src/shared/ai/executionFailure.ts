@@ -63,8 +63,12 @@ export function toExecutionFailure(
       500
     ) ?? 'Execution failed'
   const reasonCode = layer === 'host' ? 'internal' : (reasons[category] ?? 'unknown')
-  const providerId = safeText(error.providerId ?? modelId?.split('::')[0], 128)
-  const model = safeText(modelId ?? error.modelId, 128)
+  const executionProviderId = modelId?.split('::')[0]
+  const errorProviderId = typeof error.providerId === 'string' && error.providerId ? error.providerId : undefined
+  const errorModelId = typeof error.modelId === 'string' && error.modelId ? error.modelId : undefined
+  const providerMatchesExecution = !errorProviderId || !executionProviderId || errorProviderId === executionProviderId
+  const providerId = safeText(errorProviderId ?? executionProviderId, 128)
+  const model = safeText(errorModelId ?? (providerMatchesExecution ? modelId : undefined), 128)
   // Local Pi observation loss (gap/closed) is a runtime transport break, not a
   // provider failure: keep the `stream_interrupted` reason for retry guidance
   // while carrying runtime ownership so remote metadata does not attribute a

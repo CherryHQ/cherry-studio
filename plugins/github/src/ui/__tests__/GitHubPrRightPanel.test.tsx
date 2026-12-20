@@ -20,7 +20,7 @@ const mockPrDetail = vi.fn()
 const mockCheckLog = vi.fn()
 const mockMerge = vi.fn()
 const mockNotify = vi.fn()
-const mockSendAgentPrompt = vi.fn()
+const mockSubmitTurn = vi.fn()
 
 const mockRpcClient = {
   workspace: {
@@ -40,12 +40,22 @@ const mockRpcClient = {
   }
 }
 
-vi.mock('@cherrystudio/plugin-sdk', () => ({
-  PluginErrorCode: { UNAVAILABLE: 'UNAVAILABLE' }
-}))
+vi.mock('@cherrystudio/plugin-sdk', async (importOriginal) => {
+  const actual = await importOriginal<Record<string, unknown>>()
+  return {
+    ...actual,
+    PluginErrorCode: {
+      ...(actual.PluginErrorCode as Record<string, string>),
+      UNAVAILABLE: 'UNAVAILABLE'
+    }
+  }
+})
 
 vi.mock('@cherrystudio/plugin-sdk/ui', () => ({
-  useHostActions: () => ({ notify: mockNotify, openExternalUrl: vi.fn() }),
+  useAgent: () => ({ turns: { submit: (...args: unknown[]) => mockSubmitTurn(...args) } }),
+  useWindow: () => ({ notify: mockNotify, openExternalUrl: vi.fn(async () => {}) }),
+  usePersistCache: <T,>(_key: string, initial: T) => [initial, vi.fn()] as const,
+  usePluginEvent: () => {},
   usePluginRpcClient: () => mockRpcClient,
   usePluginTranslation: () => ({
     t: (key: string, vars?: Record<string, unknown>) => (vars ? `${key}:${JSON.stringify(vars)}` : key)
@@ -56,8 +66,7 @@ vi.mock('@cherrystudio/plugin-sdk/ui/agent', () => ({
   useAgentSessionActions: () => ({
     openRightPanel: vi.fn(),
     openDiffReview: vi.fn(),
-    openFileInEditor: vi.fn(),
-    sendAgentPrompt: (...args: unknown[]) => mockSendAgentPrompt(...args)
+    openFileInEditor: vi.fn()
   })
 }))
 
@@ -132,6 +141,9 @@ vi.mock('@cherrystudio/ui', () => {
 
   return {
     Badge,
+    Tooltip: ({ children }: { children: ReactNode }) => <>{children}</>,
+    Skeleton: () => <div />,
+    Markdown: ({ children }: { children: ReactNode }) => <div>{children}</div>,
     Button,
     Checkbox,
     Dialog,
@@ -236,15 +248,23 @@ function makeDetail(overrides?: Partial<PullRequestDetail>): PullRequestDetail {
 
 describe('GitHubPrRightPanel', () => {
   beforeEach(() => {
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        observe() {}
+        disconnect() {}
+      }
+    )
     mockWorkspaceStatus.mockReset()
     mockPrDetail.mockReset()
     mockCheckLog.mockReset()
     mockMerge.mockReset()
     mockNotify.mockReset()
-    mockSendAgentPrompt.mockReset()
+    mockSubmitTurn.mockReset()
   })
 
   afterEach(() => {
+    vi.unstubAllGlobals()
     cleanup()
   })
 
@@ -466,22 +486,65 @@ describe('GitHubPrRightPanel', () => {
       })
     )
     mockCheckLog.mockResolvedValue({ log: 'failing log', truncated: false, scope: 'run' })
-    mockSendAgentPrompt.mockResolvedValue(false)
+    mockSubmitTurn.mockResolvedValue(false)
 
     render(<GitHubPrRightPanel active panelId="github-pr" scope={{ sessionId: 's1', workspacePath: '/ws' } as never} />)
     await waitFor(() => expect(screen.getByText('pr.reviews.truncated')).toBeTruthy())
     expect(screen.getByText('pr.reviews.comments_truncated')).toBeTruthy()
 
     fireEvent.click(screen.getByRole('button', { name: 'pr.checks.autofix' }))
-    await waitFor(() => expect(mockSendAgentPrompt).toHaveBeenCalled())
-    const sentPrompt = mockSendAgentPrompt.mock.calls[0][0] as string
-    expect(sentPrompt).toContain('Run-wide failed log excerpt')
+    await waitFor(() => expect(mockSubmitTurn).toHaveBeenCalled())
+    expect(mockSubmitTurn).toHaveBeenCalledWith('s1', expect.stringContaining('Run-wide failed log excerpt'))
     expect(mockNotify).toHaveBeenCalledWith({ level: 'warn', title: 'toast.agent_prompt_rejected' })
+
+    mockSubmitTurn.mockRejectedValueOnce(new Error('submit unavailable'))
+    fireEvent.click(screen.getByRole('button', { name: 'pr.checks.autofix' }))
+    await waitFor(() =>
+      expect(mockNotify).toHaveBeenCalledWith({
+        level: 'error',
+        title: 'toast.action_failed',
+        description: 'submit unavailable'
+      })
+    )
 
     // Review thread load error surface
     mockPrDetail.mockResolvedValueOnce(makeDetail({ reviewThreadsError: 'GraphQL timeout', reviewThreads: [] }))
-    fireEvent.click(screen.getByTitle('common.refresh'))
+    fireEvent.click(screen.getByRole('button', { name: 'common.refresh' }))
     await waitFor(() => expect(screen.getByText('pr.reviews.load_error')).toBeTruthy())
     expect(screen.getByText('GraphQL timeout')).toBeTruthy()
+  })
+
+  it('aborts delayed Autofix submission if the panel becomes inactive while checkLog is in flight', async () => {
+    let resolveLog!: (value: { log: string; truncated: boolean; scope: 'run' }) => void
+    mockWorkspaceStatus.mockResolvedValue(makeStatus())
+    mockPrDetail.mockResolvedValue(makeDetail())
+    mockCheckLog.mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          resolveLog = resolve
+        })
+    )
+
+    const { rerender } = render(
+      <GitHubPrRightPanel active panelId="github-pr" scope={{ sessionId: 's1', workspacePath: '/ws' } as never} />
+    )
+    await waitFor(() => expect(screen.getByRole('button', { name: 'pr.checks.autofix' })).toBeTruthy())
+
+    fireEvent.click(screen.getByRole('button', { name: 'pr.checks.autofix' }))
+    await waitFor(() => expect(mockCheckLog).toHaveBeenCalledTimes(1))
+
+    rerender(
+      <GitHubPrRightPanel
+        active={false}
+        panelId="github-pr"
+        scope={{ sessionId: 's1', workspacePath: '/ws' } as never}
+      />
+    )
+    await act(async () => {
+      resolveLog({ log: 'late failure log', truncated: false, scope: 'run' })
+    })
+
+    expect(mockSubmitTurn).not.toHaveBeenCalled()
+    expect(mockNotify).not.toHaveBeenCalled()
   })
 })

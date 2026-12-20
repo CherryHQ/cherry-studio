@@ -147,8 +147,12 @@ function assertManagedCherryAiDefaultModelMutationAllowed(
 }
 
 function assertProvidersAvailable(providerIds: Iterable<string>): void {
-  for (const providerId of new Set(providerIds)) {
-    providerService.assertAvailable(providerId)
+  const uniqueIds = [...new Set(providerIds)]
+  if (uniqueIds.length === 0) return
+  const available = providerService.listAvailableProviderIds(uniqueIds)
+  const missing = uniqueIds.find((providerId) => !available.has(providerId))
+  if (missing !== undefined) {
+    throw DataApiErrorFactory.notFound('Provider', missing)
   }
 }
 
@@ -604,7 +608,8 @@ class ModelService {
   private buildUpdatesTx(
     tx: Pick<DbType, 'select'>,
     existing: UserModelRow,
-    dto: UpdateModelDto
+    dto: UpdateModelDto,
+    providerContexts?: Map<string, ReasoningProviderContext>
   ): Partial<InsertUserModelRow> {
     const updates: Partial<InsertUserModelRow> = {}
     const hasPresetDeltaField = (Object.keys(dto) as (keyof UpdateModelDto)[])
@@ -614,9 +619,9 @@ class ModelService {
     let baseline: Model | null = null
     if (existing.presetModelId && hasPresetDeltaField) {
       try {
-        const context = providerService
-          .getReasoningContextsByProviderIdsTx(tx, [existing.providerId])
-          .get(existing.providerId)
+        const context = providerContexts
+          ? providerContexts.get(existing.providerId)
+          : providerService.getReasoningContextsByProviderIdsTx(tx, [existing.providerId]).get(existing.providerId)
         if (context) baseline = this.getRegistryBaseline(context, existing.modelId)
       } catch (error) {
         logger.warn('Registry baseline lookup failed; preserving model fields as user overrides', {
@@ -1138,34 +1143,49 @@ class ModelService {
     }
 
     const rows = db.transaction((tx) => {
+      const uniqueIds = [...new Set(items.map(({ providerId, modelId }) => createUniqueModelId(providerId, modelId)))]
+      const existingById = new Map<string, UserModelRow>()
+      for (let i = 0; i < uniqueIds.length; i += SQLITE_INARRAY_CHUNK) {
+        const chunk = uniqueIds.slice(i, i + SQLITE_INARRAY_CHUNK)
+        const fetched = tx.select().from(userModelTable).where(inArray(userModelTable.id, chunk)).all()
+        for (const row of fetched) existingById.set(row.id, row)
+      }
+
+      const providerIdsNeedingContext = new Set<string>()
+      for (const { providerId, modelId, patch } of items) {
+        const existing = existingById.get(createUniqueModelId(providerId, modelId))
+        if (
+          existing?.presetModelId &&
+          (Object.keys(patch) as (keyof UpdateModelDto)[]).map(dtoKeyToDbKey).some(isPresetDeltaField)
+        ) {
+          providerIdsNeedingContext.add(providerId)
+        }
+      }
+      const providerContexts =
+        providerIdsNeedingContext.size > 0
+          ? providerService.getReasoningContextsByProviderIdsTx(tx, providerIdsNeedingContext)
+          : new Map<string, ReasoningProviderContext>()
+
       const results: UserModelRow[] = []
 
       for (const { providerId, modelId, patch } of items) {
-        const [existing] = tx
-          .select()
-          .from(userModelTable)
-          .where(and(eq(userModelTable.providerId, providerId), eq(userModelTable.modelId, modelId)))
-          .limit(1)
-          .all()
+        const id = createUniqueModelId(providerId, modelId)
+        const existing = existingById.get(id)
 
-        if (!existing) {
+        if (!existing || existing.providerId !== providerId || existing.modelId !== modelId) {
           throw DataApiErrorFactory.notFound('Model', `${providerId}/${modelId}`)
         }
 
-        const updates = this.buildUpdatesTx(tx, existing, patch)
+        const updates = this.buildUpdatesTx(tx, existing, patch, providerContexts)
 
         if (Object.keys(updates).length === 0) {
           results.push(existing)
           continue
         }
 
-        const [row] = tx
-          .update(userModelTable)
-          .set(updates)
-          .where(and(eq(userModelTable.providerId, providerId), eq(userModelTable.modelId, modelId)))
-          .returning()
-          .all()
+        const [row] = tx.update(userModelTable).set(updates).where(eq(userModelTable.id, existing.id)).returning().all()
 
+        existingById.set(id, row)
         results.push(row)
       }
 

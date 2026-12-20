@@ -31,6 +31,19 @@ vi.mock('@renderer/components/chat/archiveAgentSessionsPopup', () => ({
   archiveAgentSessionsPopup: archiveSessionsPopupMocks
 }))
 
+const boundConversationMocks = vi.hoisted(() => ({
+  boundTasks: new Map<string, { id: string; agentId: string; name: string }[]>(),
+  archivePopup: { show: vi.fn() }
+}))
+
+vi.mock('@renderer/components/ScheduledTask/BoundConversationDelete', () => ({
+  boundConversationArchivePopup: boundConversationMocks.archivePopup
+}))
+vi.mock('@renderer/hooks/agent/useTaskRuns', async (importOriginal) => ({
+  ...(await importOriginal()),
+  useBoundTasks: () => boundConversationMocks.boundTasks
+}))
+
 const conversationOwnerPopupMocks = vi.hoisted(() => ({ show: vi.fn() }))
 const permanentDeletePopupMocks = vi.hoisted(() => ({ show: vi.fn() }))
 const deleteAgentPermanentlyMock = vi.hoisted(() => vi.fn())
@@ -140,6 +153,7 @@ vi.mock('@cherrystudio/ui', async (importOriginal) => {
       return <div {...triggerProps}>{children}</div>
     },
     DropdownMenu: actual.DropdownMenu,
+    DropdownMenuCheckboxItem: actual.DropdownMenuCheckboxItem,
     DropdownMenuContent: actual.DropdownMenuContent,
     DropdownMenuItem: actual.DropdownMenuItem,
     DropdownMenuPortal: actual.DropdownMenuPortal,
@@ -626,6 +640,10 @@ vi.mock('react-i18next', () => ({
     type: '3rdParty'
   },
   useTranslation: stableReferences.once(() => ({
+    i18n: {
+      language: 'en-US',
+      t: (key: string, options?: { defaultValue?: string }) => options?.defaultValue ?? key
+    },
     t: (key: string, options?: Record<string, unknown>) => {
       const labels: Record<string, string> = {
         'agent.session.add.title': 'Add task',
@@ -666,6 +684,7 @@ vi.mock('react-i18next', () => ({
         'agent.session.auto_rename': 'Generate task name',
         'agent.toolPermission.pending': 'Waiting for confirmation',
         'agent.toolPermission.pendingBadge': 'Pending',
+        'agent.session.copy.workspace_path': 'Copy project path',
         'agent.session.edit.title': 'Edit task name',
         'agent.session.file_manager.file_explorer': 'File Explorer',
         'agent.session.file_manager.files': 'Files',
@@ -697,9 +716,16 @@ vi.mock('react-i18next', () => ({
         'agent.session.workdir.delete.error.failed': 'Failed to delete work directory',
         'agent.session.workdir.delete.title': 'Delete work directory',
         'agent.session.workdir.delete.trigger': 'Delete work directory',
-        'agent.session.workdir.rename.error.failed': 'Failed to rename work directory',
-        'agent.session.workdir.rename.title': 'Rename work directory',
-        'agent.session.workdir.rename.trigger': 'Rename work directory',
+        'agent.session.workdir.rename.error.failed': 'Failed to save project settings',
+        'agent.session.workdir.rename.title': 'Project settings',
+        'agent.session.workdir.rename.trigger': 'Project settings',
+        'agent.workspace.create.icon_aria': 'Select project icon',
+        'agent.workspace.create.icon_reset': 'Reset icon',
+        'agent.workspace.create.icon_tab_emoji': 'Emoji',
+        'agent.workspace.create.icon_tab_icons': 'Icons',
+        'agent.workspace.create.name_label': 'Project name',
+        'agent.workspace.create.name_placeholder': 'Enter a project name',
+        'agent.workspace.create.source.local_folder': 'Local folder',
         'agent.unpin.title': 'Unpin Agent',
         'chat.topics.delete.shortcut': 'Hold Ctrl to delete directly',
         'chat.topics.copy.image': 'Copy as Image',
@@ -707,6 +733,8 @@ vi.mock('react-i18next', () => ({
         'chat.topics.copy.plain_text': 'Copy as Plain Text',
         'chat.topics.copy.title': 'Copy',
         'common.cancel': 'Cancel',
+        'common.copied': 'Copied',
+        'common.copy_failed': 'Copy failed',
         'common.delete': 'Delete',
         'common.archive': 'Archive',
         'common.delete_permanently': 'Delete Permanently',
@@ -935,6 +963,8 @@ describe('Sessions', () => {
   beforeAll(installDndDomStubs)
 
   beforeEach(() => {
+    boundConversationMocks.boundTasks.clear()
+    boundConversationMocks.archivePopup.show.mockReset().mockResolvedValue(null)
     dataApiMocks.agentRows = undefined
     preferenceMocks.values.clear()
     cacheMocks.values.clear()
@@ -2091,6 +2121,57 @@ describe('Sessions', () => {
         expect.objectContaining({ id: 'session-c' })
       )
     )
+  })
+
+  describe('a conversation a scheduled task reports to', () => {
+    beforeEach(() => {
+      boundConversationMocks.boundTasks.set('session-a', [
+        { id: 'task-daily', agentId: 'agent-1', name: 'Daily digest' }
+      ])
+    })
+
+    it('archives nothing when the user cancels the choice', async () => {
+      render(<SessionsForTest />)
+      deleteSessionRow(screen.getByText('Alpha session').closest('[role="option"]') as HTMLElement)
+
+      await vi.waitFor(() =>
+        expect(boundConversationMocks.archivePopup.show).toHaveBeenCalledWith({
+          conversationName: 'Alpha session',
+          taskNames: ['Daily digest']
+        })
+      )
+      expect(sessionDataMocks.deleteSession).not.toHaveBeenCalled()
+    })
+
+    it.each([
+      { deleteTask: false, taskDeletes: 0 },
+      { deleteTask: true, taskDeletes: 1 }
+    ])('archives it and deletes its task only when chosen ($deleteTask)', async ({ deleteTask, taskDeletes }) => {
+      boundConversationMocks.archivePopup.show.mockResolvedValue({ deleteTask })
+      render(<SessionsForTest />)
+      deleteSessionRow(screen.getByText('Alpha session').closest('[role="option"]') as HTMLElement)
+
+      await vi.waitFor(() => expect(sessionDataMocks.deleteSession).toHaveBeenCalledWith('session-a'))
+      await vi.waitFor(() =>
+        expect(dataApiMocks.ipcRequest.mock.calls.filter(([route]) => route === 'ai.agent.task.delete')).toHaveLength(
+          taskDeletes
+        )
+      )
+      if (deleteTask) {
+        expect(dataApiMocks.ipcRequest).toHaveBeenCalledWith('ai.agent.task.delete', {
+          agentId: 'agent-1',
+          taskId: 'task-daily'
+        })
+      }
+    })
+
+    it('archives other conversations without asking', async () => {
+      render(<SessionsForTest />)
+      deleteSessionRow(screen.getByText('Beta session').closest('[role="option"]') as HTMLElement)
+
+      await vi.waitFor(() => expect(sessionDataMocks.deleteSession).toHaveBeenCalledWith('session-b'))
+      expect(boundConversationMocks.archivePopup.show).not.toHaveBeenCalled()
+    })
   })
 
   it('names the archived session as displayed while its rename is still saving', async () => {
@@ -3399,6 +3480,48 @@ describe('Sessions', () => {
     expect(recycleBinFeedbackMocks.showRecycleBinUndo).not.toHaveBeenCalled()
   })
 
+  // Catches a conversation several tasks bind deleting only one of them when the user asks for all.
+  it('offers to delete the tasks bound to a conversation, and deletes them all after the conversation', async () => {
+    boundConversationMocks.boundTasks.set('session-b', [
+      { id: 'task-daily', agentId: 'agent-1', name: 'Daily digest' },
+      { id: 'task-weekly', agentId: 'agent-1', name: 'Weekly review' }
+    ])
+    permanentDeletePopupMocks.show.mockImplementation(
+      async (params: { action: (deleteBoundTask: boolean) => Promise<void> }) => {
+        await params.action(true)
+        return true
+      }
+    )
+    render(<SessionsForTest activeSessionId="session-b" />)
+
+    await openPermanentDelete('Beta session')
+
+    expect(permanentDeletePopupMocks.show).toHaveBeenCalledWith(
+      expect.objectContaining({
+        kind: 'conversation',
+        name: 'Beta session',
+        boundTaskNames: ['Daily digest', 'Weekly review']
+      })
+    )
+    await vi.waitFor(() =>
+      expect(
+        dataApiMocks.ipcRequest.mock.calls.filter(([route]) => route === 'ai.agent.task.delete').map(([, body]) => body)
+      ).toEqual([
+        { agentId: 'agent-1', taskId: 'task-daily' },
+        { agentId: 'agent-1', taskId: 'task-weekly' }
+      ])
+    )
+    expect(sessionDataMocks.deleteSessionWithOutcome).toHaveBeenCalledWith('session-b', {
+      permanent: true,
+      showFeedback: false
+    })
+    expect(sessionDataMocks.deleteSessionWithOutcome.mock.invocationCallOrder[0]).toBeLessThan(
+      dataApiMocks.ipcRequest.mock.invocationCallOrder[
+        dataApiMocks.ipcRequest.mock.calls.findIndex(([route]) => route === 'ai.agent.task.delete')
+      ]
+    )
+  })
+
   it('keeps the confirmation open when permanent delete fails and succeeds on retry', async () => {
     const setActiveSessionId = vi.fn()
     sessionDataMocks.deleteSessionWithOutcome
@@ -4050,7 +4173,8 @@ describe('Sessions', () => {
     await userEvent.setup().click(screen.getByRole('button', { name: 'List options' }))
   })
 
-  it('renames a workspace group through the workspace update endpoint', async () => {
+  it('updates a workspace group name and icon through the project settings dialog', async () => {
+    const user = userEvent.setup()
     dataApiMocks.workspaces = [
       makeWorkspace('/Users/jd/project-a', { id: 'ws-a', name: 'Project A Workspace', orderKey: 'a' })
     ]
@@ -4058,12 +4182,13 @@ describe('Sessions', () => {
 
     const workdirGroup = screen.getByRole('button', { name: 'Project A Workspace' }).closest('div')
     expect(workdirGroup).not.toBeNull()
-    await userEvent.setup().click(within(workdirGroup as HTMLElement).getByRole('button', { name: 'More' }))
-    fireEvent.click(await screen.findByRole('menuitem', { name: 'Rename work directory' }))
+    await user.click(within(workdirGroup as HTMLElement).getByRole('button', { name: 'More' }))
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Project settings' }))
 
     const dialog = await screen.findByRole('dialog')
-    expect(dialog).toHaveTextContent('Rename work directory')
-    const input = within(dialog).getByLabelText('Name')
+    expect(dialog).toHaveTextContent('Project settings')
+    expect(dialog).toHaveTextContent('/Users/jd/project-a')
+    const input = within(dialog).getByLabelText('Project name')
     expect(input).toHaveValue('Project A Workspace')
 
     fireEvent.change(input, { target: { value: 'Renamed Workspace' } })
@@ -4077,6 +4202,28 @@ describe('Sessions', () => {
     )
 
     expect(toast.success).toHaveBeenCalledWith('Saved')
+    await vi.waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+
+    dataApiMocks.updateWorkspace.mockClear()
+
+    const refreshedWorkdirGroup = screen
+      .getByRole('button', { name: 'Project A Workspace', expanded: true })
+      .closest('[data-ui="chat.group-header"]')
+    expect(refreshedWorkdirGroup).not.toBeNull()
+    await user.click(within(refreshedWorkdirGroup as HTMLElement).getByRole('button', { name: 'More' }))
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Project settings' }))
+
+    const iconDialog = await screen.findByRole('dialog')
+    await user.click(within(iconDialog).getByRole('button', { name: 'Select project icon' }))
+    await user.click(await screen.findByRole('radio', { name: 'rocket' }))
+    await user.click(within(iconDialog).getByRole('button', { name: 'Save' }))
+
+    await vi.waitFor(() =>
+      expect(dataApiMocks.updateWorkspace).toHaveBeenCalledWith({
+        body: { icon: 'lucide:rocket' },
+        params: { workspaceId: 'ws-a' }
+      })
+    )
   })
 
   it('deletes a workspace group through the workspace delete endpoint', async () => {
@@ -5565,5 +5712,163 @@ describe('Sessions', () => {
       await vi.waitFor(() => expect(toast.warning).toHaveBeenCalledWith('Group "Sprint Group" created, assign failed'))
       expect(toast.success).not.toHaveBeenCalledWith('Saved')
     })
+  })
+
+  it('shows per-row agent logos only in workdir display mode', () => {
+    agentDataMocks.useAgents.mockReturnValue({
+      agents: [
+        {
+          id: 'agent-a',
+          name: 'Antigravity',
+          model: null,
+          localRuntime: { presetId: 'antigravity-acp', cliId: 'antigravity-cli', transport: 'acp' }
+        },
+        {
+          id: 'agent-b',
+          name: 'Helper',
+          model: null,
+          configuration: { avatar: '🦊' }
+        }
+      ],
+      isLoading: false,
+      error: undefined
+    })
+    setupSessions({
+      sessions: [
+        createSession({
+          id: 'session-workdir',
+          name: 'Workspace session',
+          agentId: 'agent-a',
+          workspaceId: 'ws-a',
+          workspace: makeWorkspace('/Users/jd/project-a', { id: 'ws-a', name: 'Project A Workspace', orderKey: 'a' }),
+          orderKey: 'a'
+        }),
+        createSession({
+          id: 'session-task',
+          name: 'System task session',
+          agentId: 'agent-b',
+          workspaceId: 'ws-sys',
+          workspace: makeWorkspace('/internal/system', { id: 'ws-sys', type: 'system' }),
+          orderKey: 'b'
+        })
+      ]
+    })
+
+    preferenceMocks.values.set('agent.session.display_mode', 'workdir')
+    const workdirView = render(<SessionsForTest />)
+
+    const workdirRow = screen.getByText('Workspace session').closest('[role="option"]') as HTMLElement
+    const taskRow = screen.getByText('System task session').closest('[role="option"]') as HTMLElement
+    expect(
+      within(workdirRow).getByTestId('agent-session-agent-icon').querySelector('[data-slot="cli-icon"]')
+    ).toBeInTheDocument()
+    expect(within(taskRow).getByTestId('agent-session-agent-icon')).toHaveTextContent('🦊')
+    workdirView.unmount()
+
+    preferenceMocks.values.set('agent.session.display_mode', 'agent')
+    const agentView = render(<SessionsForTest />)
+    expect(screen.queryByTestId('agent-session-agent-icon')).not.toBeInTheDocument()
+    agentView.unmount()
+
+    preferenceMocks.values.set('agent.session.display_mode', 'time')
+    render(<SessionsForTest />)
+    expect(screen.getAllByTestId('agent-session-agent-icon')).toHaveLength(2)
+  })
+
+  it('renders enabled Show metadata fields and suppresses the active grouping dimension', () => {
+    agentDataMocks.useAgents.mockReturnValue({
+      agents: [{ id: 'agent-a', name: 'Alpha agent', model: 'provider-a::model-a', modelName: 'Model A' }],
+      isLoading: false,
+      error: undefined
+    })
+    setupSessions({
+      sessions: [
+        createSession({
+          id: 'session-meta',
+          name: 'Meta session',
+          agentId: 'agent-a',
+          workspaceId: 'ws-a',
+          workspace: makeWorkspace('/work/alpha', { id: 'ws-a', name: 'Alpha Repo', type: 'user' }),
+          orderKey: 'a'
+        })
+      ]
+    })
+    preferenceMocks.values.set('agent.session.show', {
+      agentAvatar: true,
+      time: true,
+      project: true,
+      model: true,
+      slots: {}
+    })
+
+    preferenceMocks.values.set('agent.session.display_mode', 'time')
+    const timeView = render(<SessionsForTest />)
+    expect(screen.getByTestId('agent-session-agent-icon')).toBeInTheDocument()
+    expect(screen.getByTestId('agent-session-meta-project')).toHaveTextContent('Alpha Repo')
+    expect(screen.queryByTestId('agent-session-meta-time')).not.toBeInTheDocument()
+    expect(screen.getByTestId('agent-session-meta-model')).toHaveTextContent('Model A')
+    timeView.unmount()
+
+    preferenceMocks.values.set('agent.session.display_mode', 'workdir')
+    const workdirView = render(<SessionsForTest />)
+    expect(screen.getByTestId('agent-session-agent-icon')).toBeInTheDocument()
+    expect(screen.queryByTestId('agent-session-meta-project')).not.toBeInTheDocument()
+    expect(screen.getByTestId('agent-session-meta-time')).toBeInTheDocument()
+    expect(screen.getByTestId('agent-session-meta-model')).toHaveTextContent('Model A')
+    workdirView.unmount()
+
+    preferenceMocks.values.set('agent.session.display_mode', 'agent')
+    render(<SessionsForTest />)
+    expect(screen.queryByTestId('agent-session-agent-icon')).not.toBeInTheDocument()
+    expect(screen.getByTestId('agent-session-meta-project')).toHaveTextContent('Alpha Repo')
+    expect(screen.getByTestId('agent-session-meta-time')).toBeInTheDocument()
+    expect(screen.getByTestId('agent-session-meta-model')).toHaveTextContent('Model A')
+  })
+
+  it('gates the /models catalog fetch on agent.session.show.model without filtering enabled models', () => {
+    agentDataMocks.useAgents.mockReturnValue({
+      agents: [{ id: 'agent-a', name: 'Alpha agent', model: 'provider-a::model-a', modelName: 'Model A' }],
+      isLoading: false,
+      error: undefined
+    })
+    setupSessions({
+      sessions: [
+        createSession({
+          id: 'session-model-gate',
+          name: 'Model gate session',
+          agentId: 'agent-a',
+          workspaceId: 'ws-a',
+          workspace: makeWorkspace('/work/alpha', { id: 'ws-a', name: 'Alpha Repo', type: 'user' }),
+          orderKey: 'a'
+        })
+      ]
+    })
+
+    preferenceMocks.values.set('agent.session.show', {
+      agentAvatar: true,
+      time: false,
+      project: false,
+      model: false,
+      slots: {}
+    })
+    dataApiMocks.useQuery.mockClear()
+    const offView = render(<SessionsForTest />)
+    const offModelCalls = dataApiMocks.useQuery.mock.calls.filter(([path]) => path === '/models')
+    expect(offModelCalls.length).toBeGreaterThan(0)
+    expect(offModelCalls.every(([, options]) => options?.enabled === false && options?.query === undefined)).toBe(true)
+    offView.unmount()
+
+    preferenceMocks.values.set('agent.session.show', {
+      agentAvatar: true,
+      time: false,
+      project: false,
+      model: true,
+      slots: {}
+    })
+    dataApiMocks.useQuery.mockClear()
+    render(<SessionsForTest />)
+    const onModelCalls = dataApiMocks.useQuery.mock.calls.filter(([path]) => path === '/models')
+    expect(onModelCalls.length).toBeGreaterThan(0)
+    expect(onModelCalls.every(([, options]) => options?.enabled === true && options?.query === undefined)).toBe(true)
   })
 })

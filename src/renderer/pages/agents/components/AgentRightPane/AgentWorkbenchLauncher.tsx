@@ -24,6 +24,21 @@ import { getWorkbenchLauncherQuickKey, getWorkbenchToolCommandId } from './agent
 import { useWorkbenchShortcutLabel } from './AgentWorkbenchShortcuts'
 import type { WorkbenchDockGroup } from './agentWorkbenchTabLayout'
 
+function hasVisibleBlockingOverlay(): boolean {
+  const overlays = document.querySelectorAll('[role="dialog"], [role="alertdialog"], [role="menu"]')
+  return Array.from(overlays).some((overlay) => {
+    if (overlay.getAttribute('data-state') === 'closed' || overlay.hasAttribute('data-onboarding-guide')) return false
+    for (let node: Element | null = overlay; node; node = node.parentElement) {
+      if (node.matches('[hidden], [inert], [aria-hidden="true"]') || (node instanceof HTMLElement && node.inert)) {
+        return false
+      }
+      const style = getComputedStyle(node)
+      if (style.display === 'none' || style.visibility === 'hidden') return false
+    }
+    return true
+  })
+}
+
 function isLauncherTargetBlocked(target: EventTarget | null): boolean {
   if (!(target instanceof Element)) return false
   if (target.closest('[role="menu"], [role="dialog"], [role="alertdialog"], [data-terminal-surface="true"]')) {
@@ -174,10 +189,10 @@ export function AgentWorkbenchLauncher({
 
   useEffect(() => {
     if (!active || focusSeq === 0 || focusSeq === lastHandledFocusSeqRef.current) return
-    lastHandledFocusSeqRef.current = focusSeq
-    if (document.querySelector('[role="dialog"], [role="alertdialog"], [role="menu"]')) return
     const node = launcherRef.current
-    if (!node || node.contains(document.activeElement)) return
+    if (!node) return
+    lastHandledFocusSeqRef.current = focusSeq
+    if (hasVisibleBlockingOverlay() || node.contains(document.activeElement)) return
     node.focus({ preventScroll: true })
   }, [active, focusSeq])
 

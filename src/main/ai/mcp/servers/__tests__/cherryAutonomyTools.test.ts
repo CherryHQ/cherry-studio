@@ -80,7 +80,9 @@ vi.mock('@data/services/AgentSessionService', () => ({
     getById: mockGetSession,
     getLatestActive: mockGetLatestActive,
     listAddressableByCursor: mockListSessions,
-    searchWithMetadataEvidence: mockSearchSessions
+    searchWithMetadataEvidence: mockSearchSessions,
+    // No calling conversation is bindable here; binding is covered by cherryCron.integration.test.ts.
+    getTaskBindingFactsTx: () => null
   }
 }))
 
@@ -305,7 +307,10 @@ describe('cherry-tools autonomy tools', () => {
       expect(result.isError).toBe(true)
       expect(JSON.parse(result.content[0].text)).toMatchObject({
         ok: false,
-        error: { code: 'SESSION_TOOL_FORBIDDEN' }
+        error: {
+          code: 'SESSION_TOOL_FORBIDDEN',
+          message: expect.stringContaining('reply policy "completion"')
+        }
       })
       expect(mockSearchSessionMessages).not.toHaveBeenCalled()
       expect(mockAcceptSessionDelivery).not.toHaveBeenCalled()
@@ -889,7 +894,8 @@ describe('cherry-tools autonomy tools', () => {
         trigger: { kind: 'cron', expr: '0 9 * * 1-5' },
         workspace: WORKSPACE_SOURCE,
         timeoutMinutes: undefined,
-        channelIds: undefined
+        channelIds: undefined,
+        reuseSession: true
       })
     })
 
@@ -911,7 +917,8 @@ describe('cherry-tools autonomy tools', () => {
         trigger: { kind: 'interval', ms: 30 * 60_000 },
         workspace: WORKSPACE_SOURCE,
         timeoutMinutes: undefined,
-        channelIds: undefined
+        channelIds: undefined,
+        reuseSession: true
       })
     })
 
@@ -1105,7 +1112,7 @@ describe('cherry-tools autonomy tools', () => {
       ]) {
         const result = await callTool(server, args)
         expect(result.isError).toBe(true)
-        expect(result.content[0].text).toContain('cannot create, update, or remove scheduled tasks')
+        expect(result.content[0].text).toContain('cannot create, update, pause, resume, or remove scheduled tasks')
       }
       expect(mockCreateTask).not.toHaveBeenCalled()
       expect(mockUpdateTask).not.toHaveBeenCalled()
@@ -1613,7 +1620,7 @@ describe('cherry-tools autonomy tools', () => {
       name: 'Test Agent',
       model: 'claude-sonnet-4-20250514',
       configuration: {
-        heartbeat_enabled: true
+        avatar: '🤖'
       }
     }
 
@@ -1645,8 +1652,6 @@ describe('cherry-tools autonomy tools', () => {
         expect(parsed.model).toBe('claude-sonnet-4-20250514')
         expect(parsed.channels).toHaveLength(1)
         expect(parsed.channels[0].type).toBe('telegram')
-
-        expect(parsed.heartbeat_enabled).toBe(true)
       })
 
       it('should return empty channels when none configured', async () => {

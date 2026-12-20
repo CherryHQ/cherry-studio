@@ -3,7 +3,6 @@ import { randomUUID } from 'node:crypto'
 import type { Usage } from '@earendil-works/pi-ai'
 import type { EntryId } from '@earendil-works/pi-durable'
 
-import { projectGoalStatus, type BehaviorEvent } from '@cherrystudio/agent-behavior'
 import {
   hasProductInputId,
   isPartBatch,
@@ -14,6 +13,7 @@ import {
   type Subagent
 } from '@cherrystudio/agent-runtime'
 import type {
+  BehaviorEvent,
   DurableFollowup,
   DurableObservation,
   PiDurableRuntime,
@@ -60,6 +60,7 @@ import type {
   AgentRuntimeInput
 } from '../types'
 import { type UnavailableNativeContext, unavailableNativeContext } from '../types'
+import { childTaskStatus } from './childTaskStatus'
 import type { DurableBackend, DurableRoot } from './DurableBackend'
 import { reserveClearedDurableContextTx, type prepareDurableBranch } from './durableContext'
 import { saveDurableRequest } from './durableRequest'
@@ -316,7 +317,6 @@ export class PiDurableRuntimeConnection implements AgentRuntimeConnection {
       this.active ||
       this.compacting ||
       this.editingFollowups.size > 0 ||
-      toolApprovalRegistry.hasSession(this.input.sessionId) ||
       this.hasActiveChildren() ||
       this.hasActiveBackgroundWork()
 
@@ -351,7 +351,7 @@ export class PiDurableRuntimeConnection implements AgentRuntimeConnection {
         }
       }
 
-      if (projectGoalStatus(await handle.durable.facts())) {
+      if (await handle.durable.hasGoal()) {
         const goalRequestId = randomUUID()
         this.slashCommands.add(goalRequestId)
         try {
@@ -1190,19 +1190,10 @@ export class PiDurableRuntimeConnection implements AgentRuntimeConnection {
                     event.type === 'input.changed'
                   ) {
                     if (this.closing) return
-                    const facts = await access.durable.facts()
-                    this.childTasks.publish(
-                      id,
-                      facts.live.idle
-                        ? facts.live.runEnd?.outcome === 'completed'
-                          ? 'completed'
-                          : facts.live.runEnd?.outcome === 'aborted'
-                            ? 'stopped'
-                            : 'error'
-                        : 'in_progress'
-                    )
+                    const state = await access.durable.runState()
+                    this.childTasks.publish(id, state === 'running' ? 'in_progress' : childTaskStatus(state))
                     if (resource) {
-                      resource.finished = facts.live.idle && facts.live.runEnd !== undefined
+                      resource.finished = state !== 'running' && state !== 'idle'
                       this.releaseFinishedChild(key)
                     }
                   }
@@ -1333,24 +1324,35 @@ export class PiDurableRuntimeConnection implements AgentRuntimeConnection {
 
   reconcile(input: Parameters<AgentRuntimeConnection['reconcile']>[0]): Promise<AgentRuntimeReconcileResult> {
     const work = this.reconcileChain.then(async (): Promise<AgentRuntimeReconcileResult> => {
-      // Unavailable/closing connections have no desktop left to reconcile.
-      // A retained observation failure must still reconcile live policy first
-      // so disabled-tool/permission changes reach the backend before the
-      // rebuild: background children can otherwise keep running with stale
-      // policy. The existing failure check below still forces the rebuild.
-      if (!this.desktop || !this.handle || this.closing) return 'rebuild'
+      // Capture the live desktop/handle: teardown may clear the fields while
+      // this work is queued, and `finishClose` drains this chain before
+      // releasing them, so captured references stay valid for the policy
+      // update below (a released handle reports `permissionModeChanged` as a
+      // rejected result rather than throwing).
+      const desktop = this.desktop
+      const handle = this.handle
+      const runtime = this.runtime
+      // Only a connection whose resources are already gone has nothing left
+      // to reconcile. A retained failure — and a connection already tearing
+      // down after an observation loss — must still reconcile live policy
+      // first so disabled-tool/permission changes reach the backend before
+      // the rebuild: when another connection keeps the same Durable store
+      // open, background children can otherwise keep running with stale
+      // policy. The failure/closing checks below still force the rebuild.
+      if (!desktop || !handle) return 'rebuild'
       try {
         const nextInput = { ...this.input, ...input, permissionModeOverride: input.permissionModeOverride }
-        const next = await this.desktop.reconcile(nextInput, this.active)
+        const next = await desktop.reconcile(nextInput, this.active)
         if (next.permissionChanged) {
-          await this.handle.durable.permissionModeChanged()
+          await handle.durable.permissionModeChanged()
           await toolApprovalRegistry.reevaluate(this.input.sessionId, this.context?.id)
         }
         if (
           this.failure ||
-          next.signature !== this.desktop.snapshot.signature ||
-          input.reasoningEffort !== this.input.reasoningEffort ||
-          input.serviceTier !== this.input.serviceTier ||
+          this.closing ||
+          next.signature !== desktop.snapshot.signature ||
+          (input.reasoningEffort ?? 'default') !== (this.input.reasoningEffort ?? 'default') ||
+          (input.serviceTier ?? 'standard') !== (this.input.serviceTier ?? 'standard') ||
           Boolean(input.fastMode) !== Boolean(this.input.fastMode)
         )
           return 'rebuild'
@@ -1358,7 +1360,7 @@ export class PiDurableRuntimeConnection implements AgentRuntimeConnection {
           nextInput.permissionModeOverride !== this.input.permissionModeOverride ||
           nextInput.headless !== this.input.headless
         ) {
-          await saveDurableRequest(this.runtime!, this.handle.thread.id, nextInput)
+          await saveDurableRequest(runtime!, handle.thread.id, nextInput)
           this.input.permissionModeOverride = nextInput.permissionModeOverride
           this.input.headless = nextInput.headless
         }
@@ -1415,12 +1417,30 @@ export class PiDurableRuntimeConnection implements AgentRuntimeConnection {
     }))
   }
 
+  private async drainReconciles(): Promise<void> {
+    let chain = this.reconcileChain
+    await chain
+    while (chain !== this.reconcileChain) {
+      chain = this.reconcileChain
+      await chain
+    }
+  }
+
   private async finishClose() {
     if (!this.access) {
       this.events.close()
       return
     }
+    // Let policy reconciles already queued (or queued while teardown drains)
+    // land on the desktop before release clears the handle/desktop: in a
+    // shared Durable store, surviving background work reads that approval
+    // closure, so a disabled-tool/permission edit arriving during teardown
+    // must reach it instead of being dropped by the rebuild that follows.
+    await this.drainReconciles()
     await this.access.release(async () => {
+      // A reconcile queued while the release waited on the store queue must
+      // also land before approvals are aborted and the handle is released.
+      await this.drainReconciles()
       toolApprovalRegistry.abort(this.input.sessionId, 'durable-access-closed', this.access!.root.context.id)
       await this.observation?.drain()
       for (const [key, entry] of this.children) {

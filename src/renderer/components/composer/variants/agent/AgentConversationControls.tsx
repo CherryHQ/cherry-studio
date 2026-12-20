@@ -1,19 +1,16 @@
-import { Bot, ChevronDown, CircleSlash, Folder, Sparkles, TriangleAlert, X } from 'lucide-react'
+import { Bot, ChevronDown, CircleSlash, Sparkles, TriangleAlert, X } from 'lucide-react'
 import React, { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Button, NormalTooltip, Tooltip } from '@cherrystudio/ui'
 import ModelAvatar from '@renderer/components/Avatar/ModelAvatar'
 import { CherryCloudModelSelector as ModelSelector } from '@renderer/components/cherryCloud/CherryCloudModelSelector'
-import {
-  type ModelSelectorAlign,
-  type ModelSelectorFilter,
-  type ModelSelectorReasoningConfig
-} from '@renderer/components/ModelSelector'
+import { type ModelSelectorAlign, type ModelSelectorFilter } from '@renderer/components/ModelSelector'
 import { ModelSpeedControl, type ModelSpeedControlProps } from '@renderer/components/ModelSpeedControl'
 import { OpenTargetButton } from '@renderer/components/OpenTarget'
 import { type ResourceEditDialogTarget } from '@renderer/components/resourceCatalog/dialogs/edit'
 import { AgentSelector } from '@renderer/components/resourceCatalog/selectors'
+import { WorkspaceIcon } from '@renderer/components/resourceCatalog/WorkspaceIcon'
 import { WorkspaceSelector } from '@renderer/components/resourceCatalog/WorkspaceSelector'
 import { useProviderDisplayName } from '@renderer/hooks/useProvider'
 import { getProviderDisplayNameById } from '@renderer/utils/naming'
@@ -41,7 +38,7 @@ const ResourceEditDialogHost = React.lazy(() =>
 )
 
 export type AgentConversationWorkspace = Pick<AgentWorkspaceEntity, 'type'> &
-  Partial<Pick<AgentWorkspaceEntity, 'id' | 'name' | 'path'>>
+  Partial<Pick<AgentWorkspaceEntity, 'id' | 'name' | 'path' | 'icon'>>
 
 const COMPOSER_COMPACT_MODEL_BUTTON_CLASS =
   'h-7 shrink-0 gap-1.5 rounded-md px-1.5 text-xs text-muted-foreground hover:text-foreground focus-visible:text-foreground'
@@ -182,7 +179,6 @@ function ModelControl({
   iconOnly = false,
   onModelSelect,
   modelFilter,
-  reasoning,
   speedControl
 }: Pick<
   AgentConversationControlsProps,
@@ -190,7 +186,6 @@ function ModelControl({
 > & {
   align?: ModelSelectorAlign
   compact?: boolean
-  reasoning?: ModelSelectorReasoningConfig
   speedControl?: Omit<ModelSpeedControlProps, 'side'>
 }) {
   const baseTriggerClassName = compact
@@ -256,7 +251,6 @@ function ModelControl({
         value={model}
         onSelect={onModelSelect}
         filter={modelFilter}
-        reasoning={reasoning}
         shortcut={canChangeModel ? 'chat.model.select' : undefined}
         side={side}
         align={align}
@@ -285,7 +279,6 @@ export interface AgentModelControlProps extends Pick<
 > {
   align?: ModelSelectorAlign
   compact?: boolean
-  reasoning?: ModelSelectorReasoningConfig
   speedControl?: Omit<ModelSpeedControlProps, 'side'>
   thoughtControl?: LocalAgentThoughtControlConfig
 }
@@ -303,7 +296,6 @@ export function AgentModelControl({
   iconOnly = false,
   onModelSelect,
   modelFilter,
-  reasoning,
   speedControl,
   thoughtControl
 }: AgentModelControlProps) {
@@ -338,7 +330,6 @@ export function AgentModelControl({
       iconOnly={iconOnly}
       onModelSelect={onModelSelect}
       modelFilter={modelFilter}
-      reasoning={reasoning}
       speedControl={speedControl}
     />
   )
@@ -367,17 +358,23 @@ export function WorkspaceControl({
 > & { compact?: boolean }) {
   const { t } = useTranslation()
   const [menuOpen, setMenuOpen] = useState(false)
+  const hasWarning = Boolean(workspaceWarning)
+  const isSystemWorkspace = workspace?.type === 'system'
+  const hasActiveUserWorkspace = Boolean(workspace && !isSystemWorkspace)
   const baseTriggerClassName = compact
-    ? 'h-6.5 shrink-0 gap-1.5 rounded-md px-1.5 text-xs font-medium text-foreground shadow-none hover:bg-background/70 active:bg-background/80'
+    ? cn(
+        'h-6.5 shrink-0 gap-1.5 rounded-md px-1.5 text-xs font-normal shadow-none hover:bg-background/70 active:bg-background/80',
+        hasActiveUserWorkspace
+          ? 'text-foreground [&_.lucide:not(.lucide-custom)]:text-muted-foreground hover:[&_.lucide:not(.lucide-custom)]:text-foreground focus-visible:[&_.lucide:not(.lucide-custom)]:text-foreground'
+          : 'text-muted-foreground hover:text-foreground focus-visible:text-foreground'
+      )
     : side === 'bottom'
       ? COMPOSER_BELOW_SELECTOR_BUTTON_CLASS
       : COMPOSER_SELECTOR_BUTTON_CLASS
-  const iconSize = compact ? 14 : 20
+  const iconSize = compact ? 14 : 16
   const chevronSize = compact ? 12 : 14
-  const iconWrapClass = compact ? 'size-4' : 'size-5'
+  const iconWrapClass = 'size-4'
   const labelMaxWidthClass = compact ? 'max-w-48' : 'max-w-40'
-  const hasWarning = Boolean(workspaceWarning)
-  const isSystemWorkspace = workspace?.type === 'system'
   const selectorValue = isSystemWorkspace ? null : workspaceId
   const workspaceLabel = isSystemWorkspace
     ? t('agent.session.workspace_selector.no_project')
@@ -387,10 +384,10 @@ export function WorkspaceControl({
     const openButtonContent = (
       <>
         {hasWarning ? (
-          <TriangleAlert size={iconSize} aria-hidden />
+          <TriangleAlert size={iconSize} style={{ width: iconSize, height: iconSize }} aria-hidden />
         ) : (
           <span className={cn('relative flex shrink-0 items-center justify-center', iconWrapClass)}>
-            <Folder size={iconSize} aria-hidden className="shrink-0 text-muted-foreground" />
+            <WorkspaceIcon icon={workspace.icon} size={iconSize} className="text-muted-foreground" />
           </span>
         )}
         <span className={cn('truncate', labelMaxWidthClass, iconOnly && COMPOSER_ICON_ONLY_LABEL_CLASS)}>
@@ -407,12 +404,14 @@ export function WorkspaceControl({
           baseTriggerClassName,
           'relative',
           iconOnly && COMPOSER_ICON_ONLY_SELECTOR_BUTTON_CLASS,
-          hasWarning && 'text-warning hover:text-warning'
+          hasWarning &&
+            'text-warning hover:text-warning [&_.lucide:not(.lucide-custom)]:text-warning hover:[&_.lucide:not(.lucide-custom)]:text-warning'
         )}
         menuClassName={cn(
           baseTriggerClassName,
           'px-0 text-muted-foreground',
-          hasWarning && 'text-warning hover:text-warning'
+          hasWarning &&
+            'text-warning hover:text-warning [&_.lucide:not(.lucide-custom)]:text-warning hover:[&_.lucide:not(.lucide-custom)]:text-warning'
         )}
         tooltip={workspaceWarning}
       />
@@ -429,7 +428,8 @@ export function WorkspaceControl({
         !menuOpen && 'group',
         'relative',
         iconOnly ? COMPOSER_ICON_ONLY_SELECTOR_BUTTON_CLASS : side === 'bottom' && COMPOSER_TOP_BAR_SHRINK_CLASS,
-        hasWarning && 'text-warning hover:text-warning'
+        hasWarning &&
+          'text-warning hover:text-warning [&_.lucide:not(.lucide-custom)]:text-warning hover:[&_.lucide:not(.lucide-custom)]:text-warning'
       )}
       disabled={!onWorkspaceChange || workspaceChanging}
       aria-label={workspaceWarning}
@@ -444,16 +444,21 @@ export function WorkspaceControl({
         if (!workspaceChanging) void onWorkspaceChange?.(null)
       }}>
       {hasWarning ? (
-        <TriangleAlert size={iconSize} aria-hidden />
+        <TriangleAlert size={iconSize} style={{ width: iconSize, height: iconSize }} aria-hidden />
       ) : isSystemWorkspace ? (
-        <CircleSlash size={iconSize} aria-hidden className="text-muted-foreground" />
+        <CircleSlash
+          size={iconSize}
+          style={{ width: iconSize, height: iconSize }}
+          aria-hidden
+          className="text-muted-foreground"
+        />
       ) : (
         <span className={cn('relative flex shrink-0 items-center justify-center', iconWrapClass)}>
-          <Folder
+          <WorkspaceIcon
+            icon={workspace?.icon}
             size={iconSize}
-            aria-hidden
             className={cn(
-              'shrink-0 text-muted-foreground transition-all duration-200',
+              'text-muted-foreground transition-all duration-200',
               canQuickClearWorkspace && !menuOpen && 'group-hover:scale-75 group-hover:opacity-0'
             )}
           />

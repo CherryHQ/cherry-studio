@@ -1,11 +1,93 @@
-import { describe, expect, it, vi } from 'vitest'
+import { MockDataApiUtils } from '@test-mocks/renderer/DataApiService'
+import { act, renderHook, waitFor } from '@testing-library/react'
+import type { TFunction } from 'i18next'
+import { describe, expect, it, onTestFinished, vi } from 'vitest'
 
+import type { ComposerToolLauncher } from '@renderer/components/composer/toolLauncher'
+import { QuickPanelProvider, useQuickPanel } from '@renderer/components/QuickPanel'
+import { createSWRTestWrapper } from '@renderer/data/hooks/__tests__/testUtils'
+import { ipcApi } from '@renderer/ipc'
+import type { Assistant } from '@renderer/types/assistant'
+
+import { type ToolStateMap, TopicType } from '../../types'
 import {
   collectMcpPromptArgs,
   mcpPromptNeedsArgumentForm,
   mcpPromptRequiredArgsFilled
 } from '../mcpPromptArgumentDialog'
-import { flattenMcpPromptMessages, restoreMcpPromptConsumedQuery } from '../mcpPromptTool'
+import mcpPromptTool, { flattenMcpPromptMessages, restoreMcpPromptConsumedQuery } from '../mcpPromptTool'
+
+vi.unmock('@data/hooks/useDataApi')
+
+it('inserts the prompt from a server enabled while the panel was closed', async () => {
+  const Runtime = mcpPromptTool.composer?.runtime
+  if (!Runtime) throw new Error('Missing MCP prompt runtime')
+  const server = { id: 's1', name: 'Docs', isActive: false }
+  MockDataApiUtils.setCustomResponse('/mcp-servers', 'GET', { items: [server] })
+  const request = vi.spyOn(ipcApi, 'request').mockImplementation(async (route) => {
+    if (route === 'mcp.server.list_prompts') return [{ serverId: 's1', serverName: 'Docs', name: 'Summarize' }]
+    if (route === 'mcp.server.get_prompt') return { messages: [{ content: { type: 'text', text: 'Summarize this.' } }] }
+    throw new Error(`Unexpected IPC route: ${route}`)
+  })
+  onTestFinished(() => request.mockRestore())
+
+  const { Wrapper } = createSWRTestWrapper()
+  const registerLaunchers = vi.fn<(entries: ComposerToolLauncher[]) => () => void>(() => () => undefined)
+  const { result } = renderHook(useQuickPanel, {
+    wrapper: ({ children }) => (
+      <Wrapper>
+        <QuickPanelProvider>
+          <Runtime
+            context={{
+              actions: { onTextChange: vi.fn() },
+              assistant: { settings: { mcpMode: 'auto' } } as Assistant,
+              launcher: { registerLaunchers },
+              scope: TopicType.Chat,
+              state: {} as ToolStateMap,
+              t: ((key: string) => key) as TFunction
+            }}
+          />
+          {children}
+        </QuickPanelProvider>
+      </Wrapper>
+    )
+  })
+  const currentLauncher = () => registerLaunchers.mock.calls.at(-1)?.[0][0]
+  const open = () =>
+    act(() =>
+      registerLaunchers.mock.calls.at(-1)?.[0][0].action?.({ quickPanel: result.current, source: 'root-panel' })
+    )
+  open()
+  await waitFor(() => expect(result.current.list[0]?.label).toBe('chat.input.mcp_prompts.empty'))
+  act(() => result.current.close('esc'))
+  expect(currentLauncher()?.rootSearchLoading).toBe(false)
+
+  MockDataApiUtils.setCustomResponse('/mcp-servers', 'GET', { items: [{ ...server, isActive: true }] })
+  act(() => MockDataApiUtils.emitDataChange([{ endpoint: '/mcp-servers', kind: 'membership', entityIds: ['s1'] }]))
+  open()
+  await waitFor(() => expect(result.current.list[0]?.label).toBe('Summarize'))
+
+  act(() => result.current.close('esc'))
+  const pending = Promise.withResolvers<{ serverId: string; serverName: string; name: string }[]>()
+  request.mockReturnValueOnce(pending.promise)
+  open()
+  expect(currentLauncher()?.rootSearchLoading).toBe(true)
+  expect(currentLauncher()?.rootSearchItems).toMatchObject([{ disabled: true, label: 'common.loading' }])
+  expect(result.current.isLoading).toBe(true)
+  await act(async () => pending.resolve([{ serverId: 's1', serverName: 'Docs', name: 'Summarize' }]))
+  expect(currentLauncher()?.rootSearchLoading).toBe(false)
+  expect(result.current.isLoading).toBe(false)
+  const item = result.current.list[0]
+  const inputAdapter = { insertText: vi.fn(), deleteTriggerRange: vi.fn(), getText: vi.fn(), focus: vi.fn() }
+  act(() => item.action?.({ context: result.current, action: 'enter', item, inputAdapter }))
+  expect(request).toHaveBeenCalledWith(
+    'mcp.server.get_prompt',
+    expect.objectContaining({ serverId: 's1', name: 'Summarize' })
+  )
+  await waitFor(() =>
+    expect(inputAdapter.insertText).toHaveBeenCalledWith('Summarize this.', { tokenizeVariables: false })
+  )
+})
 
 describe('collectMcpPromptArgs', () => {
   it('omits empty optionals so the server can apply its own default', () => {

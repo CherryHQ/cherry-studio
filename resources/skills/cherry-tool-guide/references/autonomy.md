@@ -30,6 +30,10 @@ Actions:
   `pauseReason`: `user`, `circuit-breaker` (repeated failures), `owner-unavailable` (the
   Agent was archived) or `missed`.
 - **`remove`** — delete a job.
+- **`pause`** / **`resume`** — stop a job from firing and start it again, keeping its
+  prompt, schedule and bound conversation. Pause instead of removing when the user only
+  wants a job stopped for now; to start a job paused, `add` it and then `pause` it. A
+  completed one-time job or a missed job cannot resume.
 - **`runs`** — a job's run history, newest first, including missed, skipped, failed and
   coalesced runs with their reason, summary, context source and report state. Filter
   with `status` and page with `next_cursor`. Read a failed run's `runSessionId` with
@@ -41,7 +45,7 @@ guessing.
 `reuse_session` on `add` / `update` makes each run start from the context of one bound
 conversation instead of empty context. A run whose runtime cannot fork that conversation
 starts from empty context instead, so the prompt should not depend on earlier turns. It
-defaults to false on add; omission on update preserves the setting.
+defaults to true on add; omission on update preserves the setting.
 For delivery, omitting `channel_ids` on update preserves recipients; `[]` clears them.
 
 Names are unique across all Agents, including disabled jobs. If a name conflict is

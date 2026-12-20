@@ -1081,7 +1081,7 @@ describe('NotificationService', () => {
 
     expect(mocks.showMainWindow).toHaveBeenCalledWith(
       expect.objectContaining({
-        to: `/settings/scheduled-tasks/schedule?notificationId=${record.id}&runId=first-run`
+        to: '/settings/scheduled-tasks/schedule?runId=first-run'
       })
     )
   })
