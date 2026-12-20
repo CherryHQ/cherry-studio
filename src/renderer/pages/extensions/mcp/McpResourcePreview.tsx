@@ -19,6 +19,7 @@ function ResourcePreview({ serverId, uri }: PreviewProps) {
   const { t } = useTranslation()
   const [preview, setPreview] = useState<OutputFor<'mcp.server.read_resource_preview'>>()
   const [failed, setFailed] = useState(false)
+  const [loading, setLoading] = useState(true)
   const [revision, setRevision] = useState(0)
   const [subscription, setSubscription] =
     useState<Exclude<EventPayload<'mcp.resource.changed'>['state'], 'updated'>>('reconnecting')
@@ -66,7 +67,7 @@ function ResourcePreview({ serverId, uri }: PreviewProps) {
   useEffect(() => {
     const requestId = crypto.randomUUID()
     let active = true
-    setFailed(false)
+    setLoading(true)
     void ipcApi
       .request('mcp.server.read_resource_preview', {
         serverId,
@@ -77,13 +78,16 @@ function ResourcePreview({ serverId, uri }: PreviewProps) {
       })
       .then(
         (result) => {
-          if (active) setPreview(result)
+          if (!active) return
+          setPreview(result)
+          setFailed(false)
+          setLoading(false)
         },
         (error) => {
-          if (active) {
-            setFailed(true)
-            logger.warn('MCP resource preview failed', { serverId, error })
-          }
+          if (!active) return
+          setFailed(true)
+          setLoading(false)
+          logger.warn('MCP resource preview failed', { serverId, error })
         }
       )
     return () => {
@@ -105,11 +109,11 @@ function ResourcePreview({ serverId, uri }: PreviewProps) {
             }[subscription]
           }
         </span>
-        <Button size="sm" variant="ghost" onClick={() => setRevision((value) => value + 1)}>
+        <Button size="sm" variant="ghost" loading={loading} onClick={() => setRevision((value) => value + 1)}>
           {t('common.refresh')}
         </Button>
       </div>
-      {failed && !preview ? (
+      {failed && !loading && !preview ? (
         <Alert type="error" message={t('common.error')} />
       ) : !preview ? (
         <Spinner text={t('common.loading')} />

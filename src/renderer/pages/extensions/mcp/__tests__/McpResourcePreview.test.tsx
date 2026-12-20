@@ -70,6 +70,86 @@ beforeEach(async () => {
   })
 })
 
+describe('McpResourcePreview retries', () => {
+  const refresh = () => screen.getByRole('button', { name: 'Refresh' })
+
+  async function startRetry(user: ReturnType<typeof userEvent.setup>) {
+    const read = Promise.withResolvers<ReturnType<typeof preview>>()
+    rateLimited = false
+    pendingStarted = false
+    pendingRead = read.promise
+    await user.click(refresh())
+    await waitFor(() => expect(pendingStarted).toBe(true))
+    return read
+  }
+
+  function expectRefreshing() {
+    expect(refresh()).toBeDisabled()
+    expect(refresh()).toHaveAttribute('aria-busy', 'true')
+  }
+
+  function expectReady() {
+    expect(refresh()).toBeEnabled()
+    expect(refresh()).not.toHaveAttribute('aria-busy')
+  }
+
+  it('keeps the stale body and warning during retries until a fresh read succeeds', async () => {
+    const user = userEvent.setup()
+    render(<McpResourcePreview serverId="server" uri="docs://version" />)
+    await screen.findByText(body)
+
+    function expectStalePreview() {
+      expect(screen.getByText(body)).toBeVisible()
+      expect(screen.getByRole('status')).toHaveTextContent(i18n.t('settings.mcp.resources.refreshFailed'))
+      expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    }
+
+    rateLimited = true
+    await user.click(refresh())
+    await screen.findByRole('status')
+    expectStalePreview()
+    expectReady()
+
+    const retry = await startRetry(user)
+    expectStalePreview()
+    expectRefreshing()
+    await act(async () => retry.reject(new Error('Rate limited')))
+    expectStalePreview()
+    expectReady()
+
+    const recovery = await startRetry(user)
+    expectStalePreview()
+    expectRefreshing()
+    await act(async () => recovery.resolve(preview('Resource body v8.1.0')))
+    expect(screen.getByText('Resource body v8.1.0')).toBeVisible()
+    expect(screen.queryByText(body)).not.toBeInTheDocument()
+    expect(screen.queryByRole('status')).not.toBeInTheDocument()
+    expectReady()
+  })
+
+  it('replaces the initial error with a loading indicator while retrying without a preview', async () => {
+    const user = userEvent.setup()
+    rateLimited = true
+    render(<McpResourcePreview serverId="server" uri="docs://version" />)
+    expect(await screen.findByRole('alert')).toHaveTextContent(i18n.t('common.error'))
+    expectReady()
+
+    const retry = await startRetry(user)
+    expect(screen.getByText(i18n.t('common.loading'))).toBeVisible()
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    expectRefreshing()
+    await act(async () => retry.reject(new Error('Rate limited')))
+    expect(screen.getByRole('alert')).toHaveTextContent(i18n.t('common.error'))
+    expectReady()
+
+    const recovery = await startRetry(user)
+    await act(async () => recovery.resolve(preview(body)))
+    expect(screen.getByText(body)).toBeVisible()
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    expectReady()
+  })
+})
+
 describe('McpResourcePreview restart recovery', () => {
   it('refreshes the same URI after restart, restores updates, and releases observers on close', async () => {
     const view = render(<McpResourcePreview serverId="server" uri="docs://version" />)
