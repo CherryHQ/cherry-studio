@@ -147,7 +147,8 @@ function TaskRunRow({
   const detailRef = useCallback(
     (node: HTMLSpanElement | null) => {
       if (!node || !detail) return
-      const measure = () => setTruncated(node.scrollHeight > node.clientHeight + 1)
+      const measure = () =>
+        setTruncated(node.scrollHeight > node.clientHeight + 1 || node.scrollWidth > node.clientWidth + 1)
       measure()
       const observer = new ResizeObserver(measure)
       observer.observe(node)

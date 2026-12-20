@@ -187,6 +187,51 @@ it.each(['silent', 'relayed'])('reveals a clipped %s summary on keyboard focus a
   expect(item.result).toBe(summary)
 })
 
+it('reveals a horizontally clipped silent run summary on hover and keyboard focus', async () => {
+  const user = userEvent.setup()
+  const summary = 'MCVUNBROKENSTART' + '0123456789'.repeat(16) + 'MCVUNBROKENEND'
+  using clientWidth = vi.spyOn(Element.prototype, 'clientWidth', 'get')
+  using scrollWidth = vi.spyOn(Element.prototype, 'scrollWidth', 'get')
+  using clientHeight = vi.spyOn(Element.prototype, 'clientHeight', 'get')
+  using scrollHeight = vi.spyOn(Element.prototype, 'scrollHeight', 'get')
+  clientWidth.mockReturnValue(674)
+  scrollWidth.mockImplementation(function (this: Element) {
+    return this.textContent === summary ? 1323 : 674
+  })
+  clientHeight.mockReturnValue(20)
+  scrollHeight.mockReturnValue(20)
+  render(
+    <I18nextProvider i18n={i18n}>
+      <TaskRunList
+        runs={[
+          run('short', { result: 'Done.', startedAt: '2026-01-02T00:01:00Z' }),
+          run('silent', { result: summary })
+        ]}
+        showTask
+        tasks={new Map()}
+        agentLabels={new Map()}
+        hasMore
+        loading={false}
+        onRetry={vi.fn()}
+        onLoadMore={vi.fn()}
+        onViewConversation={vi.fn()}
+        onViewProcess={vi.fn()}
+      />
+    </I18nextProvider>
+  )
+
+  const detail = screen.getByText(summary)
+  await user.hover(detail)
+  expect((await screen.findByRole('tooltip')).textContent).toBe(summary)
+  await user.keyboard('{Escape}')
+  await waitFor(() => expect(screen.queryByRole('tooltip')).not.toBeInTheDocument())
+
+  await user.tab()
+  expect((await screen.findByRole('tooltip')).textContent).toBe(summary)
+  await user.tab()
+  expect(screen.getByRole('button', { name: en['scheduledTasks.recent.more'] })).toHaveFocus()
+})
+
 // Tabbing through up to 500 rows to reach Load more was the failure this guards against.
 it('takes one tab stop and moves between the runs that open something with arrow keys', async () => {
   const user = userEvent.setup()
