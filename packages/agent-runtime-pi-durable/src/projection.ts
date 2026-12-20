@@ -29,12 +29,19 @@ import type { PreviewTextAppend } from './previewTextAppends'
 
 type AnswerPosition = { readonly inputId: InputId; readonly entryId: string }
 
+function currentTurnOrigin(history: readonly HistoryEntry[]): DurableObservation['turnOrigin'] {
+  const turn = history.findLast((entry) => entry.kind === 'user' || entry.kind === 'marker')
+  if (turn?.kind !== 'marker' || turn.marker.type !== 'goal-round') return undefined
+  return { kind: 'goal-round', round: turn.marker.round.round }
+}
+
 export interface DurableObservation {
   readonly events: ProjectionEvents
   readonly aliases: Readonly<Record<string, string>>
   readonly live: readonly string[]
   readonly answers?: readonly AnswerPosition[]
   readonly resumedInput?: InputId
+  readonly turnOrigin?: { readonly kind: 'goal-round'; readonly round: number }
   readonly completion?: {
     readonly inputs: readonly InputState[]
     readonly entryId?: string
@@ -60,6 +67,7 @@ export class DurableProjection {
   private readonly answers = new Map<InputId, string>()
   private answerChanges?: readonly AnswerPosition[]
   private history: readonly HistoryEntry[] = []
+  private turnOrigin?: DurableObservation['turnOrigin']
   private committed?: { readonly entries: readonly EntryRecord[]; readonly content: ContentProjection }
   private backgroundResults: DurableObservation['backgroundResults'] = immutable({
     status: 'confirmed',
@@ -86,6 +94,7 @@ export class DurableProjection {
     this.feed.close(reason)
     this.committed = undefined
     this.history = []
+    this.turnOrigin = undefined
     this.answers.clear()
   }
 
@@ -138,6 +147,7 @@ export class DurableProjection {
         value: {
           aliases,
           ...(delivery === 'baseline' && pending?.inputId && { resumedInput: pending.inputId }),
+          ...(this.turnOrigin && { turnOrigin: this.turnOrigin }),
           live: ids.filter((id) => (delivery === 'baseline' ? baseline.has(id) : !historical.has(id))),
           completion,
           ...(answers?.length && { answers }),
@@ -327,6 +337,7 @@ export class DurableProjection {
 
   update(view: ConversationView, publication?: InputPublication, history = this.history): void {
     this.history = history
+    this.turnOrigin = currentTurnOrigin(history)
     const answers = (publication?.answers ?? []).filter((answer) => this.answers.get(answer.inputId) !== answer.entryId)
     for (const answer of answers) this.answers.set(answer.inputId, answer.entryId)
     const previousState = this.feed.state

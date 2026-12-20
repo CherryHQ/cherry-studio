@@ -18,6 +18,7 @@ import {
   type ObservationPayload
 } from '@cherrystudio/agent-runtime'
 
+import type { HistoryEntry } from '../src/behavior/core/facts'
 import { previewTextAppends } from '../src/previewTextAppends'
 import { DurableProjection, type DurableObservation } from '../src/projection'
 
@@ -127,6 +128,29 @@ it('restores input history in one snapshot and resumes only the unfinished place
   expect(events.filter((event) => event.type === 'input.changed')).toEqual([])
   expect(projection.feed.snapshot.inputs.map((input) => input.inputId)).toEqual(['finished', active, 'next'])
   expect(batches[0]?.resumedInput).toBe(active)
+})
+
+it('reports the goal round of the current turn and clears it on a new user turn', async () => {
+  const { projection } = setup(view([]))
+  const observed: DurableObservation[] = []
+  const observation = projection.observe((batch) => {
+    observed.push(batch)
+  })
+  await observation.drain()
+  const round = { id: 'goal-round-1', goalId: 'goal-1', revision: 1, round: 1, kind: 'work' as const }
+  const goalTurn: HistoryEntry[] = [
+    { kind: 'user', id: runtimeId<'item'>('user-1'), text: 'Start' },
+    { kind: 'marker', id: runtimeId<'item'>('round-1'), marker: { type: 'goal-round', round }, text: '' }
+  ]
+  projection.update(view([], live()), undefined, goalTurn)
+  await observation.drain()
+  expect(observed.at(-1)?.turnOrigin).toEqual({ kind: 'goal-round', round: 1 })
+  projection.update(view([entry(1, 'Next answer')]), undefined, [
+    ...goalTurn,
+    { kind: 'user', id: runtimeId<'item'>('user-2'), text: 'Next' }
+  ])
+  await observation.drain()
+  expect(observed.at(-1)?.turnOrigin).toBeUndefined()
 })
 
 it('reuses the prior preview when a restarted task replays the same generation attempt', async () => {
