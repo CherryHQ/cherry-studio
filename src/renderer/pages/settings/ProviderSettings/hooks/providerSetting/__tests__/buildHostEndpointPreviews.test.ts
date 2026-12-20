@@ -119,6 +119,63 @@ describe('Vertex suppression', () => {
   })
 })
 
+describe('Non-derivable adapter families and managed providers', () => {
+  // Production selects these SDKs by `adapterFamily`, so a custom row can
+  // carry one without tripping the authType/id-based Azure/Vertex checks.
+  // Their SDKs own the request path, so the generic preview must be hidden.
+  it.each([
+    ['azure', ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS],
+    ['azure-responses', ENDPOINT_TYPE.OPENAI_RESPONSES],
+    ['google-vertex', ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT],
+    ['bedrock', ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]
+  ] as const)('shows no preview for the %s adapter family', (adapterFamily, primaryEndpoint) => {
+    const { hostPreview } = buildHostEndpointPreviews({
+      provider: {
+        id: 'custom-adapter',
+        name: 'Custom Adapter',
+        authType: 'api-key',
+        apiKeys: [],
+        reportsActualCost: false,
+        isEnabled: true,
+        settings: {},
+        endpointConfigs: {
+          [primaryEndpoint]: { baseUrl: 'https://api.example.com', adapterFamily }
+        }
+      },
+      primaryEndpoint,
+      apiHost: 'https://api.example.com',
+      anthropicApiHost: '',
+      providerAnthropicHost: ''
+    })
+
+    expect(hostPreview).toBe('')
+  })
+
+  it('shows no preview for managed Cherry Cloud, whose builder ignores the configured host', () => {
+    const { hostPreview, anthropicHostPreview } = buildHostEndpointPreviews({
+      provider: {
+        id: 'cherryai-subscription',
+        name: 'Cherry Cloud',
+        authType: 'api-key',
+        apiKeys: [],
+        reportsActualCost: false,
+        isEnabled: true,
+        settings: {},
+        endpointConfigs: {
+          [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: { baseUrl: 'https://api.example.com' }
+        }
+      },
+      primaryEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+      apiHost: 'https://api.example.com',
+      anthropicApiHost: 'https://anthropic.example.com',
+      providerAnthropicHost: ''
+    })
+
+    expect(hostPreview).toBe('')
+    expect(anthropicHostPreview).toBe('')
+  })
+})
+
 describe('Legacy NewAPI id without adapter family', () => {
   it('keeps the verbatim host, matching production no-version formatting', () => {
     const { hostPreview } = buildHostEndpointPreviews({

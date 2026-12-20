@@ -1,6 +1,7 @@
 import { useState } from 'react'
 
 import { useProvider, useProviderMutations, useProviderPreset } from '@renderer/hooks/useProvider'
+import { isManagedCherryCloudModel } from '@shared/data/presets/cherryai'
 import { ENDPOINT_TYPE } from '@shared/data/types/model'
 import { isAIGatewayProvider, isAzureOpenAIProvider, isVertexProvider } from '@shared/utils/provider'
 import { getProviderHostTopology } from '@shared/utils/providerTopology'
@@ -50,11 +51,28 @@ export default function ApiHost({ providerId, onRequestModelPullGuide }: ApiHost
     (provider.endpointConfigs?.[primaryEndpoint]?.adapterFamily === 'github-copilot-openai-compatible' ||
       provider.id === 'copilot' ||
       provider.presetProviderId === 'copilot')
+  // Same non-derivable adapter families the preview helper suppresses, plus
+  // managed Cherry Cloud (its builder ignores the configured host). Mirrored
+  // here so the render gate never passes a preview the helper would hide.
+  const primaryAdapterFamily = provider?.endpointConfigs?.[primaryEndpoint]?.adapterFamily
+  const isNonDerivableAdapterFamily =
+    primaryAdapterFamily !== undefined &&
+    [
+      'azure',
+      'azure-responses',
+      'google-vertex',
+      'google-vertex-anthropic',
+      'google-vertex-maas',
+      'bedrock',
+      'comfyui'
+    ].includes(primaryAdapterFamily)
   const isHostPreviewable =
     (primaryEndpoint === ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS ||
       primaryEndpoint === ENDPOINT_TYPE.OPENAI_RESPONSES ||
       primaryEndpoint === ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT) &&
     provider !== undefined &&
+    !isManagedCherryCloudModel(provider.id) &&
+    !isNonDerivableAdapterFamily &&
     !isAzureOpenAIProvider(provider) &&
     !isVertexProvider(provider) &&
     !isGatewayAdapter &&

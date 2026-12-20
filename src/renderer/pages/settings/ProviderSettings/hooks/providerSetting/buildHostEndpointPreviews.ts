@@ -1,6 +1,7 @@
 import { trim } from 'es-toolkit/compat'
 
 import { formatApiHost, formatVertexApiHost, isWithTrailingSharp, validateApiHost } from '@renderer/utils/api'
+import { isManagedCherryCloudModel } from '@shared/data/presets/cherryai'
 import { OPENAI_CODEX_PROVIDER_ID } from '@shared/data/presets/codex'
 import { GROK_CLI_PROVIDER_ID } from '@shared/data/presets/grokCli'
 import { ENDPOINT_TYPE, type EndpointType } from '@shared/data/types/model'
@@ -75,6 +76,22 @@ export function buildHostEndpointPreviews(params: {
   // the default Codex host already carries its full path
   // (`…/backend-api/codex`) and Grok CLI's carries its own `/v1`.
   const isRawBaseUrlProvider = provider.id === OPENAI_CODEX_PROVIDER_ID || provider.id === GROK_CLI_PROVIDER_ID
+  // Adapter families whose SDK owns the request path (Azure deployment URLs,
+  // Vertex publisher hosts, Bedrock converse, ComfyUI workflows) do not post
+  // to `<formatted host><endpoint path>`, even on a custom row whose
+  // `authType` does not trip the provider-level Azure/Vertex checks above.
+  // Production selects these by `adapterFamily` (`resolveAiSdkProviderId`).
+  const isNonDerivableAdapterFamily =
+    adapterFamily !== undefined &&
+    [
+      'azure',
+      'azure-responses',
+      'google-vertex',
+      'google-vertex-anthropic',
+      'google-vertex-maas',
+      'bedrock',
+      'comfyui'
+    ].includes(adapterFamily)
   let formattedHost: string
 
   if (primaryEndpoint === ENDPOINT_TYPE.ANTHROPIC_MESSAGES) {
@@ -141,7 +158,17 @@ export function buildHostEndpointPreviews(params: {
     // deployment URLs, the Vercel AI Gateway to `/language-model`, and Vertex
     // derives its publisher host from project/location — none of which is the
     // generic `<host><endpoint path>` shape below.
-    if (isGatewayAdapter || isAzureOpenAIProvider(provider) || isVertexProvider(provider)) return ''
+    // Managed Cherry Cloud ignores the configured host entirely (its builder
+    // posts to the Cherry Cloud API origin), so no preview can be derived
+    // from the draft host for that provider id either.
+    if (isManagedCherryCloudModel(provider.id)) return ''
+    if (
+      isGatewayAdapter ||
+      isNonDerivableAdapterFamily ||
+      isAzureOpenAIProvider(provider) ||
+      isVertexProvider(provider)
+    )
+      return ''
     if (primaryEndpoint === ENDPOINT_TYPE.OLLAMA_CHAT) return `${formattedHost}/chat`
     if (primaryEndpoint === ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS) return `${formattedHost}/chat/completions`
     if (primaryEndpoint === ENDPOINT_TYPE.OPENAI_RESPONSES) return `${formattedHost}/responses`
@@ -155,9 +182,10 @@ export function buildHostEndpointPreviews(params: {
   const previewAnthropicHost = [anthropicApiHost, providerAnthropicHost].find(
     (host) => host.trim() && validateApiHost(host)
   )
-  const anthropicHostPreview = previewAnthropicHost
-    ? `${formatApiHost(previewAnthropicHost).replace(/\/+$/, '')}/messages`
-    : ''
+  const anthropicHostPreview =
+    previewAnthropicHost && !isManagedCherryCloudModel(provider.id)
+      ? `${formatApiHost(previewAnthropicHost).replace(/\/+$/, '')}/messages`
+      : ''
 
   return {
     hostPreview,
