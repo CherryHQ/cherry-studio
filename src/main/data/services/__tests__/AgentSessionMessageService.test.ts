@@ -2404,6 +2404,9 @@ describe('AgentSessionMessageService', () => {
       expect(retried).not.toBeNull()
       expect(retried?.id).not.toBe(request.id)
       expect(retried?.delivery).toMatchObject({ status: 'accepted', outcome: null, error: null })
+      // The follow-up is a fresh attempt: it must not inherit the previous
+      // attempt's pre-admission failure proof.
+      expect(retried?.delivery?.admittedBeforeFailure).toBeUndefined()
       expect(retried?.data.parts).toEqual([{ type: 'text', text: 'Do the work' }])
       expect(agentSessionMessageService.getSessionMessage('target', request.id).delivery).toMatchObject({
         status: 'failed',
@@ -3153,20 +3156,34 @@ describe('AgentSessionMessageService', () => {
       })
       expect(report?.delivery).toMatchObject({ outcome: 'failed', inReplyTo: request.id })
 
+      // Put the report row itself into a retryable failed state first: with the
+      // report still `accepted`, the plain non-failed status guard would reject
+      // the retry before the result-row guard ever runs, so this regression
+      // would pass even if that guard were removed.
+      agentSessionMessageService.failSessionDelivery(report!, {
+        code: 'TARGET_UNAVAILABLE',
+        message: 'Report unavailable'
+      })
+      const failedReport = agentSessionMessageService.getSessionMessage(report!.sessionId, report!.id)
+      expect(failedReport.delivery).toMatchObject({ status: 'failed', outcome: 'failed', inReplyTo: request.id })
+
       // The notice must resolve the original request via inReplyTo; retrying the
-      // report row itself must not enqueue its failure text as fresh input.
-      const before = dbh.db
-        .select({ id: agentSessionMessageTable.id })
-        .from(agentSessionMessageTable)
-        .where(eq(agentSessionMessageTable.sessionId, 'target'))
-        .all().length
+      // report row itself must not enqueue its failure text as fresh input in
+      // the caller (sender) session.
+      const countIn = (sessionId: string) =>
+        dbh.db
+          .select({ id: agentSessionMessageTable.id })
+          .from(agentSessionMessageTable)
+          .where(eq(agentSessionMessageTable.sessionId, sessionId))
+          .all().length
+      const senderBefore = countIn('sender')
+      const targetBefore = countIn('target')
       expect(agentSessionMessageService.retrySessionDelivery(report!.sessionId, report!.id)).toBeNull()
-      const after = dbh.db
-        .select({ id: agentSessionMessageTable.id })
-        .from(agentSessionMessageTable)
-        .where(eq(agentSessionMessageTable.sessionId, 'target'))
-        .all().length
-      expect(after).toBe(before)
+      expect(countIn('sender')).toBe(senderBefore)
+      expect(countIn('target')).toBe(targetBefore)
+      expect(
+        agentSessionMessageService.getSessionMessage(report!.sessionId, report!.id).delivery?.retriedAsRequestId
+      ).toBeFalsy()
       expect(agentSessionMessageService.getSessionMessage('target', request.id).delivery).toMatchObject({
         status: 'failed'
       })
@@ -3305,8 +3322,47 @@ describe('AgentSessionMessageService', () => {
       const row = agentSessionMessageService.getSessionMessage(SESSION_ID, PENDING)
       const [session] = await dbh.db.select().from(agentSessionTable).where(eq(agentSessionTable.id, SESSION_ID))
       expect(row.status).toBe('error')
-      expect(row.data).toEqual(finalizedData)
+      expect(row.data.parts).toEqual([
+        { type: 'text', text: 'terminalized' },
+        expect.objectContaining({
+          type: 'data-error',
+          data: expect.objectContaining({ i18nKey: 'turn.orphaned_by_restart', errorSource: 'local' })
+        })
+      ])
       expect(session.lastActivityAt).toBe(1_000)
+    })
+
+    it('attaches custom sentinel on empty orphaned rows and avoids duplicate data-error parts', () => {
+      const EMPTY_PENDING = '018f6ed6-73b8-7f40-8d0d-9bb2f8f1d091'
+      const ERRORED_PENDING = '018f6ed6-73b8-7f40-8d0d-9bb2f8f1d092'
+      agentSessionMessageService.saveMessage({
+        sessionId: SESSION_ID,
+        message: { id: EMPTY_PENDING, role: 'assistant', status: 'pending', data: { parts: [] } }
+      })
+      agentSessionMessageService.saveMessage({
+        sessionId: SESSION_ID,
+        message: { id: ERRORED_PENDING, role: 'assistant', status: 'pending', data: { parts: [] } }
+      })
+      const existingError = { type: 'data-error' as const, data: { name: 'Error', message: 'existing', stack: null } }
+
+      agentSessionMessageService.resolveCrashOrphanedMessages(
+        [
+          { id: EMPTY_PENDING, data: { parts: [] } },
+          { id: ERRORED_PENDING, data: { parts: [existingError] } }
+        ],
+        [SESSION_ID],
+        'turn.interrupted'
+      )
+
+      expect(agentSessionMessageService.getSessionMessage(SESSION_ID, EMPTY_PENDING).data.parts).toEqual([
+        expect.objectContaining({
+          type: 'data-error',
+          data: expect.objectContaining({ i18nKey: 'turn.interrupted', errorSource: 'local' })
+        })
+      ])
+      expect(agentSessionMessageService.getSessionMessage(SESSION_ID, ERRORED_PENDING).data.parts).toEqual([
+        existingError
+      ])
     })
 
     it('finds settled assistant rows whose approval registry was lost on restart', () => {
@@ -3911,7 +3967,14 @@ describe('AgentSessionMessageService', () => {
 
     agentSessionMessageService.markAssistantMessageTerminalError(SESSION_ID, ASSISTANT_MESSAGE_ID)
 
-    expect(agentSessionMessageService.getSessionMessage(SESSION_ID, ASSISTANT_MESSAGE_ID).status).toBe('error')
+    const marked = agentSessionMessageService.getSessionMessage(SESSION_ID, ASSISTANT_MESSAGE_ID)
+    expect(marked.status).toBe('error')
+    expect(marked.data.parts).toEqual([
+      expect.objectContaining({
+        type: 'data-error',
+        data: expect.objectContaining({ i18nKey: 'turn.persist_failed', errorSource: 'local' })
+      })
+    ])
     expect(agentSessionMessageService.getLastRuntimeResumeToken(SESSION_ID)).toBe('resume-token')
     expect(notifyDataApiDataChangeMock).toHaveBeenCalledWith([
       {
@@ -3920,6 +3983,46 @@ describe('AgentSessionMessageService', () => {
         routeParams: { sessionId: SESSION_ID },
         entityIds: [ASSISTANT_MESSAGE_ID]
       }
+    ])
+  })
+
+  it('preserves existing parts and skips duplicate sentinel in markAssistantMessageTerminalError', () => {
+    const PARTIAL_ID = '018f6ed6-73b8-7f40-8d0d-9bb2f8f1d098'
+    const ALREADY_ERRORED_ID = '018f6ed6-73b8-7f40-8d0d-9bb2f8f1d099'
+    const existingError = { type: 'data-error' as const, data: { name: 'Error', message: 'boom', stack: null } }
+
+    agentSessionMessageService.saveMessage({
+      sessionId: SESSION_ID,
+      message: {
+        id: PARTIAL_ID,
+        role: 'assistant',
+        status: 'pending',
+        data: { parts: [{ type: 'text', text: 'partial' }] }
+      }
+    })
+    agentSessionMessageService.saveMessage({
+      sessionId: SESSION_ID,
+      message: {
+        id: ALREADY_ERRORED_ID,
+        role: 'assistant',
+        status: 'pending',
+        data: { parts: [existingError] }
+      }
+    })
+
+    agentSessionMessageService.markAssistantMessageTerminalError(SESSION_ID, PARTIAL_ID, {
+      name: 'DeliveryError',
+      message: 'launch failed',
+      stack: null
+    })
+    agentSessionMessageService.markAssistantMessageTerminalError(SESSION_ID, ALREADY_ERRORED_ID)
+
+    expect(agentSessionMessageService.getSessionMessage(SESSION_ID, PARTIAL_ID).data.parts).toEqual([
+      { type: 'text', text: 'partial' },
+      { type: 'data-error', data: { name: 'DeliveryError', message: 'launch failed', stack: null } }
+    ])
+    expect(agentSessionMessageService.getSessionMessage(SESSION_ID, ALREADY_ERRORED_ID).data.parts).toEqual([
+      existingError
     ])
   })
 

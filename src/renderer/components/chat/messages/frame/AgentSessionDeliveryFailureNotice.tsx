@@ -24,17 +24,25 @@ export function AgentSessionDeliveryFailureNotice({ message }: { message: Messag
       ? delivery.error.message
       : t(reasonKey)
   // A failure recorded after admission means the target turn started and then
-  // failed: headline it as a run failure, not as a turn that never ran.
-  const failureHeadlineKey = hasPreAdmissionFailureProof(delivery)
-    ? 'agent.session_delivery.failed.message'
-    : 'agent.session_delivery.error.generic'
+  // failed: headline it as a run failure, not as a turn that never ran. Only a
+  // failed-status row can be a proven pre-admission failure: a consumed row
+  // already ran, even when it carries no error code to prove it.
+  const failureHeadlineKey =
+    delivery.status === 'failed' && hasPreAdmissionFailureProof(delivery)
+      ? 'agent.session_delivery.failed.message'
+      : 'agent.session_delivery.error.generic'
   // Only rows still in failed status can requeue. A result row reporting the target's
   // failure (accepted + outcome failed) has nothing to retry from this session, and
-  // neither do permanent failures the service refuses to retry, failures recorded
+  // neither does a failed result row (`inReplyTo` set: retrying it would queue its
+  // own failure text as fresh input while the original task stays failed), a
+  // scheduled-run report (its ephemeral sender session may already be gone),
+  // permanent failures the service refuses to retry, failures recorded
   // after admission (retrying would run the input twice), legacy interruptions
   // without pre-admission proof, nor attempts that already produced a follow-up.
   const canRetry =
     delivery.status === 'failed' &&
+    !delivery.inReplyTo &&
+    !delivery.scheduledRun &&
     isDeliveryErrorRetryable(delivery.error?.code) &&
     hasPreAdmissionFailureProof(delivery) &&
     !delivery.retriedAsRequestId

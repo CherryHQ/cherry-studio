@@ -8,7 +8,11 @@ import { useTemporaryValue } from '@renderer/hooks/useTemporaryValue'
 import { commandService } from '@renderer/services/command'
 import type { MessageExportView } from '@renderer/types/messageExport'
 import { getComposerTextFromParts } from '@renderer/utils/message/composerTokens'
-import { canEditAssistantMessageParts, hasTextParts, hasTranslationParts } from '@renderer/utils/message/partsHelpers'
+import {
+  getAssistantMessageEditUnavailableReason,
+  hasTextParts,
+  hasTranslationParts
+} from '@renderer/utils/message/partsHelpers'
 import { classNames } from '@renderer/utils/style'
 import { isAgentSessionTopic, extractAgentSessionId } from '@shared/ai/agentSessionTopic'
 
@@ -85,9 +89,11 @@ const MessageMenuBar: FC<Props> = (props) => {
 
   const isTranslating = messageUi.isMessageTranslating?.(message.id) ?? false
 
+  const editUnavailableReason =
+    isAssistantMessage && !actions.canEditMessage ? getAssistantMessageEditUnavailableReason(messageParts) : undefined
   const isEditable =
     actions.canEditMessage?.(message) ??
-    (isAssistantMessage ? canEditAssistantMessageParts(messageParts) : hasTextParts(messageParts))
+    (isAssistantMessage ? editUnavailableReason === undefined : hasTextParts(messageParts))
 
   const hasTranslationBlocks = hasTranslationParts(messageParts)
   const isSelectedForContext = !!message.isActiveBranch
@@ -127,6 +133,7 @@ const MessageMenuBar: FC<Props> = (props) => {
       hasTranslationBlocks,
       isUserMessage,
       isSelectedForContext,
+      editUnavailableReason,
       isEditable,
       translateLanguages,
       translationLanguagesStatus: messageUi.translationLanguagesStatus,
@@ -140,6 +147,7 @@ const MessageMenuBar: FC<Props> = (props) => {
     copied,
     hasTranslationBlocks,
     isAssistantMessage,
+    editUnavailableReason,
     isEditable,
     isGrouped,
     isLastMessage,

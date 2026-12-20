@@ -6,6 +6,12 @@
 
 - Change the package license from AGPL-3.0-only to MIT.
 
+## 0.5.10
+
+### Patch Changes
+
+- [#28469](https://github.com/CherryHQ/cherry-studio/pull/28469) [`7900912`](https://github.com/CherryHQ/cherry-studio/commit/79009127da83db028f61ea22b7961dee664c87eb) Thanks [@cherry-coding](https://github.com/apps/cherry-coding)! - Fit SVG image previews to the viewport when rendered through blob URLs.
+
 ## 0.5.9
 
 ### Patch Changes

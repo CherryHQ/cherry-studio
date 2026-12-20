@@ -55,7 +55,9 @@ import {
 } from '@shared/data/api/schemas/agentSessions'
 import {
   AgentSessionWorkspaceSourceSchema,
+  AgentWorkspaceCreateDefaultsSchema,
   AgentWorkspaceEntitySchema,
+  CreateEmptyAgentWorkspaceSchema,
   RegisterAgentWorkspaceSchema
 } from '@shared/data/api/schemas/agentWorkspaces'
 import { JobScheduleNameAtomSchema, TimeTriggerSchema } from '@shared/data/api/schemas/jobs'
@@ -896,6 +898,14 @@ export const aiRequestSchemas = {
   }),
   'ai.agent.workspace.register': defineRoute({
     input: RegisterAgentWorkspaceSchema,
+    output: AgentWorkspaceEntitySchema
+  }),
+  'ai.agent.workspace.get_create_defaults': defineRoute({
+    input: z.void(),
+    output: AgentWorkspaceCreateDefaultsSchema
+  }),
+  'ai.agent.workspace.create_empty': defineRoute({
+    input: CreateEmptyAgentWorkspaceSchema,
     output: AgentWorkspaceEntitySchema
   }),
   'ai.agent.workspace.delete': defineRoute({

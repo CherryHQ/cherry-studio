@@ -114,6 +114,83 @@ describe('AgentSessionDeliveryFailureNotice', () => {
     expect(ipcApi.request).not.toHaveBeenCalled()
   })
 
+  it('hides retry on a failed result row so its failure text is not requeued', () => {
+    render(
+      <AgentSessionDeliveryFailureNotice
+        message={createMessage({
+          version: 1,
+          sender: { agentId: 'b', sessionId: 'session-b' },
+          receiver: { agentId: 'a', sessionId: 'session-a' },
+          replyPolicy: 'none',
+          sourceMessageId: null,
+          outcome: 'failed',
+          error: { code: 'TARGET_UNAVAILABLE', message: 'raw' },
+          statusAt: new Date().toISOString(),
+          status: 'failed',
+          inReplyTo: 'request-1',
+          turnRef: null
+        })}
+      />
+    )
+
+    expect(screen.getByRole('alert')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'agent.session_delivery.retry' })).not.toBeInTheDocument()
+    expect(ipcApi.request).not.toHaveBeenCalled()
+  })
+
+  it('hides retry on a scheduled-run report whose sender session may be gone', () => {
+    render(
+      <AgentSessionDeliveryFailureNotice
+        message={createMessage({
+          version: 1,
+          sender: { agentId: 'a', sessionId: 'run-session' },
+          receiver: { agentId: 'b', sessionId: 'session-b' },
+          scheduledRun: {
+            taskId: 'task-1',
+            runId: 'run-1',
+            firedAt: new Date().toISOString()
+          },
+          replyPolicy: 'completion',
+          sourceMessageId: null,
+          outcome: 'failed',
+          error: { code: 'TARGET_UNAVAILABLE', message: 'raw' },
+          statusAt: new Date().toISOString(),
+          status: 'failed',
+          inReplyTo: null,
+          turnRef: null
+        })}
+      />
+    )
+
+    expect(screen.getByRole('alert')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'agent.session_delivery.retry' })).not.toBeInTheDocument()
+    expect(ipcApi.request).not.toHaveBeenCalled()
+  })
+
+  it('headlines a consumed execution failure without an error code as a run failure', () => {
+    render(
+      <AgentSessionDeliveryFailureNotice
+        message={createMessage({
+          version: 1,
+          sender: { agentId: 'a', sessionId: 'session-a' },
+          receiver: { agentId: 'b', sessionId: 'session-b' },
+          replyPolicy: 'none',
+          sourceMessageId: null,
+          outcome: 'failed',
+          error: null,
+          statusAt: new Date().toISOString(),
+          status: 'consumed',
+          inReplyTo: null,
+          turnRef: null
+        })}
+      />
+    )
+
+    expect(screen.getByRole('alert')).toBeInTheDocument()
+    expect(screen.queryByText('agent.session_delivery.failed.message')).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'agent.session_delivery.retry' })).not.toBeInTheDocument()
+  })
+
   it('hides retry for permanent failures the service refuses to requeue', () => {
     render(
       <AgentSessionDeliveryFailureNotice

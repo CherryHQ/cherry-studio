@@ -330,12 +330,32 @@ describe('PersistenceListener + TemporaryChatBackend', () => {
     })
   })
 
-  it('skips persistence when onDone arrives without a finalMessage', async () => {
+  it('downgrades onDone without a finalMessage to status=error with turn.no_content', async () => {
     const listener = makeListener()
 
-    await listener.onDone({ finalMessage: undefined, status: 'success' })
+    const result: StreamDoneResult = { finalMessage: undefined, status: 'success' }
+    await listener.onDone(result)
 
-    expect(appendAssistantMessageMock).not.toHaveBeenCalled()
+    expect(result.downgradedError?.error).toMatchObject({
+      i18nKey: 'turn.no_content',
+      errorSource: 'local'
+    })
+    expect(appendAssistantMessageMock).toHaveBeenCalledWith(
+      'abc',
+      expect.objectContaining({
+        status: 'error',
+        data: {
+          parts: [
+            expect.objectContaining({
+              type: 'data-error',
+              data: expect.objectContaining({ i18nKey: 'turn.no_content', errorSource: 'local' })
+            })
+          ]
+        }
+      }),
+      undefined,
+      'assistant-message-id'
+    )
   })
 
   it('skips persistence when onPaused arrives without a finalMessage and there is no placeholder row', async () => {
@@ -392,14 +412,29 @@ describe('PersistenceListener + MessageServiceBackend — failed persist recover
     expect(markTerminalErrorMock).not.toHaveBeenCalled()
   })
 
-  it('does not create an empty successful ordinary-chat reply', async () => {
+  it('downgrades an empty ordinary-chat onDone to status=error instead of stranding pending', async () => {
     const listener = makeMessageServiceListener()
 
     const result: StreamDoneResult = { status: 'success' }
     await listener.onDone(result)
 
-    expect(result.persistence).toBeUndefined()
-    expect(messageFinalizeMock).not.toHaveBeenCalled()
+    expect(result.persistence).toEqual({ status: 'saved', message: { messageId: 'assistant-1' } })
+    expect(result.downgradedError?.error).toMatchObject({
+      i18nKey: 'turn.no_content',
+      errorSource: 'local'
+    })
+    expect(messageFinalizeMock).toHaveBeenCalledWith('assistant-1', {
+      data: {
+        parts: [
+          expect.objectContaining({
+            type: 'data-error',
+            data: expect.objectContaining({ i18nKey: 'turn.no_content', errorSource: 'local' })
+          })
+        ]
+      },
+      status: 'error',
+      runtimeStats: undefined
+    })
     expect(markTerminalErrorMock).not.toHaveBeenCalled()
   })
 

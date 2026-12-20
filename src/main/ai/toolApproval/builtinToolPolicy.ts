@@ -1,6 +1,4 @@
-import { mcpServerService } from '@data/services/McpServerService'
 import { buildCherryBuiltinMcpToolName, buildRawMcpToolName } from '@shared/ai/tools/cherryToolIdentity'
-import { resolveMcpSourceSkillAccess } from '@shared/ai/tools/mcpSourcePolicy'
 import type { AgentPermissionMode } from '@shared/data/api/schemas/agents'
 
 import {
@@ -61,8 +59,8 @@ export function findBuiltinToolPolicy(
 ): BuiltinToolPolicyEntry | undefined {
   const entry = BUILTIN_TOOL_POLICY_BY_RUNTIME_NAME.get(runtimeName)
   if (entry && mountedServers.has(entry.serverName)) {
-    const access = input && resolveMcpSkillToolAccess(runtimeName, input)
-    return access ? { ...entry, approval: access.approval === 'auto' ? 'auto' : 'required' } : entry
+    // A bound remote skill has its own user configuration. Keep the static fallback for unbound calls.
+    return input && isRemoteSkill(runtimeName, input) ? undefined : entry
   }
   for (const server of mountedServers) {
     const policy = MOUNTED_TOOL_POLICY_PROVIDERS.get(server)?.().find(
@@ -73,19 +71,17 @@ export function findBuiltinToolPolicy(
   return undefined
 }
 
-export function resolveMcpSkillToolAccess(runtimeName: string, input: Readonly<Record<string, unknown>>) {
+export function isRemoteSkill(
+  runtimeName: string,
+  input: Readonly<Record<string, unknown>>
+): input is { server_id: string; skill_uri: string } {
   const entry = BUILTIN_TOOL_POLICY_BY_RUNTIME_NAME.get(runtimeName)
-  if (
-    entry?.serverName !== 'skills' ||
-    (entry.toolName !== 'load_mcp_skill' && entry.toolName !== 'read_mcp_skill_file') ||
-    typeof input.server_id !== 'string' ||
-    typeof input.skill_uri !== 'string'
+  return (
+    entry?.serverName === 'skills' &&
+    (entry.toolName === 'load_mcp_skill' || entry.toolName === 'read_mcp_skill_file') &&
+    typeof input.server_id === 'string' &&
+    typeof input.skill_uri === 'string'
   )
-    return undefined
-  const server = mcpServerService.findByIdOrName(input.server_id)
-  return server?.id === input.server_id && server.isActive
-    ? resolveMcpSourceSkillAccess(server, input.skill_uri)
-    : { enabled: false, approval: 'prompt' as const }
 }
 
 /** Standard MCP runtime name used by Claude Code and legacy bridged identities. */
