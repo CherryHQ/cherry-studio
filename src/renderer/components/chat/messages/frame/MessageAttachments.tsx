@@ -60,15 +60,10 @@ const MessageAttachments: FC<Props> = ({ handle, inputFilePreview, name, ext, cr
   }
 
   const handlePreview = (event: MouseEvent<HTMLButtonElement>) => {
-    // Capture the initiating button synchronously: path resolution, file
-    // reading and the lazy preview import all await before the dialog mounts,
-    // and focus may move meanwhile (e.g. Tab to the adjacent Open button).
-    // Thread it through so closing the preview returns focus to this card.
-    const opener = event.currentTarget
     if (previewInputFile && inputFilePreview) {
       void previewInputFile({ ...inputFilePreview, displayName: fileName })
     } else if (target) {
-      void previewFile?.(target, opener)
+      void previewFile?.(target, event.currentTarget)
     }
   }
 

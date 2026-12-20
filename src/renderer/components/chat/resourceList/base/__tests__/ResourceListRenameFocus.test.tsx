@@ -142,4 +142,34 @@ describe('ResourceList rename focus return (fix/26145)', () => {
     expect(screen.getByRole('listbox')).toHaveFocus()
     expect(document.activeElement).not.toBe(document.body)
   })
+
+  it('does not steal focus the user moved elsewhere before the restore frame', async () => {
+    const Provider = ResourceList.Provider<TestItem>
+    render(
+      <Provider items={ITEMS}>
+        <ResourceList.Frame>
+          <RenameProbe />
+          <ResourceList.VirtualItems<TestItem> renderItem={(item) => <Row item={item} />} />
+        </ResourceList.Frame>
+      </Provider>
+    )
+
+    fireEvent.click(screen.getByRole('button', { name: 'Rename alpha' }))
+    const input = screen.getByLabelText<HTMLInputElement>('Rename Alpha')
+    input.focus()
+    fireEvent.keyDown(input, { key: 'Escape' })
+    expect(screen.queryByLabelText('Rename Alpha')).not.toBeInTheDocument()
+
+    // The user deliberately moves focus before the restoration frame runs.
+    const elsewhere = screen.getByRole('button', { name: 'Rename alpha' })
+    elsewhere.focus()
+    expect(elsewhere).toHaveFocus()
+
+    await act(async () => {
+      await new Promise<void>((resolve) => window.requestAnimationFrame(() => resolve()))
+    })
+
+    expect(elsewhere).toHaveFocus()
+    expect(screen.getByRole('listbox')).not.toHaveFocus()
+  })
 })

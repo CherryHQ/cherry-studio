@@ -1,6 +1,7 @@
 import { renderHook } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { ipcApi } from '@renderer/ipc'
 import { type AbsoluteFilePath, FILE_TYPE } from '@shared/types/file'
 
 import { useMessageLeafCapabilities } from '../useMessageLeafCapabilities'
@@ -63,6 +64,30 @@ describe('useMessageLeafCapabilities', () => {
     )
   })
 
+  it('only delivers numeric MCP progress for the subscribed call and topic', () => {
+    const listeners = new Set<(data: unknown) => void>()
+    const subscription = vi.spyOn(ipcApi, 'on').mockImplementation((event, callback) => {
+      if (event === 'mcp.tool.call_progress') listeners.add(callback)
+      return () => listeners.delete(callback)
+    })
+    try {
+      const { result } = renderHook(() => useMessageLeafCapabilities({ partsByMessageId: {} }))
+      const progress = vi.fn()
+      const unsubscribe = result.current.subscribeToolProgress?.('call_0', progress, 'topic-A')
+      for (const listener of listeners) {
+        listener({ callId: 'call_0', topicId: 'topic-B', progress: 0.2 })
+        listener({ callId: 'call_1', topicId: 'topic-A', progress: 0.3 })
+        listener({ callId: 'call_0', topicId: 'topic-A', progress: -1 })
+        listener({ callId: 'call_0', topicId: 'topic-A', progress: 0.5 })
+        listener({ callId: 'call_0', progress: 0.8 })
+      }
+      expect(progress.mock.calls).toEqual([[0.5], [0.8]])
+      unsubscribe?.()
+    } finally {
+      subscription.mockRestore()
+    }
+  })
+
   it('hands the attachment handle to safeOpen untouched', async () => {
     const { result } = renderHook(() => useMessageLeafCapabilities({ partsByMessageId: {} }))
 
@@ -80,22 +105,13 @@ describe('useMessageLeafCapabilities', () => {
     expect(mockSafeOpen).not.toHaveBeenCalled()
   })
 
-  it('threads the initiating opener through to the text preview', async () => {
-    const opener = document.createElement('button')
-    const { result } = renderHook(() => useMessageLeafCapabilities({ partsByMessageId: {} }))
-
-    await result.current.previewFile?.(pathTarget, opener)
-
-    expect(mockPreview).toHaveBeenCalledWith('/tmp/a.txt', 'a.txt', FILE_TYPE.TEXT, '.txt', opener)
-    expect(mockSafeOpen).not.toHaveBeenCalled()
-  })
-
   // The renderer must never derive this path itself; Main resolves the entry.
   it('asks Main to resolve an entry handle before previewing text', async () => {
     mockGetPhysicalPath.mockResolvedValue('/data/Application Support/notes.txt')
     const { result } = renderHook(() => useMessageLeafCapabilities({ partsByMessageId: {} }))
+    const opener = document.createElement('button')
 
-    await result.current.previewFile?.(entryTarget)
+    await result.current.previewFile?.(entryTarget, opener)
 
     expect(mockGetPhysicalPath).toHaveBeenCalledWith({ id: '019606a0-0000-7000-8000-000000000001' })
     expect(mockPreview).toHaveBeenCalledWith(
@@ -103,7 +119,7 @@ describe('useMessageLeafCapabilities', () => {
       'notes.txt',
       FILE_TYPE.TEXT,
       '.txt',
-      undefined
+      opener
     )
   })
 

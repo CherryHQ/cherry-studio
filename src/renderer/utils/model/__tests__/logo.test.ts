@@ -3,6 +3,16 @@ import { describe, expect, it } from 'vitest'
 import { getModelLogoRef } from '../logo'
 
 describe('getModelLogoRef', () => {
+  it.each([
+    ['gpt-6.3-astra', 'model', 'gpt-6-3-astra'],
+    ['gpt-6-3-astra', 'model', 'gpt-6-3-astra'],
+    ['gpt-6.3-astral', 'provider', 'openai']
+  ])('selects the correct icon for %s on a custom provider', (apiModelId, kind, key) => {
+    const providerId = 'custom-openai'
+    const model = { id: `${providerId}::${apiModelId}`, apiModelId, name: apiModelId, providerId }
+    expect(getModelLogoRef(model)).toMatchObject({ kind, key })
+  })
+
   it('shows the Cherry mark for Cherry Cloud Auto instead of a letter fallback', () => {
     expect(
       getModelLogoRef({

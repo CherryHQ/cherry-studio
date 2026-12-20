@@ -418,6 +418,7 @@
   "setup.login_hint": "GitHub CLI đã được cài đặt nhưng chưa xác thực. Chạy `gh auth login` trong terminal, sau đó nhấn Kiểm tra lại.",
   "setup.login_title": "Đăng nhập bằng GitHub CLI",
   "setup.open_docs": "Tài liệu gh CLI",
+  "sidebar.badge.pr_status.label": "Trạng thái PR",
   "toast.action_failed": "Thao tác GitHub thất bại",
   "toast.action_success": "Đã hoàn tất thao tác",
   "toast.agent_prompt_rejected": "Không thể gửi tác vụ tới Agent",
@@ -433,5 +434,16 @@
   "toast.pr_reopened": "Đã mở lại PR #{{number}}",
   "toast.pull_success": "Đã cập nhật nhánh",
   "toast.review_submitted": "Đã gửi đánh giá",
-  "toast.sent_to_agent": "Đã gửi tác vụ cho Agent"
+  "toast.sent_to_agent": "Đã gửi tác vụ cho Agent",
+  "workspace.source.github_repo.added": "Đã thêm",
+  "workspace.source.github_repo.archived": "Đã lưu trữ",
+  "workspace.source.github_repo.cloned": "Đã clone",
+  "workspace.source.github_repo.empty": "Không tìm thấy kho lưu trữ GitHub nào cho tài khoản này.",
+  "workspace.source.github_repo.empty_search": "Không tìm thấy kho lưu trữ phù hợp.",
+  "workspace.source.github_repo.label": "GitHub",
+  "workspace.source.github_repo.load_more": "Tải thêm",
+  "workspace.source.github_repo.private": "Riêng tư",
+  "workspace.source.github_repo.search_placeholder": "Tìm kiếm kho lưu trữ GitHub của bạn",
+  "workspace.source.github_repo.select_required": "Vui lòng chọn kho lưu trữ GitHub trước.",
+  "workspace.source.github_repo.truncated_hint": "Đang hiển thị {{count}} kho lưu trữ được cập nhật gần đây nhất."
 }

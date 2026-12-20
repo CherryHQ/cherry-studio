@@ -171,6 +171,8 @@ export async function createClaudeAgentToolPolicySnapshot(
   let descriptors: ClaudeToolDescriptor[] = []
   let policy = buildClaudeToolPolicy(agent)
   let disallowed = new Set<string>()
+  // A warm SDK handle may survive a catalog removal. Never let it fall through as an unknown tool.
+  const mountedSources = new Map<string, string>()
   let rebuildSequence = 0
 
   const rebuild = async (nextAgent: Pick<AgentEntity, 'mcps' | 'disabledTools'>) => {
@@ -193,11 +195,16 @@ export async function createClaudeAgentToolPolicySnapshot(
         existingIds.add(descriptor.id)
       }
     }
+    for (const { id, origin, sourceId } of nextDescriptors) {
+      if (origin === 'mcp' && sourceId && !mountedSources.has(id)) mountedSources.set(id, sourceId)
+    }
     descriptors = nextDescriptors
     // Same derivation as the build-time SDK `disallowedTools`, recomputed on every live update so a
     // mid-session disable is honored by `canUseTool` on the warm connection (registry exposure +
     // user opt-out + dependency cascade).
     disallowed = new Set(resolveDisallowedTools(nextAgent, options.conditionContext))
+    const current = new Map(nextDescriptors.map(({ id, sourceId }) => [id, sourceId]))
+    for (const [id, sourceId] of mountedSources) if (current.get(id) !== sourceId) disallowed.add(id)
   }
 
   await rebuild(agent)

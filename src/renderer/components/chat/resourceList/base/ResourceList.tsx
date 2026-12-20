@@ -560,11 +560,16 @@ function RenameField<T extends ResourceListItemBase>({
 
   const restoreListboxFocus = useCallback((input: HTMLInputElement) => {
     // The input unmounts on commit/cancel, dropping focus to <body>.
-    // Return it to the listbox (the single Tab stop) on the next frame.
+    // Return it to the listbox (the single Tab stop) on the next frame, but
+    // only when focus was actually dropped (or is still on the finishing
+    // input) — never steal a target the user deliberately moved to.
     const listbox = input.closest<HTMLElement>('[role="listbox"]')
     if (!listbox) return
     requestAnimationFrame(() => {
-      if (listbox.isConnected) listbox.focus({ preventScroll: true })
+      if (!listbox.isConnected) return
+      const active = document.activeElement
+      if (active && active !== document.body && active !== input && active !== listbox) return
+      listbox.focus({ preventScroll: true })
     })
   }, [])
 

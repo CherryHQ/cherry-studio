@@ -9,6 +9,7 @@ import { replacePromptVariables } from '@main/utils/prompt'
 import { type AgentPromptOverrides, isEditablePromptSection } from '@shared/ai/agentPromptSections'
 import { CONFIG_TOOL_NAME, WEB_FETCH_TOOL_NAME, WEB_SEARCH_TOOL_NAME } from '@shared/ai/builtinTools'
 import type { AgentEntity } from '@shared/data/api/schemas/agents'
+import { AGENT_WORKSPACE_TYPE, type AgentWorkspaceType } from '@shared/data/api/schemas/agentWorkspaces'
 
 import { buildAgentConfigInstructions } from './agentConfigInstructions'
 import { buildArtifactReportingInstructions } from './artifactReportingInstructions'
@@ -49,6 +50,7 @@ export interface AgentRuntimePrompt {
 
 export interface BuildAgentPromptOptions {
   workspacePath: string
+  workspaceType?: AgentWorkspaceType
   agentDataPath: string
   agent: Pick<AgentEntity, 'instructions' | 'configuration' | 'modelName' | 'name'>
   /** Formats a model-facing call reference when the session can reach the tool. */
@@ -79,6 +81,7 @@ const promptBuilder = new PromptBuilder()
 /** Materialize Cherry-owned prompt policy once; runtime adapters only map base/append into their SDK. */
 export async function buildAgentPrompt({
   workspacePath,
+  workspaceType,
   agentDataPath,
   agent,
   referenceTool,
@@ -97,6 +100,8 @@ export async function buildAgentPrompt({
   const builtinRole = agent.configuration?.builtin_role as string | undefined
   const isAssistant = builtinRole === 'assistant'
   const sealed = resolveAgentCapabilities(agent).environment === 'sealed'
+  // System sessions are private sandboxes, not user projects; skip project plugin context collection.
+  const skipPluginContext = sealed || workspaceType === AGENT_WORKSPACE_TYPE.SYSTEM
   let instructions = agent.instructions
 
   if (builtinRole && !instructions?.trim()) {
@@ -162,7 +167,7 @@ export async function buildAgentPrompt({
       [
         'plugin_context',
         'live',
-        sealed
+        skipPluginContext
           ? undefined
           : pluginContext !== undefined
             ? (pluginContext ?? undefined)

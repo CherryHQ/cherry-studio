@@ -1,5 +1,3 @@
-import { getFilePreviewFileName } from '@renderer/utils/filePreview'
-
 import type { MultiEditToolInput, MultiEditToolOutput, ResolvedAgentToolPresentation } from '../shared/agentToolTypes'
 import { AgentToolsType } from '../shared/agentToolTypes'
 import { ClickableFilePath } from '../shared/ClickableFilePath'
@@ -40,13 +38,12 @@ export function MultiEditTool({
   input?: MultiEditToolInput
   output?: MultiEditToolOutput
 }): ResolvedAgentToolPresentation {
-  const filename = input?.file_path ? getFilePreviewFileName(input.file_path) : undefined
   const hasReplaceAll = Array.isArray(input?.edits) && input.edits.some((edit) => edit.replace_all)
 
   return {
     key: AgentToolsType.MultiEdit,
     header: <MultiEditToolHeader input={input} />,
-    headerLink: input?.file_path ? <ClickableFilePath path={input.file_path} displayName={filename} /> : undefined,
+    headerLink: input?.file_path ? <ClickableFilePath path={input.file_path} /> : undefined,
     headerTrailing:
       input?.file_path && hasReplaceAll ? (
         <span className="shrink-0 font-mono text-[11px] text-muted-foreground">replace_all</span>

@@ -46,7 +46,13 @@ export function InlineRename({
         trigger.closest<HTMLElement>('[data-file-entry-id]') ?? trigger.closest<HTMLElement>('[data-ui="files.row"]')
       if (row) {
         requestAnimationFrame(() => {
-          if (row.isConnected) row.focus({ preventScroll: true })
+          if (!row.isConnected) return
+          // Only restore when focus was dropped by the unmount (or is still
+          // on the finishing input); never steal a deliberate target the
+          // user moved to meanwhile.
+          const active = document.activeElement
+          if (active && active !== document.body && active !== trigger && active !== row) return
+          row.focus({ preventScroll: true })
         })
       }
     }

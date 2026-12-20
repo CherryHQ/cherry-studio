@@ -49,10 +49,10 @@ describe('MessageAttachments', () => {
     render(<MessageAttachments handle={handle} name="report.pdf" ext=".pdf" />)
 
     const card = screen.getByRole('button', { name: 'report.pdf' })
-    await user.click(card)
+    await user.tab()
+    expect(card).toHaveFocus()
+    await user.keyboard('{Enter}')
 
-    // The initiating button is captured synchronously and threaded through so
-    // the preview can return focus to this card on close.
     expect(actions.previewFile).toHaveBeenCalledWith({ handle, name: 'report.pdf', ext: '.pdf' }, card)
   })
 

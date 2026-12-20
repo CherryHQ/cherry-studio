@@ -63,4 +63,35 @@ describe('InlineRename focus return (fix/26145)', () => {
     expect(row).toHaveAttribute('tabindex', '-1')
     expect(document.activeElement).not.toBe(document.body)
   })
+
+  it('does not steal focus the user moved elsewhere before the restore frame', async () => {
+    const onConfirm = vi.fn()
+    const onCancel = vi.fn()
+    render(
+      <>
+        <div data-file-entry-id="file-1" data-ui="files.row" tabIndex={-1}>
+          <InlineRename value="report.md" onConfirm={onConfirm} onCancel={onCancel} />
+        </div>
+        <button type="button">Elsewhere</button>
+      </>
+    )
+
+    // Let the mount-time auto-focus timer settle so it cannot refocus the
+    // input during the awaited frame below.
+    await new Promise<void>((resolve) => window.requestAnimationFrame(() => resolve()))
+
+    const input = screen.getByRole('textbox')
+    input.focus()
+    fireEvent.keyDown(input, { key: 'Escape' })
+    expect(onCancel).toHaveBeenCalledOnce()
+
+    // The user deliberately moves focus before the restoration frame runs.
+    const elsewhere = screen.getByRole('button', { name: 'Elsewhere' })
+    elsewhere.focus()
+    expect(elsewhere).toHaveFocus()
+
+    await new Promise<void>((resolve) => window.requestAnimationFrame(() => resolve()))
+
+    expect(elsewhere).toHaveFocus()
+  })
 })

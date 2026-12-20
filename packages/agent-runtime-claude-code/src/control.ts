@@ -13,12 +13,45 @@ import type {
   SDKTaskProgressMessage,
   SDKTaskStartedMessage,
   SDKTaskUpdatedMessage,
-  SDKToolProgressMessage
+  SDKToolProgressMessage,
+  SlashCommand
 } from '@anthropic-ai/claude-agent-sdk'
 
-import type { OperationResult } from '@cherrystudio/agent-runtime'
+import type { OperationResult, RuntimeCommand } from '@cherrystudio/agent-runtime'
 
+import { claudeCommandCatalog } from './commands'
 import { isSyntheticClaudeModel } from './synthetic'
+
+const builtinMessageCommands = new Set(['init', 'pr-comments', 'review', 'security-review', 'team-onboarding'])
+const idleRequiredBuiltins = new Set<string>(
+  claudeCommandCatalog.builtinCommands
+    .filter((command) => 'requiresIdle' in command && command.requiresIdle)
+    .map(({ name }) => name)
+)
+
+/** Annotates builtin idle/message commands, marks skills once loaded, and drops shadowed duplicates. */
+export function normalizeClaudeCommands(
+  commands: readonly SlashCommand[],
+  skills?: ReadonlySet<string>
+): RuntimeCommand[] {
+  const builtins = new Set(commands.filter(({ builtin }) => builtin).map(({ name }) => name))
+  return commands.flatMap((command) => {
+    if (command.builtin) {
+      return [
+        {
+          ...command,
+          ...(idleRequiredBuiltins.has(command.name) && { requiresIdle: true as const }),
+          ...(builtinMessageCommands.has(command.name) && { submitAsMessage: true as const })
+        }
+      ]
+    }
+    if (builtins.has(command.name)) return []
+    if (!skills) return [command]
+    return [
+      skills.has(command.name) ? { ...command, skill: true as const } : { ...command, submitAsMessage: true as const }
+    ]
+  })
+}
 
 export interface ClaudeTaskFact {
   message: SdkTaskSystemMessage
@@ -69,7 +102,7 @@ export type ClaudeControl =
     }
   | {
       type: 'supported-commands'
-      commands: Extract<SDKMessage, { type: 'system'; subtype: 'commands_changed' }>['commands']
+      commands: RuntimeCommand[]
     }
   | { type: 'diagnostic'; message: string; detail?: unknown }
 
@@ -152,7 +185,10 @@ export class ClaudeControlState {
   private readonly taskTools = new Map<string, string>()
   private messageUuid?: string
 
-  constructor(private readonly emit: (event: ClaudeControl) => void) {}
+  constructor(
+    private readonly emit: (event: ClaudeControl) => void,
+    private readonly readSkills?: () => ReadonlySet<string> | undefined
+  ) {}
 
   get snapshot() {
     return {
@@ -370,7 +406,10 @@ export class ClaudeControlState {
         this.reasoningTokens = message.estimated_tokens
         return
       case 'commands_changed':
-        this.emit({ type: 'supported-commands', commands: message.commands })
+        this.emit({
+          type: 'supported-commands',
+          commands: normalizeClaudeCommands(message.commands, this.readSkills?.())
+        })
         return
       case 'background_tasks_changed':
         this.backgroundTasks = message.tasks
