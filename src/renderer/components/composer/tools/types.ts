@@ -57,6 +57,8 @@ export interface ToolDependencies {
 
 export interface ToolContext {
   scope: ComposerToolScope
+  /** Matches ConversationComposerSlot: the chat topic ID or the Agent Session stream topic. */
+  topicId?: string
   /** Absent in Agent Session scope — Sessions have an `agentId` (see `session`), not an assistant row. */
   assistant?: Assistant
   model?: Model

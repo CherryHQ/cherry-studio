@@ -1,5 +1,5 @@
 import { Loader2 } from 'lucide-react'
-import { useCallback, useEffect, useMemo, useRef } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef } from 'react'
 
 import { loggerService } from '@logger'
 import { ComposerPanelSymbol, prepareComposerQuickPanelSearch } from '@renderer/components/composer/quickPanel'
@@ -12,6 +12,7 @@ import { ipcApi } from '@renderer/ipc'
 import { toast } from '@renderer/services/toast'
 import { isSupportedToolUse } from '@renderer/utils/assistant'
 import { AGENT_RUNTIME_CAPABILITIES } from '@shared/ai/agentRuntimeCapabilities'
+import { buildAgentSessionTopicId } from '@shared/ai/agentSessionTopic'
 import type { McpResource } from '@shared/types/mcp'
 
 import { mcpResourceToComposerToken } from '../../variants/shared/composerTokens'
@@ -39,7 +40,8 @@ export function isTextLikeMcpResource(mimeType?: string): boolean {
 }
 
 export const McpResourceComposerRuntime = ({ context }: { context: McpResourceToolContext }) => {
-  const { actions, launcher, model, scope, session, t } = context
+  const { actions, launcher, model, scope, session, t, topicId } = context
+  const interactionTopicId = topicId ?? (session?.sessionId ? buildAgentSessionTopicId(session.sessionId) : undefined)
   const { isOpen, isRootOpen, updateList } = useComposerToolPanel(ComposerPanelSymbol.McpResources)
   const resources = useComposerMcpCatalog(context, isRootOpen || isOpen, listResources)
   // A pick fires an IPC read; the composer can unmount (or the user can pick again) before it lands,
@@ -48,16 +50,18 @@ export const McpResourceComposerRuntime = ({ context }: { context: McpResourceTo
   const selectionGenerationRef = useRef(0)
   const requestIdRef = useRef<string | undefined>(undefined)
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     isMountedRef.current = true
+    selectionGenerationRef.current++
     return () => {
       isMountedRef.current = false
       if (requestIdRef.current)
         void ipcApi
           .request('mcp.request.cancel', { requestId: requestIdRef.current })
           .catch((error) => logger.debug('MCP resource cancellation failed', { error }))
+      requestIdRef.current = undefined
     }
-  }, [])
+  }, [interactionTopicId])
 
   /**
    * Which reader a deferred (reference) pick can rely on. Agent sessions read resources through the
@@ -122,7 +126,7 @@ export const McpResourceComposerRuntime = ({ context }: { context: McpResourceTo
         // between inlining and attaching a reference.
         const preview = await ipcApi.request('mcp.server.read_resource_preview', {
           requestId,
-          topicId: session?.sessionId,
+          topicId: interactionTopicId,
           serverId: resource.serverId,
           uri: resource.uri,
           maxChars: MCP_RESOURCE_INLINE_MAX_CHARS
@@ -156,7 +160,7 @@ export const McpResourceComposerRuntime = ({ context }: { context: McpResourceTo
         if (requestIdRef.current === requestId) requestIdRef.current = undefined
       }
     },
-    [insertReferenceToken, insertText, resourceReader, t, session?.sessionId]
+    [insertReferenceToken, insertText, resourceReader, t, interactionTopicId]
   )
 
   const items = useMemo<QuickPanelListItem[]>(() => {

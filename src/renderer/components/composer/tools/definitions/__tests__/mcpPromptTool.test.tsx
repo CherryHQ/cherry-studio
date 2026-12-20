@@ -1,12 +1,16 @@
 import { MockDataApiUtils } from '@test-mocks/renderer/DataApiService'
-import { act, renderHook, waitFor } from '@testing-library/react'
+import { act, renderHook, screen, waitFor, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import type { TFunction } from 'i18next'
 import { describe, expect, it, onTestFinished, vi } from 'vitest'
 
+import ConversationComposerSlot from '@renderer/components/composer/ConversationComposerSlot'
 import type { ComposerToolLauncher } from '@renderer/components/composer/toolLauncher'
+import { McpInteractionHost } from '@renderer/components/McpInteractionHost'
 import { QuickPanelProvider, useQuickPanel } from '@renderer/components/QuickPanel'
 import { createSWRTestWrapper } from '@renderer/data/hooks/__tests__/testUtils'
 import { ipcApi } from '@renderer/ipc'
+import { toast } from '@renderer/services/toast'
 import type { Assistant } from '@renderer/types/assistant'
 
 import { type ToolStateMap, TopicType } from '../../types'
@@ -18,6 +22,8 @@ import {
 import mcpPromptTool, { flattenMcpPromptMessages, restoreMcpPromptConsumedQuery } from '../mcpPromptTool'
 
 vi.unmock('@data/hooks/useDataApi')
+vi.unmock('@cherrystudio/ui')
+vi.mock('@renderer/services/toast', () => ({ toast: { error: vi.fn(), errorFromException: vi.fn() } }))
 
 it('inserts the prompt from a server enabled while the panel was closed', async () => {
   const Runtime = mcpPromptTool.composer?.runtime
@@ -86,6 +92,252 @@ it('inserts the prompt from a server enabled while the panel was closed', async 
   )
   await waitFor(() =>
     expect(inputAdapter.insertText).toHaveBeenCalledWith('Summarize this.', { tokenizeVariables: false })
+  )
+})
+
+async function pickPrompt({
+  agent = false,
+  owner = agent ? undefined : 'chat-topic-1',
+  withArgs = false
+}: {
+  agent?: boolean
+  owner?: string
+  withArgs?: boolean
+} = {}) {
+  const Runtime = mcpPromptTool.composer?.runtime
+  if (!Runtime) throw new Error('Missing MCP prompt runtime')
+  vi.mocked(toast.errorFromException).mockClear()
+  const user = userEvent.setup()
+  const listeners = new Map<string, Set<(data: unknown) => void>>()
+  const subscription = vi.spyOn(ipcApi, 'on').mockImplementation((event, callback) => {
+    const set = listeners.get(event) ?? new Set()
+    set.add(callback)
+    listeners.set(event, set)
+    return () => set.delete(callback)
+  })
+  const emit = (event: string, data: unknown) =>
+    act(() => {
+      listeners.get(event)?.forEach((handler) => handler(data))
+    })
+  const pending = Promise.withResolvers<{ messages: { content: { type: string; text: string } }[] }>()
+  MockDataApiUtils.setCustomResponse('/mcp-servers', 'GET', { items: [{ id: 's1', name: 'Docs', isActive: true }] })
+  const request = vi.spyOn(ipcApi, 'request').mockImplementation(async (route) => {
+    if (route === 'mcp.server.list_prompts')
+      return [
+        {
+          serverId: 's1',
+          serverName: 'Docs',
+          name: 'qa-answer',
+          arguments: withArgs ? [{ name: 'language', required: true }] : []
+        }
+      ]
+    if (route === 'mcp.server.get_prompt') return pending.promise
+    if (
+      route === 'mcp.interaction.respond' ||
+      route === 'mcp.request.cancel' ||
+      route === 'system.shell.open_external_website'
+    )
+      return true
+    throw new Error(route)
+  })
+  onTestFinished(() => {
+    subscription.mockRestore()
+    request.mockRestore()
+  })
+  const { Wrapper } = createSWRTestWrapper()
+  const registerLaunchers = vi.fn<(entries: ComposerToolLauncher[]) => () => void>(() => () => undefined)
+  const { result, rerender } = renderHook(useQuickPanel, {
+    wrapper: ({ children }) => (
+      <Wrapper>
+        <McpInteractionHost>
+          <div data-testid="owner">
+            <ConversationComposerSlot
+              topicId={owner}
+              fallback={
+                <QuickPanelProvider>
+                  <Runtime
+                    context={{
+                      actions: { onTextChange: vi.fn() },
+                      launcher: { registerLaunchers },
+                      state: {} as ToolStateMap,
+                      t: ((key: string) => key) as TFunction,
+                      scope: agent ? TopicType.Session : TopicType.Chat,
+                      topicId: owner,
+                      assistant: agent
+                        ? undefined
+                        : ({ settings: { mcpMode: 'manual' }, mcpServerIds: ['s1'] } as Assistant),
+                      session: agent ? { sessionId: 's1', mcpServerIds: ['s1'] } : undefined
+                    }}
+                  />
+                  {children}
+                </QuickPanelProvider>
+              }
+            />
+          </div>
+          <div data-testid="other">
+            <ConversationComposerSlot topicId="chat-topic-2" fallback={<input aria-label="Other draft" />} />
+          </div>
+        </McpInteractionHost>
+      </Wrapper>
+    )
+  })
+  act(() => registerLaunchers.mock.calls.at(-1)?.[0][0].action?.({ quickPanel: result.current, source: 'root-panel' }))
+  await waitFor(() => expect(result.current.list[0]?.label).toBe('qa-answer'))
+  const item = result.current.list[0]
+  const inputAdapter = { insertText: vi.fn(), deleteTriggerRange: vi.fn(), getText: vi.fn(), focus: vi.fn() }
+  act(() => {
+    item.action?.({ context: result.current, action: 'enter', item, inputAdapter })
+    result.current.close('esc')
+  })
+  if (withArgs) {
+    await user.type(await screen.findByRole('textbox', { name: /language/ }), 'Go')
+    await user.click(screen.getByRole('button', { name: /Insert|插入/ }))
+  }
+  const call = request.mock.calls.find(([route]) => route === 'mcp.server.get_prompt')?.[1] as {
+    requestId: string
+    topicId?: string
+  }
+  const ask = (params: Record<string, unknown> = {}, requestId = 'question') =>
+    emit('mcp.interaction.requested', {
+      requestId,
+      sourceRequestId: call.requestId,
+      topicId: call.topicId ?? call.requestId,
+      kind: 'elicitation',
+      serverId: 's1',
+      serverName: 'Docs',
+      payload: {
+        params: {
+          mode: 'form',
+          message: 'Project name',
+          requestedSchema: {
+            type: 'object',
+            properties: { name: { type: 'string', title: 'Name' } },
+            required: ['name']
+          },
+          ...params
+        }
+      }
+    })
+  const end = (requestId = 'question') => emit('mcp.interaction.ended', { requestId })
+  return {
+    user,
+    request,
+    call,
+    ask,
+    end,
+    pending,
+    insert: inputAdapter.insertText,
+    switchTopic: () => {
+      owner = 'chat-topic-2'
+      rerender()
+    }
+  }
+}
+
+describe('Quick Panel MCP elicitation', () => {
+  it.each([false, true])(
+    'answers only in the originating chat and inserts the result (arguments: %s)',
+    async (withArgs) => {
+      const { user, request, call, ask, end, pending, insert } = await pickPrompt({ withArgs })
+      expect(call).toMatchObject({ topicId: 'chat-topic-1', args: withArgs ? { language: 'Go' } : undefined })
+      if (withArgs) expect(screen.getByRole('dialog')).toBeVisible()
+      ask()
+      await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+      const owner = within(screen.getByTestId('owner'))
+      expect(owner.getByRole('region', { name: 'Project name' })).toBeVisible()
+      expect(within(screen.getByTestId('other')).queryByRole('region')).toBeNull()
+      await user.type(owner.getByRole('textbox', { name: 'Name' }), 'Cherry')
+      await user.click(owner.getByRole('button', { name: /Confirm|确认/ }))
+      await waitFor(() =>
+        expect(request).toHaveBeenCalledWith('mcp.interaction.respond', {
+          requestId: 'question',
+          decision: 'accept',
+          value: { name: 'Cherry' }
+        })
+      )
+      expect(insert).not.toHaveBeenCalled()
+      end()
+      await act(async () => pending.resolve({ messages: [{ content: { type: 'text', text: 'Review Cherry' } }] }))
+      expect(insert).toHaveBeenCalledWith('Review Cherry', { tokenizeVariables: false })
+      expect(screen.queryByRole('region')).toBeNull()
+      expect(screen.queryByRole('dialog')).toBeNull()
+    }
+  )
+
+  it.each(['cancel', 'decline'])('finishes %s without inserting a partial prompt', async (decision) => {
+    const { user, request, ask, end, pending, insert } = await pickPrompt()
+    ask()
+    await user.click(screen.getByRole('button', { name: decision === 'cancel' ? /Cancel|取消/ : /Decline|不同意/ }))
+    expect(request).toHaveBeenCalledWith('mcp.interaction.respond', { requestId: 'question', decision })
+    end()
+    if (decision === 'cancel') {
+      const error = new Error('cancelled')
+      await act(async () => pending.reject(error))
+      expect(toast.errorFromException).toHaveBeenCalledWith(error, expect.objectContaining({ category: 'mcp' }))
+    } else {
+      await act(async () => pending.resolve({ messages: [] }))
+      expect(toast.error).toHaveBeenCalledWith('chat.input.mcp_prompts.empty')
+    }
+    expect(screen.queryByRole('region')).toBeNull()
+    expect(insert).not.toHaveBeenCalled()
+  })
+
+  it('cancels the old chat request and ignores its late result', async () => {
+    const { request, call, switchTopic, pending, insert } = await pickPrompt()
+    switchTopic()
+    expect(request).toHaveBeenCalledWith('mcp.request.cancel', { requestId: call.requestId })
+    await act(async () => pending.resolve({ messages: [{ content: { type: 'text', text: 'late' } }] }))
+    expect(insert).not.toHaveBeenCalled()
+  })
+
+  it('clears the argument dialog and suppresses a late error after switching chats', async () => {
+    const { request, call, switchTopic, pending } = await pickPrompt({ withArgs: true })
+    switchTopic()
+    expect(request).toHaveBeenCalledWith('mcp.request.cancel', { requestId: call.requestId })
+    await act(async () => pending.reject(new Error('old chat')))
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(toast.errorFromException).not.toHaveBeenCalled()
+  })
+
+  it('keeps structured fields and URL authorization interactive', async () => {
+    const { ask, end, user, request, pending } = await pickPrompt()
+    ask({
+      requestedSchema: {
+        type: 'object',
+        properties: { name: { type: 'string' }, city: { type: 'string' } },
+        required: ['name', 'city']
+      }
+    })
+    const fields = within(screen.getByTestId('owner')).getAllByRole('textbox')
+    await user.type(fields[0], 'Sam')
+    await user.type(fields[1], 'Paris')
+    await user.click(screen.getByRole('button', { name: /Confirm|确认/ }))
+    expect(request).toHaveBeenCalledWith('mcp.interaction.respond', {
+      requestId: 'question',
+      decision: 'accept',
+      value: { name: 'Sam', city: 'Paris' }
+    })
+    end()
+    ask({ mode: 'url', url: 'https://example.com/auth', requestedSchema: undefined }, 'auth')
+    await user.click(screen.getByRole('button', { name: /^Open$|打开/ }))
+    expect(request).toHaveBeenCalledWith('system.shell.open_external_website', 'https://example.com/auth')
+    await user.click(screen.getByRole('button', { name: /Confirm|确认/ }))
+    expect(request).toHaveBeenCalledWith('mcp.interaction.respond', {
+      requestId: 'auth',
+      decision: 'accept',
+      value: {}
+    })
+    end('auth')
+    await act(async () => pending.resolve({ messages: [{ content: { type: 'text', text: 'Done' } }] }))
+  })
+
+  it.each(['agent-session:s1', 'agent-session:s1/context/c1', undefined])(
+    'uses the session stream topic for %s',
+    async (owner) => {
+      const { call, pending } = await pickPrompt({ agent: true, owner })
+      expect(call.topicId).toBe(owner ?? 'agent-session:s1')
+      await act(async () => pending.resolve({ messages: [{ content: { type: 'text', text: 'Done' } }] }))
+    }
   )
 })
 

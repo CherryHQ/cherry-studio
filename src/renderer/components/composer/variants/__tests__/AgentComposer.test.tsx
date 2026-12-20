@@ -1412,6 +1412,7 @@ describe('AgentComposer', () => {
     )
 
     expect(mocks.derivedToolState?.selectableKnowledgeBases).toEqual([knowledgeBaseOne])
+    expect(mocks.runtimeHostProps).toMatchObject({ topicId: 'agent-session:session-1' })
     expect(mocks.runtimeHostProps?.session).toMatchObject({ knowledgeBaseIds: [knowledgeBaseOne.id] })
     expect(mocks.surfaceProps?.resolveKnowledgeBaseMarker?.(knowledgeBaseOne.name)).toMatchObject({
       id: `knowledge:${knowledgeBaseOne.id}`,
