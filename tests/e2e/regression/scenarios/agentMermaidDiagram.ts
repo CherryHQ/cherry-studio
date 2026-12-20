@@ -86,7 +86,9 @@ const NOTE_SOURCE = [
   '  B -->|yes| C[MP162 note end]',
   '```',
   '',
-  ...Array.from({ length: 10 }, (_, index) => `MP162 trailing paragraph ${index + 1}.`),
+  // Blank lines matter: a single newline is only a soft break inside one paragraph, so the live preview would keep
+  // all ten lines in one text node that no exact text lookup can match.
+  Array.from({ length: 10 }, (_, index) => `MP162 trailing paragraph ${index + 1}.`).join('\n\n'),
   ''
 ].join('\n')
 
@@ -208,11 +210,11 @@ const scrollOffsets = (root: Locator) =>
     return { count: scrollables.length, max: Math.max(0, ...scrollables.map((node) => node.scrollTop)) }
   })
 
-/** Replaces `tail` at the end of the rendered line containing `text` inside a plain contenteditable. */
-async function replaceLineTail(page: Page, editable: Locator, text: string, tail: string, replacement: string) {
-  // The click is placed by coordinates, so the line must already be inside the viewport.
-  await editable.scrollIntoViewIfNeeded()
-  const point = await editable.evaluate((element, text) => {
+/** Centre of the first rendered occurrence of `text` inside `scope`, in viewport coordinates. */
+async function textCenter(scope: Locator, text: string): Promise<{ x: number; y: number }> {
+  // Clicks are placed by coordinates, so the scope must already be inside the viewport.
+  await scope.scrollIntoViewIfNeeded()
+  return scope.evaluate((element, text) => {
     const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT)
     for (let node = walker.nextNode(); node; node = walker.nextNode()) {
       const index = node.textContent?.indexOf(text) ?? -1
@@ -221,12 +223,17 @@ async function replaceLineTail(page: Page, editable: Locator, text: string, tail
       range.setStart(node, index)
       range.setEnd(node, index + text.length)
       const rect = range.getBoundingClientRect()
-      if (rect.width > 0) return { left: rect.left, right: rect.right, top: rect.top, bottom: rect.bottom }
+      if (rect.width > 0) return { x: (rect.left + rect.right) / 2, y: (rect.top + rect.bottom) / 2 }
     }
     throw new Error(`"${text}" is not rendered inside the editor`)
   }, text)
+}
+
+/** Replaces `tail` at the end of the rendered line containing `text` inside a plain contenteditable. */
+async function replaceLineTail(page: Page, editable: Locator, text: string, tail: string, replacement: string) {
+  const point = await textCenter(editable, text)
   // Aim at the text itself: the editor's overlay scrollbar can cover the editable's right edge.
-  await page.mouse.click((point.left + point.right) / 2, (point.top + point.bottom) / 2)
+  await page.mouse.click(point.x, point.y)
   await page.keyboard.press('End')
   for (let index = 0; index < tail.length; index += 1) await page.keyboard.press('Shift+ArrowLeft')
   await page.keyboard.type(replacement)
@@ -417,11 +424,14 @@ export async function agentMermaidDiagram(app: RegressionApp, mainWindow: Page, 
       await expect(files.overlay.locator('.mermaid svg')).toHaveCount(0)
       const line = editor.locator('[data-line]').filter({ hasText: `E[${DONE_LABEL}]` })
       await expect(line).toHaveCount(1)
-      await line.click()
-      // Pierre types only at its own selection, so a key command moves the caret to the line end.
-      await editor.press('End')
-      for (let index = 0; index < 'done]'.length; index += 1) await editor.press('Shift+ArrowLeft')
-      await editor.pressSequentially('updated]')
+      // A double-click selects the word in one gesture. Pierre re-syncs its own selection after every key press,
+      // so a run of Shift+ArrowLeft presses can lose one of them and leave a character of the old label behind.
+      const word = await textCenter(line, 'done')
+      await page.mouse.dblclick(word.x, word.y)
+      await expect(editor).toBeFocused()
+      // Pierre types only at its own selection: the overlay range is the sign that it has taken the word over.
+      await expect(files.overlay.locator('[data-selection-range]').first()).toBeVisible()
+      await editor.pressSequentially('updated')
       await expect(editor).toContainText(UPDATED_LABEL)
       await editor.press('ControlOrMeta+s')
       await expect
@@ -453,6 +463,7 @@ export async function agentMermaidDiagram(app: RegressionApp, mainWindow: Page, 
       const line = editor.locator('[data-line]').filter({ hasText: 'MP162 Broken end' })
       await expect(line).toHaveCount(1)
       await line.click()
+      await expect(editor).toBeFocused()
       await editor.press('End')
       await editor.pressSequentially(']')
       await editor.press('ControlOrMeta+s')
