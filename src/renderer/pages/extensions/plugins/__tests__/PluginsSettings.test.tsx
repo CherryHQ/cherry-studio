@@ -1056,6 +1056,46 @@ describe('PluginsSettings lifecycle sync and Clear Data', () => {
     expect(await screen.findByText(description, { exact: false })).toBeVisible()
   })
 
+  it('lets the enable toggle wrap below the skill count badge in a narrow plugin row', async () => {
+    await i18n.changeLanguage('it-it')
+    const registry = new UiPluginRegistry()
+    const plugin = {
+      id: 'qa',
+      version: '0.0.0',
+      builtin: false,
+      installState: 'installed-enabled',
+      runtimeState: 'active',
+      generation: 1,
+      source: 'local',
+      display: { displayName: 'QA' },
+      skills: [
+        { id: 'one', name: 'One', relativeDir: 'skills/one' },
+        { id: 'two', name: 'Two', relativeDir: 'skills/two' }
+      ],
+      mcpServers: [],
+      diagnostics: []
+    }
+    vi.mocked(ipcApi.request).mockImplementation((async (route: string) => {
+      if (route === 'plugin.catalog') return [plugin]
+      if (route === 'plugin.get') return plugin
+      if (route === 'plugin.settings.get') return { generation: 0, values: {} }
+      return undefined
+    }) as typeof ipcApi.request)
+
+    renderWithSWR(<PluginsSettings registry={registry} />)
+    const badge = await screen.findByText('2 competenze')
+    const row = badge.closest('[role=button]')
+    const settingRow = row?.firstElementChild
+    expect(settingRow).toBeTruthy()
+
+    // At the minimum window size with 200% zoom the row is ~174 CSS px wide and the badge cannot shrink,
+    // so the controls must be able to wrap instead of squeezing the badge into the toggle.
+    expect(settingRow).not.toHaveClass('flex-nowrap')
+    expect(settingRow).toHaveClass('flex-wrap')
+    expect(settingRow?.firstElementChild?.className).toMatch(/\bbasis-/)
+    expect(settingRow?.lastElementChild).toHaveClass('ml-auto')
+  })
+
   it('installs an external plugin via preview + confirm and renders Skills, MCP servers, Information, and Uninstall on detail page', async () => {
     const registry = new UiPluginRegistry()
     const installedItem = {
