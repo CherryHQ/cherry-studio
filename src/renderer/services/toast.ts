@@ -7,8 +7,11 @@ import {
   type ErrorToastAction,
   type ErrorToastPresentation,
   errorToastPresentations,
+  resolveErrorProviderAttribution,
   serializeToastError
 } from '@renderer/utils/errorToast'
+import { getProviderDisplayNameById } from '@renderer/utils/naming'
+import { isManagedCherryProviderId } from '@shared/data/presets/cherryai'
 import type { Provider } from '@shared/data/types/provider'
 
 import { openRoute, openSettingsTab } from './mainWindowNavigation'
@@ -48,9 +51,15 @@ export interface ErrorToastContext {
 
 function errorFromException(error: unknown, context: ErrorToastContext = {}): string {
   const serialized = serializeToastError(error)
-  const classification = classifyError(serialized, context.provider?.id)
+  const { providerId, explicitProviderId, modelId } = resolveErrorProviderAttribution(serialized, context.provider?.id)
+  let { provider, modelName } = context
+  // A retry can fail on a different provider. Its settings must not inherit the previous billing URL.
+  if (providerId && providerId !== provider?.id) {
+    provider = { id: providerId, name: getProviderDisplayNameById(providerId) }
+    modelName = explicitProviderId ? modelId : (modelName ?? modelId)
+  }
+  const classification = classifyError(serialized, provider?.id)
   const category = context.category ?? classification.category
-  const provider = context.provider
   const cloudPresentation = getCherryCloudErrorPresentation(serialized, provider?.id, category)
   const planQuota = cloudPresentation.quota
   const outputLimit = serialized.i18nKey === 'output_token_limit_reached'
@@ -59,12 +68,12 @@ function errorFromException(error: unknown, context: ErrorToastContext = {}): st
   const details = planQuota ? cloudPresentation.text : providerErrorText(serialized)
   const opensAccountSettings = classification.navTarget === '/settings/profile'
   const configureLabelKey = opensAccountSettings ? 'toast.error.account' : 'toast.error.configure'
-  const configure = provider
-    ? () =>
-        openSettingsTab(
-          opensAccountSettings ? '/settings/profile' : `/settings/provider?id=${encodeURIComponent(provider.id)}`
-        )
-    : undefined
+  const settingsTarget = opensAccountSettings
+    ? '/settings/profile'
+    : provider && !isManagedCherryProviderId(provider.id)
+      ? (`/settings/provider?id=${encodeURIComponent(provider.id)}` as const)
+      : undefined
+  const configure = settingsTarget ? () => openSettingsTab(settingsTarget) : undefined
   const billing = provider?.websites?.billing
   const actions = {
     configure,
@@ -93,7 +102,7 @@ function errorFromException(error: unknown, context: ErrorToastContext = {}): st
     description:
       [
         context.mcpServer?.name ?? provider?.name,
-        context.modelName,
+        modelName,
         category === 'rate_limit' && context.retryAfterSeconds !== undefined
           ? i18n.t('toast.error.retry_after', { seconds: context.retryAfterSeconds })
           : undefined

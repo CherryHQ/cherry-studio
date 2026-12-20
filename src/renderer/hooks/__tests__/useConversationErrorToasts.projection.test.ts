@@ -2,8 +2,11 @@ import { projectionIpc } from '@test-mocks/renderer/ProjectionIpc'
 import { act, renderHook, waitFor } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
 
+import { dataApiService } from '@data/DataApiService'
 import { toast } from '@renderer/services/toast'
+import { toExecutionFailure } from '@shared/ai/executionFailure'
 import type { MessageProjectionView, TopicProjectionState } from '@shared/ai/messageProjection'
+import type { Provider } from '@shared/data/types/provider'
 
 import { useConversationErrorToasts } from '../useConversationErrorToasts'
 import { useTopicCompletion } from '../useTopicCompletion'
@@ -141,5 +144,51 @@ it('reports an unknown error when an error finish carries no detail', async () =
       expect.objectContaining({ message: '发生未知错误' }),
       expect.anything()
     )
+  )
+})
+
+it.each([
+  { source: 'stream', fallback: true },
+  { source: 'projection', fallback: true },
+  { source: 'projection', fallback: false }
+])('reports quota against the failed provider via $source (fallback=$fallback)', async ({ source, fallback }) => {
+  const primary = { id: 'primary-qa', name: 'MCV Primary QA' }
+  const backup = { id: 'backup-qa', name: 'MCV Backup QA' }
+  const get = vi.mocked(dataApiService.get)
+  get
+    .mockClear()
+    .mockImplementationOnce(async (path) => (path === '/providers/backup-qa' ? backup : primary) as Provider)
+  const topicId = `quota-${source}-${fallback}`
+  const executionId = 'primary-qa::primary-model'
+  const quota = { ...error, message: 'insufficient_quota', statusCode: 429 }
+  const failure = fallback ? { ...quota, providerId: backup.id, modelId: 'backup-model' } : quota
+  const ipc = projectionIpc()
+  const on = vi.mocked(window.api.ipcApi.on)
+  on.mockClear()
+  const { result } = renderHook(() => {
+    const feedback = useConversationErrorToasts(topicId)
+    useTopicCompletion(topicId, [], feedback.onFinish)
+    return feedback
+  })
+  act(() => result.current.track([], queued))
+  await act(async () => {
+    if (source === 'stream') {
+      const listener = on.mock.calls.find(([route]) => route === 'ai.stream.error')![1]
+      listener({ topicId, executionId, attemptId: 10, userMessageId: queued[0].id, error: failure })
+    } else {
+      const view = terminal(topicId, 'error')
+      view.executions[0].executionId = executionId
+      view.messages[0].parts = [
+        { type: 'data-error', data: { ...failure, executionFailure: toExecutionFailure(failure, executionId) } }
+      ]
+      ipc.attachments[0].resolve(view)
+    }
+  })
+  await waitFor(() => expect(toast.errorFromException).toHaveBeenCalledOnce())
+  const provider = fallback ? backup : primary
+  expect.soft(get).toHaveBeenCalledExactlyOnceWith(`/providers/${provider.id}`)
+  expect(toast.errorFromException).toHaveBeenCalledWith(
+    expect.objectContaining(failure),
+    expect.objectContaining({ provider, modelName: fallback ? 'backup-model' : 'primary-model' })
   )
 })

@@ -165,3 +165,64 @@ describe('provider sign-in toasts', () => {
     expect(openSettingsTab).toHaveBeenCalledExactlyOnceWith('/settings/provider?id=openai')
   })
 })
+
+describe('failed provider recovery', () => {
+  const primary = { id: 'primary-qa', name: 'MCV Primary QA' }
+  const backup = { id: 'backup-qa', name: 'MCV Backup QA' }
+  const quota = { name: 'Error', message: 'insufficient_quota', statusCode: 429 }
+  const fallback = { ...quota, providerId: backup.id, modelId: 'backup-model' }
+  const shown = (key: string) => toast.getToastQueue().toasts.find((item) => item.key === key)!
+
+  beforeEach(() => vi.mocked(openSettingsTab).mockClear())
+
+  it.each([
+    { scenario: 'primary quota', error: quota, provider: primary, target: primary.id },
+    { scenario: 'resolved backup', error: fallback, provider: backup, target: backup.id },
+    { scenario: 'stale primary', error: fallback, provider: primary, target: backup.id },
+    {
+      scenario: 'primary billing',
+      error: fallback,
+      provider: { ...primary, websites: { billing: 'https://primary.example/billing' } },
+      target: backup.id
+    },
+    {
+      scenario: 'primary auth',
+      error: { name: 'Error', message: 'Unauthorized', statusCode: 401 },
+      provider: primary,
+      target: primary.id
+    }
+  ])('opens the failed provider settings for $scenario', async ({ error, provider, target }) => {
+    const key = toast.errorFromException(error, { provider })
+    const action = shown(key).action!
+    expect(action.label).toBe(enUS['toast.error.configure'])
+    await action.onClick()
+    expect(openSettingsTab).toHaveBeenCalledExactlyOnceWith(`/settings/provider?id=${target}`)
+  })
+
+  it('updates the settings target when retry fails with backup quota', async () => {
+    const key = toast.errorFromException(
+      { name: 'Error', message: 'Service unavailable', statusCode: 503 },
+      { provider: primary, modelName: 'primary-model', actions: { retry: vi.fn().mockRejectedValue(fallback) } }
+    )
+    expect(shown(key).action?.label).toBe(enUS['toast.error.retry'])
+    await shown(key).action!.onClick()
+    await shown(key).action!.onClick()
+    expect(openSettingsTab).toHaveBeenCalledExactlyOnceWith('/settings/provider?id=backup-qa')
+    expect(shown(key).description).toBe('backup-qa · backup-model')
+  })
+
+  it.each(['cherryai-subscription', 'cherryai'])('omits provider settings for managed %s quota', (providerId) => {
+    const key = toast.errorFromException({ ...quota, providerId }, { provider: primary })
+    expect(shown(key).action).toBeUndefined()
+  })
+
+  it('keeps primary rate limits retryable', async () => {
+    const retry = vi.fn().mockResolvedValue(false)
+    const key = toast.errorFromException(
+      { ...quota, message: 'Rate limit exceeded' },
+      { provider: primary, actions: { retry } }
+    )
+    await shown(key).action!.onClick()
+    expect(retry).toHaveBeenCalledOnce()
+  })
+})

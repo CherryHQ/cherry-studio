@@ -7,7 +7,8 @@ import i18n from '@renderer/i18n/resolver'
 import { ipcApi } from '@renderer/ipc'
 import { toast, type ErrorToastContext } from '@renderer/services/toast'
 import type { ExecutionFinishEvent } from '@renderer/types/message'
-import { getProviderDisplayName } from '@renderer/utils/naming'
+import { resolveErrorProviderAttribution, serializeToastError } from '@renderer/utils/errorToast'
+import { getProviderDisplayName, getProviderDisplayNameById } from '@renderer/utils/naming'
 import type { ActiveExecution, StreamDonePayload, StreamErrorPayload } from '@shared/ai/transport'
 import type { CherryUIMessage } from '@shared/data/types/message'
 import { isUniqueModelId, parseUniqueModelId, type UniqueModelId } from '@shared/data/types/model'
@@ -114,10 +115,21 @@ export function useConversationErrorToasts(scopeKey: string, actions: RecoveryAc
       if (!state.active) return
       const generation = state.generation
       const identity = modelId && isUniqueModelId(modelId) ? parseUniqueModelId(modelId) : undefined
-      const provider = identity
-        ? await dataApiService.get(`/providers/${identity.providerId}`).catch(() => undefined)
+      const primaryModel = message?.metadata?.messageSnapshot?.model
+      const primaryProviderId = identity?.providerId ?? primaryModel?.provider
+      const { providerId, modelId: errorModelId } = resolveErrorProviderAttribution(
+        serializeToastError(error),
+        primaryProviderId
+      )
+      const provider = providerId
+        ? await dataApiService.get(`/providers/${providerId}`).catch(() => undefined)
         : undefined
       if (!state.active || generation !== state.generation) return
+      const sameProvider = !providerId || !primaryProviderId || providerId === primaryProviderId
+      const modelName =
+        sameProvider && (!errorModelId || errorModelId === identity?.modelId)
+          ? (primaryModel?.name ?? identity?.modelId)
+          : errorModelId
       const key = `error:${state.scopeKey}:${message?.id ?? modelId ?? 'send'}`
       state.keys.add(key)
       const recovery: ErrorToastContext['actions'] = {
@@ -139,10 +151,10 @@ export function useConversationErrorToasts(scopeKey: string, actions: RecoveryAc
         key,
         provider: provider
           ? { ...provider, name: getProviderDisplayName(provider) }
-          : identity
-            ? { id: identity.providerId, name: identity.providerId }
+          : providerId
+            ? { id: providerId, name: getProviderDisplayNameById(providerId) }
             : undefined,
-        modelName: message?.metadata?.messageSnapshot?.model?.name ?? identity?.modelId,
+        modelName,
         actions: recovery,
         isCurrent: () => state.active && generation === state.generation
       })
