@@ -210,6 +210,8 @@ const scrollOffsets = (root: Locator) =>
 
 /** Replaces `tail` at the end of the rendered line containing `text` inside a plain contenteditable. */
 async function replaceLineTail(page: Page, editable: Locator, text: string, tail: string, replacement: string) {
+  // The click is placed by coordinates, so the line must already be inside the viewport.
+  await editable.scrollIntoViewIfNeeded()
   const point = await editable.evaluate((element, text) => {
     const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT)
     for (let node = walker.nextNode(); node; node = walker.nextNode()) {
@@ -219,13 +221,12 @@ async function replaceLineTail(page: Page, editable: Locator, text: string, tail
       range.setStart(node, index)
       range.setEnd(node, index + text.length)
       const rect = range.getBoundingClientRect()
-      if (rect.width > 0) return { top: rect.top, bottom: rect.bottom }
+      if (rect.width > 0) return { left: rect.left, right: rect.right, top: rect.top, bottom: rect.bottom }
     }
     throw new Error(`"${text}" is not rendered inside the editor`)
   }, text)
-  const box = await editable.boundingBox()
-  if (!box) throw new Error('The editor has no layout box')
-  await page.mouse.click(box.x + box.width - 4, (point.top + point.bottom) / 2)
+  // Aim at the text itself: the editor's overlay scrollbar can cover the editable's right edge.
+  await page.mouse.click((point.left + point.right) / 2, (point.top + point.bottom) / 2)
   await page.keyboard.press('End')
   for (let index = 0; index < tail.length; index += 1) await page.keyboard.press('Shift+ArrowLeft')
   await page.keyboard.type(replacement)
@@ -722,8 +723,12 @@ export async function agentMermaidDiagram(app: RegressionApp, mainWindow: Page, 
     await test.step('MP-162 step 6: a note mermaid block renders without blocking the live preview', async () => {
       await selectSidebarApp(page, 'Notes')
       const notes = page.locator('[data-ui~="notes.view"]:visible')
-      const content = notes.locator('.rich-editor-content[contenteditable="true"]')
-      const wrapper = notes.locator('.code-block-wrapper').first()
+      // The live preview's editable surface is TipTap's .ProseMirror. `.rich-editor-content` only wraps it in a
+      // ScrollArea, and the viewport of that ScrollArea is the element that scrolls the note.
+      const editor = notes.locator('[data-ui~="notes.editor"][data-file-edit]')
+      const content = editor.locator('[contenteditable="true"]')
+      const scroller = editor.locator('.rich-editor-content [data-slot="scroll-area-viewport"]')
+      const wrapper = editor.locator('.code-block-wrapper').first()
       const tools = wrapper.locator('.code-block-header')
       const host = wrapper.locator('.mermaid')
       const sampler = await startFrameSampler(page)
@@ -732,9 +737,10 @@ export async function agentMermaidDiagram(app: RegressionApp, mainWindow: Page, 
         await expect(content).toBeVisible()
         await expect(content).toContainText('MP162 note paragraph 1')
         // The worker renders the diagram: the live preview keeps scrolling and taking text meanwhile.
-        await content.hover()
+        // Hover one paragraph: the surface is taller than the viewport, so its centre can be scrolled out of view.
+        await content.getByText(/^MP162 note paragraph 1:/).hover()
         await page.mouse.wheel(0, 600)
-        await expect.poll(() => content.evaluate((element) => element.scrollTop)).toBeGreaterThan(0)
+        await expect.poll(() => scroller.evaluate((element) => element.scrollTop)).toBeGreaterThan(0)
         await content.getByText('MP162 trailing paragraph 10.', { exact: true }).click()
         await page.keyboard.press('End')
         await page.keyboard.type(' MP162 typed while the diagram renders')
@@ -751,6 +757,7 @@ export async function agentMermaidDiagram(app: RegressionApp, mainWindow: Page, 
       // The block's own toggle exposes the source; a saved change re-renders the diagram.
       await tools.getByRole('button', { name: en['code_block.edit.label'], exact: true }).click()
       const source = wrapper.locator('pre.language-mermaid')
+      await expect(source).toBeVisible()
       await expect(source).toContainText(NOTE_LABEL)
       await expect(host).toHaveCount(0)
       await replaceLineTail(page, source, `B{${NOTE_LABEL}}`, `${NOTE_LABEL}}`, `${NOTE_LABEL_UPDATED}}`)
@@ -807,7 +814,9 @@ export async function agentMermaidDiagram(app: RegressionApp, mainWindow: Page, 
               method: 'DELETE',
               path: `/providers/${providerId}`
             })
-            if (removed.status !== 200) failures.push(`Cannot delete case provider ${providerId}: ${removed.status}`)
+            // DELETE /providers/:id answers 204 (ApiServer infers NO_CONTENT); 404 means an earlier cleanup removed it.
+            if (removed.status !== 204 && removed.status !== 404)
+              failures.push(`Cannot delete case provider ${providerId}: ${removed.status}`)
           }
           const agents = await window.api.dataApi.request({
             id: 'mp162-cleanup-agents',
