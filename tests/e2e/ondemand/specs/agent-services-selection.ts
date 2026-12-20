@@ -1,5 +1,6 @@
 import { expect } from '@playwright/test'
 
+import { QaError } from '../../../../scripts/e2e/ondemand/report'
 import type { ScenarioContext } from '../../../../scripts/e2e/ondemand/steps'
 import { evaluateCdpExpression } from '../../../../scripts/e2e/regression/cdpClient'
 import { readAppRecord } from '../../../../scripts/e2e/regression/lifecycle'
@@ -85,7 +86,18 @@ async function installDetectionBarrier(inspector: string) {
   )
 }
 
+/** Report UI expectation failures as steps-phase assertions (exit 1), not controller errors. */
 export default async function agentServicesSelection(context: ScenarioContext): Promise<void> {
+  try {
+    await runSelectionScenario(context)
+  } catch (error) {
+    if (error instanceof Error && 'matcherResult' in error)
+      throw new QaError('steps', 1, 'ASSERTION_FAILED', error.message)
+    throw error
+  }
+}
+
+async function runSelectionScenario(context: ScenarioContext): Promise<void> {
   const applicationSha = process.env.QA_SHA
   if (applicationSha !== BASE && applicationSha !== HEAD)
     throw new Error('This capture is pinned to the recorded base and PR head')
@@ -155,6 +167,8 @@ export default async function agentServicesSelection(context: ScenarioContext): 
     }
     expect(await getSelection()).toBe(isHead ? missingEntry : undefined)
     await installDetectionBarrier(inspector)
+    // The detect button's icon spins only while detection is in flight; it is the settled signal on both builds.
+    const detecting = page.locator('[data-ui~="code.navigation"] .animate-spin')
     try {
       await go(directory)
       await context.runSteps([{ verb: 'expectVisible', selector: '[data-ui~="code.view"]:visible' }])
@@ -163,12 +177,15 @@ export default async function agentServicesSelection(context: ScenarioContext): 
           timeout: 30_000
         })
         .toBeGreaterThan(0)
+      await expect(detecting).toHaveCount(1)
       if (isHead) await expect(heading).toHaveCount(0)
       else await expect(heading).toHaveText('Claude Code')
       expect(await getSelection()).toBe(isHead ? missingEntry : undefined)
       await context.screenshot('missing-entry-detection-pending')
       expect(await getSelection()).toBe(isHead ? missingEntry : undefined)
       if (isHead) expect(await selectionWrites()).toEqual([])
+      await evaluateCdpExpression(inspector, 'globalThis.__qa27017?.restore()')
+      await expect(detecting).toHaveCount(0)
     } finally {
       await evaluateCdpExpression(inspector, 'globalThis.__qa27017?.restore()')
     }
