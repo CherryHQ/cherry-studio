@@ -111,7 +111,6 @@ export function ProviderImageEndpointFields({
           <HelpTooltip content={editDialectHelp} />
         </div>
         <Select
-          disabled={!imageEditDialectSupported}
           value={value.imageEditDialect}
           onValueChange={(dialect) =>
             onChange({ ...value, imageEditDialect: dialect as typeof value.imageEditDialect })
@@ -123,7 +122,10 @@ export function ProviderImageEndpointFields({
             <SelectItem value="openai-multipart">
               {t('settings.provider.image_endpoints.image_edit_dialect.openai_multipart')}
             </SelectItem>
-            <SelectItem value="json-images">
+            {/* Only the JSON option is gated: disabling the whole select would
+                strand a provider that already persisted `json-images` with no
+                way back to multipart. */}
+            <SelectItem value="json-images" disabled={!imageEditDialectSupported}>
               {t('settings.provider.image_endpoints.image_edit_dialect.json_images')}
             </SelectItem>
           </SelectContent>

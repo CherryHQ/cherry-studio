@@ -1730,13 +1730,15 @@ export class AiService extends BaseService {
         // re-extracts from `responseBody` (kept for error-code classification)
         // and preserves guidance appended to that message. `@cherrystudio/ai-core`'s
         // executor wraps every SDK failure in a plain ImageGenerationError, so
-        // unwrap the cause chain before matching APICallError.
+        // unwrap the cause chain before matching APICallError. Keyed on the
+        // model actually created: with no base URL the JSON model is skipped
+        // and the request really went out multipart.
         const apiCallError = findErrorInChain(
           error,
           (candidate): candidate is APICallError => APICallError.isInstance(candidate) && candidate.statusCode === 400
         )
         if (
-          !useJsonImageEdit &&
+          !jsonImageEditModel &&
           sdkConfig.providerId === 'openai-compatible' &&
           (inputImages?.length ?? 0) > 0 &&
           apiCallError

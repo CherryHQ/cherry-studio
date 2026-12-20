@@ -68,6 +68,10 @@ describe('JsonImageEditModel (SenseNova dialect, #21316)', () => {
     expect(requests).toHaveLength(1)
     expect(requests[0].url).toBe('https://token.sensenova.cn/v1/images/generations')
     expect(requests[0].body).not.toHaveProperty('images')
+
+    // The edit-only `n=1` limit does not block text-to-image counts.
+    await image.doGenerate(opts({ n: 2 }))
+    expect(requests[1].body).toMatchObject({ n: 2 })
   })
 
   it('maps canonical vendor extras to wire names in the JSON body', async () => {
@@ -96,6 +100,40 @@ describe('JsonImageEditModel (SenseNova dialect, #21316)', () => {
       opts({ files: [file(1)], providerOptions: { sensenova: { watermark: false, prompt_extend: false } } })
     )
     expect(requests[1].body).toMatchObject({ watermark: false, prompt_extend: false })
+
+    // Every other catalog key renames through the single canonical→wire
+    // mapping, and an explicit wire-ready key wins over its canonical alias.
+    await image.doGenerate(
+      opts({
+        files: [file(1)],
+        providerOptions: {
+          sensenova: { negativePrompt: 'blurry', outputFormat: 'png', addWatermark: true, watermark: false }
+        }
+      })
+    )
+    expect(requests[2].body).toMatchObject({ negative_prompt: 'blurry', output_format: 'png', watermark: false })
+    expect(requests[2].body).not.toHaveProperty('negativePrompt')
+    expect(requests[2].body).not.toHaveProperty('outputFormat')
+    expect(requests[2].body).not.toHaveProperty('addWatermark')
+  })
+
+  it('honours an explicit response_format and never retries it away, even when the rejection names it', async () => {
+    const bodies: Array<Record<string, unknown>> = []
+    const capturing = new JsonImageEditModel('sensenova-u1.5-fast', {
+      provider: 'custom',
+      url: ({ path }) => `https://token.sensenova.cn/v1${path}`,
+      headers: () => ({}),
+      fetch: async (_input: RequestInfo | URL, init?: RequestInit) => {
+        bodies.push(JSON.parse(String(init?.body)))
+        return fail(400, "Unknown parameter: 'response_format'")
+      }
+    })
+
+    await expect(
+      capturing.doGenerate(opts({ files: [file(1)], providerOptions: { custom: { response_format: 'url' } } }))
+    ).rejects.toMatchObject({ statusCode: 400 })
+    expect(bodies).toHaveLength(1)
+    expect(bodies[0]).toHaveProperty('response_format', 'url')
   })
 
   it('rejects masked edits before any request instead of dropping the mask', async () => {

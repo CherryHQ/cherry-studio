@@ -1,6 +1,7 @@
 import { APICallError, type ImageModelV3, type ImageModelV3CallOptions, type SharedV3Warning } from '@ai-sdk/provider'
 import { type FetchFunction } from '@ai-sdk/provider-utils'
 
+import { IMAGE_PARAM_CATALOG_KEYS, wireName, type CanonicalParamKey } from '@cherrystudio/provider-registry'
 import { mergeHeaders } from '@main/utils/http'
 import { getSafeProviderErrorMessage } from '@shared/ai/providerError'
 
@@ -83,26 +84,33 @@ function imageUsageMetadata(raw: unknown): Record<string, unknown> {
 }
 
 /**
- * Canonical `paramValues` keys AiService forwards verbatim (WireProfile
- * passthrough) → their JSON wire names. The fallback diffusion profile does
- * not map these, so without this the body would carry `addWatermark` /
- * `promptExtend` instead of SenseNova's `watermark` / `prompt_extend`.
- * Already-wire keys (`watermark`, `prompt_extend`) pass through untouched.
+ * AiService forwards the vendor bag verbatim (WireProfile passthrough): the
+ * fallback diffusion profile only wire-names its `forward` list, so any other
+ * canonical key (`addWatermark`, `promptExtend`, `outputFormat`, …) would leak
+ * camelCase onto the JSON wire. Rename every catalog key through the single
+ * canonical→wire mapping (`wireName`: `addWatermark` → `watermark`,
+ * `promptExtend` → `prompt_extend`, `imageResolution` → `size`, plain
+ * camelCase → snake_case). Already-wire keys (`watermark`, `prompt_extend`)
+ * pass through untouched, and an explicit wire-ready key wins over a canonical
+ * alias of the same field. `numImages` is excluded: it is the native SDK `n`
+ * option, never a body field of its own.
  */
-const CANONICAL_TO_JSON_WIRE: Record<string, string> = {
-  addWatermark: 'watermark',
-  promptExtend: 'prompt_extend'
+const CATALOG_PARAM_KEYS: ReadonlySet<string> = new Set(IMAGE_PARAM_CATALOG_KEYS)
+
+function toJsonWireKey(key: string): string {
+  if (key === 'numImages' || !CATALOG_PARAM_KEYS.has(key)) return key
+  return wireName(key as CanonicalParamKey)
 }
 
 function toJsonWireArgs(bag: Record<string, unknown>): Record<string, unknown> {
   const args: Record<string, unknown> = {}
   // Explicit wire-ready keys win over a canonical alias of the same field.
   for (const [key, value] of Object.entries(bag)) {
-    if (!(key in CANONICAL_TO_JSON_WIRE)) args[key] = value
+    if (toJsonWireKey(key) === key) args[key] = value
   }
   for (const [key, value] of Object.entries(bag)) {
-    const wireKey = CANONICAL_TO_JSON_WIRE[key]
-    if (wireKey && !(wireKey in args)) args[wireKey] = value
+    const wireKey = toJsonWireKey(key)
+    if (wireKey !== key && !(wireKey in args)) args[wireKey] = value
   }
   return args
 }
@@ -133,12 +141,16 @@ export class JsonImageEditModel implements ImageModelV3 {
     }
 
     const filesList = files ?? []
+    const isEdit = filesList.length > 0
     if (filesList.length > MAX_JSON_IMAGE_EDIT_INPUT_IMAGES) {
       throw new Error(
         `Too many reference images for JSON image edits (got ${filesList.length}, max ${MAX_JSON_IMAGE_EDIT_INPUT_IMAGES})`
       )
     }
-    if (typeof n === 'number' && n !== 1) {
+    // The `n=1` limit is edit-specific (SenseNova's `/images/edits` schema);
+    // text-to-image forwards `n` to `/images/generations` like the
+    // OpenAI-compatible default model.
+    if (isEdit && typeof n === 'number' && n !== 1) {
       throw new Error(`JSON image edits only support n=1 (got n=${n})`)
     }
 
@@ -150,7 +162,6 @@ export class JsonImageEditModel implements ImageModelV3 {
     delete bagWithoutResponseFormat.response_format
     const args = toJsonWireArgs(bagWithoutResponseFormat)
 
-    const isEdit = filesList.length > 0
     const path = isEdit ? '/images/edits' : '/images/generations'
     const url = this.config.url({ modelId: this.modelId, path })
 
@@ -159,8 +170,10 @@ export class JsonImageEditModel implements ImageModelV3 {
         model: this.modelId,
         prompt: prompt ?? '',
         ...(typeof n === 'number' ? { n } : {}),
-        ...(typeof size === 'string' ? { size } : {}),
         ...args,
+        // The native SDK `size` wins over a bag-derived `size` (e.g. the
+        // `imageResolution` canonical alias mapped above).
+        ...(typeof size === 'string' ? { size } : {}),
         ...(responseFormat != null ? { response_format: responseFormat } : {})
       }
       if (isEdit) {
@@ -229,9 +242,16 @@ export class JsonImageEditModel implements ImageModelV3 {
       posted = await postJson(defaultResponseFormat)
     } catch (error) {
       // No blind retry: only resubmit when the rejection itself names
-      // `response_format` (unknown/unsupported parameter). Any other 400/422
-      // surfaces immediately instead of submitting a second paid request.
-      if (defaultResponseFormat == null || !isResponseFormatRejection(error)) throw error
+      // `response_format` (unknown/unsupported parameter) AND that field was
+      // our own `b64_json` default — an explicit user/provider
+      // `response_format` is never retried away (the OpenAI-compatible
+      // patch's contract), and models with a default format send none to
+      // retry away. Any other 400/422 surfaces immediately instead of
+      // submitting a second paid request.
+      const responseFormatWasDefaulted = explicitResponseFormat === undefined && !hasDefaultResponseFormat(this.modelId)
+      if (!responseFormatWasDefaulted || defaultResponseFormat == null || !isResponseFormatRejection(error)) {
+        throw error
+      }
       try {
         posted = await postJson(null)
       } catch {
