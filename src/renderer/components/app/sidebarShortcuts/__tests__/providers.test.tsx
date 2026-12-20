@@ -41,7 +41,6 @@ describe('core sidebar shortcut providers', () => {
   it.each([
     ['core.app', 'files', 'workspace', '/app/files'],
     ['core.app', 'api_gateway', 'workspace', '/app/api-gateway'],
-    ['core.app', 'usage', 'workspace', '/app/usage'],
     ['core.app', 'code_tools', 'workspace', '/app/local-agents'],
     ['core.mini-app', 'mini app/one', 'workspace', '/app/mini-app/mini%20app%2Fone'],
     ['core.agent', 'agent/one', 'workspace', '/app/agents?agentId=agent%2Fone'],
@@ -81,13 +80,13 @@ describe('core sidebar shortcut providers', () => {
     expect(app.isActive?.(target, { url: '/app/api-gateway' })).toBe(true)
   })
 
-  it('resolves the usage shortcut label and active route', async () => {
+  it('rejects legacy usage shortcuts now that usage lives in settings', async () => {
     const app = provider('core.app')
     const target = createSidebarShortcutTarget('core.app', 'usage')
-    expect(app.validate(target)).toBe(true)
+    expect(app.validate(target)).toBe(false)
     const resolved = await app.resolveMany([target])
-    expect([...resolved.values()][0]?.label).toBe('settings.usage.title')
-    expect(app.isActive?.(target, { url: '/app/usage' })).toBe(true)
+    expect(resolved.size).toBe(0)
+    expect(app.isActive?.(target, { url: '/app/usage' })).toBe(false)
   })
 
   it('resolves the marketplace shortcut as Extensions with Blocks icon and /app/marketplace* tab reuse', async () => {

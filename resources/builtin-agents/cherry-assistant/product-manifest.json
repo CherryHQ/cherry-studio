@@ -55,10 +55,6 @@
       {
         "id": "api_gateway",
         "path": "/app/api-gateway"
-      },
-      {
-        "id": "usage",
-        "path": "/app/usage"
       }
     ],
     "all": [
