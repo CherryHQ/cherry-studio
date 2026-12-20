@@ -28,6 +28,7 @@ async function ensureAgentModel(
 import { agentPermissionDecisions } from '../scenarios/agentPermissionDecisions'
 import { agentPreviewPanel } from '../scenarios/agentPreviewPanel'
 import { agentRuntimeMessages } from '../scenarios/agentRuntimeMessages'
+import { agentScheduledTaskConversation } from '../scenarios/agentScheduledTaskConversation'
 import { agentSessionList } from '../scenarios/agentSessionList'
 import { agentStatusPanel } from '../scenarios/agentStatusPanel'
 import { agentTaskPlanProjection } from '../scenarios/agentTaskPlanProjection'
@@ -160,4 +161,9 @@ test(...caseDefinition('MP-167'), async ({ app, mainWindow: page }, testInfo) =>
 test(...caseDefinition('MP-49'), async ({ app, mainWindow: page }, testInfo) => {
   test.setTimeout(10 * 60_000)
   await agentWorkspaceBinding(app, page, testInfo)
+})
+
+test(...caseDefinition('MP-145'), async ({ app, mainWindow: page }, testInfo) => {
+  test.setTimeout(12 * 60_000)
+  await agentScheduledTaskConversation(app, page, testInfo)
 })

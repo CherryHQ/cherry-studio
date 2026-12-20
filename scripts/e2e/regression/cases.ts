@@ -830,6 +830,14 @@ export const REGRESSION_CASES = [
     tasks: ['system-integration', 'daily-1220', 'daily-20261220'],
     phase: 'system',
     capabilities: []
+  },
+  {
+    id: 'MP-145',
+    title:
+      'Scheduled task created through an Agent conversation (Create with Agent draft, task card, view, run, delete)',
+    tasks: ['agents', 'scheduled-tasks', 'daily-1220', 'daily-20261220'],
+    phase: 'agentRuntimes',
+    capabilities: []
   }
 ] as const
 
