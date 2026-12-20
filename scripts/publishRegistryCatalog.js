@@ -148,18 +148,38 @@ function projectLegacyImageParams(schemaVersion, file, document, catalog) {
 }
 
 /** Prune until the frozen validator accepts, or `null` when a break is not droppable. */
-function downconvert(validateCatalogFile, file, document, schemaVersion, catalog) {
-  let dropped = projectLegacyImageParams(schemaVersion, file, document, catalog)
+function downconvert(validateCatalogFile, file, document, schemaVersion, catalog, normalization) {
+  let changed = projectLegacyImageParams(schemaVersion, file, document, catalog) > 0
+  if (schemaVersion <= 4 && file === 'provider-models.json' && Array.isArray(document.overrides)) {
+    const { normalizeModelId, providerOfferCanonicalPriority: canonicalPriority } = normalization
+    const groups = Map.groupBy(
+      document.overrides.filter((offer) => !(offer.providerId === 'cherryin' && offer.apiModelId === 'qwen/qwen4-max')),
+      ({ providerId, modelId }) => {
+        // Legacy CherryIN fallback strips variant suffixes but keeps the parameter size.
+        const key = providerId === 'cherryin' ? normalizeModelId(modelId, { keepParameterSize: true }) : modelId
+        return `${providerId}::${key}`
+      }
+    )
+    // Legacy indexes use the first row as the canonical offer. Without a standard CherryIN row, variant prices bleed into fallback.
+    const projected = [...groups.values()].flatMap((offers) => {
+      offers.sort((a, b) => canonicalPriority(b) - canonicalPriority(a))
+      if (offers[0].providerId !== 'cherryin' || canonicalPriority(offers[0]) >= 2) return offers
+      return offers.filter((offer) => !offer.pricing)
+    })
+    changed ||=
+      projected.length !== document.overrides.length || projected.some((offer, i) => offer !== document.overrides[i])
+    document.overrides = projected
+  }
   for (;;) {
     try {
       validateCatalogFile(file, document)
-      return { document, dropped }
+      return { document, changed }
     } catch (error) {
       const issues = error && typeof error === 'object' ? error.issues : null
       if (!Array.isArray(issues) || issues.length === 0) return null
       const pruned = dropIssuePaths(document, issues.map((issue) => issue.path).sort(comparePathsDescending))
       if (pruned === 0) return null
-      dropped += pruned
+      changed = true
     }
   }
 }
@@ -183,6 +203,7 @@ async function publishRegistryCatalog({
   revision
 }) {
   const { stampAndSerialize } = await import('../packages/provider-registry/scripts/catalogSerialization.mjs')
+  const normalization = await import('../packages/provider-registry/src/utils/normalize.ts')
   const published = []
   const originals = Object.fromEntries(
     CATALOG_FILES.map((file) => [file, fs.readFileSync(path.join(sourceDirectory, file))])
@@ -206,13 +227,13 @@ async function publishRegistryCatalog({
         contents[file] = original
         continue
       }
-      const result = downconvert(validateCatalogFile, file, JSON.parse(original), version, catalog)
+      const result = downconvert(validateCatalogFile, file, JSON.parse(original), version, catalog, normalization)
       if (!result) {
         console.error(`v${version}: ${file} has a break that cannot be dropped, leaving the dir untouched`)
         break
       }
       // Re-serialize only what actually changed, so an untouched file stays byte-identical.
-      if (result.dropped === 0) {
+      if (!result.changed) {
         contents[file] = original
       } else {
         delete result.document.version
@@ -225,7 +246,8 @@ async function publishRegistryCatalog({
     const manifestPath = path.join(destination, 'manifest.json')
     // An older dir keeps the semantic floor it was published with; only the
     // current version tracks REGISTRY_MIN_APP_VERSION.
-    const floor = (version === currentVersion ? null : readPublishedMinAppVersion(manifestPath)) ?? minAppVersion
+    const legacyFloor = version === currentVersion ? null : readPublishedMinAppVersion(manifestPath)
+    const floor = legacyFloor ?? (version === 4 && version < currentVersion ? '2.1.11' : minAppVersion)
     const manifest = {
       minAppVersion: floor,
       sourceAppVersion,

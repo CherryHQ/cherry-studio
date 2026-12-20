@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event'
 import { useState } from 'react'
 import { beforeAll, describe, expect, it, vi } from 'vitest'
 
-import type { CommandContextMenuExtraItem, MaybePromise } from '@renderer/components/command'
+import type { MenuAction, MaybePromise } from '@renderer/components/command'
 import type { FileTreeNode } from '@renderer/components/FileTree'
 
 import { ArtifactPaneBreadcrumb } from '../ArtifactPaneBreadcrumb'
@@ -16,17 +16,17 @@ const openedMenus = vi.hoisted(() => [] as string[][])
 vi.mock('@renderer/components/command', () => ({
   CommandContextMenu: ({
     children,
-    extraItems = [],
-    getExtraItems
+    contributions = [],
+    resolveContributions
   }: {
     children: React.ReactNode
-    extraItems?: readonly CommandContextMenuExtraItem[]
-    getExtraItems?: () => MaybePromise<readonly CommandContextMenuExtraItem[]>
+    contributions?: readonly MenuAction[]
+    resolveContributions?: () => MaybePromise<readonly MenuAction[]>
   }) => (
     <div
       onContextMenu={async (event) => {
         event.stopPropagation()
-        const items = getExtraItems ? await getExtraItems() : extraItems
+        const items = resolveContributions ? await resolveContributions() : contributions
         openedMenus.push(items.map((item) => (item.type === 'separator' ? '-' : item.id)))
       }}>
       {children}
@@ -34,7 +34,7 @@ vi.mock('@renderer/components/command', () => ({
   )
 }))
 
-const menuItem = (id: string): CommandContextMenuExtraItem => ({ type: 'item', id, label: id, onSelect: () => {} })
+const menuItem = (id: string): MenuAction => ({ type: 'command', id, label: id, run: () => {} })
 
 const file = (id: string): FileTreeNode => ({ id, name: id.split('/').pop()!, kind: 'file', path: id })
 const folder = (id: string, children: FileTreeNode[] = []): FileTreeNode => ({

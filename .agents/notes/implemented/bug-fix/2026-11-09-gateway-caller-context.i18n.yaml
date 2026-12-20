@@ -1,5 +1,5 @@
 # Bilingual-pair consistency record (docs/dev/i18n/README.md).
 # After editing either side, update its counterpart and re-record with:
 #   pnpm docs:check-pairing --write .agents/notes/implemented/bug-fix/2026-11-09-gateway-caller-context.md
-2026-11-09-gateway-caller-context.md: 82947f0c5e6a11575c36037e79d65e982d64bb39
-2026-11-09-gateway-caller-context.zh.md: 33e80092bd2d11820c2d28695451353561f7f2a6
+2026-11-09-gateway-caller-context.md: 532d6c7c0d600f7f1dfb676af420ca9bde9cf695
+2026-11-09-gateway-caller-context.zh.md: 67d76c35e94849e37897ae85271d4b6b6c8950b3

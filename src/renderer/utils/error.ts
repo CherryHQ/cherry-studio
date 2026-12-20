@@ -16,8 +16,8 @@ import type {
 } from '@renderer/types/error'
 import { isSerializedAiSdkApiCallError, isSerializedAiSdkRetryError } from '@renderer/types/error'
 import { getSafeProviderErrorMessage, serializeNestedProviderError } from '@shared/ai/providerError'
+import { CliConfigError } from '@shared/cliConfig'
 import { aiErrorDetail, aiStreamAdmissionReason, isAgentSessionArchiveBusyError } from '@shared/ipc/errors/ai'
-import { CliConfigError } from '@shared/utils/cliConfig'
 import { getSafeLocalErrorMessage } from '@shared/utils/localError'
 import { safeSerialize } from '@shared/utils/serialize'
 
@@ -208,7 +208,7 @@ export const serializeError = (error: AiSdkErrorUnion): SerializedError => {
   if ('availableTools' in error) serializedError.availableTools = error.availableTools ?? null
   if ('reason' in error) serializedError.reason = error.reason
   if ('lastError' in error) serializedError.lastError = serializeNestedProviderError(error.lastError)
-  if ('errors' in error) serializedError.errors = error.errors.map(serializeNestedProviderError)
+  if ('errors' in error) serializedError.errors = error.errors.map((nested) => serializeNestedProviderError(nested))
   if ('originalError' in error)
     serializedError.originalError = InvalidToolInputError.isInstance(error.originalError)
       ? serializeInvalidToolInputError(error.originalError)

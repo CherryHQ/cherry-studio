@@ -113,7 +113,7 @@ to enable it. It is disabled by default.
 
 1. Configure a working provider and model in **Settings → Model Provider** for
    model requests. Keep Cherry Studio running while the client uses the gateway.
-2. Open **Unified Gateway** from the Launchpad apps grid, or open **Settings → Unified Gateway** (also linked from **Settings → Device Connections**). Right-click the Launchpad tile to pin it to the sidebar. While stopped, choose an available port
+2. Open **Unified Gateway** from the Launchpad apps grid. Right-click the Launchpad tile to pin it to the sidebar. While stopped, choose an available port
    between `1000` and `65535` if the default `23333` is already in use.
 3. Click **Start** and wait for **Running**.
 4. Under **Connect on this computer**, copy the Base URL (`/v1`) or the full
@@ -128,7 +128,7 @@ work without the key.
 
 ### Stop the gateway and automatic startup
 
-Open **Unified Gateway** from the Launchpad or **Settings → Unified Gateway** and click **Stop**. This clears the saved
+Open **Unified Gateway** from the Launchpad and click **Stop**. This clears the saved
 startup setting and closes remote-device sessions. LAN API sharing remains configured for the next start.
 Gateway-dependent clients and Agent routes need the gateway again before they can
 be used. Ordinary chats can continue without it.
@@ -150,7 +150,7 @@ temporary tasks.
   setting. If it was disabled, it stops again after the last translation task;
   if you had enabled it, it stays running.
 - Upgrading from v1 preserves a previously enabled API Server setting. Check
-  **Settings → Unified Gateway** and click **Stop** if you no longer use it.
+  **Launchpad → Unified Gateway** and click **Stop** if you no longer use it.
 
 ## Where the code lives
 
@@ -358,6 +358,20 @@ The OpenAI, Anthropic, and Gemini generation routes call
      `topK`, `maxOutputTokens`, `stopSequences`).
    - `extractProviderOptions(provider, params)` → reasoning/thinking options
      (the `Provider` is loaded best-effort from `ProviderService`).
+
+   For authenticated internal requests, `utils/imageHistoryBudget.ts` then bounds
+   the inline images against the upstream's request body limit
+   (`upstreamBodyLimit`: 5 MiB for Radeon Cloud, 32 MiB otherwise).
+   `compactInlineImages` first re-encodes any image larger than 1/8 of the limit
+   as JPEG at the same pixel dimensions, so click coordinates on screenshots stay
+   valid. `pruneHistoryImages` then turns the oldest images outside the current
+   turn into a text placeholder once they exceed 5/8 of the limit, until at most
+   3/8 remain (20 and 12 MiB for 32 MiB). The current turn is every message
+   after the last assistant message, or the last user message when an assistant
+   message ends the history. The budget runs before the synthetic continuation
+   is appended. The amount removed is rounded up to
+   steps of 1/8 of the limit, so the cached prefix rarely moves. Only this request changes; the
+   caller's stored history and external callers' requests are unchanged.
 4. **Assemble overrides.** Sampling + tools + provider options are merged into a
    single `CallOverrides` object — the gateway is **assistant-agnostic**, so
    everything is passed per-request (merged at highest precedence inside
@@ -540,9 +554,14 @@ cache and config lives in the Preference subsystem.
 | `api_gateway.lan_http.set_enabled` | open or close LAN model API sharing | `ApiGatewayService.setLanHttpEnabled(enabled)` |
 | `api_gateway.lan_http.addresses` | reachable-interface URLs for the currently bound port | `ApiGatewayService.getLanHttpAddresses()` |
 | `api_gateway.models` | configured display names, model IDs, and ownership for the gateway catalog | `getGatewayModelCatalog()` |
+| `api_gateway.remote.recover_identity` | main window only, check or retry the local identity, or confirm a reset with the current revision | `RemoteAccessService.recoverIdentity()` |
 | `api_gateway.remote.list_address_options` | available interface addresses for direct pairing setup | `ApiGatewayService.getRemoteEndpoint().addressOptions` |
 | `api_gateway.remote.create_invitation` | active LAN endpoint + one-time invitation and desktop identity; failures use the standard IpcApi error channel | `ApiGatewayService.createRemoteInvitation()` |
 | `api_gateway.remote.list_claims` / `api_gateway.remote.decide_pairing` | pending pairing claims and the local approve/reject decision with granted capabilities | `RemoteAccessService` |
+
+Device Connections reads `feature.remote_access.identity_failure` independently of route status.
+Retry keeps pairings when the original key becomes readable. A confirmed reset replaces the desktop
+key and revokes all Noise grants. On each phone, add the desktop again with a new QR code.
 
 `api_gateway.remote.pairing_changed` is a payload-free signal that refreshes
 pending claims in every settings window.
@@ -584,7 +603,11 @@ Paired-device records are SQLite-backed business data in
 `api_gateway_paired_device`, keyed by the device's proven identity with one
 grant id per approved capability. Renderer-facing DataApi returns
 device metadata only (`GET /api-gateway/paired-devices`) and exposes revocation
-as `DELETE /api-gateway/paired-devices/:id`.
+as `DELETE /api-gateway/paired-devices/:id`. Device Connections requests
+`includeRetired` to list peers with no remaining grants in a separate section.
+Reset preserves command receipts. Deleting a retired peer removes its receipts
+and frees capacity. The `retiredOnly` delete condition protects devices approved
+again while the confirmation dialog is open.
 The owning data service validates device metadata before persisting a claim.
 
 ### Mobile pairing protocol

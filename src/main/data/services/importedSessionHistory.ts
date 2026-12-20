@@ -1,4 +1,4 @@
-import { and, eq, gte, lt, ne, sql, type SQL } from 'drizzle-orm'
+import { and, eq, gte, inArray, lt, ne, sql, type SQL } from 'drizzle-orm'
 import * as z from 'zod'
 
 import { agentSessionTable } from '@data/db/schemas/agentSession'
@@ -43,6 +43,15 @@ export function messageProvenanceSql() {
   return sql<MessageProvenance | null>`(SELECT value FROM app_state WHERE key = ${messagePrefix} || ${agentSessionMessageTable.sessionId} || ':' || ${agentSessionMessageTable.id})`.mapWith(
     (value) => (value == null ? null : MessageProvenanceSchema.parse(JSON.parse(value)))
   )
+}
+
+export function isCodexSetupMessageSql(): SQL {
+  return sql`EXISTS (
+    SELECT 1 FROM app_state
+    WHERE key = ${messagePrefix} || ${agentSessionMessageTable.sessionId} || ':' || ${agentSessionMessageTable.id}
+      AND json_extract(value, '$.source') = 'codex'
+      AND json_extract(value, '$.isSetup') = 1
+  )`
 }
 
 export function findImportedSessionTx(tx: DbOrTx, source: string, originalSessionId: string) {
@@ -108,6 +117,14 @@ export function deleteMessageProvenanceTx(tx: DbOrTx, sessionId: string, message
   tx.delete(appStateTable)
     .where(eq(appStateTable.key, messagePrefix + sessionId + ':' + messageId))
     .run()
+}
+
+export function deleteMessageProvenancesTx(tx: DbOrTx, sessionId: string, messageIds: readonly string[]): void {
+  if (messageIds.length === 0) return
+  for (let i = 0; i < messageIds.length; i += 500) {
+    const keys = messageIds.slice(i, i + 500).map((id) => messagePrefix + sessionId + ':' + id)
+    tx.delete(appStateTable).where(inArray(appStateTable.key, keys)).run()
+  }
 }
 
 export function refreshImportedHistoryMessageCountTx(tx: DbOrTx, sessionId: string): void {

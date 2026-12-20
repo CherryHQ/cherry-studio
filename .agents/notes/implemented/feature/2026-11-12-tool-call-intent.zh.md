@@ -14,6 +14,10 @@ Pi 或 Pi Durable Agent 工作时，用户看到的是一串工具行，标题�
 
 ## 决策
 
+[工具分组决策](2026-12-18-tool-process-groups.md)已取代下文的意图采集和展示规则。Pi Durable 仅为兼容旧会话保留参数清理。工具自己声明的 `intent` 仍按原义传递。以下记录原方案和当时的验证结果。
+
+### 原方案
+
 当 Pi 或 Pi Durable Agent 运行 DeepSeek 模型时，每次工具调用都带一个可选参数 `intent`：一句简短的话，用用户的语言
 说明这次调用的目的。渲染端按其他模型的叙述文字那样显示它：工具行上方的一行文字。
 
@@ -28,13 +32,9 @@ Pi 或 Pi Durable Agent 工作时，用户看到的是一串工具行，标题�
 3. **Pi Durable。** `pi-durable` 补丁允许扩展声明 `wrapTools(tool, model)`，在 `resolveAgent` 中带着 Agent 的模型应用到
    每个组合后的工具。Cherry 的 `cherry.behavior` 扩展携带该转换和一个 `tool_intent` 提示词段落，该段落只在 DeepSeek
    Agent 下输出说明。
-4. **渲染端。** `ToolBlockGroupContent` 把非空的 `intent` 显示为调用行上方的一行正文，`getToolGroupSemanticTitle` 在组
-   运行中把它用作组标题。工具行保持猜出的标题。没有 intent 的调用和之前显示得一样。
-5. **Agent 会话显示每一步。** Agent 消息列表设置 `expandToolSteps`，在回合进行中和结束后都默认展开嵌套的工具组和已完成
-   的处理组。用户手动收起的组在偏好不变时保持收起；切换思考可见性偏好会重新同步外层折叠，以便显示所请求的 Thought 行。
-   普通聊天保持默认收起。
-6. **折叠重复，保留思考可见。** 在同一串调用中，相邻、带 intent 且猜出的标题相同的调用折叠到这个标题下，默认收起。
-   调用带 intent 的工具组仍把它们之间的思考块显示为可折叠的 Thought 行，与直播流一致；模型推理时，组标题仍会显示正在思考。
+4. **渲染端。** 非空的 `intent` 在对应工具行上方出现一次。外层标题显示执行状态。
+5. **展开。** 智能体适配器默认展开执行中的步骤，已完成的历史默认收起；普通聊天两者都默认收起。用户明确的选择优先，但切换思考偏好会按新偏好重新同步带思考块的已完成组（及其 Thought 行）。
+6. **分组。** 有意图的调用分别列出，原方案中隐藏本段工具之间的思考块。已完成历史中该规则已被取代：其中的思考块不再因 intent 隐藏。进行中的回合中，工具折叠只包含工具项，思考块单独渲染。没有意图的相邻探索操作按类别汇总。
 
 这是一个软约定：忽略说明的模型、不是对象的 schema，以及在本次改动之前创建的会话中的调用，都和之前显示得一样。
 
@@ -63,6 +63,6 @@ intent（两次 PR 审阅分别为 18/18 和 36/36）。其他模型的 schema �
 - AC1 — `pnpm exec vitest run packages/agent-behavior/tests/orchestration/toolIntent.test.ts`：11 项测试通过，覆盖提供时的 schema、不改动的非对象 schema 与自带 `intent` 的 schema、无论是否提供都在工具自身修复前移除 intent，以及 `offersToolIntent` 对 DeepSeek 与其他模型 ID 的判断。
 - AC2 — `pnpm exec vitest run packages/agent-runtime-pi/tests/session.test.ts`：DeepSeek 会话在每个工具和系统提示词中声明 `intent`，闸门与执行看到的参数不含它，对话记录保留它；其他模型的会话两者都不声明，带着它的调用仍能运行。
 - AC3 — `pnpm exec vitest run packages/agent-runtime-pi-durable/tests/toolIntent.test.ts`：DeepSeek Agent 声明 `intent`，闸门、校验和执行都不含它，对话记录保留它；其他 Agent 两者都不声明，这样的调用仍无错误地运行。
-- AC4 — `pnpm test:renderer src/renderer/components/chat/messages/blocks/__tests__/ToolBlockGroup.test.tsx`：intent 显示为紧挨其调用行上方的一行文字并作为组标题，没有 intent 的调用没有这行文字。
-- AC5 — `pnpm test:renderer src/renderer/components/chat/messages/blocks/__tests__/MessagePartsRenderer.test.tsx src/renderer/components/chat/messages/blocks/__tests__/ToolBlockGroup.test.tsx`：开启 `expandToolSteps` 时，运行中的回合列出每一步，结束的回合保持展开直到用户收起；默认展开的组被用户收起后在偏好不变时保持收起，而切换思考可见性偏好会重新同步外层折叠以显示保留的思考块。
-- AC6 — `pnpm test:renderer src/renderer/components/chat/messages/blocks/__tests__/ToolBlockGroup.test.tsx src/renderer/components/chat/messages/blocks/__tests__/MessagePartsRenderer.test.tsx`：相邻、带 intent 的同类调用折叠并收起在共同标题下，其他调用照常列出；无论调用是否带 intent，组内思考块都保留显示。
+- AC4 — `pnpm test:renderer src/renderer/components/chat/messages/blocks/__tests__/ToolBlockGroup.test.tsx` — 单次调用的目的仅出现在对应工具行上方。
+- AC5 — `pnpm test:renderer src/renderer/components/chat/messages/blocks/__tests__/MessagePartsRenderer.test.tsx src/renderer/components/chat/messages/blocks/__tests__/ToolBlockGroup.test.tsx` — 智能体显示执行中的步骤，已完成历史默认收起；普通聊天默认收起。偏好不变时手动选择在重渲染与结算后保留；切换思考偏好会重新同步带思考块的已完成组。
+- AC6 — `pnpm test:renderer src/renderer/components/chat/messages/blocks/__tests__/ToolBlockGroup.test.tsx src/renderer/components/chat/messages/blocks/__tests__/MessagePartsRenderer.test.tsx` — 不同目的分别显示。思考块是否可见取决于用户的思考偏好，而不是本段是否有调用意图：已完成历史中带 intent 的调用旁 Thought 行保留显示；偏好重新展开外层组后，手动收起的工具折叠不会遮住同级 Thought 行。

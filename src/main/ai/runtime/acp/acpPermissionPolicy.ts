@@ -1,8 +1,11 @@
 import fs from 'node:fs'
 import path from 'node:path'
 
+import {
+  extractAcpToolCommand,
+  extractAcpToolPaths as extractRawInputPaths
+} from '@cherrystudio/agent-runtime-acp/tools'
 import { hasPermissionModeChoices, selectedPermissionMode } from '@cherrystudio/agent-runtime/cli'
-import { extractExternalToolRawInputCommand, extractExternalToolRawInputPaths } from '@shared/ai/externalTool'
 import {
   getLocalAgentLaunchMode,
   getLocalAgentPreset,
@@ -229,7 +232,7 @@ export function classifyAcpToolKind(tool: AcpPermissionToolLike): 'read' | 'muta
   ) {
     return 'mutation'
   }
-  if (extractExternalToolRawInputCommand(tool.rawInput)) return 'execute'
+  if (extractAcpToolCommand(tool.rawInput)) return 'execute'
   return 'other'
 }
 
@@ -251,7 +254,7 @@ export function extractAcpToolPaths(tool: AcpPermissionToolLike): string[] {
       }
     }
   }
-  for (const rawPath of extractExternalToolRawInputPaths(tool.rawInput, { preserveWhitespace: true })) {
+  for (const rawPath of extractRawInputPaths(tool.rawInput, { preserveWhitespace: true })) {
     paths.push(rawPath)
   }
   return paths

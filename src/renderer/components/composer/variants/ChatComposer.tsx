@@ -29,12 +29,8 @@ import { isMcpToolbarActive } from '@renderer/components/composer/tools/definiti
 import { getComposerToolConfig } from '@renderer/components/composer/tools/registry'
 import NewConversationIcon from '@renderer/components/icons/NewConversationIcon'
 import { McpLogo } from '@renderer/components/icons/SvgIcon'
-import {
-  ModelSpeedControl,
-  resolveSupportedReasoningEffort,
-  resolveSupportedServiceTier
-} from '@renderer/components/ModelSpeedControl'
-import { type QuickPanelListItem, useOptionalQuickPanel } from '@renderer/components/QuickPanel'
+import { resolveSupportedReasoningEffort, resolveSupportedServiceTier } from '@renderer/components/ModelSpeedControl'
+import { type QuickPanelListItem, useOptionalQuickPanelSession } from '@renderer/components/QuickPanel'
 import { useCache } from '@renderer/data/hooks/useCache'
 import { usePreference } from '@renderer/data/hooks/usePreference'
 import { useChatWrite } from '@renderer/hooks/chat/ChatWriteContext'
@@ -48,6 +44,7 @@ import { useModelById, useModels } from '@renderer/hooks/useModel'
 import { useProviders } from '@renderer/hooks/useProvider'
 import { useTopicMutations } from '@renderer/hooks/useTopic'
 import { useTopicAwaitingApproval, useTopicStreamStatus } from '@renderer/hooks/useTopicStreamStatus'
+import { useWebSearchProviders } from '@renderer/hooks/useWebSearch'
 import { EVENT_NAMES, EventEmitter } from '@renderer/services/EventService'
 import { openSettingsTab } from '@renderer/services/mainWindowNavigation'
 import { toast } from '@renderer/services/toast'
@@ -59,10 +56,12 @@ import { resolveSendShortcut } from '@renderer/utils/input'
 import type { ComposerAttachment } from '@renderer/utils/message/composerAttachment'
 import { createComposerFileTokenSourceId } from '@renderer/utils/message/composerFileTokenSource'
 import { canEditAssistantMessageParts } from '@renderer/utils/message/partsHelpers'
-import { isOpenAIWebSearchModel, resolveReasoningEffortForModel } from '@renderer/utils/model'
+import { resolveReasoningEffortForModel } from '@renderer/utils/model'
+import { getUnavailableReasoningEfforts } from '@renderer/utils/reasoning'
 import type { ComposerChatTarget, ComposerQueuedMessagePayload } from '@shared/ai/transport'
 import { isManagedCherryCloudModel } from '@shared/data/presets/cherryai'
 import { OPENAI_CODEX_PROVIDER_ID } from '@shared/data/presets/codex'
+import { resolveGatewayChatRoute } from '@shared/data/presets/gatewayChatRouting'
 import type { KnowledgeBase } from '@shared/data/types/knowledge'
 import type { CherryMessagePart } from '@shared/data/types/message'
 import {
@@ -74,8 +73,10 @@ import {
 import type { Provider } from '@shared/data/types/provider'
 import { getKnowledgeBaseIdsFromParts, withKnowledgeScopePart } from '@shared/data/types/uiParts'
 import type { ReasoningEffortOption } from '@shared/types/aiSdk'
-import { imageExts } from '@shared/utils/file'
-import { isGPT5SeriesReasoningModel, isVisionModel } from '@shared/utils/model'
+import { imageExts, videoExts } from '@shared/utils/file'
+import { getEffectiveMcpMode } from '@shared/utils/mcp'
+import { isVisionModel } from '@shared/utils/model'
+import { resolveReadyWebSearchProvider } from '@shared/utils/webSearch'
 
 import { CherryCloudQuotaNotice } from '../CherryCloudQuotaNotice'
 import { createComposerUserMessageParts, trimComposerDraftBoundaryBlankLines } from '../composerDraft'
@@ -99,6 +100,7 @@ import {
   renderChatInputControls,
   renderChatToolbarControls
 } from './chat/chatComposerControls'
+import { ChatModelControl } from './chat/ChatConversationControls'
 import { type ChatComposerDraftCache, readChatDraftCache, writeChatDraftCache } from './chat/chatDraftCache'
 import {
   createEditableMessageDraft,
@@ -450,6 +452,12 @@ const ChatComposerInner = ({
     setCustomizeOpen: setCustomizeToolbarOpen,
     customizeFooterAction
   } = useComposerToolbarPinnedTools('chat.input.toolbar.pinned_tools')
+  const [modelToolsPreferred] = usePreference('chat.web_search.model_tools_preferred')
+  const {
+    providers: webSearchProviders,
+    defaultSearchKeywordsProvider,
+    defaultFetchUrlsProvider
+  } = useWebSearchProviders()
   const [fontSize] = usePreference('chat.message.font_size')
   const [renderInputMessageAsMarkdown] = usePreference('chat.message.render_as_markdown')
   const [narrowMode] = usePreference('chat.narrow_mode')
@@ -512,7 +520,7 @@ const ChatComposerInner = ({
     { enabled: true },
     { fetchEnabled: shouldHydrateMentionedModelDraft && initialDraft.mentionedModelIds.length > 0 }
   )
-  const quickPanel = useOptionalQuickPanel()
+  const quickPanel = useOptionalQuickPanelSession()
   const rootPanelVisible = Boolean(quickPanel?.isVisible && quickPanel.symbol === ComposerPanelSymbol.Root)
   const knowledgeBasePanelVisible = Boolean(
     quickPanel?.isVisible && quickPanel.symbol === ComposerPanelSymbol.KnowledgeBase
@@ -800,13 +808,14 @@ const ChatComposerInner = ({
 
   const selectedModelForMissingAssistantDefault =
     assistant && !assistant.modelId ? mentionedModelSelectorValue[0] : undefined
-  const lockedMentionedModels =
-    editingMessageForCurrentTopic?.lockedMentionedModels &&
-    editingMessageForCurrentTopic.lockedMentionedModels.length > 1
-      ? editingMessageForCurrentTopic.lockedMentionedModels
-      : EMPTY_MODELS
+  const originalModels = editingMessageForCurrentTopic?.lockedMentionedModels ?? EMPTY_MODELS
+  const lockedMentionedModels = originalModels.length > 1 ? originalModels : EMPTY_MODELS
+  // forkAndResend also preserves a single original model on assistant-free topics.
+  // The message snapshot has no capabilities, so resolve it before checking attachments.
+  const inheritedModel = !assistantId && originalModels.length === 1 ? originalModels[0] : undefined
+  const { model: resolvedInheritedModel } = useModelById(inheritedModel?.id)
   const shouldLoadProviders =
-    !externalContextControls &&
+    !resolvedProviders &&
     Boolean(
       runtimeModel ||
       mentionedModels.length > 0 ||
@@ -854,6 +863,33 @@ const ChatComposerInner = ({
     [effectiveSubmittedModel, selectedAssistantId]
   )
 
+  const unavailableReasoningEfforts = useMemo(() => {
+    if (!speedControlModel || !assistant?.settings.enableWebSearch) return []
+    const provider = providers.find((provider) => provider.id === speedControlModel.providerId)
+    return getUnavailableReasoningEfforts(speedControlModel, provider, {
+      webSearchEnabled: true,
+      clientSearchAvailable: Boolean(
+        resolveReadyWebSearchProvider(webSearchProviders, defaultSearchKeywordsProvider, 'searchKeywords')
+      ),
+      clientFetchAvailable: Boolean(
+        resolveReadyWebSearchProvider(webSearchProviders, defaultFetchUrlsProvider, 'fetchUrls')
+      ),
+      modelToolsPreferred,
+      endpointType:
+        speedControlModel.endpointTypes?.[0] ??
+        (provider ? resolveGatewayChatRoute(provider, speedControlModel)?.endpointType : undefined),
+      hasFunctionToolSignals: getEffectiveMcpMode(assistant) !== 'disabled'
+    })
+  }, [
+    assistant,
+    defaultFetchUrlsProvider,
+    defaultSearchKeywordsProvider,
+    modelToolsPreferred,
+    providers,
+    speedControlModel,
+    webSearchProviders
+  ])
+
   useEffect(() => {
     if (speedControlModel?.supportsFastMode !== true) setFastMode(false)
   }, [speedControlModel?.supportsFastMode])
@@ -861,16 +897,6 @@ const ChatComposerInner = ({
   const handleReasoningEffortChange = useCallback(
     (option: ReasoningEffortOption) => {
       if (!selectedAssistantId) return
-      if (
-        option === 'minimal' &&
-        effectiveSubmittedModel &&
-        isOpenAIWebSearchModel(effectiveSubmittedModel) &&
-        isGPT5SeriesReasoningModel(effectiveSubmittedModel) &&
-        assistant?.settings.enableWebSearch
-      ) {
-        toast.warning(t('chat.web_search.warning.openai'))
-        return
-      }
       const version = ++reasoningMutationVersionRef.current
       setReasoningOverride({
         assistantId: selectedAssistantId,
@@ -886,7 +912,7 @@ const ChatComposerInner = ({
           logger.warn('Failed to persist reasoning effort', { error })
         })
     },
-    [assistant?.settings.enableWebSearch, effectiveSubmittedModel, selectedAssistantId, t, updateAssistantSettings]
+    [selectedAssistantId, updateAssistantSettings]
   )
   const handleReasoningSummaryChange = useCallback(
     (summary: ReasoningSummary) => {
@@ -986,9 +1012,11 @@ const ChatComposerInner = ({
   // follow-up rather than blocked — the main process persists it and yields/chains a continuation.
   const canSteer = isPending && !awaitingApproval
   const assistantName = displayAssistant?.name ?? (isAssistantLoading ? t('common.loading') : selectAssistantMessage)
-  const { canAddImageFile, supportedExts } = useComposerFileCapabilities({
-    models: effectiveSubmittedModels,
-    fallbackModel: runtimeModel
+  // forkAndResend uses inherited models or the runtime default, regardless of the current selector.
+  const isEditingUserMessage = editingMessageForCurrentTopic?.message.role === 'user'
+  const { canAddImageFile, supportedExts, acceptsFile } = useComposerFileCapabilities({
+    models: isEditingUserMessage ? lockedMentionedModels : effectiveSubmittedModels,
+    fallbackModel: isEditingUserMessage ? (resolvedInheritedModel ?? inheritedModel ?? runtimeModel) : runtimeModel
   })
 
   // Single owner of the topic draft cache. Runs after ComposerSurface's effects have synced the
@@ -1529,6 +1557,17 @@ const ChatComposerInner = ({
     enabled: isActiveTab && Boolean(chatWrite) && !clearContextDisabled
   })
 
+  const validateAttachments = useCallback(
+    (attachments?: readonly { ext: string; size: number }[]) => {
+      const rejected = attachments?.find((file) => !acceptsFile(file))
+      if (!rejected) return true
+      const video = videoExts.includes(rejected.ext.toLowerCase())
+      toast.error(t(video ? 'chat.input.file_not_supported' : 'chat.input.unsupported_audio_file'))
+      return false
+    },
+    [acceptsFile, t]
+  )
+
   const buildQueuedPayload = useCallback(
     (draft: ComposerSerializedDraft): ComposerQueuedMessagePayload | null => {
       const payload = buildComposerQueuedPayload(draft, {
@@ -1540,9 +1579,10 @@ const ChatComposerInner = ({
           mentionedModels: submittedMentionedModels.length
             ? submittedMentionedModels.map((currentModel) => currentModel.id)
             : undefined,
+          reasoningEffortSelection: assistantId ? reasoningEffort : 'default',
           reasoningEffort:
             assistantId && speedControlModel
-              ? resolveSupportedReasoningEffort(speedControlModel, reasoningEffort)
+              ? resolveSupportedReasoningEffort(speedControlModel, reasoningEffort, unavailableReasoningEfforts)
               : assistantId
                 ? reasoningEffort
                 : 'default',
@@ -1557,6 +1597,7 @@ const ChatComposerInner = ({
         })
       })
       if (!payload) return null
+      if (!validateAttachments(payload.attachments)) return null
 
       const tokenIds = getComposerTokenIds(draft.tokens)
       const knowledgeBaseIds = selectedKnowledgeBasesInScope
@@ -1568,6 +1609,7 @@ const ChatComposerInner = ({
       }
     },
     [
+      validateAttachments,
       assistantId,
       chatTarget,
       fastMode,
@@ -1576,6 +1618,7 @@ const ChatComposerInner = ({
       serviceTier,
       selectedKnowledgeBasesInScope,
       speedControlModel,
+      unavailableReasoningEfforts,
       submittedMentionedModels
     ]
   )
@@ -1719,7 +1762,9 @@ const ChatComposerInner = ({
       } else {
         restoreMentionedModelSelector()
       }
-      handleReasoningEffortChange(item.payload.reasoningEffort ?? 'default')
+      const queuedReasoningSelection =
+        item.payload.reasoningEffortSelection ?? item.payload.reasoningEffort ?? 'default'
+      if (queuedReasoningSelection !== reasoningEffort) handleReasoningEffortChange(queuedReasoningSelection)
       handleServiceTierChange(item.payload.serviceTier ?? 'standard')
       setFastMode(item.payload.fastMode === true)
     },
@@ -1729,6 +1774,7 @@ const ChatComposerInner = ({
       changeMentionedModelMultiSelectMode,
       handleReasoningEffortChange,
       handleServiceTierChange,
+      reasoningEffort,
       resetHistoryIndex,
       restoreKnowledgeBaseSelection,
       restoreMentionedModelSelector,
@@ -1739,7 +1785,7 @@ const ChatComposerInner = ({
   )
 
   const buildEditedMessageParts = useCallback(
-    async (draft: ComposerSerializedDraft) => {
+    async (draft: ComposerSerializedDraft, validateRetained: boolean) => {
       const normalizedDraft = trimComposerDraftBoundaryBlankLines(draft)
       const tokenIds = getComposerTokenIds(normalizedDraft.tokens)
       const payloadFiles = files.filter((file) => tokenIds.has(chatComposerTokenId.file(file)))
@@ -1748,6 +1794,7 @@ const ChatComposerInner = ({
       const originalFilePartsByTokenId = editingOriginalFilePartsByTokenIdRef.current
 
       const newFiles = payloadFiles.filter((file) => !originalFilePartsByTokenId.has(chatComposerTokenId.file(file)))
+      if (!validateAttachments(validateRetained ? payloadFiles : newFiles)) return null
       const [textPart] = createComposerUserMessageParts(normalizedDraft)
       const newFileParts = await buildFilePartsForAttachments(newFiles)
       const rebuiltFileParts = new Map<string, CherryMessagePart>()
@@ -1773,7 +1820,7 @@ const ChatComposerInner = ({
         .map((base) => base.id)
       return { draft: normalizedDraft, parts: withKnowledgeScopePart(messageParts, knowledgeBaseIds) }
     },
-    [files, selectedKnowledgeBasesInScope]
+    [files, selectedKnowledgeBasesInScope, validateAttachments]
   )
 
   /** `resend` = fork the user message and regenerate; otherwise save the edit in place. */
@@ -1797,7 +1844,7 @@ const ChatComposerInner = ({
       editSaveInFlightSessionIdRef.current = editingSessionId
       setSavingEditingSessionId(editingSessionId)
       try {
-        const edited = await buildEditedMessageParts(draft)
+        const edited = await buildEditedMessageParts(draft, resend && !isAssistantReply)
         if (!edited) return
 
         // Compare and persist the raw text: trimming would rewrite Markdown
@@ -1823,7 +1870,7 @@ const ChatComposerInner = ({
             : {
                 reasoningEffort:
                   assistantId && speedControlModel
-                    ? resolveSupportedReasoningEffort(speedControlModel, reasoningEffort)
+                    ? resolveSupportedReasoningEffort(speedControlModel, reasoningEffort, unavailableReasoningEfforts)
                     : assistantId
                       ? reasoningEffort
                       : 'default',
@@ -1868,6 +1915,7 @@ const ChatComposerInner = ({
       serviceTier,
       restoreSavedDraft,
       speedControlModel,
+      unavailableReasoningEfforts,
       stopEditing,
       t
     ]
@@ -2036,6 +2084,80 @@ const ChatComposerInner = ({
     ]
   )
 
+  const speedControlConfig = useMemo(
+    () =>
+      speedControlModel
+        ? {
+            model: speedControlModel,
+            reasoningEffort,
+            unavailableReasoningEfforts,
+            reasoningSummary: assistant?.settings.reasoning_summary,
+            serviceTier,
+            fastMode,
+            onReasoningEffortChange: handleReasoningEffortChange,
+            onReasoningSummaryChange: handleReasoningSummaryChange,
+            onServiceTierChange: handleServiceTierChange,
+            onFastModeChange: setFastMode
+          }
+        : undefined,
+    [
+      assistant?.settings.reasoning_summary,
+      fastMode,
+      handleReasoningEffortChange,
+      handleReasoningSummaryChange,
+      handleServiceTierChange,
+      reasoningEffort,
+      serviceTier,
+      speedControlModel,
+      unavailableReasoningEfforts
+    ]
+  )
+
+  const sendAccessory: ComposerSurfaceProps['sendAccessory'] = useCallback(
+    (inputAdapter) => (
+      <>
+        <ChatModelControl
+          model={runtimeModel}
+          modelPending={runtimeModelPending}
+          providers={providers}
+          mentionedModels={mentionedModels}
+          mentionedModelSelectorValue={mentionedModelSelectorValue}
+          lockedMentionedModels={lockedMentionedModels}
+          mentionedModelMultiSelectMode={mentionedModelMultiSelectMode}
+          useMentionedModelSelector={useMentionedModelSelector}
+          selectModelLabel={runtimeModelPending ? t('common.loading') : t('button.select_model')}
+          side="top"
+          align="end"
+          compact
+          speedControl={speedControlConfig}
+          onModelSelect={handleModelSelect}
+          onMentionedModelsSelect={handleMentionedModelsSelect}
+          onMentionedModelMultiSelectModeChange={handleMentionedModelMultiSelectModeChange}
+          onMentionedModelSelectorRestore={handleMentionedModelSelectorRestore}
+        />
+        <ChatComposerContextUsage usage={contextUsage} />
+        <ComposerDictationButton inputAdapter={inputAdapter} />
+      </>
+    ),
+    [
+      contextUsage,
+      handleMentionedModelMultiSelectModeChange,
+      handleMentionedModelSelectorRestore,
+      handleMentionedModelsSelect,
+      handleModelSelect,
+      lockedMentionedModels,
+      mentionedModelMultiSelectMode,
+      mentionedModelSelectorValue,
+      mentionedModels,
+      providers,
+      runtimeModel,
+      runtimeModelPending,
+      speedControlConfig,
+      t,
+      useMentionedModelSelector
+    ]
+  )
+
   if (isMultiSelectMode) return null
 
   const controlSlots = renderControls({
@@ -2062,25 +2184,6 @@ const ChatComposerInner = ({
     onMentionedModelMultiSelectModeChange: handleMentionedModelMultiSelectModeChange,
     onMentionedModelSelectorRestore: handleMentionedModelSelectorRestore
   })
-  const sendAccessory: ComposerSurfaceProps['sendAccessory'] = (inputAdapter) => (
-    <>
-      {speedControlModel ? (
-        <ModelSpeedControl
-          model={speedControlModel}
-          reasoningEffort={reasoningEffort}
-          reasoningSummary={assistant?.settings.reasoning_summary}
-          serviceTier={serviceTier}
-          fastMode={fastMode}
-          onReasoningEffortChange={handleReasoningEffortChange}
-          onReasoningSummaryChange={handleReasoningSummaryChange}
-          onServiceTierChange={handleServiceTierChange}
-          onFastModeChange={setFastMode}
-        />
-      ) : null}
-      <ChatComposerContextUsage usage={contextUsage} />
-      <ComposerDictationButton inputAdapter={inputAdapter} />
-    </>
-  )
 
   const followupsDock =
     queuedFollowups.length > 0 ? (
@@ -2136,7 +2239,6 @@ const ChatComposerInner = ({
         <ComposerSurface
           focusOnTabActivation
           markdownLivePreview={renderInputMessageAsMarkdown}
-          showAiDisclaimer
           voiceTarget={{ targetId: `composer:chat:${streamScopeKey}`, sourceEntityId: streamScopeKey }}
           text={text}
           onTextChange={handleTextChange}

@@ -15,6 +15,10 @@ user cannot tell what the agent is trying to achieve and loses trust in a long r
 
 ## Decision
 
+The [tool grouping decision](2026-12-18-tool-process-groups.md) supersedes the collection and display rules below. Pi Durable retains argument cleanup for older conversations. Tools that declare their own `intent` still receive it. The following sections record the original design and its verification.
+
+### Original design
+
 When a Pi or Pi Durable agent runs a DeepSeek model, every tool call carries an optional `intent` argument: one short
 sentence, in the user's language, saying why the call is being made. The renderer shows it the way other models'
 narration reads: a line of text above the tool row.
@@ -33,17 +37,9 @@ narration reads: a line of text above the tool row.
 3. **Pi Durable.** The `pi-durable` patch lets an extension declare `wrapTools(tool, model)`, applied in `resolveAgent`
    to every composed tool with the agent's model. Cherry's `cherry.behavior` extension carries the transform and a
    `tool_intent` prompt section that renders the guide only for a DeepSeek agent.
-4. **Renderer.** `ToolBlockGroupContent` shows a non-empty `intent` as a line of body text above the call's row, and
-   `getToolGroupSemanticTitle` uses it as the group title while the group runs. The row keeps its guessed title. Calls
-   without an intent render as before.
-5. **Agent sessions show every step.** The agent message list sets `expandToolSteps`, which opens nested tool groups and
-   the finished process group by default, while the turn runs and after it ends. A group the user closes stays closed
-   across renders with the same preferences; changing the Thought visibility preference re-syncs the outer fold so the
-   requested Thought rows become visible. Ordinary chat keeps its collapsed defaults.
-6. **Fold repetition, keep thinking visible.** Within one run of calls, adjacent calls that carry intents and share a
-   guessed title fold under that title, collapsed by default. A tool group whose calls carry intents still renders the
-   thinking blocks between them as collapsible Thought rows, matching the live stream; its header still says it is
-   thinking while the model reasons.
+4. **Renderer.** A non-empty `intent` appears once above its own tool row. The outer title shows execution status.
+5. **Disclosure.** The agent adapter opens live steps while completed history starts compact; Chat starts compact in both. An explicit choice takes priority, except that changing the thinking preference re-syncs reasoning-bearing completed groups (and their Thought rows) to the requested visibility.
+6. **Grouping.** Calls with purposes remain separate and, in the original design, suppressed intervening reasoning in that run. Superseded in completed history: intervening reasoning stays visible there regardless of intents. In a live run, tool folds contain only tool items while reasoning renders as its own entry. Adjacent exploration without purposes groups by operation family.
 
 The contract is soft: a model that ignores the guide, a schema that is not an object, and calls in sessions created
 before this change all render as before.
@@ -76,6 +72,6 @@ Each request carries the guide and one short property per tool, and history carr
 - AC1 — `pnpm exec vitest run packages/agent-behavior/tests/orchestration/toolIntent.test.ts`: 11 tests pass, covering the offered schema, untouched non-object and self-declared schemas, intent removed before the tool's own repair whether or not offered, and `offersToolIntent` for DeepSeek and other model ids.
 - AC2 — `pnpm exec vitest run packages/agent-runtime-pi/tests/session.test.ts`: a DeepSeek session declares `intent` on every tool and in the system prompt, gates and executes the call without it and keeps it in the transcript; another model's session declares neither and still runs a call carrying it.
 - AC3 — `pnpm exec vitest run packages/agent-runtime-pi-durable/tests/toolIntent.test.ts`: a DeepSeek agent declares `intent`, gates, validates and executes without it and keeps it in the transcript; another agent declares neither and still runs such a call without errors.
-- AC4 — `pnpm test:renderer src/renderer/components/chat/messages/blocks/__tests__/ToolBlockGroup.test.tsx`: an intent renders as a line directly above its own row and as the group title, and a call without one gets no line.
-- AC5 — `pnpm test:renderer src/renderer/components/chat/messages/blocks/__tests__/MessagePartsRenderer.test.tsx src/renderer/components/chat/messages/blocks/__tests__/ToolBlockGroup.test.tsx`: with `expandToolSteps`, a running turn lists every step and a finished turn stays open until the user closes it; a group opened by default stays closed after the user closes it across re-renders with the same preferences, while changing the Thought visibility preference re-syncs the outer fold open to surface retained Thought rows.
-- AC6 — `pnpm test:renderer src/renderer/components/chat/messages/blocks/__tests__/ToolBlockGroup.test.tsx src/renderer/components/chat/messages/blocks/__tests__/MessagePartsRenderer.test.tsx`: adjacent same-kind intent calls fold collapsed under their shared title while other calls stay listed, and thinking blocks stay visible both in groups whose calls carry intents and in groups without them.
+- AC4 — `pnpm test:renderer src/renderer/components/chat/messages/blocks/__tests__/ToolBlockGroup.test.tsx` — A stated purpose appears only above its call.
+- AC5 — `pnpm test:renderer src/renderer/components/chat/messages/blocks/__tests__/MessagePartsRenderer.test.tsx src/renderer/components/chat/messages/blocks/__tests__/ToolBlockGroup.test.tsx` — Agent shows live steps and starts completed history compact; Chat starts compact. Manual choices survive same-preference re-renders and settlement. Changing the thinking preference re-syncs reasoning-bearing completed groups.
+- AC6 — `pnpm test:renderer src/renderer/components/chat/messages/blocks/__tests__/ToolBlockGroup.test.tsx src/renderer/components/chat/messages/blocks/__tests__/MessagePartsRenderer.test.tsx` — Distinct purposes stay separate. Reasoning visibility follows the user's thinking preference, not the presence of an intent in the run: completed-history Thought rows stay visible beside intent-bearing calls, and a manually closed tool fold does not hide sibling Thought rows after the preference re-opens the outer group.

@@ -55,6 +55,7 @@ import { asMessagePartId, MessagePartBody, newMessagePartId } from '@main/utils/
 import type { LocalAgentTurnUsage } from '@shared/ai/localAgentUsage'
 import { isDeferredToolOutput } from '@shared/ai/transport'
 import { AiUsageRecordStatsQuerySchema } from '@shared/data/api/schemas/aiUsageRecords'
+import type { CherryMessagePart } from '@shared/data/types/message'
 
 const { notifyDataApiDataChangeMock } = vi.hoisted(() => ({
   notifyDataApiDataChangeMock: vi.fn()
@@ -966,6 +967,174 @@ describe('AgentSessionMessageService', () => {
         .map((id) => 'conversation-import:message:wb-copy:' + id + '-copy')
         .sort()
     )
+  })
+
+  describe('history task plans', () => {
+    const createTask = (subject: string): CherryMessagePart => ({
+      type: 'dynamic-tool',
+      toolCallId: 'create',
+      toolName: 'TaskCreate',
+      state: 'output-available',
+      input: { subject },
+      output: { task: { id: '24' } }
+    })
+    const completeTask: CherryMessagePart = {
+      type: 'dynamic-tool',
+      toolCallId: 'complete',
+      toolName: 'TaskUpdate',
+      state: 'output-available',
+      input: { taskId: '24', status: 'completed' },
+      output: { success: true }
+    }
+    const taskPlan = (content: string, status: 'pending' | 'completed'): CherryMessagePart => ({
+      type: 'data-agent-plan',
+      id: 'task-plan',
+      data: { entries: [{ id: '24', content, status }] }
+    })
+
+    function assistant(id: string, createdAt: number, ...parts: CherryMessagePart[]) {
+      return {
+        id,
+        role: 'assistant' as const,
+        status: 'success' as const,
+        data: { parts },
+        createdAt,
+        updatedAt: createdAt
+      }
+    }
+
+    it.each(['Verify plan title order', '20261216'])('keeps "%s" despite inverted timestamps (#27831)', (subject) => {
+      application.get('DbService').withWriteTx((tx) => {
+        agentSessionMessageService.importMessagesTx(tx, SESSION_ID, [
+          {
+            id: 'claude-user',
+            role: 'user',
+            status: 'success',
+            data: { parts: [{ type: 'text', text: 'Verify the plan' }] },
+            createdAt: 50,
+            updatedAt: 50,
+            provenance: { source: 'claude-code', sourceOrder: 0 }
+          },
+          {
+            ...assistant('claude-z-create', 200, createTask(subject)),
+            provenance: { source: 'claude-code', sourceOrder: 1 }
+          },
+          {
+            ...assistant('claude-a-complete', 100, completeTask),
+            provenance: { source: 'claude-code', sourceOrder: 2 }
+          }
+        ])
+      })
+
+      const deferred = agentSessionMessageService.listSessionMessages(SESSION_ID, { deferToolOutputs: true })
+      for (const { items } of [deferred, agentSessionMessageService.listSessionMessages(SESSION_ID)]) {
+        expect(items.map((row) => row.id)).toEqual(['claude-a-complete', 'claude-z-create', 'claude-user'])
+        expect(items[1].data.parts?.at(-1)).toEqual(taskPlan(subject, 'pending'))
+        expect(items[0].data.parts?.at(-1)).toEqual(taskPlan(subject, 'completed'))
+      }
+      expect(deferred.items[0].partIds?.at(-1)).toBe('task-plan:claude-a-complete')
+      expect(deferred.items[0].partPositions?.at(-1)).toBeNull()
+
+      const single = agentSessionMessageService.getSessionMessage(SESSION_ID, 'claude-a-complete')
+      expect(single?.data.parts?.filter((part) => part.type === 'data-agent-plan')).toEqual([])
+      const deferredSingle = agentSessionMessageService.getSessionMessage(SESSION_ID, 'claude-a-complete', {
+        deferToolOutputs: true
+      })
+      expect(deferredSingle?.data.parts?.at(-1)).toEqual(taskPlan('24', 'completed'))
+    })
+
+    it.each(['Verify the plan', '20261216', '24'])('keeps "%s" after a backdated description update', (subject) => {
+      const update: CherryMessagePart = {
+        type: 'dynamic-tool',
+        toolCallId: 'progress',
+        toolName: 'TaskUpdate',
+        state: 'output-available',
+        input: { taskId: '24', description: 'Check both history readers', status: 'in_progress' },
+        output: { success: true }
+      }
+      const messages = [
+        assistant('create', 200, createTask(subject)),
+        assistant('progress', 100, update),
+        assistant('complete', 300, completeTask)
+      ]
+      application.get('DbService').withWriteTx((tx) => {
+        agentSessionMessageService.importMessagesTx(
+          tx,
+          SESSION_ID,
+          messages.map((message, sourceOrder) => ({ ...message, provenance: { source: 'claude-code', sourceOrder } }))
+        )
+      })
+
+      for (const deferToolOutputs of [false, true]) {
+        const { items } = agentSessionMessageService.listSessionMessages(SESSION_ID, { deferToolOutputs })
+        const completion = items.find((item) => item.id === 'complete')
+        expect(completion?.data.parts?.at(-1)).toMatchObject({
+          type: 'data-agent-plan',
+          data: {
+            entries: [{ id: '24', content: subject, activeForm: 'Check both history readers', status: 'completed' }]
+          }
+        })
+      }
+    })
+
+    it('replays an imported creation before a native completion with an earlier timestamp', () => {
+      application.get('DbService').withWriteTx((tx) => {
+        agentSessionMessageService.importMessagesTx(tx, SESSION_ID, [
+          {
+            ...assistant('imported-create', 200, createTask('Imported task')),
+            provenance: { source: 'claude-code', sourceOrder: 0 }
+          }
+        ])
+      })
+      insertAgentSessionMessages(dbh.db, { sessionId: SESSION_ID, ...assistant('native-update', 100, completeTask) })
+      linkSessionMessageChain(dbh.db, SESSION_ID, ['imported-create', 'native-update'])
+
+      const { items } = agentSessionMessageService.listSessionMessages(SESSION_ID, { deferToolOutputs: true })
+      expect(items.map((row) => row.id)).toEqual(['native-update', 'imported-create'])
+      expect(items[0].data.parts?.at(-1)).toEqual(taskPlan('Imported task', 'completed'))
+    })
+
+    it('uses ID order for native timestamp ties and carries task titles forward without duplicating persisted plans', () => {
+      const todoPlan: CherryMessagePart = {
+        type: 'data-agent-plan',
+        id: 'task-plan',
+        data: { entries: [{ id: 'todo:0:Settled todo', content: 'Settled todo', status: 'completed' }] }
+      }
+      const rows = [
+        assistant('native-1-create', 100, createTask('Native task'), taskPlan('Native task', 'pending')),
+        assistant('native-2-update', 100, completeTask),
+        assistant(
+          'native-3-todo',
+          200,
+          {
+            type: 'dynamic-tool',
+            toolCallId: 'todo',
+            toolName: 'TodoWrite',
+            state: 'output-available',
+            input: { todos: [{ content: 'Settled todo', status: 'completed' }] },
+            output: { success: true }
+          },
+          todoPlan
+        )
+      ]
+      insertAgentSessionMessages(
+        dbh.db,
+        rows.map((row) => ({ ...row, sessionId: SESSION_ID }))
+      )
+      linkSessionMessageChain(
+        dbh.db,
+        SESSION_ID,
+        rows.map((row) => row.id)
+      )
+
+      const { items } = agentSessionMessageService.listSessionMessages(SESSION_ID, { deferToolOutputs: true })
+      expect(items.map((row) => row.id)).toEqual(['native-3-todo', 'native-2-update', 'native-1-create'])
+      expect(items[2].data.parts?.filter((part) => part.type === 'data-agent-plan')).toEqual([
+        taskPlan('Native task', 'pending')
+      ])
+      expect(items[1].data.parts?.at(-1)).toEqual(taskPlan('Native task', 'completed'))
+      expect(items[0].data.parts?.filter((part) => part.type === 'data-agent-plan')).toEqual([todoPlan])
+    })
   })
 
   it('refreshes imported history count once after deleting an edit tail', () => {
@@ -2356,8 +2525,47 @@ describe('AgentSessionMessageService', () => {
       const row = agentSessionMessageService.getSessionMessage(SESSION_ID, PENDING)
       const [session] = await dbh.db.select().from(agentSessionTable).where(eq(agentSessionTable.id, SESSION_ID))
       expect(row.status).toBe('error')
-      expect(row.data).toEqual(finalizedData)
+      expect(row.data.parts).toEqual([
+        { type: 'text', text: 'terminalized' },
+        expect.objectContaining({
+          type: 'data-error',
+          data: expect.objectContaining({ i18nKey: 'turn.orphaned_by_restart', errorSource: 'local' })
+        })
+      ])
       expect(session.lastActivityAt).toBe(1_000)
+    })
+
+    it('attaches custom sentinel on empty orphaned rows and avoids duplicate data-error parts', () => {
+      const EMPTY_PENDING = '018f6ed6-73b8-7f40-8d0d-9bb2f8f1d091'
+      const ERRORED_PENDING = '018f6ed6-73b8-7f40-8d0d-9bb2f8f1d092'
+      agentSessionMessageService.saveMessage({
+        sessionId: SESSION_ID,
+        message: { id: EMPTY_PENDING, role: 'assistant', status: 'pending', data: { parts: [] } }
+      })
+      agentSessionMessageService.saveMessage({
+        sessionId: SESSION_ID,
+        message: { id: ERRORED_PENDING, role: 'assistant', status: 'pending', data: { parts: [] } }
+      })
+      const existingError = { type: 'data-error' as const, data: { name: 'Error', message: 'existing', stack: null } }
+
+      agentSessionMessageService.resolveCrashOrphanedMessages(
+        [
+          { id: EMPTY_PENDING, data: { parts: [] } },
+          { id: ERRORED_PENDING, data: { parts: [existingError] } }
+        ],
+        [SESSION_ID],
+        'turn.interrupted'
+      )
+
+      expect(agentSessionMessageService.getSessionMessage(SESSION_ID, EMPTY_PENDING).data.parts).toEqual([
+        expect.objectContaining({
+          type: 'data-error',
+          data: expect.objectContaining({ i18nKey: 'turn.interrupted', errorSource: 'local' })
+        })
+      ])
+      expect(agentSessionMessageService.getSessionMessage(SESSION_ID, ERRORED_PENDING).data.parts).toEqual([
+        existingError
+      ])
     })
 
     it('finds settled assistant rows whose approval registry was lost on restart', () => {
@@ -2962,7 +3170,14 @@ describe('AgentSessionMessageService', () => {
 
     agentSessionMessageService.markAssistantMessageTerminalError(SESSION_ID, ASSISTANT_MESSAGE_ID)
 
-    expect(agentSessionMessageService.getSessionMessage(SESSION_ID, ASSISTANT_MESSAGE_ID).status).toBe('error')
+    const marked = agentSessionMessageService.getSessionMessage(SESSION_ID, ASSISTANT_MESSAGE_ID)
+    expect(marked.status).toBe('error')
+    expect(marked.data.parts).toEqual([
+      expect.objectContaining({
+        type: 'data-error',
+        data: expect.objectContaining({ i18nKey: 'turn.persist_failed', errorSource: 'local' })
+      })
+    ])
     expect(agentSessionMessageService.getLastRuntimeResumeToken(SESSION_ID)).toBe('resume-token')
     expect(notifyDataApiDataChangeMock).toHaveBeenCalledWith([
       {
@@ -2971,6 +3186,46 @@ describe('AgentSessionMessageService', () => {
         routeParams: { sessionId: SESSION_ID },
         entityIds: [ASSISTANT_MESSAGE_ID]
       }
+    ])
+  })
+
+  it('preserves existing parts and skips duplicate sentinel in markAssistantMessageTerminalError', () => {
+    const PARTIAL_ID = '018f6ed6-73b8-7f40-8d0d-9bb2f8f1d098'
+    const ALREADY_ERRORED_ID = '018f6ed6-73b8-7f40-8d0d-9bb2f8f1d099'
+    const existingError = { type: 'data-error' as const, data: { name: 'Error', message: 'boom', stack: null } }
+
+    agentSessionMessageService.saveMessage({
+      sessionId: SESSION_ID,
+      message: {
+        id: PARTIAL_ID,
+        role: 'assistant',
+        status: 'pending',
+        data: { parts: [{ type: 'text', text: 'partial' }] }
+      }
+    })
+    agentSessionMessageService.saveMessage({
+      sessionId: SESSION_ID,
+      message: {
+        id: ALREADY_ERRORED_ID,
+        role: 'assistant',
+        status: 'pending',
+        data: { parts: [existingError] }
+      }
+    })
+
+    agentSessionMessageService.markAssistantMessageTerminalError(SESSION_ID, PARTIAL_ID, {
+      name: 'DeliveryError',
+      message: 'launch failed',
+      stack: null
+    })
+    agentSessionMessageService.markAssistantMessageTerminalError(SESSION_ID, ALREADY_ERRORED_ID)
+
+    expect(agentSessionMessageService.getSessionMessage(SESSION_ID, PARTIAL_ID).data.parts).toEqual([
+      { type: 'text', text: 'partial' },
+      { type: 'data-error', data: { name: 'DeliveryError', message: 'launch failed', stack: null } }
+    ])
+    expect(agentSessionMessageService.getSessionMessage(SESSION_ID, ALREADY_ERRORED_ID).data.parts).toEqual([
+      existingError
     ])
   })
 

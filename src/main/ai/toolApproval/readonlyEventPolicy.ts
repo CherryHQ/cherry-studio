@@ -1,0 +1,94 @@
+import {
+  SESSION_DELIVERIES_TOOL_NAME,
+  SESSION_LIST_TOOL_NAME,
+  SESSION_READ_TOOL_NAME,
+  SESSION_SEARCH_TOOL_NAME
+} from '@shared/ai/agentSessionDelivery'
+import {
+  CONFIG_TOOL_NAME,
+  KB_LIST_TOOL_NAME,
+  KB_READ_TOOL_NAME,
+  KB_SEARCH_TOOL_NAME,
+  MCP_EVENTS_LIST_TOOL_NAME,
+  MCP_TASK_LIST_TOOL_NAME,
+  MCP_TASK_STATUS_TOOL_NAME,
+  NOTIFY_TOOL_NAME,
+  READ_FILE_TOOL_NAME,
+  TO_MARKDOWN_TOOL_NAME,
+  WEB_FETCH_TOOL_NAME,
+  WEB_SEARCH_TOOL_NAME
+} from '@shared/ai/builtinTools'
+
+export const READONLY_EVENT_TURN_BLOCK_REASON =
+  'This MCP event watch is restricted to read-only inspection and notifications (readonly_notify).'
+
+const ALLOWED_CHERRY_SERVERS = new Set([
+  'cherry-tools',
+  'cherry_tools',
+  'skills',
+  'assistant',
+  'assistant-files',
+  'assistant_files'
+])
+
+/**
+ * Strict allowlist of non-mutating Cherry built-in tools + user notification
+ * permitted during a `readonly_notify` MCP event turn.
+ */
+export const READONLY_EVENT_TURN_ALLOWED_CHERRY_TOOLS = new Set<string>([
+  WEB_SEARCH_TOOL_NAME,
+  WEB_FETCH_TOOL_NAME,
+  KB_SEARCH_TOOL_NAME,
+  KB_READ_TOOL_NAME,
+  KB_LIST_TOOL_NAME,
+  NOTIFY_TOOL_NAME,
+  CONFIG_TOOL_NAME,
+  SESSION_LIST_TOOL_NAME,
+  SESSION_SEARCH_TOOL_NAME,
+  SESSION_READ_TOOL_NAME,
+  'agent_list',
+  SESSION_DELIVERIES_TOOL_NAME,
+  'cli_list',
+  'cli_search',
+  TO_MARKDOWN_TOOL_NAME,
+  MCP_TASK_LIST_TOOL_NAME,
+  MCP_TASK_STATUS_TOOL_NAME,
+  MCP_EVENTS_LIST_TOOL_NAME,
+  'list_mcp_skills',
+  'search_skills',
+  'product_info',
+  READ_FILE_TOOL_NAME
+])
+
+const CLAUDE_READONLY_NATIVE_TOOLS = new Set(['Read', 'Glob', 'Grep', 'LS', 'WebFetch', 'WebSearch', 'TodoRead'])
+const SAFE_META_TOOLS = new Set(['todo_write', 'get_goal'])
+
+function parseMcpPrefixedToolName(name: string): { server: string; tool: string } | null {
+  const doublePrefix = name.match(/^mcp__(.+?)__(.+)$/)
+  if (doublePrefix) {
+    return { server: doublePrefix[1], tool: doublePrefix[2] }
+  }
+  const singlePrefix = name.match(/^mcp_(.+?)__(.+)$/)
+  if (singlePrefix) {
+    return { server: singlePrefix[1], tool: singlePrefix[2] }
+  }
+  return null
+}
+
+/**
+ * Fail-closed check for `readonly_notify` event turns across Pi, Claude Code,
+ * and Cherry built-in MCP handlers.
+ */
+export function isAllowedInReadonlyEventTurn(toolName: string, category?: 'read' | 'edit' | 'meta' | 'other'): boolean {
+  const mcpParts = parseMcpPrefixedToolName(toolName)
+  if (mcpParts) {
+    return ALLOWED_CHERRY_SERVERS.has(mcpParts.server) && READONLY_EVENT_TURN_ALLOWED_CHERRY_TOOLS.has(mcpParts.tool)
+  }
+  if (category === 'read' || CLAUDE_READONLY_NATIVE_TOOLS.has(toolName)) {
+    return true
+  }
+  if (SAFE_META_TOOLS.has(toolName)) {
+    return true
+  }
+  return READONLY_EVENT_TURN_ALLOWED_CHERRY_TOOLS.has(toolName)
+}

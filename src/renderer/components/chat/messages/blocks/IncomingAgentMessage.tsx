@@ -1,10 +1,13 @@
-import { ArrowUpRight, MessageSquare } from 'lucide-react'
+import { ArrowRight, ArrowUpRight, MessageSquare } from 'lucide-react'
 import React from 'react'
+import { useTranslation } from 'react-i18next'
 
 import { cn } from '@renderer/utils/style'
+import type { CherrySubagentMessageMeta } from '@shared/data/types/uiParts'
 
 import { useIsMessageCaptureMode } from './MessageCaptureModeContext'
 import { MessageDisclosure, useMessageDisclosure } from './MessageDisclosure'
+import { useSubagentLink } from './SubagentStatusContext'
 
 export function extractMessagePreview(text: string | undefined): string | undefined {
   if (!text) return undefined
@@ -96,5 +99,70 @@ export function IncomingAgentMessage({
       </MessageDisclosure.Content>
       {footer}
     </MessageDisclosure.Root>
+  )
+}
+
+export function SubagentSessionMessage({
+  partId,
+  meta,
+  previewText,
+  openAgentToolFlow,
+  children
+}: {
+  partId: string
+  meta: CherrySubagentMessageMeta
+  previewText?: string
+  openAgentToolFlow?: (input: { toolCallId: string; title?: string }) => void
+  children: React.ReactNode
+}) {
+  const { t } = useTranslation()
+  const senderLink = useSubagentLink(meta.senderSessionId)
+  const recipientLink = useSubagentLink(meta.recipientSessionId)
+  const senderTitle = meta.senderTitle?.trim() || senderLink?.title?.trim()
+  const recipientTitle = meta.recipientTitle?.trim() || recipientLink?.title?.trim()
+  const senderLabel = senderTitle || meta.senderSessionId?.trim()
+  const recipientLabel = recipientTitle || meta.recipientSessionId?.trim()
+
+  const isIncoming =
+    meta.direction === 'incoming' ||
+    (!meta.direction && Boolean(senderLabel) && (!recipientLabel || (Boolean(senderTitle) && !recipientTitle)))
+  const isOutgoing =
+    !isIncoming && (meta.direction === 'outgoing' || (!meta.direction && !senderLabel && Boolean(recipientLabel)))
+  const linkedSubagent = isOutgoing ? recipientLink : (senderLink ?? recipientLink)
+
+  let titleNode: React.ReactNode
+  if (isIncoming && senderLabel) {
+    titleNode = t('local_agents.session_message_from', { sender: senderLabel })
+  } else if (isOutgoing && recipientLabel) {
+    titleNode = t('local_agents.session_message_to', { recipient: recipientLabel })
+  } else if (senderLabel && recipientLabel) {
+    titleNode = (
+      <span className="inline-flex min-w-0 items-center gap-1">
+        <span className="truncate">{senderLabel}</span>
+        <ArrowRight aria-hidden="true" className="size-3 shrink-0 opacity-70" />
+        <span className="truncate">{recipientLabel}</span>
+      </span>
+    )
+  } else {
+    titleNode = t('local_agents.session_message')
+  }
+
+  return (
+    <IncomingAgentMessage
+      disclosureKey={`subagent-message:${partId}`}
+      defaultExpanded={false}
+      data-testid="subagent-session-message"
+      title={titleNode}
+      previewText={previewText}
+      action={
+        openAgentToolFlow && linkedSubagent
+          ? {
+              label: t('message.tools.subagentControl.openSubagent'),
+              onClick: () => openAgentToolFlow({ toolCallId: linkedSubagent.toolCallId, title: linkedSubagent.title })
+            }
+          : undefined
+      }>
+      {children}
+    </IncomingAgentMessage>
   )
 }
