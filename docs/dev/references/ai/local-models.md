@@ -315,12 +315,17 @@ hardware-acceleration preference.
 ### Kokoro Chinese-English speech
 
 The `kokoro-multi-lang-v1.1` bundle pins the full-precision ONNX weights, all 103 voices,
-Chinese normalization rules, both Chinese and English lexicons, and the English eSpeak
-data needed for words absent from the lexicons, including Mandarin language and dictionary
-data. Every file is checksummed and fetched from an immutable Hugging Face revision, with
-hf-mirror as a fallback. The worker sets `ESPEAK_DATA_PATH` to the bundle's eSpeak data
-directory before initializing the native runtime. The runtime is shared with FunASR;
-removing either model retains it while the other is installed.
+Chinese normalization rules, and both Chinese and English lexicons. Every file is
+checksummed and fetched from an immutable Hugging Face revision, with hf-mirror as a
+fallback. Kokoro shares its runtime with FunASR. Removing either model retains the
+runtime while the other is installed.
+
+`sherpa-onnx` 2.0.3 no longer uses eSpeak NG. The download manifest still includes
+eSpeak data, but the worker neither sets `ESPEAK_DATA_PATH` nor passes `dataDir`.
+Before creating the model, the worker checks that the weights, voices, tokens,
+`lexicon-us-en.txt`, `lexicon-zh.txt`, and the three Chinese normalization files
+(`ruleFsts`) are regular files. A missing file or directory in place of a file
+produces `TTS_MODEL_LOAD_FAILED` with the affected path.
 
 Kokoro runs through `inference.tts` on macOS arm64/x64, Linux arm64/x64 and Windows arm64/x64.
 Windows ARM64 shares the verified Sherpa runtime with FunASR. The worker loads both
