@@ -20,6 +20,7 @@ import { setupTestDatabase } from '@test-helpers/db'
 import {
   assistantReply,
   createTestBinding,
+  encodeEntry,
   MODEL,
   respondingModel,
   scriptedModel,
@@ -32,7 +33,6 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vite
 import * as z from 'zod'
 
 import { application } from '@application'
-import { encodeEntry } from '@cherrystudio/agent-behavior'
 import { runtimeId } from '@cherrystudio/agent-runtime'
 import { agentTable } from '@data/db/schemas/agent'
 import { agentSessionTable } from '@data/db/schemas/agentSession'

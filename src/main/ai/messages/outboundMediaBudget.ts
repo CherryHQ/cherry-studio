@@ -315,6 +315,20 @@ export function formatRejectedMediaPlaceholder(meta: {
   return `[media omitted because the provider rejected this ${meta.modality} payload (${meta.reason}); ${identity} (${details}).]`
 }
 
+export function formatUnavailableMediaPlaceholder(meta: {
+  modality: 'image' | 'pdf' | 'video' | 'audio'
+  name?: string
+  mimeType: string
+  width?: number
+  height?: number
+  sourcePath?: string
+}): string {
+  const identity = meta.name ? JSON.stringify(meta.name) : '"media"'
+  const details = formatMediaDetails(meta)
+  const suffix = meta.sourcePath ? ` Original path: ${JSON.stringify(meta.sourcePath)}.` : ''
+  return `[${meta.modality} attachment unavailable: the stored ${meta.modality} file could not be read; ${identity} (${details}).${suffix}]`
+}
+
 /** Extracts a readable file path from tool arguments objects (`read`, `view_image`, etc.). */
 export function extractPathFromToolArgs(args: unknown): string | undefined {
   if (!args || typeof args !== 'object') return undefined

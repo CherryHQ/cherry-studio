@@ -8,7 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { DataApiErrorFactory, ErrorCode } from '@shared/data/api/errors'
 import { BuiltinMcpServerNames } from '@shared/utils/mcp'
-import { resolveEffectiveSkillSource } from '@shared/utils/pluginClassification'
+import { isPluginManagedSkill, resolveEffectiveSkillSource } from '@shared/utils/pluginClassification'
 
 const mocks = vi.hoisted(() => ({
   fileSelect: vi.fn(),
@@ -277,6 +277,33 @@ describe('ExtensionsLayout and ExtensionsSettingsPopover', () => {
       to: '/app/marketplace/skills/$skillId',
       params: { skillId: 'skill-1' }
     })
+  })
+
+  it('keeps a manifest skill plugin-managed before and after refreshing a system-shaped plugin ID', async () => {
+    const id = 'skill-system-mcv-plugin-deadbeef'
+    const skill = { source: 'plugin' as const, sourcePluginId: id, namespace: id, sourceUrl: null }
+    mocks.pluginsCatalog = [
+      {
+        ...mocks.pluginsCatalog[0],
+        id,
+        manifestSource: '.claude-plugin/plugin.json',
+        skills: [{ id: 'weather', name: 'Weather', relativeDir: 'skills/weather' }]
+      }
+    ]
+    const { result } = renderHook(() => useExtensionsContext(), { wrapper: ExtensionsProvider })
+    const checkOwnership = () => {
+      const context = {
+        truePluginIds: result.current.truePluginIds,
+        standaloneWrapperIds: result.current.standaloneSkillWrapperIds,
+        localStandaloneWrapperIds: result.current.localStandaloneSkillWrapperIds
+      }
+      expect(isPluginManagedSkill(skill, context)).toBe(true)
+      expect(resolveEffectiveSkillSource(skill, context)).toBe('plugin')
+    }
+    await waitFor(() => expect(result.current.truePluginIds.has(id)).toBe(true))
+    checkOwnership()
+    await act(() => result.current.refreshPluginsCatalog())
+    checkOwnership()
   })
 
   it('updates local skill origin when a catalog refresh reveals a full plugin', async () => {
@@ -621,8 +648,9 @@ describe('Modal A / Modal B handoffs and skill URL detection', () => {
     await user.click(preview)
 
     const error = await screen.findByText(/built-in MCP preset that only supports the HTTP/)
-    const [message, ...diagnostics] = error.textContent.split('\n')
-    expect(message).toContain(i18next.t('settings.mcp.addServer.importFrom.invalid'))
+    const diagnostics = error.textContent.split('\n')
+    // Semantically invalid but parseable JSON reports only the per-server diagnostics, without format guidance.
+    expect(error).not.toHaveTextContent(i18next.t('settings.mcp.addServer.importFrom.invalid'))
     expect(diagnostics.map((line) => line.split(':')[0])).toEqual(aliases.map((alias) => `mcpServers.${alias}`))
     expect(onHandoffMcpJson).not.toHaveBeenCalled()
     expect(onOpenChange).not.toHaveBeenCalledWith(false)
@@ -677,7 +705,7 @@ describe('Modal A / Modal B handoffs and skill URL detection', () => {
     }
 
     it.each([{ type: 'inMemory' }, { type: 'inMemory', name: '@cherry/kling' }])(
-      'shows the Kling transport diagnostic for %j',
+      'shows the Kling transport diagnostic without JSON format guidance for %j',
       async (server) => {
         const { onOpenChange, onHandoffMcpJson } = await importFile(
           JSON.stringify({ mcpServers: { '@cherry/kling': server } })
@@ -687,11 +715,20 @@ describe('Modal A / Modal B handoffs and skill URL detection', () => {
         )
         expect(error).toBeVisible()
         expect(error).toHaveTextContent('mcpServers.@cherry/kling')
-        expect(error).toHaveTextContent(i18next.t('settings.mcp.addServer.importFrom.invalid'))
+        expect(error).not.toHaveTextContent(i18next.t('settings.mcp.addServer.importFrom.invalid'))
         expect(onHandoffMcpJson).not.toHaveBeenCalled()
         expect(onOpenChange).not.toHaveBeenCalledWith(false)
       }
     )
+
+    it('shows a configuration diagnostic for a JSON null value', async () => {
+      const { onOpenChange, onHandoffMcpJson } = await importFile('null')
+      const error = await screen.findByText(/expected object, received null/i)
+      expect(error).toBeVisible()
+      expect(error).not.toHaveTextContent(i18next.t('settings.mcp.addServer.importFrom.invalid'))
+      expect(onHandoffMcpJson).not.toHaveBeenCalled()
+      expect(onOpenChange).not.toHaveBeenCalledWith(false)
+    })
 
     it('shows only the JSON format error for malformed input', async () => {
       const { onOpenChange, onHandoffMcpJson } = await importFile('{invalid')

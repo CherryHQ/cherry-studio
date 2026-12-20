@@ -1,5 +1,5 @@
-import { Brain } from 'lucide-react'
-import React, { useCallback, useEffect, useMemo } from 'react'
+import { Layers } from 'lucide-react'
+import React, { useEffect, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from '@cherrystudio/ui'
@@ -8,47 +8,36 @@ import type { MessageListItem } from '@renderer/components/chat/messages/types'
 import { useProjectionPartValue } from '@renderer/hooks/agent/useProjectionPart'
 import type { CherryMessagePart, MessageRuntimeTiming } from '@shared/data/types/message'
 
-import { useMessageDisclosureState } from '../hooks/useMessageDisclosureState'
+import { DisclosureScopeContext, useMessageDisclosureState } from '../hooks/useMessageDisclosureState'
 import { formatPlaceholderElapsed, usePlaceholderElapsedMs } from './PlaceholderBlock'
-import { ToolBlockGroupHeaderContent } from './ToolBlockGroup'
-import { digestToolItems, isStreamingThinkingPart, type ToolGroupDigest } from './toolGroupDigest'
+import { PlaceholderShimmerText } from './PlaceholderShimmerText'
+import { classifyToolActivity, digestToolItems, isStreamingThinkingPart, type ToolGroupDigest } from './toolGroupDigest'
 import { useScrollAnchor } from './useScrollAnchor'
 
-interface BaseProps {
-  children: (isExpanded: boolean) => React.ReactNode
+interface Props {
+  children: () => React.ReactNode
   digest?: ToolGroupDigest
+  waitingForInput?: boolean
+  syncReasoning?: boolean
   groupId?: string | number
   showElapsed?: boolean
   message: MessageListItem
   thinkingPart?: { part: CherryMessagePart; partId?: string }
   toolItems: ToolRenderItem[]
-  onFocusWithinChange?: (hasFocus: boolean) => void
+  phase: 'active' | 'completed'
+  outcome?: 'success' | 'error'
+  collapsedContent?: React.ReactNode
+  defaultExpanded?: boolean
 }
 
-type Props = BaseProps &
-  (
-    | { phase: 'active' }
-    | {
-        phase: 'completed'
-        outcome: 'success' | 'error'
-        collapsedContent?: React.ReactNode
-        defaultExpanded?: boolean
-        /**
-         * Preference-driven sync target for histories that contain reasoning.
-         * `true` = auto-collapse OFF so the group must open; `false` = auto-collapse
-         * ON so it must close; `undefined` = no reasoning present, leave manual state alone.
-         */
-        syncExpanded?: boolean
-      }
-  )
-
-const ACTIVE_THINKING_ICON = <Brain aria-hidden="true" className="size-3.5" />
 const PROCESS_GROUP_SPACING_CLASS_NAME = 'mb-2 [.block-wrapper+&]:mt-2'
 const PROCESS_CONTENT_CLASS_NAME =
-  'flex w-full flex-col gap-3 [&>.block-wrapper+.block-wrapper]:mt-0! [&>.block-wrapper:empty]:hidden [&>.block-wrapper]:mt-0! [&_.message-thought-container]:mt-0! [&_.message-thought-container]:mb-0!'
+  'flex w-full flex-col gap-3 [&_.animate-spin]:animate-none [&_.animate-pulse]:animate-none [&>.block-wrapper+.block-wrapper]:mt-0! [&>.block-wrapper:empty]:hidden [&>.block-wrapper]:mt-0! [&_.message-thought-container]:mt-0! [&_.message-thought-container]:mb-0!'
 
-function getApprovalWaitDurationMs(runtimeTiming: MessageRuntimeTiming): number {
-  const completedAt = runtimeTiming.completedAt
+function getApprovalWaitDurationMs(
+  runtimeTiming: MessageRuntimeTiming,
+  completedAt = runtimeTiming.completedAt
+): number {
   if (completedAt === undefined) return 0
   const intervals = runtimeTiming.spans
     .filter((span) => span.kind === 'approval-wait')
@@ -78,207 +67,248 @@ function getApprovalWaitDurationMs(runtimeTiming: MessageRuntimeTiming): number 
   return durationMs
 }
 
-/**
- * Radix `AccordionContent` mounts its children only while the item is open (and
- * during the close animation), so this component never renders for a collapsed
- * group. The render function therefore always receives `true`: passing the live
- * `isExpanded` value would blank the content while the close animation runs.
- */
-const CompletedProcessContent = React.memo(function CompletedProcessContent({
-  render
-}: {
-  render: (isExpanded: boolean) => React.ReactNode
-}) {
-  return <>{render(true)}</>
+// Keep expensive viewers lazy, including during the close transition.
+const ProcessContent = React.memo(function ProcessContent({ render }: { render: () => React.ReactNode }) {
+  return <>{render()}</>
 })
 
-const ActiveProcessHeader = React.memo(function ActiveProcessHeader({
-  createdAt,
-  digest,
-  startedAtMs,
-  thinkingPart,
-  toolItems
-}: {
-  createdAt: string
-  digest?: ToolGroupDigest
-  startedAtMs?: number
-  thinkingPart?: { part: CherryMessagePart; partId?: string }
-  toolItems: ToolRenderItem[]
-}) {
+function ActiveTime({ createdAt, timing }: { createdAt: string; timing?: MessageRuntimeTiming }) {
   const { t } = useTranslation()
-  const isThinking = useProjectionPartValue(thinkingPart?.partId, thinkingPart?.part, isStreamingThinkingPart)
-  const effectiveCreatedAt = useMemo(() => {
-    if (startedAtMs !== undefined && Number.isFinite(startedAtMs)) {
-      return new Date(startedAtMs).toISOString()
+  const start = timing?.startedAt ?? Date.parse(createdAt)
+  const elapsed = usePlaceholderElapsedMs(Number.isFinite(start) ? new Date(start).toISOString() : createdAt)
+  if (!Number.isFinite(start)) return null
+  const wait = timing ? getApprovalWaitDurationMs(timing, start + elapsed) : 0
+  return <> · {formatPlaceholderElapsed(Math.max(0, elapsed - wait), t)}</>
+}
+
+function ProcessHeader({ digest, expanded, props }: { digest: ToolGroupDigest; expanded: boolean; props: Props }) {
+  const { t } = useTranslation()
+  const { thinkingPart, phase, message, showElapsed = true } = props
+  const thinking = useProjectionPartValue(thinkingPart?.partId, thinkingPart?.part, isStreamingThinkingPart)
+  const active = phase === 'active'
+  const waiting = digest.waitingItem?.view
+  const running = digest.runningItem?.view
+  const failed = props.outcome === 'error' || digest.errorCount > 0
+  const paused = message.status === 'paused'
+  const unknown = running && (!active || running.turnEnded || running.canonical?.turnEnded)
+  const working =
+    !unknown &&
+    active &&
+    (showElapsed || !!running) &&
+    !waiting &&
+    !props.waitingForInput &&
+    !paused &&
+    (thinking || !!running || (!failed && !digest.cancelledCount && !digest.deniedCount))
+  const timing = message.stats?.runtimeTiming
+  const elapsed =
+    timing?.completedAt !== undefined
+      ? timing.completedAt - timing.startedAt - getApprovalWaitDurationMs(timing)
+      : (message.stats?.timeCompletionMs ?? Date.parse(message.updatedAt ?? '') - Date.parse(message.createdAt))
+  let label = t('message.tools.processed')
+  if (props.waitingForInput) label = t('chat.message.flow.status.awaiting_input')
+  else if (waiting) {
+    if (waiting.canonical?.kind === 'ask_user_question' || waiting.identity.displayName === 'AskUserQuestion')
+      label = t('chat.message.flow.status.awaiting_input')
+    else
+      label =
+        digest.waitingCount > 1
+          ? t('message.tools.digest.waitingApprovalCount', { count: digest.waitingCount })
+          : t('message.tools.digest.waitingApproval')
+  } else if (working)
+    label = thinking && !running ? t('stream.thinking') : t('message.processing').replace(/(?:\.{3}|…)\s*$/u, '')
+  else if (unknown) label = t('local_agents.tool_result_unknown')
+  else if (paused) label = t('message.tools.cancelled')
+  else if (failed)
+    label = digest.errorCount
+      ? t('message.tools.digest.failedCount', { count: digest.errorCount })
+      : t('message.tools.error')
+  else if (digest.deniedCount) label = t('agent.toolPermission.decisionDenied')
+  else if (digest.cancelledCount) label = t('message.tools.cancelled')
+
+  let detail
+  if (!expanded && working && running) {
+    const { bucket } = classifyToolActivity(running)
+    const actions = {
+      read: 'message.tools.labels.readFile',
+      edit: 'message.tools.labels.edit',
+      shell: 'message.tools.labels.bash',
+      search: 'message.tools.labels.search',
+      web:
+        running.canonical?.kind === 'web_fetch' || running.identity.displayName === 'WebFetch'
+          ? 'message.tools.labels.webFetch'
+          : 'message.tools.labels.webSearch',
+      extension: 'message.tools.labels.tool',
+      subagent: 'message.tools.activity.assistantTask',
+      silent: 'message.tools.activity.plan'
     }
-    return createdAt
-  }, [createdAt, startedAtMs])
-  const elapsedMs = usePlaceholderElapsedMs(effectiveCreatedAt)
-  const elapsedText = formatPlaceholderElapsed(elapsedMs, t)
-  const summary = t('message.processing').replace(/(?:\.{3}|…)\s*$/u, '')
-
+    detail =
+      digest.runningCount > 1 ? t('message.tools.groupHeader', { count: digest.runningCount }) : t(actions[bucket])
+  }
   return (
-    <ToolBlockGroupHeaderContent
-      items={toolItems}
-      digest={digest}
-      elapsedText={elapsedText}
-      summary={summary}
-      activityLabel={isThinking ? t('message.tools.thinkingHeader') : undefined}
-      activityIcon={isThinking ? ACTIVE_THINKING_ICON : undefined}
-      isLiveProgress
-      semanticToolTitle
-      showContentIcon
-      showLatestWhenComplete
-    />
+    <span
+      data-testid="process-header"
+      data-live-progress={working}
+      className="flex min-w-0 items-center gap-1.5 text-[13px] font-normal text-muted-foreground">
+      <Layers aria-hidden="true" className="size-3.5 shrink-0" />
+      {working ? (
+        <PlaceholderShimmerText className="shrink-0">{label}</PlaceholderShimmerText>
+      ) : (
+        <span className="truncate">{label}</span>
+      )}
+      {showElapsed && !waiting && !props.waitingForInput && (
+        <span className="shrink-0 tabular-nums">
+          {active ? (
+            <ActiveTime createdAt={message.createdAt} timing={timing} />
+          ) : (
+            Number.isFinite(elapsed) && elapsed >= 0 && <> · {formatPlaceholderElapsed(elapsed, t)}</>
+          )}
+        </span>
+      )}
+      {working && digest.errorCount > 0 && (
+        <span className="shrink-0">{t('message.tools.digest.failedCount', { count: digest.errorCount })}</span>
+      )}
+      {detail && <span className="truncate text-foreground-tertiary">{detail}</span>}
+    </span>
+  )
+}
+
+/** Keep the same trigger, timer and disclosure identity as steps arrive and settle. */
+const MessageProcessGroup = React.memo(function MessageProcessGroup(props: Props) {
+  const { children, digest, groupId, toolItems, message } = props
+  const active = props.phase === 'active'
+  const effectiveDigest = useMemo(() => digest ?? digestToolItems(toolItems), [digest, toolItems])
+  const disclosureKey = groupId === undefined ? 'completed-process' : `completed-process:${groupId}`
+  const failure = active && message.status !== 'paused' && (props.outcome === 'error' || effectiveDigest.errorCount > 0)
+  return (
+    <ProcessDisclosure
+      disclosureKey={disclosureKey}
+      messageId={message.id}
+      active={active}
+      syncReasoning={props.syncReasoning}
+      defaultExpanded={props.defaultExpanded || failure}
+      header={(expanded) => <ProcessHeader props={props} digest={effectiveDigest} expanded={expanded} />}
+      collapsedContent={props.collapsedContent}>
+      {children}
+    </ProcessDisclosure>
   )
 })
 
-/** The top-level process group across both active and completed message phases. */
-const MessageProcessGroup = React.memo(function MessageProcessGroup(props: Props) {
-  const { children, digest, groupId, message, showElapsed = true, thinkingPart, toolItems, onFocusWithinChange } = props
-  const { t } = useTranslation()
-  const disclosureKey = groupId === undefined ? 'completed-process' : `completed-process:${groupId}`
-  const [isExpanded, setIsExpanded] = useMessageDisclosureState(
+export function ProcessDisclosure({
+  disclosureKey,
+  messageId,
+  active,
+  syncReasoning,
+  defaultExpanded,
+  header,
+  collapsedContent,
+  children,
+  containsTool,
+  single = false
+}: {
+  disclosureKey: string
+  messageId?: string
+  active?: boolean
+  syncReasoning?: boolean
+  defaultExpanded?: boolean
+  header: (expanded: boolean) => React.ReactNode
+  collapsedContent?: React.ReactNode
+  children: () => React.ReactNode
+  containsTool?: (id: string) => boolean
+  single?: boolean
+}) {
+  const explore = !!containsTool
+  const parent = React.use(DisclosureScopeContext)
+  const scope = parent ? parent + '\0' + disclosureKey : disclosureKey
+  const { anchorRef, withScrollAnchor } = useScrollAnchor<HTMLDivElement>()
+  const [focused, setFocused] = useState(false)
+  const [selecting, setSelecting] = useState(false)
+  const [expanded, setIsExpanded] = useMessageDisclosureState(
     disclosureKey,
-    props.phase === 'completed' && (props.defaultExpanded ?? false)
+    !!defaultExpanded || focused || selecting,
+    messageId,
+    containsTool
   )
-  const syncTarget = props.phase === 'completed' ? props.syncExpanded : undefined
-  const [previousSyncTarget, setPreviousSyncTarget] = useMessageDisclosureState(
-    syncTarget === undefined ? undefined : `${disclosureKey}-preference`,
-    syncTarget ?? false
+  const [previousPreference, setPreference] = useMessageDisclosureState(
+    syncReasoning === undefined ? undefined : `reasoning-preference:${disclosureKey}`,
+    syncReasoning,
+    messageId
   )
+  useEffect(() => {
+    if (syncReasoning === undefined) return
+    if (previousPreference !== syncReasoning) setIsExpanded(syncReasoning)
+    setPreference(syncReasoning)
+  }, [previousPreference, setIsExpanded, setPreference, syncReasoning])
+  const isExpanded = single || expanded
 
   useEffect(() => {
-    if (syncTarget === undefined) return
-    if (previousSyncTarget !== syncTarget) setIsExpanded(syncTarget)
-    setPreviousSyncTarget(syncTarget)
-  }, [previousSyncTarget, setIsExpanded, setPreviousSyncTarget, syncTarget])
-  const { anchorRef, withScrollAnchor } = useScrollAnchor<HTMLDivElement>()
-  const effectiveDigest = useMemo(() => digest ?? digestToolItems(toolItems), [digest, toolItems])
-  const runtimeTiming = message.stats?.runtimeTiming
-  const completedElapsedMs = useMemo(() => {
-    if (props.phase === 'active') return undefined
-    if (runtimeTiming?.completedAt !== undefined) {
-      const wallClockMs = Math.max(0, runtimeTiming.completedAt - runtimeTiming.startedAt)
-      return Math.max(0, wallClockMs - getApprovalWaitDurationMs(runtimeTiming))
+    if (!isExpanded || single) return
+    const node = anchorRef.current
+    const doc = node?.ownerDocument
+    const check = () => {
+      const selection = doc?.getSelection()
+      setSelecting(!!node && !!selection && !selection.isCollapsed && selection.containsNode(node, true))
     }
-    if (typeof message.stats?.timeCompletionMs === 'number') return message.stats.timeCompletionMs
-    if (!message.updatedAt) return undefined
+    doc?.addEventListener('selectionchange', check)
+    return () => doc?.removeEventListener('selectionchange', check)
+  }, [anchorRef, isExpanded, single])
 
-    const startedAt = Date.parse(message.createdAt)
-    const finishedAt = Date.parse(message.updatedAt)
-    if (!Number.isFinite(startedAt) || !Number.isFinite(finishedAt) || finishedAt < startedAt) return undefined
-    return finishedAt - startedAt
-  }, [message.createdAt, message.stats?.timeCompletionMs, message.updatedAt, props.phase, runtimeTiming])
-
-  const handleFocus = useCallback(() => {
-    onFocusWithinChange?.(true)
-  }, [onFocusWithinChange])
-  const handleBlur = useCallback(
-    (event: React.FocusEvent<HTMLDivElement>) => {
-      if (!event.currentTarget.contains(event.relatedTarget)) onFocusWithinChange?.(false)
-    },
-    [onFocusWithinChange]
-  )
-  const handleCompletedValueChange = useCallback(
-    (value: string) => {
-      withScrollAnchor(() => setIsExpanded(value === 'history'), {
-        enterReadingMode: value === 'history',
-        settleAfterMs: 220
-      })
-    },
-    [setIsExpanded, withScrollAnchor]
-  )
-
-  if (props.phase === 'active') {
-    return (
-      <div
-        className={`group/live-tool-group w-full max-w-full ${PROCESS_GROUP_SPACING_CLASS_NAME}`}
-        onFocus={onFocusWithinChange ? handleFocus : undefined}
-        onBlur={onFocusWithinChange ? handleBlur : undefined}
-        data-testid="live-tool-group">
-        <div
-          data-testid="live-tool-group-header"
-          className="flex min-h-7 w-full items-center py-0.5 text-left select-none">
-          <div className="min-w-0 flex-1 overflow-hidden">
-            {showElapsed ? (
-              <ActiveProcessHeader
-                createdAt={message.createdAt}
-                digest={digest}
-                startedAtMs={runtimeTiming?.startedAt}
-                thinkingPart={thinkingPart}
-                toolItems={toolItems}
-              />
-            ) : (
-              <ToolBlockGroupHeaderContent
-                items={toolItems}
-                digest={effectiveDigest}
-                summary={t('message.tools.processed')}
-                preferSummary={effectiveDigest.total === 0}
-                semanticToolTitle
-                showContentIcon
-                showLatestWhenComplete
-              />
-            )}
-          </div>
-        </div>
-        <div data-testid="live-tool-group-content" className={`${PROCESS_CONTENT_CLASS_NAME} pt-2`}>
-          {children(true)}
-        </div>
-      </div>
-    )
-  }
-
-  const elapsedText =
-    !showElapsed || completedElapsedMs === undefined ? undefined : formatPlaceholderElapsed(completedElapsedMs, t)
-  const hasToolOutcome = effectiveDigest.total > 0
-  const isTurnError = props.outcome === 'error' && message.status !== 'paused'
-  const summary =
-    isTurnError && !hasToolOutcome
-      ? t('message.tools.error')
-      : hasToolOutcome
-        ? t('message.tools.groupHeader', { count: effectiveDigest.total })
-        : t('message.tools.processed')
-  const header = (
-    <ToolBlockGroupHeaderContent
-      items={toolItems}
-      digest={effectiveDigest}
-      elapsedText={elapsedText}
-      summary={summary}
-      suppressErrorBadge={message.status === 'paused'}
-      preferSummary={!hasToolOutcome}
-      semanticToolTitle
-      showContentIcon
-      showLatestWhenComplete
-    />
-  )
+  // Apply entry transitions only to new rows inserted into an already open live group.
+  useEffect(() => {
+    const node = anchorRef.current
+    if (!active || !node || !isExpanded) return
+    const frame = requestAnimationFrame(() => node.setAttribute('data-live-rows', ''))
+    return () => {
+      cancelAnimationFrame(frame)
+      node.removeAttribute('data-live-rows')
+    }
+  }, [active, anchorRef, isExpanded])
 
   return (
     <div
+      data-expands-down={!single || undefined}
       ref={anchorRef}
-      className={`group/completed-tool-history w-full max-w-full ${PROCESS_GROUP_SPACING_CLASS_NAME}`}>
+      onFocus={() => setFocused(isExpanded)}
+      onBlur={(event) => {
+        if (!event.currentTarget.contains(event.relatedTarget)) setFocused(false)
+      }}
+      data-testid={explore ? (single ? undefined : 'explore-tool-fold') : active ? 'live-tool-group' : undefined}
+      className={explore ? 'w-full min-w-0' : `message-process w-full max-w-full ${PROCESS_GROUP_SPACING_CLASS_NAME}`}>
       <Accordion
         type="single"
         collapsible
         value={isExpanded ? 'history' : ''}
-        onValueChange={handleCompletedValueChange}>
+        onValueChange={(value) => withScrollAnchor(() => setIsExpanded(!!value), { settleAfterMs: 220 })}>
         <AccordionItem value="history" className="border-0 first:border-t-0">
-          <AccordionTrigger
-            data-testid="completed-process-trigger"
-            className="group/tool-group-trigger h-auto min-h-7 w-fit max-w-full flex-none justify-start gap-1.5 rounded bg-transparent px-0 py-0.5 text-left font-normal shadow-none select-none hover:no-underline focus-visible:bg-accent/50 [&>svg]:size-3.5 [&>svg]:-rotate-90 [&>svg]:opacity-60 motion-safe:[&>svg]:transition-transform motion-reduce:[&>svg]:transition-none [&[data-state=open]>svg]:rotate-0">
-            <div className="min-w-0 overflow-hidden">{header}</div>
-          </AccordionTrigger>
+          {!single && (
+            <AccordionTrigger
+              data-testid={
+                explore ? 'explore-tool-fold-trigger' : active ? 'live-tool-group-header' : 'completed-process-trigger'
+              }
+              className="group/tool-group-trigger h-auto min-h-7 w-fit max-w-full flex-none justify-start gap-1.5 rounded bg-transparent px-0 py-0.5 text-left font-normal shadow-none select-none hover:no-underline focus-visible:bg-accent/50 [&>svg]:size-3.5 [&>svg]:-rotate-90 [&>svg]:opacity-60 motion-safe:[&>svg]:transition-transform motion-reduce:[&>svg]:transition-none [&[data-state=open]>svg]:rotate-0">
+              {header(isExpanded)}
+            </AccordionTrigger>
+          )}
           <AccordionContent
-            data-testid="tool-history-content"
-            className={`${PROCESS_CONTENT_CLASS_NAME} px-0 pt-2 pb-0 text-inherit`}
-            contentClassName="text-inherit motion-safe:data-[state=open]:[animation-duration:200ms] motion-safe:data-[state=closed]:[animation-duration:160ms] motion-reduce:animate-none">
-            <CompletedProcessContent render={children} />
+            data-testid={
+              explore ? 'explore-tool-fold-content' : active ? 'live-tool-group-content' : 'tool-history-content'
+            }
+            className={
+              explore
+                ? single
+                  ? 'p-0 text-inherit'
+                  : 'flex flex-col gap-2 border-l border-border/60 px-0 pt-2 pb-0 pl-3 text-inherit'
+                : `${PROCESS_CONTENT_CLASS_NAME} px-0 pt-2 pb-0 text-inherit`
+            }
+            contentClassName="text-inherit motion-safe:data-[state=open]:[animation-duration:180ms] motion-safe:data-[state=closed]:[animation-duration:160ms] motion-reduce:animate-none">
+            <DisclosureScopeContext value={scope}>
+              <ProcessContent render={children} />
+            </DisclosureScopeContext>
           </AccordionContent>
         </AccordionItem>
       </Accordion>
-      {!isExpanded && props.collapsedContent}
+      {!isExpanded && collapsedContent}
     </div>
   )
-})
+}
 
 export default MessageProcessGroup

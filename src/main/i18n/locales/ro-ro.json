@@ -81,6 +81,8 @@
   "agent.session.workspace_status.unsupported_type": "Tip de spațiu de lucru neacceptat: {{type}}",
   "agent.task.converted_heartbeat_name": "Bătăi inimii pentru {{agentName}}",
   "agent.tools.to_markdown.unsupported_windows_arm64": "to_markdown nu este acceptat pe Windows ARM64 deoarece convertorul de documente inclus nu are o versiune nativă pentru această platformă. Reinstalarea dependențelor nu va rezolva această limitare.",
+  "ai.image.error.empty_response": "Furnizorul de imagini a returnat un răspuns reușit, dar fără date de imagine utilizabile (furnizor „{{provider}}”, model „{{model}}”). Operațiunea poate fi fost facturată. Nu a fost reîncercată automat.",
+  "ai.image.error.unusable_response": "Răspunsul furnizorului de imagini nu a putut fi procesat (furnizor „{{provider}}”, model „{{model}}”, HTTP 200). Operațiunea poate fi fost facturată. Nu a fost reîncercată automat.",
   "ai.tool_schema.skipped_message": "Gemini nu poate folosi referințele de schemă ale acestor instrumente: {{tools}}. Conversația va continua fără ele.",
   "ai.tool_schema.skipped_title": "Unele instrumente nu sunt disponibile",
   "apiGateway.docs.description": "API HTTP Cherry Studio compatibil cu OpenAI, Anthropic și Gemini, plus endpoint-urile proprii Cherry (modele, baze de cunoștințe)",

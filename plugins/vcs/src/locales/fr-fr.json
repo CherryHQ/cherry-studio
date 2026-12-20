@@ -90,6 +90,7 @@
   "settings.worktree.root_dir.description": "Répertoire personnalisé pour les worktrees isolés. Laisser vide pour utiliser ~/.cherrystudio/worktrees.",
   "settings.worktree.root_dir.label": "Répertoire de stockage worktree",
   "settings.worktree.root_dir.placeholder": "~/.cherrystudio/worktrees",
+  "sidebar.badge.worktree.label": "Worktree",
   "workspace.source.git_clone.branch_label": "Branche (optionnel)",
   "workspace.source.git_clone.branch_placeholder": "Branche par défaut",
   "workspace.source.git_clone.invalid_branch": "Saisissez un nom de branche Git valide.",

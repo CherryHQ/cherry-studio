@@ -13,6 +13,7 @@ import {
   prInboxCache,
   purgeLegacyGitHubLocalStorage,
   subscribeGitHubCacheCleared,
+  subscribeGitHubPrCacheReset,
   syncGitHubIdentity
 } from '../githubDataCache'
 import { reviewDraftStore } from '../prReviewDraftStore'
@@ -173,8 +174,17 @@ describe('createSwrCache', () => {
     expect(prInboxCache.get('alice-inbox')).toBeNull()
     expect(reviewDraftStore.get('o/r#1').comments).toEqual([])
 
-    const listener = vi.fn()
-    const unsub = subscribeGitHubCacheCleared(listener)
+    const clearListener = vi.fn()
+    const prResetListener = vi.fn()
+    const unsubClear = subscribeGitHubCacheCleared(clearListener)
+    const unsubPrReset = subscribeGitHubPrCacheReset(prResetListener)
+    const beforeSwitchGen = sessionPrListCache.getGeneration()
+    syncGitHubIdentity({ installed: true, authenticated: true, host: 'github.com', username: 'charlie' })
+    expect(clearListener).not.toHaveBeenCalled()
+    expect(prResetListener).toHaveBeenCalledTimes(1)
+    expect(sessionPrListCache.getGeneration()).toBeGreaterThan(beforeSwitchGen)
+
+    const beforeFullClearGen = sessionPrListCache.getGeneration()
     reviewDraftStore.addComment('o/r#2', {
       path: 'b.ts',
       line: 2,
@@ -183,9 +193,12 @@ describe('createSwrCache', () => {
       commitOid: 'b'.repeat(40)
     })
     clearAllGitHubUiCaches()
-    unsub()
+    unsubClear()
+    unsubPrReset()
 
-    expect(listener).toHaveBeenCalledTimes(1)
+    expect(clearListener).toHaveBeenCalledTimes(1)
+    expect(prResetListener).toHaveBeenCalledTimes(2)
+    expect(sessionPrListCache.getGeneration()).toBeGreaterThan(beforeFullClearGen)
     expect(reviewDraftStore.get('o/r#2').comments).toEqual([])
   })
 
