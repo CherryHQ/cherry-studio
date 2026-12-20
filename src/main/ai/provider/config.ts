@@ -476,6 +476,7 @@ export async function resolveProviderAiSdkConfig(
   const { config } = resolved
   // LM Studio checks the body inside its transport, after injecting max_tokens.
   const isMessages = endpointType === ENDPOINT_TYPE.ANTHROPIC_MESSAGES || config.providerId === 'azure-anthropic'
+  // Preserve provider-specific wrappers and the one-shot reasoning fallback (#24593).
   const transport = config.providerSettings.fetch ?? customFetch
   const baseFetch = withReasoningParamFallback(
     isMessages && !isLmStudioAnthropic ? withMessagesBodyLimit(transport, upstreamBodyLimit(provider)) : transport
