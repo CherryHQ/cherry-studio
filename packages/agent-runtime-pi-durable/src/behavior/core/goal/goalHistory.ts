@@ -203,28 +203,29 @@ export function goalSubagents(history: readonly HistoryEntry[], goalId: string):
   return [...latestRuns].flatMap(([child, run]) => (owners.get(runKey(child, run))?.goalId === goalId ? [child] : []))
 }
 
-const normalized = (text: string) => text.replace(/\s+/g, ' ').trim()
 const isProgress = (result: Entry<'tool-result'>) => !result.isError && !NON_PROGRESS_TOOLS.has(result.tool)
+const edited = (a: GoalSnapshot, b: GoalSnapshot) =>
+  a.objective !== b.objective ||
+  a.maxGoalRounds !== b.maxGoalRounds ||
+  JSON.stringify(a.budget ?? null) !== JSON.stringify(b.budget ?? null)
 
 /**
- * agent-runtime-pi README goal §7.2: a round moves the objective when one of its tool results succeeded and does
- * more than read or bookkeep, or its last text reply (not one cut off by the output limit) differs from the previous
- * round's. A round the user aborted counts for nothing; a person's message or arming the goal starts the streak over.
+ * A round moves the objective when one of its tool results succeeded and does more than read or bookkeep; text-only
+ * replies (identical or rephrased) do not count as progress. A round the user aborted counts for nothing; a person's
+ * message, editing the goal, or arming it starts the no-progress streak over.
  */
 export function goalProgress(history: readonly HistoryEntry[], goalId: string): GoalProgress {
   const admitted = admittedRounds(history)
   let progressRounds = 0
   let noProgressRounds = 0
-  let previousText: string | undefined
-  let round: { tools: boolean; text: string | undefined } | undefined
+  let round: { tools: boolean } | undefined
   let running = false
   let starting = false
+  let previousGoal: GoalSnapshot | undefined
   const endRound = (counts: boolean) => {
     if (round && counts) {
-      const moved = round.tools || (round.text !== undefined && round.text !== previousText)
-      if (round.text !== undefined) previousText = round.text
-      noProgressRounds = moved ? 0 : noProgressRounds + 1
-      if (moved) progressRounds++
+      noProgressRounds = round.tools ? 0 : noProgressRounds + 1
+      if (round.tools) progressRounds++
     }
     round = undefined
   }
@@ -235,17 +236,21 @@ export function goalProgress(history: readonly HistoryEntry[], goalId: string): 
     if (goal !== undefined) {
       if (goal.id !== goalId) continue
       const snapshot = snapshotOf(goal)
-      const nowRunning = snapshot?.phase === 'active' && snapshot.armed
-      if (!nowRunning) endRound(snapshot !== undefined && snapshot.lastStop?.code !== 'aborted')
-      else if (!running) {
-        previousText = undefined
-        noProgressRounds = 0
+      if (!snapshot || snapshot.phase !== 'active' || !snapshot.armed) {
+        endRound(snapshot !== undefined && snapshot.lastStop?.code !== 'aborted')
+        running = false
+      } else {
+        if (!running || (previousGoal !== undefined && edited(previousGoal, snapshot))) {
+          endRound(true)
+          noProgressRounds = 0
+        }
+        running = true
       }
-      running = nowRunning
+      previousGoal = snapshot
     } else if (kind === 'round' && details) {
       endRound(true)
       starting = true
-      if (details.goalId === goalId && admitted.has(details.id)) round = { tools: false, text: undefined }
+      if (details.goalId === goalId && admitted.has(details.id)) round = { tools: false }
     } else if (kind === 'notification') {
       if (!starting) endRound(true)
       starting = true
@@ -258,8 +263,6 @@ export function goalProgress(history: readonly HistoryEntry[], goalId: string): 
       if (round) round.tools ||= isProgress(entry)
     } else if (entry.kind === 'assistant') {
       starting = false
-      const text = normalized(entry.text)
-      if (round && entry.stop !== 'length' && text) round.text = text
     }
   }
   endRound(true)
@@ -347,10 +350,6 @@ export function roundStopRequest(round: readonly HistoryEntry[]): StopRequest | 
 /** Consecutive goal rounds that reported `blocked`, carried in update_goal results since the last reset (X15, G-b). */
 export type BlockedStreak = { readonly round: number; readonly count: number }
 export const BLOCKED_REPORT = 'blockedReport'
-const edited = (a: GoalSnapshot, b: GoalSnapshot) =>
-  a.objective !== b.objective ||
-  a.maxGoalRounds !== b.maxGoalRounds ||
-  JSON.stringify(a.budget ?? null) !== JSON.stringify(b.budget ?? null)
 export function blockedStreak(history: readonly HistoryEntry[]): BlockedStreak {
   let streak: BlockedStreak = { round: 0, count: 0 }
   let previous: GoalSnapshot | undefined
