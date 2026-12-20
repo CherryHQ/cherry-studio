@@ -86,18 +86,22 @@ export function SkillsSettings() {
   const scope = search.scope ?? 'all'
   const setScope = (next: string) =>
     void navigate({ to: '/app/marketplace/skills', search: { scope: next as SkillScopeTab } })
-  const standaloneSkillWrapperIds = extensionsCtx?.standaloneSkillWrapperIds
-  const localStandaloneSkillWrapperIds = extensionsCtx?.localStandaloneSkillWrapperIds
+  const truePluginIds = extensionsCtx?.truePluginIds
+  const standaloneWrapperIds = extensionsCtx?.standaloneSkillWrapperIds
+  const localStandaloneWrapperIds = extensionsCtx?.localStandaloneSkillWrapperIds
   const ownershipContext = useMemo(
-    () => (standaloneSkillWrapperIds ? { standaloneWrapperIds: standaloneSkillWrapperIds } : undefined),
-    [standaloneSkillWrapperIds]
+    () =>
+      truePluginIds || standaloneWrapperIds || localStandaloneWrapperIds
+        ? { truePluginIds, standaloneWrapperIds, localStandaloneWrapperIds }
+        : undefined,
+    [truePluginIds, standaloneWrapperIds, localStandaloneWrapperIds]
   )
   const filterResource = useCallback(
     (resource: ResourceItem) => {
       if (resource.type !== 'skill') return false
       if (enabledOnly && !resource.raw.isGlobalEnabled) return false
       if (scope === 'all') return true
-      const effectiveSource = resolveEffectiveSkillSource(resource.raw, localStandaloneSkillWrapperIds)
+      const effectiveSource = resolveEffectiveSkillSource(resource.raw, ownershipContext)
       const isPluginManaged = isPluginManagedSkill(resource.raw, ownershipContext)
       if (scope === 'marketplace') return !isPluginManaged && effectiveSource === 'marketplace'
       if (scope === 'system') {
@@ -109,7 +113,7 @@ export function SkillsSettings() {
       }
       return resource.raw.scope === 'builtin' || effectiveSource === 'builtin'
     },
-    [enabledOnly, localStandaloneSkillWrapperIds, ownershipContext, scope]
+    [enabledOnly, ownershipContext, scope]
   )
   const enabledOnlyLabel = t('settings.skills.enabledOnly')
 

@@ -2284,16 +2284,18 @@ export default function ComposerSurfaceRuntime({
     }
 
     const currentQuickPanel = getQuickPanel()
-    const nextList = createUnifiedPanelOptions({
+    const nextOptions = createUnifiedPanelOptions({
       inputAdapter,
       initialSearchText: rootQuickPanelInitialSearchText,
       queryAnchor: rootQuickPanelQueryAnchor,
       triggerInfo: rootQuickPanelTriggerInfo
-    }).list
+    })
+    const nextList = nextOptions.list
+    const nextIsLoading = Boolean(nextOptions.isLoading)
     // Fold the launcher registry version into the dedup key so a launcher that re-registers with an
     // identical display signature but a different action payload (e.g. the MCP status launcher after a
     // status/scope change) still refreshes the open root panel instead of keeping its stale action closure.
-    const nextListSignature = `${toolLaunchersVersion}${getQuickPanelItemsSignature(nextList)}`
+    const nextListSignature = `${toolLaunchersVersion}${nextIsLoading ? '1' : '0'}${getQuickPanelItemsSignature(nextList)}`
     const previous = unifiedPanelListRefreshKeyRef.current
     // Display-only signatures cannot see a static root item (e.g. an agent skill row) that is rebuilt with
     // an unchanged display but a new action closure capturing fresh state (selectedSkills, active topic, ...).
@@ -2311,7 +2313,8 @@ export default function ComposerSurfaceRuntime({
       leadingItems: rootPanelLeadingItems,
       additionalItems: rootPanelAdditionalItems
     }
-    currentQuickPanel.updateList(nextList)
+    if (nextIsLoading) currentQuickPanel.updateList(nextList, { isLoading: true })
+    else currentQuickPanel.updateList(nextList)
   }, [
     createUnifiedPanelOptions,
     getQuickPanel,

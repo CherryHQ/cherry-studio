@@ -153,6 +153,7 @@ vi.mock('@cherrystudio/ui', async (importOriginal) => {
       return <div {...triggerProps}>{children}</div>
     },
     DropdownMenu: actual.DropdownMenu,
+    DropdownMenuCheckboxItem: actual.DropdownMenuCheckboxItem,
     DropdownMenuContent: actual.DropdownMenuContent,
     DropdownMenuItem: actual.DropdownMenuItem,
     DropdownMenuPortal: actual.DropdownMenuPortal,
@@ -639,6 +640,10 @@ vi.mock('react-i18next', () => ({
     type: '3rdParty'
   },
   useTranslation: stableReferences.once(() => ({
+    i18n: {
+      language: 'en-US',
+      t: (key: string, options?: { defaultValue?: string }) => options?.defaultValue ?? key
+    },
     t: (key: string, options?: Record<string, unknown>) => {
       const labels: Record<string, string> = {
         'agent.session.add.title': 'Add task',
@@ -5707,5 +5712,163 @@ describe('Sessions', () => {
       await vi.waitFor(() => expect(toast.warning).toHaveBeenCalledWith('Group "Sprint Group" created, assign failed'))
       expect(toast.success).not.toHaveBeenCalledWith('Saved')
     })
+  })
+
+  it('shows per-row agent logos only in workdir display mode', () => {
+    agentDataMocks.useAgents.mockReturnValue({
+      agents: [
+        {
+          id: 'agent-a',
+          name: 'Antigravity',
+          model: null,
+          localRuntime: { presetId: 'antigravity-acp', cliId: 'antigravity-cli', transport: 'acp' }
+        },
+        {
+          id: 'agent-b',
+          name: 'Helper',
+          model: null,
+          configuration: { avatar: '🦊' }
+        }
+      ],
+      isLoading: false,
+      error: undefined
+    })
+    setupSessions({
+      sessions: [
+        createSession({
+          id: 'session-workdir',
+          name: 'Workspace session',
+          agentId: 'agent-a',
+          workspaceId: 'ws-a',
+          workspace: makeWorkspace('/Users/jd/project-a', { id: 'ws-a', name: 'Project A Workspace', orderKey: 'a' }),
+          orderKey: 'a'
+        }),
+        createSession({
+          id: 'session-task',
+          name: 'System task session',
+          agentId: 'agent-b',
+          workspaceId: 'ws-sys',
+          workspace: makeWorkspace('/internal/system', { id: 'ws-sys', type: 'system' }),
+          orderKey: 'b'
+        })
+      ]
+    })
+
+    preferenceMocks.values.set('agent.session.display_mode', 'workdir')
+    const workdirView = render(<SessionsForTest />)
+
+    const workdirRow = screen.getByText('Workspace session').closest('[role="option"]') as HTMLElement
+    const taskRow = screen.getByText('System task session').closest('[role="option"]') as HTMLElement
+    expect(
+      within(workdirRow).getByTestId('agent-session-agent-icon').querySelector('[data-slot="cli-icon"]')
+    ).toBeInTheDocument()
+    expect(within(taskRow).getByTestId('agent-session-agent-icon')).toHaveTextContent('🦊')
+    workdirView.unmount()
+
+    preferenceMocks.values.set('agent.session.display_mode', 'agent')
+    const agentView = render(<SessionsForTest />)
+    expect(screen.queryByTestId('agent-session-agent-icon')).not.toBeInTheDocument()
+    agentView.unmount()
+
+    preferenceMocks.values.set('agent.session.display_mode', 'time')
+    render(<SessionsForTest />)
+    expect(screen.getAllByTestId('agent-session-agent-icon')).toHaveLength(2)
+  })
+
+  it('renders enabled Show metadata fields and suppresses the active grouping dimension', () => {
+    agentDataMocks.useAgents.mockReturnValue({
+      agents: [{ id: 'agent-a', name: 'Alpha agent', model: 'provider-a::model-a', modelName: 'Model A' }],
+      isLoading: false,
+      error: undefined
+    })
+    setupSessions({
+      sessions: [
+        createSession({
+          id: 'session-meta',
+          name: 'Meta session',
+          agentId: 'agent-a',
+          workspaceId: 'ws-a',
+          workspace: makeWorkspace('/work/alpha', { id: 'ws-a', name: 'Alpha Repo', type: 'user' }),
+          orderKey: 'a'
+        })
+      ]
+    })
+    preferenceMocks.values.set('agent.session.show', {
+      agentAvatar: true,
+      time: true,
+      project: true,
+      model: true,
+      slots: {}
+    })
+
+    preferenceMocks.values.set('agent.session.display_mode', 'time')
+    const timeView = render(<SessionsForTest />)
+    expect(screen.getByTestId('agent-session-agent-icon')).toBeInTheDocument()
+    expect(screen.getByTestId('agent-session-meta-project')).toHaveTextContent('Alpha Repo')
+    expect(screen.queryByTestId('agent-session-meta-time')).not.toBeInTheDocument()
+    expect(screen.getByTestId('agent-session-meta-model')).toHaveTextContent('Model A')
+    timeView.unmount()
+
+    preferenceMocks.values.set('agent.session.display_mode', 'workdir')
+    const workdirView = render(<SessionsForTest />)
+    expect(screen.getByTestId('agent-session-agent-icon')).toBeInTheDocument()
+    expect(screen.queryByTestId('agent-session-meta-project')).not.toBeInTheDocument()
+    expect(screen.getByTestId('agent-session-meta-time')).toBeInTheDocument()
+    expect(screen.getByTestId('agent-session-meta-model')).toHaveTextContent('Model A')
+    workdirView.unmount()
+
+    preferenceMocks.values.set('agent.session.display_mode', 'agent')
+    render(<SessionsForTest />)
+    expect(screen.queryByTestId('agent-session-agent-icon')).not.toBeInTheDocument()
+    expect(screen.getByTestId('agent-session-meta-project')).toHaveTextContent('Alpha Repo')
+    expect(screen.getByTestId('agent-session-meta-time')).toBeInTheDocument()
+    expect(screen.getByTestId('agent-session-meta-model')).toHaveTextContent('Model A')
+  })
+
+  it('gates the /models catalog fetch on agent.session.show.model without filtering enabled models', () => {
+    agentDataMocks.useAgents.mockReturnValue({
+      agents: [{ id: 'agent-a', name: 'Alpha agent', model: 'provider-a::model-a', modelName: 'Model A' }],
+      isLoading: false,
+      error: undefined
+    })
+    setupSessions({
+      sessions: [
+        createSession({
+          id: 'session-model-gate',
+          name: 'Model gate session',
+          agentId: 'agent-a',
+          workspaceId: 'ws-a',
+          workspace: makeWorkspace('/work/alpha', { id: 'ws-a', name: 'Alpha Repo', type: 'user' }),
+          orderKey: 'a'
+        })
+      ]
+    })
+
+    preferenceMocks.values.set('agent.session.show', {
+      agentAvatar: true,
+      time: false,
+      project: false,
+      model: false,
+      slots: {}
+    })
+    dataApiMocks.useQuery.mockClear()
+    const offView = render(<SessionsForTest />)
+    const offModelCalls = dataApiMocks.useQuery.mock.calls.filter(([path]) => path === '/models')
+    expect(offModelCalls.length).toBeGreaterThan(0)
+    expect(offModelCalls.every(([, options]) => options?.enabled === false && options?.query === undefined)).toBe(true)
+    offView.unmount()
+
+    preferenceMocks.values.set('agent.session.show', {
+      agentAvatar: true,
+      time: false,
+      project: false,
+      model: true,
+      slots: {}
+    })
+    dataApiMocks.useQuery.mockClear()
+    render(<SessionsForTest />)
+    const onModelCalls = dataApiMocks.useQuery.mock.calls.filter(([path]) => path === '/models')
+    expect(onModelCalls.length).toBeGreaterThan(0)
+    expect(onModelCalls.every(([, options]) => options?.enabled === true && options?.query === undefined)).toBe(true)
   })
 })

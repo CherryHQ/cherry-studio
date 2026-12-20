@@ -5,7 +5,11 @@ import { useTranslation } from 'react-i18next'
 import { Button } from '@cherrystudio/ui'
 import { isTaskRunQueued, isTaskRunRunning, type TaskConversation } from '@renderer/hooks/agent/useTaskRuns'
 import { cn } from '@renderer/utils/style'
-import type { McpEventSubscriptionSummary } from '@shared/types/mcpEvents'
+import {
+  MCP_EVENTS_CIRCUIT_BREAKER_LIMIT,
+  type McpEventSubscriptionReasonCode,
+  type McpEventSubscriptionSummary
+} from '@shared/types/mcpEvents'
 
 import { formatRunWhen, useMinuteTick } from '../ScheduledTaskRuns'
 import { WATCH_STATUS_LABEL_KEYS } from './SessionMcpConnectorsSection'
@@ -65,10 +69,22 @@ function renderScheduledTaskIcon({ task, run }: TaskConversation) {
   return <AlarmClock aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
 }
 
-function renderWatchIcon(watch: McpEventSubscriptionSummary) {
+const WATCH_REASON_LABEL_KEYS: Record<McpEventSubscriptionReasonCode, string> = {
+  kill_switch: 'settings.mcp.events.reason.kill_switch',
+  server_changed: 'settings.mcp.events.reason.server_changed',
+  circuit_breaker: 'settings.mcp.events.reason.circuit_breaker'
+}
+
+function resolveWatchErrorReason(watch: McpEventSubscriptionSummary, t: TFunction): string | undefined {
+  if (watch.status !== 'paused' && watch.status !== 'circuit_open' && watch.status !== 'error') return undefined
+  if (!watch.lastErrorCode) return watch.lastError?.trim() || undefined
+  return t(WATCH_REASON_LABEL_KEYS[watch.lastErrorCode], { limit: MCP_EVENTS_CIRCUIT_BREAKER_LIMIT })
+}
+
+function renderWatchIcon(watch: McpEventSubscriptionSummary, errorReason: string | undefined) {
   if (watch.status === 'active') return <Radio aria-hidden="true" className="size-3.5 shrink-0 text-primary" />
   if (watch.status === 'error') return <Pause aria-hidden="true" className="size-3.5 shrink-0 text-error" />
-  if (watch.status === 'circuit_open' || (watch.status === 'paused' && watch.lastError?.trim())) {
+  if (watch.status === 'circuit_open' || (watch.status === 'paused' && errorReason)) {
     return <Pause aria-hidden="true" className="size-3.5 shrink-0 text-warning" />
   }
   return <Pause aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
@@ -96,7 +112,7 @@ export function SessionAutomationsList({
   onDeleteWatch?: (subscriptionId: string) => void
 }) {
   const { t } = useTranslation()
-  useMinuteTick(scheduledTasks.some(({ run }) => isTaskRunRunning(run)))
+  useMinuteTick(scheduledTasks.some(({ task, run }) => Boolean(task.nextRun) || isTaskRunRunning(run)))
 
   return (
     <div className="space-y-2">
@@ -135,10 +151,7 @@ export function SessionAutomationsList({
       })}
 
       {watches.map((watch) => {
-        const errorReason =
-          watch.status === 'paused' || watch.status === 'circuit_open' || watch.status === 'error'
-            ? watch.lastError?.trim()
-            : undefined
+        const errorReason = resolveWatchErrorReason(watch, t)
         const detail =
           (watch.status === 'active' && watch.instruction?.trim()) || t(WATCH_STATUS_LABEL_KEYS[watch.status])
         const subtitle = [watch.serverName, detail].filter(Boolean).join(' · ')
@@ -146,7 +159,7 @@ export function SessionAutomationsList({
           <div key={watch.id} className="space-y-1 px-1 py-0.5 text-xs">
             <div className="flex min-w-0 items-center justify-between gap-1.5">
               <div className="flex min-w-0 items-center gap-1.5">
-                {renderWatchIcon(watch)}
+                {renderWatchIcon(watch, errorReason)}
                 <span className="truncate font-medium text-foreground" title={watch.eventName}>
                   {watch.eventName}
                 </span>

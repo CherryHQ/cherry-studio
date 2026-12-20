@@ -12,6 +12,7 @@ import {
   useVcsTargetBranchChanged
 } from './events'
 import {
+  countPullRequestChecksByState,
   dedupeSessionOverviewPrEntries,
   type SessionOverviewPrEntry,
   sessionOverviewPrKey,
@@ -24,6 +25,7 @@ import { MERGED_TEXT_CLASS } from './githubVisuals'
 
 export const GITHUB_PR_PANEL_ID = 'github-pr'
 const PREVIEW_ROW_LIMIT = 4
+const EMPTY_SESSIONS_BY_PR: Readonly<Record<string, readonly string[]>> = {}
 
 function getPrIconColor(entry: SessionOverviewPrEntry): string {
   if (entry.state === 'MERGED') return MERGED_TEXT_CLASS
@@ -42,7 +44,10 @@ export function GitHubPrSummarySection({ scope }: { readonly scope: AgentSession
   const { t } = usePluginTranslation()
   const client = usePluginRpcClient<GitHubRpcContract>()
   const { openRightPanel } = useAgentSessionActions()
-  const [sessionsByPr] = usePersistCache<Record<string, readonly string[]>>('pr_agent_sessions', {})
+  const [sessionsByPr] = usePersistCache<Readonly<Record<string, readonly string[]>>>(
+    'pr_agent_sessions',
+    EMPTY_SESSIONS_BY_PR
+  )
   const workspacePath = scope.workspacePath
   const cacheKey = sessionPrListCacheKey(scope.sessionId, workspacePath)
 
@@ -71,6 +76,7 @@ export function GitHubPrSummarySection({ scope }: { readonly scope: AgentSession
         setEntries(cached.value)
         if (!force && !cached.isStale) return
       }
+      const startGeneration = sessionPrListCache.getGeneration()
 
       try {
         const merged: SessionOverviewPrEntry[] = []
@@ -93,6 +99,8 @@ export function GitHubPrSummarySection({ scope }: { readonly scope: AgentSession
               state: status.pr.state,
               isDraft: status.pr.isDraft,
               checksFailed: status.pr.checksFailed,
+              checksPending: status.pr.checksPending,
+              checksPassed: status.pr.checksPassed,
               reviewDecision: status.pr.reviewDecision
             }
             seen.add(sessionOverviewPrKey(entry))
@@ -129,9 +137,6 @@ export function GitHubPrSummarySection({ scope }: { readonly scope: AgentSession
             })
             if (seen.has(entryKey)) continue
             seen.add(entryKey)
-            const checksFailed = detail.checks.filter(
-              (c) => c.normalizedState === 'FAILURE' || c.normalizedState === 'CANCELLED'
-            ).length
             merged.push({
               host: entryHost,
               owner: detail.owner,
@@ -140,16 +145,18 @@ export function GitHubPrSummarySection({ scope }: { readonly scope: AgentSession
               title: detail.title,
               state: detail.state,
               isDraft: detail.isDraft,
-              checksFailed,
+              ...countPullRequestChecksByState(detail.checks),
               reviewDecision: detail.reviewDecision
             })
           }
         }
 
+        if (sessionPrListCache.getGeneration() !== startGeneration) return
         const deduped = dedupeSessionOverviewPrEntries(merged)
         sessionPrListCache.set(cacheKey, deduped)
         setEntries(deduped)
       } catch {
+        if (sessionPrListCache.getGeneration() !== startGeneration) return
         if (!cached) setEntries([])
       }
     },

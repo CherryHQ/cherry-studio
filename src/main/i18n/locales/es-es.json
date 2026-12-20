@@ -81,6 +81,8 @@
   "agent.session.workspace_status.unsupported_type": "Tipo de espacio de trabajo no compatible: {{type}}",
   "agent.task.converted_heartbeat_name": "Latido de {{agentName}}",
   "agent.tools.to_markdown.unsupported_windows_arm64": "to_markdown no es compatible con Windows ARM64 porque el conversor de documentos incluido no tiene una versión nativa para esta plataforma. Reinstalar las dependencias no resolverá esta limitación.",
+  "ai.image.error.empty_response": "El proveedor de imágenes devolvió una respuesta correcta pero sin datos de imagen utilizables (proveedor \"{{provider}}\", modelo \"{{model}}\"). Es posible que la operación se haya facturado. No se reintentó automáticamente.",
+  "ai.image.error.unusable_response": "No se pudo procesar la respuesta del proveedor de imágenes (proveedor \"{{provider}}\", modelo \"{{model}}\", HTTP 200). Es posible que la operación se haya facturado. No se reintentó automáticamente.",
   "ai.tool_schema.skipped_message": "Gemini no puede usar las referencias de esquema de estas herramientas: {{tools}}. La conversación continuará sin ellas.",
   "ai.tool_schema.skipped_title": "Algunas herramientas no están disponibles",
   "apiGateway.docs.description": "API HTTP de Cherry Studio compatible con OpenAI, Anthropic y Gemini, más los endpoints propios de Cherry (modelos, bases de conocimiento)",

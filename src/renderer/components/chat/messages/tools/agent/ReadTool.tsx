@@ -8,6 +8,6 @@ export function ReadTool({ input }: { input?: ReadToolInput }): ResolvedAgentToo
   return {
     key: AgentToolsType.Read,
     header: <ToolHeader toolName={AgentToolsType.Read} hideDescription variant="collapse-label" showStatus={false} />,
-    headerLink: path ? <ClickableFilePath compact path={path} line={line} /> : undefined
+    headerLink: path ? <ClickableFilePath path={path} line={line} /> : undefined
   }
 }

@@ -6,6 +6,7 @@ import type {
   AccountPullRequestDetail,
   AccountPullRequestInbox,
   GhAuthStatus,
+  PullRequestCheck,
   PullRequestSummary,
   WorkspaceGitHubStatus
 } from '../server/rpcContract'
@@ -30,6 +31,7 @@ export interface SwrCacheOptions {
 
 export interface SwrCache<T> {
   get(key: string): CachedSnapshot<T> | null
+  getGeneration(): number
   set(key: string, value: T): void
   fetch(
     key: string,
@@ -146,6 +148,10 @@ export function createSwrCache<T>(options: SwrCacheOptions): SwrCache<T> {
       }
     },
 
+    getGeneration() {
+      return generation
+    },
+
     set(key, value) {
       invalidateKeyFlights(key)
       inFlight.delete(key)
@@ -260,7 +266,25 @@ export interface SessionOverviewPrEntry {
   readonly state: PullRequestSummary['state']
   readonly isDraft: boolean
   readonly checksFailed: number
+  readonly checksPending?: number
+  readonly checksPassed?: number
   readonly reviewDecision: PullRequestSummary['reviewDecision']
+}
+
+export function countPullRequestChecksByState(checks: readonly PullRequestCheck[]): {
+  readonly checksFailed: number
+  readonly checksPending: number
+  readonly checksPassed: number
+} {
+  let checksFailed = 0
+  let checksPending = 0
+  let checksPassed = 0
+  for (const check of checks) {
+    if (check.normalizedState === 'FAILURE' || check.normalizedState === 'CANCELLED') checksFailed += 1
+    else if (check.normalizedState === 'PENDING') checksPending += 1
+    else if (check.normalizedState === 'SUCCESS') checksPassed += 1
+  }
+  return { checksFailed, checksPending, checksPassed }
 }
 
 export function sessionOverviewPrKey(entry: {
@@ -334,6 +358,7 @@ export const issueDetailCache = createSwrCache<AccountIssueDetail>({
 })
 
 const cacheClearListeners = new Set<() => void>()
+const prCacheResetListeners = new Set<() => void>()
 let lastActiveIdentityKey: string | null = null
 
 export function subscribeGitHubCacheCleared(listener: () => void): () => void {
@@ -343,10 +368,87 @@ export function subscribeGitHubCacheCleared(listener: () => void): () => void {
   }
 }
 
+export function subscribeGitHubPrCacheReset(listener: () => void): () => void {
+  prCacheResetListeners.add(listener)
+  return () => {
+    prCacheResetListeners.delete(listener)
+  }
+}
+
+const SIDEBAR_PR_FETCH_CONCURRENCY = 2
+const GH_UNAVAILABLE_BACKOFF_MS = 30_000
+let activeSidebarPrFetches = 0
+let ghUnavailableUntil = 0
+const sidebarPrQueue: Array<{
+  readonly signal: AbortSignal
+  readonly run: () => Promise<void>
+  readonly resolve: () => void
+}> = []
+
+function drainSidebarPrQueue(): void {
+  while (activeSidebarPrFetches < SIDEBAR_PR_FETCH_CONCURRENCY && sidebarPrQueue.length > 0) {
+    const task = sidebarPrQueue.shift()!
+    if (task.signal.aborted) {
+      task.resolve()
+      continue
+    }
+    activeSidebarPrFetches += 1
+    void task
+      .run()
+      .catch(() => {
+        // Callers handle their own errors; keep the queue draining.
+      })
+      .finally(() => {
+        activeSidebarPrFetches -= 1
+        task.resolve()
+        drainSidebarPrQueue()
+      })
+  }
+}
+
+export function scheduleSidebarPrFetch(run: () => Promise<void>, signal: AbortSignal): Promise<void> {
+  if (signal.aborted) return Promise.resolve()
+  return new Promise((resolve) => {
+    const onAbort = () => {
+      const idx = sidebarPrQueue.findIndex((item) => item.signal === signal)
+      if (idx >= 0) {
+        sidebarPrQueue.splice(idx, 1)
+        resolve()
+      }
+    }
+    signal.addEventListener('abort', onAbort, { once: true })
+    sidebarPrQueue.push({
+      signal,
+      run,
+      resolve: () => {
+        signal.removeEventListener('abort', onAbort)
+        resolve()
+      }
+    })
+    drainSidebarPrQueue()
+  })
+}
+
+export function isGhUnavailableBackoffActive(): boolean {
+  return Date.now() < ghUnavailableUntil
+}
+
+export function markGhUnavailableBackoff(): void {
+  ghUnavailableUntil = Date.now() + GH_UNAVAILABLE_BACKOFF_MS
+}
+
+export function clearGhUnavailableBackoff(): void {
+  ghUnavailableUntil = 0
+}
+
 export function clearAllGitHubUiCaches(opts?: { readonly preserveAuth?: boolean }): void {
   if (!opts?.preserveAuth) {
     authStatusCache.clear()
     lastActiveIdentityKey = null
+  }
+  clearGhUnavailableBackoff()
+  while (sidebarPrQueue.length > 0) {
+    sidebarPrQueue.shift()?.resolve()
   }
   workspaceStatusCache.clear()
   sessionPrListCache.clear()
@@ -357,6 +459,13 @@ export function clearAllGitHubUiCaches(opts?: { readonly preserveAuth?: boolean 
   issueDetailCache.clear()
   reviewDraftStore.clearAll()
   purgeLegacyGitHubLocalStorage()
+  for (const listener of [...prCacheResetListeners]) {
+    try {
+      listener()
+    } catch {
+      // Isolate subscriber errors.
+    }
+  }
   if (!opts?.preserveAuth) {
     for (const listener of [...cacheClearListeners]) {
       try {
@@ -468,6 +577,7 @@ export function sessionPrListCacheKey(
 }
 
 export function invalidatePrCaches(detailKey?: string): void {
+  clearGhUnavailableBackoff()
   workspaceStatusCache.clear()
   sessionPrListCache.clear()
   prInboxCache.clear()

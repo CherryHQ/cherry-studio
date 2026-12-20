@@ -13,6 +13,7 @@ import {
   DialogTitle,
   Dropzone,
   Input,
+  ScrollArea,
   Tabs,
   TabsContent,
   TabsList,
@@ -364,10 +365,20 @@ export function InstallExtensionDialog({
     <Dialog open={open} onOpenChange={handleOpenChange}>
       <DialogContent
         size="lg"
+        className="flex max-h-[calc(100dvh-2rem)] flex-col"
         closeLabel={t('common.close')}
         closeOnOverlayClick={!installing && !loading}
         data-testid="install-extension-dialog">
-        {preview ? (
+        {isMissingRequiredSkills ? (
+          <DialogHeader>
+            <DialogTitle>{t('settings.skills.title')}</DialogTitle>
+            <DialogDescription role="alert" className="text-destructive">
+              {preview.mcpServers.length > 0
+                ? t('extensions.install.skill.no_skills_mcp_only')
+                : t('extensions.install.skill.no_skills')}
+            </DialogDescription>
+          </DialogHeader>
+        ) : preview ? (
           <PluginInstallReviewHeader preview={preview} />
         ) : (
           <DialogHeader>
@@ -381,7 +392,7 @@ export function InstallExtensionDialog({
         )}
 
         {!preview ? (
-          <div className="flex flex-col gap-4">
+          <ScrollArea className="-m-1 min-h-0" contentProps={{ className: 'flex flex-col gap-4 p-1 pr-3' }}>
             <Tabs variant="line" value={sourceTab} onValueChange={handleTabChange}>
               <TabsList className="w-full border-b border-border-subtle">
                 <TabsTrigger value="url" className="gap-1.5">
@@ -536,23 +547,12 @@ export function InstallExtensionDialog({
               </TabsContent>
             </Tabs>
 
-            {errorMessage && <Alert type="error" showIcon description={errorMessage} />}
-          </div>
-        ) : (
-          <>
-            {isMissingRequiredSkills && (
-              <Alert
-                type="error"
-                showIcon
-                description={
-                  preview.mcpServers.length > 0
-                    ? t('extensions.install.skill.no_skills_mcp_only')
-                    : t('extensions.install.skill.no_skills')
-                }
-              />
+            {errorMessage && (
+              <Alert type="error" showIcon className="whitespace-pre-line wrap-anywhere" description={errorMessage} />
             )}
-            <PluginInstallReviewContent preview={preview} errorMessage={errorMessage} />
-          </>
+          </ScrollArea>
+        ) : (
+          <PluginInstallReviewContent preview={preview} errorMessage={errorMessage} />
         )}
 
         <DialogFooter>

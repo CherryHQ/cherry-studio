@@ -26,6 +26,7 @@ import {
   agentRightPanelSlot,
   agentSessionDetailsSlot,
   agentSessionHeaderSlot,
+  agentSessionSidebarBadgeSlot,
   type AgentSessionScope,
   agentWorkspaceSourceSlot,
   useAgentSessionActions
@@ -43,6 +44,10 @@ import * as websiteService from '@renderer/services/website'
 
 import { AgentSessionDetailsSlots } from '../AgentSessionDetailsSlots'
 import { AgentSessionHeaderSlots } from '../AgentSessionHeaderSlots'
+import {
+  AgentSessionSidebarBadgeSlots,
+  useAgentSessionSidebarBadgeContributions
+} from '../AgentSessionSidebarBadgeSlots'
 import { CherryPluginUiHostProvider } from '../CherryPluginUiHostProvider'
 import { PluginAppPage } from '../PluginAppPage'
 import { PluginIcon, PluginPageTabIcon } from '../PluginIcon'
@@ -1229,6 +1234,82 @@ describe('Renderer plugin host bridges', () => {
     )
 
     expect(screen.queryByTestId('details-scope-workspace')).not.toBeInTheDocument()
+    spy.mockRestore()
+  })
+
+  it('renders AgentSessionSidebarBadgeSlots with error isolation and projects metadata from the registry', () => {
+    const spy = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const registry = new UiPluginRegistry()
+    const scope: AgentSessionScope = {
+      sessionId: 'sess-badge',
+      workspaceId: 'ws-badge',
+      workspacePath: '/workspace',
+      environment: {
+        id: 'env-1',
+        name: 'feat/demo',
+        path: '/worktrees/demo',
+        pluginId: 'fixture.env',
+        provisionerId: 'isolated'
+      },
+      isStreaming: false
+    }
+
+    function ThrowingBadge(): ReactNode {
+      throw new Error('badge crash')
+    }
+
+    function WorkingBadge({ scope: s }: { readonly scope: AgentSessionScope }): ReactNode {
+      return <span data-testid="sidebar-badge-env">{s.environment?.name}</span>
+    }
+
+    registry.registerPlugin(
+      defineUiPlugin({
+        id: 'fixture.crash-badge',
+        setup(ctx) {
+          ctx.slots.register(agentSessionSidebarBadgeSlot, {
+            id: 'crash-badge',
+            order: 1,
+            labelKey: 'badge.crash',
+            component: ThrowingBadge
+          })
+        }
+      })
+    )
+    registry.registerPlugin(
+      defineUiPlugin({
+        id: 'fixture.good-badge',
+        setup(ctx) {
+          ctx.slots.register(agentSessionSidebarBadgeSlot, {
+            id: 'good-badge',
+            order: 2,
+            labelKey: 'badge.good',
+            defaultVisible: true,
+            component: WorkingBadge
+          })
+        }
+      })
+    )
+
+    function Harness() {
+      const entries = useAgentSessionSidebarBadgeContributions(registry)
+      return (
+        <div data-testid="badge-count" data-count={entries.length}>
+          <AgentSessionSidebarBadgeSlots entries={entries} scope={scope} />
+        </div>
+      )
+    }
+
+    render(
+      <CommandContextKeyProvider>
+        <CherryPluginUiHostProvider>
+          <Harness />
+        </CherryPluginUiHostProvider>
+      </CommandContextKeyProvider>
+    )
+
+    expect(screen.getByTestId('badge-count')).toHaveAttribute('data-count', '2')
+    expect(screen.getByTestId('sidebar-badge-env')).toHaveTextContent('feat/demo')
+    expect(screen.queryByText('badge crash')).not.toBeInTheDocument()
     spy.mockRestore()
   })
 
