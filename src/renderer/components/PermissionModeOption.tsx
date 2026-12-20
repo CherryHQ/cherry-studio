@@ -136,9 +136,9 @@ export function PermissionModeSelectItem({
   )
 }
 
-export type FullAccessScopeKind = 'agent' | 'channel'
+export type FullAccessScopeKind = 'agent' | 'channel' | 'session'
 
-/** Confirm Full Access for the selected agent/channel scope before it applies. */
+/** Confirm Full Access for the selected scope before it applies. */
 export function FullAccessConfirmDialog({
   open,
   onOpenChange,
@@ -177,7 +177,12 @@ export function FullAccessConfirmDialog({
       }
       content={
         <div className="flex flex-col gap-2">
-          {scopeName ? (
+          {scopeKind === 'session' ? (
+            <p className="text-sm">
+              {t('agent.settings.permissionMode.session', 'Only this conversation')}
+              {scopeName && ` · ${scopeName}`}
+            </p>
+          ) : scopeName ? (
             <p className="text-sm">
               <span className="text-muted-foreground">{t(scopeLabelKey, scopeFallback)}: </span>
               <span className="font-medium text-foreground">{scopeName}</span>
@@ -203,6 +208,7 @@ export function FullAccessConfirmDialog({
 
 export function PermissionModeSelect({
   cards,
+  inherit,
   value,
   onValueChange,
   portalContainer,
@@ -215,7 +221,8 @@ export function PermissionModeSelect({
   t
 }: {
   cards: PermissionModeCard[]
-  value: PermissionMode
+  inherit?: { label: string; onSelect: () => void }
+  value: PermissionMode | undefined
   onValueChange: (value: PermissionMode) => void
   portalContainer: HTMLElement | null
   ariaLabel: string
@@ -237,7 +244,9 @@ export function PermissionModeSelect({
             <PermissionModeIcon mode={selectedCard.mode} size={16} />
             <span className="truncate">{t(selectedCard.titleKey, selectedCard.titleFallback)}</span>
           </span>
-        ) : null}
+        ) : (
+          inherit?.label
+        )}
       </SelectValue>
     </SelectTrigger>
   )
@@ -251,7 +260,7 @@ export function PermissionModeSelect({
   return (
     <>
       <Select
-        value={value}
+        value={value ?? 'inherit'}
         onValueChange={(next) => {
           // Radix's hidden native select can briefly emit an empty value while its dynamic options change.
           if (!next) return
@@ -260,10 +269,12 @@ export function PermissionModeSelect({
             return
           }
           setFullAccessPending(false)
-          onValueChange(next as PermissionMode)
+          if (next === 'inherit') inherit?.onSelect()
+          else onValueChange(next as PermissionMode)
         }}>
         {standalone ? trigger : <FormControl>{trigger}</FormControl>}
         <SelectContent portalContainer={portalContainer} className={compact ? undefined : 'min-w-[360px]'}>
+          {inherit && <SelectItem value="inherit">{inherit.label}</SelectItem>}
           {cards.map((card) => (
             <PermissionModeSelectItem
               key={card.mode}

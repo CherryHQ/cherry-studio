@@ -209,6 +209,7 @@ const createSkillQuickPanelItems = (
 }
 
 type AgentComposerSessionSnapshot = {
+  permissionMode?: NonNullable<ToolContext['session']>['permissionMode']
   workspace?: AgentConversationWorkspace | null
   environment?: { path: string } | null
   workspaceId?: string | null
@@ -480,6 +481,7 @@ const AgentComposerRoot = ({
       agentId,
       sessionId,
       agentType: agent.type,
+      permissionMode: session.permissionMode ?? null,
       accessiblePaths,
       slashCommands: sessionSlashCommands,
       mcpServerIds: agent.mcps,

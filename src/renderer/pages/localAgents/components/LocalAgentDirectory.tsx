@@ -41,11 +41,13 @@ import { LocalAgentIcon } from '@renderer/components/icons/LocalAgentIcon'
 import { AgentUpgradeControl } from '@renderer/components/localAgent/AgentUpgradeControl'
 import { LocalAgentModelList } from '@renderer/components/localAgent/LocalAgentModelList'
 import { modelSettingsDetailClasses } from '@renderer/components/modelSettingsStyles'
+import { PermissionModeSelect } from '@renderer/components/PermissionModeOption'
 import { workspaceToolClassName } from '@renderer/components/workspaceLayoutStyles'
 import { useDataChange, useInvalidateCache, useQuery } from '@renderer/data/hooks/useDataApi'
-import { useAgents } from '@renderer/hooks/agent/useAgent'
+import { useAgents, useUpdateAgent } from '@renderer/hooks/agent/useAgent'
 import { useLocalAgentModelCatalog } from '@renderer/hooks/agent/useLocalAgentModelCatalog'
 import { useLocalAgentModelSelection } from '@renderer/hooks/agent/useLocalAgentModelSelection'
+import { useLocalAgentSessionInfo } from '@renderer/hooks/agent/useLocalAgentSessionInfo'
 import { useLocalAgentVersion } from '@renderer/hooks/agent/useLocalAgentVersion'
 import { useCloseConversationTabs, useCurrentTabId, useOptionalTabsContext } from '@renderer/hooks/tab'
 import { useWindowFrame } from '@renderer/hooks/useWindowFrame'
@@ -56,13 +58,18 @@ import { openRoute } from '@renderer/services/mainWindowNavigation'
 import { popup } from '@renderer/services/popup'
 import { toast } from '@renderer/services/toast'
 import { openExternalWebsiteFromLink } from '@renderer/services/website'
+import { permissionModeCards } from '@renderer/utils/agent'
 import { classifyLocalAgentError } from '@renderer/utils/agent/localAgentError'
+import { resolveUnifiedLocalPermissionModes } from '@renderer/utils/agent/localAgentLabels'
 import { resolveAgentEntrySessionIdForAgent } from '@renderer/utils/conversationEntry'
 import { findConversationTab } from '@renderer/utils/conversationNavigation'
 import { formatErrorMessage, getErrorMessage } from '@renderer/utils/error'
 import { getSidebarApp, tabBelongsToApp } from '@renderer/utils/sidebar'
 import {
   getLocalAgentCliToolId,
+  getLocalAgentLaunchMode,
+  getLocalAgentPreset,
+  getLocalSessionPermission,
   getLocalAgentProtocol,
   isAcpLocalAgentProtocol,
   LOCAL_AGENT_PRESETS,
@@ -76,7 +83,7 @@ import {
   type LocalAgentUninstallResult,
   type LocalAgentPreset
 } from '@shared/ai/localAgent'
-import { AGENTS_MAX_LIMIT, type AgentEntity } from '@shared/data/api/schemas/agents'
+import { AGENTS_MAX_LIMIT, type AgentEntity, type AgentPermissionMode } from '@shared/data/api/schemas/agents'
 import { CODE_CLI_TOOL_PRESETS } from '@shared/data/presets/codeCliTools'
 import type { CodeCli } from '@shared/types/codeCli'
 import { AbsoluteFilePathSchema } from '@shared/types/file'
@@ -610,6 +617,49 @@ export function LocalAgentDirectory({
             })
           : null}
       </main>
+    </div>
+  )
+}
+
+function LocalDefaultPermissionMode({ agent, config }: { agent: AgentEntity; config: LocalAgentConfiguration }) {
+  const { t } = useTranslation()
+  const { updateAgent } = useUpdateAgent()
+  const preset = getLocalAgentPreset(config.presetId)
+  const { data } = useQuery('/agent-sessions/latest', { query: { agentId: agent.id } })
+  const sessionId = data?.session?.id
+  const view = useLocalAgentSessionInfo(sessionId ?? '', !!sessionId, agent.id)
+  const mode = view?.info ? getLocalSessionPermission(view.info) : getLocalAgentLaunchMode(config)
+  const options = resolveUnifiedLocalPermissionModes(mode)?.options
+  // ACP presets such as Qwen declare native mappings before a live catalog is available.
+  const mapping = preset?.protocol === 'acp' ? preset.permissionMode : undefined
+  const modes = new Set<AgentPermissionMode>(options?.map((option) => option.canonicalMode))
+  if (!view?.info && !mode && mapping) {
+    for (const value of Object.values(mapping.values ?? {})) modes.add(value)
+    for (const value of Object.values(mapping.labels ?? {})) modes.add(value)
+    if (mapping.bypassArgs) modes.add('bypassPermissions')
+  }
+  const value = agent.configuration?.permission_mode
+  if (!modes.size && (!value || view?.info)) return null
+  const save = (permission_mode?: AgentPermissionMode) => {
+    void updateAgent({ id: agent.id, configuration: { permission_mode } }, { showSuccessToast: false })
+  }
+  const label = t('agent.settings.permissionMode.defaultLabel', 'Default permission mode')
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
+      <span>{label}</span>
+      <PermissionModeSelect
+        standalone
+        compact
+        triggerClassName="h-8 w-auto max-w-full"
+        ariaLabel={label}
+        t={t}
+        portalContainer={null}
+        scopeName={agent.name}
+        cards={permissionModeCards.filter((card) => modes.has(card.mode) || card.mode === value)}
+        value={value}
+        onValueChange={save}
+        inherit={{ label: t('agent.settings.permissionMode.cli', 'Use CLI default'), onSelect: () => save() }}
+      />
     </div>
   )
 }
@@ -1461,6 +1511,7 @@ export function LocalAgentDetails({
               </div>
             </div>
             {!editing && feedback}
+            {agent && !archived && <LocalDefaultPermissionMode key={agent.id} agent={agent} config={initial} />}
             {modelList ? (
               <LocalAgentModelList
                 {...modelList}

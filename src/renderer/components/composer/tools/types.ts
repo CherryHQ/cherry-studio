@@ -10,6 +10,7 @@ import type { Assistant } from '@renderer/types/assistant'
 import { TopicType } from '@renderer/types/topic'
 import type { LocalAgentConfigOption, LocalAgentSelection, LocalAgentSessionView } from '@shared/ai/localAgent'
 import type { SlashCommand } from '@shared/ai/slashCommands'
+import type { AgentPermissionMode } from '@shared/data/api/schemas/agents'
 import type { AgentType } from '@shared/data/types/agent'
 import type { Model } from '@shared/data/types/model'
 import type { AbsoluteFilePath } from '@shared/types/file'
@@ -68,6 +69,7 @@ export interface ToolContext {
     agentId?: string
     sessionId?: string
     agentType?: AgentType
+    permissionMode?: AgentPermissionMode | null
     tools?: Array<{ id: string; name: string; type: string; description?: string }>
     accessiblePaths?: readonly AbsoluteFilePath[]
     slashCommands?: (SlashCommand & { builtin?: boolean; aliases?: readonly string[] })[]

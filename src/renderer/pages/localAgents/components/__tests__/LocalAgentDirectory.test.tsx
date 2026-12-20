@@ -18,6 +18,17 @@ import type { AgentEntity } from '@shared/data/api/schemas/agents'
 import { LocalAgentDirectory } from '../LocalAgentDirectory'
 import { clearLocalAgentAuthStatusCache } from '../LocalAgentLogin'
 
+function setupSelectEvents() {
+  for (const method of ['hasPointerCapture', 'setPointerCapture', 'releasePointerCapture', 'scrollIntoView'] as const) {
+    if (!(method in HTMLElement.prototype)) {
+      Object.defineProperty(HTMLElement.prototype, method, {
+        configurable: true,
+        value: method === 'hasPointerCapture' ? () => false : () => {}
+      })
+    }
+  }
+}
+
 function localAgent(
   name: string,
   configuration: Partial<LocalAgentConfiguration> = {},
@@ -122,6 +133,42 @@ describe('local agent settings navigation', () => {
       expect(routes.filter((route) => route === 'ai.local_agents.select_model')).toHaveLength(1)
       expect(routes.filter((route) => route === 'ai.local_agents.models')).toHaveLength(1)
     })
+  })
+
+  it.each(['claude', 'qwen'])('lets %s users clear a saved default and confirms Full Access', async (presetId) => {
+    setupSelectEvents()
+    navigation.search = { id: presetId }
+    const agent = localAgent(presetId, { presetId })
+    publishAgent({ ...agent, configuration: { permission_mode: 'plan' } })
+    const save = vi.fn().mockResolvedValue(agent)
+    MockUseDataApiUtils.mockMutationWithTrigger('PATCH', '/agents/:agentId', save)
+    const user = userEvent.setup()
+    render(<LocalAgentDirectory />)
+    const select = await screen.findByRole('combobox', { name: '默认权限模式' })
+    await user.click(select)
+    await user.click(await screen.findByRole('option', { name: '跟随 CLI 默认' }))
+    expect(save).toHaveBeenCalledWith({
+      params: { agentId: agent.id },
+      body: { configuration: { permission_mode: undefined } }
+    })
+    expect(save.mock.calls[0][0].body.configuration).toHaveProperty('permission_mode')
+    save.mockClear()
+    await user.click(select)
+    await user.click(await screen.findByRole('option', { name: /完全访问/ }))
+    expect(save).not.toHaveBeenCalled()
+    await user.click(await screen.findByRole('button', { name: '启用完全访问' }))
+    expect(save).toHaveBeenCalledWith({
+      params: { agentId: agent.id },
+      body: { configuration: { permission_mode: 'bypassPermissions' } }
+    })
+  })
+
+  it('hides default permission settings when no unified modes are known', () => {
+    navigation.search = { id: 'custom-agent' }
+    publishAgent(localAgent('Custom Agent', { enabled: false, executableOverride: '/test/custom-acp' }, 'custom-agent'))
+    render(<LocalAgentDirectory />)
+    expect(screen.getByRole('heading', { name: 'Custom Agent' })).toBeVisible()
+    expect(screen.queryByRole('combobox', { name: '默认权限模式' })).toBeNull()
   })
 
   it('shows the Qoder edition when an earlier default name was saved', () => {
@@ -1373,19 +1420,7 @@ describe('local agent settings navigation', () => {
   })
 
   it('defaults built-in browser control to Disabled for custom ACP and persists opt-in changes', async () => {
-    for (const method of [
-      'hasPointerCapture',
-      'setPointerCapture',
-      'releasePointerCapture',
-      'scrollIntoView'
-    ] as const) {
-      if (!(method in HTMLElement.prototype)) {
-        Object.defineProperty(HTMLElement.prototype, method, {
-          configurable: true,
-          value: method === 'hasPointerCapture' ? () => false : () => {}
-        })
-      }
-    }
+    setupSelectEvents()
     const user = userEvent.setup()
     navigation.search = { id: 'custom-agent' }
     const agent = localAgent('Custom Agent', { executableOverride: '/test/custom-acp' }, 'custom-agent')

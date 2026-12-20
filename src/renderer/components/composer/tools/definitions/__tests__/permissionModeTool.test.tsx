@@ -13,10 +13,15 @@ vi.mock('@cherrystudio/ui', () => vi.importActual('@cherrystudio/ui'))
 const mocks = vi.hoisted(() => ({
   registerLaunchers: vi.fn<(launchers: ComposerToolLauncher[]) => () => void>(() => () => undefined),
   updateAgent: vi.fn(),
+  updateSession: vi.fn(),
   ipcRequest: vi.fn(),
   toastError: vi.fn(),
   permissionMode: 'default' as string | undefined,
   agent: { id: 'agent-1', name: 'Support Bot' } as { id: string; name: string } | undefined
+}))
+
+vi.mock('@renderer/hooks/agent/useSession', () => ({
+  useUpdateSession: () => ({ updateSession: mocks.updateSession })
 }))
 
 vi.mock('@renderer/ipc', () => ({
@@ -62,6 +67,7 @@ describe('permissionModeTool submenu', () => {
   })
   beforeEach(() => {
     mocks.registerLaunchers.mockClear()
+    mocks.updateSession.mockClear()
     mocks.updateAgent.mockClear()
     mocks.ipcRequest.mockReset().mockResolvedValue(null)
     mocks.toastError.mockClear()
@@ -143,6 +149,7 @@ describe('permissionModeTool submenu', () => {
       launcher: { registerLaunchers: mocks.registerLaunchers },
       session: {
         agentId: 'agent-1',
+        sessionId: 'session-codex',
         agentType: 'local',
         localPermission: { mode: getLocalAgentLaunchMode({ presetId: 'codex', env: {} }) }
       }
@@ -153,8 +160,8 @@ describe('permissionModeTool submenu', () => {
     expect(render(<>{auto?.label}</>).getByText('Approve for Me')).toBeInTheDocument()
     expect(auto?.tooltip).toBeUndefined()
     auto?.action?.({} as any)
-    expect(mocks.updateAgent).toHaveBeenLastCalledWith(
-      { id: 'agent-1', configuration: { permission_mode: 'auto' } },
+    expect(mocks.updateSession).toHaveBeenLastCalledWith(
+      { id: 'session-codex', permissionMode: 'auto' },
       { showSuccessToast: false }
     )
 
@@ -166,8 +173,8 @@ describe('permissionModeTool submenu', () => {
       render(<>{manual?.description}</>).getByText('local_agents.modes.workspace_manual_approval_description')
     ).toBeInTheDocument()
     manual?.action?.({} as any)
-    expect(mocks.updateAgent).toHaveBeenLastCalledWith(
-      { id: 'agent-1', configuration: { permission_mode: 'default' } },
+    expect(mocks.updateSession).toHaveBeenLastCalledWith(
+      { id: 'session-codex', permissionMode: 'default' },
       { showSuccessToast: false }
     )
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
@@ -329,7 +336,7 @@ describe('permissionModeTool submenu', () => {
     })
   })
 
-  it('writes the shared Agent permission for Muse native choices', () => {
+  it('writes the session permission for Muse native choices', () => {
     mocks.agent = { id: 'agent-local', name: 'Muse' }
     mocks.permissionMode = undefined
     const Runtime = permissionModeTool.composer!.runtime!
@@ -360,13 +367,77 @@ describe('permissionModeTool submenu', () => {
     const launchers = mocks.registerLaunchers.mock.calls.at(-1)?.[0] ?? []
     const submenu = launchers.find((item) => item.id === 'permission-mode')?.submenu ?? []
     submenu.find(({ label }) => label === 'Ask on request')?.action?.({} as any)
-    expect(mocks.updateAgent).toHaveBeenCalledWith(
-      { id: 'agent-local', configuration: { permission_mode: 'default' } },
+    expect(mocks.updateSession).toHaveBeenCalledWith(
+      { id: 'session-muse', permissionMode: 'default' },
       { showSuccessToast: false }
     )
   })
 
-  it('saves local Plan and permission choices on the Agent', async () => {
+  it('drops stale confirmation when the session changes and resets a safe default without a dialog', async () => {
+    const Runtime = permissionModeTool.composer!.runtime!
+    const session = {
+      agentId: 'agent-1',
+      sessionId: 'chat',
+      agentType: 'local',
+      localPermission: { mode: getLocalAgentLaunchMode({ presetId: 'claude', env: {} }) }
+    }
+    const view = (permissionMode: string | null) => (
+      <Runtime
+        context={
+          {
+            t,
+            launcher: { registerLaunchers: mocks.registerLaunchers },
+            session: { ...session, permissionMode }
+          } as any
+        }
+      />
+    )
+    const { rerender } = render(view(null))
+    const item = (id: string) =>
+      mocks.registerLaunchers.mock.calls.at(-1)![0][0].submenu!.find((option) => option.id === id)
+    expect(item('permission-mode-reset-default')).toBeUndefined()
+    act(() => {
+      item('permission-mode-bypassPermissions')!.action?.({} as any)
+    })
+    expect(await screen.findByRole('dialog')).toBeInTheDocument()
+    rerender(view('default'))
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+    item('permission-mode-reset-default')!.action?.({} as any)
+    expect(mocks.updateSession).toHaveBeenCalledExactlyOnceWith(
+      { id: 'chat', permissionMode: null },
+      { showSuccessToast: false }
+    )
+  })
+
+  it('confirms reset to a Full Access default and leaves the session untouched on cancel', async () => {
+    const user = userEvent.setup()
+    mocks.permissionMode = 'bypassPermissions'
+    const Runtime = permissionModeTool.composer!.runtime!
+    const session = {
+      agentId: 'agent-1',
+      sessionId: 'chat',
+      agentType: 'local',
+      permissionMode: 'plan',
+      localPermission: { mode: getLocalAgentLaunchMode({ presetId: 'codex', env: {} }) }
+    }
+    render(<Runtime context={{ t, launcher: { registerLaunchers: mocks.registerLaunchers }, session } as any} />)
+    const launcher = mocks.registerLaunchers.mock.calls.at(-1)![0][0]
+    expect(launcher.tooltip).toContain('Only this conversation')
+    const reset = launcher.submenu!.find((item) => item.id === 'permission-mode-reset-default')!
+    act(() => {
+      reset.action?.({} as any)
+    })
+    await user.click(await screen.findByRole('button', { name: 'Cancel' }))
+    expect(mocks.updateSession).not.toHaveBeenCalled()
+    act(() => {
+      reset.action?.({} as any)
+    })
+    await user.click(await screen.findByRole('button', { name: 'Enable Full Access' }))
+    expect(mocks.updateSession).toHaveBeenCalledWith({ id: 'chat', permissionMode: null }, { showSuccessToast: false })
+    expect(mocks.updateAgent).not.toHaveBeenCalled()
+  })
+
+  it('saves local Plan and permission choices only on the session', async () => {
     const user = userEvent.setup()
     mocks.agent = { id: 'agent-local', name: 'ZCode Local' }
     mocks.permissionMode = 'acceptEdits'
@@ -406,32 +477,33 @@ describe('permissionModeTool submenu', () => {
     expect(submenu.find((item) => item.id === 'permission-mode-acceptEdits')?.active).toBe(true)
 
     submenu.find((item) => item.id === 'permission-mode-default')?.action?.({} as any)
-    expect(mocks.updateAgent).toHaveBeenCalledWith(
-      { id: 'agent-local', configuration: { permission_mode: 'default' } },
+    expect(mocks.updateSession).toHaveBeenCalledWith(
+      { id: 'session-zcode', permissionMode: 'default' },
       { showSuccessToast: false }
     )
 
-    mocks.updateAgent.mockClear()
+    mocks.updateSession.mockClear()
     expect(plan?.sources).toContain('root-panel')
     plan?.action?.({} as any)
-    expect(mocks.updateAgent).toHaveBeenCalledWith(
-      { id: 'agent-local', configuration: { permission_mode: 'plan' } },
+    expect(mocks.updateSession).toHaveBeenCalledWith(
+      { id: 'session-zcode', permissionMode: 'plan' },
       { showSuccessToast: false }
     )
 
-    // Full Access requires confirmation.
-    mocks.updateAgent.mockClear()
-    submenu.find((item) => item.id === 'permission-mode-bypassPermissions')?.action?.({} as any)
     expect(mocks.updateAgent).not.toHaveBeenCalled()
-    expect(await screen.findByRole('dialog')).toHaveTextContent('ZCode Local')
+    // Full Access requires confirmation.
+    mocks.updateSession.mockClear()
+    submenu.find((item) => item.id === 'permission-mode-bypassPermissions')?.action?.({} as any)
+    expect(mocks.updateSession).not.toHaveBeenCalled()
+    expect(await screen.findByRole('dialog')).toHaveTextContent('Only this conversation · ZCode Local')
     await user.click(screen.getByRole('button', { name: 'Enable Full Access' }))
-    expect(mocks.updateAgent).toHaveBeenCalledWith(
-      { id: 'agent-local', configuration: { permission_mode: 'bypassPermissions' } },
+    expect(mocks.updateSession).toHaveBeenCalledWith(
+      { id: 'session-zcode', permissionMode: 'bypassPermissions' },
       { showSuccessToast: false }
     )
 
     // Streaming disables submenu choices and blocks mode switches.
-    mocks.updateAgent.mockClear()
+    mocks.updateSession.mockClear()
     rerender(
       <Runtime
         context={
@@ -448,10 +520,10 @@ describe('permissionModeTool submenu', () => {
     const disabledSubmenu = mocks.registerLaunchers.mock.calls.at(-1)?.[0]?.[0]?.submenu ?? []
     expect(disabledSubmenu.every((item) => item.disabled === true)).toBe(true)
     disabledSubmenu.find((item) => item.id === 'permission-mode-default')?.action?.({} as any)
-    expect(mocks.updateAgent).not.toHaveBeenCalled()
+    expect(mocks.updateSession).not.toHaveBeenCalled()
 
     // Config-backed permissions use the same Agent update.
-    mocks.updateAgent.mockClear()
+    mocks.updateSession.mockClear()
     const ampConfigPermission = {
       id: 'permissions',
       currentValue: 'default',
@@ -481,8 +553,8 @@ describe('permissionModeTool submenu', () => {
       ampSubmenu.find((item) => item.id === 'permission-mode-bypassPermissions')?.action?.({} as any)
     })
     await user.click(await screen.findByRole('button', { name: 'Enable Full Access' }))
-    expect(mocks.updateAgent).toHaveBeenCalledWith(
-      { id: 'agent-amp', configuration: { permission_mode: 'bypassPermissions' } },
+    expect(mocks.updateSession).toHaveBeenCalledWith(
+      { id: 'session-amp', permissionMode: 'bypassPermissions' },
       { showSuccessToast: false }
     )
   })

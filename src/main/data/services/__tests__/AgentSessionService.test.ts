@@ -2,6 +2,7 @@ import path from 'path'
 
 import { insertAgentSessionMessages, setupTestDatabase, seedSessionRoot } from '@test-helpers/db'
 import { resolveMigrationsPath } from '@test-helpers/db/internal/migrationsPath'
+import Database from 'better-sqlite3'
 import { eq } from 'drizzle-orm'
 import { afterEach, beforeEach, describe, expect, it, type Mock, vi } from 'vitest'
 
@@ -85,6 +86,46 @@ describe('AgentSessionService', () => {
       workspace: { type: 'user', workspaceId: workspaceId ?? workspace!.id }
     })
   }
+
+  it('persists isolated local permission choices across reopen and clears them on reset or reassignment', async () => {
+    for (const id of ['local-a', 'local-b']) {
+      dbh.db.insert(agentTable).values({ id, type: 'local', name: id, instructions: '', orderKey: 'a0' }).run()
+      agentProviderService.setBindingTx(dbh.db, id, { presetId: 'claude', enabled: true, args: [], env: {} })
+    }
+    const workspace = await createWorkspace('permissions')
+    const target = { agentId: 'local-a', workspace: { type: 'user' as const, workspaceId: workspace.id } }
+    const a = agentSessionService.create({ ...target, name: '', permissionMode: 'plan' })
+    const b = agentSessionService.reuseOrCreatePlaceholderWithImpact(target).session
+    expect(b.id).not.toBe(a.id)
+    agentService.updateAgent(target.agentId, { configuration: { permission_mode: 'acceptEdits' } })
+    const changed = vi.fn()
+    const subscription = agentSessionService.onSessionUpdated(changed)
+    try {
+      agentSessionService.update(a.id, { permissionMode: 'bypassPermissions' })
+      expect(changed).toHaveBeenCalledWith({ sessionId: a.id, permissionModeChanged: true })
+    } finally {
+      subscription.dispose()
+    }
+    expect(agentService.getAgent(target.agentId)?.configuration?.permission_mode).toBe('acceptEdits')
+    expect(agentSessionService.getById(b.id).permissionMode).toBeNull()
+    agentService.updateAgent(target.agentId, { configuration: { permission_mode: undefined } })
+    expect(agentService.getAgent(target.agentId)?.configuration?.permission_mode).toBeUndefined()
+    expect(agentSessionService.getById(a.id).permissionMode).toBe('bypassPermissions')
+    const reopened = new Database(dbh.sqlite.name, { readonly: true })
+    try {
+      expect(reopened.prepare('SELECT permission_mode FROM agent_session WHERE id = ?').pluck().get(a.id)).toBe(
+        'bypassPermissions'
+      )
+    } finally {
+      reopened.close()
+    }
+    expect(agentSessionService.update(a.id, { permissionMode: null }).permissionMode).toBeNull()
+    agentSessionService.update(a.id, { permissionMode: 'acceptEdits' })
+    expect(agentSessionService.update(a.id, { agentId: 'local-b' }).permissionMode).toBeNull()
+    expect(() => agentSessionService.update(b.id, { agentId: 'agent-session-test', permissionMode: 'plan' })).toThrow(
+      /local/i
+    )
+  })
 
   it('updates generated titles while preserving manual names and ignoring empty titles', async () => {
     const session = await createSession('initial')
@@ -2529,6 +2570,24 @@ describe('AgentSessionService', () => {
       agentSessionService.update(sessionA.id, { groupId: SESSION_GROUP_A })
       expect(agentSessionService.getById(sessionA.id).groupId).toBe(SESSION_GROUP_A)
     })
+  })
+})
+
+describe('local permission migration', () => {
+  const dbh = setupTestDatabase({ beforeMigration: '0064_pretty_grandmaster' })
+  it('keeps existing conversations on their agent default', () => {
+    dbh.sqlite.exec(`
+      INSERT INTO agent (id,type,name,instructions,configuration,order_key,created_at,updated_at)
+      VALUES ('local','local','Local','','{"permission_mode":"plan"}','a0',1,1);
+      INSERT INTO agent_workspace (id,name,path,order_key,created_at,updated_at)
+      VALUES ('ws','Workspace','/permissions','a0',1,1);
+      INSERT INTO agent_session (id,name,agent_id,workspace_id,order_key,last_activity_at,created_at,updated_at)
+      VALUES ('old','Existing','local','ws','a0',1,1,1);
+    `)
+    applyMigrations(dbh.db, resolveMigrationsPath())
+    expect(agentSessionService.getById('old')).toMatchObject({ name: 'Existing', permissionMode: null })
+    expect(agentService.getAgent('local')?.configuration?.permission_mode).toBe('plan')
+    expect(dbh.sqlite.pragma('foreign_key_check')).toEqual([])
   })
 })
 
