@@ -838,6 +838,13 @@ export const REGRESSION_CASES = [
     tasks: ['agents', 'scheduled-tasks', 'daily-1220', 'daily-20261220'],
     phase: 'agentRuntimes',
     capabilities: []
+  },
+  {
+    id: 'MP-162',
+    title: 'Mermaid diagrams render as diagrams in the file pane, chat and Notes',
+    tasks: ['agents', 'daily-1220', 'daily-20261220'],
+    phase: 'agentRuntimes',
+    capabilities: []
   }
 ] as const
 

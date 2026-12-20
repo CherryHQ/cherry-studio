@@ -15,6 +15,7 @@ import { agentFileCopyToClipboard } from '../scenarios/agentFileCopyToClipboard'
 import { agentFilePreview } from '../scenarios/agentFilePreview'
 import { agentGlobalInstallApproval } from '../scenarios/agentGlobalInstallApproval'
 import { agentMemoryEditor } from '../scenarios/agentMemoryEditor'
+import { agentMermaidDiagram } from '../scenarios/agentMermaidDiagram'
 async function ensureAgentModel(
   app: Parameters<typeof ensureCustomChatProvider>[0],
   page: Parameters<typeof ensureCustomChatProvider>[1]
@@ -166,4 +167,9 @@ test(...caseDefinition('MP-49'), async ({ app, mainWindow: page }, testInfo) => 
 test(...caseDefinition('MP-145'), async ({ app, mainWindow: page }, testInfo) => {
   test.setTimeout(12 * 60_000)
   await agentScheduledTaskConversation(app, page, testInfo)
+})
+
+test(...caseDefinition('MP-162'), async ({ app, mainWindow }, testInfo) => {
+  test.setTimeout(10 * 60_000)
+  await agentMermaidDiagram(app, mainWindow, testInfo)
 })
