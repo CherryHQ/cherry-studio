@@ -1,0 +1,35 @@
+# Apple Calendar helper
+
+Private native boundary for the built-in `@cherry/apple-calendar` MCP server on macOS 14
+or later. Main launches the `cherry-apple-calendar` executable as a stdio MCP server; this
+package owns EventKit, the MCP protocol, and the tool results. There is no TypeScript client.
+
+The server mode never requests calendar access. When access is missing, every tool returns
+English guidance that names where to grant it, so the model cannot invent events. Two
+subcommands exist for Main's settings page:
+
+- `cherry-apple-calendar status` prints `{"status":"<state>"}` without prompting.
+- `cherry-apple-calendar request-access` shows the system prompt only while access is
+  undetermined, then prints the resulting status.
+
+Calendar date parsing and event output are adapted from iMCP under the MIT license; see
+[LICENSE-iMCP.md](./LICENSE-iMCP.md).
+
+## Build and test
+
+`pnpm dev`, `pnpm debug`, `pnpm dev:watch` and `pnpm start` prepare the helper on macOS. They
+build it when missing or older than its sources, and reuse it otherwise. Run
+`pnpm prepare:apple-calendar` to prepare it independently. Other hosts skip it.
+
+```sh
+pnpm --filter @cherrystudio/apple-calendar test
+pnpm --filter @cherrystudio/apple-calendar typecheck
+pnpm --filter @cherrystudio/apple-calendar test:native
+pnpm --filter @cherrystudio/apple-calendar build:native -- --arch arm64
+```
+
+Maintainers need Xcode 26 or later to compile the Swift package. Pull-request CI has no macOS
+runner, so run `test:native` locally after changing the Swift sources.
+
+During `pnpm dev`, macOS attributes the calendar prompt to the terminal that started the app,
+not to Cherry Studio. The prompt shows the Cherry Studio name only in a packaged build.

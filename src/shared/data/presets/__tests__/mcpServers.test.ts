@@ -77,6 +77,13 @@ describe('PRESET_MCP_SERVERS', () => {
     }
   )
 
+  it('asks before Apple Calendar writes while reads run without approval', () => {
+    // Unattended runs deny tools listed here, so a read tool in this list would block daily scheduling.
+    const calendar = preset(BuiltinMcpServerNames.appleCalendar)
+    expect(calendar?.disabledAutoApproveTools).toEqual(['events_create', 'events_update', 'events_delete'])
+    expect(calendar).toEqual(expect.objectContaining({ type: 'stdio', isActive: false }))
+  })
+
   it('gives every non in-memory preset what it needs to connect', () => {
     // The seeder copies these fields onto installed rows, so a preset missing them
     // would migrate a working server into an unconnectable one.

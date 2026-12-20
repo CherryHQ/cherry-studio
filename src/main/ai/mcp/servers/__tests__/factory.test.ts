@@ -93,6 +93,24 @@ describe('resolveBuiltinExternalMcpServer', () => {
     })
   })
 
+  it('launches the bundled Apple Calendar helper instead of the stored placeholder command', () => {
+    const resolved = resolveBuiltinExternalMcpServer(
+      server({
+        name: BuiltinMcpServerNames.appleCalendar,
+        installSource: 'builtin',
+        command: 'cherry-apple-calendar',
+        args: ['--stale'],
+        disabledAutoApproveTools: ['events_create']
+      })
+    )
+    expect(resolved).toMatchObject({
+      type: 'stdio',
+      command: path.resolve('/mock/feature.mcp.apple_calendar_helper_file'),
+      args: [],
+      disabledAutoApproveTools: ['events_create']
+    })
+  })
+
   it('leaves non-builtin servers and manual name collisions unchanged', () => {
     const custom = server({ name: 'custom-server', baseUrl: 'https://example.com/mcp' })
     const collision = server({

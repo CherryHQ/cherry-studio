@@ -6056,6 +6056,7 @@
   "settings.mcp.argsTooltip": "每个参数占一行",
   "settings.mcp.baseUrlTooltip": "远程 URL 地址",
   "settings.mcp.builtinServers": "内置服务器",
+  "settings.mcp.builtinServersDescriptions.apple_calendar": "读取和管理 Mac「日历」App 里的日程，包括 iCloud、Google、Exchange 账户。需要授权访问日历。",
   "settings.mcp.builtinServersDescriptions.brave_search": "一个集成了Brave 搜索 API 的 MCP 服务器实现，提供网页与本地搜索双重功能。需要配置 BRAVE_API_KEY 环境变量",
   "settings.mcp.builtinServersDescriptions.browser": "通过页面快照浏览网页，点击和输入、切换标签页及处理对话框。默认在后台运行。",
   "settings.mcp.builtinServersDescriptions.didi_mcp": "一个集成了滴滴 MCP 服务器实现，提供网约车服务包括地图搜索、价格预估、订单管理和司机跟踪。仅支持中国大陆地区。需要配置 DIDI_API_KEY 环境变量",

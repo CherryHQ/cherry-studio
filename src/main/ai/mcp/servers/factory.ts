@@ -41,6 +41,13 @@ export function resolveBuiltinExternalMcpServer(server: McpServer): McpServer {
       const apiKey = server.env?.QVERIS_API_KEY?.trim()
       return apiKey ? { ...resolved, headers: { ...resolved.headers, Authorization: `Bearer ${apiKey}` } } : resolved
     }
+    case BuiltinMcpServerNames.appleCalendar:
+      return {
+        ...server,
+        type: 'stdio',
+        command: application.getPath('feature.mcp.apple_calendar_helper_file'),
+        args: []
+      }
     default:
       return server
   }
