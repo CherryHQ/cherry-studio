@@ -816,6 +816,13 @@ export const REGRESSION_CASES = [
     tasks: ['agents', 'daily-1219', 'daily-20261219'],
     phase: 'agentRuntimes',
     capabilities: []
+  },
+  {
+    id: 'MP-49',
+    title: 'Create an Agent with a work directory that persists across restart',
+    tasks: ['agents', 'daily-1220', 'daily-20261220'],
+    phase: 'agentRuntimes',
+    capabilities: []
   }
 ] as const
 

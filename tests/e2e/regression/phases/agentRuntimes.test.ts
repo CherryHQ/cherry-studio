@@ -31,6 +31,7 @@ import { agentRuntimeMessages } from '../scenarios/agentRuntimeMessages'
 import { agentSessionList } from '../scenarios/agentSessionList'
 import { agentStatusPanel } from '../scenarios/agentStatusPanel'
 import { agentTaskPlanProjection } from '../scenarios/agentTaskPlanProjection'
+import { agentWorkspaceBinding } from '../scenarios/agentWorkspaceBinding'
 import { fileEditConflictRecovery } from '../scenarios/fileEditConflictRecovery'
 import { scheduledTasks } from '../scenarios/scheduledTasks'
 import { workspaceLifecycle } from '../scenarios/workspaceLifecycle'
@@ -154,4 +155,9 @@ test(...caseDefinition('MP-155'), async ({ app, mainWindow: page }, testInfo) =>
 test(...caseDefinition('MP-167'), async ({ app, mainWindow: page }, testInfo) => {
   test.setTimeout(5 * 60_000)
   await agentFileCopyToClipboard(app, page, testInfo)
+})
+
+test(...caseDefinition('MP-49'), async ({ app, mainWindow: page }, testInfo) => {
+  test.setTimeout(10 * 60_000)
+  await agentWorkspaceBinding(app, page, testInfo)
 })
