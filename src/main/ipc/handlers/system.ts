@@ -70,6 +70,11 @@ export const systemHandlers: IpcHandlersFor<typeof systemRequestSchemas> = {
   'system.mac.open_screen_capture_settings': async () => {
     openScreenCaptureSettings()
   },
+  'system.mac.calendar_access_status': async () => application.get('AppleCalendarAccessService').getStatus(),
+  'system.mac.request_calendar_access': async () => application.get('AppleCalendarAccessService').requestAccess(),
+  'system.mac.open_calendar_settings': async () => {
+    await application.get('AppleCalendarAccessService').openSettings()
+  },
   'system.shell.open_path': async (path) => {
     await openRequestPath(path, undefined, { channel: 'system.shell.open_path' })
   },

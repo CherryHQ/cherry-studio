@@ -300,12 +300,21 @@ interface FieldsProps {
   singleColumn?: boolean
   /** Allows quick-create to render args before the advanced section. */
   includeArgs?: boolean
+  /** Lets a built-in with a dedicated General tab drop fields that would have no effect. */
+  includeDescription?: boolean
+  includeLongRunning?: boolean
   /** Render the runtime toggles as bordered cards (detail page) instead of plain rows (dialog). */
   inlineCards?: boolean
 }
 
 /** Name / type / description — always visible. */
-export function McpIdentityFields({ form, onServerTypeChange, isBuiltin, singleColumn }: FieldsProps) {
+export function McpIdentityFields({
+  form,
+  onServerTypeChange,
+  isBuiltin,
+  singleColumn,
+  includeDescription = true
+}: FieldsProps) {
   const { t } = useTranslation()
 
   return (
@@ -354,23 +363,25 @@ export function McpIdentityFields({ form, onServerTypeChange, isBuiltin, singleC
           )}
         />
       )}
-      <FormField
-        control={form.control}
-        name="description"
-        render={({ field }) => (
-          <FormItem className={cn('min-w-0 gap-3', !singleColumn && 'xl:col-span-2')}>
-            <FormLabel>{t('settings.mcp.description')}</FormLabel>
-            <FormControl>
-              <Textarea.Input
-                rows={2}
-                placeholder={t('common.description')}
-                className="min-h-16 px-3 py-2 text-sm leading-5"
-                {...field}
-              />
-            </FormControl>
-          </FormItem>
-        )}
-      />
+      {includeDescription && (
+        <FormField
+          control={form.control}
+          name="description"
+          render={({ field }) => (
+            <FormItem className={cn('min-w-0 gap-3', !singleColumn && 'xl:col-span-2')}>
+              <FormLabel>{t('settings.mcp.description')}</FormLabel>
+              <FormControl>
+                <Textarea.Input
+                  rows={2}
+                  placeholder={t('common.description')}
+                  className="min-h-16 px-3 py-2 text-sm leading-5"
+                  {...field}
+                />
+              </FormControl>
+            </FormItem>
+          )}
+        />
+      )}
     </McpFormGrid>
   )
 }
@@ -554,7 +565,7 @@ export function McpTransportFields({
 }
 
 /** Runtime behaviour: long-running flag and request timeout. */
-export function McpRuntimeFields({ form, singleColumn, inlineCards = true }: FieldsProps) {
+export function McpRuntimeFields({ form, singleColumn, inlineCards = true, includeLongRunning = true }: FieldsProps) {
   const { t } = useTranslation()
   const rowClassName = inlineCards
     ? inlineSettingItemClassName
@@ -562,21 +573,23 @@ export function McpRuntimeFields({ form, singleColumn, inlineCards = true }: Fie
 
   return (
     <McpFormGrid className={singleColumn ? singleColumnGridClassName : undefined}>
-      <FormField
-        control={form.control}
-        name="longRunning"
-        render={({ field }) => (
-          <FormItem className={rowClassName}>
-            <FormLabel className="flex items-center gap-1">
-              {t('settings.mcp.longRunning')}
-              <InfoTooltip content={t('settings.mcp.longRunningTooltip')} />
-            </FormLabel>
-            <FormControl>
-              <Switch size="sm" checked={!!field.value} onCheckedChange={field.onChange} />
-            </FormControl>
-          </FormItem>
-        )}
-      />
+      {includeLongRunning && (
+        <FormField
+          control={form.control}
+          name="longRunning"
+          render={({ field }) => (
+            <FormItem className={rowClassName}>
+              <FormLabel className="flex items-center gap-1">
+                {t('settings.mcp.longRunning')}
+                <InfoTooltip content={t('settings.mcp.longRunningTooltip')} />
+              </FormLabel>
+              <FormControl>
+                <Switch size="sm" checked={!!field.value} onCheckedChange={field.onChange} />
+              </FormControl>
+            </FormItem>
+          )}
+        />
+      )}
       <FormField
         control={form.control}
         name="timeout"

@@ -25,6 +25,7 @@ import type { UpdateMcpServerDto } from '@shared/data/api/schemas/mcpServers'
 import type { McpServer } from '@shared/data/types/mcpServer'
 
 import { useMcpServerTrust } from './useMcpServerTrust'
+import { useRequestCalendarAccessOnEnable } from './useRequestCalendarAccessOnEnable'
 
 const logger = loggerService.withContext('McpServerCard')
 
@@ -44,6 +45,7 @@ const McpServerCard: FC<McpServerCardProps> = ({ server, onEdit }) => {
   const updateServerBody = useCallback((body: UpdateMcpServerDto) => updateMcpServer({ body }), [updateMcpServer])
 
   const { ensureServerTrusted } = useMcpServerTrust(updateServerBody)
+  const requestCalendarAccessOnEnable = useRequestCalendarAccessOnEnable()
   const { t } = useTranslation()
 
   // The list only reads existing connections; connecting here would start OAuth for every card.
@@ -89,6 +91,7 @@ const McpServerCard: FC<McpServerCardProps> = ({ server, onEdit }) => {
 
       setLoading(true)
       logger.debug('toggle activate', { serverId: serverForUpdate.id, active })
+      if (active) await requestCalendarAccessOnEnable(serverForUpdate)
       try {
         if (active) {
           const saved = await updateMcpServer({ body: { isActive: true } })
@@ -110,7 +113,7 @@ const McpServerCard: FC<McpServerCardProps> = ({ server, onEdit }) => {
         setLoading(false)
       }
     },
-    [server, ensureServerTrusted, fetchServerVersion, updateMcpServer]
+    [server, ensureServerTrusted, requestCalendarAccessOnEnable, fetchServerVersion, updateMcpServer]
   )
 
   const handleDelete = useCallback(async () => {

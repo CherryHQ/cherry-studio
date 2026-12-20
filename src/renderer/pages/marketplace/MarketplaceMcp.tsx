@@ -192,7 +192,8 @@ export function MarketplaceMcp({
     try {
       const server = await catalog.add(preset)
       toast.success(t('settings.mcp.addSuccess'))
-      if (preset.shouldConfig) configure(server.id)
+      // Apple Calendar is configured on its settings page, where calendar access is granted.
+      if (preset.shouldConfig || preset.name === BuiltinMcpServerNames.appleCalendar) configure(server.id)
     } catch (error) {
       toast.error(formatErrorMessageWithPrefix(error, t('settings.mcp.addError')))
     }
