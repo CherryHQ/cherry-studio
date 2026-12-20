@@ -1,4 +1,4 @@
-import type { GenUiComponentName } from './catalog'
+import { genUiCatalog, type GenUiComponentName } from './catalog'
 import { type GenUiField, isGenUiField } from './form'
 import { type GenUiElement, readElement, type ReadElement } from './read'
 import { decodeGenUiElements } from './schema'
@@ -19,20 +19,46 @@ export interface GenUiView {
 /** Components too short to grow in place: half of one shows a wrong number or an unstyled label. */
 const DRAWN_WHOLE: ReadonlySet<string> = new Set<GenUiComponentName>(['Icon', 'Metric', 'Badge', 'Progress', 'Button'])
 
-/** Stands in for the rest of a component whose reader shows a placeholder until it is complete. */
-const UNWRITTEN_PROPS: Readonly<Record<string, object>> = {
-  Image: { alt: '' },
-  Chart: { series: [{ name: '', values: [] }] }
+function keysAfter<T extends object>(shape: T, key: keyof T & string) {
+  const keys = Object.keys(shape)
+  return keys.slice(keys.indexOf(key) + 1)
+}
+
+const PLACEHOLDERS = {
+  Image: {
+    sizeProp: 'size',
+    sizeSchema: genUiCatalog.Image.props.shape.size.unwrap(),
+    afterSize: keysAfter(genUiCatalog.Image.props.shape, 'size'),
+    unwrittenProps: { src: '', alt: '' }
+  },
+  Chart: {
+    sizeProp: 'height',
+    sizeSchema: genUiCatalog.Chart.props.shape.height.unwrap(),
+    afterSize: keysAfter(genUiCatalog.Chart.props.shape, 'height'),
+    unwrittenProps: { categories: [''], series: [{ name: '', values: [] }] }
+  }
 } satisfies Partial<Record<GenUiComponentName, object>>
+
+function hasKnownSize(type: keyof typeof PLACEHOLDERS, props: Record<string, unknown> | undefined) {
+  if (typeof props !== 'object' || props === null || Array.isArray(props)) return false
+  const { sizeProp, sizeSchema, afterSize } = PLACEHOLDERS[type]
+  // A partial token would fall back to the wrong size. Wait for a valid token or a later catalog field.
+  return (
+    (Object.hasOwn(props, sizeProp) && sizeSchema.safeParse(props[sizeProp]).success) ||
+    afterSize.some((key) => Object.hasOwn(props, key) && props[key] !== undefined)
+  )
+}
 
 /** Reads the element the model is still writing. */
 function readUnfinished(raw: unknown): ReadElement | undefined {
   const element = readElement(raw)
   if (!element) return undefined
-  const { type, props } = raw as { type: string; props?: object }
+  const { type, props } = raw as { type: string; props?: Record<string, unknown> }
   if (DRAWN_WHOLE.has(type)) return { id: element.id, children: [] }
-  if (Object.hasOwn(UNWRITTEN_PROPS, type))
-    return readElement({ id: element.id, type, props: { ...props, ...UNWRITTEN_PROPS[type] } })
+  if (type === 'Image' || type === 'Chart') {
+    if (!hasKnownSize(type, props)) return { id: element.id, children: [] }
+    return readElement({ id: element.id, type, props: { ...props, ...PLACEHOLDERS[type].unwrittenProps } })
+  }
   return element
 }
 

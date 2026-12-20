@@ -2055,6 +2055,7 @@
   "error.turn.no_content": "ผู้ช่วยทำงานจบรอบโดยไม่ได้สร้างคำตอบ",
   "error.turn.orphaned_by_restart": "รอบนี้ถูกขัดจังหวะเมื่อแอปเริ่มการทำงานใหม่",
   "error.turn.persist_failed": "ไม่สามารถบันทึกคำตอบได้",
+  "error.turn.persist_missing_reference": "ไม่พบ {{resource}} ({{id}}) ที่อ้างอิงในเซสชัน {{sessionId}}",
   "error.unknown": "ข้อผิดพลาดที่ไม่ทราบสาเหตุ",
   "error.usage": "การใช้งาน",
   "error.user_message_not_found": "ไม่พบข้อความผู้ใช้ต้นฉบับที่จะส่งอีกครั้ง",

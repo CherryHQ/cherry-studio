@@ -10,6 +10,7 @@
 import type { UIMessage } from 'ai'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { DataApiErrorFactory } from '@shared/data/api/errors'
 import type { CherryUIMessage } from '@shared/data/types/message'
 import type { UniqueModelId } from '@shared/data/types/model'
 import type { SerializedError } from '@shared/types/error'
@@ -511,7 +512,35 @@ describe('PersistenceListener + MessageServiceBackend — failed persist recover
 
     expect(onPersistFailed).toHaveBeenCalledTimes(1)
     expect(onPersistFailed).toHaveBeenCalledWith(
-      expect.objectContaining({ message: expect.stringContaining('write failed') })
+      expect.objectContaining({
+        message: expect.stringContaining('write failed'),
+        stack: null,
+        errorSource: 'local',
+        i18nKey: 'turn.persist_failed'
+      })
+    )
+  })
+
+  it('forwards missing reference details without the persistence stack', async () => {
+    const details = {
+      i18nKey: 'turn.persist_failed',
+      detailI18nKey: 'turn.persist_missing_reference',
+      detailI18nValues: { resource: 'Session', id: 'session-1', sessionId: 'session-1' }
+    }
+    messageFinalizeMock.mockImplementationOnce(() => {
+      throw Object.assign(DataApiErrorFactory.notFound('Session', 'session-1'), details)
+    })
+    const onPersistFailed = vi.fn()
+    const listener = new PersistenceListener({
+      topicId: 'topic-1',
+      backend: new MessageServiceBackend({ assistantMessageId: 'assistant-1' }),
+      onPersistFailed
+    })
+    await expect(listener.onDone({ finalMessage: makeFinalMessage(), status: 'success' })).rejects.toBeInstanceOf(
+      TerminalPersistenceError
+    )
+    expect(onPersistFailed).toHaveBeenCalledWith(
+      expect.objectContaining({ ...details, stack: null, errorSource: 'local' })
     )
   })
 

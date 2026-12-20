@@ -2058,6 +2058,7 @@
   "error.turn.no_content": "Asistent dokončil tah bez vygenerování odpovědi.",
   "error.turn.orphaned_by_restart": "Tento tah byl přerušen při restartu aplikace.",
   "error.turn.persist_failed": "Odpověď se nepodařilo uložit.",
+  "error.turn.persist_missing_reference": "V relaci {{sessionId}} nebyl nalezen odkazovaný záznam {{resource}} ({{id}}).",
   "error.unknown": "Neznámá chyba",
   "error.usage": "Využití",
   "error.user_message_not_found": "Nelze najít původní zprávu uživatele k opětovnému odeslání",

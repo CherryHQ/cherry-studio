@@ -2055,6 +2055,7 @@
   "error.turn.no_content": "アシスタントは応答を生成せずにターンを終了しました。",
   "error.turn.orphaned_by_restart": "アプリの再起動によりこのターンは中断されました。",
   "error.turn.persist_failed": "応答を保存できませんでした。",
+  "error.turn.persist_missing_reference": "セッション {{sessionId}} に参照先の {{resource}}（{{id}}）が見つかりません。",
   "error.unknown": "不明なエラー",
   "error.usage": "用量",
   "error.user_message_not_found": "元のユーザーメッセージを見つけることができませんでした",
