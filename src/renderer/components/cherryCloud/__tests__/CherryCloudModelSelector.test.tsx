@@ -457,7 +457,7 @@ describe('Subscribed plan models', () => {
   })
 
   // The plan name replaces the locked Subscription tag, so subscribers see which models their plan covers.
-  it('labels models the active plan includes with the plan name, and only those', async () => {
+  it('labels models the active plan includes with the plan name, and only those', () => {
     renderSubscribed(
       {
         state: 'active',
@@ -476,8 +476,6 @@ describe('Subscribed plan models', () => {
     expect(screen.queryByText('models.type.subscription')).not.toBeInTheDocument()
     // The rows carry the plan name, so the group header no longer repeats it.
     expect(screen.getAllByText('Flash')).toHaveLength(1)
-    // The selector shows one provider group at a time.
-    await userEvent.click(screen.getByTestId('model-selector-group-provider-openai'))
     expect(within(row('openai::gpt-4')).queryByText('Flash')).not.toBeInTheDocument()
   })
 

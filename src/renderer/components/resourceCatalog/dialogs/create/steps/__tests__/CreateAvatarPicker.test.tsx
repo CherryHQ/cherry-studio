@@ -113,14 +113,27 @@ describe('CreateAvatarPicker', () => {
     expect(screen.getByTestId('avatar')).toHaveTextContent('🎓')
   })
 
-  it('outlines unselected quick color swatches so dark palette entries stay visible', () => {
+  it('outlines unselected quick color swatches so dark palette entries stay visible', async () => {
+    const user = userEvent.setup()
     render(<Harness showQuickPresets />)
+
+    const cobalt = screen.getByRole('button', { name: 'library.config.dialogs.create.avatar_colors.cobalt' })
+    await user.click(cobalt)
+    expect(screen.getByTestId('avatar')).toHaveTextContent('cherry-ip:sprout:cobalt')
+    expect(cobalt).toHaveAttribute('aria-pressed', 'true')
+    expect(cobalt).toHaveClass('ring-2', 'ring-foreground/65', 'ring-offset-2', 'ring-offset-background')
 
     const unselectedSwatch = screen.getByRole('button', {
       name: 'library.config.dialogs.create.avatar_colors.ink'
     })
     expect(unselectedSwatch).toHaveAttribute('aria-pressed', 'false')
-    expect(unselectedSwatch).toHaveClass('border', 'border-foreground/40', 'focus-visible:border-ring')
+    expect(unselectedSwatch).toHaveClass(
+      'border',
+      'border-foreground/40',
+      'dark:border-foreground/65',
+      'focus-visible:border-ring',
+      'dark:focus-visible:border-ring'
+    )
   })
 
   it('keeps the emoji and reports why when the image cannot be prepared', async () => {

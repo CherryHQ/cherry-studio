@@ -12,7 +12,7 @@ import { getToolCallRawOutput, isToolCallError, type ToolCallView } from '../mod
 import { ArgKey, ArgsSection, ArgsSectionTitle, ArgsTable, ArgValue, formatArgValue } from '../shared/ArgsTable'
 import { toolPhaseToStatus, ToolStatusIndicator } from '../shared/GenericTools'
 import { useToolCallPreview } from '../useToolCallPreview'
-import type { MetaToolName } from './metaToolNames'
+import { isMetaToolName, type MetaToolName } from './metaToolNames'
 
 export { isMetaToolName, META_TOOL_NAMES, type MetaToolName } from './metaToolNames'
 
@@ -22,7 +22,7 @@ interface Props {
 
 const MessageMetaTool: FC<Props> = ({ view: originalView }) => {
   const { view: preview, deferredOutput } = useToolCallPreview(originalView)
-  const { id, identity, execution } = preview
+  const { id, execution } = preview
   const previewOutput = getToolCallRawOutput(preview)
   const [expanded, setExpanded] = useState(false)
   const [copied, setCopied] = useState(false)
@@ -46,7 +46,8 @@ const MessageMetaTool: FC<Props> = ({ view: originalView }) => {
     }
   }, [isStreaming, isDone, isError, execution.phase])
 
-  const titleLabel = useTitleLabel(originalView)
+  const resolvedMetaToolName = resolveMetaToolName(originalView)
+  const titleLabel = useTitleLabel(originalView, resolvedMetaToolName)
 
   const handleCopy = async (e: React.MouseEvent) => {
     e.stopPropagation()
@@ -102,16 +103,19 @@ const MessageMetaTool: FC<Props> = ({ view: originalView }) => {
             </CopyButton>
           )
         }
-        renderBody={() => (
-          <Body view={preview} rawOutput={previewOutput} toolName={identity.displayName as MetaToolName} />
-        )}
+        renderBody={() => <Body view={preview} rawOutput={previewOutput} toolName={resolvedMetaToolName} />}
       />
     </Container>
   )
 }
 
-function useTitleLabel(view: ToolCallView): string {
-  const name = view.identity.displayName as MetaToolName
+function resolveMetaToolName(view: ToolCallView): MetaToolName {
+  if (isMetaToolName(view.identity.displayName)) return view.identity.displayName
+  if (view.canonical?.kind === 'custom' && view.canonical.customType === 'pi:codemode') return 'codemode'
+  return view.identity.displayName as MetaToolName
+}
+
+function useTitleLabel(view: ToolCallView, name: MetaToolName): string {
   const argRecord = isRecord(view.input) ? view.input : undefined
 
   switch (name) {
@@ -130,8 +134,10 @@ function useTitleLabel(view: ToolCallView): string {
       return `tool_invoke · ${targetName}`
     }
     case 'tool_exec':
-    case 'codemode':
-      return name
+    case 'codemode': {
+      const desc = typeof argRecord?.description === 'string' ? argRecord.description.trim() : ''
+      return desc ? `${name} · ${desc}` : name
+    }
   }
 }
 

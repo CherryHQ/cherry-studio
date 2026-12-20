@@ -312,6 +312,52 @@ describe('mcp_resource_read', () => {
     })
   })
 
+  it.each(['list', 'read resources', 'read templates'])('cancels pending catalog requests during %s', async (phase) => {
+    const controller = new AbortController()
+    const cancelled = vi.fn()
+    const block = (_id: string, signal?: AbortSignal) =>
+      new Promise<never>((_resolve, reject) => {
+        signal?.addEventListener(
+          'abort',
+          () => {
+            cancelled()
+            reject(signal.reason)
+          },
+          { once: true }
+        )
+      })
+    listServers.mockReturnValue({ items: [makeServer('s1')] })
+    if (phase === 'read templates') listResources.mockResolvedValue([])
+    else listResources.mockImplementation(block)
+    listResourceTemplates.mockImplementation(block)
+
+    const request = { assistant: makeAssistant(), abortSignal: controller.signal }
+    const result =
+      phase === 'list'
+        ? callExecute(listEntry, {}, request)
+        : callExecute(readEntry, { serverId: 's1', uri: 'x://a' }, request)
+    await vi.waitFor(() =>
+      expect(phase === 'read resources' ? listResources : listResourceTemplates).toHaveBeenCalled()
+    )
+    controller.abort(new Error('Chat paused'))
+    expect(cancelled).toHaveBeenCalledTimes(phase === 'list' ? 2 : 1)
+    await expect(result).rejects.toBe(controller.signal.reason)
+    expect(getResource).not.toHaveBeenCalled()
+  })
+
+  it('keeps reachable listings and reports a failed admission lookup to the reader', async () => {
+    listResources.mockImplementation(async (id) => {
+      if (id === 's1') throw new Error('unreachable')
+      return [makeResource(id, 'x://b')]
+    })
+    const request = { assistant: makeAssistant(), abortSignal: new AbortController().signal }
+    await expect(callExecute(listEntry, {}, request)).resolves.toMatchObject({ resources: [{ serverId: 's2' }] })
+    await expect(callExecute(readEntry, { serverId: 's1', uri: 'x://a' }, request)).resolves.toMatchObject({
+      error: expect.stringContaining('Could not reach s1-name')
+    })
+    expect(getResource).not.toHaveBeenCalled()
+  })
+
   it('rethrows cancellation when getResource aborts instead of returning a tool error object', async () => {
     const controller = new AbortController()
     const abortError = new DOMException('Turn cancelled', 'AbortError')

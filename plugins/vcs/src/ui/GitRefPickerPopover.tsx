@@ -1,30 +1,26 @@
-import { ChevronDown, ChevronRight, GitBranch, Search } from 'lucide-react'
-import { useEffect, useMemo, useState } from 'react'
+import { useVirtualizer } from '@tanstack/react-virtual'
+import { Check, ChevronDown, GitBranch, Search } from 'lucide-react'
+import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react'
+import { SWRConfig } from 'swr'
+import useSWRInfinite from 'swr/infinite'
 
 import { usePluginRpcClient, usePluginTranslation } from '@cherrystudio/plugin-sdk/ui'
-import { Button, Input, Popover, PopoverContent, PopoverTrigger, ScrollArea } from '@cherrystudio/ui'
+import {
+  Button,
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+  Input,
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+  ScrollArea
+} from '@cherrystudio/ui'
 
-import type { GitRefItem, VcsRpcContract } from '../server/rpcContract'
-import { groupGitRefs, isActiveGitRef } from './groupGitRefs'
-
-const REF_LIST_LIMIT = 5000
-
-interface RefListState {
-  readonly items: readonly GitRefItem[]
-  readonly totalCount: number
-}
-
-interface UnfilteredRefState extends RefListState {
-  readonly workspacePath: string
-}
-
-interface SearchRefState extends RefListState {
-  readonly workspacePath: string
-  readonly query: string
-  readonly status: 'loading' | 'loaded' | 'error'
-}
-
-const EMPTY_REF_LIST: RefListState = { items: [], totalCount: 0 }
+import type { BranchPage, BranchRow, GitRefItem, VcsRpcContract } from '../server/rpcContract'
+import { REF_PAGE_SIZE as PAGE_SIZE } from '../shared/refList'
+import type { PickerReadMode } from './useWorkspaceBranch'
 
 export interface GitRefPickerPopoverProps {
   readonly parentPath: string
@@ -32,24 +28,26 @@ export interface GitRefPickerPopoverProps {
   readonly triggerText: string
   readonly triggerTestId: string
   readonly triggerClassName?: string
+  readonly side?: 'top' | 'bottom'
   readonly disabled?: boolean
   readonly loadInitialBranch?: boolean
+  readonly renderFooter?: (item: GitRefItem) => ReactNode
+  readonly compare?: boolean
   readonly onSelect: (item: GitRefItem) => void
-  readonly onCurrentBranchChange?: (branch: string | null) => void
+  readonly onCurrentBranchChange?: (branch: string | null, mode?: PickerReadMode) => void
 }
 
-/**
- * Shared collapsible Git ref picker popover supporting pinned refs,
- * Local/Remote prefix folders, and instant flat search results.
- */
 export function GitRefPickerPopover({
   parentPath,
   activeRef,
   triggerText,
   triggerTestId,
-  triggerClassName = 'h-7 max-w-64 gap-1.5 rounded-md px-2 text-xs text-muted-foreground hover:text-foreground',
+  side,
+  triggerClassName = 'h-6.5 max-w-64 gap-1.5 rounded-md px-1.5 text-xs font-normal text-muted-foreground hover:bg-background/70 hover:text-foreground',
   disabled,
   loadInitialBranch = true,
+  renderFooter,
+  compare,
   onSelect,
   onCurrentBranchChange
 }: GitRefPickerPopoverProps) {
@@ -57,19 +55,10 @@ export function GitRefPickerPopover({
   const rpc = usePluginRpcClient<VcsRpcContract>()
   const [open, setOpen] = useState(false)
   const [query, setQuery] = useState('')
-  const [unfilteredState, setUnfilteredState] = useState<UnfilteredRefState | null>(null)
-  const [searchState, setSearchState] = useState<SearchRefState | null>(null)
-  const [expandedSections, setExpandedSections] = useState<{ local: boolean; remote: boolean }>({
-    local: true,
-    remote: false
-  })
-  const [expandedGroups, setExpandedGroups] = useState<ReadonlySet<string>>(() => new Set())
+  const [footerItem, setFooterItem] = useState<GitRefItem>()
 
   useEffect(() => {
-    setUnfilteredState(null)
-    setSearchState(null)
-    setExpandedSections({ local: true, remote: false })
-    setExpandedGroups(new Set())
+    setFooterItem(undefined)
     if (!loadInitialBranch) return
     const controller = new AbortController()
     rpc.worktree
@@ -83,145 +72,14 @@ export function GitRefPickerPopover({
     return () => controller.abort()
   }, [loadInitialBranch, onCurrentBranchChange, parentPath, rpc])
 
-  useEffect(() => {
-    if (!open) return
-    const controller = new AbortController()
-    rpc.worktree
-      .listRefs({ parentPath, limit: REF_LIST_LIMIT }, { signal: controller.signal })
-      .then((res) => {
-        if (!controller.signal.aborted) {
-          onCurrentBranchChange?.(res.currentBranch)
-          setUnfilteredState({ workspacePath: parentPath, items: res.items, totalCount: res.totalCount })
-        }
-      })
-      .catch(() => {
-        // Unscoped failures preserve already-matching workspace state if any.
-      })
-    return () => controller.abort()
-  }, [onCurrentBranchChange, open, parentPath, rpc])
-
-  const trimmedQuery = query.trim()
-  const unfilteredResult = unfilteredState?.workspacePath === parentPath ? unfilteredState : EMPTY_REF_LIST
-  const allLoaded =
-    unfilteredState?.workspacePath === parentPath && unfilteredState.totalCount <= unfilteredState.items.length
-
-  useEffect(() => {
-    if (!open || !trimmedQuery || allLoaded) return
-    const controller = new AbortController()
-    setSearchState({ workspacePath: parentPath, query: trimmedQuery, status: 'loading', items: [], totalCount: 0 })
-    const timer = window.setTimeout(() => {
-      rpc.worktree
-        .listRefs({ parentPath, query: trimmedQuery, limit: REF_LIST_LIMIT }, { signal: controller.signal })
-        .then((res) => {
-          if (!controller.signal.aborted) {
-            setSearchState({
-              workspacePath: parentPath,
-              query: trimmedQuery,
-              status: 'loaded',
-              items: res.items,
-              totalCount: res.totalCount
-            })
-          }
-        })
-        .catch(() => {
-          if (!controller.signal.aborted) {
-            setSearchState({
-              workspacePath: parentPath,
-              query: trimmedQuery,
-              status: 'error',
-              items: [],
-              totalCount: 0
-            })
-          }
-        })
-    }, 120)
-    return () => {
-      window.clearTimeout(timer)
-      controller.abort()
-    }
-  }, [allLoaded, open, parentPath, rpc, trimmedQuery])
-
-  const localSearchResult = useMemo<RefListState>(() => {
-    if (!trimmedQuery || !allLoaded) return EMPTY_REF_LIST
-    const needle = trimmedQuery.toLowerCase()
-    const matched = unfilteredResult.items.filter((item) => item.name.toLowerCase().includes(needle))
-    return { items: matched, totalCount: matched.length }
-  }, [allLoaded, trimmedQuery, unfilteredResult.items])
-
-  const grouped = useMemo(
-    () => (trimmedQuery ? null : groupGitRefs(unfilteredResult.items, activeRef)),
-    [activeRef, trimmedQuery, unfilteredResult.items]
-  )
-
-  const matchedSearch =
-    searchState &&
-    searchState.workspacePath === parentPath &&
-    searchState.query === trimmedQuery &&
-    searchState.status === 'loaded'
-      ? searchState
-      : EMPTY_REF_LIST
-
-  const displayResult = trimmedQuery ? (allLoaded ? localSearchResult : matchedSearch) : unfilteredResult
-
-  const searchSections = useMemo(() => {
-    if (!trimmedQuery) return null
-    const local = displayResult.items.filter((item) => item.kind === 'local')
-    const remote = displayResult.items.filter((item) => item.kind === 'remote')
-    return { local, remote }
-  }, [displayResult.items, trimmedQuery])
-
-  const getTag = (item: GitRefItem, includeRemote: boolean): string | null => {
-    if (item.isCurrent) return t('worktree.ref.current')
-    if (item.isDefault) return t('worktree.ref.default')
-    if (item.isWorktree) return t('worktree.ref.worktree')
-    if (includeRemote && item.kind === 'remote') return t('worktree.ref.remote')
-    return null
-  }
-
-  const toggleGroup = (key: string) => {
-    setExpandedGroups((prev) => {
-      const next = new Set(prev)
-      if (next.has(key)) next.delete(key)
-      else next.add(key)
-      return next
-    })
-  }
-
-  const renderRefRow = (
-    item: GitRefItem,
-    label: string,
-    opts: { readonly includeRemoteTag: boolean; readonly className?: string }
-  ) => {
-    const tag = getTag(item, opts.includeRemoteTag)
-    const isSelected = isActiveGitRef(item, activeRef)
-    return (
-      <button
-        key={`${item.kind}:${item.ref}`}
-        type="button"
-        title={item.name}
-        className={`flex w-full items-center justify-between gap-2 rounded-sm py-1.5 text-left text-xs transition-colors hover:bg-accent hover:text-accent-foreground ${
-          opts.className ?? 'px-2.5'
-        } ${isSelected ? 'bg-accent text-accent-foreground' : 'text-foreground'}`}
-        onClick={() => {
-          onSelect(item)
-          setOpen(false)
-        }}>
-        <span className="truncate">{label}</span>
-        {tag && <span className="shrink-0 text-[11px] text-muted-foreground">{tag}</span>}
-      </button>
-    )
-  }
-
   return (
     <Popover
       open={open}
-      onOpenChange={(nextOpen) => {
-        setOpen(nextOpen)
-        if (!nextOpen) {
+      onOpenChange={(next) => {
+        setOpen(next)
+        if (!next) {
           setQuery('')
-          setSearchState(null)
-          setExpandedSections({ local: true, remote: false })
-          setExpandedGroups(new Set())
+          setFooterItem(undefined)
         }
       }}>
       <PopoverTrigger asChild disabled={disabled}>
@@ -237,128 +95,207 @@ export function GitRefPickerPopover({
           <ChevronDown className="size-3 shrink-0" />
         </Button>
       </PopoverTrigger>
-      <PopoverContent align="end" className="w-80 p-0">
-        <div className="flex items-center gap-2 border-b border-border px-2.5 py-2">
+
+      <PopoverContent
+        side={side}
+        align="end"
+        className="flex max-h-(--radix-popover-content-available-height) w-96 max-w-[calc(100vw-1rem)] flex-col p-0">
+        <div className="flex h-9 shrink-0 items-center gap-2 border-b border-border-subtle px-3">
           <Search className="size-3.5 shrink-0 text-muted-foreground" />
           <Input
             value={query}
             onChange={(event) => setQuery(event.target.value)}
             placeholder={t('worktree.options.search_refs')}
             aria-label={t('worktree.options.search_refs')}
-            className="h-7 border-0 bg-transparent px-0 text-xs shadow-none focus-visible:ring-0"
+            className="h-7 rounded-none border-0 bg-transparent p-0 text-xs shadow-none outline-none md:text-xs dark:bg-transparent"
           />
         </div>
-        <ScrollArea className="max-h-72">
-          {displayResult.items.length === 0 ? (
-            <div className="px-3 py-4 text-center text-xs text-muted-foreground">{t('worktree.options.no_refs')}</div>
-          ) : searchSections ? (
-            <div className="p-1">
-              {searchSections.local.length > 0 && (
-                <div>
-                  <div className="flex items-center justify-between px-2.5 py-1 text-[11px] font-medium text-muted-foreground">
-                    <span>{t('worktree.ref.local')}</span>
-                    <span className="tabular-nums">{searchSections.local.length}</span>
-                  </div>
-                  {searchSections.local.map((item) => renderRefRow(item, item.name, { includeRemoteTag: false }))}
-                </div>
-              )}
-              {searchSections.remote.length > 0 && (
-                <div className={searchSections.local.length > 0 ? 'mt-1 border-t border-border/60 pt-1' : undefined}>
-                  <div className="flex items-center justify-between px-2.5 py-1 text-[11px] font-medium text-muted-foreground">
-                    <span>{t('worktree.ref.remote')}</span>
-                    <span className="tabular-nums">{searchSections.remote.length}</span>
-                  </div>
-                  {searchSections.remote.map((item) => renderRefRow(item, item.name, { includeRemoteTag: false }))}
-                </div>
-              )}
-            </div>
-          ) : (
-            grouped && (
-              <div className="p-1">
-                {grouped.pinned.map((item) => renderRefRow(item, item.name, { includeRemoteTag: true }))}
-                {grouped.pinned.length > 0 && grouped.sections.length > 0 && (
-                  <div className="my-1 border-b border-border/60" />
-                )}
-                {grouped.sections.map((section) => {
-                  const sectionExpanded = expandedSections[section.kind]
-                  const sectionLabel = section.kind === 'local' ? t('worktree.ref.local') : t('worktree.ref.remote')
-                  return (
-                    <div key={section.kind}>
-                      <button
-                        type="button"
-                        aria-expanded={sectionExpanded}
-                        data-testid={`worktree-ref-section-${section.kind}`}
-                        className="flex w-full items-center justify-between rounded-sm px-2 py-1 text-left text-[11px] font-medium text-muted-foreground transition-colors hover:bg-accent/60 hover:text-foreground"
-                        onClick={() =>
-                          setExpandedSections((prev) => ({ ...prev, [section.kind]: !prev[section.kind] }))
-                        }>
-                        <span className="flex items-center gap-1.5">
-                          {sectionExpanded ? (
-                            <ChevronDown className="size-3.5 shrink-0" />
-                          ) : (
-                            <ChevronRight className="size-3.5 shrink-0" />
-                          )}
-                          <span>{sectionLabel}</span>
-                        </span>
-                        <span className="tabular-nums">{section.totalCount}</span>
-                      </button>
-                      {sectionExpanded && (
-                        <div>
-                          {section.direct.map((entry) =>
-                            renderRefRow(entry.item, entry.displayName, {
-                              includeRemoteTag: false,
-                              className: 'pl-5 pr-2.5'
-                            })
-                          )}
-                          {section.groups.map((group) => {
-                            const groupExpanded = expandedGroups.has(group.key)
-                            const groupLabel = group.isOther ? t('worktree.ref.other') : group.label
-                            return (
-                              <div key={group.key}>
-                                <button
-                                  type="button"
-                                  aria-expanded={groupExpanded}
-                                  data-testid={`worktree-ref-group-${group.key}`}
-                                  className="flex w-full items-center justify-between gap-2 rounded-sm py-1 pl-4 pr-2 text-left text-xs text-muted-foreground transition-colors hover:bg-accent/60 hover:text-foreground"
-                                  onClick={() => toggleGroup(group.key)}>
-                                  <span className="flex min-w-0 items-center gap-1.5">
-                                    {groupExpanded ? (
-                                      <ChevronDown className="size-3 shrink-0" />
-                                    ) : (
-                                      <ChevronRight className="size-3 shrink-0" />
-                                    )}
-                                    <span className="truncate font-medium">{groupLabel}</span>
-                                  </span>
-                                  <span className="shrink-0 text-[11px] tabular-nums">{group.items.length}</span>
-                                </button>
-                                {groupExpanded &&
-                                  group.items.map((entry) =>
-                                    renderRefRow(entry.item, entry.displayName, {
-                                      includeRemoteTag: false,
-                                      className: 'pl-8 pr-2.5'
-                                    })
-                                  )}
-                              </div>
-                            )
-                          })}
-                        </div>
-                      )}
-                    </div>
-                  )
-                })}
-              </div>
-            )
-          )}
-        </ScrollArea>
-        {displayResult.totalCount > displayResult.items.length && (
-          <div className="border-t border-border px-3 py-1.5 text-[11px] text-muted-foreground">
-            {t('worktree.options.showing_refs', {
-              shown: displayResult.items.length,
-              total: displayResult.totalCount
-            })}
-          </div>
-        )}
+        <SWRConfig key={JSON.stringify([parentPath, query.trim()])} value={{ provider: () => new Map() }}>
+          <BranchList
+            parentPath={parentPath}
+            query={query.trim()}
+            activeRef={activeRef}
+            compare={compare}
+            onInitialSelection={renderFooter ? setFooterItem : undefined}
+            onCurrentBranchChange={onCurrentBranchChange}
+            onSelect={(item) => {
+              onSelect(item)
+              if (renderFooter && item.upstream) {
+                setFooterItem(item)
+                return
+              }
+              setFooterItem(undefined)
+              setOpen(false)
+              setQuery('')
+            }}
+          />
+        </SWRConfig>
+        {footerItem && footerItem.ref === activeRef && renderFooter?.(footerItem)}
       </PopoverContent>
     </Popover>
+  )
+}
+
+function BranchList({
+  parentPath,
+  query,
+  activeRef,
+  compare,
+  onInitialSelection,
+  onSelect,
+  onCurrentBranchChange
+}: Pick<GitRefPickerPopoverProps, 'parentPath' | 'activeRef' | 'compare' | 'onSelect' | 'onCurrentBranchChange'> & {
+  query: string
+  onInitialSelection?: (item: GitRefItem | undefined) => void
+}) {
+  const { t } = usePluginTranslation()
+  const rpc = usePluginRpcClient<VcsRpcContract>()
+  // Keep the pinned order stable if the selected base changes between pages.
+  const [pinnedRef] = useState(activeRef)
+  const [cached, setCached] = useState<BranchPage>()
+  const [ready, setReady] = useState(!query)
+  const pending = useRef<AbortController | null>(null)
+  useEffect(() => {
+    const timer = query ? window.setTimeout(() => setReady(true), 120) : undefined
+    return () => {
+      window.clearTimeout(timer)
+      pending.current?.abort()
+    }
+  }, [query])
+
+  const { data, error, isValidating, size, setSize, mutate } = useSWRInfinite(
+    (index, previous) =>
+      ready && (!previous || index * PAGE_SIZE < previous.totalCount)
+        ? (['vcs.branches', parentPath, query, pinnedRef, index * PAGE_SIZE] as const)
+        : null,
+    async ([, path, search, active, offset]: readonly [string, string, string, string | undefined, number]) => {
+      const controller = new AbortController()
+      pending.current = controller
+      if (!offset && !search) {
+        const page = await rpc.worktree.getCachedRefs(
+          { parentPath: path, activeRef: active, limit: PAGE_SIZE },
+          { signal: controller.signal }
+        )
+        controller.signal.throwIfAborted()
+        if (page) {
+          setCached(page)
+          if (!page.shouldRevalidate) return page
+        }
+      }
+      return rpc.worktree.listRefs(
+        { parentPath: path, query: search || undefined, activeRef: active, offset, limit: PAGE_SIZE },
+        { signal: controller.signal }
+      )
+    },
+    { revalidateFirstPage: false, revalidateOnFocus: false, revalidateOnReconnect: false, shouldRetryOnError: false }
+  )
+  const first = data?.[0] ?? cached
+  useEffect(() => {
+    if (!first || query) return
+    onCurrentBranchChange?.(first.currentBranch, first === cached ? 'prefer-cache' : 'refresh')
+    onInitialSelection?.(
+      first.items.find(({ local }) => (pinnedRef ? local?.ref === pinnedRef : local?.isCurrent))?.local
+    )
+  }, [first, cached, query, pinnedRef, onCurrentBranchChange, onInitialSelection])
+
+  const rows = useMemo(() => {
+    const unique = new Map<string, BranchRow>()
+    for (const page of data ?? (cached ? [cached] : [])) {
+      for (const row of page.items) unique.set(row.name, row)
+    }
+    return [...unique.values()]
+  }, [data, cached])
+  const viewport = useRef<HTMLDivElement>(null)
+  const list = useVirtualizer({
+    count: rows.length,
+    getScrollElement: () => viewport.current,
+    estimateSize: () => 32,
+    overscan: 8
+  })
+  const visible = list.getVirtualItems()
+  const atEnd = visible.at(-1)?.index === rows.length - 1
+  const hasMore = size * PAGE_SIZE < (data?.at(-1)?.totalCount ?? 0)
+  useEffect(() => {
+    if (atEnd && hasMore && !error && !isValidating && data?.length === size) {
+      void setSize(size + 1)
+    }
+  }, [atEnd, hasMore, error, isValidating, data, size, setSize])
+
+  return (
+    <ScrollArea className="max-h-72" viewportProps={{ ref: viewport }}>
+      <div className="p-1">
+        <div className="relative" style={{ height: list.getTotalSize() }}>
+          {visible.map(({ index, start, size: height }) => {
+            const { name, local, remotes } = rows[index]
+            const item = local ?? remotes[0]
+            const selected = item.ref === activeRef
+            const tag = item.isCurrent
+              ? t('worktree.ref.current')
+              : item.isDefault
+                ? t('worktree.ref.default')
+                : item.isWorktree
+                  ? t('worktree.ref.worktree')
+                  : null
+            const alternatives = local ? (compare ? remotes : []) : remotes.slice(1)
+            const selectedRemote = alternatives.find((remote) => remote.ref === activeRef)
+            return (
+              <div
+                key={name}
+                style={{ height, transform: `translateY(${start}px)` }}
+                className={`absolute top-0 left-0 w-full flex items-center gap-1 rounded-md pr-3 text-xs hover:bg-accent ${selected ? 'bg-accent text-accent-foreground' : ''}`}>
+                <button
+                  type="button"
+                  title={item.name}
+                  aria-pressed={selected}
+                  className="flex h-full min-w-0 flex-1 items-center gap-2 rounded-md px-2 text-left"
+                  onClick={() => onSelect(item)}>
+                  <Check className={`size-3.5 shrink-0 ${selected ? '' : 'invisible'}`} />
+                  <span className="flex-1 truncate">{name}</span>
+                  {tag && <span className="shrink-0 text-[11px] text-muted-foreground">{tag}</span>}
+                  {!local && (
+                    <span className="max-w-24 truncate text-[11px] text-muted-foreground">
+                      {item.name.split('/')[0]}
+                    </span>
+                  )}
+                </button>
+                {alternatives.length > 0 && (
+                  <DropdownMenu>
+                    <DropdownMenuTrigger asChild>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="ghost"
+                        className="h-6 px-1 text-xs text-muted-foreground">
+                        {selectedRemote && <Check className="size-3" />}
+                        <span className="max-w-28 truncate">{selectedRemote?.name ?? t('worktree.ref.remote')}</span>
+                        <ChevronDown className="size-3" />
+                      </Button>
+                    </DropdownMenuTrigger>
+                    <DropdownMenuContent align="end">
+                      {alternatives.map((remote) => (
+                        <DropdownMenuItem key={remote.ref} onSelect={() => onSelect(remote)}>
+                          {remote.name}
+                        </DropdownMenuItem>
+                      ))}
+                    </DropdownMenuContent>
+                  </DropdownMenu>
+                )}
+              </div>
+            )
+          })}
+        </div>
+        {error ? (
+          <Button variant="ghost" className="w-full" onClick={() => void mutate()}>
+            {t('changes.refresh')}
+          </Button>
+        ) : (
+          (!ready || isValidating || !rows.length) && (
+            <div role="status" className="px-3 py-3 text-center text-xs text-muted-foreground">
+              {t(!ready || isValidating ? 'common.loading' : 'worktree.options.no_refs')}
+            </div>
+          )
+        )}
+      </div>
+    </ScrollArea>
   )
 }

@@ -163,12 +163,13 @@ const dependencies = {'bun':'bun','@ampcode/cli':'amp','@earendil-works/pi-codin
 const dependency = process.argv.find(arg => dependencies[arg]);
 const native = dependency ? dependencies[dependency] : process.argv.some(arg => arg.includes('https://antigravity.google/cli/install')) ? 'agy' : undefined;
 if (native === 'agy' && process.env.VENDOR_NOTICE) process.stdout.write(process.env.VENDOR_NOTICE);
-if (!native || !process.env.SKIP_NATIVE) { const target = root + '/' + (native || process.env.INSTALL_NAME); if (process.env.BROKEN_STUB) { fs.writeFileSync(target, 'x'.repeat(500)); } else { fs.writeFileSync(target, (process.env.INSTALL_SHEBANG || '#!/usr/bin/env node') + '\\nprocess.exit(0)\\n'); fs.chmodSync(target, 0o755); } }
+if (!native || !process.env.SKIP_NATIVE) { const target = root + '/' + (native || process.env.INSTALL_NAME); if (process.env.BROKEN_STUB) { fs.writeFileSync(target, 'x'.repeat(500)); } else { fs.writeFileSync(target, (process.env.INSTALL_SHEBANG || '#!/usr/bin/env node') + '\\nif (!process.env.SILENT_STUB) console.log("1.0.0")\\n'); fs.chmodSync(target, 0o755); } }
 for (const name of ['@langchain/anthropic', '@langchain/openai']) if (process.argv.includes(name)) {
 const directory = root + '/node_modules/' + name; fs.mkdirSync(directory, {recursive:true}); fs.writeFileSync(directory + '/package.json', '{}'); fs.writeFileSync(directory + '/index.js', 'module.exports = {}');
 }
 }
-else process.stderr.write('installation failed');
+else if (process.env.INSTALL_STDOUT) process.stdout.write(process.env.INSTALL_STDOUT);
+else process.stderr.write(process.env.INSTALL_STDERR || 'installation failed');
 process.exit(Number(process.env.INSTALL_EXIT)); }
 `
     )
@@ -193,7 +194,7 @@ process.exit(Number(process.env.INSTALL_EXIT)); }
     await rm(state.root, { recursive: true, force: true })
   })
 
-  async function writeRunnableStub(filePath: string, body = '#!/usr/bin/env node\nprocess.exit(0)\n') {
+  async function writeRunnableStub(filePath: string, body = '#!/usr/bin/env node\nconsole.log("1.0.0")\n') {
     await mkdir(path.dirname(filePath), { recursive: true })
     await writeFile(filePath, body)
     await chmod(filePath, 0o755)
@@ -399,7 +400,7 @@ process.exit(Number(process.env.INSTALL_EXIT)); }
     state.manager = ''
     const executable = await writeRunnableStub(
       path.join(state.root, 'hermes'),
-      '#!/usr/bin/env node\n// existing source launcher\nprocess.exit(0)\n'
+      '#!/usr/bin/env node\n// existing source launcher\nconsole.log("1.0.0")\n'
     )
     expect(await new LocalAgentInstallService().install('hermes')).toEqual({ ok: true, reused: true, path: executable })
     expect(await readFile(executable, 'utf8')).toContain('existing source launcher')
@@ -434,6 +435,90 @@ process.exit(Number(process.env.INSTALL_EXIT)); }
     expect(await readFile(path.join(state.root, 'sources'), 'utf8')).toBe(
       source === 'env' ? 'https://packages.example.com/simple\n' : 'original\n'
     )
+  })
+
+  it('installs and detects the latest dsh prerelease', async () => {
+    state.name = 'dsh'
+    expect(await new LocalAgentInstallService().install('deepseek-harness')).toEqual({
+      ok: true,
+      reused: false,
+      path: path.join(state.root, 'dsh')
+    })
+    expect(await installCalls()).toEqual([['install', '--global', '--engine-strict', '@deepseek-ai/dsh@latest']])
+  })
+
+  // oxlint-disable-next-line native-platform/explicit-tags -- This fixture uses the POSIX npm symlink layout.
+  it.skipIf(process.platform === 'win32')('checks, upgrades and removes the installed dsh package', async () => {
+    state.name = 'dsh'
+    const directory = path.join(state.root, '@deepseek-ai/dsh')
+    const executable = path.join(state.root, 'dsh')
+    const cli = await writeRunnableStub(path.join(directory, 'cli.js'))
+    await writeFile(
+      path.join(directory, 'package.json'),
+      JSON.stringify({
+        name: '@deepseek-ai/dsh',
+        version: '0.3.0-rc.4',
+        bin: { dsh: 'cli.js' }
+      })
+    )
+    await symlink(cli, executable)
+    vi.mocked(fetch).mockResolvedValue(Response.json({ version: '0.3.0-rc.5' }))
+    const service = new LocalAgentInstallService()
+    expect(await service.getVersion('deepseek-harness', true)).toEqual({
+      current: '0.3.0-rc.4',
+      latest: '0.3.0-rc.5',
+      canUpgrade: true
+    })
+    expect(fetch).toHaveBeenCalledWith('https://registry.npmjs.org/%40deepseek-ai%2Fdsh/latest', expect.anything())
+    expect(await service.install('deepseek-harness', '0.3.0-rc.5')).toMatchObject({ ok: true, reused: false })
+    expect(await service.uninstall('deepseek-harness', executable)).toEqual({ ok: true })
+    expect(await installCalls()).toEqual([
+      ['install', '--global', '--engine-strict', '@deepseek-ai/dsh@0.3.0-rc.5'],
+      ['uninstall', '--global', '@deepseek-ai/dsh']
+    ])
+    expect(fs.existsSync(executable)).toBe(false)
+  })
+
+  it.each([
+    [
+      'deepseek-harness',
+      'INSTALL_STDERR',
+      'npm error code ETARGET\nnpm error notarget No matching version found for @deepseek-ai/dsh@*'
+    ],
+    ['deepseek-harness', 'INSTALL_STDOUT', 'npm error code E404'],
+    ['mistral-vibe', 'INSTALL_STDERR', 'No solution found when resolving dependencies']
+  ])('reports package resolution errors for %s on %s', async (presetId, stream, detail) => {
+    state.exit = '1'
+    state.env = { [stream]: detail }
+    expect(await new LocalAgentInstallService().install(presetId)).toEqual({
+      ok: false,
+      reason: 'package_resolution',
+      detail
+    })
+  })
+
+  it('rejects a silent dsh --version even when it exits successfully', async () => {
+    state.name = 'dsh'
+    state.env = { SILENT_STUB: '1' }
+    expect(await new LocalAgentInstallService().install('deepseek-harness')).toMatchObject({
+      ok: false,
+      detail: expect.stringContaining('--version')
+    })
+  })
+
+  it('replaces a silent dsh instead of reusing it', async () => {
+    state.name = 'dsh'
+    await writeRunnableStub(path.join(state.root, 'dsh'), '#!/usr/bin/env node\nprocess.exit(0)\n')
+    expect(await new LocalAgentInstallService().install('deepseek-harness')).toMatchObject({ ok: true, reused: false })
+  })
+
+  it.each([
+    ['incompatible_runtime', 'npm error code EBADENGINE\nnpm error engine Unsupported engine'],
+    ['failed', 'npm error code EACCES\nnpm error path /opt/E404/lib/node_modules/@deepseek-ai']
+  ])('reports %s while preserving npm diagnostics', async (reason, detail) => {
+    state.exit = '1'
+    state.env = { INSTALL_STDERR: detail }
+    expect(await new LocalAgentInstallService().install('deepseek-harness')).toEqual({ ok: false, reason, detail })
   })
 
   it('reads a system package version without launching the agent and finds a newer release', async () => {

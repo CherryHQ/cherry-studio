@@ -1,232 +1,186 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
-import {
-  type ButtonHTMLAttributes,
-  type InputHTMLAttributes,
-  type MouseEvent,
-  type ReactElement,
-  type ReactNode,
-  cloneElement,
-  createContext,
-  isValidElement,
-  use
-} from 'react'
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { useState } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import type { GitRefItem } from '../../server/rpcContract'
+import type { BranchRow, GitRefItem } from '../../server/rpcContract'
 import { GitRefPickerPopover } from '../GitRefPickerPopover'
+import { WorktreeBaseRefPicker } from '../WorktreeBaseRefPicker'
 
-const mockGetCurrentBranch = vi.fn()
-const mockListRefs = vi.fn()
-const mockRpcClient = {
-  worktree: {
-    getCurrentBranch: (...args: unknown[]) => mockGetCurrentBranch(...args),
-    listRefs: (...args: unknown[]) => mockListRefs(...args)
-  }
-}
-
+const worktree = { getCachedRefs: vi.fn().mockResolvedValue(null), getCurrentBranch: vi.fn(), listRefs: vi.fn() }
+const rpc = { worktree }
 vi.mock('@cherrystudio/plugin-sdk/ui', () => ({
-  usePluginRpcClient: () => mockRpcClient,
-  usePluginTranslation: () => ({
-    t: (key: string) => key
-  })
+  usePluginRpcClient: () => rpc,
+  usePluginTranslation: () => ({ t: (key: string, vars?: { ref: string }) => vars?.ref ?? key })
 }))
 
-vi.mock('@cherrystudio/ui', () => {
-  type PopoverCtx = { open: boolean; onOpenChange: (next: boolean) => void }
-  const PopoverContext = createContext<PopoverCtx>({ open: false, onOpenChange: () => {} })
-
-  const Popover = ({
-    children,
-    open = false,
-    onOpenChange = () => {}
-  }: {
-    children?: ReactNode
-    open?: boolean
-    onOpenChange?: (next: boolean) => void
-  }) => <PopoverContext value={{ open, onOpenChange }}>{children}</PopoverContext>
-
-  const PopoverTrigger = ({ children, asChild }: { children: ReactNode; asChild?: boolean }) => {
-    const { open, onOpenChange } = use(PopoverContext)
-    const toggle = () => onOpenChange(!open)
-    if (asChild && isValidElement(children)) {
-      const child = children as ReactElement<{ onClick?: (event: MouseEvent) => void }>
-      // eslint-disable-next-line @eslint-react/no-clone-element -- mock reproduces Radix asChild slot behavior
-      return cloneElement(child, {
-        onClick: (event: MouseEvent) => {
-          child.props.onClick?.(event)
-          toggle()
-        }
-      })
-    }
-    return (
-      <button type="button" onClick={toggle}>
-        {children}
-      </button>
-    )
-  }
-
-  const PopoverContent = ({ children }: { children?: ReactNode }) => {
-    const { open } = use(PopoverContext)
-    return open ? <div data-testid="popover-content">{children}</div> : null
-  }
-
-  const Button = ({
-    children,
-    type = 'button',
-    ...props
-  }: ButtonHTMLAttributes<HTMLButtonElement> & { size?: string; variant?: string }) => (
-    <button type={type} {...props}>
-      {children}
-    </button>
-  )
-
-  const Input = (props: InputHTMLAttributes<HTMLInputElement>) => <input {...props} />
-
-  const ScrollArea = ({ children, className }: { children?: ReactNode; className?: string }) => (
-    <div className={className}>{children}</div>
-  )
-
-  return { Button, Input, Popover, PopoverContent, PopoverTrigger, ScrollArea }
-})
-
-function makeRef(name: string): GitRefItem {
+function row(name: string, upstream?: GitRefItem['upstream']): BranchRow {
   return {
-    ref: `refs/heads/${name}`,
     name,
-    kind: 'local',
-    isCurrent: name === 'main',
-    isDefault: name === 'main',
-    isWorktree: false
+    remotes: [],
+    local: {
+      ref: 'refs/heads/' + name,
+      name,
+      kind: 'local',
+      isCurrent: name === 'main',
+      isDefault: name === 'main',
+      isWorktree: false,
+      upstream
+    }
   }
 }
 
 describe('GitRefPickerPopover', () => {
   beforeEach(() => {
-    vi.useFakeTimers()
-    mockGetCurrentBranch.mockReset()
-    mockListRefs.mockReset()
+    // jsdom has no layout, so give the virtualizer the popover viewport height.
+    vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockReturnValue(288)
+    worktree.getCurrentBranch.mockResolvedValue({ branch: 'main' })
+    worktree.listRefs.mockReset()
   })
-
   afterEach(() => {
     cleanup()
-    vi.useRealTimers()
+    vi.restoreAllMocks()
+    vi.unstubAllGlobals()
   })
 
-  it('clears stale server-search rows while a new query is in flight or fails', async () => {
-    let rejectBeta!: (reason: Error) => void
-    const betaPromise = new Promise<never>((_resolve, reject) => {
-      rejectBeta = reject
-    })
-
-    mockGetCurrentBranch.mockResolvedValue({ branch: 'main' })
-    mockListRefs.mockImplementation(({ query }: { query?: string }) => {
-      if (!query) {
-        return Promise.resolve({
-          items: [makeRef('main')],
-          totalCount: 6000,
-          currentBranch: 'main'
-        })
-      }
-      if (query === 'alpha') {
-        return Promise.resolve({
-          items: [makeRef('alpha')],
-          totalCount: 1,
-          currentBranch: 'main'
-        })
-      }
-      if (query === 'beta') {
-        return betaPromise
-      }
-      return Promise.resolve({ items: [], totalCount: 0, currentBranch: 'main' })
-    })
-
-    const onSelect = vi.fn()
-    render(
-      <GitRefPickerPopover
-        parentPath="/repo"
-        triggerText="Pick ref"
-        triggerTestId="ref-picker-trigger"
-        onSelect={onSelect}
-      />
-    )
-    await act(async () => {})
-
-    fireEvent.click(screen.getByTestId('ref-picker-trigger'))
-    await act(async () => {})
-
-    const searchInput = screen.getByPlaceholderText('worktree.options.search_refs')
-    fireEvent.change(searchInput, { target: { value: 'alpha' } })
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(150)
-    })
-
-    expect(screen.getByRole('button', { name: 'alpha' })).toBeTruthy()
-
-    // Typing a new query immediately clears the prior query's results before debounce/network completes.
-    fireEvent.change(searchInput, { target: { value: 'beta' } })
-    expect(screen.queryByRole('button', { name: 'alpha' })).toBeNull()
-
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(150)
-    })
-    expect(mockListRefs).toHaveBeenCalledWith(
-      { parentPath: '/repo', query: 'beta', limit: 5000 },
-      expect.objectContaining({ signal: expect.any(AbortSignal) })
-    )
-    expect(screen.queryByRole('button', { name: 'alpha' })).toBeNull()
-
-    await act(async () => {
-      rejectBeta(new Error('rpc failed'))
-    })
-    expect(screen.queryByRole('button', { name: 'alpha' })).toBeNull()
-    expect(screen.getByText('worktree.options.no_refs')).toBeTruthy()
-    expect(onSelect).not.toHaveBeenCalled()
+  it('shows the preloaded first page without requesting it again', async () => {
+    worktree.getCachedRefs.mockResolvedValueOnce({ items: [row('cached')], totalCount: 1, currentBranch: 'main' })
+    render(<GitRefPickerPopover parentPath="/repo" triggerText="Pick" triggerTestId="pick" onSelect={vi.fn()} />)
+    await userEvent.click(screen.getByRole('button', { name: 'Pick' }))
+    expect(await screen.findByTitle('cached')).toBeTruthy()
+    expect(worktree.listRefs).not.toHaveBeenCalled()
   })
 
-  it('highlights only the exact qualified activeRef even when a local branch name collides with the remote ref', async () => {
-    const remoteItem: GitRefItem = {
-      ref: 'refs/remotes/origin/release',
-      name: 'origin/release',
+  it('appends more rows on scroll and replaces them with full-repository search results', async () => {
+    const user = userEvent.setup()
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        observe() {}
+        unobserve() {}
+        disconnect() {}
+      }
+    )
+    const rows = Array.from({ length: 100 }, (_, i) => row('topic-' + i))
+    worktree.listRefs.mockImplementation(async ({ offset, query }) => ({
+      items: query ? [row('beyond-limit')] : offset ? [row('next-page')] : rows,
+      currentBranch: 'main',
+      totalCount: query ? 1 : 7000
+    }))
+    const select = vi.fn()
+    render(<GitRefPickerPopover parentPath="/repo" triggerText="Pick" triggerTestId="pick" onSelect={select} />)
+    await user.click(screen.getByRole('button', { name: 'Pick' }))
+    const first = await screen.findByTitle('topic-0')
+    expect(screen.queryByTitle('topic-99')).toBeNull()
+    expect(screen.queryByTitle('next-page')).toBeNull()
+    const viewport = first.closest('[data-slot="scroll-area-viewport"]')!
+    fireEvent.scroll(viewport, { target: { scrollTop: 3000 } })
+    expect(await screen.findByTitle('next-page')).toBeTruthy()
+    expect(screen.queryByTitle('topic-0')).toBeNull()
+    fireEvent.scroll(viewport, { target: { scrollTop: 0 } })
+    expect(await screen.findByTitle('topic-0')).toBeTruthy()
+    await user.type(screen.getByRole('textbox'), 'beyond')
+    expect(screen.queryByTitle('next-page')).toBeNull()
+    await user.click(await screen.findByTitle('beyond-limit'))
+    expect(select).toHaveBeenCalledWith(row('beyond-limit').local)
+  })
+
+  it('keeps a remote comparison target distinct from its local namesake', async () => {
+    const user = userEvent.setup()
+    const branch = row('release')
+    const remote: GitRefItem = {
+      ...branch.local!,
       kind: 'remote',
-      isCurrent: false,
-      isDefault: false,
-      isWorktree: false
+      name: 'team/release',
+      ref: 'refs/remotes/team/release'
     }
-    const collidingLocal: GitRefItem = {
-      ref: 'refs/heads/refs/remotes/origin/release',
-      name: 'refs/remotes/origin/release',
-      kind: 'local',
-      isCurrent: false,
-      isDefault: false,
-      isWorktree: false
-    }
-
-    mockGetCurrentBranch.mockResolvedValue({ branch: 'main' })
-    mockListRefs.mockResolvedValue({
-      items: [collidingLocal, remoteItem],
-      totalCount: 2,
+    worktree.listRefs.mockResolvedValue({
+      items: [{ ...branch, remotes: [remote] }],
+      totalCount: 1,
       currentBranch: 'main'
     })
-
+    const select = vi.fn()
     render(
       <GitRefPickerPopover
+        compare
+        activeRef={remote.ref}
         parentPath="/repo"
-        activeRef="refs/remotes/origin/release"
-        triggerText="Based on origin/release"
-        triggerTestId="ref-picker-trigger"
-        onSelect={vi.fn()}
+        triggerText="Pick"
+        triggerTestId="pick"
+        onSelect={select}
       />
     )
-    await act(async () => {})
+    await user.click(screen.getByRole('button', { name: 'Pick' }))
+    expect((await screen.findByTitle('release')).getAttribute('aria-pressed')).toBe('false')
+    await user.click(screen.getByRole('button', { name: 'team/release' }))
+    await user.click(await screen.findByRole('menuitem', { name: 'team/release' }))
+    expect(select).toHaveBeenCalledWith(remote)
+  })
 
-    fireEvent.click(screen.getByTestId('ref-picker-trigger'))
-    await act(async () => {})
+  it('clears stale search rows on a failed query and allows retry', async () => {
+    const user = userEvent.setup()
+    const result = { items: [row('alpha')], totalCount: 1, currentBranch: 'main' }
+    worktree.listRefs
+      .mockResolvedValueOnce(result)
+      .mockRejectedValueOnce(new Error('offline'))
+      .mockResolvedValueOnce({ ...result, items: [row('beta')] })
+    render(<GitRefPickerPopover parentPath="/repo" triggerText="Pick" triggerTestId="pick" onSelect={vi.fn()} />)
+    await user.click(screen.getByRole('button', { name: 'Pick' }))
+    await screen.findByTitle('alpha')
+    await user.type(screen.getByRole('textbox'), 'beta')
+    expect(screen.queryByTitle('alpha')).toBeNull()
+    await user.click(await screen.findByRole('button', { name: 'changes.refresh' }))
+    expect(await screen.findByTitle('beta')).toBeTruthy()
+  })
 
-    const popover = within(screen.getByTestId('popover-content'))
-    const remoteBtn = popover.getByRole('button', { name: /^origin\/release\b/ })
-    const localBtn = popover.getByRole('button', { name: 'refs/remotes/origin/release' })
-    expect(remoteBtn.className).toContain('bg-accent text-accent-foreground')
-    expect(localBtn.className).not.toContain('bg-accent text-accent-foreground')
+  it('uses the actual tracked remote only when enabled and clears the fetch on local selection', async () => {
+    const user = userEvent.setup()
+    const change = vi.fn()
+    function Picker() {
+      const [value, setValue] = useState<unknown>({ branch: 'my-work' })
+      return (
+        <WorktreeBaseRefPicker
+          parentPath="/repo"
+          value={value}
+          onChange={(next) => {
+            change(next)
+            setValue(next)
+          }}
+        />
+      )
+    }
+    worktree.listRefs.mockResolvedValue({
+      items: [
+        row('main', { remote: 'team', ref: 'refs/heads/release/v2' }),
+        row('topic', { remote: 'origin', ref: 'refs/heads/topic' }),
+        row('other')
+      ],
+      totalCount: 3,
+      currentBranch: 'main'
+    })
+    render(<Picker />)
+    await user.click(await screen.findByRole('button', { name: 'main' }))
+    const toggle = await screen.findByRole('switch', { name: 'team/release/v2' })
+    expect(screen.getAllByRole('switch')).toHaveLength(1)
+    await user.click(toggle)
+    const local = { branch: 'my-work', baseRef: 'refs/heads/main' }
+    expect(change).toHaveBeenLastCalledWith({ ...local, fetchRemote: 'team', fetchRef: 'refs/heads/release/v2' })
+    await user.click(toggle)
+    expect(change).toHaveBeenLastCalledWith(local)
+    await user.click(toggle)
+    await user.click(screen.getByTitle('topic'))
+    const nextToggle = await screen.findByRole('switch', { name: 'origin/topic' })
+    expect(nextToggle.getAttribute('aria-checked')).toBe('false')
+    expect(nextToggle.closest('[data-slot="scroll-area-viewport"]')).toBeNull()
+    await user.click(nextToggle)
+    expect(change).toHaveBeenLastCalledWith({
+      ...local,
+      baseRef: 'refs/heads/topic',
+      fetchRemote: 'origin',
+      fetchRef: 'refs/heads/topic'
+    })
+    await user.click(screen.getByTitle('other'))
+    await waitFor(() => expect(change).toHaveBeenLastCalledWith({ ...local, baseRef: 'refs/heads/other' }))
   })
 })
