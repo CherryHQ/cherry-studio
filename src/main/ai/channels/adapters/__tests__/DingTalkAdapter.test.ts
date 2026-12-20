@@ -124,13 +124,10 @@ describe('proactive DingTalk delivery', () => {
     expect(card?.body).toMatchObject({ cardTemplateId: 'template', outTrackId: expect.any(String) })
     const calls = requests.filter(({ body }) => body.outTrackId === card.body.outTrackId)
     expect(calls.find(({ url }) => url.endsWith('/instances/deliver'))?.body.openSpaceId).toBe(`dtv1.card//${space}`)
-    expect(calls.filter(({ url }) => url.endsWith('/streaming')).at(-1)?.body).toMatchObject({
-      isFinalize: true,
-      isError: error,
-      content
-    })
+    const updates = calls.filter(({ url }) => url.endsWith('/v1.0/card/streaming'))
+    expect(updates).toMatchObject([{ init: { method: 'PUT' }, body: { isFinalize: true, isError: error, content } }])
     expect(calls.at(-1)?.init.method).toBe('PUT')
-    expect(calls.at(-1)?.url).toMatch(/\/card\/instances$/)
+    expect(calls.at(-1)?.url.endsWith('/v1.0/card/instances')).toBe(true)
     expect(calls.at(-1)?.body.cardData.cardParamMap).toMatchObject({
       flowStatus: error ? '5' : '3',
       msgContent: content
@@ -138,33 +135,30 @@ describe('proactive DingTalk delivery', () => {
     expect(texts()).toEqual([])
   }
 
-  it('streams consecutive scheduled reports into separate cards in the same group', async () => {
+  it('delivers overlapping scheduled reports to separate cards only when each finishes', async () => {
     const { instance } = await adapter({ card_template_id: 'template' })
+    const a = new ChannelAdapterListener(instance, 'group:team')
+    const b = new ChannelAdapterListener(instance, 'group:team')
+    const message = (text: string) => ({
+      id: 'reply',
+      role: 'assistant' as const,
+      parts: [{ type: 'text' as const, text }]
+    })
     vi.useFakeTimers()
     try {
-      for (const text of ['scheduled result', 'next result']) {
-        const listener = new ChannelAdapterListener(instance, 'group:team')
-        listener.content.snapshot(
-          { id: 'reply', role: 'assistant', parts: [{ type: 'text', text: 'partial' }] },
-          'chunks'
-        )
-        await vi.advanceTimersByTimeAsync(600)
-        await listener.onDone({
-          status: 'success',
-          finalMessage: { id: 'reply', role: 'assistant', parts: [{ type: 'text', text }] }
-        })
-      }
+      a.content.snapshot(message('partial A'), 'chunks')
+      await vi.advanceTimersByTimeAsync(600)
+      await b.onDone({ status: 'success', finalMessage: message('report B') })
+      a.content.snapshot(message('more A'), 'chunks')
+      await vi.advanceTimersByTimeAsync(600)
+      await a.onDone({ status: 'success', finalMessage: message('report A') })
     } finally {
       vi.useRealTimers()
     }
-    expect(texts()).toEqual([])
-    expectCard(0, 'IM_GROUP.team', 'scheduled result')
-    expectCard(1, 'IM_GROUP.team', 'next result')
-    expect(new Set(cards().map(({ body }) => body.outTrackId)).size).toBe(2)
-    expect(requests.filter(({ body }) => body.isFinalize === false).map(({ body }) => body.content)).toEqual([
-      'partial',
-      'partial'
-    ])
+    expect(cards()).toHaveLength(2)
+    expect(cards()[0].body.outTrackId).not.toBe(cards()[1].body.outTrackId)
+    expectCard(0, 'IM_GROUP.team', 'report B')
+    expectCard(1, 'IM_GROUP.team', 'report A')
   })
 
   it('delivers a fast DM result and a direct group notification as cards', async () => {
@@ -175,18 +169,13 @@ describe('proactive DingTalk delivery', () => {
     expectCard(1, 'IM_GROUP.team', 'notify result')
   })
 
-  it('finishes a card still being created without a late partial update', async () => {
+  it('creates no placeholder card before a scheduled report finishes', async () => {
     const { instance } = await adapter({ card_template_id: 'template' })
-    const pending = Promise.withResolvers<Response>()
-    intercept = ({ body }) => (body.cardTemplateId ? pending.promise : undefined)
-    const update = instance.onTextUpdate('group:team', 'partial')
-    await tick()
+    await instance.onTextUpdate('group:team', 'partial')
+    expect(cards()).toHaveLength(0)
+    await instance.onStreamComplete('group:team', 'result')
     expect(cards()).toHaveLength(1)
-    const done = instance.onStreamComplete('group:team', 'result')
-    pending.resolve(response({ success: true }))
-    await Promise.all([update, done])
     expectCard(0, 'IM_GROUP.team', 'result')
-    expect(requests.some(({ body }) => body.isFinalize === false)).toBe(false)
   })
 
   for (const mode of ['stream', 'direct']) {
@@ -220,22 +209,28 @@ describe('proactive DingTalk delivery', () => {
     )
   }
 
-  it.each([false, true])('ends an active error card without retrying creation (update failure %s)', async (fail) => {
+  it.each([
+    { partial: false, fail: false },
+    { partial: false, fail: true },
+    { partial: true, fail: false },
+    { partial: true, fail: true }
+  ])('delivers a stream error (partial update $partial, card update failure $fail)', async ({ partial, fail }) => {
+    const message = partial ? 'boom' : 'pre-stream boom'
     const { instance } = await adapter({ card_template_id: 'template' })
     const log = vi.fn()
     instance.on('log', log)
-    await instance.onTextUpdate('group:team', 'partial')
+    if (partial) await instance.onTextUpdate('group:team', 'partial')
     if (fail) intercept = ({ body }) => (body.isFinalize ? response({}, 500) : undefined)
     const listener = new ChannelAdapterListener(instance, 'group:team')
-    await listener.onError({ status: 'error', error: { name: 'Error', stack: '', message: 'boom' } })
+    await listener.onError({ status: 'error', error: { name: 'Error', stack: '', message } })
     expect(cards()).toHaveLength(1)
     if (fail) {
-      expect(texts()).toEqual([t('common.channel_error', { error: 'boom' })])
+      expect(texts()).toEqual([t('common.channel_error', { error: message })])
       expect(log).toHaveBeenCalledWith(
         expect.objectContaining({ level: 'warn', message: expect.stringContaining('card update failed') })
       )
     } else {
-      expectCard(0, 'IM_GROUP.team', 'boom', true)
+      expectCard(0, 'IM_GROUP.team', message, true)
     }
   })
 

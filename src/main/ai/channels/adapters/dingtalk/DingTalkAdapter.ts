@@ -92,7 +92,6 @@ export class DingTalkAdapter extends ChannelAdapter {
   private readonly cfg: ChannelAdapterConfig<'dingtalk'>['channelConfig']
   private readonly seen = new LRUCache<string, true>({ max: 1000, ttl: 10 * 60_000 })
   private readonly replies = new Map<string, ReplyContext>()
-  private readonly proactiveStreams = new Map<string, ReplyContext>()
   private readonly downloads = new PQueue({ concurrency: 4 })
   private pending = 0
   private reconnectTimer?: ReturnType<typeof setTimeout>
@@ -189,8 +188,6 @@ export class DingTalkAdapter extends ChannelAdapter {
     this.client = undefined
     for (const context of this.replies.values()) this.closeContext(context)
     this.replies.clear()
-    for (const context of this.proactiveStreams.values()) this.closeContext(context)
-    this.proactiveStreams.clear()
     this.seen.clear()
     this.markDisconnected(reason)
   }
@@ -385,23 +382,23 @@ export class DingTalkAdapter extends ChannelAdapter {
     return Boolean(this.cfg.card_template_id?.trim())
   }
 
-  private proactiveContext(): ReplyContext {
-    return { active: true, finished: false, expiresAt: 0, text: '', cardState: 'none' }
-  }
-
   async sendMessage(chatId: string, text: string, opts?: SendMessageOptions): Promise<void> {
     if (opts?.replyToMessageId !== undefined) return this.sendPlainText(chatId, text, opts)
+    return this.sendProactive(chatId, text, false)
+  }
+
+  private async sendProactive(chatId: string, text: string, error: boolean): Promise<void> {
     this.requireSend(chatId)
     if (!text) return
     if (!this.hasCardTemplate()) {
       this.log.info('DingTalk card template not configured; using text delivery', { chatId })
-      return this.sendPlainText(chatId, text)
+      return this.sendPlainText(chatId, error ? t('common.channel_error', { error: text }) : text)
     }
-    const context = this.proactiveContext()
+    const context: ReplyContext = { active: true, finished: false, expiresAt: 0, text: '', cardState: 'none' }
     const signal = this.lifetime.signal
     await this.startCard(chatId, context, true)
     if (signal.aborted) throw new Error(t('common.dingtalk_delivery_failed'))
-    await this.sendCardMessage(chatId, context, text, false)
+    await this.sendCardMessage(chatId, context, text, error)
   }
 
   private async sendPlainText(chatId: string, text: string, opts?: SendMessageOptions): Promise<void> {
@@ -446,8 +443,7 @@ export class DingTalkAdapter extends ChannelAdapter {
         }
         return
       }
-      // A proactive stream can finish during creation. Its terminal update still needs the card.
-      if (signal.aborted || (!proactive && context.finished)) return
+      if (signal.aborted || context.finished) return
       context.cardState = 'delivering'
       try {
         await api.deliverCard(chatId, context.cardId!)
@@ -474,10 +470,7 @@ export class DingTalkAdapter extends ChannelAdapter {
         await this.api.updateCard(context.cardId!, text, true, error)
         return
       } catch {
-        if (signal.aborted) {
-          if (context.finished) return
-          throw new Error(t('common.dingtalk_delivery_failed'))
-        }
+        if (signal.aborted) throw new Error(t('common.dingtalk_delivery_failed'))
         this.log.warn('DingTalk card update failed; falling back to text delivery', { chatId })
       }
     }
@@ -485,22 +478,12 @@ export class DingTalkAdapter extends ChannelAdapter {
   }
 
   override async onTextUpdate(chatId: string, fullText: string, opts?: SendMessageOptions): Promise<void> {
-    if (!this.alive) return
-    let context: ReplyContext
-    if (opts?.replyToMessageId === undefined) {
-      if (!this.allowed(chatId) || !this.hasCardTemplate()) return
-      context = this.proactiveStreams.get(chatId) ?? this.proactiveContext()
-      this.proactiveStreams.set(chatId, context)
-      context.text = fullText
-      await this.startCard(chatId, context, true)
-    } else {
-      const reply = this.replies.get(this.key(chatId, opts.replyToMessageId))
-      if (!reply || reply.finished) return
-      context = reply
-      context.text = fullText
-      await this.sendTypingIndicator(chatId, opts)
-      await context.cardPromise
-    }
+    if (!this.alive || opts?.replyToMessageId === undefined) return
+    const context = this.replies.get(this.key(chatId, opts.replyToMessageId))
+    if (!context || context.finished) return
+    context.text = fullText
+    await this.sendTypingIndicator(chatId, opts)
+    await context.cardPromise
     if (context.finished || !this.alive || context.cardState !== 'delivered') return
     context.flusher ??= new FlushController(async () => {
       if (context.finished || !this.alive) return
@@ -519,28 +502,15 @@ export class DingTalkAdapter extends ChannelAdapter {
     context.flusher?.cancelPendingFlush()
   }
 
-  private async finish(
-    chatId: string,
-    text: string,
-    opts: SendMessageOptions | undefined,
-    error: boolean
-  ): Promise<boolean> {
-    const proactive = opts?.replyToMessageId === undefined
-    const context = proactive
-      ? this.proactiveStreams.get(chatId)
-      : this.replies.get(this.key(chatId, opts.replyToMessageId))
+  private async finish(chatId: string, text: string, opts: SendMessageOptions, error: boolean): Promise<boolean> {
+    const context = this.replies.get(this.key(chatId, opts.replyToMessageId))
     if (!context) return false
-    if (proactive) this.proactiveStreams.delete(chatId)
     const signal = this.lifetime.signal
     this.closeContext(context)
     await context.cardPromise
     await context.flusher?.waitForFlush()
     context.active = false
     if (signal.aborted) return true
-    if (proactive) {
-      await this.sendCardMessage(chatId, context, text, error)
-      return true
-    }
     context.expiresAt = Date.now() + 10 * 60_000
     if (context.cardState === 'uncertain') throw new Error(t('common.dingtalk_delivery_failed'))
     if (context.cardState !== 'delivered') return false
@@ -563,11 +533,20 @@ export class DingTalkAdapter extends ChannelAdapter {
       outcome?.status === 'paused'
         ? `${text}\n\n${t('common.channel_stopped')}`.trim()
         : text || t('common.dingtalk_empty_response')
+    if (opts?.replyToMessageId === undefined) {
+      await this.sendProactive(chatId, content, false)
+      return true
+    }
     if (!(await this.finish(chatId, content, opts, false))) await this.sendMessage(chatId, content, opts)
     return true
   }
 
   override async onStreamError(chatId: string, error: string, opts?: SendMessageOptions): Promise<boolean> {
+    if (opts?.replyToMessageId === undefined) {
+      const message = error || t('common.channel_message_processing_error')
+      await this.sendProactive(chatId, message, true)
+      return true
+    }
     return this.finish(chatId, error, opts, true)
   }
 }
