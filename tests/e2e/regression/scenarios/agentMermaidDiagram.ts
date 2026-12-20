@@ -286,41 +286,65 @@ export async function agentMermaidDiagram(app: RegressionApp, mainWindow: Page, 
   const agentName = app.resourceName('Mermaid Agent')
   let assistantId: string | undefined
 
-  /** The file pane shows either the tree or the open file when narrow, and pins the tree when wide. */
+  /**
+   * A narrow file pane keeps the tree in the DOM under the open file, so isVisible() cannot tell whether a row takes
+   * clicks; the toggle's pressed state is the product's "tree is shown" flag and a narrow header folds tabs into "All tabs".
+   */
   const workbench = async () => {
     const pane = await openAgentFiles(page)
     const tree = pane.getByRole('tree')
     const overlay = pane.getByTestId('artifact-file-preview-overlay')
-    const fileTab = (name: string) => pane.getByTestId('agent-resource-header').getByRole('tab', { name, exact: true })
+    const header = pane.getByTestId('agent-resource-header')
+    const fileTab = (name: string) => header.getByRole('tab', { name, exact: true })
     const treeToggle = pane.getByRole('button', { name: en['agent.preview_pane.toggle_tree'], exact: true })
     const treeShown = async () =>
       (await treeToggle.count()) > 0 && (await treeToggle.getAttribute('aria-pressed')) === 'true'
+    const showTree = async () => {
+      if ((await treeToggle.count()) === 0) {
+        // The toggle exists once the pane is wide or a file is open; a narrow pane without one shows only the tree.
+        await expect(overlay).toHaveCount(0)
+      } else {
+        if (!(await treeShown())) await treeToggle.click()
+        await expect(treeToggle).toHaveAttribute('aria-pressed', 'true')
+      }
+      await expect(tree).toBeVisible()
+    }
+    // Only a narrow pane with the tree revealed covers the file; a wide pane shows both.
+    const showFile = async () => {
+      if (!(await overlay.isVisible())) {
+        await expect(treeToggle).toHaveAttribute('aria-pressed', 'true')
+        await treeToggle.click()
+        await expect(treeToggle).toHaveAttribute('aria-pressed', 'false')
+      }
+      await expect(overlay).toBeVisible()
+    }
+    const activateTab = async (name: string) => {
+      if ((await fileTab(name).count()) === 0) {
+        await header.getByRole('button', { name: en['webview.tabs.all'], exact: true }).click()
+        await page.getByRole('menu').getByRole('menuitem', { name, exact: true }).click()
+      } else {
+        await fileTab(name).click()
+      }
+      await expect(fileTab(name)).toHaveAttribute('aria-selected', 'true')
+    }
     return {
       pane,
       tree,
       overlay,
       fileTab,
-      showTree: async () => {
-        if (!(await treeShown())) await treeToggle.click()
-        await expect(tree).toBeVisible()
-      },
-      hideTree: async () => {
-        if ((await treeShown()) && !(await overlay.isVisible())) await treeToggle.click()
-        await expect(overlay).toBeVisible()
-      },
+      showTree,
+      showFile,
+      activateTab,
       openFile: async (name: string) => {
         if ((await fileTab(name).count()) === 0) {
-          if (!(await tree.isVisible())) {
-            if ((await treeToggle.count()) > 0) await treeToggle.click()
-            await expect(tree).toBeVisible()
-          }
+          // Also reached for a tab folded into the overflow menu: selecting an open file from the tree activates it.
+          await showTree()
           await tree.getByRole('treeitem', { name, exact: true }).click()
-        } else if ((await treeShown()) && !(await overlay.isVisible())) {
-          await treeToggle.click()
+        } else {
+          await fileTab(name).click()
         }
-        await fileTab(name).click()
         await expect(fileTab(name)).toHaveAttribute('aria-selected', 'true')
-        await expect(overlay).toBeVisible()
+        await showFile()
         return overlay
       }
     }
@@ -452,10 +476,8 @@ export async function agentMermaidDiagram(app: RegressionApp, mainWindow: Page, 
         await files.tree.getByRole('treeitem', { name: BIG, exact: true }).click()
         await expect(files.fileTab(BIG)).toHaveAttribute('aria-selected', 'true')
         // While the worker lays the graph out, the open tabs and the file tree keep taking input.
-        await files.fileTab(DIAGRAM).click()
-        await expect(files.fileTab(DIAGRAM)).toHaveAttribute('aria-selected', 'true')
-        await files.fileTab(BIG).click()
-        await expect(files.fileTab(BIG)).toHaveAttribute('aria-selected', 'true')
+        await files.activateTab(DIAGRAM)
+        await files.activateTab(BIG)
         await files.showTree()
         expect(
           (await scrollOffsets(files.tree)).count,
@@ -464,7 +486,7 @@ export async function agentMermaidDiagram(app: RegressionApp, mainWindow: Page, 
         await files.tree.hover()
         await page.mouse.wheel(0, 600)
         await expect.poll(async () => (await scrollOffsets(files.tree)).max).toBeGreaterThan(0)
-        await files.hideTree()
+        await files.showFile()
         const host = files.overlay.locator('.mermaid')
         const refused = async () => (await files.overlay.getByText(RENDER_FAILURE).count()) > 0
         await expect.poll(async () => (await refused()) || (await diagramPresent(host)), { timeout: 30_000 }).toBe(true)
