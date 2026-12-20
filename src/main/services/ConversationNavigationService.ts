@@ -58,7 +58,15 @@ function compareWindowPriority(left: WindowInfo, right: WindowInfo): number {
 export class ConversationNavigationService extends BaseService {
   private readonly pendingQueries = new Map<string, PendingOwnershipQuery>()
   private readonly pendingCommands = new Map<string, PendingNavigationCommand>()
-  private readonly inFlightTargets = new Map<string, { messageId?: string | null; promise: Promise<void> }>()
+  private readonly inFlightTargets = new Map<
+    string,
+    {
+      mode: 'focusOrOpen' | 'focusExisting'
+      messageId?: string | null
+      excludeWindowId?: WindowId | null
+      promise: Promise<unknown>
+    }
+  >()
   private nextRequestId = 0
   private isStopping = false
 
@@ -77,13 +85,42 @@ export class ConversationNavigationService extends BaseService {
 
     const targetKey = conversationTargetKey(target)
     const existing = this.inFlightTargets.get(targetKey)
-    if (existing && !draft && existing.messageId === messageId) return existing.promise
+    if (existing && existing.mode === 'focusOrOpen' && !draft && existing.messageId === messageId) {
+      return existing.promise as Promise<void>
+    }
 
     const navigate = () => this.focusOrOpenDirect(target, title, requestingWindowId, draft, messageId)
     const operation = (existing ? existing.promise.then(navigate, navigate) : navigate()).finally(() => {
       if (this.inFlightTargets.get(targetKey)?.promise === operation) this.inFlightTargets.delete(targetKey)
     })
-    this.inFlightTargets.set(targetKey, { messageId, promise: operation })
+    this.inFlightTargets.set(targetKey, { mode: 'focusOrOpen', messageId, promise: operation })
+    return operation
+  }
+
+  public focusExisting(
+    target: ConversationNavigationTarget,
+    title: string,
+    messageId?: string | null,
+    excludeWindowId: WindowId | null = null
+  ): Promise<boolean> {
+    if (this.isStopping) return Promise.resolve(false)
+
+    const targetKey = conversationTargetKey(target)
+    const existing = this.inFlightTargets.get(targetKey)
+    if (
+      existing &&
+      existing.mode === 'focusExisting' &&
+      existing.messageId === messageId &&
+      existing.excludeWindowId === excludeWindowId
+    ) {
+      return existing.promise as Promise<boolean>
+    }
+
+    const navigate = () => this.focusExistingDirect(target, title, messageId, excludeWindowId)
+    const operation = (existing ? existing.promise.then(navigate, navigate) : navigate()).finally(() => {
+      if (this.inFlightTargets.get(targetKey)?.promise === operation) this.inFlightTargets.delete(targetKey)
+    })
+    this.inFlightTargets.set(targetKey, { mode: 'focusExisting', messageId, excludeWindowId, promise: operation })
     return operation
   }
 
@@ -201,6 +238,45 @@ export class ConversationNavigationService extends BaseService {
       await this.commitFocusOrOpen(destination, query.requestId, target, title, draft, messageId)
       return
     }
+  }
+
+  private async focusExistingDirect(
+    target: ConversationNavigationTarget,
+    title: string,
+    messageId?: string | null,
+    excludeWindowId: WindowId | null = null
+  ): Promise<boolean> {
+    const discoveryDeadline = Date.now() + NAVIGATION_DISCOVERY_TIMEOUT_MS
+    const candidateWindows = () => getFullChromeWindowInfos().filter((window) => window.id !== excludeWindowId)
+
+    while (!this.isStopping) {
+      const windows = candidateWindows()
+      if (windows.length === 0) return false
+
+      const query = await this.queryOwners(windows, target)
+      if (!query || this.isStopping) return false
+
+      const liveWindows = candidateWindows()
+      const windowById = new Map(liveWindows.map((window) => [window.id, window]))
+      const respondingWindowIds = new Set(query.respondingWindowIds)
+
+      if (liveWindows.some((window) => !respondingWindowIds.has(window.id))) {
+        await this.waitBeforeOwnershipRetry(discoveryDeadline, target)
+        continue
+      }
+
+      const owner = query.ownerWindowIds
+        .map((windowId) => windowById.get(windowId))
+        .filter((window): window is WindowInfo => window !== undefined)
+        .sort(compareWindowPriority)[0]
+
+      if (!owner) return false
+
+      await this.commitFocusOrOpen(owner, query.requestId, target, title, undefined, messageId)
+      return true
+    }
+
+    return false
   }
 
   private async commitFocusOrOpen(
