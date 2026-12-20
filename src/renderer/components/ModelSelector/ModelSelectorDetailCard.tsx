@@ -75,7 +75,7 @@ function getAvailableSpaceForSide(
   }
 }
 
-function getDetailCardSide(trigger: HTMLElement): HorizontalHoverCardSide {
+function getDetailCardSide(trigger: HTMLElement): HoverCardSide {
   const triggerRect = trigger.getBoundingClientRect()
   const viewport = getViewportSize()
   const rightSpace = getAvailableSpaceForSide(triggerRect, 'right', viewport)
@@ -89,7 +89,11 @@ function getDetailCardSide(trigger: HTMLElement): HorizontalHoverCardSide {
     return 'left'
   }
 
-  return rightSpace >= leftSpace ? 'right' : 'left'
+  // Neither horizontal side fits the card: stacking it keeps the whole viewport width available,
+  // where a side placement would squeeze the wrapping values into one character per line.
+  const topSpace = triggerRect.top - DETAIL_CARD_SIDE_OFFSET - DETAIL_CARD_COLLISION_PADDING
+  const bottomSpace = viewport.height - triggerRect.bottom - DETAIL_CARD_SIDE_OFFSET - DETAIL_CARD_COLLISION_PADDING
+  return bottomSpace >= topSpace ? 'bottom' : 'top'
 }
 
 function getDetailCardAlign(): HoverCardAlign {
@@ -301,7 +305,7 @@ export function ModelSelectorHoverCard({
   content: ReactNode
 }) {
   const triggerRef = useRef<HTMLElement | null>(null)
-  const [side, setSide] = useState<HorizontalHoverCardSide>('right')
+  const [side, setSide] = useState<HoverCardSide>('right')
   const align = getDetailCardAlign()
   const setTriggerElement = useCallback((element: HTMLAnchorElement | null) => {
     triggerRef.current = element
@@ -326,7 +330,7 @@ export function ModelSelectorHoverCard({
         sideOffset={DETAIL_CARD_SIDE_OFFSET}
         collisionPadding={DETAIL_CARD_COLLISION_PADDING}
         portalContainer={portalContainer ?? undefined}
-        className="w-84 max-w-(--radix-hover-card-content-available-width) p-0">
+        className="w-84 max-w-(--radix-hover-card-content-available-width) min-w-[min(21rem,calc(100vw-1.5rem))] p-0">
         {content}
       </HoverCardContent>
     </HoverCard>

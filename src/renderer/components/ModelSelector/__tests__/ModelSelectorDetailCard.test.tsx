@@ -1,4 +1,4 @@
-import { cleanup, render, screen } from '@testing-library/react'
+import { act, cleanup, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import type { ReactNode, Ref } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -7,7 +7,11 @@ import type * as I18nLabelModule from '@renderer/i18n/label'
 import { MODEL_CAPABILITY, SERVER_TOOL, type Model } from '@shared/data/types/model'
 import type { Provider } from '@shared/data/types/provider'
 
-import { ModelSelectorDetailCard, ModelSelectorDetailCardContent } from '../ModelSelectorDetailCard'
+import {
+  ModelSelectorDetailCard,
+  ModelSelectorDetailCardContent,
+  ModelSelectorHoverCard
+} from '../ModelSelectorDetailCard'
 import type { ModelSelectorModelItem } from '../types'
 
 const { mockHoverCardContentProps, mockHoverCardProps, mockHoverCardOpenChange } = vi.hoisted(() => ({
@@ -311,6 +315,79 @@ describe('ModelSelectorDetailCard', () => {
     expect(tiers).not.toHaveClass('truncate')
     expect(screen.getByText('Groq', { selector: 'dd' })).toHaveClass('truncate')
     expect(screen.getByText('openai/gpt-oss-120b')).toHaveAttribute('title', 'openai/gpt-oss-120b')
+  })
+})
+
+describe('detail card placement at the 200% zoom minimum window (#29046)', () => {
+  const originalInnerWidth = window.innerWidth
+  const originalInnerHeight = window.innerHeight
+
+  function openCard(rect: Partial<DOMRect>, viewport: { width: number; height: number }) {
+    Object.defineProperty(window, 'innerWidth', { configurable: true, value: viewport.width })
+    Object.defineProperty(window, 'innerHeight', { configurable: true, value: viewport.height })
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue({
+      top: 0,
+      bottom: 0,
+      left: 0,
+      right: 0,
+      width: 0,
+      height: 0,
+      x: 0,
+      y: 0,
+      toJSON: () => ({}),
+      ...rect
+    })
+
+    render(
+      <ModelSelectorHoverCard content={<div>detail</div>}>
+        <button type="button">QA Reasoning All Eight</button>
+      </ModelSelectorHoverCard>
+    )
+    act(() => mockHoverCardOpenChange.current?.(true))
+
+    return mockHoverCardContentProps.at(-1)
+  }
+
+  beforeEach(() => {
+    mockHoverCardContentProps.length = 0
+    mockHoverCardOpenChange.current = undefined
+  })
+
+  afterEach(() => {
+    vi.restoreAllMocks()
+    Object.defineProperty(window, 'innerWidth', { configurable: true, value: originalInnerWidth })
+    Object.defineProperty(window, 'innerHeight', { configurable: true, value: originalInnerHeight })
+  })
+
+  // Row inside the 400px selector popup; the trigger rect is what the placement math reads.
+  const rowRect = { left: 44, right: 436, top: 120, bottom: 144 }
+
+  it('stacks the card instead of squeezing it into the leftover horizontal sliver', () => {
+    // 200% zoom on the 960x600 minimum window leaves a 480x300 CSS viewport, so neither side
+    // fits the card and the wrapping values used to collapse into one character per line.
+    const props = openCard(rowRect, { width: 480, height: 300 })
+
+    expect(props?.side).toBe('bottom')
+  })
+
+  it('stacks above the row when the space below is smaller', () => {
+    const props = openCard({ ...rowRect, top: 200, bottom: 224 }, { width: 480, height: 300 })
+
+    expect(props?.side).toBe('top')
+  })
+
+  it('keeps the card on the right when the right side fits', () => {
+    expect(openCard(rowRect, { width: 1280, height: 800 })?.side).toBe('right')
+  })
+
+  it('keeps the card on the left when only the left side fits', () => {
+    expect(openCard({ ...rowRect, left: 900, right: 1240 }, { width: 1280, height: 800 })?.side).toBe('left')
+  })
+
+  it('keeps a viewport-bounded minimum width so the available-width cap cannot collapse the card', () => {
+    const props = openCard(rowRect, { width: 480, height: 300 })
+
+    expect(props?.className).toMatch(/min-w-\[min\(21rem,calc\(100vw-1\.5rem\)\)\]/)
   })
 })
 
