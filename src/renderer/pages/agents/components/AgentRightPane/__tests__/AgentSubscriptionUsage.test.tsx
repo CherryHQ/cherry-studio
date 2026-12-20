@@ -1,7 +1,13 @@
+import { readFile } from 'node:fs/promises'
+import { dirname, resolve } from 'node:path'
+
 import { act, fireEvent, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import Color from 'color'
+import postcss from 'postcss'
 import type { ReactNode } from 'react'
 import { type Cache, SWRConfig } from 'swr'
+import { compile } from 'tailwindcss'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
 import i18n from '@renderer/i18n/resolver'
@@ -384,6 +390,90 @@ it('sorts shorter duration windows before weekly windows and displays group coun
     'Claude/GPT · 5 hours'
   ])
   expect(screen.getByText('2')).toBeVisible()
+})
+
+function quotaColor(value: string, tokens: Map<string, string>): ReturnType<typeof Color> {
+  const token = /^var\((--[\w-]+)\)$/.exec(value)
+  if (token) return quotaColor(tokens.get(token[1]) ?? token[1], tokens)
+  const mix = /^color-mix\(in oklab, (.+) ([\d.]+)%, transparent\)$/.exec(value)
+  if (mix) {
+    const color = quotaColor(mix[1], tokens)
+    return color.alpha((color.alpha() * Number(mix[2])) / 100)
+  }
+  const oklch = /^oklch\(([\d.]+) ([\d.]+) ([\d.]+)(?: \/ ([\d.]+))?\)$/.exec(value)
+  if (!oklch) return Color(value)
+  const [, lightness, chroma, hue] = oklch.map(Number)
+  const a = chroma * Math.cos((hue * Math.PI) / 180)
+  const b = chroma * Math.sin((hue * Math.PI) / 180)
+  const l = (lightness + 0.3963377774 * a + 0.2158037573 * b) ** 3
+  const m = (lightness - 0.1055613458 * a - 0.0638541728 * b) ** 3
+  const s = (lightness - 0.0894841775 * a - 1.291485548 * b) ** 3
+  const channels = [
+    4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s,
+    -1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s,
+    -0.0041960863 * l - 0.7034186147 * m + 1.707614701 * s
+  ].map((channel) => 255 * (channel <= 0.0031308 ? 12.92 * channel : 1.055 * channel ** (1 / 2.4) - 0.055))
+  return Color.rgb(channels).alpha(Number(oklch[4] ?? 1))
+}
+
+it.each(['dark', 'light'])('keeps the low quota balance at 4.5:1 in %s mode with the countdown open', async (mode) => {
+  vi.spyOn(Date, 'now').mockReturnValue(Date.UTC(2026, 10, 27))
+  vi.spyOn(ipcApi, 'request').mockResolvedValue({
+    status: 'available',
+    readAt: 1,
+    windows: [
+      {
+        id: 'codex:primary',
+        groupLabel: 'Codex',
+        label: 'Codex',
+        usedRatio: 0.95,
+        durationMinutes: 300,
+        resetsAt: Date.UTC(2026, 10, 28)
+      }
+    ]
+  })
+  renderUsage(<AgentSubscriptionUsage agentId="low-quota" />)
+  await expandUsage()
+  const balance = await screen.findByText('5%', { exact: true })
+  const chip = balance.closest('[tabindex]')!
+  await userEvent.setup().hover(balance)
+  expect(await screen.findByRole('tooltip')).toHaveTextContent('Resets in')
+
+  // jsdom doesn't render Tailwind hover styles. Check the generated colors on the Overview popover.
+  const compiler = await compile("@import './packages/ui/src/styles/theme.css'; @tailwind utilities;", {
+    base: process.cwd(),
+    async loadStylesheet(id, base) {
+      const path = resolve(base, id)
+      return { path, base: dirname(path), content: await readFile(path, 'utf8') }
+    }
+  })
+  const css = postcss.parse(compiler.build([...chip.classList, ...balance.classList]))
+  const tokens = new Map<string, string>()
+  for (const selector of mode === 'dark' ? [':root', '.dark'] : [':root']) {
+    css.walkRules(selector, (rule) => {
+      rule.walkDecls(/^--/, (decl) => {
+        tokens.set(decl.prop, decl.value)
+      })
+    })
+  }
+  const surface = quotaColor('var(--popover)', tokens)
+  let ink = 'var(--foreground)'
+  css.walkDecls('color', (decl) => {
+    ink = decl.value
+  })
+  const foreground = quotaColor(ink, tokens)
+  expect(foreground.red()).toBeGreaterThan(Math.max(foreground.green(), foreground.blue()))
+  const tints = { rest: 'transparent', hover: '' }
+  css.walkDecls('background-color', (decl) => {
+    const hover = decl.parent?.type === 'rule' && decl.parent.selector.endsWith(':hover')
+    tints[hover ? 'hover' : 'rest'] = decl.value
+  })
+  // The chip must still react to hover, otherwise this proves nothing about the hover state.
+  expect(tints.hover).not.toBe('')
+  for (const [state, value] of Object.entries(tints)) {
+    const tint = quotaColor(value || tints.rest, tokens)
+    expect.soft(foreground.contrast(surface.mix(tint.alpha(1), tint.alpha())), state).toBeGreaterThanOrEqual(4.5)
+  }
 })
 
 it('shows reset countdown on hover, handles elapsed resets, and refreshes countdown on re-hover', async () => {

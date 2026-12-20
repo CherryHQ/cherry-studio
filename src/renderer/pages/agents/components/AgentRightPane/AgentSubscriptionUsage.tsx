@@ -17,15 +17,16 @@ type SubscriptionWindow = Extract<SubscriptionUsage, { status: 'available' }>['w
 const MINUTES_PER_HOUR = 60
 const MINUTES_PER_DAY = 24 * MINUTES_PER_HOUR
 const MINUTES_PER_WEEK = 7 * MINUTES_PER_DAY
+const LOW_QUOTA_THRESHOLD = 0.1
 
 function getRemainingColorClass(remaining: number): string {
-  if (remaining <= 0.1) return 'text-error'
+  if (remaining <= LOW_QUOTA_THRESHOLD) return 'text-error'
   if (remaining <= 0.25) return 'text-warning'
   return 'text-foreground'
 }
 
 function getProgressBarClass(remaining: number): string {
-  if (remaining <= 0.1) return '[&::-webkit-progress-value]:bg-error [&::-moz-progress-bar]:bg-error'
+  if (remaining <= LOW_QUOTA_THRESHOLD) return '[&::-webkit-progress-value]:bg-error [&::-moz-progress-bar]:bg-error'
   if (remaining <= 0.25) return '[&::-webkit-progress-value]:bg-warning [&::-moz-progress-bar]:bg-warning'
   return '[&::-webkit-progress-value]:bg-info [&::-moz-progress-bar]:bg-info'
 }
@@ -267,7 +268,13 @@ export function AgentSubscriptionUsage({
           onFocus={refreshNow}
           className={cn(
             'cursor-default rounded-sm',
-            group ? 'w-16 px-1 py-1 hover:bg-muted' : 'flex w-20.5 flex-row-reverse items-center gap-1.5'
+            group
+              ? cn(
+                  'w-16 px-1 py-1',
+                  // A weaker hover tint keeps the red low-quota text above 4.5:1 in both themes.
+                  remaining <= LOW_QUOTA_THRESHOLD ? 'hover:bg-muted/40' : 'hover:bg-muted'
+                )
+              : 'flex w-20.5 flex-row-reverse items-center gap-1.5'
           )}>
           <div className={cn('flex items-baseline justify-between gap-1 text-[11px] leading-none', group && 'mb-1')}>
             {compactPeriod && <span className="truncate text-muted-foreground">{compactPeriod}</span>}
