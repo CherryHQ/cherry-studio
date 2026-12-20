@@ -10,7 +10,7 @@ import { getRawModelId } from '@shared/utils/model'
 import { SystemProviderIds } from '@shared/utils/systemProviderId'
 
 import { type AppProviderId, appProviderIds } from '../types'
-import { getBaseUrl } from '../utils/provider'
+import { getBaseUrl, getXiuaiEndpointScope } from '../utils/provider'
 import { resolveGatewayRoute } from './gatewayRouting'
 
 export interface ResolvedEndpoint {
@@ -49,22 +49,27 @@ export function resolveWireModelId(model: Model, endpointType: EndpointType | un
  * configures a base URL for it; otherwise the normal order applies and the caller sees the declined
  * preference in the returned `endpointType`. The base-URL condition is not redundant: `getBaseUrl`
  * cascades across `endpointConfigs`, so an unconfigured preference would resolve to another
- * endpoint's host instead of failing.
+ * endpoint's host instead of failing. For XiuAI the preferred and saved endpoints must also
+ * match the current catalog origin.
  */
 export function resolveEffectiveEndpoint(
   provider: Provider,
   model: Model,
   preferredEndpointType?: EndpointType
 ): ResolvedEndpoint {
+  const scope = getXiuaiEndpointScope(provider)
   const gatewayRoute = resolveGatewayRoute(provider, model)
   const preferred =
     preferredEndpointType &&
     model.endpointTypes?.includes(preferredEndpointType) &&
-    provider.endpointConfigs?.[preferredEndpointType]?.baseUrl
+    provider.endpointConfigs?.[preferredEndpointType]?.baseUrl &&
+    (!scope || scope.accepts(preferredEndpointType))
       ? preferredEndpointType
       : undefined
+  const first = model.endpointTypes?.[0]
+  const selected = first && (!scope || scope.accepts(first)) ? first : undefined
   const endpointType =
-    preferred ?? model.endpointTypes?.[0] ?? gatewayRoute?.endpointType ?? provider.defaultChatEndpoint
+    preferred ?? selected ?? scope?.endpoint ?? gatewayRoute?.endpointType ?? provider.defaultChatEndpoint
   const providerOptionsKey =
     gatewayRoute && endpointType === gatewayRoute.endpointType ? gatewayRoute.providerOptionsKey : undefined
   return { endpointType, baseUrl: getBaseUrl(provider, endpointType), providerOptionsKey }

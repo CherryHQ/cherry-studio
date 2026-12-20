@@ -11,14 +11,17 @@ vi.mock('@main/data/services/utils/registryDataPaths', () => ({
   })
 }))
 
+import { extensionRegistry } from '@cherrystudio/ai-core/provider'
 import type * as CustomFetchModule from '@main/ai/utils/customFetch'
 import type * as ProviderRegistryModule from '@main/data/services/ProviderRegistryService'
-import { ENDPOINT_TYPE, type EndpointType, MODALITY, MODEL_CAPABILITY } from '@shared/data/types/model'
+import { ENDPOINT_TYPE, type EndpointType, type Model, MODALITY, MODEL_CAPABILITY } from '@shared/data/types/model'
+import type { Provider } from '@shared/data/types/provider'
 
 import lmStudioModels from '../../__tests__/fixtures/lmstudio-models.json'
 import { makeModel } from '../../__tests__/fixtures/model'
 import { makeProvider } from '../../__tests__/fixtures/provider'
-import { resolveEffectiveEndpoint } from '../endpoint'
+import { providerToAiSdkConfig } from '../config'
+import { type ResolvedEndpoint, resolveEffectiveEndpoint } from '../endpoint'
 import { DEFAULT_VERTEX_MODEL_PUBLISHERS } from '../listModels/vertex'
 import { AIHubMixModelsResponseSchema, OpenAIModelsResponseSchema } from '../listModelsSchemas'
 
@@ -1547,6 +1550,457 @@ describe('listModels — newApiFetcher endpoint types', () => {
     const { models } = await listModels(provider)
 
     expect(models[0].endpointTypes).toEqual([ENDPOINT_TYPE.ANTHROPIC_MESSAGES])
+  })
+})
+
+describe('listModels — XiuAI protocol routing', () => {
+  const chat = ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS
+  const messages = ENDPOINT_TYPE.ANTHROPIC_MESSAGES
+  const responses = ENDPOINT_TYPE.OPENAI_RESPONSES
+  const gemini = ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT
+  const api = 'https://api.example.org'
+  const relay = 'https://relay.example.org'
+
+  async function expectRequest(provider: Provider, model: Model, resolved: ResolvedEndpoint, target: string) {
+    const config = await providerToAiSdkConfig(provider, model, { resolvedEndpoint: resolved, routeOnly: true })
+    const fetch = vi.fn<typeof globalThis.fetch>().mockRejectedValue(new Error('request captured'))
+    const sdk = await extensionRegistry.createProvider(config.providerId, {
+      ...config.providerSettings,
+      apiKey: 'fixture',
+      fetch
+    })
+    await expect(
+      sdk.languageModel('fixture').doGenerate({
+        prompt: [{ role: 'user', content: [{ type: 'text', text: 'fixture' }] }]
+      })
+    ).rejects.toThrow()
+    expect(fetch).toHaveBeenCalledTimes(1)
+    expect(String(fetch.mock.calls[0][0])).toBe(target)
+  }
+
+  it.each([
+    [chat, 'openai', 'openai-compatible', '/chat/completions'],
+    [responses, 'openai-response', 'openai', '/responses']
+  ] as const)(
+    'uses the selected XiuAI %s version under a Gemini default',
+    async (type, alias, adapterFamily, suffix) => {
+      aiSdkGetFromApiMock.mockResolvedValue({ value: { data: [{ id: 'fixture', supported_endpoint_types: [alias] }] } })
+      for (const [path, expected] of [
+        ['', '/v1'],
+        ['/proxy', '/proxy/v1'],
+        ['/v2', '/v2'],
+        ['/custom#', '/custom']
+      ]) {
+        const provider = makeProvider({
+          id: 'synthetic',
+          presetProviderId: 'xiuai',
+          defaultChatEndpoint: gemini,
+          endpointConfigs: {
+            [gemini]: { baseUrl: api, adapterFamily: 'google' },
+            [type]: { baseUrl: api + path, adapterFamily }
+          }
+        })
+        const model = makeModel((await listModels(provider)).models[0])
+        expect(model.endpointTypes).toEqual([type])
+        const resolved = resolveEffectiveEndpoint(provider, model, type)
+        expect(resolved.endpointType).toBe(type)
+        await expectRequest(provider, model, resolved, api + expected + suffix)
+      }
+    }
+  )
+
+  it.each([
+    [messages, api, '/v1/messages'],
+    [responses, api + '/v1', '/v1/responses'],
+    [gemini, api, '/v1beta/models/fixture:generateContent'],
+    [chat, relay + '/v1', '/v1/chat/completions']
+  ] as const)('routes a saved XiuAI model to %s after changing the default origin', async (next, baseUrl, path) => {
+    const moveChat = next === chat
+    const provider = makeProvider({
+      id: 'synthetic',
+      presetProviderId: 'xiuai',
+      defaultChatEndpoint: chat,
+      endpointConfigs: {
+        [chat]: { baseUrl: (moveChat ? api : relay) + '/v1', adapterFamily: 'openai-compatible' },
+        [messages]: { baseUrl: api, adapterFamily: 'anthropic' },
+        ...(!moveChat && {
+          [responses]: { baseUrl: api + '/v1', adapterFamily: 'openai' },
+          [gemini]: { baseUrl: api, adapterFamily: 'google' }
+        })
+      }
+    })
+    const declared = moveChat ? ['anthropic', 'openai'] : ['openai', 'openai-response', 'anthropic', 'gemini']
+    aiSdkGetFromApiMock.mockResolvedValue({ value: { data: [{ id: 'fixture', supported_endpoint_types: declared }] } })
+    const saved = makeModel((await listModels(provider)).models[0])
+    const changed = {
+      ...provider,
+      defaultChatEndpoint: next,
+      endpointConfigs: {
+        ...provider.endpointConfigs,
+        [chat]: { baseUrl: relay + '/v1', adapterFamily: 'openai-compatible' }
+      }
+    }
+    const resolved = resolveEffectiveEndpoint(changed, saved, moveChat ? undefined : next)
+    expect(resolved).toMatchObject({ endpointType: next, baseUrl })
+    expect(resolveEffectiveEndpoint(changed, saved)).toEqual(resolved)
+    expect(saved.endpointTypes).toEqual(moveChat ? [messages, chat] : [chat])
+    const fresh = makeModel((await listModels(changed)).models[0])
+    expect(fresh.id).toBe(saved.id)
+    expect(resolveEffectiveEndpoint(changed, fresh)).toEqual(resolved)
+
+    await expectRequest(changed, saved, resolved, (moveChat ? relay : api) + path)
+  })
+
+  it.each([
+    ['xiuai', 'https://API.example.org:443/custom#', messages],
+    ['xiuai', 'https://api.example.org:8443', chat],
+    ['xiuai', 'http://api.example.org', chat],
+    ['xiuai', 'file:///example', chat],
+    ['xiuai', 'blob:https://api.example.org/id', chat],
+    ['xiuai', '', chat],
+    ['xiuai', 'invalid', chat],
+    ['other', relay, messages]
+  ] as const)('resolves a manual %s selection at %s', (id, baseUrl, expected) => {
+    const provider = makeProvider({
+      id,
+      defaultChatEndpoint: chat,
+      endpointConfigs: { [chat]: { baseUrl: api }, [messages]: { baseUrl } }
+    })
+    const model = makeModel({ endpointTypes: [messages, chat] })
+    expect(resolveEffectiveEndpoint(provider, model)).toMatchObject({
+      endpointType: expected,
+      baseUrl: expected === messages ? baseUrl : api
+    })
+    expect(resolveEffectiveEndpoint(provider, model, chat)).toMatchObject({ endpointType: chat, baseUrl: api })
+    expect(resolveEffectiveEndpoint(provider, makeModel({ endpointTypes: [chat, messages] }), messages)).toMatchObject({
+      endpointType: expected,
+      baseUrl: expected === messages ? baseUrl : api
+    })
+  })
+
+  it('keeps a same-origin XiuAI first choice when the explicit alternative moved', () => {
+    const provider = makeProvider({
+      id: 'xiuai',
+      defaultChatEndpoint: chat,
+      endpointConfigs: {
+        [chat]: { baseUrl: api + '/v1' },
+        [messages]: { baseUrl: api },
+        [gemini]: { baseUrl: relay }
+      }
+    })
+    const model = makeModel({ endpointTypes: [messages, gemini] })
+    expect(resolveEffectiveEndpoint(provider, model, gemini)).toMatchObject({ endpointType: messages, baseUrl: api })
+  })
+
+  it('uses the configured XiuAI fallback without advertising an unknown or missing adapter', async () => {
+    const provider = makeProvider({
+      id: 'xiuai',
+      defaultChatEndpoint: gemini,
+      endpointConfigs: { [messages]: { baseUrl: api }, [responses]: { baseUrl: relay } }
+    })
+    aiSdkGetFromApiMock.mockResolvedValue({
+      value: { data: [{ id: 'fixture', supported_endpoint_types: ['unknown', 'gemini', 'openai-response'] }] }
+    })
+    const { models } = await listModels(provider)
+    expect(models[0].endpointTypes).toBeUndefined()
+    const model = makeModel({ endpointTypes: [responses] })
+    expect(resolveEffectiveEndpoint(provider, model, responses)).toMatchObject({ endpointType: messages, baseUrl: api })
+  })
+
+  it.each(['', 'file:///models', 'invalid'])(
+    'rejects an unusable XiuAI default URL %s before fetching',
+    async (baseUrl) => {
+      const provider = makeProvider({
+        id: 'xiuai',
+        defaultChatEndpoint: chat,
+        endpointConfigs: { [chat]: { baseUrl } }
+      })
+      expect((await listModels(provider)).models).toEqual([])
+      expect(aiSdkGetFromApiMock).not.toHaveBeenCalled()
+      expect(() => resolveEffectiveEndpoint(provider, makeModel({ endpointTypes: [chat] }))).toThrow('XiuAI requires')
+    }
+  )
+
+  it('lists all four configured XiuAI protocols from the model catalog', async () => {
+    const provider = makeProvider({
+      id: 'xiuai-custom',
+      presetProviderId: 'xiuai',
+      endpointConfigs: {
+        [ENDPOINT_TYPE.ANTHROPIC_MESSAGES]: { baseUrl: 'https://router-api.xiu.ai' },
+        [ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT]: { baseUrl: 'https://router-api.xiu.ai' },
+        [ENDPOINT_TYPE.OPENAI_RESPONSES]: { baseUrl: 'https://router-api.xiu.ai/v1' },
+        [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: { baseUrl: 'https://router-api.xiu.ai/v1' }
+      }
+    })
+    aiSdkGetFromApiMock.mockResolvedValue({
+      value: {
+        data: [
+          {
+            id: 'claude-sonnet-4-6',
+            object: 'model',
+            created: 1626777600,
+            owned_by: 'anthropic',
+            supported_endpoint_types: ['openai', 'openai-response', 'anthropic', 'gemini']
+          }
+        ]
+      }
+    })
+
+    const { models } = await listModels(provider)
+
+    expect(models).toHaveLength(1)
+    expect(models[0]).toMatchObject({
+      apiModelId: 'claude-sonnet-4-6',
+      ownedBy: 'anthropic',
+      endpointTypes: [
+        ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+        ENDPOINT_TYPE.OPENAI_RESPONSES,
+        ENDPOINT_TYPE.ANTHROPIC_MESSAGES,
+        ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT
+      ]
+    })
+  })
+
+  it('keeps xiuai on /v1/models when Gemini is selected as defaultChatEndpoint', async () => {
+    const provider = makeProvider({
+      id: 'xiuai',
+      presetProviderId: 'xiuai',
+      defaultChatEndpoint: ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT,
+      endpointConfigs: {
+        [ENDPOINT_TYPE.ANTHROPIC_MESSAGES]: { baseUrl: 'https://router-api.xiu.ai' },
+        [ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT]: { baseUrl: 'https://router-api.xiu.ai' },
+        [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: {
+          baseUrl: 'https://router-api.xiu.ai/v1',
+          modelsApiUrls: { default: 'https://router-api.xiu.ai/v1/models' }
+        },
+        [ENDPOINT_TYPE.OPENAI_RESPONSES]: { baseUrl: 'https://router-api.xiu.ai/v1' }
+      }
+    })
+    aiSdkGetFromApiMock.mockResolvedValue({
+      value: {
+        data: [
+          {
+            id: 'gemini-2.5-pro',
+            owned_by: 'google',
+            supported_endpoint_types: ['gemini', 'openai']
+          },
+          {
+            id: 'claude-sonnet-4-6',
+            owned_by: 'anthropic',
+            supported_endpoint_types: ['anthropic', 'openai']
+          }
+        ]
+      }
+    })
+
+    const { models } = await listModels(provider)
+
+    expect(aiSdkGetFromApiMock).toHaveBeenCalledTimes(1)
+    const call = aiSdkGetFromApiMock.mock.calls[0][0] as { url: string }
+    expect(call.url).toBe('https://router-api.xiu.ai/v1/models')
+    expect(models).toEqual([
+      expect.objectContaining({
+        apiModelId: 'gemini-2.5-pro',
+        endpointTypes: [ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT, ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]
+      }),
+      expect.objectContaining({
+        apiModelId: 'claude-sonnet-4-6',
+        endpointTypes: [ENDPOINT_TYPE.ANTHROPIC_MESSAGES, ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]
+      })
+    ])
+  })
+
+  it('keeps a mixed-host xiuai clone on its relay origin instead of routing to inherited xiu.ai endpoints', async () => {
+    const provider = makeProvider({
+      id: 'xiuai-relay-clone',
+      presetProviderId: 'xiuai',
+      defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+      endpointConfigs: {
+        [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: {
+          baseUrl: 'https://relay.example.com/v1',
+          modelsApiUrls: { default: 'https://router-api.xiu.ai/v1/models' }
+        },
+        [ENDPOINT_TYPE.ANTHROPIC_MESSAGES]: { baseUrl: 'https://router-api.xiu.ai' },
+        [ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT]: { baseUrl: 'https://router-api.xiu.ai' },
+        [ENDPOINT_TYPE.OPENAI_RESPONSES]: { baseUrl: 'https://router-api.xiu.ai/v1' }
+      }
+    })
+    aiSdkGetFromApiMock.mockResolvedValue({
+      value: {
+        data: [
+          {
+            id: 'claude-relay-mixed',
+            owned_by: 'anthropic',
+            supported_endpoint_types: ['anthropic', 'openai']
+          },
+          {
+            id: 'claude-relay-anthropic-only',
+            owned_by: 'anthropic',
+            supported_endpoint_types: ['anthropic']
+          }
+        ]
+      }
+    })
+
+    const { models } = await listModels(provider)
+
+    expect(aiSdkGetFromApiMock).toHaveBeenCalledTimes(1)
+    const call = aiSdkGetFromApiMock.mock.calls[0][0] as { url: string }
+    expect(call.url).toBe('https://relay.example.com/v1/models')
+
+    const mixedModel = models.find((m) => m.apiModelId === 'claude-relay-mixed')
+    const anthropicOnlyModel = models.find((m) => m.apiModelId === 'claude-relay-anthropic-only')
+
+    expect(mixedModel?.endpointTypes).toEqual([ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS])
+    expect(anthropicOnlyModel?.endpointTypes).toBeUndefined()
+
+    expect(
+      resolveEffectiveEndpoint(
+        provider,
+        makeModel({ apiModelId: 'claude-relay-mixed', endpointTypes: mixedModel?.endpointTypes })
+      )
+    ).toEqual({
+      endpointType: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+      baseUrl: 'https://relay.example.com/v1',
+      providerOptionsKey: undefined
+    })
+
+    expect(
+      resolveEffectiveEndpoint(
+        provider,
+        makeModel({ apiModelId: 'claude-relay-anthropic-only', endpointTypes: anthropicOnlyModel?.endpointTypes })
+      )
+    ).toEqual({
+      endpointType: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+      baseUrl: 'https://relay.example.com/v1',
+      providerOptionsKey: undefined
+    })
+  })
+
+  it('retains endpoints explicitly configured on the same relay origin for a xiuai clone', async () => {
+    const provider = makeProvider({
+      id: 'xiuai-relay-multi',
+      presetProviderId: 'xiuai',
+      defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+      endpointConfigs: {
+        [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: { baseUrl: 'https://relay.example.com/v1' },
+        [ENDPOINT_TYPE.ANTHROPIC_MESSAGES]: { baseUrl: 'https://relay.example.com' },
+        [ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT]: { baseUrl: 'https://router-api.xiu.ai' }
+      }
+    })
+    aiSdkGetFromApiMock.mockResolvedValue({
+      value: {
+        data: [
+          {
+            id: 'claude-sonnet-4-6',
+            owned_by: 'anthropic',
+            supported_endpoint_types: ['anthropic', 'openai', 'gemini']
+          }
+        ]
+      }
+    })
+
+    const { models } = await listModels(provider)
+
+    expect(models[0]?.endpointTypes).toEqual([ENDPOINT_TYPE.ANTHROPIC_MESSAGES, ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS])
+    expect(
+      resolveEffectiveEndpoint(
+        provider,
+        makeModel({ apiModelId: 'claude-sonnet-4-6', endpointTypes: models[0]?.endpointTypes })
+      )
+    ).toEqual({
+      endpointType: ENDPOINT_TYPE.ANTHROPIC_MESSAGES,
+      baseUrl: 'https://relay.example.com',
+      providerOptionsKey: undefined
+    })
+  })
+
+  it.each([
+    [ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT, 'gemini'],
+    [ENDPOINT_TYPE.ANTHROPIC_MESSAGES, 'anthropic'],
+    [ENDPOINT_TYPE.OPENAI_RESPONSES, 'openai-response']
+  ] as const)('respects a selected XiuAI %s on a clone with a separate Chat origin', async (selected, alias) => {
+    const selectedUrl =
+      selected === ENDPOINT_TYPE.OPENAI_RESPONSES ? 'https://router-api.xiu.ai/v1' : 'https://router-api.xiu.ai'
+    const provider = makeProvider({
+      id: 'xiuai-clone',
+      presetProviderId: 'xiuai',
+      defaultChatEndpoint: selected,
+      endpointConfigs: {
+        [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: { baseUrl: 'https://relay.example.com/v1' },
+        [selected]: { baseUrl: selectedUrl }
+      }
+    })
+    aiSdkGetFromApiMock.mockResolvedValue({
+      value: {
+        data: [
+          { id: 'multi', supported_endpoint_types: ['openai', alias] },
+          { id: 'multi', supported_endpoint_types: ['openai'] },
+          { id: 'missing' },
+          { id: 'empty', supported_endpoint_types: [] }
+        ]
+      }
+    })
+
+    const { models } = await listModels(provider)
+    expect(aiSdkGetFromApiMock).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ url: 'https://router-api.xiu.ai/v1/models' })
+    )
+    expect(models.map((m) => m.apiModelId)).toEqual(['multi', 'missing', 'empty'])
+    expect(models.map((m) => m.endpointTypes)).toEqual([[selected], undefined, undefined])
+    for (const model of models) {
+      expect(resolveEffectiveEndpoint(provider, makeModel(model), ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS)).toMatchObject(
+        {
+          endpointType: selected,
+          baseUrl: selectedUrl
+        }
+      )
+    }
+  })
+
+  it('does not promote an unconfigured XiuAI protocol through a fallback URL', async () => {
+    const provider = makeProvider({
+      id: 'xiuai-chat-only',
+      presetProviderId: 'xiuai',
+      defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+      endpointConfigs: { [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: { baseUrl: 'https://relay.example.com/v1' } }
+    })
+    aiSdkGetFromApiMock.mockResolvedValue({
+      value: { data: [{ id: 'chat', supported_endpoint_types: ['anthropic', 'openai'] }] }
+    })
+
+    const { models } = await listModels(provider)
+    expect(models[0].endpointTypes).toEqual([ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS])
+    expect(resolveEffectiveEndpoint(provider, makeModel(models[0]), ENDPOINT_TYPE.ANTHROPIC_MESSAGES)).toMatchObject({
+      endpointType: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+      baseUrl: 'https://relay.example.com/v1'
+    })
+  })
+
+  it('prefers a selected XiuAI Responses endpoint when advertised and permits an explicit same-origin override', async () => {
+    const provider = makeProvider({
+      id: 'xiuai',
+      defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_RESPONSES,
+      endpointConfigs: {
+        [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: { baseUrl: 'https://router-api.xiu.ai/v1' },
+        [ENDPOINT_TYPE.OPENAI_RESPONSES]: { baseUrl: 'https://router-api.xiu.ai/v1' }
+      }
+    })
+    aiSdkGetFromApiMock.mockResolvedValue({
+      value: {
+        data: [
+          { id: 'both', supported_endpoint_types: ['openai', 'openai-response'] },
+          { id: 'partial', supported_endpoint_types: ['openai'] }
+        ]
+      }
+    })
+
+    const { models } = await listModels(provider)
+    expect(resolveEffectiveEndpoint(provider, makeModel(models[0])).endpointType).toBe(ENDPOINT_TYPE.OPENAI_RESPONSES)
+    expect(
+      resolveEffectiveEndpoint(provider, makeModel(models[0]), ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS).endpointType
+    ).toBe(ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS)
+    expect(models[1].endpointTypes).toEqual([ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS])
   })
 })
 
