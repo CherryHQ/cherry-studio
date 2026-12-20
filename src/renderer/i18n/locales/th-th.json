@@ -3619,6 +3619,8 @@
   "message.tools.sections.prompt": "พรอมต์",
   "message.tools.sections.response": "การตอบกลับ",
   "message.tools.sections.signal": "สัญญาณ",
+  "message.tools.sections.stderr": "เอาต์พุตข้อผิดพลาดมาตรฐาน",
+  "message.tools.sections.stdout": "เอาต์พุตมาตรฐาน",
   "message.tools.sessionCreate.created": "เริ่มเซสชันใหม่",
   "message.tools.sessionCreate.creating": "กำลังเริ่มเซสชันใหม่",
   "message.tools.sessionCreate.firstMessage": "ข้อความแรก",

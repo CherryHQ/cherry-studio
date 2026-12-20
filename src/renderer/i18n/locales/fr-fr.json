@@ -3619,6 +3619,8 @@
   "message.tools.sections.prompt": "Invite",
   "message.tools.sections.response": "Réponse",
   "message.tools.sections.signal": "Signal",
+  "message.tools.sections.stderr": "Sortie d’erreur standard",
+  "message.tools.sections.stdout": "Sortie standard",
   "message.tools.sessionCreate.created": "Nouvelle session démarrée",
   "message.tools.sessionCreate.creating": "Démarrage d’une nouvelle session",
   "message.tools.sessionCreate.firstMessage": "Premier message",

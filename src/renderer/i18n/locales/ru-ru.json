@@ -3667,6 +3667,8 @@
   "message.tools.sections.prompt": "Запрос",
   "message.tools.sections.response": "Ответ",
   "message.tools.sections.signal": "Сигнал",
+  "message.tools.sections.stderr": "Стандартный поток ошибок",
+  "message.tools.sections.stdout": "Стандартный вывод",
   "message.tools.sessionCreate.created": "Запущена новая сессия",
   "message.tools.sessionCreate.creating": "Запуск новой сессии",
   "message.tools.sessionCreate.firstMessage": "Первое сообщение",
