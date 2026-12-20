@@ -208,7 +208,10 @@ function completeApprovalWait(
  * Extract preview text from message data
  */
 function truncatePreview(text: string): string {
-  return text.length > PREVIEW_LENGTH ? text.substring(0, PREVIEW_LENGTH) + '...' : text
+  if (text.length <= PREVIEW_LENGTH) return text
+  // substring() counts UTF-16 code units, so back off one unit when the cut would split a surrogate pair.
+  const isHighSurrogate = (text.charCodeAt(PREVIEW_LENGTH - 1) & 0xfc00) === 0xd800
+  return text.substring(0, isHighSurrogate ? PREVIEW_LENGTH - 1 : PREVIEW_LENGTH) + '...'
 }
 
 type TreeMessage = Pick<

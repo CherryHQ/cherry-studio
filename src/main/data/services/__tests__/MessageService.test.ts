@@ -4627,6 +4627,31 @@ describe('MessageService', () => {
     )
   })
 
+  // The 50th UTF-16 code unit lands inside a surrogate pair; a preview cut there keeps an
+  // isolated high surrogate that the branch card renders as a replacement symbol.
+  it.each([
+    {
+      text: 'a'.repeat(48) + '\u0000' + '😀',
+      expected: 'a'.repeat(48) + '\u0000' + '...'
+    },
+    {
+      text: '\u0000' + '😀'.repeat(26),
+      expected: '\u0000' + '😀'.repeat(24) + '...'
+    },
+    {
+      text: 'a'.repeat(49) + '\u0000' + '😀😀',
+      expected: 'a'.repeat(49) + '\u0000' + '...'
+    }
+  ])('truncates the tree preview at a complete character boundary for %j', async ({ text, expected }) => {
+    const topicId = 'tree-nul-surrogate'
+    await seedTopicWithRoot(topicId)
+    messageService.create(topicId, { role: 'user', data: mainText(text) })
+
+    const preview = messageService.getTree(topicId).nodes[0].preview
+    expect(preview).toBe(expected)
+    expect(preview.isWellFormed()).toBe(true)
+  })
+
   it.each<CherryMessagePart>([
     { type: 'text', text: 'first\u0000visible' },
     { type: 'data-code', data: { content: 'first\u0000visible', language: 'ts' } },
