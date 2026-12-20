@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { openRouterReasoningFromMetadata } from '../listModels/openRouterReasoning'
+import { openRouterReasoningFromMetadata, parseOpenRouterReasoningMetadata } from '../listModels/openRouterReasoning'
 
 const GATEWAY_EFFORTS = ['max', 'xhigh', 'high', 'medium', 'low', 'minimal', 'none'] as const
 
@@ -63,6 +63,17 @@ describe('openRouterReasoningFromMetadata', () => {
 
     expect(fromBlock?.controls).toEqual([{ kind: 'toggle', default: false }])
     expect(fromParamsRecord?.controls).toEqual([{ kind: 'toggle' }])
+  })
+
+  it('preserves reasoning capability for mandatory always-on reasoners without user controls', () => {
+    expect(
+      parseOpenRouterReasoningMetadata({
+        reasoning: { mandatory: true },
+        supported_parameters: ['reasoning']
+      })
+    ).toEqual({
+      isReasoning: true
+    })
   })
 
   it('ignores non-object reasoning shapes instead of throwing', () => {

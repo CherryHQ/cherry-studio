@@ -74,8 +74,13 @@ function declaredEfforts(
   return supportedParameters.has('reasoning_effort') ? [...REASONING_EFFORT_PARAMETER_TIERS] : []
 }
 
-export function openRouterReasoningFromMetadata(raw: unknown): RuntimeReasoning | undefined {
-  if (!raw || typeof raw !== 'object') return undefined
+export interface OpenRouterReasoningMetadata {
+  isReasoning: boolean
+  reasoning?: RuntimeReasoning
+}
+
+export function parseOpenRouterReasoningMetadata(raw: unknown): OpenRouterReasoningMetadata {
+  if (!raw || typeof raw !== 'object') return { isReasoning: false }
   const record = raw as Record<string, unknown>
   const parsedBlock = record.reasoning ? OpenRouterReasoningBlockSchema.safeParse(record.reasoning) : undefined
   const descriptor = parsedBlock?.success ? parsedBlock.data : undefined
@@ -112,6 +117,13 @@ export function openRouterReasoningFromMetadata(raw: unknown): RuntimeReasoning 
     })
   }
 
-  if (controls.length === 0) return undefined
-  return projectRuntimeReasoning({ controls, ...deriveLegacyReasoningFields(controls) }, OPENAI_CHAT_WIRE)
+  if (controls.length === 0) return { isReasoning: mandatory }
+  return {
+    isReasoning: true,
+    reasoning: projectRuntimeReasoning({ controls, ...deriveLegacyReasoningFields(controls) }, OPENAI_CHAT_WIRE)
+  }
+}
+
+export function openRouterReasoningFromMetadata(raw: unknown): RuntimeReasoning | undefined {
+  return parseOpenRouterReasoningMetadata(raw).reasoning
 }

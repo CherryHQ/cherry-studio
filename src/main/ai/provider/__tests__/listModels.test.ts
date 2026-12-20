@@ -1075,6 +1075,11 @@ describe('listModels — openRouterFetcher image models', () => {
                 supported_efforts: ['max', 'xhigh', 'high', 'medium', 'low', 'minimal'],
                 default_effort: 'max'
               }
+            },
+            {
+              id: 'liquid/lfm-3-1.7b',
+              supported_parameters: ['reasoning'],
+              reasoning: { mandatory: true }
             }
           ]
         }
@@ -1083,6 +1088,7 @@ describe('listModels — openRouterFetcher image models', () => {
 
     const { models } = await listModels(provider)
     const model = models.find((candidate) => candidate.apiModelId === 'stealth/crouton-alpha')
+    const fixedReasoner = models.find((candidate) => candidate.apiModelId === 'liquid/lfm-3-1.7b')
 
     expect(model?.capabilities).toContain(MODEL_CAPABILITY.REASONING)
     expect(model?.reasoning).toMatchObject({
@@ -1090,6 +1096,8 @@ describe('listModels — openRouterFetcher image models', () => {
       selectableEfforts: ['max', 'xhigh', 'high', 'medium', 'low', 'minimal'],
       defaultEffort: 'max'
     })
+    expect(fixedReasoner?.capabilities).toContain(MODEL_CAPABILITY.REASONING)
+    expect(fixedReasoner?.reasoning).toBeUndefined()
   })
 
   it('parses reasoning metadata on cloned OpenRouter preset instances without dropping non-OpenRouter gateways with boolean reasoning', async () => {
