@@ -222,13 +222,40 @@ function readFileTokenPayload(payload: unknown): ComposerMessageTokenPayload | u
   return typeof payload === 'object' && payload !== null ? payload : undefined
 }
 
-function getAttachmentExtension(name: string, urlPath: string, mediaType: string | undefined) {
-  for (const source of [name, urlPath]) {
-    const extension = getFileExtension(source)
-    if (extension && extension !== '.') return extension
+function normalizeExtension(raw: string | undefined) {
+  const extension = raw?.trim().toLowerCase()
+  if (!extension || extension === '.') return ''
+  return extension.startsWith('.') ? extension : `.${extension}`
+}
+
+// mime can prefer aliases outside the composer's supported extensions (e.g. qt and mpga).
+const MEDIA_EXTENSIONS = new Map([
+  ['video/quicktime', '.mov'],
+  ['audio/mpeg', '.mp3'],
+  ['audio/mp3', '.mp3'],
+  ['audio/ogg', '.ogg'],
+  ['audio/flac', '.flac'],
+  ['audio/x-flac', '.flac'],
+  ['audio/aac', '.aac'],
+  ['audio/wav', '.wav'],
+  ['audio/wave', '.wav'],
+  ['audio/x-wav', '.wav']
+])
+
+function getExtensionFromMediaType(mimeType: string) {
+  if (!mimeType || mimeType === 'application/octet-stream') return ''
+  return MEDIA_EXTENSIONS.get(mimeType) ?? normalizeExtension(mime.getExtension(mimeType) ?? undefined)
+}
+
+function getMediaFileType(mimeType: string, mediaExt: string) {
+  if (mimeType.startsWith('image/')) return FILE_TYPE.IMAGE
+  if (mimeType.startsWith('audio/')) return FILE_TYPE.AUDIO
+  if (mimeType.startsWith('video/')) {
+    // mime also reports TypeScript sources as video/mp2t.
+    const type = getFileTypeByExt(mediaExt)
+    return type === FILE_TYPE.OTHER ? FILE_TYPE.VIDEO : type
   }
-  const extension = mediaType && mime.getExtension(mediaType)
-  return extension ? `.${extension}` : ''
+  return undefined
 }
 
 function createEditableAttachment(
@@ -247,8 +274,24 @@ function createEditableAttachment(
     part.filename ||
     urlPath.split(/[\\/]/).pop() ||
     `attachment-${index + 1}`
-  const ext = tokenPayload?.ext || getAttachmentExtension(name, urlPath, part.mediaType)
-  const type = part.mediaType?.startsWith('image/') ? FILE_TYPE.IMAGE : (tokenPayload?.type ?? getFileTypeByExt(ext))
+  const mimeType = part.mediaType?.split(';', 1)[0]?.trim().toLowerCase() ?? ''
+  const mediaExt = getExtensionFromMediaType(mimeType)
+  const candidates = [
+    normalizeExtension(getFileExtension(urlPath)),
+    mediaExt,
+    normalizeExtension(tokenPayload?.ext),
+    normalizeExtension(getFileExtension(name))
+  ]
+  const ext =
+    candidates.find((candidate) => getFileTypeByExt(candidate) !== FILE_TYPE.OTHER) ?? candidates.find(Boolean) ?? ''
+  const extType = getFileTypeByExt(ext)
+  const mediaFileType = getMediaFileType(mimeType, mediaExt)
+  const type =
+    mediaFileType === FILE_TYPE.IMAGE
+      ? FILE_TYPE.IMAGE
+      : extType !== FILE_TYPE.OTHER
+        ? extType
+        : (mediaFileType ?? tokenPayload?.type ?? FILE_TYPE.OTHER)
 
   return {
     fileTokenSourceId,
