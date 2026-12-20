@@ -106,7 +106,7 @@ function ChatComposerSlot({
       />
     )
 
-  return <ConversationComposerSlot composerContext={composerContext} fallback={fallback} />
+  return <ConversationComposerSlot topicId={topic.id} composerContext={composerContext} fallback={fallback} />
 }
 
 export default memo(ChatComposerSlot)

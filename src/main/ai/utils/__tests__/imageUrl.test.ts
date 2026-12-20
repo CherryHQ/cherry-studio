@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 
 import {
   imageUrlScheme,
+  isUsableDeclaredBase64Image,
   isUsableToolResultImageData,
   normalizeImageUrlForOpenAIWire,
   sniffBase64ImageMime
@@ -12,6 +13,10 @@ const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwA
 const JPEG = '/9j/4AAQSkZJRgABAQAAAABkYkNONE9zAAo='
 const GIF = 'R0lGODlhAQABAIAAAP///////yH5BAEKAAEALAAAAAABAAEAAAICTAEAOw=='
 const WEBP = 'UklGRiQAAABXRUJQVlA4IAEAAAA='
+const AVIF = 'AAAAGGZ0eXBhdmlm'
+const HEIC = 'AAAAGGZ0eXBoZWlj'
+const ICO = 'AAABAAEA'
+const HELLO = 'aGVsbG8='
 
 describe('imageUrlScheme', () => {
   it.each([
@@ -36,7 +41,10 @@ describe('sniffBase64ImageMime', () => {
     [PNG, 'image/png'],
     [JPEG, 'image/jpeg'],
     [GIF, 'image/gif'],
-    [WEBP, 'image/webp']
+    [WEBP, 'image/webp'],
+    [AVIF, 'image/avif'],
+    [HEIC, 'image/heic'],
+    [ICO, 'image/x-icon']
   ])('sniffs image magic bytes', (data, mime) => {
     expect(sniffBase64ImageMime(data)).toBe(mime)
   })
@@ -47,6 +55,27 @@ describe('sniffBase64ImageMime', () => {
       expect(sniffBase64ImageMime(value)).toBeUndefined()
     }
   )
+})
+
+describe('isUsableDeclaredBase64Image', () => {
+  it.each([
+    [PNG, 'image/png'],
+    [JPEG, 'image/png'],
+    [AVIF, 'image/avif'],
+    [HEIC, 'image/heic'],
+    ['AAAA', 'image/x-custom'],
+    ['AAAA', undefined]
+  ])('accepts %j under declared type %j', (data, mime) => {
+    expect(isUsableDeclaredBase64Image(data, mime)).toBe(true)
+  })
+
+  it.each([
+    [HELLO, 'image/png'],
+    ['AAAA', 'image/png'],
+    ['not base64!!!', 'image/jpeg']
+  ])('rejects %j under declared type %j', (data, mime) => {
+    expect(isUsableDeclaredBase64Image(data, mime)).toBe(false)
+  })
 })
 
 describe('isUsableToolResultImageData', () => {
@@ -71,12 +100,19 @@ describe('isUsableToolResultImageData', () => {
       expect(isUsableToolResultImageData(data)).toBe(false)
     }
   )
+
+  it('rejects a data: payload labeled image/png whose bytes are not an image', () => {
+    expect(isUsableToolResultImageData(`data:image/png;base64,${HELLO}`)).toBe(false)
+    expect(isUsableToolResultImageData('data:image/png;base64,AAAA')).toBe(false)
+  })
 })
 
 describe('normalizeImageUrlForOpenAIWire', () => {
   it.each([
-    ['data:image/png;base64,AAAA', 'keep', undefined],
     [`data:image/png;base64,${PNG}`, 'keep', undefined],
+    [`data:image/png;base64,${JPEG}`, 'keep', undefined],
+    [`data:image/avif;base64,${AVIF}`, 'keep', undefined],
+    ['data:image/x-custom;base64,AAAA', 'keep', undefined],
     ['data:image/svg+xml,<svg></svg>', 'keep', undefined],
     ['https://example.com/x.png', 'keep', undefined],
     ['http://127.0.0.1:8000/x.png', 'keep', undefined],
@@ -107,8 +143,10 @@ describe('normalizeImageUrlForOpenAIWire', () => {
   it.each([
     ['data:image/png;base64,!!!'],
     ['data:image/png;base64,cherry-media://image/abc'],
-    [`data:image/png;base64,data:image/png;base64,${PNG}`]
-  ])('drops malformed base64 data: payloads like %j', (url) => {
+    [`data:image/png;base64,data:image/png;base64,${PNG}`],
+    [`data:image/png;base64,${HELLO}`],
+    ['data:image/png;base64,AAAA']
+  ])('drops malformed or mislabeled base64 data: payloads like %j', (url) => {
     expect(normalizeImageUrlForOpenAIWire(url)).toEqual({ kind: 'drop' })
   })
 

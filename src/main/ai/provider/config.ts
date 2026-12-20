@@ -57,6 +57,7 @@ import { buildCherryCloudProviderConfig, ModelUnavailableError } from './cherryC
 import { buildCodexRequestHeaders, coerceCodexRequestBody } from './codex'
 import { getCodexClientVersion } from './codexClientVersion'
 import { COPILOT_DEFAULT_HEADERS } from './constants'
+import { COMMAND_CODE_SESSION_HEADER } from './conversationHeader'
 import type { ServingAuthMethod, ServingCredentialReceipt } from './credential'
 import { normalizeComfyuiBaseUrl } from './custom/comfyui/comfyuiHttp'
 import { normalizeDashScopeResponsesCallIds } from './custom/dashscope/dashscopeResponsesCallIds'
@@ -265,6 +266,10 @@ export async function resolveProviderAiSdkConfig(
       match: (p) => matchesPreset(p, SystemProviderIds.opencode),
       build: withSelectedApiKey(buildOpenCodeGoConfig)
     },
+    {
+      match: (p) => matchesPreset(p, SystemProviderIds.commandcode),
+      build: withSelectedApiKey(buildCommandCodeConfig)
+    },
     { match: (p) => p.id === OPENAI_CODEX_PROVIDER_ID, build: withProviderAuth('oauth', buildCodexConfig) },
     { match: (p) => p.id === GROK_CLI_PROVIDER_ID, build: withProviderAuth('oauth', buildGrokCliConfig) },
     {
@@ -297,9 +302,13 @@ export async function resolveProviderAiSdkConfig(
     },
     // Zhipu chat is OpenAI-compatible, but BigModel's built-in web search rides the
     // tools array, which providerOptions cannot reach — the body transform moves the
-    // web_search marker into `tools` (see zhipuWebSearch.ts).
+    // web_search marker into `tools` (see zhipuWebSearch.ts). Z.AI global (zai)
+    // shares the same tool shape with its own `search_pro_jina` engine
+    // (see getWebSearchParams), so it rides the same transform via its
+    // `presetProviderId: zhipu` link — the explicit zai match keeps delivery
+    // if that grouping ever changes.
     {
-      match: (p, id) => id === 'openai-compatible' && matchesPreset(p, 'zhipu'),
+      match: (p, id) => id === 'openai-compatible' && (matchesPreset(p, 'zhipu') || matchesPreset(p, 'zai')),
       build: withSelectedApiKey((ctx) => {
         const config = buildOpenAICompatibleConfig(ctx)
         config.providerSettings.transformRequestBody = (body: Record<string, any>) =>
@@ -508,6 +517,23 @@ function buildOpenCodeGoConfig(ctx: BuilderContext): ProviderConfig {
   const headers = (config.providerSettings as { headers?: Record<string, string | undefined> }).headers
   const hasExplicitSession = Object.keys(headers ?? {}).some((name) => name.toLowerCase() === 'x-opencode-session')
   return hasExplicitSession ? config : { ...config, conversationHeader: 'x-opencode-session' }
+}
+
+function buildCommandCodeConfig(ctx: BuilderContext): ProviderConfig {
+  const config =
+    ctx.aiSdkProviderId === 'open-responses'
+      ? buildOpenResponsesConfig(ctx)
+      : ctx.aiSdkProviderId === 'openai-compatible'
+        ? buildOpenAICompatibleConfig(ctx)
+        : buildGenericProviderConfig(ctx)
+  const headers = (config.providerSettings as { headers?: Record<string, string | undefined> }).headers
+  const hasExplicitSession = Object.entries(headers ?? {}).some(
+    ([name, value]) =>
+      name.toLowerCase() === COMMAND_CODE_SESSION_HEADER.toLowerCase() &&
+      typeof value === 'string' &&
+      value.trim().length > 0
+  )
+  return hasExplicitSession ? config : { ...config, conversationHeader: COMMAND_CODE_SESSION_HEADER }
 }
 
 /**

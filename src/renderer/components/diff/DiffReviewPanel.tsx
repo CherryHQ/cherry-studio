@@ -15,11 +15,11 @@ import { Fragment, type ReactNode, useCallback, useEffect, useMemo, useRef, useS
 import { useTranslation } from 'react-i18next'
 
 import {
-  type AnyContractRouter,
   createPluginRpcClient,
   PluginScopeProvider,
   useOptionalPluginUiHostBridge
-} from '@cherrystudio/plugin-sdk/ui'
+} from '@cherrystudio/plugin-sdk/host'
+import type { AnyContractRouter } from '@cherrystudio/plugin-sdk/ui'
 import type {
   AgentDiffSourceContext,
   AgentDiffSourceContribution,
@@ -59,6 +59,7 @@ import { usePluginDiffSources } from './usePluginDiffSources'
 
 const logger = loggerService.withContext('DiffReviewPanel')
 
+const EMPTY_FILES: readonly DiffFileSummary[] = []
 const SCOPE_GROUPS_ORDER: readonly DiffScopeGroup[] = ['workspace', 'session', 'history', 'external']
 const SCOPE_GROUP_LABEL_KEY: Record<
   DiffScopeGroup,
@@ -131,10 +132,9 @@ function findMatchingFile(files: readonly DiffFileSummary[], targetPath: string 
   const exact = files.find((file) => file.path === targetPath)
   if (exact) return exact
   const normalizedTarget = targetPath.replace(/\\/g, '/')
-  const normalizedMatch = files.find(
-    (file) => file.path === normalizedTarget || normalizedTarget.endsWith(`/${file.path}`)
-  )
-  return normalizedMatch ?? files[0]
+  const matches = files.filter((file) => file.path === normalizedTarget || normalizedTarget.endsWith('/' + file.path))
+  // A workspace can contain both tool.ts and src/tool.ts.
+  return matches.sort((a, b) => b.path.length - a.path.length)[0] ?? files[0]
 }
 
 export default function DiffReviewPanel(props: DiffReviewPanelProps) {
@@ -194,7 +194,8 @@ function SessionDiffReviewPanel({
   const [loadedScopes, setLoadedScopes] = useState<LoadedScopeEntry[]>([])
   const [scopesLoaded, setScopesLoaded] = useState(false)
   const [selectedScope, setSelectedScope] = useState<LoadedScopeEntry | null>(null)
-  const [files, setFiles] = useState<readonly DiffFileSummary[]>([])
+  const [loadedFiles, setLoadedFiles] = useState<{ scopeKey: string; files: readonly DiffFileSummary[] } | null>(null)
+  const files = loadedFiles && loadedFiles.scopeKey === selectedScope?.key ? loadedFiles.files : EMPTY_FILES
   const [filesLoading, setFilesLoading] = useState(false)
   const [selectedFilePath, setSelectedFilePath] = useState<string | null>(null)
   const [searchQuery, setSearchQuery] = useState('')
@@ -209,7 +210,9 @@ function SessionDiffReviewPanel({
   const [diffLoading, setDiffLoading] = useState(false)
   const [diffError, setDiffError] = useState<string | null>(null)
   const [fullDiffForKey, setFullDiffForKey] = useState<string | null>(null)
-  const [unmatchedTargetScopeId, setUnmatchedTargetScopeId] = useState<string | null>(null)
+  // Undefined while looking up a target, null after selection, or the missing scope ID for retry.
+  const [unmatchedTargetScopeId, setUnmatchedTargetScopeId] = useState<string | null | undefined>(null)
+  const [startedTargetSeq, setStartedTargetSeq] = useState(-1)
 
   const rootRef = useRef<HTMLDivElement>(null)
   const lastConsumedTargetSeqRef = useRef(-1)
@@ -286,7 +289,14 @@ function SessionDiffReviewPanel({
     const seq = ++scopesSeqRef.current
     const controller = new AbortController()
 
-    setUnmatchedTargetScopeId(null)
+    const target = targetRequest?.target
+    setStartedTargetSeq(targetRequest?.seq ?? -1)
+    if (target && target.kind !== 'tool-call' && targetRequest.seq !== lastConsumedTargetSeqRef.current) {
+      setUnmatchedTargetScopeId(undefined)
+      pendingFilePathRef.current = null
+    } else {
+      setUnmatchedTargetScopeId(null)
+    }
     const cache = lastScopesBySourceKeyRef.current
     const sources = orderedSources.map(({ pluginId, contribution }) => ({
       pluginId,
@@ -294,6 +304,7 @@ function SessionDiffReviewPanel({
       key: makeScopeKey(pluginId ?? '', contribution.id)
     }))
     const pending = new Set(sources.map((source) => source.key))
+    const builtInSourceKey = makeScopeKey('', builtInSource.id)
     let removedSource = false
     for (const key of cache.keys()) {
       if (!pending.has(key)) {
@@ -337,16 +348,25 @@ function SessionDiffReviewPanel({
       if (!complete && !graceElapsed && !matched) return
       setLoadedScopes(flatScopes)
       setScopesLoaded(complete || timedOut || flatScopes.length > 0)
-      setUnmatchedTargetScopeId(target?.kind === 'scope' && !matched && (complete || timedOut) ? target.scopeId : null)
       if (request && matched) {
         lastConsumedTargetSeqRef.current = request.seq
+        setUnmatchedTargetScopeId(null)
         pendingFilePathRef.current = target?.filePath ?? null
+        setSelectedFilePath(null)
+        setFilesLoading(true)
         setSelectedScope(matched)
         return
       }
       if (request) {
         pendingFilePathRef.current = null
-        if (!target) lastConsumedTargetSeqRef.current = request.seq
+        if (target) {
+          // The soft timeout only ends the default wait. A pending source can still satisfy a direct request.
+          const targetPending = target.kind === 'turn' ? pending.has(builtInSourceKey) : !complete
+          if (targetPending) return
+          setUnmatchedTargetScopeId(target.kind === 'scope' ? target.scopeId : null)
+        } else {
+          lastConsumedTargetSeqRef.current = request.seq
+        }
       }
 
       setSelectedScope((current) => {
@@ -405,11 +425,19 @@ function SessionDiffReviewPanel({
     }
   }, [active, orderedSources, createSourceContext, pluginI18nVersion, refreshSeq, targetRequest, builtInSource])
 
+  // Keep an open tree interactive, but suspend its preview from the first render of a new request.
+  const target = targetRequest?.target
+  const awaitingTarget = Boolean(
+    target &&
+    target.kind !== 'tool-call' &&
+    (targetRequest.seq !== startedTargetSeq || unmatchedTargetScopeId === undefined)
+  )
+
   // Load files for the selected scope.
   useEffect(() => {
-    if (!active || !selectedScope) {
+    if (!active || awaitingTarget || !selectedScope) {
       if (!selectedScope) {
-        setFiles([])
+        setLoadedFiles(null)
         setSelectedFilePath(null)
         setDiffContent(null)
       }
@@ -425,7 +453,7 @@ function SessionDiffReviewPanel({
       try {
         const nextFiles = await selectedScope.source.listFiles(ctx, selectedScope.descriptor.id)
         if (controller.signal.aborted || seq !== filesSeqRef.current) return
-        setFiles(nextFiles)
+        setLoadedFiles({ scopeKey: selectedScope.key, files: nextFiles })
         setFilesLoading(false)
 
         const pendingTargetPath = pendingFilePathRef.current
@@ -438,7 +466,7 @@ function SessionDiffReviewPanel({
         logger.warn(`Diff source "${selectedScope.source.id}" listFiles failed`, {
           error: error instanceof Error ? error.message : String(error)
         })
-        setFiles([])
+        setLoadedFiles(null)
         setSelectedFilePath(null)
         setFilesLoading(false)
       }
@@ -447,11 +475,11 @@ function SessionDiffReviewPanel({
     return () => {
       controller.abort()
     }
-  }, [active, selectedScope, createSourceContext, refreshSeq])
+  }, [active, awaitingTarget, selectedScope, createSourceContext, refreshSeq])
 
   const selectedFile = useMemo(
-    () => files.find((file) => file.path === selectedFilePath) ?? null,
-    [files, selectedFilePath]
+    () => (awaitingTarget ? null : (files.find((file) => file.path === selectedFilePath) ?? null)),
+    [awaitingTarget, files, selectedFilePath]
   )
 
   const currentFileRequestKey = selectedScope && selectedFile ? `${selectedScope.key}\0${selectedFile.path}` : null
@@ -532,19 +560,23 @@ function SessionDiffReviewPanel({
     }
   }, [selectedScope, selectedFile, createSourceContext])
 
+  const consumePendingTargetRequest = useCallback(() => {
+    if (latestTargetSeqRef.current >= 0) {
+      lastConsumedTargetSeqRef.current = latestTargetSeqRef.current
+    }
+    pendingFilePathRef.current = null
+    setUnmatchedTargetScopeId(null)
+  }, [])
+
   const handleSelectScopeKey = useCallback(
     (scopeKey: string) => {
       const targetScope = loadedScopes.find((item) => item.key === scopeKey)
       if (!targetScope) return
-      if (latestTargetSeqRef.current >= 0) {
-        lastConsumedTargetSeqRef.current = latestTargetSeqRef.current
-      }
-      setUnmatchedTargetScopeId(null)
-      pendingFilePathRef.current = null
+      consumePendingTargetRequest()
       setFullDiffForKey(null)
       setSelectedScope(targetScope)
     },
-    [loadedScopes]
+    [consumePendingTargetRequest, loadedScopes]
   )
 
   const handleToggleTree = useCallback(() => {
@@ -557,11 +589,13 @@ function SessionDiffReviewPanel({
 
   const handleSelectFile = useCallback(
     (file: DiffFileSummary) => {
+      consumePendingTargetRequest()
+      selectedFilePathRef.current = file.path
       setFullDiffForKey(null)
       setSelectedFilePath(file.path)
       if (!isWide) setNarrowTreeOpen(false)
     },
-    [isWide]
+    [consumePendingTargetRequest, isWide]
   )
 
   const handleLineComment = useMemo(() => {
@@ -626,6 +660,19 @@ function SessionDiffReviewPanel({
   )
 
   const hasFiles = files.length > 0
+  const loadingFilePath = awaitingTarget || (filesLoading && !selectedFilePath) ? target?.filePath : null
+  const loadingState = (
+    <LoadingState
+      label={t('agent.diff.loading')}
+      description={
+        loadingFilePath ? (
+          <span className="font-mono" title={loadingFilePath}>
+            {loadingFilePath}
+          </span>
+        ) : undefined
+      }
+    />
+  )
   const treeContent = (
     <DiffFileTree
       files={files}
@@ -648,7 +695,9 @@ function SessionDiffReviewPanel({
             <span className="min-w-0 flex-1 truncate font-mono font-medium text-foreground" title={selectedFile.path}>
               {selectedFile.previousPath ? `${selectedFile.previousPath} → ${selectedFile.path}` : selectedFile.path}
             </span>
-            {!selectedFile.binary ? (
+            {selectedFile.partial ? (
+              <span className="text-muted-foreground">{t('agent.diff.partial')}</span>
+            ) : !selectedFile.binary ? (
               <span className="flex shrink-0 items-center gap-1 font-mono text-[11px] tabular-nums">
                 <span className="text-success">+{selectedFile.additions}</span>
                 <span className="text-destructive">-{selectedFile.deletions}</span>
@@ -702,10 +751,8 @@ function SessionDiffReviewPanel({
 
       <ScrollArea className="min-h-0 flex-1">
         <div className="p-2">
-          {diffLoading || filesLoading ? (
-            <div className="py-8">
-              <LoadingState label={t('agent.diff.loading')} />
-            </div>
+          {awaitingTarget || diffLoading || filesLoading ? (
+            <div className="py-8">{loadingState}</div>
           ) : diffError ? (
             <div className="rounded-lg border border-error-border bg-error-subtle px-3 py-2 text-xs text-error-subtle-foreground">
               {diffError}
@@ -789,7 +836,7 @@ function SessionDiffReviewPanel({
             </Tooltip>
           ) : null}
 
-          {selectedScope ? (
+          {selectedScope || loadedScopes.length > 0 ? (
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
                 <Button
@@ -798,8 +845,10 @@ function SessionDiffReviewPanel({
                   size="sm"
                   data-testid="diff-scope-picker"
                   className="min-w-0 max-w-full shrink gap-1 overflow-hidden px-1.5 text-xs font-medium">
-                  <span className="min-w-0 truncate">{selectedScope.descriptor.label}</span>
-                  {!isCompactHeader && selectedScope.descriptor.badge ? (
+                  <span className="min-w-0 truncate">
+                    {selectedScope?.descriptor.label ?? t('agent.right_pane.tabs.changes')}
+                  </span>
+                  {!isCompactHeader && selectedScope?.descriptor.badge ? (
                     <span className="shrink-0 font-mono text-[11px] text-muted-foreground">
                       {selectedScope.descriptor.badge}
                     </span>
@@ -808,7 +857,7 @@ function SessionDiffReviewPanel({
                 </Button>
               </DropdownMenuTrigger>
               <DropdownMenuContent align="start" className="max-h-80 w-64">
-                <DropdownMenuRadioGroup value={selectedScope.key} onValueChange={handleSelectScopeKey}>
+                <DropdownMenuRadioGroup value={selectedScope?.key ?? ''} onValueChange={handleSelectScopeKey}>
                   {groupedScopes.map((section, sectionIndex) => (
                     <Fragment key={section.group}>
                       {sectionIndex > 0 && <DropdownMenuSeparator />}
@@ -883,7 +932,7 @@ function SessionDiffReviewPanel({
         </div>
       </div>
 
-      {unmatchedTargetScopeId ? (
+      {unmatchedTargetScopeId && !awaitingTarget ? (
         <div
           data-testid="diff-scope-unavailable-notice"
           className="flex shrink-0 items-center justify-between gap-2 border-b border-warning-border bg-warning-subtle px-3 py-1.5 text-xs text-warning-subtle-foreground">
@@ -894,11 +943,9 @@ function SessionDiffReviewPanel({
         </div>
       ) : null}
 
-      {!scopesLoaded && !selectedScope ? (
-        <div className="flex min-h-0 flex-1 items-center justify-center">
-          <LoadingState label={t('agent.diff.loading')} />
-        </div>
-      ) : !selectedScope || (!filesLoading && !hasFiles) ? (
+      {!hasFiles && (awaitingTarget || (!scopesLoaded && !selectedScope) || (selectedScope && filesLoading)) ? (
+        <div className="flex min-h-0 flex-1 items-center justify-center">{loadingState}</div>
+      ) : !selectedScope || !hasFiles ? (
         <div className="flex min-h-0 flex-1 items-center justify-center p-4">
           <EmptyState
             icon={FileDiff}

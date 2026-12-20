@@ -2525,8 +2525,47 @@ describe('AgentSessionMessageService', () => {
       const row = agentSessionMessageService.getSessionMessage(SESSION_ID, PENDING)
       const [session] = await dbh.db.select().from(agentSessionTable).where(eq(agentSessionTable.id, SESSION_ID))
       expect(row.status).toBe('error')
-      expect(row.data).toEqual(finalizedData)
+      expect(row.data.parts).toEqual([
+        { type: 'text', text: 'terminalized' },
+        expect.objectContaining({
+          type: 'data-error',
+          data: expect.objectContaining({ i18nKey: 'turn.orphaned_by_restart', errorSource: 'local' })
+        })
+      ])
       expect(session.lastActivityAt).toBe(1_000)
+    })
+
+    it('attaches custom sentinel on empty orphaned rows and avoids duplicate data-error parts', () => {
+      const EMPTY_PENDING = '018f6ed6-73b8-7f40-8d0d-9bb2f8f1d091'
+      const ERRORED_PENDING = '018f6ed6-73b8-7f40-8d0d-9bb2f8f1d092'
+      agentSessionMessageService.saveMessage({
+        sessionId: SESSION_ID,
+        message: { id: EMPTY_PENDING, role: 'assistant', status: 'pending', data: { parts: [] } }
+      })
+      agentSessionMessageService.saveMessage({
+        sessionId: SESSION_ID,
+        message: { id: ERRORED_PENDING, role: 'assistant', status: 'pending', data: { parts: [] } }
+      })
+      const existingError = { type: 'data-error' as const, data: { name: 'Error', message: 'existing', stack: null } }
+
+      agentSessionMessageService.resolveCrashOrphanedMessages(
+        [
+          { id: EMPTY_PENDING, data: { parts: [] } },
+          { id: ERRORED_PENDING, data: { parts: [existingError] } }
+        ],
+        [SESSION_ID],
+        'turn.interrupted'
+      )
+
+      expect(agentSessionMessageService.getSessionMessage(SESSION_ID, EMPTY_PENDING).data.parts).toEqual([
+        expect.objectContaining({
+          type: 'data-error',
+          data: expect.objectContaining({ i18nKey: 'turn.interrupted', errorSource: 'local' })
+        })
+      ])
+      expect(agentSessionMessageService.getSessionMessage(SESSION_ID, ERRORED_PENDING).data.parts).toEqual([
+        existingError
+      ])
     })
 
     it('finds settled assistant rows whose approval registry was lost on restart', () => {
@@ -3131,7 +3170,14 @@ describe('AgentSessionMessageService', () => {
 
     agentSessionMessageService.markAssistantMessageTerminalError(SESSION_ID, ASSISTANT_MESSAGE_ID)
 
-    expect(agentSessionMessageService.getSessionMessage(SESSION_ID, ASSISTANT_MESSAGE_ID).status).toBe('error')
+    const marked = agentSessionMessageService.getSessionMessage(SESSION_ID, ASSISTANT_MESSAGE_ID)
+    expect(marked.status).toBe('error')
+    expect(marked.data.parts).toEqual([
+      expect.objectContaining({
+        type: 'data-error',
+        data: expect.objectContaining({ i18nKey: 'turn.persist_failed', errorSource: 'local' })
+      })
+    ])
     expect(agentSessionMessageService.getLastRuntimeResumeToken(SESSION_ID)).toBe('resume-token')
     expect(notifyDataApiDataChangeMock).toHaveBeenCalledWith([
       {
@@ -3140,6 +3186,46 @@ describe('AgentSessionMessageService', () => {
         routeParams: { sessionId: SESSION_ID },
         entityIds: [ASSISTANT_MESSAGE_ID]
       }
+    ])
+  })
+
+  it('preserves existing parts and skips duplicate sentinel in markAssistantMessageTerminalError', () => {
+    const PARTIAL_ID = '018f6ed6-73b8-7f40-8d0d-9bb2f8f1d098'
+    const ALREADY_ERRORED_ID = '018f6ed6-73b8-7f40-8d0d-9bb2f8f1d099'
+    const existingError = { type: 'data-error' as const, data: { name: 'Error', message: 'boom', stack: null } }
+
+    agentSessionMessageService.saveMessage({
+      sessionId: SESSION_ID,
+      message: {
+        id: PARTIAL_ID,
+        role: 'assistant',
+        status: 'pending',
+        data: { parts: [{ type: 'text', text: 'partial' }] }
+      }
+    })
+    agentSessionMessageService.saveMessage({
+      sessionId: SESSION_ID,
+      message: {
+        id: ALREADY_ERRORED_ID,
+        role: 'assistant',
+        status: 'pending',
+        data: { parts: [existingError] }
+      }
+    })
+
+    agentSessionMessageService.markAssistantMessageTerminalError(SESSION_ID, PARTIAL_ID, {
+      name: 'DeliveryError',
+      message: 'launch failed',
+      stack: null
+    })
+    agentSessionMessageService.markAssistantMessageTerminalError(SESSION_ID, ALREADY_ERRORED_ID)
+
+    expect(agentSessionMessageService.getSessionMessage(SESSION_ID, PARTIAL_ID).data.parts).toEqual([
+      { type: 'text', text: 'partial' },
+      { type: 'data-error', data: { name: 'DeliveryError', message: 'launch failed', stack: null } }
+    ])
+    expect(agentSessionMessageService.getSessionMessage(SESSION_ID, ALREADY_ERRORED_ID).data.parts).toEqual([
+      existingError
     ])
   })
 

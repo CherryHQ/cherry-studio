@@ -449,22 +449,54 @@ function normalizeGeminiReferences(root: JSONSchema7): JSONSchema7 {
   return result.$defs === root.$defs && result.definitions === root.definitions ? rewriteRoot : result
 }
 
-function hasUnsupportedGeminiReference(root: JSONSchema7): boolean {
+function hasUnsupportedGeminiReference(root: JSONSchema7, checkConversionBudget = true): boolean {
   // Google charges repeated expansions too. Memoizing only the pointer would miss sibling overrides.
   let remaining = 10_000
+  let remainingSize = 1_000_000
+  const exceedsBudget = (depth: number) => remaining < 0 || remainingSize < 0 || depth > 100
+  const consume = (value: unknown, depth = 0): boolean => {
+    if (value === undefined) return false
+    remaining--
+    remainingSize -= typeof value === 'string' ? value.length * 6 + 2 : 32
+    if (exceedsBudget(depth)) return true
+    if (Array.isArray(value)) return value.some((child) => consume(child, depth + 1))
+    if (typeof value === 'object' && value !== null) {
+      return Object.entries(value).some(([key, child]) => consume(key, depth + 1) || consume(child, depth + 1))
+    }
+    return false
+  }
+  // The SDK bounds the raw input separately from its expanded output.
+  if (checkConversionBudget && consume(root)) return true
+  remaining = 10_000
+  remainingSize = 1_000_000
   const visit = (
     schema: JSONSchema7Definition,
     references = new Set<string>(),
     depth = 0,
     nested = false
   ): boolean | 'recursive' => {
-    // Lower bound on SDK charges: visit, metadata array and its populated type / reference entries.
-    remaining -=
-      typeof schema === 'object' && schema !== null
-        ? 2 + Number(schema.type !== undefined) + Number(schema.$ref !== undefined)
-        : 1
-    if (remaining < 0 || depth > 100) return true
+    // Before final enum normalization, bound traversal without charging metadata that may be removed.
+    remaining--
+    if (checkConversionBudget) remainingSize -= 128
+    else if (typeof schema === 'object' && schema !== null) {
+      remaining -= 1 + Number(schema.type !== undefined) + Number(schema.$ref !== undefined)
+    }
+    if (exceedsBudget(depth)) return true
     if (typeof schema !== 'object' || schema === null) return false
+    if (
+      checkConversionBudget &&
+      consume([
+        schema.$ref,
+        schema.type,
+        schema.description,
+        schema.required,
+        schema.format,
+        schema.const,
+        schema.enum,
+        schema.minLength
+      ])
+    )
+      return true
     const scoped = nested || (depth > 0 && hasSchemaResourceId(schema))
     if (typeof schema.$ref === 'string') {
       const { $ref, ...siblings } = schema
@@ -483,8 +515,12 @@ function hasUnsupportedGeminiReference(root: JSONSchema7): boolean {
       return false
     }
     // Match the Google converter's schema paths, including its nullable-union filtering.
+    for (const [key, child] of Object.entries(schema.properties ?? {})) {
+      if (checkConversionBudget && consume(key)) return true
+      const result = visit(child, references, depth + 1, scoped)
+      if (result) return result
+    }
     const children = [
-      ...Object.values(schema.properties ?? {}),
       ...(schema.items ? (Array.isArray(schema.items) ? schema.items : [schema.items]) : []),
       ...(schema.allOf ?? []),
       ...(schema.anyOf?.filter((child) => typeof child !== 'object' || child.type !== 'null') ?? []),
@@ -713,7 +749,7 @@ function normalizeToolSchemas(
     if (
       isGeminiEndpoint &&
       source.$ref &&
-      hasUnsupportedGeminiReference(stripKeywords(source, GEMINI_UNSUPPORTED) as JSONSchema7)
+      hasUnsupportedGeminiReference(stripKeywords(source, GEMINI_UNSUPPORTED) as JSONSchema7, false)
     ) {
       changed = true
       droppedReferenceTools.push(tool.name)
@@ -738,10 +774,10 @@ function normalizeToolSchemas(
     }
     if (isGeminiEndpoint) {
       const schema = inputSchema as JSONSchema7
-      const normalized = hasUnsupportedGeminiReference(schema)
+      const normalized = hasUnsupportedGeminiReference(schema, false)
         ? undefined
         : normalizeReachableGeminiAnyOf(schema, tool.name)
-      if (!normalized || (normalized !== schema && hasUnsupportedGeminiReference(normalized))) {
+      if (!normalized) {
         changed = true
         droppedReferenceTools.push(tool.name)
         continue
@@ -753,6 +789,11 @@ function normalizeToolSchemas(
         described = true
         return describeEnum(stripped)
       })
+      if (hasUnsupportedGeminiReference(inputSchema as JSONSchema7)) {
+        changed = true
+        droppedReferenceTools.push(tool.name)
+        continue
+      }
       if (described) describedTools.push(tool.name)
     }
     if (isChatGeminiModel) inputSchema = stripKeywords(inputSchema, CHAT_GEMINI_UNSUPPORTED)

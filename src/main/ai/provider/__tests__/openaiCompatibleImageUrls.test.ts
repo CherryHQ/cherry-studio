@@ -110,6 +110,17 @@ describe('normalizeOpenAICompatibleImageUrls', () => {
     })
   })
 
+  it('replaces a data: URL labeled image/png over non-image bytes with a text note', () => {
+    // `aGVsbG8=` is `hello`: an MCP resource can claim `image/png` over arbitrary
+    // bytes, and the SDK serializes that to this well-formed data: URL, which
+    // strict decoders (vLLM) reject on every replay.
+    const body = { model: 'm', messages: [imageMessage('data:image/png;base64,aGVsbG8=')] }
+    expect(normalizeOpenAICompatibleImageUrls(body)).toEqual({
+      model: 'm',
+      messages: [{ role: 'user', content: [{ type: 'text', text: DROPPED_IMAGE_URL_NOTE }] }]
+    })
+  })
+
   it('replaces parts with a missing URL with a text note', () => {
     const body = { model: 'm', messages: [{ role: 'user', content: [{ type: 'image_url' }] }] }
     expect(normalizeOpenAICompatibleImageUrls(body)).toEqual({

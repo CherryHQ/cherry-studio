@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "package": {
     "name": "CherryStudio",
-    "version": "2.2.8",
+    "version": "2.2.9",
     "description": "A powerful AI assistant for producer.",
     "homepage": "https://github.com/CherryHQ/cherry-studio"
   },
@@ -94,6 +94,7 @@
       "/settings/file-processing",
       "/settings/gen-ui",
       "/settings/general",
+      "/settings/labs",
       "/settings/local-agents",
       "/settings/local-models",
       "/settings/mcp",
@@ -600,7 +601,8 @@
         "defaultBinding": [
           "CommandOrControl",
           "N"
-        ]
+        ],
+        "when": "!input.focused"
       }
     },
     {
@@ -988,7 +990,7 @@
     }
   ],
   "providers": {
-    "version": "aea239db30645ec7",
+    "version": "4a5c189a267b8c77",
     "count": 70,
     "entries": [
       {

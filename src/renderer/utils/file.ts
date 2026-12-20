@@ -51,13 +51,13 @@ export function formatFileSize(bytes: number | null | undefined): string {
 }
 
 export function formatAttachmentFileSize(bytes: number | null | undefined, locale = 'en-US'): string {
-  const label = formatBinarySize(bytes, ['KiB', 'MiB', 'GiB', 'TiB'])
+  const label = formatBinarySize(bytes, ['KiB', 'MiB', 'GiB', 'TiB'], locale)
   if (bytes == null || !Number.isFinite(bytes) || bytes < 1024) return label
 
   return `${label} (${bytes.toLocaleString(locale)} B)`
 }
 
-function formatBinarySize(bytes: number | null | undefined, units: string[]): string {
+function formatBinarySize(bytes: number | null | undefined, units: string[], locale?: string): string {
   if (bytes === null || bytes === undefined || !Number.isFinite(bytes)) return '—'
   if (bytes < 1024) return `${bytes} B`
 
@@ -67,7 +67,11 @@ function formatBinarySize(bytes: number | null | undefined, units: string[]): st
     value /= 1024
     unitIndex += 1
   }
-  return `${value >= 10 ? value.toFixed(0) : value.toFixed(1)} ${units[unitIndex]}`
+  const digits = value >= 10 ? 0 : 1
+  const amount = locale
+    ? value.toLocaleString(locale, { minimumFractionDigits: digits, maximumFractionDigits: digits, useGrouping: false })
+    : value.toFixed(digits)
+  return `${amount} ${units[unitIndex]}`
 }
 
 /**

@@ -10,16 +10,17 @@ Strict OpenAI-compatible servers (vLLM, LM Studio) reject any `image_url` whose 
 
 ## Decision
 
-Two layers normalize-or-flag an image reference before it can reach the wire:
+Three layers normalize-or-flag an image reference before it can reach the wire:
 
 - Message layer (`routeToolResultMedia` in `src/main/ai/messages/messageCapabilities.ts`): `image-data` tool outputs that are not usable (non-string, empty, foreign-scheme, or non-base64-alphabet) are replaced in place with an omitted note instead of being relocated into a synthetic user message.
-- Provider layer (`normalizeOpenAICompatibleImageUrls` as `transformRequestBody` in `buildOpenAICompatibleConfig`, helpers in `src/main/ai/utils/imageUrl.ts`): on the serialized chat body, http(s)/data/file URLs pass through untouched; scheme-less base64 that decodes to recognized image magic (PNG/JPEG/GIF/WebP/BMP/TIFF) is wrapped as a `data:` URL, the same shape read-tool attachments use; anything else — including malformed `data:` payloads such as double-prefixed values — becomes a `[image omitted: …]` text part. The Zhipu and LM Studio variants compose their transforms after this normalization.
+- Provider layer (`normalizeOpenAICompatibleImageUrls` as `transformRequestBody` in `buildOpenAICompatibleConfig`, helpers in `src/main/ai/utils/imageUrl.ts`): on the serialized chat body, http(s)/data/file URLs pass through untouched; scheme-less base64 that decodes to recognized image magic (PNG/JPEG/GIF/WebP/BMP/TIFF/AVIF/HEIC/ICO) is wrapped as a `data:` URL, the same shape read-tool attachments use; anything else — including malformed `data:` payloads such as double-prefixed values — becomes a `[image omitted: …]` text part. The Zhipu and LM Studio variants compose their transforms after this normalization. A well-formed `data:` payload can still carry non-image bytes under an image label (an MCP resource claiming `image/png` over `hello`): when the declared media type is magic-checkable, the payload head must sniff as some recognized image or the part becomes the same omit note; exotic declared types keep the pass-through behavior.
+- Resource producer (`readSavedImage` in `McpResourceReadTool.ts`): a saved MCP resource blob is projected as `image-data` only when its bytes pass the same declared-magic head check, so mislabeled bytes never enter the model output on any wire; the saved-file JSON output is kept instead.
 
 ## Alternatives considered
 
 - Validating only at the AI-SDK `image` part layer: insufficient — SDK converters prefix every string with `data:` and download-or-throw URL objects client-side, so malformed references either fail differently or throw before the request; only the wire transform sees the final value.
 - Dropping the whole message turn on a bad image: loses the surrounding text and tool context; a per-part text note keeps the turn valid and tells the model what was omitted.
-- Fully decoding every `data:` payload per request: cost without benefit — read-tool attachments are already validated upstream when materialized, and undecodable-payload failures are a separate issue class.
+- Fully decoding every `data:` payload per request: cost without benefit. The declared-magic check decodes only the payload head (12 bytes), which is enough to reject mislabeled non-image bytes while preserving validated attachments and formats whose magic we do not sniff.
 
 ## Consequences
 
@@ -27,7 +28,8 @@ Valid screenshots and attachments reach vLLM-class servers unchanged as `data:` 
 
 ## Verification
 
-- Regression — `src/main/ai/utils/__tests__/imageUrl.test.ts`: 48 checks for scheme detection, base64/magic sniffing, usability gating, and keep/normalize/drop classification.
-- Regression — `src/main/ai/provider/__tests__/openaiCompatibleImageUrls.test.ts`: transform unit checks plus a full `generateText` wire capture against a mock OpenAI-compatible endpoint (valid relocation stays `data:`, bare base64 normalizes, foreign-scheme/empty/malformed payloads become the omit note, non-openai-compatible providers unaffected).
+- Regression — `src/main/ai/utils/__tests__/imageUrl.test.ts`: 74 checks for scheme detection, base64/magic sniffing (including AVIF/HEIC/ICO), declared-magic usability gating, and keep/normalize/drop classification.
+- Regression — `src/main/ai/provider/__tests__/openaiCompatibleImageUrls.test.ts`: transform unit checks plus a full `generateText` wire capture against a mock OpenAI-compatible endpoint (valid relocation stays `data:`, bare base64 normalizes, foreign-scheme/empty/malformed/mislabeled payloads become the omit note, non-openai-compatible providers unaffected).
 - Regression — `src/main/ai/messages/__tests__/messageCapabilities.test.ts`: unusable `image-data` is flagged in place with no synthetic user message; usable base64 still relocates.
-- Regression — `messageRules`, `lmstudio`, provider `config`, and `agentLoop` suites pass (331 checks across 7 files); the full `src/main/ai` sweep shows only pre-existing environment failures identical on the clean tree.
+- Regression — `src/main/ai/tools/adapters/aiSdk/builtin/__tests__/mcpToolResourceRead.test.ts` and `McpResourceTools.test.ts`: a real PNG resource is still projected as `image-data`; a resource labeled `image/png` over the bytes `hello` is not projected and keeps the saved-file JSON output.
+- Regression — provider suites (56 files / 1000 tests, including `lmstudio` with real PNG/JPEG fixtures), `messageRules`, builtin tools, `toolMediaStore`, and retry suites pass after merging current `main`.

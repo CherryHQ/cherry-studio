@@ -4,7 +4,7 @@ Status: proposed
 
 [English](2026-11-12-remote-task-api.md) | 中文
 
-部分被[定时任务后台运行](2026-12-05-scheduled-task-background-runs.md)取代：运行列表读取运行审计，已完成运行指向其报告对话，已取消运行的 `finishedAt` 是请求停止的时间，心跳排除规则随心跳一同终止。
+部分被[定时任务后台运行](../../implemented/feature/2026-12-05-scheduled-task-background-runs.md)取代：运行列表读取运行审计，已完成运行指向其报告对话，已取消运行的 `finishedAt` 是请求停止的时间，心跳排除规则随心跳一同终止。
 
 ## Problem
 
