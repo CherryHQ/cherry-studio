@@ -10,6 +10,7 @@ import type { LocalCliAgentPreset } from '@shared/ai/localAgent'
 import type { BinaryAvailability, BinaryToolSnapshot } from '@shared/types/binary'
 
 import { readInstalledPackageVersion } from './installedVersion'
+import { clearInstallVerificationFailure, getInstallVerificationFailure } from './installVerification'
 
 type AgentCommand = Pick<LocalCliAgentPreset, 'executable' | 'aliases'> &
   Partial<Pick<LocalCliAgentPreset, 'protocol' | 'minimumAcpVersion'>>
@@ -32,10 +33,15 @@ async function supportsAgentCommand(preset: AgentCommand, candidate: BinaryAvail
   return !version || !lt(version, preset.minimumAcpVersion)
 }
 
-async function selectInstallation(preset: AgentCommand, snapshots: Record<string, BinaryToolSnapshot>) {
+async function selectInstallation(
+  preset: AgentCommand,
+  snapshots: Record<string, BinaryToolSnapshot>,
+  excludedPath?: string
+) {
   const candidates = await Promise.all(
     [preset.executable, ...(preset.aliases ?? [])].map(async (name) => {
       const candidate = snapshots[name]?.availability
+      if (candidate && candidate.source !== 'none' && candidate.path === excludedPath) return undefined
       if (candidate && !(await supportsAgentCommand(preset, candidate))) return undefined
       return candidate
     })
@@ -58,12 +64,15 @@ export function systemAgentWrapper(command: string): string {
 
 export async function selectAvailableInstallation(
   preset: AgentCommand,
-  snapshots: Record<string, BinaryToolSnapshot>
+  snapshots: Record<string, BinaryToolSnapshot>,
+  { includeUnverified = false } = {}
 ): Promise<InstalledBinary | { source: 'none' }> {
-  const installed = await selectInstallation(preset, snapshots)
+  const excludedPath = includeUnverified ? undefined : getInstallVerificationFailure(preset.executable)?.path
+  const installed = await selectInstallation(preset, snapshots, excludedPath)
   const fallback = installed.source === 'none' ? installed : { ...installed, componentId: preset.executable }
   if (installed.source === 'system' || installed.source === 'bundled') return fallback
   const entry = systemAgentEntry(preset.executable)
+  if (entry === excludedPath) return fallback
   try {
     if (!(await fs.stat(entry)).isFile()) return fallback
     await fs.access(entry, process.platform === 'win32' ? constants.F_OK : constants.X_OK)
@@ -82,11 +91,32 @@ export async function selectAvailableInstallation(
   }
 }
 
-export async function inspectAgentInstallation(preset: AgentCommand, snapshots: Record<string, BinaryToolSnapshot>) {
-  const available = await selectAvailableInstallation(preset, snapshots)
+export async function inspectAgentInstallation(
+  preset: AgentCommand,
+  snapshots: Record<string, BinaryToolSnapshot>,
+  { includeUnverified = false } = {}
+) {
+  const available = await selectAvailableInstallation(preset, snapshots, { includeUnverified })
+  const failure = !includeUnverified && available.source === 'none' && getInstallVerificationFailure(preset.executable)
+  if (failure) {
+    const candidate = await selectAvailableInstallation(
+      { executable: preset.executable, aliases: preset.aliases },
+      snapshots,
+      { includeUnverified: true }
+    )
+    if (candidate.source !== 'none' && candidate.path === failure.path) {
+      return { available, installed: available, unverified: { ...candidate, detail: failure.detail } }
+    }
+    await fs.access(failure.path).catch((error) => {
+      if (error.code === 'ENOENT' && getInstallVerificationFailure(preset.executable) === failure)
+        clearInstallVerificationFailure(preset.executable)
+    })
+  }
   const installed =
     available.source === 'none' && preset.protocol === 'acp' && preset.minimumAcpVersion
-      ? await selectAvailableInstallation({ executable: preset.executable, aliases: preset.aliases }, snapshots)
+      ? await selectAvailableInstallation({ executable: preset.executable, aliases: preset.aliases }, snapshots, {
+          includeUnverified
+        })
       : available
   return { available, installed }
 }

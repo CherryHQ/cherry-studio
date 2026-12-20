@@ -433,11 +433,17 @@ export function LocalAgentDirectory({
                   const unavailable =
                     !sdk &&
                     !!detection &&
-                    (confirmed.has(e.id) || !!detection.incompatiblePath) &&
+                    (confirmed.has(e.id) || !!detection.incompatiblePath || !!detection.unverifiedPath) &&
                     (!detection.path || !!missingChatExecutable(detection, e.agent?.localRuntime)) &&
                     !executableOverride
                   const status = unavailable
-                    ? t(detection.incompatiblePath ? 'local_agents.incompatible' : 'local_agents.not_installed')
+                    ? t(
+                        detection.incompatiblePath
+                          ? 'local_agents.incompatible'
+                          : detection.unverifiedPath
+                            ? 'local_agents.verification_failed'
+                            : 'local_agents.not_installed'
+                      )
                     : enabled
                       ? t('local_agents.enabled')
                       : executableOverride
@@ -672,7 +678,10 @@ export function LocalAgentDetails({
   const sdk = getLocalAgentProtocol(initial.presetId) === 'cursor'
   const available = sdk || (!!(detection?.path || initial.executableOverride) && !missing)
   const incompatiblePath = initial.executableOverride ? undefined : detection?.incompatiblePath
-  const detectedPath = detection?.path ?? incompatiblePath
+  const unverifiedPath = initial.executableOverride ? undefined : detection?.unverifiedPath
+  const detectedPath = detection?.path ?? incompatiblePath ?? unverifiedPath
+  const uninstallPath = detection?.path ?? unverifiedPath
+  const uninstallSource = detection?.path ? detection.source : detection?.unverifiedSource
   const {
     catalog,
     freshCatalog,
@@ -687,7 +696,10 @@ export function LocalAgentDetails({
     agent
   )
   const modelSelection = useLocalAgentModelSelection(initial, catalog?.models ?? [])
-  const version = useLocalAgentVersion(sdk || initial.executableOverride ? undefined : preset?.id, detectedPath)
+  const version = useLocalAgentVersion(
+    sdk || initial.executableOverride ? undefined : preset?.id,
+    detection?.path ?? incompatiblePath
+  )
   const currentVersion = valid(version?.current)
   const latestVersion = valid(version?.latest)
   const updateVersion =
@@ -709,7 +721,11 @@ export function LocalAgentDetails({
     modelRefreshFailed?: boolean
     installRetry?: { targetVersion?: string; systemOnly?: boolean }
   }>({ ok: false })
-  const clearResult = () => setResult(({ ok }) => ({ ok }))
+  useEffect(() => {
+    // A replacement verified during discovery can recover without an install response.
+    if (detection?.path) setResult((previous) => (previous.installRetry ? { ok: false } : previous))
+  }, [detection?.path])
+  const clearResult = () => setResult({ ok: false })
   const showError = (message: string) => setResult({ ok: false, message })
   const [connection, setConnection] = useState<{ status: LocalAgentCheckResult['status']; peerVersion?: string }>()
   const [programHovered, setProgramHovered] = useState(false)
@@ -914,8 +930,8 @@ export function LocalAgentDetails({
     }
   }
   const uninstall = async () => {
-    if (!preset || !detection?.path || busy) return
-    const expectedPath = detection.path
+    if (!preset || !uninstallPath || busy) return
+    const expectedPath = uninstallPath
     setBusyAction('confirm-uninstall')
     try {
       const components = await ipcApi.request('ai.local_agents.uninstall_components', {
@@ -1083,12 +1099,15 @@ export function LocalAgentDetails({
       setBusyAction(undefined)
     }
   }
-  const feedbackMessage = result.message
+  const feedbackMessage =
+    result.message ??
+    (unverifiedPath ? [t(installErrorKeys.failed), detection?.verificationError].filter(Boolean).join('\n') : undefined)
   const classifiedError = feedbackMessage ? classifyLocalAgentError(feedbackMessage) : undefined
   const executablePath = initial.executableOverride ?? detectedPath ?? preset?.executable ?? ''
   const splitIndex = Math.max(0, executablePath.lastIndexOf('/'), executablePath.lastIndexOf('\\'))
   const needsAuthentication = !result.ok && classifiedError?.kind === 'authentication'
-  const installRetry = result.installRetry
+  const installRetry: typeof result.installRetry =
+    result.installRetry ?? (unverifiedPath && !result.ok ? {} : undefined)
   const feedback = feedbackMessage && (
     <div
       role="status"
@@ -1111,7 +1130,7 @@ export function LocalAgentDetails({
             ? t('local_agents.auth_region_unavailable')
             : classifiedError?.message}
       </p>
-      {(available || incompatiblePath) && installRetry && (
+      {(available || incompatiblePath || unverifiedPath) && installRetry && (
         <div className="flex shrink-0 flex-wrap gap-2">
           <Button
             variant="outline"
@@ -1120,7 +1139,7 @@ export function LocalAgentDetails({
             onClick={() => void install(installRetry.targetVersion, installRetry.systemOnly)}>
             {t('common.retry')}
           </Button>
-          {detection?.path && detection.source !== 'bundled' && !initial.executableOverride && (
+          {uninstallPath && uninstallSource !== 'bundled' && !initial.executableOverride && (
             <Button variant="outline" size="sm" disabled={busy} onClick={() => void uninstall()}>
               {t('local_agents.uninstall')}
             </Button>
@@ -1276,7 +1295,11 @@ export function LocalAgentDetails({
                       role="status"
                       aria-live="polite"
                       className="flex items-center gap-1 text-xs whitespace-nowrap">
-                      {connection ? (
+                      {unverifiedPath ? (
+                        <Badge variant="secondary" className="px-1.5 py-0 text-xs text-error-subtle-foreground">
+                          {t('local_agents.verification_failed')}
+                        </Badge>
+                      ) : connection ? (
                         <span
                           className={cn(
                             'flex items-center gap-1',
@@ -1440,7 +1463,7 @@ export function LocalAgentDetails({
                       </span>
                     </Tooltip>
                   </>
-                ) : incompatiblePath ? null : preset && !installationUnknown ? (
+                ) : incompatiblePath || unverifiedPath ? null : preset && !installationUnknown ? (
                   <Button
                     size="sm"
                     className="h-8 shrink-0 rounded-lg border border-transparent text-xs shadow-none"

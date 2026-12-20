@@ -117,6 +117,7 @@ describe('local agent system installation', () => {
 
   beforeEach(async () => {
     BaseService.resetInstances()
+    application.get('CacheService').deletePersist('local_agent.verification_failures')
     state.runtimeAvailable = true
     state.name = 'kilo'
     state.root = await mkdtemp(path.join(os.tmpdir(), 'agent system install '))
@@ -497,14 +498,65 @@ process.exit(Number(process.env.INSTALL_EXIT)); }
     })
   })
 
-  it('rejects a silent dsh --version even when it exits successfully', async () => {
-    state.name = 'dsh'
-    state.env = { SILENT_STUB: '1' }
-    expect(await new LocalAgentInstallService().install('deepseek-harness')).toMatchObject({
-      ok: false,
-      detail: expect.stringContaining('--version')
-    })
-  })
+  // oxlint-disable-next-line native-platform/explicit-tags -- This fixture uses the POSIX npm symlink layout.
+  it.skipIf(process.platform === 'win32').each(['remove', 'replace', 'retry'])(
+    'keeps a silent dsh unavailable despite valid metadata until recovery via %s',
+    async (recovery) => {
+      const presetId = 'deepseek-harness'
+      const config = { presetId, enabled: true, args: [], env: {} }
+      state.name = 'dsh'
+      state.env = { SILENT_STUB: '1' }
+      const directory = path.join(state.root, '@deepseek-ai/dsh')
+      const executable = path.join(state.root, 'dsh')
+      const version = '0.3.0-rc.4'
+      const cli = path.join(directory, 'cli.js')
+      await mkdir(directory, { recursive: true })
+      await writeFile(
+        path.join(directory, 'package.json'),
+        JSON.stringify({ name: '@deepseek-ai/dsh', version, bin: { dsh: 'cli.js' } })
+      )
+      await symlink(cli, executable)
+      const detect = async () => (await detectLocalAgents()).find((entry) => entry.presetId === presetId)
+      const detail = expect.stringContaining('Executable exited without version output')
+      const failure = {
+        source: 'none',
+        unverifiedPath: executable,
+        unverifiedSource: 'system',
+        verificationError: detail
+      }
+      const service = new LocalAgentInstallService()
+      MockApplicationUtils.setService('LocalAgentInstallService', service)
+      for (let attempt = 0; attempt < 2; attempt++) {
+        expect(await service.install(presetId)).toMatchObject({ ok: false, reason: 'failed', detail })
+        const detection = await detect()
+        expect(detection).toMatchObject(failure)
+        expect(detection?.path).toBeUndefined()
+        expect(detection?.version).toBeUndefined()
+        expect(await service.getVersion(presetId, false)).toEqual({ canUpgrade: false })
+        await expect(resolveAcpLaunch(config)).rejects.toMatchObject({ code: 'LOCAL_AGENT_NOT_INSTALLED' })
+      }
+      BaseService.resetInstances()
+      const reloaded = new LocalAgentInstallService()
+      MockApplicationUtils.setService('LocalAgentInstallService', reloaded)
+      expect(await detect()).toMatchObject(failure)
+      if (recovery === 'remove') {
+        expect(await reloaded.uninstall(presetId, executable)).toEqual({ ok: true })
+        expect((await detect())?.unverifiedPath).toBeUndefined()
+        return
+      }
+      state.env = {}
+      if (recovery === 'replace') {
+        await writeRunnableStub(cli, '#!/usr/bin/env node\nprocess.exit(0)\n')
+        expect(await detect()).toMatchObject(failure)
+        await writeRunnableStub(cli)
+      } else {
+        expect(await reloaded.install(presetId)).toMatchObject({ ok: true, reused: true })
+      }
+      expect(await detect()).toMatchObject({ source: 'system', path: executable, version })
+      expect((await reloaded.getVersion(presetId, false)).current).toBe(version)
+      expect(await resolveAcpLaunch(config)).toMatchObject({ executable, args: ['--profile', 'acp'] })
+    }
+  )
 
   it('replaces a silent dsh instead of reusing it', async () => {
     state.name = 'dsh'

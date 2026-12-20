@@ -893,7 +893,71 @@ describe('local agent settings navigation', () => {
     expect(screen.queryByText(/网络及安装目录权限/)).not.toBeInTheDocument()
   })
 
-  it.each(['retry', 'uninstall and reinstall'])(
+  it('keeps failed DeepSeek verification visible across retry and reload until Chat is usable', async () => {
+    const presetId = 'deepseek-harness'
+    navigation.search = { id: presetId }
+    const path = '/user/bin/dsh'
+    const version = '0.3.0-rc.4'
+    const detail = 'Executable exited without version output'
+    let attempts = 0
+    vi.mocked(useIpcOn).mockClear()
+    MockUseCacheUtils.setCacheValue('local_agent.versions', {
+      [presetId]: { path, current: version, canUpgrade: false }
+    })
+    publishAgent(localAgent('DeepSeek Harness', { presetId, enabled: true }, 'local-dsh'))
+    vi.mocked(ipcApi.request).mockImplementation(async (route) => {
+      if (route === 'ai.local_agents.detect') {
+        if (attempts >= 3) return [{ presetId, source: 'system', path, version }] as never
+        return [
+          {
+            presetId,
+            source: 'none',
+            ...(attempts && { unverifiedPath: path, unverifiedSource: 'system', verificationError: detail })
+          }
+        ] as never
+      }
+      if (route === 'ai.local_agents.install') {
+        attempts++
+        const notify = vi
+          .mocked(useIpcOn)
+          .mock.calls.find(([name]) => name === 'binary.availability_changed')![1] as () => void
+        notify()
+        return attempts < 3 ? { ok: false, reason: 'failed', detail } : { ok: true, path, reused: true }
+      }
+      if (route === 'ai.local_agents.version') return { current: version, canUpgrade: false }
+      return { models: [] }
+    })
+    const user = userEvent.setup()
+    const checkFailed = async () => {
+      expect(await screen.findByRole('button', { name: 'DeepSeek Harness · 验证失败' })).toBeVisible()
+      expect(screen.getAllByText('验证失败')).toHaveLength(2)
+      expect(screen.getByText(/Executable exited without version output/)).toHaveTextContent(/安装失败/)
+      expect(screen.queryByText('已安装')).not.toBeInTheDocument()
+      expect(screen.queryByText(/0\.3\.0-rc\.4/)).not.toBeInTheDocument()
+      expect(screen.queryByRole('button', { name: '对话' })).not.toBeInTheDocument()
+      expect(screen.getByRole('button', { name: '卸载' })).toBeVisible()
+    }
+    const view = render(<LocalAgentDirectory />)
+    await user.click(await screen.findByRole('button', { name: '安装' }))
+    await checkFailed()
+    await user.click(screen.getByRole('button', { name: '重试' }))
+    await waitFor(() => expect(attempts).toBe(2))
+    await checkFailed()
+    view.unmount()
+    vi.mocked(useIpcOn).mockClear()
+    render(<LocalAgentDirectory />)
+    await checkFailed()
+    await user.click(screen.getByRole('button', { name: '重试' }))
+    expect(await screen.findByText('已安装')).toBeVisible()
+    expect(await screen.findByText('v' + version)).toBeVisible()
+    expect(screen.queryByText(/Executable exited/)).not.toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: '对话' }))
+    expect(ipcApi.request).toHaveBeenCalledWith('navigation.open_route_in_main', {
+      path: '/app/agents?agentId=local-dsh'
+    })
+  })
+
+  it.each(['retry', 'uninstall and reinstall', 'recover after external replacement'])(
     'can %s after discovery finds an unusable launcher',
     async (recovery) => {
       let attempts = 0
@@ -905,7 +969,15 @@ describe('local agent settings navigation', () => {
         if (route === 'ai.local_agents.detect') {
           return [
             present
-              ? { presetId: 'claude', source: 'system', path: launcherPath }
+              ? attempts === 1
+                ? {
+                    presetId: 'claude',
+                    source: 'none',
+                    unverifiedPath: launcherPath,
+                    unverifiedSource: 'system',
+                    verificationError: failedProbe
+                  }
+                : { presetId: 'claude', source: 'system', path: launcherPath }
               : { presetId: 'claude', source: 'none' }
           ] as never
         }
@@ -928,8 +1000,16 @@ describe('local agent settings navigation', () => {
       await user.click(await screen.findByRole('button', { name: '安装' }))
       await user.click(screen.getByRole('button', { name: '重新检测' }))
 
-      expect(await screen.findByRole('button', { name: 'Claude Code · 已安装' })).toBeVisible()
+      expect(await screen.findByRole('button', { name: 'Claude Code · 验证失败' })).toBeVisible()
       expect(screen.getByText(/Installed executable failed verification/)).toBeVisible()
+      if (recovery === 'recover after external replacement') {
+        attempts++
+        await user.click(screen.getByRole('button', { name: '重新检测' }))
+        expect(await screen.findByRole('button', { name: 'Claude Code · 已安装' })).toBeVisible()
+        expect(screen.queryByText(/Installed executable failed verification/)).not.toBeInTheDocument()
+        expect(screen.queryByRole('button', { name: '重试' })).not.toBeInTheDocument()
+        return
+      }
       if (recovery === 'retry') {
         await user.click(await screen.findByRole('button', { name: '重试' }))
       } else {
@@ -945,6 +1025,8 @@ describe('local agent settings navigation', () => {
         await user.click(await screen.findByRole('button', { name: '安装' }))
       }
       expect(await screen.findByText(/已找到安装/)).toBeVisible()
+      await user.click(screen.getByRole('button', { name: '重新检测' }))
+      expect(await screen.findByRole('button', { name: 'Claude Code · 已安装' })).toBeVisible()
       expect(screen.queryByRole('button', { name: '重试' })).not.toBeInTheDocument()
     }
   )

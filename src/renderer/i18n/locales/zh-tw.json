@@ -3266,6 +3266,7 @@
   "local_agents.uninstall_success": "已解除安裝，設定和聊天記錄已保留。",
   "local_agents.uninstall_title": "解除安裝 {{name}}？",
   "local_agents.uninstalling": "正在解除安裝…",
+  "local_agents.verification_failed": "驗證失敗",
   "marketplace.added": "已新增",
   "marketplace.agent_category.academic": "學術",
   "marketplace.agent_category.analysis": "分析",

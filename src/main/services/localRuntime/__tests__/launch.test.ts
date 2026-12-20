@@ -14,6 +14,7 @@ import { resolveAcpLaunch, resolveAcpModelLaunch } from '@main/ai/runtime/acp/ac
 import { resolveClaudeLaunch } from '@main/ai/runtime/claudeCode/localClaudeLaunch'
 import { resolveCliProgram } from '@main/ai/runtime/cli/cliProgram'
 import { systemAgentEntry } from '@main/ai/runtime/cli/installedCli'
+import { recordInstallVerificationFailure } from '@main/ai/runtime/cli/installVerification'
 import { spawnLocalAgentStdio } from '@main/ai/runtime/stdioProcess'
 import type * as Platform from '@main/core/platform'
 import type * as ShellEnv from '@main/utils/shellEnv'
@@ -241,6 +242,21 @@ describe('local agent installation resolution', () => {
       expect((await resolveLocalAgentLaunch(config)).executable).toBe(managed)
     }
   )
+
+  it('forgets a failed DeepSeek launcher after external removal and allows a new installation', async () => {
+    const executable = path.join(directory, 'dsh')
+    const deepseek = { ...config, presetId: 'deepseek-harness' }
+    await writeFile(executable, '', { mode: 0o755 })
+    inventory.snapshots.dsh = { name: 'dsh', availability: { source: 'system', path: executable } }
+    await recordInstallVerificationFailure('dsh', executable, 'Executable exited without version output')
+    await expect(resolveLocalAgentLaunch(deepseek)).rejects.toMatchObject({ code: 'LOCAL_AGENT_NOT_INSTALLED' })
+    await rm(executable)
+    inventory.snapshots.dsh = { name: 'dsh', availability: { source: 'none' } }
+    await detectLocalAgents()
+    await writeFile(executable, '', { mode: 0o755 })
+    inventory.snapshots.dsh = { name: 'dsh', availability: { source: 'system', path: executable } }
+    expect((await resolveLocalAgentLaunch(deepseek)).executable).toBe(executable)
+  })
 
   it('rejects a DeepSeek installation without the ACP profile during detection and launch', async () => {
     inventory.snapshots.dsh = {

@@ -720,6 +720,19 @@ export type MainPersistCacheSchema = {
   // a @main enum (no reverse import), so the key type is `string`; the
   // windowBoundsTracker is the sole writer and controls which keys appear.
   'window.bounds': Record<string, CacheValueTypes.WindowBoundsState>
+  'local_agent.verification_failures': Record<
+    string,
+    {
+      path: string
+      resolvedPath: string
+      mtimeMs: number
+      size: number
+      ino: number
+      dev: number
+      detail: string
+      failedAt: number
+    }
+  >
   'local_agent.session_overrides': Record<string, LocalAgentSessionOverrides>
   // Positive-only startup prewarm list: Agent IDs previously observed returning `available` subscription quota.
   'local_agent.subscription_usage.prewarm_agents': Record<string, number>
@@ -739,6 +752,7 @@ export const DefaultMainPersistCache: MainPersistCacheSchema = {
   'codex.client_version': { version: null, checkedAt: null },
   'internal.persist_probe': 0,
   'window.bounds': {},
+  'local_agent.verification_failures': {},
   'local_agent.session_overrides': {},
   'local_agent.subscription_usage.prewarm_agents': {},
   'plugin.persist_cache': {},

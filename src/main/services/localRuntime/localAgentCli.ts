@@ -29,7 +29,22 @@ export async function detectLocalAgents(): Promise<LocalAgentDetection[]> {
   const unresolved = (command: string) => !snapshots[command] || snapshots[command].application?.status === 'unknown'
   return Promise.all(
     LOCAL_CLI_AGENT_PRESETS.map(async (preset) => {
-      const { available: detected, installed } = await inspectAgentInstallation(preset, snapshots)
+      let inspection = await inspectAgentInstallation(preset, snapshots)
+      if (inspection.unverified) {
+        const { path, source } = inspection.unverified
+        await application.get('LocalAgentInstallService').recheckChangedInstallation(preset.executable, path, source)
+        inspection = await inspectAgentInstallation(preset, snapshots)
+        if (inspection.unverified) {
+          return {
+            presetId: preset.id,
+            source: 'none',
+            unverifiedPath: path,
+            unverifiedSource: source,
+            verificationError: inspection.unverified.detail
+          }
+        }
+      }
+      const { available: detected, installed } = inspection
       const available = detected.source === 'none' ? (getClaudeSdkFallback(preset.executable) ?? detected) : detected
       const terminal =
         preset.terminalCli && (available.source === 'none' || available.componentId !== preset.terminalCli.executable)

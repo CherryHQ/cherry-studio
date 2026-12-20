@@ -14,6 +14,12 @@ import { loggerService } from '@logger'
 import { resolveLocalContext } from '@main/ai/agentSession/localContext'
 import { inspectAgentInstallation, selectAvailableInstallation } from '@main/ai/runtime/cli/installedCli'
 import { readInstalledPackageVersion, resolveInstalledExecutable } from '@main/ai/runtime/cli/installedVersion'
+import {
+  clearInstallVerificationFailure,
+  getInstallVerificationFailure,
+  matchesVerificationFailure,
+  recordInstallVerificationFailure
+} from '@main/ai/runtime/cli/installVerification'
 import { resolveRequiredRuntime } from '@main/ai/runtime/cli/runtimeDependency'
 import { BaseService, DependsOn, Injectable, Phase, ServicePhase } from '@main/core/lifecycle'
 import { stripInheritedCherryProxyMarkers } from '@main/services/proxy/agentProxyEnvironment'
@@ -242,7 +248,7 @@ export class LocalAgentInstallService extends BaseService {
   }
 
   private async resolveUninstallComponents(target: InstallTarget, expectedPath: string) {
-    const primary = await this.detect(target)
+    const primary = await this.detect(target, { includeUnverified: true })
     if (primary.source === 'none' || primary.path !== expectedPath) return []
     const presets = target.cli
       ? LOCAL_CLI_AGENT_PRESETS.filter(
@@ -263,7 +269,10 @@ export class LocalAgentInstallService extends BaseService {
       }
     }
     const installed = await Promise.all(
-      [...targets.values()].map(async (target) => ({ target, detected: await this.detect(target) }))
+      [...targets.values()].map(async (target) => ({
+        target,
+        detected: await this.detect(target, { includeUnverified: true })
+      }))
     )
     return installed.flatMap(({ target, detected }) =>
       detected.source === 'none' ? [] : [{ executable: target.executable, path: detected.path, target }]
@@ -283,12 +292,15 @@ export class LocalAgentInstallService extends BaseService {
     return operation
   }
 
-  private async detect(target: InstallTarget, { systemOnly = false, includeIncompatible = false } = {}) {
+  private async detect(
+    target: InstallTarget,
+    { systemOnly = false, includeIncompatible = false, includeUnverified = false } = {}
+  ) {
     const names = [target.executable, ...(target.aliases ?? [])]
     const snapshots = await application.get('BinaryManager').getToolSnapshots(names)
     const installed = includeIncompatible
-      ? (await inspectAgentInstallation(target, snapshots)).installed
-      : await selectAvailableInstallation(target, snapshots)
+      ? (await inspectAgentInstallation(target, snapshots, { includeUnverified })).installed
+      : await selectAvailableInstallation(target, snapshots, { includeUnverified })
     return systemOnly && installed.source === 'mise' ? { source: 'none' as const } : installed
   }
 
@@ -422,7 +434,7 @@ export class LocalAgentInstallService extends BaseService {
   }
 
   private async removalAction(target: InstallTarget, expectedPath: string, env: Record<string, string>) {
-    const detected = await this.detect(target)
+    const detected = await this.detect(target, { includeUnverified: true })
     if (detected.source === 'none' || detected.path !== expectedPath) return undefined
     if (detected.source === 'mise') {
       const names = [target.executable, ...(target.aliases ?? [])]
@@ -557,11 +569,12 @@ export class LocalAgentInstallService extends BaseService {
       }
       for (const { component, action } of actions) {
         this.abort.signal.throwIfAborted()
-        const current = await this.detect(component.target)
+        const current = await this.detect(component.target, { includeUnverified: true })
         if (current.source === 'none' || current.path !== component.path)
           return { ok: false, reason: removed.length ? 'partial' : 'changed', removed, remaining }
         await action()
         await this.verifyRemoved(component.path)
+        clearInstallVerificationFailure(component.executable)
         removed.push(component.executable)
         remaining = remaining.filter((name) => name !== component.executable)
       }
@@ -611,7 +624,11 @@ export class LocalAgentInstallService extends BaseService {
     try {
       this.abort.signal.throwIfAborted()
       await refreshShellEnv()
-      const existing = await this.detect(preset, { systemOnly, includeIncompatible: !!targetVersion })
+      const existing = await this.detect(preset, {
+        systemOnly,
+        includeUnverified: true,
+        includeIncompatible: !!targetVersion
+      })
       let env = mergeInstallProxyEnv(await getRawShellEnv(this.abort.signal))
       let resolvedRuntime: Awaited<ReturnType<typeof resolveRequiredRuntime>>
       const verificationEnv = (source?: string) => {
@@ -641,10 +658,10 @@ export class LocalAgentInstallService extends BaseService {
             resolvedRuntime = await resolveRequiredRuntime(runtime, env)
             return !!resolvedRuntime
           }
-          const detected = await this.detect(target, { systemOnly })
+          const detected = await this.detect(target, { systemOnly, includeUnverified: true })
           return (
             detected.source !== 'none' &&
-            (await this.isRunnableExecutable(detected.path, verificationEnv(detected.source)))
+            (await this.isRunnableExecutable(target.executable, detected.path, verificationEnv(detected.source)))
           )
         }
         if (await detectRunnableDependency()) continue
@@ -659,15 +676,15 @@ export class LocalAgentInstallService extends BaseService {
           resolvedRuntime = await resolveRequiredRuntime(runtime, env)
           if (!resolvedRuntime) return { ok: false, reason: 'not_detected' }
         } else {
-          const detected = await this.detect(target, { systemOnly })
+          const detected = await this.detect(target, { systemOnly, includeUnverified: true })
           if (detected.source === 'none') return { ok: false, reason: 'not_detected' }
-          await this.verifyInstalledExecutable(detected.path, verificationEnv(detected.source))
+          await this.verifyInstallation(target.executable, detected.path, verificationEnv(detected.source))
         }
       }
       if (
         existing.source !== 'none' &&
         !targetVersion &&
-        (await this.isRunnableExecutable(existing.path, verificationEnv(existing.source)))
+        (await this.isRunnableExecutable(preset.executable, existing.path, verificationEnv(existing.source)))
       ) {
         const failure = await this.ensureModelDependencies(preset, existing.path, env)
         if (failure) return failure
@@ -706,6 +723,7 @@ export class LocalAgentInstallService extends BaseService {
           targetVersion && existing.source !== 'none' ? existing.path : repairablePath,
           (stagedExecutable) => this.verifyInstalledExecutable(stagedExecutable, verificationEnv())
         )
+        clearInstallVerificationFailure(preset.executable)
         application.get('IpcApiService').broadcast('binary.availability_changed', undefined)
         return { ok: true, reused: false, path: installedPath }
       }
@@ -715,13 +733,13 @@ export class LocalAgentInstallService extends BaseService {
         const args = withWindowsPowerShellProxy(recipe.command, recipe.args)
         const output = await this.run(command, args, env, undefined, true)
         await refreshShellEnv()
-        const installed = await this.detect(preset, { systemOnly })
-        application.get('IpcApiService').broadcast('binary.availability_changed', undefined)
+        const installed = await this.detect(preset, { systemOnly, includeUnverified: true })
         if (installed.source === 'none') {
+          application.get('IpcApiService').broadcast('binary.availability_changed', undefined)
           return { ok: false, reason: 'not_detected', detail: formatInstallErrorDetail(output) || undefined }
         }
         try {
-          await this.verifyInstalledExecutable(installed.path, verificationEnv(installed.source))
+          await this.verifyInstallation(preset.executable, installed.path, verificationEnv(installed.source))
         } catch (error) {
           if (existing.source !== 'none' && installed.path === existing.path) {
             const detail = error instanceof Error ? error.message : String(error)
@@ -736,10 +754,12 @@ export class LocalAgentInstallService extends BaseService {
       const failure = await this.installPackage(recipe, env)
       if (failure) return failure
       await refreshShellEnv()
-      const detected = await this.detect(preset, { systemOnly })
-      application.get('IpcApiService').broadcast('binary.availability_changed', undefined)
-      if (detected.source === 'none') return { ok: false, reason: 'not_detected', manager: recipe.manager }
-      await this.verifyInstalledExecutable(detected.path, verificationEnv(detected.source))
+      const detected = await this.detect(preset, { systemOnly, includeUnverified: true })
+      if (detected.source === 'none') {
+        application.get('IpcApiService').broadcast('binary.availability_changed', undefined)
+        return { ok: false, reason: 'not_detected', manager: recipe.manager }
+      }
+      await this.verifyInstallation(preset.executable, detected.path, verificationEnv(detected.source))
       const dependencyFailure = await this.ensureModelDependencies(preset, detected.path, env)
       if (dependencyFailure) return dependencyFailure
       return { ok: true, reused: false, path: detected.path }
@@ -761,9 +781,46 @@ export class LocalAgentInstallService extends BaseService {
     }
   }
 
-  private async isRunnableExecutable(executablePath: string, env: Record<string, string>): Promise<boolean> {
+  private async verifyInstallation(
+    executable: string,
+    executablePath: string,
+    env: Record<string, string>,
+    notify = true
+  ) {
     try {
       await this.verifyInstalledExecutable(executablePath, env)
+      clearInstallVerificationFailure(executable)
+    } catch (error) {
+      if (!this.abort.signal.aborted) {
+        const detail = formatInstallErrorDetail(error instanceof Error ? error.message : String(error))
+        await recordInstallVerificationFailure(executable, executablePath, detail)
+      }
+      throw error
+    } finally {
+      if (notify) application.get('IpcApiService').broadcast('binary.availability_changed', undefined)
+    }
+  }
+
+  async recheckChangedInstallation(executable: string, executablePath: string, source: string) {
+    const failure = getInstallVerificationFailure(executable)
+    if (!failure || failure.path !== executablePath || (await matchesVerificationFailure(failure, executablePath)))
+      return
+    if (this.operations.has(executable) || this.removals.has(executable)) return
+    const env = await getRawShellEnv(this.abort.signal)
+    await this.isRunnableExecutable(
+      executable,
+      executablePath,
+      source === 'system' ? env : mergeBinaryExecutionEnv(env, [application.getPath('cherry.bin')])
+    )
+  }
+
+  private async isRunnableExecutable(
+    executable: string,
+    executablePath: string,
+    env: Record<string, string>
+  ): Promise<boolean> {
+    try {
+      await this.verifyInstallation(executable, executablePath, env, false)
       return true
     } catch {
       return false

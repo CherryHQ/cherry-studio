@@ -3266,6 +3266,7 @@
   "local_agents.uninstall_success": "Uninstalled. Settings and chat history have been kept.",
   "local_agents.uninstall_title": "Uninstall {{name}}?",
   "local_agents.uninstalling": "Uninstalling…",
+  "local_agents.verification_failed": "Verification failed",
   "marketplace.added": "Added",
   "marketplace.agent_category.academic": "Academic",
   "marketplace.agent_category.analysis": "Analysis",

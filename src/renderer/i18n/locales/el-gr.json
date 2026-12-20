@@ -3266,6 +3266,7 @@
   "local_agents.uninstall_success": "Η απεγκατάσταση ολοκληρώθηκε. Οι ρυθμίσεις και το ιστορικό διατηρήθηκαν.",
   "local_agents.uninstall_title": "Απεγκατάσταση του {{name}};",
   "local_agents.uninstalling": "Γίνεται απεγκατάσταση…",
+  "local_agents.verification_failed": "Η επαλήθευση απέτυχε",
   "marketplace.added": "Προστέθηκε",
   "marketplace.agent_category.academic": "Ακαδημαϊκά",
   "marketplace.agent_category.analysis": "Ανάλυση",

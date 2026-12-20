@@ -3266,6 +3266,7 @@
   "local_agents.uninstall_success": "Đã gỡ cài đặt. Cài đặt và lịch sử trò chuyện được giữ lại.",
   "local_agents.uninstall_title": "Gỡ cài đặt {{name}}?",
   "local_agents.uninstalling": "Đang gỡ cài đặt…",
+  "local_agents.verification_failed": "Xác minh thất bại",
   "marketplace.added": "Đã thêm",
   "marketplace.agent_category.academic": "Học thuật",
   "marketplace.agent_category.analysis": "Phân tích",

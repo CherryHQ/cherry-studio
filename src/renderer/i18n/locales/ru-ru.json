@@ -3304,6 +3304,7 @@
   "local_agents.uninstall_success": "Удалено. Настройки и история чатов сохранены.",
   "local_agents.uninstall_title": "Удалить {{name}}?",
   "local_agents.uninstalling": "Удаление…",
+  "local_agents.verification_failed": "Ошибка проверки",
   "marketplace.added": "Добавлено",
   "marketplace.agent_category.academic": "Академический",
   "marketplace.agent_category.analysis": "Анализ",

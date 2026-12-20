@@ -3266,6 +3266,7 @@
   "local_agents.uninstall_success": "ถอนการติดตั้งแล้ว โดยเก็บการตั้งค่าและประวัติแชตไว้",
   "local_agents.uninstall_title": "ถอนการติดตั้ง {{name}} หรือไม่?",
   "local_agents.uninstalling": "กำลังถอนการติดตั้ง…",
+  "local_agents.verification_failed": "การตรวจสอบล้มเหลว",
   "marketplace.added": "เพิ่มแล้ว",
   "marketplace.agent_category.academic": "วิชาการ",
   "marketplace.agent_category.analysis": "การวิเคราะห์",

@@ -181,6 +181,9 @@ export interface LocalAgentDetection {
   uncertain?: true
   path?: string
   incompatiblePath?: string
+  unverifiedPath?: string
+  unverifiedSource?: string
+  verificationError?: string
   version?: string
   terminalPath?: string
   missingChatExecutable?: string

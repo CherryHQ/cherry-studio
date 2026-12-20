@@ -154,16 +154,19 @@ export function LocalAgentAdvancedSettings({
             </div>
           ) : (
             <div className="flex items-center justify-end gap-2">
-              {preset && detection?.path && detection.source !== 'bundled' && !config.executableOverride && (
-                <Button variant="outline" className="mr-auto" disabled={busy} onClick={() => void onUninstall()}>
-                  {busyAction === 'uninstall' ? (
-                    <Loader2 className="size-4 animate-spin" />
-                  ) : (
-                    <Trash2 className="lucide-custom size-4 text-muted-foreground" />
-                  )}
-                  {t(busyAction === 'uninstall' ? 'local_agents.uninstalling' : 'local_agents.uninstall')}
-                </Button>
-              )}
+              {preset &&
+                (detection?.path ?? detection?.unverifiedPath) &&
+                (detection.path ? detection.source : detection.unverifiedSource) !== 'bundled' &&
+                !config.executableOverride && (
+                  <Button variant="outline" className="mr-auto" disabled={busy} onClick={() => void onUninstall()}>
+                    {busyAction === 'uninstall' ? (
+                      <Loader2 className="size-4 animate-spin" />
+                    ) : (
+                      <Trash2 className="lucide-custom size-4 text-muted-foreground" />
+                    )}
+                    {t(busyAction === 'uninstall' ? 'local_agents.uninstalling' : 'local_agents.uninstall')}
+                  </Button>
+                )}
               <Button variant="outline" disabled={busy} onClick={close}>
                 {t('common.cancel')}
               </Button>
