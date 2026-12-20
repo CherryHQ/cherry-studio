@@ -57,9 +57,31 @@ describe('AgentSessionMessageBackend', () => {
     expect(agentSessionMessageService.getSessionMessage(sessionId, assistantMessageId).status).toBe('error')
   })
 
-  it('terminalizes an empty successful Agent reply on its reserved placeholder', async () => {
+  it('downgrades an empty Agent reply on its reserved placeholder to status=error with turn.no_content', async () => {
     const backend = new AgentSessionMessageBackend({ sessionId, assistantMessageId })
     const listener = new PersistenceListener({ topicId: 'agent-session:session-1', backend, onPersistFailed: vi.fn() })
+    await listener.onDone({ status: 'success', finalMessage: undefined })
+    expect(agentSessionMessageService.getSessionMessage(sessionId, assistantMessageId)).toMatchObject({
+      status: 'error',
+      data: {
+        parts: [
+          expect.objectContaining({
+            type: 'data-error',
+            data: expect.objectContaining({ i18nKey: 'turn.no_content', errorSource: 'local' })
+          })
+        ]
+      }
+    })
+  })
+
+  it('terminalizes an explicitly exempted empty Agent reply (allowEmptySuccess) as status=success', async () => {
+    const backend = new AgentSessionMessageBackend({ sessionId, assistantMessageId })
+    const listener = new PersistenceListener({
+      topicId: 'agent-session:session-1',
+      allowEmptySuccess: true,
+      backend,
+      onPersistFailed: vi.fn()
+    })
     await listener.onDone({ status: 'success', finalMessage: undefined })
     expect(agentSessionMessageService.getSessionMessage(sessionId, assistantMessageId)).toMatchObject({
       status: 'success',

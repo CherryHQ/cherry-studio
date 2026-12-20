@@ -7,6 +7,7 @@ import { useTranslation } from 'react-i18next'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import enUs from '@renderer/i18n/locales/en-us.json'
+import ptPt from '@renderer/i18n/locales/pt-pt.json'
 import zhCn from '@renderer/i18n/locales/zh-cn.json'
 import { toast } from '@renderer/services/toast'
 import { KNOWLEDGE_ITEM_ERROR_DIRECTORY_NOT_MIGRATED, KnowledgeRelativePathSchema } from '@shared/data/types/knowledge'
@@ -272,7 +273,57 @@ describe('KnowledgeItemRow', () => {
     expect(screen.getByText('B\\␣')).toHaveAttribute('title', '/tmp/B\\ ')
   })
 
+  it('distinguishes retained Unicode edge spaces and exposes the original directory paths', () => {
+    const names = ['Unicode', 'Unicode\u00A0', 'Unicode\u2002', '\u00A0']
+    render(
+      <>
+        {names.map((name, index) => (
+          <KnowledgeItemRow
+            key={name}
+            item={{
+              ...createDirectoryItem({ id: String(index) }),
+              data: { source: `/tmp/${name}`, relativePath: KnowledgeRelativePathSchema.parse(name) }
+            }}
+            {...defaultHandlers}
+          />
+        ))}
+      </>
+    )
+
+    const labels = names.map((name) => {
+      const source = `/tmp/${name}`
+      const label = screen.getByTitle(source, { normalizer: (text) => text })
+      expect(label).toBeVisible()
+      expect(label).toHaveAttribute('title', source)
+      return label.textContent
+    })
+    expect(labels).toEqual(['Unicode', 'Unicode[U+00A0]', 'Unicode[U+2002]', '[U+00A0]'])
+    expect(new Set(labels).size).toBe(4)
+  })
+
   it.each([
+    [' Hard', '␣Hard'],
+    ['\u00A0Hard', '[U+00A0]Hard'],
+    ['\u2002Hard', '[U+2002]Hard'],
+    [' \u00A0Mixed\u2002\t', '␣[U+00A0]Mixed[U+2002]␉'],
+    ['Notes\u3000', 'Notes[U+3000]'],
+    ['\u202F\u3000', '[U+202F][U+3000]'],
+    ['中文\u3000目录', '中文\u3000目录'],
+    ['\uFEFFNotes\u0085', '[U+FEFF]Notes[U+0085]']
+  ])('marks only edge whitespace in retained directory names (%s)', (name, expected) => {
+    const source = `/tmp/${name}`
+    const item = {
+      ...createDirectoryItem({ id: 'directory' }),
+      data: { source, relativePath: KnowledgeRelativePathSchema.parse(name) }
+    }
+    render(<KnowledgeItemRow item={item} {...defaultHandlers} />)
+
+    expect(screen.getByTitle(source, { normalizer: (text) => text }).textContent).toBe(expected)
+  })
+
+  it.each([
+    ['/tmp/parent/Unicode\u00A0', 'Unicode[U+00A0]'],
+    ['C:\\parent\\Unicode\u2002', 'Unicode[U+2002]'],
     ['/tmp/parent/A\\ ', 'A\\␣'],
     ['/tmp/parent/\t', '␉'],
     ['C:\\parent\\Notes\\', 'Notes'],
@@ -316,7 +367,7 @@ describe('KnowledgeItemRow', () => {
     await i18n.init({
       lng: 'en-US',
       keySeparator: false,
-      resources: { 'en-US': { translation: enUs }, 'zh-CN': { translation: zhCn } }
+      resources: { 'en-US': { translation: enUs }, 'zh-CN': { translation: zhCn }, 'pt-PT': { translation: ptPt } }
     })
     const user = userEvent.setup()
     const item = {
@@ -335,6 +386,7 @@ describe('KnowledgeItemRow', () => {
         expect(await screen.findByRole('tooltip')).toHaveTextContent(enUs[key])
         for (const [language, expected] of [
           ['zh-CN', zhCn[key]],
+          ['pt-PT', ptPt[key]],
           ['en-US', enUs[key]]
         ]) {
           await act(async () => {
@@ -343,6 +395,9 @@ describe('KnowledgeItemRow', () => {
           expect(row.getByText(expected)).toBeVisible()
           expect(screen.getByRole('tooltip').textContent).toBe(expected)
         }
+        expect(row.getByText(enUs[key])).toHaveTextContent(
+          `Local Models → ${enUs['settings.dependencies.localModels.ocr.name']}`
+        )
       }
     )
   })

@@ -1,16 +1,21 @@
-import { Check, Loader2, Plus, Trash2 } from 'lucide-react'
+import { Check, ChevronRight, Loader2, Plus, Trash2 } from 'lucide-react'
 import { memo, type MouseEvent, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { ConfirmDialog, ScrollArea } from '@cherrystudio/ui'
+import { ConfirmDialog, Dialog, ScrollArea } from '@cherrystudio/ui'
 import { PluginInstallReviewDialog } from '@renderer/components/extensions/PluginInstallReviewDialog'
 import { ipcApi } from '@renderer/ipc'
 import { toast } from '@renderer/services/toast'
+import { githubRepository } from '@renderer/utils/skillSourceAvatar'
 import type { PluginInstallPreview } from '@shared/ipc/schemas/plugin'
 import type { MarketplaceSkill } from '@shared/types/skillMarketplace'
 import { localizeMarketplaceText } from '@shared/utils/cherrySkillMarketplace'
 
 import {
+  MarketplaceDetailBody,
+  MarketplaceDetailContent,
+  MarketplaceDetailHeader,
+  MarketplaceSkeleton,
   MarketplaceCard,
   MarketplaceCardAction,
   MarketplaceGrid,
@@ -21,6 +26,30 @@ import { MARKETPLACE_CATEGORY_KEYS } from './marketplaceLabels'
 import { MarketplaceSkillDialog } from './MarketplaceSkillDialog'
 import { MarketplaceSkillIcon } from './MarketplaceSkillIcon'
 import type { MarketplaceUninstallPlan, useMarketplace } from './useMarketplace'
+
+type CuratedGroup = { id: string; repository: string; packages: MarketplaceSkill[] }
+type CuratedEntry = MarketplaceSkill | CuratedGroup
+
+function groupPackages(items: MarketplaceSkill[]): CuratedEntry[] {
+  const groups = new Map<string, CuratedGroup>()
+  const entries: CuratedEntry[] = []
+  for (const item of items) {
+    const repository = !item.subscription && githubRepository(item.githubRepoUrl)
+    if (!repository) {
+      entries.push(item)
+      continue
+    }
+    const key = repository.toLowerCase()
+    const group = groups.get(key)
+    if (group) group.packages.push(item)
+    else {
+      const entry = { id: 'repo:' + item.domain + ':' + key, repository, packages: [item] }
+      groups.set(key, entry)
+      entries.push(entry)
+    }
+  }
+  return entries.map((item) => ('packages' in item && item.packages.length === 1 ? item.packages[0] : item))
+}
 
 const MarketplaceSkillCard = memo(function MarketplaceSkillCard({
   skill,
@@ -67,8 +96,9 @@ const MarketplaceSkillCard = memo(function MarketplaceSkillCard({
             title={complete ? uninstallLabel : installLabel}
             disabled={installDisabled}
             aria-busy={busy}
-            onClick={() => {
+            onClick={(event) => {
               if (complete) onRequestUninstall(skill)
+              else if (!skill.subscription && skill.isCollection) onOpen(skill, event)
               else onInstall(skill)
             }}>
             {busy ? (
@@ -107,12 +137,18 @@ export function MarketplaceSkills({
   market,
   query,
   category = '',
+  categoryOf = (domain) => domain,
+  categoryOrder,
   preview = false,
   active
 }: {
   market: ReturnType<typeof useMarketplace>
   query: string
   category?: string
+  /** Maps a skill domain to the category it is listed under. */
+  categoryOf?: (domain: string) => string
+  /** Section order; sections follow the catalog order when omitted. */
+  categoryOrder?: readonly string[]
   preview?: boolean
   active: boolean
 }) {
@@ -133,6 +169,8 @@ export function MarketplaceSkills({
     completePluginInstall,
     skipped
   } = market
+  const [groupId, setGroupId] = useState<string | null>(null)
+  const groupTrigger = useRef<HTMLButtonElement | null>(null)
   const [selected, setSelected] = useState<MarketplaceSkill | null>(null)
   const [detailOpen, setDetailOpen] = useState(false)
   const [uninstallTarget, setUninstallTarget] = useState<{
@@ -165,6 +203,7 @@ export function MarketplaceSkills({
   useLayoutEffect(
     () => () => {
       setDetailOpen(false)
+      setGroupId(null)
       setSelected(null)
       setUninstallTarget(null)
     },
@@ -172,9 +211,10 @@ export function MarketplaceSkills({
   )
 
   const handleInstall = useCallback(
-    async (skill: MarketplaceSkill) => {
+    async (skill: MarketplaceSkill, memberPaths?: string[]) => {
       if (!isGithubPluginPackage?.(skill)) {
-        await mutateSkill(skill, 'install')
+        if (memberPaths) await mutateSkill(skill, 'install', undefined, memberPaths)
+        else await mutateSkill(skill, 'install')
         return
       }
       if (
@@ -260,7 +300,15 @@ export function MarketplaceSkills({
   const preparedSkills = useMemo(() => {
     const items = (catalog.data ?? []).map((skill) => ({
       skill,
-      haystack: [skill.name.en, skill.name.zh, skill.description.en, skill.description.zh, skill.author, ...skill.tags]
+      haystack: [
+        skill.name.en,
+        skill.name.zh,
+        skill.description.en,
+        skill.description.zh,
+        skill.author,
+        skill.githubRepoUrl,
+        ...skill.tags
+      ]
         .join(' ')
         .toLocaleLowerCase()
     }))
@@ -272,24 +320,30 @@ export function MarketplaceSkills({
     return preparedSkills
       .filter(
         ({ skill, haystack }) =>
-          (preview || !category || skill.domain === category) && (!search || haystack.includes(search))
+          (preview || !category || categoryOf(skill.domain) === category) && (!search || haystack.includes(search))
       )
       .map(({ skill }) => skill)
-  }, [preparedSkills, query, category, preview])
+  }, [preparedSkills, query, category, categoryOf, preview])
   const sections = useMemo(() => {
     if (preview) return [{ key: '', title: undefined, items: filtered.slice(0, 6) }]
-    const grouped = new Map<string, MarketplaceSkill[]>()
+    const grouped = new Map<string, MarketplaceSkill[]>(categoryOrder?.map((key) => [key, []]))
     for (const skill of filtered) {
-      const group = grouped.get(skill.domain) ?? []
+      const key = categoryOf(skill.domain)
+      const group = grouped.get(key) ?? []
       group.push(skill)
-      grouped.set(skill.domain, group)
+      grouped.set(key, group)
     }
-    return [...grouped].map(([domain, skills]) => ({
-      key: domain,
-      title: domain ? (MARKETPLACE_CATEGORY_KEYS[domain] ? t(MARKETPLACE_CATEGORY_KEYS[domain]) : domain) : undefined,
-      items: skills
-    }))
-  }, [filtered, preview, t])
+    return [...grouped]
+      .filter(([, skills]) => skills.length > 0)
+      .map(([domain, skills]) => ({
+        key: domain,
+        title: domain ? (MARKETPLACE_CATEGORY_KEYS[domain] ? t(MARKETPLACE_CATEGORY_KEYS[domain]) : domain) : undefined,
+        items: groupPackages(skills)
+      }))
+  }, [categoryOf, categoryOrder, filtered, preview, t])
+  const group = groupId
+    ? sections.flatMap((s) => s.items).find((s): s is CuratedGroup => 'packages' in s && s.id === groupId)
+    : undefined
   const resolveUninstallPlan = useCallback(
     (skill: MarketplaceSkill): MarketplaceUninstallPlan => {
       if (getUninstallPlan) return getUninstallPlan(skill)
@@ -401,14 +455,40 @@ export function MarketplaceSkills({
     ]
   )
 
+  const currentSkill = catalog.data?.find((item) => item.id === selected?.id) ?? selected
+  const renderEntry = (entry: CuratedEntry) => {
+    if (!('packages' in entry)) return renderSkillItem(entry)
+    return (
+      <MarketplaceCard
+        name={entry.repository}
+        description={entry.packages
+          .slice(0, 3)
+          .map((pkg) => localizeMarketplaceText(pkg.name, i18n.language))
+          .join(' · ')}
+        icon={<MarketplaceSkillIcon skill={{ ...entry.packages[0], icon: null }} />}
+        action={<ChevronRight aria-hidden className="mr-1 size-4 text-muted-foreground" />}
+        onOpen={(event) => {
+          groupTrigger.current = event.currentTarget
+          setGroupId(entry.id)
+        }}>
+        <span className="text-xs font-normal text-foreground-tertiary">
+          {t('marketplace.included_skills', { total: entry.packages.length })}
+        </span>
+      </MarketplaceCard>
+    )
+  }
   const headerContent = (
     <>
-      <MarketplaceLoadState
-        loading={catalog.isLoading}
-        error={catalog.error}
-        empty={!filtered.length}
-        retry={() => catalog.mutate().catch(() => {})}
-      />
+      {catalog.isLoading && !catalog.error ? (
+        <MarketplaceSkeleton count={preview ? 6 : 12} />
+      ) : (
+        <MarketplaceLoadState
+          loading={catalog.isValidating && !filtered.length}
+          error={catalog.error}
+          empty={!filtered.length}
+          retry={() => catalog.mutate().catch(() => {})}
+        />
+      )}
       {installed.error ? (
         <MarketplaceLoadState error={installed.error} empty={false} retry={() => installed.refresh().catch(() => {})} />
       ) : pluginsCatalogError ? (
@@ -436,7 +516,7 @@ export function MarketplaceSkills({
           {sections.map((section) => (
             <section key={section.key} className="mb-7 last:mb-0">
               {section.title ? <h2 className="mb-3 text-sm font-medium">{section.title}</h2> : null}
-              <MarketplaceGrid items={section.items} renderItem={renderSkillItem} />
+              <MarketplaceGrid items={section.items} renderItem={renderEntry} />
             </section>
           ))}
         </>
@@ -445,20 +525,53 @@ export function MarketplaceSkills({
           sections={sections}
           header={headerContent}
           resetScrollKey={`${query}:${category}`}
-          renderItem={renderSkillItem}
+          renderItem={renderEntry}
         />
       )}
+      {group && (
+        <Dialog
+          open={active}
+          onOpenChange={(open) => {
+            if (!open) setGroupId(null)
+          }}>
+          <MarketplaceDetailContent
+            onCloseAutoFocus={(event) => {
+              event.preventDefault()
+              groupTrigger.current?.focus()
+            }}>
+            <MarketplaceDetailHeader
+              name={group.repository}
+              description={group.repository}
+              type={t('marketplace.type.skill')}
+              icon={<MarketplaceSkillIcon large skill={{ ...group.packages[0], icon: null }} />}>
+              <span className="text-xs text-muted-foreground">
+                {t('marketplace.included_skills', { total: group.packages.length })}
+              </span>
+            </MarketplaceDetailHeader>
+            <MarketplaceDetailBody>
+              <div className="space-y-2">
+                {group.packages.map((pkg) => (
+                  <div key={pkg.id}>{renderSkillItem(pkg)}</div>
+                ))}
+              </div>
+            </MarketplaceDetailBody>
+          </MarketplaceDetailContent>
+        </Dialog>
+      )}
       <MarketplaceSkillDialog
-        skill={catalog.data?.find((item) => item.id === selected?.id) ?? selected}
+        key={selected?.id}
+        onMembers={market.rememberMembers}
+        installedPaths={currentSkill ? new Set(installedMembers(currentSkill).map((m) => m.path)) : undefined}
+        skill={currentSkill}
         open={detailOpen && active}
         onOpenChange={setDetailOpen}
         onReturnFocus={() => triggerRef.current?.focus()}
-        installedCount={selected ? installedCount(selected) : 0}
+        installedCount={currentSkill ? installedCount(currentSkill) : 0}
         installedComplete={
-          selected
+          currentSkill
             ? isInstalled
-              ? isInstalled(selected)
-              : selected.members.length > 0 && installedCount(selected) === selected.members.length
+              ? isInstalled(currentSkill)
+              : currentSkill.members.length > 0 && installedCount(currentSkill) === currentSkill.members.length
             : false
         }
         installing={
@@ -470,7 +583,7 @@ export function MarketplaceSkills({
         }
         installedLoading={installedUnavailable}
         failures={selected ? (failures[selected.id] ?? []) : []}
-        onInstall={(skill) => void handleInstall(skill)}
+        onInstall={(skill, paths) => void handleInstall(skill, paths)}
       />
       <ConfirmDialog
         contentClassName="max-h-[90vh]"
