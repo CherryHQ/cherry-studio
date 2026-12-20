@@ -276,6 +276,10 @@ export interface ComposerSurfaceEditingState {
   onLocate?: () => void
   /** Save the edit in place, without resending. Omitted when the send button already saves. */
   onSave?: (draft: ComposerSerializedDraft) => void | Promise<void>
+  /** Defaults to sendDisabled when omitted. */
+  saveDisabled?: boolean
+  /** Defaults to sendBlockedReason only when saveDisabled is omitted. */
+  saveBlockedReason?: string
   /** Editable reasoning above the main text, when the edited message has unsigned reasoning. */
   reasoning?: ComposerSurfaceEditingReasoning
 }
@@ -2356,14 +2360,19 @@ export default function ComposerSurfaceRuntime({
   ])
 
   const onSaveEditing = editingState?.onSave
+  const isSaveEditingDisabled = editingState?.saveDisabled ?? sendDisabled
+  const saveEditingBlockedReason =
+    editingState?.saveDisabled !== undefined ? editingState.saveBlockedReason : sendBlockedReason
   const saveEditingDraft = useCallback(() => {
     if (!editor || !onSaveEditing) return
-    if (sendDisabled) {
-      showBlockedSendReason()
+    if (isSaveEditingDisabled) {
+      if (saveEditingBlockedReason) {
+        toast.error(saveEditingBlockedReason)
+      }
       return
     }
     void onSaveEditing(serializeComposerDocument(editor))
-  }, [editor, onSaveEditing, sendDisabled, showBlockedSendReason])
+  }, [editor, isSaveEditingDisabled, onSaveEditing, saveEditingBlockedReason])
 
   const handleExpandControlClick = useCallback(() => {
     if (hasCustomHeight) {

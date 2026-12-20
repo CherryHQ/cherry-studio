@@ -2242,6 +2242,23 @@ const ChatComposerInner = ({
     </div>
   ) : null
 
+  const editSaveDisabled =
+    (text.trim().length === 0 && files.length === 0) ||
+    (loading && !canSteer) ||
+    isSavingEdit ||
+    isDirectSending ||
+    sendDisabled ||
+    searching ||
+    runtimeModelPending ||
+    hasPendingReference ||
+    !!missingAssistantMessage ||
+    !!missingModelMessage ||
+    !!missingSelectedModelMessage
+  const editSaveBlockedReason =
+    isSavingEdit || isDirectSending || sendDisabled || hasPendingReference
+      ? t('common.loading')
+      : (missingAssistantMessage ?? missingModelMessage ?? missingSelectedModelMessage)
+
   return (
     <ComposerToolDerivedStateProvider
       couldAddImageFile={canAddImageFile}
@@ -2269,26 +2286,8 @@ const ChatComposerInner = ({
           resolveKnowledgeBaseMarker={resolveKnowledgeBaseMarker}
           placeholder={searching ? t('chat.input.translating') : placeholderText}
           sendMessageShortcut={sendMessageShortcut}
-          sendDisabled={
-            (text.trim().length === 0 && files.length === 0) ||
-            (loading && !canSteer) ||
-            isSavingEdit ||
-            editingModelsPending ||
-            isDirectSending ||
-            sendDisabled ||
-            searching ||
-            runtimeModelPending ||
-            hasPendingReference ||
-            !!missingAssistantMessage ||
-            !!missingModelMessage ||
-            !!missingSelectedModelMessage ||
-            (quotaBlocksSend && !editingMessageForCurrentTopic)
-          }
-          sendBlockedReason={
-            isSavingEdit || editingModelsPending || isDirectSending || sendDisabled || hasPendingReference
-              ? t('common.loading')
-              : (missingAssistantMessage ?? missingModelMessage ?? missingSelectedModelMessage)
-          }
+          sendDisabled={editSaveDisabled || editingModelsPending || (quotaBlocksSend && !editingMessageForCurrentTopic)}
+          sendBlockedReason={editingModelsPending ? t('common.loading') : editSaveBlockedReason}
           isLoading={loading}
           onSendDraft={handleSendDraft}
           editingState={
@@ -2310,6 +2309,8 @@ const ChatComposerInner = ({
                         hint: t('message.reasoning.edit_hint')
                       }
                     : undefined,
+                  saveDisabled: editSaveDisabled,
+                  saveBlockedReason: editSaveBlockedReason,
                   // Assistant edits already save in place on send; only user edits need a save-only path.
                   onSave:
                     editingMessageForCurrentTopic.message.role === 'assistant' ? undefined : handleSaveEditedMessage

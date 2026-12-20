@@ -13,6 +13,7 @@ import { Button as ToolbarButton } from '@cherrystudio/ui/components/primitives/
 import type { QuickPanelInputAdapter, QuickPanelInputEvent, QuickPanelListItem } from '@renderer/components/QuickPanel'
 import { CodeStyleContext } from '@renderer/hooks/useCodeStyle'
 import zhCn from '@renderer/i18n/locales/zh-cn.json'
+import { toast } from '@renderer/services/toast'
 import { voiceTargetManager } from '@renderer/services/voice'
 import { VoiceTargetManager } from '@renderer/services/voice/VoiceTargetManager'
 import { COMPOSER_FILE_KIND, type FileMetadata } from '@renderer/types/file'
@@ -1292,6 +1293,48 @@ describe('ComposerSurface', () => {
 
     fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Home' })
     expect(editorContainer).toHaveStyle({ height: '46px' })
+  })
+
+  it('allows in-place saving while resend is blocked', () => {
+    const onSave = vi.fn()
+    const onSendDraft = vi.fn()
+    render(
+      <ComposerSurface
+        {...baseProps}
+        text="edited"
+        onSendDraft={onSendDraft}
+        sendDisabled
+        sendBlockedReason="common.loading"
+        editingState={{ messageId: 'message-1', onCancel: vi.fn(), onSave, saveDisabled: false }}
+      />
+    )
+
+    fireEvent.click(screen.getByRole('button', { name: 'common.save' }))
+    expect(onSave).toHaveBeenCalledTimes(1)
+    expect(toast.error).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: 'chat.input.send' }))
+    expect(onSendDraft).not.toHaveBeenCalled()
+    expect(toast.error).toHaveBeenCalledWith('common.loading')
+  })
+
+  it.each([
+    { sendDisabled: false, save: { saveDisabled: true, saveBlockedReason: 'custom.reason' }, reason: 'custom.reason' },
+    { sendDisabled: true, save: {}, reason: 'common.loading' }
+  ])('blocks in-place saving with $reason', ({ sendDisabled, save, reason }) => {
+    const onSave = vi.fn()
+    render(
+      <ComposerSurface
+        {...baseProps}
+        text="edited"
+        sendDisabled={sendDisabled}
+        sendBlockedReason="common.loading"
+        editingState={{ messageId: 'message-1', onCancel: vi.fn(), onSave, ...save }}
+      />
+    )
+
+    fireEvent.click(screen.getByRole('button', { name: 'common.save' }))
+    expect(onSave).not.toHaveBeenCalled()
+    expect(toast.error).toHaveBeenCalledWith(reason)
   })
 
   it('renders editing controls in a full-width header inside the inputbar', () => {

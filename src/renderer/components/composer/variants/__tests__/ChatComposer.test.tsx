@@ -15,7 +15,7 @@ import {
   useEffect
 } from 'react'
 import type * as ReactI18nextModule from 'react-i18next'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, onTestFinished as afterTest, vi } from 'vitest'
 
 import * as ui from '@cherrystudio/ui'
 import { cacheService } from '@data/CacheService'
@@ -255,7 +255,6 @@ vi.mock('@renderer/components/composer/ComposerSurface', () => {
       open: mocks.unifiedPanelOpen
     }
 
-    mocks.surfaceProps = props
     const sendAccessory =
       typeof props.sendAccessory === 'function'
         ? props.sendAccessory(inputAdapter, unifiedPanelControl)
@@ -276,6 +275,7 @@ vi.mock('@renderer/components/composer/ComposerSurface', () => {
 
   return {
     default: (props: ComposerSurfaceProps) => {
+      mocks.surfaceProps = props
       const Surface = mocks.realSurface ?? MockComposerSurface
       return <Surface {...props} />
     }
@@ -623,6 +623,7 @@ vi.mock('@renderer/hooks/useKnowledgeBase', () => ({
 vi.mock('@renderer/hooks/useModel', () => ({
   useDefaultModel: () => ({ setDefaultModel: mocks.setDefaultModel }),
   useModelById: (modelId?: string) => ({
+    isLoading: !!modelId && modelId === mocks.historicalModel?.id && mocks.modelsLoading,
     model: modelId
       ? {
           ...(modelId === mocks.historicalModel?.id ? mocks.historicalModel : modelId === modelB.id ? modelB : model),
@@ -5226,7 +5227,8 @@ describe('ChatComposer', () => {
           useMentionedModelSelector={!!reopened}
           lastUsedModelId={reopened && mocks.historicalModel.id}
         />
-      </MessageEditingProvider>
+      </MessageEditingProvider>,
+      { wrapper: QuickPanelProvider }
     )
     await waitFor(() => expect(mocks.surfaceProps?.editingState?.messageId).toBe('old-turn'))
     return { forkAndResend, editMessage, onSend }
@@ -5329,6 +5331,7 @@ describe('ChatComposer', () => {
   it('waits for locked models before validating a retained WAV on resend', async () => {
     const { draft, forkAndResend, catalog } = await editLockedWav({ loading: true })
     expect(mocks.surfaceProps?.sendDisabled).toBe(true)
+    expect(mocks.surfaceProps?.editingState?.saveDisabled).toBe(false)
     expect(mocks.surfaceProps?.sendBlockedReason).toBe('common.loading')
     await act(async () => {
       await mocks.surfaceProps!.onSendDraft(draft)
@@ -5384,6 +5387,46 @@ describe('ChatComposer', () => {
     expect(forkAndResend).not.toHaveBeenCalled()
     expect(toast.error).toHaveBeenCalledWith('chat.input.unsupported_audio_file')
   })
+
+  it.each(['locked models', 'an inherited model'])(
+    'saves via the edit header during loading of %s',
+    async (scenario) => {
+      const user = userEvent.setup()
+      const createRange = document.createRange.bind(document)
+      const rangeSpy = vi.spyOn(document, 'createRange').mockImplementation(() => {
+        const range = createRange()
+        range.getBoundingClientRect = () => new DOMRect()
+        range.getClientRects = () => [] as unknown as DOMRectList
+        return range
+      })
+      afterTest(() => rangeSpy.mockRestore())
+      mocks.realSurface = (await vi.importActual<typeof ComposerSurfaceModule>('../../ComposerSurface')).default
+      mocks.modelsLoading = true
+      const { draft, file, editMessage, forkAndResend, onSend } = await editRetainedMedia('openai', {
+        audio: true,
+        snapshot: true,
+        size: 40_320_044,
+        lockedModels: scenario === 'locked models' ? [model, modelB] : undefined
+      })
+      const save = await screen.findByRole('button', { name: 'common.save' })
+      act(() => mocks.surfaceProps!.onTextChange(draft.text))
+      await screen.findByText(draft.text)
+      const send = screen.getByRole('button', { name: 'chat.input.send' })
+      expect(send).toHaveAttribute('aria-disabled', 'true')
+      await user.click(send)
+      expect(toast.error).toHaveBeenCalledWith('common.loading')
+      expect(forkAndResend).not.toHaveBeenCalled()
+      vi.mocked(toast.error).mockClear()
+
+      await user.click(save)
+      expect.soft(toast.error).not.toHaveBeenCalled()
+      expect.soft(editMessage).toHaveBeenCalledTimes(1)
+      expect.soft(editMessage.mock.calls[0]?.[1]).toMatchObject([{ type: 'text', text: draft.text }, file])
+      expect(forkAndResend).not.toHaveBeenCalled()
+      expect(onSend).not.toHaveBeenCalled()
+      expect(screen.queryByRole('button', { name: 'common.save' })).not.toBeInTheDocument()
+    }
+  )
 
   it('saves an oversized WAV in place while locked models are loading', async () => {
     const { draft, file, editMessage, forkAndResend } = await editLockedWav({ loading: true })
