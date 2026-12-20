@@ -283,12 +283,17 @@ describe('JobManager schedule control APIs', () => {
       })
     })
 
-    it('runs a skip-missed fire delivered just after the due time the machine woke for', async () => {
+    it('runs a skip-missed fire delivered just after the due time the machine woke for and reports the earlier ones', async () => {
       const { id } = registerCron('sleep-wake-before-slot', '0 * * * *', { kind: 'skip-missed' })
 
-      await sleepUntil('2030-01-01T09:59:50Z')
+      await sleepUntil('2030-01-01T11:59:50Z')
       expect(jobService.list({ scheduleId: id })).toHaveLength(1)
-      expect(onMissed).not.toHaveBeenCalled()
+      expect(onMissed).toHaveBeenCalledExactlyOnceWith({
+        scheduleId: id,
+        type: DUMMY_TYPE,
+        missedCount: 3,
+        lastFireAt: null
+      })
     })
 
     it('still runs an after-startup fire delivered after a sleep', async () => {

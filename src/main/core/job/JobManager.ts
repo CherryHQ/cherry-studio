@@ -2248,36 +2248,36 @@ export class JobManager extends BaseService {
   // ---------------- Schedule arming + catch-up ----------------
 
   /**
-   * Whether a cron fire is a missed fire that `skip-missed` must not run: a
-   * natural fire arriving more than `LATE_CRON_FIRE_MS` after the persisted
-   * `nextRun`. Croner delivers one within 30 s of a wake from system sleep for
-   * every due time the sleep passed, so the fire is on time when one of those
-   * due times lies within `LATE_CRON_FIRE_MS` of it. Manual runs are never late.
+   * How `skip-missed` handles a natural cron fire arriving more than
+   * `LATE_CRON_FIRE_MS` after the persisted `nextRun`. Croner delivers one within
+   * 30 s of a wake from system sleep for every due time the sleep passed, so the
+   * fire runs when one of those due times lies within `LATE_CRON_FIRE_MS` of it
+   * and is skipped otherwise. `null` for every other fire; manual runs are never late.
    */
-  private isSkippedLateCronFire(schedule: JobScheduleSnapshot, firedAt: number): boolean {
-    if (schedule.trigger.kind !== 'cron' || schedule.catchUpPolicy.kind !== 'skip-missed') return false
-    if (this.manualCronFireIds.has(schedule.id) || schedule.nextRun === null) return false
-    if (firedAt - Date.parse(schedule.nextRun) <= LATE_CRON_FIRE_MS) return false
-    return countFiresBetween(schedule.trigger, firedAt - LATE_CRON_FIRE_MS, firedAt, 1) === 0
+  private lateCronFire(schedule: JobScheduleSnapshot, firedAt: number): 'run' | 'skip' | null {
+    if (schedule.trigger.kind !== 'cron' || schedule.catchUpPolicy.kind !== 'skip-missed') return null
+    if (this.manualCronFireIds.has(schedule.id) || schedule.nextRun === null) return null
+    if (firedAt - Date.parse(schedule.nextRun) <= LATE_CRON_FIRE_MS) return null
+    return countFiresBetween(schedule.trigger, firedAt - LATE_CRON_FIRE_MS, firedAt, 1) === 0 ? 'skip' : 'run'
   }
 
   /**
-   * Report a skipped late fire as startup catch-up reports a missed one: `onMissed`
-   * with every due time from the persisted `nextRun` through the fire.
+   * Report the due times a late fire leaves unrun as startup catch-up reports
+   * missed ones: `onMissed` with every due time from the persisted `nextRun`
+   * through the fire, less the one the fire runs.
    */
-  private async reportLateCronMiss(schedule: JobScheduleSnapshot, firedAt: number): Promise<void> {
+  private async reportLateCronMiss(schedule: JobScheduleSnapshot, firedAt: number, runs: boolean): Promise<void> {
     const handler = this.handlers.get(schedule.type)
     if (!handler?.onMissed || schedule.nextRun === null) return
+    const ran = runs ? 1 : 0
+    const missedCount =
+      countFiresBetween(schedule.trigger, Date.parse(schedule.nextRun), firedAt, MAX_COUNTED_MISSED_FIRES + ran) - ran
+    if (missedCount <= 0) return
     try {
       await handler.onMissed({
         scheduleId: schedule.id,
         type: schedule.type,
-        missedCount: countFiresBetween(
-          schedule.trigger,
-          Date.parse(schedule.nextRun),
-          firedAt,
-          MAX_COUNTED_MISSED_FIRES
-        ),
+        missedCount,
         lastFireAt: schedule.lastRun ? Date.parse(schedule.lastRun) : null
       })
     } catch (err) {
@@ -2354,7 +2354,8 @@ export class JobManager extends BaseService {
       if (!currentSchedule?.enabled || isSpentOnce(currentSchedule)) return
 
       const firedAt = Date.now()
-      if (this.isSkippedLateCronFire(currentSchedule, firedAt)) {
+      const lateFire = this.lateCronFire(currentSchedule, firedAt)
+      if (lateFire === 'skip') {
         try {
           jobScheduleService.setNextRun(schedule.id, scheduler.getNextRun(scheduleKey)?.getTime() ?? null)
         } catch (err) {
@@ -2368,9 +2369,10 @@ export class JobManager extends BaseService {
           dueAt: currentSchedule.nextRun,
           firedAt: new Date(firedAt).toISOString()
         })
-        await this.reportLateCronMiss(currentSchedule, firedAt)
+        await this.reportLateCronMiss(currentSchedule, firedAt, false)
         return
       }
+      if (lateFire === 'run') await this.reportLateCronMiss(currentSchedule, firedAt, true)
       try {
         this.enqueue(currentSchedule.type as JobType, currentSchedule.jobInputTemplate as never, {
           scheduleId: currentSchedule.id
