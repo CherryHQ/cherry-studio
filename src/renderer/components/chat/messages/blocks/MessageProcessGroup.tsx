@@ -167,7 +167,11 @@ function ProcessHeader({ digest, expanded, props }: { digest: ToolGroupDigest; e
       {working && digest.errorCount > 0 && (
         <span className="shrink-0">{t('message.tools.digest.failedCount', { count: digest.errorCount })}</span>
       )}
-      {detail && <span className="truncate text-foreground-tertiary">{detail}</span>}
+      {detail && (
+        <span data-testid="process-header-detail" className="truncate text-muted-foreground">
+          {detail}
+        </span>
+      )}
     </span>
   )
 }
