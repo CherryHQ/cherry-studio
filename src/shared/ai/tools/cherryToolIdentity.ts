@@ -60,11 +60,18 @@ export function buildCherryBuiltinMcpToolName(toolName: string): string {
 // Only the Agent switch groups knowledge reads. Plugin tool switches remain independent.
 const knowledgeReads = new Set(['kb_search', 'kb_read', 'kb_list'])
 
-export function isAgentMcpToolDisabled(rawName: string, disabled: ReadonlySet<string> | readonly string[]) {
+export function isAgentMcpToolDisabled(
+  rawName: string,
+  disabled: ReadonlySet<string> | readonly string[],
+  serverKey?: string
+) {
   if (!rawName.startsWith('mcp__') || !('has' in disabled ? disabled.size : disabled.length)) return false
   const has = (name: string) => ('has' in disabled ? disabled.has(name) : disabled.includes(name))
   if (has(rawName) || has('mcp__*')) return true
-  const parts = parseFunctionCallToolName(rawName)
+  // External tool names may themselves contain '__'. Prefer the server bound by the adapter.
+  const parts = serverKey
+    ? { serverPart: serverKey, toolPart: rawName.slice(buildRawMcpToolName(serverKey, '').length) }
+    : parseFunctionCallToolName(rawName)
   if (!parts) return false
   const { serverPart: server, toolPart: tool } = parts
   const blocked = (id: string) => has('mcp__' + id) || has('mcp__' + id + '__*')

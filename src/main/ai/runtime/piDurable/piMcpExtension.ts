@@ -41,7 +41,7 @@ export function isPiToolDisabled(
   const serverNamedTool = `mcp__${tool.serverName}__${tool.name}`
   return (
     disabledTools.has(functionCallName) ||
-    isAgentMcpToolDisabled(serverToolName, disabledTools) ||
+    isAgentMcpToolDisabled(serverToolName, disabledTools, serverId) ||
     disabledTools.has(`${LEGACY_DSH_TOOL_PREFIX}${functionCallName}`) ||
     disabledTools.has(`${LEGACY_DSH_TOOL_PREFIX}${serverToolName}`) ||
     disabledTools.has(`${LEGACY_DSH_TOOL_PREFIX}${serverNamedTool}`)

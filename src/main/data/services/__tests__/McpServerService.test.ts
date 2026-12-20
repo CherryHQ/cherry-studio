@@ -6,6 +6,7 @@ import { application } from '@application'
 import { mcpServerHandlers } from '@data/api/handlers/mcpServers'
 import { mcpServerTable } from '@data/db/schemas/mcpServer'
 import { mcpServerService } from '@data/services/McpServerService'
+import { mcpToolService } from '@data/services/McpToolService'
 import { buildMcpToolWireId } from '@main/utils/mcpToolId'
 import { DataApiError, ErrorCode } from '@shared/data/api/errors'
 import {
@@ -61,6 +62,23 @@ describe('McpServerService', () => {
       delete: { autoApprove: false }
     })
   })
+
+  it.each(['enabled', 'autoApprove'] as const)(
+    'editing %s preserves a sibling restriction on a shared legacy alias',
+    (field) => {
+      const server = mcpServerService.create({
+        name: 'docs',
+        command: 'npx',
+        toolSettings: { mcp__docs__readFile: { [field]: false } }
+      })
+      const change = { kind: 'tool', name: 'read_file', server: server.name, field } as const
+      for (const value of [false, true, null]) {
+        const updated = mcpServerService.updateToolAccess(server.id, { ...change, value })
+        expect(mcpToolService.resolveExternal(updated, { name: 'read-file' })[field]).toBe(false)
+        expect(mcpToolService.resolveExternal(updated, { name: 'read_file' })[field]).toBe(value === true)
+      }
+    }
+  )
 
   describe('importMany', () => {
     const server = {

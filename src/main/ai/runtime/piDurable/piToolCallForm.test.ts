@@ -47,6 +47,13 @@ describe('resolvePiToolCallForm', () => {
     expect(form?.referenceTool('cherry-tools', 'kb_manage')).toBeDefined()
   })
 
+  it('matches the bound server wildcard even with separators in a tool name', () => {
+    const tool = { serverName: 'Docs', serverId: 'docs', name: 'report__list' }
+    const wire = buildPiMcpToolName(tool.serverId, tool.name)
+    expect(isPiToolDisabled(new Set(['mcp__docs__*']), wire, tool)).toBe(true)
+    expect(isPiToolDisabled(new Set(['mcp__docs__report__*']), wire, tool)).toBe(false)
+  })
+
   it.each(['kb_search', 'kb_list', 'kb_read'])('follows the Search switch for Cherry %s only', (name) => {
     const searchOff = new Set(['mcp__cherry-tools__kb_search'])
     const cherryName = buildPiMcpToolName('cherry-tools', name)

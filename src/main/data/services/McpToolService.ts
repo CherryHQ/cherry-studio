@@ -96,22 +96,26 @@ function patchExternalTx(tx: DbOrTx, server: McpServer, change: Change) {
   const wildcard = buildMcpWireWildcard(server.name)
   if (change.value === true && server.toolSettings?.[wildcard]?.[change.field] === false)
     throw DataApiErrorFactory.invalidOperation('MCP access', 'Server wildcard applies to all tools')
-  // Retire only the edited field of pre-existing wire aliases.
-  for (const name of [
-    buildMcpToolWireId({ serverId: server.id, serverName: server.name, toolName: change.name }),
-    buildMcpWireToolId(server.name, change.name)
-  ]) {
-    if (server.toolSettings?.[name]?.[change.field] !== undefined)
-      patchTx(tx, server.id, { ...change, name, value: null })
+  // The hashed ID belongs to one tool. Keep the lossy legacy alias for its other possible owners.
+  const id = buildMcpToolWireId({ serverId: server.id, serverName: server.name, toolName: change.name })
+  if (server.toolSettings?.[id]?.[change.field] !== undefined)
+    patchTx(tx, server.id, { ...change, name: id, value: null })
+  patchTx(tx, server.id, change, externalDefaults(server, change.name))
+}
+
+function externalDefaults(server: Server & { toolSettings?: McpToolSettings }, name: string) {
+  const alias = server.toolSettings?.[buildMcpWireToolId(server.name, name)]
+  const preset = defaults(server)?.[name]
+  return {
+    enabled: alias?.enabled === false ? false : preset?.enabled,
+    autoApprove: alias?.autoApprove === false ? false : preset?.autoApprove
   }
-  patchTx(tx, server.id, change, defaults(server)?.[change.name])
 }
 
 function replaceTx(tx: DbOrTx, server: Server & { id: string }, settings: McpToolSettings) {
-  const presets = defaults(server)
   tx.delete(tools).where(eq(tools.serverId, server.id)).run()
   for (const [name, entry] of Object.entries(settings)) {
-    const preset = presets?.[name]
+    const preset = externalDefaults({ ...server, toolSettings: settings }, name)
     const enabled = userValue(entry.enabled, preset?.enabled)
     const autoApprove = userValue(entry.autoApprove, preset?.autoApprove)
     if (enabled !== null || autoApprove !== null)

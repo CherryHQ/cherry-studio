@@ -88,6 +88,13 @@ describe('createClaudeAgentToolPolicySnapshot — live disabledTools', () => {
     expect(snapshot.isDisabled('mcp__cherry-tools__cron')).toBe(false)
   })
 
+  it('enforces the mounted server wildcard when the tool contains a double underscore', async () => {
+    mocks.listMcpTools.mockReturnValue([{ name: 'report__list' }])
+    const snapshot = await createClaudeAgentToolPolicySnapshot(makeAgent(['mcp__mcp-1__*'], ['mcp-1']))
+    expect(snapshot.isDisabled('mcp__mcp-1__report__list')).toBe(true)
+    expect(snapshot.isDisabled('mcp__mcp-10__report__list')).toBe(false)
+  })
+
   it('keeps prior MCP descriptors when a later server listing fails', async () => {
     mocks.listMcpTools.mockReturnValueOnce([{ name: 'search_docs', description: 'Search docs' }])
     const snapshot = await createClaudeAgentToolPolicySnapshot(makeAgent([], ['mcp-1']))

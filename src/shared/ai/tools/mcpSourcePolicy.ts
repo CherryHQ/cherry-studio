@@ -33,12 +33,11 @@ export function buildMcpWireWildcard(serverName: string): string {
 function hasRestriction(server: McpServer, tool: McpPolicyTool, field: 'enabled' | 'autoApprove') {
   const settings = server.toolSettings
   if (!settings) return false
-  return (
-    settings[tool.name]?.[field] === false ||
-    (tool.id !== undefined && settings[tool.id]?.[field] === false) ||
-    settings[buildMcpWireToolId(server.name, tool.name)]?.[field] === false ||
-    settings[buildMcpWireWildcard(server.name)]?.[field] === false
-  )
+  if (settings[buildMcpWireWildcard(server.name)]?.[field] === false) return true
+  const legacy = buildMcpWireToolId(server.name, tool.name)
+  if (tool.id && tool.id !== legacy && settings[tool.id]?.[field] === false) return true
+  // Several raw names can share the same legacy spelling. An exact choice only overrides that fallback.
+  return (settings[tool.name]?.[field] ?? settings[legacy]?.[field]) === false
 }
 
 export function isMcpToolDisabledBySource(server: McpServer, tool: McpPolicyTool): boolean {

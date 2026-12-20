@@ -19,12 +19,12 @@ const logger = loggerService.withContext('ClaudeCodeAgentTools')
 
 // Claude Code keys an SDK MCP tool by its `mcpServers` record key (the `agent.mcps` entry, not the
 // display name) and replaces every character outside [A-Za-z0-9_-] with `_`.
+const normalize = (value: string) => value.replace(/[^a-zA-Z0-9_-]/g, '_')
 function buildClaudeMcpRuntimeToolName(serverKey: string, toolName: string): string {
-  const normalize = (value: string) => value.replace(/[^a-zA-Z0-9_-]/g, '_')
   return `mcp__${normalize(serverKey)}__${normalize(toolName)}`
 }
 
-type McpIdentity = { serverId: string; name: string }
+type McpIdentity = { serverId: string; serverKey: string; name: string }
 
 function mcpIdentities(ids: readonly string[], previous: ReadonlyMap<string, McpIdentity | null>) {
   const tools = new Map<string, McpIdentity | null>()
@@ -35,7 +35,11 @@ function mcpIdentities(ids: readonly string[], previous: ReadonlyMap<string, Mcp
     if (!server?.isActive) continue
     try {
       for (const tool of application.get('McpCatalogService').listTools(server.id, { audience: 'model' })) {
-        add(buildClaudeMcpRuntimeToolName(id, tool.name), { serverId: server.id, name: tool.name })
+        add(buildClaudeMcpRuntimeToolName(id, tool.name), {
+          serverId: server.id,
+          serverKey: normalize(id),
+          name: tool.name
+        })
       }
     } catch (error) {
       // Keep identities through a transient cache error. Consent is always read live.
@@ -109,7 +113,7 @@ export async function createClaudeAgentToolPolicySnapshot(
     isDisabled(runtimeName) {
       return (
         (mounted.has(runtimeName) && !boundTool(runtimeName)) ||
-        isAgentMcpToolDisabled(runtimeName, disallowed) ||
+        isAgentMcpToolDisabled(runtimeName, disallowed, mounted.get(runtimeName)?.serverKey) ||
         disallowed.has(runtimeName) ||
         disallowed.has(normalizeClaudeBuiltinName(runtimeName))
       )
