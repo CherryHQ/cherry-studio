@@ -174,9 +174,10 @@ Main also records why it created a session in `agent_session.purpose`. Existing 
 default to `ordinary`. A `coordinator` or `worker` can use the same conversation type as an
 ordinary session. Purpose alone grants no access.
 
-The global Personal Assistant binding identifies one Agent and one main session. Main
-creates both in the same transaction as the binding. On later opens it checks the bound
-identities and their relationship. A missing, archived or mismatched target leaves the
+`POST /pa/scopes/ensure` returns the global Personal Assistant's `agentId` and
+`mainSessionId`. The caller cannot choose either target. Main creates both in the
+same transaction as the binding. On later opens it checks their relationship and
+both identities. A missing, archived or mismatched target leaves the
 binding in place and returns a conflict. Opening the assistant never selects a replacement
 by role or recency.
 
@@ -274,22 +275,25 @@ Conversations link to scheduled tasks through `agent_task_conversation`, owned b
 (`hasDelivered`), and keeps the link after unbinding only when `hasDelivered` is
 set so never-used bindings leave no stale relation behind; binding is a flag on
 the link, so several tasks can bind one conversation. `agent_session.task_id` marks only
-a task's background run sessions. Session lists tell conversations apart by type alone,
-so desktop DataApi and remote lists show every conversation, task-linked or not, with
-background exclusion and pin ordering.
+a task's background run sessions. Desktop DataApi and remote lists include ordinary
+conversations whether or not they are linked to a task. Both exclude background
+sessions and sessions created for PA coordination or work before pagination.
+Pins and explicit ID filters preserve that exclusion.
 
 Remote session discovery also accepts an optional `taskId`. The task owner checks
 visibility and Agent ownership before querying the task's conversation links.
 Pinned and unpinned pages use the same filter; retained conversations remain discoverable
 after their execution records are cleaned up. Desktop DataApi request fields are unchanged.
 
-Conversation lists (including pins), latest-session selection, discovery search,
-and empty-session reuse only consider conversation sessions. The public
-session-by-id and message routes (reads, mutations, and workspace changes) apply
-that scope too, so a saved tab cannot restore a background session as an
-interactive conversation and a known background id is not addressable from the
-renderer surface. Runtime lookups retain access to all sessions through the
-internal `getById` method and service methods. Background activity publishes
+Latest-session selection, discovery search and empty-session reuse require an
+ordinary-purpose conversation. The same boundary applies to ordinary session and
+message routes, including mutations. Even with a saved ID, an ordinary caller cannot
+read a coordinator or worker conversation, attach to its projection or use it as a
+fork source. An ordinary session of the same Agent keeps its original entry.
+
+Main uses `getConversationById` for ordinary reads. Internal execution and recovery
+can use `getById` after checking the caller's authority. Possession of a session ID
+or delivery ID alone grants no authority to read the conversation. Background activity publishes
 detail/message changes without invalidating the conversation navigation read
 models. Child output uses owner-scoped IPC attachment/control; it cannot open as
 an independent root. Parent trash/restore includes its child archives, hard deletion

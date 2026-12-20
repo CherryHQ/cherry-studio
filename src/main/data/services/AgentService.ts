@@ -6,11 +6,12 @@ import { notifyDataApiDataChange } from '@data/dataApiDataChange'
 import { type AgentRow, agentTable as agentsTable, type InsertAgentRow } from '@data/db/schemas/agent'
 import { agentChannelTable } from '@data/db/schemas/agentChannel'
 import { agentGlobalSkillTable } from '@data/db/schemas/agentGlobalSkill'
-import { agentSessionTable } from '@data/db/schemas/agentSession'
+import { agentSessionTable, visibleConversationFilter } from '@data/db/schemas/agentSession'
 import { agentKnowledgeBaseTable, agentMcpServerTable } from '@data/db/schemas/assistantRelations'
 import { agentAvatarFileRefTable } from '@data/db/schemas/fileRelations'
 import { jobTable } from '@data/db/schemas/job'
 import { knowledgeBaseTable } from '@data/db/schemas/knowledge'
+import { personalAssistantTable } from '@data/db/schemas/personalAssistant'
 import { pinTable } from '@data/db/schemas/pin'
 import { defaultHandlersFor, withSqliteErrors } from '@data/db/sqliteErrors'
 import type { DbOrTx } from '@data/db/types'
@@ -112,6 +113,7 @@ function getAgentDescription(id: string, description: string, configuration: unk
   return ''
 }
 
+const notPersonalAssistantAgent = sql`json_extract(${agentsTable.configuration}, '$.builtin_role') IS NOT ${BUILTIN_AGENT_ROLE.PERSONAL_ASSISTANT}`
 /** The doctor Agent only ever runs inside the System Doctor; it has no place in the Agents page. */
 const notDoctorAgent: SQL = sql`coalesce(json_extract(${agentsTable.configuration}, '$.builtin_role'), '') <> ${BUILTIN_AGENT_ROLE.DOCTOR}`
 
@@ -719,13 +721,7 @@ export class AgentService {
     const [sessions] = database
       .select({ count: count() })
       .from(agentSessionTable)
-      .where(
-        and(
-          eq(agentSessionTable.agentId, id),
-          eq(agentSessionTable.type, 'conversation'),
-          isNull(agentSessionTable.deletedAt)
-        )
-      )
+      .where(and(eq(agentSessionTable.agentId, id), visibleConversationFilter, isNull(agentSessionTable.deletedAt)))
       .all()
     const [taskRuns] = database
       .select({ count: count() })
@@ -781,7 +777,8 @@ export class AgentService {
     // fallback is part of the predicate, so pagination and full-library search stay authoritative.
     const conditions: SQL[] = [
       options.inTrash === true ? isNotNull(agentsTable.deletedAt) : isNull(agentsTable.deletedAt),
-      notDoctorAgent
+      notDoctorAgent,
+      notPersonalAssistantAgent
     ]
     if (options.ids) conditions.push(inArray(agentsTable.id, options.ids))
     if (options.builtinRole) conditions.push(builtinRolePredicate(options.builtinRole))
@@ -868,7 +865,12 @@ export class AgentService {
 
   search(options: { q: string; limit: number; updatedAtFrom?: number }): AgentEntitySearchItem[] {
     const database = application.get('DbService').getDb()
-    const conditions: SQL[] = [isNull(agentsTable.deletedAt), notDoctorAgent, buildAgentSearchPredicate(options.q)]
+    const conditions: SQL[] = [
+      isNull(agentsTable.deletedAt),
+      notDoctorAgent,
+      notPersonalAssistantAgent,
+      buildAgentSearchPredicate(options.q)
+    ]
     if (options.updatedAtFrom !== undefined) {
       conditions.push(gte(agentsTable.updatedAt, options.updatedAtFrom))
     }
@@ -1145,6 +1147,19 @@ export class AgentService {
     }
   }
 
+  assertAgentNotBound(agentId: string): void {
+    this.assertAgentNotBoundTx(application.get('DbService').getDb(), agentId)
+  }
+
+  private assertAgentNotBoundTx(tx: DbOrTx, agentId: string): void {
+    const binding = tx
+      .select({ agentId: personalAssistantTable.agentId })
+      .from(personalAssistantTable)
+      .where(eq(personalAssistantTable.agentId, agentId))
+      .get()
+    if (binding) throw DataApiErrorFactory.notFound('Agent', agentId)
+  }
+
   deleteAgentStateTx(
     tx: DbOrTx,
     id: string,
@@ -1167,6 +1182,8 @@ export class AgentService {
     purgedSystemWorkspacePaths: string[]
     touchedRunReports?: boolean
   } {
+    this.assertAgentNotBoundTx(tx, id)
+    agentSessionService.assertUnmanagedSessionsTx(tx, agentSessionService.listIdsByAgentTx(tx, id))
     const permanent = options.permanent === true
     const deleteSessions = options.deleteSessions === true && (!permanent || options.targetState === 'active')
     const affectedChannelIds = permanent
@@ -1411,7 +1428,7 @@ export class AgentService {
       .getDb()
       .select({ id: agentsTable.id })
       .from(agentsTable)
-      .where(and(isNotNull(agentsTable.deletedAt), lt(agentsTable.deletedAt, cutoffMs)))
+      .where(and(notPersonalAssistantAgent, isNotNull(agentsTable.deletedAt), lt(agentsTable.deletedAt, cutoffMs)))
       .limit(limit)
       .all()
       .map((row) => row.id)
