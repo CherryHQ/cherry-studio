@@ -32,7 +32,10 @@ export class ModelSyncError extends Error {
 }
 
 type ProviderResolveModelsPath = Extract<ConcreteApiPaths, `/providers/${string}/models:resolve`>
-type ModelSyncProviderEndpointSource = Pick<Provider, 'id' | 'presetProviderId' | 'defaultChatEndpoint'>
+type ModelSyncProviderEndpointSource = Pick<
+  Provider,
+  'id' | 'presetProviderId' | 'defaultChatEndpoint' | 'endpointConfigs'
+>
 
 const resolveModelsPath = (providerId: string): ProviderResolveModelsPath => `/providers/${providerId}/models:resolve`
 
@@ -57,7 +60,7 @@ export function resolveCreateModelEndpointTypes(
     return [...model.endpointTypes]
   }
 
-  if (!provider || !isNewApiProvider(provider as Provider)) {
+  if (!provider || !isNewApiProvider(provider)) {
     return undefined
   }
 

@@ -228,13 +228,20 @@ export const LMStudioModelsResponseSchema = z.object({
 
 // === NewAPI (extends OpenAI with endpoint types) ===
 
-export const NewApiModelsResponseSchema = z.object({
+const normalizeOptionalDisplayString = (value: unknown): string | undefined => {
+  if (typeof value !== 'string') return undefined
+  const trimmed = value.trim()
+  return trimmed ? trimmed : undefined
+}
+
+export const NewApiModelsResponseSchema = z.looseObject({
   data: z.array(
     z.looseObject({
       id: z.string(),
+      name: z.unknown().optional().transform(normalizeOptionalDisplayString),
       object: z.string().optional().default('model'),
       created: z.number().optional(),
-      owned_by: z.string().optional(),
+      owned_by: z.string().nullable().optional().transform(normalizeOptionalDisplayString),
       supported_endpoint_types: z
         .array(z.string())
         .nullable()

@@ -43,6 +43,20 @@ describe('resolvePaintingApiHost', () => {
     ).toBe('https://open.cherryin.net')
   })
 
+  it('uses registry preset endpoint configs for any preset declaring adapterFamily: newapi', () => {
+    expect(
+      resolvePaintingApiHost(
+        provider({ id: 'custom-newapi-preset', defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS }),
+        {
+          [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: {
+            adapterFamily: 'newapi',
+            baseUrl: 'https://relay.example.com/v1/'
+          }
+        }
+      )
+    ).toBe('https://relay.example.com/v1')
+  })
+
   it('does not apply the OpenAI-compatible fallback to unrelated providers', () => {
     expect(
       resolvePaintingApiHost(provider({ id: 'openai' }), {

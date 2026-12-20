@@ -71,6 +71,38 @@ describe('portable registry', () => {
     })
   })
 
+  it('ships Xindu as a multi-protocol New API relay preset without hardcoded model overrides', () => {
+    const registry = createRegistry(bundledCatalog)
+    const provider = registry.findProvider('xindu')
+
+    expect(provider).toMatchObject({
+      name: 'Xindu',
+      availableInEditions: ['global', 'cn'],
+      defaultChatEndpoint: 'openai-chat-completions',
+      endpointConfigs: {
+        'anthropic-messages': { adapterFamily: 'newapi' },
+        'google-generate-content': { adapterFamily: 'newapi' },
+        'openai-responses': { adapterFamily: 'newapi' },
+        'openai-chat-completions': {
+          adapterFamily: 'newapi',
+          baseUrl: 'https://xindu.xyz/v1',
+          reasoningFormat: { type: 'openai-chat' }
+        },
+        'openai-image-generation': { adapterFamily: 'newapi' },
+        'openai-image-edit': { adapterFamily: 'newapi' }
+      },
+      metadata: {
+        website: {
+          apiKey: 'https://xindu.xyz',
+          docs: 'https://xindu.xyz',
+          models: 'https://xindu.xyz',
+          official: 'https://xindu.xyz'
+        }
+      }
+    })
+    expect(registry.getOverridesForProvider('xindu')).toEqual([])
+  })
+
   it('ships Command Code as a keyed aggregator with chat, responses and Anthropic endpoints', () => {
     const provider = createRegistry(bundledCatalog).findProvider('commandcode')
 

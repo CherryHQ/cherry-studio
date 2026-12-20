@@ -3146,7 +3146,46 @@
         }
       },
       "name": "Command Code"
+    },
+    {
+      "availableInEditions": ["global", "cn"],
+      "defaultChatEndpoint": "openai-chat-completions",
+      "description": "Xindu - AI model provider",
+      "endpointConfigs": {
+        "anthropic-messages": {
+          "adapterFamily": "newapi"
+        },
+        "google-generate-content": {
+          "adapterFamily": "newapi"
+        },
+        "openai-chat-completions": {
+          "adapterFamily": "newapi",
+          "baseUrl": "https://xindu.xyz/v1",
+          "reasoningFormat": {
+            "type": "openai-chat"
+          }
+        },
+        "openai-image-edit": {
+          "adapterFamily": "newapi"
+        },
+        "openai-image-generation": {
+          "adapterFamily": "newapi"
+        },
+        "openai-responses": {
+          "adapterFamily": "newapi"
+        }
+      },
+      "id": "xindu",
+      "metadata": {
+        "website": {
+          "apiKey": "https://xindu.xyz",
+          "docs": "https://xindu.xyz",
+          "models": "https://xindu.xyz",
+          "official": "https://xindu.xyz"
+        }
+      },
+      "name": "Xindu"
     }
   ],
-  "version": "7dc81364b9218131"
+  "version": "a133ea586b7a008c"
 }
