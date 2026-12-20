@@ -37,19 +37,6 @@ vi.mock('@cherrystudio/ui', async (importOriginal) => ({
   ...(await importOriginal<typeof CherryStudioUi>()),
   HelpTooltip: () => null,
   Badge: ({ children }: { children?: ReactNode }) => <span>{children}</span>,
-  Button: ({
-    children,
-    onClick,
-    'aria-label': ariaLabel
-  }: {
-    children?: ReactNode
-    onClick?: () => void
-    'aria-label'?: string
-  }) => (
-    <button type="button" onClick={onClick} aria-label={ariaLabel}>
-      {children}
-    </button>
-  ),
   Label: ({ children, ...props }: React.LabelHTMLAttributes<HTMLLabelElement>) => <label {...props}>{children}</label>,
   Switch: ({
     checked,
@@ -208,6 +195,9 @@ describe('LocalModelsSection', () => {
         within(embeddingCard()).getByText('settings.dependencies.localModels.notice.downloadFailed')
       ).toBeInTheDocument()
     )
+    expect(
+      within(embeddingCard()).getByRole('button', { name: 'settings.dependencies.localModels.download' })
+    ).toHaveAccessibleDescription('settings.dependencies.localModels.notice.downloadFailed')
   })
 
   it('explains that installed model files need the missing shared runtime', async () => {
@@ -257,12 +247,52 @@ describe('LocalModelsSection', () => {
     )
     expect(within(embeddingCard()).getByText(/HTTP 404.*github.com\/weights/)).toBeInTheDocument()
     expect(within(embeddingCard()).getByText(/ERR_ADDRESS_INVALID.*mirror.test\/weights/)).toBeInTheDocument()
+    // The notice must override the renderer shell's disabled text selection.
+    expect(within(embeddingCard()).getByText('settings.dependencies.localModels.notice.downloadFailed')).toHaveClass(
+      'select-text'
+    )
     await user.click(within(embeddingCard()).getByText('common.retry'))
 
     await waitFor(() => expect(mockRequest).toHaveBeenCalledWith('local_model.download', { id: EMBEDDING }))
     act(() => publishLocalModelStatus(EMBEDDING, { status: 'ready', percent: 100 }))
     expect(screen.queryByText(/HTTP 404|ERR_ADDRESS_INVALID/)).not.toBeInTheDocument()
     expect(mockRequest).not.toHaveBeenCalledWith('local_model.remove', { id: EMBEDDING })
+  })
+
+  it('announces a failed keyboard retry and describes the focused Retry button', async () => {
+    const user = userEvent.setup()
+    const attempt = { url: 'https://mirror.test/weights', reason: 'net::ERR_ADDRESS_INVALID' }
+    const download = Promise.withResolvers<never>()
+    mockRoutes((route) => (route === 'local_model.download' ? download.promise : undefined))
+    publishLocalModelStatus(EMBEDDING, { status: 'error', percent: 0, errorCode: 'incomplete_cache' })
+
+    render(<LocalModelsSection />)
+    await screen.findAllByRole('listitem')
+    const model = within(embeddingCard())
+    const retry = model.getByRole('button', { name: 'common.retry' })
+    retry.focus()
+    await user.keyboard(' ')
+    expect(mockRequest).toHaveBeenCalledWith('local_model.download', { id: EMBEDDING })
+
+    act(() => publishLocalModelStatus(EMBEDDING, { status: 'downloading', percent: 0 }))
+    const status = model.queryByRole('status')
+    await act(async () => {
+      publishLocalModelStatus(EMBEDDING, {
+        status: 'error',
+        percent: 0,
+        errorCode: 'download_failed',
+        errorDetail: { target: 'weights', attempts: [attempt] }
+      })
+      download.reject(new Error(attempt.reason))
+    })
+
+    expect(retry).toHaveFocus()
+    expect
+      .soft(retry)
+      .toHaveAccessibleDescription(/downloadFailed.*net::ERR_ADDRESS_INVALID · https:\/\/mirror\.test\/weights/)
+    const failureStatus = model.getByRole('status')
+    expect(failureStatus).toBe(status)
+    expect(failureStatus).toHaveTextContent(`${attempt.reason} · ${attempt.url}`)
   })
 
   it('replaces a stale incomplete-cache notice when the retry itself fails in transport', async () => {

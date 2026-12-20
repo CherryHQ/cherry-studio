@@ -135,6 +135,7 @@ interface ModelRowProps {
 
 const ModelRow: FC<ModelRowProps> = ({ id, capability, onStatusChange }) => {
   const { t } = useTranslation()
+  const noticeId = useId()
   const { status, percent, notice, errorDetail, download, cancel, remove } = useLocalModelRow(id)
   const { nameKey, sources } = MODEL_METADATA[id]
   const CapabilityIcon = MODEL_CAPABILITY_ICONS[capability]
@@ -156,7 +157,7 @@ const ModelRow: FC<ModelRowProps> = ({ id, capability, onStatusChange }) => {
         role="listitem"
         className="scroll-mt-6 flex-nowrap gap-x-3 py-3">
         <CapabilityIcon aria-hidden="true" className="mt-0.5 size-4 shrink-0 self-start text-muted-foreground" />
-        <div className="min-w-0 flex-1 space-y-1">
+        <div className="min-w-0 flex-1">
           <SettingRowTitle className="gap-x-2 font-medium">
             <span className="min-w-0 break-words">{t(nameKey)}</span>
             {ready && (
@@ -165,7 +166,7 @@ const ModelRow: FC<ModelRowProps> = ({ id, capability, onStatusChange }) => {
               </Badge>
             )}
           </SettingRowTitle>
-          <div className="flex min-w-0 flex-wrap gap-x-4 gap-y-0.5 text-xs leading-4">
+          <div className="mt-1 flex min-w-0 flex-wrap gap-x-4 gap-y-0.5 text-xs leading-4">
             {sources.map((source) => (
               <SettingTitleExternalLink
                 key={source}
@@ -176,21 +177,24 @@ const ModelRow: FC<ModelRowProps> = ({ id, capability, onStatusChange }) => {
               </SettingTitleExternalLink>
             ))}
           </div>
-          {notice && (
-            <p
-              className={cn(
-                'text-xs leading-5',
-                notice === 'inUse' || notice === 'missingRuntime' ? 'text-muted-foreground' : 'text-destructive'
-              )}>
-              {t(MODEL_NOTICE_KEYS[notice])}
-              {notice === 'downloadFailed' &&
-                errorDetail?.attempts.map(({ url, reason }) => (
-                  <span key={url} className="block font-mono break-all text-muted-foreground">
-                    {reason} · {url}
-                  </span>
-                ))}
-            </p>
-          )}
+          {/* Keep the live region mounted before a download can fail. */}
+          <p
+            id={noticeId}
+            role="status"
+            aria-live="polite"
+            aria-atomic="true"
+            className={cn(
+              'text-xs leading-5 select-text not-empty:mt-1',
+              notice === 'inUse' || notice === 'missingRuntime' ? 'text-muted-foreground' : 'text-destructive'
+            )}>
+            {notice && t(MODEL_NOTICE_KEYS[notice])}
+            {notice === 'downloadFailed' &&
+              errorDetail?.attempts.map(({ url, reason }) => (
+                <span key={url} className="block font-mono break-all text-muted-foreground">
+                  {reason} · {url}
+                </span>
+              ))}
+          </p>
           {downloading && (
             <LocalModelDownloadProgress percent={percent} className={cn('mt-2', settingsFlatFieldClassName)} />
           )}
@@ -225,6 +229,7 @@ const ModelRow: FC<ModelRowProps> = ({ id, capability, onStatusChange }) => {
             variant="outline"
             size="sm"
             className="h-8"
+            aria-describedby={notice && !downloading ? noticeId : undefined}
             onClick={() => void (downloading ? cancel() : download())}>
             <ActionIcon aria-hidden="true" />
             {t(
