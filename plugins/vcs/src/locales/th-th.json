@@ -90,6 +90,7 @@
   "settings.worktree.root_dir.description": "โฟลเดอร์กำหนดเองสำหรับเก็บ worktree แบบแยกส่วน เว้นว่างไว้เพื่อใช้ ~/.cherrystudio/worktrees",
   "settings.worktree.root_dir.label": "โฟลเดอร์จัดเก็บ worktree",
   "settings.worktree.root_dir.placeholder": "~/.cherrystudio/worktrees",
+  "sidebar.badge.worktree.label": "Worktree",
   "workspace.source.git_clone.branch_label": "แบรนช์ (ไม่บังคับ)",
   "workspace.source.git_clone.branch_placeholder": "แบรนช์เริ่มต้น",
   "workspace.source.git_clone.invalid_branch": "กรอกชื่อแบรนช์ Git ที่ถูกต้อง",

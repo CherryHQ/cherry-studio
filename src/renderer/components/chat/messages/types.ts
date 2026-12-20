@@ -469,7 +469,7 @@ export interface MessageListActions {
   notifySuccess?: (message: string) => void
   notifyWarning?: (message: string) => void
   notifyError?: (message: string) => void
-  previewFile?: (target: MessageAttachmentTarget) => void | Promise<void>
+  previewFile?: (target: MessageAttachmentTarget, opener?: HTMLElement) => void | Promise<void>
   abortTool?: (toolId: string) => boolean | Promise<boolean>
   subscribeToolProgress?: (
     toolId: string,

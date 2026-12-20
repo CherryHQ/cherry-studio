@@ -1,6 +1,6 @@
 import { type ComponentType, createElement, Suspense, type ReactNode, use } from 'react'
 
-import type { AgentSessionScope } from '@cherrystudio/protocol/domain/agent-session'
+import type { AgentSessionEnvironmentScope, AgentSessionScope } from '@cherrystudio/protocol/domain/agent-session'
 import type {
   DiffFileChangeKind,
   DiffFileContent,
@@ -42,6 +42,7 @@ export type {
   AgentChatSlotProps,
   AgentConversationProps,
   AgentSessionActions,
+  AgentSessionEnvironmentScope,
   AgentSessionScope,
   DiffFileChangeKind,
   DiffFileContent,
@@ -92,6 +93,19 @@ export type AgentRightPanelSlotContribution = SlotContributionBase & {
 export interface AgentSessionListSlotContribution extends SlotContributionBase {
   readonly when?: string
   readonly component: ComponentType<{ readonly scope: AgentSessionScope }>
+}
+
+/**
+ * A badge contributed into Agent session sidebar rows and surfaced in the
+ * sidebar Show menu. Components must return `null` when they have nothing to display.
+ */
+export interface AgentSessionSidebarBadgeSlotContribution extends AgentSessionListSlotContribution {
+  /** Plugin i18n key for the toggle label in the sidebar Show menu. Falls back to `id`. */
+  readonly labelKey?: string
+  readonly icon?: PluginIconComponent
+  readonly svgIcon?: PluginSvgIcon
+  /** Whether this badge is shown before the user explicitly toggles it. Defaults to `false`. */
+  readonly defaultVisible?: boolean
 }
 
 /**
@@ -198,7 +212,8 @@ export interface AgentWorkspaceSourceContribution extends SlotContributionBase {
 
 export const agentRightPanelSlot = defineSlot<AgentRightPanelSlotContribution>('agent.rightPanel')
 export const agentSessionHeaderSlot = defineSlot<AgentSessionListSlotContribution>('agent.session.header')
-export const agentSessionSidebarBadgeSlot = defineSlot<AgentSessionListSlotContribution>('agent.session.sidebarBadge')
+export const agentSessionSidebarBadgeSlot =
+  defineSlot<AgentSessionSidebarBadgeSlotContribution>('agent.session.sidebarBadge')
 export const agentSessionDetailsSlot = defineSlot<AgentSessionDetailsSectionContribution>('agent.session.details')
 export const agentWorkspaceProvisionerOptionsSlot = defineSlot<AgentWorkspaceProvisionerOptionsContribution>(
   'agent.workspace.provisionerOptions'

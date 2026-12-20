@@ -90,6 +90,7 @@
   "settings.worktree.root_dir.description": "Пользовательский каталог для хранения изолированных рабочих деревьев. Оставьте пустым, чтобы использовать ~/.cherrystudio/worktrees.",
   "settings.worktree.root_dir.label": "Каталог рабочих деревьев",
   "settings.worktree.root_dir.placeholder": "~/.cherrystudio/worktrees",
+  "sidebar.badge.worktree.label": "Worktree",
   "workspace.source.git_clone.branch_label": "Ветка (необязательно)",
   "workspace.source.git_clone.branch_placeholder": "Ветка по умолчанию",
   "workspace.source.git_clone.invalid_branch": "Введите допустимое имя ветки Git.",

@@ -1,7 +1,16 @@
+export interface AgentSessionEnvironmentScope {
+  readonly id: string
+  readonly name: string
+  readonly path: string
+  readonly pluginId: string
+  readonly provisionerId: string
+}
+
 export interface AgentSessionScope {
   readonly sessionId: string
   readonly workspaceId: string | null
   readonly workspacePath: string | null
+  readonly environment?: AgentSessionEnvironmentScope | null
   readonly isStreaming: boolean
 }
 

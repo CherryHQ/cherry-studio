@@ -22,7 +22,6 @@ import {
   findBuiltinToolPolicy,
   listBuiltinToolPolicies,
   resolveDelegationApproval,
-  resolveMcpSkillToolAccess,
   toMcpRuntimeName
 } from '@main/ai/toolApproval/builtinToolPolicy'
 import {
@@ -32,11 +31,13 @@ import {
   isReadOnlyCommand
 } from '@main/ai/toolApproval/commandPolicy'
 import { detectGlobalInstall, detectMiseMutation } from '@main/ai/toolApproval/dependencyGuard'
+import { decideCatalogTool } from '@main/ai/toolApproval/mcpAccess'
 import {
   isAllowedInReadonlyEventTurn,
   READONLY_EVENT_TURN_BLOCK_REASON
 } from '@main/ai/toolApproval/readonlyEventPolicy'
 import {
+  evaluateToolGuards,
   type GuardHit,
   SANDBOX_ESCAPE_GUARD_RULE,
   type ToolGuardContext,
@@ -46,6 +47,7 @@ import { evaluateUserDataSqliteGuard, USER_DATA_SQLITE_GUARD_REASON } from '@mai
 import { GEN_UI_SUBAGENT_DENIAL } from '@main/ai/tools/genUi'
 import { t } from '@main/i18n'
 import { claudeToolRequiresUserInteraction } from '@shared/ai/claudecode/toolRegistry'
+import type { Tool } from '@shared/ai/tool'
 import { imageExts } from '@shared/utils/file'
 
 import { BASH_NO_PROGRESS_HARD_THRESHOLD } from './bashNoProgress'
@@ -239,12 +241,7 @@ const CROSS_CUTTING_TOOL_GUARD_RULES: readonly ToolGuardRule[] = [
   {
     id: 'disabled-tool',
     bypassBehavior: 'enforce',
-    match: {
-      when: (ctx) =>
-        ctx.isDisabled(ctx.toolName) || resolveMcpSkillToolAccess(ctx.toolName, ctx.input ?? {})?.enabled === false
-          ? {}
-          : null
-    },
+    match: { when: (ctx) => (ctx.isDisabled(ctx.toolName) ? {} : null) },
     effect: 'deny',
     reason: (_hit, ctx) => `The ${ctx.toolName} tool is disabled for this agent.`
   },
@@ -409,3 +406,20 @@ export const CLAUDE_TOOL_GUARD_RULES: readonly ToolGuardRule[] = [
   ...CROSS_CUTTING_TOOL_GUARD_RULES,
   ...BUILTIN_AGENT_TOOL_GUARD_RULES
 ]
+
+/** Claude can skip canUseTool. Apply the same live MCP decision at the hook boundary. */
+export async function evaluateClaudeToolGuards(ctx: ToolGuardContext, resolve: (toolName: string) => Tool | undefined) {
+  const guard = await evaluateToolGuards(CLAUDE_TOOL_GUARD_RULES, ctx)
+  if (guard?.effect === 'deny') return guard
+  const source = decideCatalogTool(
+    resolve(ctx.toolName),
+    ctx.toolName,
+    ctx.input ?? {},
+    ctx.permissionMode,
+    ctx.interaction
+  )
+  if (source?.kind === 'block') return { effect: 'deny' as const, ruleId: 'mcp-access', reason: source.reason }
+  if (source?.kind === 'ask')
+    return { effect: 'ask' as const, ruleId: 'mcp-access', reason: 'This MCP tool requires approval.' }
+  return guard
+}
