@@ -8,12 +8,14 @@ import {
   type SupportSpec
 } from '@cherrystudio/provider-registry'
 
+import { type PaintingModelSupport, supportsImageInputs } from '../provider/imageInputCapabilities'
+
 /**
  * Tool-contract cap on edit reference images. An omitted model limit leaves references uncapped, matching
  * the renderer paintings-page enforcement (`canonicalGenerate`).
  */
 export function editInputImageLimit(support: ImageGenerationSupport | null | undefined): number | undefined {
-  return support?.modes.edit?.maxInputImages
+  return support?.modes.edit?.maxInputImages ?? support?.modes.generate?.maxInputImages
 }
 
 const GENERATE_IMAGE_PROMPT_FIELD = z
@@ -121,8 +123,8 @@ function resolveToolModes(support: ImageGenerationSupport | null | undefined): T
  * schema is registered once and the painting model can change underneath it.
  */
 export function buildGenerateImageToolSchema(
-  support: ImageGenerationSupport | null | undefined,
-  options: { reconfigurable?: boolean } = {}
+  support: PaintingModelSupport | null | undefined,
+  options: { reconfigurable?: boolean; acceptsImageInputs?: boolean } = {}
 ): z.ZodObject<Record<string, z.ZodType>> {
   const modes = resolveToolModes(support)
   const params = new Map<CanonicalParamKey, Array<{ mode: ToolMode; spec: SupportSpec }>>()
@@ -153,16 +155,16 @@ export function buildGenerateImageToolSchema(
     inputShape[key] = schema.optional()
   }
 
-  if (modes.includes('edit')) {
-    const maxInputImages = editInputImageLimit(support)
+  if (options.reconfigurable || supportsImageInputs(support, options.acceptsImageInputs)) {
+    const maxInputImages = options.reconfigurable ? undefined : editInputImageLimit(support)
     const imageIds = z.array(z.string().trim().min(1)).min(1)
     const limitedImageIds = maxInputImages === undefined ? imageIds : imageIds.max(maxInputImages)
     const describedImageIds = limitedImageIds.describe(
-      'FileEntry ids of existing images to edit or use as references. Omit to generate a new image.'
+      options.reconfigurable
+        ? 'For edits or references, supply the current session attachment handle, unique filename, attachment path, workspace-relative path, absolute workspace or agent data path, or an image ID returned on this connection.'
+        : 'FileEntry ids of existing images to edit or use as references. Omit to generate a new image.'
     )
-    // A schema registered once per session cannot follow a later model switch, so a reconfigurable
-    // contract keeps `image_ids` optional even for an edit-only model; the handler re-resolves the
-    // model and rejects a generate call the current model cannot serve.
+    // The MCP handler checks the current model and limit after a switch.
     const editOnly = !modes.includes('generate') && !options.reconfigurable
     inputShape.image_ids = editOnly ? describedImageIds : describedImageIds.optional()
   }
@@ -172,7 +174,3 @@ export function buildGenerateImageToolSchema(
 
 /** Fallback contract used when the configured model has no registry capability block. */
 export const generateImageInputSchema = buildGenerateImageToolSchema(undefined)
-
-export function limitGenerateImageInputIds(imageIds: readonly string[], max?: number): string[] {
-  return max === undefined ? [...imageIds] : imageIds.slice(0, max)
-}

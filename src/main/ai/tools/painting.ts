@@ -18,11 +18,12 @@
 import * as z from 'zod'
 
 import { application } from '@application'
-import { buildParamsSchema, type ParamValues } from '@cherrystudio/provider-registry'
+import { buildParamsSchema, MODALITY, type ParamValues } from '@cherrystudio/provider-registry'
 import { modelService } from '@data/services/ModelService'
 import { providerRegistryService } from '@data/services/ProviderRegistryService'
 import { loggerService } from '@logger'
 import { isImageResponseContractError } from '@main/ai/imageResponseContractError'
+import { t } from '@main/i18n'
 import { isAbortError } from '@main/utils/error'
 import type { GenerateImageOutput } from '@shared/ai/builtinTools'
 import { isDataApiNotFoundError } from '@shared/data/api/errors'
@@ -33,11 +34,12 @@ import {
   type UniqueModelId
 } from '@shared/data/types/model'
 
-import { type GenerateImageToolInput, editInputImageLimit, limitGenerateImageInputIds } from './generateImageTool'
+import { type PaintingModelSupport, validateImageInputs } from '../provider/imageInputCapabilities'
+import { type GenerateImageToolInput, editInputImageLimit } from './generateImageTool'
 
 const logger = loggerService.withContext('Painting')
 
-export const GENERATE_IMAGE_DESCRIPTION = `Generate or edit an image with the user's painting model. Pass image_ids only for edits; needs a configured model.`
+export const GENERATE_IMAGE_DESCRIPTION = `Generate or edit an image with the user's painting model. Always supply the source in image_ids for edits or reference-based requests. Report failures to the user. Never retry without the source.`
 
 /**
  * A failed generation must be distinguishable from "ran fine, produced files":
@@ -65,18 +67,16 @@ export const PAINTING_UNUSABLE_RESPONSE_NOTE =
 export const PAINTING_MODEL_NOT_CONFIGURED_NOTE =
   'No painting model is configured. Tell the user to pick one in Settings > Default Model; do not retry — it cannot succeed until then.'
 
-export const PAINTING_EDIT_NOT_SUPPORTED_NOTE =
-  "The configured painting model can't edit images. Tell the user to choose an edit-capable painting model; do not retry with this model."
-
 export const PAINTING_GENERATE_NOT_SUPPORTED_NOTE =
   "The configured painting model can't generate a new image without input images. Ask for image references or tell the user to choose a generation-capable painting model."
 
 export const PAINTING_INPUT_IMAGE_ERROR_NOTE =
-  'One or more image references could not be read as images. Ask the user for valid generated-image FileEntry ids.'
+  'One or more image references could not be read as images. Ask the user for valid image references. Do not retry without the images.'
 
 export interface ConfiguredPaintingModel {
   uniqueModelId: UniqueModelId
-  support: ImageGenerationSupport | null
+  support: PaintingModelSupport | null
+  acceptsImageInputs?: boolean
 }
 
 export function isPaintingError(output: PaintingResult): output is PaintingError {
@@ -103,8 +103,9 @@ export function resolveConfiguredPaintingModel(): ConfiguredPaintingModel | null
   if (!uniqueModelId) return null
 
   const { providerId, modelId } = parseUniqueModelId(uniqueModelId)
+  let model
   try {
-    modelService.getByKey(providerId, modelId)
+    model = modelService.getByKey(providerId, modelId)
   } catch (error) {
     if (isDataApiNotFoundError(error)) return null
     throw error
@@ -112,12 +113,13 @@ export function resolveConfiguredPaintingModel(): ConfiguredPaintingModel | null
 
   return {
     uniqueModelId,
+    acceptsImageInputs: model.inputModalities?.includes(MODALITY.IMAGE) ?? false,
     support: providerRegistryService.getImageGenerationSupport(providerId, modelId)
   }
 }
 
-function resolveMode(input: GenerateImageToolInput): ImageGenerationMode {
-  return input.image_ids && input.image_ids.length > 0 ? 'edit' : 'generate'
+function resolveMode(input: GenerateImageToolInput, support: PaintingModelSupport | null): ImageGenerationMode {
+  return input.image_ids?.length && support?.modes.edit ? 'edit' : 'generate'
 }
 
 function extractParamValues(
@@ -148,41 +150,51 @@ function extractParamValues(
   return Object.fromEntries([...regularEntries, ...pairedSizeEntries])
 }
 
-async function resolveInputImages(
-  imageIds: readonly string[],
-  support: ConfiguredPaintingModel['support']
-): Promise<string[]> {
-  const ids = limitGenerateImageInputIds(imageIds, editInputImageLimit(support))
-  return Promise.all(
-    ids.map(async (id) => {
-      const { content, mime } = await application.get('FileManager').read(id, { encoding: 'base64' })
-      if (!mime.startsWith('image/')) throw new Error(`FileEntry ${id} is not an image`)
-      return `data:${mime};base64,${content}`
-    })
-  )
+export class ImageReferenceError extends Error {}
+
+type ImageReader = () => Promise<{ content: string; mime: string }>
+type ResolveImageReaders = (ids: readonly string[]) => Promise<ImageReader[]>
+
+export function fileEntryImageReader(id: string): ImageReader {
+  return () => application.get('FileManager').read(id, { encoding: 'base64' })
 }
 
 export async function generateImageFromPrompt(
   input: GenerateImageToolInput,
   signal?: AbortSignal,
-  configuredModel: ConfiguredPaintingModel | null = resolveConfiguredPaintingModel()
+  configuredModel: ConfiguredPaintingModel | null = resolveConfiguredPaintingModel(),
+  resolveReaders?: ResolveImageReaders
 ): Promise<PaintingResult> {
   if (!configuredModel) return { error: PAINTING_MODEL_NOT_CONFIGURED_NOTE }
 
-  const { uniqueModelId, support } = configuredModel
-  const mode = resolveMode(input)
-  if ((mode === 'edit' && !support?.modes.edit) || (mode === 'generate' && support && !support.modes.generate)) {
-    return { error: mode === 'edit' ? PAINTING_EDIT_NOT_SUPPORTED_NOTE : PAINTING_GENERATE_NOT_SUPPORTED_NOTE }
-  }
-
+  const { uniqueModelId, support, acceptsImageInputs } = configuredModel
+  const ids = input.image_ids ?? []
+  if (!validateImageInputs(ids, support, acceptsImageInputs))
+    return {
+      error: `${t('paintings.input_images_not_supported')} Do not retry or fall back to text-only generation. Ask the user to choose a model that accepts reference images.`
+    }
+  if (!ids.length && support && !support.modes.generate) return { error: PAINTING_GENERATE_NOT_SUPPORTED_NOTE }
+  const mode = resolveMode(input, support)
   let inputImages: string[] | undefined
-  if (mode === 'edit') {
+  if (ids.length) {
+    const limit = editInputImageLimit(support)
+    if (limit !== undefined && ids.length > limit)
+      return {
+        error: `This model accepts at most ${limit} reference images. Ask the user which to keep. Do not retry without images.`
+      }
     try {
-      inputImages = await resolveInputImages(input.image_ids ?? [], support)
+      // Authorize the whole batch before reading any content.
+      const readers = resolveReaders ? await resolveReaders(ids) : ids.map(fileEntryImageReader)
+      inputImages = await Promise.all(
+        readers.map(async (read) => {
+          const { content, mime } = await read()
+          if (!mime.startsWith('image/')) throw new Error('Expected an image')
+          return `data:${mime};base64,${content}`
+        })
+      )
     } catch (error) {
       if (signal?.aborted || isAbortError(error)) throw error
-      logger.warn('Failed to resolve generate_image input images', { error })
-      return { error: PAINTING_INPUT_IMAGE_ERROR_NOTE }
+      return { error: error instanceof ImageReferenceError ? error.message : PAINTING_INPUT_IMAGE_ERROR_NOTE }
     }
   }
 

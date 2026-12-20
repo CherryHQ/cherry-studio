@@ -3,12 +3,7 @@ import * as z from 'zod'
 
 import type { ImageGenerationSupport } from '@shared/data/types/model'
 
-import {
-  buildGenerateImageToolSchema,
-  editInputImageLimit,
-  generateImageInputSchema,
-  limitGenerateImageInputIds
-} from '../generateImageTool'
+import { buildGenerateImageToolSchema, editInputImageLimit, generateImageInputSchema } from '../generateImageTool'
 
 describe('generate_image input contract', () => {
   it('keeps the fallback schema object-only and prompt-required', () => {
@@ -74,10 +69,39 @@ describe('generate_image input contract', () => {
     expect(editInputImageLimit(support)).toBe(3)
   })
 
-  it('preserves all input ids when no edit limit is declared', () => {
+  it('applies the generate reference limit unless edit declares its own', () => {
+    const generate = { supports: {}, maxInputImages: 2 }
+    const input = { prompt: 'combine', image_ids: ['a', 'b'] }
+    const schema = buildGenerateImageToolSchema({ modes: { generate } })
+    expect(schema.safeParse(input).success).toBe(true)
+    expect(schema.safeParse({ ...input, image_ids: ['a', 'b', 'c'] }).success).toBe(false)
+    expect(editInputImageLimit({ modes: { generate, edit: { supports: {}, maxInputImages: 1 } } })).toBe(1)
+    expect(editInputImageLimit({ modes: { generate, edit: { supports: {} } } })).toBe(2)
     expect(editInputImageLimit(null)).toBeUndefined()
-    expect(limitGenerateImageInputIds(['a', 'b', 'c'])).toEqual(['a', 'b', 'c'])
-    expect(limitGenerateImageInputIds(['a', 'b', 'c'], 2)).toEqual(['a', 'b'])
-    expect(limitGenerateImageInputIds(['a'], 3)).toEqual(['a'])
+  })
+
+  it('keeps reference validation live across reconfiguration even without an initial model', () => {
+    for (const support of [null, { modes: { edit: { supports: {}, maxInputImages: 1 } } }]) {
+      const schema = buildGenerateImageToolSchema(support, { reconfigurable: true })
+      expect(schema.safeParse({ prompt: 'generate' }).success).toBe(true)
+      expect(schema.safeParse({ prompt: 'combine', image_ids: ['a', 'b'] }).success).toBe(true)
+    }
+  })
+
+  it('honors explicit file support ahead of modality and registry signals', () => {
+    const input = { prompt: 'edit', image_ids: ['a'] }
+    expect(buildGenerateImageToolSchema(null, { acceptsImageInputs: true }).safeParse(input).success).toBe(true)
+    expect(
+      buildGenerateImageToolSchema({
+        modes: { generate: { supports: {} } },
+        inputCapabilities: { files: true }
+      }).safeParse(input).success
+    ).toBe(true)
+    expect(
+      buildGenerateImageToolSchema(
+        { modes: { edit: { supports: {} } }, inputCapabilities: { files: false } },
+        { acceptsImageInputs: true }
+      ).safeParse(input).success
+    ).toBe(false)
   })
 })
