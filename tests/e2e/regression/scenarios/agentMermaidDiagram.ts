@@ -210,32 +210,75 @@ const scrollOffsets = (root: Locator) =>
     return { count: scrollables.length, max: Math.max(0, ...scrollables.map((node) => node.scrollTop)) }
   })
 
-/** Centre of the first rendered occurrence of `text` inside `scope`, in viewport coordinates. */
-async function textCenter(scope: Locator, text: string): Promise<{ x: number; y: number }> {
+interface Point {
+  x: number
+  y: number
+}
+
+/**
+ * Click targets for the first rendered occurrence of `text` inside `scope`, in viewport coordinates. Highlighting
+ * splits a code block into one text node per token, so the text nodes are joined for the search and the offsets are
+ * mapped back onto DOM Ranges.
+ */
+async function locateText(scope: Locator, text: string): Promise<{ center: Point; behind: Point }> {
   // Clicks are placed by coordinates, so the scope must already be inside the viewport.
   await scope.scrollIntoViewIfNeeded()
   return scope.evaluate((element, text) => {
+    const nodes: Text[] = []
+    let joined = ''
     const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT)
     for (let node = walker.nextNode(); node; node = walker.nextNode()) {
-      const index = node.textContent?.indexOf(text) ?? -1
-      if (index === -1) continue
-      const range = document.createRange()
-      range.setStart(node, index)
-      range.setEnd(node, index + text.length)
-      const rect = range.getBoundingClientRect()
-      if (rect.width > 0) return { x: (rect.left + rect.right) / 2, y: (rect.top + rect.bottom) / 2 }
+      if (!node.textContent) continue
+      nodes.push(node as Text)
+      joined += node.textContent
     }
-    throw new Error(`"${text}" is not rendered inside the editor`)
+    const start = joined.indexOf(text)
+    if (start === -1) throw new Error(`"${text}" is not rendered inside the editor`)
+    const boundary = (offset: number): [Text, number] => {
+      let remaining = offset
+      for (const node of nodes) {
+        if (remaining <= node.data.length) return [node, remaining]
+        remaining -= node.data.length
+      }
+      throw new Error(`Offset ${offset} of "${text}" lies outside the editor text`)
+    }
+    const rect = (from: number, to: number) => {
+      const range = document.createRange()
+      const [fromNode, fromOffset] = boundary(from)
+      const [toNode, toOffset] = boundary(to)
+      range.setStart(fromNode, fromOffset)
+      range.setEnd(toNode, toOffset)
+      return range.getBoundingClientRect()
+    }
+    const whole = rect(start, start + text.length)
+    if (whole.width === 0) throw new Error(`"${text}" is not rendered inside the editor`)
+    // The right half of the last character: a click there leaves the caret behind it.
+    const last = rect(start + text.length - 1, start + text.length)
+    return {
+      center: { x: (whole.left + whole.right) / 2, y: (whole.top + whole.bottom) / 2 },
+      behind: { x: last.right - last.width / 4, y: (last.top + last.bottom) / 2 }
+    }
   }, text)
 }
 
-/** Replaces `tail` at the end of the rendered line containing `text` inside a plain contenteditable. */
+/** Centre of the first rendered occurrence of `text` inside `scope`, in viewport coordinates. */
+async function textCenter(scope: Locator, text: string): Promise<Point> {
+  return (await locateText(scope, text)).center
+}
+
+/**
+ * Replaces `tail`, the end of the rendered line that ends with `text`. A click behind the last character puts the
+ * caret at the line end; the End key would stop at a soft wrap instead.
+ */
 async function replaceLineTail(page: Page, editable: Locator, text: string, tail: string, replacement: string) {
-  const point = await textCenter(editable, text)
-  // Aim at the text itself: the editor's overlay scrollbar can cover the editable's right edge.
-  await page.mouse.click(point.x, point.y)
-  await page.keyboard.press('End')
+  const { behind } = await locateText(editable, text)
+  await page.mouse.click(behind.x, behind.y)
   for (let index = 0; index < tail.length; index += 1) await page.keyboard.press('Shift+ArrowLeft')
+  // The replacement overwrites the DOM selection: a misplaced one is named here instead of garbling the diagram.
+  expect(
+    await page.evaluate(() => window.getSelection()?.toString() ?? ''),
+    'Shift+ArrowLeft must select the line tail that the replacement overwrites'
+  ).toBe(tail)
   await page.keyboard.type(replacement)
 }
 
@@ -778,7 +821,9 @@ export async function agentMermaidDiagram(app: RegressionApp, mainWindow: Page, 
       await expect
         .poll(async () => ((await diagramPresent(host)) ? (await readDiagram(host)).text : ''), { timeout: 30_000 })
         .toContain(NOTE_LABEL_UPDATED)
+      expect((await readDiagram(host)).text).not.toContain(NOTE_LABEL)
       await expect.poll(() => readFile(notePath, 'utf8')).toContain(NOTE_LABEL_UPDATED)
+      expect(await readFile(notePath, 'utf8')).not.toContain(NOTE_LABEL)
       await screenshot('MP-162 note diagram updated from its source')
     })
 
