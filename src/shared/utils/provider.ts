@@ -137,7 +137,9 @@ export function matchesPreset(provider: ProviderIdentity, presetId: string): boo
 const EXCLUDED_OPENROUTER_DECISION_MODEL_IDS = new Set(['typesafe/jev-1.13', '~typesafe/jev-latest'])
 
 export function isSupportedOpenRouterChatModel(provider: ProviderIdentity, modelId: string): boolean {
-  return !matchesPreset(provider, 'openrouter') || !EXCLUDED_OPENROUTER_DECISION_MODEL_IDS.has(modelId.toLowerCase())
+  return (
+    !matchesPreset(provider, 'openrouter') || !EXCLUDED_OPENROUTER_DECISION_MODEL_IDS.has(modelId.trim().toLowerCase())
+  )
 }
 
 /**

@@ -1194,6 +1194,24 @@ describe('listModels — openRouterFetcher image models', () => {
     }
   )
 
+  it('excludes padded Decisions IDs when they precede their unpadded duplicates in a preset instance catalog', async () => {
+    const provider = makeProvider({
+      id: 'openrouter-copy',
+      presetProviderId: 'openrouter',
+      defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+      endpointConfigs: { [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: { baseUrl: 'http://127.0.0.1:8040/v1' } }
+    })
+    const chatIds = ['typesafe/jev-router', 'other/jev-chat']
+    const decisionsIds = ['typesafe/jev-1.13', '~typesafe/jev-latest']
+    const data = [...chatIds, ...decisionsIds.map((id) => ` ${id} `), ...decisionsIds].map((id) => ({ id }))
+    aiSdkGetFromApiMock.mockResolvedValue({ value: OpenAIModelsResponseSchema.parse({ data }) })
+
+    const result = await listModels(provider, undefined, { throwOnError: true })
+
+    expect(result.models.map(({ apiModelId }) => apiModelId)).toEqual(chatIds)
+    expect(result.excludedModelIds).toEqual(decisionsIds)
+  })
+
   it('unions the rerank catalog and marks rerank-only models', async () => {
     aiSdkGetFromApiMock
       .mockResolvedValueOnce({ value: { data: [] } })
