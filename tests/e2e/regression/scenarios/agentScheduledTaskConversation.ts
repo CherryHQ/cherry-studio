@@ -64,8 +64,9 @@ function runResult(marker: string): string {
  * `chat.profile_pane.tasks.new_prompt` draft. The loopback mock model then plays the Agent: it loads the
  * deferred `cron` tool with `tool_search`, creates the task with it and reports back, which renders the
  * task card. The card's "View task" opens the matching Settings → Scheduled Tasks row, "Run now" feeds the
- * card's run summary, and deleting the task turns the card into its deleted state. A one-time task adds the
- * "Triggered" state, reached by the scheduler itself.
+ * card's run summary and delivers the run's report to the conversation, whose relay turn the mock answers too,
+ * and deleting the task turns the card into its deleted state. A one-time task adds the "Triggered" state,
+ * reached by the scheduler itself.
  */
 export async function agentScheduledTaskConversation(
   app: RegressionApp,
@@ -194,6 +195,15 @@ export async function agentScheduledTaskConversation(
     )
     expect(response.status).toBe(200)
     return response.data as ScheduledTaskEntity
+  }
+  /** HTTP status of `GET /agent-tasks/:taskId`; a deleted task answers 404. */
+  const taskStatus = async (taskId: string): Promise<number> => {
+    const response = await page.evaluate(
+      (taskId) =>
+        window.api.dataApi.request({ id: 'mp145-task-status', method: 'GET', path: `/agent-tasks/${taskId}` }),
+      taskId
+    )
+    return response.status
   }
   const readLogs = async (task: ScheduledTaskEntity): Promise<TaskRunLogEntity[]> => {
     const response = await page.evaluate(
@@ -387,17 +397,31 @@ export async function agentScheduledTaskConversation(
     expect((await readLogs(created)).map(({ status }) => status)).toEqual(['running'])
     await screenshot('MP-145 run in progress')
     const runMarker = `MP145-RUN-A-${stamp}`
+    // Show the conversation before the run completes: a hidden route misses the report's history change event,
+    // and SWR dedupes the re-show revalidation for 5s after the last history fetch.
+    await openRoute(`/app/agents?sessionId=${sessionId}`)
+    await expect(card).toBeVisible()
     runRequest.complete(runResult(runMarker))
     await expect.poll(async () => (await readLogs(created))[0]?.status, { timeout: 60_000 }).toBe('completed')
     const [runLog] = await readLogs(created)
     expect(runLog?.result).toContain(runMarker)
-    await openRoute(`/app/agents?sessionId=${sessionId}`)
+    expect(runLog, 'The run must deliver its report to the conversation that created the task').toMatchObject({
+      report: 'pending',
+      reportSessionId: sessionId,
+      reportMessageId: expect.any(String)
+    })
     await expect(card.getByText(/^Last run succeeded ·/)).toBeVisible()
     await expect(card.getByText('Enabled', { exact: true })).toBeVisible()
     const report = view.getByTestId('scheduled-run-report-marker').filter({ hasText: interval.name })
     await expect(report).toHaveCount(1)
     await expect(report.getByRole('button', { name: 'View run', exact: true })).toBeVisible()
     await screenshot('MP-145 card shows the run result')
+    // The receiving Agent answers the report in one turn; unanswered, that turn keeps the conversation busy and
+    // queues the next user message behind it.
+    const relayMarker = `MP145-RELAY-A-${stamp}`
+    const relayRequest = await requestFor(runMarker, 60_000)
+    relayRequest.complete(`Report received (${relayMarker}).`)
+    await expect(view.getByText(relayMarker)).toBeVisible()
 
     // Step 7: deleting the task in Settings turns its conversation card into the deleted state.
     await openTaskInSettings(interval.name, created.id)
@@ -405,7 +429,10 @@ export async function agentScheduledTaskConversation(
     await page.getByRole('menuitem', { name: 'Delete', exact: true }).click()
     await confirmDelete()
     createdTaskIds.delete(created.id)
-    await expect(page.getByText(interval.name, { exact: true })).toHaveCount(0)
+    // The conversation stays mounted (hidden) behind Settings; its card and report card keep naming the deleted
+    // task by design, so only visible surfaces must drop it.
+    await expect(page.getByText(interval.name, { exact: true }).filter({ visible: true })).toHaveCount(0)
+    await expect.poll(() => taskStatus(created.id), { message: 'A deleted task is no longer readable' }).toBe(404)
     await openRoute(`/app/agents?sessionId=${sessionId}`)
     await expect(card.getByText(DELETED, { exact: true })).toBeVisible()
     await expect(card.getByRole('button', { name: 'View task', exact: true })).toHaveCount(0)
@@ -445,6 +472,9 @@ export async function agentScheduledTaskConversation(
     await expect(onceCard.getByText(/^Last run succeeded ·/)).toBeVisible()
     await expect(view.getByTestId('scheduled-run-report-marker').filter({ hasText: once.name })).toHaveCount(1)
     await screenshot('MP-145 one-time task card triggered with its run result')
+    // This report starts the same relay turn; answer it so the conversation is idle when the case ends.
+    const relayRequestOnce = await requestFor(runMarkerOnce, 60_000)
+    relayRequestOnce.complete(`Reminder received (MP145-RELAY-B-${stamp}).`)
     await onceCard.getByRole('button', { name: 'More', exact: true }).click()
     await page.getByRole('menuitem', { name: 'Delete', exact: true }).click()
     await confirmDelete()
