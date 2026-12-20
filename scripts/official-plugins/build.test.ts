@@ -41,6 +41,10 @@ it('builds the reviewed GitHub sources with local utilities and external host de
   expect(css).toContain(`@scope ([data-cherry-plugin="${name}"])`)
   expect(css).toContain('max-width: 130px')
   expect(css).toContain('.bg-warning-subtle')
+  for (const utility of ['animate-in', 'fade-in-0', 'slide-in-from-right-4', 'slide-in-from-top-1', 'zoom-in-50']) {
+    expect(css).toContain(`.motion-safe\\:${utility}`)
+  }
+  expect(css).toContain('@keyframes enter')
   expect(css).not.toContain('box-sizing: border-box')
 }, 60000)
 
