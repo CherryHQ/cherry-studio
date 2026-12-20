@@ -153,6 +153,7 @@ async function loadCatalogPresets(resourcesPath: string, language: string) {
 export function useAssistantCatalogPresets({ enabled = true }: { enabled?: boolean } = {}) {
   const {
     isLoading,
+    isLoaded,
     items: presets,
     error,
     retry
@@ -166,6 +167,7 @@ export function useAssistantCatalogPresets({ enabled = true }: { enabled?: boole
     error,
     retry,
     isLoading,
+    isLoaded,
     presets
   }
 }

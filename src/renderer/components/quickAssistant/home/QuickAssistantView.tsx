@@ -640,7 +640,8 @@ const QuickAssistantView: FC<QuickAssistantViewProps> = ({ draggable = false, wi
           )}
           <Separator className="my-2.5" />
           <ClipboardPreview clipboardText={clipboardText} clearClipboard={clearClipboard} t={t} />
-          <main className="flex flex-1 flex-col overflow-hidden">
+          {/* Padding keeps the feature rows' halos inside this clip; the margin cancels it. */}
+          <main className="-m-[3px] flex flex-1 flex-col overflow-hidden p-[3px]">
             <FeatureMenus
               setRoute={setRoute}
               onSendMessage={handleSendMessage}

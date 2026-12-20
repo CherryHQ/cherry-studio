@@ -9,7 +9,7 @@ import { buildTelemetry } from '../buildTelemetry'
 import type { RequestScope } from '../scope'
 
 it('keeps large model inputs intact while recording only SDK execution metadata', async () => {
-  MockMainPreferenceServiceUtils.setPreferenceValue('app.developer_mode.enabled', true)
+  MockMainPreferenceServiceUtils.setPreferenceValue('app.developer_mode.enabled', false)
   const exporter = new InMemorySpanExporter()
   const provider = new BasicTracerProvider({ spanProcessors: [new SimpleSpanProcessor(exporter)] })
   const spy = vi.spyOn(trace, 'getTracer').mockReturnValue(provider.getTracer('test'))

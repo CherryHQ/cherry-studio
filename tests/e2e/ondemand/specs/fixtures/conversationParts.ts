@@ -37,6 +37,16 @@ export function conversationParts(origin: string, attachment: string, forkSource
       data: { event: 'notification', status: 'completed', taskId: 'fixture-task', title: 'Fixture background task' }
     },
     'knowledge-scope': { type: 'data-knowledge-scope', data: { baseIds: [] } },
+    'scheduled-run-report': {
+      type: 'data-scheduled-run-report',
+      data: {
+        taskId: 'fixture-task',
+        taskName: 'Fixture Digest',
+        runId: 'fixture-run',
+        firedAt: '2026-12-14T08:00:00.000Z',
+        report: 'Fixture scheduled run report summary.'
+      }
+    },
     clear: { type: 'data-clear', data: {} },
     code: {
       type: 'data-code',
@@ -202,7 +212,7 @@ export function conversationParts(origin: string, attachment: string, forkSource
     [data.compact, data['compaction-anchor']],
     [data['conversation-reset'], data['agent-session-fork']],
     [data['imported-status'], data.error],
-    [data['agent-task-event'], data['knowledge-scope'], data['agent-plan']]
+    [data['agent-task-event'], data['knowledge-scope'], data['scheduled-run-report'], data['agent-plan']]
   ]
   return { history, clear: data.clear, code }
 }

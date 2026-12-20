@@ -204,9 +204,15 @@ async function openObjectMessage<T>(
   // The startup retry replays the request on a fresh adapter per attempt: a
   // first attempt that already consumed its lazy opening state (e.g. Anthropic
   // `message_start` after a `start` chunk) must not suppress the opening
-  // frames of the retry. All attempts share one message identity so the usage
-  // context and the dialect opening frames agree on the response ID.
+  // frames of the retry. All attempts share one raw message identity so the
+  // usage context and the dialect opening frames agree on the response ID.
+  // The raw ID is fixed before the loop (matching BaseStreamAdapter's default
+  // format) and never overwritten with an adapter's formatted ID: OpenAI
+  // dialects prefix it (`chatcmpl-`/`resp_`) in `getMessageId()`, so feeding
+  // that back would double-prefix the retry's wire ID while `resolveUsage`
+  // keeps the first attempt's singly-prefixed ID.
   const adapterOptions: StreamAdapterOptions = { ...request.adapterOptions }
+  adapterOptions.messageId ??= `msg_${Date.now()}_${Math.random().toString(36).substring(2, 11)}`
   let usageContext: InProcessUsageContext | undefined
   let usageResolved = false
 
@@ -217,7 +223,6 @@ async function openObjectMessage<T>(
   let lastStartupError: unknown
   for (let attempt = 0; attempt < 2; attempt++) {
     const adapter = createAdapter(adapterOptions)
-    adapterOptions.messageId = adapter.getMessageId()
     if (!usageResolved) {
       usageResolved = true
       usageContext = config.agentContext?.resolveUsage(adapter.getMessageId())

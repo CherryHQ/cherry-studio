@@ -4,10 +4,13 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import * as z from 'zod'
 
 import type * as AiCore from '@cherrystudio/ai-core'
+import { PersistenceListener } from '@main/ai/streamManager/listeners/PersistenceListener'
+import { pipeStreamLoop } from '@main/ai/streamManager/pipeStreamLoop'
+import { serializeError } from '@main/ai/utils/serializeError'
 import { getSentryLogContext } from '@shared/utils/sentry'
 
 import { markTrustedLocalToolTerminalFailure } from '../localToolTerminalOutcome'
-import { createToolCallLimitStopCondition } from '../toolLoopTermination'
+import { createToolCallLimitStopCondition, trackSteerYieldStopCondition } from '../toolLoopTermination'
 import type { AgentLoopParams } from '../types'
 
 const mockCreateAgent = vi.fn()
@@ -21,6 +24,7 @@ const TEST_USAGE = {
 
 vi.mock('@cherrystudio/ai-core', async (importOriginal) => ({
   ...(await importOriginal<typeof AiCore>()),
+  createExecutor: async () => ({ streamText: (await mockCreateAgent()).stream }),
   createAgent: (...args: unknown[]) => mockCreateAgent(...args)
 }))
 
@@ -376,6 +380,56 @@ describe('Agent', () => {
     })
   })
 
+  it.each(['length', 'stop'] as const)(
+    'persists streamed text with the correct %s outcome without SDK steps',
+    async (finishReason) => {
+      mockStream(
+        [
+          { type: 'text-start', id: 'a' },
+          { type: 'text-delta', id: 'a', delta: 'Answer' },
+          { type: 'text-end', id: 'a' },
+          { type: 'finish', finishReason }
+        ],
+        { finishReason }
+      )
+      const onFinish = vi.fn()
+      const agent = await makeAgent({ hookParts: [{ onFinish }] })
+      const signal = new AbortController().signal
+      const { finalMessage, threw } = await pipeStreamLoop(agent.stream([], signal), signal, { onChunk: vi.fn() })
+      const persistAssistant = vi.fn()
+      const listener = new PersistenceListener({
+        topicId: 'topic',
+        backend: { kind: 'sqlite', persistAssistant },
+        onPersistFailed: vi.fn()
+      })
+      if (threw) await listener.onError({ status: 'error', finalMessage, error: serializeError(threw.error) })
+      else await listener.onDone({ status: 'success', finalMessage })
+
+      const text = { type: 'text', text: 'Answer' }
+      if (finishReason === 'length') {
+        const data = { name: 'OutputTokenLimitTerminalError', finishReason, i18nKey: 'output_token_limit_reached' }
+        expect(persistAssistant.mock.calls[0][0]).toMatchObject({
+          status: 'error',
+          finalMessage: { parts: [text, { type: 'data-error', data }] }
+        })
+        expect(onFinish).not.toHaveBeenCalled()
+      } else {
+        expect(persistAssistant.mock.calls[0][0]).toMatchObject({ status: 'success', finalMessage: { parts: [text] } })
+        expect(onFinish).toHaveBeenCalledOnce()
+      }
+    }
+  )
+
+  it('forwards length to the caller that owns the loop', async () => {
+    const finish = { type: 'finish', finishReason: 'length' } as const
+    mockStream([finish], { steps: [{ finishReason: 'length', toolResults: [] }], finishReason: 'length' })
+    const agent = await makeAgent({ contextOwner: 'caller' })
+    await expect(agent.stream([], new AbortController().signal).getReader().read()).resolves.toEqual({
+      value: finish,
+      done: false
+    })
+  })
+
   it('turns a content-filtered turn with no output into an error instead of an empty success', async () => {
     const steps = [{ finishReason: 'content-filter', text: '', toolCalls: [], toolResults: [] }]
     mockStream([{ type: 'finish', finishReason: 'content-filter' }], { steps, finishReason: 'content-filter' })
@@ -399,6 +453,23 @@ describe('Agent', () => {
 
     await expect(reader.read()).resolves.toMatchObject({ value: { type: 'finish' }, done: false })
     await expect(reader.read()).resolves.toEqual({ value: undefined, done: true })
+  })
+
+  it('commits a length finish cleanly when the final tool step yields to a queued steer', async () => {
+    const finish = { type: 'finish', finishReason: 'length' } as const
+    const steps = [{ finishReason: 'length', toolResults: [{ toolCallId: 'lookup', output: 'done' }] }]
+    const stopWhen = trackSteerYieldStopCondition(() => true)
+    await stopWhen({ steps: steps as never })
+    mockStream([finish], { steps, finishReason: 'length' })
+    const onFinish = vi.fn()
+    const onError = vi.fn(() => 'abort' as const)
+    const agent = await makeAgent({ options: { stopWhen }, hookParts: [{ onFinish, onError }] })
+    const reader = agent.stream([], new AbortController().signal).getReader()
+
+    await expect(reader.read()).resolves.toEqual({ value: finish, done: false })
+    await expect(reader.read()).resolves.toEqual({ value: undefined, done: true })
+    expect(onFinish).toHaveBeenCalledOnce()
+    expect(onError).not.toHaveBeenCalled()
   })
 
   it('forwards an approval finish at maxToolCalls=1 when the cap condition was not evaluated', async () => {

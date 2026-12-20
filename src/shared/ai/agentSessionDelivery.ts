@@ -1,4 +1,8 @@
+import type { FileUIPart, TextUIPart } from 'ai'
 import * as z from 'zod'
+
+import { AGENT_PERMISSION_MODES } from '@cherrystudio/agent-runtime/cli'
+import type { ScheduledRunReportPart } from '@shared/data/types/uiParts'
 
 export const AgentSessionDeliveryStatusSchema = z.enum(['accepted', 'delivering', 'consumed', 'failed'])
 export type AgentSessionDeliveryStatus = z.infer<typeof AgentSessionDeliveryStatusSchema>
@@ -27,10 +31,21 @@ export type AgentSessionDeliveryReplyPolicy = z.infer<typeof AgentSessionDeliver
 export const AgentSessionDeliveryOutcomeSchema = z.enum(['success', 'failed', 'interrupted'])
 export type AgentSessionDeliveryOutcome = z.infer<typeof AgentSessionDeliveryOutcomeSchema>
 
+/** The scheduled task run whose report a delivery carries. */
+export const AgentSessionScheduledRunSchema = z.strictObject({
+  taskId: z.string().min(1),
+  /** The task's name when the run fired; the run session's own name can change during the run. */
+  taskName: z.string().min(1).optional(),
+  runId: z.string().min(1),
+  firedAt: z.iso.datetime()
+})
+export type AgentSessionScheduledRun = z.infer<typeof AgentSessionScheduledRunSchema>
+
 /** Main-authored immutable routing plus current single-row lifecycle details. */
 export const AgentSessionDeliveryEnvelopeSchema = z.strictObject({
   version: z.literal(1),
   delegation: z.literal(true).optional(),
+  scheduledRun: AgentSessionScheduledRunSchema.optional(),
   sender: AgentSessionDeliveryIdentitySchema,
   receiver: AgentSessionDeliveryIdentitySchema,
   senderSnapshot: AgentSessionDeliverySnapshotSchema.optional(),
@@ -39,7 +54,11 @@ export const AgentSessionDeliveryEnvelopeSchema = z.strictObject({
   sourceMessageId: z.string().nullable(),
   outcome: AgentSessionDeliveryOutcomeSchema.nullable(),
   error: AgentSessionDeliveryErrorSchema.nullable(),
-  statusAt: z.iso.datetime()
+  statusAt: z.iso.datetime(),
+  wakeupKind: z.enum(['mcp-task', 'mcp-events']).optional(),
+  autoApproveHeadlessTools: z.boolean().optional(),
+  readonlyEventTurn: z.boolean().optional(),
+  permissionModeOverride: z.enum(AGENT_PERMISSION_MODES).optional()
 })
 export type AgentSessionDeliveryEnvelope = z.infer<typeof AgentSessionDeliveryEnvelopeSchema>
 
@@ -73,3 +92,11 @@ export const SESSION_DELIVERIES_TOOL_NAME = 'session_deliveries'
 export const SESSION_SEND_TOOL_NAME = 'session_send'
 
 export const AGENT_SESSION_DELIVERY_RECOVERABLE_STATUSES = ['accepted', 'delivering'] as const
+
+/** Constrained part types that may enter a durable cross-session delivery. */
+export type DeliveryMessagePart = TextUIPart | FileUIPart | ScheduledRunReportPart
+
+/** Either plain text or explicit constrained parts; envelope, role, and lifecycle remain main-owned. */
+export type DeliveryPayload =
+  | { content: string; parts?: never }
+  | { parts: readonly DeliveryMessagePart[]; content?: never }

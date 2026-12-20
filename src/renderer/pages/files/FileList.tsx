@@ -63,7 +63,7 @@ export const FileListHeader = memo(function FileListHeader({
   const { t } = useTranslation()
 
   return (
-    <div className={`${FILE_LIST_GRID} mx-3 mb-2 h-10 shrink-0 border-b border-border px-2.5`}>
+    <div className={`${FILE_LIST_GRID} mx-3 mb-2 h-10 shrink-0 border-b-[0.5px] border-border px-2.5`}>
       <div className="flex items-center self-stretch">
         <label className="flex size-full cursor-pointer items-center">
           <Checkbox
@@ -211,7 +211,11 @@ export const FileList = memo(function FileList({
                       {file.name}
                     </span>
                     {file.isMissing && (
-                      <span className="shrink-0 rounded border border-error-border bg-error-subtle px-1.5 py-0.5 text-[10px] text-error-subtle-foreground">
+                      <span
+                        className="shrink-0 rounded border border-error-border bg-error-subtle px-1.5 py-0.5 text-[10px] text-error-subtle-foreground"
+                        title={
+                          file.origin === 'internal' ? t('file_preview.unavailable.internal_description') : undefined
+                        }>
                         {t('files.missing')}
                       </span>
                     )}

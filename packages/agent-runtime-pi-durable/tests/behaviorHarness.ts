@@ -23,23 +23,23 @@ import {
 import { openNodeSqliteStorage } from '@earendil-works/pi-durable/storage/sqlite/node'
 import { onTestFinished } from 'vitest'
 
-import type { HarnessPorts } from '@cherrystudio/agent-behavior'
-import type { ContractHarness, ScriptedReply } from '@cherrystudio/agent-behavior/testing'
 import type { ThreadId } from '@cherrystudio/agent-runtime'
 
 import { createPiDurableBehavior, type PiDurableBehavior, type PiDurableBehaviorOptions } from '../src/behavior/harness'
 import { conversationId, DurableFolds, pages, threadId } from '../src/behavior/history'
 import { meteredModels } from '../src/behavior/models'
 import { readDurableWork } from '../src/recovery'
+import { testHandlers, type OpenContractHarness, type ContractHarness, type ScriptedReply } from './contract/harness'
 
 export async function openDurableHarness(
-  install: (ports: HarnessPorts) => void,
+  install: Parameters<OpenContractHarness>[0],
   extensions: readonly Extension[] = [],
   options: {
     settings?: HarnessOptions['settings']
     configureChild?: PiDurableBehaviorOptions['configureChild']
     modelId?: string
     folds?: () => DurableFolds
+    env?: HarnessOptions['env']
   } = {}
 ): Promise<{ harness: ContractHarness; errors: unknown[]; native(): Harness; behavior(): PiDurableBehavior }> {
   const directory = await mkdtemp(join(tmpdir(), 'durable-behavior-'))
@@ -111,7 +111,7 @@ export async function openDurableHarness(
     for (const extension of extensions) registry.install(extension)
     behavior = createPiDurableBehavior({
       folds: options.folds?.() ?? new DurableFolds(),
-      install,
+      handlers: testHandlers(install),
       configureChild: options.configureChild ?? ((child) => ({ model: modelOf(child) })),
       onError: (error) => errors.push(error)
     })
@@ -123,6 +123,7 @@ export async function openDurableHarness(
       {
         models: meteredModels(models, behavior),
         registry,
+        env: options.env,
         settings: options.settings ?? {
           retry: { enabled: false },
           compaction: { enabled: false, keepRecentTokens: 1 }

@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write .agents/notes/implemented/bug-fix/2026-12-12-mcp-disabled-during-startup.md
+2026-12-12-mcp-disabled-during-startup.md: 38223bb9593e20b7371e4ef3faa4dcc191e1ea0d
+2026-12-12-mcp-disabled-during-startup.zh.md: dc4b1ea457275fc1a85935b6e250269ec51188b4

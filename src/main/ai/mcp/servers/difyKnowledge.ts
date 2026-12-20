@@ -60,6 +60,7 @@ async function performListKnowledges(difyKey: string, apiHost: string, signal: A
   try {
     const url = `${apiHost.replace(/\/$/, '')}/datasets`
     const entries: string[] = []
+    const seenIds = new Set<string>()
     for (let page = 1; ; page++) {
       const response = await net.fetch(`${url}?page=${page}`, {
         headers: { Authorization: `Bearer ${difyKey}` },
@@ -71,6 +72,8 @@ async function performListKnowledges(difyKey: string, apiHost: string, signal: A
       }
       const { data, has_more }: { data?: DifyKnowledgeBase[]; has_more?: boolean } = await response.json()
       for (const { id, name, description } of data ?? []) {
+        if (seenIds.has(id)) continue
+        seenIds.add(id)
         entries.push(`- **${name}** (ID: ${id})\n  ${description || 'No Description'}`)
       }
       if (has_more !== true) break

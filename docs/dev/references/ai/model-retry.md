@@ -95,7 +95,9 @@ in `buildAgentParams`, closed over that model). So for each configured fallback
    active model and duplicates, with diagnostics for each skipped entry.
 2. **Capability-gates** native image, PDF, audio, and video input plus active
    tools. A fallback reuses the primary's request shape and tools/system, so it
-   must support everything that the primary preserved natively.
+   must support everything that the primary preserved natively. Astra Responses
+   video fallbacks are skipped because retry cannot install their required hosted
+   `video_read` tool into the primary agent's tool set.
 3. Runs the **same `buildAgentParams` pipeline** as the primary for that model →
    `{ sdkConfig, plugins, options }`, resolves it via
    `resolveLanguageModel(providerId, settings, modelId, plugins)` (the `plugins`
@@ -120,6 +122,12 @@ replacement key still receives the configured same-model retry for other
 retryable errors (such as 503/529) before cross-model fallback begins. A recognized
 context overflow reaches retry from the provider adapter as a non-retryable
 failure. Chat context recovery can retry with a compacted prompt.
+
+For HTTP 409 with a `Cherry-Error-Code` of `REQUEST_ALREADY_COMPLETED`,
+`REQUEST_OUTCOME_UNKNOWN` or `REQUEST_IN_PROGRESS`, the original generation
+may already have run. The provider boundary marks the error non-retryable,
+and the model wrapper also prevents cross-model fallback. An ordinary 409
+without these codes retains its SDK retry policy.
 
 ```ts
 // ai-retry's condition-based API (ai-retry/language-model). The retry STRATEGY

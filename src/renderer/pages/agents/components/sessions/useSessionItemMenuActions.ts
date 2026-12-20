@@ -268,48 +268,51 @@ export function useSessionItemMenuActions({
     [handleSessionImageAction]
   )
 
-  return useMemo<SessionItemMenuActions>(
-    () => ({
-      exportMenuOptions: exportMenuOptions,
-      onAutoRename: handleAutoRenameSession,
-      onCopyId: handleCopySessionId,
-      onCopyImage: handleCopySessionImage,
-      onCopyMarkdown: handleCopySessionMarkdown,
-      onCopyPlainText: handleCopySessionPlainText,
-      onCopyTitle: handleCopySessionTitle,
-      onCopyWorkspacePath: handleCopySessionWorkspacePath,
-      onExportImage: handleExportSessionImage,
-      onExportJoplin: handleExportSessionJoplin,
-      onExportMarkdown: handleExportSessionMarkdown,
-      onExportMarkdownReason: handleExportSessionMarkdownReason,
-      onExportNotion: handleExportSessionNotion,
-      onExportObsidian: handleExportSessionObsidian,
-      onExportSiyuan: handleExportSessionSiyuan,
-      onExportWord: handleExportSessionWord,
-      onExportYuque: handleExportSessionYuque,
-      onSaveToKnowledge: handleSaveSessionToKnowledge,
-      onSaveToNotes: handleSaveSessionToNotes
-    }),
-    [
+  return useMemo<SessionItemMenuActions>(() => {
+    const handlers: Record<string, (session: AgentSessionEntity) => void | Promise<void>> = {
+      'session.auto-rename': handleAutoRenameSession,
+      'session.save-notes': handleSaveSessionToNotes,
+      'session.save-knowledge': handleSaveSessionToKnowledge,
+      'session.export.image': handleExportSessionImage,
+      'session.export.markdown': handleExportSessionMarkdown,
+      'session.export.markdown-reason': handleExportSessionMarkdownReason,
+      'session.export.word': handleExportSessionWord,
+      'session.export.notion': handleExportSessionNotion,
+      'session.export.yuque': handleExportSessionYuque,
+      'session.export.obsidian': handleExportSessionObsidian,
+      'session.export.joplin': handleExportSessionJoplin,
+      'session.export.siyuan': handleExportSessionSiyuan,
+      'session.copy.image': handleCopySessionImage,
+      'session.copy.markdown': handleCopySessionMarkdown,
+      'session.copy.plain-text': handleCopySessionPlainText,
+      'session.copy.title': handleCopySessionTitle,
+      'session.copy.id': handleCopySessionId,
+      'session.copy.workspace-path': handleCopySessionWorkspacePath
+    }
+    return {
       exportMenuOptions,
-      handleAutoRenameSession,
-      handleCopySessionId,
-      handleCopySessionImage,
-      handleCopySessionMarkdown,
-      handleCopySessionPlainText,
-      handleCopySessionTitle,
-      handleCopySessionWorkspacePath,
-      handleExportSessionImage,
-      handleExportSessionJoplin,
-      handleExportSessionMarkdown,
-      handleExportSessionMarkdownReason,
-      handleExportSessionNotion,
-      handleExportSessionObsidian,
-      handleExportSessionSiyuan,
-      handleExportSessionWord,
-      handleExportSessionYuque,
-      handleSaveSessionToKnowledge,
-      handleSaveSessionToNotes
-    ]
-  )
+      supported: new Set(Object.keys(handlers)),
+      execute: (command, session) => handlers[command]?.(session)
+    }
+  }, [
+    exportMenuOptions,
+    handleAutoRenameSession,
+    handleCopySessionId,
+    handleCopySessionImage,
+    handleCopySessionMarkdown,
+    handleCopySessionPlainText,
+    handleCopySessionTitle,
+    handleCopySessionWorkspacePath,
+    handleExportSessionImage,
+    handleExportSessionJoplin,
+    handleExportSessionMarkdown,
+    handleExportSessionMarkdownReason,
+    handleExportSessionNotion,
+    handleExportSessionObsidian,
+    handleExportSessionSiyuan,
+    handleExportSessionWord,
+    handleExportSessionYuque,
+    handleSaveSessionToKnowledge,
+    handleSaveSessionToNotes
+  ])
 }

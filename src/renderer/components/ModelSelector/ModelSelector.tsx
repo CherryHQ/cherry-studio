@@ -1,7 +1,8 @@
 import { first } from 'es-toolkit/compat'
-import { CircleSlash, Maximize2, Minimize2, Pin, Settings2 } from 'lucide-react'
+import { CircleSlash, Maximize2, Minimize2, ListFilter, Star, Settings2 } from 'lucide-react'
 import {
   type KeyboardEvent,
+  type MouseEventHandler,
   type ReactNode,
   startTransition,
   useCallback,
@@ -39,6 +40,7 @@ import { ModelSelectorRow, ModelSelectorRowActionButton } from './ModelSelectorR
 import { computeCollapsedSelection, computeToggledSelection } from './selection'
 import type {
   FlatListItem,
+  ModelSelectorActionItem,
   ModelSelectorFilter,
   ModelSelectorModelItem,
   ModelSelectorNavigableItem,
@@ -48,11 +50,13 @@ import type {
 import { useModelListKeyboardNav } from './useModelListKeyboardNav'
 import { useModelSelectorData } from './useModelSelectorData'
 import { getProviderDisplayName } from './utils'
+import { resolveWebSearchCapabilityState } from './webSearchCapability'
 
 const logger = loggerService.withContext('ModelSelector')
 
 const ITEM_HEIGHT = 36
 const GROUP_HEADER_HEIGHT = 28
+const SCROLL_IDLE_MS = 150
 const MODEL_SELECTOR_LIST_VERTICAL_PADDING = 8
 const ROW_TAG_SIZE = 9
 const FILTER_TAG_SIZE = 10
@@ -196,10 +200,13 @@ function ModelRow({
   item,
   disabled,
   badge,
+  endBadge,
+  onNavigateToWebSearchSettings,
   description,
   tags,
   optionId,
   isFocused,
+  onMouseEnter,
   onPin,
   onSelect,
   showCheckbox,
@@ -212,10 +219,13 @@ function ModelRow({
   item: ModelSelectorModelItem
   disabled: boolean
   badge?: ReactNode
+  endBadge?: ReactNode
+  onNavigateToWebSearchSettings: () => void
   description?: ReactNode
   tags: readonly ModelSelectorTag[]
   optionId: string
   isFocused: boolean
+  onMouseEnter: MouseEventHandler<HTMLDivElement>
   onPin: (modelId: UniqueModelId) => void
   onSelect: (item: ModelSelectorModelItem) => void
   showCheckbox: boolean
@@ -228,9 +238,7 @@ function ModelRow({
   const icon = useIcon(getModelLogoRef(item.model, item.provider.id))
   const [nameRef, isNameOverflowing] = useTextOverflow<HTMLSpanElement>()
   const providerName = getProviderDisplayName(item.provider)
-  // Cross-provider duplicates can share both name and identifier (the same
-  // apiModelId served by two vendors), so the provider is always part of the
-  // disambiguation label once showIdentifier is set.
+  // Two providers can serve the same model under the same API identifier.
   const disambiguationLabel = item.showIdentifier
     ? `${providerName} · ${item.modelIdentifier}`
     : item.groupKind === 'pinned'
@@ -258,11 +266,12 @@ function ModelRow({
     />
   ) : null
 
+  const orderedTags = tags.includes('free') ? [...tags.filter((tag) => tag !== 'free'), 'free' as const] : tags
   const trailing =
-    badge || tags.length > 0 ? (
+    badge || endBadge || tags.length > 0 ? (
       <div className="ml-2 flex h-[18px] max-w-[65%] shrink-0 items-center justify-end gap-1 overflow-hidden">
         {badge}
-        {tags.map((tag) => (
+        {orderedTags.map((tag) => (
           <ModelTag
             key={`${item.key}-${tag}`}
             tag={tag}
@@ -272,6 +281,7 @@ function ModelRow({
             className="h-full items-center"
           />
         ))}
+        {endBadge}
       </div>
     ) : null
 
@@ -283,13 +293,33 @@ function ModelRow({
       pinned={item.isPinned}
       selected={isSelected}
       onClick={() => onPin(item.modelId)}>
-      <Pin className="size-3" />
+      <Star className={cn('size-3', item.isPinned && 'fill-warning text-warning')} aria-hidden="true" />
     </ModelSelectorRowActionButton>
   )
+  // The hover card skips tab stops, so keep settings keyboard-accessible on the row.
+  const webSearchState = useMemo(
+    () => resolveWebSearchCapabilityState(item.model, item.provider),
+    [item.model, item.provider]
+  )
+  const webSearchSettingsAction =
+    webSearchState === 'external' ? (
+      <ModelSelectorRowActionButton
+        aria-label={t('models.detail.web_search_open_settings')}
+        className="size-4 rounded-sm hover:bg-transparent"
+        pinned={false}
+        selected={isSelected}
+        onClick={(event) => {
+          event.stopPropagation()
+          onNavigateToWebSearchSettings()
+        }}>
+        <Settings2 className="size-3" />
+      </ModelSelectorRowActionButton>
+    ) : null
   const actions =
-    pinAction || hasDescription ? (
+    pinAction || webSearchSettingsAction || hasDescription ? (
       <>
         {pinAction}
+        {webSearchSettingsAction}
         {hasDescription ? (
           <span id={descriptionId} className="sr-only">
             {description}
@@ -304,6 +334,7 @@ function ModelRow({
       provider={item.provider}
       portalContainer={detailPortalContainer}
       description={description}
+      onNavigateToWebSearchSettings={onNavigateToWebSearchSettings}
       tags={tags}>
       <ModelSelectorRow
         disabled={disabled}
@@ -314,8 +345,9 @@ function ModelRow({
         leading={leading}
         trailing={trailing}
         actions={actions}
+        onMouseEnter={onMouseEnter}
         onSelect={() => onSelect(item)}
-        rootProps={{ className: 'pr-0.5' }}
+        rootProps={{ className: 'pr-0.5', 'data-model-selector-item-key': item.key }}
         optionProps={{
           id: optionId,
           'aria-describedby': descriptionId,
@@ -405,6 +437,44 @@ export function ModelSelectorFilterTags({
   )
 }
 
+export function ModelSelectorFilterToggleButton({
+  expanded,
+  activeCount,
+  onToggle
+}: {
+  expanded: boolean
+  activeCount: number
+  onToggle: () => void
+}) {
+  const { t } = useTranslation()
+  const hasActiveFilters = activeCount > 0
+
+  return (
+    <Tooltip content={t('models.filter')} delay={600}>
+      <Button
+        type="button"
+        variant="ghost"
+        size="sm"
+        aria-label={t('models.filter')}
+        aria-expanded={expanded}
+        aria-pressed={expanded || hasActiveFilters}
+        data-testid="model-selector-filter-toggle"
+        className={cn(
+          'h-6 min-h-6 shrink-0 rounded-md text-xs',
+          hasActiveFilters
+            ? 'gap-1 bg-primary/12 px-1.5 font-medium text-primary hover:bg-primary/16 hover:text-primary'
+            : expanded
+              ? 'w-6 justify-center bg-accent px-0 text-accent-foreground hover:bg-accent'
+              : 'w-6 justify-center px-0 text-muted-foreground hover:bg-accent/60 hover:text-foreground'
+        )}
+        onClick={onToggle}>
+        <ListFilter className="size-3.5 shrink-0" aria-hidden="true" />
+        {hasActiveFilters ? <span className="tabular-nums">{activeCount}</span> : null}
+      </Button>
+    </Tooltip>
+  )
+}
+
 export function ModelSelector(props: ModelSelectorProps) {
   const {
     trigger,
@@ -435,6 +505,9 @@ export function ModelSelector(props: ModelSelectorProps) {
   const [savedPresentation, setPresentation] = usePersistCache('ui.model_selector.presentation')
   const presentation = allowPresentationSwitch ? savedPresentation : 'popover'
   const isDialog = presentation === 'dialog'
+  const [filterExpandedOverride, setFilterExpandedOverride] = useState<boolean | null>(null)
+  const isFilterExpanded = filterExpandedOverride ?? isDialog
+
   const listboxId = useId()
   // `multiple` is required-literal on the union, so reading it directly gives
   // a proper boolean for conditional UI branches. Narrowing to the specific
@@ -470,23 +543,47 @@ export function ModelSelector(props: ModelSelectorProps) {
   const isScrollingRef = useRef(false)
   const scrollIdleTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
 
-  const handleListScroll = useCallback(() => {
-    isScrollingRef.current = true
-    if (scrollIdleTimerRef.current) clearTimeout(scrollIdleTimerRef.current)
-    scrollIdleTimerRef.current = setTimeout(() => {
-      isScrollingRef.current = false
-    }, 150)
+  const lastPointerRef = useRef<{ x: number; y: number } | null>(null)
+  const isProgrammaticScrollRef = useRef(false)
+  const programmaticScrollTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const shouldSyncPointerOnScrollIdleRef = useRef(false)
+
+  const clearProgrammaticScroll = useCallback(() => {
+    if (programmaticScrollTimerRef.current) clearTimeout(programmaticScrollTimerRef.current)
+    programmaticScrollTimerRef.current = null
+    isProgrammaticScrollRef.current = false
   }, [])
+
+  const markProgrammaticScroll = useCallback(() => {
+    clearProgrammaticScroll()
+    isProgrammaticScrollRef.current = true
+    shouldSyncPointerOnScrollIdleRef.current = false
+    programmaticScrollTimerRef.current = setTimeout(clearProgrammaticScroll, SCROLL_IDLE_MS)
+  }, [clearProgrammaticScroll])
+
+  const endScroll = useCallback(() => {
+    if (scrollIdleTimerRef.current) clearTimeout(scrollIdleTimerRef.current)
+    scrollIdleTimerRef.current = null
+    isScrollingRef.current = false
+    shouldSyncPointerOnScrollIdleRef.current = false
+  }, [])
+
+  const resetScroll = useCallback(() => {
+    endScroll()
+    clearProgrammaticScroll()
+    lastPointerRef.current = null
+    if (focusScrollFrameRef.current !== null) {
+      window.cancelAnimationFrame(focusScrollFrameRef.current)
+      focusScrollFrameRef.current = null
+    }
+  }, [clearProgrammaticScroll, endScroll])
 
   useEffect(() => {
     return () => {
-      if (scrollIdleTimerRef.current) clearTimeout(scrollIdleTimerRef.current)
+      resetScroll()
       if (ignoreNextMultiSelectCloseTimerRef.current) clearTimeout(ignoreNextMultiSelectCloseTimerRef.current)
-      if (focusScrollFrameRef.current !== null) {
-        window.cancelAnimationFrame(focusScrollFrameRef.current)
-      }
     }
-  }, [])
+  }, [resetScroll])
 
   const open = openProp ?? internalOpen
   const dataEnabled = open || (mountStrategy === 'lazy-keep' && hasActivatedLazyData)
@@ -565,6 +662,10 @@ export function ModelSelector(props: ModelSelectorProps) {
     [multiple, selectionType, selectedValue]
   )
 
+  const actionVisibilityFilter = useCallback(
+    (action: ModelSelectorActionItem) => !recoveryProviderId || action.providerId === recoveryProviderId,
+    [recoveryProviderId]
+  )
   const {
     availableTags,
     getModelPresentation,
@@ -595,7 +696,7 @@ export function ModelSelector(props: ModelSelectorProps) {
     showPinnedModels,
     showTagFilter,
     composition,
-    actionVisibilityFilter: (action) => !recoveryProviderId || action.providerId === recoveryProviderId
+    actionVisibilityFilter
   })
   const isSelectionDisabled = useCallback(
     (model: Model, provider?: Provider) =>
@@ -665,13 +766,15 @@ export function ModelSelector(props: ModelSelectorProps) {
         if (focusScrollFrameRef.current !== null) {
           window.cancelAnimationFrame(focusScrollFrameRef.current)
         }
+        markProgrammaticScroll()
         focusScrollFrameRef.current = window.requestAnimationFrame(() => {
           focusScrollFrameRef.current = null
+          markProgrammaticScroll()
           virtualList?.scrollToIndex(index, { align })
         })
       }
     },
-    [setFocusedItemKey, virtualList]
+    [markProgrammaticScroll, setFocusedItemKey, virtualList]
   )
 
   const focusItemBeforePaint = useCallback(
@@ -684,9 +787,10 @@ export function ModelSelector(props: ModelSelectorProps) {
         window.cancelAnimationFrame(focusScrollFrameRef.current)
         focusScrollFrameRef.current = null
       }
+      markProgrammaticScroll()
       virtualList?.scrollToIndex(index, { align })
     },
-    [setFocusedItemKey, virtualList]
+    [markProgrammaticScroll, setFocusedItemKey, virtualList]
   )
 
   const handleSelectItem = useCallback(
@@ -775,6 +879,10 @@ export function ModelSelector(props: ModelSelectorProps) {
     [closeBeforeSettingsNavigation]
   )
 
+  const handleNavigateToWebSearchSettings = useCallback(() => {
+    closeBeforeSettingsNavigation('/settings/websearch')
+  }, [closeBeforeSettingsNavigation])
+
   const handleNavigateToCustomModelSettings = useCallback(() => {
     closeBeforeSettingsNavigation('/settings/provider')
   }, [closeBeforeSettingsNavigation])
@@ -822,13 +930,89 @@ export function ModelSelector(props: ModelSelectorProps) {
     [emitSelection, multiple, rawSelectedModelIds, resolvedSelectedModelIds, setMultiSelectMode]
   )
 
+  const isListItemIndexVisible = useCallback(
+    (index: number) => {
+      const scrollEl = virtualList?.scrollElement?.()
+      const virtualItems = virtualList?.getVirtualItems?.()
+      if (!scrollEl || !virtualItems || scrollEl.clientHeight <= 0) return true
+      const row = virtualItems.find((entry) => entry.index === index)
+      if (!row) return false
+
+      // The active row stays mounted for aria-activedescendant even behind the sticky header or outside the viewport.
+      const hasPrecedingGroup = listItemsRef.current.slice(0, index).some((entry) => entry.type === 'group')
+      const visibleTop = scrollEl.scrollTop + (hasPrecedingGroup ? GROUP_HEADER_HEIGHT : 0)
+      const visibleBottom = scrollEl.scrollTop + scrollEl.clientHeight
+      const overlap = Math.min(row.end, visibleBottom) - Math.max(row.start, visibleTop)
+      return overlap >= Math.min(row.size / 2, Math.max(1, (visibleBottom - visibleTop) / 2))
+    },
+    [virtualList]
+  )
+
+  const resolvePointerNavigableItem = useCallback((): ModelSelectorNavigableItem | null => {
+    const scrollEl = virtualList?.scrollElement?.()
+    if (!scrollEl) return null
+    const pointer = lastPointerRef.current
+    let row: HTMLElement | null
+    if (pointer && typeof document.elementFromPoint === 'function') {
+      const hit = document.elementFromPoint(pointer.x, pointer.y)
+      if (!hit || !scrollEl.contains(hit)) return null
+      row = hit.closest<HTMLElement>('[data-model-selector-item-key]')
+    } else {
+      try {
+        row = scrollEl.querySelector<HTMLElement>('[data-model-selector-item-key]:hover')
+      } catch {
+        return null
+      }
+    }
+    if (!row || !scrollEl.contains(row)) return null
+    const key = row.dataset.modelSelectorItemKey
+    const item = navigableItemsRef.current.find((entry) => entry.key === key)
+    if (!item) return null
+    const index = listItemsRef.current.findIndex((entry) => entry.key === key)
+    return isListItemIndexVisible(index) ? item : null
+  }, [isListItemIndexVisible, virtualList])
+
+  const handleListScroll = useCallback(() => {
+    isScrollingRef.current = true
+    if (!isProgrammaticScrollRef.current) shouldSyncPointerOnScrollIdleRef.current = true
+    if (scrollIdleTimerRef.current) clearTimeout(scrollIdleTimerRef.current)
+    scrollIdleTimerRef.current = setTimeout(() => {
+      const syncPointer = shouldSyncPointerOnScrollIdleRef.current
+      endScroll()
+      if (!syncPointer) return
+      const hoveredItem = resolvePointerNavigableItem()
+      if (hoveredItem) setFocusedItemKey(hoveredItem.key)
+    }, SCROLL_IDLE_MS)
+  }, [endScroll, resolvePointerNavigableItem, setFocusedItemKey])
+
+  const handleKeyboardSelectItem = useCallback(
+    (item: ModelSelectorNavigableItem) => {
+      if (shouldSyncPointerOnScrollIdleRef.current) {
+        endScroll()
+        const pointerItem = resolvePointerNavigableItem()
+        if (pointerItem) {
+          _setFocusedItemKey(pointerItem.key)
+          handleSelectItem(pointerItem)
+          return
+        }
+      }
+      const index = listItemsRef.current.findIndex((entry) => entry.key === item.key)
+      if (!isListItemIndexVisible(index)) {
+        focusItemBeforePaint(item.key, 'center')
+        return
+      }
+      handleSelectItem(item)
+    },
+    [endScroll, focusItemBeforePaint, handleSelectItem, isListItemIndexVisible, resolvePointerNavigableItem]
+  )
+
   useModelListKeyboardNav({
     open,
     focusedItemKey,
     items: navigableItems,
     onClose: handleClose,
     onFocusItem: focusItem,
-    onSelectItem: handleSelectItem,
+    onSelectItem: handleKeyboardSelectItem,
     pageSize
   })
 
@@ -885,12 +1069,14 @@ export function ModelSelector(props: ModelSelectorProps) {
 
   useEffect(() => {
     if (!open) {
+      resetScroll()
       skipNextFocusScroll.current = false
       setSearchText('')
       setFocusedItemKey('')
+      setFilterExpandedOverride(null)
       resetTags()
     }
-  }, [open, resetTags, setFocusedItemKey])
+  }, [open, resetScroll, resetTags, setFocusedItemKey])
 
   useEffect(() => {
     if (open) {
@@ -945,7 +1131,7 @@ export function ModelSelector(props: ModelSelectorProps) {
                   variant="ghost"
                   size="icon-sm"
                   aria-label={t('navigate.provider_settings')}
-                  className="size-4 shrink-0 translate-y-[2px] p-0 text-muted-foreground opacity-0 transition hover:opacity-100! group-hover:opacity-60"
+                  className="size-4 shrink-0 translate-y-[2px] p-0 text-muted-foreground opacity-0 transition hover:opacity-100! group-hover:opacity-60 focus-visible:opacity-100"
                   onClick={(event) => {
                     event.stopPropagation()
                     handleNavigateToProviderSettings(item.provider!.id)
@@ -959,6 +1145,12 @@ export function ModelSelector(props: ModelSelectorProps) {
         )
       }
 
+      const handleMouseEnter: MouseEventHandler<HTMLDivElement> = ({ clientX, clientY }) => {
+        if (clientX || clientY) lastPointerRef.current = { x: clientX, y: clientY }
+        // 滚动期间延迟同步焦点，避免与 virtualizer flushSync 竞争。
+        if (!isScrollingRef.current) setFocusedItemKey(item.key)
+      }
+
       if (item.type === 'action') {
         const row = (
           <ModelSelectorRow
@@ -967,8 +1159,9 @@ export function ModelSelector(props: ModelSelectorProps) {
             leading={item.leading}
             trailing={item.trailing}
             actions={showPinActions ? <span aria-hidden="true" className="size-4 shrink-0" /> : undefined}
+            onMouseEnter={handleMouseEnter}
             onSelect={() => handleSelectItem(item)}
-            rootProps={{ className: 'pr-0.5' }}
+            rootProps={{ className: 'pr-0.5', 'data-model-selector-item-key': item.key }}
             optionProps={{ id: getModelSelectorOptionDomId(listboxId, item.key) }}>
             <span className="min-w-0 max-w-full shrink-0 truncate" title={item.label}>
               {item.label}
@@ -976,11 +1169,7 @@ export function ModelSelector(props: ModelSelectorProps) {
           </ModelSelectorRow>
         )
         return (
-          <div
-            className="px-1 py-0.5"
-            onMouseEnter={() => {
-              if (!isScrollingRef.current) setFocusedItemKey(item.key)
-            }}>
+          <div className="px-1 py-0.5">
             {item.detail ? (
               <ModelSelectorHoverCard content={item.detail} portalContainer={detailPortalContainer}>
                 {row}
@@ -993,24 +1182,20 @@ export function ModelSelector(props: ModelSelectorProps) {
       }
       const presentation = getModelPresentation(item.model, item.provider)
       return (
-        // 静态时 onMouseEnter 同步 focusedItemKey（让 Enter 命中鼠标所在行）。
-        // 滚动中通过 isScrollingRef 跳过 setState，避免与 virtualizer flushSync 竞争。
-        <div
-          className="px-1 py-0.5"
-          onMouseEnter={() => {
-            if (isScrollingRef.current) return
-            setFocusedItemKey(item.key)
-          }}>
+        <div className="px-1 py-0.5">
           <ModelRow
             item={item}
             disabled={isSelectionDisabled(item.model, item.provider)}
             badge={presentation.badge}
+            endBadge={presentation.endBadge}
+            onNavigateToWebSearchSettings={handleNavigateToWebSearchSettings}
             description={presentation.description}
             tags={presentation.tags}
             optionId={getModelSelectorOptionDomId(listboxId, item.key)}
             isFocused={focusedItemKey === item.key}
             isPinActionDisabled={isPinActionDisabled}
             isSelected={visibleSelectedModelIdSet.has(item.modelId)}
+            onMouseEnter={handleMouseEnter}
             onPin={handleTogglePin}
             onSelect={handleSelectItem}
             showCheckbox={multiple && multiSelectMode}
@@ -1024,6 +1209,7 @@ export function ModelSelector(props: ModelSelectorProps) {
     [
       focusedItemKey,
       handleNavigateToProviderSettings,
+      handleNavigateToWebSearchSettings,
       handleSelectItem,
       handleTogglePin,
       getModelPresentation,
@@ -1062,13 +1248,31 @@ export function ModelSelector(props: ModelSelectorProps) {
     [focusedItemKey, handleSearchKeyDown, listboxId, navigableItems, open, searchText, t]
   )
 
-  const filterContent = useMemo(() => {
+  const handleToggleFilterExpanded = useCallback(() => {
+    setFilterExpandedOverride(!isFilterExpanded)
+  }, [isFilterExpanded])
+
+  const searchEnd = useMemo(() => {
     if (!showTagFilter || availableTags.length === 0) {
       return undefined
     }
 
+    return (
+      <ModelSelectorFilterToggleButton
+        expanded={isFilterExpanded}
+        activeCount={selectedTags.length}
+        onToggle={handleToggleFilterExpanded}
+      />
+    )
+  }, [availableTags.length, handleToggleFilterExpanded, isFilterExpanded, selectedTags.length, showTagFilter])
+
+  const filterContent = useMemo(() => {
+    if (!showTagFilter || availableTags.length === 0 || !isFilterExpanded) {
+      return undefined
+    }
+
     return <ModelSelectorFilterTags tags={availableTags} tagSelection={tagSelection} onToggleTag={toggleTag} />
-  }, [availableTags, showTagFilter, tagSelection, toggleTag])
+  }, [availableTags, toggleTag, isFilterExpanded, showTagFilter, tagSelection])
 
   const multiSelectConfig = useMemo(
     () =>
@@ -1125,16 +1329,22 @@ export function ModelSelector(props: ModelSelectorProps) {
         presentation={presentation}
         dialogLabel={t('button.select_model')}
         width={isDialog ? MODEL_SELECTOR_DIALOG_WIDTH : MODEL_SELECTOR_WIDTH}
-        footerEnd={
+        searchEnd={searchEnd}
+        headerEnd={
           allowPresentationSwitch ? (
-            <Tooltip content={t(isDialog ? 'models.action.switch_to_dropdown' : 'models.action.switch_to_dialog')}>
+            <Tooltip
+              content={t(isDialog ? 'models.action.switch_to_dropdown' : 'models.action.switch_to_dialog')}
+              delay={600}>
               <Button
                 type="button"
                 variant="ghost"
-                size="icon-sm"
-                className="text-muted-foreground"
+                size="sm"
+                className="h-6 min-h-6 w-6 shrink-0 justify-center rounded-md px-0 text-muted-foreground hover:bg-accent/60 hover:text-foreground"
                 aria-label={t(isDialog ? 'models.action.switch_to_dropdown' : 'models.action.switch_to_dialog')}
-                onClick={() => setPresentation(isDialog ? 'popover' : 'dialog')}>
+                onClick={() => {
+                  setFilterExpandedOverride(null)
+                  setPresentation(isDialog ? 'popover' : 'dialog')
+                }}>
                 {isDialog ? <Minimize2 className="size-3.5" /> : <Maximize2 className="size-3.5" />}
               </Button>
             </Tooltip>
@@ -1158,6 +1368,17 @@ export function ModelSelector(props: ModelSelectorProps) {
               id={listboxId}
               className="py-1"
               role="listbox"
+              onPointerMove={({ clientX, clientY }) => {
+                lastPointerRef.current = { x: clientX, y: clientY }
+              }}
+              onPointerLeave={() => {
+                lastPointerRef.current = null
+              }}
+              onPointerDown={clearProgrammaticScroll}
+              onWheel={({ clientX, clientY }) => {
+                clearProgrammaticScroll()
+                if (clientX || clientY) lastPointerRef.current = { x: clientX, y: clientY }
+              }}
               aria-multiselectable={multiple && multiSelectMode}
               style={{ height: visibleListHeight }}>
               <DynamicVirtualList

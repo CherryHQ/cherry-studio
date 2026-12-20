@@ -62,7 +62,7 @@ describe('client tool validation through the gateway', () => {
       { type: 'text', text: 'recovered' }
     ])
   })
-  it.each(['null', '[]', 'false', '{', '{}'])(
+  it.each(['null', '[]', '[1,2]', 'false', '"Beijing"', '""', '{', '{}'])(
     'executes only valid optional tool input from the gateway: %s',
     async (input) => {
       const executed: unknown[] = []
@@ -81,14 +81,13 @@ describe('client tool validation through the gateway', () => {
       ])
       const { archive, prompt } = await createTestSession({ port: gatewayModel(model).upstream, tools: [tool] })
       const result = await prompt('use the optional tool')
+      const archived = await archive()
       if (input === '{}') {
-        const archived = await archive()
         expect(executed).toEqual([{}])
         expect(archived.messages.findLast((message) => message.role === 'assistant')?.parts).toMatchObject([
           { type: 'text', text: 'complete' }
         ])
-      } else if (input === '{') {
-        const archived = await archive()
+      } else {
         expect(executed).toEqual([])
         expect(result?.outcome).toBe('completed')
         expect(archived.messages.flatMap((message) => message.parts)).toContainEqual(
@@ -97,12 +96,68 @@ describe('client tool validation through the gateway', () => {
         expect(archived.messages.findLast((message) => message.role === 'assistant')?.parts).toMatchObject([
           { type: 'text', text: 'complete' }
         ])
-      } else {
-        expect(executed).toEqual([])
-        expect(result?.outcome).toBe('failed')
       }
     }
   )
+
+  it.each(['[1,2]', '"Beijing"'])('recovers when streamed tool call arguments are %s', async (rawArgs) => {
+    const executed: unknown[] = []
+    const tool = defineTool({
+      name: 'weather',
+      description: 'Get weather',
+      parameters: obj({ city: str() }),
+      async execute(args) {
+        executed.push(args)
+        return { output: [{ type: 'text', text: 'sunny' }] }
+      }
+    })
+    const { model } = scriptedModel([
+      [
+        { type: 'tool-input-start', id: 'call_non_obj', toolName: 'weather' },
+        { type: 'tool-input-delta', id: 'call_non_obj', delta: rawArgs },
+        { type: 'tool-input-end', id: 'call_non_obj' },
+        { type: 'tool-call', toolCallId: 'call_non_obj', toolName: 'weather', input: rawArgs },
+        finish('tool-calls')
+      ],
+      [
+        { type: 'tool-call', toolCallId: 'call_fixed', toolName: 'weather', input: '{"city":"Beijing"}' },
+        finish('tool-calls')
+      ],
+      [...textParts('answer', 'recovered'), finish('stop')]
+    ])
+    const { upstream, requests } = gatewayModel(model)
+    const { archive, prompt } = await createTestSession({ port: upstream, tools: [tool] })
+
+    const result = await prompt('Weather in Beijing')
+    const archived = await archive()
+
+    expect(executed).toEqual([{ city: 'Beijing' }])
+    expect(requests).toHaveLength(3)
+    expect(archived.messages.flatMap((message) => message.parts)).toContainEqual(
+      expect.objectContaining({ type: 'dynamic-tool', toolCallId: 'call_non_obj', state: 'output-error' })
+    )
+    expect(requests[1].messages).toContainEqual(
+      expect.objectContaining({
+        role: 'tool',
+        content: expect.arrayContaining([
+          expect.objectContaining({
+            toolCallId: 'call_non_obj',
+            output: expect.objectContaining({
+              value: expect.stringMatching(
+                new RegExp(
+                  `Invalid arguments for tool "weather"[\\s\\S]*Tool arguments must be a JSON object[\\s\\S]*${rawArgs.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`
+                )
+              )
+            })
+          })
+        ])
+      })
+    )
+    expect(result?.outcome).toBe('completed')
+    expect(archived.messages.findLast((message) => message.role === 'assistant')?.parts).toMatchObject([
+      { type: 'text', text: 'recovered' }
+    ])
+  })
 
   it('recovers when streamed tool call arguments are missing a closing brace', async () => {
     const executed: unknown[] = []

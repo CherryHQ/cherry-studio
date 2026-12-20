@@ -135,7 +135,7 @@ interface ModelRowProps {
 
 const ModelRow: FC<ModelRowProps> = ({ id, capability, onStatusChange }) => {
   const { t } = useTranslation()
-  const { status, percent, notice, download, cancel, remove } = useLocalModelRow(id)
+  const { status, percent, notice, errorDetail, download, cancel, remove } = useLocalModelRow(id)
   const { nameKey, sources } = MODEL_METADATA[id]
   const CapabilityIcon = MODEL_CAPABILITY_ICONS[capability]
 
@@ -170,7 +170,7 @@ const ModelRow: FC<ModelRowProps> = ({ id, capability, onStatusChange }) => {
               <SettingTitleExternalLink
                 key={source}
                 href={`https://huggingface.co/${source}`}
-                className="max-w-full truncate text-muted-foreground hover:text-link focus-visible:rounded-sm focus-visible:ring-1 focus-visible:ring-ring focus-visible:ring-inset"
+                className="max-w-full truncate text-muted-foreground hover:text-link focus-visible:text-link focus-visible:underline focus-visible:outline-hidden"
                 title={source}>
                 {source}
               </SettingTitleExternalLink>
@@ -183,6 +183,12 @@ const ModelRow: FC<ModelRowProps> = ({ id, capability, onStatusChange }) => {
                 notice === 'inUse' || notice === 'missingRuntime' ? 'text-muted-foreground' : 'text-destructive'
               )}>
               {t(MODEL_NOTICE_KEYS[notice])}
+              {notice === 'downloadFailed' &&
+                errorDetail?.attempts.map(({ url, reason }) => (
+                  <span key={url} className="block font-mono break-all text-muted-foreground">
+                    {reason} · {url}
+                  </span>
+                ))}
             </p>
           )}
           {downloading && (

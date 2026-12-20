@@ -350,6 +350,46 @@ describe('AiStreamManager', () => {
     vi.useRealTimers()
   })
 
+  it('keeps the exchange that requested approval when the resumed turn fails before a provider call', async () => {
+    const { createHttpTraceFetch, resolveHttpTraceAttempt, readFailedHttpTrace } =
+      await import('@main/ai/observability')
+    const topicId = 'approval-trace'
+    const messageId = 'same-reply'
+    const modelId = 'provider::model'
+    const request = { ...req(topicId), messageId }
+    const before = new FakeListener('before-approval')
+    const after = new FakeListener('after-approval')
+    const feed = controlledStream()
+    mockStreamText.mockImplementationOnce(async () => {
+      const attempt = resolveHttpTraceAttempt(topicId, messageId)
+      const fetch = createHttpTraceFetch(async () => new Response('approval tool call'), { topicId, attempt })
+      await (await fetch('https://provider.test/chat', { method: 'POST', body: 'before approval' })).text()
+      return feed.stream
+    })
+    mockStreamText.mockRejectedValueOnce(new Error('failed before calling provider'))
+
+    startSingle(mgr, { topicId, modelId, request, listeners: [before], isPersistentConversation: true })
+    mgr.onChunk(topicId, modelId, { type: 'tool-approval-request', toolCallId: 'write', approvalId: 'confirm' })
+    feed.close()
+    await vi.waitFor(() => expect(mgr.inspect(topicId)?.status).toBe('awaiting-approval'))
+    await vi.waitFor(() => expect(before.doneResults).toHaveLength(1))
+
+    mgr.send({
+      topicId,
+      models: [{ modelId, request }],
+      listeners: [after],
+      isPersistentConversation: true,
+      resumeApproval: true
+    })
+    await vi.waitFor(() => expect(after.errorResults).toHaveLength(1))
+    const id = after.errorResults[0].error.traceAttemptId
+    assert(typeof id === 'string')
+    expect(readFailedHttpTrace(topicId, messageId, id)?.spans[0]).toMatchObject({
+      request: { body: 'before approval' },
+      response: { body: 'approval tool call' }
+    })
+  })
+
   // The projection terminal must follow the archive barrier and contain the SDK's final accumulated text.
   it.each([false, true])('publishes SDK snapshots and respects persistence failure=%s', async (failWrite) => {
     const feed = controlledStream()
@@ -735,6 +775,19 @@ describe('AiStreamManager', () => {
       })
 
       expect(mockStreamText).toHaveBeenCalledWith(expect.objectContaining({ utilityTask: true }))
+    })
+
+    it('keeps the Agent conversation without an active usage record', () => {
+      mgr.streamPrompt({
+        streamId: 'gateway-request-1',
+        conversationId: 'session-1',
+        uniqueModelId: 'provider-a::model-a',
+        prompt: 'hello',
+        listener: new FakeListener('gateway:request-1')
+      })
+      expect(mockStreamText).toHaveBeenCalledWith(
+        expect.objectContaining({ conversation: { id: 'session-1', topicId: 'gateway-request-1' } })
+      )
     })
 
     it('keeps a trusted Agent SDK call in its agent session conversation', () => {
@@ -5558,6 +5611,57 @@ describe('AiStreamManager', () => {
       // Grace-period cleanup is silent.
       vi.advanceTimersByTime(31_000)
       expect(deltas().length).toBe(deltasBeforeCleanup + 1)
+    })
+  })
+
+  describe('empty-turn downgrade propagation (P2)', () => {
+    it('propagates PersistenceListener empty-turn downgrade as onError, marks execution error, and fires unsuccessful event', async () => {
+      const observer = new FakeListener('observer')
+      const unsuccessful = vi.fn()
+      const dispose = mgr.onConversationUnsuccessful(unsuccessful)
+      const persisted: PersistAssistantInput[] = []
+      const persistence = new PersistenceListener({
+        topicId: 'empty-turn',
+        modelId: 'provider-a::model-a',
+        backend: {
+          kind: 'sqlite',
+          canPersistEmptyTerminal: true,
+          persistAssistant: (input) => {
+            persisted.push(input)
+            return { messageId: 'assistant-empty' }
+          }
+        },
+        onPersistFailed: vi.fn()
+      })
+
+      startSingle(mgr, {
+        topicId: 'empty-turn',
+        modelId: 'provider-a::model-a',
+        request: req('empty-turn'),
+        listeners: [persistence, observer],
+        isPersistentConversation: true
+      })
+
+      await mgr.onExecutionDone('empty-turn', 'provider-a::model-a')
+      dispose.dispose()
+
+      expect(persisted).toHaveLength(1)
+      expect(persisted[0].status).toBe('error')
+      expect(observer.doneResults).toEqual([])
+      expect(observer.errorResults).toHaveLength(1)
+      expect(observer.errorResults[0].error).toMatchObject({
+        i18nKey: 'turn.no_content',
+        errorSource: 'local'
+      })
+      expect(observer.errorResults[0].isTopicDone).toBe(true)
+      expect(mgr.inspect('empty-turn')?.status).toBe('error')
+      expect(mgr.inspect('empty-turn')?.executions[0].status).toBe('error')
+      expect(unsuccessful).toHaveBeenCalledWith(
+        expect.objectContaining({
+          topicId: 'empty-turn',
+          status: 'failed'
+        })
+      )
     })
   })
 })

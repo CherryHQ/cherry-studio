@@ -55,7 +55,7 @@ const ArchiveItemRow: FC<ArchiveItemRowProps> = ({
     <Item
       role="listitem"
       size="sm"
-      className="flex-nowrap rounded-none border-0 px-0 py-2 ring-ring/50 ring-inset data-[selectable=true]:cursor-pointer data-[selectable=true]:has-[[data-slot=checkbox]:focus-visible]:ring-1"
+      className="flex-nowrap rounded-none border-0 px-0 py-2 data-[selectable=true]:cursor-pointer"
       data-selectable={showSelection && !isSectionBusy}
       onClick={(event) => {
         if (showSelection && !isSectionBusy && !(event.target as Element).closest('button')) {

@@ -118,8 +118,13 @@ export async function agentRuntimeMessages(app: RegressionApp, page: Page, testI
       await send(
         `First output ${marker}_START. Then use your shell tool to run exactly: sleep 35. After the tool finishes output ${marker}_END. Do not skip the tool or simulate its result.`
       )
-      await expect(view.getByTestId('live-tool-group')).toBeVisible({ timeout: 60_000 })
-      await expect(view.getByTestId('child-tool-group')).toBeVisible({ timeout: 30_000 })
+      const liveProcess = view.getByTestId('live-tool-group')
+      await expect(liveProcess).toBeVisible({ timeout: 60_000 })
+      const command = liveProcess
+        .getByTestId('live-tool-group-content')
+        .getByTestId('tool-command-preview')
+        .filter({ hasText: /^sleep 35$/ })
+      await expect(command).toBeVisible({ timeout: 30_000 })
       await expect(view.getByRole('button', { name: 'Pause', exact: true })).toBeVisible({ timeout: 30_000 })
       await expect(completed).toHaveCount(0)
     }

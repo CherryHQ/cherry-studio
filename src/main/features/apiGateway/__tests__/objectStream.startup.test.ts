@@ -378,6 +378,83 @@ describe('createGatewayObjectTransports (tool-input-error & file startup commitm
     expect(captured.listener!.isAlive?.()).toBe(false)
   })
 
+  it.each([
+    { transportKind: 'openai-completions', input: [1, 2], serialized: '[1,2]' },
+    { transportKind: 'openai-completions', input: 'Beijing', serialized: '"Beijing"' },
+    { transportKind: 'openai-responses', input: [1, 2], serialized: '[1,2]' },
+    { transportKind: 'openai-responses', input: 'Beijing', serialized: '"Beijing"' },
+    { transportKind: 'anthropic-messages', input: [1, 2], serialized: '[1,2]' },
+    { transportKind: 'anthropic-messages', input: 'Beijing', serialized: '"Beijing"' }
+  ] as const)(
+    '$transportKind forwards non-object tool-input-available $input without failing',
+    async ({ transportKind, input, serialized }) => {
+      const transports = createGatewayObjectTransports({ agentContext })
+      const pending =
+        transportKind === 'anthropic-messages'
+          ? transports['anthropic-messages'](
+              { model: 'openai:gpt-4', max_tokens: 1024, messages: [], stream: true },
+              {}
+            )
+          : transportKind === 'openai-completions'
+            ? transports['openai-completions']({ model: 'openai:gpt-4', messages: [], stream: true }, {})
+            : transports['openai-responses']({ model: 'openai:gpt-4', input: [], stream: true }, {})
+
+      await vi.waitFor(() => expect(captured.listener).toBeDefined())
+      const listener = captured.listener!
+
+      listener.onChunk({ type: 'tool-input-start', toolCallId: 'non-obj', toolName: 'weather' })
+      const response = await waitStartup(pending as Promise<{ status: number; events: AsyncIterable<unknown> }>)
+      expect(response.status).toBe(200)
+
+      listener.onChunk({ type: 'tool-input-delta', toolCallId: 'non-obj', inputTextDelta: serialized })
+      listener.onChunk({ type: 'tool-input-available', toolCallId: 'non-obj', toolName: 'weather', input })
+      listener.onChunk({ type: 'finish', finishReason: 'tool-calls' })
+      await listener.onDone({} as any)
+
+      const events = await collectEvents(response.events)
+      if (transportKind === 'anthropic-messages') {
+        const partials = events
+          .filter((e: any) => e.type === 'content_block_delta' && e.delta?.type === 'input_json_delta')
+          .map((e: any) => e.delta.partial_json)
+          .join('')
+        expect(partials).toBe(serialized)
+      } else if (transportKind === 'openai-completions') {
+        const args = events
+          .flatMap((e: any) => e.choices?.[0]?.delta?.tool_calls?.map((tc: any) => tc.function?.arguments ?? '') ?? [])
+          .join('')
+        expect(args).toBe(serialized)
+      } else {
+        expect(events).toContainEqual(
+          expect.objectContaining({ type: 'response.function_call_arguments.done', arguments: serialized })
+        )
+      }
+    }
+  )
+
+  it('rejects non-object tool-input-available on google-generative-ai', async () => {
+    const transports = createGatewayObjectTransports({ agentContext })
+    const pending = transports['google-generative-ai']({ model: 'openai:gpt-4', contents: [] }, {})
+    const settled = pending.then(
+      (value) => ({ value }),
+      (error: unknown) => ({ error })
+    )
+
+    await vi.waitFor(() => expect(captured.listener).toBeDefined())
+    captured.listener!.onChunk({
+      type: 'tool-input-available',
+      toolCallId: 'non-obj',
+      toolName: 'weather',
+      input: [1, 2]
+    })
+
+    const result = await settled
+    expect('error' in result).toBe(true)
+    expect((result as { error: Error }).error).toMatchObject({
+      message: 'Invalid tool arguments for weather: expected an object'
+    })
+    expect(captured.listener!.isAlive?.()).toBe(false)
+  })
+
   it('rejects non-base64 Gemini file chunk before startup', async () => {
     const transports = createGatewayObjectTransports({ agentContext })
     const pending = transports['google-generative-ai']({ model: 'openai:gpt-4', contents: [] }, {})
@@ -457,6 +534,56 @@ describe('createGatewayObjectTransports (tool-input-error & file startup commitm
     expect(mockStreamPrompt).toHaveBeenCalledTimes(2)
     expect(retryEvents).toEqual([expect.objectContaining({ state: 'retrying', attempt: 2 }), { state: 'settled' }])
   })
+
+  it.each([
+    { transportKind: 'openai-completions', prefix: 'chatcmpl-', doublePrefix: 'chatcmpl-chatcmpl-' },
+    { transportKind: 'openai-responses', prefix: 'resp_', doublePrefix: 'resp_resp_' }
+  ] as const)(
+    '$transportKind startup retry emits the resolveUsage ID without double-prefixing it',
+    async ({ transportKind, prefix, doublePrefix }) => {
+      const usageIds: string[] = []
+      const retryContext = {
+        ...agentContext,
+        resolveUsage: (responseId: string) => {
+          usageIds.push(responseId)
+          return undefined
+        }
+      }
+      const transports = createGatewayObjectTransports({ agentContext: retryContext })
+      const pending =
+        transportKind === 'openai-completions'
+          ? transports['openai-completions']({ model: 'openai:gpt-4', messages: [], stream: true }, {})
+          : transports['openai-responses']({ model: 'openai:gpt-4', input: [], stream: true }, {})
+
+      await vi.waitFor(() => expect(captured.listener).toBeDefined())
+      const first = captured.listener!
+      captured.listener = undefined
+      const upstream = new Error('Upstream HTTP/2 stream failed')
+      await first.onError({ status: 'error', error: serializeError(upstream) } as never, upstream)
+
+      await vi.waitFor(() => expect(captured.listener).toBeDefined())
+      const second = captured.listener!
+      second.onChunk({ type: 'text-delta', id: 't1', delta: 'hello' })
+      await second.onDone({} as never)
+
+      const response = await waitStartup(pending as Promise<{ status: number; events: AsyncIterable<unknown> }>)
+      expect(response.status).toBe(200)
+      const events = (await collectEvents(response.events)) as Array<Record<string, any>>
+      const emittedId =
+        transportKind === 'openai-completions'
+          ? events.find((event) => typeof event.id === 'string')?.id
+          : events.find((event) => event.type === 'response.created')?.response?.id
+
+      // Each fresh adapter formats the shared raw ID once, so the retry's
+      // wire ID must equal the (single) ID handed to `resolveUsage` — not a
+      // doubly-prefixed variant built from the first adapter's formatted ID.
+      expect(usageIds).toHaveLength(1)
+      expect(usageIds[0]).toMatch(new RegExp(`^${prefix}`))
+      expect(emittedId).toBe(usageIds[0])
+      expect(JSON.stringify(events)).not.toContain(doublePrefix)
+      expect(mockStreamPrompt).toHaveBeenCalledTimes(2)
+    }
+  )
 
   it('settles the outer retry status when a recoverable first failure is followed by a terminal second failure', async () => {
     const retryEvents: Array<{ state: string; attempt?: number }> = []
