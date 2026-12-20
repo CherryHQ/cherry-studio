@@ -14,7 +14,7 @@ import { agentSessionContextService as contexts } from '@data/services/AgentSess
 import { agentSessionMessageService as messages } from '@data/services/AgentSessionMessageService'
 import { replaceAgentSessionMessagePartsTx } from '@data/services/agentSessionMessageTree'
 import { buildAgentUserContent, withAgentContext } from '@main/ai/runtime/agentUserContent'
-import { prepareClaudeBranch } from '@main/ai/runtime/claudeCode/claudeContext'
+import { prepareClaudeBranch, reserveClaudeBranchTx } from '@main/ai/runtime/claudeCode/claudeContext'
 import { prepareDurableBranch } from '@main/ai/runtime/piDurable/durableContext'
 import { MessageDataSchema, type CherryMessagePart } from '@shared/data/types/message'
 
@@ -417,6 +417,44 @@ it('stops image-validation replay at the pending handoff cutoff', () => {
   ])
   // The explicit reserved context (edit transactions) applies the same cutoff.
   expect(readHistoryFilePartsForImageLimit(dbh.db, 'session', settled.id, { contextId: durable.id })).toEqual([first])
+})
+
+it('counts retained marker rows under a reserved Claude edit context pending handoff (inv_d8548c424dbc0034)', async () => {
+  // A non-forked Claude edit reserves a fresh pending-handoff context
+  // inside the edit transaction; production replay under it includes the
+  // retained prefix files even though they carry the source context's
+  // markers. Edit-time validation must therefore run against that reserved
+  // context — predicting from the pre-reservation branch suppresses the
+  // files and rejects only after the replacement committed.
+  const png = (name: string) =>
+    ({
+      type: 'file',
+      url: `file:///workspace/${name}`,
+      filename: name,
+      mediaType: 'image/png'
+    }) as unknown as CherryMessagePart
+  const first = png('edit-first.png')
+  const second = png('edit-second.png')
+  const withFiles = save('user', [first, second])
+  const settled = save('assistant', [{ type: 'text', text: 'described' }])
+  const source = prepareClaudeBranch('session', '/test/claude', undefined, settled.id)
+  dbh.db
+    .update(agentSessionMessageTable)
+    .set({ contextId: source.id })
+    .where(eq(agentSessionMessageTable.id, withFiles.id))
+    .run()
+  const reserved = reserveClaudeBranchTx(dbh.db, 'session', settled.id, randomUUID(), source.id)
+  expect(reserved.handoffStatus).toBe('pending')
+  const replay = await readSessionHistory('session', settled.id, reserved.id, true)
+  expect(replay).toContainEqual(first)
+  expect(replay).toContainEqual(second)
+  expect(readHistoryFilePartsForImageLimit(dbh.db, 'session', settled.id, { contextId: reserved.id })).toEqual([
+    first,
+    second
+  ])
+  // Without the reserved context the marker rows suppress replay — the
+  // pre-reservation prediction that let the edit commit before rejection.
+  expect(readHistoryFilePartsForImageLimit(dbh.db, 'session', settled.id)).toBeUndefined()
 })
 
 it('suppresses image-validation replay when the reusable context already submitted native input', async () => {

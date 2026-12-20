@@ -687,7 +687,13 @@ export class AgentSessionRuntimeService extends BaseService {
   editSession<T>(
     sessionId: string,
     target: AgentSessionEditTarget,
-    persist: (tx: DbOrTx, nativeSessionId: string, nativeContextId?: string, sourceBackendId?: string) => T
+    persist: (
+      tx: DbOrTx,
+      nativeSessionId: string,
+      nativeContextId?: string,
+      sourceBackendId?: string,
+      forkedPrefix?: boolean
+    ) => T
   ): Promise<T> {
     this.assertSessionEditable(sessionId)
     const editing = this.forks.edit(

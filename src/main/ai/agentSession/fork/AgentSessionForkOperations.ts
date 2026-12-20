@@ -131,7 +131,13 @@ export class AgentSessionForkOperations {
     sessionId: string,
     target: AgentSessionEditTarget,
     closeSource: () => Promise<void>,
-    persist: (tx: DbOrTx, nativeSessionId: string, nativeContextId?: string, sourceBackendId?: string) => T
+    persist: (
+      tx: DbOrTx,
+      nativeSessionId: string,
+      nativeContextId?: string,
+      sourceBackendId?: string,
+      forkedPrefix?: boolean
+    ) => T
   ): Promise<T> {
     if (this.edits.has(sessionId)) return Promise.reject(new AgentSessionEditError('busy'))
     const operationId = randomUUID()
@@ -149,7 +155,13 @@ export class AgentSessionForkOperations {
     operationId: string,
     signal: AbortSignal,
     closeSource: () => Promise<void>,
-    persist: (tx: DbOrTx, nativeSessionId: string, nativeContextId?: string, sourceBackendId?: string) => T
+    persist: (
+      tx: DbOrTx,
+      nativeSessionId: string,
+      nativeContextId?: string,
+      sourceBackendId?: string,
+      forkedPrefix?: boolean
+    ) => T
   ): Promise<T> {
     const database = application.get('DbService')
     const source = database.withWriteTx((tx) =>
@@ -244,7 +256,12 @@ export class AgentSessionForkOperations {
               ?.row.id
           : undefined
         orphanedContexts = agentSessionMessageService.replaceEditBranchTx(tx, sessionId, source.plan)
-        const result = persist(tx, nativeSessionId, nativeContextId, sourceBackendId)
+        // `resources` exists only when the native fork above ran, so callers
+        // can tell a fork-owned retained prefix (no history replay) from a
+        // segment-handoff edit whose prefix replays under the branch context
+        // reserved inside `persist` (Claude fork results carry no contextId,
+        // so `nativeContextId` alone cannot distinguish the two).
+        const result = persist(tx, nativeSessionId, nativeContextId, sourceBackendId, resources !== undefined)
         if (resources) {
           const preferredKind = agent && isLiveRuntimeKind(agent.type) ? agent.type : undefined
           const targetContext = agentSessionContextService.resolveBranchContextTx(

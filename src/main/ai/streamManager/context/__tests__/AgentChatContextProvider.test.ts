@@ -27,6 +27,7 @@ const mocks = vi.hoisted(() => ({
   runtimeEditSession: vi.fn(),
   runtimeValidateSession: vi.fn(),
   stampMessageContextTx: vi.fn(),
+  reserveClaudeBranchTx: vi.fn(),
   reserveDurableBranchTx: vi.fn(),
   getModelNames: vi.fn(() => new Map<string, string>()),
   getModelByKey: vi.fn(),
@@ -41,7 +42,23 @@ vi.mock('@data/services/agentSessionMessageTree', () => ({
   getAgentSessionHead: () => mocks.captureHead(),
   readAgentSessionPath: mocks.readAgentSessionPath
 }))
-vi.mock('@main/ai/runtime/claudeCode', () => ({ reserveClaudeBranchTx: vi.fn() }))
+vi.mock('@main/ai/runtime/claudeCode', () => ({ reserveClaudeBranchTx: mocks.reserveClaudeBranchTx }))
+// The real context service needs a DB; stand in for the reserved edit
+// context so history prediction resolves its pending-handoff row.
+vi.mock('@data/services/AgentSessionContextService', () => ({
+  agentSessionContextService: {
+    contextTx: vi.fn((_db: unknown, contextId: string) => {
+      if (contextId === 'reserved-claude-ctx')
+        return {
+          id: contextId,
+          handoffStatus: 'pending',
+          handoffCutoffMessageId: 'edited-user-message',
+          projectionState: null
+        }
+      throw new Error(`Unknown context ${contextId}`)
+    })
+  }
+}))
 vi.mock('@main/ai/runtime/piDurable/durableContext', () => ({ reserveDurableBranchTx: mocks.reserveDurableBranchTx }))
 
 vi.mock('@data/services/AgentService', () => ({
@@ -1041,6 +1058,77 @@ describe('AgentChatContextProvider', () => {
       mocks.runtimeEditSession.mockImplementation(async (_sessionId, _target, fn) => fn({}, 'native-session'))
       await provider.prepareDispatch(makeSubscriber(), {
         ...openReq({ userMessageParts: [{ type: 'text', text: 'text-only replacement' }] as any }),
+        trigger: 'edit-agent-message',
+        editTarget: { messageId: 'msg-1', version: 'v1' }
+      } as MainDispatchRequest)
+      expect(mocks.saveMessagesTx).toHaveBeenCalled()
+    })
+
+    it('rejects a Claude edit whose retained prefix replays under the reserved pending-handoff context (inv_d8548c424dbc0034)', async () => {
+      // Regression: validating before `reserveClaudeBranchTx` predicted
+      // replay from the source branch (context markers suppress it), so the
+      // destructive replacement committed and only `admitTurn` rejected —
+      // after the original branch was gone. Validation now runs after the
+      // pending-handoff context is reserved, inside the same transaction,
+      // so the throw rolls the replacement back.
+      mocks.runtimeIsSessionBusy.mockReturnValue(false)
+      mocks.captureHead.mockReturnValueOnce('preliminary-tip').mockReturnValue('retained-prefix')
+      const prefixRow = (filename: string) => ({
+        id: `hist-${filename}`,
+        role: 'user',
+        status: 'success',
+        contextId: 'source-ctx',
+        inputContextId: null,
+        deliveryStatus: null,
+        data: {
+          parts: [{ type: 'file', url: `file:///workspace/${filename}`, mediaType: 'image/png', filename }]
+        }
+      })
+      mocks.readAgentSessionPath.mockImplementation(((_db: unknown, _sessionId: string, parentId: string) => {
+        if (parentId === 'retained-prefix') return [prefixRow('a.png'), prefixRow('b.png')]
+        return []
+      }) as any)
+      mocks.reserveClaudeBranchTx.mockReturnValue({ id: 'reserved-claude-ctx' })
+      mocks.runtimeEditSession.mockImplementation(async (_sessionId, _target, fn) =>
+        fn({}, 'native-session', undefined, undefined, false)
+      )
+      await expect(
+        provider.prepareDispatch(makeSubscriber(), {
+          ...openReq({ userMessageParts: [{ type: 'text', text: 'edited' }] as any }),
+          trigger: 'edit-agent-message',
+          editTarget: { messageId: 'msg-1', version: 'v1' }
+        } as MainDispatchRequest)
+      ).rejects.toMatchObject({ name: 'AgentImageLimitError', limit: 1, count: 2 })
+      // The branch context was reserved before validation rejected.
+      expect(mocks.reserveClaudeBranchTx).toHaveBeenCalled()
+    })
+
+    it('permits a forked Claude edit whose retained prefix is owned by the forked native session', async () => {
+      // A forked prefix replays through the forked native session, not as
+      // file parts in the new prompt, so its images must not count.
+      mocks.runtimeIsSessionBusy.mockReturnValue(false)
+      mocks.captureHead.mockReturnValueOnce('preliminary-tip').mockReturnValue('retained-prefix')
+      const prefixRow = (filename: string) => ({
+        id: `hist-${filename}`,
+        role: 'user',
+        status: 'success',
+        contextId: 'source-ctx',
+        inputContextId: null,
+        deliveryStatus: null,
+        data: {
+          parts: [{ type: 'file', url: `file:///workspace/${filename}`, mediaType: 'image/png', filename }]
+        }
+      })
+      mocks.readAgentSessionPath.mockImplementation(((_db: unknown, _sessionId: string, parentId: string) => {
+        if (parentId === 'retained-prefix') return [prefixRow('a.png'), prefixRow('b.png')]
+        return []
+      }) as any)
+      mocks.reserveClaudeBranchTx.mockReturnValue({ id: 'reserved-claude-ctx' })
+      mocks.runtimeEditSession.mockImplementation(async (_sessionId, _target, fn) =>
+        fn({}, 'native-session', undefined, undefined, true)
+      )
+      await provider.prepareDispatch(makeSubscriber(), {
+        ...openReq({ userMessageParts: [{ type: 'text', text: 'edited' }] as any }),
         trigger: 'edit-agent-message',
         editTarget: { messageId: 'msg-1', version: 'v1' }
       } as MainDispatchRequest)

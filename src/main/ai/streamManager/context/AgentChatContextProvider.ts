@@ -554,30 +554,8 @@ export class AgentChatContextProvider implements ChatContextProvider {
       const persisted = await runtime.editSession(
         validated.sessionId,
         req.editTarget,
-        (tx, nativeSessionId, nativeContextId, sourceBackendId) => {
+        (tx, nativeSessionId, nativeContextId, sourceBackendId, forkedPrefix) => {
           validated.parentMessageId = getAgentSessionHead(tx, validated.sessionId)!
-          // Revalidate inside the transaction: fork preparation runs
-          // asynchronously, and a cap may have become enforceable for the same
-          // model while preparing. Failing here rolls back the branch
-          // replacement, so an over-limit edit leaves the original rows intact
-          // instead of committing a replacement with no stream to settle it.
-          // History-inclusive so a text-only edit that must replay workspace
-          // images also rolls back before committing. Uses the retained
-          // prefix (post-reset head), not the pre-edit tip, so removing two
-          // workspace PNGs for text-only passes while adding over-limit
-          // images still fails.
-          assertDispatchImageLimit(
-            validated.uniqueModelId,
-            validated.userMessageParts,
-            validated.agentType,
-            {
-              sessionId: validated.sessionId,
-              parentMessageId: validated.parentMessageId,
-              db: tx,
-              contextId: nativeContextId
-            },
-            { hasDelivery: validated.deliveryMessage !== undefined }
-          )
           const result = this.persistDispatchTx(
             tx,
             validated,
@@ -614,6 +592,39 @@ export class AgentChatContextProvider implements ChatContextProvider {
               reserved.id
             )
           }
+          // Revalidate inside the transaction, after the branch context is
+          // reserved: fork preparation runs asynchronously, and a cap may
+          // have become enforceable for the same model while preparing.
+          // Failing here rolls back the branch replacement, so an over-limit
+          // edit leaves the original rows intact instead of committing a
+          // replacement with no stream to settle it. Uses the retained
+          // prefix (post-reset head), not the pre-edit tip, so removing two
+          // workspace PNGs for text-only passes while adding over-limit
+          // images still fails.
+          //
+          // History replay depends on the context this turn will run under,
+          // which only exists once reserved above: a forked prefix is owned
+          // by the forked native session (activation delivers its handoff,
+          // so `admitTurn` never replays its files) and skips history,
+          // while a non-forked Claude edit reserves a pending-handoff
+          // context whose replay includes retained workspace images even
+          // though they carry the source context's markers — predicting
+          // from the pre-reservation branch would suppress them and reject
+          // only after the destructive replacement committed.
+          assertDispatchImageLimit(
+            validated.uniqueModelId,
+            validated.userMessageParts,
+            validated.agentType,
+            forkedPrefix
+              ? undefined
+              : {
+                  sessionId: validated.sessionId,
+                  parentMessageId: validated.parentMessageId,
+                  db: tx,
+                  contextId: reserved?.id ?? nativeContextId
+                },
+            { hasDelivery: validated.deliveryMessage !== undefined }
+          )
           return result
         }
       )
