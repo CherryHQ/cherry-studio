@@ -117,6 +117,12 @@ describe('scheduled task conversation', () => {
     expect(status).toHaveTextContent(i18next.t('scheduledTasks.conversation.queued'))
   })
 
+  it('uses the readable dark-theme foreground for the Running label', () => {
+    render(<TaskConversationStatus bindings={[queued, running]} />)
+    // The tertiary foreground falls below 4.5:1 on dark conversation rows (#28708).
+    expect(screen.getByText(i18next.t('agent.tasks.runSummary.running'))).toHaveClass('dark:text-foreground')
+  })
+
   it('counts only started runs as running in the Automations summary', () => {
     const t = i18next.getFixedT('en-US')
     expect(getAutomationsSummary([queued], [], t)).toBe('1 queued')
