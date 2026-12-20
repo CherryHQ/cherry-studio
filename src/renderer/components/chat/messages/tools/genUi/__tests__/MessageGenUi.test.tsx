@@ -307,7 +307,11 @@ describe('render_ui in a message', () => {
         resultProviderMetadata
       }
       render(inMessage(projectToolCall(part as CherryMessagePart)!))
-      await user.click(screen.getByRole('button', { name: /render_ui/ }))
+      await user.click(
+        screen.getByRole('button', {
+          name: toolName?.startsWith('mcp__weather__') ? /weather : render_ui/ : /渲染交互界面/
+        })
+      )
       const heading = await screen.findByText('响应')
       expect(heading).toBeVisible()
       return heading.parentElement!
@@ -451,7 +455,7 @@ describe('render_ui in a message', () => {
     )
 
     expect(screen.queryByRole('textbox', { name: 'City' })).not.toBeInTheDocument()
-    expect(screen.getByRole('button', { name: /^render_ui/ })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /^Render interactive UI/ })).toBeInTheDocument()
   })
 
   it('falls back to the ordinary tool card when the call failed', () => {
@@ -466,6 +470,6 @@ describe('render_ui in a message', () => {
     render(<ToolPartRenderer view={failed} />)
 
     expect(screen.queryByRole('textbox', { name: 'City' })).not.toBeInTheDocument()
-    expect(screen.getByRole('button', { name: /cherry-tools : render_ui/ })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /cherry-tools : Render interactive UI/ })).toBeInTheDocument()
   })
 })

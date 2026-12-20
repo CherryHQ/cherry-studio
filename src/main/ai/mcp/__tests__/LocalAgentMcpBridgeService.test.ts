@@ -242,9 +242,13 @@ describe('LocalAgentMcpBridgeService', () => {
       expect(capturedAccess).toEqual({ browser: true, computer: false, browserReadOnly: true })
 
       browserAllowed = false
-      await client.callTool({ name: 'js', arguments: { code: 'denied' } })
-      expect(capturedAccess).toEqual({ browser: false, computer: false, browserReadOnly: true })
+      capturedAccess = undefined
+      const denied = await client.callTool({ name: 'js', arguments: { code: 'denied' } })
+      expect(denied.isError).toBe(true)
+      expect(capturedAccess).toBeUndefined()
+      expect((await client.listTools()).tools).toEqual([])
 
+      browserAllowed = true
       liveMessageId = undefined
       const inactiveResult = await client.callTool({ name: 'js', arguments: { code: 'after-turn' } })
       expect(inactiveResult.isError).toBe(true)
