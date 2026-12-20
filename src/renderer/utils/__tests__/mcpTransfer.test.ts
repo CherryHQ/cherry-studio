@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
+import { toManualImportedMcpServerDto } from '@renderer/components/mcp/confirmMcpImportTrust'
 import { safeValidateMcpConfig } from '@renderer/types/mcp'
 import type { McpServer } from '@shared/data/types/mcpServer'
 import { BuiltinMcpServerNames } from '@shared/utils/mcp'
@@ -32,7 +33,38 @@ describe('MCP export transfer', () => {
     expect(safeValidateMcpConfig(payload).success).toBe(true)
   })
 
-  it.each(['protocol', 'ai_assisted'] as const)('exports a lone %s Kling server', (installSource) => {
+  it('preserves both Kling display names and the control through JSON import conversion', () => {
+    const payload = JSON.parse(
+      serializeMcpServersForExport([
+        kling,
+        { ...kling, id: 'manual', installSource: 'manual' },
+        server('control', { type: 'streamableHttp', baseUrl: 'https://example.test/control', installSource: 'manual' }),
+        server('plugin', { installSource: 'plugin' })
+      ])
+    )
+    expect(Object.keys(payload.mcpServers)).toEqual(['@cherry/kling', '@cherry/kling-2', 'control'])
+    const parsed = safeValidateMcpConfig(payload)
+    if (!parsed.success) throw parsed.error
+    const dtos = Object.entries(parsed.data.mcpServers).map(([key, config]) =>
+      toManualImportedMcpServerDto(config, key, 100)
+    )
+    const imported = {
+      name: kling.name,
+      type: kling.type,
+      baseUrl: kling.baseUrl,
+      installSource: 'manual',
+      isActive: false,
+      isTrusted: false
+    }
+    expect(dtos).toMatchObject([
+      imported,
+      imported,
+      { ...imported, name: 'control', baseUrl: 'https://example.test/control' }
+    ])
+    expect(dtos[1]).toEqual(dtos[0])
+  })
+
+  it.each(['manual', 'protocol', 'ai_assisted'] as const)('exports a lone %s Kling server', (installSource) => {
     const payload = JSON.parse(serializeMcpServersForExport([{ ...kling, installSource }]))
     expect(payload.mcpServers['@cherry/kling'].url).toBe(kling.baseUrl)
     expect(safeValidateMcpConfig(payload).success).toBe(true)

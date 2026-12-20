@@ -127,8 +127,10 @@ function DiffTreeBranch({
               className="flex min-w-0 flex-1 cursor-pointer items-center gap-1.5 py-1 pr-1 text-left text-xs">
               <FileCode2 size={13} className="shrink-0 opacity-75" aria-hidden />
               <span className="min-w-0 flex-1 truncate">{node.name}</span>
-              {node.file.binary ? (
-                <span className="shrink-0 text-[11px] text-muted-foreground">{t('agent.diff.binary_short')}</span>
+              {node.file.binary || node.file.partial ? (
+                <span className="shrink-0 text-[11px] text-muted-foreground">
+                  {node.file.partial ? t('agent.diff.partial') : t('agent.diff.binary_short')}
+                </span>
               ) : (
                 <span className="flex shrink-0 items-center gap-1 font-mono text-[11px] tabular-nums">
                   {node.file.additions > 0 && <span className="text-success">+{node.file.additions}</span>}
