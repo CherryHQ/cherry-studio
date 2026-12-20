@@ -59,19 +59,19 @@ function TaskState({ status }: { status: string }) {
   return <span>{t(status === 'running' ? 'message.tools.status.running' : 'message.tools.status.failed')}</span>
 }
 
-function formatTimestamp(raw: string) {
+function formatTimestamp(raw: string, language: string) {
   const date = new Date(raw)
-  return Number.isNaN(date.getTime()) ? raw : date.toLocaleString()
+  return Number.isNaN(date.getTime()) ? raw : date.toLocaleString(language)
 }
 
 function BashOutputBody({ parsed }: { parsed: ParsedBashOutput }) {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
   const id = useId()
   return (
     <div className="space-y-2">
       {parsed.timestamp && (
         <time className="block text-xs text-muted-foreground" dateTime={parsed.timestamp}>
-          {formatTimestamp(parsed.timestamp)}
+          {formatTimestamp(parsed.timestamp, i18n.language)}
         </time>
       )}
       {parsed.stdout && (
