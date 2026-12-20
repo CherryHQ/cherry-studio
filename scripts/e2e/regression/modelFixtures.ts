@@ -62,6 +62,18 @@ function plan(prompt: string): { actions: Action[]; answer: string } | undefined
     }
   const command = prompt.match(/Use the Bash tool exactly once to run this exact command: `([^`]+)`/)
   if (command) return { actions: [{ name: 'bash', args: { command: command[1] } }], answer: 'Command completed.' }
+  // MP-56: a real background shell; the description carries the case nonce so the test can find its row.
+  const background = prompt.match(
+    /Use the Bash tool exactly once to run this exact command in the background: `([^`]+)` with the description (MP56-[a-z0-9]+)/
+  )
+  if (background)
+    return {
+      actions: [
+        { name: 'bash', args: { command: background[1], description: background[2], run_in_background: true } }
+      ],
+      answer: 'MP56_LAUNCHED'
+    }
+  if (prompt.includes('MP56 send a normal follow-up message')) return { actions: [], answer: 'MP56_FOLLOWUP_OK' }
   const slow = prompt.match(/First output (MP144_\w+)_START\. Then use your shell tool to run exactly: sleep 35/)
   if (slow) return { actions: [{ name: 'bash', args: { command: 'sleep 35' } }], answer: `${slow[1]}_END` }
   if (prompt.startsWith('Edit only code/sample.py using exactly one Edit tool call'))
@@ -127,6 +139,8 @@ function modelResponse(request: ChatCompletionRequest): FixtureResponse {
   }
   if (system.startsWith('Predict the single most likely next message the user would type after this conversation.'))
     return { content: '' }
+  // Claude Agent delivers a finished or stopped background task as a user-role <task-notification> wake-up.
+  if (prompt.includes('<task-notification>')) return { content: 'Background task notification received.' }
   const scenario = plan(prompt)
   if (scenario) {
     if (/denied|rejected|not allowed/i.test(output)) return { content: 'The user denied the tool operation.' }
@@ -430,6 +444,7 @@ export function addModelFixtures(mock: LLMock): void {
           ) ||
           prompt.includes('MP144 preserve queued original A') ||
           Boolean(plan(prompt)) ||
+          prompt.includes('<task-notification>') ||
           prompt.includes(LINE_COMMENT_ECHO_PROMPT) ||
           KNOWLEDGE_RECALL_PROMPT.test(prompt) ||
           prompt.includes(NOTE_RECALL_PROMPT) ||

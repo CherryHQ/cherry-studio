@@ -305,3 +305,35 @@ it('echoes the code lines and comment carried by a file-pane line comment', asyn
   })
   expect(title.text).toBe('Regression conversation')
 })
+
+it('launches one MP-56 background command and answers the follow-up and stop notification without tools', async () => {
+  const options = { model: openai(), stopWhen: stepCountIs(3), maxRetries: 0 }
+  const launch = await generateText({
+    ...options,
+    prompt:
+      'Use the Bash tool exactly once to run this exact command in the background: `node "w/mp56-sleeper.mjs" MP56-ab12cd34 "w/MP56-ab12cd34.pid"` with the description MP56-ab12cd34. Do not wait for it, poll it, or stop it. After the tool result reply with MP56_LAUNCHED.',
+    tools: {
+      bash: tool({
+        inputSchema: z.object({
+          command: z.literal('node "w/mp56-sleeper.mjs" MP56-ab12cd34 "w/MP56-ab12cd34.pid"'),
+          description: z.literal('MP56-ab12cd34'),
+          run_in_background: z.literal(true)
+        }),
+        execute: () => 'Command running in background with ID: bch_mock'
+      })
+    }
+  })
+  expect(launch.steps).toHaveLength(2)
+  expect(launch.text).toBe('MP56_LAUNCHED')
+  const followUp = await generateText({
+    ...options,
+    prompt: 'MP56 send a normal follow-up message: reply with MP56_FOLLOWUP_OK.'
+  })
+  expect(followUp.text).toBe('MP56_FOLLOWUP_OK')
+  const notification = await generateText({
+    ...options,
+    prompt:
+      '<system-reminder><task-notification><task-id>bch_mock</task-id><status>stopped</status><summary>Command was stopped</summary></task-notification></system-reminder>'
+  })
+  expect(notification.text).toBe('Background task notification received.')
+})

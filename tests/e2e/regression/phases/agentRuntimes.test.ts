@@ -32,6 +32,7 @@ import { agentRuntimeMessages } from '../scenarios/agentRuntimeMessages'
 import { agentScheduledTaskConversation } from '../scenarios/agentScheduledTaskConversation'
 import { agentSessionList } from '../scenarios/agentSessionList'
 import { agentStatusPanel } from '../scenarios/agentStatusPanel'
+import { agentStopTaskCleanup } from '../scenarios/agentStopTaskCleanup'
 import { agentTaskPlanProjection } from '../scenarios/agentTaskPlanProjection'
 import { agentWorkspaceBinding } from '../scenarios/agentWorkspaceBinding'
 import { fileEditConflictRecovery } from '../scenarios/fileEditConflictRecovery'
@@ -172,4 +173,9 @@ test(...caseDefinition('MP-145'), async ({ app, mainWindow: page }, testInfo) =>
 test(...caseDefinition('MP-162'), async ({ app, mainWindow }, testInfo) => {
   test.setTimeout(10 * 60_000)
   await agentMermaidDiagram(app, mainWindow, testInfo)
+})
+
+test(...caseDefinition('MP-56'), async ({ app, mainWindow: page }, testInfo) => {
+  test.setTimeout(15 * 60_000)
+  await agentStopTaskCleanup(app, page, testInfo)
 })
