@@ -49,15 +49,21 @@ export function getErrorMessage(error: unknown): string {
   }
 }
 
-export function formatErrorMessageWithPrefix(error: unknown, prefix: string): string {
+export function formatErrorMessageWithPrefix(
+  error: unknown,
+  prefix: string,
+  { preservePrefix = false }: { preservePrefix?: boolean } = {}
+): string {
   const actionableMessage = getActionableAiErrorMessage(error)
   if (actionableMessage) return actionableMessage
   const msg = getErrorMessage(error)
-  const normalizedPrefix = prefix
-    .trimEnd()
-    .replace(/(?<!\.)\.$/, '')
-    .replace(/。$/, '')
-  return `${normalizedPrefix}: ${msg}`
+  const displayPrefix = preservePrefix
+    ? prefix
+    : prefix
+        .trimEnd()
+        .replace(/(?<!\.)\.$/, '')
+        .replace(/。$/, '')
+  return `${displayPrefix}: ${msg}`
 }
 
 function getActionableAiErrorMessage(error: unknown): string | undefined {
