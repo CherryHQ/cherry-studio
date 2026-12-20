@@ -1,6 +1,8 @@
 import { trim } from 'es-toolkit/compat'
 
 import { formatApiHost, formatVertexApiHost, isWithTrailingSharp, validateApiHost } from '@renderer/utils/api'
+import { OPENAI_CODEX_PROVIDER_ID } from '@shared/data/presets/codex'
+import { GROK_CLI_PROVIDER_ID } from '@shared/data/presets/grokCli'
 import { ENDPOINT_TYPE, type EndpointType } from '@shared/data/types/model'
 import type { AuthConfig, Provider } from '@shared/data/types/provider'
 import {
@@ -65,10 +67,19 @@ export function buildHostEndpointPreviews(params: {
     adapterFamily === 'github-copilot-openai-compatible' ||
     provider.id === 'copilot' ||
     provider.presetProviderId === 'copilot'
+  // Production matches these OAuth CLI providers by id and uses the raw
+  // configured host (`buildCodexConfig`/`buildGrokCliConfig` in
+  // `main/ai/provider/config.ts`): the shared version formatting in
+  // `formatBaseURL` is bypassed, so no `/v1` may be appended here either —
+  // the default Codex host already carries its full path
+  // (`…/backend-api/codex`) and Grok CLI's carries its own `/v1`.
+  const isRawBaseUrlProvider = provider.id === OPENAI_CODEX_PROVIDER_ID || provider.id === GROK_CLI_PROVIDER_ID
   let formattedHost: string
 
   if (primaryEndpoint === ENDPOINT_TYPE.ANTHROPIC_MESSAGES) {
     formattedHost = formatApiHost(anthropicApiHost || apiHost, appendVersion)
+  } else if (isRawBaseUrlProvider) {
+    formattedHost = trim(apiHost).replace(/\/+$/, '')
   } else if (
     primaryEndpoint === ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS &&
     withoutTrailingSlash(trim(apiHost)) === 'https://generativelanguage.googleapis.com/v1beta'

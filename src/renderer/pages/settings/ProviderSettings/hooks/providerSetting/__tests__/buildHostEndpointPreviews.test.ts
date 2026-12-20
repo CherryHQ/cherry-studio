@@ -129,6 +129,40 @@ describe('GitHub Copilot preview', () => {
   })
 })
 
+describe('OAuth CLI raw-base providers (Codex / Grok CLI)', () => {
+  // Production (`buildCodexConfig`/`buildGrokCliConfig`) matches these
+  // providers by id and posts to the raw configured host with no version
+  // segment added, so the preview must not append `/v1` either.
+  it.each([
+    ['openai-codex', 'https://chatgpt.com/backend-api/codex', 'https://chatgpt.com/backend-api/codex/responses'],
+    ['openai-codex', 'https://chatgpt.com/backend-api/codex//', 'https://chatgpt.com/backend-api/codex/responses'],
+    ['grok-cli', 'https://cli-chat-proxy.grok.com/v1', 'https://cli-chat-proxy.grok.com/v1/responses'],
+    ['grok-cli', 'https://cli-chat-proxy.grok.com', 'https://cli-chat-proxy.grok.com/responses'],
+    ['grok-cli', ' https://cli-chat-proxy.grok.com/v1// ', 'https://cli-chat-proxy.grok.com/v1/responses']
+  ])('previews %s at %s without adding a version segment', (providerId, apiHost, expected) => {
+    const { hostPreview } = buildHostEndpointPreviews({
+      provider: {
+        id: providerId,
+        name: providerId,
+        authType: 'oauth',
+        apiKeys: [],
+        reportsActualCost: false,
+        isEnabled: true,
+        settings: {},
+        endpointConfigs: {
+          [ENDPOINT_TYPE.OPENAI_RESPONSES]: { baseUrl: apiHost.trim(), adapterFamily: 'openai' }
+        }
+      },
+      primaryEndpoint: ENDPOINT_TYPE.OPENAI_RESPONSES,
+      apiHost,
+      anthropicApiHost: '',
+      providerAnthropicHost: ''
+    })
+
+    expect(hostPreview).toBe(expected)
+  })
+})
+
 describe('Repeated trailing slashes', () => {
   const customProvider: Parameters<typeof buildHostEndpointPreviews>[0]['provider'] = {
     id: 'custom',
