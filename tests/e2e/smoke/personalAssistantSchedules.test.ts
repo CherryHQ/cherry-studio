@@ -220,6 +220,7 @@ test('creates, edits, pauses and removes exactly the selected Personal Assistant
   } = desktop
   await openPersonalAssistant(first)
   const primary = 'Remind me to send the weekly desk report.'
+  const revised = 'Remind me to send the weekly desk report with the updated figures.'
   const sibling = 'Remind me to check the weekly inventory.'
   const { trigger, day, nextRun } = nextWeeklyTrigger()
   const prompt = `Every ${day} at 09:00 UTC, remind me separately to send the weekly desk report and check inventory.`
@@ -264,17 +265,21 @@ test('creates, edits, pauses and removes exactly the selected Personal Assistant
   expect(runs(before.id)).toEqual([])
   await planCard(first, primary).getByRole('button', { name: 'Edit', exact: true }).click()
   const editor = first.getByRole('dialog', { name: 'Edit plan', exact: true })
+  const instruction = editor.getByRole('textbox', { name: 'Instruction', exact: true })
+  await expect(instruction).toHaveValue(primary)
+  await instruction.fill(revised)
   await editor.getByRole('textbox', { name: 'Time zone', exact: true }).fill('Asia/Shanghai')
   await capturePlan(editor, 'plan-editor')
   await editor.getByRole('button', { name: 'Save', exact: true }).click()
   await expect(editor).toBeHidden()
-  await expect(planCard(first, primary).getByText('Asia/Shanghai', { exact: true })).toBeVisible()
-  await planCard(first, primary).getByRole('button', { name: 'Pause', exact: true }).click()
-  await expect(planCard(first, primary).getByText('Paused', { exact: true })).toBeVisible()
+  await expect(planCard(first, primary)).toHaveCount(0)
+  await expect(planCard(first, revised).getByText('Asia/Shanghai', { exact: true })).toBeVisible()
+  await planCard(first, revised).getByRole('button', { name: 'Pause', exact: true }).click()
+  await expect(planCard(first, revised).getByText('Paused', { exact: true })).toBeVisible()
 
   const page = await restart()
   await openPlans(page)
-  const reopened = planCard(page, primary)
+  const reopened = planCard(page, revised)
   await expect(reopened.getByText('Asia/Shanghai', { exact: true })).toBeVisible()
   await expect(reopened.getByText('Paused', { exact: true })).toBeVisible()
   await expect(reopened.getByRole('button', { name: 'Run now', exact: true })).toHaveCount(0)
@@ -284,18 +289,19 @@ test('creates, edits, pauses and removes exactly the selected Personal Assistant
   await expect(reopened.getByText('Active', { exact: true })).toBeVisible()
   const resumed = (await readPlans(page)).find(({ id }) => id === before.id)
   expect(resumed).toMatchObject({
+    instruction: revised,
     timezone: 'Asia/Shanghai',
     trigger: { ...trigger, timezone: 'Asia/Shanghai' },
     nextRun: new Date(Date.parse(nextRun) - 8 * 60 * 60 * 1000).toISOString()
   })
   await closePlans(page)
 
-  const runPrompt = 'Run the weekly desk report reminder now.'
+  const runPrompt = 'Run the updated weekly desk report reminder now.'
   await sendAssistantMessage(page, runPrompt)
   const { turn, request } = await readTurn(model, 'receive explicit manual run request', runPrompt)
   const list = await callTool(model, turn, 'resolve the intended reminder', tools.list, { request })
   const target = toolJson(list.request, list.call, z.array(modelPlan)).find(
-    ({ instruction }) => instruction === primary
+    ({ instruction }) => instruction === revised
   )
   if (!target) throw new Error('The intended reminder was not visible to the model')
   const runArgs = { request, plan: target.ref, expectedRevision: target.revision, action: 'run' }
@@ -305,9 +311,9 @@ test('creates, edits, pauses and removes exactly the selected Personal Assistant
   expect(toolJson(replay.request, replay.call, modelPlan).ref).toBe(target.ref)
   await acknowledgePlan(model, replay.request, request, 'The manual reminder request was accepted.')
   const [run] = await expectRuns(before.id, [{ kind: 'manual', status: 'completed' }])
-  await expect(timeline(page).getByText(primary, { exact: true })).toHaveCount(1)
+  await expect(timeline(page).getByText(revised, { exact: true })).toHaveCount(1)
   const notices = (await readAssistantConversation(page)).entries.filter(({ kind }) => kind === 'notice')
-  expect(notices.map(({ text }) => text)).toEqual([primary])
+  expect(notices.map(({ text }) => text)).toEqual([revised])
   expect(runs(before.id)[0].notice).toBe(notices[0].id)
   expect(runs(other.id)).toEqual([])
 
@@ -328,7 +334,7 @@ test('creates, edits, pauses and removes exactly the selected Personal Assistant
   expect(await readPlans(page)).toEqual([other])
   expect(runs(before.id).map(({ id }) => id)).toEqual([run.id])
   await closePlans(page)
-  await expect(timeline(page).getByText(primary, { exact: true })).toHaveCount(1)
+  await expect(timeline(page).getByText(revised, { exact: true })).toHaveCount(1)
   expect(model.unexpectedRequests()).toBe(0)
 })
 

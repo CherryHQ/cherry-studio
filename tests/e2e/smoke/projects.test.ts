@@ -604,7 +604,7 @@ async function createProjectReminder(
   page: Page,
   model: PersonalAssistantModel,
   instruction: string,
-  awareness: 'lookup' | 'next_turn' = 'lookup'
+  awareness: 'lookup' | 'next_turn' | 'wake' = 'lookup'
 ) {
   const prompt = `Create a reminder for tomorrow in the selected project. ${instruction}`
   await send(page, prompt)
@@ -795,18 +795,27 @@ test('keeps same-name project and global work on their original authorized paths
   evidence.scopedPublication = { localId, globalId, revisedId, projectRevisions, globalOriginal }
 })
 
-test('shows a completed reminder once on the next project turn and keeps status queries local', async ({ desktop }) => {
-  const {
-    first: { app, page },
-    model
-  } = desktop
+for (const awareness of ['next_turn', 'wake'] as const) {
+  test(`shows a completed reminder once on the next project turn and keeps status queries local (${awareness})`, async ({
+    desktop
+  }) => {
+    await checkReminderAwareness(desktop.first.app, desktop.first.page, desktop.model, awareness)
+  })
+}
+
+async function checkReminderAwareness(
+  app: ElectronApplication,
+  page: Page,
+  model: PersonalAssistantModel,
+  awareness: 'next_turn' | 'wake'
+) {
   await openAssistant(page)
   await setupProjectsShortcut(page)
   const project = await createProject(page, 'North operations')
   const other = await createProject(page, 'South operations')
   await selectGlobalProject(page, project)
   const reminder = 'Review the North reminders.'
-  await createProjectReminder(page, model, reminder, 'next_turn')
+  await createProjectReminder(page, model, reminder, awareness)
   const [plan] = await projectPlans(page, project.workspaceId)
   expect(plan.instruction).toBe(reminder)
   const rows = () =>
@@ -860,4 +869,4 @@ test('shows a completed reminder once on the next project turn and keeps status 
   expect(ownerInput()).toHaveLength(2)
   expect(rows()).toEqual([{ status: 'completed', owned: firstClaim }])
   expect(model.unexpectedRequests()).toBe(0)
-})
+}

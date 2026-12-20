@@ -14,6 +14,7 @@ import {
   DialogTitle,
   DialogTrigger,
   Field,
+  FieldError,
   FieldLabel,
   Input,
   Select,
@@ -21,6 +22,7 @@ import {
   SelectItem,
   SelectTrigger,
   SelectValue,
+  Textarea,
   Tooltip
 } from '@cherrystudio/ui'
 import {
@@ -95,26 +97,51 @@ function planTime(value: string | number, timezone: string, language: string) {
   }
 }
 
-type Draft = { base: PlanCardData; timezone: string; schedule: ScheduleFormState }
-
-function draftFor(plan: PlanCardData): Draft {
-  return { base: plan, timezone: plan.timezone, schedule: { ...triggerToFormState(plan.trigger), timeoutMinutes: '' } }
+type Draft = {
+  base: PlanCardData
+  timezone: string
+  schedule: ScheduleFormState
+  instruction: string
+  delivery: PlanCardData['delivery']
+  condition: string
 }
 
-function patchFor(draft: Draft): EditPatch | undefined {
+type DraftError = 'instruction' | 'delivery' | 'condition' | 'schedule'
+
+function draftFor(plan: PlanCardData): Draft {
+  return {
+    base: plan,
+    timezone: plan.timezone,
+    schedule: { ...triggerToFormState(plan.trigger), timeoutMinutes: '' },
+    instruction: plan.instruction,
+    delivery: plan.delivery,
+    condition: plan.condition ?? ''
+  }
+}
+
+function patchFor(draft: Draft): EditPatch | DraftError {
   const { base, schedule } = draft
+  const patch: EditPatch = {}
+  if (!draft.instruction.trim()) return 'instruction'
+  if (draft.instruction !== base.instruction) patch.instruction = draft.instruction
+  if (draft.delivery !== base.delivery) patch.delivery = draft.delivery
+  if (draft.delivery === 'conditional') {
+    if (base.execution === 'remind') return 'delivery'
+    if (!draft.condition.trim()) return 'condition'
+    if (base.delivery !== 'conditional' || draft.condition !== base.condition) patch.condition = draft.condition
+  }
   const timezone = draft.timezone.trim()
-  if (!timezone || timezone.length > 120) return undefined
+  if (!timezone || timezone.length > 120) return 'schedule'
   try {
     new Intl.DateTimeFormat('en', { timeZone: timezone })
   } catch {
-    return undefined
+    return 'schedule'
   }
 
-  const patch: EditPatch = timezone === base.timezone ? {} : { timezone }
+  if (timezone !== base.timezone) patch.timezone = timezone
   if (!scheduleInputsEqual(schedule, draftFor(base).schedule)) {
     const parsed = formStateToTrigger(schedule)
-    if (!parsed) return undefined
+    if (!parsed) return 'schedule'
     const preserved = preserveCompatibleTriggerMetadata(base.trigger, parsed)
     const trigger = preserved.kind === 'cron' ? { ...preserved, timezone } : preserved
     if (!triggersEqual(base.trigger, trigger)) patch.trigger = trigger
@@ -156,7 +183,7 @@ export function PlanCard({ plan, reference, onRefresh, pendingRuns }: PlanCardPr
   const [draft, setDraft] = useState<Draft>()
   const [conflictRevision, setConflictRevision] = useState<number>()
   const [removeRevision, setRemoveRevision] = useState<number>()
-  const [invalid, setInvalid] = useState(false)
+  const [invalid, setInvalid] = useState<DraftError>()
   const planActions = plan.actions
   const pendingRun = runRequests.get(plan.id)
   const language = i18n.resolvedLanguage ?? i18n.language
@@ -236,8 +263,8 @@ export function PlanCard({ plan, reference, onRefresh, pendingRuns }: PlanCardPr
     event.preventDefault()
     if (!draft || staleDraft) return
     const patch = patchFor(draft)
-    if (!patch) {
-      setInvalid(true)
+    if (typeof patch === 'string') {
+      setInvalid(patch)
       return
     }
     if (!Object.keys(patch).length) {
@@ -256,8 +283,17 @@ export function PlanCard({ plan, reference, onRefresh, pendingRuns }: PlanCardPr
       const base = draftFor(draft.base)
       if (draft.timezone !== base.timezone) latest.timezone = draft.timezone
       if (!scheduleInputsEqual(draft.schedule, base.schedule)) latest.schedule = draft.schedule
+      if (draft.instruction !== base.instruction) latest.instruction = draft.instruction
+      if (
+        draft.delivery !== base.delivery ||
+        (draft.delivery === 'conditional' && draft.condition !== base.condition)
+      ) {
+        latest.delivery = draft.delivery
+        latest.condition = draft.condition
+      }
     }
     setDraft(latest)
+    setInvalid(undefined)
     setConflictRevision(undefined)
     setIssue(undefined)
   }
@@ -357,7 +393,7 @@ export function PlanCard({ plan, reference, onRefresh, pendingRuns }: PlanCardPr
                 setDraft(draftFor(plan))
                 setConflictRevision(undefined)
                 setIssue(undefined)
-                setInvalid(false)
+                setInvalid(undefined)
               }}>
               {t('common.edit')}
             </Button>
@@ -428,18 +464,16 @@ export function PlanCard({ plan, reference, onRefresh, pendingRuns }: PlanCardPr
             closeLabel={t('common.close')}>
             <DialogHeader className="shrink-0">
               <DialogTitle>{t('personal_assistant.plan.edit')}</DialogTitle>
-              <DialogDescription className="max-h-24 overflow-auto [overflow-wrap:anywhere]">
-                {plan.instruction}
-              </DialogDescription>
+              <DialogDescription className="sr-only">{plan.instruction}</DialogDescription>
             </DialogHeader>
             <form className="-m-1 flex min-h-0 flex-col gap-4 overflow-y-auto overscroll-contain p-1" onSubmit={save}>
-              <PlanScheduleFields
+              <PlanEditFields
                 draft={draft}
                 disabled={busy}
                 invalid={invalid}
                 onChange={(next) => {
                   setDraft(next)
-                  setInvalid(false)
+                  setInvalid(undefined)
                 }}
               />
               {staleDraft ? (
@@ -447,7 +481,18 @@ export function PlanCard({ plan, reference, onRefresh, pendingRuns }: PlanCardPr
                   <p>{t('personal_assistant.plan.conflict')}</p>
                   {canReview ? (
                     <>
-                      <p className="mt-2">
+                      <p
+                        dir="auto"
+                        className="mt-2 max-h-24 overflow-auto whitespace-pre-wrap [overflow-wrap:anywhere]">
+                        {plan.instruction}
+                      </p>
+                      <p>{t(delivery[plan.delivery])}</p>
+                      {plan.delivery === 'conditional' && plan.condition ? (
+                        <p dir="auto" className="max-h-24 overflow-auto whitespace-pre-wrap [overflow-wrap:anywhere]">
+                          {plan.condition}
+                        </p>
+                      ) : null}
+                      <p>
                         {summary} · {plan.timezone}
                       </p>
                       <div className="mt-2 flex flex-wrap gap-2">
@@ -512,7 +557,7 @@ const kindKeys = {
   cron: 'agent.tasks.schedule.cron'
 } as const satisfies Record<ScheduleKind, string>
 
-function PlanScheduleFields({
+function PlanEditFields({
   draft,
   disabled,
   invalid,
@@ -520,7 +565,7 @@ function PlanScheduleFields({
 }: {
   draft: Draft
   disabled: boolean
-  invalid: boolean
+  invalid?: DraftError
   onChange: (draft: Draft) => void
 }) {
   const { t } = useTranslation()
@@ -536,6 +581,74 @@ function PlanScheduleFields({
 
   return (
     <>
+      <Field data-invalid={invalid === 'instruction'}>
+        <FieldLabel required htmlFor={`${id}-instruction`}>
+          {t('personal_assistant.plan.instruction')}
+        </FieldLabel>
+        <Textarea.Input
+          id={`${id}-instruction`}
+          dir="auto"
+          value={draft.instruction}
+          className="max-h-48"
+          disabled={disabled}
+          maxLength={10_000}
+          aria-required
+          hasError={invalid === 'instruction'}
+          aria-describedby={invalid === 'instruction' ? `${id}-instruction-error` : undefined}
+          onChange={(event) => onChange({ ...draft, instruction: event.target.value })}
+        />
+        {invalid === 'instruction' ? (
+          <FieldError id={`${id}-instruction-error`}>{t('common.required_field')}</FieldError>
+        ) : null}
+      </Field>
+      <Field data-invalid={invalid === 'delivery'}>
+        <FieldLabel htmlFor={`${id}-delivery`}>{t('personal_assistant.plan.delivery.label')}</FieldLabel>
+        <Select
+          disabled={disabled}
+          value={draft.delivery}
+          onValueChange={(value) => onChange({ ...draft, delivery: value as Draft['delivery'] })}>
+          <SelectTrigger
+            id={`${id}-delivery`}
+            aria-invalid={invalid === 'delivery'}
+            aria-describedby={invalid === 'delivery' ? `${id}-delivery-error` : undefined}>
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            {(Object.keys(delivery) as Draft['delivery'][])
+              .filter((mode) => mode !== 'conditional' || draft.base.execution !== 'remind')
+              .map((mode) => (
+                <SelectItem key={mode} value={mode}>
+                  {t(delivery[mode])}
+                </SelectItem>
+              ))}
+          </SelectContent>
+        </Select>
+        {invalid === 'delivery' ? (
+          <FieldError id={`${id}-delivery-error`}>{t('personal_assistant.plan.unavailable')}</FieldError>
+        ) : null}
+      </Field>
+      {draft.delivery === 'conditional' ? (
+        <Field data-invalid={invalid === 'condition'}>
+          <FieldLabel required htmlFor={`${id}-condition`}>
+            {t('personal_assistant.plan.condition')}
+          </FieldLabel>
+          <Textarea.Input
+            id={`${id}-condition`}
+            dir="auto"
+            value={draft.condition}
+            className="max-h-48"
+            disabled={disabled}
+            maxLength={10_000}
+            aria-required
+            hasError={invalid === 'condition'}
+            aria-describedby={invalid === 'condition' ? `${id}-condition-error` : undefined}
+            onChange={(event) => onChange({ ...draft, condition: event.target.value })}
+          />
+          {invalid === 'condition' ? (
+            <FieldError id={`${id}-condition-error`}>{t('common.required_field')}</FieldError>
+          ) : null}
+        </Field>
+      ) : null}
       <Field>
         <FieldLabel htmlFor={`${id}-timezone`}>{t('personal_assistant.plan.timezone')}</FieldLabel>
         <Input
@@ -609,7 +722,7 @@ function PlanScheduleFields({
           />
         </Field>
       ) : null}
-      {invalid ? <Alert type="error" message={t('agent.tasks.error.triggerInvalid')} /> : null}
+      {invalid === 'schedule' ? <Alert type="error" message={t('agent.tasks.error.triggerInvalid')} /> : null}
     </>
   )
 }

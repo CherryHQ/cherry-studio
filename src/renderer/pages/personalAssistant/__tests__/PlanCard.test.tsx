@@ -31,6 +31,10 @@ vi.mock('@data/DataApiService', async (importActual) => {
 
 const i18n = createInstance()
 beforeAll(async () => {
+  HTMLElement.prototype.hasPointerCapture ??= () => false
+  HTMLElement.prototype.releasePointerCapture ??= () => {}
+  HTMLElement.prototype.setPointerCapture ??= () => {}
+  HTMLElement.prototype.scrollIntoView ??= () => {}
   await i18n.init({ lng: 'en', resources: { en: { translation: en } }, keySeparator: false })
 })
 afterEach(() => {
@@ -208,12 +212,99 @@ it('updates the time zone without writing an unchanged trigger and restores the 
   ).toHaveValue('Asia/Shanghai')
 })
 
+it('edits plan instructions and conditional delivery, rejects blank input, and clears the condition when switching away', async () => {
+  const initial = { ...saved, delivery: 'always' as const, condition: undefined }
+  const pa = setup([initial])
+  pa.whenChanged(async (change) => {
+    if (change.action !== 'edit') throw new Error('Unexpected change ' + change.action)
+    const next = { ...pa.current.plans[0], ...change.patch, revision: change.expectedRevision + 1 }
+    if (next.delivery !== 'conditional') next.condition = undefined
+    pa.current.plans = [next]
+    return commandReply(next)
+  })
+  const panel = await pa.open()
+  await pa.user.click(await within(panel).findByRole('button', { name: 'Edit' }))
+  let editor = await screen.findByRole('dialog', { name: 'Edit plan' })
+  const instruction = within(editor).getByRole('textbox', { name: 'Instruction' })
+  const button = within(editor).getByRole('button', { name: 'Save' })
+  expect(instruction).toHaveValue(saved.instruction)
+  await pa.user.clear(instruction)
+  await pa.user.type(instruction, ' ')
+  await pa.user.click(button)
+  expect(instruction).toHaveAccessibleDescription('Required field')
+  expect(commandRequest).not.toHaveBeenCalled()
+
+  await pa.user.clear(instruction)
+  await pa.user.type(instruction, 'Check the weekly revenue')
+  await pa.user.click(within(editor).getByRole('combobox', { name: 'Delivery' }))
+  await pa.user.click(await screen.findByRole('option', { name: 'Report when the condition is met' }))
+  const condition = within(editor).getByRole('textbox', { name: 'Condition' })
+  await pa.user.type(condition, ' ')
+  await pa.user.click(button)
+  expect(condition).toHaveAccessibleDescription('Required field')
+  expect(commandRequest).not.toHaveBeenCalled()
+
+  await pa.user.clear(condition)
+  await pa.user.type(condition, 'Revenue declines')
+  await pa.user.click(button)
+  await waitFor(() => expect(editor).not.toBeInTheDocument())
+  expect(commandRequest).toHaveBeenCalledExactlyOnceWith('ai.pa.schedule.change', {
+    id: saved.id,
+    expectedRevision: 1,
+    action: 'edit',
+    patch: {
+      instruction: 'Check the weekly revenue',
+      delivery: 'conditional',
+      condition: 'Revenue declines'
+    }
+  })
+  expect(within(panel).getByRole('article')).toHaveAccessibleDescription('Check the weekly revenue')
+  expect(within(panel).getByText('Revenue declines')).toBeVisible()
+
+  await pa.user.click(within(panel).getByRole('button', { name: 'Edit' }))
+  editor = await screen.findByRole('dialog', { name: 'Edit plan' })
+  expect(within(editor).getByRole('textbox', { name: 'Condition' })).toHaveValue('Revenue declines')
+  await pa.user.click(within(editor).getByRole('combobox', { name: 'Delivery' }))
+  await pa.user.click(await screen.findByRole('option', { name: 'Keep a record only' }))
+  expect(within(editor).queryByRole('textbox', { name: 'Condition' })).not.toBeInTheDocument()
+  await pa.user.click(within(editor).getByRole('button', { name: 'Save' }))
+  await waitFor(() => expect(editor).not.toBeInTheDocument())
+  expect(commandRequest).toHaveBeenLastCalledWith('ai.pa.schedule.change', {
+    id: saved.id,
+    expectedRevision: 2,
+    action: 'edit',
+    patch: { delivery: 'silent' }
+  })
+  expect(within(panel).getByText('Keep a record only')).toBeVisible()
+  expect(within(panel).queryByText('Revenue declines')).not.toBeInTheDocument()
+})
+
+it('does not offer conditional delivery for a reminder', async () => {
+  const pa = setup([{ ...saved, execution: 'remind', target: undefined, delivery: 'always', condition: undefined }])
+  const panel = await pa.open()
+  await pa.user.click(await within(panel).findByRole('button', { name: 'Edit' }))
+  const editor = await screen.findByRole('dialog', { name: 'Edit plan' })
+  await pa.user.click(within(editor).getByRole('combobox', { name: 'Delivery' }))
+  expect(await screen.findByRole('option', { name: 'Report after each run' })).toBeVisible()
+  expect(screen.getByRole('option', { name: 'Keep a record only' })).toBeVisible()
+  expect(screen.queryByRole('option', { name: 'Report when the condition is met' })).not.toBeInTheDocument()
+})
+
 it('blocks a stale edit until explicit review and retains cron limits when changing the rule', async () => {
   const pa = setup()
   pa.whenChanged(async (change) => {
     if (change.action !== 'edit') throw new Error('Unexpected change ' + change.action)
     if (change.expectedRevision === 1) {
-      pa.current.plans = [{ ...saved, revision: 2, timezone: 'Europe/Paris' }]
+      pa.current.plans = [
+        {
+          ...saved,
+          revision: 2,
+          timezone: 'Europe/Paris',
+          instruction: 'Check updated figures',
+          delivery: 'silent',
+          condition: undefined
+        }
+      ]
       return { ok: false, error: { code: 'CONFLICT', message: 'Stale plan' } }
     }
     pa.current.plans = [{ ...pa.current.plans[0], ...change.patch, revision: 3 }]
@@ -229,18 +320,46 @@ it('blocks a stale edit until explicit review and retains cron limits when chang
   await pa.user.click(button)
   const alert = await within(editor).findByRole('alert')
   expect(await within(alert).findByText(/Europe\/Paris/)).toBeVisible()
+  expect(within(alert).getByText('Check updated figures')).toBeVisible()
+  expect(within(alert).getByText('Keep a record only')).toBeVisible()
   expect(time).toHaveValue('10:15')
   expect(button).toBeDisabled()
   expect(commandRequest).toHaveBeenCalledTimes(1)
 
   await pa.user.click(within(alert).getByRole('button', { name: 'Keep my edits' }))
   expect(within(editor).getByRole('textbox', { name: 'Time zone' })).toHaveValue('Europe/Paris')
+  expect(within(editor).getByRole('textbox', { name: 'Instruction' })).toHaveValue('Check updated figures')
+  expect(within(editor).getByRole('combobox', { name: 'Delivery' })).toHaveTextContent('Keep a record only')
   await pa.user.click(button)
   expect(commandRequest).toHaveBeenLastCalledWith('ai.pa.schedule.change', {
     id: saved.id,
     expectedRevision: 2,
     action: 'edit',
     patch: { trigger: { kind: 'cron', expr: '15 10 * * 1', timezone: 'Europe/Paris', limit: 4 } }
+  })
+})
+
+it('keeps an edited condition when reviewing a newer instruction and sends only the condition change', async () => {
+  const pa = setup()
+  const panel = await pa.open()
+  await pa.user.click(await within(panel).findByRole('button', { name: 'Edit' }))
+  const editor = await screen.findByRole('dialog', { name: 'Edit plan' })
+  const condition = within(editor).getByRole('textbox', { name: 'Condition' })
+  await pa.user.clear(condition)
+  await pa.user.type(condition, 'Only if revenue declines')
+  pa.current.plans = [{ ...saved, revision: 2, instruction: 'Check the revenue' }]
+  act(() => emitDataChange({ endpoint: '/pa/schedules', kind: 'projection' }))
+  const alert = await within(editor).findByRole('alert')
+  expect(within(editor).getByRole('button', { name: 'Save' })).toBeDisabled()
+  await pa.user.click(within(alert).getByRole('button', { name: 'Keep my edits' }))
+  expect(within(editor).getByRole('textbox', { name: 'Instruction' })).toHaveValue('Check the revenue')
+  expect(condition).toHaveValue('Only if revenue declines')
+  await pa.user.click(within(editor).getByRole('button', { name: 'Save' }))
+  expect(commandRequest).toHaveBeenCalledExactlyOnceWith('ai.pa.schedule.change', {
+    id: saved.id,
+    expectedRevision: 2,
+    action: 'edit',
+    patch: { condition: 'Only if revenue declines' }
   })
 })
 
