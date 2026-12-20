@@ -299,6 +299,59 @@ describe('AgentSessionDeliveryFailureNotice', () => {
     expect(screen.queryByRole('button', { name: 'agent.session_delivery.retry' })).not.toBeInTheDocument()
   })
 
+  it('headlines a legacy finalized result without an error as a run failure, not a turn that never ran', () => {
+    // Production shape: recovery strands a non-durable assistant and marks it
+    // terminal without a data-error part, so the finalized completion result
+    // carries the assistant source id with `error: null` and no provenance.
+    render(
+      <AgentSessionDeliveryFailureNotice
+        message={createMessage({
+          version: 1,
+          sender: { agentId: 'b', sessionId: 'session-b' },
+          receiver: { agentId: 'a', sessionId: 'session-a' },
+          replyPolicy: 'none',
+          sourceMessageId: 'assistant-1',
+          outcome: 'failed',
+          error: null,
+          statusAt: new Date().toISOString(),
+          status: 'accepted',
+          inReplyTo: 'request-1',
+          turnRef: null
+        })}
+      />
+    )
+
+    expect(screen.getByRole('alert')).toBeInTheDocument()
+    expect(screen.queryByText('agent.session_delivery.failed.message')).not.toBeInTheDocument()
+    expect(screen.getAllByText('agent.session_delivery.error.generic').length).toBeGreaterThan(0)
+    expect(screen.queryByRole('button', { name: 'agent.session_delivery.retry' })).not.toBeInTheDocument()
+  })
+
+  it('headlines a legacy delegated timeout without provenance as a run failure and hides retry', () => {
+    render(
+      <AgentSessionDeliveryFailureNotice
+        message={createMessage({
+          version: 1,
+          sender: { agentId: 'b', sessionId: 'session-b' },
+          receiver: { agentId: 'a', sessionId: 'session-a' },
+          replyPolicy: 'none',
+          sourceMessageId: 'assistant-1',
+          outcome: 'failed',
+          error: { code: 'TIMEOUT', message: 'Delegated task exceeded its ten-minute deadline' },
+          statusAt: new Date().toISOString(),
+          status: 'accepted',
+          inReplyTo: 'request-1',
+          turnRef: null
+        })}
+      />
+    )
+
+    expect(screen.getByRole('alert')).toBeInTheDocument()
+    expect(screen.getByText('agent.session_delivery.error.generic')).toBeInTheDocument()
+    expect(screen.queryByText('agent.session_delivery.failed.message')).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'agent.session_delivery.retry' })).not.toBeInTheDocument()
+  })
+
   it('hides retry once the failed attempt already produced a follow-up request', () => {
     render(
       <AgentSessionDeliveryFailureNotice

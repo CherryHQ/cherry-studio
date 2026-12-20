@@ -34,15 +34,25 @@ export function getDeliveryFailureMessageKey(code?: string | null): string {
  * Failure text for the sender cards. The frozen tool result already carries the
  * service message, so keep showing it when present; fall back to the mapped
  * copy when the row carries no error text so a failed delivery never shows an
- * empty failure indication.
+ * empty failure indication. A completion result row whose sender-side dispatch
+ * failed records that failure separately (`dispatchFailure`) while keeping the
+ * reported target error frozen, so the dispatch failure is what explains a
+ * failed row whose reported outcome did not fail.
  */
 export function getSessionDeliveryFailureReason(
-  delivery: Pick<AgentSessionDelivery, 'error'> | null | undefined,
+  delivery:
+    | {
+        error?: AgentSessionDelivery['error']
+        dispatchFailure?: AgentSessionDelivery['dispatchFailure']
+      }
+    | null
+    | undefined,
   t: TFunction
 ): string | undefined {
   if (!delivery) return undefined
-  if (delivery.error?.message) return delivery.error.message
-  return t(getDeliveryFailureMessageKey(delivery.error?.code))
+  const shownError = delivery.dispatchFailure ?? delivery.error
+  if (shownError?.message) return shownError.message
+  return t(getDeliveryFailureMessageKey(shownError?.code))
 }
 
 const DELIVERY_STATUS_LABEL_KEYS = {

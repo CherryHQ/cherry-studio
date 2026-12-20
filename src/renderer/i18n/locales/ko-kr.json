@@ -511,7 +511,7 @@
   "agent.session_delivery.error.sender_forbidden": "보낸 사람은 더 이상 이 세션에 전달할 수 없습니다.",
   "agent.session_delivery.error.target_agent_deleted": "전달이 실행되기 전에 대상 에이전트가 삭제되었습니다.",
   "agent.session_delivery.error.target_session_deleted": "전달이 실행되기 전에 대상 세션이 삭제되었습니다.",
-  "agent.session_delivery.error.target_unavailable": "대상 세션을 사용할 수 없습니다. 대상 에이전트에 기본 모델이 설정되어 있고 세션이 여전히 존재하는지 확인하세요.",
+  "agent.session_delivery.error.target_unavailable": "대상 세션을 사용할 수 없습니다. 대상 세션에 모델이 선택되어 있거나 대상 에이전트의 기본 모델로 설정되어 있는지, 그리고 세션이 여전히 존재하는지 확인하세요.",
   "agent.session_delivery.execution_failed": "실행 실패",
   "agent.session_delivery.execution_interrupted": "실행 중단됨",
   "agent.session_delivery.failed.message": "대상 세션이 실행되기 전에 전달에 실패했습니다.",

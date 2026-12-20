@@ -511,7 +511,7 @@
   "agent.session_delivery.error.sender_forbidden": "ผู้ส่งไม่ได้รับอนุญาตให้ส่งไปยังเซสชันนี้อีกต่อไป",
   "agent.session_delivery.error.target_agent_deleted": "เอเจนต์เป้าหมายถูกลบก่อนการส่งจะทำงาน",
   "agent.session_delivery.error.target_session_deleted": "เซสชันเป้าหมายถูกลบก่อนการส่งจะทำงาน",
-  "agent.session_delivery.error.target_unavailable": "เซสชันเป้าหมายไม่พร้อมใช้งาน โปรดตรวจสอบว่าเอเจนต์เป้าหมายมีโมเดลเริ่มต้นและเซสชันยังคงอยู่",
+  "agent.session_delivery.error.target_unavailable": "เซสชันเป้าหมายไม่พร้อมใช้งาน โปรดตรวจสอบว่ามีการเลือกโมเดลสำหรับเซสชันเป้าหมาย หรือตั้งค่าเป็นโมเดลเริ่มต้นของเอเจนต์เป้าหมาย และเซสชันยังคงอยู่",
   "agent.session_delivery.execution_failed": "ดำเนินการไม่สำเร็จ",
   "agent.session_delivery.execution_interrupted": "การดำเนินการถูกขัดจังหวะ",
   "agent.session_delivery.failed.message": "การส่งล้มเหลวก่อนเซสชันเป้าหมายจะทำงาน",

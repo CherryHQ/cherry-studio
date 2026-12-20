@@ -511,7 +511,7 @@
   "agent.session_delivery.error.sender_forbidden": "傳送者已不再允許傳遞至此工作階段。",
   "agent.session_delivery.error.target_agent_deleted": "目標助理已在傳遞執行前被刪除。",
   "agent.session_delivery.error.target_session_deleted": "目標工作階段已在傳遞執行前被刪除。",
-  "agent.session_delivery.error.target_unavailable": "目標工作階段無法使用。請確認目標助理已設定預設模型，且工作階段仍然存在。",
+  "agent.session_delivery.error.target_unavailable": "目標工作階段無法使用。請確認已為目標工作階段選擇模型，或將其設為目標助理的預設模型，且工作階段仍然存在。",
   "agent.session_delivery.execution_failed": "執行失敗",
   "agent.session_delivery.execution_interrupted": "執行中斷",
   "agent.session_delivery.failed.message": "傳遞失敗，目標工作階段未能執行。",

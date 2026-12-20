@@ -115,7 +115,10 @@ export interface AgentDelegationSnapshot {
  * carrying them must not use the pre-admission headline or offer retry, even
  * when they predate `admittedBeforeFailure` provenance.
  */
-export const DELIVERY_ERROR_CODES_PROVING_POST_ADMISSION_FAILURE = ['TARGET_EXECUTION_FAILED'] as const
+export const DELIVERY_ERROR_CODES_PROVING_POST_ADMISSION_FAILURE = [
+  'TARGET_EXECUTION_FAILED',
+  'DELIVERY_TURN_DELETED'
+] as const
 
 /** Live read model for a `session_send` (or any non-delegation) delivery, polled by the sender card. */
 export interface AgentSessionDeliveryReadSnapshot {
@@ -155,12 +158,16 @@ export function isDeliveryErrorRetryable(code: string | null | undefined): boole
 /**
  * Interruption codes the service can record on either side of admission:
  * deleting a target Session/Agent (while retaining the row) interrupts both
- * queued and already-running requests. Rows persisted before
- * `admittedBeforeFailure` existed therefore carry no proof either way.
+ * queued and already-running requests, and cancelling a delegation records
+ * `CANCELLED`/`TIMEOUT` both for queued requests and for running turns.
+ * Rows persisted before `admittedBeforeFailure` existed therefore carry no
+ * proof either way from these codes.
  */
 export const DELIVERY_ERROR_CODES_REQUIRING_PRE_ADMISSION_PROOF = [
   'TARGET_SESSION_DELETED',
-  'TARGET_AGENT_DELETED'
+  'TARGET_AGENT_DELETED',
+  'CANCELLED',
+  'TIMEOUT'
 ] as const
 
 /**
@@ -168,17 +175,27 @@ export const DELIVERY_ERROR_CODES_REQUIRING_PRE_ADMISSION_PROOF = [
  * retry cannot execute the input twice. New rows record `admittedBeforeFailure`
  * explicitly; legacy rows without provenance only carry implicit proof when
  * their error code can solely occur before admission. Codes that can only be
- * recorded when finalizing an admitted turn prove the opposite.
+ * recorded when finalizing an admitted turn prove the opposite, as do the
+ * production shapes finalization leaves behind: a finalized completion result
+ * carries the assistant `sourceMessageId` (failure placeholders carry `null`),
+ * and only finalization consumes a request row. Those shapes cover admitted
+ * failures whose error stays `null`, e.g. a stranded non-durable assistant
+ * marked terminal without an error part.
  */
 export function hasPreAdmissionFailureProof(
   delivery?: {
     error?: { code?: string | null } | null
     admittedBeforeFailure?: boolean | null
+    sourceMessageId?: string | null
+    inReplyTo?: string | null
+    status?: string | null
   } | null
 ): boolean {
   if (!delivery) return false
   if (delivery.admittedBeforeFailure) return false
   if (delivery.admittedBeforeFailure === false) return true
+  if (delivery.inReplyTo != null && delivery.sourceMessageId != null) return false
+  if (delivery.status === 'consumed' && delivery.inReplyTo == null) return false
   const code = delivery.error?.code ?? null
   if (!code) return true
   if ((DELIVERY_ERROR_CODES_PROVING_POST_ADMISSION_FAILURE as readonly string[]).includes(code)) return false

@@ -511,7 +511,7 @@
   "agent.session_delivery.error.sender_forbidden": "Expeditorul nu mai are voie să livreze către această sesiune.",
   "agent.session_delivery.error.target_agent_deleted": "Agentul țintă a fost șters înainte de executarea livrării.",
   "agent.session_delivery.error.target_session_deleted": "Sesiunea țintă a fost ștearsă înainte de executarea livrării.",
-  "agent.session_delivery.error.target_unavailable": "Sesiunea țintă este indisponibilă. Verificați că agentul țintă are un model implicit și că sesiunea încă există.",
+  "agent.session_delivery.error.target_unavailable": "Sesiunea țintă este indisponibilă. Verificați dacă este selectat un model pentru sesiunea țintă sau definit ca model implicit al agentului țintă și dacă sesiunea încă există.",
   "agent.session_delivery.execution_failed": "Execuție eșuată",
   "agent.session_delivery.execution_interrupted": "Execuție întreruptă",
   "agent.session_delivery.failed.message": "Livrarea a eșuat înainte de executarea sesiunii țintă.",

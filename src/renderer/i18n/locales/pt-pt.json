@@ -511,7 +511,7 @@
   "agent.session_delivery.error.sender_forbidden": "O remetente já não pode entregar a esta sessão.",
   "agent.session_delivery.error.target_agent_deleted": "O agente de destino foi eliminado antes de a entrega ser executada.",
   "agent.session_delivery.error.target_session_deleted": "A sessão de destino foi eliminada antes de a entrega ser executada.",
-  "agent.session_delivery.error.target_unavailable": "A sessão de destino está indisponível. Verifica que o agente de destino tem um modelo predefinido e que a sessão ainda existe.",
+  "agent.session_delivery.error.target_unavailable": "A sessão de destino está indisponível. Verifica se existe um modelo selecionado para a sessão de destino ou definido como modelo predefinido do agente de destino, e se a sessão ainda existe.",
   "agent.session_delivery.execution_failed": "Falha na execução",
   "agent.session_delivery.execution_interrupted": "Execução interrompida",
   "agent.session_delivery.failed.message": "A entrega falhou antes de a sessão de destino ser executada.",

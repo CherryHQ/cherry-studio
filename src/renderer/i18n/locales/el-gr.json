@@ -511,7 +511,7 @@
   "agent.session_delivery.error.sender_forbidden": "Ο αποστολέας δεν επιτρέπεται πλέον να παραδίδει σε αυτή τη συνεδρία.",
   "agent.session_delivery.error.target_agent_deleted": "Ο πράκτορας προορισμού διαγράφηκε πριν εκτελεστεί η παράδοση.",
   "agent.session_delivery.error.target_session_deleted": "Η συνεδρία προορισμού διαγράφηκε πριν εκτελεστεί η παράδοση.",
-  "agent.session_delivery.error.target_unavailable": "Η συνεδρία προορισμού δεν είναι διαθέσιμη. Βεβαιωθείτε ότι ο πράκτορας προορισμού έχει προεπιλεγμένο μοντέλο και ότι η συνεδρία υπάρχει ακόμα.",
+  "agent.session_delivery.error.target_unavailable": "Η συνεδρία προορισμού δεν είναι διαθέσιμη. Βεβαιωθείτε ότι έχει επιλεγεί μοντέλο για τη συνεδρία προορισμού ή έχει οριστεί ως προεπιλεγμένο μοντέλο του πράκτορα προορισμού και ότι η συνεδρία υπάρχει ακόμα.",
   "agent.session_delivery.execution_failed": "Η εκτέλεση απέτυχε",
   "agent.session_delivery.execution_interrupted": "Η εκτέλεση διακόπηκε",
   "agent.session_delivery.failed.message": "Η παράδοση απέτυχε πριν εκτελεστεί η συνεδρία προορισμού.",

@@ -129,6 +129,29 @@ describe('getSessionDeliveryFailureReason', () => {
     )
   })
 
+  it('prefers a sender-side dispatch failure over the frozen reported error', () => {
+    expect(
+      getSessionDeliveryFailureReason(
+        {
+          ...base,
+          error: null,
+          dispatchFailure: { code: 'TARGET_UNAVAILABLE', message: 'sender dispatch raw', admittedBeforeFailure: false }
+        },
+        t
+      )
+    ).toBe('sender dispatch raw')
+    expect(
+      getSessionDeliveryFailureReason(
+        {
+          ...base,
+          error: { code: 'TARGET_EXECUTION_FAILED', message: 'reported raw' },
+          dispatchFailure: { code: 'TARGET_UNAVAILABLE', message: '', admittedBeforeFailure: false }
+        },
+        t
+      )
+    ).toBe('agent.session_delivery.error.target_unavailable')
+  })
+
   it('falls back to the generic copy when the row carries no error text', () => {
     expect(getSessionDeliveryFailureReason({ ...base, error: null }, t)).toBe('agent.session_delivery.error.generic')
   })

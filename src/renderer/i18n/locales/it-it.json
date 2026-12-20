@@ -511,7 +511,7 @@
   "agent.session_delivery.error.sender_forbidden": "Il mittente non è più autorizzato a consegnare a questa sessione.",
   "agent.session_delivery.error.target_agent_deleted": "L'agente di destinazione è stato eliminato prima dell'esecuzione della consegna.",
   "agent.session_delivery.error.target_session_deleted": "La sessione di destinazione è stata eliminata prima dell’esecuzione della consegna.",
-  "agent.session_delivery.error.target_unavailable": "La sessione di destinazione non è disponibile. Verifica che l'agente di destinazione abbia un modello predefinito e che la sessione esista ancora.",
+  "agent.session_delivery.error.target_unavailable": "La sessione di destinazione non è disponibile. Verifica che sia selezionato un modello per la sessione di destinazione o impostato come modello predefinito dell'agente di destinazione e che la sessione esista ancora.",
   "agent.session_delivery.execution_failed": "Esecuzione non riuscita",
   "agent.session_delivery.execution_interrupted": "Esecuzione interrotta",
   "agent.session_delivery.failed.message": "Consegna non riuscita prima dell’esecuzione della sessione di destinazione.",

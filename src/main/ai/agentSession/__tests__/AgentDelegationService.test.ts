@@ -193,12 +193,19 @@ describe('delegation ownership and terminal results', () => {
     await service.cancel(owner, task.message.id, 'TIMEOUT')
     expect(service.read(owner, task.message.id).delivery).toMatchObject({
       outcome: 'failed',
-      error: { code: 'TIMEOUT' }
+      error: { code: 'TIMEOUT' },
+      // The turn had already been admitted, so the failure must not read as a
+      // pre-admission failure or offer a replaying retry.
+      admittedBeforeFailure: true
     })
     const result = messages
       .listSessionDeliveries({ sessionId: owner, requestId: task.message.id })
       .find((m) => m.delivery?.inReplyTo)
-    expect(result?.delivery).toMatchObject({ outcome: 'failed', error: { code: 'TIMEOUT' } })
+    expect(result?.delivery).toMatchObject({
+      outcome: 'failed',
+      error: { code: 'TIMEOUT' },
+      admittedBeforeFailure: true
+    })
     expect(JSON.stringify(result?.data)).toContain('Partial work retained')
   })
 

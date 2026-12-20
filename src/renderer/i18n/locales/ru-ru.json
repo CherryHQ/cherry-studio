@@ -531,7 +531,7 @@
   "agent.session_delivery.error.sender_forbidden": "Отправителю больше не разрешена доставка в этот сеанс.",
   "agent.session_delivery.error.target_agent_deleted": "Целевой агент был удалён до выполнения доставки.",
   "agent.session_delivery.error.target_session_deleted": "Целевой сеанс был удалён до выполнения доставки.",
-  "agent.session_delivery.error.target_unavailable": "Целевой сеанс недоступен. Проверьте, что у целевого агента задана модель по умолчанию и сеанс существует.",
+  "agent.session_delivery.error.target_unavailable": "Целевой сеанс недоступен. Проверьте, выбрана ли модель для целевого сеанса или задана как модель по умолчанию целевого агента, и существует ли сеанс по-прежнему.",
   "agent.session_delivery.execution_failed": "Ошибка выполнения",
   "agent.session_delivery.execution_interrupted": "Выполнение прервано",
   "agent.session_delivery.failed.message": "Доставка не удалась до запуска целевого сеанса.",
