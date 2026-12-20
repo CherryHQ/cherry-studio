@@ -81,7 +81,7 @@ export class TerminalSearch {
         const blockId = this.scope.blockId
         const summary = this.blocks.summaries().find((block) => block.id === blockId)
         if (summary?.contentRevision === this.blockRevision) return this.projection
-        const read = this.blocks.searchSnapshot(this.scope.blockId)
+        const read = this.blocks.searchSnapshot(this.scope.blockId, this.needle)
         if (read.kind !== 'content') {
           this.terminate('unavailable')
           return this.publish()

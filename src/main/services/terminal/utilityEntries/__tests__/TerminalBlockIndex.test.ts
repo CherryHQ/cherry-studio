@@ -155,6 +155,71 @@ describe('right margin output', () => {
     index.boundary(prompt)
     expect(index.read(blockId, 'output')).toMatchObject({ text: '', block: { outputEmpty: true } })
   })
+
+  it('maps a right-edge match in a tall block instead of truncating its span past the mapping budget', () => {
+    const cols = 129
+    const core = createCore(cols, 24)
+    const index = new TerminalBlockIndex(core, 'edge')
+    index.boundary({ ...prompt, revision: 1 })
+    core.write('$ printf\r\n')
+    index.boundary({ kind: 'program', revision: 2, command: 'printf' })
+    for (let line = 0; line < 40; line++) core.write('0'.repeat(cols - 1) + '\r\n')
+    const match = 'MCVedge'
+    core.write('0'.repeat(cols - match.length) + match)
+    index.boundary(prompt)
+    const blockId = index.summaries()[0].id
+    const range = { start: { x: cols - match.length, y: 41 }, end: { x: cols - 1, y: 41 } }
+    const search = new TerminalSearch('search', 1, { kind: 'block', blockId }, match, core, index)
+    expect(search.step(core.revision)).toMatchObject({
+      count: 1,
+      highlightsLimited: false,
+      selected: { range },
+      matches: [range]
+    })
+    search.close()
+  })
+})
+
+describe('TerminalBlockIndex.searchSnapshot()', () => {
+  it('keeps the command and output spans of a match that crosses the boundary', () => {
+    const core = createCore(80, 24)
+    const index = new TerminalBlockIndex(core, 'boundary')
+    index.boundary({ kind: 'prompt', revision: 1, exitCode: 0, cwd: '/tmp' })
+    // Semantic markers keep the typed command addressable next to its output.
+    core.write('\x1b]133;A\x07$ \x1b]133;B\x07echo hello\r\n\x1b]133;C\x07')
+    index.boundary({ kind: 'program', revision: 2, command: 'echo hello' })
+    core.write('hello\r\n')
+    index.written()
+    index.boundary({ kind: 'prompt', revision: 3, exitCode: 0, cwd: '/tmp' })
+    const block = index.summaries()[0]
+    const needle = 'hello\nhello'
+    const snapshot = index.searchSnapshot(block.id, needle)
+    expect(snapshot.kind).toBe('content')
+    if (snapshot.kind !== 'content') throw new Error('Expected a command snapshot')
+    expect(snapshot.text).toBe('echo hello\nhello')
+    expect(snapshot.mapping.map((span) => [span.start, span.end, span.from.x, span.from.y])).toEqual([
+      [5, 6, 7, 0],
+      [6, 7, 8, 0],
+      [7, 8, 9, 0],
+      [8, 9, 10, 0],
+      [9, 10, 11, 0],
+      [11, 12, 0, 1],
+      [12, 13, 1, 1],
+      [13, 14, 2, 1],
+      [14, 15, 3, 1],
+      [15, 16, 4, 1]
+    ])
+    const range = { start: { x: 7, y: 0 }, end: { x: 4, y: 1 } }
+    const search = new TerminalSearch('boundary-search', 1, { kind: 'block', blockId: block.id }, needle, core, index)
+    expect(search.step(core.revision)).toMatchObject({
+      count: 1,
+      highlightsLimited: false,
+      selected: { range },
+      matches: [range]
+    })
+    search.close()
+    index.dispose()
+  })
 })
 
 describe('TerminalBlockIndex.read()', () => {
