@@ -1,6 +1,6 @@
 import { MIMEType } from 'node:util'
 
-import { getEncoding } from 'encoding-sniffer'
+import { decodeBuffer, getEncoding } from 'encoding-sniffer'
 
 /** Limit in-document encoding declarations to the formats that define them. */
 function sniffLength(body: Buffer, mime?: MIMEType): number {
@@ -26,15 +26,20 @@ export function decodeRemoteText(body: Buffer, contentType?: string): string {
     }
   }
   if (mime?.subtype === 'json' || mime?.subtype.endsWith('+json')) return new TextDecoder().decode(body)
-  const encoding = getEncoding(body, {
+  const options = {
     transportLayerEncodingLabel: mime?.params.get('charset') ?? undefined,
     defaultEncoding: 'UTF-8',
     maxBytes: sniffLength(body, mime)
-  })
+  }
   try {
-    return new TextDecoder(encoding).decode(body)
+    return decodeBuffer(body, options)
   } catch {
-    // Fall back to UTF-8 if a sniffed label is not supported by the runtime decoder.
-    return new TextDecoder().decode(body)
+    // The runtime supports additional labels such as x-user-defined.
+    const encoding = getEncoding(body, options)
+    try {
+      return new TextDecoder(encoding).decode(body)
+    } catch {
+      return new TextDecoder().decode(body)
+    }
   }
 }

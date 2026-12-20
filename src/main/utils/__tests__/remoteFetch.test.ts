@@ -86,6 +86,8 @@ describe('fetchRemoteText', () => {
 
   it.each([
     ['text/html; Charset="GBK"', Buffer.from([0xd6, 0xd0, 0xce, 0xc4]), '中文'],
+    ['text/html; charset=GBK', Buffer.from('<p>Price: \x8010</p>', 'latin1'), '<p>Price: €10</p>'],
+    ['text/html; charset=gb18030', Buffer.from('<p>Price: \x8010</p>', 'latin1'), '<p>Price: €10</p>'],
     ['text/html; charset=x-user-defined', Buffer.from('A\x80\xa0\xff', 'latin1'), 'A\uf780\uf7a0\uf7ff'],
     ['text/html', Buffer.from('<meta charset="windows-1252">caf\xe9', 'latin1'), '<meta charset="windows-1252">café'],
     ['text/html; charset=utf-8', Buffer.from('<meta charset="gbk">中文'), '<meta charset="gbk">中文'],
