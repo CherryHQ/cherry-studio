@@ -174,8 +174,9 @@ Claude Code, Pi and Pi Durable evaluate the complete shell invocation before exe
 In `auto`, ordinary commands run without a first-use Shell grant. A matching risk rule or
 incomplete analysis asks for that invocation only. A saved tool grant cannot bypass these asks.
 An applicable `deny` blocks every mode, including Full Access, and exposes no approval action.
-The built-in Assistant, Support and Doctor retain their destructive-operation denial; role
-scope is independent of a rule's effect. Children use their root's mode and protected role.
+The command policy must deny destructive operations for every built-in role. A rule's
+scope determines which roles it covers independently of its effect. Children use their
+root's mode and protected role.
 
 Runtimes reach the policy only through the `commandPolicy` barrel's `checkCommand`. It takes
 the command, its dialect (from the tool name), cwd, built-in role and the root's permission

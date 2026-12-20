@@ -2,7 +2,7 @@
  * AC16: a database written by the release before the background-runs migrations keeps its task
  * conversations, and the jobs it queued run under the new rules after the upgrade.
  *
- * The other tables are seeded with today's schema objects, except the reuse flag that `agent_task_conversation` replaced.
+ * Seed workspaces and sessions with the columns present before the first background-run migration.
  */
 import { resolve } from 'node:path'
 
@@ -13,7 +13,8 @@ import {
   setupTestDatabase
 } from '@test-helpers/db'
 import { MockApplicationUtils } from '@test-mocks/main/application'
-import { eq, sql } from 'drizzle-orm'
+import { eq, getTableColumns, sql } from 'drizzle-orm'
+import { omit } from 'es-toolkit'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { applyMigrations } from '@data/db/applyMigrations'
@@ -78,27 +79,13 @@ function seedPreviousRelease(db: DbType) {
       }
     ])
     .run()
-  db.insert(agentSessionTable)
-    .values([
-      {
-        id: 'bound',
-        agentId: AGENT_ID,
-        workspaceId: 'ws-bound',
-        name: 'Inbox check',
-        taskId: 'task-reuse',
-        orderKey: 'a0'
-      },
-      {
-        id: 'per-run',
-        agentId: AGENT_ID,
-        workspaceId: 'ws-per-run',
-        name: 'Digest',
-        taskId: 'task-fresh',
-        orderKey: 'a1'
-      }
-    ])
-    .run()
-  db.run(sql`UPDATE agent_session SET is_task_reuse_target = 1 WHERE id = 'bound'`)
+  db.run(sql`
+    INSERT INTO agent_session
+      (id, agent_id, workspace_id, name, task_id, is_task_reuse_target, order_key, last_activity_at, created_at, updated_at)
+    VALUES
+      ('bound', ${AGENT_ID}, 'ws-bound', 'Inbox check', 'task-reuse', 1, 'a0', 1, 1, 1),
+      ('per-run', ${AGENT_ID}, 'ws-per-run', 'Digest', 'task-fresh', 0, 'a1', 1, 1, 1)
+  `)
   for (const sessionId of ['bound', 'per-run']) {
     insertAgentSessionMessages(db, {
       parentId: seedSessionRoot(db, sessionId),
@@ -165,17 +152,29 @@ describe('upgrading task conversations (AC16)', () => {
 
   it('keeps the bound conversation bound and lists historical per-run conversations as links of their task', () => {
     seedPreviousRelease(dbh.db)
-    const perRunBefore = dbh.db.select().from(agentSessionTable).where(eq(agentSessionTable.id, 'per-run')).get()
+    const perRunBefore = dbh.db
+      .select(omit(getTableColumns(agentSessionTable), ['purpose']))
+      .from(agentSessionTable)
+      .where(eq(agentSessionTable.id, 'per-run'))
+      .get()
     const perRunMessages = messageIds(dbh.db, 'per-run')
 
     upgrade(dbh.db)
 
     expect(agentSessionService.getByTaskScheduleId('task-reuse')?.id).toBe('bound')
+    expect(
+      dbh.db
+        .select({ purpose: agentSessionTable.purpose })
+        .from(agentSessionTable)
+        .where(eq(agentSessionTable.id, 'bound'))
+        .get()?.purpose
+    ).toBe('ordinary')
     expect(agentTaskService.listBoundTasks().map((task) => [task.id, task.reuseSessionId])).toEqual([
       ['task-reuse', 'bound']
     ])
     expect(dbh.db.select().from(agentSessionTable).where(eq(agentSessionTable.id, 'per-run')).get()).toEqual({
       ...perRunBefore,
+      purpose: 'ordinary',
       taskId: null
     })
     expect(messageIds(dbh.db, 'per-run')).toEqual(perRunMessages)
