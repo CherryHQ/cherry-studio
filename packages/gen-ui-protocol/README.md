@@ -28,7 +28,9 @@ enter through the package exports.
   leniently without changing the original. Its `last` names the element written last. Pass
   `{ streaming: true }` while input streams: a Metric, Progress, Badge, Button or Icon then appears only
   once it is complete, and the view stays `undefined` until something other than a Stack can render. Show a
-  placeholder for an Image or Chart while it is `last`, and for the Grid children counted in `waiting`.
+  placeholder for an Image or Chart while it is `last`. For each streaming Grid, `gridSlots` lists rendered
+  child IDs in declaration order and marks each missing child with `null`. Place skeletons in those gaps
+  through the last started row, or in the first row if all cells are empty. `waiting` counts all gaps.
 - `genUiImageSource` tells an Image's http(s) URL from a file path, and refuses other schemes and network
   paths. A reader shows the `alt` for a source it refuses or cannot load, such as a file on another device.
 - `composeGenUiMessage`, `formatGenUiFieldValue` and `isGenUiField` implement Button messages.

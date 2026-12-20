@@ -14,6 +14,8 @@ export interface GenUiView {
   last?: string
   /** While the input streams, how many listed children of each Grid have nothing to show yet, by Grid ID. */
   waiting?: ReadonlyMap<string, number>
+  /** While the input streams, each Grid's cells in declaration order, with null for each empty slot. */
+  gridSlots?: ReadonlyMap<string, readonly (string | null)[]>
 }
 
 /** Components too short to grow in place: half of one shows a wrong number or an unstyled label. */
@@ -48,11 +50,12 @@ function storedElements(input: unknown): unknown[] {
  * unreadable element never blanks the rest. Returns undefined until some element can render.
  *
  * With `streaming`, short components wait until they are complete, an Image or Chart is listed as soon as
- * its size is known so a placeholder can hold its space, and each Grid counts the children still to come.
+ * its size is known so a placeholder can hold its space, and each Grid tracks the positions of children still to come.
  */
 export function buildGenUiView(input: unknown, { streaming = false } = {}): GenUiView | undefined {
   const read = new Map<string, ReadElement>()
   const waiting = streaming ? new Map<string, number>() : undefined
+  const gridSlots = streaming ? new Map<string, readonly (string | null)[]>() : undefined
   let last: string | undefined
   const stored = storedElements(input)
   for (const [index, raw] of stored.entries()) {
@@ -67,6 +70,8 @@ export function buildGenUiView(input: unknown, { streaming = false } = {}): GenU
     const removed = elements.get(id)
     if (!removed) return
     elements.delete(id)
+    waiting?.delete(id)
+    gridSlots?.delete(id)
     for (const child of removed.children) removeSubtree(child)
   }
   // The IDs that take a reference's place. Each element renders once, which also breaks cycles.
@@ -77,7 +82,11 @@ export function buildGenUiView(input: unknown, { streaming = false } = {}): GenU
     const slots = entry.children.map(place)
     const children = slots.flat()
     if (!entry.element) return children
-    if (entry.element.type === 'Grid') waiting?.set(id, slots.filter((slot) => slot.length === 0).length)
+    if (entry.element.type === 'Grid' && streaming) {
+      const cells = slots.flatMap((slot) => (slot.length > 0 ? slot : [null]))
+      waiting?.set(id, cells.filter((cell) => cell === null).length)
+      gridSlots?.set(id, cells)
+    }
     let own = children
     if (entry.element.type === 'Tabs') {
       own = []
@@ -101,11 +110,11 @@ export function buildGenUiView(input: unknown, { streaming = false } = {}): GenU
   // A form the model left loose still reads as one unit; any Card means it grouped things itself.
   const hasCard = [...elements.values()].some((element) => element.type === 'Card')
   const wrapper = fields.size > 0 && !hasCard ? 'Card' : topLevel.length > 1 ? 'Stack' : undefined
-  if (!wrapper) return { root: topLevel[0], elements: Object.fromEntries(elements), fields, last, waiting }
+  if (!wrapper) return { root: topLevel[0], elements: Object.fromEntries(elements), fields, last, waiting, gridSlots }
 
   let root = '$root'
   while (read.has(root)) root = `$${root}`
   const synthetic = readElement({ id: root, type: wrapper, props: {}, children: topLevel })?.element
   if (synthetic) elements.set(root, synthetic)
-  return { root, elements: Object.fromEntries(elements), fields, last, waiting }
+  return { root, elements: Object.fromEntries(elements), fields, last, waiting, gridSlots }
 }

@@ -75,6 +75,24 @@ const catalog = defineCatalog(schema, {
   actions: {}
 })
 
+function waitingCells(slots: readonly (string | null)[], columns: number): number[] {
+  // Fill through the last started row, or just the first row before any child arrives.
+  let lastRendered = -1
+  for (let index = slots.length - 1; index >= 0; index--) {
+    if (slots[index] !== null) {
+      lastRendered = index
+      break
+    }
+  }
+  const rows = lastRendered < 0 ? 1 : Math.floor(lastRendered / columns) + 1
+  const limit = Math.min(slots.length, rows * columns)
+  const waiting: number[] = []
+  for (let index = 0; index < limit; index++) {
+    if (slots[index] === null) waiting.push(index)
+  }
+  return waiting
+}
+
 /** Converts a protocol view into the json-render spec the desktop registry renders. */
 export function toRenderSpec(view: GenUiView, streaming = false): Spec {
   const elements: Spec['elements'] = Object.fromEntries(
@@ -95,12 +113,21 @@ export function toRenderSpec(view: GenUiView, streaming = false): Spec {
         })
         props = { labels }
       } else if (element.type === 'Grid') {
-        // Only the row being written: a growing card would push the placeholders of later rows down.
         const { columns } = element.props
-        const shown = element.children.length
-        const rowLeft = shown > 0 ? (columns - (shown % columns)) % columns : columns
-        const count = streaming ? Math.min(view.waiting?.get(element.id) ?? 0, rowLeft) : 0
-        props = { ...element.props, waiting: Array.from({ length: count }, (_, index) => shown + index) }
+        let waiting: number[] = []
+        if (streaming) {
+          const slots = view.gridSlots?.get(element.id)
+          if (slots) {
+            waiting = waitingCells(slots, columns)
+          } else {
+            // Older views only count missing cells, so they can only fill the end of the row.
+            const shown = element.children.length
+            const rowLeft = shown > 0 ? (columns - (shown % columns)) % columns : columns
+            const count = Math.min(view.waiting?.get(element.id) ?? 0, rowLeft)
+            waiting = Array.from({ length: count }, (_, index) => shown + index)
+          }
+        }
+        props = { ...element.props, waiting }
       } else if (element.type === 'Image' || element.type === 'Chart') {
         props = { ...element.props, pending: streaming && element.id === view.last }
       } else if (element.type === 'Table') {
@@ -206,14 +233,26 @@ export const { registry: genUiRegistry } = defineRegistry(catalog, {
         {children}
       </div>
     ),
-    Grid: ({ props, children }) => (
-      <div className={cn('grid min-w-0', COLUMNS[props.columns as keyof typeof COLUMNS], GAP[props.gap])}>
-        {children}
-        {props.waiting.map((cell) => (
-          <Skeleton key={cell} className="min-h-16 rounded-lg" />
-        ))}
-      </div>
-    ),
+    Grid: ({ props, children }) => {
+      // Normalize keys even after the last placeholder disappears so existing cells stay mounted.
+      const items = Children.toArray(children)
+      const cells: ReactNode[] = []
+      let waitIndex = 0
+      let childIndex = 0
+      for (let slot = 0; slot < items.length + props.waiting.length; slot++) {
+        if (props.waiting[waitIndex] === slot) {
+          cells.push(<Skeleton key={`$waiting-${slot}`} className="min-h-16 rounded-lg" />)
+          waitIndex++
+        } else {
+          cells.push(items[childIndex++])
+        }
+      }
+      return (
+        <div className={cn('grid min-w-0', COLUMNS[props.columns as keyof typeof COLUMNS], GAP[props.gap])}>
+          {cells}
+        </div>
+      )
+    },
     Card: ({ props, children }) => (
       <section
         className={cn(

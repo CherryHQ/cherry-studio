@@ -469,6 +469,48 @@ describe('GenUiRenderer', () => {
       expect(placeholders()).toBe(expected)
     })
 
+    const drawCells = (elements: unknown[], streaming = true) => (
+      <GenUiRenderer input={{ elements }} interactive={false} streaming={streaming} onSend={vi.fn()} />
+    )
+    const cellOrder = () =>
+      Array.from(screen.getByText('b').parentElement!.children, (node) =>
+        node.getAttribute('data-slot') === 'skeleton' ? 'skeleton' : node.textContent
+      )
+
+    it('keeps b in the second column as a replaces its placeholder and streaming ends', () => {
+      const row = { ...grid, props: { columns: 2 }, children: ['a', 'b'] }
+      const partial = [row, cell('b')]
+      const complete = [...partial, cell('a')]
+      const { rerender } = render(drawCells(partial))
+      const b = screen.getByText('b')
+      expect(cellOrder()).toEqual(['skeleton', 'b'])
+      const view = buildGenUiView({ elements: partial }, { streaming: true })!
+      expect(toRenderSpec(view, true).elements.grid.props.waiting).toEqual([0])
+
+      rerender(drawCells(complete))
+      expect(cellOrder()).toEqual(['a', 'b'])
+      expect(screen.getByText('b')).toBe(b)
+
+      rerender(drawCells(complete, false))
+      expect(cellOrder()).toEqual(['a', 'b'])
+      expect(screen.getByText('b')).toBe(b)
+    })
+
+    it('preserves gaps through the last started row without reserving later rows', () => {
+      const { rerender } = render(drawCells([grid, cell('b')]))
+      expect(cellOrder()).toEqual(['skeleton', 'b', 'skeleton'])
+      rerender(drawCells([grid, cell('b'), cell('d')]))
+      expect(cellOrder()).toEqual(['skeleton', 'b', 'skeleton', 'd', 'skeleton'])
+    })
+
+    it('orders Stack children by declaration even when b arrives first', () => {
+      const stack = { id: 'stack', type: 'Stack', props: {}, children: ['a', 'b'] }
+      const { rerender } = render(drawCells([stack, cell('b')]))
+      expect(cellOrder()).toEqual(['b'])
+      rerender(drawCells([stack, cell('b'), cell('a')]))
+      expect(cellOrder()).toEqual(['a', 'b'])
+    })
+
     it('leaves no placeholder behind when the finished UI lacks a child', () => {
       renderUi({ elements: [grid, cell('a')] })
       expect(placeholders()).toBe(0)

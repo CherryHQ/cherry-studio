@@ -288,6 +288,25 @@ describe('streaming input', () => {
     expect(view([grid, a]).waiting).toBeUndefined()
   })
 
+  it('reserves the first Grid cell until its child can render', () => {
+    const grid = { id: 'grid', type: 'Grid', props: { columns: 2 }, children: ['a', 'b'] }
+    const b = { id: 'b', type: 'Text', props: { text: 'B' } }
+    const a = { id: 'a', type: 'Text', props: { text: 'A' } }
+    const partial = streamed([grid, b])
+    expect(partial?.elements.grid.children).toEqual(['b'])
+    expect(partial?.waiting?.get('grid')).toBe(1)
+    expect(partial?.gridSlots?.get('grid')).toEqual([null, 'b'])
+
+    const badge = { id: 'a', type: 'Badge', props: { label: 'New' } }
+    expect(streamed([grid, b, badge])?.gridSlots?.get('grid')).toEqual([null, 'b'])
+    const complete = streamed([grid, b, a])
+    expect(complete?.gridSlots?.get('grid')).toEqual(['a', 'b'])
+    expect(complete?.waiting?.get('grid')).toBe(0)
+    const finished = view([grid, b, a])
+    expect(finished.gridSlots).toBeUndefined()
+    expect(finished.waiting).toBeUndefined()
+  })
+
   it('reports nothing to render while only Stacks have arrived', () => {
     const stack = { id: 'root', type: 'Stack', props: {}, children: ['a'] }
     expect(streamed([stack])).toBeUndefined()
