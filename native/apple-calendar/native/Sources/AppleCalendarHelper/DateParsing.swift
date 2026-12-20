@@ -11,8 +11,31 @@ enum DateParsing {
 
     /// Parses common ISO 8601 variants; input without a time zone is read as local time.
     static func parse(_ string: String, timeZone: TimeZone = .current) -> ParsedDate? {
-        guard let date = lenientDate(string, timeZone: timeZone) else { return nil }
+        guard hasRealFields(string), let date = lenientDate(string, timeZone: timeZone) else { return nil }
         return ParsedDate(date: date, isDateOnly: isDateOnly(string))
+    }
+
+    /// `ISO8601DateFormatter` rolls impossible fields forward (November 31 becomes December 1) and takes
+    /// offsets past 23:59 and trailing spaces, so the written fields are checked before any formatter sees them.
+    private static func hasRealFields(_ string: String) -> Bool {
+        guard string.last?.isWhitespace == false else { return false }
+        let pattern = #/([0-9]{4})-([0-9]{2})-([0-9]{2})(?:[T ]([0-9]{2}):([0-9]{2})(?::([0-9]{2}))?)?/#
+        guard let match = string.prefixMatch(of: pattern) else { return false }
+        if let offset = string[match.range.upperBound...].firstMatch(of: #/[+-]([0-9]{2}):?([0-9]{2})?$/#) {
+            guard Int(offset.output.1) ?? 24 < 24, offset.output.2.flatMap({ Int($0) }) ?? 0 < 60 else { return false }
+        }
+        let (_, year, month, day, hour, minute, second) = match.output
+        var gregorian = Calendar(identifier: .gregorian)
+        gregorian.timeZone = .gmt
+        let fields = DateComponents(
+            year: Int(year),
+            month: Int(month),
+            day: Int(day),
+            hour: hour.flatMap { Int($0) },
+            minute: minute.flatMap { Int($0) },
+            second: second.flatMap { Int($0) }
+        )
+        return fields.isValidDate(in: gregorian)
     }
 
     static func isDateOnly(_ string: String) -> Bool {
@@ -45,6 +68,7 @@ enum DateParsing {
             string.count > 10
             && string.range(of: #"([Zz]|[+-]\d{2}(:?\d{2})?)$"#, options: .regularExpression) != nil
         guard !hasTimeZone else { return dateWithoutSeconds(string, timeZone: timeZone) }
+        if isDateOnly(string) { return startOfDay(string, timeZone: timeZone) }
 
         let fallback = DateFormatter()
         fallback.locale = Locale(identifier: "en_US_POSIX")
@@ -54,6 +78,17 @@ enum DateParsing {
             if let date = fallback.date(from: string) { return date }
         }
         return dateWithoutSeconds(string, timeZone: timeZone)
+    }
+
+    /// The first instant of a `yyyy-MM-dd` day. `DateFormatter` rejects a day whose local midnight a
+    /// daylight-saving change skips (Chile in September), so the day is resolved from its noon instead.
+    private static func startOfDay(_ string: String, timeZone: TimeZone) -> Date? {
+        let fields = string.split(separator: "-").compactMap { Int($0) }
+        guard fields.count == 3 else { return nil }
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = timeZone
+        let noon = DateComponents(year: fields[0], month: fields[1], day: fields[2], hour: 12)
+        return calendar.date(from: noon).map { calendar.startOfDay(for: $0) }
     }
 
     /// Parses `yyyy-MM-dd'T'HH:mm` with an optional `Z` or offset; `ISO8601DateFormatter` rejects
@@ -84,10 +119,9 @@ extension Calendar {
         isDateOnly ? startOfDay(for: date) : date
     }
 
-    /// A date-only end includes that whole day, so it moves to the next local midnight.
+    /// A date-only end includes that whole day, so it moves to the next day's first instant.
     func normalizedEndDate(from date: Date, isDateOnly: Bool) -> Date {
         guard isDateOnly else { return date }
-        let start = startOfDay(for: date)
-        return self.date(byAdding: .day, value: 1, to: start) ?? start
+        return dateInterval(of: .day, for: date)?.end ?? startOfDay(for: date)
     }
 }

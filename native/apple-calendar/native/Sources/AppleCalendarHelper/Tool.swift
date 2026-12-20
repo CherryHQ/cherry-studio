@@ -76,6 +76,17 @@ enum Schema {
         return .object(schema)
     }
 
+    static func integer(_ description: String? = nil) -> JSONValue {
+        var schema: [String: JSONValue] = ["type": "integer"]
+        if let description { schema["description"] = .string(description) }
+        return .object(schema)
+    }
+
+    /// A property an update clears when the caller passes null.
+    static func nullable(_ schema: JSONValue) -> JSONValue {
+        ["anyOf": [schema, ["type": "null"]]]
+    }
+
     static func array(_ description: String? = nil, items: JSONValue) -> JSONValue {
         var schema: [String: JSONValue] = ["type": "array", "items": items]
         if let description { schema["description"] = .string(description) }
