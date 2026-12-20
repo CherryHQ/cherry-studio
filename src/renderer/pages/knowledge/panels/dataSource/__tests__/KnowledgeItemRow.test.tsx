@@ -7,6 +7,7 @@ import { useTranslation } from 'react-i18next'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import enUs from '@renderer/i18n/locales/en-us.json'
+import ptPt from '@renderer/i18n/locales/pt-pt.json'
 import zhCn from '@renderer/i18n/locales/zh-cn.json'
 import { toast } from '@renderer/services/toast'
 import { KNOWLEDGE_ITEM_ERROR_DIRECTORY_NOT_MIGRATED, KnowledgeRelativePathSchema } from '@shared/data/types/knowledge'
@@ -366,7 +367,7 @@ describe('KnowledgeItemRow', () => {
     await i18n.init({
       lng: 'en-US',
       keySeparator: false,
-      resources: { 'en-US': { translation: enUs }, 'zh-CN': { translation: zhCn } }
+      resources: { 'en-US': { translation: enUs }, 'zh-CN': { translation: zhCn }, 'pt-PT': { translation: ptPt } }
     })
     const user = userEvent.setup()
     const item = {
@@ -385,6 +386,7 @@ describe('KnowledgeItemRow', () => {
         expect(await screen.findByRole('tooltip')).toHaveTextContent(enUs[key])
         for (const [language, expected] of [
           ['zh-CN', zhCn[key]],
+          ['pt-PT', ptPt[key]],
           ['en-US', enUs[key]]
         ]) {
           await act(async () => {
@@ -393,6 +395,9 @@ describe('KnowledgeItemRow', () => {
           expect(row.getByText(expected)).toBeVisible()
           expect(screen.getByRole('tooltip').textContent).toBe(expected)
         }
+        expect(row.getByText(enUs[key])).toHaveTextContent(
+          `Local Models → ${enUs['settings.dependencies.localModels.ocr.name']}`
+        )
       }
     )
   })

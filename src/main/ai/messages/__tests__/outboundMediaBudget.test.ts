@@ -8,11 +8,13 @@ import {
   compactOutboundMedia,
   currentTurnMaxImageBytesFor,
   DEFAULT_UPSTREAM_BODY_LIMIT,
+  formatUnavailableMediaPlaceholder,
   HISTORICAL_IMAGE_COMPACT_THRESHOLD,
   inlineMediaWireBytes,
   outboundMediaBudgetFor,
   pruneOutboundMedia,
   RADEON_CLOUD_BODY_LIMIT,
+  resolveProtectedMessageIndex,
   upstreamBodyLimit
 } from '../outboundMediaBudget'
 
@@ -79,6 +81,42 @@ describe('outboundMediaBudget resolvers', () => {
     })
     expect(currentTurnMaxImageBytesFor(DEFAULT_UPSTREAM_BODY_LIMIT)).toBe(1.5 * MiB)
     expect(currentTurnMaxImageBytesFor(RADEON_CLOUD_BODY_LIMIT)).toBe((5 * MiB) / 8)
+  })
+})
+
+describe('resolveProtectedMessageIndex', () => {
+  it('protects post-assistant messages including multi-step tool loops while preserving assistant-ended last-user fallback', () => {
+    expect(resolveProtectedMessageIndex([])).toBe(0)
+    expect(resolveProtectedMessageIndex([{ role: 'user' }])).toBe(0)
+    expect(resolveProtectedMessageIndex([{ role: 'system' }, { role: 'user' }])).toBe(0)
+    expect(resolveProtectedMessageIndex([{ role: 'user' }, { role: 'assistant' }, { role: 'user' }])).toBe(2)
+    expect(
+      resolveProtectedMessageIndex([{ role: 'user' }, { role: 'assistant' }, { role: 'user' }, { role: 'user' }])
+    ).toBe(2)
+    expect(
+      resolveProtectedMessageIndex([
+        { role: 'user' },
+        { role: 'assistant' },
+        { role: 'tool' },
+        { role: 'assistant' },
+        { role: 'tool' }
+      ])
+    ).toBe(4)
+    expect(
+      resolveProtectedMessageIndex([
+        { role: 'user' },
+        { role: 'assistant' },
+        { role: 'toolResult' },
+        { role: 'assistant' },
+        { role: 'toolResult' },
+        { role: 'toolResult' }
+      ])
+    ).toBe(4)
+    expect(
+      resolveProtectedMessageIndex([{ role: 'user' }, { role: 'assistant' }, { role: 'user' }, { role: 'assistant' }])
+    ).toBe(2)
+    expect(resolveProtectedMessageIndex([{ role: 'assistant' }])).toBe(0)
+    expect(resolveProtectedMessageIndex([{ role: 'assistant' }, { role: 'toolResult' }, { role: 'assistant' }])).toBe(2)
   })
 })
 
@@ -258,5 +296,29 @@ describe('pruneOutboundMedia', () => {
     expect(pdfPlaceholder).toContain('Use the read_file tool')
     expect(audioPlaceholder).not.toContain('read_file')
     expect(unmanagedPlaceholder).not.toContain('read_file')
+  })
+
+  it('formats unavailable media placeholders with optional name, dimensions, and sourcePath', () => {
+    expect(formatUnavailableMediaPlaceholder({ modality: 'image', mimeType: 'image/png' })).toBe(
+      '[image attachment unavailable: the stored image file could not be read; "media" (image/png).]'
+    )
+    expect(
+      formatUnavailableMediaPlaceholder({
+        modality: 'image',
+        name: 'chart.png',
+        mimeType: 'image/png',
+        width: 800,
+        height: 600,
+        sourcePath: '/tmp/chart.png'
+      })
+    ).toBe(
+      '[image attachment unavailable: the stored image file could not be read; "chart.png" (image/png, 800x600px). Original path: "/tmp/chart.png".]'
+    )
+    expect(formatUnavailableMediaPlaceholder({ modality: 'audio', mimeType: 'audio/mpeg' })).toBe(
+      '[audio attachment unavailable: the stored audio file could not be read; "media" (audio/mpeg).]'
+    )
+    expect(formatUnavailableMediaPlaceholder({ modality: 'video', mimeType: 'video/mp4' })).toBe(
+      '[video attachment unavailable: the stored video file could not be read; "media" (video/mp4).]'
+    )
   })
 })

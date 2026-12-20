@@ -44,6 +44,20 @@ export const localModelRequestSchemas = {
     output: z.object({
       status: z.enum(LOCAL_MODEL_STATUSES),
       errorCode: z.enum(LOCAL_MODEL_ERROR_CODES).optional(),
+      errorDetail: z
+        .object({
+          target: z.string().max(256),
+          attempts: z
+            .array(
+              z.object({
+                url: z.string().max(1024),
+                status: z.number().int().optional(),
+                reason: z.string().max(96)
+              })
+            )
+            .max(4)
+        })
+        .optional(),
       hintCode: z.enum(LOCAL_MODEL_STATUS_HINT_CODES).optional()
     })
   }),

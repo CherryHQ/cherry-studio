@@ -1,4 +1,4 @@
-import type { ComponentPropsWithoutRef } from 'react'
+import type { ComponentPropsWithRef } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { cn } from '@cherrystudio/ui/lib/utils'
@@ -33,7 +33,7 @@ export const TerminalMetadataBadges = ({
   )
 }
 
-export const TerminalContainer = ({ className, style, ...props }: ComponentPropsWithoutRef<'div'>) => (
+export const TerminalContainer = ({ className, style, ...props }: ComponentPropsWithRef<'div'>) => (
   <div
     className={cn(
       "m-0 overflow-y-auto rounded-md px-2.5 py-2 font-['Menlo','Monaco','Courier_New',monospace] text-xs leading-normal break-all whitespace-pre-wrap [&_a]:underline [&_a]:decoration-dotted [&_a]:underline-offset-2 **:[[role=link]]:underline **:[[role=link]]:decoration-dotted **:[[role=link]]:underline-offset-2",

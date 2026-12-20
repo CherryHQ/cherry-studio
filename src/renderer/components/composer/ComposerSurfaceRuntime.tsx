@@ -88,7 +88,7 @@ import {
 } from './composerPaste'
 import { createComposerEditorPreset } from './composerPreset'
 import { ComposerPromptSuggestion } from './ComposerPromptSuggestion'
-import { ComposerSurfaceFrame } from './ComposerSurfaceFrame'
+import { ComposerSurfaceFrame, ComposerTools } from './ComposerSurfaceFrame'
 import { createComposerTokenContent } from './composerTokenMarkers'
 import { COMPOSER_TOKEN_NODE_NAME, type ComposerTokenRenderer } from './ComposerTokenNode'
 import {
@@ -2284,16 +2284,18 @@ export default function ComposerSurfaceRuntime({
     }
 
     const currentQuickPanel = getQuickPanel()
-    const nextList = createUnifiedPanelOptions({
+    const nextOptions = createUnifiedPanelOptions({
       inputAdapter,
       initialSearchText: rootQuickPanelInitialSearchText,
       queryAnchor: rootQuickPanelQueryAnchor,
       triggerInfo: rootQuickPanelTriggerInfo
-    }).list
+    })
+    const nextList = nextOptions.list
+    const nextIsLoading = Boolean(nextOptions.isLoading)
     // Fold the launcher registry version into the dedup key so a launcher that re-registers with an
     // identical display signature but a different action payload (e.g. the MCP status launcher after a
     // status/scope change) still refreshes the open root panel instead of keeping its stale action closure.
-    const nextListSignature = `${toolLaunchersVersion}${getQuickPanelItemsSignature(nextList)}`
+    const nextListSignature = `${toolLaunchersVersion}${nextIsLoading ? '1' : '0'}${getQuickPanelItemsSignature(nextList)}`
     const previous = unifiedPanelListRefreshKeyRef.current
     // Display-only signatures cannot see a static root item (e.g. an agent skill row) that is rebuilt with
     // an unchanged display but a new action closure capturing fresh state (selectedSkills, active topic, ...).
@@ -2311,7 +2313,8 @@ export default function ComposerSurfaceRuntime({
       leadingItems: rootPanelLeadingItems,
       additionalItems: rootPanelAdditionalItems
     }
-    currentQuickPanel.updateList(nextList)
+    if (nextIsLoading) currentQuickPanel.updateList(nextList, { isLoading: true })
+    else currentQuickPanel.updateList(nextList)
   }, [
     createUnifiedPanelOptions,
     getQuickPanel,
@@ -2689,6 +2692,7 @@ export default function ComposerSurfaceRuntime({
         </div>
         {/* Keep the trailing actions container mounted at one child index across compact transitions so
             stateful composer controls (e.g. model pickers) preserve open popovers instead of remounting. */}
+
         <div
           data-ui="part:composer-actions"
           data-composer-actions=""
@@ -2698,25 +2702,27 @@ export default function ComposerSurfaceRuntime({
               ? 'flex shrink-0 flex-row items-center gap-1'
               : 'relative z-2 flex h-10 shrink-0 flex-row justify-between gap-4 px-2 py-1.25'
           }>
-          {isCompact ? null : (
-            <div
-              data-composer-fit-group=""
-              className="-m-[3px] flex min-w-0 flex-1 items-center overflow-hidden p-[3px]">
-              {leftControls}
+          <ComposerTools left={leftControls} accessory={sendAccessoryElement}>
+            {isCompact ? null : (
+              <div
+                data-composer-fit-group=""
+                className="-m-[3px] flex min-w-0 flex-1 items-center overflow-hidden p-[3px]">
+                {leftControls}
+              </div>
+            )}
+            <div className={cn('flex flex-row items-center gap-1', isCompact ? 'shrink-0' : 'min-w-0 shrink')}>
+              {isCompact ? compactControls : null}
+              <div
+                data-composer-fit-group=""
+                className={cn(
+                  'flex items-center gap-1',
+                  isCompact ? 'shrink-0' : '-m-[3px] min-w-0 shrink overflow-hidden p-[3px]'
+                )}>
+                {sendAccessoryElement}
+              </div>
+              <div className="flex shrink-0 items-center">{sendAction}</div>
             </div>
-          )}
-          <div className={cn('flex flex-row items-center gap-1', isCompact ? 'shrink-0' : 'min-w-0 shrink')}>
-            {isCompact ? compactControls : null}
-            <div
-              data-composer-fit-group=""
-              className={cn(
-                'flex items-center gap-1',
-                isCompact ? 'shrink-0' : '-m-[3px] min-w-0 shrink overflow-hidden p-[3px]'
-              )}>
-              {sendAccessoryElement}
-            </div>
-            <div className="flex shrink-0 items-center">{sendAction}</div>
-          </div>
+          </ComposerTools>
         </div>
       </div>
     </ComposerSurfaceFrame>
