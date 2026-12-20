@@ -41,6 +41,7 @@ interface CapturedWireRequest {
 
 async function startWireTap(targetOrigin: string) {
   const requests: CapturedWireRequest[] = []
+  const responses: Response[] = []
 
   const server = createServer((req: IncomingMessage, res: ServerResponse) => {
     void (async () => {
@@ -54,11 +55,13 @@ async function startWireTap(targetOrigin: string) {
         forwardHeaders[key] = Array.isArray(value) ? value.join(', ') : value
       }
 
-      const upstream = await fetch(`${targetOrigin}${req.url ?? '/'}`, {
-        method: req.method,
-        headers: forwardHeaders,
-        body: rawBody.byteLength > 0 ? rawBody : undefined
-      })
+      const upstream =
+        responses.shift() ??
+        (await fetch(`${targetOrigin}${req.url ?? '/'}`, {
+          method: req.method,
+          headers: forwardHeaders,
+          body: rawBody.byteLength > 0 ? rawBody : undefined
+        }))
 
       let parsedBody: Record<string, unknown> = {}
       try {
@@ -107,6 +110,7 @@ async function startWireTap(targetOrigin: string) {
   return {
     origin: `http://127.0.0.1:${addr.port}`,
     requests,
+    responses,
     close: () =>
       new Promise<void>((resolve, reject) => {
         server.closeAllConnections()
@@ -463,6 +467,38 @@ describe('multimedia pipeline end-to-end (@copilotkit/aimock)', () => {
       text: expect.stringContaining('[media omitted from this request to fit budget; "hist-1.png"')
     })
     expect(retry413Wire.imageUrls.map((u) => u.messageIndex)).toEqual([2, 4])
+  })
+
+  it('surfaces a live HTTP 400 URL scheme error without resending a text-only request', async () => {
+    const message = 'The URL has an unsupported scheme.'
+    const error = {
+      message,
+      type: 'invalid_request_error',
+      param: 'messages[0].content[1].image_url',
+      code: 'unsupported_mime_type'
+    }
+    tap.responses.push(Response.json({ error }, { status: 400 }))
+    mock.on({ model: 'aimock-vision' }, { content: 'Unexpected recovery' })
+    const png = await createNoisyPngBase64(24, 24, 10)
+    const result = generateText({
+      model: createRecoveryModel(),
+      maxRetries: 0,
+      messages: [
+        {
+          role: 'user',
+          content: [
+            { type: 'text', text: 'Describe' },
+            { type: 'file', data: Buffer.from(png, 'base64'), mediaType: 'image/png' }
+          ]
+        }
+      ]
+    })
+
+    await expect(result).rejects.toThrow(message)
+    expect(tap.requests.map((r) => [r.path, r.status])).toEqual([['/v1/chat/completions', 400]])
+    expect(extractOpenAiWireParts(tap.requests[0].body).imageUrls).toEqual([
+      { messageIndex: 0, url: `data:image/png;base64,${png}` }
+    ])
   })
 
   it.each([

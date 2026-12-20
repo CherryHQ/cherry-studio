@@ -469,6 +469,16 @@ describe('structured image format rejections', () => {
     ],
     ['qualified format', { data: { param, message: 'Invalid file format' } }],
     ['MIME for image_url', { data: { param, message: 'Unsupported MIME type for image_url' } }],
+    ['file MIME rejection', { data: { param, code: 'unsupported_mime_type', message } }],
+    [
+      'URL MIME rejection',
+      { data: { param, code: 'unsupported_mime_type', message: 'The URL has an unsupported MIME type.' } }
+    ],
+    ['URL MIME message', { data: { param, message: 'The URL has an unsupported MIME type.' } }],
+    [
+      'independent image error',
+      { message: 'Invalid image URL', data: { errors: [{ message: 'Invalid image URL' }, { code, message }] } }
+    ],
     ['text control', { message: 'Invalid image' }]
   ] as const)('recovers from %s and preserves history and the PDF', async (_, fields) => {
     const { prompts, result } = request(fields, { history: true })
@@ -536,6 +546,44 @@ describe('structured image format rejections', () => {
     expect(generate).toHaveBeenCalledTimes(1)
     expect(generate.mock.calls[0][0].prompt[0].content).toContainEqual(inline)
   }
+
+  const scheme = 'The URL has an unsupported scheme.'
+  const mime = { param, code: 'unsupported_mime_type' }
+
+  it.each([param, 'image_url', `${param}.url`])(
+    'propagates a scheme error for %s without resending the only PNG',
+    async (path) => {
+      const error = { ...mime, param: path, message: scheme, type: 'invalid_request_error' }
+      await expectNoRepair({ error }, scheme, [{ role: 'user', content: [{ type: 'text', text: 'Describe' }, inline] }])
+    }
+  )
+
+  it.each([
+    ['unsupported_media_type', 'The URL scheme is not supported.'],
+    ['invalid_mime_type', 'Invalid image URL'],
+    ['unsupported_mime_type', 'Unsupported image URL scheme'],
+    ['unsupported_mime_type', 'Failed to download image from URL'],
+    ['invalid_image', scheme],
+    ['invalid_mime_type', 'The URL has an unrecognized protocol.'],
+    ['unsupported_media_type', 'Malformed host']
+  ])('keeps the PNG for %s with "%s"', async (code, message) => {
+    await expectNoRepair({ error: { param, code, message } }, message, [{ role: 'user', content: [inline] }])
+  })
+
+  it.each([
+    ['parent', { error: { message: scheme, detail: mime } }],
+    ['details array', { reason: scheme, details: [mime] }],
+    ['detail text', { ...mime, detail: scheme }],
+    ['error text', { ...mime, error: scheme }],
+    ['conflicting codes', { code: 'invalid_url_scheme', type: 'invalid_image' }],
+    ['unsupported scheme code', { type: 'unsupported_url_scheme', code: 'invalid_image' }]
+  ] as const)('respects the URL error in %s', async (_, body) => {
+    await expectNoRepair(body, 'Bad Request', [{ role: 'user', content: [inline] }])
+  })
+
+  it('checks the SDK message when the MIME record has no text', async () => {
+    await expectNoRepair(mime, scheme, [{ role: 'user', content: [inline] }])
+  })
 
   it.each([
     ['invalid_value', "Invalid value: 'bad-url'. The URL has an invalid format."],

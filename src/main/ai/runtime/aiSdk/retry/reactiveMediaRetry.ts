@@ -24,7 +24,7 @@ const IMAGE_BUDGET_REJECTION_RE =
   /(?:too many images|at most \d+ image|maximum (?:of )?\d+ images|max(?:imum)? image count|exceeds? .* images|image (?:size|file) (?:is )?too large|image exceeds .* (?:mb|mib|kb|bytes))/i
 
 const BAD_IMAGE_REJECTION_RE =
-  /(?:could not process image|invalid image|corrupt(?:ed)? image|unsupported image|unable to decode image|image dimensions? .* (?:invalid|exceed|too large)|aspect ratio)/i
+  /(?:could not process image|invalid image(?!\s+url\b)|corrupt(?:ed)? image|unsupported image(?!\s+url\b)|unable to decode image|image dimensions? .* (?:invalid|exceed|too large)|aspect ratio)/i
 
 const BAD_IMAGE_ERROR_CODES = new Set([
   'invalid_image_format',
@@ -50,9 +50,26 @@ const GENERIC_MEDIA_FORMAT_ERROR_CODES = new Set([
 const IMAGE_PARAM_RE = /(?:^|[.[/])(?:image_url|input_image|image_data|image)(?:[\]./]|$)/i
 const GENERIC_MEDIA_FORMAT_RE =
   /\b(?:(?:unsupported|invalid|unrecognized)\s+(?:mime|media|file|image)\s+(?:type|format)|mime\s+type\s+(?:is\s+)?(?:not\s+supported|unsupported|invalid))\b/i
-const NON_FORMAT_IMAGE_URL_CODES = new Set(['invalid_image_url', 'invalid_url', 'url_invalid', 'image_url_invalid'])
-const URL_SYNTAX_ERROR_RE =
-  /\b(?:invalid|malformed|unsupported|unrecognized)\s+(?:image\s+)?url(?:\s+(?:syntax|format|scheme|host))?\b|\burl\s+(?:has\s+an?\s+|is\s+in\s+an?\s+|is\s+)?(?:invalid|malformed|unsupported)(?:\s+(?:syntax|format))?\b/i
+const NON_FORMAT_IMAGE_URL_CODES = new Set([
+  'invalid_image_url',
+  'invalid_url',
+  'url_invalid',
+  'image_url_invalid',
+  'invalid_url_scheme',
+  'unsupported_url_scheme'
+])
+const NON_FORMAT_URL_ERROR_RE = new RegExp(
+  [
+    /\b(?:invalid|malformed|unsupported|unrecognized)\s+(?:image\s+)?url(?:\s+(?:syntax|format|scheme|protocol|host))?\b/,
+    /\burl\s+(?:has\s+an?\s+|is\s+in\s+an?\s+)(?:invalid|malformed|unsupported|unrecognized)\s+(?:syntax|format|scheme|protocol|host)\b/,
+    /\burl(?:\s+(?:syntax|format|scheme|protocol|host))?\s+is\s+(?:not\s+supported|invalid|malformed|unsupported|unrecognized)\b/,
+    /\b(?:invalid|malformed|unsupported|unrecognized)\s+(?:url\s+)?(?:scheme|protocol|host)\b/,
+    /\b(?:failed|unable|could\s+not|cannot|can't)\s+(?:to\s+)?(?:download|fetch|retrieve|access|reach|resolve)\b[^.\n]{0,60}\burl\b/
+  ]
+    .map((pattern) => pattern.source)
+    .join('|'),
+  'i'
+)
 
 const MAX_STRUCTURED_ERROR_DEPTH = 4
 const ERROR_WRAPPER_KEYS = ['error', 'errors', 'detail', 'details', 'data', 'metadata', 'raw', 'cause']
@@ -66,22 +83,33 @@ function parseJsonWithinLimit(value: string): unknown {
   }
 }
 
+function extractRecordMessage(record: Record<string, unknown>) {
+  return typeof record.message === 'string' ? record.message.trim() || undefined : undefined
+}
+
+function extractPlainErrorTexts(record: Record<string, unknown>) {
+  return [record.message, record.detail, record.reason, record.error].filter(
+    (value): value is string => typeof value === 'string' && !!value.trim() && !parseJsonWithinLimit(value)
+  )
+}
+
 function collectStructuredErrorRecords(error: APICallError) {
-  const records: Record<string, unknown>[] = []
+  const records: { record: Record<string, unknown>; messages: string[] }[] = []
   const seen = new Set<object>()
   let hasArray = false
 
-  function visit(value: unknown, depth: number) {
+  function visit(value: unknown, depth: number, ancestorMessages: string[] = []) {
     if (depth > MAX_STRUCTURED_ERROR_DEPTH) return
     const node = typeof value === 'string' ? parseJsonWithinLimit(value) : value
     if (!node || typeof node !== 'object' || seen.has(node)) return
     seen.add(node)
     if (Array.isArray(node)) {
       hasArray = true
-      for (const item of node.slice(0, 8)) visit(item, depth + 1)
+      for (const item of node.slice(0, 8)) visit(item, depth + 1, ancestorMessages)
     } else if (isPlainObject(node)) {
-      records.push(node)
-      for (const key of ERROR_WRAPPER_KEYS) visit(node[key], depth + 1)
+      const messages = [...ancestorMessages, ...extractPlainErrorTexts(node)]
+      records.push({ record: node, messages })
+      for (const key of ERROR_WRAPPER_KEYS) visit(node[key], depth + 1, messages)
     }
   }
 
@@ -101,25 +129,27 @@ function extractParamPath(record: Record<string, unknown>) {
 
 function isStructuredBadImageRejection(error: APICallError): boolean {
   const { records, hasArray } = collectStructuredErrorRecords(error)
-  const paths = records.map(extractParamPath)
+  const paths = records.map(({ record }) => extractParamPath(record))
   // SDK data and the raw body may describe the same parameter, but the SDK message can belong to another error.
   const canFallbackToErrorMessage =
     !hasArray &&
-    !records.some((record) => typeof record.message === 'string' && record.message.trim()) &&
+    !records.some(({ record }) => extractRecordMessage(record)) &&
     new Set(paths.filter(Boolean)).size === 1
 
-  return records.some((record, index) => {
+  return records.some(({ record, messages }, index) => {
     const codes = [record.code, record.type].flatMap((v) => (typeof v === 'string' ? [v.trim().toLowerCase()] : []))
-    if (codes.some((code) => BAD_IMAGE_ERROR_CODES.has(code))) return true
     if (codes.some((code) => NON_FORMAT_IMAGE_URL_CODES.has(code))) return false
+    // A gateway may put the URL failure on a wrapper and only the MIME code on its child.
+    const urlGuardTexts = messages.length ? messages : [error.message]
+    if (urlGuardTexts.some((text) => NON_FORMAT_URL_ERROR_RE.test(text))) return false
+    if (codes.some((code) => BAD_IMAGE_ERROR_CODES.has(code))) return true
 
     const path = paths[index]
     if (!path || !IMAGE_PARAM_RE.test(path)) return false
     if (codes.some((code) => GENERIC_MEDIA_FORMAT_ERROR_CODES.has(code))) return true
 
-    const message =
-      typeof record.message === 'string' ? record.message : canFallbackToErrorMessage ? error.message : undefined
-    return !!message && !URL_SYNTAX_ERROR_RE.test(message) && GENERIC_MEDIA_FORMAT_RE.test(message)
+    const message = extractRecordMessage(record) ?? (canFallbackToErrorMessage ? error.message : undefined)
+    return !!message && GENERIC_MEDIA_FORMAT_RE.test(message)
   })
 }
 
@@ -134,7 +164,7 @@ function classifyMediaRejection(error: unknown): MediaRejectionKind | undefined 
   const haystack = `${error.message}\n${(error.responseBody ?? '').slice(0, MAX_ERROR_LENGTH)}`
   if (IMAGE_BUDGET_REJECTION_RE.test(haystack)) return 'image-budget'
   if (PAYLOAD_BUDGET_REJECTION_RE.test(haystack)) return 'payload-budget'
-  if (BAD_IMAGE_REJECTION_RE.test(haystack)) return 'bad-image'
+  if (BAD_IMAGE_REJECTION_RE.test(haystack) && !NON_FORMAT_URL_ERROR_RE.test(haystack)) return 'bad-image'
   if (isStructuredBadImageRejection(error)) return 'bad-image'
   return undefined
 }
