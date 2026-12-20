@@ -14,6 +14,7 @@ import { settingsFlatDividerClassName } from '@renderer/components/settingsLayou
 import { SettingDivider, SettingRow } from '@renderer/components/SettingsPrimitives'
 import { useMcpRuntimeStatus } from '@renderer/hooks/useMcpRuntimeStatus'
 import { useMcpServerMutations } from '@renderer/hooks/useMcpServer'
+import { useRequestCalendarAccessOnEnable } from '@renderer/hooks/useRequestCalendarAccessOnEnable'
 import { getMcpTypeLabelKey } from '@renderer/i18n/label'
 import { ipcApi } from '@renderer/ipc'
 import { popup } from '@renderer/services/popup'
@@ -25,7 +26,6 @@ import type { UpdateMcpServerDto } from '@shared/data/api/schemas/mcpServers'
 import type { McpServer } from '@shared/data/types/mcpServer'
 
 import { useMcpServerTrust } from './useMcpServerTrust'
-import { useRequestCalendarAccessOnEnable } from './useRequestCalendarAccessOnEnable'
 
 const logger = loggerService.withContext('McpServerCard')
 

@@ -2,7 +2,7 @@ import { MockUseDataApiUtils } from '@test-mocks/renderer/useDataApi'
 import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { useState } from 'react'
-import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type * as CherryStudioUi from '@cherrystudio/ui'
 import { toast } from '@renderer/services/toast'
@@ -73,6 +73,7 @@ beforeAll(() => {
 })
 
 const FETCH = '@cherry/fetch'
+const CALENDAR = '@cherry/apple-calendar'
 const ENABLE_ALL = 'library.config.agent.section.tools.skills_enable_all'
 
 function Harness() {
@@ -101,6 +102,10 @@ describe('McpCapabilityList', () => {
     installPreset.mockReset()
     MockUseDataApiUtils.mockMutationWithTrigger('POST', '/mcp-servers/install-preset', installPreset)
     toastError.mockReset()
+  })
+
+  afterEach(() => {
+    vi.restoreAllMocks()
   })
 
   it('offers featured servers that need no configuration, never ones that do', () => {
@@ -143,6 +148,51 @@ describe('McpCapabilityList', () => {
     await waitFor(() => expect(toastError).toHaveBeenCalledWith(expect.stringContaining('npm offline')))
     expect(screen.getByRole('switch', { name: FETCH })).not.toBeChecked()
     expect(screen.getByTestId('selected').textContent).toBe('')
+  })
+
+  it('asks for calendar access before installing Apple Calendar from its switch', async () => {
+    const user = userEvent.setup()
+    let answer: () => void = () => {}
+    const request = vi.spyOn(window.api.ipcApi, 'request').mockImplementation(async (route) => {
+      if (route === 'system.mac.calendar_access_status') return { ok: true, data: 'not-determined' }
+      if (route === 'system.mac.request_calendar_access')
+        return new Promise((resolve) => (answer = () => resolve({ ok: true, data: 'denied' })))
+      return { ok: true, data: [] }
+    })
+    installPreset.mockResolvedValue({ id: 'mcp-calendar-new', name: CALENDAR })
+    render(<Harness />)
+
+    await user.click(screen.getByRole('switch', { name: CALENDAR }))
+    await waitFor(() => expect(request).toHaveBeenCalledWith('system.mac.request_calendar_access', undefined))
+    expect(installPreset).not.toHaveBeenCalled()
+
+    // The server is installed and bound whatever the answer, as its settings switch enables it.
+    answer()
+    await waitFor(() => expect(screen.getByTestId('selected')).toHaveTextContent('mcp-calendar-new'))
+    expect(installPreset).toHaveBeenCalledExactlyOnceWith({ body: { name: CALENDAR, activate: true } })
+  })
+
+  it('shows Apple Calendar as busy while macOS asks for access, and asks only once', async () => {
+    const user = userEvent.setup()
+    let answer: () => void = () => {}
+    const request = vi.spyOn(window.api.ipcApi, 'request').mockImplementation(async (route) => {
+      if (route === 'system.mac.calendar_access_status') return { ok: true, data: 'not-determined' }
+      if (route === 'system.mac.request_calendar_access')
+        return new Promise((resolve) => (answer = () => resolve({ ok: true, data: 'full-access' })))
+      return { ok: true, data: [] }
+    })
+    installPreset.mockResolvedValue({ id: 'mcp-calendar-new', name: CALENDAR })
+    render(<Harness />)
+
+    await user.click(screen.getByRole('switch', { name: CALENDAR }))
+    await waitFor(() => expect(request).toHaveBeenCalledWith('system.mac.request_calendar_access', undefined))
+    expect(screen.getByRole('switch', { name: CALENDAR })).toHaveAttribute('aria-busy', 'true')
+    await user.click(screen.getByRole('switch', { name: CALENDAR }))
+
+    answer()
+    await waitFor(() => expect(screen.getByTestId('selected')).toHaveTextContent('mcp-calendar-new'))
+    expect(request.mock.calls.filter(([route]) => route === 'system.mac.request_calendar_access')).toHaveLength(1)
+    expect(installPreset).toHaveBeenCalledTimes(1)
   })
 
   it('enables installed servers with Enable all without installing featured ones', async () => {

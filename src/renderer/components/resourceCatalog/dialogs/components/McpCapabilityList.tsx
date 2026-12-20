@@ -8,6 +8,7 @@ import QuickCreateMcpServerDialog from '@renderer/components/mcp/QuickCreateMcpS
 import { useBuiltinMcpCatalog } from '@renderer/hooks/useBuiltinMcpCatalog'
 import { useMcpRuntimeStatusMap } from '@renderer/hooks/useMcpRuntimeStatus'
 import { useMcpServers } from '@renderer/hooks/useMcpServer'
+import { useRequestCalendarAccessOnEnable } from '@renderer/hooks/useRequestCalendarAccessOnEnable'
 import { getBuiltInMcpServerDescriptionLabelKey } from '@renderer/i18n/label'
 import { toast } from '@renderer/services/toast'
 import { formatErrorMessageWithPrefix } from '@renderer/utils/error'
@@ -47,8 +48,11 @@ export function McpCapabilityList({
   const { t } = useTranslation()
   const catalog = useBuiltinMcpCatalog()
   const { addMcpServer, importMcpServers } = useMcpServers()
+  const requestCalendarAccessOnEnable = useRequestCalendarAccessOnEnable()
   const [manualOpen, setManualOpen] = useState(false)
   const [importOpen, setImportOpen] = useState(false)
+  // Featured installs still waiting on the user's answer to an access prompt, before the catalog tracks them.
+  const [requesting, setRequesting] = useState<ReadonlySet<string>>(() => new Set())
   // Installs finish after later toggles; bind against the latest selection, not the one at click time.
   const selectedIdsRef = useRef(selectedIds)
   selectedIdsRef.current = selectedIds
@@ -63,8 +67,11 @@ export function McpCapabilityList({
   const bind = (ids: string[]) => onSelectedIdsChange(Array.from(new Set([...selectedIdsRef.current, ...ids])))
 
   const install = async (preset: McpServerPreset) => {
+    setRequesting((names) => new Set(names).add(preset.name))
     try {
-      const install = catalog.installFeatured(preset)
+      // The user switched it on, so Apple Calendar asks for access first; auto create installs it silently,
+      // and the tools then tell the user where to grant access.
+      const install = requestCalendarAccessOnEnable(preset).then(() => catalog.installFeatured(preset))
       if (onFeaturedInstall) {
         await onFeaturedInstall(install)
       } else {
@@ -72,6 +79,12 @@ export function McpCapabilityList({
       }
     } catch (error) {
       toast.error(formatErrorMessageWithPrefix(error, t('settings.mcp.addError')))
+    } finally {
+      setRequesting((names) => {
+        const next = new Set(names)
+        next.delete(preset.name)
+        return next
+      })
     }
   }
 
@@ -94,7 +107,7 @@ export function McpCapabilityList({
       description: t(getBuiltInMcpServerDescriptionLabelKey(preset.name)),
       icon: serverIcon,
       badge: t('library.config.tools.featured_badge'),
-      pending: catalog.adding.has(preset.name),
+      pending: catalog.adding.has(preset.name) || requesting.has(preset.name),
       onToggle: (enabled: boolean) => {
         if (enabled) void install(preset)
       }

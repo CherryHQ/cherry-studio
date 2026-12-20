@@ -222,5 +222,6 @@ export const FEATURED_MCP_PRESETS = PRESET_MCP_SERVERS.filter(
   ({ name }) =>
     name === BuiltinMcpServerNames.sequentialThinking ||
     name === BuiltinMcpServerNames.fetch ||
-    name === BuiltinMcpServerNames.python
+    name === BuiltinMcpServerNames.python ||
+    name === BuiltinMcpServerNames.appleCalendar
 )
