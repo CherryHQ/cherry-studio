@@ -78,19 +78,22 @@ describe('McpResourcePreview retries', () => {
     rateLimited = false
     pendingStarted = false
     pendingRead = read.promise
-    await user.click(refresh())
+    await user.keyboard('{Enter}')
     await waitFor(() => expect(pendingStarted).toBe(true))
     return read
   }
 
   function expectRefreshing() {
-    expect(refresh()).toBeDisabled()
+    expect(refresh()).toHaveFocus()
+    expect(refresh()).toBeEnabled()
+    expect(refresh()).toHaveAttribute('aria-disabled', 'true')
     expect(refresh()).toHaveAttribute('aria-busy', 'true')
   }
 
   function expectReady() {
     expect(refresh()).toBeEnabled()
     expect(refresh()).not.toHaveAttribute('aria-busy')
+    expect(refresh()).not.toHaveAttribute('aria-disabled')
   }
 
   it('keeps the stale body and warning during retries until a fresh read succeeds', async () => {
@@ -98,24 +101,37 @@ describe('McpResourcePreview retries', () => {
     render(<McpResourcePreview serverId="server" uri="docs://version" />)
     await screen.findByText(body)
 
+    const warning = i18n.t('settings.mcp.resources.refreshFailed')
+    const region = screen.getByRole('status')
+    expect(region).toBeEmptyDOMElement()
+
     function expectStalePreview() {
       expect(screen.getByText(body)).toBeVisible()
-      expect(screen.getByRole('status')).toHaveTextContent(i18n.t('settings.mcp.resources.refreshFailed'))
+      expect(screen.getByRole('status')).toBe(region)
+      expect(region).toHaveTextContent(warning)
       expect(screen.queryByRole('alert')).not.toBeInTheDocument()
     }
 
     rateLimited = true
     await user.click(refresh())
-    await screen.findByRole('status')
+    await screen.findByText(warning)
     expectStalePreview()
     expectReady()
 
+    refresh().focus()
     const retry = await startRetry(user)
     expectStalePreview()
     expectRefreshing()
+    const readCount = () =>
+      ipc.request.mock.calls.filter(([channel]) => channel === 'mcp.server.read_resource_preview').length
+    const pendingCount = readCount()
+    await user.keyboard('{Enter}')
+    expect(readCount()).toBe(pendingCount)
+
     await act(async () => retry.reject(new Error('Rate limited')))
     expectStalePreview()
     expectReady()
+    expect(refresh()).toHaveFocus()
 
     const recovery = await startRetry(user)
     expectStalePreview()
@@ -123,8 +139,11 @@ describe('McpResourcePreview retries', () => {
     await act(async () => recovery.resolve(preview('Resource body v8.1.0')))
     expect(screen.getByText('Resource body v8.1.0')).toBeVisible()
     expect(screen.queryByText(body)).not.toBeInTheDocument()
-    expect(screen.queryByRole('status')).not.toBeInTheDocument()
+    expect(screen.getByRole('status')).toBe(region)
+    expect(region).toBeEmptyDOMElement()
+    expect(screen.queryByText(warning)).not.toBeInTheDocument()
     expectReady()
+    expect(refresh()).toHaveFocus()
   })
 
   it('replaces the initial error with a loading indicator while retrying without a preview', async () => {
@@ -134,6 +153,7 @@ describe('McpResourcePreview retries', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent(i18n.t('common.error'))
     expectReady()
 
+    refresh().focus()
     const retry = await startRetry(user)
     expect(screen.getByText(i18n.t('common.loading'))).toBeVisible()
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()
@@ -141,12 +161,14 @@ describe('McpResourcePreview retries', () => {
     await act(async () => retry.reject(new Error('Rate limited')))
     expect(screen.getByRole('alert')).toHaveTextContent(i18n.t('common.error'))
     expectReady()
+    expect(refresh()).toHaveFocus()
 
     const recovery = await startRetry(user)
     await act(async () => recovery.resolve(preview(body)))
     expect(screen.getByText(body)).toBeVisible()
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()
     expectReady()
+    expect(refresh()).toHaveFocus()
   })
 })
 
@@ -201,7 +223,8 @@ describe('McpResourcePreview restart recovery', () => {
     body = '5.0.1'
     await user.click(screen.getByRole('button', { name: 'Refresh' }))
     expect(await screen.findByText(body)).toBeVisible()
-    expect(screen.queryByRole('status')).not.toBeInTheDocument()
+    expect(screen.getByRole('status')).toBeEmptyDOMElement()
+    expect(screen.queryByText(i18n.t('settings.mcp.resources.refreshFailed'))).not.toBeInTheDocument()
 
     body = '5.0.2'
     act(() => notify('updated'))
@@ -214,7 +237,55 @@ describe('McpResourcePreview restart recovery', () => {
     act(() => notify('subscribed'))
     expect(await screen.findByText(body)).toBeVisible()
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()
-    expect(screen.queryByRole('status')).not.toBeInTheDocument()
+    expect(screen.getByRole('status')).toBeEmptyDOMElement()
+    expect(screen.queryByText(i18n.t('settings.mcp.resources.refreshFailed'))).not.toBeInTheDocument()
+  })
+
+  it('updates the existing live region on refresh failure and keeps keyboard focus on Refresh', async () => {
+    const user = userEvent.setup()
+    const warning = i18n.t('settings.mcp.resources.refreshFailed')
+    render(<McpResourcePreview serverId="server" uri="docs://version" />)
+    await screen.findByText(body)
+    const region = screen.getByRole('status')
+    expect(region).toHaveAttribute('aria-live', 'polite')
+    expect(region).toHaveAttribute('aria-atomic', 'true')
+    expect(region).toBeEmptyDOMElement()
+
+    const refresh = screen.getByRole('button', { name: 'Refresh' })
+    refresh.focus()
+    rateLimited = true
+    await user.keyboard('{Enter}')
+
+    const message = await screen.findByText(warning)
+    expect(message).toBeVisible()
+    expect(screen.getByRole('status')).toBe(region)
+    expect(region).toContainElement(message)
+    expect(screen.getByText(body)).toBeVisible()
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    expect(refresh).toHaveFocus()
+
+    rateLimited = false
+    body = 'Resource body v8.0.1'
+    await user.keyboard('{Enter}')
+    expect(await screen.findByText(body)).toBeVisible()
+    expect(screen.queryByText(warning)).not.toBeInTheDocument()
+    expect(screen.getByRole('status')).toBe(region)
+    expect(region).toBeEmptyDOMElement()
+
+    body = 'Resource body v8.0.2'
+    act(() => notify('updated'))
+    expect(await screen.findByText(body)).toBeVisible()
+  })
+
+  it('keeps the truncation notice separate from refresh failures', async () => {
+    pendingRead = Promise.resolve({ ...preview(body), totalChars: body.length + 1 })
+    render(<McpResourcePreview serverId="server" uri="docs://version" />)
+    const notice = await screen.findByText(i18n.t('settings.mcp.instructions.truncated'))
+    expect(notice).toBeVisible()
+    const statuses = screen.getAllByRole('status')
+    expect(statuses).toHaveLength(2)
+    expect(statuses[0]).toBeEmptyDOMElement()
+    expect(statuses[1]).toContainElement(notice)
   })
 
   it('shows an error when the first read fails', async () => {

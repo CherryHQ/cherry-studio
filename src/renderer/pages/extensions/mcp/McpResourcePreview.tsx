@@ -1,3 +1,4 @@
+import { Loader } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
@@ -18,8 +19,9 @@ export default function McpResourcePreview({ serverId, uri }: PreviewProps) {
 function ResourcePreview({ serverId, uri }: PreviewProps) {
   const { t } = useTranslation()
   const [preview, setPreview] = useState<OutputFor<'mcp.server.read_resource_preview'>>()
-  const [failed, setFailed] = useState(false)
+  const [readFailed, setReadFailed] = useState(false)
   const [loading, setLoading] = useState(true)
+  const failed = readFailed && (Boolean(preview) || !loading)
   const [revision, setRevision] = useState(0)
   const [subscription, setSubscription] =
     useState<Exclude<EventPayload<'mcp.resource.changed'>['state'], 'updated'>>('reconnecting')
@@ -80,12 +82,12 @@ function ResourcePreview({ serverId, uri }: PreviewProps) {
         (result) => {
           if (!active) return
           setPreview(result)
-          setFailed(false)
+          setReadFailed(false)
           setLoading(false)
         },
         (error) => {
           if (!active) return
-          setFailed(true)
+          setReadFailed(true)
           setLoading(false)
           logger.warn('MCP resource preview failed', { serverId, error })
         }
@@ -109,29 +111,51 @@ function ResourcePreview({ serverId, uri }: PreviewProps) {
             }[subscription]
           }
         </span>
-        <Button size="sm" variant="ghost" loading={loading} onClick={() => setRevision((value) => value + 1)}>
+        <Button
+          size="sm"
+          variant="ghost"
+          className={loading ? 'cursor-progress opacity-40' : undefined}
+          aria-busy={loading || undefined}
+          aria-disabled={loading || undefined}
+          onClick={() => {
+            if (loading) return
+            setRevision((value) => value + 1)
+          }}>
+          {loading ? <Loader className="animate-spin" size={14} aria-hidden="true" /> : null}
           {t('common.refresh')}
         </Button>
       </div>
-      {failed && !loading && !preview ? (
-        <Alert type="error" message={t('common.error')} />
-      ) : !preview ? (
-        <Spinner text={t('common.loading')} />
-      ) : (
-        <>
-          {failed ? <Alert type="warning" message={t('settings.mcp.resources.refreshFailed')} /> : null}
-          {preview.isBinary ? (
-            <p>{t('settings.mcp.resources.blobInvisible')}</p>
-          ) : (
-            <pre className="max-h-96 overflow-auto whitespace-pre-wrap break-words rounded-md border border-border bg-card p-3 text-sm">
-              {preview.text}
-            </pre>
-          )}
-          {preview.totalChars > preview.text.length ? (
-            <Alert type="warning" message={t('settings.mcp.instructions.truncated')} />
+      <div className="flex flex-col">
+        {/* Mount the live region before the warning appears so assistive technology announces the change. */}
+        <div role="status" aria-live="polite" aria-atomic="true">
+          {failed && preview ? (
+            <Alert
+              type="warning"
+              role="presentation"
+              className="mb-2"
+              message={t('settings.mcp.resources.refreshFailed')}
+            />
           ) : null}
-        </>
-      )}
+        </div>
+        {failed && !preview ? (
+          <Alert type="error" message={t('common.error')} />
+        ) : !preview ? (
+          <Spinner text={t('common.loading')} />
+        ) : (
+          <>
+            {preview.isBinary ? (
+              <p>{t('settings.mcp.resources.blobInvisible')}</p>
+            ) : (
+              <pre className="max-h-96 overflow-auto whitespace-pre-wrap break-words rounded-md border border-border bg-card p-3 text-sm">
+                {preview.text}
+              </pre>
+            )}
+            {preview.totalChars > preview.text.length ? (
+              <Alert type="warning" className="mt-2" message={t('settings.mcp.instructions.truncated')} />
+            ) : null}
+          </>
+        )}
+      </div>
     </section>
   )
 }
