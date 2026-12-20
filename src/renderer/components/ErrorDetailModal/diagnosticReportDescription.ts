@@ -1,3 +1,4 @@
+import { resolveErrorTarget } from '@renderer/components/chat/messages/utils/messageErrorTarget'
 import type { SerializedError } from '@renderer/types/error'
 import type { DiagnosisContext } from '@renderer/utils/errorDiagnosis'
 import { getSafeProviderErrorMessage } from '@shared/ai/providerError'
@@ -101,9 +102,10 @@ export function diagnosticReportFields({
   location,
   localizedErrorMessage
 }: DiagnosticReportFieldsInput): DiagnosticReportField[] {
+  const { providerId, modelId } = resolveErrorTarget(error, diagnosisContext)
   return [
     diagnosticReportField('location', location),
-    diagnosticReportField('model', combineModelParts(diagnosisContext?.providerId, diagnosisContext?.modelId)),
+    diagnosticReportField('model', combineModelParts(providerId, modelId)),
     diagnosticReportField('errorMessage', combineErrorParts(localizedErrorMessage, error?.name, error?.message))
   ].filter((field): field is DiagnosticReportField => field !== undefined)
 }

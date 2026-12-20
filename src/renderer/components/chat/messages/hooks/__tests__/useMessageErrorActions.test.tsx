@@ -83,4 +83,31 @@ describe('useMessageErrorActions', () => {
       })
     )
   })
+
+  it('passes the final failure to the adapter and opens details for the same model', async () => {
+    const message = {
+      id: 'm',
+      role: 'assistant',
+      topicId: 't',
+      createdAt: '',
+      status: 'error',
+      modelId: 'primary::original'
+    } satisfies MessageListItem
+    const error = {
+      name: 'AI_APICallError',
+      message: 'Tool rejected',
+      stack: null,
+      statusCode: 400,
+      providerId: 'backup',
+      modelId: 'last'
+    }
+    const subject = { kind: 'chat', providerId: 'backup', modelId: 'last' } as const
+    const getDoctorSubject = vi.fn(() => subject)
+    const { result } = renderHook(() => useMessageErrorActions({ getDoctorSubject }))
+    await result.current.openErrorDetail?.({ message, partId: 'part', error })
+    expect(getDoctorSubject).toHaveBeenCalledWith(message, error)
+    expect(mocks.showErrorDetailPopup).toHaveBeenCalledWith(
+      expect.objectContaining({ subject, diagnosisContext: { providerId: 'backup', modelId: 'last' } })
+    )
+  })
 })

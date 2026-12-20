@@ -170,6 +170,19 @@ required service tier.`,
       )
     })
 
+    it.each(['last', undefined])('diagnoses the failed provider without mixing models (%s)', async (modelId) => {
+      respondWith(JSON.stringify({ summary: 'Error', category: 'unknown', explanation: 'Failed', steps: [] }))
+      await diagnoseError(makeError({ statusCode: 404, providerId: 'backup', ...(modelId && { modelId }) }), 'en', {
+        providerId: 'primary',
+        modelId: 'original'
+      })
+      const { prompt, system } = requestInput()
+      const info = JSON.parse(prompt as string)
+      expect(info.provider).toBe('backup')
+      expect(info.modelId).toBe(modelId)
+      expect(system).not.toContain('original')
+    })
+
     it('includes context in error info', async () => {
       const mockResult = {
         summary: 'Error',

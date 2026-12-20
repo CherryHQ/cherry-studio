@@ -4,6 +4,7 @@ import { loggerService } from '@logger'
 import i18n from '@renderer/i18n/resolver'
 import { ipcApi } from '@renderer/ipc'
 import type { SerializedError } from '@renderer/types/error'
+import { getProviderAuthenticationFailure } from '@renderer/utils/errorClassifier'
 import { readDefaultModel } from '@renderer/utils/model'
 import type { DiagnosisResult } from '@shared/data/types/uiParts'
 import {
@@ -275,11 +276,17 @@ export async function diagnoseError(
 
   if (context?.errorSource) errorInfo.source = context.errorSource
 
-  const provider = context?.providerId ?? errorBag.provider ?? errorBag.providerId
+  const auth = getProviderAuthenticationFailure(error)?.providerId.trim()
+  const explicit = typeof error.providerId === 'string' ? error.providerId.trim() : undefined
+  const attributed = auth || explicit || undefined
+  const provider = attributed ?? context?.providerId ?? errorBag.provider
   if (typeof provider === 'string' && provider) errorInfo.provider = provider
 
-  const modelId = context?.modelId ?? errorBag.modelId
-  if (typeof modelId === 'string' && modelId) errorInfo.modelId = modelId
+  const rawModel = typeof error.modelId === 'string' && (!auth || auth === explicit) ? error.modelId.trim() : undefined
+  const prefix = typeof provider === 'string' ? `${provider}::` : undefined
+  const model = prefix && rawModel?.startsWith(prefix) ? rawModel.slice(prefix.length) : rawModel
+  const modelId = model || (!attributed || attributed === context?.providerId ? context?.modelId : undefined)
+  if (modelId) errorInfo.modelId = modelId
 
   const cause = errorBag.cause
   if (cause && typeof cause === 'string') {
@@ -318,7 +325,7 @@ export async function diagnoseError(
   }
 
   // Build context hint based on error source
-  const contextHint = buildContextHint(errorInfo, context)
+  const contextHint = buildContextHint(errorInfo, { ...context, modelId })
 
   const prompt = `You are an error diagnosis assistant for Cherry Studio, an AI chat desktop app.
 Analyze the error and return a JSON diagnosis in ${language}.

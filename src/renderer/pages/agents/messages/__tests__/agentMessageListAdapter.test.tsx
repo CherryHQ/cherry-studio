@@ -933,8 +933,19 @@ describe('useAgentMessageListProviderValue', () => {
 
     const options = useMessageErrorActionsMock.mock.calls.at(-1)?.[0] as {
       diagnosticReport: { location: string }
-      getDoctorSubject: (message?: { model?: { id: string; provider: string; name: string } }) => unknown
+      getDoctorSubject: (
+        message?: { model?: { id: string; provider: string; name: string } },
+        error?: { providerId: string; modelId?: string }
+      ) => unknown
     }
+    const original = { model: { id: 'original', provider: 'primary', name: 'Original' } }
+    expect(options.getDoctorSubject(original, { providerId: 'backup', modelId: 'last' })).toEqual({
+      kind: 'agent',
+      agentId: topic.assistantId,
+      providerId: 'backup',
+      modelId: 'last'
+    })
+    expect(options.getDoctorSubject(original, { providerId: 'backup' })).toBeUndefined()
     expect(options.getDoctorSubject()).toEqual({ kind: 'agent', agentId: topic.assistantId })
     expect(
       options.getDoctorSubject({

@@ -411,8 +411,22 @@ describe('useHomeMessageListProviderValue topic image actions', () => {
   it('diagnoses the message model without falling back to the current selection', () => {
     render(<MessageListAdapterHarness topic={createTopic('topic-a')} />)
     const options = useMessageErrorActionsMock.mock.calls.at(-1)?.[0] as {
-      getDoctorSubject: (message: MessageListItem) => unknown
+      getDoctorSubject: (message: MessageListItem, error?: { providerId: string; modelId?: string }) => unknown
     }
+    const original = {
+      id: 'm',
+      role: 'assistant',
+      topicId: 'topic-a',
+      createdAt: '',
+      status: 'error',
+      modelId: 'primary::original'
+    } as const
+    expect(options.getDoctorSubject(original, { providerId: 'backup', modelId: 'last' })).toEqual({
+      kind: 'chat',
+      providerId: 'backup',
+      modelId: 'last'
+    })
+    expect(options.getDoctorSubject(original, { providerId: 'backup' })).toBeUndefined()
     expect(
       options.getDoctorSubject({
         id: 'm1',
