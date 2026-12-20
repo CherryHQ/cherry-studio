@@ -126,3 +126,14 @@ it('retains immutable releases, monotonic floors and revocations beyond checkpoi
     await expect(verifyOfficialRelease({ ...(await candidate()), catalog: restricted })).rejects.toThrow('unavailable')
   }
 })
+
+it('rejects numeric preview identifiers that can compare equal across different security floors', async () => {
+  const version = '1.0.0-rc.9007199254740992'
+  const preview = { ...release, channel: 'preview' as const, version, assetUrl: assetUrl({ pluginId, version }) }
+  await expect(verifyCatalog(await signed({ releases: [preview] }), keys)).rejects.toThrow('release target')
+  await expect(
+    verifyCatalog(await signed({ minimumSafeVersions: { [pluginId]: '1.0.0-rc.9007199254740993' } }), keys)
+  ).rejects.toThrow('security floor')
+  const safe = { [pluginId]: '1.0.0-rc.9007199254740991' }
+  expect((await verifyCatalog(await signed({ minimumSafeVersions: safe }), keys)).minimumSafeVersions).toEqual(safe)
+})

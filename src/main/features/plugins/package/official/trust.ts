@@ -8,7 +8,7 @@ import * as z from 'zod'
 
 import { inspectOfficialArchive, maxArchiveBytes } from './archive'
 import { type Catalog, catalogSchema, type Release } from './contracts'
-import { type PluginTarget, readOfficialJson } from './manifest'
+import { isReleaseVersion, type PluginTarget, readOfficialJson } from './manifest'
 
 export const maxCatalogBytes = 2 * 1024 * 1024
 export const maxSignatureBytes = 1024
@@ -77,7 +77,7 @@ function checkCatalog(value: unknown) {
       seen.has(tag) ||
       release.assetUrl !== assetUrl(release) ||
       release.length > maxArchiveBytes ||
-      semver.valid(version) !== version ||
+      !isReleaseVersion(version) ||
       !(pluginId in value.minimumSafeVersions) ||
       !semver.validRange(engines.cherry) ||
       !semver.validRange(engines.sdk) ||
@@ -87,7 +87,7 @@ function checkCatalog(value: unknown) {
     seen.add(tag)
   }
   for (const version of Object.values(value.minimumSafeVersions)) {
-    if (semver.valid(version) !== version) throw new Error('Invalid security floor')
+    if (!isReleaseVersion(version)) throw new Error('Invalid security floor')
   }
   return value
 }
