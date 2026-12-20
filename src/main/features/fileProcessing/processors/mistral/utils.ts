@@ -65,10 +65,6 @@ export function buildTextExtractionResult(response: MistralOcrResponse): ImageTo
     .join('\n\n')
     .trim()
 
-  if (!markdown) {
-    throw new Error('Mistral OCR returned empty markdown content')
-  }
-
   return {
     kind: 'text',
     text: markdown

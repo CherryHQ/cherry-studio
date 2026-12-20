@@ -2,12 +2,10 @@ export { type CanonicalFilePath, CanonicalFilePathSchema, canonicalizeFilePath }
 export {
   archiveExts,
   audioExts,
-  browserImageExts,
   codeLangExts,
   customTextExts,
   documentExts,
   imageExts,
-  isBrowserImageExt,
   knowledgeFileProcessingExts,
   knowledgeSupportedFileExts,
   textExts,

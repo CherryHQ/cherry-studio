@@ -1,5 +1,7 @@
 import fs from 'node:fs/promises'
+import { crc32 } from 'node:zlib'
 
+import { fileTypeFromBuffer } from 'file-type'
 import sharp from 'sharp'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -74,15 +76,28 @@ describe('mistral utils', () => {
     const pngBytes = await sharp({ create: { width: 8, height: 8, channels: 3, background: '#ff0000' } })
       .png()
       .toBuffer()
-    vi.spyOn(fs, 'readFile').mockResolvedValue(pngBytes)
+    // Insert a PNG acTL chunk after signature + IHDR so file-type classifies it as image/apng, not image/png.
+    const actlData = Buffer.alloc(8)
+    actlData.writeUInt32BE(2, 0)
+    const length = Buffer.alloc(4)
+    length.writeUInt32BE(actlData.length, 0)
+    const type = Buffer.from('acTL', 'ascii')
+    const crc = Buffer.alloc(4)
+    crc.writeUInt32BE(crc32(Buffer.concat([type, actlData])) >>> 0, 0)
+    const apngBytes = Buffer.concat([pngBytes.subarray(0, 33), length, type, actlData, crc, pngBytes.subarray(33)])
+    await expect(fileTypeFromBuffer(apngBytes)).resolves.toMatchObject({ mime: 'image/apng' })
+    vi.spyOn(fs, 'readFile').mockResolvedValue(apngBytes)
 
     const document = await prepareDocumentPayload({
       file: { path: '/tmp/animation.apng', name: 'animation', ext: 'apng' }
     } as never)
 
     const [, base64] = document.imageUrl.split(',') as [string, string]
+    const outputBytes = Buffer.from(base64, 'base64')
     expect(document.imageUrl.startsWith('data:image/png;base64,')).toBe(true)
-    await expect(sharp(Buffer.from(base64, 'base64')).metadata()).resolves.toMatchObject({ format: 'png' })
+    expect(outputBytes.includes(type)).toBe(false)
+    await expect(fileTypeFromBuffer(outputBytes)).resolves.toMatchObject({ mime: 'image/png' })
+    await expect(sharp(outputBytes).metadata()).resolves.toMatchObject({ format: 'png', width: 8, height: 8 })
   })
 
   it('rejects undecodable image bytes outside the provider MIME map', async () => {
@@ -157,6 +172,18 @@ describe('mistral utils', () => {
     ).toEqual({
       kind: 'text',
       text: 'Body\n\n<table><tr><td>42</td></tr></table>'
+    })
+  })
+
+  it('returns empty text without throwing when text extraction finds no readable text', () => {
+    expect(
+      buildTextExtractionResult({
+        model: 'mistral-ocr-latest',
+        pages: [{ markdown: '  ' }]
+      } as never)
+    ).toEqual({
+      kind: 'text',
+      text: ''
     })
   })
 

@@ -1162,13 +1162,15 @@ async function materializeUserContent(
   const firstPartyFileParts = parts.filter(
     (part): part is FileUIPart => part.type === 'file' && Boolean(readCherryMeta(part)?.fileEntryId)
   )
-  const firstPartyImageParts = firstPartyFileParts.filter(isImageFilePart)
-  const firstPartyPathParts = firstPartyFileParts.filter((part) => !isImageFilePart(part))
+  const shouldRouteFirstPartyImage = (part: FileUIPart): boolean =>
+    isImageFilePart(part) && (!supportsImages || canBeClaudeImage(part))
+  const firstPartyImageParts = firstPartyFileParts.filter(shouldRouteFirstPartyImage)
+  const firstPartyPathParts = firstPartyFileParts.filter((part) => !shouldRouteFirstPartyImage(part))
   const routedParts = parts.filter(
     (part) =>
       part.type === 'text' ||
       isScheduledRunReportPart(part) ||
-      (part.type === 'file' && Boolean(readCherryMeta(part)?.fileEntryId) && isImageFilePart(part))
+      (part.type === 'file' && Boolean(readCherryMeta(part)?.fileEntryId) && shouldRouteFirstPartyImage(part))
   )
   const externalFileParts = parts.filter(
     (part): part is FileUIPart => part.type === 'file' && !readCherryMeta(part)?.fileEntryId
@@ -1353,11 +1355,15 @@ function isImageFilePart(part: FileUIPart): boolean {
 function canBeClaudeImage(part: FileUIPart): boolean {
   const inlineType = part.url?.startsWith('data:') ? parseDataUrl(part.url)?.mediaType : undefined
   const mediaType = (inlineType ?? part.mediaType)?.toLowerCase()
-  if (!mediaType || mediaType === 'application/octet-stream') return true
-  if (mediaType.startsWith('image/')) return toClaudeImageMediaType(mediaType) !== null
-
   const filename = part.filename?.toLowerCase()
   const url = part.url && !part.url.startsWith('data:') ? part.url.toLowerCase().split(/[?#]/, 1)[0] : undefined
+  if (!mediaType || mediaType === 'application/octet-stream') {
+    const hasImageExt = imageExts.some((extension) => filename?.endsWith(extension) || url?.endsWith(extension))
+    if (!hasImageExt) return true
+  } else if (mediaType.startsWith('image/')) {
+    return toClaudeImageMediaType(mediaType) !== null
+  }
+
   return ['.jpg', '.jpeg', '.png', '.gif', '.webp'].some(
     (extension) => filename?.endsWith(extension) || url?.endsWith(extension)
   )

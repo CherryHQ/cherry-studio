@@ -70,6 +70,18 @@ describe('getFileTokenPresentation image previewUrl', () => {
       expect(getFileTokenPresentation(fromFileUrl, `photo${ext}`).previewUrl).toBeUndefined()
     }
   )
+
+  it.each(['.jpe', '.svg'])('preserves local previewUrl for browser-decodable %s attachments', (ext) => {
+    const restored = imageAttachment({
+      path: undefined,
+      previewUrl: `file:///tmp/photo${ext}`,
+      name: `photo${ext}`,
+      origin_name: `photo${ext}`,
+      ext
+    })
+
+    expect(getFileTokenPresentation(restored, `photo${ext}`).previewUrl).toBeDefined()
+  })
 })
 
 describe('getFileTokenPresentation icon', () => {

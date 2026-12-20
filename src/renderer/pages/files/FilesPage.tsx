@@ -25,6 +25,7 @@ import { popup } from '@renderer/services/popup'
 import { showRecycleBinBatchUndo } from '@renderer/services/recycleBinFeedback'
 import { toast } from '@renderer/services/toast'
 import { formatFileSize } from '@renderer/utils/file'
+import { isBrowserPreviewableImageExt } from '@renderer/utils/file'
 import { normalizeFilePreviewPath } from '@renderer/utils/filePreview'
 import { isMac } from '@renderer/utils/platform'
 import { createSidebarShortcutTarget, SIDEBAR_SHORTCUT_PROVIDER_IDS } from '@renderer/utils/sidebar'
@@ -32,7 +33,7 @@ import type { FileEntry, FileEntryId } from '@shared/data/types/file'
 import type { OutputFor } from '@shared/ipc/types'
 import type { AbsoluteFilePath, FileType } from '@shared/types/file'
 import { AbsoluteFilePathSchema } from '@shared/types/file'
-import { createFileEntryHandle, getFileTypeByExt, isBrowserImageExt, toSafeFileUrl } from '@shared/utils/file'
+import { createFileEntryHandle, getFileTypeByExt, toSafeFileUrl } from '@shared/utils/file'
 
 import { FileContextMenu, type FileContextMenuActions } from './FileContextMenu'
 import type { FileItem } from './fileDisplay'
@@ -187,7 +188,7 @@ function toFileItem(
       ...base,
       ...originFields,
       type,
-      previewUrl: imagePath && isBrowserImageExt(entry.ext) ? toSafeFileUrl(imagePath, entry.ext) : undefined
+      previewUrl: imagePath && isBrowserPreviewableImageExt(entry.ext) ? toSafeFileUrl(imagePath, entry.ext) : undefined
     }
   }
 
@@ -424,7 +425,7 @@ function FilesPage({ entryId, onEntryIdChange }: FilesPageProps) {
 
   const handleOpen = useCallback(
     (file: FileItem) => {
-      const canPreviewImage = file.type === 'image' && isBrowserImageExt(file.format)
+      const canPreviewImage = file.type === 'image' && isBrowserPreviewableImageExt(file.format)
       const imageRequestToken = ++imageRequestTokenRef.current
       if (!canPreviewImage && onEntryIdChange) {
         onEntryIdChange(file.id)
