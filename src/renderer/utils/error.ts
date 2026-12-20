@@ -225,7 +225,11 @@ export const serializeError = (error: AiSdkErrorUnion): SerializedError => {
  * @returns 格式化后的错误信息字符串。
  */
 export const formatZodError = (error: z.ZodError, title?: string) => {
-  const readableErrors = error.issues.map((issue) => `${issue.path.join('.')}: ${issue.message}`)
+  // A root-level issue has an empty path; prefixing the separator would make it the first
+  // character the user sees (": Invalid input: expected object, received null").
+  const readableErrors = error.issues.map((issue) =>
+    issue.path.length > 0 ? `${issue.path.join('.')}: ${issue.message}` : issue.message
+  )
   const errorMessage = readableErrors.join('\n')
   return title ? `${title}: \n${errorMessage}` : errorMessage
 }
