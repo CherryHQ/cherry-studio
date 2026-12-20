@@ -21,36 +21,32 @@ const buildAzureParams = (apiVersion?: string): Parameters<typeof buildHostEndpo
   providerAnthropicHost: ''
 })
 
-describe('buildHostEndpointPreviews — Azure apiVersion', () => {
-  it.each([
-    ['2024-02-01', '2024-02-01'],
-    ['  2024-12-01-preview  ', '2024-12-01-preview'],
-    ['preview', 'preview'],
-    ['v1', 'v1'],
-    [undefined, 'v1'],
-    ['', 'v1'],
-    ['   ', 'v1']
-  ])('keeps the chat endpoint for apiVersion %s', (apiVersion, previewVersion) => {
+describe('buildHostEndpointPreviews — Azure suppression', () => {
+  // Production posts Azure models to deployment URLs (`formatAzureBaseURL` +
+  // the Azure SDK), so no generic `<host>/chat/completions?apiVersion=…`
+  // preview is exact. The helper itself suppresses the preview (mirroring the
+  // `ApiHost` render gate) instead of pinning a derived URL no surface shows.
+  it.each(['2024-02-01', 'preview', 'v1', undefined, '', '   '])('shows no preview for apiVersion %s', (apiVersion) => {
     const { hostPreview } = buildHostEndpointPreviews(buildAzureParams(apiVersion))
 
-    expect(hostPreview).toBe(`https://example.openai.azure.com/v1/chat/completions?apiVersion=${previewVersion}`)
+    expect(hostPreview).toBe('')
   })
 
-  it.each([
-    [undefined, 'v1'],
-    ['2024-12-01-preview', '2024-12-01-preview']
-  ])('uses the selected Responses endpoint for apiVersion %s', (apiVersion, previewVersion) => {
+  it('shows no preview for the Responses endpoint either', () => {
     const { hostPreview } = buildHostEndpointPreviews({
-      ...buildAzureParams(apiVersion),
+      ...buildAzureParams('2024-12-01-preview'),
       primaryEndpoint: ENDPOINT_TYPE.OPENAI_RESPONSES
     })
 
-    expect(hostPreview).toBe(`https://example.openai.azure.com/v1/responses?apiVersion=${previewVersion}`)
+    expect(hostPreview).toBe('')
   })
 })
 
 describe('Gateway adapter preview', () => {
-  it('routes a custom-id provider on the gateway adapter to /language-model', () => {
+  // Production routes gateway-adapter providers to `/language-model`, which
+  // this preview intentionally does not claim to derive — the helper
+  // suppresses instead of pinning a URL the render gate hides.
+  it('shows no preview for a custom-id provider on the gateway adapter', () => {
     const { hostPreview } = buildHostEndpointPreviews({
       provider: {
         id: 'my-gateway',
@@ -74,7 +70,77 @@ describe('Gateway adapter preview', () => {
       providerAnthropicHost: ''
     })
 
-    expect(hostPreview).toBe('https://ai-gateway.vercel.sh/v1/ai/language-model')
+    expect(hostPreview).toBe('')
+  })
+
+  it('shows no preview for a preset-gateway provider without the adapter family', () => {
+    const { hostPreview } = buildHostEndpointPreviews({
+      provider: {
+        id: 'my-gateway-2',
+        presetProviderId: 'gateway',
+        name: 'My Gateway 2',
+        authType: 'api-key',
+        apiKeys: [],
+        reportsActualCost: false,
+        isEnabled: true,
+        settings: {}
+      },
+      authConfig: null,
+      primaryEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+      apiHost: 'https://ai-gateway.vercel.sh/v1/ai',
+      anthropicApiHost: '',
+      providerAnthropicHost: ''
+    })
+
+    expect(hostPreview).toBe('')
+  })
+})
+
+describe('Vertex suppression', () => {
+  it('shows no preview for an iam-gcp provider', () => {
+    const { hostPreview } = buildHostEndpointPreviews({
+      provider: {
+        id: 'vertexai',
+        name: 'Vertex AI',
+        authType: 'iam-gcp',
+        apiKeys: [],
+        reportsActualCost: false,
+        isEnabled: true,
+        settings: {}
+      },
+      authConfig: null,
+      primaryEndpoint: ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT,
+      apiHost: 'https://us-central1-aiplatform.googleapis.com',
+      anthropicApiHost: '',
+      providerAnthropicHost: ''
+    })
+
+    expect(hostPreview).toBe('')
+  })
+})
+
+describe('Legacy NewAPI id without adapter family', () => {
+  it('keeps the verbatim host, matching production no-version formatting', () => {
+    const { hostPreview } = buildHostEndpointPreviews({
+      provider: {
+        id: 'new-api',
+        name: 'New API',
+        authType: 'api-key',
+        apiKeys: [],
+        reportsActualCost: false,
+        isEnabled: true,
+        settings: {},
+        endpointConfigs: {
+          [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: { baseUrl: 'https://relay.example' }
+        }
+      },
+      primaryEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+      apiHost: 'https://relay.example',
+      anthropicApiHost: '',
+      providerAnthropicHost: ''
+    })
+
+    expect(hostPreview).toBe('https://relay.example/chat/completions')
   })
 })
 

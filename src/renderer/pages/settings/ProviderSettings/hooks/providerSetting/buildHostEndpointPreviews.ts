@@ -57,7 +57,8 @@ export function buildHostEndpointPreviews(params: {
   // Production resolves the AI SDK provider from `adapterFamily`
   // (`resolveAiSdkProviderId`), so a migrated custom row can route through
   // the gateway adapter without carrying the canonical `gateway` id.
-  const isGatewayAdapter = adapterFamily === 'gateway' || provider.id === 'gateway'
+  const isGatewayAdapter =
+    adapterFamily === 'gateway' || provider.id === 'gateway' || provider.presetProviderId === 'gateway'
   // Copilot's adapter picks the wire path per model id (`gpt-5*`/`gpt-6*` go
   // to `/responses`, everything else to `/chat/completions` — see
   // `copilotEndpointPatch.test.ts`), so no single static preview is exact.
@@ -99,7 +100,15 @@ export function buildHostEndpointPreviews(params: {
     provider.id === 'copilot' ||
     isCherryAIProvider(provider) ||
     isPerplexityProvider(provider) ||
-    isAzureOpenAIProvider(provider)
+    isAzureOpenAIProvider(provider) ||
+    // Production's no-version list (`formatBaseURL` in `main/ai/provider/config.ts`)
+    // also matches legacy `newapi`/`new-api` ids that carry no `newapi`
+    // adapterFamily: those keep their verbatim host (the adapter branch above
+    // already handled rows that do carry the family).
+    provider.id === 'newapi' ||
+    provider.id === 'new-api' ||
+    provider.presetProviderId === 'newapi' ||
+    provider.presetProviderId === 'new-api'
   ) {
     formattedHost = formatApiHost(apiHost, false)
   } else if (primaryEndpoint === ENDPOINT_TYPE.OLLAMA_CHAT) {
@@ -127,17 +136,16 @@ export function buildHostEndpointPreviews(params: {
   const hostPreview = (() => {
     if (!trim(apiHost) || !validateApiHost(apiHost)) return ''
     if (isCopilotAdapter) return ''
+    // Suppress here (not only in the `ApiHost` render gate) so no caller can
+    // surface a preview this helper cannot derive exactly: Azure posts to
+    // deployment URLs, the Vercel AI Gateway to `/language-model`, and Vertex
+    // derives its publisher host from project/location — none of which is the
+    // generic `<host><endpoint path>` shape below.
+    if (isGatewayAdapter || isAzureOpenAIProvider(provider) || isVertexProvider(provider)) return ''
     if (primaryEndpoint === ENDPOINT_TYPE.OLLAMA_CHAT) return `${formattedHost}/chat`
-    if (isGatewayAdapter) return `${formattedHost}/language-model`
-    if (isAzureOpenAIProvider(provider)) {
-      const version = provider.settings?.apiVersion?.trim() || ''
-      const path = primaryEndpoint === ENDPOINT_TYPE.OPENAI_RESPONSES ? '/v1/responses' : '/v1/chat/completions'
-      return `${formattedHost}${path}?apiVersion=${version || 'v1'}`
-    }
     if (primaryEndpoint === ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS) return `${formattedHost}/chat/completions`
     if (primaryEndpoint === ENDPOINT_TYPE.OPENAI_RESPONSES) return `${formattedHost}/responses`
     if (primaryEndpoint === ENDPOINT_TYPE.ANTHROPIC_MESSAGES) return `${formattedHost}/messages`
-    if (isVertexProvider(provider)) return `${formattedHost}/publishers/google`
     if (primaryEndpoint === ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT)
       return `${formattedHost}/models/{model}:generateContent`
 
