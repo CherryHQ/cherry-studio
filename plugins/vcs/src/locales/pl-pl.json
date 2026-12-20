@@ -90,6 +90,7 @@
   "settings.worktree.root_dir.description": "Własny katalog do przechowywania izolowanych drzew roboczych. Pozostaw puste, aby użyć ~/.cherrystudio/worktrees.",
   "settings.worktree.root_dir.label": "Katalog drzew roboczych",
   "settings.worktree.root_dir.placeholder": "~/.cherrystudio/worktrees",
+  "sidebar.badge.worktree.label": "Worktree",
   "workspace.source.git_clone.branch_label": "Gałąź (opcjonalnie)",
   "workspace.source.git_clone.branch_placeholder": "Domyślna gałąź",
   "workspace.source.git_clone.invalid_branch": "Wpisz poprawną nazwę gałęzi Git.",

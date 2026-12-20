@@ -191,4 +191,100 @@ describe('McpResourcePreview restart recovery', () => {
     expect(screen.queryByText('Late old body')).not.toBeInTheDocument()
     expect(screen.getByText(body)).toBeInTheDocument()
   })
+
+  it('keeps an active live subscription intact when unrelated directory entries change', async () => {
+    render(<McpResourcePreview serverId="server" uri="docs://version" />)
+    await screen.findByText(body)
+    const initialObserver = [...observers][0]
+    const observeCallsBefore = ipc.request.mock.calls.filter(([channel]) => channel === 'mcp.resource.observe').length
+    const readCallsBefore = ipc.request.mock.calls.filter(
+      ([channel]) => channel === 'mcp.server.read_resource_preview'
+    ).length
+
+    act(() => catalog('server', 'resources'))
+
+    expect(observers.has(initialObserver)).toBe(true)
+    expect(observers.size).toBe(1)
+    expect(ipc.request).not.toHaveBeenCalledWith('mcp.request.cancel', { requestId: initialObserver })
+    expect(ipc.request.mock.calls.filter(([channel]) => channel === 'mcp.resource.observe')).toHaveLength(
+      observeCallsBefore
+    )
+    expect(ipc.request.mock.calls.filter(([channel]) => channel === 'mcp.server.read_resource_preview')).toHaveLength(
+      readCallsBefore
+    )
+    expect(screen.getByText('Live updates enabled')).toBeInTheDocument()
+
+    body = 'Resource body v8.0.1'
+    act(() => notify('updated', initialObserver))
+    expect(await screen.findByText(body)).toBeVisible()
+  })
+
+  it('completes a manual refresh under repeated directory notifications when subscriptions are unsupported', async () => {
+    const user = userEvent.setup()
+    confirmation = 'unsupported'
+    render(<McpResourcePreview serverId="server" uri="docs://version" />)
+    await screen.findByText(body)
+    expect(screen.getByText('Live updates unavailable; refresh manually')).toBeInTheDocument()
+
+    const initialObserver = [...observers][0]
+    let finishRefresh!: (value: unknown) => void
+    pendingRead = new Promise((resolve) => {
+      finishRefresh = resolve
+    })
+
+    await user.click(screen.getByRole('button', { name: 'Refresh' }))
+    await waitFor(() => expect(pendingStarted).toBe(true))
+    const refreshReadCall = ipc.request.mock.calls
+      .filter(([channel]) => channel === 'mcp.server.read_resource_preview')
+      .at(-1)
+    const refreshRequestId = refreshReadCall?.[1]?.requestId as string
+
+    act(() => {
+      catalog('server', 'resources')
+      catalog('server', 'resources')
+      catalog('server', 'resources')
+    })
+
+    expect(observers.has(initialObserver)).toBe(true)
+    expect(ipc.request).not.toHaveBeenCalledWith('mcp.request.cancel', { requestId: initialObserver })
+    expect(ipc.request).not.toHaveBeenCalledWith('mcp.request.cancel', { requestId: refreshRequestId })
+
+    await act(async () => finishRefresh(preview('Resource body v8.1.0')))
+    expect(await screen.findByText('Resource body v8.1.0')).toBeVisible()
+    expect(screen.queryByText('Resource body v8.0.0')).not.toBeInTheDocument()
+  })
+
+  it('does not reset an in-flight reconnecting observation on directory notifications', async () => {
+    confirmation = undefined
+    render(<McpResourcePreview serverId="server" uri="docs://version" />)
+    await screen.findByText(body)
+    const initialObserver = [...observers][0]
+
+    act(() => catalog('server', 'resources'))
+
+    expect(observers.has(initialObserver)).toBe(true)
+    expect(observers.size).toBe(1)
+    expect(ipc.request).not.toHaveBeenCalledWith('mcp.request.cancel', { requestId: initialObserver })
+
+    act(() => notify('subscribed', initialObserver))
+    expect(screen.getByText('Live updates enabled')).toBeInTheDocument()
+  })
+
+  it('re-observes and reloads after a restart when the previous connection did not support subscriptions', async () => {
+    confirmation = 'unsupported'
+    render(<McpResourcePreview serverId="server" uri="docs://version" />)
+    await screen.findByText(body)
+    expect(screen.getByText('Live updates unavailable; refresh manually')).toBeInTheDocument()
+
+    const oldObserver = [...observers][0]
+    act(() => notify('closed', oldObserver))
+    confirmation = 'subscribed'
+    body = 'Resource body v9.0.0 with subscriptions'
+    act(() => catalog('server', 'resources'))
+
+    expect(await screen.findByText(body)).toBeVisible()
+    expect(observers.has(oldObserver)).toBe(false)
+    expect(observers.size).toBe(1)
+    expect(screen.getByText('Live updates enabled')).toBeInTheDocument()
+  })
 })
