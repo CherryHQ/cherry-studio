@@ -139,9 +139,10 @@ function modelResponse(request: ChatCompletionRequest): FixtureResponse {
   }
   if (system.startsWith('Predict the single most likely next message the user would type after this conversation.'))
     return { content: '' }
-  // Claude Agent delivers a finished or stopped background task as a user-role <task-notification> wake-up.
-  if (prompt.includes('<task-notification>')) return { content: 'Background task notification received.' }
   const scenario = plan(prompt)
+  // Claude Agent merges a finished or stopped background task's <task-notification> wake-up into the person's
+  // next message; only a wake-up that carries no prompt of its own is acknowledged.
+  if (!scenario && prompt.includes('<task-notification>')) return { content: 'Background task notification received.' }
   if (scenario) {
     if (/denied|rejected|not allowed/i.test(output)) return { content: 'The user denied the tool operation.' }
     const action = scenario.actions[results.length]
