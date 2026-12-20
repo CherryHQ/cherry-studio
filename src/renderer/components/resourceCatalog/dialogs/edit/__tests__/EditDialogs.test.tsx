@@ -639,7 +639,11 @@ beforeEach(() => {
   ipcRequestMock
     .mockReset()
     .mockImplementation(async (route: string) =>
-      route === 'agent.system_prompt.preview' ? { blocks: [] } : { content: '' }
+      route === 'agent.system_prompt.preview'
+        ? { blocks: [] }
+        : route === 'mcp.preset.list_unsupported'
+          ? []
+          : { content: '' }
     )
   installedSkillsState.current = {
     skills: [

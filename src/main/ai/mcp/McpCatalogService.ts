@@ -2,6 +2,7 @@ import type { CacheMode, Tool } from '@modelcontextprotocol/client'
 
 import { application } from '@application'
 import { mcpServerService } from '@data/services/McpServerService'
+import { isMcpServerSupportedHere } from '@data/services/mcpServerSupport'
 import { loggerService } from '@logger'
 import { withSpanFunc } from '@main/ai/observability'
 import { BaseService, DependsOn, Emitter, type Event, Injectable, Phase, ServicePhase } from '@main/core/lifecycle'
@@ -157,7 +158,7 @@ export class McpCatalogService extends BaseService {
   }
 
   private async listToolsForServer(server: McpServer, options: ListToolsOptions = {}): Promise<McpTool[]> {
-    if (!server.isActive) {
+    if (!server.isActive || !isMcpServerSupportedHere(server)) {
       this.writeToolsCache(server.id, [])
       this.runtimeService().setServerStatus(server.id, 'disabled')
       return []

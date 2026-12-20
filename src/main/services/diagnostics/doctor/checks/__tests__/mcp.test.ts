@@ -7,9 +7,13 @@ const mcpServers = vi.hoisted(() => ({ list: vi.fn(), getById: vi.fn() }))
 const runtime = vi.hoisted(() => ({ isReady: true, restartServer: vi.fn() }))
 const cache = vi.hoisted(() => ({ getShared: vi.fn() }))
 const launch = vi.hoisted(() => ({ resolveStdioLaunch: vi.fn() }))
+const support = vi.hoisted(() => ({ supported: true }))
 
 vi.mock('@data/services/McpServerService', () => ({ mcpServerService: mcpServers }))
 vi.mock('@main/ai/mcp/mcpStdioLaunch', () => launch)
+vi.mock('@data/services/mcpServerSupport', () => ({
+  isMcpServerSupportedHere: (server: McpServer) => support.supported || server.installSource !== 'builtin'
+}))
 vi.mock('@logger', () => ({
   loggerService: { withContext: () => ({ debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() }) }
 }))
@@ -28,6 +32,7 @@ function server(id: string, overrides: Partial<McpServer> = {}): McpServer {
 
 beforeEach(() => {
   vi.clearAllMocks()
+  support.supported = true
   vi.mocked(application.get).mockImplementation(((name: string) => {
     if (name === 'CacheService') return cache
     if (name === 'McpRuntimeService') return runtime
@@ -175,6 +180,22 @@ describe('mcp-launch-commands', () => {
         server: expect.objectContaining({ command: expect.stringContaining('apple_calendar') })
       })
     )
+  })
+
+  it('skips a built-in row this machine cannot run, as the runtime never starts it', async () => {
+    support.supported = false
+    mcpServers.list.mockReturnValue({
+      items: [
+        server('calendar', {
+          name: '@cherry/apple-calendar',
+          installSource: 'builtin',
+          command: 'cherry-apple-calendar'
+        })
+      ]
+    })
+
+    await expect(mcpLaunchCommands.run(ctx)).resolves.toEqual({ status: 'pass' })
+    expect(launch.resolveStdioLaunch).not.toHaveBeenCalled()
   })
 
   it('keeps a genuinely missing non-runner command user-fixable without query errors', async () => {

@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { BaseService } from '@main/core/lifecycle'
 
 const { loggerDebug, loggerWarn } = vi.hoisted(() => ({ loggerDebug: vi.fn(), loggerWarn: vi.fn() }))
+const support = vi.hoisted(() => ({ supported: true }))
 const getById = vi.fn()
 const listServers = vi.fn()
 const listTools = vi.fn()
@@ -56,6 +57,8 @@ vi.mock('@data/services/McpServerService', () => ({
   mcpServerService: { getById, list: listServers }
 }))
 
+vi.mock('@data/services/mcpServerSupport', () => ({ isMcpServerSupportedHere: () => support.supported }))
+
 vi.mock('@logger', () => ({
   loggerService: {
     withContext: () => ({
@@ -106,6 +109,7 @@ describe('McpCatalogService', () => {
     runtimeService.listTools.mockClear()
     runtimeService.setServerStatus.mockClear()
     runtimeService.onToolListChanged.mockClear()
+    support.supported = true
   })
 
   it('refreshTools fetches live and writes the raw catalog to the shared cache', async () => {
@@ -219,6 +223,18 @@ describe('McpCatalogService', () => {
     const service = new McpCatalogService()
     await service.refreshTools('server-1')
 
+    expect(runtimeService.listTools).not.toHaveBeenCalled()
+    expect(cacheService.setShared).toHaveBeenCalledWith('mcp.tools.server-1', [])
+    expect(runtimeService.setServerStatus).toHaveBeenCalledWith('server-1', 'disabled')
+  })
+
+  it('treats a server this machine cannot run as disabled: no connection, no tools, no error', async () => {
+    getById.mockReturnValue(server({ name: '@cherry/apple-calendar', installSource: 'builtin' }))
+    support.supported = false
+
+    const service = new McpCatalogService()
+
+    await expect(service.getCurrentTools('server-1')).resolves.toEqual([])
     expect(runtimeService.listTools).not.toHaveBeenCalled()
     expect(cacheService.setShared).toHaveBeenCalledWith('mcp.tools.server-1', [])
     expect(runtimeService.setServerStatus).toHaveBeenCalledWith('server-1', 'disabled')

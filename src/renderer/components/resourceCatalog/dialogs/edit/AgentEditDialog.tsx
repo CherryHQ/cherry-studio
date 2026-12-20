@@ -16,6 +16,7 @@ import { useAgentTasks } from '@renderer/hooks/agent/useTasks'
 import { useAgentMutationsById } from '@renderer/hooks/resourceCatalog'
 import { useCloseConversationTabs } from '@renderer/hooks/tab'
 import { useCloseBeforeAction } from '@renderer/hooks/useCloseBeforeAction'
+import { useIsMcpServerSupported } from '@renderer/hooks/useIsMcpServerSupported'
 import { useKnowledgeBases } from '@renderer/hooks/useKnowledgeBase'
 import { useMcpServers } from '@renderer/hooks/useMcpServer'
 import { useInstalledSkills, useReconcileSkillsOnOpen } from '@renderer/hooks/useSkills'
@@ -747,12 +748,13 @@ function AgentSettingsCards({
   })
   const { bases } = useKnowledgeBases()
   const { mcpServers } = useMcpServers()
+  const isMcpServerSupported = useIsMcpServerSupported()
   const { channels } = useChannels({ agentId: agent.id })
   const { total: taskTotal = 0, activeTotal: activeTaskTotal = 0 } = useAgentTasks(agent.id)
 
   const tools = getAgentBuiltinTools(agent.type, knowledgeBaseIds.length > 0)
   const availableSkills = skills.filter((skill) => skill.isGlobalEnabled)
-  const servers = mcpServers.filter((server) => !isBrowserMcpServer(server))
+  const servers = mcpServers.filter((server) => !isBrowserMcpServer(server) && isMcpServerSupported(server))
   const rows: { page: EditSubPage; label: string; summary: string; hint?: string }[] = [
     {
       page: 'tools',

@@ -16,6 +16,7 @@ import { agentSessionService } from '@data/services/AgentSessionService'
 import { assistantDataService } from '@data/services/AssistantService'
 import { knowledgeBaseService } from '@data/services/KnowledgeBaseService'
 import { mcpServerService } from '@data/services/McpServerService'
+import { isMcpServerSupportedHere } from '@data/services/mcpServerSupport'
 import { modelService } from '@data/services/ModelService'
 import { providerService } from '@data/services/ProviderService'
 import { loggerService } from '@logger'
@@ -160,7 +161,11 @@ function listKnowledgeBaseCatalog(): CatalogItem[] {
 function listMcpServerCatalog(current: readonly string[]): CatalogItem[] {
   return mcpServerService
     .list({})
-    .items.filter((server) => (server.isActive && !isBrowserMcpServer(server)) || current.includes(server.id))
+    .items.filter(
+      (server) =>
+        (server.isActive && !isBrowserMcpServer(server) && isMcpServerSupportedHere(server)) ||
+        current.includes(server.id)
+    )
     .map(({ id, name }) => ({ id, name }))
 }
 

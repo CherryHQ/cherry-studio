@@ -24,6 +24,7 @@ import {
 } from '@renderer/components/mcp/McpServerFields'
 import { SettingContainer, SettingDivider, SettingTitle } from '@renderer/components/SettingsPrimitives'
 import { useSharedCacheValue } from '@renderer/data/hooks/useCache'
+import { useIsMcpServerSupported } from '@renderer/hooks/useIsMcpServerSupported'
 import { useMcpRuntimeStatus } from '@renderer/hooks/useMcpRuntimeStatus'
 import { useMcpServer, useMcpServerMutations } from '@renderer/hooks/useMcpServer'
 import { useTheme } from '@renderer/hooks/useTheme'
@@ -852,8 +853,10 @@ const McpSettings: React.FC<{ serverId?: string }> = ({ serverId: propServerId }
   const params = useParams({ strict: false })
   const serverId = propServerId ?? params.serverId
   const { server, isLoading, updateMcpServer } = useMcpServer(serverId ?? '')
+  const isSupported = useIsMcpServerSupported()
 
-  if (!server || isLoading) {
+  // Lists hide a server this machine cannot run; a direct link must not reach its settings either.
+  if (!server || isLoading || !isSupported(server)) {
     return null
   }
 

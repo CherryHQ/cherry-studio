@@ -1,6 +1,6 @@
 import { setupTestDatabase } from '@test-helpers/db'
 import { eq } from 'drizzle-orm'
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { application } from '@application'
 import { mcpServerHandlers } from '@data/api/handlers/mcpServers'
@@ -9,6 +9,9 @@ import { mcpServerService } from '@data/services/McpServerService'
 import { DataApiError, ErrorCode } from '@shared/data/api/errors'
 import { CreateMcpServerSchema, UpdateMcpServerSchema } from '@shared/data/api/schemas/mcpServers'
 import { BuiltinMcpServerNames } from '@shared/utils/mcp'
+
+const support = vi.hoisted(() => ({ supported: true }))
+vi.mock('@data/services/mcpServerSupport', () => ({ isMcpServerSupportedHere: () => support.supported }))
 
 describe('McpServerService', () => {
   const dbh = setupTestDatabase()
@@ -302,6 +305,17 @@ describe('McpServerService', () => {
       expect(mcpServerService.installPreset({ name, activate: false })).toEqual(active)
       expect(dbh.db.select().from(mcpServerTable).where(eq(mcpServerTable.name, name)).all()).toHaveLength(2)
       expect(mcpServerService.getById('srv-1')).toMatchObject({ isActive: false, installSource: 'manual' })
+    })
+
+    afterEach(() => {
+      support.supported = true
+    })
+
+    it('refuses a preset this machine cannot run', () => {
+      support.supported = false
+      const name = BuiltinMcpServerNames.appleCalendar
+      expect(() => mcpServerService.installPreset({ name, activate: false })).toThrow(DataApiError)
+      expect(dbh.db.select().from(mcpServerTable).all()).toEqual([])
     })
 
     it('rejects featured install for a preset that needs an external setup', () => {
