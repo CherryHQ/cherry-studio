@@ -10,6 +10,8 @@ import {
   FileText,
   Image,
   Layers,
+  Mail,
+  MailOpen,
   MoveRight,
   NotebookPen,
   PanelLeft,
@@ -78,6 +80,8 @@ export interface TopicActionContext {
   canOpenInNewWindow?: boolean
   canSetPanePosition?: boolean
   canToggleSidebar?: boolean
+  canToggleUnread?: boolean
+  isUnread?: boolean
 }
 
 const MOVE_TO_ASSISTANT_ACTION_PREFIX = 'topic.move-to-assistant.'
@@ -150,6 +154,16 @@ const items: ActionDescriptor<TopicActionContext>[] = [
     label: ({ t, topic }) => (topic.pinned ? t('chat.topics.unpin') : t('chat.topics.pin')),
     icon: ({ topic }) => (topic.pinned ? <PinOffIcon size={14} /> : <PinIcon size={14} />),
     order: 30,
+    surface: 'menu'
+  },
+  {
+    id: 'topic.toggle-unread',
+    commandId: 'topic.toggle-unread',
+    availability: ({ canToggleUnread }) => ({ visible: !!canToggleUnread, enabled: !!canToggleUnread }),
+    label: ({ isUnread, t }) =>
+      isUnread ? t('chat.conversation.mark_as_read') : t('chat.conversation.mark_as_unread'),
+    icon: ({ isUnread }) => (isUnread ? <MailOpen size={14} /> : <Mail size={14} />),
+    order: 31,
     surface: 'menu'
   },
   {

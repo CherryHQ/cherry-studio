@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write .agents/notes/implemented/feature/2026-12-20-sidebar-mark-unread.md
+2026-12-20-sidebar-mark-unread.md: cf94b18fb9f49bfe08e61551f9d50af6a30d1056
+2026-12-20-sidebar-mark-unread.zh.md: 9a610d6e879ea61a40e3b24b1458b51dd27850bf

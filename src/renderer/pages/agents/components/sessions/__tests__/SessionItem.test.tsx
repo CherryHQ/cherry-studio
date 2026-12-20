@@ -195,6 +195,12 @@ describe('SessionItem', () => {
     expect(taskStatus).toHaveTextContent('agent.tasks.status.paused')
     expect(within(taskStatus).queryByRole('img')).not.toBeInTheDocument()
 
+    fireEvent.click(screen.getByRole('menuitem', { name: 'chat.conversation.mark_as_unread' }))
+    expect(within(taskStatus).getByRole('img')).toHaveClass('bg-primary')
+    expect(taskStatus).toHaveTextContent('agent.tasks.status.paused')
+    fireEvent.click(screen.getByRole('menuitem', { name: 'chat.conversation.mark_as_read' }))
+    expect(within(taskStatus).queryByRole('img')).not.toBeInTheDocument()
+
     statusSpy.mockReturnValue({
       status: 'done',
       activeExecutions: [],

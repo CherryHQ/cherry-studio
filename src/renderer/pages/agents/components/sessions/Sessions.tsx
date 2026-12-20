@@ -49,6 +49,11 @@ import { useAgents } from '@renderer/hooks/agent/useAgent'
 import { useUpdateSession } from '@renderer/hooks/agent/useSession'
 import { useBoundTasks } from '@renderer/hooks/agent/useTaskRuns'
 import { useDeleteTask } from '@renderer/hooks/agent/useTasks'
+import {
+  clearConversationUnread,
+  clearConversationsUnread,
+  useClearUnreadOnOpen
+} from '@renderer/hooks/chat/useConversationUnread'
 import { useResolvedCommand } from '@renderer/hooks/command'
 import type { AgentSessionsSource } from '@renderer/hooks/resourceViewSources'
 import { useCloseConversationTabs } from '@renderer/hooks/tab'
@@ -417,6 +422,7 @@ const Sessions = ({
     sessionItemsRef.current = sessionItems
   }, [sessionItems])
 
+  useClearUnreadOnOpen('session', activeSessionId)
   useEffect(() => {
     activeSessionIdRef.current = activeSessionId
   }, [activeSessionId])
@@ -429,6 +435,7 @@ const Sessions = ({
 
   const setTrackedActiveSessionId = useCallback(
     (id: string | null, session?: AgentSessionEntity | null) => {
+      if (id) clearConversationUnread('session', id)
       activeSessionIdRef.current = id
       setControlledActiveSessionId(id, session)
     },
@@ -728,6 +735,7 @@ const Sessions = ({
           return
         }
 
+        clearConversationUnread('session', id)
         if (wasActive && !replacement) setTrackedActiveSessionId(null, null)
 
         showRecycleBinUndo({
@@ -800,6 +808,7 @@ const Sessions = ({
           await reload().catch(() => undefined)
           throw new Error(t('recycle_bin.delete.stale'))
         }
+        clearConversationUnread('session', id)
         for (const task of tasksToDelete) await deleteTask(task.agentId, task.id)
         // Tabs close inside deleteSessionWithOutcome only when this id was actually deleted.
         // Invalidation can clear the current id while the user is still on the deleted session.
@@ -1056,6 +1065,7 @@ const Sessions = ({
             throw permanentAgentDeleteError(err, t)
           }
           if (permanent && deletionChangedState) deletionCommitted = true
+          clearConversationsUnread('session', deletedSessionIds)
           if (deletedSessionIds.length > 0) closeConversationTabs('agents', deletedSessionIds)
 
           const invalidateOutcomes = await Promise.allSettled(

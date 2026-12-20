@@ -10,6 +10,8 @@ import {
   Hash,
   Image,
   Layers,
+  Mail,
+  MailOpen,
   NotebookPen,
   PanelLeft,
   PinIcon,
@@ -80,6 +82,8 @@ export interface SessionActionContext {
   canSetPanePosition?: boolean
   canTogglePin?: boolean
   canToggleSidebar?: boolean
+  canToggleUnread?: boolean
+  isUnread?: boolean
 }
 
 const SESSION_MOVE_TO_GROUP_ACTION_PREFIX = 'session.move-to-custom-group.'
@@ -129,6 +133,16 @@ const items: ActionDescriptor<SessionActionContext>[] = [
     label: ({ pinned, t }) => (pinned ? t('agent.session.unpin.title') : t('agent.session.pin.title')),
     icon: ({ pinned }) => (pinned ? <PinOffIcon size={14} /> : <PinIcon size={14} />),
     order: 30,
+    surface: 'menu'
+  },
+  {
+    id: 'session.toggle-unread',
+    commandId: 'session.toggle-unread',
+    availability: ({ canToggleUnread }) => ({ visible: !!canToggleUnread, enabled: !!canToggleUnread }),
+    label: ({ isUnread, t }) =>
+      isUnread ? t('chat.conversation.mark_as_read') : t('chat.conversation.mark_as_unread'),
+    icon: ({ isUnread }) => (isUnread ? <MailOpen size={14} /> : <Mail size={14} />),
+    order: 31,
     surface: 'menu'
   },
   {

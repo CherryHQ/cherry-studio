@@ -5,6 +5,7 @@ import { memo, useCallback, useMemo, useState, useSyncExternalStore } from 'reac
 import { useTranslation } from 'react-i18next'
 
 import { Kbd, Tooltip } from '@cherrystudio/ui'
+import { cacheService } from '@data/CacheService'
 import { useSharedCacheSelector } from '@data/hooks/useCache'
 import { menuEntries } from '@renderer/components/chat/actions/bindMenu'
 import { ResourceListActionContextMenu } from '@renderer/components/chat/actions/ResourceListActionContextMenu'
@@ -30,6 +31,11 @@ import {
   subscribeChatDraftCache
 } from '@renderer/components/composer/variants/chat/chatDraftCache'
 import EditNameDialog from '@renderer/components/EditNameDialog'
+import {
+  useIsConversationUnread,
+  markConversationUnread,
+  clearConversationUnread
+} from '@renderer/hooks/chat/useConversationUnread'
 import { useTopicRenameState } from '@renderer/hooks/chat/useTopicRenameState'
 import type { Topic } from '@renderer/types/topic'
 import type { TopicDisplayMode } from '@renderer/utils/chat/topicsHelpers'
@@ -297,6 +303,7 @@ const TopicRow = memo(function TopicRow({
   // selected row too — only the completion dot (green) is a read-receipt that
   // clears once the row is opened (`!isActive`). Awaiting approval is shown as
   // a badge instead of a spinner because the turn needs user action.
+  const isManualUnread = useIsConversationUnread('topic', topic.id)
   const conversationRowStatus = isTopicAwaitingApproval
     ? 'approval'
     : isTopicStreamPending
@@ -305,7 +312,9 @@ const TopicRow = memo(function TopicRow({
         ? 'error'
         : !isActive && isTopicStreamFulfilled
           ? 'done'
-          : null
+          : isManualUnread
+            ? 'unread'
+            : null
   const hasTopicStreamIndicator = conversationRowStatus !== null && conversationRowStatus !== 'approval'
   const showPinAction = !rowState.renaming
   const showLeadingSlot = displayMode !== 'time' && (topic.pinned === true || !topic.groupId)
@@ -329,6 +338,8 @@ const TopicRow = memo(function TopicRow({
       canMoveToCustomGroup: !!onMoveToCustomGroup,
       canOpenInNewTab: !!onOpenInNewTab,
       canOpenInNewWindow: !!onOpenInNewWindow,
+      isUnread: isManualUnread,
+      canToggleUnread: true,
       canToggleSidebar: !!onToggleSidebar,
       canSetPanePosition: !!onSetPanePosition,
       panePosition,
@@ -351,6 +362,15 @@ const TopicRow = memo(function TopicRow({
           return onDeleteFromMenu(topic)
         case 'topic.delete-permanently':
           return onDeletePermanently(topic)
+        case 'topic.toggle-unread':
+          if (!isManualUnread) return markConversationUnread('topic', topic.id)
+          clearConversationUnread('topic', topic.id)
+          if (isTopicStreamFulfilled) {
+            const completedAt = cacheService.getShared(getTopicStreamStatusCacheKey(topic.id))?.lastCompletedAt
+            if (completedAt != null)
+              cacheService.setShared(getTopicStreamLastSeenCompletionCacheKey(topic.id), completedAt)
+          }
+          return
         case 'topic.toggle-sidebar':
           return onToggleSidebar(topic)
         case 'topic.copy.image':
@@ -383,6 +403,7 @@ const TopicRow = memo(function TopicRow({
     <ResourceList.Item
       item={topic}
       data-testid="topic-list-row"
+      data-unread={isManualUnread ? 'true' : undefined}
       className="relative"
       style={{ cursor: 'pointer' }}
       onClick={() => {
@@ -402,6 +423,7 @@ const TopicRow = memo(function TopicRow({
             fade
             className={cn(
               nameAnimationClassName,
+              isManualUnread && 'font-semibold group-data-[selected=true]:font-semibold',
               // The stream indicator is an absolute overlay (keeps no flex space),
               // so the title needs a standing yield for its dot zone; on hover the
               // overlay fades out, the standing yield closes, and the in-flow action rail expands.

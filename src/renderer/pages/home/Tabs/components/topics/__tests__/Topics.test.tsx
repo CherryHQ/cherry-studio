@@ -1562,6 +1562,68 @@ describe('Topics', () => {
     expect(getByRowText('Alpha topic')).toBeInTheDocument()
   })
 
+  it('preserves the last unread topic when its active ID resolves after mount', () => {
+    cacheService.setPersist('ui.chat.last_used_topic_id', 'topic-a')
+    cacheService.setPersist('ui.chat.unread_topic_ids', ['topic-a'])
+    const view = renderTopicList({ initiallyCollapsed: true })
+    view.rerenderTopicList()
+    expect(getTopicRow('Alpha topic')).toHaveAttribute('data-unread', 'true')
+    view.unmount()
+    cacheService.setPersist('ui.chat.last_used_topic_id', null)
+    cacheService.setPersist('ui.chat.unread_topic_ids', [])
+  })
+
+  it('keeps a manual unread mark on the active row across remount and switching away until reopened or marked read', async () => {
+    const first = renderTopicList()
+    const row = () => getTopicRow('Alpha topic')
+    const toggle = async (action: 'read' | 'unread') => {
+      fireEvent.contextMenu(row())
+      const menu = row()
+        .closest('[data-testid="context-menu"]')!
+        .querySelector<HTMLElement>('[data-testid="context-menu-content"]')!
+      fireEvent.click(within(menu).getByText('chat.conversation.mark_as_' + action))
+      await vi.waitFor(() => expect(row().hasAttribute('data-unread')).toBe(action === 'unread'))
+    }
+    const expectUnread = () => {
+      expect(row()).toHaveAttribute('data-unread', 'true')
+      expect(getRowText(row(), 'Alpha topic')).toHaveClass('font-semibold')
+      expect(within(row()).getByRole('img', { name: 'chat.conversation.unread' })).toBeInTheDocument()
+    }
+    await toggle('unread')
+    expectUnread()
+    act(() => setTopicStreamCacheStatus('topic-a', 'pending'))
+    expect(within(row()).getByRole('img', { name: 'Running' })).toBeInTheDocument()
+    act(() => setTopicStreamCacheStatus('topic-a', 'error'))
+    expect(within(row()).getByRole('img', { name: 'Error' })).toBeInTheDocument()
+    act(() => setTopicStreamCacheStatus('topic-a', 'awaiting-approval'))
+    expect(within(row()).getByText('Pending')).toBeInTheDocument()
+    expect(getRowText(row(), 'Alpha topic')).toHaveClass('font-semibold')
+    act(() => clearTopicStreamCache('topic-a'))
+    first.unmount()
+    const view = renderTopicList()
+    expectUnread()
+    view.rerenderTopicList(undefined, createRendererTopic({ id: 'topic-b', name: 'Beta topic' }))
+    expectUnread()
+    act(() =>
+      cacheService.setShared('topic.stream.statuses.topic-a', {
+        status: 'done',
+        lastCompletedAt: 123,
+        activeExecutions: [],
+        awaitingApprovalAnchors: []
+      })
+    )
+    expect(within(row()).getByRole('img', { name: 'Done' })).toBeInTheDocument()
+    await toggle('read')
+    expect(within(row()).queryByRole('img', { name: 'Done' })).toBeNull()
+    expect(within(row()).queryByRole('img', { name: 'chat.conversation.unread' })).toBeNull()
+    await toggle('unread')
+    view.rerenderTopicList()
+    expect(row()).not.toHaveAttribute('data-unread')
+    await toggle('unread')
+    fireEvent.click(row())
+    expect(row()).not.toHaveAttribute('data-unread')
+  })
+
   it('keeps pin actions in the topic context menu and changes topic position from the menu', async () => {
     const { getByText } = renderTopicList()
 

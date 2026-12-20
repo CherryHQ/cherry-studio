@@ -33,6 +33,11 @@ import { AgentSessionSidebarBadgeSlots } from '@renderer/components/plugins/Agen
 import { WorkspaceIcon } from '@renderer/components/resourceCatalog/WorkspaceIcon'
 import { useAgentSessionStreamTopic } from '@renderer/hooks/agent/useAgentSessionStreamTopic'
 import type { TaskConversation } from '@renderer/hooks/agent/useTaskRuns'
+import {
+  useIsConversationUnread,
+  markConversationUnread,
+  clearConversationUnread
+} from '@renderer/hooks/chat/useConversationUnread'
 import { useTopicRenameState } from '@renderer/hooks/chat/useTopicRenameState'
 import { useTopicStreamStatus } from '@renderer/hooks/useTopicStreamStatus'
 import type { RegisteredExtension } from '@renderer/services/plugins/uiContributions'
@@ -187,6 +192,7 @@ const SessionItem = ({
   // opened (`!isActive`). It yields to hover actions. While awaiting approval
   // the pill alone is shown — no spinner: a paused turn is blocked, not
   // running, so a spinner would send the opposite signal ("wait" vs "act").
+  const isManualUnread = useIsConversationUnread('session', session.id)
   const conversationRowStatus = showAwaitingApprovalBadge
     ? 'approval'
     : isStreamPending
@@ -195,10 +201,14 @@ const SessionItem = ({
         ? 'error'
         : !isActive && isStreamFulfilled
           ? 'done'
-          : null
+          : isManualUnread
+            ? 'unread'
+            : null
   // A bound task's status keeps the row end while the conversation is merely unread; it shows the unread dot.
   const showTaskStatus =
-    !shortcutHint && !!taskConversations?.length && (conversationRowStatus === null || conversationRowStatus === 'done')
+    !shortcutHint &&
+    !!taskConversations?.length &&
+    (conversationRowStatus === null || conversationRowStatus === 'done' || conversationRowStatus === 'unread')
   const showStreamIndicator =
     !shortcutHint && !showTaskStatus && conversationRowStatus !== null && conversationRowStatus !== 'approval'
   const showPinAction = !rowState.renaming && !!onTogglePin
@@ -252,6 +262,7 @@ const SessionItem = ({
     void onTogglePin?.(session.id)
   }, [onTogglePin, session.id])
   const handleOpenInNewTab = useCallback(() => {
+    clearConversationUnread('session', session.id)
     onOpenInNewTab?.(session)
   }, [onOpenInNewTab, session])
 
@@ -283,6 +294,8 @@ const SessionItem = ({
     canOpenInNewWindow: !!onOpenInNewWindow,
     canSetPanePosition: !!onSetPanePosition,
     canTogglePin: !!onTogglePin,
+    isUnread: isManualUnread,
+    canToggleUnread: true,
     canToggleSidebar: !!onToggleSidebar
   }
   const target = useCommandView(commands.target, sessionCommandIds, (id, args, origin) => {
@@ -300,11 +313,17 @@ const SessionItem = ({
             return onDeletePermanently?.(session.id)
           case 'session.toggle-pin':
             return onTogglePin?.(session.id)
+          case 'session.toggle-unread':
+            if (!isManualUnread) return markConversationUnread('session', session.id)
+            clearConversationUnread('session', session.id)
+            markSeen()
+            return
           case 'session.toggle-sidebar':
             return onToggleSidebar?.(session)
           case 'session.open-in-new-tab':
-            return onOpenInNewTab?.(session)
+            return handleOpenInNewTab()
           case 'session.open-in-new-window':
+            clearConversationUnread('session', session.id)
             return onOpenInNewWindow?.(session)
           case 'session.position-left':
             return onSetPanePosition?.('left')
@@ -381,6 +400,7 @@ const SessionItem = ({
     <ResourceList.Item
       item={session}
       data-testid="agent-session-row"
+      data-unread={isManualUnread ? 'true' : undefined}
       // Keep compact single-line rows at 32px; expand and top-align only when a non-empty meta row renders.
       className={cn(
         'relative has-[[data-slot=emoji-icon]]:h-8',
@@ -428,6 +448,7 @@ const SessionItem = ({
                 fade
                 className={cn(
                   nameAnimationClassName,
+                  isManualUnread && 'font-semibold group-data-[selected=true]:font-semibold',
                   // Reserve space for the overlay stream dot on whichever in-flow node sits at the row end.
                   showStreamIndicator && !agentIcon && CONVERSATION_ROW_STATUS_TITLE_CLASS
                 )}
@@ -452,7 +473,10 @@ const SessionItem = ({
           )}
 
           {!rowState.renaming && showTaskStatus && taskConversations && (
-            <TaskConversationStatus bindings={taskConversations} unread={conversationRowStatus === 'done'} />
+            <TaskConversationStatus
+              bindings={taskConversations}
+              unread={conversationRowStatus === 'done' || isManualUnread}
+            />
           )}
 
           {!rowState.renaming && shortcutHint && (
