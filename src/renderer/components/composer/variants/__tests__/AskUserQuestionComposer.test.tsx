@@ -7,7 +7,10 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { toast } from '@renderer/services/toast'
 import type { CherryMessagePart } from '@shared/data/types/message'
 
-import AskUserQuestionComposer, { type AskUserQuestionComposerRequest } from '../AskUserQuestionComposer'
+import AskUserQuestionComposer, {
+  type AskUserQuestionComposerRequest,
+  createAskUserQuestionComposerOverride
+} from '../AskUserQuestionComposer'
 
 vi.mock('react-i18next', async (importOriginal) => ({
   ...(await importOriginal<typeof ReactI18next>()),
@@ -263,17 +266,38 @@ describe('AskUserQuestionComposer', () => {
     expect(screen.getByRole('button', { name: /Pino$/ })).toBeInTheDocument()
   })
 
-  it('limits numbered shortcuts to the focused, expanded decision', () => {
-    const onRespond = vi.fn()
-    render(<AskUserQuestionComposer request={makeRequest()} onRespond={onRespond} />)
-    const shortcut = { altKey: true, code: 'Digit1' }
-    fireEvent.keyDown(document.body, shortcut)
-    const field = screen.getByRole('textbox')
-    fireEvent.keyDown(field, { ...shortcut, isComposing: true })
+  it('advances the pending question with a numbered shortcut from the focused conversation tab', async () => {
+    const user = userEvent.setup()
+    const override = createAskUserQuestionComposerOverride({ request: makeRequest(), onRespond: vi.fn() })
+    const { unmount } = render(
+      <>
+        <button type="button">Question conversation</button>
+        {override.render({})}
+      </>
+    )
+    const tab = screen.getByRole('button', { name: 'Question conversation' })
+    await user.click(tab)
     expect(screen.getByRole('heading', { name: 'Choose logger' })).toBeVisible()
-    fireEvent.keyDown(field, shortcut)
-    expect(screen.queryByRole('heading', { name: 'Choose logger' })).toBeNull()
-    expect(onRespond).not.toHaveBeenCalled()
+    await user.keyboard('{Alt>}[Digit2]{/Alt}')
+    expect(screen.getByRole('heading', { name: 'Add context' })).toBeVisible()
+    expect(tab).toHaveFocus()
+
+    await user.click(screen.getByRole('button', { name: 'Previous' }))
+    expect(screen.getByRole('button', { name: /Pino/, pressed: true })).toBeVisible()
+
+    await user.click(screen.getByRole('textbox'))
+    await user.keyboard('{Alt>}[Digit1]{/Alt}')
+    expect(screen.getByRole('heading', { name: 'Choose logger' })).toBeVisible()
+
+    const option = screen.getByRole('button', { name: /Winston/ })
+    option.focus()
+    fireEvent.keyDown(option, { altKey: true, code: 'Digit1', isComposing: true })
+    expect(screen.getByRole('heading', { name: 'Choose logger' })).toBeVisible()
+    await user.keyboard('{Alt>}[Digit1]{/Alt}')
+    expect(screen.getByRole('heading', { name: 'Add context' })).toBeVisible()
+
+    unmount()
+    expect(fireEvent.keyDown(document.body, { altKey: true, code: 'Digit1' })).toBe(true)
   })
 
   it('keeps Space and Enter toggling a multi-select option without submitting', async () => {
