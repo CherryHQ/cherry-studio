@@ -34,6 +34,7 @@ import {
   resolvePluginSvgIconSrc,
   usePersistCache,
   usePluginContextKey,
+  usePluginEventSubscriber,
   usePluginRpcClient,
   usePluginTranslation,
   useWindow
@@ -406,6 +407,7 @@ describe('defineEvent and BoundPluginScope isolation', () => {
     let betaWindow: ReturnType<typeof useWindow> = null
     let outsideWindow: ReturnType<typeof useWindow> = null
     let alphaClient!: { ping(): Promise<unknown> }
+    let alphaSubscribeEvent!: ReturnType<typeof usePluginEventSubscriber>
     let label = ''
 
     function OutsideProbe() {
@@ -417,6 +419,7 @@ describe('defineEvent and BoundPluginScope isolation', () => {
       boundScope = useOptionalBoundPluginScope()
       alphaWindow = useWindow()
       alphaClient = usePluginRpcClient()
+      alphaSubscribeEvent = usePluginEventSubscriber()
       usePersistCache('draft', 'hello')
       usePluginContextKey('ready', true)
       label = usePluginTranslation().t('title')
@@ -464,5 +467,10 @@ describe('defineEvent and BoundPluginScope isolation', () => {
     boundScope!.subscribeEvent(ownPrivateEvent, vi.fn())
     boundScope!.subscribeEvent(foreignPublicEvent, vi.fn())
     expect(subscribeEvent).toHaveBeenCalledTimes(2)
+
+    const unsubscribe = alphaSubscribeEvent(ownPrivateEvent, vi.fn())
+    expect(typeof unsubscribe).toBe('function')
+    expect(subscribeEvent).toHaveBeenCalledTimes(3)
+    expect(subscribeEvent).toHaveBeenLastCalledWith('fixture.alpha', 'internal', expect.any(Function))
   })
 })

@@ -217,7 +217,9 @@ export function SessionMcpActivityProvider({
 
       const watch = watches.find((item) => item.id === subscriptionId)
       const server = watch && mcpServers.find((item) => item.id === watch.serverId)
-      if (server && !server.isActive) {
+      if (watch?.expiresAt != null && watch.expiresAt <= Date.now()) {
+        toast.warning(t('settings.mcp.events.resume_expired'))
+      } else if (server && !server.isActive) {
         toast.warning(
           t('settings.mcp.events.resume_server_disabled', { serverName: server.name || watch?.serverName || '' })
         )

@@ -4,13 +4,29 @@ import { WEB_SEARCH_PROVIDER_CATALOG } from '../catalog'
 import { apiUrl, bearer, checkProviderError, invalidResponse, protocolError, requestJson } from '../protocols/http'
 import type { ProtocolContext, WebSearchProviderModule } from '../types'
 
-const QueritStatusSchema = z.object({ error_code: z.coerce.number() })
+const QueritErrorCodeSchema = z
+  .union([
+    z.number(),
+    z
+      .string()
+      .regex(/^(?:0|-?[1-9]\d*)$/)
+      .transform(Number)
+  ])
+  .pipe(z.int())
 
-const QueritSearchResponseSchema = QueritStatusSchema.extend({
-  error_msg: z.string(),
-  query_context: z.object({
-    query: z.string()
-  }),
+const QueritStatusSchema = z.object({ error_code: QueritErrorCodeSchema })
+
+const QueritSuccessStatusSchema = z.object({
+  error_code: QueritErrorCodeSchema.refine((code) => code === 200, 'Querit error_code must be 200')
+})
+
+const QueritSearchResponseSchema = QueritSuccessStatusSchema.extend({
+  error_msg: z.string().optional(),
+  query_context: z
+    .object({
+      query: z.string()
+    })
+    .optional(),
   results: z.object({
     result: z
       .array(
@@ -25,8 +41,8 @@ const QueritSearchResponseSchema = QueritStatusSchema.extend({
   })
 })
 
-const QueritContentsResponseSchema = QueritStatusSchema.extend({
-  error_msg: z.string(),
+const QueritContentsResponseSchema = QueritSuccessStatusSchema.extend({
+  error_msg: z.string().optional(),
   results: z
     .array(
       z.object({
@@ -52,8 +68,16 @@ function queritUrl(apiHost: string, endpoint: 'search' | 'contents'): string {
 
 function checkQueritError(context: ProtocolContext, value: unknown): void {
   const parsed = QueritStatusSchema.safeParse(value)
-  if (parsed.success && parsed.data.error_code === 200) return
+  // Let the response schema report malformed codes before the generic helper treats strings as failures.
+  if (!parsed.success || parsed.data.error_code === 200) return
   checkProviderError(context, value, 'error_code')
+  const raw = value as Record<string, unknown>
+  const message =
+    (typeof raw.error_msg === 'string' && raw.error_msg.trim()) ||
+    (typeof raw.msg === 'string' && raw.msg.trim()) ||
+    (typeof raw.error === 'string' && raw.error.trim()) ||
+    'The provider reported a failure'
+  throw protocolError(context, 'provider_error', message, String(parsed.data.error_code))
 }
 
 export const querit: WebSearchProviderModule = {

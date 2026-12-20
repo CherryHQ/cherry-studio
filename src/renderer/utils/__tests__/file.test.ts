@@ -137,15 +137,22 @@ describe('file', () => {
       expect(formatAttachmentFileSize(size)).toBe(expected)
     })
 
-    it.each([39_321_576, 39_321_577, 39_321_600, 40_000_000])('preserves %i bytes across MiB rounding', (size) => {
-      const label = formatAttachmentFileSize(size, 'en-US')
-      const match = /^(\d+) MiB \(([\d,]+) B\)$/.exec(label)
-      expect(Number(match?.[1])).toBe(Math.round(size / 1024 ** 2))
-      expect(Number(match?.[2].replaceAll(',', ''))).toBe(size)
+    it.each([
+      [39_321_576, '37 MiB (39,321,576 B)'],
+      [39_321_577, '37 MiB (39,321,577 B)'],
+      [39_321_600, '38 MiB (39,321,600 B)'],
+      [40_000_000, '38 MiB (40,000,000 B)']
+    ])('preserves %i bytes across MiB rounding', (size, expected) => {
+      expect(formatAttachmentFileSize(size, 'en-US')).toBe(expected)
     })
 
-    it('groups exact bytes using the selected locale', () => {
-      expect(formatAttachmentFileSize(40_000_000, 'de-DE')).toBe('38 MiB (40.000.000 B)')
+    it.each([
+      [1536, 'de-DE', '1,5 KiB (1.536 B)'],
+      [1536, 'fr-FR', '1,5 KiB (1\u202f536 B)'],
+      [1024 ** 2, 'de-DE', '1,0 MiB (1.048.576 B)'],
+      [40_000_000, 'de-DE', '38 MiB (40.000.000 B)']
+    ])('formats both values for %i bytes in %s', (size, locale, expected) => {
+      expect(formatAttachmentFileSize(size, locale)).toBe(expected)
     })
   })
 

@@ -1,7 +1,9 @@
 # Pi Durable desktop integration
 
 `PiDurableRuntimeDriver` registers the `pi-durable` Agent type. Its driver owns one `agent-runtime-pi-durable` backend per native store. Connections borrow root accesses and own their observations and child projections.
-The package implements native execution; `agent-behavior` owns product rules.
+Main uses the Pi Durable adapter for native execution, behavior events and thread state.
+`DurableBackend` provides shared settings and output storage. Each thread resolves its current root for
+models, permission mode, approvals, questions, verification and observations.
 
 ## Host services
 
@@ -22,8 +24,8 @@ output stays in history as an aborted attempt and is excluded from subsequent mo
 failure retains its upstream error. Reopening also resumes generation interrupted by host exit.
 
 `durableDesktop.ts` installs native coding tools, codemode and tool search, Cherry's
-prompt (`cherry.desktop` for roots and `cherry.desktop-child` with only workspace `project_context` and
-`cwd` for isolated subagents) and selected skills. Non-forked subagents use `childAgentConfig` by default
+prompt (`cherry.desktop` for roots and `cherry.desktop-child` with only workspace `project_context`,
+`cwd` and the user's local `current_date` for isolated subagents) and selected skills. Non-forked subagents use `childAgentConfig` by default
 (clearing `instructions` with `null`), while `fork: true` children and Agents with
 `configuration.subagent_context: 'inherit'` keep the parent's `agentConfig`. A task run session also installs
 `cherry.task-result`, whose `onYield` hook asks once more when the final answer is not the run result JSON;

@@ -315,6 +315,20 @@ export function formatRejectedMediaPlaceholder(meta: {
   return `[media omitted because the provider rejected this ${meta.modality} payload (${meta.reason}); ${identity} (${details}).]`
 }
 
+export function formatUnavailableMediaPlaceholder(meta: {
+  modality: 'image' | 'pdf' | 'video' | 'audio'
+  name?: string
+  mimeType: string
+  width?: number
+  height?: number
+  sourcePath?: string
+}): string {
+  const identity = meta.name ? JSON.stringify(meta.name) : '"media"'
+  const details = formatMediaDetails(meta)
+  const suffix = meta.sourcePath ? ` Original path: ${JSON.stringify(meta.sourcePath)}.` : ''
+  return `[${meta.modality} attachment unavailable: the stored ${meta.modality} file could not be read; ${identity} (${details}).${suffix}]`
+}
+
 /** Extracts a readable file path from tool arguments objects (`read`, `view_image`, etc.). */
 export function extractPathFromToolArgs(args: unknown): string | undefined {
   if (!args || typeof args !== 'object') return undefined
@@ -344,9 +358,10 @@ export function isInlineImagePart(part: UIMessage['parts'][number]): boolean {
  */
 export function resolveProtectedMessageIndex(messages: readonly { role: string }[]): number {
   if (messages.length === 0) return 0
-  const lastUser = messages.findLastIndex((message) => message.role === 'user')
   const lastAssistant = messages.findLastIndex((message) => message.role === 'assistant')
-  return Math.min(lastAssistant + 1, lastUser >= 0 ? lastUser : messages.length - 1)
+  if (lastAssistant < messages.length - 1) return lastAssistant + 1
+  const lastUser = messages.findLastIndex((message) => message.role === 'user')
+  return lastUser >= 0 ? lastUser : messages.length - 1
 }
 
 export async function compactOutboundMedia<T extends UIMessage>(

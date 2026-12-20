@@ -34,6 +34,7 @@ vi.mock('@renderer/components/composer/tools/types', () => ({
 }))
 
 vi.mock('@renderer/components/QuickPanel', () => ({
+  useQuickPanelSession: () => ({ getSnapshot: mockUseQuickPanel }),
   useQuickPanel: () => mockUseQuickPanel()
 }))
 

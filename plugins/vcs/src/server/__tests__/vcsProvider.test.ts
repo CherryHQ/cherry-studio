@@ -157,6 +157,25 @@ describe('createGitVcsProvider', () => {
     expect(repository).toMatchObject({ root: repo, isLinkedWorktree: false })
     expect(repository?.remotes).toEqual([{ name: 'origin', url: remote }])
 
+    // When `insteadOf` rewrites remote URLs, preserve the raw repo-local configuredUrl as well.
+    sh(repo, 'remote', 'add', 'mirror', 'ssh://git@mirror.example.com/acme/demo.git')
+    const mirrorGit = createGit({
+      shellEnv: async () => ({
+        ...env,
+        GIT_CONFIG_COUNT: '1',
+        GIT_CONFIG_KEY_0: `url.${remote}.insteadOf`,
+        GIT_CONFIG_VALUE_0: 'ssh://git@mirror.example.com/acme/demo.git'
+      }),
+      findExecutable: async (name) => (name === 'git' ? gitPath : null)
+    })
+    const mirrorProvider = createGitVcsProvider(mirrorGit, { tempDir: path.join(tmp, 'tmp-mirror') })
+    const mirroredRepo = await mirrorProvider.detectRepository(repo)
+    expect(mirroredRepo?.remotes).toEqual([
+      { name: 'origin', url: remote },
+      { name: 'mirror', url: remote, configuredUrl: 'ssh://git@mirror.example.com/acme/demo.git' }
+    ])
+    sh(repo, 'remote', 'remove', 'mirror')
+
     const status = await provider.getStatus(repo)
     expect(status).toMatchObject({
       head: { kind: 'branch', name: 'main' },
@@ -307,6 +326,31 @@ describe('createGitVcsProvider', () => {
     await expect(provider.checkoutBranch(repo, { branch: '-x', create: true })).rejects.toMatchObject({
       code: 'INVALID_ARGUMENT'
     })
+  })
+
+  it('resolves the exact branch name when a tag shares the branch name', async () => {
+    sh(repo, 'checkout', '-b', 'release')
+    sh(repo, 'push', '-u', 'origin', 'release')
+    sh(repo, 'tag', 'release')
+
+    const status = await provider.getStatus(repo)
+    expect(status.head).toEqual({ kind: 'branch', name: 'release' })
+    expect(status.pushTarget).toEqual({ remote: 'origin', branch: 'release' })
+
+    const branches = await provider.listBranches(repo)
+    expect(branches.find((branch) => branch.isCurrent)?.name).toBe('release')
+
+    sh(repo, 'checkout', '-b', 'heads/release')
+    expect((await provider.getStatus(repo)).head).toEqual({ kind: 'branch', name: 'heads/release' })
+
+    const standalone = path.join(tmp, 'standalone-tag-collision')
+    await mkdir(standalone)
+    sh(standalone, 'init', '-b', 'release')
+    await writeFile(path.join(standalone, 'file.txt'), 'init\n')
+    sh(standalone, 'add', '.')
+    sh(standalone, 'commit', '-m', 'init')
+    sh(standalone, 'tag', 'release')
+    expect(await provider.resolveTargetBranch(standalone)).toMatchObject({ ref: 'release' })
   })
 
   it('pushes a new branch with upstream, then fetches and pulls a peer commit', async () => {

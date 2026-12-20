@@ -1,6 +1,6 @@
 import { type ComponentType, createElement, Suspense, type ReactNode, use } from 'react'
 
-import type { AgentSessionScope } from '@cherrystudio/protocol/domain/agent-session'
+import type { AgentSessionEnvironmentScope, AgentSessionScope } from '@cherrystudio/protocol/domain/agent-session'
 import type {
   DiffFileChangeKind,
   DiffFileContent,
@@ -42,6 +42,7 @@ export type {
   AgentChatSlotProps,
   AgentConversationProps,
   AgentSessionActions,
+  AgentSessionEnvironmentScope,
   AgentSessionScope,
   DiffFileChangeKind,
   DiffFileContent,
@@ -95,6 +96,19 @@ export interface AgentSessionListSlotContribution extends SlotContributionBase {
 }
 
 /**
+ * A badge contributed into Agent session sidebar rows and surfaced in the
+ * sidebar Show menu. Components must return `null` when they have nothing to display.
+ */
+export interface AgentSessionSidebarBadgeSlotContribution extends AgentSessionListSlotContribution {
+  /** Plugin i18n key for the toggle label in the sidebar Show menu. Falls back to `id`. */
+  readonly labelKey?: string
+  readonly icon?: PluginIconComponent
+  readonly svgIcon?: PluginSvgIcon
+  /** Whether this badge is shown before the user explicitly toggles it. Defaults to `false`. */
+  readonly defaultVisible?: boolean
+}
+
+/**
  * A section contributed to the Agent session details card, rendered after the
  * host's own groups. The component owns its accordion item so it can decide its
  * own summary and body, and must render nothing when it has no data to show.
@@ -139,15 +153,74 @@ export interface AgentWorkspaceInlineStatusContribution extends SlotContribution
   readonly component: ComponentType<AgentWorkspaceInlineStatusProps>
 }
 
+export interface AgentWorkspaceSourcePrepared {
+  readonly path: string
+  readonly suggestedName?: string
+  readonly suggestedIcon?: string
+}
+
+export interface AgentWorkspaceSourceProgress {
+  readonly statusLine?: string
+  readonly percent?: number
+  readonly logLines?: readonly string[]
+}
+
+export interface AgentWorkspaceSourcePrepareContext {
+  readonly signal: AbortSignal
+  readonly operationId: string
+  readonly reportProgress: (update: AgentWorkspaceSourceProgress) => void
+}
+
+export type AgentWorkspaceSourcePreflightResult =
+  | ({ readonly status: 'ready' } & AgentWorkspaceSourcePrepared)
+  | { readonly status: 'background' }
+
+export interface AgentWorkspaceSourceDraft {
+  readonly canSubmit: boolean
+  readonly suggestedName?: string
+  readonly suggestedIcon?: string
+  readonly targetPathPreview?: string
+  readonly executionMode?: 'sync' | 'background'
+  readonly formState?: unknown
+  readonly preflight?: (signal: AbortSignal) => Promise<AgentWorkspaceSourcePreflightResult>
+  /** Materializes the workspace directory on submit and returns its absolute path. */
+  readonly prepare: (
+    signal: AbortSignal,
+    context?: AgentWorkspaceSourcePrepareContext
+  ) => Promise<AgentWorkspaceSourcePrepared>
+}
+
+export interface AgentWorkspaceSourceProps {
+  readonly disabled: boolean
+  readonly initialState?: unknown
+  readonly onDraftChange: (draft: AgentWorkspaceSourceDraft) => void
+}
+
+/**
+ * Source tab contributed into the Host "Create Project / Add Workspace" dialog.
+ * Plugins render their own acquisition controls and materialize the target
+ * workspace directory in `prepare`, while Host owns naming, icon selection,
+ * and workspace registration.
+ */
+export interface AgentWorkspaceSourceContribution extends SlotContributionBase {
+  readonly labelKey: string
+  readonly descriptionKey?: string
+  readonly icon?: PluginIconComponent
+  readonly svgIcon?: PluginSvgIcon
+  readonly component: ComponentType<AgentWorkspaceSourceProps>
+}
+
 export const agentRightPanelSlot = defineSlot<AgentRightPanelSlotContribution>('agent.rightPanel')
 export const agentSessionHeaderSlot = defineSlot<AgentSessionListSlotContribution>('agent.session.header')
-export const agentSessionSidebarBadgeSlot = defineSlot<AgentSessionListSlotContribution>('agent.session.sidebarBadge')
+export const agentSessionSidebarBadgeSlot =
+  defineSlot<AgentSessionSidebarBadgeSlotContribution>('agent.session.sidebarBadge')
 export const agentSessionDetailsSlot = defineSlot<AgentSessionDetailsSectionContribution>('agent.session.details')
 export const agentWorkspaceProvisionerOptionsSlot = defineSlot<AgentWorkspaceProvisionerOptionsContribution>(
   'agent.workspace.provisionerOptions'
 )
 export const agentWorkspaceInlineStatusSlot =
   defineSlot<AgentWorkspaceInlineStatusContribution>('agent.workspace.inlineStatus')
+export const agentWorkspaceSourceSlot = defineSlot<AgentWorkspaceSourceContribution>('agent.workspace.source')
 
 export interface AgentDiffSourceContext {
   readonly scope: AgentSessionScope
