@@ -52,6 +52,48 @@ interface LaunchedTask {
   timeline: { sentAt: number; registeredAt: number; stoppableAt?: number; clickedAt?: number }
 }
 
+interface ToastEntry {
+  role: string
+  text: string
+}
+
+interface ToastRecorder {
+  entries: ToastEntry[]
+  stop: () => void
+}
+
+type ToastRecorders = Record<string, ToastRecorder | undefined>
+type ToastBindings = Record<string, ((entry: ToastEntry) => void) | undefined>
+
+const TOAST_BINDING = '__mp56Toast'
+const TOAST_STATE = '__mp56Toasts'
+const TOAST_RECORDER = {
+  binding: TOAST_BINDING,
+  state: TOAST_STATE,
+  selector: '[aria-label="notifications"] [role="status"], [aria-label="notifications"] [role="alert"]'
+}
+
+/** Runs as an init script and once in the loaded document; it observes `document` because no body exists at init time. */
+function installToastRecorder({ binding, state, selector }: typeof TOAST_RECORDER): void {
+  const recorders = window as unknown as ToastRecorders
+  const bindings = window as unknown as ToastBindings
+  if (recorders[state]) return
+  const report = (entry: ToastEntry) => bindings[binding]?.(entry)
+  const entries: ToastEntry[] = []
+  const record = () => {
+    for (const node of document.querySelectorAll<HTMLElement>(selector)) {
+      const entry = { role: node.getAttribute('role') ?? '', text: (node.textContent ?? '').trim() }
+      if (entries.some((saved) => saved.role === entry.role && saved.text === entry.text)) continue
+      entries.push(entry)
+      report(entry)
+    }
+  }
+  const observer = new MutationObserver(record)
+  observer.observe(document, { childList: true, subtree: true, characterData: true })
+  recorders[state] = { entries, stop: () => observer.disconnect() }
+  record()
+}
+
 /** `ps aux | grep <needle>` equivalent per platform; the listing process itself never matches. */
 function listProcessesContaining(needle: string, platform: Platform): OwnedProcess[] {
   if (platform === 'windows') {
@@ -120,25 +162,28 @@ export async function agentStopTaskCleanup(app: RegressionApp, page: Page, testI
   const shellPath = (path: string) => path.replace(/\\/g, '/')
   const launched: LaunchedTask[] = []
 
-  // Toasts are transient; record every one so a failure toast cannot be missed between polls.
-  const toasts = await page.evaluateHandle(() => {
-    const entries: { role: string; text: string }[] = []
-    const record = () => {
-      for (const node of document.querySelectorAll<HTMLElement>(
-        '[aria-label="notifications"] [role="status"], [aria-label="notifications"] [role="alert"]'
-      )) {
-        const entry = { role: node.getAttribute('role') ?? '', text: (node.textContent ?? '').trim() }
-        if (!entries.some((saved) => saved.role === entry.role && saved.text === entry.text)) entries.push(entry)
-      }
-    }
-    const observer = new MutationObserver(record)
-    observer.observe(document.body, { childList: true, subtree: true, characterData: true })
-    return {
-      entries,
-      stop: () => observer.disconnect()
-    }
+  // Toasts are transient, so a MutationObserver records every one. createAgent reloads the page, which destroys the
+  // recorder's context: the ledger lives in the test process and an init script reinstalls the recorder after reloads.
+  const toastLedger: ToastEntry[] = []
+  await page.exposeFunction(TOAST_BINDING, (entry: ToastEntry) => {
+    toastLedger.push(entry)
   })
-  const toastEntries = () => toasts.evaluate(({ entries }) => entries.slice())
+  await page.addInitScript(installToastRecorder, TOAST_RECORDER)
+  await page.evaluate(installToastRecorder, TOAST_RECORDER)
+  /** The binding delivers each document's entries to the test process; the live list covers entries still in flight. */
+  const toastEntries = async (): Promise<ToastEntry[]> => {
+    const live = await page.evaluate(
+      (state) => (window as unknown as ToastRecorders)[state]?.entries ?? [],
+      TOAST_STATE
+    )
+    const seen = new Set<string>()
+    return [...toastLedger, ...live].filter((entry) => {
+      const key = JSON.stringify([entry.role, entry.text])
+      if (seen.has(key)) return false
+      seen.add(key)
+      return true
+    })
+  }
 
   try {
     await writeFile(sleeperPath, SLEEPER_SOURCE)
@@ -435,8 +480,9 @@ export async function agentStopTaskCleanup(app: RegressionApp, page: Page, testI
     expect(recorded.filter((entry) => /Failed to stop task|already running/i.test(entry.text))).toEqual([])
     expect(await toolCallCount(), 'exactly one launch per task and nothing after any stop').toBe(launched.length)
   } finally {
-    await toasts.evaluate(({ stop }) => stop()).catch(() => undefined)
-    await toasts.dispose().catch(() => undefined)
+    await page
+      .evaluate((state) => (window as unknown as ToastRecorders)[state]?.stop(), TOAST_STATE)
+      .catch(() => undefined)
     const cleanupErrors = await page
       .evaluate(async (name) => {
         const errors: string[] = []
