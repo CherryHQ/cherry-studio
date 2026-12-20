@@ -222,6 +222,26 @@ describe('cherryPluginWindowCommands', () => {
       expect(dispatch).toHaveBeenCalledTimes(1)
     })
 
+    it.each(['active', 'unopened'])(
+      'falls back to the unnamed placeholder for a zero-width-only name on an %s session',
+      async (state) => {
+        const zeroWidthName = '\u200B\u200C\u200D\u2060'
+        const target = state === 'active' ? mountTarget(true, zeroWidthName) : undefined
+        if (!target)
+          vi.mocked(dataApiService.get).mockResolvedValueOnce({ ...sampleSession, id: sessionId, name: zeroWidthName })
+        const confirm = vi.spyOn(popup, 'confirm').mockResolvedValue(true)
+        const dispatch = vi.fn(async () => true)
+        try {
+          await expect(commands.agent?.turns?.submit?.({ ...request, dispatch })).resolves.toBe(true)
+          const { container } = render(confirm.mock.calls[0][0].content)
+          expect(container.textContent).toContain(i18n.t('common.unnamed'))
+          expect(container.textContent).not.toContain(zeroWidthName)
+        } finally {
+          target?.unregister()
+        }
+      }
+    )
+
     it.each(['abort', 'inactive', 'pending provision'])(
       'skips confirmation on %s during session lookup',
       async (change) => {

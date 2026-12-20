@@ -47,9 +47,13 @@ function resolvePluginDisplayName(pluginId: string, registry: UiPluginRegistry):
   return pluginId
 }
 
+// Zero-width and other format characters survive trim(), so a name made only of them renders blank.
+const INVISIBLE_LABEL_CHARS = /[\s\p{Cf}]/gu
+
 function formatSessionLabel(name: string | null | undefined): string {
   const trimmed = typeof name === 'string' ? name.trim() : ''
-  return trimmed || i18n.t('common.unnamed')
+  // Only the emptiness check drops invisible characters; readable names are rendered unchanged.
+  return trimmed.replace(INVISIBLE_LABEL_CHARS, '') ? trimmed : i18n.t('common.unnamed')
 }
 
 async function resolveUnopenedSessionLabel(sessionId: string): Promise<string> {
