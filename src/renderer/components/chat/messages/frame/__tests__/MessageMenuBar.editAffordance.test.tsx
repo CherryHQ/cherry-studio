@@ -131,6 +131,7 @@ describe('assistant reply editing', () => {
     await user.click(screen.getByRole('button', { name: catalog['chat.message.more'] }))
     const edit = await screen.findByRole('menuitem', { name: catalog['common.edit'] })
     expect(edit).toHaveAttribute('aria-disabled', 'true')
+    expect(edit).toHaveAccessibleDescription(catalog[key])
     await user.hover(edit)
     const tooltip = await screen.findByRole('tooltip')
     expect(tooltip).toHaveTextContent(catalog[key])
@@ -138,6 +139,29 @@ describe('assistant reply editing', () => {
     expect(tooltip).not.toHaveTextContent(key)
     await user.click(edit)
     expect(edit).toBeInTheDocument()
+    expect(startEditing).not.toHaveBeenCalled()
+  })
+
+  it('reveals why Edit is disabled through keyboard navigation without opening the editor', async () => {
+    await i18n.changeLanguage('en-US')
+    const user = userEvent.setup()
+    const startEditing = renderReply([])
+    screen.getByRole('button', { name: 'More actions' }).focus()
+    await user.keyboard('{Enter}')
+
+    const edit = await screen.findByRole('menuitem', { name: 'Edit' })
+    await user.keyboard('{Home}')
+    await waitFor(() => expect(edit).toHaveFocus())
+    await user.keyboard('{ArrowDown}')
+    await waitFor(() => expect(screen.getByRole('menuitem', { name: 'New Branch' })).toHaveFocus())
+    await user.keyboard('{ArrowUp}')
+    await waitFor(() => expect(edit).toHaveFocus())
+    expect(await screen.findByRole('tooltip')).toHaveTextContent(en['chat.message.edit.unavailable.no_text'])
+
+    await user.keyboard('{Enter}')
+    expect(edit).toHaveFocus()
+    await user.keyboard(' ')
+    expect(edit).toHaveFocus()
     expect(startEditing).not.toHaveBeenCalled()
   })
 

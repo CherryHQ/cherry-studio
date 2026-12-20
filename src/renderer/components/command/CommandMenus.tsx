@@ -119,7 +119,7 @@ function useNativeMenuRequest() {
 type Schedule = (run: () => void) => void
 const nativeCommand = Symbol('nativeCommand')
 export type MenuAction = ActionItem<() => void>
-type RenderedItem = ActionItem<(schedule?: Schedule) => void>
+type RenderedItem = ActionItem<(schedule?: Schedule) => void> & { disabledReason?: string }
 type ActionItem<Run> =
   | { type: 'separator' }
   | {
@@ -276,11 +276,19 @@ function ContextItemView({
   return <MenuItemTooltip content={item.description}>{menuItem}</MenuItemTooltip>
 }
 
-function MenuItemTooltip({ children, content }: { children: React.ReactNode; content?: React.ReactNode }) {
+function MenuItemTooltip({
+  children,
+  content,
+  asChild
+}: {
+  children: React.ReactNode
+  content?: React.ReactNode
+  asChild?: boolean
+}) {
   if (!content) return children
 
   return (
-    <Tooltip content={content} placement="right" delay={300} classNames={{ placeholder: 'block' }}>
+    <Tooltip asChild={asChild} content={content} placement="right" delay={300} classNames={{ placeholder: 'block' }}>
       {children}
     </Tooltip>
   )
@@ -440,6 +448,7 @@ function useMenuContributions(
         label: item.label,
         enabled: item.enabled,
         icon: action?.icon ?? renderIcon?.(item.iconKey) ?? tokenIcon(item.iconKey),
+        disabledReason: item.disabledReason,
         description: item.disabledReason ?? action?.description
       }
       if (item.type === 'submenu') return { ...common, type: 'submenu', children: item.children.map(convert) }
@@ -802,6 +811,7 @@ function DropdownItemView({
   onSelectImmediate?: (action: () => void) => void
   onSelectItem?: (action: () => void) => void
 }): React.ReactNode {
+  const descriptionId = useId()
   if (item.type === 'separator') {
     return <DropdownMenuSeparator />
   }
@@ -845,18 +855,34 @@ function DropdownItemView({
       </MenuItemTooltip>
     )
   }
+  const disabled = item.enabled === false
+  // Radix skips disabled items, so keep items with a reason focusable and cancel their selection.
+  const reason = disabled ? item.disabledReason : undefined
   const menuItem = (
     <DropdownMenuItem
-      disabled={item.enabled === false}
+      disabled={disabled && !reason}
+      aria-disabled={disabled || undefined}
+      aria-describedby={reason ? descriptionId : undefined}
+      className={reason ? 'opacity-50' : undefined}
+      textValue={reason ? item.label : undefined}
       variant={item.destructive ? 'destructive' : 'default'}
-      onSelect={select}>
+      onSelect={disabled ? (event) => event.preventDefault() : select}>
       <ContextMenuItemContent icon={item.icon} badge={item.badge} shortcut={item.shortcutLabel || undefined}>
         {item.label}
       </ContextMenuItemContent>
+      {reason && (
+        <span id={descriptionId} aria-hidden="true" className="sr-only">
+          {reason}
+        </span>
+      )}
     </DropdownMenuItem>
   )
 
-  return <MenuItemTooltip content={item.description}>{menuItem}</MenuItemTooltip>
+  return (
+    <MenuItemTooltip asChild={Boolean(reason)} content={item.description}>
+      {menuItem}
+    </MenuItemTooltip>
+  )
 }
 
 /**
