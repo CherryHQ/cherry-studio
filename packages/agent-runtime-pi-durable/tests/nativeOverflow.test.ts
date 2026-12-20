@@ -1,4 +1,14 @@
-import { defineExtension, defineTool, GenerationTask, hook } from '@earendil-works/pi-durable'
+import { BACKGROUND_CONTEXT as context } from '@earendil-works/chord/context'
+import { createModels, fauxProvider, fauxAssistantMessage } from '@earendil-works/pi-ai'
+import {
+  Harness,
+  MemoryStorage,
+  createRegistry,
+  defineExtension,
+  defineTool,
+  GenerationTask,
+  hook
+} from '@earendil-works/pi-durable'
 import { obj } from '@earendil-works/pi-schema'
 import { expect, it } from 'vitest'
 
@@ -100,3 +110,60 @@ it.each(['recover', 'still too long', 'no history'])(
     )
   }
 )
+
+it('compacts before dispatch at the input cap without increasing summary output', async () => {
+  const models = createModels()
+  const faux = fauxProvider({ models: [{ id: 'faux-1', contextWindow: 1_050_000, maxTokens: 128_000 }] })
+  const requests: { maxTokens?: number; summary: boolean }[] = []
+  faux.setResponses(
+    ['old task summary', 'answer'].map((text) => (input, options) => {
+      requests.push({
+        maxTokens: options?.maxTokens,
+        summary: JSON.stringify(input.messages).includes('old task summary')
+      })
+      return fauxAssistantMessage(text)
+    })
+  )
+  models.setProvider(faux.provider)
+  const native = await Harness.open(
+    new MemoryStorage(),
+    {
+      models,
+      registry: createRegistry(),
+      settings: {
+        compaction: {
+          enabled: true,
+          reserveTokens: 16_384,
+          keepRecentTokens: 1,
+          backgroundTokens: 0,
+          modelOverrides: { 'faux/faux-1': { maxInputTokens: 922_000 } }
+        }
+      }
+    },
+    context
+  )
+  try {
+    const root = await native.createConversation(
+      { ownership: { kind: 'ownerless' }, agent: { model: { provider: 'faux', modelId: 'faux-1' } } },
+      context
+    )
+    await native.commit(async (tx) => {
+      await tx.appendEntry(root.id, {
+        kind: 'test.history',
+        model: [{ role: 'user', content: 'x'.repeat(3_300_000), timestamp: 1 }]
+      })
+      await tx.appendEntry(root.id, { kind: 'test.recent', model: [{ role: 'user', content: 'recent', timestamp: 2 }] })
+    }, context)
+    const usage = await root.contextUsage(context)
+    expect(usage?.tokens).toBeGreaterThan(922_000 - 16_384)
+    expect(usage?.tokens).toBeLessThan(1_050_000 - 16_384)
+    native.resume()
+    await root.submit({ type: 'input', content: 'Continue work', whenBusy: 'followUp' }, context)
+    await native.waitForIdle(context)
+    expect(requests).toHaveLength(2)
+    expect(requests[0].maxTokens).toBe(13_107)
+    expect(requests[1].summary).toBe(true)
+  } finally {
+    await native.close(context)
+  }
+})

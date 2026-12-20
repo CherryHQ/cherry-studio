@@ -2,6 +2,7 @@ import { APICallError, JSONParseError, RetryError, TypeValidationError } from 'a
 
 import {
   classifyProviderErrorCodes,
+  getProviderErrorClassificationText,
   getProviderErrorCodes,
   getSafeProviderErrorMessage,
   serializeNestedProviderError
@@ -199,7 +200,7 @@ export function serializeError(error: unknown): SerializedError {
       if (statusCode !== undefined) {
         const errorCodes = getProviderErrorCodes({ data: record })
         category = classifyErrorCategory({
-          text: safeMessage,
+          text: getProviderErrorClassificationText(record),
           codes: errorCodes,
           status: statusCode
         })

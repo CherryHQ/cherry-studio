@@ -38,6 +38,7 @@ import { Sequencer } from '@shared/utils/async'
 import { createLocalError } from '@shared/utils/localError'
 import { getRawModelId } from '@shared/utils/model'
 
+import { resolveAgentCompactionInputLimit } from '../agentContextWindow'
 import { type AgentRuntimeConnectInput, type AgentRuntimeEvent, unavailableNativeContext } from '../types'
 import { prepareDurableDesktop } from './durableDesktop'
 import { createDurableMediaTasksExtension } from './durableMediaExtension'
@@ -72,6 +73,7 @@ export class DurableBackend {
   private readonly roots = new Map<string, DurableRoot>()
   private readonly preparedRoots = new Map<string, { root: DurableRoot; attaching: boolean }>()
   private readonly nativeRoots = new Map<ThreadId, string>()
+  private readonly compactionOverrides: Record<string, { maxInputTokens: number }> = {}
   private readonly transportFailures = new WeakMap<AssistantMessage, RecoverableModelTransportFailure>()
 
   private readonly retired = new Set<DurableRoot>()
@@ -176,13 +178,16 @@ export class DurableBackend {
         backendId: runtimeId(durableStoreId),
         openStorage: async () => root.storage,
         harness: {
-          settings: {
+          settings: () => ({
+            ...(Object.keys(owner.compactionOverrides).length && {
+              compaction: { modelOverrides: owner.compactionOverrides }
+            }),
             retry: {
               enabled: false,
               resumeInterrupted: true,
               transportRetry: (message, state) => planModelTransportRetry(owner.transportFailures.get(message), state)
             }
-          },
+          }),
           telemetry: createPiTelemetry({
             isEnabled: () => application.get('PreferenceService').get('app.developer_mode.enabled'),
             getParent: (attributes) => {
@@ -331,7 +336,7 @@ export class DurableBackend {
       namespace: randomUUID()
     })
     try {
-      const bindModel = (model: Model, provider = providerService.getByProviderId(model.providerId)) => {
+      const bindModel = async (model: Model, provider = providerService.getByProviderId(model.providerId)) => {
         const modelId = formatGatewayModelId(model.providerId, getRawModelId(model))
         const frozen = JSON.stringify([
           context.id,
@@ -342,7 +347,7 @@ export class DurableBackend {
         ])
         const name = `cherry-gateway/${createHash('sha256').update(frozen).digest('hex')}`
         const aliases = checkpoints.filter((ref) => ref.modelId === modelId).map((ref) => ref.provider)
-        return createPiGatewayModelBinding(
+        const binding = await createPiGatewayModelBinding(
           input,
           provider,
           model,
@@ -351,6 +356,13 @@ export class DurableBackend {
           (...args) => host.sink?.retry?.(...args),
           { nativeProviders: [name, ...aliases], transportFailures: this.transportFailures }
         )
+        const maxInputTokens = resolveAgentCompactionInputLimit(model)
+        for (const nativeProvider of [name, ...aliases]) {
+          const key = `${nativeProvider}/${binding.model.id}`
+          if (maxInputTokens === undefined) delete this.compactionOverrides[key]
+          else this.compactionOverrides[key] = { maxInputTokens }
+        }
+        return binding
       }
       const binding = await bindModel(desktop.snapshot.model, desktop.snapshot.provider)
       this.models = binding.modelRuntime

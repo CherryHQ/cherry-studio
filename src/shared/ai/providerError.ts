@@ -162,15 +162,27 @@ function parseProviderJson(value: string): unknown {
     : null
 }
 
+function asRecord(value: unknown): Record<string, unknown> | null {
+  return value && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, unknown>) : null
+}
+
 function providerPayloadFields(value: object) {
   const payload = value as Record<string, unknown>
-  const error = payload.error && typeof payload.error === 'object' ? (payload.error as Record<string, unknown>) : null
-  const detail =
-    payload.detail && typeof payload.detail === 'object' ? (payload.detail as Record<string, unknown>) : null
-  const detailError =
-    detail?.error && typeof detail.error === 'object' ? (detail.error as Record<string, unknown>) : null
+  const error = asRecord(payload.error)
+  const detail = asRecord(payload.detail)
+  const detailError = asRecord(detail?.error)
+  const data = asRecord(payload.data)
+  const dataDetail = asRecord(data?.detail)
+  const streamFields = [
+    asRecord(data?.error),
+    data,
+    asRecord(dataDetail?.error),
+    dataDetail,
+    asRecord(asRecord(data?.response)?.error)
+  ]
 
   return {
+    streamFields,
     error,
     payload,
     detailError,
@@ -198,7 +210,7 @@ function payloadText(value: unknown, decodeDepth = 0, includeParam = false): str
   }
   if (!value || typeof value !== 'object' || Array.isArray(value)) return ''
 
-  const { error, payload, detailError, detail, messages } = providerPayloadFields(value)
+  const { error, payload, detailError, detail, messages, streamFields } = providerPayloadFields(value)
   const issueText = validationIssueText(error, payload, detailError, detail)
   if (issueText) return issueText
   const text =
@@ -210,10 +222,16 @@ function payloadText(value: unknown, decodeDepth = 0, includeParam = false): str
       )
       .find(Boolean) ?? ''
   // Keep field validation distinct from input overflow without exposing param in the displayed message.
-  const param = error?.param ?? payload.param ?? detailError?.param ?? detail?.param
-  return includeParam && typeof param === 'string' && INPUT_TOO_LONG.test(text)
-    ? JSON.stringify({ message: text, param })
-    : text
+  if (!includeParam || !INPUT_TOO_LONG.test(text)) return text
+  const fields = [error, payload, detailError, detail, ...streamFields]
+  return [
+    text,
+    ...fields.flatMap((field) => (typeof field?.param === 'string' ? [JSON.stringify({ param: field.param })] : []))
+  ].join('\n')
+}
+
+export function getProviderErrorClassificationText(payload: object): string {
+  return payloadText(payload, 0, true)
 }
 
 function providerErrorCodes(value: unknown, decodeDepth = 0): string {
@@ -226,9 +244,9 @@ function providerErrorCodes(value: unknown, decodeDepth = 0): string {
     }
   }
   if (!value || typeof value !== 'object' || Array.isArray(value)) return ''
-  const { payload, error, detail, detailError, messages } = providerPayloadFields(value)
+  const { payload, error, detail, detailError, messages, streamFields } = providerPayloadFields(value)
   const nestedCodes = messages.map((candidate) => providerErrorCodes(framedMessagePayload(candidate), decodeDepth))
-  return [payload, error, detail, detailError]
+  return [payload, error, detail, detailError, ...streamFields]
     .flatMap((entry) => {
       if (!entry || Array.isArray(entry)) return []
       return [entry.code, entry.type].filter(
@@ -386,8 +404,13 @@ export function extractProviderErrorFromValidationValue(value: unknown): Validat
     }
   }
 
+  const param = errorRecord.param ?? payload.param
+  const classificationMessage =
+    typeof param === 'string' && INPUT_TOO_LONG.test(rawMessage)
+      ? JSON.stringify({ message: rawMessage, param })
+      : rawMessage
   const classified = classifyErrorCategory({
-    text: [rawMessage, type, typeof code === 'string' ? code : ''].filter(Boolean).join('\n'),
+    text: [classificationMessage, type, typeof code === 'string' ? code : ''].filter(Boolean).join('\n'),
     status
   })
   // A structured provider error payload arrived over a completed HTTP exchange, never a local network error.

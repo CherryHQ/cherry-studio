@@ -1069,3 +1069,17 @@ it.each([
   const error = new APICallError({ message, url: 'https://provider.invalid', requestBodyValues: {} })
   expect(serializeError(error)).toMatchObject({ providerErrorCategory: 'bad_request', message: 'Input is too long.' })
 })
+
+it.each(['name', ''])('classifies validation failures without displaying param %j', (param) => {
+  const message = 'Input is too long.'
+  const error = { message, type: 'invalid_request_error', code: 'validation_error' }
+  for (const value of [{ error: { ...error, param } }, { error, param }]) {
+    const result = serializeNestedProviderError(
+      new TypeValidationError({ value, cause: new Error('Invalid response') })
+    )
+    expect(result).toMatchObject({
+      message,
+      providerErrorCategory: param === '' ? 'context_length' : expect.not.stringMatching(/^context_length$/)
+    })
+  }
+})

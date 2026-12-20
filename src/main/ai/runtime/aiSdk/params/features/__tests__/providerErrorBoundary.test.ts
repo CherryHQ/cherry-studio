@@ -1,8 +1,12 @@
+import { createOpenAI } from '@ai-sdk/openai'
+import type { LanguageModelV3StreamPart } from '@ai-sdk/provider'
 import { wrapLanguageModel } from 'ai'
 import { describe, expect, it } from 'vitest'
 
 import { coreExtensions, ExtensionRegistry } from '@cherrystudio/ai-core/provider'
 import { serializeError } from '@main/ai/utils/serializeError'
+import { objectGatewayError } from '@main/features/apiGateway/errors'
+import { ProviderContextOverflowError } from '@shared/ai/providerError'
 
 import { normalizeProviderError, providerErrorBoundaryMiddleware } from '../providerErrorBoundary'
 
@@ -87,5 +91,44 @@ describe('provider request header errors', () => {
     const result = await model.doGenerate({ prompt: [{ role: 'user', content: [{ type: 'text', text: '你好' }] }] })
     expect(JSON.parse(body).messages).toEqual([{ role: 'user', content: '你好' }])
     expect(result.content).toContainEqual({ type: 'text', text: '你好' })
+  })
+})
+
+it.each(['name', ''])('routes a Responses error after output with param %j through the gateway', async (param) => {
+  const message = 'Input is too long.'
+  const frames = [
+    { type: 'response.output_text.delta', item_id: 'msg_1', delta: 'hello', sequence_number: 1 },
+    {
+      type: 'error',
+      sequence_number: 2,
+      error: { type: 'invalid_request_error', code: 'validation_error', message, param }
+    }
+  ]
+  const provider = createOpenAI({
+    apiKey: 'test',
+    fetch: async () =>
+      new Response(frames.map((frame) => 'data: ' + JSON.stringify(frame) + '\n\n').join(''), {
+        headers: { 'content-type': 'text/event-stream' }
+      })
+  })
+  const model = wrapLanguageModel({ model: provider.responses('gpt-4o'), middleware: providerErrorBoundaryMiddleware })
+  const { stream } = await model.doStream({ prompt: [{ role: 'user', content: [{ type: 'text', text: 'hi' }] }] })
+  const parts: LanguageModelV3StreamPart[] = []
+  await stream.pipeTo(
+    new WritableStream({
+      write(part) {
+        parts.push(part)
+      }
+    })
+  )
+  expect(parts).toContainEqual(expect.objectContaining({ type: 'text-delta', delta: 'hello' }))
+  const error = parts.find((part) => part.type === 'error')?.error
+  expect(error instanceof ProviderContextOverflowError).toBe(param === '')
+  const serialized = serializeError(error)
+  expect(serialized.message).toBe(message)
+  expect(serialized.providerErrorCategory === 'context_length').toBe(param === '')
+  expect(objectGatewayError(error, serialized, 'openai-responses')).toMatchObject({
+    status: 400,
+    error: { error: { code: param === '' ? 'context_length_exceeded' : 'bad_request' } }
   })
 })

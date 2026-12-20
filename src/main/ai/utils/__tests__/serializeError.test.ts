@@ -564,3 +564,13 @@ describe('serializeError', () => {
     })
   })
 })
+
+it.each(['name', ''])('keeps SDK field %j private when serializing an input rejection', (param) => {
+  const message = 'Input is too long.'
+  const error = { message, param, code: 'validation_error' }
+  for (const data of [error, { error }, { response: { error } }, { detail: { error } }, { detail: error }]) {
+    const result = serializeError({ message, statusCode: 400, data })
+    expect(result.message).toBe(message)
+    expect(result.providerErrorCategory === 'context_length').toBe(param === '')
+  }
+})
