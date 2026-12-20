@@ -1210,25 +1210,35 @@ describe('McpEventSubscriptionService', () => {
   })
 
   it.each([
-    ['Paused via global Kill Switch', 'kill_switch'],
-    ['MCP server disabled, removed, or reconfigured; subscription paused', 'server_changed'],
-    ['MCP server was disabled, removed, or reconfigured; subscription paused and cursor cleared', 'server_changed'],
-    ['Circuit breaker opened after 15 consecutive unattended fires', 'circuit_breaker'],
-    ['Transport: Circuit breaker opened after 15 consecutive unattended fires', null]
-  ])('projects saved legacy reason "%s" without rewriting it', async (lastError, lastErrorCode) => {
+    ['paused', 'Paused via global Kill Switch', 'kill_switch'],
+    ['paused', 'MCP server disabled, removed, or reconfigured; subscription paused', 'server_changed'],
+    [
+      'paused',
+      'MCP server was disabled, removed, or reconfigured; subscription paused and cursor cleared',
+      'server_changed'
+    ],
+    ['circuit_open', 'Circuit breaker opened after 15 consecutive unattended fires', 'circuit_breaker'],
+    ['paused', 'Transport: Circuit breaker opened after 15 consecutive unattended fires', null],
+    ['paused', 'Circuit breaker opened after 3 consecutive unattended fires', null],
+    ['paused', 'Circuit breaker opened after 15 consecutive unattended fires', null],
+    ['circuit_open', 'Circuit breaker opened after 3 consecutive unattended fires', null],
+    ['error', 'Paused via global Kill Switch', null],
+    ['error', 'MCP server disabled, removed, or reconfigured; subscription paused', null]
+  ])('projects %s legacy reason "%s" without rewriting it', async (status, lastError, lastErrorCode) => {
     const h = setupHarness()
     await h.start()
     const watch = await h.service.createSubscription(externalWatch)
     const read = () => dbh.db.select().from(jobScheduleTable).where(eq(jobScheduleTable.id, watch.id)).get()
     const metadata = {
       ...read()?.metadata,
-      status: lastErrorCode === 'circuit_breaker' ? 'circuit_open' : 'paused',
+      status,
       lastError
     }
     Reflect.deleteProperty(metadata, 'lastErrorCode')
     dbh.db.update(jobScheduleTable).set({ enabled: false, metadata }).where(eq(jobScheduleTable.id, watch.id)).run()
 
     expect(h.service.listSubscriptions({ agentId: 'agent-1' })[0]).toMatchObject({
+      status,
       lastErrorCode,
       lastError: lastErrorCode ? null : lastError
     })
