@@ -221,7 +221,7 @@ export type McpEventSchemas = {
     serverName: string
     sourceRequestId?: string
     requestId: string
-    topicId: string
+    topicId?: string
     kind: 'elicitation' | 'sampling' | 'roots'
     payload: unknown
     taskId?: string

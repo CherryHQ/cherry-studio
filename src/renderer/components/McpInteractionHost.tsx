@@ -130,7 +130,7 @@ function McpInteractionDialog({
       onClose={() => void finish('cancel')}
       actions={
         <>
-          {inline && (
+          {(inline || current.kind === 'elicitation') && (
             <Button
               type="button"
               variant="ghost"
@@ -208,7 +208,7 @@ function McpInteractionDialog({
 }
 
 type Draft = { values?: Record<string, unknown>; taskValues?: Record<string, Record<string, unknown>> }
-type Pending = { id: string; topicId: string; draft: Draft } & ({ request: Interaction } | { task: McpTaskDetail })
+type Pending = { id: string; topicId?: string; draft: Draft } & ({ request: Interaction } | { task: McpTaskDetail })
 
 export function McpInteractionHost({ children }: { children?: ReactNode } = {}) {
   const [queue, setQueue] = useState<Pending[]>([])
@@ -242,7 +242,8 @@ export function McpInteractionHost({ children }: { children?: ReactNode } = {}) 
         },
         forTopic(topicId) {
           const pending = queue.find(
-            (item) => item.topicId === topicId && ('task' in item || item.request.kind === 'elicitation')
+            (item) =>
+              Boolean(topicId) && item.topicId === topicId && ('task' in item || item.request.kind === 'elicitation')
           )
           if (!pending) return
           return {

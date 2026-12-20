@@ -8,6 +8,10 @@ vi.mock('@application', () => ({ application: { get: appGetMock } }))
 import { mcpHandlers } from '../mcp'
 
 const runtime = {
+  runDesktopRequest: (_windowId: string, _requestId: string, run: (signal: AbortSignal) => unknown) =>
+    run(new AbortController().signal),
+  getResource: vi.fn().mockResolvedValue({ contents: [] }),
+  getPrompt: vi.fn(),
   abortTool: vi.fn(),
   authorizeServer: vi.fn(),
   removeServer: vi.fn(),
@@ -26,6 +30,19 @@ beforeEach(() => {
 })
 
 describe('mcpHandlers', () => {
+  it.each([undefined, 'topic-1'])('preserves desktop interaction ownership for topic %s', async (topicId) => {
+    const requestId = crypto.randomUUID()
+    const input = { serverId: 's', requestId, topicId }
+    await mcpHandlers['mcp.server.read_resource_preview']({ ...input, uri: 'qa://form', maxChars: 16384 }, ctx)
+    await mcpHandlers['mcp.server.get_prompt']({ ...input, name: 'form' }, ctx)
+
+    for (const method of [runtime.getResource, runtime.getPrompt]) {
+      expect
+        .soft(method.mock.calls[0][0].interactionContext)
+        .toStrictEqual(topicId ? { windowId: 'w1', requestId, topicId } : { windowId: 'w1', requestId })
+    }
+  })
+
   it('refresh_tools triggers passive background discovery without interactive OAuth', async () => {
     await mcpHandlers['mcp.server.refresh_tools']({ serverId: 's' }, ctx)
     expect(catalog.refreshTools).toHaveBeenCalledWith('s')
