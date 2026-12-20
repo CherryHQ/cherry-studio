@@ -119,6 +119,20 @@ describe('Core tool presenters (AC3, AC8, AC9)', () => {
     expect(screen.getAllByText('echo hello')).toHaveLength(1)
   })
 
+  it('shows plain text for 256-color and true-color Bash output while collapsed', () => {
+    render(
+      <AgentToolCallCard
+        toolCallId="bash-sgr"
+        toolName={AgentToolsType.Bash}
+        input={{ command: 'printf color samples' }}
+        output={'\u001b[38;5;61mInformational line\u001b[0m\n\u001b[38:2::28:145:237mArchive finished\u001b[0m'}
+        status="done"
+      />
+    )
+
+    expect(screen.getByText(/Informational line/).textContent).toBe('Informational line\nArchive finished')
+  })
+
   it('keeps just six recent lines until expanded and honors collapse across updates', async () => {
     const user = userEvent.setup()
     const shell = (tail: string) => (
