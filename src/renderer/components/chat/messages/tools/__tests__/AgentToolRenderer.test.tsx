@@ -10,7 +10,7 @@ import { EVENT_NAMES, EventEmitter } from '@renderer/services/EventService'
 import { isDeferredToolOutput } from '@shared/ai/transport'
 import type { CherryMessagePart } from '@shared/data/types/message'
 
-import { ToolBlockGroup } from '../../blocks/ToolBlockGroup'
+import { ToolBlockGroupContent } from '../../blocks/ToolBlockGroup'
 import { AgentExecutionTimeline } from '../agent/AgentExecutionTimeline'
 import { agentInlineResultPresentationRegistry } from '../agent/agentInlineResultPresentationRegistry'
 import { AskUserQuestionOptimisticInputProvider } from '../agent/AskUserQuestionOptimisticContext'
@@ -1160,10 +1160,7 @@ describe('AgentExecutionTimeline', () => {
           response: 'ok'
         })
 
-        render(<ToolBlockGroup items={[{ id: 'agent-group', view: toolResponse }]} />)
-
-        const groupTrigger = screen.getByTestId('child-tool-group').querySelector('button')!
-        fireEvent.click(groupTrigger)
+        render(<ToolBlockGroupContent items={[{ id: 'agent-group', view: toolResponse }]} />)
 
         const row = screen.getByRole('button', { name: /Inspect renderer/, pressed: false })
         expect(within(row).getByText('Requested model: OpenRouter Claude Sonnet 4.5')).toBeVisible()
