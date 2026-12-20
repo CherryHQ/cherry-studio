@@ -4,7 +4,7 @@
 
 ## 如何评审这个分支
 
-建议先从第 9 节的[协作规则](#pa-unified-flow)、[派工后让出](#pa-dispatch-release)和[审批流程](#pa-approval-runtime)入手，再按下表复核实现。第 1–8 节保留设计演进、候选契约、历史源码对照和验收目标。文中的“首版”指 M1–M3 的范围。当前分支还包含 [M4A 的 Projects 入口](../../../src/renderer/routes/app/projects.tsx)，M4B 多目录仍单独规划。
+新方案先读[第 10 节的职责边界](#pa-responsibility)、[M1–M4 审查范围](#pa-responsibility-review)和[M3 取舍](#pa-m3-review)。核对当前实现时，从第 9 节的[协作规则](#pa-unified-flow)、[派工后让出](#pa-dispatch-release)和[审批流程](#pa-approval-runtime)入手，再按下表复核实现。第 1–8 节保留设计演进、候选契约、历史源码对照和验收目标。文中的“首版”指 M1–M3 的范围。当前分支还包含 [M4A 的 Projects 入口](../../../src/renderer/routes/app/projects.tsx)，M4B 多目录仍单独规划。
 
 | 评审问题 | 当前分支的行为与证据 |
 | --- | --- |
@@ -1345,3 +1345,70 @@ pnpm exec playwright test tests/e2e/smoke/personalAssistant.test.ts tests/e2e/sm
 3. [中英文提案](../../../.agents/notes/proposed/feature/2026-12-09-local-project-coordinator.zh.md#项目范围与文件)、[运行时说明](../../dev/references/ai/agent-session-runtime.md#personal-assistant-work-requests)与 M1–M3 开发计划已同步。
 
 **前一轮交接验证。** 覆盖 367 项主进程测试、41 项 Pi Durable 原生验证、18 项界面测试和 15 项 Electron 桌面场景。桌面验证使用本地模拟模型服务，未评测真实模型改写指令的质量。
+
+<a id="pa-responsibility"></a>
+
+## 10. PA 负责协调，执行方式由任务决定
+
+**12 月 20 日讨论结论。** PA 负责确定工作由谁管理、交给谁执行、结果回到哪里。一个能力脱离 PA 仍然成立时，先查 Cherry 已有实现。只有跨会话路由、授权范围、执行身份或交付可靠性确实有差异时，才在 PA 保留相应逻辑。第 4、5、6、9 节中的旧设计和 [M3 开发计划](2026-12-17-personal-assistant-m3.md)保留为对照。M3 的落地范围见本节末尾。
+
+### 定时任务的边界
+
+- **挂载和触发。** 复用既有任务管理、排期、到期触发和运行记录。计划归属、执行目标、回执接收方可以不同。普通工作交给指定执行者，确需重新分工才唤醒总管。
+- **执行。** 例如“每天检查星舟项目的 `risk.md`”，执行者在已有权限的项目工作目录里按路径读取当时的文件。监控方式、比较依据、哈希、文件监听和业务条件由执行者或通用任务能力处理。PA 无需理解文件名、登记每个来源或要求模型调用专门的观察工具来证明已读。
+- **回执。** 复用执行结果和投递记录。PA 将可公开的结果、失败或待处理状态路由到原交办入口。静默完成不应再经其他出口打扰用户。重试投递不能重跑已经完成的工作。
+- **历史和授权。** 上传快照、获准读取的原文件和跨目录交接继续遵循原有访问范围。按路径读取的前提是执行环境有权访问该路径。普通路径不能替代跨目录的授权，也不能把上传副本当成会自动更新的原件。
+
+### 本次评审的取舍
+
+**确认的方向**　同一总管、同一配置下，用户消息与回执切换不应改变工具声明及顺序。事件差异放在增量 SR，执行时沿用权限和目标校验。全局与项目角色的固定差异、显式配置变化和既有 Tool Search 分开验证。
+
+**待对照的方向**　倾向让模型在派工后自行结束回合。当前分支仍对符合条件的纯派工回合使用 `control.terminate`。先比较单条输入同时要求即时回答和异步派工时的漏答、额外推理与等待时间，再决定是否撤去该行为。既有批量受理和回执机制独立保留。
+
+**删减前提**　先明确现有消费者、接替它的实现、不能丢的行为和验证用例。普通能力可替代时才删重复实现。若削弱了已承诺的体验，单独标为产品取舍。尤其要区分“每天读取当前内容”和“自创建时起只报告新增项”。后者仍需可用的比较依据，但 PA 不规定如何取得它。
+
+<a id="pa-responsibility-review"></a>
+
+### M1–M4 审查范围
+
+本轮静态核对基于 `420233859f`。**建议只对 M3 做结构调整。** M4A 随 M3 检查展示和入口。M1、M2 用来验证改动不会破坏原行为。下表记录评审建议，不代表已批准删除或已执行测试。
+
+| 阶段 | 本轮建议 | 需要保留的行为 |
+| --- | --- | --- |
+| M1 总管与会话 | 保持现有结构。[普通派工自动放行](../../../src/main/ai/runtime/piDurable/piBehaviorHost.ts#L351)后，[旧审批文案](../../../src/renderer/pages/personalAssistant/PersonalAssistantApprovals.tsx#L89)仅作为清理候选。先通过生产入口确认哪些预览仍会出现 | 固定主会话、追加输入、后台回执与恢复。保留新工作树审批、Worker 工具审批冒泡、实际执行前的目标与内容复核 |
+| M2 递归委派 | 保持现有结构。[项目摘要查询](../../../src/main/ai/agentSession/coordinatorProjects.ts#L23)目前只找到测试调用。先核对[模型可查的工作](../../../src/main/ai/agentSession/coordinatorDispatch.ts#L575)与界面可见结果的范围，再决定是否移除这个辅助函数 | 直派与项目转派、项目固定会话、修订及跨轮责任。下级受理后上级可以结束本轮，[最终回执](../../../src/main/ai/agentSession/coordinatorReply.ts#L236)仍能返回原交办方 |
+| M3 定时工作 | 核对计划写入入口、文件观察、工具声明和结果交付。具体取舍见下文 | 按约定处理到期和错过的触发，不重复执行，投递到正确会话，区分已受理、已完成、无法判断与已通知 |
+| M4A 项目界面 | [项目概览](../../../src/renderer/pages/personalAssistant/ProjectOverview.tsx#L116)和[全局计划列表](../../../src/renderer/pages/personalAssistant/PlanCard.tsx#L671)已共用卡片。优先共用同名计划的区分规则。加载、空态和重试展示可以随下一次界面改动合并 | 保留项目过滤、工作聚合、详情跳转、续接目标、失效提示和手动执行重试标识。两处订阅是否引发重复请求需要实测 |
+| M4B 多目录 | [路线图](2026-12-17-personal-assistant-roadmap.md)中的后续工作，本分支没有相应实现可删 | 后续优先评估通用 Workspace 的能力 |
+
+<a id="pa-m3-review"></a>
+
+### M3 改造决定
+
+**统一入口。** 时间、文件变化和下级回执分别沿用已有来源。来源提交事实后通过 `publishCoordinatorEvent` 通知目标，Session 队列按原记录复核，Scheduler 选择可执行输入。来源不启动第二套调度。事件只带引用，重复提示可合并，实际工作按原始记录领取。保留用户输入与 Steer 的低延迟路径、纯提醒的直接投递、暂停、撤权和重启恢复。
+
+**判定边界。** 创建任务时由 Agent 确定执行目标和何时需要响应。只需知情时按需查询或下轮追加 SR。需要决策时唤醒已获授权的执行者或总管。已有到期协调和收齐回执后的汇总继续沿用。单纯确认状态不值得一次独立模型调用。通知与执行分开，完成回执本身不扩大授权。
+
+**材料与工具。** 复用现有文件观察服务。变化只提示可能需重读，连续保存可合并。定时检查仍须按期执行，停机期间没有事件不代表内容未变。由执行 Agent 判断比较方式与业务条件，已有历史可用时沿用。仅在任务要求时做初始读取。保留 AC15 的只读、失败及撤权保证，等价替代前兼容已有受管记录。同一运行角色固定工具声明，只移除 PA 在请求前动态删改工具的逻辑，保留增量 SR、执行校验和既有 Tool Search。
+
+**管理入口。** 创建请求独立防重，编辑和控制共用现有管理入口。复用 Cherry 的排期和会话约束。改时间不应丢失已消耗次数或可用历史，更换材料不应沿用原材料的比较结果。新增可编辑范围以实际接通工具和界面的字段为准。
+
+**验证。** 对照普通提醒、同一时点重复触发、连续变化、用户插入、项目暂停与恢复、跨轮回执、无变化静默、读取失败及再次成功、工具前缀稳定与越权拒绝。上述是改造目标，已实现范围由实际验证记录说明。
+
+### M3 逐段核对与实施边界
+
+**已经复用的部分。** [保存计划](../../../src/main/ai/agents/paSchedulePlans.ts#L280)登记既有 `agent.task`，由 [JobManager](../../../src/main/core/job/JobManager.ts#L2398) 驱动。[登记本次运行](../../../src/main/ai/agents/paScheduleRuns.ts#L107)复用运行记录，在同一事务中去重、入队并按触发类型更新下次时间。保留现有路径。到期事件与总管空闲检查碰到同一时点，只能登记一次。
+
+**真正的分歧在触发之后。** [任务处理器](../../../src/main/ai/agents/agentTaskJobHandler.ts#L157)收到 PA 计划时负责交接。交接成功时，下级可能才开始工作。[普通定时执行器](../../../src/main/ai/agents/runAgentTask.ts#L4)每次新开后台会话，复用模式会尝试从原会话分叉，无法分叉时可从空上下文开始。普通运行还可能发出[独立完成通知](../../../src/main/ai/agents/agentTaskNotification.ts#L30)。直接切换会改变固定会话续接和静默交付。只有通用入口支持指定会话、回执返回和关闭额外通知时，才能替换相应接线。
+
+| 环节 | 当前实现 | 保留的行为 |
+| --- | --- | --- |
+| 计划管理 | [创建](../../../src/main/ai/agents/paSchedulePlans.ts#L177)按原始请求防重。[编辑与控制](../../../src/main/ai/agents/paScheduleManagement.ts#L114)由 UI 与总管共用，接受指令、通知方式、条件、时间与时区的局部修改 | 同键异参冲突，旧版本拒绝。改文案不重排时间，提醒不能设条件。编辑遇到未完成的首次检查时，按新修订登记，暂停期间不能启动。已有成功结果时不重复初始化。当前不迁移归属、目标或材料 |
+| 事件入口 | [已提交的输入和回执](../../../src/main/ai/agentSession/coordinatorEvents.ts#L17)只传目标和记录引用。[队列](../../../src/main/ai/agentSession/AgentSessionDeliveryService.ts#L116)重查已提交事实并处理用户优先级。[结算](../../../src/main/ai/agents/paScheduleAwareness.ts#L344)按会话合并执行者、负责人和出口的提示 | MCP 的会话订阅沿用现有权限和投递。事件载荷不授予总管身份，不自动把一条定时计划转为实时监听 |
+| 知情和执行 | `lookup` 按需查询，`next_turn` 随下一次相关输入提供状态。`wake` 立即重查负责人的队列并保留状态，只有状态时不创建模型回合。需要派工的计划选择 `execution: coordinate` | [状态只领取一次](../../../src/main/ai/agents/paScheduleAwareness.ts#L210)，旧版已预留回合仍可恢复。汇总只面向本次授权的工作 |
+| 工具声明 | [Pi 初始化注册](../../../src/main/ai/runtime/piDurable/durableDesktop.ts#L382)确定角色和受管计划的工具范围。保留 SR、Tool Search、调用复核与回合结束处理 | 同配置下事件切换不改写历史声明。静默计划、初始化、子会话和普通会话不能借用总管权限 |
+| 文件与比较 | 已获准的项目路径由执行者按需读取。选定附件沿用[受限读取](../../../src/main/ai/agents/paScheduleObservation.ts#L171)，普通读取不写观察凭证，不提供记录和查询比较结果的工具 | 仅 `observeOnCreate` 监控保留首次只读和上次成功结果。授权、撤销、历史可比性与无变化静默继续生效 |
+
+**例子。** [AC15](../../../.agents/notes/proposed/feature/2026-12-09-local-project-coordinator.zh.md#L258) 要求周一已有 A、周五新增 B、随后读取失败、恢复后新增 C 时，只通知 B、C 各一次。文件监听只给出失效提示。执行者须使用可比较的历史，无法比较时报告无法判断。复用 [已有文件事件](../../../src/main/services/file/observation/FileObservationService.ts#L76)的会话订阅时，已完成投递的引用进入同一队列。监听不替代到期检查。PA 尚未提供针对任意文件单独配置“只加 SR 或立即执行”的新入口。
+
+**回归场景。** [编辑、重启和单次投递](../../../tests/e2e/smoke/personalAssistantSchedules.test.ts#L213)、[授权原件与条件通知](../../../tests/e2e/smoke/personalAssistantSchedules.test.ts#L558)、[项目暂停恢复](../../../tests/e2e/smoke/personalAssistantSchedules.test.ts#L765)、[多项回执汇总](../../../tests/e2e/smoke/personalAssistantSchedules.test.ts#L949)。

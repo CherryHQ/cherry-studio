@@ -400,19 +400,27 @@ also require their own lifecycle and product decisions.
 
 A [Personal Assistant plan](../job-and-scheduler/overview.md#handler-owned-schedules) hands off a durable occurrence to its verified target. Foreground user input (P0) wins at the next selection boundary. A ready scheduled occurrence (P2) competes with other background inputs by ready time and its waiting allowance. The accepted run's terminal turn determines the execution outcome. Publication settles separately. Missed occurrences are recorded without running them.
 
-When an interrupted scheduled turn has reserved its local messages but Pi has no native binding yet, recovery checks for pending user input before preparing the branch and again in the admission transaction. This applies to execution and owner wake-ups. A user input that wins either check leaves the reservation in place for the next idle pass. A turn that Pi already accepted stays on its original recovery path.
+When an interrupted scheduled turn has reserved its local messages but Pi has no native binding yet, recovery checks for pending user input before preparing the branch and again in the admission transaction. This applies to scheduled execution and previously reserved owner wake-ups. A user input that wins either check leaves the reservation in place for the next idle pass. A turn that Pi already accepted stays on its original recovery path.
 
 Managed Pi Durable execution and recovery use private contexts. Public and remote history, forks and reference-history handoff exclude their inputs and replies. Model diagnostics suppress request tracing and AI SDK DevTools and redact provider errors.
 
 The interactive global coordinator can create, list and change [plans](../job-and-scheduler/scheduled-tasks-page.md) in the desktop app. The coordinator writes an executable instruction and, for conditional delivery, the notification condition. Main checks the current interactive request, scope and plan parameters. A change requires a reference from this request and the expected revision. The coordinator need not quote the user. A scheduled turn cannot call management tools.
 
-The local Plans dialog reads `GET /pa/schedules`. The `ai.pa.schedule.change` command verifies the window and the plan revision before accepting a change. A manual run has an operation ID so a repeated submission can acknowledge the original run.
+Committed deliveries and schedule outcomes notify the session queue by reference. The queue reads the source records again. An execution target that also owns and receives the result receives one scheduling signal per settlement.
+
+The local Plans dialog reads `GET /pa/schedules`. The dialog and the coordinator share one command for changes to instructions, delivery mode, conditions and timing. The `ai.pa.schedule.change` command verifies the window and the plan revision before accepting a change. A manual run has an operation ID so a repeated submission can acknowledge the original run.
 
 A user can ask a project coordinator about runs of plans it owns. The native
 `schedule_run_status` tool returns status facts for the verified input. A plan
 with `next_turn` awareness contributes a status once to the next eligible
 owner input. Opening an overview or talking to a different project leaves it
-pending.
+pending. With `wake`, the queue also checks immediately for work the owner
+can take. A status alone never starts a new model turn. Use `coordinate`
+when the scheduled task itself needs a decision.
+
+Reading a selected source for a current-value check leaves no comparison
+record. Plans that request an initial comparison retain the restricted
+read-only first turn and access to the last successful observation.
 
 A scheduled coordinator can issue instructions to new built-in workers. The global coordinator can also assign work to the plan’s project coordinator. Main forwards the saved instruction for that occurrence and leaves the original setup conversation out. Only that project can issue the next level of work. The existing delivery service keeps scheduled requests and their receipts at P2. Project progress leaves the original obligation open. Final receipts stay on private branches outside ordinary work cards.
 

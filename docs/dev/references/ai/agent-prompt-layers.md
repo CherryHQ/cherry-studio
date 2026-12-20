@@ -40,6 +40,11 @@ Assistant definition for verified global and project roots and their prompt prev
 The role directs replies to follow the user's language. The Agent role alone
 does not establish a coordinator binding.
 
+A root's role and execution profile determine which coordination and schedule
+tools Pi registers. A new event can add a reminder. It leaves the declared
+tools and their order alone. Main checks the current input and authority
+again when a tool runs.
+
 Each real user input gets a short request reference in a separate reminder.
 When several inputs share a model turn, the coordinator selects the intended
 request for each work item and each public response. Selecting a card adds

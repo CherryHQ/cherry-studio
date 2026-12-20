@@ -45,7 +45,7 @@
 
 **Interfaces**
 
-- `AgentJobsService.savePlan(origin: TrustedTurn, input: PlanInput): PlanCardData`。`PlanInput` 采用评审稿的 `owner`（global/project/work 对应的范围引用）、`execution`（remind/work/coordinate）、`target?`（已有目标引用）、`awareness`（lookup/next_turn/wake）、`delivery`（always/conditional/silent）、`condition?`（整理后的用户通知条件）、`instruction, attachments?, timezone, trigger, observeOnCreate?`。编辑另带 `id, expectedRevision`。复用 `Trigger`。引用由 Main 验证。
+- `AgentJobsService.savePlan(origin: TrustedTurn, input: PlanInput): PlanCardData`。`PlanInput` 采用评审稿的 `owner`（global/project/work 对应的范围引用）、`execution`（remind/work/coordinate）、`target?`（已有目标引用）、`awareness`（lookup/next_turn/wake）、`delivery`（always/conditional/silent）、`condition?`（整理后的用户通知条件）、`instruction, attachments?, timezone, trigger, observeOnCreate?`。创建请求只负责新建和幂等重放。编辑通过 `applyPaPlanChange` 提交 `id, expectedRevision, patch`，支持指令、时间、时区、交付方式及条件。复用 `Trigger`。引用由 Main 验证。
 - `PlanCardData` 含 `id, revision, owner, workspaceId?, execution, target?, sources, timezone, trigger, awareness, delivery, instruction, nextRun, firstObservedAt?, state, blocker?`，目标与来源只含获准显示的引用与名称。
 
 - [ ] **1.1** 三种归属分别建计划。两份工作向同一 PA 汇报，再试重复占用执行目标、失效绑定、同键改目标和越权项目。
@@ -113,7 +113,7 @@ expect(runsWhileBusy.map(r => r.status)).toEqual(['queued', 'queued'])
 ```
 
 - [ ] **3.2** 运行 `pnpm test:main src/main/ai/agents/__tests__/paScheduleAdmission.test.ts`，证明普通任务重叠时被合并跳过，或走 `taskRunSession.ts` 分叉。
-- [ ] **3.3** 受管 Job 在普通 `recordRunStarted` 前交接，持久化受理后释放 Job。按同计划串行保留各时点，实际领取才记 running。两个会话入口在 M1 锁内复查，忙时保留既有待领项，禁止让 `openTaskRunSession` 自动分叉或失效补建。重验分支、复用修订、环境、范围和预算，全局跨项目需逐项目核验，禁止项目互派与执行会话横向派工。工作和回执均保留 schedule 来源。固定提醒直接进入获准发布，固定分析进入原会话。`lookup` 仅可查，`next_turn` 追加相关 SR，`wake` 按责任唤醒。
+- [ ] **3.3** 受管 Job 在普通 `recordRunStarted` 前交接，持久化受理后释放 Job。按同计划串行保留各时点，实际领取才记 running。两个会话入口在 M1 锁内复查，忙时保留既有待领项，禁止让 `openTaskRunSession` 自动分叉或失效补建。重验分支、复用修订、环境、范围和预算，全局跨项目需逐项目核验，禁止项目互派与执行会话横向派工。工作和回执均保留 schedule 来源。固定提醒直接进入获准发布，固定分析进入原会话。`lookup` 仅可查，`next_turn` 追加相关 SR，`wake` 立即重查负责人队列，状态随下次相关输入提供。仅为知情不启动模型，确需决策时由计划指定 `coordinate`。
 - [ ] **3.4** 复跑 3.2 与 `pnpm test:main src/main/ai/agentSession/__tests__/coordinatorScheduler.test.ts src/main/ai/agentSession/__tests__/AgentSessionRuntimeService.test.ts`，验证独项立即领取、同分按原序、Follow-up 不插队，已接纳输入不重排。记录后台最长等待。
 - [ ] **3.5** 提交 `git commit -S --signoff -m "feat(pa-schedules): admit scheduled work through the session owner"`。
 
@@ -209,7 +209,7 @@ expect(afterRemoval.sessionIds).toEqual(beforeRemoval.sessionIds)
 
 - `GET /pa/schedules` 返回 `PlanCardData[]`，可按获准的 `workspaceId` 过滤。`PlanCard({ plan }: { plan: PlanCardData })` 复用 `src/renderer/components/ScheduledTask/scheduleForm.ts`。`ai.pa.schedule.change` 携带 `id, expectedRevision, action, patch?`，动作为 edit、pause、resume、run 或 remove。Main 从窗口会话核权，与真实模型工具共用校验后写入逻辑。 受信用户操作直接使用已校验的 IPC 来源，不构造虚假模型回合。
 
-- [ ] **7.1** 从 PA 建周报监控，编辑时区并重开。另建一份同目标汇报计划。周报在执行时追问进度，关闭窗口后再开，按任务 5、6 重演重启与通知。
+- [ ] **7.1** 从 PA 建周报监控，编辑指令和时区并重开，确认后续执行采用已修改的指令。另建一份同目标汇报计划。周报在执行时追问进度，关闭窗口后再开，按任务 5、6 重演重启与通知。
 
 ```ts
 expect(createDialogs).toHaveLength(0)
