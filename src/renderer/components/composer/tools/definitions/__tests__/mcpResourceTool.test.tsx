@@ -55,13 +55,13 @@ function findResourceLauncher() {
   return launchers?.find((launcher) => launcher.id === MCP_RESOURCES_LAUNCHER_ID)
 }
 
-function createChatRuntimeView() {
+function createChatRuntimeView(mcpMode = 'auto') {
   return (
     <McpResourceComposerRuntime
       context={
         {
           actions: { onTextChange: vi.fn() },
-          assistant: { id: 'assistant-1', settings: { mcpMode: 'auto' } },
+          assistant: { id: 'assistant-1', settings: { mcpMode } },
           launcher: { registerLaunchers: mocks.registerLaunchers },
           model: {},
           scope: TopicType.Chat,
@@ -167,7 +167,9 @@ describe('McpResourceComposerRuntime', () => {
     mocks.symbol = ComposerPanelSymbol.McpResources
     rerender(createSessionRuntimeView(['s2']))
     expect(mocks.updateList.mock.calls.at(-1)?.[0]).toMatchObject([{ label: 'common.loading', disabled: true }])
+    expect(findResourceLauncher()?.rootSearchLoading).toBe(true)
     rerender(createSessionRuntimeView([]))
+    expect(findResourceLauncher()?.rootSearchLoading).toBe(false)
     await act(async () => pending.resolve([{ ...BINARY_RESOURCE, serverId: 's2' }]))
     expect(mocks.updateList.mock.calls.at(-1)?.[0]).toMatchObject([
       { label: 'chat.input.mcp_resources.empty', disabled: true }
@@ -190,8 +192,24 @@ describe('McpResourceComposerRuntime', () => {
     )
     mocks.symbol = ComposerPanelSymbol.McpResources
     view.rerender(createChatRuntimeView())
+    expect(findResourceLauncher()?.rootSearchLoading).toBe(true)
     expect(labels()).not.toContain('Report')
     await waitFor(() => expect(labels()).toEqual(['New report']))
+    expect(findResourceLauncher()?.rootSearchLoading).toBe(false)
+  })
+
+  it('does not wait for disabled MCP or keep waiting after rejected directory requests', async () => {
+    mocks.symbol = ''
+    const view = render(createChatRuntimeView('disabled'))
+    expect(findResourceLauncher()?.rootSearchLoading).toBe(false)
+    mocks.ipcRequest.mockRejectedValue(new Error('offline'))
+    mocks.symbol = ComposerPanelSymbol.Root
+    view.rerender(createChatRuntimeView())
+    expect(findResourceLauncher()?.rootSearchLoading).toBe(true)
+    await waitFor(() => expect(findResourceLauncher()?.rootSearchLoading).toBe(false))
+    expect(findResourceLauncher()?.rootSearchItems).toMatchObject([
+      { disabled: true, label: 'chat.input.mcp_resources.empty' }
+    ])
   })
 
   it('lets users attach a binary resource as a deferred read without downloading it into the renderer', async () => {

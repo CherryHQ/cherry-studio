@@ -418,6 +418,7 @@
   "setup.login_hint": "GitHub CLI đã được cài đặt nhưng chưa xác thực. Chạy `gh auth login` trong terminal, sau đó nhấn Kiểm tra lại.",
   "setup.login_title": "Đăng nhập bằng GitHub CLI",
   "setup.open_docs": "Tài liệu gh CLI",
+  "sidebar.badge.pr_status.label": "Trạng thái PR",
   "toast.action_failed": "Thao tác GitHub thất bại",
   "toast.action_success": "Đã hoàn tất thao tác",
   "toast.agent_prompt_rejected": "Không thể gửi tác vụ tới Agent",

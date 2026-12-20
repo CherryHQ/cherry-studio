@@ -107,9 +107,6 @@ async function startWireTap(targetOrigin: string) {
   return {
     origin: `http://127.0.0.1:${addr.port}`,
     requests,
-    clear: () => {
-      requests.length = 0
-    },
     close: () =>
       new Promise<void>((resolve, reject) => {
         server.closeAllConnections()
@@ -404,20 +401,23 @@ describe('multimedia pipeline end-to-end (@copilotkit/aimock)', () => {
     }
   }, 60_000)
 
-  it('recovers from live HTTP 413 payload-too-large and 400 bad-image rejections via L4 reactiveMediaRetry', async () => {
-    const pngA = Buffer.from(await createNoisyPngBase64(24, 24, 10), 'base64')
-    const pngB = Buffer.from(await createNoisyPngBase64(24, 24, 11), 'base64')
-    const pngC = Buffer.from(await createNoisyPngBase64(24, 24, 12), 'base64')
-
+  function createRecoveryModel() {
     const wrap = createRetryableWrap({
       fallbacks: [],
       retryPolicy: { enabled: false, maxAttempts: 2, backoffEnabled: false, fallbackModelIds: [] },
       requestRepairRetries: 2
     })
     if (!wrap) throw new Error('Expected retry wrapper')
-    const model = wrap(createOpenAI({ baseURL: `${tap.origin}/v1`, apiKey: 'aimock-key' }).chat('aimock-vision'))
+    return wrap(createOpenAI({ baseURL: `${tap.origin}/v1`, apiKey: 'aimock-key' }).chat('aimock-vision'))
+  }
 
-    // 1. Live HTTP 413 -> drops half of historical images and retries cleanly while preserving current-turn image
+  it('recovers from live HTTP 413 payload-too-large via L4 reactiveMediaRetry', async () => {
+    const pngA = Buffer.from(await createNoisyPngBase64(24, 24, 10), 'base64')
+    const pngB = Buffer.from(await createNoisyPngBase64(24, 24, 11), 'base64')
+    const pngC = Buffer.from(await createNoisyPngBase64(24, 24, 12), 'base64')
+
+    const model = createRecoveryModel()
+
     mock.nextRequestError(413, { message: 'Request entity too large' })
     mock.on({ model: 'aimock-vision' }, { content: 'Recovered after 413' })
 
@@ -463,11 +463,20 @@ describe('multimedia pipeline end-to-end (@copilotkit/aimock)', () => {
       text: expect.stringContaining('[media omitted from this request to fit budget; "hist-1.png"')
     })
     expect(retry413Wire.imageUrls.map((u) => u.messageIndex)).toEqual([2, 4])
+  })
 
-    // 2. Live HTTP 400 bad-image -> omits newest rejected image while retaining historical image
-    tap.clear()
-    mock.clearFixtures()
-    mock.nextRequestError(400, { message: 'Could not process image: unsupported corrupt PNG' })
+  it.each([
+    { message: 'Could not process image: unsupported corrupt PNG' },
+    {
+      message: 'The provided file has an unsupported MIME type.',
+      type: 'invalid_request_error',
+      code: 'invalid_image_format'
+    }
+  ])('recovers from live HTTP 400 "$message" via L4 reactiveMediaRetry', async (error) => {
+    const pngA = Buffer.from(await createNoisyPngBase64(24, 24, 10), 'base64')
+    const pngB = Buffer.from(await createNoisyPngBase64(24, 24, 11), 'base64')
+    const model = createRecoveryModel()
+    mock.nextRequestError(400, error)
     mock.on({ model: 'aimock-vision' }, { content: 'Recovered after bad image' })
 
     const res400 = await generateText({

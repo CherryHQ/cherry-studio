@@ -416,14 +416,28 @@ export function presentGenericTool({ tool, output, toolCallId }: GenericToolProp
   }
 }
 
+function getDeletedDiffPaths(blocks: readonly ToolContentBlock[]): ReadonlySet<string> {
+  const byPath = Map.groupBy(
+    blocks.filter((block) => block.type === 'diff'),
+    (block) => block.path.trim()
+  )
+  const deleted = new Set<string>()
+  for (const [path, group] of byPath) {
+    if (group.every((block) => block.changeKind === 'deleted')) deleted.add(path)
+  }
+  return deleted
+}
+
 function GenericToolBlockView({
   block,
+  deletedDiffPaths,
   toolCallId,
   toolName,
   headerTitle,
   openAgentToolFlow
 }: {
   block: ToolContentBlock
+  deletedDiffPaths: ReadonlySet<string>
   toolCallId?: string
   toolName?: string
   headerTitle: string
@@ -441,11 +455,13 @@ function GenericToolBlockView({
           <pre className="selectable whitespace-pre-wrap break-words text-foreground">{block.code}</pre>
         </ScrollArea>
       )
-    case 'diff':
-      if (block.changeKind === 'unknown') return <ClickableFilePath path={block.path} />
+    case 'diff': {
+      const interactive = !deletedDiffPaths.has(block.path.trim())
+      const filePath = <ClickableFilePath path={block.path} interactive={interactive} />
+      if (block.changeKind === 'unknown') return filePath
       return (
         <div className="space-y-1.5">
-          <ClickableFilePath path={block.path} />
+          {filePath}
           <AgentFileDiffView
             filePath={block.path}
             hunks={[
@@ -459,6 +475,7 @@ function GenericToolBlockView({
           />
         </div>
       )
+    }
     case 'terminal':
       return (
         <div className="space-y-1">
@@ -507,6 +524,9 @@ function GenericToolDetails({
     argsEntries.length > 0 ? Object.fromEntries(argsEntries) : isPlainRecord(tool.args) ? undefined : tool.args
 
   const blocks = tool.blocks ?? []
+  const diffBlockPaths = new Set(blocks.filter((block) => block.type === 'diff').map((block) => block.path.trim()))
+  const deletedDiffPaths = getDeletedDiffPaths(blocks)
+  const visibleLocations = tool.locations?.filter((loc) => loc.line != null || !diffBlockPaths.has(loc.path.trim()))
   const hasBlocks = blocks.length > 0
   const hasContentBlock = blocks.some((block) => block.type !== 'subagent_link')
   const showRawOutput = !hasContentBlock && !isEmptyDisplayValue(normalizeDisplayOutput(output))
@@ -519,10 +539,15 @@ function GenericToolDetails({
           <LazyTerminalOutput content={command.command} commandMode />
         </div>
       )}
-      {tool.locations && tool.locations.length > 0 && (
+      {visibleLocations && visibleLocations.length > 0 && (
         <div className="flex flex-wrap gap-2">
-          {tool.locations.map((loc, idx) => (
-            <ClickableFilePath key={`${loc.path}:${loc.line ?? ''}:${idx}`} path={loc.path} line={loc.line} />
+          {visibleLocations.map((loc, idx) => (
+            <ClickableFilePath
+              key={`${loc.path}:${loc.line ?? ''}:${idx}`}
+              path={loc.path}
+              line={loc.line}
+              interactive={!deletedDiffPaths.has(loc.path.trim())}
+            />
           ))}
         </div>
       )}
@@ -533,6 +558,7 @@ function GenericToolDetails({
             <GenericToolBlockView
               key={`${block.type}:${index}`}
               block={block}
+              deletedDiffPaths={deletedDiffPaths}
               toolCallId={toolCallId}
               toolName={tool.name ?? tool.title}
               headerTitle={getHeaderTitle(tool)}

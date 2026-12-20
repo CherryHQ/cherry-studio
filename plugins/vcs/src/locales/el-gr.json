@@ -90,6 +90,7 @@
   "settings.worktree.root_dir.description": "Προσαρμοσμένος φάκελος για την αποθήκευση απομονωμένων worktrees. Αφήστε κενό για χρήση του ~/.cherrystudio/worktrees.",
   "settings.worktree.root_dir.label": "Φάκελος αποθήκευσης worktree",
   "settings.worktree.root_dir.placeholder": "~/.cherrystudio/worktrees",
+  "sidebar.badge.worktree.label": "Worktree",
   "workspace.source.git_clone.branch_label": "Κλάδος (προαιρετικό)",
   "workspace.source.git_clone.branch_placeholder": "Προεπιλεγμένος κλάδος",
   "workspace.source.git_clone.invalid_branch": "Εισαγάγετε έγκυρο όνομα κλάδου Git.",

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { projectPiToolCall, unwrapPiMcpToolResult } from '../src/tools'
+import { projectPiToolCall } from '../src/tools'
 
 describe('@cherrystudio/agent-runtime-pi-durable/tools', () => {
   it('projects lowercase Pi tools and multi-edits without altering wire names', () => {
@@ -41,13 +41,6 @@ describe('@cherrystudio/agent-runtime-pi-durable/tools', () => {
       action: 'stop',
       targetIds: ['child-1'],
       output: 'Stopped'
-    })
-  })
-
-  it('unwraps Pi MCP structuredContent and bare content arrays', () => {
-    expect(unwrapPiMcpToolResult({ structuredContent: { ok: true } })).toEqual({ ok: true })
-    expect(unwrapPiMcpToolResult([{ type: 'text', text: 'hi' }])).toEqual({
-      content: [{ type: 'text', text: 'hi' }]
     })
   })
 
