@@ -692,18 +692,9 @@ export function AgentSessionDetailsSections({
   // The preference service also returns the built-in list for an untouched profile.
   const customized = !sameLayout(preferences, defaults)
   const sections = customized ? resolveOverviewItems(sectionDefaults, preferences) : sectionDefaults
-  const allDefaults = [...navigation, ...sectionDefaults].map(({ id, visible }) => ({ id, visible }))
-  const knownIds = new Set(allDefaults.map((item) => item.id))
-  const dormant = preferences.flatMap((item, index) =>
-    !knownIds.has(item.id) &&
-    (item.id.startsWith('plugin:') || item.id.startsWith('nav:') || item.id === 'subscription')
-      ? [{ item, index }]
-      : []
-  )
   const saveSections = (next: AgentDetailsSectionConfig[]) => {
     void persistSections(next).catch(() => toast.error(t('common.error')))
   }
-  const ordered = [...navItems, ...sections]
   return (
     <>
       <div className="flex h-8 items-center justify-between gap-2 ps-3 pe-2">
@@ -712,12 +703,21 @@ export function AgentSessionDetailsSections({
           navigation={navItems}
           items={sections}
           onChange={(next) => {
-            // Preserve temporarily unavailable entries at their previous positions.
-            for (const { item, index } of dormant) next.splice(index, 0, item)
-            saveSections(next)
+            // Navigation can change size independently of the saved positions in details.
+            const nav = next.slice(0, navItems.length)
+            const details = next.slice(navItems.length)
+            restoreUnavailable(
+              nav,
+              preferences.filter(({ id }) => id.startsWith('nav:'))
+            )
+            restoreUnavailable(
+              details,
+              preferences.filter(({ id }) => !id.startsWith('nav:'))
+            )
+            saveSections([...nav, ...details])
           }}
-          onReset={() => saveSections(allDefaults)}
-          isDefault={!dormant.length && sameLayout(ordered, allDefaults)}
+          onReset={() => saveSections(defaults)}
+          isDefault={!customized}
         />
       </div>
       <nav aria-label={t('agent.right_pane.tabs.details')} className="px-2 pb-1 empty:hidden">
@@ -739,6 +739,16 @@ export function AgentSessionDetailsSections({
       })}
     </>
   )
+}
+
+function restoreUnavailable(next: AgentDetailsSectionConfig[], saved: AgentDetailsSectionConfig[]) {
+  const known = new Set(next.map((item) => item.id))
+  saved.forEach((item, index) => {
+    const { id } = item
+    if (known.has(id) || !(id.startsWith('plugin:') || id.startsWith('nav:') || id === 'subscription')) return
+    next.splice(index, 0, item)
+    known.add(id)
+  })
 }
 
 function sameLayout(a: AgentDetailsSectionConfig[], b: AgentDetailsSectionConfig[]) {

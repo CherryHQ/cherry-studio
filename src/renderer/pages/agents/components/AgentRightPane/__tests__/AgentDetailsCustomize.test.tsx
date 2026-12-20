@@ -18,10 +18,17 @@ afterEach(cleanup)
 
 const preferenceKey = 'agent.details.sections'
 const defaults = getDefaultValue(preferenceKey)
-function mount() {
+function mount(shortcuts: string[] = []) {
   return render(
     <AgentRunTaskStopsProvider>
       <AgentSessionDetailsSections
+        navigation={shortcuts.map((label) => ({
+          id: 'nav:' + label,
+          visible: true,
+          icon: null,
+          label,
+          content: <button type="button">{label}</button>
+        }))}
         contextUsage={<div>Context reading</div>}
         status={{
           tasks: [],
@@ -228,4 +235,34 @@ it('keeps an independently placed plugin section after context when workspace is
   } finally {
     plugin.dispose()
   }
+})
+
+it('keeps an absent plugin immediately after Workspace when Browser becomes available', () => {
+  const plugin = { id: 'plugin:details:fixture.review:reviews', visible: false }
+  MockUsePreferenceUtils.setPreferenceValue(preferenceKey, [
+    { id: 'nav:files', visible: true },
+    { id: 'nav:trace', visible: true },
+    defaults[0],
+    plugin,
+    ...defaults.slice(1)
+  ])
+  mount(['files', 'browser', 'trace'])
+  fireEvent.click(screen.getByRole('button', { name: 'agent.right_pane.details.customize' }))
+  fireEvent.click(screen.getByRole('switch', { name: 'agent.right_pane.info.context' }))
+  const saved: typeof defaults = MockUsePreferenceUtils.getPreferenceValue(preferenceKey)
+  expect(saved[saved.findIndex(({ id }) => id === 'workspace') + 1]).toEqual(plugin)
+})
+
+it('restores the fresh shortcut order even when Browser is unavailable during reset', () => {
+  MockUsePreferenceUtils.setPreferenceValue(preferenceKey, [{ id: 'nav:trace', visible: false }, ...defaults])
+  const view = mount(['files', 'trace'])
+  fireEvent.click(screen.getByRole('button', { name: 'agent.right_pane.details.customize' }))
+  fireEvent.click(screen.getByRole('button', { name: 'chat.input.toolbar.restore_default' }))
+  view.unmount()
+  mount(['files', 'browser', 'trace'])
+  expect(
+    within(screen.getByRole('navigation'))
+      .getAllByRole('button')
+      .map((button) => button.textContent)
+  ).toEqual(['files', 'browser', 'trace'])
 })

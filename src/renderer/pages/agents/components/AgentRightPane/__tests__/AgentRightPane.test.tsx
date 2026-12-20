@@ -1357,12 +1357,12 @@ describe('AgentRightPane', () => {
       defineUiPlugin({
         id: 'fixture.overview',
         setup(ctx) {
-          for (const id of ['implicit', 'explicit', 'unavailable']) {
+          for (const id of ['implicit', 'explicit', 'unavailable', 'plugin.iconless']) {
             ctx.slots.register(agentRightPanelSlot, {
               id,
               order: id === 'implicit' ? 1 : 90,
               overview: id === 'implicit' ? undefined : {},
-              icon: () => <span />,
+              icon: id === 'plugin.iconless' ? undefined : () => <span />,
               resolve: () => (id === 'unavailable' ? null : { instanceKey: id, readiness: 'ready' }),
               component: () => null
             })
@@ -1379,6 +1379,7 @@ describe('AgentRightPane', () => {
       fireEvent.click(screen.getByRole('button', { name: 'agent.right_pane.tabs.details' }))
       const nav = within(screen.getByRole('navigation', { name: 'agent.right_pane.tabs.details' }))
       expect(nav.getByRole('button', { name: 'explicit' })).toBeVisible()
+      expect(nav.getByRole('button', { name: 'plugin.iconless' })).toBeVisible()
       expect(nav.queryByText('implicit')).toBeNull()
       expect(nav.queryByText('unavailable')).toBeNull()
     } finally {

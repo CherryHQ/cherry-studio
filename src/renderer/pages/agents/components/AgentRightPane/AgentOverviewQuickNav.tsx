@@ -92,7 +92,7 @@ export function useOverviewNavigation(browserEnabled = true) {
       .toSorted((a, b) => (a.contribution.overview?.order ?? 100) - (b.contribution.overview?.order ?? 100))
       .flatMap(({ pluginId, contribution }) => {
         const { overview, icon, svgIcon, titleKey, id } = contribution
-        if (!overview || (!icon && !svgIcon)) return []
+        if (!overview) return []
         return [
           shortcut(
             id,
