@@ -19,7 +19,7 @@ it('makes emojis searchable by Korean names and keywords when Korean is selected
   expect(smile?.n).toEqual(expect.arrayContaining(['활짝 웃는 얼굴', '미소', '웃음']))
 })
 
-it('excludes the Taiwan flag from localized picker data while retaining other flags', () => {
+it('filters restricted flags from localized picker data while retaining other flags', () => {
   const flagIds = convertEmojiRecords(koreanRecords).emojis.flags.map(({ u }) => u)
 
   expect(flagIds).not.toContain('1f1f9-1f1fc')
