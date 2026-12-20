@@ -40,7 +40,9 @@ const parseBashOutput = (output?: BashOutputToolOutput): ParsedBashOutput | null
     }
 
     if (!xmlDoc.querySelector('status, exit_code, stdout, stderr, timestamp, tool_use_error')) return null
-    const exitCode = Number.parseInt(getElementText('exit_code') ?? '', 10)
+    // Legacy history can store a hex literal (e.g. `0x10`); keep the historical radix detection.
+    const rawExitCode = getElementText('exit_code') ?? ''
+    const exitCode = /^0[xX]/.test(rawExitCode) ? Number.parseInt(rawExitCode, 16) : Number.parseInt(rawExitCode, 10)
     return {
       status: getElementText('status'),
       exit_code: Number.isNaN(exitCode) ? undefined : exitCode,
