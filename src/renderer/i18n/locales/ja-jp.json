@@ -3619,6 +3619,8 @@
   "message.tools.sections.prompt": "プロンプト",
   "message.tools.sections.response": "レスポンス",
   "message.tools.sections.signal": "シグナル",
+  "message.tools.sections.stderr": "標準エラー出力",
+  "message.tools.sections.stdout": "標準出力",
   "message.tools.sessionCreate.created": "新しいセッションを開始しました",
   "message.tools.sessionCreate.creating": "新しいセッションを開始中",
   "message.tools.sessionCreate.firstMessage": "最初のメッセージ",

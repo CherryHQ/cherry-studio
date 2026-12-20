@@ -3624,6 +3624,8 @@
   "message.tools.sections.prompt": "Prompt",
   "message.tools.sections.response": "Odpověď",
   "message.tools.sections.signal": "Signál",
+  "message.tools.sections.stderr": "Standardní chybový výstup",
+  "message.tools.sections.stdout": "Standardní výstup",
   "message.tools.sessionCreate.created": "Nová relace byla spuštěna",
   "message.tools.sessionCreate.creating": "Spouštím novou relaci",
   "message.tools.sessionCreate.firstMessage": "První zpráva",

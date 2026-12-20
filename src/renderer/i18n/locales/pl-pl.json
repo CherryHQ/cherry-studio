@@ -3667,6 +3667,8 @@
   "message.tools.sections.prompt": "Prompt",
   "message.tools.sections.response": "Odpowiedź",
   "message.tools.sections.signal": "Sygnał",
+  "message.tools.sections.stderr": "Standardowy strumień błędów",
+  "message.tools.sections.stdout": "Standardowe wyjście",
   "message.tools.sessionCreate.created": "Rozpoczęto nową sesję",
   "message.tools.sessionCreate.creating": "Rozpoczynanie nowej sesji",
   "message.tools.sessionCreate.firstMessage": "Pierwsza wiadomość",
