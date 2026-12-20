@@ -166,6 +166,11 @@ const KnowledgeItemRow = ({
   const typeLabel = t(dataSourceTypeDisplayConfig[item.type].filterLabelKey)
   const updatedAt = formatRelativeTime(item.updatedAt, language)
   const fullTitle = 'source' in item.data ? item.data.source : title
+  const titleLabel = (
+    <span className="truncate text-sm text-foreground" title={fullTitle}>
+      {title}
+    </span>
+  )
 
   // Row actions, surfaced via the whole-row right-click menu (replacing the old per-row more
   // button). Same shape the navigator's KnowledgeBaseRow uses, so presentation stays consistent.
@@ -276,11 +281,13 @@ const KnowledgeItemRow = ({
             <Icon className={cn('size-3.5', icon.iconClassName)} />
           </span>
           <div className="flex min-w-0 flex-1 flex-col">
-            <span
-              className={cn('text-sm text-foreground', item.type === 'directory' ? 'wrap-anywhere' : 'truncate')}
-              title={fullTitle}>
-              {title}
-            </span>
+            {item.type === 'directory' ? (
+              <NormalTooltip content={title} contentProps={{ className: 'wrap-anywhere' }}>
+                {titleLabel}
+              </NormalTooltip>
+            ) : (
+              titleLabel
+            )}
             {item.status === 'failed' ? (
               <span className="line-clamp-1 text-xs text-muted-foreground">{failureReason}</span>
             ) : null}

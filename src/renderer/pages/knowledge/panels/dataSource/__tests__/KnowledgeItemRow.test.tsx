@@ -302,6 +302,26 @@ describe('KnowledgeItemRow', () => {
   })
 
   it.each([
+    ['Filed', 24, '\u2002', '[U+2002]'],
+    ['Filed', 24, '\u2003', '[U+2003]'],
+    ['Boundary', 75, '\u2002', '[U+2002]']
+  ])(
+    'truncates long directory names and reveals every marker on hover (%s, %i, %s)',
+    async (name, count, tail, mark) => {
+      const user = userEvent.setup()
+      const source = `/tmp/${name}${'\u00A0'.repeat(count)}${tail}`
+      const item = createDirectoryItem({ id: 'directory', source })
+      render(<KnowledgeItemRow item={item} {...defaultHandlers} />)
+
+      const label = screen.getByTitle(source, { normalizer: (text) => text })
+      // jsdom cannot measure the row that grew to 532 px when the title wrapped at 960 px.
+      expect(label).toHaveClass('truncate')
+      await user.hover(label)
+      expect((await screen.findByRole('tooltip')).textContent).toBe(`${name}${'[U+00A0]'.repeat(count)}${mark}`)
+    }
+  )
+
+  it.each([
     [' Hard', '␣Hard'],
     ['\u00A0Hard', '[U+00A0]Hard'],
     ['\u2002Hard', '[U+2002]Hard'],
