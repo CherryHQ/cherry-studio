@@ -16,7 +16,6 @@ import * as ui from '@cherrystudio/ui'
 import { Button } from '@cherrystudio/ui/components/primitives/button'
 import { Popover, PopoverContent, PopoverTrigger } from '@cherrystudio/ui/components/primitives/popover'
 import { RadioGroup, RadioGroupItem } from '@cherrystudio/ui/components/primitives/radio-group'
-import { Slider } from '@cherrystudio/ui/components/primitives/slider'
 import { cacheService } from '@data/CacheService'
 import { dataApiService } from '@data/DataApiService'
 import { ChatSidePaddingProvider } from '@renderer/components/chat/layout/ChatLayoutModeContext'
@@ -1576,8 +1575,7 @@ describe('AgentComposer', () => {
       vi.spyOn(ui, 'PopoverContent').mockImplementation(PopoverContent),
       vi.spyOn(ui, 'PopoverTrigger').mockImplementation(PopoverTrigger),
       vi.spyOn(ui, 'RadioGroup').mockImplementation(RadioGroup),
-      vi.spyOn(ui, 'RadioGroupItem').mockImplementation(RadioGroupItem),
-      vi.spyOn(ui, 'Slider').mockImplementation(Slider)
+      vi.spyOn(ui, 'RadioGroupItem').mockImplementation(RadioGroupItem)
     ]
     mocks.useRealSpeedControl = true
     mocks.agentConfiguration = { reasoning_effort: 'low' }
@@ -1608,12 +1606,11 @@ describe('AgentComposer', () => {
     try {
       expect(screen.getByRole('button', { name: /Claude Sonnet 4\.5/ })).toBeDisabled()
       await user.click(screen.getByRole('button', { name: 'agent.speed.title' }))
-      await user.click(screen.getByRole('button', { name: 'assistants.settings.reasoning_effort.high' }))
-      await user.click(screen.getByRole('button', { name: 'agent.speed.service_tier.label' }))
+      await user.click(screen.getByRole('radio', { name: 'assistants.settings.reasoning_effort.high' }))
       await user.click(screen.getByRole('radio', { name: 'agent.speed.service_tier.flex' }))
       // Publish the saved Agent configuration as the owning page would.
       view.rerender(<AgentComposer {...props} />)
-      await user.click(screen.getByRole('button', { name: 'agent.speed.fast' }))
+      await user.click(screen.getByRole('radio', { name: 'agent.speed.fast' }))
       await user.click(screen.getByRole('button', { name: 'send' }))
 
       expect(mocks.sendMessage).toHaveBeenCalledWith(

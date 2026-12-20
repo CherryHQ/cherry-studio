@@ -3,7 +3,6 @@ import { isDeepStrictEqual } from 'node:util'
 
 import type { ConversationView, EntryRecord, LiveRun, LiveState, ToolSlot, TaskId } from '@earendil-works/pi-durable'
 
-import { subagentResults, type HistoryEntry, type SubagentResults } from '@cherrystudio/agent-behavior'
 import {
   isLivePartInput,
   immutable,
@@ -23,6 +22,8 @@ import {
   type Thread
 } from '@cherrystudio/agent-runtime'
 
+import type { HistoryEntry } from './behavior/core/facts'
+import { subagentResults, type SubagentResults } from './behavior/core/subagents/subagentLedger'
 import { ContentProjection, entryMessageId, messagePart, previewToolOutput, withTask } from './content'
 import type { PreviewTextAppend } from './previewTextAppends'
 

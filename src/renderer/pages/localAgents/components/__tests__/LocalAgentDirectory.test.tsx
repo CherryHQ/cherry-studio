@@ -875,6 +875,24 @@ describe('local agent settings navigation', () => {
     )
   })
 
+  it.each([
+    ['package_resolution', 'npm error code ETARGET', /包版本.*ETARGET/],
+    ['incompatible_runtime', 'npm error code EBADENGINE', /运行时.*EBADENGINE/]
+  ] as const)('shows %s alongside the installer detail', async (reason, detail, message) => {
+    const presetId = 'deepseek-harness'
+    navigation.search = { id: presetId }
+    vi.mocked(ipcApi.request).mockImplementation(async (route) => {
+      if (route === 'ai.local_agents.detect') return [{ presetId, source: 'none' }] as never
+      if (route === 'ai.local_agents.install') return { ok: false, reason, detail }
+      return { models: [] }
+    })
+    const user = userEvent.setup()
+    render(<LocalAgentDirectory />)
+    await user.click(await screen.findByRole('button', { name: '安装' }))
+    expect(await screen.findByText(/npm error code/)).toHaveTextContent(message)
+    expect(screen.queryByText(/网络及安装目录权限/)).not.toBeInTheDocument()
+  })
+
   it.each(['retry', 'uninstall and reinstall'])(
     'can %s after discovery finds an unusable launcher',
     async (recovery) => {

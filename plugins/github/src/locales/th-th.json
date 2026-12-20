@@ -418,6 +418,7 @@
   "setup.login_hint": "ติดตั้ง GitHub CLI แล้วแต่ยังไม่ได้ยืนยันตัวตน เรียกใช้ `gh auth login` ในเทอร์มินัล แล้วคลิกตรวจสอบอีกครั้ง",
   "setup.login_title": "ลงชื่อเข้าใช้ด้วย GitHub CLI",
   "setup.open_docs": "เอกสาร gh CLI",
+  "sidebar.badge.pr_status.label": "สถานะ PR",
   "toast.action_failed": "การทำงาน GitHub ล้มเหลว",
   "toast.action_success": "ดำเนินการเสร็จสิ้น",
   "toast.agent_prompt_rejected": "ไม่สามารถส่งงานไปยัง Agent ได้",
@@ -433,5 +434,16 @@
   "toast.pr_reopened": "เปิด PR #{{number}} อีกครั้งแล้ว",
   "toast.pull_success": "อัปเดตสาขาแล้ว",
   "toast.review_submitted": "ส่งรีวิวแล้ว",
-  "toast.sent_to_agent": "ส่งงานให้เอเจนต์แล้ว"
+  "toast.sent_to_agent": "ส่งงานให้เอเจนต์แล้ว",
+  "workspace.source.github_repo.added": "เพิ่มแล้ว",
+  "workspace.source.github_repo.archived": "เก็บถาวรแล้ว",
+  "workspace.source.github_repo.cloned": "โคลนแล้ว",
+  "workspace.source.github_repo.empty": "ไม่พบคลังโค้ด GitHub สำหรับบัญชีนี้",
+  "workspace.source.github_repo.empty_search": "ไม่พบคลังโค้ดที่ตรงกัน",
+  "workspace.source.github_repo.label": "GitHub",
+  "workspace.source.github_repo.load_more": "โหลดเพิ่มเติม",
+  "workspace.source.github_repo.private": "ส่วนตัว",
+  "workspace.source.github_repo.search_placeholder": "ค้นหาคลังโค้ด GitHub ของคุณ",
+  "workspace.source.github_repo.select_required": "โปรดเลือกคลังโค้ด GitHub ก่อน",
+  "workspace.source.github_repo.truncated_hint": "กำลังแสดง {{count}} ที่เก็บข้อมูลที่อัปเดตล่าสุด"
 }

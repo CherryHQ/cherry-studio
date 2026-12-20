@@ -157,6 +157,7 @@ vi.mock('@renderer/utils/export', () => ({
 import type { MessageMenuBarActionContext } from '../messageMenuBarActions'
 import {
   executeMessageMenuBarAction,
+  resolveMessageInvocation,
   resolveMessageMenuBarMenuActions,
   resolveMessageMenuBarToolbarActions,
   resolveMessageMenuBarTranslationItems
@@ -361,6 +362,42 @@ describe('messageMenuBarActions', () => {
     )
     expect(resolveMessageMenuBarMenuActions(context).some((action) => action.id === 'edit')).toBe(mode !== 'blocked')
   })
+
+  it.each([
+    { parts: [{ type: 'reasoning', text: 'thinking' }], reason: 'no_text' },
+    {
+      parts: [
+        { type: 'file', mediaType: 'image/png', url: 'file:///image.png' },
+        { type: 'text', text: 'answer' }
+      ],
+      reason: 'misplaced_file'
+    },
+    { parts: [{ type: 'text', text: 'answer' }], reason: 'generic' }
+  ] as const)('blocks editing an unsupported reply ($reason)', async ({ parts, reason }) => {
+    const context = createActionContext({
+      actions: { editMessage: vi.fn(), startMessageBranch: vi.fn() },
+      isEditable: false,
+      messageParts: [...parts]
+    })
+    const menu = resolveMessageMenuBarMenuActions(context)
+    expect(menu.find((action) => action.id === 'edit')?.availability).toEqual({
+      visible: true,
+      enabled: false,
+      reason: `chat.message.edit.unavailable.${reason}`
+    })
+    expect(menu.find((action) => action.id === 'new-branch')?.availability.enabled).toBe(true)
+    expect(resolveMessageInvocation(context, 'message.edit', 'edit')).toBeUndefined()
+    expect(await executeMessageMenuBarAction('edit', context)).toBe(false)
+    expect(context.startEditingMessage).not.toHaveBeenCalled()
+  })
+
+  it.each([{ canEditMessage: () => false }, {}])(
+    'hides unsupported edits without assistant edit capability (%o)',
+    (actions) => {
+      const context = createActionContext({ actions, isEditable: false })
+      expect(resolveMessageMenuBarMenuActions(context).some((action) => action.id === 'edit')).toBe(false)
+    }
+  )
 
   it('hides edit actions while an assistant reply is being translated', () => {
     const context = createActionContext({

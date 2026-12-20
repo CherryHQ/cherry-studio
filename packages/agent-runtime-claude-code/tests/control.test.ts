@@ -682,4 +682,105 @@ describe('Claude native lifecycle', () => {
     })
     expect(f.events.at(-1)).toMatchObject({ type: 'result', reasoningTokens: undefined })
   })
+
+  it('preserves known skills and submitAsMessage annotations across commands_changed pushes', () => {
+    const events: ClaudeControl[] = []
+    const skills = new Set<string>(['my-skill'])
+    const state = new ClaudeControlState(
+      (event) => events.push(event),
+      () => skills
+    )
+    state.accept({
+      session_id: 'native',
+      uuid: crypto.randomUUID(),
+      type: 'system',
+      subtype: 'commands_changed',
+      commands: [
+        { name: 'clear', description: 'Clear', argumentHint: '', builtin: true },
+        { name: 'review', description: 'Review PR', argumentHint: '', builtin: true },
+        { name: 'my-skill', description: 'Skill', argumentHint: '', builtin: false },
+        { name: 'custom-prompt', description: 'Prompt', argumentHint: '', builtin: false }
+      ]
+    })
+    expect(events).toEqual([
+      {
+        type: 'supported-commands',
+        commands: [
+          { name: 'clear', description: 'Clear', argumentHint: '', builtin: true, requiresIdle: true },
+          { name: 'review', description: 'Review PR', argumentHint: '', builtin: true, submitAsMessage: true },
+          { name: 'my-skill', description: 'Skill', argumentHint: '', builtin: false, skill: true },
+          { name: 'custom-prompt', description: 'Prompt', argumentHint: '', builtin: false, submitAsMessage: true }
+        ]
+      }
+    ])
+  })
+
+  it('preserves requiresIdle only on builtin idle-required commands pushed via commands_changed', () => {
+    const f = fixture()
+    f.system('commands_changed', {
+      commands: [
+        { name: 'clear', description: 'Shadowed skill', argumentHint: '', builtin: false },
+        { name: 'clear', description: 'Start a new conversation with empty context', argumentHint: '', builtin: true },
+        { name: 'compact', description: 'Compact conversation', argumentHint: '', builtin: true },
+        { name: 'deploy', description: 'Deploy project', argumentHint: '' }
+      ]
+    })
+    expect(f.events).toEqual([
+      {
+        type: 'supported-commands',
+        commands: [
+          {
+            name: 'clear',
+            description: 'Start a new conversation with empty context',
+            argumentHint: '',
+            builtin: true,
+            requiresIdle: true
+          },
+          { name: 'compact', description: 'Compact conversation', argumentHint: '', builtin: true },
+          { name: 'deploy', description: 'Deploy project', argumentHint: '' }
+        ]
+      }
+    ])
+    expect(
+      (f.events[0] as Extract<ClaudeControl, { type: 'supported-commands' }>).commands.find(
+        (command) => command.name === 'compact'
+      )?.requiresIdle
+    ).toBeUndefined()
+
+    f.events.length = 0
+    f.system('commands_changed', {
+      commands: [
+        { name: 'clear', description: 'Project skill clear', argumentHint: '', builtin: false },
+        { name: 'review', description: 'Review changes', argumentHint: '' }
+      ]
+    })
+    expect(f.events).toEqual([
+      {
+        type: 'supported-commands',
+        commands: [
+          { name: 'clear', description: 'Project skill clear', argumentHint: '', builtin: false },
+          { name: 'review', description: 'Review changes', argumentHint: '' }
+        ]
+      }
+    ])
+    expect(
+      (f.events[0] as Extract<ClaudeControl, { type: 'supported-commands' }>).commands.find(
+        (command) => command.name === 'clear'
+      )?.requiresIdle
+    ).toBeUndefined()
+
+    f.events.length = 0
+    f.system('commands_changed', {
+      commands: [{ name: 'clear', description: 'User command clear', argumentHint: '' }]
+    })
+    expect(f.events).toEqual([
+      {
+        type: 'supported-commands',
+        commands: [{ name: 'clear', description: 'User command clear', argumentHint: '' }]
+      }
+    ])
+    expect(
+      (f.events[0] as Extract<ClaudeControl, { type: 'supported-commands' }>).commands[0]?.requiresIdle
+    ).toBeUndefined()
+  })
 })

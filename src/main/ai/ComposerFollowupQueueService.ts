@@ -12,12 +12,13 @@ import {
   type ComposerFollowupQueueSnapshot
 } from '@shared/ai/composerFollowups'
 import type { AiStreamOpenResponse, ComposerQueuedAttachment, ComposerQueuedMessagePayload } from '@shared/ai/transport'
+import { getSessionWorkingDirectory } from '@shared/data/api/schemas/agentSessions'
 import type { FileUIPart } from '@shared/data/types/message'
 import { parseUniqueModelId } from '@shared/data/types/model'
 import { withCherryMeta } from '@shared/data/types/uiParts'
 import type { WindowId } from '@shared/ipc/types'
 import { type AbsoluteFilePath, AbsoluteFilePathSchema } from '@shared/types/file'
-import { canonicalizeFilePath, toFileUrl } from '@shared/utils/file'
+import { type CanonicalFilePath, canonicalizeFilePath, toFileUrl } from '@shared/utils/file'
 
 import { BaseService, DependsOn, Injectable, Phase, ServicePhase } from '../core/lifecycle'
 import { agentService } from '../data/services/AgentService'
@@ -75,6 +76,17 @@ function cloneItem(item: ComposerFollowupQueueItem): ComposerFollowupQueueItem {
       userMessageParts: [...item.payload.userMessageParts],
       ...(item.payload.attachments ? { attachments: [...item.payload.attachments] } : {})
     }
+  }
+}
+
+function tryCanonicalizeFilePath(path: string): CanonicalFilePath | undefined {
+  // Match `toPathKey` in renderer: leading `//` collapses to `/` in canonicalizeFilePath,
+  // and UNC `\\server\share` paths throw because they have no canonical dedup key.
+  if (path.startsWith('//')) return undefined
+  try {
+    return canonicalizeFilePath(path)
+  } catch {
+    return undefined
   }
 }
 
@@ -378,16 +390,20 @@ export class ComposerFollowupQueueService extends BaseService {
     }
 
     const workspacePath = this.agentWorkspacePath(topicId)
+    const canonicalWorkspacePath = workspacePath ? tryCanonicalizeFilePath(workspacePath) : undefined
     return Promise.all(
       attachments.map(async (attachment) => {
-        if (workspacePath && attachment.path && isSameOrInside(attachment.path, workspacePath)) {
-          const filePath = canonicalizeFilePath(attachment.path)
-          const metadata = await getMetadataByPath(filePath)
+        const directFilePath =
+          workspacePath && canonicalWorkspacePath && attachment.path && isSameOrInside(attachment.path, workspacePath)
+            ? tryCanonicalizeFilePath(attachment.path)
+            : undefined
+        if (directFilePath) {
+          const metadata = await getMetadataByPath(directFilePath)
           if (metadata.kind !== 'file') throw new Error(`Agent workspace reference is not a file: ${attachment.path}`)
           return withCherryMeta(
             {
               type: 'file',
-              url: toFileUrl(filePath),
+              url: toFileUrl(directFilePath),
               mediaType: metadata.mime,
               filename: attachment.origin_name || attachment.name
             },
@@ -437,9 +453,9 @@ export class ComposerFollowupQueueService extends BaseService {
   private agentWorkspacePath(topicId: string): AbsoluteFilePath | undefined {
     if (!isAgentSessionTopic(topicId)) return undefined
     try {
-      const workspace = agentSessionService.getById(extractAgentSessionId(topicId)).workspace
-      if (workspace.type !== 'user') return undefined
-      return AbsoluteFilePathSchema.parse(workspace.path)
+      const session = agentSessionService.getById(extractAgentSessionId(topicId))
+      if (session.workspace.type !== 'user') return undefined
+      return AbsoluteFilePathSchema.parse(getSessionWorkingDirectory(session))
     } catch {
       return undefined
     }

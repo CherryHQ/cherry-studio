@@ -1,6 +1,7 @@
 import type { LanguageModelV3DataContent, LanguageModelV3Prompt } from '@ai-sdk/provider'
 import { APICallError } from 'ai'
 import { isErrorAttempt, type LanguageModel, type Retryable } from 'ai-retry'
+import { isPlainObject } from 'es-toolkit'
 
 import {
   computeShortSha256,
@@ -25,6 +26,103 @@ const IMAGE_BUDGET_REJECTION_RE =
 const BAD_IMAGE_REJECTION_RE =
   /(?:could not process image|invalid image|corrupt(?:ed)? image|unsupported image|unable to decode image|image dimensions? .* (?:invalid|exceed|too large)|aspect ratio)/i
 
+const BAD_IMAGE_ERROR_CODES = new Set([
+  'invalid_image_format',
+  'invalid_image',
+  'invalid_image_mode',
+  'image_parse_error',
+  'unsupported_image',
+  'unsupported_image_format',
+  'unsupported_image_type',
+  'unsupported_image_media_type',
+  'unsupported_image_mime_type'
+])
+const GENERIC_MEDIA_FORMAT_ERROR_CODES = new Set([
+  'unsupported_media_type',
+  'unsupported_mime_type',
+  'invalid_mime_type',
+  'invalid_media_type',
+  'unsupported_file_type',
+  'unsupported_file_format',
+  'invalid_file_format',
+  'invalid_file_type'
+])
+const IMAGE_PARAM_RE = /(?:^|[.[/])(?:image_url|input_image|image_data|image)(?:[\]./]|$)/i
+const GENERIC_MEDIA_FORMAT_RE =
+  /\b(?:(?:unsupported|invalid|unrecognized)\s+(?:mime|media|file|image)\s+(?:type|format)|mime\s+type\s+(?:is\s+)?(?:not\s+supported|unsupported|invalid))\b/i
+const NON_FORMAT_IMAGE_URL_CODES = new Set(['invalid_image_url', 'invalid_url', 'url_invalid', 'image_url_invalid'])
+const URL_SYNTAX_ERROR_RE =
+  /\b(?:invalid|malformed|unsupported|unrecognized)\s+(?:image\s+)?url(?:\s+(?:syntax|format|scheme|host))?\b|\burl\s+(?:has\s+an?\s+|is\s+in\s+an?\s+|is\s+)?(?:invalid|malformed|unsupported)(?:\s+(?:syntax|format))?\b/i
+
+const MAX_STRUCTURED_ERROR_DEPTH = 4
+const ERROR_WRAPPER_KEYS = ['error', 'errors', 'detail', 'details', 'data', 'metadata', 'raw', 'cause']
+
+function parseJsonWithinLimit(value: string): unknown {
+  if (value.length > MAX_ERROR_LENGTH || !/^\s*[{[]/.test(value)) return undefined
+  try {
+    return JSON.parse(value)
+  } catch {
+    return undefined
+  }
+}
+
+function collectStructuredErrorRecords(error: APICallError) {
+  const records: Record<string, unknown>[] = []
+  const seen = new Set<object>()
+  let hasArray = false
+
+  function visit(value: unknown, depth: number) {
+    if (depth > MAX_STRUCTURED_ERROR_DEPTH) return
+    const node = typeof value === 'string' ? parseJsonWithinLimit(value) : value
+    if (!node || typeof node !== 'object' || seen.has(node)) return
+    seen.add(node)
+    if (Array.isArray(node)) {
+      hasArray = true
+      for (const item of node.slice(0, 8)) visit(item, depth + 1)
+    } else if (isPlainObject(node)) {
+      records.push(node)
+      for (const key of ERROR_WRAPPER_KEYS) visit(node[key], depth + 1)
+    }
+  }
+
+  // Gateways may wrap the original JSON in metadata.raw or bypass the SDK's error schema.
+  visit(error.data, 0)
+  visit(error.responseBody, 0)
+  return { records, hasArray }
+}
+
+function extractParamPath(record: Record<string, unknown>) {
+  const param = record.param ?? record.parameter ?? record.field
+  if (Array.isArray(param) && param.every((part) => typeof part === 'string' || typeof part === 'number')) {
+    return param.join('.')
+  }
+  return typeof param === 'string' ? param.replace(/\[(\d+)\]/g, '.$1') : undefined
+}
+
+function isStructuredBadImageRejection(error: APICallError): boolean {
+  const { records, hasArray } = collectStructuredErrorRecords(error)
+  const paths = records.map(extractParamPath)
+  // SDK data and the raw body may describe the same parameter, but the SDK message can belong to another error.
+  const canFallbackToErrorMessage =
+    !hasArray &&
+    !records.some((record) => typeof record.message === 'string' && record.message.trim()) &&
+    new Set(paths.filter(Boolean)).size === 1
+
+  return records.some((record, index) => {
+    const codes = [record.code, record.type].flatMap((v) => (typeof v === 'string' ? [v.trim().toLowerCase()] : []))
+    if (codes.some((code) => BAD_IMAGE_ERROR_CODES.has(code))) return true
+    if (codes.some((code) => NON_FORMAT_IMAGE_URL_CODES.has(code))) return false
+
+    const path = paths[index]
+    if (!path || !IMAGE_PARAM_RE.test(path)) return false
+    if (codes.some((code) => GENERIC_MEDIA_FORMAT_ERROR_CODES.has(code))) return true
+
+    const message =
+      typeof record.message === 'string' ? record.message : canFallbackToErrorMessage ? error.message : undefined
+    return !!message && !URL_SYNTAX_ERROR_RE.test(message) && GENERIC_MEDIA_FORMAT_RE.test(message)
+  })
+}
+
 type MediaRejectionKind = 'payload-budget' | 'image-budget' | 'bad-image'
 
 function classifyMediaRejection(error: unknown): MediaRejectionKind | undefined {
@@ -37,6 +135,7 @@ function classifyMediaRejection(error: unknown): MediaRejectionKind | undefined 
   if (IMAGE_BUDGET_REJECTION_RE.test(haystack)) return 'image-budget'
   if (PAYLOAD_BUDGET_REJECTION_RE.test(haystack)) return 'payload-budget'
   if (BAD_IMAGE_REJECTION_RE.test(haystack)) return 'bad-image'
+  if (isStructuredBadImageRejection(error)) return 'bad-image'
   return undefined
 }
 

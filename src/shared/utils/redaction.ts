@@ -1,6 +1,8 @@
 // Single source of secret redaction for logs, traces, and diagnostics.
 // Shared by main and renderer; everything here is pure — no runtime state.
 
+import { maskApiKey } from './api'
+
 export const REDACTED = '<redacted>'
 
 // Substring stems matched against key names, case-insensitively; they subsume the
@@ -190,6 +192,8 @@ export const SECRET_TOKEN_PATTERNS: ReadonlyArray<{ name: string; re: RegExp }> 
   { name: 'github-pat', re: /\bghp_[A-Za-z0-9]{36,}\b/g },
   { name: 'anthropic-key', re: /\bsk-ant-[A-Za-z0-9_-]{20,}\b/g },
   { name: 'openai-key', re: /\bsk-(?:proj-)?[A-Za-z0-9_-]{20,}/g },
+  { name: 'google-api-key', re: /\bAIza[0-9A-Za-z_-]{35}(?![0-9A-Za-z_-])/g },
+  { name: 'jwt', re: /\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b/g },
   // Mixed case required so uniform strings are not mistaken for SSH key content.
   {
     name: 'ssh-key-content',
@@ -197,8 +201,40 @@ export const SECRET_TOKEN_PATTERNS: ReadonlyArray<{ name: string; re: RegExp }> 
   }
 ]
 
-export function redactSecretTokens(text: string, replacement: string = REDACTED): string {
-  return SECRET_TOKEN_PATTERNS.reduce((result, { re }) => result.replace(re, replacement), text)
+/** Replacer for one recognized token: the whole match, plus the captured value for key=value shapes. */
+export type TokenReplacer = (match: string, value: string | undefined) => string
+
+export function redactSecretTokens(text: string, replacement: string | TokenReplacer = REDACTED): string {
+  const replace: TokenReplacer = typeof replacement === 'string' ? () => replacement : replacement
+  return SECRET_TOKEN_PATTERNS.reduce(
+    (result, { re }) =>
+      result.replace(re, (match, first) => replace(match, typeof first === 'string' ? first : undefined)),
+    text
+  )
+}
+
+const SCHEME_TOKEN_RE = /^(Bearer|Basic)\s+(\S+)$/i
+
+/** A recognized token keeps its first two and last four characters, so a log line can still tell keys apart. */
+function maskToken(token: string): string {
+  return token.length > 8 ? maskApiKey(token) : '****'
+}
+
+function maskRecognizedToken(match: string, value: string | undefined): string {
+  if (value !== undefined) return match.replace(value, () => maskToken(value))
+  const scheme = SCHEME_TOKEN_RE.exec(match.trim())
+  if (scheme) return `${scheme[1]} ${maskToken(scheme[2])}`
+  if (match.startsWith('-----')) return REDACTED
+  return maskToken(match)
+}
+
+/**
+ * {@link redactSecretTokens} for log lines that must stay diagnosable: recognized tokens are
+ * masked to their shape (`sk****wxyz`, `Bearer ab****wxyz`) instead of removed; everything else,
+ * including keys under which a token sits, is left as written.
+ */
+export function maskSecretTokens(text: string): string {
+  return redactSecretTokens(text, maskRecognizedToken)
 }
 
 /** Redact an exact runtime-known secret literal wherever it occurs. */
