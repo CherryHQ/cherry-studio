@@ -2,6 +2,10 @@ import { MockUsePreferenceUtils } from '@test-mocks/renderer/usePreference'
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
+import { AgentSessionPluginProvider } from '@cherrystudio/plugin-sdk/host'
+import { defineUiPlugin } from '@cherrystudio/plugin-sdk/ui'
+import { agentSessionDetailsSlot } from '@cherrystudio/plugin-sdk/ui/agent'
+import { uiPluginRegistry } from '@renderer/services/plugins/uiPluginRegistry'
 import { getDefaultValue } from '@shared/data/preference/preferenceUtils'
 
 import { AgentRunTaskStopsProvider, AgentSessionDetailsSections } from '../AgentSessionDetailsSections'
@@ -141,4 +145,87 @@ it('hides desktop control without stopping an application', () => {
   render(content)
   expect(screen.queryByRole('region', { name: 'agent.right_pane.info.desktop_control.title' })).toBeNull()
   expect(stop).not.toHaveBeenCalled()
+})
+
+it('keeps hidden plugin shortcuts in place while changing subscription visibility without the plugin', () => {
+  const hidden = { id: 'nav:plugin:example:review', visible: false }
+  const files = { id: 'nav:files', visible: true }
+  MockUsePreferenceUtils.setPreferenceValue(preferenceKey, [hidden, files, ...defaults])
+  const content = (
+    <AgentSessionDetailsSections
+      navigation={[{ ...files, icon: null, label: 'Files', content: <button type="button">Files</button> }]}
+      subscription={<div>Quota</div>}
+      status={{
+        tasks: [],
+        runTasks: [],
+        completedTaskCount: 0,
+        totalTaskCount: 0,
+        isTaskPlanActive: false,
+        artifacts: []
+      }}
+    />
+  )
+  const view = render(content)
+  fireEvent.click(screen.getByRole('button', { name: 'agent.right_pane.details.customize' }))
+  fireEvent.click(screen.getByRole('switch', { name: 'agent.right_pane.info.subscription_quota' }))
+  view.unmount()
+  render(content)
+  expect(screen.queryByText('Quota')).toBeNull()
+  expect(screen.getByRole('button', { name: 'Files' })).toBeVisible()
+  expect(MockUsePreferenceUtils.getPreferenceValue(preferenceKey).slice(0, 2)).toEqual([hidden, files])
+})
+
+it('keeps an independently placed plugin section after context when workspace is hidden and honors its own switch', () => {
+  const plugin = uiPluginRegistry.registerPlugin(
+    defineUiPlugin({
+      id: 'fixture.review',
+      setup(ctx) {
+        ctx.slots.register(agentSessionDetailsSlot, {
+          id: 'reviews',
+          component: ({ renderSection }) => renderSection?.(<div>Review body</div>, 1)
+        })
+      }
+    })
+  )
+  try {
+    MockUsePreferenceUtils.setPreferenceValue(preferenceKey, [
+      { id: 'workspace', visible: false },
+      { id: 'context', visible: true },
+      { id: 'plugin:details:fixture.review:reviews', visible: true }
+    ])
+    const card = (
+      <AgentSessionPluginProvider
+        scope={{ sessionId: 'session', workspaceId: 'project', workspacePath: '/project', isStreaming: false }}>
+        <AgentSessionDetailsSections
+          workspaceName="Project"
+          contextUsage={<div>Context reading</div>}
+          status={{
+            tasks: [],
+            runTasks: [],
+            completedTaskCount: 0,
+            totalTaskCount: 0,
+            isTaskPlanActive: false,
+            artifacts: []
+          }}
+        />
+      </AgentSessionPluginProvider>
+    )
+    const view = render(card)
+    expect(screen.queryByText('Review body')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: /reviews/ }))
+    const body = screen.getByText('Review body')
+    expect(
+      screen.getByText('Context reading').compareDocumentPosition(body) & Node.DOCUMENT_POSITION_FOLLOWING
+    ).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'agent.right_pane.details.customize' }))
+    fireEvent.click(screen.getByRole('switch', { name: 'reviews' }))
+    view.unmount()
+    const reopened = render(card)
+    expect(screen.queryByRole('button', { name: /reviews/ })).toBeNull()
+    expect(screen.queryByText('Review body')).toBeNull()
+    expect(screen.getByText('Context reading')).toBeVisible()
+    reopened.unmount()
+  } finally {
+    plugin.dispose()
+  }
 })

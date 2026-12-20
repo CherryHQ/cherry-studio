@@ -26,13 +26,6 @@ export function getAutomationsIndicator(
   return hasActive ? 'active' : null
 }
 
-export function hasActiveAutomations(
-  scheduledTasks: readonly TaskConversation[],
-  watches: readonly McpEventSubscriptionSummary[]
-): boolean {
-  return watches.length > 0 || scheduledTasks.some(({ task, run }) => Boolean(run) || task.status === 'missed')
-}
-
 export function getAutomationsSummary(
   scheduledTasks: readonly TaskConversation[],
   watches: readonly McpEventSubscriptionSummary[],
@@ -119,11 +112,11 @@ export function SessionAutomationsList({
       {scheduledTasks.map((binding) => {
         const subtitle = scheduledTaskSubtitle(binding, t)
         return (
-          <div key={binding.task.id} className="space-y-1 px-1 py-0.5 text-xs">
+          <div key={binding.task.id} className="space-y-1 py-0.5 text-xs">
             <div className="flex min-w-0 items-center justify-between gap-1.5">
               <div className="flex min-w-0 items-center gap-1.5">
                 {renderScheduledTaskIcon(binding)}
-                <span className="truncate font-medium text-foreground" title={binding.task.name}>
+                <span className="truncate font-normal" title={binding.task.name}>
                   {binding.task.name}
                 </span>
               </div>
@@ -156,11 +149,11 @@ export function SessionAutomationsList({
           (watch.status === 'active' && watch.instruction?.trim()) || t(WATCH_STATUS_LABEL_KEYS[watch.status])
         const subtitle = [watch.serverName, detail].filter(Boolean).join(' · ')
         return (
-          <div key={watch.id} className="space-y-1 px-1 py-0.5 text-xs">
+          <div key={watch.id} className="space-y-1 py-0.5 text-xs">
             <div className="flex min-w-0 items-center justify-between gap-1.5">
               <div className="flex min-w-0 items-center gap-1.5">
                 {renderWatchIcon(watch, errorReason)}
-                <span className="truncate font-medium text-foreground" title={watch.eventName}>
+                <span className="truncate font-normal" title={watch.eventName}>
                   {watch.eventName}
                 </span>
               </div>

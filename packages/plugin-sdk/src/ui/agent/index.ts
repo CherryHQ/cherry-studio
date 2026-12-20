@@ -79,6 +79,8 @@ export interface AgentRightPanelProps {
 }
 
 export type AgentRightPanelSlotContribution = SlotContributionBase & {
+  /** Opt into overview shortcuts independently of workbench order. */
+  readonly overview?: { readonly order?: number; readonly defaultVisible?: boolean }
   readonly whenHidden?: 'close' | 'keep'
   readonly widthPreset?: RightPanePublicWidthPreset
   readonly icon?: PluginIconComponent
@@ -108,13 +110,15 @@ export interface AgentSessionSidebarBadgeSlotContribution extends AgentSessionLi
   readonly defaultVisible?: boolean
 }
 
-/**
- * A section contributed to the Agent session details card, rendered after the
- * host's own groups. The component owns its accordion item so it can decide its
- * own summary and body, and must render nothing when it has no data to show.
- */
+/** Return null for empty data. Use renderSection for host layout once data is available. */
 export interface AgentSessionDetailsSectionContribution extends SlotContributionBase {
-  readonly component: ComponentType<{ readonly scope: AgentSessionScope }>
+  readonly labelKey?: string
+  readonly icon?: PluginIconComponent
+  readonly defaultVisible?: boolean
+  readonly component: ComponentType<{
+    readonly scope: AgentSessionScope
+    readonly renderSection?: (body: ReactNode, count?: number) => ReactNode
+  }>
 }
 
 export interface AgentWorkspaceProvisionerOptionsProps {
@@ -211,7 +215,9 @@ export interface AgentWorkspaceSourceContribution extends SlotContributionBase {
 }
 
 export const agentRightPanelSlot = defineSlot<AgentRightPanelSlotContribution>('agent.rightPanel')
-export const agentSessionHeaderSlot = defineSlot<AgentSessionListSlotContribution>('agent.session.header')
+export const agentSessionHeaderSlot = defineSlot<AgentSessionDetailsSectionContribution & { readonly when?: string }>(
+  'agent.session.header'
+)
 export const agentSessionSidebarBadgeSlot =
   defineSlot<AgentSessionSidebarBadgeSlotContribution>('agent.session.sidebarBadge')
 export const agentSessionDetailsSlot = defineSlot<AgentSessionDetailsSectionContribution>('agent.session.details')
