@@ -340,13 +340,47 @@ it('reveals the full clipped run process task name on hover and keyboard focus',
   expect((await screen.findByRole('tooltip')).textContent).toBe(taskName)
 })
 
+// `truncate` ellipsizes on the first overflowing pixel, so a name wider by 1px is already clipped.
+it.each([1, 2])(
+  'reveals a run process task name that overflows by %ipx on hover and keyboard focus',
+  async (overflow) => {
+    const user = userEvent.setup()
+    const taskName = 'QA Daily digest for regional planning and delivery — batch 88AB'
+    const item = run('boundary', { taskName, status: 'failed', sessionId: 'run-session', error: 'Timed out' })
+    MockUseDataApiUtils.mockQueryResult('/agent-task-runs/:runId/process', {
+      data: { steps: [{ kind: 'text', text: 'Gathering results.' }], clearsAt: null }
+    })
+    using width = vi.spyOn(Element.prototype, 'clientWidth', 'get')
+    using scroll = vi.spyOn(Element.prototype, 'scrollWidth', 'get')
+    width.mockReturnValue(504)
+    scroll.mockImplementation(function (this: Element) {
+      return this.textContent === taskName ? 504 + overflow : 504
+    })
+    render(
+      <I18nextProvider i18n={i18n}>
+        <RunProcessDialog run={item} onClose={vi.fn()} />
+      </I18nextProvider>
+    )
+
+    const name = screen.getByText(taskName)
+    expect(name).toHaveAttribute('tabindex', '0')
+    expect(screen.queryByRole('tooltip')).not.toBeInTheDocument()
+
+    await user.hover(name)
+    expect((await screen.findByRole('tooltip')).textContent).toBe(taskName)
+    await user.tab({ shift: true })
+    expect(name).toHaveFocus()
+    expect((await screen.findByRole('tooltip')).textContent).toBe(taskName)
+  }
+)
+
 it('keeps a fitting run process task name out of the tab order and skips the tooltip', async () => {
   const user = userEvent.setup()
   const item = run('short', { taskName: 'Digest' })
   using width = vi.spyOn(Element.prototype, 'clientWidth', 'get')
   using scroll = vi.spyOn(Element.prototype, 'scrollWidth', 'get')
-  width.mockReturnValue(200)
-  scroll.mockReturnValue(200)
+  width.mockReturnValue(504)
+  scroll.mockReturnValue(504)
   render(
     <I18nextProvider i18n={i18n}>
       <RunProcessDialog run={item} onClose={vi.fn()} />

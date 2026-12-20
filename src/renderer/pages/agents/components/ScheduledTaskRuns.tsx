@@ -400,7 +400,8 @@ export function RunProcessDialog({ run, onClose }: { run: AgentTaskRunListItem |
       setTaskNameTruncated(false)
       return
     }
-    const measure = () => setTaskNameTruncated(taskNameElement.scrollWidth > taskNameElement.clientWidth + 1)
+    // `truncate` ellipsizes on the first overflowing pixel, so any overflow needs the full-text tooltip.
+    const measure = () => setTaskNameTruncated(taskNameElement.scrollWidth > taskNameElement.clientWidth)
     measure()
     if (typeof ResizeObserver === 'undefined') return
     const observer = new ResizeObserver(measure)
