@@ -44,9 +44,10 @@ function withCoverage(result: ModelWithStatus, allEnabledCredentialsChecked: boo
 function publishCherryInSummary(
   provider: { id: string; presetProviderId?: string } | undefined,
   status: ModelWithStatus,
-  allEnabledCredentialsChecked: boolean
+  allEnabledCredentialsChecked: boolean,
+  credentialFingerprint?: string
 ): void {
-  syncCherryInAvailability(status, provider ?? undefined, { allEnabledCredentialsChecked })
+  syncCherryInAvailability(status, provider ?? undefined, { allEnabledCredentialsChecked, credentialFingerprint })
 }
 
 function reconcileModelStatuses(statuses: ModelWithStatus[], models: readonly Model[]) {
@@ -152,7 +153,8 @@ export function useHealthCheck(providerId: string, credentialsState: ModelCheckC
       credentials,
       isConcurrent,
       timeout,
-      allEnabledCredentialsChecked
+      allEnabledCredentialsChecked,
+      credentialFingerprint
     }: {
       runId: number
       controller: AbortController
@@ -163,6 +165,7 @@ export function useHealthCheck(providerId: string, credentialsState: ModelCheckC
       isConcurrent: boolean
       timeout: number
       allEnabledCredentialsChecked: boolean
+      credentialFingerprint?: string
     }) => {
       let finalStatuses = initialStatuses
 
@@ -183,7 +186,7 @@ export function useHealthCheck(providerId: string, credentialsState: ModelCheckC
             const covered = withCoverage(checkResult, allEnabledCredentialsChecked)
             statusesRef.current = statusesRef.current.with(originalIndex, covered)
             writeModelHealthStatus(covered)
-            publishCherryInSummary(provider, covered, allEnabledCredentialsChecked)
+            publishCherryInSummary(provider, covered, allEnabledCredentialsChecked, credentialFingerprint)
           }
         )
         if (runIdRef.current !== runId || controller.signal.aborted) return
@@ -278,7 +281,8 @@ export function useHealthCheck(providerId: string, credentialsState: ModelCheckC
           credentials,
           isConcurrent,
           timeout,
-          allEnabledCredentialsChecked
+          allEnabledCredentialsChecked,
+          credentialFingerprint: prepared.credentialFingerprint
         })
         return true
       } catch (error) {

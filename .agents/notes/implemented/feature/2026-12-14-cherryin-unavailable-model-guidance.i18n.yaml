@@ -1,5 +1,5 @@
 # Bilingual-pair consistency record (docs/dev/i18n/README.md).
 # After editing either side, update its counterpart and re-record with:
 #   pnpm docs:check-pairing --write .agents/notes/implemented/feature/2026-12-14-cherryin-unavailable-model-guidance.md
-2026-12-14-cherryin-unavailable-model-guidance.md: c2168c4f137a156b22063a4b618e18afbdfdda0b
-2026-12-14-cherryin-unavailable-model-guidance.zh.md: 479b4dade60390049b344c5c16141048c27a757f
+2026-12-14-cherryin-unavailable-model-guidance.md: 0032ce77b42482b963524d8b64f235439bc60700
+2026-12-14-cherryin-unavailable-model-guidance.zh.md: 2bfa7f3a5464ab9ebe178f827f712015b6d77334

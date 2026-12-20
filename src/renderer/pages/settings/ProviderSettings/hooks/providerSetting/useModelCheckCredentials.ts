@@ -44,6 +44,12 @@ export interface PreparedModelCheckCredentials {
    * collected under the refreshed set remain.
    */
   credentialSetChanged: boolean
+  /**
+   * Fingerprint of the refreshed credential set the probe will actually use.
+   * Callers record it on availability summaries so reads can reject evidence
+   * collected under a previous credential set.
+   */
+  credentialFingerprint: string
 }
 
 export interface ModelCheckCredentialsState {
@@ -93,8 +99,16 @@ export function useModelCheckCredentials(providerId: string): ModelCheckCredenti
   // within one preparation; guarding on the fingerprint keeps the discovery
   // bump to exactly one per discovered set.
   const invalidatedCredentialFingerprintRef = useRef<string | null>(null)
+  // Fingerprints a preparation has already accounted for (refreshed snapshot,
+  // rendered list at failure/finally time). When the rendered list later
+  // commits one of these, the fingerprint effect must not bump the change
+  // version: that bump aborts runs and closes the feedback scope, dismissing
+  // the very toast that reports the preparation's own failure. Reset at the
+  // start of each preparation so entries cannot leak across epochs.
+  const preparationHandledFingerprintsRef = useRef<Set<string>>(new Set())
   const invalidateEvidenceForCredentialSet = useCallback(
     (fingerprint: string) => {
+      cherryInAvailabilityService.setCurrentCredentialFingerprint(providerId, fingerprint)
       if (invalidatedCredentialFingerprintRef.current === fingerprint) return
       invalidatedCredentialFingerprintRef.current = fingerprint
       cherryInAvailabilityService.clearForProvider(providerId)
@@ -106,6 +120,7 @@ export function useModelCheckCredentials(providerId: string): ModelCheckCredenti
   const prepareCredentials = useCallback(
     async (selection: ModelCheckKeySelection, signal: AbortSignal) => {
       preparingCredentialsRef.current = true
+      preparationHandledFingerprintsRef.current = new Set()
       // Captured before any await so the finally block can tell whether the
       // rendered credential set moved while this preparation was in flight,
       // even when preparation fails before the refetch (save failure, refetch
@@ -146,6 +161,8 @@ export function useModelCheckCredentials(providerId: string): ModelCheckCredenti
           // the refresh this preparation caused, so the current run is not
           // aborted; prior evidence is invalidated separately below.
           acceptedCredentialFingerprintRef.current = refreshedFingerprint
+          preparationHandledFingerprintsRef.current.add(refreshedFingerprint)
+          cherryInAvailabilityService.setCurrentCredentialFingerprint(providerId, refreshedFingerprint)
           const credentialSetChanged = refreshedFingerprint !== startFingerprint
           if (credentialSetChanged) {
             // Preparation is the first observer of this credential set (the
@@ -161,7 +178,12 @@ export function useModelCheckCredentials(providerId: string): ModelCheckCredenti
           // never from the render-time `apiKeyEntries` closure, which can miss a
           // newly saved key when a prior refresh failed.
           const totalEnabledKeyCount = canSelectApiKey ? latestEntries.filter((entry) => entry.isEnabled).length : 0
-          return { credentials, totalEnabledKeyCount, credentialSetChanged }
+          return {
+            credentials,
+            totalEnabledKeyCount,
+            credentialSetChanged,
+            credentialFingerprint: refreshedFingerprint
+          }
         } catch (error) {
           // Resolution failed before any probe ran (e.g. the refreshed list
           // makes the selected credential unavailable). Do not accept the
@@ -173,6 +195,12 @@ export function useModelCheckCredentials(providerId: string): ModelCheckCredenti
           // the very toast that reports this failure.
           if (error instanceof ModelCheckCredentialsError) {
             const renderedFingerprint = latestCredentialFingerprintRef.current
+            // Both snapshots are accounted for by this preparation: when
+            // either later commits to the rendered list, the fingerprint
+            // effect must stay silent instead of bumping the change version
+            // and dismissing this failure's toast.
+            preparationHandledFingerprintsRef.current.add(refreshedFingerprint)
+            preparationHandledFingerprintsRef.current.add(renderedFingerprint)
             const credentialSetChanged =
               refreshedFingerprint !== startFingerprint ||
               (renderedFingerprint !== startFingerprint && renderedFingerprint !== refreshedFingerprint)
@@ -200,6 +228,7 @@ export function useModelCheckCredentials(providerId: string): ModelCheckCredenti
         // this fingerprint above are skipped by the helper's guard.
         if (startFingerprint !== null) {
           const renderedFingerprint = latestCredentialFingerprintRef.current
+          preparationHandledFingerprintsRef.current.add(renderedFingerprint)
           if (
             renderedFingerprint !== startFingerprint &&
             invalidatedCredentialFingerprintRef.current !== renderedFingerprint
@@ -217,6 +246,7 @@ export function useModelCheckCredentials(providerId: string): ModelCheckCredenti
       canSelectApiKey,
       commitInputApiKeyNow,
       invalidateEvidenceForCredentialSet,
+      providerId,
       refetchApiKeys,
       requiresApiKey
     ]
@@ -224,7 +254,11 @@ export function useModelCheckCredentials(providerId: string): ModelCheckCredenti
 
   useEffect(() => {
     latestCredentialFingerprintRef.current = credentialFingerprint
-  }, [credentialFingerprint])
+    // Register the rendered set as current (including on mount/remount) so
+    // summary reads reject evidence recorded under a previous credential
+    // set even when this hook instance never observed the transition.
+    cherryInAvailabilityService.setCurrentCredentialFingerprint(providerId, credentialFingerprint)
+  }, [credentialFingerprint, providerId])
 
   useEffect(() => {
     if (!hasPendingSync) return
@@ -246,6 +280,14 @@ export function useModelCheckCredentials(providerId: string): ModelCheckCredenti
     }
     if (acceptedCredentialFingerprintRef.current === credentialFingerprint) {
       acceptedCredentialFingerprintRef.current = null
+      return
+    }
+    if (preparationHandledFingerprintsRef.current.has(credentialFingerprint)) {
+      // A just-finished preparation already accounted for this set (cleared
+      // summaries synchronously and registered it as current). Bumping the
+      // change version here would abort runs and close the feedback scope,
+      // dismissing the preparation failure's own toast.
+      preparationHandledFingerprintsRef.current.delete(credentialFingerprint)
       return
     }
 

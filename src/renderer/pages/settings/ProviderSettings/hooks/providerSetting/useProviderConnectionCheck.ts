@@ -144,7 +144,10 @@ export function useProviderConnectionCheck(providerId: string, credentialsState:
         // requests (runtime falls back across enabled keys), so it clears a stale
         // batch failure. A failure is only recorded when every enabled credential
         // was checked — a single-key failure retains prior evidence.
-        syncCherryInAvailability(result, provider, { allEnabledCredentialsChecked })
+        syncCherryInAvailability(result, provider, {
+          allEnabledCredentialsChecked,
+          credentialFingerprint: prepared.credentialFingerprint
+        })
 
         if (keyResults.some((keyResult) => keyResult.status === HealthStatus.SUCCESS)) {
           try {

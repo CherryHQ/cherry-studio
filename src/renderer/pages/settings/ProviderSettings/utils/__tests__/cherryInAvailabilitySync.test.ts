@@ -283,6 +283,45 @@ describe('cherryInAvailabilityService.readValid connection fingerprint', () => {
     } as unknown as Provider
     expect(getCherryInFallbackStatus(model, edited)).toBeUndefined()
   })
+
+  it('rejects summaries recorded under a previous credential set', () => {
+    // A complete check fails the model under key A; a working key B is then
+    // added. The credential hook registers the new set as current, so the
+    // pre-B evidence must not keep the model disabled on read — even if no
+    // transition was observed to clear it (remount/overlap/guard epoch).
+    const model = cherryInModel()
+    cherryInAvailabilityService.write({
+      modelId: model.id,
+      providerId: model.providerId,
+      kind: 'failed',
+      checkedAt: Date.now(),
+      fingerprint: cherryInAvailabilityService.createModelFingerprint(model),
+      credentialFingerprint: 'credentials:key-a'
+    })
+
+    cherryInAvailabilityService.setCurrentCredentialFingerprint('cherryin', 'credentials:key-a')
+    expect(cherryInAvailabilityService.readValid(model)?.kind).toBe('failed')
+
+    cherryInAvailabilityService.setCurrentCredentialFingerprint('cherryin', 'credentials:key-a+key-b')
+    expect(cherryInAvailabilityService.readValid(model)).toBeUndefined()
+    expect(getCherryInFallbackStatus(model, { id: 'cherryin' })).toBeUndefined()
+  })
+
+  it('sync records the probe credential fingerprint so later key additions invalidate on read', () => {
+    const model = cherryInModel()
+    const provider = { id: 'cherryin', settings: {}, authType: 'api-key' } as unknown as Provider
+    syncCherryInAvailability(failedStatus(model, { name: 'Error', message: 'boom', stack: null }), provider, {
+      allEnabledCredentialsChecked: true,
+      credentialFingerprint: 'credentials:key-a'
+    })
+
+    expect(getCherryInFallbackStatus(model, provider)?.kind).toBe('failed')
+
+    // The user adds a working key and checks another model: preparation
+    // registers the refreshed set as current.
+    cherryInAvailabilityService.setCurrentCredentialFingerprint('cherryin', 'credentials:key-a+key-b')
+    expect(getCherryInFallbackStatus(model, provider)).toBeUndefined()
+  })
 })
 
 describe('cherryInAvailabilityService.createModelFingerprint', () => {

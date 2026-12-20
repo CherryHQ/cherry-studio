@@ -25,6 +25,13 @@ export interface CherryInAvailabilitySyncOptions {
   allEnabledCredentialsChecked?: boolean
   /** Connection fingerprint captured by the caller; defaults to the provider's. */
   connectionFingerprint?: string
+  /**
+   * Credential fingerprint of the refreshed set the probe actually used.
+   * Recorded on the summary and registered as the provider's current set, so
+   * reads reject evidence collected under a previous credential set even if
+   * the transition was never observed by a mounted hook.
+   */
+  credentialFingerprint?: string
 }
 
 /**
@@ -51,6 +58,10 @@ export function syncCherryInAvailability(
   // edit happened while no Settings hook was mounted to clear summaries.
   const connectionFingerprint =
     options?.connectionFingerprint ?? cherryInAvailabilityService.createConnectionFingerprint(provider ?? undefined)
+  const credentialFingerprint = options?.credentialFingerprint
+  if (credentialFingerprint != null) {
+    cherryInAvailabilityService.setCurrentCredentialFingerprint(status.model.providerId, credentialFingerprint)
+  }
   if (status.kind === 'ok' || !isModelCompletelyFailed(status)) {
     cherryInAvailabilityService.write({
       modelId: status.model.id,
@@ -58,7 +69,8 @@ export function syncCherryInAvailability(
       kind: 'ok',
       checkedAt,
       fingerprint,
-      connectionFingerprint
+      connectionFingerprint,
+      credentialFingerprint
     })
     return
   }
@@ -79,6 +91,7 @@ export function syncCherryInAvailability(
     checkedAt,
     fingerprint,
     connectionFingerprint,
+    credentialFingerprint,
     errorText,
     status: statusCode,
     providerErrorCategory

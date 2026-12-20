@@ -8,6 +8,11 @@ import type { ApiKeyEntry } from '@shared/data/types/provider'
 
 import { useModelCheckCredentials } from '../useModelCheckCredentials'
 
+/** Mirrors the hook's credential fingerprint so tests can mint summaries under a known set. */
+function fingerprintOf(entries: readonly ApiKeyEntry[]): string {
+  return JSON.stringify(entries.map(({ id, key, label, isEnabled }) => ({ id, key, isEnabled, label: label ?? '' })))
+}
+
 const useProviderApiKeysMock = vi.fn()
 const useProviderByIdMock = vi.fn()
 const useAuthenticationApiKeyMock = vi.fn()
@@ -69,7 +74,15 @@ describe('useModelCheckCredentials', () => {
       totalEnabledKeyCount: 2,
       // The refreshed key value differs from the rendered list, so prior
       // evidence collected under the old credential set is reported stale.
-      credentialSetChanged: true
+      credentialSetChanged: true,
+      credentialFingerprint: JSON.stringify(
+        [apiKeyEntries[0], refreshedEntry].map(({ id, key, label, isEnabled }) => ({
+          id,
+          key,
+          isEnabled,
+          label: label ?? ''
+        }))
+      )
     })
 
     expect(commitInputApiKeyNowMock.mock.invocationCallOrder[0]).toBeLessThan(
@@ -384,5 +397,82 @@ describe('useModelCheckCredentials', () => {
     })
     expect(result.current.credentialDiscoveryVersion).toBe(1)
     expect(result.current.credentialChangeVersion).toBe(0)
+  })
+
+  it('rejects summaries from a previous credential set after remounting with a new key', async () => {
+    // Model X failed under the original set. The Settings hook unmounts
+    // (provider switch), a working key is added elsewhere, and the hook
+    // remounts already seeing the new set — no transition is ever observed,
+    // so transition-based clearing cannot fire. Mount registration of the
+    // current fingerprint must make reads reject the pre-key evidence.
+    const model = {
+      id: 'cherryin::model-x',
+      providerId: 'cherryin',
+      apiModelId: 'model-x',
+      name: 'Model X',
+      capabilities: [],
+      supportsStreaming: true,
+      isEnabled: true,
+      isHidden: false
+    } as unknown as Model
+    cherryInAvailabilityService.write({
+      modelId: model.id,
+      providerId: 'cherryin',
+      kind: 'failed',
+      checkedAt: 1,
+      fingerprint: cherryInAvailabilityService.createModelFingerprint(model),
+      credentialFingerprint: fingerprintOf(apiKeyEntries),
+      errorText: 'model unavailable'
+    })
+
+    const first = renderHook(() => useModelCheckCredentials('cherryin'))
+    expect(cherryInAvailabilityService.readValid(model)?.kind).toBe('failed')
+    first.unmount()
+
+    apiKeyEntries = [...apiKeyEntries, { id: 'key-3', key: 'sk-added', label: 'Added', isEnabled: true }]
+    renderHook(() => useModelCheckCredentials('cherryin'))
+
+    expect(cherryInAvailabilityService.readValid(model)).toBeUndefined()
+  })
+
+  it('does not bump the change version when a preparation-handled set commits after its failure', async () => {
+    // The rendered list moves to a third set while preparation refetches,
+    // so resolution reads a different refreshed snapshot and throws. When
+    // the refreshed set later commits to the rendered list, the fingerprint
+    // effect must stay silent: a change-version bump would close the
+    // feedback scope and dismiss the failure toast reporting this error.
+    const refreshed = apiKeyEntries.map((entry) => (entry.id === 'key-1' ? { ...entry, isEnabled: false } : entry))
+    let resolveRefetch!: (value: { keys: ApiKeyEntry[] }) => void
+    refetchApiKeysMock.mockReturnValueOnce(
+      new Promise<{ keys: ApiKeyEntry[] }>((resolve) => {
+        resolveRefetch = resolve
+      })
+    )
+    const { result, rerender } = renderHook(() => useModelCheckCredentials('openai'))
+
+    let preparation!: Promise<unknown>
+    act(() => {
+      preparation = result.current.prepareCredentials({ mode: 'single', keyId: 'key-1' }, new AbortController().signal)
+    })
+    await waitFor(() => expect(refetchApiKeysMock).toHaveBeenCalled())
+
+    // A concurrent edit moves the rendered list to a third set mid-refetch.
+    apiKeyEntries = apiKeyEntries.map((entry) => (entry.id === 'key-2' ? { ...entry, label: 'Renamed' } : entry))
+    rerender()
+
+    await act(async () => {
+      resolveRefetch({ keys: refreshed })
+      await expect(preparation).rejects.toMatchObject({
+        code: 'api_key_unavailable',
+        credentialSetChanged: true
+      })
+    })
+
+    // The refreshed snapshot now commits to the rendered list.
+    apiKeyEntries = refreshed
+    rerender()
+
+    expect(result.current.credentialChangeVersion).toBe(0)
+    expect(result.current.credentialDiscoveryVersion).toBe(1)
   })
 })

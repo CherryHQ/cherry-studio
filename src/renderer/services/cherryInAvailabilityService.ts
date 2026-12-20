@@ -31,6 +31,15 @@ export interface CherryInAvailabilitySummary {
    * while a Settings hook is mounted to observe the change.
    */
   connectionFingerprint?: string
+  /**
+   * Credential fingerprint of the set the probe ran under (identity, key,
+   * enabled state and label of every entry). Validated on read against the
+   * service-tracked current fingerprint for the provider, so evidence
+   * collected before a key was added/enabled/removed stays invalid even when
+   * no mounted hook observed the transition (remount, overlapped preparation,
+   * or an already-invalidated epoch reused by the preparation guard).
+   */
+  credentialFingerprint?: string
   errorText?: string
   status?: number
   providerErrorCategory?: string
@@ -56,6 +65,17 @@ const keyFor = (modelId: UniqueModelId) => `cherryin-model-availability.${modelI
 class CherryInAvailabilityService {
   /** Exact provider id per known summary — bulk clearing never parses ids. */
   private readonly providerIdByModelId = new Map<UniqueModelId, string>()
+  /**
+   * Latest credential fingerprint observed per provider. The credential hook
+   * registers the rendered/prepared set on mount and on every change; reads
+   * reject summaries recorded under a different set. Kept on the singleton so
+   * it survives the hook remounting (provider switch away and back).
+   */
+  private readonly credentialFingerprintByProvider = new Map<string, string>()
+
+  setCurrentCredentialFingerprint(providerId: string, fingerprint: string): void {
+    this.credentialFingerprintByProvider.set(providerId, fingerprint)
+  }
 
   createModelFingerprint(model: Model): string {
     return JSON.stringify({
@@ -157,6 +177,16 @@ class CherryInAvailabilityService {
       summary.connectionFingerprint !== this.createConnectionFingerprint(provider)
     ) {
       return undefined
+    }
+    // Summaries recorded with a credential fingerprint are only valid for
+    // that credential set. The current set is tracked by the credential hook
+    // (mount, rendered changes, preparation) — when it is known and differs,
+    // the evidence predates the current keys (e.g. a working key added while
+    // the key-list refresh failed or a preparation overlapped) and must not
+    // keep the model disabled. Summaries without one keep prior behavior.
+    if (summary.credentialFingerprint != null) {
+      const current = this.credentialFingerprintByProvider.get(summary.providerId)
+      if (current != null && current !== summary.credentialFingerprint) return undefined
     }
     return summary
   }
