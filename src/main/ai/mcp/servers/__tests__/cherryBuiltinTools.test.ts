@@ -7,6 +7,8 @@ import { connectMcpTestClient } from '@test-helpers/mcp/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type * as WebSearchModule from '@main/services/webSearch'
+import type * as FileModule from '@main/utils/file'
+import { realpath } from '@main/utils/file'
 import type { ImageGenerationSupport } from '@shared/data/types/model'
 
 const { getImageGenerationSupport, getModelByKey, loggerWarn } = vi.hoisted(() => ({
@@ -32,6 +34,10 @@ const generateImage = vi.fn()
 const fileRead = vi.fn()
 const physicalPath = vi.fn()
 const listAttachments = vi.fn()
+vi.mock('@main/utils/file', async (importOriginal) => {
+  const actual = await importOriginal<typeof FileModule>()
+  return { ...actual, realpath: vi.fn(actual.realpath) }
+})
 vi.mock('@main/ai/messages/agentSessionAttachments', () => ({
   listAgentSessionAttachments: (id: string) => listAttachments(id)
 }))
@@ -771,6 +777,53 @@ describe('cherry-tools builtin tools', () => {
     expect(fileRead).not.toHaveBeenCalled()
     expect(generateImage).toHaveBeenCalledTimes(2)
   })
+
+  // oxlint-disable-next-line native-platform/explicit-tags -- This simulated volume needs POSIX path.relative semantics.
+  it.skipIf(process.platform === 'win32')(
+    'rejects case-sensitive sibling directories before reading while still allowing exact attachments there',
+    async ({ onTestFinished }) => {
+      vi.mocked(realpath).mockImplementation(async (p) => p)
+      onTestFinished(() => {
+        vi.mocked(realpath).mockReset()
+      })
+      getPreference.mockReturnValue('openai::gpt-image-1')
+      getImageGenerationSupport.mockReturnValue({ modes: { edit: { supports: {} } } })
+      listAttachments.mockReturnValue([{ handle: 'handle', displayName: 'photo.png', fileEntryId: 'f1' }])
+      const attached = '/project/images/attached.png'
+      physicalPath.mockReturnValue(attached)
+      fileRead.mockResolvedValue({ mime: 'image/png', content: 'YQ==' })
+      generateImage.mockResolvedValue({ files: [] })
+      const client = await connectMcpTestClient(() =>
+        createCherryToolsServer({
+          ...agentContext,
+          workspacePath: '/project/Images',
+          agentDataPath: '/project/AgentData',
+          getKnowledgeAccess: restrictedTo([])
+        })
+      )
+      clients.push(client)
+      const edit = async (...image_ids: string[]) =>
+        (await client.callTool({ name: 'generate_image', arguments: { prompt: 'blue', image_ids } })) as Result
+
+      for (const ref of ['/project/images/secret.png', '/project/agentdata/secret.png']) {
+        const failure = await edit('handle', ref)
+        expect(failure.isError).toBe(true)
+        expect(textOf(failure)).toContain('image references')
+        expect(textOf(failure)).not.toContain('/project')
+        expect(textOf(failure)).not.toContain(ref)
+        expect.soft(fileRead, ref).not.toHaveBeenCalled()
+        expect(generateImage).not.toHaveBeenCalled()
+        fileRead.mockClear()
+      }
+
+      const result = await edit(attached)
+      expect.soft(result.isError).toBeFalsy()
+      expect.soft(fileRead).toHaveBeenCalledWith('f1', { encoding: 'base64' })
+      expect(generateImage).toHaveBeenCalledWith(
+        expect.objectContaining({ inputImages: ['data:image/png;base64,YQ=='] })
+      )
+    }
+  )
 
   it('requests a handle for ambiguous names and rejects non-image files', async () => {
     getPreference.mockReturnValue('openai::gpt-image-1')

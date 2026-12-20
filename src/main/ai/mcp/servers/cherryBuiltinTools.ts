@@ -62,7 +62,7 @@ import {
   WEB_SEARCH_DESCRIPTION,
   webLookupModelOutput
 } from '@main/ai/tools/webLookup'
-import { isSameOrInside, realpath } from '@main/utils/file'
+import { isOutsidePath, realpath } from '@main/utils/file'
 import {
   GENERATE_IMAGE_TOOL_NAME,
   REPORT_ARTIFACTS_DESCRIPTION,
@@ -133,7 +133,8 @@ async function resolveSessionImageReaders(
       const target = await realpath(AbsoluteFilePathSchema.parse(path.resolve(context.workspacePath, ref)))
       for (const root of [context.workspacePath, context.agentDataPath]) {
         const canonical = await realpath(AbsoluteFilePathSchema.parse(root)).catch(() => null)
-        if (canonical && isSameOrInside(target, canonical)) {
+        // isSameOrInside folds case on macOS even on case-sensitive volumes.
+        if (canonical && !isOutsidePath(path.relative(canonical, target))) {
           return async () => {
             const file = await resolveWorkspaceFile(canonical, target)
             return { content: file.data, mime: file.media_type }
