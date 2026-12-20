@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react'
-import { useEffect, useId, useRef, useState } from 'react'
+import { use, useCallback, useEffect, useId, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Button } from '@cherrystudio/ui'
@@ -14,7 +14,7 @@ import { ipcApi, useIpcOn } from '@renderer/ipc'
 import type { EventPayload } from '@shared/ipc/types'
 import type { McpTaskDetail } from '@shared/types/mcpTasks'
 
-import { McpComposerContext } from './mcp/McpComposerContext'
+import { McpComposerContext, type PromptCancelHandler } from './mcp/McpComposerContext'
 import { getMcpTextInput, McpRequestSurface } from './mcp/McpRequestSurface'
 import { McpTaskRespondDialog } from './mcp/McpTaskRespondDialog'
 
@@ -33,6 +33,7 @@ function McpInteractionDialog({
   remove: (id: string) => void
 }) {
   const { t } = useTranslation()
+  const host = use(McpComposerContext)
   const params = (current.payload as { params?: ElicitationParams })?.params ?? {}
   const schema = params.requestedSchema
   const [values, setValues] = useState<Record<string, unknown>>(
@@ -83,12 +84,15 @@ function McpInteractionDialog({
         if (!result.valid) throw new Error(result.errorMessage)
       }
       if (!active.current) return
-      const accepted = await ipcApi.request('mcp.interaction.respond', {
+      const response = ipcApi.request('mcp.interaction.respond', {
         requestId: current.requestId,
         decision,
         ...(decision === 'accept' ? { value: values } : {})
       })
-      if (!accepted) throw new Error(t('agent.toolPermission.error.sendFailed'))
+      if (decision === 'cancel' && current.kind === 'elicitation' && current.sourceRequestId) {
+        host?.cancelPrompt(current.sourceRequestId, response)
+      }
+      if (!(await response)) throw new Error(t('agent.toolPermission.error.sendFailed'))
       remove(current.requestId)
     } catch (error) {
       logger.error('Failed to respond to MCP interaction', error as Error)
@@ -212,8 +216,23 @@ type Pending = { id: string; topicId: string; draft: Draft } & ({ request: Inter
 
 export function McpInteractionHost({ children }: { children?: ReactNode } = {}) {
   const [queue, setQueue] = useState<Pending[]>([])
+  // Keep discarded sources until prompts/get settles so late questions cannot take over the composer.
+  const prompts = useRef(new Map<string, PromptCancelHandler | null>())
+  const registerPrompt = useCallback((id: string, onCancel: PromptCancelHandler) => {
+    prompts.current.set(id, onCancel)
+    return {
+      discard() {
+        prompts.current.set(id, null)
+        setQueue((items) => items.filter((item) => !('request' in item && item.request.sourceRequestId === id)))
+      },
+      dispose() {
+        prompts.current.delete(id)
+      }
+    }
+  }, [])
   const remove = (id: string) => setQueue((items) => items.filter((item) => item.id !== id))
   useIpcOn('mcp.interaction.requested', (request) => {
+    if (request.sourceRequestId && prompts.current.get(request.sourceRequestId) === null) return
     setQueue((items) =>
       items.some((item) => item.id === request.requestId)
         ? items
@@ -227,6 +246,10 @@ export function McpInteractionHost({ children }: { children?: ReactNode } = {}) 
   return (
     <McpComposerContext
       value={{
+        registerPrompt,
+        cancelPrompt(id, response) {
+          prompts.current.get(id)?.(response)
+        },
         requestTask(task) {
           const topicId = task.topicId
           if (!topicId || !task.questionDigest || task.status !== 'input_required') return

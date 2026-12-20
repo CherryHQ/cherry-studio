@@ -106,6 +106,7 @@ async function pickPrompt({
 } = {}) {
   const Runtime = mcpPromptTool.composer?.runtime
   if (!Runtime) throw new Error('Missing MCP prompt runtime')
+  vi.mocked(toast.error).mockClear()
   vi.mocked(toast.errorFromException).mockClear()
   const user = userEvent.setup()
   const listeners = new Map<string, Set<(data: unknown) => void>>()
@@ -129,7 +130,8 @@ async function pickPrompt({
           serverName: 'Docs',
           name: 'qa-answer',
           arguments: withArgs ? [{ name: 'language', required: true }] : []
-        }
+        },
+        { serverId: 's1', serverName: 'Docs', name: 'translate', arguments: [{ name: 'language', required: true }] }
       ]
     if (route === 'mcp.server.get_prompt') return pending.promise
     if (
@@ -181,14 +183,19 @@ async function pickPrompt({
       </Wrapper>
     )
   })
-  act(() => registerLaunchers.mock.calls.at(-1)?.[0][0].action?.({ quickPanel: result.current, source: 'root-panel' }))
-  await waitFor(() => expect(result.current.list[0]?.label).toBe('qa-answer'))
-  const item = result.current.list[0]
   const inputAdapter = { insertText: vi.fn(), deleteTriggerRange: vi.fn(), getText: vi.fn(), focus: vi.fn() }
-  act(() => {
-    item.action?.({ context: result.current, action: 'enter', item, inputAdapter })
-    result.current.close('esc')
-  })
+  const select = async (index: number) => {
+    act(() =>
+      registerLaunchers.mock.calls.at(-1)?.[0][0].action?.({ quickPanel: result.current, source: 'root-panel' })
+    )
+    await waitFor(() => expect(result.current.list[0]?.label).toBe('qa-answer'))
+    const item = result.current.list[index]
+    act(() => {
+      item.action?.({ context: result.current, action: 'enter', item, inputAdapter })
+      result.current.close('esc')
+    })
+  }
+  await select(0)
   if (withArgs) {
     await user.type(await screen.findByRole('textbox', { name: /language/ }), 'Go')
     await user.click(screen.getByRole('button', { name: /Insert|插入/ }))
@@ -226,6 +233,7 @@ async function pickPrompt({
     ask,
     end,
     pending,
+    select,
     insert: inputAdapter.insertText,
     switchTopic: () => {
       owner = 'chat-topic-2'
@@ -264,22 +272,123 @@ describe('Quick Panel MCP elicitation', () => {
     }
   )
 
-  it.each(['cancel', 'decline'])('finishes %s without inserting a partial prompt', async (decision) => {
-    const { user, request, ask, end, pending, insert } = await pickPrompt()
+  it('keeps a newly selected argument form when the previous prompt asks and then resolves', async () => {
+    const { user, select, request, call, ask, pending, insert } = await pickPrompt()
+    await select(1)
+    await user.type(await screen.findByRole('textbox', { name: /language/ }), 'Go')
+    ask()
+    expect.soft(screen.queryByRole('region')).toBeNull()
+    await act(async () => pending.resolve({ messages: [{ content: { type: 'text', text: 'late' } }] }))
+    expect.soft(insert).not.toHaveBeenCalled()
+    expect.soft(screen.queryByRole('textbox', { name: /language/ })).toHaveValue('Go')
+    expect(request).toHaveBeenCalledWith('mcp.request.cancel', { requestId: call.requestId })
+    expect(toast.error).not.toHaveBeenCalled()
+    expect(toast.errorFromException).not.toHaveBeenCalled()
+  })
+
+  it('keeps the first question answerable when a concurrent question ends first', async () => {
+    const { user, request, ask, end, pending, insert } = await pickPrompt({ withArgs: true })
+    ask()
+    ask({ message: 'Second' }, 'second')
+    end('second')
+    expect(screen.queryByRole('dialog')).toBeNull()
+    await user.type(screen.getByRole('textbox', { name: 'Name' }), 'Cherry')
+    await user.click(screen.getByRole('button', { name: /Confirm|确认/ }))
+    expect(request).toHaveBeenCalledWith('mcp.interaction.respond', {
+      requestId: 'question',
+      decision: 'accept',
+      value: { name: 'Cherry' }
+    })
+    end()
+    await act(async () => pending.resolve({ messages: [{ content: { type: 'text', text: 'Done' } }] }))
+    expect(insert).toHaveBeenCalledWith('Done', { tokenizeVariables: false })
+  })
+
+  it('holds a racing prompt result until Cancel is acknowledged without reopening the form', async () => {
+    const { user, request, call, ask, end, pending, insert } = await pickPrompt({ withArgs: true })
+    ask()
+    const response = Promise.withResolvers<boolean>()
+    request.mockReturnValueOnce(response.promise)
+    await user.click(screen.getByRole('button', { name: /Cancel|取消/ }))
+    end()
+    expect.soft(screen.queryByRole('dialog')).toBeNull()
+    await act(async () => pending.resolve({ messages: [{ content: { type: 'text', text: 'early' } }] }))
+    expect.soft(insert).not.toHaveBeenCalled()
+    expect(request).not.toHaveBeenCalledWith('mcp.request.cancel', { requestId: call.requestId })
+    await act(async () => response.resolve(true))
+    expect(insert).not.toHaveBeenCalled()
+    expect(request).toHaveBeenCalledWith('mcp.request.cancel', { requestId: call.requestId })
+  })
+
+  it('keeps the question answerable if the host rejects Cancel', async () => {
+    const { user, request, call, ask, end, pending, insert } = await pickPrompt()
+    ask()
+    request.mockResolvedValueOnce(false)
+    await user.click(screen.getByRole('button', { name: /Cancel|取消/ }))
+    expect(await screen.findByRole('alert')).toBeVisible()
+    expect(request).not.toHaveBeenCalledWith('mcp.request.cancel', { requestId: call.requestId })
+    await user.type(screen.getByRole('textbox', { name: 'Name' }), 'Cherry')
+    await user.click(screen.getByRole('button', { name: /Confirm|确认/ }))
+    expect(request).toHaveBeenCalledWith('mcp.interaction.respond', {
+      requestId: 'question',
+      decision: 'accept',
+      value: { name: 'Cherry' }
+    })
+    end()
+    await act(async () => pending.resolve({ messages: [{ content: { type: 'text', text: 'Done' } }] }))
+    expect(insert).toHaveBeenCalledWith('Done', { tokenizeVariables: false })
+  })
+
+  it.each(['cancel', 'decline'])('handles follow-up questions and fallback text after %s', async (decision) => {
+    const { user, request, ask, end, pending, insert, call } = await pickPrompt()
+    ask()
+    const response = Promise.withResolvers<boolean>()
+    request.mockReturnValueOnce(response.promise)
+    await user.click(screen.getByRole('button', { name: decision === 'cancel' ? /Cancel|取消/ : /Decline|不同意/ }))
+    expect(request).toHaveBeenCalledWith('mcp.interaction.respond', { requestId: 'question', decision })
+    end()
+    const cancellation = ['mcp.request.cancel', { requestId: call.requestId }] as const
+    expect(request).not.toHaveBeenCalledWith(...cancellation)
+    await act(async () => response.resolve(true))
+    ask({ message: 'Follow up' }, 'next')
+    if (decision === 'cancel') {
+      expect.soft(screen.queryByRole('region')).toBeNull()
+      expect.soft(request).toHaveBeenCalledWith(...cancellation)
+    } else {
+      expect(screen.getByRole('region', { name: 'Follow up' })).toBeVisible()
+      expect(request).not.toHaveBeenCalledWith(...cancellation)
+      await user.click(screen.getByRole('button', { name: /Decline|不同意/ }))
+    }
+    end('next')
+    await act(async () => pending.resolve({ messages: [{ content: { type: 'text', text: 'fallback' } }] }))
+    if (decision === 'cancel') expect(insert).not.toHaveBeenCalled()
+    else expect(insert).toHaveBeenCalledWith('fallback', { tokenizeVariables: false })
+  })
+
+  it.each([
+    ['cancel', false],
+    ['cancel', true],
+    ['decline', false],
+    ['decline', true]
+  ] as const)('handles %s when the server fails (%s) or returns no messages', async (decision, failed) => {
+    const { user, request, ask, end, pending, insert } = await pickPrompt({ withArgs: true })
     ask()
     await user.click(screen.getByRole('button', { name: decision === 'cancel' ? /Cancel|取消/ : /Decline|不同意/ }))
     expect(request).toHaveBeenCalledWith('mcp.interaction.respond', { requestId: 'question', decision })
     end()
-    if (decision === 'cancel') {
-      const error = new Error('cancelled')
-      await act(async () => pending.reject(error))
-      expect(toast.errorFromException).toHaveBeenCalledWith(error, expect.objectContaining({ category: 'mcp' }))
-    } else {
-      await act(async () => pending.resolve({ messages: [] }))
-      expect(toast.error).toHaveBeenCalledWith('chat.input.mcp_prompts.empty')
-    }
-    expect(screen.queryByRole('region')).toBeNull()
+    const error = new Error('prompt failed')
+    await act(async () => {
+      if (failed) pending.reject(error)
+      else pending.resolve({ messages: [] })
+    })
     expect(insert).not.toHaveBeenCalled()
+    if (decision === 'cancel') {
+      expect.soft(toast.error).not.toHaveBeenCalled()
+      expect.soft(toast.errorFromException).not.toHaveBeenCalled()
+      expect(screen.queryByRole('dialog')).toBeNull()
+    } else if (failed)
+      expect(toast.errorFromException).toHaveBeenCalledWith(error, expect.objectContaining({ category: 'mcp' }))
+    else expect(toast.error).toHaveBeenCalledWith('chat.input.mcp_prompts.empty')
   })
 
   it('cancels the old chat request and ignores its late result', async () => {

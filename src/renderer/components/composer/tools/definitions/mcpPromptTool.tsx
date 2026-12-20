@@ -1,5 +1,5 @@
 import { Loader2 } from 'lucide-react'
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { use, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 
 import { loggerService } from '@logger'
 import { ComposerPanelSymbol, prepareComposerQuickPanelSearch } from '@renderer/components/composer/quickPanel'
@@ -7,6 +7,7 @@ import type { ComposerToolLauncher } from '@renderer/components/composer/toolLau
 import { defineTool, type ToolRenderContext, TopicType } from '@renderer/components/composer/tools/types'
 import { useComposerToolPanel } from '@renderer/components/composer/tools/useComposerToolPanel'
 import { McpLogo } from '@renderer/components/icons/SvgIcon'
+import { McpComposerContext } from '@renderer/components/mcp/McpComposerContext'
 import type { QuickPanelCallBackOptions, QuickPanelListItem } from '@renderer/components/QuickPanel'
 import { ipcApi, useIpcOn } from '@renderer/ipc'
 import { toast } from '@renderer/services/toast'
@@ -60,32 +61,48 @@ const McpPromptComposerRuntime = ({ context }: { context: McpPromptToolContext }
   // lands, and neither the insert nor the toast may run against a dead runtime.
   const isMountedRef = useRef(true)
   const selectionGenerationRef = useRef(0)
-  const requestIdRef = useRef<string | undefined>(undefined)
-
-  const [activeInteractionId, setActiveInteractionId] = useState<string | null>(null)
+  const registerPrompt = use(McpComposerContext)?.registerPrompt
+  const inFlight = useRef<{ id: string; discard?: () => void } | null>(null)
+  const [cancelPending, setCancelPending] = useState(false)
+  const [activeInteractionIds, setActiveInteractionIds] = useState<ReadonlySet<string>>(() => new Set())
   useIpcOn('mcp.interaction.requested', ({ sourceRequestId, requestId }) => {
-    if (sourceRequestId && sourceRequestId === requestIdRef.current) setActiveInteractionId(requestId)
+    if (sourceRequestId && sourceRequestId === inFlight.current?.id) {
+      setActiveInteractionIds((current) => new Set(current).add(requestId))
+    }
   })
   useIpcOn('mcp.interaction.ended', ({ requestId }) => {
-    setActiveInteractionId((current) => (current === requestId ? null : current))
+    setActiveInteractionIds((current) => {
+      if (!current.has(requestId)) return current
+      const next = new Set(current)
+      next.delete(requestId)
+      return next
+    })
   })
+
+  const cancelInFlightPromptRequest = useCallback(() => {
+    selectionGenerationRef.current++
+    const request = inFlight.current
+    inFlight.current = null
+    if (request) {
+      request.discard?.()
+      void ipcApi
+        .request('mcp.request.cancel', { requestId: request.id })
+        .catch((error) => logger.debug('MCP prompt cancellation failed', { error }))
+    }
+    setActiveInteractionIds(new Set())
+    setIsSubmittingArgs(false)
+    setCancelPending(false)
+    setPendingPrompt(null)
+    setArgValues({})
+  }, [])
 
   useLayoutEffect(() => {
     isMountedRef.current = true
-    selectionGenerationRef.current++
-    setPendingPrompt(null)
-    setArgValues({})
-    setIsSubmittingArgs(false)
-    setActiveInteractionId(null)
     return () => {
       isMountedRef.current = false
-      if (requestIdRef.current)
-        void ipcApi
-          .request('mcp.request.cancel', { requestId: requestIdRef.current })
-          .catch((error) => logger.debug('MCP prompt cancellation failed', { error }))
-      requestIdRef.current = undefined
+      cancelInFlightPromptRequest()
     }
-  }, [interactionTopicId])
+  }, [interactionTopicId, cancelInFlightPromptRequest])
 
   const insertPromptText = useCallback(
     (text: string, options?: QuickPanelCallBackOptions) => {
@@ -103,22 +120,31 @@ const McpPromptComposerRuntime = ({ context }: { context: McpPromptToolContext }
   const fetchAndInsert = useCallback(
     async (prompt: McpPrompt, args: Record<string, string> | undefined, options?: QuickPanelCallBackOptions) => {
       const generation = ++selectionGenerationRef.current
-      if (requestIdRef.current)
-        void ipcApi
-          .request('mcp.request.cancel', { requestId: requestIdRef.current })
-          .catch((error) => logger.debug('MCP prompt cancellation failed', { error }))
       const requestId = crypto.randomUUID()
-      requestIdRef.current = requestId
-      setActiveInteractionId(null)
+      // The outer result can race the acknowledgement of the nested Cancel response.
+      let cancellation: Promise<void> | undefined
+      const registration = registerPrompt?.(requestId, (response) => {
+        setCancelPending(true)
+        cancellation = response
+          .catch(() => false)
+          .then((accepted) => {
+            if (inFlight.current?.id !== requestId) return
+            if (accepted) cancelInFlightPromptRequest()
+            else setCancelPending(false)
+          })
+      })
+      inFlight.current = { id: requestId, discard: registration?.discard }
+      setActiveInteractionIds(new Set())
       try {
-        const result = await ipcApi.request('mcp.server.get_prompt', {
-          requestId,
-          topicId: interactionTopicId,
-          serverId: prompt.serverId,
-          name: prompt.name,
-          args
-        })
-        // The composer this insertion targeted may be gone (topic switch, unmount) by now.
+        const result = await ipcApi
+          .request('mcp.server.get_prompt', {
+            requestId,
+            topicId: interactionTopicId,
+            serverId: prompt.serverId,
+            name: prompt.name,
+            args
+          })
+          .finally(() => cancellation)
         if (!isMountedRef.current || generation !== selectionGenerationRef.current) return
         const text = flattenMcpPromptMessages(result)
         if (!text) {
@@ -127,8 +153,10 @@ const McpPromptComposerRuntime = ({ context }: { context: McpPromptToolContext }
         }
         // The server already substituted collected arguments. Keep any leftover `${...}` as text.
         insertPromptText(text, options)
-        setPendingPrompt(null)
-        setArgValues({})
+        if (mcpPromptNeedsArgumentForm(prompt)) {
+          setPendingPrompt(null)
+          setArgValues({})
+        }
       } catch (error) {
         if (!isMountedRef.current || generation !== selectionGenerationRef.current) return
         logger.error('Failed to get MCP prompt', error as Error, { serverId: prompt.serverId, name: prompt.name })
@@ -138,18 +166,20 @@ const McpPromptComposerRuntime = ({ context }: { context: McpPromptToolContext }
           isCurrent: () => isMountedRef.current && generation === selectionGenerationRef.current
         })
       } finally {
-        if (requestIdRef.current === requestId) {
-          requestIdRef.current = undefined
-          setActiveInteractionId(null)
+        registration?.dispose()
+        if (inFlight.current?.id === requestId) {
+          inFlight.current = null
+          setActiveInteractionIds(new Set())
           setIsSubmittingArgs(false)
         }
       }
     },
-    [insertPromptText, t, interactionTopicId]
+    [insertPromptText, t, interactionTopicId, registerPrompt, cancelInFlightPromptRequest]
   )
 
   const handleSelect = useCallback(
     async (prompt: McpPrompt, options?: QuickPanelCallBackOptions) => {
+      cancelInFlightPromptRequest()
       if (mcpPromptNeedsArgumentForm(prompt)) {
         setPendingPrompt({ prompt, options })
         setArgValues(Object.fromEntries((prompt.arguments ?? []).map((argument) => [argument.name, ''])))
@@ -157,7 +187,7 @@ const McpPromptComposerRuntime = ({ context }: { context: McpPromptToolContext }
       }
       await fetchAndInsert(prompt, undefined, options)
     },
-    [fetchAndInsert]
+    [fetchAndInsert, cancelInFlightPromptRequest]
   )
 
   const handleArgumentSubmit = useCallback(async () => {
@@ -237,7 +267,7 @@ const McpPromptComposerRuntime = ({ context }: { context: McpPromptToolContext }
 
   return (
     <McpPromptArgumentDialog
-      open={pendingPrompt !== null && activeInteractionId === null}
+      open={pendingPrompt !== null && !cancelPending && activeInteractionIds.size === 0}
       prompt={pendingPrompt?.prompt ?? null}
       values={argValues}
       submitting={isSubmittingArgs}
