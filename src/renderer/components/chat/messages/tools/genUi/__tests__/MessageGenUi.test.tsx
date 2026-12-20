@@ -1,10 +1,11 @@
 import { act, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { readUIMessageStream, type UIMessageChunk } from 'ai'
 import i18n from 'i18next'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { invalidateCachedMessageUiStates } from '@renderer/services/messageUiStateCache'
-import type { CherryMessagePart } from '@shared/data/types/message'
+import type { CherryMessagePart, CherryUIMessage } from '@shared/data/types/message'
 
 import { MessagePartsScopeProvider } from '../../../blocks/MessagePartsContext'
 import { ToolPartRenderer } from '../../frame/ToolPartRenderer'
@@ -172,6 +173,83 @@ describe('render_ui in a message', () => {
     rerender(<ToolPartRenderer view={genUiCall({ id, input })} />)
     expect(screen.getByRole('img', { name })).toHaveClass(size)
     expect(skeleton()).toBeNull()
+  })
+
+  it.each([
+    {
+      type: 'Chart',
+      props: '{"type":"bar","height":"',
+      token: 'lg',
+      dataStart: ',"title":"Revenue","categories":["Q',
+      dataEnd: '1"],"series":[{"name":"Sales","values":[42]}]',
+      size: 'h-80',
+      name: 'Revenue'
+    },
+    {
+      type: 'Image',
+      props: '{"aspect":"square","size":"',
+      token: 'thumbnail',
+      dataStart: ',"src":"https://exam',
+      dataEnd: 'ple.org/map.png","alt":"Map"',
+      size: 'size-16',
+      name: 'Map'
+    }
+  ])(
+    'reserves the $type size while encoded elements are still streaming',
+    async ({ type, props, token, dataStart, dataEnd, size, name }) => {
+      const prefix = `[{"id":"a","type":"${type}","props":${props}`
+      const dimensions = `${prefix}${token}"`
+      const complete = `${dimensions}${dataStart}${dataEnd}}}]`
+      const stages = [prefix + token.slice(0, -1), prefix + token, dimensions, dimensions + dataStart, complete]
+      const wire = stages.map((elements, index) =>
+        JSON.stringify({ elements }).slice(0, index === stages.length - 1 ? undefined : -2)
+      )
+      const deltas = wire.map((input, index) => input.slice(wire[index - 1]?.length ?? 0))
+      const toolCallId = 'encoded'
+      const stream = new ReadableStream<UIMessageChunk>({
+        start(controller) {
+          controller.enqueue({ type: 'tool-input-start', toolName: 'render_ui', toolCallId })
+          for (const inputTextDelta of deltas)
+            controller.enqueue({ type: 'tool-input-delta', toolCallId, inputTextDelta })
+          controller.enqueue({
+            type: 'tool-input-available',
+            toolName: 'render_ui',
+            toolCallId,
+            input: { elements: complete }
+          })
+          controller.enqueue({ type: 'tool-output-available', toolCallId, output: 'ok' })
+          controller.close()
+        }
+      })
+      const { container, rerender } = render(null)
+      const skeletons = () => container.querySelectorAll('.h-24, [data-slot="skeleton"]')
+      const sizes: string[][][] = []
+      for await (const message of readUIMessageStream<CherryUIMessage>({ stream })) {
+        rerender(inMessage(projectToolCall(message.parts[0])!))
+        sizes.push(Array.from(skeletons(), (node) => Array.from(node.classList)))
+      }
+
+      // BUG-29234: keep the same dimensions from the closing enum quote until the final content replaces the skeleton.
+      expect(sizes).toEqual([
+        [expect.arrayContaining(['h-24'])], // Tool start
+        [expect.arrayContaining(['h-24'])], // Half-written enum
+        [expect.arrayContaining(['h-24'])], // Enum text without the closing quote
+        [expect.arrayContaining([size])],
+        [expect.arrayContaining([size])],
+        [expect.arrayContaining([size])],
+        [expect.arrayContaining([size])], // Input available
+        []
+      ])
+      expect(screen.getByRole('img', { name })).toHaveClass(size)
+      expect(skeletons()).toHaveLength(0)
+    }
+  )
+
+  it('keeps the generic skeleton for malformed encoded elements with a complete size', () => {
+    const input = { elements: '[{"id":"a","type":"Chart","props":{"type":"bar","height":"lg" "title":"Revenue"' }
+    const { container } = render(inMessage(genUiCall({ input, execution: { phase: 'streaming-input' } })))
+
+    expect(container.querySelector('.h-24, [data-slot="skeleton"]')).toHaveClass('h-24')
   })
 
   describe('Image', () => {

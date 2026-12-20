@@ -1,7 +1,9 @@
 import { getToolName, isToolUIPart } from 'ai'
+import { getNodeValue, type ParseError, parseTree, printParseErrorCode } from 'jsonc-parser'
 
 import { buildGenUiView, isGenUiToolName } from '@cherrystudio/gen-ui-protocol'
 import type { CherryMessagePart } from '@shared/data/types/message'
+import { isPlainRecord } from '@shared/utils/type'
 
 import { parsePartialToolInput } from '../model/textBudget'
 import type { ToolCallView } from '../model/toolCallView'
@@ -18,10 +20,50 @@ export function isGenUiResultPart(part: CherryMessagePart): boolean {
 
 /** The tool input as far as it has arrived; the renderer reads it leniently. */
 export function readGenUiInput(view: ToolCallView): unknown {
-  if (view.execution.phase === 'streaming-input' && view.execution.partialInput) {
-    return parsePartialToolInput(view.execution.partialInput)
+  if (view.execution.phase !== 'streaming-input') return view.input
+  const input = view.execution.partialInput ? parsePartialToolInput(view.execution.partialInput) : view.input
+  if (!isPlainRecord(input) || typeof input.elements !== 'string') return input
+
+  const elements = readEncodedElementsPrefix(input.elements)
+  return elements ? { ...input, elements } : input
+}
+
+function readEncodedElementsPrefix(source: string): unknown[] | undefined {
+  try {
+    const errors: ParseError[] = []
+    const tree = parseTree(source, errors, { disallowComments: true })
+    if (tree?.type !== 'array' || errors.length === 0) return undefined
+
+    let unfinishedString = source.length
+    for (const { error, offset, length } of errors) {
+      // Only missing syntax at EOF and unfinished tokens can be resolved by the next chunk.
+      if (offset === source.length) continue
+      if (offset + length !== source.length) return undefined
+      const code = printParseErrorCode(error)
+      if (code === 'UnexpectedEndOfString') {
+        // Check that the last token can still become a JSON string, then leave it out until its quote arrives.
+        const token = source.slice(offset)
+        const escape = /(?:^|[^\\])(?:\\\\)*\\(?:u([\da-f]{0,3}))?$/i.exec(token)
+        const padding = escape?.[1] !== undefined ? '0'.repeat(4 - escape[1].length) : escape ? '\\' : ''
+        JSON.parse(token + padding + '"')
+        unfinishedString = offset
+      } else if (code !== 'UnexpectedEndOfNumber') {
+        const token = source.slice(offset)
+        if (
+          code !== 'InvalidSymbol' ||
+          (token !== '-' && !['true', 'false', 'null'].some((literal) => literal.startsWith(token)))
+        ) {
+          return undefined
+        }
+      }
+    }
+
+    const previewTree = unfinishedString === source.length ? tree : parseTree(source.slice(0, unfinishedString))
+    const preview: unknown = previewTree && getNodeValue(previewTree)
+    return Array.isArray(preview) ? preview : undefined
+  } catch {
+    return undefined
   }
-  return view.input
 }
 
 export function projectGenUiPartForCopy(part: CherryMessagePart): CherryMessagePart {
