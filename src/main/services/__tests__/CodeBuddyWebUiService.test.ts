@@ -172,6 +172,20 @@ it.each([
 const sampleScript = `<script>const sample = '<meta charset="windows-1252">';</script>`
 const utf8Meta = '<meta charset="utf-8">'
 
+const xmlDeclaration = '<?xml version="1.0"?>'
+const legacyXmlDeclaration = '<?xml version="1.0" encoding="windows-1252"?>'
+
+it.each([
+  ['a windows-1252 XML declaration alone', Buffer.from(legacyXmlDeclaration + legacyTitle, 'latin1')],
+  ['a BOM-less UTF-16LE XML prefix', Buffer.from(xmlDeclaration + legacyTitle, 'utf16le')],
+  ['a script example after an XML declaration', Buffer.from(xmlDeclaration + sampleScript + legacyTitle)],
+  ['a script example after malformed XML', Buffer.from('<?xml version="1.0">' + sampleScript + '?>' + legacyTitle)],
+  ['a UTF-8 meta overriding the XML encoding', Buffer.from(legacyXmlDeclaration + utf8Meta + legacyTitle)]
+] as const)('reuses an HTML Web UI with %s', async (_, body) => {
+  const url = await externalServer(body, 'text/html')
+  await expectExternalWebUi(url)
+})
+
 it.each([
   ['script string', sampleScript + utf8Meta],
   [

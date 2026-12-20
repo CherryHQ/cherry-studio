@@ -98,6 +98,23 @@ describe('fetchRemoteText', () => {
     expect(await fetchRemoteText('https://example.com/article')).toBe(expected)
   })
 
+  const hebrew = Buffer.from([0xf9, 0xec, 0xe5, 0xed])
+  const hebrewMeta = '<meta charset="iso-8859-8">'
+
+  it.each([
+    ['with a compatible meta', Buffer.concat([Buffer.from(hebrewMeta), hebrew]), hebrewMeta + 'שלום'],
+    ['without a meta', hebrew, 'שלום']
+  ] as const)('decodes HTML using the HTTP iso-8859-8-i charset %s', async (_, body, expected) => {
+    mockHttpsResponse({ body, headers: { 'content-type': 'text/html; charset=iso-8859-8-i' } })
+    expect(await fetchRemoteText('https://example.com/article')).toBe(expected)
+  })
+
+  it('falls back to the leading XML encoding for HTML without a meta', async () => {
+    const html = '<?xml version="1.0" encoding="windows-1252"?>café'
+    mockHttpsResponse({ body: Buffer.from(html, 'latin1'), headers: { 'content-type': 'text/html' } })
+    expect(await fetchRemoteText('https://example.com/article')).toBe(html)
+  })
+
   it('ignores a charset example in a script when decoding UTF-8 HTML', async () => {
     const html = `<script>const sample = '<meta charset="windows-1252">';</script><meta charset="utf-8">中文`
     mockHttpsResponse({ body: Buffer.from(html), headers: { 'content-type': 'text/html' } })

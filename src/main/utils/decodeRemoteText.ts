@@ -1,6 +1,6 @@
 import { MIMEType } from 'node:util'
 
-import { decodeBuffer } from 'encoding-sniffer'
+import { decodeBuffer, getEncoding } from 'encoding-sniffer'
 
 const MAX_HTML_META_SNIFF_BYTES = 128 * 1024
 
@@ -33,6 +33,17 @@ function extractCharsetFromMetaContent(content: string): string | undefined {
   return value.split(/[\t\n\f\r ;]/, 1)[0]
 }
 
+const UTF16LE_XML_PREFIX = Buffer.from([0x3c, 0x00, 0x3f, 0x00, 0x78, 0x00])
+const UTF16BE_XML_PREFIX = Buffer.from([0x00, 0x3c, 0x00, 0x3f, 0x00, 0x78])
+
+function sniffUtf16XmlPrefix(body: Buffer): 'utf-16le' | 'utf-16be' | undefined {
+  if (body.length < 6) return undefined
+  const prefix = body.subarray(0, 6)
+  if (prefix.equals(UTF16LE_XML_PREFIX)) return 'utf-16le'
+  if (prefix.equals(UTF16BE_XML_PREFIX)) return 'utf-16be'
+  return undefined
+}
+
 async function sniffHtmlMetaEncoding(body: Buffer): Promise<string | undefined> {
   // Preserve ASCII markup without guessing how to decode the rest of the response.
   const prefix = body.toString('latin1', 0, MAX_HTML_META_SNIFF_BYTES)
@@ -56,15 +67,17 @@ async function sniffHtmlMetaEncoding(body: Buffer): Promise<string | undefined> 
   return undefined
 }
 
+function xmlDeclarationLength(body: Buffer): number {
+  const prefix = body.subarray(0, 1024)
+  if (prefix.subarray(0, 5).toString('latin1') !== '<?xml') return 0
+  const gt = prefix.indexOf(0x3e) // '>'
+  return gt >= 6 && prefix[gt - 1] === 0x3f ? gt + 1 : 0 // require '?>' before any '>'
+}
+
 /** Limit in-document encoding declarations to the formats that define them. */
 function sniffLength(body: Buffer, mime?: MIMEType): number {
   if (!mime || mime.subtype === 'xml' || mime.subtype.endsWith('+xml')) {
-    const prefix = body.subarray(0, 1024)
-    if (prefix.subarray(0, 5).toString('latin1') === '<?xml') {
-      const end = prefix.indexOf('?>')
-      if (end !== -1) return end + 2
-    }
-    return 6 // BOM or a UTF-16 XML prefix
+    return xmlDeclarationLength(body) || 6 // BOM or a UTF-16 XML prefix
   }
   return 3 // BOM only: markup-looking text can be literal content
 }
@@ -80,9 +93,14 @@ export async function decodeRemoteText(body: Buffer, contentType?: string): Prom
   }
   if (mime?.subtype === 'json' || mime?.subtype.endsWith('+json')) return new TextDecoder().decode(body)
   const transportCharset = mime?.params.get('charset') ?? undefined
-  if (mime?.essence === 'text/html' && !hasBom(body) && !resolveEncoding(transportCharset)) {
-    const encoding = await sniffHtmlMetaEncoding(body)
-    return new TextDecoder(encoding ?? 'utf-8').decode(body)
+  if (mime?.essence === 'text/html' && !hasBom(body)) {
+    const xmlLength = xmlDeclarationLength(body)
+    const encoding =
+      resolveEncoding(transportCharset) ??
+      sniffUtf16XmlPrefix(body) ??
+      (await sniffHtmlMetaEncoding(body)) ??
+      (xmlLength ? getEncoding(body, { defaultEncoding: 'UTF-8', maxBytes: xmlLength }) : 'utf-8')
+    return new TextDecoder(encoding).decode(body)
   }
   return decodeBuffer(body, {
     transportLayerEncodingLabel: transportCharset,
