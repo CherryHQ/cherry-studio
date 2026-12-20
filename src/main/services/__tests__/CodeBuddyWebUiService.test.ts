@@ -169,6 +169,45 @@ it.each([
   expect(await service.getStatus()).toEqual({ status: 'stopped', owned: false, url: undefined })
 })
 
+const sampleScript = `<script>const sample = '<meta charset="windows-1252">';</script>`
+const utf8Meta = '<meta charset="utf-8">'
+
+it.each([
+  ['script string', sampleScript + utf8Meta],
+  [
+    'script pragma',
+    `<script>const sample = '<meta http-equiv="Content-Type" content="text/html; charset=windows-1252">';</script>` +
+      utf8Meta
+  ],
+  ['long script', `<script>const sample = '<meta charset="windows-1252">${'x'.repeat(1024)}';</script>` + utf8Meta],
+  ['script without a real declaration', sampleScript],
+  ['style', `<style>p::before { content: '<meta charset="windows-1252">' }</style>` + utf8Meta],
+  ['comment', '<!-- <meta charset="windows-1252"> --!>' + utf8Meta],
+  ['attribute', `<div data-example='<meta charset="windows-1252">'></div>` + utf8Meta]
+])('reuses a UTF-8 Web UI despite a fake charset in a %s', async (_, prefix) => {
+  const url = await externalServer(Buffer.from(prefix + legacyTitle), 'text/html')
+  await expectExternalWebUi(url)
+})
+
+it('respects HTTP UTF-8 despite a script sample and conflicting meta', async () => {
+  const url = await externalServer(Buffer.from(sampleScript + '<meta charset="windows-1252">' + legacyTitle))
+  await expectExternalWebUi(url)
+})
+
+it('respects a real windows-1252 declaration after a fake UTF-8 script sample beyond the old sniff limit', async () => {
+  const html = `<script>const sample = '${utf8Meta}${'x'.repeat(1024)}';</script><meta charset="windows-1252">${legacyTitle}`
+  const url = await externalServer(Buffer.from(html, 'latin1'), 'text/html')
+  await expectExternalWebUi(url)
+})
+
+it.each([
+  ['first real declaration wins', '<meta charset="windows-1252">' + utf8Meta + legacyTitle],
+  ['unrelated title', sampleScript + utf8Meta + '<title>WorkBuddy Calendar Dashboard</title>']
+])('rejects a page without a matching decoded title (%s)', async (_, html) => {
+  await externalServer(Buffer.from(html), 'text/html')
+  expect(await service.getStatus()).toEqual({ status: 'stopped', owned: false, url: undefined })
+})
+
 async function expectExternalWebUi(url: string) {
   expect(await service.getStatus()).toEqual({ status: 'running', owned: false, url })
   expect(await service.start(config)).toEqual({ status: 'running', owned: false, url })

@@ -161,7 +161,7 @@ async function isCodeBuddyWebUi(url: string): Promise<boolean> {
       await response.body?.cancel()
       return false
     }
-    const html = decodeRemoteText(Buffer.from(await response.arrayBuffer()), contentType ?? undefined)
+    const html = await decodeRemoteText(Buffer.from(await response.arrayBuffer()), contentType ?? undefined)
     const { load } = await import('cheerio')
     const $ = load(html)
     // Template contents and SVG titles do not set document.title.

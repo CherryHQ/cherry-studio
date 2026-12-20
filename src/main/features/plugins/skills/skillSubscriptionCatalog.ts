@@ -77,7 +77,7 @@ async function readFeed(url: string, signal: AbortSignal, byteBudget: { remainin
     byteBudget,
     maxRedirects: 5
   })
-  return { body: decodeRemoteText(response.body, response.headers['content-type']), url: response.url }
+  return { body: await decodeRemoteText(response.body, response.headers['content-type']), url: response.url }
 }
 
 const jsonFeedSchema = z.object({

@@ -98,6 +98,24 @@ describe('fetchRemoteText', () => {
     expect(await fetchRemoteText('https://example.com/article')).toBe(expected)
   })
 
+  it('ignores a charset example in a script when decoding UTF-8 HTML', async () => {
+    const html = `<script>const sample = '<meta charset="windows-1252">';</script><meta charset="utf-8">中文`
+    mockHttpsResponse({ body: Buffer.from(html), headers: { 'content-type': 'text/html' } })
+    expect(await fetchRemoteText('https://example.com/article')).toBe(html)
+  })
+
+  it('falls back from an unknown HTTP charset to the first valid HTML pragma', async () => {
+    const html = `<script>const sample = '<meta charset="utf-8">';</script><meta charset="invalid"><meta http-equiv="Content-Type" content="text/html; charset = 'windows-1252'">café`
+    mockHttpsResponse({ body: Buffer.from(html, 'latin1'), headers: { 'content-type': 'text/html; charset=unknown' } })
+    expect(await fetchRemoteText('https://example.com/article')).toBe(html)
+  })
+
+  it('prioritizes the HTML BOM over HTTP and meta charsets', async () => {
+    const html = '<meta charset="windows-1252">中文'
+    mockHttpsResponse({ body: Buffer.from('\ufeff' + html), headers: { 'content-type': 'text/html; charset=gbk' } })
+    expect(await fetchRemoteText('https://example.com/article')).toBe(html)
+  })
+
   it('enforces the binary size limit without trusting Content-Length', async () => {
     mockHttpsResponse({ body: Buffer.alloc(6) })
     await expect(fetchRemoteBytes('https://example.com/file', { maxBytes: 5 })).rejects.toThrow(/too large/)
