@@ -1056,6 +1056,45 @@ describe('PluginsSettings lifecycle sync and Clear Data', () => {
     expect(await screen.findByText(description, { exact: false })).toBeVisible()
   })
 
+  it.each([
+    ['it-it', '1 competenza', '2 competenze'],
+    ['en-us', '1 Skill', '2 Skills']
+  ])(
+    'uses the singular skills badge for a single installed skill in %s',
+    async (locale, singularBadge, pluralBadge) => {
+      await i18n.changeLanguage(locale)
+      const registry = new UiPluginRegistry()
+      const buildPlugin = (id: string, skillCount: number) => ({
+        id,
+        version: '1.0.0',
+        builtin: false,
+        installState: 'installed-enabled',
+        runtimeState: 'active',
+        generation: 1,
+        source: 'local',
+        display: { displayName: id },
+        skills: Array.from({ length: skillCount }, (_, i) => ({
+          id: `tool-${i}`,
+          name: `Tool ${i}`,
+          relativeDir: `skills/tool-${i}`
+        })),
+        mcpServers: [],
+        diagnostics: []
+      })
+      const plugins = [buildPlugin('single', 1), buildPlugin('pair', 2)]
+      vi.mocked(ipcApi.request).mockImplementation((async (route: string) => {
+        if (route === 'plugin.catalog') return plugins
+        if (route === 'plugin.get') return plugins[0]
+        if (route === 'plugin.settings.get') return { generation: 0, values: {} }
+        return undefined
+      }) as typeof ipcApi.request)
+
+      renderWithSWR(<PluginsSettings registry={registry} />)
+      expect(await screen.findByText(singularBadge)).toBeVisible()
+      expect(await screen.findByText(pluralBadge)).toBeVisible()
+    }
+  )
+
   it('installs an external plugin via preview + confirm and renders Skills, MCP servers, Information, and Uninstall on detail page', async () => {
     const registry = new UiPluginRegistry()
     const installedItem = {
