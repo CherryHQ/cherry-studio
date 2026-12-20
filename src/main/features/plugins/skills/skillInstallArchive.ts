@@ -112,27 +112,8 @@ export async function resolveSkillDirectory(
     throw new Error(`No SKILL.md found at the specified skill directory: ${directoryPath}`)
   }
 
-  const candidates = await findAllSkillDirectories(repoDir, repoDir, 8)
-
   if (skillName) {
-    const matches: typeof candidates = []
-    for (const candidate of candidates) {
-      try {
-        const metadata = await parseSkillMetadata(
-          candidate.folderPath,
-          candidate.sourcePath || path.basename(candidate.folderPath),
-          'skills',
-          { calculateSize: false }
-        )
-        if (metadata.name === skillName) matches.push(candidate)
-      } catch (error) {
-        logger.warn('Failed to parse repository skill candidate', {
-          folderPath: candidate.folderPath,
-          error: error instanceof Error ? error.message : String(error)
-        })
-      }
-    }
-
+    const matches = (await listNamedSkillDirectories(repoDir)).filter((candidate) => candidate.name === skillName)
     if (matches.length === 1) {
       return validateRepositorySkillDirectory(repoDir, matches[0].folderPath)
     }
@@ -142,6 +123,7 @@ export async function resolveSkillDirectory(
     throw new Error(`No SKILL.md found for the specified skill: ${skillName}`)
   }
 
+  const candidates = await findAllSkillDirectories(repoDir, repoDir, 8)
   if (candidates.length === 1) {
     return validateRepositorySkillDirectory(repoDir, candidates[0].folderPath)
   }
@@ -184,4 +166,28 @@ export async function validateRepositorySkillDirectory(
     throw new Error(`Skill descriptor resolves outside the repository: ${skillMdPath}`)
   }
   return skillRealPath
+}
+
+export async function listNamedSkillDirectories(repoDir: string) {
+  const candidates = await findAllSkillDirectories(repoDir, repoDir, 8)
+
+  const matches: Array<{ name: string; folderPath: string; description?: string }> = []
+  for (const candidate of candidates) {
+    try {
+      const metadata = await parseSkillMetadata(
+        candidate.folderPath,
+        candidate.sourcePath || path.basename(candidate.folderPath),
+        'skills',
+        { calculateSize: false }
+      )
+      matches.push({ folderPath: candidate.folderPath, name: metadata.name, description: metadata.description })
+    } catch (error) {
+      logger.warn('Failed to parse repository skill candidate', {
+        folderPath: candidate.folderPath,
+        error: error instanceof Error ? error.message : String(error)
+      })
+    }
+  }
+
+  return matches
 }

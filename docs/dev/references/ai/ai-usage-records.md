@@ -37,7 +37,7 @@ provider/model/credential selection
         v
       ai_usage_record
         |             |
-        |             +--> read-only DataApi --> Settings > Usage
+        |             +--> read-only DataApi --> Launchpad > Usage
         |
         +--> SUM by messageKind/messageId --> MessageStats usage/cost
                                       and providerPerformance

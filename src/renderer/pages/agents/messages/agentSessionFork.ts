@@ -1,6 +1,6 @@
 import type { TFunction } from 'i18next'
 
-import type { ActionAvailabilityInput } from '@renderer/components/chat/actions/actionTypes'
+import type { ActionAvailabilityInput } from '@renderer/components/chat/actions/menuPresentation'
 import type { MessageListItem } from '@renderer/components/chat/messages/types'
 import type { AgentSessionForkFailureReason } from '@shared/ai/agentSessionFork'
 import type { AgentSessionHistoryActions } from '@shared/data/api/schemas/agentSessionMessages'

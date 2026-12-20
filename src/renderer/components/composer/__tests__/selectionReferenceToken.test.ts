@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 
 import { createSelectionReferenceToken } from '@renderer/components/composer/selectionReferenceToken'
 import {
+  type ExcerptCommentReference,
   type LineCommentReference,
   type SelectionReference,
   SelectionReferenceSchema
@@ -126,5 +127,27 @@ describe('createSelectionReferenceToken for a text-file line comment', () => {
     const token = createSelectionReferenceToken({ ...LINE_COMMENT, excerpt }, t)
 
     expect(token.promptText).toContain(`\n\`\`\`\`\n${excerpt}\n\`\`\`\`\n`)
+  })
+})
+
+describe('createSelectionReferenceToken for an excerpt comment without line coordinates', () => {
+  const EXCERPT_COMMENT: ExcerptCommentReference = {
+    path: '/Users/dev/workspace/src/app.ts' as AbsoluteFilePath,
+    kind: 'excerpt',
+    excerpt: 'const x = newExpr()',
+    comment: 'Handle nullish input here'
+  }
+
+  it('labels with the localized excerpt tag and omits line numbers so excerpt positions cannot look like file lines', () => {
+    const token = createSelectionReferenceToken(EXCERPT_COMMENT, t)
+
+    expect(token.label).toBe('app.ts · chat.input.selection_reference.excerpt')
+    expect(token.label).not.toMatch(/L\d+/)
+    expect(token.description).toBe(EXCERPT_COMMENT.comment)
+    expect(token.icon).toBe('comment')
+    expect(token.promptText).toBe(
+      '`/Users/dev/workspace/src/app.ts` (diff excerpt)\n```\nconst x = newExpr()\n```\nHandle nullish input here'
+    )
+    expect(token.promptText).not.toMatch(/app\.ts:\d+/)
   })
 })

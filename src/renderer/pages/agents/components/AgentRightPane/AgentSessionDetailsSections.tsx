@@ -1,27 +1,34 @@
 import {
   Bot,
+  Check,
   CheckCircle,
   Circle,
   CircleStop,
-  Gauge,
   FolderOpen,
+  Gauge,
   ListChecks,
   Loader2,
   Monitor,
   Package,
+  Plug,
   Terminal,
-  Workflow
+  Workflow,
+  Zap
 } from 'lucide-react'
 import { createContext, Fragment, type ReactNode, use, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { Accordion, AccordionContent, AccordionItem, AccordionTrigger, Button, Tooltip } from '@cherrystudio/ui'
+import { Accordion, AccordionItem, AccordionTrigger, AccordionContent } from '@cherrystudio/ui'
+import { Button, Tooltip } from '@cherrystudio/ui'
 import { loggerService } from '@logger'
 import { CommandShortcut } from '@renderer/components/command'
 import { ComputerUseAppIcon } from '@renderer/components/ComputerUseAppIcon'
 import { FileIcon } from '@renderer/components/icons/FileIcon'
 import { OpenTargetButton } from '@renderer/components/OpenTarget'
+import { AgentSessionDetailsSlots } from '@renderer/components/plugins/AgentSessionDetailsSlots'
+import { technical, StreamText } from '@renderer/components/StreamText'
 import { usePreference } from '@renderer/data/hooks/usePreference'
+import type { TaskConversation } from '@renderer/hooks/agent/useTaskRuns'
 import { ipcApi } from '@renderer/ipc'
 import { toast } from '@renderer/services/toast'
 import { cn } from '@renderer/utils/style'
@@ -29,6 +36,7 @@ import type { AgentWorkspaceType } from '@shared/data/api/schemas/agentWorkspace
 import type { AgentDetailsSectionConfig } from '@shared/data/preference/preferenceTypes'
 import { getDefaultValue } from '@shared/data/preference/preferenceUtils'
 import type { ComputerUseControl } from '@shared/ipc/schemas/computerUse'
+import type { McpEventSubscriptionSummary } from '@shared/types/mcpEvents'
 
 import { AgentDetailsCustomize } from './AgentDetailsCustomize'
 import type {
@@ -37,8 +45,11 @@ import type {
   AgentStatusTask,
   AgentToolFlowOpenInput
 } from './agentRightPaneProjection'
+import { getAutomationsSummary, hasActiveAutomations, SessionAutomationsList } from './SessionAutomationsSection'
+import { type SessionMcpConnectorGroup, SessionMcpConnectorsList } from './SessionMcpConnectorsSection'
 
 const logger = loggerService.withContext('AgentSessionDetails')
+const PREVIEW_ROW_LIMIT = 4
 
 interface RunTaskStops {
   pending: ReadonlySet<string>
@@ -86,7 +97,7 @@ function RunTaskStopButton({ sessionId, taskId }: { sessionId?: string; taskId: 
         variant="ghost"
         disabled={stops.pending.has(JSON.stringify([sessionId, taskId]))}
         aria-label={label}
-        className="-mt-0.5 shrink-0 text-muted-foreground"
+        className="-mt-0.5 size-6 shrink-0 text-muted-foreground"
         onClick={() => void stops.stop(sessionId, taskId)}>
         <CircleStop size={14} />
       </Button>
@@ -111,46 +122,61 @@ function isLocalWorkflowRunTask(task: AgentRunTask): boolean {
 function RunTaskList({
   tasks,
   sessionId,
+  variant = 'default',
   onOpenFlow
 }: {
   tasks: AgentRunTask[]
   sessionId?: string
+  variant?: 'default' | 'shell'
   onOpenFlow?: (input: AgentToolFlowOpenInput) => void
 }) {
   return (
-    <div className="space-y-1.5">
+    <div className="space-y-0.5">
       {tasks.map((task) => {
         const toolCallId = onOpenFlow && isSubagentRunTask(task) ? task.toolUseId : undefined
         const primaryLabel = task.status === 'in_progress' && task.activeText ? task.activeText : task.title
+        const subtitle = [task.subagentType ?? task.workflowName ?? task.taskType, formatRunTaskUsage(task.usage)]
+          .filter(Boolean)
+          .join(' · ')
+        const leadingIcon =
+          variant === 'shell' && (task.status === 'completed' || task.status === 'pending') ? (
+            <span className="flex size-4 shrink-0 items-center justify-center text-muted-foreground">
+              <Terminal className="size-3.5" strokeWidth={1.5} />
+            </span>
+          ) : (
+            <TaskStatusIcon status={task.status} />
+          )
         const content = (
           <>
-            <TaskStatusIcon status={task.status} />
+            {leadingIcon}
             <div className="min-w-0 flex-1">
               {/* Rows persisted before summaries were kept out of titles can carry prose here — clamp it. */}
               <div title={primaryLabel} className="line-clamp-2 text-xs leading-5 wrap-break-word text-foreground">
-                {primaryLabel}
+                <StreamText
+                  live={task.status === 'in_progress' && !!task.activeText}
+                  source={primaryLabel}
+                  settings={technical}
+                />
               </div>
               {task.summary && task.summary !== primaryLabel && (
                 <div className="mt-0.5 line-clamp-2 text-xs leading-4 wrap-break-word text-muted-foreground">
                   {task.summary}
                 </div>
               )}
-              <div className="mt-0.5 truncate text-xs text-muted-foreground">
-                {[task.subagentType ?? task.workflowName ?? task.taskType, formatRunTaskUsage(task.usage)]
-                  .filter(Boolean)
-                  .join(' · ')}
-              </div>
+              {subtitle && (
+                <div className="mt-0.5 truncate text-[11px] leading-4 text-muted-foreground">{subtitle}</div>
+              )}
             </div>
           </>
         )
 
         return (
-          <div key={task.id} className="flex items-start gap-2 rounded-md px-1 py-2">
+          <div key={task.id} className="flex items-start gap-2 rounded-md px-1 py-1">
             {toolCallId ? (
               <Button
                 variant="ghost"
                 type="button"
-                className="-m-1 flex h-auto min-w-0 flex-1 whitespace-normal items-start gap-2 rounded-sm p-1 text-left transition-colors hover:bg-accent focus-visible:bg-accent"
+                className="-m-1 flex h-auto min-w-0 flex-1 items-start justify-start gap-2 rounded-md p-1 text-left font-normal whitespace-normal transition-colors hover:bg-accent focus-visible:bg-accent focus-visible:outline-none"
                 onClick={() => onOpenFlow?.({ toolCallId, title: task.title })}>
                 {content}
               </Button>
@@ -171,32 +197,30 @@ function WorkflowRunTaskList({ tasks, sessionId }: { tasks: AgentRunTask[]; sess
   const { t } = useTranslation()
 
   return (
-    <div className="space-y-1.5">
+    <div className="space-y-0.5">
       {tasks.map((task) => {
         const activity = task.status === 'in_progress' ? task.activeText : undefined
         const usage = formatRunTaskUsage(task.usage, (count) => t('agent.right_pane.status.tool_uses', { count }))
         const metadata = [task.lastToolName, usage].filter(Boolean).join(' · ')
 
         return (
-          <div key={task.id} className="flex min-w-0 items-start gap-2 rounded-md px-1 py-2">
+          <div key={task.id} className="flex min-w-0 items-start gap-2 rounded-md px-1 py-1">
             <TaskStatusIcon status={task.status} />
             <div className="min-w-0 flex-1">
-              <div
-                title={task.workflowName ?? task.title}
-                className="line-clamp-2 text-xs leading-5 wrap-break-word text-foreground">
+              <div title={task.workflowName ?? task.title} className="truncate text-xs leading-5 text-foreground">
                 {task.workflowName ?? task.title}
               </div>
               {task.summary && task.summary !== task.workflowName && task.summary !== task.title ? (
-                <div className="mt-0.5 line-clamp-2 text-xs leading-4 wrap-break-word text-muted-foreground">
+                <div className="line-clamp-2 text-[11px] leading-4 wrap-break-word text-muted-foreground">
                   {task.summary}
                 </div>
               ) : null}
               {activity && activity !== task.title && activity !== task.summary ? (
-                <div className="mt-0.5 line-clamp-2 text-xs leading-4 wrap-break-word text-muted-foreground">
+                <div className="line-clamp-2 text-[11px] leading-4 wrap-break-word text-muted-foreground">
                   {activity}
                 </div>
               ) : null}
-              {metadata ? <div className="mt-0.5 truncate text-xs text-muted-foreground">{metadata}</div> : null}
+              {metadata ? <div className="truncate text-[11px] text-muted-foreground">{metadata}</div> : null}
             </div>
             {task.status === 'in_progress' && task.canStop !== false && (
               <RunTaskStopButton sessionId={sessionId} taskId={task.id} />
@@ -270,28 +294,184 @@ export function TaskStatusIcon({ status }: { status: AgentStatusTask['status'] |
   )
 }
 
+function OverviewSection({
+  title,
+  count,
+  badge,
+  action,
+  children
+}: {
+  title: string
+  count?: ReactNode
+  badge?: ReactNode
+  action?: ReactNode
+  children: ReactNode
+}) {
+  return (
+    <section aria-label={title} className="border-t border-border-subtle px-3 py-2.5">
+      <div className="mb-1.5 flex items-center gap-1.5">
+        <span className="text-xs font-medium text-muted-foreground">{title}</span>
+        {count !== undefined && count !== null && (
+          <span className="text-xs text-foreground-tertiary tabular-nums">{count}</span>
+        )}
+        {badge && <span className="ms-auto text-[11px] text-muted-foreground tabular-nums">{badge}</span>}
+        {action && <div className={badge ? '' : 'ms-auto'}>{action}</div>}
+      </div>
+      {children}
+    </section>
+  )
+}
+
+function ShowAllToggle({ expanded, onToggle }: { expanded: boolean; onToggle: () => void }) {
+  const { t } = useTranslation()
+  return (
+    <button
+      type="button"
+      onClick={onToggle}
+      className="mt-1 px-1 py-0.5 text-xs text-muted-foreground transition-colors hover:text-foreground focus-visible:underline focus-visible:outline-none">
+      {t(expanded ? 'agent.right_pane.overview.show_less' : 'agent.right_pane.overview.show_all')}
+    </button>
+  )
+}
+
+function PlanProgressSection({ status }: { status: AgentRightPaneStatus }) {
+  const { t } = useTranslation()
+  const [showAll, setShowAll] = useState(false)
+  const hasInProgress = status.tasks.some((task) => task.status === 'in_progress')
+  const allCompleted = status.totalTaskCount > 0 && status.completedTaskCount === status.totalTaskCount
+  const visibleTasks = showAll ? status.tasks : status.tasks.slice(0, PREVIEW_ROW_LIMIT)
+  const hasMore = status.tasks.length > PREVIEW_ROW_LIMIT
+
+  return (
+    <OverviewSection title={t('agent.right_pane.info.plan')} count={status.totalTaskCount}>
+      <div className="space-y-2 rounded-lg border border-border-subtle bg-background-subtle/50 p-2.5">
+        <div className="flex items-center gap-2.5">
+          <span className="flex size-7 shrink-0 items-center justify-center rounded-full border border-border-subtle bg-background">
+            {allCompleted ? (
+              <Check className="size-3.5 text-success" />
+            ) : hasInProgress ? (
+              <Loader2 className="size-3.5 animate-spin text-info" />
+            ) : (
+              <Circle className="size-3.5 text-muted-foreground" />
+            )}
+          </span>
+          <span className="min-w-0 flex-1 truncate text-xs font-medium text-foreground">
+            {allCompleted
+              ? t('common.completed')
+              : hasInProgress
+                ? t('agent.right_pane.overview.in_progress')
+                : t('agent.right_pane.overview.pending')}
+          </span>
+          <span className="shrink-0 text-xs text-muted-foreground tabular-nums">
+            {t('agent.right_pane.status.task_count', {
+              completed: status.completedTaskCount,
+              total: status.totalTaskCount
+            })}
+          </span>
+        </div>
+        <ol className="space-y-1">
+          {visibleTasks.map((task) => (
+            <li key={task.id} className="flex items-start gap-2 text-xs leading-5">
+              <TaskStatusIcon status={task.status} />
+              <span className="min-w-0 flex-1 wrap-break-word text-foreground">
+                {task.status === 'in_progress' && task.activeText ? task.activeText : task.title}
+              </span>
+            </li>
+          ))}
+        </ol>
+        {hasMore && <ShowAllToggle expanded={showAll} onToggle={() => setShowAll((prev) => !prev)} />}
+      </div>
+    </OverviewSection>
+  )
+}
+
+function ArtifactsSection({
+  artifacts,
+  onOpenArtifact
+}: {
+  artifacts: AgentRightPaneStatus['artifacts']
+  onOpenArtifact: (path: string) => void
+}) {
+  const { t } = useTranslation()
+  const [showAll, setShowAll] = useState(false)
+  const visibleArtifacts = showAll ? artifacts : artifacts.slice(0, PREVIEW_ROW_LIMIT)
+
+  return (
+    <OverviewSection title={t('agent.right_pane.info.artifacts')} count={artifacts.length}>
+      <ul className="space-y-0.5">
+        {visibleArtifacts.map((artifact) => (
+          <li key={`${artifact.toolCallId}-${artifact.path}`}>
+            <Button
+              variant="ghost"
+              size="sm"
+              className="h-7 w-full min-w-0 justify-start px-1.5 text-xs font-normal"
+              title={artifact.path}
+              onClick={() => onOpenArtifact(artifact.path)}>
+              <FileIcon path={artifact.path} className="size-4 shrink-0" />
+              <span className="truncate">{artifact.name}</span>
+            </Button>
+          </li>
+        ))}
+      </ul>
+      {artifacts.length > PREVIEW_ROW_LIMIT && (
+        <ShowAllToggle expanded={showAll} onToggle={() => setShowAll((prev) => !prev)} />
+      )}
+    </OverviewSection>
+  )
+}
+
 export function AgentSessionDetailsSections({
   status,
   sessionId,
   workspacePath,
   workspaceName,
   workspaceType,
+  quickNav,
+  headerActions,
   onOpenFlow,
   onOpenArtifact,
   contextUsage,
   desktopControls = [],
   pendingDesktopControls,
-  stopDesktopControl
+  stopDesktopControl,
+  mcpConnectors,
+  mcpSummary,
+  mcpHasActiveActivity = false,
+  mcpBusyId,
+  scheduledTasks = [],
+  onOpenScheduledTask,
+  mcpWatches = [],
+  onRespondMcpTask,
+  onCancelMcpTask,
+  onDismissMcpTask,
+  onPauseMcpWatch,
+  onResumeMcpWatch,
+  onDeleteMcpWatch
 }: {
   contextUsage?: ReactNode
   desktopControls?: ComputerUseControl[]
   pendingDesktopControls?: ReadonlySet<string>
   stopDesktopControl?: (control: ComputerUseControl) => Promise<void>
+  mcpConnectors?: SessionMcpConnectorGroup[]
+  mcpSummary?: string
+  mcpHasActiveActivity?: boolean
+  mcpBusyId?: string | null
+  scheduledTasks?: readonly TaskConversation[]
+  onOpenScheduledTask?: (taskId: string) => void
+  mcpWatches?: readonly McpEventSubscriptionSummary[]
+  onRespondMcpTask?: (taskId: string) => void
+  onCancelMcpTask?: (taskId: string) => void
+  onDismissMcpTask?: (taskId: string) => void
+  onPauseMcpWatch?: (subscriptionId: string) => void
+  onResumeMcpWatch?: (subscriptionId: string) => void
+  onDeleteMcpWatch?: (subscriptionId: string) => void
   status: AgentRightPaneStatus
   sessionId?: string
   workspacePath?: string
   workspaceName?: string
   workspaceType?: AgentWorkspaceType
+  quickNav?: ReactNode
+  headerActions?: ReactNode
   onOpenFlow?: (input: AgentToolFlowOpenInput) => void
   onOpenArtifact?: (path: string) => void
 }) {
@@ -304,10 +484,27 @@ export function AgentSessionDetailsSections({
   const others = status.runTasks.filter(
     (task) => !isSubagentRunTask(task) && !isLocalWorkflowRunTask(task) && !isShellRunTask(task)
   )
-  const currentTask = status.tasks.find((task) => task.status === 'in_progress')
   const workspaceLabel =
     workspaceType === 'system' ? t('agent.session.workspace_selector.no_project') : workspaceName || workspacePath
+  const activeDesktopRows = desktopControls.filter((row) => row.appId)
   const [preferences, persistSections] = usePreference('agent.details.sections')
+  const automationsActive = hasActiveAutomations(scheduledTasks, mcpWatches)
+  const [openSections, setOpenSections] = useState<string[]>(() => {
+    const initial: string[] = []
+    if (mcpHasActiveActivity) initial.push('mcp_servers')
+    if (automationsActive) initial.push('automations')
+    return initial
+  })
+  const [autoOpenedMcp, setAutoOpenedMcp] = useState(mcpHasActiveActivity)
+  if (mcpHasActiveActivity && !autoOpenedMcp) {
+    setAutoOpenedMcp(true)
+    setOpenSections((prev) => (prev.includes('mcp_servers') ? prev : [...prev, 'mcp_servers']))
+  }
+  const [autoOpenedAutomations, setAutoOpenedAutomations] = useState(automationsActive)
+  if (automationsActive && !autoOpenedAutomations) {
+    setAutoOpenedAutomations(true)
+    setOpenSections((prev) => (prev.includes('automations') ? prev : [...prev, 'automations']))
+  }
   const defaults = getDefaultValue('agent.details.sections')
   const knownIds = new Set(defaults.map(({ id }) => id))
   const seen = new Set<string>()
@@ -322,6 +519,8 @@ export function AgentSessionDetailsSections({
   const labels: Record<string, { label: string; icon: ReactNode }> = {
     workspace: { label: t('code.adv.permission_modes.workspace'), icon: <FolderOpen className="size-4" /> },
     desktop_control: { label: t('agent.right_pane.info.desktop_control.title'), icon: <Monitor className="size-4" /> },
+    mcp_servers: { label: t('agent.right_pane.info.mcp_servers'), icon: <Plug className="size-4" /> },
+    automations: { label: t('agent.right_pane.info.automations'), icon: <Zap className="size-4" /> },
     plan: { label: t('agent.right_pane.info.plan'), icon: <ListChecks className="size-4" /> },
     subagents: { label: t('agent.right_pane.info.subagents'), icon: <Bot className="size-4" /> },
     workflows: { label: t('agent.right_pane.info.workflows'), icon: <Workflow className="size-4" /> },
@@ -332,7 +531,7 @@ export function AgentSessionDetailsSections({
   }
   const content: Record<string, ReactNode> = {
     workspace: workspaceLabel && (
-      <div className="flex min-w-0 items-center gap-2 px-3 py-2">
+      <div className="flex min-w-0 items-center gap-2 border-t border-border-subtle px-3 py-2">
         <Tooltip asChild content={workspacePath || workspaceLabel}>
           <span
             tabIndex={0}
@@ -359,139 +558,128 @@ export function AgentSessionDetailsSections({
         )}
       </div>
     ),
-    desktop_control: desktopControls.some((row) => row.appId) ? (
-      <DetailsSection
-        id="desktop_control"
-        title={t('agent.right_pane.info.desktop_control.title')}
-        icon={<Monitor className="size-4" />}
-        summary={desktopControls.filter((row) => row.appId).length}>
-        {desktopControls
-          .filter((row) => row.appId)
-          .map((row) => {
-            const labels = {
-              opening: t('agent.right_pane.info.desktop_control.opening'),
-              active: t('agent.right_pane.info.desktop_control.active'),
-              stopping: t('agent.right_pane.info.desktop_control.stopping'),
-              stopped: t('agent.right_pane.info.desktop_control.stopped'),
-              unconfirmed: t('agent.right_pane.info.desktop_control.unconfirmed')
-            }
-            const name = row.appName ?? row.appId
-            const stopLabel = t('agent.right_pane.info.desktop_control.stop')
-            return (
-              <div
-                key={JSON.stringify([row.ownerId, row.appId])}
-                className="flex min-w-0 items-center gap-2 px-1 py-2 text-xs">
-                <ComputerUseAppIcon app={{ name: name ?? row.label, identity: row.appIdentity }} />
-                <span title={name} className="min-w-0 flex-1 truncate">
-                  {name}
-                </span>
-                <span className="text-muted-foreground">{labels[row.status]}</span>
-                {(row.status === 'opening' || row.status === 'active') && (
-                  <Tooltip content={stopLabel}>
-                    <Button
-                      size="icon-sm"
-                      variant="ghost"
-                      aria-label={stopLabel}
-                      disabled={pendingDesktopControls?.has(JSON.stringify([row.ownerId, row.appId]))}
-                      onClick={() =>
-                        void stopDesktopControl?.(row).catch(() =>
-                          toast.error(t('agent.right_pane.info.desktop_control.stop_failed'))
-                        )
-                      }>
-                      <CircleStop size={14} />
-                    </Button>
-                  </Tooltip>
-                )}
-              </div>
-            )
-          })}
-      </DetailsSection>
-    ) : null,
-    plan: status.tasks.length > 0 && (
-      <DetailsSection
-        id="plan"
-        title={t('agent.right_pane.info.plan')}
-        icon={<ListChecks className="size-4" />}
-        subtitle={currentTask?.activeText || currentTask?.title}
-        summary={t('agent.right_pane.status.task_count', {
-          completed: status.completedTaskCount,
-          total: status.totalTaskCount
-        })}>
-        <ol className="space-y-1">
-          {status.tasks.map((task) => (
-            <li key={task.id} className="flex gap-2 text-xs">
-              <TaskStatusIcon status={task.status} />
-              <span>{task.title}</span>
-            </li>
-          ))}
-        </ol>
-      </DetailsSection>
-    ),
+    desktop_control:
+      activeDesktopRows.length > 0 ? (
+        <OverviewSection title={t('agent.right_pane.info.desktop_control.title')} count={activeDesktopRows.length}>
+          <div className="space-y-0.5">
+            {activeDesktopRows.map((row) => {
+              const statusLabels = {
+                opening: t('agent.right_pane.info.desktop_control.opening'),
+                active: t('agent.right_pane.info.desktop_control.active'),
+                stopping: t('agent.right_pane.info.desktop_control.stopping'),
+                stopped: t('agent.right_pane.info.desktop_control.stopped'),
+                unconfirmed: t('agent.right_pane.info.desktop_control.unconfirmed')
+              }
+              const name = row.appName ?? row.appId
+              const stopLabel = t('agent.right_pane.info.desktop_control.stop')
+              return (
+                <div
+                  key={JSON.stringify([row.ownerId, row.appId])}
+                  className="flex min-w-0 items-center gap-2 px-1 py-1.5 text-xs">
+                  <ComputerUseAppIcon app={{ name: name ?? row.label, identity: row.appIdentity }} />
+                  <span title={name} className="min-w-0 flex-1 truncate">
+                    {name}
+                  </span>
+                  <span className="text-muted-foreground">{statusLabels[row.status]}</span>
+                  {(row.status === 'opening' || row.status === 'active') && (
+                    <Tooltip content={stopLabel}>
+                      <Button
+                        size="icon-sm"
+                        variant="ghost"
+                        aria-label={stopLabel}
+                        className="size-6 shrink-0"
+                        disabled={pendingDesktopControls?.has(JSON.stringify([row.ownerId, row.appId]))}
+                        onClick={() =>
+                          void stopDesktopControl?.(row).catch(() =>
+                            toast.error(t('agent.right_pane.info.desktop_control.stop_failed'))
+                          )
+                        }>
+                        <CircleStop size={14} />
+                      </Button>
+                    </Tooltip>
+                  )}
+                </div>
+              )
+            })}
+          </div>
+        </OverviewSection>
+      ) : null,
+    mcp_servers:
+      mcpConnectors && mcpConnectors.length > 0 ? (
+        <Accordion type="multiple" value={openSections} onValueChange={setOpenSections}>
+          <DetailsSection
+            id="mcp_servers"
+            title={t('agent.right_pane.info.mcp_servers')}
+            icon={<Plug className="size-4" />}
+            summary={mcpSummary ?? String(mcpConnectors.length)}>
+            <SessionMcpConnectorsList
+              connectors={mcpConnectors}
+              busyId={mcpBusyId}
+              onRespondTask={onRespondMcpTask}
+              onCancelTask={onCancelMcpTask}
+              onDismissTask={onDismissMcpTask}
+            />
+          </DetailsSection>
+        </Accordion>
+      ) : null,
+    automations:
+      scheduledTasks.length > 0 || mcpWatches.length > 0 ? (
+        <Accordion type="multiple" value={openSections} onValueChange={setOpenSections}>
+          <DetailsSection
+            id="automations"
+            title={t('agent.right_pane.info.automations')}
+            icon={<Zap className="size-4" />}
+            summary={getAutomationsSummary(scheduledTasks, mcpWatches, t)}>
+            <SessionAutomationsList
+              scheduledTasks={scheduledTasks}
+              watches={mcpWatches}
+              busyId={mcpBusyId}
+              onOpenTask={onOpenScheduledTask}
+              onPauseWatch={onPauseMcpWatch}
+              onResumeWatch={onResumeMcpWatch}
+              onDeleteWatch={onDeleteMcpWatch}
+            />
+          </DetailsSection>
+        </Accordion>
+      ) : null,
+    plan: status.tasks.length > 0 && <PlanProgressSection status={status} />,
     subagents: (
       <RunSection
         id="subagents"
         title={t('agent.right_pane.info.subagents')}
-        icon={<Bot className="size-4" />}
         tasks={subagents}
         sessionId={sessionId}
         onOpenFlow={onOpenFlow}
       />
     ),
     workflows: (
-      <RunSection
-        id="workflows"
-        title={t('agent.right_pane.info.workflows')}
-        icon={<Workflow className="size-4" />}
-        tasks={workflows}
-        sessionId={sessionId}
-      />
+      <RunSection id="workflows" title={t('agent.right_pane.info.workflows')} tasks={workflows} sessionId={sessionId} />
     ),
     shells: (
       <RunSection
         id="shells"
         title={t('agent.right_pane.info.shell_tasks')}
-        icon={<Terminal className="size-4" />}
         tasks={shells}
         sessionId={sessionId}
+        variant="shell"
       />
     ),
     other: (
-      <RunSection
-        id="other"
-        title={t('agent.right_pane.info.other_tasks')}
-        icon={<ListChecks className="size-4" />}
-        tasks={others}
-        sessionId={sessionId}
-      />
+      <RunSection id="other" title={t('agent.right_pane.info.other_tasks')} tasks={others} sessionId={sessionId} />
     ),
-    artifacts: onOpenArtifact && status.artifacts.length > 0 && (
-      <DetailsSection
-        id="artifacts"
-        title={t('agent.right_pane.info.artifacts')}
-        icon={<Package className="size-4" />}
-        summary={status.artifacts.length}>
-        <ul>
-          {status.artifacts.map((artifact) => (
-            <li key={`${artifact.toolCallId}-${artifact.path}`}>
-              <Button
-                variant="ghost"
-                size="sm"
-                className="w-full min-w-0 justify-start text-xs"
-                title={artifact.path}
-                onClick={() => onOpenArtifact(artifact.path)}>
-                <FileIcon path={artifact.path} className="size-4 shrink-0" />
-                <span className="truncate">{artifact.name}</span>
-              </Button>
-            </li>
-          ))}
-        </ul>
-      </DetailsSection>
-    ),
-    context: contextUsage && <div className="border-t border-border-subtle py-2">{contextUsage}</div>
+    artifacts:
+      onOpenArtifact && status.artifacts.length > 0 ? (
+        <ArtifactsSection artifacts={status.artifacts} onOpenArtifact={onOpenArtifact} />
+      ) : null,
+    context: contextUsage && <div className="border-t border-border-subtle px-3 py-2">{contextUsage}</div>
   }
+
+  const visibleSections = sections.filter(({ visible }) => visible)
+  const workspaceIndex = visibleSections.findIndex(({ id }) => id === 'workspace')
+
   return (
     <>
-      <div className="flex items-center justify-between gap-2 ps-3 pe-2 py-1">
+      <div className="flex items-center justify-between gap-2 ps-3 pe-2 pt-2.5 pb-1.5">
         <span className="text-xs font-medium text-muted-foreground">{t('agent.right_pane.tabs.details')}</span>
         <AgentDetailsCustomize
           items={sections.map((section) => ({ ...section, ...labels[section.id] }))}
@@ -505,14 +693,109 @@ export function AgentSessionDetailsSections({
           }
         />
       </div>
-      <Accordion type="multiple">
-        {sections
-          .filter(({ visible }) => visible)
-          .map(({ id }) => (
-            <Fragment key={id}>{content[id]}</Fragment>
-          ))}
-      </Accordion>
+      {quickNav}
+      {workspaceIndex < 0 && (
+        <>
+          {headerActions && (
+            <div className="flex flex-wrap items-center gap-1.5 border-t border-border-subtle px-3 py-2 empty:hidden">
+              {headerActions}
+            </div>
+          )}
+          <AgentSessionDetailsSlots />
+        </>
+      )}
+      {visibleSections.map(({ id }, index) => (
+        <Fragment key={id}>
+          {content[id]}
+          {index === workspaceIndex && (
+            <>
+              {headerActions && (
+                <div className="flex flex-wrap items-center gap-1.5 border-t border-border-subtle px-3 py-2 empty:hidden">
+                  {headerActions}
+                </div>
+              )}
+              <AgentSessionDetailsSlots />
+            </>
+          )}
+        </Fragment>
+      ))}
     </>
+  )
+}
+
+const TASK_ORDER = { in_progress: 0, error: 1, pending: 2, completed: 3, stopped: 4 }
+
+function RunSection({
+  id,
+  title,
+  tasks,
+  sessionId,
+  variant = 'default',
+  onOpenFlow
+}: {
+  id: string
+  title: string
+  tasks: AgentRunTask[]
+  sessionId?: string
+  variant?: 'default' | 'shell'
+  onOpenFlow?: (input: AgentToolFlowOpenInput) => void
+}) {
+  const { t } = useTranslation()
+  const [showFinished, setShowFinished] = useState(false)
+  const [showAllFinished, setShowAllFinished] = useState(false)
+  if (!tasks.length) return null
+  const current = tasks
+    .filter((task) => task.status !== 'completed' && task.status !== 'stopped')
+    .toSorted((a, b) => TASK_ORDER[a.status] - TASK_ORDER[b.status])
+  const finished = tasks.filter((task) => task.status === 'completed' || task.status === 'stopped')
+  const labels = {
+    in_progress: t('message.tools.status.running'),
+    error: t('message.tools.status.error'),
+    pending: t('message.tools.pending')
+  }
+  const activeSummary = (['in_progress', 'error', 'pending'] as const)
+    .flatMap((state) => {
+      const count = tasks.filter((task) => task.status === state).length
+      return count ? [`${count} ${labels[state]}`] : []
+    })
+    .join(' · ')
+  const renderTasks = (items: AgentRunTask[]) =>
+    id === 'workflows' ? (
+      <WorkflowRunTaskList tasks={items} sessionId={sessionId} />
+    ) : (
+      <RunTaskList tasks={items} sessionId={sessionId} variant={variant} onOpenFlow={onOpenFlow} />
+    )
+
+  const visibleFinished = showAllFinished ? finished : finished.slice(0, PREVIEW_ROW_LIMIT)
+
+  return (
+    <OverviewSection title={title} count={tasks.length} badge={activeSummary || undefined}>
+      {current.length > 0 ? (
+        <>
+          {renderTasks(current)}
+          {finished.length > 0 && (
+            <div className="mt-1.5">
+              <button
+                type="button"
+                aria-expanded={showFinished}
+                onClick={() => setShowFinished((prev) => !prev)}
+                className="flex w-full items-center justify-between rounded-md px-1 py-1 text-xs text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:bg-accent focus-visible:outline-none">
+                <span>{t('agent.right_pane.info.finished_tasks')}</span>
+                <span className="tabular-nums">{finished.length}</span>
+              </button>
+              {showFinished && <div className="mt-1">{renderTasks(finished)}</div>}
+            </div>
+          )}
+        </>
+      ) : (
+        <>
+          {renderTasks(visibleFinished)}
+          {finished.length > PREVIEW_ROW_LIMIT && (
+            <ShowAllToggle expanded={showAllFinished} onToggle={() => setShowAllFinished((prev) => !prev)} />
+          )}
+        </>
+      )}
+    </OverviewSection>
   )
 }
 
@@ -533,12 +816,14 @@ function DetailsSection({
 }) {
   return (
     <AccordionItem value={id} className="mx-3 border-border-subtle last:border-0">
-      <AccordionTrigger className="gap-2 py-2.5 text-xs font-medium">
+      <AccordionTrigger className="min-h-9 cursor-pointer gap-2 py-2 text-xs font-medium [&>svg]:size-3.5 [&>svg]:-rotate-90 [&[data-state=open]>svg]:rotate-0">
         <span className="min-w-0 flex-1">
           <span className="flex min-w-0 items-center gap-2 text-muted-foreground [&>svg]:size-3.5 [&>svg]:shrink-0 [&>svg]:stroke-[1.5]">
             {icon}
-            <span className="shrink-0">{title}</span>
-            <span className="ms-auto text-right text-xs font-normal tabular-nums">{summary}</span>
+            <span className="min-w-0 flex-1 truncate" title={title}>
+              {title}
+            </span>
+            <span className="shrink-0 text-end text-xs font-normal tabular-nums">{summary}</span>
           </span>
           {subtitle && (
             <span title={subtitle} className="mt-1 block truncate ps-5.5 text-muted-foreground">
@@ -547,52 +832,7 @@ function DetailsSection({
           )}
         </span>
       </AccordionTrigger>
-      <AccordionContent className="pb-3">{children}</AccordionContent>
+      <AccordionContent className="pt-1 pb-2">{children}</AccordionContent>
     </AccordionItem>
-  )
-}
-
-const TASK_ORDER = { in_progress: 0, error: 1, pending: 2, completed: 3, stopped: 4 }
-
-function RunSection({
-  id,
-  title,
-  icon,
-  tasks,
-  sessionId,
-  onOpenFlow
-}: {
-  id: string
-  title: string
-  icon: ReactNode
-  tasks: AgentRunTask[]
-  sessionId?: string
-  onOpenFlow?: (input: AgentToolFlowOpenInput) => void
-}) {
-  const { t } = useTranslation()
-  if (!tasks.length) return null
-  const ordered = tasks.toSorted((a, b) => TASK_ORDER[a.status] - TASK_ORDER[b.status])
-  const labels = {
-    in_progress: t('message.tools.status.running'),
-    error: t('message.tools.status.error'),
-    pending: t('message.tools.pending')
-  }
-  const summary =
-    (['in_progress', 'error', 'pending'] as const)
-      .flatMap((state) => {
-        const count = tasks.filter((task) => task.status === state).length
-        return count ? [`${count} ${labels[state]}`] : []
-      })
-      .join(' · ') || String(tasks.length)
-  const renderTasks = (items: AgentRunTask[]) =>
-    id === 'workflows' ? (
-      <WorkflowRunTaskList tasks={items} sessionId={sessionId} />
-    ) : (
-      <RunTaskList tasks={items} sessionId={sessionId} onOpenFlow={onOpenFlow} />
-    )
-  return (
-    <DetailsSection id={id} title={title} icon={icon} summary={summary}>
-      {renderTasks(ordered)}
-    </DetailsSection>
   )
 }

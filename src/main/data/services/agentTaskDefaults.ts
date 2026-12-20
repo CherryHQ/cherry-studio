@@ -3,5 +3,5 @@
  * no renderer code consumes them, and shared modules are cross-process.
  */
 
-/** Run timeout for an agent task turn (heartbeat and user tasks alike). */
+/** Run timeout for an agent task turn. */
 export const DEFAULT_AGENT_TASK_TIMEOUT_MINUTES = 2

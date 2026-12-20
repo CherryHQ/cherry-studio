@@ -66,6 +66,15 @@ describe('provider image endpoint drafts', () => {
     })
   })
 
+  it('flags a space in the image endpoint hostname before saving', () => {
+    expect(
+      findInvalidProviderImageEndpointDraft({
+        imageGenerationBaseUrl: 'https://example .com/v1',
+        imageEditBaseUrl: ''
+      })
+    ).toBe('imageGenerationBaseUrl')
+  })
+
   it('reports only non-empty invalid URLs', () => {
     expect(
       findInvalidProviderImageEndpointDraft({

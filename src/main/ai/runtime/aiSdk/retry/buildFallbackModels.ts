@@ -42,6 +42,7 @@ import type { AgentOptions } from '../loop/types'
 import { buildAgentParams } from '../params/buildAgentParams'
 import type { RequestFeature } from '../params/feature'
 import { supportsOpenAIResponsesMedia, type NativeFileSupport } from '../params/nativeFileSupport'
+import { canRepairAutoToolChoice } from './chatAutoToolChoiceRetry'
 import type { FallbackCallOptions, FallbackResolver, RetryFallback } from './createRetryableWrap'
 import type { RetryPolicy } from './retryPolicy'
 
@@ -156,6 +157,7 @@ async function resolveFallback(
   const configured = resolveConfiguredFallback(uniqueModelId)
   if (!configured) return null
   const { provider, model } = configured
+  if (model.supportsChat === false) return null
 
   // The API gateway refuses a disabled provider's models, so routing here only
   // buys an opaque 404 instead of advancing to the next fallback (issue #20547).
@@ -236,8 +238,11 @@ async function resolveFallback(
       : resolved
   return {
     model: fallbackModel,
+    providerId: provider.id,
+    modelId: model.apiModelId ?? model.id,
     replayRouteId,
     requiresPlainReasoning: needsPlainToolReasoning(endpointType, model),
+    repairUnsupportedAutoToolChoice: canRepairAutoToolChoice(endpointType, model),
     options: pickFallbackCallOptions(options),
     repairToolCall: options.repairToolCall
   }

@@ -5,7 +5,7 @@ import i18n from 'i18next'
 import type { PropsWithChildren } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { useHostActions } from '@cherrystudio/plugin-sdk/ui'
+import { useOptionalPluginUiHostBridge } from '@cherrystudio/plugin-sdk/host'
 
 import SubWindowApp from '../SubWindowApp'
 
@@ -13,7 +13,9 @@ const state = vi.hoisted(() => ({ themeThrows: false, showPluginHookProbe: false
 const originalMatchMedia = window.matchMedia
 
 function PluginHookProbe() {
-  useHostActions()
+  if (!useOptionalPluginUiHostBridge()) {
+    throw new Error('CherryPluginUiHostProvider is missing in SubWindowApp')
+  }
   return <div data-testid="subwindow-plugin-host-ok">ok</div>
 }
 

@@ -39,7 +39,7 @@ import { resolveSupportedReasoningEffort, resolveSupportedServiceTier } from '@r
 import {
   type QuickPanelInputAdapter,
   type QuickPanelListItem,
-  useOptionalQuickPanel
+  useOptionalQuickPanelSession
 } from '@renderer/components/QuickPanel'
 import { openResourceEditDialog } from '@renderer/components/resourceCatalog/dialogs/ResourceEditDialogEventHost'
 import { useSharedCacheValue } from '@renderer/data/hooks/useCache'
@@ -61,7 +61,13 @@ import { useLatest } from '@renderer/hooks/useLatest'
 import { useMcpSkills } from '@renderer/hooks/useMcpSkills'
 import { useAvailableSkills } from '@renderer/hooks/useSkills'
 import { ipcApi } from '@renderer/ipc'
-import { subscribeAgentDraftHandoff, takeAgentDraftHandoffs } from '@renderer/services/agentDraftHandoff'
+import {
+  handOffAgentDraft,
+  subscribeAgentDraftHandoff,
+  takeAgentDraftHandoffs
+} from '@renderer/services/agentDraftHandoff'
+import { agentWorkspaceProvisioningService } from '@renderer/services/AgentWorkspaceProvisioningService'
+import { onGeneratedTextAttachment, type GeneratedTextAttachmentResult } from '@renderer/services/EventService'
 import { EVENT_NAMES, EventEmitter } from '@renderer/services/EventService'
 import { toast } from '@renderer/services/toast'
 import type { ThinkingOption } from '@renderer/types/reasoning'
@@ -77,6 +83,7 @@ import {
   resolveSteerShortcut
 } from '@renderer/utils/input'
 import type { ComposerAttachment } from '@renderer/utils/message/composerAttachment'
+import { createComposerFileTokenSourceId } from '@renderer/utils/message/composerFileTokenSource'
 import { resolveReasoningEffortForModel } from '@renderer/utils/model'
 import { AGENT_RUNTIME_CAPABILITIES } from '@shared/ai/agentRuntimeCapabilities'
 import type { AgentSessionFollowup } from '@shared/ai/agentSessionFollowups'
@@ -101,9 +108,10 @@ import type { KnowledgeBase } from '@shared/data/types/knowledge'
 import type { CherryMessagePart, CherryUIMessage, FileUIPart } from '@shared/data/types/message'
 import type { Model, ServiceTierSelection } from '@shared/data/types/model'
 import { getKnowledgeBaseIdsFromParts, withKnowledgeScopePart } from '@shared/data/types/uiParts'
-import { type AbsoluteFilePath, AbsoluteFilePathSchema } from '@shared/types/file'
+import { type AbsoluteFilePath, AbsoluteFilePathSchema, FILE_TYPE } from '@shared/types/file'
 import type { LocalSkill } from '@shared/types/skill'
 import { archiveExts, audioExts, documentExts, imageExts, textExts, videoExts } from '@shared/utils/file'
+import { isVisionModel } from '@shared/utils/model'
 
 import { AgentGoalPanel } from '../AgentGoalPanel'
 import { CherryCloudQuotaNotice } from '../CherryCloudQuotaNotice'
@@ -144,9 +152,11 @@ import {
   getSkillFromCachedToken,
   readAgentDraftCache,
   type RestoredAgentComposerDraftCache,
+  toConversationDraft,
   writeAgentDraftCache
 } from './agent/agentDraftCache'
 import { buildAgentFilePartsForAttachments, toAccessiblePaths } from './agent/agentFileParts'
+import { AgentNonVisionImageNotice } from './agent/AgentNonVisionImageNotice'
 import { useAgentPromptSuggestion } from './agent/useAgentPromptSuggestion'
 import { createAttachmentFromPath, useAgentResourceMentionSource } from './agent/useAgentResourceMentionSource'
 import {
@@ -244,7 +254,7 @@ type Props = {
   onWorkspaceChange?: (workspaceId: string | null) => void | Promise<void>
   workspaceChanging?: boolean
   canChangeModel?: boolean
-  onModelSelect?: (model: Model | undefined, reasoningEffort?: ThinkingOption) => void | Promise<void>
+  onModelSelect?: (model: Model | undefined) => void | Promise<void>
   isStreaming: boolean
   messages?: readonly CherryUIMessage[]
   sendDisabled?: boolean
@@ -472,6 +482,7 @@ const AgentComposerRoot = ({
       agentType: agent.type,
       accessiblePaths,
       slashCommands: sessionSlashCommands,
+      mcpServerIds: agent.mcps,
       knowledgeBaseIds: agent.knowledgeBaseIds ?? []
     }
   }, [session, agent, agentId, sessionId, sessionSlashCommands])
@@ -869,10 +880,11 @@ const AgentComposerInner = ({
   const userWorkspacePath = workspace?.type === 'user' ? (workingDirectory ?? workspace.path) : undefined
   const workspaceWarning = resolvedWorkspaceWarning ?? undefined
   const compaction = useAgentSessionCompaction(sessionId)
-  const quickPanel = useOptionalQuickPanel()
+  const quickPanel = useOptionalQuickPanelSession()
   const togglePlanMode = useCallback(() => {
     const launcher = getLaunchers('root-panel').find((entry) => entry.id === 'plan-mode')
-    if (launcher && quickPanel) dispatchLauncher(launcher, { quickPanel, source: 'root-panel' })
+    if (launcher && quickPanel)
+      dispatchLauncher(launcher, { quickPanel: quickPanel.getSnapshot(), source: 'root-panel' })
   }, [dispatchLauncher, getLaunchers, quickPanel])
   const rootPanelVisible =
     layerActive && Boolean(quickPanel?.isVisible && quickPanel.symbol === ComposerPanelSymbol.Root)
@@ -910,6 +922,15 @@ const AgentComposerInner = ({
   const { bases: allKnowledgeBases, isLoading: isKnowledgeBasesLoading } = useKnowledgeBases({
     enabled: knowledgeBasesDataEnabled
   })
+
+  const showNonVisionImageNotice =
+    agent?.type === 'pi-durable' &&
+    model != null &&
+    !isVisionModel(model) &&
+    files.some((file) => file.type === FILE_TYPE.IMAGE)
+  const handleRemoveImageAttachments = useCallback(() => {
+    setFiles((prev) => prev.filter((file) => file.type !== FILE_TYPE.IMAGE))
+  }, [setFiles])
 
   const fileCapabilities = useComposerFileCapabilities(model)
   const canAddImageFile = agent?.type === 'local' ? true : fileCapabilities.canAddImageFile
@@ -989,6 +1010,82 @@ const AgentComposerInner = ({
     skillByFilename,
     text
   ])
+  const generatedTextDraft = useRef({
+    generation: 0,
+    intents: new Map<
+      string,
+      {
+        controller: AbortController
+        generation: number
+        settled: boolean
+        result: Promise<GeneratedTextAttachmentResult>
+      }
+    >()
+  })
+  const cancelGeneratedText = useCallback(() => {
+    generatedTextDraft.current.generation++
+    for (const intent of generatedTextDraft.current.intents.values()) intent.controller.abort()
+  }, [])
+  useEffect(() => {
+    if (!layerActive) {
+      cancelGeneratedText()
+      return
+    }
+    const dispose = onGeneratedTextAttachment((request) => {
+      if (request.topicId !== sessionTopicId) return
+      request.claim(() => {
+        const state = generatedTextDraft.current
+        const previous = state.intents.get(request.intentId)
+        if (previous)
+          return previous.generation === state.generation ? previous.result : Promise.resolve({ kind: 'cancelled' })
+        if (state.intents.size >= 128) {
+          const oldest = [...state.intents].find(([, intent]) => intent.settled)
+          if (!oldest) return Promise.resolve({ kind: 'unavailable' })
+          state.intents.delete(oldest[0])
+        }
+        const generation = state.generation
+        const controller = new AbortController()
+        const result = (async (): Promise<GeneratedTextAttachmentResult> => {
+          try {
+            const aborted = new Promise<never>((_resolve, reject) =>
+              controller.signal.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')), {
+                once: true
+              })
+            )
+            const text = await Promise.race([request.capture(controller.signal), aborted])
+            if (controller.signal.aborted || generatedTextDraft.current.generation !== generation)
+              return { kind: 'cancelled' }
+            const blob = new Blob([text], { type: 'text/plain;charset=utf-8' })
+            const attachment: ComposerAttachment = {
+              fileTokenSourceId: createComposerFileTokenSourceId(),
+              blob,
+              name: request.name,
+              origin_name: request.name,
+              ext: '.txt',
+              size: blob.size,
+              type: 'text',
+              composerFileKind: 'pasted-text'
+            }
+            actionsRef.current.insertToken(agentFileToComposerToken(attachment))
+            setFiles((previous) => [...previous, attachment])
+            return { kind: 'attached', attachmentId: attachment.fileTokenSourceId }
+          } catch {
+            return { kind: controller.signal.aborted ? 'cancelled' : 'failed' }
+          }
+        })()
+        const intent = { controller, generation, result, settled: false }
+        state.intents.set(request.intentId, intent)
+        void result.then(() => {
+          intent.settled = true
+        })
+        return result
+      })
+    })
+    return () => {
+      dispose()
+      cancelGeneratedText()
+    }
+  }, [actionsRef, cancelGeneratedText, layerActive, sessionTopicId, setFiles])
   const filesRef = useLatest(files)
   const selectedKnowledgeBasesRef = useLatest(selectedKnowledgeBases)
   const inputHistoryToolsRef = useRef<InputHistoryToolSnapshot | null>(null)
@@ -996,6 +1093,7 @@ const AgentComposerInner = ({
     (historyDraft: ComposerSerializedDraft, options: { source: 'history' | 'draft' }) => {
       const nextDraftTokens = getAgentDraftTokens(historyDraft.tokens)
       releaseFollowupEditRef.current()
+      cancelGeneratedText()
       actionsRef.current.replaceDraft(historyDraft)
       setText(historyDraft.text)
       setDraftTokens(nextDraftTokens)
@@ -1021,7 +1119,7 @@ const AgentComposerInner = ({
       setFiles(savedTools.files)
       setSelectedKnowledgeBases(savedTools.selectedKnowledgeBases)
     },
-    [actionsRef, filesRef, selectedKnowledgeBasesRef, setFiles, setSelectedKnowledgeBases, setText]
+    [actionsRef, cancelGeneratedText, filesRef, selectedKnowledgeBasesRef, setFiles, setSelectedKnowledgeBases, setText]
   )
   const { isInputHistoryActive, navigateHistory, resetHistoryIndex, saveHistory } = useInputHistory({
     applyDraft: applyHistoryDraft
@@ -1092,6 +1190,7 @@ const AgentComposerInner = ({
     actionsRef,
     agentId,
     commandIntentFor,
+    cancelGeneratedText,
     draftCacheKey,
     ordinaryDraftPersistenceEnabled,
     draftTokens,
@@ -1495,24 +1594,16 @@ const AgentComposerInner = ({
     [agent, canonicalReasoningEffort, model?.id, updateAgent]
   )
   const handleModelSelect = useCallback(
-    async (nextModel?: Model, explicitReasoningEffort?: ThinkingOption) => {
+    async (nextModel?: Model) => {
       if (!agent || !canChangeModel || !nextModel) return
-      if (nextModel.id === model?.id) {
-        if (explicitReasoningEffort !== undefined) {
-          handleReasoningEffortChange(explicitReasoningEffort)
-        }
-        return
-      }
+      if (nextModel.id === model?.id) return
 
       if (onModelSelectProp) {
-        await onModelSelectProp(nextModel, explicitReasoningEffort)
+        await onModelSelectProp(nextModel)
         return
       }
 
-      const nextReasoningEffort =
-        explicitReasoningEffort !== undefined
-          ? resolveSupportedReasoningEffort(nextModel, explicitReasoningEffort)
-          : (resolveReasoningEffortForModel(nextModel, reasoningEffort) ?? 'default')
+      const nextReasoningEffort = resolveReasoningEffortForModel(nextModel, reasoningEffort) ?? 'default'
       const pendingReasoningEdit =
         pendingReasoningEditRef.current?.agentId === agent.id ? pendingReasoningEditRef.current : null
       const previousReasoningOverride = activeReasoningOverride
@@ -1540,16 +1631,6 @@ const AgentComposerInner = ({
         })
         return
       }
-      if (explicitReasoningEffort !== undefined && reasoningMutationVersionRef.current === version) {
-        await updateAgent(
-          {
-            id: agent.id,
-            configuration: { reasoning_effort: nextReasoningEffort },
-            reasoningValidationModelId: nextModel.id
-          },
-          { showSuccessToast: false }
-        )
-      }
       // Replaying the selection-time Agent update could overwrite a newer setting from another surface;
       // the agents API provides no conditional write to make that replay safe.
       if (
@@ -1566,12 +1647,10 @@ const AgentComposerInner = ({
       agent,
       canChangeModel,
       canonicalReasoningEffort,
-      handleReasoningEffortChange,
       model?.id,
       onModelSelectProp,
       reasoningEffort,
       sessionId,
-      updateAgent,
       updateSession
     ]
   )
@@ -1653,6 +1732,7 @@ const AgentComposerInner = ({
         files,
         fileTokenId: agentComposerTokenId.file,
         extra: () => ({
+          reasoningEffortSelection: reasoningEffort,
           reasoningEffort: model ? resolveSupportedReasoningEffort(model, reasoningEffort) : reasoningEffort,
           serviceTier: model ? resolveSupportedServiceTier(model, serviceTier) : serviceTier,
           ...(fastMode && model?.supportsFastMode === true ? { fastMode: true } : {})
@@ -1786,6 +1866,7 @@ const AgentComposerInner = ({
   )
 
   const clearCurrentDraft = useCallback(() => {
+    cancelGeneratedText()
     const hadQueuedEditOwnership = queuedEditOwnershipRef.current !== null
     consumeFollowupEditRef.current()
     if (!hadQueuedEditOwnership) {
@@ -1814,6 +1895,7 @@ const AgentComposerInner = ({
     inputHistoryToolsRef.current = null
   }, [
     agentId,
+    cancelGeneratedText,
     draftCacheKey,
     ordinaryDraftPersistenceEnabled,
     knowledgeBaseIdsRef,
@@ -1942,6 +2024,7 @@ const AgentComposerInner = ({
       const nextDraftTokens = getAgentDraftTokens(item.draft.tokens)
       resetHistoryIndex()
       inputHistoryToolsRef.current = null
+      cancelGeneratedText()
       actionsRef.current.replaceDraft(item.draft)
       setDraftTokens(nextDraftTokens)
       draftTokensRef.current = nextDraftTokens
@@ -1949,14 +2032,18 @@ const AgentComposerInner = ({
       setFiles(item.payload.attachments ?? [])
       setSelectedSkills(getCachedSkillTokens(nextDraftTokens).map(getSkillFromCachedToken))
       restoreKnowledgeBaseSelection(getKnowledgeBaseIdsFromParts(item.payload.userMessageParts) ?? [])
-      handleReasoningEffortChange(item.payload.reasoningEffort ?? 'default')
+      const queuedReasoningSelection =
+        item.payload.reasoningEffortSelection ?? item.payload.reasoningEffort ?? 'default'
+      if (queuedReasoningSelection !== reasoningEffort) handleReasoningEffortChange(queuedReasoningSelection)
       handleServiceTierChange(item.payload.serviceTier ?? 'standard')
       setFastMode(item.payload.fastMode === true)
     },
     [
       actionsRef,
+      cancelGeneratedText,
       handleReasoningEffortChange,
       handleServiceTierChange,
+      reasoningEffort,
       resetHistoryIndex,
       restoreKnowledgeBaseSelection,
       setFiles,
@@ -2011,6 +2098,7 @@ const AgentComposerInner = ({
       }
       const payload = buildQueuedPayload(draft)
       if (!payload) return
+      cancelGeneratedText()
 
       const invocation = parseAgentSlashCommand(payload.text)
       if (invocation && !isAgentSkillName(invocation.name) && !payload.attachments?.length && !launchOptions?.editing) {
@@ -2082,12 +2170,17 @@ const AgentComposerInner = ({
       }
 
       const retainedEdit = retainFollowupEdit()
+      const preparing =
+        agentWorkspaceProvisioningService.getSnapshot(sessionId).pendingProvision && !launchOptions?.editing
+      const backup = preparing && !retainedEdit ? captureOrdinaryDraft() : undefined
+      if (backup) clearCurrentDraft()
       let sent = false
       directSendInFlightRef.current = true
-      setIsDirectSending(true)
+      setIsDirectSending(!backup)
       try {
         sent = await sendQueuedPayload(payload, followUp)
         if (sent) {
+          if (backup) return
           if (retainedEdit) settleRetainedFollowupEdit(retainedEdit, 'consume')
           if (
             composerMountedRef.current &&
@@ -2098,6 +2191,18 @@ const AgentComposerInner = ({
           }
         }
       } finally {
+        if (!sent && backup) {
+          if (composerMountedRef.current) {
+            const current = captureOrdinaryDraft()
+            applyOrdinaryDraft(
+              current.text || current.files.length || current.tokens.length
+                ? appendConversationDraft(current, await toConversationDraft(backup))
+                : backup
+            )
+          } else {
+            handOffAgentDraft(sessionId, await toConversationDraft(backup))
+          }
+        }
         if (!sent) settleFailedRetainedEdit(retainedEdit)
         directSendInFlightRef.current = false
         if (composerMountedRef.current) setIsDirectSending(false)
@@ -2106,7 +2211,10 @@ const AgentComposerInner = ({
     [
       actionsRef,
       agent,
+      applyOrdinaryDraft,
+      captureOrdinaryDraft,
       buildQueuedPayload,
+      cancelGeneratedText,
       clearCurrentDraft,
       commandIntentFor,
       enqueueFollowup,
@@ -2280,19 +2388,6 @@ const AgentComposerInner = ({
     workspaceChanging
   })
 
-  const modelReasoningConfig = useMemo(
-    () =>
-      agent && agent.type !== 'local' && canChangeModel
-        ? {
-            value: reasoningEffort,
-            onSelect: (nextModel: Model, nextEffort: ThinkingOption) => {
-              void handleModelSelect(nextModel, nextEffort)
-            }
-          }
-        : undefined,
-    [agent, canChangeModel, handleModelSelect, reasoningEffort]
-  )
-
   const modelSpeedControl = useMemo(
     () =>
       model
@@ -2336,7 +2431,6 @@ const AgentComposerInner = ({
           compact
           onModelSelect={handleModelSelect}
           modelFilter={agentModelFilter}
-          reasoning={modelReasoningConfig}
           speedControl={modelSpeedControl}
           thoughtControl={localThoughtControl}
         />
@@ -2352,7 +2446,6 @@ const AgentComposerInner = ({
       localThoughtControl,
       localView,
       model,
-      modelReasoningConfig,
       modelSpeedControl,
       sessionId,
       t
@@ -2369,7 +2462,6 @@ const AgentComposerInner = ({
         <ComposerSurface
           focusOnTabActivation
           markdownLivePreview={renderInputMessageAsMarkdown}
-          showAiDisclaimer
           voiceTarget={{ targetId: `composer:session:${sessionId}`, sourceEntityId: sessionId }}
           text={text}
           onTextChange={handleTextChange}
@@ -2411,6 +2503,12 @@ const AgentComposerInner = ({
           queueContent={
             <>
               {quotaExhaustion ? <CherryCloudQuotaNotice exhaustion={quotaExhaustion} /> : null}
+              {showNonVisionImageNotice ? (
+                <AgentNonVisionImageNotice
+                  canChangeModel={canChangeModel}
+                  onRemoveImages={handleRemoveImageAttachments}
+                />
+              ) : null}
               {showProviderQuotaNotice ? <ProviderQuotaNotice /> : null}
               {sessionId && goalCommand && !launchOptions?.editing && (
                 <AgentGoalPanel sessionId={sessionId} active={layerActive} subcommands={goalCommand.subcommands} />

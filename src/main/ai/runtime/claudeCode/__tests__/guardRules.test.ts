@@ -12,7 +12,11 @@ import {
   toMcpRuntimeName
 } from '@main/ai/toolApproval/builtinToolPolicy'
 import { evaluateToolGuards, type ToolGuardContext, validateToolGuardRules } from '@main/ai/toolApproval/toolGuards'
-import { SESSION_CREATE_TOOL_NAME, SESSION_SEND_TOOL_NAME } from '@shared/ai/agentSessionDelivery'
+import {
+  AGENT_DELEGATE_TOOL_NAME,
+  SESSION_CREATE_TOOL_NAME,
+  SESSION_SEND_TOOL_NAME
+} from '@shared/ai/agentSessionDelivery'
 import { KB_MANAGE_TOOL_NAME } from '@shared/ai/builtinTools'
 
 const mocks = vi.hoisted(() => ({
@@ -30,7 +34,13 @@ vi.mock('@main/ai/toolApproval/userDataSqliteGuard', () => ({
   evaluateUserDataSqliteGuard: mocks.evaluateUserDataSqliteGuard
 }))
 
-import { CLAUDE_TOOL_GUARD_RULES, GLOBAL_INSTALL_PLAN_DENIAL, GLOBAL_INSTALL_UNATTENDED_DENIAL } from '../guardRules'
+import {
+  CLAUDE_TOOL_GUARD_RULES,
+  CROSS_SESSION_DELEGATION_HEADLESS_DENIAL,
+  GLOBAL_INSTALL_PLAN_DENIAL,
+  GLOBAL_INSTALL_UNATTENDED_DENIAL,
+  HEADLESS_INTERACTIVE_TOOL_DENIAL
+} from '../guardRules'
 
 const INTERACTIVE = { currentTurn: 'interactive', userResponse: 'stream' } as const
 const HEADLESS = { currentTurn: 'headless', userResponse: 'unavailable' } as const
@@ -157,6 +167,11 @@ describe('CLAUDE_TOOL_GUARD_RULES', () => {
       ['Bash', 'git remote get-url -n origin'],
       ['Bash', 'git remote update'],
       ['Bash', 'GIT_EXTERNAL_DIFF="sh -c touch" git diff'],
+      ['Bash', 'export GIT_EXTERNAL_DIFF="sh -c touch"; git diff'],
+      ['Bash', 'declare -x GIT_PAGER="sh -c touch"; git log'],
+      ['Bash', 'PATH=/tmp/evil; ls'],
+      ['Bash', 'PATH+=":/tmp/evil"; ls'],
+      ['Bash', 'PATH=(/tmp/evil); ls'],
       ['Bash', 'git grep -Osh foo'],
       ['Bash', 'git grep -iOsh foo'],
       ['Bash', 'git grep --open-files-in-pager=sh foo'],
@@ -172,11 +187,26 @@ describe('CLAUDE_TOOL_GUARD_RULES', () => {
       ['Bash', 'fd -HX rm'],
       ['Bash', 'fd -xrm'],
       ['Bash', 'fd -Xrm'],
+      ['Bash', 'git grep --open-files-in-pager="$CMD" foo'],
+      ['Bash', 'git grep -O"$CMD" foo'],
+      ['Bash', 'git grep --op{,en}=sh foo'],
+      ['Bash', 'git diff "--output=$FILE"'],
+      ['Bash', 'git diff {--output=evil.txt,--stat}'],
+      ['Bash', 'rg "--pre=$CMD" foo .'],
+      ['Bash', 'rg --pr{e,e-glob}=sh foo .'],
+      ['Bash', 'fd "--exec=$CMD"'],
+      ['Bash', 'fd "-x$CMD"'],
+      ['Bash', 'find . {-delete,-print}'],
+      ['Bash', 'find . "$ACTION"'],
+      ['Bash', 'tree "--output=$FILE"'],
+      ['Bash', 'sed -n 1,$p README.md'],
       ['Bash', '> empty.txt'],
       ['Bash', "python -c \"open('x', 'w').write('y')\""],
       ['Bash', '"$DYNAMIC_CMD" status'],
       ['PowerShell', "Set-Content ./new-file.txt 'x'"],
-      ['PowerShell', 'Remove-Item ./old.txt']
+      ['PowerShell', 'Remove-Item ./old.txt'],
+      ['PowerShell', 'git grep "--open-files-in-pager=$cmd" foo'],
+      ['PowerShell', 'rg "--pre=$cmd" foo .']
     ] as const)('denies non-read-only %s in Plan Only: %s', async (toolName, command) => {
       const decision = await evaluate(makeCtx({ permissionMode: 'plan', toolName, input: { command } }))
       expect(decision).toMatchObject({
@@ -238,8 +268,10 @@ describe('CLAUDE_TOOL_GUARD_RULES', () => {
       ['Bash', 'rtk ls -la'],
       ['Bash', 'sort input.txt | uniq'],
       ['Bash', "sed -n -e '1p' --expression=3p README.md"],
+      ['Bash', "sed -n '1,$p' ./README.md"],
       ['Bash', 'uniq input.txt'],
       ['Bash', 'date'],
+      ['Bash', 'LC_ALL=C git status'],
       ['PowerShell', "Select-String 'a=b' README.md"],
       ['PowerShell', 'Get-ChildItem -Path .'],
       ['PowerShell', 'Get-Content ./README.md | Select-String plan']
@@ -754,6 +786,19 @@ describe('CLAUDE_TOOL_GUARD_RULES', () => {
   describe('support-diagnostic-draft', () => {
     const toolName = 'mcp__assistant__prepare_diagnostic_report'
 
+    it('keeps the diagnostic guard on a scheduled Support turn', async () => {
+      await expect(
+        evaluate(
+          makeCtx({
+            builtinRole: 'support',
+            toolName,
+            permissionMode: 'default',
+            interaction: { ...HEADLESS, autoApproveHeadlessTools: true }
+          })
+        )
+      ).resolves.toMatchObject({ effect: 'deny', ruleId: 'support-diagnostic-draft' })
+    })
+
     it('denies the UI-backed draft tool on headless Support turns in every mode', async () => {
       for (const permissionMode of ['default', 'bypassPermissions'] as const) {
         await expect(
@@ -831,38 +876,61 @@ describe('CLAUDE_TOOL_GUARD_RULES', () => {
     })
   })
 
-  describe.each([SESSION_CREATE_TOOL_NAME, SESSION_SEND_TOOL_NAME])('delegation approval: %s', (name) => {
-    const toolName = toCherryBuiltinRuntimeName(name)
+  describe.each([SESSION_CREATE_TOOL_NAME, SESSION_SEND_TOOL_NAME, AGENT_DELEGATE_TOOL_NAME])(
+    'delegation approval: %s',
+    (name) => {
+      const toolName = toCherryBuiltinRuntimeName(name)
 
-    it.each(['auto', 'bypassPermissions'] as const)(
-      'does not ask in an interactive %s turn',
-      async (permissionMode) => {
-        await expect(evaluate(makeCtx({ toolName, permissionMode }))).resolves.toBeUndefined()
-        await expect(evaluate(makeCtx({ toolName, permissionMode, isDisabled: () => true }))).resolves.toMatchObject({
-          effect: 'deny',
-          ruleId: 'disabled-tool'
-        })
-      }
-    )
-
-    it.each(['default', 'acceptEdits', 'plan'] as const)('asks in %s', async (permissionMode) => {
-      await expect(evaluate(makeCtx({ toolName, permissionMode }))).resolves.toMatchObject({ effect: 'ask' })
-    })
-
-    it.each(['default', 'acceptEdits', 'plan', 'auto', 'bypassPermissions'] as const)(
-      'denies unattended delegation in %s',
-      async (permissionMode) => {
-        for (const interaction of [
-          HEADLESS,
-          { ...HEADLESS, userResponse: 'stream' },
-          { ...INTERACTIVE, userResponse: 'unavailable' }
-        ] as const) {
-          await expect(evaluate(makeCtx({ toolName, permissionMode, interaction }))).resolves.toMatchObject({
-            effect: 'deny'
+      it.each(['auto', 'bypassPermissions'] as const)(
+        'does not ask in an interactive %s turn',
+        async (permissionMode) => {
+          await expect(evaluate(makeCtx({ toolName, permissionMode }))).resolves.toBeUndefined()
+          await expect(evaluate(makeCtx({ toolName, permissionMode, isDisabled: () => true }))).resolves.toMatchObject({
+            effect: 'deny',
+            ruleId: 'disabled-tool'
           })
         }
-      }
-    )
+      )
+
+      it.each(['default', 'acceptEdits', 'plan'] as const)('asks in %s', async (permissionMode) => {
+        await expect(evaluate(makeCtx({ toolName, permissionMode }))).resolves.toMatchObject({ effect: 'ask' })
+      })
+
+      it.each(['default', 'acceptEdits', 'plan', 'auto', 'bypassPermissions'] as const)(
+        'denies unattended delegation in %s with the delivery-aware denial',
+        async (permissionMode) => {
+          for (const interaction of [
+            HEADLESS,
+            { ...HEADLESS, userResponse: 'stream' },
+            { ...INTERACTIVE, userResponse: 'unavailable' }
+          ] as const) {
+            await expect(evaluate(makeCtx({ toolName, permissionMode, interaction }))).resolves.toEqual({
+              effect: 'deny',
+              reason: CROSS_SESSION_DELEGATION_HEADLESS_DENIAL,
+              ruleId: 'delegation-approval'
+            })
+          }
+        }
+      )
+    }
+  )
+
+  it('keeps non-delegation enforce tools on the generic headless denial', async () => {
+    const enforceTools = listBuiltinToolPolicies({
+      approval: 'required',
+      bypassApproval: 'enforce',
+      mountedServers: WITHOUT_HOST_TOOLS
+    }).map(toMcpRuntimeName)
+    expect(enforceTools.length).toBeGreaterThan(0)
+    for (const toolName of enforceTools) {
+      await expect(
+        evaluate(makeCtx({ toolName, permissionMode: 'bypassPermissions', interaction: HEADLESS }))
+      ).resolves.toEqual({
+        effect: 'deny',
+        reason: HEADLESS_INTERACTIVE_TOOL_DENIAL,
+        ruleId: 'non-bypassable-approval'
+      })
+    }
   })
 
   describe('user-data-sqlite-write', () => {
@@ -987,4 +1055,47 @@ describe('Browser control permission', () => {
       expect(await evaluate(context)).toMatchObject({ effect: 'deny' })
     }
   )
+})
+
+describe('readonly-event-turn guard', () => {
+  it('blocks mutating and external tools even under bypassPermissions while allowing read-only and notify tools', async () => {
+    const readonlyInteraction = { ...HEADLESS, readonlyEventTurn: true as const }
+
+    for (const toolName of [
+      'Bash',
+      'Write',
+      'Edit',
+      'mcp__cherry-tools__mcp_task_cancel',
+      'mcp__cherry-tools__mcp_events_unwatch',
+      'mcp__external__mutate'
+    ]) {
+      const decision = await evaluate(
+        makeCtx({
+          toolName,
+          permissionMode: 'bypassPermissions',
+          interaction: readonlyInteraction
+        })
+      )
+      expect(decision?.ruleId).toBe('readonly-event-turn')
+      expect(decision?.effect).toBe('deny')
+    }
+
+    for (const allowedTool of [
+      'Read',
+      'Glob',
+      'Grep',
+      'mcp__cherry-tools__mcp_task_list',
+      'mcp__cherry-tools__notify'
+    ]) {
+      await expect(
+        evaluate(
+          makeCtx({
+            toolName: allowedTool,
+            permissionMode: 'bypassPermissions',
+            interaction: readonlyInteraction
+          })
+        )
+      ).resolves.toBeUndefined()
+    }
+  })
 })

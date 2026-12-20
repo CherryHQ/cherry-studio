@@ -7,7 +7,7 @@
  * manage its own configuration), so they take the per-session agent context.
  */
 
-import type { CallToolResult, McpServer } from '@modelcontextprotocol/server'
+import type { CallToolResult, McpServer, ServerContext } from '@modelcontextprotocol/server'
 import QRCode from 'qrcode'
 import * as z from 'zod'
 
@@ -16,6 +16,7 @@ import { agentChannelService as channelService } from '@data/services/AgentChann
 import { agentService } from '@data/services/AgentService'
 import { AgentSessionDeliveryRoutingError, agentSessionMessageService } from '@data/services/AgentSessionMessageService'
 import { agentSessionService } from '@data/services/AgentSessionService'
+import { type AgentTaskRunRecord, agentTaskRunService } from '@data/services/AgentTaskRunService'
 import { agentTaskService as taskService } from '@data/services/AgentTaskService'
 import { loggerService } from '@logger'
 import {
@@ -43,13 +44,14 @@ import {
   updateAgentChannel,
   updateAgentChannelAndWaitForQr
 } from '@main/ai/channels'
+import type { TasksServerExtension } from '@main/ai/mcp/extensions/tasks'
 import { conversationEvidence } from '@main/ai/messages/conversationEvidence'
 import { findPersistedToolOutput } from '@main/ai/messages/persistedToolOutput'
 import { readConversation, type ReadConversationInput } from '@main/ai/messages/readConversation'
 import type { NotifyChannel } from '@main/ai/runtime/agentMcpServers'
 import { runtimeDriverRegistry } from '@main/ai/runtime/registry'
+import { READONLY_EVENT_TURN_BLOCK_REASON } from '@main/ai/toolApproval/readonlyEventPolicy'
 import { AgentConfigToolOutputSchema, AssistantCreateToolOutputSchema } from '@shared/ai/agentConfigToolOutput'
-import { isHeartbeatEnabled } from '@shared/ai/agentHeartbeat'
 import {
   AGENT_DELEGATE_TOOL_NAME,
   DELEGATION_CANCEL_TOOL_NAME,
@@ -70,12 +72,21 @@ import {
   CONFIG_TOOL_NAME,
   CONFIG_UPDATE_TOOL_NAME,
   CRON_TOOL_NAME,
+  MCP_EVENTS_LIST_TOOL_NAME,
+  MCP_EVENTS_UNWATCH_TOOL_NAME,
+  MCP_EVENTS_WATCH_TOOL_NAME,
+  MCP_TASK_CANCEL_TOOL_NAME,
+  MCP_TASK_LIST_TOOL_NAME,
+  MCP_TASK_STATUS_TOOL_NAME,
   NOTIFY_TOOL_NAME
 } from '@shared/ai/builtinTools'
+import type { ScheduledTaskEntity } from '@shared/data/api/schemas/agents'
 import type { AgentSessionEntity } from '@shared/data/api/schemas/agentSessions'
+import { AgentTaskRunStatusSchema } from '@shared/data/api/schemas/agentTaskRuns'
 import { AGENT_WORKSPACE_TYPE, type AgentSessionWorkspaceSource } from '@shared/data/api/schemas/agentWorkspaces'
-import { JOB_ERROR_CODES, type Trigger } from '@shared/data/api/schemas/jobs'
+import { JOB_ERROR_CODES, type TimeTrigger } from '@shared/data/api/schemas/jobs'
 import { ChannelConfigSchema } from '@shared/data/types/channel'
+import { McpTaskStatusSchema } from '@shared/types/mcpTasks'
 
 const logger = loggerService.withContext('McpServer:CherryAutonomyTools')
 
@@ -86,6 +97,8 @@ export interface AutonomyToolsContext {
   agentId: string
   /** Trusted current Session identity injected by the runtime; never accepted from tool args. */
   sessionId: string
+  /** Trusted Pi Durable root context identity injected by the runtime when present. */
+  contextId?: string
   workspaceSource: AgentSessionWorkspaceSource
   workspacePath: string
   /** Notification recipients authorized for this exact turn, supplied only by the runtime. */
@@ -116,11 +129,13 @@ function parseDurationToMs(duration: string): number {
   return totalMs
 }
 
-const CRON_DESCRIPTION =
-  "Manage your scheduled jobs: add, update, list, remove. Use it whenever the user asks for a scheduled, recurring or timed task (定时任务); it runs as you, so it needs no new Agent. Prefer update over recreating; one-time jobs use an RFC3339 'at'."
+const CRON_DESCRIPTION = [
+  "Manage your scheduled jobs: add, update, list, remove, pause, resume, and runs to read a job's run history. Use it whenever the user asks for a scheduled, recurring or timed task (定时任务); it runs as you, so it needs no new Agent. Prefer update over recreating, and pause over remove when the user only wants a job stopped for now; to start a job paused, add it and then pause it. One-time jobs use an RFC3339 'at'.",
+  "Each run decides whether to tell the user; when nothing is worth telling, it stays quiet. Put the user's conditions for being told in 'message', such as 'only if it will rain'. The task delivers each run's result itself: never make 'message' send it with session or messaging tools."
+].join(' ')
 
 const CronInputSchema = z.object({
-  action: z.enum(['add', 'update', 'list', 'remove']).describe('The action to perform'),
+  action: z.enum(['add', 'update', 'list', 'remove', 'pause', 'resume', 'runs']).describe('The action to perform'),
   name: z
     .string()
     .min(1)
@@ -169,11 +184,25 @@ const CronInputSchema = z.object({
     .boolean()
     .optional()
     .describe(
-      'Continue each execution in the same session. Default is false on add; omit on update to keep the current setting.'
+      'Whether results come to this conversation. Default is true on add: this conversation becomes the bound conversation, each run works in the background from its context, and its result arrives here. A run whose runtime cannot fork that conversation starts from empty context. Set false only when the user wants each result in a new conversation; each run then starts from empty context. On update, true makes this conversation the bound conversation; omit to keep the current setting.'
     ),
-  id: z.string().min(1).optional().describe('Job ID (required for update and remove)')
+  session_id: z
+    .string()
+    .min(1)
+    .optional()
+    .describe(
+      'Bind another of your conversations instead of this one, on add or update: a sessionId that session_list returns with your agentId. Implies reuse_session true.'
+    ),
+  id: z.string().min(1).optional().describe('Job ID (required for update, remove, pause, resume and runs)'),
+  status: z
+    .array(AgentTaskRunStatusSchema)
+    .optional()
+    .describe('For runs: only return runs in these states, e.g. ["failed", "missed"]. Omit for every run.'),
+  cursor: z.string().optional().describe('For runs: the next_cursor of the previous page.')
 })
 type CronInput = z.output<typeof CronInputSchema>
+
+const RUNS_PAGE_SIZE = 20
 
 const NOTIFY_DESCRIPTION =
   'Send a message or workspace file to configured IM recipients. Omit channel_id to reach all; files need file_path.'
@@ -371,6 +400,206 @@ const SessionSendInputSchema = z.object({
     .describe('completion returns one asynchronous terminal result in a separate turn.')
 })
 
+const McpTaskListInputSchema = z.object({
+  status: z
+    .enum(['active', 'all', 'working', 'input_required', 'completed', 'failed', 'cancelled'])
+    .optional()
+    .describe('Filter tasks for the current Session. Defaults to active (working + input_required).')
+})
+
+const McpTaskStatusInputSchema = z.strictObject({
+  task_id: z.string().trim().min(1).describe('The taskId returned by a detached MCP tool call or mcp_task_list.'),
+  refresh: z
+    .boolean()
+    .optional()
+    .describe('Fetch a fresh remote status snapshot via tasks/get if the task is still active.')
+})
+
+const McpTaskCancelInputSchema = z.strictObject({
+  task_id: z.string().trim().min(1).describe('The taskId of the background MCP task to cancel.')
+})
+
+const McpEventsListInputSchema = z.object({
+  server_id: z
+    .string()
+    .trim()
+    .min(1)
+    .optional()
+    .describe(
+      'Optional MCP server ID (e.g. "cherry-events" or external serverId). Omit to discover all supported events.'
+    )
+})
+
+const McpEventsWatchInputSchema = z.strictObject({
+  server_id: z.string().trim().min(1).describe('MCP server ID publishing the event (use mcp_events_list to discover).'),
+  event_name: z.string().trim().min(1).describe('Exact event name advertised by events/list.'),
+  instruction: z.string().trim().min(1).describe('What this agent should do when matching events arrive.'),
+  scope: z
+    .enum(['session', 'agent'])
+    .optional()
+    .describe(
+      'session wakes this current Session (default); agent runs as a standing trigger in fresh/reused sessions.'
+    ),
+  lifecycle: z
+    .enum(['once', 'ttl', 'manual', 'persistent'])
+    .optional()
+    .describe(
+      'once auto-unwatches after first batch; ttl expires after ttl_seconds; persistent stays active until stopped.'
+    ),
+  ttl_seconds: z
+    .number()
+    .int()
+    .positive()
+    .max(86_400 * 30)
+    .optional()
+    .describe('TTL in seconds when lifecycle="ttl".'),
+  debounce_ms: z
+    .number()
+    .int()
+    .min(200)
+    .max(10_000)
+    .optional()
+    .describe('Coalescing window in milliseconds (default 3000 ms).'),
+  arguments: z
+    .record(z.string(), z.unknown())
+    .optional()
+    .describe('Optional filter arguments declared in inputSchema.'),
+  reuse_session: z.boolean().optional().describe('For standing agent triggers, reuse one sticky session across fires.')
+})
+
+const McpEventsUnwatchInputSchema = z.strictObject({
+  subscription_id: z
+    .string()
+    .trim()
+    .min(1)
+    .describe('Subscription ID returned by mcp_events_watch or active triggers list.')
+})
+
+async function listMcpEventCatalog(args: z.output<typeof McpEventsListInputSchema>): Promise<CallToolResult> {
+  const catalog = await application.get('McpEventSubscriptionService').listCatalog(args.server_id)
+  return { content: [{ type: 'text', text: JSON.stringify({ events: catalog }) }] }
+}
+
+async function watchMcpEvent(
+  ctx: AutonomyToolsContext,
+  args: z.output<typeof McpEventsWatchInputSchema>
+): Promise<CallToolResult> {
+  const interaction = application.get('AgentSessionRuntimeService').getInteractionState(ctx.sessionId, ctx.contextId)
+  if (interaction.currentTurn === 'headless' || interaction.userResponse === 'unavailable') {
+    return {
+      isError: true,
+      content: [
+        {
+          type: 'text',
+          text: JSON.stringify({
+            ok: false,
+            error: 'Creating dynamic MCP event subscriptions requires an interactive user turn with explicit approval.'
+          })
+        }
+      ]
+    }
+  }
+  const scope = args.scope ?? 'session'
+  const lifecycle = args.lifecycle ?? (scope === 'agent' ? 'persistent' : 'once')
+  const subscription = await application.get('McpEventSubscriptionService').createSubscription({
+    scope,
+    agentId: ctx.agentId,
+    sessionId: scope === 'session' ? ctx.sessionId : null,
+    serverId: args.server_id,
+    eventName: args.event_name,
+    arguments: args.arguments,
+    lifecycle,
+    ttlMs: args.ttl_seconds !== undefined ? args.ttl_seconds * 1_000 : undefined,
+    debounceMs: args.debounce_ms,
+    instruction: args.instruction,
+    reuseSession: args.reuse_session ?? false,
+    permissionProfile: 'readonly_notify'
+  })
+  return { content: [{ type: 'text', text: JSON.stringify({ subscription }) }] }
+}
+
+function readonlyEventTurnError(ctx: AutonomyToolsContext, toolName: string): CallToolResult | null {
+  const interaction = application.get('AgentSessionRuntimeService').getInteractionState(ctx.sessionId, ctx.contextId)
+  if (interaction.readonlyEventTurn !== true) return null
+  return {
+    isError: true,
+    content: [
+      {
+        type: 'text',
+        text: JSON.stringify({ ok: false, error: `${READONLY_EVENT_TURN_BLOCK_REASON} (${toolName})` })
+      }
+    ]
+  }
+}
+
+function unwatchMcpEvent(
+  ctx: AutonomyToolsContext,
+  args: z.output<typeof McpEventsUnwatchInputSchema>
+): CallToolResult {
+  const blocked = readonlyEventTurnError(ctx, MCP_EVENTS_UNWATCH_TOOL_NAME)
+  if (blocked) return blocked
+  const removed = application
+    .get('McpEventSubscriptionService')
+    .deleteSubscription(args.subscription_id, { agentId: ctx.agentId, sessionId: ctx.sessionId })
+  if (!removed) {
+    return {
+      isError: true,
+      content: [
+        { type: 'text', text: JSON.stringify({ ok: false, error: `Subscription not found: ${args.subscription_id}` }) }
+      ]
+    }
+  }
+  return { content: [{ type: 'text', text: JSON.stringify({ ok: true, subscriptionId: args.subscription_id }) }] }
+}
+
+function listSessionMcpTasks(ctx: AutonomyToolsContext, args: z.output<typeof McpTaskListInputSchema>): CallToolResult {
+  const mode = args.status ?? 'active'
+  const statusParsed = McpTaskStatusSchema.safeParse(mode)
+  const tasks = application.get('McpTaskService').listTasks({
+    sessionId: ctx.sessionId,
+    status: statusParsed.success ? statusParsed.data : undefined,
+    includeTerminal: mode === 'all' || statusParsed.success
+  })
+  return { content: [{ type: 'text', text: JSON.stringify({ tasks }) }] }
+}
+
+async function getSessionMcpTask(
+  ctx: AutonomyToolsContext,
+  args: z.output<typeof McpTaskStatusInputSchema>
+): Promise<CallToolResult> {
+  const task = await application
+    .get('McpTaskService')
+    .getTask(args.task_id, { sessionId: ctx.sessionId, refresh: args.refresh })
+  if (!task) {
+    return {
+      isError: true,
+      content: [{ type: 'text', text: JSON.stringify({ ok: false, error: `MCP task not found: ${args.task_id}` }) }]
+    }
+  }
+  return { content: [{ type: 'text', text: JSON.stringify({ task }) }] }
+}
+
+async function cancelSessionMcpTask(
+  ctx: AutonomyToolsContext,
+  args: z.output<typeof McpTaskCancelInputSchema>
+): Promise<CallToolResult> {
+  const blocked = readonlyEventTurnError(ctx, MCP_TASK_CANCEL_TOOL_NAME)
+  if (blocked) return blocked
+  const cancelled = await application.get('McpTaskService').cancelTask(args.task_id, { sessionId: ctx.sessionId })
+  if (!cancelled) {
+    return {
+      isError: true,
+      content: [
+        {
+          type: 'text',
+          text: JSON.stringify({ ok: false, error: `MCP task not found or already finished: ${args.task_id}` })
+        }
+      ]
+    }
+  }
+  return { content: [{ type: 'text', text: JSON.stringify({ ok: true, taskId: args.task_id }) }] }
+}
+
 function assertCurrentSessionIdentity(ctx: AutonomyToolsContext): void {
   const session = agentSessionService.getById(ctx.sessionId)
   if (session.agentId !== ctx.agentId) {
@@ -383,7 +612,7 @@ function assertSessionToolsAuthorized(ctx: AutonomyToolsContext): void {
   if (interaction.currentTurn === 'headless' || interaction.userResponse === 'unavailable') {
     throw new AgentSessionDeliveryRoutingError(
       'SESSION_TOOL_FORBIDDEN',
-      'Cross-Session discovery and delegation require an interactive user turn'
+      'Cross-Session discovery and delegation require an interactive user turn and are denied in delivery-, channel-, or scheduled-triggered turns. The call did not run; do not retry it in this turn. If this turn was started by a delivery with reply policy "completion", your final assistant output is returned to the sender automatically — write your answer as normal output instead.'
     )
   }
 }
@@ -726,6 +955,20 @@ function getNotifyChannelAccess(
     : 'not-granted'
 }
 
+/** The calling conversation, when a task created from it can report back to it (#21190). */
+function bindableCallerSessionId(ctx: AutonomyToolsContext): string | undefined {
+  const facts = agentSessionService.getTaskBindingFactsTx(application.get('DbService').getDb(), ctx.sessionId)
+  return facts?.type === 'conversation' && facts.agentId === ctx.agentId ? ctx.sessionId : undefined
+}
+
+/** Where the results of a task not bound to the calling conversation go, for the Agent to pass on. */
+function unboundNote(task: ScheduledTaskEntity): string {
+  const destination = task.reuseSessionId
+    ? 'Its results keep arriving in the conversation it is already bound to, not here.'
+    : 'Its next run opens a new conversation, and its results arrive there, not here.'
+  return `\n\nNote: this task is not bound here because it was not set up from a conversation it can report to. ${destination} Tell the user where to find them.`
+}
+
 function saveJob(ctx: AutonomyToolsContext, args: CronInput, action: 'add' | 'update'): CallToolResult {
   const {
     name,
@@ -734,9 +977,13 @@ function saveJob(ctx: AutonomyToolsContext, args: CronInput, action: 'add' | 'up
     every,
     at,
     timeout_minutes: timeoutMinutes,
-    reuse_session: reuseSession,
+    reuse_session: reuseSessionArg,
+    session_id: targetSessionId,
     id
   } = args
+  if (targetSessionId && reuseSessionArg === false) throw new Error("'session_id' needs reuse_session true")
+  // A task set up in a conversation reports back to it, or to the one named, unless the Agent opts out.
+  const reuseSession = targetSessionId ? true : action === 'add' ? (reuseSessionArg ?? true) : reuseSessionArg
   if (action === 'update' && !id) throw new Error("'id' is required for update")
   if (action === 'add' && !name) throw new Error("'name' is required for add")
   if (action === 'add' && !message) throw new Error("'message' is required for add")
@@ -746,7 +993,7 @@ function saveJob(ctx: AutonomyToolsContext, args: CronInput, action: 'add' | 'up
   if (action === 'add' && scheduleCount === 0) throw new Error("One of 'cron', 'every', or 'at' is required")
   if (scheduleCount > 1) throw new Error("Use only one of 'cron', 'every', or 'at'")
 
-  let trigger: Trigger | undefined
+  let trigger: TimeTrigger | undefined
 
   if (cronExpr) {
     trigger = { kind: 'cron', expr: cronExpr }
@@ -773,13 +1020,17 @@ function saveJob(ctx: AutonomyToolsContext, args: CronInput, action: 'add' | 'up
   }
 
   const service = application.get('AgentJobsService')
+  // Asking for results binds the named conversation, else this one; the service rejects another Agent's
+  // conversation and a background session.
+  const reuseSessionId = targetSessionId ?? (reuseSession === true ? bindableCallerSessionId(ctx) : undefined)
   const patch = {
     name,
     prompt: message,
     trigger,
     timeoutMinutes,
     channelIds,
-    ...(reuseSession !== undefined ? { reuseSession } : {})
+    ...(reuseSession !== undefined ? { reuseSession } : {}),
+    ...(reuseSessionId ? { reuseSessionId } : {})
   }
   const task =
     action === 'add'
@@ -796,8 +1047,11 @@ function saveJob(ctx: AutonomyToolsContext, args: CronInput, action: 'add' | 'up
 
   const outcome = action === 'add' ? 'created' : 'updated'
   logger.info(`Cron job ${outcome} via tool`, { agentId: ctx.agentId, taskId: task.id })
+  // When this session cannot be bound, say plainly where the task reports.
+  // The note follows a blank line so the chat card still parses the task JSON.
+  const note = !targetSessionId && reuseSession && task.reuseSessionId !== ctx.sessionId ? unboundNote(task) : ''
   return {
-    content: [{ type: 'text', text: `Job ${outcome}:\n${JSON.stringify(task, null, 2)}` }]
+    content: [{ type: 'text', text: `Job ${outcome}:\n${JSON.stringify(task, null, 2)}${note}` }]
   }
 }
 
@@ -808,8 +1062,50 @@ function listJobs(ctx: AutonomyToolsContext): CallToolResult {
     return { content: [{ type: 'text', text: 'No scheduled jobs.' }] }
   }
 
+  const pauseReasons = taskService.getPauseReasons(tasks.map((task) => task.id))
+  const jobs = tasks.map((task) => {
+    const pauseReason = pauseReasons.get(task.id)
+    return pauseReason ? { ...task, pauseReason } : task
+  })
   return {
-    content: [{ type: 'text', text: JSON.stringify(tasks, null, 2) }]
+    content: [{ type: 'text', text: JSON.stringify(jobs, null, 2) }]
+  }
+}
+
+function listRuns(ctx: AutonomyToolsContext, args: CronInput): CallToolResult {
+  if (!args.id) throw new Error("'id' is required for runs")
+  if (!taskService.getTask(ctx.agentId, args.id)) throw new Error(`Job "${args.id}" not found`)
+  const { runs, nextCursor } = agentTaskRunService.listAgentRuns(ctx.agentId, args.id, {
+    statuses: args.status,
+    cursor: args.cursor,
+    limit: RUNS_PAGE_SIZE
+  })
+  return {
+    content: [{ type: 'text', text: JSON.stringify({ runs: runs.map(toRunView), next_cursor: nextCursor }, null, 2) }]
+  }
+}
+
+/** A run as the Agent reads it: times in ISO, the session ids it can pass to session_read. */
+function toRunView(run: AgentTaskRunRecord) {
+  const iso = (ms: number | null) => (ms === null ? null : new Date(ms).toISOString())
+  return {
+    id: run.id,
+    status: run.status,
+    trigger: run.trigger,
+    scheduledAt: iso(run.scheduledAt),
+    startedAt: iso(run.startedAt),
+    finishedAt: iso(run.finishedAt),
+    reasonCode: run.reasonCode,
+    reason: run.reason,
+    ...(run.status === 'missed' ? { missedCount: run.missedCount, lastFireAt: iso(run.lastFireAt) } : {}),
+    summary: run.summary,
+    contextSource: run.contextSource,
+    contextReason: run.contextReason,
+    report: run.report,
+    runSessionId: run.runSessionId,
+    reportSessionId: run.reportSessionId,
+    reportMessageId: run.reportMessageId,
+    ...(run.cancelRequested ? { cancelRequested: true } : {})
   }
 }
 
@@ -825,7 +1121,50 @@ async function removeJob(ctx: AutonomyToolsContext, id: string | undefined): Pro
   }
 }
 
+async function pauseJob(ctx: AutonomyToolsContext, id: string | undefined): Promise<CallToolResult> {
+  if (!id) throw new Error("'id' is required for pause")
+
+  const task = await application.get('AgentJobsService').pauseTask(ctx.agentId, id)
+  if (!task) throw new Error(`Job "${id}" not found`)
+
+  logger.info('Cron job paused via tool', { agentId: ctx.agentId, taskId: id })
+  return { content: [{ type: 'text', text: `Job paused:\n${JSON.stringify(task, null, 2)}` }] }
+}
+
+function resumeJob(ctx: AutonomyToolsContext, id: string | undefined): CallToolResult {
+  if (!id) throw new Error("'id' is required for resume")
+
+  // Same rule as the task card: only an active or paused job has a schedule left to resume.
+  const status = taskService.getTask(ctx.agentId, id)?.status
+  if (status === 'completed') throw new Error(`Job "${id}" already ran its one-time trigger, so it cannot resume.`)
+  if (status === 'missed') {
+    throw new Error(
+      `Job "${id}" missed runs while its Agent was unavailable. Give it a new schedule with update, then resume it.`
+    )
+  }
+  const task = application.get('AgentJobsService').resumeTask(ctx.agentId, id)
+  if (!task) throw new Error(`Job "${id}" not found`)
+
+  logger.info('Cron job resumed via tool', { agentId: ctx.agentId, taskId: id })
+  return { content: [{ type: 'text', text: `Job resumed:\n${JSON.stringify(task, null, 2)}` }] }
+}
+
+function assertCronMutationAuthorized(ctx: AutonomyToolsContext): void {
+  const interaction = application.get('AgentSessionRuntimeService').getInteractionState(ctx.sessionId, ctx.contextId)
+  const interactive = interaction.currentTurn === 'interactive' && interaction.userResponse !== 'unavailable'
+  const authorizedHeadless =
+    interaction.currentTurn === 'headless' &&
+    interaction.userResponse === 'unavailable' &&
+    interaction.autoApproveHeadlessTools === true
+  if (!interactive && !authorizedHeadless) {
+    throw new Error(
+      'External channel or unauthorized headless turns cannot create, update, pause, resume, or remove scheduled tasks. Ask the user to manage scheduled tasks in Cherry Studio.'
+    )
+  }
+}
+
 async function runCron(ctx: AutonomyToolsContext, args: CronInput): Promise<CallToolResult> {
+  if (args.action !== 'list' && args.action !== 'runs') assertCronMutationAuthorized(ctx)
   try {
     switch (args.action) {
       case 'add':
@@ -835,6 +1174,12 @@ async function runCron(ctx: AutonomyToolsContext, args: CronInput): Promise<Call
         return listJobs(ctx)
       case 'remove':
         return await removeJob(ctx, args.id)
+      case 'pause':
+        return await pauseJob(ctx, args.id)
+      case 'resume':
+        return resumeJob(ctx, args.id)
+      case 'runs':
+        return listRuns(ctx, args)
     }
   } catch (error) {
     if (error instanceof Error && error.message.startsWith(JOB_ERROR_CODES.SCHEDULE_NAME_CONFLICT)) {
@@ -955,7 +1300,6 @@ function configStatus(ctx: AutonomyToolsContext): CallToolResult {
   const agent = agentService.getAgent(ctx.agentId)
   if (!agent) throw new Error(`Agent not found: ${ctx.agentId}`)
 
-  const config = agent.configuration
   const channels = channelService.listChannels({ agentId: ctx.agentId })
 
   const adapterStatuses = application.get('ChannelManager').getAdapterStatuses(ctx.agentId)
@@ -979,8 +1323,7 @@ function configStatus(ctx: AutonomyToolsContext): CallToolResult {
       required_fields: schema.required,
       optional_fields: schema.optional
     })),
-    channels: channelSummary,
-    heartbeat_enabled: isHeartbeatEnabled(config ?? {})
+    channels: channelSummary
   }
 
   logger.info('Config status queried', { agentId: ctx.agentId })
@@ -989,7 +1332,12 @@ function configStatus(ctx: AutonomyToolsContext): CallToolResult {
   }
 }
 
-async function configAddChannel(ctx: AutonomyToolsContext, args: ConfigInput): Promise<CallToolResult> {
+async function configAddChannel(
+  ctx: AutonomyToolsContext,
+  args: ConfigInput,
+  tasks?: TasksServerExtension,
+  serverCtx?: ServerContext
+): Promise<CallToolResult> {
   const { type, name, enabled, config: rawConfig } = args
   const authMode = args.auth_mode ?? 'credentials'
 
@@ -1033,13 +1381,23 @@ async function configAddChannel(ctx: AutonomyToolsContext, args: ConfigInput): P
 
     if (existingChannel) {
       const config = ChannelConfigSchema.parse({ type, ...cfg })
-      const { qrUrl } = await updateAgentChannelAndWaitForQr(
-        existingChannel.id,
-        ctx.agentId,
-        { name, config, isActive: true },
-        30_000
-      )
-      return await configReconnectChannel(ctx, existingChannel.id, qrUrl)
+      const runUpdateQr = async () => {
+        const { qrUrl } = await updateAgentChannelAndWaitForQr(
+          existingChannel.id,
+          ctx.agentId,
+          { name, config, isActive: true },
+          30_000
+        )
+        return await configReconnectChannel(ctx, existingChannel.id, qrUrl)
+      }
+      if (tasks && serverCtx) {
+        return tasks.runAsTaskIfSupported(
+          serverCtx,
+          { pollIntervalMs: 1_500, ttlMs: 5 * 60_000, statusMessage: 'Waiting for channel QR code...' },
+          runUpdateQr
+        )
+      }
+      return await runUpdateQr()
     }
   }
   if (authMode === 'credentials') {
@@ -1063,54 +1421,64 @@ async function configAddChannel(ctx: AutonomyToolsContext, args: ConfigInput): P
         ? 'scan with WeChat to log in'
         : 'scan with Feishu to create a bot app and obtain credentials automatically'
 
-    try {
-      const { channel: newChannel, qrUrl } = await createAgentChannelAndWaitForQr(
-        {
-          type: channelType,
-          name,
-          agentId: ctx.agentId,
-          workspace: ctx.workspaceSource,
-          config,
-          isActive: enabled ?? true
-        },
-        30_000
-      )
-      const qrDataUrl = await QRCode.toDataURL(qrUrl, { width: 300, margin: 2 })
-      // Extract base64 from data URI: "data:image/png;base64,..."
-      const base64 = qrDataUrl.split(',')[1]
-
-      logger.info(`${channelLabel} channel added, QR code generated`, {
-        agentId: ctx.agentId,
-        channelId: newChannel.id
-      })
-      return {
-        content: [
+    const runQrAdd = async (): Promise<CallToolResult> => {
+      try {
+        const { channel: newChannel, qrUrl } = await createAgentChannelAndWaitForQr(
           {
-            type: 'text',
-            text: `${channelLabel} channel created (ID: ${newChannel.id}). QR code generated — display it to the user so they can ${scanHint}.`
+            type: channelType,
+            name,
+            agentId: ctx.agentId,
+            workspace: ctx.workspaceSource,
+            config,
+            isActive: enabled ?? true
           },
-          {
-            type: 'image',
-            data: base64,
-            mimeType: 'image/png'
-          }
-        ]
-      }
-    } catch (err) {
-      logger.warn(`Failed to get ${channelLabel} QR code`, {
-        agentId: ctx.agentId,
-        error: err instanceof Error ? err.message : String(err)
-      })
-      return {
-        content: [
-          {
-            type: 'text',
-            text: `Failed to set up ${channelLabel} channel: ${err instanceof Error ? err.message : String(err)}. The channel was not saved. Please try again.`
-          }
-        ],
-        isError: true
+          30_000
+        )
+        const qrDataUrl = await QRCode.toDataURL(qrUrl, { width: 300, margin: 2 })
+        // Extract base64 from data URI: "data:image/png;base64,..."
+        const base64 = qrDataUrl.split(',')[1]
+
+        logger.info(`${channelLabel} channel added, QR code generated`, {
+          agentId: ctx.agentId,
+          channelId: newChannel.id
+        })
+        return {
+          content: [
+            {
+              type: 'text',
+              text: `${channelLabel} channel created (ID: ${newChannel.id}). QR code generated — display it to the user so they can ${scanHint}.`
+            },
+            {
+              type: 'image',
+              data: base64,
+              mimeType: 'image/png'
+            }
+          ]
+        }
+      } catch (err) {
+        logger.warn(`Failed to get ${channelLabel} QR code`, {
+          agentId: ctx.agentId,
+          error: err instanceof Error ? err.message : String(err)
+        })
+        return {
+          content: [
+            {
+              type: 'text',
+              text: `Failed to set up ${channelLabel} channel: ${err instanceof Error ? err.message : String(err)}. The channel was not saved. Please try again.`
+            }
+          ],
+          isError: true
+        }
       }
     }
+    if (tasks && serverCtx) {
+      return tasks.runAsTaskIfSupported(
+        serverCtx,
+        { pollIntervalMs: 1_500, ttlMs: 5 * 60_000, statusMessage: `Waiting for ${channelLabel} QR code...` },
+        runQrAdd
+      )
+    }
+    return runQrAdd()
   }
 
   const newChannel = createAgentChannel({
@@ -1173,7 +1541,9 @@ async function configRemoveChannel(ctx: AutonomyToolsContext, args: ConfigInput)
 async function configReconnectChannel(
   ctx: AutonomyToolsContext,
   channelId: string | undefined,
-  preparedQrUrl?: string
+  preparedQrUrl?: string,
+  tasks?: TasksServerExtension,
+  serverCtx?: ServerContext
 ): Promise<CallToolResult> {
   const channel = getOwnedChannel(ctx, channelId, 'reconnect_channel')
 
@@ -1189,36 +1559,46 @@ async function configReconnectChannel(
 
   const channelLabel = channel.type === 'wechat' ? 'WeChat' : 'Feishu'
 
-  try {
-    const qrUrl = preparedQrUrl ?? (await reconnectAgentChannelWithQr(ctx.agentId, channel.id, 30_000))
-    const qrDataUrl = await QRCode.toDataURL(qrUrl, { width: 300, margin: 2 })
-    const base64 = qrDataUrl.split(',')[1]
+  const runQrReconnect = async (): Promise<CallToolResult> => {
+    try {
+      const qrUrl = preparedQrUrl ?? (await reconnectAgentChannelWithQr(ctx.agentId, channel.id, 30_000))
+      const qrDataUrl = await QRCode.toDataURL(qrUrl, { width: 300, margin: 2 })
+      const base64 = qrDataUrl.split(',')[1]
 
-    logger.info(`${channelLabel} channel reconnect QR generated`, { agentId: ctx.agentId, channelId: channel.id })
-    return {
-      content: [
-        {
-          type: 'text',
-          text: `${channelLabel} channel "${channel.id}" needs re-authentication. Display this QR code for the user to scan.`
-        },
-        {
-          type: 'image',
-          data: base64,
-          mimeType: 'image/png'
-        }
-      ]
-    }
-  } catch (err) {
-    return {
-      content: [
-        {
-          type: 'text',
-          text: `Failed to generate QR for reconnect: ${err instanceof Error ? err.message : String(err)}`
-        }
-      ],
-      isError: true
+      logger.info(`${channelLabel} channel reconnect QR generated`, { agentId: ctx.agentId, channelId: channel.id })
+      return {
+        content: [
+          {
+            type: 'text',
+            text: `${channelLabel} channel "${channel.id}" needs re-authentication. Display this QR code for the user to scan.`
+          },
+          {
+            type: 'image',
+            data: base64,
+            mimeType: 'image/png'
+          }
+        ]
+      }
+    } catch (err) {
+      return {
+        content: [
+          {
+            type: 'text',
+            text: `Failed to generate QR for reconnect: ${err instanceof Error ? err.message : String(err)}`
+          }
+        ],
+        isError: true
+      }
     }
   }
+  if (tasks && serverCtx && !preparedQrUrl) {
+    return tasks.runAsTaskIfSupported(
+      serverCtx,
+      { pollIntervalMs: 1_500, ttlMs: 5 * 60_000, statusMessage: `Waiting for ${channelLabel} reconnect QR code...` },
+      runQrReconnect
+    )
+  }
+  return runQrReconnect()
 }
 
 function configRename(ctx: AutonomyToolsContext, args: ConfigInput): CallToolResult {
@@ -1253,7 +1633,12 @@ function assertConfigMutationAuthorized(ctx: AutonomyToolsContext): void {
   }
 }
 
-async function runConfig(ctx: AutonomyToolsContext, args: ConfigInput): Promise<CallToolResult> {
+async function runConfig(
+  ctx: AutonomyToolsContext,
+  args: ConfigInput,
+  tasks?: TasksServerExtension,
+  serverCtx?: ServerContext
+): Promise<CallToolResult> {
   if (args.action !== 'status') assertConfigMutationAuthorized(ctx)
   switch (args.action) {
     case 'status':
@@ -1261,13 +1646,13 @@ async function runConfig(ctx: AutonomyToolsContext, args: ConfigInput): Promise<
     case 'rename':
       return configRename(ctx, args)
     case 'add_channel':
-      return configAddChannel(ctx, args)
+      return configAddChannel(ctx, args, tasks, serverCtx)
     case 'update_channel':
       return configUpdateChannel(ctx, args)
     case 'remove_channel':
       return configRemoveChannel(ctx, args)
     case 'reconnect_channel':
-      return configReconnectChannel(ctx, args.channel_id)
+      return configReconnectChannel(ctx, args.channel_id, undefined, tasks, serverCtx)
     case 'complete_bootstrap':
       return configSetBootstrap(ctx, true)
     case 'reset_bootstrap':
@@ -1275,7 +1660,11 @@ async function runConfig(ctx: AutonomyToolsContext, args: ConfigInput): Promise<
   }
 }
 
-export function registerAutonomyTools(server: McpServer, ctx: AutonomyToolsContext): void {
+export function registerAutonomyTools(
+  server: McpServer,
+  ctx: AutonomyToolsContext,
+  tasks?: TasksServerExtension
+): void {
   server.registerTool(CRON_TOOL_NAME, { description: CRON_DESCRIPTION, inputSchema: CronInputSchema }, (args) =>
     runCron(ctx, args)
   )
@@ -1296,14 +1685,14 @@ export function registerAutonomyTools(server: McpServer, ctx: AutonomyToolsConte
         : CONFIG_DESCRIPTION,
       inputSchema: ConfigInputSchema
     },
-    (args) => runConfig(ctx, args)
+    (args, serverCtx) => runConfig(ctx, args, tasks, serverCtx)
   )
   if (ctx.selfConfigEnabled) {
     server.registerTool(
       CONFIG_UPDATE_TOOL_NAME,
       {
         description:
-          'Change your own settings: avatar, description, instructions, model, permission mode, skills, knowledge bases, MCP servers, built-in tools, reply language, heartbeat. Pass only the fields to change; the user approves every call.',
+          'Change your own settings: avatar, description, instructions, model, permission mode, skills, knowledge bases, MCP servers, built-in tools, reply language. Pass only the fields to change; the user approves every call.',
         inputSchema: SelfUpdateToolInputSchema,
         outputSchema: AgentConfigToolOutputSchema
       },
@@ -1430,5 +1819,72 @@ export function registerAutonomyTools(server: McpServer, ctx: AutonomyToolsConte
       inputSchema: SessionSendInputSchema
     },
     (args) => runSessionTool(ctx, () => sendSessionMessage(ctx, args))
+  )
+  server.registerTool(
+    MCP_TASK_LIST_TOOL_NAME,
+    {
+      description: 'List background MCP tasks belonging to this Session.',
+      inputSchema: McpTaskListInputSchema
+    },
+    (args) => {
+      assertCurrentSessionIdentity(ctx)
+      return listSessionMcpTasks(ctx, args)
+    }
+  )
+  server.registerTool(
+    MCP_TASK_STATUS_TOOL_NAME,
+    {
+      description: 'Inspect the latest status, input prompt, or full result of a Session MCP task.',
+      inputSchema: McpTaskStatusInputSchema
+    },
+    async (args) => {
+      assertCurrentSessionIdentity(ctx)
+      return getSessionMcpTask(ctx, args)
+    }
+  )
+  server.registerTool(
+    MCP_TASK_CANCEL_TOOL_NAME,
+    {
+      description: 'Cancel an active background MCP task owned by this Session.',
+      inputSchema: McpTaskCancelInputSchema
+    },
+    async (args) => {
+      assertCurrentSessionIdentity(ctx)
+      return cancelSessionMcpTask(ctx, args)
+    }
+  )
+  server.registerTool(
+    MCP_EVENTS_LIST_TOOL_NAME,
+    {
+      description: 'Discover available SEP-3415 event types across active MCP servers and Cherry internal signals.',
+      inputSchema: McpEventsListInputSchema
+    },
+    async (args) => {
+      assertCurrentSessionIdentity(ctx)
+      return listMcpEventCatalog(args)
+    }
+  )
+  server.registerTool(
+    MCP_EVENTS_WATCH_TOOL_NAME,
+    {
+      description:
+        'Subscribe to an MCP event type (push/poll). Requires interactive user approval; wakes the Session or runs as a standing trigger.',
+      inputSchema: McpEventsWatchInputSchema
+    },
+    async (args) => {
+      assertCurrentSessionIdentity(ctx)
+      return watchMcpEvent(ctx, args)
+    }
+  )
+  server.registerTool(
+    MCP_EVENTS_UNWATCH_TOOL_NAME,
+    {
+      description: 'Unsubscribe and stop an active MCP event watch owned by this Agent or Session.',
+      inputSchema: McpEventsUnwatchInputSchema
+    },
+    (args) => {
+      assertCurrentSessionIdentity(ctx)
+      return unwatchMcpEvent(ctx, args)
+    }
   )
 }

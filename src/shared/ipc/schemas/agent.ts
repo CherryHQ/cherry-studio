@@ -1,5 +1,6 @@
 import * as z from 'zod'
 
+import type * as AgentProtocol from '@cherrystudio/protocol/domain/agent-session'
 import { AGENT_MEMORY_MAX_WRITE_CHARS } from '@shared/ai/agentMemory'
 import { AgentTypeSchema } from '@shared/data/api/schemas/agents'
 import { AgentSessionEntitySchema, SessionNameEntitySchema } from '@shared/data/api/schemas/agentSessions'
@@ -7,7 +8,7 @@ import { AgentWorkspaceEnvironmentEntitySchema } from '@shared/data/api/schemas/
 import { UniqueModelIdSchema } from '@shared/data/types/model'
 
 import { defineRoute } from '../define'
-import { ImageBytesSchema } from './entityImage'
+import { CherryIpColorIdSchema, CherryIpOutfitIdSchema, ImageBytesSchema } from './entityImage'
 
 /**
  * Agent Filesystem IPC — read-only access to the identity/memory files that live
@@ -85,19 +86,21 @@ const IdSchema = z.string().min(1).max(200)
 const WorkspaceEnvironmentReleaseRiskSchema = z.object({
   messageKey: z.string(),
   params: z.record(z.string(), z.union([z.string(), z.number()])).optional()
-})
+}) satisfies z.ZodType<AgentProtocol.WorkspaceEnvironmentReleaseRisk>
 
 const WorkspaceEnvironmentReleaseOptionSchema = z.object({
   id: z.string(),
   labelKey: z.string(),
   defaultChecked: z.boolean()
-})
+}) satisfies z.ZodType<AgentProtocol.WorkspaceEnvironmentReleaseOption>
 
 export const WorkspaceEnvironmentProgressSchema = z.object({
   stageKey: z.string(),
+  logLine: z.string().max(512).optional(),
+  warningKey: z.string().optional(),
   completed: z.number().optional(),
   total: z.number().optional()
-})
+}) satisfies z.ZodType<AgentProtocol.WorkspaceEnvironmentProgress>
 export type WorkspaceEnvironmentProgress = z.infer<typeof WorkspaceEnvironmentProgressSchema>
 
 export const agentRequestSchemas = {
@@ -107,6 +110,11 @@ export const agentRequestSchemas = {
       avatar: z.discriminatedUnion('kind', [
         z.strictObject({ kind: z.literal('image'), data: ImageBytesSchema }),
         z.strictObject({ kind: z.literal('emoji'), emoji: z.emoji() }),
+        z.strictObject({
+          kind: z.literal('preset'),
+          preset: CherryIpOutfitIdSchema,
+          color: CherryIpColorIdSchema.optional()
+        }),
         z.strictObject({ kind: z.literal('default') })
       ])
     }),
@@ -206,6 +214,7 @@ export const agentRequestSchemas = {
 }
 
 export type AgentEventSchemas = {
+  'agent.workspace.cleanup_changed': void
   'agent.workspace.environment.progress': { operationId: string; progress: WorkspaceEnvironmentProgress }
   'agent.workspace.environment.changed': { workspaceId: string }
 }
