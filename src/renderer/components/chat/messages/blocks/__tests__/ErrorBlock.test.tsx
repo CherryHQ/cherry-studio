@@ -867,6 +867,9 @@ required service tier.`
     )
 
     expect(container).toHaveTextContent(enUS['error.claude_code_session_bus_missing'])
+    // The provider-backed heading already shows the localized headline, so the
+    // body must render only the recovery detail — never the headline twice.
+    expect(screen.getAllByText(enUS['error.claude_code_session_bus_missing'])).toHaveLength(1)
     expect(container).toHaveTextContent(enUS['error.claude_code_session_bus_missing_detail'])
     expect(diagnoseMessageError).not.toHaveBeenCalled()
   })
