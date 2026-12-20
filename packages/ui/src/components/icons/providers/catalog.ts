@@ -41,6 +41,7 @@ import { CerebrasIcon } from './cerebras'
 import { CherryIcon } from './cherry/cherry'
 import { CherryinIcon } from './cherryin'
 import { ClaudeCodeIcon } from './claude-code'
+import { ClodIcon } from './clod/clod'
 import { CloudflareIcon } from './cloudflare'
 import { CohereIcon } from './cohere'
 import { ComfyuiIcon } from './comfyui/comfyui'
@@ -222,6 +223,7 @@ export const PROVIDER_ICON_CATALOG = {
   cherry: CherryIcon,
   cherryin: CherryinIcon,
   'claude-code': ClaudeCodeIcon,
+  clod: ClodIcon,
   cloudflare: CloudflareIcon,
   cohere: CohereIcon,
   comfyui: ComfyuiIcon,

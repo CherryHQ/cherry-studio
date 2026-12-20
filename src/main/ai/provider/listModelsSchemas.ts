@@ -401,3 +401,15 @@ export const OmlxModelStatusSchema = z.looseObject({
 export const OmlxModelStatusResponseSchema = z.object({
   models: z.array(OmlxModelStatusSchema)
 })
+
+// === CLōD (OpenAI-compatible catalog tagged with a modality per model) ===
+
+const ClodModelSchema = OpenAIModelSchema.extend({
+  context_length: z.number().nullable().optional(),
+  modality: z.string().nullable().optional()
+})
+
+export const ClodModelsResponseSchema = z.object({
+  data: z.array(ClodModelSchema),
+  object: z.string().optional()
+})

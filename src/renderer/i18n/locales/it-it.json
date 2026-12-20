@@ -4398,6 +4398,7 @@
   "provider.cherryai": "CherryAI",
   "provider.cherryin": "CherryIN",
   "provider.claude-code": "Claude Code",
+  "provider.clod": "CLōD",
   "provider.comfyui": "ComfyUI",
   "provider.commandcode": "Command Code",
   "provider.copilot": "GitHub Copilot",
