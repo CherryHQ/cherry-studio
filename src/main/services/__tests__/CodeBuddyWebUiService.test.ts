@@ -157,6 +157,13 @@ it.each([
   await expectExternalWebUi(url)
 })
 
+// HTML parses a leading XML declaration as a bogus comment, so it never declares the encoding.
+it('reuses a Web UI whose HTML starts with a legacy XML encoding declaration', async () => {
+  const html = '<?xml version="1.0" encoding="windows-1252"?><!--' + ' '.repeat(1100) + '--><meta charset="utf-8">'
+  const url = await externalServer(Buffer.from(html + legacyTitle, 'utf8'), 'text/html')
+  await expectExternalWebUi(url)
+})
+
 it.each([
   ['text/html; charset=utf-8', '<meta charset="windows-1252">' + legacyTitle],
   ['text/plain; charset=windows-1252', legacyTitle],
