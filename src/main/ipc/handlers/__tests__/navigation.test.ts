@@ -11,6 +11,7 @@ const {
   acknowledgeMainWindowNavigationMock: vi.fn(),
   conversationNavigationServiceMock: {
     focusOrOpen: vi.fn(),
+    focusExisting: vi.fn(),
     reportOwnership: vi.fn()
   },
   openRouteInMainWindowMock: vi.fn(),
@@ -130,6 +131,24 @@ describe('navigationHandlers', () => {
       'w1',
       draft,
       undefined
+    )
+  })
+
+  it('delegates focusing an existing conversation owner and returns whether one was found', async () => {
+    const target = { conversationType: 'agent' as const, conversationId: 'session-1' }
+    conversationNavigationServiceMock.focusExisting.mockResolvedValueOnce(true)
+
+    const focused = await navigationHandlers['navigation.focus_existing_conversation'](
+      { target, title: 'QA Morning Report', messageId: 'msg-1' },
+      ctx
+    )
+
+    expect(focused).toBe(true)
+    expect(conversationNavigationServiceMock.focusExisting).toHaveBeenCalledWith(
+      target,
+      'QA Morning Report',
+      'msg-1',
+      'w1'
     )
   })
 

@@ -98,6 +98,16 @@ export const navigationRequestSchemas = {
     }),
     output: z.void()
   }),
+  // Focuses an already-open conversation in another window without creating a new tab,
+  // so in-place callers do not duplicate a detached session window.
+  'navigation.focus_existing_conversation': defineRoute({
+    input: z.object({
+      target: conversationNavigationTargetSchema,
+      title: z.string(),
+      messageId: z.string().min(1).nullable().optional()
+    }),
+    output: z.boolean()
+  }),
   // Renderer replies use IpcContext.senderId as the trusted owner identity; no
   // window id is accepted from the payload. The same requestId is reported once
   // for the ownership snapshot and again after a selected renderer has committed

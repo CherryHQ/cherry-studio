@@ -1,6 +1,6 @@
 import { MockDataApiUtils } from '@test-mocks/renderer/DataApiService'
 import { MockUseDataApiUtils, mockUseQuery } from '@test-mocks/renderer/useDataApi'
-import { act, render, screen, within } from '@testing-library/react'
+import { act, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import i18next from 'i18next'
 import { Activity, type ComponentProps, type ReactNode } from 'react'
@@ -110,6 +110,12 @@ const queryData = new Map<string, unknown>()
 beforeEach(() => {
   vi.clearAllMocks()
   vi.spyOn(dataApiService, 'get').mockImplementation(async (path) => queryData.get(path) as never)
+  vi.mocked(window.api.ipcApi.request)
+    .mockReset()
+    .mockImplementation(async (route) => ({
+      ok: true,
+      data: route === 'navigation.focus_existing_conversation' ? false : undefined
+    }))
   state.tabs = [{ id: 'task-tab', type: 'route', url: '/app/scheduled-tasks', title: 'Tasks' }]
   queryData.set('/agent-task-runs', { items: [], total: 0, page: 1 })
   queryData.set('/agent-task-runs/attention', { unread: [], running: [] })
@@ -419,12 +425,54 @@ it.each(['msg', null])(
     const tab = await clickRecentRun(messageId)
     const target = `conv/${messageId ?? 'latest'}`
     expect(await screen.findByLabelText('Embedded conversation')).toHaveTextContent(target)
+    expect(window.api.ipcApi.request).toHaveBeenCalledWith('navigation.focus_existing_conversation', {
+      target: { conversationType: 'agent', conversationId: 'conv' },
+      title: 'Inbox check',
+      ...(messageId ? { messageId } : {})
+    })
     expectNoNewTab()
     tab.switchAwayAndBack()
     expect(screen.getByLabelText('Embedded conversation')).toHaveTextContent(target)
     expect(screen.getByRole('button', { name: i18next.t('common.back') })).toBeVisible()
   }
 )
+
+it('reuses a detached session window from a regular task tab without opening an inline copy', async () => {
+  vi.mocked(window.api.ipcApi.request).mockImplementation(async (route) => ({
+    ok: true,
+    data: route === 'navigation.focus_existing_conversation'
+  }))
+  await clickRecentRun('msg')
+  await waitFor(() =>
+    expect(window.api.ipcApi.request).toHaveBeenCalledWith('navigation.focus_existing_conversation', {
+      target: { conversationType: 'agent', conversationId: 'conv' },
+      title: 'Inbox check',
+      messageId: 'msg'
+    })
+  )
+  expect(screen.queryByLabelText('Embedded conversation')).not.toBeInTheDocument()
+  expect(
+    screen.getByRole('button', { name: new RegExp(`${i18next.t('scheduledTasks.run.viewConversation')}$`) })
+  ).toBeVisible()
+  expectNoNewTab()
+})
+
+it('preserves a regular task tab when checking for an existing detached window fails', async () => {
+  vi.mocked(window.api.ipcApi.request).mockRejectedValueOnce(new Error('IPC unavailable'))
+  await clickRecentRun('msg')
+  await waitFor(() =>
+    expect(window.api.ipcApi.request).toHaveBeenCalledWith('navigation.focus_existing_conversation', {
+      target: { conversationType: 'agent', conversationId: 'conv' },
+      title: 'Inbox check',
+      messageId: 'msg'
+    })
+  )
+  expect(screen.queryByLabelText('Embedded conversation')).not.toBeInTheDocument()
+  expect(
+    screen.getByRole('button', { name: new RegExp(`${i18next.t('scheduledTasks.run.viewConversation')}$`) })
+  ).toBeVisible()
+  expectNoNewTab()
+})
 
 it('keeps pinned tasks in place even if the conversation is open elsewhere', async () => {
   state.tabs[0].isPinned = true

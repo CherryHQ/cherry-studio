@@ -433,4 +433,85 @@ describe('ConversationNavigationService', () => {
       vi.useRealTimers()
     }
   })
+
+  describe('focusExisting', () => {
+    it('focuses an already-detached subwindow owner without touching the calling main window', async () => {
+      const focused = service.focusExisting(target, 'QA Morning Report', 'msg-1', 'main-1')
+      const requestId = ownershipRequestId('sub-1')
+      expect(mocks.send).not.toHaveBeenCalledWith(
+        'main-1',
+        'navigation.conversation_ownership_requested',
+        expect.anything()
+      )
+      service.reportOwnership(requestId, 'sub-1', true)
+
+      await vi.waitFor(() =>
+        expect(mocks.send).toHaveBeenCalledWith('sub-1', 'navigation.conversation_focus_or_open_requested', {
+          requestId,
+          target,
+          title: 'QA Morning Report',
+          messageId: 'msg-1'
+        })
+      )
+      service.reportOwnership(requestId, 'sub-1', true)
+
+      await expect(focused).resolves.toBe(true)
+      expect(subWindow.focus).toHaveBeenCalledOnce()
+      expect(mocks.showMainWindow).not.toHaveBeenCalled()
+      expect(mocks.send).not.toHaveBeenCalledWith(
+        'main-1',
+        'navigation.conversation_focus_or_open_requested',
+        expect.anything()
+      )
+    })
+
+    it('returns false immediately when only the calling window is open', async () => {
+      mocks.getWindowInfosByType.mockImplementation((type: WindowType) =>
+        type === WindowType.Main ? [windowInfo('main-1', WindowType.Main, { isFocused: true })] : []
+      )
+
+      await expect(service.focusExisting(target, 'QA Morning Report', 'msg-1', 'main-1')).resolves.toBe(false)
+      expect(mocks.send).not.toHaveBeenCalled()
+      expect(mocks.showMainWindow).not.toHaveBeenCalled()
+    })
+
+    it('returns false without opening or focusing any window when no other window owns the conversation', async () => {
+      const focused = service.focusExisting(target, 'QA Morning Report', 'msg-1', 'main-1')
+      const requestId = ownershipRequestId('sub-1')
+      service.reportOwnership(requestId, 'sub-1', false)
+
+      await expect(focused).resolves.toBe(false)
+      expect(
+        mocks.send.mock.calls.filter(([, event]) => event === 'navigation.conversation_focus_or_open_requested')
+      ).toHaveLength(0)
+      expect(subWindow.focus).not.toHaveBeenCalled()
+      expect(mocks.showMainWindow).not.toHaveBeenCalled()
+      expect(mocks.openRouteInMainWindow).not.toHaveBeenCalled()
+    })
+
+    it('retries an incomplete ownership snapshot before deciding no detached window owns the target', async () => {
+      vi.useFakeTimers()
+      try {
+        const focused = service.focusExisting(target, 'QA Morning Report', undefined, 'main-1')
+        const firstRequestId = ownershipRequestId('sub-1')
+
+        await vi.advanceTimersByTimeAsync(250)
+
+        const secondRequestId = ownershipRequestId('sub-1')
+        expect(secondRequestId).not.toBe(firstRequestId)
+        service.reportOwnership(secondRequestId, 'sub-1', true)
+        await vi.advanceTimersByTimeAsync(0)
+        service.reportOwnership(secondRequestId, 'sub-1', true)
+
+        await expect(focused).resolves.toBe(true)
+        expect(mocks.send).toHaveBeenCalledWith('sub-1', 'navigation.conversation_focus_or_open_requested', {
+          requestId: secondRequestId,
+          target,
+          title: 'QA Morning Report'
+        })
+      } finally {
+        vi.useRealTimers()
+      }
+    })
+  })
 })
