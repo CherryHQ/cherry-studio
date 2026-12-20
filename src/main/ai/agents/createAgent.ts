@@ -44,9 +44,14 @@ export async function createAgent(request: CreateAgentCommand, options: CreateAg
     if (!existing) return agentService.createAgentWithId(agentId, { ...data, localRuntime: prepared })
     const { encryptedEnv, account, ...localRuntime } = prepared ?? {}
     // Local re-creation is an update, not creation: never forward any
-    // inherited-profile source (creation-only, `z.never()` in the update DTO).
+    // inherited-profile source or channel-linked marker (both are
+    // `z.never()` in the update DTO).
     const configuration = request.configuration
-      ? { ...request.configuration, shared_user_profile_source_agent_id: undefined }
+      ? {
+          ...request.configuration,
+          shared_user_profile_source_agent_id: undefined,
+          ever_channel_linked: undefined
+        }
       : undefined
     return agentService.updateAgent(
       agentId,

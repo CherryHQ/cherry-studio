@@ -99,6 +99,16 @@ describe('AgentEntitySchema', () => {
     ).toBe(true)
   })
 
+  it('rejects the ever-channel-linked marker in an update patch (activation-only provenance)', () => {
+    // The full configuration schema carries the marker for read-back, but
+    // the update DTO must never accept setting or clearing it (#25615):
+    // a PATCH clearing it would launder a possibly externally-written
+    // USER.md back into a trusted inheritance source.
+    expect(AgentConfigurationSchema.parse({ ever_channel_linked: true }).ever_channel_linked).toBe(true)
+    expect(UpdateAgentSchema.safeParse({ configuration: { ever_channel_linked: false } }).success).toBe(false)
+    expect(UpdateAgentSchema.safeParse({ configuration: { ever_channel_linked: undefined } }).success).toBe(true)
+  })
+
   it('preserves only supplied local runtime fields in a patch, including explicit removals', () => {
     const patch = UpdateAgentSchema.parse({
       localRuntime: { args: ['--acp'], executableOverride: undefined }

@@ -170,6 +170,8 @@ function removeUntrustedSupportRole(id: string, configuration: unknown): Record<
  * `shared_user_profile_source_agent_id` is likewise creation-only provenance
  * (#25615): only the initial create patch may set it, so a configuration
  * PATCH can never point bootstrap write-back at an unrelated Agent.
+ * `ever_channel_linked` is activation-only provenance written directly by
+ * AgentChannelService; this applier always skips it.
  */
 function applyAgentConfigurationPatch(
   persisted: unknown,
@@ -187,6 +189,11 @@ function applyAgentConfigurationPatch(
   for (const [key, value] of Object.entries(patch ?? {})) {
     if (key === 'builtin_role' || key === 'localRuntime') continue
     if (key === 'shared_user_profile_source_agent_id' && !allowSharedUserProfileSource) continue
+    // `ever_channel_linked` (#25615) is written only by channel-session
+    // activation in AgentChannelService; a configuration patch must never
+    // set or clear it, or a profile possibly written during external
+    // channel onboarding could be laundered back into a trusted source.
+    if (key === 'ever_channel_linked') continue
     if (key === 'prompt_overrides' && value !== undefined) {
       const overrides = { ...(next.prompt_overrides as Record<string, string> | undefined) }
       for (const [block, text] of Object.entries(value as Record<string, string | null>)) {
@@ -1066,6 +1073,20 @@ export class AgentService {
               throw DataApiErrorFactory.invalidOperation(
                 'update agent',
                 'configuration.shared_user_profile_source_agent_id is written by agent creation only'
+              )
+            }
+            // Same for the durable channel-linked provenance marker
+            // (#25615): only channel-session activation may set it, and a
+            // PATCH must never clear it (the patch applier also skips the
+            // key, preserving the recorded value on round-trips).
+            const existingChannelLinked = (persistedConfiguration as { ever_channel_linked?: unknown })
+              .ever_channel_linked
+            const incomingChannelLinked = (configurationPatch as { ever_channel_linked?: unknown } | undefined)
+              ?.ever_channel_linked
+            if (incomingChannelLinked !== undefined && incomingChannelLinked !== existingChannelLinked) {
+              throw DataApiErrorFactory.invalidOperation(
+                'update agent',
+                'configuration.ever_channel_linked is written by channel session activation only'
               )
             }
 

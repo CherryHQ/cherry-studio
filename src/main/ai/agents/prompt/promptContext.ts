@@ -161,7 +161,17 @@ export class PromptBuilder {
      * for sender-identity isolation. The deferred profile content itself is
      * likewise desktop-only (see {@link resolveInheritedUserProfile}).
      */
-    sharedProfileWriteBackEnabled = true
+    sharedProfileWriteBackEnabled = true,
+    /**
+     * Database-backed revalidation of the recorded inheritance source
+     * (#25615): the source was eligible at creation, but by first-bootstrap
+     * time it may have been trashed/deleted or become channel-linked (so
+     * its `USER.md` may since have been written from external answers).
+     * The production caller (`buildAgentPrompt`) supplies this check;
+     * omitted means no source is presented or named (fail closed), so a
+     * filesystem-only caller can never surface a deferred profile.
+     */
+    isSharedProfileSourceEligible?: (sourceAgentId: string) => boolean
   ): Promise<AgentPromptParts> {
     const contextParts: string[] = []
 
@@ -178,7 +188,12 @@ export class PromptBuilder {
     // Bootstrap detection: inject bootstrap instructions if not completed
     const needsBootstrap = await this.shouldRunBootstrap(agentDataPath, config)
     const inheritedUserProfile = needsBootstrap
-      ? await this.resolveInheritedUserProfile(agentDataPath, config, sharedProfileWriteBackEnabled)
+      ? await this.resolveInheritedUserProfile(
+          agentDataPath,
+          config,
+          sharedProfileWriteBackEnabled,
+          isSharedProfileSourceEligible
+        )
       : undefined
     const bootstrap = needsBootstrap
       ? `${buildBootstrapInstructions(hasUserInstructions, agentName, configTool, inheritedUserProfile)}\n\nDuring bootstrap, write persona and user-profile files at these exact absolute paths:\n- ${path.join(agentDataPath, 'SOUL.md')}\n- ${path.join(agentDataPath, 'USER.md')}`
@@ -265,7 +280,15 @@ ${content}
    *   files or identity snapshot, so a later channel binding cannot surface
    *   it to external participants through either delivery path or file reads.
    * - The write-back source path is named only when the sibling file still
-   *   exists (and, for the deferred case, still qualifies as a source).
+   *   exists and the source still qualifies (see below).
+   *
+   * In both cases the recorded source must still be eligible at
+   * first-bootstrap time (`isSharedProfileSourceEligible`, supplied by the
+   * production caller with database state): a source trashed/deleted since
+   * creation, or one that became channel-linked in the meantime (its
+   * profile may since have been written from external answers), is neither
+   * presented nor named as a write-back target. Without an eligibility
+   * check no source is presented or named (fail closed).
    *
    * Channel-linked sessions (`sharedProfileWriteBackEnabled === false`) get
    * no inherited profile at all: confirming would instruct the model to
@@ -277,15 +300,17 @@ ${content}
   private async resolveInheritedUserProfile(
     agentDataPath: string,
     config: AgentConfiguration | undefined,
-    sharedProfileWriteBackEnabled = true
+    sharedProfileWriteBackEnabled = true,
+    isSharedProfileSourceEligible?: (sourceAgentId: string) => boolean
   ): Promise<InheritedUserProfile | undefined> {
     if (!sharedProfileWriteBackEnabled) return undefined
     const sourceAgentId = config?.shared_user_profile_source_agent_id
+    const sourceEligible = sourceAgentId !== undefined && isSharedProfileSourceEligible?.(sourceAgentId) === true
 
     const userPath = await resolveFile(agentDataPath, 'USER.md')
     const ownContent = userPath ? await this.readCachedFile(userPath, agentDataPath) : undefined
     if (ownContent && hasSubstantiveIdentityContent(ownContent, USER_CONTENT_THRESHOLD)) {
-      if (!sourceAgentId) return {}
+      if (!sourceAgentId || !sourceEligible) return {}
       try {
         const sourceDataPath = agentDataDirectoryPath(path.dirname(agentDataPath), sourceAgentId)
         const sourceUserPath = await resolveFile(sourceDataPath, 'USER.md')
@@ -296,7 +321,7 @@ ${content}
       }
     }
 
-    if (!sourceAgentId) return undefined
+    if (!sourceAgentId || !sourceEligible) return undefined
     const source = await readSharedUserProfileSource(path.dirname(agentDataPath), sourceAgentId).catch(() => undefined)
     return source ? { content: source.content, sourceUserPath: source.userPath } : undefined
   }

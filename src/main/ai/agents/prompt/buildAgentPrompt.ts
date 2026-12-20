@@ -1,3 +1,5 @@
+import { agentChannelService } from '@data/services/AgentChannelService'
+import { agentService } from '@data/services/AgentService'
 import { loggerService } from '@logger'
 import { resolveAgentCapabilities } from '@main/ai/agents/builtin/builtinAgentCapabilities'
 import { loadBuiltinAgentDefinition, provisionBuiltinAgent } from '@main/ai/agents/builtin/BuiltinAgentProvisioner'
@@ -76,6 +78,25 @@ export interface BuildAgentPromptOptions {
 
 const promptBuilder = new PromptBuilder()
 
+/**
+ * Revalidate a recorded deferred-inheritance source (#25615) against current
+ * database state before desktop bootstrap presents its profile or names it
+ * as a write-back target: the source was eligible at creation, but it may
+ * since have been trashed/deleted (`getAgent` excludes trashed Agents),
+ * gained a built-in role, or become channel-linked — in which case its
+ * `USER.md` may have been written from external participants' answers and
+ * must no longer be trusted. Fail closed on any lookup error.
+ */
+function isSharedUserProfileSourceEligible(sourceAgentId: string): boolean {
+  try {
+    const source = agentService.getAgent(sourceAgentId)
+    if (!source || source.configuration?.builtin_role) return false
+    return !agentChannelService.listChannelLinkedAgentIds().includes(sourceAgentId)
+  } catch {
+    return false
+  }
+}
+
 /** Materialize Cherry-owned prompt policy once; runtime adapters only map base/append into their SDK. */
 export async function buildAgentPrompt({
   workspacePath,
@@ -124,7 +145,10 @@ export async function buildAgentPrompt({
     // Channel-linked sessions get no inherited-profile confirmation or
     // cross-Agent write-back (#15600 sender identity is not isolated yet, and
     // replies are delivered externally); desktop sessions may confirm and opt in.
-    !channelLinked
+    !channelLinked,
+    // Desktop bootstrap revalidates the recorded source against current
+    // database state before presenting a deferred profile (#25615).
+    isSharedUserProfileSourceEligible
   )
 
   const base: AgentPromptBase =

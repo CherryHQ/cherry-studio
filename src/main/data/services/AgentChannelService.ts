@@ -172,6 +172,44 @@ export class AgentChannelService {
     tx.insert(channelSessionsTable)
       .values({ ...input, isActive: true })
       .run()
+    this.markAgentEverChannelLinkedTx(tx, input.sessionId)
+  }
+
+  /**
+   * Record durable channel-linked provenance on the session's Agent
+   * (#25615): external channel participants may have answered onboarding
+   * questions into this Agent's `USER.md`, so the profile must never become
+   * a trusted shared-inheritance source. The channel-session rows alone are
+   * not enough — they cascade away when the channel or session is deleted —
+   * so the marker lives in the Agent's own configuration, where only
+   * channel-session activation writes it (`AgentService` skips the key in
+   * configuration patches, so it cannot be cleared or forged via PATCH).
+   * The caller owns read-model notification after its transaction commits.
+   */
+  private markAgentEverChannelLinkedTx(tx: DbOrTx, sessionId: string): void {
+    const [session] = tx
+      .select({ agentId: agentSessionTable.agentId })
+      .from(agentSessionTable)
+      .where(eq(agentSessionTable.id, sessionId))
+      .limit(1)
+      .all()
+    if (!session?.agentId) return
+    const [agent] = tx
+      .select({ configuration: agentTable.configuration })
+      .from(agentTable)
+      .where(eq(agentTable.id, session.agentId))
+      .limit(1)
+      .all()
+    if (!agent) return
+    const configuration =
+      agent.configuration && typeof agent.configuration === 'object' && !Array.isArray(agent.configuration)
+        ? agent.configuration
+        : {}
+    if (configuration.ever_channel_linked === true) return
+    tx.update(agentTable)
+      .set({ configuration: { ...configuration, ever_channel_linked: true } })
+      .where(eq(agentTable.id, session.agentId))
+      .run()
   }
 
   listChannels(filters?: { agentId?: string; type?: ChannelType }): AgentChannelEntity[] {
@@ -193,9 +231,12 @@ export class AgentChannelService {
    * sessions on record. Binding is mutable (a channel can be rebound or
    * unbound), so current assignment alone is not a durable signal: session
    * rows keep attributing past channel conversations to the Agent whose
-   * session they belong to, even after the channel moves elsewhere. Used to
-   * keep profiles that may have been written during external onboarding out
-   * of trusted inheritance sources (#25615).
+   * session they belong to, even after the channel moves elsewhere. The
+   * durable `ever_channel_linked` configuration marker (set at
+   * channel-session activation) additionally survives deletion of the
+   * channel or session rows themselves, which would otherwise erase the
+   * history and launder a possibly externally-written `USER.md` back into
+   * a trusted inheritance source (#25615).
    */
   listChannelLinkedAgentIds(): string[] {
     const database = application.get('DbService').getDb()
@@ -205,15 +246,38 @@ export class AgentChannelService {
       .where(isNotNull(channelsTable.agentId))
       .all()
       .map((row) => row.agentId)
+    // No join to the channel row: a channel-session row already proves a
+    // channel conversation happened, and joining would drop the attribution
+    // if the channel row is gone but the session history remains.
     const sessionAgentIds = database
       .select({ agentId: agentSessionTable.agentId })
       .from(channelSessionsTable)
-      .innerJoin(channelsTable, eq(channelSessionsTable.channelId, channelsTable.id))
       .innerJoin(agentSessionTable, eq(channelSessionsTable.sessionId, agentSessionTable.id))
       .where(isNotNull(agentSessionTable.agentId))
       .all()
       .map((row) => row.agentId)
-    return [...new Set([...boundAgentIds, ...sessionAgentIds].filter((agentId): agentId is string => Boolean(agentId)))]
+    // A channel's bound default session also attributes past channel
+    // conversations to its owning Agent.
+    const defaultSessionAgentIds = database
+      .select({ agentId: agentSessionTable.agentId })
+      .from(channelsTable)
+      .innerJoin(agentSessionTable, eq(channelsTable.sessionId, agentSessionTable.id))
+      .where(isNotNull(agentSessionTable.agentId))
+      .all()
+      .map((row) => row.agentId)
+    const markedAgentIds = database
+      .select({ id: agentTable.id, configuration: agentTable.configuration })
+      .from(agentTable)
+      .all()
+      .filter((row) => (row.configuration as Record<string, unknown> | undefined)?.ever_channel_linked === true)
+      .map((row) => row.id)
+    return [
+      ...new Set(
+        [...boundAgentIds, ...sessionAgentIds, ...defaultSessionAgentIds, ...markedAgentIds].filter(
+          (agentId): agentId is string => Boolean(agentId)
+        )
+      )
+    ]
   }
 
   listWorkspaceReferencesTx(tx: DbOrTx, workspaceId: string): AgentWorkspaceReferenceItem[] {

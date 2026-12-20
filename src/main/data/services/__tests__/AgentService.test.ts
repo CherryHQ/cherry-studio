@@ -901,6 +901,51 @@ describe('AgentService', () => {
       })
     })
 
+    it('preserves the ever-channel-linked marker and rejects PATCH changes to it', async () => {
+      const created = createAgentForTest({
+        type: 'claude-code',
+        name: 'Channel Agent',
+        model: TEST_MODEL_ID,
+        // Creation input cannot forge the activation-only marker either.
+        configuration: { ever_channel_linked: true }
+      })
+      expect(created.configuration?.ever_channel_linked).toBeUndefined()
+
+      // Simulate channel-session activation recording the durable marker.
+      dbh.db
+        .update(agentTable)
+        .set({ configuration: { ever_channel_linked: true } })
+        .where(eq(agentTable.id, created.id))
+        .run()
+      expect(agentService.getAgent(created.id)?.configuration?.ever_channel_linked).toBe(true)
+
+      // A configuration PATCH must never clear the marker: clearing it
+      // would launder a possibly externally-written USER.md back into a
+      // trusted shared-inheritance source (#25615).
+      const forgedConfiguration = {
+        ever_channel_linked: false
+      } as unknown as UpdateAgentDto['configuration']
+      const error = captureError(() => agentService.updateAgent(created.id, { configuration: forgedConfiguration }))
+      expect(error).toMatchObject({ code: ErrorCode.INVALID_OPERATION })
+      expect(agentService.getAgent(created.id)?.configuration?.ever_channel_linked).toBe(true)
+
+      // Ordinary patches and same-value/undefined round-trips preserve it.
+      agentService.updateAgent(created.id, { configuration: { avatar: '🤖' } })
+      expect(agentService.getAgent(created.id)?.configuration).toMatchObject({
+        ever_channel_linked: true,
+        avatar: '🤖'
+      })
+      const roundTripped = {
+        ever_channel_linked: true,
+        avatar: '🌟'
+      } as unknown as UpdateAgentDto['configuration']
+      agentService.updateAgent(created.id, { configuration: roundTripped })
+      expect(agentService.getAgent(created.id)?.configuration).toMatchObject({
+        ever_channel_linked: true,
+        avatar: '🌟'
+      })
+    })
+
     it('normalizes an explicit reasoning patch against the current persisted model', async () => {
       const created = await insertAgent({
         model: TEST_MODEL_ID,

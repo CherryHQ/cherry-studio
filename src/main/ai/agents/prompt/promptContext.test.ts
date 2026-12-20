@@ -317,7 +317,11 @@ Always cite primary sources.`
         posix('/workspace'),
         { shared_user_profile_source_agent_id: 'source-agent' },
         false,
-        posix('/agent-data')
+        posix('/agent-data'),
+        undefined,
+        undefined,
+        true,
+        () => true
       )
 
       expect(context).toContain('**Confirm the inherited user profile**')
@@ -325,6 +329,30 @@ Always cite primary sources.`
       expect(context).not.toContain('**Learn about the user**')
       // Presentation discovery still runs: an inherited USER.md does not skip bootstrap.
       expect(context).toContain('complete_bootstrap')
+    })
+
+    it('confirms an own profile without naming a write-back source that is no longer eligible', async () => {
+      setupFiles({
+        [posix('/agent-data/USER.md')]: substantiveUser,
+        [posix('/source-agent/USER.md')]: substantiveUser
+      })
+
+      const { context } = await builder.buildPromptParts(
+        posix('/workspace'),
+        { shared_user_profile_source_agent_id: 'source-agent' },
+        false,
+        posix('/agent-data'),
+        undefined,
+        undefined,
+        true,
+        () => false
+      )
+
+      // The Agent's own profile still confirms, but a source trashed or
+      // channel-linked since creation is not named as a write-back target.
+      expect(context).toContain('**Confirm the inherited user profile**')
+      expect(context).not.toContain(posix('/source-agent/USER.md'))
+      expect(context).not.toContain('apply the same user-profile corrections')
     })
 
     it('confirms a legacy substantive profile without a write-back source', async () => {
@@ -350,7 +378,11 @@ Always cite primary sources.`
         posix('/workspace'),
         { shared_user_profile_source_agent_id: 'source-agent' },
         false,
-        posix('/agent-data')
+        posix('/agent-data'),
+        undefined,
+        undefined,
+        true,
+        () => true
       )
 
       expect(context).toContain('**Confirm the inherited user profile**')
@@ -362,6 +394,51 @@ Always cite primary sources.`
       const snapshot = await builder.buildMemoriesSection(posix('/agent-data'))
       expect(snapshot).not.toContain('Vincent')
       expect(snapshot).toContain('<user>\n\n</user>')
+    })
+
+    it('keeps the full Q&A when the deferred source is no longer eligible at first bootstrap', async () => {
+      // The source was eligible at creation but has since been trashed,
+      // deleted, or channel-linked: its profile must not be presented.
+      setupFiles({
+        [posix('/agent-data/USER.md')]: '',
+        [posix('/source-agent/USER.md')]: substantiveUser
+      })
+
+      const { context } = await builder.buildPromptParts(
+        posix('/workspace'),
+        { shared_user_profile_source_agent_id: 'source-agent' },
+        false,
+        posix('/agent-data'),
+        undefined,
+        undefined,
+        true,
+        () => false
+      )
+
+      expect(context).toContain('**Learn about the user**')
+      expect(context).not.toContain('**Confirm the inherited user profile**')
+      expect(context).not.toContain('Vincent')
+      expect(context).not.toContain(posix('/source-agent/USER.md'))
+    })
+
+    it('keeps the full Q&A for a deferred source without an eligibility check', async () => {
+      // Fail closed: PromptBuilder presents no deferred profile unless the
+      // production caller supplies database-backed eligibility revalidation.
+      setupFiles({
+        [posix('/agent-data/USER.md')]: '',
+        [posix('/source-agent/USER.md')]: substantiveUser
+      })
+
+      const { context } = await builder.buildPromptParts(
+        posix('/workspace'),
+        { shared_user_profile_source_agent_id: 'source-agent' },
+        false,
+        posix('/agent-data')
+      )
+
+      expect(context).toContain('**Learn about the user**')
+      expect(context).not.toContain('Vincent')
+      expect(context).not.toContain(posix('/source-agent/USER.md'))
     })
 
     it('keeps the full Q&A for channel sessions even when a deferred source exists', async () => {

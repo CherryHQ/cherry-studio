@@ -606,5 +606,39 @@ describe('AgentChannelService', () => {
       expect(linkedAgentIds).toContain(historyAgentId)
       expect(channel.id).toBeTruthy()
     })
+
+    it('keeps a channel-linked agent listed after its channel is deleted (durable marker)', async () => {
+      const agentId = 'agent-linked-deleted-channel'
+      await insertAgent(agentId)
+      const channel = agentChannelService.createChannel({
+        type: 'telegram',
+        name: 'Deleted Bot',
+        workspace: SYSTEM_WORKSPACE,
+        config: TELEGRAM_CONFIG,
+        agentId
+      })
+      const session = agentSessionService.create({
+        agentId,
+        name: 'External onboarding',
+        workspace: SYSTEM_WORKSPACE
+      })
+      application.get('DbService').withWriteTx((tx) => {
+        agentChannelService.activateSessionTx(tx, {
+          channelId: channel.id,
+          conversationId: 'dm-external',
+          sessionId: session.id
+        })
+      })
+
+      // Activation records durable provenance on the Agent row itself, so
+      // the channel-onboarding history cannot be erased by deleting the
+      // channel (which cascades the channel-session rows away).
+      const [marked] = dbh.db.select().from(agentTable).where(eq(agentTable.id, agentId)).all()
+      expect(marked?.configuration).toMatchObject({ ever_channel_linked: true })
+
+      agentChannelService.deleteChannel(channel.id)
+
+      expect(agentChannelService.listChannelLinkedAgentIds()).toContain(agentId)
+    })
   })
 })
