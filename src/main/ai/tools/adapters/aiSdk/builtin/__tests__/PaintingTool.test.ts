@@ -30,7 +30,8 @@ vi.mock('@data/services/ProviderRegistryService', () => ({
 vi.mock('@application', () => ({
   application: {
     get: (name: string) => {
-      if (name === 'PreferenceService') return { get: getPreference }
+      if (name === 'PreferenceService')
+        return { get: (key: string) => (key === 'app.language' ? 'zh-CN' : getPreference(key)) }
       if (name === 'AiService') return { generateImage }
       if (name === 'FileManager') return { read: fileRead }
       throw new Error(`unexpected service: ${name}`)
@@ -212,13 +213,32 @@ describe('generate_image', () => {
     )
   })
 
+  it('sends Seedream references with the selected generation resolution', async () => {
+    const registry = readProviderModelRegistry(
+      resolve(process.cwd(), 'packages/provider-registry/data/provider-models.json')
+    )
+    const support = registry.overrides.find(
+      ({ providerId, modelId }) => providerId === 'tokenhub' && modelId === 'doubao-seedream-5-0-pro'
+    )!.imageGeneration!
+    fileRead.mockResolvedValue({ content: 'AAAA', mime: 'image/png' })
+    generateImage.mockResolvedValue({ files: [] })
+    await callExecute({ prompt: 'blue', image_ids: ['f1'], imageResolution: '1K' }, undefined, buildTool(support))
+    expect(generateImage).toHaveBeenCalledWith(
+      expect.objectContaining({
+        mode: 'generate',
+        inputImages: ['data:image/png;base64,AAAA'],
+        paramValues: expect.objectContaining({ imageResolution: '1K' })
+      })
+    )
+  })
+
   it('returns a permanent note when the configured model cannot edit images', async () => {
     getPreference.mockReturnValue('openai::dall-e-3')
     getImageGenerationSupport.mockReturnValue(generateSupport)
 
     const result = await generateImageFromPrompt({ prompt: 'edit it', image_ids: ['f1'] })
 
-    expect(result).toEqual({ error: expect.any(String) })
+    expect(result).toEqual({ error: expect.stringMatching(/尚未确认此模型支持参考图像。.*do not retry.*text-only/i) })
     expect(fileRead).not.toHaveBeenCalled()
     expect(generateImage).not.toHaveBeenCalled()
   })

@@ -23,18 +23,22 @@
  * model's generate_image schema, kb_* visibility, notify recipients) are decided there.
  */
 
+import path from 'node:path'
+
 import type { ImageContent } from '@modelcontextprotocol/server'
 import { McpServer } from '@modelcontextprotocol/server'
 
 import { application } from '@application'
 import { genUiInputSchema } from '@cherrystudio/gen-ui-protocol'
 import { loggerService } from '@logger'
+import { resolveWorkspaceFile } from '@main/ai/channels'
 import { EventsServerExtension } from '@main/ai/mcp/extensions/events'
 import { InMemoryTaskStore, TasksServerExtension } from '@main/ai/mcp/extensions/tasks'
 import { MCP_ALWAYS_LOAD_META_KEY } from '@main/ai/mcp/mcpToolLoading'
 import { type CherryDocumentContext, registerDocumentTools } from '@main/ai/mcp/servers/cherryDocumentTools'
 import { cherryInternalEventBus } from '@main/ai/mcp/servers/cherryInternalEvents'
 import { modelOutputToMcpResult } from '@main/ai/mcp/toolResult'
+import { listAgentSessionAttachments } from '@main/ai/messages/agentSessionAttachments'
 import { buildGenerateImageToolSchema, type GenerateImageToolInput } from '@main/ai/tools/generateImageTool'
 import {
   describeGenUiIssues,
@@ -43,6 +47,8 @@ import {
   GEN_UI_TOOL_NAME
 } from '@main/ai/tools/genUi'
 import {
+  fileEntryImageReader,
+  ImageReferenceError,
   GENERATE_IMAGE_DESCRIPTION,
   generateImageFromPrompt,
   isPaintingError,
@@ -56,6 +62,7 @@ import {
   WEB_SEARCH_DESCRIPTION,
   webLookupModelOutput
 } from '@main/ai/tools/webLookup'
+import { isSameOrInside, realpath } from '@main/utils/file'
 import {
   GENERATE_IMAGE_TOOL_NAME,
   REPORT_ARTIFACTS_DESCRIPTION,
@@ -66,6 +73,7 @@ import {
   webFetchInputSchema,
   webSearchInputSchema
 } from '@shared/ai/builtinTools'
+import { AbsoluteFilePathSchema } from '@shared/types/file'
 
 import { type AutonomyToolsContext, registerAutonomyTools } from './cherryAutonomyTools'
 import { registerCliTools } from './cherryCliTools'
@@ -103,7 +111,49 @@ async function readGeneratedImages(files: { id: string }[], signal: AbortSignal)
   return blocks
 }
 
-function registerBuiltinTools(server: McpServer, context: ReportArtifactsContext, tasks?: TasksServerExtension): void {
+async function resolveSessionImageReaders(
+  context: CherryDocumentContext,
+  generated: ReadonlySet<string>,
+  refs: readonly string[]
+) {
+  const attachments = listAgentSessionAttachments(context.sessionId)
+  const files = application.get('FileManager')
+  return Promise.all(
+    refs.map(async (ref) => {
+      const attachment = attachments.find((a) => a.handle === ref || a.fileEntryId === ref)
+      if (attachment) return fileEntryImageReader(attachment.fileEntryId)
+      if (generated.has(ref)) return fileEntryImageReader(ref)
+      const named = attachments.filter((a) => a.displayName === ref)
+      if (named.length > 1)
+        throw new ImageReferenceError(
+          'Multiple attachments have this name. Use an attachment handle or path. Do not retry without images.'
+        )
+      if (named.length === 1) return fileEntryImageReader(named[0].fileEntryId)
+
+      const target = await realpath(AbsoluteFilePathSchema.parse(path.resolve(context.workspacePath, ref)))
+      for (const root of [context.workspacePath, context.agentDataPath]) {
+        const canonical = await realpath(AbsoluteFilePathSchema.parse(root)).catch(() => null)
+        if (canonical && isSameOrInside(target, canonical)) {
+          return async () => {
+            const file = await resolveWorkspaceFile(canonical, target)
+            return { content: file.data, mime: file.media_type }
+          }
+        }
+      }
+      for (const { fileEntryId } of attachments) {
+        const physical = await realpath(files.getPhysicalPath(fileEntryId)).catch(() => null)
+        if (physical === target) return fileEntryImageReader(fileEntryId)
+      }
+      throw new Error('Unauthorized image reference')
+    })
+  )
+}
+
+function registerBuiltinTools(
+  server: McpServer,
+  context: ReportArtifactsContext & CherryDocumentContext,
+  tasks?: TasksServerExtension
+): void {
   server.registerTool(
     WEB_SEARCH_TOOL_NAME,
     { description: WEB_SEARCH_DESCRIPTION, inputSchema: webSearchInputSchema },
@@ -125,23 +175,40 @@ function registerBuiltinTools(server: McpServer, context: ReportArtifactsContext
     }
   )
 
-  // The tool schema is fixed at registration, but the painting model itself re-resolves on every
-  // call: omitting the captured model lets `generateImageFromPrompt` read the current preference,
-  // so a model picked after the session started is honored without recreating the session.
-  const configuredModel = resolveConfiguredPaintingModel()
+  const generatedImageIds = new Set<string>()
   server.registerTool(
     GENERATE_IMAGE_TOOL_NAME,
     {
       description: GENERATE_IMAGE_DESCRIPTION,
-      inputSchema: buildGenerateImageToolSchema(configuredModel?.support, { reconfigurable: true })
+      // Standard Schema lets validation use the current model even if the client cached its tool list.
+      inputSchema: {
+        get '~standard'() {
+          const model = resolveConfiguredPaintingModel()
+          return buildGenerateImageToolSchema(model?.support, {
+            reconfigurable: true,
+            acceptsImageInputs: model?.acceptsImageInputs
+          })['~standard']
+        }
+      }
     },
     async (input, ctx) => {
       const execute = async (signal: AbortSignal) => {
-        const result = await generateImageFromPrompt(input as GenerateImageToolInput, signal)
+        const result = await generateImageFromPrompt(
+          input as GenerateImageToolInput,
+          signal,
+          resolveConfiguredPaintingModel(),
+          (refs) => resolveSessionImageReaders(context, generatedImageIds, refs)
+        )
+        if (!isPaintingError(result)) {
+          for (const file of result) generatedImageIds.add(file.id)
+        }
         const text = paintingModelOutput(result).value
         // On failure `result` is the model-facing note — text only, no image to attach.
         const images = isPaintingError(result) ? [] : await readGeneratedImages(result, signal)
-        return { content: [{ type: 'text' as const, text }, ...images] }
+        return {
+          content: [{ type: 'text' as const, text }, ...images],
+          ...(isPaintingError(result) && input.image_ids ? { isError: true } : {})
+        }
       }
       if (!tasks) return execute(ctx.mcpReq.signal)
       return tasks.runAsTaskIfSupported(

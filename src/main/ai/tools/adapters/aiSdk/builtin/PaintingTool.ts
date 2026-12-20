@@ -43,7 +43,9 @@ function recordTopicImages(topicId: string, files: readonly { id: string }[]): v
 }
 
 function buildGenerateImageTool(configuredModel?: ConfiguredPaintingModel) {
-  const inputSchema = buildGenerateImageToolSchema(configuredModel?.support)
+  const inputSchema = buildGenerateImageToolSchema(configuredModel?.support, {
+    acceptsImageInputs: configuredModel?.acceptsImageInputs
+  })
   return dynamicTool({
     description: GENERATE_IMAGE_DESCRIPTION,
     inputSchema,
@@ -67,7 +69,7 @@ export function createGenerateImageToolEntry(): ToolEntry {
   return {
     name: GENERATE_IMAGE_TOOL_NAME,
     namespace: 'media',
-    description: 'Generate an image from a text prompt',
+    description: GENERATE_IMAGE_DESCRIPTION,
     defer: 'auto',
     tool: fallbackGenerateImageTool,
     buildTool: (scope) => buildGenerateImageTool(scope.paintingModel),

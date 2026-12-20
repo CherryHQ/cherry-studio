@@ -1,3 +1,7 @@
+import { mkdtemp, mkdir, writeFile, symlink, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+
 import type { Client } from '@modelcontextprotocol/client'
 import { connectMcpTestClient } from '@test-helpers/mcp/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -26,6 +30,11 @@ const listRootItems = vi.fn()
 const getPreference = vi.fn()
 const generateImage = vi.fn()
 const fileRead = vi.fn()
+const physicalPath = vi.fn()
+const listAttachments = vi.fn()
+vi.mock('@main/ai/messages/agentSessionAttachments', () => ({
+  listAgentSessionAttachments: (id: string) => listAttachments(id)
+}))
 vi.mock('@data/services/ModelService', () => ({
   modelService: { getByKey: getModelByKey }
 }))
@@ -65,9 +74,10 @@ vi.mock('@application', () => ({
           listRootItems
         }
       }
-      if (name === 'PreferenceService') return { get: getPreference }
+      if (name === 'PreferenceService')
+        return { get: (key: string) => (key === 'app.language' ? 'en-US' : getPreference(key)) }
       if (name === 'AiService') return { generateImage }
-      if (name === 'FileManager') return { read: fileRead }
+      if (name === 'FileManager') return { read: fileRead, getPhysicalPath: physicalPath }
       throw new Error(`unexpected service: ${name}`)
     }
   }
@@ -203,6 +213,8 @@ describe('cherry-tools builtin tools', () => {
     getPreference.mockReset()
     generateImage.mockReset()
     fileRead.mockReset()
+    listAttachments.mockReset().mockReturnValue([])
+    physicalPath.mockReset()
     getImageGenerationSupport.mockReset()
     getModelByKey.mockReset()
     getModelByKey.mockReturnValue({})
@@ -656,7 +668,7 @@ describe('cherry-tools builtin tools', () => {
 
     expect(schema.properties.size.enum).toEqual(['1024x1024', '1792x1024'])
     expect(schema.properties.numImages.maximum).toBe(3)
-    expect(schema.properties.image_ids).toBeUndefined()
+    expect(schema.properties.image_ids).toMatchObject({ type: 'array', description: expect.stringContaining('handle') })
   })
 
   it('passes multiple edit references to the painting model and enforces its input limit', async () => {
@@ -668,6 +680,13 @@ describe('cherry-tools builtin tools', () => {
     } satisfies ImageGenerationSupport
     getPreference.mockReturnValue('openai::gpt-image-1')
     getImageGenerationSupport.mockReturnValue(support)
+    listAttachments.mockReturnValue(
+      ['f1', 'f2'].map((fileEntryId) => ({
+        fileEntryId,
+        handle: 'handle-' + fileEntryId,
+        displayName: fileEntryId + '.png'
+      }))
+    )
     fileRead.mockImplementation(async (id: string) => ({
       content: id === 'f1' ? 'AAAA' : 'BBBB',
       mime: 'image/png'
@@ -695,7 +714,138 @@ describe('cherry-tools builtin tools', () => {
       image_ids: ['f1', 'f2', 'f3']
     })
     expect(overflow.isError).toBe(true)
+    expect(textOf(overflow)).toContain('at most 2')
+    expect(fileRead).toHaveBeenCalledTimes(2)
     expect(generateImage).toHaveBeenCalledTimes(1)
+  })
+
+  it('resolves session references and both roots in order, and rejects escapes before reading', async ({
+    onTestFinished
+  }) => {
+    const root = await mkdtemp(join(tmpdir(), 'cherry-images-'))
+    onTestFinished(() => rm(root, { recursive: true, force: true }))
+    const workspacePath = join(root, 'work'),
+      agentDataPath = join(root, 'agent')
+    await mkdir(workspacePath)
+    await mkdir(agentDataPath)
+    const attached = join(root, 'attachment.png'),
+      outside = join(root, 'private.png'),
+      data = join(agentDataPath, 'data.png')
+    for (const file of [attached, outside, data, join(workspacePath, 'work.png')])
+      await writeFile(file, file === data ? 'b' : 'a')
+    await symlink(outside, join(workspacePath, 'link.png'), 'file')
+    listAttachments.mockImplementation((id) =>
+      id === agentContext.sessionId ? [{ handle: 'handle', displayName: 'photo.png', fileEntryId: 'f1' }] : []
+    )
+    physicalPath.mockReturnValue(attached)
+    getPreference.mockReturnValue('openai::gpt-image-1')
+    getImageGenerationSupport.mockReturnValue({ modes: { edit: { supports: {} } } })
+    generateImage.mockResolvedValue({ files: [{ id: 'output', name: 'edited.png' }] })
+    fileRead.mockImplementation(async (id) => ({ content: id === 'output' ? 'Yw==' : 'YQ==', mime: 'image/png' }))
+    const client = await connectMcpTestClient(() =>
+      createCherryToolsServer({ ...agentContext, workspacePath, agentDataPath, getKnowledgeAccess: restrictedTo([]) })
+    )
+    clients.push(client)
+    const edit = async (...image_ids: string[]) =>
+      (await client.callTool({ name: 'generate_image', arguments: { prompt: 'blue', image_ids } })) as Result
+    const result = await edit(attached, 'handle', 'photo.png', 'f1', 'work.png', data)
+    expect(generateImage).toHaveBeenCalledWith(
+      expect.objectContaining({
+        mode: 'edit',
+        inputImages: ['YQ==', 'YQ==', 'YQ==', 'YQ==', 'YQ==', 'Yg=='].map((value) => 'data:image/png;base64,' + value)
+      })
+    )
+    expect(result.content[1]).toMatchObject({ type: 'image', data: 'Yw==' })
+    await edit('output')
+    expect(generateImage).toHaveBeenLastCalledWith(
+      expect.objectContaining({ inputImages: ['data:image/png;base64,Yw=='] })
+    )
+    fileRead.mockClear()
+    for (const ref of [outside, '../private.png', 'link.png', 'other-session-id']) {
+      const failure = await edit('handle', ref)
+      expect(textOf(failure)).toContain('image references')
+      expect(textOf(failure)).not.toContain(ref)
+      expect(textOf(failure)).not.toContain(root)
+    }
+    await callCherryTool('generate_image', { prompt: 'blue', image_ids: ['output'] })
+    expect(fileRead).not.toHaveBeenCalled()
+    expect(generateImage).toHaveBeenCalledTimes(2)
+  })
+
+  it('requests a handle for ambiguous names and rejects non-image files', async () => {
+    getPreference.mockReturnValue('openai::gpt-image-1')
+    getImageGenerationSupport.mockReturnValue({ modes: { edit: { supports: {} } } })
+    listAttachments.mockReturnValue(
+      ['a', 'b'].map((fileEntryId) => ({ fileEntryId, handle: 'handle-' + fileEntryId, displayName: 'same.png' }))
+    )
+    const result = await callCherryTool('generate_image', { prompt: 'blue', image_ids: ['same.png'] })
+    expect(textOf(result)).toMatch(/multiple.*handle/i)
+    expect(fileRead).not.toHaveBeenCalled()
+    fileRead.mockResolvedValue({ mime: 'text/plain', content: 'YQ==' })
+    expect(textOf(await callCherryTool('generate_image', { prompt: 'blue', image_ids: ['handle-a'] }))).toContain(
+      'image references'
+    )
+    expect(generateImage).not.toHaveBeenCalled()
+  })
+
+  it('checks live modality and explicit file support on one connection without a text-only fallback', async () => {
+    getPreference.mockReturnValue('test::model')
+    listAttachments.mockReturnValue([{ fileEntryId: 'f1', handle: 'handle', displayName: 'a.png' }])
+    fileRead.mockResolvedValue({ mime: 'image/png', content: 'YQ==' })
+    generateImage.mockResolvedValue({ files: [] })
+    const client = await connectCherryTools()
+    const call = async () =>
+      (await client.callTool({
+        name: 'generate_image',
+        arguments: { prompt: 'edit', image_ids: ['handle'] }
+      })) as Result
+    expect(textOf(await call())).toMatch(/does not have confirmed support.*do not retry.*text-only/i)
+    expect(listAttachments).not.toHaveBeenCalled()
+    expect(fileRead).not.toHaveBeenCalled()
+    expect(generateImage).not.toHaveBeenCalled()
+    getModelByKey.mockReturnValue({ inputModalities: ['image'] })
+    await call()
+    expect(generateImage).toHaveBeenCalledWith(
+      expect.objectContaining({ mode: 'generate', inputImages: ['data:image/png;base64,YQ=='] })
+    )
+    getImageGenerationSupport.mockReturnValue({
+      modes: { edit: { supports: {} } },
+      inputCapabilities: { files: false }
+    })
+    expect(textOf(await call())).toContain('does not have confirmed support')
+    expect(generateImage).toHaveBeenCalledTimes(1)
+    expect(fileRead).toHaveBeenCalledTimes(1)
+  })
+
+  it('accepts the new model’s resolution and reference limit after listing tools', async () => {
+    getPreference.mockReturnValue('test::edit')
+    getImageGenerationSupport.mockReturnValue({ modes: { edit: { maxInputImages: 1, supports: {} } } })
+    const client = await connectCherryTools()
+    await client.listTools()
+    getPreference.mockReturnValue('test::seed')
+    getImageGenerationSupport.mockReturnValue({
+      modes: { generate: { maxInputImages: 2, supports: { imageResolution: { type: 'enum', options: ['1K', '2K'] } } } }
+    })
+    listAttachments.mockReturnValue(
+      ['a', 'b'].map((fileEntryId) => ({
+        fileEntryId,
+        handle: 'handle-' + fileEntryId,
+        displayName: fileEntryId + '.png'
+      }))
+    )
+    fileRead.mockResolvedValue({ mime: 'image/png', content: 'YQ==' })
+    generateImage.mockResolvedValue({ files: [] })
+    await client.callTool({
+      name: 'generate_image',
+      arguments: { prompt: 'blue', image_ids: ['a', 'b'], imageResolution: '2K' }
+    })
+    expect(generateImage).toHaveBeenCalledWith(
+      expect.objectContaining({
+        mode: 'generate',
+        paramValues: { imageResolution: '2K' },
+        inputImages: ['data:image/png;base64,YQ==', 'data:image/png;base64,YQ==']
+      })
+    )
   })
 
   it('still summarizes generate_image when reading the file back for inline rendering fails', async () => {
