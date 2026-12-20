@@ -440,13 +440,14 @@ async function hydratePersistedToolMediaForModel<T extends UIMessage>(
   messages: T[],
   toolResultCaps: MediaCapabilities,
   mediaBudget?: { bodyLimit: number; budget: OutboundMediaBudget }
-): Promise<T[]> {
+): Promise<{ messages: T[]; transformedToolCallIds: Set<string> }> {
+  const transformedToolCallIds = new Set<string>()
   const hasAnyRef = messages.some((message) =>
     message.parts.some(
       (part) => isToolUIPart(part) && part.state === 'output-available' && hasHydratableMediaRef(part.output)
     )
   )
-  if (!hasAnyRef) return messages
+  if (!hasAnyRef) return { messages, transformedToolCallIds }
 
   const protectedIndex = resolveProtectedMessageIndex(messages)
   let totalBytes = 0
@@ -569,6 +570,7 @@ async function hydratePersistedToolMediaForModel<T extends UIMessage>(
       })
 
       if (changed) {
+        transformedToolCallIds.add(part.toolCallId)
         parts ??= [...message.parts]
         parts[partIndex] = { ...part, output: nextOutput }
       }
@@ -580,7 +582,7 @@ async function hydratePersistedToolMediaForModel<T extends UIMessage>(
     }
   }
 
-  return out ?? messages
+  return { messages: out ?? messages, transformedToolCallIds }
 }
 
 /**
@@ -647,7 +649,7 @@ export async function toModelMessages(
     ...effectiveToolCaps,
     image: effectiveToolCaps.image || modelCaps.image
   }
-  const prepared = await hydratePersistedToolMediaForModel(
+  const { messages: prepared, transformedToolCallIds } = await hydratePersistedToolMediaForModel(
     renderEditedReasoningAsThinkText(replayable),
     hydrationCaps,
     options.mediaBudget
@@ -656,7 +658,7 @@ export async function toModelMessages(
     ignoreIncompleteToolCalls: true,
     tools
   })
-  const normalized = normalizeUnformattedToolMediaOutputs(model)
+  const normalized = normalizeUnformattedToolMediaOutputs(model, transformedToolCallIds)
   const gated = routeToolResultMedia(normalized, modelCaps, effectiveToolCaps)
   return ensureNonEmptyAssistantContent(coalesceConsecutiveSameRole(gated))
 }
