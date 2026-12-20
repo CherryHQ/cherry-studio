@@ -790,22 +790,46 @@ function jsonObjectEnd(text: string, start: number): number {
   return text.length
 }
 
+function truncateGitHubDiagnostic(text: string, maxLength = 280): string {
+  if (text.length <= maxLength) return text
+  for (const match of text.matchAll(/https?:\/\/\S+/gi)) {
+    if (match.index >= maxLength) break
+    const end = match.index + match[0].length
+    if (end >= maxLength && match[0].length <= 2048) {
+      return end === text.length ? text : text.slice(0, end) + ' …'
+    }
+  }
+  return text.slice(0, maxLength).trimEnd() + '…'
+}
+
 function summarizeGitHubError(lines: string[]): string {
+  // gh may wrap the recovery URL onto the next line or print it after a long diagnostic.
+  const notices = new Map<string, string>()
+  const diagnostic = lines
+    .map((line) =>
+      sanitizeCloneLogLine(line)
+        .replace(/^gh:\s*/i, '')
+        .replace(/\s+/g, ' ')
+    )
+    .join('\n')
+    .replace(/Authorize in your web browser:\s*(https?:\/\/\S+)/gi, (_, url: string) => {
+      if (!notices.has(url.toLowerCase())) notices.set(url.toLowerCase(), `Authorize in your web browser: ${url}`)
+      return ''
+    })
+
   const distinct: string[] = []
-  for (const line of lines) {
-    const value = sanitizeCloneLogLine(line)
-      .replace(/^gh:\s*/i, '')
-      .replace(/\s+/g, ' ')
+  for (const line of diagnostic.split('\n')) {
+    const value = line.trim().replace(/ +/g, ' ')
     const lower = value.toLowerCase()
     if (!value || distinct.some((prev) => prev.toLowerCase().includes(lower))) continue
     for (let i = distinct.length - 1; i >= 0; i--) {
       if (lower.includes(distinct[i].toLowerCase())) distinct.splice(i, 1)
     }
     distinct.push(value)
-    if (distinct.join(' ').length > 280) break
+    if (distinct.length >= 20 || distinct.join(' ').length > 2048) break
   }
-  const summary = distinct.join(' ')
-  return summary.length > 280 ? summary.slice(0, 280) + '…' : summary
+  const lead = truncateGitHubDiagnostic(distinct.join(' '))
+  return [lead, ...notices.values()].filter(Boolean).join(' ')
 }
 
 function parseGitHubError(raw: string): { message: string; rateLimited?: boolean } {

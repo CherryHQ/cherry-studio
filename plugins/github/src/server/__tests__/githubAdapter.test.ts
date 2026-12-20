@@ -4110,6 +4110,50 @@ describe('PR review regressions — adapter & inbox contracts', () => {
     await expect(adapter.listAccountRepos({})).rejects.toMatchObject({ code: PluginErrorCode.INTERNAL, message })
   })
 
+  it('preserves one complete SAML authorization URL when submitting a review', async () => {
+    const { provider } = createMockVcs()
+    const lead =
+      'failed to create review: GraphQL: Resource protected by organization SAML enforcement. You must grant your OAuth token access to this organization. (addPullRequestReview)'
+    const url = 'https://github.com/orgs/acme-enterprise-engineering/sso?authorization_request=' + 'Ab123'.repeat(20)
+    const notice = `Authorize in your web browser:  ${url}`
+    const stdout = JSON.stringify({ message: lead, documentation_url: 'https://docs.github.com/', status: '403' })
+    const { runner } = createMockGh(
+      (args) => new CliCommandError('gh', args, 1, stdout, `${lead}\n\n${notice}\n${notice}`)
+    )
+    const adapter = createGhCliGitHubAdapter(runner, { getVcsProvider: () => provider })
+
+    await expect(adapter.submitReview('/repo', 10, 'APPROVE', 'LGTM')).rejects.toMatchObject({
+      code: PluginErrorCode.INTERNAL,
+      message: `${lead} Authorize in your web browser: ${url}`
+    })
+  })
+
+  it('keeps a wrapped enterprise SAML notice after long repo review diagnostics', async () => {
+    const lead = 'GraphQL: SAML enforcement ' + 'x'.repeat(300)
+    const url = 'https://github.corp.example.com/orgs/acme/sso?authorization_request=' + 'Xy9'.repeat(100)
+    const stderr = `gh: ${lead}\r\nAuthorize in your web browser:\r\n  ${url}`
+    const { runner } = createMockGh((args) => new CliCommandError('gh', args, 1, '', stderr))
+    const adapter = createGhCliGitHubAdapter(runner, { getVcsProvider: () => null })
+
+    await expect(adapter.submitRepoReview('acme', 'app', 10, 'APPROVE', 'LGTM')).rejects.toMatchObject({
+      message: `${lead.slice(0, 280)}… Authorize in your web browser: ${url}`
+    })
+  })
+
+  it.each([
+    [
+      'an inline URL',
+      'https://user:pass@example.com/orgs/acme/help more text',
+      'https://***@example.com/orgs/acme/help …'
+    ],
+    ['plain text', 'x'.repeat(50), 'xxxxxxxxxx…']
+  ])('shortens long repository diagnostics with %s', async (_, suffix, expected) => {
+    const lead = 'x'.repeat(269) + ' '
+    const { runner } = createMockGh((args) => new CliCommandError('gh', args, 1, '', lead + suffix))
+    const adapter = createGhCliGitHubAdapter(runner, { getVcsProvider: () => null, reposDir: '/repos' })
+    await expect(adapter.listAccountRepos({})).rejects.toMatchObject({ message: lead + expected })
+  })
+
   it.each([502, 503, 504, 429])('preserves HTML error guidance for HTTP %i', async (status) => {
     const { runner } = createMockGh(
       (args) => new CliCommandError('gh', args, 1, '<html>Too many requests</html>', `HTTP ${status}`)
