@@ -1,4 +1,4 @@
-import { and, asc, eq, ne, type SQL, sql } from 'drizzle-orm'
+import { and, asc, eq, type SQL, sql } from 'drizzle-orm'
 
 import { application } from '@application'
 import { type InsertJobScheduleRow, type JobScheduleRow, jobScheduleTable } from '@data/db/schemas/job'
@@ -72,7 +72,7 @@ export class JobScheduleService {
     return rows.map((r) => this.rowToSnapshot(r))
   }
 
-  isPaTargetReservedTx(tx: DbOrTx, sessionId: string, exceptId?: string): boolean {
+  isPaTargetReservedTx(tx: DbOrTx, sessionId: string): boolean {
     const path = '$.' + PA_PLAN_METADATA_KEY
     return Boolean(
       tx
@@ -83,8 +83,7 @@ export class JobScheduleService {
             eq(jobScheduleTable.type, 'agent.task'),
             sql`json_extract(${jobScheduleTable.metadata}, ${path + '.execution'}) = 'work'`,
             sql`json_extract(${jobScheduleTable.metadata}, ${path + '.targetSessionId'}) = ${sessionId}`,
-            sql`json_extract(${jobScheduleTable.metadata}, ${path + '.removed'}) IS NOT 1`,
-            exceptId ? ne(jobScheduleTable.id, exceptId) : undefined
+            sql`json_extract(${jobScheduleTable.metadata}, ${path + '.removed'}) IS NOT 1`
           )
         )
         .get()

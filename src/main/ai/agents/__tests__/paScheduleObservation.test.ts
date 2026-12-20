@@ -12,6 +12,7 @@ import { agentSessionMessagePartTable } from '@data/db/schemas/agentSessionMessa
 import { agentTaskRunTable } from '@data/db/schemas/agentTaskRun'
 import { fileEntryTable } from '@data/db/schemas/file'
 import { agentSessionMessageFileRefTable } from '@data/db/schemas/fileRelations'
+import { jobTable } from '@data/db/schemas/job'
 import { assistantPublicationTable } from '@data/db/schemas/personalAssistant'
 import { replaceAgentSessionMessagePartsTx } from '@data/services/agentSessionMessageTree'
 import { agentTaskRunService } from '@data/services/AgentTaskRunService'
@@ -21,16 +22,22 @@ import { jobScheduleService } from '@data/services/JobScheduleService'
 import { personalAssistantService } from '@data/services/PersonalAssistantService'
 import { readPiApprovalFacts } from '@main/ai/runtime/piDurable/piApprovalFacts'
 import { PA_OBSERVATION_RECORD_TOOL } from '@main/ai/toolApproval/readonlyEventPolicy'
+import { JobManager } from '@main/core/job/JobManager'
+import { BaseService } from '@main/core/lifecycle/BaseService'
 import type { PaPlan } from '@shared/data/api/schemas/paSchedules'
 import { withCherryMeta } from '@shared/data/types/uiParts'
 
-import { finishManagedScheduleTurn } from '../paScheduleAdmission'
+import { agentTaskJobHandler } from '../agentTaskJobHandler'
+import { eligibleScheduledRunTx, finishManagedScheduleTurn, handoffRun } from '../paScheduleAdmission'
+import { applyPaPlanChange } from '../paScheduleManagement'
 import {
   firstPaObservedAtTx,
   previousObservation,
   readPaObservationSource,
+  readPreviousPaObservation,
   recordPaObservation
 } from '../paScheduleObservation'
+import { registerRunTx } from '../paScheduleRuns'
 import { flushScheduledPublications } from '../paScheduleSettlement'
 
 describe('PA scheduled observations', () => {
@@ -214,6 +221,130 @@ describe('PA scheduled observations', () => {
 
     return { run, settle, sessionId, taskId, plan, sourceRef }
   }
+
+  it.for(['queued', 'running', 'paused', 'observed'] as const)(
+    'preserves an initial observation across edits without moving the timer (%s)',
+    async (state, { onTestFinished }) => {
+      const { taskId, sessionId, plan, run, settle } = await seedMonitor()
+      BaseService.resetInstances()
+      onTestFinished(() => BaseService.resetInstances())
+      const manager = new JobManager()
+      manager.registerHandler('agent.task', agentTaskJobHandler)
+      vi.spyOn(manager, 'dispatch').mockResolvedValue(undefined)
+      MockApplicationUtils.setService('JobManager', manager)
+      MockApplicationUtils.setService('SchedulerService', {
+        has: () => false,
+        registerSchedule: () => ({ dispose: () => {} })
+      })
+      if (state === 'observed') {
+        const turn = run('baseline', 1000)
+        await readPaObservationSource(turn, 'f1')
+        recordPaObservation(turn, 'baseline-observation')
+        settle('baseline', 'completed')
+      }
+      let originalId = plan.operationKey
+      if (state === 'running') run(originalId, 2000, true)
+      else {
+        const initial = fixture.db.transaction((tx) =>
+          registerRunTx(tx, taskId, plan.revision, { kind: 'initialize', operationId: plan.operationKey })
+        )
+        originalId = initial!
+        await handoffRun(originalId, taskId)
+      }
+      const at = Date.now() + 60_000
+      jobScheduleService.setNextRun(taskId, at)
+      const nextRun = new Date(at).toISOString()
+      if (state === 'paused') applyPaPlanChange({ id: taskId, action: 'pause', expectedRevision: 1 }, () => true)
+      const edit = (expectedRevision: number, instruction: string) =>
+        applyPaPlanChange({ id: taskId, action: 'edit', expectedRevision, patch: { instruction } }, () => true)
+      if (state === 'queued') {
+        fixture.sqlite.exec(`CREATE TEMP TRIGGER reject_initialization BEFORE INSERT ON agent_task_run
+          BEGIN SELECT RAISE(ABORT, 'initialization unavailable'); END`)
+        try {
+          expect(() => edit(1, 'Check all risks.')).toThrow()
+        } finally {
+          fixture.sqlite.exec('DROP TRIGGER reject_initialization')
+        }
+        expect(eligibleScheduledRunTx(fixture.db, sessionId)).toMatchObject({ plan: { revision: 1 } })
+        expect(fixture.db.select().from(jobTable).all()).toHaveLength(1)
+      }
+      const updated = edit(1, 'Check all risks.')
+      const original = agentTaskRunService.getManagedRunTx(fixture.db, originalId)
+      expect(original).toMatchObject(
+        state === 'running' ? { status: 'running' } : { status: 'cancelled', reasonCode: 'plan-revised' }
+      )
+      expect(updated).toMatchObject({ revision: 2, nextRun, queuedCount: state === 'observed' ? 0 : 1 })
+      if (state === 'observed') {
+        expect(updated?.firstObservedAt).toBe(1000)
+        expect(fixture.db.select().from(jobTable).all()).toHaveLength(1)
+        return
+      }
+      expect(edit(2, 'Check all risks.')).toMatchObject({ revision: 2, nextRun, queuedCount: 1 })
+      expect(edit(2, 'Check critical risks.')).toMatchObject({ revision: 3, nextRun, queuedCount: 1 })
+      const [replacement] = fixture.db
+        .select()
+        .from(agentTaskRunTable)
+        .where(eq(agentTaskRunTable.planRevision, 3))
+        .all()
+      expect(replacement).toMatchObject({ operationKind: 'initialize', status: 'queued' })
+      await handoffRun(replacement.id, taskId)
+      if (state === 'running') {
+        expect(eligibleScheduledRunTx(fixture.db, sessionId)).toBeNull()
+        settle(originalId, 'failed')
+      }
+      if (state === 'paused') {
+        expect(eligibleScheduledRunTx(fixture.db, sessionId)).toBeNull()
+        applyPaPlanChange({ id: taskId, action: 'resume', expectedRevision: 3 }, () => true)
+      }
+      expect(eligibleScheduledRunTx(fixture.db, sessionId)).toMatchObject({
+        run: { id: replacement.id },
+        plan: { revision: 3, instruction: 'Check critical risks.' }
+      })
+      expect(jobScheduleService.getById(taskId)).toMatchObject({ nextRun, lastRun: null })
+    }
+  )
+
+  it('reads a current-state source without writes and rejects cancellation or revocation before returning bytes', async () => {
+    const { run, taskId, plan, sourceRef } = await seedMonitor()
+    jobScheduleService.update(taskId, { metadata: { paPlan: { ...plan, observeOnCreate: false } } })
+    const turn = run('current', 1000)
+    const changes = fixture.sqlite.prepare('SELECT total_changes()').pluck()
+    const before = changes.get()
+    await expect(readPaObservationSource(turn, 'f1')).resolves.toBe('risk,A')
+    expect(changes.get()).toBe(before)
+
+    const controller = new AbortController()
+    const cancelled = readPaObservationSource(turn, 'f1', controller.signal)
+    controller.abort()
+    await expect(cancelled).rejects.toMatchObject({ name: 'AbortError' })
+
+    const revoked = readPaObservationSource(turn, 'f1')
+    fixture.db
+      .delete(agentSessionMessageFileRefTable)
+      .where(eq(agentSessionMessageFileRefTable.sourceId, sourceRef))
+      .run()
+    await expect(revoked).rejects.toMatchObject({ code: 'NOT_FOUND' })
+  })
+
+  it('ignores legacy read evidence and comparison history on current-state plans', async () => {
+    const { run, settle, taskId, plan } = await seedMonitor()
+    const earlier = run('earlier', 1000)
+    await readPaObservationSource(earlier, 'f1')
+    recordPaObservation(earlier, 'earlier-observation')
+    settle('earlier', 'completed')
+    const turn = run('current', 2000)
+    await readPaObservationSource(turn, 'f1')
+    const ordinary = { ...plan, observeOnCreate: false }
+    jobScheduleService.update(taskId, { metadata: { paPlan: ordinary } })
+
+    expect(() => recordPaObservation(turn, 'current-observation')).toThrow(
+      expect.objectContaining({ code: 'NOT_FOUND' })
+    )
+    expect(() => readPreviousPaObservation(turn)).toThrow(expect.objectContaining({ code: 'NOT_FOUND' }))
+    expect(previousObservation('current')).toBeNull()
+    expect(firstPaObservedAtTx(fixture.db, taskId, ordinary)).toBeUndefined()
+    expect(agentTaskRunService.getManagedRunTx(fixture.db, 'current')?.observedAt).toBeNull()
+  })
 
   it('keeps both confirmed observations and one private notice when the project pauses during settlement', async () => {
     const workspaceId = agentWorkspaceService.findOrCreateByPath(path.join(os.tmpdir(), 'pa-risks')).id

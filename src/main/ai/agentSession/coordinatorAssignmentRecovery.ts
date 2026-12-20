@@ -17,6 +17,7 @@ import { assistantWorkService as works } from '@data/services/AssistantWorkServi
 import { personalAssistantService as pa } from '@data/services/PersonalAssistantService'
 import { ErrorCode, isDataApiError } from '@shared/data/api/errors'
 
+import { publishCoordinatorDelivery } from './coordinatorEvents'
 import { closeExpiredScheduleAssignmentTx, closeFailedProjectStartTx } from './coordinatorReply'
 
 function deliveryTx(tx: DbOrTx, sessionId: string, id: string) {
@@ -127,7 +128,7 @@ export async function reconcileAssignments(sessionId?: string): Promise<void> {
     changed = true
     if (result.notice) {
       messages.publishDeliveryChanges([result.notice])
-      service.kick(result.notice.sessionId)
+      publishCoordinatorDelivery('receipt', result.notice)
     }
   }
   if (changed) publications.notify()

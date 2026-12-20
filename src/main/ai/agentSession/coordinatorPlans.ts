@@ -18,7 +18,7 @@ import { listWorkTargets } from './coordinatorDispatch'
 import { selectedProjectTx } from './coordinatorProjects'
 import { assertCoordinatorTurn, coordinatorRef, type TrustedTurn } from './paAccess'
 
-export type ModelPlanCreate = Omit<PlanInput, 'id' | 'expectedRevision' | 'workspaceId' | 'ownerWorkRef' | 'target'> & {
+export type ModelPlanCreate = Omit<PlanInput, 'workspaceId' | 'ownerWorkRef' | 'target'> & {
   project?: string
   ownerWork?: string
   target?: { kind: 'work' | 'session'; ref: string } | { kind: 'coordinator'; project?: string }

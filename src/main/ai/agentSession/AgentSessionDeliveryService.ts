@@ -15,7 +15,7 @@ import {
 } from '@main/ai/agents/paScheduleAdmission'
 import { ownerScheduleWakeTargetsTx } from '@main/ai/agents/paScheduleAwareness'
 import { flushScheduledPublications, settleReadyPaReminder } from '@main/ai/agents/paScheduleSettlement'
-import { reconcileOwnerScheduleWake, startOwnerScheduleWake } from '@main/ai/agents/paScheduleWake'
+import { reconcileOwnerScheduleWake } from '@main/ai/agents/paScheduleWake'
 import { isAgentSessionWorkspaceError } from '@main/ai/runtime/agentSessionWorkspace'
 import { BaseService, DependsOn, type Disposable, Injectable, Phase, ServicePhase } from '@main/core/lifecycle'
 import type { AgentSessionScheduledRun, DeliveryPayload } from '@shared/ai/agentSessionDelivery'
@@ -32,7 +32,7 @@ import {
   type StreamListener
 } from '../streamManager'
 import { reconcileAssignments } from './coordinatorAssignmentRecovery'
-import { onCoordinatorEvent, publishCoordinatorEvent } from './coordinatorEvents'
+import { onCoordinatorEvent, publishCoordinatorDelivery, publishCoordinatorEvent } from './coordinatorEvents'
 import { coordinatorService } from './CoordinatorService'
 import { durableDeliveryTarget, recoverSessionDeliveries } from './recoverSessionDeliveries'
 
@@ -105,10 +105,7 @@ export class AgentSessionDeliveryService extends BaseService {
     this.registerDisposable(
       runtime.onTurnTerminal((event) => {
         if (event.boundary === 'row-roll') return
-        if (finishManagedScheduleTurn(event)) {
-          this.kick(event.sessionId)
-          return
-        }
+        if (finishManagedScheduleTurn(event)) return
         this.track(`terminal:${event.assistantMessageId}`, this.handleTurnTerminal(event))
       })
     )
@@ -120,6 +117,11 @@ export class AgentSessionDeliveryService extends BaseService {
         }
         if (event.kind === 'idle') publications.notify()
         this.kick(event.sessionId)
+      })
+    )
+    this.registerDisposable(
+      personalAssistantService.onWorkAccessChanged(({ resumed }) => {
+        if (resumed) publishCoordinatorEvent({ kind: 'resumed' })
       })
     )
     this.registerDisposable(
@@ -161,7 +163,7 @@ export class AgentSessionDeliveryService extends BaseService {
       ...input,
       senderMessageId: application.get('AgentSessionRuntimeService').getExecutionHead(input.senderSessionId)
     })
-    this.kick(message.sessionId)
+    publishCoordinatorDelivery('input', message)
     return message
   }
 
@@ -174,7 +176,7 @@ export class AgentSessionDeliveryService extends BaseService {
       ...input,
       senderMessageId: application.get('AgentSessionRuntimeService').getExecutionHead(input.senderSessionId)
     })
-    this.kick(created.message.sessionId)
+    publishCoordinatorDelivery('input', created.message)
     return created
   }
 
@@ -326,8 +328,7 @@ export class AgentSessionDeliveryService extends BaseService {
       const choice = coordinatorService.nextBackgroundInputTx(db, sessionId, next)
       if (choice?.source === 'schedule') {
         if (!schedulesReady) return
-        const start = choice.wake ? startOwnerScheduleWake : startManagedScheduleTurn
-        await start({
+        await startManagedScheduleTurn({
           sessionId,
           runId: choice.ref,
           subscriber: new AgentSessionDeliverySubscriber(choice.ref),
@@ -338,7 +339,7 @@ export class AgentSessionDeliveryService extends BaseService {
               sessionId,
               this.nextAcceptedDeliveryTx(tx, sessionId)
             )
-            return current?.source === 'schedule' && current.ref === choice.ref && current.wake === choice.wake
+            return current?.source === 'schedule' && current.ref === choice.ref
           }
         })
         return
@@ -567,7 +568,7 @@ export class AgentSessionDeliveryService extends BaseService {
           assistantMessageId: persisted.assistantMessageId,
           error
         })
-        if (result) this.kick(result.sessionId)
+        if (result) publishCoordinatorDelivery('receipt', result)
         outcome = 'settled'
       }
     })
@@ -608,7 +609,7 @@ export class AgentSessionDeliveryService extends BaseService {
       code: deliveryError.code,
       error
     })
-    if (result) this.kick(result.sessionId)
+    if (result) publishCoordinatorDelivery('receipt', result)
   }
 
   private async handleTurnTerminal(event: {
@@ -624,7 +625,7 @@ export class AgentSessionDeliveryService extends BaseService {
       assistantMessageId: event.assistantMessageId,
       outcome: event.status === 'success' ? 'success' : event.status === 'paused' ? 'interrupted' : 'failed'
     })
-    if (result) publishCoordinatorEvent({ kind: 'receipt', sessionId: result.sessionId, ref: result.id })
+    if (result) publishCoordinatorDelivery('receipt', result)
     if (request.delivery?.coordinated && request.delivery.replyPolicy === 'none')
       await this.sweepAssignments(event.sessionId)
   }
@@ -646,7 +647,7 @@ export class AgentSessionDeliveryService extends BaseService {
           code: 'DELIVERY_TURN_DELETED',
           message: 'The delivery turn was deleted before it could be finalized'
         })
-        if (result) this.kick(result.sessionId)
+        if (result) publishCoordinatorDelivery('receipt', result)
         return false
       }
       throw error
@@ -680,7 +681,7 @@ export class AgentSessionDeliveryService extends BaseService {
       assistantMessageId: assistant.id,
       outcome: assistant.status === 'success' ? 'success' : assistant.status === 'paused' ? 'interrupted' : 'failed'
     })
-    if (result) this.kick(result.sessionId)
+    if (result) publishCoordinatorDelivery('receipt', result)
     return false
   }
 }

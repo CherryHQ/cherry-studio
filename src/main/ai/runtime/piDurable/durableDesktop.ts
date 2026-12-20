@@ -9,6 +9,7 @@ import { personalAssistantService } from '@data/services/PersonalAssistantServic
 import { providerService } from '@data/services/ProviderService'
 import { ensureAgentDataDirectory } from '@main/ai/agents/agentDataDirectory'
 import { resolveAgentCapabilities, resolveMountedMcpServers } from '@main/ai/agents/builtin/builtinAgentCapabilities'
+import { assertScheduledReservationTx } from '@main/ai/agents/paScheduleAdmission'
 import { PA_SCHEDULE_DELIVERY_TOOL } from '@main/ai/agents/paScheduleSettlement'
 import { createTrustedTurn, mayDispatchScheduledWork } from '@main/ai/agentSession/paAccess'
 import { buildMcpToolWireId } from '@main/ai/mcp/mcpToolId'
@@ -251,6 +252,10 @@ export async function prepareDurableDesktop(
     }
     const scheduledNoticeScope = projectRoot ? 'project' : getCoordinatorRootThreadId ? 'global' : 'work'
     const managed = input.managedSchedule
+    const plan =
+      managed && !restricted
+        ? assertScheduledReservationTx(application.get('DbService').getDb(), session.id, managed.runId, managed).plan
+        : undefined
     const approval = {
       sessionId: input.sessionId,
       workspacePath: cwd,
@@ -318,7 +323,7 @@ export async function prepareDurableDesktop(
     const registry = native.createRegistry()
     if (initializing) {
       if (!durableRoot) throw new Error('A scheduled observation requires a bound native root.')
-      registry.install(createPaObservationTools(native, durableRoot, approval, true))
+      registry.install(createPaObservationTools(native, durableRoot, approval, 'initialize'))
     } else if (!waking) {
       const coding = tools.createCodingTools({ images: await images.createNodePhotonImages() })
       const workspaceAuthority =
@@ -374,18 +379,26 @@ export async function prepareDurableDesktop(
       registry.install(createCodemodeExtension({ sandbox: new CodemodeSandbox(), models: false }))
       registry.install(createToolSearchExtension())
       registry.install(mcp.extension)
-      if (durableRoot) {
-        registry.install(createPaObservationTools(native, durableRoot, approval, false))
-        registry.install(createPaScheduleDeliveryTools(native, durableRoot, approval, scheduledNoticeScope))
+      if (durableRoot && plan) {
+        if (plan.sources.length)
+          registry.install(
+            createPaObservationTools(native, durableRoot, approval, plan.observeOnCreate ? 'compare' : 'read')
+          )
+        if (plan.delivery !== 'silent')
+          registry.install(createPaScheduleDeliveryTools(native, durableRoot, approval, scheduledNoticeScope))
+      } else if (durableRoot) {
         registry.install(createPaScheduleStatusTool(native, durableRoot))
       }
       if (durableRoot && getCoordinatorRootThreadId) {
         // Reserve the entire namespace, but expose only the directions this fixed root can use.
-        const available = coordinatorTools.filter((tool) =>
-          projectRoot
-            ? ['list_work', 'dispatch_work', 'reply', 'send_to_user'].includes(tool.name)
-            : tool.name !== 'reply'
-        )
+        const available = coordinatorTools.filter(({ name }) => {
+          if (plan) {
+            if (name === 'coordinate_project') return !projectRoot && !!plan.workspaceId
+            if (name === 'send_to_user') return !projectRoot && plan.delivery !== 'silent'
+            return name === 'list_work' || name === 'dispatch_work'
+          }
+          return projectRoot ? ['list_work', 'dispatch_work', 'reply', 'send_to_user'].includes(name) : name !== 'reply'
+        })
         registry.install(createDurableCoordinatorTools(native, durableRoot, approval, available, workApprovals))
       }
     }
@@ -489,7 +502,9 @@ export async function prepareDurableDesktop(
     const rootExtensions = installed.filter((extension) => extension.name !== childDesktopName)
     const agentConfig: AgentChange = {
       extensions: rootExtensions,
-      tools: restricted ? rootExtensions.flatMap((extension) => extension.tools ?? []) : { remove: disabledTools },
+      tools: restricted
+        ? rootExtensions.flatMap((extension) => extension.tools ?? []).filter((tool) => !isDisabled(tool.name))
+        : { remove: disabledTools },
       ...(restricted && { compaction: { enabled: false } }),
       cwd,
       instructions: initializing

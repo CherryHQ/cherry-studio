@@ -178,7 +178,6 @@ export async function readPaObservationSource(
   const initial = liveObservation(db.getDb(), turn)
   const source = initial.plan.sources.find((item) => item.ref === ref)
   if (!source) return unavailable()
-  const key = sourceKey(initial.plan)
   let text: string
   const workspace = source.workspaceFileId
     ? readPaWorkspaceFileTx(db.getDb(), source, initial.plan.workspaceId)
@@ -205,10 +204,19 @@ export async function readPaObservationSource(
     return unavailable()
   }
   signal?.throwIfAborted()
-  db.withWriteTx((tx) => {
+  const recheck = (tx: DbOrTx) => {
     const { plan, run } = liveObservation(tx, turn)
-    if (sourceKey(plan) !== key) unavailable()
+    if (run.id !== initial.run.id || !isDeepStrictEqual(plan, initial.plan)) unavailable()
     if (workspace && !isDeepStrictEqual(workspace, readPaWorkspaceFileTx(tx, source, plan.workspaceId))) unavailable()
+    return run
+  }
+  if (!initial.plan.observeOnCreate) {
+    recheck(db.getDb())
+    return text
+  }
+  db.withWriteTx((tx) => {
+    const run = recheck(tx)
+    const key = sourceKey(initial.plan)
     const old = readEvidence(run)
     if (old && old.sourceKey !== key) unavailable()
     if (run.observedAt === null)
@@ -221,6 +229,7 @@ export async function readPaObservationSource(
 export function recordPaObservation(turn: ObservationTurn, callId: string): void {
   application.get('DbService').withWriteTx((tx) => {
     const { plan, run } = liveObservation(tx, turn)
+    if (!plan.observeOnCreate) unavailable()
     const evidence = readEvidence(run)
     if (
       !evidence ||
@@ -295,6 +304,7 @@ export function completePaObservationTx(
   plan: PaPlan
 ): { observedAt: number; resultRef: string } | null {
   if (
+    !plan.observeOnCreate ||
     run.planRevision !== plan.revision ||
     run.targetSessionId !== plan.targetSessionId ||
     !run.assistantMessageId ||
@@ -305,7 +315,7 @@ export function completePaObservationTx(
   const current = schedule && readPaPlan(schedule.metadata)
   if (
     !schedule ||
-    !current ||
+    !current?.observeOnCreate ||
     current.removed ||
     current.revision !== plan.revision ||
     current.targetAgentId !== run.agentId
@@ -323,6 +333,7 @@ export function completePaObservationTx(
 }
 
 export function firstPaObservedAtTx(tx: DbOrTx, taskId: string, plan: PaPlan): number | undefined {
+  if (!plan.observeOnCreate) return
   const key = sourceKey(plan)
   return (
     successfulObservations(tx, taskId).findLast((run) => readEvidence(run)?.sourceKey === key)?.observedAt ?? undefined
@@ -340,6 +351,7 @@ export function previousObservation(runId: string): { runId: string; observedAt:
 }
 
 export function priorPaObservationTx(tx: DbOrTx, run: AgentTaskRunRow, plan: PaPlan) {
+  if (!plan.observeOnCreate) return null
   const key = sourceKey(plan)
   const cutoff = run.startedAt ?? run.scheduledAt
   const prior = successfulObservations(tx, run.taskId, run.id).find(
@@ -366,8 +378,8 @@ export function readPreviousObservationText(runId: string, resultRef: string): s
 
 /** Only the authorized current execution may request its prior comparable observation. */
 export function readPreviousPaObservation(turn: ObservationTurn): { text: string; observedAt: number } | null {
-  const { run } = liveObservation(application.get('DbService').getDb(), turn)
-  if (run.operationKind === 'initialize') return unavailable()
+  const { plan, run } = liveObservation(application.get('DbService').getDb(), turn)
+  if (!plan.observeOnCreate || run.operationKind === 'initialize') return unavailable()
   const prior = previousObservation(run.id)
   const text = prior && readPreviousObservationText(run.id, prior.resultRef)
   return prior && text !== null ? { text, observedAt: prior.observedAt } : null

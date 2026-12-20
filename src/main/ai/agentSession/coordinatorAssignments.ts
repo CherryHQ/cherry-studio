@@ -19,6 +19,7 @@ import { DataApiErrorFactory } from '@shared/data/api/errors'
 import type { PersonalAssistantApprovalPreview } from '@shared/ipc/schemas/ai'
 
 import { assertSelectedWork, digest, directoryIdentity, type WorkInput } from './coordinatorDispatch'
+import { publishCoordinatorDelivery } from './coordinatorEvents'
 import { assertMaterialReader } from './coordinatorMaterialAccess'
 import { selectedProjectTx } from './coordinatorProjects'
 import { assertCoordinatorTurn, assertScheduledDispatchTx, type TrustedTurn } from './paAccess'
@@ -241,7 +242,7 @@ export async function coordinateProject(
   })
   if (result.request) {
     messages.publishDeliveryChanges([result.request])
-    application.get('AgentSessionDeliveryService').kick(result.row.sessionId)
+    publishCoordinatorDelivery('input', result.request)
   }
   return receipt(result.row)
 }

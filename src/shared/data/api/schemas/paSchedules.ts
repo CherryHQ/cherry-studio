@@ -7,6 +7,11 @@ const PlanOwnerSchema = z.enum(['global', 'project', 'work'])
 const PlanExecutionSchema = z.enum(['remind', 'work', 'coordinate'])
 const PlanAwarenessSchema = z.enum(['lookup', 'next_turn', 'wake'])
 const PlanDeliverySchema = z.enum(['always', 'conditional', 'silent'])
+const PlanTextSchema = z
+  .string()
+  .min(1)
+  .max(10_000)
+  .refine((text) => Boolean(text.trim()), 'Provide non-blank text.')
 const PlanTargetSchema = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('work'), ref: ReferenceSchema }),
   z.strictObject({ kind: z.literal('session'), ref: ReferenceSchema }),
@@ -15,8 +20,6 @@ const PlanTargetSchema = z.discriminatedUnion('kind', [
 
 export const PlanInputSchema = z
   .strictObject({
-    id: ReferenceSchema.optional(),
-    expectedRevision: z.int().positive().optional(),
     item: z.int().min(1).max(64).optional(),
     owner: PlanOwnerSchema,
     workspaceId: ReferenceSchema.optional(),
@@ -25,8 +28,8 @@ export const PlanInputSchema = z
     target: PlanTargetSchema.optional(),
     awareness: PlanAwarenessSchema,
     delivery: PlanDeliverySchema,
-    condition: z.string().min(1).max(10_000).optional(),
-    instruction: z.string().min(1).max(10_000),
+    condition: PlanTextSchema.optional(),
+    instruction: PlanTextSchema,
     attachments: z.array(ReferenceSchema).max(32).optional(),
     timezone: z.string().min(1).max(120),
     trigger: TimeTriggerSchema,
@@ -37,8 +40,6 @@ export const PlanInputSchema = z
   .superRefine((plan, ctx) => {
     const invalid = (field: keyof typeof plan, message: string) =>
       ctx.addIssue({ code: 'custom', path: [field], message })
-    if ((plan.id === undefined) !== (plan.expectedRevision === undefined))
-      invalid('expectedRevision', 'Provide a plan ID and revision together.')
     if ((plan.owner === 'work') !== Boolean(plan.ownerWorkRef))
       invalid('ownerWorkRef', 'A work-owned plan requires an existing work reference.')
     if ((plan.owner === 'global' && plan.workspaceId) || (plan.owner === 'project' && !plan.workspaceId))
@@ -49,10 +50,7 @@ export const PlanInputSchema = z
       (plan.execution === 'remind' && plan.target)
     )
       invalid('target', 'Select a target that matches the execution mode.')
-    if (
-      (plan.delivery === 'conditional' && !plan.condition?.trim()) ||
-      (plan.delivery !== 'conditional' && plan.condition !== undefined)
-    )
+    if ((plan.delivery === 'conditional') !== (plan.condition !== undefined))
       invalid('condition', 'Conditional delivery requires the user’s condition.')
     if ((plan.hasDependencies || plan.deadline) && plan.awareness !== 'wake')
       invalid('awareness', 'Plans with dependencies or a deadline must wake their owner.')
@@ -60,7 +58,6 @@ export const PlanInputSchema = z
       invalid('execution', 'Select work or a coordinator to evaluate a delivery condition.')
     if (plan.observeOnCreate && plan.execution === 'remind')
       invalid('observeOnCreate', 'Reminders use the scheduled time.')
-    if (!plan.instruction.trim()) invalid('instruction', 'Provide an instruction.')
     try {
       new Intl.DateTimeFormat('en', { timeZone: plan.timezone })
     } catch {
@@ -149,11 +146,15 @@ const PlanTimezoneSchema = z
 
 export const PlanEditPatchSchema = z
   .strictObject({
+    instruction: PlanTextSchema.optional(),
+    delivery: PlanDeliverySchema.optional(),
+    condition: PlanTextSchema.optional(),
     timezone: PlanTimezoneSchema.optional(),
     trigger: TimeTriggerSchema.optional()
   })
   .superRefine((patch, ctx) => {
-    if (!patch.timezone && !patch.trigger) ctx.addIssue({ code: 'custom', message: 'Provide a time zone or trigger.' })
+    if (Object.values(patch).every((value) => value === undefined))
+      ctx.addIssue({ code: 'custom', message: 'Provide at least one change.' })
     if (patch.trigger?.kind !== 'cron' || !patch.trigger.timezone) return
     if (
       !PlanTimezoneSchema.safeParse(patch.trigger.timezone).success ||

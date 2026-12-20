@@ -1,16 +1,28 @@
 import { insertAgentSessionMessages } from '@test-helpers/db'
 import { MockApplicationUtils } from '@test-mocks/main/application'
-import { eq } from 'drizzle-orm'
-import { vi } from 'vitest'
+import { and, eq, sql } from 'drizzle-orm'
+import { onTestFinished, vi } from 'vitest'
 
 import { application } from '@application'
 import { agentDurableStoreTable } from '@data/db/schemas/agentDurableStore'
 import { agentSessionContextTable } from '@data/db/schemas/agentSessionContext'
 import { agentSessionMessageTable as messages } from '@data/db/schemas/agentSessionMessage'
-import type { DbType } from '@data/db/types'
+import { agentTaskRunTable as runs } from '@data/db/schemas/agentTaskRun'
+import type { DbOrTx, DbType } from '@data/db/types'
+import { agentSessionMessageService as messageService } from '@data/services/AgentSessionMessageService'
 import { personalAssistantService } from '@data/services/PersonalAssistantService'
+import { onCoordinatorEvent } from '@main/ai/agentSession/coordinatorEvents'
 import { createTrustedTurn } from '@main/ai/agentSession/paAccess'
 import { runtimeDriverRegistry } from '@main/ai/runtime/registry'
+
+export function observeCoordinatorDeliveries() {
+  const kick = vi.fn()
+  const subscription = onCoordinatorEvent((event) => {
+    if (event.kind === 'input' || event.kind === 'receipt') kick(event.sessionId)
+  })
+  onTestFinished(() => subscription.dispose())
+  return kick
+}
 
 /** Seed only the native call boundary. Work, deliveries and authorization use production services. */
 export function seedCoordinatorTurn(db: DbType, workspaceId?: string) {
@@ -34,7 +46,7 @@ export function seedCoordinatorTurn(db: DbType, workspaceId?: string) {
       durableStoreId: 'native-store' + suffix
     })
     .run()
-  const kick = vi.fn()
+  const kick = observeCoordinatorDeliveries()
   const abort = vi.fn()
   let active: string | undefined
   let headless = false
@@ -148,4 +160,25 @@ export function seedCoordinatorTurn(db: DbType, workspaceId?: string) {
       liveWorker = turn
     }
   }
+}
+
+/** Recreate the private reservation written by clients that ran a model just to acknowledge status. */
+export function seedLegacyScheduleWakeTx(
+  tx: DbOrTx,
+  sessionId: string,
+  runId: string,
+  refs: { userMessageId: string; assistantMessageId: string }
+) {
+  tx.update(runs).set({ ownerAwarenessInputId: refs.userMessageId }).where(eq(runs.id, runId)).run()
+  messageService.linkReplyTx(tx, sessionId, [refs.userMessageId], refs.assistantMessageId)
+  tx.update(messages)
+    .set({ data: sql`json_set(${messages.data}, '$.coordinatedWork', json('true'))` })
+    .where(
+      and(eq(messages.sessionId, sessionId), sql`${messages.id} IN (${refs.userMessageId}, ${refs.assistantMessageId})`)
+    )
+    .run()
+  tx.update(messages)
+    .set({ data: sql`json_set(${messages.data}, '$.paScheduleWake', ${runId})` })
+    .where(and(eq(messages.sessionId, sessionId), eq(messages.id, refs.userMessageId)))
+    .run()
 }

@@ -14,7 +14,7 @@ import { assertCoordinatorTurn, type TrustedTurn } from '@main/ai/agentSession/p
 import { readPaPlanSourceTx } from '@main/ai/messages/coordinatorAttachments'
 import { DataApiErrorFactory } from '@shared/data/api/errors'
 import { isActiveAgentTaskRunStatus } from '@shared/data/api/schemas/agentTaskRuns'
-import { type JobScheduleSnapshot, type TimeTrigger, triggersEqual } from '@shared/data/api/schemas/jobs'
+import type { JobScheduleSnapshot, TimeTrigger } from '@shared/data/api/schemas/jobs'
 import {
   PA_PLAN_METADATA_KEY,
   type PaPlan,
@@ -138,24 +138,24 @@ function scheduleTrigger(input: PlanInput): TimeTrigger {
 }
 
 export function paPlanMetadata(
-  schedule: JobScheduleSnapshot | null,
+  schedule: JobScheduleSnapshot,
   plan: PaPlan,
   trigger: TimeTrigger,
   rearm: boolean
 ): Record<string, unknown> {
-  const metadata: Record<string, unknown> = { ...schedule?.metadata, [PA_PLAN_METADATA_KEY]: plan }
+  const metadata: Record<string, unknown> = { ...schedule.metadata, [PA_PLAN_METADATA_KEY]: plan }
   if (!rearm) {
-    // Editing the time zone of an exhausted once changes the plan revision, not the occurrence.
-    if (trigger.kind === 'once' && schedule?.nextRun === null) metadata.paOnceRevision ??= plan.revision - 1
+    // Preserve the original occurrence across edits to an exhausted one-time plan.
+    if (trigger.kind === 'once' && schedule.nextRun === null) metadata.paOnceRevision ??= plan.revision - 1
     return metadata
   }
-  const previous = schedule?.trigger
+  const previous = schedule.trigger
   delete metadata.paOnceRevision
   delete metadata.paPauseWindow
   const remaining = metadata.paCronRemaining
   delete metadata.paCronRemaining
   if (
-    previous?.kind === 'cron' &&
+    previous.kind === 'cron' &&
     previous.limit !== undefined &&
     trigger.kind === 'cron' &&
     trigger.limit !== undefined &&
@@ -199,16 +199,10 @@ export function savePaPlan(origin: TrustedTurn, request: PlanInput): PlanCardDat
   ])
   const jobManager = application.get('JobManager')
   if (application.getExisting('AiStreamManager')?.isWriteQuiesced)
-    throw DataApiErrorFactory.resourceLocked('Plan', input.id ?? scheduleName, 'paused write operations')
+    throw DataApiErrorFactory.resourceLocked('Plan', scheduleName, 'paused write operations')
   const result = application.get('DbService').withWriteTx((tx) => {
     const selected = selectedProjectTx(tx, origin)
-    const existing = input.id
-      ? schedules.getByIdTx(tx, input.id)
-      : schedules.getByTypeAndNameTx(tx, AGENT_TASK, scheduleName)
-    const prior = existing?.type === AGENT_TASK ? readPaPlan(existing.metadata) : null
-
-    if (existing && !prior) unavailable()
-    if (input.id && !prior) unavailable()
+    const existing = schedules.getByTypeAndNameTx(tx, AGENT_TASK, scheduleName)
     const notifyCoordinatorCreated =
       !existing &&
       selected !== undefined &&
@@ -220,51 +214,45 @@ export function savePaPlan(origin: TrustedTurn, request: PlanInput): PlanCardDat
         ? pa.ensureProjectCoordinatorTx(tx, selected)
         : undefined
     const owners = resolveOwnersTx(tx, origin, input, selected)
-    if (
-      prior &&
-      (prior.removed ||
+    if (existing) {
+      const prior = readPaPlan(existing.metadata)
+      if (
+        !prior ||
+        prior.removed ||
         prior.owner !== input.owner ||
         prior.ownerWorkRef !== input.ownerWorkRef ||
         prior.ownerSessionId !== owners.ownerSessionId ||
-        prior.workspaceId !== owners.workspaceId)
-    )
-      unavailable()
-    if (!input.id && existing && prior) {
+        prior.workspaceId !== owners.workspaceId
+      )
+        unavailable()
       if (prior.intentDigest !== fingerprint) conflict()
       if (!verifyPaPlanTx(tx, existing, prior)) unavailable()
-      return { card: toPlanCard(tx, existing, prior), rearm: false, changed: false }
+      return { card: toPlanCard(tx, existing, prior), created: false }
     }
-    if (prior && prior.revision !== input.expectedRevision) conflict()
-    if (prior && existing && !verifyPaPlanTx(tx, existing, prior)) unavailable()
 
-    const sources =
-      input.attachments === undefined && prior
-        ? prior.sources
-        : [...new Set(input.attachments)].map((ref) =>
-            readPaPlanSourceTx(tx, origin.sessionId, origin.sourceRef, ref, owners.workspaceId)
-          )
+    const sources = [...new Set(input.attachments)].map((ref) =>
+      readPaPlanSourceTx(tx, origin.sessionId, origin.sourceRef, ref, owners.workspaceId)
+    )
     const target = planTargetTx(tx, origin, input, owners)
     if (
       target?.targetSessionId &&
       input.execution === 'work' &&
-      schedules.isPaTargetReservedTx(tx, target.targetSessionId, existing?.id)
+      schedules.isPaTargetReservedTx(tx, target.targetSessionId)
     )
       conflict()
 
     const plan: PaPlan = {
-      operationKey: prior?.operationKey ?? operationKey,
-      intentDigest: prior?.intentDigest ?? fingerprint,
-      originSessionId: prior?.originSessionId ?? origin.sessionId,
-      originSourceRef: prior?.originSourceRef ?? origin.sourceRef,
+      operationKey,
+      intentDigest: fingerprint,
+      originSessionId: origin.sessionId,
+      originSourceRef: origin.sourceRef,
       targetAuthoritySessionId: origin.sessionId,
-      revision: (prior?.revision ?? 0) + 1,
+      revision: 1,
       ...owners,
       owner: input.owner,
       ownerWorkRef: input.ownerWorkRef,
       execution: input.execution,
       ...target,
-      ...(prior?.targetBranch &&
-        prior.targetSessionId === target?.targetSessionId && { targetBranch: prior.targetBranch }),
       awareness: input.awareness,
       delivery: input.delivery,
       condition: input.condition,
@@ -277,33 +265,28 @@ export function savePaPlan(origin: TrustedTurn, request: PlanInput): PlanCardDat
     }
     assertPaPlanScopeTx(tx, plan)
 
-    const rearm = !existing || !triggersEqual(existing.trigger, trigger)
-    const metadata = paPlanMetadata(existing, plan, trigger, rearm)
-    const id =
-      existing?.id ??
-      jobManager.registerJobScheduleTx(tx, {
-        type: AGENT_TASK,
-        name: scheduleName,
-        trigger,
-        jobInputTemplate: { paPlanId: operationKey },
-        metadata,
-        catchUpPolicy: { kind: 'skip-missed' }
-      }).id
-    const saved = jobManager.updateJobScheduleTx(tx, id, {
-      ...(existing ? { metadata } : { jobInputTemplate: { paPlanId: id } }),
-      ...(existing && rearm ? { trigger } : {})
+    const { id } = jobManager.registerJobScheduleTx(tx, {
+      type: AGENT_TASK,
+      name: scheduleName,
+      trigger,
+      jobInputTemplate: { paPlanId: operationKey },
+      metadata: { [PA_PLAN_METADATA_KEY]: plan },
+      catchUpPolicy: { kind: 'skip-missed' }
     })
+    const saved = jobManager.updateJobScheduleTx(tx, id, { jobInputTemplate: { paPlanId: id } })
     if (!saved) unavailable()
-    if (rearm) rearmPaPlanTx(tx, saved, Date.now())
-    if (!prior && plan.observeOnCreate) {
+    rearmPaPlanTx(tx, saved, Date.now())
+    if (plan.observeOnCreate) {
       if (!registerRunTx(tx, id, plan.revision, { kind: 'initialize', operationId: operationKey })) unavailable()
     }
     const schedule = schedules.getByIdTx(tx, id)
     if (!schedule) unavailable()
-    return { card: toPlanCard(tx, schedule, plan), rearm, changed: true, notifyCoordinatorCreated }
+    return { card: toPlanCard(tx, schedule, plan), created: true, notifyCoordinatorCreated }
   })
   result.notifyCoordinatorCreated?.()
-  if (result.rearm) jobManager.syncJobScheduleTimerById(result.card.id)
-  if (result.changed) notifyPaPlanCards(result.card.id, input.id ? 'projection' : 'membership')
+  if (result.created) {
+    jobManager.syncJobScheduleTimerById(result.card.id)
+    notifyPaPlanCards(result.card.id, 'membership')
+  }
   return result.card
 }

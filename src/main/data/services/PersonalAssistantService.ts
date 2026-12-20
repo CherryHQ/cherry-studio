@@ -126,7 +126,7 @@ function readReply(db: DbOrTx, sessionId: string, id: string) {
 export type CoordinatorBinding = PersonalAssistantBinding & { workspaceId?: string }
 
 class PersonalAssistantService {
-  private readonly workAccessChanged = new Emitter<void>()
+  private readonly workAccessChanged = new Emitter<{ resumed: boolean }>()
   readonly onWorkAccessChanged = this.workAccessChanged.event
 
   listProjects(): ProjectScope[] {
@@ -182,12 +182,11 @@ class PersonalAssistantService {
         scheduleIds
       }
     })
-    this.workAccessChanged.fire()
+    this.workAccessChanged.fire({ resumed })
     const effects: DataApiDataChangeEffect[] = [
       { endpoint: '/pa/scopes', kind: 'projection', entityIds: [workspaceId] }
     ]
     if (update?.renamed) effects.push(...update.effects)
-    if (resumed) application.getExisting('AgentSessionDeliveryService')?.kick()
     if (scheduleIds.length) jobs?.syncRecoveredProjectPlans(scheduleIds)
     if (jobs && (update?.renamed || scheduleIds.length > 0))
       effects.push({
@@ -401,7 +400,7 @@ class PersonalAssistantService {
         retireManagedScheduleContextsTx(tx, sessionId)
       }
     })
-    if (!linked) this.workAccessChanged.fire()
+    if (!linked) this.workAccessChanged.fire({ resumed: false })
   }
 
   projectTurnTx(tx: DbOrTx, sessionId: string, inputId: string, turnRef?: string) {

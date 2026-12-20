@@ -47,6 +47,7 @@ import { isUniqueModelId } from '@shared/data/types/model'
 import type { PersonalAssistantApprovalPreview } from '@shared/ipc/schemas/ai'
 import { KeyedMutex } from '@shared/utils/async'
 
+import { publishCoordinatorDelivery } from './coordinatorEvents'
 import { assertMaterialReader } from './coordinatorMaterialAccess'
 import { selectedProjectTx } from './coordinatorProjects'
 import { closeCancelledAssignment, listParentAssignments } from './coordinatorReply'
@@ -499,7 +500,7 @@ export async function dispatchWork(
         .broadcast('agent.workspace.environment.changed', { workspaceId: result.row.workspaceId })
     if (result.seeded?.created || result.seeded?.restored) agentService.emitAgentCreated(result.seeded.agent)
     messages.publishDeliveryChanges([result.request])
-    application.get('AgentSessionDeliveryService').kick(result.row.sessionId)
+    publishCoordinatorDelivery('input', result.request)
   }
   return receipt(result.row)
 }
@@ -536,7 +537,7 @@ export async function cancelWork(origin: TrustedTurn, deliveryId: string): Promi
     }
     if (delivery?.status === 'accepted') {
       const reply = messages.failSessionDelivery(request, { code: 'CANCELLED', message: 'Work cancelled before start' })
-      if (reply) application.get('AgentSessionDeliveryService').kick(reply.sessionId)
+      if (reply) publishCoordinatorDelivery('receipt', reply)
       return
     }
     if (delivery?.status !== 'delivering') return

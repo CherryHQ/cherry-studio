@@ -36,8 +36,9 @@ import { type PlanInput, readPaPlan } from '@shared/data/api/schemas/paSchedules
 import { AgentJobsService } from '../AgentJobsService'
 import { agentTaskJobHandler } from '../agentTaskJobHandler'
 import { eligibleScheduledRunTx, registerDueForScheduleTarget } from '../paScheduleAdmission'
+import { applyPaPlanChange } from '../paScheduleManagement'
 import { toPlanCard } from '../paSchedulePlans'
-import { changePaSchedule, recoverPaPlans } from '../paScheduleRecovery'
+import { recoverPaPlans } from '../paScheduleRecovery'
 import { settleReadyPaReminder } from '../paScheduleSettlement'
 
 const AGENT_ID = 'fixed-executor'
@@ -103,6 +104,13 @@ describe('Personal Assistant schedule policy', () => {
     expect(jobScheduleService.listAll().map((row) => row.id)).toEqual([accepted.id])
     expect(scheduler.getNextRun('schedule:' + accepted.id)?.toISOString()).toEqual(accepted.nextRun)
   })
+
+  function editInstruction(id: string, expectedRevision: number) {
+    return applyPaPlanChange(
+      { id, expectedRevision, action: 'edit', patch: { instruction: 'Prepare the monthly report.' } },
+      () => true
+    )
+  }
 
   function planInput(): PlanInput {
     return {
@@ -216,7 +224,7 @@ describe('Personal Assistant schedule policy', () => {
         await rollBackFire(plan.id)
         expect(history(plan.id)).toEqual([])
         const change = (action: 'pause' | 'resume') => {
-          if (kind === 'plan') changePaSchedule({ id: plan.id, expectedRevision: 1, action }, () => true)
+          if (kind === 'plan') applyPaPlanChange({ id: plan.id, expectedRevision: 1, action }, () => true)
           else
             pa.updateProject(workspaceId, {
               expectedRevision: pa.resolveProject(workspaceId).revision,
@@ -500,9 +508,9 @@ describe('Personal Assistant schedule policy', () => {
       await mkdir(checkout)
       const snapshot = jobScheduleService.getById(accepted.id)!
       expect(toPlanCard(dbh.db, snapshot, readPaPlan(snapshot.metadata)!).state).toBe('blocked')
-      expect(() =>
-        service.savePlan(save, { ...request, id: accepted.id, expectedRevision: accepted.revision })
-      ).toThrow()
+      expect(() => editInstruction(accepted.id, accepted.revision)).toThrow(
+        expect.objectContaining({ code: 'RESOURCE_LOCKED' })
+      )
       expect(jobScheduleService.getById(accepted.id)).toEqual(snapshot)
     } finally {
       await rm(root, { recursive: true, force: true })
@@ -643,7 +651,7 @@ describe('Personal Assistant schedule policy', () => {
     expect(service.savePlan(request, input).id).toBe(global.id)
     expect(() => service.savePlan(request, { ...input, target: { kind: 'work', ref: second.workRef } })).toThrow()
     expect(() => service.savePlan(request, { ...input, item: 3 })).toThrow()
-    expect(() => service.savePlan(request, { ...input, id: global.id, expectedRevision: 2 })).toThrow()
+    expect(() => editInstruction(global.id, 2)).toThrow(expect.objectContaining({ code: 'CONFLICT' }))
     expect(
       [global, work].map(({ id }) => readPaPlan(jobScheduleService.getById(id)!.metadata)?.reportSessionId)
     ).toEqual([host.sessionId, host.sessionId])
@@ -741,8 +749,8 @@ describe('Personal Assistant schedule policy', () => {
       { taskId: ordinary.id, sessionId: b.id, isBound: true }
     ])
     pa.setLinkedSession(a.id, false)
-    expect(() =>
-      service.savePlan(caller, { ...make(a.id), id: managed.id, expectedRevision: managed.revision })
-    ).toThrow()
+    expect(() => editInstruction(managed.id, managed.revision)).toThrow(
+      expect.objectContaining({ code: 'RESOURCE_LOCKED' })
+    )
   })
 })

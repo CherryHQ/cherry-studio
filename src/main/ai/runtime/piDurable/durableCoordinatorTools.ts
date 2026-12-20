@@ -84,7 +84,7 @@ export function createDurableCoordinatorTools(
     context: Context,
     belongsToRun: (live: Readonly<LiveState>) => boolean,
     permission: Permission,
-    selection?: { request: unknown; required?: boolean; checkPermission?: () => boolean }
+    selection: { request: unknown; required?: boolean; checkPermission?: () => boolean }
   ) {
     try {
       const turn = await readDurableRootToolTurn(native, root, api, context, belongsToRun)
@@ -94,8 +94,8 @@ export function createDurableCoordinatorTools(
         (sourceRef) => createTrustedTurn({ ...identity, sourceRef }) !== undefined
       )
       if (sourceRefs.length === 0) return
-      const request = selection?.request
-      if (request === undefined && selection?.required && turn.inputCount > 1) return REQUEST_REQUIRED
+      const request = selection.request
+      if (request === undefined && selection.required && turn.inputCount > 1) return REQUEST_REQUIRED
       const matched =
         request === undefined
           ? sourceRefs.slice(0, 1)
@@ -105,7 +105,7 @@ export function createDurableCoordinatorTools(
         ...identity,
         sourceRef: matched[0],
         sourceRefs,
-        checkPermission: selection?.checkPermission
+        checkPermission: selection.checkPermission
       })
       return origin && { origin, inputCount: turn.inputCount, lastToolCallId: turn.lastToolCallId }
     } catch (error) {
@@ -177,22 +177,6 @@ export function createDurableCoordinatorTools(
     }),
     hooks: [
       native.hook(native.GenerationTask, {
-        async beforeRequest({ messages }, api, context) {
-          const turn = await trustedTurn(api, context, (live) => live.run?.taskId === api.taskId, approval)
-          const scopedTools =
-            turn && typeof turn !== 'string'
-              ? new Set([...toolsByName].filter(([, tool]) => !mayUseTool(turn.origin, tool)).map(([name]) => name))
-              : toolsByName
-          if (scopedTools.size === 0) return
-          // Apply this request's permissions without rewriting the native tool declarations.
-          return {
-            messages: messages.map((message) =>
-              message.role === 'system' && message.toolsAdded?.some(({ name }) => scopedTools.has(name))
-                ? { ...message, toolsAdded: message.toolsAdded.filter(({ name }) => !scopedTools.has(name)) }
-                : message
-            )
-          }
-        },
         async onYield(_answer, api, context) {
           try {
             const turn = await readDurableRootToolTurn(

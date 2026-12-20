@@ -870,16 +870,13 @@ describe('Personal Assistant command and approval boundaries', () => {
     await expect(result).resolves.toEqual({ kind: 'granted' })
   })
 
-  it('permits only denial when effective arguments cannot be presented', async () => {
-    const { ask, ready } = prepareApproval()
-    const result = ask('unrecognized-tool', { privateArgument: 'private provider input' })
-    const approvalId = await ready
-    await expect(list()).resolves.toEqual([{ approvalId, preview: { kind: 'preview-unavailable' } }])
-    await expect(respond({ approvalId, approved: true })).resolves.toEqual({ ok: false, reason: 'rejected' })
-    await expect(respond({ approvalId, approved: false, reason: 'Need a reviewable action.' })).resolves.toEqual({
-      ok: true
-    })
-    await expect(result).resolves.toEqual({ kind: 'denied', feedback: 'Need a reviewable action.' })
+  it('blocks an unreviewable call without publishing an approval or its private arguments', async () => {
+    const { ask } = prepareApproval()
+    const result = await ask('unrecognized-tool', { privateArgument: 'private provider input' })
+    expect(result).toMatchObject({ kind: 'unavailable', reason: expect.stringMatching(/\S/) })
+    expect(JSON.stringify(result)).not.toContain('private provider input')
+    await expect(list()).resolves.toEqual([])
+    expect(invalidate).not.toHaveBeenCalled()
   })
 
   it('leaves unattended shell calls and coordinator AskUserQuestion without an approval capability', async () => {

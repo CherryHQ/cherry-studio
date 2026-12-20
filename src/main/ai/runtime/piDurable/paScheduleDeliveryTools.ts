@@ -126,19 +126,6 @@ export function createPaScheduleDeliveryTools(
       })
     ],
     hooks: [
-      native.hook(native.GenerationTask, {
-        async beforeRequest({ messages }, api, context) {
-          const visible = await origin(api, context, (live) => live.run?.taskId === api.taskId, approval)
-          if (visible && !approval.isDisabled(name)) return
-          return {
-            messages: messages.map((message) =>
-              message.role === 'system' && message.toolsAdded?.some((tool) => tool.name === name)
-                ? { ...message, toolsAdded: message.toolsAdded.filter((tool) => tool.name !== name) }
-                : message
-            )
-          }
-        }
-      }),
       native.hook(native.ToolTask, {
         async beforeTool(call, api, context) {
           if (call.name !== name) return undefined

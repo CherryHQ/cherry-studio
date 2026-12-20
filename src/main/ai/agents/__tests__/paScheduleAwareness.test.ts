@@ -1,5 +1,5 @@
 import { insertAgentSessionMessages, setupTestDatabase } from '@test-helpers/db'
-import { seedCoordinatorTurn } from '@test-helpers/db/coordinatorTurn'
+import { seedCoordinatorTurn, seedLegacyScheduleWakeTx } from '@test-helpers/db/coordinatorTurn'
 import { MockApplicationUtils } from '@test-mocks/main/application'
 import { eq } from 'drizzle-orm'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -15,12 +15,11 @@ import { isCoordinatedMessage } from '@data/services/coordinatedMessageVisibilit
 import { jobScheduleService as schedules } from '@data/services/JobScheduleService'
 import { personalAssistantService as pa } from '@data/services/PersonalAssistantService'
 import { coordinateProject } from '@main/ai/agentSession/coordinatorAssignments'
+import { coordinatorService } from '@main/ai/agentSession/CoordinatorService'
 import type { PaPlan } from '@shared/data/api/schemas/paSchedules'
 
 import {
   claimNextTurnScheduleAwareness,
-  claimOwnerScheduleWakeTx,
-  eligibleOwnerScheduleWakeTx,
   listOwnerScheduleRunStatus,
   pendingOwnerScheduleWakesTx,
   readOwnerScheduleAwareness
@@ -182,9 +181,21 @@ describe('scheduled run owner awareness', () => {
     expect(readOwnerScheduleAwareness(owner.sessionId, next.sourceRef, next.contextId)).toEqual(received)
   })
 
+  it('delivers a settled status to the next owner input once without a separate acknowledgement turn', () => {
+    const { owner } = seed('wake')
+    expect(coordinatorService.nextBackgroundInputTx(dbh.db, owner.sessionId)).toBeNull()
+    const next = owner.next('next')
+    claimNextTurnScheduleAwareness({ sessionId: owner.sessionId, inputId: next.sourceRef, interactive: true })
+    expect(readOwnerScheduleAwareness(owner.sessionId, next.sourceRef, next.contextId)).toMatchObject([
+      { scheduledAt: now, status: 'completed' }
+    ])
+    const later = owner.next('later')
+    claimNextTurnScheduleAwareness({ sessionId: owner.sessionId, inputId: later.sourceRef, interactive: true })
+    expect(readOwnerScheduleAwareness(owner.sessionId, later.sourceRef, later.contextId)).toEqual([])
+  })
+
   it('keeps the wake attached to its original private pending reply even after another queue check', () => {
     const { owner, origin } = seed('wake')
-    expect(eligibleOwnerScheduleWakeTx(dbh.db, owner.sessionId)?.run.id).toBe('run')
     insertAgentSessionMessages(dbh.db, [
       {
         sessionId: owner.sessionId,
@@ -204,12 +215,11 @@ describe('scheduled run owner awareness', () => {
       }
     ])
     application.get('DbService').withWriteTx((tx) =>
-      claimOwnerScheduleWakeTx(tx, owner.sessionId, 'run', {
+      seedLegacyScheduleWakeTx(tx, owner.sessionId, 'run', {
         userMessageId: 'wake',
         assistantMessageId: 'wake-reply'
       })
     )
-    expect(eligibleOwnerScheduleWakeTx(dbh.db, owner.sessionId)).toBeUndefined()
     expect(pendingOwnerScheduleWakesTx(dbh.db, owner.sessionId)).toEqual([
       {
         runId: 'run',
@@ -226,7 +236,6 @@ describe('scheduled run owner awareness', () => {
 
     dbh.db.update(messages).set({ status: 'success' }).where(eq(messages.id, 'wake-reply')).run()
     expect(pendingOwnerScheduleWakesTx(dbh.db, owner.sessionId)).toEqual([])
-    expect(eligibleOwnerScheduleWakeTx(dbh.db, owner.sessionId)).toBeUndefined()
   })
 
   it('provides status on lookup without accepting an owner input', () => {
@@ -234,7 +243,6 @@ describe('scheduled run owner awareness', () => {
     const input = { inputId: origin.sourceRef, sessionId: owner.sessionId, turnRef: origin.turnRef, interactive: true }
     expect(listOwnerScheduleRunStatus(input)).toMatchObject([{ status: 'completed' }])
     expect(listOwnerScheduleRunStatus({ ...input, interactive: false })).toEqual([])
-    expect(eligibleOwnerScheduleWakeTx(dbh.db, owner.sessionId)).toBeUndefined()
     claimNextTurnScheduleAwareness(input)
     expect(readOwnerScheduleAwareness(owner.sessionId, origin.sourceRef, origin.contextId)).toEqual([])
   })

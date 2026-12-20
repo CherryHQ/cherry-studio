@@ -423,14 +423,3 @@ export function changePaScheduleTx(
   )
     throw DataApiErrorFactory.resourceLocked('Plan', schedule.id, 'plan unavailable')
 }
-
-/** Shared command boundary after the window or a real coordinator origin is authorized. */
-export function changePaSchedule(
-  input: Parameters<typeof changePaScheduleTx>[1],
-  authorized: (plan: PaPlan) => boolean
-): void {
-  const now = Date.now()
-  application.get('DbService').withWriteTx((tx) => changePaScheduleTx(tx, input, authorized, now))
-  if (input.action === 'resume') recoverPlan(input.id, now, true)
-  else if (input.action !== 'run') application.get('JobManager').syncJobScheduleTimerById(input.id)
-}

@@ -129,7 +129,9 @@ export function registerRunTx(tx: DbOrTx, planId: string, revision: number, fire
   }
 
   const schedule = jobScheduleService.getByIdTx(tx, planId)
-  if (!schedule?.enabled || schedule.type !== 'agent.task' || schedule.trigger.kind === 'external') return null
+  if (!schedule || schedule.type !== 'agent.task' || schedule.trigger.kind === 'external') return null
+  // Edits can replace a paused initialization. Admission still requires an enabled schedule.
+  if (!schedule.enabled && fire.kind !== 'initialize') return null
   const plan = readPaPlan(schedule.metadata)
   if (plan?.revision !== revision || !verifyPaPlanTx(tx, schedule, plan)) return null
   if (fire.kind === 'initialize' && !plan.observeOnCreate) return null

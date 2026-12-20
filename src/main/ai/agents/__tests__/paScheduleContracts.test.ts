@@ -147,21 +147,61 @@ describe('PA schedule contracts', () => {
     })
   })
 
-  it('requires a live window, changes only timing, and acknowledges the original run across later revision', async () => {
+  it('edits instructions and delivery without replacing the plan, moving its timer or losing creation replay', async () => {
+    const origin = seedCoordinatorTurn(fixture.db).next('plan-edit', 'Review the report and only notify me of risks.')
+    const request = { ...input, execution: 'coordinate' } as const
+    const { id, nextRun } = savePaPlan(origin, request)
+    const replacement = { ...request, id, expectedRevision: 1, instruction: 'Replace the plan.' }
+    expect(() => savePaPlan(origin, replacement)).toThrow()
+    const [{ ref }] = JSON.parse((await scheduleTool('list_schedule_plans').execute(origin, {}, signal)).output)
+    const patch = { instruction: 'Check this week’s report.', delivery: 'conditional', condition: 'Only new risks.' }
+    const change = { plan: ref, expectedRevision: 1, action: 'edit', patch }
+    const updated = await scheduleTool('change_schedule_plan').execute(origin, change, signal)
+    expect(JSON.parse(updated.output)).toMatchObject({ ...patch, revision: 2, nextRun })
+    expect(savePaPlan(origin, request)).toMatchObject({ ...patch, id, revision: 2, nextRun })
+    expect(() => savePaPlan(origin, { ...request, instruction: patch.instruction })).toThrow(
+      expect.objectContaining({ code: 'CONFLICT' })
+    )
+
+    const edit = (expectedRevision: number, patch: PlanEditPatch) =>
+      invokeChange({ id, action: 'edit', expectedRevision, patch }, { senderId: 'live-pa' })
+    await expect(edit(1, { delivery: 'silent' })).rejects.toMatchObject({ code: 'CONFLICT' })
+    await expect(edit(2, { condition: 'Only high risks.' })).resolves.toMatchObject({
+      revision: 3,
+      condition: 'Only high risks.',
+      delivery: 'conditional',
+      nextRun
+    })
+    projections.length = 0
+    await expect(edit(3, { condition: 'Only high risks.' })).resolves.toMatchObject({ revision: 3 })
+    expect(projections).toEqual([])
+    await expect(edit(3, { delivery: 'silent' })).resolves.toMatchObject({ revision: 4, delivery: 'silent', nextRun })
+    expect(readPaPlan(jobScheduleService.getById(id)!.metadata)?.condition).toBeUndefined()
+    await expect(edit(4, { delivery: 'conditional' })).rejects.toMatchObject({ code: 'VALIDATION_FAILED' })
+    await expect(edit(4, { condition: 'Only high risks.' })).rejects.toMatchObject({ code: 'VALIDATION_FAILED' })
+    expect(listPaPlans()).toMatchObject([{ id, revision: 4, delivery: 'silent', instruction: patch.instruction }])
+  })
+
+  it('requires a live window, protects bindings and acknowledges the original run across later revision', async () => {
     const origin = seedCoordinatorTurn(fixture.db).next('schedule-request', instruction)
     await expect(create(origin, input)).resolves.not.toHaveProperty('isError')
     const [plan] = listPaPlans()
     const context = { senderId: 'live-pa' }
     const run = { action: 'run' as const, id: plan.id, expectedRevision: 1, operationId: 'run-original' }
     await expect(invokeChange(run, { senderId: 'gone' })).rejects.toMatchObject({ code: 'FORBIDDEN_SENDER' })
-    expect(
-      PlanChangeInputSchema.safeParse({
-        action: 'edit',
-        id: plan.id,
-        expectedRevision: 1,
-        patch: { timezone: 'Asia/Tokyo', instruction: 'forged edit' }
-      }).success
-    ).toBe(false)
+    const edit = { action: 'edit' as const, id: plan.id, expectedRevision: 1 }
+    for (const patch of [
+      { instruction: ' ' },
+      { condition: ' ' },
+      { owner: 'project' },
+      { target: { kind: 'session', ref: 'other' } },
+      { attachments: ['f1'] }
+    ]) {
+      expect(PlanChangeInputSchema.safeParse({ ...edit, patch: { timezone: 'UTC', ...patch } }).success).toBe(false)
+    }
+    await expect(
+      invokeChange({ ...edit, patch: { delivery: 'conditional', condition: 'Only new risks.' } }, context)
+    ).rejects.toMatchObject({ code: 'VALIDATION_FAILED' })
     await expect(invokeChange(run, context)).resolves.toMatchObject({ revision: 1, queuedCount: 1 })
     expect(fixture.db.select().from(jobTable).all()).toHaveLength(1)
     await expect(
@@ -420,13 +460,12 @@ describe('PA schedule contracts', () => {
       const edit = (expectedRevision: number, patch: PlanEditPatch) =>
         invokeChange({ id, expectedRevision, action: 'edit', patch }, { senderId: 'live-pa' })
       await expect(edit(1, { timezone: 'UTC' })).resolves.toMatchObject({ state, missedCount, nextRun: null })
-      const revised = savePaPlan(host.next('zone', instruction), {
-        ...once,
-        id,
-        expectedRevision: 2,
-        timezone: 'Europe/Paris'
+      await expect(edit(2, { instruction: 'File the revised report.' })).resolves.toMatchObject({
+        state,
+        missedCount,
+        nextRun: null,
+        revision: 3
       })
-      expect(revised).toMatchObject({ state, missedCount, nextRun: null })
       await expect(edit(3, { trigger: { kind: 'once', at: at + 60_000 } })).resolves.toMatchObject({ state: 'active' })
       clock.mockReturnValue(at - 1)
       await expect(edit(4, { trigger: once.trigger })).resolves.toMatchObject({ state: 'active' })
@@ -436,23 +475,15 @@ describe('PA schedule contracts', () => {
     }
   )
 
-  it.each(['card', 'writer'] as const)('retains the remaining cron budget across a timing edit via %s', async (via) => {
+  it('retains the remaining cron budget across timing edits', async () => {
     const start = Date.UTC(2026, 11, 18, 0, 0)
     const clock = vi.spyOn(Date, 'now').mockReturnValue(start)
     try {
       const host = seedCoordinatorTurn(fixture.db)
       const limited = { ...input, trigger: { kind: 'cron', expr: '0 9 * * *', limit: 2 } } as const
       const { id } = savePaPlan(host.next('limited', instruction), limited)
-      const edit = async (expectedRevision: number, timezone: string) => {
-        if (via === 'writer')
-          return savePaPlan(host.next('edit-' + expectedRevision, instruction), {
-            ...limited,
-            id,
-            expectedRevision,
-            timezone
-          })
-        return invokeChange({ id, expectedRevision, action: 'edit', patch: { timezone } }, { senderId: 'live-pa' })
-      }
+      const edit = (expectedRevision: number, timezone: string) =>
+        invokeChange({ id, expectedRevision, action: 'edit', patch: { timezone } }, { senderId: 'live-pa' })
       const fire = () => {
         const due = jobScheduleService.getById(id)!
         expect(due.nextRun).toBeTruthy()
@@ -632,7 +663,7 @@ describe('PA schedule contracts', () => {
     }
   })
 
-  it.each(['global', 'project'] as const)('limits native schedule tools to global turns (%s)', async (scope) => {
+  it.each(['global', 'project'] as const)('checks native plan management at call time (%s)', async (scope) => {
     const workspaceId =
       scope === 'project'
         ? personalAssistantService.enableProject({
@@ -645,15 +676,15 @@ describe('PA schedule contracts', () => {
       (sessionId, sourceId) =>
         assistantPublicationService.recordInputTx(fixture.db, sessionId, sourceId, undefined, workspaceId)
     )
-    const hooks: Record<string, unknown>[] = []
+    let beforeTool!: (call: unknown, api: unknown, context: unknown) => Promise<unknown>
     const native = {
       LiveDoc: Symbol('live-doc'),
       GenerationTask: Symbol('generation'),
       ToolTask: Symbol('tool-task'),
       defineTool: (tool: unknown) => tool,
       defineExtension: (extension: unknown) => extension,
-      hook: (_type: unknown, implementation: Record<string, unknown>) => {
-        hooks.push(implementation)
+      hook: (_type: unknown, implementation: { beforeTool?: typeof beforeTool }) => {
+        if (implementation.beforeTool) beforeTool = implementation.beforeTool
         return implementation
       }
     }
@@ -689,40 +720,38 @@ describe('PA schedule contracts', () => {
       approval,
       registration
     )
-    const added = ['list_work', 'create_schedule_plan', 'list_schedule_plans', 'change_schedule_plan'].map((name) => ({
-      name: coordinatorToolRuntimeName(name)
-    }))
-    const state = { messages: [{ role: 'system', toolsAdded: added }] }
-    const api = {
-      conversationId: origin.nativeRoot,
-      taskId: 'native-run',
-      snapshot: async () => ({ run: { inputs: ['native-input'], taskId: 'native-run' } })
+    const invoke = (tool: string) => {
+      const name = coordinatorToolRuntimeName(tool)
+      const call = { id: 'call', name, arguments: {} }
+      return beforeTool(
+        call,
+        {
+          conversationId: origin.nativeRoot,
+          taskId: 'tool',
+          snapshot: async () => ({
+            run: { inputs: ['native-input'] },
+            tools: [{ taskId: 'tool', callId: call.id, name, status: 'pending' }]
+          }),
+          memo: async (_key: string, value: string) => value
+        },
+        { abortSignal: signal }
+      )
     }
-    const beforeRequest = hooks[0].beforeRequest as (
-      input: typeof state,
-      api: unknown,
-      context: unknown
-    ) => Promise<typeof state | undefined>
-    const mainContext = { abortSignal: signal }
+    await expect(invoke('list_work')).resolves.toBeUndefined()
+    const denied = { block: expect.any(String) }
     if (workspaceId !== undefined) {
-      const send = { name: coordinatorToolRuntimeName('send_to_user') }
-      const reply = { name: coordinatorToolRuntimeName('reply') }
-      const projectState = { messages: [{ role: 'system', toolsAdded: [...added, send, reply] }] }
-      await expect(beforeRequest(projectState, api, mainContext)).resolves.toEqual({
-        messages: [{ role: 'system', toolsAdded: [added[0], send] }]
-      })
+      await expect(invoke('reply')).resolves.toEqual(denied)
+      await expect(invoke('send_to_user')).resolves.toBeUndefined()
+      await expect(invoke('list_schedule_plans')).resolves.toEqual(denied)
       await expect(scheduleTool('list_schedule_plans').execute(origin, {}, signal)).resolves.toMatchObject({
         isError: true
       })
       return
     }
-    await expect(beforeRequest(state, api, mainContext)).resolves.toBeUndefined()
-
+    await expect(invoke('list_schedule_plans')).resolves.toBeUndefined()
     interactive = false
-    await expect(beforeRequest(state, api, mainContext)).resolves.toEqual({
-      messages: [{ role: 'system', toolsAdded: [added[0]] }]
-    })
+    await expect(invoke('list_schedule_plans')).resolves.toEqual(denied)
     interactive = true
-    await expect(beforeRequest(state, api, mainContext)).resolves.toBeUndefined()
+    await expect(invoke('list_schedule_plans')).resolves.toBeUndefined()
   })
 })

@@ -1,12 +1,14 @@
 import { randomUUID } from 'node:crypto'
 
 import { seedSessionRoot, setupTestDatabase } from '@test-helpers/db'
-import { seedCoordinatorTurn } from '@test-helpers/db/coordinatorTurn'
+import { seedCoordinatorTurn, seedLegacyScheduleWakeTx } from '@test-helpers/db/coordinatorTurn'
 import { MockApplicationUtils } from '@test-mocks/main/application'
+import { eq } from 'drizzle-orm'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { application } from '@application'
 import { agentTable } from '@data/db/schemas/agent'
+import { agentSessionMessageTable } from '@data/db/schemas/agentSessionMessage'
 import { agentTaskRunTable } from '@data/db/schemas/agentTaskRun'
 import { userModelTable } from '@data/db/schemas/userModel'
 import { userProviderTable } from '@data/db/schemas/userProvider'
@@ -19,8 +21,6 @@ import { reserveManagedScheduleContextTx } from '@data/services/managedScheduleC
 import { assertScheduledReservationTx, reconcileManagedScheduleTurn } from '@main/ai/agents/paScheduleAdmission'
 import {
   assertOwnerScheduleWakeTx,
-  claimOwnerScheduleWakeTx,
-  eligibleOwnerScheduleWakeTx,
   pendingOwnerScheduleWakesTx,
   readOwnerScheduleAwareness
 } from '@main/ai/agents/paScheduleAwareness'
@@ -30,6 +30,7 @@ import { reconcileOwnerScheduleWake } from '@main/ai/agents/paScheduleWake'
 import { AgentSessionDeliveryService } from '@main/ai/agentSession/AgentSessionDeliveryService'
 import { AgentSessionRuntimeService } from '@main/ai/agentSession/AgentSessionRuntimeService'
 import { dispatchWork } from '@main/ai/agentSession/coordinatorDispatch'
+import { onCoordinatorEvent } from '@main/ai/agentSession/coordinatorEvents'
 import { readSessionHistory } from '@main/ai/agentSession/sessionHistory'
 import { prepareDurableBranch } from '@main/ai/runtime/piDurable/durableContext'
 import { assertRecordedScheduleReply, requireScheduleRoot } from '@main/ai/runtime/piDurable/managedScheduleRoot'
@@ -130,7 +131,7 @@ describe('private scheduled execution and work-owner wake', () => {
         ]
       })
       const refs = { userMessageId: inputMessageId, assistantMessageId }
-      if (wake) claimOwnerScheduleWakeTx(tx, sessionId, occurrenceId, refs)
+      if (wake) seedLegacyScheduleWakeTx(tx, sessionId, occurrenceId, refs)
       else {
         const { run } = assertScheduledReservationTx(tx, sessionId, occurrenceId)
         expect(runs.claimManagedRunTx(tx, run, refs, now)).toBe(true)
@@ -186,6 +187,27 @@ describe('private scheduled execution and work-owner wake', () => {
     onPaused: vi.fn(),
     isAlive: () => true
   }
+
+  it('signals the separate owner once when recovery finds a missing execution reply', async ({ onTestFinished }) => {
+    const { executor, work } = await seed()
+    const { managedSchedule } = reserve(executor.sessionId)
+    runs.markManagedExecutionStartedTx(dbh.db, runId, now)
+    dbh.db
+      .delete(agentSessionMessageTable)
+      .where(eq(agentSessionMessageTable.id, managedSchedule.assistantMessageId))
+      .run()
+    idleRuntime()
+    const seen = vi.fn()
+    const subscription = onCoordinatorEvent((event) => {
+      if (event.kind === 'schedule' && event.sessionId === work.sessionId)
+        seen(event.ref, runs.getManagedRunTx(dbh.db, event.ref)?.status)
+    })
+    onTestFinished(() => subscription.dispose())
+    await reconcileManagedScheduleTurn(executor.sessionId, listener, () => true)
+    await reconcileManagedScheduleTurn(executor.sessionId, listener, () => true)
+    expect(runs.getManagedRunTx(dbh.db, runId)?.reasonCode).toBe('turn-unavailable')
+    expect(seen).toHaveBeenCalledExactlyOnceWith(runId, 'interrupted')
+  })
 
   it.each(['removed', 'revised'] as const)('retires a %s reservation without wedging the next input', async (state) => {
     const { executor, task, plan } = await seed()
@@ -259,7 +281,10 @@ describe('private scheduled execution and work-owner wake', () => {
               message: { role: 'user', status: 'success', data: { parts: [{ type: 'text', text: 'Resume me first' }] } }
             })
           : undefined
-      dbh.db.insert(userProviderTable).values({ providerId: 'test', name: 'Test', orderKey: 'a0' }).run()
+      dbh.db
+        .insert(userProviderTable)
+        .values({ providerId: 'test', name: 'Test', isEnabled: true, orderKey: 'a0' })
+        .run()
       dbh.db
         .insert(userModelTable)
         .values({
@@ -459,7 +484,6 @@ describe('private scheduled execution and work-owner wake', () => {
     expect(owner.durableStoreId).not.toBe(root.durableStoreId)
     expect(() => requireScheduleRoot(wake, root, true)).toThrow()
     expect(requireScheduleRoot(wake, owner, true).id).toBe(owner.id)
-    expect(eligibleOwnerScheduleWakeTx(dbh.db, work.sessionId)).toBeUndefined()
   })
 
   it('authorizes a private wake against the selected work branch and revokes both status and replay on a sibling', async () => {

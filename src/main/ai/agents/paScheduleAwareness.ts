@@ -10,7 +10,6 @@ import { agentSessionMessageTable as messages } from '@data/db/schemas/agentSess
 import { agentTaskRunTable as runs, type AgentTaskRunRow } from '@data/db/schemas/agentTaskRun'
 import { jobScheduleTable as schedules } from '@data/db/schemas/job'
 import type { DbOrTx } from '@data/db/types'
-import { agentSessionMessageService as messageService } from '@data/services/AgentSessionMessageService'
 import { getAgentSessionHead, readAgentSessionAncestry } from '@data/services/agentSessionMessageTree'
 import { agentTaskRunService } from '@data/services/AgentTaskRunService'
 import { assistantPublicationService as publications } from '@data/services/AssistantPublicationService'
@@ -24,8 +23,6 @@ import { publishCoordinatorEvent } from '../agentSession/coordinatorEvents'
 import { pendingScheduleAwareness, type ScheduleRunStatus } from './paScheduleAwarenessPolicy'
 import { verifyPaPlanTx } from './paSchedulePolicy'
 import { readManagedScheduleTx } from './paScheduleRuns'
-
-export const PA_SCHEDULE_WAKE_INPUT = 'A scheduled run has settled. Read the internal status attached to this input.'
 
 const replies = alias(messages, 'pa_awareness_reply')
 const MAX_STATUS_FACTS = 12
@@ -59,7 +56,7 @@ function readOwnerPlanTx(tx: DbOrTx, run: AgentTaskRunRow) {
   return schedule && plan && plan.revision === run.planRevision && verifyPaPlanTx(tx, schedule, plan) ? plan : null
 }
 
-function ownerRunsTx(tx: DbOrTx, sessionId: string, pending?: 'next_turn' | 'wake') {
+function ownerRunsTx(tx: DbOrTx, sessionId: string, pending = false) {
   return tx
     .select({ run: runs })
     .from(runs)
@@ -69,7 +66,7 @@ function ownerRunsTx(tx: DbOrTx, sessionId: string, pending?: 'next_turn' | 'wak
         isNotNull(runs.planRevision),
         pending ? isNull(runs.ownerAwarenessInputId) : undefined,
         pending ? isNotNull(runs.finishedAt) : undefined,
-        pending ? sql`${schedules.metadata} ->> '$.paPlan.awareness' = ${pending}` : undefined,
+        pending ? sql`${schedules.metadata} ->> '$.paPlan.awareness' IN ('next_turn', 'wake')` : undefined,
         sql`${schedules.metadata} ->> '$.paPlan.ownerSessionId' = ${sessionId}`,
         sql`${schedules.metadata} ->> '$.paPlan.revision' = ${runs.planRevision}`
       )
@@ -209,19 +206,19 @@ function claimTx(tx: DbOrTx, run: AgentTaskRunRow, inputId: string) {
   )
 }
 
-/** Called once on a fresh native submission, while the Product input owns its reply. */
+/** A wake rechecks the queue immediately. Status alone joins the next authorized input, never a synthetic turn. */
 export function claimNextTurnScheduleAwareness(input: OwnerInput) {
   const db = application.get('DbService')
   db.withWriteTx((tx) => {
     if (!ownerAgentTx(tx, input.sessionId)) return
     let claimed = 0
-    for (const run of ownerRunsTx(tx, input.sessionId, 'next_turn')) {
+    for (const run of ownerRunsTx(tx, input.sessionId, true)) {
       if (run.ownerAwarenessInputId !== null || run.finishedAt === null) continue
       const plan = readManagedScheduleTx(tx, run)
       if (
         !plan ||
         plan.ownerSessionId !== input.sessionId ||
-        pendingPolicyTx(tx, run, plan) !== 'next_turn' ||
+        !pendingPolicyTx(tx, run, plan) ||
         !readOwnerInputPlanTx(tx, plan, input)
       )
         continue
@@ -266,32 +263,9 @@ export function readOwnerScheduleAwareness(sessionId: string, inputId: string, c
     })
 }
 
-export function eligibleOwnerScheduleWakeTx(tx: DbOrTx, sessionId: string) {
-  const candidates = ownerRunsTx(tx, sessionId, 'wake')
-  if (!candidates.length) return
-  const agentId = ownerAgentTx(tx, sessionId)
-  if (!agentId) return
-  const head = getAgentSessionHead(tx, sessionId)
-  if (!head) return
-  for (const run of candidates) {
-    if (run.ownerAwarenessInputId !== null || run.finishedAt === null) continue
-    const plan = readManagedScheduleTx(tx, run)
-    if (
-      plan?.ownerSessionId === sessionId &&
-      pendingPolicyTx(tx, run, plan) === 'wake' &&
-      isOwnerBranchTx(tx, plan, head)
-    )
-      return { run, plan, agentId, readyAt: run.finishedAt }
-  }
-  return undefined
-}
-
+// Only reservations accepted by an older client may recover a private status turn.
 export function assertOwnerScheduleWakeTx(tx: DbOrTx, sessionId: string, runId: string, replay?: OwnerReply) {
-  if (!replay) {
-    const candidate = eligibleOwnerScheduleWakeTx(tx, sessionId)
-    if (candidate?.run.id !== runId) return unavailable()
-    return candidate
-  }
+  if (!replay) return unavailable()
   const run = agentTaskRunService.getManagedRunTx(tx, runId)
   const plan = run && readManagedScheduleTx(tx, run)
   const agentId = ownerAgentTx(tx, sessionId)
@@ -321,47 +295,16 @@ export function assertOwnerScheduleWakeTx(tx: DbOrTx, sessionId: string, runId: 
   return { run, plan, agentId }
 }
 
-export function claimOwnerScheduleWakeTx(
-  tx: DbOrTx,
-  sessionId: string,
-  runId: string,
-  refs: { userMessageId: string; assistantMessageId: string }
-) {
-  const { run } = assertOwnerScheduleWakeTx(tx, sessionId, runId)
-  if (!claimTx(tx, run, refs.userMessageId)) return unavailable()
-  messageService.linkReplyTx(tx, sessionId, [refs.userMessageId], refs.assistantMessageId)
-  tx.update(messages)
-    .set({ data: sql`json_set(${messages.data}, '$.coordinatedWork', json('true'))` })
-    .where(
-      and(eq(messages.sessionId, sessionId), sql`${messages.id} IN (${refs.userMessageId}, ${refs.assistantMessageId})`)
-    )
-    .run()
-  tx.update(messages)
-    .set({ data: sql`json_set(${messages.data}, '$.paScheduleWake', ${runId})` })
-    .where(and(eq(messages.sessionId, sessionId), eq(messages.id, refs.userMessageId)))
-    .run()
-}
-
 export function ownerScheduleWakeTargetsTx(tx: DbOrTx): string[] {
   return tx
-    .select({ owner: sql<string>`${schedules.metadata} ->> '$.paPlan.ownerSessionId'` })
+    .select({ sessionId: messages.sessionId })
     .from(runs)
-    .innerJoin(schedules, eq(schedules.id, runs.taskId))
-    .leftJoin(messages, eq(messages.id, runs.ownerAwarenessInputId))
-    .leftJoin(replies, eq(replies.id, messages.replyId))
-    .where(
-      and(
-        isNotNull(runs.planRevision),
-        isNotNull(runs.finishedAt),
-        sql`${schedules.metadata} ->> '$.paPlan.revision' = ${runs.planRevision}`,
-        sql`${schedules.metadata} ->> '$.paPlan.awareness' = 'wake'`,
-        sql`(${runs.ownerAwarenessInputId} IS NULL OR ${replies.status} = 'pending')`
-      )
-    )
-    .groupBy(sql`${schedules.metadata} ->> '$.paPlan.ownerSessionId'`)
+    .innerJoin(messages, eq(messages.id, runs.ownerAwarenessInputId))
+    .innerJoin(replies, eq(replies.id, messages.replyId))
+    .where(and(eq(replies.status, 'pending'), sql`${messages.data} ->> '$.paScheduleWake' = ${runs.id}`))
+    .groupBy(messages.sessionId)
     .all()
-    .map(({ owner }) => owner)
-    .filter(Boolean)
+    .map(({ sessionId }) => sessionId)
 }
 
 export function pendingOwnerScheduleWakesTx(tx: DbOrTx, sessionId: string) {
@@ -397,12 +340,15 @@ export function ownerScheduleWakeRunIdTx(tx: DbOrTx, sessionId: string, inputId:
     .get()?.id
 }
 
-/** The queue rereads the committed outcome after this best-effort wakeup. */
-export function wakeSettledOwner(run: AgentTaskRunRow) {
+// A session may be the execution target, owner and outlet of the same occurrence.
+export function publishSettledRun(run: AgentTaskRunRow) {
+  const sessions = new Set([run.targetSessionId, run.reportSessionId])
   const tx = application.get('DbService').getDb()
   const plan = readManagedScheduleTx(tx, run)
-  if (plan && pendingPolicyTx(tx, run, plan) === 'wake')
-    publishCoordinatorEvent({ kind: 'schedule', sessionId: plan.ownerSessionId, ref: run.id })
+  if (plan && pendingPolicyTx(tx, run, plan) === 'wake') sessions.add(plan.ownerSessionId)
+  for (const sessionId of sessions) {
+    if (sessionId) publishCoordinatorEvent({ kind: 'schedule', sessionId, ref: run.id })
+  }
 }
 
 /** A native rejection proves the private SR never entered the original transcript. */

@@ -306,7 +306,9 @@ const createSchedule = z.strictObject({
   owner: scheduleFields.owner,
   project: ref.optional().describe('Current project reference from list_work, when the project owns the plan.'),
   ownerWork: ref.optional().describe('Current work reference when the work item owns the plan.'),
-  execution: scheduleFields.execution,
+  execution: scheduleFields.execution.describe(
+    'Use remind for a fixed notice, work for a bound session, or coordinate when the plan requires decisions or delegation.'
+  ),
   target: z
     .discriminatedUnion('kind', [
       z.strictObject({ kind: z.enum(['work', 'session']), ref }),
@@ -319,7 +321,9 @@ const createSchedule = z.strictObject({
     .describe(
       'For a project-owned coordinate plan, omit target to use the project coordinator. To use global Personal Assistant within the same project, provide a coordinator target without its project field.'
     ),
-  awareness: scheduleFields.awareness,
+  awareness: scheduleFields.awareness.describe(
+    'Owner status only. Use lookup for on-demand status, next_turn for the next relevant input, or wake to recheck pending work immediately. Select coordinate for decisions.'
+  ),
   delivery: scheduleFields.delivery,
   instruction: scheduleFields.instruction.describe(
     'Write the reminder or the task to run. Preserve the user’s constraints and any wording they explicitly requested.'
@@ -331,7 +335,7 @@ const createSchedule = z.strictObject({
   timezone: scheduleFields.timezone,
   trigger: scheduleFields.trigger,
   observeOnCreate: scheduleFields.observeOnCreate.describe(
-    'Enable only for a change monitor that needs a comparison baseline.'
+    'Enable only when selected sources require an initial read for later comparison. Ordinary checks need no initialization.'
   ),
   hasDependencies: scheduleFields.hasDependencies,
   deadline: scheduleFields.deadline
@@ -367,7 +371,7 @@ function createScheduleManagementTools(): CoordinatorTool[] {
     {
       ...tool(
         'change_schedule_plan',
-        'Apply an explicitly requested plan change using current list_schedule_plans references and revision. Editing here changes the timezone or trigger. Report the returned state.',
+        'Apply an explicitly requested plan change using current list_schedule_plans references and revision. You can edit the instruction, delivery, condition, timezone or trigger. Conditional delivery requires a condition and cannot be used for reminders. Report the returned state.',
         changeSchedule,
         (origin, input) => changeCoordinatorPlan(origin, omit(input, ['request']))
       ),

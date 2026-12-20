@@ -15,10 +15,9 @@ import { loggerService } from '@logger'
 import { DataApiErrorFactory } from '@shared/data/api/errors'
 import { type PaPlan, readPaPlan } from '@shared/data/api/schemas/paSchedules'
 
-import { publishCoordinatorEvent } from '../agentSession/coordinatorEvents'
 import type { UserMessage } from '../agentSession/coordinatorPublication'
 import { assertScheduledToolTurn, type TrustedTurn } from '../agentSession/paAccess'
-import { wakeSettledOwner } from './paScheduleAwareness'
+import { publishSettledRun } from './paScheduleAwareness'
 import { hasScheduledWorkTx } from './paScheduledWork'
 import { notifyPaPlanCards } from './paScheduleNotifications'
 import { completePaObservationTx, priorPaObservationTx } from './paScheduleObservation'
@@ -262,8 +261,7 @@ export function settleReadyPaReminder(reportSessionId: string): boolean {
   })
   if (result) {
     notifyPaPlanCards(result.taskId)
-    publishCoordinatorEvent({ kind: 'schedule', sessionId: reportSessionId, ref: reportSessionId })
-    wakeSettledOwner(result)
+    publishSettledRun(result)
   }
   return Boolean(result)
 }

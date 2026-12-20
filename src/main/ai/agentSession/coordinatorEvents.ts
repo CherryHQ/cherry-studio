@@ -12,3 +12,8 @@ export const onCoordinatorEvent = events.event
 export function publishCoordinatorEvent(event: CoordinatorEvent) {
   events.fire(event)
 }
+
+/** Signal only a committed delivery. Its message remains the source of the payload and permissions. */
+export function publishCoordinatorDelivery(kind: 'input' | 'receipt', message: { sessionId: string; id: string }) {
+  publishCoordinatorEvent({ kind, sessionId: message.sessionId, ref: message.id })
+}

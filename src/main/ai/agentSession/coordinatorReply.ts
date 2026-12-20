@@ -33,6 +33,7 @@ import { DataApiErrorFactory, isDataApiError } from '@shared/data/api/errors'
 import { readCherryMeta } from '@shared/data/types/uiParts'
 
 import type { AssignmentReceipt } from './coordinatorAssignments'
+import { publishCoordinatorDelivery } from './coordinatorEvents'
 import { assertCoordinatorTurn, coordinatorRef, type TrustedTurn } from './paAccess'
 
 export type ParentReply = {
@@ -276,7 +277,7 @@ function reportTx(
 function publish(report: ReturnType<typeof reportTx>) {
   if (report.notice) {
     messages.publishDeliveryChanges([report.notice])
-    application.get('AgentSessionDeliveryService').kick(report.notice.sessionId)
+    publishCoordinatorDelivery('receipt', report.notice)
   }
   return report.result
 }

@@ -8,7 +8,6 @@ import { assertProjectWorkAllowedTx } from '@data/services/assistantProjects'
 import { assistantWorkService } from '@data/services/AssistantWorkService'
 import { personalAssistantService as pa } from '@data/services/PersonalAssistantService'
 import { eligibleScheduledRunTx } from '@main/ai/agents/paScheduleAdmission'
-import { eligibleOwnerScheduleWakeTx } from '@main/ai/agents/paScheduleAwareness'
 import type { StreamListener } from '@main/ai/streamManager'
 import {
   assertPersonalAssistantUploadTx,
@@ -297,8 +296,7 @@ class CoordinatorService {
   ): Candidate | null {
     const accepted: Candidate | null = receipt ? this.deliveryCandidateTx(tx, receipt, 0) : null
     const scheduled = eligibleScheduledRunTx(tx, sessionId)
-    const wake = eligibleOwnerScheduleWakeTx(tx, sessionId)
-    if (!scheduled && !wake && !respectCoordinatorUser && accepted?.source !== 'scheduled_delivery') return accepted
+    if (!scheduled && !respectCoordinatorUser && accepted?.source !== 'scheduled_delivery') return accepted
 
     if (this.hasPriorityUserTx(tx, sessionId)) return { ref: sessionId, source: 'user', readyAt: 0, order: 0 }
 
@@ -310,7 +308,6 @@ class CoordinatorService {
         readyAt: scheduled.readyAt,
         order: 0
       })
-    if (wake) candidates.push({ ref: wake.run.id, source: 'schedule', wake: true, readyAt: wake.readyAt, order: 0 })
     candidates.sort((a, b) => a.readyAt - b.readyAt || a.ref.localeCompare(b.ref))
     return pickNext(
       candidates.map((candidate, order) => ({ ...candidate, order })),

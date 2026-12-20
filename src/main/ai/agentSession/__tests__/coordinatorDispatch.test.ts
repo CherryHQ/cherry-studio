@@ -30,6 +30,7 @@ import {
   listWorkTargets,
   type WorkReceipt
 } from '../coordinatorDispatch'
+import { onCoordinatorEvent } from '../coordinatorEvents'
 import { readCoordinatorFacts } from '../paAccess'
 import { recoverSessionDeliveries } from '../recoverSessionDeliveries'
 
@@ -81,6 +82,28 @@ describe('coordinator work dispatch', () => {
     })
     return { result: result!, reply }
   }
+  it('emits only committed delivery references for dispatch and cancellation, including a replayed request', async ({
+    onTestFinished
+  }) => {
+    const received: unknown[] = []
+    const subscription = onCoordinatorEvent((event) => {
+      if (event.kind === 'input' || event.kind === 'receipt') {
+        const message = messages.getSessionMessage(event.sessionId, event.ref)
+        received.push({ event, state: message.delivery?.status })
+      }
+    })
+    onTestFinished(() => subscription.dispose())
+    const turn = host.next('request')
+    const args = { message: 'Prepare report' }
+    const first = await dispatchWork(turn, args)
+    await dispatchWork(turn, args)
+    await cancelWork(turn, first.deliveryId)
+    expect(received).toEqual([
+      { event: { kind: 'input', sessionId: first.sessionId, ref: first.deliveryId }, state: 'accepted' },
+      { event: { kind: 'receipt', sessionId: host.sessionId, ref: expect.any(String) }, state: 'accepted' }
+    ])
+  })
+
   it('uses the selected workspace and worktree instead of the sender or the target’s latest session', async () => {
     dbh.db
       .insert(agentWorkspaceEnvironmentTable)

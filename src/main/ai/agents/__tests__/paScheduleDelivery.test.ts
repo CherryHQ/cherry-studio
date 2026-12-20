@@ -12,6 +12,7 @@ import { type AgentTaskRunOutcome, agentTaskRunService as runs } from '@data/ser
 import { isCircuitBreakerPaused } from '@data/services/AgentTaskService'
 import { assistantPublicationService as publications } from '@data/services/AssistantPublicationService'
 import { jobScheduleService as schedules } from '@data/services/JobScheduleService'
+import { onCoordinatorEvent } from '@main/ai/agentSession/coordinatorEvents'
 import { claimMissingResponses, publishToUser } from '@main/ai/agentSession/coordinatorPublication'
 import { coordinatorInputRef, type TrustedTurn } from '@main/ai/agentSession/paAccess'
 import type { PaPlan } from '@shared/data/api/schemas/paSchedules'
@@ -388,13 +389,17 @@ describe('managed schedule settlement', () => {
     expect(completePaObservationTx).toHaveBeenCalledTimes(1)
   })
 
-  it('publishes a pure reminder once without answering its still active user request', async () => {
+  it('publishes a pure reminder once without answering its still active user request', async ({ onTestFinished }) => {
+    const events = vi.fn()
+    const observer = onCoordinatorEvent(events)
+    onTestFinished(() => observer.dispose())
     publications.recordInputTx(dbh.db, origin.sessionId, origin.sourceRef)
     updatePlan({
       execution: 'remind',
       delivery: 'always',
       targetSessionId: undefined,
       targetAgentId: undefined,
+      awareness: 'wake',
       instruction: 'Check the calendar.'
     })
     application.get('DbService').withWriteTx((tx) => {
@@ -414,6 +419,7 @@ describe('managed schedule settlement', () => {
     })
     expect(settleReadyPaReminder(plan.reportSessionId)).toBe(true)
     expect(settleReadyPaReminder(plan.reportSessionId)).toBe(false)
+    expect(events.mock.calls.flat()).toEqual([{ kind: 'schedule', sessionId: plan.reportSessionId, ref: 'reminder' }])
     expect(record('reminder')).toMatchObject({ assistantMessageId: null, executionStartedAt: null, report: 'pending' })
     expect(flushScheduledPublications(plan.reportSessionId)).toBe(true)
     expect(flushScheduledPublications(plan.reportSessionId)).toBe(false)
