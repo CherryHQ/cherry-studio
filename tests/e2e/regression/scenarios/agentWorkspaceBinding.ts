@@ -52,12 +52,20 @@ async function removeCaseResources(page: Page, agentName: string, workspaceName:
       if (workspaces.status !== 200) return [...failures, 'Cannot list work directories for cleanup']
       for (const workspace of workspaces.data as AgentWorkspaceEntity[]) {
         if (workspace.name !== workspaceName) continue
+        // `deletedIds` names the sessions removed with the directory, never the workspace itself.
         const removed = (await window.api.ipcApi.request('ai.agent.workspace.delete', {
           workspaceId: workspace.id
         })) as IpcResult<{ deletedIds: string[] }>
-        if (!removed.ok || !removed.data.deletedIds.includes(workspace.id)) {
+        if (!removed.ok) {
           failures.push(`Cannot delete case work directory ${workspace.id}`)
+          continue
         }
+        const gone = await window.api.dataApi.request({
+          id: 'mp49-cleanup-workspace-gone',
+          method: 'GET',
+          path: `/agent-workspaces/${workspace.id}`
+        })
+        if (gone.status !== 404) failures.push(`Case work directory ${workspace.id} is still registered`)
       }
       return failures
     },
