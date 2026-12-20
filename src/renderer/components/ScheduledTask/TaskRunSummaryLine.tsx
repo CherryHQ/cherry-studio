@@ -7,6 +7,7 @@ import type { TaskRunSummary } from '@shared/data/api/schemas/agents'
 export const TASK_RUN_STATUS_KEYS = {
   pending: 'agent.tasks.runSummary.queued',
   delayed: 'agent.tasks.runSummary.queued',
+  queued: 'agent.tasks.runSummary.queued',
   running: 'agent.tasks.logs.running',
   completed: 'agent.tasks.logs.completed',
   failed: 'agent.tasks.logs.failed',
