@@ -62,7 +62,16 @@ const SettingsPage: FC = () => {
     if (!navOpen) return
     navRef.current?.focus()
     const toggle = toggleRef.current
-    return () => toggle?.focus()
+    // The window header stays interactive while the drawer is open, so focus can leave the
+    // drawer; Escape has to close it from there too, not only from inside the drawer.
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setNavOpen(false)
+    }
+    document.addEventListener('keydown', onKeyDown)
+    return () => {
+      document.removeEventListener('keydown', onKeyDown)
+      toggle?.focus()
+    }
   }, [navOpen])
 
   const isActive = (path: string) => pathname === path || pathname.startsWith(`${path}/`)

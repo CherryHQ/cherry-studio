@@ -193,6 +193,28 @@ describe('SettingsPage', () => {
     expect(toggle).toHaveAttribute('aria-expanded', 'false')
   })
 
+  it('closes compact navigation on Escape while focus sits in the window header', async () => {
+    const user = userEvent.setup()
+    render(
+      <>
+        <button type="button">Back to Main Window</button>
+        <SettingsPage />
+      </>
+    )
+    const toggle = screen.getByRole('button', { name: 'title.settings' })
+    await user.click(toggle)
+    expect(toggle).toHaveAttribute('aria-expanded', 'true')
+
+    // Shift+Tab leaves the drawer for the window header, which the page cannot make inert
+    const header = screen.getByRole('button', { name: 'Back to Main Window' })
+    header.focus()
+    expect(header).toHaveFocus()
+
+    await user.keyboard('{Escape}')
+    expect(toggle).toHaveAttribute('aria-expanded', 'false')
+    expect(toggle).toHaveFocus()
+  })
+
   it('opens General, local model settings and Labs', () => {
     render(<SettingsPage />)
 
