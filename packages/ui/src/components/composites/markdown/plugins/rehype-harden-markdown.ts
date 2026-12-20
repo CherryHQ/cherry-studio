@@ -20,6 +20,10 @@ interface Options {
   preserveRelativeImageSrcs: boolean
 }
 
+// Harden drops positions used by table copy, code IDs and GitHub task toggles.
+// Raw HTML inputs have positions, while synthetic GFM checkboxes do not.
+const positionedTags = new Set(['table', 'code', 'li', 'input'])
+
 export function rehypeHardenMarkdown({ harden, preserveRelativeImageSrcs }: Options) {
   return (tree: Root, file: MarkdownFile) => {
     const positions: Position[] = []
@@ -27,15 +31,14 @@ export function rehypeHardenMarkdown({ harden, preserveRelativeImageSrcs }: Opti
       if (node.tagName === 'img' && typeof node.properties.src === 'string') {
         node.properties.src = imageSource(node.properties.src, preserveRelativeImageSrcs)
       }
-      if (node.tagName !== 'table' && node.tagName !== 'code') return
-      // Harden clones elements without source locations. Preserve table copy ranges and code block IDs.
+      if (!positionedTags.has(node.tagName)) return
       delete node.properties.dataCherryPosition
       if (node.position) node.properties.dataCherryPosition = positions.push(node.position) - 1
     })
     const result = harden(tree, file)
     if (positions.length) {
       visit(result, 'element', (node) => {
-        if (node.tagName !== 'table' && node.tagName !== 'code') return
+        if (!positionedTags.has(node.tagName)) return
         const index = node.properties.dataCherryPosition
         if (typeof index !== 'number') return
         node.position = positions[index]

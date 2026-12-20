@@ -57,21 +57,21 @@ it('orders running, failed and pending tasks first and keeps finished tasks behi
     />
   )
   expect(screen.getAllByRole('button', { name: /review/ }).map((task) => task.textContent)).toEqual([
-    'Running reviewsubagent',
-    'Failed reviewsubagent',
-    'Pending reviewsubagent'
+    'Running review',
+    'Failed review',
+    'Pending review'
   ])
   fireEvent.click(screen.getByRole('button', { name: /agent.right_pane.info.finished_tasks/ }))
   expect(screen.getAllByRole('button', { name: /review/ }).map((task) => task.textContent)).toEqual([
-    'Running reviewsubagent',
-    'Failed reviewsubagent',
-    'Pending reviewsubagent',
-    'Completed reviewsubagent',
-    'Stopped reviewsubagent'
+    'Running review',
+    'Failed review',
+    'Pending review',
+    'Completed review',
+    'Stopped review'
   ])
 })
 
-it('shows distinct subagent summaries without duplicating primary titles', () => {
+it('keeps subagent details off the row and exposes the summary on keyboard focus', async () => {
   render(
     <AgentSessionDetailsSections
       status={status([
@@ -94,7 +94,11 @@ it('shows distinct subagent summaries without duplicating primary titles', () =>
   )
   fireEvent.click(screen.getByRole('button', { name: /agent.right_pane.info.finished_tasks/ }))
   expect(screen.getAllByText('Same text')).toHaveLength(1)
-  expect(screen.getByText('Found 3 protocol gaps')).toBeInTheDocument()
+  expect(screen.queryByText('Found 3 protocol gaps')).toBeNull()
+  const user = userEvent.setup()
+  screen.getByRole('button', { name: /agent.right_pane.info.finished_tasks/ }).focus()
+  await user.tab()
+  expect(await screen.findByRole('tooltip')).toHaveTextContent('Found 3 protocol gaps')
 })
 
 describe('runtime-owned task settlement', () => {
@@ -109,6 +113,7 @@ describe('runtime-owned task settlement', () => {
     expect(screen.getByRole('img', { name: 'message.tools.status.running' })).toBeInTheDocument()
     view.rerender(<AgentSessionDetailsSections sessionId="session" status={status([{ ...task, status: 'stopped' }])} />)
     expect(screen.queryByRole('button', { name: 'agent.right_pane.status.stop_run_task' })).toBeNull()
+    fireEvent.click(screen.getByText('agent.right_pane.info.subagents'))
     expect(screen.getByText('Review')).toBeInTheDocument()
     expect(screen.getByRole('img', { name: 'message.tools.cancelled' })).toBeInTheDocument()
   })
@@ -286,7 +291,7 @@ it('renders the plan progress card with preview truncation and show-all toggle',
   expect(screen.queryByText('Step 5')).toBeNull()
 })
 
-it('shows finished tasks inline with show-all toggle when no tasks are active', () => {
+it('collapses completed tasks and shows a paginated list on expansion', () => {
   const finishedTasks: AgentRunTask[] = [1, 2, 3, 4, 5].map((n) => ({
     id: `shell-${n}`,
     title: `Command ${n}`,
@@ -294,6 +299,8 @@ it('shows finished tasks inline with show-all toggle when no tasks are active', 
     taskType: 'background_shell'
   }))
   render(<AgentSessionDetailsSections status={status(finishedTasks)} />)
+  expect(screen.queryByText('Command 4')).toBeNull()
+  fireEvent.click(screen.getByText('agent.right_pane.info.shell_tasks'))
   expect(screen.getByText('Command 4')).toBeInTheDocument()
   expect(screen.queryByText('Command 5')).toBeNull()
   fireEvent.click(screen.getByRole('button', { name: 'agent.right_pane.overview.show_all' }))

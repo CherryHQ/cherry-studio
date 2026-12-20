@@ -11,11 +11,21 @@ type CreateTaskOptions = SdkCreateTaskOptions & { statusMessage?: string }
 
 export { InMemoryTaskStore }
 
+// Keep creation and snapshot reads bound to the same OAuth principal as SDK 2.6.0.
+function resolveTaskPrincipal(ctx: ServerContext): string | undefined {
+  const authInfo = ctx.http?.authInfo
+  if (authInfo === undefined) return undefined
+  const subject = authInfo.extra?.['sub']
+  return typeof subject === 'string' || typeof subject === 'number'
+    ? JSON.stringify([authInfo.clientId, subject])
+    : authInfo.clientId
+}
+
 export class TasksServerExtension extends TasksExtension {
   declare readonly store: InMemoryTaskStore
 
   constructor(store = new InMemoryTaskStore()) {
-    super(store)
+    super(store, { principal: resolveTaskPrincipal })
   }
 
   async createTask(ctx: ServerContext, { statusMessage, ...options }: CreateTaskOptions = {}) {
@@ -23,7 +33,15 @@ export class TasksServerExtension extends TasksExtension {
     const handle = this.store.handle(result.taskId)
     if (statusMessage) {
       await handle.status(statusMessage)
-      result.statusMessage = statusMessage
+      const principal = resolveTaskPrincipal(ctx)
+      const latest = await this.store.get(result.taskId, principal !== undefined ? { principal } : undefined)
+      if (latest) {
+        result.status = latest.status
+        result.lastUpdatedAt = latest.lastUpdatedAt
+        if (latest.statusMessage !== undefined) {
+          result.statusMessage = latest.statusMessage
+        }
+      }
     }
     return { result, handle }
   }

@@ -103,13 +103,14 @@ const MessageItemContent: FC<Omit<Props, 'messageParts'>> = ({
   const [isMessageMenuOpen, setIsMessageMenuOpen] = useState(false)
   const editingMessageId = useMessageListEditingId()
   const { setTimeoutTimer } = useTimer()
-  const canEditMessage = !!actions.editMessage
+  const editPolicy = actions.canEditMessage?.(message)
+  const hasEditCapability = editPolicy ?? !!actions.editMessage
   const isAssistantMessage = message.role === 'assistant'
   const isUserMessage = message.role === 'user'
   const isTranslating = messageUi.isMessageTranslating?.(message.id) ?? false
   const canStartEditing =
-    actions.canEditMessage?.(message) ??
-    (canEditMessage && (!isAssistantMessage || (canEditAssistantMessageParts(messageParts) && !isTranslating)))
+    editPolicy ??
+    (hasEditCapability && (!isAssistantMessage || (canEditAssistantMessageParts(messageParts) && !isTranslating)))
   const isEditing = editingMessageId === message.id
   const handleStartEditing = useCallback(
     (messageId: string) => {
@@ -331,7 +332,7 @@ const MessageItemContent: FC<Omit<Props, 'messageParts'>> = ({
           isGrouped={isGrouped}
           isProcessing={isProcessing}
           messageContainerRef={messageContainerRef as React.RefObject<HTMLDivElement>}
-          onStartEditing={canStartEditing ? handleStartEditing : undefined}
+          onStartEditing={hasEditCapability ? handleStartEditing : undefined}
           onMenuOpenChange={setIsMessageMenuOpen}
           onSelectContext={onSelectContext}
         />

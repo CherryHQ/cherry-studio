@@ -1315,6 +1315,7 @@ describe('AgentRightPane', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'agent.right_pane.tabs.details' }))
 
+    fireEvent.click(screen.getByText('agent.right_pane.info.plan'))
     expect(
       within(screen.getByRole('region', { name: 'agent.right_pane.info.plan' })).getByText('Collect context')
     ).toBeVisible()
@@ -1349,6 +1350,41 @@ describe('AgentRightPane', () => {
     )
 
     expect(screen.queryByTestId('agent-task-progress-capsule')).toBeNull()
+  })
+
+  it('requires opt-in and readiness for overview shortcuts regardless of workbench priority', () => {
+    const plugin = uiPluginRegistry.registerPlugin(
+      defineUiPlugin({
+        id: 'fixture.overview',
+        setup(ctx) {
+          for (const id of ['implicit', 'explicit', 'unavailable', 'plugin.iconless']) {
+            ctx.slots.register(agentRightPanelSlot, {
+              id,
+              order: id === 'implicit' ? 1 : 90,
+              overview: id === 'implicit' ? undefined : {},
+              icon: id === 'plugin.iconless' ? undefined : () => <span />,
+              resolve: () => (id === 'unavailable' ? null : { instanceKey: id, readiness: 'ready' }),
+              component: () => null
+            })
+          }
+        }
+      })
+    )
+    try {
+      render(
+        <TestAgentRightPane sessionId="overview" workspacePath="/workspace" messages={[]} partsByMessageId={{}}>
+          <AgentRightPane.Shortcuts />
+        </TestAgentRightPane>
+      )
+      fireEvent.click(screen.getByRole('button', { name: 'agent.right_pane.tabs.details' }))
+      const nav = within(screen.getByRole('navigation', { name: 'agent.right_pane.tabs.details' }))
+      expect(nav.getByRole('button', { name: 'explicit' })).toBeVisible()
+      expect(nav.getByRole('button', { name: 'plugin.iconless' })).toBeVisible()
+      expect(nav.queryByText('implicit')).toBeNull()
+      expect(nav.queryByText('unavailable')).toBeNull()
+    } finally {
+      act(() => plugin.dispose())
+    }
   })
 
   it('opens details without claiming the work panel and preserves the files shortcut', () => {
@@ -3244,6 +3280,7 @@ describe('AgentRightPane', () => {
     )
     fireEvent.click(screen.getByRole('button', { name: 'agent.right_pane.tabs.details' }))
 
+    fireEvent.click(screen.getByText('agent.right_pane.info.artifacts'))
     expect(screen.getByText('index.html')).toBeInTheDocument()
   })
 

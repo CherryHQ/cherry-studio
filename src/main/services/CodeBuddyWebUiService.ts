@@ -11,6 +11,7 @@ import { application } from '@application'
 import { codeBuddyPreset, codeBuddyWebUi } from '@cherrystudio/agent-runtime-codebuddy-acp'
 import { resolveAcpLaunch } from '@main/ai/runtime/acp/acpLaunch'
 import { BaseService, DependsOn, Injectable, Phase, ServicePhase } from '@main/core/lifecycle'
+import { decodeRemoteText } from '@main/utils/decodeRemoteText'
 import type { LocalAgentConfiguration } from '@shared/ai/localAgent'
 import type { CodeBuddyWebUiStatus } from '@shared/types/managedTool'
 
@@ -155,11 +156,12 @@ function isHtmlContentType(contentType: string | null): boolean {
 async function isCodeBuddyWebUi(url: string): Promise<boolean> {
   try {
     const response = await fetch(url, { signal: AbortSignal.timeout(1000), redirect: 'error' })
-    if (!response.ok || !isHtmlContentType(response.headers.get('content-type'))) {
+    const contentType = response.headers.get('content-type')
+    if (!response.ok || !isHtmlContentType(contentType)) {
       await response.body?.cancel()
       return false
     }
-    const html = await response.text()
+    const html = decodeRemoteText(Buffer.from(await response.arrayBuffer()), contentType ?? undefined)
     const { load } = await import('cheerio')
     const $ = load(html)
     // Template contents and SVG titles do not set document.title.

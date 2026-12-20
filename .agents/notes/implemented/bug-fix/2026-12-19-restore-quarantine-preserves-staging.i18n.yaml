@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write .agents/notes/implemented/bug-fix/2026-12-19-restore-quarantine-preserves-staging.md
+2026-12-19-restore-quarantine-preserves-staging.md: d2d2c12a512d8241cd6b88105cb5dd3ecd1a3410
+2026-12-19-restore-quarantine-preserves-staging.zh.md: 0d1a92adab721d71c66b5b99c4724ea9e52668c5

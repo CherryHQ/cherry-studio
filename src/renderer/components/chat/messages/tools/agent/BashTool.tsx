@@ -56,7 +56,14 @@ export function BashTool({ input, output, terminal }: BashToolProps): ResolvedAg
     preview: text ? <ShellPreview text={text} /> : undefined,
     bodyClassName: 'mt-0 rounded-none bg-transparent p-0',
     renderBody: text
-      ? () => <LazyTerminalOutput content={text} className="rounded-none bg-transparent p-0" maxHeight="20rem" />
+      ? () => (
+          <LazyTerminalOutput
+            preserveReading
+            content={text}
+            className="rounded-none bg-transparent p-0"
+            maxHeight="20rem"
+          />
+        )
       : undefined
   }
 }

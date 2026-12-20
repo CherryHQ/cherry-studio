@@ -418,6 +418,7 @@
   "setup.login_hint": "GitHub CLI este instalat, dar neautentificat. Rulați `gh auth login` în terminal, apoi faceți clic pe Reverificare.",
   "setup.login_title": "Autentificare cu GitHub CLI",
   "setup.open_docs": "Documentație gh CLI",
+  "sidebar.badge.pr_status.label": "Stare PR",
   "toast.action_failed": "Acțiunea GitHub a eșuat",
   "toast.action_success": "Acțiune finalizată",
   "toast.agent_prompt_rejected": "Nu s-a putut trimite sarcina către Agent",
