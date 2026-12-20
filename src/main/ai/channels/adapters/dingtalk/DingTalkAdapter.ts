@@ -78,7 +78,7 @@ type ReplyContext = {
   finished: boolean
   text: string
   cardId?: string
-  cardState: 'none' | 'delivering' | 'delivered' | 'uncertain'
+  cardState: 'none' | 'delivering' | 'delivered' | 'failed' | 'uncertain'
   cardPromise?: Promise<void>
   flusher?: FlushController
 }
@@ -92,6 +92,7 @@ export class DingTalkAdapter extends ChannelAdapter {
   private readonly cfg: ChannelAdapterConfig<'dingtalk'>['channelConfig']
   private readonly seen = new LRUCache<string, true>({ max: 1000, ttl: 10 * 60_000 })
   private readonly replies = new Map<string, ReplyContext>()
+  private readonly proactiveStreams = new Map<string, ReplyContext>()
   private readonly downloads = new PQueue({ concurrency: 4 })
   private pending = 0
   private reconnectTimer?: ReturnType<typeof setTimeout>
@@ -188,6 +189,8 @@ export class DingTalkAdapter extends ChannelAdapter {
     this.client = undefined
     for (const context of this.replies.values()) this.closeContext(context)
     this.replies.clear()
+    for (const context of this.proactiveStreams.values()) this.closeContext(context)
+    this.proactiveStreams.clear()
     this.seen.clear()
     this.markDisconnected(reason)
   }
@@ -378,9 +381,33 @@ export class DingTalkAdapter extends ChannelAdapter {
     if (!this.alive || !this.allowed(chatId)) throw new Error(t('common.dingtalk_delivery_failed'))
   }
 
+  private hasCardTemplate(): boolean {
+    return Boolean(this.cfg.card_template_id?.trim())
+  }
+
+  private proactiveContext(): ReplyContext {
+    return { active: true, finished: false, expiresAt: 0, text: '', cardState: 'none' }
+  }
+
   async sendMessage(chatId: string, text: string, opts?: SendMessageOptions): Promise<void> {
+    if (opts?.replyToMessageId !== undefined) return this.sendPlainText(chatId, text, opts)
     this.requireSend(chatId)
-    const context = this.replies.get(this.key(chatId, opts?.replyToMessageId))
+    if (!text) return
+    if (!this.hasCardTemplate()) {
+      this.log.info('DingTalk card template not configured; using text delivery', { chatId })
+      return this.sendPlainText(chatId, text)
+    }
+    const context = this.proactiveContext()
+    const signal = this.lifetime.signal
+    await this.startCard(chatId, context, true)
+    if (signal.aborted) throw new Error(t('common.dingtalk_delivery_failed'))
+    await this.sendCardMessage(chatId, context, text, false)
+  }
+
+  private async sendPlainText(chatId: string, text: string, opts?: SendMessageOptions): Promise<void> {
+    this.requireSend(chatId)
+    const context =
+      opts?.replyToMessageId === undefined ? undefined : this.replies.get(this.key(chatId, opts.replyToMessageId))
     for (const chunk of splitDingTalkText(text)) {
       await this.api.sendText(chatId, chunk, context?.webhook)
     }
@@ -396,7 +423,11 @@ export class DingTalkAdapter extends ChannelAdapter {
     const context = this.replies.get(this.key(chatId, opts?.replyToMessageId))
     if (!context || context.finished || context.active) return
     context.active = true
-    if (!this.cfg.card_template_id) return
+    if (this.hasCardTemplate()) await this.startCard(chatId, context, false)
+  }
+
+  private startCard(chatId: string, context: ReplyContext, proactive: boolean): Promise<void> {
+    if (context.cardPromise) return context.cardPromise
     const api = this.api
     const signal = this.lifetime.signal
     context.cardId = randomUUID()
@@ -404,35 +435,79 @@ export class DingTalkAdapter extends ChannelAdapter {
       try {
         await api.createCard(context.cardId!)
       } catch {
-        if (!signal.aborted) this.log.warn('DingTalk card creation failed; using text replies')
+        context.cardState = 'failed'
+        if (!signal.aborted) {
+          this.log.warn(
+            proactive
+              ? 'DingTalk card creation failed; falling back to text delivery'
+              : 'DingTalk card creation failed; using text replies',
+            { chatId }
+          )
+        }
         return
       }
-      if (signal.aborted || context.finished) return
+      // A proactive stream can finish during creation. Its terminal update still needs the card.
+      if (signal.aborted || (!proactive && context.finished)) return
       context.cardState = 'delivering'
       try {
         await api.deliverCard(chatId, context.cardId!)
         if (!signal.aborted) context.cardState = 'delivered'
       } catch {
-        context.cardState = 'uncertain'
-        if (!signal.aborted) this.log.warn('DingTalk card delivery failed; check the conversation before retrying')
+        context.cardState = proactive ? 'failed' : 'uncertain'
+        if (!signal.aborted) {
+          this.log.warn(
+            proactive
+              ? 'DingTalk card delivery failed; falling back to text delivery'
+              : 'DingTalk card delivery failed; check the conversation before retrying',
+            { chatId }
+          )
+        }
       }
     })()
-    await context.cardPromise
+    return context.cardPromise
+  }
+
+  private async sendCardMessage(chatId: string, context: ReplyContext, text: string, error: boolean): Promise<void> {
+    if (context.cardState === 'delivered') {
+      const signal = this.lifetime.signal
+      try {
+        await this.api.updateCard(context.cardId!, text, true, error)
+        return
+      } catch {
+        if (signal.aborted) {
+          if (context.finished) return
+          throw new Error(t('common.dingtalk_delivery_failed'))
+        }
+        this.log.warn('DingTalk card update failed; falling back to text delivery', { chatId })
+      }
+    }
+    await this.sendPlainText(chatId, error ? t('common.channel_error', { error: text }) : text)
   }
 
   override async onTextUpdate(chatId: string, fullText: string, opts?: SendMessageOptions): Promise<void> {
-    const context = this.replies.get(this.key(chatId, opts?.replyToMessageId))
-    if (!context || context.finished || !this.alive) return
-    context.text = fullText
-    await this.sendTypingIndicator(chatId, opts)
-    await context.cardPromise
-    if (context.finished || context.cardState !== 'delivered') return
+    if (!this.alive) return
+    let context: ReplyContext
+    if (opts?.replyToMessageId === undefined) {
+      if (!this.allowed(chatId) || !this.hasCardTemplate()) return
+      context = this.proactiveStreams.get(chatId) ?? this.proactiveContext()
+      this.proactiveStreams.set(chatId, context)
+      context.text = fullText
+      await this.startCard(chatId, context, true)
+    } else {
+      const reply = this.replies.get(this.key(chatId, opts.replyToMessageId))
+      if (!reply || reply.finished) return
+      context = reply
+      context.text = fullText
+      await this.sendTypingIndicator(chatId, opts)
+      await context.cardPromise
+    }
+    if (context.finished || !this.alive || context.cardState !== 'delivered') return
     context.flusher ??= new FlushController(async () => {
       if (context.finished || !this.alive) return
       try {
         await this.api.updateCard(context.cardId!, context.text, false)
       } catch {
-        if (this.alive) this.log.warn('DingTalk card update failed')
+        if (this.alive) this.log.warn('DingTalk card update failed', { chatId })
       }
     })
     await context.flusher.throttledUpdate(500)
@@ -450,17 +525,31 @@ export class DingTalkAdapter extends ChannelAdapter {
     opts: SendMessageOptions | undefined,
     error: boolean
   ): Promise<boolean> {
-    const context = this.replies.get(this.key(chatId, opts?.replyToMessageId))
+    const proactive = opts?.replyToMessageId === undefined
+    const context = proactive
+      ? this.proactiveStreams.get(chatId)
+      : this.replies.get(this.key(chatId, opts.replyToMessageId))
     if (!context) return false
+    if (proactive) this.proactiveStreams.delete(chatId)
+    const signal = this.lifetime.signal
     this.closeContext(context)
     await context.cardPromise
     await context.flusher?.waitForFlush()
     context.active = false
+    if (signal.aborted) return true
+    if (proactive) {
+      await this.sendCardMessage(chatId, context, text, error)
+      return true
+    }
     context.expiresAt = Date.now() + 10 * 60_000
-    if (!this.alive) return true
     if (context.cardState === 'uncertain') throw new Error(t('common.dingtalk_delivery_failed'))
     if (context.cardState !== 'delivered') return false
-    await this.api.updateCard(context.cardId!, text, true, error)
+    try {
+      await this.api.updateCard(context.cardId!, text, true, error)
+    } catch (err) {
+      if (!signal.aborted) this.log.warn('DingTalk card update failed', { chatId })
+      throw err
+    }
     return true
   }
 
