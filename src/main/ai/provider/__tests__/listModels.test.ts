@@ -1573,6 +1573,171 @@ describe('listModels — newApiFetcher endpoint types', () => {
     expect(models).toHaveLength(1)
     expect(models[0].endpointTypes).toEqual([ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS])
   })
+
+  it.each([
+    [
+      'canonical xindu preset',
+      {
+        id: 'xindu',
+        presetProviderId: 'xindu',
+        endpointConfigs: {
+          [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: {
+            adapterFamily: 'newapi',
+            baseUrl: 'https://xindu.xyz/v1'
+          },
+          [ENDPOINT_TYPE.ANTHROPIC_MESSAGES]: { adapterFamily: 'newapi' }
+        }
+      }
+    ],
+    [
+      'custom provider declaring adapterFamily: newapi',
+      {
+        id: 'custom-newapi-relay',
+        endpointConfigs: {
+          [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: {
+            adapterFamily: 'newapi',
+            baseUrl: 'https://relay.example.com/v1'
+          },
+          [ENDPOINT_TYPE.ANTHROPIC_MESSAGES]: { adapterFamily: 'newapi' }
+        }
+      }
+    ]
+  ] as const)(
+    'routes %s through newApiFetcher without matching copied multi-host presets',
+    async (_label, overrides) => {
+      const provider = makeProvider(overrides)
+      aiSdkGetFromApiMock.mockResolvedValueOnce({
+        value: {
+          data: [
+            {
+              id: 'claude-sonnet-4-6',
+              name: 'Claude Sonnet 4.6',
+              owned_by: 'anthropic',
+              supported_endpoint_types: ['anthropic', 'openai']
+            },
+            {
+              id: 'gpt-image-1',
+              supported_endpoint_types: ['dall-e-3']
+            }
+          ]
+        }
+      })
+
+      const { models } = await listModels(provider, undefined, { throwOnError: true })
+
+      expect(models).toHaveLength(2)
+      expect(models[0]).toMatchObject({
+        apiModelId: 'claude-sonnet-4-6',
+        name: 'Claude Sonnet 4.6',
+        ownedBy: 'anthropic',
+        endpointTypes: [ENDPOINT_TYPE.ANTHROPIC_MESSAGES, ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]
+      })
+      expect(models[1]).toMatchObject({
+        apiModelId: 'gpt-image-1',
+        endpointTypes: [ENDPOINT_TYPE.OPENAI_IMAGE_GENERATION],
+        capabilities: [MODEL_CAPABILITY.IMAGE_GENERATION]
+      })
+    }
+  )
+
+  it('keeps copied cherryin presets off newApiFetcher so secondary preset hosts are not inherited', async () => {
+    const copiedCherryIn = makeProvider({
+      id: 'cherryin-copy-uuid',
+      presetProviderId: 'cherryin',
+      endpointConfigs: {
+        [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: {
+          adapterFamily: 'newapi',
+          baseUrl: 'https://private-relay.example.com/v1'
+        },
+        [ENDPOINT_TYPE.ANTHROPIC_MESSAGES]: {
+          adapterFamily: 'newapi',
+          baseUrl: 'https://open.cherryin.net'
+        }
+      }
+    })
+    aiSdkGetFromApiMock.mockResolvedValueOnce({
+      value: {
+        data: [
+          {
+            id: 'claude-sonnet-4-6',
+            supported_endpoint_types: ['anthropic', 'openai']
+          }
+        ]
+      }
+    })
+
+    const { models } = await listModels(copiedCherryIn, undefined, { throwOnError: true })
+
+    expect(models).toHaveLength(1)
+    expect(models[0].endpointTypes).toBeUndefined()
+  })
+
+  it('normalizes null/whitespace NewAPI display names while failing closed on malformed endpoint arrays', async () => {
+    const actual = await vi.importActual<typeof AiSdkProviderUtils>('@ai-sdk/provider-utils')
+    aiSdkGetFromApiMock.mockImplementationOnce(actual.getFromApi)
+    const fetchMock = vi.fn<typeof fetch>(async () =>
+      Response.json({
+        object: 'list',
+        success: true,
+        data: [
+          { id: 'null-metadata', name: null, owned_by: null, supported_endpoint_types: null },
+          { id: 'whitespace-name', name: '   ', owned_by: '  ' },
+          {
+            id: 'Raw.Model-ID',
+            name: ' Friendly Relay Model ',
+            owned_by: ' xindu ',
+            supported_endpoint_types: ['anthropic', 'openai'],
+            extra: true
+          },
+          {
+            id: 'Raw.Model-ID',
+            name: 'Duplicate Model',
+            supported_endpoint_types: ['gemini']
+          }
+        ]
+      })
+    )
+    vi.stubGlobal('fetch', fetchMock)
+    try {
+      const provider = makeProvider({
+        id: 'new-api',
+        endpointConfigs: {
+          [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: { baseUrl: 'https://newapi.example.com/v1' }
+        }
+      })
+      const { models } = await listModels(provider, undefined, { throwOnError: true })
+      expect(models).toHaveLength(3)
+      expect(models[0]).toMatchObject({
+        apiModelId: 'null-metadata',
+        name: 'null-metadata',
+        endpointTypes: undefined
+      })
+      expect(models[1]).toMatchObject({
+        apiModelId: 'whitespace-name',
+        name: 'whitespace-name'
+      })
+      expect(models[2]).toMatchObject({
+        apiModelId: 'Raw.Model-ID',
+        name: 'Friendly Relay Model',
+        ownedBy: 'xindu',
+        endpointTypes: [ENDPOINT_TYPE.ANTHROPIC_MESSAGES, ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]
+      })
+
+      aiSdkGetFromApiMock.mockImplementationOnce(actual.getFromApi)
+      fetchMock.mockResolvedValueOnce(
+        Response.json({
+          object: 'list',
+          data: [
+            { id: 'valid-sibling', supported_endpoint_types: ['openai'] },
+            { id: 'malformed-entry', supported_endpoint_types: 'openai' }
+          ]
+        })
+      )
+      await expect(listModels(provider, undefined, { throwOnError: true })).rejects.toThrow()
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
 })
 
 describe('listModels — gatewayFetcher (Vercel AI Gateway /v3/ai/config)', () => {

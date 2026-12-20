@@ -26,6 +26,14 @@ describe('getModelDrawerMode', () => {
     [{ id: 'cherryin', presetProviderId: 'cherryin' }, 'endpoint-types'],
     [{ id: 'custom-cherryin', presetProviderId: 'cherryin' }, 'endpoint-types'],
     [{ id: 'aionly', presetProviderId: 'aionly' }, 'endpoint-types'],
+    [
+      {
+        id: 'custom-newapi-relay',
+        presetProviderId: undefined,
+        endpointConfigs: { [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: { adapterFamily: 'newapi' } }
+      },
+      'endpoint-types'
+    ],
     [{ id: 'openai', presetProviderId: undefined }, 'legacy'],
     [{ id: 'openai', presetProviderId: 'openai' }, 'legacy'],
     [{ id: 'custom-anthropic', presetProviderId: 'anthropic' }, 'legacy']

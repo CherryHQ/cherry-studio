@@ -180,6 +180,7 @@ export const PROVIDER_ICON_LOADERS = {
   wenxin: () => import('./wenxin').then(({ WenxinIcon }) => WenxinIcon),
   'workers-ai': () => import('./workers-ai').then(({ WorkersAiIcon }) => WorkersAiIcon),
   xiaoyi: () => import('./xiaoyi').then(({ XiaoyiIcon }) => XiaoyiIcon),
+  xindu: () => import('./xindu/xindu').then(({ XinduIcon }) => XinduIcon),
   xinghuo: () => import('./xinghuo').then(({ XinghuoIcon }) => XinghuoIcon),
   xirang: () => import('./xirang').then(({ XirangIcon }) => XirangIcon),
   you: () => import('./you').then(({ YouIcon }) => YouIcon),
