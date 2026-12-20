@@ -27,7 +27,7 @@ Chat can organize assistants into one level of groups. People with many assistan
 - AC2 — Creating and moving folders across three levels persists sibling order and keeps members with their folder. A missing, cross-type, self or descendant parent is rejected without changing membership or order. (verification: unit)
 - AC3 — Every Chat layout that displays assistant groups shows a consistent tree, including empty folders. Users can expand, collapse, create, rename, and move an assistant or a folder with drag and drop or keyboard-accessible actions, including to root. Reopening Chat preserves folder order and expansion. (verification: Electron)
 - AC4 — After confirming deletion of a non-empty nested or root folder, only that folder disappears; direct assistants and child folders move to the proposed destinations without losing conversations, descendants, or child order. Another open Chat window shows the same result. (verification: Electron)
-- AC5 — At a narrow viewport with long or duplicate folder names, users can distinguish destinations by path, operate the tree without a mouse, and receive localized confirmation or errors. (verification: Electron)
+- AC5 — At a narrow viewport with long or duplicate folder names, users can distinguish destinations by path, operate the tree without a mouse, and receive localized confirmation or errors. Include a promotion case where duplicate folders share identical ancestor paths (for example, deleting `Work/Archive` promotes `Research` beside an existing `Work/Research`): both must stay distinguishable by tree position or ordinal, and moves must target the stable ID rather than the name. (verification: Electron)
 
 ## Risks
 
