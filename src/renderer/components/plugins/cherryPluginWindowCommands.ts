@@ -7,7 +7,7 @@ import { loggerService } from '@logger'
 import { permanentDeletePopup } from '@renderer/components/chat/DeleteConversationOwnerConfirmDialog'
 import { invalidateDataApiCache } from '@renderer/data/hooks/useDataApi'
 import { requestCloseConversationTabs } from '@renderer/hooks/tab'
-import { findAgentSessionTurnTarget } from '@renderer/services/agentSessionTurnGate'
+import { findAgentSessionTurnTarget, type SessionTurnMeta } from '@renderer/services/agentSessionTurnGate'
 import { isAgentSessionBusy } from '@renderer/services/agentTurns'
 import { agentWorkspaceProvisioningService } from '@renderer/services/AgentWorkspaceProvisioningService'
 import { deleteAgentSessionAndRefresh } from '@renderer/services/deleteAgentSession'
@@ -52,24 +52,49 @@ function formatSessionLabel(name: string | null | undefined): string {
   return trimmed || i18n.t('common.unnamed')
 }
 
-async function resolveUnopenedSessionLabel(sessionId: string): Promise<string> {
+function formatWorkspaceTarget(session: SessionTurnMeta | undefined) {
+  if (!session?.workspace) return
+  const { workspace, environment } = session
+  if (workspace.type === 'system') {
+    return { label: i18n.t('agent.session.workspace_selector.no_project') }
+  }
+
+  const name = workspace.name.trim()
+  const path = (environment && !environment.releasedAt ? environment.path.trim() : '') || workspace.path.trim()
+  const label = name || path
+  if (!label) return
+  return { label, path: path && path !== label ? path : undefined }
+}
+
+async function resolveUnopenedSessionTarget(sessionId: string): Promise<SessionTurnMeta | undefined> {
   try {
-    const session = await dataApiService.get(`/agent-sessions/${sessionId}`)
-    return formatSessionLabel(session?.name)
+    return await dataApiService.get(`/agent-sessions/${sessionId}`)
   } catch (error) {
     logger.warn('Failed to read session name for plugin turn confirmation', error as Error, { sessionId })
-    return i18n.t('common.unnamed')
+    return undefined
   }
 }
 
-function confirmPluginTurnSubmission(pluginDisplayName: string, sessionLabel: string, text: string): Promise<boolean> {
+function confirmPluginTurnSubmission(
+  pluginDisplayName: string,
+  session: SessionTurnMeta | undefined,
+  text: string
+): Promise<boolean> {
+  const workspace = formatWorkspaceTarget(session)
   return popup.confirm({
     title: i18n.t('chat.input.send'),
     content: createElement(
       'div',
       { className: 'space-y-2' },
       createElement('div', null, `${i18n.t('settings.plugins.title')} · ${pluginDisplayName}`),
-      createElement('div', null, sessionLabel),
+      createElement('div', null, formatSessionLabel(session?.name)),
+      workspace &&
+        createElement(
+          'div',
+          { className: 'break-all' },
+          `${i18n.t('agent.session.display.workdir')} · ${workspace.label}`,
+          workspace.path && createElement('div', { className: 'text-xs text-muted-foreground' }, workspace.path)
+        ),
       createElement('pre', { className: 'max-h-60 overflow-auto whitespace-pre-wrap' }, text)
     ),
     okText: i18n.t('chat.input.send'),
@@ -104,10 +129,10 @@ export function createCherryPluginWindowCommands(
         async submit({ pluginId, sessionId, text, signal, dispatch }) {
           if (signal?.aborted) return false
           let lookup = findAgentSessionTurnTarget(sessionId)
-          let sessionLabel = ''
+          let session: SessionTurnMeta | undefined
           if (lookup.state === 'none') {
             if (agentWorkspaceProvisioningService.getSnapshot(sessionId).pendingProvision !== null) return false
-            sessionLabel = await resolveUnopenedSessionLabel(sessionId)
+            session = await resolveUnopenedSessionTarget(sessionId)
             if (signal?.aborted) return false
             lookup = findAgentSessionTurnTarget(sessionId)
           }
@@ -116,11 +141,7 @@ export function createCherryPluginWindowCommands(
           const pluginDisplayName = resolvePluginDisplayName(pluginId, registry)
           if (lookup.state === 'active') {
             if (!lookup.target.isEligible()) return false
-            const confirmed = await confirmPluginTurnSubmission(
-              pluginDisplayName,
-              formatSessionLabel(lookup.target.getSessionName()),
-              text
-            )
+            const confirmed = await confirmPluginTurnSubmission(pluginDisplayName, lookup.target.getSessionMeta(), text)
             if (!confirmed || signal?.aborted) return false
             const recheck = findAgentSessionTurnTarget(sessionId)
             if (recheck.state !== 'active' || recheck.target !== lookup.target || !recheck.target.isEligible()) {
@@ -132,7 +153,7 @@ export function createCherryPluginWindowCommands(
           if (agentWorkspaceProvisioningService.getSnapshot(sessionId).pendingProvision !== null) {
             return false
           }
-          const confirmed = await confirmPluginTurnSubmission(pluginDisplayName, sessionLabel, text)
+          const confirmed = await confirmPluginTurnSubmission(pluginDisplayName, session, text)
           if (!confirmed || signal?.aborted) return false
           const recheck = findAgentSessionTurnTarget(sessionId)
           if (recheck.state === 'inactive') return false
