@@ -6272,6 +6272,7 @@
   "settings.mcp.resources.mimeType": "Typ MIME",
   "settings.mcp.resources.noResourcesAvailable": "Brak dostępnych zasobów",
   "settings.mcp.resources.refreshFailed": "Nie udało się odświeżyć podglądu. Wyświetlana jest ostatnio wczytana treść.",
+  "settings.mcp.resources.refreshFailedBinary": "Nie udało się odświeżyć podglądu. Treści binarnej nie można wyświetlić w podglądzie.",
   "settings.mcp.resources.size": "Rozmiar",
   "settings.mcp.resources.text": "Tekst",
   "settings.mcp.runtimeStatus.authRequired": "Wymagane logowanie",

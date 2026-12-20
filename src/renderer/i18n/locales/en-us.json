@@ -6180,6 +6180,7 @@
   "settings.mcp.resources.mimeType": "MIME Type",
   "settings.mcp.resources.noResourcesAvailable": "No resources available",
   "settings.mcp.resources.refreshFailed": "Couldn't refresh the preview. Showing the last loaded content.",
+  "settings.mcp.resources.refreshFailedBinary": "Couldn't refresh the preview. Binary content can't be previewed.",
   "settings.mcp.resources.size": "Size",
   "settings.mcp.resources.text": "Text",
   "settings.mcp.runtimeStatus.authRequired": "Sign in required",

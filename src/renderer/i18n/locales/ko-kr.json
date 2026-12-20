@@ -6180,6 +6180,7 @@
   "settings.mcp.resources.mimeType": "MIME 유형",
   "settings.mcp.resources.noResourcesAvailable": "사용 가능한 리소스가 없습니다",
   "settings.mcp.resources.refreshFailed": "미리보기를 새로 고칠 수 없습니다. 마지막으로 불러온 내용을 표시합니다.",
+  "settings.mcp.resources.refreshFailedBinary": "미리보기를 새로 고칠 수 없습니다. 바이너리 내용은 미리볼 수 없습니다.",
   "settings.mcp.resources.size": "크기",
   "settings.mcp.resources.text": "텍스트",
   "settings.mcp.runtimeStatus.authRequired": "로그인 필요",

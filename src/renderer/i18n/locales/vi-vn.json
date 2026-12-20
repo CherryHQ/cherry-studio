@@ -6180,6 +6180,7 @@
   "settings.mcp.resources.mimeType": "Loại MIME",
   "settings.mcp.resources.noResourcesAvailable": "Không có tài nguyên khả dụng",
   "settings.mcp.resources.refreshFailed": "Không thể làm mới bản xem trước. Đang hiển thị nội dung đã tải lần gần nhất.",
+  "settings.mcp.resources.refreshFailedBinary": "Không thể làm mới bản xem trước. Không thể xem trước nội dung nhị phân.",
   "settings.mcp.resources.size": "Kích thước",
   "settings.mcp.resources.text": "Văn bản",
   "settings.mcp.runtimeStatus.authRequired": "Cần đăng nhập",
