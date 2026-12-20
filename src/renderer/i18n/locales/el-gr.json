@@ -2055,6 +2055,7 @@
   "error.turn.no_content": "Ο βοηθός ολοκλήρωσε τον γύρο χωρίς να παράγει απάντηση.",
   "error.turn.orphaned_by_restart": "Αυτός ο γύρος διακόπηκε κατά την επανεκκίνηση της εφαρμογής.",
   "error.turn.persist_failed": "Δεν ήταν δυνατή η αποθήκευση της απάντησης.",
+  "error.turn.persist_missing_reference": "Η αναφερόμενη εγγραφή {{resource}} ({{id}}) δεν βρέθηκε στη συνεδρία {{sessionId}}.",
   "error.unknown": "Άγνωστο σφάλμα",
   "error.usage": "δοσολογία",
   "error.user_message_not_found": "Αδυναμία εύρεσης της αρχικής μηνύματος χρήστη",

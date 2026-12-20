@@ -2055,6 +2055,7 @@
   "error.turn.no_content": "Asistan herhangi bir yanıt üretmeden turu tamamladı.",
   "error.turn.orphaned_by_restart": "Bu tur uygulama yeniden başlatılırken kesintiye uğradı.",
   "error.turn.persist_failed": "Yanıt kaydedilemedi.",
+  "error.turn.persist_missing_reference": "{{sessionId}} oturumunda başvurulan {{resource}} ({{id}}) bulunamadı.",
   "error.unknown": "Bilinmeyen hata",
   "error.usage": "Kullanım",
   "error.user_message_not_found": "Yeniden gönderilecek özgün kullanıcı mesajı bulunamıyor",

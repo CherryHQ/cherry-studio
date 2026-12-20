@@ -2055,6 +2055,7 @@
   "error.turn.no_content": "L’assistente ha completato il turno senza produrre una risposta.",
   "error.turn.orphaned_by_restart": "Questo turno è stato interrotto al riavvio dell’app.",
   "error.turn.persist_failed": "Impossibile salvare la risposta.",
+  "error.turn.persist_missing_reference": "Impossibile trovare il riferimento a {{resource}} ({{id}}) nella sessione {{sessionId}}.",
   "error.unknown": "Errore sconosciuto",
   "error.usage": "Utilizzo",
   "error.user_message_not_found": "Impossibile trovare il messaggio originale dell'utente da inviare di nuovo",

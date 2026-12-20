@@ -2089,6 +2089,7 @@
   "error.turn.no_content": "Ассистент завершил ход, не сформировав ответ.",
   "error.turn.orphaned_by_restart": "Этот ход был прерван при перезапуске приложения.",
   "error.turn.persist_failed": "Не удалось сохранить ответ.",
+  "error.turn.persist_missing_reference": "В сеансе {{sessionId}} не найден объект {{resource}} ({{id}}), на который ссылается сообщение.",
   "error.unknown": "Неизвестная ошибка",
   "error.usage": "Дозировка",
   "error.user_message_not_found": "Не удалось найти исходное сообщение пользователя",

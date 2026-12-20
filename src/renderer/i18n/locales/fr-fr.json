@@ -2055,6 +2055,7 @@
   "error.turn.no_content": "L’assistant a terminé le tour sans produire de réponse.",
   "error.turn.orphaned_by_restart": "Ce tour a été interrompu lors du redémarrage de l’application.",
   "error.turn.persist_failed": "Impossible d’enregistrer la réponse.",
+  "error.turn.persist_missing_reference": "La référence à {{resource}} ({{id}}) est introuvable dans la session {{sessionId}}.",
   "error.unknown": "Erreur inconnue",
   "error.usage": "Quantité",
   "error.user_message_not_found": "Impossible de trouver le message d'utilisateur original",

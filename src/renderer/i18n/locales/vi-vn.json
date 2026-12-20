@@ -2055,6 +2055,7 @@
   "error.turn.no_content": "Trợ lý đã kết thúc lượt mà không tạo ra phản hồi.",
   "error.turn.orphaned_by_restart": "Lượt này đã bị gián đoạn khi ứng dụng khởi động lại.",
   "error.turn.persist_failed": "Không thể lưu phản hồi.",
+  "error.turn.persist_missing_reference": "Không tìm thấy {{resource}} ({{id}}) được tham chiếu trong phiên {{sessionId}}.",
   "error.unknown": "Lỗi không xác định",
   "error.usage": "Utilización",
   "error.user_message_not_found": "Không tìm thấy tin nhắn gốc để gửi lại",
