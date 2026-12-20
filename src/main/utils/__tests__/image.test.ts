@@ -1,7 +1,14 @@
 import sharp from 'sharp'
 import { describe, expect, it } from 'vitest'
 
-import { clampImageForModel, cropPng, reencodeAsJpeg, transcodeToEntityWebp } from '../image'
+import {
+  clampImageForModel,
+  compactHistoricalImage,
+  cropPng,
+  reencodeAsJpeg,
+  reencodeImageSameDimensions,
+  transcodeToEntityWebp
+} from '../image'
 
 /** A valid 1×1 PNG. */
 const PNG_1X1 = Buffer.from(
@@ -117,5 +124,24 @@ describe('reencodeAsJpeg', () => {
 
   it('throws on undecodable input', async () => {
     await expect(reencodeAsJpeg(new Uint8Array([1, 2, 3]))).rejects.toThrow()
+  })
+})
+
+describe('animated image guards (Finding #11)', () => {
+  it('skips reencodeImageSameDimensions and compactHistoricalImage for animated multi-frame WebP', async () => {
+    const frame1 = await sharp({ create: { width: 16, height: 16, channels: 4, background: '#ff0000ff' } })
+      .png()
+      .toBuffer()
+    const frame2 = await sharp({ create: { width: 16, height: 16, channels: 4, background: '#0000ffff' } })
+      .png()
+      .toBuffer()
+    const animated = await sharp([frame1, frame2], { join: { animated: true } })
+      .webp()
+      .toBuffer()
+    const meta = await sharp(animated, { pages: -1 }).metadata()
+    expect(meta.pages).toBe(2)
+
+    await expect(reencodeImageSameDimensions(animated)).resolves.toBeNull()
+    await expect(compactHistoricalImage(animated)).resolves.toBeNull()
   })
 })

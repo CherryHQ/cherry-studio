@@ -8,6 +8,7 @@ import {
   Crop,
   FileBox,
   FileText,
+  FlaskConical,
   Globe,
   HardDrive,
   Info,
@@ -206,6 +207,12 @@ export const settingsMenu: readonly SettingsMenuEntry[] = [
     titleKey: 'settings.screenshot.title',
     icon: createElement(Crop),
     groupKey: 'settings.menuGroups.automation'
+  },
+  {
+    route: '/settings/labs',
+    titleKey: 'settings.labs.title',
+    icon: createElement(FlaskConical),
+    groupKey: 'settings.menuGroups.other'
   },
   {
     route: '/settings/about',

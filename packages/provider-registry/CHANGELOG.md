@@ -1,5 +1,15 @@
 # @cherrystudio/provider-registry
 
+## 0.11.0
+
+### Minor Changes
+
+- [#26493](https://github.com/CherryHQ/cherry-studio/pull/26493) [`27390b3`](https://github.com/CherryHQ/cherry-studio/commit/27390b36e6ffbd38091521d9af5f13d6d470cd25) Thanks [@matrived](https://github.com/matrived)! - Add AMD Token Lab as a built-in OpenAI-compatible model provider (`https://api.tokenlab.amd.com/v1`), with its provider icon.
+
+### Patch Changes
+
+- [#25817](https://github.com/CherryHQ/cherry-studio/pull/25817) [`c4cba2a`](https://github.com/CherryHQ/cherry-studio/commit/c4cba2a037316abf08016bdf09fc18eedc05fcad) Thanks [@LWWZH](https://github.com/LWWZH)! - Declare the BigModel native web-search server tool for the zai provider so GLM models (including GLM-5.3 Flash) resolve provider-native search eligibility just like on zhipu.
+
 ## 0.10.4
 
 ### Patch Changes

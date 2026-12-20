@@ -47,9 +47,11 @@ function createMockChildProcess(pid = 1234, autoSpawn = true) {
 
 async function loadModules() {
   const { crossPlatformSpawn } = await import('@main/utils/processRunner')
+  const { getShellEnv } = await import('@main/utils/shellEnv')
   const { ProcessManager } = await import('../ProcessManager')
   return {
     crossPlatformSpawn: crossPlatformSpawn as ReturnType<typeof vi.fn>,
+    getShellEnv: getShellEnv as ReturnType<typeof vi.fn>,
     ProcessManager
   }
 }
@@ -267,6 +269,52 @@ describe('ProcessManager', () => {
       )
       await expect(idleHandle.start()).rejects.toThrow('Process idle-before-shutdown cannot start during shutdown')
       expect(crossPlatformSpawn).not.toHaveBeenCalled()
+    })
+
+    it('cancels an in-flight start without spawning when shutdown begins with cached shell env', async () => {
+      const { crossPlatformSpawn, getShellEnv, ProcessManager } = await loadModules()
+      getShellEnv.mockResolvedValueOnce({ PATH: '/usr/bin' })
+      crossPlatformSpawn.mockImplementation(() => {
+        throw new Error('spawn should not happen')
+      })
+      const manager = new ProcessManager()
+      const handle = manager.register({ id: 'shutdown-race', command: 'sleep' })
+
+      const startPromise = handle.start()
+      const startResult = expect(startPromise).rejects.toThrow('Process shutdown-race start was cancelled')
+      await manager._doStop()
+
+      await startResult
+      expect(crossPlatformSpawn).not.toHaveBeenCalled()
+      expect(handle.state).toBe('stopped')
+    })
+
+    it('prevents a skipOnStop handle awaiting shell env from spawning after shutdown seals the registry', async () => {
+      const { crossPlatformSpawn, getShellEnv, ProcessManager } = await loadModules()
+      let resolveEnv!: (env: Record<string, string>) => void
+      getShellEnv.mockReturnValueOnce(
+        new Promise<Record<string, string>>((resolve) => {
+          resolveEnv = resolve
+        })
+      )
+      crossPlatformSpawn.mockImplementation(() => {
+        throw new Error('spawn should not happen')
+      })
+      const manager = new ProcessManager()
+      const handle = manager.register({ id: 'skip-shutdown-race', command: 'sleep', skipOnStop: true })
+
+      const startPromise = handle.start()
+      const startResult = expect(startPromise).rejects.toThrow(
+        'Process skip-shutdown-race cannot start during shutdown'
+      )
+      await manager._doStop()
+      resolveEnv({ PATH: '/usr/bin' })
+
+      await startResult
+      expect(crossPlatformSpawn).not.toHaveBeenCalled()
+      expect(handle.state).toBe('stopped')
+      await expect(manager.unregister('skip-shutdown-race')).resolves.toBeUndefined()
+      expect(manager.get('skip-shutdown-race')).toBeUndefined()
     })
   })
 

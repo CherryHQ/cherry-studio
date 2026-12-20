@@ -50,8 +50,7 @@ export class ChannelManager extends BaseService {
       title: 'Agent Channel Connected',
       description: 'Emitted when a configured external messaging channel enters a connected state.',
       delivery: ['push', 'poll'],
-      defaultPollIntervalMs: 5_000,
-      heartbeatMs: 30_000
+      defaultPollIntervalMs: 5_000
     })
     this.registerDisposable(this.channelConnectedPublisher)
   }

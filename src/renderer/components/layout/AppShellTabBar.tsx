@@ -29,6 +29,7 @@ type AppShellTabBarProps = {
   tabs: Tab[]
   shortcutHints?: ReadonlyMap<string, string | undefined>
   activeTabId: string
+  isTabStyleConnected?: boolean
   isFullscreen?: boolean
   isFocusedTab?: boolean
   hasWorkspaceNavigation?: boolean
@@ -593,6 +594,7 @@ export const AppShellTabBar = ({
   tabs,
   shortcutHints,
   activeTabId,
+  isTabStyleConnected = false,
   isFullscreen = false,
   isFocusedTab = false,
   hasWorkspaceNavigation = false,
@@ -842,12 +844,12 @@ export const AppShellTabBar = ({
       }
     }
 
-    // Page zoom changes the strip's usable width without changing the selected tab.
+    // Switching styles changes tab gaps without resizing the strip. Zoom can change its width.
     revealActiveTab()
     const observer = new ResizeObserver(revealActiveTab)
     observer.observe(strip)
     return () => observer.disconnect()
-  }, [activeTabId, rightInsetRef, stripRef, tabRefs])
+  }, [activeTabId, isTabStyleConnected, rightInsetRef, stripRef, tabRefs])
 
   const handleSelectTab = useCallback(
     (tab: Tab) => {

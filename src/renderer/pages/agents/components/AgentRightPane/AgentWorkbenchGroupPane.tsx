@@ -104,7 +104,7 @@ function getTabIconAndStatus(
     case 'terminal': {
       const resource = terminal.resources.find((item) => item.id === tab.id)
       const unconfirmed = resource?.cleanup === 'unconfirmed' || resource?.process?.kind === 'lost'
-      const agent = resource?.control?.kind === 'agent'
+      const agent = resource?.control?.kind === 'agent' && resource.process.kind === 'running'
       const closing = terminal.closingIds.includes(tab.id)
       return {
         title: tab.title,
@@ -279,7 +279,7 @@ function WorkbenchGroupPaneInner({
   useEffect(() => {
     if (!pendingKeyboardFocusRef.current) return
     pendingKeyboardFocusRef.current = false
-    if (!isGroupOpen || !activeKey || isNewTabKey(activeKey)) return
+    if (!isGroupOpen || !activeKey) return
     const targetId = `${prefix}-${activeKey}`
     const frame = requestAnimationFrame(() => {
       document.getElementById(targetId)?.focus()
@@ -357,6 +357,7 @@ function WorkbenchGroupPaneInner({
                   if (isNewTabKey(tab.key)) return row
                   const showAnchoredHint =
                     group === 'right' &&
+                    tab.key === activeKey &&
                     workbench.activeHint === 'terminal-dock' &&
                     workbench.hintAnchorTabKey === tab.key
                   if (!showAnchoredHint) return row

@@ -4,7 +4,9 @@ import { type AnyRouter, call, implement, isProcedure, os } from '@orpc/server'
 
 import type { EntityType } from '@cherrystudio/protocol/domain/entity'
 
+import type { ServerPluginApi } from '../api'
 import {
+  defineEvent,
   defineProvider,
   type Disposable,
   type HookOnErrorMode,
@@ -12,12 +14,13 @@ import {
   DisposableStore,
   PluginError,
   PluginErrorCode,
+  type PluginEventToken,
   type PluginRpcCallResponse,
   type ProviderToken
 } from '../shared'
 
-export { defineProvider, eventIterator, implement, oc, ORPCError, os }
-export type { AnyContractRouter, AnyRouter, ProviderToken }
+export { call, defineEvent, defineProvider, eventIterator, implement, oc, ORPCError, os }
+export type { AnyContractRouter, AnyRouter, PluginEventToken, ProviderToken }
 
 /**
  * Host-verified per-call control metadata. Business targets belong in typed
@@ -175,6 +178,7 @@ export interface PluginEntityWriteIntent {
 }
 
 export interface ServerPluginContext {
+  readonly api: ServerPluginApi
   readonly pluginId: string
   readonly version: string
   readonly logger: ServerPluginLogger
@@ -189,17 +193,19 @@ export interface ServerPluginContext {
     readonly data: string
     /** Directory for user-owned files/checkouts managed via explicit domain release flows; never auto-purged. */
     readonly userAssets: string
-    /** User-facing application home directory (e.g. ~/.cherrystudio) for shared user-visible directories. */
-    readonly home?: string
   }
   readonly system: {
-    /** The user's login-shell environment, with Cherry-bundled tool directories appended to `PATH`. */
+    /** Trusted built-ins only. The user's login-shell environment, with Cherry-bundled tool directories appended to `PATH`. */
     shellEnv(signal?: AbortSignal): Promise<Readonly<Record<string, string>>>
     /** Absolute path of an executable on that `PATH` (or a Windows common install location), or `null`. */
     findExecutable(name: string, signal?: AbortSignal): Promise<string | null>
   }
   readonly events: {
-    emit<TPayload>(event: string, payload: TPayload, scope?: Readonly<Record<string, string>>): void
+    emit<TPayload>(
+      event: string | PluginEventToken<TPayload>,
+      payload: TPayload,
+      scope?: Readonly<Record<string, string>>
+    ): void
   }
   readonly hooks: {
     tap<TInput, TOutput, TMode extends HookMode>(
@@ -233,7 +239,7 @@ export function defineServerPlugin(mod: ServerPluginModule): ServerPluginModule 
   return approved
 }
 
-function resolveRouterProcedure(router: AnyRouter, path: readonly string[]): unknown {
+export function resolveRouterProcedure(router: unknown, path: readonly string[]) {
   if (path.length === 0) return undefined
   let current: unknown = router
   for (const segment of path) {
@@ -299,7 +305,7 @@ export async function invokePluginRpc(
     }
   }
   try {
-    const data = await call(procedure as Parameters<typeof call>[0], input, {
+    const data = await call(procedure, input, {
       context,
       signal: context.signal
     })

@@ -1,7 +1,8 @@
 import { GitBranch } from 'lucide-react'
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 
-import { useHostActions, usePluginRpcClient, usePluginTranslation } from '@cherrystudio/plugin-sdk/ui'
+import { PluginError, PluginErrorCode } from '@cherrystudio/plugin-sdk'
+import { usePluginRpcClient, usePluginTranslation, useWindow } from '@cherrystudio/plugin-sdk/ui'
 import type { AgentWorkspaceInlineStatusProps } from '@cherrystudio/plugin-sdk/ui/agent'
 import {
   Button,
@@ -16,6 +17,7 @@ import {
 import type { GitRefItem, VcsRpcContract } from '../server/rpcContract'
 import { GitRefPickerPopover } from './GitRefPickerPopover'
 import { toQualifiedLocalRef } from './groupGitRefs'
+import { useWorkspaceBranch } from './useWorkspaceBranch'
 
 interface PendingDirtySwitch {
   readonly targetRef: string
@@ -28,28 +30,24 @@ interface PendingDirtySwitch {
  * Shows the active Git branch in the inline empty-session workspace bar and lets the
  * user switch branches safely (prompting when the working tree has uncommitted edits).
  */
-export function GitBranchStatusPill({ workspacePath, isIsolated }: AgentWorkspaceInlineStatusProps) {
+export function GitBranchStatusPill(props: AgentWorkspaceInlineStatusProps) {
+  return <WorkspaceBranchPill key={props.workspacePath} {...props} />
+}
+
+function WorkspaceBranchPill({ workspacePath, isIsolated }: AgentWorkspaceInlineStatusProps) {
   const { t } = usePluginTranslation()
-  const { notify } = useHostActions()
+  const windowApi = useWindow()
+  const notify = (input: Parameters<NonNullable<typeof windowApi>['notify']>[0]) => {
+    try {
+      windowApi?.notify(input)
+    } catch {
+      /* ignore when deactivating */
+    }
+  }
   const rpc = usePluginRpcClient<VcsRpcContract>()
-  const [branch, setBranch] = useState<string | null>(null)
+  const [branch, setBranch] = useWorkspaceBranch(workspacePath, !isIsolated)
   const [switching, setSwitching] = useState(false)
   const [pendingSwitch, setPendingSwitch] = useState<PendingDirtySwitch | null>(null)
-
-  useEffect(() => {
-    const controller = new AbortController()
-    setBranch(null)
-    setPendingSwitch(null)
-    rpc.worktree
-      .getCurrentBranch({ workspacePath }, { signal: controller.signal })
-      .then((res) => {
-        if (!controller.signal.aborted) setBranch(res.branch)
-      })
-      .catch(() => {
-        if (!controller.signal.aborted) setBranch(null)
-      })
-    return () => controller.abort()
-  }, [rpc, workspacePath])
 
   const performSwitch = async (
     targetRef: string,
@@ -81,7 +79,6 @@ export function GitBranchStatusPill({ workspacePath, isIsolated }: AgentWorkspac
 
   const handleSelectBranch = async (item: GitRefItem) => {
     if (switching) return
-    if (item.kind === 'local' && item.name === branch) return
     setSwitching(true)
     try {
       const inspected = await rpc.branch.inspectSwitch({
@@ -89,6 +86,10 @@ export function GitBranchStatusPill({ workspacePath, isIsolated }: AgentWorkspac
         targetRef: item.ref,
         targetKind: item.kind
       })
+      if (inspected.isCurrent) {
+        setBranch(inspected.targetBranchName)
+        return
+      }
       if (inspected.checkedOutInWorktree) {
         notify({
           level: 'warn',
@@ -107,6 +108,10 @@ export function GitBranchStatusPill({ workspacePath, isIsolated }: AgentWorkspac
       }
       await performSwitch(item.ref, item.kind, inspected.targetBranchName, 'normal')
     } catch (error) {
+      if (error instanceof PluginError && error.code === PluginErrorCode.CONFLICT) {
+        notify({ level: 'error', title: t('branch.switch.failed') })
+        return
+      }
       notify({
         level: 'error',
         title: t('branch.switch.failed'),
@@ -117,33 +122,39 @@ export function GitBranchStatusPill({ workspacePath, isIsolated }: AgentWorkspac
     }
   }
 
-  if (!branch) return null
+  // A late detached HEAD can hide the label while a switch still needs confirmation.
+  if (!branch && !pendingSwitch) return null
 
   if (isIsolated) {
     return (
-      <span
-        data-testid="git-branch-readonly-pill"
-        title={branch}
-        className="inline-flex h-7 max-w-56 items-center gap-1.5 rounded-md px-2 text-xs text-muted-foreground">
-        <GitBranch className="size-3.5 shrink-0" />
-        <span className="truncate">{branch}</span>
-      </span>
+      branch && (
+        <span
+          data-testid="git-branch-readonly-pill"
+          title={branch}
+          className="inline-flex h-6.5 max-w-56 items-center gap-1.5 rounded-md px-1.5 text-xs font-normal text-muted-foreground">
+          <GitBranch className="size-3.5 shrink-0" />
+          <span className="truncate">{branch}</span>
+        </span>
+      )
     )
   }
 
   return (
     <>
-      <GitRefPickerPopover
-        parentPath={workspacePath}
-        activeRef={toQualifiedLocalRef(branch)}
-        triggerText={branch}
-        triggerTestId="git-branch-switcher-trigger"
-        triggerClassName="h-7 max-w-56 gap-1.5 rounded-md px-2 text-xs text-muted-foreground hover:text-foreground"
-        disabled={switching}
-        loadInitialBranch={false}
-        onCurrentBranchChange={setBranch}
-        onSelect={(item) => void handleSelectBranch(item)}
-      />
+      {branch && (
+        <GitRefPickerPopover
+          parentPath={workspacePath}
+          activeRef={toQualifiedLocalRef(branch)}
+          side="top"
+          loadInitialBranch={false}
+          triggerText={branch}
+          triggerTestId="git-branch-switcher-trigger"
+          triggerClassName="h-6.5 max-w-56 gap-1.5 rounded-md px-1.5 text-xs font-normal text-muted-foreground hover:bg-background/70 hover:text-foreground"
+          disabled={switching}
+          onCurrentBranchChange={setBranch}
+          onSelect={(item) => void handleSelectBranch(item)}
+        />
+      )}
       <Dialog
         open={pendingSwitch !== null}
         onOpenChange={(open) => {
