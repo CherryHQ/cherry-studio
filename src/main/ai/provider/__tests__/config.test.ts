@@ -864,6 +864,14 @@ describe('providerToAiSdkConfig — builder dispatch matrix', () => {
       expect(config.providerId).toBe('azure-anthropic')
       // The anthropic branch normalizes the host WITHOUT the '/openai' suffix.
       expect(settings.baseURL).not.toMatch(/\/openai$/)
+
+      vi.mocked(net.fetch).mockResolvedValue(Response.json({}))
+      const response = await config.providerSettings.fetch!('https://myres.openai.azure.com/anthropic/v1/messages', {
+        method: 'POST',
+        body: JSON.stringify({ messages: [{ role: 'user', content: 'a'.repeat(32 * 1024 * 1024) }] })
+      })
+      expect(response.status).toBe(413)
+      expect(net.fetch).not.toHaveBeenCalled()
     })
 
     it('uses the provider default endpoint to route an Azure provider to azure-anthropic', async () => {
