@@ -5230,13 +5230,20 @@ describe('ChatComposer', () => {
       audio = false,
       snapshot = false,
       mismatched = false,
+      legacyFile,
       reopened
-    }: { audio?: boolean; snapshot?: boolean; mismatched?: boolean; reopened?: ReopenedTopic } = {}
+    }: {
+      audio?: boolean
+      snapshot?: boolean
+      mismatched?: boolean
+      legacyFile?: { type: 'file'; filename: string; url: string; mediaType: string }
+      reopened?: ReopenedTopic
+    } = {}
   ) {
     const ext = audio ? '.wav' : '.mp4'
     const storedName = mismatched ? 'capture.mp4' : 'clip' + ext
     const filename = mismatched ? 'capture.final' : storedName
-    const file = {
+    const file = legacyFile ?? {
       type: 'file',
       filename,
       url: 'file:///tmp/' + storedName,
@@ -5290,35 +5297,42 @@ describe('ChatComposer', () => {
     { snapshot: true, mismatched: false },
     { snapshot: false, mismatched: false },
     { snapshot: true, mismatched: true },
-    { snapshot: false, mismatched: true }
-  ])(
-    'blocks retained AiHubMix Astra video until removed (snapshot=$snapshot, mismatched=$mismatched)',
-    async (options) => {
-      const { forkAndResend, editMessage, onSend, draft } = await editRetainedMedia('aihubmix', options)
-      act(() => mocks.surfaceProps?.onTextChange(draft.text))
-      await act(async () => {
-        await mocks.surfaceProps?.onSendDraft(draft)
-      })
-      expect(forkAndResend).not.toHaveBeenCalled()
-      expect(editMessage).not.toHaveBeenCalled()
-      expect(onSend).not.toHaveBeenCalled()
-      expect(toast.error).toHaveBeenCalledWith('chat.input.file_not_supported')
-      expect(mocks.surfaceProps?.editingState?.messageId).toBe('old-turn')
-
-      expect(mocks.surfaceProps?.text).toBe(draft.text)
-      expect(mocks.surfaceProps?.tokens).toContainEqual(expect.objectContaining({ id: draft.tokens[0].id }))
-
-      mocks.reconcileTokens.mockImplementationOnce(() => mocks.setFiles([]))
-      act(() => {
-        mocks.surfaceProps?.onTokensChange([])
-      })
-      await act(async () => {
-        await mocks.surfaceProps?.onSendDraft({ text: draft.text, tokens: [] })
-      })
-      expect(forkAndResend.mock.calls[0]?.slice(0, 2)).toEqual(['old-turn', [{ type: 'text', text: draft.text }]])
-      expect(mocks.surfaceProps?.editingState).toBeUndefined()
+    { snapshot: false, mismatched: true },
+    {
+      snapshot: false,
+      mismatched: true,
+      legacyFile: {
+        type: 'file' as const,
+        filename: 'capture.mp4',
+        url: 'file:///tmp/capture.m2ts',
+        mediaType: 'video/mp2t'
+      }
     }
-  )
+  ])('blocks retained AiHubMix Astra video until removed %o', async (options) => {
+    const { forkAndResend, editMessage, onSend, draft } = await editRetainedMedia('aihubmix', options)
+    act(() => mocks.surfaceProps?.onTextChange(draft.text))
+    await act(async () => {
+      await mocks.surfaceProps?.onSendDraft(draft)
+    })
+    expect(forkAndResend).not.toHaveBeenCalled()
+    expect(editMessage).not.toHaveBeenCalled()
+    expect(onSend).not.toHaveBeenCalled()
+    expect(toast.error).toHaveBeenCalledWith('chat.input.file_not_supported')
+    expect(mocks.surfaceProps?.editingState?.messageId).toBe('old-turn')
+
+    expect(mocks.surfaceProps?.text).toBe(draft.text)
+    expect(mocks.surfaceProps?.tokens).toContainEqual(expect.objectContaining({ id: draft.tokens[0].id }))
+
+    mocks.reconcileTokens.mockImplementationOnce(() => mocks.setFiles([]))
+    act(() => {
+      mocks.surfaceProps?.onTokensChange([])
+    })
+    await act(async () => {
+      await mocks.surfaceProps?.onSendDraft({ text: draft.text, tokens: [] })
+    })
+    expect(forkAndResend.mock.calls[0]?.slice(0, 2)).toEqual(['old-turn', [{ type: 'text', text: draft.text }]])
+    expect(mocks.surfaceProps?.editingState).toBeUndefined()
+  })
 
   it.each([
     { original: 'openai', audio: false, mismatched: false },

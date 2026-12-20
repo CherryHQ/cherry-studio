@@ -247,14 +247,13 @@ function getExtensionFromMediaType(mimeType: string) {
   return MEDIA_EXTENSIONS.get(mimeType) ?? normalizeExtension(mime.getExtension(mimeType) ?? undefined)
 }
 
-function getMediaFileType(mimeType: string, mediaExt: string) {
+// mime maps TypeScript sources and MPEG transport streams to video/mp2t.
+const TYPESCRIPT_MP2T_EXTS = new Set(['.ts', '.mts'])
+
+function getMediaFileType(mimeType: string, isTypeScriptMp2t: boolean) {
   if (mimeType.startsWith('image/')) return FILE_TYPE.IMAGE
   if (mimeType.startsWith('audio/')) return FILE_TYPE.AUDIO
-  if (mimeType.startsWith('video/')) {
-    // mime also reports TypeScript sources as video/mp2t.
-    const type = getFileTypeByExt(mediaExt)
-    return type === FILE_TYPE.OTHER ? FILE_TYPE.VIDEO : type
-  }
+  if (mimeType.startsWith('video/')) return isTypeScriptMp2t ? FILE_TYPE.TEXT : FILE_TYPE.VIDEO
   return undefined
 }
 
@@ -275,23 +274,30 @@ function createEditableAttachment(
     urlPath.split(/[\\/]/).pop() ||
     `attachment-${index + 1}`
   const mimeType = part.mediaType?.split(';', 1)[0]?.trim().toLowerCase() ?? ''
-  const mediaExt = getExtensionFromMediaType(mimeType)
-  const candidates = [
-    normalizeExtension(getFileExtension(urlPath)),
-    mediaExt,
-    normalizeExtension(tokenPayload?.ext),
-    normalizeExtension(getFileExtension(name))
-  ]
-  const ext =
-    candidates.find((candidate) => getFileTypeByExt(candidate) !== FILE_TYPE.OTHER) ?? candidates.find(Boolean) ?? ''
-  const extType = getFileTypeByExt(ext)
-  const mediaFileType = getMediaFileType(mimeType, mediaExt)
-  const type =
-    mediaFileType === FILE_TYPE.IMAGE
-      ? FILE_TYPE.IMAGE
-      : extType !== FILE_TYPE.OTHER
-        ? extType
-        : (mediaFileType ?? tokenPayload?.type ?? FILE_TYPE.OTHER)
+  const urlExt = normalizeExtension(getFileExtension(urlPath))
+  const tokenExt = normalizeExtension(tokenPayload?.ext)
+  const nameExt = normalizeExtension(getFileExtension(name))
+  const actualExt = urlExt || tokenExt || nameExt
+  const isTypeScriptMp2t = mimeType === 'video/mp2t' && TYPESCRIPT_MP2T_EXTS.has(actualExt)
+  const mediaFileType = getMediaFileType(mimeType, isTypeScriptMp2t)
+  const rawMediaExt = getExtensionFromMediaType(mimeType)
+
+  let ext: string
+  let type
+  if (mediaFileType) {
+    const inferredType = getFileTypeByExt(rawMediaExt)
+    const mediaExt = inferredType === FILE_TYPE.OTHER || inferredType === mediaFileType ? rawMediaExt : ''
+    const candidates = [urlExt, mediaExt]
+    ext =
+      candidates.find((candidate) => getFileTypeByExt(candidate) === mediaFileType) ?? candidates.find(Boolean) ?? ''
+    type = mediaFileType
+  } else {
+    const candidates = [urlExt, rawMediaExt, tokenExt, nameExt]
+    ext =
+      candidates.find((candidate) => getFileTypeByExt(candidate) !== FILE_TYPE.OTHER) ?? candidates.find(Boolean) ?? ''
+    const extType = getFileTypeByExt(ext)
+    type = extType !== FILE_TYPE.OTHER ? extType : (tokenPayload?.type ?? FILE_TYPE.OTHER)
+  }
 
   return {
     fileTokenSourceId,
