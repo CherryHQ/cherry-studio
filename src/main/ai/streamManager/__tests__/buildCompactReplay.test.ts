@@ -275,6 +275,54 @@ describe('buildCompactReplay', () => {
       ])
     })
 
+    it('patches the synthesized tool start from a surviving tool-input-error (#23519 review)', () => {
+      const result = buildCompactReplay([
+        // tool-input-start was evicted; deltas + terminal error survived.
+        { topicId: 'topic-1', chunk: { type: 'tool-input-delta', toolCallId: 'tc1', inputTextDelta: '{"q":"' } },
+        {
+          topicId: 'topic-1',
+          chunk: {
+            type: 'tool-input-error',
+            toolCallId: 'tc1',
+            toolName: 'search',
+            input: { q: 'x' },
+            errorText: 'Invalid tool arguments',
+            dynamic: true
+          }
+        }
+      ])
+
+      expect(result[0].chunk).toMatchObject({
+        type: 'tool-input-start',
+        toolCallId: 'tc1',
+        toolName: 'search',
+        dynamic: true
+      })
+      expect(result.map(({ chunk }) => chunk.type)).toEqual([
+        'tool-input-start',
+        'tool-input-delta',
+        'tool-input-error'
+      ])
+    })
+
+    it('synthesizes a tool start when only tool-input-error survived eviction (#23519 review)', () => {
+      const result = buildCompactReplay([
+        {
+          topicId: 'topic-1',
+          chunk: {
+            type: 'tool-input-error',
+            toolCallId: 'tc1',
+            toolName: 'search',
+            input: null,
+            errorText: 'Invalid tool arguments'
+          }
+        }
+      ])
+
+      expect(result.map(({ chunk }) => chunk.type)).toEqual(['tool-input-start', 'tool-input-error'])
+      expect(result[0].chunk).toMatchObject({ type: 'tool-input-start', toolCallId: 'tc1', toolName: 'search' })
+    })
+
     it('preserves dynamic identity on synthesized tool start (#23519)', () => {
       const result = buildCompactReplay([
         {

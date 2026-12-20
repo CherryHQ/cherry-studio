@@ -315,8 +315,13 @@ export function buildCompactReplay(
         break
       }
 
-      case 'tool-input-available': {
+      case 'tool-input-available':
+      case 'tool-input-error': {
         flushPending()
+        // `tool-input-error` carries the same real name/dynamic identity as
+        // `tool-input-available`: when ring eviction dropped the opener,
+        // synthesize (or patch the delta placeholder) from it instead of
+        // leaving the rebuilt part misclassified as `tool-unknown-tool`.
         ensureToolOpen(payload, chunk.toolCallId, chunk)
         compact.push(payload)
         break

@@ -2526,8 +2526,47 @@ describe('AgentSessionMessageService', () => {
       const row = agentSessionMessageService.getSessionMessage(SESSION_ID, PENDING)
       const [session] = await dbh.db.select().from(agentSessionTable).where(eq(agentSessionTable.id, SESSION_ID))
       expect(row.status).toBe('error')
-      expect(row.data).toEqual(finalizedData)
+      expect(row.data.parts).toEqual([
+        { type: 'text', text: 'terminalized' },
+        expect.objectContaining({
+          type: 'data-error',
+          data: expect.objectContaining({ i18nKey: 'turn.orphaned_by_restart', errorSource: 'local' })
+        })
+      ])
       expect(session.lastActivityAt).toBe(1_000)
+    })
+
+    it('attaches custom sentinel on empty orphaned rows and avoids duplicate data-error parts', () => {
+      const EMPTY_PENDING = '018f6ed6-73b8-7f40-8d0d-9bb2f8f1d091'
+      const ERRORED_PENDING = '018f6ed6-73b8-7f40-8d0d-9bb2f8f1d092'
+      agentSessionMessageService.saveMessage({
+        sessionId: SESSION_ID,
+        message: { id: EMPTY_PENDING, role: 'assistant', status: 'pending', data: { parts: [] } }
+      })
+      agentSessionMessageService.saveMessage({
+        sessionId: SESSION_ID,
+        message: { id: ERRORED_PENDING, role: 'assistant', status: 'pending', data: { parts: [] } }
+      })
+      const existingError = { type: 'data-error' as const, data: { name: 'Error', message: 'existing', stack: null } }
+
+      agentSessionMessageService.resolveCrashOrphanedMessages(
+        [
+          { id: EMPTY_PENDING, data: { parts: [] } },
+          { id: ERRORED_PENDING, data: { parts: [existingError] } }
+        ],
+        [SESSION_ID],
+        'turn.interrupted'
+      )
+
+      expect(agentSessionMessageService.getSessionMessage(SESSION_ID, EMPTY_PENDING).data.parts).toEqual([
+        expect.objectContaining({
+          type: 'data-error',
+          data: expect.objectContaining({ i18nKey: 'turn.interrupted', errorSource: 'local' })
+        })
+      ])
+      expect(agentSessionMessageService.getSessionMessage(SESSION_ID, ERRORED_PENDING).data.parts).toEqual([
+        existingError
+      ])
     })
 
     it('finds settled assistant rows whose approval registry was lost on restart', () => {
@@ -3132,7 +3171,14 @@ describe('AgentSessionMessageService', () => {
 
     agentSessionMessageService.markAssistantMessageTerminalError(SESSION_ID, ASSISTANT_MESSAGE_ID)
 
-    expect(agentSessionMessageService.getSessionMessage(SESSION_ID, ASSISTANT_MESSAGE_ID).status).toBe('error')
+    const marked = agentSessionMessageService.getSessionMessage(SESSION_ID, ASSISTANT_MESSAGE_ID)
+    expect(marked.status).toBe('error')
+    expect(marked.data.parts).toEqual([
+      expect.objectContaining({
+        type: 'data-error',
+        data: expect.objectContaining({ i18nKey: 'turn.persist_failed', errorSource: 'local' })
+      })
+    ])
     expect(agentSessionMessageService.getLastRuntimeResumeToken(SESSION_ID)).toBe('resume-token')
     expect(notifyDataApiDataChangeMock).toHaveBeenCalledWith([
       {
@@ -3141,6 +3187,46 @@ describe('AgentSessionMessageService', () => {
         routeParams: { sessionId: SESSION_ID },
         entityIds: [ASSISTANT_MESSAGE_ID]
       }
+    ])
+  })
+
+  it('preserves existing parts and skips duplicate sentinel in markAssistantMessageTerminalError', () => {
+    const PARTIAL_ID = '018f6ed6-73b8-7f40-8d0d-9bb2f8f1d098'
+    const ALREADY_ERRORED_ID = '018f6ed6-73b8-7f40-8d0d-9bb2f8f1d099'
+    const existingError = { type: 'data-error' as const, data: { name: 'Error', message: 'boom', stack: null } }
+
+    agentSessionMessageService.saveMessage({
+      sessionId: SESSION_ID,
+      message: {
+        id: PARTIAL_ID,
+        role: 'assistant',
+        status: 'pending',
+        data: { parts: [{ type: 'text', text: 'partial' }] }
+      }
+    })
+    agentSessionMessageService.saveMessage({
+      sessionId: SESSION_ID,
+      message: {
+        id: ALREADY_ERRORED_ID,
+        role: 'assistant',
+        status: 'pending',
+        data: { parts: [existingError] }
+      }
+    })
+
+    agentSessionMessageService.markAssistantMessageTerminalError(SESSION_ID, PARTIAL_ID, {
+      name: 'DeliveryError',
+      message: 'launch failed',
+      stack: null
+    })
+    agentSessionMessageService.markAssistantMessageTerminalError(SESSION_ID, ALREADY_ERRORED_ID)
+
+    expect(agentSessionMessageService.getSessionMessage(SESSION_ID, PARTIAL_ID).data.parts).toEqual([
+      { type: 'text', text: 'partial' },
+      { type: 'data-error', data: { name: 'DeliveryError', message: 'launch failed', stack: null } }
+    ])
+    expect(agentSessionMessageService.getSessionMessage(SESSION_ID, ALREADY_ERRORED_ID).data.parts).toEqual([
+      existingError
     ])
   })
 
@@ -5067,6 +5153,127 @@ describe('AgentSessionMessageService', () => {
         } as unknown as { parts: [{ type: 'text'; text: string }] }
       })
       expect(agentSessionMessageService.getLastRuntimeResumeToken(SESSION_ID, PARENT_ID)).toBe('healthy-parent')
+    })
+
+    it('notifies scoped GC with the pre-clear native id and config dir (#23519 review)', () => {
+      const stale = application.get('DbService').withWriteTx((tx) =>
+        agentSessionContextService.reserveBranchTx(tx, {
+          sessionId: SESSION_ID,
+          runtimeKind: 'claude-code',
+          nativeThreadId: 'stale-id',
+          runtimeMeta: { configDir: '/non-default-claude' },
+          status: 'active'
+        })
+      )
+      const seen: Array<{ nativeThreadId: string | null; configDir?: string; status: string }> = []
+      agentSessionContextService.setReclaimableObserver((rows) => {
+        seen.push(
+          ...rows.map((row) => ({
+            nativeThreadId: row.nativeThreadId,
+            configDir: row.runtimeMeta?.configDir,
+            status: row.status
+          }))
+        )
+      })
+      try {
+        agentSessionMessageService.clearRuntimeResumeTokens(SESSION_ID, 'stale-id')
+      } finally {
+        agentSessionContextService.setReclaimableObserver(undefined)
+      }
+
+      // Scoped GC must receive the dead identity BEFORE it was erased, else
+      // transcripts under a non-default config dir are never reclaimed.
+      expect(seen).toEqual([{ nativeThreadId: 'stale-id', configDir: '/non-default-claude', status: 'reclaimable' }])
+      expect(agentSessionContextService.context(stale.id).nativeThreadId).toBeNull()
+    })
+
+    it('retires bindings and pins the reset boundary atomically (#23519 review)', () => {
+      const PARENT_ID = '018f6ed6-73b8-7f40-8d0d-9bb2f8f1d090'
+      const STALE_CHILD_ID = '018f6ed6-73b8-7f40-8d0d-9bb2f8f1d091'
+      agentSessionMessageService.saveMessage({
+        sessionId: SESSION_ID,
+        message: { id: PARENT_ID, role: 'assistant', status: 'success', data: { parts: [] } }
+      })
+      const staleMsg = agentSessionMessageService.saveMessage({
+        sessionId: SESSION_ID,
+        parentId: PARENT_ID,
+        message: { id: STALE_CHILD_ID, role: 'assistant', status: 'success', data: { parts: [] } }
+      })
+      const mkActive = (nativeThreadId: string) =>
+        application.get('DbService').withWriteTx((tx) =>
+          agentSessionContextService.reserveBranchTx(tx, {
+            sessionId: SESSION_ID,
+            runtimeKind: 'claude-code',
+            nativeThreadId,
+            status: 'active'
+          })
+        )
+      const parentCtx = mkActive('healthy-parent')
+      const staleCtx = mkActive('stale-id')
+      application.get('DbService').withWriteTx((tx) => {
+        agentSessionMessageService.stampMessageContextTx(tx, SESSION_ID, [PARENT_ID], parentCtx.id)
+        agentSessionMessageService.stampMessageContextTx(tx, SESSION_ID, [staleMsg.id], staleCtx.id)
+      })
+
+      const retired = agentSessionMessageService.invalidateStaleResumeBindings(SESSION_ID, ['stale-id'], STALE_CHILD_ID)
+
+      expect(retired.map((row) => row.id)).toEqual([staleCtx.id])
+      expect(retired[0].nativeThreadId).toBe('stale-id')
+      // Boundary landed with the clear: no ancestor fallback, sibling intact.
+      expect(agentSessionMessageService.getLastRuntimeResumeToken(SESSION_ID, STALE_CHILD_ID)).toBeNull()
+      expect(agentSessionMessageService.getLastRuntimeResumeToken(SESSION_ID, PARENT_ID)).toBe('healthy-parent')
+    })
+
+    it('confirmed-missing rebuild notifies GC with the dead native id (#23519 review)', () => {
+      const PARENT_ID = '018f6ed6-73b8-7f40-8d0d-9bb2f8f1d0a0'
+      const STALE_CHILD_ID = '018f6ed6-73b8-7f40-8d0d-9bb2f8f1d0a1'
+      agentSessionMessageService.saveMessage({
+        sessionId: SESSION_ID,
+        message: { id: PARENT_ID, role: 'assistant', status: 'success', data: { parts: [] } }
+      })
+      const staleMsg = agentSessionMessageService.saveMessage({
+        sessionId: SESSION_ID,
+        parentId: PARENT_ID,
+        message: { id: STALE_CHILD_ID, role: 'assistant', status: 'success', data: { parts: [] } }
+      })
+      const staleCtx = application.get('DbService').withWriteTx((tx) =>
+        agentSessionContextService.reserveBranchTx(tx, {
+          sessionId: SESSION_ID,
+          runtimeKind: 'claude-code',
+          nativeThreadId: 'stale-id',
+          runtimeMeta: { configDir: '/non-default-claude' },
+          status: 'active'
+        })
+      )
+      application.get('DbService').withWriteTx((tx) => {
+        agentSessionMessageService.stampMessageContextTx(tx, SESSION_ID, [staleMsg.id], staleCtx.id)
+      })
+      const seen: Array<{ id: string; nativeThreadId: string | null; configDir?: string }> = []
+      agentSessionContextService.setReclaimableObserver((rows) => {
+        seen.push(
+          ...rows.map((row) => ({
+            id: row.id,
+            nativeThreadId: row.nativeThreadId,
+            configDir: row.runtimeMeta?.configDir
+          }))
+        )
+      })
+      try {
+        agentSessionContextService.rebuildFileBranchAfterConfirmedMissing(
+          SESSION_ID,
+          agentSessionContextService.context(staleCtx.id),
+          'stale-id',
+          STALE_CHILD_ID
+        )
+      } finally {
+        agentSessionContextService.setReclaimableObserver(undefined)
+      }
+
+      expect(seen).toContainEqual(
+        expect.objectContaining({ id: staleCtx.id, nativeThreadId: 'stale-id', configDir: '/non-default-claude' })
+      )
+      expect(agentSessionContextService.context(staleCtx.id).nativeThreadId).toBeNull()
+      expect(agentSessionContextService.context(staleCtx.id).status).toBe('reclaimable')
     })
   })
 

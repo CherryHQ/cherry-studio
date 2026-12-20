@@ -50,6 +50,7 @@ vi.mock('@data/services/AgentSessionMessageService', () => ({
     getPersistedNativeSessionId: vi.fn(),
     clearRuntimeResumeTokens: vi.fn(),
     clearNativeSessionIds: vi.fn(),
+    invalidateStaleResumeBindings: vi.fn(),
     markStaleResumeResetBoundary: vi.fn(),
     findCrashOrphanedAssistantMessages: mocks.findCrashOrphanedAssistantMessages,
     resolveCrashOrphanedMessages: mocks.resolveCrashOrphanedMessages

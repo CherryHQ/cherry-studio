@@ -834,7 +834,12 @@ class AgentSessionContextService {
 
   detachBranchTx(tx: DbOrTx, contextId: string): AgentSessionContextRow {
     // Keep row for message.context_id FK & child references while marking storage reclaimable.
-    return tx
+    // Returns the PRE-detach snapshot (marked reclaimable): scoped autoGC
+    // needs the dead `nativeThreadId` / config dir to reclaim transcripts
+    // under non-default config directories, which the post-update row has
+    // already erased (`UPDATE ... RETURNING` exposes post-update values).
+    const before = tx.select().from(contexts).where(eq(contexts.id, contextId)).get()
+    const detached = tx
       .update(contexts)
       .set({
         nativeThreadId: null,
@@ -846,6 +851,15 @@ class AgentSessionContextService {
       .where(eq(contexts.id, contextId))
       .returning()
       .get()
+    if (!before) return detached
+    // Restore the GC-relevant identity the update erased; the DB row itself
+    // stays detached (null nativeThreadId, reclaimable).
+    return {
+      ...detached,
+      nativeThreadId: before.nativeThreadId,
+      durableStoreId: before.durableStoreId,
+      runtimeMeta: before.runtimeMeta
+    }
   }
 
   rebuildFileBranchTx(
@@ -960,9 +974,17 @@ class AgentSessionContextService {
         : undefined
       if (!selectedHead || !current) throw new Error('The branch no longer exists')
       // Scoped invalidation: retire only bindings carrying the dead native
-      // id so healthy sibling branches keep theirs.
-      cleared = tx
-        .update(contexts)
+      // id so healthy sibling branches keep theirs. Snapshot BEFORE the
+      // update: `UPDATE ... RETURNING` exposes post-update rows whose
+      // nativeThreadId is already null, and scoped autoGC needs the dead id
+      // (plus config dir) to reclaim the transcript (#23519 review).
+      const clearedSnapshots = tx
+        .select()
+        .from(contexts)
+        .where(and(eq(contexts.sessionId, sessionId), eq(contexts.nativeThreadId, deadNativeId)))
+        .all()
+      cleared = clearedSnapshots.map((row) => ({ ...row, status: 'reclaimable' as const }))
+      tx.update(contexts)
         .set({
           nativeThreadId: null,
           status: 'reclaimable',
@@ -971,8 +993,7 @@ class AgentSessionContextService {
           updatedAt: Date.now()
         })
         .where(and(eq(contexts.sessionId, sessionId), eq(contexts.nativeThreadId, deadNativeId)))
-        .returning()
-        .all()
+        .run()
       const markBoundary = (messageId: string) => {
         tx.update(messages)
           .set({ data: sql`json_set(${messages.data}, '$.staleResumeReset', 1)` })
@@ -999,8 +1020,11 @@ class AgentSessionContextService {
         handoffStatus: cutoff ? 'pending' : 'none'
       })
     })
+    // Cleared snapshots win the dedupe: the scoped clear already nulled the
+    // failed row's nativeThreadId before `detachBranchTx` read it back, so
+    // its snapshot for the same id carries no dead identity for scoped GC.
     this.notifyReclaimable([
-      ...new Map([...cleared, ...(detached ? [detached] : [])].map((row) => [row.id, row])).values()
+      ...new Map([...(detached ? [detached] : []), ...cleared].map((row) => [row.id, row])).values()
     ])
     return reserved
   }

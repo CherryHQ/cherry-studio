@@ -8,6 +8,7 @@ export interface ToolApprovalOutcome {
 }
 
 export interface ToolCallMcpIdentity {
+  readonly connector?: string
   readonly serverId: string
   readonly serverName: string
   readonly toolName: string

@@ -23,7 +23,7 @@ import { useTheme } from '@renderer/hooks/useTheme'
 import { settingsFlatDividerClassName, settingsFlatGroupClassName } from '@renderer/pages/settings/settingsStyles'
 import { cn } from '@renderer/utils/style'
 
-import { BackupIntervalRow, BackupRetentionRow, CompactBackupRow } from './BackupSettingsRows'
+import { BackupIntervalRow, BackupRetentionRow, BackupSyncStartRow, CompactBackupRow } from './BackupSettingsRows'
 import {
   dataSettingsActionsClassName,
   dataSettingsFirstGroupClassName,
@@ -42,6 +42,7 @@ const S3Settings: FC = () => {
   const [s3Root, setS3Root] = usePreference('data.backup.s3.root')
   const [s3SkipBackupFile, setS3SkipBackupFile] = usePreference('data.backup.s3.skip_backup_file')
   const [s3SyncInterval, setS3SyncInterval] = usePreference('data.backup.s3.sync_interval')
+  const [s3SyncStart, setS3SyncStart] = usePreference('data.backup.s3.sync_start')
   const [s3MaxBackups, setS3MaxBackups] = usePreference('data.backup.s3.max_backups')
 
   const [backupManagerVisible, setBackupManagerVisible] = useState(false)
@@ -246,6 +247,13 @@ const S3Settings: FC = () => {
           onChange={onSyncIntervalChange}
           disabled={autoSyncDisabled}
           canEnable={!backupConfigMissing}
+        />
+        <SettingDivider className={settingsFlatDividerClassName} />
+        <BackupSyncStartRow
+          id="setting-data-s3-sync-start"
+          value={s3SyncStart}
+          onChange={(value) => void setS3SyncStart(value)}
+          disabled={autoSyncDisabled || s3SyncInterval === 0}
         />
         <SettingDivider className={settingsFlatDividerClassName} />
         <BackupRetentionRow
