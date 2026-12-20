@@ -161,6 +161,7 @@ export async function agentStopTaskCleanup(app: RegressionApp, page: Page, testI
     throw new Error('Case files must stay inside the owned workspace')
   const shellPath = (path: string) => path.replace(/\\/g, '/')
   const launched: LaunchedTask[] = []
+  const previousNaming = await page.evaluate(() => window.api.preference.get('topic.naming.enabled'))
 
   // Toasts are transient, so a MutationObserver records every one. createAgent reloads the page, which destroys the
   // recorder's context: the ledger lives in the test process and an init script reinstalls the recorder after reloads.
@@ -186,6 +187,9 @@ export async function agentStopTaskCleanup(app: RegressionApp, page: Page, testI
   }
 
   try {
+    // Each finished turn auto-names the session through the managed CherryAI fallback (no naming model is configured
+    // in CI), and this unsigned dev build cannot sign that request, which would toast an unrelated error alert.
+    await page.evaluate(() => window.api.preference.set('topic.naming.enabled', false))
     await writeFile(sleeperPath, SLEEPER_SOURCE)
     await page.evaluate(({ path, name }) => window.api.ipcApi.request('ai.agent.workspace.register', { path, name }), {
       path: app.paths.workspace,
@@ -483,6 +487,14 @@ export async function agentStopTaskCleanup(app: RegressionApp, page: Page, testI
     await page
       .evaluate((state) => (window as unknown as ToastRecorders)[state]?.stop(), TOAST_STATE)
       .catch(() => undefined)
+    // Restored first so a throwing cleanup step below cannot skip it; a restore failure joins the cleanup errors
+    // instead of masking the original failure.
+    const namingErrors = await page
+      .evaluate((enabled) => window.api.preference.set('topic.naming.enabled', enabled), previousNaming)
+      .then<string[], string[]>(
+        () => [],
+        (error: unknown) => [`Cannot restore topic naming preference: ${String(error)}`]
+      )
     const cleanupErrors = await page
       .evaluate(async (name) => {
         const errors: string[] = []
@@ -533,6 +545,7 @@ export async function agentStopTaskCleanup(app: RegressionApp, page: Page, testI
         return errors
       }, agentName)
       .catch((error: unknown) => [String(error)])
+    cleanupErrors.unshift(...namingErrors)
     // Deleting the agent closes its runtime; anything still carrying a case marker is an orphan.
     await new Promise((resolvePromise) => setTimeout(resolvePromise, 3_000))
     for (const task of launched) {
