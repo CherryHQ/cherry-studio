@@ -137,3 +137,16 @@ it('rejects numeric preview identifiers that can compare equal across different 
   const safe = { [pluginId]: '1.0.0-rc.9007199254740991' }
   expect((await verifyCatalog(await signed({ minimumSafeVersions: safe }), keys)).minimumSafeVersions).toEqual(safe)
 })
+
+it('rejects a changed inventory even when the catalog authenticates the new archive', async () => {
+  const input = await candidate()
+  const changed = packOfficialArchive(
+    new Map([
+      ['plugin.json', readFileSync('plugins/github/plugin.json')],
+      ['com.cherryai.studio/server/index.mjs', Buffer.from('export const changed = true')],
+      ['com.cherryai.studio/ui/index.mjs', Buffer.from('throw new Error("never import")')]
+    ])
+  )
+  const catalog = await signed({ releases: [{ ...release, length: changed.bytes.length, sha256: changed.sha256 }] })
+  await expect(verifyOfficialRelease({ ...input, bytes: changed.bytes, catalog })).rejects.toThrow('signature')
+})
