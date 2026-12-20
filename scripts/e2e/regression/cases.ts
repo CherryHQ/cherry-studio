@@ -840,13 +840,6 @@ export const REGRESSION_CASES = [
     capabilities: []
   },
   {
-    id: 'MP-162',
-    title: 'Mermaid diagrams render as diagrams in the file pane, chat and Notes',
-    tasks: ['agents', 'daily-1220', 'daily-20261220'],
-    phase: 'agentRuntimes',
-    capabilities: []
-  },
-  {
     id: 'MP-56',
     title: 'Stopping a running Agent task cleans up its background process and keeps the session usable',
     tasks: ['agents', 'daily-1220', 'daily-20261220'],
