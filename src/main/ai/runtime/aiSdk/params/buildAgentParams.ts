@@ -16,6 +16,7 @@ import type { AutomationRun } from '@main/services/automation'
 import { knowledgeMcp } from '@main/services/plugins/builtin/knowledgeBase/plugin'
 import {
   browserPlugin,
+  isAutomationSurfaceEnabled,
   isPluginToolEnabled,
   citableToolNames,
   computerUsePlugin,
@@ -574,13 +575,13 @@ async function resolveRequestToolSignals(
       request.conversation.topicId &&
       assistant &&
       assistant.settings.enableBrowser !== false &&
-      isPluginToolEnabled(browserPlugin, 'js')
+      isAutomationSurfaceEnabled(browserPlugin)
     ),
     computerUseEnabled: Boolean(
       request.conversation.topicId &&
       assistant &&
       request.contextOwner !== 'caller' &&
-      isPluginToolEnabled(computerUsePlugin, 'js')
+      isAutomationSurfaceEnabled(computerUsePlugin)
     ),
     // Conversations only: a caller without a topic has no message list to draw the UI in, and a
     // one-shot window cannot send the message a Button fills in.

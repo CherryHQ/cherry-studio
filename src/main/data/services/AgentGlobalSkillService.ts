@@ -27,12 +27,19 @@ import {
   isBuiltinEnabled
 } from '@main/services/plugins/builtinAgentPlugins'
 import { DataApiErrorFactory } from '@shared/data/api/errors'
-import type { AgentSkillUpdateDto } from '@shared/data/api/schemas/agents'
+import type { AgentEntity, AgentSkillUpdateDto } from '@shared/data/api/schemas/agents'
 import {
   type InstalledSkill,
   type ListSkillsQuery,
   SKILL_LIST_MEMBERSHIP_DIMENSIONS
 } from '@shared/data/api/schemas/skills'
+
+function isBuiltinPluginTx(tx: DbOrTx, id: string) {
+  return (
+    tx.select({ source: pluginTable.source }).from(pluginTable).where(eq(pluginTable.id, id)).get()?.source ===
+    'builtin'
+  )
+}
 
 /**
  * DataApi service for the `agent_global_skill` and `agent_skill` join tables.
@@ -91,7 +98,10 @@ export class AgentGlobalSkillService {
    * disabled skills are excluded from the Agent capability catalog; remaining
    * rows project the `agent_skill` preference (with builtins enabled by default).
    */
-  list(query: ListSkillsQuery = {}): InstalledSkill[] {
+  list(
+    query: ListSkillsQuery = {},
+    resolveHostTools?: (agent: AgentEntity) => readonly string[] | undefined
+  ): InstalledSkill[] {
     const conditions: SQL[] = []
 
     const agent = query.agentId ? agentService.getAgent(query.agentId) : undefined
@@ -122,9 +132,10 @@ export class AgentGlobalSkillService {
     if (!query.agentId) return skills
 
     const enabledMap = this.loadEnabledMap(query.agentId)
+    const hostTools = agent ? resolveHostTools?.(agent) : undefined
     const isLocalAgent = agent?.type === 'local'
     return skills
-      .filter((skill) => skill.isGlobalEnabled && allowsBuiltinSkill(skill, agent?.disabledTools))
+      .filter((skill) => skill.isGlobalEnabled && allowsBuiltinSkill(skill, agent?.disabledTools, hostTools))
       .map((s) => ({
         ...s,
         isEnabled: enabledMap.get(s.id) ?? (isLocalAgent || s.source === 'builtin')
@@ -139,7 +150,7 @@ export class AgentGlobalSkillService {
 
   listBySourcePluginId(sourcePluginId: string): InstalledSkill[] {
     const builtin = builtinAgentPlugins.find((plugin) => plugin.id === sourcePluginId)
-    if (builtin) {
+    if (builtin && !builtinPluginService.isShadowed(sourcePluginId)) {
       if (!builtin.skills.length) return []
       const rows = this.selectWithComponent(this.db)
         .where(
@@ -190,7 +201,7 @@ export class AgentGlobalSkillService {
       .all()
     if (!inserted) throw new Error(`Failed to insert agent_global_skill row: ${values.folderName}`)
     const owner = builtinSkillOwner(inserted)
-    if (owner)
+    if (owner && isBuiltinPluginTx(tx, owner.id))
       tx.update(pluginComponentTable)
         .set({ targetId: inserted.id })
         .where(
@@ -222,7 +233,11 @@ export class AgentGlobalSkillService {
     if (!updated) return null
 
     const component = pluginComponentService.getByTarget('skill', id)
-    if (component && builtinAgentPlugins.some((plugin) => plugin.id === component.pluginId)) {
+    if (
+      component &&
+      !builtinPluginService.isShadowed(component.pluginId) &&
+      builtinAgentPlugins.some((plugin) => plugin.id === component.pluginId)
+    ) {
       builtinPluginService.refresh(component.pluginId)
       notifyDataApiDataChange([{ endpoint: '/mcp-access/:source/:id' }])
     }
@@ -282,7 +297,7 @@ export class AgentGlobalSkillService {
 
   deleteByIdTx(tx: DbOrTx, id: string): void {
     const component = pluginComponentService.getByTargetTx(tx, 'skill', id)
-    if (component && builtinAgentPlugins.some((plugin) => plugin.id === component.pluginId)) {
+    if (component && isBuiltinPluginTx(tx, component.pluginId)) {
       tx.update(pluginComponentTable)
         .set({ targetId: bundledSkillTarget(component.pluginId, component.componentKey) })
         .where(eq(pluginComponentTable.id, component.id))
@@ -450,7 +465,10 @@ export class AgentGlobalSkillService {
       folderName: row.folderName,
       source: row.source,
       sourceUrl: row.sourceUrl,
-      sourcePluginId: component?.pluginId ?? row.sourcePluginId ?? owner?.id ?? null,
+      sourcePluginId:
+        component?.pluginId ??
+        row.sourcePluginId ??
+        (owner && !builtinPluginService.isShadowed(owner.id) ? owner.id : null),
       sourcePluginSkillPath: component?.relativePath ?? null,
       namespace: row.namespace,
       author: row.author,

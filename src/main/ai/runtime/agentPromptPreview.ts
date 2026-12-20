@@ -5,7 +5,7 @@ import { agentService } from '@data/services/AgentService'
 import { agentSessionService } from '@data/services/AgentSessionService'
 import { modelService } from '@data/services/ModelService'
 import { agentDataDirectoryPath } from '@main/ai/agents/agentDataDirectory'
-import { resolveAutomationAccess } from '@main/ai/agents/builtin/builtinAgentCapabilities'
+import { resolveAutomationAccess, resolveAgentMcpToolExposure } from '@main/ai/agents/builtin/builtinAgentCapabilities'
 import { loadBuiltinAgentDefinition } from '@main/ai/agents/builtin/BuiltinAgentProvisioner'
 import { isAutomationSkillAvailable } from '@main/ai/skills/automationSkills'
 import { skillService } from '@main/ai/skills/SkillService'
@@ -130,6 +130,7 @@ export async function previewAgentSystemPrompt(draft: AgentSystemPromptDraft): P
       ...automationPreferences()
     }
   )
+  const { hostTools } = resolveAgentMcpToolExposure(agent, { channelLinked: false })
   const selectedSkillIds = new Set(draft.skillIds)
   const [skills, workspaceSkillPaths, pi] = await Promise.all([
     skillService.list(),
@@ -141,7 +142,7 @@ export async function previewAgentSystemPrompt(draft: AgentSystemPromptDraft): P
     (skill) =>
       skill.isGlobalEnabled &&
       (selectedSkillIds.has(skill.id) || (!stored && skill.source === 'builtin')) &&
-      allowsBuiltinSkill(skill, draft.disabledTools) &&
+      allowsBuiltinSkill(skill, draft.disabledTools, hostTools) &&
       isAutomationSkillAvailable(skill, access)
   )
   const prompt = await buildDurablePrompt(pi, {

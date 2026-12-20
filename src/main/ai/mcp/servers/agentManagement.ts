@@ -523,7 +523,11 @@ export function registerAgentManagement(
   ) {
     const description = [
       management && 'Inspect agent status, rename the agent or manage channels.',
-      management && ctx.selfConfigEnabled && `Use ${CONFIG_UPDATE_TOOL_NAME} for other settings.`,
+      management &&
+        ctx.selfConfigEnabled &&
+        isPluginToolEnabled(managementPlugin, CONFIG_UPDATE_TOOL_NAME) &&
+        !isAgentMcpToolDisabled(buildCherryBuiltinMcpToolName(CONFIG_UPDATE_TOOL_NAME), ctx.disabledTools ?? []) &&
+        `Use ${CONFIG_UPDATE_TOOL_NAME} for other settings.`,
       onboarding && 'Complete or reset optional agent onboarding.'
     ]
       .filter(Boolean)

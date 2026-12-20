@@ -41,20 +41,20 @@ function withPreferences(entry: ToolEntry): ToolEntry {
   const automation = entry.namespace === 'automation'
   const server = automation ? 'automation' : 'cherry-tools'
   const name = automation ? (entry.name === 'automation_repl_reset' ? 'reset' : 'js') : entry.name
-  const available = (scope: ToolApplyScope) => {
-    if (entry.applies && !entry.applies(scope)) return false
-    if (automation)
-      return Boolean(
-        (scope.browserEnabled && isPluginToolEnabled(browserPlugin, name)) ||
-        (scope.computerUseEnabled && isPluginToolEnabled(computerUsePlugin, name))
-      )
-    return true
-  }
+  const scopeForTool = (scope: ToolApplyScope): ToolApplyScope =>
+    automation
+      ? {
+          ...scope,
+          browserEnabled: scope.browserEnabled && isPluginToolEnabled(browserPlugin, name),
+          computerUseEnabled: scope.computerUseEnabled && isPluginToolEnabled(computerUsePlugin, name)
+        }
+      : scope
+  const available = (scope: ToolApplyScope) => entry.applies?.(scopeForTool(scope)) ?? true
   return {
     ...entry,
     applies: available,
     buildTool(scope) {
-      const tool = { ...(entry.buildTool?.(scope) ?? entry.tool) }
+      const tool = { ...(entry.buildTool?.(scopeForTool(scope)) ?? entry.tool) }
       const decision = chatMcpDecision(sessionToolAccess(server, name) ?? unavailableMcpTool)
       if (decision === 'block') return undefined
       tool.needsApproval = decision === 'ask'

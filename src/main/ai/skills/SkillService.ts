@@ -11,6 +11,7 @@ import { agentGlobalSkillService } from '@data/services/AgentGlobalSkillService'
 import { normalizeComponentRelativePath, pluginComponentService } from '@data/services/PluginComponentService'
 import { pluginInstallationService } from '@data/services/PluginInstallationService'
 import { loggerService } from '@logger'
+import { resolveAgentMcpToolExposure } from '@main/ai/agents/builtin/builtinAgentCapabilities'
 import { isWin } from '@main/core/platform'
 import { runPathMutationExclusive } from '@main/services/file'
 import { isOutsidePath, isPathInside } from '@main/utils/file'
@@ -115,7 +116,10 @@ export class SkillService {
   }
 
   async list(query: ListSkillsQuery = {}): Promise<InstalledSkill[]> {
-    return agentGlobalSkillService.list(query)
+    return agentGlobalSkillService.list(
+      query,
+      (agent) => resolveAgentMcpToolExposure(agent, { channelLinked: false }).hostTools
+    )
   }
 
   /** Enable or disable a skill for a specific agent. */

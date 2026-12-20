@@ -973,6 +973,30 @@ describe('PluginManagerService (SQLite integration)', () => {
     expect((await manager.listCatalog()).some((entry) => entry.id === 'acme-tools')).toBe(false)
   })
 
+  it('keeps an older colliding package manageable while starting the other builtins', async () => {
+    const id = 'builtin.office'
+    const root = path.join(tempRoot, 'earlier-package')
+    createSamplePackage(root, { name: id })
+    const preview = await manager.previewInstall({ kind: 'local_dir', target: root }, 'win-1')
+    await manager.confirmInstall(preview.previewId, 'win-1')
+    vi.mocked(registerBuiltinPlugins.getBuiltinServerPlugins).mockRestore()
+    const modules = registerBuiltinPlugins
+      .getBuiltinServerPlugins()
+      .filter((mod) => [id, 'builtin.knowledge-base'].includes(mod.id))
+    vi.spyOn(registerBuiltinPlugins, 'getBuiltinServerPlugins').mockReturnValue(modules)
+    await manager._doInit()
+    try {
+      expect(manager.listPlugins().filter((item) => item.id === id)).toMatchObject([{ builtin: false }])
+      expect(await manager.getCatalogItem('builtin.knowledge-base')).toMatchObject({ builtin: true })
+      await manager.uninstall(id)
+      expect(pluginInstallationService.getById(id)).toBeNull()
+    } finally {
+      await manager._doDestroy()
+      await registry._doDestroy()
+      builtinPluginService.initialize([])
+    }
+  })
+
   it('keeps an installation-only plugin setting cleared in either IPC order', async () => {
     const pluginId = 'acme-tools'
     const sourcePkg = path.join(tempRoot, 'source-clear')

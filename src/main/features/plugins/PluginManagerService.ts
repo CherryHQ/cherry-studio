@@ -245,8 +245,12 @@ function rowToDescriptorSummary(row: InstalledPlugin): PluginDescriptorSummary {
   }
 }
 
+function availableBuiltins() {
+  return getBuiltinServerPlugins().filter((mod) => !builtinPluginService.isShadowed(mod.id))
+}
+
 function findBuiltin(pluginId: string) {
-  return getBuiltinServerPlugins().find((mod) => mod.id === pluginId)
+  return availableBuiltins().find((mod) => mod.id === pluginId)
 }
 
 function builtinSummary(mod: ServerPluginModule): PluginDescriptorSummary {
@@ -371,8 +375,8 @@ export class PluginManagerService extends BaseService {
   protected async onReady(): Promise<void> {
     await this.recoverPendingUninstalls()
     const registry = application.get('PluginRegistryService')
-    const builtins = getBuiltinServerPlugins()
-    initializeBuiltinPlugins(builtins.map((mod) => mod.id))
+    initializeBuiltinPlugins(getBuiltinServerPlugins().map((mod) => mod.id))
+    const builtins = availableBuiltins()
     for (const mod of builtins) {
       await registry.registerPlugin(mod, { activate: isBuiltinEnabled(mod.id) })
       const key = builtinPreference(mod.id)
@@ -420,7 +424,7 @@ export class PluginManagerService extends BaseService {
   }
 
   listPlugins(): PluginDescriptorSummary[] {
-    const builtins = getBuiltinServerPlugins().map(builtinSummary)
+    const builtins = availableBuiltins().map(builtinSummary)
     const installed = pluginInstallationService.listAll().map(rowToDescriptorSummary)
     return [...builtins, ...installed].map((summary) => ({ ...summary, revision: this.catalogRevision }))
   }
@@ -458,7 +462,7 @@ export class PluginManagerService extends BaseService {
   }
 
   async listCatalog(): Promise<PluginCatalogItem[]> {
-    const builtins = getBuiltinServerPlugins().map(builtinCatalogItem)
+    const builtins = availableBuiltins().map(builtinCatalogItem)
     const rows = pluginInstallationService.listAll()
     if (rows.length === 0) return builtins
     const projectedIndex = this.buildProjectedIdsIndex()
@@ -516,7 +520,7 @@ export class PluginManagerService extends BaseService {
   ): Promise<PluginInstallPreview> {
     const parsed = await parsePluginPackage(fetched.packageRoot, { fallbackName: fetched.fallbackName })
 
-    if (findBuiltin(parsed.id)) {
+    if (getBuiltinServerPlugins().some((mod) => mod.id === parsed.id)) {
       throw new IpcError(
         IpcErrorCode.VALIDATION_FAILED,
         `Plugin "${parsed.id}" conflicts with a built-in plugin and cannot be overridden`
@@ -780,7 +784,7 @@ export class PluginManagerService extends BaseService {
   }): Promise<{ catalogItem: PluginCatalogItem; projectedSkills: readonly InstalledSkill[] }> {
     const pluginId = params.parsed.id
     return this.getPluginLock(pluginId).runExclusive(async () => {
-      if (findBuiltin(pluginId)) {
+      if (getBuiltinServerPlugins().some((mod) => mod.id === pluginId)) {
         throw new IpcError(IpcErrorCode.VALIDATION_FAILED, `Plugin "${pluginId}" conflicts with a built-in plugin`)
       }
 

@@ -29,16 +29,13 @@ export function resolveMcpAccess(source: string, id: string, change?: ComponentC
     }
   }
   const plugin = source === 'builtin' && builtinAgentPlugins.find((p) => p.id === id)
-  if (!plugin) throw DataApiErrorFactory.notFound('BuiltinPlugin', id)
+  if (!plugin || builtinPluginService.isShadowed(id)) throw DataApiErrorFactory.notFound('BuiltinPlugin', id)
   const endpoints = plugin.mcpServers
   if (change) {
     if (change.kind === 'skill') {
       const skills = [...plugin.skills, ...('roleSkills' in plugin ? plugin.roleSkills : [])]
       if (!skills.some((skill) => skill === change.name)) throw DataApiErrorFactory.notFound('PluginComponent', id)
       builtinPluginService.update(id, change)
-      agentGlobalSkillService.notifyGlobalEnabledChanges(
-        agentGlobalSkillService.listBySourcePluginId(id).map((skill) => skill.id)
-      )
     } else if (change.kind === 'server') {
       const endpoint = endpoints.find((mcp) => mcp.name === change.server)
       if (!endpoint) throw DataApiErrorFactory.notFound('PluginComponent', id)
@@ -47,12 +44,18 @@ export function resolveMcpAccess(source: string, id: string, change?: ComponentC
       const preset = builtinToolDefaults.get(change.server + '/' + change.name)
       if (!preset?.componentKeys.has(id)) throw DataApiErrorFactory.notFound('PluginComponent', id)
       const owner = change.field === 'autoApprove' ? preset.owner : id
+      if (builtinPluginService.isShadowed(owner)) throw DataApiErrorFactory.notFound('BuiltinPlugin', owner)
       application.get('DbService').withWriteTx((tx) => {
         const component = pluginComponentService.getByPluginAndKeyTx(tx, owner, 'mcp', preset.componentKeys.get(owner)!)
         if (!component) throw DataApiErrorFactory.notFound('PluginComponent', owner)
         mcpToolService.patchTx(tx, component.targetId, change, preset)
       })
       builtinPluginService.refresh(owner)
+    }
+    if (change.kind !== 'tool' || change.field === 'enabled') {
+      agentGlobalSkillService.notifyGlobalEnabledChanges(
+        agentGlobalSkillService.listBySourcePluginId(id).map((skill) => skill.id)
+      )
     }
     notifyDataApiDataChange([{ endpoint: '/mcp-access/:source/:id' }])
   }

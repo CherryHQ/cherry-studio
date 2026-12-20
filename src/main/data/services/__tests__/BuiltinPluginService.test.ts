@@ -1,5 +1,5 @@
 import { setupTestDatabase } from '@test-helpers/db'
-import { describe, it, expect } from 'vitest'
+import { describe, it, expect, vi } from 'vitest'
 
 import { mcpServerHandlers } from '@data/api/handlers/mcpServers'
 import { mcpToolTable } from '@data/db/schemas/mcpTool'
@@ -9,7 +9,11 @@ import { mcpServerService } from '@data/services/McpServerService'
 import { pluginComponentService } from '@data/services/PluginComponentService'
 import { pluginInstallationService } from '@data/services/PluginInstallationService'
 import { sessionToolAccess } from '@main/ai/toolApproval/mcpAccess'
-import { initializeBuiltinPlugins } from '@main/services/plugins/builtinAgentPlugins'
+import {
+  allowsBuiltinSkill,
+  initializeBuiltinPlugins,
+  isBuiltinEnabled
+} from '@main/services/plugins/builtinAgentPlugins'
 import type { ComponentChange, McpComponentAccess } from '@shared/data/api/schemas/mcpServers'
 
 describe('built-in plugin presets', () => {
@@ -28,6 +32,53 @@ describe('built-in plugin presets', () => {
     builtinPluginService.update(id, { kind: 'plugin', enabled: true })
     initializeBuiltinPlugins([id])
     expect(builtinPluginService.get(id).enabled).toBe(true)
+  })
+
+  it('isolates an earlier installed package that now shares a preset ID', async () => {
+    const installed = 'builtin.office'
+    dbh.db.transaction((tx) =>
+      pluginInstallationService.upsertTx(tx, { id: installed, source: 'zip', digest: 'installed' })
+    )
+    initializeBuiltinPlugins([installed, id])
+    expect(pluginInstallationService.getById(installed)).toMatchObject({
+      digest: 'installed',
+      installState: 'installed-enabled'
+    })
+    expect(pluginComponentService.getByPluginAndKey(installed, 'mcp', 'mcp')).toBeNull()
+    expect(isBuiltinEnabled(installed)).toBe(false)
+    expect(sessionToolAccess(server, 'to_markdown')?.enabled).toBe(false)
+    await expect(read(installed)).rejects.toThrow()
+    expect((await read()).servers[server].enabled).toBe(true)
+    expect(pluginComponentService.getByPluginAndKey(id, 'mcp', 'mcp')).toBeDefined()
+  })
+
+  it('invalidates skill membership for server and tool availability changes only', async () => {
+    initializeBuiltinPlugins([id])
+    const name = 'cherry-knowledge-base'
+    const skill = agentGlobalSkillService.insert({ name, folderName: name, source: 'builtin', contentHash: 'a' })
+    const notify = vi.spyOn(agentGlobalSkillService, 'notifyGlobalEnabledChanges')
+    try {
+      await patch({ ...approval, value: true })
+      expect(notify).not.toHaveBeenCalled()
+      await patch({ ...approval, field: 'enabled', value: false })
+      expect(notify).toHaveBeenCalledWith([skill.id])
+      notify.mockClear()
+      await patch({ kind: 'server', server, enabled: false })
+      expect(notify).toHaveBeenCalledWith([skill.id])
+    } finally {
+      notify.mockRestore()
+    }
+  })
+
+  it('does not offer management skills to an ordinary agent through an assistant-only component', async () => {
+    const owner = 'builtin.agent-management'
+    initializeBuiltinPlugins([owner])
+    const skill = { source: 'builtin', folderName: 'cherry-agent-management', namespace: null }
+    expect(allowsBuiltinSkill(skill, [])).toBe(true)
+    await endpoint.PATCH({ params: { ...params, id: owner }, body: { kind: 'server', server, enabled: false } })
+    expect(allowsBuiltinSkill(skill, [])).toBe(false)
+    expect(allowsBuiltinSkill(skill, [], ['update_agent'])).toBe(true)
+    expect((await read(owner)).servers.assistant.enabled).toBe(true)
   })
 
   it('keeps separate logical MCP servers on a shared transport without creating package installs', async () => {

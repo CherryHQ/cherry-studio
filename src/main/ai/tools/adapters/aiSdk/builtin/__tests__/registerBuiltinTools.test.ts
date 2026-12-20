@@ -76,6 +76,27 @@ describe('registerBuiltinTools', () => {
     expect(select().find((entry) => entry.name === 'kb_search')?.tool.needsApproval).toBeFalsy()
   })
 
+  it('keeps reset available without advertising a disabled browser in the shared JS tool', () => {
+    const reg = new ToolRegistry()
+    registerBuiltinTools(reg)
+    MockMainPreferenceServiceUtils.setPreferenceValue('app.browser.agent_control.enabled', true)
+    MockMainPreferenceServiceUtils.setPreferenceValue('app.computer_use.agent_control.enabled', true)
+    mockBuiltinPlugins([], { 'builtin.browser': { tools: { mcp: { js: { enabled: false } } } } })
+    try {
+      const select = (computerUseEnabled: boolean) =>
+        reg.selectActive({ mcpToolIds: new Set(), browserEnabled: true, computerUseEnabled })
+      const browser = select(false).map((entry) => entry.name)
+      expect(browser).toContain('automation_repl_reset')
+      expect(browser).not.toContain('automation_repl')
+      const js = select(true).find((entry) => entry.name === 'automation_repl')!
+      expect(js.tool.description).toContain('cherry-computer')
+      expect(js.tool.description).not.toContain('cherry-browser')
+    } finally {
+      MockMainPreferenceServiceUtils.setPreferenceValue('app.browser.agent_control.enabled', false)
+      MockMainPreferenceServiceUtils.setPreferenceValue('app.computer_use.agent_control.enabled', false)
+    }
+  })
+
   it('registers shared automation tools once even when both surfaces contribute them', () => {
     const reg = new ToolRegistry()
     const register = vi.spyOn(reg, 'register')

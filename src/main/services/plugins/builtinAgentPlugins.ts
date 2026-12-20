@@ -72,6 +72,13 @@ const serverPlugins = [
 
 export const automationPlugins = [browserPlugin, computerUsePlugin] as const
 
+export function isAutomationSurfaceEnabled(plugin: (typeof automationPlugins)[number]) {
+  return (
+    isBuiltinEnabled(plugin.id) &&
+    plugin.mcpServers.some((mcp) => mcp.tools.some((tool) => allowsComponent(plugin.id, mcp.key, tool)))
+  )
+}
+
 export function automationPreferences() {
   return {
     browserEnabled: isPluginToolEnabled(browserPlugin, 'js'),
@@ -271,6 +278,7 @@ export function builtinPreference(pluginId: string) {
 }
 
 export function isBuiltinEnabled(pluginId: string): boolean {
+  if (builtinPluginService.isShadowed(pluginId)) return false
   const preference = builtinPreference(pluginId)
   if (preference) return application.get('PreferenceService').get(preference) === true
   return builtinPluginService.get(pluginId).enabled
@@ -309,14 +317,24 @@ export function allowsServerPlugin(
   return isBuiltinEnabled(plugin.id) && mcp.tools.some((tool) => allowsMcpTool(plugin, mcp, tool, disabled))
 }
 
-export function allowsBuiltinSkill(skill: Parameters<typeof builtinSkillOwner>[0], disabled: DisabledTools) {
+export function allowsBuiltinSkill(
+  skill: Parameters<typeof builtinSkillOwner>[0],
+  disabled: DisabledTools,
+  hostTools?: readonly string[]
+) {
   const owner = builtinSkillOwner(skill)
   if (owner && isSkillDisabled(owner.id, skill.folderName.toLowerCase())) return false
   // Office editing works independently of the document reader.
   if (!owner || owner === office || !owner.mcpServers.length) return true
   if ('group' in owner)
     return !disabled?.includes(owner.group) && owner.mcpServers.some((mcp) => allowsMcpTool(owner, mcp, 'js', disabled))
-  return owner.mcpServers.some((mcp) => mcp.tools.some((tool) => allowsMcpTool(owner, mcp, tool, disabled)))
+  return owner.mcpServers.some((mcp) =>
+    mcp.tools.some(
+      (tool) =>
+        (mcp.name !== CHERRY_MCP_SERVER.ASSISTANT || hostTools?.includes(tool)) &&
+        allowsMcpTool(owner, mcp, tool, disabled)
+    )
+  )
 }
 
 type CherryMcpOptions = {

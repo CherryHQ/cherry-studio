@@ -106,13 +106,24 @@ describe.each(['modern', 'legacy'] as const)('Automation MCP output (%s)', (era)
     expect(recordComputerOperation).toHaveBeenCalledTimes(1)
   })
 
+  it('allows reset to release leases after disabling js on the only active surface', async () => {
+    output = { content: [{ type: 'text', text: 'cleared' }] }
+    enabled.clear()
+    enabled.add('app.browser.agent_control.enabled')
+    mockBuiltinPlugins([], { 'builtin.browser': { tools: { mcp: { js: { enabled: false } } } } })
+    expect((await client.listTools()).tools.map((t) => t.name)).toEqual(['reset'])
+    expect((await client.callTool({ name: 'js', arguments: { code: '1' } })).isError).toBe(true)
+    expect((await client.callTool({ name: 'reset', arguments: {} })).content).toEqual(output.content)
+    expect(currentAccess().browser).toBe(false)
+  })
+
   it('withdraws one plugin surface from a live REPL without disabling its peer', async () => {
     output = { content: [] }
     enabled.add('app.browser.agent_control.enabled')
     await client.callTool({ name: 'js', arguments: { code: '1' } })
     const reset = { enabled: true }
     mockBuiltinPlugins([], {
-      'builtin.computer-use': { tools: { mcp: { js: { enabled: false } } } },
+      'builtin.computer-use': { tools: { mcp: { js: { enabled: false }, reset: { enabled: false } } } },
       'builtin.browser': { tools: { mcp: { reset } } }
     })
     expect(currentAccess()).toMatchObject({ browser: true, computer: false })

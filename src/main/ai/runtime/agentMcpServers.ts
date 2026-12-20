@@ -25,7 +25,9 @@ import { createSkillsServer } from '@main/ai/mcp/servers/skills'
 import { resolveKnowledgeBaseScope } from '@main/ai/utils/knowledgeScope'
 import {
   genUiPlugin,
-  automationPreferences,
+  browserPlugin,
+  computerUsePlugin,
+  isAutomationSurfaceEnabled,
   builtinAgentPlugins,
   isBuiltinEnabled,
   allowsMcpTool,
@@ -79,7 +81,11 @@ export function builtinMcpContext(
   notification: AgentNotificationContext
 ) {
   const channelLinked = notification.sourceChannel !== null
-  const options = { channelLinked, ...automationPreferences() }
+  const options = {
+    channelLinked,
+    browserEnabled: isAutomationSurfaceEnabled(browserPlugin),
+    computerUseEnabled: isAutomationSurfaceEnabled(computerUsePlugin)
+  }
   const mounted = resolveMountedMcpServers(agent, options)
   const automation = resolveAutomationAccess(agent, options)
   const exposure = resolveAgentMcpToolExposure(agent, {

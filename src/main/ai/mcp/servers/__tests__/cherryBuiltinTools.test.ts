@@ -792,6 +792,17 @@ describe('createCherryToolsServer tool registration', () => {
     await Promise.all(clients.splice(0).map((client) => client.close()))
   })
 
+  it('omits the config_update recommendation when the user disables that operation', async () => {
+    mockBuiltinPlugins([], { 'builtin.agent-management': { tools: { mcp: { config_update: { enabled: false } } } } })
+    const client = await connectMcpTestClient(() =>
+      createCherryToolsServer({ ...agentContext, selfConfigEnabled: true, getKnowledgeAccess: restrictedTo([]) })
+    )
+    clients.push(client)
+    const tools = (await client.listTools()).tools
+    expect(tools.map((tool) => tool.name)).not.toContain('config_update')
+    expect(tools.find((tool) => tool.name === 'config')!.description).not.toContain('config_update')
+  })
+
   it('revokes one lookup on an existing connection and filters new guidance without removing sibling tools', async () => {
     try {
       const old = await connectCherryTools()

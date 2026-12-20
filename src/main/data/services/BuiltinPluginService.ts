@@ -58,7 +58,7 @@ function registerPreset(tx: DbOrTx, preset: Preset, skills: Map<string, { id: st
     tx.select({ source: pluginTable.source }).from(pluginTable).where(eq(pluginTable.id, id)).get()?.source !==
     'builtin'
   )
-    throw new Error('Plugin identity already installed: ' + id)
+    return
   const existing = pluginComponentService.listByPluginTx(tx, id)
   for (const key of preset.skills) {
     const skill = skills.get(key)
@@ -95,6 +95,13 @@ function registerPreset(tx: DbOrTx, preset: Preset, skills: Map<string, { id: st
 class BuiltinPluginService {
   private states = new Map<string, State>()
 
+  // A previously installed package keeps its ID until uninstalled. Never attach bundled components to it.
+  private shadowed = new Set<string>()
+
+  isShadowed(id: string) {
+    return this.shadowed.has(id)
+  }
+
   initialize(presets: readonly Preset[]) {
     this.states = application.get('DbService').withWriteTx((tx) => {
       const skills = new Map(
@@ -111,6 +118,7 @@ class BuiltinPluginService {
         presets.map((p) => p.id)
       )
     })
+    this.shadowed = new Set(presets.map((p) => p.id).filter((id) => !this.states.has(id)))
   }
 
   refresh(id: string) {
@@ -119,10 +127,11 @@ class BuiltinPluginService {
   }
 
   get(id: string): State {
-    return this.states.get(id) ?? { enabled: true, components: {} }
+    return this.states.get(id) ?? { enabled: !this.isShadowed(id), components: {} }
   }
 
   update(id: string, change: Change) {
+    if (this.isShadowed(id)) throw new Error('Unknown built-in plugin: ' + id)
     const state = application.get('DbService').withWriteTx((tx) => {
       if (change.kind === 'plugin') {
         tx.insert(pluginTable)

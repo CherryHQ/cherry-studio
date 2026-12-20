@@ -54,17 +54,18 @@ export function createAutomationReplController(
   let finishing = Promise.resolve()
   let closed = false
   const capabilities = (
+    tool = 'js',
     agent = agentService.getAgent(agentId),
     channelLinked = Boolean(agentChannelService.findBySessionId(sessionId))
   ) => {
-    const browserEnabled = isPluginToolEnabled(browserPlugin, 'js')
+    const browserEnabled = isPluginToolEnabled(browserPlugin, tool)
     if (options?.browserOnly)
       return { browser: browserEnabled && (options.isBrowserAllowed?.() ?? true), computer: false }
     if (!agent) return { browser: false, computer: false }
     return resolveAutomationAccess(agent, {
       channelLinked,
       browserEnabled,
-      computerUseEnabled: isPluginToolEnabled(computerUsePlugin, 'js')
+      computerUseEnabled: isPluginToolEnabled(computerUsePlugin, tool)
     })
   }
   const access = (): AutomationAccess => {
@@ -79,7 +80,7 @@ export function createAutomationReplController(
     ) {
       throw new Error('Automation requires an active local Agent task')
     }
-    const allowed = capabilities(agent, false)
+    const allowed = capabilities('js', agent, false)
     if (options?.browserOnly) return { ...allowed, browserReadOnly: Boolean(options.isReadOnly?.()) }
     if (!allowed.computer) return allowed
     return {
@@ -151,11 +152,8 @@ export function createAutomationReplController(
       async () => toMcpResult(await (await currentRun()).reset())
     )
     return withComponentPreferences(server, 'automation', (tool) => {
-      const access = capabilities()
-      return (
-        (access.browser && isPluginToolEnabled(browserPlugin, tool)) ||
-        (access.computer && isPluginToolEnabled(computerUsePlugin, tool))
-      )
+      const allowed = capabilities(tool)
+      return allowed.browser || allowed.computer
     })
   }
   return { createServer, dispose }
