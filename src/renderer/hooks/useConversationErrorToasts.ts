@@ -117,47 +117,60 @@ export function useConversationErrorToasts(scopeKey: string, actions: RecoveryAc
       const identity = modelId && isUniqueModelId(modelId) ? parseUniqueModelId(modelId) : undefined
       const primaryModel = message?.metadata?.messageSnapshot?.model
       const primaryProviderId = identity?.providerId ?? primaryModel?.provider
-      const { providerId, modelId: errorModelId } = resolveErrorProviderAttribution(
-        serializeToastError(error),
-        primaryProviderId
-      )
-      const provider = providerId
-        ? await dataApiService.get(`/providers/${providerId}`).catch(() => undefined)
-        : undefined
-      if (!state.active || generation !== state.generation) return
-      const sameProvider = !providerId || !primaryProviderId || providerId === primaryProviderId
-      const modelName =
-        sameProvider && (!errorModelId || errorModelId === identity?.modelId)
-          ? (primaryModel?.name ?? identity?.modelId)
-          : errorModelId
-      const key = `error:${state.scopeKey}:${message?.id ?? modelId ?? 'send'}`
-      state.keys.add(key)
-      const recovery: ErrorToastContext['actions'] = {
-        trimContext: latest.current.actions.trimContext ? () => latest.current.actions.trimContext?.() : undefined,
-        switchModel:
-          identity && latest.current.commands.hasHandler('chat.model.select')
-            ? () => latest.current.commands.execute('chat.model.select', { providerId: identity.providerId })
-            : undefined,
-        retry:
-          message?.id &&
-          message.metadata?.parentId &&
-          modelId &&
-          isUniqueModelId(modelId) &&
-          latest.current.actions.retry
-            ? () => waitForFinish(() => latest.current.actions.retry!(message, modelId), modelId)
-            : undefined
+      const primaryModelName =
+        !primaryModel?.provider || primaryModel.provider === primaryProviderId ? primaryModel?.name : undefined
+      const isCurrent = () => state.active && generation === state.generation
+
+      const show = async (
+        currentError: unknown,
+        options?: { key: string; canUpdate: () => boolean }
+      ): Promise<void> => {
+        const canShow = () => isCurrent() && options?.canUpdate() !== false
+        if (!canShow()) return
+        const { providerId, modelId: errorModelId } = resolveErrorProviderAttribution(
+          serializeToastError(currentError),
+          primaryProviderId
+        )
+        const provider = providerId
+          ? await dataApiService.get(`/providers/${providerId}`).catch(() => undefined)
+          : undefined
+        if (!canShow()) return
+        const sameProvider = !providerId || !primaryProviderId || providerId === primaryProviderId
+        const modelName =
+          sameProvider && (!errorModelId || errorModelId === identity?.modelId)
+            ? (primaryModelName ?? identity?.modelId)
+            : errorModelId
+        const key = options?.key ?? `error:${state.scopeKey}:${message?.id ?? modelId ?? 'send'}`
+        state.keys.add(key)
+        const recovery: ErrorToastContext['actions'] = {
+          trimContext: latest.current.actions.trimContext ? () => latest.current.actions.trimContext?.() : undefined,
+          switchModel:
+            identity && latest.current.commands.hasHandler('chat.model.select')
+              ? () => latest.current.commands.execute('chat.model.select', { providerId: identity.providerId })
+              : undefined,
+          retry:
+            message?.id &&
+            message.metadata?.parentId &&
+            modelId &&
+            isUniqueModelId(modelId) &&
+            latest.current.actions.retry
+              ? () => waitForFinish(() => latest.current.actions.retry!(message, modelId), modelId)
+              : undefined
+        }
+        toast.errorFromException(currentError, {
+          key,
+          provider: provider
+            ? { ...provider, name: getProviderDisplayName(provider) }
+            : providerId
+              ? { id: providerId, name: getProviderDisplayNameById(providerId) }
+              : undefined,
+          modelName,
+          actions: recovery,
+          onActionError: recovery.retry || recovery.trimContext ? show : undefined,
+          isCurrent
+        })
       }
-      toast.errorFromException(error, {
-        key,
-        provider: provider
-          ? { ...provider, name: getProviderDisplayName(provider) }
-          : providerId
-            ? { id: providerId, name: getProviderDisplayNameById(providerId) }
-            : undefined,
-        modelName,
-        actions: recovery,
-        isCurrent: () => state.active && generation === state.generation
-      })
+      return show(error)
     },
     [state, waitForFinish]
   )

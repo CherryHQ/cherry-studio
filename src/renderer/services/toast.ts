@@ -46,6 +46,7 @@ export interface ErrorToastContext {
   mcpServer?: { id: string; name: string }
   retryAfterSeconds?: number
   actions?: Partial<Record<ErrorToastAction, () => void | boolean | Promise<void | boolean>>>
+  onActionError?: (error: unknown, info: { key: string; canUpdate: () => boolean }) => void | Promise<void>
   isCurrent?: () => boolean
 }
 
@@ -56,7 +57,7 @@ function errorFromException(error: unknown, context: ErrorToastContext = {}): st
   // A retry can fail on a different provider. Its settings must not inherit the previous billing URL.
   if (providerId && providerId !== provider?.id) {
     provider = { id: providerId, name: getProviderDisplayNameById(providerId) }
-    modelName = explicitProviderId ? modelId : (modelName ?? modelId)
+    modelName = explicitProviderId || context.provider ? modelId : (modelName ?? modelId)
   }
   const classification = classifyError(serialized, provider?.id)
   const category = context.category ?? classification.category
@@ -133,13 +134,16 @@ function errorFromException(error: unknown, context: ErrorToastContext = {}): st
               } catch (failure) {
                 if (!canUpdate()) return
                 if (isAbortError(failure)) notifications.closeToast(key)
-                else
+                else if (tracksCompletion && context.onActionError) {
+                  await context.onActionError(failure, { key, canUpdate })
+                } else {
                   errorFromException(failure, {
                     ...context,
                     key,
                     category: undefined,
                     actions: tracksCompletion ? context.actions : {}
                   })
+                }
               } finally {
                 running = false
               }
