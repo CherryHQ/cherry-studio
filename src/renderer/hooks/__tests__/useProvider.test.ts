@@ -604,4 +604,20 @@ describe('useProviderDisplayName', () => {
     const { result } = renderHook(() => useProviderDisplayName('my-custom'))
     expect(result.current).toBe('My Custom')
   })
+
+  // BUG-29078: SWR keeps the last successful data next to a failed revalidation, so a
+  // provider deleted in settings would keep rendering its old name.
+  it('returns an empty string when the provider read fails after a successful load', () => {
+    mockUseQuery.mockImplementation(() => ({
+      data: { id: 'my-custom', name: 'My Custom' },
+      isLoading: false,
+      isRefreshing: false,
+      error: new Error("Provider with id 'my-custom' not found"),
+      refetch: vi.fn().mockResolvedValue(undefined),
+      mutate: vi.fn()
+    }))
+
+    const { result } = renderHook(() => useProviderDisplayName('my-custom'))
+    expect(result.current).toBe('')
+  })
 })
