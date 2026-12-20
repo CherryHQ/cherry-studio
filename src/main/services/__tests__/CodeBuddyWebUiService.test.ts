@@ -147,8 +147,27 @@ it.each([
 const legacyTitle = '<title>WorkBuddy\xA0Code Remote Control</title>'
 const windowsHtml = 'text/html; charset=windows-1252'
 
+it.each(['text/html; charset=x-user-defined', 'TEXT/HTML; CHARSET="X-USER-DEFINED"'])(
+  'reuses an ASCII WorkBuddy title served as %s',
+  async (contentType) => {
+    const url = await externalServer('<title>WorkBuddy Code Remote Control</title>', contentType)
+    const spawn = vi.spyOn(manager, 'spawn')
+    await expectExternalWebUi(url)
+    expect(spawn).not.toHaveBeenCalled()
+  }
+)
+
+it.each([legacyTitle, '<title>WorkBuddy Calendar Dashboard</title>'])(
+  'rejects a nonmatching x-user-defined title: %s',
+  async (html) => {
+    await externalServer(Buffer.from(html, 'latin1'), 'text/html; charset=x-user-defined')
+    expect(await service.getStatus()).toEqual({ status: 'stopped', owned: false, url: undefined })
+  }
+)
+
 it.each([
   [windowsHtml, legacyTitle],
+  ['text/html', '<meta charset="x-user-defined">' + legacyTitle],
   ['text/html; CHARSET="ISO-8859-1"', '<title>CodeBuddy\xA0Code Remote Control</title>'],
   ['text/html', '<meta charset="windows-1252">' + legacyTitle],
   ['text/html', '<meta http-equiv="Content-Type" content="text/html; charset=windows-1252">' + legacyTitle]
