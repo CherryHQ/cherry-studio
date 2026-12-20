@@ -68,7 +68,7 @@ import { PiChildTasks } from './PiChildTasks'
 import { expandPiSkillPrompt } from './piCommandCatalog'
 import { PiInvalidConnectionSnapshotError } from './piConnectionSignature'
 import { PiMessageMetadata } from './PiMessageMetadata'
-import { isPiObservationError, PiObservationError } from './piObservationError'
+import { isPiObservationError, PiObservationError, type PiObservationFailureKind } from './piObservationError'
 import { PiTurnUsage } from './PiTurnUsage'
 
 const logger = loggerService.withContext('PiDurableRuntimeConnection')
@@ -796,7 +796,7 @@ export class PiDurableRuntimeConnection implements AgentRuntimeConnection {
   }
 
   private observationFailure(
-    kind: 'gap' | 'closed' | 'diagnostic' | 'outcome',
+    kind: PiObservationFailureKind,
     reason: string,
     causeMessage?: string
   ): PiObservationError {
@@ -1323,15 +1323,15 @@ export class PiDurableRuntimeConnection implements AgentRuntimeConnection {
   }
 
   reconcile(input: Parameters<AgentRuntimeConnection['reconcile']>[0]): Promise<AgentRuntimeReconcileResult> {
+    // Capture the live desktop/handle at call time: teardown may clear the
+    // fields while this work is queued, and `finishClose` drains this chain
+    // before releasing them, so captured references stay valid for the policy
+    // update below (a released handle reports `permissionModeChanged` as a
+    // rejected result rather than throwing).
+    const desktop = this.desktop
+    const handle = this.handle
+    const runtime = this.runtime
     const work = this.reconcileChain.then(async (): Promise<AgentRuntimeReconcileResult> => {
-      // Capture the live desktop/handle: teardown may clear the fields while
-      // this work is queued, and `finishClose` drains this chain before
-      // releasing them, so captured references stay valid for the policy
-      // update below (a released handle reports `permissionModeChanged` as a
-      // rejected result rather than throwing).
-      const desktop = this.desktop
-      const handle = this.handle
-      const runtime = this.runtime
       // Only a connection whose resources are already gone has nothing left
       // to reconcile. A retained failure — and a connection already tearing
       // down after an observation loss — must still reconcile live policy
@@ -1431,12 +1431,16 @@ export class PiDurableRuntimeConnection implements AgentRuntimeConnection {
       this.events.close()
       return
     }
-    // Let policy reconciles already queued (or queued while teardown drains)
-    // land on the desktop before release clears the handle/desktop: in a
-    // shared Durable store, surviving background work reads that approval
+    // No await before `access.release`: `close()` must enqueue the release
+    // on the store queue synchronously, ahead of any sibling `connect()`
+    // queued after it, so the sibling observes this closing connection (and
+    // a stopping owner) and retry-closes it instead of opening beside a
+    // half-released connection. Policy reconciles already queued (or queued
+    // while teardown drains) are drained at the start of the flush below,
+    // before approvals are aborted and the handle/desktop are released: in
+    // a shared Durable store, surviving background work reads that approval
     // closure, so a disabled-tool/permission edit arriving during teardown
     // must reach it instead of being dropped by the rebuild that follows.
-    await this.drainReconciles()
     await this.access.release(async () => {
       // A reconcile queued while the release waited on the store queue must
       // also land before approvals are aborted and the handle is released.

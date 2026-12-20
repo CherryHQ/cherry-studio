@@ -2,8 +2,8 @@ import { getSafeProviderErrorMessage } from '@shared/ai/providerError'
 import { classifyErrorCategory, extractHttpStatus, type ErrorCategory } from '@shared/utils/errorCategory'
 import { redactSecretText, redactSecretTokens } from '@shared/utils/redaction'
 
-export type PiObservationFailureKind = 'gap' | 'closed' | 'diagnostic' | 'outcome'
-export type PiObservationRuntime = 'pi' | 'pi-durable'
+export type PiObservationFailureKind = 'gap' | 'closed' | 'diagnostic'
+export type PiObservationRuntime = 'pi-durable'
 
 export interface PiObservationErrorDetails {
   runtime: PiObservationRuntime
@@ -44,13 +44,13 @@ function safeLogText(text: string): string {
 }
 
 /**
- * Structured mid-turn observation failure for the Pi runtimes.
+ * Structured mid-turn observation failure for the Pi Durable runtime.
  *
  * Gap/closed events are transport observation loss: they name the runtime
  * component, stay retryable with the stream diagnosis, and carry localized
  * recovery copy plus the session/backend/thread identity for diagnostics.
  *
- * Diagnostic/outcome events carry the provider's own failure text. They keep
+ * Diagnostic events carry the provider's own failure text. They keep
  * the structured runtime identity for logging/rebuild but preserve the
  * provider classification (e.g. auth stays auth with provider-settings
  * navigation, not stream) and its retry policy instead of forcing the stream
@@ -87,8 +87,7 @@ export class PiObservationError extends Error {
     if (isObservationLoss(details.kind)) {
       this.providerErrorCategory = 'stream'
       this.isRetryable = true
-      this.i18nKey =
-        details.runtime === 'pi-durable' ? 'pi_durable_observation_interrupted' : 'pi_observation_interrupted'
+      this.i18nKey = 'pi_durable_observation_interrupted'
       this.detailI18nKey = 'pi_observation_interrupted_detail'
       this.detailI18nValues = { reason: details.reason }
     } else {
@@ -123,26 +122,18 @@ export function isPiObservationError(error: unknown): error is PiObservationErro
   return error instanceof PiObservationError
 }
 
-function runtimeLabel(runtime: PiObservationRuntime): string {
-  return runtime === 'pi-durable' ? 'Pi durable runtime' : 'Pi runtime'
-}
-
 export function describePiObservationFailure(details: PiObservationErrorDetails): string {
   const base =
     details.kind === 'gap'
-      ? `${runtimeLabel(details.runtime)} observation interrupted (gap: ${details.reason})`
+      ? `Pi durable runtime observation interrupted (gap: ${details.reason})`
       : details.kind === 'closed'
-        ? `${runtimeLabel(details.runtime)} observation ended (${details.reason})`
-        : details.kind === 'outcome'
-          ? `${runtimeLabel(details.runtime)} turn failed (${details.reason})`
-          : `${runtimeLabel(details.runtime)} reported an error (${details.reason})`
+        ? `Pi durable runtime observation ended (${details.reason})`
+        : `Pi durable runtime reported an error (${details.reason})`
   // Durable can resume a placed input on reopen, so a fresh submission would
   // run twice: report the outcome as unknown and only resend when the original
   // does not resume instead of unconditionally asking for a resubmission.
   const recovery =
-    details.runtime === 'pi-durable'
-      ? 'The turn stopped with an unknown outcome; if the original message does not resume automatically, send it again — the session reconnects automatically.'
-      : 'The turn was stopped before completion; send your message again — the session reconnects automatically.'
+    'The turn stopped with an unknown outcome; if the original message does not resume automatically, send it again — the session reconnects automatically.'
   const cause = details.causeMessage ? ` Detail: ${details.causeMessage}` : ''
   return `${base}. ${recovery}${cause}`
 }

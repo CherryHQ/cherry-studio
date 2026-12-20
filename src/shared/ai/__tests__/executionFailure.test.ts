@@ -130,9 +130,9 @@ required service tier.`,
       {
         name: 'PiObservationError',
         message:
-          'Pi runtime observation interrupted (gap: disconnected). The turn was stopped before completion; send your message again — the session reconnects automatically.',
+          'Pi durable runtime observation interrupted (gap: disconnected). The turn stopped with an unknown outcome; if the original message does not resume automatically, send it again — the session reconnects automatically.',
         stack: null,
-        runtime: 'pi',
+        runtime: 'pi-durable',
         kind: 'gap',
         sessionId: 'session-1',
         providerErrorCategory: 'stream',

@@ -7,7 +7,7 @@ import { isPiObservationError, PiObservationError } from './piObservationError'
 describe('PiObservationError', () => {
   it('names the Pi runtime component, the reason, and the retry recovery', () => {
     const error = new PiObservationError({
-      runtime: 'pi',
+      runtime: 'pi-durable',
       kind: 'gap',
       reason: 'disconnected',
       sessionId: 'session-1',
@@ -16,12 +16,12 @@ describe('PiObservationError', () => {
     })
 
     expect(error.name).toBe('PiObservationError')
-    expect(error.message).toContain('Pi runtime')
+    expect(error.message).toContain('Pi durable runtime')
     expect(error.message).toContain('disconnected')
-    expect(error.message).toContain('send your message again')
+    expect(error.message).toContain('does not resume automatically')
     expect(error.isRetryable).toBe(true)
     expect(error.providerErrorCategory).toBe('stream')
-    expect(error.i18nKey).toBe('pi_observation_interrupted')
+    expect(error.i18nKey).toBe('pi_durable_observation_interrupted')
     expect(error.detailI18nKey).toBe('pi_observation_interrupted_detail')
     expect(error.detailI18nValues).toMatchObject({ reason: 'disconnected' })
     expect(isPiObservationError(error)).toBe(true)
@@ -49,8 +49,8 @@ describe('PiObservationError', () => {
 
   it('preserves provider classification and retry policy for failed outcomes', () => {
     const error = new PiObservationError({
-      runtime: 'pi',
-      kind: 'outcome',
+      runtime: 'pi-durable',
+      kind: 'diagnostic',
       reason: 'failed',
       sessionId: 'session-auth',
       causeMessage: '401 Unauthorized: invalid API key'
@@ -62,13 +62,13 @@ describe('PiObservationError', () => {
     expect(error.isRetryable).toBe(false)
     expect(error.i18nKey).toBeUndefined()
     expect(error.message).toContain('401 Unauthorized')
-    expect(error.message).not.toContain('send your message again')
-    expect(error.toLogContext()).toMatchObject({ runtime: 'pi', kind: 'outcome' })
+    expect(error.message).not.toContain('send it again')
+    expect(error.toLogContext()).toMatchObject({ runtime: 'pi-durable', kind: 'diagnostic' })
   })
 
   it('preserves HTTP-status diagnosis when the provider text carries only a status code', () => {
     const auth = new PiObservationError({
-      runtime: 'pi',
+      runtime: 'pi-durable',
       kind: 'diagnostic',
       reason: 'failed',
       sessionId: 'session-status-auth',
@@ -80,8 +80,8 @@ describe('PiObservationError', () => {
     expect(auth.isRetryable).toBe(false)
 
     const unavailable = new PiObservationError({
-      runtime: 'pi',
-      kind: 'outcome',
+      runtime: 'pi-durable',
+      kind: 'diagnostic',
       reason: 'failed',
       sessionId: 'session-status-server',
       causeMessage: '503: {"message":"Temporary maintenance"}'
@@ -94,7 +94,7 @@ describe('PiObservationError', () => {
 
   it('leaves unknown provider failures unset so downstream status fallback still applies', () => {
     const error = new PiObservationError({
-      runtime: 'pi',
+      runtime: 'pi-durable',
       kind: 'diagnostic',
       reason: 'weird-unknown-xyz',
       sessionId: 'session-unknown',
@@ -111,7 +111,7 @@ describe('PiObservationError', () => {
 
   it('survives main-process serialization with retry and stream diagnosis intact', () => {
     const error = new PiObservationError({
-      runtime: 'pi',
+      runtime: 'pi-durable',
       kind: 'closed',
       reason: 'source-lost',
       sessionId: 'session-3',
@@ -123,7 +123,7 @@ describe('PiObservationError', () => {
     expect(serialized.name).toBe('PiObservationError')
     expect(serialized.isRetryable).toBe(true)
     expect(serialized.providerErrorCategory).toBe('stream')
-    expect(serialized.runtime).toBe('pi')
+    expect(serialized.runtime).toBe('pi-durable')
     expect(serialized.kind).toBe('closed')
     expect(serialized.sessionId).toBe('session-3')
     expect(serialized.backendId).toBe('backend-3')
@@ -131,21 +131,21 @@ describe('PiObservationError', () => {
     // `providerErrorCategory: 'stream'` is what routes the renderer to the
     // stream diagnosis (retry guidance) instead of the generic unknown wrapper.
     expect(serialized.providerErrorCategory).toBe('stream')
-    expect(serialized.i18nKey).toBe('pi_observation_interrupted')
+    expect(serialized.i18nKey).toBe('pi_durable_observation_interrupted')
     expect(serialized.detailI18nKey).toBe('pi_observation_interrupted_detail')
   })
 
   it('redacts credentials from log context while keeping runtime identity', () => {
     const error = new PiObservationError({
-      runtime: 'pi',
-      kind: 'outcome',
+      runtime: 'pi-durable',
+      kind: 'diagnostic',
       reason: 'failed',
       sessionId: 'session-cred',
       causeMessage: '401 Unauthorized: api_key = "sk-ant-real-secret"'
     })
 
     const context = error.toLogContext()
-    expect(context).toMatchObject({ runtime: 'pi', kind: 'outcome', sessionId: 'session-cred' })
+    expect(context).toMatchObject({ runtime: 'pi-durable', kind: 'diagnostic', sessionId: 'session-cred' })
     expect(JSON.stringify(context)).not.toContain('sk-ant-real-secret')
   })
 
@@ -171,7 +171,7 @@ describe('PiObservationError', () => {
     const prefix = `${'x'.repeat(450)}\n`
     const reason = `${prefix}${pem}`
     const error = new PiObservationError({
-      runtime: 'pi',
+      runtime: 'pi-durable',
       kind: 'gap',
       reason,
       sessionId: 'session-pem-boundary',

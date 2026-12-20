@@ -74,8 +74,7 @@ export function toExecutionFailure(
   // while carrying runtime ownership so remote metadata does not attribute a
   // local feed close (e.g. after a backlog overflow) to the provider.
   const record = error as unknown as Record<string, unknown>
-  const isPiObservationLoss =
-    (record.runtime === 'pi' || record.runtime === 'pi-durable') && (record.kind === 'gap' || record.kind === 'closed')
+  const isPiObservationLoss = record.runtime === 'pi-durable' && (record.kind === 'gap' || record.kind === 'closed')
   const value: ExecutionFailure = {
     message,
     retryable: error.isRetryable === true && !['auth', 'permission', 'quota', 'internal'].includes(reasonCode),
