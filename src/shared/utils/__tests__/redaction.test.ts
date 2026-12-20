@@ -384,6 +384,22 @@ describe('maskSecretTokens', () => {
     expect(maskSecretTokens('Bearer abcdefgh')).toBe('Bearer ****')
   })
 
+  it('keeps the separator space between a masked Bearer token and the following field', () => {
+    // Regression (BUG-29177): the bearer pattern consumed the trailing separator, so the masked
+    // token ran into the next diagnostic field (`Bearer de****2345response status 403`).
+    const bearer = ['demotoken', 'A'.repeat(20), '2345'].join('')
+    expect(maskSecretTokens(`Authorization: Bearer ${bearer} response status 403`)).toBe(
+      `Authorization: Bearer ${shape('de', '2345')} response status 403`
+    )
+  })
+
+  it('keeps the separator space when a Bearer token is replaced with a fixed string', () => {
+    const bearer = ['demotoken', 'A'.repeat(20), '2345'].join('')
+    expect(redactSecretTokens(`Authorization: Bearer ${bearer} response status 403`)).toBe(
+      `Authorization: ${REDACTED} response status 403`
+    )
+  })
+
   it('recognizes Google and JWT shapes', () => {
     expect(maskSecretTokens(`key ${google}`)).toBe(`key ${shape('AI', 'vwxy')}`)
     expect(maskSecretTokens(`secret ${jwt}`)).toBe(`secret ${shape('ey', 'sR8U')}`)

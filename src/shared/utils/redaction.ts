@@ -184,7 +184,9 @@ export const SECRET_TOKEN_PATTERNS: ReadonlyArray<{ name: string; re: RegExp }> 
   },
   { name: 'aws-access-key', re: /\bAKIA[0-9A-Z]{16}\b/g },
   { name: 'aws-secret-key', re: /(?<=aws_secret_access_key\s*[=:]\s*)[A-Za-z0-9/+=]{40}/gi },
-  { name: 'bearer-token', re: /Bearer\s+[A-Za-z0-9_\-.~+/]+=*(?:\s|$)/g },
+  // The trailing boundary is a lookahead: consuming it would swallow the separator that keeps
+  // the following diagnostic field readable (`Bearer de****2345 response status 403`).
+  { name: 'bearer-token', re: /Bearer\s+[A-Za-z0-9_\-.~+/]+=*(?=\s|$)/g },
   {
     name: 'key-value-secret',
     re: /(?:api[_-]?key|api[_-]?secret|secret[_-]?key|password|passwd|token|access[_-]?token|client[_-]?secret)\s*[=:]\s*['"]?([^\s'"]{16,})['"]?/gi

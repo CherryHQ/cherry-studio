@@ -77,6 +77,18 @@ describe('LoggerService file output', () => {
     expect(lines[0]).not.toContain(key)
   })
 
+  it('keeps the separator between a masked Bearer token and the following field', async () => {
+    // Regression (BUG-29177): the file line read `Bearer de****2345response status 403`.
+    const { loggerService, lines, readLine } = await loadLogger()
+    const bearer = ['demotoken', 'A'.repeat(20), '2345'].join('')
+    loggerService.withContext('MaskTest').info(`Authorization: Bearer ${bearer} response status 403`, { request: 7 })
+
+    const line = await readLine()
+    expect(String(line.message)).toBe('Authorization: Bearer de****2345 response status 403')
+    expect(line.request).toBe(7)
+    expect(lines[0]).not.toContain(bearer)
+  })
+
   it('masks credential-shaped strings on the Error path', async () => {
     const { loggerService, lines, readLine } = await loadLogger()
     const key = ['sk-', 'abcdefghijklmnopqrstuvwxyz0123456789'].join('')
