@@ -22,7 +22,16 @@ async function readFileSize(handle: FileHandle): Promise<number | undefined> {
 }
 
 export async function resolveRetainedFilePartSize(part: FilePart): Promise<number | undefined> {
-  if (part.url.startsWith('data:')) {
+  const rawEntryId = readCherryMeta(part)?.fileEntryId
+  if (rawEntryId) {
+    const entryId = FileEntryIdSchema.safeParse(rawEntryId)
+    if (entryId.success) {
+      const size = await readFileSize(createFileEntryHandle(entryId.data))
+      if (size !== undefined) return size
+    }
+    // Main only falls back to a local file when a managed entry cannot be read.
+    if (!part.url.startsWith('file://')) return undefined
+  } else if (part.url.startsWith('data:')) {
     const comma = part.url.indexOf(',')
     if (comma < 0) return undefined
     const payload = part.url.slice(comma + 1)
@@ -32,12 +41,6 @@ export async function resolveRetainedFilePartSize(part: FilePart): Promise<numbe
     }
     // Each percent escape represents one byte, including non-UTF-8 binary data.
     return new TextEncoder().encode(payload.replace(/%[\da-f]{2}/gi, '_')).byteLength
-  }
-
-  const entryId = FileEntryIdSchema.safeParse(readCherryMeta(part)?.fileEntryId)
-  if (entryId.success) {
-    const size = await readFileSize(createFileEntryHandle(entryId.data))
-    if (size !== undefined) return size
   }
 
   const path = AbsoluteFilePathSchema.safeParse(tryFileUrlToPath(part.url))

@@ -5231,15 +5231,23 @@ describe('ChatComposer', () => {
       snapshot = false,
       size = 1024,
       entryId = 'entry-1',
+      url,
       reopened
-    }: { audio?: boolean; snapshot?: boolean; size?: number; entryId?: string | null; reopened?: ReopenedTopic } = {}
+    }: {
+      audio?: boolean
+      snapshot?: boolean
+      size?: number
+      entryId?: string | null
+      url?: string
+      reopened?: ReopenedTopic
+    } = {}
   ) {
     const ext = audio ? '.wav' : '.mp4'
     const filename = 'clip' + ext
     const file = {
       type: 'file',
       filename,
-      url: 'file:///tmp/' + filename,
+      url: url ?? 'file:///tmp/' + filename,
       mediaType: audio ? 'audio/wav' : 'video/mp4',
       providerMetadata: entryId ? { cherry: { fileEntryId: entryId } } : undefined
     }
@@ -5334,17 +5342,19 @@ describe('ChatComposer', () => {
 
   it.each([
     { bytes: 40_320_044, entryId: wavEntryId, snapshotSize: undefined, handle: entryHandle },
+    { bytes: 40_320_044, entryId: wavEntryId, snapshotSize: undefined, handle: entryHandle, inline: true },
     { bytes: 39_321_577, entryId: null, snapshotSize: undefined, handle: pathHandle },
     { bytes: 40_320_044, entryId: wavEntryId, snapshotSize: 0, handle: entryHandle },
     { bytes: 40_320_044, entryId: wavEntryId, snapshotSize: 40_320_044, handle: undefined }
   ])(
-    'keeps an edited Astra draft until the oversized WAV is removed ($bytes bytes, snapshot=$snapshotSize)',
-    async ({ bytes, entryId, snapshotSize, handle }) => {
+    'keeps an edited Astra draft until the oversized WAV is removed ($bytes bytes, snapshot=$snapshotSize, inline=$inline)',
+    async ({ bytes, entryId, snapshotSize, handle, inline }) => {
       mockWavSize(bytes)
       const { forkAndResend, editMessage, onSend, draft } = await editRetainedMedia('aihubmix', {
         audio: true,
         entryId,
         snapshot: snapshotSize !== undefined,
+        url: inline ? 'data:audio/wav;base64,YQ==' : undefined,
         size: snapshotSize
       })
       act(() => {
@@ -5380,18 +5390,20 @@ describe('ChatComposer', () => {
 
   it.each([
     { bytes: 1024, snapshot: false, original: 'aihubmix', save: false, lookup: true },
+    { bytes: 1024, snapshot: false, original: 'aihubmix', save: false, lookup: true, inline: true },
     { bytes: 39_321_576, snapshot: false, original: 'aihubmix', save: false, lookup: true },
     { bytes: 1024, snapshot: true, original: 'aihubmix', save: false, lookup: false },
     { bytes: 40_320_044, snapshot: false, original: 'aihubmix', save: true, lookup: false },
     { bytes: 40_320_044, snapshot: false, original: 'non-astra', save: false, lookup: false }
   ])(
-    'allows retained WAV ($original, $bytes bytes, snapshot=$snapshot, save=$save)',
-    async ({ bytes, snapshot, original, save, lookup }) => {
+    'allows retained WAV ($original, $bytes bytes, snapshot=$snapshot, save=$save, inline=$inline)',
+    async ({ bytes, snapshot, original, save, lookup, inline }) => {
       mockWavSize(bytes)
       const { forkAndResend, editMessage, draft, file } = await editRetainedMedia(original, {
         audio: true,
         entryId: wavEntryId,
         snapshot,
+        url: inline ? 'data:audio/wav;base64,' + 'AAAA'.repeat(39_321_576 / 3 + 1) : undefined,
         size: bytes
       })
       act(() => {
@@ -5401,6 +5413,7 @@ describe('ChatComposer', () => {
         if (save) await mocks.surfaceProps?.editingState?.onSave?.(draft)
         else await mocks.surfaceProps?.onSendDraft(draft)
       })
+      expect(save ? editMessage : forkAndResend).toHaveBeenCalledTimes(1)
       expect((save ? editMessage : forkAndResend).mock.calls[0]?.[1]).toMatchObject([
         { type: 'text', text: draft.text },
         file

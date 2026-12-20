@@ -40,13 +40,40 @@ describe('resolveRetainedFilePartSize', () => {
     expect(request).toHaveBeenCalledExactlyOnceWith('file.get_metadata', pathHandle)
   })
 
+  const inlinePart = { ...part, url: 'data:audio/wav;base64,YQ==' }
+
+  it('uses the oversized managed WAV even when the inline audio is small', async () => {
+    expect(await resolveRetainedFilePartSize(inlinePart)).toBe(metadata.size)
+    expect(request).toHaveBeenCalledExactlyOnceWith('file.get_metadata', { kind: 'entry', entryId })
+  })
+
+  it('uses the small managed WAV even when the inline audio exceeds the Astra limit', async () => {
+    request.mockResolvedValueOnce({ ...metadata, size: 1024 })
+    const url = 'data:audio/wav;base64,' + 'AAAA'.repeat(39_321_576 / 3 + 1)
+    expect(await resolveRetainedFilePartSize({ ...part, url })).toBe(1024)
+    expect(request).toHaveBeenCalledExactlyOnceWith('file.get_metadata', { kind: 'entry', entryId })
+  })
+
+  it.each(['missing', 'unreadable'])('does not use inline audio for a %s managed entry', async (reason) => {
+    if (reason === 'missing') request.mockResolvedValueOnce(null)
+    else request.mockRejectedValueOnce(new Error('unreadable'))
+    expect(await resolveRetainedFilePartSize(inlinePart)).toBeUndefined()
+    expect(request).toHaveBeenCalledExactlyOnceWith('file.get_metadata', { kind: 'entry', entryId })
+  })
+
+  it('does not use inline audio or query IPC for a legacy entry ID', async () => {
+    const legacy = { ...inlinePart, providerMetadata: { cherry: { fileEntryId: 'entry-1' } } }
+    expect(await resolveRetainedFilePartSize(legacy)).toBeUndefined()
+    expect(request).not.toHaveBeenCalled()
+  })
+
   it.each([
     ['data:audio/wav;base64,YQ==', 1],
     ['data:audio/wav;base64,YWI=', 2],
     ['data:audio/wav;base64,YWJj', 3],
     ['data:audio/wav,%00%FF,é', 5]
   ] as const)('counts inline bytes for %s without IPC', async (url, bytes) => {
-    expect(await resolveRetainedFilePartSize({ ...part, url })).toBe(bytes)
+    expect(await resolveRetainedFilePartSize({ type: 'file', mediaType: 'audio/wav', url })).toBe(bytes)
     expect(request).not.toHaveBeenCalled()
   })
 
