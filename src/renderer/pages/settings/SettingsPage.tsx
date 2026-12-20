@@ -40,6 +40,10 @@ const SettingsPage: FC = () => {
   }, [pathname])
 
   const toolbarRef = useRef<HTMLDivElement>(null)
+  // Crosses the width breakpoint: the box moves between the compact toolbar and
+  // the sidebar, which remounts it — keystrokes the URL mirror has not committed
+  // yet must survive that move. Cleared whenever the search session collapses.
+  const searchDraftRef = useRef('')
   const toggleRef = useRef<HTMLButtonElement>(null)
   const navRef = useRef<HTMLDivElement>(null)
   const [compact, setCompact] = useState(false)
@@ -73,7 +77,13 @@ const SettingsPage: FC = () => {
   }
   const search = searchOpen ? (
     <div className="flex h-8 min-w-0 flex-1 items-center px-2.5">
-      <SettingsSearchBox onCollapse={() => setSearchOpen(false)} />
+      <SettingsSearchBox
+        onCollapse={() => {
+          searchDraftRef.current = ''
+          setSearchOpen(false)
+        }}
+        draftRef={searchDraftRef}
+      />
     </div>
   ) : (
     <Button

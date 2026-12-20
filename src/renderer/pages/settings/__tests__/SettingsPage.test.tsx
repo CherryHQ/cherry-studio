@@ -111,6 +111,33 @@ vi.mock('react-i18next', () => ({
   })
 }))
 
+// The page observes its compact toolbar: width > 0 means the narrow layout owns
+// the search field, width 0 means the sidebar does
+function stubToolbarResizeObserver() {
+  const originalResizeObserver = globalThis.ResizeObserver
+  const callbacks: ResizeObserverCallback[] = []
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      constructor(callback: ResizeObserverCallback) {
+        callbacks.push(callback)
+      }
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    }
+  )
+  return {
+    setToolbarWidth: (width: number) =>
+      act(() => {
+        for (const callback of callbacks) {
+          callback([{ contentRect: { width } } as ResizeObserverEntry], {} as ResizeObserver)
+        }
+      }),
+    restore: () => vi.stubGlobal('ResizeObserver', originalResizeObserver)
+  }
+}
+
 describe('SettingsPage', () => {
   beforeEach(() => {
     MockUsePreferenceUtils.resetMocks()
@@ -191,6 +218,56 @@ describe('SettingsPage', () => {
     await user.click(screen.getByRole('button', { name: '实验室' }))
     expect(navigateMock).toHaveBeenCalledWith({ to: '/settings/labs' })
     expect(toggle).toHaveAttribute('aria-expanded', 'false')
+  })
+
+  it('keeps an uncommitted search draft when the width breakpoint moves the search box', async () => {
+    vi.useFakeTimers()
+    const { setToolbarWidth, restore } = stubToolbarResizeObserver()
+
+    try {
+      render(<SettingsPage />)
+      setToolbarWidth(480)
+      fireEvent.click(screen.getByRole('button', { name: 'settings.search.placeholder' }))
+      const input = screen.getByTestId<HTMLInputElement>('settings-search-input')
+      fireEvent.change(input, { target: { value: 'Tab style' } })
+      expect(input.value).toBe('Tab style')
+
+      // Widen past the breakpoint before the 150 ms debounce commits
+      setToolbarWidth(0)
+
+      expect(screen.getByTestId<HTMLInputElement>('settings-search-input').value).toBe('Tab style')
+      await act(() => vi.advanceTimersByTimeAsync(250))
+      expect(navigateMock).toHaveBeenCalledWith(
+        expect.objectContaining({ to: '/settings/search', search: { q: 'Tab style' } })
+      )
+    } finally {
+      restore()
+      vi.useRealTimers()
+    }
+  })
+
+  it('starts the next search session empty after a collapse, not from the kept draft', () => {
+    vi.useFakeTimers()
+    const { setToolbarWidth, restore } = stubToolbarResizeObserver()
+
+    try {
+      locationMock.pathname = '/settings/search'
+      const view = render(<SettingsPage />)
+      setToolbarWidth(480)
+      fireEvent.change(screen.getByTestId('settings-search-input'), { target: { value: 'Tab style' } })
+
+      // Leaving the search page collapses the box — the next session must not
+      // resurrect the draft the breakpoint handoff kept alive
+      locationMock.pathname = '/settings/general'
+      view.rerender(<SettingsPage />)
+      expect(screen.queryByTestId('settings-search-input')).not.toBeInTheDocument()
+
+      fireEvent.click(screen.getByRole('button', { name: 'settings.search.placeholder' }))
+      expect(screen.getByTestId<HTMLInputElement>('settings-search-input').value).toBe('')
+    } finally {
+      restore()
+      vi.useRealTimers()
+    }
   })
 
   it('opens General, local model settings and Labs', () => {

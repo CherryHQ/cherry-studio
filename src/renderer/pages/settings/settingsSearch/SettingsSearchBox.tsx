@@ -1,4 +1,5 @@
 import { useLocation, useNavigate, useRouter, useSearch } from '@tanstack/react-router'
+import type { RefObject } from 'react'
 import { useCallback, useEffect, useId, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
@@ -18,8 +19,13 @@ const SEARCH_DEBOUNCE_MS = 150
  * Mounted only while a search session is active — the collapse decision (icon
  * state) lives in the settings page; this component reports closing moments
  * through onCollapse.
+ *
+ * draftRef (optional) is the owner's handoff slot: the owner may remount this
+ * box mid-session (the settings page moves it between the compact toolbar and
+ * the sidebar across the width breakpoint), and the remount must not drop
+ * keystrokes the debounced URL mirror has not committed yet.
  */
-const SettingsSearchBox = ({ onCollapse }: { onCollapse: () => void }) => {
+const SettingsSearchBox = ({ onCollapse, draftRef }: { onCollapse: () => void; draftRef?: RefObject<string> }) => {
   const navigate = useNavigate()
   const location = useLocation()
   const router = useRouter()
@@ -31,7 +37,9 @@ const SettingsSearchBox = ({ onCollapse }: { onCollapse: () => void }) => {
   const { activeIndex, resultCount } = useSettingsSearchKeyboard()
   const { listboxId, optionDomId } = useSettingsSearchDomIds()
   const hasResults = isSearchPage && resultCount > 0
-  const [value, setValue] = useState(urlQuery)
+  // An uncommitted draft outranks the URL seed: a remount before the debounce
+  // fires would otherwise reset the box to a query the user never typed.
+  const [value, setValue] = useState(() => draftRef?.current || urlQuery)
   const inputRef = useRef<HTMLInputElement>(null)
   // URL seeds, Activity re-shows and pathname resets are not user clears.
   const clearIntentRef = useRef(false)
@@ -107,6 +115,12 @@ const SettingsSearchBox = ({ onCollapse }: { onCollapse: () => void }) => {
     return () => setLiveQuery(undefined)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
+
+  // Keep the owner's handoff slot on the input as typed, so the next remount
+  // inside the same session resumes from it instead of the debounced URL
+  useEffect(() => {
+    if (draftRef) draftRef.current = value
+  }, [value, draftRef])
 
   // Only one dismissal may navigate while back() is still in flight.
   const performLeave = useCallback(() => {
