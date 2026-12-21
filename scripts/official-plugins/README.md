@@ -27,7 +27,9 @@ node .agents/skills/verification/scripts/capture.mjs run scripts/official-plugin
   --pid "$electron_pid" --port "$cdp_port" --target "$main_target_url" --out "$run_dir"
 ```
 
-The replay opens Settings, PR review and Issues in detached windows. It checks publication and cleanup in all four windows, switches themes and re-enables the plugin. Quit the trial after the run. Package a fresh fixture for each replay. The profile and build logs stay under the printed directory.
+The replay opens Settings, PR review and Issues in detached windows. It checks signed-out pages, switches themes and verifies cleanup in all four windows. While the plugin is disabled, the replay points its CLI setting at a [read-only fixture](./trialGh.mjs). Only the fixture simulates an authenticated account. It never forwards commands to GitHub.
+
+The replay loads an issue and a pinned PR diff with Git disabled, then explicitly enables Git before registering the empty local repository. It creates a session from the PR drawer with worktree creation off, re-enables the plugin and checks that the same session opens the PR from the Agent overview. It sends no model input. The printed directory holds the disposable profile, logs and captures (`issues-dark.png`, `diff-dark.png`, `drawer-light.png`, `panel-light.png`). Quit the trial and package a fresh fixture for each replay.
 
 ## Before the first release
 
