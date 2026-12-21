@@ -23,6 +23,7 @@ import { userProviderTable } from '@data/db/schemas/userProvider'
 import { agentService } from '@data/services/AgentService'
 import { agentSessionMessageService as messages } from '@data/services/AgentSessionMessageService'
 import { agentSessionService } from '@data/services/AgentSessionService'
+import { builtinMcpContext } from '@main/ai/agents/builtin/builtinMcpContext'
 import type { ToolGuardInteractionState } from '@main/ai/toolApproval/toolGuards'
 import { getShellEnv } from '@main/utils/shellEnv'
 import { CHERRY_SUPPORT_AGENT_ID } from '@shared/ai/builtinAgent'
@@ -208,7 +209,6 @@ describe('Pi Durable subagent system prompt isolation', () => {
     writeFileSync(join(agentDataDir, 'memory', 'FACT.md'), FACT_MARKER)
 
     const rawModelId = modelId.split('::')[1]
-    const { builtinMcpContext } = await vi.importActual<typeof AgentMcpServers>('../agentMcpServers')
     const snapshot: PiConnectionSnapshot = {
       get builtinMcp() {
         return builtinMcpContext(this.agent, [], {

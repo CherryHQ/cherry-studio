@@ -7,12 +7,8 @@ import { application } from '@application'
 import { agentService } from '@data/services/AgentService'
 import { mcpServerService } from '@data/services/McpServerService'
 import { loggerService } from '@logger'
-import {
-  resolveAgentCapabilities,
-  resolveAgentMcpToolExposure,
-  resolveMountedMcpServers,
-  resolveAutomationAccess
-} from '@main/ai/agents/builtin/builtinAgentCapabilities'
+import { resolveAgentCapabilities } from '@main/ai/agents/builtin/builtinAgentCapabilities'
+import { type BuiltinMcpContext, resolveBuiltinMcpExposure } from '@main/ai/agents/builtin/builtinMcpContext'
 import { createMcpBridgeServer } from '@main/ai/mcp/createMcpBridgeServer'
 import { createAgentMemoryServer } from '@main/ai/mcp/servers/agentMemory'
 import { createAssistantServer } from '@main/ai/mcp/servers/assistant'
@@ -23,21 +19,9 @@ import { createDoctorServer } from '@main/ai/mcp/servers/doctor'
 import { createMcpManagerServer } from '@main/ai/mcp/servers/mcpManager'
 import { createSkillsServer } from '@main/ai/mcp/servers/skills'
 import { resolveKnowledgeBaseScope } from '@main/ai/utils/knowledgeScope'
-import {
-  genUiPlugin,
-  browserPlugin,
-  computerUsePlugin,
-  isAutomationSurfaceEnabled,
-  builtinAgentPlugins,
-  isBuiltinEnabled,
-  allowsMcpTool,
-  resolveCherryMcp
-} from '@main/services/plugins/builtinAgentPlugins'
 import { buildAgentSessionTopicId } from '@shared/ai/agentSessionTopic'
-import { MCP_TASK_TOOL_NAMES } from '@shared/ai/builtinTools'
-import { CHERRY_MCP_SERVER, buildRawMcpToolName } from '@shared/ai/tools/cherryToolIdentity'
+import { CHERRY_MCP_SERVER } from '@shared/ai/tools/cherryToolIdentity'
 import { type McpConnector, resolveMcpConnector } from '@shared/ai/tools/mcpConnector'
-import { remoteSkillTools } from '@shared/ai/tools/mcpSourcePolicy'
 import type { AgentEntity } from '@shared/data/api/schemas/agents'
 import { type AgentSessionEntity, getSessionWorkingDirectory } from '@shared/data/api/schemas/agentSessions'
 import { AGENT_WORKSPACE_TYPE, type AgentSessionWorkspaceSource } from '@shared/data/api/schemas/agentWorkspaces'
@@ -45,7 +29,11 @@ import type { McpServer as McpServerEntity } from '@shared/data/types/mcpServer'
 import type { UniqueModelId } from '@shared/data/types/model'
 import { BuiltinMcpServerNames, isInMemoryBuiltinMcpServer } from '@shared/utils/mcp'
 
-import { resolveLinkedNotifyChannel, type LinkedChannelSnapshot, type NotifyChannel } from './linkedNotifyChannel'
+import {
+  type AgentNotificationContext,
+  resolveLinkedNotifyChannel,
+  type LinkedChannelSnapshot
+} from './linkedNotifyChannel'
 
 const logger = loggerService.withContext('AgentMcpServers')
 
@@ -95,74 +83,12 @@ function serveAgentMcpServer(
 }
 
 export type McpServerSnapshotMap = ReadonlyMap<string, McpServerEntity | undefined>
-export { resolveLinkedNotifyChannel, type LinkedChannelSnapshot, type NotifyChannel } from './linkedNotifyChannel'
-
-export interface AgentNotificationContext {
-  // Channel binding changes which servers a session can mount, even when recipients stay the same.
-  sourceChannel: NotifyChannel | null
-  channels: readonly NotifyChannel[]
-  allowAnyOwnedChannel: boolean
-}
-
-export type BuiltinMcpContext = ReturnType<typeof builtinMcpContext>
-
-// Rebuild only for contributions visible to this session. Approval is read again on each call.
-export function builtinMcpContext(
-  agent: AgentEntity,
-  knowledgeBaseIds: readonly string[],
-  notification: AgentNotificationContext
-) {
-  const channelLinked = notification.sourceChannel !== null
-  const options = {
-    channelLinked,
-    browserEnabled: isAutomationSurfaceEnabled(browserPlugin),
-    computerUseEnabled: isAutomationSurfaceEnabled(computerUsePlugin)
-  }
-  const mounted = resolveMountedMcpServers(agent, options)
-  const automation = resolveAutomationAccess(agent, options)
-  const exposure = resolveAgentMcpToolExposure(agent, {
-    channelLinked,
-    genUiEnabled: application.get('PreferenceService').get(genUiPlugin.preference)
-  })
-  const cherry = resolveCherryMcp(
-    { ...exposure, disabledTools: agent.disabledTools },
-    resolveAgentCapabilities(agent).allKnowledgeBases || knowledgeBaseIds.length > 0,
-    notification.channels.length > 0
-  )
-  const tools = { ...cherry.tools }
-  const visible = new Set(
-    Object.values(tools)
-      .flat()
-      .map((name) => buildRawMcpToolName(CHERRY_MCP_SERVER.CHERRY_TOOLS, name))
-  )
-  for (const plugin of builtinAgentPlugins) {
-    if ('surface' in plugin && !automation[plugin.surface]) continue
-    for (const server of plugin.mcpServers) {
-      if (server.name === CHERRY_MCP_SERVER.CHERRY_TOOLS || !mounted.has(server.name) || !isBuiltinEnabled(plugin.id))
-        continue
-      const names = server.tools.filter(
-        (name) =>
-          allowsMcpTool(plugin, server, name, agent.disabledTools) &&
-          (server.name !== CHERRY_MCP_SERVER.ASSISTANT || exposure.hostTools?.some((tool) => tool === name))
-      )
-      if (names.length) tools[plugin.id + '/' + server.key] = names
-      for (const name of names) visible.add(buildRawMcpToolName(server.name, name))
-    }
-  }
-  for (const name of MCP_TASK_TOOL_NAMES) visible.add(buildRawMcpToolName(CHERRY_MCP_SERVER.CHERRY_TOOLS, name))
-  if (mounted.has(CHERRY_MCP_SERVER.SKILLS)) {
-    for (const name of Object.values(remoteSkillTools)) visible.add(buildRawMcpToolName(CHERRY_MCP_SERVER.SKILLS, name))
-  }
-  return {
-    visible,
-    mounted,
-    notification,
-    exposure,
-    cherry,
-    facts: { tools, instructions: cherry.instructions },
-    allowsTool: (server: string, name: string) => visible.has(buildRawMcpToolName(server, name))
-  }
-}
+export {
+  type AgentNotificationContext,
+  resolveLinkedNotifyChannel,
+  type LinkedChannelSnapshot,
+  type NotifyChannel
+} from './linkedNotifyChannel'
 
 /** Build the complete MCP server set exposed by an agent session, independent of runtime transport. */
 export function buildAgentMcpServers(
@@ -195,11 +121,7 @@ export function buildAgentMcpServers(
   const channelLinked =
     linkedChannelSnapshot === undefined ? notificationContext.sourceChannel !== null : linkedChannelSnapshot !== null
   const { hostTools, resourceCreateEnabled, selfConfigEnabled, genUiEnabled } =
-    builtin?.exposure ??
-    resolveAgentMcpToolExposure(agent, {
-      channelLinked,
-      genUiEnabled: application.get('PreferenceService').get(genUiPlugin.preference)
-    })
+    builtin?.exposure ?? resolveBuiltinMcpExposure(agent, channelLinked)
 
   const mountedMcpServerIds = new Map<string, string>()
   for (const mcpId of agent.mcps ?? []) {

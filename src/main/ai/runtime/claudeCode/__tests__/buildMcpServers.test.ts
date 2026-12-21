@@ -166,7 +166,7 @@ describe('resolveMountedMcpServers', () => {
   })
 })
 
-const { builtinMcpContext } = await import('@main/ai/runtime/agentMcpServers')
+const { builtinMcpContext } = await import('@main/ai/agents/builtin/builtinMcpContext')
 const { automaticMcpNames } = await import('@main/ai/toolApproval/claudeGate')
 
 describe('Claude MCP approval defaults', () => {

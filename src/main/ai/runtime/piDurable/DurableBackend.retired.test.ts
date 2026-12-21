@@ -43,6 +43,7 @@ import { agentService } from '@data/services/AgentService'
 import { agentSessionContextService as contexts } from '@data/services/AgentSessionContextService'
 import { agentSessionMessageService as messages } from '@data/services/AgentSessionMessageService'
 import { agentSessionService } from '@data/services/AgentSessionService'
+import { builtinMcpContext } from '@main/ai/agents/builtin/builtinMcpContext'
 import { AgentSessionForkOperations } from '@main/ai/agentSession/fork/AgentSessionForkOperations'
 import { checkCommand } from '@main/ai/toolApproval/commandPolicy'
 import type { ToolGuardInteractionState } from '@main/ai/toolApproval/toolGuards'
@@ -249,7 +250,6 @@ describe('DurableBackend retired resource reclamation', () => {
       .values({ id: input.sessionId, agentId, workspaceId, name: 'Primary', orderKey: 'a0' })
       .run()
 
-    const { builtinMcpContext } = await vi.importActual<typeof AgentMcpServers>('../agentMcpServers')
     snapshot = {
       get builtinMcp() {
         return builtinMcpContext(this.agent, [], {

@@ -80,6 +80,7 @@ import { mcpServerService } from '@data/services/McpServerService'
 import { AgentJobsService } from '@main/ai/agents/AgentJobsService'
 import { runScopedAutoGc } from '@main/ai/agents/agentOrphanSweep'
 import { loadBuiltinAgentDefaults } from '@main/ai/agents/builtin/builtinAgentDefinition'
+import { builtinMcpContext } from '@main/ai/agents/builtin/builtinMcpContext'
 import type * as AgentPrompt from '@main/ai/agents/prompt/buildAgentPrompt'
 import { TASK_RUN_RESULT_CORRECTION } from '@main/ai/agents/taskRunResult'
 import { AgentSessionDeliveryService } from '@main/ai/agentSession/AgentSessionDeliveryService'
@@ -280,7 +281,6 @@ describe('desktop Pi Durable connection', () => {
       .insert(agentSessionTable)
       .values({ id: input.sessionId, agentId, workspaceId, name: 'Chat', orderKey: 'a0' })
       .run()
-    const { builtinMcpContext } = await vi.importActual<typeof AgentMcpServers>('../agentMcpServers')
     snapshot = {
       get builtinMcp() {
         return builtinMcpContext(this.agent, [], {

@@ -1,12 +1,12 @@
 import { GEN_UI_TOOL_NAME } from '@cherrystudio/gen-ui-protocol'
 import { resolveAgentCapabilities, resolveAgentMcpToolExposure } from '@main/ai/agents/builtin/builtinAgentCapabilities'
+import type { BuiltinMcpContext } from '@main/ai/agents/builtin/builtinMcpContext'
 import { buildAgentPrompt, type BuildAgentPromptOptions } from '@main/ai/agents/prompt/buildAgentPrompt'
 import { memoryMcp } from '@main/services/plugins/builtin/memory/plugin'
 import { allowsServerPlugin, memoryPlugin } from '@main/services/plugins/builtinAgentPlugins'
 import { CHERRY_MCP_SERVER } from '@shared/ai/tools/cherryToolIdentity'
 import type { AgentEntity } from '@shared/data/api/schemas/agents'
 
-import type { BuiltinMcpContext } from '../agentMcpServers'
 import { buildPiMcpToolName, isPiToolDisabled } from './piMcpExtension'
 import { resolvePiToolCallForm } from './piToolCallForm'
 

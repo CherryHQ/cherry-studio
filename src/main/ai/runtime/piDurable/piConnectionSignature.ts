@@ -7,11 +7,11 @@ import { agentTaskRunService } from '@data/services/AgentTaskRunService'
 import { mcpServerService } from '@data/services/McpServerService'
 import { modelService } from '@data/services/ModelService'
 import { providerService } from '@data/services/ProviderService'
+import { builtinMcpContext } from '@main/ai/agents/builtin/builtinMcpContext'
 import { buildMcpInstructionsContext } from '@main/ai/mcp/serverInstructions'
 import {
   type McpServerSnapshotMap,
   type NotifyChannel,
-  builtinMcpContext,
   warmAgentMcpToolCatalogs,
   resolveAgentNotificationContext,
   resolveLinkedNotifyChannel

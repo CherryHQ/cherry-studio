@@ -28,11 +28,10 @@ import {
   getBuiltinAgentPluginDirectory,
   loadBuiltinAgentDefinition
 } from '@main/ai/agents/builtin/BuiltinAgentProvisioner'
+import { type BuiltinMcpContext, builtinMcpContext } from '@main/ai/agents/builtin/builtinMcpContext'
 import { buildAgentPrompt } from '@main/ai/agents/prompt/buildAgentPrompt'
 import {
   type AgentNotificationContext,
-  type BuiltinMcpContext,
-  builtinMcpContext,
   type LinkedChannelSnapshot,
   type McpServerSnapshotMap,
   type McpToolCallAuthorizer,

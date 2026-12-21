@@ -2,6 +2,7 @@ import type { PromptSection } from '@earendil-works/pi-durable'
 
 import { application } from '@application'
 import { resolveAgentCapabilities } from '@main/ai/agents/builtin/builtinAgentCapabilities'
+import type { BuiltinMcpContext } from '@main/ai/agents/builtin/builtinMcpContext'
 import { collectAgentPluginContext } from '@main/ai/agents/prompt/pluginContext'
 import { PromptBuilder } from '@main/ai/agents/prompt/promptContext'
 import { piRoleSkillPaths } from '@main/ai/skills/piSessionSkills'
@@ -12,7 +13,6 @@ import { isEditablePromptSection } from '@shared/ai/agentPromptSections'
 import type { AgentEntity } from '@shared/data/api/schemas/agents'
 import { AGENT_WORKSPACE_TYPE, type AgentWorkspaceType } from '@shared/data/api/schemas/agentWorkspaces'
 
-import type { BuiltinMcpContext } from '../agentMcpServers'
 import { buildPiAgentPrompt } from './piPrompt'
 import type { loadPiSdk } from './piSdk'
 

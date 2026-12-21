@@ -9,9 +9,9 @@ import type { McpSdkServerConfigWithInstance, McpServerConfig } from '@anthropic
 import { application } from '@application'
 import { mcpServerService } from '@data/services/McpServerService'
 import { loggerService } from '@logger'
+import { type BuiltinMcpContext } from '@main/ai/agents/builtin/builtinMcpContext'
 import {
   type AgentNotificationContext,
-  type BuiltinMcpContext,
   buildAgentMcpServers,
   type LinkedChannelSnapshot,
   type McpServerSnapshotMap,
