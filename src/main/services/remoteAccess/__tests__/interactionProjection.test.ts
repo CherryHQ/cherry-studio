@@ -1,10 +1,10 @@
 import { describe, expect, it, vi } from 'vitest'
 
+import type { ToolApprovalOption } from '@cherrystudio/agent-runtime/tools'
 import { jsonRpcResponseSchema } from '@cherrystudio/remote-protocol'
 import { interactionFormSchema } from '@cherrystudio/remote-protocol/agent'
 import { previewAgentConfigChange } from '@main/ai/agents/agentConfigTool'
 import type { AgentConfigChangePreview } from '@shared/ai/agentConfigToolOutput'
-import type { LocalPermissionOption } from '@shared/ai/localAgent'
 
 import { projectInteractionContent, sha256 } from '../agentQueries'
 import {
@@ -99,7 +99,7 @@ describe('remote interaction projection', () => {
     const networkPolicy = JSON.stringify({
       applyNetworkPolicyAmendment: { network_policy_amendment: { host: 'example.org', action: 'deny' } }
     })
-    const localPermissionOptions: LocalPermissionOption[] = [
+    const localPermissionOptions: ToolApprovalOption[] = [
       { optionId: 'acceptForSession', decision: 'acceptForSession', label: 'allow_session', name: 'For session' },
       {
         optionId: execPolicy,
@@ -137,7 +137,7 @@ describe('remote interaction projection', () => {
   })
 
   it('shows arbitrary ACP choices and persistence warnings, and maps Local Claude’s session button', () => {
-    const options: LocalPermissionOption[] = [
+    const options: ToolApprovalOption[] = [
       {
         optionId: 'native-persist',
         decision: 'acceptAlways',

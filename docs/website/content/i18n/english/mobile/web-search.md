@@ -37,7 +37,7 @@ Support depends on the exact model, API, and authentication, not just the provid
 
 ## Change search or page-reading services
 
-1. Open **Plugins** in the sidebar and enter **Web search** or **URL fetch** under built-in tools.
+1. Open **More → Plugins** and enter **Web search** or **URL fetch** under built-in tools.
 2. Choose a provider and supply its required key, address, or other fields. Search and reading can be configured separately.
 3. Use **Check**, then return to chat and send a new request.
 

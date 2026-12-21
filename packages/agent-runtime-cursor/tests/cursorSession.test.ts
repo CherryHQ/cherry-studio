@@ -173,16 +173,26 @@ it('reports a native shell permission denial on the original tool call', async (
     const call = { callId: 'shell-1', modelCallId: 'turn-1' }
     const tool = { type: 'shell' as const, args: { command: 'pwd' } }
     await options?.onDelta?.({ update: { type: 'tool-call-started', ...call, toolCall: tool } })
+    const completedTool = { ...tool, result: { status: 'error' as const, error: denied } }
     await options?.onDelta?.({
       update: {
         type: 'tool-call-completed',
         ...call,
-        toolCall: { ...tool, result: { status: 'error', error: denied } }
+        toolCall: completedTool
       }
     })
     throw stopped
   }
   await expect(sendCursorTurn({ send }, { text: 'inspect' }, 'plan', host)).rejects.toBe(stopped)
-  expect(host.toolStarted).toHaveBeenCalledWith('shell-1', 'Shell', { command: 'pwd' })
-  expect(host.toolCompleted).toHaveBeenCalledWith('shell-1', denied, true)
+  expect(host.toolStarted).toHaveBeenCalledWith(
+    'shell-1',
+    'Shell',
+    { command: 'pwd' },
+    { type: 'shell', args: { command: 'pwd' } }
+  )
+  expect(host.toolCompleted).toHaveBeenCalledWith('shell-1', denied, true, {
+    type: 'shell',
+    args: { command: 'pwd' },
+    result: { status: 'error', error: denied }
+  })
 })

@@ -15,6 +15,7 @@ import { isAppRendererUrl } from '@main/core/security/validateSender'
 import { focusNativeWindow } from '@main/core/window/nativeWindow'
 import { getTitleBarOverlay, syncTitleBarOverlayWithTheme } from '@main/core/window/titleBarOverlay'
 import { WindowType } from '@main/core/window/types'
+import { MAIN_TITLE_BAR_HEIGHT } from '@main/core/window/windowRegistry'
 import { isMiniAppPartition } from '@main/features/miniApp/runtime/partition'
 import { t } from '@main/i18n'
 import { desktopRegionService } from '@main/services/DesktopRegionService'
@@ -45,8 +46,6 @@ const logger = loggerService.withContext('MainWindowService')
 
 // Create nativeImage for Linux window icon (required for Wayland)
 const linuxIcon = isLinux ? nativeImage.createFromPath(iconPath) : undefined
-// Matches the renderer's main tab bar height (AppShellTabBar `h-11`).
-const MAIN_TITLE_BAR_HEIGHT = 44
 
 type MainStartupState = InputFor<'window.main.report_startup_state'>
 
@@ -64,6 +63,7 @@ export class MainWindowService extends BaseService {
   // should NOT touch this field — use WindowManager.broadcastToType() / showMainWindow()
   // / getWindowsByType().
   private mainWindow: BrowserWindow | null = null
+  private hiddenToTrayWindow: BrowserWindow | null = null
   private lastRendererProcessCrashTime: number = 0
   private readonly agentDevPreviewRequestPolicy = new AgentDevPreviewRequestPolicy()
   private readonly agentHtmlArtifactRequestPolicy = new AgentHtmlArtifactRequestPolicy()
@@ -112,6 +112,7 @@ export class MainWindowService extends BaseService {
     this.registerDisposable(
       windowManager.onWindowCreatedByType(WindowType.Main, ({ window }) => {
         this.mainWindow = window
+        this.hiddenToTrayWindow = null
         this.setupMainWindow(window)
         this._onMainWindowCreated.fire(window)
         // Tab attach delivery is only valid while the renderer's listener is
@@ -126,6 +127,7 @@ export class MainWindowService extends BaseService {
     this.registerDisposable(
       windowManager.onWindowDestroyedByType(WindowType.Main, () => {
         this.mainWindow = null
+        this.hiddenToTrayWindow = null
         resetMainRendererTabAttachDelivery()
       })
     )
@@ -176,6 +178,7 @@ export class MainWindowService extends BaseService {
   }
 
   protected async onDestroy() {
+    this.hiddenToTrayWindow = null
     this._onMainWindowCreated.dispose()
   }
 
@@ -649,6 +652,9 @@ export class MainWindowService extends BaseService {
     if (isWin) {
       const restoreOpacity = () => {
         if (!mainWindow.isDestroyed()) {
+          if (this.hiddenToTrayWindow === mainWindow) {
+            this.hiddenToTrayWindow = null
+          }
           mainWindow.setOpacity(1)
           mainWindow.setSkipTaskbar(false)
         }
@@ -879,14 +885,28 @@ export class MainWindowService extends BaseService {
         this.pushMainWindowInitData(initData)
         return
       }
+      const isMinimized = mainWindow.isMinimized()
+      const wasHiddenToTray = this.hiddenToTrayWindow === mainWindow
+      if (wasHiddenToTray) {
+        this.hiddenToTrayWindow = null
+      }
+      const minimumSize = isWin && isMinimized && wasHiddenToTray ? mainWindow.getMinimumSize() : undefined
+      if (minimumSize) {
+        // Avoid applying the minimum at the wrong DPI during Windows tray recovery.
+        mainWindow.setMinimumSize(0, 0)
+      }
       // Repair tray appearance before exposing the window; listeners cover out-of-band restores.
       if (isWin) {
         mainWindow.setOpacity(1)
         mainWindow.setSkipTaskbar(false)
       }
-      if (mainWindow.isMinimized()) {
+      if (isMinimized) {
         mainWindow.restore()
         if (isWin) mainWindow.show()
+        if (minimumSize) {
+          const [width, height] = minimumSize
+          mainWindow.setMinimumSize(width, height)
+        }
         mainWindow.focus()
         if (isMac) app.focus({ steal: true })
         this.pushMainWindowInitData(initData)
@@ -992,6 +1012,7 @@ export class MainWindowService extends BaseService {
     win.setSkipTaskbar(true)
     win.minimize()
     win.hide()
+    this.hiddenToTrayWindow = win
   }
 
   /**

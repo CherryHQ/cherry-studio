@@ -1,3 +1,5 @@
+import type { RightPanePublicWidthPreset } from '@cherrystudio/protocol/ui/right-panel'
+
 export const CHAT_SHELL_PANE_WIDTH = 'var(--assistants-width)'
 export const CHAT_CENTER_MIN_USABLE_WIDTH = 360
 /** Hard floor for the center column once the right pane has yielded down to its minimum. */
@@ -8,6 +10,11 @@ export const CHAT_SHELL_TRANSITION = {
 } as const
 
 export type ChatPanePosition = 'left' | 'right'
+
+export interface MainRegionSize {
+  width: number
+  height: number
+}
 
 export const RESOURCE_LIST_PANE_DEFAULT_WIDTH = 240
 export const RESOURCE_LIST_PANE_MIN_WIDTH = 200
@@ -58,7 +65,7 @@ export function getRightPaneWindowCacheKey(cacheKey: RightPaneResizeCacheKey) {
  *   and keeps a separate persisted width; dragging one never resizes the other.
  * - `profile` — the Assistant / Agent profile: a bounded card column with its own persisted width.
  */
-export type RightPaneWidthPreset = 'inspector' | 'navigation-list' | 'profile'
+export type RightPaneWidthPreset = RightPanePublicWidthPreset | 'navigation-list'
 
 export type RightPaneWidthPolicy = {
   cacheKey: RightPaneResizeCacheKey

@@ -31,6 +31,7 @@ import { ensureCustomChatProvider, selectVisibleModel } from '../helpers/models'
 import { dismissOnboarding, selectSidebarApp } from '../helpers/navigation'
 import { closeSettings } from '../helpers/settings'
 import { knowledgeNotes } from '../scenarios/knowledgeNotes'
+import { knowledgeOfficeDocuments } from '../scenarios/knowledgeOfficeDocuments'
 import { knowledgeSourceConflicts } from '../scenarios/knowledgeSourceConflicts'
 import { knowledgeSourceOperations } from '../scenarios/knowledgeSourceOperations'
 import { renameMoveDeleteKnowledge } from '../scenarios/renameMoveDeleteKnowledge'
@@ -387,8 +388,9 @@ test(...caseDefinition('MP-60'), async ({ app, mainWindow: page }, testInfo) => 
     const dialog = page.getByRole('dialog', { name: 'New Knowledge Base' })
     await dialog.getByRole('textbox', { name: 'Name', exact: true }).fill(baseName)
     await dialog.getByRole('button', { name: 'Embedding Model', exact: true }).click()
-    const selector = page.getByTestId('model-selector-content')
-    await selector.getByTestId('model-selector-search').fill(upstream.model)
+    const selector = page.locator('[data-testid="model-selector-content"]:visible').last()
+    // Since #27155 the search field lives in the selector shell header, outside the testid content area.
+    await page.getByTestId('model-selector-search').last().fill(upstream.model)
     await selector.getByTestId(`model-selector-item-${createUniqueModelId(providerId, upstream.model)}`).click()
     await dialog.getByRole('button', { name: 'Create', exact: true }).click()
     await expect(dialog).toBeHidden({ timeout: 120_000 })
@@ -635,6 +637,7 @@ test(...caseDefinition('MP-61'), async ({ app, mainWindow: page }, testInfo) => 
     await row.click()
 
     const importedFiles: KnowledgeItem[] = []
+    const back = page.locator('[data-ui~="knowledge.content"]').getByRole('button', { name: 'Back', exact: true })
     const checkChildren = async (parent: KnowledgeItem): Promise<void> => {
       await expect.poll(async () => (await list(parent.id)).length, { timeout: 60_000 }).toBeGreaterThan(0)
       for (const child of await list(parent.id)) {
@@ -645,7 +648,7 @@ test(...caseDefinition('MP-61'), async ({ app, mainWindow: page }, testInfo) => 
         if (child.type === 'directory') {
           await childRow.click()
           await checkChildren(child)
-          await page.getByRole('button', { name: 'Back', exact: true }).click()
+          await back.click()
         } else {
           expect(child.type).toBe('file')
           importedFiles.push(child)
@@ -655,7 +658,7 @@ test(...caseDefinition('MP-61'), async ({ app, mainWindow: page }, testInfo) => 
     await checkChildren(directory)
     expect(importedFiles.map((item) => item.data.source).sort()).toEqual([...supported].sort())
     await screenshot('MP-61 supported children and paths')
-    await page.getByRole('button', { name: 'Back', exact: true }).click()
+    await back.click()
 
     const emptyDirectory = testInfo.outputPath('mp61-empty-directory')
     await mkdir(emptyDirectory)
@@ -754,7 +757,7 @@ test(...caseDefinition('MP-62'), async ({ app, mainWindow: page }, testInfo) => 
       await page.getByRole('menuitem', { name: 'Preview Source', exact: true }).click()
       await expect(page.getByText(articleText, { exact: false })).toBeVisible({ timeout: 30_000 })
       await attachScreenshot('MP-62 article original body preview')
-      await page.getByRole('button', { name: 'Back', exact: true }).click()
+      await page.locator('[data-ui~="knowledge.content"]').getByRole('button', { name: 'Back', exact: true }).click()
     })
 
     await test.step('An unreachable URL terminates with Error and an actionable failure reason', async () => {
@@ -1029,4 +1032,8 @@ test(...caseDefinition('MP-66'), async ({ app, mainWindow }, testInfo) => {
 
 test(...caseDefinition('MP-67'), async ({ app, mainWindow }, testInfo) => {
   await renameMoveDeleteKnowledge(app, mainWindow, testInfo)
+})
+
+test(...caseDefinition('MP-176'), async ({ app, mainWindow }, testInfo) => {
+  await knowledgeOfficeDocuments(app, mainWindow, testInfo)
 })

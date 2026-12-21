@@ -7,7 +7,6 @@ import { cacheService } from '@data/CacheService'
 import { dataApiService } from '@data/DataApiService'
 import { usePreference } from '@data/hooks/usePreference'
 import { loggerService } from '@logger'
-import { actionsToCommandMenuExtraItems } from '@renderer/components/chat/actions/actionMenuItems'
 import type { TopicMoveAssistantTarget } from '@renderer/components/chat/actions/topicContextMenuActions'
 import {
   deleteConversationOwnerPopup,
@@ -111,6 +110,7 @@ import {
 } from '@renderer/utils/sidebar'
 import { classifyTurn } from '@shared/ai/transport'
 import type { TopicTabPosition } from '@shared/data/preference/preferenceTypes'
+import { GROUP_NAME_MAX_LENGTH } from '@shared/data/types/group'
 import { isTrashTargetNotFoundError, isTrashTopicBusyError } from '@shared/ipc/errors/trash'
 
 import {
@@ -120,11 +120,7 @@ import {
 } from '../../../messages/topicImageActionBus'
 import TopicImageCaptureHost from '../../../messages/TopicImageCaptureHost'
 import type { AddNewTopicPayload } from '../../../types'
-import {
-  type AssistantGroupActionContext,
-  executeAssistantGroupAction,
-  resolveAssistantGroupActions
-} from './assistantGroupActions'
+import { type AssistantGroupActionContext, assistantGroupMenu } from './assistantGroupActions'
 import { AssistantGroupMoreMenu } from './AssistantGroupMoreMenu'
 import { TopicListBody } from './TopicListBody'
 import { EMPTY_TOPIC_LIST_ITEM_RECONCILIATION, reconcileTopicListItems } from './topicListItemSharing'
@@ -649,9 +645,11 @@ export function Topics({
       try {
         await updateTopicGroup(target.id, { name: trimmedName })
         toast.success(t('common.saved'))
+        return true
       } catch (err) {
         logger.error('Failed to rename topic custom group', { err, groupId: target.id })
-        toast.error(formatErrorMessageWithPrefix(err, t('chat.list.custom_groups.error.rename_failed')))
+        toast.error(t('chat.list.custom_groups.error.rename_failed'))
+        return false
       }
     },
     [renamingTopicGroup, t, updateTopicGroup]
@@ -672,7 +670,7 @@ export function Topics({
             if (currentActiveTopic?.groupId === group.id) {
               setActiveTopic({ ...currentActiveTopic, groupId: undefined })
             }
-            toast.success(t('common.deleted'))
+            toast.success(t('common.delete_success'))
           } catch (err) {
             logger.error('Failed to delete topic custom group', { err, groupId: group.id })
             toast.error(formatErrorMessageWithPrefix(err, t('chat.list.custom_groups.error.delete_failed')))
@@ -1464,11 +1462,7 @@ export function Topics({
         sidebarPinned: sidebarAssistantFavoriteIdSet.has(assistantId),
         t
       }
-      const actions = resolveAssistantGroupActions(actionContext)
-
-      return actionsToCommandMenuExtraItems(actions, (action) => {
-        void executeAssistantGroupAction(action, actionContext)
-      })
+      return assistantGroupMenu(actionContext)
     },
     [
       assistantById,
@@ -1992,7 +1986,7 @@ export function Topics({
         groupLoadStep={Number.POSITIVE_INFINITY}
         getGroupHeaderAction={getGroupHeaderAction}
         hasGroupHeaderContextMenu={hasGroupHeaderContextMenu}
-        getGroupHeaderContextMenu={getGroupHeaderContextMenu}
+        getGroupHeaderMenu={getGroupHeaderContextMenu}
         getGroupHeaderIcon={getGroupHeaderIcon}
         getGroupHeaderTooltip={getGroupHeaderTooltip}
         isGroupHeaderIconVisible={isGroupHeaderIconVisible}
@@ -2159,6 +2153,11 @@ export function Topics({
         title={t('chat.list.custom_groups.rename_title')}
         initialName={renamingTopicGroup?.name ?? ''}
         onSubmit={handleRenameTopicGroup}
+        validateName={(trimmedName) =>
+          trimmedName.length > GROUP_NAME_MAX_LENGTH
+            ? t('common.group.name_max_length', { max: GROUP_NAME_MAX_LENGTH })
+            : null
+        }
         onOpenChange={(open) => {
           if (!open) setRenamingTopicGroup(null)
         }}

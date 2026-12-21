@@ -3,12 +3,11 @@ import { serveStdio } from '@modelcontextprotocol/server/stdio'
 import { setupTestDatabase } from '@test-helpers/db'
 import { connectMcpTestClient } from '@test-helpers/mcp/client'
 import { createMcpSkillsFixture } from '@test-helpers/mcpSkills'
+import { callKeyOf, createPiTestGate } from '@test-helpers/piTestSupport'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import * as z from 'zod'
 
 import { application } from '@application'
-import { callKeyOf, install, type GateHandlers } from '@cherrystudio/agent-behavior'
-import { createFakeHarness, createScriptedHost } from '@cherrystudio/agent-behavior/testing'
 import { agentTable } from '@data/db/schemas/agent'
 import { agentMcpServerTable } from '@data/db/schemas/assistantRelations'
 import { agentService } from '@data/services/AgentService'
@@ -17,11 +16,10 @@ import { ClientMcpConnection } from '@main/ai/mcp/connections/ClientMcpConnectio
 import type { McpConnection } from '@main/ai/mcp/connections/McpConnection'
 import { McpCatalogService } from '@main/ai/mcp/McpCatalogService'
 import { McpRuntimeService } from '@main/ai/mcp/McpRuntimeService'
-import { CLAUDE_TOOL_GUARD_RULES } from '@main/ai/runtime/claudeCode/guardRules'
+import { evaluateClaudeToolGuards } from '@main/ai/runtime/claudeCode/guardRules'
 import { createPiInteractionPorts } from '@main/ai/runtime/piDurable/piBehaviorHost'
 import { listBuiltinToolPolicies, toMcpRuntimeName } from '@main/ai/toolApproval/builtinToolPolicy'
 import { toolApprovalRegistry } from '@main/ai/toolApproval/ToolApprovalRegistry'
-import { evaluateToolGuards } from '@main/ai/toolApproval/toolGuards'
 import { BaseService } from '@main/core/lifecycle'
 import type { AgentPermissionMode } from '@shared/data/api/schemas/agents'
 import type { McpSkillPermission } from '@shared/data/types/mcpServer'
@@ -113,18 +111,7 @@ describe('remote skills MCP tools', () => {
   }
 
   async function piRead(mode: AgentPermissionMode, toolName: string) {
-    let gate!: GateHandlers
     let prompts = 0
-    const host = createScriptedHost({
-      settings: {
-        permissionMode: mode,
-        attendance: 'stream',
-        goalDefaults: { maxGoalRounds: 1, maxGoalRoundsCeiling: 50, blockedAfter: 3 },
-        autonomy: 'auto',
-        maxBackground: 4,
-        offloadThreshold: 20000
-      }
-    })
     const interactions = createPiInteractionPorts({
       input: { sessionId, agentId, modelId: 'test::model' },
       root: () => thread,
@@ -148,21 +135,7 @@ describe('remote skills MCP tools', () => {
         toolApprovalRegistry.dispatch(event.request.approvalId, { approved: true })
       }
     })
-    const harness = createFakeHarness({
-      install: (ports) =>
-        install(
-          {
-            ...ports,
-            lifecycle: { register: () => {} },
-            toolGate: {
-              register: (handlers) => {
-                gate = handlers
-              }
-            }
-          },
-          { ...host, ...interactions }
-        )
-    })
+    const { fake: harness, gate } = createPiTestGate(interactions)
     const thread = await harness.createThread()
     const result = await harness.withCall(thread, (ports) =>
       gate.before(
@@ -174,8 +147,8 @@ describe('remote skills MCP tools', () => {
           nested: false,
           signal: new AbortController().signal
         },
-        { goalRound: false, callWindow: [], plan: undefined },
-        ports
+        { goalRound: false, callWindow: [] },
+        { memory: ports.memory, readPlan: async () => false }
       )
     )
     return { result, prompts }
@@ -188,18 +161,21 @@ describe('remote skills MCP tools', () => {
       expect(mcpServerService.getById(serverId).skillPermissions).toEqual({ [fixture.uri]: permission })
       for (const mode of ['default', 'auto', 'bypassPermissions'] as const) {
         for (const name of ['mcp__skills__load_mcp_skill', 'mcp__skills__read_mcp_skill_file']) {
-          const decision = await evaluateToolGuards(CLAUDE_TOOL_GUARD_RULES, {
-            toolName: name,
-            input: { server_id: serverId, skill_uri: fixture.uri },
-            permissionMode: mode,
-            builtinRole: undefined,
-            mountedServers: new Set(['skills']),
-            pluginDirectories: new Map(),
-            cwd: '/tmp',
-            agentDataPath: '/tmp/agent',
-            isDisabled: () => false,
-            interaction: { currentTurn: 'interactive', userResponse: 'stream' }
-          })
+          const decision = await evaluateClaudeToolGuards(
+            {
+              toolName: name,
+              input: { server_id: serverId, skill_uri: fixture.uri },
+              permissionMode: mode,
+              builtinRole: undefined,
+              mountedServers: new Set(['skills']),
+              pluginDirectories: new Map(),
+              cwd: '/tmp',
+              agentDataPath: '/tmp/agent',
+              isDisabled: () => false,
+              interaction: { currentTurn: 'interactive', userResponse: 'stream' }
+            },
+            () => undefined
+          )
           expect(decision?.effect).toBe(
             permission === 'disabled'
               ? 'deny'
