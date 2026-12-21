@@ -138,7 +138,9 @@ export function pickInitialDiffSelection(input: {
     return { mode: 'working' }
   }
   const target = input.targetBranch?.trim()
-  if (target && input.currentBranch !== target) {
+  const sameAsCurrent =
+    input.currentBranch && (target === input.currentBranch || target === `refs/heads/${input.currentBranch}`)
+  if (target && !sameAsCurrent) {
     return { mode: 'branch', targetBranch: target }
   }
   return { mode: 'working' }

@@ -350,8 +350,35 @@ describe('createGitVcsProvider', () => {
     sh(standalone, 'add', '.')
     sh(standalone, 'commit', '-m', 'init')
     sh(standalone, 'tag', 'release')
-    expect(await provider.resolveTargetBranch(standalone)).toMatchObject({ ref: 'release' })
+    expect(await provider.resolveTargetBranch(standalone)).toMatchObject({ ref: 'refs/heads/release' })
   })
+
+  it.each(['main', 'master', 'release'])(
+    'compares against the branch when %s also names an older tag',
+    async (branch) => {
+      if (branch !== 'main') sh(repo, 'branch', '-m', branch)
+      else sh(repo, 'symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/main')
+      sh(repo, 'tag', branch)
+      await writeFile(path.join(repo, 'branch-only.txt'), 'branch content\n')
+      sh(repo, 'add', '.')
+      sh(repo, 'commit', '-m', 'branch ahead of tag')
+
+      const target = await provider.resolveTargetBranch(repo)
+      expect(target).not.toBeNull()
+      expect(await provider.getDiffSummary(repo, { kind: 'target', targetBranch: target!.ref })).toEqual([])
+      expect(await provider.getDiffSummary(repo, { kind: 'target', targetBranch: `refs/tags/${branch}` })).toEqual([
+        expect.objectContaining({ path: 'branch-only.txt', kind: 'added' })
+      ])
+      sh(repo, 'tag', '-d', branch)
+      const ordinaryTarget = await provider.resolveTargetBranch(repo)
+      expect(ordinaryTarget?.ref).toBe(branch)
+      expect(await provider.getDiffSummary(repo, { kind: 'target', targetBranch: ordinaryTarget!.ref })).toEqual([])
+      if (branch === 'release') {
+        sh(repo, 'checkout', '--detach')
+        expect(await provider.resolveTargetBranch(repo)).toBeNull()
+      }
+    }
+  )
 
   it('pushes a new branch with upstream, then fetches and pulls a peer commit', async () => {
     await provider.checkoutBranch(repo, { branch: 'feat/push', create: true })

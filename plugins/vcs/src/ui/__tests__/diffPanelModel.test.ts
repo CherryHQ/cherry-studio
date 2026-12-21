@@ -171,6 +171,21 @@ describe('diffPanelModel', () => {
     ).toEqual({ mode: 'working' })
   })
 
+  it('recognizes a qualified current branch while keeping remote and other local targets distinct', () => {
+    expect(
+      pickInitialDiffSelection({
+        currentBranch: 'release',
+        targetBranch: 'refs/heads/release',
+        hasSelectedWorkingFile: false
+      })
+    ).toEqual({ mode: 'working' })
+    for (const targetBranch of ['refs/heads/main', 'refs/remotes/origin/release']) {
+      expect(
+        pickInitialDiffSelection({ currentBranch: 'release', targetBranch, hasSelectedWorkingFile: false })
+      ).toEqual({ mode: 'branch', targetBranch })
+    }
+  })
+
   it('formats short commit ages cleanly across ranges', () => {
     const now = Date.UTC(2026, 11, 10, 12, 0, 0)
     expect(formatCommitShortAge(0, now)).toBe('')
