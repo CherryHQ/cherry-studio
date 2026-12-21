@@ -437,6 +437,41 @@ describe('maskSecretTokens', () => {
     expect(maskSecretTokens('GET https://api.example.com/v1/@alice returned 200')).toBe(
       'GET https://api.example.com/v1/@alice returned 200'
     )
+    expect(maskSecretTokens(`GET https://alice:p%2C:s3cr3t@api.example.com/v1 returned 401`)).toBe(
+      `GET https://${REDACTED}@api.example.com/v1 returned 401`
+    )
+  })
+
+  it('does not span URL redaction across serialized JSON or delimited fields', () => {
+    const cred = ['alice', 's3cr3tp4ss'].join(':')
+    const clean = JSON.stringify({
+      origin: 'https://api.example.test',
+      account: 'user@example.test',
+      status: 401
+    })
+    expect(maskSecretTokens(clean)).toBe(clean)
+
+    const withCreds = JSON.stringify({
+      origin: `https://${cred}@api.example.test`,
+      account: 'user@example.test',
+      status: 401
+    })
+    expect(maskSecretTokens(withCreds)).toBe(
+      JSON.stringify({
+        origin: `https://${REDACTED}@api.example.test`,
+        account: 'user@example.test',
+        status: 401
+      })
+    )
+
+    const singleQuoted = "{'origin':'https://api.example.test','account':'user@example.test','status':401}"
+    expect(maskSecretTokens(singleQuoted)).toBe(singleQuoted)
+
+    const commaSeparated = 'origin=https://api.example.test:443,account=user@example.test,status=401'
+    expect(maskSecretTokens(commaSeparated)).toBe(commaSeparated)
+
+    const semicolonSeparated = 'origin=https://api.example.test:443;account=user@example.test'
+    expect(maskSecretTokens(semicolonSeparated)).toBe(semicolonSeparated)
   })
 
   it('masks a short recognized token entirely', () => {
