@@ -2,6 +2,13 @@ name: Official plugin schemas
 
 on:
   workflow_dispatch:
+    inputs:
+      operation:
+        type: choice
+        options: [verify, bootstrap, publish]
+        default: verify
+        required: true
+        description: Check locally, initialize an empty distribution repository, or publish an immutable schema tag
   pull_request:
     paths:
       - .github/workflows/plugin-schemas.yml
@@ -68,5 +75,32 @@ jobs:
       - uses: actions/upload-artifact@v7
         with:
           name: official-plugin-schemas
+          overwrite: true
           path: ${{ runner.temp }}/schemas
           if-no-files-found: error
+
+  publish:
+    needs: generate
+    if: >-
+      github.event_name == 'workflow_dispatch' && github.repository == 'CherryHQ/cherry-studio' &&
+      github.ref == 'refs/heads/main' && github.ref_protected &&
+      (inputs.operation == 'bootstrap' || inputs.operation == 'publish')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: official-plugin-catalog
+    concurrency:
+      group: official-plugin-publication
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          name: official-plugin-schemas
+          path: ${{ runner.temp }}/schemas
+      - name: Publish the verified snapshot and read back its public URLs
+        env:
+          BOOTSTRAP: ${{ inputs.operation == 'bootstrap' }}
+          GH_TOKEN: ${{ secrets.PLUGIN_DISTRIBUTION_TOKEN }}
+        run: bash scripts/official-plugins/publish.sh schemas
