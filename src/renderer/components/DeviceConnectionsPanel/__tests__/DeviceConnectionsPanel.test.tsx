@@ -227,6 +227,22 @@ describe('DeviceConnectionsPanel', () => {
     expect(MockUsePreferenceUtils.getPreferenceValue('feature.remote_access.relay_enabled')).toBe(false)
   })
 
+  it('exposes the full selected connection method on the closed selector', async () => {
+    const user = userEvent.setup()
+    MockUsePreferenceUtils.setPreferenceValue('feature.remote_access.relay_mode', 'official')
+    render(<DeviceConnectionsPanel />)
+    const method = screen.getByRole('combobox', { name: enUS['deviceConnections.relay.method'] })
+
+    await user.hover(method)
+    expect(method).toHaveAccessibleDescription(enUS['deviceConnections.relay.title'])
+
+    const custom = enUS['deviceConnections.relay.customize']
+    await user.click(method)
+    await user.click(screen.getByRole('option', { name: custom }))
+    await user.hover(method)
+    await waitFor(() => expect(method).toHaveAccessibleDescription(custom))
+  })
+
   it('keeps customization out of the install step and discards an unconfirmed address', async () => {
     MockUseCacheUtils.setPersistCacheValue('settings.device_connections.step', 'download')
     MockUsePreferenceUtils.setPreferenceValue('feature.remote_access.relay_mode', 'auto')
