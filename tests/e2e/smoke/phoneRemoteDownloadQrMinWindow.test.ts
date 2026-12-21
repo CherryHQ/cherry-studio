@@ -96,7 +96,10 @@ test('Phone Remote fits the entire iOS download code in a short detached window'
     const { view } = await checkQr(panel, 'short-' + width)
     expect(view.height).toBe(112)
   }
-  await resize(1000, 720, 1)
+  // Leave room for window chrome so macOS runners with a 720 DIP work area do not clamp the content height.
+  const workAreaHeight = await electronApp.evaluate(({ screen }) => screen.getPrimaryDisplay().workAreaSize.height)
+  const normalHeight = Math.max(480, Math.min(720, workAreaHeight - 80))
+  await resize(1000, normalHeight, 1)
   const normal = await checkQr(panel, 'normal')
   expect(normal.card).toMatchObject({ width: 200, height: 200 })
   expect(normal.svg.width).toBe(152)
