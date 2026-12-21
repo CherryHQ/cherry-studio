@@ -58,7 +58,7 @@ jobs:
           build="$RUNNER_TEMP/fixture"
           mkdir -p "$build/com.cherryai.studio/ui"
           cp "$RUNNER_TEMP/schemas/examples/minimal.json" "$build/plugin.json"
-          echo 'throw new Error("package checks must never execute this module")' > "$build/com.cherryai.studio/ui/index.mjs"
+          echo 'throw new Error("package checks must never execute this module"); export default {}' > "$build/com.cherryai.studio/ui/index.mjs"
           (umask 022; TZ=UTC pnpm plugin:pack "$build" "$RUNNER_TEMP/first")
           (umask 077; TZ=America/Los_Angeles pnpm plugin:pack "$build" "$RUNNER_TEMP/second")
           archive=package.tgz
