@@ -215,10 +215,13 @@ export async function agentTaskPlanProjection(app: RegressionApp, page: Page, te
       if (phase.phase === 'A') {
         await expect(plan).toBeHidden()
       } else {
-        await expect(plan).toContainText('0 / 1')
-        await expect(details.getByText('Inspect project setup', { exact: true })).toBeVisible()
+        const planToggle = plan.getByRole('button').filter({ has: page.getByText('Plan', { exact: true }) })
+        if ((await planToggle.getAttribute('aria-expanded')) === 'false') await planToggle.click()
+        await expect(planToggle).toHaveAttribute('aria-expanded', 'true')
+        await expect(plan.getByText('0 / 1 complete', { exact: true })).toBeVisible()
+        await expect(plan.getByText('Inspect project setup', { exact: true })).toBeVisible()
         await expect(details.getByText('Write handoff notes', { exact: true })).toBeHidden()
-        await expect(details.getByRole('img', { name: 'Running', exact: true })).toBeHidden()
+        await expect(details.getByRole('img', { name: 'Running', exact: true })).toHaveCount(0)
       }
       observations.push({
         phase: phase.phase,

@@ -99,17 +99,14 @@ export async function agentFilePreview(app: RegressionApp, page: Page, testInfo:
   await expect(edited).toBeVisible({ timeout: 90_000 })
   await expect.poll(() => readFile(target, 'utf8'), { timeout: 30_000 }).toBe(expected)
   const processTrigger = edited.getByTestId('completed-process-trigger')
-  await expect(processTrigger).toHaveAccessibleName(/^(?:Multi[_ ]?)?Edit\b/i)
   if ((await processTrigger.getAttribute('aria-expanded')) !== 'true') await processTrigger.press('Enter')
   await expect(processTrigger).toHaveAttribute('aria-expanded', 'true')
-  const groupTrigger = edited.getByTestId('child-tool-group').locator('button[data-slot="accordion-trigger"]').first()
-  if ((await groupTrigger.isVisible()) && (await groupTrigger.getAttribute('aria-expanded')) === 'false') {
-    await groupTrigger.click()
-  }
-  const editToggle = edited
-    .getByTestId('tool-history-content')
-    .getByRole('button', { name: 'Open in diff panel', exact: true })
+  const history = edited.getByTestId('tool-history-content')
+  const openDiff = page.getByRole('button', { name: 'Open in diff panel', exact: true })
+  const editToggle = history.locator(openDiff)
   await expect(editToggle).toHaveCount(1)
+  const editRow = history.locator('[data-block-id]').filter({ has: openDiff })
+  await expect(editRow.getByText('Modify', { exact: true })).toBeVisible()
   await expect(editToggle).toBeVisible()
   await editToggle.press('Enter')
   await expect(pane.getByTestId('diff-scope-picker')).toHaveText('Tool edit')

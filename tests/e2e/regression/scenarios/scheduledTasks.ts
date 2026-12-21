@@ -200,8 +200,10 @@ export async function scheduledTasks(app: RegressionApp, page: Page, testInfo: T
     await expect(card).toHaveAttribute('aria-pressed', 'true')
     await screenshot('MP-58 resumed with refreshed next run')
     await runHistory.click()
-    const conversation = page.locator('[data-ui~="agent.view"]:visible')
-    await expect(conversation.getByText(answer, { exact: true })).toBeVisible()
+    const back = page.getByRole('button', { name: 'Back', exact: true })
+    const conversation = page.locator('[data-ui~="part:conversation-main"]:visible').filter({ has: back })
+    await expect(conversation.locator(back)).toBeVisible()
+    await expect(conversation.locator('[data-ui~="chat.message"]').getByText(answer, { exact: true })).toBeVisible()
     await screenshot('MP-58 completed execution conversation')
   } finally {
     try {
