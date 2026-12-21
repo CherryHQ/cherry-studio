@@ -20,7 +20,8 @@ import type { RegressionApp } from '../RegressionApp'
 
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 /** en-US labels of `ROUTE_LABELS` in NavigateTool.tsx; the app language is pinned below. */
-const SCHEDULED_TASKS_LABEL = '⏰ Scheduled Tasks ✓'
+const SCHEDULED_TASKS_ICON = '⏰'
+const SCHEDULED_TASKS_LABEL = `${SCHEDULED_TASKS_ICON} Scheduled Tasks ✓`
 const OPEN_LABEL = '📍 Open ✓'
 const PROMPTS_LABEL = '⚡ Prompts'
 const LINKS_MARKER = 'MP180_LINKS_READY'
@@ -53,8 +54,9 @@ const readActiveRoute = (page: Page): Promise<ActiveRoute | null> =>
  *
  * The loopback mock model answers with three markdown links to known app routes (authored text, empty text,
  * path-as-text). A seeded assistant turn replays two `navigate` tool cards in the shape the assistant MCP
- * server emits (known route with a query, unknown route). Every control must expose a readable label and never
- * the raw path or the task UUID, and clicking it must land on the target page with the query preserved.
+ * server emits (known route with a query, unknown route). Every control must expose a readable label (prefixed
+ * with the route icon) and never the raw path or the task UUID, and clicking it must land on the target page with
+ * the query preserved.
  */
 export async function internalRouteLinks(app: RegressionApp, page: Page, testInfo: TestInfo): Promise<void> {
   const attachScreenshot = async (name: string) => {
@@ -85,7 +87,9 @@ export async function internalRouteLinks(app: RegressionApp, page: Page, testInf
   const topicName = app.resourceName('Route links')
   const agentName = app.resourceName('News agent')
   const taskName = app.resourceName('Hourly Tech News')
-  const taskDetailsLabel = `⏰ Open the "${taskName}" task details`
+  // The model authors plain text; NavigateToolInline prefixes the route icon of the longest matching route.
+  const taskDetailsText = `Open the "${taskName}" task details`
+  const taskDetailsButton = `${SCHEDULED_TASKS_ICON} ${taskDetailsText}`
   const preferences = await page.evaluate(async () => ({
     namingEnabled: await window.api.preference.get('topic.naming.enabled'),
     menuMode: await window.api.preference.get('menu.presentation_mode'),
@@ -236,7 +240,7 @@ export async function internalRouteLinks(app: RegressionApp, page: Page, testInf
     const reply = [
       LINKS_MARKER,
       '',
-      `[${taskDetailsLabel}](/settings/scheduled-tasks/${createdTaskId}?source=chat)`,
+      `[${taskDetailsText}](/settings/scheduled-tasks/${createdTaskId}?source=chat)`,
       '',
       '[](/settings/prompts)',
       '',
@@ -252,7 +256,7 @@ export async function internalRouteLinks(app: RegressionApp, page: Page, testInf
       })()
     ])
     const replyMessage = message(replyId)
-    await expect(replyMessage.getByRole('button', { name: taskDetailsLabel, exact: true })).toBeVisible()
+    await expect(replyMessage.getByRole('button', { name: taskDetailsButton, exact: true })).toBeVisible()
     await expect(replyMessage.getByRole('button', { name: PROMPTS_LABEL, exact: true })).toHaveCount(2)
     await expect(replyMessage).not.toContainText(taskId)
     await expect(replyMessage).not.toContainText('/settings/')
@@ -299,7 +303,7 @@ export async function internalRouteLinks(app: RegressionApp, page: Page, testInf
     await expect(replayMessage.getByText(REPLAY_MARKER, { exact: true })).toBeVisible()
     const messageList = chat.locator('[data-message-virtual-list-scroller]:visible').first()
     if (await messageList.count()) await revealVirtualized(page, messageList, replyMessage)
-    await expect(replyMessage.getByRole('button', { name: taskDetailsLabel, exact: true })).toBeVisible()
+    await expect(replyMessage.getByRole('button', { name: taskDetailsButton, exact: true })).toBeVisible()
     await expect(replayMessage.getByRole('button', { name: SCHEDULED_TASKS_LABEL, exact: true })).toBeVisible()
     await expect(replayMessage.getByRole('button', { name: OPEN_LABEL, exact: true })).toBeVisible()
     await expect(replayMessage).not.toContainText(taskId)
@@ -322,7 +326,7 @@ export async function internalRouteLinks(app: RegressionApp, page: Page, testInf
       await expect(tabOf(chatTabId)).toHaveAttribute('data-active', 'true')
     }
 
-    await replyMessage.getByRole('button', { name: taskDetailsLabel, exact: true }).click()
+    await replyMessage.getByRole('button', { name: taskDetailsButton, exact: true }).click()
     await expectTaskPage()
     await expect(chat).toBeHidden()
     await attachScreenshot('MP-180 authored link opens the task details')
