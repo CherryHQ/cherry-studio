@@ -147,7 +147,9 @@ function TaskRunRow({
   const detailRef = useCallback(
     (node: HTMLSpanElement | null) => {
       if (!node || !detail) return
-      const measure = () => setTruncated(node.scrollHeight > node.clientHeight + 1)
+      // Errors often clip on width alone (one long path or identifier on a single line).
+      const measure = () =>
+        setTruncated(node.scrollHeight > node.clientHeight + 1 || node.scrollWidth > node.clientWidth + 1)
       measure()
       const observer = new ResizeObserver(measure)
       observer.observe(node)
@@ -232,7 +234,7 @@ function TaskRunRow({
           content={detail}
           isDisabled={!showDetail}
           placement="bottom-start"
-          className="max-h-60 max-w-md overflow-y-auto whitespace-pre-wrap break-words">
+          className="max-h-60 max-w-md overflow-y-auto whitespace-pre-wrap wrap-anywhere">
           <RovingFocusGroup.Item asChild focusable>
             {row}
           </RovingFocusGroup.Item>
@@ -303,7 +305,7 @@ export function TaskRunList({
     )
   }
   const days = groupRunsByDay(runs, t)
-  // One tab stop for the whole list: arrow keys move between the runs that open something.
+  // One tab stop for the whole list: arrow keys move between runs that open something or carry a clipped detail.
   return (
     <div className="flex flex-col gap-1">
       <RovingFocusGroup.Root orientation="vertical" className="flex flex-col gap-1 outline-none">
