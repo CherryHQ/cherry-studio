@@ -2,6 +2,7 @@ import type { TFunction } from 'i18next'
 import {
   Archive,
   Check,
+  CheckCircle2,
   Copy,
   Database,
   ExternalLink,
@@ -15,6 +16,7 @@ import {
   PinIcon,
   PinOffIcon,
   Plus,
+  RotateCcw,
   Sparkles,
   Trash,
   Type,
@@ -67,6 +69,7 @@ export interface SessionActionContext {
   exportMenuOptions?: Partial<SessionExportMenuOptions>
   isDeleting?: boolean
   isBusy?: boolean
+  completed?: boolean
   pinned?: boolean
   t: TFunction
   panePosition?: TopicTabPosition
@@ -79,6 +82,7 @@ export interface SessionActionContext {
   canOpenInNewTab?: boolean
   canOpenInNewWindow?: boolean
   canSetPanePosition?: boolean
+  canToggleDone?: boolean
   canTogglePin?: boolean
   canToggleSidebar?: boolean
 }
@@ -130,6 +134,18 @@ const items: ActionDescriptor<SessionActionContext>[] = [
     label: ({ pinned, t }) => (pinned ? t('agent.session.unpin.title') : t('agent.session.pin.title')),
     icon: ({ pinned }) => (pinned ? <PinOffIcon size={14} /> : <PinIcon size={14} />),
     order: 30,
+    surface: 'menu'
+  },
+  {
+    id: 'session.toggle-done',
+    commandId: 'session.toggle-done',
+    availability: ({ canToggleDone, isBusy, isDeleting }) => ({
+      visible: !!canToggleDone,
+      enabled: !!canToggleDone && !isBusy && !isDeleting
+    }),
+    label: ({ completed, t }) => (completed ? t('agent.session.mark_active') : t('agent.session.mark_done')),
+    icon: ({ completed }) => (completed ? <RotateCcw size={14} /> : <CheckCircle2 size={14} />),
+    order: 31,
     surface: 'menu'
   },
   {
