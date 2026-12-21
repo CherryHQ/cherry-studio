@@ -40,7 +40,14 @@ ensures only one writer uses that namespace. The runtime mirrors host extensions
 its own registry so built-in tasks share the scheduler's SDK instance. Native `harness.onReport` remains
 available for native diagnostics; `onError` receives adapter/observer failures.
 
-`create(options)` takes native `ConversationCreateOptions`. `open(ref)` only opens
+`create(options)` accepts native `ConversationCreateOptions`. When using shared
+behavior, the host can also set `agent.disabledBehaviorTools` alongside the
+conversation's native tool selection. The adapter resolves those names
+against the shared extension and applies the exclusions to this conversation
+only. Pi replaces its stored tool filter on change. Supply the complete
+selection again when reconfiguring or recovering the root.
+
+`open(ref)` only opens
 an existing conversation in this backend. Concurrent accesses share one normalized
 source. `release()` stops that access's subscriptions; it does not close the shared
 Harness or cancel work. Releasing a conversation's last access unloads it: the adapter

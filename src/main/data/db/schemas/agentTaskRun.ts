@@ -23,10 +23,11 @@ export type AgentTaskRunFreshReason = (typeof AGENT_TASK_RUN_FRESH_REASONS)[numb
 /** Where an existing-session run's context came from; a new-session run has none. */
 export type AgentTaskRunContext = { source: 'fork' } | { source: 'fresh'; reason: AgentTaskRunFreshReason }
 
-export type ManagedPlanDelivery =
+export type ManagedPlanDelivery = (
   | { kind: 'requested'; text: string; attachments: string[]; callId: string }
   | { kind: 'no-change' | 'unable'; callId: string }
   | { kind: 'automatic' | 'reminder'; text: string; attachments: string[] }
+) & { publication?: { sourceId: string; workspaceId?: string; at: number } }
 
 const sqlEnumValues = (values: readonly string[]) => values.map((value) => `'${value}'`).join(', ')
 

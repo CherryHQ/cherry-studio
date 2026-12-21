@@ -15,7 +15,6 @@ import { agentSessionMessageTable } from '@data/db/schemas/agentSessionMessage'
 import {
   type AssistantWorkRow,
   assistantProjectTable as projects,
-  assistantPublicationTable as publications,
   personalAssistantTable
 } from '@data/db/schemas/personalAssistant'
 import type { DbOrTx } from '@data/db/types'
@@ -795,18 +794,12 @@ class PersonalAssistantService {
   isProjectUserInputTx(tx: DbOrTx, binding: CoordinatorBinding, sourceId: string): boolean {
     if (binding.workspaceId === undefined || !this.isCoordinatorUserInput(binding.mainSessionId, sourceId, tx))
       return false
-    const marker = tx
-      .select({ project: publications.project })
-      .from(publications)
-      .where(
-        and(
-          eq(publications.sessionId, binding.mainSessionId),
-          eq(publications.sourceId, sourceId),
-          eq(publications.kind, 'input')
-        )
-      )
+    const row = tx
+      .select({ data: inputMessages.data })
+      .from(inputMessages)
+      .where(and(eq(inputMessages.sessionId, binding.mainSessionId), eq(inputMessages.id, sourceId)))
       .get()
-    return marker?.project?.workspaceId === binding.workspaceId
+    return row?.data.paInput?.project?.workspaceId === binding.workspaceId
   }
 
   getPiTurnSource(identifiers: {

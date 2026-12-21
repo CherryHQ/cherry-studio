@@ -1,10 +1,8 @@
 import { sql } from 'drizzle-orm'
 import { check, index, integer, sqliteTable, text, uniqueIndex } from 'drizzle-orm/sqlite-core'
 
-import { uuidPrimaryKeyOrdered } from './_columnHelpers'
 import { agentTable } from './agent'
 import { agentSessionTable } from './agentSession'
-import { agentSessionMessageTable } from './agentSessionMessage'
 import { agentWorkspaceTable } from './agentWorkspace'
 
 export const personalAssistantTable = sqliteTable(
@@ -127,37 +125,10 @@ export interface AssistantWorkspaceFile {
   relativePath: string
 }
 
-/** Local conversation entries and the single corrective attempt, separate from native model history. */
-export const assistantPublicationTable = sqliteTable(
-  'assistant_publication',
-  {
-    id: uuidPrimaryKeyOrdered(),
-    sessionId: text()
-      .notNull()
-      .references(() => agentSessionTable.id, { onDelete: 'cascade' }),
-    sourceId: text()
-      .notNull()
-      .references(() => agentSessionMessageTable.id, { onDelete: 'cascade' }),
-    kind: text({ enum: ['input', 'answer', 'progress', 'notice', 'correction'] }).notNull(),
-    intent: text().notNull(),
-    project: text({ mode: 'json' }).$type<{
-      workspaceId: string
-      revision: number
-      workspaceFiles?: readonly AssistantWorkspaceFile[]
-    }>(),
-    workRef: text(),
-    revision: integer(),
-    text: text().notNull().default(''),
-    files: text({ mode: 'json' })
-      .$type<string[]>()
-      .notNull()
-      .default(sql`'[]'`),
-    createdAt: integer().notNull().$defaultFn(Date.now)
-  },
-  (t) => [
-    uniqueIndex('assistant_publication_origin_intent_uq').on(t.sessionId, t.sourceId, t.intent),
-    index('assistant_publication_order_idx').on(t.sessionId, t.id),
-    index('assistant_publication_source_idx').on(t.sourceId)
-  ]
-)
-export type AssistantPublicationRow = typeof assistantPublicationTable.$inferSelect
+/** Captured by Main at admission, independent of the queue's lifetime. */
+export interface AssistantInput {
+  id: string
+  project?: { workspaceId: string; revision: number; workspaceFiles?: readonly AssistantWorkspaceFile[] }
+  workRef?: string
+  revision?: number
+}

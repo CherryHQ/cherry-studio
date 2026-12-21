@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 
 import { setupTestDatabase } from '@test-helpers/db'
+import { publishToUser } from '@test-helpers/db/coordinatorPublication'
 import { seedCoordinatorTurn } from '@test-helpers/db/coordinatorTurn'
 import { MockApplicationUtils } from '@test-mocks/main/application'
 import { eq } from 'drizzle-orm'
@@ -23,7 +24,6 @@ import { assistantPublicationService as publications } from '@data/services/Assi
 import { personalAssistantService as pa } from '@data/services/PersonalAssistantService'
 import { coordinateProject } from '@main/ai/agentSession/coordinatorAssignments'
 import { cancelWork, dispatchWork, listWorkTargets, type WorkReceipt } from '@main/ai/agentSession/coordinatorDispatch'
-import { publishToUser } from '@main/ai/agentSession/coordinatorPublication'
 import { assertSessionAccess, ordinarySessionAccess } from '@main/ai/agentSession/paAccess'
 import { runtimeDriverRegistry } from '@main/ai/runtime/registry'
 import { ErrorCode } from '@shared/data/api/errors'
@@ -275,7 +275,7 @@ describe('Projects read models and work continuation', () => {
       )
       const result = { message: 'Report delivered.' }
       const first = await publishToUser(completion, result)
-      await expect(publishToUser(completion, result)).resolves.toEqual(first)
+      expect((await conversation(a)).entries.at(-1)?.id).toEqual(first.messageId)
       dbh.db
         .update(agentSessionMessageTable)
         .set({ status: 'success' })

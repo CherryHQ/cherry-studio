@@ -13,6 +13,7 @@ import { normalizeCherryMcpServerId } from '@shared/ai/tools/cherryToolIdentity'
 import { parseFunctionCallToolName } from '@shared/ai/tools/mcpToolName'
 import type { McpServer } from '@shared/data/types/mcpServer'
 import type { CherryMessagePart, CherryUIMessage } from '@shared/data/types/message'
+import { isPlainRecord } from '@shared/utils/type'
 
 /** pi transport tag consumed by the renderer's tool-part routing (D8). */
 export const PI_TRANSPORT = AGENT_RUNTIME_CAPABILITIES['pi-durable'].transport
@@ -194,7 +195,10 @@ function projectPiToolOutput(toolName: string, result: unknown): unknown {
     const mcpResult = toolResult.structuredContent as { structuredContent?: unknown } | undefined
     // The automation card renders the REPL's content blocks; its structuredContent is metadata only.
     if (toolName.startsWith('mcp__automation__')) return mcpResult ?? toolResult
-    return mcpResult?.structuredContent ?? unwrapMcpContent(toolResult)
+    // Durable can carry a Cherry MCP result in details separately from its bounded model-facing text.
+    const details =
+      toolName.startsWith('mcp__cherry_tools__') && isPlainRecord(toolResult.details) ? toolResult.details : undefined
+    return mcpResult?.structuredContent ?? details?.structuredContent ?? unwrapMcpContent(toolResult)
   }
   return toolName === PI_TOOL_CALL_TOOL_NAME ? unwrapMcpContent(toolResult) : toolResult
 }

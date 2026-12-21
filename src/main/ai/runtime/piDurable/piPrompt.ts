@@ -19,6 +19,7 @@ export function buildPiAgentPrompt({
   BuildAgentPromptOptions,
   | 'workspacePath'
   | 'workspaceSystemPromptEnabled'
+  | 'coordinatorRoot'
   | 'agentDataPath'
   | 'effectiveLanguage'
   | 'modelName'

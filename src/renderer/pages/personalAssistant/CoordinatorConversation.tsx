@@ -1,11 +1,16 @@
 import { useLocation, useRouter } from '@tanstack/react-router'
+import { isEqual } from 'es-toolkit'
 import { BotMessageSquare, FileSymlink, FolderCog, ListChecks, X } from 'lucide-react'
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Button, Popover, PopoverContent, PopoverTrigger, Tooltip } from '@cherrystudio/ui'
+import { GenUiRenderer } from '@cherrystudio/ui/gen-ui'
+import { isKnownNavigationPath, NavigateToolInline } from '@renderer/components/chat/messages/tools/NavigateTool'
 import { DefaultModelSelector } from '@renderer/components/DefaultModelSelector'
 import { StaticMarkdown } from '@renderer/components/markdown'
+import { StreamWait } from '@renderer/components/StreamText'
+import { dataApiService } from '@renderer/data/DataApiService'
 import { useDataChange, useQuery } from '@renderer/data/hooks/useDataApi'
 import { usePreference } from '@renderer/data/hooks/usePreference'
 import { useAgent } from '@renderer/hooks/agent/useAgent'
@@ -13,6 +18,7 @@ import { useAgentModelFilter } from '@renderer/hooks/agent/useAgentModelFilter'
 import { useModelById } from '@renderer/hooks/useModel'
 import { useProviders } from '@renderer/hooks/useProvider'
 import { ipcApi } from '@renderer/ipc'
+import { openRoute } from '@renderer/services/mainWindowNavigation'
 import { toast } from '@renderer/services/toast'
 import { cn } from '@renderer/utils/style'
 import type {
@@ -30,13 +36,101 @@ import { ProjectScopePicker, ProjectSettings } from './ProjectSettings'
 import { useProjectScopes, workspaceLabel } from './useProjectScopes'
 import { AttachmentButtons, WorkCard, WorkDetails, workStatusKeys } from './WorkCard'
 
+function AssistantWait({ activity }: { activity?: string }) {
+  const { t } = useTranslation()
+  const label = activity?.trim() && !/[\r\n\u2028\u2029]/.test(activity) ? activity : ''
+  const limit = useRef<HTMLSpanElement>(null)
+  const phrase = useRef<HTMLSpanElement>(null)
+  useLayoutEffect(() => {
+    const box = limit.current
+    const text = phrase.current
+    if (!box || !text) return
+    const measure = () => {
+      text.style.visibility =
+        text.getBoundingClientRect().width > box.getBoundingClientRect().width ? 'hidden' : 'visible'
+    }
+    measure()
+    const observer = new ResizeObserver(measure)
+    observer.observe(box)
+    observer.observe(text)
+    return () => observer.disconnect()
+  }, [label])
+  return (
+    <div
+      className="flex w-full items-center text-sm text-muted-foreground"
+      role="status"
+      aria-label={t('personal_assistant.working')}>
+      <div aria-hidden className="peer shrink-0">
+        <StreamWait label="" />
+      </div>
+      {label ? (
+        <span ref={limit} className="min-w-0 max-w-[14em] flex-1 overflow-hidden peer-empty:hidden">
+          <span ref={phrase} dir="auto" className="inline-block whitespace-pre">
+            {label}
+          </span>
+        </span>
+      ) : null}
+    </div>
+  )
+}
+
+type MessageScope = {
+  artifactScope?: string
+  onRefresh?: () => void
+}
+
+function PublicGenUi({ entry, artifactScope, onRefresh }: { entry: AssistantEntry } & MessageScope) {
+  const { t } = useTranslation()
+  const [sending, setSending] = useState(false)
+  const container = useRef<HTMLDivElement>(null)
+  const inScope = artifactScope === undefined || entry.workspaceId === undefined || artifactScope === entry.workspaceId
+  const interactive = inScope && !sending && !!onRefresh
+  const send = async (text: string) => {
+    if (!interactive) return
+    setSending(true)
+    try {
+      const current =
+        artifactScope === undefined
+          ? await dataApiService.get('/pa/conversation')
+          : await dataApiService.get('/pa/conversation', { query: { coordinatorWorkspaceId: artifactScope } })
+      if (!container.current) return
+      const source = current.entries.find(({ id }) => id === entry.id)
+      if (!source || source.workspaceId !== entry.workspaceId || !isEqual(source.genUi, entry.genUi)) {
+        toast.error(t('personal_assistant.send_error'))
+        return
+      }
+      // A reply button starts a new input in its original scope, independent of the draft or selected work.
+      const result = await ipcApi.request('ai.personal_assistant.submit', {
+        userMessageParts: [{ type: 'text', text }],
+        ...(artifactScope !== undefined
+          ? { coordinatorWorkspaceId: artifactScope }
+          : { workspaceId: entry.workspaceId })
+      })
+      if (result.mode === 'blocked') toast.error(t('personal_assistant.send_error'))
+    } catch {
+      toast.error(t('personal_assistant.send_unknown'))
+    } finally {
+      setSending(false)
+      onRefresh()
+    }
+  }
+  return (
+    <div ref={container} className="w-full min-w-0">
+      <GenUiRenderer
+        input={entry.genUi}
+        interactive={interactive}
+        missingFieldHint={t('chat.genUi.missingFieldHint')}
+        onSend={(text) => void send(text)}
+      />
+    </div>
+  )
+}
+
 const PublicMessage = memo(function PublicMessage({
   entry,
-  artifactScope
-}: {
-  entry: AssistantEntry
-  artifactScope?: string
-}) {
+  artifactScope,
+  onRefresh
+}: { entry: AssistantEntry } & MessageScope) {
   const { t } = useTranslation()
   const input = entry.kind === 'input'
   return (
@@ -54,6 +148,10 @@ const PublicMessage = memo(function PublicMessage({
           </div>
         )
       ) : null}
+      {entry.genUi ? <PublicGenUi entry={entry} artifactScope={artifactScope} onRefresh={onRefresh} /> : null}
+      {entry.navigation && isKnownNavigationPath(entry.navigation.path) ? (
+        <NavigateToolInline input={entry.navigation} onNavigate={({ path, query }) => openRoute(path, query)} />
+      ) : null}
       {entry.attachments.length ? <AttachmentButtons source={entry} artifactScope={artifactScope} /> : null}
       {entry.workspaceFiles?.map((filename, index) => (
         <span key={index} className="flex items-center gap-1.5 text-sm text-muted-foreground">
@@ -61,9 +159,10 @@ const PublicMessage = memo(function PublicMessage({
           {filename}
         </span>
       ))}
-      {entry.state ? (
+      {input && entry.state === 'processing' ? <AssistantWait activity={entry.activity} /> : null}
+      {entry.state === 'retry' ? (
         <span className="text-xs text-muted-foreground" role="status">
-          {t(entry.state === 'retry' ? 'personal_assistant.retry_hint' : 'personal_assistant.working')}
+          {t('personal_assistant.retry_hint')}
         </span>
       ) : null}
     </div>
@@ -74,22 +173,38 @@ function Timeline({
   conversation,
   workspaceLabels,
   artifactScope,
+  onRefresh,
   onContinue,
   onPreview
 }: {
   conversation: AssistantConversation
   workspaceLabels: ReadonlyMap<string, string>
-  artifactScope?: string
   onContinue: (work: WorkCardData) => void
   onPreview: (workRef: string) => void
-}) {
+} & MessageScope) {
   const { t } = useTranslation()
   const viewport = useRef<HTMLDivElement>(null)
   const follow = useRef(true)
-  const items = useMemo(
-    () => [...conversation.entries, ...conversation.work].sort((a, b) => a.createdAt - b.createdAt),
-    [conversation]
-  )
+  const items = useMemo(() => {
+    const { entries, work } = conversation
+    const delivered = new Set(
+      entries.flatMap((entry) => (entry.kind === 'answer' ? entry.attachments.map((file) => file.fileEntryId) : []))
+    )
+    const cards = work
+      .map((card) => ({
+        ...card,
+        artifacts: card.artifacts.filter((file) => !delivered.has(file.fileEntryId))
+      }))
+      .sort((a, b) => a.createdAt - b.createdAt)
+    // Entries already follow declaration order. A later completion time must not move a block.
+    const timeline: (AssistantEntry | WorkCardData)[] = []
+    let next = 0
+    for (const entry of entries) {
+      while (next < cards.length && cards[next].createdAt < entry.createdAt) timeline.push(cards[next++])
+      timeline.push(entry)
+    }
+    return timeline.concat(cards.slice(next))
+  }, [conversation])
   useLayoutEffect(() => {
     const view = viewport.current
     if (!view?.firstElementChild) return
@@ -114,7 +229,7 @@ function Timeline({
         className="mx-auto flex max-w-3xl flex-col gap-5 px-1 py-6">
         {items.map((item) =>
           'kind' in item ? (
-            <PublicMessage key={item.id} entry={item} artifactScope={artifactScope} />
+            <PublicMessage key={item.id} entry={item} artifactScope={artifactScope} onRefresh={onRefresh} />
           ) : (
             <WorkCard
               key={item.workRef}
@@ -413,6 +528,7 @@ export function CoordinatorConversation({
           conversation={data}
           workspaceLabels={workspaceLabels}
           artifactScope={coordinatorWorkspaceId}
+          onRefresh={!modelId || continuationPending || (isProject && blocked) ? undefined : refetch}
           onContinue={select}
           onPreview={preview}
         />

@@ -13,11 +13,11 @@ import { agentTaskRunTable } from '@data/db/schemas/agentTaskRun'
 import { fileEntryTable } from '@data/db/schemas/file'
 import { agentSessionMessageFileRefTable } from '@data/db/schemas/fileRelations'
 import { jobTable } from '@data/db/schemas/job'
-import { assistantPublicationTable } from '@data/db/schemas/personalAssistant'
 import { replaceAgentSessionMessagePartsTx } from '@data/services/agentSessionMessageTree'
 import { agentTaskRunService } from '@data/services/AgentTaskRunService'
 import { agentWorkspaceService } from '@data/services/AgentWorkspaceService'
 import { readMaterialPartsTx } from '@data/services/assistantMaterials'
+import { assistantPublicationService as publications } from '@data/services/AssistantPublicationService'
 import { jobScheduleService } from '@data/services/JobScheduleService'
 import { personalAssistantService } from '@data/services/PersonalAssistantService'
 import { readPiApprovalFacts } from '@main/ai/runtime/piDurable/piApprovalFacts'
@@ -384,12 +384,17 @@ describe('PA scheduled observations', () => {
     ).toBe(true)
     expect(saved()).toMatchObject({ taskId, status: 'completed', report: 'pending', observedAt: 2000 })
     expect(flushScheduledPublications(plan.reportSessionId)).toBe(false)
-    expect(db.select().from(assistantPublicationTable).all()).toEqual([])
+    expect(saved().localPublicationId).toBeNull()
+    expect(publications.conversation().entries).toEqual([])
     change('active')
     expect(flushScheduledPublications(plan.reportSessionId)).toBe(true)
     expect(flushScheduledPublications(plan.reportSessionId)).toBe(false)
-    expect(db.select().from(assistantPublicationTable).all()).toMatchObject([
-      { sessionId: plan.reportSessionId, text: notice }
+    expect(saved()).toMatchObject({
+      reportSessionId: plan.reportSessionId,
+      requestedDelivery: { publication: { sourceId: plan.originSourceRef, workspaceId } }
+    })
+    expect(publications.conversation().entries).toMatchObject([
+      { id: saved().localPublicationId, kind: 'notice', workspaceId, text: notice }
     ])
   })
 

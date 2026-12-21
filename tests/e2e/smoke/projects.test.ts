@@ -24,6 +24,7 @@ import {
   title
 } from './fixtures/personalAssistantDesktop'
 import {
+  artifactShape,
   callTool,
   inspectRequest,
   modelInputId,
@@ -32,6 +33,7 @@ import {
   type PersonalAssistantModel,
   publicationShape,
   receiptResult,
+  reportFiles,
   type ScriptFile,
   toolJson,
   workerRequest,
@@ -474,19 +476,20 @@ test('recovers the queued follow-up in its project while the global assistant is
     { prompt: 'Review the release notes.', answer: 'Release notes reviewed.' },
     { prompt: 'Check the sample invoice separately.', answer: 'Invoice checked.' }
   ]
-  const inputs = () =>
-    profileRows<{ id: string; prompt: string; reply: string | null }>(
-      `SELECT p.source_id AS id, p.text AS prompt, m.reply_id AS reply
-       FROM assistant_publication p JOIN agent_session_message m ON m.id=p.source_id
-      WHERE p.kind = 'input' AND p.session_id = ? ORDER BY p.id`,
-      sessionId
-    )
+  const inputs = async (view: Page) =>
+    (await scopedConversation(view, project.workspaceId)).entries.filter((entry) => entry.kind === 'input')
   await sendFrom(projectsView(page), steps[0].prompt)
   const held = await model.user('hold the first project turn open', steps[0].prompt)
   await sendFrom(projectsView(page), steps[1].prompt, 'next')
-  const before = inputs()
-  expect(before.map((row) => row.prompt)).toEqual(steps.map((step) => step.prompt))
-  expect(before[1].reply).toBeNull()
+  const before = await inputs(page)
+  expect(before.map((row) => row.text)).toEqual(steps.map((step) => step.prompt))
+  expect(
+    profileRows(
+      'SELECT reply_id AS reply FROM agent_session_message WHERE session_id = ? AND id = ?',
+      sessionId,
+      before[1].id
+    )
+  ).toEqual([{ reply: null }])
 
   const reopened = await desktop.restart(held)
   for (const [index, { prompt, answer }] of steps.entries()) {
@@ -506,7 +509,7 @@ test('recovers the queued follow-up in its project while the global assistant is
     turns.add(binding.replyId)
   }
   expect(turns.size).toBe(steps.length)
-  expect(inputs().map((row) => row.id)).toEqual(before.map((row) => row.id))
+  expect((await inputs(reopened)).map((row) => row.id)).toEqual(before.map((row) => row.id))
   expect((await conversation(reopened)).entries).toEqual([])
   await openProjects(reopened)
   await openProject(reopened, project)
@@ -566,7 +569,7 @@ async function dispatchWork(view: Locator, model: PersonalAssistantModel, prompt
     expect(toolJson(list.request, list.call, workListShape).work).toEqual([])
     next = list.request
   }
-  model.call(next, 'dispatch in the fixed project', paTools.dispatch, {
+  const dispatch = model.call(next, 'dispatch in the fixed project', paTools.dispatch, {
     input_id: request,
     title,
     message: prompt,
@@ -578,23 +581,23 @@ async function dispatchWork(view: Locator, model: PersonalAssistantModel, prompt
   await expect(card).toBeVisible()
   const workRef = await card.getAttribute('data-work-ref')
   if (!workRef) throw new Error('The assigned work has no reference in the source conversation')
-  await expectDelegationSettled(view, model, { workRef, revision: revise ? 2 : 1 })
+  await expectDelegationSettled(view, model, { workRef, revision: revise ? 2 : 1 }, dispatch)
   return worker
 }
 
 async function publishResult(view: Locator, model: PersonalAssistantModel, result: ScriptFile, message: string) {
   const receipt = await receiptResult(model, result.name, message)
-  const published = await callTool(
+  const published = await reportFiles(
     model,
     receipt.request,
     'publish to the original accepted work outlet',
-    paTools.publish,
     receipt.args
   )
-  const { message_id: messageId } = toolJson(published.request, published.call, publicationShape)
+  const { message_id, delivered } = toolJson(published.request, published.call, artifactShape)
+  expect(delivered).toBe(receipt.args.artifacts.length)
   model.answer(published.request, 'complete the work receipt', privateText)
   await expect(timeline(view).getByText(message, { exact: true })).toHaveCount(1)
-  return messageId
+  return message_id
 }
 
 async function selectGlobalProject(page: Page, owner: ProjectScope) {
@@ -834,12 +837,8 @@ async function checkReminderAwareness(
   await expect.poll(() => rows(), { timeout: 30_000 }).toEqual([{ status: 'completed', owned: null }])
   const binding = savedBinding(project.workspaceId)
   if (!binding.mainSessionId) throw new Error('Expected a project-owned reminder')
-  const sessionId = binding.mainSessionId
-  const ownerInput = () =>
-    profileRows<{ id: string }>(
-      "SELECT source_id AS id FROM assistant_publication WHERE session_id = ? AND kind='input' ORDER BY id",
-      sessionId
-    )
+  const ownerInput = async () =>
+    (await scopedConversation(page, project.workspaceId)).entries.filter((entry) => entry.kind === 'input')
   async function ask(scope: ProjectScope, query: string, expectReminder: boolean) {
     await openProject(page, scope)
     await sendFrom(projectsView(page), query)
@@ -849,7 +848,7 @@ async function checkReminderAwareness(
     const isOwner = scope.workspaceId === project.workspaceId
     expect(info.currentUserText.includes('<scheduled-run ')).toBe(expectReminder)
     if (expectReminder) {
-      expect(rows()[0].owned).toBe(ownerInput()[0].id)
+      expect(rows()[0].owned).toBe((await ownerInput())[0].id)
     }
     if (!isOwner) {
       expect(rows()[0].owned).toBeNull()
@@ -886,7 +885,7 @@ async function checkReminderAwareness(
   await ask(project, 'What has happened in North?', true)
   const firstClaim = rows()[0].owned
   await ask(project, 'Is the previous plan still complete?', false)
-  expect(ownerInput()).toHaveLength(2)
+  expect(await ownerInput()).toHaveLength(2)
   expect(rows()).toEqual([{ status: 'completed', owned: firstClaim }])
   expect(model.unexpectedRequests()).toBe(0)
 }

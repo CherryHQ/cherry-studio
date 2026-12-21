@@ -71,11 +71,14 @@ export function assertCoordinatorReceipt(sessionId: string, inputId: string, tx?
 }
 
 /** Read validated result facts for a native prompt. Historical facts grant no claim or turn access. */
-export function readCoordinatorFacts(sessionId: string, inputId: string): readonly CoordinatorFact[] {
-  const receipt = personalAssistantService.readCoordinatorReceipt(sessionId, inputId)
+export function readCoordinatorFacts(
+  sessionId: string,
+  inputId: string,
+  db: DbOrTx = application.get('DbService').getDb()
+): readonly CoordinatorFact[] {
+  const receipt = personalAssistantService.readCoordinatorReceipt(sessionId, inputId, db)
   if (!receipt) {
-    if (!personalAssistantService.isCoordinatorUserInput(sessionId, inputId)) return []
-    const db = application.get('DbService').getDb()
+    if (!personalAssistantService.isCoordinatorUserInput(sessionId, inputId, db)) return []
     const binding = personalAssistantService.getCoordinatorBindingTx(db, sessionId)
     if (binding?.workspaceId && !personalAssistantService.isProjectUserInputTx(db, binding, inputId)) return []
     const selected = publications.selectionTx(db, sessionId, inputId)
@@ -102,9 +105,8 @@ export function readCoordinatorFacts(sessionId: string, inputId: string): readon
   if (!receipt.outcome) return [{ kind: 'pending', inputId, deliveryId, workId, revision }]
   const facts: CoordinatorFact[] = []
   if (workId) {
-    const tx = application.get('DbService').getDb()
-    const child = assistantWorkService.byDeliveryTx(tx, deliveryId)
-    const parent = child?.parentDeliveryId && assistantWorkService.byDeliveryTx(tx, child.parentDeliveryId)
+    const child = assistantWorkService.byDeliveryTx(db, deliveryId)
+    const parent = child?.parentDeliveryId && assistantWorkService.byDeliveryTx(db, child.parentDeliveryId)
     if (parent && parent.sessionId === sessionId)
       facts.push({
         kind: 'assignment',

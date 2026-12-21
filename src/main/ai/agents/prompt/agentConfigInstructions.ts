@@ -14,7 +14,8 @@ const RECURRING_TASK_EXAMPLE = '每周五下午 5 点整理周报'
 
 export function buildAgentConfigInstructions(
   referenceTool: NonNullable<BuildAgentPromptOptions['referenceTool']>,
-  toolCallHint = ''
+  toolCallHint = '',
+  coordinatorRoot = false
 ): string | undefined {
   const { ASSISTANT, CHERRY_TOOLS } = CHERRY_MCP_SERVER
   const createAgent = referenceTool(ASSISTANT, 'create_agent') ?? referenceTool(CHERRY_TOOLS, AGENT_CREATE_TOOL_NAME)
@@ -31,7 +32,8 @@ export function buildAgentConfigInstructions(
     createAssistant &&
       `When the user explicitly asks for a new Assistant, such as "${TRANSLATOR_EXAMPLE}", propose a configuration and call ${createAssistant} with ${formatConfigToolArguments('create_assistant')}.`,
     (createAgent || createAssistant) &&
-      'An Assistant (助手) is a chat persona with a prompt and a model. An Agent (智能体) works on its own with tools, skills and a workspace. Create a separate resource only on explicit request. Use the tool instead of describing UI steps or writing files. Carry out other work yourself.',
+      'An Assistant (助手) is a chat persona with a prompt and a model. An Agent (智能体) works on its own with tools, skills and a workspace. Create a separate resource only on explicit request. Use the tool instead of describing UI steps or writing files.' +
+        (coordinatorRoot ? '' : ' Carry out other work yourself.'),
     (createAgent || createAssistant) &&
       cron &&
       `When the user asks for a scheduled or recurring task such as "${RECURRING_TASK_EXAMPLE}", schedule it with ${cron}.`,

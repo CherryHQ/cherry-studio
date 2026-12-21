@@ -3,6 +3,7 @@ import os from 'node:os'
 import path from 'node:path'
 
 import { setupTestDatabase } from '@test-helpers/db'
+import { publishToUser } from '@test-helpers/db/coordinatorPublication'
 import { seedCoordinatorTurn } from '@test-helpers/db/coordinatorTurn'
 import { MockApplicationUtils } from '@test-mocks/main/application'
 import { eq } from 'drizzle-orm'
@@ -25,7 +26,7 @@ import { runtimeDriverRegistry } from '@main/ai/runtime/registry'
 
 import { coordinateProject } from '../coordinatorAssignments'
 import { dispatchWork, cancelWork, listWorkTargets } from '../coordinatorDispatch'
-import { claimMissingResponses, publishToUser } from '../coordinatorPublication'
+import { claimMissingResponses } from '../coordinatorPublication'
 import { listParentAssignments, replyToParent } from '../coordinatorReply'
 import { assertCoordinatorReceipt, readCoordinatorFacts, type TrustedTurn } from '../paAccess'
 describe('scoped project replies', () => {

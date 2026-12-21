@@ -49,7 +49,7 @@ import { findPersistedToolOutput } from '@main/ai/messages/persistedToolOutput'
 import { prepareClaudeBranch } from '@main/ai/runtime/claudeCode/claudeContext'
 import { ClaudeForkCheckpointSchema } from '@main/ai/runtime/claudeCode/forkCheckpoint'
 import { AgentSessionForkError, type RuntimeForkInput } from '@main/ai/runtime/fork/checkpoint'
-import { allocateDurableBackendTx } from '@main/ai/runtime/piDurable/durableContext'
+import { allocateDurableBackendTx, prepareDurableBranch } from '@main/ai/runtime/piDurable/durableContext'
 import { DurableForkCheckpointSchema } from '@main/ai/runtime/piDurable/forkCheckpoint'
 import { runtimeDriverRegistry } from '@main/ai/runtime/registry'
 import { createAiUsageCaptureContext } from '@main/ai/utils/usageCapture'
@@ -194,6 +194,41 @@ describe('AgentSessionMessageService', () => {
     expect(dbh.db.select().from(aiUsageRecordTable).all()).toEqual([])
     await seedSession({ id: 'other', name: 'Other', orderKey: 'a1' })
     expect(agentSessionMessageService.getSessionCost('other')).toBeNull()
+  })
+
+  it('keeps committed reminders out of user writes, exported message sizes and session copies', async () => {
+    const service = agentSessionMessageService
+    const context = prepareDurableBranch(SESSION_ID)
+    const parts = [{ type: 'text' as const, text: 'What happened?' }]
+    const message = { id: USER_MESSAGE_ID, role: 'user' as const, data: { parts, paReminder: 'forged' } }
+    service.saveMessage({ sessionId: SESSION_ID, message })
+    dbh.db.transaction((tx) => service.bindInputContextTx(tx, SESSION_ID, message.id, context.id))
+    const resolve = (value: string) =>
+      service.resolveInputReminders(SESSION_ID, context.id, [message.id], () => value).get(message.id)
+    const fact = '<system-reminder>\n  <request input_id="source" />\n</system-reminder>'
+    expect(resolve(fact)).toBe(fact)
+    // Generation can start before Main has persisted Pi's acknowledgement.
+    expect(dbh.db.transaction((tx) => service.releaseInputBindingTx(tx, SESSION_ID, message.id, context.id))).toBe(
+      false
+    )
+    service.saveMessage({ sessionId: SESSION_ID, message })
+    expect(resolve('newer')).toBe(fact)
+    const entity = service.getSessionMessage(SESSION_ID, message.id)
+    expect(entity.data).toEqual({ parts })
+    const metadata = service.listLiveCreatedInRangeMetadataPage({ fromMs: 0, toMs: Number.MAX_SAFE_INTEGER, limit: 10 })
+    expect(metadata.items[0].entityJsonBytes).toBe(Buffer.byteLength(JSON.stringify(entity)))
+
+    const stored = (id: string) =>
+      dbh.db.select().from(agentSessionMessageTable).where(eq(agentSessionMessageTable.id, id)).get()!
+    const source = stored(message.id)
+    expect(source.searchableText).not.toContain('system-reminder')
+    await seedSession({ id: 'fork', name: 'Fork', orderKey: 'a1' })
+    dbh.db.transaction((tx) =>
+      service.insertForkMessagesTx(tx, 'fork', [
+        { ...source, id: FILE_ENTRY_ID, contextId: null, data: { ...source.data, parts } }
+      ])
+    )
+    expect(stored(FILE_ENTRY_ID).data).not.toHaveProperty('paReminder')
   })
 
   it('protects Main-authored cost snapshots on message writes and isolates forked sessions', async () => {

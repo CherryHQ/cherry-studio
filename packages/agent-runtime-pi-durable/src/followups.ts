@@ -133,7 +133,12 @@ export async function changeFollowups(
         return true
       }
       if (followupEdit(item.entry.data).revision !== change.revision) return false
-      item.content = change.content
+      // Editing the text must preserve an existing input reference for request-time hooks.
+      const block = Array.isArray(item.content) && item.content.length === 1 ? item.content[0] : undefined
+      item.content =
+        block?.type === 'text' && productInputId(block) === change.inputId
+          ? [{ ...block, text: change.content }]
+          : change.content
       item.entry = {
         ...item.entry,
         data: {

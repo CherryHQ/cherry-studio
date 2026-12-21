@@ -18,6 +18,7 @@ import type { SandboxOverlay } from '@main/ai/toolApproval/sandboxPolicy'
 import { getAgentConfigToolKind } from '@shared/ai/agentConfigToolKind'
 import { BROWSER_TOOL_GROUP } from '@shared/ai/browserTools'
 import { BUILTIN_AGENT_ROLE, type BuiltinAgentRole, isProtectedBuiltinAgentRole } from '@shared/ai/builtinAgent'
+import { CONFIG_TOOL_NAME, CRON_TOOL_NAME } from '@shared/ai/builtinTools'
 import { COMPUTER_USE_TOOL_GROUP } from '@shared/ai/computerUseTools'
 import { AGENT_TYPES, type AgentEntity, type AgentType } from '@shared/data/api/schemas/agents'
 
@@ -139,12 +140,14 @@ export function resolveAgentMcpToolExposure(
   const host = resolveHostTools(agent, options)
   const hostTools = host && (host.tools ?? DEFAULT_ASSISTANT_TOOL_NAMES)
   const capabilities = resolveAgentCapabilities(agent)
+  const coordinator = agent.configuration?.builtin_role === BUILTIN_AGENT_ROLE.PERSONAL_ASSISTANT
   const resourceCreateEnabled = capabilities.createResources
   const selfConfigEnabled = !isProtectedBuiltinAgentRole(agent.configuration?.builtin_role)
   // People reading through a channel receive only text, so a drawn UI would never reach them.
   const genUiEnabled = options.genUiEnabled === true && !options.channelLinked && capabilities.genUi !== false
   return {
     hostTools,
+    coordinator,
     resourceCreateEnabled,
     selfConfigEnabled,
     genUiEnabled,
@@ -152,6 +155,8 @@ export function resolveAgentMcpToolExposure(
       if (server === CHERRY_MCP_SERVER.ASSISTANT) return hostTools?.some((tool) => tool === name) ?? false
       if (server !== CHERRY_MCP_SERVER.CHERRY_TOOLS) return false
       if (name === GEN_UI_TOOL_NAME) return genUiEnabled
+      // Coordinator roots use native work and schedule contracts instead of the ordinary autonomy tools.
+      if (coordinator && [CONFIG_TOOL_NAME, CRON_TOOL_NAME, 'agent_list'].includes(name)) return false
       const kind = getAgentConfigToolKind(server, name)
       return kind === 'self_update' ? selfConfigEnabled : !kind || resourceCreateEnabled
     }

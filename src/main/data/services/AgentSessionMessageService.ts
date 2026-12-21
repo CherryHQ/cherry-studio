@@ -273,7 +273,7 @@ function agentSessionMessageEntityJsonBytes(): SQL<number> {
     'sessionId', ${sessionMessagesTable.sessionId},
     'role', ${sessionMessagesTable.role},
     'data', json_set(
-      json_remove(json(${sessionMessagesTable.data}), '$.runtimeAnchor', '$.nativeSessionId', '$.deliveryReplyAnchor', '$.locallyHandled', '$.nativePlaced'),
+      json_remove(json(${sessionMessagesTable.data}), '$.runtimeAnchor', '$.nativeSessionId', '$.deliveryReplyAnchor', '$.locallyHandled', '$.nativePlaced', '$.paReminder'),
       '$.parts',
       json((
         select json_group_array(json(ordered.payload)) from (
@@ -687,6 +687,23 @@ function coordinatedTerminalResultData(
   return parts.length ? { parts } : terminalResultData(null, outcome)
 }
 
+// These facts belong to the original source. Imported and copied messages must not inherit them.
+function stripAssistantMetadata(data: AgentSessionMessageRow['data']) {
+  delete data.paInput
+  delete data.paReminder
+  delete data.paCorrected
+  delete data.paHistorical
+  delete data.coordinatorArtifacts
+}
+
+function retainAssistantMetadata(data: AgentSessionMessageRow['data'], stored: AgentSessionMessageRow['data']) {
+  if (stored.paInput) data.paInput = stored.paInput
+  if (stored.paReminder !== undefined) data.paReminder = stored.paReminder
+  if (stored.paCorrected) data.paCorrected = true
+  if (stored.paHistorical) data.paHistorical = stored.paHistorical
+  if (stored.coordinatorArtifacts) data.coordinatorArtifacts = stored.coordinatorArtifacts
+}
+
 function publicMessageData(data: AgentSessionMessageData): AgentSessionMessageEntity['data'] {
   const result = { ...data } as Record<string, unknown>
   delete result.runtimeAnchor
@@ -697,8 +714,8 @@ function publicMessageData(data: AgentSessionMessageData): AgentSessionMessageEn
   delete result.nativePlaced
   delete result.locallyHandled
   delete result.stagedFollowup
+  stripAssistantMetadata(result)
   delete result.coordinatorInput
-  delete result.coordinatorArtifacts
   delete result.managedScheduleRunId
   delete result.coordinatedWork
   delete result.paScheduleWake
@@ -1729,10 +1746,9 @@ export class AgentSessionMessageService {
         inputContextId: contextId,
         contextId: nextContextId,
         nativeInputId: null,
-        data:
-          row.inputContextId && row.data.locallyHandled
-            ? sql`json_remove(${sessionMessagesTable.data}, '$.locallyHandled')`
-            : undefined
+        data: row.inputContextId
+          ? sql`json_remove(${sessionMessagesTable.data}, '$.locallyHandled', '$.paReminder')`
+          : undefined
       })
       .where(eq(sessionMessagesTable.id, messageId))
       .run()
@@ -1749,6 +1765,7 @@ export class AgentSessionMessageService {
           eq(sessionMessagesTable.sessionId, sessionId),
           eq(sessionMessagesTable.inputContextId, contextId),
           isNull(sessionMessagesTable.nativeInputId),
+          sql`json_type(${sessionMessagesTable.data}, '$.paReminder') IS NULL`,
           isNull(sessionMessagesTable.pos),
           sql`coalesce(json_extract(${sessionMessagesTable.data}, '$.locallyHandled'), 0) = 0`
         )
@@ -2165,7 +2182,7 @@ export class AgentSessionMessageService {
         incomingBody
       )
       const { data } = splitAgentSessionMessageData(row.data)
-      delete data.coordinatorArtifacts
+      stripAssistantMetadata(data)
       tx.insert(sessionMessagesTable)
         .values({ ...row, data, sessionId, parentId: row.parentId ?? root })
         .run()
@@ -2203,7 +2220,7 @@ export class AgentSessionMessageService {
       const { data } = splitAgentSessionMessageData(row.data)
       delete data.localSessionCost
       delete data.localTurnUsage
-      delete data.coordinatorArtifacts
+      stripAssistantMetadata(data)
       tx.insert(sessionMessagesTable)
         .values({
           id: row.id,
@@ -3244,7 +3261,7 @@ export class AgentSessionMessageService {
       if (existing.data.localTurnUsage) mergedData.localTurnUsage = existing.data.localTurnUsage
       delete mergedData.localSessionCost
       if (existing.data.localSessionCost) mergedData.localSessionCost = existing.data.localSessionCost
-      if (existing.data.coordinatorArtifacts) mergedData.coordinatorArtifacts = existing.data.coordinatorArtifacts
+      retainAssistantMetadata(mergedData, existing.data)
       if (existing.data.deliveryReplyAnchor) mergedData.deliveryReplyAnchor = existing.data.deliveryReplyAnchor
       if (existing.data.coordinatedWork) mergedData.coordinatedWork = true
       this.invalidateForkPrefixTx(tx, sessionId, messageId)
@@ -3432,7 +3449,7 @@ export class AgentSessionMessageService {
           incomingBody
         )
         const stored = splitAgentSessionMessageData(message.data)
-        delete stored.data.coordinatorArtifacts
+        stripAssistantMetadata(stored.data)
         stored.data.coordinatedWork = existing.data.coordinatedWork
         stored.data.managedScheduleRunId = existing.data.managedScheduleRunId
         tx.update(sessionMessagesTable)
@@ -3825,8 +3842,8 @@ export class AgentSessionMessageService {
       if (existingRow.data.nativePlaced) data.nativePlaced = true
       if (existingRow.data.locallyHandled) data.locallyHandled = true
       if (existingRow.data.stagedFollowup) data.stagedFollowup = true
+      retainAssistantMetadata(data, existingRow.data)
       if (existingRow.data.coordinatorInput) data.coordinatorInput = existingRow.data.coordinatorInput
-      if (existingRow.data.coordinatorArtifacts) data.coordinatorArtifacts = existingRow.data.coordinatorArtifacts
       const { storedBody, offloaded, retainedArchiveKeys, hasDeferredInput } = this.extractMessageToolOutputs(
         sessionId,
         messageId,
@@ -4078,7 +4095,7 @@ export class AgentSessionMessageService {
     let parentId = ensureAgentSessionRootTx(tx, sessionId)
     for (const { provenance, ...row } of rows) {
       const { data, parts } = splitAgentSessionMessageData(row.data)
-      delete data.coordinatorArtifacts
+      stripAssistantMetadata(data)
       tx.insert(sessionMessagesTable)
         .values({ ...row, data, sessionId, parentId })
         .run()
@@ -4772,6 +4789,87 @@ export class AgentSessionMessageService {
   /** A native binding, including a submission without a receipt, keeps ownership in Pi. */
   getPendingCoordinatorInput(sessionId: string, inputId?: string) {
     return this.getPendingCoordinatorInputTx(application.get('DbService').getDb(), sessionId, inputId)
+  }
+
+  /** Resolve just the retained native window. Only inputs without a first request need a write. */
+  resolveInputReminders(
+    sessionId: string,
+    contextId: string,
+    inputIds: readonly string[],
+    render: (tx: DbOrTx, inputId: string) => string
+  ): Map<string, string> {
+    const reminders = new Map<string, string>()
+    if (!inputIds.length) return reminders
+    const db = application.get('DbService')
+    const m = sessionMessagesTable
+    const bound = and(eq(m.sessionId, sessionId), eq(m.inputContextId, contextId), eq(m.role, 'user'))
+    const reminder = sql<string | null>`${m.data} ->> '$.paReminder'`
+    const rows = db
+      .getDb()
+      .select({ id: m.id, reminder })
+      .from(m)
+      .where(and(bound, sql`${m.id} IN (SELECT value FROM json_each(${JSON.stringify(inputIds)}))`))
+      .all()
+    const pending: string[] = []
+    for (const row of rows) {
+      if (row.reminder === null) pending.push(row.id)
+      else reminders.set(row.id, row.reminder)
+    }
+    if (pending.length)
+      db.withWriteTx((tx) => {
+        for (const id of pending) {
+          const facts = render(tx, id)
+          const stored = tx
+            .update(m)
+            .set({ data: sql`json_insert(${m.data}, '$.paReminder', ${facts})`, updatedAt: m.updatedAt })
+            .where(and(bound, eq(m.id, id)))
+            .returning({ reminder })
+            .get()
+          if (stored?.reminder != null) reminders.set(id, stored.reminder)
+        }
+      })
+    return reminders
+  }
+
+  recordAssistantInputTx(
+    tx: DbOrTx,
+    sessionId: string,
+    id: string,
+    input: NonNullable<AgentSessionMessageRow['data']['paInput']>
+  ): boolean {
+    const m = sessionMessagesTable
+    return (
+      tx
+        .update(m)
+        .set({ data: sql`json_set(${m.data}, '$.paInput', json(${JSON.stringify(input)}))`, updatedAt: m.updatedAt })
+        .where(
+          and(
+            eq(m.sessionId, sessionId),
+            eq(m.id, id),
+            eq(m.role, 'user'),
+            sql`json_type(${m.data}, '$.paInput') IS NULL`
+          )
+        )
+        .run().changes === 1
+    )
+  }
+
+  claimAssistantCorrectionTx(tx: DbOrTx, sessionId: string, id: string): boolean {
+    const m = sessionMessagesTable
+    return (
+      tx
+        .update(m)
+        .set({ data: sql`json_set(${m.data}, '$.paCorrected', json('true'))`, updatedAt: m.updatedAt })
+        .where(
+          and(
+            eq(m.sessionId, sessionId),
+            eq(m.id, id),
+            eq(m.role, 'user'),
+            sql`json_type(${m.data}, '$.paCorrected') IS NULL`
+          )
+        )
+        .run().changes === 1
+    )
   }
 
   getPendingCoordinatorInputTx(tx: DbOrTx, sessionId: string, inputId?: string) {
@@ -5569,7 +5667,7 @@ export class AgentSessionMessageService {
       positions?: ReadonlyMap<string, number>
     }
   ): boolean {
-    return application.get('DbService').withWriteTx((tx) => {
+    const saved = application.get('DbService').withWriteTx((tx) => {
       const row = tx
         .select({ status: sessionMessagesTable.status })
         .from(sessionMessagesTable)
@@ -5629,6 +5727,8 @@ export class AgentSessionMessageService {
         replaceAgentSessionMessageFileRefsTx(tx, messageId, this.findExistingMessageRow(tx, sessionId, messageId)!.data)
       return true
     })
+    if (saved) publications.notifyCommittedParts(input.parts.values())
+    return saved
   }
 
   /**

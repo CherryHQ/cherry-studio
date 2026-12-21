@@ -1,13 +1,14 @@
+import { BACKGROUND_CONTEXT } from '@earendil-works/chord/context'
+import type { HookApi } from '@earendil-works/pi-durable'
 import { insertAgentSessionMessages, setupTestDatabase } from '@test-helpers/db'
 import { seedCoordinatorTurn, seedLegacyScheduleWakeTx } from '@test-helpers/db/coordinatorTurn'
 import { MockApplicationUtils } from '@test-mocks/main/application'
-import { eq } from 'drizzle-orm'
+import { eq, sql } from 'drizzle-orm'
 import { afterEach, describe, expect, it } from 'vitest'
 
 import { application } from '@application'
 import { agentSessionMessageTable as messages } from '@data/db/schemas/agentSessionMessage'
 import { agentTaskRunTable as runs } from '@data/db/schemas/agentTaskRun'
-import { assistantPublicationTable } from '@data/db/schemas/personalAssistant'
 import { agentSessionMessageService } from '@data/services/AgentSessionMessageService'
 import { agentWorkspaceService } from '@data/services/AgentWorkspaceService'
 import { assistantPublicationService as publications } from '@data/services/AssistantPublicationService'
@@ -16,6 +17,8 @@ import { jobScheduleService as schedules } from '@data/services/JobScheduleServi
 import { personalAssistantService as pa } from '@data/services/PersonalAssistantService'
 import { coordinateProject } from '@main/ai/agentSession/coordinatorAssignments'
 import { coordinatorService } from '@main/ai/agentSession/CoordinatorService'
+import type { TrustedTurn } from '@main/ai/agentSession/paAccess'
+import { coordinatorReminderHooks } from '@main/ai/runtime/piDurable/coordinatorReminderHooks'
 import type { PaPlan } from '@shared/data/api/schemas/paSchedules'
 
 import {
@@ -117,7 +120,11 @@ describe('scheduled run owner awareness', () => {
         turnRef: other.turnRef
       })
     ).toEqual([])
-    dbh.db.delete(assistantPublicationTable).where(eq(assistantPublicationTable.sourceId, turn.sourceRef)).run()
+    dbh.db
+      .update(messages)
+      .set({ data: sql`json_remove(${messages.data}, '$.paInput')` })
+      .where(eq(messages.id, turn.sourceRef))
+      .run()
     expect(listOwnerScheduleRunStatus(input)).toEqual([])
   })
 
@@ -193,6 +200,47 @@ describe('scheduled run owner awareness', () => {
     expect(readOwnerScheduleAwareness(owner.sessionId, next.sourceRef, next.contextId)).toEqual(received)
   })
 
+  function request(turn: TrustedTurn, contextId = turn.contextId, threadId = turn.nativeRoot) {
+    const { sessionId, sourceRef, nativeRoot } = turn
+    const content = [{ type: 'text' as const, text: 'User body', cherryInputId: sourceRef }]
+    return coordinatorReminderHooks(sessionId, () => nativeRoot, contextId).beforeRequest(
+      { messages: [{ role: 'user', content, timestamp: now }] },
+      { conversationId: Number(threadId) } as HookApi,
+      BACKGROUND_CONTEXT
+    )
+  }
+
+  it('keeps a committed project run in place after a plan revision without granting live access', async () => {
+    const { owner, task, plan } = seed('next_turn', project('alpha'))
+    const turn = owner.next('direct', undefined, recordInput)
+    const input = { sessionId: owner.sessionId, inputId: turn.sourceRef, turnRef: turn.turnRef, interactive: true }
+    claimNextTurnScheduleAwareness(input)
+    const first = await request(turn)
+    expect(first?.messages[0]).toMatchObject({
+      content: [
+        { type: 'text', text: 'User body' },
+        { type: 'text', text: expect.stringContaining('plan_revision="1" status="completed"') }
+      ]
+    })
+    expect(JSON.stringify(first)).not.toContain('PRIVATE INSTRUCTION')
+    schedules.update(task.id, { metadata: { paPlan: { ...plan, revision: 2 } } })
+    expect(listOwnerScheduleRunStatus(input)).toEqual([])
+    expect(await request(turn)).toEqual(first)
+    expect(JSON.stringify(await request(turn, 'other-context'))).not.toContain('<system-reminder>')
+    expect(JSON.stringify(await request(owner.next('later', undefined, recordInput)))).not.toContain('scheduled-run')
+  })
+
+  it('reserves a late run for the next input when a request is retried', async () => {
+    const { owner } = seed('next_turn')
+    const turn = owner.next('first')
+    const first = await request(turn)
+    claimNextTurnScheduleAwareness({ sessionId: owner.sessionId, inputId: turn.sourceRef, interactive: true })
+    expect(await request(turn)).toEqual(first)
+    const next = owner.next('next')
+    claimNextTurnScheduleAwareness({ sessionId: owner.sessionId, inputId: next.sourceRef, interactive: true })
+    expect(JSON.stringify(await request(next))).toContain('scheduled-run')
+  })
+
   it('delivers a settled status to the next owner input once without a separate acknowledgement turn', () => {
     const { owner } = seed('wake')
     expect(coordinatorService.nextBackgroundInputTx(dbh.db, owner.sessionId)).toBeNull()
@@ -204,6 +252,17 @@ describe('scheduled run owner awareness', () => {
     const later = owner.next('later')
     claimNextTurnScheduleAwareness({ sessionId: owner.sessionId, inputId: later.sourceRef, interactive: true })
     expect(readOwnerScheduleAwareness(owner.sessionId, later.sourceRef, later.contextId)).toEqual([])
+  })
+
+  it('still hides a private wake in a fork after its run has been removed', async () => {
+    const { owner } = seed('wake')
+    const turn = owner.next('wake')
+    seedLegacyScheduleWakeTx(dbh.db, owner.sessionId, 'run', {
+      userMessageId: turn.sourceRef,
+      assistantMessageId: turn.turnRef
+    })
+    dbh.db.delete(runs).where(eq(runs.id, 'run')).run()
+    expect((await request(turn, turn.contextId, '9000'))?.messages).toEqual([])
   })
 
   it('keeps the wake attached to its original private pending reply even after another queue check', () => {
@@ -244,7 +303,7 @@ describe('scheduled run owner awareness', () => {
     )
     expect(isCoordinatedMessage(owner.sessionId, 'wake')).toBe(true)
     expect(isCoordinatedMessage(owner.sessionId, 'wake-reply')).toBe(true)
-    expect(dbh.db.select().from(assistantPublicationTable).all()).toHaveLength(0)
+    expect(publications.conversation().entries).toEqual([])
 
     dbh.db.update(messages).set({ status: 'success' }).where(eq(messages.id, 'wake-reply')).run()
     expect(pendingOwnerScheduleWakesTx(dbh.db, owner.sessionId)).toEqual([])

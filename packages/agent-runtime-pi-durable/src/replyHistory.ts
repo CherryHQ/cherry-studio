@@ -1,12 +1,36 @@
 import { BACKGROUND_CONTEXT } from '@earendil-works/chord/context'
-import { UserEntry, type Cursor, type EntryId, type Storage } from '@earendil-works/pi-durable'
+import {
+  AssistantEntry,
+  GenerationTask,
+  UserEntry,
+  type ConversationId,
+  type Cursor,
+  type EntryId,
+  type Storage,
+  type TaskId
+} from '@earendil-works/pi-durable'
 
 import type { InputId, NativeInputId, Thread, ThreadId } from '@cherrystudio/agent-runtime'
 
-import { conversationId } from './behavior/history'
+import { conversationId, taskRun } from './behavior/history'
 import { ContentProjection } from './content'
 import { consumeToolResults, lookupSubmission, productInputId, submissionState, terminalToolCalls } from './inputLookup'
 import { nonterminalTaskStates } from './recovery'
+
+// A final boundary can place a queued user input under the same task as the answer.
+// A yield continuation has no submission, even when its content matches a real input.
+async function submittedEntries(storage: Storage, id: ConversationId, start: EntryId, end?: EntryId) {
+  const entries = new Set<EntryId>()
+  let cursor: Cursor | undefined
+  do {
+    const page = await storage.scanSubmissions({ conversationId: id }, 128, cursor, BACKGROUND_CONTEXT)
+    for (const { entry } of page.items) {
+      if (entry !== undefined && entry >= start && (end === undefined || entry <= end)) entries.add(entry)
+    }
+    cursor = page.next
+  } while (cursor)
+  return entries
+}
 
 /** Reads the committed response to one product Run without opening a Harness. */
 export async function readDurableReply(
@@ -38,6 +62,8 @@ export async function readDurableReply(
     const minEntryId = Math.min(...anchors) as EntryId
     let cursor: Cursor | undefined
     let nextInput = false
+    let yieldingTask: TaskId | undefined
+    let submitted: Set<EntryId> | undefined
     do {
       const page = await storage.scanEntries(
         { conversationId: id, minEntryId, maxEntryId: end, order: 'ascending' },
@@ -49,10 +75,22 @@ export async function readDurableReply(
         if (entry.conversationId !== id) continue
         const entryRun =
           entry.data && typeof entry.data === 'object' && 'runId' in entry.data ? entry.data.runId : undefined
-        if (
-          ((entry.kind === 'cherry.user-input' || UserEntry.is(entry)) && !anchors.has(entry.id)) ||
-          (entryRun !== undefined && primary.runId !== undefined && entryRun !== primary.runId)
-        ) {
+        if (AssistantEntry.is(entry)) {
+          yieldingTask = primary.runId !== undefined && entryRun === primary.runId ? entry.byTaskId : undefined
+        }
+        let unknownInput = (entry.kind === 'cherry.user-input' || UserEntry.is(entry)) && !anchors.has(entry.id)
+        if (unknownInput && UserEntry.is(entry) && yieldingTask !== undefined && entry.byTaskId === yieldingTask) {
+          const task = await storage.task(yieldingTask, ctx)
+          if (
+            task?.kind === GenerationTask.definition.name &&
+            task.conversationId === id &&
+            taskRun(task) === primary.runId
+          ) {
+            submitted ??= await submittedEntries(storage, id, minEntryId, end)
+            unknownInput = submitted.has(entry.id)
+          }
+        }
+        if (unknownInput || (entryRun !== undefined && primary.runId !== undefined && entryRun !== primary.runId)) {
           if (primary.answer !== undefined) return
           nextInput = true
           break

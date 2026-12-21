@@ -1,9 +1,10 @@
 import type { Context } from '@earendil-works/chord/context'
 import type { JsonValue } from '@earendil-works/chord/json'
 import type * as PiDurableNative from '@earendil-works/pi-durable'
-import type { LiveState } from '@earendil-works/pi-durable'
+import type { Cursor, HookApi, LiveState } from '@earendil-works/pi-durable'
 
 import { application } from '@application'
+import { assistantDeclarationTools, readDeclaration } from '@data/services/assistantDeclarations'
 import { assistantPublicationService as publications } from '@data/services/AssistantPublicationService'
 import { personalAssistantService } from '@data/services/PersonalAssistantService'
 import { loggerService } from '@logger'
@@ -21,6 +22,7 @@ import {
   durableToolPolicySnapshot,
   matchesDurableRootCall,
   readDurableRootToolTurn,
+  selectRootToolInput,
   type DurableNativeRead,
   type DurableToolRoot
 } from './durableRootToolAuthority'
@@ -29,8 +31,6 @@ import { buildPiMcpToolName } from './piMcpExtension'
 
 const logger = loggerService.withContext('DurableCoordinatorTools')
 const UNAVAILABLE = 'This tool requires a current Personal Assistant root turn.'
-const REQUEST_REQUIRED = 'Multiple requests are active. Supply a current input_id from the input or list_work.'
-const REQUEST_UNAVAILABLE = 'That input_id is unavailable. Choose a current input_id from list_work.'
 const POLICY_CHANGED = 'Tool permissions changed. Review the current permissions before retrying.'
 const APPROVAL_MEMO = 'cherry.coordinator.approval-policy'
 const APPROVED_WORK_MEMO = 'cherry.coordinator.approved-work'
@@ -51,6 +51,45 @@ export function createDurableCoordinatorTools(
   workApprovals: Map<string, CoordinatorWorkApproval> = new Map()
 ) {
   const toolsByName = new Map(tools.map((tool) => [coordinatorToolRuntimeName(tool.name), tool]))
+
+  async function answeredSources(
+    api: HookApi,
+    context: Context,
+    { first, runId, sourceRefs }: NonNullable<Awaited<ReturnType<typeof readDurableRootToolTurn>>>
+  ) {
+    const answered = new Set<string>()
+    if (first === undefined || runId === undefined) return answered
+    const calls = new Map<string, string>()
+    let cursor: Cursor | undefined
+    do {
+      const page = await api.entries({ minEntryId: first, order: 'ascending' }, 128, cursor, context)
+      for (const entry of page.items) {
+        if (entry.conversationId !== api.conversationId) continue
+        if (native.AssistantEntry.is(entry)) {
+          calls.clear()
+          if (entry.data?.runId !== runId) continue
+          for (const message of entry.model ?? []) {
+            if (message.role !== 'assistant') continue
+            for (const part of message.content) {
+              if (part.type === 'toolCall' && assistantDeclarationTools.includes(part.name))
+                calls.set(part.id, part.name)
+            }
+          }
+        }
+        // Committed ToolResultEntry records exclude live previews and nested tool progress.
+        if (!native.ToolResultEntry.is(entry)) continue
+        for (const message of entry.model ?? []) {
+          if (message.role !== 'toolResult' || calls.get(message.toolCallId) !== message.toolName) continue
+          calls.delete(message.toolCallId)
+          if (message.isError !== false) continue
+          const pa = readDeclaration(message)
+          if (pa && pa.kind !== 'progress' && sourceRefs.has(pa.sourceId)) answered.add(pa.sourceId)
+        }
+      }
+      cursor = page.next
+    } while (cursor && answered.size < sourceRefs.size)
+    return answered
+  }
 
   function mayUseTool(origin: TrustedTurn, { name, interactiveOnly }: CoordinatorTool) {
     const binding = personalAssistantService.getCoordinatorBinding(origin.sessionId)
@@ -96,18 +135,14 @@ export function createDurableCoordinatorTools(
         (sourceRef) => createTrustedTurn({ ...identity, sourceRef }) !== undefined
       )
       if (sourceRefs.length === 0) return
-      const inputId = selection.inputId
-      if (inputId === undefined && selection.required && sourceRefs.length > 1) return REQUEST_REQUIRED
-      const matched =
-        inputId === undefined ? sourceRefs.slice(0, 1) : sourceRefs.filter((sourceRef) => sourceRef === inputId)
-      if (matched.length !== 1) return REQUEST_UNAVAILABLE
-      const origin = createTrustedTurn({
+      const selected = selectRootToolInput(sourceRefs, selection.inputId, !!selection.required)
+      if ('error' in selected) return selected.error
+      return createTrustedTurn({
         ...identity,
-        sourceRef: matched[0],
+        sourceRef: selected.sourceRef,
         sourceRefs,
         checkPermission: selection.checkPermission
       })
-      return origin && { origin, inputCount: turn.inputCount, lastToolCallId: turn.lastToolCallId }
     } catch (error) {
       context.abortSignal?.throwIfAborted()
       logger.warn('Failed to verify the coordinator input', { error })
@@ -136,7 +171,7 @@ export function createDurableCoordinatorTools(
           if (!checkPermission()) throw new Error(POLICY_CHANGED)
           const facts = await readPiApprovalFacts(approval, name, args as Record<string, JsonValue>)
           const permission = Object.freeze({ ...facts, callId: api.callId })
-          const turn = await trustedTurn(
+          const origin = await trustedTurn(
             api,
             context,
             matchesDurableRootCall(api, api.callId, name, 'running'),
@@ -148,9 +183,8 @@ export function createDurableCoordinatorTools(
             }
           )
           if (!checkPermission()) throw new Error(POLICY_CHANGED)
-          if (!turn || facts.disabled || facts.mandatoryBlock) throw new Error(UNAVAILABLE)
-          if (typeof turn === 'string') throw new Error(turn)
-          const { origin, inputCount } = turn
+          if (!origin || facts.disabled || facts.mandatoryBlock) throw new Error(UNAVAILABLE)
+          if (typeof origin === 'string') throw new Error(origin)
           if (!mayUseTool(origin, tool)) throw new Error(UNAVAILABLE)
           const approvedWork = await api.memo<string>(APPROVED_WORK_MEMO, context)
           if (approvedWork && tool.describeApproval?.(origin, args).identity !== approvedWork)
@@ -159,24 +193,57 @@ export function createDurableCoordinatorTools(
           const result = approvedWork
             ? await tool.execute(origin, args, signal, approvedWork)
             : await tool.execute(origin, args, signal)
-          // Pi requires every call to agree. Only the last admission sees the complete group.
-          const last = turn.lastToolCallId === api.callId
-          const release =
-            tool.delegation &&
-            !result.isError &&
-            inputCount === 1 &&
-            !origin.scheduledRun &&
-            (last ? result.endTurn : turn.lastToolCallId !== undefined)
+          // An accepted assignment can cover only part of one input. Let Pi continue the turn normally.
           return {
             output: [{ type: 'text', text: result.output }],
-            isError: result.isError === true,
-            ...(release && { control: { terminate: true } })
+            isError: result.isError === true
           }
         }
       })
     }),
     hooks: [
       native.hook(native.GenerationTask, {
+        async afterResponse(message, api, context) {
+          try {
+            const turn = await readDurableRootToolTurn(
+              native,
+              root,
+              api,
+              context,
+              (live) => live.run?.taskId === api.taskId
+            )
+            if (!turn || turn.identity.headless || turn.inputCount !== 1 || turn.sourceRefs.size !== 1) return
+            const [sourceRef] = turn.sourceRefs
+            const origin = createTrustedTurn({
+              ...turn.identity,
+              sourceRef,
+              permission: { generationTaskId: api.taskId }
+            })
+            if (!origin || origin.scheduledRun) return
+            const source = personalAssistantService.getPiTurnSource(origin)
+            if (source?.data.paInput?.id !== sourceRef || source.data.paCorrected) return
+            const runtime = application.getExisting('AgentSessionRuntimeService')
+            const first = api.taskId === turn.runId
+            const calls = message.content.filter((part) => part.type === 'toolCall')
+            // A final answer is private, as is every later generation after a delivery or delegation attempt.
+            if (
+              message.stopReason !== 'toolUse' ||
+              !calls.length ||
+              calls.some(({ name }) => assistantDeclarationTools.includes(name) || toolsByName.get(name)?.delegation)
+            ) {
+              runtime?.updateAssistantActivity(origin, first, message.stopReason === 'error' ? '' : null)
+              return
+            }
+            const text = message.content
+              .slice(0, message.content.indexOf(calls[0]))
+              .findLast((part) => part.type === 'text')
+            const label = text && (text.text.trim() && !/[\r\n\u2028\u2029]/u.test(text.text) ? text.text : '')
+            runtime?.updateAssistantActivity(origin, first, label)
+          } catch (error) {
+            context.abortSignal?.throwIfAborted()
+            logger.warn('Could not verify the coordinator activity', { error })
+          }
+        },
         async onYield(_answer, api, context) {
           try {
             const turn = await readDurableRootToolTurn(
@@ -192,7 +259,9 @@ export function createDurableCoordinatorTools(
               const origin = createTrustedTurn({ ...turn.identity, sourceRef, permission })
               return origin && !origin.scheduledRun ? [origin] : []
             })
-            const references = claimMissingResponses(origins)
+            if (!origins.length) return
+            const answered = await answeredSources(api, context, turn)
+            const references = claimMissingResponses(origins.filter((origin) => !answered.has(origin.sourceRef)))
             if (!references.length) return
 
             return {
@@ -217,7 +286,7 @@ export function createDurableCoordinatorTools(
           const tool = toolsByName.get(call.name)
           if (!tool) return
           if (call.parent) return { block: UNAVAILABLE }
-          const turn = await trustedTurn(
+          const origin = await trustedTurn(
             api,
             context,
             matchesDurableRootCall(api, call.id, call.name, 'pending'),
@@ -227,9 +296,8 @@ export function createDurableCoordinatorTools(
               required: tool.requiresInputRef
             }
           )
-          if (!turn) return { block: UNAVAILABLE }
-          if (typeof turn === 'string') return { block: turn }
-          const { origin } = turn
+          if (!origin) return { block: UNAVAILABLE }
+          if (typeof origin === 'string') return { block: origin }
           if (!mayUseTool(origin, tool)) return { block: UNAVAILABLE }
           // The memo belongs to this native tool task and Durable clears it when the task settles.
           const policy = await api.memo(APPROVAL_MEMO, durableToolPolicySnapshot(approval, call.name), context)

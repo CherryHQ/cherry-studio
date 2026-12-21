@@ -1,4 +1,5 @@
 import { insertAgentSessionMessages, setupTestDatabase } from '@test-helpers/db'
+import { publishToUser } from '@test-helpers/db/coordinatorPublication'
 import { seedCoordinatorTurn } from '@test-helpers/db/coordinatorTurn'
 import { MockApplicationUtils } from '@test-mocks/main/application'
 import { eq } from 'drizzle-orm'
@@ -7,13 +8,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { application } from '@application'
 import { agentTaskRunTable } from '@data/db/schemas/agentTaskRun'
 import { jobScheduleTable } from '@data/db/schemas/job'
-import { assistantPublicationTable } from '@data/db/schemas/personalAssistant'
 import { type AgentTaskRunOutcome, agentTaskRunService as runs } from '@data/services/AgentTaskRunService'
 import { isCircuitBreakerPaused } from '@data/services/AgentTaskService'
 import { assistantPublicationService as publications } from '@data/services/AssistantPublicationService'
 import { jobScheduleService as schedules } from '@data/services/JobScheduleService'
 import { onCoordinatorEvent } from '@main/ai/agentSession/coordinatorEvents'
-import { claimMissingResponses, publishToUser } from '@main/ai/agentSession/coordinatorPublication'
+import { claimMissingResponses } from '@main/ai/agentSession/coordinatorPublication'
 import type { TrustedTurn } from '@main/ai/agentSession/paAccess'
 import type { PaPlan } from '@shared/data/api/schemas/paSchedules'
 import type { CherryMessagePart } from '@shared/data/types/message'
@@ -155,11 +155,7 @@ describe('managed schedule settlement', () => {
   }
 
   function notices() {
-    return dbh.db
-      .select()
-      .from(assistantPublicationTable)
-      .all()
-      .filter(({ intent }) => intent.startsWith('schedule:'))
+    return publications.conversation().entries.filter((entry) => entry.kind === 'notice')
   }
 
   it('preserves one verified conditional notice through pause, SQLite rollback and an unknown UI acknowledgement', () => {
@@ -194,8 +190,8 @@ describe('managed schedule settlement', () => {
     expect(notices()).toEqual([])
     schedules.setEnabled(taskId, true)
 
-    dbh.sqlite.exec(`CREATE TEMP TRIGGER fail_notice BEFORE INSERT ON assistant_publication
-      WHEN NEW.intent LIKE 'schedule:%' BEGIN SELECT RAISE(ABORT,'publication fixture fault'); END;`)
+    dbh.sqlite.exec(`CREATE TEMP TRIGGER fail_notice BEFORE UPDATE OF local_publication_id ON agent_task_run
+      WHEN NEW.local_publication_id IS NOT NULL BEGIN SELECT RAISE(ABORT,'publication fixture fault'); END;`)
     try {
       expect(flushScheduledPublications(plan.reportSessionId)).toBe(false)
       expect(record(run.id)).toMatchObject({ report: 'pending', requestedDelivery: { text } })

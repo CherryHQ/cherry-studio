@@ -66,6 +66,19 @@ describe('Pi message display metadata', () => {
     ).toEqual(mcp)
   })
 
+  it('projects Cherry MCP structured details without changing third-party text or legacy results', () => {
+    const result = {
+      content: [{ type: 'text', text: 'receipt' }],
+      details: { structuredContent: { value: 'complete' } }
+    }
+    expect(output('mcp__cherry_tools__example', result).output).toEqual({ value: 'complete' })
+    expect(output('mcp__external__example', result).output).toBe('receipt')
+    expect(
+      output('mcp__cherry_tools__example', { ...result, structuredContent: { structuredContent: { value: 'legacy' } } })
+        .output
+    ).toEqual({ value: 'legacy' })
+  })
+
   it('keeps search results readable by the citation resolver and retains non-text content', () => {
     const results = [{ id: '19ff9dcd-1', title: 'First', url: 'https://a.com', content: 'x' }]
     const search = output(PI_TOOL_CALL_TOOL_NAME, {

@@ -1,20 +1,17 @@
 import { createHash, randomUUID } from 'node:crypto'
 
 import type { AssistantMessage } from '@earendil-works/pi-ai'
-import type {
-  ConversationId,
-  EntryId,
-  AgentChange,
-  ModelRef,
-  Registry,
-  Storage,
-  TaskId
-} from '@earendil-works/pi-durable'
+import type { ConversationId, EntryId, ModelRef, Registry, Storage, TaskId } from '@earendil-works/pi-durable'
 
 import { application } from '@application'
 import type { HostPorts, BehaviorEvent, CallRef } from '@cherrystudio/agent-behavior'
 import { runtimeId, type Thread, type ThreadId } from '@cherrystudio/agent-runtime'
-import type { DurableFollowup, DurableRecoveryWork, PiDurableRuntime } from '@cherrystudio/agent-runtime-pi-durable'
+import type {
+  DurableFollowup,
+  DurableRecoveryWork,
+  PiDurableAgentChange,
+  PiDurableRuntime
+} from '@cherrystudio/agent-runtime-pi-durable'
 import type { AgentSessionContextRow } from '@data/db/schemas/agentSessionContext'
 import { agentService } from '@data/services/AgentService'
 import { agentSessionContextService as contexts } from '@data/services/AgentSessionContextService'
@@ -72,7 +69,7 @@ export interface DurableRoot {
   input: AgentRuntimeConnectInput
   desktop: Awaited<ReturnType<typeof prepareDurableDesktop>>
   behavior: Behavior
-  agent: AgentChange
+  agent: PiDurableAgentChange
   sink?: {
     event(event: AgentRuntimeEvent): void
     behavior(event: BehaviorEvent): void
@@ -419,6 +416,7 @@ export class DurableBackend {
         behavior,
         agent: {
           ...desktop.agentConfig,
+          ...(desktop.coordinatorRoot && { disabledBehaviorTools: ['AskUserQuestion'] }),
           ...(restoreCompaction ? { compaction: null } : {}),
           model: { provider: binding.model.provider, modelId: binding.model.id }
         }
@@ -467,7 +465,7 @@ export class DurableBackend {
         ...handle,
         durable: {
           ...handle.durable,
-          configure: (change: AgentChange) => {
+          configure: (change: PiDurableAgentChange) => {
             if (change !== host.agent) return handle.durable.configure(change)
             return this.hostOperations.queue(async () => {
               const id = host.context.id

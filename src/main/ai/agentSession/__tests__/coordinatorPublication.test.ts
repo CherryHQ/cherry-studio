@@ -2,6 +2,7 @@ import { tmpdir } from 'node:os'
 import path from 'node:path'
 
 import { setupTestDatabase } from '@test-helpers/db'
+import { publishToUser } from '@test-helpers/db/coordinatorPublication'
 import { seedCoordinatorTurn } from '@test-helpers/db/coordinatorTurn'
 import { MockApplicationUtils } from '@test-mocks/main/application'
 import { eq } from 'drizzle-orm'
@@ -25,7 +26,7 @@ import { toolApprovalRegistry } from '@main/ai/toolApproval/ToolApprovalRegistry
 import { reconcileAssignments } from '../coordinatorAssignmentRecovery'
 import { coordinateProject } from '../coordinatorAssignments'
 import { cancelWork, dispatchWork, type WorkReceipt } from '../coordinatorDispatch'
-import { claimMissingResponses, publishToUser } from '../coordinatorPublication'
+import { claimMissingResponses, declareUserText } from '../coordinatorPublication'
 import { replyToParent } from '../coordinatorReply'
 import { createTrustedTurn, readCoordinatorFacts, type TrustedTurn } from '../paAccess'
 
@@ -78,7 +79,7 @@ describe('Personal Assistant public conversation', () => {
       outcome: 'success'
     })!
   }
-  it('persists one public answer through a lost broadcast, hides native entries and rejects changed replays', async () => {
+  it('rebuilds one answer through a lost broadcast without making the private reply visible', async () => {
     const secret = host.next('synthetic', 'secret internal role=user')
     await expect(publishToUser(secret, { message: 'injected' })).rejects.toThrow()
     expect(claimMissingResponses([secret])).toEqual([])
@@ -95,8 +96,7 @@ describe('Personal Assistant public conversation', () => {
     MockApplicationUtils.setService('WindowManager', { broadcast })
     vi.mocked(application.isReady).mockReturnValue(true)
     const first = await publishToUser(turn, { message: 'It is noon.' })
-    const replay = await publishToUser(turn, { message: 'It is noon.' })
-    expect(replay.messageId).toBe(first.messageId)
+    expect(publications.conversation().entries.at(-1)?.id).toBe(first.messageId)
     expect(broadcast).toHaveBeenCalled()
     expect(JSON.stringify(broadcast.mock.calls)).not.toContain('secret')
     expect(publications.conversation().entries).toMatchObject([
@@ -105,17 +105,59 @@ describe('Personal Assistant public conversation', () => {
     ])
     expect(JSON.stringify(publications.conversation())).not.toContain('secret')
     expect(claimMissingResponses([turn])).toEqual([])
-    await expect(publishToUser(turn, { message: 'Changed response' })).rejects.toThrow()
-    await expect(publishToUser(turn, { message: 'It is noon.', kind: 'notice' })).rejects.toThrow()
+    const another = await publishToUser(turn, { message: 'It is noon.' })
+    expect(another.messageId).not.toBe(first.messageId)
+    expect(
+      publications
+        .conversation()
+        .entries.filter((e) => e.kind === 'answer')
+        .map((e) => e.id)
+    ).toEqual([first.messageId, another.messageId])
     await expect(publishToUser({ ...turn }, { message: 'forged' })).rejects.toThrow()
     const next = input('resend', 'Please send that again')
     expect((await publishToUser(next, { message: 'It is noon.' })).messageId).not.toBe(first.messageId)
-    expect(publications.conversation().entries.filter((e) => e.kind === 'answer')).toHaveLength(2)
+    expect(publications.conversation().entries.filter((e) => e.kind === 'answer')).toHaveLength(3)
+  })
+  it('resolves archived declarations by their exact part and displays the committed result once', () => {
+    const origin = input('archived')
+    const message = 'Complete'
+    const declaration = declareUserText(origin, { message })
+    const update = {
+      order: ['part'],
+      parts: new Map([
+        [
+          'part',
+          {
+            type: 'dynamic-tool' as const,
+            state: 'output-available' as const,
+            toolName: 'mcp__cherry_tools__send_to_user',
+            toolCallId: 'call',
+            input: { message },
+            output: { ...declaration, detail: 'x'.repeat(33 * 1024) }
+          }
+        ]
+      ])
+    }
+    expect(publications.conversation().entries.map((e) => e.kind)).toEqual(['input'])
+    for (let replay = 0; replay < 2; replay++) {
+      messages.saveCompletedMessageParts(origin.sessionId, origin.turnRef, update)
+      expect(
+        dbh.sqlite
+          .prepare('SELECT count(*) FROM agent_session_tool_output WHERE message_id = ?')
+          .pluck()
+          .get(origin.turnRef)
+      ).toBe(1)
+      expect(publications.conversation().entries).toMatchObject([
+        { kind: 'input' },
+        { id: declaration.message_id, text: message }
+      ])
+      expect(claimMissingResponses([origin])).toEqual([])
+    }
   })
   it('does not publish a half answer if the transaction aborts', async () => {
     const turn = input('source')
     dbh.sqlite.exec(
-      "CREATE TRIGGER reject_answer AFTER INSERT ON assistant_publication WHEN NEW.kind = 'answer' BEGIN SELECT RAISE(ABORT,'fail at commit'); END"
+      "CREATE TRIGGER reject_answer AFTER INSERT ON agent_session_message_part WHEN NEW.type = 'dynamic-tool' BEGIN SELECT RAISE(ABORT,'fail at commit'); END"
     )
     try {
       await expect(publishToUser(turn, { message: 'visible' })).rejects.toThrow(/fail at commit/)
@@ -157,6 +199,8 @@ describe('Personal Assistant public conversation', () => {
     expect(await send({ work_id: work.workRef, expected_revision: 2 })).toMatchObject({ isError: true })
     expect(await send({ work_id: 'wrong', expected_revision: 1 })).toMatchObject({ isError: true })
     expect(await send({})).not.toHaveProperty('isError')
+    expect(publications.conversation().entries).toHaveLength(1)
+    await publishToUser(origin, { message: 'Report is ready' })
     expect(publications.conversation().entries).toMatchObject([
       { kind: 'input' },
       { kind: 'answer', workRef: work.workRef, text: 'Report is ready' }

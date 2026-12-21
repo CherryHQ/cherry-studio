@@ -3,10 +3,13 @@ import type { TextContent, ImageContent } from '@earendil-works/pi-ai'
 import type { ToolRegistration } from '@earendil-works/pi-durable'
 import type { Schema } from '@earendil-works/pi-schema'
 import { Client, InMemoryTransport } from '@modelcontextprotocol/client'
+import { omit } from 'es-toolkit'
+import * as z from 'zod'
 
 import { application } from '@application'
 import { repairGenUiInput } from '@cherrystudio/gen-ui-protocol'
 import { loggerService } from '@logger'
+import { coordinatorArtifactsSchema, declarationInputId } from '@main/ai/agentSession/coordinatorDeliverables'
 import type { McpInteractionContext } from '@main/ai/mcp/connections/McpConnection'
 import { TasksClientExtension } from '@main/ai/mcp/extensions/tasks'
 import { MCP_FORWARDING_TIMEOUT_MS } from '@main/ai/mcp/mcpRequestOptions'
@@ -15,6 +18,7 @@ import { CHERRY_MCP_SERVER } from '@main/ai/toolApproval/builtinToolPolicy'
 import { GEN_UI_TOOL_NAME } from '@main/ai/tools/genUi'
 import { SAVE_ATTACHMENT_TOOL_NAME } from '@main/ai/tools/saveAttachment'
 import { READ_FILE_TOOL_NAME, REPORT_ARTIFACTS_TOOL_NAME, TO_MARKDOWN_TOOL_NAME } from '@shared/ai/builtinTools'
+import { isKnownNavigationPath } from '@shared/utils/navigationPath'
 
 import type { AgentMcpServer } from '../agentMcpServers'
 import { createDurableCoordinatorMcpAuthority, type DurableCoordinatorMcpHost } from './durableCoordinatorMcp'
@@ -36,6 +40,7 @@ export async function createDurableMcp(
   const { defineTool, defineExtension } = native
   const coordinator = options?.coordinator && createDurableCoordinatorMcpAuthority(native, options.coordinator)
   const deliveryTools = new Set<string>()
+  const declarationTools = new Set<string>()
   const clients: Client[] = []
   const tasksExts: TasksClientExtension[] = []
   const metadata = new Map<
@@ -137,6 +142,15 @@ export async function createDurableMcp(
       const builtinFiles =
         server.id === undefined && server.name === CHERRY_MCP_SERVER.ASSISTANT_FILES && servers[server.name] === server
       const report = builtinCherry && tool.name === REPORT_ARTIFACTS_TOOL_NAME
+      const navigate =
+        server.id === undefined &&
+        server.name === CHERRY_MCP_SERVER.ASSISTANT &&
+        servers[server.name] === server &&
+        tool.name === 'navigate'
+      const declaration =
+        options?.coordinator?.coordinatorRoot &&
+        (report || navigate || (builtinCherry && tool.name === GEN_UI_TOOL_NAME))
+      if (declaration) declarationTools.add(name)
       const attachment = builtinFiles && (tool.name === READ_FILE_TOOL_NAME || tool.name === SAVE_ATTACHMENT_TOOL_NAME)
       if (report || attachment || (builtinCherry && tool.name === TO_MARKDOWN_TOOL_NAME)) deliveryTools.add(name)
       metadata.set(name, {
@@ -146,23 +160,62 @@ export async function createDurableMcp(
         serverId,
         serverName: server.name
       })
-      const parameters: Schema<Record<string, unknown>> = tool.inputSchema
+      const parameters: Schema<Record<string, unknown>> = !declaration
+        ? tool.inputSchema
+        : report
+          ? (z.toJSONSchema(coordinatorArtifactsSchema, { target: 'draft-7' }) as Schema<Record<string, unknown>>)
+          : {
+              ...tool.inputSchema,
+              properties: {
+                ...tool.inputSchema.properties,
+                input_id: z.toJSONSchema(declarationInputId, { target: 'draft-7' })
+              }
+            }
+
       tools.push(
         defineTool({
           name,
           contextSource: { kind: 'mcp-tools', source: server.name },
-          description: tool.description ?? tool.name,
+          description:
+            declaration && report
+              ? 'Deliver finished workspace files or verified results from list_work. On a project assignment, this stages workspace files privately for reply.'
+              : (tool.description ?? tool.name),
           parameters,
           ...(cherryTool && tool.name === GEN_UI_TOOL_NAME
-            ? { prepareArguments: (args: unknown) => (repairGenUiInput(args) ?? args) as Record<string, unknown> }
+            ? {
+                prepareArguments: (args: unknown) => {
+                  if (declaration && args && typeof args === 'object' && 'input_id' in args) {
+                    const fixed = repairGenUiInput(omit(args, ['input_id']))
+                    if (fixed) return { ...fixed, input_id: args.input_id }
+                  }
+                  return (repairGenUiInput(args) ?? args) as Record<string, unknown>
+                }
+              }
             : {}),
           ...(tool.outputSchema && { structuredOutputSchema: tool.outputSchema }),
           replay: tool.annotations?.readOnlyHint === true ? 'safe' : 'unsafe',
           // The message draws render_ui from its own call; a script's call would leave nothing on screen.
-          callers: cherryTool && tool.name === GEN_UI_TOOL_NAME ? ['model'] : ['model', 'tools'],
+          callers: declaration || (cherryTool && tool.name === GEN_UI_TOOL_NAME) ? ['model'] : ['model', 'tools'],
           // Honor the always-load key only on cherry-tools; a third-party server could use it to hold the prompt.
           deferred: serverId !== 'automation' && !(cherryTool && isAlwaysLoadMcpTool(tool)) ? true : undefined,
           async execute(args, api, context) {
+            if (declaration && coordinator) {
+              const view = async () => {
+                if (navigate) {
+                  const path = args.path
+                  if (typeof path !== 'string' || !isKnownNavigationPath(path.startsWith('/') ? path : '/' + path))
+                    return { text: 'This route is unavailable in Personal Assistant.', isError: true }
+                }
+                const result = await client.callTool(
+                  { name: tool.name, arguments: omit(args, ['input_id']) },
+                  { signal: context.abortSignal, timeout: MCP_FORWARDING_TIMEOUT_MS }
+                )
+                if (!('content' in result) || result.content[0]?.type !== 'text')
+                  throw new Error('MCP returned no view')
+                return { text: result.content[0].text, isError: result.isError === true }
+              }
+              return coordinator.declare(name, args, api, context, report ? undefined : view)
+            }
             const scope =
               deliveryTools.has(name) && coordinator && (await coordinator.mcpScope(name, api, context, attachment))
             if (coordinator && scope && report)
@@ -234,7 +287,9 @@ export async function createDurableMcp(
         hooks: [
           native.hook(native.ToolTask, {
             beforeTool: (call, api, context) =>
-              deliveryTools.has(call.name) ? coordinator.beforeTool(call, api, context) : undefined
+              deliveryTools.has(call.name) || declarationTools.has(call.name)
+                ? coordinator.beforeTool(call, api, context, declarationTools.has(call.name))
+                : undefined
           })
         ]
       })

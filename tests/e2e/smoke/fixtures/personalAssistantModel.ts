@@ -9,6 +9,7 @@ export const paTools = {
   list: 'mcp__cherry_tools__list_work',
   dispatch: 'mcp__cherry_tools__dispatch_work',
   publish: 'mcp__cherry_tools__send_to_user',
+  render: 'mcp__cherry_tools__render_ui',
   read: 'mcp__assistant_files__read_file',
   write: 'write',
   report: 'mcp__cherry_tools__report_artifacts',
@@ -86,7 +87,9 @@ export const workListShape = z.object({
   )
 })
 export const acceptedShape = workIdentity.extend({ accepted: z.literal(true), item: z.int().positive() })
-export const publicationShape = z.object({ message_id: z.uuid() })
+const declaration = z.object({ id: z.uuid(), sourceId: z.string().min(1) })
+export const publicationShape = z.object({ message_id: z.uuid(), pa: declaration })
+export const artifactShape = z.strictObject({ message_id: z.uuid(), delivered: z.int().positive() })
 
 export function inputMaterialLabel(materials: string[], filename: string): string {
   const matches = materials.flatMap((material) => {
@@ -243,6 +246,23 @@ export async function callTool(
   return { request: await model.follow(step, call), call }
 }
 
+export async function reportFiles(
+  model: PersonalAssistantModel,
+  request: MockChatRequest,
+  step: string,
+  args: Record<string, unknown>
+) {
+  const tools = z.array(z.object({ function: z.object({ name: z.string() }) })).parse(request.body.tools)
+  if (!tools.some((tool) => tool.function.name === paTools.report)) {
+    const found = await callTool(model, request, 'find the file delivery tool', paTools.search, {
+      query: paTools.report,
+      limit: 1
+    })
+    request = found.request
+  }
+  return callTool(model, request, step, paTools.report, args)
+}
+
 export function workerRequest(model: PersonalAssistantModel, prompt: string) {
   return model.next(
     'worker received delivery',
@@ -268,7 +288,7 @@ export async function receiptResult(
   const listed = toolJson(list.request, list.call, workListShape)
   return {
     ...list,
-    args: { message, ...work, attachments: [completedArtifact(listed.work, work.work_id, filename)] }
+    args: { summary: message, ...work, artifacts: [completedArtifact(listed.work, work.work_id, filename)] }
   }
 }
 
@@ -321,11 +341,7 @@ export async function writeResult(
     content: `${artifact.visible}\n`
   })
   assert.ok(/successfully wrote/i.test(toolText(written.request, written.call)), 'Worker could not write the report')
-  const discover = await callTool(model, written.request, 'discover report registration', paTools.search, {
-    query: paTools.report,
-    limit: 1
-  })
-  const registered = await callTool(model, discover.request, 'register report', paTools.report, {
+  const registered = await reportFiles(model, written.request, 'register report', {
     artifacts: [{ path: artifact.name }]
   })
   assert.equal(toolText(registered.request, registered.call), 'Recorded 1 artifact(s).')

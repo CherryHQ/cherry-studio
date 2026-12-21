@@ -15,6 +15,7 @@ export { createPiDurableRuntime } from './runtime'
 export type {
   PiDurableRuntime,
   PiDurableRuntimeOptions,
+  PiDurableAgentChange,
   PiDurableRuntimeBehavior,
   PiDurableThreadHandle,
   PiDurableInputDraft,

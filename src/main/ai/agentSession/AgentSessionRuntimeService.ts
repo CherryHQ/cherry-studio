@@ -6,6 +6,7 @@ import { v7 as uuidv7 } from 'uuid'
 
 import { application } from '@application'
 import { hasProductInputId, runtimeId, type SubmitResult } from '@cherrystudio/agent-runtime'
+import { notifyDataApiDataChange } from '@data/dataApiDataChange'
 import type { AgentSessionContextRow } from '@data/db/schemas/agentSessionContext'
 import type { DbOrTx } from '@data/db/types'
 import { agentService } from '@data/services/AgentService'
@@ -226,7 +227,7 @@ import {
   nativeOutcomeTerminal,
   normalizeWorkOutputTruncationError
 } from './nativeSubmission'
-import { assertSessionAccess } from './paAccess'
+import { assertSessionAccess, type TrustedTurn } from './paAccess'
 import { AgentSessionMessageBackend } from './persistence/AgentSessionMessageBackend'
 import { readDurableCoordinatorInputResult } from './recoverCoordinatorInput'
 import { relocateSystemWorkspaces } from './relocateSystemWorkspaces'
@@ -355,6 +356,8 @@ export interface AgentSessionInteractionState {
 }
 
 type AgentSessionRun = {
+  /** Only live, foreground PA turns may show a label. null closes this channel for the rest of the reply. */
+  assistantActivity?: string | null
   coordinatorInput?: true
   managedScheduleRunId?: string
   managedScheduleInitialization?: boolean
@@ -939,6 +942,48 @@ export class AgentSessionRuntimeService extends BaseService {
     return entry ? this.liveTurn(entry)?.runId : undefined
   }
 
+  private assistantActivityTurn(sessionId: string, inputId: string, replyId: string) {
+    const entry = this.entries.get(sessionId)
+    if (!entry || entry.closing || entry.stopping || entry.agentType !== 'pi-durable') return
+    const turn = this.liveTurn(entry)
+    if (
+      !turn ||
+      turn.runId !== replyId ||
+      turn.headless ||
+      turn.managedScheduleRunId ||
+      turn.origin ||
+      turn.continuedInBackground ||
+      turn.abortController.signal.aborted ||
+      turn.taskIds.length !== 1 ||
+      turn.taskIds[0] !== inputId ||
+      turn.userMessage.id !== inputId ||
+      turn.userMessage.delivery
+    )
+      return
+    return turn
+  }
+
+  readAssistantActivity(sessionId: string, inputId: string, replyId: string): string | undefined {
+    return this.assistantActivityTurn(sessionId, inputId, replyId)?.assistantActivity || undefined
+  }
+
+  updateAssistantActivity(origin: TrustedTurn, firstGeneration: boolean, label: string | null | undefined): void {
+    const turn = this.assistantActivityTurn(origin.sessionId, origin.sourceRef, origin.turnRef)
+    // A recovered generation has no live evidence of what the preceding calls already delivered.
+    if (!turn || turn.assistantActivity === null || (!firstGeneration && turn.assistantActivity === undefined)) return
+    const previous = turn.assistantActivity || undefined
+    turn.assistantActivity = label === undefined ? (previous ?? '') : label
+    if (previous !== (turn.assistantActivity || undefined)) notifyDataApiDataChange([{ endpoint: '/pa/conversation' }])
+  }
+
+  private clearAssistantActivity(turn: AgentSessionRun | undefined, close = false): void {
+    if (!turn || turn.assistantActivity === null) return
+    const previous = turn.assistantActivity
+    if (close) turn.assistantActivity = null
+    else if (previous) turn.assistantActivity = ''
+    if (previous) notifyDataApiDataChange([{ endpoint: '/pa/conversation' }])
+  }
+
   hasPendingWorkApproval(deliveryId: string): boolean {
     return toolApprovalRegistry.hasPendingWorkApproval(deliveryId)
   }
@@ -1453,6 +1498,7 @@ export class AgentSessionRuntimeService extends BaseService {
     const taskIds = [...new Set([...run.taskIds, ...inputs.map(({ message }) => message.id)])]
     agentSessionMessageService.linkReply(entry.sessionId, taskIds, run.runId)
     run.taskIds = taskIds
+    if (taskIds.length !== 1) this.clearAssistantActivity(run, true)
     this.attachPendingRunCheckpoints(entry, run)
   }
 
@@ -1979,6 +2025,7 @@ export class AgentSessionRuntimeService extends BaseService {
     const fastMode = opts.fastMode === true
 
     const turn = this.currentTurn(entry)
+    if (!opts.followUp) this.clearAssistantActivity(turn, true)
     // Refresh before steering so a changed session model queues a new turn.
     // Scheduled headless inputs continue to use the Agent default.
     const latestEffectiveModel =
@@ -3958,6 +4005,7 @@ export class AgentSessionRuntimeService extends BaseService {
         this.deliverRuntimeChunk(entry, event)
         break
       case 'tool-approval-request':
+        this.clearAssistantActivity(this.liveTurn(entry))
         this.handleToolApprovalRequest(entry, event.request)
         break
       case 'tool-approval-withdrawn': {
@@ -4059,6 +4107,7 @@ export class AgentSessionRuntimeService extends BaseService {
         break
       }
       case 'api-retry':
+        this.clearAssistantActivity(this.liveTurn(entry))
         this.handleApiRetry(entry, event.retry)
         break
       case 'local-turn-usage': {
@@ -5725,6 +5774,7 @@ export class AgentSessionRuntimeService extends BaseService {
    *  is synchronous, so a trailing event in the same connection loop already reads not-live
    *  and never touches the closed controller). */
   private closeTurn(turn: AgentSessionRun): void {
+    this.clearAssistantActivity(turn, true)
     try {
       turn.controller?.close()
     } catch {
@@ -5735,6 +5785,7 @@ export class AgentSessionRuntimeService extends BaseService {
   }
 
   private errorTurn(turn: AgentSessionRun, error: unknown): void {
+    this.clearAssistantActivity(turn, true)
     try {
       turn.controller?.error(error)
     } catch {

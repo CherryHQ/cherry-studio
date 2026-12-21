@@ -260,6 +260,26 @@ export function historicalMaterialWorksTx(tx: DbOrTx, sessionId: string, deliver
   return authorized
 }
 
+export function artifactMessageTx(tx: DbOrTx, sessionId: string, id: string) {
+  const row = tx
+    .select({ id: messages.id, data: messages.data, replyId: messages.replyId, role: messages.role })
+    .from(messages)
+    .where(and(eq(messages.sessionId, sessionId), eq(messages.id, id)))
+    .get()
+  if (!row) throw unavailableMaterial()
+  return row
+}
+
+/** Keep private drafts on the assignment's original reply, separate from the files actually returned upstream. */
+export function assignmentDraftTx(tx: DbOrTx, assignment: AssistantWorkRow) {
+  const { sessionId, deliveryId } = assignment
+  const start = artifactMessageTx(tx, sessionId, deliveryId)
+  if (!start.replyId) return
+  const draft = artifactMessageTx(tx, sessionId, start.replyId)
+  if (draft.role !== 'assistant') throw unavailableMaterial()
+  return draft
+}
+
 export function recordCoordinatorArtifactsTx(
   tx: DbOrTx,
   request: Pick<NonNullable<ReturnType<typeof readCoordinatedMaterialDeliveryTx>>, 'id' | 'data'>,

@@ -18,8 +18,10 @@ sources:
   - src/main/data/services/utils/coordinatorAgent.ts
   - src/main/data/api/handlers/personalAssistant.ts
   - src/main/ai/agentSession/coordinatorPublication.ts
+  - src/main/ai/agentSession/coordinatorDeliverables.ts
   - src/main/ai/agentSession/coordinatorPlans.ts
   - src/main/data/services/AssistantPublicationService.ts
+  - src/main/data/services/assistantDeclarations.ts
   - src/main/data/services/coordinatedMessageVisibility.ts
   - src/main/data/db/schemas/personalAssistant.ts
   - src/shared/data/api/schemas/personalAssistant.ts
@@ -27,6 +29,7 @@ sources:
   - src/main/ai/messages/coordinatorAttachments.ts
   - src/main/data/services/assistantMaterials.ts
   - src/main/ai/runtime/piDurable/durableCoordinatorMcp.ts
+  - src/main/ai/runtime/piDurable/durableMcp.ts
   - src/main/ai/runtime/piDurable/durableCoordinatorToolScope.ts
   - src/main/ai/runtime/piDurable/durableRootToolAuthority.ts
   - src/main/ai/runtime/piDurable/durableCoordinatorTools.ts
@@ -411,8 +414,11 @@ Committed deliveries and schedule outcomes notify the session queue by reference
 The local Plans dialog reads `GET /pa/schedules`. The dialog and the coordinator share one command for changes to instructions, delivery mode, conditions and timing. The `ai.pa.schedule.change` command verifies the window and the plan revision before accepting a change. Main supplies the operation ID for a manual run. An exact retry returns the original `run_id`, `plan_id`, `plan_revision` and current status.
 
 A user can ask a project coordinator about runs of plans it owns. The native
-`schedule_run_status` tool requires a single verified input. Optional
-`plan_id` and `run_id` filters narrow the recent runs visible to that owner.
+`schedule_run_status` tool selects a single verified input. Omit `input_id`
+when the turn has one input. If several are active, supply one of their
+IDs. An ambiguous or stale selection returns a tool error, so the model
+can retry without mistaking it for an empty history. Optional `plan_id`
+and `run_id` filters narrow the recent runs visible to that owner.
 Each result includes those IDs, `plan_revision`, `scheduled_at`, `status`,
 `report` and `reason_code`. A lookup cannot switch the active run.
 A plan with `next_turn` awareness contributes a status once to the next eligible
@@ -581,10 +587,10 @@ inputs are excluded from this fallback.
 
 ### Personal Assistant work requests
 
-The global Pi root can use `list_work`, `dispatch_work`, `coordinate_project`,
-`cancel_work` and `send_to_user`. Direct project input stays in its workspace.
-The project can dispatch there and publish with `send_to_user`. A project
-handling a delegation uses `list_work`, `dispatch_work` and `reply`. It can
+The global Pi root can use `list_work`, `dispatch_work`, `coordinate_project`
+and `cancel_work`. Direct project input stays in its workspace. Both roots
+can answer their own users with text, files, UI or navigation links.
+A project handling a delegation reports exclusively through `reply`. It can
 assign only the default worker in that workspace. Custom Agents, ordinary
 sessions, worktrees, other projects and child threads are outside that
 delegation. [Scheduled runs](#personal-assistant-managed-plans) have their
@@ -646,13 +652,13 @@ a partial failure, correct only failed or missing items. If acceptance is uncert
 check the original items with `list_work` before retrying. Use
 `group.items` only when the user requested a joint delivery.
 
-Outside scheduled runs, Pi Durable can end a single-input turn through
-native `terminate` when every tool in the round dispatched work successfully
-and every declared joint item has been accepted. Failure, missing items,
-multiple inputs or a mix of tools leave the turn open for further processing.
-Acceptance alone never wakes the sender. The worker or project continues
-independently, and its receipt can wake the requester later. Ending the
-dispatch turn leaves both completion and public delivery outstanding.
+Each successful dispatch returns its acceptance to the current model loop.
+The coordinator can answer another question in the same input, make a
+second assignment or correct a failed item. Once only the background work
+remains, it ends the turn normally without polling. Acceptance never
+starts a separate turn. The worker or project continues independently,
+and a later receipt can wake the requester. A successful dispatch leaves
+completion and public delivery outstanding.
 
 Revisions retain the original branch, executor, workspace and environment.
 An initial delivery to an ordinary conversation uses its validated branch
@@ -705,8 +711,8 @@ report's own `message_id`. A progress notice leaves
 `deliveryInReplyTo` empty and keeps the original review time. Only the final
 notice references the start there. The final outcome and its delivery
 commit together. An identical retry returns that delivery, while a
-conflicting final or a late progress update fails. Public answers still
-require an authorized `send_to_user` call at the original entry.
+conflicting final or a late progress update fails. Only the coordinator that
+received the original user request can publish the result to that user.
 
 When several public assignments are open, `list_work` can return
 `assignments[].results` for each assignment eligible for a reply. Select each
@@ -832,8 +838,14 @@ limit for document conversion applies to `to_markdown` only on this path.
 
 Saving a copy rechecks the grant during publication. A saved copy follows
 the access rules of the destination workspace. Sessions using other
-worktrees may see different files. A project can return only the selected
-output files of the assignment's current workers.
+worktrees may see different files.
+
+During an assignment, the project coordinator can use `report_artifacts`
+to stage its own workspace files privately. Each snapshot stays with the
+assignment across turns. A final `reply` with a successful or partial outcome
+can select these files and verified results from the assignment's current
+workers. Pass the returned `delivery_id` and `file_entry_id` pairs in
+`attachments`. Only the selected files reach the assigning coordinator.
 
 The worker reports files explicitly through `report_artifacts`. Only files
 under its execution workspace can become retained snapshots. A successful
@@ -846,22 +858,43 @@ already read.
 
 ### Public responses and work cards
 
-Main registers a user input in `assistant_publication` when it accepts the
-original message, including a queued Steer or Follow-up. Recovery reuses the
-same entry. A card selection pins a work reference and revision. Main checks
+Main records a private `paInput` marker on the accepted user message,
+including a queued Steer or Follow-up. Recovery reuses the same entry.
+A card selection pins a work reference and revision. Main checks
 the selection before accepting the input and again before dispatch,
 cancellation and publication. A request can publish progress on its own
 successor revision. A newer revision from another request requires a new
 selection. An internal delivery with a user role cannot create a public
 input.
 
-`send_to_user` publishes locally. The live request identifies the recipient.
-To identify work, pass `work_id` and `expected_revision`. Each attached
-output needs its `delivery_id` and `file_entry_id` from that work or a ready
-joint member. The publication and selected outputs commit together.
-A retry of the same input, intent and content returns the original `message_id`.
-Changed content conflicts. A new user request can explicitly ask to resend.
-The local receipt says nothing about delivery to another application.
+The live request identifies the local recipient. Use `send_to_user` for
+text, `render_ui` for an interactive view and `navigate` for a link the user
+can open. `report_artifacts` accepts an `artifacts` list. Each item names
+either a finished file by `path` inside the coordinator's workspace or a
+verified result by `delivery_id` and `file_entry_id` from `list_work`.
+When specifying a `work_id`, include its `expected_revision`. Results must
+belong to the selected work or a ready joint member. Reporting the same
+verified results again for the request and its receipt reuses the declaration.
+A conflicting summary fails. A new user request can ask to resend the files.
+On direct delivery the model receives `message_id` and the number of files
+in `delivered`. Pi retains the full selection in its structured tool details
+so a model-facing output limit cannot truncate the public file list.
+
+Main binds the source input and file references to each declaration.
+Pi commits the result on the original tool part. The public view reads
+successful parts in reply order, including archived tool results. Replaying
+one declaration keeps its ID. Two separate calls can have identical text.
+A failed or preliminary result adds no public entry. A local response
+does not confirm delivery to another application.
+
+A short text block before a regular tool can label the wait indicator for
+one live interactive input. Steering clears it. Final prose, reasoning and
+private receipts stay out of the public view. Restart restores committed
+parts and work cards without the temporary label.
+
+The upgrade reads old replies from a read-only archive on their source
+messages. New replies use session parts exclusively. Scheduled notices
+come from settled task runs and need no synthetic assistant message.
 For an eligible scheduled notice, `queued: true` leaves publication pending
 settlement. Scheduled files use `schedule_request_delivery` within that run.
 
@@ -878,7 +911,8 @@ invites open windows to read the view again. Reopening after a lost event
 reads the committed entries directly.
 
 At a Pi yield, Main may claim one correction per unanswered user input or
-eligible work receipt. An accepted work card already covers the initial
+eligible work receipt by setting `paCorrected` on the source message.
+An accepted work card already covers the initial
 request. A queued input or a crash may prevent a claimed correction from
 running. If the reply settles without a valid outlet, the public view exposes
 a retry state. It never substitutes the model's private final text.

@@ -5,6 +5,7 @@ import { useTranslation } from 'react-i18next'
 import { getNodeText } from '@renderer/utils/reactNodeText'
 
 import { useOptionalMessageListActions } from '../MessageListProvider'
+import type { MessageListActions } from '../types'
 export { isKnownNavigationPath } from '@shared/utils/navigationPath'
 
 interface NavigateToolInput {
@@ -117,11 +118,13 @@ function getRouteInfo(path: string) {
 export function NavigateToolInline({
   input,
   output,
+  onNavigate,
   children
 }: {
   children?: ReactNode
   input?: NavigateToolInput | Record<string, unknown>
   output?: unknown
+  onNavigate?: MessageListActions['navigateToRoute']
 }) {
   const typedInput = input as NavigateToolInput | undefined
   const basePath = typedInput?.path ?? ''
@@ -159,7 +162,8 @@ export function NavigateToolInline({
         : ''
   const isSuccess = outputText.includes('Navigate link created')
 
-  const navigateToRoute = useOptionalMessageListActions()?.navigateToRoute
+  const actions = useOptionalMessageListActions()
+  const navigateToRoute = onNavigate ?? actions?.navigateToRoute
 
   const handleClick = () => {
     if (!basePath || !navigateToRoute) return

@@ -98,11 +98,21 @@ Keep project membership, current responsibility and the return route separate. A
 | `coordinate_project` | Persist the assignment, recipient, revision and return anchor with a `none` delivery to the fixed project main session | The start message may be consumed while the commitment is open |
 | `reply(final=false)` | Send meaningful progress to the direct parent using `assignment_id`. Leave `deliveryInReplyTo` empty | No closure, deadline extension or automatic restart |
 | `reply(final=true)` | Check ownership and revision, close the commitment and write its one final reply in one transaction. Reserve `deliveryInReplyTo` for that start ID | The child commitment closes. Parent acceptance remains independent |
-| `send_to_user` | Commit visible content, retained files, visibility, original destination and deduplication receipt together | Local publication only. Reading and third-party delivery are separate |
+| `send_to_user` | Declare text for the original user entry. Pi commits the successful result | Preserve part order and replay the same declaration once |
+| `render_ui`, `navigate` | Reuse the existing view and navigation tools at the verified user entry | A complete view can answer on its own. Button clicks create new inputs |
+| `report_artifacts` | Select finished workspace files or verified child results in display order | Deliver to the user entry. An assigned project stages its own files privately and selects them in `reply` |
 
 Keep [Delivery](../../../../src/shared/ai/agentSessionDelivery.ts) at `none` and `completion`. Its `accepted`, `delivering`, `consumed` and `failed` states track transport. Only `delivering` may own `turnRef`. A migration and a test may finish after the project coordinator returns. The first result can wake it for a progress decision. The second can produce a final success, partial result, failure or cancellation. A tool that returned a final result before its turn was interrupted must not publish a second one.
 
 When several valid inputs share a turn, writes must specify the current input message’s `input_id`. For an upward report, `assignment_id` identifies the project assignment’s original `delivery_id`. Omit it only for a single eligible assignment. Otherwise choose by title and revision. Never infer the parent from the latest input, UI tab or model-supplied destination. Multiple results may wake the parent individually. If the user asks for a joint delivery, record all expected items before or with the first acceptance. Keep failed or undispatched items visible. A crash after dispatching only the report must not erase the outstanding résumé. Revisions replace only the affected slot.
+
+Only bound global and project coordinator roots exclude `AskUserQuestion`. For clarification, the coordinator asks via `send_to_user` or an available `render_ui` view, then ends the turn. The answer returns to the original entry as a new input. An assigned project reports the blocker to its parent through `reply`. Ordinary sessions retain their question flow and tool approvals remain unchanged.
+
+When delegated work requires a user decision, a Pi worker asks through `AskUserQuestion` at the original user entry. Main reuses the ownership and routing checks for approvals and returns structured answers directly to the original live call. Global work routed through a project returns to the global entry. Direct project work returns to that project. Answers grant no tool permissions. Only the requesting worker waits. Coordinators can query the waiting state on demand. Questions and answers do not wake coordinators or append an SR by default. Stale or duplicate responses cannot affect another request. Native subagents and unattended schedules gain no new interaction rights.
+
+Show pending requests above the separate coordinator composer. Give each question and approval its own collapsible card. Expand all cards by default, including new arrivals. Keep each card’s expansion state when the list refreshes or other requests arrive or resolve. Hide the area when no requests remain. Cards never take keyboard focus on arrival, refresh or removal. Users can click or press `Tab` to enter a card. Preserve the composer’s draft, caret, selection and IME composition. Pressing `Enter` in the composer must never answer a question or approve an action on a card.
+
+Session parts retain each reply. Private source metadata holds the input selection and one correction claim. Work and delivery identify the result revision. Settled task runs own scheduled notices. Upgrade preserves prior replies without adding a separate publication record for new ones. A brief action label before a regular tool may appear while the user waits. It clears on steering or completion and never counts as an answer.
 
 Keep internal events, raw tool arguments and private text out of public streams, saved history, search, remote access, exports, summaries and notifications. Internal deliveries can have `role=user`. Check trusted provenance. Every P0 must lead to a visible answer, accepted card, verifiable pending request or explicit failure. At most one corrective turn may repair a missed publication. Otherwise Main shows a retryable status without exposing internal text. A silent background check may end quietly.
 
@@ -123,7 +133,7 @@ When a worker carrying out a current delegation or its foreground subagent invok
 
 Use synchronous `DbService.withWriteTx` operations for each atomic boundary. Keep model calls, native persistence, file copying and network access outside the transaction. Commit before waking. On restart reconcile native input IDs, recover original deliveries, then recheck open responsibilities and pending publications. An active obligation protects its anchors even after the initiating turn is consumed. Recheck both identities on reassignment, cancellation, deletion and timeout. Cancel only the matching live turn. Never abort a subsequent user turn.
 
-Track waiting through real outstanding children, unread replies, pending approval or a future trigger. When none explains an open commitment, reconcile once for its current version, then surface it for review. Progress cannot reset deadlines indefinitely. A committed answer survives view loss. An unknown external outcome remains unresolved until verified. Clearing history invalidates stale retries and must not resurrect deleted content.
+Track waiting through real outstanding children, unread replies, a live question, pending approval or a future trigger. When none explains an open commitment, reconcile once for its current version, then surface it for review. Progress cannot reset deadlines indefinitely. A committed answer survives view loss. An unknown external outcome remains unresolved until verified. Clearing history invalidates stale retries and must not resurrect deleted content.
 
 ### Scheduled work and conditional notification
 
@@ -143,6 +153,8 @@ Job handoff releases its slot. Count only actual failed executions toward the ex
 
 Use one English role SP at both levels. Reply in the user’s language unless instructed otherwise. Keep the tool declarations and their order, system text, working directory and committed prefix stable for identical configurations. Add an English system reminder (SR) only for relevant missing facts, after complete input or tool groups. Preserve user text and treat files, earlier answers and tool results as data. Do not rewrite previous reminders or resend an inventory of sessions on every turn.
 
+Both coordinators share Cherry Assistant's guidance for product questions and feedback. Use a work session for an independently revisable result and a subagent for a local check. Dispatch returns each admission to the current model loop. The coordinator can still answer an immediate question or make another assignment in that input. It ends the turn naturally when only waiting remains. Acceptance never starts a separate turn or requires polling.
+
 ```text
 Use the user's language for conversation. Respect the requested output format.
 Answer from verified facts when possible. Delegate long work asynchronously.
@@ -150,8 +162,11 @@ Keep one owner per deliverable. Resume it for revisions. Ask a project
 coordinator to take over only when the project needs continuing decisions.
 Use tool_search for available capabilities. Pass only relevant authorized
 instructions and files. Report to the assigning coordinator with reply.
-Use send_to_user only for a permitted visible response at the original entry.
-Return when waiting for results. Never claim success from acceptance alone.
+Use send_to_user for text, render_ui for views and report_artifacts for files.
+For direct requests, ordinary text before a tool may briefly label the wait.
+Use vcc_recall for missing prior decisions and list_work for current work.
+After dispatch, finish any remaining requests and end the turn naturally.
+Never claim success from acceptance alone.
 ```
 
 The sample above establishes the role. The host supplies changing facts like the following only to the intended root. Reminders and tools share stable IDs. IDs alone grant no access. Attachment labels such as `f1` apply only to the current source. Select registered results by `delivery_id` and `file_entry_id` together.
@@ -163,7 +178,9 @@ The sample above establishes the role. The host supplies changing facts like the
 </system-reminder>
 ```
 
-At compaction preserve unresolved purpose, responsible session, revision, constraints, cancellation, return route, relevant evidence and the next decision. Use a coordinator-only instruction where supported. Keep native compaction, accounting and recovery for ordinary sessions and Subagents. Reconcile against durable facts at resume. Reject stale revisions and exclude revoked source material, including inseparable summaries. Rebuild the authorized context when required. Compare serialized prefixes between equivalent requests. Report actual provider cache hits separately.
+On first use of a bound input in a model request, store its rendered factual reminder in private source metadata. An empty string records that none was needed. Retries and restarts reuse the original bytes. Later results belong to a subsequent eligible input. Main still verifies current permissions and revisions at tool execution. For `schedule_run_status` with multiple inputs, supply `input_id`. An ambiguous selection prompts a retry.
+
+At compaction preserve unresolved purpose, responsible session, revision, constraints, cancellation, return route, relevant evidence and the next decision. Keep native compaction, accounting and recovery for coordinators, ordinary sessions and Subagents. Reconcile against durable facts at resume. Reject stale revisions and exclude revoked source material, including inseparable summaries. Rebuild the authorized context when required. Compare serialized prefixes between equivalent requests. Report actual provider cache hits separately.
 
 Use existing settings and explicitly handed-off preferences. Current user instructions override project conventions, which override shared preferences within policy. Reusing Cherry Assistant can share Agent-level memory across workspaces. Project instructions and the project main session carry local decisions. Do not clone memory files or build a new synchronization layer. Cross-Agent preference sharing depends on separate upstream support and does not block the first release.
 

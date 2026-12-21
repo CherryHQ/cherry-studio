@@ -938,39 +938,65 @@ export async function registerCoordinatorArtifacts(
   signal: AbortSignal,
   scope: LiveMaterialScope | undefined = getLiveCoordinatorToolScope(context.sessionId)
 ): Promise<string[] | undefined> {
-  const database = application.get('DbService')
-  const db = database.getDb()
+  const db = application.get('DbService').getDb()
   const request = liveCoordinatedDelivery(context.sessionId, db)
   if (!request || request.deliveryInReplyTo) return
   if (!matchesLiveScope(scope, request.id)) throw unavailableMaterial()
   const work = authorizedMaterialWorkTx(db, request.id)
   if (work?.agentId !== context.agentId) throw unavailableMaterial()
-  const workspace = readMaterialWorkspaceTx(db, context.sessionId)
+  const assertCurrent = (tx: DbOrTx) => {
+    const latest = liveCoordinatedDelivery(context.sessionId, tx)
+    if (
+      !matchesLiveScope(scope, request.id) ||
+      latest?.id !== request.id ||
+      latest.deliveryTurnRef !== request.deliveryTurnRef
+    )
+      throw unavailableMaterial()
+    verifyMaterialWorkTx(tx, work)
+    return latest
+  }
+  return withCoordinatorArtifactSnapshots(
+    context.sessionId,
+    artifacts,
+    signal,
+    assertCurrent,
+    (tx, prepared, latest) => {
+      recordCoordinatorArtifactsTx(tx, latest, prepared)
+      return prepared.map(({ fileEntryId }) => fileEntryId)
+    }
+  )
+}
+
+/** Keep temporary snapshots alive through the transaction that binds them to the authorized message. */
+export async function withCoordinatorArtifactSnapshots<Authorization, T>(
+  sessionId: string,
+  artifacts: ReportArtifactsInput['artifacts'],
+  signal: AbortSignal,
+  assertCurrent: (tx: DbOrTx) => Authorization,
+  commit: (tx: DbOrTx, prepared: CoordinatorArtifactRegistration[], authority: Authorization) => T
+): Promise<T> {
+  const database = application.get('DbService')
+  const db = database.getDb()
+  signal.throwIfAborted()
+  if (!artifacts.length) return database.withWriteTx((tx) => commit(tx, [], assertCurrent(tx)))
+  const workspace = readMaterialWorkspaceTx(db, sessionId)
+  const check = (tx: DbOrTx) => {
+    signal.throwIfAborted()
+    if (readMaterialWorkspaceTx(tx, sessionId) !== workspace) throw unavailableMaterial()
+    return assertCurrent(tx)
+  }
   const selected = new Map(
     artifacts.map(({ path: artifact }) => [path.relative(workspace, path.resolve(workspace, artifact)), artifact])
   )
   const files = application.get('FileManager')
   const prepared: CoordinatorArtifactRegistration[] = []
   const retains: { id: FileEntryId; retention: Disposable }[] = []
-  const assertCurrent = (tx: DbOrTx) => {
-    signal.throwIfAborted()
-    const latest = liveCoordinatedDelivery(context.sessionId, tx)
-    if (
-      !matchesLiveScope(scope, request.id) ||
-      latest?.id !== request.id ||
-      latest.deliveryTurnRef !== request.deliveryTurnRef ||
-      readMaterialWorkspaceTx(tx, context.sessionId) !== workspace
-    )
-      throw unavailableMaterial()
-    verifyMaterialWorkTx(tx, work)
-    return latest
-  }
   try {
     for (const [relative, artifact] of selected) {
-      assertCurrent(db)
+      check(db)
       if (!relative || isOutsidePath(relative)) throw unavailableMaterial()
       const source = await resolveWorkspaceFile(workspace, artifact)
-      assertCurrent(db)
+      check(db)
       const ext = path.extname(source.filename)
       const file = await files.createInternalEntry({
         source: 'bytes',
@@ -980,13 +1006,10 @@ export async function registerCoordinatorArtifacts(
         cleanupPolicy: 'delete_when_unreferenced'
       })
       retains.push({ id: file.id, retention: files.retainTemporaryEntry(file.id) })
-      assertCurrent(db)
+      check(db)
       prepared.push({ path: relative, fileEntryId: file.id, mediaType: source.media_type, url: files.getUrl(file.id) })
     }
-    return database.withWriteTx((tx) => {
-      recordCoordinatorArtifactsTx(tx, assertCurrent(tx), prepared)
-      return prepared.map(({ fileEntryId }) => fileEntryId)
-    })
+    return database.withWriteTx((tx) => commit(tx, prepared, check(tx)))
   } catch (error) {
     for (const { id } of retains) {
       await files.deleteUnreferencedInternalEntry(id).catch((cleanupError: unknown) => {

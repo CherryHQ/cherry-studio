@@ -2,8 +2,7 @@ import type { Schema } from '@earendil-works/pi-schema'
 import { omit } from 'es-toolkit'
 import * as z from 'zod'
 
-import { application } from '@application'
-import { MAX_WORK_ITEMS, readJointWorkTx } from '@data/services/assistantAssignments'
+import { MAX_WORK_ITEMS } from '@data/services/assistantAssignments'
 import { coordinateProject, describeProjectAssignment } from '@main/ai/agentSession/coordinatorAssignments'
 import {
   cancelWork,
@@ -18,7 +17,7 @@ import {
   createCoordinatorPlan,
   listCoordinatorPlans
 } from '@main/ai/agentSession/coordinatorPlans'
-import { publishToUser, requestPlanDelivery } from '@main/ai/agentSession/coordinatorPublication'
+import { declareUserText, requestPlanDelivery } from '@main/ai/agentSession/coordinatorPublication'
 import { AssignmentChoiceRequired, AssignmentNotReady, replyToParent } from '@main/ai/agentSession/coordinatorReply'
 import type { TrustedTurn } from '@main/ai/agentSession/paAccess'
 import { InvalidWorkMaterialError } from '@main/ai/messages/coordinatorAttachments'
@@ -44,7 +43,7 @@ export interface CoordinatorTool {
     args: Record<string, unknown>,
     signal: AbortSignal,
     approvedIdentity?: string
-  ): Promise<{ output: string; isError?: boolean; endTurn?: boolean }>
+  ): Promise<{ output: string; isError?: boolean }>
 }
 
 export function tool<S extends z.ZodObject>(
@@ -308,13 +307,8 @@ function delegationTool<S extends typeof dispatch | typeof projectRequest, Input
           }
         }
         const isError = items.some((row) => !row.accepted)
-        const endTurn = items.every((row) => {
-          if (!row.accepted) return false
-          const joint = readJointWorkTx(application.get('DbService').getDb(), row.delivery_id)
-          return joint ? joint.missing.length === 0 : !inputs[0].group
-        })
         const output = many ? { items } : items[0]
-        return { output: JSON.stringify(output), ...(isError && { isError }), ...(endTurn && { endTurn }) }
+        return { output: JSON.stringify(output), ...(isError && { isError }) }
       } catch (error) {
         signal.throwIfAborted()
         return toolFailure(error)
@@ -460,20 +454,17 @@ export function createCoordinatorTools(): CoordinatorTool[] {
     ),
     tool(
       'send_to_user',
-      'Publish a reply in Personal Assistant. Your other text is private. Use answer for a direct or final response and progress for an interim update. For completed results supply work_id, expected_revision and file IDs from list_work. This never contacts a third party.',
+      'Send user-visible text in Personal Assistant. Use answer for a response, progress for a durable update. Use report_artifacts for files and render_ui for visual content. This never contacts third parties.',
       z.strictObject({
         input_id,
         message: z.string().trim().min(1),
         kind: z.enum(['answer', 'progress', 'notice']).optional(),
-        ...workVersion,
-        attachments: resultAttachments
+        ...workVersion
       }),
       async (origin, args) => {
-        if (!origin.scheduledRun) return { message_id: (await publishToUser(origin, args)).messageId }
-        if (args.attachments || args.work_id || args.expected_revision)
-          throw new DispatchInputCorrection(
-            'Use schedule_request_delivery with files from the current run for scheduled attachments.'
-          )
+        if (!origin.scheduledRun) return declareUserText(origin, args)
+        if (args.work_id || args.expected_revision)
+          throw new DispatchInputCorrection('Use schedule_request_delivery for a scheduled result.')
         await requestPlanDelivery(origin, { message: args.message })
         return { queued: true }
       }

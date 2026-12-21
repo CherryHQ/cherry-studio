@@ -36,6 +36,7 @@ import {
   title
 } from './fixtures/personalAssistantDesktop'
 import {
+  artifactShape,
   callTool,
   inspectRequest,
   isCompletion,
@@ -44,6 +45,7 @@ import {
   paTools,
   publicationShape,
   receiptResult,
+  reportFiles,
   toolJson,
   toolText,
   workerRequest,
@@ -103,7 +105,7 @@ test.describe('Worker tool approvals', () => {
     await send(page, prompt)
     const turn = await model.user('receive the report request', prompt)
     const request = modelInputId(inspectRequest(turn).currentUserText)
-    model.call(turn, 'assign the report', paTools.dispatch, {
+    const dispatch = model.call(turn, 'assign the report', paTools.dispatch, {
       input_id: request,
       title,
       item: 1,
@@ -112,7 +114,7 @@ test.describe('Worker tool approvals', () => {
     const approval = surface(page).getByRole('region', { name: 'Approval required', exact: true })
     const worker = await workerRequest(model, prompt)
     const [work] = (await conversation(page)).work
-    await expectDelegationSettled(surface(page), model, work)
+    await expectDelegationSettled(surface(page), model, work, dispatch)
     const [{ path, agent }] = profileRows<{ path: string; agent: string }>(
       `SELECT ws.path, a.name AS agent
          FROM assistant_work w
@@ -157,6 +159,69 @@ test.describe('Worker tool approvals', () => {
   })
 })
 
+test('keeps ordered Personal Assistant text and GenUI across restart and routes the button as new input', async ({
+  desktop
+}) => {
+  const {
+    first: { page },
+    model
+  } = desktop
+  await openAssistant(page)
+  const prompt = 'Show the release status and let me check totals.'
+  const activity = 'Checking status'
+  const summary = 'Release overview'
+  const action = 'Review totals'
+  const followUp = 'Check Q1 totals'
+  await send(page, prompt)
+  const turn = await model.user('start the release check', prompt)
+  const log = surface(page).getByRole('log')
+  const waiting = log.getByRole('status', { name: 'Processing…' })
+  turn.sendText(activity)
+  await expect(waiting).toBeVisible({ timeout })
+  await expect(waiting.getByText(activity)).toHaveCount(0)
+  const check = await callTool(model, turn, 'finish the activity block', paTools.list, {})
+  await expect(waiting.getByText(activity)).toBeVisible({ timeout })
+  const start = await callTool(model, check.request, 'publish the heading', paTools.publish, { message: summary })
+  const startId = toolJson(start.request, start.call, publicationShape).message_id
+  await expect(waiting).toHaveCount(0)
+  const chart = await callTool(model, start.request, 'show a release action', paTools.render, {
+    elements: [{ id: 'review', type: 'Button', props: { label: action, message: followUp } }]
+  })
+  const end = await callTool(model, chart.request, 'intentionally repeat the heading', paTools.publish, {
+    message: summary
+  })
+  const endId = toolJson(end.request, end.call, publicationShape).message_id
+  expect(endId).not.toBe(startId)
+  model.answer(end.request, 'finish without publishing private notes', privateText)
+  const verify = async (view: Page) => {
+    const timeline = surface(view).getByRole('log')
+    await expect(timeline).toHaveText(/Release overview\s*Review totals\s*Release overview/, { timeout })
+    const entries = (await conversation(view)).entries
+    expect(entries).toEqual([
+      expect.objectContaining({ kind: 'input', text: prompt }),
+      expect.objectContaining({ id: startId, text: summary }),
+      expect.objectContaining({ genUi: expect.any(Object) }),
+      expect.objectContaining({ id: endId, text: summary })
+    ])
+    expect(JSON.stringify(entries)).not.toContain(activity)
+    expect(JSON.stringify(entries)).not.toContain(privateText)
+    return entries.map(({ id }) => id)
+  }
+  const ids = await verify(page)
+  await expectWorkerInput({ sessionId: (await assistantBinding(page)).mainSessionId, deliveryId: ids[0] }, 'done')
+  const reopened = await desktop.restart()
+  expect(await verify(reopened)).toEqual(ids)
+  await surface(reopened).getByRole('button', { name: action, exact: true }).click()
+  const next = await model.user('accept the selected release action', followUp)
+  const result = await callTool(model, next, 'answer the new input', paTools.publish, { message: 'Totals reviewed.' })
+  model.answer(result.request, 'finish the new input', privateText)
+  await expect(surface(reopened).getByText('Totals reviewed.', { exact: true })).toBeVisible({ timeout })
+  expect(
+    (await conversation(reopened)).entries.filter((entry) => entry.kind === 'input').map((entry) => entry.text)
+  ).toEqual([prompt, followUp])
+  expect(model.unexpectedRequests()).toBe(0)
+})
+
 test('keeps an explicit follow-up and its file out of the active Personal Assistant turn', async ({ desktop }) => {
   const { first, model, record } = desktop
   const page = first.page
@@ -176,7 +241,7 @@ test('keeps an explicit follow-up and its file out of the active Personal Assist
   const published = await callTool(model, active, 'answer only the first request', paTools.publish, {
     message: summary
   })
-  toolJson(published.request, published.call, publicationShape)
+  const firstAnswer = toolJson(published.request, published.call, publicationShape)
   const firstRequest = inspectRequest(published.request)
   expect(firstRequest.containsText(later)).toBe(false)
   expect(firstRequest.containsText(independent.name)).toBe(false)
@@ -191,23 +256,31 @@ test('keeps an explicit follow-up and its file out of the active Personal Assist
   const separate = await callTool(model, listed.request, 'answer the queued request', paTools.publish, {
     message: reply
   })
-  toolJson(separate.request, separate.call, publicationShape)
+  const nextAnswer = toolJson(separate.request, separate.call, publicationShape)
   model.answer(separate.request, 'finish the queued turn', privateText)
   await expect(surface(page).getByText(reply, { exact: true })).toBeVisible({ timeout })
 
+  expect([firstAnswer.pa.sourceId, nextAnswer.pa.sourceId]).toEqual(queued.map((entry) => entry.id))
   const history = () =>
-    profileRows<{ prompt: string; response: string; turn: string; delivery: string }>(
-      `SELECT p.text AS prompt, a.text AS response, m.reply_id AS turn, r.status AS delivery
-       FROM assistant_publication p JOIN assistant_publication a ON a.session_id = p.session_id AND a.source_id = p.source_id
-       JOIN agent_session_message m ON m.id = p.source_id JOIN agent_session_message r ON r.id = m.reply_id
-       WHERE p.session_id = ? AND p.kind = 'input' AND a.kind = 'answer' ORDER BY p.id`,
-      binding.mainSessionId
+    profileRows<{ id: string; turn: string; delivery: string }>(
+      `SELECT m.id, m.reply_id AS turn, r.status AS delivery
+       FROM agent_session_message m JOIN agent_session_message r ON r.id=m.reply_id
+       WHERE m.session_id = ? AND m.id IN (?, ?) ORDER BY m.id`,
+      binding.mainSessionId,
+      queued[0].id,
+      queued[1].id
     )
-  await expect.poll(history, { timeout }).toEqual([
-    { prompt: queued[0].text, response: summary, turn: expect.any(String), delivery: 'success' },
-    { prompt: queued[1].text, response: reply, turn: expect.any(String), delivery: 'success' }
-  ])
+  await expect
+    .poll(history, { timeout })
+    .toEqual(
+      expect.arrayContaining(queued.map((entry) => ({ id: entry.id, turn: expect.any(String), delivery: 'success' })))
+    )
   expect(new Set(history().map((row) => row.turn)).size).toBe(2)
+  const answers = (await conversation(page)).entries.filter((entry) => entry.kind === 'answer')
+  expect(answers.map(({ id, text }) => ({ id, text }))).toEqual([
+    { id: firstAnswer.message_id, text: summary },
+    { id: nextAnswer.message_id, text: reply }
+  ])
   record('Two scoped answers in distinct turns. Only the second input carried the file.')
   expect(model.unexpectedRequests()).toBe(0)
 })
@@ -359,22 +432,37 @@ for (const point of [
     const message = 'Your recovered report is ready.'
     let held = worker
     let pending: Awaited<ReturnType<typeof receiptResult>> | undefined
-    let committed: { call: string; message_id: string } | undefined
+    let committed: { call: string; id: string } | undefined
     if (point !== 'with a placed worker input') {
       await writeResult(model, worker, report, template)
       pending = await receiptResult(model, report.name, message)
       held = pending.request
       expect(receiptRows(original.deliveryId)).toHaveLength(1)
       input = await expectWorkerInput(original, 'done')
-      expect(publicIds(work.workRef)).toEqual([])
+      expect(await publicIds(first.page, work.workRef)).toEqual([])
     }
     if (point === 'after commit while rendering is paused' && pending) {
       await expect(surface(first.page).getByText(message, { exact: true })).toHaveCount(0)
       await pauseRenderer(first.page)
-      const result = await callTool(model, held, 'publish while renderer is paused', paTools.publish, pending.args)
-      committed = { call: result.call, ...toolJson(result.request, result.call, publicationShape) }
+      const result = await reportFiles(model, held, 'publish while renderer is paused', pending.args)
+      const { message_id, delivered } = toolJson(result.request, result.call, artifactShape)
+      expect(delivered).toBe(pending.args.artifacts.length)
+      committed = { call: result.call, id: message_id }
       held = result.request
-      expect(publicIds(work.workRef)).toEqual([committed.message_id])
+      // The paused renderer cannot issue a conversation query. Check the actual Pi commit before killing Electron.
+      await expect
+        .poll(
+          () =>
+            profileRows(
+              `SELECT coalesce(payload ->> '$.output.pa.id', payload ->> '$.output.details.structuredContent.pa.id', payload ->> '$.output.details.pa.id') AS id
+                 FROM agent_session_message_part WHERE session_id = ? AND payload ->> '$.toolCallId' = ?
+                 AND payload ->> '$.state' = 'output-available'`,
+              scope.mainSessionId,
+              result.call
+            ),
+          { timeout }
+        )
+        .toEqual([{ id: message_id }])
     }
     evidence.before = {
       point,
@@ -382,7 +470,7 @@ for (const point of [
       original,
       input,
       receipts: receiptRows(original.deliveryId),
-      ids: publicIds(work.workRef)
+      ids: committed ? [committed.id] : await publicIds(first.page, work.workRef)
     }
 
     record(`Crash point reached ${point}`)
@@ -407,9 +495,9 @@ for (const point of [
           ? await receiptResult(model, report.name, message, resumed)
           : { ...pending, request: resumed }
       }
-      if (committed && resumed) expect(await publish(page, model, pending)).toBe(committed.message_id)
+      if (committed && resumed) expect(await publish(page, model, pending)).toBe(committed.id)
     }
-    const expected = committed?.message_id ?? (await publish(page, model, pending))
+    const expected = committed?.id ?? (await publish(page, model, pending))
     await settled()
     await checkResult(page, work.workRef, 1, expected, message, report)
     expect(revisions(work.workRef)).toEqual([original])
@@ -421,13 +509,13 @@ for (const point of [
       entryId: input.submission.entryId,
       ...(input.submission.answerId && { answerId: input.submission.answerId })
     })
-    expect(publicIds(work.workRef)).toEqual([expected])
+    expect(await publicIds(page, work.workRef)).toEqual([expected])
     const notifications = notificationIds(scope.mainSessionId, original.sessionId)
     expect(notifications).toEqual([])
     evidence.after = {
       input: resumedInput,
       receipts: receiptRows(original.deliveryId),
-      ids: publicIds(work.workRef),
+      ids: await publicIds(page, work.workRef),
       notifications
     }
     record('Recovered original input, single receipt, single publication and file preview')

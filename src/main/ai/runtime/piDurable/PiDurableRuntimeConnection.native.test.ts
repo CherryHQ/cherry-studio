@@ -103,7 +103,11 @@ import { TASK_RUN_RESULT_CORRECTION } from '@main/ai/agents/taskRunResult'
 import { AgentSessionDeliveryService } from '@main/ai/agentSession/AgentSessionDeliveryService'
 import { AgentSessionRuntimeService } from '@main/ai/agentSession/AgentSessionRuntimeService'
 import { ChildThreadProjection } from '@main/ai/agentSession/ChildThreadProjection'
-import { createDurableBackend, openDurableStorage } from '@main/ai/agentSession/durableNativeContext'
+import {
+  createDurableBackend,
+  durableContextIdentity,
+  openDurableStorage
+} from '@main/ai/agentSession/durableNativeContext'
 import { AgentSessionForkOperations } from '@main/ai/agentSession/fork/AgentSessionForkOperations'
 import { readForkResources } from '@main/ai/agentSession/fork/resources'
 import { bindNativeInput, lookupNativeInput, prepareNativeSubmission } from '@main/ai/agentSession/nativeSubmission'
@@ -498,6 +502,79 @@ describe('desktop Pi Durable connection', () => {
       return { assistant, settled, service, listeners: run.listeners }
     }
 
+    it.each(['global', 'project'] as const)(
+      'keeps AskUserQuestion off the bound %s root across a shared store and cold reopen',
+      async (scope) => {
+        const ordinaryInput = input
+        const ordinarySnapshot = { ...snapshot }
+        const workspaceId = snapshot.session.workspaceId
+        await selectCoordinator()
+        if (scope === 'project') {
+          personalAssistantService.enableProject({ workspaceId })
+          const project = personalAssistantService.ensureProjectCoordinator(workspaceId)
+          input = { ...input, sessionId: project.mainSessionId, agentId: project.agentId }
+          snapshot = {
+            ...snapshot,
+            session: agentSessionService.getById(project.mainSessionId),
+            agent: { ...agentService.getAgent(project.agentId)!, model: modelId }
+          }
+        }
+        const coordinatorInput = input
+        const coordinatorSnapshot = snapshot
+        sharedHosts()
+        mocks.capture.mockImplementation(async (sessionId: string) => ({
+          ...(sessionId === ordinaryInput.sessionId ? ordinarySnapshot : coordinatorSnapshot),
+          session: agentSessionService.getById(sessionId)
+        }))
+        setScript([assistantReply('Which option would you prefer?')])
+        async function checkTools(root: Awaited<ReturnType<typeof connect>>, coordinator: boolean) {
+          const callCount = script.calls.length
+          await root.connection.send({ message: message('Help me choose between two options.') })
+          await done(root.events)
+          expect(root.events.filter((event) => event.type === 'error')).toEqual([])
+          expect(text(root.events)).toContain('Which option would you prefer?')
+          expect(script.calls).toHaveLength(callCount + 1)
+          const tools = script.calls[callCount].tools.map(({ name }) => name)
+          expect(tools).toEqual(expect.arrayContaining(['read', 'write', 'tool_search']))
+          expect(tools.includes(dispatch)).toBe(coordinator)
+          expect.soft(tools.includes('AskUserQuestion')).toBe(!coordinator)
+        }
+        const pa = await connect()
+        await checkTools(pa, true)
+        const storeId = contexts.context(pa.connection.contextId!).durableStoreId!
+        const ordinaryContext = contexts.reserveBranchTx(dbh.db, {
+          sessionId: ordinaryInput.sessionId,
+          runtimeKind: 'pi-durable',
+          durableStoreId: storeId
+        })
+        const identity = await durableContextIdentity()
+        const nativeRoot = await pa.connection['runtime']!.durable.commit(async (tx) => {
+          const conversation = await tx.createConversation({ ownership: { kind: 'ownerless' } })
+          const doc = await tx.doc(identity, conversation.id)
+          doc.contextId = ordinaryContext.id
+          return conversation.id
+        }, BACKGROUND_CONTEXT)
+        contexts.bindContext(ordinaryContext.id, String(nativeRoot))
+        input = ordinaryInput
+        const ordinary = await connect()
+        expect(contexts.context(ordinary.connection.contextId!).durableStoreId).toBe(storeId)
+        await checkTools(ordinary, false)
+        await pa.connection.close()
+        await ordinary.connection.close()
+
+        driver = new PiDurableRuntimeDriver()
+        input = coordinatorInput
+        const reopened = await connect()
+        expect(reopened.connection.contextId).toBe(pa.connection.contextId)
+        expect(reopened.handle.thread.id).toBe(pa.handle.thread.id)
+        await checkTools(reopened, true)
+        input = ordinaryInput
+        const reopenedOrdinary = await connect()
+        expect(reopenedOrdinary.connection.contextId).toBe(ordinary.connection.contextId)
+        await checkTools(reopenedOrdinary, false)
+      }
+    )
+
     it('exposes assistant host tools alongside root dispatch without ordinary session routing', async () => {
       await selectCoordinator()
       mocks.useActualCoordinatorTools = true
@@ -640,6 +717,7 @@ describe('desktop Pi Durable connection', () => {
         await expect(desktop.respond(approvalId, approved)).resolves.toEqual({ ok: true })
       }
       expect((await settled).threw).toBeUndefined()
+      expect(script.calls.flatMap(({ tools }) => tools.map(({ name }) => name))).not.toContain('AskUserQuestion')
       const prompt = lastModelInput(0)
       expect(prompt.match(/file_[a-f0-9]{16}/g)).toEqual(handles)
       for (const { id } of uploads) expect(prompt).not.toContain(files.getPhysicalPath(id))
@@ -1204,6 +1282,33 @@ describe('desktop Pi Durable connection', () => {
       expect(pending()).toEqual([])
     }
 
+    it.each(['answer', 'dispatch'] as const)('can still %s after the first independent admission', async (next) => {
+      await selectCoordinator()
+      mocks.useActualCoordinatorTools = true
+      const deliveries = observeCoordinatorDeliveries()
+      addDefaultAssistant()
+      const source = message(
+        next === 'answer'
+          ? 'Write the weekly report in the background and tell me what 17 plus 8 is now.'
+          : 'Write the weekly report and translate my bio separately.'
+      )
+      recordCoordinatorInput(source.id)
+      const report = toolCallPart('report', dispatch, { item: 1, title: 'Report', message: 'Write the weekly report' })
+      const remaining =
+        next === 'answer'
+          ? toolCallPart('sum', 'mcp__cherry_tools__send_to_user', { message: '25' })
+          : toolCallPart('bio', dispatch, { item: 2, title: 'Bio', message: 'Translate the bio' })
+      setScript([assistantReply([report], 'toolUse'), assistantReply([remaining], 'toolUse'), assistantReply('')])
+      const { settled } = await mainTurn(source, 'default')
+      expect((await settled).threw).toBeUndefined()
+      const entries = assistantPublicationService.conversation().entries
+      expect(entries.filter((entry) => entry.kind === 'answer').map((entry) => entry.text)).toEqual(
+        next === 'answer' ? ['25'] : []
+      )
+      expect(deliveries).toHaveBeenCalledTimes(next === 'answer' ? 1 : 2)
+      expect(script.calls).toHaveLength(3)
+    })
+
     it('continues until every declared joint item is accepted, then waits for results outside the loop', async () => {
       await selectCoordinator()
       const onDelivery = await useActualProjectTools()
@@ -1217,17 +1322,17 @@ describe('desktop Pi Durable connection', () => {
       }))
       setScript([
         ...jobs.map((job) => assistantReply([toolCallPart('joint-' + job.item, dispatch, job)], 'toolUse')),
-        assistantReply('Should not be requested')
+        assistantReply('')
       ])
       const { settled } = await mainTurn(user, 'default')
       const result = await settled
       expect(result.threw).toBeUndefined()
-      expect(script.calls).toHaveLength(2)
+      expect(script.calls).toHaveLength(3)
       expect(onDelivery).toHaveBeenCalledTimes(2)
       expect(dbh.db.select().from(assistantWorkTable).all()).toHaveLength(2)
     })
 
-    it('keeps accepted items on a partial failure and releases after the corrected batch without polling', async () => {
+    it('keeps accepted items on a partial failure and returns the corrected batch for natural completion', async () => {
       await selectCoordinator()
       mocks.useActualCoordinatorTools = true
       const onDelivery = observeCoordinatorDeliveries()
@@ -1251,7 +1356,7 @@ describe('desktop Pi Durable connection', () => {
           'toolUse'
         ),
         assistantReply([toolCallPart('repair', dispatch, { items: [first, second] })], 'toolUse'),
-        assistantReply('Should not be requested')
+        assistantReply('')
       ])
       const { assistant, settled, listeners } = await mainTurn(user)
       const result = await settled
@@ -1265,7 +1370,7 @@ describe('desktop Pi Durable connection', () => {
           { item: 2, accepted: false, error: expect.stringContaining('list_work') }
         ]
       })
-      expect(script.calls).toHaveLength(2)
+      expect(script.calls).toHaveLength(3)
       expect(toolApprovalRegistry.listForSession(input.sessionId)).toEqual([])
       expect(messages.getSessionMessage(input.sessionId, assistant.id).status).toBe('success')
       expect(
@@ -1314,7 +1419,7 @@ describe('desktop Pi Durable connection', () => {
         const { assistant, settled } = await mainTurn(user, permissionMode === 'auto' ? undefined : permissionMode)
         const result = await settled
         expect(result.threw).toBeUndefined()
-        expect(script.calls).toHaveLength(2)
+        expect(script.calls).toHaveLength(3)
         expect(toolApprovalRegistry.listForSession(input.sessionId)).toEqual([])
         const toolResult = script.calls[1].messages.find(
           (part) => part.role === 'toolResult' && part.toolName === dispatch
@@ -1415,7 +1520,7 @@ describe('desktop Pi Durable connection', () => {
             'toolUse'
           )
         }
-        return assistantReply('Should not be requested')
+        return assistantReply('')
       })
       const { settled } = await mainTurn(user)
       const result = await settled
@@ -1446,7 +1551,7 @@ describe('desktop Pi Durable connection', () => {
       expect(personalAssistantService.getPurpose(targetId)).toBe('ordinary')
       expect(onDelivery).toHaveBeenCalledExactlyOnceWith(targetId)
       expect(toolApprovalRegistry.listForSession(input.sessionId)).toEqual([])
-      expect(script.calls).toHaveLength(2)
+      expect(script.calls).toHaveLength(3)
     })
 
     it.each(['approve', 'deny', 'stale'] as const)(
@@ -1582,7 +1687,7 @@ describe('desktop Pi Durable connection', () => {
           )
           expect(provision).toHaveBeenCalledTimes(1)
           expect(onDelivery).toHaveBeenCalledExactlyOnceWith(work.sessionId)
-          expect(script.calls).toHaveLength(3)
+          expect(script.calls).toHaveLength(4)
         } else {
           expect(findToolOutput('checkout')).toMatchObject({ isError: true })
           expect(dbh.db.select().from(assistantWorkTable).all()).toEqual([])
@@ -1687,7 +1792,7 @@ describe('desktop Pi Durable connection', () => {
       const { settled } = await mainTurn(user, 'default')
       const result = await settled
       expect(result.threw).toBeUndefined()
-      expect(script.calls).toHaveLength(2)
+      expect(script.calls).toHaveLength(3)
       expect(toolApprovalRegistry.listForSession(input.sessionId)).toEqual([])
       expect(onDelivery).toHaveBeenCalledTimes(2)
       const work = dbh.db.select().from(assistantWorkTable).all()
@@ -1946,7 +2051,10 @@ describe('desktop Pi Durable connection', () => {
         expect(tail).toMatchObject({ role: 'toolResult', toolCallId: 'lookup-sink', isError: false })
         expect(request.tools.map(({ name }) => name)).toContain(tool)
         argumentProposalCount++
-        return assistantReply([toolCallPart('fixture-submit', tool, sinkArgs)], 'toolUse')
+        return assistantReply(
+          [{ type: 'text', text: '正在发送' }, toolCallPart('fixture-submit', tool, sinkArgs)],
+          'toolUse'
+        )
       })
 
       const { assistant, service, settled } = await mainTurn(first, 'bypassPermissions')
@@ -1955,6 +2063,7 @@ describe('desktop Pi Durable connection', () => {
           await initial.reached
         } else {
           await sink.committed
+          expect(service.readAssistantActivity(input.sessionId, first.id, assistant.id)).toBe('正在发送')
           expect(readFileSync(ledger, 'utf8')).toBe('loopback-commit-1\n')
         }
         const contextId = messages.inputBinding(input.sessionId, first.id)?.contextId
@@ -1967,6 +2076,8 @@ describe('desktop Pi Durable connection', () => {
         correctionId = correction.id
         recordCoordinatorInput(correction.id)
         service.enqueueUserMessage(input.sessionId, correction, { coordinatorInput: true })
+        expect(service.readAssistantActivity(input.sessionId, first.id, assistant.id)).toBeUndefined()
+        expect(service.readAssistantActivity(input.sessionId, correction.id, assistant.id)).toBeUndefined()
         await expect
           .poll(() => lookupNativeInput(input.sessionId, contextId, correction.id), CHILD_WAIT)
           .toMatchObject({
@@ -1979,18 +2090,10 @@ describe('desktop Pi Durable connection', () => {
         expect((await settled).threw).toBeUndefined()
         expect(messages.replyTo(input.sessionId, correction.id)?.id).toBe(assistant.id)
         const entries = assistantPublicationService.conversation().entries
-        const { assistantPublicationTable } = await import('@data/db/schemas/personalAssistant')
-        const publishedInputs = dbh.db
-          .select()
-          .from(assistantPublicationTable)
-          .where(eq(assistantPublicationTable.kind, 'input'))
-          .orderBy(assistantPublicationTable.id)
-          .all()
-        expect(publishedInputs.map(({ sourceId, text }) => ({ sourceId, text }))).toEqual([
-          { sourceId: first.id, text: '发出去' },
-          { sourceId: correction.id, text: '先等等' }
+        expect(entries.filter(({ kind }) => kind === 'input').map(({ id, text }) => ({ id, text }))).toEqual([
+          { id: first.id, text: '发出去' },
+          { id: correction.id, text: '先等等' }
         ])
-        expect(entries.filter(({ kind }) => kind === 'input').map(({ text }) => text)).toEqual(['发出去', '先等等'])
         const corrected = entries.filter((entry) => entry.kind === 'answer' && entry.text === answer)
         expect(corrected).toHaveLength(1)
         const expectedSends = timing === 'before execution' ? [] : ['ac19-fixture']
@@ -2143,9 +2246,61 @@ describe('desktop Pi Durable connection', () => {
       expect(JSON.stringify(assistantPublicationService.conversation())).not.toContain(privateAnswer)
     })
 
-    it('finishes without a correction after the root publishes a response', async () => {
+    it('shows only complete live activity for the public input before a reply', async () => {
       await selectCoordinator()
       mocks.useActualCoordinatorTools = true
+      const source = message('Check the report')
+      recordCoordinatorInput(source.id)
+      const inspect = (id: string, text: string) =>
+        assistantReply(
+          [
+            { type: 'thinking', thinking: 'Private reasoning' },
+            { type: 'text', text },
+            toolCallPart(id, 'mcp__cherry_tools__list_work')
+          ],
+          'toolUse'
+        )
+      const labels = ['正在核对数据', '正在查看日期', undefined, 'Checking status', undefined, undefined]
+      const replies = [
+        inspect('figures', '正在核对数据'),
+        inspect('dates', '正在查看日期'),
+        inspect('bad-label', 'Two\nlines'),
+        inspect('status', 'Checking status'),
+        assistantReply([toolCallPart('answer', 'mcp__cherry_tools__send_to_user', { message: 'Ready' })], 'toolUse'),
+        inspect('after-answer', 'Private closing text'),
+        assistantReply('Private final answer')
+      ]
+      const gates = labels.map(() => gate())
+      script = respondingModel((_request, index) => {
+        if (index === 1) return replies[0]
+        if (index > replies.length) throw new Error('Unexpected correction after a delivered answer')
+        return gates[index - 2].wait(replies[index - 1])
+      })
+      const { assistant, service, settled } = await mainTurn(source, 'bypassPermissions')
+      try {
+        for (const [index, held] of gates.entries()) {
+          await held.reached
+          const current = assistantPublicationService.conversation().entries.find((item) => item.id === source.id)
+          expect(current?.activity).toBe(labels[index])
+          expect(service.readAssistantActivity(input.sessionId, source.id, assistant.id)).toBe(labels[index])
+          expect(service.readAssistantActivity(input.sessionId, uuid(), assistant.id)).toBeUndefined()
+          expect(service.readAssistantActivity(input.sessionId, source.id, uuid())).toBeUndefined()
+          held.open()
+        }
+      } finally {
+        for (const held of gates) held.open()
+      }
+      expect((await settled).threw).toBeUndefined()
+      expect(service.readAssistantActivity(input.sessionId, source.id, assistant.id)).toBeUndefined()
+      const history = JSON.stringify(assistantPublicationService.conversation())
+      expect(history).not.toContain('Private')
+      expect(history).not.toContain('正在核对数据')
+    })
+
+    it.each([true, false])('accepts a root answer with early persistence=%s', async (earlySave) => {
+      await selectCoordinator()
+      mocks.useActualCoordinatorTools = true
+      if (!earlySave) vi.spyOn(messages, 'saveCompletedMessageParts').mockReturnValue(false)
       const source = message('What is the size of the report?')
       recordCoordinatorInput(source.id)
       const publicText = 'The report is two pages.'
@@ -2160,14 +2315,41 @@ describe('desktop Pi Durable connection', () => {
       const { settled } = await mainTurn(source, 'bypassPermissions')
       expect((await settled).threw).toBeUndefined()
 
-      expect(findToolOutput('publish-answer')).toMatchObject({ isError: false })
+      const result = findToolOutput('publish-answer')
+      expect(result, result && messageText(result)).toMatchObject({ isError: false })
+      expect(JSON.parse(messageText(result!))).toMatchObject({
+        pa: { sourceId: source.id, kind: 'answer', id: expect.any(String) }
+      })
+      expect(messageText(result!)).not.toContain(publicText)
       expect(script.calls).toHaveLength(2)
-      expect(assistantPublicationService.conversation().entries.filter(({ kind }) => kind === 'answer')).toEqual([
-        expect.objectContaining({ text: publicText })
-      ])
+      if (earlySave)
+        expect(assistantPublicationService.conversation().entries.filter(({ kind }) => kind === 'answer')).toEqual([
+          expect.objectContaining({ text: publicText })
+        ])
     })
 
-    it('offers one correction only for verified Steers with no public response or work card', async () => {
+    it('accepts a successful Inline UI declaration as the entire response to one public input', async () => {
+      await selectCoordinator()
+      mocks.useActualCoordinatorTools = true
+      await mountDesktopServers()
+      const source = message('Show me the size of the report')
+      recordCoordinatorInput(source.id)
+      const elements = [{ id: 'size', type: 'Text', props: { text: 'Two pages' } }]
+      setScript([
+        assistantReply([toolCallPart('panel', 'mcp__cherry_tools__render_ui', { elements })], 'toolUse'),
+        assistantReply('Private final text after the panel')
+      ])
+      const { settled } = await mainTurn(source, 'bypassPermissions')
+      expect((await settled).threw).toBeUndefined()
+      const result = findToolOutput('panel')
+      expect(result, result && messageText(result)).toMatchObject({ isError: false })
+      expect(JSON.parse(messageText(result!))).toMatchObject({
+        pa: { sourceId: source.id, kind: 'answer', id: expect.any(String) }
+      })
+      expect(script.calls).toHaveLength(2)
+    })
+
+    it.each([false, true])('corrects only unanswered Steers (partial=%s)', async (partial) => {
       await selectCoordinator()
       addDefaultAssistant()
       mocks.useActualCoordinatorTools = true
@@ -2199,11 +2381,30 @@ describe('desktop Pi Durable connection', () => {
           return gates[index - 2].wait(
             assistantReply([toolCallPart(`inspect-work-${index}`, 'mcp__cherry_tools__list_work')], 'toolUse')
           )
-        if (index === 5)
+        if (partial && index === 4)
           return assistantReply(
-            responses.map((message, offset) =>
-              toolCallPart(`publish-steer-${offset}`, send, { input_id: steerRefs[offset], message, kind: 'answer' })
-            ),
+            [
+              toolCallPart('publish-steer-0', send, { input_id: steerRefs[0], message: responses[0] }),
+              toolCallPart('progress-steer-1', send, {
+                input_id: steerRefs[1],
+                kind: 'progress',
+                message: 'Checking dates'
+              }),
+              toolCallPart('invalid-answer', send, { input_id: unplaced.id, message: 'Unrelated' })
+            ],
+            'toolUse'
+          )
+        if (index === (partial ? 6 : 5))
+          return assistantReply(
+            responses
+              .map((message, offset) =>
+                toolCallPart(`publish-steer-${offset}`, send, {
+                  input_id: steerRefs[offset],
+                  message,
+                  kind: 'answer'
+                })
+              )
+              .slice(partial ? 1 : 0),
             'toolUse'
           )
         return assistantReply('Private completion of the root round')
@@ -2252,10 +2453,14 @@ describe('desktop Pi Durable connection', () => {
       }
 
       expect(findToolOutput('assign-report')).toMatchObject({ isError: false })
-      expect(script.calls).toHaveLength(6)
-      const correction = lastModelInput(4)
+      if (partial) {
+        expect(findToolOutput('progress-steer-1')).toMatchObject({ isError: false })
+        expect(findToolOutput('invalid-answer')).toMatchObject({ isError: true })
+      }
+      expect(script.calls).toHaveLength(partial ? 7 : 6)
+      const correction = lastModelInput(partial ? 5 : 4)
       expect(correction).toContain('send_to_user')
-      expect(correction.match(/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}/g)).toEqual(steerRefs)
+      expect(correction.match(/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}/g)).toEqual(steerRefs.slice(partial ? 1 : 0))
       expect(correction).not.toContain(first.id)
       expect(correction).not.toContain(unplaced.id)
       for (const [index, message] of responses.entries()) {
@@ -2267,6 +2472,31 @@ describe('desktop Pi Durable connection', () => {
       const conversation = assistantPublicationService.conversation()
       expect(conversation.work).toEqual([expect.objectContaining({ title: 'Figures' })])
       expect(JSON.stringify(conversation)).not.toContain('Private completion of the root round')
+
+      const { readDurableReply } = await import('@cherrystudio/agent-runtime-pi-durable')
+      const contextId = messages.inputBinding(sessionId, first.id)?.contextId
+      if (!contextId) throw new Error('The original input lost its native binding')
+      const root = contexts.context(contextId)
+      const storage = await openDurableStorage(contexts.durableStore(root.durableStoreId!), 'ro')
+      try {
+        const restored = await readDurableReply(
+          storage,
+          { id: runtimeId(root.nativeThreadId!), backendId: runtimeId(root.durableStoreId!) },
+          [first.id, ...steerRefs].map((id) => ({ inputId: runtimeId(id) }))
+        )
+        const parts = restored?.messages.flatMap((message) => message.parts)
+        for (const [index, message] of responses.entries())
+          expect(parts).toContainEqual(
+            expect.objectContaining({
+              toolCallId: `publish-steer-${index}`,
+              state: 'output-available',
+              preliminary: false,
+              input: expect.objectContaining({ input_id: steerRefs[index], message })
+            })
+          )
+      } finally {
+        await storage.close(BACKGROUND_CONTEXT)
+      }
     })
 
     it.each([
@@ -2544,7 +2774,7 @@ console.log(JSON.stringify({ visible, denied }));`
       return observeCoordinatorDeliveries()
     }
 
-    it('releases once when project and direct calls in one model response jointly fill the group', async () => {
+    it('returns both admissions to the model when project and direct calls jointly fill the group', async () => {
       const workspaceId = snapshot.session.workspaceId
       await selectCoordinator()
       personalAssistantService.enableProject({ workspaceId })
@@ -2578,12 +2808,12 @@ console.log(JSON.stringify({ visible, denied }));`
             'toolUse'
           )
         }
-        return assistantReply('Unnecessary poll')
+        return assistantReply('')
       })
       const { settled } = await mainTurn(message('Deliver the project report and the resume together'), 'default')
       expect((await settled).threw).toBeUndefined()
       expect(onDelivery).toHaveBeenCalledTimes(2)
-      expect(script.calls).toHaveLength(2)
+      expect(script.calls).toHaveLength(3)
     })
 
     it('admits a fixed project from the global native coordinator using its discovered project reference', async () => {
@@ -2624,7 +2854,7 @@ console.log(JSON.stringify({ visible, denied }));`
       const { settled } = await mainTurn(user, 'bypassPermissions')
       expect((await settled).threw).toBeUndefined()
       expect(script.calls[0].tools.map(({ name }) => name)).toContain(coordinateProjectTool)
-      expect(script.calls).toHaveLength(2)
+      expect(script.calls).toHaveLength(3)
       const [work] = dbh.db.select().from(assistantWorkTable).where(eq(assistantWorkTable.sourceId, user.id)).all()
       expect(work).toMatchObject({ ownerSessionId: input.sessionId, workspaceId, item: 1 })
       const assignment = dbh.db
@@ -2688,7 +2918,7 @@ console.log(JSON.stringify({ visible, denied }));`
       expect(settledResult.finalMessage?.parts).toContainEqual(
         expect.objectContaining({ toolCallId: 'corrected-project', state: 'output-available' })
       )
-      expect(script.calls).toHaveLength(3)
+      expect(script.calls).toHaveLength(4)
       for (const [id, guidance] of [
         ['bad-label', /list_work.*f[0-9]+/i],
         ['bad-schema', /arguments.*fields/i]
@@ -3350,16 +3580,59 @@ console.log(JSON.stringify({ visible, denied }));`
       .set({ deletedAt: Date.now() })
       .where(eq(agentSessionTable.id, receipt.delivery!.sender.sessionId))
       .run()
-    reopened.events.length = 0
+    expect(readCoordinatorFacts(sessionId, receipt.id)).toEqual([])
+    expect(() => assertCoordinatorReceipt(sessionId, receipt.id)).toThrow()
+    await reopened.connection.close()
+    driver = new PiDurableRuntimeDriver()
+    const restored = await connect()
     const verifyAgain = message('What can I verify now?')
-    await reopened.connection.send({ message: verifyAgain })
-    await done(reopened.events)
+    await restored.connection.send({ message: verifyAgain })
+    await done(restored.events)
     expect(requests).toHaveLength(4)
-    expect(requests[3].messages).toContainEqual({ role: 'user', content: resultBlock.text })
-    expect(reminderFacts(requests[3].messages)).toEqual(
-      [anchor, nextUser, verifyAgain].map(({ id }) => ({ kind: 'request', inputId: id }))
+    expect(JSON.stringify(requests[3].messages.slice(0, followup.messages.length))).toBe(
+      JSON.stringify(followup.messages)
     )
-    expect(requests[3].messages[0]).toEqual(initial.messages[0])
+    expect(reminderFacts(requests[3].messages)).toEqual([
+      ...reminderFacts(followup.messages),
+      { kind: 'request', inputId: verifyAgain.id }
+    ])
+    expect(JSON.stringify(messages.getSessionMessage(sessionId, receipt.id))).not.toContain('<system-reminder>')
+  })
+
+  it('freezes only the edited input on placement and never backfills a previous empty reminder', async () => {
+    await selectCoordinator()
+    const held = answerByInput()
+    const { connection, events } = await connect()
+    const first = message('first')
+    await connection.send({ message: first })
+    await held.reached
+    const queued = messages.saveMessage({
+      sessionId: input.sessionId,
+      stageFollowup: true,
+      message: { role: 'user', data: { parts: [{ type: 'text', text: 'discarded second' }] } }
+    })
+    const parts = [{ type: 'text' as const, text: 'edited second' }]
+    const editor = { id: 'editor', isLive: (id: string) => id === 'editor' }
+    const edit = { inputId: queued.id, revision: 0, token: uuid() }
+    try {
+      await expect(submitBusy(connection, 'followUp', queued)).resolves.toMatchObject({ status: 'acknowledged' })
+      await expect(connection.changeFollowups({ ...edit, type: 'begin-edit' }, undefined, editor)).resolves.toBe(true)
+      await expect(connection.changeFollowups({ ...edit, type: 'edit', parts }, undefined, editor)).resolves.toBe(true)
+      mocks.coordinatorFacts.mockImplementation((_sessionId, inputId) => [{ kind: 'request', inputId }])
+    } finally {
+      held.open()
+    }
+    await done(events)
+    expect(script.calls).toHaveLength(2)
+    const users = script.calls[1].messages.filter((entry) => entry.role === 'user')
+    expect(users[0]).toEqual(script.calls[0].messages.find((entry) => entry.role === 'user'))
+    expect(users.at(-1)?.content).toEqual([
+      { type: 'text', text: expect.stringContaining('edited second') },
+      { type: 'text', text: expect.stringContaining(`<request input_id="${queued.id}" />`) }
+    ])
+    expect(JSON.stringify(users)).not.toContain('discarded second')
+    expect(JSON.stringify(users)).not.toContain('cherryInputId')
+    expect(messages.getSessionMessage(input.sessionId, queued.id).data.parts).toEqual(parts)
   })
 
   it('keeps a root receipt out of the inherited child and native compaction requests', async () => {
@@ -5835,6 +6108,7 @@ console.log(JSON.stringify({ visible, denied }));`
       updatedInput: { path: 'approved.txt', content: 'approved' }
     })
     await expect.poll(() => approvals().length, APPROVAL_WAIT).toBe(2)
+    expect(script.calls[1].tools.map(({ name }) => name)).toContain('AskUserQuestion')
     expect(approvals()[1].request).toMatchObject({ toolCallId: 'ask', toolName: 'AskUserQuestion' })
     toolApprovalRegistry.dispatch(approvals()[1].request.approvalId, {
       approved: true,

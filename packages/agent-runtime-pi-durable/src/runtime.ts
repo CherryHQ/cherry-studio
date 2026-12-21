@@ -104,6 +104,14 @@ export interface PiDurableRuntimeOptions {
   readonly onFollowupEdit?: (thread: ThreadId, inputId: InputId, edit: DurableFollowupEdit) => void
   readonly onError?: (error: unknown) => void
 }
+
+export type PiDurableAgentChange = AgentChange & {
+  /** Exclude these shared behavior tools from the native tool selection supplied in this change.
+   * Supply the complete selection on reconfiguration because Pi replaces the stored filter.
+   */
+  readonly disabledBehaviorTools?: readonly string[]
+}
+
 export interface PiDurableRuntimeBehavior {
   readonly recovery?: DurableRecoveryWork
   readonly host: HostPorts
@@ -112,16 +120,16 @@ export interface PiDurableRuntimeBehavior {
     parent: Thread
     modelKey: string
     fork: boolean
-  }): AgentChange | Promise<AgentChange>
+  }): PiDurableAgentChange | Promise<PiDurableAgentChange>
   readonly owns?: (thread: ThreadId) => boolean
-  configureRoot?(thread: ThreadId): AgentChange | Promise<AgentChange>
+  configureRoot?(thread: ThreadId): PiDurableAgentChange | Promise<PiDurableAgentChange>
 }
 export interface PiDurableInputDraft extends InputDraft {
   /** Keep the product input key on the native text block for request-local enrichment. */
   readonly includeInputReference?: boolean
 }
 
-export type PiDurableSessionOptions = ConversationCreateOptions
+export type PiDurableSessionOptions = ConversationCreateOptions & { readonly agent?: PiDurableAgentChange }
 export interface PiDurableThreadHandle extends ThreadHandle {
   readonly input: ThreadInput<PiDurableInputDraft> & Required<Pick<ThreadInput<PiDurableInputDraft>, 'steer'>>
   readonly durable: {
@@ -149,7 +157,7 @@ export interface PiDurableThreadHandle extends ThreadHandle {
     facts(): Promise<ConversationFacts>
     providerSessionId(): Promise<string | undefined>
     behaviorToolCallId(call: CallRef): Promise<string | undefined>
-    configure(change: AgentChange): Promise<void>
+    configure(change: PiDurableAgentChange): Promise<void>
     /** Admit reference text once without starting a run or displaying a product message. */
     initializeContext(text: string): Promise<void>
     compact(instructions?: string): Promise<OperationResult<{ compacted: boolean; summary?: string }>>
@@ -297,10 +305,20 @@ export async function createPiDurableRuntime(
       models: typeof models === 'function' ? () => meteredModels(models(), meter) : meteredModels(models, meter)
     }
   }
-  function withBehavior(change: AgentChange): AgentChange {
-    return Array.isArray(change.extensions) && behavior
-      ? { ...change, extensions: [...change.extensions, behavior.extension] }
-      : change
+  function withBehavior(change: PiDurableAgentChange): AgentChange {
+    const { disabledBehaviorTools, ...agent } = change
+    if (!behavior) return agent
+    if (Array.isArray(agent.extensions)) agent.extensions = [...agent.extensions, behavior.extension]
+    if (!disabledBehaviorTools?.length) return agent
+
+    // Resolve names against the installed registrations without changing other roots in the store.
+    const omitted = (behavior.extension.tools ?? []).filter((tool) => disabledBehaviorTools.includes(tool.name))
+    if (!omitted.length) return agent
+    agent.tools =
+      agent.tools && !('remove' in agent.tools)
+        ? agent.tools.filter((tool) => !disabledBehaviorTools.includes(tool.name))
+        : { remove: [...(agent.tools?.remove ?? []), ...omitted] }
+    return agent
   }
   const live = new Map<number, Entry>()
   const pending = new Set<Promise<unknown>>()

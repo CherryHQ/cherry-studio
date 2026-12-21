@@ -687,11 +687,20 @@ export class AgentTaskRunService {
       .flatMap(({ sessionId }) => (sessionId ? [sessionId] : []))
   }
 
-  markManagedReportPublishedTx(tx: DbOrTx, id: string, publicationId: string): boolean {
+  markManagedReportPublishedTx(
+    tx: DbOrTx,
+    id: string,
+    publicationId: string,
+    origin: { sourceId: string; workspaceId?: string }
+  ): boolean {
     return (
       tx
         .update(agentTaskRunTable)
-        .set({ report: 'relayed', localPublicationId: publicationId })
+        .set({
+          report: 'relayed',
+          localPublicationId: publicationId,
+          requestedDelivery: sql`json_set(${agentTaskRunTable.requestedDelivery}, '$.publication', json(${JSON.stringify({ ...origin, at: Date.now() })}))`
+        })
         .where(
           and(
             eq(agentTaskRunTable.id, id),

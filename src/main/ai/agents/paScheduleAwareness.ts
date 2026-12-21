@@ -84,7 +84,7 @@ function isOwnerBranchTx(tx: DbOrTx, plan: PaPlan, head: string) {
   )
 }
 
-function readOwnerInputPlanTx(tx: DbOrTx, plan: PaPlan, input: OwnerInput) {
+function readOwnerInputPlanTx(tx: DbOrTx, plan: PaPlan, input: OwnerInput, claiming = false) {
   const row = tx
     .select({ data: messages.data, delivery: messages.delivery, replyId: messages.replyId })
     .from(messages)
@@ -99,6 +99,7 @@ function readOwnerInputPlanTx(tx: DbOrTx, plan: PaPlan, input: OwnerInput) {
     .get()
   if (
     !row?.replyId ||
+    (claiming && row.data.paReminder !== undefined) ||
     (input.turnRef && row.replyId !== input.turnRef) ||
     row.data.wakeupKind ||
     row.data.locallyHandled ||
@@ -231,7 +232,7 @@ export function claimNextTurnScheduleAwareness(input: OwnerInput) {
         !plan ||
         plan.ownerSessionId !== input.sessionId ||
         !pendingPolicyTx(tx, run, plan) ||
-        !readOwnerInputPlanTx(tx, plan, input)
+        !readOwnerInputPlanTx(tx, plan, input, true)
       )
         continue
       if (claimTx(tx, run, input.inputId) && ++claimed === MAX_STATUS_FACTS) break
@@ -240,8 +241,12 @@ export function claimNextTurnScheduleAwareness(input: OwnerInput) {
 }
 
 /** Read the committed status for this root input. Generation never selects a pending run. */
-export function readOwnerScheduleAwareness(sessionId: string, inputId: string, contextId: string): ScheduleRunStatus[] {
-  const tx = application.get('DbService').getDb()
+export function readOwnerScheduleAwareness(
+  sessionId: string,
+  inputId: string,
+  contextId: string,
+  tx: DbOrTx = application.get('DbService').getDb()
+): ScheduleRunStatus[] {
   const source = tx
     .select({
       id: messages.id,
@@ -373,6 +378,7 @@ export function releaseUnsubmittedScheduleAwareness(sessionId: string, inputId: 
           eq(messages.sessionId, sessionId),
           eq(messages.id, inputId),
           isNull(messages.nativeInputId),
+          sql`${messages.data} ->> '$.paReminder' IS NULL`,
           sql`${messages.data} ->> '$.paScheduleWake' IS NULL`
         )
       )
@@ -382,21 +388,24 @@ export function releaseUnsubmittedScheduleAwareness(sessionId: string, inputId: 
   })
 }
 
-/** Historical private wake replies must stay out of inherited child requests. */
-export function isOwnerScheduleWakeInput(sessionId: string, inputId: string, contextId: string): boolean {
+/** The private marker survives run cleanup. Forks must still omit the wake and its reply. */
+export function ownerScheduleWakeInputs(
+  sessionId: string,
+  contextId: string,
+  inputIds: readonly string[]
+): Set<string> {
   const tx = application.get('DbService').getDb()
-  return Boolean(
-    tx
-      .select({ id: runs.id })
-      .from(runs)
-      .innerJoin(messages, and(eq(messages.id, runs.ownerAwarenessInputId), eq(messages.sessionId, sessionId)))
-      .where(
-        and(
-          eq(messages.id, inputId),
-          eq(messages.inputContextId, contextId),
-          sql`${messages.data} ->> '$.paScheduleWake' = ${runs.id}`
-        )
+  const rows = tx
+    .select({ id: messages.id })
+    .from(messages)
+    .where(
+      and(
+        eq(messages.sessionId, sessionId),
+        eq(messages.inputContextId, contextId),
+        sql`${messages.id} IN (SELECT value FROM json_each(${JSON.stringify(inputIds)}))`,
+        sql`${messages.data} ->> '$.paScheduleWake' IS NOT NULL`
       )
-      .get()
-  )
+    )
+    .all()
+  return new Set(rows.map(({ id }) => id))
 }

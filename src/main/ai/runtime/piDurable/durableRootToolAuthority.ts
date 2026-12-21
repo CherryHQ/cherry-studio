@@ -59,9 +59,22 @@ export async function readDurableRootToolTurn(
       headless: currentTurn === 'headless'
     },
     sourceRefs,
-    inputCount: inputs.length,
-    lastToolCallId: live.tools?.at(-1)?.callId
+    runId: live.run?.id,
+    first: live.run?.first,
+    inputCount: inputs.length
   }
+}
+
+// Callers validate the eligible inputs. Only discovery tools may omit a choice across multiple sources.
+export function selectRootToolInput(sources: readonly string[], inputId: unknown, required = true) {
+  if (inputId === undefined && required && sources.length > 1)
+    return {
+      error: 'Multiple requests are active. Supply a current input_id from the input or list_work when available.'
+    }
+  const sourceRef = inputId === undefined ? sources[0] : sources.find((id) => id === inputId)
+  return sourceRef
+    ? { sourceRef }
+    : { error: 'That input_id is unavailable. Choose a current input_id from the input or list_work when available.' }
 }
 
 export function matchesDurableRootCall(

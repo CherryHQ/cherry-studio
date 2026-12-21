@@ -3,11 +3,12 @@ import { act, screen, waitFor, within } from '@testing-library/react'
 import { expect, it, vi } from 'vitest'
 
 import en from '@renderer/i18n/locales/en-us.json'
+import { OPEN_MAIN_ROUTE_EVENT, type OpenMainRouteEvent } from '@renderer/services/mainWindowNavigation'
 import { toast } from '@renderer/services/toast'
 import type { DataResponse } from '@shared/data/api/types'
 
 import { commandRequest, dataReply, emitDataChange } from './personalAssistantTransport'
-import { alpha, beta, broken, startProjects } from './projectsTestFixture'
+import { alpha, alphaWork, beta, broken, startProjects } from './projectsTestFixture'
 
 vi.unmock('@cherrystudio/ui')
 vi.unmock('@data/hooks/useDataApi')
@@ -181,4 +182,85 @@ it('keeps unavailable scheduling out of an unbound project overview', async () =
   expect(screen.queryByRole('region', { name: en['personal_assistant.plan.list'] })).not.toBeInTheDocument()
   expect(page.requests.some((req) => req.path === '/pa/schedules')).toBe(false)
   expect(page.ensures()).toEqual([])
+})
+
+const button = { elements: [{ id: 'go', type: 'Button', props: { label: 'Compare totals', message: 'Compare Q1' } }] }
+
+it('keeps the declared order, opens approved routes and sends a historical button to its original project', async () => {
+  const note = { kind: 'answer', createdAt: 10, text: '', attachments: [] }
+  const report = { fileEntryId: 'report', name: 'Annual.pdf', mediaType: 'application/pdf' }
+  const page = await startProjects('/app/personal-assistant', async (req) => {
+    if (req.path !== '/pa/conversation') return
+    return dataReply(req.id, {
+      entries: [
+        { ...note, id: 'intro', text: '**Summary**' },
+        { ...note, id: 'chart', createdAt: 30, workspaceId: beta.workspaceId, genUi: button },
+        { ...note, id: 'end', createdAt: 20, text: 'Final figures', attachments: [report] },
+        { ...note, id: 'link', navigation: { path: '/settings/provider', query: { id: 'a & b' } } }
+      ],
+      work: [{ ...alphaWork, artifacts: [report] }]
+    })
+  })
+  const log = await screen.findByRole('log')
+  expect(log).toHaveTextContent(/Summary.*Compare totals.*Final figures/)
+  expect(within(log).getAllByRole('button', { name: /Annual.pdf/ })).toHaveLength(1)
+  const navigate = vi.fn((event: Event) => event.preventDefault())
+  window.addEventListener(OPEN_MAIN_ROUTE_EVENT, navigate, { once: true })
+  await page.user.click(within(log).getByRole('button', { name: /Model Provider/ }))
+  expect((navigate.mock.calls[0][0] as OpenMainRouteEvent).detail.path).toBe('/settings/provider?id=a+%26+b')
+
+  await page.user.click(within(log).getByRole('button', { name: en['personal_assistant.work.continue'] }))
+  await page.user.click(within(log).getByRole('button', { name: 'Compare totals' }))
+  await waitFor(() =>
+    expect(page.sends()).toEqual([
+      { workspaceId: beta.workspaceId, userMessageParts: [{ type: 'text', text: 'Compare Q1' }] }
+    ])
+  )
+  expect(screen.getByRole('button', { name: en['personal_assistant.work.remove'] })).toBeEnabled()
+})
+
+it('submits only a still-visible GenUI button through its fixed coordinator', async () => {
+  const entry = { id: 'choice', kind: 'answer', text: '', attachments: [], createdAt: 1, genUi: button }
+  let published = true
+  const page = await startProjects(`/app/projects?workspaceId=${beta.workspaceId}&view=conversation`, async (req) => {
+    if (req.path !== '/pa/conversation' || req.params?.coordinatorWorkspaceId !== beta.workspaceId) return
+    return dataReply(req.id, { entries: published ? [entry] : [], work: [] })
+  })
+  const choose = await screen.findByRole('button', { name: 'Compare totals' })
+  await page.user.click(choose)
+  await waitFor(() =>
+    expect(page.sends()).toEqual([
+      { coordinatorWorkspaceId: beta.workspaceId, userMessageParts: [{ type: 'text', text: 'Compare Q1' }] }
+    ])
+  )
+  await waitFor(() => expect(choose).toBeEnabled())
+  published = false
+  await page.user.click(choose)
+  await waitFor(() => expect(choose).not.toBeInTheDocument())
+  expect(page.sends()).toHaveLength(1)
+})
+
+it('replaces a completed activity in place and drops it for multiline input or retry', async () => {
+  const input = { id: 'question', kind: 'input', text: 'Analyze', attachments: [], createdAt: 1 }
+  let state = 'processing'
+  let activity = 'Checking data'
+  await startProjects('/app/personal-assistant', async (req) => {
+    if (req.path !== '/pa/conversation') return
+    return dataReply(req.id, { entries: [{ ...input, state, activity }], work: [] })
+  })
+  const log = within(await screen.findByRole('log'))
+  expect(await log.findByText(activity)).toBeVisible()
+  activity = '核对周报'
+  act(() => emitDataChange({ endpoint: '/pa/conversation' }))
+  expect(await log.findByText(activity)).toBeVisible()
+  expect(log.queryByText('Checking data')).not.toBeInTheDocument()
+  activity = 'too\nmany lines'
+  act(() => emitDataChange({ endpoint: '/pa/conversation' }))
+  await waitFor(() => expect(log.queryByText('核对周报')).not.toBeInTheDocument())
+  expect(log.getByRole('status', { name: en['personal_assistant.working'] })).toHaveTextContent(/^$/)
+  state = 'retry'
+  activity = 'Stale action'
+  act(() => emitDataChange({ endpoint: '/pa/conversation' }))
+  expect(await log.findByText(en['personal_assistant.retry_hint'])).toBeVisible()
+  expect(log.queryByText(activity)).not.toBeInTheDocument()
 })

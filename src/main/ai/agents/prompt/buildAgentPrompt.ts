@@ -7,6 +7,7 @@ import { getEffectiveAgentLanguage } from '@main/ai/utils/agentLanguage'
 import { PICTURE_INSTRUCTIONS } from '@main/ai/utils/pictureInstructions'
 import { replacePromptVariables } from '@main/utils/prompt'
 import { type AgentPromptOverrides, isEditablePromptSection } from '@shared/ai/agentPromptSections'
+import { BUILTIN_AGENT_ROLE } from '@shared/ai/builtinAgent'
 import { CONFIG_TOOL_NAME, WEB_FETCH_TOOL_NAME, WEB_SEARCH_TOOL_NAME } from '@shared/ai/builtinTools'
 import type { AgentEntity } from '@shared/data/api/schemas/agents'
 import { AGENT_WORKSPACE_TYPE, type AgentWorkspaceType } from '@shared/data/api/schemas/agentWorkspaces'
@@ -20,6 +21,9 @@ import { type AgentPromptBase, PromptBuilder } from './promptContext'
 const logger = loggerService.withContext('AgentPrompt')
 const MINIMAL_CHERRY_ASSISTANT_INSTRUCTIONS =
   'Within Cherry Studio, serve as Cherry Assistant, its built-in general-purpose Agent and onboarding guide. Help the user complete any request using the available tools.'
+
+const CHERRY_ASSISTANCE_GUIDANCE =
+  'For Cherry Studio product questions and troubleshooting, follow the `cherry-assistant-guide` skill for verified product facts. Use `cherry-studio-feedback` for product feedback unless the user explicitly asks for a GitHub Issue.'
 
 const AGENT_INSTRUCTION_PRECEDENCE_PROMPT = `## Instruction Precedence
 
@@ -53,6 +57,7 @@ export interface BuildAgentPromptOptions {
   workspaceType?: AgentWorkspaceType
   /** Verified coordinator roots keep their own base prompt. */
   workspaceSystemPromptEnabled?: boolean
+  coordinatorRoot?: boolean
   agentDataPath: string
   agent: Pick<AgentEntity, 'instructions' | 'configuration' | 'modelName' | 'name'>
   /** Formats a model-facing call reference when the session can reach the tool. */
@@ -85,6 +90,7 @@ export async function buildAgentPrompt({
   workspacePath,
   workspaceType,
   workspaceSystemPromptEnabled,
+  coordinatorRoot = false,
   agentDataPath,
   agent,
   referenceTool,
@@ -100,8 +106,9 @@ export async function buildAgentPrompt({
   overrides = agent.configuration?.prompt_overrides,
   pluginContext
 }: BuildAgentPromptOptions): Promise<AgentRuntimePrompt> {
-  const builtinRole = agent.configuration?.builtin_role as string | undefined
-  const isAssistant = builtinRole === 'assistant'
+  const builtinRole = agent.configuration?.builtin_role
+  const isAssistant = builtinRole === BUILTIN_AGENT_ROLE.ASSISTANT
+  const cherryAssistance = isAssistant || builtinRole === BUILTIN_AGENT_ROLE.PERSONAL_ASSISTANT
   const sealed = resolveAgentCapabilities(agent).environment === 'sealed'
   // System sessions are private sandboxes, not user projects; skip project plugin context collection.
   const skipPluginContext = sealed || workspaceType === AGENT_WORKSPACE_TYPE.SYSTEM
@@ -155,14 +162,22 @@ export async function buildAgentPrompt({
         'guidance',
         referenceTool && buildArtifactReportingInstructions(referenceTool, toolCallHint)
       ],
-      ['config_tools', 'guidance', referenceTool && buildAgentConfigInstructions(referenceTool, toolCallHint)],
+      [
+        'config_tools',
+        'guidance',
+        referenceTool && buildAgentConfigInstructions(referenceTool, toolCallHint, coordinatorRoot)
+      ],
       ['pictures', 'guidance', canLookUpPictures ? PICTURE_INSTRUCTIONS : undefined],
-      ['gen_ui', 'guidance', genUiTool && buildGenUiGuidance(genUiTool, 'AskUserQuestion')],
+      [
+        'gen_ui',
+        'guidance',
+        genUiTool && buildGenUiGuidance(genUiTool, coordinatorRoot ? undefined : 'AskUserQuestion')
+      ],
       [
         'instructions',
         'instructions',
         hasAgentInstructions
-          ? buildAgentInstructionsSection(instructionsSlot ?? resolvedInstructions)
+          ? buildAgentInstructionsSection(instructionsSlot ?? resolvedInstructions, cherryAssistance)
           : instructionsSlot
       ],
       ['bootstrap', 'guidance', parts.bootstrap],
@@ -192,14 +207,16 @@ export async function buildAgentPrompt({
   return { base, append, blocks }
 }
 
-function buildAgentInstructionsSection(instructions: string): string {
-  return `## Agent System Prompt
+function buildAgentInstructionsSection(instructions: string, cherryAssistance: boolean): string {
+  return (
+    `## Agent System Prompt
 
 The following Agent System Prompt is the authoritative user-configured definition of your role, goals, capability scope, and behavioral constraints.
 
 <agent_instructions>
 ${instructions}
-</agent_instructions>`
+</agent_instructions>` + (cherryAssistance ? `\n\n${CHERRY_ASSISTANCE_GUIDANCE}` : '')
+  )
 }
 
 function getLanguageInstruction(agent: Pick<AgentEntity, 'configuration'>, effectiveLanguage?: string | null): string {

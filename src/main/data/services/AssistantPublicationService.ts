@@ -1,13 +1,14 @@
-import { and, desc, eq, inArray, notLike } from 'drizzle-orm'
+import { and, desc, eq, sql, isNotNull } from 'drizzle-orm'
 import { alias } from 'drizzle-orm/sqlite-core'
 import mime from 'mime'
+import { v7 as uuidv7 } from 'uuid'
 
 import { application } from '@application'
 import { notifyDataApiDataChange } from '@data/dataApiDataChange'
 import { agentSessionMessageTable as messages } from '@data/db/schemas/agentSessionMessage'
+import { agentTaskRunTable as runs } from '@data/db/schemas/agentTaskRun'
 import {
   type AssistantWorkspaceFile,
-  assistantPublicationTable as publications,
   assistantWorkTable as assignments,
   type AssistantWorkRow
 } from '@data/db/schemas/personalAssistant'
@@ -22,10 +23,16 @@ import type {
   WorkSelection
 } from '@shared/data/api/schemas/personalAssistant'
 import type { DataApiDataChangeEffect } from '@shared/data/api/types'
+import type { CherryMessagePart } from '@shared/data/types/message'
 import { readCherryMeta } from '@shared/data/types/uiParts'
 
-import { agentTaskRunService } from './AgentTaskRunService'
 import { readAssignmentTx, readJointWorkTx } from './assistantAssignments'
+import {
+  declarationsTx,
+  type AssistantDeclaration,
+  assistantDeclarationTools,
+  readDeclaration
+} from './assistantDeclarations'
 import {
   coordinatorResultFilePartsTx,
   matchesWorkspaceFilePart,
@@ -35,11 +42,11 @@ import {
 } from './assistantMaterials'
 import { readProjectTx, findProjectTx } from './assistantProjects'
 import { assistantWorkService as works } from './AssistantWorkService'
+import { getDataService } from './dataServiceRegistry'
 import { type CoordinatorBinding, personalAssistantService as pa } from './PersonalAssistantService'
 
 const replies = alias(messages, 'pa_reply')
 type Response = {
-  text: string
   kind: 'answer' | 'progress' | 'notice'
   work?: AssistantWorkRow
   attachments?: readonly string[]
@@ -51,12 +58,10 @@ function unavailable(): never {
 
 function inputTx(tx: DbOrTx, sessionId: string, sourceId: string) {
   return tx
-    .select()
-    .from(publications)
-    .where(
-      and(eq(publications.sessionId, sessionId), eq(publications.sourceId, sourceId), eq(publications.kind, 'input'))
-    )
-    .get()
+    .select({ data: messages.data })
+    .from(messages)
+    .where(and(eq(messages.sessionId, sessionId), eq(messages.id, sourceId), eq(messages.role, 'user')))
+    .get()?.data.paInput
 }
 
 /** Only a request admitted in this project shares its card title. A workspace alone can include older global work. */
@@ -70,36 +75,18 @@ export function projectWorkTitleTx(tx: DbOrTx, work: AssistantWorkRow): string {
   return part?.type === 'text' ? part.text.trim().slice(0, 140) : ''
 }
 
-const answersRequest = and(
-  inArray(publications.kind, ['answer', 'notice']),
-  notLike(publications.intent, 'schedule:%')
-)!.mapWith(Boolean)
-
 function originalResultTx(tx: DbOrTx, work: AssistantWorkRow) {
-  const row = tx
-    .select()
-    .from(publications)
-    .where(
-      and(
-        eq(publications.sessionId, work.ownerSessionId),
-        eq(publications.sourceId, work.sourceId),
-        eq(publications.intent, 'response'),
-        eq(publications.workRef, work.workRef),
-        eq(publications.revision, work.revision)
-      )
-    )
-    .get()
-  // A work reference alone can acknowledge acceptance. Only verified output files prove delivery here.
-  return row?.files.length ? row : undefined
+  return declarationsTx(tx, work.ownerSessionId, [work.sourceId]).find(
+    (row) =>
+      row.workRef === work.workRef && row.revision === work.revision && row.kind === 'answer' && row.files?.length
+  )
 }
 
 function answeredTx(tx: DbOrTx, sessionId: string, sourceId: string, work?: AssistantWorkRow) {
-  const direct = tx
-    .select({ id: publications.id })
-    .from(publications)
-    .where(and(eq(publications.sessionId, sessionId), eq(publications.sourceId, sourceId), answersRequest))
-    .get()
-  return direct ?? (work && originalResultTx(tx, work))
+  return (
+    declarationsTx(tx, sessionId, [sourceId]).some((row) => row.kind !== 'progress') ||
+    !!(work && originalResultTx(tx, work))
+  )
 }
 
 function receiptTx(tx: DbOrTx, work: AssistantWorkRow) {
@@ -121,21 +108,22 @@ function jointResponseTx(tx: DbOrTx, sessionId: string, sourceId: string, work?:
   if (!deliveryId) return
   const group = readJointWorkTx(tx, deliveryId)
   if (!group) return
-  const intent = 'joint:' + group.members.map((row) => row.deliveryId).join(',')
-  const sent =
-    group.ready &&
-    !!tx
-      .select({ id: publications.id })
-      .from(publications)
-      .where(
-        and(
-          eq(publications.sessionId, sessionId),
-          eq(publications.sourceId, group.sourceId),
-          eq(publications.intent, intent)
-        )
+  const ids = group.members.flatMap((m) => (m.deliveryId ? [m.deliveryId] : []))
+  const sources = [
+    group.sourceId,
+    ...ids.flatMap((id) => {
+      const work = works.byDeliveryTx(tx, id)
+      const receipt = work && receiptTx(tx, work)
+      return receipt ? [receipt.id] : []
+    })
+  ]
+  const prior = group.ready
+    ? declarationsTx(tx, sessionId, sources).find(
+        (row) =>
+          row.kind !== 'progress' && row.members?.length === ids.length && row.members.every((id, i) => id === ids[i])
       )
-      .get()
-  return { ...group, intent, sent }
+    : undefined
+  return { ...group, sent: !!prior, prior, ids }
 }
 
 function fileTx(tx: DbOrTx, id: string): WorkArtifact | undefined {
@@ -299,30 +287,18 @@ class AssistantPublicationService {
       )
         unavailable()
     }
-    const text = parts.flatMap((p) => (p.type === 'text' ? [p.text] : [])).join('\n')
-    const files = parts.flatMap((p) => {
-      const id = p.type === 'file' && readCherryMeta(p)?.fileEntryId
-      return id && hasMaterialFileRefTx(tx, sourceId, id) ? [id] : []
+    const stored = getDataService('AgentSessionMessageService').recordAssistantInputTx(tx, sessionId, sourceId, {
+      id: sourceId,
+      ...(project && {
+        project: {
+          workspaceId: project.workspaceId,
+          revision: project.revision,
+          ...(workspaceFiles?.length ? { workspaceFiles } : {})
+        }
+      }),
+      ...(selection && { workRef: selection.workRef, revision: selection.expectedRevision })
     })
-    tx.insert(publications)
-      .values({
-        sessionId,
-        sourceId,
-        kind: 'input',
-        intent: 'input',
-        project: project
-          ? {
-              workspaceId: project.workspaceId,
-              revision: project.revision,
-              ...(workspaceFiles?.length ? { workspaceFiles } : {})
-            }
-          : null,
-        text,
-        files,
-        workRef: selection?.workRef,
-        revision: selection?.expectedRevision
-      })
-      .run()
+    if (!stored) unavailable()
   }
 
   inputProjectTx(tx: DbOrTx, sessionId: string, sourceId: string) {
@@ -392,17 +368,17 @@ class AssistantPublicationService {
         .get()
     )
       return false
-    return !!tx
-      .insert(publications)
-      .values({ sessionId, sourceId, kind: 'correction', intent: 'correction' })
-      .onConflictDoNothing({ target: [publications.sessionId, publications.sourceId, publications.intent] })
-      .returning({ id: publications.id })
-      .get()
+    return getDataService('AgentSessionMessageService').claimAssistantCorrectionTx(tx, sessionId, sourceId)
   }
 
-  publishTx(tx: DbOrTx, sessionId: string, sourceId: string, response: Response) {
+  authorizeDeclarationTx(
+    tx: DbOrTx,
+    sessionId: string,
+    sourceId: string,
+    response: Response
+  ): Pick<AssistantDeclaration, 'workRef' | 'revision' | 'members'> {
     const target = this.recipientTx(tx, sessionId, sourceId, response.kind)
-    if (!target || !response.text.trim() || (target.progress && response.kind !== 'progress')) unavailable()
+    if (!target || (target.progress && response.kind !== 'progress')) unavailable()
     const joint = response.kind === 'progress' ? undefined : jointResponseTx(tx, sessionId, sourceId, target.work)
     if (joint && !joint.ready) unavailable()
     const selected = target.work ?? response.work
@@ -419,65 +395,63 @@ class AssistantPublicationService {
     if ((response.work && !allowed(response.work)) || (target.work && !allowed(target.work))) unavailable()
     if (selected && !target.work && target.input.workRef) {
       const { workRef, revision } = target.input
-      const ownRevision = selected.sourceId === sourceId && revision !== null && selected.revision === revision + 1
+      const ownRevision = selected.sourceId === sourceId && revision !== undefined && selected.revision === revision + 1
       if (workRef !== selected.workRef || (revision !== selected.revision && !ownRevision)) unavailable()
     }
     for (const row of members) {
       if (row.parentDeliveryId || !works.isPublicTx(tx, row)) unavailable()
       works.verifyTx(tx, row, sessionId, row.sessionId)
     }
-    // Anchor a joint response to the same first item regardless of receipt order.
     const work = members[0]
-    if (joint) sourceId = joint.sourceId
-    const files: string[] = []
     if (response.attachments?.length) {
       if (!work) unavailable()
-      const artifacts = members.flatMap((row) => currentCardTx(tx, row).artifacts)
-      for (const label of response.attachments) {
-        const file = artifacts.find((artifact) => artifact.fileEntryId === label)
-        if (!file || files.includes(file.fileEntryId)) unavailable()
-        files.push(file.fileEntryId)
-      }
-    }
-    const { kind, text } = response
-    const intent =
-      kind === 'progress' ? (work ? `progress:${work.workRef}:${work.revision}` : kind) : (joint?.intent ?? 'response')
-    const workRef = work?.workRef ?? null
-    const revision = work?.revision ?? null
-    const previous = tx
-      .select()
-      .from(publications)
-      .where(
-        and(eq(publications.sessionId, sessionId), eq(publications.sourceId, sourceId), eq(publications.intent, intent))
-      )
-      .get()
-    const row = previous ?? (target.work && intent === 'response' ? originalResultTx(tx, target.work) : undefined)
-    if (row) {
+      const ids = new Set(members.flatMap((row) => currentCardTx(tx, row).artifacts.map((f) => f.fileEntryId)))
       if (
-        row.kind !== kind ||
-        row.workRef !== workRef ||
-        row.revision !== revision ||
-        row.text !== text ||
-        JSON.stringify(row.files) !== JSON.stringify(files)
+        new Set(response.attachments).size !== response.attachments.length ||
+        response.attachments.some((id) => !ids.has(id))
       )
-        throw DataApiErrorFactory.conflict('This response has already been published.', 'Answer')
-      return row.id
+        unavailable()
     }
-    return tx
-      .insert(publications)
-      .values({ sessionId, sourceId, kind, intent, workRef, revision, text, files })
-      .returning({ id: publications.id })
-      .get().id
+    if (joint?.prior && joint.prior.sourceId !== sourceId) unavailable()
+    // A later receipt may replay the same selected files, but cannot publish a second outcome.
+    if (
+      target.work &&
+      response.kind !== 'progress' &&
+      !response.attachments?.length &&
+      originalResultTx(tx, target.work)
+    )
+      unavailable()
+    return { ...(work && { workRef: work.workRef, revision: work.revision }), ...(joint && { members: joint.ids }) }
   }
 
-  publishScheduleNoticeTx(
+  findDeclaredFilesTx(
     tx: DbOrTx,
-    input: { runId: string; sessionId: string; sourceId: string; workspaceId?: string; text: string; files: string[] }
-  ): string {
+    sessionId: string,
+    sourceId: string,
+    files: NonNullable<AssistantDeclaration['files']>,
+    target: Pick<AssistantDeclaration, 'workRef' | 'revision' | 'members'>
+  ) {
+    const recipient = this.recipientTx(tx, sessionId, sourceId)
+    if (!recipient) unavailable()
+    const previous = recipient.work && originalResultTx(tx, recipient.work)
+    const same = (result: AssistantDeclaration) =>
+      result.workRef === target.workRef &&
+      result.revision === target.revision &&
+      result.files?.length === files.length &&
+      result.files.every(
+        (file, i) => file.fileEntryId === files[i].fileEntryId && file.deliveryId === files[i].deliveryId
+      )
+    if (previous && !same(previous)) unavailable()
+    return previous ?? declarationsTx(tx, sessionId, [sourceId]).find(same)
+  }
+
+  /** The schedule run owns the notice. A reminder can have no associated model turn. */
+  scheduleDestinationTx(tx: DbOrTx, input: { sessionId: string; sourceId: string; workspaceId?: string }) {
     const binding = pa.getCoordinatorBindingTx(tx, input.sessionId)
-    if (!binding || (binding.workspaceId && binding.workspaceId !== input.workspaceId) || !input.text.trim())
-      unavailable()
     if (
+      !binding ||
+      (binding.workspaceId && binding.workspaceId !== input.workspaceId) ||
+      (input.workspaceId && !findProjectTx(tx, input.workspaceId)) ||
       !tx
         .select({ id: messages.id })
         .from(messages)
@@ -485,35 +459,7 @@ class AssistantPublicationService {
         .get()
     )
       unavailable()
-    const project = input.workspaceId ? findProjectTx(tx, input.workspaceId) : undefined
-    if (input.workspaceId && !project) unavailable()
-    const intent = `schedule:${input.runId}`
-    const values = {
-      sessionId: input.sessionId,
-      sourceId: input.sourceId,
-      kind: 'notice' as const,
-      intent,
-      text: input.text,
-      files: input.files,
-      project: project && { workspaceId: project.workspaceId, revision: project.revision }
-    }
-    const existing = tx
-      .select()
-      .from(publications)
-      .where(
-        and(
-          eq(publications.sessionId, input.sessionId),
-          eq(publications.sourceId, input.sourceId),
-          eq(publications.intent, intent)
-        )
-      )
-      .get()
-    if (existing) {
-      if (existing.text !== values.text || JSON.stringify(existing.files) !== JSON.stringify(values.files))
-        throw DataApiErrorFactory.conflict('The confirmed schedule notice has different content.', 'Schedule notice')
-      return existing.id
-    }
-    return tx.insert(publications).values(values).returning({ id: publications.id }).get().id
+    return uuidv7()
   }
 
   conversation(coordinatorWorkspaceId?: string): AssistantConversation {
@@ -521,89 +467,155 @@ class AssistantPublicationService {
     const binding = pa.getScopeBindingTx(tx, coordinatorWorkspaceId)
     if (!binding) unavailable()
     const sessionId = binding.mainSessionId
-    const rows = tx
-      .select({
-        row: publications,
-        replyId: messages.replyId,
-        status: replies.status,
-        data: messages.data,
-        answersRequest
-      })
-      .from(publications)
-      .innerJoin(messages, and(eq(messages.id, publications.sourceId), eq(messages.sessionId, publications.sessionId)))
-      .leftJoin(replies, and(eq(replies.id, messages.replyId), eq(replies.sessionId, messages.sessionId)))
-      .where(eq(publications.sessionId, sessionId))
-      .orderBy(publications.id)
-      .all()
-    const covered = new Set(rows.filter((item) => item.answersRequest).map(({ row }) => row.sourceId))
-    const accepted = tx
-      .select({ sourceId: assignments.sourceId })
-      .from(assignments)
-      .where(eq(assignments.ownerSessionId, sessionId))
-      .all()
-    for (const { sourceId } of accepted) covered.add(sourceId)
     const work =
       coordinatorWorkspaceId === undefined
         ? this.works()
         : this.projectWorksTx(tx, readProjectTx(tx, coordinatorWorkspaceId), [sessionId], true)
-    const entries: AssistantEntry[] = []
-    for (const { row, replyId, status, data } of rows) {
-      if (row.kind === 'correction') continue
-      const { id, kind, text, createdAt, workRef, revision, sourceId } = row
-      const sources =
-        row.files.length && row.intent.startsWith('joint:')
-          ? row.intent
-              .slice('joint:'.length)
-              .split(',')
-              .flatMap((id) => {
-                const member = works.byDeliveryTx(tx, id)
-                return member?.ownerSessionId === sessionId ? [member] : []
-              })
-          : [{ workRef, revision }]
-      const scheduled = row.intent.startsWith('schedule:')
-        ? agentTaskRunService.getManagedRunTx(tx, row.intent.slice('schedule:'.length))
-        : null
-      const attachments = row.files.flatMap((id, index) => {
-        if (kind === 'input' && !hasMaterialFileRefTx(tx, sourceId, id)) return []
-        if (
-          scheduled &&
-          (scheduled.localPublicationId !== row.id ||
-            scheduled.reportSessionId !== row.sessionId ||
-            !scheduled.assistantMessageId ||
-            !hasMaterialFileRefTx(tx, scheduled.assistantMessageId, id))
-        )
-          return []
-        if (
-          !scheduled &&
-          kind !== 'input' &&
-          !work.some(
-            (card) =>
-              sources.some((member) => member.workRef === card.workRef && member.revision === card.revision) &&
-              card.artifacts.some((artifact) => artifact.fileEntryId === id)
-          )
-        )
-          return []
-        const file = fileTx(tx, id)
-        if (!file) return []
-        return kind === 'input' && row.files.length > 1 ? { ...file, position: index + 1 } : file
+    const inputs = tx
+      .select({
+        id: messages.id,
+        replyId: messages.replyId,
+        status: replies.status,
+        data: messages.data,
+        at: messages.createdAt
       })
-      const entry: AssistantEntry = {
-        id,
-        kind,
-        text,
-        createdAt,
-        attachments,
-        ...(row.project && { workspaceId: row.project.workspaceId }),
-        ...(kind === 'input' && row.project?.workspaceFiles?.length
-          ? { workspaceFiles: row.project.workspaceFiles.map(({ filename }) => filename) }
-          : {}),
-        ...(workRef && revision ? { workRef, revision } : {})
+      .from(messages)
+      .leftJoin(replies, and(eq(replies.id, messages.replyId), eq(replies.sessionId, messages.sessionId)))
+      .where(
+        and(
+          eq(messages.sessionId, sessionId),
+          eq(messages.role, 'user'),
+          sql`json_type(${messages.data}, '$.paInput') = 'object'`
+        )
+      )
+      .orderBy(messages.createdAt, messages.id)
+      .all()
+    const declared = declarationsTx(tx, sessionId)
+    const covered = new Set(declared.filter((row) => row.kind !== 'progress').map((row) => row.sourceId))
+    for (const row of tx
+      .select({ source: assignments.sourceId })
+      .from(assignments)
+      .where(eq(assignments.ownerSessionId, sessionId))
+      .all())
+      covered.add(row.source)
+    const entries: AssistantEntry[] = []
+    const bySource = new Map(inputs.map((m) => [m.id, m.data.paInput!]))
+    const ownedFiles = new Map<string, Set<string>>()
+    const ownsFile = (sourceId: string, fileEntryId: string) => {
+      let registered = ownedFiles.get(sourceId)
+      if (!registered) {
+        const owner = tx
+          .select({ data: messages.data })
+          .from(messages)
+          .where(and(eq(messages.id, sourceId), eq(messages.sessionId, sessionId)))
+          .get()
+        registered = new Set(owner?.data.coordinatorArtifacts?.map((file) => file.fileEntryId))
+        ownedFiles.set(sourceId, registered)
       }
-      if (kind === 'input' && !covered.has(sourceId)) {
+      return registered.has(fileEntryId) && hasMaterialFileRefTx(tx, sourceId, fileEntryId)
+    }
+    for (const { id, replyId, status, data, at } of inputs) {
+      const admission = data.paInput!
+      const parts = readMaterialPartsTx(tx, sessionId, id)
+      const text = parts.flatMap((part) => (part.type === 'text' ? [part.text] : [])).join('\n')
+      const files = parts.flatMap((part) => {
+        const ref = part.type === 'file' && readCherryMeta(part)?.fileEntryId
+        return ref ? [ref] : []
+      })
+      const attachments = files.flatMap((ref, i) => {
+        const f = hasMaterialFileRefTx(tx, id, ref) && fileTx(tx, ref)
+        return f ? [files.length > 1 ? { ...f, position: i + 1 } : f] : []
+      })
+      const entry: AssistantEntry = { id: admission.id, kind: 'input', text, createdAt: at, attachments }
+      if (admission.project) {
+        entry.workspaceId = admission.project.workspaceId
+        if (admission.project.workspaceFiles?.length)
+          entry.workspaceFiles = admission.project.workspaceFiles.map((f) => f.filename)
+      }
+      if (admission.workRef && admission.revision) {
+        entry.workRef = admission.workRef
+        entry.revision = admission.revision
+      }
+      if (!covered.has(id)) {
         entry.state = (replyId ? status === 'pending' : !!data.coordinatorInput) ? 'processing' : 'retry'
+        if (replyId && entry.state === 'processing')
+          entry.activity = application
+            .getExisting('AgentSessionRuntimeService')
+            ?.readAssistantActivity?.(sessionId, id, replyId)
       }
       entries.push(entry)
     }
+    for (const row of declared) {
+      const { id, kind, text, workRef, revision, sourceId, genUi, navigation } = row
+      const own = bySource.get(sourceId)
+      const attached = row.members?.flatMap((id) => {
+        const member = works.byDeliveryTx(tx, id)
+        return member?.ownerSessionId === sessionId ? [member] : []
+      }) ?? [{ workRef, revision }]
+      const attachments = (row.files ?? []).flatMap(({ fileEntryId: fid, deliveryId }) => {
+        const admitted =
+          (!deliveryId && ownsFile(sourceId, fid)) ||
+          work.some(
+            (card) =>
+              attached.some((m) => card.workRef === m.workRef && card.revision === m.revision) &&
+              card.artifacts.some((a) => a.fileEntryId === fid)
+          )
+        const f = admitted && fileTx(tx, fid)
+        return f ? [f] : []
+      })
+      if (!text && !genUi && !navigation && !attachments.length) continue
+      const workspaceId =
+        own?.project?.workspaceId ?? row.workspaceId ?? work.find((w) => w.workRef === workRef)?.workspaceId
+      entries.push({
+        id,
+        kind,
+        text,
+        createdAt: row.createdAt,
+        attachments,
+        ...(workspaceId && { workspaceId }),
+        ...(workRef && revision && { workRef, revision }),
+        ...(genUi && { genUi }),
+        ...(navigation && { navigation })
+      })
+    }
+    const notices = tx
+      .select({ id: runs.localPublicationId, decision: runs.requestedDelivery, assistant: runs.assistantMessageId })
+      .from(runs)
+      .where(
+        and(
+          eq(runs.reportSessionId, sessionId),
+          isNotNull(runs.planRevision),
+          eq(runs.status, 'completed'),
+          eq(runs.report, 'relayed'),
+          isNotNull(runs.localPublicationId)
+        )
+      )
+      .all()
+    for (const { id, decision, assistant } of notices) {
+      if (!id || !decision?.publication || !('text' in decision)) continue
+      const { sourceId, workspaceId, at } = decision.publication
+      if (
+        !tx
+          .select({ id: messages.id })
+          .from(messages)
+          .where(and(eq(messages.sessionId, sessionId), eq(messages.id, sourceId)))
+          .get()
+      )
+        continue
+      const attachments = decision.attachments.flatMap((fid) => {
+        const f = assistant && hasMaterialFileRefTx(tx, assistant, fid) && fileTx(tx, fid)
+        return f ? [f] : []
+      })
+      entries.push({
+        id,
+        kind: 'notice',
+        text: decision.text,
+        createdAt: at,
+        attachments,
+        ...(workspaceId && { workspaceId })
+      })
+    }
+    entries.sort((a, b) => a.createdAt - b.createdAt)
     return { entries, work }
   }
 
@@ -702,6 +714,21 @@ class AssistantPublicationService {
       { endpoint: '/pa/entry/:sessionId' }
     ]
   }
+  notifyCommittedParts(parts: Iterable<CherryMessagePart>) {
+    for (const part of parts) {
+      if (
+        part.type === 'dynamic-tool' &&
+        part.state === 'output-available' &&
+        !part.preliminary &&
+        assistantDeclarationTools.includes(part.toolName) &&
+        readDeclaration(part.output)
+      ) {
+        this.notify()
+        return
+      }
+    }
+  }
+
   notify() {
     notifyDataApiDataChange(this.effects())
   }

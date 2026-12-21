@@ -38,7 +38,6 @@ import {
   lookupNativeInput,
   applyNativeSubmissionResult
 } from '@main/ai/agentSession/nativeSubmission'
-import { readCoordinatorFacts } from '@main/ai/agentSession/paAccess'
 import { readSessionHistory } from '@main/ai/agentSession/sessionHistory'
 import { ThreadProjection } from '@main/ai/agentSession/ThreadProjection'
 import { wrapSteerReminder } from '@main/ai/steerReminder'
@@ -797,7 +796,7 @@ export class PiDurableRuntimeConnection implements AgentRuntimeConnection {
     if (
       !this.context?.nativeThreadId ||
       this.context.nativeThreadId !== this.handle?.thread.id ||
-      (!(this.desktop?.coordinatorRoot && readCoordinatorFacts(this.input.sessionId, draft.inputId).length) &&
+      (!this.desktop?.coordinatorRoot &&
         !readOwnerScheduleAwareness(this.input.sessionId, draft.inputId, this.context.id).length)
     )
       return draft

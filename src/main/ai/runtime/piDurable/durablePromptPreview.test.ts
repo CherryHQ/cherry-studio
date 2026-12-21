@@ -6,6 +6,7 @@ import path from 'node:path'
 
 import { setupTestDatabase } from '@test-helpers/db'
 import { MockApplicationUtils } from '@test-mocks/main/application'
+import { MockMainPreferenceServiceUtils } from '@test-mocks/main/PreferenceService'
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 
 import { application } from '@application'
@@ -165,6 +166,9 @@ describe('previewAgentSystemPrompt', () => {
   })
 
   it('uses the same fixed coordinator instructions for global and project roots without moving project facts into the prefix', async () => {
+    const previousGenUi = application.get('PreferenceService').get('chat.gen_ui.enabled')
+    MockMainPreferenceServiceUtils.setPreferenceValue('chat.gen_ui.enabled', true)
+    onTestFinished(() => MockMainPreferenceServiceUtils.setPreferenceValue('chat.gen_ui.enabled', previousGenUi))
     const global = personalAssistantService.ensureGlobal()
     const projectRoot = path.join(root, 'project')
     await mkdir(projectRoot)
@@ -185,6 +189,19 @@ describe('previewAgentSystemPrompt', () => {
     expect(block(after, 'instructions')?.text).toBe(fixed)
     expect(JSON.stringify(after)).not.toContain('Project scope only.')
     expect(block(after, 'cwd')?.text).toBe(projectRoot)
+
+    for (const coordinator of [main, before, after]) {
+      const configTools = block(coordinator, 'config_tools')?.text
+      expect.soft(configTools).toContain('mcp__assistant__create_agent')
+      expect.soft(configTools).not.toContain('mcp__cherry_tools__cron')
+      expect.soft(configTools).not.toContain('mcp__cherry_tools__agent_list')
+      expect.soft(block(coordinator, 'gen_ui')?.text).toContain('mcp__cherry_tools__render_ui')
+      expect.soft(block(coordinator, 'gen_ui')?.text).not.toContain('AskUserQuestion')
+    }
+
+    const ordinary = await previewAgentSystemPrompt(draft())
+    expect(block(ordinary, 'config_tools')?.text).toContain('mcp__cherry_tools__cron')
+    expect(block(ordinary, 'gen_ui')?.text).toContain('AskUserQuestion')
   })
 
   it('ignores workspace system.md only for the bound coordinator instead of overriding its fixed prompt base', async () => {
@@ -263,6 +280,13 @@ describe('previewAgentSystemPrompt', () => {
       loadBuiltinAgentDefinition(BUILTIN_AGENT_ROLE.PERSONAL_ASSISTANT)!.instructions!
     )
     expect(pa.builtinInstructions).not.toBe(assistant.builtinInstructions)
+
+    for (const preview of [assistant, pa]) {
+      const instructions = block(preview, 'instructions')?.text
+      expect.soft(instructions).toContain('`cherry-assistant-guide`')
+      expect.soft(instructions).toContain('`cherry-studio-feedback`')
+    }
+    expect(block(pa, 'instructions')?.text).not.toContain(AGENT_INSTRUCTIONS_SLOT)
   })
 
   it('uses the selected session workspace instead of the Agent’s latest workspace', async () => {

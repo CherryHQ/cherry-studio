@@ -18,6 +18,8 @@ import { selectSidebarApp } from '../../regression/helpers/navigation'
 import { uiLocator } from '../utils/uiLocator'
 import { closeElectronApp, expect, launchSmokeElectron, test as smoke } from './electron.fixture'
 import {
+  acceptedShape,
+  artifactShape,
   callTool,
   inputMaterialLabel,
   inspectRequest,
@@ -27,6 +29,7 @@ import {
   type PersonalAssistantModel,
   publicationShape,
   type receiptResult,
+  reportFiles,
   type ScriptFile,
   type SourceFile,
   startPersonalAssistantModel,
@@ -462,11 +465,20 @@ async function assertOriginalBranch(original: Revision, revised: Revision) {
   return { before, after }
 }
 
+async function finishDelegation(model: PersonalAssistantModel, call: string) {
+  const next = await model.follow('receive the accepted assignment', call)
+  const accepted = toolJson(next, call, acceptedShape)
+  model.answer(next, 'finish the delegation turn', privateText)
+  return accepted
+}
+
 async function expectDelegationSettled(
   view: Locator,
   model: PersonalAssistantModel,
-  { workRef, revision }: Pick<Revision, 'workRef' | 'revision'>
+  { workRef, revision }: Pick<Revision, 'workRef' | 'revision'>,
+  call: string
 ) {
+  expect(await finishDelegation(model, call)).toMatchObject({ work_id: workRef, revision })
   await expect(workCard(view, workRef)).toBeVisible({ timeout })
   await expect(view.getByRole('region', { name: 'Approval required', exact: true })).toHaveCount(0)
   await expect
@@ -485,7 +497,7 @@ async function expectDelegationSettled(
     .toEqual([{ status: 'success' }])
   expect(
     model.unexpectedRequests(),
-    'The accepted assignment must release the coordinator without another model call'
+    'The coordinator must settle after the accepted assignment without further calls or polling'
   ).toBe(0)
 }
 
@@ -518,14 +530,14 @@ async function assign(page: Page, model: PersonalAssistantModel, prompt: string,
     await expect(approval).toHaveCount(0)
   }
   const previous = (await conversation(page)).work
-  model.call(next, 'dispatch selected work', paTools.dispatch, args)
+  const dispatch = model.call(next, 'dispatch selected work', paTools.dispatch, args)
   const worker = await workerRequest(model, prompt)
   const changed = (await conversation(page)).work.filter(
     (work) => !previous.some((prior) => prior.workRef === work.workRef && prior.revision === work.revision)
   )
   expect(changed).toHaveLength(1)
   expect(changed[0].revision).toBe(revise ? 2 : 1)
-  await expectDelegationSettled(surface(page), model, changed[0])
+  await expectDelegationSettled(surface(page), model, changed[0], dispatch)
   return worker
 }
 
@@ -549,23 +561,17 @@ async function answerStatus(page: Page, model: PersonalAssistantModel, prompt: s
 }
 
 async function publish(page: Page, model: PersonalAssistantModel, pending: Awaited<ReturnType<typeof receiptResult>>) {
-  const first = await callTool(model, pending.request, 'publish result', paTools.publish, pending.args)
-  const replay = await callTool(
-    model,
-    first.request,
-    'replay publication with a new call ID',
-    paTools.publish,
-    pending.args
-  )
+  const first = await reportFiles(model, pending.request, 'deliver the report', pending.args)
+  const replay = await reportFiles(model, first.request, 'replay the same report with a new call ID', pending.args)
   model.answer(replay.request, 'settle public delivery', privateText)
   const answers = (await conversation(page)).entries.filter(
-    (entry) => entry.kind === 'answer' && entry.text === pending.args.message
+    (entry) => entry.kind === 'answer' && entry.text === pending.args.summary
   )
   expect(answers, 'Two valid publication tool calls leave one public answer').toHaveLength(1)
-  const { message_id: messageId } = toolJson(first.request, first.call, publicationShape)
-  expect(answers[0].id).toBe(messageId)
-  expect(toolJson(replay.request, replay.call, publicationShape).message_id).toBe(messageId)
-  return messageId
+  const receipt = toolJson(first.request, first.call, artifactShape)
+  expect(receipt).toEqual({ message_id: answers[0].id, delivered: pending.args.artifacts.length })
+  expect(toolJson(replay.request, replay.call, artifactShape)).toEqual(receipt)
+  return receipt.message_id
 }
 
 async function checkResult(page: Page, ref: string, revision: number, id: string, message: string, file: ScriptFile) {
@@ -577,7 +583,12 @@ async function checkResult(page: Page, ref: string, revision: number, id: string
     (entry) => entry.kind === 'answer' && entry.workRef === ref && entry.revision === revision
   )
   expect(answers).toEqual([expect.objectContaining({ id, text: message, attachments: [artifact] })])
-  await card(page, ref).getByRole('button', { name: file.name, exact: true }).click()
+  await expect(card(page, ref).getByRole('button', { name: file.name, exact: true })).toHaveCount(0)
+  const delivery = surface(page)
+    .getByRole('log')
+    .locator(':scope > *')
+    .filter({ has: page.getByText(message, { exact: true }) })
+  await delivery.getByRole('button', { name: file.name, exact: true }).click()
   await expect(
     uiLocator(page, 'file-preview.view').filter({ visible: true }).getByText(file.visible, { exact: true })
   ).toBeVisible({ timeout })
@@ -599,11 +610,10 @@ async function crash(app: ElectronApplication, held: MockChatRequest) {
   await expect.poll(() => disconnected).toBe(true)
 }
 
-function publicIds(ref: string) {
-  return profileRows<{ id: string }>(
-    "SELECT id FROM assistant_publication WHERE work_ref = ? AND kind = 'answer' ORDER BY id",
-    ref
-  ).map(({ id }) => id)
+async function publicIds(page: Page, ref: string) {
+  return (await conversation(page)).entries
+    .filter((entry) => entry.workRef === ref && entry.kind === 'answer')
+    .map(({ id }) => id)
 }
 
 export {
@@ -616,6 +626,7 @@ export {
   conversation,
   expectDelegationSettled,
   expectWorkerInput,
+  finishDelegation,
   independent,
   notificationIds,
   openAssistant,

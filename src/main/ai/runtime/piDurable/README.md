@@ -36,6 +36,12 @@ for direct model calls. Scripts can discover and call them through native codemo
 and after loading. `automation` stays offered upfront, and nested calls still pass the shared approval gate. Replay safety follows the server's explicit
 read-only annotation; other MCP operations use native unsafe replay semantics.
 
+For a Personal Assistant root, `durableCoordinatorMcp.ts` binds direct
+`report_artifacts`, `render_ui` and `navigate` calls to the placed input and
+rechecks the live root and permission policy during execution. Only a
+successful authorized call can declare a [public response](../../../../../docs/dev/references/ai/agent-session-runtime.md#public-responses-and-work-cards).
+A delegated project stages files privately until it selects them in `reply`.
+
 Every later turn replays tool images, so their size is bounded across layers. The gateway binding registers each model with
 `inputLimits.images.resize` (`PI_TOOL_IMAGE_RESIZE`: 1 MiB raw bytes / ~1.33 MiB base64, 2000 px edges), which `read` fits file images to
 before they enter the transcript. MCP and computer-use screenshots are not refitted: their click coordinates refer to the

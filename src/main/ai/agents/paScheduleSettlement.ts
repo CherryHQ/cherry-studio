@@ -303,15 +303,17 @@ export function flushScheduledPublications(reportSessionId: string): boolean {
         )
           return false
 
-        const publicationId = publications.publishScheduleNoticeTx(tx, {
-          runId: run.id,
+        const publicationId = publications.scheduleDestinationTx(tx, {
           sessionId: reportSessionId,
           sourceId: current.plan.originSourceRef,
-          workspaceId: current.plan.workspaceId,
-          text: decision.text,
-          files: decision.attachments
+          workspaceId: current.plan.workspaceId
         })
-        if (!runs.markManagedReportPublishedTx(tx, run.id, publicationId))
+        if (
+          !runs.markManagedReportPublishedTx(tx, run.id, publicationId, {
+            sourceId: current.plan.originSourceRef,
+            workspaceId: current.plan.workspaceId
+          })
+        )
           throw new Error('Schedule publication lost its pending claim')
         return true
       })

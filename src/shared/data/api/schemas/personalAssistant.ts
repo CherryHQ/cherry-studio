@@ -1,5 +1,6 @@
 import * as z from 'zod'
 
+import type { GenUiInput } from '@cherrystudio/gen-ui-protocol'
 import { type UniqueModelId, UniqueModelIdSchema } from '@shared/data/types/model'
 
 import { AgentWorkspaceNameSchema } from './agentWorkspaces'
@@ -67,7 +68,10 @@ export interface AssistantEntry {
   workspaceId?: string
   workRef?: string
   revision?: number
+  genUi?: GenUiInput
+  navigation?: { path: string; query?: Record<string, string> }
   state?: 'processing' | 'retry'
+  activity?: string
 }
 
 export type AssistantConversation = {

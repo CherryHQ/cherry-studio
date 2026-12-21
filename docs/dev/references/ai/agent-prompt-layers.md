@@ -40,7 +40,11 @@ Assistant definition for verified global and project roots and their prompt prev
 The role directs replies to follow the user's language. The Agent role alone
 does not establish a coordinator binding.
 
-Bound roots use Cherry Assistant's bundled skills and common tool capabilities.
+Bound roots share Cherry Assistant's product guidance, feedback skills
+and common tool capabilities. The coordinator owns the user-facing reply.
+It delegates independently tracked work to sessions and can use subagents
+to verify a decision. A project can coordinate related work when needed.
+Use `vcc_recall` for missing prior decisions and `list_work` for current facts.
 They also load enabled skills and native project instructions such as `AGENTS.md`.
 Their fixed role uses the native base and skips the workspace `system.md` override.
 An Agent's own skill selections, MCP bindings and conversation history stay with that Agent.
@@ -49,6 +53,13 @@ A root's role and execution profile determine which coordination and schedule
 tools Pi registers. A new event can add a reminder. It leaves the declared
 tools and their order alone. Main checks the current input and authority
 again when a tool runs.
+
+The global and project coordinator roots omit `AskUserQuestion` from
+their tool sets. A coordinator can clarify a direct request with
+`send_to_user` or an available `render_ui` view and end the turn. The reply
+arrives as a new input. An assigned project reports the blocker through
+`reply`. Ordinary sessions keep their existing question flow. Worker
+tool approvals still go to the original user entry.
 
 Each user message has an `input_id`. A card selection adds the stable
 `work_id` and its observed `revision`. A project selection adds the
@@ -69,8 +80,18 @@ The original receipt stays in native history. Main verifies it before
 adding a separate reminder after the input. A result identifies its
 input, delivery and status, plus the work ID and revision when available.
 The IDs match the [work tools](./agent-session-runtime.md#personal-assistant-work-requests)
-and confer no authority. Reopening can reconstruct the reminder while
-the original input remains in context and authorized.
+and confer no authority.
+
+The first model request for a bound input records the exact rendered facts
+in private source metadata (`paReminder`). An empty string records that
+there was nothing to add. Later requests, including retries and cold starts,
+reuse that value at the original input position. A later plan revision or
+archived target cannot rewrite those facts or grant permission to act.
+New facts belong to a subsequent eligible input. Editing a queued follow-up
+preserves its native input key until placement.
+
+Older inputs with a native key and no saved reminder use the verifiable
+facts available on first replay. Inputs without keys receive no backfill.
 
 The reminder is local to the root request. Inherited child requests and
 compaction retain the original text without the reminder or its private key.

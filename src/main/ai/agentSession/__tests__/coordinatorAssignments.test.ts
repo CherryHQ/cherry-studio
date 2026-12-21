@@ -3,6 +3,7 @@ import os from 'node:os'
 import path from 'node:path'
 
 import { setupTestDatabase } from '@test-helpers/db'
+import { publishToUser } from '@test-helpers/db/coordinatorPublication'
 import { seedCoordinatorTurn } from '@test-helpers/db/coordinatorTurn'
 import { MockApplicationUtils } from '@test-mocks/main/application'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -25,7 +26,7 @@ import { runtimeDriverRegistry } from '@main/ai/runtime/registry'
 
 import { coordinateProject, describeProjectAssignment, readJointWorkTx } from '../coordinatorAssignments'
 import { dispatchWork, listWorkTargets, type WorkReceipt } from '../coordinatorDispatch'
-import { claimMissingResponses, publishToUser } from '../coordinatorPublication'
+import { claimMissingResponses } from '../coordinatorPublication'
 
 describe('project assignment admission', () => {
   const dbh = setupTestDatabase()
@@ -177,7 +178,6 @@ describe('project assignment admission', () => {
         delivery_id: row.deliveryId
       }))
     })
-    expect(result.endTurn).toBe(true)
     expect(all().map((row) => row.jointItems)).toEqual([null, null])
     expect(messages.listAcceptedSessionDeliveries(pa.ensureProjectCoordinator(project).mainSessionId)).toHaveLength(2)
   })
@@ -209,13 +209,16 @@ describe('project assignment admission', () => {
       revision: 2,
       delivery_id: expect.any(String)
     })
-    expect(partial.endTurn).not.toBe(true)
+    expect(readJointWorkTx(dbh.db, JSON.parse(partial.output).delivery_id)).toMatchObject({
+      missing: ['Resume'],
+      ready: false
+    })
     const second = await tool.execute(
       origin,
       { group, item: 2, title: 'Resume', message: 'Translate the resume' },
       signal
     )
-    expect(second.endTurn).toBe(true)
+    expect(JSON.parse(second.output)).toMatchObject({ accepted: true, item: 2 })
     const revised = all().find((row) => row.revision === 2)!
     expect(readJointWorkTx(dbh.db, revised.deliveryId)).toMatchObject({ missing: [], ready: false })
   })
@@ -253,7 +256,7 @@ describe('project assignment admission', () => {
     const b = finish(second)!
     const receivedA = host.receive(a.id)
     const sent = await publishToUser(receivedA, { message: 'Report and resume' })
-    expect(await publishToUser(receivedA, { message: 'Report and resume' })).toEqual(sent)
+    expect(publications.conversation().entries.at(-1)?.id).toBe(sent.messageId)
     const receivedB = host.receive(b.id)
     expect(claimMissingResponses([receivedB])).toEqual([])
     await expect(publishToUser(receivedB, { message: 'Another joint answer' })).rejects.toThrow()

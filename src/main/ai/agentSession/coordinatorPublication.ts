@@ -1,3 +1,5 @@
+import { v7 as uuidv7 } from 'uuid'
+
 import { application } from '@application'
 import { assistantPublicationService as publications } from '@data/services/AssistantPublicationService'
 import { DataApiErrorFactory } from '@shared/data/api/errors'
@@ -14,31 +16,28 @@ export type UserMessage = {
   kind?: 'answer' | 'progress' | 'notice'
   work_id?: string
   expected_revision?: number
-  attachments?: readonly ResultAttachment[]
 }
 
-/** Only the local UI is an outlet. The caller never provides a recipient address. */
-export async function publishToUser(origin: TrustedTurn, input: UserMessage): Promise<{ messageId: string }> {
+// Pi commits the result beside the tool input. No second public copy of the text is written.
+export function declareUserText(origin: TrustedTurn, input: UserMessage) {
   assertCoordinatorTurn(origin)
-  const { sessionId, sourceRef } = origin
+  if (origin.scheduledRun || !input.message.trim()) throw DataApiErrorFactory.notFound('Assistant request')
   if (application.get('AiStreamManager').isWriteQuiesced)
-    throw DataApiErrorFactory.resourceLocked('Coordinator', sessionId, 'paused delivery')
-  const messageId = application.get('DbService').withWriteTx((tx) => {
-    if ((input.work_id === undefined) !== (input.expected_revision === undefined))
-      throw DataApiErrorFactory.notFound('Work')
-    const targets = input.work_id || input.attachments?.length ? listWorkTargets(origin) : undefined
-    const work = targets?.work(input.work_id, undefined, input.expected_revision)
-    if (input.attachments?.length && !work) throw DataApiErrorFactory.notFound('Work')
-    const attachments = targets && work ? input.attachments?.map((ref) => targets.file(ref, work)) : undefined
-    return publications.publishTx(tx, sessionId, sourceRef, {
-      text: input.message,
-      kind: input.kind ?? 'answer',
-      work,
-      attachments
-    })
-  })
-  publications.notify()
-  return { messageId }
+    throw DataApiErrorFactory.resourceLocked('Coordinator', origin.sessionId, 'paused delivery')
+  if ((input.work_id === undefined) !== (input.expected_revision === undefined))
+    throw DataApiErrorFactory.notFound('Work')
+  const work = input.work_id
+    ? listWorkTargets(origin).work(input.work_id, undefined, input.expected_revision)
+    : undefined
+  const kind = input.kind ?? 'answer'
+  const id = uuidv7()
+  const target = publications.authorizeDeclarationTx(
+    application.get('DbService').getDb(),
+    origin.sessionId,
+    origin.sourceRef,
+    { kind, work }
+  )
+  return { message_id: id, pa: { id, sourceId: origin.sourceRef, kind, createdAt: Date.now(), ...target } }
 }
 
 /** Missing responses get one durable chance to correct the same authenticated input. */

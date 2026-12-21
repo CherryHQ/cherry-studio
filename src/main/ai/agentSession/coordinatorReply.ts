@@ -22,8 +22,11 @@ import {
   readJointWorkTx
 } from '@data/services/assistantAssignments'
 import {
+  artifactMessageTx,
+  assignmentDraftTx,
   coordinatorResultFilePartsTx,
   hasMaterialFileRefTx,
+  readMaterialFileEntryTx,
   recordCoordinatorArtifactsTx
 } from '@data/services/assistantMaterials'
 import { projectWorkTitleTx } from '@data/services/AssistantPublicationService'
@@ -145,6 +148,18 @@ export class AssignmentNotReady extends Error {
 
 function assignmentFilesTx(tx: DbOrTx, origin: TrustedTurn, parent: AssistantWorkRow) {
   const candidates: (ResultAttachment & { name: string; artifact: CoordinatorArtifactRegistration })[] = []
+  const draft = assignmentDraftTx(tx, parent)
+  for (const artifact of draft?.data.coordinatorArtifacts ?? []) {
+    if (!draft || !artifact.path.startsWith(parent.deliveryId + '/')) continue
+    const file = readMaterialFileEntryTx(tx, artifact.fileEntryId)
+    if (file?.origin !== 'internal' || !hasMaterialFileRefTx(tx, draft.id, file.id)) continue
+    candidates.push({
+      delivery_id: parent.deliveryId,
+      file_entry_id: file.id,
+      name: file.ext ? file.name + '.' + file.ext : file.name,
+      artifact
+    })
+  }
   for (const row of currentChildWorkTx(tx, parent.deliveryId)) {
     if (row.ownerSessionId !== origin.sessionId) continue
     const receipt = tx
@@ -183,12 +198,7 @@ function returnFilesTx(
       candidates.find((row) => row.delivery_id === file.delivery_id && row.file_entry_id === file.file_entry_id)
         ?.artifact ?? unavailable()
   )
-  const start = tx
-    .select({ id: inputs.id, data: inputs.data })
-    .from(inputs)
-    .where(and(eq(inputs.sessionId, origin.sessionId), eq(inputs.id, parent.deliveryId)))
-    .get()
-  if (!start) unavailable()
+  const start = artifactMessageTx(tx, origin.sessionId, parent.deliveryId)
   recordCoordinatorArtifactsTx(tx, start, selected)
   const files = coordinatorResultFilePartsTx(tx, parent.deliveryId)
   return selected.map(

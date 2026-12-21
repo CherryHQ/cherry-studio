@@ -77,6 +77,7 @@ export async function buildDurablePrompt(pi: PiSdk, options: DurablePromptOption
   const promptOptions = {
     workspacePath: cwd,
     workspaceSystemPromptEnabled: !options.coordinatorRoot,
+    coordinatorRoot: options.coordinatorRoot,
     agentDataPath,
     agent,
     effectiveLanguage: options.effectiveLanguage,

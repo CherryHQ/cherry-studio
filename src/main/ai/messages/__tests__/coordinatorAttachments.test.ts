@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url'
 
 import { McpServer } from '@modelcontextprotocol/server'
 import { insertAgentSessionMessages, setupTestDatabase } from '@test-helpers/db'
+import { publishToUser } from '@test-helpers/db/coordinatorPublication'
 import { seedCoordinatorTurn } from '@test-helpers/db/coordinatorTurn'
 import { connectMcpTestClient } from '@test-helpers/mcp/client'
 import { MockApplicationUtils } from '@test-mocks/main/application'
@@ -38,7 +39,7 @@ import {
   dispatchWork,
   listWorkTargets
 } from '@main/ai/agentSession/coordinatorDispatch'
-import { claimMissingResponses, publishToUser } from '@main/ai/agentSession/coordinatorPublication'
+import { claimMissingResponses } from '@main/ai/agentSession/coordinatorPublication'
 import { replyToParent } from '@main/ai/agentSession/coordinatorReply'
 import type { TrustedTurn } from '@main/ai/agentSession/paAccess'
 import { createAssistantFileToolsServer } from '@main/ai/mcp/servers/AssistantFileToolsServer'
@@ -914,6 +915,10 @@ describe('coordinator attachment delivery', () => {
       expected_revision: original.revision,
       attachments: [original.results![0]]
     })
+    expect(publications.conversation().entries.at(-1)).toMatchObject({
+      id: first.messageId,
+      attachments: [{ fileEntryId: registered[0] }]
+    })
     const receiptTurn = host.receive(receipt.id)
     host.setWorkerTurn(receiptTurn.turnRef)
     const [card] = listWorkTargets(receiptTurn).visible.work
@@ -935,6 +940,7 @@ describe('coordinator attachment delivery', () => {
     expect(claimMissingResponses([receiptTurn])).toEqual([])
     expect(await publishToUser(receiptTurn, response)).toEqual(first)
     await expect(publishToUser(receiptTurn, { ...response, message: 'Changed result' })).rejects.toThrow()
+    await expect(publishToUser(receiptTurn, { message: 'Duplicate result' })).rejects.toThrow()
     const readReceipt = () =>
       runWithCoordinatorToolScope(
         {

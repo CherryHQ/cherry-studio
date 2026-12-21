@@ -20,7 +20,6 @@ import { createSkillsServer } from '@main/ai/mcp/servers/skills'
 import { CHERRY_MCP_SERVER } from '@main/ai/toolApproval/builtinToolPolicy'
 import { resolveKnowledgeBaseScope } from '@main/ai/utils/knowledgeScope'
 import { buildAgentSessionTopicId } from '@shared/ai/agentSessionTopic'
-import { BUILTIN_AGENT_ROLE } from '@shared/ai/builtinAgent'
 import { type McpConnector, resolveMcpConnector } from '@shared/ai/tools/mcpConnector'
 import type { AgentEntity } from '@shared/data/api/schemas/agents'
 import { type AgentSessionEntity, getSessionWorkingDirectory } from '@shared/data/api/schemas/agentSessions'
@@ -89,10 +88,11 @@ export function buildAgentMcpServers(
   const servers: Record<string, AgentMcpServer> = {}
   const channelLinked =
     linkedChannelSnapshot === undefined ? notificationContext.sourceChannel !== null : linkedChannelSnapshot !== null
-  const { hostTools, resourceCreateEnabled, selfConfigEnabled, genUiEnabled } = resolveAgentMcpToolExposure(agent, {
-    channelLinked,
-    genUiEnabled: application.get('PreferenceService').get('chat.gen_ui.enabled')
-  })
+  const { hostTools, coordinator, resourceCreateEnabled, selfConfigEnabled, genUiEnabled } =
+    resolveAgentMcpToolExposure(agent, {
+      channelLinked,
+      genUiEnabled: application.get('PreferenceService').get('chat.gen_ui.enabled')
+    })
 
   const mountedMcpServerIds = new Map<string, string>()
   for (const mcpId of agent.mcps ?? []) {
@@ -140,7 +140,6 @@ export function buildAgentMcpServers(
   }
 
   const workspaceSource = toWorkspaceSource(session)
-  const coordinator = agent.configuration?.builtin_role === BUILTIN_AGENT_ROLE.PERSONAL_ASSISTANT
   servers['cherry-tools'] = {
     name: CHERRY_MCP_SERVER.CHERRY_TOOLS,
     connect: serveAgentMcpServer(() =>

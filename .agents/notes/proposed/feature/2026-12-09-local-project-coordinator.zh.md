@@ -98,11 +98,21 @@ flowchart TD
 | `coordinate_project` | 将责任、接收方、修订、返回锚点和发往项目固定主会话的 `none` 投递一起提交 | 启动消息可以已消费，协调责任保持开放 |
 | `reply(final=false)` | 用 `assignment_id` 指定委派，向直接上级汇报有助于判断的进展。`deliveryInReplyTo` 留空 | 不关闭、不续期、不自动重启 |
 | `reply(final=true)` | 核对负责人和版本，同一事务关闭责任并写入唯一终局消息。仅该消息用 `deliveryInReplyTo` 关联启动 ID | 子级责任关闭，上级仍需独立验收 |
-| `send_to_user` | 公开正文、保留文件、可见性、原出口和防重凭据一起提交 | 只表示本地发布。用户已读和第三方送达另行核实 |
+| `send_to_user` | 声明面向原入口的文本。Pi 提交成功结果后生效 | 使用原消息块顺序，重放同一声明不增加消息 |
+| `render_ui`、`navigate` | 复用已有界面和导航工具，核实用户入口 | 独立完整的界面可以直接答复。按钮点击作为新输入 |
+| `report_artifacts` | 按顺序选择自身工作目录文件或下级已核验的成果引用 | 直接交付到用户入口。受托项目先暂存自身文件，再通过 `reply` 选择回传 |
 
 [Delivery](../../../../src/shared/ai/agentSessionDelivery.ts) 保留 `none` 和 `completion`。`accepted`、`delivering`、`consumed`、`failed` 表示传输状态，只有 `delivering` 可持有 `turnRef`。项目总管退出本轮后，迁移和测试仍可继续。首个结果可唤醒它判断是否报告进展，第二个结果可形成成功、部分完成、失败或取消的终局。工具已提交终局后即使回合中断，也不重复发布。
 
 同一回合有多个有效输入时，写操作必须用 `input_id` 指定当前输入消息。向上汇报时，`assignment_id` 取项目委派起始的 `delivery_id`。仅有一份合法责任时可以省略，否则按标题和版本选择。不能根据最后输入、当前标签页或模型自填地址确定上级。结果可以逐项唤醒上级。用户要求一起交付时，在首次受理前或同一事务内保存全部预期项。失败和未派出的项都可见。只派出周报就崩溃也不能遗漏简历。修订只替换对应项。
+
+只有绑定的全局总管和项目总管根会话排除 `AskUserQuestion`。需要用户补充信息时，总管用 `send_to_user` 或可用的 `render_ui` 提问，然后结束本轮。回答作为新输入回到原入口。受托项目通过 `reply` 向上级说明阻塞。普通会话的问答和执行工具的权限审批保持原有行为。
+
+对于用户委派中需要本人决定的事项，Pi 工作会话通过 `AskUserQuestion` 向原用户入口提问。主进程沿用委派归属和审批的路由规则，直接把结构化答案交回仍有效的原调用。全局经项目转派的工作仍回全局，项目直派回原项目。用户作答不会授予工具权限。等待仅影响发起问题的工作会话。总管可以按需查询等待状态，提问和作答默认不唤醒任何一级总管，也不追加 SR。失效或重复的响应不能影响其他请求。原生子代理和无人值守计划不因此获得新的交互权限。
+
+待处理区独立显示在总管输入框上方。每条提问和权限审批各占一张可独立折叠的卡片，默认全部展开。新请求也默认展开。刷新列表、新请求到达或其他请求处理完毕时，保留各张卡片的展开或折叠状态。全部处理完毕后隐藏待处理区。卡片出现、刷新或移除时不移动键盘焦点。用户可点击或用 `Tab` 进入卡片。保留总管输入框的草稿、光标、选区和输入法组合状态。输入框内的 `Enter` 不得触发卡片作答或审批。
+
+会话消息块保存答复。来源消息的私有元数据记录输入选择和一次性纠正标记。工作与投递记录确定成果版本，定时通知从已结算的运行记录读取。升级时保留旧版答复，不再新增独立发布记录。对话等待时可显示调用普通工具前的一句简短动作说明。它随输入变化或执行结束消失，不计为答复。
 
 实时投影、历史、搜索、远程访问、导出、摘要和通知均不得暴露内部事件、原始工具参数和私密正文。内部投递可能使用 `role=user`，须校验真实来源。每条 P0 都应得到公开答复、已受理工作卡、可核实的待答事项或明确失败。遗漏发布时最多补一次纠正回合。仍未解决时由主进程显示可重试状态，不展示内部正文。无需通知的后台检查可以静默结束。
 
@@ -123,7 +133,7 @@ flowchart TD
 
 每个原子边界使用同步 `DbService.withWriteTx` 操作。模型调用、原生持久化、复制文件与网络请求放在事务外。提交后再唤醒。重启时先核对原生输入 ID，还原原有投递，再检查未结责任与待发布项。即使启动回合已消费，未结责任仍保护原锚点。改派、取消、删除与超时时重验双方身份。只停止匹配的活跃回合，不误停后续用户回合。
 
-等待必须能由未结子项、未读回执、待审批事项或未来触发解释。仍有责任但找不到下一步时，对当前版本至多核实补救一次，再显示待核对。进展不能无限延长期限。窗口消失不影响已提交答案。外部结果未知时保持待核实。清除历史后旧重试失效，不能恢复已删内容。
+等待必须能由未结子项、未读回执、有效的待答问题或待审批事项、未来触发解释。仍有责任但找不到下一步时，对当前版本至多核实补救一次，再显示待核对。进展不能无限延长期限。窗口消失不影响已提交答案。外部结果未知时保持待核实。清除历史后旧重试失效，不能恢复已删内容。
 
 ### 定时工作与条件通知
 
@@ -143,6 +153,8 @@ flowchart TD
 
 两级总管共用一份英文角色 SP。除非另有要求，使用用户所用的语言回复。相同配置下保持工具声明及顺序、系统文本、工作目录和已提交前缀稳定。只在完整输入或工具组之后追加英文系统提醒（SR），补充相关且缺失的事实。保留用户原话，将文件、历史答复和工具结果作为数据。不重写旧提醒，也不在每一轮重发会话清单。
 
+两级总管与 Cherry Assistant 共享产品求证和反馈技能指引。可独立续改的成果交给工作会话，局部复核可用原生子智能体。派工的受理结果交回当前模型循环。同一输入中还有即时问题或其他独立工作时，模型可以继续完成。只剩等待时自然结束，不轮询，不因受理而另启一轮。
+
 ```text
 Use the user's language for conversation. Respect the requested output format.
 Answer from verified facts when possible. Delegate long work asynchronously.
@@ -150,8 +162,11 @@ Keep one owner per deliverable. Resume it for revisions. Ask a project
 coordinator to take over only when the project needs continuing decisions.
 Use tool_search for available capabilities. Pass only relevant authorized
 instructions and files. Report to the assigning coordinator with reply.
-Use send_to_user only for a permitted visible response at the original entry.
-Return when waiting for results. Never claim success from acceptance alone.
+Use send_to_user for text, render_ui for views and report_artifacts for files.
+For direct requests, ordinary text before a tool may briefly label the wait.
+Use vcc_recall for missing prior decisions and list_work for current work.
+After dispatch, finish any remaining requests and end the turn naturally.
+Never claim success from acceptance alone.
 ```
 
 上例规定角色职责。宿主只向目标根线程补充如下变化事实。提醒和工具共用稳定 ID。ID 本身不授予访问权。`f1` 等附件标签只适用于当前来源。选择已登记的成果时同时指定 `delivery_id` 和 `file_entry_id`。
@@ -163,7 +178,9 @@ Return when waiting for results. Never claim success from acceptance alone.
 </system-reminder>
 ```
 
-压缩时保留未结事项的目的、负责会话、修订、约束、取消、回报位置、相关证据和下一步决定。在支持的入口只为总管增加压缩重点。普通会话及子智能体沿用原生压缩、计量与恢复。续接时以持久事实校正。拒绝过期版本，排除已撤权材料及不可拆分的相关摘要，必要时重建获准上下文。对等请求比较序列化前缀，提供商实际缓存命中另行记录。
+请求首次使用已绑定的输入时，将当时的纯事实提醒保存在该来源的私有元数据中。空串表示当时没有提醒。重试和重启复用原文，迟到结果只随之后的有效输入补充。模型执行工具时，主进程仍按当前权限和修订校验。多输入同轮查询 `schedule_run_status` 时提供 `input_id`，来源不明时提示重新选择。
+
+压缩时保留未结事项的目的、负责会话、修订、约束、取消、回报位置、相关证据和下一步决定。总管、普通会话及子智能体沿用原生压缩、计量与恢复。续接时以持久事实校正。拒绝过期版本，排除已撤权材料及不可拆分的相关摘要，必要时重建获准上下文。对等请求比较序列化前缀，提供商实际缓存命中另行记录。
 
 沿用现有设置与显式交接的偏好。在权限范围内，本次要求优先于项目约定，项目约定优先于共享偏好。复用 Cherry Assistant 时，智能体级记忆可能跨工作区共享。项目指令和项目主会话保留本地决定。不复制记忆文件，不新建同步机制。跨智能体偏好共享依赖独立的上游支持，不阻塞首版。
 

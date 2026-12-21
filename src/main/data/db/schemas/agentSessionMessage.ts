@@ -8,6 +8,7 @@ import type { CherryMessagePart, MessageData, MessageSnapshot, MessageStats } fr
 import { createUpdateTimestamps, uuidPrimaryKeyOrdered } from './_columnHelpers'
 import { agentSessionTable } from './agentSession'
 import { agentSessionContextTable } from './agentSessionContext'
+import type { AssistantInput } from './personalAssistant'
 import { userModelTable } from './userModel'
 
 export const agentSessionMessageTable = sqliteTable(
@@ -137,6 +138,22 @@ export type AgentSessionMessageStoredData = Omit<MessageData, 'parts'> & {
   locallyHandled?: boolean
   stagedFollowup?: true
   coordinatorInput?: CoordinatorInputOptions
+  paInput?: AssistantInput
+  /** Main-rendered facts only. An empty string commits the absence of a reminder. */
+  paReminder?: string
+  paCorrected?: true
+  /** Pre-declaration releases only. New turns store content in Pi parts. */
+  paHistorical?: readonly {
+    id: string
+    createdAt: number
+    kind: 'answer' | 'notice' | 'progress'
+    text: string
+    files: string[]
+    workRef?: string | null
+    revision?: number | null
+    intent: string
+    workspaceId?: string | null
+  }[]
   /** Main-registered results on the work request, kept outside public message data. */
   coordinatorArtifacts?: readonly CoordinatorArtifactRegistration[]
   coordinatedWork?: true

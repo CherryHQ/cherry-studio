@@ -504,6 +504,20 @@
       "when": 1797761816865,
       "tag": "0071_pa_retire_session_links",
       "breakpoints": true
+    },
+    {
+      "idx": 72,
+      "version": "6",
+      "when": 1797786631375,
+      "tag": "0072_pa_retain_history",
+      "breakpoints": true
+    },
+    {
+      "idx": 73,
+      "version": "6",
+      "when": 1797786672572,
+      "tag": "0073_pa_use_session_history",
+      "breakpoints": true
     }
   ],
   "version": "7"

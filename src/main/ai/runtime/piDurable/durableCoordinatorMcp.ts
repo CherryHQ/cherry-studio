@@ -4,6 +4,7 @@ import type { HookApi, ToolExecutionApi, ToolHookCall } from '@earendil-works/pi
 
 import { application } from '@application'
 import { loggerService } from '@logger'
+import { declareCoordinatorArtifacts, declareCoordinatorView } from '@main/ai/agentSession/coordinatorDeliverables'
 import { createTrustedTurn } from '@main/ai/agentSession/paAccess'
 import { liveCoordinatorDeliveryId, registerCoordinatorArtifacts } from '@main/ai/messages/coordinatorAttachments'
 import { reportArtifactsInputSchema } from '@shared/ai/builtinTools'
@@ -14,7 +15,8 @@ import {
   type DurableToolRoot,
   durableToolPolicySnapshot,
   matchesDurableRootCall,
-  readDurableRootToolTurn
+  readDurableRootToolTurn,
+  selectRootToolInput
 } from './durableRootToolAuthority'
 
 const logger = loggerService.withContext('DurableCoordinatorMcp')
@@ -66,26 +68,97 @@ export function createDurableCoordinatorMcpAuthority(
     return identity
   }
 
+  async function declarationTurn(
+    name: string,
+    callId: string,
+    inputId: unknown,
+    api: DurableNativeRead,
+    context: Context,
+    status: 'pending' | 'running',
+    approvedPolicy: string
+  ) {
+    const turn = await readDurableRootToolTurn(
+      native,
+      root,
+      api,
+      context,
+      matchesDurableRootCall(api, callId, name, status)
+    )
+    if (!turn || !coordinatorRoot) return
+    const checkPermission = () =>
+      !context.abortSignal?.aborted &&
+      !policy.isDisabled(name) &&
+      root.getNativeRootThreadId() === turn.identity.nativeRoot &&
+      approvedPolicy === durableToolPolicySnapshot(policy, name)
+    const identity = { ...turn.identity, permission: { callId }, checkPermission }
+    const sources = [...turn.sourceRefs].filter((sourceRef) => createTrustedTurn({ ...identity, sourceRef }))
+    const selected = selectRootToolInput(sources, inputId)
+    if ('error' in selected) return
+    const origin = createTrustedTurn({ ...identity, sourceRef: selected.sourceRef, sourceRefs: sources })
+    return origin?.scheduledRun ? undefined : origin
+  }
+
   return {
-    async beforeTool(call: ToolHookCall, api: HookApi, context: Context) {
+    async beforeTool(call: ToolHookCall, api: HookApi, context: Context, declaration = false) {
       try {
-        const deliveryId = activeDelivery()
-        if (!deliveryId) return undefined
-        const turn = call.parent
-          ? undefined
-          : await authenticate(deliveryId, api, context, call.name, call.id, 'pending')
-        if (!turn) return { block: UNAVAILABLE }
-        const current = { deliveryId, turnRef: turn.turnRef, policy: durableToolPolicySnapshot(policy, call.name) }
+        const deliveryId = declaration ? undefined : activeDelivery()
+        if (!deliveryId && !declaration) return
+        if (call.parent) return { block: UNAVAILABLE }
+        const snapshot = durableToolPolicySnapshot(policy, call.name)
+        const turn = deliveryId
+          ? await authenticate(deliveryId, api, context, call.name, call.id, 'pending')
+          : await declarationTurn(call.name, call.id, call.arguments.input_id, api, context, 'pending', snapshot)
+        if (!turn)
+          return {
+            block: declaration
+              ? 'Choose a current input_id from list_work. Only a live coordinator root can declare a response.'
+              : UNAVAILABLE
+          }
+        const current = { deliveryId: turn.sourceRef, turnRef: turn.turnRef, policy: snapshot }
         const approved = await api.memo<ApprovedDelivery>(MEMO, current, context)
-        return approved.deliveryId === deliveryId &&
+        return approved.deliveryId === turn.sourceRef &&
           approved.turnRef === turn.turnRef &&
-          approved.policy === current.policy
+          approved.policy === snapshot
           ? undefined
           : { block: UNAVAILABLE }
       } catch (error) {
         context.abortSignal?.throwIfAborted()
         logger.warn('Could not verify the native delivery before tool approval', { error })
         return { block: UNAVAILABLE }
+      }
+    },
+    async declare(
+      name: string,
+      args: Record<string, unknown>,
+      api: ToolExecutionApi,
+      context: Context,
+      view?: () => Promise<{ text: string; isError: boolean }>
+    ) {
+      try {
+        const approved = await api.memo<ApprovedDelivery>(MEMO, context)
+        if (!approved) throw new Error(UNAVAILABLE)
+        const turn = await declarationTurn(name, api.callId, args.input_id, api, context, 'running', approved.policy)
+        if (!turn || approved.deliveryId !== turn.sourceRef || approved.turnRef !== turn.turnRef)
+          throw new Error(UNAVAILABLE)
+        const result = await view?.()
+        if (result?.isError) return { output: [{ type: 'text' as const, text: result.text }], isError: true }
+        const declaration = result
+          ? declareCoordinatorView(turn, result.text)
+          : await declareCoordinatorArtifacts(turn, args, context.abortSignal ?? new AbortController().signal)
+        // Pi bounds model text before committing a result. Keep the complete file list in native details.
+        if (declaration.pa && 'files' in declaration.pa) {
+          const { pa } = declaration
+          const receipt = { message_id: pa.id, delivered: pa.files.length }
+          return {
+            output: [{ type: 'text' as const, text: JSON.stringify(receipt) }],
+            details: { structuredContent: { pa } }
+          }
+        }
+        return { output: [{ type: 'text' as const, text: JSON.stringify(declaration) }] }
+      } catch (error) {
+        context.abortSignal?.throwIfAborted()
+        logger.warn('Could not authorize a coordinator response', { error })
+        throw new Error('Response unavailable. Check current work and permissions. Use reply for an assigned project.')
       }
     },
     async scope(name: string, api: ToolExecutionApi, context: Context) {
