@@ -322,8 +322,8 @@ return await tools.mcp__agent_memory__memory({ text: 'PRE_LOAD' });`
     })
     try {
       const registered = bridge.extension.tools?.map((tool) => tool.name) ?? []
-      const expectedLong = buildPiMcpToolName(serverId, longDuplicateTool)
-      const expectedOther = buildPiMcpToolName(serverId, 'get_company')
+      const expectedLong = 'mcp__crm__list_companies_by_status'
+      const expectedOther = 'mcp__crm__get_company'
       expect(registered).toEqual([expectedLong, expectedOther])
       expect(() => createRegistry().install(bridge.extension)).not.toThrow()
       expect(bridge.extension.tools?.find((tool) => tool.name === expectedLong)?.description).toBe('first')
@@ -390,6 +390,58 @@ return await tools.mcp__agent_memory__memory({ text: 'PRE_LOAD' });`
       expect(() => createRegistry().install(bridge.extension)).not.toThrow()
       expect(bridge.metadata.get(first)?.serverId).toBe('foo-bar')
       expect(bridge.metadata.get(second)?.serverId).toBe('foo_bar')
+    } finally {
+      await bridge.close()
+    }
+  })
+
+  it('names tools from the readable server name, not the server id', async () => {
+    const serverId = 'd9f15cd1-db0b-435a-9237-ce33999e6880'
+    const bridge = await createDurableMcp({
+      [serverId]: {
+        id: serverId,
+        name: 'codegraph',
+        async connect(transport) {
+          const server = new McpServer({ name: 'codegraph', version: '1' })
+          server.registerTool(
+            'update_content_items',
+            { description: 'update content items', inputSchema: z.object({}) },
+            async () => ({ content: [{ type: 'text', text: 'updated' }] })
+          )
+          return serveStdio(() => server, { transport })
+        }
+      }
+    })
+    try {
+      expect(bridge.extension.tools?.map((tool) => tool.name)).toEqual(['mcp__codegraph__update_content_items'])
+    } finally {
+      await bridge.close()
+    }
+  })
+
+  it('disambiguates distinct servers that share a readable name', async () => {
+    const servePing = (id: string): AgentMcpServer => ({
+      id,
+      name: 'crm',
+      async connect(transport) {
+        const server = new McpServer({ name: 'crm', version: '1' })
+        server.registerTool('ping', { description: `ping from ${id}`, inputSchema: z.object({}) }, async () => ({
+          content: [{ type: 'text', text: id }]
+        }))
+        return serveStdio(() => server, { transport })
+      }
+    })
+    const bridge = await createDurableMcp({
+      'crm-a': servePing('crm-a-id'),
+      'crm-b': servePing('crm-b-id')
+    })
+    try {
+      const registered = bridge.extension.tools?.map((tool) => tool.name) ?? []
+      expect(registered).toHaveLength(2)
+      expect(new Set(registered).size).toBe(2)
+      for (const name of registered) expect(name).toMatch(/^mcp__crm__ping_[0-9a-f]{8}$/)
+      expect(registered.map((name) => bridge.metadata.get(name)?.serverId)).toEqual(['crm-a-id', 'crm-b-id'])
+      expect(() => createRegistry().install(bridge.extension)).not.toThrow()
     } finally {
       await bridge.close()
     }

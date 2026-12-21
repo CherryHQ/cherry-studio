@@ -150,11 +150,11 @@ export async function prepareDurableDesktop(
     const getExternalMcpAccess = (toolName: string) => {
       const meta = mcp.metadata.get(toolName)
       if (!meta) return undefined
-      const snapshotServer = snapshot.mcpServerSnapshots.get(meta.serverName)
+      // Snapshots are keyed by the mount reference (id or name) while metadata carries the
+      // readable server name, so match the snapshot by server id.
+      const snapshotServer = [...snapshot.mcpServerSnapshots.values()].find((server) => server?.id === meta.serverId)
       if (!snapshotServer) return undefined
-      return snapshotServer.id === meta.serverId
-        ? readMcpAccess(meta.serverId, meta.name)
-        : { enabled: false, approval: 'prompt' as const }
+      return readMcpAccess(meta.serverId, meta.name)
     }
     const registry = native.createRegistry()
     const coding = tools.createCodingTools({ images: await images.createNodePhotonImages() })

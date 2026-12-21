@@ -139,12 +139,12 @@ describe('Pi Durable desktop tools of a user Agent', () => {
     })
     const desktop = await prepareDurableDesktop({ sessionId: session.id, agentId: agent.id, modelId: MODEL })
     try {
-      const dangerousPiName = buildPiMcpToolName(server.id, dangerousWrite)
-      const safePiName = buildPiMcpToolName(server.id, safeRead)
+      const dangerousPiName = buildPiMcpToolName(server.name, dangerousWrite, false, server.id)
+      const safePiName = buildPiMcpToolName(server.name, safeRead)
       const facts = (name: string) => readPiApprovalFacts(desktop.approval, name, {})
       expect(dangerousPiName).toHaveLength(64)
-      expect(desktop.mcp.metadata.get(dangerousPiName)).toMatchObject({ serverName: server.id, name: dangerousWrite })
-      expect(desktop.mcp.metadata.get(safePiName)).toMatchObject({ serverName: server.id, name: safeRead })
+      expect(desktop.mcp.metadata.get(dangerousPiName)).toMatchObject({ serverName: server.name, name: dangerousWrite })
+      expect(desktop.mcp.metadata.get(safePiName)).toMatchObject({ serverName: server.name, name: safeRead })
 
       const restrictedFacts = { mcp: { enabled: true, approval: 'prompt' } }
       expect(await facts(dangerousPiName)).toMatchObject(restrictedFacts)

@@ -22,10 +22,17 @@ export function resolvePiDisabledTools(
 }
 
 /** Match Pi's native MCP identifiers for policy and stored disabled-tool lookups. */
-export function buildPiMcpToolName(serverName: string, toolName: string, collides = false): string {
+export function buildPiMcpToolName(
+  serverName: string,
+  toolName: string,
+  collides = false,
+  identity = serverName
+): string {
   const name = `mcp__${serverName}__${toolName}`.replace(/[^A-Za-z0-9_]/g, '_')
   if (name.length <= 64 && !collides) return name
-  const hash = createHash('sha256').update(`${serverName}\0${toolName}`).digest('hex').slice(0, 8)
+  // The identity (server id) only seeds the hash, so same-name servers disambiguate
+  // without exposing the id in the model-facing name.
+  const hash = createHash('sha256').update(`${identity}\0${toolName}`).digest('hex').slice(0, 8)
   return `${name.slice(0, 55)}_${hash}`
 }
 

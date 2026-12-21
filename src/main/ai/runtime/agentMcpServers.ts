@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { pathToFileURL } from 'node:url'
 
 import type { McpServer, Server, Transport } from '@modelcontextprotocol/server'
@@ -91,6 +92,9 @@ export function buildAgentMcpServers(
     genUiEnabled: application.get('PreferenceService').get('chat.gen_ui.enabled')
   })
 
+  // Model-facing tool names are built from the server name, so mounted names stay readable and
+  // unique; built-in names are reserved for the servers added below.
+  const usedServerNames = new Set<string>(Object.values(CHERRY_MCP_SERVER))
   const mountedMcpServerIds = new Map<string, string>()
   for (const mcpId of agent.mcps ?? []) {
     try {
@@ -118,7 +122,7 @@ export function buildAgentMcpServers(
       mountedMcpServerIds.set(legacyServer.id, mcpId)
       servers[mcpId] = {
         id: legacyServer.id,
-        name: mcpId,
+        name: claimServerName(legacyServer.name || mcpId, legacyServer.id, usedServerNames),
         connector: resolveMcpConnector(legacyServer),
         connect: serveAgentMcpServer(() =>
           createMcpBridgeServer(mcpId, legacyServer, { interactionContext, audience: 'model' })
@@ -207,6 +211,19 @@ export function buildAgentMcpServers(
   }
 
   return servers
+}
+
+/** First mount keeps the readable name; a same-name server gets a short id-hash suffix. */
+function claimServerName(name: string, serverId: string, usedNames: Set<string>): string {
+  if (!usedNames.has(name)) {
+    usedNames.add(name)
+    return name
+  }
+  const suffix = createHash('sha256').update(serverId).digest('hex').slice(0, 8)
+  let candidate = `${name}-${suffix}`
+  for (let attempt = 2; usedNames.has(candidate); attempt++) candidate = `${name}-${suffix}-${attempt}`
+  usedNames.add(candidate)
+  return candidate
 }
 
 function toWorkspaceSource(session: AgentSessionEntity): AgentSessionWorkspaceSource {
