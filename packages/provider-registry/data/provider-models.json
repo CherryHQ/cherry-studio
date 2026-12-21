@@ -54163,6 +54163,12 @@
       "providerId": "radeon-cloud"
     },
     {
+      "apiModelId": "safeslice/safeslice-v2",
+      "endpointTypes": ["jina-rerank"],
+      "modelId": "safeslice-v2",
+      "providerId": "safeslice"
+    },
+    {
       "apiModelId": "deepseek-ai/DeepSeek-R1",
       "limits": {
         "contextWindow": 164000,
@@ -59661,5 +59667,5 @@
       "providerId": "zhipu"
     }
   ],
-  "version": "1cb92befc7ce5393"
+  "version": "e363ee22bb826931"
 }

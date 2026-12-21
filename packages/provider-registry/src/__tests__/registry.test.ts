@@ -257,6 +257,45 @@ describe('portable registry', () => {
     expect(standard?.pricing?.input?.perMillionTokens).toBeGreaterThan(0)
     expect(registry.findOverride('cherryin', 'unknown/glm-5')).toBeNull()
   })
+
+  it('ships SafeSlice as a rerank-only provider with its SafeSlice v2 model', () => {
+    const registry = createRegistry(bundledCatalog)
+    const provider = registry.findProvider('safeslice')
+
+    expect(provider).toMatchObject({
+      name: 'SafeSlice',
+      availableInEditions: ['global'],
+      defaultChatEndpoint: null,
+      modelListSource: 'registry',
+      endpointConfigs: {
+        'jina-rerank': {
+          adapterFamily: 'openai-compatible',
+          baseUrl: 'https://api.vitalfew.dev'
+        }
+      },
+      metadata: {
+        website: {
+          apiKey: 'https://vitalfew.dev/',
+          docs: 'https://api.vitalfew.dev/llms.txt',
+          models: 'https://api.vitalfew.dev/v1/models',
+          official: 'https://vitalfew.dev'
+        }
+      }
+    })
+    expect(registry.findModel('safeslice-v2')).toMatchObject({
+      name: 'SafeSlice v2',
+      ownedBy: 'safeslice',
+      capabilities: ['rerank'],
+      contextWindow: 8192
+    })
+    expect(registry.getOverridesForProvider('safeslice')).toEqual([
+      expect.objectContaining({
+        apiModelId: 'safeslice/safeslice-v2',
+        modelId: 'safeslice-v2',
+        endpointTypes: ['jina-rerank']
+      })
+    ])
+  })
 })
 
 describe('parseModelSnapshot', () => {

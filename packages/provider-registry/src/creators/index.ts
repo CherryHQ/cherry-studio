@@ -48,6 +48,7 @@ import recursive from './recursive'
 import reflection from './reflection'
 import reka from './reka'
 import runway from './runway'
+import safeslice from './safeslice'
 import sakana from './sakana'
 import scaledown from './scaledown'
 import sensetime from './sensetime'
@@ -118,6 +119,7 @@ export const CREATORS: Creator[] = [
   reka,
   runway,
   sakana,
+  safeslice,
   scaledown,
   sensetime,
   sentence_transformers,
