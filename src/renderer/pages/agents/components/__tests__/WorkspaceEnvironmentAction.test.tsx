@@ -3,10 +3,11 @@ import userEvent from '@testing-library/user-event'
 import { useState } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { defineUiPlugin, getPluginI18nNamespace, UiPluginRegistry } from '@cherrystudio/plugin-sdk/ui'
+import { defineUiPlugin, getPluginI18nNamespace } from '@cherrystudio/plugin-sdk/ui'
 import { agentWorkspaceInlineStatusSlot, agentWorkspaceProvisionerOptionsSlot } from '@cherrystudio/plugin-sdk/ui/agent'
 import i18n from '@renderer/i18n/resolver'
 import { ipcApi } from '@renderer/ipc'
+import { UiPluginRegistry } from '@renderer/services/plugins/uiPluginRegistry'
 import type { AgentSessionEntity } from '@shared/data/api/schemas/agentSessions'
 import type { AgentWorkspaceEnvironmentEntity } from '@shared/data/api/schemas/agentWorkspaceEnvironments'
 
@@ -15,6 +16,8 @@ import {
   type PendingEnvironmentProvision,
   WorkspaceEnvironmentComposerBar
 } from '../WorkspaceEnvironmentAction'
+
+vi.unmock('@cherrystudio/ui')
 
 const baseSession: AgentSessionEntity = {
   id: 'placeholder',
@@ -209,8 +212,8 @@ describe('WorkspaceEnvironmentComposerBar', () => {
     render(<Harness registry={new UiPluginRegistry()} />)
     expect(screen.queryByRole('checkbox')).not.toBeInTheDocument()
     await userEvent.click(await screen.findByTestId('derived-workspace-mode-trigger'))
-    expect(await screen.findByRole('button', { name: 'New worktree' })).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'New devbox' })).toBeInTheDocument()
+    expect(await screen.findByRole('menuitem', { name: 'New worktree' })).toBeInTheDocument()
+    expect(screen.getByRole('menuitem', { name: 'New devbox' })).toBeInTheDocument()
   })
 
   // Catches broken existing-environment selection or returning to the working copy.
@@ -220,7 +223,7 @@ describe('WorkspaceEnvironmentComposerBar', () => {
     render(<Harness registry={new UiPluginRegistry()} onSelectEnvironment={onSelectEnvironment} />)
 
     await userEvent.click(await screen.findByTestId('derived-workspace-mode-trigger'))
-    await userEvent.click(await screen.findByRole('button', { name: /project \(feat\/demo\)/ }))
+    await userEvent.click(await screen.findByRole('menuitem', { name: /project \(feat\/demo\)/ }))
 
     expect(onSelectEnvironment).toHaveBeenCalledWith('env-1')
 
@@ -233,12 +236,72 @@ describe('WorkspaceEnvironmentComposerBar', () => {
     render(<Harness session={isolatedSession} registry={new UiPluginRegistry()} onSelectEnvironment={onClear} />)
     const triggers = await screen.findAllByTestId('derived-workspace-mode-trigger')
     await userEvent.click(triggers[1])
-    const currentCopyButtons = await screen.findAllByRole('button', {
+    const currentCopyButtons = await screen.findAllByRole('menuitem', {
       name: i18n.t('agent.session.derived_workspace.current_copy')
     })
     await userEvent.click(currentCopyButtons[currentCopyButtons.length - 1])
 
     expect(onClear).toHaveBeenCalledWith(null)
+  })
+
+  // Catches Checkbox unchecking on an isolated session failing to clear the active environment.
+  it('clears an isolated environment when unchecking the single-provisioner checkbox', async () => {
+    const isolatedSession: AgentSessionEntity = {
+      ...baseSession,
+      environmentId: existingEnvironment.id,
+      environment: existingEnvironment
+    }
+    const onSelectEnvironment = vi.fn()
+    render(
+      <Harness session={isolatedSession} registry={new UiPluginRegistry()} onSelectEnvironment={onSelectEnvironment} />
+    )
+
+    const checkbox = await screen.findByRole('checkbox', { name: 'New copy' })
+    expect(checkbox).toBeChecked()
+    await userEvent.click(checkbox)
+    expect(onSelectEnvironment).toHaveBeenCalledWith(null)
+  })
+
+  // Catches leadingControl disappearing when the session uses the system workspace.
+  it('renders leadingControl without provisioner or branch controls when using system workspace', async () => {
+    const systemSession: AgentSessionEntity = {
+      ...baseSession,
+      workspaceId: 'sys-ws',
+      workspace: {
+        ...baseSession.workspace,
+        id: 'sys-ws',
+        type: 'system'
+      }
+    }
+    const registry = new UiPluginRegistry()
+    registry.registerPlugin(
+      defineUiPlugin({
+        id: 'vcs',
+        setup(ctx) {
+          ctx.slots.register(agentWorkspaceInlineStatusSlot, {
+            id: 'status',
+            component: () => <span data-testid="inline-status">branch</span>
+          })
+        }
+      })
+    )
+    render(
+      <WorkspaceEnvironmentComposerBar
+        session={systemSession}
+        leadingControl={<button type="button">Choose folder</button>}
+        pendingProvision={null}
+        onPendingProvisionChange={vi.fn()}
+        onSelectEnvironment={vi.fn()}
+        operationId={null}
+        progress={null}
+        onCancelProvision={vi.fn()}
+        registry={registry}
+      />
+    )
+
+    expect(screen.getByRole('button', { name: 'Choose folder' })).toBeInTheDocument()
+    expect(screen.queryByRole('checkbox')).not.toBeInTheDocument()
+    expect(screen.queryByTestId('inline-status')).not.toBeInTheDocument()
   })
 
   // Catches inline status slot receiving parent path instead of environment path when isolated.
@@ -350,7 +413,7 @@ describe('WorkspaceEnvironmentComposerBar', () => {
 
     render(<Harness registry={new UiPluginRegistry()} />)
     await userEvent.click(await screen.findByTestId('derived-workspace-mode-trigger'))
-    expect(await screen.findByRole('button', { name: /project \(feat\/demo\)/ })).toBeInTheDocument()
+    expect(await screen.findByRole('menuitem', { name: /project \(feat\/demo\)/ })).toBeInTheDocument()
 
     environments = []
     act(() => {
@@ -358,13 +421,16 @@ describe('WorkspaceEnvironmentComposerBar', () => {
     })
 
     await waitFor(() =>
-      expect(screen.queryByRole('button', { name: /project \(feat\/demo\)/ })).not.toBeInTheDocument()
+      expect(screen.queryByRole('menuitem', { name: /project \(feat\/demo\)/ })).not.toBeInTheDocument()
     )
   })
 
   // Catches react-i18next skipping re-renders when a plugin locale bundle finishes loading after mount.
   it('updates mounted provisioner labels when the plugin i18n bundle arrives after mount', async () => {
     const ns = getPluginI18nNamespace('vcs')
+    // Finish the empty namespace load before exercising the later plugin bundle notification.
+    await i18n.loadNamespaces(ns)
+    const language = i18n.language
     request.mockImplementation(async (route: string) => {
       if (route === 'agent.workspace.environment.list_provisioners') {
         return [{ pluginId: 'vcs', provisionerId: 'worktree', labelKey: 'vcs.new_worktree' }]
@@ -385,12 +451,12 @@ describe('WorkspaceEnvironmentComposerBar', () => {
       expect(await screen.findByRole('checkbox', { name: 'vcs.new_worktree' })).toBeInTheDocument()
 
       act(() => {
-        i18n.addResourceBundle('en-US', ns, { 'vcs.new_worktree': 'New Git worktree' }, true, true)
+        i18n.addResourceBundle(language, ns, { 'vcs.new_worktree': 'New Git worktree' }, true, true)
       })
 
       await waitFor(() => expect(screen.getByRole('checkbox', { name: 'New Git worktree' })).toBeInTheDocument())
     } finally {
-      i18n.removeResourceBundle('en-US', ns)
+      i18n.removeResourceBundle(language, ns)
     }
   })
 })

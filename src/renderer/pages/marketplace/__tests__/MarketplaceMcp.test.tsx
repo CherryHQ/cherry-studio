@@ -5,6 +5,9 @@ import i18next from 'i18next'
 import { useState } from 'react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
+import braveLogo from '@renderer/assets/images/mcp/brave.svg'
+import didiLogo from '@renderer/assets/images/mcp/didi.svg'
+import qverisLogo from '@renderer/assets/images/mcp/qveris.webp'
 import type { useBuiltinMcpCatalog } from '@renderer/hooks/useBuiltinMcpCatalog'
 import type { McpProviderKey } from '@renderer/utils/mcpDiscovery'
 import { PRESET_MCP_SERVERS } from '@shared/data/presets/mcpServers'
@@ -14,6 +17,16 @@ import { MarketplaceMcp } from '../MarketplaceMcp'
 
 vi.mock('@cherrystudio/ui', async (importOriginal) => importOriginal())
 vi.mock('@renderer/hooks/useMcpServer', () => ({ useMcpServers: () => ({ addMcpServer: vi.fn() }) }))
+vi.mock('@renderer/components/icons/FallbackFavicon', () => ({
+  default: ({ hostname, alt, fullBleed }: { hostname: string; alt: string; fullBleed?: boolean }) => (
+    <img
+      data-testid={`favicon-${hostname}`}
+      data-full-bleed={String(Boolean(fullBleed))}
+      src={`https://favicon.test/${hostname}`}
+      alt={alt}
+    />
+  )
+}))
 
 function Catalog({
   presets = [],
@@ -83,4 +96,40 @@ it('explains filesystem configuration before the server is installed', async () 
   expect(dialog.getByRole('heading', { name: 'Configuration guide' })).toBeVisible()
   expect(dialog.getByText(/first line of Arguments/)).toHaveTextContent('built-in MCP workspace')
   expect(dialog.getByText('WORKSPACE_ROOT=/absolute/path/to/workspace', { exact: true })).toBeVisible()
+})
+
+it('renders brand favicons and bundled brand icons for third-party built-in MCP presets', () => {
+  const targetNames = new Set<string>([
+    BuiltinMcpServerNames.flomo,
+    BuiltinMcpServerNames.nowledgeMem,
+    BuiltinMcpServerNames.qveris,
+    BuiltinMcpServerNames.braveSearch,
+    BuiltinMcpServerNames.difyKnowledge,
+    BuiltinMcpServerNames.didiMcp
+  ])
+  const brandedPresets = PRESET_MCP_SERVERS.filter((preset) => targetNames.has(preset.name))
+  render(<Catalog presets={brandedPresets} moreSources={false} />)
+
+  expect(screen.getByTestId('favicon-flomoapp.com')).toHaveAttribute('data-full-bleed', 'true')
+  expect(screen.getByTestId('favicon-mem.nowledge.co')).toHaveAttribute('data-full-bleed', 'true')
+  expect(screen.queryByTestId('favicon-qveris.ai')).not.toBeInTheDocument()
+  expect(screen.queryByTestId('favicon-brave.com')).not.toBeInTheDocument()
+  expect(screen.queryByTestId('favicon-didichuxing.com')).not.toBeInTheDocument()
+
+  const findCard = (name: string) =>
+    screen.getByText(name).closest('[data-testid="marketplace-card"]') ??
+    screen.getByText(name).parentElement?.parentElement
+
+  for (const [name, expectedSrc] of [
+    [BuiltinMcpServerNames.qveris, qverisLogo],
+    [BuiltinMcpServerNames.braveSearch, braveLogo],
+    [BuiltinMcpServerNames.didiMcp, didiLogo]
+  ] as const) {
+    const img = findCard(name)?.querySelector('img')
+    expect(img).not.toBeNull()
+    expect(img).toHaveClass('size-full', 'object-cover')
+    expect(img).toHaveAttribute('src', expectedSrc)
+  }
+
+  expect(findCard(BuiltinMcpServerNames.difyKnowledge)?.querySelector('svg')).toHaveClass('size-full')
 })

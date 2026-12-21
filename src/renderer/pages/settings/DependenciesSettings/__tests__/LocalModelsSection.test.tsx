@@ -235,7 +235,18 @@ describe('LocalModelsSection', () => {
       if (route === 'local_model.download') return Promise.resolve({ result: 'ready' })
       return Promise.resolve()
     })
-    publishLocalModelStatus(EMBEDDING, { status: 'error', percent: 0, errorCode: 'download_failed' })
+    publishLocalModelStatus(EMBEDDING, {
+      status: 'error',
+      percent: 0,
+      errorCode: 'download_failed',
+      errorDetail: {
+        target: 'weights',
+        attempts: [
+          { url: 'https://github.com/weights', status: 404, reason: 'HTTP 404' },
+          { url: 'https://mirror.test/weights', reason: 'net::ERR_ADDRESS_INVALID' }
+        ]
+      }
+    })
 
     render(<LocalModelsSection />)
 
@@ -244,9 +255,13 @@ describe('LocalModelsSection', () => {
         within(embeddingCard()).getByText('settings.dependencies.localModels.notice.downloadFailed')
       ).toBeInTheDocument()
     )
+    expect(within(embeddingCard()).getByText(/HTTP 404.*github.com\/weights/)).toBeInTheDocument()
+    expect(within(embeddingCard()).getByText(/ERR_ADDRESS_INVALID.*mirror.test\/weights/)).toBeInTheDocument()
     await user.click(within(embeddingCard()).getByText('common.retry'))
 
     await waitFor(() => expect(mockRequest).toHaveBeenCalledWith('local_model.download', { id: EMBEDDING }))
+    act(() => publishLocalModelStatus(EMBEDDING, { status: 'ready', percent: 100 }))
+    expect(screen.queryByText(/HTTP 404|ERR_ADDRESS_INVALID/)).not.toBeInTheDocument()
     expect(mockRequest).not.toHaveBeenCalledWith('local_model.remove', { id: EMBEDDING })
   })
 

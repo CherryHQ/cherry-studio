@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "package": {
     "name": "CherryStudio",
-    "version": "2.2.8",
+    "version": "2.2.9",
     "description": "A powerful AI assistant for producer.",
     "homepage": "https://github.com/CherryHQ/cherry-studio"
   },
@@ -46,7 +46,7 @@
       },
       {
         "id": "code_tools",
-        "path": "/settings/local-agents"
+        "path": "/app/local-agents"
       },
       {
         "id": "notes",
@@ -55,6 +55,10 @@
       {
         "id": "api_gateway",
         "path": "/app/api-gateway"
+      },
+      {
+        "id": "phone_remote",
+        "path": "/app/phone-remote"
       },
       {
         "id": "usage",
@@ -73,8 +77,10 @@
       "/app/files",
       "/app/knowledge",
       "/app/launchpad",
+      "/app/local-agents",
       "/app/marketplace",
       "/app/notes",
+      "/app/phone-remote",
       "/app/release-notes",
       "/app/scheduled-tasks",
       "/app/translate",
@@ -93,6 +99,7 @@
       "/settings/file-processing",
       "/settings/gen-ui",
       "/settings/general",
+      "/settings/labs",
       "/settings/local-agents",
       "/settings/local-models",
       "/settings/mcp",
@@ -115,6 +122,8 @@
       "/settings/usage",
       "/settings/voice",
       "/settings/websearch",
+      "/app/marketplace/scan",
+      "/app/marketplace/sources",
       "/app/mini-app/$appId",
       "/app/paintings/$",
       "/settings/mcp/$",
@@ -128,7 +137,14 @@
       "/settings/skills/$skillId",
       "/app/mini-app",
       "/app/paintings",
-      "/settings/mcp/settings/$serverId"
+      "/app/marketplace/mcp/$serverId",
+      "/app/marketplace/plugins/$pluginId",
+      "/app/marketplace/skills/$skillId",
+      "/app/plugins/$pluginId/$pageId",
+      "/settings/mcp/settings/$serverId",
+      "/app/marketplace/mcp",
+      "/app/marketplace/plugins",
+      "/app/marketplace/skills"
     ]
   },
   "commands": [
@@ -590,7 +606,8 @@
         "defaultBinding": [
           "CommandOrControl",
           "N"
-        ]
+        ],
+        "when": "!input.focused"
       }
     },
     {
@@ -902,11 +919,84 @@
           ]
         }
       }
+    },
+    {
+      "id": "agent.workbench.toggle_bottom",
+      "titleKey": "settings.shortcuts.workbench_toggle_bottom",
+      "categoryKey": "settings.shortcuts.chat",
+      "scope": "renderer",
+      "keybinding": {
+        "defaultBinding": [],
+        "when": "agent.workbench.active && !input.focused && !webview.focused"
+      }
+    },
+    {
+      "id": "agent.workbench.new_tab",
+      "titleKey": "settings.shortcuts.workbench_new_tab",
+      "categoryKey": "settings.shortcuts.chat",
+      "scope": "renderer",
+      "keybinding": {
+        "defaultBinding": [],
+        "when": "agent.workbench.active && !input.focused && !webview.focused"
+      }
+    },
+    {
+      "id": "agent.workbench.open_terminal",
+      "titleKey": "settings.shortcuts.workbench_open_terminal",
+      "categoryKey": "settings.shortcuts.chat",
+      "scope": "renderer",
+      "keybinding": {
+        "defaultBinding": [
+          "CommandOrControl",
+          "J"
+        ],
+        "when": "agent.workbench.active && !input.focused && !webview.focused"
+      }
+    },
+    {
+      "id": "agent.workbench.open_files",
+      "titleKey": "settings.shortcuts.workbench_open_files",
+      "categoryKey": "settings.shortcuts.chat",
+      "scope": "renderer",
+      "keybinding": {
+        "defaultBinding": [],
+        "when": "agent.workbench.active && !input.focused && !webview.focused"
+      }
+    },
+    {
+      "id": "agent.workbench.open_changes",
+      "titleKey": "settings.shortcuts.workbench_open_changes",
+      "categoryKey": "settings.shortcuts.chat",
+      "scope": "renderer",
+      "keybinding": {
+        "defaultBinding": [],
+        "when": "agent.workbench.active && !input.focused && !webview.focused"
+      }
+    },
+    {
+      "id": "agent.workbench.open_browser",
+      "titleKey": "settings.shortcuts.workbench_open_browser",
+      "categoryKey": "settings.shortcuts.chat",
+      "scope": "renderer",
+      "keybinding": {
+        "defaultBinding": [],
+        "when": "agent.workbench.active && !input.focused && !webview.focused"
+      }
+    },
+    {
+      "id": "agent.workbench.open_trace",
+      "titleKey": "settings.shortcuts.workbench_open_trace",
+      "categoryKey": "settings.shortcuts.chat",
+      "scope": "renderer",
+      "keybinding": {
+        "defaultBinding": [],
+        "when": "agent.workbench.active && !input.focused && !webview.focused"
+      }
     }
   ],
   "providers": {
-    "version": "62fc3b9b203e6d18",
-    "count": 69,
+    "version": "4a5c189a267b8c77",
+    "count": 70,
     "entries": [
       {
         "id": "cherryin",
@@ -987,6 +1077,10 @@
       {
         "id": "radeon-cloud",
         "name": "AMD GPU Cloud"
+      },
+      {
+        "id": "amd-tokenlab",
+        "name": "AMD GPU Cloud (Global)"
       },
       {
         "id": "tokendance",
@@ -1292,10 +1386,11 @@
     "scheduleTriggerKinds": [
       "cron",
       "interval",
-      "once"
+      "once",
+      "external"
     ],
     "codeCli": {
-      "route": "/settings/local-agents",
+      "route": "/app/local-agents",
       "tools": [
         "claude-code",
         "openai-codex",

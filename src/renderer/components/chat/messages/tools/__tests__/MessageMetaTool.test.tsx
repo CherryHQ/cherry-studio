@@ -108,4 +108,31 @@ describe('MessageMetaTool', () => {
     expect(await screen.findByText('text(42)')).toBeTruthy()
     expect(screen.getByText(/Script completed/)).toBeTruthy()
   })
+
+  it('shows submitted code and execution output for canonical pi:codemode calls', async () => {
+    const view: ToolCallView = {
+      ...createMetaToolView({
+        name: 'codemode',
+        input: { description: 'Count source files', code: 'const n = 42\nreturn n' },
+        output: { result: { count: 42 }, logs: ['scanned'] }
+      }),
+      canonical: {
+        kind: 'custom',
+        customType: 'pi:codemode',
+        payload: { description: 'Count source files', code: 'const n = 42\nreturn n' },
+        fallback: {
+          kind: 'generic',
+          name: 'codemode',
+          title: 'Count source files',
+          category: 'shell',
+          blocks: [{ type: 'code', code: 'const n = 42\nreturn n', language: 'typescript' }]
+        }
+      }
+    }
+    render(<MessageMetaTool view={view} />)
+    await expandCard(/codemode · Count source files/)
+    expect(await screen.findByText(/const n = 42/)).toBeTruthy()
+    expect(screen.getByText('scanned')).toBeTruthy()
+    expect(screen.getByText(/"count": 42/)).toBeTruthy()
+  })
 })

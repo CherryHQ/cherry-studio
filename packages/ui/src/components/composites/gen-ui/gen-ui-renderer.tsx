@@ -13,7 +13,7 @@ export interface GenUiRendererProps {
   input: unknown
   /** Whether fields and Buttons accept input. Pass false while the UI streams or a reply is generating. */
   interactive: boolean
-  /** While input streams, show a placeholder for an unfinished Image and defer missing-field hints for Buttons. */
+  /** While input streams, hold space for what is still to come and defer missing-field hints for Buttons. */
   streaming?: boolean
   /** Explains how to reply when a Button needs a missing field. */
   missingFieldHint?: string
@@ -46,7 +46,7 @@ export function GenUiRenderer({
   fallback = null,
   className
 }: GenUiRendererProps) {
-  const view = useMemo(() => buildGenUiView(input), [input])
+  const view = useMemo(() => buildGenUiView(input, { streaming }), [input, streaming])
   const spec = useMemo(() => view && toRenderSpec(view, streaming), [view, streaming])
 
   // A Map keeps model-chosen field names such as "constructor" from reading inherited properties.

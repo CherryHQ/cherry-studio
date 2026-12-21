@@ -53,6 +53,7 @@ import {
   type ProviderExchangeAttempt,
   resolveHttpTraceAttempt
 } from '../../../observability'
+import { buildConversationHeaders } from '../../../provider/conversationHeader'
 import type { ServingCredentialReceipt } from '../../../provider/credential'
 import { resolveAiSdkProviderId, resolveEffectiveEndpoint } from '../../../provider/endpoint'
 import { resolveSdkConfig } from '../../../provider/sdkConfig'
@@ -88,8 +89,8 @@ import { getCustomParameters } from '../../../utils/reasoning'
 import { normalizeRequestedSelection, resolveReasoningInvocation } from '../../../utils/reasoningSerializers'
 import { createToolCallLimitStopCondition } from '../loop/toolLoopTermination'
 import type { AgentLoopHooks, AgentOptions } from '../loop/types'
+import { observeChatBodyPlugin } from '../retry/chatBodyRetry'
 import { withoutChatStreamUsage } from '../retry/chatStreamOptionsRetry'
-import { observeChatBudgetPlugin } from '../retry/chatTokenFieldRetry'
 import { assembleSystemPrompt } from './assembleSystemPrompt'
 import { buildTelemetry } from './buildTelemetry'
 import { resolveCapabilities } from './capabilities'
@@ -278,6 +279,20 @@ export async function buildAgentParams(input: BuildAgentParamsInput): Promise<Bu
     if (runtimeProviderId === 'deepseek' && isPlainObject(thinking) && thinking.type === undefined) {
       delete providerParams.thinking
     }
+    // @ai-sdk/deepseek rejects blank namespace values that would override the base effort.
+    if (runtimeProviderId === 'deepseek') {
+      for (const namespaceKey of new Set([sdkConfig.providerOptionsKey, provider.id])) {
+        if (!Object.hasOwn(providerParams, namespaceKey)) continue
+        const namespace = providerParams[namespaceKey]
+        if (
+          isPlainObject(namespace) &&
+          typeof namespace.reasoningEffort === 'string' &&
+          !namespace.reasoningEffort.trim()
+        ) {
+          providerParams[namespaceKey] = omit(namespace, ['reasoningEffort'])
+        }
+      }
+    }
   }
   customParameters.standardParams = filterStandardParams(customParameters.standardParams, model)
   const requestedMaxOutputTokens = resolveRequestedMaxOutputTokens(
@@ -323,6 +338,8 @@ export async function buildAgentParams(input: BuildAgentParamsInput): Promise<Bu
                 throw new Error('Conversation owner changed')
               const settings = assistantDataService.getById(assistant.id).settings
               return {
+                traceOperation: (runId, attributes) =>
+                  application.get('AiStreamManager').recordComputerOperation(topicId, runId, attributes),
                 computerApproval: { bypass: false, windowId: request.interactionWindowId },
                 browser:
                   toolSignals?.browserEnabled === true &&
@@ -449,7 +466,7 @@ export async function buildAgentParams(input: BuildAgentParamsInput): Promise<Bu
     // The innermost adapter classifies failures before recovery or retry can observe them.
     plugins: [
       ...contributions.modelAdapters,
-      ...(endpointType === ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS ? [observeChatBudgetPlugin] : []),
+      ...(endpointType === ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS ? [observeChatBodyPlugin] : []),
       providerErrorBoundaryPlugin
     ],
     system,
@@ -914,7 +931,7 @@ function buildAgentOptions(
   const { headers: callerHeaders, maxRetries } = request.requestOptions ?? {}
   // A provider that keys on the conversation declared the header; the caller's own headers win.
   const headers = sdkConfig.conversationHeader
-    ? mergeHeaders({ [sdkConfig.conversationHeader]: request.conversation.id }, callerHeaders)
+    ? mergeHeaders(buildConversationHeaders(sdkConfig.conversationHeader, request.conversation.id), callerHeaders)
     : callerHeaders
   const toolCallLimit = resolveToolCallLimit(assistant)
   const baseStopWhen = createToolCallLimitStopCondition(toolCallLimit)

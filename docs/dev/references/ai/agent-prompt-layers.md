@@ -70,6 +70,11 @@ section names no tool. It appears when the session can reach `web_search` or
 `web_fetch` and has no linked channel, whatever the Inline UI switch says.
 
 Pi and Pi Durable send the current workspace path in a `<cwd>` section.
+Pi Durable also sends the user's local date, weekday and time zone in a
+`<current_date>` section, to roots and isolated subagents. The harness sends a
+section again only when its value changes, so the date patches at most once a
+day. On a provider without mid-conversation system messages, that patch
+rewrites the system prompt, and the conversation's prompt cache rebuilds once.
 
 Plugins add workspace context through `agentContextProviderHook`
 (`@cherrystudio/plugin-sdk/server/agent`). `buildAgentPrompt` collects it for
@@ -77,13 +82,16 @@ open Agents on Cherry's managed Agent runtimes (`claude-code`, `pi`, and
 `pi-durable` — not local Codex, local Claude, or ACP connections) as the
 read-only `plugin_context` live block, one `<plugin_context id="…">` section
 per item ordered by id; sealed built-in Agents (`environment: 'sealed'`, such as
-Cherry Support and Cherry Doctor) skip collection across all runtimes. Each
-plugin waits at most 1.5 seconds; failing or timed-out plugins are skipped
-individually without dropping other plugins' context. On Pi Durable,
+Cherry Support and Cherry Doctor) and `system` workspaces
+(`AGENT_WORKSPACE_TYPE.SYSTEM`) skip collection across all runtimes. Each
+plugin has a 1.5-second deadline. On failure or timeout, a hook declaring
+`onError: 'pass'` skips only its own contribution. A hook declaring
+`onError: 'deny'` rejects collection and stops prompt construction. On Pi Durable,
 `buildDurablePrompt` passes `pluginContext: null` to `buildAgentPrompt` and
 supplies `plugin_context` as an untagged live `PromptSection` (returning an
-empty string for open Agents when no plugin contributes so the section keeps a
-stable slot before `instructions`), so the harness re-collects it before each
+empty string for open Agents in user workspaces when no plugin contributes so
+the section keeps a stable slot before `instructions`), so the harness re-collects
+it before each
 model request — including idle and native queued follow-ups — and emits a
 single-section patch across absent-to-present and present-to-absent transitions
 without rewriting unrelated system sections, rebuilding `instructions`, or
