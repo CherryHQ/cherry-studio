@@ -70,6 +70,23 @@ export const stopMediaStream = (stream?: MediaStream | null): void => {
   stream?.getTracks().forEach((track) => track.stop())
 }
 
+/** Map linear RMS audio amplitude (0..1) from -50..-6 dB into a normalized 0..1 visual level. */
+export function rmsToNormalizedLevel(rms: number): number {
+  if (!Number.isFinite(rms) || rms <= 0) return 0
+  return Math.max(0, Math.min(1, (20 * Math.log10(rms) + 50) / 44))
+}
+
+export function createAnalyserLevelReader(analyser?: AnalyserNode): (() => number) | undefined {
+  if (!analyser || typeof analyser.getByteTimeDomainData !== 'function') return undefined
+  const buffer = new Uint8Array(analyser.fftSize || 1024)
+  return () => {
+    analyser.getByteTimeDomainData(buffer)
+    let sumSquares = 0
+    for (const sample of buffer) sumSquares += ((sample - 128) / 128) ** 2
+    return rmsToNormalizedLevel(Math.sqrt(sumSquares / buffer.length))
+  }
+}
+
 export function encodePcm16(samples: Float32Array): Uint8Array<ArrayBuffer> {
   const bytes = new Uint8Array(samples.length * 2)
   const view = new DataView(bytes.buffer)
@@ -90,7 +107,6 @@ export class RealtimeAudioOutput {
   private turnStart = 0
   onDrained?: () => void
   private nextTurn = true
-  private sinkId = ''
   private muted = false
   private mountedElement = false
 
@@ -128,20 +144,13 @@ export class RealtimeAudioOutput {
   async start(deviceId: string | null): Promise<void> {
     if (deviceId) {
       try {
-        await this.setSink(deviceId)
+        if (this.element) await this.element.setSinkId?.(deviceId)
+        else await this.context?.setSinkId?.(deviceId)
       } catch {
         // Fall back to system default output if a previously selected speaker is unavailable.
       }
     }
     await this.context?.resume()
-  }
-
-  async setSink(deviceId: string | null): Promise<void> {
-    const next = deviceId ?? ''
-    if (next === this.sinkId) return
-    if (this.element) await this.element.setSinkId?.(next)
-    else await this.context?.setSinkId?.(next)
-    this.sinkId = next
   }
 
   attachRemoteTrack(track: MediaStreamTrack): void {

@@ -752,7 +752,11 @@ describe('Realtime Main transport', () => {
 
     boundary.recordVoiceTurn.mockClear()
     boundary.recordVoiceSessionMarker.mockClear().mockReturnValue({ messageId: 'voice-msg-1' })
-    wsSession.sendText('Explain <script> & fix 👋中文')
+    socket.receive({
+      type: 'conversation.item.input_audio_transcription.completed',
+      item_id: 'u-escape',
+      transcript: 'Explain <script> & fix 👋中文'
+    })
     socket.receive({ type: 'response.audio_transcript.delta', item_id: 'reply', delta: 'Sure, checking it now' })
     socket.receive({ type: 'input_audio_buffer.speech_started' })
     const persisted = await wsSession.persist()
@@ -857,7 +861,11 @@ describe('Realtime Main transport', () => {
   it('ignores incomplete renderer snapshots when Main owns WebSocket transcripts', async () => {
     const session = createRealtimeSession({ ...openai, topicId: 'agent-session:agent-ws' }, vi.fn())
     const [, socket] = await Promise.all([session.connect(false), readySocket()])
-    session.sendText('First question')
+    socket.receive({
+      type: 'conversation.item.input_audio_transcription.completed',
+      item_id: 'u-first',
+      transcript: 'First question'
+    })
     socket.receive({ type: 'response.output_audio_transcript.done', transcript: 'Full reply' })
     const stale = { id: 'stale', role: 'assistant' as const, text: 'Partial', timestamp: 1 }
     session.recordTurn(stale)
@@ -926,7 +934,7 @@ describe('Realtime Main transport', () => {
     await wsSession.close()
   })
 
-  it('keeps typed and spoken turns in order during WebRTC to socket recovery and ignores late tool calls', async () => {
+  it('keeps spoken turns in order during WebRTC to socket recovery and ignores late tool calls', async () => {
     vi.mocked(customFetch).mockResolvedValueOnce(Response.json({ value: 'ephemeral' }))
     const session = createRealtimeSession({ ...openai, topicId: 'agent-session:mixed' }, vi.fn())
     await session.connect()
@@ -936,7 +944,11 @@ describe('Realtime Main transport', () => {
     expect(socket.sent[0]).toMatchObject({
       session: { instructions: expect.stringContaining('User: First question\nAssistant: First reply') }
     })
-    session.sendText('Typed follow-up')
+    socket.receive({
+      type: 'conversation.item.input_audio_transcription.completed',
+      item_id: 'u-follow',
+      transcript: 'Spoken follow-up'
+    })
     socket.receive({ type: 'response.output_audio_transcript.done', transcript: 'Second reply' })
     const closing = session.close()
     socket.receive({
@@ -953,7 +965,7 @@ describe('Realtime Main transport', () => {
     expect(boundary.recordVoiceTurn.mock.calls.map(([arg]) => `${arg.role}: ${arg.text}`)).toEqual([
       'user: First question',
       'assistant: First reply',
-      'user: Typed follow-up',
+      'user: Spoken follow-up',
       'assistant: Second reply'
     ])
   })

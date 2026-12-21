@@ -102,13 +102,12 @@ describe('Voice handlers through real IpcRouter', () => {
     }
     boundary.startRealtime.mockResolvedValue({ sessionId, transport: 'ws', supportsWork: true })
     boundary.controlRealtimeWork.mockResolvedValue({ ok: true, status: 'started' })
-    boundary.endRealtime.mockResolvedValue({ persistedMessageId: 'msg-1', syncedToNative: false })
+    boundary.endRealtime.mockResolvedValue({ persistedMessageId: 'msg-1' })
     await router.dispatch('ai.voice.realtime.start', start, { senderId: 'owner' })
     await router.dispatch('ai.voice.realtime.work', work, { senderId: 'owner' })
     await router.dispatch('ai.voice.realtime.turn', { sessionId, turn }, { senderId: 'owner' })
     await expect(router.dispatch('ai.voice.realtime.end', end, { senderId: 'owner' })).resolves.toEqual({
-      persistedMessageId: 'msg-1',
-      syncedToNative: false
+      persistedMessageId: 'msg-1'
     })
     await expectValidationFailure(
       router.dispatch('ai.voice.realtime.turn', { sessionId, turn: { ...turn, text: '' } }, { senderId: 'owner' })

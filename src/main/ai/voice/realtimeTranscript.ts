@@ -7,7 +7,7 @@ import {
   type VoiceRealtimeTurn
 } from '@shared/ai/voice'
 import type { UniqueModelId } from '@shared/data/types/model'
-import type { VoiceSessionPartData, VoiceSessionTurnData } from '@shared/data/types/uiParts'
+import type { VoiceSessionPartData } from '@shared/data/types/uiParts'
 import type { OutputFor } from '@shared/ipc/types'
 
 const logger = loggerService.withContext('realtimeTranscript')
@@ -21,7 +21,7 @@ function formatDuration(durationMs: number): string {
 
 /** Formats prior realtime turns solely for reconnecting the realtime voice model itself (never fed to pi-durable). */
 export function formatVoiceModelContext(
-  turns: readonly VoiceSessionTurnData[],
+  turns: readonly Pick<VoiceRealtimeTurn, 'role' | 'text' | 'interrupted'>[],
   durationMs: number,
   modelName?: string
 ): string {
@@ -151,10 +151,6 @@ export function createRealtimeTranscript(onCommitTurn?: (turn: VoiceRealtimeTurn
       draftId = event.itemId
       if (event.final) flushUser()
       else order.reserve(draftId)
-    },
-    text(text: string) {
-      flushUser()
-      add(order.create('user', text))
     },
     assistant: (event: Extract<VoiceRealtimeEvent, { type: 'assistant_transcript' }>) =>
       add(order.updateAssistant(event)),

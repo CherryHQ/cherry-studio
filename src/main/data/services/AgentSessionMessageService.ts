@@ -2497,12 +2497,7 @@ export class AgentSessionMessageService {
     return systemIds.some((id) => {
       const parts = partsByMessageId.get(id) ?? []
       // Empty voice call lifecycle markers must not suppress first-turn auto-naming.
-      return (
-        !parts.length ||
-        !parts.every(
-          (part) => part.type === 'data-voice-session' && (part.data.status === 'started' || !part.data.turns?.length)
-        )
-      )
+      return !parts.length || !parts.every((part) => part.type === 'data-voice-session')
     })
   }
 
