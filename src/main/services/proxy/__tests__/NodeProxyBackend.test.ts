@@ -676,4 +676,58 @@ describe('NodeProxyBackend fetch dispatcher lifecycle', () => {
       expect(getGlobalDispatcher()).toBe(initialDispatcher)
     }
   })
+
+  it('closes the obsolete proxy agent without waiting for a stalled redirect target on the replacement dispatcher', async () => {
+    const initialDispatcher = getGlobalDispatcher()
+    const env = captureProxyEnv()
+    let releaseTarget!: () => void
+    const targetArrived = new Promise<void>((resolve) => {
+      releaseTarget = resolve
+    })
+    let finishTarget!: () => void
+    const target = await startTestHttpServer((_request, response) => {
+      releaseTarget()
+      finishTarget = () => response.end('slow-final-ok')
+    })
+    const origin = await startDelayedRedirectServer(`${target.url}/final`)
+    const proxy1 = await startForwardingProxyServer()
+    const proxy2 = await startForwardingProxyServer()
+    const backend = new NodeProxyBackend()
+
+    try {
+      await backend.configure(proxy1.url, { kind: 'http', url: proxy1.url, displayOrigin: proxy1.url }, [], () =>
+        env.setHttpProxy(proxy1.url)
+      )
+      const firstDispatcher = getGlobalDispatcher()
+      const firstCloseSpy = vi.spyOn(firstDispatcher, 'close')
+      const underlyingAgent = Reflect.get(firstDispatcher, 'proxyDispatcher') as {
+        closed: boolean
+        destroyed: boolean
+      }
+
+      const fetchPromise = undiciFetch(`${origin.url}/redirect`)
+      await origin.requestArrived
+
+      await backend.configure(proxy2.url, { kind: 'http', url: proxy2.url, displayOrigin: proxy2.url }, [], () =>
+        env.setHttpProxy(proxy2.url)
+      )
+      origin.release()
+      await targetArrived
+
+      // The obsolete dispatcher must close while the replacement continuation is still stalled.
+      await firstCloseSpy.mock.results[0].value
+      expect(underlyingAgent.closed).toBe(true)
+      expect(underlyingAgent.destroyed).toBe(true)
+
+      finishTarget()
+      const redirected = await fetchPromise
+      expect(await redirected.text()).toBe('slow-final-ok')
+    } finally {
+      origin.release()
+      finishTarget?.()
+      await backend.configure(undefined, null, [], () => env.restore())
+      await Promise.all([target.close(), origin.close(), proxy1.close(), proxy2.close()])
+      expect(getGlobalDispatcher()).toBe(initialDispatcher)
+    }
+  })
 })

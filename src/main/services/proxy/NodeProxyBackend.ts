@@ -4,7 +4,7 @@ import { urlToHttpOptions } from 'node:url'
 
 import axios from 'axios'
 import { socksDispatcher } from 'fetch-socks'
-import { Dispatcher, EnvHttpProxyAgent, getGlobalDispatcher, setGlobalDispatcher } from 'undici'
+import { Dispatcher, EnvHttpProxyAgent, errors, getGlobalDispatcher, setGlobalDispatcher } from 'undici'
 
 import { type NodeProxyLogger, ProxyBypassRuleMatcher } from './bypassRules'
 import type { ProxyEndpoint } from './proxyRouting'
@@ -89,19 +89,23 @@ class SelectiveDispatcher extends Dispatcher {
 
   dispatch(opts: Dispatcher.DispatchOptions, handler: Dispatcher.DispatchHandler) {
     if (!this.closed && this.retiring) {
-      // Keep in-flight fetch continuations (such as 302 redirects) working via the
-      // current active dispatcher while the obsolete proxy agent finishes draining.
-      this.clearSettleTimer()
+      // Forward in-flight continuations (such as 302 redirects) to the active dispatcher without
+      // pinning this obsolete proxy agent open until the replacement response finishes.
       const candidate = this.getActiveDispatcher?.()
       const fallback = candidate && candidate !== this ? candidate : this.directDispatcher
-      return this.dispatchTracked(fallback, opts, handler)
+      return fallback.dispatch(opts, handler)
     }
 
+    if (this.closed) {
+      // Match undici's destroyed-dispatcher contract once retirement has finalized.
+      if (typeof handler.onError === 'function') {
+        handler.onError(new errors.ClientDestroyedError())
+        return false
+      }
+      throw new errors.ClientDestroyedError()
+    }
     const target =
       opts.origin && this.shouldByPass(opts.origin.toString()) ? this.directDispatcher : this.proxyDispatcher
-    if (this.closed) {
-      return target.dispatch(opts, handler)
-    }
     return this.dispatchTracked(target, opts, handler)
   }
 
