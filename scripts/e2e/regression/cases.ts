@@ -873,6 +873,14 @@ export const REGRESSION_CASES = [
     tasks: ['chat-core', 'daily-1221', 'daily-20261221'],
     phase: 'chatCore',
     capabilities: []
+  },
+  {
+    id: 'MP-57',
+    title:
+      'Agent memory written by the Memory tool is refreshed on the Memory page, injected into new sessions, listed under context categories and removed once disabled',
+    tasks: ['agents', 'daily-1221', 'daily-20261221'],
+    phase: 'agentRuntimes',
+    capabilities: []
   }
 ] as const
 
