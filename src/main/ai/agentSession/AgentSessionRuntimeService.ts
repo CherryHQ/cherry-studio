@@ -3998,6 +3998,38 @@ export class AgentSessionRuntimeService extends BaseService {
     entry.slashCommandRequestId = requestId
     this.clearIdleTimer(entry)
     try {
+      if (agent.type === 'claude-code' && command.name === 'context') {
+        const epoch = entry.contextUsageEpoch
+        const result = await connection.getContextUsage?.()
+        if (
+          !this.isCurrentGeneration(entry, generation) ||
+          this.currentConnection(entry) !== connection ||
+          epoch !== entry.contextUsageEpoch
+        )
+          return { accepted: false }
+        if (result) this.persistContextUsage(entry, result)
+        const usage = result?.status === 'confirmed' ? result.value : undefined
+        const used = usage?.used?.tokens
+        const window = usage?.contextWindow
+        const percent =
+          window && used !== undefined ? Math.round(Math.min(100, Math.max(0, (used / window) * 100))) + '%' : '—'
+        return {
+          accepted: true,
+          ...discovered,
+          notice: {
+            severity: usage ? 'info' : 'warning',
+            title: t('common.agent_context'),
+            description: t('common.agent_context_usage', {
+              used: used ?? '—',
+              window: window ?? '—',
+              percent,
+              output: usage?.outputReservation?.tokens ?? '—',
+              buffer: usage?.reserved?.tokens ?? '—',
+              free: usage?.free?.tokens ?? '—'
+            })
+          }
+        }
+      }
       const notice = await connection.executeCommand({ command, args: invocation.args, requestId, branchHead })
       return { accepted: notice?.severity !== 'error', ...discovered, ...(notice && { notice }) }
     } catch (error) {
