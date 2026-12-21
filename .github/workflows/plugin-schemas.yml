@@ -37,7 +37,7 @@ jobs:
       - name: Compare independent unsigned GitHub packages
         run: |
           for run in a b; do
-            GITHUB_PLUGIN_OUT_DIR="$RUNNER_TEMP/build-$run" pnpm --dir plugins/github run build
+            CHERRY_PLUGIN_OUT_DIR="$RUNNER_TEMP/build-$run" pnpm --dir plugins/github run build
             pnpm plugin:pack "$RUNNER_TEMP/build-$run" "$RUNNER_TEMP/pack-$run"
           done
           first=("$RUNNER_TEMP/pack-a/"*.cherry)
