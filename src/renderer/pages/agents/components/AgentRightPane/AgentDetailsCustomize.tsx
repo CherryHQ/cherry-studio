@@ -1,5 +1,5 @@
 import { GripVertical, MoreVertical, RotateCcw } from 'lucide-react'
-import { type ComponentProps, type ReactNode, useId } from 'react'
+import { type ComponentProps, type ReactNode, useId, useRef } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Button, Popover, PopoverContent, PopoverTrigger, ReorderableList, Switch } from '@cherrystudio/ui'
@@ -22,6 +22,7 @@ export function AgentDetailsCustomize({
 }) {
   const { t } = useTranslation()
   const titleId = useId()
+  const draggingRef = useRef(false)
   const switchIdPrefix = useId()
   const allItems = [...navigation, ...items]
   const nameOf = (id: string | number) => allItems.find((item) => item.id === id)?.label ?? String(id)
@@ -51,6 +52,9 @@ export function AgentDetailsCustomize({
         </Button>
       </PopoverTrigger>
       <PopoverContent
+        onEscapeKeyDown={(event) => {
+          if (draggingRef.current) event.preventDefault()
+        }}
         align="end"
         alignOffset={-8}
         className="w-58 max-w-[calc(100vw_-_24px)] p-1.5"
@@ -78,6 +82,9 @@ export function AgentDetailsCustomize({
                         )
                       )
                     }
+                    onDragStateChange={(dragging) => {
+                      draggingRef.current = dragging
+                    }}
                     direction="vertical"
                     gap={1}
                     dragHandle

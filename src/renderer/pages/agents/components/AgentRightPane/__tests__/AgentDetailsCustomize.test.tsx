@@ -1,6 +1,8 @@
+import { installDndDomStubs } from '@test-mocks/dndDomStubs'
 import { MockUsePreferenceUtils } from '@test-mocks/renderer/usePreference'
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
-import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import userEvent from '@testing-library/user-event'
+import { afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest'
 
 import { AgentSessionPluginProvider } from '@cherrystudio/plugin-sdk/host'
 import { defineUiPlugin } from '@cherrystudio/plugin-sdk/ui'
@@ -13,6 +15,7 @@ import { AgentRunTaskStopsProvider, AgentSessionDetailsSections } from '../Agent
 vi.mock('@cherrystudio/ui', async (original) => original())
 vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }))
 
+beforeAll(installDndDomStubs)
 beforeEach(() => MockUsePreferenceUtils.resetMocks())
 afterEach(cleanup)
 
@@ -265,4 +268,22 @@ it('restores the fresh shortcut order even when Browser is unavailable during re
       .getAllByRole('button')
       .map((button) => button.textContent)
   ).toEqual(['files', 'browser', 'trace'])
+})
+
+it('cancels a keyboard drag without closing customization and then lets Escape close it', async () => {
+  const user = userEvent.setup()
+  mount(['browser', 'files'])
+  await user.click(screen.getByRole('button', { name: 'agent.right_pane.details.customize' }))
+  const handle = screen.getAllByRole('button', { name: 'chat.input.toolbar.drag_handle' })[0]
+  handle.focus()
+  await user.keyboard('[Space]')
+  await vi.waitFor(() => expect(document.querySelector('button[data-dragging="true"]')).not.toBeNull())
+  const before = MockUsePreferenceUtils.getPreferenceValue(preferenceKey)
+  await user.keyboard('{Escape}')
+  await vi.waitFor(() => expect(document.querySelector('button[data-dragging="true"]')).toBeNull())
+  expect(screen.getByRole('dialog')).toBeVisible()
+  expect(handle).toHaveFocus()
+  expect(MockUsePreferenceUtils.getPreferenceValue(preferenceKey)).toEqual(before)
+  await user.keyboard('{Escape}')
+  expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
 })
