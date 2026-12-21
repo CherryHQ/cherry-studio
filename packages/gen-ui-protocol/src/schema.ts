@@ -20,6 +20,7 @@ export type GenUiInputElement = {
 
 export interface GenUiInput {
   state?: Record<string, unknown>
+  computed?: Record<string, string>
   elements: GenUiInputElement[]
 }
 
@@ -81,6 +82,13 @@ export const genUiInputSchema = z.strictObject({
       'Local UI state: names and initial values, written before elements. With it, any element may take `when` ' +
         '(shown only while that expression is true), string props may embed {expression}, a Button `set` maps ' +
         'state names to expressions applied on click, and a field named after a state value edits it.'
+    ),
+  computed: z
+    .record(z.string(), z.string())
+    .optional()
+    .describe(
+      'Named expressions over state and earlier computed names, written after state. Name a value you use ' +
+        'more than once here and reference it by name instead of repeating its formula.'
     ),
   elements: z
     .array(genUiElementSchema)

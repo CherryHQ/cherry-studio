@@ -15,7 +15,13 @@ export { collectGenUiIssues, findGenUiIssues, formatGenUiIssue, type GenUiIssue 
 export { composeGenUiMessage, formatGenUiFieldValue, type GenUiField, genUiPlaceholders, isGenUiField } from './form'
 export { evaluateGenUiExpression, GenUiExpressionError, type GenUiScope, interpolateGenUiString } from './expression'
 export { GEN_UI_LUCIDE_ICONS } from './icons'
-export { applyGenUiState, collectGenUiStateIssues, evaluateGenUiSet, genUiDeclaredState } from './state'
+export {
+  applyGenUiState,
+  buildGenUiScope,
+  collectGenUiStateIssues,
+  evaluateGenUiSet,
+  genUiDeclaredState
+} from './state'
 export { genUiImageSource, type GenUiImageSource } from './image'
 export type { GenUiElement } from './read'
 export {

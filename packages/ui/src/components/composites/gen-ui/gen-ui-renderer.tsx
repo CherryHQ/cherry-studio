@@ -1,7 +1,7 @@
 import { JSONUIProvider, Renderer } from '@json-render/react'
 import { type ReactNode, useCallback, useMemo, useRef, useState } from 'react'
 
-import { applyGenUiState, buildGenUiView, genUiDeclaredState } from '@cherrystudio/gen-ui-protocol'
+import { applyGenUiState, buildGenUiScope, buildGenUiView } from '@cherrystudio/gen-ui-protocol'
 import { cn } from '@cherrystudio/ui/lib/utils'
 
 import { GenUiContext, type GenUiContextValue } from './context'
@@ -60,11 +60,7 @@ export function GenUiRenderer({
   )
 
   // PROTOTYPE: declared state supplies defaults; user changes, field values included, override them.
-  const declared = genUiDeclaredState(input)
-  const scope = useMemo(
-    () => (declared ? Object.assign(Object.create(null), declared, Object.fromEntries(values)) : undefined),
-    [declared, values]
-  )
+  const scope = useMemo(() => buildGenUiScope(input, Object.fromEntries(values)), [input, values])
   const view = useMemo(
     () => buildGenUiView(scope ? applyGenUiState(input, scope, { streaming }) : input, { streaming }),
     [input, scope, streaming]
