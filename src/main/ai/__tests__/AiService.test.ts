@@ -310,7 +310,8 @@ const {
   resolveRequiredNativeFileSupport
 } = await import('../AiService')
 const { Agent } = await import('../runtime/aiSdk')
-const { CHERRY_CLOUD_AUTO_MODEL_ID, measureAutoTurnMessages } = await import('../cherryCloudAuto/autoTurn')
+const { measureAutoTurnMessages } = await import('../cherryCloudAuto/autoTurn')
+const { CHERRY_CLOUD_AUTO_MODEL_ID } = await import('@shared/data/presets/cherryai')
 const routing = await import('../messages/attachmentRouting')
 const extraction = await import('../messages/attachmentTextExtraction')
 const { messageService } = await import('@main/data/services/MessageService')

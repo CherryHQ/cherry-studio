@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto'
+import { isDeepStrictEqual } from 'node:util'
 
 import { AccountsPortalError, type CherryAccount } from '@cherryinternal/accounts-portal/client'
 import { app, net, shell } from 'electron'
@@ -23,7 +24,11 @@ import {
 } from '@main/core/lifecycle'
 import { t } from '@main/i18n'
 import { desktopRegionService } from '@main/services/DesktopRegionService'
-import { CHERRY_CLOUD_MODEL_GROUP, CHERRY_CLOUD_PROVIDER_ID } from '@shared/data/presets/cherryai'
+import {
+  CHERRY_CLOUD_AUTO_MODEL_ID,
+  CHERRY_CLOUD_MODEL_GROUP,
+  CHERRY_CLOUD_PROVIDER_ID
+} from '@shared/data/presets/cherryai'
 import {
   createUniqueModelId,
   type EndpointType,
@@ -49,11 +54,13 @@ import { Sequencer } from '@shared/utils/async'
 
 import {
   AUTO_MODEL_POLICY_PATH,
+  autoModelRow,
   DEFAULT_AUTO_POLICY_REFRESH_MS,
   type ParsedAutoModelPolicy,
   parseAutoModelPolicy,
   retryAfterMs,
-  sameAutoPolicy
+  sameAutoPolicy,
+  withAutoModelEntry
 } from './autoModelPolicy'
 import { cherryAccountCredentialStore } from './CherryAccountCredentialStore'
 import { CherryCloudLoopbackCallback } from './CherryCloudLoopbackCallback'
@@ -903,10 +910,10 @@ export class CherryCloudService extends BaseService {
       let succeeded = results.every((result) => result.status === 'fulfilled')
       if (account.status === 'fulfilled' && catalog.status === 'fulfilled') {
         try {
-          const value = {
-            ...this.projectEntitledModels(account.value, catalog.value),
-            autoPolicy: this.cachedAutoPolicy(generation)
-          }
+          const value = withAutoModelEntry(
+            this.projectEntitledModels(account.value, catalog.value),
+            this.cachedAutoPolicy(generation)
+          )
           nextCache = { generation, syncedAt: performance.now(), result: value }
           nextModels = { freshness: 'fresh', value, observedRevision: nextRevision }
         } catch (error) {
@@ -1158,6 +1165,7 @@ export class CherryCloudService extends BaseService {
       this.autoPolicyCommittedSeq = seq
       if (parsed.policy === null && this.cachedAutoPolicy(generation) !== null) this.autoPolicyEpoch += 1
       this.autoPolicyCache = { generation, origin, fetchedAt: performance.now(), ...parsed }
+      if (parsed.policy) this.reconcileAutoModel(parsed.policy)
       // An older read that answers late keeps the backoff a newer read was told to honour.
       if (this.autoPolicyRetry && this.autoPolicyRetry.seq < seq) this.autoPolicyRetry = null
       this.publishAutoPolicy(generation)
@@ -1172,11 +1180,14 @@ export class CherryCloudService extends BaseService {
   private publishAutoPolicy(generation: number): void {
     const autoPolicy = this.cachedAutoPolicy(generation)
     if (this.modelSyncCache?.generation === generation) {
-      this.modelSyncCache = { ...this.modelSyncCache, result: { ...this.modelSyncCache.result, autoPolicy } }
+      this.modelSyncCache = {
+        ...this.modelSyncCache,
+        result: withAutoModelEntry(this.modelSyncCache.result, autoPolicy)
+      }
     }
     const fact = this.modelFact
     if (fact.freshness === 'unknown' || sameAutoPolicy(fact.value.autoPolicy, autoPolicy)) return
-    this.modelFact = { ...fact, value: { ...fact.value, autoPolicy } }
+    this.modelFact = { ...fact, value: withAutoModelEntry(fact.value, autoPolicy) }
     this.publishAccountReceipt('models')
   }
 
@@ -1197,7 +1208,7 @@ export class CherryCloudService extends BaseService {
         if (!this.isCurrentScope(scopeId))
           throw new DOMException('Cherry Cloud model sync was superseded', 'AbortError')
         // The policy is read beside the sync, never inside it, so a slow policy endpoint cannot hold back models.
-        const result = { ...models, autoPolicy: this.cachedAutoPolicy(generation) }
+        const result = withAutoModelEntry(models, this.cachedAutoPolicy(generation))
         void this.readAutoPolicy()
         this.modelSyncCache = { generation, syncedAt: performance.now(), result }
         this.modelFact = { freshness: 'fresh', value: result, observedRevision: this.revision + 1 }
@@ -1430,6 +1441,44 @@ export class CherryCloudService extends BaseService {
     } catch (error) {
       // A sign-out found while restoring at startup can run before the notification service is up.
       logger.warn('Failed to report a Cherry Cloud sign-out', error as Error)
+    }
+  }
+
+  /** Keeps the Auto row in step with the policy; the row stays after a withdrawal, like a delisted model. */
+  private reconcileAutoModel(policy: CherryCloudAutoPolicy): void {
+    const row = { ...autoModelRow(policy), group: CHERRY_CLOUD_MODEL_GROUP, supportsStreaming: true }
+    const modelId = parseUniqueModelId(CHERRY_CLOUD_AUTO_MODEL_ID).modelId
+    try {
+      const current = modelService
+        .list({ providerId: CHERRY_CLOUD_PROVIDER_ID })
+        .find((model) => model.id === CHERRY_CLOUD_AUTO_MODEL_ID)
+      if (!current) {
+        modelService.create([{ dto: { providerId: CHERRY_CLOUD_PROVIDER_ID, modelId, ...row } }])
+      } else {
+        const unchanged =
+          current.isEnabled &&
+          current.supportsStreaming &&
+          isDeepStrictEqual(
+            { ...row, capabilities: [...row.capabilities].sort() },
+            {
+              name: current.name,
+              description: current.description,
+              group: current.group,
+              supportsStreaming: current.supportsStreaming,
+              capabilities: [...current.capabilities].sort(),
+              endpointTypes: current.endpointTypes,
+              contextWindow: current.contextWindow,
+              maxOutputTokens: current.maxOutputTokens
+            }
+          )
+        if (unchanged) return
+        modelService.bulkUpdate([{ providerId: CHERRY_CLOUD_PROVIDER_ID, modelId, patch: { ...row, isEnabled: true } }])
+      }
+      notifyDataApiDataChange([{ endpoint: '/models', kind: 'membership' }])
+    } catch (error) {
+      logger.warn('Failed to store the Cherry Cloud Auto model', {
+        reason: error instanceof Error ? error.message : String(error)
+      })
     }
   }
 

@@ -1172,6 +1172,112 @@ describe('CherryCloudService', () => {
       })
     })
 
+    const AUTO_ID = 'cherryai-subscription::auto'
+    const autoCreates = () =>
+      mocks.modelCreate.mock.calls.filter(([items]) =>
+        (items as Array<{ dto: { modelId: string } }>).some((item) => item.dto.modelId === 'auto')
+      )
+
+    it('stores and lists Auto where the policy offers it, but never as a model Cloud serves', async () => {
+      const service = await createService()
+      mockCloudRoute('/v1/models?limit=1000&catalog=full', jsonResponse(guestModelCatalog()))
+      mockCloudRoute(AUTO_POLICY_PATH, jsonResponse(guestPolicy()))
+
+      await service['syncEntitledModels']()
+      await publishedPolicy(service)
+
+      expect(mocks.modelCreate).toHaveBeenCalledWith([
+        {
+          dto: {
+            providerId: 'cherryai-subscription',
+            modelId: 'auto',
+            name: '默认',
+            description: '按当前任务自动选择模型',
+            group: 'Cherry Cloud',
+            capabilities: ['function-call', 'reasoning'],
+            // Candidates use both endpoints; Anthropic comes first for agent runtimes.
+            endpointTypes: ['anthropic-messages', 'openai-chat-completions'],
+            contextWindow: 128_000,
+            maxOutputTokens: 8_192,
+            supportsStreaming: true
+          }
+        }
+      ])
+      const models = await service.syncEntitledModelsIfStale()
+      expect(models.availableModelIds.general).toContain(AUTO_ID)
+      // `available_features` lists only chat, so Work does not offer it.
+      expect(models.availableModelIds.agent).not.toContain(AUTO_ID)
+      expect(models.catalogModelIds).toContain(AUTO_ID)
+      expect(models.entitledModelIds).not.toContain(AUTO_ID)
+      expect(service.getAccountReceipt().models).toMatchObject({
+        value: { availableModelIds: { general: expect.arrayContaining([AUTO_ID]) } }
+      })
+    })
+
+    it('stops listing Auto after a withdrawal and keeps its row for existing messages', async () => {
+      await withFakeClock(async () => {
+        const service = await createService()
+        mockCloudRoute('/v1/models?limit=1000&catalog=full', emptyCatalog(), emptyCatalog())
+        mockCloudRoute(
+          AUTO_POLICY_PATH,
+          jsonResponse(enabledPolicy({ refresh_interval_seconds: 60 })),
+          jsonResponse({ schema_version: 1, enabled: false, router_mode: 'policy' })
+        )
+        await service['syncEntitledModels']()
+        await publishedPolicy(service)
+        expect((await service.syncEntitledModelsIfStale()).availableModelIds.general).toContain(AUTO_ID)
+
+        await vi.advanceTimersByTimeAsync(60_001)
+        await service.syncEntitledModelsIfStale()
+        await publishedPolicy(service)
+
+        const models = await service.syncEntitledModelsIfStale()
+        expect(models.availableModelIds.general).not.toContain(AUTO_ID)
+        expect(models.catalogModelIds).not.toContain(AUTO_ID)
+        expect(autoCreates()).toHaveLength(1)
+        expect(mocks.modelBulkUpdate).not.toHaveBeenCalled()
+      })
+    })
+
+    const storedAuto = (name: string) => ({
+      id: AUTO_ID,
+      providerId: 'cherryai-subscription',
+      name,
+      description: '按当前任务自动选择模型',
+      group: 'Cherry Cloud',
+      capabilities: ['reasoning', 'function-call'],
+      endpointTypes: ['anthropic-messages', 'openai-chat-completions'],
+      contextWindow: 128_000,
+      maxOutputTokens: 8_192,
+      supportsStreaming: true,
+      isEnabled: true
+    })
+    async function readGuestPolicyOver(stored: ReturnType<typeof storedAuto>) {
+      const service = await createService()
+      mocks.modelList.mockReturnValue([stored])
+      mockCloudRoute('/v1/models?limit=1000&catalog=full', emptyCatalog())
+      mockCloudRoute(AUTO_POLICY_PATH, jsonResponse(guestPolicy()))
+      await service['syncEntitledModels']()
+      await publishedPolicy(service)
+    }
+
+    it('renames the stored Auto row when the policy does', async () => {
+      await readGuestPolicyOver(storedAuto('Auto'))
+
+      expect(autoCreates()).toHaveLength(0)
+      expect(mocks.modelBulkUpdate).toHaveBeenCalledTimes(1)
+      expect(mocks.modelBulkUpdate).toHaveBeenCalledWith([
+        expect.objectContaining({ modelId: 'auto', patch: expect.objectContaining({ name: '默认', isEnabled: true }) })
+      ])
+    })
+
+    it('leaves an up-to-date Auto row alone', async () => {
+      await readGuestPolicyOver(storedAuto('默认'))
+
+      expect(autoCreates()).toHaveLength(0)
+      expect(mocks.modelBulkUpdate).not.toHaveBeenCalled()
+    })
+
     it.each([
       ['switched off', jsonResponse({ schema_version: 1, enabled: false, router_mode: 'policy' })],
       ['a newer schema', jsonResponse(enabledPolicy({ schema_version: 2 }))],

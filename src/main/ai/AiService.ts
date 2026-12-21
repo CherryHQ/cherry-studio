@@ -67,7 +67,7 @@ import {
 import type { AiToolApprovalRespondRequest, AiToolApprovalRespondResponse } from '@shared/ai/transport'
 import { isDataApiNotFoundError } from '@shared/data/api/errors'
 import type { JobSnapshot } from '@shared/data/api/schemas/jobs'
-import { isManagedCherryCloudModel } from '@shared/data/presets/cherryai'
+import { CHERRY_CLOUD_AUTO_MODEL_ID, isManagedCherryCloudModel } from '@shared/data/presets/cherryai'
 import { type Assistant } from '@shared/data/types/assistant'
 import type { CleanupPolicy, FileEntry } from '@shared/data/types/file'
 import type { ImageGenerationMode, ListedModels } from '@shared/data/types/model'
@@ -90,7 +90,6 @@ import {
   autoRetryOptions,
   autoRetryPolicy,
   type AutoTurnRoute,
-  CHERRY_CLOUD_AUTO_MODEL_ID,
   measureAutoTurnMessages,
   routeCherryCloudAutoTurn
 } from './cherryCloudAuto/autoTurn'

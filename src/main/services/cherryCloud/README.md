@@ -146,6 +146,18 @@ later does not cancel that wait. A read that a newer read or an entitlement
 change has overtaken never replaces the cache. See the
 [Auto policy Spec](../../../../.agents/notes/proposed/feature/2026-12-16-cloud-auto-model-policy.md).
 
+While the policy is enabled, the virtual `cherryai-subscription::auto` model
+is offered like a Cloud model. A read that returns an enabled policy keeps a
+stored model row for it, because messages and assistants reference models by
+foreign key. The row takes its name, description, capabilities and limits from
+`auto_model`, and its endpoint types from the candidates. The sync result lists
+Auto in `availableModelIds` according to `auto_model.available_features`
+(`chat` for every non-agent module, `agent` for Work), in `catalogModelIds`,
+and in `freeModelIds` when `auto_model.is_free`. Auto never joins
+`entitledModelIds`, which names the models the Cloud API serves: external
+gateway clients and CLI agents keep real models. A withdrawal removes Auto from
+these lists and keeps the row, like a delisted model.
+
 ## Signed-out request signing
 
 Requests made while signed out (the model catalog and standalone models) carry

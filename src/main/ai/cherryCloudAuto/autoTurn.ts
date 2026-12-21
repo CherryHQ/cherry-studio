@@ -22,9 +22,6 @@ import { autoChoiceStore } from './choiceStore'
 import { createAutoFirstContentGate, shouldAutoFallBack } from './fallback'
 import { type AutoModelSpec, type AutoReasoning, buildAutoTurnPlan, nextAutoChoice } from './turnPlan'
 
-/** The virtual model a user selects for Auto; it never reaches the Cloud API. */
-export const CHERRY_CLOUD_AUTO_MODEL_ID = createUniqueModelId(CHERRY_CLOUD_PROVIDER_ID, 'auto')
-
 const AUTO_GATEWAY_ADDRESS = formatGatewayModelId(CHERRY_CLOUD_PROVIDER_ID, 'auto')
 
 /** Whether a gateway address (`providerId:apiModelId`, optionally with Claude Code's context marker) names Auto. */
