@@ -55,7 +55,7 @@ const ArchiveItemRow: FC<ArchiveItemRowProps> = ({
     <Item
       role="listitem"
       size="sm"
-      className="flex-nowrap rounded-none border-0 px-0 py-2 data-[selectable=true]:cursor-pointer"
+      className="rounded-none border-0 px-0 py-2 data-[selectable=true]:cursor-pointer"
       data-selectable={showSelection && !isSectionBusy}
       onClick={(event) => {
         if (showSelection && !isSectionBusy && !(event.target as Element).closest('button')) {
@@ -75,11 +75,11 @@ const ArchiveItemRow: FC<ArchiveItemRowProps> = ({
           {item.icon || (Icon && <Icon className="size-4.5" />)}
         </ItemMedia>
       )}
-      <ItemContent className="min-w-0">
+      <ItemContent className="min-w-0 basis-16">
         <ItemTitle className="block w-full truncate" title={displayName}>
           {displayName}
         </ItemTitle>
-        <ItemDescription className="line-clamp-none flex flex-wrap items-center gap-x-1 gap-y-0.5 text-xs">
+        <ItemDescription className="line-clamp-none flex flex-wrap items-center gap-x-1 gap-y-0.5 text-xs wrap-anywhere">
           {item.categoryLabel && <span>{item.categoryLabel} · </span>}
           {item.parentName && (
             <span className="truncate" title={item.parentName}>
@@ -102,7 +102,7 @@ const ArchiveItemRow: FC<ArchiveItemRowProps> = ({
           )}
         </ItemDescription>
       </ItemContent>
-      <ItemActions className="shrink-0 gap-1">
+      <ItemActions className="ms-auto shrink-0 gap-1">
         <Tooltip title={t('settings.data.trash.restore.label')}>
           <Button
             variant="ghost"

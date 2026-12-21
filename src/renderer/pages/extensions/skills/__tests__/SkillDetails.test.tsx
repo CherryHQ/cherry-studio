@@ -391,9 +391,29 @@ describe('SkillDetails', () => {
     expect(screen.getByTestId('source-badge')).toHaveTextContent(source)
   })
 
-  it('shows plugin ownership in details for a manifest skill with a system wrapper ID', async () => {
+  it.each([
+    ['mcv-meeting-notes', '/tmp/mcv-meeting-notes.zip'],
+    ['mcv-release-notes', 'MCV Release Notes 2026.zip']
+  ])('shows a Local badge for the standalone ZIP skill %s', (id, sourceUrl) => {
+    mocks.query.data = createSkill({ name: id, source: 'plugin', sourcePluginId: id, sourceUrl, namespace: id })
+    mocks.extensionsContext = {
+      standaloneSkillWrapperIds: new Set([id]),
+      localStandaloneSkillWrapperIds: new Set()
+    }
+
+    render(<SkillDetails skillId="skill-1" />)
+
+    expect(screen.getByTestId('source-badge')).toHaveTextContent(/^local$/)
+  })
+
+  it('shows plugin ownership for a manifest ZIP skill with a system wrapper ID', async () => {
     const id = 'skill-system-mcv-plugin-deadbeef'
-    mocks.query.data = createSkill({ source: 'plugin', sourcePluginId: id, namespace: id })
+    mocks.query.data = createSkill({
+      source: 'plugin',
+      sourcePluginId: id,
+      sourceUrl: '/tmp/plugin.zip',
+      namespace: id
+    })
     mocks.extensionsContext = {
       truePluginIds: new Set([id]),
       standaloneSkillWrapperIds: new Set(),

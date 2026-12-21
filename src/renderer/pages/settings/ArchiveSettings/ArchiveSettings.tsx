@@ -375,7 +375,7 @@ const ArchiveSettings: FC = () => {
       <SettingsPageHeader
         title={t('settings.data.trash.title')}
         description={t('settings.data.trash.description')}
-        className="mb-5 flex-nowrap"
+        className="@sm/settings:grid @sm/settings:grid-cols-[minmax(0,1fr)_auto]"
         action={
           <Button
             type="button"

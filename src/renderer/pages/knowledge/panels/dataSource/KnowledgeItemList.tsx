@@ -13,6 +13,8 @@ import type { KnowledgeItem } from '@shared/data/types/knowledge'
 import KnowledgeItemRow from './KnowledgeItemRow'
 import { KNOWLEDGE_ITEM_ROW_GRID, knowledgeDataSourceCheckboxClassName } from './styles'
 
+import './KnowledgeItemList.css'
+
 export interface KnowledgeItemListProps {
   sort?: KnowledgeItemSort | null
   onSortChange?: (sortBy: KnowledgeItemSortBy) => void
@@ -149,6 +151,7 @@ const KnowledgeItemList = ({
                 aria-sort={active ? (sort.sortOrder === 'asc' ? 'ascending' : 'descending') : 'none'}
                 className="min-w-0">
                 <NormalTooltip
+                  contentProps={{ className: 'knowledge-sort-tooltip' }}
                   content={
                     <>
                       {label}

@@ -137,6 +137,7 @@ Run the rule tests with `pnpm test:scripts scripts/lint/__tests__/scroll-area.te
 Use `pnpm exec oxlint --deny-warnings <changed-files>` for integration checks.
 
 `ui-composition.mjs` is the Oxlint JavaScript plugin that prevents ad-hoc UI composition regressions:
+- `cherry-ui/explicit-nested-button-icon-size` requires an explicit size for Lucide icons inside DOM wrappers in `Button` and `InputGroupButton`. See [Button icon sizes](../../packages/ui/README.md#icon-sizes).
 - `cherry-ui/no-popover-menu` rejects `<MenuList>` / `<MenuItem>` nested inside `<PopoverContent>` from `@cherrystudio/ui`; use `<DropdownMenu>` (`<DropdownMenuItem>`, `<DropdownMenuRadioGroup>`, or `<DropdownMenuCheckboxItem>`) for native ARIA menu roles, keyboard navigation, and shared menu tokens.
 - `cherry-ui/dropdown-consistent-inset` requires `inset` (or a leading icon child) on plain `<DropdownMenuSubTrigger>` / `<DropdownMenuItem>` siblings inside any `<DropdownMenuContent>` or `<DropdownMenuSubContent>` that also renders `<DropdownMenuCheckboxItem>` or `<DropdownMenuRadioItem>`, keeping text aligned on one left axis.
 - `cherry-ui/no-header-in-setting-group` rejects `<SettingsPageHeader>` nested inside `<SettingGroup>`; render `<SettingsPageHeader>` directly inside `<SettingsContentColumn>` above the first card.
