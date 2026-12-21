@@ -18,9 +18,11 @@ import type {
   RuntimeModelOption,
   ThreadContextUsage
 } from '@cherrystudio/agent-runtime'
+import type { CanonicalToolCall } from '@cherrystudio/agent-runtime/tools'
 
 import type { AcpPermissionOption, AcpPermissionOptionDetails, AcpPermissionRequest } from './permissions'
 import type { AcpLaunch } from './profile'
+import type { AcpToolCallState } from './tools'
 import type { AcpInputDraft } from './types'
 import type { AcpTurnUsage } from './usage'
 
@@ -97,6 +99,7 @@ export interface AcpHarnessAdapter {
   isMissingSessionError?(error: { readonly code?: unknown; readonly message: string }, sessionId: string): boolean
   permissionQuestion?(request: AcpPermissionRequest): AcpPermissionQuestion | undefined
   describePermissionOption?(option: AcpPermissionOption): AcpPermissionOptionDetails
+  projectToolCall?(tool: AcpToolCallState, output?: unknown): CanonicalToolCall | undefined
   registerRequests?(
     onRequest: <P, R>(
       method: string,

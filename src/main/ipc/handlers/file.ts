@@ -20,8 +20,10 @@ import {
   writeIfUnchangedByPath
 } from '@main/services/file'
 import { DirectoryTreeStoppedError, StaleVersionError, type TreeOwner } from '@main/services/file'
+import { fileStorage } from '@main/services/FileStorage'
 import { validateNotesDirectory } from '@main/services/notesDirectory'
-import { copyNew, PathStaleVersionError, probeReadable } from '@main/utils/file'
+import { copyNew, PathStaleVersionError, probeReadable, read as readFile } from '@main/utils/file'
+import { readTextFileWithAutoEncoding } from '@main/utils/legacyFile'
 import { DataApiError, ErrorCode } from '@shared/data/api/errors'
 import type { FileHandle } from '@shared/data/types/file'
 import { fileErrorCodes } from '@shared/ipc/errors/file'
@@ -61,6 +63,11 @@ const handlers: IpcHandlersFor<typeof fileRequestSchemas> = {
     application.get('FileEditService').write(requireManagedSender(senderId).windowId, input),
   'file.edit.close': async ({ editId }, { senderId }) =>
     application.get('FileEditService').close(requireManagedSender(senderId).windowId, editId),
+  'file.save_text': async ({ name, content }, { senderId }) => {
+    const sender = senderWebContents(senderId)
+    if (!sender) throw new Error('file.save_text requires a managed window sender')
+    return (await fileStorage.save({ sender }, name, content)) !== null
+  },
   'file.read': async ({ handle, options }) => {
     const fileManager = application.get('FileManager')
     if (options.mode === 'range') {
@@ -80,6 +87,9 @@ const handlers: IpcHandlersFor<typeof fileRequestSchemas> = {
         })
     )
   },
+  'file.read_text': async ({ path, detectEncoding }) =>
+    detectEncoding ? readTextFileWithAutoEncoding(path) : readFile(path, { encoding: 'text' }),
+  'file.extract_text': async ({ path }) => fileStorage.extractText(path),
   'file.write_if_unchanged': async ({ handle, data, expectedVersion, expectedContentHash }) => {
     try {
       const fileManager = application.get('FileManager')
@@ -209,10 +219,10 @@ const handlers: IpcHandlersFor<typeof fileRequestSchemas> = {
       (path) => safeOpen(path, { channel: 'file.open' })
     )
   },
-  'file.select_folder': async ({ defaultPath }) => {
+  'file.select_folder': async ({ defaultPath, title, canCreateDirectory }) => {
     const { canceled, filePaths } = await dialog.showOpenDialog({
-      title: t('dialog.select_folder'),
-      properties: ['openDirectory'],
+      title: title ?? t('dialog.select_folder'),
+      properties: canCreateDirectory ? ['openDirectory', 'createDirectory'] : ['openDirectory'],
       defaultPath
     })
     return canceled || !filePaths[0] ? null : AbsoluteFilePathSchema.parse(filePaths[0])

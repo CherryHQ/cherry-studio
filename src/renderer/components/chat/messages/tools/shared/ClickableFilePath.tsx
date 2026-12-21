@@ -20,6 +20,7 @@ import { FileIcon } from '@renderer/components/icons/FileIcon'
 import { getOpenTargetBadge, getOpenTargetLabel, OpenTargetIcon } from '@renderer/components/OpenTarget'
 import { useExternalOpenTargets } from '@renderer/hooks/useExternalOpenTargets'
 import { ipcApi } from '@renderer/ipc'
+import { readTextFile } from '@renderer/utils/file'
 import { normalizeInlineFilePath, parseInlineFileTarget } from '@renderer/utils/filePath'
 import { normalizeFilePreviewPath } from '@renderer/utils/filePreview'
 import { openFileTarget } from '@renderer/utils/openFileTarget'
@@ -29,6 +30,7 @@ import { AbsoluteFilePathSchema } from '@shared/types/file'
 import { createFilePathHandle } from '@shared/utils/file'
 
 import { useOptionalMessageListActions } from '../../MessageListProvider'
+import { TOOL_LINK_CLASS } from './toolActionStyles'
 
 interface ClickableFilePathProps {
   path: string
@@ -94,7 +96,7 @@ export const ClickableFilePath = memo(function ClickableFilePath({
 
   const handleCopy = async (content: boolean) => {
     try {
-      const text = content ? await window.api.fs.readText(targetPath) : targetPath
+      const text = content ? await readTextFile(targetPath, { detectEncoding: true }) : targetPath
       await navigator.clipboard.writeText(text)
       actions?.notifySuccess?.(t('message.copy.success'))
     } catch {
@@ -192,10 +194,15 @@ export const ClickableFilePath = memo(function ClickableFilePath({
             tabIndex={canOpen ? 0 : undefined}
             onClick={canOpen ? handleOpen : undefined}
             onKeyDown={canOpen ? handleKeyDown : undefined}
-            className={`break-all [table_&]:break-normal ${
-              canOpen ? 'cursor-pointer text-link hover:underline' : 'cursor-default text-muted-foreground'
+            className={`box-decoration-clone break-all [table_&]:break-normal ${
+              canOpen ? TOOL_LINK_CLASS : 'cursor-default text-muted-foreground'
             }`}>
-            <FileIcon path={displayPath} className="mr-1 inline-block align-text-top" style={{ fontSize: '1.1em' }} />
+            <FileIcon
+              aria-hidden="true"
+              path={displayPath}
+              className="mr-1 inline-block align-text-top"
+              style={{ fontSize: '1.1em' }}
+            />
             {displayName ?? displayPath}
             {line != null && !target.location && <span className="text-muted-foreground">:{line}</span>}
           </span>

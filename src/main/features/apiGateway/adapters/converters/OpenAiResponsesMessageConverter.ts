@@ -76,9 +76,18 @@ interface FunctionOutputConversion {
   relocatedParts: Array<TextUIPart | FileUIPart>
 }
 
+function hasBase64PdfHeader(data: string): boolean {
+  return Buffer.from(data.trimStart().slice(0, 16), 'base64').toString('latin1', 0, 5) === '%PDF-'
+}
+
 function normalizeInlineFileDataUrl(fileData: string, parsed: DataUrlParts | null, mediaType: string): string {
   if (parsed === null) return `data:${mediaType};base64,${fileData}`
-  if (parsed.mediaType === 'application/pdf') {
+  // AI SDK's splitDataUrl overwrites part.mediaType with '' when a data URL omits it;
+  // only backfill PDF when the base64 payload itself carries a %PDF- header.
+  const isPdfDataUrl =
+    parsed.mediaType === 'application/pdf' ||
+    (!parsed.mediaType && mediaType === 'application/pdf' && parsed.isBase64 && hasBase64PdfHeader(parsed.data))
+  if (isPdfDataUrl) {
     const mediaTypeEnd = fileData.search(/[;,]/)
     if (fileData.slice(0, mediaTypeEnd) !== 'data:application/pdf') {
       return `data:application/pdf${fileData.slice(mediaTypeEnd)}`
@@ -143,8 +152,13 @@ function functionOutputToConversion(callId: string, output: FunctionCallOutput['
     } else if (item.type === 'input_file' && (item.file_data || item.file_url)) {
       const parsed = item.file_data ? parseDataUrl(item.file_data) : null
       const dataUrlType = parsed?.mediaType
-      const mediaType = dataUrlType ?? mime.getType(item.filename ?? item.file_url ?? '') ?? 'application/octet-stream'
-      const url = item.file_url ?? normalizeInlineFileDataUrl(item.file_data!, parsed, mediaType)
+      const filePath = item.file_url?.split(/[?#]/, 1)[0]
+      const mediaType =
+        dataUrlType ||
+        (item.filename && mime.getType(item.filename)) ||
+        (filePath && mime.getType(filePath)) ||
+        'application/octet-stream'
+      const url = item.file_url || normalizeInlineFileDataUrl(item.file_data!, parsed, mediaType)
       attach('file', { type: 'file', mediaType, url, ...(item.filename ? { filename: item.filename } : {}) })
     } else {
       // file_id-only items reference provider-hosted files we can't resolve.

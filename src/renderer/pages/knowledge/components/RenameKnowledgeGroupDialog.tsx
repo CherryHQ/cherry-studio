@@ -1,5 +1,7 @@
 import { useTranslation } from 'react-i18next'
 
+import { GROUP_NAME_MAX_LENGTH } from '@shared/data/types/group'
+
 import KnowledgeEntityNameDialog from './KnowledgeEntityNameDialog'
 
 interface RenameKnowledgeGroupDialogProps {
@@ -29,6 +31,12 @@ const RenameKnowledgeGroupDialog = ({
       submitErrorMessage={t('knowledge.groups.error.failed_to_update')}
       namePlaceholder={t('knowledge.groups.name_placeholder')}
       nameRequiredMessage={t('knowledge.groups.name_required')}
+      validateName={(trimmedName) =>
+        trimmedName.length > GROUP_NAME_MAX_LENGTH
+          ? t('common.group.name_max_length', { max: GROUP_NAME_MAX_LENGTH })
+          : null
+      }
+      includeErrorDetails={false}
       onSubmit={onSubmit}
       onOpenChange={onOpenChange}
     />

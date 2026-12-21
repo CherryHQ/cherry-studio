@@ -10,7 +10,7 @@ The conversation model picker changed the shared Agent model. Selecting a model 
 
 ## Decision
 
-An interactive conversation persists its selection in `agent_session.model`. Its effective model is `session.model ?? agent.model`; an unselected session follows the Agent default. Scheduled and other headless turns use the Agent default. The Agent remains the owner of its default and other cognitive configuration.
+An interactive conversation persists its selection in `agent_session.model`. Its effective model is `session.model ?? agent.model`; an unselected session follows the Agent default. Cross-session deliveries use the target session’s effective model while retaining headless execution. Claude Code retains the configured Plan and Small aliases when that captured primary still matches the target session's effective model; scheduled headless turns compare against the Agent default instead. Scheduled and other headless turns use the Agent default. The Agent remains the owner of its default and other cognitive configuration.
 
 In the desktop conversation top bar, choosing a Cherry-managed model also updates the Agent default. Both writes commit together and require the conversation to still belong to the selected Agent. The profile pane writes the conversation override. Other conversations with an override retain their selection.
 
@@ -32,6 +32,8 @@ The Agent default and conversation override remain separately stored. A captured
 
 - Regression — The focused Main run included `src/main/ai/runtime/piDurable/PiDurableRuntimeConnection.test.ts` and `src/main/ai/runtime/claudeCode/__tests__/buildMcpServers.test.ts`: Durable prompts and `create_agent` use the captured model, peer recovery preserves saved request selections, and MCP routing uses the effective connection model.
 - Regression — The focused renderer run included `src/renderer/windows/selection/agent/components/__tests__/SelectionAgentConversation.test.tsx`, `src/renderer/components/composer/variants/__tests__/AgentComposer.test.tsx` and `src/renderer/pages/agents/__tests__/useAgentConversationBootstrap.test.ts`: selection-window conversations and the composer use the session model, and bootstrap resolves the session override before the Agent default.
+- Regression — `agentSessionWarmup.test.ts` covers four distinct Agent, Session, Plan and Small models for headless delivery, matching build/reconcile signatures, disabled prompt suggestions and stale-capture pinning. `AgentSessionRuntimeService.test.ts` covers delivery model policy through connection creation, reconciliation and queued input.
+- Regression — `AgentChatContextProvider.test.ts` covers the target session override with and without an Agent default, inheritance when no session model is set, and the Agent default for scheduled runs.
 - Regression — `pnpm typecheck:node` and `pnpm typecheck:web` passed.
 - Regression — Desktop Electron with a loopback provider verified the top bar’s immediate and confirmed model changes, cancellation, inheritance in a new conversation, and preservation of another conversation’s override.
 

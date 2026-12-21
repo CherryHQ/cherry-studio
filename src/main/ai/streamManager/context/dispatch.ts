@@ -206,6 +206,7 @@ export async function dispatchStreamRequest(
   const result = manager.send({
     topicId: prepared.topicId,
     models: prepared.models,
+    ...(req.trigger === 'continue-conversation' && { resumeApproval: true }),
     listeners: prepared.listeners,
     siblingsGroupId: prepared.siblingsGroupId,
     liveExecutionChange,

@@ -1,3 +1,5 @@
+import fs from 'node:fs/promises'
+import os from 'node:os'
 import path from 'path'
 
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -69,5 +71,23 @@ describe('streamRipgrep', () => {
     const rg = await streamRipgrep(['--version'], { timeoutMs: 10_000 })
     expect(await collect(rg.lines)).toEqual([])
     expect(await rg.result).toMatchObject({ started: false, exitCode: null })
+  })
+
+  it('runs the child process in options.cwd when provided', async () => {
+    const tempDir = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'stream-ripgrep-cwd-')))
+    try {
+      const rg = await streamRipgrep(['-e', 'console.log(process.cwd())'], {
+        timeoutMs: 10_000,
+        cwd: tempDir
+      })
+      const lines = await collect(rg.lines)
+      const result = await rg.result
+
+      expect(result).toMatchObject({ started: true, exitCode: 0 })
+      expect(lines).toHaveLength(1)
+      expect(await fs.realpath(lines[0])).toBe(tempDir)
+    } finally {
+      await fs.rm(tempDir, { recursive: true, force: true })
+    }
   })
 })

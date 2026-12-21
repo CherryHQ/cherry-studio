@@ -1,8 +1,9 @@
+import { createAnthropic } from '@ai-sdk/anthropic'
 import { createOpenAI } from '@ai-sdk/openai'
 import { createOpenAICompatible } from '@ai-sdk/openai-compatible'
 import { UnsupportedFunctionalityError } from '@ai-sdk/provider'
 import { mockMainLoggerService } from '@test-mocks/MainLoggerService'
-import { convertToModelMessages, generateText } from 'ai'
+import { convertToModelMessages, generateText, streamText } from 'ai'
 import { beforeEach, describe, expect, it } from 'vitest'
 
 import type OpenAI from '@cherrystudio/openai'
@@ -14,6 +15,8 @@ import {
 import { AiSdkToOpenAiResponsesSse } from '../stream/AiSdkToOpenAiResponsesSse'
 
 const converter = new OpenAiResponsesMessageConverter()
+const ISSUE_PDF_BASE64 = 'JVBERi0xLjQKJSVFT0Y='
+const EXPECTED_PDF_FILE_DATA = 'data:application/pdf;base64,JVBERi0xLjQKJSVFT0Y='
 
 const params = (overrides: Partial<ResponsesCreateParams>): ResponsesCreateParams => ({
   model: 'openai:gpt-4',
@@ -62,14 +65,14 @@ describe('OpenAiResponsesMessageConverter.toUIMessages', () => {
     ])
   })
 
-  it.each(['data:application/pdf', 'DATA:application/pdf', 'DATA:Application/PDF'])(
+  it.each(['data:application/pdf', 'DATA:application/pdf', 'DATA:Application/PDF', 'data:'])(
     'sends a single user input_file PDF attachment to the OpenAI-compatible provider for %s',
     async (prefix) => {
       const request = params({
         input: [
           {
             role: 'user',
-            content: [{ type: 'input_file', filename: 'report.pdf', file_data: `${prefix};base64,JVBERg==` }]
+            content: [{ type: 'input_file', filename: 'report.pdf', file_data: `${prefix};base64,${ISSUE_PDF_BASE64}` }]
           }
         ] as ResponsesCreateParams['input']
       })
@@ -85,23 +88,57 @@ describe('OpenAiResponsesMessageConverter.toUIMessages', () => {
         }
       }).chatModel('fixture')
 
-      const result = await generateText({
+      const result = generateText({
         model,
         messages: await convertToModelMessages(converter.toUIMessages(request)),
         maxRetries: 0
       })
 
-      expect(result.text).toBe('OK')
+      await expect.soft(result.then((generation) => generation.text)).resolves.toBe('OK')
       expect(sent).toMatchObject({
         messages: [
           {
             role: 'user',
-            content: [{ type: 'file', file: { file_data: 'data:application/pdf;base64,JVBERg==' } }]
+            content: [{ type: 'file', file: { file_data: EXPECTED_PDF_FILE_DATA } }]
           }
         ]
       })
     }
   )
+
+  it('streams a response when user input_file carries a media-type-less PDF data URL', async () => {
+    const request = params({
+      input: [
+        {
+          role: 'user',
+          content: [{ type: 'input_file', filename: 'report.pdf', file_data: `data:;base64,${ISSUE_PDF_BASE64}` }]
+        }
+      ] as ResponsesCreateParams['input']
+    })
+    let sent: unknown
+    const model = createOpenAICompatible({
+      name: 'fixture',
+      baseURL: 'https://example.test/v1',
+      fetch: async (_url, init) => {
+        sent = JSON.parse(String(init?.body))
+        return new Response(
+          'data: {"choices":[{"index":0,"delta":{"content":"OK"},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n',
+          { headers: { 'Content-Type': 'text/event-stream' } }
+        )
+      }
+    }).chatModel('fixture')
+
+    const result = streamText({
+      model,
+      messages: await convertToModelMessages(converter.toUIMessages(request)),
+      maxRetries: 0
+    })
+
+    await expect.soft(result.text).resolves.toBe('OK')
+    expect(sent).toMatchObject({
+      messages: [{ role: 'user', content: [{ type: 'file', file: { file_data: EXPECTED_PDF_FILE_DATA } }] }]
+    })
+  })
 
   it('retains the original media type when the OpenAI-compatible provider rejects a PNG user input_file attachment', async () => {
     const fileData =
@@ -361,28 +398,209 @@ describe('OpenAiResponsesMessageConverter.toUIMessages', () => {
     })
   })
 
-  it('sends a relocated function_call_output PDF input_file with mixed-case prefix to the OpenAI-compatible provider', async () => {
+  it.each(['data:application/pdf', 'DATA:Application/PDF', 'data:'])(
+    'sends a relocated function_call_output PDF input_file to the OpenAI-compatible provider for %s',
+    async (prefix) => {
+      const request = params({
+        input: [
+          { type: 'function_call', call_id: 'c1', name: 'export_report', arguments: '{}' },
+          {
+            type: 'function_call_output',
+            call_id: 'c1',
+            output: [{ type: 'input_file', filename: 'report.pdf', file_data: `${prefix};base64,${ISSUE_PDF_BASE64}` }]
+          }
+        ] as ResponsesCreateParams['input']
+      })
+      let sent: unknown
+      const model = createOpenAICompatible({
+        name: 'fixture',
+        baseURL: 'https://example.test/v1',
+        fetch: async (_url, init) => {
+          sent = JSON.parse(String(init?.body))
+          return Response.json({
+            choices: [{ index: 0, message: { role: 'assistant', content: 'OK' }, finish_reason: 'stop' }]
+          })
+        }
+      }).chatModel('fixture')
+
+      const result = generateText({
+        model,
+        messages: await convertToModelMessages(converter.toUIMessages(request)),
+        maxRetries: 0
+      })
+
+      await expect.soft(result.then((generation) => generation.text)).resolves.toBe('OK')
+      expect(sent).toMatchObject({
+        messages: expect.arrayContaining([
+          expect.objectContaining({
+            role: 'user',
+            content: expect.arrayContaining([
+              expect.objectContaining({
+                type: 'file',
+                file: expect.objectContaining({ file_data: EXPECTED_PDF_FILE_DATA })
+              })
+            ])
+          })
+        ])
+      })
+    }
+  )
+
+  it('normalizes media-type-less PDF data URLs without double-wrapping and leaves non-PDF data URLs unchanged', () => {
+    const rawPdfUrl = `data:;base64,${ISSUE_PDF_BASE64}`
+    const rawParameterizedPdfUrl = `DATA:;charset=UTF-8;BASE64,${ISSUE_PDF_BASE64}`
+    const expectedParameterizedPdfUrl = `data:application/pdf;charset=UTF-8;BASE64,${ISSUE_PDF_BASE64}`
+    const textUrl = 'data:;base64,SGVsbG8='
+    const pngUrl = `DATA:IMAGE/PNG;base64,${ISSUE_PDF_BASE64}`
+    const nonBase64Url = 'data:,%25PDF-1.4%0A%25%25EOF'
+    const msgs = converter.toUIMessages(
+      params({
+        input: [
+          {
+            role: 'user',
+            content: [
+              { type: 'input_file', filename: 'report.pdf', file_data: rawParameterizedPdfUrl },
+              { type: 'input_file', file_data: rawPdfUrl },
+              { type: 'input_file', file_data: textUrl },
+              { type: 'input_file', filename: 'report.pdf', file_data: textUrl },
+              { type: 'input_file', filename: 'report.pdf', file_data: pngUrl },
+              { type: 'input_file', filename: 'report.pdf', file_data: nonBase64Url }
+            ]
+          },
+          { type: 'function_call', call_id: 'c1', name: 'export_report', arguments: '{}' },
+          {
+            type: 'function_call_output',
+            call_id: 'c1',
+            output: [
+              { type: 'input_file', filename: 'output.pdf', file_data: rawParameterizedPdfUrl },
+              { type: 'input_file', filename: 'output.pdf', file_data: textUrl },
+              { type: 'input_file', file_data: rawPdfUrl }
+            ]
+          }
+        ] as ResponsesCreateParams['input']
+      })
+    )
+
+    expect(msgs[0]?.parts).toMatchObject([
+      { type: 'file', mediaType: 'application/pdf', url: expectedParameterizedPdfUrl },
+      { type: 'file', mediaType: 'application/pdf', url: EXPECTED_PDF_FILE_DATA },
+      { type: 'file', url: textUrl },
+      { type: 'file', url: textUrl },
+      { type: 'file', mediaType: 'image/png', url: pngUrl },
+      { type: 'file', url: nonBase64Url }
+    ])
+    expect(msgs[2]?.parts.filter((part) => part.type === 'file')).toMatchObject([
+      { type: 'file', mediaType: 'application/pdf', url: expectedParameterizedPdfUrl },
+      { type: 'file', url: textUrl },
+      { type: 'file', mediaType: 'application/octet-stream', url: rawPdfUrl }
+    ])
+  })
+
+  it.each([
+    'https://files.example/doc.pdf?signature=test',
+    'https://files.example/doc.pdf#page=2',
+    'https://files.example/doc.pdf?next=https://other.example/done.html'
+  ])('strips query and fragment when resolving MIME type for function_call_output file_url %s', (fileUrl) => {
+    const msgs = converter.toUIMessages(
+      params({
+        input: [
+          { type: 'function_call', call_id: 'c1', name: 'export_report', arguments: '{}' },
+          {
+            type: 'function_call_output',
+            call_id: 'c1',
+            output: [{ type: 'input_file', file_url: fileUrl }]
+          }
+        ] as ResponsesCreateParams['input']
+      })
+    )
+
+    expect((msgs[0].parts[0] as { output?: unknown }).output).toContain(
+      '[tool-result attachment call_id="c1" file=1] (application/pdf)'
+    )
+    expect(msgs[1]?.parts[1]).toEqual({
+      type: 'file',
+      mediaType: 'application/pdf',
+      url: fileUrl
+    })
+  })
+
+  it('falls back to file_url path MIME type when function_call_output input_file filename has no extension', () => {
+    const fileUrl = 'https://files.example/doc.pdf?signature=test'
+    const msgs = converter.toUIMessages(
+      params({
+        input: [
+          { type: 'function_call', call_id: 'c1', name: 'export_report', arguments: '{}' },
+          {
+            type: 'function_call_output',
+            call_id: 'c1',
+            output: [{ type: 'input_file', filename: 'Quarterly Report', file_url: fileUrl }]
+          }
+        ] as ResponsesCreateParams['input']
+      })
+    )
+
+    expect((msgs[0].parts[0] as { output?: unknown }).output).toContain(
+      '[tool-result attachment call_id="c1" file=1] (application/pdf, Quarterly Report)'
+    )
+    expect(msgs[1]?.parts[1]).toEqual({
+      type: 'file',
+      mediaType: 'application/pdf',
+      filename: 'Quarterly Report',
+      url: fileUrl
+    })
+  })
+
+  it('uses file_data when function_call_output input_file supplies an empty file_url', () => {
+    const msgs = converter.toUIMessages(
+      params({
+        input: [
+          { type: 'function_call', call_id: 'c1', name: 'export_report', arguments: '{}' },
+          {
+            type: 'function_call_output',
+            call_id: 'c1',
+            output: [{ type: 'input_file', file_url: '', file_data: 'JVBERg==', filename: 'report.pdf' }]
+          }
+        ] as ResponsesCreateParams['input']
+      })
+    )
+
+    expect(msgs[1]?.parts[1]).toEqual({
+      type: 'file',
+      mediaType: 'application/pdf',
+      filename: 'report.pdf',
+      url: 'data:application/pdf;base64,JVBERg=='
+    })
+  })
+
+  it('forwards a signed PDF file_url from function_call_output to the Anthropic provider', async () => {
+    const fileUrl = 'https://files.example/doc.pdf?signature=test'
     const request = params({
       input: [
         { type: 'function_call', call_id: 'c1', name: 'export_report', arguments: '{}' },
         {
           type: 'function_call_output',
           call_id: 'c1',
-          output: [{ type: 'input_file', filename: 'report.pdf', file_data: 'DATA:Application/PDF;base64,JVBERg==' }]
+          output: [{ type: 'input_file', file_url: fileUrl }]
         }
       ] as ResponsesCreateParams['input']
     })
     let sent: unknown
-    const model = createOpenAICompatible({
-      name: 'fixture',
-      baseURL: 'https://example.test/v1',
+    const model = createAnthropic({
+      apiKey: 'test',
       fetch: async (_url, init) => {
         sent = JSON.parse(String(init?.body))
         return Response.json({
-          choices: [{ index: 0, message: { role: 'assistant', content: 'OK' }, finish_reason: 'stop' }]
+          id: 'msg_1',
+          type: 'message',
+          role: 'assistant',
+          model: 'claude-sonnet-4-5',
+          content: [{ type: 'text', text: 'OK' }],
+          stop_reason: 'end_turn',
+          stop_sequence: null,
+          usage: { input_tokens: 1, output_tokens: 1 }
         })
       }
-    }).chatModel('fixture')
+    })('claude-sonnet-4-5')
 
     const result = await generateText({
       model,
@@ -397,39 +615,12 @@ describe('OpenAiResponsesMessageConverter.toUIMessages', () => {
           role: 'user',
           content: expect.arrayContaining([
             expect.objectContaining({
-              type: 'file',
-              file: expect.objectContaining({ file_data: 'data:application/pdf;base64,JVBERg==' })
+              type: 'document',
+              source: { type: 'url', url: fileUrl }
             })
           ])
         })
       ])
-    })
-  })
-
-  it('does not double-wrap media-type-less data URLs in input_file items', () => {
-    const rawDataUrl = 'data:;base64,JVBERg=='
-    const msgs = converter.toUIMessages(
-      params({
-        input: [
-          { role: 'user', content: [{ type: 'input_file', filename: 'report.pdf', file_data: rawDataUrl }] },
-          { type: 'function_call', call_id: 'c1', name: 'export_report', arguments: '{}' },
-          {
-            type: 'function_call_output',
-            call_id: 'c1',
-            output: [{ type: 'input_file', filename: 'output.pdf', file_data: rawDataUrl }]
-          }
-        ] as ResponsesCreateParams['input']
-      })
-    )
-
-    expect(msgs[0]?.parts).toEqual([
-      { type: 'file', mediaType: 'application/pdf', url: rawDataUrl, filename: 'report.pdf' }
-    ])
-    expect(msgs[2]?.parts[1]).toEqual({
-      type: 'file',
-      mediaType: 'application/pdf',
-      url: rawDataUrl,
-      filename: 'output.pdf'
     })
   })
 
