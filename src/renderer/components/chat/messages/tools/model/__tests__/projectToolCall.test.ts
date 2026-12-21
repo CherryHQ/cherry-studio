@@ -35,6 +35,13 @@ describe('projectToolCall', () => {
     expect(projectToolCall(part, 'p2')).not.toBe(first)
   })
 
+  it('distinguishes Pi executions that reuse a tool call ID across tasks', () => {
+    const execution = (toolTaskId: string) =>
+      projectToolCall(makeToolPart({ toolCallId: 'bash', callProviderMetadata: { pi: { toolTaskId } } }))!.identity
+    expect(execution('first')).toMatchObject({ toolCallId: 'bash', toolTaskId: 'first' })
+    expect(execution('second')).toMatchObject({ toolCallId: 'bash', toolTaskId: 'second' })
+  })
+
   it('keeps wireName separate from canonical displayName and preserves parentToolCallId + mcp identity', () => {
     const part = makeToolPart({
       type: 'tool-mcp__github__search_code',
@@ -319,5 +326,67 @@ describe('normalizeToolOutput & textBudget', () => {
     expect(parsePartialToolInput('x'.repeat(MAX_PARTIAL_JSON_LENGTH + 1))).toBeUndefined()
     expect(truncateToolText('abcdef', 3)).toEqual({ text: 'abc', truncated: true, originalLength: 6 })
     expect(truncateToolText('abc', 10)).toEqual({ text: 'abc', truncated: false, originalLength: 3 })
+  })
+})
+
+describe('plan result failures', () => {
+  describe.each(['TaskUpdate', 'UpdateAlias'])('%s', (toolName) => {
+    it.each([
+      { success: false, taskId: '1', updatedFields: [], error: 'Task unavailable' },
+      { success: false, content: 'Task unavailable' },
+      { success: false, content: [{ type: 'text', text: 'Task unavailable' }] },
+      { success: false, content: undefined, error: 'Task unavailable' },
+      { success: false, metadata: { type: 'provider' }, error: 'Task unavailable' }
+    ])('recognizes unsuccessful results %j', (output) => {
+      const part = makeToolPart({
+        toolName,
+        output,
+        ...(toolName === 'UpdateAlias' && {
+          callProviderMetadata: { cherry: { canonicalTool: { kind: 'task_control', action: 'update' } } }
+        })
+      })
+      expect(projectToolCall(part)?.execution).toMatchObject({ phase: 'error', errorText: 'Task unavailable' })
+    })
+  })
+  it('prefers a successful TaskUpdate result over stale canonical output', () => {
+    const part = makeToolPart({
+      toolName: 'TaskUpdate',
+      output: { success: true, metadata: { type: 'provider' } },
+      callProviderMetadata: {
+        cherry: { canonicalTool: { kind: 'task_control', action: 'update', output: { success: false } } }
+      }
+    })
+    expect(projectToolCall(part)?.execution.phase).toBe('done')
+  })
+  it.each([
+    { isError: true, content: 'Cannot save' },
+    { isError: true, content: undefined, error: 'Cannot save' }
+  ])('preserves explicit TodoWrite errors when unwrapping $content', (output) => {
+    expect(projectToolCall(makeToolPart({ toolName: 'TodoWrite', output }))?.execution).toMatchObject({
+      phase: 'error',
+      errorText: 'Cannot save'
+    })
+  })
+  it('keeps deferred failures expandable', () => {
+    const output = { $deferredToolResult: { topicId: 't', messageId: 'm', toolCallId: 'call-1' } }
+    const part = makeToolPart({
+      toolName: 'TodoWrite',
+      output,
+      callProviderMetadata: { cherry: { canonicalTool: { kind: 'todo_write', todos: [], status: 'failed' } } }
+    })
+    expect(projectToolCall(part)?.execution).toMatchObject({
+      phase: 'error',
+      output: { storage: 'deferred', ref: output }
+    })
+  })
+  it.each([
+    ['Read', { success: false }],
+    ['Read', { success: false, content: 'Not found' }],
+    ['TaskUpdate', { success: true, content: 'Updated task #1' }],
+    ['TaskUpdate', { success: true, status: 'failed' }],
+    ['TodoWrite', { error: 'note' }],
+    ['TaskList', 'failed']
+  ])('keeps normal %s results successful', (toolName, output) => {
+    expect(projectToolCall(makeToolPart({ toolName, output }))?.execution.phase).toBe('done')
   })
 })

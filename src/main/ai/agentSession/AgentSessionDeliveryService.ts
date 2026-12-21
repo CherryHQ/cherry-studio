@@ -1,15 +1,24 @@
 import { application } from '@application'
+import type { DbOrTx } from '@data/db/types'
+import { agentChannelService } from '@data/services/AgentChannelService'
 import { AgentSessionDeliveryRoutingError, agentSessionMessageService } from '@data/services/AgentSessionMessageService'
+import type { CreateAgentSessionInput } from '@data/services/AgentSessionService'
 import { loggerService } from '@logger'
 import { isAgentSessionWorkspaceError } from '@main/ai/runtime/agentSessionWorkspace'
 import { BaseService, DependsOn, type Disposable, Injectable, Phase, ServicePhase } from '@main/core/lifecycle'
+import type { AgentSessionScheduledRun, DeliveryPayload } from '@shared/ai/agentSessionDelivery'
 import { buildAgentSessionTopicId } from '@shared/ai/agentSessionTopic'
 import { ErrorCode, isDataApiError } from '@shared/data/api/errors'
+import type { AgentPermissionMode } from '@shared/data/api/schemas/agents'
 import type { AgentSessionMessageEntity } from '@shared/data/api/schemas/agentSessionMessages'
 import type { AgentSessionEntity } from '@shared/data/api/schemas/agentSessions'
-import type { AgentSessionWorkspaceSource } from '@shared/data/api/schemas/agentWorkspaces'
 
-import { agentChatContextProvider, finalizeInterruptedParts, type StreamListener } from '../streamManager'
+import {
+  agentChatContextProvider,
+  ChannelAdapterListener,
+  finalizeInterruptedParts,
+  type StreamListener
+} from '../streamManager'
 import { durableDeliveryTarget, recoverSessionDeliveries } from './recoverSessionDeliveries'
 
 const logger = loggerService.withContext('AgentSessionDeliveryService')
@@ -39,9 +48,16 @@ export type AcceptSessionDeliveryInput = {
   senderAgentId: string
   senderSessionId: string
   receiverSessionId: string
-  content: string
   replyPolicy?: 'none' | 'completion'
-}
+  wakeupKind?: 'mcp-task' | 'mcp-events'
+  autoApproveHeadlessTools?: boolean
+  readonlyEventTurn?: boolean
+  permissionModeOverride?: AgentPermissionMode
+  beforePersist?: (tx: DbOrTx) => void
+  onPersist?: (tx: DbOrTx, message: AgentSessionMessageEntity) => void
+  /** Marks a scheduled task run's report; its relay turn streams to the task's channels. */
+  scheduledRun?: AgentSessionScheduledRun
+} & DeliveryPayload
 
 export type CreateSessionDeliveryInput = {
   delegation?: true
@@ -49,10 +65,11 @@ export type CreateSessionDeliveryInput = {
   senderSessionId: string
   targetAgentId?: string
   sessionName: string
-  workspace: AgentSessionWorkspaceSource
+  workspace: CreateAgentSessionInput['workspace']
   environmentId?: string | null
-  content: string
-}
+  replyPolicy?: 'none' | 'completion'
+  scheduledRun?: AgentSessionScheduledRun
+} & DeliveryPayload
 
 @Injectable('AgentSessionDeliveryService')
 @ServicePhase(Phase.WhenReady)
@@ -371,7 +388,7 @@ export class AgentSessionDeliveryService extends BaseService {
           manager.send({
             topicId: prepared.topicId,
             models: prepared.models,
-            listeners: prepared.listeners,
+            listeners: [...prepared.listeners, ...this.relayChannelListeners(current)],
             siblingsGroupId: prepared.siblingsGroupId,
             lifecycle: prepared.lifecycle
           })
@@ -400,7 +417,8 @@ export class AgentSessionDeliveryService extends BaseService {
               }
             }
           ],
-          [current.sessionId]
+          [current.sessionId],
+          'turn.interrupted'
         )
         const result = agentSessionMessageService.finalizeSessionDelivery({
           requestSessionId: current.sessionId,
@@ -418,6 +436,22 @@ export class AgentSessionDeliveryService extends BaseService {
       }
     })
     return outcome
+  }
+
+  /** A run's report reaches the task's channels as the relay reply. Each listener settles with the
+   *  relay turn, so a queued follow-up that inherits it sends nothing. */
+  private relayChannelListeners(message: AgentSessionMessageEntity): StreamListener[] {
+    const run = message.delivery?.scheduledRun
+    if (!run) return []
+    const channels = agentChannelService
+      .getSubscribedChannels(run.taskId)
+      .filter((channel) => channel.agentId === message.delivery?.receiver.agentId)
+    if (channels.length === 0) return []
+    const channelManager = application.get('ChannelManager')
+    return channels.flatMap((channel) => {
+      const adapter = channelManager.getAdapter(channel.id)
+      return adapter ? adapter.notifyChatIds.map((chatId) => new ChannelAdapterListener(adapter, chatId)) : []
+    })
   }
 
   private failBeforeStart(message: AgentSessionMessageEntity, error: unknown): void {

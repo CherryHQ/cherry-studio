@@ -117,29 +117,41 @@ export function validateArgs(args: string[]): string[] {
   })
 }
 
+const MCP_MANIFEST_VARIABLE_PATTERN =
+  /\$\{(?:__dirname|HOME|DESKTOP|DOCUMENTS|DOWNLOADS|pathSeparator|\/|user_config\.([^}]+))\}/g
+
 export function performVariableSubstitution(
   value: string,
   extractDir: string,
   userConfig?: Record<string, unknown>
 ): string {
-  let result = value
+  return value.replace(MCP_MANIFEST_VARIABLE_PATTERN, (match, userConfigKey?: string) => {
+    if (userConfigKey !== undefined) {
+      if (userConfig && Object.hasOwn(userConfig, userConfigKey)) {
+        const configured = userConfig[userConfigKey]
+        if (typeof configured === 'string' && configured) return configured
+      }
+      return match
+    }
 
-  result = result.replace(/\$\{__dirname\}/g, extractDir)
-  result = result.replace(/\$\{HOME\}/g, application.getPath('sys.home'))
-  result = result.replace(/\$\{DESKTOP\}/g, application.getPath('sys.desktop'))
-  result = result.replace(/\$\{DOCUMENTS\}/g, application.getPath('sys.documents'))
-  result = result.replace(/\$\{DOWNLOADS\}/g, application.getPath('sys.downloads'))
-  result = result.replace(/\$\{pathSeparator\}/g, path.sep)
-  result = result.replace(/\$\{\/\}/g, path.sep)
-
-  if (userConfig) {
-    result = result.replace(/\$\{user_config\.([^}]+)\}/g, (match, key) => {
-      const configured = userConfig[key]
-      return typeof configured === 'string' && configured ? configured : match
-    })
-  }
-
-  return result
+    switch (match) {
+      case '${__dirname}':
+        return extractDir
+      case '${HOME}':
+        return application.getPath('sys.home')
+      case '${DESKTOP}':
+        return application.getPath('sys.desktop')
+      case '${DOCUMENTS}':
+        return application.getPath('sys.documents')
+      case '${DOWNLOADS}':
+        return application.getPath('sys.downloads')
+      case '${pathSeparator}':
+      case '${/}':
+        return path.sep
+      default:
+        return match
+    }
+  })
 }
 
 /**
