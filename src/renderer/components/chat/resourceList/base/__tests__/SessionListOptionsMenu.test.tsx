@@ -10,6 +10,7 @@ import {
   type AgentSessionSidebarBadgeSlotContribution
 } from '@cherrystudio/plugin-sdk/ui/agent'
 import type * as Ui from '@cherrystudio/ui'
+import enUS from '@renderer/i18n/locales/en-us.json'
 import zhCN from '@renderer/i18n/locales/zh-cn.json'
 import { getBuiltinUiPlugins } from '@renderer/services/plugins/registerBuiltinUiPlugins'
 import type { RegisteredExtension } from '@renderer/services/plugins/uiContributions'
@@ -104,6 +105,19 @@ describe('SessionListOptionsMenu', () => {
       fallbackLng: 'en-US',
       resources: { 'en-US': { translation: {} } }
     })
+  })
+
+  it('bounds the Filters submenu and enables scrolling so Reset can be reached on short viewports', async () => {
+    const user = userEvent.setup()
+    testI18n.addResourceBundle('en-US', 'translation', enUS)
+    render(<SessionListOptionsMenu mode="time" onChange={vi.fn()} />)
+
+    await user.click(screen.getByRole('button', { name: 'List options' }))
+    await user.hover(screen.getByRole('menuitem', { name: 'Filters' }))
+    const submenu = await screen.findByRole('menu', { name: 'Filters' })
+
+    // At high zoom, an unbounded submenu with hidden overflow strands Reset below the window.
+    expect(submenu).toHaveClass('max-h-(--radix-dropdown-menu-content-available-height)', 'overflow-y-auto')
   })
 
   it('preserves all rapid Show toggles while earlier preference writes remain queued', async () => {

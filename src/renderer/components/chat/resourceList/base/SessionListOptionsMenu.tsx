@@ -78,7 +78,7 @@ function SessionFilterMenu({ panel }: { panel: boolean }) {
         {customized && <span className="text-muted-foreground text-xs">{t('agent.session.filter.custom')}</span>}
       </DropdownMenuSubTrigger>
       <DropdownMenuPortal>
-        <DropdownMenuSubContent className="min-w-44">
+        <DropdownMenuSubContent className="max-h-(--radix-dropdown-menu-content-available-height) min-w-44 overflow-x-hidden overflow-y-auto overscroll-contain">
           {FILTER_SECTIONS.map(([label, ids], index) => (
             <Fragment key={label}>
               {index > 0 && <DropdownMenuSeparator />}
