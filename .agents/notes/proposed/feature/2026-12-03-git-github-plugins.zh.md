@@ -16,6 +16,8 @@ Cherry Studio 的智能体工作区已支持通过 Pi Durable、Claude Code、Co
 
 ## Proposal
 
+[官方插件提案](../architecture/2026-12-18-official-plugin-platform.md)调整 GitHub 分发方式，持久保存用于自动化的评审关联。Git 保持内置。下文的领域与工作树安全规则继续适用。
+
 ### 1. 插件包目录、进程边界与 IPC 传输
 
 第一方内置插件放在 `plugins/*`（写入 `pnpm-workspace.yaml`，对齐 VS Code `extensions/*`），实行物理隔离，**严禁导入 `@main/*` 或 `@renderer/*`**。**不新建**混合 Command/Menu/QuickPanel 的大杂烩 `packages/ui-slots` 包，Command、Menu 与 QuickPanel 继续留在 `src/renderer/` 既有位置。
@@ -163,7 +165,7 @@ GitHub 自行维护登录、收件箱、评审线程、CI、提示词和页面�
   - `plugins/*/**/*.{ts,tsx}`：禁止跨插件实现导入（`@cherrystudio/plugin-*` 根路径与 `./server`/`./ui`/`./shared`，以及相对路径越界 `plugins/`），**仅允许**导入纯契约子路径 `@cherrystudio/plugin-*/contract`。
   - `plugins/*/src/{contract,shared,server,ui}/**` 与 `packages/plugin-sdk/src/**`：强制跨端隔离，在 `plugins/*/src/server/**` 中禁止 `child_process` 的 `exec`/`execSync`（强制 `execFile` 参数数组），并将 `plugins/*/src/ui/**` 纳入 Cherry 渲染层 UI lint 规则。
   - `src/main/**` 与 `src/renderer/**`（仅白名单豁免 `src/main/services/plugins/registerBuiltinPlugins.ts` 与 `src/renderer/services/plugins/registerBuiltinUiPlugins.ts`）：禁止导入 `@cherrystudio/plugin-*`、`(?:^|\.\./)plugins/` 及 `@cherrystudio/plugin-sdk/{src,dist}/**`，确保 `AgentRightPane.tsx`、`SettingsPage.tsx` 与宿主服务永远无法直接导入具体插件。
-- **边界与防泄漏单测**：为 `packages/plugin-sdk`、`plugins/vcs`、`plugins/github` 增加 `tests/boundary/dependencies.test.ts`（对齐 [agent-behavior 边界测试](../../../../packages/agent-behavior/tests/boundary/dependencies.test.ts)），校验封闭 `exports`、运行期 `dependencies` 白名单、lockfile 一致性、`./contract` 零运行期依赖以及 Second-Plugin Test（`packages/plugin-sdk` 与宿主核心管道中零具体插件或业务领域术语泄漏）。
+- **边界与防泄漏单测**：为 `packages/plugin-sdk`、`plugins/vcs`、`plugins/github` 增加 `tests/boundary/dependencies.test.ts`（对齐 [Pi Durable 边界测试](../../../../packages/agent-runtime-pi-durable/tests/boundary/dependencies.test.ts)），校验封闭 `exports`、运行期 `dependencies` 白名单、lockfile 一致性、`./contract` 零运行期依赖以及 Second-Plugin Test（`packages/plugin-sdk` 与宿主核心管道中零具体插件或业务领域术语泄漏）。
 
 ### 9. 垂直交付拆分（叠层 PR）
 

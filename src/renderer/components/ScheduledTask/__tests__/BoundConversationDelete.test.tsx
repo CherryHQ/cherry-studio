@@ -27,11 +27,11 @@ afterEach(() => {
 })
 
 describe('archiving a bound conversation', () => {
-  function open(taskNames: readonly string[] = ['Daily digest']) {
+  function open(taskNames: readonly string[] = ['Daily digest'], conversationName = 'Inbox') {
     render(<PopupHost />)
     let result!: Promise<BoundConversationArchiveChoice>
     act(() => {
-      result = boundConversationArchivePopup.show({ conversationName: 'Inbox', taskNames })
+      result = boundConversationArchivePopup.show({ conversationName, taskNames })
     })
     return result
   }
@@ -47,6 +47,47 @@ describe('archiving a bound conversation', () => {
 
     await user.click(screen.getByRole('button', { name: 'Cancel' }))
     await expect(result).resolves.toBeNull()
+  })
+
+  describe.each([
+    {
+      language: 'en-US',
+      conjunction: ' and ',
+      single:
+        'This conversation is bound to scheduled task %s. If you keep the task, its next run starts a new conversation.',
+      multiple:
+        'This conversation is bound to scheduled tasks %s. Each task you keep starts a new conversation on its next run.'
+    },
+    {
+      language: 'zh-CN',
+      conjunction: '和',
+      single: '这个对话绑定了定时任务%s。保留任务的话，它下次运行时会新建一个对话。',
+      multiple: '这个对话绑定了定时任务%s。保留的任务下次运行时会各自新建一个对话。'
+    }
+  ])('literal task names in $language', ({ language, conjunction, single, multiple }) => {
+    const review = 'A & B < review >'
+    const analyst = 'Analyst </name> team'
+
+    it.each([{ names: [review] }, { names: [analyst] }, { names: [review, analyst] }, { names: [analyst, review] }])(
+      'renders $names once, with the complete retention prompt',
+      async ({ names }) => {
+        await i18n.changeLanguage(language)
+        void open(names)
+
+        const dialog = await screen.findByRole('dialog')
+        const description = dialog.querySelector('p')!
+        const template = names.length === 1 ? single : multiple
+        expect(description.textContent).toBe(template.replace('%s', names.join(conjunction)))
+        expect(Array.from(description.querySelectorAll('strong'), (node) => node.textContent)).toEqual(names)
+      }
+    )
+  })
+
+  it('preserves literal tags in the conversation title', async () => {
+    const name = 'Chat </name> < review >'
+    void open(['Daily digest'], name)
+
+    expect((await screen.findByRole('heading')).textContent).toBe(`Archive ${name}?`)
   })
 
   it('keeps the task unless the user checks the option', async () => {

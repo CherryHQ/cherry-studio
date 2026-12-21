@@ -1,4 +1,5 @@
 import { t } from 'i18next'
+import { Loader2 } from 'lucide-react'
 import React, { use, useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from 'react'
 
 import { DynamicVirtualList, type DynamicVirtualListRef } from '@renderer/components/VirtualList'
@@ -373,6 +374,7 @@ export const QuickPanelView = React.memo(function QuickPanelView({ inputAdapter 
       title: ctx.title,
       footerTitle: ctx.footerTitle,
       list: ctx.list,
+      isLoading: ctx.isLoading,
       footerActions: ctx.footerActions,
       symbol: ctx.symbol,
       multiple: ctx.multiple,
@@ -1161,7 +1163,14 @@ export const QuickPanelView = React.memo(function QuickPanelView({ inputAdapter 
         ) : null}
         {collapsed ? (
           <div ref={emptyStateRef} className="p-4 text-center text-[13px] text-muted-foreground">
-            {t('settings.quickPanel.noResult', 'No results')}
+            {ctx.isLoading ? (
+              <span role="status" className="flex items-center justify-center gap-1.5">
+                <Loader2 className="size-3.5 animate-spin" aria-hidden />
+                {t('common.loading', 'Loading...')}
+              </span>
+            ) : (
+              t('settings.quickPanel.noResult', 'No results')
+            )}
           </div>
         ) : null}
         {!collapsed ? (

@@ -40,7 +40,9 @@ __cherry_prompt() {
      ' <<< "$bindings"; then
     accept=';accept-line'
   fi
-  printf '\033]633;Cherry;%s;%s;P;%s;%s%s\007' "$__cherry_token" "$__cherry_sequence" "$result" "$(printf '%s' "$cwd" | base64 | tr -d '\r\n')" "$accept"
+  local jobs_list idle=
+  if jobs_list=$(builtin jobs -pr && builtin jobs -ps) && [[ -z $jobs_list ]]; then idle=';no-jobs'; fi
+  printf '\033]633;Cherry;%s;%s;P;%s;%s%s%s\007' "$__cherry_token" "$__cherry_sequence" "$result" "$(printf '%s' "$cwd" | base64 | tr -d '\r\n')" "$accept" "$idle"
   __cherry_at_prompt=1
 }
 __cherry_before_command() {
