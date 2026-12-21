@@ -70,6 +70,18 @@ describe('resolvePiToolCallForm', () => {
     expect(isPiToolDisabled(new Set(['legacy-dsh:mcp__other__run_query']), runtimeName, tool)).toBe(false)
   })
 
+  it('keeps a stored UUID runtime-name exclusion disabled after the readable rename', () => {
+    const serverId = 'd9f15cd1-db0b-435a-9237-ce33999e6880'
+    const tool = { serverName: 'codegraph', serverId, name: 'ping' }
+    const runtimeName = buildPiMcpToolName(tool.serverName, tool.name, false, serverId)
+    // Both the literal-id form and Pi's sanitized pre-rename runtime form stay disabled.
+    expect(isPiToolDisabled(new Set([`mcp__${serverId}__ping`]), runtimeName, tool)).toBe(true)
+    expect(isPiToolDisabled(new Set(['mcp__d9f15cd1_db0b_435a_9237_ce33999e6880__ping']), runtimeName, tool)).toBe(true)
+    expect(isPiToolDisabled(new Set(['mcp__d9f15cd1_db0b_435a_9237_ce33999e6880__pong']), runtimeName, tool)).toBe(
+      false
+    )
+  })
+
   it('resolves a migrated exclusion by stable server ID after its display name changes', () => {
     const tool = { serverName: 'Renamed server', serverId: 'srv-1', name: 'run_query' }
     const runtimeName = buildPiMcpToolName(tool.serverId, tool.name)
