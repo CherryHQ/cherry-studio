@@ -368,6 +368,9 @@ describe('maskSecretTokens', () => {
     'eyJzdWIiOiIxMjM0NTY3ODkwIn0',
     'dozjgNryP4J3jVmNHl0w5N0XgL0n3I9PlFUP0THsR8U'
   ].join('.')
+  const basicPadded = ['dGVzdHVzZXI6', 'dGVzdHBhc3M='].join('')
+  const basicUnpadded = ['dXNlcj', 'pwYXNz'].join('')
+  const basicShort = ['YT', 'pi'].join('')
   const shape = (head: string, tail: string) => [head, '****', tail].join('')
 
   it('keeps the first two and last four characters of a recognized key', () => {
@@ -377,6 +380,62 @@ describe('maskSecretTokens', () => {
   it('keeps the scheme of a Bearer token and masks only the token', () => {
     expect(maskSecretTokens('Authorization: Bearer abcdefghijklmnopqrstuvwxyz012345')).toBe(
       `Authorization: Bearer ${shape('ab', '2345')}`
+    )
+    expect(maskSecretTokens('Authorization: Bearer abcdefghijklmnopqrstuvwxyz012345 status=401')).toBe(
+      `Authorization: Bearer ${shape('ab', '2345')} status=401`
+    )
+    expect(maskSecretTokens('{"Authorization":"Bearer abcdefghijklmnopqrstuvwxyz012345","status":401}')).toBe(
+      `{"Authorization":"Bearer ${shape('ab', '2345')}","status":401}`
+    )
+    expect(maskSecretTokens('authorization: bearer abcdefghijklmnopqrstuvwxyz012345')).toBe(
+      `authorization: bearer ${shape('ab', '2345')}`
+    )
+  })
+
+  it('keeps the scheme of a Basic auth header (case-insensitive) and masks the credential while keeping status 401', () => {
+    expect(maskSecretTokens(`Authorization: Basic ${basicPadded} status=401`)).toBe(
+      `Authorization: Basic ${shape('dG', 'c3M=')} status=401`
+    )
+    expect(maskSecretTokens(`authorization: basic ${basicUnpadded}`)).toBe(
+      `authorization: basic ${shape('dX', 'YXNz')}`
+    )
+    expect(maskSecretTokens(`Proxy-Authorization: Basic ${basicPadded}`)).toBe(
+      `Proxy-Authorization: Basic ${shape('dG', 'c3M=')}`
+    )
+    expect(maskSecretTokens(`{"Authorization":"Basic ${basicPadded}","status":401}`)).toBe(
+      `{"Authorization":"Basic ${shape('dG', 'c3M=')}","status":401}`
+    )
+    expect(maskSecretTokens(`Authorization: Basic "${basicPadded}"`)).toBe(
+      `Authorization: Basic "${shape('dG', 'c3M=')}"`
+    )
+    expect(maskSecretTokens('Authorization: Basic shorttok')).toBe('Authorization: Basic ****')
+  })
+
+  it('masks standalone Basic base64 credentials without disturbing ordinary prose', () => {
+    expect(maskSecretTokens(`proxy auth: Basic ${basicPadded} (401)`)).toBe(
+      `proxy auth: Basic ${shape('dG', 'c3M=')} (401)`
+    )
+    expect(maskSecretTokens(`Basic ${basicUnpadded}`)).toBe(`Basic ${shape('dX', 'YXNz')}`)
+    expect(maskSecretTokens(`basic ${basicShort}`)).toBe('basic ****')
+
+    const prose =
+      'Basic authentication failed in Basic OpenClaw with Basic TypeScript; WWW-Authenticate: Basic realm="api"'
+    expect(maskSecretTokens(prose)).toBe(prose)
+    expect(maskSecretTokens('the bearer of bad news')).toBe('the bearer of bad news')
+  })
+
+  it('does not re-mask already redacted Authorization placeholders', () => {
+    expect(maskSecretTokens(`Authorization: Basic ${REDACTED}`)).toBe(`Authorization: Basic ${REDACTED}`)
+    expect(maskSecretTokens(`Authorization: Bearer ${REDACTED}`)).toBe(`Authorization: Bearer ${REDACTED}`)
+  })
+
+  it('masks Basic credentials embedded in URL userinfo while leaving plain URLs untouched', () => {
+    const cred = ['alice', 's3cr3tp4ss'].join(':')
+    expect(maskSecretTokens(`GET https://${cred}@api.example.com/v1 returned 401`)).toBe(
+      `GET https://${REDACTED}@api.example.com/v1 returned 401`
+    )
+    expect(maskSecretTokens('GET https://api.example.com/v1/@alice returned 200')).toBe(
+      'GET https://api.example.com/v1/@alice returned 200'
     )
   })
 
@@ -415,5 +474,6 @@ describe('maskSecretTokens', () => {
 
   it('still replaces whole tokens when given a string', () => {
     expect(redactSecretTokens(`key ${openai}`, '[hidden]')).toBe('key [hidden]')
+    expect(redactSecretTokens(`Authorization: Basic ${basicPadded}`, '[hidden]')).toBe('Authorization: [hidden]')
   })
 })
