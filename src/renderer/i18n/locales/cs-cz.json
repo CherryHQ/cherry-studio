@@ -457,7 +457,7 @@
   "agent.session.hover.last_activity": "Poslední aktivita: {{time}}",
   "agent.session.list.title": "Úlohy",
   "agent.session.mark_active": "Označit jako aktivní",
-  "agent.session.mark_done": "Označit jako hotové",
+  "agent.session.mark_done": "Označit jako hotovou",
   "agent.session.model_switch_confirm.confirm": "Přepnout model",
   "agent.session.model_switch_confirm.description": "Různé modely mohou kontext chápat a zpracovávat různě. Přepnutí může ovlivnit návaznost nebo kvalitu následujících odpovědí. Chcete pokračovat?",
   "agent.session.model_switch_confirm.description_with_default": "Změna modelu může ovlivnit návaznost odpovědí. Aktualizuje také výchozí model agenta, který se používá v nových konverzacích, ve stávajících konverzacích s výchozím modelem a v naplánovaných úlohách.",
