@@ -312,7 +312,8 @@ diff --git a/dist/index.js b/dist/index.js
 @@ -6327,6 +6363,11 @@
          type: import_v425.z.literal("response.reasoning_summary_text.delta"),
          item_id: import_v425.z.string(),
-         summary_index: import_v425.z.number(),
+-        summary_index: import_v425.z.number(),
++        summary_index: import_v425.z.number().default(0),
 +        delta: import_v425.z.string()
 +      }),
 +      import_v425.z.object({
@@ -784,7 +785,8 @@ diff --git a/dist/index.mjs b/dist/index.mjs
 @@ -6454,6 +6490,11 @@
          type: z25.literal("response.reasoning_summary_text.delta"),
          item_id: z25.string(),
-         summary_index: z25.number(),
+-        summary_index: z25.number(),
++        summary_index: z25.number().default(0),
 +        delta: z25.string()
 +      }),
 +      z25.object({
@@ -1294,7 +1296,8 @@ diff --git a/dist/internal/index.js b/dist/internal/index.js
 @@ -6340,6 +6376,11 @@
          type: import_v422.z.literal("response.reasoning_summary_text.delta"),
          item_id: import_v422.z.string(),
-         summary_index: import_v422.z.number(),
+-        summary_index: import_v422.z.number(),
++        summary_index: import_v422.z.number().default(0),
 +        delta: import_v422.z.string()
 +      }),
 +      import_v422.z.object({
@@ -1766,7 +1769,8 @@ diff --git a/dist/internal/index.mjs b/dist/internal/index.mjs
 @@ -6413,6 +6449,11 @@
          type: z22.literal("response.reasoning_summary_text.delta"),
          item_id: z22.string(),
-         summary_index: z22.number(),
+-        summary_index: z22.number(),
++        summary_index: z22.number().default(0),
 +        delta: z22.string()
 +      }),
 +      z22.object({
@@ -2292,7 +2296,8 @@ diff --git a/src/responses/openai-responses-api.ts b/src/responses/openai-respon
 @@ -1535,6 +1537,11 @@
          type: z.literal('response.reasoning_summary_text.delta'),
          item_id: z.string(),
-         summary_index: z.number(),
+-        summary_index: z.number(),
++        summary_index: z.number().default(0),
 +        delta: z.string(),
 +      }),
 +      z.object({

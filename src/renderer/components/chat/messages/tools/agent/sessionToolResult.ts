@@ -5,6 +5,11 @@ import {
   SESSION_SEARCH_TOOL_NAME,
   SESSION_SEND_TOOL_NAME
 } from '@shared/ai/agentSessionDelivery'
+import {
+  CHERRY_MCP_SERVER,
+  normalizeCherryMcpServerId,
+  stripCherryBuiltinPrefixes
+} from '@shared/ai/tools/cherryToolIdentity'
 
 import { projectToolCall } from '../model/projectToolCall'
 import { getToolCallRawOutput, type ToolCallView } from '../model/toolCallView'
@@ -28,6 +33,8 @@ export interface SessionToolTarget {
   /** Which surface the session opens on: `agent` via sessionId, `assistant` via topicId. */
   conversationType: 'agent' | 'assistant'
   kind: 'create' | 'send' | 'search' | 'read'
+  deliveryStatus?: string
+  outcome?: SessionSendResult['outcome']
   renderKey: string
   sessionId: string
   sessionName: string
@@ -37,24 +44,21 @@ export interface SessionToolTarget {
 export const MAX_SESSION_SEARCH_RESULT_CARDS = 3
 
 function isSessionCreateToolName(toolName: string | undefined): boolean {
-  return (
-    toolName === SESSION_CREATE_TOOL_NAME ||
-    toolName === `mcp__cherry-tools__${SESSION_CREATE_TOOL_NAME}` ||
-    toolName === AGENT_DELEGATE_TOOL_NAME ||
-    toolName === `mcp__cherry-tools__${AGENT_DELEGATE_TOOL_NAME}`
-  )
+  if (!toolName) return false
+  const stripped = stripCherryBuiltinPrefixes(toolName)
+  return stripped === SESSION_CREATE_TOOL_NAME || stripped === AGENT_DELEGATE_TOOL_NAME
 }
 
 function isSessionSendToolName(toolName: string | undefined): boolean {
-  return toolName === SESSION_SEND_TOOL_NAME || toolName === `mcp__cherry-tools__${SESSION_SEND_TOOL_NAME}`
+  return toolName !== undefined && stripCherryBuiltinPrefixes(toolName) === SESSION_SEND_TOOL_NAME
 }
 
 function isSessionSearchToolName(toolName: string | undefined): boolean {
-  return toolName === SESSION_SEARCH_TOOL_NAME || toolName === `mcp__cherry-tools__${SESSION_SEARCH_TOOL_NAME}`
+  return toolName !== undefined && stripCherryBuiltinPrefixes(toolName) === SESSION_SEARCH_TOOL_NAME
 }
 
 function isSessionReadToolName(toolName: string | undefined): boolean {
-  return toolName === SESSION_READ_TOOL_NAME || toolName === `mcp__cherry-tools__${SESSION_READ_TOOL_NAME}`
+  return toolName !== undefined && stripCherryBuiltinPrefixes(toolName) === SESSION_READ_TOOL_NAME
 }
 
 export function isCherrySessionToolResponse(view: ToolCallView): boolean {
@@ -65,7 +69,12 @@ export function isCherrySessionToolResponse(view: ToolCallView): boolean {
     isSessionSearchToolName(wireName) ||
     isSessionReadToolName(wireName)
   if (!isSessionTool) return false
-  return mcp === undefined || mcp.serverId === 'cherry-tools'
+  return mcp === undefined || normalizeCherryMcpServerId(mcp.serverId) === CHERRY_MCP_SERVER.CHERRY_TOOLS
+}
+
+export function hasSessionHeaderTarget(view: ToolCallView): boolean {
+  const name = stripCherryBuiltinPrefixes(view.identity.wireName)
+  return name === SESSION_CREATE_TOOL_NAME || name === SESSION_SEND_TOOL_NAME
 }
 
 export function isCherrySessionPart(part: Parameters<typeof projectToolCall>[0]): boolean {
@@ -74,6 +83,8 @@ export function isCherrySessionPart(part: Parameters<typeof projectToolCall>[0])
 }
 
 export interface SessionSendResult {
+  senderLabel?: string
+  outcome?: 'failed' | 'interrupted' | 'success'
   ok: true
   status?: string
   delivery?: {
@@ -162,9 +173,21 @@ export function parseSessionSendResult(value: unknown): SessionSendResult | unde
   const receiver = delivery && isRecord(delivery.receiver) ? delivery.receiver : undefined
   const receiverSnapshot = delivery && isRecord(delivery.receiverSnapshot) ? delivery.receiverSnapshot : undefined
 
+  const sender = delivery && isRecord(delivery.senderSnapshot) ? delivery.senderSnapshot : undefined
+  const outcome = delivery?.outcome
   return {
     ok: true,
-    status: typeof candidate.status === 'string' ? candidate.status : undefined,
+    status:
+      typeof delivery?.status === 'string'
+        ? delivery.status
+        : typeof candidate.status === 'string'
+          ? candidate.status
+          : undefined,
+    outcome: outcome === 'success' || outcome === 'failed' || outcome === 'interrupted' ? outcome : undefined,
+    senderLabel:
+      [sender?.agentName, sender?.sessionName]
+        .filter((name): name is string => typeof name === 'string' && !!name.trim())
+        .join(' / ') || undefined,
     delivery: delivery
       ? {
           receiver: receiver
@@ -250,6 +273,8 @@ export function getSessionToolTargets(view: ToolCallView): SessionToolTarget[] {
         agentName: result.delivery?.receiverSnapshot?.agentName?.trim() || undefined,
         conversationType: 'agent',
         kind: 'send',
+        deliveryStatus: result.status,
+        outcome: result.outcome,
         renderKey,
         sessionId,
         sessionName: result.delivery?.receiverSnapshot?.sessionName?.trim() || ''

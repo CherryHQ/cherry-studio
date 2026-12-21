@@ -186,7 +186,7 @@ describe('FileTree - editable form (all callbacks)', () => {
         <FileTree
           nodes={nodes}
           defaultExpandedIds={new Set(['root'])}
-          getMenuItems={(n) => [{ type: 'item', id: `menu-${n.id}`, label: `Menu for ${n.name}`, onSelect: () => {} }]}
+          getMenuItems={(n) => [{ type: 'command', id: `menu-${n.id}`, label: `Menu for ${n.name}`, run: () => {} }]}
           renderList={passthroughRenderList}
         />
       </div>

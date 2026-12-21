@@ -8,7 +8,7 @@
  * the package stays provider-agnostic.
  */
 
-import { type ReactElement, useCallback, useMemo, useRef } from 'react'
+import { type ComponentType, type ReactElement, useCallback, useMemo, useRef } from 'react'
 import remarkDefinitionList, { defListHastHandlers } from 'remark-definition-list'
 import remarkAlert from 'remark-github-blockquote-alert'
 import { remarkMark } from 'remark-mark-highlight'
@@ -29,12 +29,12 @@ import { MarkdownBlockContext } from './context'
 import { FootnoteLink, FootnoteSection } from './footnotes'
 import { rehypeHeadingIds, rehypePrefixSvgReferences, rehypePreserveAnchorTargets } from './plugins'
 import { rehypeFootnotes } from './plugins/rehype-footnotes'
+import { type HardenPlugin, rehypeHardenMarkdown } from './plugins/rehype-harden-markdown'
 import {
   FILE_LINK_MARKER_PROPERTY,
   rehypePrepareFileLinks,
   rehypeRestoreFileLinks
 } from './plugins/rehype-preserve-file-links'
-import { createRelativeImagePreservation } from './plugins/rehype-preserve-relative-images'
 import rehypeScalableSvg from './plugins/rehype-scalable-svg'
 import {
   createMarkdownSanitizeSchema,
@@ -66,7 +66,7 @@ interface ResolvedDefaultRehypePlugins {
   raw: Pluggable
   sanitizeFn: Pluggable
   sanitizeSchema: MarkdownSanitizeSchema
-  hardenFn: Pluggable
+  hardenFn: HardenPlugin
   hardenOptions: Record<string, unknown>
 }
 
@@ -87,7 +87,7 @@ function resolveDefaultRehypePlugins(): ResolvedDefaultRehypePlugins {
     raw: plugins.raw as Pluggable,
     sanitizeFn: sanitize[0] as Pluggable,
     sanitizeSchema: sanitize[1] as MarkdownSanitizeSchema,
-    hardenFn: hardenFn as Pluggable,
+    hardenFn: hardenFn as HardenPlugin,
     hardenOptions: (hardenOptions ?? {}) as Record<string, unknown>
   }
 }
@@ -130,6 +130,7 @@ export interface MarkdownCoreProps {
   mode: 'static' | 'streaming'
   /** Repair half-typed markdown at the tail (only meaningful in streaming mode). */
   parseIncompleteMarkdown?: boolean
+  BlockComponent?: ComponentType<BlockProps>
   parseMarkdownIntoBlocksFn?: (source: string) => string[]
   className?: string
   disallowedElements?: readonly string[]
@@ -151,6 +152,7 @@ export function MarkdownCore({
   animated,
   mode,
   parseIncompleteMarkdown,
+  BlockComponent = MarkdownBlock,
   parseMarkdownIntoBlocksFn,
   className,
   disallowedElements = DISALLOWED_ELEMENTS,
@@ -182,7 +184,6 @@ export function MarkdownCore({
 
   const rehypePlugins = useMemo(() => {
     const { raw, sanitizeFn, sanitizeSchema, hardenFn, hardenOptions } = resolveDefaultRehypePlugins()
-    const relativeImages = createRelativeImagePreservation()
     const extendedSchema = createMarkdownSanitizeSchema(sanitizeSchema, additionalLinkProtocols)
     const effectiveSchema = preserveFileLinkHrefs
       ? {
@@ -206,11 +207,15 @@ export function MarkdownCore({
       rehypePreserveAnchorTargets as Pluggable,
       ...(hasSvgElement ? ([rehypeScalableSvg] as Pluggable[]) : []),
       [rehypePrefixSvgReferences, (effectiveSchema as { clobberPrefix?: string }).clobberPrefix] as Pluggable,
-      ...(preserveRelativeImageSrcs ? ([relativeImages.prepare] as Pluggable[]) : []),
       // Harden runs after sanitize, so every URL it rejects was already stripped or vetted there.
       // Keep the author's text/alt instead of defacing it with harden's "[blocked]" placeholders.
-      [hardenFn, { ...hardenOptions, linkBlockPolicy: 'text-only', imageBlockPolicy: 'text-only' }] as Pluggable,
-      ...(preserveRelativeImageSrcs ? ([relativeImages.restore] as Pluggable[]) : []),
+      [
+        rehypeHardenMarkdown,
+        {
+          harden: hardenFn({ ...hardenOptions, linkBlockPolicy: 'text-only', imageBlockPolicy: 'text-only' }),
+          preserveRelativeImageSrcs
+        }
+      ] as Pluggable,
       ...(preserveFileLinkHrefs ? ([rehypeRestoreFileLinks] as Pluggable[]) : []),
       [rehypeHeadingIds, { prefix: `heading-${id}` }] as Pluggable,
       [
@@ -252,7 +257,9 @@ export function MarkdownCore({
     <MarkdownBlockContext value={markdownCtx}>
       <div className={['markdown', className].filter(Boolean).join(' ')}>
         <Streamdown
-          BlockComponent={MarkdownBlock}
+          BlockComponent={BlockComponent}
+          codeBlockMaxHeight={0}
+          tableMaxHeight={0}
           mode={mode}
           plugins={plugins}
           rehypePlugins={rehypePlugins}

@@ -20,6 +20,7 @@ import { createSkillsServer } from '@main/ai/mcp/servers/skills'
 import { CHERRY_MCP_SERVER } from '@main/ai/toolApproval/builtinToolPolicy'
 import { resolveKnowledgeBaseScope } from '@main/ai/utils/knowledgeScope'
 import { buildAgentSessionTopicId } from '@shared/ai/agentSessionTopic'
+import { type McpConnector, resolveMcpConnector } from '@shared/ai/tools/mcpConnector'
 import type { AgentEntity } from '@shared/data/api/schemas/agents'
 import { type AgentSessionEntity, getSessionWorkingDirectory } from '@shared/data/api/schemas/agentSessions'
 import { AGENT_WORKSPACE_TYPE, type AgentSessionWorkspaceSource } from '@shared/data/api/schemas/agentWorkspaces'
@@ -32,6 +33,7 @@ import { resolveLinkedNotifyChannel, type LinkedChannelSnapshot, type NotifyChan
 const logger = loggerService.withContext('AgentMcpServers')
 
 export interface AgentMcpServer {
+  connector?: McpConnector
   id?: string
   name: string
   /** Serves this server over `transport`; closing the transport ends it. */
@@ -73,6 +75,7 @@ export function buildAgentMcpServers(
   const workingDirectory = getSessionWorkingDirectory(session)
   const modelId = effectiveModelId ?? session.model ?? agent.model ?? undefined
   const interactionContext = {
+    agentId: agent.id,
     sessionId: session.id,
     topicId: buildAgentSessionTopicId(session.id),
     model: modelId,
@@ -116,6 +119,7 @@ export function buildAgentMcpServers(
       servers[mcpId] = {
         id: legacyServer.id,
         name: mcpId,
+        connector: resolveMcpConnector(legacyServer),
         connect: serveAgentMcpServer(() =>
           createMcpBridgeServer(mcpId, legacyServer, { interactionContext, audience: 'model' })
         )

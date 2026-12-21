@@ -743,7 +743,7 @@ describe('reindex-subtree job handler', () => {
 
   it.each([
     ['zh-CN', '重置后调度重新索引失败：', '请前往「设置 → 本地模型 → 本地 OCR 模型」下载'],
-    ['en-US', 'Failed to schedule reindex after reset: ', 'Open Settings → Local Models → OCR to download it']
+    ['en-US', 'Failed to schedule reindex after reset: ', 'Open Settings → Local Models → Local OCR to download it']
   ] as const)('stores the reindex failure and OCR guidance in %s', async (language, prefix, guidance) => {
     const handler = createReindexSubtreeJobHandler(
       knowledgeLockManager as never,
@@ -766,6 +766,33 @@ describe('reindex-subtree job handler', () => {
     expect(message).toContain(guidance)
     expect(knowledgeItemSetSubtreeStatusMock).toHaveBeenCalledWith('kb-1', [root.id], 'failed', {
       error: prefix + message
+    })
+  })
+
+  it.each([
+    ['zh-CN', '重置后调度重新索引失败：知识库文件已存在：paper.md'],
+    ['en-US', 'Failed to schedule reindex after reset: Knowledge file already exists: paper.md']
+  ] as const)('stores the full file conflict error in %s', async (language, expected) => {
+    const handler = createReindexSubtreeJobHandler(
+      knowledgeLockManager as never,
+      ingestionService,
+      new FileProcessingWaitManager()
+    )
+    const root = { ...createFileItem(), status: 'failed', error: 'Previous failure' }
+    knowledgeItemGetSubtreeItemsMock.mockImplementation(
+      (_baseId: string, _rootIds: string[], options: { includeRoots?: boolean; leafOnly?: boolean } = {}) =>
+        options.includeRoots || options.leafOnly ? [root] : []
+    )
+    MockMainPreferenceServiceUtils.setPreferenceValue('app.language', language)
+    const message = t('knowledge.file.already_exists', { path: 'paper.md' })
+    scheduleItemMock.mockRejectedValueOnce(new Error(message))
+
+    await expect(handler.execute(createCtx({ baseId: 'kb-1', rootItemIds: [root.id] }, 'reindex-job'))).rejects.toThrow(
+      message
+    )
+
+    expect(knowledgeItemSetSubtreeStatusMock).toHaveBeenCalledWith('kb-1', [root.id], 'failed', {
+      error: expected
     })
   })
 

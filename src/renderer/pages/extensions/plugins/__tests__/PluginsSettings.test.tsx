@@ -1,23 +1,26 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import i18n from 'i18next'
-import type { ReactElement } from 'react'
+import { Activity, type ReactElement, useEffect, useEffectEvent } from 'react'
 import { SWRConfig } from 'swr'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { PluginDescriptorSummary } from '@cherrystudio/plugin-sdk'
-import { defineUiPlugin, UiPluginRegistry } from '@cherrystudio/plugin-sdk/ui'
+import { defineUiPlugin } from '@cherrystudio/plugin-sdk/ui'
 import type * as CherryUi from '@cherrystudio/ui'
 import { cacheService } from '@data/CacheService'
 import { ExtensionsProvider } from '@renderer/components/extensions/ExtensionsContext'
 import { CherryPluginUiHostProvider } from '@renderer/components/plugins/CherryPluginUiHostProvider'
 import { ipcApi } from '@renderer/ipc'
+import type * as BuiltinUiPlugins from '@renderer/services/plugins/registerBuiltinUiPlugins'
 import {
   attachPluginI18nBridge,
   clearPluginUiPersistCache,
-  uiPluginRegistry
+  uiPluginRegistry,
+  UiPluginRegistry
 } from '@renderer/services/plugins/uiPluginRegistry'
 
+import { ExtensionsLayout } from '../../ExtensionsLayout'
 import { PluginSettingsDetail } from '../PluginSettingsDetail'
 import { PluginsSettings } from '../PluginsSettings'
 
@@ -50,6 +53,9 @@ vi.mock('@renderer/components/VirtualList', () => ({
 }))
 
 vi.mock('@tanstack/react-router', () => ({
+  Outlet: () => <PluginSettingsDetail pluginId="builtin.github" />,
+  useLocation: () => ({ pathname: '/app/marketplace/plugins/builtin.github' }),
+  useSearch: () => ({}),
   useNavigate: () => navigateMock
 }))
 
@@ -69,6 +75,7 @@ vi.mock('@renderer/hooks/useSkills', () => ({
 }))
 
 vi.mock('@renderer/hooks/useSkillLauncher', () => ({
+  SkillLauncherProvider: ({ children }: { children: ReactElement }) => children,
   useSkillLauncher: () => vi.fn()
 }))
 
@@ -97,19 +104,21 @@ vi.mock('@renderer/ipc', () => ({
     })
   },
   useIpcOn: (event: string, listener: (payload: unknown) => void) => {
-    const bucket = listeners.get(event) ?? new Set()
-    bucket.add(listener)
-    listeners.set(event, bucket)
+    const onEvent = useEffectEvent(listener)
+    useEffect(() => {
+      const bucket = listeners.get(event) ?? new Set()
+      bucket.add(onEvent)
+      listeners.set(event, bucket)
+      return () => {
+        bucket.delete(onEvent)
+      }
+    }, [event])
   }
 }))
 
-vi.mock('@renderer/services/plugins/uiPluginRegistry', async (importOriginal) => {
-  const actual = await importOriginal<Record<string, unknown>>()
-  return {
-    ...actual,
-    bootstrapBuiltinUiPlugins: vi.fn()
-  }
-})
+vi.mock('@renderer/services/plugins/registerBuiltinUiPlugins', () => ({
+  getBuiltinUiPlugins: vi.fn(() => [])
+}))
 
 function renderWithSWR(ui: ReactElement, cache: Map<string, unknown> = new Map()) {
   return render(<SWRConfig value={{ provider: () => cache as any, dedupingInterval: 0 }}>{ui}</SWRConfig>)
@@ -128,6 +137,42 @@ describe('PluginsSettings lifecycle sync and Clear Data', () => {
     refetchSkillsMock.mockReset()
     cacheService.setPersist('plugin.ui_persist_cache', {})
     await i18n.changeLanguage('en-US')
+  })
+
+  it('dispatches the CLI docs link through the extensions host while GitHub is disabled', async () => {
+    const { getBuiltinUiPlugins } = await vi.importActual<typeof BuiltinUiPlugins>(
+      '@renderer/services/plugins/registerBuiltinUiPlugins'
+    )
+    const user = userEvent.setup()
+    vi.mocked(ipcApi.request).mockImplementation((async (route: string) => {
+      if (route === 'plugin.list' || route === 'plugin.catalog') {
+        return [
+          {
+            id: 'builtin.github',
+            version: '1.0.0',
+            builtin: true,
+            installState: 'installed-disabled',
+            runtimeState: 'dormant',
+            generation: 1,
+            source: 'builtin',
+            display: { displayName: 'GitHub' },
+            skills: [],
+            mcpServers: []
+          }
+        ]
+      }
+      if (route === 'plugin.settings.get') return { generation: 1, values: {} }
+      return undefined
+    }) as typeof ipcApi.request)
+
+    renderWithSWR(
+      <CherryPluginUiHostProvider getBuiltins={getBuiltinUiPlugins}>
+        <ExtensionsLayout />
+      </CherryPluginUiHostProvider>
+    )
+    expect(await screen.findByRole('button', { name: 'Recheck' })).toBeDisabled()
+    await user.click(await screen.findByLabelText('gh CLI Docs'))
+    expect(ipcApi.request).toHaveBeenCalledWith('system.shell.open_external_website', 'https://cli.github.com/')
   })
 
   it('purges only target plugin bucket from nested plugin.ui_persist_cache without colliding with adjacent IDs', () => {
@@ -200,7 +245,7 @@ describe('PluginsSettings lifecycle sync and Clear Data', () => {
       expect(uiPluginRegistry.isEnabled(pluginId)).toBe(true)
 
       act(() => {
-        emitIpcEvent('plugin.storage_cleared', { pluginId, scope: 'data' })
+        emitIpcEvent('plugin.storage_cleared', { pluginId, scope: 'data', generation: 1 })
       })
       expect(cacheService.getPersist('plugin.ui_persist_cache')).toEqual({
         'fixture.other': { view: 'list' }
@@ -441,7 +486,9 @@ describe('PluginsSettings lifecycle sync and Clear Data', () => {
       }
       if (route === 'plugin.settings.get') {
         settingsReads += 1
-        return settingsReads === 1 ? { customPath: '/old/path' } : {}
+        return settingsReads === 1
+          ? { generation: 0, values: { customPath: '/old/path' } }
+          : { generation: 1, values: {} }
       }
       if (route === 'plugin.clear_data') return undefined
       return undefined
@@ -509,10 +556,12 @@ describe('PluginsSettings lifecycle sync and Clear Data', () => {
       }
       if (route === 'plugin.settings.get') {
         settingsReads += 1
-        return settingsReads === 1 ? { customPath: '/stale/path' } : {}
+        return settingsReads === 1
+          ? { generation: 0, values: { customPath: '/stale/path' } }
+          : { generation: 1, values: {} }
       }
       if (route === 'plugin.clear_data') {
-        emitIpcEvent('plugin.storage_cleared', { pluginId: 'fixture.partial', scope: 'data' })
+        emitIpcEvent('plugin.storage_cleared', { pluginId: 'fixture.partial', scope: 'data', generation: 1 })
         throw new Error('directory cleanup failed')
       }
       return undefined
@@ -538,6 +587,301 @@ describe('PluginsSettings lifecycle sync and Clear Data', () => {
     expect(cacheService.getPersist('plugin.ui_persist_cache')).toEqual({
       'fixture.other': { filter: 'closed' }
     })
+  })
+
+  it('waits for the current Activity refresh before saving edits after a missed clear', async () => {
+    const pluginId = 'builtin.vcs'
+    const key = 'git.injectAgentContext'
+    const registry = new UiPluginRegistry()
+    registry.registerPlugin(
+      defineUiPlugin({
+        id: pluginId,
+        settings: {
+          titleKey: 'VCS',
+          schema: [{ key, type: 'boolean', labelKey: 'Inject context', defaultValue: true }]
+        },
+        setup() {}
+      }),
+      { enabled: true }
+    )
+    type Snapshot = { generation: number; values: Record<string, unknown> }
+    const refresh = Promise.withResolvers<Snapshot>()
+    const stale = Promise.withResolvers<Snapshot>()
+    const resumed = Promise.withResolvers<Snapshot>()
+    const save = Promise.withResolvers<void>()
+    const reads = [{ generation: 0, values: {} }, refresh.promise, stale.promise, resumed.promise]
+    vi.mocked(ipcApi.request).mockImplementation((async (route: string) => {
+      if (route === 'plugin.catalog') return []
+      if (route === 'plugin.settings.get') return reads.shift()
+      if (route === 'plugin.settings.set') return save.promise
+      return undefined
+    }) as typeof ipcApi.request)
+    const tab = (visible: boolean) => (
+      <Activity mode={visible ? 'visible' : 'hidden'}>
+        <PluginSettingsDetail pluginId={pluginId} registry={registry} />
+      </Activity>
+    )
+    const view = render(tab(true))
+    const toggle = await screen.findByRole('switch', { name: '' })
+    expect(toggle).toBeChecked()
+    view.rerender(tab(false))
+    act(() => emitIpcEvent('plugin.storage_cleared', { pluginId, scope: 'data', generation: 1 }))
+    view.rerender(tab(true))
+    expect(screen.getByRole('switch', { name: '' })).toBe(toggle)
+    expect(toggle).toBeDisabled()
+    await userEvent.click(toggle)
+    expect(ipcApi.request).not.toHaveBeenCalledWith('plugin.settings.set', expect.anything())
+
+    await act(async () => refresh.resolve({ generation: 1, values: {} }))
+    expect(toggle).toBeEnabled()
+    await userEvent.click(toggle)
+    expect(ipcApi.request).toHaveBeenCalledWith('plugin.settings.set', { pluginId, key, value: false, generation: 1 })
+
+    view.rerender(tab(false))
+    view.rerender(tab(true))
+    view.rerender(tab(false))
+    view.rerender(tab(true))
+    await act(async () => stale.resolve({ generation: 1, values: {} }))
+    expect(toggle).toBeDisabled()
+    await act(async () => resumed.resolve({ generation: 1, values: {} }))
+    expect(toggle).toBeEnabled()
+    expect(toggle).not.toBeChecked()
+    await act(async () => save.resolve())
+  })
+
+  it.each(['absent key', 'saved value'])('drops a focused pre-clear draft for %s', async (initialState) => {
+    const pluginId = 'fixture.draft'
+    const registry = new UiPluginRegistry()
+    registry.registerPlugin(
+      defineUiPlugin({
+        id: pluginId,
+        settings: {
+          titleKey: 'Fixture Draft',
+          schema: [{ key: 'mode', type: 'string', labelKey: 'Mode', defaultValue: 'default' }]
+        },
+        setup() {}
+      }),
+      { enabled: true }
+    )
+    const initialValues = initialState === 'saved value' ? { mode: 'saved' } : {}
+    const cleared = Promise.withResolvers<{ generation: number; values: Record<string, unknown> }>()
+    let settingsReads = 0
+    vi.mocked(ipcApi.request).mockImplementation((async (route: string) => {
+      if (route === 'plugin.catalog') return []
+      if (route === 'plugin.settings.get') {
+        return settingsReads++ === 0 ? { generation: 0, values: initialValues } : cleared.promise
+      }
+      return undefined
+    }) as typeof ipcApi.request)
+
+    render(<PluginSettingsDetail pluginId={pluginId} registry={registry} />)
+    const input = await screen.findByDisplayValue(initialValues.mode ?? 'default')
+
+    vi.useFakeTimers()
+    try {
+      act(() => input.focus())
+      fireEvent.change(input, { target: { value: 'discard me' } })
+      act(() => {
+        vi.advanceTimersByTime(249)
+      })
+      act(() => emitIpcEvent('plugin.storage_cleared', { pluginId, scope: 'data', generation: 1 }))
+
+      expect(screen.getByRole('textbox')).toHaveValue('default')
+      act(() => {
+        vi.advanceTimersByTime(250)
+      })
+      fireEvent.blur(screen.getByRole('textbox'))
+      expect(ipcApi.request).not.toHaveBeenCalledWith('plugin.settings.set', expect.anything())
+
+      fireEvent.change(screen.getByRole('textbox'), { target: { value: 'keep me' } })
+      act(() => {
+        vi.advanceTimersByTime(250)
+      })
+      expect(screen.getByRole('textbox')).toHaveValue('keep me')
+      act(() => {
+        emitIpcEvent('plugin.storage_cleared', { pluginId: 'fixture.other', scope: 'data', generation: 2 })
+        emitIpcEvent('plugin.storage_cleared', { pluginId, scope: 'cache' })
+        emitIpcEvent('plugin.storage_cleared', { pluginId, scope: 'data', generation: 1 })
+      })
+      expect(screen.getByRole('textbox')).toHaveValue('keep me')
+      expect(ipcApi.request).toHaveBeenCalledWith('plugin.settings.set', {
+        pluginId,
+        key: 'mode',
+        value: 'keep me',
+        generation: 1
+      })
+      await act(async () => cleared.resolve({ generation: 1, values: {} }))
+      expect(screen.getByRole('textbox')).toHaveValue('keep me')
+
+      fireEvent.change(input, { target: { value: 'pending after clear' } })
+      act(() => emitIpcEvent('plugin.storage_cleared', { pluginId, scope: 'data', generation: 1 }))
+      expect(input).toHaveValue('pending after clear')
+      act(() => {
+        vi.advanceTimersByTime(250)
+      })
+      expect(ipcApi.request).toHaveBeenCalledWith('plugin.settings.set', {
+        pluginId,
+        key: 'mode',
+        value: 'pending after clear',
+        generation: 1
+      })
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('does not save an untouched string with a null default after a settings refresh', async () => {
+    const pluginId = 'fixture.null-default'
+    const registry = new UiPluginRegistry()
+    registry.registerPlugin(
+      defineUiPlugin({
+        id: pluginId,
+        settings: {
+          titleKey: 'Fixture Null Default',
+          schema: [{ key: 'mode', type: 'string', labelKey: 'Mode', defaultValue: null }]
+        },
+        setup() {}
+      }),
+      { enabled: true }
+    )
+    let settingsReads = 0
+    vi.mocked(ipcApi.request).mockImplementation((async (route: string) => {
+      if (route === 'plugin.catalog') return []
+      if (route === 'plugin.settings.get') {
+        return settingsReads++ === 0 ? { generation: 0, values: { mode: 'saved' } } : { generation: 1, values: {} }
+      }
+      return undefined
+    }) as typeof ipcApi.request)
+
+    render(<PluginSettingsDetail pluginId={pluginId} registry={registry} />)
+    const input = await screen.findByDisplayValue('saved')
+    act(() => input.focus())
+    await act(async () => emitIpcEvent('plugin.storage_cleared', { pluginId, scope: 'data', generation: 1 }))
+
+    fireEvent.blur(input)
+    expect(input).toHaveValue('')
+    expect(ipcApi.request).not.toHaveBeenCalledWith('plugin.settings.set', expect.anything())
+  })
+
+  it('ignores obsolete snapshots and save failures during a confirming window reload', async () => {
+    const pluginId = 'fixture.confirming'
+    const registry = new UiPluginRegistry()
+    registry.registerPlugin(
+      defineUiPlugin({
+        id: pluginId,
+        settings: {
+          titleKey: 'Fixture Confirming',
+          schema: [{ key: 'mode', type: 'string', labelKey: 'Mode', defaultValue: 'default' }]
+        },
+        setup() {}
+      }),
+      { enabled: true }
+    )
+    const oldSave = Promise.withResolvers<void>()
+    const oldRead = Promise.withResolvers<{ generation: number; values: Record<string, unknown> }>()
+    const confirmingRead = Promise.withResolvers<{ generation: number; values: Record<string, unknown> }>()
+    let settingsReads = 0
+    vi.mocked(ipcApi.request).mockImplementation((async (route: string, input?: { generation?: number }) => {
+      if (route === 'plugin.catalog') return []
+      if (route === 'plugin.settings.get') {
+        return [
+          { generation: 0, values: { mode: 'saved' } },
+          oldRead.promise,
+          { generation: 2, values: {} },
+          confirmingRead.promise
+        ][settingsReads++]
+      }
+      if (route === 'plugin.settings.set' && input?.generation === 0) return oldSave.promise
+      if (route === 'plugin.clear_data')
+        emitIpcEvent('plugin.storage_cleared', { pluginId, scope: 'data', generation: 2 })
+      return undefined
+    }) as typeof ipcApi.request)
+
+    render(<PluginSettingsDetail pluginId={pluginId} registry={registry} />)
+    const input = await screen.findByDisplayValue('saved')
+    fireEvent.change(input, { target: { value: 'same edit' } })
+    fireEvent.blur(input)
+    expect(input).toHaveValue('same edit')
+
+    act(() => emitIpcEvent('plugin.storage_cleared', { pluginId, scope: 'data', generation: 1 }))
+    expect(input).toHaveValue('default')
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('button', { name: /(more|更多)/i }))
+    await user.click(screen.getByRole('menuitem', { name: /(clear data|清除数据)/i }))
+    await act(async () => fireEvent.click(screen.getByRole('button', { name: /(clear data|清除数据)/i })))
+    expect(input).toHaveValue('default')
+
+    fireEvent.change(input, { target: { value: 'same edit' } })
+    fireEvent.blur(input)
+    expect(input).toHaveValue('same edit')
+    await act(async () => {
+      oldSave.reject(new Error('old save failed'))
+      oldRead.resolve({ generation: 1, values: { mode: 'obsolete snapshot' } })
+    })
+    expect(input).toHaveValue('same edit')
+
+    await act(async () => confirmingRead.resolve({ generation: 2, values: {} }))
+    expect(input).toHaveValue('same edit')
+    expect(ipcApi.request).toHaveBeenCalledWith('plugin.settings.set', {
+      pluginId,
+      key: 'mode',
+      value: 'same edit',
+      generation: 2
+    })
+  })
+
+  it('keeps the newer save after an older failure and applies a subsequent same-generation refresh', async () => {
+    const pluginId = 'fixture.refresh-after-save'
+    const registry = new UiPluginRegistry()
+    registry.registerPlugin(
+      defineUiPlugin({
+        id: pluginId,
+        settings: {
+          titleKey: 'Fixture Refresh After Save',
+          schema: [{ key: 'mode', type: 'string', labelKey: 'Mode', defaultValue: 'default' }]
+        },
+        setup() {}
+      }),
+      { enabled: true }
+    )
+    const olderSave = Promise.withResolvers<void>()
+    let storedMode = 'initial value'
+    vi.mocked(ipcApi.request).mockImplementation((async (route: string, input?: { value?: string }) => {
+      if (route === 'plugin.catalog') return []
+      if (route === 'plugin.settings.get') return { generation: 0, values: { mode: storedMode } }
+      if (route === 'plugin.settings.set' && input?.value === 'older edit') return olderSave.promise
+      if (route === 'plugin.clear_data') throw new Error('clear failed before purge')
+      return undefined
+    }) as typeof ipcApi.request)
+
+    render(<PluginSettingsDetail pluginId={pluginId} registry={registry} />)
+    const input = await screen.findByDisplayValue('initial value')
+    fireEvent.change(input, { target: { value: 'older edit' } })
+    fireEvent.blur(input)
+    expect(ipcApi.request).toHaveBeenCalledWith('plugin.settings.set', {
+      pluginId,
+      key: 'mode',
+      value: 'older edit',
+      generation: 0
+    })
+
+    fireEvent.change(input, { target: { value: 'newer edit' } })
+    await act(async () => fireEvent.blur(input))
+    expect(ipcApi.request).toHaveBeenCalledWith('plugin.settings.set', {
+      pluginId,
+      key: 'mode',
+      value: 'newer edit',
+      generation: 0
+    })
+    await act(async () => olderSave.reject(new Error('older save failed')))
+    expect(input).toHaveValue('newer edit')
+
+    storedMode = 'refreshed value'
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('button', { name: /(more|更多)/i }))
+    await user.click(screen.getByRole('menuitem', { name: /(clear data|清除数据)/i }))
+    await act(async () => fireEvent.click(screen.getByRole('button', { name: /(clear data|清除数据)/i })))
+    expect(input).toHaveValue('refreshed value')
   })
 
   it('keeps inert UI plugins inactive when plugin.list rejects or reports disabled, and activates only enabled plugins', async () => {
@@ -643,7 +987,7 @@ describe('PluginsSettings lifecycle sync and Clear Data', () => {
         ]
       }
       if (route === 'plugin.settings.get') {
-        return { maxRetries: 10 }
+        return { generation: 0, values: { maxRetries: 10 } }
       }
       return undefined
     }) as typeof ipcApi.request)
@@ -664,9 +1008,116 @@ describe('PluginsSettings lifecycle sync and Clear Data', () => {
       expect(ipcApi.request).toHaveBeenCalledWith('plugin.settings.set', {
         pluginId: 'fixture.number',
         key: 'maxRetries',
-        value: 0
+        value: 0,
+        generation: 0
       })
     })
+  })
+
+  function mockInstalledPlugin(skillsCount: number) {
+    const plugin = {
+      id: 'atlas',
+      version: '1.0.0',
+      builtin: false,
+      installState: 'installed-enabled',
+      runtimeState: 'active',
+      generation: 1,
+      source: 'local',
+      display: { displayName: 'Atlas' },
+      skills: Array.from({ length: skillsCount }, (_, i) => ({
+        id: `tool-${i}`,
+        name: `Tool ${i}`,
+        relativeDir: `skills/tool-${i}`
+      })),
+      mcpServers: [],
+      diagnostics: []
+    }
+    vi.mocked(ipcApi.request).mockImplementation((async (route: string) => {
+      if (route === 'plugin.catalog') return [plugin]
+      if (route === 'plugin.get') return plugin
+      if (route === 'plugin.settings.get') return { generation: 0, values: {} }
+      return undefined
+    }) as typeof ipcApi.request)
+
+    return plugin
+  }
+
+  it.each([
+    [0, null],
+    [1, '1 competenza'],
+    [2, '2 competenze']
+  ])('renders the Italian plugin list with skill count %i and badge %s', async (count, badge) => {
+    await i18n.changeLanguage('it-IT')
+    mockInstalledPlugin(count)
+    renderWithSWR(<PluginsSettings registry={new UiPluginRegistry()} />)
+
+    expect(await screen.findByText('Atlas')).toBeVisible()
+    expect(screen.queryByText('1 competenze')).not.toBeInTheDocument()
+    if (badge) {
+      expect(screen.getByText(badge)).toBeVisible()
+    } else {
+      expect(screen.queryByText(/competen/i)).not.toBeInTheDocument()
+    }
+    expect(screen.queryByText(/skill/i)).not.toBeInTheDocument()
+  })
+
+  it.each([
+    ['it-it', '10 competenze', 'Competenze (10)', 'Atlas insieme alle competenze incluse'],
+    ['en-us', '10 Skills', 'Skills (10)', 'Atlas along with its bundled skills']
+  ])('uses consistent installed plugin skill terminology in %s', async (locale, badge, heading, description) => {
+    await i18n.changeLanguage(locale)
+    const registry = new UiPluginRegistry()
+    const plugin = mockInstalledPlugin(10)
+    const user = userEvent.setup()
+    const list = renderWithSWR(<PluginsSettings registry={registry} />)
+    expect(await screen.findByText(badge)).toBeVisible()
+    list.unmount()
+
+    renderWithSWR(<PluginSettingsDetail pluginId={plugin.id} registry={registry} />)
+    expect(await screen.findByText(heading)).toBeVisible()
+    await user.click(screen.getByRole('button', { name: i18n.t('common.more') }))
+    await user.click(screen.getByRole('menuitem', { name: i18n.t('settings.plugins.uninstall') }))
+    expect(await screen.findByText(description, { exact: false })).toBeVisible()
+  })
+
+  it('lets the enable toggle wrap below the skill count badge in a narrow plugin row', async () => {
+    await i18n.changeLanguage('it-it')
+    const registry = new UiPluginRegistry()
+    const plugin = {
+      id: 'qa',
+      version: '0.0.0',
+      builtin: false,
+      installState: 'installed-enabled',
+      runtimeState: 'active',
+      generation: 1,
+      source: 'local',
+      display: { displayName: 'QA' },
+      skills: [
+        { id: 'one', name: 'One', relativeDir: 'skills/one' },
+        { id: 'two', name: 'Two', relativeDir: 'skills/two' }
+      ],
+      mcpServers: [],
+      diagnostics: []
+    }
+    vi.mocked(ipcApi.request).mockImplementation((async (route: string) => {
+      if (route === 'plugin.catalog') return [plugin]
+      if (route === 'plugin.get') return plugin
+      if (route === 'plugin.settings.get') return { generation: 0, values: {} }
+      return undefined
+    }) as typeof ipcApi.request)
+
+    renderWithSWR(<PluginsSettings registry={registry} />)
+    const badge = await screen.findByText('2 competenze')
+    const row = badge.closest('[role=button]')
+    const settingRow = row?.firstElementChild
+    expect(settingRow).toBeTruthy()
+
+    // At the minimum window size with 200% zoom the row is ~174 CSS px wide and the badge cannot shrink,
+    // so the controls must be able to wrap instead of squeezing the badge into the toggle.
+    expect(settingRow).not.toHaveClass('flex-nowrap')
+    expect(settingRow).toHaveClass('flex-wrap')
+    expect(settingRow?.firstElementChild?.className).toMatch(/\bbasis-/)
+    expect(settingRow?.lastElementChild).toHaveClass('ml-auto')
   })
 
   it('installs an external plugin via preview + confirm and renders Skills, MCP servers, Information, and Uninstall on detail page', async () => {
@@ -724,7 +1175,7 @@ describe('PluginsSettings lifecycle sync and Clear Data', () => {
       }
       if (route === 'plugin.install.confirm') return installedItem
       if (route === 'plugin.uninstall') return undefined
-      if (route === 'plugin.settings.get') return {}
+      if (route === 'plugin.settings.get') return { generation: 0, values: {} }
       return undefined
     }) as typeof ipcApi.request)
 
@@ -750,10 +1201,21 @@ describe('PluginsSettings lifecycle sync and Clear Data', () => {
     unmount()
 
     // Now render detail page for the installed external plugin
+    let attempts = 0
     vi.mocked(ipcApi.request).mockImplementation((async (route: string) => {
-      if (route === 'plugin.get') return installedItem
-      if (route === 'plugin.settings.get') return {}
-      if (route === 'plugin.uninstall') return undefined
+      if (route === 'plugin.get') return attempts ? null : installedItem
+      if (route === 'plugin.settings.get') return { generation: 0, values: {} }
+      if (route === 'plugin.uninstall' && ++attempts === 1) {
+        emitIpcEvent('plugin.state_changed', {
+          id: 'cloudflare',
+          version: '1.0.4',
+          builtin: false,
+          installState: 'uninstalled',
+          runtimeState: 'disposed',
+          generation: 0
+        } satisfies PluginDescriptorSummary)
+        throw new Error('cleanup denied')
+      }
       return undefined
     }) as typeof ipcApi.request)
 
@@ -775,7 +1237,13 @@ describe('PluginsSettings lifecycle sync and Clear Data', () => {
     await waitFor(() => {
       expect(ipcApi.request).toHaveBeenCalledWith('plugin.uninstall', { pluginId: 'cloudflare' })
     })
-    expect(navigateMock).toHaveBeenCalledWith({ to: '/app/marketplace/plugins' })
+    expect(navigateMock).not.toHaveBeenCalled()
+    const retry = await screen.findByRole('button', { name: /(retry|重试)/i })
+    await waitFor(() => expect(retry).toBeEnabled())
+    await user.click(retry)
+    await waitFor(() => expect(navigateMock).toHaveBeenCalledWith({ to: '/app/marketplace/plugins' }))
+    expect(attempts).toBe(2)
+    expect(ipcApi.request).toHaveBeenCalledWith('plugin.uninstall', { pluginId: 'cloudflare', cleanupOnly: true })
   })
 
   it('navigates when clicking a flat plugin list row and filters via search', async () => {
@@ -870,7 +1338,7 @@ describe('PluginsSettings lifecycle sync and Clear Data', () => {
 
     vi.mocked(ipcApi.request).mockImplementation((async (route: string) => {
       if (route === 'plugin.get') return itemWithIds
-      if (route === 'plugin.settings.get') return {}
+      if (route === 'plugin.settings.get') return { generation: 0, values: {} }
       return undefined
     }) as typeof ipcApi.request)
 
@@ -994,42 +1462,219 @@ describe('PluginsSettings lifecycle sync and Clear Data', () => {
     })
   })
 
-  it('clamps long plugin descriptions with Expand/Collapse and hides synthetic v0.0.0 in detail header', async () => {
-    const registry = new UiPluginRegistry()
-    const user = userEvent.setup()
-    const longDescription = 'Long plugin description '.repeat(12).trim()
-    vi.mocked(ipcApi.request).mockImplementation((async (route: string) => {
-      if (route === 'plugin.catalog' || route === 'plugin.get') {
-        const longItem = {
-          id: 'long-desc-plugin',
-          version: '0.0.0',
-          builtin: false,
-          installState: 'installed-enabled' as const,
-          runtimeState: 'active' as const,
-          generation: 1,
-          source: 'remote' as const,
-          manifestSource: 'skills-collection',
-          display: { displayName: 'Long Desc Plugin', shortDescription: longDescription },
-          skills: [],
-          mcpServers: [],
-          diagnostics: []
+  describe('plugin description overflow', () => {
+    const originalResizeObserver = globalThis.ResizeObserver
+    const originalFonts = Object.getOwnPropertyDescriptor(document, 'fonts')
+    const description = 'Plugin description '.repeat(9).trim()
+
+    afterEach(() => {
+      vi.restoreAllMocks()
+      globalThis.ResizeObserver = originalResizeObserver
+      document.documentElement.style.removeProperty('--app-user-font-family')
+      if (originalFonts) Object.defineProperty(document, 'fonts', originalFonts)
+      else Reflect.deleteProperty(document, 'fonts')
+    })
+
+    const longUrl = `https://docs.example.com/${'a'.repeat(450)}#anchor`
+    const clippedWidth = { scrollWidth: 3263, clientWidth: 856 }
+
+    async function renderDescription(
+      longDescription: string,
+      initialHeight: number,
+      initialWidth = { scrollWidth: 0, clientWidth: 0 }
+    ) {
+      let width = initialWidth
+      let currentDescription = longDescription
+      let fullHeight = initialHeight
+      let notifyResize: (() => void) | undefined
+      globalThis.ResizeObserver = class {
+        constructor(private callback: ResizeObserverCallback) {}
+        private notify = () => this.callback([], this)
+        observe(target: Element) {
+          if (target instanceof HTMLParagraphElement && target.textContent === longDescription) {
+            notifyResize = this.notify
+          }
         }
-        return route === 'plugin.catalog' ? [longItem] : longItem
+        disconnect() {
+          if (notifyResize === this.notify) notifyResize = undefined
+        }
+        unobserve() {}
       }
-      if (route === 'plugin.settings.get') return {}
-      return undefined
-    }) as typeof ipcApi.request)
 
-    renderWithSWR(<PluginSettingsDetail pluginId="long-desc-plugin" registry={registry} />)
+      // jsdom has no layout. Three 20px lines clip the paragraph only while collapsed.
+      vi.spyOn(HTMLParagraphElement.prototype, 'scrollWidth', 'get').mockImplementation(() => width.scrollWidth)
+      vi.spyOn(HTMLParagraphElement.prototype, 'clientWidth', 'get').mockImplementation(() => width.clientWidth)
+      vi.spyOn(HTMLParagraphElement.prototype, 'scrollHeight', 'get').mockImplementation(() => fullHeight)
+      vi.spyOn(HTMLParagraphElement.prototype, 'clientHeight', 'get').mockImplementation(
+        function (this: HTMLParagraphElement) {
+          return this.classList.contains('line-clamp-3') ? Math.min(60, fullHeight) : fullHeight
+        }
+      )
 
-    const descParagraph = await screen.findByText(longDescription)
-    expect(descParagraph).toHaveClass('line-clamp-3')
-    expect(screen.queryByText('v0.0.0')).not.toBeInTheDocument()
+      const registry = new UiPluginRegistry()
+      vi.mocked(ipcApi.request).mockImplementation((async (route: string) => {
+        if (route === 'plugin.catalog' || route === 'plugin.get') {
+          const longItem = {
+            id: 'long-desc-plugin',
+            version: '0.0.0',
+            builtin: false,
+            installState: 'installed-enabled' as const,
+            runtimeState: 'active' as const,
+            generation: 1,
+            source: 'remote' as const,
+            manifestSource: 'skills-collection',
+            display: { displayName: 'Long Desc Plugin', shortDescription: currentDescription },
+            skills: [],
+            mcpServers: [],
+            diagnostics: []
+          }
+          return route === 'plugin.catalog' ? [longItem] : longItem
+        }
+        if (route === 'plugin.settings.get') return { generation: 0, values: {} }
+        return undefined
+      }) as typeof ipcApi.request)
 
-    const expandButton = screen.getByRole('button', { name: /(expand|展开)/i })
-    await user.click(expandButton)
-    expect(descParagraph).not.toHaveClass('line-clamp-3')
-    expect(screen.getByRole('button', { name: /(collapse|收起)/i })).toBeInTheDocument()
+      const cache = new Map()
+      const tab = (visible: boolean) => (
+        <SWRConfig value={{ provider: () => cache }}>
+          <Activity mode={visible ? 'visible' : 'hidden'}>
+            <PluginSettingsDetail pluginId="long-desc-plugin" registry={registry} />
+          </Activity>
+        </SWRConfig>
+      )
+      const view = render(tab(true))
+
+      const paragraph = await screen.findByText(longDescription.replace(/\s+/g, ' '))
+      return {
+        paragraph,
+        setFullHeight(height: number) {
+          fullHeight = height
+        },
+        setVisible(visible: boolean) {
+          view.rerender(tab(visible))
+        },
+        updateDescription(text: string, height: number) {
+          currentDescription = text
+          fullHeight = height
+          act(() => emitIpcEvent('plugin.state_changed', { id: 'long-desc-plugin', version: '1.0.0' }))
+        },
+        resize(height: number, nextWidth = width) {
+          width = nextWidth
+          fullHeight = height
+          act(() => {
+            notifyResize?.()
+          })
+        }
+      }
+    }
+
+    async function expandAndCollapse(paragraph: HTMLElement) {
+      const user = userEvent.setup()
+      // A missing clamp on collapse would leave all lines visible after the second click.
+      expect(paragraph).toHaveClass('line-clamp-3')
+      await user.click(screen.getByRole('button', { name: 'Expand' }))
+      expect(paragraph).not.toHaveClass('line-clamp-3')
+      await user.click(screen.getByRole('button', { name: 'Collapse', expanded: true }))
+      expect(paragraph).toHaveClass('line-clamp-3')
+      expect(screen.getByRole('button', { name: 'Expand', expanded: false })).toBeVisible()
+    }
+
+    it('expands and reclamps a horizontally clipped URL even when both heights are 60px', async () => {
+      const user = userEvent.setup()
+      const { paragraph } = await renderDescription(longUrl, 60, clippedWidth)
+      await user.click(screen.getByRole('button', { name: 'Expand', expanded: false }))
+      expect(paragraph).not.toHaveClass('line-clamp-3')
+      expect(paragraph).toHaveClass('wrap-anywhere', 'select-text')
+      expect(paragraph).toBeVisible()
+      expect(paragraph.textContent).toBe(longUrl)
+
+      await user.click(screen.getByRole('button', { name: 'Collapse', expanded: true }))
+      expect(paragraph).toHaveClass('line-clamp-3')
+      expect(screen.getByRole('button', { name: 'Expand', expanded: false })).toBeVisible()
+    })
+
+    it('hides Expand when the window widens enough to fit the URL', async () => {
+      const { resize } = await renderDescription(longUrl, 60, clippedWidth)
+      expect(screen.getByRole('button', { name: 'Expand' })).toBeVisible()
+      resize(60, { scrollWidth: 3263, clientWidth: 3263 })
+      expect(screen.queryByRole('button', { name: 'Expand' })).not.toBeInTheDocument()
+    })
+
+    it('keeps a horizontally clipped URL expanded across tab switches', async () => {
+      const { paragraph, setVisible } = await renderDescription(longUrl, 60, clippedWidth)
+      await userEvent.click(screen.getByRole('button', { name: 'Expand' }))
+      setVisible(false)
+      setVisible(true)
+      expect(await screen.findByRole('button', { name: 'Collapse', expanded: true })).toBeVisible()
+      expect(paragraph).not.toHaveClass('line-clamp-3')
+    })
+
+    it('remeasures a three-line box when the application font changes without resizing', async () => {
+      const { paragraph, setFullHeight } = await renderDescription(description, 60)
+      expect(screen.queryByRole('button', { name: 'Expand' })).not.toBeInTheDocument()
+
+      setFullHeight(80)
+      document.documentElement.style.setProperty('--app-user-font-family', "'Courier New'")
+      expect(await screen.findByRole('button', { name: 'Expand' })).toBeVisible()
+      await expandAndCollapse(paragraph)
+
+      setFullHeight(60)
+      document.documentElement.style.removeProperty('--app-user-font-family')
+      await waitFor(() => expect(screen.queryByRole('button', { name: 'Expand' })).not.toBeInTheDocument())
+    })
+
+    it('detects clipping when a later web font finishes loading', async () => {
+      const fonts = new EventTarget()
+      Object.defineProperty(document, 'fonts', { configurable: true, value: fonts })
+      const { setFullHeight } = await renderDescription(description, 60)
+      expect(screen.queryByRole('button', { name: 'Expand' })).not.toBeInTheDocument()
+
+      setFullHeight(80)
+      act(() => {
+        fonts.dispatchEvent(new Event('loadingdone'))
+      })
+      expect(screen.getByRole('button', { name: 'Expand' })).toBeVisible()
+    })
+
+    it('keeps the description expanded across tab switches until its text changes', async () => {
+      const { setVisible, updateDescription } = await renderDescription(description, 80)
+      await userEvent.click(screen.getByRole('button', { name: 'Expand' }))
+      setVisible(false)
+      setVisible(true)
+      expect(await screen.findByRole('button', { name: 'Collapse', expanded: true })).toBeVisible()
+      // Reapplying the clamp on tab restoration would hide the fourth line.
+      expect(screen.getByText(description)).not.toHaveClass('line-clamp-3')
+
+      updateDescription('Updated description', 40)
+      expect(await screen.findByText('Updated description')).toHaveClass('line-clamp-3')
+      expect(screen.queryByRole('button', { name: /Expand|Collapse/ })).not.toBeInTheDocument()
+    })
+
+    it('expands and reclamps 140 Chinese characters at 479px and hides synthetic v0.0.0', async () => {
+      const { paragraph } = await renderDescription('这是插件的详细说明文'.repeat(14), 80)
+      expect(screen.queryByText('v0.0.0')).not.toBeInTheDocument()
+      await expandAndCollapse(paragraph)
+    })
+
+    it.each([
+      ['English', 'Long plugin description '.repeat(12).trim(), 100],
+      ['mixed Chinese and English', '插件功能 Plugin tools '.repeat(7).trim(), 80]
+    ] as const)('updates the %s description controls when the window resizes', async (_, description, height) => {
+      const { paragraph, resize } = await renderDescription(description, 40)
+      expect(screen.queryByRole('button', { name: 'Expand' })).not.toBeInTheDocument()
+      resize(height)
+      await expandAndCollapse(paragraph)
+      resize(40)
+      expect(screen.queryByRole('button', { name: 'Expand' })).not.toBeInTheDocument()
+    })
+
+    it.each(['Short description', 'Short\ndescription'])(
+      'omits Expand when "%s" fits on one line',
+      async (description) => {
+        await renderDescription(description, 20)
+        expect(screen.queryByRole('button', { name: 'Expand' })).not.toBeInTheDocument()
+      }
+    )
   })
 
   it('patches state_changed in place for loaded plugins without refetching plugin.catalog', async () => {
@@ -1095,7 +1740,7 @@ describe('PluginsSettings lifecycle sync and Clear Data', () => {
     }
     vi.mocked(ipcApi.request).mockImplementation((async (route: string, input?: unknown) => {
       if (route === 'plugin.get' && (input as { pluginId?: string })?.pluginId === 'detail-only') return item
-      if (route === 'plugin.settings.get') return {}
+      if (route === 'plugin.settings.get') return { generation: 0, values: {} }
       return undefined
     }) as typeof ipcApi.request)
 
@@ -1128,7 +1773,7 @@ describe('PluginsSettings lifecycle sync and Clear Data', () => {
     vi.mocked(ipcApi.request).mockImplementation((async (route: string) => {
       if (route === 'plugin.catalog') return [item]
       if (route === 'plugin.get') return pendingDetail
-      if (route === 'plugin.settings.get') return {}
+      if (route === 'plugin.settings.get') return { generation: 0, values: {} }
       return undefined
     }) as typeof ipcApi.request)
 
@@ -1144,5 +1789,88 @@ describe('PluginsSettings lifecycle sync and Clear Data', () => {
     await act(async () => {
       resolveDetail(item)
     })
+  })
+
+  it('renders plugin svgIcon from UiPluginRegistry when logoDataUrl is absent and gives logoDataUrl precedence', async () => {
+    const registry = new UiPluginRegistry()
+    const bridge = attachPluginI18nBridge(registry, i18n)
+    const svgA = '<svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="6"/></svg>'
+    const svgB = '<svg viewBox="0 0 16 16"><rect width="12" height="12"/></svg>'
+    const dataUrl = 'data:image/png;base64,iVBORw0KGgo='
+
+    try {
+      registry.registerPlugin(
+        defineUiPlugin({
+          id: 'fixture.builtin-icon',
+          svgIcon: svgA,
+          i18n: { resources: { 'en-US': { 'plugin.title': 'Builtin Icon Plugin' } } },
+          settings: { titleKey: 'plugin.title' },
+          setup() {}
+        }),
+        { enabled: false }
+      )
+      registry.registerPlugin(
+        defineUiPlugin({
+          id: 'fixture.package-logo',
+          svgIcon: svgB,
+          setup() {}
+        })
+      )
+
+      const items = [
+        {
+          id: 'fixture.builtin-icon',
+          version: '0.0.1',
+          builtin: true,
+          installState: 'installed-disabled' as const,
+          runtimeState: 'dormant' as const,
+          generation: 1,
+          source: 'builtin' as const,
+          display: { displayName: 'Builtin Icon Plugin' },
+          skills: [],
+          mcpServers: [],
+          diagnostics: []
+        },
+        {
+          id: 'fixture.package-logo',
+          version: '1.0.0',
+          builtin: false,
+          installState: 'installed-enabled' as const,
+          runtimeState: 'active' as const,
+          generation: 1,
+          source: 'local' as const,
+          display: { displayName: 'Package Logo Plugin', logoDataUrl: dataUrl },
+          skills: [],
+          mcpServers: [],
+          diagnostics: []
+        }
+      ]
+
+      vi.mocked(ipcApi.request).mockImplementation((async (route: string, input?: unknown) => {
+        if (route === 'plugin.catalog') return items
+        if (route === 'plugin.get') {
+          const id = (input as { pluginId?: string })?.pluginId
+          return items.find((item) => item.id === id) ?? null
+        }
+        if (route === 'plugin.settings.get') return { generation: 0, values: {} }
+        return undefined
+      }) as typeof ipcApi.request)
+
+      const listView = renderWithSWR(<PluginsSettings registry={registry} />)
+      expect(await screen.findByText('Builtin Icon Plugin')).toBeInTheDocument()
+      const imgs = listView.container.querySelectorAll('img')
+      expect(Array.from(imgs).map((img) => img.getAttribute('src'))).toContain(
+        `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svgA)}`
+      )
+      expect(Array.from(imgs).map((img) => img.getAttribute('src'))).toContain(dataUrl)
+      listView.unmount()
+
+      const detailView = renderWithSWR(<PluginSettingsDetail pluginId="fixture.builtin-icon" registry={registry} />)
+      expect(await screen.findByText('Builtin Icon Plugin')).toBeInTheDocument()
+      const detailImg = detailView.container.querySelector('img')
+      expect(detailImg).toHaveAttribute('src', `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svgA)}`)
+    } finally {
+      bridge.dispose()
+    }
   })
 })

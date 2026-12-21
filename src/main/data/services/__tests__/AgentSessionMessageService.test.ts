@@ -1003,7 +1003,7 @@ describe('AgentSessionMessageService', () => {
       }
     }
 
-    it('keeps the task title across imported messages in source order despite inverted timestamps (#27831)', () => {
+    it.each(['Verify plan title order', '20261216'])('keeps "%s" despite inverted timestamps (#27831)', (subject) => {
       application.get('DbService').withWriteTx((tx) => {
         agentSessionMessageService.importMessagesTx(tx, SESSION_ID, [
           {
@@ -1016,7 +1016,7 @@ describe('AgentSessionMessageService', () => {
             provenance: { source: 'claude-code', sourceOrder: 0 }
           },
           {
-            ...assistant('claude-z-create', 200, createTask('Verify plan title order')),
+            ...assistant('claude-z-create', 200, createTask(subject)),
             provenance: { source: 'claude-code', sourceOrder: 1 }
           },
           {
@@ -1029,8 +1029,8 @@ describe('AgentSessionMessageService', () => {
       const deferred = agentSessionMessageService.listSessionMessages(SESSION_ID, { deferToolOutputs: true })
       for (const { items } of [deferred, agentSessionMessageService.listSessionMessages(SESSION_ID)]) {
         expect(items.map((row) => row.id)).toEqual(['claude-a-complete', 'claude-z-create', 'claude-user'])
-        expect(items[1].data.parts?.at(-1)).toEqual(taskPlan('Verify plan title order', 'pending'))
-        expect(items[0].data.parts?.at(-1)).toEqual(taskPlan('Verify plan title order', 'completed'))
+        expect(items[1].data.parts?.at(-1)).toEqual(taskPlan(subject, 'pending'))
+        expect(items[0].data.parts?.at(-1)).toEqual(taskPlan(subject, 'completed'))
       }
       expect(deferred.items[0].partIds?.at(-1)).toBe('task-plan:claude-a-complete')
       expect(deferred.items[0].partPositions?.at(-1)).toBeNull()
@@ -1041,6 +1041,40 @@ describe('AgentSessionMessageService', () => {
         deferToolOutputs: true
       })
       expect(deferredSingle?.data.parts?.at(-1)).toEqual(taskPlan('24', 'completed'))
+    })
+
+    it.each(['Verify the plan', '20261216', '24'])('keeps "%s" after a backdated description update', (subject) => {
+      const update: CherryMessagePart = {
+        type: 'dynamic-tool',
+        toolCallId: 'progress',
+        toolName: 'TaskUpdate',
+        state: 'output-available',
+        input: { taskId: '24', description: 'Check both history readers', status: 'in_progress' },
+        output: { success: true }
+      }
+      const messages = [
+        assistant('create', 200, createTask(subject)),
+        assistant('progress', 100, update),
+        assistant('complete', 300, completeTask)
+      ]
+      application.get('DbService').withWriteTx((tx) => {
+        agentSessionMessageService.importMessagesTx(
+          tx,
+          SESSION_ID,
+          messages.map((message, sourceOrder) => ({ ...message, provenance: { source: 'claude-code', sourceOrder } }))
+        )
+      })
+
+      for (const deferToolOutputs of [false, true]) {
+        const { items } = agentSessionMessageService.listSessionMessages(SESSION_ID, { deferToolOutputs })
+        const completion = items.find((item) => item.id === 'complete')
+        expect(completion?.data.parts?.at(-1)).toMatchObject({
+          type: 'data-agent-plan',
+          data: {
+            entries: [{ id: '24', content: subject, activeForm: 'Check both history readers', status: 'completed' }]
+          }
+        })
+      }
     })
 
     it('replays an imported creation before a native completion with an earlier timestamp', () => {
@@ -1139,6 +1173,97 @@ describe('AgentSessionMessageService', () => {
     ).toEqual(Array.from({ length: 8 }, (_, index) => 'tail-' + index))
     expect(getImportedHistoryState(dbh.db, SESSION_ID)?.messageCount).toBe(8)
     expect(dbh.db.select().from(appStateTable).all()).toHaveLength(9)
+  })
+
+  it.each(['insert', 'update'])('saves the answer without a missing context or its checkpoint on %s', (operation) => {
+    const message = {
+      id: ASSISTANT_MESSAGE_ID,
+      role: 'assistant' as const,
+      data: { parts: [{ type: 'text' as const, text: 'Answer' }] }
+    }
+    if (operation === 'update') {
+      agentSessionMessageService.saveMessage({
+        sessionId: SESSION_ID,
+        message: { ...message, status: 'pending', data: {} }
+      })
+    }
+    agentSessionMessageService.saveMessage({
+      sessionId: SESSION_ID,
+      message,
+      contextId: 'missing-context',
+      runtimeAnchor: { checkpoint: { runtime: 'pi', runtimeSessionId: 'native', leafId: 'answer' } }
+    })
+    expect(
+      dbh.db.select().from(agentSessionMessageTable).where(eq(agentSessionMessageTable.id, message.id)).get()
+    ).toMatchObject({ contextId: null, status: 'success' })
+    expect(agentSessionMessageService.getSessionMessage(SESSION_ID, message.id).data.parts).toEqual(message.data.parts)
+    expect(agentSessionContextService.readCheckpointTx(dbh.db, 'missing-context', message.id)).toBeUndefined()
+  })
+
+  it('does not attach an answer to another session’s context', async () => {
+    await seedSession({ id: 'other', name: 'Other', orderKey: 'a1' })
+    const context = agentSessionContextService.reserveBranchTx(dbh.db, {
+      sessionId: 'other',
+      runtimeKind: 'claude-code',
+      nativeThreadId: 'other-thread',
+      status: 'active'
+    })
+    const saved = agentSessionMessageService.saveMessage({
+      sessionId: SESSION_ID,
+      nativeContextId: context.id,
+      message: { role: 'assistant', data: {} }
+    })
+    expect(
+      dbh.db.select().from(agentSessionMessageTable).where(eq(agentSessionMessageTable.id, saved.id)).get()?.contextId
+    ).toBeNull()
+  })
+
+  it('identifies a missing parent in an existing session', () => {
+    expect(() =>
+      agentSessionMessageService.saveMessage({
+        sessionId: SESSION_ID,
+        parentId: USER_MESSAGE_ID,
+        message: { role: 'assistant', data: {} }
+      })
+    ).toThrow(
+      expect.objectContaining({
+        code: 'NOT_FOUND',
+        detailI18nValues: { resource: 'Message parent', id: USER_MESSAGE_ID, sessionId: SESSION_ID }
+      })
+    )
+  })
+
+  it('clears a missing model on insert while SQLite still rejects a dangling model', () => {
+    const saved = agentSessionMessageService.saveMessage({
+      sessionId: SESSION_ID,
+      message: { role: 'assistant', data: {}, modelId: 'missing::model' }
+    })
+    expect(saved.modelId).toBeNull()
+    expect(() =>
+      dbh.db
+        .update(agentSessionMessageTable)
+        .set({ modelId: 'missing::model' })
+        .where(eq(agentSessionMessageTable.id, saved.id))
+        .run()
+    ).toThrow(/FOREIGN KEY constraint failed/)
+  })
+
+  it.each([undefined, ASSISTANT_MESSAGE_ID])('identifies a missing session before resolving parent %s', (parentId) => {
+    const sessionId = 'missing-session'
+    expect(() =>
+      agentSessionMessageService.saveMessage({
+        sessionId,
+        parentId,
+        message: { role: 'assistant', data: {} }
+      })
+    ).toThrow(
+      expect.objectContaining({
+        code: 'NOT_FOUND',
+        i18nKey: 'turn.persist_failed',
+        detailI18nKey: 'turn.persist_missing_reference',
+        detailI18nValues: { resource: 'Session', id: sessionId, sessionId }
+      })
+    )
   })
 
   describe('native fork persistence', () => {
@@ -2491,8 +2616,47 @@ describe('AgentSessionMessageService', () => {
       const row = agentSessionMessageService.getSessionMessage(SESSION_ID, PENDING)
       const [session] = await dbh.db.select().from(agentSessionTable).where(eq(agentSessionTable.id, SESSION_ID))
       expect(row.status).toBe('error')
-      expect(row.data).toEqual(finalizedData)
+      expect(row.data.parts).toEqual([
+        { type: 'text', text: 'terminalized' },
+        expect.objectContaining({
+          type: 'data-error',
+          data: expect.objectContaining({ i18nKey: 'turn.orphaned_by_restart', errorSource: 'local' })
+        })
+      ])
       expect(session.lastActivityAt).toBe(1_000)
+    })
+
+    it('attaches custom sentinel on empty orphaned rows and avoids duplicate data-error parts', () => {
+      const EMPTY_PENDING = '018f6ed6-73b8-7f40-8d0d-9bb2f8f1d091'
+      const ERRORED_PENDING = '018f6ed6-73b8-7f40-8d0d-9bb2f8f1d092'
+      agentSessionMessageService.saveMessage({
+        sessionId: SESSION_ID,
+        message: { id: EMPTY_PENDING, role: 'assistant', status: 'pending', data: { parts: [] } }
+      })
+      agentSessionMessageService.saveMessage({
+        sessionId: SESSION_ID,
+        message: { id: ERRORED_PENDING, role: 'assistant', status: 'pending', data: { parts: [] } }
+      })
+      const existingError = { type: 'data-error' as const, data: { name: 'Error', message: 'existing', stack: null } }
+
+      agentSessionMessageService.resolveCrashOrphanedMessages(
+        [
+          { id: EMPTY_PENDING, data: { parts: [] } },
+          { id: ERRORED_PENDING, data: { parts: [existingError] } }
+        ],
+        [SESSION_ID],
+        'turn.interrupted'
+      )
+
+      expect(agentSessionMessageService.getSessionMessage(SESSION_ID, EMPTY_PENDING).data.parts).toEqual([
+        expect.objectContaining({
+          type: 'data-error',
+          data: expect.objectContaining({ i18nKey: 'turn.interrupted', errorSource: 'local' })
+        })
+      ])
+      expect(agentSessionMessageService.getSessionMessage(SESSION_ID, ERRORED_PENDING).data.parts).toEqual([
+        existingError
+      ])
     })
 
     it('finds settled assistant rows whose approval registry was lost on restart', () => {
@@ -3097,7 +3261,14 @@ describe('AgentSessionMessageService', () => {
 
     agentSessionMessageService.markAssistantMessageTerminalError(SESSION_ID, ASSISTANT_MESSAGE_ID)
 
-    expect(agentSessionMessageService.getSessionMessage(SESSION_ID, ASSISTANT_MESSAGE_ID).status).toBe('error')
+    const marked = agentSessionMessageService.getSessionMessage(SESSION_ID, ASSISTANT_MESSAGE_ID)
+    expect(marked.status).toBe('error')
+    expect(marked.data.parts).toEqual([
+      expect.objectContaining({
+        type: 'data-error',
+        data: expect.objectContaining({ i18nKey: 'turn.persist_failed', errorSource: 'local' })
+      })
+    ])
     expect(agentSessionMessageService.getLastRuntimeResumeToken(SESSION_ID)).toBe('resume-token')
     expect(notifyDataApiDataChangeMock).toHaveBeenCalledWith([
       {
@@ -3106,6 +3277,46 @@ describe('AgentSessionMessageService', () => {
         routeParams: { sessionId: SESSION_ID },
         entityIds: [ASSISTANT_MESSAGE_ID]
       }
+    ])
+  })
+
+  it('preserves existing parts and skips duplicate sentinel in markAssistantMessageTerminalError', () => {
+    const PARTIAL_ID = '018f6ed6-73b8-7f40-8d0d-9bb2f8f1d098'
+    const ALREADY_ERRORED_ID = '018f6ed6-73b8-7f40-8d0d-9bb2f8f1d099'
+    const existingError = { type: 'data-error' as const, data: { name: 'Error', message: 'boom', stack: null } }
+
+    agentSessionMessageService.saveMessage({
+      sessionId: SESSION_ID,
+      message: {
+        id: PARTIAL_ID,
+        role: 'assistant',
+        status: 'pending',
+        data: { parts: [{ type: 'text', text: 'partial' }] }
+      }
+    })
+    agentSessionMessageService.saveMessage({
+      sessionId: SESSION_ID,
+      message: {
+        id: ALREADY_ERRORED_ID,
+        role: 'assistant',
+        status: 'pending',
+        data: { parts: [existingError] }
+      }
+    })
+
+    agentSessionMessageService.markAssistantMessageTerminalError(SESSION_ID, PARTIAL_ID, {
+      name: 'DeliveryError',
+      message: 'launch failed',
+      stack: null
+    })
+    agentSessionMessageService.markAssistantMessageTerminalError(SESSION_ID, ALREADY_ERRORED_ID)
+
+    expect(agentSessionMessageService.getSessionMessage(SESSION_ID, PARTIAL_ID).data.parts).toEqual([
+      { type: 'text', text: 'partial' },
+      { type: 'data-error', data: { name: 'DeliveryError', message: 'launch failed', stack: null } }
+    ])
+    expect(agentSessionMessageService.getSessionMessage(SESSION_ID, ALREADY_ERRORED_ID).data.parts).toEqual([
+      existingError
     ])
   })
 
@@ -4700,6 +4911,31 @@ describe('AgentSessionMessageService', () => {
       ).toMatchObject({ inputTokens: 10, outputTokens: 5, totalTokens: 15, requestCount: 1 })
     })
 
+    it('retains a valid model and context when finalizing a pending answer with a checkpoint', () => {
+      seedModel()
+      const context = agentSessionContextService.reserveBranchTx(dbh.db, {
+        sessionId: SESSION_ID,
+        runtimeKind: 'claude-code',
+        nativeThreadId: 'native',
+        status: 'active'
+      })
+      const modelId = 'anthropic::claude-sonnet'
+      const message = { id: USAGE_MESSAGE_ID, role: 'assistant' as const, data: {}, modelId } as const
+      const runtimeAnchor = { checkpoint: { runtime: 'pi', runtimeSessionId: 'native', leafId: 'answer' } }
+      for (const status of ['pending', 'success'] as const) {
+        agentSessionMessageService.saveMessage({
+          sessionId: SESSION_ID,
+          contextId: context.id,
+          message: { ...message, status },
+          runtimeAnchor: status === 'success' ? runtimeAnchor : undefined
+        })
+        expect(
+          dbh.db.select().from(agentSessionMessageTable).where(eq(agentSessionMessageTable.id, message.id)).get()
+        ).toMatchObject({ modelId, contextId: context.id, status })
+      }
+      expect(agentSessionContextService.readCheckpointTx(dbh.db, context.id, message.id)).toEqual(runtimeAnchor)
+    })
+
     it('does not infer usage from a persisted model snapshot after the model row is deleted', async () => {
       seedModel()
       const messageSnapshot = {
@@ -4738,10 +4974,17 @@ describe('AgentSessionMessageService', () => {
           id: USAGE_MESSAGE_ID,
           role: 'assistant',
           status: 'success',
-          data: { parts: [] }
+          data: { parts: [{ type: 'text', text: 'Completed answer' }] },
+          modelId: 'anthropic::claude-sonnet'
         }
       })
 
+      expect(agentSessionMessageService.getSessionMessage(SESSION_ID, USAGE_MESSAGE_ID)).toMatchObject({
+        modelId: null,
+        messageSnapshot,
+        status: 'success',
+        data: { parts: [{ type: 'text', text: 'Completed answer' }] }
+      })
       expect(dbh.db.select().from(aiUsageRecordTable).all()).toHaveLength(0)
     })
 
