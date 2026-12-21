@@ -1,6 +1,11 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import { enumerateMicrophones, microphoneErrorReason, subscribeMicrophoneChanges } from '../microphoneDevices'
+import {
+  enumerateAudioDeviceGroups,
+  enumerateMicrophones,
+  microphoneErrorReason,
+  subscribeMicrophoneChanges
+} from '../microphoneDevices'
 
 afterEach(() => vi.unstubAllGlobals())
 
@@ -20,6 +25,13 @@ describe('microphone device discovery', () => {
       { deviceId: 'usb', label: 'USB' },
       { deviceId: 'hidden', label: '' }
     ])
+    expect(await enumerateAudioDeviceGroups()).toEqual({
+      microphones: [
+        { deviceId: 'usb', label: 'USB' },
+        { deviceId: 'hidden', label: '' }
+      ],
+      outputs: [{ deviceId: 'speaker', label: 'Speaker' }]
+    })
     let revision = 0
     const unsubscribe = subscribeMicrophoneChanges(() => revision++)
     devices.dispatchEvent(new Event('devicechange'))

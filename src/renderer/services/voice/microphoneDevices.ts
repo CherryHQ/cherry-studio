@@ -5,13 +5,6 @@ export interface MicrophoneDevice {
   readonly label: string
 }
 
-async function enumerateAudioDevices(kind: 'audioinput' | 'audiooutput') {
-  const devices = await navigator.mediaDevices.enumerateDevices()
-  return devices
-    .filter((device) => device.kind === kind && device.deviceId && device.deviceId !== 'default')
-    .map(({ deviceId, label }) => ({ deviceId, label }))
-}
-
 export async function enumerateAudioDeviceGroups(): Promise<{
   readonly microphones: readonly MicrophoneDevice[]
   readonly outputs: readonly MicrophoneDevice[]
@@ -27,12 +20,8 @@ export async function enumerateAudioDeviceGroups(): Promise<{
   return { microphones, outputs }
 }
 
-export function enumerateMicrophones(): Promise<readonly MicrophoneDevice[]> {
-  return enumerateAudioDevices('audioinput')
-}
-
-export function enumerateAudioOutputs() {
-  return enumerateAudioDevices('audiooutput')
+export async function enumerateMicrophones(): Promise<readonly MicrophoneDevice[]> {
+  return (await enumerateAudioDeviceGroups()).microphones
 }
 
 export function subscribeMicrophoneChanges(onChange: () => void): () => void {
