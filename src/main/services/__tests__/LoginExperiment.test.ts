@@ -85,6 +85,17 @@ afterEach(() => {
   rmSync(dir, { recursive: true, force: true })
 })
 describe('login experiment', () => {
+  it('uses the canonical experiment key from the shared Ops catalog', async () => {
+    remote.enrollment_bps = 10000
+    server.mockResolvedValueOnce(
+      Response.json({
+        configs: { experiments: { 'cherrystudio.onboarding-login': { ...remote, variants: { A: 5000, B: 5000 } } } }
+      })
+    )
+    const client = new LoginExperiment()
+    expect(await client.decide('prepare')).toMatch(/^preview_/)
+    expect(server).toHaveBeenCalledTimes(1)
+  })
   it('warms an anonymous hint without committing an attempt or sending an identifier', async () => {
     vi.useFakeTimers()
     const client = new LoginExperiment()
