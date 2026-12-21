@@ -5,12 +5,7 @@ import { parseOfficialManifest } from '../../src/main/features/plugins/package/o
 import { packageDirectory, verifyPackage } from './package'
 import { generateSchemas } from './schemas'
 
-async function run([command, path, ...rest]: string[]) {
-  if (command === 'build' && path && rest.length === 1 && rest[0]) {
-    const { buildPlugin } = await import('./build')
-    await buildPlugin(path, rest[0])
-    return
-  }
+function run([command, path, ...rest]: string[]) {
   if (command === 'pack' && path && rest.length === 1 && rest[0]) {
     console.log(JSON.stringify({ unsigned: true, ...packageDirectory(path, rest[0]) }, null, 2))
     return
@@ -21,7 +16,7 @@ async function run([command, path, ...rest]: string[]) {
   }
   if (!path || rest.length || !['schemas', 'validate'].includes(command)) {
     throw new Error(
-      'Expected plugin:build <source> <build> | plugin:pack <build> <output> | plugin:verify <file.cherry> [sha256] | plugin:schemas <directory> | plugin:validate <plugin.json>'
+      'Expected plugin:pack <build> <output> | plugin:verify <file.cherry> [sha256] | plugin:schemas <directory> | plugin:validate <plugin.json>'
     )
   }
   if (command === 'schemas') {
@@ -36,7 +31,9 @@ async function run([command, path, ...rest]: string[]) {
   }
 }
 
-run(process.argv.slice(2)).catch((error: unknown) => {
+try {
+  run(process.argv.slice(2))
+} catch (error) {
   console.error(error instanceof Error ? error.message : error)
   process.exitCode = 1
-})
+}
