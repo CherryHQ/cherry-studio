@@ -1,7 +1,9 @@
+import { MockCacheUtils } from '@test-mocks/renderer/CacheService'
 import { act, fireEvent, render, screen } from '@testing-library/react'
 import type * as ReactI18nextModule from 'react-i18next'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { readChatDraftCache, writeChatDraftCache } from '@renderer/components/composer/variants/chat/chatDraftCache'
 import type { Tab } from '@renderer/hooks/tab'
 
 import { SubWindowControls } from '../SubWindowControls'
@@ -31,6 +33,7 @@ vi.mock('@renderer/ipc', () => ({ ipcApi: { request: mocks.request }, useIpcOn: 
 
 beforeEach(() => {
   mocks.request.mockReset().mockResolvedValue(true)
+  MockCacheUtils.resetMocks()
 })
 
 afterEach(() => {
@@ -76,5 +79,68 @@ describe('SubWindowControls', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'subWindow.back_to_main' }))
     expect(mocks.request).toHaveBeenCalledWith('tab.attach', tab)
+  })
+
+  it('keeps the draft and detached window when returning is cancelled', () => {
+    const draft = { ...readChatDraftCache('topic-1'), text: 'Unsent child-window draft' }
+    writeChatDraftCache('topic-1', draft)
+    render(<SubWindowControls />)
+
+    fireEvent.click(screen.getByRole('button', { name: 'subWindow.back_to_main' }))
+    expect(screen.getByRole('dialog')).toBeInTheDocument()
+    expect(mocks.request).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: 'common.cancel' }))
+
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    expect(mocks.request).not.toHaveBeenCalled()
+    expect(readChatDraftCache('topic-1')).toEqual(draft)
+  })
+
+  it.each([
+    { text: 'Unsent draft' },
+    { files: [{ name: 'draft.pdf', path: '/tmp/draft.pdf' }] },
+    { tokens: [{ id: 'quote-1', kind: 'quote', label: 'Quote', index: 0, textOffset: 0 }] },
+    { knowledgeBaseIds: ['knowledge-1'] },
+    { mentionedModelIds: ['provider::model'] }
+  ])('requires explicit discard before returning with draft content %o', (content) => {
+    writeChatDraftCache('topic-1', { ...readChatDraftCache('topic-1'), ...content } as Parameters<
+      typeof writeChatDraftCache
+    >[1])
+    render(<SubWindowControls />)
+
+    fireEvent.click(screen.getByRole('button', { name: 'subWindow.back_to_main' }))
+    expect(screen.getByRole('dialog')).toBeInTheDocument()
+    expect(mocks.request).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: 'common.discard_changes' }))
+
+    expect(mocks.request).toHaveBeenCalledExactlyOnceWith('tab.attach', tab)
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  })
+
+  it('returns immediately when only another topic has a draft', () => {
+    writeChatDraftCache('other-topic', { ...readChatDraftCache('other-topic'), text: 'Other draft' })
+    render(<SubWindowControls />)
+
+    fireEvent.click(screen.getByRole('button', { name: 'subWindow.back_to_main' }))
+
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    expect(mocks.request).toHaveBeenCalledExactlyOnceWith('tab.attach', tab)
+    expect(readChatDraftCache('other-topic').text).toBe('Other draft')
+  })
+
+  it('preserves the local draft when returning fails after confirmation', async () => {
+    const draft = { ...readChatDraftCache('topic-1'), text: 'Keep after IPC failure' }
+    writeChatDraftCache('topic-1', draft)
+    mocks.request.mockRejectedValueOnce(new Error('Main window unavailable'))
+    render(<SubWindowControls />)
+
+    fireEvent.click(screen.getByRole('button', { name: 'subWindow.back_to_main' }))
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'common.discard_changes' }))
+    })
+
+    expect(readChatDraftCache('topic-1')).toEqual(draft)
+    fireEvent.click(screen.getByRole('button', { name: 'subWindow.back_to_main' }))
+    expect(screen.getByRole('dialog')).toBeInTheDocument()
   })
 })
