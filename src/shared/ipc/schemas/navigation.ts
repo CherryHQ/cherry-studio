@@ -102,11 +102,20 @@ export const navigationRequestSchemas = {
   // so in-place callers do not duplicate a detached session window.
   'navigation.focus_existing_conversation': defineRoute({
     input: z.object({
+      requestId: z.string().min(1).optional(),
       target: conversationNavigationTargetSchema,
       title: z.string(),
       messageId: z.string().min(1).nullable().optional()
     }),
     output: z.boolean()
+  }),
+  // Cancels an in-flight focus-existing discovery request from the same caller window
+  // so obsolete clicks cannot activate or focus a detached window later.
+  'navigation.cancel_focus_existing_conversation': defineRoute({
+    input: z.object({
+      requestId: z.string().min(1)
+    }),
+    output: z.void()
   }),
   // Renderer replies use IpcContext.senderId as the trusted owner identity; no
   // window id is accepted from the payload. The same requestId is reported once
@@ -142,6 +151,7 @@ export type NavigationEventSchemas = {
     title: string
     messageId?: string | null
     draft?: ConversationDraft
+    existingOnly?: boolean
   }
   // Broadcast fall-through for a deep link whose host matched no dedicated handler
   // (e.g. the PPIO OAuth callback, which has an empty host). Carries the raw url + query
