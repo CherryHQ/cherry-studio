@@ -135,7 +135,7 @@ export function WorkspaceCreateDialog({
   const submitting = submitPhase !== 'idle'
   const isRegistering = submitPhase === 'registering'
   const [selectingFolder, setSelectingFolder] = useState(false)
-  const [errorMsg, setErrorMsg] = useState<string | null>(null)
+  const [errorMsg, setErrorMsg] = useState<string | { readonly message: string } | null>(null)
 
   const iconRef = useRef<string | null>(icon)
   iconRef.current = icon
@@ -506,7 +506,7 @@ export function WorkspaceCreateDialog({
         if (controller.signal.aborted || !mountedRef.current) return
 
         if (preflightResult.status === 'rejected') {
-          setErrorMsg(preflightResult.message)
+          setErrorMsg(preflightResult)
           return
         }
 
@@ -816,7 +816,9 @@ export function WorkspaceCreateDialog({
                 role="alert"
                 className="flex items-start gap-2 rounded-lg border border-error-border bg-error-subtle px-3 py-2 text-error-subtle-foreground text-xs">
                 <TriangleAlert className="mt-0.5 size-3.5 shrink-0" aria-hidden="true" />
-                <span className="min-w-0 break-words">{errorMsg}</span>
+                <span className="min-w-0 break-words">
+                  {typeof errorMsg === 'string' ? errorMsg : errorMsg.message}
+                </span>
               </div>
             ) : null}
           </div>

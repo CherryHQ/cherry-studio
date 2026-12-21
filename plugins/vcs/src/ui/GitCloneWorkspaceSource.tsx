@@ -217,13 +217,17 @@ export function GitCloneWorkspaceSource({ disabled, initialState, onDraftChange 
           if (data.reason === 'tag_not_branch') {
             return {
               status: 'rejected',
-              message: tRef.current('workspace.source.git_clone.error.tag_not_branch', { branch })
+              get message() {
+                return tRef.current('workspace.source.git_clone.error.tag_not_branch', { branch })
+              }
             }
           }
           if (data.reason === 'branch_not_found') {
             return {
               status: 'rejected',
-              message: tRef.current('workspace.source.git_clone.error.branch_not_found', { branch })
+              get message() {
+                return tRef.current('workspace.source.git_clone.error.branch_not_found', { branch })
+              }
             }
           }
           throw error
