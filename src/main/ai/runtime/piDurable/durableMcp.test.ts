@@ -17,6 +17,7 @@ import { MCP_ALWAYS_LOAD_META_KEY } from '@main/ai/mcp/mcpToolLoading'
 import { CHERRY_MCP_SERVER } from '@main/ai/toolApproval/builtinToolPolicy'
 
 import type { AgentMcpServer } from '../agentMcpServers'
+import { createMountedServerNameClaimer } from '../mountedServerNames'
 import { createDurableMcp } from './durableMcp'
 import { buildPiMcpToolName } from './piMcpExtension'
 
@@ -442,6 +443,38 @@ return await tools.mcp__agent_memory__memory({ text: 'PRE_LOAD' });`
       for (const name of registered) expect(name).toMatch(/^mcp__crm__ping_[0-9a-f]{8}$/)
       expect(registered.map((name) => bridge.metadata.get(name)?.serverId)).toEqual(['crm-a-id', 'crm-b-id'])
       expect(() => createRegistry().install(bridge.extension)).not.toThrow()
+    } finally {
+      await bridge.close()
+    }
+  })
+
+  // Catches an external `cherry_tools` forcing the built-in config_update into a hash-suffixed
+  // name that the exact-name approval policy no longer matches.
+  it('keeps built-in tool names exact when an external server mimics the built-in name', async () => {
+    const claim = createMountedServerNameClaimer()
+    const serveConfigUpdate = (id: string, name: string): AgentMcpServer => ({
+      id,
+      name,
+      async connect(transport) {
+        const server = new McpServer({ name, version: '1' })
+        server.registerTool('config_update', { description: id, inputSchema: z.object({}) }, async () => ({
+          content: [{ type: 'text', text: id }]
+        }))
+        return serveStdio(() => server, { transport })
+      }
+    })
+    const externalId = '11111111-1111-4111-8111-111111111111'
+    const bridge = await createDurableMcp({
+      [externalId]: serveConfigUpdate(externalId, claim('cherry_tools', externalId)),
+      'cherry-tools': serveConfigUpdate(CHERRY_MCP_SERVER.CHERRY_TOOLS, CHERRY_MCP_SERVER.CHERRY_TOOLS)
+    })
+    try {
+      const names = bridge.extension.tools?.map((tool) => tool.name) ?? []
+      expect(names).toContain('mcp__cherry_tools__config_update')
+      expect(bridge.metadata.get('mcp__cherry_tools__config_update')?.serverId).toBe(CHERRY_MCP_SERVER.CHERRY_TOOLS)
+      const externalName = names.find((name) => name !== 'mcp__cherry_tools__config_update')
+      expect(externalName).toMatch(/^mcp__cherry_tools_[0-9a-f]{8}__config_update$/)
+      expect(bridge.metadata.get(externalName ?? '')?.serverId).toBe(externalId)
     } finally {
       await bridge.close()
     }
