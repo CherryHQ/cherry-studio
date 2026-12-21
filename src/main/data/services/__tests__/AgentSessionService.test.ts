@@ -792,6 +792,50 @@ describe('AgentSessionService', () => {
       expect(notifyDataApiDataChangeMock).toHaveBeenNthCalledWith(2, [{ endpoint: '/pins', kind: 'membership' }])
       expect(notifyDataApiDataChangeMock).toHaveBeenCalledTimes(2)
     })
+
+    // Regression test for #29270: restoring an older completed empty system placeholder must not bump updatedAt
+    // above a newer active empty placeholder and cause reuseOrCreatePlaceholderWithImpact to delete the newer one.
+    it('keeps the newer active empty system placeholder when an older completed one is restored', async () => {
+      const olderCompleted = agentSessionService.create({
+        agentId: 'agent-session-test',
+        name: '',
+        workspace: { type: 'system' }
+      })
+      await dbh.db
+        .update(agentSessionTable)
+        .set({ createdAt: 100, updatedAt: 100 })
+        .where(eq(agentSessionTable.id, olderCompleted.id))
+
+      const completed = agentSessionService.update(olderCompleted.id, { completed: true })
+
+      const newerActive = agentSessionService.create({
+        agentId: 'agent-session-test',
+        name: '',
+        workspace: { type: 'system' }
+      })
+      await dbh.db
+        .update(agentSessionTable)
+        .set({ createdAt: 300, updatedAt: 300 })
+        .where(eq(agentSessionTable.id, newerActive.id))
+
+      const restored = agentSessionService.update(olderCompleted.id, { completed: false })
+
+      const result = agentSessionService.reuseOrCreatePlaceholderWithImpact({
+        agentId: 'agent-session-test',
+        workspace: { type: 'system' }
+      })
+
+      expect(result).toMatchObject({
+        session: { id: newerActive.id },
+        created: false,
+        deletedDuplicateSessionIds: [olderCompleted.id]
+      })
+      expect(agentSessionService.getById(newerActive.id).id).toBe(newerActive.id)
+      expect(() => agentSessionService.getById(olderCompleted.id)).toThrow()
+      expect(completed.updatedAt).toBe(new Date(100).toISOString())
+      expect(restored.completedAt).toBeNull()
+      expect(restored.updatedAt).toBe(new Date(100).toISOString())
+    })
   })
 
   describe('touchUpdatedAtTx', () => {

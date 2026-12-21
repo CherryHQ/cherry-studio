@@ -1509,9 +1509,17 @@ export class AgentSessionService {
     // The previous Agent's tasks can no longer run in it; their links stay as history.
     const clearedTaskScheduleIds = reassigned ? this.getTaskScheduleIdsForSessionIdsTx(tx, [id]) : []
     if (reassigned) agentTaskConversationService.unbindSessionsTx(tx, [id])
+    const completionOnly = Object.keys(patch).length === 1 && Object.prototype.hasOwnProperty.call(patch, 'completedAt')
     const [row] = tx
       .update(sessionsTable)
-      .set(reassigned ? { ...patch, localModel: null } : patch)
+      .set(
+        reassigned
+          ? { ...patch, localModel: null }
+          : completionOnly
+            ? // Keep completion toggles from bumping updatedAt ahead of newer empty placeholders.
+              { ...patch, updatedAt: sessionsTable.updatedAt }
+            : patch
+      )
       .where(and(eq(sessionsTable.id, id), isNull(sessionsTable.deletedAt)))
       .returning()
       .all()
