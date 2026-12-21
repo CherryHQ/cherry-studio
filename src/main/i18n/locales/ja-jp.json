@@ -314,6 +314,7 @@
   "file_processing.errors.open_mineru_task_failed": "Open MinerU は文書の処理を完了できませんでした（状態: {{status}}）。サーバーを確認して再試行してください。",
   "file_processing.errors.open_mineru_unreachable": "Open MinerU に接続できません。サーバーが起動しており、アドレスが正しいことを確認してください。",
   "file_processing.errors.pdf_page_limit_exceeded": "この PDF は、現在のドキュメント解析サービスの {{maxPages}} ページ制限を超えています。PDF を手動で分割してから、もう一度追加してください。",
+  "knowledge.embedding.provider_disabled": "埋め込みプロバイダー「{{provider}}」が無効です。続行するには有効にしてください。",
   "knowledge.file.already_exists": "ナレッジベースにファイルが既に存在します：{{path}}",
   "knowledge.reindex.directory_blocked": "このフォルダーには個別に追加したドキュメントが含まれています。フォルダーを開き、再インデックスするドキュメントを個別に選択してください。ドキュメントは元の場所に残っています。",
   "knowledge.reindex.force_pending": "選択した項目、またはそれを含むフォルダーはまだ再インデックス中です。完了してから強制的に再インデックスしてください。",

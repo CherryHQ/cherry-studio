@@ -314,6 +314,7 @@
   "file_processing.errors.open_mineru_task_failed": "Open MinerU ประมวลผลเอกสารไม่เสร็จ (สถานะ: {{status}}) ตรวจเซิร์ฟเวอร์แล้วลองใหม่",
   "file_processing.errors.open_mineru_unreachable": "เชื่อมต่อ Open MinerU ไม่ได้ ตรวจว่าเซิร์ฟเวอร์ทำงานอยู่และที่อยู่ถูกต้อง",
   "file_processing.errors.pdf_page_limit_exceeded": "PDF นี้เกินขีดจำกัด {{maxPages}} หน้าสำหรับบริการประมวลผลเอกสารปัจจุบัน โปรดแบ่ง PDF ด้วยตนเองแล้วเพิ่มใหม่อีกครั้ง",
+  "knowledge.embedding.provider_disabled": "ผู้ให้บริการฝังเวกเตอร์ “{{provider}}” ถูกปิดใช้งาน โปรดเปิดใช้งานเพื่อดำเนินการต่อ",
   "knowledge.file.already_exists": "มีไฟล์นี้อยู่ในฐานความรู้แล้ว: {{path}}",
   "knowledge.reindex.directory_blocked": "โฟลเดอร์นี้มีเอกสารที่เพิ่มแยกกัน เปิดโฟลเดอร์แล้วเลือกเอกสารที่ต้องการจัดทำดัชนีใหม่ เอกสารของคุณยังอยู่ที่เดิม",
   "knowledge.reindex.force_pending": "รายการที่เลือกหรือโฟลเดอร์ที่มีรายการนี้ยังทำดัชนีใหม่อยู่ โปรดบังคับทำดัชนีใหม่หลังจากเสร็จสิ้น",

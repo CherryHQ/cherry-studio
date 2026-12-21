@@ -3,6 +3,7 @@ import os from 'node:os'
 import path from 'node:path'
 
 import { setupTestDatabase } from '@test-helpers/db'
+import { eq } from 'drizzle-orm'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { knowledgeBaseTable, knowledgeItemTable } from '@data/db/schemas/knowledge'
@@ -15,6 +16,7 @@ import { KeyedMutex } from '@shared/utils/async'
 
 import { FileProcessingWaitManager } from '../../ingestion/FileProcessingWaitManager'
 import { KnowledgeIngestionService, KnowledgeReindexPendingError } from '../../ingestion/KnowledgeIngestionService'
+import * as embedding from '../../pipeline/indexing/embed'
 import { createKnowledgeIndexStoreAtPath } from '../../pipeline/vectorstore/indexStore/createIndexStore'
 import type { KnowledgeIndexStore } from '../../pipeline/vectorstore/indexStore/KnowledgeIndexStore'
 import { toKnowledgeBaseId, toKnowledgeItemId } from '../../types'
@@ -116,7 +118,10 @@ describe('reindex vector reuse on a real index store', () => {
     }
 
     const embeddingModelId = createUniqueModelId('openai', 'embed')
-    dbh.db.insert(userProviderTable).values({ providerId: 'openai', name: 'OpenAI', orderKey: 'a0' }).run()
+    dbh.db
+      .insert(userProviderTable)
+      .values({ providerId: 'openai', name: 'OpenAI', isEnabled: true, orderKey: 'a0' })
+      .run()
     dbh.db
       .insert(userModelTable)
       .values({
@@ -158,7 +163,7 @@ describe('reindex vector reuse on a real index store', () => {
     fs.writeFileSync(path.join(sourceDir, name), paragraphs.join('\n\n'))
   }
 
-  async function addIndexedFile(id: string, name: string, paragraphs: string[], processedName?: string) {
+  async function queueFile(id: string, name: string, paragraphs: string[], processedName?: string) {
     writeSource(name, paragraphs)
     fs.copyFileSync(path.join(sourceDir, name), rawPath(name))
     if (processedName) fs.copyFileSync(path.join(sourceDir, name), rawPath(processedName))
@@ -177,6 +182,10 @@ describe('reindex vector reuse on a real index store', () => {
       })
       .run()
     await ingestion.scheduleItem(toKnowledgeBaseId(BASE_ID), toKnowledgeItemId(id))
+  }
+
+  async function addIndexedFile(id: string, name: string, paragraphs: string[], processedName?: string) {
+    await queueFile(id, name, paragraphs, processedName)
     await drainJobs()
   }
 
@@ -226,6 +235,22 @@ describe('reindex vector reuse on a real index store', () => {
   function indexedTexts(id = ITEM_ID): string[] {
     return store.listMaterialUnits(id).map((unit) => unit.text)
   }
+
+  it('fails a queued indexing job without embedding when its provider was disabled after enqueueing', async () => {
+    await queueFile(ITEM_ID, 'guide.txt', PARAGRAPHS)
+    expect(queue).toMatchObject([{ type: 'knowledge.index-documents', status: 'pending' }])
+    dbh.db.update(userProviderTable).set({ isEnabled: false }).where(eq(userProviderTable.providerId, 'openai')).run()
+    using embedTexts = vi.spyOn(embedding, 'embedKnowledgeTexts')
+
+    await drainJobs()
+
+    expect(knowledgeItemService.getById(ITEM_ID)).toMatchObject({
+      status: 'failed',
+      error: expect.stringContaining('disabled')
+    })
+    expect(embedTexts).not.toHaveBeenCalled()
+    expect(embedManyMock).not.toHaveBeenCalled()
+  })
 
   it('does not call the embedding provider when an unchanged file is reindexed', async () => {
     await addIndexedFile(ITEM_ID, 'guide.txt', PARAGRAPHS)

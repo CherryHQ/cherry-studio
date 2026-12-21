@@ -314,6 +314,7 @@
   "file_processing.errors.open_mineru_task_failed": "Open MinerU non ha completato l'elaborazione del documento (stato: {{status}}). Controlla il server e riprova.",
   "file_processing.errors.open_mineru_unreachable": "Impossibile connettersi a Open MinerU. Verifica che il server sia in esecuzione e che l'indirizzo sia corretto.",
   "file_processing.errors.pdf_page_limit_exceeded": "Questo PDF supera il limite di {{maxPages}} pagine del servizio attuale di analisi dei documenti. Dividi manualmente il PDF, quindi aggiungilo di nuovo.",
+  "knowledge.embedding.provider_disabled": "Il provider di embedding “{{provider}}” è disattivato. Attivalo per continuare.",
   "knowledge.file.already_exists": "Il file esiste già nella base di conoscenza: {{path}}",
   "knowledge.reindex.directory_blocked": "Questa cartella contiene documenti aggiunti singolarmente. Apri la cartella e seleziona i documenti da reindicizzare. I documenti sono ancora al loro posto.",
   "knowledge.reindex.force_pending": "L'elemento selezionato o una cartella che lo contiene è ancora in fase di reindicizzazione. Forza la reindicizzazione quando sarà terminata.",

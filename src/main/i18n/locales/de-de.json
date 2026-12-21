@@ -314,6 +314,7 @@
   "file_processing.errors.open_mineru_task_failed": "Open MinerU hat die Dokumentverarbeitung nicht abgeschlossen (Status: {{status}}). Prüfen Sie den Server und versuchen Sie es erneut.",
   "file_processing.errors.open_mineru_unreachable": "Keine Verbindung zu Open MinerU möglich. Prüfen Sie, ob der Server läuft und die Adresse korrekt ist.",
   "file_processing.errors.pdf_page_limit_exceeded": "Diese PDF überschreitet die Begrenzung von {{maxPages}} Seiten für den aktuellen Dienst zur Dokumentverarbeitung. Teilen Sie die PDF manuell und fügen Sie sie dann erneut hinzu.",
+  "knowledge.embedding.provider_disabled": "Der Embedding-Anbieter „{{provider}}“ ist deaktiviert. Aktivieren Sie ihn, um fortzufahren.",
   "knowledge.file.already_exists": "Die Datei ist bereits in der Wissensdatenbank vorhanden: {{path}}",
   "knowledge.reindex.directory_blocked": "Dieser Ordner enthält einzeln hinzugefügte Dokumente. Öffnen Sie den Ordner und wählen Sie die Dokumente aus, die Sie neu indizieren möchten. Ihre Dokumente befinden sich weiterhin am ursprünglichen Ort.",
   "knowledge.reindex.force_pending": "Das ausgewählte Element oder ein übergeordneter Ordner wird noch neu indiziert. Erzwingen Sie die Neuindizierung erst, wenn dieser Vorgang abgeschlossen ist.",

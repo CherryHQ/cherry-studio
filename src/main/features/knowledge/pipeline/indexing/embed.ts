@@ -4,6 +4,8 @@ import type { KnowledgeBase } from '@shared/data/types/knowledge'
 import { isCompletedVectorKnowledgeBase } from '@shared/data/types/knowledge'
 import { UniqueModelIdSchema } from '@shared/data/types/model'
 
+import { assertEmbeddingProviderEnabledForModelId } from '../../base/baseGuards'
+
 export async function embedKnowledgeQuery(base: KnowledgeBase, query: string): Promise<number[]> {
   const [embedding] = await embedKnowledgeTexts(base, [query])
   return embedding
@@ -20,6 +22,7 @@ export async function embedKnowledgeTexts(
   }
 
   const uniqueModelId = parseEmbeddingModelId(base)
+  assertEmbeddingProviderEnabledForModelId(uniqueModelId, 'embed knowledge content')
   const result = await application.get('AiService').embedMany({
     uniqueModelId,
     values,

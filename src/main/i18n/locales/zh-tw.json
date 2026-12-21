@@ -314,6 +314,7 @@
   "file_processing.errors.open_mineru_task_failed": "Open MinerU 未完成文件解析（狀態：{{status}}）。請檢查服務後重試。",
   "file_processing.errors.open_mineru_unreachable": "無法連線至 Open MinerU。請確認服務正在執行且位址正確。",
   "file_processing.errors.pdf_page_limit_exceeded": "此 PDF 超過目前文件解析服務的 {{maxPages}} 頁限制。請手動分割 PDF，然後重新加入。",
+  "knowledge.embedding.provider_disabled": "嵌入模型供應商「{{provider}}」已停用。請啟用該供應商後再試一次。",
   "knowledge.file.already_exists": "知識庫檔案已存在：{{path}}",
   "knowledge.reindex.directory_blocked": "此資料夾包含個別新增的文件。請開啟資料夾，選取要更新的文件，再按一下「重新索引」。文件仍保留在原處。",
   "knowledge.reindex.force_pending": "所選項目或其所在資料夾仍在重新索引，請等它完成後再強制重新索引。",

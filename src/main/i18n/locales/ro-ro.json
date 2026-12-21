@@ -314,6 +314,7 @@
   "file_processing.errors.open_mineru_task_failed": "Open MinerU nu a finalizat procesarea documentului (stare: {{status}}). Verificați serverul și reîncercați.",
   "file_processing.errors.open_mineru_unreachable": "Conectarea la Open MinerU a eșuat. Verificați dacă serverul rulează și adresa este corectă.",
   "file_processing.errors.pdf_page_limit_exceeded": "Acest PDF depășește limita de {{maxPages}} pagini pentru serviciul curent de analiză a documentelor. Împarte manual PDF-ul, apoi adaugă-l din nou.",
+  "knowledge.embedding.provider_disabled": "Furnizorul de embeddinguri „{{provider}}” este dezactivat. Activați-l pentru a continua.",
   "knowledge.file.already_exists": "Fișierul există deja în baza de cunoștințe: {{path}}",
   "knowledge.reindex.directory_blocked": "Acest dosar conține documente adăugate individual. Deschideți dosarul și selectați documentele pe care doriți să le reindexați. Documentele sunt încă la locul lor.",
   "knowledge.reindex.force_pending": "Elementul selectat sau un dosar care îl conține este încă în curs de reindexare. Forțați reindexarea după ce se încheie.",

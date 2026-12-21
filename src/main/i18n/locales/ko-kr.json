@@ -314,6 +314,7 @@
   "file_processing.errors.open_mineru_task_failed": "Open MinerU가 문서 처리를 완료하지 못했습니다(상태: {{status}}). 서버를 확인한 후 다시 시도하세요.",
   "file_processing.errors.open_mineru_unreachable": "Open MinerU에 연결할 수 없습니다. 서버가 실행 중이고 주소가 올바른지 확인하세요.",
   "file_processing.errors.pdf_page_limit_exceeded": "이 PDF는 현재 문서 분석 서비스의 {{maxPages}}페이지 제한을 초과합니다. PDF를 직접 분할한 후 다시 추가하세요.",
+  "knowledge.embedding.provider_disabled": "임베딩 제공업체 “{{provider}}”이(가) 비활성화되어 있습니다. 계속하려면 활성화하세요.",
   "knowledge.file.already_exists": "지식 베이스에 파일이 이미 존재합니다: {{path}}",
   "knowledge.reindex.directory_blocked": "이 폴더에는 개별적으로 추가한 문서가 있습니다. 폴더를 열고 다시 색인할 문서를 개별적으로 선택하세요. 문서는 원래 위치에 그대로 있습니다.",
   "knowledge.reindex.force_pending": "선택한 항목 또는 이를 포함한 폴더가 아직 재색인 중입니다. 완료된 후 강제로 다시 색인하세요.",

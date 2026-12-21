@@ -314,6 +314,7 @@
   "file_processing.errors.open_mineru_task_failed": "O Open MinerU não concluiu o processamento do documento (estado: {{status}}). Verifique o servidor e tente novamente.",
   "file_processing.errors.open_mineru_unreachable": "Não foi possível ligar ao Open MinerU. Verifique se o servidor está em execução e se o endereço está correto.",
   "file_processing.errors.pdf_page_limit_exceeded": "Este PDF excede o limite de {{maxPages}} páginas do serviço atual de análise de documentos. Divida o PDF manualmente e adicione-o novamente.",
+  "knowledge.embedding.provider_disabled": "O fornecedor de embeddings «{{provider}}» está desativado. Ative-o para continuar.",
   "knowledge.file.already_exists": "O ficheiro já existe na base de conhecimentos: {{path}}",
   "knowledge.reindex.directory_blocked": "Esta pasta contém documentos adicionados individualmente. Abra a pasta e selecione os documentos que pretende voltar a indexar. Os seus documentos continuam no mesmo lugar.",
   "knowledge.reindex.force_pending": "O item selecionado ou uma pasta que o contém ainda está a ser reindexado. Force a reindexação quando esta terminar.",

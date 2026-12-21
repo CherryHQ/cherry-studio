@@ -314,6 +314,7 @@
   "file_processing.errors.open_mineru_task_failed": "Open MinerU did not complete the document (status: {{status}}). Retry after checking the server.",
   "file_processing.errors.open_mineru_unreachable": "Could not connect to Open MinerU. Check that the server is running and the address is correct.",
   "file_processing.errors.pdf_page_limit_exceeded": "This PDF exceeds the {{maxPages}}-page limit for the current document parsing service. Split the PDF manually, then add it again.",
+  "knowledge.embedding.provider_disabled": "The embedding provider “{{provider}}” is disabled. Enable it to continue.",
   "knowledge.file.already_exists": "Knowledge file already exists: {{path}}",
   "knowledge.reindex.directory_blocked": "This folder contains individually added documents. Open the folder and select individual documents before reindexing. Your documents are still in place.",
   "knowledge.reindex.force_pending": "The selected item or a folder containing it is still being reindexed. Force the reindex after it finishes.",

@@ -314,6 +314,7 @@
   "file_processing.errors.open_mineru_task_failed": "Open MinerU nedokončil zpracování dokumentu (stav: {{status}}). Zkontrolujte server a zkuste to znovu.",
   "file_processing.errors.open_mineru_unreachable": "Nelze se připojit k Open MinerU. Ověřte, že server běží a adresa je správná.",
   "file_processing.errors.pdf_page_limit_exceeded": "Tento PDF překračuje limit {{maxPages}} stran aktuální služby pro zpracování dokumentů. PDF ručně rozdělte a přidejte jej znovu.",
+  "knowledge.embedding.provider_disabled": "Poskytovatel embeddingů „{{provider}}“ je vypnutý. Chcete-li pokračovat, zapněte ho.",
   "knowledge.file.already_exists": "Soubor ve znalostní bázi již existuje: {{path}}",
   "knowledge.reindex.directory_blocked": "Tato složka obsahuje samostatně přidané dokumenty. Otevřete složku a vyberte jednotlivé dokumenty, které chcete znovu indexovat. Dokumenty zůstaly na svém místě.",
   "knowledge.reindex.force_pending": "Vybraná položka nebo složka, která ji obsahuje, se stále znovu indexuje. Nové indexování vynuťte až po dokončení.",
