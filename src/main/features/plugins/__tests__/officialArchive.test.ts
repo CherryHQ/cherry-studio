@@ -51,9 +51,9 @@ describe('official package payload', () => {
       })
     )
     expect(read.inventory).toEqual(first.inventory)
-    expect(() =>
-      inspectOfficialArchive(first.bytes, { target: { sdk: '2.0.0', cherry: '2.1.0', contracts: new Map() } })
-    ).toThrow('compatibility')
+    expect(() => inspectOfficialArchive(first.bytes, { target: { sdk: '2.0.0', cherry: '2.1.0' } })).toThrow(
+      'compatibility'
+    )
   })
 
   it('binds a trusted digest even when a replacement ZIP is internally consistent', () => {

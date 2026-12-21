@@ -215,7 +215,7 @@ const workspaceImportPatterns = [BAN_MCP_SDK_V1, BAN_WEB_SEARCH_INTERNALS, BAN_C
 const PLUGIN_ISOLATION_MESSAGE =
   'Plugins are physically isolated from host internals and sibling implementations. Depend only on @cherrystudio/plugin-sdk public exports or @cherrystudio/plugin-*/contract.'
 
-const PLUGIN_COMMON_ISOLATION_PATTERNS = [
+const PLUGIN_BASE_PATTERNS = [
   ...workspaceImportPatterns,
   {
     group: [
@@ -249,13 +249,15 @@ const PLUGIN_COMMON_ISOLATION_PATTERNS = [
     message: 'Plugins must use @cherrystudio/plugin-sdk/ui hooks instead of host assembly APIs.'
   },
   {
-    regex: NOT_SDK_AND_NOT_CONTRACT_PLUGIN_REGEX,
-    message: PLUGIN_ISOLATION_MESSAGE
-  },
-  {
     regex: '^(?:(?:\\.\\./){2,})?plugins/',
     message: 'Plugins must not import sibling plugins via relative paths.'
   }
+]
+
+const PLUGIN_COMMON_ISOLATION_PATTERNS = [
+  ...PLUGIN_BASE_PATTERNS,
+  { regex: NOT_SDK_AND_NOT_CONTRACT_PLUGIN_REGEX, message: PLUGIN_ISOLATION_MESSAGE },
+  { group: ['@cherrystudio/plugin-sdk/build'], message: 'Build metadata belongs in plugin build configuration.' }
 ]
 
 const PLUGIN_CONTRACT_SHARED_BAN = {
@@ -1513,6 +1515,24 @@ export const overrides = [
           object: 'window',
           property: 'electron',
           message: 'Plugins must use @cherrystudio/plugin-sdk/ui hooks instead of window.electron.'
+        }
+      ]
+    }
+  },
+  {
+    files: ['plugins/*/vite.config.ts'],
+    rules: {
+      'no-restricted-imports': [
+        'error',
+        {
+          patterns: [
+            ...PLUGIN_BASE_PATTERNS,
+            { regex: '^@cherrystudio/plugin-[^/]+$', message: PLUGIN_ISOLATION_MESSAGE },
+            {
+              group: ['@cherrystudio/plugin-*/**', '!@cherrystudio/plugin-cli/vite'],
+              message: 'Plugin builds may import the public Vite adapter only.'
+            }
+          ]
         }
       ]
     }

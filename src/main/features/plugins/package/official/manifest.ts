@@ -78,7 +78,6 @@ function readJson(input: string | Uint8Array): unknown {
 export interface PluginTarget {
   sdk: string
   cherry: string
-  contracts: ReadonlyMap<string, string>
 }
 
 /** Parse untrusted data only. This cannot authorize a publisher or load a module. */
@@ -91,17 +90,13 @@ export function parseOfficialManifest(text: string | Uint8Array, target?: Plugin
   const extension = extensions[namespace]
   if (!validateExtension(extension)) throw schemaError('extension', validateExtension.errors![0])
 
-  function checkRange(path: string, range: string, installed?: string) {
-    if (!semver.validRange(range)) throw new ManifestError('extension', extensionPath + path, 'Invalid version range')
-    if (target && (!installed || !semver.satisfies(installed, range))) {
-      throw new ManifestError('compatibility', extensionPath + path, 'Missing or incompatible host contract')
-    }
-  }
   for (const engine of ['sdk', 'cherry'] as const) {
-    checkRange('/engines/' + engine, extension.engines[engine], target?.[engine])
-  }
-  for (const [id, range] of Object.entries(extension.contracts ?? {})) {
-    checkRange('/contracts/' + id, range, target?.contracts.get(id))
+    const range = extension.engines[engine]
+    const pointer = extensionPath + '/engines/' + engine
+    if (!semver.validRange(range)) throw new ManifestError('extension', pointer, 'Invalid version range')
+    if (target && !semver.satisfies(target[engine], range)) {
+      throw new ManifestError('compatibility', pointer, 'Incompatible engine version')
+    }
   }
   return { pluginId: name, version, extension }
 }

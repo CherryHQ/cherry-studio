@@ -51,7 +51,6 @@ const extension = z
   .strictObject({
     $schema: z.literal(extensionId),
     engines,
-    contracts: z.record(key, range).optional(),
     native: z
       .strictObject({
         server: z.literal(nativeEntries.server).optional(),

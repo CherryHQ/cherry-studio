@@ -68,10 +68,20 @@ describe('generated plugin schemas', () => {
       { ...plugin, name: 'builtin.sample' },
       { ...plugin, name: 'cherry.sample--typo' },
       { ...plugin, extensions: {} },
+      { ...plugin, extensions: { [key]: { ...extension, contracts: { 'vcs.git': '^1.0.0' } } } },
       { ...plugin, extensions: { ...plugin.extensions, 'invalid/key': {} } },
       { ...plugin, extensions: { [key]: { ...extension, $schema: 'https://example.org/unknown' } } },
       { ...plugin, extensions: { [key]: { ...extension, hostAccess: ['grant.all'] } } },
-      { ...plugin, extensions: { [key]: { ...extension, native: { ui: extension.native.ui } } } }
+      {
+        ...plugin,
+        extensions: {
+          [key]: {
+            ...extension,
+            native: { ui: extension.native.ui },
+            contributes: { mcpServers: { review: { kind: 'hosted' } } }
+          }
+        }
+      }
     ]) {
       expect(validatePlugin(invalid)).toBe(false)
       expect(() => parseOfficialManifest(JSON.stringify(invalid))).toThrow()
