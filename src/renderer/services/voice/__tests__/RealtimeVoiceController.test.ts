@@ -1073,23 +1073,17 @@ describe('RealtimeVoiceController', () => {
     )
     const BasePeer = Peer
     class MeteredPeer extends BasePeer {
-      override addTrack = vi.fn(() => {
-        const sender = {
-          replaceTrack: vi.fn(async () => undefined),
-          getStats: vi.fn(
-            async () =>
-              new Map([
-                ['ms-1', { type: 'media-source', kind: 'audio', audioLevel: 0.25 }]
-              ]) as unknown as RTCStatsReport
-          )
-        }
-        this.sender = sender
-        return sender
-      })
+      override addTrack = vi.fn(() => ({
+        replaceTrack: this.replaceTrack,
+        getStats: vi.fn(
+          async () =>
+            new Map([['ms-1', { type: 'media-source', kind: 'audio', audioLevel: 0.25 }]]) as unknown as RTCStatsReport
+        )
+      }))
       override setRemoteDescription = vi.fn(async () => {
         this.dispatchEvent(
           Object.assign(new Event('track'), {
-            track: new Track('audio'),
+            track: new Track(),
             receiver: {
               getStats: vi.fn(
                 async () =>
