@@ -34,9 +34,9 @@ const builtins = [
   withAssetDirectory(
     createVcsServerPlugin({ getReposDir: () => application.getPath('feature.plugins.user_assets.repos') }),
     'feature.plugins.user_assets.worktrees'
-  ),
-  withAssetDirectory(githubServerPlugin, 'feature.plugins.user_assets.repos')
+  )
 ]
+if (githubServerPlugin) builtins.push(withAssetDirectory(githubServerPlugin, 'feature.plugins.user_assets.repos'))
 
 /**
  * Single allowlisted bootstrap entry for first-party built-in server plugins.
@@ -49,6 +49,7 @@ export function getBuiltinServerPlugins(): readonly ServerPluginModule[] {
 
 export function officialServerBinding(id: string, registered: readonly ServerPluginModule[]) {
   if (id !== 'cherry.github') return (mod: ServerPluginModule) => mod
-  if (registered.some((mod) => mod.id === githubServerPlugin.id)) throw new Error('Built-in plugin still registered')
+  if (githubServerPlugin && registered.some((mod) => mod.id === githubServerPlugin.id))
+    throw new Error('Built-in plugin still registered')
   return (mod: ServerPluginModule) => withAssetDirectory(mod, 'feature.plugins.user_assets.repos')
 }

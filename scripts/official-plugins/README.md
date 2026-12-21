@@ -6,6 +6,29 @@ Run the workflows in `CherryHQ/cherry-studio`. The [distribution settings](../..
 
 Run `node --import tsx scripts/official-plugins/cli.ts pack <build> <output>` (workspace shortcut: `pnpm plugin:pack <build> <output>`) on a completed plugin build. It writes `<output>/package.tgz` and prints the npm integrity and file inventory. Run `node --import tsx scripts/official-plugins/cli.ts verify <output>/package.tgz [integrity]` to inspect the same bytes offline. Local verification does not authorize installation. The host checks the signed catalog and stores the original tarball without running install scripts.
 
+## Local packaged trial
+
+On Apple Silicon with Electron and `gh` installed, run these commands from the checkout root.
+
+```bash
+pnpm install
+pnpm exec install-electron
+pnpm build:agent-runtimes
+pnpm build:utility-process
+bash scripts/official-plugins/trial.sh
+```
+
+Run the printed `start` script with `--remote-debugging-port=<free-port>` for the [desktop verification workflow](../../.agents/skills/verification/references/desktop-verification.md). The trial uses an unpacked Electron app with workspace dependencies and resources linked from this checkout. Keep it local. The trial reports version 2.3.0 to exercise the manifest's minimum host version. The regular desktop build retains its own version and built-ins.
+
+The trial disables built-in Git before installing GitHub and verifies that it stays disabled. Each package has a fresh profile and a disposable catalog key. Its dedicated entry automatically confirms the local build through the manager and serves the signed catalog and npm tarball to the client without contacting the distribution repository. The trial clears GitHub token variables and uses a separate CLI configuration. Leave it signed out. Wait for `Official trial activated` and the main window, then use the verified PID, port and exact main URL.
+
+```bash
+node .agents/skills/verification/scripts/capture.mjs run scripts/official-plugins/trialCheck.mjs \
+  --pid "$electron_pid" --port "$cdp_port" --target "$main_target_url" --out "$run_dir"
+```
+
+The replay opens Settings, PR review and Issues in detached windows. It checks publication and cleanup in all four windows, switches themes and re-enables the plugin. Quit the trial after the run. Package a fresh fixture for each replay. The profile and build logs stay under the printed directory.
+
 ## Before the first release
 
 Anyone may submit plugin source by pull request. Review the source, locked dependencies and build script together. Require the change to land on protected `CherryHQ/cherry-studio` main and use `plugin-release.yml`. A third-party URL, package name or manifest alone cannot add an official plugin.

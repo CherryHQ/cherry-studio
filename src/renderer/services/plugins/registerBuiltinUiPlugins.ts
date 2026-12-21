@@ -8,5 +8,5 @@ import { vcsUiPlugin } from '@cherrystudio/plugin-vcs/ui'
  * importing concrete `@cherrystudio/plugin-*` packages.
  */
 export function getBuiltinUiPlugins(): readonly UiPluginModule[] {
-  return [vcsUiPlugin, githubUiPlugin]
+  return githubUiPlugin ? [vcsUiPlugin, githubUiPlugin] : [vcsUiPlugin]
 }
