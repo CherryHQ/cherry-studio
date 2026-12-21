@@ -7,9 +7,7 @@ export fixture
 trap 'rm -rf "$fixture"' EXIT
 export GIT_CONFIG_GLOBAL="$fixture/config" GIT_CONFIG_NOSYSTEM=1 GIT_ALLOW_PROTOCOL=file
 export GIT_AUTHOR_NAME=test GIT_AUTHOR_EMAIL=test@example.org GIT_COMMITTER_NAME=test GIT_COMMITTER_EMAIL=test@example.org
-git init -q -b catalog "$fixture/seed"
-git -C "$fixture/seed" commit -q --allow-empty -m initialize
-git clone -q --bare "$fixture/seed" "$fixture/remote"
+git init -q --bare --object-format=sha256 -b main "$fixture/remote"
 git config --file "$fixture/config" url."$fixture/remote".insteadOf https://github.com/CherryHQ/cherry-studio-plugins.git
 mkdir "$fixture/bin"
 cat > "$fixture/bin/npm" <<'STUB'
@@ -29,6 +27,11 @@ case "$url" in
   https://raw.githubusercontent.com/*/catalog.json)
     if [[ -f $fixture/unavailable ]]; then exit 22; fi
     git -C "$fixture/remote" show "$(basename "$(dirname "$url")"):catalog.json" > "$2" ;;
+  https://raw.githubusercontent.com/CherryHQ/cherry-studio-plugins/*)
+    resource=${url#https://raw.githubusercontent.com/CherryHQ/cherry-studio-plugins/}
+    git -C "$fixture/remote" show "${resource%%/*}:${resource#*/}" > "$2"
+    if [[ -f $fixture/corrupt && $resource == */examples/github.json ]]; then echo broken >> "$2"; fi
+    ;;
   https://registry.npmjs.org/@cherrystudio/official-*/-/*.tgz)
     if [[ $2 == /dev/null ]]; then
       if [[ -f $fixture/registry.tgz ]]; then echo 200; else echo 404; fi
@@ -54,7 +57,7 @@ NODE
 export PLUGIN_CATALOG_PUBLIC_KEY GITHUB_SHA PLUGIN_ID
 : "${PLUGIN_ID:?Set PLUGIN_ID to the selected manifest name}"
 PLUGIN_CATALOG_PUBLIC_KEY=$(cat "$fixture/catalog.pub")
-GITHUB_SHA=$(git rev-parse HEAD)
+GITHUB_SHA=$(git rev-parse refs/heads/catalog)
 package="$fixture/${1##*/}"
 cp "$1" "$package"
 run_step() { bash scripts/official-plugins/publish.sh "$@"; }
@@ -68,6 +71,50 @@ expect_failure() {
   if "$@"; then echo "Unexpected success: $1" >&2; exit 1; fi
 }
 
+snapshot() {
+  export RUNNER_TEMP="$fixture/$1"
+  mkdir "$RUNNER_TEMP"
+  cp -R "$fixture/generated" "$RUNNER_TEMP/schemas"
+}
+node --import tsx scripts/official-plugins/cli.ts schemas "$fixture/generated"
+tag=$(jq -er .schemaTag src/main/features/plugins/package/official/distribution.json)
+snapshot uninitialized
+export BOOTSTRAP=false
+expect_failure run_step schemas
+[[ -z $(git -C "$fixture/remote" for-each-ref) ]]
+
+export BOOTSTRAP=true
+snapshot rejected
+cat > "$fixture/remote/hooks/update" <<'STUB'
+#!/usr/bin/env bash
+[[ $1 != refs/tags/* ]]
+STUB
+chmod +x "$fixture/remote/hooks/update"
+expect_failure run_step schemas
+[[ -z $(git -C "$fixture/remote" for-each-ref) ]] || { echo 'Partial bootstrap' >&2; exit 1; }
+rm "$fixture/remote/hooks/update"
+
+snapshot initial
+touch "$fixture/corrupt"
+expect_failure run_step schemas
+rm "$fixture/corrupt"
+published=$(git -C "$fixture/remote" rev-parse --verify "refs/tags/$tag")
+git -C "$fixture/remote" rev-parse --verify refs/heads/main >/dev/null
+git -C "$fixture/remote" rev-parse --verify refs/heads/catalog >/dev/null
+[[ -z $(git -C "$fixture/remote" ls-tree --name-only catalog) ]]
+snapshot recovered
+run_step schemas
+export BOOTSTRAP=false
+snapshot changed
+echo ' ' >> "$RUNNER_TEMP/schemas/extension.schema.json"
+expect_failure run_step schemas
+[[ $(git -C "$fixture/remote" rev-parse "refs/tags/$tag") == "$published" ]]
+git -C "$fixture/remote" branch "$tag" main
+snapshot shadow
+expect_failure run_step schemas
+git -C "$fixture/remote" branch -D "$tag"
+echo 'Atomic bootstrap, anonymous schema readback and immutable retry checks passed'
+
 export ACTION=append BOOTSTRAP=true
 stage first
 expect_failure env PLUGIN_ID=cherry.unknown bash scripts/official-plugins/publish.sh npm "$package"
@@ -78,13 +125,13 @@ sign_catalog
 touch "$fixture/unavailable"
 expect_failure run_step push
 rm "$fixture/unavailable"
-first=$(git -C "$fixture/remote" rev-parse HEAD)
+first=$(git -C "$fixture/remote" rev-parse refs/heads/catalog)
 
 stage bootstrap-retry
 run_step verify-npm "$package"
 sign_catalog
 run_step push
-[[ $(git -C "$fixture/remote" rev-parse HEAD) == "$first" ]]
+[[ $(git -C "$fixture/remote" rev-parse refs/heads/catalog) == "$first" ]]
 cmp "$RUNNER_TEMP/published.json" "$RUNNER_TEMP/previous.json"
 
 export BOOTSTRAP=false
@@ -92,14 +139,14 @@ stage interrupted
 echo tampered >> "$fixture/registry.tgz"
 expect_failure run_step verify-npm "$package"
 # A failed readback must leave discovery on the last verified snapshot.
-[[ $(git -C "$fixture/remote" rev-parse HEAD) == "$first" ]]
+[[ $(git -C "$fixture/remote" rev-parse refs/heads/catalog) == "$first" ]]
 cp "$fixture/package.tgz" "$fixture/registry.tgz"
 stage retry
 run_step npm "$package"
 run_step verify-npm "$package"
 sign_catalog
 run_step push
-[[ $(git -C "$fixture/remote" rev-parse HEAD) == "$first" ]]
+[[ $(git -C "$fixture/remote" rev-parse refs/heads/catalog) == "$first" ]]
 cmp "$RUNNER_TEMP/published.json" "$RUNNER_TEMP/previous.json"
 
 export ACTION=renew
@@ -113,16 +160,16 @@ sign_catalog
 touch "$fixture/unavailable"
 expect_failure run_step push
 rm "$fixture/unavailable"
-winner=$(git -C "$fixture/remote" rev-parse HEAD)
+winner=$(git -C "$fixture/remote" rev-parse refs/heads/catalog)
 [[ $winner != "$first" ]]
 stage revoke-retry
 sign_catalog
 run_step push
 cmp "$RUNNER_TEMP/published.json" "$RUNNER_TEMP/previous.json"
-[[ $(git -C "$fixture/remote" rev-parse HEAD) == "$winner" ]]
+[[ $(git -C "$fixture/remote" rev-parse refs/heads/catalog) == "$winner" ]]
 export RUNNER_TEMP="$delayed"
 expect_failure run_step push
-[[ $(git -C "$fixture/remote" rev-parse HEAD) == "$winner" ]]
+[[ $(git -C "$fixture/remote" rev-parse refs/heads/catalog) == "$winner" ]]
 echo 'Release, anonymous readback, retry and competing catalog checks passed'
 
 # A revert followed by an unrelated commit must not launder a revoked digest through renewal.

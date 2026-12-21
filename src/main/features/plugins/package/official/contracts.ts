@@ -1,9 +1,11 @@
 import * as z from 'zod'
 
 import upstream from './agentPlugins.schema.json'
+import distribution from './distribution.json'
 
 export const namespace = 'com.cherryai.studio'
-export const schemaBase = 'https://raw.githubusercontent.com/CherryHQ/cherry-studio-plugins/schema-v1.0.0'
+export const distributionRepo = distribution.repository
+export const schemaBase = `https://raw.githubusercontent.com/${distributionRepo}/${distribution.schemaTag}`
 export const extensionId = `${schemaBase}/extension.schema.json`
 
 // Requests only. The host must still check grants and activation at each call.
