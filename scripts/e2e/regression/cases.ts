@@ -859,6 +859,13 @@ export const REGRESSION_CASES = [
     tasks: ['knowledge', 'daily-1221', 'daily-20261221'],
     phase: 'knowledge',
     capabilities: ['desktopAutomation']
+  },
+  {
+    id: 'MP-179',
+    title: 'Launchpad app tile shows its full name on the first keyboard focus',
+    tasks: ['mini-app', 'daily-1221', 'daily-20261221'],
+    phase: 'basicFeatures',
+    capabilities: []
   }
 ] as const
 
