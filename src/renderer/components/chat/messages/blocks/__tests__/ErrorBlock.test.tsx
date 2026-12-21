@@ -743,6 +743,31 @@ required service tier.`
     )
   })
 
+  it('opens raw Work truncation diagnostics from the keyboard while keeping them out of the card', async () => {
+    const user = userEvent.setup()
+    const openErrorDetail = vi.fn()
+    mocks.actions = { openErrorDetail, diagnoseMessageError: vi.fn(), navigateErrorTarget: vi.fn() }
+    mocks.translations = new Map(Object.entries(enUS))
+    mocks.i18nKeys.add('error.output_token_limit_reached')
+    const error: SerializedError = { ...unknownError, message: incompleteMessage }
+    const { container } = render(
+      <ErrorBlock partId="part" error={error} message={{ ...message, topicId: 'agent-session:s1', status: 'error' }} />
+    )
+
+    expect(container).not.toHaveTextContent(incompleteMessage)
+    const detail = screen.getByRole('button', { name: enUS['common.detail'] })
+    for (let step = 0; step < 10 && document.activeElement !== detail; step++) {
+      await user.tab()
+    }
+    expect(document.activeElement).toBe(detail)
+    await user.keyboard('{Enter}')
+    expect(openErrorDetail).toHaveBeenCalledTimes(1)
+    expect(openErrorDetail).toHaveBeenCalledWith(
+      expect.objectContaining({ error: expect.objectContaining({ message: incompleteMessage }) })
+    )
+    expect(container).not.toHaveTextContent(incompleteMessage)
+  })
+
   it.each([
     ['topic-1', incompleteMessage, 'error.diagnosis.unknown'],
     ['agent-session:s1', 'Invalid API key', 'error.diagnosis.auth'],
