@@ -139,6 +139,10 @@ vi.mock('@logger', () => ({
   }
 }))
 
+vi.mock('@data/services/ProviderService', () => ({
+  providerService: { getByProviderId: () => ({ isEnabled: true }) }
+}))
+
 vi.mock('@data/services/KnowledgeBaseService', () => ({
   knowledgeBaseService: {
     getById: knowledgeBaseGetByIdMock

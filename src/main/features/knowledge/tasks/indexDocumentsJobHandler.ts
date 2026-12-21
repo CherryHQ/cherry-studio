@@ -15,6 +15,7 @@ import {
 } from '@shared/data/types/knowledge'
 import type { KeyedMutex } from '@shared/utils/async'
 
+import { assertBaseEmbeddingProviderEnabled } from '../base/baseGuards'
 import type { IndexableKnowledgeItem } from '../items'
 import { isIndexableKnowledgeItem, toMaterialRelativePath } from '../items'
 import { collectKnowledgeReservedRelativePaths } from '../pathStorage'
@@ -84,6 +85,8 @@ export function createIndexDocumentsJobHandler(
         return
       }
       const { base, item } = input
+      // The provider may have been disabled while the job was queued, before any source I/O.
+      assertBaseEmbeddingProviderEnabled(base, 'indexDocuments')
 
       // Mark reading before file/network IO so the UI reflects the current long-running phase.
       // No base mutation lock: this only writes the main app DB (knowledge_item), not the

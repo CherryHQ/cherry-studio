@@ -38,6 +38,7 @@ const {
   fileProcessingStartTaskMock,
   getJobMock,
   aiEmbedManyMock,
+  getByProviderIdMock,
   knowledgeBaseCreateMock,
   knowledgeBaseDeleteMock,
   knowledgeBaseGetByIdMock,
@@ -85,6 +86,7 @@ const {
   fileProcessingStartTaskMock: vi.fn(),
   getJobMock: vi.fn(),
   aiEmbedManyMock: vi.fn(),
+  getByProviderIdMock: vi.fn(),
   knowledgeBaseCreateMock: vi.fn(),
   knowledgeBaseDeleteMock: vi.fn(),
   knowledgeBaseGetByIdMock: vi.fn(),
@@ -186,6 +188,12 @@ vi.mock('@main/core/lifecycle', async (importOriginal) => {
     BaseService: MockBaseService
   }
 })
+
+vi.mock('@data/services/ProviderService', () => ({
+  providerService: {
+    getByProviderId: getByProviderIdMock
+  }
+}))
 
 vi.mock('@data/services/KnowledgeBaseService', () => ({
   knowledgeBaseService: {
@@ -495,6 +503,11 @@ describe('KnowledgeService', () => {
     getMaterialByRelativePathMock.mockResolvedValue(null)
     readMaterialContentMock.mockResolvedValue(null)
     knowledgeItemGetRootItemsByBaseIdMock.mockReturnValue([])
+    getByProviderIdMock.mockImplementation((providerId: string) => ({
+      id: providerId,
+      name: providerId,
+      isEnabled: true
+    }))
     aiEmbedManyMock.mockResolvedValue({ embeddings: [[0.1, 0.2, 0.3]] })
     rerankKnowledgeSearchResultsMock.mockImplementation(async (_base, _query, results) => results)
   })
