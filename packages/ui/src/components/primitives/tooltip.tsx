@@ -21,6 +21,7 @@ type Align = 'start' | 'center' | 'end'
  */
 const TooltipSurfaceContext = React.createContext(true)
 const TooltipDelayContext = React.createContext(0)
+const TooltipDisableHoverableContext = React.createContext(false)
 
 /** Marks a subtree as the anchoring surface for tooltips; inactive surfaces disable their tooltips. */
 export const TooltipSurface = ({ active = true, children }: { active?: boolean; children?: React.ReactNode }) => {
@@ -282,7 +283,11 @@ if (typeof document !== 'undefined' && typeof window !== 'undefined') {
 }
 
 /** 由 TooltipRoot 提供，让低层 TooltipContent 走同一套挂载接管；无 Provider 时保持原行为。 */
-const TooltipOverlayContext = React.createContext<boolean | null>(null)
+const TooltipOverlayContext = React.createContext<{
+  contentVisible: boolean
+  effectiveOpen: boolean
+  disableHoverableContent: boolean
+} | null>(null)
 
 export type TooltipProviderProps = React.ComponentProps<typeof RadixProvider>
 export type TooltipRootProps = React.ComponentProps<typeof RadixRoot>
@@ -292,19 +297,35 @@ export type TooltipContentProps = React.ComponentProps<typeof RadixContent> & {
   showArrow?: boolean
 }
 
-function TooltipProvider({ delayDuration, ...props }: TooltipProviderProps) {
+function TooltipProvider({ disableHoverableContent, delayDuration, ...props }: TooltipProviderProps) {
   const parentDelay = React.use(TooltipDelayContext)
+  const resolvedDisableHoverable = disableHoverableContent ?? React.use(TooltipDisableHoverableContext)
   const delay = delayDuration ?? parentDelay
   return (
     <TooltipDelayContext value={delay}>
-      <RadixProvider data-slot="tooltip-provider" delayDuration={delay} {...props} />
+      <TooltipDisableHoverableContext value={resolvedDisableHoverable}>
+        <RadixProvider
+          data-slot="tooltip-provider"
+          delayDuration={delay}
+          disableHoverableContent={resolvedDisableHoverable}
+          {...props}
+        />
+      </TooltipDisableHoverableContext>
     </TooltipDelayContext>
   )
 }
 
-function TooltipRoot({ delayDuration, open: openProp, defaultOpen, onOpenChange, ...props }: TooltipRootProps) {
+function TooltipRoot({
+  disableHoverableContent,
+  delayDuration,
+  open: openProp,
+  defaultOpen,
+  onOpenChange,
+  ...props
+}: TooltipRootProps) {
   const surfaceActive = React.use(TooltipSurfaceContext)
   const defaultDelay = React.use(TooltipDelayContext)
+  const resolvedDisableHoverable = disableHoverableContent ?? React.use(TooltipDisableHoverableContext)
   const delay = delayDuration ?? defaultDelay
   const {
     contentVisible: controllerContentVisible,
@@ -316,9 +337,10 @@ function TooltipRoot({ delayDuration, open: openProp, defaultOpen, onOpenChange,
   const contentVisible = surfaceActive && controllerContentVisible
   const effectiveOpen = surfaceActive && controllerEffectiveOpen
   return (
-    <TooltipOverlayContext value={contentVisible}>
-      <RadixProvider delayDuration={delay}>
+    <TooltipOverlayContext value={{ contentVisible, effectiveOpen, disableHoverableContent: resolvedDisableHoverable }}>
+      <RadixProvider disableHoverableContent={resolvedDisableHoverable} delayDuration={delay}>
         <RadixRoot
+          disableHoverableContent={resolvedDisableHoverable}
           data-slot="tooltip"
           delayDuration={delay}
           open={effectiveOpen}
@@ -350,7 +372,7 @@ function TooltipTrigger({ onFocus, ...props }: TooltipTriggerProps) {
 // so hover/click reach the items instead of the window-drag hit test (Electron).
 // Radix Tooltip 的打开态 data-state 是 instant-open/delayed-open（非 open），选择器必须用子串匹配
 const contentStyles =
-  'z-[80] w-fit max-w-80 origin-(--radix-tooltip-content-transform-origin) rounded-md bg-neutral-900 px-3 py-1.5 text-neutral-50 text-xs leading-relaxed whitespace-normal break-words data-[state*=open]:animate-in data-[state*=open]:fade-in-0 data-[state*=open]:zoom-in-95 data-[side=bottom]:slide-in-from-top-2 data-[side=left]:slide-in-from-right-2 data-[side=right]:slide-in-from-left-2 data-[side=top]:slide-in-from-bottom-2 data-[state=closed]:animate-out data-[state=closed]:fill-mode-forwards data-[state=closed]:fade-out-0 data-[state=closed]:zoom-out-95 dark:bg-neutral-100 dark:text-neutral-900 [-webkit-app-region:no-drag]'
+  'z-[80] w-fit max-w-80 origin-(--radix-tooltip-content-transform-origin) rounded-md bg-neutral-900 px-3 py-1.5 text-neutral-50 text-xs leading-relaxed whitespace-normal break-words data-[state*=open]:animate-in data-[state*=open]:fade-in-0 data-[state*=open]:zoom-in-95 data-[side=bottom]:slide-in-from-top-2 data-[side=left]:slide-in-from-right-2 data-[side=right]:slide-in-from-left-2 data-[side=top]:slide-in-from-bottom-2 data-[state=closed]:pointer-events-none data-[state=closed]:animate-out data-[state=closed]:fill-mode-forwards data-[state=closed]:fade-out-0 data-[state=closed]:zoom-out-95 dark:bg-neutral-100 dark:text-neutral-900 [-webkit-app-region:no-drag]'
 
 const arrowStyles =
   'z-[80] -translate-y-px fill-neutral-900 stroke-neutral-900 stroke-2 dark:fill-neutral-100 dark:stroke-neutral-100 [paint-order:stroke_fill]'
@@ -365,7 +387,42 @@ const arrowStyles =
  */
 export const TOOLTIP_DEFAULT_SIDE_OFFSET = 8
 
+// Popper positions a separate hit target around the content, including during its exit animation.
+function usePopperWrapperPointerPassThrough(passThrough: boolean, ref?: TooltipContentProps['ref']) {
+  const [node, setNode] = React.useState<HTMLDivElement | null>(null)
+  React.useLayoutEffect(() => {
+    if (!passThrough) return
+    const wrapper = node?.closest<HTMLElement>('[data-radix-popper-content-wrapper]')
+    if (!wrapper) return
+    const previous = wrapper.style.pointerEvents
+    wrapper.style.pointerEvents = 'none'
+    return () => {
+      wrapper.style.pointerEvents = previous
+    }
+  }, [node, passThrough])
+
+  return React.useCallback(
+    (element: HTMLDivElement | null) => {
+      setNode(element)
+      if (typeof ref === 'function') {
+        const cleanup = ref(element)
+        if (cleanup) {
+          return () => {
+            setNode(null)
+            cleanup()
+          }
+        }
+      } else if (ref) {
+        ref.current = element
+      }
+      return undefined
+    },
+    [ref]
+  )
+}
+
 function TooltipContent({
+  ref,
   className,
   sideOffset = TOOLTIP_DEFAULT_SIDE_OFFSET,
   children,
@@ -377,23 +434,28 @@ function TooltipContent({
 }: TooltipContentProps) {
   const defaultPortalContainer = useTooltipPortalContainer()
   const zIndex = useTooltipZIndex()
-  const contentVisible = React.use(TooltipOverlayContext)
+  const overlay = React.use(TooltipOverlayContext)
+  const contentRef = usePopperWrapperPointerPassThrough(
+    !!overlay && (overlay.disableHoverableContent || !overlay.effectiveOpen),
+    ref
+  )
   // 显式 forceMount 保留 Radix 公共契约（closed 也常驻 DOM），豁免 150ms 门控
-  if (contentVisible === false && !forceMount) return null
+  if (overlay?.contentVisible === false && !forceMount) return null
   const container = portalContainer ?? defaultPortalContainer ?? undefined
   const contentStyle = zIndex ? { zIndex, ...style } : style
   const arrow = showArrow ? <RadixArrow width={12} height={6} className={arrowStyles} /> : null
   // 有 overlay context（TooltipRoot 组合）时挂载由门控接管：forceMount + 150ms 退出窗口；
   // 显式 forceMount 内容由用户持有生命周期，不带清扫标记；独立使用保持 Radix 原生 presence 卸载。
-  if (contentVisible !== null) {
+  if (overlay !== null) {
     return (
       <RadixPortal container={container} forceMount>
         <RadixContent
           data-slot="tooltip-content"
+          ref={contentRef}
           data-tooltip-sweepable={forceMount ? undefined : ''}
           sideOffset={sideOffset}
           forceMount
-          className={cn(contentStyles, className)}
+          className={cn(contentStyles, className, overlay.disableHoverableContent && 'pointer-events-none')}
           style={contentStyle}
           {...props}>
           {children}
@@ -408,6 +470,7 @@ function TooltipContent({
       <RadixContent
         data-slot="tooltip-content"
         sideOffset={sideOffset}
+        ref={ref}
         forceMount={forceMount}
         className={cn(contentStyles, className)}
         style={contentStyle}
@@ -425,6 +488,7 @@ export interface TooltipProps {
   title?: React.ReactNode
   placement?: string
   delay?: number
+  disableHoverableContent?: boolean
   sideOffset?: TooltipContentProps['sideOffset']
   showArrow?: boolean
   fullWidthTrigger?: boolean
@@ -448,6 +512,7 @@ export const Tooltip = ({
   title,
   placement,
   delay,
+  disableHoverableContent,
   sideOffset = TOOLTIP_DEFAULT_SIDE_OFFSET,
   showArrow = true,
   fullWidthTrigger = false,
@@ -462,6 +527,7 @@ export const Tooltip = ({
 }: TooltipProps) => {
   const tooltipContent = content ?? title
   const defaultDelay = React.use(TooltipDelayContext)
+  const resolvedDisableHoverable = disableHoverableContent ?? React.use(TooltipDisableHoverableContext)
   const hoverDelay = delay ?? defaultDelay
   const defaultPortalContainer = useTooltipPortalContainer()
   const zIndex = useTooltipZIndex()
@@ -475,6 +541,7 @@ export const Tooltip = ({
     false,
     disabled
   )
+  const contentRef = usePopperWrapperPointerPassThrough(resolvedDisableHoverable || !effectiveOpen)
   const triggerWrapperClassName = cn(
     'relative z-10',
     fullWidthTrigger ? 'block w-full max-w-full min-w-0' : 'inline-block',
@@ -494,8 +561,12 @@ export const Tooltip = ({
   const { side, align } = parsePlacement(placement)
 
   return (
-    <RadixProvider delayDuration={hoverDelay}>
-      <RadixRoot delayDuration={hoverDelay} open={effectiveOpen} onOpenChange={handleOpenChange}>
+    <RadixProvider disableHoverableContent={resolvedDisableHoverable} delayDuration={hoverDelay}>
+      <RadixRoot
+        disableHoverableContent={resolvedDisableHoverable}
+        delayDuration={hoverDelay}
+        open={effectiveOpen}
+        onOpenChange={handleOpenChange}>
         <TooltipTrigger asChild>
           {asChild ? (
             children
@@ -509,12 +580,18 @@ export const Tooltip = ({
           <RadixPortal container={portalContainer ?? defaultPortalContainer ?? undefined} forceMount>
             <RadixContent
               data-slot="tooltip-content"
+              ref={contentRef}
               data-tooltip-sweepable
               forceMount
               side={side}
               align={align}
               sideOffset={sideOffset}
-              className={cn(contentStyles, classNames?.content, className)}
+              className={cn(
+                contentStyles,
+                classNames?.content,
+                className,
+                resolvedDisableHoverable && 'pointer-events-none'
+              )}
               style={zIndex ? { zIndex } : undefined}>
               {tooltipContent}
               {showArrow && <RadixArrow width={12} height={6} className={arrowStyles} />}

@@ -3,7 +3,7 @@ import type { UIEvent } from 'react'
 import { useCallback, useDeferredValue, useEffect, useRef } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { Button, Checkbox, NormalTooltip } from '@cherrystudio/ui'
+import { Button, Checkbox, NormalTooltip, TooltipProvider } from '@cherrystudio/ui'
 import { cn } from '@cherrystudio/ui/lib/utils'
 import { DynamicVirtualList } from '@renderer/components/VirtualList'
 import { KNOWLEDGE_ITEMS_PAGE_SIZE } from '@renderer/hooks/useKnowledgeItems'
@@ -113,87 +113,92 @@ const KnowledgeItemList = ({
   // gridcell roles still let assistive tech announce the columns and selection.
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <div
-        role="grid"
-        aria-label={t('knowledge.data_source.table.aria_label')}
-        className="@container flex min-h-0 flex-1 flex-col">
+      <TooltipProvider disableHoverableContent>
         <div
-          role="row"
-          className={cn(KNOWLEDGE_ITEM_ROW_GRID, 'mx-3 mb-2 min-h-11 shrink-0 border-b-[0.5px] border-border px-2.5')}>
-          <div role="columnheader" className="flex items-center self-stretch">
-            {/* Full-cell label so the whole select-all column is clickable, matching the rows. */}
-            <label className="flex size-full cursor-pointer items-center">
-              <Checkbox
-                size="sm"
-                className={knowledgeDataSourceCheckboxClassName}
-                aria-label={t('knowledge.data_source.table.select_all')}
-                checked={allSelected ? true : someSelected ? 'indeterminate' : false}
-                onCheckedChange={(checked) => onToggleAll(checked === true)}
-              />
-            </label>
-          </div>
-          {(
-            [
-              ['name', t('knowledge.data_source.table.columns.name')],
-              ['type', t('knowledge.data_source.table.columns.type')],
-              ['status', t('knowledge.data_source.table.columns.status')],
-              ['updatedAt', t('knowledge.data_source.table.columns.updated_at')]
-            ] as const
-          ).map(([column, label]) => {
-            const active = sort?.sortBy === column
-            const Icon = active ? (sort.sortOrder === 'asc' ? ArrowUp : ArrowDown) : ArrowUpDown
-            return (
-              <div
-                key={column}
-                role="columnheader"
-                aria-sort={active ? (sort.sortOrder === 'asc' ? 'ascending' : 'descending') : 'none'}
-                className="min-w-0">
-                <NormalTooltip
-                  content={
-                    <>
-                      {label}
-                      <br />
-                      {t('knowledge.data_source.table.sort_hint')}
-                    </>
-                  }>
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="sm"
-                    onClick={() => onSortChange?.(column)}
-                    className="h-8 min-h-0 max-w-full gap-1 px-0 text-xs font-medium text-foreground-tertiary hover:bg-transparent hover:text-foreground">
-                    <span className="truncate">{label}</span>
-                    <Icon aria-hidden="true" className="size-3 shrink-0" />
-                  </Button>
-                </NormalTooltip>
-              </div>
-            )
-          })}
-          {/* Actions column: header stays visually empty (the row's "more" button only shows on
-              hover), but carries an aria-label so the trailing gridcell has a matching header. */}
-          <div role="columnheader" aria-label={t('knowledge.data_source.table.columns.actions')} />
-        </div>
-        <div role="presentation" className="min-h-0 flex-1">
-          {isLoading ? (
-            <div className="flex h-full items-center justify-center text-sm text-foreground-tertiary">
-              {t('common.loading')}
+          role="grid"
+          aria-label={t('knowledge.data_source.table.aria_label')}
+          className="@container flex min-h-0 flex-1 flex-col">
+          <div
+            role="row"
+            className={cn(
+              KNOWLEDGE_ITEM_ROW_GRID,
+              'mx-3 mb-2 min-h-11 shrink-0 border-b-[0.5px] border-border px-2.5'
+            )}>
+            <div role="columnheader" className="flex items-center self-stretch">
+              {/* Full-cell label so the whole select-all column is clickable, matching the rows. */}
+              <label className="flex size-full cursor-pointer items-center">
+                <Checkbox
+                  size="sm"
+                  className={knowledgeDataSourceCheckboxClassName}
+                  aria-label={t('knowledge.data_source.table.select_all')}
+                  checked={allSelected ? true : someSelected ? 'indeterminate' : false}
+                  onCheckedChange={(checked) => onToggleAll(checked === true)}
+                />
+              </label>
             </div>
-          ) : (
-            <DynamicVirtualList
-              key={`${sort?.sortBy ?? 'default'}:${sort?.sortOrder ?? ''}`}
-              list={deferredItems}
-              getItemKey={getItemKey}
-              estimateSize={estimateItemSize}
-              onScroll={handleListScroll}
-              role="rowgroup"
-              autoHideScrollbar
-              itemContainerStyle={{ paddingBottom: 6 }}
-              contentProps={{ className: 'px-3 pt-[3px] pb-6' }}>
-              {renderItemRow}
-            </DynamicVirtualList>
-          )}
+            {(
+              [
+                ['name', t('knowledge.data_source.table.columns.name')],
+                ['type', t('knowledge.data_source.table.columns.type')],
+                ['status', t('knowledge.data_source.table.columns.status')],
+                ['updatedAt', t('knowledge.data_source.table.columns.updated_at')]
+              ] as const
+            ).map(([column, label]) => {
+              const active = sort?.sortBy === column
+              const Icon = active ? (sort.sortOrder === 'asc' ? ArrowUp : ArrowDown) : ArrowUpDown
+              return (
+                <div
+                  key={column}
+                  role="columnheader"
+                  aria-sort={active ? (sort.sortOrder === 'asc' ? 'ascending' : 'descending') : 'none'}
+                  className="min-w-0">
+                  <NormalTooltip
+                    content={
+                      <>
+                        {label}
+                        <br />
+                        {t('knowledge.data_source.table.sort_hint')}
+                      </>
+                    }>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => onSortChange?.(column)}
+                      className="h-8 min-h-0 max-w-full gap-1 px-0 text-xs font-medium text-foreground-tertiary hover:bg-transparent hover:text-foreground">
+                      <span className="truncate">{label}</span>
+                      <Icon aria-hidden="true" className="size-3 shrink-0" />
+                    </Button>
+                  </NormalTooltip>
+                </div>
+              )
+            })}
+            {/* Actions column: header stays visually empty (the row's "more" button only shows on
+              hover), but carries an aria-label so the trailing gridcell has a matching header. */}
+            <div role="columnheader" aria-label={t('knowledge.data_source.table.columns.actions')} />
+          </div>
+          <div role="presentation" className="min-h-0 flex-1">
+            {isLoading ? (
+              <div className="flex h-full items-center justify-center text-sm text-foreground-tertiary">
+                {t('common.loading')}
+              </div>
+            ) : (
+              <DynamicVirtualList
+                key={`${sort?.sortBy ?? 'default'}:${sort?.sortOrder ?? ''}`}
+                list={deferredItems}
+                getItemKey={getItemKey}
+                estimateSize={estimateItemSize}
+                onScroll={handleListScroll}
+                role="rowgroup"
+                autoHideScrollbar
+                itemContainerStyle={{ paddingBottom: 6 }}
+                contentProps={{ className: 'px-3 pt-[3px] pb-6' }}>
+                {renderItemRow}
+              </DynamicVirtualList>
+            )}
+          </div>
         </div>
-      </div>
+      </TooltipProvider>
       {isLoadingMore ? (
         <div
           className="flex h-8 shrink-0 items-center justify-center gap-1.5 text-xs text-foreground-tertiary"

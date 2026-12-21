@@ -1,35 +1,16 @@
-import { fireEvent, render, screen } from '@testing-library/react'
+import { fireEvent, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { useState, type ReactNode, type UIEvent } from 'react'
 import { describe, expect, it, vi } from 'vitest'
 
-import type * as UiModule from '@cherrystudio/ui'
-import enUs from '@renderer/i18n/locales/en-us.json'
+import plPl from '@renderer/i18n/locales/pl-pl.json'
 import type { KnowledgeItemSort } from '@shared/data/api/schemas/knowledges'
 
 import { nextKnowledgeItemSort } from '../../../utils/itemSort'
 import KnowledgeItemList from '../KnowledgeItemList'
 import { createFileItem, createNoteItem } from './testUtils'
 
-vi.mock('@cherrystudio/ui', async (importOriginal) => ({
-  ...(await importOriginal<typeof UiModule>()),
-  Checkbox: ({
-    checked,
-    onCheckedChange,
-    'aria-label': ariaLabel
-  }: {
-    checked?: boolean | 'indeterminate'
-    onCheckedChange?: (checked: boolean | 'indeterminate') => void
-    'aria-label'?: string
-  }) => (
-    <input
-      type="checkbox"
-      aria-label={ariaLabel}
-      checked={checked === true}
-      onChange={(event) => onCheckedChange?.(event.target.checked)}
-    />
-  )
-}))
+vi.unmock('@cherrystudio/ui')
 
 vi.mock('@renderer/components/VirtualList', () => ({
   DynamicVirtualList: <T,>({
@@ -51,55 +32,12 @@ vi.mock('@renderer/components/VirtualList', () => ({
   }
 }))
 
-vi.mock('../KnowledgeItemRow', () => ({
-  default: ({
-    item,
-    onClick,
-    onDelete,
-    onPreviewSource,
-    onReindex,
-    onViewChunks
-  }: {
-    item: { id: string; type?: string }
-    onClick?: () => void
-    onDelete?: () => void
-    onPreviewSource?: () => void
-    onReindex?: () => void
-    onViewChunks?: () => void
-  }) => (
-    <div>
-      <button type="button" onClick={onClick}>
-        {item.id}
-      </button>
-      <button type="button" onClick={onDelete}>
-        delete-{item.id}
-      </button>
-      <button type="button" onClick={onReindex}>
-        reindex-{item.id}
-      </button>
-      <button type="button" onClick={onPreviewSource}>
-        preview-{item.id}
-      </button>
-      <button type="button" onClick={onViewChunks}>
-        chunks-{item.id}
-      </button>
-    </div>
-  )
-}))
+vi.mock('@renderer/data/hooks/useCache', () => ({ useSharedCacheValue: () => undefined }))
 
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({
-    t: (key: keyof typeof enUs) =>
-      (
-        ({
-          'knowledge.data_source.table.select_all': '全选',
-          'knowledge.data_source.table.aria_label': '数据源列表',
-          'knowledge.data_source.list.loading_more': '加载更多…',
-          'knowledge.data_source.list.end_reached': '没有更多了'
-        }) as Record<string, string>
-      )[key] ??
-      enUs[key] ??
-      key
+    i18n: { language: 'pl-PL' },
+    t: (key: keyof typeof plPl) => plPl[key] ?? key
   })
 }))
 
@@ -128,7 +66,94 @@ const setScrollGeometry = (
   }
 }
 
+function SortableList(props: Partial<typeof noopProps>) {
+  const [sort, setSort] = useState<KnowledgeItemSort | null>(null)
+  return (
+    <KnowledgeItemList
+      {...noopProps}
+      {...props}
+      items={[createNoteItem({ id: 'one' }), createNoteItem({ id: 'two' })]}
+      isLoading={false}
+      sort={sort}
+      onSortChange={(column) => setSort((previous) => nextKnowledgeItemSort(previous, column))}
+    />
+  )
+}
+
+// jsdom has no hit testing. Check the overlapping layers from front to back at the target center.
+function hitUnderTooltip(tip: HTMLElement, target: HTMLElement) {
+  const wrapper = tip.closest<HTMLElement>('[data-radix-popper-content-wrapper]')!
+  const { x, y, width, height } = target.getBoundingClientRect()
+  const point = { x: x + width / 2, y: y + height / 2 }
+  const overlay = new DOMRect(point.x - 90, point.y - 25, 180, 50)
+  for (const layer of [tip, wrapper]) {
+    vi.spyOn(layer, 'getBoundingClientRect').mockReturnValue(overlay)
+    const rect = layer.getBoundingClientRect()
+    if (
+      rect.left <= point.x &&
+      point.x <= rect.right &&
+      rect.top <= point.y &&
+      point.y <= rect.bottom &&
+      layer.style.pointerEvents !== 'none' &&
+      !layer.classList.contains('pointer-events-none')
+    ) {
+      return layer
+    }
+  }
+  return target
+}
+
 describe('KnowledgeItemList', () => {
+  it.each(['hover', 'keyboard'])('sorts through the updated tooltip on a two-line header after %s', async (mode) => {
+    render(<SortableList />)
+    const user = userEvent.setup()
+    const name = screen.getByRole('button', { name: 'Nazwa' })
+    const updated = screen.getByRole('button', { name: 'Zaktualizowano' })
+    vi.spyOn(name, 'getBoundingClientRect').mockReturnValue(new DOMRect(48, 0, 60, 32))
+    vi.spyOn(updated, 'getBoundingClientRect').mockReturnValue(new DOMRect(160, 32, 90, 32))
+    for (const order of mode === 'hover' ? ['ascending', 'descending', 'none'] : ['ascending']) {
+      if (mode === 'hover') fireEvent.pointerMove(updated, { clientX: 205, clientY: 48 })
+      else {
+        screen.getByRole('button', { name: 'Status' }).focus()
+        await user.tab()
+        expect(updated).toHaveFocus()
+      }
+      const tip = await screen.findByRole('tooltip', { name: /Zaktualizowano/ })
+      const content = tip.closest<HTMLElement>('[data-slot="tooltip-content"]')!
+      const hit = hitUnderTooltip(content, name)
+      if (mode === 'hover') {
+        fireEvent.pointerOut(updated, { relatedTarget: hit, clientX: 141, clientY: 32 })
+        fireEvent.pointerMove(hit, { clientX: 78, clientY: 16 })
+        expect.soft(content).toHaveAttribute('data-state', 'closed')
+      }
+      expect(hit).toBe(name)
+      await user.click(hit)
+      expect(name.closest('[role="columnheader"]')).toHaveAttribute('aria-sort', order)
+    }
+  })
+
+  it('shows the full clipped update time without blocking row selection', async () => {
+    const scroll = vi.spyOn(Element.prototype, 'scrollWidth', 'get').mockReturnValue(200)
+    const toggle = vi.fn()
+    try {
+      render(<SortableList onToggleOne={toggle} />)
+      const row = within(screen.getAllByRole('row')[1])
+      const cell = row.getAllByRole('gridcell')[4]
+      const user = userEvent.setup()
+      await user.hover(cell)
+      const tip = await screen.findByRole('tooltip')
+      expect(tip.textContent).toBe(cell.textContent)
+      const checkbox = row.getByRole('checkbox')
+      vi.spyOn(checkbox, 'getBoundingClientRect').mockReturnValue(new DOMRect(20, 80, 16, 16))
+      const hit = hitUnderTooltip(tip.closest<HTMLElement>('[data-slot="tooltip-content"]')!, checkbox)
+      expect(hit).toBe(checkbox)
+      await user.click(hit)
+      expect(toggle).toHaveBeenCalledWith('one', true)
+    } finally {
+      scroll.mockRestore()
+    }
+  })
+
   it('cycles accessible headers, restarts another column and supports keyboard activation', async () => {
     const user = userEvent.setup()
     const Harness = () => {
@@ -148,23 +173,23 @@ describe('KnowledgeItemList', () => {
       )
     }
     render(<Harness />)
-    const name = screen.getByRole('columnheader', { name: 'Name' })
-    const updated = screen.getByRole('columnheader', { name: 'Updated' })
-    const nameButton = screen.getByRole('button', { name: 'Name' })
+    const name = screen.getByRole('columnheader', { name: 'Nazwa' })
+    const updated = screen.getByRole('columnheader', { name: 'Zaktualizowano' })
+    const nameButton = screen.getByRole('button', { name: 'Nazwa' })
     await user.click(nameButton)
     expect(name).toHaveAttribute('aria-sort', 'ascending')
     await user.keyboard('{Enter}')
     expect(name).toHaveAttribute('aria-sort', 'descending')
     await user.keyboard(' ')
     expect(name).toHaveAttribute('aria-sort', 'none')
-    await user.click(screen.getByRole('button', { name: 'Updated' }))
+    await user.click(screen.getByRole('button', { name: 'Zaktualizowano' }))
     expect(updated).toHaveAttribute('aria-sort', 'descending')
     await user.click(nameButton)
     expect(name).toHaveAttribute('aria-sort', 'ascending')
     expect(updated).toHaveAttribute('aria-sort', 'none')
   })
 
-  it.each(['Type', 'Updated'])('reveals the full %s column name on hover', async (label) => {
+  it.each(['Typ', 'Zaktualizowano'])('reveals the full %s column name on hover', async (label) => {
     const user = userEvent.setup()
     render(<KnowledgeItemList items={[createNoteItem({ id: 'note-1' })]} isLoading={false} {...noopProps} />)
 
@@ -258,13 +283,13 @@ describe('KnowledgeItemList', () => {
       <KnowledgeItemList items={items} isLoading={false} {...noopProps} hasMore isLoadingMore />
     )
 
-    expect(screen.getByText('加载更多…')).toBeInTheDocument()
-    expect(screen.queryByText('没有更多了')).not.toBeInTheDocument()
+    expect(screen.getByText('Ładowanie więcej…')).toBeInTheDocument()
+    expect(screen.queryByText('Koniec listy')).not.toBeInTheDocument()
 
     // Final page landed: not loading, no more pages, and more than one page is loaded.
     rerender(<KnowledgeItemList items={items} isLoading={false} {...noopProps} hasMore={false} isLoadingMore={false} />)
 
-    expect(screen.getByText('没有更多了')).toBeInTheDocument()
+    expect(screen.getByText('Koniec listy')).toBeInTheDocument()
   })
 
   it('exposes grid semantics with column headers', () => {

@@ -70,6 +70,84 @@ function renderOpenTooltipContent(content: ReactNode, props?: ComponentProps<typ
 }
 
 describe('Tooltip', () => {
+  it.each(['Tooltip', 'NormalTooltip', 'TooltipRoot'])(
+    'passes through pointer input in %s under a non-hoverable provider',
+    async (kind) => {
+      const trigger = <button type="button">Trigger</button>
+      const Component = kind === 'Tooltip' ? Tooltip : NormalTooltip
+      render(
+        <TooltipProvider disableHoverableContent>
+          {kind === 'TooltipRoot' ? (
+            <TooltipRoot>
+              <TooltipTrigger asChild>{trigger}</TooltipTrigger>
+              <TooltipContent>Details</TooltipContent>
+            </TooltipRoot>
+          ) : (
+            <Component content="Details" asChild>
+              {trigger}
+            </Component>
+          )}
+        </TooltipProvider>
+      )
+      const button = screen.getByRole('button')
+      fireEvent.pointerMove(button)
+      const tip = (await screen.findByRole('tooltip')).closest('[data-slot="tooltip-content"]')
+      expect.soft(tip).toHaveClass('pointer-events-none')
+      expect.soft(tip?.closest('[data-radix-popper-content-wrapper]')).toHaveStyle({ pointerEvents: 'none' })
+      fireEvent.pointerOut(button)
+      expect(tip).toHaveAttribute('data-state', 'closed')
+      const user = userEvent.setup()
+      await user.tab()
+      expect(button).toHaveAccessibleDescription('Details')
+      await user.keyboard('{Escape}')
+      expect(button).not.toHaveAttribute('aria-describedby')
+    }
+  )
+
+  it('restores wrapper interaction when a tooltip reopens and forwards ref cleanup', () => {
+    const cleanupRef = vi.fn()
+    const ref = vi.fn(() => cleanupRef)
+    const tip = (open: boolean) => (
+      <TooltipProvider disableHoverableContent>
+        <NormalTooltip open={open} disableHoverableContent={false} content="Details" contentProps={{ ref }}>
+          <button type="button">Trigger</button>
+        </NormalTooltip>
+      </TooltipProvider>
+    )
+    const { rerender, unmount } = render(tip(true))
+    const content = getTooltipContentElement('Details')
+    const wrapper = content.closest('[data-radix-popper-content-wrapper]')
+    expect(ref).toHaveBeenCalledWith(content)
+    expect(wrapper).not.toHaveStyle({ pointerEvents: 'none' })
+    rerender(tip(false))
+    expect(wrapper).toHaveStyle({ pointerEvents: 'none' })
+    rerender(tip(true))
+    expect(wrapper).not.toHaveStyle({ pointerEvents: 'none' })
+    unmount()
+    expect(cleanupRef).toHaveBeenCalled()
+  })
+
+  it.each([Tooltip, NormalTooltip])('keeps default content hoverable until the exit animation', async (Component) => {
+    render(
+      <Component asChild content="Details">
+        <button type="button">Trigger</button>
+      </Component>
+    )
+    const user = userEvent.setup()
+    await user.hover(screen.getByRole('button'))
+    const tip = (await screen.findByRole('tooltip')).closest<HTMLElement>('[data-slot="tooltip-content"]')!
+    const wrapper = tip.closest('[data-radix-popper-content-wrapper]')
+    await user.hover(tip)
+    expect(tip).not.toHaveAttribute('data-state', 'closed')
+    expect(tip).not.toHaveClass('pointer-events-none')
+    expect(wrapper).not.toHaveStyle({ pointerEvents: 'none' })
+    await user.keyboard('{Escape}')
+    expect(tip).toHaveAttribute('data-state', 'closed')
+    expect.soft(tip).toHaveClass('data-[state=closed]:pointer-events-none')
+    expect(wrapper).toHaveStyle({ pointerEvents: 'none' })
+    await waitFor(() => expect(tip).not.toBeInTheDocument())
+  })
+
   it.each([Tooltip, NormalTooltip])('honors the enclosing provider hover delay', (Component) => {
     vi.useFakeTimers()
     try {
