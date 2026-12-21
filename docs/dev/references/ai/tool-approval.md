@@ -171,7 +171,9 @@ run separately. Skill shell expansions use `PreSkillShellCommand` and the same
 guard rules. An expansion that needs approval cannot run inline.
 
 Claude Code, Pi and Pi Durable evaluate the complete shell invocation before execution.
-In `auto`, ordinary commands run without a first-use Shell grant. A matching risk rule or
+In `auto`, ordinary commands run without a first-use Shell grant. A home path alone does
+not trigger approval when the entire invocation, including redirects, is read-only.
+A matching risk rule or
 incomplete analysis asks for that invocation only. A saved tool grant cannot bypass these asks.
 An applicable `deny` blocks every mode, including Full Access, and exposes no approval action.
 The built-in Assistant, Support and Doctor retain their destructive-operation denial; role
@@ -332,6 +334,11 @@ Claude Channel turns can run ordinary calls with Auto Approve without a Pi
 headless grant. A background child can still request consent by standalone
 message after the foreground stream ends. With no turn and no responder,
 a stale grant cannot authorize a call.
+
+In Pi Durable Auto, native `read` can access files outside the working roots, and the
+built-in `generate_image` tool can use the configured image model without a prompt.
+This includes unattended turns. Generation can incur provider charges. Write boundaries,
+disabled tools, plan restrictions and protected SQLite checks still apply.
 
 A pending Pi approval keeps its original call key and thread. Main reads the
 current plan and restrictions on mode changes and after consent. A decision

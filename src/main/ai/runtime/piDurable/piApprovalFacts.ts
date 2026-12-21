@@ -21,9 +21,15 @@ import { GEN_UI_SUBAGENT_DENIAL } from '@main/ai/tools/genUi'
 import { t } from '@main/i18n'
 import { terminalConversationId } from '@main/services/terminal/contracts'
 import { canonicalizePathForContainment } from '@main/utils/file'
+import { GENERATE_IMAGE_TOOL_NAME } from '@shared/ai/generateImageTool'
 import { PI_BUILTIN_TOOLS } from '@shared/ai/piBuiltinTools'
+import { CHERRY_MCP_SERVER } from '@shared/ai/tools/cherryToolIdentity'
 import type { McpSourceToolAccess } from '@shared/ai/tools/mcpSourcePolicy'
 import type { AgentPermissionMode } from '@shared/data/api/schemas/agents'
+
+import { buildPiMcpToolName } from './piMcpExtension'
+
+const IMAGE_TOOL = buildPiMcpToolName(CHERRY_MCP_SERVER.CHERRY_TOOLS, GENERATE_IMAGE_TOOL_NAME)
 
 export interface PiApprovalContext {
   sessionId: string
@@ -150,13 +156,14 @@ export async function readPiApprovalFacts(
           : undefined)
   const skillAccess = resolveMcpSkillToolAccess(name, input)
   const mcp = skillAccess ?? ctx.getExternalMcpAccess?.(name)
+  const requiresToolApproval = ctx.approvalRequiredTools.has(name) && !(mode === 'auto' && name === IMAGE_TOOL)
   const policyAsk = commandPolicy?.effect === 'ask'
   return {
     category,
     disabled,
     ...(mcp && { mcp, readOnly: !!skillAccess }),
     autoApproved: !!skillAccess || browser === 'allow' || ctx.autoApprovedTools.has(name),
-    approvalRequired: (!skillAccess && ctx.approvalRequiredTools.has(name)) || policyAsk || guard?.effect === 'ask',
+    approvalRequired: (!skillAccess && requiresToolApproval) || policyAsk || guard?.effect === 'ask',
     nonBypassable: ctx.nonBypassableApprovalTools.has(name),
     withinAllowedRoots:
       (category === 'read' || category === 'edit') &&
