@@ -127,6 +127,16 @@ describe('BasicInfoStep', () => {
     }
   )
 
+  it('shows the model runtime hint only when agent fields are shown', () => {
+    const agentView = render(<Harness showAgentFields />)
+
+    expect(screen.getByText('library.config.agent.field.model.runtime_hint')).toBeVisible()
+    agentView.unmount()
+
+    render(<Harness />)
+    expect(screen.queryByText('library.config.agent.field.model.runtime_hint')).not.toBeInTheDocument()
+  })
+
   it('clears the missing-model warning when a prefilled model resolves asynchronously', async () => {
     const modelId = 'openai::gpt-4o' as UniqueModelId
     const view = render(<Harness modelId={modelId} />)

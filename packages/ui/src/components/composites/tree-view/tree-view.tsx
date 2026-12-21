@@ -15,6 +15,21 @@ import { useExpandedState } from './use-expanded-state'
 import { useSelectionState } from './use-selection-state'
 import { useTreeDragAndDrop } from './use-tree-drag-and-drop'
 
+function getDescendantRange<T>(
+  flat: readonly FlatTreeItem<T>[],
+  sourceId: string | null
+): readonly [number, number] | null {
+  if (!sourceId) return null
+  const startIndex = flat.findIndex((item) => item.id === sourceId)
+  if (startIndex === -1) return null
+
+  // Depth-first order keeps visible descendants together until the next peer or ancestor.
+  const sourceDepth = flat[startIndex].depth
+  let endIndex = startIndex + 1
+  while (endIndex < flat.length && flat[endIndex].depth > sourceDepth) endIndex++
+  return endIndex > startIndex + 1 ? [startIndex + 1, endIndex] : null
+}
+
 /**
  * Data-agnostic tree renderer.
  *
@@ -88,6 +103,8 @@ export function TreeView<T>(props: TreeViewProps<T>) {
     canHaveChildren: canHaveChildrenById
   })
 
+  const descendantRange = useMemo(() => getDescendantRange(flat, drag.draggedId), [flat, drag.draggedId])
+
   const actionsValue = useMemo<TreeActionsContextValue>(
     () => ({
       toggleExpanded: expanded.toggle,
@@ -109,6 +126,9 @@ export function TreeView<T>(props: TreeViewProps<T>) {
     (index: number) => {
       const item = flat[index]
       if (!item) return null
+      const isForbiddenDescendant =
+        descendantRange !== null && index >= descendantRange[0] && index < descendantRange[1]
+      const isDragOver = !isForbiddenDescendant && drag.dragOverId === item.id
       const children = adapter.getChildren(item.node)
       const hasChildren = !!(children && children.length > 0) || adapter.canHaveChildren?.(item.node) === true
       return (
@@ -119,13 +139,13 @@ export function TreeView<T>(props: TreeViewProps<T>) {
           depth={item.depth}
           hasChildren={hasChildren}
           isDragging={drag.draggedId === item.id}
-          isDragOver={drag.dragOverId === item.id}
-          dragPosition={drag.dragOverId === item.id ? drag.dragPosition : null}
+          isDragOver={isDragOver}
+          dragPosition={isDragOver ? drag.dragPosition : null}
           renderRow={renderRow}
         />
       )
     },
-    [flat, adapter, renderRow, drag.draggedId, drag.dragOverId, drag.dragPosition]
+    [flat, adapter, renderRow, descendantRange, drag.draggedId, drag.dragOverId, drag.dragPosition]
   )
 
   const isSticky = useCallback(

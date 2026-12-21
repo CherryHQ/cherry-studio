@@ -114,9 +114,14 @@ export class KnowledgeQueryService {
 
     const vectorStoreService = application.get('KnowledgeVectorStoreService')
     const store = vectorStoreService.getIndexStore(base)
-    const chunkGroups = await runStoreOperation(store, knowledgeBaseId, 'listItemChunks', () =>
-      leafItems.map((leafItem) => {
-        const units = store.listMaterialUnits(leafItem.id)
+    const chunkGroups = await runStoreOperation(store, knowledgeBaseId, 'listItemChunks', () => {
+      const unitsByMaterial =
+        leafItems.length === 1
+          ? new Map([[leafItems[0].id, store.listMaterialUnits(leafItems[0].id)]])
+          : store.listMaterialsUnits(leafItems.map((leafItem) => leafItem.id))
+
+      return leafItems.map((leafItem) => {
+        const units = unitsByMaterial.get(leafItem.id) ?? []
         return units.map(
           (unit): KnowledgeItemChunk => ({
             id: unit.unitId,
@@ -132,7 +137,7 @@ export class KnowledgeQueryService {
           })
         )
       })
-    )
+    })
 
     return chunkGroups.flat()
   }

@@ -9,6 +9,7 @@ import {
   isPlainRecord,
   nonEmptyString,
   normalizeAcpTodoItems,
+  projectAcpSameFileDiffFallback,
   resolveAcpShellFields,
   resolveAcpSubagentSessionId,
   resolveAcpToolName
@@ -87,16 +88,18 @@ export function projectOmpToolCall(tool: AcpToolCallState, output?: unknown): Ca
           ...(resolvedOutput !== undefined && { output: resolvedOutput })
         }
       }
+      const oldString = asString(args.oldText ?? args.old_string)
+      const newString = asString(args.newText ?? args.new_string)
+      if (oldString === undefined && newString === undefined) {
+        const acpFallback = projectAcpSameFileDiffFallback(tool, common, filePath, resolvedOutput)
+        if (acpFallback) return acpFallback
+      }
       return {
         kind: 'edit',
         ...common,
         ...(filePath && { filePath }),
-        ...(asString(args.oldText ?? args.old_string) !== undefined && {
-          oldString: asString(args.oldText ?? args.old_string)
-        }),
-        ...(asString(args.newText ?? args.new_string) !== undefined && {
-          newString: asString(args.newText ?? args.new_string)
-        }),
+        ...(oldString !== undefined && { oldString }),
+        ...(newString !== undefined && { newString }),
         ...(asBoolean(args.replace_all ?? args.replaceAll) !== undefined && {
           replaceAll: asBoolean(args.replace_all ?? args.replaceAll)
         }),

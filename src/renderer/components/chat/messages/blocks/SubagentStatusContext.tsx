@@ -5,8 +5,8 @@ import { useProjectedToolParts } from '@renderer/hooks/agent/useAgentToolParts'
 import { messagePartsAt, type MessagePartRows, PartOverrides } from '@renderer/utils/message/messagePartRows'
 import type { ProjectionTarget } from '@shared/ai/messageProjection'
 import type { CherryMessagePart } from '@shared/data/types/message'
-import { readCherryCallMeta } from '@shared/data/types/uiParts'
 
+import { readCachedCherryCallMeta } from '../tools/model/cherryMetaCache'
 import type { ToolStatus } from '../tools/shared/GenericTools'
 import {
   collectSubagentIdentifiersFromPart,
@@ -40,7 +40,7 @@ function isSubagentLifecyclePart(part: CherryMessagePart): boolean {
   const partType = part.type
   if (partType === 'data-agent-task-event') return true
   if (partType !== 'dynamic-tool' && !partType.startsWith('tool-')) return false
-  const canonical = readCherryCallMeta(part as { callProviderMetadata?: unknown })?.canonicalTool
+  const canonical = readCachedCherryCallMeta(part as { callProviderMetadata?: unknown })?.canonicalTool
   if (canonical?.kind === 'subagent_control') return true
   if (isSubagentCanonicalTool(canonical)) return true
   const rawName =
@@ -101,7 +101,7 @@ function buildSubagentLedger(
       }
       if (!isToolUIPart(part)) continue
       const toolCallId = typeof part.toolCallId === 'string' ? part.toolCallId : undefined
-      const canonical = readCherryCallMeta(part)?.canonicalTool
+      const canonical = readCachedCherryCallMeta(part)?.canonicalTool
       const identifiers = collectSubagentIdentifiersFromPart(part)
 
       for (const id of identifiers) {

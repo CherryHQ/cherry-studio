@@ -63,6 +63,11 @@ const handlers: IpcHandlersFor<typeof fileRequestSchemas> = {
     application.get('FileEditService').write(requireManagedSender(senderId).windowId, input),
   'file.edit.close': async ({ editId }, { senderId }) =>
     application.get('FileEditService').close(requireManagedSender(senderId).windowId, editId),
+  'file.save_text': async ({ name, content }, { senderId }) => {
+    const sender = senderWebContents(senderId)
+    if (!sender) throw new Error('file.save_text requires a managed window sender')
+    return (await fileStorage.save({ sender }, name, content)) !== null
+  },
   'file.read': async ({ handle, options }) => {
     const fileManager = application.get('FileManager')
     if (options.mode === 'range') {

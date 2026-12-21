@@ -817,7 +817,7 @@ index 83571ac..3665eea 100644
 +            const parentSlot = toolSlot(live, input.parent);
 +            if (parentSlot) {
 +                const record = {
-+                    id: call.id, parentToolCallId: input.parentCallId, name: call.name,
++                    id: call.id, parentToolCallId: input.parentCallId, name: call.name, toolTaskId: String(runtime.taskId),
 +                    arguments: slot?.arguments ?? call.arguments,
 +                    status: result.isError || ending.status !== "completed" ? "error" : "ok",
 +                    result: { content: result.output ?? [], details: result.details, structuredContent: result.structuredOutput },

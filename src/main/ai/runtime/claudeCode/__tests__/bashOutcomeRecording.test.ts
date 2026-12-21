@@ -20,7 +20,6 @@ vi.mock('@logger', () => ({ loggerService: { withContext: () => loggerMock } }))
 vi.mock('@data/services/AgentService', () => ({ agentService: {} }))
 vi.mock('@data/services/McpServerService', () => ({ mcpServerService: {} }))
 vi.mock('@main/ai/toolApproval/ToolApprovalRegistry', () => ({ toolApprovalRegistry: { abort: vi.fn() } }))
-vi.mock('@main/ai/tools/adapters/claudeCode/agentTools', () => ({ createClaudeAgentToolPolicySnapshot: vi.fn() }))
 vi.mock('@main/core/lifecycle', async () => {
   const actual = await vi.importActual<Record<string, unknown>>('@main/core/lifecycle')
   class StubBase {}
@@ -28,14 +27,12 @@ vi.mock('@main/core/lifecycle', async () => {
 })
 // hooks.ts module-load deps the outcome hook never touches.
 vi.mock('@main/ai/steerReminder', () => ({ wrapSteerReminder: (text: string) => text }))
-vi.mock('@main/ai/toolApproval/toolGuards', () => ({ evaluateToolGuards: vi.fn(async () => undefined) }))
-vi.mock('../guardRules', () => ({ CLAUDE_TOOL_GUARD_RULES: [] }))
+vi.mock('../guardRules', () => ({ evaluateClaudeToolGuards: vi.fn(async () => undefined) }))
 vi.mock('../skillDependencies', () => ({ SKILL_TOOL_NAME: 'Skill', checkSkillRuntimeDependencies: vi.fn() }))
-
-import { evaluateToolGuards } from '@main/ai/toolApproval/toolGuards'
 
 import { BASH_HISTORY_LIMIT, BASH_NO_PROGRESS_HARD_THRESHOLD, BASH_NO_PROGRESS_THRESHOLD } from '../bashNoProgress'
 import { ClaudeCodeSessionStateService } from '../ClaudeCodeSessionStateService'
+import { evaluateClaudeToolGuards } from '../guardRules'
 import { buildClaudeCodeHooks } from '../hooks'
 
 const SESSION = 'session-1'
@@ -148,14 +145,30 @@ describe('bashOutcomeHook', () => {
   let toolGuardHook: HookCallback
   let subagentStopHook: HookCallback
 
-  beforeEach(() => {
+  beforeEach(async () => {
     applicationMock.get.mockImplementation((name: string) => {
       if (name === 'ClaudeCodeSessionStateService') return svc
       if (name === 'AgentSessionRuntimeService') return { getInteractionState: () => undefined }
       throw new Error(`unexpected service: ${name}`)
     })
-    vi.mocked(evaluateToolGuards).mockClear()
+    vi.mocked(evaluateClaudeToolGuards).mockClear()
     svc.disposeToolPolicySnapshot(SESSION)
+    const snapshot = await svc.ensureToolPolicySnapshot(
+      SESSION,
+      {
+        id: 'agent-1',
+        type: 'claude-code',
+        name: 'Agent',
+        model: null,
+        modelName: null,
+        orderKey: 'a0',
+        createdAt: '2026-01-01',
+        updatedAt: '2026-01-01'
+      },
+      {}
+    )
+    snapshot.setPermissionMode('default')
+    snapshot.permissionModePending = undefined
 
     const hooks = buildClaudeCodeHooks({
       sessionId: SESSION,
@@ -167,7 +180,6 @@ describe('bashOutcomeHook', () => {
       supportsImages: false,
       sandboxed: false
     })
-    // PreToolUse: [toolGuardHook, skillDependencyAdvisoryHook].
     toolGuardHook = hooks!.PreToolUse![0].hooks[0]
     // PostToolUse: [postToolTimingHook, bashOutcomeHook] — the outcome hook is the second entry.
     bashOutcomeHook = hooks!.PostToolUse![0].hooks[1]
@@ -318,11 +330,7 @@ describe('bashOutcomeHook', () => {
     await preToolUse('agent-1')
     await preToolUse()
 
-    const ctxOf = (call: number) =>
-      vi.mocked(evaluateToolGuards).mock.calls[call][1] as unknown as {
-        bashNoProgressRun?: (command: string) => number | undefined
-        fromSubagent?: boolean
-      }
+    const ctxOf = (call: number) => vi.mocked(evaluateClaudeToolGuards).mock.calls[call][0]
     expect(ctxOf(0).bashNoProgressRun?.('npx tsc --noEmit')).toBe(BASH_NO_PROGRESS_THRESHOLD)
     expect(ctxOf(1).bashNoProgressRun?.('npx tsc --noEmit')).toBeUndefined()
     expect([ctxOf(0).fromSubagent, ctxOf(1).fromSubagent]).toEqual([true, false])
