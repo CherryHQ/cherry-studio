@@ -41,6 +41,11 @@ import ConfirmActionPopup from '@renderer/components/popups/ConfirmActionPopup'
 import type { ResourceEditDialogTarget } from '@renderer/components/resourceCatalog/dialogs/edit'
 import { useClearTopicMessages } from '@renderer/hooks/chat/useClearTopicMessages'
 import { useConversationExportMenuOptions } from '@renderer/hooks/chat/useConversationExportMenuOptions'
+import {
+  clearConversationUnread,
+  clearConversationsUnread,
+  useClearUnreadOnOpen
+} from '@renderer/hooks/chat/useConversationUnread'
 import { useResolvedCommand } from '@renderer/hooks/command'
 import type { AssistantTopicsSource } from '@renderer/hooks/resourceViewSources'
 import { useCloseConversationTabs, useOptionalTabsContext } from '@renderer/hooks/tab'
@@ -408,6 +413,7 @@ export function Topics({
     topicsRef.current = topics
   }, [topics])
 
+  useClearUnreadOnOpen('topic', activeTopic?.id)
   useEffect(() => {
     activeTopicIdRef.current = activeTopic?.id ?? ''
   }, [activeTopic?.id])
@@ -711,6 +717,7 @@ export function Topics({
 
       try {
         await deleteTopicById(topic.id)
+        clearConversationUnread('topic', topic.id)
       } catch (err) {
         logger.error('Failed to delete topic', { topicId: topic.id, err })
         if (isTrashTargetNotFoundError(err)) toast.info(t('recycle_bin.already_moved'))
@@ -785,6 +792,7 @@ export function Topics({
                 return
               }
 
+              clearConversationUnread('topic', topic.id)
               const currentActiveTopicId = activeTopicIdRef.current
               const shouldReplaceSelection =
                 (!currentActiveTopicId && wasActiveAtStart) || currentActiveTopicId === topic.id
@@ -1046,14 +1054,23 @@ export function Topics({
   const openAssistantEditor = useCallback((assistantId: string) => {
     setEditDialogTarget({ kind: 'assistant', id: assistantId })
   }, [])
+  const handleSwitchTopic = useCallback(
+    (topic: Topic) => {
+      clearConversationUnread('topic', topic.id)
+      setActiveTopic(topic)
+    },
+    [setActiveTopic]
+  )
   const openTopicInNewTab = useCallback(
     (topic: Topic) => {
+      clearConversationUnread('topic', topic.id)
       conversationNav.openConversationTab(topic.id, topic.name, { forceNew: true })
     },
     [conversationNav]
   )
   const openTopicInNewWindow = useCallback(
     (topic: Topic) => {
+      clearConversationUnread('topic', topic.id)
       conversationNav.openConversationWindow(topic.id, topic.name)
     },
     [conversationNav]
@@ -1105,6 +1122,7 @@ export function Topics({
         }
 
         const deletedIds = [...result.deletedIds]
+        clearConversationsUnread('topic', deletedIds)
         showRecycleBinBatchUndo({
           itemCount: deletedIds.length,
           onUndo: () =>
@@ -1201,6 +1219,7 @@ export function Topics({
             }
 
             const deletedTopicIds = result.deletedTopicIds ?? []
+            clearConversationsUnread('topic', deletedTopicIds)
             if (mode === 'archive') {
               showRecycleBinUndo({
                 itemName: assistantName,
@@ -2097,7 +2116,7 @@ export function Topics({
             onToggleSidebar={handleToggleTopicSidebar}
             onRequestTopicImageAction={handleTopicImageAction}
             onSetPanePosition={canSetPanePosition ? setResolvedPanePosition : undefined}
-            onSwitchTopic={setActiveTopic}
+            onSwitchTopic={handleSwitchTopic}
             panePosition={canSetPanePosition ? resolvedPanePosition : undefined}
             sidebarTopicFavoriteIdSet={sidebarTopicFavoriteIdSet}
             topicsLength={topics.length}

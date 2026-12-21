@@ -146,4 +146,14 @@ describe('topic context menu actions', () => {
     await run(choice().id)
     expect(dispatch).toHaveBeenCalledTimes(1)
   })
+  it('only offers the matching read action in menus that support manual unread', () => {
+    const action = (isUnread: boolean, canToggleUnread?: boolean) =>
+      resolveTopicMenuActions(createTopicActionFixture({ isUnread, canToggleUnread })).find(
+        (item) => item.id === 'topic.toggle-unread'
+      )
+    expect(action(false, true)?.label).toBe('chat.conversation.mark_as_unread')
+    expect(action(true, true)?.label).toBe('chat.conversation.mark_as_read')
+    expect(action(true, false)).toBeUndefined()
+    expect(action(false)).toBeUndefined()
+  })
 })

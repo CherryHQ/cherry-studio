@@ -544,6 +544,8 @@ export type RendererPersistCacheSchema = {
   // Right-pane width for the Assistant / Agent profile; its own key so the other panes keep theirs.
   'ui.chat.profile_pane.width': number
   'ui.chat.narrow_width': number
+  'ui.chat.unread_topic_ids': string[]
+  'ui.agent.unread_session_ids': string[]
   // Generated Agent suggestions / Assistant opening questions, regenerated when the identity hash changes.
   'ui.chat.profile_pane.starters': CacheValueTypes.ProfileStartersCache
   // Assistant / Agent IDs whose suggestions or opening questions the user hid.
@@ -641,6 +643,8 @@ export const DefaultRendererPersistCache: RendererPersistCacheSchema = {
   'ui.chat.resource_pane.width': 275, // keep in sync with 'ui.chat.sidebar.width'
   'ui.chat.profile_pane.width': 360,
   'ui.chat.narrow_width': 800,
+  'ui.chat.unread_topic_ids': [],
+  'ui.agent.unread_session_ids': [],
   'ui.chat.profile_pane.starters': {},
   'ui.chat.profile_pane.hidden_starters': [],
   'ui.composer.input_history': [],

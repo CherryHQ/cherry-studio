@@ -1108,6 +1108,53 @@ describe('Sessions', () => {
     expect(screen.queryByText('Individually pinned task')).not.toBeInTheDocument()
   })
 
+  it('preserves the last unread session when its active ID resolves after mount', () => {
+    cacheService.setPersist('ui.agent.last_used_session_id', 'session-a')
+    cacheService.setPersist('ui.agent.unread_session_ids', ['session-a'])
+    const view = render(<SessionsForTest activeSessionId={null} />)
+    view.rerender(<SessionsForTest activeSessionId="session-a" />)
+    expect(screen.getByText('Alpha session').closest('[data-testid="agent-session-row"]')).toHaveAttribute(
+      'data-unread',
+      'true'
+    )
+    view.unmount()
+    cacheService.setPersist('ui.agent.last_used_session_id', null)
+    cacheService.setPersist('ui.agent.unread_session_ids', [])
+  })
+
+  it('keeps a manual unread mark on the active row across remount and switching away until reopened or marked read', async () => {
+    const first = render(<SessionsForTest activeSessionId="session-a" />)
+    const row = () => screen.getByText('Alpha session').closest<HTMLElement>('[data-testid="agent-session-row"]')!
+    const toggle = async (action: 'read' | 'unread') => {
+      fireEvent.contextMenu(row())
+      const menu = row()
+        .closest('[data-testid="context-menu"]')!
+        .querySelector<HTMLElement>('[data-testid="context-menu-content"]')!
+      fireEvent.click(within(menu).getByText('chat.conversation.mark_as_' + action))
+      await vi.waitFor(() => expect(row().hasAttribute('data-unread')).toBe(action === 'unread'))
+    }
+    const expectUnread = () => {
+      expect(row()).toHaveAttribute('data-unread', 'true')
+      expect(within(row()).getByText('Alpha session')).toHaveClass('font-semibold')
+      expect(within(row()).getByRole('img', { name: 'chat.conversation.unread' })).toBeInTheDocument()
+    }
+    await toggle('unread')
+    expectUnread()
+    first.unmount()
+    const view = render(<SessionsForTest activeSessionId="session-a" />)
+    expectUnread()
+    view.rerender(<SessionsForTest activeSessionId="session-b" />)
+    expectUnread()
+    await toggle('read')
+    expect(within(row()).queryByRole('img', { name: 'chat.conversation.unread' })).toBeNull()
+    await toggle('unread')
+    view.rerender(<SessionsForTest activeSessionId="session-a" />)
+    expect(row()).not.toHaveAttribute('data-unread')
+    await toggle('unread')
+    fireEvent.click(row())
+    expect(row()).not.toHaveAttribute('data-unread')
+  })
+
   it('shows a selected-row contribution only on the active session', ({ onTestFinished }) => {
     const dispose = fixture.menu('agent.session.context', {
       type: 'command',

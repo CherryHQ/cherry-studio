@@ -28,4 +28,17 @@ describe('ConversationRowStatus', () => {
       'group-has-[[data-resource-list-item-actions][data-pinned=true]]:right-7'
     )
   })
+  it('distinguishes manual unread from completion, errors and approvals', () => {
+    const { rerender } = render(<ConversationRowStatus status="unread" />)
+    expect(screen.getByRole('img', { name: 'chat.conversation.unread' }).firstElementChild).toHaveClass(
+      'rounded-full',
+      'bg-primary'
+    )
+    rerender(<ConversationRowStatus status="done" />)
+    expect(screen.getByRole('img', { name: 'message.tools.status.done' }).firstElementChild).toHaveClass('bg-success')
+    rerender(<ConversationRowStatus status="error" />)
+    expect(screen.getByRole('img', { name: 'message.tools.status.error' })).toBeVisible()
+    rerender(<ConversationRowStatus status="approval" />)
+    expect(screen.getByText('agent.toolPermission.pendingBadge')).toBeVisible()
+  })
 })
