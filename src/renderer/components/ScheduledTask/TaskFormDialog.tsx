@@ -1,7 +1,9 @@
-import { Bot, ChevronDown, CircleSlash } from 'lucide-react'
+import dayjs from 'dayjs'
+import { Bot, ChevronDown, CircleSlash, Plus, X } from 'lucide-react'
 import {
   type ComponentType,
   type FC,
+  Fragment,
   type ReactNode,
   useCallback,
   useEffect,
@@ -38,12 +40,15 @@ import {
   RadioGroupItem,
   RowFlex,
   ScrollArea,
+  SegmentedControl,
   Select,
   SelectContent,
   SelectGroup,
   SelectItem,
   SelectTrigger,
-  SelectValue
+  SelectValue,
+  ToggleGroup,
+  ToggleGroupItem
 } from '@cherrystudio/ui'
 import { DiscardChangesDialog } from '@renderer/components/DiscardChangesDialog'
 import PromptEditorField from '@renderer/components/PromptEditorField'
@@ -54,29 +59,35 @@ import { WorkspaceSelector } from '@renderer/components/resourceCatalog/Workspac
 import { useDataChange, useQuery } from '@renderer/data/hooks/useDataApi'
 import { useChannels } from '@renderer/hooks/agent/useChannels'
 import { cn } from '@renderer/utils/style'
+import { getLocaleFirstDayOfWeek } from '@renderer/utils/time'
 import type { AgentChannelEntity } from '@shared/data/api/schemas/agentChannels'
 import type { AgentType } from '@shared/data/api/schemas/agents'
 import type { AgentSessionEntity } from '@shared/data/api/schemas/agentSessions'
 import { AGENT_WORKSPACE_TYPE } from '@shared/data/api/schemas/agentWorkspaces'
-import { triggersEqual } from '@shared/data/api/schemas/jobs'
+import { type TimeTrigger, triggersEqual } from '@shared/data/api/schemas/jobs'
 import type { ScheduledTaskEntity } from '@shared/data/types/agent'
 import type { AgentTaskForm, AgentTaskPatch } from '@shared/ipc/schemas/ai'
 
 import {
   DEFAULT_SCHEDULE,
-  formatTimes,
   formStateToTrigger,
+  getDayPreset,
+  getScheduleErrors,
+  getUpcomingRuns,
   getWeekdayLabel,
+  isScheduleRuleValid,
+  newRuleId,
+  nextTimeRule,
   parseScheduleDate,
-  parseTimes,
   preserveCompatibleTriggerMetadata,
-  scheduleForKind,
   scheduleInputsEqual,
   type ScheduleFormState,
-  type ScheduleKind,
+  type ScheduleMode,
+  type ScheduleRule,
   stringArraysEqual,
   type TaskDraftSnapshot,
-  taskToDraftSnapshot
+  taskToDraftSnapshot,
+  WEEKDAY_VALUES
 } from './scheduleForm'
 
 const SCHEDULE_HOURS = Array.from({ length: 24 }, (_, hour) => String(hour).padStart(2, '0'))
@@ -126,212 +137,263 @@ export function toChannelInfo(channel: AgentChannelEntity): ChannelInfo {
   }
 }
 
-export const TaskTimeSelect: FC<{
-  value: string
-  disabled?: boolean
-  onChange: (value: string) => void
-}> = ({ value, disabled, onChange }) => {
-  const { t } = useTranslation()
-  // An empty preset means the user cleared every hour; render no selection so the
-  // UI agrees with the empty form value (which blocks saving until repopulated).
-  // A non-empty value that fails to parse is unexpected, so fall back to the
-  // default selection rather than rendering a blank, uneditable control.
-  const { hours, minute } =
-    parseTimes(value) ?? (value === '' ? { hours: [], minute: '00' } : { hours: ['09'], minute: '00' })
-
-  // The minute is encoded inside the comma-joined value, so clearing the last
-  // hour would otherwise discard it (formatTimes([], '30') === ''). Track the
-  // last committed minute in state so re-picking an hour after clearing every
-  // selection keeps the minute the user did not edit (e.g. 18:30 -> clear 18 ->
-  // pick 20 yields 20:30, not 20:00). While no hour is selected the minute
-  // stays a local preview only: the form value remains '' and saving is blocked.
-  // Seed the retained minute from the mounted value: lastValue starts equal to
-  // value, so the update block below never runs on the first render and a
-  // fresh/remounted selector loading a non-zero-minute schedule would otherwise
-  // fall back to 00 once every hour is cleared.
-  const [rememberedMinute, setRememberedMinute] = useState(() => {
-    const parsed = parseTimes(value)
-    return parsed && parsed.hours.length > 0 ? parsed.minute : '00'
-  })
-  const [lastValue, setLastValue] = useState(value)
-  if (value !== lastValue) {
-    setLastValue(value)
-    const parsed = parseTimes(value)
-    if (parsed && parsed.hours.length > 0) setRememberedMinute(parsed.minute)
-  }
-  const displayMinute = hours.length > 0 ? minute : rememberedMinute
-
-  return (
-    <RowFlex role="group" aria-label={t('agent.tasks.schedule.time')} className="items-center gap-2">
-      <Combobox
-        multiple
-        searchable={false}
-        width={160}
-        aria-label={t('agent.tasks.schedule.hours')}
-        placeholder={t('agent.tasks.schedule.hours')}
-        disabled={disabled}
-        options={SCHEDULE_HOURS.map((hour) => ({ value: hour, label: hour }))}
-        value={hours}
-        renderValue={(selectedHours) => {
-          const values = Array.isArray(selectedHours) ? selectedHours : []
-          return (
-            <span className={cn('min-w-0 flex-1 truncate text-left', values.length === 0 && 'text-muted-foreground')}>
-              {values.length > 0 ? values.join(', ') : t('agent.tasks.schedule.hours')}
-            </span>
-          )
-        }}
-        onChange={(next) => {
-          if (Array.isArray(next)) onChange(formatTimes(next, displayMinute))
-        }}
-      />
-      <InputGroupText aria-hidden="true">:</InputGroupText>
-      <Select
-        value={displayMinute}
-        disabled={disabled}
-        onValueChange={(nextMinute) => {
-          if (hours.length === 0) {
-            // No hour selected: the minute cannot live in the value string, so
-            // keep it only as the preview for the next hour selection.
-            setRememberedMinute(nextMinute)
-            return
-          }
-          onChange(formatTimes(hours, nextMinute))
-        }}>
-        <SelectTrigger aria-label={t('agent.tasks.schedule.minute')}>
-          <SelectValue />
-        </SelectTrigger>
-        <SelectContent>
-          <SelectGroup>
-            {SCHEDULE_MINUTES.map((option) => (
-              <SelectItem key={option} value={option}>
-                {option}
-              </SelectItem>
-            ))}
-          </SelectGroup>
-        </SelectContent>
-      </Select>
-    </RowFlex>
-  )
-}
-
 function updatePositiveIntegerInput(value: string, onChange: (value: string) => void) {
   if (/^\d*$/.test(value)) onChange(value)
 }
 
+const SCHEDULE_ERROR_KEYS = {
+  invalid: 'agent.tasks.schedule.invalid',
+  invalidCron: 'agent.tasks.schedule.invalidCron',
+  noDays: 'agent.tasks.schedule.noDays'
+} as const
+
+const DAY_PRESET_KEYS = {
+  none: 'agent.tasks.schedule.noDaysSelected',
+  daily: 'agent.tasks.schedule.daily',
+  weekdays: 'agent.tasks.schedule.weekdaysOnly',
+  weekend: 'agent.tasks.schedule.weekend'
+} as const
+
+const TaskScheduleRules: FC<{
+  rules: ScheduleRule[]
+  disabled?: boolean
+  invalid?: boolean
+  onChange: (rules: ScheduleRule[]) => void
+}> = ({ rules, disabled, invalid, onChange }) => {
+  const { t, i18n } = useTranslation()
+  const firstDay = getLocaleFirstDayOfWeek(i18n.language)
+  const dayOrder = WEEKDAY_VALUES.map((_, index) => String((firstDay + index) % 7))
+  const update = (next: ScheduleRule) => onChange(rules.map((rule) => (rule.id === next.id ? next : rule)))
+  const dayPreset = (days: string[]) => {
+    const preset = getDayPreset(days)
+    return preset ? t(DAY_PRESET_KEYS[preset]) : null
+  }
+
+  return (
+    <>
+      <div className="grid grid-cols-[auto_auto_minmax(4rem,auto)_auto] items-center justify-start gap-x-3 gap-y-2">
+        {rules.map((rule) => (
+          <Fragment key={rule.id}>
+            {rule.type === 'time' ? (
+              <>
+                <RowFlex role="group" aria-label={t('agent.tasks.schedule.time')} className="items-center gap-1">
+                  <Select value={rule.hour} disabled={disabled} onValueChange={(hour) => update({ ...rule, hour })}>
+                    <SelectTrigger aria-label={t('agent.tasks.schedule.hour')} className="w-18">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectGroup>
+                        {SCHEDULE_HOURS.map((hour) => (
+                          <SelectItem key={hour} value={hour}>
+                            {hour}
+                          </SelectItem>
+                        ))}
+                      </SelectGroup>
+                    </SelectContent>
+                  </Select>
+                  <span aria-hidden="true" className="text-muted-foreground">
+                    :
+                  </span>
+                  <Select
+                    value={rule.minute}
+                    disabled={disabled}
+                    onValueChange={(minute) => update({ ...rule, minute })}>
+                    <SelectTrigger aria-label={t('agent.tasks.schedule.minute')} className="w-18">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectGroup>
+                        {SCHEDULE_MINUTES.map((minute) => (
+                          <SelectItem key={minute} value={minute}>
+                            {minute}
+                          </SelectItem>
+                        ))}
+                      </SelectGroup>
+                    </SelectContent>
+                  </Select>
+                </RowFlex>
+                <ToggleGroup
+                  type="multiple"
+                  variant="pills"
+                  size="sm"
+                  value={rule.days}
+                  disabled={disabled}
+                  aria-label={t('agent.tasks.schedule.weekday')}
+                  onValueChange={(days) =>
+                    update({ ...rule, days: WEEKDAY_VALUES.filter((day) => days.includes(day)) })
+                  }>
+                  {dayOrder.map((day) => (
+                    <ToggleGroupItem key={day} value={day} aria-label={getWeekdayLabel(day, t)} className="w-8 px-0">
+                      {dayjs().day(Number(day)).format('dd')}
+                    </ToggleGroupItem>
+                  ))}
+                </ToggleGroup>
+                <span className={cn('text-xs', rule.days.length === 0 ? 'text-destructive' : 'text-muted-foreground')}>
+                  {/* Presets only: for any other set the pills already show the chosen days. */}
+                  {dayPreset(rule.days)}
+                </span>
+              </>
+            ) : (
+              <>
+                <Input
+                  className="col-span-2 w-full font-mono"
+                  value={rule.expr}
+                  placeholder={t('agent.tasks.schedule.cronPlaceholder')}
+                  disabled={disabled}
+                  aria-label={t('agent.tasks.schedule.cron')}
+                  aria-invalid={(invalid && !isScheduleRuleValid(rule)) || undefined}
+                  onChange={(event) => update({ ...rule, expr: event.target.value })}
+                />
+                <span className="text-muted-foreground text-xs">{t('agent.tasks.schedule.cronLabel')}</span>
+              </>
+            )}
+            {rules.length > 1 ? (
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-sm"
+                disabled={disabled}
+                aria-label={t('agent.tasks.schedule.removeRule')}
+                onClick={() => onChange(rules.filter((item) => item.id !== rule.id))}>
+                <X size={14} />
+              </Button>
+            ) : (
+              <span />
+            )}
+          </Fragment>
+        ))}
+      </div>
+      <RowFlex className="flex-wrap items-center gap-1">
+        <Button
+          type="button"
+          variant="ghost"
+          size="sm"
+          className="text-muted-foreground"
+          disabled={disabled}
+          onClick={() => onChange([...rules, nextTimeRule(rules)])}>
+          <Plus size={14} />
+          {t('agent.tasks.schedule.addTime')}
+        </Button>
+        <Button
+          type="button"
+          variant="ghost"
+          size="sm"
+          className="text-muted-foreground"
+          disabled={disabled}
+          onClick={() => onChange([...rules, { id: newRuleId(), type: 'cron', expr: '' }])}>
+          <Plus size={14} />
+          {t('agent.tasks.schedule.cron')}
+        </Button>
+      </RowFlex>
+    </>
+  )
+}
+
 const TaskScheduleControls: FC<{
   value: ScheduleFormState
+  /** The edited task's trigger, whose timezone and limit saving keeps. */
+  savedTrigger?: TimeTrigger
   disabled?: boolean
   invalid?: boolean
   onChange: (value: ScheduleFormState) => void
-}> = ({ value, disabled, invalid, onChange }) => {
-  const { t } = useTranslation()
+}> = ({ value, savedTrigger, disabled, invalid, onChange }) => {
+  const { t, i18n } = useTranslation()
   const id = useId()
-
-  const updateKind = (kind: ScheduleKind) => {
-    onChange(scheduleForKind(kind, value))
-  }
-
-  const updateValue = (nextValue: string) => onChange({ ...value, value: nextValue })
-
-  const frequencyControl =
-    value.kind === 'daily' || value.kind === 'weekdays' ? (
-      <TaskTimeSelect value={value.value} disabled={disabled} onChange={updateValue} />
-    ) : value.kind === 'weekly' ? (
-      <>
-        <Select
-          value={value.weekday}
-          disabled={disabled}
-          onValueChange={(weekday) => {
-            onChange({ ...value, weekday })
-          }}>
-          <SelectTrigger aria-label={t('agent.tasks.schedule.weekday')}>
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectGroup>
-              {['1', '2', '3', '4', '5', '6', '0'].map((weekday) => (
-                <SelectItem key={weekday} value={weekday}>
-                  {getWeekdayLabel(weekday, t)}
-                </SelectItem>
-              ))}
-            </SelectGroup>
-          </SelectContent>
-        </Select>
-        <TaskTimeSelect value={value.value} disabled={disabled} onChange={updateValue} />
-      </>
-    ) : value.kind === 'interval' ? (
-      <InputGroup className="w-40" data-disabled={disabled || undefined}>
-        <InputGroupInput
-          type="number"
-          inputMode="numeric"
-          min={1}
-          step={1}
-          value={value.value}
-          placeholder={t('agent.tasks.intervalPlaceholder')}
-          disabled={disabled}
-          aria-label={t('agent.tasks.schedule.intervalMinutes')}
-          aria-invalid={invalid || undefined}
-          onChange={(event) => updateValue(event.target.value)}
-        />
-        <InputGroupAddon align="inline-end">
-          <InputGroupText>{t('agent.tasks.intervalUnit')}</InputGroupText>
-        </InputGroupAddon>
-      </InputGroup>
-    ) : value.kind === 'once' ? (
-      <DateTimePicker
-        value={parseScheduleDate(value.value)}
-        granularity="minute"
-        format="yyyy-MM-dd HH:mm"
-        placeholder={t('agent.tasks.oncePlaceholder')}
-        disabled={disabled}
-        labels={{
-          hour: t('agent.tasks.schedule.hour'),
-          minute: t('agent.tasks.schedule.minute')
-        }}
-        onChange={(date) => {
-          if (date) updateValue(date.toISOString())
-        }}
-      />
-    ) : value.kind === 'cron' ? (
-      <Input
-        className="w-72 max-w-full font-mono"
-        value={value.value}
-        placeholder={t('agent.tasks.schedule.cronPlaceholder')}
-        disabled={disabled}
-        aria-label={t('agent.tasks.schedule.cron')}
-        aria-invalid={invalid || undefined}
-        onChange={(event) => updateValue(event.target.value)}
-      />
-    ) : null
+  const errors = invalid ? getScheduleErrors(value) : []
+  const upcomingRuns = useMemo(() => {
+    if (value.mode !== 'times') return []
+    const trigger = formStateToTrigger({ ...value, rules: value.rules.filter(isScheduleRuleValid) })
+    return getUpcomingRuns(
+      trigger && savedTrigger ? preserveCompatibleTriggerMetadata(savedTrigger, trigger) : trigger,
+      3
+    )
+  }, [value, savedTrigger])
+  const formatRun = (date: Date) =>
+    date.toLocaleString(i18n.language, {
+      month: 'short',
+      day: 'numeric',
+      weekday: 'short',
+      hour: '2-digit',
+      minute: '2-digit',
+      hourCycle: 'h23'
+    })
 
   return (
     <FieldGroup>
       <Field data-invalid={invalid || undefined}>
-        <FieldLabel htmlFor={`${id}-kind`}>{t('agent.tasks.frequency.label')}</FieldLabel>
         <RowFlex className="flex-wrap items-center gap-3">
-          <Select value={value.kind} disabled={disabled} onValueChange={(kind) => updateKind(kind as ScheduleKind)}>
-            <SelectTrigger id={`${id}-kind`} aria-invalid={invalid || undefined}>
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectGroup>
-                <SelectItem value="hourly">{t('agent.tasks.schedule.hourly')}</SelectItem>
-                <SelectItem value="daily">{t('agent.tasks.schedule.daily')}</SelectItem>
-                <SelectItem value="weekdays">{t('agent.tasks.schedule.weekdaysOnly')}</SelectItem>
-                <SelectItem value="weekly">{t('agent.tasks.schedule.weekly')}</SelectItem>
-                <SelectItem value="interval">{t('agent.tasks.schedule.interval')}</SelectItem>
-                <SelectItem value="once">{t('agent.tasks.schedule.once')}</SelectItem>
-                <SelectItem value="cron">{t('agent.tasks.schedule.cron')}</SelectItem>
-              </SelectGroup>
-            </SelectContent>
-          </Select>
-          {frequencyControl}
+          <FieldLabel id={`${id}-mode`}>{t('agent.tasks.frequency.label')}</FieldLabel>
+          <SegmentedControl<ScheduleMode>
+            size="sm"
+            aria-labelledby={`${id}-mode`}
+            value={value.mode}
+            disabled={disabled}
+            onValueChange={(mode) => onChange({ ...value, mode })}
+            options={[
+              { value: 'times', label: t('agent.tasks.schedule.times') },
+              { value: 'hourly', label: t('agent.tasks.schedule.hourly') },
+              { value: 'interval', label: t('agent.tasks.schedule.interval') },
+              { value: 'once', label: t('agent.tasks.schedule.once') }
+            ]}
+          />
         </RowFlex>
-        <FieldError>
-          {invalid
-            ? t(value.kind === 'cron' ? 'agent.tasks.schedule.invalidCron' : 'agent.tasks.schedule.invalid')
-            : undefined}
-        </FieldError>
+        {value.mode === 'times' && (
+          <>
+            <TaskScheduleRules
+              rules={value.rules}
+              disabled={disabled}
+              invalid={invalid}
+              onChange={(rules) => onChange({ ...value, rules })}
+            />
+            {upcomingRuns.length > 0 && (
+              <p className="text-muted-foreground text-xs">
+                {t('agent.tasks.schedule.upcoming', { runs: upcomingRuns.map(formatRun).join(' · ') })}
+              </p>
+            )}
+          </>
+        )}
+        {value.mode === 'hourly' && (
+          <p className="text-muted-foreground text-xs">{t('agent.tasks.schedule.summary.hourly')}</p>
+        )}
+        {(value.mode === 'interval' || value.mode === 'once') && (
+          <RowFlex className="items-center">
+            {value.mode === 'interval' ? (
+              <InputGroup className="w-40" data-disabled={disabled || undefined}>
+                <InputGroupInput
+                  type="number"
+                  inputMode="numeric"
+                  min={1}
+                  step={1}
+                  value={value.intervalMinutes}
+                  placeholder={t('agent.tasks.intervalPlaceholder')}
+                  disabled={disabled}
+                  aria-label={t('agent.tasks.schedule.intervalMinutes')}
+                  aria-invalid={invalid || undefined}
+                  onChange={(event) => onChange({ ...value, intervalMinutes: event.target.value })}
+                />
+                <InputGroupAddon align="inline-end">
+                  <InputGroupText>{t('agent.tasks.intervalUnit')}</InputGroupText>
+                </InputGroupAddon>
+              </InputGroup>
+            ) : (
+              <DateTimePicker
+                value={parseScheduleDate(value.onceAt)}
+                granularity="minute"
+                format="yyyy-MM-dd HH:mm"
+                placeholder={t('agent.tasks.oncePlaceholder')}
+                disabled={disabled}
+                labels={{
+                  hour: t('agent.tasks.schedule.hour'),
+                  minute: t('agent.tasks.schedule.minute')
+                }}
+                onChange={(date) => {
+                  if (date) onChange({ ...value, onceAt: date.toISOString() })
+                }}
+              />
+            )}
+          </RowFlex>
+        )}
+        <FieldError errors={errors.map((error) => ({ message: t(SCHEDULE_ERROR_KEYS[error]) }))} />
       </Field>
 
       <Field>
@@ -798,6 +860,7 @@ export const TaskFormDialog: FC<TaskFormDialogProps> = (props) => {
 
             <TaskScheduleControls
               value={schedule}
+              savedTrigger={props.task?.trigger}
               disabled={saving}
               invalid={submitted && !resolvedTrigger}
               onChange={setSchedule}

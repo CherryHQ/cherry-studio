@@ -203,16 +203,17 @@ describe('AgentTasksPage', () => {
     )
   })
 
-  it('shows the first rule of a multi-rule task and keeps every rule when the schedule is not edited', async () => {
+  it('summarizes every rule of a multi-rule task and keeps them all when the schedule is not edited', async () => {
     dailyReviewExtra = { trigger: { kind: 'cron', exprs: ['0 9 * * *', '30 18 * * *'] } }
     const user = userEvent.setup()
     render(
       <AgentTasksPage agentId="agent-1" agentName="Reviewer" agentType="claude-code" onCreateWithAgent={vi.fn()} />
     )
-    expect(screen.getByText('每天 09:00')).toBeInTheDocument()
+    expect(screen.getByText('每天 09:00；每天 18:30')).toBeInTheDocument()
 
     await user.click(screen.getByRole('button', { name: /Daily review/ }))
     const form = await screen.findByRole('dialog')
+    expect(within(form).getAllByRole('toolbar', { name: '星期' })).toHaveLength(2)
     const name = within(form).getByRole('textbox', { name: /名称/ })
     await user.clear(name)
     await user.type(name, 'Twice daily')
@@ -224,5 +225,56 @@ describe('AgentTasksPage', () => {
         patch: { name: 'Twice daily' }
       })
     )
+  })
+
+  it('closes an untouched multi-rule task without asking to discard changes', async () => {
+    dailyReviewExtra = { trigger: { kind: 'cron', exprs: ['0 9,18 * * 1-5', '0 9 1 * *'] } }
+    const user = userEvent.setup()
+    render(
+      <AgentTasksPage agentId="agent-1" agentName="Reviewer" agentType="claude-code" onCreateWithAgent={vi.fn()} />
+    )
+
+    await user.click(screen.getByRole('button', { name: /Daily review/ }))
+    const form = await screen.findByRole('dialog')
+    await user.click(within(form).getByRole('button', { name: '取消' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
+  })
+
+  it('saves a time added to the task as another rule', async () => {
+    dailyReviewExtra = { trigger: { kind: 'cron', exprs: ['0 9 * * *', '30 18 * * *'] } }
+    const user = userEvent.setup()
+    render(
+      <AgentTasksPage agentId="agent-1" agentName="Reviewer" agentType="claude-code" onCreateWithAgent={vi.fn()} />
+    )
+
+    await user.click(screen.getByRole('button', { name: /Daily review/ }))
+    const form = await screen.findByRole('dialog')
+    await user.click(within(form).getByRole('button', { name: '添加时间' }))
+    await user.click(within(form).getByRole('button', { name: '保存' }))
+    await waitFor(() =>
+      expect(ipcRequest).toHaveBeenCalledWith('ai.agent.task.update', {
+        agentId: 'agent-1',
+        taskId: 't1',
+        patch: { trigger: { kind: 'cron', exprs: ['0 9 * * *', '30 18,19 * * *'] } }
+      })
+    )
+  })
+
+  it('does not save a time left without days', async () => {
+    const user = userEvent.setup()
+    render(
+      <AgentTasksPage agentId="agent-1" agentName="Reviewer" agentType="claude-code" onCreateWithAgent={vi.fn()} />
+    )
+
+    await user.click(screen.getByRole('button', { name: /Daily review/ }))
+    const form = await screen.findByRole('dialog')
+    const days = within(form).getByRole('toolbar', { name: '星期' })
+    for (const day of within(days).getAllByRole('button', { pressed: true })) await user.click(day)
+    expect(within(form).getByText('未选日期')).toBeInTheDocument()
+
+    await user.click(within(form).getByRole('button', { name: '保存' }))
+    expect(await within(form).findByText('每个时间至少选择一天。')).toBeInTheDocument()
+    expect(ipcRequest).not.toHaveBeenCalledWith('ai.agent.task.update', expect.anything())
   })
 })

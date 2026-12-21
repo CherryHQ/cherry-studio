@@ -9,7 +9,10 @@ vi.unmock('@cherrystudio/ui')
 
 vi.mock('react-i18next', () => ({
   initReactI18next: { type: '3rdParty', init: vi.fn() },
-  useTranslation: () => ({ t: (key: string) => key })
+  useTranslation: () => ({
+    t: (key: string, options?: { runs?: string }) => (options?.runs ? `${key} ${options.runs}` : key),
+    i18n: { language: 'en-US' }
+  })
 }))
 
 // Stable references: the dialog derives state from these in effects.
@@ -166,5 +169,36 @@ describe('TaskFormDialog run mode', () => {
     await user.click(screen.getByRole('combobox', { name: 'agent.tasks.runMode.conversation.label' }))
     await screen.findByRole('listbox')
     expect(screen.queryByRole('option', { name: 'Conversation C' })).not.toBeInTheDocument()
+  })
+})
+
+describe('TaskFormDialog schedule preview', () => {
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  // Catches the preview computing runs without the timezone and limit that saving keeps.
+  it("previews the edited task's runs in its own timezone, up to its limit", () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date('2030-01-01T08:00:00Z'))
+    render(
+      <TaskFormDialog
+        open
+        task={{ ...boundTask, trigger: { kind: 'cron', exprs: ['0 9 * * *'], timezone: 'America/New_York', limit: 1 } }}
+        agents={[{ id: 'agent-1', name: 'Agent' }]}
+        onOpenChange={vi.fn()}
+        onUpdate={vi.fn(async () => true)}
+      />
+    )
+    // 09:00 in New York on 2030-01-01 is 14:00 UTC.
+    const run = new Date('2030-01-01T14:00:00Z').toLocaleString('en-US', {
+      month: 'short',
+      day: 'numeric',
+      weekday: 'short',
+      hour: '2-digit',
+      minute: '2-digit',
+      hourCycle: 'h23'
+    })
+    expect(screen.getByText(`agent.tasks.schedule.upcoming ${run}`)).toBeInTheDocument()
   })
 })
