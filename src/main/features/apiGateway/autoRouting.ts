@@ -4,8 +4,11 @@
  * is prepared again for the next model, because the converted request, provider options and output limit are
  * per model. Pi routes in its own model binding and passes its attempt in `AgentGatewayContext.autoAttempt`.
  */
+import type { MessageParam } from '@anthropic-ai/sdk/resources/messages'
+
 import { loggerService } from '@logger'
 import {
+  type AutoAttempt,
   autoAgentConversationId,
   isCherryCloudAutoAddress,
   measureAutoTurnBody,
@@ -15,9 +18,8 @@ import { CHERRY_CLOUD_PROVIDER_ID } from '@shared/data/presets/cherryai'
 import { createUniqueModelId, parseUniqueModelId, type UniqueModelId } from '@shared/data/types/model'
 import { formatGatewayModelId } from '@shared/utils/apiGateway'
 
-import { type GatewayAutoAttempt, type MessageConfig, readGatewayRequest } from './gatewayRequest'
-
-export type { GatewayAutoAttempt } from './gatewayRequest'
+import { readClaudeCodeReplay } from './claudeCodeReplay'
+import { type MessageConfig, readGatewayRequest } from './gatewayRequest'
 
 const logger = loggerService.withContext('GatewayAutoRouting')
 
@@ -35,6 +37,29 @@ function toAddress(uniqueModelId: UniqueModelId): string {
   return formatGatewayModelId(CHERRY_CLOUD_PROVIDER_ID, parseUniqueModelId(uniqueModelId).modelId)
 }
 
+/**
+ * Whether a Claude Code step continues tool calls pinned to the model that started them. Such a step is not
+ * planned: the gateway's replay resolution sends it to that model, even when Auto is off or has no candidate.
+ */
+function continuesPinnedToolCall(
+  config: MessageConfig,
+  incoming: ReturnType<typeof readGatewayRequest>,
+  agentSessionId: string
+): boolean {
+  // The same requests `prepareGatewayMessage` reads Claude Code replay for.
+  if (!incoming.isInternalAnthropicAgentRequest || incoming.outputFormat !== 'anthropic' || config.agentContext) {
+    return false
+  }
+  try {
+    // Plain reasoning counts as pinned too, since the routed model is not known yet.
+    const { messages } = incoming.params as { messages: MessageParam[] }
+    return !!readClaudeCodeReplay(agentSessionId, messages).continuation
+  } catch {
+    // An ambiguous history fails the same way in the gateway's own replay resolution.
+    return true
+  }
+}
+
 function requestedOutputTokens(params: Record<string, unknown>): number | undefined {
   const generationConfig = params.generationConfig as Record<string, unknown> | undefined
   const value =
@@ -49,7 +74,7 @@ function requestedOutputTokens(params: Record<string, unknown>): number | undefi
  */
 export async function runGatewayAutoAttempts<T>(
   config: MessageConfig,
-  start: (config: MessageConfig, attempt?: GatewayAutoAttempt) => Promise<T>,
+  start: (config: MessageConfig, attempt?: AutoAttempt) => Promise<T>,
   toPlanError: (error: unknown) => unknown = (error) => error
 ): Promise<T> {
   const incoming = readGatewayRequest(config)
@@ -57,6 +82,7 @@ export async function runGatewayAutoAttempts<T>(
   if (!isCherryCloudAutoAddress(incoming.modelString) || !incoming.isInternalRequest || !incoming.agentSessionId) {
     return start(config, config.agentContext?.autoAttempt)
   }
+  if (continuesPinnedToolCall(config, incoming, incoming.agentSessionId)) return start(config)
 
   const params = incoming.params as Record<string, unknown>
   let route

@@ -5,16 +5,23 @@ import type { ObjectTransportResponse, ObjectTransports } from '@earendil-works/
 
 import { application } from '@application'
 import { loggerService } from '@logger'
+import type { AutoAttempt } from '@main/ai/cherryCloudAuto/autoTurn'
 import type { StreamListener } from '@main/ai/streamManager'
 import { serializeError } from '@main/ai/utils/serializeError'
 import { RetryPartDataSchema } from '@shared/data/types/uiParts'
 
 import { type IStreamAdapter, StreamAdapterFactory, type StreamAdapterOptions } from './adapters'
-import { AutoAttemptSwitch, type GatewayAutoAttempt, runGatewayAutoAttempts } from './autoRouting'
+import { AutoAttemptSwitch, runGatewayAutoAttempts } from './autoRouting'
 import { objectGatewayError } from './errors'
 import type { AgentGatewayContext, MessageConfig } from './gatewayRequest'
 import { gatewayPromptOptions, prepareGatewayMessage } from './prepareGatewayMessage'
-import { isStartupCommitChunk, requiresSemanticFrames, streamInterruptedError } from './streamLifecycle'
+import {
+  autoIdleTimeoutError,
+  isAutoAnswerChunk,
+  isStartupCommitChunk,
+  requiresSemanticFrames,
+  streamInterruptedError
+} from './streamLifecycle'
 
 const logger = loggerService.withContext('GatewayObjectStream')
 
@@ -192,7 +199,7 @@ async function processObjectMessage<T>(
 async function openObjectMessage<T>(
   config: ObjectMessageConfig,
   createAdapter: (options: StreamAdapterOptions) => IStreamAdapter<T>,
-  attempt?: GatewayAutoAttempt
+  attempt?: AutoAttempt
 ): Promise<ObjectTransportResponse<T>> {
   config.signal?.throwIfAborted()
   const request = await prepareGatewayMessage({ ...config, streaming: true }).catch((error: unknown) => {
@@ -281,7 +288,8 @@ async function openObjectMessage<T>(
           if (events.length > 0) commit()
         } else {
           write(adapter.transformChunk(chunk))
-          if (isStartupCommitChunk(chunk)) commit()
+          // An Auto attempt stays switchable until generated content, not just protocol scaffolding.
+          if ((attempt ? isAutoAnswerChunk : isStartupCommitChunk)(chunk)) commit()
         }
       } catch (error) {
         fail(error)
@@ -304,7 +312,12 @@ async function openObjectMessage<T>(
           ? new AutoAttemptSwitch(error ?? result.error)
           : objectGatewayError(error, result.error, request.outputFormat)
       ),
-    onPaused: () => fail(streamInterruptedError()),
+    onPaused: () =>
+      fail(
+        !started && attempt?.canSwitch(autoIdleTimeoutError(), request.modelAddress)
+          ? new AutoAttemptSwitch(autoIdleTimeoutError())
+          : streamInterruptedError()
+      ),
     isAlive: () => !closed
   }
   config.signal?.addEventListener('abort', abort, { once: true })

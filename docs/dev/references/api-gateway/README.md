@@ -482,16 +482,22 @@ stickiness key is the Agent session.
   step and runs `processMessage` once per routed model, each time with that
   model as `modelString`. Every attempt is prepared from scratch, because the
   converted request, provider options and output clamp depend on the model.
-  An attempt that fails before commitment may move to the next model. The
-  failure must be a kind the policy lists, and the step must not be pinned to
-  another model by a tool continuation. An attempt that moves on keeps the
-  request slot and does not call `onError`. Claude Code replay records the
-  model that answered, so a later continuation pins to that model.
+  A step that continues tool calls pinned to their original route is not
+  planned. It takes the usual replay path to that model, even when Auto is
+  off. An attempt that fails or goes idle before generated content may move to
+  the next model if the policy lists the failure kind. Start and end markers
+  and empty deltas do not count as content, so the HTTP response stays
+  uncommitted until real output arrives. An attempt that moves on keeps the
+  request slot and does not call `onError`. Only a model that produced content
+  is remembered, so a client that disconnects first leaves no choice behind.
+  Claude Code replay records the model that answered.
 - **Pi (object transport).** Pi computes the replay route before it calls the
   gateway, and that route includes the wire model id. Pi therefore routes in its
   own model binding (`piDurable/gatewayModelBinding.ts`). Each step binds the
-  routed real model, as a pending tool continuation already does. The step
-  passes `AgentGatewayContext.autoAttempt`. When that attempt reports a failure
+  routed real model, as a pending tool continuation already does, and reuses one
+  binding per model. The attempt reaches `AgentGatewayContext.autoAttempt`
+  through an `AsyncLocalStorage` scope, because one binding serves every attempt
+  on its model. When that attempt reports a failure
   before commitment that the policy moves on from, `openObjectMessage` rejects
   with `AutoAttemptSwitch`. Pi then drops that attempt's events and binds the
   next model.

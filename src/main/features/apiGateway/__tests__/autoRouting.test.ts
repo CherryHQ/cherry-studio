@@ -13,18 +13,26 @@ const mocks = vi.hoisted(() => ({
   listModels: vi.fn(),
   route: vi.fn(),
   commit: vi.fn(),
-  listeners: [] as StreamListener[]
+  listeners: [] as StreamListener[],
+  replay: new Map<string, Record<string, unknown>>()
 }))
 
 vi.mock('@main/utils/appEdition', () => ({ getAppEdition: () => 'global' }))
 vi.mock('@data/services/ProviderService', () => ({ providerService: { getByProviderId: mocks.getProvider } }))
 vi.mock('@data/services/ModelService', () => ({ modelService: { list: mocks.listModels } }))
+vi.mock('@data/services/AgentSessionContextService', () => ({
+  agentSessionContextService: {
+    readClaudeCodeReplay: (sessionId: string) => mocks.replay.get(sessionId),
+    saveClaudeCodeReplay: (sessionId: string, entries: [string, unknown][]) =>
+      mocks.replay.set(sessionId, { ...mocks.replay.get(sessionId), ...Object.fromEntries(entries) })
+  }
+}))
 vi.mock(import('@main/ai/cherryCloudAuto/autoTurn'), async (importOriginal) => ({
   ...(await importOriginal()),
   routeCherryCloudAutoTurn: mocks.route
 }))
 
-const { runGatewayAutoAttempts } = await import('../autoRouting')
+const { saveClaudeCodeReplay } = await import('../claudeCodeReplay')
 const { createGatewayObjectTransports } = await import('../objectStream')
 const { processMessage } = await import('../proxyStream')
 
@@ -73,12 +81,14 @@ const agentContext = {
 beforeEach(() => {
   vi.clearAllMocks()
   mocks.listeners.length = 0
+  mocks.replay.clear()
   mocks.getProvider.mockReturnValue({ id: CLOUD, name: 'Cherry Cloud', isEnabled: true })
   mocks.listModels.mockReturnValue([cloudModel('flash'), cloudModel('reserve')])
   mocks.route.mockResolvedValue({
     uniqueModelId: createUniqueModelId(CLOUD, 'flash'),
     fallbackModelIds: [createUniqueModelId(CLOUD, 'reserve')],
-    shouldSwitchModel: (error: unknown) => APICallError.isInstance(error) && error.statusCode === 502,
+    shouldSwitchModel: (error: unknown) =>
+      (APICallError.isInstance(error) && error.statusCode === 502) || (error as Error).name === 'TimeoutError',
     commit: mocks.commit,
     wrapAttempt: (model: unknown) => model
   })
@@ -143,17 +153,63 @@ describe('Cherry Cloud Auto on the Claude Code HTTP gateway', () => {
     expect(release).toHaveBeenCalledTimes(1)
   })
 
-  it('keeps a step that a tool continuation pinned to another model on that model', async () => {
-    const failure = upstreamFailure('UPSTREAM_UNAVAILABLE')
-    const switches: boolean[] = []
+  it('moves on when only a start marker arrived before the failure', async () => {
+    const pending = processMessage(autoRequest())
 
-    await expect(
-      runGatewayAutoAttempts(autoRequest(), async (_config, attempt) => {
-        switches.push(attempt!.canSwitch(failure, `${CLOUD}:earlier-model`))
-        throw failure
-      })
-    ).rejects.toBe(failure)
-    expect(switches).toEqual([false])
+    await nextListener(1)
+    mocks.listeners[0].onChunk({ type: 'text-start', id: 't' })
+    mocks.listeners[0].onChunk({ type: 'text-delta', id: 't', delta: '' })
+    failBeforeContent(mocks.listeners[0], upstreamFailure('UPSTREAM_UNAVAILABLE'))
+    await nextListener(2)
+    await answer(mocks.listeners[1], 'From reserve')
+
+    expect(await (await pending).text()).toContain('From reserve')
+  })
+
+  it('moves on when the first model goes idle before any content', async () => {
+    const pending = processMessage(autoRequest())
+
+    await nextListener(1)
+    void mocks.listeners[0].onPaused({ status: 'paused' } as never)
+    await nextListener(2)
+    await answer(mocks.listeners[1], 'From reserve')
+
+    expect(await (await pending).text()).toContain('From reserve')
+  })
+
+  it('remembers no model when the client disconnects before any content', async () => {
+    const controller = new AbortController()
+    const pending = processMessage({ ...autoRequest(), signal: controller.signal })
+
+    await nextListener(1)
+    controller.abort()
+    await pending
+
+    expect(mocks.commit).not.toHaveBeenCalled()
+  })
+
+  it('sends a pending tool continuation to its origin model without planning Auto', async () => {
+    const toolUse = { type: 'tool_use' as const, id: 'call-1', name: 'Read', input: { path: 'a.ts' } }
+    saveClaudeCodeReplay('session-1', `${CLOUD}:flash`, ENDPOINT_TYPE.ANTHROPIC_MESSAGES, [
+      { block: toolUse, metadata: { cherry: { replayRouteId: 'route-flash', replayBinding: 'opaque-state' } } }
+    ])
+    // Auto is off by now; the continuation must still reach the model that started it.
+    mocks.route.mockRejectedValue(new Error('Cherry Cloud Auto is unavailable'))
+    const request = autoRequest()
+    request.params.messages = [
+      { role: 'user', content: 'hi' },
+      { role: 'assistant', content: [toolUse] },
+      { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'call-1', content: 'ok' }] }
+    ] as never
+    const pending = processMessage(request)
+
+    await nextListener(1)
+    failBeforeContent(mocks.listeners[0], upstreamFailure('UPSTREAM_UNAVAILABLE'))
+
+    await expect(pending).rejects.toBeDefined()
+    expect(mocks.route).not.toHaveBeenCalled()
+    // The failed origin is not called again as if it were the next Auto model.
+    expect(streamedModels()).toEqual([createUniqueModelId(CLOUD, 'flash')])
   })
 
   it('leaves Auto unrouted for a client that is not an Agent session', async () => {
@@ -188,6 +244,17 @@ describe('Cherry Cloud Auto attempts on the in-process object gateway', () => {
 
     await expect(pending).rejects.toMatchObject({ name: 'AutoAttemptSwitch', failure })
     expect(attempt.canSwitch).toHaveBeenCalledWith(failure, `${CLOUD}:flash`)
+  })
+
+  it('still moves on when a start marker preceded the failure', async () => {
+    attempt.canSwitch.mockReturnValue(true)
+    const pending = objectRequest(`${CLOUD}:flash`)
+
+    await nextListener(1)
+    mocks.listeners[0].onChunk({ type: 'text-start', id: 't' })
+    failBeforeContent(mocks.listeners[0], upstreamFailure('UPSTREAM_UNAVAILABLE'))
+
+    await expect(pending).rejects.toMatchObject({ name: 'AutoAttemptSwitch' })
   })
 
   it('reports the model that started answering', async () => {

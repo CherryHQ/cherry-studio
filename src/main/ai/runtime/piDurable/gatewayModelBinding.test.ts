@@ -1142,6 +1142,32 @@ describe('Cherry Cloud Auto', () => {
     expect(commit).toHaveBeenCalledWith('cherryai-subscription::reserve')
   })
 
+  it('registers each routed model once, however many steps run on it', async () => {
+    gateway.respond = async (input, body) => {
+      ;(input.autoAttempt as { started: (a: string) => void }).started((body as { model: string }).model)
+      return {
+        status: 200,
+        headers: new Headers(),
+        events: (async function* () {
+          yield* answerEvents('Hi')
+        })()
+      }
+    }
+    const binding = await createPiGatewayModelBinding({ sessionId: 'session-1' }, cloud, cloudModel('auto'))
+    const register = vi.spyOn(binding.modelRuntime, 'registerProvider')
+
+    for (const timestamp of [1, 2, 3]) {
+      await binding.modelRuntime.completeSimple(
+        binding.model,
+        normalizeContext({ messages: [{ role: 'user', content: 'hi', timestamp }] })
+      )
+    }
+
+    expect(gateway.requests).toHaveLength(3)
+    expect(register).toHaveBeenCalledTimes(1)
+    expect(commit).toHaveBeenCalledTimes(3)
+  })
+
   it('ends the step with the error when the policy does not move on', async () => {
     const reply = await autoReply(new Error('AUTH_REQUIRED'))
 

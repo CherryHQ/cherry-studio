@@ -430,6 +430,16 @@ describe('measureAutoTurnBody', () => {
     const measured = measureAutoTurnBody(body)
 
     expect(measured.sendsImages).toBe(true)
+    // The question still counts; only the image bytes are left out.
+    expect(measured.inputTokens).toBeGreaterThan(5)
     expect(measured.inputTokens).toBeLessThan(200)
+  })
+
+  it('counts long ordinary text in full', () => {
+    const text = 'word '.repeat(30_000)
+    const measured = measureAutoTurnBody({ messages: [{ role: 'user', content: [{ type: 'text', text }] }] })
+
+    expect(measured.inputTokens).toBeGreaterThanOrEqual(measureAutoTurnMessages(undefined, text, undefined).inputTokens)
+    expect(measured.sendsImages).toBe(false)
   })
 })

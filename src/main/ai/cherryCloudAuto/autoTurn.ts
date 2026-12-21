@@ -38,14 +38,26 @@ export function autoAgentConversationId(agentSessionId: string): string {
 }
 
 const IMAGE_NODE_TYPES = new Set(['image', 'image_url', 'input_image'])
-// Shorter strings are text even when they look like base64; longer base64 or data URLs are media bytes.
+// Inline media payloads: Anthropic/Gemini/Pi `data`, OpenAI `file_data`; a data URL counts under any key.
+const MEDIA_PAYLOAD_KEYS = new Set(['data', 'file_data'])
 const MEDIA_STRING_MIN_LENGTH = 1_000
-const BASE64 = /^[A-Za-z0-9+/=\s]+$/
+const BASE64 = /^[A-Za-z0-9+/]+={0,2}$/
 
 const SUPPORTED_ENDPOINTS: ReadonlySet<string> = new Set([
   ENDPOINT_TYPE.ANTHROPIC_MESSAGES,
   ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS
 ])
+
+/** How one transport attempt reports to Cherry Cloud Auto. */
+export interface AutoAttempt {
+  /**
+   * Whether a failure before the first content moves to the next model. `modelAddress` is the gateway address the
+   * attempt actually called, which a pinned tool continuation can make differ from the routed one.
+   */
+  canSwitch(failure: unknown, modelAddress: string): boolean
+  /** Records the model that started answering. */
+  started(modelAddress: string): void
+}
 
 /** The size and media of what a turn sends, as far as routing needs it. */
 export interface AutoTurnContent {
@@ -134,9 +146,11 @@ function isImageNode(node: Record<string, unknown>): boolean {
  */
 export function measureAutoTurnBody(params: unknown): AutoTurnContent {
   let sendsImages = false
-  const text = JSON.stringify(params, (_key, value: unknown) => {
+  const text = JSON.stringify(params, (key, value: unknown) => {
     if (typeof value === 'string') {
-      const media = value.length > MEDIA_STRING_MIN_LENGTH && (value.startsWith('data:') || BASE64.test(value))
+      const media =
+        value.startsWith('data:') ||
+        (MEDIA_PAYLOAD_KEYS.has(key) && value.length > MEDIA_STRING_MIN_LENGTH && BASE64.test(value))
       return media ? '' : value
     }
     if (value && typeof value === 'object' && !Array.isArray(value) && isImageNode(value as Record<string, unknown>)) {

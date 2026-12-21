@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from 'node:async_hooks'
 import { randomUUID } from 'node:crypto'
 
 import type { AssistantMessage, Usage } from '@earendil-works/pi-ai'
@@ -6,6 +7,7 @@ import type { ModelRuntime } from '@earendil-works/pi-coding-agent'
 import { application } from '@application'
 import { loggerService } from '@logger'
 import {
+  type AutoAttempt,
   autoAgentConversationId,
   isCherryCloudAutoAddress,
   measureAutoTurnBody,
@@ -13,7 +15,6 @@ import {
 } from '@main/ai/cherryCloudAuto/autoTurn'
 import { getPiTraceContext } from '@main/ai/observability'
 import type { RecoverableModelTransportFailure } from '@main/ai/runtime/aiSdk'
-import type { GatewayAutoAttempt } from '@main/features/apiGateway/gatewayRequest'
 import { resolveGatewayModelAddress } from '@main/features/apiGateway/utils/models'
 import { isPiCompatibleModel, mapEndpointToPiApi } from '@shared/ai/piModelCompatibility'
 import { ENDPOINT_TYPE, MODALITY, type Model, MODEL_CAPABILITY, parseUniqueModelId } from '@shared/data/types/model'
@@ -44,9 +45,12 @@ type BindingInput = Pick<AgentRuntimeConnectInput, 'sessionId' | 'reasoningEffor
 interface BindingOptions {
   nativeProviders?: readonly [string, ...string[]]
   transportFailures?: WeakMap<AssistantMessage, RecoverableModelTransportFailure>
-  /** The Cherry Cloud Auto attempt every call of this binding reports to. */
-  autoAttempt?: GatewayAutoAttempt
 }
+
+type PiGatewayModelBinding = Awaited<ReturnType<typeof createPiGatewayModelBinding>>
+
+// The Cherry Cloud Auto attempt a call belongs to; per call, because one binding serves every attempt on its model.
+const autoAttemptScope = new AsyncLocalStorage<AutoAttempt>()
 
 /**
  * Size that `read` fits file images to before they enter the transcript. Every later turn replays them, so
@@ -92,7 +96,7 @@ export async function createPiGatewayModelBinding(
   const adapterFamily = endpointType ? provider.endpointConfigs?.[endpointType]?.adapterFamily : undefined
   const api = mapEndpointToPiApi(endpointType, adapterFamily) ?? 'openai-completions'
   const gateway = application.get('ApiGatewayService')
-  const { nativeProviders, transportFailures, autoAttempt } = bindingOptions ?? {}
+  const { nativeProviders, transportFailures } = bindingOptions ?? {}
   const modelId = formatGatewayModelId(provider.id, getRawModelId(model))
   const modalities: ('text' | 'image')[] = ['text']
   if (
@@ -120,6 +124,25 @@ export async function createPiGatewayModelBinding(
       modelsPath: null,
       refreshOnCreate: false
     }))
+  // Steps that run on another real model reuse one binding per model, so the shared runtime keeps a bounded
+  // set of provider registrations.
+  const otherBindings = new Map<string, Promise<PiGatewayModelBinding>>()
+  const bindTo = (target: Provider, targetModel: Model): Promise<PiGatewayModelBinding> => {
+    const cached = otherBindings.get(targetModel.id)
+    if (cached) return cached
+    const binding = createPiGatewayModelBinding(
+      input,
+      target,
+      targetModel,
+      undefined,
+      modelRuntime,
+      onRetry,
+      transportFailures ? { transportFailures } : undefined
+    )
+    otherBindings.set(targetModel.id, binding)
+    binding.catch(() => otherBindings.delete(targetModel.id))
+    return binding
+  }
   // Native provider re-registration replaces its models and stream handler.
   const providerName =
     nativeProviders?.[0] ?? (sharedModels ? `cherry-gateway/${input.sessionId}/${randomUUID()}` : provider.id)
@@ -161,30 +184,14 @@ export async function createPiGatewayModelBinding(
           const pending = getPendingPiReplay(context, { targetRequiresPlainReasoning })
           // A pending tool continuation stays on the real model that started it.
           if (!pending && isCherryCloudAutoAddress(model.id)) {
-            await streamCherryCloudAuto({
-              input,
-              context,
-              options,
-              output,
-              modelRuntime,
-              onRetry,
-              ...(transportFailures && { transportFailures })
-            })
+            await streamCherryCloudAuto({ input, context, options, output, bindTo })
             return
           }
           if (pending && pending.model !== model.id) {
             const origin = await resolveGatewayModelAddress(pending.model, true).catch(() => {
               throw new ToolContinuationRouteError()
             })
-            const binding = await createPiGatewayModelBinding(
-              input,
-              origin.provider,
-              origin.model,
-              undefined,
-              modelRuntime,
-              onRetry,
-              transportFailures ? { transportFailures } : undefined
-            )
+            const binding = await bindTo(origin.provider, origin.model)
             const stream = binding.modelRuntime.streamSimple(binding.model, context, options)
             for await (const event of stream) output.push(event)
             output.end(await stream.result())
@@ -204,7 +211,7 @@ export async function createPiGatewayModelBinding(
             objectTransports: gateway.createAgentObjectTransports({
               ...input,
               replayRouteId: routeId,
-              autoAttempt,
+              autoAttempt: autoAttemptScope.getStore(),
               ...(model.api === 'google-generative-ai' && {
                 omitGeminiSignaturesFor: getForeignPiToolOrdinals(context, routeId)
               }),
@@ -293,9 +300,7 @@ async function streamCherryCloudAuto(args: {
   context: Parameters<PiStreamSimple>[1]
   options: Parameters<PiStreamSimple>[2]
   output: ReturnType<PiStreamSimple>
-  modelRuntime: ModelRuntime
-  onRetry?: (event: RetryPartData, nativeSessionId: string) => void
-  transportFailures?: WeakMap<AssistantMessage, RecoverableModelTransportFailure>
+  bindTo: (provider: Provider, model: Model) => Promise<PiGatewayModelBinding>
 }): Promise<void> {
   const route = await routeCherryCloudAutoTurn({
     conversationId: autoAgentConversationId(args.input.sessionId),
@@ -309,26 +314,18 @@ async function streamCherryCloudAuto(args: {
   for (const [index, uniqueModelId] of attempts.entries()) {
     const { providerId, modelId } = parseUniqueModelId(uniqueModelId)
     const target = await resolveGatewayModelAddress(formatGatewayModelId(providerId, modelId), true)
+    const binding = await args.bindTo(target.provider, target.model)
     let switched = false
-    const binding = await createPiGatewayModelBinding(
-      args.input,
-      target.provider,
-      target.model,
-      undefined,
-      args.modelRuntime,
-      args.onRetry,
-      {
-        ...(args.transportFailures && { transportFailures: args.transportFailures }),
-        autoAttempt: {
-          canSwitch: (failure) => {
-            switched = index < attempts.length - 1 && route.shouldSwitchModel(failure)
-            return switched
-          },
-          started: () => route.commit(uniqueModelId)
-        }
-      }
+    const attempt: AutoAttempt = {
+      canSwitch: (failure) => {
+        switched = index < attempts.length - 1 && route.shouldSwitchModel(failure)
+        return switched
+      },
+      started: () => route.commit(uniqueModelId)
+    }
+    const stream = autoAttemptScope.run(attempt, () =>
+      binding.modelRuntime.streamSimple(binding.model, args.context, args.options)
     )
-    const stream = binding.modelRuntime.streamSimple(binding.model, args.context, args.options)
     // Hold events until the attempt either answers or is abandoned, so a switched attempt leaves no trace.
     const held: Parameters<ReturnType<PiStreamSimple>['push']>[0][] = []
     let flowing = false
