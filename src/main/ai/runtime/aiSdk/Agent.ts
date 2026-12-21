@@ -26,7 +26,11 @@ import { getTerminalModelError } from '../../utils/retryError'
 import { serializeError } from '../../utils/serializeError'
 import { classifyAiSdkFailure, isMissingFinishReason, MissingFinishReasonError } from './failureFacts'
 import { logger, safeCall, wrapForwardedHook, wrapToolsWithExecutionHooks } from './loop/hookRunner'
-import { resolveContentFilterTerminalError, resolveToolLoopTerminalError } from './loop/toolLoopTermination'
+import {
+  resolveContentFilterTerminalError,
+  resolveOutputTokenLimitTerminalError,
+  resolveToolLoopTerminalError
+} from './loop/toolLoopTermination'
 import type { AgentLoopHooks, AgentLoopParams } from './loop/types'
 import { attachUsageObserver } from './observers/usage'
 import { composeHooks } from './params/composeHooks'
@@ -462,7 +466,9 @@ export class Agent<T extends AppProviderKey = AppProviderKey> {
           : (resolveToolLoopTerminalError({
               steps: steps ?? [],
               stopWhen: params.options?.stopWhen
-            }) ?? resolveContentFilterTerminalError(steps ?? []))
+            }) ??
+            resolveContentFilterTerminalError(steps ?? []) ??
+            resolveOutputTokenLimitTerminalError(steps ?? [], pendingFinish?.finishReason, params.options?.stopWhen))
       if (terminalError) throw terminalError
       if (pendingFinish) {
         if (!(await commitFinish(pendingFinish))) {
@@ -491,10 +497,11 @@ export class Agent<T extends AppProviderKey = AppProviderKey> {
           return
         }
 
+        const errorContext = typeof params.errorContext === 'function' ? params.errorContext() : params.errorContext
         const streamError = normalizeStreamError(
           getTerminalModelError(err),
-          params.errorContext?.providerId ?? params.providerId,
-          params.errorContext?.modelId ?? params.modelId
+          errorContext?.providerId ?? params.providerId,
+          errorContext?.modelId ?? params.modelId
         )
         const action = await invokeOnError(streamError)
         const failure = classifyAiSdkFailure(err)

@@ -16,7 +16,15 @@ import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { type PluginUiHostBridge, PluginUiHostProvider } from '@cherrystudio/plugin-sdk/host'
 import { defineUiPlugin, usePluginTranslation } from '@cherrystudio/plugin-sdk/ui'
-import { agentRightPanelSlot, type DiffReviewTarget, useAgentSessionActions } from '@cherrystudio/plugin-sdk/ui/agent'
+import {
+  agentDiffSourcePoint,
+  agentRightPanelSlot,
+  agentSessionDetailsSlot,
+  agentSessionHeaderSlot,
+  type AgentSessionScope,
+  type DiffReviewTarget,
+  useAgentSessionActions
+} from '@cherrystudio/plugin-sdk/ui/agent'
 import type * as CherryUi from '@cherrystudio/ui'
 import {
   HoverCard as RealHoverCard,
@@ -42,7 +50,7 @@ import type { CherryMessagePart, CherryUIMessage } from '@shared/data/types/mess
 import type { ComputerUseControl } from '@shared/ipc/schemas/computerUse'
 import type { EventPayload } from '@shared/ipc/types'
 import type { AbsoluteFilePath, PhysicalFileMetadata } from '@shared/types/file'
-import { TreeDirRoot } from '@shared/utils/file'
+import { TreeDirRoot, TreeFile } from '@shared/utils/file'
 
 import type * as AgentRightPaneProjection from '../agentRightPaneProjection'
 
@@ -1307,6 +1315,7 @@ describe('AgentRightPane', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'agent.right_pane.tabs.details' }))
 
+    fireEvent.click(screen.getByText('agent.right_pane.info.plan'))
     expect(
       within(screen.getByRole('region', { name: 'agent.right_pane.info.plan' })).getByText('Collect context')
     ).toBeVisible()
@@ -1341,6 +1350,41 @@ describe('AgentRightPane', () => {
     )
 
     expect(screen.queryByTestId('agent-task-progress-capsule')).toBeNull()
+  })
+
+  it('requires opt-in and readiness for overview shortcuts regardless of workbench priority', () => {
+    const plugin = uiPluginRegistry.registerPlugin(
+      defineUiPlugin({
+        id: 'fixture.overview',
+        setup(ctx) {
+          for (const id of ['implicit', 'explicit', 'unavailable', 'plugin.iconless']) {
+            ctx.slots.register(agentRightPanelSlot, {
+              id,
+              order: id === 'implicit' ? 1 : 90,
+              overview: id === 'implicit' ? undefined : {},
+              icon: id === 'plugin.iconless' ? undefined : () => <span />,
+              resolve: () => (id === 'unavailable' ? null : { instanceKey: id, readiness: 'ready' }),
+              component: () => null
+            })
+          }
+        }
+      })
+    )
+    try {
+      render(
+        <TestAgentRightPane sessionId="overview" workspacePath="/workspace" messages={[]} partsByMessageId={{}}>
+          <AgentRightPane.Shortcuts />
+        </TestAgentRightPane>
+      )
+      fireEvent.click(screen.getByRole('button', { name: 'agent.right_pane.tabs.details' }))
+      const nav = within(screen.getByRole('navigation', { name: 'agent.right_pane.tabs.details' }))
+      expect(nav.getByRole('button', { name: 'explicit' })).toBeVisible()
+      expect(nav.getByRole('button', { name: 'plugin.iconless' })).toBeVisible()
+      expect(nav.queryByText('implicit')).toBeNull()
+      expect(nav.queryByText('unavailable')).toBeNull()
+    } finally {
+      act(() => plugin.dispose())
+    }
   })
 
   it('opens details without claiming the work panel and preserves the files shortcut', () => {
@@ -3236,6 +3280,7 @@ describe('AgentRightPane', () => {
     )
     fireEvent.click(screen.getByRole('button', { name: 'agent.right_pane.tabs.details' }))
 
+    fireEvent.click(screen.getByText('agent.right_pane.info.artifacts'))
     expect(screen.getByText('index.html')).toBeInTheDocument()
   })
 
@@ -4350,6 +4395,203 @@ describe('AgentRightPane', () => {
       scopedDisposable.dispose()
       throwingDisposable.dispose()
       errorSpy.mockRestore()
+    }
+  })
+
+  it('hides workspace identity from plugins in system workspaces while keeping built-in diffs functional', async () => {
+    systemFileTreeState.root = new TreeDirRoot('/system-workspace')
+    systemFileTreeState.root.attachChild(new TreeFile({ path: '/system-workspace/note.md' }))
+    systemFileTreeState.version = 1
+    resolveArtifactPaneFileSelectionMock.mockImplementation((workspacePath: string, filePath: string) => ({
+      workspacePath,
+      filePath
+    }))
+    const user = userEvent.setup()
+
+    const rightPanelScopes: AgentSessionScope[] = []
+    const headerScopes: AgentSessionScope[] = []
+    const detailsScopes: AgentSessionScope[] = []
+    const diffScopes: AgentSessionScope[] = []
+
+    const hostBridge: PluginUiHostBridge = {
+      invokeRpc: vi.fn(async () => null),
+      subscribeEvent: () => () => {},
+      usePersistCache: (_pluginId, _key, initialValue) => [initialValue, vi.fn()] as const,
+      useContextKey: () => {},
+      useTranslation: (pluginId) => ({ t: (key) => `${pluginId}:${key}` })
+    }
+
+    const pluginDisposable = uiPluginRegistry.registerPlugin(
+      defineUiPlugin({
+        id: 'fixture.project-vcs',
+        setup(ctx) {
+          ctx.slots.register(agentRightPanelSlot, {
+            id: 'fixture-git-panel',
+            titleKey: 'git.title',
+            icon: () => <span>G</span>,
+            resolve: (scope) => {
+              rightPanelScopes.push(scope)
+              return scope.workspacePath ? { instanceKey: scope.workspacePath, readiness: 'ready' } : null
+            },
+            component: () => <div data-testid="fixture-git-panel-body">Git Panel</div>
+          })
+          ctx.slots.register(agentSessionHeaderSlot, {
+            id: 'fixture-header',
+            component: ({ scope }) => {
+              headerScopes.push(scope)
+              return scope.workspacePath ? <button type="button">Git Header Action</button> : null
+            }
+          })
+          ctx.slots.register(agentSessionDetailsSlot, {
+            id: 'fixture-details',
+            component: ({ scope }) => {
+              detailsScopes.push(scope)
+              return scope.workspacePath ? <div>Git Details Section</div> : null
+            }
+          })
+          ctx.contribute(agentDiffSourcePoint, {
+            id: 'fixture-diff-source',
+            order: 5,
+            listScopes: async (diffCtx) => {
+              diffScopes.push(diffCtx.scope)
+              return diffCtx.scope.workspacePath
+                ? [{ id: 'git:working', kind: 'workspace', group: 'workspace', label: 'Git Working Tree' }]
+                : []
+            },
+            listFiles: async () => [],
+            loadFileDiff: async (_diffCtx, _scopeId, file) => ({
+              format: 'hunks',
+              path: file.path,
+              previousPath: file.previousPath,
+              kind: file.kind,
+              binary: false,
+              hunks: [],
+              truncated: false
+            })
+          })
+        }
+      })
+    )
+
+    const editPart = {
+      type: 'dynamic-tool',
+      toolCallId: 'tc-sys-edit-1',
+      toolName: 'Edit',
+      state: 'output-available',
+      input: {
+        file_path: '/system-workspace/note.md',
+        old_string: 'before',
+        new_string: 'after'
+      },
+      output: 'ok'
+    } as unknown as CherryMessagePart
+
+    const messages = [
+      { id: 'u1', role: 'user', parts: [] },
+      { id: 'turn-1', role: 'assistant', parts: [editPart] }
+    ] as unknown as CherryUIMessage[]
+
+    try {
+      const view = render(
+        <PluginUiHostProvider bridge={hostBridge}>
+          <TestAgentRightPane
+            sessionId="sys-sess"
+            workspaceId="sys-ws"
+            workspacePath="/system-workspace"
+            workspaceType="system"
+            messages={messages}
+            partsByMessageId={{ 'turn-1': [editPart] }}>
+            <AgentRightPane.Shortcuts />
+            <AgentRightPane.Viewport />
+          </TestAgentRightPane>
+        </PluginUiHostProvider>
+      )
+
+      expect(rightPanelScopes.length).toBeGreaterThan(0)
+      expect(rightPanelScopes.at(-1)).toEqual({
+        sessionId: 'sys-sess',
+        workspaceId: null,
+        workspacePath: null,
+        isStreaming: false
+      })
+
+      await user.click(screen.getByTestId('agent-workbench-toggle'))
+      expect(screen.queryByTestId('workbench-tool-tile-fixture-git-panel')).not.toBeInTheDocument()
+      expect(screen.getByTestId('workbench-tool-tile-files')).toBeInTheDocument()
+      expect(screen.getByTestId('workbench-tool-tile-changes')).toBeInTheDocument()
+
+      await user.click(screen.getByRole('button', { name: 'agent.right_pane.tabs.details' }))
+      expect(headerScopes.at(-1)).toEqual({
+        sessionId: 'sys-sess',
+        workspaceId: null,
+        workspacePath: null,
+        isStreaming: false
+      })
+      expect(detailsScopes.at(-1)).toEqual({
+        sessionId: 'sys-sess',
+        workspaceId: null,
+        workspacePath: null,
+        isStreaming: false
+      })
+      expect(screen.queryByRole('button', { name: 'Git Header Action' })).not.toBeInTheDocument()
+      expect(screen.queryByText('Git Details Section')).not.toBeInTheDocument()
+
+      await openWorkbenchTool(user, 'changes')
+      expect(await screen.findByTestId('mock-styled-diff-view')).toHaveTextContent('before->after')
+      await waitFor(() => expect(diffScopes.length).toBeGreaterThan(0))
+      expect(diffScopes.at(-1)).toEqual({
+        sessionId: 'sys-sess',
+        workspaceId: null,
+        workspacePath: null,
+        isStreaming: false
+      })
+      expect(screen.queryByText('Git Working Tree')).not.toBeInTheDocument()
+
+      view.rerender(
+        <PluginUiHostProvider bridge={hostBridge}>
+          <TestAgentRightPane
+            sessionId="user-sess"
+            workspaceId="user-ws"
+            workspacePath="/user-repo"
+            workspaceType="user"
+            messages={messages}
+            partsByMessageId={{ 'turn-1': [editPart] }}>
+            <AgentRightPane.Shortcuts />
+            <AgentRightPane.Viewport />
+          </TestAgentRightPane>
+        </PluginUiHostProvider>
+      )
+
+      await waitFor(() =>
+        expect(rightPanelScopes.at(-1)).toEqual({
+          sessionId: 'user-sess',
+          workspaceId: 'user-ws',
+          workspacePath: '/user-repo',
+          isStreaming: false
+        })
+      )
+      await user.click(screen.getByRole('button', { name: 'agent.right_pane.tabs.details' }))
+      expect(await screen.findByRole('button', { name: 'Git Header Action' })).toBeInTheDocument()
+      expect(screen.getByText('Git Details Section')).toBeInTheDocument()
+
+      await openWorkbenchTool(user, 'changes')
+      await waitFor(() =>
+        expect(diffScopes.at(-1)).toEqual({
+          sessionId: 'user-sess',
+          workspaceId: 'user-ws',
+          workspacePath: '/user-repo',
+          isStreaming: false
+        })
+      )
+
+      const toggle = screen.getByTestId('agent-workbench-toggle')
+      if (toggle.getAttribute('aria-pressed') !== 'true') await user.click(toggle)
+      if (!screen.queryByTestId('workbench-tool-tile-fixture-git-panel')) {
+        await user.click(screen.getByTestId('agent-resources-plus'))
+      }
+      expect(screen.getByTestId('workbench-tool-tile-fixture-git-panel')).toBeInTheDocument()
+    } finally {
+      pluginDisposable.dispose()
     }
   })
 })

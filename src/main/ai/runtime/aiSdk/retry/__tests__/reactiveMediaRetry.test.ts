@@ -300,4 +300,276 @@ describe('reactiveMediaRetry', () => {
     expect(countPrompts[1][0].content[1]).toMatchObject({ type: 'text', text: expect.stringContaining('"hist.png"') })
     expect(countPrompts[1][2].content[0]).toMatchObject({ type: 'file', filename: 'curr.png' })
   })
+
+  it('halves historical tool media after an initial user message in multi-step tool loops while keeping current-step tool media intact', async () => {
+    for (const failure of [
+      { statusCode: 413, message: 'Request Entity Too Large' },
+      { statusCode: 400, message: '400: Too many images (at most 2 images allowed)' }
+    ]) {
+      const prompts: LanguageModelV3CallOptions['prompt'][] = []
+      let attempt = 0
+      const model = makeFakeModel(async (options) => {
+        prompts.push(options.prompt)
+        attempt++
+        if (attempt === 1) {
+          throw new APICallError({
+            message: failure.message,
+            url: 'https://provider.invalid/v1/chat/completions',
+            requestBodyValues: {},
+            statusCode: failure.statusCode
+          })
+        }
+        return okResult('recovered')
+      })
+
+      const wrap = createRetryableWrap({ fallbacks: [], retryPolicy: policy(), requestRepairRetries: 2 })!
+      const result = await generateText({
+        model: wrap(model),
+        maxRetries: 0,
+        messages: [
+          { role: 'user', content: 'Inspect screenshots' },
+          { role: 'assistant', content: [{ type: 'tool-call', toolCallId: 'c0', toolName: 'read', input: {} }] },
+          {
+            role: 'tool',
+            content: [
+              {
+                type: 'tool-result',
+                toolCallId: 'c0',
+                toolName: 'read',
+                output: {
+                  type: 'content',
+                  value: [{ type: 'image-data', data: 'A'.repeat(200), mediaType: 'image/png' }]
+                }
+              }
+            ]
+          },
+          { role: 'assistant', content: [{ type: 'tool-call', toolCallId: 'c1', toolName: 'read', input: {} }] },
+          {
+            role: 'tool',
+            content: [
+              {
+                type: 'tool-result',
+                toolCallId: 'c1',
+                toolName: 'read',
+                output: {
+                  type: 'content',
+                  value: [{ type: 'image-data', data: 'B'.repeat(200), mediaType: 'image/png' }]
+                }
+              }
+            ]
+          },
+          { role: 'assistant', content: [{ type: 'tool-call', toolCallId: 'c2', toolName: 'read', input: {} }] },
+          {
+            role: 'tool',
+            content: [
+              {
+                type: 'tool-result',
+                toolCallId: 'c2',
+                toolName: 'read',
+                output: {
+                  type: 'content',
+                  value: [{ type: 'image-data', data: 'C'.repeat(400), mediaType: 'image/png' }]
+                }
+              }
+            ]
+          }
+        ]
+      })
+
+      expect(result.text).toBe('recovered')
+      expect(attempt).toBe(2)
+      const retriedPrompt = prompts[1]
+      expect(retriedPrompt[2].content[0]).toMatchObject({
+        type: 'tool-result',
+        toolCallId: 'c0',
+        output: {
+          type: 'content',
+          value: [{ type: 'text', text: expect.stringContaining('media omitted from this request to fit budget') }]
+        }
+      })
+      expect(retriedPrompt[4].content[0]).toMatchObject({
+        type: 'tool-result',
+        toolCallId: 'c1',
+        output: {
+          type: 'content',
+          value: [{ type: 'image-data', data: 'B'.repeat(200), mediaType: 'image/png' }]
+        }
+      })
+      expect(retriedPrompt[6].content[0]).toMatchObject({
+        type: 'tool-result',
+        toolCallId: 'c2',
+        output: {
+          type: 'content',
+          value: [{ type: 'image-data', data: 'C'.repeat(400), mediaType: 'image/png' }]
+        }
+      })
+    }
+  })
+})
+
+describe('structured image format rejections', () => {
+  const message = 'The provided file has an unsupported MIME type.'
+  const code = 'invalid_image_format'
+  const param = 'messages[0].content[1].image_url'
+  const data = { error: { message, code, param, type: 'invalid_request_error' } }
+  const png = { type: 'file', data: Buffer.from('png'), mediaType: 'image/png', filename: 'bad.png' } as const
+  const pdf = { type: 'file', data: Buffer.from('pdf'), mediaType: 'application/pdf', filename: 'doc.pdf' } as const
+
+  function request(
+    fields: Partial<ConstructorParameters<typeof APICallError>[0]>,
+    { persistent = false, images = 1, history = false } = {}
+  ) {
+    const prompts: LanguageModelV3CallOptions['prompt'][] = []
+    const model = makeFakeModel(async ({ prompt }) => {
+      prompts.push(prompt)
+      if (persistent || prompts.length === 1) {
+        throw new APICallError({
+          url: 'https://provider.invalid/v1/chat/completions',
+          requestBodyValues: {},
+          statusCode: 400,
+          message: 'Bad Request',
+          ...fields
+        })
+      }
+      return okResult('recovered')
+    })
+    const wrap = createRetryableWrap({ fallbacks: [], retryPolicy: policy(), requestRepairRetries: 3 })!
+    const result = generateText({
+      model: wrap(model),
+      maxRetries: 0,
+      messages: [
+        ...(history
+          ? [
+              { role: 'user' as const, content: [{ ...png, filename: 'good.png' }] },
+              { role: 'assistant' as const, content: 'OK' }
+            ]
+          : []),
+        { role: 'user', content: [...Array.from({ length: images }, () => png), pdf] }
+      ]
+    })
+    return { prompts, result }
+  }
+
+  it.each([
+    ['OpenAI', { message, data, responseBody: JSON.stringify(data) }],
+    ['flat body', { responseBody: JSON.stringify({ code, param: null }) }],
+    ['nested body', { responseBody: JSON.stringify({ detail: data }) }],
+    ['gateway', { responseBody: JSON.stringify({ error: { code: 400, metadata: { raw: JSON.stringify(data) } } }) }],
+    ['SDK data', { data: { errors: [{ type: ' Unsupported_Image_Format ' }] } }],
+    ['MIME code', { data: { code: 'unsupported_mime_type', parameter: ['messages', 0, 'content', 1, 'image_url'] } }],
+    ['MIME message', { data: { type: 'invalid_request_error', param: 'image_url', message } }],
+    ['fallback message', { message, data: { field: 'input[0].content[1].input_image' } }],
+    [
+      'same path in SDK and body',
+      {
+        message,
+        data: { parameter: ['messages', 0, 'content', 1, 'image_url'] },
+        responseBody: JSON.stringify({ error: { param } })
+      }
+    ],
+    ['qualified format', { data: { param, message: 'Invalid file format' } }],
+    ['MIME for image_url', { data: { param, message: 'Unsupported MIME type for image_url' } }],
+    ['text control', { message: 'Invalid image' }]
+  ] as const)('recovers from %s and preserves history and the PDF', async (_, fields) => {
+    const { prompts, result } = request(fields, { history: true })
+    expect((await result).text).toBe('recovered')
+    expect(prompts).toHaveLength(2)
+    expect(prompts[1][0].content[0]).toMatchObject({ type: 'file', filename: 'good.png' })
+    expect(prompts[1][2].content).toMatchObject([
+      { type: 'text', text: expect.stringContaining('rejected by provider media validation); "bad.png"') },
+      { type: 'file', filename: 'doc.pdf' }
+    ])
+  })
+
+  it.each([
+    [1, 2],
+    [4, 3]
+  ])('stops persistent rejections with %i images after %i calls', async (images, calls) => {
+    const { prompts, result } = request({ data }, { persistent: true, images })
+    await expect(result).rejects.toThrow()
+    expect(prompts).toHaveLength(calls)
+  })
+
+  it.each([
+    ['authentication', { statusCode: 401, data }],
+    ['rate limit', { statusCode: 429, data }],
+    ['conflict', { statusCode: 409, responseHeaders: { 'cherry-error-code': 'REQUEST_IN_PROGRESS' }, data }],
+    ['API key', { data: { code: 'invalid_api_key' } }],
+    ['quota', { data: { code: 'rate_limit_exceeded' } }],
+    ['temperature', { data: { param: 'temperature', message } }],
+    ['model capability', { data: { param, message: 'This model does not support image inputs' } }],
+    ['URL download', { data: { param, code: 'invalid_image_url' } }],
+    ['PDF', { data: { param: 'messages[0].content[1].file', code: 'unsupported_mime_type' } }],
+    ['image count', { data: { param: 'image_count', message } }],
+    ['separate records', { data: { errors: [{ param }, { code: 'invalid_file_type' }] } }],
+    ['malformed JSON', { responseBody: '{"code":"invalid_image_format"' }],
+    ['HTML', { responseBody: '<html>invalid_image_format</html>' }],
+    ['plain text', { message }],
+    ['oversized JSON', { responseBody: JSON.stringify(data) + ' '.repeat(16384) }]
+  ] as const)('does not retry %s', async (_, fields) => {
+    const { prompts, result } = request(fields)
+    await expect(result).rejects.toThrow()
+    expect(prompts).toHaveLength(1)
+  })
+
+  const inline = {
+    ...png,
+    filename: 'good.png',
+    data: Buffer.from(
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC',
+      'base64'
+    )
+  }
+
+  async function expectNoRepair(body: unknown, errorMessage: string, prompt: LanguageModelV3CallOptions['prompt']) {
+    const error = new APICallError({
+      url: 'https://provider.invalid/v1/chat/completions',
+      requestBodyValues: {},
+      statusCode: 400,
+      message: errorMessage,
+      data: body,
+      responseBody: JSON.stringify(body)
+    })
+    const generate = vi.fn<Parameters<typeof makeFakeModel>[0]>().mockRejectedValue(error)
+    const wrap = createRetryableWrap({ fallbacks: [], retryPolicy: policy(), requestRepairRetries: 3 })!
+    await expect(wrap(makeFakeModel(generate)).doGenerate({ prompt })).rejects.toBe(error)
+    expect(generate).toHaveBeenCalledTimes(1)
+    expect(generate.mock.calls[0][0].prompt[0].content).toContainEqual(inline)
+  }
+
+  it.each([
+    ['invalid_value', "Invalid value: 'bad-url'. The URL has an invalid format."],
+    ['invalid_value', 'Invalid URL format'],
+    ['invalid_value', 'Malformed image URL'],
+    ['invalid_value', 'Malformed image URL: unsupported file format'],
+    ['invalid_image_url', message]
+  ])('keeps the inline PNG on %s with "%s"', async (urlCode, urlMessage) => {
+    const error = { param: `${param}.url`, type: 'invalid_request_error', code: urlCode, message: urlMessage }
+    const remote = { ...png, data: new URL('https://example.com/bad-url') }
+    await expectNoRepair({ error }, urlMessage, [{ role: 'user', content: [inline, remote] }])
+  })
+
+  const pdfError = { param: 'messages[1].content[0].file', code: 'unsupported_mime_type', message }
+  const urlError = { param, code: 'invalid_image_url' }
+
+  it.each([
+    ['PDF with URL detail', { error: { ...pdfError, details: [urlError] } }],
+    ['sibling errors', { errors: [pdfError, { param }] }],
+    ['parent with URL detail', { error: { message, details: [urlError] } }],
+    ['parent message', { message, detail: { field: param } }],
+    ['array without messages', { errors: [{ param }] }],
+    ['multiple parameters', { param: pdfError.param, detail: { param } }]
+  ] as const)('does not borrow the SDK MIME message for %s', async (_, body) => {
+    await expectNoRepair(body, message, [
+      { role: 'user', content: [{ type: 'text', text: 'Compare' }, inline] },
+      { role: 'user', content: [pdf] }
+    ])
+  })
+
+  it.each([400, 413])('prioritizes HTTP %i payload limits over image codes', async (statusCode) => {
+    const { prompts, result } = request({ statusCode, message: 'Payload too large', data }, { history: true })
+    expect((await result).text).toBe('recovered')
+    expect(prompts[1][0].content[0]).toMatchObject({ type: 'text', text: expect.stringContaining('to fit budget') })
+    expect(prompts[1][2].content[0]).toMatchObject({ type: 'file', filename: 'bad.png' })
+  })
 })
