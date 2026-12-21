@@ -1,6 +1,7 @@
 import { application } from '@application'
 import { mcpServerService } from '@data/services/McpServerService'
 import { loggerService } from '@logger'
+import { createMountedServerNameClaimer } from '@main/ai/runtime/mountedServerNames'
 import { type ClaudeToolContext, resolveDisallowedTools } from '@main/ai/tools/adapters/claudeCode/toolConditions'
 import { claudeRegistrySdkDescriptors } from '@shared/ai/claudecode/toolRegistry'
 import {
@@ -30,8 +31,8 @@ function sanitizeDescription(value: string): string {
 
 const logger = loggerService.withContext('ClaudeCodeAgentTools')
 
-// Claude Code keys an SDK MCP tool by its `mcpServers` record key (the `agent.mcps` entry, not the
-// display name) and replaces every character outside [A-Za-z0-9_-] with `_`.
+// Claude Code keys an SDK MCP tool by its `mcpServers` record key — the claimed readable server
+// name — and replaces every character outside [A-Za-z0-9_-] with `_`.
 function buildClaudeMcpRuntimeToolName(serverKey: string, toolName: string): string {
   const normalize = (value: string) => value.replace(/[^a-zA-Z0-9_-]/g, '_')
   return `mcp__${normalize(serverKey)}__${normalize(toolName)}`
@@ -69,12 +70,15 @@ async function listMcpDescriptors(mcpIds: readonly string[]): Promise<{
   const descriptors: ClaudeToolDescriptor[] = []
   const failedMcpIds = new Set<string>()
 
+  // Same mount-order claiming as registration, so descriptor ids match the SDK runtime names.
+  const claimMountedName = createMountedServerNameClaimer()
   for (const id of mcpIds) {
     // `agent.mcps` entries may be a server id or a name (matching buildMcpServers / buildMcpToolMetadata).
     // A genuinely unknown/deleted server is skipped — not marked failed, so it can't spuriously trigger
     // the carry-forward of stale descriptors reserved for transient listTools fetch failures below.
     const server = mcpServerService.findByIdOrName(id)
     if (!server) continue
+    const claimedName = claimMountedName(server.name || id, server.id)
     try {
       const tools = application.get('McpCatalogService').listTools(server.id, { audience: 'model' })
 
@@ -82,7 +86,7 @@ async function listMcpDescriptors(mcpIds: readonly string[]): Promise<{
         const sourceAccess = resolveMcpSourceToolAccess(server, tool)
         if (!sourceAccess.enabled) continue
         descriptors.push({
-          id: buildClaudeMcpRuntimeToolName(id, tool.name),
+          id: buildClaudeMcpRuntimeToolName(claimedName, tool.name),
           name: tool.name,
           description: sanitizeDescription(tool.description || ''),
           origin: 'mcp',
@@ -151,6 +155,8 @@ function injectedRuntimeToolRequiringApproval(runtimeName: string): Tool {
 export interface ClaudeAgentToolPolicySnapshot {
   resolve(runtimeName: string): Tool | undefined
   isDisabled(runtimeName: string): boolean
+  /** Current disallowed runtime names, including legacy exclusions translated to claimed names. */
+  disallowedToolNames(): string[]
   permissionModePending?: 'startup' | 'switch'
   getPermissionMode(): AgentPermissionMode | undefined
   setPermissionMode(permissionMode: AgentPermissionMode | undefined): void
@@ -203,6 +209,14 @@ export async function createClaudeAgentToolPolicySnapshot(
     // mid-session disable is honored by `canUseTool` on the warm connection (registry exposure +
     // user opt-out + dependency cascade).
     disallowed = new Set(resolveDisallowedTools(nextAgent, options.conditionContext))
+    // Stored exclusions may carry the pre-readable-name runtime form keyed by server id;
+    // translate them onto the claimed-name descriptor so a rename cannot re-enable a tool.
+    for (const descriptor of nextDescriptors) {
+      if (descriptor.origin !== 'mcp' || !descriptor.sourceId || !descriptor.sourceToolName) continue
+      if (disallowed.has(buildClaudeMcpRuntimeToolName(descriptor.sourceId, descriptor.sourceToolName))) {
+        disallowed.add(descriptor.id)
+      }
+    }
     const current = new Map(nextDescriptors.map(({ id, sourceId }) => [id, sourceId]))
     for (const [id, sourceId] of mountedSources) if (current.get(id) !== sourceId) disallowed.add(id)
   }
@@ -228,6 +242,9 @@ export async function createClaudeAgentToolPolicySnapshot(
 
     isDisabled(runtimeName) {
       return disallowed.has(runtimeName) || disallowed.has(normalizeClaudeBuiltinName(runtimeName))
+    },
+    disallowedToolNames() {
+      return [...disallowed]
     },
 
     getPermissionMode() {
