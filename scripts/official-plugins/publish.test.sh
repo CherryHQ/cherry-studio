@@ -110,9 +110,16 @@ export ACTION=revoke VALUE
 VALUE="sha512-$(openssl dgst -sha512 -binary "$package" | openssl base64 -A)"
 stage winner
 sign_catalog
-run_step push
+touch "$fixture/unavailable"
+expect_failure run_step push
+rm "$fixture/unavailable"
 winner=$(git -C "$fixture/remote" rev-parse HEAD)
 [[ $winner != "$first" ]]
+stage revoke-retry
+sign_catalog
+run_step push
+cmp "$RUNNER_TEMP/published.json" "$RUNNER_TEMP/previous.json"
+[[ $(git -C "$fixture/remote" rev-parse HEAD) == "$winner" ]]
 export RUNNER_TEMP="$delayed"
 expect_failure run_step push
 [[ $(git -C "$fixture/remote" rev-parse HEAD) == "$winner" ]]
