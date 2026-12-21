@@ -80,6 +80,11 @@ const CLOUD_MODEL_CATALOG_PATH = '/v1/models?limit=1000&catalog=full'
 const AMD_MODEL_PROVIDER = 'amd'
 type CloudCatalogModel = Infer<typeof cloudModelListSchema>['data'][number]
 const isAmdModel = (model: CloudCatalogModel) => model.provider === AMD_MODEL_PROVIDER
+const isStandaloneModel = (model: CloudCatalogModel) => model.standalone === true && !isAmdModel(model)
+// A refusal without a usable Retry-After holds the model only for the server's one-minute recheck window;
+// no hold outlasts a day, so a bogus header cannot block the model, and a later refusal marks it again.
+const STANDALONE_QUOTA_FALLBACK_MS = 60_000
+const STANDALONE_QUOTA_MAX_MS = 24 * 60 * 60_000
 const toModelPreview = (model: CloudCatalogModel) => ({
   id: model.id,
   display_name: model.display_name,
@@ -240,6 +245,22 @@ function isQuotaRefusal(response: Response): boolean {
   return response.status === 429 && response.headers.get('Cherry-Error-Code') === 'QUOTA_EXHAUSTED'
 }
 
+function quotaRetryAfterMs(response: Response): number {
+  const seconds = Number(response.headers.get('Retry-After'))
+  return Number.isInteger(seconds) && seconds > 0
+    ? Math.min(seconds * 1000, STANDALONE_QUOTA_MAX_MS)
+    : STANDALONE_QUOTA_FALLBACK_MS
+}
+
+function requestedModelId(body: string | undefined): string | null {
+  try {
+    const model = (JSON.parse(body ?? '') as { model?: unknown } | null)?.model
+    return typeof model === 'string' ? model : null
+  } catch {
+    return null
+  }
+}
+
 /** The longest wait before each retry: none, then 1, 2, 4, 8 and 16 seconds. */
 function refreshRetryDelayMs(attempt: number): number {
   return attempt === 0 ? 0 : 1000 * 2 ** (attempt - 1)
@@ -297,6 +318,10 @@ export class CherryCloudService extends BaseService {
   } | null = null
   private sessionGeneration = 0
   private quotaRefusalRefresh: { scopeId: string; promise: Promise<void> } | null = null
+  private standaloneModelIds = new Set<string>()
+  /** Refused standalone models, by Cloud model ID, until the wall-clock time their own pool recovers. */
+  private readonly standaloneQuotaRefusals = new Map<string, number>()
+  private standaloneQuotaTimer: ReturnType<typeof setTimeout> | null = null
   private loopbackCallback: CherryCloudLoopbackCallback | null = null
   private pendingExpiryTimer: ReturnType<typeof setTimeout> | null = null
   private sessionExpiryTimer: ReturnType<typeof setTimeout> | null = null
@@ -807,6 +832,8 @@ export class CherryCloudService extends BaseService {
     this.modelFact = { freshness: 'unknown', error: null }
     this.plansFact = { freshness: 'unknown', error: null }
     this.receiptReason = 'initial'
+    this.standaloneQuotaRefusals.clear()
+    this.clearStandaloneQuotaTimer()
   }
 
   private failedFact<T>(fact: CherryCloudEndpointFact<T>, error: unknown): CherryCloudEndpointFact<T> {
@@ -1174,6 +1201,7 @@ export class CherryCloudService extends BaseService {
         : model.standalone === true
           ? signedIn || model.requires_login === false
           : entitledModelIds.has(model.id)
+    this.standaloneModelIds = new Set(catalog.data.filter(isStandaloneModel).map((model) => model.id))
     const lockedAmdModels = catalog.data.filter((model) => isAmdModel(model) && model.activation_required === true)
     const signInRequiredModels = catalog.data.filter((model) => model.standalone === true && !usable(model))
     const models = catalog.data.filter(usable)
@@ -1192,10 +1220,16 @@ export class CherryCloudService extends BaseService {
         quotaAvailableByModelId.set(modelId, (quotaAvailableByModelId.get(modelId) ?? false) || poolAvailable)
       }
     }
+    const now = Date.now()
+    // Standalone pools never appear in the account snapshot, so only their own refusal reports them.
     const quotaExhaustedModelIds = [
       ...new Set(
         models
-          .filter((model) => quotaAvailableByModelId.get(model.id) === false)
+          .filter(
+            (model) =>
+              quotaAvailableByModelId.get(model.id) === false ||
+              (isStandaloneModel(model) && (this.standaloneQuotaRefusals.get(model.id) ?? 0) > now)
+          )
           .map((model) => createUniqueModelId(CHERRY_CLOUD_PROVIDER_ID, model.id))
       )
     ]
@@ -1432,6 +1466,7 @@ export class CherryCloudService extends BaseService {
       this.modelSyncCache = null
     }
     if (idempotencyKey && isQuotaRefusal(response)) {
+      this.markStandaloneQuotaRefusal(init?.body, response)
       this.refreshAfterQuotaRefusal()
       return response
     }
@@ -1467,9 +1502,54 @@ export class CherryCloudService extends BaseService {
       this.cloudState.session
     ) {
       this.modelSyncCache = null
+      this.markStandaloneQuotaRefusal(init?.body, response)
       this.refreshAfterQuotaRefusal()
     }
     return response
+  }
+
+  /**
+   * A standalone model spends one unit of its own pool per request, so its refusal means that pool is empty.
+   * A shared plan pool may refuse only an oversized reservation; the account snapshot decides those.
+   */
+  private markStandaloneQuotaRefusal(body: string | undefined, response: Response): void {
+    const modelId = requestedModelId(body)
+    if (!modelId || !this.standaloneModelIds.has(modelId)) return
+    this.standaloneQuotaRefusals.set(modelId, Date.now() + quotaRetryAfterMs(response))
+    this.publishStandaloneQuotaRefusals('quota_refusal')
+  }
+
+  /** Drops lapsed refusals, republishes the model fact with those in force, and wakes when the next one lapses. */
+  private publishStandaloneQuotaRefusals(reason: CherryCloudRefreshReason): void {
+    const now = Date.now()
+    const lapsed = [...this.standaloneQuotaRefusals].filter(([, until]) => until <= now).map(([modelId]) => modelId)
+    for (const modelId of lapsed) this.standaloneQuotaRefusals.delete(modelId)
+    this.clearStandaloneQuotaTimer()
+    if (this.standaloneQuotaRefusals.size > 0) {
+      const next = Math.min(...this.standaloneQuotaRefusals.values())
+      this.standaloneQuotaTimer = setTimeout(() => this.publishStandaloneQuotaRefusals('models'), next - now)
+    }
+    if (reason !== 'quota_refusal' && lapsed.length === 0) return
+    this.modelSyncCache = null
+    const fact = this.modelFact
+    if (fact.freshness === 'unknown') return
+    const exhausted = new Set(fact.value.quotaExhaustedModelIds)
+    for (const modelId of lapsed) exhausted.delete(createUniqueModelId(CHERRY_CLOUD_PROVIDER_ID, modelId))
+    for (const modelId of this.standaloneQuotaRefusals.keys()) {
+      exhausted.add(createUniqueModelId(CHERRY_CLOUD_PROVIDER_ID, modelId))
+    }
+    this.modelFact = {
+      ...fact,
+      value: { ...fact.value, quotaExhaustedModelIds: [...exhausted] },
+      observedRevision: this.revision + 1
+    }
+    this.publishAccountReceipt(reason)
+  }
+
+  private clearStandaloneQuotaTimer(): void {
+    if (!this.standaloneQuotaTimer) return
+    clearTimeout(this.standaloneQuotaTimer)
+    this.standaloneQuotaTimer = null
   }
 
   /** The refusal itself is the server's verdict; the refresh only updates the snapshot, so nothing waits on it. */

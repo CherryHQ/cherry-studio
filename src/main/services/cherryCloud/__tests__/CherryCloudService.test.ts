@@ -2866,6 +2866,169 @@ describe('CherryCloudService', () => {
       expect(response.status).toBe(429)
       expect(requestCalls('/api/v1/account')).toHaveLength(0)
     })
+
+    // The server's `is_default` free model: standalone, with a request-count pool the account snapshot never lists.
+    describe('standalone default model', () => {
+      const freeDefault = 'cherryai-subscription::free-default'
+      const standaloneCatalog = {
+        data: [
+          {
+            ...cloudModelCatalog.data[1],
+            id: 'free-default',
+            display_name: 'Free Default',
+            standalone: true,
+            requires_login: true,
+            is_default: true
+          },
+          cloudModelCatalog.data[1]
+        ]
+      }
+      const unsubscribed = (quotaPools: unknown[] = []) => ({
+        ...accountSnapshot,
+        entitlements: accountSnapshot.entitlements.filter((entitlement) => entitlement.is_free),
+        quota_pools: quotaPools
+      })
+      const quotaRefusal = (retryAfter: string | null) => {
+        const response = cloudErrorResponse(429, 'QUOTA_EXHAUSTED')
+        if (retryAfter !== null) response.headers.set('Retry-After', retryAfter)
+        return response
+      }
+      const modelBody = (model: string) => JSON.stringify({ model, messages: [], max_tokens: 8 })
+      const signedInWithCatalog = async () => {
+        const service = await createSignedInService()
+        mockModelSync(unsubscribed(), standaloneCatalog)
+        const synced = await service['syncEntitledModels']()
+        expect(synced).toMatchObject({ defaultModelId: freeDefault, quotaExhaustedModelIds: [] })
+        expect(synced.freeModelIds).toContain(freeDefault)
+        return service
+      }
+      const stallAccountRefresh = () => {
+        const stalled = new Promise<Response>(() => undefined)
+        mockCloudRoute('/api/v1/account', stalled)
+        mockCloudRoute('/v1/models?limit=1000&catalog=full', stalled)
+        mockCloudRoute('/api/v1/account/plans', stalled)
+      }
+      const exhaustedModelIds = (service: CherryCloudService) => {
+        const { models } = service.getAccountReceipt()
+        return models.freshness === 'fresh' ? models.value.quotaExhaustedModelIds : undefined
+      }
+
+      it.each(['/v1/messages', '/v1/chat/completions'])(
+        'reports a refused %s request as exhausted before the account refresh answers',
+        async (path) => {
+          const service = await signedInWithCatalog()
+          mockCloudRoute(path, quotaRefusal('3600'))
+          stallAccountRefresh()
+
+          const response = await service.modelFetch(path, { method: 'POST', body: modelBody('free-default') })
+
+          expect(response.status).toBe(429)
+          expect(exhaustedModelIds(service)).toEqual([freeDefault])
+          expect(mocks.broadcast).toHaveBeenLastCalledWith(
+            'cherry_cloud.account_changed',
+            expect.objectContaining({ reason: 'quota_refusal' })
+          )
+        }
+      )
+
+      it('keeps the model exhausted through later syncs until Retry-After passes, then republishes', async () => {
+        vi.useFakeTimers()
+        try {
+          vi.setSystemTime(new Date('2030-01-02T03:00:00Z'))
+          const service = await signedInWithCatalog()
+          mockCloudRoute('/v1/messages', quotaRefusal('3600'))
+          mockModelSync(unsubscribed(), standaloneCatalog)
+          mockCloudRoute('/api/v1/account/plans', accountPlansWith([]))
+
+          await service.modelFetch('/v1/messages', { method: 'POST', body: modelBody('free-default') })
+          await vi.waitFor(() => expect(service.getAccountReceipt().plans.freshness).toBe('fresh'))
+          expect(exhaustedModelIds(service)).toEqual([freeDefault])
+
+          mockModelSync(unsubscribed(), standaloneCatalog)
+          expect((await service['syncEntitledModels']()).quotaExhaustedModelIds).toEqual([freeDefault])
+
+          await vi.advanceTimersByTimeAsync(3_600_000)
+          expect(exhaustedModelIds(service)).toEqual([])
+        } finally {
+          vi.useRealTimers()
+        }
+      })
+
+      it.each([
+        ['is missing', null],
+        ['is not a number of seconds', 'Wed, 21 Oct 2030 07:28:00 GMT']
+      ])('holds the model for a minute when Retry-After %s', async (_case, retryAfter) => {
+        vi.useFakeTimers()
+        try {
+          const service = await signedInWithCatalog()
+          mockCloudRoute('/v1/messages', quotaRefusal(retryAfter))
+          stallAccountRefresh()
+
+          await service.modelFetch('/v1/messages', { method: 'POST', body: modelBody('free-default') })
+          await vi.advanceTimersByTimeAsync(59_000)
+          expect(exhaustedModelIds(service)).toEqual([freeDefault])
+
+          await vi.advanceTimersByTimeAsync(1_000)
+          expect(exhaustedModelIds(service)).toEqual([])
+        } finally {
+          vi.useRealTimers()
+        }
+      })
+
+      it('leaves an is_default model served by a free plan pool to the account snapshot', async () => {
+        const service = await createSignedInService()
+        const planCatalog = {
+          data: standaloneCatalog.data.map((model) => ({ ...model, standalone: false }))
+        }
+        const freePlan = (used: number) => ({
+          ...accountSnapshot,
+          entitlements: [{ ...accountSnapshot.entitlements[0], model_ids: ['free-default'] }],
+          quota_pools: [
+            {
+              model_ids: ['free-default'],
+              windows: [{ limit_units: 100, used_units: used, active_reserved_units: 0, remaining_units: 100 - used }]
+            }
+          ]
+        })
+        mockModelSync(freePlan(10), planCatalog)
+        expect(await service['syncEntitledModels']()).toMatchObject({
+          defaultModelId: freeDefault,
+          freeModelIds: [freeDefault]
+        })
+        const account = deferred<Response>()
+        mockCloudRoute('/v1/messages', quotaRefusal('3600'))
+        mockCloudRoute('/api/v1/account', account.promise)
+        mockCloudRoute('/v1/models?limit=1000&catalog=full', jsonResponse(planCatalog))
+        mockCloudRoute('/api/v1/account/plans', accountPlansWith([]))
+
+        await service.modelFetch('/v1/messages', { method: 'POST', body: modelBody('free-default') })
+        expect(exhaustedModelIds(service)).toEqual([])
+        account.resolve(jsonResponse(freePlan(10)))
+        await vi.waitFor(() => expect(service.getAccountReceipt().plans.freshness).toBe('fresh'))
+
+        expect(exhaustedModelIds(service)).toEqual([])
+        mockModelSync(freePlan(100), planCatalog)
+        expect((await service['syncEntitledModels']()).quotaExhaustedModelIds).toEqual([freeDefault])
+      })
+
+      it('forgets the refusal when the user signs out', async () => {
+        const service = await signedInWithCatalog()
+        mockCloudRoute('/v1/messages', quotaRefusal('3600'))
+        stallAccountRefresh()
+        await service.modelFetch('/v1/messages', { method: 'POST', body: modelBody('free-default') })
+        expect(exhaustedModelIds(service)).toEqual([freeDefault])
+        await vi.waitFor(() => expect(requestCalls('/api/v1/account/plans')).toHaveLength(1))
+
+        mockCloudRoute('/api/v1/product-sessions/current', new Response(null, { status: 204 }))
+        await service.revokeCurrentSession()
+        mockAuthorizationFlow()
+        mockModelSync(unsubscribed(), standaloneCatalog)
+        await startAuthorization(service)
+        await loopbackCallback()(portalCallback())
+
+        expect((await service['syncEntitledModels']()).quotaExhaustedModelIds).toEqual([])
+      })
+    })
   })
 
   it('adds an idempotency key to signed Anthropic message requests', async () => {
