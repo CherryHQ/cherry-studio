@@ -2,7 +2,6 @@ import { Check, ChevronDown, Copy, Folder, X } from 'lucide-react'
 import { type ReactNode, useId, useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { PluginScopeProvider } from '@cherrystudio/plugin-sdk/host'
 import { agentWorkspaceInlineStatusSlot, agentWorkspaceProvisionerOptionsSlot } from '@cherrystudio/plugin-sdk/ui/agent'
 import {
   Button,
@@ -14,6 +13,7 @@ import {
   DropdownMenuTrigger
 } from '@cherrystudio/ui'
 import { ErrorBoundary } from '@renderer/components/ErrorBoundary'
+import { PluginSurface } from '@renderer/components/plugins/PluginSurface'
 import { SlotOutlet } from '@renderer/components/plugins/SlotOutlet'
 import { useWorkspaceEnvironmentCatalog } from '@renderer/hooks/useWorkspaceEnvironmentCatalog'
 import type { ProvisionerInfo } from '@renderer/services/agents'
@@ -290,9 +290,9 @@ export function WorkspaceEnvironmentComposerBar({
               const StatusComponent = entry.contribution.component
               return (
                 <ErrorBoundary key={`${entry.pluginId}:${entry.contribution.id}`}>
-                  <PluginScopeProvider pluginId={entry.pluginId}>
+                  <PluginSurface entry={entry}>
                     <StatusComponent workspacePath={activeWorkingDirectory} isIsolated={isIsolatedSession} />
-                  </PluginScopeProvider>
+                  </PluginSurface>
                 </ErrorBoundary>
               )
             })

@@ -1,6 +1,5 @@
 import { memo, type ReactNode, useMemo } from 'react'
 
-import { PluginScopeProvider } from '@cherrystudio/plugin-sdk/host'
 import {
   agentSessionSidebarBadgeSlot,
   type AgentSessionScope,
@@ -13,6 +12,8 @@ import {
   uiPluginRegistry,
   useUiPluginRegistrySnapshot
 } from '@renderer/services/plugins/uiPluginRegistry'
+
+import { PluginSurface } from './PluginSurface'
 
 function SidebarBadgeErrorFallback(): ReactNode {
   return null
@@ -51,9 +52,9 @@ export const AgentSessionSidebarBadgeSlots = memo(function AgentSessionSidebarBa
           <ErrorBoundary
             key={`${entry.pluginId}:${entry.contribution.id}`}
             fallbackComponent={SidebarBadgeErrorFallback}>
-            <PluginScopeProvider pluginId={entry.pluginId}>
+            <PluginSurface entry={entry}>
               <Component scope={scope} />
-            </PluginScopeProvider>
+            </PluginSurface>
           </ErrorBoundary>
         )
       })}

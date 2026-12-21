@@ -79,7 +79,7 @@ export function projectUi(modules: ReadonlyMap<string, UiRegistration>, version:
   const actions: CommandBatch[] = []
   const commandOwners = new Set<string>()
   const plugins: { id: string; enabled: boolean }[] = []
-  for (const [pluginId, { module, active }] of modules) {
+  for (const [pluginId, { module, active, official }] of modules) {
     plugins.push({ id: pluginId, enabled: !!active })
     let page = module.settings
     const configs = module.i18n ? [module.i18n] : []
@@ -98,7 +98,7 @@ export function projectUi(modules: ReadonlyMap<string, UiRegistration>, version:
     }
     if (page) {
       for (const field of page.schema ?? []) assertValidPluginSettingKey(field.key)
-      settings.set(pluginId, { pluginId, contribution: page })
+      settings.set(pluginId, { pluginId, contribution: page, portal: official?.portal })
     }
     if (
       replaces &&

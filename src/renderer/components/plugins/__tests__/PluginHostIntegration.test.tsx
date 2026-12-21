@@ -1,6 +1,7 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import i18n, { createInstance } from 'i18next'
 import { Activity, Component, memo, type ReactNode, useCallback, useMemo, useState } from 'react'
+import { createPortal } from 'react-dom'
 import { I18nextProvider } from 'react-i18next'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -31,6 +32,7 @@ import {
   agentWorkspaceSourceSlot,
   useAgentSessionActions
 } from '@cherrystudio/plugin-sdk/ui/agent'
+import { usePortalContainer } from '@cherrystudio/ui'
 import { RightPanelProvider, RightPanelViewport, useRightPanelActions } from '@renderer/components/chat/panes/Shell'
 import { CommandContextKeyProvider } from '@renderer/components/command/CommandContextKeyProvider'
 import { useCommandContextSnapshot } from '@renderer/hooks/command'
@@ -1285,6 +1287,28 @@ describe('Renderer plugin host bridges', () => {
 
     expect(screen.queryByTestId('details-scope-workspace')).not.toBeInTheDocument()
     spy.mockRestore()
+  })
+
+  it('keeps an official sidebar badge and its overlay inside the plugin CSS scope', () => {
+    const pluginId = 'cherry.review'
+    const portal = document.createElement('div')
+    const scope = { sessionId: 'session', workspaceId: 'ws', workspacePath: '/workspace', isStreaming: false }
+    function Badge() {
+      const container = usePortalContainer()
+      return (
+        <>
+          <span>Review status</span>
+          {createPortal(<span>Review details</span>, container ?? document.body)}
+        </>
+      )
+    }
+    const entry = { pluginId, portal, contribution: { id: 'review', component: Badge } }
+    render(<AgentSessionSidebarBadgeSlots entries={[entry]} scope={scope} />)
+    expect(screen.getByText('Review status').closest('[data-cherry-plugin]')).toHaveAttribute(
+      'data-cherry-plugin',
+      pluginId
+    )
+    expect(portal).toHaveTextContent('Review details')
   })
 
   it('renders AgentSessionSidebarBadgeSlots with error isolation and projects metadata from the registry', () => {

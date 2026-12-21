@@ -2,7 +2,6 @@ import { Folder, FolderOpen, FolderPlus, GitBranch, TriangleAlert } from 'lucide
 import { type ComponentType, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { PluginScopeProvider } from '@cherrystudio/plugin-sdk/host'
 import { getPluginI18nNamespace } from '@cherrystudio/plugin-sdk/ui'
 import type {
   AgentWorkspaceSourceDraft,
@@ -28,6 +27,7 @@ import {
 } from '@cherrystudio/ui'
 import { loggerService } from '@logger'
 import { PluginIcon } from '@renderer/components/plugins/PluginIcon'
+import { PluginSurface } from '@renderer/components/plugins/PluginSurface'
 import { WorkspaceIconPicker } from '@renderer/components/resourceCatalog/WorkspaceIconPicker'
 import { useInvalidateCache, useMutation } from '@renderer/data/hooks/useDataApi'
 import { ipcApi } from '@renderer/ipc'
@@ -797,7 +797,7 @@ export function WorkspaceCreateDialog({
                   hidden={activeSourceKey !== sourceKey}
                   className="m-0">
                   <ErrorBoundary key={`${sourceKey}:${openSeq}`}>
-                    <PluginScopeProvider pluginId={entry.pluginId}>
+                    <PluginSurface entry={entry}>
                       <PluginWorkspaceSourceBridge
                         sourceKey={sourceKey}
                         Component={Component}
@@ -805,7 +805,7 @@ export function WorkspaceCreateDialog({
                         initialState={initialDraft?.sourceKey === sourceKey ? initialDraft.sourceFormState : undefined}
                         onDraftChange={handlePluginDraftChange}
                       />
-                    </PluginScopeProvider>
+                    </PluginSurface>
                   </ErrorBoundary>
                 </TabsContent>
               )

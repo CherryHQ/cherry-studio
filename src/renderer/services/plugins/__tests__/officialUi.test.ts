@@ -30,6 +30,7 @@ const entry = {
   bindings: [{ from: '@cherrystudio/plugin-sdk/ui', name: null, local: 'ui' }],
   body: `return ui.defineUiPlugin({
     id:'cherry.review',version:'1.0.0',
+    settings: { titleKey: 'title', component: () => null },
     setup(ctx) {
       ctx.slots.register(ui.appLaunchpadPageSlot, {id:'inbox', component:()=>null})
       ctx.i18n.registerResources({'en-us':{title:'Inbox'}})
@@ -69,6 +70,7 @@ it('publishes the prepared UI once, shares SDK slots and releases each window in
       const slots = registry.getExtensions(appLaunchpadPageSlot)
       expect(slots).toMatchObject([{ pluginId: id, contribution: { id: 'inbox' } }])
       expect(slots[0].portal?.isConnected).toBe(true)
+      expect(registry.getSettingsPage(id)?.portal).toBe(slots[0].portal)
     }
     expect(locale).toHaveBeenCalledTimes(1)
     expect(styles()).toHaveLength(2)

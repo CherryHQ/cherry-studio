@@ -14,11 +14,7 @@ import {
 import { Fragment, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import {
-  createPluginRpcClient,
-  PluginScopeProvider,
-  useOptionalPluginUiHostBridge
-} from '@cherrystudio/plugin-sdk/host'
+import { createPluginRpcClient, useOptionalPluginUiHostBridge } from '@cherrystudio/plugin-sdk/host'
 import type { AnyContractRouter } from '@cherrystudio/plugin-sdk/ui'
 import type {
   AgentDiffSourceContext,
@@ -49,10 +45,12 @@ import {
 import { loggerService } from '@logger'
 import { EmptyState } from '@renderer/components/chat/primitives'
 import { ErrorBoundary } from '@renderer/components/ErrorBoundary'
+import { PluginSurface } from '@renderer/components/plugins/PluginSurface'
 import { DiffFileCache } from '@renderer/services/agentDiff'
 import {
   translatePluginNamespaceKey,
   uiPluginRegistry,
+  type RegisteredExtension,
   type UiPluginRegistry,
   usePluginsI18nVersion
 } from '@renderer/services/plugins/uiPluginRegistry'
@@ -110,13 +108,13 @@ export interface DiffReviewPanelProps {
 }
 
 interface DiffSourceEntry {
-  pluginId?: string
+  plugin?: RegisteredExtension<AgentDiffSourceContribution>
   contribution: AgentDiffSourceContribution
 }
 
 interface LoadedScopeEntry {
   key: string
-  pluginId?: string
+  plugin?: RegisteredExtension<AgentDiffSourceContribution>
   source: AgentDiffSourceContribution
   descriptor: DiffScopeDescriptor
 }
@@ -125,12 +123,12 @@ function makeScopeKey(sourceId: string, scopeId: string): string {
   return `${sourceId}\0${scopeId}`
 }
 
-function wrapPluginElement(pluginId: string | undefined, content: ReactNode): ReactNode {
+function wrapPluginElement(plugin: LoadedScopeEntry['plugin'], content: ReactNode): ReactNode {
   if (!content) return null
-  if (!pluginId) return content
+  if (!plugin) return content
   return (
     <ErrorBoundary fallbackComponent={EmptyErrorFallback}>
-      <PluginScopeProvider pluginId={pluginId}>{content}</PluginScopeProvider>
+      <PluginSurface entry={plugin}>{content}</PluginSurface>
     </ErrorBoundary>
   )
 }
@@ -191,7 +189,7 @@ function SessionDiffReviewPanel({
 
   const orderedSources = useMemo<DiffSourceEntry[]>(() => {
     const merged: DiffSourceEntry[] = [
-      ...pluginSources.map((entry) => ({ pluginId: entry.pluginId, contribution: entry.contribution })),
+      ...pluginSources.map((plugin) => ({ plugin, contribution: plugin.contribution })),
       { contribution: builtInSource }
     ]
     return merged.sort((a, b) => {
@@ -300,13 +298,14 @@ function SessionDiffReviewPanel({
   useEffect(() => {
     if (!active) return
     const unsubscribers: Array<() => void> = []
-    const entries: DiffSourceEntry[] = [...pluginSources]
-    if (builtInSubscription) entries.push({ contribution: builtInSubscription })
+    const entries = builtInSubscription
+      ? [...pluginSources, { pluginId: '', contribution: builtInSubscription }]
+      : pluginSources
     for (const entry of entries) {
       if (!entry.contribution.subscribe) continue
       try {
         const unsub = entry.contribution.subscribe(scope, () => {
-          const key = makeScopeKey(entry.pluginId ?? '', entry.contribution.id)
+          const key = makeScopeKey(entry.pluginId, entry.contribution.id)
           scopeLoads.get(key)?.controller.abort()
           scopeLoads.delete(key)
           setRefreshSeq((prev) => prev + 1)
@@ -346,10 +345,10 @@ function SessionDiffReviewPanel({
       setUnmatchedTargetScopeId(null)
     }
     const cache = lastScopesBySourceKeyRef.current
-    const sources = orderedSources.map(({ pluginId, contribution }) => ({
-      pluginId,
+    const sources = orderedSources.map(({ plugin, contribution }) => ({
+      plugin,
       contribution,
-      key: makeScopeKey(pluginId ?? '', contribution.id)
+      key: makeScopeKey(plugin?.pluginId ?? '', contribution.id)
     }))
     const pending = new Set(sources.map((source) => source.key))
     for (const [key, load] of scopeLoads) {
@@ -392,7 +391,7 @@ function SessionDiffReviewPanel({
       } else if (target) {
         // Cached scopes keep an existing selection visible, but cannot confirm a new target.
         matched = flatScopes.find((item) => {
-          if (pending.has(makeScopeKey(item.pluginId ?? '', item.source.id))) return false
+          if (pending.has(makeScopeKey(item.plugin?.pluginId ?? '', item.source.id))) return false
           return target.kind === 'turn'
             ? item.source === builtInSource && item.descriptor.id === TURN_SCOPE_PREFIX + target.turnId
             : item.descriptor.id === target.scopeId
@@ -452,17 +451,17 @@ function SessionDiffReviewPanel({
       publish()
     }, SCOPE_SOURCE_TIMEOUT_MS)
 
-    async function loadSource({ key, pluginId, contribution }: (typeof sources)[number]) {
+    async function loadSource({ key, plugin, contribution }: (typeof sources)[number]) {
       let load = scopeLoads.get(key)
       if (load?.source !== contribution) {
         load?.controller.abort()
         const request = new AbortController()
         const result = (async () => {
           try {
-            const descriptors = await contribution.listScopes(createSourceContext(pluginId, request.signal))
+            const descriptors = await contribution.listScopes(createSourceContext(plugin?.pluginId, request.signal))
             return descriptors.map((descriptor) => ({
               key: makeScopeKey(contribution.id, descriptor.id),
-              pluginId,
+              plugin,
               source: contribution,
               descriptor
             }))
@@ -524,7 +523,7 @@ function SessionDiffReviewPanel({
 
     const seq = ++filesSeqRef.current
     const controller = new AbortController()
-    const ctx = createSourceContext(selectedScope.pluginId, controller.signal)
+    const ctx = createSourceContext(selectedScope.plugin?.pluginId, controller.signal)
 
     setFilesLoading(true)
     void (async () => {
@@ -567,9 +566,7 @@ function SessionDiffReviewPanel({
   // Use the scope that supplied the file, never a new source with an old file descriptor.
   const fileOwner = loadedFiles?.owner
   const contextVersion =
-    selectedFile && !fileOwner?.pluginId
-      ? (builtInSource.contextVersion?.(selectedFile.path) ?? selectedFile)
-      : undefined
+    selectedFile && !fileOwner?.plugin ? (builtInSource.contextVersion?.(selectedFile.path) ?? selectedFile) : undefined
   const lastContext = useRef<object | undefined>(undefined)
   // Load diff content for the active file.
   useEffect(() => {
@@ -582,7 +579,7 @@ function SessionDiffReviewPanel({
       return
     }
 
-    const recorded = !fileOwner.pluginId && !forceFull
+    const recorded = !fileOwner.plugin && !forceFull
     const cached = recorded && previews.get(currentFileRequestKey!, selectedFile)
     const sameContext = lastContext.current === contextVersion
     lastContext.current = contextVersion
@@ -612,7 +609,7 @@ function SessionDiffReviewPanel({
       try {
         const read = (signal: AbortSignal) =>
           fileOwner.source.loadFileDiff(
-            createSourceContext(fileOwner.pluginId, signal),
+            createSourceContext(fileOwner.plugin?.pluginId, signal),
             fileOwner.descriptor.id,
             selectedFile,
             { full: forceFull }
@@ -653,7 +650,7 @@ function SessionDiffReviewPanel({
     )
       return
     const controller = new AbortController()
-    const ctx = createSourceContext(selectedScope.pluginId, controller.signal)
+    const ctx = createSourceContext(selectedScope.plugin?.pluginId, controller.signal)
     const finish = (contents: DiffFileFullContents | null) => {
       if (controller.signal.aborted) return
       setResolvedFullContents(contents)
@@ -688,7 +685,7 @@ function SessionDiffReviewPanel({
     return async () => {
       const fullContents =
         resolvedFullContents ??
-        (await loader(createSourceContext(activeScope.pluginId), activeScope.descriptor.id, activeFile))
+        (await loader(createSourceContext(activeScope.plugin?.pluginId), activeScope.descriptor.id, activeFile))
       if (!fullContents) {
         return {
           oldFile: { name: activeFile.previousPath ?? activeFile.path, contents: '' },
@@ -797,7 +794,7 @@ function SessionDiffReviewPanel({
   const headerActionsNode =
     HeaderActionsComponent && selectedScope
       ? wrapPluginElement(
-          selectedScope.pluginId,
+          selectedScope.plugin,
           <HeaderActionsComponent
             scope={scope}
             scopeDescriptor={selectedScope.descriptor}
@@ -814,7 +811,7 @@ function SessionDiffReviewPanel({
     const activeScope = selectedScope
     return (file: DiffFileSummary) =>
       wrapPluginElement(
-        activeScope.pluginId,
+        activeScope.plugin,
         <FileActionsComponent
           scope={scope}
           scopeDescriptor={activeScope.descriptor}
@@ -866,7 +863,7 @@ function SessionDiffReviewPanel({
               <span className="text-muted-foreground">{t('agent.diff.partial')}</span>
             ) : !selectedFile.binary ? (
               <span
-                title={selectedScope?.pluginId ? undefined : t('agent.diff.cumulative')}
+                title={selectedScope?.plugin ? undefined : t('agent.diff.cumulative')}
                 className="flex shrink-0 items-center gap-1 font-code text-[11px] tabular-nums">
                 <span className="text-success">+{selectedFile.additions}</span>
                 <span className="text-destructive">-{selectedFile.deletions}</span>
@@ -960,7 +957,7 @@ function SessionDiffReviewPanel({
             </div>
           ) : diffContent.format === 'patch' ? (
             <StyledDiffView
-              contentVersion={fileOwner?.pluginId ? undefined : diffContent}
+              contentVersion={fileOwner?.plugin ? undefined : diffContent}
               source={{
                 kind: 'patch',
                 filePath: diffContent.path,
@@ -981,7 +978,7 @@ function SessionDiffReviewPanel({
             <div className="py-6 text-center text-xs text-muted-foreground">{t('agent.diff.no_net_changes')}</div>
           ) : resolvedFullContents && expandUnchanged ? (
             <StyledDiffView
-              contentVersion={fileOwner?.pluginId ? undefined : resolvedFullContents}
+              contentVersion={fileOwner?.plugin ? undefined : resolvedFullContents}
               source={{
                 kind: 'contents',
                 filePath: diffContent.path,
@@ -998,7 +995,7 @@ function SessionDiffReviewPanel({
             />
           ) : (
             <StyledDiffView
-              contentVersion={fileOwner?.pluginId ? undefined : diffContent}
+              contentVersion={fileOwner?.plugin ? undefined : diffContent}
               source={{
                 kind: 'hunks',
                 filePath: diffContent.path,
