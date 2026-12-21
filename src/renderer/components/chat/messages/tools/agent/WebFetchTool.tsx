@@ -23,7 +23,7 @@ function pageResult(requestUrl: string, result: unknown) {
     record?.content ??
     (typeof result === 'string' ? result : textBlocks.length ? textBlocks : '')
   const code = typeof record?.code === 'number' ? record.code : undefined
-  return { requestUrl, source, title, code, text: toOutputText(body).slice(0, 2000) }
+  return { requestUrl, source, title, code, text: toOutputText(body) }
 }
 
 function PageLink({ page }: { page: ReturnType<typeof pageResult> }) {
@@ -46,7 +46,6 @@ function PageExtract({ page }: { page: ReturnType<typeof pageResult> }) {
   return (
     <p className="m-0 whitespace-pre-wrap break-words text-[13px] text-muted-foreground">
       {page.text || t('local_agents.tool_result_unknown')}
-      {page.text.length === 2000 && '…'}
     </p>
   )
 }
