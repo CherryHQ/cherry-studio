@@ -746,8 +746,9 @@ describe('PersistentChatContextProvider — durable compaction integration', () 
       const anchors = capturedChunks.filter((chunk) => chunk.type === 'data-compaction-anchor')
       expect(anchors.map((chunk) => chunk.data.status)).toEqual([
         'compacting',
-        outcome === 'success' ? 'done' : 'skipped'
+        outcome === 'success' ? 'done' : outcome === 'error' ? 'failed' : 'skipped'
       ])
+      if (outcome === 'error') expect(anchors[1].data).toMatchObject({ reason: 'summary-failed' })
       expect(new Set(anchors.map((chunk) => chunk.id)).size).toBe(1)
     }
   )

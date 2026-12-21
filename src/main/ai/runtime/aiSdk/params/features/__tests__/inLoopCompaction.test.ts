@@ -394,8 +394,9 @@ describe('inLoopCompactionFeature', () => {
       compactModelMessages.mockRejectedValue(new Error('429 rate limited'))
       const { events, prepareStep } = withSink()
       await prepareStep({ messages: [userMessage(90_000)] } as any)
-      // Nothing was folded, so the spinner clears as `skipped` rather than claiming a compaction.
-      expect(events.map((e) => e.status)).toEqual(['compacting', 'skipped'])
+      expect(events.map((e) => e.status)).toEqual(['compacting', 'failed'])
+      expect(events[1]).toMatchObject({ reason: 'rate-limited' })
+      expect(JSON.stringify(events)).not.toContain('429 rate limited')
     })
 
     // #17837's second half: the `done` anchor was emitted BEFORE the `compacted === candidate`
