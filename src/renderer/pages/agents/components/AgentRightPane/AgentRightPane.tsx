@@ -84,7 +84,6 @@ import { type DiffReviewTargetRequest, LazyDiffReviewPanel } from '@renderer/com
 import type { DiffLineComment } from '@renderer/components/diff/StyledDiffView'
 import { ErrorBoundary } from '@renderer/components/ErrorBoundary'
 import { FilePreviewNavigationProvider, hasRenderedFilePreview } from '@renderer/components/FilePreview'
-import { AgentSessionHeaderSlots } from '@renderer/components/plugins/AgentSessionHeaderSlots'
 import type { PluginRightPanelCapability } from '@renderer/components/plugins/usePluginRightPanelCapabilities'
 import { usePluginRightPanelCapabilities } from '@renderer/components/plugins/usePluginRightPanelCapabilities'
 import { letters, StreamStyleContext } from '@renderer/components/StreamText'
@@ -143,7 +142,7 @@ import {
 } from '../../diff/agentTurnDiffModel'
 import { useAgentMessageListProviderValue } from '../../messages/agentMessageListAdapter'
 import { AgentBrowserView } from './AgentBrowserView'
-import { AgentOverviewQuickNav } from './AgentOverviewQuickNav'
+import { useOverviewNavigation } from './AgentOverviewQuickNav'
 import { AgentResourceHeaderControls, AgentResourceHeaderMenu, useResourceTabPrefix } from './AgentResourceHeaderSlot'
 import {
   type AgentPreviewUrlCandidate,
@@ -2674,6 +2673,7 @@ function AgentProfileRightPanel({ scope }: RightPanelComponentProps<AgentRightPa
 
 function AgentDetailsContent() {
   const meta = useAgentRightPaneMeta()
+  const navigation = useOverviewNavigation(meta.browserEnabled ?? true)
   const { sessionId } = meta
   const actions = useAgentRightPaneActions()
   const details = useAgentSessionDetails()
@@ -2734,8 +2734,19 @@ function AgentDetailsContent() {
         workspacePath={meta.workspacePath}
         workspaceName={meta.workspaceName}
         workspaceType={meta.workspaceType}
-        quickNav={<AgentOverviewQuickNav browserEnabled={meta.browserEnabled ?? true} />}
-        headerActions={<AgentSessionHeaderSlots />}
+        navigation={navigation}
+        subscription={
+          sessionId &&
+          meta.agentId &&
+          meta.subscriptionUsageRevision && (
+            <AgentSubscriptionUsage
+              key={JSON.stringify([meta.agentId, meta.subscriptionUsageRevision])}
+              agentId={meta.agentId}
+              sessionId={sessionId}
+              cacheKey={meta.subscriptionUsageRevision}
+            />
+          )
+        }
         onOpenFlow={
           actions.canOpenAgentToolFlow
             ? (input) => {
@@ -2753,14 +2764,6 @@ function AgentDetailsContent() {
             : undefined
         }
       />
-      {sessionId && meta.agentId && meta.subscriptionUsageRevision && (
-        <AgentSubscriptionUsage
-          key={JSON.stringify([meta.agentId, meta.subscriptionUsageRevision])}
-          agentId={meta.agentId}
-          sessionId={sessionId}
-          cacheKey={meta.subscriptionUsageRevision}
-        />
-      )}
     </div>
   )
 }
