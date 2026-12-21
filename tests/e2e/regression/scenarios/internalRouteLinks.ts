@@ -328,7 +328,7 @@ export async function internalRouteLinks(app: RegressionApp, page: Page, testInf
 
     await replyMessage.getByRole('button', { name: taskDetailsButton, exact: true }).click()
     await expectTaskPage({ source: 'chat' })
-    await expect(chat).toBeHidden()
+    await expect(tabOf(chatTabId)).not.toHaveAttribute('data-active', 'true')
     await attachScreenshot('MP-180 authored link opens the task details')
     await returnToChat()
 
@@ -341,7 +341,7 @@ export async function internalRouteLinks(app: RegressionApp, page: Page, testInf
     const settings = page.locator('[data-ui~="settings.view"]:visible')
     await expect(settings).toHaveCount(1)
     await expect(settings.getByRole('heading', { name: 'Prompts', exact: true })).toBeVisible()
-    await expect(chat).toBeHidden()
+    await expect(tabOf(chatTabId)).not.toHaveAttribute('data-active', 'true')
     await trackOpenedTabs()
     await attachScreenshot('MP-180 path-only link opens the Prompts settings')
     await returnToChat()
