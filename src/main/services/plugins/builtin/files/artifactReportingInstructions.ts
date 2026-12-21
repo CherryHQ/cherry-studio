@@ -5,7 +5,7 @@ import { CHERRY_MCP_SERVER } from '@shared/ai/tools/cherryToolIdentity'
 export function buildArtifactReportingInstructions(
   referenceTool: NonNullable<BuildAgentPromptOptions['referenceTool']>
 ): string | undefined {
-  const report = referenceTool(CHERRY_MCP_SERVER.CHERRY_TOOLS, REPORT_ARTIFACTS_TOOL_NAME)
+  const report = referenceTool(CHERRY_MCP_SERVER.FILES, REPORT_ARTIFACTS_TOOL_NAME)
   if (!report) return undefined
   return `## Reporting deliverables
 

@@ -16,8 +16,7 @@ export const webPlugin = {
   mcpServers: [
     {
       key: 'mcp',
-      register: 'registerWebTools',
-      name: CHERRY_MCP_SERVER.CHERRY_TOOLS,
+      name: CHERRY_MCP_SERVER.WEB_SEARCH,
       tools: lookups,
       readOnlyTools: lookups,
       citations: lookups,
@@ -25,7 +24,7 @@ export const webPlugin = {
         key: 'pictures',
         render: ({ referenceTool, channelLinked, webSearchEnabled }: GuidanceContext) =>
           !channelLinked &&
-          (webSearchEnabled || lookups.some((tool) => referenceTool?.(CHERRY_MCP_SERVER.CHERRY_TOOLS, tool)))
+          (webSearchEnabled || lookups.some((tool) => referenceTool?.(CHERRY_MCP_SERVER.WEB_SEARCH, tool)))
             ? PICTURE_INSTRUCTIONS
             : undefined
       }

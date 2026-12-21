@@ -60,6 +60,8 @@ export type ClaudeCodeSettings = Omit<Options, 'model' | 'abortController' | 'pr
   warmQueryInitializeTimeoutMs?: number
   /** Display-only metadata for Claude Code MCP tool names. Not passed to the SDK. */
   mcpToolMetadata?: Record<string, McpToolDisplayMetadata>
+  /** Whether the session mounts `files/read_file` for attachment reads. Not passed to the SDK. */
+  assistantFileToolsEnabled?: boolean
 }
 
 export type ToolApprovalEmitterHolder = {

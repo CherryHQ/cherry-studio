@@ -43,13 +43,13 @@ vi.mock('@application', async () => {
   }
 })
 
-import { createDoctorServer } from '@main/ai/mcp/servers/doctor'
+import { createAppServer } from '@main/ai/mcp/servers/appServer'
 
 import { openDoctorReadablePath, resolveDoctorReadablePath } from '../doctorTools'
 import { applyWrite, undoWrite, writeRisk } from '../doctorWrites'
 
 async function connect(): Promise<Client> {
-  return connectMcpTestClient(() => createDoctorServer('session-1'))
+  return connectMcpTestClient(() => createAppServer({ sessionId: 'session-1', hostAppTools: [], doctor: true }))
 }
 
 function text(result: unknown): string {

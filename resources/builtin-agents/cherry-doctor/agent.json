@@ -23,8 +23,8 @@
     "AskUserQuestion",
     "subagent",
     "create_goal",
-    "mcp__cherry-tools__web_search",
-    "mcp__cherry-tools__web_fetch"
+    "mcp__web-search__web_search",
+    "mcp__web-search__web_fetch"
   ],
   "configuration": {
     "avatar": "🩺",

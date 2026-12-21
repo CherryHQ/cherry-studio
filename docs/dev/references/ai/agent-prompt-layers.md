@@ -56,9 +56,9 @@ native workspace context can still load according to that driver's trust
 boundary. Cherry appends persona, memory, workspace-path, security, citation,
 and language guidance independently of the base.
 
-Artifacts, Agent Management, Onboarding, Web Search, Knowledge Base and Gen UI
-contribute editable tool guidance through their built-in plugin declarations. Claude Code receives the resolved sections through
-`cherry-tools` in `InitializeResult.instructions`. Pi renders the same sections
+Workspace, Files, Web Search, Knowledge Base and Gen UI
+contribute editable tool guidance through their built-in plugin declarations. Claude Code receives each resolved section through
+its owning domain MCP server (`workspace`, `files`, `web-search`, `knowledge`, `gen-ui`) in `InitializeResult.instructions`. Pi renders the same sections
 in its host prompt with Pi call names. Native chat tools reuse the applicable
 Web Search, Knowledge Base and Gen UI sections. Web Search and Knowledge Base
 share one citations section. It names only the available lookup tools, including
@@ -72,9 +72,9 @@ via `tool_search` expose argument schemas through their tool definitions.
 Only `codemode` needs compact public configuration signatures in the prompt.
 Configuration and artifact guidance share one discovery hint in the first
 available section without a user override.
-Internal approval fields stay out of the generated instructions. Claude Code calls `mcp__cherry-tools__…` directly. Pi and
+Internal approval fields stay out of the generated instructions. Claude Code calls `mcp__<domain>__…` directly (for example `mcp__workspace__…`, `mcp__knowledge__…`, `mcp__files__…`). Pi and
 Pi Durable take theirs from `resolvePiToolCallForm`, which follows the session's
-actual exposure: `tools.mcp__cherry_tools__…()` inside `codemode` while codemode
+actual exposure: `tools.mcp__<domain_underscored>__…()` inside `codemode` while codemode
 is enabled; otherwise, on Pi Durable only, a direct call after `tool_search`
 loads the tool, because Durable defers MCP tools while Pi exposes them to
 codemode only and leaves `tool_search` inactive. With no path left, the
@@ -148,12 +148,12 @@ whether onboarding is complete. `bootstrap_completed: true` skips onboarding,
 
 Saving Agent configuration never writes `SOUL.md`, and editing `SOUL.md` never writes `agent.instructions`. Existing custom files are preserved.
 
-The Memory plugin supplies the identity and storage guidance. Claude Code receives
-the resolved `memories` section through `agent-memory` during MCP initialization.
+The Workspace plugin supplies the identity and storage guidance. Claude Code receives
+the resolved `memories` section through `workspace` during MCP initialization.
 Pi uses the same section in its host prompt. Runtime hooks load the mutable
 identity files separately, even when the tool is unavailable.
 
-The `agent-memory` MCP server owns memory tool instructions: updating durable
+The `workspace` MCP server owns memory tool instructions: updating durable
 facts, appending events, and searching journal history. Each runtime connection
 gets an in-process protocol instance bound to its Agent's storage. The per-Agent
 memory tool restriction leaves identity snapshots intact. Disabling the global

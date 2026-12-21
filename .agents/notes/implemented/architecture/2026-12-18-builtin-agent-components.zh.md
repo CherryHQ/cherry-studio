@@ -10,7 +10,7 @@ Office 通过全局技能同步分发。每个 Cherry 工具服务器都会注�
 
 ## Decision
 
-沿用[插件边界](../../proposed/architecture/2026-12-02-plugin-module-boundaries.md)，允许可信内置插件声明随应用分发的技能和会话级 MCP 能力。24 个内置智能体插件分别在 `src/main/services/plugins/builtin/` 下声明。宿主负责组件身份、访问检查、激活与会话生命周期。只有可信代码可以绑定会话工厂。cron 保留现有 Cherry 工具端点，沿用审批规则和禁用工具名。短说明通过 MCP 提供，详细流程放在技能中。
+沿用[插件边界](../../proposed/architecture/2026-12-02-plugin-module-boundaries.md)，允许可信内置插件声明随应用分发的技能和会话级 MCP 能力。内置插件按业务域收敛在 `src/main/services/plugins/builtin/` 下（12 个智能体插件：`workspace`、`knowledge`、`schedules`、`extensions`、`files`、`app`、`web-search`、`image-generation`、`gen-ui`、`browser`、`computer-use`、`code-mate`，以及 2 个服务端插件：`github`、`vcs`，共 14 个内置插件）。除 `browser` 与 `computer-use` 继续共享 `automation` 外，每个业务域拥有独立的会话级 MCP 服务器（`workspace`、`knowledge`、`schedules`、`extensions`、`files`、`app`、`web-search`、`image-generation`、`gen-ui`）。旧服务器别名（`cherry-tools`、`agent-memory`、`skills`、`mcp-manager`、`assistant`、`assistant-files`、`doctor`）在已持久化的 `agent.disabled_tools`、历史消息卡片、引用和 Gen UI 解析中保持兼容，无需新增数据库迁移。含混合技能的插件通过 `runtimeOnlySkills`（如 `builtin.extensions` 下的 `cherry-cli-manager`）和 `standaloneSkills`（如 `builtin.extensions` 下的 `skill-creator`、`builtin.files` 下的 `office-transform`）声明边界。宿主负责组件身份、访问检查、激活与会话生命周期。只有可信代码可以绑定会话工厂。短说明通过 MCP 提供，详细流程放在技能中。
 
 升级时复用已有技能记录和各智能体的选择。根据所属插件与组件偏好确定实际可用性。下一回合刷新会话定义，停用后拒绝旧连接发起的定时任务调用。停用访问权限时保留已保存的任务。
 

@@ -2,8 +2,7 @@ import { GEN_UI_TOOL_NAME } from '@cherrystudio/gen-ui-protocol'
 import { resolveAgentCapabilities, resolveAgentMcpToolExposure } from '@main/ai/agents/builtin/builtinAgentCapabilities'
 import type { BuiltinMcpContext } from '@main/ai/agents/builtin/builtinMcpContext'
 import { buildAgentPrompt, type BuildAgentPromptOptions } from '@main/ai/agents/prompt/buildAgentPrompt'
-import { memoryMcp } from '@main/services/plugins/builtin/memory/plugin'
-import { allowsServerPlugin, memoryPlugin } from '@main/services/plugins/builtinAgentPlugins'
+import { MEMORY_TOOL_NAME, isPluginToolEnabled, workspacePlugin } from '@main/services/plugins/builtinAgentPlugins'
 import { CHERRY_MCP_SERVER } from '@shared/ai/tools/cherryToolIdentity'
 import type { AgentEntity } from '@shared/data/api/schemas/agents'
 
@@ -33,17 +32,20 @@ export function buildPiAgentPrompt({
   toolSearchLoadsMcp?: boolean
 }) {
   const { allowsTool } = builtin ?? resolveAgentMcpToolExposure(agent, { channelLinked, genUiEnabled })
-  const genUiName = buildPiMcpToolName(CHERRY_MCP_SERVER.CHERRY_TOOLS, GEN_UI_TOOL_NAME)
+  const genUiName = buildPiMcpToolName(CHERRY_MCP_SERVER.GEN_UI, GEN_UI_TOOL_NAME)
   const genUiOffered =
-    allowsTool(CHERRY_MCP_SERVER.CHERRY_TOOLS, GEN_UI_TOOL_NAME) &&
-    !isPiToolDisabled(disabledTools, genUiName, { serverName: CHERRY_MCP_SERVER.CHERRY_TOOLS, name: GEN_UI_TOOL_NAME })
+    allowsTool(CHERRY_MCP_SERVER.GEN_UI, GEN_UI_TOOL_NAME) &&
+    !isPiToolDisabled(disabledTools, genUiName, { serverName: CHERRY_MCP_SERVER.GEN_UI, name: GEN_UI_TOOL_NAME })
   return buildAgentPrompt({
     ...prompt,
     agent,
     channelLinked,
     memoryAvailable:
-      (builtin?.mounted.has(memoryMcp.name) ?? allowsServerPlugin(memoryPlugin, memoryMcp, [...disabledTools])) &&
-      !isPiToolDisabled(disabledTools, buildPiMcpToolName(memoryMcp.name, 'memory')),
+      (builtin?.mounted.has(CHERRY_MCP_SERVER.WORKSPACE) ?? isPluginToolEnabled(workspacePlugin, MEMORY_TOOL_NAME)) &&
+      !isPiToolDisabled(disabledTools, buildPiMcpToolName(CHERRY_MCP_SERVER.WORKSPACE, MEMORY_TOOL_NAME), {
+        serverName: CHERRY_MCP_SERVER.WORKSPACE,
+        name: MEMORY_TOOL_NAME
+      }),
     ...resolvePiToolCallForm(disabledTools, { toolSearchLoadsMcp, allowsTool }),
     // Scripts cannot call render_ui, so the name is always the direct one.
     genUiTool: genUiOffered ? `\`${genUiName}\`` : undefined,

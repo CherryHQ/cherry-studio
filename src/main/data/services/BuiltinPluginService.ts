@@ -10,7 +10,6 @@ import { Emitter } from '@main/core/lifecycle'
 import {
   builtinPreference,
   builtinSkillOwner,
-  office,
   type BuiltinPlugin,
   type ToolPreset
 } from '@main/services/plugins/builtinPluginCatalog'
@@ -236,16 +235,22 @@ export function allowsBuiltinSkill(
   hostTools?: readonly string[]
 ) {
   const owner = builtinSkillOwner(skill)
-  if (owner && isSkillDisabled(owner.id, skill.folderName.toLowerCase())) return false
-  // Office editing works independently of the document reader.
-  if (!owner || owner === office || !owner.mcpServers.length) return true
+  const folder = skill.folderName.toLowerCase()
+  if (owner && isSkillDisabled(owner.id, folder)) return false
+  if (!owner || !owner.mcpServers.length) return true
+  // Standalone skills (office-transform, skill-creator) remain usable even when the domain's MCP tools are off.
+  if ('standaloneSkills' in owner && owner.standaloneSkills.some((name) => name === folder)) return true
   if ('group' in owner)
     return !disabled?.includes(owner.group) && owner.mcpServers.some((mcp) => allowsMcpTool(owner, mcp, 'js', disabled))
-  return owner.mcpServers.some((mcp) =>
-    mcp.tools.some(
+  const skillTools = 'skillTools' in owner ? (owner.skillTools as Record<string, readonly string[]>)[folder] : undefined
+  return owner.mcpServers.some((mcp) => {
+    const serverHostTools = 'hostTools' in mcp ? (mcp.hostTools as readonly string[]) : undefined
+    return mcp.tools.some(
       (tool) =>
-        (mcp.name !== CHERRY_MCP_SERVER.ASSISTANT || hostTools?.includes(tool)) &&
+        (!skillTools || skillTools.includes(tool)) &&
+        (mcp.name !== CHERRY_MCP_SERVER.APP || hostTools?.includes(tool)) &&
+        (!serverHostTools?.includes(tool) || hostTools?.includes(tool)) &&
         allowsMcpTool(owner, mcp, tool, disabled)
     )
-  )
+  })
 }

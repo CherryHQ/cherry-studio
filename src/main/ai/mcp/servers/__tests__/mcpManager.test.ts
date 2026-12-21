@@ -20,13 +20,20 @@ vi.mock('@data/services/AgentService', () => ({
   agentService: { getAgent: getAgentMock, updateAgent: updateAgentMock, emitAgentUpdatedForIds: emitMock }
 }))
 
-const { createMcpManagerServer } = await import('../mcpManager')
+const { McpServer } = await import('@modelcontextprotocol/server')
+const { withComponentPreferences } = await import('@main/services/plugins/builtin/mcpPreferences')
+const { CHERRY_MCP_SERVER } = await import('@shared/ai/tools/cherryToolIdentity')
+const { registerMcpManager } = await import('../mcpManager')
 
 type Result = { isError?: boolean; content: Array<{ type: string; text: string }> }
 const clients: Client[] = []
 
 async function createServer(agentId = 'agent-1'): Promise<Client> {
-  const client = await connectMcpTestClient(() => createMcpManagerServer(agentId))
+  const client = await connectMcpTestClient(() => {
+    const server = new McpServer({ name: CHERRY_MCP_SERVER.EXTENSIONS, version: '1.0.0' })
+    registerMcpManager(server, agentId)
+    return withComponentPreferences(server, CHERRY_MCP_SERVER.EXTENSIONS)
+  })
   clients.push(client)
   return client
 }
@@ -65,7 +72,7 @@ describe('mcp-manager MCP server', () => {
   it('rejects installation through an already connected server after deactivation', async () => {
     mockAgent()
     const client = await createServer()
-    mockBuiltinPlugins(['builtin.mcp-manager'])
+    mockBuiltinPlugins(['builtin.extensions'])
     try {
       const stale = await callTool(client, 'install_mcp_server', { name: 'demo', type: 'stdio', command: 'demo' })
       expect(stale.isError).toBe(true)

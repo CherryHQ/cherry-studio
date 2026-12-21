@@ -8,8 +8,14 @@ export function withComponentPreferences(
   name: string,
   {
     hostTools = [],
-    allowed = (tool: string) => hostTools.includes(tool) || builtinToolAccess(name, tool)?.enabled
-  }: { hostTools?: readonly string[]; allowed?: (tool: string) => boolean | undefined } = {}
+    scope = () => true,
+    allowed = (tool: string) =>
+      scope(tool) ? hostTools.includes(tool) || builtinToolAccess(name, tool)?.enabled : undefined
+  }: {
+    hostTools?: readonly string[]
+    scope?: (tool: string) => boolean
+    allowed?: (tool: string) => boolean | undefined
+  } = {}
 ) {
   server.server.use('tools/list', async (request, ctx, next) => {
     const result = await next(request, ctx)

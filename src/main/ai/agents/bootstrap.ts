@@ -13,7 +13,7 @@ export function buildBootstrapInstructions(
   hasAgentInstructions: boolean,
   agentName?: string | null,
   /** How the runtime calls the Cherry `config` tool, already formatted (backticks included). */
-  configTool = '`mcp__cherry-tools__config`',
+  configTool = '`mcp__workspace__config`',
   canRename = true,
   agentDataPath?: string
 ): string {

@@ -21,13 +21,26 @@ vi.mock('@main/ai/skills/SkillService', () => ({
 }))
 vi.mock('electron', () => ({ net: { fetch: fetchMock } }))
 
-const { createSkillsServer } = await import('../skills')
+const { McpServer } = await import('@modelcontextprotocol/server')
+const { withComponentPreferences } = await import('@main/services/plugins/builtin/mcpPreferences')
+const { CHERRY_MCP_SERVER } = await import('@shared/ai/tools/cherryToolIdentity')
+const { remoteSkillTools } = await import('@shared/ai/tools/mcpSourcePolicy')
+const { registerRemoteMcpSkills, registerSkillMarketplace } = await import('../skills')
 
 type Result = { isError?: boolean; content: Array<{ type: string; text: string }> }
 const clients: Client[] = []
 
+function buildSkillsTestServer(agentId: string, sessionId?: string) {
+  const server = new McpServer({ name: CHERRY_MCP_SERVER.EXTENSIONS, version: '1.0.0' })
+  registerSkillMarketplace(server, agentId)
+  if (sessionId) registerRemoteMcpSkills(server, agentId, sessionId)
+  return withComponentPreferences(server, CHERRY_MCP_SERVER.EXTENSIONS, {
+    hostTools: sessionId ? Object.values(remoteSkillTools) : []
+  })
+}
+
 async function createServer(agentId = 'agent-1'): Promise<Client> {
-  const client = await connectMcpTestClient(() => createSkillsServer(agentId))
+  const client = await connectMcpTestClient(() => buildSkillsTestServer(agentId))
   clients.push(client)
   return client
 }
@@ -60,8 +73,8 @@ describe('skills MCP server', () => {
 
   it('leaves remote workflows mounted and rejects stale marketplace installs', async () => {
     const active = await createServer()
-    mockBuiltinPlugins(['builtin.skill-manager'])
-    const next = await connectMcpTestClient(() => createSkillsServer('agent-1', 'session-1'))
+    mockBuiltinPlugins(['builtin.extensions'])
+    const next = await connectMcpTestClient(() => buildSkillsTestServer('agent-1', 'session-1'))
     clients.push(next)
     expect((await next.listTools()).tools.map((tool) => tool.name).sort()).toEqual([
       'list_mcp_skills',

@@ -634,7 +634,7 @@ describe('PluginManagerService (SQLite integration)', () => {
       name: 'Agent',
       instructions: '',
       orderKey: 'a0',
-      disabledTools: ['mcp__cherry-tools__cron']
+      disabledTools: ['mcp__schedules__cron']
     })
     const skill = agentGlobalSkillService.insert({
       name: 'Schedules',
@@ -660,9 +660,9 @@ describe('PluginManagerService (SQLite integration)', () => {
 
   it.each([
     ['builtin.code-mate', 'code-mate-openclaw'],
-    ['builtin.office', 'office-transform'],
-    ['builtin.skill-creator', 'skill-creator'],
-    ['builtin.skill-manager', 'find-skills']
+    ['builtin.files', 'office-transform'],
+    ['builtin.extensions', 'skill-creator'],
+    ['builtin.extensions', 'find-skills']
   ] as const)('keeps the existing skill and its preferences across %s toggles', async (pluginId, folderName) => {
     vi.mocked(registerBuiltinPlugins.getBuiltinServerPlugins).mockRestore()
     const mods = registerBuiltinPlugins
@@ -696,14 +696,23 @@ describe('PluginManagerService (SQLite integration)', () => {
     await manager._doInit()
     try {
       expect(await manager.getCatalogItem('builtin.schedules')).toMatchObject({
-        mcpServers: [{ name: 'cherry-tools', type: 'inMemory' }]
+        mcpServers: [{ name: 'schedules', type: 'inMemory' }]
       })
       await manager.setEnabled(pluginId, false)
       expect(agentGlobalSkillService.list({ agentId }).some((row) => row.id === skill.id)).toBe(false)
       const catalog = await manager.getCatalogItem(pluginId)
       expect(catalog?.skills.filter((entry) => entry.installedSkillId)).toMatchObject([{ installedSkillId: skill.id }])
+      const expectedUninstalled =
+        pluginId === 'builtin.extensions'
+          ? [
+              folderName === 'find-skills' ? 'skill-creator' : 'find-skills',
+              'cherry-cli-manager',
+              'skills-manager',
+              'cherry-skill-marketplace'
+            ]
+          : []
       expect(catalog?.skills.filter((entry) => !entry.installedSkillId).map((entry) => entry.name)).toEqual(
-        pluginId === 'builtin.skill-manager' ? ['skills-manager', 'cherry-skill-marketplace'] : []
+        expectedUninstalled
       )
       expect(agentGlobalSkillService.getById(skill.id)).toMatchObject({
         sourcePluginId: pluginId,
@@ -1001,7 +1010,7 @@ describe('PluginManagerService (SQLite integration)', () => {
       /conflicts with a built-in/
     )
 
-    const id = 'builtin.office'
+    const id = 'builtin.files'
     const packageDir = path.join(tempRoot, 'packages', id)
     createSamplePackage(packageDir, { name: id })
     application.get('DbService').withWriteTx((tx) =>
@@ -1016,13 +1025,13 @@ describe('PluginManagerService (SQLite integration)', () => {
     vi.mocked(registerBuiltinPlugins.getBuiltinServerPlugins).mockRestore()
     const modules = registerBuiltinPlugins
       .getBuiltinServerPlugins()
-      .filter((mod) => [id, 'builtin.knowledge-base'].includes(mod.id))
+      .filter((mod) => [id, 'builtin.knowledge'].includes(mod.id))
     vi.spyOn(registerBuiltinPlugins, 'getBuiltinServerPlugins').mockReturnValue(modules)
     await manager._doInit()
     try {
       expect(builtinPluginService.isShadowed(id)).toBe(true)
       expect(manager.listPlugins().filter((item) => item.id === id)).toMatchObject([{ builtin: false }])
-      expect(await manager.getCatalogItem('builtin.knowledge-base')).toMatchObject({ builtin: true })
+      expect(await manager.getCatalogItem('builtin.knowledge')).toMatchObject({ builtin: true })
       await manager.uninstall(id)
       expect(pluginInstallationService.getById(id)).toBeNull()
       expect(builtinPluginService.isShadowed(id)).toBe(false)

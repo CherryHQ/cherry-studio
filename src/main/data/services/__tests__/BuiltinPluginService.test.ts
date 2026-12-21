@@ -19,8 +19,8 @@ import type { ComponentChange, McpComponentAccess } from '@shared/data/api/schem
 
 describe('built-in plugin presets', () => {
   const dbh = setupTestDatabase()
-  const id = 'builtin.knowledge-base'
-  const server = 'cherry-tools'
+  const id = 'builtin.knowledge'
+  const server = 'knowledge'
   const params = { source: 'builtin', id }
   const endpoint = mcpServerHandlers['/mcp-access/:source/:id']
   const patch = async (body: ComponentChange) => (await endpoint.PATCH({ params, body })) as McpComponentAccess
@@ -36,7 +36,7 @@ describe('built-in plugin presets', () => {
   })
 
   it('isolates an earlier installed package that now shares a preset ID', async () => {
-    const installed = 'builtin.office'
+    const installed = 'builtin.files'
     dbh.db.transaction((tx) =>
       pluginInstallationService.upsertTx(tx, { id: installed, source: 'zip', digest: 'installed' })
     )
@@ -47,7 +47,7 @@ describe('built-in plugin presets', () => {
     })
     expect(pluginComponentService.getByPluginAndKey(installed, 'mcp', 'mcp')).toBeNull()
     expect(isBuiltinEnabled(installed)).toBe(false)
-    expect(sessionToolAccess(server, 'to_markdown')?.enabled).toBe(false)
+    expect(sessionToolAccess('files', 'to_markdown')?.enabled).toBe(false)
     await expect(read(installed)).rejects.toThrow()
     expect((await read()).servers[server].enabled).toBe(true)
     expect(pluginComponentService.getByPluginAndKey(id, 'mcp', 'mcp')).toBeDefined()
@@ -55,8 +55,8 @@ describe('built-in plugin presets', () => {
     expect(restoreBuiltinPlugin(installed)).toBe(true)
     expect(builtinPluginService.isShadowed(installed)).toBe(false)
     expect(isBuiltinEnabled(installed)).toBe(true)
-    expect(sessionToolAccess(server, 'to_markdown')?.enabled).toBe(true)
-    expect((await read(installed)).servers[server].enabled).toBe(true)
+    expect(sessionToolAccess('files', 'to_markdown')?.enabled).toBe(true)
+    expect((await read(installed)).servers.files.enabled).toBe(true)
   })
 
   it('invalidates skill membership for server and tool availability changes only', async () => {
@@ -77,15 +77,26 @@ describe('built-in plugin presets', () => {
     }
   })
 
-  it('does not offer management skills to an ordinary agent through an assistant-only component', async () => {
-    const owner = 'builtin.agent-management'
-    initializeBuiltinPlugins([owner])
+  it('withholds management skills when the workspace server is disabled and keeps standalone skills enabled', async () => {
+    const owner = 'builtin.workspace'
+    initializeBuiltinPlugins([owner, 'builtin.files', 'builtin.extensions'])
     const skill = { source: 'builtin', folderName: 'cherry-agent-management', namespace: null }
     expect(allowsBuiltinSkill(skill, [])).toBe(true)
-    await endpoint.PATCH({ params: { ...params, id: owner }, body: { kind: 'server', server, enabled: false } })
+    await endpoint.PATCH({
+      params: { ...params, id: owner },
+      body: { kind: 'server', server: 'workspace', enabled: false }
+    })
     expect(allowsBuiltinSkill(skill, [])).toBe(false)
-    expect(allowsBuiltinSkill(skill, [], ['update_agent'])).toBe(true)
-    expect((await read(owner)).servers.assistant.enabled).toBe(true)
+    await endpoint.PATCH({
+      params: { ...params, id: 'builtin.files' },
+      body: { kind: 'server', server: 'files', enabled: false }
+    })
+    expect(allowsBuiltinSkill({ source: 'builtin', folderName: 'office-transform', namespace: null }, [])).toBe(true)
+    await endpoint.PATCH({
+      params: { ...params, id: 'builtin.extensions' },
+      body: { kind: 'server', server: 'extensions', enabled: false }
+    })
+    expect(allowsBuiltinSkill({ source: 'builtin', folderName: 'skill-creator', namespace: null }, [])).toBe(true)
   })
 
   it('keeps separate logical MCP servers on a shared transport without creating package installs', async () => {
@@ -98,7 +109,7 @@ describe('built-in plugin presets', () => {
     await patch({ kind: 'server', server, enabled: false })
     initializeBuiltinPlugins([id, other])
     expect(pluginComponentService.getByPluginAndKey(id, 'mcp', 'mcp')!.targetId).toBe(logicalId)
-    expect((await read(other)).servers[server].enabled).toBe(true)
+    expect((await read(other)).servers['web-search'].enabled).toBe(true)
     expect((await read()).servers[server].enabled).toBe(false)
     expect(() =>
       dbh.db.transaction((tx) => pluginInstallationService.upsertTx(tx, { id, source: 'zip', digest: 'hash' }))
@@ -139,27 +150,35 @@ describe('built-in plugin presets', () => {
     const restored = await patch({ kind: 'server', server, enabled: true })
     expect(restored.disabledSkills).toEqual(['cherry-knowledge-base'])
     expect(restored.servers[server].toolSettings.kb_manage.autoApprove).toBe(true)
-    expect(sessionToolAccess('cherry-tools', 'kb_manage')?.approval).toBe('auto')
+    expect(sessionToolAccess(server, 'kb_manage')?.approval).toBe('auto')
     expect(mcpServerService.list({}).items).toHaveLength(0)
     await patch({ ...approval, value: null })
     await patch({ kind: 'skill', name: 'cherry-knowledge-base', enabled: true })
     expect(dbh.db.select().from(mcpToolTable).all()).toEqual([])
     expect((await read()).servers[server].toolSettings.kb_manage.autoApprove).toBe(false)
   })
-  it('keeps host and primary components separate and restores the preset after reset', async () => {
-    const owner = 'builtin.agent-management'
+  it('persists tool overrides and server enable state on the consolidated workspace component', async () => {
+    const owner = 'builtin.workspace'
     initializeBuiltinPlugins([owner])
-    const change = { ...approval, server: 'assistant', name: 'update_agent', value: true }
+    const change = { ...approval, server: 'workspace', name: 'update_agent', value: true }
     await endpoint.PATCH({ params: { ...params, id: owner }, body: change })
-    await endpoint.PATCH({ params: { ...params, id: owner }, body: { kind: 'server', server, enabled: false } })
-    expect((await read(owner)).servers.assistant.enabled).toBe(true)
+    await endpoint.PATCH({
+      params: { ...params, id: owner },
+      body: { kind: 'server', server: 'workspace', enabled: false }
+    })
+    expect((await read(owner)).servers.workspace.enabled).toBe(false)
     expect(builtinPluginService.get(owner).components).toEqual({
       disabledServers: ['mcp'],
-      tools: { hostMcp: { update_agent: { autoApprove: true } } }
+      tools: { mcp: { update_agent: { autoApprove: true } } }
     })
-    expect(sessionToolAccess('assistant', 'update_agent')?.approval).toBe('auto')
+    expect(sessionToolAccess('workspace', 'update_agent')?.enabled).toBe(false)
+    await endpoint.PATCH({
+      params: { ...params, id: owner },
+      body: { kind: 'server', server: 'workspace', enabled: true }
+    })
+    expect(sessionToolAccess('workspace', 'update_agent')?.approval).toBe('auto')
     await endpoint.PATCH({ params: { ...params, id: owner }, body: { ...change, value: null } })
-    expect((await read(owner)).servers.assistant.toolSettings.update_agent.autoApprove).toBe(false)
+    expect((await read(owner)).servers.workspace.toolSettings.update_agent.autoApprove).toBe(false)
   })
 
   it('rejects components outside the plugin and shares a single approval for the automation REPL', async () => {

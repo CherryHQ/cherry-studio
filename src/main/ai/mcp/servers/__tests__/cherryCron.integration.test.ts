@@ -18,8 +18,7 @@ import { AgentJobsService } from '@main/ai/agents/AgentJobsService'
 import { JobManager } from '@main/core/job/JobManager'
 import { BaseService } from '@main/core/lifecycle/BaseService'
 import { SchedulerService } from '@main/core/scheduler/SchedulerService'
-
-import { registerAutonomyTools } from '../cherryAutonomyTools'
+import { registerSchedules } from '@main/services/plugins/builtin/schedules/mcp'
 
 vi.mock('@main/ai/agents/runAgentTask', () => ({ runAgentTask: vi.fn(async () => ({})) }))
 
@@ -33,8 +32,8 @@ const clients: Client[] = []
 
 async function createTools(agentId = AGENT_ID, channelIds: string[] = [], sessionId = 'cron-session') {
   const client = await connectMcpTestClient(() => {
-    const server = new McpServer({ name: 'cherry-tools', version: '1.0.0' })
-    registerAutonomyTools(server, {
+    const server = new McpServer({ name: 'schedules', version: '1.0.0' })
+    registerSchedules(server, {
       agentId,
       sessionId,
       workspaceSource: { type: 'system' },

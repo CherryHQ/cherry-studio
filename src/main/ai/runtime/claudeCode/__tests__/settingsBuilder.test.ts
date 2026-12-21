@@ -14,28 +14,29 @@ import type * as UserDataSqliteGuard from '@main/ai/toolApproval/userDataSqliteG
 import type * as AgentTools from '@main/ai/tools/adapters/claudeCode/agentTools'
 import { BrowserSessionService } from '@main/features/browser'
 import type * as FileUtils from '@main/utils/file'
-import { buildCherryBuiltinMcpToolName } from '@shared/ai/tools/cherryToolIdentity'
+import { CHERRY_MCP_SERVER } from '@shared/ai/tools/cherryToolIdentity'
 
 import { GLOBAL_INSTALL_PLAN_DENIAL, GLOBAL_INSTALL_UNATTENDED_DENIAL, SHELL_PLAN_DENIAL } from '../guardRules'
 import { createClaudeCodeQueryOptions } from '../queryOptions'
 import type * as SandboxSettings from '../sandboxSettings'
 
-const DELEGATION_RUNTIME_NAMES = ['session_create', 'session_send', 'agent_delegate'].map(buildCherryBuiltinMcpToolName)
+const DELEGATION_RUNTIME_NAMES = ['session_create', 'session_send', 'agent_delegate'].map(
+  (tool) => `mcp__${CHERRY_MCP_SERVER.WORKSPACE}__${tool}`
+)
 const NON_ASSISTANT_APPROVAL_REQUIRED_RUNTIME_NAMES = [
-  'mcp__cherry-tools__kb_manage',
-  'mcp__cherry-tools__config_update',
+  'mcp__knowledge__kb_manage',
+  'mcp__workspace__config_update',
   ...DELEGATION_RUNTIME_NAMES
 ]
 const APPROVAL_REQUIRED_RUNTIME_NAMES = [
   ...NON_ASSISTANT_APPROVAL_REQUIRED_RUNTIME_NAMES,
-  'mcp__assistant__update_agent'
+  'mcp__workspace__update_agent'
 ]
 
 const mocks = vi.hoisted(() => ({
   getAgent: vi.fn(),
   getBuiltinAgentPluginDirectory: vi.fn(),
   loadBuiltinAgentDefinition: vi.fn(),
-  createAssistantFileToolsServer: vi.fn(),
   listSkills: vi.fn(),
   listLocalSkillFolderNames: vi.fn(),
   getSkillPluginDirectory: vi.fn(),
@@ -139,10 +140,6 @@ vi.mock('@main/ai/agents/prompt/promptContext', () => ({
       buildMemoriesSection: mocks.buildMemoriesSection
     }
   })
-}))
-
-vi.mock('@main/ai/mcp/servers/AssistantFileToolsServer', () => ({
-  createAssistantFileToolsServer: mocks.createAssistantFileToolsServer
 }))
 
 vi.mock('@main/ai/mcp/createMcpBridgeServer', () => ({
@@ -265,13 +262,17 @@ async function buildClaudeCodeSessionSettings(...args: Parameters<typeof buildBe
 }
 
 async function listCherryTools(settings: { mcpServers?: Record<string, unknown> }) {
-  const { instance } = settings.mcpServers!['cherry-tools'] as McpSdkServerConfigWithInstance
-  const client = await connectMcpTestClient(instance)
-  try {
-    return await client.listTools()
-  } finally {
-    await client.close()
+  const tools: Array<{ name: string }> = []
+  for (const cfg of Object.values(settings.mcpServers ?? {})) {
+    if (!cfg || typeof cfg !== 'object' || !('type' in cfg) || cfg.type !== 'sdk' || !('instance' in cfg)) continue
+    const client = await connectMcpTestClient((cfg as McpSdkServerConfigWithInstance).instance)
+    try {
+      tools.push(...(await client.listTools()).tools)
+    } finally {
+      await client.close()
+    }
   }
+  return { tools }
 }
 
 function systemPromptText(systemPrompt: unknown): string {
@@ -376,10 +377,10 @@ describe('buildClaudeCodeSessionSettings', () => {
       )
     try {
       expect((await scope()).skills).toContainEqual(expect.stringMatching(/:cherry-studio-feedback$/))
-      mockBuiltinPlugins(['builtin.cherry-doctor'])
+      mockBuiltinPlugins(['builtin.extensions'])
       expect((await scope()).skills).toContainEqual(expect.stringMatching(/:cherry-studio-feedback$/))
-      mockBuiltinPlugins(['builtin.feedback'])
-      expect((await scope()).skills).toEqual([expect.stringMatching(/:cherry-assistant-guide$/)])
+      mockBuiltinPlugins(['builtin.app'])
+      expect((await scope()).skills).toEqual([])
     } finally {
       mockBuiltinPlugins([])
       mocks.applicationGet.mockImplementation(priorGet)
@@ -1539,9 +1540,7 @@ describe('buildClaudeCodeSessionSettings', () => {
       ['PowerShell', { command: 'Remove-Item -Recurse .\\output' }],
       ['mcp__filesystem__delete', { path: 'output' }]
     ] as const) {
-      await expect(denyReasonOf(assistantSettings, toolName, toolInput)).resolves.toContain(
-        'mcp__assistant-files__move_to_trash'
-      )
+      await expect(denyReasonOf(assistantSettings, toolName, toolInput)).resolves.toContain('mcp__files__move_to_trash')
     }
     await expect(denyReasonOf(assistantSettings, 'Bash', { command: 'pnpm test' })).resolves.toBeUndefined()
 
@@ -1562,7 +1561,7 @@ describe('buildClaudeCodeSessionSettings', () => {
       {} as never
     )
     await expect(denyReasonOf(supportSettings, 'Bash', { command: 'rm -rf ./output' })).resolves.toContain(
-      'mcp__assistant-files__move_to_trash'
+      'mcp__files__move_to_trash'
     )
 
     mocks.getAgent.mockReturnValue({
@@ -1674,7 +1673,7 @@ describe('buildClaudeCodeSessionSettings', () => {
     await expect(permissionDecisions('Write', { file_path: 'feedback.md', content: 'draft' })).resolves.not.toContain(
       'deny'
     )
-    await expect(permissionDecisions('mcp__assistant__product_info', {})).resolves.not.toContain('deny')
+    await expect(permissionDecisions('mcp__app__product_info', {})).resolves.not.toContain('deny')
 
     mocks.getAgent.mockReturnValue({
       id: 'assistant-1',
@@ -1894,7 +1893,7 @@ describe('buildClaudeCodeSessionSettings', () => {
     for (const toolName of requiredTools) await expect(permissionDecisions(toolName)).resolves.toContain('ask')
     expect(mocks.approvalRegister).not.toHaveBeenCalled()
     permissionMode = undefined
-    for (const toolName of ['Bash', 'mcp__assistant__navigate', 'mcp__assistant__product_info']) {
+    for (const toolName of ['Bash', 'mcp__app__navigate', 'mcp__app__product_info']) {
       await expect(permissionDecisions(toolName)).resolves.not.toContain('ask')
     }
   })
@@ -1930,7 +1929,7 @@ describe('buildClaudeCodeSessionSettings', () => {
       )
       settings.approvalEmitter!.emit = vi.fn()
       for (mode of ['default', 'auto', 'bypassPermissions']) {
-        for (const name of ['mcp__skills__load_mcp_skill', 'mcp__skills__read_mcp_skill_file']) {
+        for (const name of ['mcp__extensions__load_mcp_skill', 'mcp__extensions__read_mcp_skill_file']) {
           expect(settings.allowedTools).not.toContain(name)
           mocks.approvalRegister.mockClear()
           const input = { server_id: 'origin', skill_uri: 'skill://reports/SKILL.md' }
@@ -2760,11 +2759,11 @@ describe('buildClaudeCodeSessionSettings', () => {
     const settings = await buildClaudeCodeSessionSettings(session as never, {} as never)
 
     expect(settings.disallowedTools).toEqual(expect.arrayContaining(['Bash', 'Read']))
-    // The injected cherry-tools/agent-memory servers are always pre-approved via the allowlist.
+    // The injected domain MCP servers are always pre-approved via the allowlist.
   })
 
   it('does not auto-approve disabled MCP tools', async () => {
-    const disabledTools = ['mcp__cherry-tools__web_fetch', 'mcp__agent-memory__memory']
+    const disabledTools = ['mcp__web-search__web_fetch', 'mcp__workspace__memory']
     mocks.getAgent.mockReturnValue({
       id: 'agent-1',
       type: 'claude-code',
@@ -2784,7 +2783,7 @@ describe('buildClaudeCodeSessionSettings', () => {
 
     expect(settings.disallowedTools).toEqual(expect.arrayContaining(disabledTools))
     for (const toolName of disabledTools) expect(settings.allowedTools).not.toContain(toolName)
-    expect(settings.allowedTools).toContain('mcp__cherry-tools__web_search')
+    expect(settings.allowedTools).toContain('mcp__web-search__web_search')
   })
 
   it('only pre-approves tools available in this connection even on a shared server', async () => {
@@ -2803,10 +2802,10 @@ describe('buildClaudeCodeSessionSettings', () => {
       workspace: { type: 'user', path: '/workspace/project' }
     } as never
     const unbound = await buildClaudeCodeSessionSettings(session, {} as never)
-    expect(unbound.allowedTools).toContain('mcp__cherry-tools__web_search')
-    expect(unbound.allowedTools).not.toContain('mcp__cherry-tools__kb_list')
+    expect(unbound.allowedTools).toContain('mcp__web-search__web_search')
+    expect(unbound.allowedTools).not.toContain('mcp__knowledge__kb_list')
     const selected = await buildClaudeCodeSessionSettings(session, {} as never, { knowledgeBaseIds: ['kb-selected'] })
-    expect(selected.allowedTools).toContain('mcp__cherry-tools__kb_list')
+    expect(selected.allowedTools).toContain('mcp__knowledge__kb_list')
   })
 
   it('rechecks approval on a warm connection even for an initially allowed tool', async () => {
@@ -2822,7 +2821,7 @@ describe('buildClaudeCodeSessionSettings', () => {
       { id: 'session-1', agentId: 'agent-1', workspace: { type: 'user', path: '/workspace/project' } } as never,
       {} as never
     )
-    const tool = 'mcp__cherry-tools__web_search'
+    const tool = 'mcp__web-search__web_search'
     expect(settings.allowedTools).toContain(tool)
     const guard = settings.hooks?.PreToolUse?.flatMap((group) => group.hooks).find(
       (hook) => hook.name === 'toolGuardHook'
@@ -2846,7 +2845,7 @@ describe('buildClaudeCodeSessionSettings', () => {
       mcps: [],
       allowedTools: [],
       knowledgeBaseIds: ['kb-1'],
-      disabledTools: ['mcp__cherry-tools__web_search', 'mcp__cherry-tools__web_fetch', 'mcp__cherry-tools__kb_search'],
+      disabledTools: ['mcp__web-search__web_search', 'mcp__web-search__web_fetch', 'mcp__knowledge__kb_search'],
       configuration: {}
     })
     const session = {
@@ -2857,7 +2856,7 @@ describe('buildClaudeCodeSessionSettings', () => {
 
     const settings = await buildClaudeCodeSessionSettings(session as never, {} as never)
 
-    expect(settings.disallowedTools).toEqual(expect.arrayContaining(['mcp__cherry-tools__kb_read']))
+    expect(settings.disallowedTools).toEqual(expect.arrayContaining(['mcp__knowledge__kb_read']))
   })
 
   it.each([true, false])(
@@ -2987,6 +2986,7 @@ describe('buildClaudeCodeSessionSettings', () => {
   )
 
   it('denies manual MCP calls without a responder and preserves ordinary headless file calls', async () => {
+    mocks.getAgent.mockReturnValue({ ...mocks.getAgent(), knowledgeBaseIds: ['kb-1'] })
     const getInteractionState = vi.fn(() => ({ currentTurn: 'headless', userResponse: 'unavailable' }))
     mocks.applicationGet.mockImplementation((name: string) => {
       if (name === 'PreferenceService') return { get: vi.fn(() => undefined) }
@@ -3076,7 +3076,7 @@ describe('buildClaudeCodeSessionSettings', () => {
     const decide = (toolName: string) =>
       settings.canUseTool?.(toolName, {}, { signal: { aborted: false }, toolUseID: 'tool-use-1' } as never)
 
-    const liftable = ['mcp__cherry-tools__kb_manage', 'mcp__cherry-tools__config_update']
+    const liftable = ['mcp__knowledge__kb_manage', 'mcp__workspace__config_update']
     for (const toolName of liftable) {
       await expect(decide(toolName)).resolves.toEqual({ behavior: 'allow', updatedInput: {} })
     }
@@ -3155,6 +3155,7 @@ describe('buildClaudeCodeSessionSettings', () => {
     // The SDK skips `canUseTool` for auto-approved paths (bypassPermissions / acceptEdits), so the
     // per-turn denial must also run as a PreToolUse hook (which fires in every permission mode) or a
     // headless bypass run could reach AskUserQuestion / EnterPlanMode and stall on a prompt no one answers.
+    mocks.getAgent.mockReturnValue({ ...mocks.getAgent(), knowledgeBaseIds: ['kb-1'] })
     const getInteractionState = vi.fn(() => ({ currentTurn: 'headless', userResponse: 'unavailable' }))
     mocks.applicationGet.mockImplementation((name: string) => {
       if (name === 'PreferenceService') return { get: vi.fn(() => undefined) }
@@ -3375,7 +3376,7 @@ describe('buildClaudeCodeSessionSettings', () => {
           hook(
             {
               hook_event_name: 'PreToolUse',
-              tool_name: 'mcp__skills__install_skill',
+              tool_name: 'mcp__extensions__install_skill',
               tool_input: { install_source: 'claude-plugins:owner/repo/skills/example' }
             } as never,
             'tool-use-1',
@@ -3569,8 +3570,11 @@ describe('buildClaudeCodeSessionSettings', () => {
     expect(settings.settingSources).toEqual([])
     expect(mocks.listSkills).not.toHaveBeenCalled()
     expect(mocks.listLocalSkillFolderNames).not.toHaveBeenCalled()
-    expect(settings.mcpServers?.skills).toBeUndefined()
-    expect(settings.allowedTools).not.toContain('mcp__skills__search_skills')
+    const extensionsListed = await listCherryTools({ mcpServers: { extensions: settings.mcpServers?.extensions } })
+    expect(extensionsListed.tools.map((tool: { name: string }) => tool.name)).not.toEqual(
+      expect.arrayContaining(['search_skills', 'install_skill'])
+    )
+    expect(settings.allowedTools).not.toContain('mcp__extensions__search_skills')
   })
 
   it('injects and auto-approves Assistant MCP tools for a local assistant session', async () => {
@@ -3593,15 +3597,15 @@ describe('buildClaudeCodeSessionSettings', () => {
 
     // Only read-only Assistant tools are pre-approved. Mutations and diagnose use per-call approval.
 
-    expect(settings.allowedTools).toContain('mcp__assistant__prepare_diagnostic_report')
+    expect(settings.allowedTools).toContain('mcp__app__prepare_diagnostic_report')
 
-    expect(settings.allowedTools).not.toContain('mcp__assistant__apply_setting')
-    expect(settings.allowedTools).not.toContain('mcp__assistant__create_agent')
-    expect(settings.allowedTools).not.toContain('mcp__assistant__*')
-    expect(settings.allowedTools).not.toContain('mcp__assistant__diagnose')
-    expect(settings.allowedTools).not.toContain('mcp__assistant-files__save_attachment')
-    expect(settings.allowedTools).not.toContain('mcp__assistant-files__move_to_trash')
-    expect(settings.allowedTools).not.toContain('mcp__assistant-files__*')
+    expect(settings.allowedTools).not.toContain('mcp__app__apply_setting')
+    expect(settings.allowedTools).not.toContain('mcp__workspace__create_agent')
+    expect(settings.allowedTools).not.toContain('mcp__app__*')
+    expect(settings.allowedTools).not.toContain('mcp__app__diagnose')
+    expect(settings.allowedTools).not.toContain('mcp__files__save_attachment')
+    expect(settings.allowedTools).not.toContain('mcp__files__move_to_trash')
+    expect(settings.allowedTools).not.toContain('mcp__files__*')
   })
 
   it('uses one captured channel snapshot for Assistant MCP, approval, and prompt policy', async () => {
@@ -3626,10 +3630,11 @@ describe('buildClaudeCodeSessionSettings', () => {
       linkedChannelSnapshot: null
     })
 
-    expect(settings.mcpServers?.assistant).toBeDefined()
-    expect(settings.mcpServers?.['assistant-files']).toBeDefined()
-    expect(settings.allowedTools).toContain('mcp__assistant__navigate')
-    expect(settings.allowedTools).toContain('mcp__assistant-files__read_file')
+    expect(settings.mcpServers?.app).toBeDefined()
+    expect(settings.mcpServers?.files).toBeDefined()
+    expect(settings.assistantFileToolsEnabled).toBe(true)
+    expect(settings.allowedTools).toContain('mcp__app__navigate')
+    expect(settings.allowedTools).toContain('mcp__files__read_file')
     expect(mocks.findBySessionId).not.toHaveBeenCalled()
   })
 
@@ -3674,11 +3679,11 @@ describe('buildClaudeCodeSessionSettings', () => {
 
     const settings = await buildClaudeCodeSessionSettings(session as never, {} as never)
 
-    expect(settings.mcpServers?.assistant).toBeUndefined()
-    expect(settings.mcpServers?.['assistant-files']).toBeUndefined()
-    expect(settings.allowedTools).not.toContain('mcp__assistant__navigate')
-    expect(settings.allowedTools).not.toContain('mcp__assistant__product_info')
-    expect(settings.allowedTools).not.toContain('mcp__assistant-files__read_file')
+    expect(settings.mcpServers?.app).toBeUndefined()
+    expect(settings.assistantFileToolsEnabled).toBe(false)
+    expect(settings.allowedTools).not.toContain('mcp__app__navigate')
+    expect(settings.allowedTools).not.toContain('mcp__app__product_info')
+    expect(settings.allowedTools).not.toContain('mcp__files__read_file')
   })
 
   it('keeps reusable Support tools mounted in channel sessions while denying unattended diagnostics and all-KB access', async () => {
@@ -3720,24 +3725,26 @@ describe('buildClaudeCodeSessionSettings', () => {
       {} as never
     )
 
-    expect(settings.mcpServers?.assistant).toBeDefined()
-    expect(settings.mcpServers?.['assistant-files']).toBeDefined()
+    expect(settings.mcpServers?.app).toBeDefined()
+    expect(settings.mcpServers?.files).toBeDefined()
+    expect(settings.assistantFileToolsEnabled).toBe(true)
 
-    expect(settings.allowedTools).toContain('mcp__assistant__product_info')
-    expect(settings.allowedTools).not.toContain('mcp__assistant__diagnose')
+    expect(settings.allowedTools).toContain('mcp__app__product_info')
+    expect(settings.allowedTools).not.toContain('mcp__app__diagnose')
     await expect(
-      settings.canUseTool?.('mcp__assistant__diagnose', {}, {
+      settings.canUseTool?.('mcp__app__diagnose', {}, {
         signal: { aborted: false },
         toolUseID: 'diagnose-1'
       } as never)
     ).resolves.toMatchObject({ behavior: 'deny' })
     await expect(
-      settings.canUseTool?.('mcp__assistant__product_info', {}, {
+      settings.canUseTool?.('mcp__app__product_info', {}, {
         signal: { aborted: false },
         toolUseID: 'product-info-1'
       } as never)
     ).resolves.toMatchObject({ behavior: 'allow' })
 
+    expect(settings.mcpServers?.knowledge).toBeUndefined()
     const listed = await listCherryTools(settings)
     expect(listed.tools.map((tool: { name: string }) => tool.name)).not.toEqual(
       expect.arrayContaining(['kb_search', 'kb_read', 'kb_list', 'kb_manage'])
@@ -3952,7 +3959,7 @@ describe('buildClaudeCodeSessionSettings', () => {
         const emit = vi.fn()
         settings.approvalEmitter!.emit = emit
 
-        void settings.canUseTool!(buildCherryBuiltinMcpToolName(toolName), { target_session_id: 'target' }, {
+        void settings.canUseTool!(`mcp__${CHERRY_MCP_SERVER.WORKSPACE}__${toolName}`, { target_session_id: 'target' }, {
           signal: { aborted: false },
           toolUseID: 'tu-bg-delegation',
           agentID: 'subagent-1'
@@ -3967,7 +3974,7 @@ describe('buildClaudeCodeSessionSettings', () => {
           })
         )
         expect(emit).toHaveBeenCalledWith(
-          expect.objectContaining({ toolName: buildCherryBuiltinMcpToolName(toolName) })
+          expect.objectContaining({ toolName: `mcp__${CHERRY_MCP_SERVER.WORKSPACE}__${toolName}` })
         )
       }
     )

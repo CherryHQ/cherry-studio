@@ -14,7 +14,7 @@ Create an Agent for autonomous work or an Assistant for a chat persona only on
 explicit request. For updates, pass just the requested changes. A protected Agent
 may lack self-update tools. Respect that restriction and stop on denied approval.
 
-## Channels & self-config — `mcp__cherry-tools__config`
+## Channels & self-config — `mcp__workspace__config`
 
 Inspects and manages the agent's own configuration.
 
@@ -40,6 +40,6 @@ user and let them scan; the connection completes out of band. Confirm with a fol
 **Connect an IM channel**
 > "Hook me up to Slack so you can message me there."
 
-`mcp__cherry-tools__config` (`status`) to see supported types and existing channels →
-`mcp__cherry-tools__config` (`add_channel`, type Slack) with the required credentials from
+`mcp__workspace__config` (`status`) to see supported types and existing channels →
+`mcp__workspace__config` (`add_channel`, type Slack) with the required credentials from
 the schema → confirm it shows connected in a follow-up `status`. Connecting a channel does not grant a desktop turn notification recipients.

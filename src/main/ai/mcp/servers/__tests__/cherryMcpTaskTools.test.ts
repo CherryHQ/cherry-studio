@@ -45,7 +45,7 @@ vi.mock('@main/ai/tools/painting', () => ({
   resolveConfiguredPaintingModel: () => undefined
 }))
 
-const { createCherryToolsServer } = await import('../cherryBuiltinTools')
+const { createExtensionsServer } = await import('../extensionsServer')
 
 describe('cherry-tools mcp_task_* session scoping', () => {
   beforeEach(() => {
@@ -55,15 +55,14 @@ describe('cherry-tools mcp_task_* session scoping', () => {
   })
 
   async function connectServer() {
-    const server = createCherryToolsServer({
+    const server = createExtensionsServer({
       agentId: 'agent-1',
-      agentDataPath: '/tmp/agent-data',
       sessionId: 'sess-1',
       workspaceSource: { type: 'system' },
       workspacePath: '/tmp/workspace',
       trustedNotifyChannels: [],
       allowAnyOwnedNotifyChannel: false,
-      getKnowledgeAccess: () => ({ allKnowledgeBases: false, baseIds: [] })
+      openEnvironment: true
     })
     const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair()
     const client = new Client({ name: 'test-client', version: '1.0.0' })

@@ -41,17 +41,20 @@ function makeAgent(disabledTools: string[] = [], mcps: string[] = []): AgentEnti
 }
 
 describe('createClaudeAgentToolPolicySnapshot — live disabledTools', () => {
-  it.each(['mcp__cherry-tools__*', 'mcp__cherry_tools__web_search', 'mcp__cherryTools__webSearch'])(
-    'honors %s on a live connection',
-    async (rule) => {
-      const snapshot = await createClaudeAgentToolPolicySnapshot(makeAgent())
-      await snapshot.update(makeAgent([rule]))
-      expect(snapshot.isDisabled('mcp__cherry-tools__web_search')).toBe(true)
-      expect(snapshot.isDisabled('mcp__elsewhere__web_search')).toBe(false)
-      await snapshot.update(makeAgent())
-      expect(snapshot.isDisabled('mcp__cherry-tools__web_search')).toBe(false)
-    }
-  )
+  it.each([
+    'mcp__web-search__*',
+    'mcp__web-search__web_search',
+    'mcp__cherry-tools__*',
+    'mcp__cherry_tools__web_search',
+    'mcp__cherryTools__webSearch'
+  ])('honors %s on a live connection', async (rule) => {
+    const snapshot = await createClaudeAgentToolPolicySnapshot(makeAgent())
+    await snapshot.update(makeAgent([rule]))
+    expect(snapshot.isDisabled('mcp__web-search__web_search')).toBe(true)
+    expect(snapshot.isDisabled('mcp__elsewhere__web_search')).toBe(false)
+    await snapshot.update(makeAgent())
+    expect(snapshot.isDisabled('mcp__web-search__web_search')).toBe(false)
+  })
 
   beforeEach(() => {
     vi.clearAllMocks()
@@ -85,12 +88,12 @@ describe('createClaudeAgentToolPolicySnapshot — live disabledTools', () => {
 
   it('honors disabledTools for notify, config autonomy tools, and PowerShell', async () => {
     const snapshot = await createClaudeAgentToolPolicySnapshot(
-      makeAgent(['mcp__cherry-tools__notify', 'mcp__cherry-tools__config', 'PowerShell'])
+      makeAgent(['mcp__schedules__notify', 'mcp__workspace__config', 'PowerShell'])
     )
-    expect(snapshot.isDisabled('mcp__cherry-tools__notify')).toBe(true)
-    expect(snapshot.isDisabled('mcp__cherry-tools__config')).toBe(true)
+    expect(snapshot.isDisabled('mcp__schedules__notify')).toBe(true)
+    expect(snapshot.isDisabled('mcp__workspace__config')).toBe(true)
     expect(snapshot.isDisabled('PowerShell')).toBe(true)
-    expect(snapshot.isDisabled('mcp__cherry-tools__cron')).toBe(false)
+    expect(snapshot.isDisabled('mcp__schedules__cron')).toBe(false)
   })
 
   it('enforces the mounted server wildcard when the tool contains a double underscore', async () => {

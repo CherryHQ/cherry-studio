@@ -2,7 +2,7 @@ import type { TFunction } from 'i18next'
 
 import type { CanonicalToolCall, ToolApprovalPrompt } from '@cherrystudio/agent-runtime/tools'
 import type { ToolType } from '@renderer/utils/message/toolOutput'
-import { builtinToolLabelKey, isCherryMcpServer } from '@shared/ai/tools/cherryToolIdentity'
+import { builtinToolLabelKey, isKnownCherryMcpServer } from '@shared/ai/tools/cherryToolIdentity'
 import type { DeferredToolOutput } from '@shared/ai/transport'
 
 export interface ToolApprovalOutcome {
@@ -34,7 +34,7 @@ export interface ToolCallIdentity {
 export function toolDisplayTitle(identity: ToolCallIdentity, t: TFunction): string {
   const { mcp, displayName } = identity
   const fallback = mcp?.title || displayName
-  const builtin = mcp ? isCherryMcpServer(mcp.serverId) : identity.toolType === 'builtin'
+  const builtin = mcp ? isKnownCherryMcpServer(mcp.serverId) : identity.toolType === 'builtin'
   if (!builtin) return fallback
   const name = mcp?.toolName ?? identity.wireName.replace(/^builtin_/, '')
   return t(builtinToolLabelKey(name), { defaultValue: fallback })

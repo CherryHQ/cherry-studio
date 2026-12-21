@@ -30,7 +30,7 @@ describe('registerBuiltinTools', () => {
     const select = () =>
       reg.selectActive({ mcpToolIds: new Set(), hasAnyKnowledgeBase: true, knowledgeBaseIds: ['docs'] })
     const stale = select().find((entry) => entry.name === 'kb_manage')!
-    mockBuiltinPlugins(['builtin.knowledge-base'])
+    mockBuiltinPlugins(['builtin.knowledge'])
     expect(select().some((entry) => entry.name === 'kb_manage')).toBe(false)
     expect(() => stale.tool.execute!({}, { toolCallId: 'test', messages: [] })).toThrow(/disabled/)
   })
@@ -47,7 +47,7 @@ describe('registerBuiltinTools', () => {
     })
     try {
       mockBuiltinPlugins([], {
-        'builtin.knowledge-base': {
+        'builtin.knowledge': {
           tools: {
             mcp: {
               kb_read: { enabled: false },

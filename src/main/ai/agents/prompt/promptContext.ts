@@ -4,13 +4,13 @@ import path from 'node:path'
 
 import { application } from '@application'
 import { loggerService } from '@logger'
-import { memoryMcp } from '@main/services/plugins/builtin/memory/plugin'
 import {
   isPluginToolEnabled,
-  memoryPlugin,
-  onboardingPlugin,
-  managementPlugin
+  memoryInstructions,
+  MEMORY_TOOL_NAME,
+  workspacePlugin
 } from '@main/services/plugins/builtinAgentPlugins'
+import { CONFIG_TOOL_NAME } from '@shared/ai/builtinTools'
 import type { AgentConfiguration } from '@shared/data/types/agent'
 
 import { buildBootstrapInstructions, SOUL_CONTENT_THRESHOLD } from '../bootstrap'
@@ -138,14 +138,14 @@ export class PromptBuilder {
     // Bootstrap detection: inject bootstrap instructions if not completed
     const needsBootstrap =
       configTool !== null &&
-      isPluginToolEnabled(onboardingPlugin, 'config') &&
+      isPluginToolEnabled(workspacePlugin, CONFIG_TOOL_NAME) &&
       (await this.shouldRunBootstrap(agentDataPath, config))
     const bootstrap = needsBootstrap
       ? buildBootstrapInstructions(
           hasUserInstructions,
           agentName,
           configTool,
-          isPluginToolEnabled(managementPlugin, 'config'),
+          isPluginToolEnabled(workspacePlugin, CONFIG_TOOL_NAME),
           agentDataPath
         )
       : undefined
@@ -155,7 +155,7 @@ export class PromptBuilder {
     }
 
     const memories =
-      memoryAvailable && isPluginToolEnabled(memoryPlugin, 'memory') ? memoryMcp.instructions(agentDataPath) : ''
+      memoryAvailable && isPluginToolEnabled(workspacePlugin, MEMORY_TOOL_NAME) ? memoryInstructions(agentDataPath) : ''
     if (memories) contextParts.push(memories)
 
     return { base, context: contextParts.join('\n\n'), bootstrap, memories }
@@ -165,7 +165,7 @@ export class PromptBuilder {
    * Build a "## Agent Knowledge" section that loads just the agent's
    * `memory/FACT.md` content. This is the recall side of
    * the cross-session learning loop — agents write durable knowledge to
-   * FACT.md via \`mcp__agent-memory__memory\` action="update", and this method
+   * FACT.md via \`mcp__workspace__memory\` action="update", and this method
    * loads it back into the system prompt at the start of the next session so
    * the agent remembers what it learned (e.g. parameter shapes that previously
    * failed, project conventions, user corrections).
@@ -176,7 +176,7 @@ export class PromptBuilder {
    * emitting an empty wrapper.
    */
   async buildFactsSection(agentDataPath: string): Promise<string | undefined> {
-    if (!isPluginToolEnabled(memoryPlugin, 'memory')) return undefined
+    if (!isPluginToolEnabled(workspacePlugin, MEMORY_TOOL_NAME)) return undefined
     const memoryDir = path.join(agentDataPath, 'memory')
     if (!(await isRealDirectory(memoryDir))) return undefined
     const factPath = await resolveFile(memoryDir, 'FACT.md')
@@ -226,7 +226,7 @@ ${content}
   /** The snapshot without its `<agent_identity>` tag: Pi adds the tag to every prompt section itself. */
   async buildMemoriesContext(agentDataPath: string) {
     const memoryDir = path.join(agentDataPath, 'memory')
-    const memoryEnabled = isPluginToolEnabled(memoryPlugin, 'memory')
+    const memoryEnabled = isPluginToolEnabled(workspacePlugin, MEMORY_TOOL_NAME)
     const hasRealMemoryDirectory = memoryEnabled && (await isRealDirectory(memoryDir))
 
     const [soulPath, userPath, factPath] = await Promise.all([

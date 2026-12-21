@@ -6,7 +6,7 @@ version: 1.0.0
 
 # Web research
 
-Covers `mcp__cherry-tools__web_search` and `mcp__cherry-tools__web_fetch`, plus the hard
+Covers `mcp__web-search__web_search` and `mcp__web-search__web_fetch`, plus the hard
 limits of Cherry's web built-ins.
 
 Get exact argument shapes from the live tool schema — this reference gives routing,
@@ -18,10 +18,10 @@ Both tools are ordinarily present for general agents. Discover each tool separat
 
 ## Workflow
 
-1. **`mcp__cherry-tools__web_search`** — fire one call per distinct question. When
+1. **`mcp__web-search__web_search`** — fire one call per distinct question. When
    researching several topics, issue the searches **in parallel** rather than
    serializing them. Search returns snippets and URLs, not full pages.
-2. **`mcp__cherry-tools__web_fetch`** — call only on the few URLs whose full text you
+2. **`mcp__web-search__web_fetch`** — call only on the few URLs whose full text you
    actually need. Fetching every result wastes context — be selective.
 
 If a search returns nothing useful, **refine the query before fetching** anything. Don't

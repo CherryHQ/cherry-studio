@@ -239,13 +239,13 @@ describe('buildSystemPrompt — report_artifacts prompt', () => {
   it('sends report_artifacts only through MCP while retaining user instructions in the preset', async () => {
     const result = await buildSystemPrompt(makeAgent({ instructions: 'Do the task.' }), '/tmp/cwd')
     const text = expectClaudeCodePreset(result)
-    expect(result.mcpInstructions).toContain('`mcp__cherry-tools__report_artifacts`')
+    expect(result.mcpInstructions).toContain('`mcp__files__report_artifacts`')
     expect(systemText(result.systemPrompt)).not.toContain('report_artifacts')
     expect(text).not.toContain('SOUL_PROMPT')
     expect(text).toContain('Do the task.')
   })
 
-  it.each(['mcp__cherry-tools__report_artifacts', 'mcp__cherry-tools__*', 'mcp__*'])(
+  it.each(['mcp__files__report_artifacts', 'mcp__files__*', 'mcp__*'])(
     'omits reporting instructions when %s disables the tool',
     async (disabled) => {
       const agent = makeAgent({ disabledTools: [disabled] })
@@ -255,10 +255,10 @@ describe('buildSystemPrompt — report_artifacts prompt', () => {
   )
 
   it('keeps an available configuration operation when another is disabled', async () => {
-    const agent = makeAgent({ disabledTools: ['mcp__cherry-tools__agent_create'] })
+    const agent = makeAgent({ disabledTools: ['mcp__workspace__agent_create'] })
     const text = promptText(await buildSystemPrompt(agent, '/tmp/cwd'))
-    expect(text).toContain('mcp__cherry-tools__assistant_create')
-    expect(text).not.toContain('mcp__cherry-tools__agent_create')
+    expect(text).toContain('mcp__workspace__assistant_create')
+    expect(text).not.toContain('mcp__workspace__agent_create')
     expect(text).not.toContain('cherryApprovalExecution')
   })
 
@@ -270,7 +270,7 @@ describe('buildSystemPrompt — report_artifacts prompt', () => {
 
     const text = promptText(await buildSystemPrompt(agent, '/tmp/cwd'))
 
-    expect(text).not.toContain('`mcp__cherry-tools__report_artifacts`')
+    expect(text).not.toContain('`mcp__files__report_artifacts`')
     expect(text).toContain('OVERRIDDEN')
   })
   it('disables the SDK preset while preserving Cherry instructions and the cwd', async () => {

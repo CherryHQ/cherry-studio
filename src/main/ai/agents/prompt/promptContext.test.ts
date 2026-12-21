@@ -194,7 +194,7 @@ Always cite primary sources.`
       [posix('/workspace/memory/FACT.md')]: 'Saved decision'
     })
     expect(await builder.buildMemoriesSection(root)).toContain('Saved decision')
-    mockBuiltinPlugins(['builtin.memory'])
+    mockBuiltinPlugins([], { 'builtin.workspace': { tools: { mcp: { memory: { enabled: false } } } } })
     try {
       const { text, resources } = await builder.buildMemoriesContext(root)
       expect(text).toContain('My persona')

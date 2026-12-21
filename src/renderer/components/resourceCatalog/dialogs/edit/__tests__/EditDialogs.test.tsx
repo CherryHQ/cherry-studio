@@ -2047,7 +2047,7 @@ describe('edit dialogs', () => {
       ...PI_AGENT,
       type: 'pi-durable',
       knowledgeBaseIds: ['kb-1'],
-      disabledTools: ['mcp__cherry-tools__kb_search']
+      disabledTools: ['mcp__knowledge__kb_search']
     }
     render(<AgentEditDialog open resource={agent} onOpenChange={vi.fn()} />)
 

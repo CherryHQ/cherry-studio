@@ -38,7 +38,7 @@ project library, and do not use an ephemeral runner for a CLI that needs login o
 
 ## Approval
 
-`mcp__cherry-tools__cli_install` mutates durable state and is **approval-gated**. Call it
+`mcp__extensions__cli_install` mutates durable state and is **approval-gated**. Call it
 only once intent is clear; if approval is declined, stop and report — don't retry through
 the shell.
 
@@ -46,21 +46,21 @@ the shell.
 
 Before installing anything:
 
-1. **Probe the agent's effective PATH.** `mcp__cherry-tools__cli_list` shows managed inventory and system availability for known Code CLIs. Other commands may already resolve in the agent shell. Run `command -v <name>` (shell inspection is
+1. **Probe the agent's effective PATH.** `mcp__extensions__cli_list` shows managed inventory and system availability for known Code CLIs. Other commands may already resolve in the agent shell. Run `command -v <name>` (shell inspection is
    fine) to inspect the agent's effective PATH before installing a duplicate. This PATH
    includes Cherry-managed and bundled locations as well as the user's shell PATH; do
-   not treat it as a pure system-only probe. Use `mcp__cherry-tools__cli_list` to see
+   not treat it as a pure system-only probe. Use `mcp__extensions__cli_list` to see
    what Cherry already manages.
-2. **`mcp__cherry-tools__cli_search`** — look up the exact `name`/`tool` recipe from the
+2. **`mcp__extensions__cli_search`** — look up the exact `name`/`tool` recipe from the
    registry. Never guess the executable name or recipe.
-3. **`mcp__cherry-tools__cli_install`** — install using the recipe from search (or one
+3. **`mcp__extensions__cli_install`** — install using the recipe from search (or one
    translated from trusted docs). Approval runs here.
 
 ## Don't reach around the managed environment
 
 **Do not** substitute `npm install -g`, `pipx install`, `cargo install`, `brew install`,
 or a manual download — those bypass Cherry's managed environment.
-`mcp__cherry-tools__cli_install` accepts the same backends, so there's no capability you
+`mcp__extensions__cli_install` accepts the same backends, so there's no capability you
 gain by shelling out — you only lose Cherry's bookkeeping.
 
 ## Recovery
@@ -73,7 +73,7 @@ gain by shelling out — you only lose Cherry's bookkeeping.
 
 > "I need `jq` available for later data-processing tasks."
 
-`command -v jq` to check the agent's effective PATH → if absent, `mcp__cherry-tools__cli_list` to see
-if Cherry already manages it → `mcp__cherry-tools__cli_search` "jq" for the exact recipe →
-`mcp__cherry-tools__cli_install` with that recipe (approval runs). Never `brew install` /
+`command -v jq` to check the agent's effective PATH → if absent, `mcp__extensions__cli_list` to see
+if Cherry already manages it → `mcp__extensions__cli_search` "jq" for the exact recipe →
+`mcp__extensions__cli_install` with that recipe (approval runs). Never `brew install` /
 `apt install` it yourself.

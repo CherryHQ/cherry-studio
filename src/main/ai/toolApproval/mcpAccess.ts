@@ -43,7 +43,8 @@ export function sessionToolAccess(
   name: string,
   input?: Readonly<Record<string, unknown>>
 ): McpAccess | undefined {
-  if (server === CHERRY_MCP_SERVER.SKILLS) {
+  if (server === CHERRY_MCP_SERVER.EXTENSIONS) {
+    if (MCP_TASK_TOOL_NAMES.some((tool) => tool === name)) return { enabled: true, approval: 'auto' }
     if (name === remoteSkillTools.list) return { enabled: true, approval: 'auto', readOnly: true }
     if (name === remoteSkillTools.load || name === remoteSkillTools.read) {
       if (typeof input?.server_id !== 'string' || typeof input.skill_uri !== 'string')
@@ -54,8 +55,6 @@ export function sessionToolAccess(
         : { enabled: false, approval: 'prompt' }
     }
   }
-  if (server === CHERRY_MCP_SERVER.CHERRY_TOOLS && MCP_TASK_TOOL_NAMES.some((tool) => tool === name))
-    return { enabled: true, approval: 'auto' }
   const access = builtinToolAccess(server, name)
   return access && { ...toMcpToolAccess(access), interactiveOnly: access.interactiveOnly, readOnly: access.readOnly }
 }

@@ -10,6 +10,7 @@
  * and the renderer's tool metadata, which still coexist until those call sites are ported.
  */
 
+import { type CherryMcpServerId } from '@shared/ai/tools/cherryToolIdentity'
 import { parseFunctionCallToolName } from '@shared/ai/tools/mcpToolName'
 
 import type { ClaudeToolDescriptor } from './toolRules'
@@ -38,7 +39,7 @@ export interface ClaudeToolDescriptorDef {
   /** Other tools this one requires — if any is disabled, this tool is disabled too (transitively). */
   dependsOn?: readonly string[]
   /** Set for in-process MCP tools — the server hosting this tool (drives injection). */
-  mcpServer?: 'cherry-tools' | 'agent-memory' | 'skills'
+  mcpServer?: CherryMcpServerId
   /** Tool is unavailable unless the agent has at least one bound knowledge base. */
   requiresKnowledgeScope?: true
   /** The tool cannot complete meaningfully without a live user's response. */
@@ -268,119 +269,120 @@ const CLAUDE_TOOL_REGISTRY = {
   },
 
   // ── in-process MCP tools ─────────────────────────────────────────
-  // cherry-tools (always injected today)
+  // web-search
   CherryWebSearch: {
-    name: 'mcp__cherry-tools__web_search',
+    name: 'mcp__web-search__web_search',
     category: 'context',
     exposure: 'user',
     description: 'Searches the web via your configured provider',
-    mcpServer: 'cherry-tools'
+    mcpServer: 'web-search'
   },
   CherryWebFetch: {
-    name: 'mcp__cherry-tools__web_fetch',
+    name: 'mcp__web-search__web_fetch',
     category: 'context',
     exposure: 'user',
     description: 'Fetches and reads a web page',
-    mcpServer: 'cherry-tools'
+    mcpServer: 'web-search'
   },
+  // knowledge
   CherryKbSearch: {
-    name: 'mcp__cherry-tools__kb_search',
+    name: 'mcp__knowledge__kb_search',
     category: 'context',
     exposure: 'user',
     description: 'Searches your knowledge bases',
-    mcpServer: 'cherry-tools',
+    mcpServer: 'knowledge',
     requiresKnowledgeScope: true
   },
   CherryKbList: {
-    name: 'mcp__cherry-tools__kb_list',
+    name: 'mcp__knowledge__kb_list',
     category: 'context',
     exposure: 'internal',
     description: 'Lists your knowledge bases, or outlines one base’s structure',
-    mcpServer: 'cherry-tools',
+    mcpServer: 'knowledge',
     requiresKnowledgeScope: true
   },
   CherryKbRead: {
-    name: 'mcp__cherry-tools__kb_read',
+    name: 'mcp__knowledge__kb_read',
     category: 'context',
     exposure: 'internal',
     description: 'Reads a knowledge base document, or greps within it',
-    mcpServer: 'cherry-tools',
+    mcpServer: 'knowledge',
     requiresKnowledgeScope: true
   },
   CherryKbManage: {
-    name: 'mcp__cherry-tools__kb_manage',
+    name: 'mcp__knowledge__kb_manage',
     category: 'context',
     exposure: 'user',
     description: 'Adds, deletes, or refreshes knowledge base documents',
-    mcpServer: 'cherry-tools',
+    mcpServer: 'knowledge',
     requiresKnowledgeScope: true
   },
   // Converts a local document (pdf/office/epub/csv/…) the ordinary text tools cannot read. Its own
   // toggle because it reads local files outside the workspace, so disabling Read must not leave a
   // second, unrelated door open.
   CherryToMarkdown: {
-    name: 'mcp__cherry-tools__to_markdown',
+    name: 'mcp__files__to_markdown',
     category: 'file',
     exposure: 'user',
     description: 'Markdown is easier for the agent to read',
-    mcpServer: 'cherry-tools'
+    mcpServer: 'files'
   },
-  // agent autonomy / channels (hosted by cherry-tools). notify needs a connected channel to do anything.
+  // schedules / notifications
   CherryCron: {
-    name: 'mcp__cherry-tools__cron',
+    name: 'mcp__schedules__cron',
     category: 'orchestration',
     exposure: 'user',
     description: 'Manages the in-app scheduler',
-    mcpServer: 'cherry-tools'
+    mcpServer: 'schedules'
   },
   // notify is user-exposed and NOT channel-gated: it self-degrades at call time (reports "no connected
-  // channels") when the agent has none — see cherryAutonomyTools.ts sendNotification. Do not re-add a
+  // channels") when the agent has none — see notifications.ts sendNotification. Do not re-add a
   // channel enable-predicate, or an agent can't notify in the same run it uses config to add its first channel.
   CherryNotify: {
-    name: 'mcp__cherry-tools__notify',
+    name: 'mcp__schedules__notify',
     category: 'orchestration',
     exposure: 'user',
     description: 'Sends a notification through a connected channel',
-    mcpServer: 'cherry-tools'
+    mcpServer: 'schedules'
   },
+  // workspace
   CherryConfig: {
-    name: 'mcp__cherry-tools__config',
+    name: 'mcp__workspace__config',
     category: 'orchestration',
     exposure: 'user',
     description: 'Inspects and manages this agent configuration and channels',
-    mcpServer: 'cherry-tools'
+    mcpServer: 'workspace'
   },
-  // media (image generation). Hosted by cherry-tools; requires per-call approval and returns a
-  // "configure a painting model" note at runtime when none is set.
+  // image-generation (requires per-call approval and returns a setup note when no painting model is set)
   CherryGenerateImage: {
-    name: 'mcp__cherry-tools__generate_image',
+    name: 'mcp__image-generation__generate_image',
     category: 'media',
     exposure: 'user',
     description: 'Generates an image from a text prompt using your configured painting model',
-    mcpServer: 'cherry-tools'
+    mcpServer: 'image-generation'
   },
-  // agent-memory (cross-session memory)
+  // workspace (cross-session memory)
   AgentMemory: {
-    name: 'mcp__agent-memory__memory',
+    name: 'mcp__workspace__memory',
     category: 'context',
     exposure: 'user',
     description: 'Stores and recalls cross-session memory',
-    mcpServer: 'agent-memory'
+    mcpServer: 'workspace'
   },
-  // skills (marketplace discovery + install)
+  // extensions (marketplace discovery + install)
   SearchSkills: {
-    name: 'mcp__skills__search_skills',
+    name: 'mcp__extensions__search_skills',
     category: 'context',
     exposure: 'internal',
     description: 'Searches the skill marketplace',
-    mcpServer: 'skills'
+    mcpServer: 'extensions'
   },
   InstallSkill: {
-    name: 'mcp__skills__install_skill',
+    name: 'mcp__extensions__install_skill',
     category: 'context',
     exposure: 'internal',
     description: 'Installs a marketplace skill into the library',
-    mcpServer: 'skills'
+    mcpServer: 'extensions'
   }
 } as const satisfies Record<string, ClaudeToolDescriptorDef>
 

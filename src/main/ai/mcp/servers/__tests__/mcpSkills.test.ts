@@ -1,4 +1,5 @@
 import { InMemoryTransport, type Client } from '@modelcontextprotocol/client'
+import { McpServer } from '@modelcontextprotocol/server'
 import { serveStdio } from '@modelcontextprotocol/server/stdio'
 import { setupTestDatabase } from '@test-helpers/db'
 import { connectMcpTestClient } from '@test-helpers/mcp/client'
@@ -21,10 +22,13 @@ import { createClaudeGate } from '@main/ai/toolApproval/claudeGate'
 import { createPiInteractionPorts } from '@main/ai/toolApproval/piToolGate'
 import { toolApprovalRegistry } from '@main/ai/toolApproval/ToolApprovalRegistry'
 import { BaseService } from '@main/core/lifecycle'
+import { withComponentPreferences } from '@main/services/plugins/builtin/mcpPreferences'
+import { CHERRY_MCP_SERVER } from '@shared/ai/tools/cherryToolIdentity'
+import { remoteSkillTools } from '@shared/ai/tools/mcpSourcePolicy'
 import type { AgentPermissionMode } from '@shared/data/api/schemas/agents'
 import type { McpSkillPermission } from '@shared/data/types/mcpServer'
 
-import { createSkillsServer } from '../skills'
+import { registerRemoteMcpSkills, registerSkillMarketplace } from '../skills'
 
 const transport = vi.hoisted(() => ({ connect: vi.fn<() => Promise<McpConnection>>() }))
 vi.mock('@main/ai/mcp/connections/ExternalMcpConnection', () => ({ createExternalMcpConnection: transport.connect }))
@@ -83,7 +87,14 @@ describe('remote skills MCP tools', () => {
       return connection
     })
     await runtime._doInit()
-    client = await connectMcpTestClient(() => createSkillsServer(agentId, sessionId))
+    client = await connectMcpTestClient(() => {
+      const server = new McpServer({ name: CHERRY_MCP_SERVER.EXTENSIONS, version: '1.0.0' })
+      registerSkillMarketplace(server, agentId)
+      registerRemoteMcpSkills(server, agentId, sessionId)
+      return withComponentPreferences(server, CHERRY_MCP_SERVER.EXTENSIONS, {
+        hostTools: Object.values(remoteSkillTools)
+      })
+    })
   })
 
   afterEach(async () => {
@@ -123,9 +134,12 @@ describe('remote skills MCP tools', () => {
         getInteractionState: () => ({ currentTurn: 'interactive', userResponse: 'stream' }),
         isDisabled: () => false,
         mcp: new Map([
-          [toolName, { serverId: 'skills', serverName: 'skills', name: toolName.replace(/^mcp__skills__/, '') }]
+          [
+            toolName,
+            { serverId: 'extensions', serverName: 'extensions', name: toolName.replace(/^mcp__extensions__/, '') }
+          ]
         ]),
-        mountedServers: new Set(['skills'])
+        mountedServers: new Set(['extensions'])
       },
       toolCallIdentity: async () => ({ toolCallId: 'read' }),
       emit: (event) => {
@@ -159,9 +173,9 @@ describe('remote skills MCP tools', () => {
       mcpServerService.update(serverId, { skillPermissions: { [fixture.uri]: permission } })
       expect(mcpServerService.getById(serverId).skillPermissions).toEqual({ [fixture.uri]: permission })
       for (const mode of ['default', 'auto', 'bypassPermissions'] as const) {
-        for (const name of ['mcp__skills__load_mcp_skill', 'mcp__skills__read_mcp_skill_file']) {
+        for (const name of ['mcp__extensions__load_mcp_skill', 'mcp__extensions__read_mcp_skill_file']) {
           const input = { server_id: serverId, skill_uri: fixture.uri }
-          const mountedServers = new Set(['skills'])
+          const mountedServers = new Set(['extensions'])
           const decision = await createClaudeGate(mountedServers).guard(CLAUDE_TOOL_GUARD_RULES, {
             toolName: name,
             input,

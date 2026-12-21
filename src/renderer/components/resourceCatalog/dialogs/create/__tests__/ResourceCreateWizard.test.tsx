@@ -1832,7 +1832,7 @@ describe('ResourceCreateWizard result page', () => {
     expect(command).toMatchObject({
       type: 'pi-durable',
       knowledgeBaseIds: ['knowledge-draft'],
-      disabledTools: ['mcp__cherry-tools__kb_search']
+      disabledTools: ['mcp__knowledge__kb_search']
     })
     unmount()
 

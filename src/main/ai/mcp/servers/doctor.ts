@@ -1,11 +1,8 @@
-import { type CallToolResult, fromJsonSchema, type JsonSchemaType, McpServer } from '@modelcontextprotocol/server'
+import { type CallToolResult, fromJsonSchema, type JsonSchemaType, type McpServer } from '@modelcontextprotocol/server'
 
 import { application } from '@application'
 import { loggerService } from '@logger'
 import { DOCTOR_TOOLS, ToolError } from '@main/ai/agents/doctor/doctorTools'
-import { getAppLanguage } from '@main/i18n'
-import { doctorMcp } from '@main/services/plugins/builtin/doctor/plugin'
-import { withComponentPreferences } from '@main/services/plugins/builtin/mcpPreferences'
 
 const logger = loggerService.withContext('DoctorServer')
 
@@ -14,12 +11,8 @@ function formatToolError(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
 }
 
-/** In-process MCP server mounted only for the doctor built-in Agent; see `agents/doctor/doctorTools`. */
-export function createDoctorServer(sessionId: string): McpServer {
-  const server = new McpServer(
-    { name: doctorMcp.name, version: '1.0.0' },
-    { instructions: doctorMcp.instructions(getAppLanguage()) }
-  )
+/** Register the doctor probe/fix tools; only mounted on `app` for the Doctor built-in Agent. */
+export function registerDoctorTools(server: McpServer, sessionId: string): void {
   for (const tool of DOCTOR_TOOLS) {
     server.registerTool(
       tool.name,
@@ -40,5 +33,4 @@ export function createDoctorServer(sessionId: string): McpServer {
       }
     )
   }
-  return withComponentPreferences(server, doctorMcp.name)
 }

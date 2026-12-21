@@ -10,7 +10,7 @@ Check the live tool schema and confirm the intended recipients before sending.
 A notification may run without an approval card. Never send a second copy of a
 scheduled result that Cherry already delivers.
 
-## Notification — `mcp__cherry-tools__notify`
+## Notification — `mcp__schedules__notify`
 
 Proactively sends the user a message and/or a workspace file through **connected
 channels** — use it to push a result, status update, or produced file without waiting to

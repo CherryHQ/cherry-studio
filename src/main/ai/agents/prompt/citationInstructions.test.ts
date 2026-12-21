@@ -16,14 +16,15 @@ describe('citationSection', () => {
   it('names the lookup tools in the runtime call form', () => {
     const prompt = citationSection(ref, true)
 
-    expect(prompt).toContain('<cherry-tools/web_search> / <cherry-tools/web_fetch>')
-    expect(prompt).toContain('<cherry-tools/kb_search> / <cherry-tools/kb_read>')
-    expect(prompt).not.toContain('mcp__cherry-tools__')
+    expect(prompt).toContain('<web-search/web_search> / <web-search/web_fetch>')
+    expect(prompt).toContain('<knowledge/kb_search> / <knowledge/kb_read>')
+    expect(prompt).not.toContain('mcp__web-search__')
+    expect(prompt).not.toContain('mcp__knowledge__')
   })
 
   it('names only the lookups the Agent can call, and nothing when it can call none', () => {
     const prompt = citationSection((server, tool) => (tool === 'web_search' ? ref(server, tool) : undefined), false)
-    expect(prompt).toContain('<cherry-tools/web_search>')
+    expect(prompt).toContain('<web-search/web_search>')
     expect(prompt).not.toContain('web_fetch')
     expect(citationSection(() => undefined, false)).toBeUndefined()
   })

@@ -253,9 +253,9 @@ describe('Pi approval identity', () => {
 
 describe('Pi MCP consent lifecycle', () => {
   setupTestDatabase()
-  const id = 'builtin.knowledge-base'
-  const tool = 'mcp__cherry_tools__kb_manage'
-  const target = { name: 'kb_manage', serverId: 'cherry-tools', serverName: 'cherry-tools' }
+  const id = 'builtin.knowledge'
+  const tool = 'mcp__knowledge__kb_manage'
+  const target = { name: 'kb_manage', serverId: 'knowledge', serverName: 'knowledge' }
   const call = {
     thread: root,
     key: callKeyOf('parent-task'),

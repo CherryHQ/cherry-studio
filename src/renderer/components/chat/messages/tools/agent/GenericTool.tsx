@@ -5,7 +5,7 @@ import { useTranslation } from 'react-i18next'
 import type { GenericToolCall, ToolContentBlock } from '@cherrystudio/agent-runtime/tools'
 import { Button, ScrollArea } from '@cherrystudio/ui'
 import { technical, StreamText } from '@renderer/components/StreamText'
-import { builtinToolLabelKey, isCherryMcpServer } from '@shared/ai/tools/cherryToolIdentity'
+import { builtinToolLabelKey, isKnownCherryMcpServer } from '@shared/ai/tools/cherryToolIdentity'
 import { parseFunctionCallToolName } from '@shared/ai/tools/mcpToolName'
 import { tryFileUrlToPath } from '@shared/utils/file'
 import { isPlainRecord, nonEmptyString } from '@shared/utils/type'
@@ -374,7 +374,8 @@ function GenericToolHeader({
 }) {
   const { t } = useTranslation()
   const parsed = parseFunctionCallToolName(tool.name)
-  const name = parsed && isCherryMcpServer(parsed.serverPart) ? parsed.toolPart : tool.name?.replace(/^builtin_/, '')
+  const name =
+    parsed && isKnownCherryMcpServer(parsed.serverPart) ? parsed.toolPart : tool.name?.replace(/^builtin_/, '')
   const title =
     name && (tool.title === name || tool.title === tool.name)
       ? t(builtinToolLabelKey(name), { defaultValue: labelText })

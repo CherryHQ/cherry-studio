@@ -43,8 +43,11 @@ unconditionally read-only operations in `readOnlyTools`. Plan mode denies
 other operations even when the user enables automatic approval. Each
 runtime consumes the [shared decision](../../../../docs/dev/references/ai/tool-approval.md#mcp-approval-contract).
 
-The plugin owns the settings for its contribution to a shared MCP server.
-For example, disabling Knowledge Base on `cherry-tools` leaves Web Search available.
+The plugin owns the settings for its contribution to a domain MCP server.
+Only `builtin.browser` and `builtin.computer-use` share the `automation`
+transport; every other built-in agent plugin owns its own domain server
+(`workspace`, `knowledge`, `schedules`, `extensions`, `files`, `app`,
+`web-search`, `image-generation`, `gen-ui`).
 Bundled and installed plugins share `plugin` and `plugin_component` rows.
 Only installed packages have a `plugin_installation` record. Its digest and
 source location describe the package. The parent owns enablement, and each
@@ -69,9 +72,12 @@ to the same alias still inherit it. Server wildcards and Agent restrictions
 continue to apply independently.
 
 The existing Browser, Computer Use and Gen UI application switches remain authoritative. The component
-keys `mcp` and `hostMcp` stay stable across transport renames. A parent switch
+key `mcp` stays stable across transport renames. A parent switch
 preserves child choices. A shared tool declares one approval owner through
 `sharedApprovalWith`, while each plugin controls its own contribution.
+Plugins with mixed bundled skills declare `runtimeOnlySkills` (withheld from
+external export) and `standaloneSkills` (kept available even when that domain's
+MCP server is disabled).
 
 Declare tools that ask by default in the endpoint’s `promptTools`. Main resolves
 these presets with sparse user changes. A reset deletes the override. Both
@@ -79,9 +85,10 @@ settings pages patch one field through `/mcp-access/:source/:id`. External MCP
 servers retain their existing rows. Built-in session tools never enter the
 external connection pool.
 
-Keep executable factories separate from catalog imports. Bind new factories in
-[builtin/aiSdk.ts](builtin/aiSdk.ts), [builtin/cherryTools.ts](builtin/cherryTools.ts)
-or [builtin/sessionMcpTools.ts](builtin/sessionMcpTools.ts) for the relevant runtime.
+Keep executable factories separate from catalog imports. Bind AI SDK factories
+in [builtin/aiSdk.ts](builtin/aiSdk.ts) and mount per-domain MCP servers from
+`src/main/ai/mcp/servers/*Server.ts` through
+[agentMcpServers.ts](../../ai/runtime/agentMcpServers.ts).
 Plugins that share a provider use the same key. The host still checks session scope,
 permissions and tool visibility. External manifests cannot supply these factories.
 

@@ -6,13 +6,21 @@ import type { BuiltinMcpContext } from '@main/ai/agents/builtin/builtinMcpContex
 import { collectAgentPluginContext } from '@main/ai/agents/prompt/pluginContext'
 import { PromptBuilder } from '@main/ai/agents/prompt/promptContext'
 import { piRoleSkillPaths } from '@main/ai/skills/piSessionSkills'
+import { DOCTOR_TOOL_NAMES } from '@main/ai/toolApproval/assistantToolNames'
 import { getAppLanguage } from '@main/i18n'
-import { doctorMcp } from '@main/services/plugins/builtin/doctor/plugin'
-import { allowsServerPlugin, doctorPlugin } from '@main/services/plugins/builtinAgentPlugins'
+import {
+  allowsMcpTool,
+  appMcp,
+  appPlugin,
+  doctorInstructions,
+  isBuiltinEnabled
+} from '@main/services/plugins/builtinAgentPlugins'
 import { isEditablePromptSection } from '@shared/ai/agentPromptSections'
+import { CHERRY_MCP_SERVER } from '@shared/ai/tools/cherryToolIdentity'
 import type { AgentEntity } from '@shared/data/api/schemas/agents'
 import { AGENT_WORKSPACE_TYPE, type AgentWorkspaceType } from '@shared/data/api/schemas/agentWorkspaces'
 
+import { buildPiMcpToolName, isPiToolDisabled } from './piMcpExtension'
 import { buildPiAgentPrompt } from './piPrompt'
 import type { loadPiSdk } from './piSdk'
 
@@ -74,13 +82,23 @@ export async function buildDurablePrompt(pi: PiSdk, options: DurablePromptOption
   })
   const agentDir = application.getPath('feature.agents.pi.root')
   const capabilities = resolveAgentCapabilities(agent)
+  const disabledList = [...options.disabledTools]
+  const doctorToolAvailable = DOCTOR_TOOL_NAMES.some(
+    (tool) =>
+      allowsMcpTool(appPlugin, appMcp, tool, disabledList) &&
+      !isPiToolDisabled(options.disabledTools, buildPiMcpToolName(CHERRY_MCP_SERVER.APP, tool), {
+        serverName: CHERRY_MCP_SERVER.APP,
+        serverId: CHERRY_MCP_SERVER.APP,
+        name: tool
+      })
+  )
   const mcpInstructions = [
     options.mcpInstructions,
     !options.channelLinked &&
     capabilities.hostTools?.doctor &&
-    (options.builtin?.mounted.has(doctorMcp.name) ??
-      allowsServerPlugin(doctorPlugin, doctorMcp, [...options.disabledTools]))
-      ? doctorMcp.instructions(getAppLanguage())
+    (options.builtin?.mounted.has(CHERRY_MCP_SERVER.APP) ?? isBuiltinEnabled(appPlugin.id)) &&
+    doctorToolAvailable
+      ? doctorInstructions(getAppLanguage())
       : undefined
   ]
     .filter(Boolean)
@@ -166,6 +184,7 @@ export async function buildDurablePrompt(pi: PiSdk, options: DurablePromptOption
       .filter(Boolean)
       .join('\n\n'),
     mcpGuidance: prompt.mcpInstructions,
+    mcpGuidanceByServer: prompt.mcpInstructionsByServer,
     blocks: prompt.blocks
   }
 }

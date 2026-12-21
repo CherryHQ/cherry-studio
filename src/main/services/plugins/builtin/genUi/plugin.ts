@@ -5,8 +5,7 @@ import type { GuidanceContext } from '../guidance'
 
 export const genUiMcp = {
   key: 'mcp',
-  register: 'registerGenUiTool',
-  name: CHERRY_MCP_SERVER.CHERRY_TOOLS,
+  name: CHERRY_MCP_SERVER.GEN_UI,
   tools: [GEN_UI_TOOL_NAME],
   guidance: {
     key: 'gen_ui',

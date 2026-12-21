@@ -3,10 +3,11 @@ import * as z from 'zod'
 
 import { application } from '@application'
 import { modelOutputToMcpResult } from '@main/ai/mcp/toolResult'
-import { cliMcp } from '@main/services/plugins/builtin/cliManager/plugin'
 import { CODE_CLI_TOOL_PRESET_BY_EXECUTABLE } from '@shared/data/presets/codeCliTools'
 
-export const [CLI_LIST_TOOL_NAME, CLI_SEARCH_TOOL_NAME, CLI_INSTALL_TOOL_NAME] = cliMcp.tools
+export const CLI_LIST_TOOL_NAME = 'cli_list'
+export const CLI_SEARCH_TOOL_NAME = 'cli_search'
+export const CLI_INSTALL_TOOL_NAME = 'cli_install'
 
 const cliSearchInputSchema = z
   .object({

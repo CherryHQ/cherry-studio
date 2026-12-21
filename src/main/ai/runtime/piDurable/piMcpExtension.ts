@@ -39,9 +39,14 @@ export function isPiToolDisabled(
   const functionCallName = buildFunctionCallToolName(tool.serverName, tool.name)
   const serverToolName = `mcp__${serverId}__${tool.name}`
   const serverNamedTool = `mcp__${tool.serverName}__${tool.name}`
+  const strippedLegacy = new Set<string>()
+  for (const entry of disabledTools) {
+    if (entry.startsWith(LEGACY_DSH_TOOL_PREFIX)) strippedLegacy.add(entry.slice(LEGACY_DSH_TOOL_PREFIX.length))
+  }
   return (
     disabledTools.has(functionCallName) ||
     isAgentMcpToolDisabled(serverToolName, disabledTools, serverId) ||
+    (strippedLegacy.size > 0 && isAgentMcpToolDisabled(serverToolName, strippedLegacy, serverId)) ||
     disabledTools.has(`${LEGACY_DSH_TOOL_PREFIX}${functionCallName}`) ||
     disabledTools.has(`${LEGACY_DSH_TOOL_PREFIX}${serverToolName}`) ||
     disabledTools.has(`${LEGACY_DSH_TOOL_PREFIX}${serverNamedTool}`)

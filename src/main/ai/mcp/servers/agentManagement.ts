@@ -28,15 +28,8 @@ import {
   CreateAgentToolInputSchema,
   CreateAssistantToolInputSchema,
   SelfUpdateToolInputSchema
-} from '@main/services/plugins/builtin/agentManagement/agentConfigToolSchemas'
-import { managementMcp } from '@main/services/plugins/builtin/agentManagement/plugin'
-import { onboardingMcp } from '@main/services/plugins/builtin/onboarding/plugin'
-import {
-  isBuiltinEnabled,
-  isPluginToolEnabled,
-  managementPlugin,
-  onboardingPlugin
-} from '@main/services/plugins/builtinAgentPlugins'
+} from '@main/services/plugins/builtin/workspace/agentConfigToolSchemas'
+import { isPluginToolEnabled, workspacePlugin } from '@main/services/plugins/builtinAgentPlugins'
 import { AgentConfigToolOutputSchema, AssistantCreateToolOutputSchema } from '@shared/ai/agentConfigToolOutput'
 import {
   AGENT_CREATE_TOOL_NAME,
@@ -44,7 +37,7 @@ import {
   CONFIG_TOOL_NAME,
   CONFIG_UPDATE_TOOL_NAME
 } from '@shared/ai/builtinTools'
-import { buildCherryBuiltinMcpToolName, isAgentMcpToolDisabled } from '@shared/ai/tools/cherryToolIdentity'
+import { buildRawMcpToolName, CHERRY_MCP_SERVER, isAgentMcpToolDisabled } from '@shared/ai/tools/cherryToolIdentity'
 import { ChannelConfigSchema } from '@shared/data/types/channel'
 
 import type { AutonomyToolsContext } from './cherryAutonomyTools'
@@ -112,10 +105,18 @@ const CHANNEL_CONFIG_SCHEMAS: Record<string, { required: string[]; optional: str
   }
 }
 
-const managementActions = managementMcp.actions
-const onboardingActions = onboardingMcp.actions
+const CONFIG_ACTIONS = [
+  'status',
+  'rename',
+  'add_channel',
+  'update_channel',
+  'remove_channel',
+  'reconnect_channel',
+  'complete_bootstrap',
+  'reset_bootstrap'
+] as const
 const ConfigInputSchema = z.object({
-  action: z.enum([...managementActions, ...onboardingActions]).describe('The action to perform'),
+  action: z.enum(CONFIG_ACTIONS).describe('The action to perform'),
   type: z
     .enum(Object.keys(CHANNEL_CONFIG_SCHEMAS) as [string, ...string[]])
     .optional()
@@ -487,8 +488,8 @@ async function runConfig(
   tasks?: TasksServerExtension,
   serverCtx?: ServerContext
 ): Promise<CallToolResult> {
-  const owner = onboardingActions.some((action) => action === args.action) ? onboardingPlugin : managementPlugin
-  if (!isPluginToolEnabled(owner, CONFIG_TOOL_NAME)) throw new Error('Config action disabled in plugin settings')
+  if (!isPluginToolEnabled(workspacePlugin, CONFIG_TOOL_NAME))
+    throw new Error('Config action disabled in plugin settings')
   if (args.action !== 'status') assertConfigMutationAuthorized(ctx)
   switch (args.action) {
     case 'status':
@@ -515,35 +516,31 @@ export function registerAgentManagement(
   ctx: AutonomyToolsContext,
   tasks?: TasksServerExtension
 ): void {
-  const management = isPluginToolEnabled(managementPlugin, CONFIG_TOOL_NAME)
-  const onboarding = isPluginToolEnabled(onboardingPlugin, CONFIG_TOOL_NAME)
+  const configEnabled = isPluginToolEnabled(workspacePlugin, CONFIG_TOOL_NAME)
+  const configUpdateEnabled = isPluginToolEnabled(workspacePlugin, CONFIG_UPDATE_TOOL_NAME)
   if (
-    (management || onboarding) &&
-    !isAgentMcpToolDisabled(buildCherryBuiltinMcpToolName(CONFIG_TOOL_NAME), ctx.disabledTools ?? [])
+    configEnabled &&
+    !isAgentMcpToolDisabled(buildRawMcpToolName(CHERRY_MCP_SERVER.WORKSPACE, CONFIG_TOOL_NAME), ctx.disabledTools ?? [])
   ) {
     const description = [
-      management && 'Inspect agent status, rename the agent or manage channels.',
-      management &&
-        ctx.selfConfigEnabled &&
-        isPluginToolEnabled(managementPlugin, CONFIG_UPDATE_TOOL_NAME) &&
-        !isAgentMcpToolDisabled(buildCherryBuiltinMcpToolName(CONFIG_UPDATE_TOOL_NAME), ctx.disabledTools ?? []) &&
+      'Inspect agent status, rename the agent or manage channels.',
+      ctx.selfConfigEnabled &&
+        configUpdateEnabled &&
+        !isAgentMcpToolDisabled(
+          buildRawMcpToolName(CHERRY_MCP_SERVER.WORKSPACE, CONFIG_UPDATE_TOOL_NAME),
+          ctx.disabledTools ?? []
+        ) &&
         `Use ${CONFIG_UPDATE_TOOL_NAME} for other settings.`,
-      onboarding && 'Complete or reset optional agent onboarding.'
+      'Complete or reset optional agent onboarding.'
     ]
       .filter(Boolean)
       .join(' ')
-    const schema = !management
-      ? ConfigInputSchema.pick({ action: true }).extend({ action: z.enum(onboardingActions) })
-      : onboarding
-        ? ConfigInputSchema
-        : ConfigInputSchema.extend({ action: z.enum(managementActions) })
     server.registerTool(
       CONFIG_TOOL_NAME,
-      { title: 'View configuration', description, inputSchema: schema },
+      { title: 'View configuration', description, inputSchema: ConfigInputSchema },
       (args, serverCtx) => runConfig(ctx, args, tasks, serverCtx)
     )
   }
-  if (!isBuiltinEnabled(managementPlugin.id)) return
   if (ctx.selfConfigEnabled) {
     server.registerTool(
       CONFIG_UPDATE_TOOL_NAME,

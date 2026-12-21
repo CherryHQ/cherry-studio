@@ -1,11 +1,9 @@
-import { McpServer } from '@modelcontextprotocol/server'
+import type { McpServer } from '@modelcontextprotocol/server'
 import * as z from 'zod'
 
 import { agentService } from '@data/services/AgentService'
 import { mcpServerService } from '@data/services/McpServerService'
 import { loggerService } from '@logger'
-import { mcpManagerMcp } from '@main/services/plugins/builtin/mcpManager/plugin'
-import { withComponentPreferences } from '@main/services/plugins/builtin/mcpPreferences'
 import { CreateMcpServerSchema } from '@shared/data/api/schemas/mcpServers'
 import { McpServerTypeSchema } from '@shared/data/types/mcpServer'
 
@@ -76,10 +74,9 @@ const InstallMcpServerInputSchema = z
  * best-effort rollback instead of leaving an active, unbound orphan. Lookup, creation, and binding
  * run in the same synchronous execution segment without an await.
  */
-export function createMcpManagerServer(agentId: string): McpServer {
-  const server = new McpServer({ name: mcpManagerMcp.name, version: '1.0.0' })
+export function registerMcpManager(server: McpServer, agentId: string): void {
   server.registerTool(
-    mcpManagerMcp.tools[0],
+    'install_mcp_server',
     { title: 'Install MCP server', description: INSTALL_TOOL_DESCRIPTION, inputSchema: InstallMcpServerInputSchema },
     async ({ activate = false, ...config }) => {
       const type = config.type ?? 'stdio'
@@ -221,5 +218,4 @@ export function createMcpManagerServer(agentId: string): McpServer {
       }
     }
   )
-  return withComponentPreferences(server, mcpManagerMcp.name)
 }

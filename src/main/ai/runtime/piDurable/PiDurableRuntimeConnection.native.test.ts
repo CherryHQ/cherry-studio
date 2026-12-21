@@ -373,8 +373,8 @@ describe('desktop Pi Durable connection', () => {
     })
     onTestFinished(() => MockApplicationUtils.resetServices())
     setScript([
-      assistantReply([toolCallPart('search', 'tool_search', { query: 'mcp__doctor__report', limit: 1 })], 'toolUse'),
-      assistantReply([toolCallPart('report', 'mcp__doctor__report', {})], 'toolUse'),
+      assistantReply([toolCallPart('search', 'tool_search', { query: 'mcp__app__report', limit: 1 })], 'toolUse'),
+      assistantReply([toolCallPart('report', 'mcp__app__report', {})], 'toolUse'),
       assistantReply('Diagnosis complete')
     ])
 
@@ -403,11 +403,11 @@ describe('desktop Pi Durable connection', () => {
     ]) {
       expect(offeredTools).not.toContain(name)
     }
-    expect(script.calls[1].tools.map(({ name }) => name)).toContain('mcp__doctor__report')
+    expect(script.calls[1].tools.map(({ name }) => name)).toContain('mcp__app__report')
     expect(script.calls[2].messages).toContainEqual(
       expect.objectContaining({
         role: 'toolResult',
-        toolName: 'mcp__doctor__report',
+        toolName: 'mcp__app__report',
         isError: false,
         content: [expect.objectContaining({ text: expect.stringContaining('diagnostic-marker') })]
       })
@@ -937,11 +937,11 @@ describe('desktop Pi Durable connection', () => {
     const { buildAgentMcpServers } = await vi.importActual<typeof AgentMcpServers>('../agentMcpServers')
     mocks.mcpServers.mockImplementation((...args: Parameters<typeof buildAgentMcpServers>) => {
       const servers = buildAgentMcpServers(...args)
-      return { assistant: servers.assistant }
+      return { workspace: servers.workspace }
     })
     const desktop = await prepareDurableDesktop(input)
     try {
-      const tool = desktop.mcp.extension.tools!.find((tool) => tool.name === 'mcp__assistant__create_agent')!
+      const tool = desktop.mcp.extension.tools!.find((tool) => tool.name === 'mcp__workspace__create_agent')!
       const args = { name: 'Created Agent', instructions: 'Help with testing.' }
       const thread = runtimeId<'thread'>('root')
       const key = callKeyOf('agent-create')
@@ -2754,7 +2754,7 @@ describe('desktop Pi Durable connection', () => {
 
     it('exposes configuration arguments to the model when tool_search loads the deferred tool', async () => {
       snapshot.agent.disabledTools = ['codemode']
-      const name = 'mcp__cherry_tools__config_update'
+      const name = 'mcp__workspace__config_update'
       setScript([callTool('search', 'tool_search', { query: name, limit: 1 }), assistantReply('Found settings')])
       const { connection, events } = await connect()
       await connection.send({ message: message('Find the settings tool') })
@@ -2791,7 +2791,7 @@ describe('desktop Pi Durable connection', () => {
           trigger: { kind: 'interval', ms: 3_600_000 },
           workspace: { type: 'system' }
         })
-        const cron = 'mcp__cherry_tools__cron'
+        const cron = 'mcp__schedules__cron'
         const search = () => callTool('search', 'tool_search', { query: cron, limit: 1 })
         const update = (message: string) => callTool('update', cron, { action: 'update', id: task.id, message })
         const held = gate()
@@ -3299,7 +3299,7 @@ describe('desktop Pi Durable connection', () => {
     expect(script.calls[0].systemPrompt).toContain('Current branch: feat/branch-a')
     expect(script.calls[0].systemPrompt).toContain(initialTime.toLocaleTimeString())
     expect(script.calls[0].systemPrompt).toContain('## Inline UI')
-    expect(script.calls[0].systemPrompt).toContain('`mcp__cherry_tools__render_ui`')
+    expect(script.calls[0].systemPrompt).toContain('`mcp__gen_ui__render_ui`')
     expect(script.calls[0].systemPrompt).not.toContain('<plugin_context>\n## Workspace Context from Plugins')
 
     vi.setSystemTime(laterTime)
@@ -3313,7 +3313,7 @@ describe('desktop Pi Durable connection', () => {
     expect(script.calls[1].systemPrompt).toContain(initialTime.toLocaleTimeString())
     expect(script.calls[1].systemPrompt).not.toContain(laterTime.toLocaleTimeString())
     expect(script.calls[1].systemPrompt).toContain('## Inline UI')
-    expect(script.calls[1].systemPrompt).toContain('`mcp__cherry_tools__render_ui`')
+    expect(script.calls[1].systemPrompt).toContain('`mcp__gen_ui__render_ui`')
 
     branch = null
     events.length = 0
@@ -5008,7 +5008,7 @@ describe('desktop Pi Durable connection', () => {
     expect(script.calls[1].systemPrompt).toContain(initialTime.toLocaleTimeString())
     expect(script.calls[1].systemPrompt).not.toContain(laterTime.toLocaleTimeString())
     expect(script.calls[1].systemPrompt).toContain('## Inline UI')
-    expect(script.calls[1].systemPrompt).toContain('`mcp__cherry_tools__render_ui`')
+    expect(script.calls[1].systemPrompt).toContain('`mcp__gen_ui__render_ui`')
   })
 
   it('never collects or delivers plugin_context for sealed Agents across tool continuations and queued follow-ups', async () => {

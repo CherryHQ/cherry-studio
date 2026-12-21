@@ -14,7 +14,7 @@ import { collectMcpToolResources } from '@main/ai/messages/mcpToolResources'
 import { bindChatApprovals } from '@main/ai/toolApproval/chatGate'
 import { resolveKnowledgeBaseScope } from '@main/ai/utils/knowledgeScope'
 import type { AutomationRun } from '@main/services/automation'
-import { knowledgeMcp } from '@main/services/plugins/builtin/knowledgeBase/plugin'
+import { knowledgeMcp } from '@main/services/plugins/builtin/knowledge/plugin'
 import {
   browserPlugin,
   isAutomationSurfaceEnabled,

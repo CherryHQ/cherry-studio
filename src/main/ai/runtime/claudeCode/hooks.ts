@@ -32,11 +32,11 @@ const logger = loggerService.withContext('ClaudeCodeHooks')
 const EXIT_PLAN_MODE_TOOL_NAME = 'ExitPlanMode'
 
 // Tools whose successful completion mutates the workspace and therefore breaks a no-progress run:
-// the native edit tools, plus the assistant-files MCP tools (referenced by runtime name).
+// the native edit tools, plus the host file MCP tools on `files` (referenced by runtime name).
 const RUN_BREAK_TOOLS: ReadonlySet<string> = new Set([
   ...BASH_RUN_BREAK_TOOLS,
-  buildRawMcpToolName(CHERRY_MCP_SERVER.ASSISTANT_FILES, SAVE_ATTACHMENT_TOOL_NAME),
-  buildRawMcpToolName(CHERRY_MCP_SERVER.ASSISTANT_FILES, MOVE_TO_TRASH_TOOL_NAME)
+  buildRawMcpToolName(CHERRY_MCP_SERVER.FILES, SAVE_ATTACHMENT_TOOL_NAME),
+  buildRawMcpToolName(CHERRY_MCP_SERVER.FILES, MOVE_TO_TRASH_TOOL_NAME)
 ])
 
 const sessionState = () => application.get('ClaudeCodeSessionStateService')

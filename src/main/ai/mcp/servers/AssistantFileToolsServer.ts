@@ -1,4 +1,4 @@
-import { type CallToolResult, McpServer } from '@modelcontextprotocol/server'
+import type { CallToolResult, McpServer } from '@modelcontextprotocol/server'
 
 import { loggerService } from '@logger'
 import { listAgentSessionAttachments } from '@main/ai/messages/agentSessionAttachments'
@@ -20,7 +20,6 @@ import {
   saveAttachmentInputSchema,
   saveAttachmentToWorkspace
 } from '@main/ai/tools/saveAttachment'
-import { withComponentPreferences } from '@main/services/plugins/builtin/mcpPreferences'
 import { isAbortError } from '@main/utils/error'
 import { READ_FILE_TOOL_NAME, readFileInputSchema } from '@shared/ai/builtinTools'
 import type { AgentWorkspaceType } from '@shared/data/api/schemas/agentWorkspaces'
@@ -58,9 +57,7 @@ async function runTool(name: string, signal: AbortSignal, run: () => Promise<unk
   }
 }
 
-export function createAssistantFileToolsServer(context: AssistantFileToolContext): McpServer {
-  const server = new McpServer({ name: 'assistant-files', version: '1.0.0' })
-
+export function registerAssistantFileTools(server: McpServer, context: AssistantFileToolContext): void {
   server.registerTool(
     READ_FILE_TOOL_NAME,
     { title: READ_FILE_TITLE, description: READ_FILE_DESCRIPTION, inputSchema: readFileInputSchema },
@@ -99,6 +96,4 @@ export function createAssistantFileToolsServer(context: AssistantFileToolContext
         moveWorkspaceItemToTrash(context.workspacePath, input, ctx.mcpReq.signal, context.workspaceType)
       )
   )
-
-  return withComponentPreferences(server, 'assistant-files')
 }

@@ -4,7 +4,9 @@ import type { InstalledSkill } from '@shared/data/api/schemas/skills'
 
 /** Bundled skills whose tools only exist inside Cherry; never project them to ~/.agents/skills. */
 export const CHERRY_RUNTIME_ONLY_BUILTIN_SKILLS = [
-  ...builtinAgentPlugins.flatMap<string>((plugin) => (plugin.runtimeOnly ? plugin.skills : []))
+  ...builtinAgentPlugins.flatMap<string>((plugin) =>
+    plugin.runtimeOnly ? plugin.skills : 'runtimeOnlySkills' in plugin ? plugin.runtimeOnlySkills : []
+  )
 ] as const
 
 const CHERRY_RUNTIME_ONLY = new Set<string>(CHERRY_RUNTIME_ONLY_BUILTIN_SKILLS)

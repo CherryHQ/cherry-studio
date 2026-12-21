@@ -115,9 +115,11 @@ describe('capturePiConnectionSnapshot', () => {
   })
 
   it.each([
+    'mcp__schedules__cron',
     'mcp__cherry-tools__cron',
     'mcp__cherry_tools__cron',
     'mcp__cherryTools__cron',
+    'mcp__schedules__*',
     'mcp__cherry-tools__*',
     'mcp__*'
   ])('omits guidance for a disabled scheduling tool (%s)', async (rule) => {
@@ -128,14 +130,14 @@ describe('capturePiConnectionSnapshot', () => {
 
   it('uses the current Agent restrictions after catalog discovery and keeps that scope for the connection', async () => {
     mocks.warmToolsCache.mockImplementationOnce(async () => {
-      mocks.getAgent.mockReturnValue({ ...agent, disabledTools: ['mcp__cherry_tools__*'] })
+      mocks.getAgent.mockReturnValue({ ...agent, disabledTools: ['mcp__knowledge__*'] })
     })
     const snapshot = await capturePiConnectionSnapshot('session-1', agent.id, 'provider::model', ['selected'], true)
-    expect(snapshot.builtinMcp.allowsTool('cherry-tools', 'kb_list')).toBe(false)
+    expect(snapshot.builtinMcp.allowsTool('knowledge', 'kb_list')).toBe(false)
     expect(snapshot.mcpInstructions ?? '').not.toContain('kb_list')
     mocks.getAgent.mockReturnValue(agent)
     const next = await capturePiConnectionSnapshot('session-1', agent.id, 'provider::model', ['selected'])
-    expect(next.builtinMcp.allowsTool('cherry-tools', 'kb_list')).toBe(true)
+    expect(next.builtinMcp.allowsTool('knowledge', 'kb_list')).toBe(true)
     expect(next.mcpInstructions).toContain('kb_list')
     expect(next.signature).not.toBe(snapshot.signature)
   })
@@ -157,7 +159,7 @@ describe('capturePiConnectionSnapshot', () => {
     const before = await signature()
     mocks.listLocalSkillPaths.mockResolvedValue(['/workspace/unrelated'])
     expect(await signature()).toBe(before)
-    mockBuiltinPlugins([], { 'builtin.feedback': { disabledSkills: ['cherry-studio-feedback'] } })
+    mockBuiltinPlugins([], { 'builtin.app': { disabledSkills: ['cherry-studio-feedback'] } })
     expect(await signature()).not.toBe(before)
   })
 
@@ -165,14 +167,14 @@ describe('capturePiConnectionSnapshot', () => {
     const signature = async () =>
       (await capturePiConnectionSnapshot('session-1', agent.id, 'provider::model')).signature
     const before = await signature()
-    mockBuiltinPlugins(['builtin.cherry-doctor', 'builtin.knowledge-base'])
+    mockBuiltinPlugins(['builtin.app', 'builtin.knowledge'])
     expect(await signature()).toBe(before)
   })
 
   it('limits plugin guidance to the selected bases and permitted tools across warm connections', async () => {
     mocks.getAgent.mockReturnValue({
       ...agent,
-      disabledTools: ['mcp__cherry-tools__web_search', 'mcp__cherry_tools__kb_search']
+      disabledTools: ['mcp__web-search__web_search', 'mcp__knowledge__kb_search']
     })
     const snapshot = (bases: string[]) => capturePiConnectionSnapshot('session-1', agent.id, 'provider::model', bases)
     const unbound = await snapshot([])
@@ -191,7 +193,7 @@ describe('capturePiConnectionSnapshot', () => {
     }
   })
 
-  it.each(['builtin.artifacts', 'builtin.memory', 'builtin.skill-manager', 'builtin.mcp-manager'])(
+  it.each(['builtin.files', 'builtin.workspace', 'builtin.extensions'])(
     'rebuilds cached servers when %s changes without a skill list change',
     async (id) => {
       const snapshot = () => capturePiConnectionSnapshot('session-1', agent.id, 'provider::model')
@@ -219,9 +221,9 @@ describe('capturePiConnectionSnapshot', () => {
 
   it('retains knowledge guidance only while the referenced tool is available', async () => {
     const snapshot = () => capturePiConnectionSnapshot('session-1', agent.id, 'provider::model', ['selected'])
-    mockBuiltinPlugins([], { 'builtin.knowledge-base': { tools: { mcp: { kb_search: { enabled: false } } } } })
+    mockBuiltinPlugins([], { 'builtin.knowledge': { tools: { mcp: { kb_search: { enabled: false } } } } })
     expect((await snapshot()).mcpInstructions).toContain('Use kb_list')
-    mockBuiltinPlugins([], { 'builtin.knowledge-base': { tools: { mcp: { kb_list: { enabled: false } } } } })
+    mockBuiltinPlugins([], { 'builtin.knowledge': { tools: { mcp: { kb_list: { enabled: false } } } } })
     expect((await snapshot()).mcpInstructions ?? '').not.toContain('Use kb_list')
   })
 

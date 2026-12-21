@@ -10,7 +10,7 @@ import { application } from '@application'
 import { type ToolGuardContext, validateToolGuardRules } from '@main/ai/toolApproval/toolGuards'
 import { SESSION_CREATE_TOOL_NAME, SESSION_SEND_TOOL_NAME } from '@shared/ai/agentSessionDelivery'
 import { KB_MANAGE_TOOL_NAME } from '@shared/ai/builtinTools'
-import { buildCherryBuiltinMcpToolName } from '@shared/ai/tools/cherryToolIdentity'
+import { buildRawMcpToolName, CHERRY_MCP_SERVER } from '@shared/ai/tools/cherryToolIdentity'
 
 const mocks = vi.hoisted(() => ({
   checkSkillRuntimeDependencies: vi.fn<() => Promise<{ deny?: string; warning?: string }>>(),
@@ -33,9 +33,18 @@ import { CLAUDE_TOOL_GUARD_RULES, GLOBAL_INSTALL_PLAN_DENIAL, GLOBAL_INSTALL_UNA
 
 const INTERACTIVE = { currentTurn: 'interactive', userResponse: 'stream' } as const
 const HEADLESS = { currentTurn: 'headless', userResponse: 'unavailable' } as const
-const WITHOUT_HOST_TOOLS: ReadonlySet<string> = new Set(['cherry-tools', 'agent-memory', 'skills', 'mcp-manager'])
-const WITH_HOST_TOOLS: ReadonlySet<string> = new Set([...WITHOUT_HOST_TOOLS, 'assistant', 'assistant-files'])
-const ASSISTANT_APPROVAL_REQUIRED_RUNTIME_NAMES = ['mcp__assistant__diagnose', 'mcp__assistant__update_agent']
+const WITHOUT_HOST_TOOLS: ReadonlySet<string> = new Set([
+  CHERRY_MCP_SERVER.WORKSPACE,
+  CHERRY_MCP_SERVER.KNOWLEDGE,
+  CHERRY_MCP_SERVER.SCHEDULES,
+  CHERRY_MCP_SERVER.EXTENSIONS,
+  CHERRY_MCP_SERVER.FILES,
+  CHERRY_MCP_SERVER.WEB_SEARCH,
+  CHERRY_MCP_SERVER.IMAGE_GENERATION,
+  CHERRY_MCP_SERVER.GEN_UI
+])
+const WITH_HOST_TOOLS: ReadonlySet<string> = new Set([...WITHOUT_HOST_TOOLS, CHERRY_MCP_SERVER.APP])
+const ASSISTANT_APPROVAL_REQUIRED_RUNTIME_NAMES = ['mcp__app__diagnose', 'mcp__workspace__update_agent']
 
 function makeCtx(
   overrides: Partial<ToolGuardContext> & { mountedServers?: ReadonlySet<string> } = {}
@@ -282,7 +291,7 @@ describe('CLAUDE_TOOL_GUARD_RULES', () => {
 
   // Catches a subagent drawing UI that only the user's conversation shows and its parent never reads.
   describe('gen-ui-subagent', () => {
-    const toolName = 'mcp__cherry-tools__render_ui'
+    const toolName = 'mcp__gen-ui__render_ui'
 
     it.each(['default', 'bypassPermissions'] as const)('denies render_ui from a subagent under %s', async (mode) => {
       expect(await evaluate(makeCtx({ toolName, permissionMode: mode, fromSubagent: true }))).toMatchObject({
@@ -293,7 +302,7 @@ describe('CLAUDE_TOOL_GUARD_RULES', () => {
 
     it('leaves render_ui on the main thread and other subagent tools alone', async () => {
       expect(await evaluate(makeCtx({ toolName }))).toBeUndefined()
-      expect(await evaluate(makeCtx({ toolName: 'mcp__cherry-tools__kb_search', fromSubagent: true }))).toBeUndefined()
+      expect(await evaluate(makeCtx({ toolName: 'mcp__knowledge__kb_search', fromSubagent: true }))).toBeUndefined()
     })
   })
 
@@ -313,7 +322,7 @@ describe('CLAUDE_TOOL_GUARD_RULES', () => {
     )
 
     it('rejects disabled tools before requesting consent', async () => {
-      const toolName = buildCherryBuiltinMcpToolName(KB_MANAGE_TOOL_NAME)
+      const toolName = buildRawMcpToolName(CHERRY_MCP_SERVER.KNOWLEDGE, KB_MANAGE_TOOL_NAME)
       const decision = await evaluate(makeCtx({ toolName, isDisabled: () => true }))
       expect(decision?.ruleId).toBe('disabled-tool')
       expect(decision?.effect).toBe('deny')
@@ -368,7 +377,7 @@ describe('CLAUDE_TOOL_GUARD_RULES', () => {
         )
         expect(decision).toMatchObject({
           effect: 'deny',
-          reason: expect.stringContaining('mcp__assistant-files__move_to_trash')
+          reason: expect.stringContaining('mcp__files__move_to_trash')
         })
       }
     })
@@ -377,7 +386,7 @@ describe('CLAUDE_TOOL_GUARD_RULES', () => {
       const decision = await evaluate(makeCtx({ builtinRole: 'support', toolName: 'mcp__files__delete_file' }))
       expect(decision).toMatchObject({
         effect: 'deny',
-        reason: expect.stringContaining('mcp__assistant-files__move_to_trash')
+        reason: expect.stringContaining('mcp__files__move_to_trash')
       })
     })
 
@@ -394,7 +403,7 @@ describe('CLAUDE_TOOL_GUARD_RULES', () => {
       )
       expect(decision).toMatchObject({
         effect: 'deny',
-        reason: expect.stringContaining('mcp__assistant-files__move_to_trash')
+        reason: expect.stringContaining('mcp__files__move_to_trash')
       })
     })
   })
@@ -828,7 +837,7 @@ describe('CLAUDE_TOOL_GUARD_RULES', () => {
   })
 
   describe('MCP approval', () => {
-    const kbManage = buildCherryBuiltinMcpToolName(KB_MANAGE_TOOL_NAME)
+    const kbManage = buildRawMcpToolName(CHERRY_MCP_SERVER.KNOWLEDGE, KB_MANAGE_TOOL_NAME)
 
     it.each(['default', 'acceptEdits'] as const)('asks under %s', async (mode) => {
       const decision = await evaluate(makeCtx({ toolName: kbManage, permissionMode: mode }))
@@ -867,17 +876,19 @@ describe('CLAUDE_TOOL_GUARD_RULES', () => {
     })
   })
 
-  it.each(['kb_manage', 'config_update', 'agent_create', 'mcp_events_watch'])(
-    'uses the same Full Access behavior for %s',
-    async (name) => {
-      const toolName = buildCherryBuiltinMcpToolName(name)
-      await expect(evaluate(makeCtx({ toolName, permissionMode: 'bypassPermissions' }))).resolves.toBeUndefined()
-      await expect(evaluate(makeCtx({ toolName, permissionMode: 'auto' }))).resolves.toMatchObject({ effect: 'ask' })
-    }
-  )
+  it.each([
+    [CHERRY_MCP_SERVER.KNOWLEDGE, 'kb_manage'],
+    [CHERRY_MCP_SERVER.WORKSPACE, 'config_update'],
+    [CHERRY_MCP_SERVER.WORKSPACE, 'agent_create'],
+    [CHERRY_MCP_SERVER.EXTENSIONS, 'mcp_events_watch']
+  ] as const)('uses the same Full Access behavior for %s/%s', async (server, name) => {
+    const toolName = buildRawMcpToolName(server, name)
+    await expect(evaluate(makeCtx({ toolName, permissionMode: 'bypassPermissions' }))).resolves.toBeUndefined()
+    await expect(evaluate(makeCtx({ toolName, permissionMode: 'auto' }))).resolves.toMatchObject({ effect: 'ask' })
+  })
 
   describe.each([SESSION_CREATE_TOOL_NAME, SESSION_SEND_TOOL_NAME])('delegation approval: %s', (name) => {
-    const toolName = buildCherryBuiltinMcpToolName(name)
+    const toolName = buildRawMcpToolName(CHERRY_MCP_SERVER.WORKSPACE, name)
 
     it.each(['bypassPermissions'] as const)('does not ask in an interactive %s turn', async (permissionMode) => {
       await expect(evaluate(makeCtx({ toolName, permissionMode }))).resolves.toBeUndefined()
@@ -1039,8 +1050,8 @@ describe('readonly-event-turn guard', () => {
       'Bash',
       'Write',
       'Edit',
-      'mcp__cherry-tools__mcp_task_cancel',
-      'mcp__cherry-tools__mcp_events_unwatch',
+      'mcp__extensions__mcp_task_cancel',
+      'mcp__extensions__mcp_events_unwatch',
       'mcp__external__mutate'
     ]) {
       const decision = await evaluate(
@@ -1054,13 +1065,7 @@ describe('readonly-event-turn guard', () => {
       expect(decision?.effect).toBe('deny')
     }
 
-    for (const allowedTool of [
-      'Read',
-      'Glob',
-      'Grep',
-      'mcp__cherry-tools__mcp_task_list',
-      'mcp__cherry-tools__notify'
-    ]) {
+    for (const allowedTool of ['Read', 'Glob', 'Grep', 'mcp__extensions__mcp_task_list', 'mcp__schedules__notify']) {
       await expect(
         evaluate(
           makeCtx({
@@ -1076,9 +1081,13 @@ describe('readonly-event-turn guard', () => {
 
 describe('mounted MCP settings', () => {
   it('allows trusted reads in Plan but keeps auto-approved mutations blocked', async () => {
-    mockBuiltinPlugins([], { 'builtin.knowledge-base': { tools: { mcp: { kb_manage: { autoApprove: true } } } } })
-    for (const name of ['kb_read', 'web_search', 'kb_manage']) {
-      const toolName = buildCherryBuiltinMcpToolName(name)
+    mockBuiltinPlugins([], { 'builtin.knowledge': { tools: { mcp: { kb_manage: { autoApprove: true } } } } })
+    for (const [server, name] of [
+      [CHERRY_MCP_SERVER.KNOWLEDGE, 'kb_read'],
+      [CHERRY_MCP_SERVER.WEB_SEARCH, 'web_search'],
+      [CHERRY_MCP_SERVER.KNOWLEDGE, 'kb_manage']
+    ] as const) {
+      const toolName = buildRawMcpToolName(server, name)
       const result = await evaluate(makeCtx({ toolName, permissionMode: 'plan' }))
       if (name === 'kb_manage') expect(result?.effect).toBe('deny')
       else expect(result).toBeUndefined()
@@ -1088,24 +1097,27 @@ describe('mounted MCP settings', () => {
   it('uses the same choices for SDK discovery and invocation without approving undeclared names', async () => {
     mockBuiltinPlugins([], {
       'builtin.web-search': { tools: { mcp: { web_fetch: { autoApprove: false } } } },
-      'builtin.knowledge-base': { tools: { mcp: { kb_manage: { autoApprove: true } } } },
-      'builtin.agent-collaboration': { tools: { mcp: { session_send: { autoApprove: true } } } }
+      'builtin.knowledge': { tools: { mcp: { kb_manage: { autoApprove: true } } } },
+      'builtin.workspace': { tools: { mcp: { session_send: { autoApprove: true } } } }
     })
-    const auto = automaticMcpNames(
-      new Set(
-        ['kb_manage', 'render_ui', 'session_rename', 'session_send', 'web_fetch'].map(buildCherryBuiltinMcpToolName)
-      )
-    )
-    for (const name of ['kb_manage', 'render_ui', 'session_rename', 'session_send']) {
-      const id = buildCherryBuiltinMcpToolName(name)
+    const entries = [
+      [CHERRY_MCP_SERVER.KNOWLEDGE, 'kb_manage'],
+      [CHERRY_MCP_SERVER.GEN_UI, 'render_ui'],
+      [CHERRY_MCP_SERVER.WORKSPACE, 'session_rename'],
+      [CHERRY_MCP_SERVER.WORKSPACE, 'session_send'],
+      [CHERRY_MCP_SERVER.WEB_SEARCH, 'web_fetch']
+    ] as const
+    const auto = automaticMcpNames(new Set(entries.map(([server, name]) => buildRawMcpToolName(server, name))))
+    for (const [server, name] of entries.slice(0, 4)) {
+      const id = buildRawMcpToolName(server, name)
       expect(auto).toContain(id)
       expect(await evaluate(makeCtx({ toolName: id }))).toBeUndefined()
     }
-    expect(auto).not.toContain('mcp__cherry-tools__web_fetch')
+    expect(auto).not.toContain('mcp__web-search__web_fetch')
     await expect(
       evaluate(
         makeCtx({
-          toolName: 'mcp__cherry-tools__session_send',
+          toolName: 'mcp__workspace__session_send',
           permissionMode: 'bypassPermissions',
           interaction: HEADLESS
         })
@@ -1113,10 +1125,10 @@ describe('mounted MCP settings', () => {
     ).resolves.toMatchObject({ effect: 'deny' })
     await expect(
       evaluate(
-        makeCtx({ toolName: 'mcp__cherry-tools__session_send', permissionMode: 'default', interaction: INTERACTIVE })
+        makeCtx({ toolName: 'mcp__workspace__session_send', permissionMode: 'default', interaction: INTERACTIVE })
       )
     ).resolves.toBeUndefined()
-    for (const name of ['mcp__cherry-tools__future_mutator', 'mcp__assistant__navigate', 'mcp__weather__render_ui']) {
+    for (const name of ['mcp__workspace__future_mutator', 'mcp__app__navigate', 'mcp__weather__render_ui']) {
       expect(await evaluate(makeCtx({ toolName: name }))).toBeUndefined()
       expect(auto).not.toContain(name)
     }

@@ -2,7 +2,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 
-import { type CallToolResult, McpServer } from '@modelcontextprotocol/server'
+import type { CallToolResult, McpServer } from '@modelcontextprotocol/server'
 import { app } from 'electron'
 import * as z from 'zod'
 
@@ -18,16 +18,20 @@ import {
   toolOutput,
   updateAgentFromTool
 } from '@main/ai/agents/agentConfigTool'
-import { type AssistantToolName, DEFAULT_ASSISTANT_TOOL_NAMES } from '@main/ai/toolApproval/assistantToolNames'
+import {
+  APP_HOST_TOOL_NAMES,
+  type AppHostToolName,
+  type AssistantToolName,
+  WORKSPACE_HOST_TOOL_NAMES,
+  type WorkspaceHostToolName
+} from '@main/ai/toolApproval/assistantToolNames'
 import { compareLogFileNames, type LogFileName, parseLogFileName } from '@main/core/logger/logFileName'
 import {
   CreateAgentToolInputSchema,
   CreateAssistantToolInputSchema,
   UpdateAgentToolInputSchema
-} from '@main/services/plugins/builtin/agentManagement/agentConfigToolSchemas'
-import { feedbackMcp } from '@main/services/plugins/builtin/feedback/plugin'
-import { withComponentPreferences } from '@main/services/plugins/builtin/mcpPreferences'
-import { isAssistantToolEnabled } from '@main/services/plugins/builtinAgentPlugins'
+} from '@main/services/plugins/builtin/workspace/agentConfigToolSchemas'
+import { isAppToolEnabled, isWorkspaceHostToolEnabled } from '@main/services/plugins/builtinAgentPlugins'
 import { readTailLines } from '@main/utils/file'
 import { providerChatBaseUrl } from '@main/utils/providerEndpoint'
 import { AgentConfigToolOutputSchema, AssistantCreateToolOutputSchema } from '@shared/ai/agentConfigToolOutput'
@@ -742,17 +746,21 @@ ${Object.values(APPLY_SETTING_REGISTRY)
     )
 }
 
-export function createAssistantServer(
+export function registerAppHostTools(
+  server: McpServer,
+  enabledToolNames: readonly AppHostToolName[] = APP_HOST_TOOL_NAMES
+): void {
+  for (const name of enabledToolNames) {
+    if (isAppToolEnabled(name)) ASSISTANT_TOOLS[name](server)
+  }
+}
+
+export function registerWorkspaceHostTools(
+  server: McpServer,
   defaultModel?: UniqueModelId,
-  enabledToolNames: readonly AssistantToolName[] = DEFAULT_ASSISTANT_TOOL_NAMES
-): McpServer {
-  const names = new Set(enabledToolNames.filter(isAssistantToolEnabled))
-  const server = new McpServer(
-    { name: 'assistant', version: '1.0.0' },
-    {
-      instructions: names.has('prepare_diagnostic_report') ? feedbackMcp.instructions : undefined
-    }
-  )
-  for (const name of names) ASSISTANT_TOOLS[name](server, defaultModel)
-  return withComponentPreferences(server, 'assistant')
+  enabledToolNames: readonly WorkspaceHostToolName[] = WORKSPACE_HOST_TOOL_NAMES
+): void {
+  for (const name of enabledToolNames) {
+    if (isWorkspaceHostToolEnabled(name)) ASSISTANT_TOOLS[name](server, defaultModel)
+  }
 }

@@ -8,7 +8,7 @@ import { projectPiCanonicalToolCall } from '@main/utils/builtinToolAdapter'
 import { AGENT_RUNTIME_CAPABILITIES } from '@shared/ai/agentRuntimeCapabilities'
 import { REPORT_ARTIFACTS_TOOL_NAME, reportArtifactsInputSchema } from '@shared/ai/builtinTools'
 import { PI_TOOL_CALL_TOOL_NAME, PI_TOOL_EXEC_TOOL_NAME, PI_TOOL_SEARCH_TOOL_NAME } from '@shared/ai/piBuiltinTools'
-import { normalizeCherryMcpServerId } from '@shared/ai/tools/cherryToolIdentity'
+import { CHERRY_MCP_SERVER, matchesCherryServer, normalizeCherryMcpServerId } from '@shared/ai/tools/cherryToolIdentity'
 import { parseFunctionCallToolName } from '@shared/ai/tools/mcpToolName'
 import type { McpServer } from '@shared/data/types/mcpServer'
 import type { CherryMessagePart, CherryUIMessage } from '@shared/data/types/message'
@@ -129,7 +129,11 @@ export class PiMessageMetadata {
         if (call.status !== 'ok' || existingCalls.has(call.id)) continue
         const metadata = toolProviderMetadata(call.name, this.resolveToolMetadata?.(call.name), call.arguments, null)
         const tool = metadata.cherry.tool
-        if (tool.type !== 'mcp' || tool.serverName !== 'cherry-tools' || tool.name !== REPORT_ARTIFACTS_TOOL_NAME)
+        if (
+          tool.type !== 'mcp' ||
+          !matchesCherryServer(tool.serverName, CHERRY_MCP_SERVER.FILES, ['cherry-tools']) ||
+          tool.name !== REPORT_ARTIFACTS_TOOL_NAME
+        )
           continue
         const input = reportArtifactsInputSchema.safeParse(call.arguments)
         if (!input.success) continue

@@ -10,8 +10,7 @@ export const imagePlugin = {
   mcpServers: [
     {
       key: 'mcp',
-      register: 'registerImageTool',
-      name: CHERRY_MCP_SERVER.CHERRY_TOOLS,
+      name: CHERRY_MCP_SERVER.IMAGE_GENERATION,
       tools: [GENERATE_IMAGE_TOOL_NAME],
       instructions:
         'Use generate_image for image creation. If no painting model is configured, relay the setup message instead of claiming success.'

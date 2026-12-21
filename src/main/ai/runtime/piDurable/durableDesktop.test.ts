@@ -179,10 +179,10 @@ describe('Pi Durable desktop tools of a user Agent', () => {
       expect(await check(dangerousPiName)).toBe('granted')
       mcpServerService.update(server.id, { toolSettings: { [safeRead]: { autoApprove: false } } })
       expect(await check(safePiName)).toBe('denied')
-      expect(await check('mcp__cherry_tools__web_search')).toBe('granted')
-      expect(desktop.mcp.metadata.has('mcp__cherry_tools__kb_manage')).toBe(false)
+      expect(await check('mcp__web_search__web_search')).toBe('granted')
+      expect(desktop.mcp.metadata.has('mcp__knowledge__kb_manage')).toBe(false)
       mockBuiltinPlugins([], { 'builtin.web-search': { tools: { mcp: { web_search: { autoApprove: false } } } } })
-      expect(await check('mcp__cherry_tools__web_search')).toBe('denied')
+      expect(await check('mcp__web_search__web_search')).toBe('denied')
     } finally {
       await desktop.close()
     }
@@ -208,8 +208,8 @@ describe('Pi Durable desktop tools of a user Agent', () => {
       workspace: { type: 'user', workspaceId: workspace.id }
     })
     const input: AgentRuntimeConnectInput = { sessionId: session.id, agentId: agent.id, modelId: MODEL }
-    const reads = ['mcp__cherry_tools__kb_search', 'mcp__cherry_tools__kb_list', 'mcp__cherry_tools__kb_read']
-    const manage = 'mcp__cherry_tools__kb_manage'
+    const reads = ['mcp__knowledge__kb_search', 'mcp__knowledge__kb_list', 'mcp__knowledge__kb_read']
+    const manage = 'mcp__knowledge__kb_manage'
     const desktop = await prepareDurableDesktop(input)
     try {
       expect(desktop.agentConfig.tools).toMatchObject({
@@ -251,7 +251,7 @@ describe('Pi Durable desktop tools of a user Agent', () => {
     const desktop = await prepareDurableDesktop({ sessionId: session.id, agentId: agent.id, modelId: MODEL })
     try {
       const removesRenderUi = {
-        remove: expect.arrayContaining([expect.objectContaining({ name: 'mcp__cherry_tools__render_ui' })])
+        remove: expect.arrayContaining([expect.objectContaining({ name: 'mcp__gen_ui__render_ui' })])
       }
       expect(desktop.agentConfig.tools).not.toMatchObject(removesRenderUi)
       expect(desktop.childAgentConfig.tools).toMatchObject(removesRenderUi)
@@ -341,7 +341,7 @@ describe('Pi Durable desktop tools of a user Agent', () => {
     const desktop = await prepareDurableDesktop(input)
     try {
       expect(desktop.agentConfig.tools).toMatchObject({
-        remove: expect.arrayContaining([expect.objectContaining({ name: 'mcp__cherry_tools__agent_create' })])
+        remove: expect.arrayContaining([expect.objectContaining({ name: 'mcp__workspace__agent_create' })])
       })
     } finally {
       await desktop.close()
@@ -368,7 +368,7 @@ describe('Pi Durable desktop tools of a user Agent', () => {
       await expect(desktop.reconcile(input, active)).rejects.toThrow(
         t('agent.session.pi.legacy_tool_policy_unresolved')
       )
-      expect(await authorize(desktop.approval, 'mcp__cherry_tools__agent_create')).toBe('block')
+      expect(await authorize(desktop.approval, 'mcp__workspace__agent_create')).toBe('block')
     } finally {
       await desktop.close()
     }

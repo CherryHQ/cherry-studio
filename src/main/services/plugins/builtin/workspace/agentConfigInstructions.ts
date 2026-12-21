@@ -9,13 +9,12 @@ export function buildAgentConfigInstructions(
   referenceTool: NonNullable<BuildAgentPromptOptions['referenceTool']>,
   includeToolSignatures = false
 ): string | undefined {
-  const { ASSISTANT, CHERRY_TOOLS } = CHERRY_MCP_SERVER
-  const createAgent = referenceTool(ASSISTANT, 'create_agent') ?? referenceTool(CHERRY_TOOLS, AGENT_CREATE_TOOL_NAME)
-  const createAssistant =
-    referenceTool(ASSISTANT, 'create_assistant') ?? referenceTool(CHERRY_TOOLS, ASSISTANT_CREATE_TOOL_NAME)
-  const updateAgent = referenceTool(ASSISTANT, 'update_agent')
-  const listAgents = referenceTool(CHERRY_TOOLS, 'agent_list')
-  const updateSelf = referenceTool(CHERRY_TOOLS, CONFIG_UPDATE_TOOL_NAME)
+  const server = CHERRY_MCP_SERVER.WORKSPACE
+  const createAgent = referenceTool(server, 'create_agent') ?? referenceTool(server, AGENT_CREATE_TOOL_NAME)
+  const createAssistant = referenceTool(server, 'create_assistant') ?? referenceTool(server, ASSISTANT_CREATE_TOOL_NAME)
+  const updateAgent = referenceTool(server, 'update_agent')
+  const listAgents = referenceTool(server, 'agent_list')
+  const updateSelf = referenceTool(server, CONFIG_UPDATE_TOOL_NAME)
 
   // Codemode hides signatures. Without field names, models have guessed permission_mode and reply_language.
   const call = (tool: string, kind: AgentConfigToolKind) =>

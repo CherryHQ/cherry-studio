@@ -20,14 +20,25 @@ vi.mock('@main/ai/agents/agentDataDirectory', () => ({
   assertAgentDataDirectory: (...args: unknown[]) => mockAssertAgentDataDirectory(...args)
 }))
 
-const { createAgentMemoryServer } = await import('../agentMemory')
+const { McpServer } = await import('@modelcontextprotocol/server')
+const { withComponentPreferences } = await import('@main/services/plugins/builtin/mcpPreferences')
+const { CHERRY_MCP_SERVER } = await import('@shared/ai/tools/cherryToolIdentity')
+const { memoryInstructions } = await import('@main/services/plugins/builtin/workspace/plugin')
+const { registerAgentMemory } = await import('../agentMemory')
 
 type Result = { isError?: boolean; content: Array<{ type: string; text?: string }> }
 const clients: Client[] = []
 
 async function createServer(): Promise<Client> {
   const ctx = { agentId, agentDataPath }
-  const client = await connectMcpTestClient(() => createAgentMemoryServer(ctx))
+  const client = await connectMcpTestClient(() => {
+    const server = new McpServer(
+      { name: CHERRY_MCP_SERVER.WORKSPACE, version: '1.0.0' },
+      { instructions: memoryInstructions(ctx.agentDataPath) }
+    )
+    registerAgentMemory(server, ctx)
+    return withComponentPreferences(server, CHERRY_MCP_SERVER.WORKSPACE)
+  })
   clients.push(client)
   return client
 }
@@ -66,7 +77,7 @@ describe('agent-memory MCP server', () => {
     await callTool(client, { action: 'append', text: 'first event' })
     const journal = path.join(memoryPath, 'JOURNAL.jsonl')
     const before = await readFile(journal, 'utf8')
-    mockBuiltinPlugins(['builtin.memory'])
+    mockBuiltinPlugins(['builtin.workspace'])
     try {
       const stale = await callTool(client, { action: 'append', text: 'should not persist' })
       expect(stale.isError).toBe(true)

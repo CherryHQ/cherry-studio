@@ -26,15 +26,28 @@ const factories = {
 }
 
 export function createBuiltinPluginTools() {
-  const keys = builtinAgentPlugins.flatMap((plugin) => ('aiSdk' in plugin ? [...plugin.aiSdk] : []))
-  // Browser and Computer Use share a single REPL.
-  return [...new Set(keys)].flatMap((key) => factories[key]()).map(withPreferences)
+  const seen = new Set<keyof typeof factories>()
+  const entries: ToolEntry[] = []
+  for (const plugin of builtinAgentPlugins) {
+    if (!('aiSdk' in plugin)) continue
+    const serverName = plugin.mcpServers[0]?.name
+    if (!serverName) continue
+    for (const key of plugin.aiSdk) {
+      // Browser and Computer Use share a single automation REPL server.
+      if (seen.has(key)) continue
+      seen.add(key)
+      const produced = factories[key]()
+      const list = Array.isArray(produced) ? produced : [produced]
+      entries.push(...list.map((entry) => withPreferences(entry, serverName)))
+    }
+  }
+  return entries
 }
 
 // Materialize tool approval per request, before deferred tools are selected.
-function withPreferences(entry: ToolEntry): ToolEntry {
+function withPreferences(entry: ToolEntry, serverName: string): ToolEntry {
   const automation = entry.namespace === 'automation'
-  const server = automation ? 'automation' : 'cherry-tools'
+  const server = automation ? 'automation' : serverName
   const name = automation ? (entry.name === 'automation_repl_reset' ? 'reset' : 'js') : entry.name
   const scopeForTool = (scope: ToolApplyScope): ToolApplyScope =>
     automation

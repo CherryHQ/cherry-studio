@@ -6,10 +6,10 @@ version: 1.0.0
 
 # Agent Sessions
 
-Covers `agent_list`, `session_read`, `mcp__cherry-tools__session_list`, `mcp__cherry-tools__session_search`,
-`mcp__cherry-tools__session_create`, `mcp__cherry-tools__session_send`,
-`mcp__cherry-tools__session_deliveries`, `mcp__cherry-tools__agent_delegate`,
-`mcp__cherry-tools__delegation_cancel`, and `mcp__cherry-tools__session_rename` —
+Covers `agent_list`, `session_read`, `mcp__workspace__session_list`, `mcp__workspace__session_search`,
+`mcp__workspace__session_create`, `mcp__workspace__session_send`,
+`mcp__workspace__session_deliveries`, `mcp__workspace__agent_delegate`,
+`mcp__workspace__delegation_cancel`, and `mcp__workspace__session_rename` —
 finding prior Agent work, renaming Sessions, and coordinating a bounded task with
 another Session.
 
@@ -123,8 +123,8 @@ during external tool execution cannot make arbitrary side effects exactly-once.
 
 > "Have the implementation Session finish the auth fix and bring the result back here."
 
-`mcp__cherry-tools__session_search` for a focused auth identifier → select the intended
-`sessionId` from message or metadata evidence → `mcp__cherry-tools__session_send` with
+`mcp__workspace__session_search` for a focused auth identifier → select the intended
+`sessionId` from message or metadata evidence → `mcp__workspace__session_send` with
 `reply: completion` and accept the live approval → continue other work; the runtime
 delivers the terminal result asynchronously. Use `session_deliveries` only if the user
 asks for delivery state or recovery.

@@ -42,7 +42,8 @@ export function buildMcpServers(
   effectiveModelId?: UniqueModelId | null,
   resolvedGuidance?: string,
   builtin?: BuiltinMcpContext,
-  authorizeCall?: McpToolCallAuthorizer
+  authorizeCall?: McpToolCallAuthorizer,
+  resolvedGuidanceByServer?: Readonly<Record<string, string>>
 ): Record<string, McpServerConfig> | undefined {
   const servers = buildAgentMcpServers(
     session,
@@ -57,7 +58,8 @@ export function buildMcpServers(
     undefined,
     resolvedGuidance,
     builtin,
-    authorizeCall
+    authorizeCall,
+    resolvedGuidanceByServer
   )
 
   return Object.fromEntries(

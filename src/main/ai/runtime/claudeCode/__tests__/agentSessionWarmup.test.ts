@@ -2043,11 +2043,11 @@ describe('deriveConnectionConfig', () => {
   it('ignores changes to unmounted knowledge and doctor tools', async () => {
     const signature = async () => (await deriveSignature()).rebuildSignature
     const before = await signature()
-    mockBuiltinPlugins(['builtin.cherry-doctor', 'builtin.knowledge-base'])
+    mockBuiltinPlugins(['builtin.app', 'builtin.knowledge'])
     expect(await signature()).toBe(before)
   })
 
-  it.each(['builtin.artifacts', 'builtin.schedules'])('rebuilds a warm connection when %s is disabled', async (id) => {
+  it.each(['builtin.files', 'builtin.schedules'])('rebuilds a warm connection when %s is disabled', async (id) => {
     const enabled = await deriveSignature()
     mockBuiltinPlugins([id])
     expect((await deriveSignature()).rebuildSignature).not.toBe(enabled.rebuildSignature)

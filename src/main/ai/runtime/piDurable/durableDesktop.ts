@@ -109,7 +109,9 @@ export async function prepareDurableDesktop(
       input.modelId,
       root?.contextId,
       prompt.mcpGuidance,
-      builtin
+      builtin,
+      undefined,
+      prompt.mcpGuidanceByServer
     ),
     {
       interactionContext: {

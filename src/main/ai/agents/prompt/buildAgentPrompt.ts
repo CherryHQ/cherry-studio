@@ -2,7 +2,7 @@ import { loggerService } from '@logger'
 import { resolveAgentCapabilities } from '@main/ai/agents/builtin/builtinAgentCapabilities'
 import { loadBuiltinAgentDefinition, provisionBuiltinAgent } from '@main/ai/agents/builtin/BuiltinAgentProvisioner'
 import { getEffectiveAgentLanguage } from '@main/ai/utils/agentLanguage'
-import { builtinMcpGuidance } from '@main/services/plugins/builtinAgentPlugins'
+import { builtinMcpGuidanceWithServers } from '@main/services/plugins/builtinAgentPlugins'
 import { replacePromptVariables } from '@main/utils/prompt'
 import { type AgentPromptOverrides, isEditablePromptSection } from '@shared/ai/agentPromptSections'
 import { CONFIG_TOOL_NAME } from '@shared/ai/builtinTools'
@@ -41,6 +41,8 @@ export interface AgentRuntimePrompt {
   base: AgentPromptBase
   append: string
   mcpInstructions: string
+  /** Editable guidance grouped by the domain MCP server that carries it. */
+  mcpInstructionsByServer: Record<string, string>
   /** Generated blocks before overrides, including those delivered through MCP initialization. */
   blocks: AgentPromptBlock[]
 }
@@ -129,7 +131,7 @@ export async function buildAgentPrompt({
     agentDataPath,
     agent.name,
     // A runtime that cannot call config cannot complete onboarding. Omitted resolvers keep the default spelling.
-    referenceTool ? (referenceTool(CHERRY_MCP_SERVER.CHERRY_TOOLS, CONFIG_TOOL_NAME) ?? null) : undefined,
+    referenceTool ? (referenceTool(CHERRY_MCP_SERVER.WORKSPACE, CONFIG_TOOL_NAME) ?? null) : undefined,
     memoryAvailable
   )
 
@@ -143,7 +145,7 @@ export async function buildAgentPrompt({
         ? parts.base
         : { kind: 'custom', content: '' }
 
-  const guidance = builtinMcpGuidance({
+  const guidanceEntries = builtinMcpGuidanceWithServers({
     bootstrap: parts.bootstrap,
     includeKnowledgeCitations,
     referenceTool,
@@ -154,6 +156,7 @@ export async function buildAgentPrompt({
     genUiTool,
     askTool: 'AskUserQuestion'
   })
+  const guidance = guidanceEntries.map(([key, kind, text]) => [key, kind, text] as const)
 
   // Stable prefix first for prompt-cache sharing; deferential language stays last so persona/workspace win.
   const blocks: AgentPromptBlock[] = (
@@ -185,6 +188,14 @@ export async function buildAgentPrompt({
     .map(([key, , text]) => overrides?.[key] ?? text)
     .filter(Boolean)
     .join('\n\n')
+  const mcpInstructionsByServer: Record<string, string> = {}
+  for (const [key, , text, server] of guidanceEntries) {
+    const resolved = overrides?.[key] ?? text
+    if (!resolved) continue
+    mcpInstructionsByServer[server] = mcpInstructionsByServer[server]
+      ? `${mcpInstructionsByServer[server]}\n\n${resolved}`
+      : resolved
+  }
   const append = blocks
     .filter(({ key }) => !nativeMcpInstructions || (key !== 'memories' && !guidance.some(([id]) => key === id)))
     .map(({ key, text }) => (isEditablePromptSection(key) ? (overrides?.[key] ?? text) : text))
@@ -194,7 +205,7 @@ export async function buildAgentPrompt({
   if (parts.base.kind === 'custom' && parts.base.content) {
     blocks.unshift({ key: 'workspace_system', kind: 'live', text: parts.base.content })
   }
-  return { base, append, blocks, mcpInstructions }
+  return { base, append, blocks, mcpInstructions, mcpInstructionsByServer }
 }
 
 function buildAgentInstructionsSection(instructions: string): string {

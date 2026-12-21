@@ -114,7 +114,7 @@ async function startedService() {
 describe('DoctorAgentService.start', () => {
   it('avoids a hidden model run when Cherry Doctor is disabled', async () => {
     const service = new DoctorAgentService()
-    mockBuiltinPlugins(['builtin.cherry-doctor'])
+    mockBuiltinPlugins(['builtin.app'])
     expect(await service.start({ scope: 'global', reportRunId: 'report-1' })).toEqual({ status: 'disabled' })
     expect(mocks.createSession).not.toHaveBeenCalled()
     expect(mocks.startRun).not.toHaveBeenCalled()

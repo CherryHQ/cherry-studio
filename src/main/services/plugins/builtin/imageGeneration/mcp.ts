@@ -4,7 +4,6 @@ import type { McpServer } from '@modelcontextprotocol/server'
 import { application } from '@application'
 import { loggerService } from '@logger'
 import type { TasksServerExtension } from '@main/ai/mcp/extensions/tasks'
-import type { CherryToolsOptions } from '@main/ai/mcp/servers/cherryBuiltinTools'
 import { buildGenerateImageToolSchema, type GenerateImageToolInput } from '@main/ai/tools/generateImageTool'
 import {
   GENERATE_IMAGE_TITLE,
@@ -16,7 +15,7 @@ import {
 } from '@main/ai/tools/painting'
 import { GENERATE_IMAGE_TOOL_NAME } from '@shared/ai/builtinTools'
 
-const logger = loggerService.withContext('McpServer:CherryBuiltinTools')
+const logger = loggerService.withContext('McpServer:ImageGeneration')
 
 /**
  * Read the just-persisted generated images back as base64 image content blocks. Unlike the AI-SDK
@@ -40,7 +39,7 @@ async function readGeneratedImages(files: { id: string }[], signal: AbortSignal)
   return blocks
 }
 
-export function registerImageTool(server: McpServer, _options: CherryToolsOptions, tasks: TasksServerExtension) {
+export function registerImageTool(server: McpServer, tasks: TasksServerExtension) {
   // The tool schema is fixed at registration, but the painting model itself re-resolves on every
   // call: omitting the captured model lets `generateImageFromPrompt` read the current preference,
   // so a model picked after the session started is honored without recreating the session.

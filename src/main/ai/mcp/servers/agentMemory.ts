@@ -3,7 +3,7 @@ import { constants } from 'node:fs'
 import { lstat, open, readdir, rename, unlink } from 'node:fs/promises'
 import path from 'node:path'
 
-import { McpServer } from '@modelcontextprotocol/server'
+import type { McpServer } from '@modelcontextprotocol/server'
 import * as z from 'zod'
 
 import { agentService } from '@data/services/AgentService'
@@ -11,8 +11,7 @@ import { loggerService } from '@logger'
 import { assertAgentDataDirectory } from '@main/ai/agents/agentDataDirectory'
 import { withAgentMemoryFileLock } from '@main/ai/agents/agentMemoryFileLock'
 import { isWin } from '@main/core/platform'
-import { withComponentPreferences } from '@main/services/plugins/builtin/mcpPreferences'
-import { memoryMcp } from '@main/services/plugins/builtin/memory/plugin'
+import { MEMORY_TOOL_NAME } from '@main/services/plugins/builtin/workspace/plugin'
 
 const logger = loggerService.withContext('McpServer:AgentMemory')
 
@@ -206,15 +205,9 @@ const MemoryInputSchema = z
       ctx.addIssue({ code: 'custom', message: "'text' is required for append action", path: ['text'] })
   })
 
-export function createAgentMemoryServer(ctx: MemoryToolContext): McpServer {
-  const server = new McpServer(
-    { name: memoryMcp.name, version: '1.0.0' },
-    {
-      instructions: ctx.instructions ?? memoryMcp.instructions(ctx.agentDataPath)
-    }
-  )
+export function registerAgentMemory(server: McpServer, ctx: MemoryToolContext): void {
   server.registerTool(
-    memoryMcp.tools[0],
+    MEMORY_TOOL_NAME,
     {
       title: 'Manage memory',
       description:
@@ -231,5 +224,4 @@ export function createAgentMemoryServer(ctx: MemoryToolContext): McpServer {
       return { content: [{ type: 'text', text }] }
     }
   )
-  return withComponentPreferences(server, memoryMcp.name)
 }

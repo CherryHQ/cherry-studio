@@ -26,7 +26,7 @@ import {
   CreateAssistantToolInputSchema,
   SelfUpdateToolInputSchema,
   UpdateAgentToolInputSchema
-} from '@main/services/plugins/builtin/agentManagement/agentConfigToolSchemas'
+} from '@main/services/plugins/builtin/workspace/agentConfigToolSchemas'
 import { type AgentConfigToolKind, getAgentConfigToolKind } from '@shared/ai/agentConfigToolKind'
 import type {
   AgentConfigChangePreview,

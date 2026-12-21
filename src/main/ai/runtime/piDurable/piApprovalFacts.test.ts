@@ -224,7 +224,7 @@ describe('desktop facts and approvals through the shared behavior gate', () => {
 
   // Catches a child task drawing UI that its parent, which reads only the child's final text, never sees.
   it('blocks render_ui from a child task and leaves it to the session', async () => {
-    const tool = 'mcp__cherry_tools__render_ui'
+    const tool = 'mcp__gen_ui__render_ui'
     const { handler, emitted } = buildGate({
       accessFor: (name) => (name === tool ? { enabled: true, approval: 'auto' } : undefined)
     })
@@ -548,7 +548,7 @@ describe('desktop facts and approvals through the shared behavior gate', () => {
   })
 
   it('runs an always-prompt tool with no approval under bypassPermissions', async () => {
-    const toolName = 'mcp__cherry-tools__kb_manage'
+    const toolName = 'mcp__knowledge__kb_manage'
     const { handler, emitted } = buildGate({
       getPermissionMode: () => 'bypassPermissions',
       accessFor: (name) => (name === toolName ? { enabled: true, approval: 'prompt' } : undefined)
@@ -558,7 +558,7 @@ describe('desktop facts and approvals through the shared behavior gate', () => {
   })
 
   it('runs an always-prompt tool unattended under bypassPermissions instead of failing closed', async () => {
-    const toolName = 'mcp__cherry-tools__kb_manage'
+    const toolName = 'mcp__knowledge__kb_manage'
     const { handler, emitted } = buildGate({
       getPermissionMode: () => 'bypassPermissions',
       getInteractionState: () => ({ currentTurn: 'headless', userResponse: 'unavailable' }),
@@ -571,7 +571,7 @@ describe('desktop facts and approvals through the shared behavior gate', () => {
   })
 
   describe.each(['session_create', 'session_send'])('delegation: %s', (name) => {
-    const toolName = `mcp__cherry-tools__${name}`
+    const toolName = `mcp__workspace__${name}`
     const accessFor: FixtureAccess = () => ({
       enabled: true,
       approval: 'prompt',
@@ -642,7 +642,7 @@ describe('desktop facts and approvals through the shared behavior gate', () => {
   })
 
   it('does not suggest bypass for an always-prompt tool in an unattended turn', async () => {
-    const toolName = 'mcp__cherry-tools__kb_manage'
+    const toolName = 'mcp__knowledge__kb_manage'
     const { handler, emitted } = buildGate({
       getInteractionState: () => ({ currentTurn: 'headless', userResponse: 'unavailable' }),
       accessFor: (name) => (name === toolName ? { enabled: true, approval: 'prompt' } : undefined)
@@ -683,8 +683,8 @@ describe('desktop facts and approvals through the shared behavior gate', () => {
     const buildAutoGate = (overrides = {}) => buildGate({ getPermissionMode: () => 'auto', ...overrides })
 
     it('allows built-in image generation in unattended Auto by plugin default and respects disable/prompt overrides', async () => {
-      const name = 'mcp__cherry_tools__generate_image'
-      const preset = builtinToolDefaults.get('cherry-tools/generate_image')
+      const name = 'mcp__image_generation__generate_image'
+      const preset = builtinToolDefaults.get('image-generation/generate_image')
       expect(preset).toMatchObject({ autoApprove: true, interactiveOnly: false })
       const base = {
         getInteractionState: () => ({ currentTurn: 'headless', userResponse: 'unavailable' }) as const,
@@ -730,7 +730,7 @@ describe('desktop facts and approvals through the shared behavior gate', () => {
 
     it('scopes headless collaboration presets per tool and keeps readonlyEventTurn blocking delegation_cancel', async () => {
       for (const tool of ['agent_list', 'session_deliveries', 'delegation_cancel']) {
-        expect(builtinToolDefaults.get(`cherry-tools/${tool}`), tool).toMatchObject({ interactiveOnly: false })
+        expect(builtinToolDefaults.get(`workspace/${tool}`), tool).toMatchObject({ interactiveOnly: false })
       }
       for (const tool of [
         'session_list',
@@ -741,15 +741,15 @@ describe('desktop facts and approvals through the shared behavior gate', () => {
         'agent_delegate',
         'session_send'
       ]) {
-        expect(builtinToolDefaults.get(`cherry-tools/${tool}`), tool).toMatchObject({ interactiveOnly: true })
+        expect(builtinToolDefaults.get(`workspace/${tool}`), tool).toMatchObject({ interactiveOnly: true })
       }
-      const toolName = 'mcp__cherry-tools__delegation_cancel'
+      const toolName = 'mcp__workspace__delegation_cancel'
       const accessFor: FixtureAccess = (name) =>
         name === toolName
           ? {
               enabled: true,
               approval: 'auto',
-              interactiveOnly: builtinToolDefaults.get('cherry-tools/delegation_cancel')!.interactiveOnly
+              interactiveOnly: builtinToolDefaults.get('workspace/delegation_cancel')!.interactiveOnly
             }
           : undefined
       await expect(
@@ -815,7 +815,7 @@ describe('desktop facts and approvals through the shared behavior gate', () => {
     })
 
     it('still gates an always-prompt tool', async () => {
-      const toolName = 'mcp__cherry-tools__kb_manage'
+      const toolName = 'mcp__knowledge__kb_manage'
       const { handler, emitted } = buildAutoGate({
         accessFor: (name) => (name === toolName ? { enabled: true, approval: 'prompt' } : undefined)
       })
@@ -1045,7 +1045,7 @@ describe('desktop facts and approvals through the shared behavior gate', () => {
           getPermissionMode: () => mode,
           accessFor: () => ({ enabled, approval })
         })
-        for (const [i, name] of [allowed, 'mcp__cherry_tools__kb_manage'].entries()) {
+        for (const [i, name] of [allowed, 'mcp__knowledge__kb_manage'].entries()) {
           const pending = handler({ ...toolEvent(name, {}), ...(i && { parentToolCallId: 'script' }) }, extCtx)
           let settled = false
           void pending.then(() => {
@@ -1070,8 +1070,8 @@ describe('desktop facts and approvals through the shared behavior gate', () => {
     })
 
     it('keeps disabled and plan checks while Full Access lifts MCP prompts', async () => {
-      const required = 'mcp__cherry_tools__kb_manage'
-      const enforced = 'mcp__cherry_tools__agent_create'
+      const required = 'mcp__knowledge__kb_manage'
+      const enforced = 'mcp__workspace__agent_create'
       const gate = (mode: AgentPermissionMode) =>
         buildGate({
           getInteractionState: authorized,
@@ -1359,8 +1359,8 @@ describe('Readonly event turn policy', () => {
       toolEvent('bash', { command: 'ls' }),
       toolEvent('write', { path: join(workspace, 'out.txt'), content: 'x' }),
       toolEvent('edit', { path: join(workspace, 'inside.txt'), oldText: 'in', newText: 'out' }),
-      toolEvent('mcp__cherry-tools__mcp_task_cancel', { task_id: 't1' }),
-      toolEvent('mcp__cherry-tools__mcp_events_unwatch', { subscription_id: 'sub1' }),
+      toolEvent('mcp__extensions__mcp_task_cancel', { task_id: 't1' }),
+      toolEvent('mcp__extensions__mcp_events_unwatch', { subscription_id: 'sub1' }),
       toolEvent('mcp__external__do_thing', {})
     ]) {
       await expect(handler(blockedTool, extCtx)).resolves.toMatchObject({
@@ -1371,11 +1371,11 @@ describe('Readonly event turn policy', () => {
 
     for (const allowedTool of [
       toolEvent('read', { path: join(workspace, 'inside.txt') }),
-      toolEvent('mcp__cherry-tools__kb_search', { query: 'test' }),
-      toolEvent('mcp__cherry-tools__mcp_task_list', {}),
-      toolEvent('mcp__cherry-tools__mcp_task_status', { task_id: 't1' }),
-      toolEvent('mcp__cherry-tools__mcp_events_list', {}),
-      toolEvent('mcp__cherry-tools__notify', { message: 'Alert' })
+      toolEvent('mcp__knowledge__kb_search', { query: 'test' }),
+      toolEvent('mcp__extensions__mcp_task_list', {}),
+      toolEvent('mcp__extensions__mcp_task_status', { task_id: 't1' }),
+      toolEvent('mcp__extensions__mcp_events_list', {}),
+      toolEvent('mcp__schedules__notify', { message: 'Alert' })
     ]) {
       await expect(handler(allowedTool, extCtx)).resolves.toBeUndefined()
     }

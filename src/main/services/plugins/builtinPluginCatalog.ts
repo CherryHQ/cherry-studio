@@ -1,83 +1,61 @@
-import { collaborationPlugin, AGENT_LIST_TOOL_NAME } from './builtin/agentCollaboration/plugin'
-import { managementPlugin } from './builtin/agentManagement/plugin'
-import { artifactsPlugin } from './builtin/artifacts/plugin'
-import { assistantFilesPlugin } from './builtin/assistantFiles/plugin'
+import { appPlugin, appMcp, doctorInstructions } from './builtin/app/plugin'
 import { browserPlugin } from './builtin/browser/plugin'
-import { assistantPlugin } from './builtin/cherryAssistant/plugin'
-import { cliPlugin } from './builtin/cliManager/plugin'
 import { codeMatePlugin, cliSkills } from './builtin/codeMate/plugin'
 import { computerUsePlugin } from './builtin/computerUse/plugin'
-import { doctorPlugin } from './builtin/doctor/plugin'
-import { feedbackPlugin } from './builtin/feedback/plugin'
-import { genUiPlugin } from './builtin/genUi/plugin'
+import { extensionsPlugin, extensionsMcp } from './builtin/extensions/plugin'
+import { filesPlugin, filesMcp } from './builtin/files/plugin'
+import { genUiPlugin, genUiMcp } from './builtin/genUi/plugin'
 import { imagePlugin } from './builtin/imageGeneration/plugin'
-import { knowledgePlugin } from './builtin/knowledgeBase/plugin'
-import { eventsPlugin } from './builtin/mcpEvents/plugin'
-import { mcpManagerPlugin } from './builtin/mcpManager/plugin'
-import { memoryPlugin } from './builtin/memory/plugin'
-import { notificationsPlugin } from './builtin/notifications/plugin'
-import { office } from './builtin/office/plugin'
-import { onboardingPlugin } from './builtin/onboarding/plugin'
-import { schedules } from './builtin/schedules/plugin'
-import { skillCreatorPlugin } from './builtin/skillCreator/plugin'
-import { skillManagerPlugin } from './builtin/skillManager/plugin'
+import { knowledgePlugin, knowledgeMcp } from './builtin/knowledge/plugin'
+import { schedulesPlugin, schedulesMcp } from './builtin/schedules/plugin'
 import { webPlugin } from './builtin/webSearch/plugin'
+import {
+  AGENT_LIST_TOOL_NAME,
+  MEMORY_TOOL_NAME,
+  memoryInstructions,
+  workspaceMcp,
+  workspacePlugin
+} from './builtin/workspace/plugin'
 
 export {
-  codeMatePlugin,
-  artifactsPlugin,
-  office,
-  memoryPlugin,
-  skillManagerPlugin,
-  mcpManagerPlugin,
-  assistantPlugin,
-  feedbackPlugin,
-  doctorPlugin,
-  assistantFilesPlugin,
-  eventsPlugin,
-  schedules,
+  AGENT_LIST_TOOL_NAME,
+  MEMORY_TOOL_NAME,
+  appMcp,
+  appPlugin,
   browserPlugin,
+  codeMatePlugin,
   computerUsePlugin,
+  doctorInstructions,
+  extensionsMcp,
+  extensionsPlugin,
+  filesMcp,
+  filesPlugin,
+  genUiMcp,
   genUiPlugin,
   imagePlugin,
-  webPlugin,
+  knowledgeMcp,
   knowledgePlugin,
-  cliPlugin,
-  notificationsPlugin,
-  collaborationPlugin,
-  onboardingPlugin,
-  managementPlugin,
-  AGENT_LIST_TOOL_NAME
+  memoryInstructions,
+  schedulesMcp,
+  schedulesPlugin,
+  webPlugin,
+  workspaceMcp,
+  workspacePlugin
 }
-
-export const serverPlugins = [
-  memoryPlugin,
-  skillManagerPlugin,
-  mcpManagerPlugin,
-  assistantPlugin,
-  doctorPlugin,
-  feedbackPlugin,
-  assistantFilesPlugin
-] as const
 
 export const automationPlugins = [browserPlugin, computerUsePlugin] as const
 
-export const sessionPlugins = [
-  schedules,
-  genUiPlugin,
-  notificationsPlugin,
-  onboardingPlugin,
-  managementPlugin,
-  collaborationPlugin,
-  eventsPlugin
-] as const
-export const cherryToolPlugins = [office, imagePlugin, webPlugin, knowledgePlugin, cliPlugin, artifactsPlugin] as const
 export const builtinAgentPlugins = [
+  workspacePlugin,
+  knowledgePlugin,
+  schedulesPlugin,
+  extensionsPlugin,
+  filesPlugin,
+  appPlugin,
+  webPlugin,
+  imagePlugin,
+  genUiPlugin,
   ...automationPlugins,
-  ...sessionPlugins,
-  ...cherryToolPlugins,
-  ...serverPlugins,
-  skillCreatorPlugin,
   codeMatePlugin
 ] as const
 
@@ -96,11 +74,9 @@ export const builtinToolDefaults: ReadonlyMap<string, ToolPreset> = defaults
 
 for (const plugin of builtinAgentPlugins) {
   for (const endpoint of plugin.mcpServers) {
-    const endpointInteractiveOnly = 'interactiveOnly' in endpoint && endpoint.interactiveOnly
     for (const tool of endpoint.tools) {
       const interactiveOnly =
-        endpointInteractiveOnly ||
-        ('interactiveOnlyTools' in endpoint && endpoint.interactiveOnlyTools.some((name) => name === tool))
+        'interactiveOnlyTools' in endpoint && endpoint.interactiveOnlyTools.some((name) => name === tool)
       const key = endpoint.name + '/' + tool
       const readOnly = 'readOnlyTools' in endpoint && endpoint.readOnlyTools.some((name) => name === tool)
       const autoApprove = !('promptTools' in endpoint && endpoint.promptTools.some((name) => name === tool))

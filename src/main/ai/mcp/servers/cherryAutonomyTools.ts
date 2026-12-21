@@ -2,9 +2,7 @@ import type { CallToolResult, McpServer } from '@modelcontextprotocol/server'
 import * as z from 'zod'
 
 import { application } from '@application'
-import type { TasksServerExtension } from '@main/ai/mcp/extensions/tasks'
 import type { NotifyChannel } from '@main/ai/runtime/agentMcpServers'
-import { registerSessionMcpTools } from '@main/services/plugins/builtin/sessionMcpTools'
 import { MCP_TASK_CANCEL_TOOL_NAME, MCP_TASK_LIST_TOOL_NAME, MCP_TASK_STATUS_TOOL_NAME } from '@shared/ai/builtinTools'
 import { type AgentSessionWorkspaceSource } from '@shared/data/api/schemas/agentWorkspaces'
 import { McpTaskStatusSchema } from '@shared/types/mcpTasks'
@@ -100,13 +98,7 @@ async function cancelSessionMcpTask(
   return { content: [{ type: 'text', text: JSON.stringify({ ok: true, taskId: args.task_id }) }] }
 }
 
-export function registerAutonomyTools(
-  server: McpServer,
-  ctx: AutonomyToolsContext,
-  tasks?: TasksServerExtension,
-  providers?: Parameters<typeof registerSessionMcpTools>[3]
-): void {
-  registerSessionMcpTools(server, ctx, tasks, providers)
+export function registerMcpTasks(server: McpServer, ctx: AutonomyToolsContext): void {
   server.registerTool(
     MCP_TASK_LIST_TOOL_NAME,
     {

@@ -68,7 +68,7 @@ vi.mock('@renderer/data/hooks/useDataApi', async () => {
     useQuery: (path: string) => {
       const [data, mutate] = useState<McpComponentAccess>({
         disabledSkills: [],
-        servers: { 'cherry-tools': { enabled: true, toolSettings: { kb_manage: { autoApprove: false } } } }
+        servers: { knowledge: { enabled: true, toolSettings: { kb_manage: { autoApprove: false } } } }
       })
       return path.startsWith('/mcp-access') ? { data, mutate } : { data: [], refetch: refetchSkillsMock }
     },
@@ -479,9 +479,9 @@ describe('PluginsSettings lifecycle sync and Clear Data', () => {
           ...settings.toolSettings[body.name],
           [body.field]: body.value ?? (body.field !== 'autoApprove' || body.name !== 'kb_manage')
         }
-      return { disabledSkills: [], servers: { 'cherry-tools': { ...settings } } }
+      return { disabledSkills: [], servers: { knowledge: { ...settings } } }
     })
-    const id = 'builtin.knowledge-base'
+    const id = 'builtin.knowledge'
     const item = {
       id,
       version: '1.0.0',
@@ -495,7 +495,7 @@ describe('PluginsSettings lifecycle sync and Clear Data', () => {
       mcpServers: [
         {
           key: 'mcp',
-          name: 'cherry-tools',
+          name: 'knowledge',
           type: 'inMemory',
           sourceFile: id,
           tools: ['kb_list', 'kb_manage']
@@ -506,7 +506,7 @@ describe('PluginsSettings lifecycle sync and Clear Data', () => {
       route === 'plugin.get' ? item : route === 'plugin.catalog' ? [item] : undefined) as typeof ipcApi.request)
     render(<PluginSettingsDetail pluginId={id} registry={new UiPluginRegistry()} />)
     const user = userEvent.setup()
-    const server = await screen.findByRole('switch', { name: 'Knowledge Base · cherry-tools' })
+    const server = await screen.findByRole('switch', { name: 'Knowledge Base · knowledge' })
     expect(screen.getByText('Browse knowledge bases')).toBeVisible()
     const tool = () => screen.getByRole('switch', { name: /enable.*kb_list/i })
     const approval = () => screen.getByRole('switch', { name: /auto approve.*kb_manage/i })
