@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto'
 import { EventEmitter } from 'node:events'
 
+import { mockMainLoggerService as logger } from '@test-mocks/MainLoggerService'
 import { afterEach, expect, it, vi } from 'vitest'
 
 import type * as RelayClient from '@cherrystudio/relay-client'
@@ -90,7 +91,34 @@ afterEach(async () => {
   await Promise.all(operations.splice(0).map((operation) => operation.promise))
   state.sockets.length = 0
   state.attach.mockReset()
+  vi.restoreAllMocks()
   vi.useRealTimers()
+})
+
+it('reports a silent close and recovery without logging the peer reason', async () => {
+  const now = vi.spyOn(Date, 'now').mockReturnValue(0)
+  logger.warn.mockClear()
+  logger.info.mockClear()
+  const run = start()
+  now.mockReturnValue(12_000)
+  run.socket.emit('close', 1012, Buffer.from('private peer text'))
+  await vi.waitFor(() =>
+    expect(logger.warn).toHaveBeenCalledWith(
+      'Relay listener disconnected',
+      expect.objectContaining({ reason: 'socket_closed', closeCode: 1012, connectedMs: 12000, retryAfterMs: 1000 })
+    )
+  )
+  expect(JSON.stringify(logger.warn.mock.calls)).not.toContain('private peer text')
+  now.mockReturnValue(13_500)
+  await vi.waitFor(() => expect(state.sockets).toHaveLength(2), { timeout: 2500 })
+  const next = state.sockets[1]
+  next.emit('open')
+  deliver(next, { v: 1, type: 'listening', targetId, ownerEpoch: 'new' })
+  expect(logger.info).toHaveBeenCalledWith('Relay listener recovered', { retries: 1, downtimeMs: 1500 })
+  run.abort.abort()
+  await run.promise
+  expect(logger.info).toHaveBeenCalledWith('Relay listener stopped', { reason: 'cancelled' })
+  expect(logger.warn).toHaveBeenCalledTimes(1)
 })
 
 it('answers DO transport receipts after admission without opening a data session', () => {
