@@ -10,11 +10,6 @@ import {
 } from '@data/db/schemas/pluginComponent'
 import type { DbOrTx } from '@data/db/types'
 
-// Private role skills and temporarily absent bundled resources have no global skill row.
-export function bundledSkillTarget(pluginId: string, key: string) {
-  return pluginId + '/skill/' + key
-}
-
 export interface UpsertPluginComponentInput {
   readonly pluginId: string
   readonly kind: PluginComponentKind
@@ -229,7 +224,7 @@ export class PluginComponentService {
     const existing = this.listByPluginAndKindTx(tx, pluginId, kind)
 
     for (const stale of existing) {
-      if (!desiredTargetIds.has(stale.targetId)) {
+      if (stale.targetId === null || !desiredTargetIds.has(stale.targetId)) {
         tx.delete(pluginComponentTable).where(eq(pluginComponentTable.id, stale.id)).run()
       }
     }
@@ -243,6 +238,10 @@ export class PluginComponentService {
         relativePath: entry.relativePath
       })
     )
+  }
+
+  setEnabledByIdTx(tx: DbOrTx, id: string, enabled: boolean) {
+    return tx.update(pluginComponentTable).set({ enabled }).where(eq(pluginComponentTable.id, id)).run().changes > 0
   }
 
   setEnabledByTargetTx(tx: DbOrTx, kind: PluginComponentKind, targetId: string, enabled: boolean) {

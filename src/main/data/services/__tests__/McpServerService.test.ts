@@ -7,6 +7,8 @@ import { mcpServerHandlers } from '@data/api/handlers/mcpServers'
 import { mcpServerTable } from '@data/db/schemas/mcpServer'
 import { mcpServerService } from '@data/services/McpServerService'
 import { mcpToolService } from '@data/services/McpToolService'
+import { pluginComponentService } from '@data/services/PluginComponentService'
+import { pluginInstallationService } from '@data/services/PluginInstallationService'
 import { buildMcpToolWireId } from '@main/utils/mcpToolId'
 import { DataApiError, ErrorCode } from '@shared/data/api/errors'
 import {
@@ -318,7 +320,17 @@ describe('McpServerService', () => {
     })
 
     it('rejects a mixed batch with a plugin conflict before inserting any rows', async () => {
-      await seedServer({ ...server, installSource: 'plugin', sourcePluginId: 'demo' })
+      await seedServer({ ...server, installSource: 'plugin' })
+      dbh.db.transaction((tx) => {
+        pluginInstallationService.upsertTx(tx, { id: 'demo', source: 'local', digest: 'digest-demo' })
+        pluginComponentService.upsertTx(tx, {
+          pluginId: 'demo',
+          kind: 'mcp',
+          componentKey: 'srv-1',
+          targetId: 'srv-1',
+          relativePath: '.'
+        })
+      })
       const before = mcpServerService.list({})
       expect(() => mcpServerService.importMany([{ ...server, name: 'new' }, server])).toThrow(
         expect.objectContaining({ code: ErrorCode.CONFLICT })
@@ -657,7 +669,7 @@ describe('McpServerService', () => {
     })
 
     it('keeps managed MCP servers inactive without an installed owner across reads and writes', async () => {
-      await seedServer({ id: 'orphan', sourcePluginId: 'removed', installSource: 'plugin', isActive: true })
+      await seedServer({ id: 'orphan', installSource: 'plugin', isActive: true })
       const dto = { name: 'unowned', installSource: 'plugin', isActive: true } as const
       const created = mcpServerService.create(dto)
       const [batch] = mcpServerService.createMany([dto])
@@ -927,8 +939,7 @@ describe('McpServerService', () => {
       } as never)
       expect(updated.sourcePluginId).toBeUndefined()
 
-      const row = dbh.db.select().from(mcpServerTable).where(eq(mcpServerTable.id, created.id)).get()
-      expect(row?.sourcePluginId).toBeNull()
+      expect(pluginComponentService.getByTarget('mcp', created.id)).toBeNull()
     })
 
     it('clears omitted transport and credential fields in updatePluginProjectedTx while keeping server id', () => {
@@ -938,7 +949,6 @@ describe('McpServerService', () => {
           name: 'Plugin Remote',
           type: 'streamableHttp',
           reference: 'plugin:acme-tools:remote',
-          sourcePluginId: 'acme-tools',
           baseUrl: 'https://example.com/mcp',
           headers: { Authorization: 'Bearer secret-token' },
           isActive: true
@@ -950,7 +960,6 @@ describe('McpServerService', () => {
           name: 'Plugin Local',
           type: 'stdio',
           reference: 'plugin:acme-tools:remote',
-          sourcePluginId: 'acme-tools',
           command: 'npx',
           args: ['-y', '@acme/mcp'],
           cwd: '/tmp/plugin-data',
@@ -969,7 +978,6 @@ describe('McpServerService', () => {
           name: 'Plugin Remote No Auth',
           type: 'streamableHttp',
           reference: 'plugin:acme-tools:remote',
-          sourcePluginId: 'acme-tools',
           baseUrl: 'https://example.com/v2/mcp',
           isActive: true
         })

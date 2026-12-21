@@ -91,7 +91,7 @@ describe('built-in plugin presets', () => {
   it('keeps separate logical MCP servers on a shared transport without creating package installs', async () => {
     const other = 'builtin.web-search'
     initializeBuiltinPlugins([id, other])
-    const logicalId = pluginComponentService.getByPluginAndKey(id, 'mcp', 'mcp')!.targetId
+    const logicalId = pluginComponentService.getByPluginAndKey(id, 'mcp', 'mcp')!.targetId!
     expect(pluginComponentService.getByPluginAndKey(other, 'mcp', 'mcp')!.targetId).not.toBe(logicalId)
     expect(pluginInstallationService.listAll()).toEqual([])
     expect(mcpServerService.findByIdOrName(logicalId)).toBeUndefined()
@@ -108,10 +108,14 @@ describe('built-in plugin presets', () => {
   it('uses one skill switch in global settings and plugin settings even when synchronization runs after registration', async () => {
     initializeBuiltinPlugins([id])
     const name = 'cherry-knowledge-base'
-    const skill = agentGlobalSkillService.insert({ name, folderName: name, source: 'builtin', contentHash: 'a' })
+    expect(pluginComponentService.getByPluginAndKey(id, 'skill', name)?.targetId).toBeNull()
     await patch({ kind: 'skill', name, enabled: false })
+    expect(builtinPluginService.get(id).components.disabledSkills).toEqual([name])
+    const skill = agentGlobalSkillService.insert({ name, folderName: name, source: 'builtin', contentHash: 'a' })
+    expect(pluginComponentService.getByPluginAndKey(id, 'skill', name)?.targetId).toBe(skill.id)
     expect(agentGlobalSkillService.getById(skill.id)?.isGlobalEnabled).toBe(false)
     agentGlobalSkillService.deleteById(skill.id)
+    expect(pluginComponentService.getByPluginAndKey(id, 'skill', name)?.targetId).toBeNull()
     const replacement = agentGlobalSkillService.insert({ name, folderName: name, source: 'builtin', contentHash: 'b' })
     initializeBuiltinPlugins([id])
     expect(agentGlobalSkillService.getById(replacement.id)?.isGlobalEnabled).toBe(false)

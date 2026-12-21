@@ -18,7 +18,7 @@ import { CHERRY_MCP_SERVER, buildRawMcpToolName, isAgentMcpToolDisabled } from '
 import type { BuiltinComponentOverrides, ComponentChange } from '@shared/data/api/schemas/mcpServers'
 
 import { mcpToolService } from './McpToolService'
-import { bundledSkillTarget, pluginComponentService } from './PluginComponentService'
+import { pluginComponentService } from './PluginComponentService'
 
 type State = { enabled: boolean; components: BuiltinComponentOverrides }
 type Change = Exclude<ComponentChange, { kind: 'tool' }> | { kind: 'plugin'; enabled: boolean }
@@ -45,7 +45,7 @@ function readStates(tx: DbOrTx, ids: readonly string[]) {
     .all()
   const settings = mcpToolService.readTx(
     tx,
-    components.filter((c) => c.kind === 'mcp').map((c) => c.targetId)
+    components.filter((c) => c.kind === 'mcp' && c.targetId !== null).map((c) => c.targetId!)
   )
   for (const component of components) {
     const data = states.get(component.pluginId)!.components
@@ -54,7 +54,8 @@ function readStates(tx: DbOrTx, ids: readonly string[]) {
       const disabled = component.kind === 'skill' ? (data.disabledSkills ??= []) : (data.disabledServers ??= [])
       if (!disabled.includes(key)) disabled.push(key)
     }
-    const entries = component.kind === 'mcp' ? settings.get(component.targetId) : undefined
+    const entries =
+      component.kind === 'mcp' && component.targetId !== null ? settings.get(component.targetId) : undefined
     if (entries) (data.tools ??= {})[key] = entries
   }
   return states
@@ -71,7 +72,7 @@ function registerPreset(tx: DbOrTx, preset: Preset, skills: Map<string, { id: st
   const existing = pluginComponentService.listByPluginTx(tx, id)
   for (const key of preset.skills) {
     const skill = skills.get(key)
-    const targetId = skill?.id ?? bundledSkillTarget(id, key)
+    const targetId = skill?.id ?? null
     const prior = existing.find((c) => c.kind === 'skill' && c.componentKey === key)
     if (!prior)
       tx.insert(pluginComponentTable)
@@ -82,7 +83,7 @@ function registerPreset(tx: DbOrTx, preset: Preset, skills: Map<string, { id: st
   }
   for (const { key, name } of preset.servers) {
     const prior = existing.find((c) => c.kind === 'mcp' && c.componentKey === key)
-    if (prior) {
+    if (prior?.targetId) {
       tx.update(mcpServerTable)
         .set({ name })
         .where(
@@ -93,7 +94,7 @@ function registerPreset(tx: DbOrTx, preset: Preset, skills: Map<string, { id: st
     }
     const server = tx
       .insert(mcpServerTable)
-      .values({ name, type: 'inMemory', isSession: true, sourcePluginId: id, installSource: 'plugin' })
+      .values({ name, type: 'inMemory', isSession: true, installSource: 'plugin' })
       .returning({ id: mcpServerTable.id })
       .get()
     tx.insert(pluginComponentTable).values({ pluginId: id, kind: 'mcp', componentKey: key, targetId: server.id }).run()
@@ -178,7 +179,7 @@ class BuiltinPluginService {
             ? pluginComponentService.getByPluginAndKeyTx(tx, id, 'skill', change.name)
             : pluginComponentService.getByPluginAndKeyTx(tx, id, 'mcp', change.server)
         if (!component) throw new Error('Unknown plugin component: ' + id)
-        pluginComponentService.setEnabledByTargetTx(tx, component.kind, component.targetId, change.enabled)
+        pluginComponentService.setEnabledByIdTx(tx, component.id, change.enabled)
       }
       const next = readStates(tx, [id]).get(id)
       if (!next) throw new Error('Unknown built-in plugin: ' + id)

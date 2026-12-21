@@ -41,9 +41,9 @@ export const mcpServerTable = sqliteTable(
     shouldConfig: integer({ mode: 'boolean' }),
     sortOrder: integer().default(0),
     isSession: integer({ mode: 'boolean' }).notNull().default(false),
+    // Standalone servers use isActive; plugin-owned rows derive ownership and enablement from plugin_component.
     isActive: integer({ mode: 'boolean' }).notNull().default(false),
     installSource: text(),
-    sourcePluginId: text(),
     isTrusted: integer({ mode: 'boolean' }),
     trustedAt: integer(),
     installedAt: integer(),
@@ -54,7 +54,6 @@ export const mcpServerTable = sqliteTable(
     index('mcp_server_name_idx').on(t.name),
     index('mcp_server_is_active_idx').on(t.isActive),
     index('mcp_server_sort_order_idx').on(t.sortOrder),
-    index('mcp_server_source_plugin_id_idx').on(t.sourcePluginId),
     check(
       'mcp_server_type_check',
       sql`${t.type} IS NULL OR ${t.type} IN ('stdio', 'sse', 'streamableHttp', 'inMemory')`

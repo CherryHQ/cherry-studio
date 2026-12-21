@@ -22,9 +22,11 @@ export const pluginComponentTable = sqliteTable(
       .notNull()
       .references(() => pluginTable.id, { onDelete: 'cascade' }),
     kind: text().$type<PluginComponentKind>().notNull(),
+    // Canonical enablement switch for plugin-managed components; standalone rows use mcp_server.is_active / agent_global_skill.is_enabled.
     enabled: integer({ mode: 'boolean' }).notNull().default(true),
     componentKey: text().notNull(),
-    targetId: text().notNull(),
+    // Null for virtual built-in components without a backing domain row (e.g. private role skills).
+    targetId: text(),
     relativePath: text(),
     ...createUpdateTimestamps
   },

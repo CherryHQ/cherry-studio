@@ -8,7 +8,7 @@
 
 import { createHash } from 'node:crypto'
 
-import { and, asc, eq, getTableColumns, inArray, isNotNull, or, type SQL, sql } from 'drizzle-orm'
+import { and, asc, eq, getTableColumns, inArray, type SQL, sql } from 'drizzle-orm'
 import { isEqual, omit } from 'es-toolkit/compat'
 
 import { application } from '@application'
@@ -39,7 +39,7 @@ import { nullsToUndefined, timestampToISO } from './utils/rowMappers'
 const logger = loggerService.withContext('DataApi:McpServerService')
 
 // Project the user's choice through the package gate. Orphaned managed rows must stay inactive.
-const ownerId = sql`coalesce(${pluginComponentTable.pluginId}, ${mcpServerTable.sourcePluginId})`
+const ownerId = pluginComponentTable.pluginId
 const effectiveActive = sql`(coalesce(${pluginComponentTable.enabled},${mcpServerTable.isActive}) and (
   (${ownerId} is null and ${mcpServerTable.installSource} is not 'plugin')
   or ${pluginTable.enabled} is 1
@@ -55,7 +55,7 @@ function rowToMcpServer(
   const clean = nullsToUndefined(omit(row, ['isSession']))
   return {
     ...clean,
-    sourcePluginId: component?.pluginId ?? clean.sourcePluginId,
+    sourcePluginId: component?.pluginId,
     type: clean.type as McpServer['type'],
     installSource: clean.installSource as McpServer['installSource'],
     createdAt: timestampToISO(row.createdAt),
@@ -89,7 +89,6 @@ export interface PluginProjectedMcpServerInput {
   readonly baseUrl?: string
   readonly headers?: Readonly<Record<string, string>>
   readonly reference?: string | null
-  readonly sourcePluginId: string
 }
 
 function sanitizeClientServerDto<T extends Record<string, unknown>>(dto: T): Omit<T, 'sourcePluginId'> {
@@ -275,31 +274,32 @@ export class McpServerService {
   }
 
   listBySourcePluginIdTx(tx: DbOrTx, sourcePluginId: string): McpServer[] {
-    const targetIds = pluginComponentService.listByPluginAndKindTx(tx, sourcePluginId, 'mcp').map((c) => c.targetId)
-    const predicate =
-      targetIds.length > 0
-        ? or(inArray(mcpServerTable.id, targetIds), eq(mcpServerTable.sourcePluginId, sourcePluginId))
-        : eq(mcpServerTable.sourcePluginId, sourcePluginId)
-    const rows = this.selectWithComponent(tx, predicate)
+    const targetIds = pluginComponentService
+      .listByPluginAndKindTx(tx, sourcePluginId, 'mcp')
+      .map((c) => c.targetId)
+      .filter((id): id is string => id !== null)
+    if (targetIds.length === 0) return []
+    const rows = this.selectWithComponent(tx, inArray(mcpServerTable.id, targetIds))
       .orderBy(asc(mcpServerTable.sortOrder), asc(mcpServerTable.createdAt))
       .all()
     return serversFromRowsTx(tx, rows)
   }
 
   listPluginServerRefs(): Array<{ id: string; reference: string | null; sourcePluginId: string }> {
-    const rows = this.db
+    return this.db
       .select({
         id: mcpServerTable.id,
         reference: mcpServerTable.reference,
-        sourcePluginId: mcpServerTable.sourcePluginId
+        sourcePluginId: pluginComponentTable.pluginId
       })
       .from(mcpServerTable)
-      .where(and(eq(mcpServerTable.isSession, false), isNotNull(mcpServerTable.sourcePluginId)))
+      .innerJoin(
+        pluginComponentTable,
+        and(eq(pluginComponentTable.kind, 'mcp'), eq(pluginComponentTable.targetId, mcpServerTable.id))
+      )
+      .where(eq(mcpServerTable.isSession, false))
       .orderBy(asc(mcpServerTable.sortOrder), asc(mcpServerTable.createdAt))
       .all()
-    return rows.filter((row): row is { id: string; reference: string | null; sourcePluginId: string } =>
-      Boolean(row.sourcePluginId)
-    )
   }
 
   findByConfig(config: CreateMcpServerDto): McpServer | undefined {
@@ -491,7 +491,6 @@ export class McpServerService {
         headers: input.headers ? { ...input.headers } : null,
         reference: input.reference ?? null,
         installSource: 'plugin',
-        sourcePluginId: input.sourcePluginId,
         sortOrder: 0
       })
       .returning()
@@ -520,7 +519,6 @@ export class McpServerService {
         headers: input.headers ? { ...input.headers } : null,
         reference: input.reference ?? null,
         installSource: 'plugin',
-        sourcePluginId: input.sourcePluginId,
         updatedAt: Date.now()
       })
       .where(eq(mcpServerTable.id, id))

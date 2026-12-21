@@ -43,7 +43,7 @@ export function resolveMcpAccess(source: string, id: string, change?: ComponentC
       if (builtinPluginService.isShadowed(owner)) throw DataApiErrorFactory.notFound('BuiltinPlugin', owner)
       application.get('DbService').withWriteTx((tx) => {
         const component = pluginComponentService.getByPluginAndKeyTx(tx, owner, 'mcp', preset.componentKeys.get(owner)!)
-        if (!component) throw DataApiErrorFactory.notFound('PluginComponent', owner)
+        if (!component?.targetId) throw DataApiErrorFactory.notFound('PluginComponent', owner)
         mcpToolService.patchTx(tx, component.targetId, change)
       })
       builtinPluginService.refresh(owner)

@@ -436,7 +436,6 @@ export class SkillService {
                 contentHash: rec.previous.contentHash,
                 source: rec.previous.source,
                 sourceUrl: rec.previous.sourceUrl,
-                sourcePluginId: rec.previous.sourcePluginId ?? null,
                 namespace: rec.previous.namespace
               })
               if (rec.previousComponent && installationExists) {
@@ -499,7 +498,6 @@ export class SkillService {
                 contentHash: item.contentHash,
                 source: 'plugin',
                 sourceUrl: item.skill.sourceUrl,
-                sourcePluginId: pluginId,
                 namespace: item.skill.namespace ?? pluginId
               })
               if (installationExists) {
@@ -514,7 +512,12 @@ export class SkillService {
               const updated = agentGlobalSkillService.getByIdTx(tx, item.existing.id)
               if (updated) {
                 syncedIds.add(updated.id)
-                results.push({ ...updated, sourcePluginSkillPath: item.normalizedRelativeDir })
+                results.push({
+                  ...updated,
+                  sourcePluginId: pluginId,
+                  sourcePluginSkillPath: item.normalizedRelativeDir,
+                  isGlobalEnabled: installationExists ? updated.isGlobalEnabled : enabled
+                })
                 componentEntries.push({
                   componentKey: item.componentKey,
                   targetId: updated.id,
@@ -528,7 +531,6 @@ export class SkillService {
                 folderName: item.destFolderName,
                 source: 'plugin',
                 sourceUrl: item.skill.sourceUrl,
-                sourcePluginId: pluginId,
                 namespace: item.skill.namespace ?? pluginId,
                 author: item.metadata.author ?? null,
                 version: item.metadata.version ?? null,
@@ -550,7 +552,12 @@ export class SkillService {
                 throw new Error(`Failed to project plugin skill: ${item.metadata.name}`)
               }
               syncedIds.add(inserted.id)
-              results.push({ ...inserted, sourcePluginSkillPath: item.normalizedRelativeDir })
+              results.push({
+                ...inserted,
+                sourcePluginId: pluginId,
+                sourcePluginSkillPath: item.normalizedRelativeDir,
+                isGlobalEnabled: installationExists ? inserted.isGlobalEnabled : enabled
+              })
               componentEntries.push({
                 componentKey: item.componentKey,
                 targetId: inserted.id,

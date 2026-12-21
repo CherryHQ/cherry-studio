@@ -282,8 +282,15 @@ describe('PluginManagerService (SQLite integration)', () => {
       )
       const [skill] = await dbh.db
         .insert(agentGlobalSkillTable)
-        .values({ name: folderName, folderName, source: 'plugin', sourcePluginId: 'acme-tools', contentHash: 'legacy' })
+        .values({ name: folderName, folderName, source: 'plugin', contentHash: 'legacy' })
         .returning()
+      pluginComponentService.upsertTx(dbh.db, {
+        pluginId: 'acme-tools',
+        kind: 'skill',
+        componentKey: folderName,
+        targetId: skill.id,
+        relativePath: null
+      })
       await dbh.db.insert(agentSkillTable).values({ agentId, skillId: skill.id, isEnabled: true })
     }
     const assignments = await dbh.db.select().from(agentSkillTable)
@@ -375,10 +382,16 @@ describe('PluginManagerService (SQLite integration)', () => {
         name: folderName,
         folderName,
         source: 'plugin',
-        sourcePluginId: 'acme-tools',
         contentHash: 'legacy'
       })
       .returning()
+    pluginComponentService.upsertTx(dbh.db, {
+      pluginId: 'acme-tools',
+      kind: 'skill',
+      componentKey: folderName,
+      targetId: skill.id,
+      relativePath: null
+    })
     const root = path.join(tempRoot, 'app.userdata.data', '.plugin-uninstalls')
     const pending = path.join(root, 'acme-tools')
     const privateDir = path.join(tempRoot, 'plugin-data', 'acme-tools')
@@ -486,9 +499,17 @@ describe('PluginManagerService (SQLite integration)', () => {
     const folderName = 'legacy-tool'
     const dir = path.join(tempRoot, 'skills', folderName)
     writeFile(dir, 'SKILL.md', '---\nname: legacy-tool\ndescription: Old plugin skill\n---\n# Tool\n')
-    await dbh.db
+    const [legacySkill] = await dbh.db
       .insert(agentGlobalSkillTable)
-      .values({ name: folderName, folderName, source: 'plugin', sourcePluginId: 'acme-tools', contentHash: 'legacy' })
+      .values({ name: folderName, folderName, source: 'plugin', contentHash: 'legacy' })
+      .returning()
+    pluginComponentService.upsertTx(dbh.db, {
+      pluginId: 'acme-tools',
+      kind: 'skill',
+      componentKey: folderName,
+      targetId: legacySkill.id,
+      relativePath: null
+    })
     const rename = fs.renameSync
     const blocked = vi.spyOn(fs, 'renameSync').mockImplementation((file, destination) => {
       if (file === dir) throw Object.assign(new Error('legacy access denied'), { code: 'EPERM' })

@@ -1,4 +1,4 @@
-import { and, asc, eq, inArray, isNotNull, isNull, or, type SQL, sql } from 'drizzle-orm'
+import { and, asc, eq, inArray, isNull, ne, or, type SQL, sql } from 'drizzle-orm'
 
 import { application } from '@application'
 import { notifyDataApiDataChange } from '@data/dataApiDataChange'
@@ -22,7 +22,7 @@ import {
   isBuiltinEnabled
 } from '@data/services/BuiltinPluginService'
 import { registerDataService } from '@data/services/dataServiceRegistry'
-import { bundledSkillTarget, pluginComponentService } from '@data/services/PluginComponentService'
+import { pluginComponentService } from '@data/services/PluginComponentService'
 import { timestampToISO } from '@data/services/utils/rowMappers'
 import { builtinAgentPlugins, builtinSkillOwner } from '@main/services/plugins/builtinPluginCatalog'
 import { DataApiErrorFactory } from '@shared/data/api/errors'
@@ -64,10 +64,7 @@ export class AgentGlobalSkillService {
         pluginComponentTable,
         and(eq(pluginComponentTable.kind, 'skill'), eq(pluginComponentTable.targetId, agentGlobalSkillTable.id))
       )
-      .leftJoin(
-        pluginTable,
-        eq(pluginTable.id, sql`coalesce(${pluginComponentTable.pluginId}, ${agentGlobalSkillTable.sourcePluginId})`)
-      )
+      .leftJoin(pluginTable, eq(pluginTable.id, pluginComponentTable.pluginId))
   }
 
   getById(id: string): InstalledSkill | null {
@@ -107,7 +104,10 @@ export class AgentGlobalSkillService {
     if (query.agentId) {
       if (!agent) throw DataApiErrorFactory.notFound('Agent', query.agentId)
       conditions.push(sql`coalesce(${pluginComponentTable.enabled},${agentGlobalSkillTable.isEnabled}) = 1`)
-      const pluginEnabledClause = or(isNull(pluginTable.id), eq(pluginTable.enabled, true))
+      const pluginEnabledClause = or(
+        and(isNull(pluginTable.id), ne(agentGlobalSkillTable.source, 'plugin')),
+        eq(pluginTable.enabled, true)
+      )
       if (pluginEnabledClause) conditions.push(pluginEnabledClause)
     }
 
@@ -163,29 +163,32 @@ export class AgentGlobalSkillService {
         .map((row) => this.rowToInstalledSkill(row.skill, row.component, row.plugin))
         .filter((skill) => skill.sourcePluginId === sourcePluginId)
     }
-    const targetIds = pluginComponentService.listByPluginAndKind(sourcePluginId, 'skill').map((c) => c.targetId)
-    const predicate =
-      targetIds.length > 0
-        ? or(inArray(agentGlobalSkillTable.id, targetIds), eq(agentGlobalSkillTable.sourcePluginId, sourcePluginId))
-        : eq(agentGlobalSkillTable.sourcePluginId, sourcePluginId)
-    const rows = this.selectWithComponent(this.db).where(predicate).orderBy(asc(agentGlobalSkillTable.createdAt)).all()
+    const targetIds = pluginComponentService
+      .listByPluginAndKind(sourcePluginId, 'skill')
+      .map((c) => c.targetId)
+      .filter((id): id is string => id !== null)
+    if (targetIds.length === 0) return []
+    const rows = this.selectWithComponent(this.db)
+      .where(inArray(agentGlobalSkillTable.id, targetIds))
+      .orderBy(asc(agentGlobalSkillTable.createdAt))
+      .all()
     return rows.map((row) => this.rowToInstalledSkill(row.skill, row.component, row.plugin))
   }
 
   listPluginSkillRefs(): Array<{ id: string; folderName: string; sourcePluginId: string }> {
-    const rows = this.db
+    return this.db
       .select({
         id: agentGlobalSkillTable.id,
         folderName: agentGlobalSkillTable.folderName,
-        sourcePluginId: agentGlobalSkillTable.sourcePluginId
+        sourcePluginId: pluginComponentTable.pluginId
       })
       .from(agentGlobalSkillTable)
-      .where(isNotNull(agentGlobalSkillTable.sourcePluginId))
+      .innerJoin(
+        pluginComponentTable,
+        and(eq(pluginComponentTable.kind, 'skill'), eq(pluginComponentTable.targetId, agentGlobalSkillTable.id))
+      )
       .orderBy(asc(agentGlobalSkillTable.createdAt))
       .all()
-    return rows.filter((row): row is { id: string; folderName: string; sourcePluginId: string } =>
-      Boolean(row.sourcePluginId)
-    )
   }
 
   insert(values: InsertAgentGlobalSkillRow): AgentGlobalSkillRow {
@@ -297,10 +300,7 @@ export class AgentGlobalSkillService {
   deleteByIdTx(tx: DbOrTx, id: string): void {
     const component = pluginComponentService.getByTargetTx(tx, 'skill', id)
     if (component && isBuiltinPluginTx(tx, component.pluginId)) {
-      tx.update(pluginComponentTable)
-        .set({ targetId: bundledSkillTarget(component.pluginId, component.componentKey) })
-        .where(eq(pluginComponentTable.id, component.id))
-        .run()
+      tx.update(pluginComponentTable).set({ targetId: null }).where(eq(pluginComponentTable.id, component.id)).run()
     } else if (component) pluginComponentService.deleteByTargetTx(tx, 'skill', id)
     tx.delete(agentGlobalSkillTable).where(eq(agentGlobalSkillTable.id, id)).run()
   }
@@ -464,10 +464,7 @@ export class AgentGlobalSkillService {
       folderName: row.folderName,
       source: row.source,
       sourceUrl: row.sourceUrl,
-      sourcePluginId:
-        component?.pluginId ??
-        row.sourcePluginId ??
-        (owner && !builtinPluginService.isShadowed(owner.id) ? owner.id : null),
+      sourcePluginId: component?.pluginId ?? (owner && !builtinPluginService.isShadowed(owner.id) ? owner.id : null),
       sourcePluginSkillPath: component?.relativePath ?? null,
       namespace: row.namespace,
       author: row.author,
@@ -477,7 +474,7 @@ export class AgentGlobalSkillService {
       isGlobalEnabled:
         (component?.enabled ?? row.isEnabled) &&
         (!owner || (isBuiltinEnabled(owner.id) && !isSkillDisabled(owner.id, row.folderName.toLowerCase()))) &&
-        (plugin == null || plugin.enabled),
+        (plugin !== null ? plugin.enabled : row.source !== 'plugin'),
       mirrorEnabled: row.mirrorEnabled,
       isEnabled: false,
       createdAt: timestampToISO(row.createdAt),

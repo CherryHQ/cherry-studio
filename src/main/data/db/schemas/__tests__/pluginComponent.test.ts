@@ -95,14 +95,12 @@ describe('pluginComponent schema & service', () => {
       name: 'Skill A',
       folderName: 'plugin-beta--a',
       source: 'plugin',
-      sourcePluginId: 'plugin-beta',
       contentHash: 'hash-a'
     })
     const skillB = agentGlobalSkillService.insert({
       name: 'Skill B',
       folderName: 'plugin-beta--b',
       source: 'plugin',
-      sourcePluginId: 'plugin-beta',
       contentHash: 'hash-b'
     })
     const [mcpA] = mcpServerService.createMany([
@@ -141,14 +139,26 @@ describe('pluginComponent schema & service', () => {
       sourcePluginId: 'plugin-beta',
       sourcePluginSkillPath: 'skills/renamed-a'
     })
-    // Skill B now has no component anchor -> falls back to row.sourcePluginId with null path.
+    // Skill B now has no component anchor -> plugin_component is the sole ownership source.
     expect(agentGlobalSkillService.getById(skillB.id)).toMatchObject({
-      sourcePluginId: 'plugin-beta',
+      sourcePluginId: null,
       sourcePluginSkillPath: null
     })
     expect(mcpServerService.getById(mcpA.id)).toMatchObject({
       sourcePluginId: 'plugin-beta'
     })
     expect(dbh.db.select().from(pluginComponentTable).where(eq(pluginComponentTable.kind, 'mcp')).all()).toHaveLength(1)
+
+    // Multiple virtual built-in components with null targetId coexist under the unique (kind, target_id) index.
+    dbh.db
+      .insert(pluginComponentTable)
+      .values([
+        { pluginId: 'plugin-beta', kind: 'skill', componentKey: 'role-a', targetId: null },
+        { pluginId: 'plugin-beta', kind: 'skill', componentKey: 'role-b', targetId: null }
+      ])
+      .run()
+    expect(
+      pluginComponentService.listByPluginAndKind('plugin-beta', 'skill').filter((row) => row.targetId === null)
+    ).toHaveLength(2)
   })
 })

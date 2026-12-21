@@ -1321,6 +1321,7 @@ export class PluginManagerService extends BaseService {
     }
 
     for (const component of pluginComponentService.listAll()) {
+      if (!component.targetId) continue
       const entry = getOrCreate(component.pluginId)
       if (component.kind === 'skill') {
         entry.skillIdByComponentKey.set(component.componentKey, component.targetId)
@@ -1365,9 +1366,11 @@ export class PluginManagerService extends BaseService {
     } else {
       const components = pluginComponentService.listByPlugin(pluginId)
       skillIdByComponentKey = new Map(
-        components.filter((c) => c.kind === 'skill').map((c) => [c.componentKey, c.targetId])
+        components.filter((c) => c.kind === 'skill' && c.targetId !== null).map((c) => [c.componentKey, c.targetId!])
       )
-      mcpIdByComponentKey = new Map(components.filter((c) => c.kind === 'mcp').map((c) => [c.componentKey, c.targetId]))
+      mcpIdByComponentKey = new Map(
+        components.filter((c) => c.kind === 'mcp' && c.targetId !== null).map((c) => [c.componentKey, c.targetId!])
+      )
       const skillRows = agentGlobalSkillService.listBySourcePluginId(pluginId)
       skillIdByFolderKey = new Map(skillRows.map((row) => [normalizeFolderKey(row.folderName), row.id]))
       const serverRows = mcpServerService.listBySourcePluginId(pluginId)
