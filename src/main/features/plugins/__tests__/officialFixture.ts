@@ -74,7 +74,8 @@ export async function officialFixture(entries?: { server?: string; ui?: string }
     return new Response(new Uint8Array(raw), { headers: { etag: '"revision"' } })
   })
   return {
-    client: () => new OfficialPluginClient(catalog.publicKey, host),
+    host,
+    client: () => new OfficialPluginClient(host, catalog.publicKey),
     publish,
     releases,
     fetch,

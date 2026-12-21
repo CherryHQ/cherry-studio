@@ -6,6 +6,7 @@ import { expect, it, onTestFinished, vi } from 'vitest'
 
 import { application } from '@application'
 
+import { OfficialPluginClient } from '../package/official/OfficialPluginClient'
 import { officialFixture } from './officialFixture'
 
 async function fixture() {
@@ -17,6 +18,14 @@ async function fixture() {
   vi.spyOn(application, 'getPath').mockImplementation((key, filename) => join(dir, key, filename ?? ''))
   return officialFixture()
 }
+
+it('refuses a development catalog even when a fixture client already cached it', async () => {
+  const { client, host, id } = await fixture()
+  await client().refresh()
+  const production = new OfficialPluginClient(host)
+  await expect(production.refresh()).rejects.toThrow('signature')
+  await expect(production.download(id, '1.0.0')).rejects.toThrow('signature')
+})
 
 it('shares refresh, revalidates a 304 after restart and retains the last signed checkpoint across rollback', async () => {
   const { client, fetch, publish, id, releases } = await fixture()
