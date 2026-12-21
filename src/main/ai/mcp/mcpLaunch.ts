@@ -80,7 +80,7 @@ export async function resolveLaunchCommand({
     throw new Error('MCP stdio command cannot be empty')
   }
 
-  const runner = RUNNERS[normalizedCommand]
+  const runner = Object.hasOwn(RUNNERS, normalizedCommand) ? RUNNERS[normalizedCommand] : undefined
   const env = runner?.registryEnv && registryUrl ? runner.registryEnv(registryUrl) : {}
 
   const resolve = async (): Promise<CommandResolution> => {
@@ -112,11 +112,11 @@ export async function resolveLaunchCommand({
   try {
     resolution = await pending
   } catch (error) {
-    if (runner) throw error
-    signal?.throwIfAborted()
     if (resolutionCache?.get(key) === pending) {
       resolutionCache.delete(key)
     }
+    if (runner) throw error
+    signal?.throwIfAborted()
     logger.warn('Failed to resolve stdio command; attempting the configured command', {
       command: normalizedCommand,
       error

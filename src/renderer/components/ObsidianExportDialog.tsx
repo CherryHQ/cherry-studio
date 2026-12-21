@@ -37,6 +37,11 @@ import {
 import { toast } from '@renderer/services/toast'
 import type { ExportableMessage } from '@renderer/types/messageExport'
 import type { Topic } from '@renderer/types/topic'
+import {
+  findPreferredObsidianVault,
+  getObsidianVaultOptions,
+  type ObsidianVaultOption
+} from '@renderer/utils/obsidianVault'
 import type { OutputFor } from '@shared/ipc/types'
 
 const logger = loggerService.withContext('ObsidianExportDialog')
@@ -211,10 +216,10 @@ const PopupContainer: React.FC<PopupContainerProps> = ({
   const [newNote, setNewNote] = useState<NoteDraft>({ title, processingMethod })
   const [selection, setSelection] = useState<{ entry: FileInfo; note?: NoteDraft }>()
   const note = selection?.note ?? newNote
-  const [vaults, setVaults] = useState<OutputFor<'export.obsidian.get_vaults'> | null>()
+  const [vaults, setVaults] = useState<ObsidianVaultOption[] | null>()
   const [chosenVault, setChosenVault] = useState<string>()
   const selectedVault =
-    chosenVault ?? vaults?.find((vault) => vault.name === defaultObsidianVault)?.name ?? vaults?.[0]?.name
+    chosenVault ?? findPreferredObsidianVault(vaults ?? [], defaultObsidianVault)?.id ?? vaults?.[0]?.id
   const [directory, setDirectory] = useState<{ vault: string; files: FileInfo[] | null }>()
   const currentDirectory = directory?.vault === selectedVault ? directory : undefined
   const fileTreeData = useMemo(() => convertToTreeData(currentDirectory?.files ?? []), [currentDirectory])
@@ -229,7 +234,7 @@ const PopupContainer: React.FC<PopupContainerProps> = ({
   useEffect(() => {
     void ipcApi
       .request('export.obsidian.get_vaults')
-      .then(setVaults)
+      .then((vaults) => setVaults(getObsidianVaultOptions(vaults)))
       .catch((error) => {
         logger.error('获取Obsidian Vault失败:', error as Error)
         setVaults(null)
@@ -241,7 +246,7 @@ const PopupContainer: React.FC<PopupContainerProps> = ({
     let active = true
     setDirectory(undefined)
     void ipcApi
-      .request('export.obsidian.get_files', { vaultName: selectedVault })
+      .request('export.obsidian.get_files', { vaultId: selectedVault })
       .then((files) => {
         if (active) setDirectory({ vault: selectedVault, files })
       })
@@ -364,8 +369,8 @@ const PopupContainer: React.FC<PopupContainerProps> = ({
           </SelectTrigger>
           <SelectContent>
             {vaults.map((vault) => (
-              <SelectItem key={vault.name} value={vault.name}>
-                {vault.name}
+              <SelectItem key={vault.id} value={vault.id}>
+                {vault.label}
               </SelectItem>
             ))}
           </SelectContent>

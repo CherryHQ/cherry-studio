@@ -147,6 +147,29 @@ describe('packaged Anthropic SDK', () => {
   }, 60_000)
 })
 
+describe('main-bundled workspace packages', () => {
+  // Main externalizes root `dependencies`, so a bundled workspace package loads the root copy at
+  // runtime; resolving another version locally means its tests and types check code that never ships.
+  it('resolve every externalized dependency to the copy main loads', () => {
+    const root = JSON.parse(readFileSync(path.join(projectRoot, 'package.json'), 'utf8'))
+    const drift: string[] = []
+    let checked = 0
+    for (const [name, spec] of Object.entries<string>({ ...root.dependencies, ...root.devDependencies })) {
+      if (!spec.startsWith('workspace:') || isMainExternalModule(name)) continue
+      const workspace = packageRequire(name, require)
+      for (const dependency of Object.keys(workspace('./package.json').dependencies ?? {})) {
+        if (!isMainExternalModule(dependency)) continue
+        checked++
+        const local = packageRequire(dependency, workspace)('./package.json').version
+        const shipped = packageRequire(dependency, require)('./package.json').version
+        if (local !== shipped) drift.push(`${name} -> ${dependency}@${local} (main loads ${shipped})`)
+      }
+    }
+    expect(checked).toBeGreaterThan(0)
+    expect(drift).toEqual([])
+  })
+})
+
 describe('packaged production dependency closure', () => {
   // Moving a package to devDependencies can drop the only production source of another package's
   // peer; dev and tests still resolve it from the workspace, so only the packaged app fails to load.

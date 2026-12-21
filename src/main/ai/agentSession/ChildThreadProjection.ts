@@ -13,9 +13,20 @@ import {
   type Thread,
   type ThreadHandle
 } from '@cherrystudio/agent-runtime'
-import type { AgentSessionCheckpoints, AgentSessionContextRow } from '@data/db/schemas/agentSessionContext'
+import type { AgentSessionContextRow, AgentSessionProjectionState } from '@data/db/schemas/agentSessionContext'
+import {
+  compose,
+  invalidateRemovedResults,
+  projectArchiveRow,
+  savedChildView,
+  savedMessages,
+  storedEqual,
+  type Composition,
+  type ProjectedArchiveRow
+} from '@data/services/agentSessionChildArchive'
 import { agentSessionContextService as contexts } from '@data/services/AgentSessionContextService'
 import { agentSessionMessageService as messages } from '@data/services/AgentSessionMessageService'
+import { ensureAgentSessionRootTx } from '@data/services/agentSessionMessageTree'
 import { loggerService } from '@logger'
 import { MessageProjection } from '@main/ai/messages/MessageProjection'
 import { projectAgentNonTextPart, type PublishedPartPatch } from '@main/utils/messageOutputProjection'
@@ -27,16 +38,6 @@ import { toolResultValue, type DeferredToolResultRef } from '@shared/ai/transpor
 import type { CherryUIMessage } from '@shared/data/types/message'
 import type { RetryPartData } from '@shared/data/types/uiParts'
 
-import {
-  compose,
-  invalidateRemovedResults,
-  projectArchiveRow,
-  savedChildView,
-  savedMessages,
-  storedEqual,
-  type Composition,
-  type ProjectedArchiveRow
-} from './childArchive'
 import { childTimelines } from './childTimelines'
 import { markLocalInput } from './nativeSubmission'
 import { ThreadMessageProjection, type MessageDecorator } from './ThreadMessageProjection'
@@ -103,10 +104,10 @@ export class ChildThreadProjection {
     this.projection = new ThreadMessageProjection(handle.thread, (message, source, unchangedParts) =>
       this.decorateMessage(message, source, unchangedParts)
     )
-    this.removed = new Set(context.checkpointMapping?.child?.removed)
-    this.nativeIds = { ...context.checkpointMapping?.child?.sources }
-    this.composition = { ...context.checkpointMapping?.child?.composition }
-    this.savedCheckpoint = checkpointOf(context.checkpointMapping?.child ?? {})
+    this.removed = new Set(context.projectionState?.child?.removed)
+    this.nativeIds = { ...context.projectionState?.child?.sources }
+    this.composition = { ...context.projectionState?.child?.composition }
+    this.savedCheckpoint = checkpointOf(context.projectionState?.child ?? {})
     const saved = savedMessages(context.sessionId)
     this.view = savedChildView(context, saved)
     this.indexVisibleParts(this.view.messages)
@@ -157,16 +158,18 @@ export class ChildThreadProjection {
       }
       if (event.type === 'context.changed') {
         this.contextVersion++
-        application
-          .get('CacheService')
-          .setShared(AGENT_SESSION_CONTEXT_USAGE_CACHE_KEY(this.context.sessionId), { result: event.result })
+        application.get('CacheService').setShared(AGENT_SESSION_CONTEXT_USAGE_CACHE_KEY(this.context.sessionId), {
+          sessionId: this.context.sessionId,
+          result: event.result
+        })
         return
       }
       if (event.type === 'snapshot' && event.contextUsage) {
         this.contextVersion++
-        application
-          .get('CacheService')
-          .setShared(AGENT_SESSION_CONTEXT_USAGE_CACHE_KEY(this.context.sessionId), { result: event.contextUsage })
+        application.get('CacheService').setShared(AGENT_SESSION_CONTEXT_USAGE_CACHE_KEY(this.context.sessionId), {
+          sessionId: this.context.sessionId,
+          result: event.contextUsage
+        })
       }
       if (event.type === 'input.changed') {
         const { input } = event
@@ -229,9 +232,10 @@ export class ChildThreadProjection {
     const contextVersion = this.contextVersion
     const usage = await this.handle.contextUsage()
     if (!this.stopped && this.source === source && contextVersion === this.contextVersion)
-      application
-        .get('CacheService')
-        .setShared(AGENT_SESSION_CONTEXT_USAGE_CACHE_KEY(this.context.sessionId), { result: usage })
+      application.get('CacheService').setShared(AGENT_SESSION_CONTEXT_USAGE_CACHE_KEY(this.context.sessionId), {
+        sessionId: this.context.sessionId,
+        result: usage
+      })
     await this.flush()
   }
 
@@ -608,7 +612,7 @@ export class ChildThreadProjection {
           )
           messages.saveMessagesTx(tx, {
             sessionId: this.context.sessionId,
-            parentId: at === 0 ? this.context.anchorMessageId! : order[at - 1],
+            parentId: at === 0 ? ensureAgentSessionRootTx(tx, this.context.sessionId) : order[at - 1],
             unchangedToolCallIds: new Map([[message.id, unchangedToolCallIds]]),
             partIdsByMessage: message.partIds && new Map([[message.id, message.partIds]]),
             messages: [
@@ -865,7 +869,7 @@ export class ChildThreadProjection {
 }
 
 /** A saved checkpoint copy; composition fragment lists are replaced, never mutated, so shallow copies suffice. */
-function checkpointOf(child: Partial<NonNullable<AgentSessionCheckpoints['child']>>) {
+function checkpointOf(child: Partial<NonNullable<AgentSessionProjectionState['child']>>) {
   return {
     sources: { ...child.sources },
     gap: child.gap,

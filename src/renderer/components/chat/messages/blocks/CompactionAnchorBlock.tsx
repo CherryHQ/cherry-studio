@@ -2,6 +2,7 @@ import { Loader2 } from 'lucide-react'
 import React from 'react'
 import { useTranslation } from 'react-i18next'
 
+import { HoverCard, HoverCardContent, HoverCardTrigger, Markdown } from '@cherrystudio/ui'
 import { useProjectionPartValue } from '@renderer/hooks/agent/useProjectionPart'
 import type { CompactionAnchorData } from '@shared/ai/compaction'
 import type { CherryMessagePart } from '@shared/data/types/message'
@@ -10,6 +11,12 @@ import MessageTimelineMarker from './MessageTimelineMarker'
 
 const compactionData = (part: CherryMessagePart | undefined) =>
   part?.type === 'data-compaction-anchor' ? part.data : undefined
+
+// Hover previews stay read-only and display image descriptions without loading images.
+const summaryMarkdownComponents: React.ComponentProps<typeof Markdown>['components'] = {
+  a: ({ children }) => <span>{children}</span>,
+  img: ({ alt }) => <span>{alt}</span>
+}
 
 interface Props {
   partId?: string
@@ -32,6 +39,7 @@ interface Props {
 const CompactionAnchorBlock: React.FC<Props> = ({ data: fallback, partId }) => {
   const data = useProjectionPartValue(partId, undefined, compactionData) ?? fallback
   const { t } = useTranslation()
+  const markdownId = React.useId()
 
   // A fold that changed nothing settles as `skipped`: clear the spinner, but draw no
   // marker — an untouched history must not read as a completed compaction (#17837).
@@ -42,12 +50,39 @@ const CompactionAnchorBlock: React.FC<Props> = ({ data: fallback, partId }) => {
     data?.preTokens !== undefined && data?.postTokens !== undefined && data.preTokens > data.postTokens
       ? data.preTokens - data.postTokens
       : undefined
+  const compacting = data?.status === 'compacting'
+  const summary = data?.status === 'done' ? data.summary?.trim() : undefined
+  const label = compacting
+    ? t('chat.compaction.compacting')
+    : saved === undefined
+      ? t('chat.compaction.compacted_plain')
+      : t('chat.compaction.compacted', { count: saved })
+  const caption = summary ? (
+    <HoverCard openDelay={160} closeDelay={160}>
+      <HoverCardTrigger asChild>
+        <span
+          tabIndex={0}
+          className="shrink-0 cursor-help rounded-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring">
+          {label}
+        </span>
+      </HoverCardTrigger>
+      <HoverCardContent
+        role="tooltip"
+        sideOffset={8}
+        className="max-h-80 w-96 max-w-[calc(100vw-2rem)] overflow-auto text-sm">
+        <Markdown id={markdownId} components={summaryMarkdownComponents} footnoteLabel={t('common.footnotes')}>
+          {summary}
+        </Markdown>
+      </HoverCardContent>
+    </HoverCard>
+  ) : (
+    <span className="shrink-0">{label}</span>
+  )
 
   // An in-loop fold happens between tool calls of one continuous loop, so it
   // renders as a row INSIDE the process group (like a tool entry) rather than a
   // full-width rule that would cut the group in half.
   if (data?.phase === 'in-loop') {
-    const compacting = data.status === 'compacting'
     return (
       <div
         className="flex items-center gap-2 py-0.5 text-xs text-muted-foreground"
@@ -58,28 +93,18 @@ const CompactionAnchorBlock: React.FC<Props> = ({ data: fallback, partId }) => {
         ) : (
           <span className="size-1.5 shrink-0 rounded-full bg-border" aria-hidden />
         )}
-        <span>
-          {compacting
-            ? t('chat.compaction.compacting')
-            : saved === undefined
-              ? t('chat.compaction.compacted_plain')
-              : t('chat.compaction.compacted', { count: saved })}
-        </span>
+        {caption}
       </div>
     )
   }
 
   return (
-    <MessageTimelineMarker busy={data?.status === 'compacting'}>
-      {data?.status === 'compacting' ? (
-        <>
-          <Loader2 className="size-3 shrink-0 animate-spin" aria-hidden />
-          <span className="shrink-0">{t('chat.compaction.compacting')}</span>
-        </>
-      ) : saved === undefined ? (
-        <span className="size-1.5 shrink-0 rounded-full bg-border" aria-hidden />
+    <MessageTimelineMarker busy={compacting}>
+      {compacting && <Loader2 className="size-3 shrink-0 animate-spin" aria-hidden />}
+      {compacting || summary || saved !== undefined || data?.phase === 'agent-session' ? (
+        caption
       ) : (
-        <span className="shrink-0">{t('chat.compaction.compacted', { count: saved })}</span>
+        <span className="size-1.5 shrink-0 rounded-full bg-border" aria-hidden />
       )}
     </MessageTimelineMarker>
   )

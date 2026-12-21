@@ -134,7 +134,8 @@ export const KNOWLEDGE_INDEX_SCHEMA_STATEMENTS: readonly string[] = [
   )`,
   `CREATE UNIQUE INDEX IF NOT EXISTS search_unit_material_index_idx ON search_unit(material_id, unit_type, unit_index)`,
   `CREATE INDEX IF NOT EXISTS search_unit_content_idx ON search_unit(content_hash)`,
-  `CREATE INDEX IF NOT EXISTS search_unit_material_idx ON search_unit(material_id)`,
+  // Drop retired redundant index (covered by search_unit_material_index_idx prefix) on existing files.
+  `DROP INDEX IF EXISTS search_unit_material_idx`,
 
   // search_text — unified retrieval-text projection shared by FTS and embedding.
   // target_type/kind each carry a single value today (unit body text); richer
@@ -156,7 +157,8 @@ export const KNOWLEDGE_INDEX_SCHEMA_STATEMENTS: readonly string[] = [
   )`,
   `CREATE UNIQUE INDEX IF NOT EXISTS search_text_target_kind_idx ON search_text(target_type, target_id, kind)`,
   `CREATE INDEX IF NOT EXISTS search_text_embedding_hash_idx ON search_text(embedding_text_hash)`,
-  `CREATE INDEX IF NOT EXISTS search_text_kind_idx ON search_text(kind)`,
+  // Drop retired cardinality-1 index (kind is constrained to 'body') on existing files.
+  `DROP INDEX IF EXISTS search_text_kind_idx`,
   // UNIQUE so its backing index makes the trigger's per-row MAX(fts_rowid)+1 an O(log N) lookup and
   // rejects any duplicate loudly (the assignment is race-free only because all writes to a base's
   // index are serialized upstream by KeyedMutex.runExclusive (per knowledge base) — see BetterSqlite3Driver).

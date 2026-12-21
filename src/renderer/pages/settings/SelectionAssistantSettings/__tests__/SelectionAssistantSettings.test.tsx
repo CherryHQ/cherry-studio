@@ -25,14 +25,18 @@ describe('selection settings header', () => {
     MockUsePreferenceUtils.setPreferenceValue('feature.selection.action_window_opacity', 100)
   })
 
-  it('keeps the grouped header while removing the empty preview area after enabling', async () => {
+  it('keeps the toolbar settings visible while enabling and disabling the assistant', async () => {
     const user = userEvent.setup()
     const { rerender } = render(<SelectionAssistantSettings />)
+    const heading = screen.getByRole('heading', { name: 'selection.name' })
     const toggle = screen.getByRole('switch', { name: 'selection.settings.enable.title' })
+    const compactToggle = screen.getByRole('switch', { name: 'selection.settings.toolbar.compact_mode.title' })
     const group = toggle.closest<HTMLElement>('[data-ui="ui.setting-group"]')!
 
+    expect(heading.closest('[data-ui="ui.setting-group"]')).toBeNull()
     expect(within(group).getByTestId('selection-preview')).toBeInTheDocument()
-    expect(within(group).getByRole('separator')).toBeInTheDocument()
+    expect(within(group).getAllByRole('separator')).toHaveLength(3)
+    expect(compactToggle).toBeDisabled()
 
     await user.click(toggle)
     await waitFor(() => expect(MockUsePreferenceUtils.getPreferenceValue('feature.selection.enabled')).toBe(true))
@@ -40,7 +44,8 @@ describe('selection settings header', () => {
     expect(toggle).toHaveAttribute('aria-checked', 'true')
     expect(toggle.closest('[data-ui="ui.setting-group"]')).toBe(group)
     expect(within(group).queryByTestId('selection-preview')).not.toBeInTheDocument()
-    expect(within(group).queryByRole('separator')).not.toBeInTheDocument()
+    expect(within(group).getAllByRole('separator')).toHaveLength(2)
+    expect(compactToggle).toBeEnabled()
     const triggerTitle = screen
       .getByText('selection.settings.toolbar.trigger_mode.title')
       .closest<HTMLElement>('[data-ui="ui.setting-row-title"]')!
@@ -51,6 +56,7 @@ describe('selection settings header', () => {
     rerender(<SelectionAssistantSettings />)
     expect(toggle).toHaveAttribute('aria-checked', 'false')
     expect(within(group).getByTestId('selection-preview')).toBeInTheDocument()
-    expect(within(group).getByRole('separator')).toBeInTheDocument()
+    expect(within(group).getAllByRole('separator')).toHaveLength(3)
+    expect(compactToggle).toBeDisabled()
   })
 })

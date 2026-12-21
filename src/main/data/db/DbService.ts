@@ -14,6 +14,7 @@ import { logFailure } from '@main/core/logger/logFailure'
 import { classifyDatabaseFailure } from '@main/data/failureFacts'
 
 import { applyMigrations } from './applyMigrations'
+import { hasPendingDatabaseUpgrade, runDatabaseUpgrade } from './databaseUpgrade'
 import { checkpointTruncateAssert } from './restore/checkpoint'
 import { snapshotTo } from './restore/snapshot'
 import { seeders } from './seeding/seederRegistry'
@@ -145,10 +146,31 @@ export class DbService extends BaseService {
   /**
    * Lifecycle: Initialize database with WAL mode, run migrations and seeds
    */
-  protected onInit(): void {
+  protected async onInit(): Promise<void> {
     this.configurePragmas()
-    this.migrateDb()
+    await this.migrateDb()
     new SeedRunner(this.db).runAll(seeders)
+    try {
+      this.sqlite.pragma('optimize = 0x10002')
+    } catch (error) {
+      logger.debug('Skipped startup PRAGMA optimize', { error })
+    }
+  }
+
+  /**
+   * Lifecycle: Close the persistent SQLite connection on final teardown so WAL
+   * frames checkpoint cleanly and OS file handles are released.
+   */
+  protected onDestroy(): void {
+    if (this.sqlite.open) {
+      try {
+        this.sqlite.pragma('optimize')
+      } catch (error) {
+        logger.debug('Skipped shutdown PRAGMA optimize', { error })
+      }
+      this.sqlite.close()
+      logger.info('Database connection closed')
+    }
   }
 
   /**
@@ -171,9 +193,14 @@ export class DbService extends BaseService {
       this.sqlite.pragma('synchronous = NORMAL')
       this.sqlite.pragma('foreign_keys = ON')
       this.sqlite.pragma('busy_timeout = 5000')
+      this.sqlite.pragma('cache_size = -64000')
+      this.sqlite.pragma('temp_store = MEMORY')
+      this.sqlite.pragma('mmap_size = 268435456')
 
       this.pragmasConfigured = true
-      logger.info('Database PRAGMAs configured (WAL, synchronous, foreign_keys, busy_timeout)')
+      logger.info(
+        'Database PRAGMAs configured (WAL, synchronous, foreign_keys, busy_timeout, cache_size, temp_store, mmap_size)'
+      )
     } catch (error) {
       logFailure(
         logger,
@@ -189,9 +216,19 @@ export class DbService extends BaseService {
   /**
    * Run database migrations
    */
-  private migrateDb(): void {
+  private async migrateDb(): Promise<void> {
     try {
-      applyMigrations(this.db, application.getPath('app.database.migrations'))
+      const migrationsFolder = application.getPath('app.database.migrations')
+      if (hasPendingDatabaseUpgrade(this.sqlite, migrationsFolder)) {
+        const hold = application.preventQuit('Database upgrade')
+        try {
+          await runDatabaseUpgrade(this.sqlite, migrationsFolder)
+        } finally {
+          hold.dispose()
+        }
+      } else {
+        applyMigrations(this.db, migrationsFolder)
+      }
       logger.info('Database migration completed successfully')
     } catch (error) {
       logFailure(

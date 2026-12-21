@@ -9,7 +9,8 @@ import type * as RemoteTransport from '@cherrystudio/remote-transport'
 import { apiGatewayPairedDeviceService } from '@data/services/ApiGatewayPairedDeviceService'
 import { BaseService } from '@main/core/lifecycle'
 
-const transport = vi.hoisted(() => ({ accept: vi.fn(), identity: new Uint8Array() as Uint8Array }))
+const transport = vi.hoisted(() => ({ accept: vi.fn(), identity: new Uint8Array() as Uint8Array, answerP2p: vi.fn() }))
+vi.mock('../p2pConnection', () => ({ answerP2p: transport.answerP2p }))
 vi.mock('@cherrystudio/remote-transport', async (original) => ({
   ...(await original<typeof RemoteTransport>()),
   acceptSecureChannel: transport.accept,
@@ -21,8 +22,10 @@ import { RemoteAccessService } from '../RemoteAccessService'
 import { RemoteConnection } from '../RemoteConnection'
 
 class Channel {
-  constructor(private readonly socket: Socket) {}
-  readonly remoteIdentity = 'phone'
+  constructor(
+    private readonly socket: Socket,
+    readonly remoteIdentity = 'phone'
+  ) {}
   readonly protocolVersion = 1
   readonly offeredVersions = [1]
   readonly writes: any[] = []
@@ -78,15 +81,26 @@ class Socket {
   }
 }
 
+class Stream extends Socket {
+  abort() {
+    this.close()
+    this.closed()
+  }
+}
+
+const sdp = 'v=0\r\nm=application 9 UDP/DTLS/SCTP webrtc-datachannel\r\n'
+
 async function flush() {
   for (let i = 0; i < 30; i++) await Promise.resolve()
 }
 
-describe('remote access receive idle', () => {
+describe('remote access service', () => {
   setupTestDatabase()
   let service: RemoteAccessService
   let deviceId: string
   let sequence: number
+  let relay: Stream | undefined
+  let candidate: Stream | undefined
   beforeEach(async () => {
     transport.identity = await createDeviceIdentity()
     vi.useFakeTimers()
@@ -107,6 +121,10 @@ describe('remote access receive idle', () => {
   })
   afterEach(() => {
     service.closeIngress()
+    relay?.abort()
+    candidate?.abort()
+    relay = candidate = undefined
+    transport.answerP2p.mockReset()
     vi.restoreAllMocks()
     vi.useRealTimers()
     BaseService.resetInstances()
@@ -134,6 +152,81 @@ describe('remote access receive idle', () => {
   function warnings(message: string) {
     return mockMainLoggerService.warn.mock.calls.filter(([value]) => value === message)
   }
+
+  async function connectRelay() {
+    relay = new Stream()
+    const channel = new Channel(relay)
+    transport.accept.mockResolvedValueOnce(channel)
+    service['acceptStream'](relay as unknown as Parameters<RemoteAccessService['acceptStream']>[0], 'relay', 'test')
+    await flush()
+    const hello = await request(channel, 'connection.hello', { protocolVersions: [1] })
+    expect(hello.result.connectionP2PVersion).toBe(1)
+    await request(channel, 'connection.authenticate', { deviceId })
+    return channel
+  }
+
+  async function prepareP2p(parent: Channel, peerIdentity = 'phone') {
+    candidate = new Stream()
+    const stream = candidate
+    const channel = new Channel(stream, peerIdentity)
+    transport.answerP2p.mockImplementationOnce(async (_sdp, _stun, _log, signal, accept) => {
+      signal.addEventListener('abort', () => stream.abort(), { once: true })
+      accept(stream)
+      return { answer: sdp }
+    })
+    transport.accept.mockResolvedValueOnce(channel)
+    const offer = await request(parent, 'p2p.offer', { sdp })
+    return { channel, association: offer?.result?.association }
+  }
+
+  it('admits business on exactly the confirmed path', async () => {
+    const parent = await connectRelay()
+    const { channel, association } = await prepareP2p(parent)
+    await request(channel, 'connection.hello', { protocolVersions: [1] })
+    await request(channel, 'connection.authenticate', { deviceId })
+    expect(await request(channel, 'p2p.commit', { association })).toMatchObject({ result: { association } })
+    expect(await request(parent, 'connection.endpoints', { domain: 'agent' })).toBeUndefined()
+    relay!.abort()
+    expect(await request(channel, 'connection.endpoints', { domain: 'agent' })).toMatchObject({
+      result: { endpoints: [] }
+    })
+  })
+
+  it('keeps the Relay business path when the candidate expires before commitment', async () => {
+    const parent = await connectRelay()
+    const { channel } = await prepareP2p(parent)
+    await advance(3001)
+    expect(await request(channel, 'connection.hello', { protocolVersions: [1] })).toBeUndefined()
+    expect(await request(parent, 'connection.endpoints', { domain: 'agent' })).toMatchObject({
+      result: { endpoints: [] }
+    })
+  })
+
+  it('rejects candidate business before commit even after reauthorization', async () => {
+    const parent = await connectRelay()
+    const { channel } = await prepareP2p(parent)
+    await request(channel, 'connection.hello', { protocolVersions: [1] })
+    await request(channel, 'connection.authenticate', { deviceId })
+    expect(await request(channel, 'connection.endpoints', { domain: 'agent' })).toBeUndefined()
+    expect(await request(parent, 'connection.endpoints', { domain: 'agent' })).toBeUndefined()
+  })
+
+  it('terminates the Relay when the new Noise connection proves a different identity', async () => {
+    const parent = await connectRelay()
+    const { channel } = await prepareP2p(parent, 'other-peer')
+    expect(await request(parent, 'connection.endpoints', { domain: 'agent' })).toBeUndefined()
+    expect(await request(channel, 'connection.hello', { protocolVersions: [1] })).toBeUndefined()
+  })
+
+  it('closes both paths when a commit reply fails to leave the candidate', async () => {
+    const parent = await connectRelay()
+    const { channel, association } = await prepareP2p(parent)
+    await request(channel, 'connection.hello', { protocolVersions: [1] })
+    await request(channel, 'connection.authenticate', { deviceId })
+    vi.spyOn(channel, 'write').mockRejectedValueOnce(new Error('Candidate disconnected'))
+    expect(await request(channel, 'p2p.commit', { association })).toBeUndefined()
+    expect(await request(parent, 'connection.endpoints', { domain: 'agent' })).toBeUndefined()
+  })
 
   it('releases silent peers before closing, even when the socket never closes', async () => {
     const dispose = vi.spyOn(RemoteConnection.prototype, 'dispose')
@@ -253,7 +346,7 @@ describe('remote access receive idle', () => {
     await flush()
     expect(finish).toBeTypeOf('function')
     await advance(59000)
-    finish({ desktopIdentity: 'desktop', endpoints: [] })
+    finish({ desktopIdentity: 'desktop', endpoints: [], relay: null })
     await flush()
     expect(channel.writes.some((value) => Array.isArray(value) && value.some((item) => item.id === 'auth'))).toBe(true)
     await advance(2000)

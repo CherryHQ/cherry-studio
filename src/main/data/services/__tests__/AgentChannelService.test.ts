@@ -26,7 +26,7 @@ describe('AgentChannelService', () => {
   })
 
   /** Insert a minimal agent row directly so agentId FK constraints are satisfied. */
-  async function insertAgent(id: string, type: 'claude-code' | 'pi' | 'pi-durable' = 'claude-code'): Promise<void> {
+  async function insertAgent(id: string, type: 'claude-code' | 'pi-durable' = 'claude-code'): Promise<void> {
     await dbh.db.insert(agentTable).values({
       id,
       type,
@@ -232,8 +232,8 @@ describe('AgentChannelService', () => {
 
   // Pi has no Plan mode; a saved Plan override made every inbound turn on the channel fail.
   describe('permission mode against the bound Agent runtime', () => {
-    it.each(['pi', 'pi-durable'] as const)('refuses to save Plan on a %s channel', async (type) => {
-      await insertAgent('pi-agent', type)
+    it('refuses to save Plan on a pi-durable channel', async () => {
+      await insertAgent('pi-agent', 'pi-durable')
 
       expect(() =>
         agentChannelService.createChannel({
@@ -258,7 +258,7 @@ describe('AgentChannelService', () => {
 
     it('drops a Plan override when the channel is rebound to a Pi Agent, and keeps one Pi supports', async () => {
       await insertAgent('claude-agent')
-      await insertAgent('pi-agent', 'pi')
+      await insertAgent('pi-agent', 'pi-durable')
       const create = (permissionMode: 'plan' | 'acceptEdits') =>
         agentChannelService.createChannel({
           type: 'telegram',

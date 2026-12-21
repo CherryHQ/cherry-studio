@@ -7,12 +7,17 @@ export const CODEX_PERMISSION_MODES = {
   options: [
     { value: 'readOnly', name: 'Read Only', permissionMode: 'plan' },
     { value: 'workspace', name: 'Workspace', permissionMode: 'acceptEdits' },
+    { value: 'manualReview', name: 'Manual Review', permissionMode: 'default' },
+    { value: 'autoReview', name: 'Auto-review', permissionMode: 'auto' },
     { value: 'fullAccess', name: 'Full Access', permissionMode: 'bypassPermissions' }
   ]
 } as const satisfies PermissionModeCatalog
 
 export const codexCli = {
   id: 'codex',
+  legacyCliId: 'openai-codex',
+  modelSupport: { endpoints: ['openai-responses'] },
+  launchBinding: { kind: 'codex-overrides' },
   cliLogin: [
     {
       id: 'codex-browser',
@@ -41,5 +46,11 @@ export const codexCli = {
   npmPackage: '@openai/codex',
   args: ['app-server'],
   helpUrl: 'https://developers.openai.com/codex/cli',
-  modelConfig: { target: 'codex-config', field: 'model', overrides: ['CODEX_HOME'], nativeSelection: 'agent' }
+  modelConfig: {
+    tool: 'openai-codex',
+    target: 'codex-config',
+    field: 'model',
+    overrides: ['CODEX_HOME'],
+    nativeSelection: 'agent'
+  }
 } as const satisfies CliPreset<'codex', 'codex-config'>

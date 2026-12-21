@@ -182,14 +182,14 @@ codes and entry IDs where available. They do not log physical paths or raw files
 and removes the directory in `finally`. Cleanup failure is logged without replacing the caller's
 original error.
 
-## 3. External Entry Liveness Model
+## 3. Backing-File Presence
 
-`DanglingState` is runtime state, not a database column:
+`DanglingState` reports backing-file presence at runtime.
 
-- internal entries always return `present`;
-- external entries use a 30-minute cache and stat on a miss or expired observation;
-- `ENOENT` and `ENOTDIR` become `missing`;
-- permission and other indeterminate stat errors return `unknown` and are not cached.
+- External entries use `DanglingCache`, which retains observations for 30 minutes and stats the path on a miss or expired observation.
+- For internal entries, `FileManager.getDanglingState` and `batchGetDanglingStates` call `getPathStatus` on demand. Managed storage uses uncached probes and has no dangling-state watcher.
+- A successful stat returns `present`. `ENOENT` and `ENOTDIR` return `missing`.
+- Permission and other indeterminate stat errors return `unknown` and are not cached.
 
 The cache starts with a reverse index of external paths but does not stat every row at startup.
 Reads and metadata/hash/version operations record a missing observation when they encounter
@@ -225,8 +225,11 @@ File writes use the primitives in `src/main/utils/file/fs.ts`:
 3. rename it over the target;
 4. return the committed filesystem version.
 
-Keeping the temporary file beside the target avoids a cross-filesystem rename. Aborting or
-destroying an `AtomicWriteStream` removes the temporary file; only `.end()` enters the commit path.
+Keeping the temporary file beside the target avoids a cross-filesystem rename. For the buffer primitives
+(`atomicWriteFile`, `atomicWriteIfUnchanged`, `prepareAtomicWrite`) a final symlink is resolved first, so the
+target here may be the linked file rather than the path the caller passed; the stream variants rename over the
+link itself. Aborting or destroying an `AtomicWriteStream` removes the temporary file; only `.end()` enters
+the commit path.
 
 For internal entries, FileManager first marks content metadata pending, commits the prepared bytes,
 then stores the prepared size/hash. If bytes commit but DB finalization fails, the hash remains null
@@ -314,8 +317,8 @@ the candidate population. A pending staged restore makes all passes stand aside.
 
 FileManager runs entry cleanup on startup and on its idle-gated interval. The file sweep shares the
 idle tick with a seven-day floor. Cache Cleanup calls `inspectOrphanFiles()` for preview and
-`cleanupOrphanFiles()` for execution. The legacy `runSweep()` channel composes entry cleanup, file
-sweep, and DB reporting, but currently has no renderer caller. Cache Cleanup explicitly bypasses
+`cleanupOrphanFiles()` for execution. The main-only `runSweep()` method composes entry cleanup, file
+sweep, and DB reporting; no renderer surface reaches it. Cache Cleanup explicitly bypasses
 volume thresholds for both preview and execution; all per-file and pending-restore guards remain active.
 
 ## 11. DanglingCache

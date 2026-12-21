@@ -15,13 +15,13 @@
 
 import path from 'node:path'
 
+import { isGenUiToolName } from '@cherrystudio/gen-ui-protocol'
 import { BUILTIN_AGENT_TOOL_GUARD_RULES } from '@main/ai/agents/builtin/builtinAgentGuardRules'
 import { resolveBrowserToolPermission } from '@main/ai/toolApproval/browserToolPolicy'
 import {
   findBuiltinToolPolicy,
   listBuiltinToolPolicies,
   resolveDelegationApproval,
-  resolveMcpSkillToolAccess,
   toMcpRuntimeName
 } from '@main/ai/toolApproval/builtinToolPolicy'
 import {
@@ -31,10 +31,23 @@ import {
   isReadOnlyCommand
 } from '@main/ai/toolApproval/commandPolicy'
 import { detectGlobalInstall, detectMiseMutation } from '@main/ai/toolApproval/dependencyGuard'
-import type { GuardHit, ToolGuardContext, ToolGuardRule } from '@main/ai/toolApproval/toolGuards'
+import { decideCatalogTool } from '@main/ai/toolApproval/mcpAccess'
+import {
+  isAllowedInReadonlyEventTurn,
+  READONLY_EVENT_TURN_BLOCK_REASON
+} from '@main/ai/toolApproval/readonlyEventPolicy'
+import {
+  evaluateToolGuards,
+  type GuardHit,
+  SANDBOX_ESCAPE_GUARD_RULE,
+  type ToolGuardContext,
+  type ToolGuardRule
+} from '@main/ai/toolApproval/toolGuards'
 import { evaluateUserDataSqliteGuard, USER_DATA_SQLITE_GUARD_REASON } from '@main/ai/toolApproval/userDataSqliteGuard'
+import { GEN_UI_SUBAGENT_DENIAL } from '@main/ai/tools/genUi'
 import { t } from '@main/i18n'
 import { claudeToolRequiresUserInteraction } from '@shared/ai/claudecode/toolRegistry'
+import type { Tool } from '@shared/ai/tool'
 import { imageExts } from '@shared/utils/file'
 
 import { BASH_NO_PROGRESS_HARD_THRESHOLD } from './bashNoProgress'
@@ -52,6 +65,13 @@ export const SHELL_PLAN_DENIAL =
 export const CLAUDE_FILE_WRITE_TOOLS: ReadonlySet<string> = new Set(['Edit', 'MultiEdit', 'NotebookEdit', 'Write'])
 export const GLOBAL_INSTALL_UNATTENDED_DENIAL =
   'Global package installation requires approval and cannot run without a responder. Retry interactively or use Full Access.'
+/**
+ * Session-delegation twin of {@link HEADLESS_INTERACTIVE_TOOL_DENIAL}: tells delivered Agents the
+ * call did not run under the one-hop interactive-turn ceiling and points completion replies at
+ * normal assistant output.
+ */
+export const CROSS_SESSION_DELEGATION_HEADLESS_DENIAL =
+  'Cross-Session delegation (session_send, session_create, agent_delegate) requires an interactive user turn and is denied in delivery-, channel-, or scheduled-triggered turns. The tool call did not run; do not retry it in this turn. If this turn was started by a delivery with reply policy "completion", your final assistant output is returned to the sender automatically — write your answer as normal output instead.'
 export const WORKSPACE_PATH_FIELDS = {
   Edit: 'file_path',
   Glob: 'path',
@@ -78,17 +98,19 @@ function shellCommand(ctx: ToolGuardContext): string | undefined {
   return typeof command === 'string' && command.trim() ? command : undefined
 }
 
-const globalInstallCommand = (ctx: ToolGuardContext): GuardHit | null => {
+const globalInstallCommand = async (ctx: ToolGuardContext): Promise<GuardHit | null> => {
   const command = shellCommand(ctx)
-  if (!command) return null
-  const reason = detectGlobalInstall(command)
+  const dialect = shellToolDialect(ctx.toolName)
+  if (!command || !dialect) return null
+  const reason = await detectGlobalInstall(command, dialect)
   return reason ? { evidence: reason } : null
 }
 
-const miseMutationCommand = (ctx: ToolGuardContext): GuardHit | null => {
+const miseMutationCommand = async (ctx: ToolGuardContext): Promise<GuardHit | null> => {
   const command = shellCommand(ctx)
-  if (!command) return null
-  const reason = detectMiseMutation(command)
+  const dialect = shellToolDialect(ctx.toolName)
+  if (!command || !dialect) return null
+  const reason = await detectMiseMutation(command, dialect)
   return reason ? { evidence: reason } : null
 }
 
@@ -118,7 +140,7 @@ const pathOutsideAllowedRoots = async (ctx: ToolGuardContext): Promise<GuardHit 
   // Glob/Grep intentionally omit `path` to search from cwd. Let the SDK validate missing or
   // malformed required fields for the other tools rather than duplicating their schemas here.
   if (typeof requestedPath !== 'string' || !requestedPath.trim()) return null
-  if (await isPathWithinAllowedRoots(ctx.cwd, ctx.agentDataPath, requestedPath)) return null
+  if (await isPathWithinAllowedRoots(ctx.cwd, ctx.agentDataPath, requestedPath, ctx.skillRoots)) return null
   return { evidence: requestedPath }
 }
 
@@ -163,6 +185,18 @@ function commandDecision(ctx: ToolGuardContext): Promise<CommandCheck> | undefin
 
 const CROSS_CUTTING_TOOL_GUARD_RULES: readonly ToolGuardRule[] = [
   {
+    id: 'readonly-event-turn',
+    bypassBehavior: 'enforce',
+    match: {
+      when: (ctx) =>
+        ctx.interaction.readonlyEventTurn === true && !isAllowedInReadonlyEventTurn(ctx.toolName) ? {} : null
+    },
+    effect: 'deny',
+    reason: READONLY_EVENT_TURN_BLOCK_REASON
+  },
+  // First so its reason wins ties with other asks: the card must say the command leaves the sandbox.
+  SANDBOX_ESCAPE_GUARD_RULE,
+  {
     id: 'command-policy-deny',
     bypassBehavior: 'enforce',
     match: {
@@ -198,14 +232,16 @@ const CROSS_CUTTING_TOOL_GUARD_RULES: readonly ToolGuardRule[] = [
     reason: 'Agent browser control is disabled in Browser settings.'
   },
   {
+    id: 'gen-ui-subagent',
+    bypassBehavior: 'enforce',
+    match: { when: (ctx) => (ctx.fromSubagent && isGenUiToolName(ctx.toolName) ? {} : null) },
+    effect: 'deny',
+    reason: GEN_UI_SUBAGENT_DENIAL
+  },
+  {
     id: 'disabled-tool',
     bypassBehavior: 'enforce',
-    match: {
-      when: (ctx) =>
-        ctx.isDisabled(ctx.toolName) || resolveMcpSkillToolAccess(ctx.toolName, ctx.input ?? {})?.enabled === false
-          ? {}
-          : null
-    },
+    match: { when: (ctx) => (ctx.isDisabled(ctx.toolName) ? {} : null) },
     effect: 'deny',
     reason: (_hit, ctx) => `The ${ctx.toolName} tool is disabled for this agent.`
   },
@@ -322,7 +358,8 @@ const CROSS_CUTTING_TOOL_GUARD_RULES: readonly ToolGuardRule[] = [
     },
     effect: 'ask',
     reason: (_hit, ctx) => `The ${ctx.toolName} tool requires approval in this permission mode.`,
-    headless: { predicate: 'either', reason: HEADLESS_INTERACTIVE_TOOL_DENIAL }
+    // Delegation cannot be answered by "proceed without asking the user".
+    headless: { predicate: 'either', reason: CROSS_SESSION_DELEGATION_HEADLESS_DENIAL }
   },
   {
     id: 'non-bypassable-approval',
@@ -369,3 +406,20 @@ export const CLAUDE_TOOL_GUARD_RULES: readonly ToolGuardRule[] = [
   ...CROSS_CUTTING_TOOL_GUARD_RULES,
   ...BUILTIN_AGENT_TOOL_GUARD_RULES
 ]
+
+/** Claude can skip canUseTool. Apply the same live MCP decision at the hook boundary. */
+export async function evaluateClaudeToolGuards(ctx: ToolGuardContext, resolve: (toolName: string) => Tool | undefined) {
+  const guard = await evaluateToolGuards(CLAUDE_TOOL_GUARD_RULES, ctx)
+  if (guard?.effect === 'deny') return guard
+  const source = decideCatalogTool(
+    resolve(ctx.toolName),
+    ctx.toolName,
+    ctx.input ?? {},
+    ctx.permissionMode,
+    ctx.interaction
+  )
+  if (source?.kind === 'block') return { effect: 'deny' as const, ruleId: 'mcp-access', reason: source.reason }
+  if (source?.kind === 'ask')
+    return { effect: 'ask' as const, ruleId: 'mcp-access', reason: 'This MCP tool requires approval.' }
+  return guard
+}

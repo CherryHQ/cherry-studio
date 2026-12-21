@@ -57,19 +57,17 @@ export function buildHeatmapDays(
   const firstWeekDay = startOfLocalWeek(displayFirstDay, firstDayOfWeek)
   const lastWeekDay = endOfLocalWeek(rangeLastDay, firstDayOfWeek)
 
-  // Step by calendar date, not by DAY_MS: DST days are 23h/25h long, so millisecond
-  // arithmetic would duplicate or skip a local date around a transition.
+  // Construct each local day so a DST jump at midnight cannot carry its shifted hour forward.
   const days: { date: Date; key: string; isOutsideRange: boolean }[] = []
-  const cursor = new Date(firstWeekDay)
+  let date = startOfLocalDay(firstWeekDay)
 
-  while (cursor.getTime() <= lastWeekDay.getTime()) {
-    const date = new Date(cursor)
+  while (date.getTime() <= lastWeekDay.getTime()) {
     days.push({
       date,
       key: toDateKey(date),
       isOutsideRange: date.getTime() < rangeFirstDay.getTime() || date.getTime() > rangeLastDay.getTime()
     })
-    cursor.setDate(cursor.getDate() + 1)
+    date = new Date(date.getFullYear(), date.getMonth(), date.getDate() + 1)
   }
 
   return days

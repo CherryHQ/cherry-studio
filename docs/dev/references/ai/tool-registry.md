@@ -52,7 +52,7 @@ its separate runtime naming contract.
 
 ## Built-in tools
 
-`src/main/ai/tools/adapters/aiSdk/builtin/` currently registers **eleven**
+`src/main/ai/tools/adapters/aiSdk/builtin/` currently registers **fourteen**
 entries:
 
 | Namespace | Tools | Current gate |
@@ -61,8 +61,10 @@ entries:
 | `kb` | `kb_list`, `kb_search`, `kb_read`, `kb_manage` | At least one in-scope knowledge base |
 | `file` | `read_file` | First-party conversation attachments exist |
 | `fs` | `fs_read` | Persisted/offloaded tool output can be read back |
+| `automation` | `automation_repl`, `automation_repl_reset` | The request enables the built-in browser or Computer Use |
 | `mcp_resource` | `mcp_resource_list`, `mcp_resource_read` | An in-scope MCP resource server exists |
 | `image` | `generate_image` | Assistant opt-in plus a configured painting model |
+| `ui` | `render_ui` | The Inline UI switch is on in a conversation; never deferred |
 
 Registration happens in `builtin/registerBuiltinTools.ts` (`registerBuiltinTools`). Each
 tool's `applies` predicate gates it on the current request scope; the gate is
@@ -160,14 +162,11 @@ The injected three are added to the tool set by `applyDeferExposition` when
   `<DEFERRED_TOOLS>` section needs to enumerate (so the model knows what
   namespaces exist).
 
-**Approval-gated tools are never deferred.** A force-prompt MCP tool is registered
-with `defer: 'never'` — `mcp/mcpTools.ts` reads `isMcpToolForcePromptBySource` once
-to drive both `defer` and `needsApproval` — so it stays inline and the SDK's native
-approval gate fires on it. Deferring it would drop it from the SDK tool-set, so the
-gate would never fire and it would be reachable only through `tool_invoke` with no
-approval card. As a runtime backstop the `tool_invoke` / `tool_exec` meta-tools also
-call `isApprovalGated` at execution time and refuse a gated tool (covering the
-`registry.getByName(any-name)` vector), steering the model to call it inline. See
+**Approval-gated tools are never deferred.** Registration sets `defer: 'never'`
+for tools requiring consent so the SDK can ask inline. `needsApproval` reads
+current access by server ID. Both `tool_invoke` and `tool_exec` refuse gated
+tools. Execution checks the server again and rejects a disabled tool or an
+old automatic handle that now requires consent. See
 [Tool Approval](./tool-approval.md).
 
 `tool_exec` is **not injected** by `applyDeferExposition` — there is no

@@ -10,7 +10,6 @@ import {
   formatAiSdkError,
   formatErrorMessage,
   formatErrorMessageWithPrefix,
-  getErrorDetails,
   getErrorMessage,
   isAbortError,
   isTimeoutError,
@@ -23,6 +22,14 @@ import { classifyError } from '../errorClassifier'
 vi.mock('i18next', () => ({ t: (key: string) => key }))
 
 describe('error', () => {
+  it.each([
+    ['添加项目失败。', '添加项目失败: detail'],
+    ['Failed to add project.', 'Failed to add project: detail'],
+    ['Waiting... ', 'Waiting...: detail']
+  ])('normalizes the error prefix %s', (prefix, expected) => {
+    expect(formatErrorMessageWithPrefix(new Error('detail'), prefix)).toBe(expected)
+  })
+
   it.each(['responseBody', 'data'] as const)('preserves quota diagnosis after sanitizing %s', (field) => {
     for (const signal of [{ type: 'insufficient_quota' }, { code: 'billing_hard_limit_reached' }]) {
       const payload = { error: signal, prompt: 'private prompt' }
@@ -73,44 +80,6 @@ describe('error', () => {
     expect(formatErrorMessageWithPrefix(error, 'Failed to delete the session')).toBe(
       'recycle_bin.move.blocked_generation'
     )
-  })
-
-  describe('getErrorDetails', () => {
-    it('should handle null or non-object values', () => {
-      expect(getErrorDetails(null)).toBeNull()
-      expect(getErrorDetails('string error')).toBe('string error')
-      expect(getErrorDetails(123)).toBe(123)
-    })
-
-    it('should extract properties from Error objects', () => {
-      const error = new Error('Test error')
-      const result = getErrorDetails(error)
-
-      expect(result.message).toBe('Test error')
-      expect(result.stack).toBeDefined()
-    })
-
-    it('should skip function properties', () => {
-      const objWithFunction = {
-        prop: 'value',
-        func: () => 'function'
-      }
-
-      const result = getErrorDetails(objWithFunction)
-      expect(result.prop).toBe('value')
-      expect(result.func).toBeUndefined()
-    })
-
-    it('should handle nested objects', () => {
-      const nestedError = {
-        message: 'Outer error',
-        cause: new Error('Inner error')
-      }
-
-      const result = getErrorDetails(nestedError)
-      expect(result.message).toBe('Outer error')
-      expect(result.cause.message).toBe('Inner error')
-    })
   })
 
   describe('formatErrorMessage', () => {

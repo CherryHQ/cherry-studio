@@ -12,6 +12,7 @@ interface CollapsibleSearchBarProps {
   tooltip?: string
   clearLabel?: string
   icon?: React.ReactNode
+  variant?: 'settings'
   maxWidth?: string | number
   collapsedSize?: number
   animated?: boolean
@@ -29,7 +30,8 @@ const CollapsibleSearchBar = ({
   tooltip = i18n.t('common.search'),
   clearLabel = i18n.t('common.clear'),
   icon = <Search size={14} color="var(--muted-foreground)" />,
-  maxWidth = '100%',
+  variant,
+  maxWidth = variant === 'settings' ? 'min(13.75rem, 28cqw)' : '100%',
   collapsedSize = 32,
   animated = true,
   style
@@ -82,7 +84,9 @@ const CollapsibleSearchBar = ({
         position: 'relative',
         height: collapsedSize,
         minWidth: 0,
-        overflow: 'hidden',
+        // Both clips match the trigger and input exactly, so leave room for their focus halos.
+        overflow: 'clip',
+        overflowClipMargin: 3,
         flexShrink: searchVisible ? 1 : 0
       }}>
       <motion.div
@@ -92,7 +96,7 @@ const CollapsibleSearchBar = ({
           expanded: { width: '100%', opacity: 1, transition: { duration: animated ? 0.3 : 0, ease: 'easeInOut' } },
           collapsed: { width: 0, opacity: 0, transition: { duration: animated ? 0.3 : 0, ease: 'easeInOut' } }
         }}
-        style={{ overflow: 'hidden', flexShrink: 1 }}
+        style={{ overflow: 'clip', overflowClipMargin: 3, flexShrink: 1 }}
         aria-hidden={!searchVisible}>
         <div className="relative flex items-center">
           <Input
@@ -117,7 +121,12 @@ const CollapsibleSearchBar = ({
             onBlur={() => {
               if (!searchText) setSearchVisible(false)
             }}
-            style={{ width: '100%', height: collapsedSize, ...style }}
+            style={{
+              width: '100%',
+              height: collapsedSize,
+              borderRadius: variant === 'settings' ? 8 : undefined,
+              ...style
+            }}
           />
           <button
             type="button"

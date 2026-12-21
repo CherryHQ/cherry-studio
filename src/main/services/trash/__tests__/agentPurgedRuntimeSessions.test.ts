@@ -11,6 +11,7 @@ import { application } from '@application'
 import { agentTable } from '@data/db/schemas/agent'
 import { agentSessionTable } from '@data/db/schemas/agentSession'
 import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
+import { agentSessionContextService } from '@data/services/AgentSessionContextService'
 import { AgentLifecycleService } from '@main/ai/agents/AgentLifecycleService'
 import { registerRuntimeDrivers } from '@main/ai/runtime/registerDrivers'
 import { runtimeDriverRegistry } from '@main/ai/runtime/registry'
@@ -87,15 +88,21 @@ describe('permanent Agent Session transcript reclaim', () => {
         deletedAt: options.archived ? Date.now() - 1000 : null
       })
       .run()
+    const ctx = agentSessionContextService.reserveBranchTx(dbh.db, {
+      sessionId: id,
+      runtimeKind: 'claude-code',
+      nativeThreadId: token,
+      status: 'active'
+    })
     insertAgentSessionMessages(dbh.db, {
       parentId: seedSessionRoot(dbh.db, id),
       id: `msg-${id}`,
       sessionId: id,
+      contextId: ctx.id,
       role: 'user',
       data: { parts: [{ type: 'text', text: 'hi' }] },
       searchableText: 'hi',
-      status: 'success',
-      runtimeResumeToken: token
+      status: 'success'
     })
   }
 

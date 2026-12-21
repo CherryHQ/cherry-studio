@@ -274,7 +274,7 @@ describe('Agent import publication', () => {
         .data.parts?.some((part) => part.type === 'text' && part.text.includes('banana'))
     )!
     agentSessionMessageService.selectBranch(session.id, sibling.id)
-    expect(sibling.runtimeResumeToken).toBeNull()
+    expect(agentSessionMessageService.getLastRuntimeResumeToken(session.id)).toBeNull()
     expect(rows.every((row) => !row.data.runtimeAnchor)).toBe(true)
     BaseService.resetInstances()
     const reopened = new AgentImportService()

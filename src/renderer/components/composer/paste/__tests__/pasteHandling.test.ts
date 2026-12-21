@@ -22,19 +22,32 @@ describe('pasteHandling', () => {
     count: 1
   }
 
+  // Stands in for the disk: every `file.get_metadata` request is answered from `lookup`.
+  function stubFileLookup(lookup: (path: string) => FileMetadata | null | Promise<FileMetadata | null>) {
+    vi.mocked(window.api.ipcApi.request).mockImplementation(async (_route, handle) => {
+      const file = await lookup((handle as { path: string }).path)
+      return {
+        ok: true,
+        data: file && {
+          kind: 'file',
+          type: file.type,
+          size: file.size,
+          createdAt: Date.parse(file.created_at),
+          modifiedAt: 0,
+          mime: 'application/octet-stream'
+        }
+      }
+    })
+  }
+
   beforeEach(() => {
     Object.assign(window.api.file, {
       createTempFile: vi.fn().mockResolvedValue('/tmp/pasted_text.txt'),
-      get: vi.fn().mockResolvedValue(selectedFile),
       getPathForFile: vi.fn().mockReturnValue(''),
       write: vi.fn()
     })
-    vi.mocked(window.api.ipcApi.request)
-      .mockReset()
-      .mockResolvedValue({
-        ok: true,
-        data: { kind: 'file', type: 'other', size: 2048, createdAt: 0, modifiedAt: 0, mime: 'application/octet-stream' }
-      })
+    vi.mocked(window.api.ipcApi.request).mockReset()
+    stubFileLookup(async () => selectedFile)
     Object.defineProperty(window, 'toast', {
       configurable: true,
       value: {
@@ -99,7 +112,6 @@ describe('pasteHandling', () => {
         mixed ? ['image.png', 'pasted_text.txt'] : ['pasted_text.txt']
       )
       expect(files).not.toContainEqual(expect.objectContaining({ path: directoryPath }))
-      expect(window.api.file.get).not.toHaveBeenCalledWith(directoryPath)
       expect(toast.info).not.toHaveBeenCalled()
       expect(toast.error).not.toHaveBeenCalled()
     })
@@ -125,7 +137,6 @@ describe('pasteHandling', () => {
       )
 
       expect(files).toEqual([])
-      expect(window.api.file.get).not.toHaveBeenCalled()
       expect(toast.info).toHaveBeenCalledWith('chat.input.file_not_supported')
     })
 
@@ -157,7 +168,6 @@ describe('pasteHandling', () => {
 
       expect(files).toEqual([])
       expect(folderPaths).toEqual([])
-      expect(window.api.file.get).not.toHaveBeenCalled()
       expect(failure === 'missing' ? toast.info : toast.error).toHaveBeenCalledWith(
         failure === 'missing' ? 'chat.input.file_not_supported' : 'chat.input.file_error'
       )
@@ -234,9 +244,7 @@ describe('pasteHandling', () => {
     vi.mocked(window.api.file.createTempFile).mockImplementation(async (name) =>
       name === 'pasted_text.txt' ? textFile.path : imageFile.path
     )
-    vi.mocked(window.api.file.get).mockImplementation(async (path) =>
-      path === textFile.path ? textFile : path === imageFile.path ? imageFile : null
-    )
+    stubFileLookup(async (path) => (path === textFile.path ? textFile : path === imageFile.path ? imageFile : null))
 
     let files: ComposerAttachment[] = []
     const setFiles = vi.fn((updater: (prevFiles: ComposerAttachment[]) => ComposerAttachment[]) => {
@@ -353,7 +361,7 @@ describe('pasteHandling', () => {
       arrayBuffer: vi.fn().mockResolvedValue(new Uint8Array([1, 2, 3]).buffer)
     } as unknown as File
     vi.mocked(window.api.file.createTempFile).mockResolvedValue(tempImageFile.path)
-    vi.mocked(window.api.file.get).mockResolvedValue(tempImageFile)
+    stubFileLookup(async () => tempImageFile)
 
     let files: ComposerAttachment[] = []
     const setFiles = vi.fn((updater: (prevFiles: ComposerAttachment[]) => ComposerAttachment[]) => {
@@ -408,9 +416,7 @@ describe('pasteHandling', () => {
     vi.mocked(window.api.file.createTempFile)
       .mockResolvedValueOnce(tempFiles[0].path)
       .mockResolvedValueOnce(tempFiles[1].path)
-    vi.mocked(window.api.file.get).mockImplementation(
-      async (path: string) => tempFiles.find((tempFile) => tempFile.path === path) ?? null
-    )
+    stubFileLookup(async (path: string) => tempFiles.find((tempFile) => tempFile.path === path) ?? null)
 
     let files: ComposerAttachment[] = []
     const setFiles = vi.fn((updater: (prevFiles: ComposerAttachment[]) => ComposerAttachment[]) => {
@@ -447,7 +453,7 @@ describe('pasteHandling', () => {
       arrayBuffer: vi.fn().mockResolvedValue(new Uint8Array([1, 2, 3]).buffer)
     } as unknown as File
     vi.mocked(window.api.file.createTempFile).mockResolvedValue(tempImageFile.path)
-    vi.mocked(window.api.file.get).mockResolvedValue(tempImageFile)
+    stubFileLookup(async () => tempImageFile)
 
     let files: ComposerAttachment[] = []
     const setFiles = vi.fn((updater: (prevFiles: ComposerAttachment[]) => ComposerAttachment[]) => {
@@ -489,7 +495,7 @@ describe('pasteHandling', () => {
       arrayBuffer: vi.fn().mockResolvedValue(new Uint8Array([1, 2, 3]).buffer)
     } as unknown as File
     vi.mocked(window.api.file.createTempFile).mockResolvedValue(tempImageFile.path)
-    vi.mocked(window.api.file.get).mockResolvedValue(tempImageFile)
+    stubFileLookup(async () => tempImageFile)
 
     let files: ComposerAttachment[] = []
     const setFiles = vi.fn((updater: (prevFiles: ComposerAttachment[]) => ComposerAttachment[]) => {
@@ -524,7 +530,7 @@ describe('pasteHandling', () => {
       arrayBuffer: vi.fn().mockResolvedValue(new Uint8Array([1, 2, 3]).buffer)
     } as unknown as File
     vi.mocked(window.api.file.createTempFile).mockResolvedValue(tempImageFile.path)
-    vi.mocked(window.api.file.get).mockResolvedValue(tempImageFile)
+    stubFileLookup(async () => tempImageFile)
 
     let files: ComposerAttachment[] = []
     const setFiles = vi.fn((updater: (prevFiles: ComposerAttachment[]) => ComposerAttachment[]) => {
@@ -602,7 +608,7 @@ describe('pasteHandling', () => {
       markSecondReadStarted = resolve
     })
     vi.mocked(window.api.file.getPathForFile).mockImplementation((file) => `/tmp/${file.name}`)
-    vi.mocked(window.api.file.get).mockImplementation((path) => {
+    stubFileLookup((path) => {
       if (path === firstFile.path) return pendingFirstFile
       markSecondReadStarted()
       return Promise.resolve(secondFile)
@@ -629,7 +635,6 @@ describe('pasteHandling', () => {
     resolveFirstFile(firstFile)
     await pastePromise
 
-    expect(window.api.file.get).toHaveBeenCalledWith(secondFile.path)
     expect(setFiles).toHaveBeenCalledOnce()
     expect(files.map((file) => file.path)).toEqual([selectedFile.path, firstFile.path, secondFile.path])
   })
@@ -645,7 +650,7 @@ describe('pasteHandling', () => {
       type: FILE_TYPE.IMAGE
     }
     vi.mocked(window.api.file.getPathForFile).mockImplementation((file) => `/tmp/${file.name}`)
-    vi.mocked(window.api.file.get).mockImplementation((path) =>
+    stubFileLookup((path) =>
       path === '/tmp/failure.png' ? Promise.reject(new Error('read failed')) : Promise.resolve(successfulFile)
     )
     const clipboardFiles = [
@@ -688,7 +693,7 @@ describe('pasteHandling', () => {
       type: FILE_TYPE.IMAGE
     }
     vi.mocked(window.api.file.getPathForFile).mockImplementation((file) => `/tmp/${file.name}`)
-    vi.mocked(window.api.file.get).mockResolvedValue(supportedFile)
+    stubFileLookup(async () => supportedFile)
     const clipboardFiles = [
       { name: 'unsupported.exe', type: 'application/octet-stream' },
       { name: supportedFile.name, type: 'image/png' }
@@ -723,7 +728,7 @@ describe('pasteHandling', () => {
     const clipboardText = 'x'.repeat(LONG_TEXT_PASTE_THRESHOLD + 1)
     const preventDefault = vi.fn()
     const setFiles = vi.fn()
-    vi.mocked(window.api.file.get).mockResolvedValue(null)
+    stubFileLookup(async () => null)
     const event = {
       preventDefault,
       clipboardData: {
@@ -748,9 +753,15 @@ describe('pasteHandling', () => {
     expect(toast.info).toHaveBeenCalledWith('chat.input.file_not_supported')
   })
 
-  it('tells the user when a path-backed file lookup returns null', async () => {
+  it('tells the user when a path-backed file disappears after it was classified', async () => {
     vi.mocked(window.api.file.getPathForFile).mockImplementation((file) => `/tmp/${file.name}`)
-    vi.mocked(window.api.file.get).mockResolvedValue(null)
+    vi.mocked(window.api.ipcApi.request)
+      .mockReset()
+      .mockResolvedValueOnce({
+        ok: true,
+        data: { kind: 'file', type: 'image', size: 1, createdAt: 0, modifiedAt: 0, mime: 'image/png' }
+      })
+      .mockResolvedValue({ ok: true, data: null })
     const clipboardFiles = [{ name: 'gone.png', type: 'image/png' }] as File[]
     const preventDefault = vi.fn()
     const setFiles = vi.fn()
@@ -781,7 +792,7 @@ describe('pasteHandling', () => {
       type: 'image/png',
       arrayBuffer: vi.fn().mockResolvedValue(new Uint8Array([1, 2, 3]).buffer)
     } as unknown as File
-    vi.mocked(window.api.file.get).mockResolvedValue(null)
+    stubFileLookup(async () => null)
     const preventDefault = vi.fn()
     const setFiles = vi.fn()
     const event = {
@@ -827,9 +838,7 @@ describe('pasteHandling', () => {
       file.name === 'gone.png' ? '/tmp/gone.png' : ''
     )
     vi.mocked(window.api.file.createTempFile).mockResolvedValue(tempImageFile.path)
-    vi.mocked(window.api.file.get).mockImplementation((path) =>
-      path === tempImageFile.path ? Promise.resolve(tempImageFile) : Promise.resolve(null)
-    )
+    stubFileLookup((path) => (path === tempImageFile.path ? Promise.resolve(tempImageFile) : Promise.resolve(null)))
     let files: ComposerAttachment[] = []
     const setFiles = vi.fn((updater: (prevFiles: ComposerAttachment[]) => ComposerAttachment[]) => {
       files = updater(files)
@@ -860,7 +869,7 @@ describe('pasteHandling', () => {
     async (name) => {
       const file = { ...selectedFile, name, origin_name: name, path: `/tmp/${name}` }
       vi.mocked(window.api.file.getPathForFile).mockReturnValue(file.path)
-      vi.mocked(window.api.file.get).mockResolvedValue(file)
+      stubFileLookup(async () => file)
       let files: ComposerAttachment[] = []
       const setFiles = (updater: (prev: ComposerAttachment[]) => ComposerAttachment[]) => {
         files = updater(files)
@@ -884,7 +893,7 @@ describe('pasteHandling', () => {
     'attaches the same files independently of explicit catalog entries: %j',
     async ({ supportedExts }) => {
       vi.mocked(window.api.file.getPathForFile).mockImplementation((file) => `/tmp/${file.name}`)
-      vi.mocked(window.api.file.get).mockImplementation(async (path) => ({ ...selectedFile, path }))
+      stubFileLookup(async (path) => ({ ...selectedFile, path }))
       let files: ComposerAttachment[] = []
       const event = {
         preventDefault: vi.fn(),
@@ -910,7 +919,7 @@ describe('pasteHandling', () => {
       file.name === 'local.dwg' ? '/tmp/local.dwg' : ''
     )
     vi.mocked(window.api.file.createTempFile).mockResolvedValue('/tmp/model.onnx')
-    vi.mocked(window.api.file.get).mockImplementation(async (path) => ({ ...selectedFile, path }))
+    stubFileLookup(async (path) => ({ ...selectedFile, path }))
     let files: ComposerAttachment[] = []
     const event = {
       preventDefault: vi.fn(),
@@ -946,7 +955,7 @@ describe('pasteHandling', () => {
       vi.mocked(window.api.file.write).mockImplementation(async () => {
         if (failure === 'temp write') throw new Error('disk full')
       })
-      vi.mocked(window.api.file.get).mockImplementation(async (path) => {
+      stubFileLookup(async (path) => {
         if (path === '/tmp/broken.dwg') throw new Error('read denied')
         return { ...selectedFile, path }
       })
