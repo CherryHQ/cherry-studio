@@ -619,6 +619,10 @@ vi.mock('../../ProviderQuotaNotice', () => ({
   ProviderQuotaNotice: () => <div data-testid="provider-quota-notice" />
 }))
 
+vi.mock('@renderer/hooks/useCherryCloudPlans', () => ({
+  useCherryCloudPlans: () => ({ plansQuery: { data: undefined } })
+}))
+
 vi.mock('@renderer/hooks/useCherryCloudQuotaExhaustion', () => ({
   useCherryCloudQuotaExhaustion: () => mocks.quotaExhaustion
 }))
