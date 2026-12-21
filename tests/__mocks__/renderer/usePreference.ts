@@ -23,7 +23,7 @@ export const mockUsePreference = vi.fn(
 
       // Simulate optimistic updates (default behavior)
       if (options?.optimistic !== false) {
-        void mockPreferenceService.set(key, value)
+        await mockPreferenceService.set(key, value)
       }
 
       // Simulate async update delay
@@ -31,7 +31,7 @@ export const mockUsePreference = vi.fn(
 
       // For pessimistic updates, update after delay
       if (options?.optimistic === false) {
-        void mockPreferenceService.set(key, value)
+        await mockPreferenceService.set(key, value)
       }
 
       // Simulate error scenarios if configured

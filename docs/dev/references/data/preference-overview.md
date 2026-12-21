@@ -69,11 +69,17 @@ setters.
 
 ## Update Strategies
 
-Renderer writes are optimistic by default:
+Single-key writes are optimistic by default. Each change updates the renderer
+cache and subscribers immediately. While Main saves one value, the renderer
+keeps only the latest pending snapshot for that key. It sends that snapshot
+as soon as the active write settles, even if the active write failed. All
+callers whose writes were combined share the result of that save.
 
-1. Update the local cache and notify React.
-2. Persist through Main.
-3. Confirm on success or restore the protected original value on failure.
+Main broadcasts to the sender and other subscribed windows. Each broadcast
+updates the rollback value. The latest optimistic snapshot, active or pending,
+stays visible until local writes for that key settle. If the final write fails,
+the renderer restores the last confirmed value or clears the entry if it had
+no previous value.
 
 With `{ optimistic: false }`, the renderer waits for Main to confirm persistence
 before changing its cache. Use this when the UI must not present an unconfirmed

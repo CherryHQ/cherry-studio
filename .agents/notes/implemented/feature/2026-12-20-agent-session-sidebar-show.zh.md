@@ -19,6 +19,8 @@ Status: implemented
    - `builtin.vcs` 注册 `worktree`，在会话运行于 `builtin.vcs` / `worktree` 环境时直接展示 `scope.environment.name`（无额外 RPC）。
    - `builtin.github` 注册 `pr-status`，基于分支自动检测（`workspace.status`）与已有 `pr_agent_sessions` 关联记录展示主 PR 状态图标、`#number`、可选 CI 检查圆点及 `+N` 溢出数量，并使用并发上限为 2、可取消的调度队列及 30 秒不可用退避。本次不包含手动关联 PR 交互。
 
+每次切换显示项都使用函数式更新。若只在菜单内维护一份副本，其他订阅者仍会读到旧值。渲染进程偏好服务立即发布每次变更，并按键合并待写请求。最后一次保存失败时恢复最近确认的值，包括其他窗口的变更。
+
 ## Alternatives considered
 
 - **按分组模式分别存储显示开关**：已否决。用户通常期望开启模型或 Worktree 等字段后在切换分组时保持可见；通过自动抑制避免重复展示即可，无需反复配置。
@@ -40,3 +42,4 @@ Status: implemented
 - AC3 — `SessionItem.test.tsx` 与 `Sessions.test.tsx` 验证右侧智能体头像（含与渠道图标共存）、分组抑制及第二行元信息渲染（系统工作区隐藏项目）。
 - AC4 — `PluginHostIntegration.test.tsx` 与 `packages/plugin-sdk/tests/boundary/dependencies.test.ts` 验证插件槽位注册、错误隔离及领域中立边界。
 - AC5 — `VcsWorktreeSidebarBadge.test.tsx` 与 `GitHubPrSidebarBadge.test.tsx` 验证 Worktree 徽标、工作区 PR 检测、`pr_agent_sessions` 关联、溢出计数及清缓存重置。
+- AC6 — `SessionListOptionsMenu.test.tsx` 验证连续切换三项时立即显示且只保存两次。`PreferenceService.test.ts` 覆盖发送窗口回广播、外部变更与回滚。

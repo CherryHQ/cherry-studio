@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useSyncExternalStore } from 'react'
 
-import { preferenceService } from '@data/PreferenceService'
+import { preferenceService, type PreferenceSetStateAction } from '@data/PreferenceService'
 import { loggerService } from '@logger'
 import type {
   PreferenceUpdateOptions,
@@ -11,6 +11,12 @@ import { getDefaultValue } from '@shared/data/preference/preferenceUtils'
 
 const logger = loggerService.withContext('usePreference')
 const DEFAULT_PREFERENCE_OPTIONS: PreferenceUpdateOptions = { optimistic: true }
+
+// Keep the concrete overload last for generic controls that infer their value from the callback.
+type PreferenceSetter<T> = {
+  (value: PreferenceSetStateAction<T>): Promise<void>
+  (value: T): Promise<void>
+}
 
 /**
  * React hook for managing a single preference value with automatic synchronization
@@ -83,7 +89,7 @@ const DEFAULT_PREFERENCE_OPTIONS: PreferenceUpdateOptions = { optimistic: true }
 export function usePreference<K extends UnifiedPreferenceKeyType>(
   key: K,
   options: PreferenceUpdateOptions = DEFAULT_PREFERENCE_OPTIONS
-): [UnifiedPreferenceType[K], (value: UnifiedPreferenceType[K]) => Promise<void>] {
+): [UnifiedPreferenceType[K], PreferenceSetter<UnifiedPreferenceType[K]>] {
   // Subscribe to changes for this specific preference (raw value including undefined)
   const rawValue = useSyncExternalStore(
     useCallback((callback) => preferenceService.subscribeChange(key)(callback), [key]),
@@ -105,7 +111,7 @@ export function usePreference<K extends UnifiedPreferenceKeyType>(
 
   // Memoized setter function
   const setValue = useCallback(
-    async (newValue: UnifiedPreferenceType[K]) => {
+    async (newValue: PreferenceSetStateAction<UnifiedPreferenceType[K]>) => {
       try {
         await preferenceService.set(key, newValue, options)
       } catch (error) {

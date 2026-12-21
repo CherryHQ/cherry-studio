@@ -1,29 +1,22 @@
 import { act, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import i18next from 'i18next'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { getPluginI18nNamespace } from '@cherrystudio/plugin-sdk/ui'
 import type { AgentSessionSidebarBadgeSlotContribution } from '@cherrystudio/plugin-sdk/ui/agent'
 import type * as Ui from '@cherrystudio/ui'
+import { preferenceService } from '@data/PreferenceService'
 import type { RegisteredExtension } from '@renderer/services/plugins/uiContributions'
 import type * as UiPluginRegistry from '@renderer/services/plugins/uiPluginRegistry'
-import { DEFAULT_AGENT_SESSION_SHOW_CONFIG } from '@shared/data/types/conversationList'
+import { getDefaultValue } from '@shared/data/preference/preferenceUtils'
 
 import { SessionListOptionsMenu } from '../SessionListOptionsMenu'
 
 const testI18n = i18next.createInstance()
 
-const prefMocks = vi.hoisted(() => ({
-  showValue: {
-    agentAvatar: true,
-    time: false,
-    project: false,
-    model: false,
-    slots: {}
-  } as Record<string, unknown>,
-  setShowConfig: vi.fn<(next: unknown) => Promise<void>>()
-}))
+vi.unmock('@data/PreferenceService')
+vi.unmock('@data/hooks/usePreference')
 
 const badgeMocks = vi.hoisted(() => ({
   entries: [] as RegisteredExtension<AgentSessionSidebarBadgeSlotContribution>[]
@@ -55,15 +48,6 @@ vi.mock('react-i18next', () => ({
   })
 }))
 
-vi.mock('@renderer/data/hooks/usePreference', () => ({
-  usePreference: (key: string) => {
-    if (key === 'agent.session.show') {
-      return [prefMocks.showValue, prefMocks.setShowConfig] as const
-    }
-    return [{ by: 'lastActivityAt', direction: 'desc' }, vi.fn()] as const
-  }
-}))
-
 vi.mock('@renderer/components/plugins/AgentSessionSidebarBadgeSlots', () => ({
   useAgentSessionSidebarBadgeContributions: () => badgeMocks.entries
 }))
@@ -78,9 +62,15 @@ vi.mock('@renderer/services/plugins/uiPluginRegistry', async (importOriginal) =>
 })
 
 describe('SessionListOptionsMenu', () => {
+  const set = vi.fn(async () => {})
+  afterEach(() => {
+    vi.unstubAllGlobals()
+    preferenceService.clearCache()
+  })
   beforeEach(async () => {
-    prefMocks.showValue = { ...DEFAULT_AGENT_SESSION_SHOW_CONFIG, slots: {} }
-    prefMocks.setShowConfig.mockReset()
+    vi.stubGlobal('api', { preference: { get: getDefaultValue, set: set.mockReset() } })
+    await preferenceService.get('agent.session.show')
+    await preferenceService.get('agent.session.sort')
     badgeMocks.entries = [
       {
         pluginId: 'builtin.test-badge',
@@ -101,13 +91,8 @@ describe('SessionListOptionsMenu', () => {
 
   it('preserves all rapid Show toggles while earlier preference writes remain queued', async () => {
     const user = userEvent.setup()
-    const resolvers: Array<() => void> = []
-    prefMocks.setShowConfig.mockImplementation(
-      () =>
-        new Promise<void>((resolve) => {
-          resolvers.push(resolve)
-        })
-    )
+    const first = Promise.withResolvers<void>()
+    set.mockReturnValueOnce(first.promise)
 
     render(<SessionListOptionsMenu mode="time" onChange={vi.fn()} />)
     await user.click(screen.getByRole('button', { name: 'chat.list.options' }))
@@ -119,23 +104,24 @@ describe('SessionListOptionsMenu', () => {
       'true'
     )
 
-    // Toggle Time, Project, and Model in rapid succession while prefMocks.showValue stays stale.
-    await user.keyboard('{ArrowDown}{Enter}')
-    await user.keyboard('{ArrowDown}{Enter}')
-    await user.keyboard('{ArrowDown}{Enter}')
-
-    expect(prefMocks.setShowConfig).toHaveBeenCalledTimes(3)
-    expect(prefMocks.setShowConfig.mock.calls[2][0]).toEqual({
+    for (const field of ['time', 'project', 'model']) {
+      await user.keyboard('{ArrowDown}{Enter}')
+      expect(screen.getByRole('menuitemcheckbox', { name: new RegExp('agent.session.show.' + field) })).toHaveAttribute(
+        'aria-checked',
+        'true'
+      )
+    }
+    expect(set).toHaveBeenCalledTimes(1)
+    await act(async () => {
+      first.resolve()
+    })
+    expect(set).toHaveBeenCalledTimes(2)
+    expect(set).toHaveBeenLastCalledWith('agent.session.show', {
       agentAvatar: true,
       time: true,
       project: true,
       model: true,
       slots: {}
-    })
-
-    await act(async () => {
-      for (const resolve of resolvers) resolve()
-      await Promise.resolve()
     })
   })
 

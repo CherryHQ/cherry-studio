@@ -20,6 +20,16 @@ const [theme, setTheme] = usePreference('ui.theme_mode')
 await setTheme('dark')
 ```
 
+For a change based on the previous value, pass a pure updater to the hook
+setter or `preferenceService.set`. It runs synchronously against the latest
+cached value, falling back to the generated default on a cache miss. Return
+a new object so consecutive edits compose even before React renders again.
+
+```typescript
+const [, setShow] = usePreference('agent.session.show')
+await setShow((current) => ({ ...current, time: true }))
+```
+
 Updates are optimistic by default. Request pessimistic behavior when the UI
 must wait for persistence confirmation:
 
@@ -118,10 +128,10 @@ this.registerDisposable(
 
 ## Failure Semantics
 
-- Optimistic renderer writes update immediately and roll back if Main rejects
-  the write.
+- A failed optimistic write rejects its Promise. A newer pending edit stays
+  visible. Only a failed final write restores the last confirmed value.
 - Pessimistic writes leave the old cache value visible until Main confirms.
-- Batch optimistic rollback restores the original value for every affected key.
+- Batch rollback respects updates broadcast by Main during the save.
 - Hook setters rethrow failures; the caller decides how to notify the user.
 
 ## Adding a Key
