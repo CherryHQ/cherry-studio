@@ -610,7 +610,7 @@ export async function createPiDurableRuntime(
               cursor = page.next
             } while (cursor)
             publishFollowups(view)
-            projection.update(view, { type: 'snapshot', inputs: states, answers }, fold.history)
+            projection.update(view, { type: 'snapshot', inputs: states, answers }, fold)
             let currentView = view
             let publishedView = view
             let pendingPreview: { from: typeof view; ops: Op[] } | undefined
@@ -708,7 +708,7 @@ export async function createPiDurableRuntime(
                   projection.commitToolResult(previous, after, records[0], toolSlot)
                 )
                   return
-                projection.update(after, { type: 'commit', changes: changed, answers }, fold.history)
+                projection.update(after, { type: 'commit', changes: changed, answers }, fold)
               },
               end() {}
             }).detach
@@ -754,7 +754,7 @@ export async function createPiDurableRuntime(
                       if (slots.length === indices.size && projection.previewTools(slots)) return
                     }
                   }
-                  projection.update(currentView, undefined, fold.history)
+                  projection.update(currentView, undefined, fold)
                 })
               },
               end(end) {

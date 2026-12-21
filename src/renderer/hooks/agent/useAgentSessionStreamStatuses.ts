@@ -7,6 +7,8 @@ import { classifyTurn, type TopicStatusSnapshotEntry } from '@shared/ai/transpor
 
 export type AgentSessionStreamState = {
   isPending: boolean
+  isStreaming: boolean
+  isAwaitingApproval: boolean
   status: TopicStatusSnapshotEntry['status']
 }
 
@@ -18,8 +20,11 @@ function toAgentSessionStreamState(
 ): AgentSessionStreamState | undefined {
   if (!entry) return undefined
 
+  const flags = classifyTurn(entry.status)
   return {
-    isPending: classifyTurn(entry.status).isTurnActive,
+    isPending: flags.isTurnActive,
+    isStreaming: flags.isStreamLive,
+    isAwaitingApproval: (entry.awaitingApprovalAnchors?.length ?? 0) > 0 || flags.isAwaitingApproval,
     status: entry.status
   }
 }
@@ -27,7 +32,7 @@ function toAgentSessionStreamState(
 /**
  * Selection comparator: the Map and its entry objects are rebuilt on every
  * selector run, so identity comparison never holds — compare by the fields
- * consumers derive from (session id, status, isPending).
+ * consumers derive from (session id, status, isPending, isStreaming, isAwaitingApproval).
  */
 function areAgentSessionStreamStatusesEqual(
   a: ReadonlyMap<string, AgentSessionStreamState>,
@@ -37,7 +42,14 @@ function areAgentSessionStreamStatusesEqual(
   if (a.size !== b.size) return false
   for (const [sessionId, state] of a) {
     const other = b.get(sessionId)
-    if (!other || other.status !== state.status || other.isPending !== state.isPending) return false
+    if (
+      !other ||
+      other.status !== state.status ||
+      other.isPending !== state.isPending ||
+      other.isStreaming !== state.isStreaming ||
+      other.isAwaitingApproval !== state.isAwaitingApproval
+    )
+      return false
   }
   return true
 }
