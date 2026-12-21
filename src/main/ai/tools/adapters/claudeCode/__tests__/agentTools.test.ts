@@ -86,8 +86,8 @@ describe('createClaudeAgentToolPolicySnapshot — live disabledTools', () => {
   it('keeps prior MCP descriptors when a later server listing fails', async () => {
     mocks.listMcpTools.mockReturnValueOnce([{ name: 'search_docs', description: 'Search docs' }])
     const snapshot = await createClaudeAgentToolPolicySnapshot(makeAgent([], ['mcp-1']))
-    expect(snapshot.resolve('mcp__mcp-1__search_docs')).toMatchObject({
-      id: 'mcp__mcp-1__search_docs',
+    expect(snapshot.resolve('mcp__server__search_docs')).toMatchObject({
+      id: 'mcp__server__search_docs',
       name: 'search_docs'
     })
 
@@ -97,8 +97,8 @@ describe('createClaudeAgentToolPolicySnapshot — live disabledTools', () => {
     })
     await snapshot.update(makeAgent([], ['mcp-1']))
 
-    expect(snapshot.resolve('mcp__mcp-1__search_docs')).toMatchObject({
-      id: 'mcp__mcp-1__search_docs',
+    expect(snapshot.resolve('mcp__server__search_docs')).toMatchObject({
+      id: 'mcp__server__search_docs',
       name: 'search_docs'
     })
   })
@@ -120,15 +120,15 @@ describe('createClaudeAgentToolPolicySnapshot — live disabledTools', () => {
   it('drops a server that becomes unknown on a later update instead of carrying it forward', async () => {
     mocks.listMcpTools.mockReturnValueOnce([{ name: 'search_docs', description: 'Search docs' }])
     const snapshot = await createClaudeAgentToolPolicySnapshot(makeAgent([], ['mcp-1']))
-    expect(snapshot.resolve('mcp__mcp-1__search_docs')).toMatchObject({ name: 'search_docs' })
+    expect(snapshot.resolve('mcp__server__search_docs')).toMatchObject({ name: 'search_docs' })
 
     // Server deleted → resolver returns undefined. Unlike a transient listTools failure, a genuinely
     // missing server must drop its descriptor, not resurrect it via the carry-forward path.
     mocks.findMcpServer.mockReturnValue(undefined)
     await snapshot.update(makeAgent([], ['mcp-1']))
 
-    expect(snapshot.resolve('mcp__mcp-1__search_docs')).toBeUndefined()
-    expect(snapshot.isDisabled('mcp__mcp-1__search_docs')).toBe(true)
+    expect(snapshot.resolve('mcp__server__search_docs')).toBeUndefined()
+    expect(snapshot.isDisabled('mcp__server__search_docs')).toBe(true)
   })
 
   it('does not rebind a warm handle to a new server with the same name', async () => {
@@ -177,15 +177,17 @@ describe('createClaudeAgentToolPolicySnapshot — live disabledTools', () => {
         configuration: { permission_mode: 'bypassPermissions' }
       } as unknown as AgentEntity)
 
-      expect(snapshot.resolve('mcp__mcp-a__search')).toMatchObject({ sourceId: 'mcp-a', approval: 'prompt' })
-      expect(snapshot.resolve('mcp__mcp-b__search')).toMatchObject({ sourceId: 'mcp-b', approval: 'auto' })
+      expect(snapshot.resolve('mcp__docs__search')).toMatchObject({ sourceId: 'mcp-a', approval: 'prompt' })
+      expect(snapshot.resolve('mcp__docs-706f9c9b__search')).toMatchObject({ sourceId: 'mcp-b', approval: 'auto' })
     })
 
     it("disables one server's tool without disabling its namesake", async () => {
+      // Stored exclusion uses the pre-readable-name id form; it must land on the claimed name.
       const snapshot = await createClaudeAgentToolPolicySnapshot(makeAgent(['mcp__mcp-a__search'], ['mcp-a', 'mcp-b']))
 
-      expect(snapshot.isDisabled('mcp__mcp-a__search')).toBe(true)
-      expect(snapshot.isDisabled('mcp__mcp-b__search')).toBe(false)
+      expect(snapshot.isDisabled('mcp__docs__search')).toBe(true)
+      expect(snapshot.isDisabled('mcp__docs-706f9c9b__search')).toBe(false)
+      expect(snapshot.disallowedToolNames()).toContain('mcp__docs__search')
     })
   })
 
@@ -193,7 +195,7 @@ describe('createClaudeAgentToolPolicySnapshot — live disabledTools', () => {
     mocks.listMcpTools.mockReturnValueOnce([{ name: 'docs.search', description: 'Search docs' }])
     const snapshot = await createClaudeAgentToolPolicySnapshot(makeAgent([], ['mcp-1']))
 
-    expect(snapshot.resolve('mcp__mcp-1__docs_search')).toMatchObject({ sourceId: 'mcp-1', name: 'docs.search' })
+    expect(snapshot.resolve('mcp__server__docs_search')).toMatchObject({ sourceId: 'mcp-1', name: 'docs.search' })
   })
 
   it('keeps the newest policy when an older rebuild completes late', async () => {
