@@ -15,6 +15,7 @@ import {
   type LinkedChannelSnapshot,
   type McpServerSnapshotMap
 } from '@main/ai/runtime/agentMcpServers'
+import { createMountedServerNameClaimer } from '@main/ai/runtime/mountedServerNames'
 import { resolveMcpConnector } from '@shared/ai/tools/mcpConnector'
 import { toCamelCase } from '@shared/ai/tools/mcpToolName'
 import type { AgentEntity } from '@shared/data/api/schemas/agents'
@@ -50,9 +51,11 @@ export function buildMcpServers(
     effectiveModelId
   )
 
+  // Claude Code keys SDK tools by this record key, so register under the claimed readable
+  // server name (unique per mount, built-ins reserved) instead of the mount reference / UUID.
   return Object.fromEntries(
-    Object.entries(servers).map(([id, { name, connect }]) => [
-      id,
+    Object.values(servers).map(({ name, connect }) => [
+      name,
       {
         type: 'sdk',
         name,
@@ -78,7 +81,8 @@ function addMcpToolMetadataAliases(
   metadataByName: Record<string, McpToolDisplayMetadata>,
   ambiguousKeys: Set<string>,
   server: McpServer,
-  tool: McpTool
+  tool: McpTool,
+  claimedName: string
 ): void {
   const connector = resolveMcpConnector(server)
   const metadata: McpToolDisplayMetadata = {
@@ -93,8 +97,13 @@ function addMcpToolMetadataAliases(
   addMcpToolMetadataAlias(metadataByName, ambiguousKeys, tool.id, metadata)
   addMcpToolMetadataAlias(metadataByName, ambiguousKeys, `mcp__${server.id}__${tool.name}`, metadata)
   addMcpToolMetadataAlias(metadataByName, ambiguousKeys, `mcp__${server.id}__${toCamelCase(tool.name)}`, metadata)
-  addMcpToolMetadataAlias(metadataByName, ambiguousKeys, `mcp__${server.name}__${tool.name}`, metadata)
-  addMcpToolMetadataAlias(metadataByName, ambiguousKeys, `mcp__${toCamelCase(server.name)}__${tool.name}`, metadata)
+  addMcpToolMetadataAlias(metadataByName, ambiguousKeys, `mcp__${claimedName}__${tool.name}`, metadata)
+  // Plain-name aliases only when this mount actually claimed the name; otherwise they would
+  // collide with the namesake (or built-in) that did and get dropped as ambiguous.
+  if (claimedName === server.name) {
+    addMcpToolMetadataAlias(metadataByName, ambiguousKeys, `mcp__${server.name}__${tool.name}`, metadata)
+    addMcpToolMetadataAlias(metadataByName, ambiguousKeys, `mcp__${toCamelCase(server.name)}__${tool.name}`, metadata)
+  }
 }
 
 // Session build reads MCP tools from cache-only `listTools` (sync, so a dead server can't stall
@@ -152,14 +161,17 @@ export async function buildMcpToolMetadata(
   const ambiguousKeys = new Set<string>()
   const mcpService = application.get('McpCatalogService')
 
+  // Same mount-order claiming as registration, so the runtime-name alias matches the SDK key.
+  const claimMountedName = createMountedServerNameClaimer()
   for (const mcpId of mcpIds) {
     try {
       const server = mcpServerService.findByIdOrName(mcpId)
       if (!server) continue
+      const claimedName = claimMountedName(server.name || mcpId, server.id)
 
       const tools = mcpService.listTools(server.id, { audience: 'model' })
       for (const tool of tools) {
-        addMcpToolMetadataAliases(metadataByName, ambiguousKeys, server, tool)
+        addMcpToolMetadataAliases(metadataByName, ambiguousKeys, server, tool, claimedName)
       }
     } catch (error) {
       logger.warn('Failed to build MCP tool display metadata', { mcpId, error })
