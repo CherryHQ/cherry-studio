@@ -101,15 +101,24 @@ describe('BashOutput history', () => {
     expect(within(body).getByRole('alert')).toHaveTextContent(error)
   })
 
-  it.each(['plain line 1\nplain line 2', '<stdout>unfinished & raw', '<stdout>example</stdout> is literal text'])(
-    'preserves raw text %j',
-    async (text) => {
-      const body = await expandOutput(text)
-      await waitFor(() => expect(body.textContent).toBe(text))
-      expect(within(body).queryByRole('region')).toBeNull()
-      expect(body.querySelector('time')).toBeNull()
-    }
-  )
+  it.each([
+    'plain line 1\nplain line 2',
+    '<stdout>unfinished & raw',
+    '<stdout>example</stdout> is literal text',
+    '<![CDATA[text outside the stream]]><stdout>inside</stdout>',
+    '<stdout>inside</stdout><![CDATA[text outside the stream]]>'
+  ])('preserves raw text %j', async (text) => {
+    const body = await expandOutput(text)
+    await waitFor(() => expect(body.textContent).toBe(text))
+    expect(within(body).queryByRole('region')).toBeNull()
+    expect(body.querySelector('time')).toBeNull()
+  })
+
+  it('keeps CDATA inside a stream structured and ignores whitespace-only CDATA beside it', async () => {
+    const body = await expandOutput('<![CDATA[ \n ]]><stdout><![CDATA[output <with> & symbols]]></stdout>')
+    const stdout = within(body).getByRole('region', { name: 'Standard Output' })
+    await waitFor(() => expect(stdout).toHaveTextContent('output <with> & symbols'))
+  })
 
   it('keeps an invalid timestamp readable even when it is the only field', async () => {
     const body = await expandOutput('<timestamp>not-a-date</timestamp>')
