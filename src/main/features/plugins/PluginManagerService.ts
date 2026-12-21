@@ -1311,6 +1311,7 @@ export class PluginManagerService extends BaseService {
         }
         return
       }
+      if (existing.source === 'official') await registry.retrySetupCleanup(pluginId)
       // A pending rollback may still own the only copy of the data being cleared.
       if (this.recoverUninstall(pluginId)) await skillService.relinkPluginSkillMirrors(pluginId)
       const stdioCwds = await application.get('McpRuntimeService').stopPluginStdioServers(pluginId)
@@ -1518,6 +1519,7 @@ export class PluginManagerService extends BaseService {
       fs.mkdirSync(path.dirname(live), { recursive: true })
       fs.renameSync(staged, live)
     }
+    fs.rmSync(path.join(dir, 'prune-data'), { force: true })
     fs.rmdirSync(dir)
   }
 
@@ -1533,6 +1535,9 @@ export class PluginManagerService extends BaseService {
         this.uninstallPaths(dir, pluginId, agentGlobalSkillService.listBySourcePluginId(pluginId))
       )
     } else {
+      if (fs.existsSync(path.join(dir, 'prune-data'))) {
+        application.get('PluginRegistryService').purgePluginDataDirectory(pluginId, { requireProtectedPaths: true })
+      }
       fs.rmSync(dir, { recursive: true, force: true })
     }
     return true
@@ -1549,7 +1554,13 @@ export class PluginManagerService extends BaseService {
     let changes: PluginMcpChanges
     try {
       for (const { live, staged } of paths) {
-        if (fs.lstatSync(live, { throwIfNoEntry: false })) fs.renameSync(live, staged)
+        if (!fs.lstatSync(live, { throwIfNoEntry: false })) continue
+        // Keep host-owned workspaces in place. Prune siblings only after commit, including on recovery.
+        if (staged === path.join(dir, 'data') && registry.getProtectedDataPaths(pluginId).length) {
+          fs.writeFileSync(path.join(dir, 'prune-data'), '')
+        } else {
+          fs.renameSync(live, staged)
+        }
       }
       changes = application.get('DbService').withWriteTx((tx) => {
         for (const skill of skills) agentGlobalSkillService.deleteByIdTx(tx, skill.id)

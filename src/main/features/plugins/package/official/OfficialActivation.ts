@@ -201,6 +201,8 @@ export class OfficialActivation {
       this.faulted.add(id)
       await live.dispose()
       this.live.delete(id)
+    } else {
+      await application.get('PluginRegistryService').retrySetupCleanup(id)
     }
     this.faulted.delete(id)
   }
