@@ -87,7 +87,7 @@ export class OfficialActivation {
     return { runtimeState, generation: this.generations.get(id) ?? 0 }
   }
 
-  async recover(row: InstalledPlugin) {
+  async recover(row: InstalledPlugin, signal: AbortSignal) {
     const change = await readPending(row).catch((error) => {
       this.faulted.add(row.id)
       throw error
@@ -96,7 +96,7 @@ export class OfficialActivation {
       if (row.digest === change.candidate || change.phase === 'trial') await finish(row, change)
       else this.deferred.set(row.id, change)
     }
-    if (row.installState === 'installed-enabled') await this.enable(row)
+    if (row.installState === 'installed-enabled') await this.enable(row, signal)
   }
 
   private async inspect<T>(row: InstalledPlugin, change: Pending | undefined, fn: (pkg: VerifiedPackage) => T) {
@@ -128,7 +128,9 @@ export class OfficialActivation {
     }
   }
 
-  async enable(row: InstalledPlugin) {
+  async enable(row: InstalledPlugin, intent: AbortSignal) {
+    const signal = AbortSignal.any([intent, this.client.signal])
+    signal.throwIfAborted()
     const { id } = row
     if (this.live.has(id)) {
       if (this.faulted.has(id)) throw new Error('Previous registration is still draining')
@@ -147,15 +149,16 @@ export class OfficialActivation {
     let committed: InstalledPlugin | undefined
     try {
       const verified = await this.inspect(row, change, (pkg) => pkg)
+      signal.throwIfAborted()
       const generation = (this.generations.get(id) ?? 0) + 1
       this.generations.set(id, generation)
       enteredTrial = !!change
-      prepared = await this.prepare(verified, this.client.signal, generation)
-      this.client.signal.throwIfAborted()
+      prepared = await this.prepare(verified, signal, generation)
+      signal.throwIfAborted()
       // Health checks may overlap revocation or local tampering. Re-read before publishing.
       committed = await this.inspect(row, change, (pkg) =>
         application.get('DbService').withWriteTx((tx) => {
-          this.client.signal.throwIfAborted()
+          signal.throwIfAborted()
           const base = pluginInstallationService.getByIdTx(tx, id)
           if (
             !base ||

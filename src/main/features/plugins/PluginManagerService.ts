@@ -369,6 +369,22 @@ function buildCatalogItem(row: InstalledPlugin, metadata: ResolvedPackageMetadat
   }
 }
 
+class PluginLock extends Mutex {
+  private activation = new AbortController()
+
+  // Capture intent before queueing so disable also interrupts enables waiting for the lock.
+  runWithActivation<T>(run: (signal: AbortSignal) => Promise<T>) {
+    const { signal } = this.activation
+    return this.runExclusive(() => run(signal))
+  }
+
+  cancelActivation() {
+    const previous = this.activation
+    this.activation = new AbortController()
+    previous.abort(new Error('Official activation cancelled'))
+  }
+}
+
 /**
  * Coordinates external plugin package installation (preview -> consent -> confirm),
  * Skills & MCP projection, enable/disable/clear-data/uninstall lifecycle, and the
@@ -393,7 +409,7 @@ export class PluginManagerService extends BaseService {
     }
   >()
   private catalogRevision = 0
-  private readonly pluginLocks = new Map<string, Mutex>()
+  private readonly pluginLocks = new Map<string, PluginLock>()
   private readonly skillRepositoryCheckout = new SkillRepositoryCheckout()
   private readonly pendingPreviews = new Map<string, PendingPreview>()
   private readonly verifiedUiPackages = new Map<string, PackageDigest & { raw: string }>()
@@ -449,11 +465,11 @@ export class PluginManagerService extends BaseService {
     if (installed.some((row) => row.source === 'official')) await refreshing
     for (const row of installed) {
       if (row.source === 'official' && this.activation) {
-        const recovery = this.getPluginLock(row.id).runExclusive(async () => {
+        const recovery = this.getPluginLock(row.id).runWithActivation(async (signal) => {
           const current = pluginInstallationService.getById(row.id)
           if (current?.source !== 'official') return
           try {
-            await this.activation?.recover(current)
+            await this.activation?.recover(current, signal)
           } catch {
             logger.warn('Official plugin recovery failed', { pluginId: row.id })
           }
@@ -1242,8 +1258,9 @@ export class PluginManagerService extends BaseService {
   }
 
   async setEnabled(pluginId: string, enabled: boolean): Promise<PluginDescriptorSummary> {
-    if (!enabled) this.officialWindows.cancelTrial(pluginId)
-    return this.getPluginLock(pluginId).runExclusive(async () => {
+    const lock = this.getPluginLock(pluginId)
+    if (!enabled) lock.cancelActivation()
+    return lock.runWithActivation(async (signal) => {
       const builtin = findBuiltin(pluginId)
       if (builtin) {
         const preferences = application.get('PreferenceService')
@@ -1264,7 +1281,7 @@ export class PluginManagerService extends BaseService {
       if (existing.source === 'official' && enabled) {
         if (!this.activation) throw new Error('Official plugin trust is unavailable')
         try {
-          const current = await this.activation.enable(existing)
+          const current = await this.activation.enable(existing, signal)
           return this.broadcastStateChanged(this.installedSummary(current))
         } catch (error) {
           this.broadcastOfficial(pluginId)
@@ -1316,7 +1333,7 @@ export class PluginManagerService extends BaseService {
   }
 
   async clearData(pluginId: string, options?: { readonly includeSecrets?: boolean }): Promise<void> {
-    await this.getPluginLock(pluginId).runExclusive(async () => {
+    await this.getPluginLock(pluginId).runWithActivation(async (signal) => {
       const registry = application.get('PluginRegistryService')
       registry.assertProtectedDataPathsReady()
       const builtin = findBuiltin(pluginId)
@@ -1347,7 +1364,7 @@ export class PluginManagerService extends BaseService {
           await registry.purgePluginDataDirectory(pluginId)
         } finally {
           try {
-            await this.activation.enable(existing)
+            await this.activation.enable(existing, signal)
           } finally {
             this.broadcastOfficial(pluginId)
           }
@@ -1373,12 +1390,13 @@ export class PluginManagerService extends BaseService {
   }
 
   async uninstall(pluginId: string, options?: { readonly cleanupOnly?: boolean }): Promise<void> {
-    if (!options?.cleanupOnly) this.officialWindows.cancelTrial(pluginId)
     if (findBuiltin(pluginId)) {
       throw new IpcError(IpcErrorCode.VALIDATION_FAILED, `Built-in plugin "${pluginId}" cannot be uninstalled`)
     }
 
-    await this.getPluginLock(pluginId).runExclusive(async () => {
+    const lock = this.getPluginLock(pluginId)
+    if (!options?.cleanupOnly) lock.cancelActivation()
+    await lock.runExclusive(async () => {
       if (options?.cleanupOnly) {
         this.assertAcceptingChanges()
         // A queued retry must never remove a replacement installed by another window.
@@ -1928,11 +1946,11 @@ export class PluginManagerService extends BaseService {
     }
   }
 
-  private getPluginLock(pluginId: string): Mutex {
+  private getPluginLock(pluginId: string): PluginLock {
     this.assertAcceptingChanges()
     let lock = this.pluginLocks.get(pluginId)
     if (!lock) {
-      lock = new Mutex()
+      lock = new PluginLock()
       this.pluginLocks.set(pluginId, lock)
     }
     return lock

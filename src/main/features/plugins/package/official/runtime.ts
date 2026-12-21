@@ -72,11 +72,6 @@ export class OfficialWindows {
     return true
   }
 
-  cancelTrial(id: string) {
-    const item = this.registrations.get(id)
-    if (item?.ref.trial) item.ready.reject(new Error('UI trial cancelled'))
-  }
-
   readonly prepare: PrepareOfficialPlugin = async (pkg, signal, generation) => {
     signal.throwIfAborted()
     const { pluginId, version } = pkg.archive.manifest
@@ -116,7 +111,7 @@ export class OfficialWindows {
       const abort = () => item.ready.reject(deadline.reason)
       const windows = application.get('WindowManager')
       const disconnect = ({ id }: { id: WindowId }) => {
-        if (item.owner?.sender === id) this.cancelTrial(pluginId)
+        if (item.owner?.sender === id) item.ready.reject(new Error('UI trial cancelled'))
       }
       const closed = windows.onWindowDestroyed(disconnect)
       const released = windows.onWindowReleasedToPool(disconnect)

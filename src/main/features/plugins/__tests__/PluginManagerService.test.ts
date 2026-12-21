@@ -241,6 +241,49 @@ describe('PluginManagerService (SQLite integration)', () => {
     return { ...fixture, preview, confirm }
   }
 
+  it.each(['disable', 'uninstall'])('cancels pending preparation before UI registration on %s', async (action) => {
+    const started = createDeferred<AbortSignal>()
+    const release = createDeferred<void>()
+    const staged = { publish: vi.fn(), dispose: vi.fn(async () => {}) }
+    const { id, confirm } = await officialInstall(async (_, signal) => {
+      started.resolve(signal)
+      await release.promise
+      return staged
+    })
+    await confirm()
+    const enabling = manager.setEnabled(id, true)
+    const signal = await started.promise
+    const stopping = action === 'disable' ? manager.setEnabled(id, false) : manager.uninstall(id)
+    release.resolve()
+    const [enable, stop] = await Promise.allSettled([enabling, stopping])
+    expect(stop.status).toBe('fulfilled')
+    expect(enable).toMatchObject({ status: 'rejected', reason: new Error('Official activation cancelled') })
+    expect(signal.aborted).toBe(true)
+    expect(staged.publish).not.toHaveBeenCalled()
+    expect(staged.dispose).toHaveBeenCalledOnce()
+    if (action === 'disable') {
+      expect(pluginInstallationService.getById(id)?.installState).toBe('installed-disabled')
+      await manager.setEnabled(id, true)
+      expect(staged.publish).toHaveBeenCalledOnce()
+    } else expect(pluginInstallationService.getById(id)).toBeNull()
+  })
+
+  it('cancels queued enable requests without cancelling the next enable', async () => {
+    const { id, confirm } = await officialInstall()
+    await confirm()
+    const first = manager.setEnabled(id, true)
+    const second = manager.setEnabled(id, true)
+    const disable = manager.setEnabled(id, false)
+    const retry = manager.setEnabled(id, true)
+    const cancelled = { status: 'rejected', reason: new Error('Official activation cancelled') }
+    expect(await Promise.allSettled([first, second, disable, retry])).toMatchObject([
+      cancelled,
+      cancelled,
+      { status: 'fulfilled' },
+      { status: 'fulfilled', value: { runtimeState: 'active' } }
+    ])
+  })
+
   it.each([true, false])('gates each window and Host API on the UI trial (server %s)', async (withServer) => {
     const fixture = await officialFixture({
       server: withServer
@@ -279,7 +322,7 @@ describe('PluginManagerService (SQLite integration)', () => {
     expect(ref()).toBeUndefined()
     const cancelled = await begin()
     const disabling = manager.setEnabled(id, false)
-    await expect(cancelled.enabling).rejects.toThrow('UI trial cancelled')
+    await expect(cancelled.enabling).rejects.toThrow('Official activation cancelled')
     await disabling
     const second = await begin()
     expect(await acknowledge(first.ack, window('main'))).toBe(false)
