@@ -970,6 +970,7 @@ describe('CherryCloudService', () => {
       mockCloudRoute(AUTO_POLICY_PATH, jsonResponse(enabledPolicy({ revision: 5 })))
 
       const refreshed = await service.refreshAccount({ scopeId: service.getCurrentScopeId(), reason: 'notification' })
+      await publishedPolicy(service)
 
       expect(refreshed).toMatchObject({ outcome: 'refreshed' })
       expect(service.getAccountReceipt().models).toMatchObject({
@@ -985,12 +986,14 @@ describe('CherryCloudService', () => {
       mockCloudRoute('/api/v1/account/plans', accountPlansWith([]))
       mockCloudRoute(AUTO_POLICY_PATH, jsonResponse(enabledPolicy()))
       await service.refreshAccount({ scopeId: service.getCurrentScopeId(), reason: 'initial' })
+      await publishedPolicy(service)
       const refreshWithoutCatalog = async (policyReply: Response) => {
         mockCloudRoute('/api/v1/account', jsonResponse(accountSnapshot))
         mockCloudRoute('/v1/models?limit=1000&catalog=full', cloudErrorResponse(503, 'CLOUD_SERVICE_UNAVAILABLE'))
         mockCloudRoute('/api/v1/account/plans', accountPlansWith([]))
         mockCloudRoute(AUTO_POLICY_PATH, policyReply)
         await service.refreshAccount({ scopeId: service.getCurrentScopeId(), reason: 'notification' })
+        await publishedPolicy(service)
       }
       await refreshWithoutCatalog(jsonResponse(enabledPolicy()))
       expect(service.getAccountReceipt().models).toMatchObject({ freshness: 'stale', value: { autoPolicy: {} } })
@@ -1031,6 +1034,7 @@ describe('CherryCloudService', () => {
       mockCloudRoute(AUTO_POLICY_PATH, refusal, jsonResponse(enabledPolicy()))
 
       await service.refreshAccount({ scopeId: service.getCurrentScopeId(), reason: 'initial' })
+      await publishedPolicy(service)
 
       const [first, second] = policyCalls().map(([, init]) => new Headers(init.headers))
       expect(second.get('Cherry-Request-ID')).not.toBe(first.get('Cherry-Request-ID'))
@@ -1081,6 +1085,91 @@ describe('CherryCloudService', () => {
 
       expect((await publishedPolicy(service))?.version).toBe('global//2')
       expect(policyCalls()).toHaveLength(2)
+    })
+
+    it('lets a model sync queued behind a full refresh finish while the policy read is slow', async () => {
+      const service = await createSignedInService()
+      const slowPolicy = deferred<Response>()
+      mockModelSync()
+      mockCloudRoute('/api/v1/account/plans', accountPlansWith([]))
+      mockCloudRoute(AUTO_POLICY_PATH, slowPolicy.promise)
+      mockModelSync()
+
+      const refresh = service.refreshAccount({ scopeId: service.getCurrentScopeId(), reason: 'notification' })
+      const queuedSync = service['syncEntitledModels']()
+
+      await expect(refresh).resolves.toMatchObject({ outcome: 'refreshed' })
+      await expect(queuedSync).resolves.toMatchObject({ autoPolicy: null })
+      slowPolicy.resolve(jsonResponse(enabledPolicy()))
+      expect((await publishedPolicy(service))?.version).toBe(`plan/${planId}/4`)
+      expect(policyCalls()).toHaveLength(1)
+    })
+
+    it('reads the policy again after a wake-up instead of joining the read that sleep retired', async () => {
+      const service = await createService()
+      const retiredRead = deferred<Response>()
+      mockCloudRoute('/v1/models?limit=1000&catalog=full', emptyCatalog(), emptyCatalog())
+      mockCloudRoute(AUTO_POLICY_PATH, retiredRead.promise, jsonResponse(guestPolicy()))
+      await service['syncEntitledModels']()
+
+      service['dropModelSnapshots']()
+      await service.syncEntitledModelsIfStale()
+
+      await vi.waitFor(() => expect(policyCalls()).toHaveLength(2))
+      expect((await publishedPolicy(service))?.version).toBe('global//2')
+      retiredRead.resolve(jsonResponse(enabledPolicy()))
+      await new Promise((resolve) => setTimeout(resolve, 0))
+      expect((await publishedPolicy(service))?.version).toBe('global//2')
+    })
+
+    it('keeps the Retry-After of a newer read when an older read answers after it', async () => {
+      const service = await createSignedInService()
+      const olderRead = deferred<Response>()
+      const refresh = (policyReply?: Response) => {
+        mockModelSync()
+        mockCloudRoute('/api/v1/account/plans', accountPlansWith([]))
+        if (policyReply) mockCloudRoute(AUTO_POLICY_PATH, policyReply)
+        return service.refreshAccount({ scopeId: service.getCurrentScopeId(), reason: 'notification' })
+      }
+      mockModelSync()
+      mockCloudRoute(AUTO_POLICY_PATH, olderRead.promise)
+      service['dropModelSnapshots']()
+      await service['syncEntitledModels']()
+      const unavailable = cloudErrorResponse(503, 'CLOUD_SERVICE_UNAVAILABLE')
+      unavailable.headers.set('Retry-After', '1200')
+      await refresh(unavailable)
+      await vi.waitFor(() => expect(policyCalls()).toHaveLength(2))
+      await service['autoPolicyRead']?.promise
+
+      olderRead.resolve(jsonResponse(enabledPolicy()))
+      await vi.waitFor(() =>
+        expect(service.getAccountReceipt().models).toMatchObject({
+          value: { autoPolicy: { version: `plan/${planId}/4` } }
+        })
+      )
+      await refresh()
+
+      expect(policyCalls()).toHaveLength(2)
+    })
+
+    it('reads a due policy even when the model read fails', async () => {
+      await withFakeClock(async () => {
+        const service = await createSignedInService()
+        mockModelSync()
+        mockCloudRoute(AUTO_POLICY_PATH, jsonResponse(enabledPolicy({ refresh_interval_seconds: 60 })))
+        service['dropModelSnapshots']()
+        await service['syncEntitledModels']()
+        expect(await publishedPolicy(service)).not.toBeNull()
+        mockCloudRoute('/api/v1/account', jsonResponse(accountSnapshot))
+        mockCloudRoute('/v1/models?limit=1000&catalog=full', cloudErrorResponse(503, 'CLOUD_SERVICE_UNAVAILABLE'))
+        mockCloudRoute(AUTO_POLICY_PATH, jsonResponse({ schema_version: 1, enabled: false, router_mode: 'policy' }))
+
+        await vi.advanceTimersByTimeAsync(60_001)
+        await expect(service['syncEntitledModels']()).rejects.toThrow()
+
+        expect(await publishedPolicy(service)).toBeNull()
+        expect(policyCalls()).toHaveLength(2)
+      })
     })
 
     it.each([

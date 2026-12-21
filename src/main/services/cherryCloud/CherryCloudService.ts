@@ -311,7 +311,7 @@ export class CherryCloudService extends BaseService {
     refreshMs: number
     policy: CherryCloudAutoPolicy | null
   } | null = null
-  private autoPolicyRetry: { generation: number; until: number } | null = null
+  private autoPolicyRetry: { generation: number; seq: number; until: number } | null = null
   private autoPolicyRead: { generation: number; controller: AbortController; promise: Promise<unknown> } | null = null
   private autoPolicySeq = 0
   // Reads numbered at or below this never replace the cache: a newer read finished first, or entitlements changed.
@@ -872,6 +872,9 @@ export class CherryCloudService extends BaseService {
       if (!this.isCurrentScope(scopeId)) return { outcome: 'superseded', status: this.currentStatus() }
       if (!this.cloudState.session) return { outcome: 'signed-out', status: this.currentStatus() }
       const generation = this.sessionGeneration
+      // A full refresh follows plan and AMD changes, so it reads the policy again; the answer is published on
+      // its own, so a slow policy endpoint cannot hold model syncs queued behind this refresh.
+      void this.readAutoPolicy(true)
       const results = await abortable(
         Promise.allSettled([
           this.getAuthenticatedJson('/api/v1/account', accountSnapshotSchema, { signal: deadline }),
@@ -879,9 +882,7 @@ export class CherryCloudService extends BaseService {
             headers: { 'anthropic-version': '2023-06-01' },
             signal: deadline
           }),
-          this.getAuthenticatedJson('/api/v1/account/plans', accountPlansSchema, { signal: deadline }),
-          // A full refresh follows plan and AMD changes, so it never reuses the policy of the previous entitlements.
-          this.readAutoPolicy(true)
+          this.getAuthenticatedJson('/api/v1/account/plans', accountPlansSchema, { signal: deadline })
         ]),
         deadline
       )
@@ -1055,8 +1056,6 @@ export class CherryCloudService extends BaseService {
   private invalidateModelSync(): void {
     this.modelSyncPromise?.controller.abort()
     this.modelSyncPromise = null
-    this.autoPolicyRead?.controller.abort()
-    this.autoPolicyRead = null
     this.dropModelSnapshots()
   }
 
@@ -1065,6 +1064,9 @@ export class CherryCloudService extends BaseService {
    * policy stays as the identity's last known value until a newer read answers.
    */
   private dropModelSnapshots(): void {
+    // A pending read can no longer commit, so the next sync must not join it.
+    this.autoPolicyRead?.controller.abort()
+    this.autoPolicyRead = null
     this.modelSyncCache = null
     if (this.autoPolicyCache) this.autoPolicyCache = { ...this.autoPolicyCache, fetchedAt: Number.NEGATIVE_INFINITY }
     this.autoPolicyCommittedSeq = this.autoPolicySeq
@@ -1127,7 +1129,9 @@ export class CherryCloudService extends BaseService {
         parsed = { policy: null, refreshMs: DEFAULT_AUTO_POLICY_REFRESH_MS }
       } else if (!response.ok) {
         const delay = retryAfterMs(response)
-        if (delay > 0 && isCurrent()) this.autoPolicyRetry = { generation, until: performance.now() + delay }
+        if (delay > 0 && isCurrent() && seq > this.autoPolicyCommittedSeq) {
+          this.autoPolicyRetry = { generation, seq, until: performance.now() + delay }
+        }
         discardResponse(response)
         throw new Error(`request failed (${response.status})`)
       } else {
@@ -1144,7 +1148,8 @@ export class CherryCloudService extends BaseService {
     if (isCurrent() && seq > this.autoPolicyCommittedSeq) {
       this.autoPolicyCommittedSeq = seq
       this.autoPolicyCache = { generation, origin, fetchedAt: performance.now(), ...parsed }
-      this.autoPolicyRetry = null
+      // An older read that answers late keeps the backoff a newer read was told to honour.
+      if (this.autoPolicyRetry && this.autoPolicyRetry.seq < seq) this.autoPolicyRetry = null
       this.publishAutoPolicy(generation)
     }
     return this.cachedAutoPolicy(generation)
@@ -1191,6 +1196,8 @@ export class CherryCloudService extends BaseService {
         return result
       } catch (error) {
         if (!controller.signal.aborted && this.isCurrentScope(scopeId)) {
+          // A failed model read must not hold back a policy that is due, such as a withdrawal.
+          void this.readAutoPolicy()
           this.modelFact = this.failedFact(this.modelFact, error)
           this.publishAccountReceipt('models')
           logger.warn('Cherry Cloud entitled model sync failed', {

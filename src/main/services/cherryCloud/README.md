@@ -125,21 +125,25 @@ meanwhile is never overwritten. See the
 
 ## Auto model policy
 
-Cloud no longer routes an `auto` model itself. Model sync starts a read of
-`GET /v1/auto-model/policy` beside the model requests: with the session and
-device signature when signed in, otherwise with the client HMAC. Sync never
-waits for it, so a slow policy endpoint cannot hold back the models. When the
-read answers, main updates `autoPolicy` in the model snapshot and the account
-receipt, even when the models themselves are stale. `autoPolicy` is null when
+Cloud no longer routes an `auto` model itself. Model sync and a full account
+refresh start a read of `GET /v1/auto-model/policy` beside the model requests:
+with the session and device signature when signed in, otherwise with the client
+HMAC. Neither waits for it, so a slow policy endpoint cannot hold back the
+models or the syncs queued behind a refresh. A failed model read still starts
+a due policy read. When the read answers, main updates `autoPolicy` in the
+model snapshot and the account receipt, even when the models themselves are
+stale. `autoPolicy` is null when
 Auto is off, uses another `schema_version` or `router_mode`, or the server
 answers 404.
 
 Main keeps one policy per Cloud origin and session generation and shares one
 read per identity. A read is due after `refresh_interval_seconds`, after the
 model snapshot is dropped (AMD or quota refusals, resume from sleep), and on
-every full account refresh. A failed read keeps that identity's last policy and
-waits out `Retry-After`. A read that a newer read or an entitlement change has
-overtaken never replaces the cache. See the
+every full account refresh. Dropping the snapshot also aborts a pending read,
+so the next sync reads again instead of joining it. A failed read keeps that
+identity's last policy and waits out `Retry-After`; an older read that answers
+later does not cancel that wait. A read that a newer read or an entitlement
+change has overtaken never replaces the cache. See the
 [Auto policy Spec](../../../../.agents/notes/proposed/feature/2026-12-16-cloud-auto-model-policy.md).
 
 ## Signed-out request signing
