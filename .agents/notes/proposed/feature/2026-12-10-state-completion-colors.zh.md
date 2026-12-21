@@ -8,9 +8,11 @@ Status: proposed
 
 [#26278](https://github.com/CherryHQ/cherry-studio/pull/26278) 把默认品牌色从绿色 `#00b96b` 改为 Muted Cherry `#ba4b61`(OKLCH 色相 11°),与错误色(`--cs-error-base`,浅色下色相 25°、深色下 22°)非常接近。有几个地方是在品牌色还是绿色时写的,至今仍用 `primary` 表示积极的完成状态,因此在默认主题下这些状态读起来像错误。该需求记录在 [Issue #26612](https://github.com/CherryHQ/cherry-studio/issues/26612),其截图展示了每一处。
 
+该 issue 的截图是在选用 Muted Cherry 品牌色作为 primary 时拍摄的。当前冻结的默认偏好(`ui.theme_user.color_primary`,见 `preferenceSchemas.ts`)已再次是绿色 `#00b96b`,因此在默认偏好下复现会从绿色开始,无法展示该问题。触发条件是 cherry primary(历史上的或用户选用的 Muted Cherry 配色);实现阶段的验证必须显式设置该 primary,并在其下复现每个指定的表面,而不能依赖默认值。
+
 在当前 main(`30d312e4c2`)上,仍有四处存在该问题:
 
-1. **设置 → 依赖,工具卡片**:已安装工具的图标底色是 `bg-primary/10 text-primary`(`EnvironmentDependencies.tsx`),品牌图标被染成樱桃色,衬在淡粉色底上。
+1. **设置 → 依赖,工具卡片**:已安装工具的图标底色是 `bg-primary/10 text-primary`(`EnvironmentDependencies.tsx`),品牌图标被染成樱桃色,衬在淡粉色底上。该图标底色只在 MCP 安装路由(`/settings/mcp/install`)渲染的网格布局中使用 primary 分支;默认的列表布局保持柔和色,不受影响。
 2. **Agent 会话,AskUserQuestion 卡片**:已回答框是 `border-primary/30 bg-primary/10`,图标和答案文字是 `text-primary`(`AskUserQuestionCard.tsx`),与 `SetupErrorMessage` 等错误提示结构相同。
 3. **Workflow 工具,脚本复制按钮**:已复制的对勾是 `Button` 内的 `text-primary`(`WorkflowTool.tsx`)。
 4. **MCP npx 搜索结果**:已安装的对勾是 `Button` 内的 `text-primary`(`NpxSearch.tsx`)。
@@ -23,12 +25,13 @@ issue 提到的第五处 **设置 → 本地模型** 已不再使用 `primary`:�
 
 ## Proposal
 
-把四处完成状态(已安装、已回答、已复制,以及被守卫的就绪)从 `primary` 改为 **success 反馈色族**(`--cs-success-*`,以 `text-success`、`bg-success-subtle`、`border-success-border` 暴露):
+把四处完成状态从 `primary` 改为 **success 反馈色族**(`--cs-success-*`,以 `text-success`、`bg-success-subtle`、`border-success-border` 暴露):
 
 1. 依赖页:已安装工具的图标底色用 `bg-success-subtle text-success`;未安装的工具保持 `bg-muted text-muted-foreground`。
-2. AskUserQuestion 已回答框:`border-success-border bg-success-subtle`,对勾图标与答案文字用 `text-success`。
+2. AskUserQuestion 已回答框:`border-success-border bg-success-subtle`,对勾图标用 `text-success`,答案文字用 `text-success-subtle-foreground`(目录中与 `bg-success-subtle` 配对的 token;`bg-success-subtle` 上的 `text-success` 在浅色下约为 2.19:1,普通文字不达标,因此答案文字必须使用 subtle 配对,并在两种主题下满足 4.5:1)。
 3. Workflow 复制按钮与 npx 搜索已安装按钮:对勾在 `Button` 内渲染为 `text-success`,并修复优先级泄漏使该类真正生效(可采用 `alert.tsx` 的 `[&_.lucide:not(.lucide-custom)]:!text-success` 模式或等价机制)。
-4. 本地模型保持当前的中性处理;新增防回归守卫,确保 `LocalModelsSection.tsx` 的就绪状态不再引入 `primary`。
+
+本地模型不是重新着色的表面,而是单独的守卫:保持当前的中性处理,并通过防回归守卫确保 `LocalModelsSection.tsx` 的就绪状态不再引入 `primary`。
 
 状态色与品牌色解耦:用户自定义的 primary 不会给完成状态换色,未来的品牌色调整也不会再次让完成态回归。
 
@@ -42,11 +45,11 @@ issue 提到的第五处 **设置 → 本地模型** 已不再使用 `primary`:�
 
 ## Acceptance criteria
 
-- AC1 — 设置 → 依赖中,已安装工具的图标底色渲染为 success 色族(`bg-success-subtle text-success`),未安装工具为 `bg-muted text-muted-foreground`,浅色与深色主题均如此(verification: renderer)
-- AC2 — AskUserQuestion 已回答框渲染 `border-success-border bg-success-subtle`,图标与答案文字为 `text-success`,且已回答框上不再保留任何 `primary` 类(verification: unit)
+- AC1 — 在 MCP 安装网格(`/settings/mcp/install`,网格布局)中,已安装工具的图标底色渲染为 success 色族(`bg-success-subtle text-success`),未安装工具为 `bg-muted text-muted-foreground`,浅色与深色主题均如此;默认列表布局保持不变(verification: renderer)
+- AC2 — AskUserQuestion 已回答框渲染 `border-success-border bg-success-subtle`,图标为 `text-success`、答案文字为 `text-success-subtle-foreground`,且已回答框上不再保留任何 `primary` 类;答案文字在浅色与深色主题下对 `bg-success-subtle` 的对比度均需达到 4.5:1 以上(verification: unit,加对比度检查)
 - AC3 — Workflow 复制按钮的已复制对勾与 npx 搜索的已安装对勾在 `Button` 内渲染为 `text-success`;通过计算样式探针确认该类压过按钮的图标规则(verification: renderer)
 - AC4 — `LocalModelsSection.tsx` 中就绪状态不包含任何 `primary` 引用(verification: unit)
-- AC5 — 在模拟红色盲下,四处中的每一处仍能不依赖色相识别其状态(沿用现有的徽标、标签、图标切换或禁用操作)(verification: Electron)
+- AC5 — 在模拟红色盲下,四处重新着色的表面(依赖工具图标底色、AskUserQuestion 已回答框、Workflow 已复制对勾、npx 已安装对勾)仍能不依赖色相识别其状态(沿用现有的徽标、标签、图标切换或禁用操作);本地模型就绪状态保持中性处理与"就绪"徽标(verification: Electron)
 - AC6 — 本 Spec 笔记及其中文配对通过 docs gate(verification: docs gate)
 
 ## Risks
