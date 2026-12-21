@@ -729,7 +729,44 @@ describe('buildClaudeCodeSessionSettings', () => {
     expect(settings.env).toMatchObject({ CLAUDE_CODE_MAX_OUTPUT_TOKENS: '65536' })
   })
 
-  it('never pins above the ceiling the CLI would clamp to anyway', async () => {
+  it.each([
+    [262144, undefined, 32000, 225541, undefined],
+    [128000, undefined, 32000, 225541, undefined],
+    [8192, undefined, 8192, 248872, undefined],
+    [128000, 55, 32000, 225541, '59'],
+    [128000, 95, 32000, 225541, '100']
+  ] as const)(
+    'budgets a 262144 window with cap %i and task percentage %s',
+    async (maxOutputTokens, compactionPercent, output, window, pct) => {
+      const settings = await buildClaudeCodeSessionSettings(
+        { id: 'session-1', agentId: 'agent-1', workspace: { type: 'user', path: '/workspace/project' } } as never,
+        {} as never,
+        { contextWindow: 262144, maxOutputTokens, compactionPercent }
+      )
+      expect(settings.env?.CLAUDE_CODE_MAX_OUTPUT_TOKENS).toBe(String(output))
+      expect(settings.settings).toMatchObject({ autoCompactWindow: window })
+      expect(settings.env?.CLAUDE_AUTOCOMPACT_PCT_OVERRIDE).toBe(pct)
+    }
+  )
+
+  it('caps an explicit output override at the CLI maximum and preserves an explicit trigger', async () => {
+    mocks.getAgent.mockReturnValue({
+      ...mocks.getAgent(),
+      configuration: { env_vars: { CLAUDE_CODE_MAX_OUTPUT_TOKENS: '200000', CLAUDE_AUTOCOMPACT_PCT_OVERRIDE: '60' } }
+    })
+    const settings = await buildClaudeCodeSessionSettings(
+      { id: 'session-1', agentId: 'agent-1', workspace: { type: 'user', path: '/workspace/project' } } as never,
+      {} as never,
+      { contextWindow: 262144, maxOutputTokens: 8192, compactionPercent: 55 }
+    )
+    expect(settings.env).toMatchObject({
+      CLAUDE_CODE_MAX_OUTPUT_TOKENS: '128000',
+      CLAUDE_AUTOCOMPACT_PCT_OVERRIDE: '60'
+    })
+    expect(settings.settings).toMatchObject({ autoCompactWindow: 131461 })
+  })
+
+  it('limits the default output reservation on a 1M window', async () => {
     const settings = await buildClaudeCodeSessionSettings(
       {
         id: 'session-1',
@@ -740,7 +777,7 @@ describe('buildClaudeCodeSessionSettings', () => {
       { contextWindow: 1_048_576, maxOutputTokens: 393_216 }
     )
 
-    expect(settings.env).toMatchObject({ CLAUDE_CODE_MAX_OUTPUT_TOKENS: '128000' })
+    expect(settings.env).toMatchObject({ CLAUDE_CODE_MAX_OUTPUT_TOKENS: '65536' })
   })
 
   it('applies the task compaction percentage and lets an agent env override win', async () => {

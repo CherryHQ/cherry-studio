@@ -205,6 +205,8 @@
   "common.agent_compaction_reconnected": "The agent reconnected. Run /compact again.",
   "common.agent_compaction_unavailable": "This agent cannot compact the conversation.",
   "common.agent_compaction_unchanged": "No summary was committed; the conversation is unchanged.",
+  "common.agent_context": "Context",
+  "common.agent_context_usage": "Used {{used}} / {{window}} ({{percent}}) · Output reserved {{output}} · Compact buffer {{buffer}} · Free {{free}}",
   "common.agent_session_cleared": "Started a new conversation with empty context.",
   "common.channel_available_commands": "Available commands:",
   "common.channel_command_processing_error": "⚠️ An error occurred while processing the command. Please try again later.",

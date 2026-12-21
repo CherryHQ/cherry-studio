@@ -76,7 +76,7 @@ import { isExternalCliProvider } from '@shared/utils/provider'
 
 import type { ToolPolicySnapshot } from './ClaudeCodeSessionStateService'
 import {
-  AUTO_COMPACT_TRIGGER_PCT,
+  resolveCompactPercent,
   buildEnvironment,
   resolveAutoCompactWindow,
   resolveClaudeExecutablePath,
@@ -354,7 +354,7 @@ export async function buildClaudeCodeSessionSettings(
   )
   const autoCompactWindow = resolveAutoCompactWindow(declaredContextWindow, requestedOutputTokens)
   // Only pin the request when we also budget for it; otherwise the CLI's own default applies.
-  if (autoCompactWindow !== undefined && env.CLAUDE_CODE_MAX_OUTPUT_TOKENS === undefined) {
+  if (autoCompactWindow !== undefined || env.CLAUDE_CODE_MAX_OUTPUT_TOKENS !== undefined) {
     env.CLAUDE_CODE_MAX_OUTPUT_TOKENS = String(requestedOutputTokens)
   }
   // Undocumented, and the only way to declare a third-party model's window — without it every
@@ -366,10 +366,14 @@ export async function buildClaudeCodeSessionSettings(
   ) {
     env.CLAUDE_CODE_MAX_CONTEXT_TOKENS = String(declaredContextWindow)
   }
-  // Unconditional: unlike the window, a trigger percentage is meaningful even for models that
-  // declare no usable context window. An explicit agent `env_vars` entry still wins.
-  if (env.CLAUDE_AUTOCOMPACT_PCT_OVERRIDE === undefined) {
-    env.CLAUDE_AUTOCOMPACT_PCT_OVERRIDE = String(options?.compactionPercent ?? AUTO_COMPACT_TRIGGER_PCT)
+  const percent = resolveCompactPercent(
+    declaredContextWindow,
+    requestedOutputTokens,
+    autoCompactWindow,
+    options?.compactionPercent
+  )
+  if (percent !== undefined && env.CLAUDE_AUTOCOMPACT_PCT_OVERRIDE === undefined) {
+    env.CLAUDE_AUTOCOMPACT_PCT_OVERRIDE = String(percent)
   }
   // Opt-out, and only an explicit `false` counts: the runtime's own default stays in charge for
   // every other value (including an unreadable preference), so nothing changes unless asked.
