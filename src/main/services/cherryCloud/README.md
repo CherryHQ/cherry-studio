@@ -58,6 +58,8 @@ Sign-in goes through accounts-portal with `@cherryinternal/accounts-portal`
 (`portalSignIn.ts`). The SDK asks Config Service for the `community_desktop`
 registration, and the login page may offer to continue in the other region.
 The loopback callback completes whichever region the browser returns from.
+A browser already signed in at accounts-portal is asked only to confirm the
+account or switch to another one.
 The desktop sends the identity tokens only to that region's Cloud API, and only
 if it is a trusted Cloud origin; `enterCloud` (`POST /accounts-portal/v1/enter`)
 exchanges them for a Cherry Cloud session bound to the device key and machine
@@ -71,6 +73,15 @@ another Config Service, and `MAIN_VITE_CHERRY_CLOUD_REGION_ORIGINS`
 Service names that origin. The accounts-portal SDK accepts only HTTPS Cloud API
 origins, so signing in against a local HTTP backend needs a TLS proxy in front
 of it.
+
+## Token refresh
+
+A refresh rotates both tokens on the server. If its answer is lost, the server
+returns the same result for 60 seconds to the old refresh token under a new
+request ID, then refuses it and the user has to sign in again. `requestRefresh`
+therefore retries a dropped, timed-out or replayed (`409 REQUEST_REPLAYED`)
+refresh with backoff, signing each attempt anew, and stops while the old token is
+still accepted. A device that is already offline fails at once.
 
 ## AMD entry
 
@@ -103,6 +114,14 @@ standalone model is usable without a plan.
 Each sync also reports `catalogModelIds`, every model the server lists. A stored
 Cloud model missing from it has been delisted; the field is null when the
 catalog could not be read, so a failed read never delists anything.
+
+`defaultModelId` is the catalog's `is_default` model when the account can use
+it for chat and translation. When a paid plan becomes active, the main window moves the chat, quick
+assistant and translate defaults that are still on a Cherry-provided model to
+it, fills unset chat and translate defaults, and tells the user. Main checks and
+writes those defaults in one synchronous step, so a choice the user saves
+meanwhile is never overwritten. See the
+[default model note](../../../../.agents/notes/implemented/feature/2026-12-07-cloud-default-model-on-subscription.md).
 
 ## Signed-out request signing
 

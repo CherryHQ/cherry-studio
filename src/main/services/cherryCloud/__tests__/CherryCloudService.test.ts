@@ -40,6 +40,7 @@ const mocks = vi.hoisted(() => ({
   modelCreate: vi.fn(),
   modelList: vi.fn(),
   notifyDataChange: vi.fn(),
+  isOnline: vi.fn(() => true),
   netFetch: vi.fn(),
   openExternal: vi.fn(),
   savedDevice: null as { publicKey: string; privateKey: string } | null,
@@ -127,7 +128,7 @@ vi.mock('electron', () => ({
       return mocks.appIsPackaged
     }
   },
-  net: { fetch: mocks.netFetch },
+  net: { fetch: mocks.netFetch, isOnline: mocks.isOnline },
   shell: { openExternal: mocks.openExternal }
 }))
 
@@ -491,7 +492,8 @@ describe('CherryCloudService', () => {
     expect(mocks.savedSession).toBeNull()
     expect(mocks.openExternal).toHaveBeenCalledWith(portalStartUrl)
     expect(mocks.portal.create).toHaveBeenCalledWith(49152)
-    expect(mocks.portal.beginSignIn).toHaveBeenCalledWith({ forceLogin: true })
+    // A forced login would ignore the account the browser is already signed in with.
+    expect(mocks.portal.beginSignIn).toHaveBeenCalledExactlyOnceWith()
 
     const callback = loopbackCallback()
     await callback(portalCallback())
@@ -693,6 +695,7 @@ describe('CherryCloudService', () => {
       expect(result).toMatchObject({
         entitledModelIds: ['cherryai-subscription::guest-model'],
         freeModelIds: ['cherryai-subscription::guest-model'],
+        defaultModelId: null,
         availableModelIds: {
           agent: ['cherryai-subscription::guest-model'],
           general: ['cherryai-subscription::guest-model']
@@ -1355,6 +1358,7 @@ describe('CherryCloudService', () => {
     await expect(service['syncEntitledModels']()).resolves.toEqual({
       entitledModelIds: ['cherryai-subscription::deepseek-free', 'cherryai-subscription::deepseek-go'],
       freeModelIds: ['cherryai-subscription::deepseek-free'],
+      defaultModelId: null,
       availableModelIds: {
         agent: ['cherryai-subscription::deepseek-free', 'cherryai-subscription::deepseek-go'],
         general: ['cherryai-subscription::deepseek-go']
@@ -1607,6 +1611,7 @@ describe('CherryCloudService', () => {
     await expect(service['syncEntitledModels']()).resolves.toEqual({
       entitledModelIds: ['cherryai-subscription::deepseek-free'],
       freeModelIds: ['cherryai-subscription::deepseek-free'],
+      defaultModelId: null,
       availableModelIds: {
         agent: ['cherryai-subscription::deepseek-free'],
         general: []
@@ -1618,6 +1623,25 @@ describe('CherryCloudService', () => {
     })
     expect(mocks.modelCreate).not.toHaveBeenCalled()
     expect(mocks.modelBulkUpdate).not.toHaveBeenCalled()
+  })
+
+  it('reports the catalog default only when the account can use it', async () => {
+    const service = await createSignedInService()
+    const markDefault = (id: string) => ({
+      data: cloudModelCatalog.data.map((model) => ({ ...model, is_default: model.id === id }))
+    })
+
+    mockModelSync(accountSnapshot, markDefault('deepseek-go'))
+    await expect(service['syncEntitledModels']()).resolves.toMatchObject({
+      defaultModelId: 'cherryai-subscription::deepseek-go'
+    })
+
+    mockModelSync(accountSnapshot, markDefault('deepseek-inactive'))
+    await expect(service['syncEntitledModels']()).resolves.toMatchObject({ defaultModelId: null })
+
+    // An agent-only model is usable but cannot back the chat and translate defaults.
+    mockModelSync(accountSnapshot, markDefault('deepseek-free'))
+    await expect(service['syncEntitledModels']()).resolves.toMatchObject({ defaultModelId: null })
   })
 
   it('serves authorized AMD models without a plan and offers unauthorized ones as locked previews', async () => {
@@ -1641,6 +1665,7 @@ describe('CherryCloudService', () => {
     await expect(service['syncEntitledModels']()).resolves.toEqual({
       entitledModelIds: ['cherryai-subscription::amd/linked'],
       freeModelIds: ['cherryai-subscription::amd/linked'],
+      defaultModelId: null,
       availableModelIds: { agent: [], general: ['cherryai-subscription::amd/linked'] },
       quotaExhaustedModelIds: [],
       amdActivationRequiredModels: [
@@ -1708,6 +1733,7 @@ describe('CherryCloudService', () => {
     await expect(service.syncEntitledModelsIfStale()).resolves.toEqual({
       entitledModelIds: [],
       freeModelIds: [],
+      defaultModelId: null,
       availableModelIds: { agent: [], general: [] },
       quotaExhaustedModelIds: [],
       amdActivationRequiredModels: [],
@@ -1745,6 +1771,7 @@ describe('CherryCloudService', () => {
       await expect(service.syncEntitledModelsIfStale()).resolves.toEqual({
         entitledModelIds: ['cherryai-subscription::deepseek-free', 'cherryai-subscription::deepseek-go'],
         freeModelIds: ['cherryai-subscription::deepseek-free'],
+        defaultModelId: null,
         availableModelIds: {
           agent: ['cherryai-subscription::deepseek-free', 'cherryai-subscription::deepseek-go'],
           general: ['cherryai-subscription::deepseek-go']
@@ -2506,43 +2533,68 @@ describe('CherryCloudService', () => {
     }
   })
 
-  it('times out a token refresh without clearing the retriable Session', async () => {
+  it.each([
+    ['the transport resent the request', () => cloudErrorResponse(409, 'REQUEST_REPLAYED')],
+    [
+      'the connection dropped',
+      () => {
+        throw new TypeError('net::ERR_CONNECTION_RESET')
+      }
+    ],
+    [
+      'it timed out',
+      () => {
+        throw new DOMException('The operation timed out', 'TimeoutError')
+      }
+    ]
+  ])('collects a rotation whose response was lost because %s', async (_cause, lostResponse) => {
     const clock = vi.spyOn(Date, 'now').mockReturnValue(Date.parse('2030-01-02T03:00:00Z'))
 
     try {
       const service = await createSignedInService()
-      const firstTimeout = new AbortController()
-      const secondTimeout = new AbortController()
-      const timeout = vi
-        .spyOn(AbortSignal, 'timeout')
-        .mockReturnValueOnce(firstTimeout.signal)
-        .mockReturnValueOnce(secondTimeout.signal)
-      try {
-        mockCloudRoute('/api/v1/product-sessions/refresh', (init) => {
-          return new Promise<Response>((_resolve, reject) => {
-            init.signal?.addEventListener('abort', () => reject(init.signal?.reason), { once: true })
-          })
-        })
-        clock.mockReturnValue(Date.parse('2030-01-02T03:09:30Z'))
+      mockCloudRoute('/api/v1/product-sessions/refresh', lostResponse, jsonResponse(refreshedTokenSet()))
+      mockCloudRoute('/v1/models', jsonResponse({ data: [] }))
+      clock.mockReturnValue(Date.parse('2030-01-02T03:09:30Z'))
 
-        const request = service.authenticatedFetch('/v1/models')
-        const requestFailure = expect(request).rejects.toMatchObject({ name: 'TimeoutError' })
-        await vi.waitFor(() => expect(mocks.netFetch).toHaveBeenCalledOnce())
-        expect(timeout).toHaveBeenCalledWith(30_000)
-        expect(requestCalls('/api/v1/product-sessions/refresh')[0][1]).toMatchObject({ redirect: 'error' })
-        firstTimeout.abort(new DOMException('The operation timed out', 'TimeoutError'))
+      await expect(service.authenticatedFetch('/v1/models')).resolves.toHaveProperty('status', 200)
 
-        await requestFailure
-        expect(await service.getStatus()).toMatchObject({ phase: 'signed-in', accountId, displayName: 'Sora' })
-
-        mockCloudRoute('/api/v1/product-sessions/refresh', jsonResponse(refreshedTokenSet()))
-        mockCloudRoute('/v1/models', jsonResponse({ data: [] }))
-        await expect(service.authenticatedFetch('/v1/models')).resolves.toHaveProperty('status', 200)
-      } finally {
-        timeout.mockRestore()
-      }
+      // The server hands the same result to the old refresh token, but only under a new request ID.
+      const refreshes = requestCalls('/api/v1/product-sessions/refresh').map(([, init]) => init)
+      expect(refreshes.map((init) => JSON.parse(Buffer.from(init.body).toString()).refresh_token)).toEqual([
+        token('G'),
+        token('G')
+      ])
+      expect(new Set(refreshes.map((init) => new Headers(init.headers).get('Cherry-Request-ID'))).size).toBe(2)
+      expect(mocks.savedSession).toMatchObject({ refreshToken: token('I') })
     } finally {
       clock.mockRestore()
+    }
+  })
+
+  it('gives up on a refresh while the server would still accept its token, and keeps the Session', async () => {
+    vi.useFakeTimers()
+    try {
+      const service = await createSignedInService()
+      const startedAt = Date.now()
+      const sentAfter: number[] = []
+      mockCloudRoute('/v1/messages', cloudErrorResponse(401, 'AUTH_REQUIRED'))
+      mockCloudRoute(
+        '/api/v1/product-sessions/refresh',
+        ...Array.from({ length: 20 }, () => () => {
+          sentAfter.push(Date.now() - startedAt)
+          throw new TypeError('net::ERR_CONNECTION_RESET')
+        })
+      )
+
+      const failure = expect(service.authenticatedFetch('/v1/messages')).rejects.toThrow('net::ERR_CONNECTION_RESET')
+      await vi.advanceTimersByTimeAsync(120_000)
+      await failure
+
+      expect(sentAfter.length).toBeGreaterThan(3)
+      expect(Math.max(...sentAfter)).toBeLessThan(50_000)
+      expect(await service.getStatus()).toMatchObject({ phase: 'signed-in', accountId })
+    } finally {
+      vi.useRealTimers()
     }
   })
 
@@ -3104,7 +3156,6 @@ describe('CherryCloudService', () => {
   it.each([
     [503, 'SERVICE_UNAVAILABLE'],
     [429, 'RATE_LIMITED'],
-    [409, 'REQUEST_REPLAYED'],
     [401, 'UNKNOWN_ERROR']
   ])('keeps credentials and returns the refresh failure (%s %s) to every waiting request', async (status, code) => {
     const service = await createSignedInService()
@@ -3139,8 +3190,9 @@ describe('CherryCloudService', () => {
   })
 
   it.each([new TypeError('Network unavailable'), new DOMException('Timed out', 'TimeoutError')])(
-    'keeps credentials and propagates a refresh transport failure: %s',
+    'keeps credentials and fails at once when a refresh finds the device offline: %s',
     async (error) => {
+      mocks.isOnline.mockReturnValueOnce(false)
       const service = await createSignedInService()
       // oxlint-disable-next-line no-restricted-globals -- Isolate synthetic fixture data from later test mutations.
       const savedSession = structuredClone(mocks.savedSession)

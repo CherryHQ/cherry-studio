@@ -17,7 +17,10 @@ const EMAIL_AUTOLINK_REGEX =
 
 const ESCAPED_EMAIL_AUTOLINK_REGEX = /\\(<[^<>\s]+@[^<>\s\\]+)\\?>/g
 
+const MARKDOWN_SYNTAX_CHAR_REGEX = /[`[*#<]/
+
 function stripMarkdownSyntax(text: string) {
+  if (!MARKDOWN_SYNTAX_CHAR_REGEX.test(text)) return text
   return text
     .replace(/```(?:[^\n]*\n)?([\s\S]*?)```/g, '$1')
     .replace(/!\[(.*?)\]\((.*?)\)/g, '$1')

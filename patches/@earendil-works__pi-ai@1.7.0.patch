@@ -705,11 +705,12 @@ index da7e14b..a0db8ae 100644
      role: "system";
      /** Instruction text. On the leading message this is the base prompt; later, additional instructions. */
      content: string | TextContent[];
-@@ -426,6 +446,11 @@ export interface AssistantMessage {
+@@ -426,6 +446,12 @@ export interface AssistantMessage {
  }
  /** A tool call that another tool made while it ran, for example from a codemode script. */
  export interface NestedToolCallRecord {
 +    parentToolCallId?: string;
++    toolTaskId?: string;
 +    result?: JsonValue;
 +    resultBytes?: number;
 +    argumentsOmitted?: "budget";
@@ -717,7 +718,7 @@ index da7e14b..a0db8ae 100644
      id: string;
      name: string;
      /** Omitted when over the size limits; `argumentsBytes` then gives their size. */
-@@ -438,10 +463,12 @@ export interface NestedToolCallRecord {
+@@ -438,10 +464,12 @@ export interface NestedToolCallRecord {
      /** Error text, truncated. */
      error?: string;
  }
@@ -732,7 +733,7 @@ index da7e14b..a0db8ae 100644
      complete: boolean;
  }
  export type ToolResultMessage<TDetails = JsonValue> = IsJsonCompatible<TDetails> extends true ? {
-@@ -450,6 +477,8 @@ export type ToolResultMessage<TDetails = JsonValue> = IsJsonCompatible<TDetails>
+@@ -450,6 +478,8 @@ export type ToolResultMessage<TDetails = JsonValue> = IsJsonCompatible<TDetails>
      toolName: string;
      content: (TextContent | ImageContent)[];
      details?: JsonRepresentation<TDetails>;

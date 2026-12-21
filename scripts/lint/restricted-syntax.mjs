@@ -35,6 +35,19 @@ export const overrides = [
         }
       ]
     }
+  },
+  {
+    files: ['src/main/**/*.{ts,tsx,js,jsx}'],
+    excludeFiles: [
+      'src/main/ai/agents/AgentWorkspaceStorageService.ts',
+      'src/main/data/services/AgentWorkspaceService.ts',
+      'src/**/__tests__/**',
+      'src/**/__mocks__/**',
+      'src/**/*.test.*'
+    ],
+    rules: {
+      'syntax/no-direct-workspace-registration': 'error'
+    }
   }
 ]
 
@@ -56,6 +69,23 @@ export default {
             (node) => context.report({ node, messageId: 'restricted', data: { message } })
           ])
         )
+      }
+    },
+    'no-direct-workspace-registration': {
+      meta: {
+        messages: {
+          direct:
+            '❗Do not call agentWorkspaceService.findOrCreateByPath* directly in production code. Use agentWorkspaceStorageService.registerWorkspace() or runWithAdmittedWorkspace() so active workspace environments and storage reservations are checked outside withWriteTx.'
+        }
+      },
+      create(context) {
+        return {
+          'CallExpression[callee.object.name="agentWorkspaceService"][callee.property.name=/^findOrCreateByPath/]'(
+            node
+          ) {
+            context.report({ node, messageId: 'direct' })
+          }
+        }
       }
     }
   }

@@ -40,8 +40,8 @@ The main process keeps one persistent business connection. Its per-connection se
 
 | Command | Runs | Purpose |
 |---|---|---|
-| `pnpm db:migrations:generate` | `drizzle-kit generate` | Diff schemas → new `.sql` + snapshot |
-| `pnpm db:migrations:check` | `drizzle-kit check` | Migration-chain integrity |
+| `pnpm db:migrations:generate` | `drizzle-kit generate` + `scripts/db/check-migration-journal.ts` (order check only) | Diff schemas → new `.sql` + snapshot |
+| `pnpm db:migrations:check` | `drizzle-kit check` + `scripts/db/check-migration-journal.ts` | Migration-chain integrity; journal `when` order |
 
 Config — `migrations/sqlite-drizzle.config.ts`: `out=./migrations/sqlite-drizzle`; schema glob `./src/main/data/db/schemas/**/!(*.test).ts` (recursive; excludes `*.test.ts` so drizzle-kit never loads vitest files); `dialect:'sqlite'`; `casing:'snake_case'` (TS `ftsRowid` → DB `fts_rowid`).
 
@@ -130,6 +130,7 @@ A table rebuild (drizzle's `INSERT…SELECT` drops the implicit rowid) **and `VA
 |---|---|
 | Custom SQL is NOT in any `.sql` | FTS vtables/triggers live in TS (`customSqls.ts`) and re-run every boot; a rebuild's `DROP TABLE` drops triggers. |
 | `generate` exits 0 on a forked chain | Only `db:migrations:check` catches it. CI runs both; local lint/test run neither. |
+| Journal `when` out of order | Drizzle applies an entry only when its `when` exceeds every recorded `created_at`, so an entry stamped before its predecessor is skipped forever on upgraded databases. `drizzle-kit check` reads `_journal.json` but validates only the snapshot chain, never the timestamp order; the journal check in `db:migrations:check` fails on it (CI also fails on an entry stamped more than 24h in the future), and `db:migrations:generate` runs the order check before and after generating. Regenerating a mis-stamped migration means deleting its `.sql`, its snapshot and its `_journal.json` entry — drizzle-kit appends after the last journal entry, so deleted files alone leave the entry behind. |
 | regenerate, never rename | Delete `.sql` + snapshot, re-run generate. Renaming forks the chain. |
 | Commit the generated artifacts | CI fails on `git status --porcelain migrations/`; regenerating without committing is a CI failure. |
 | Additive ≠ rebuild | CHECK/FK/PK/DEFAULT/NOT-NULL changes force a full rebuild that does not backfill existing rows. |
