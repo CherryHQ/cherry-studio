@@ -282,7 +282,6 @@ export const UsageDistributionChart = memo(function UsageDistributionChart({
                   className="h-80"
                   data={chartSeries.map((item, index) => ({ name: names[index], value: item.total }))}
                   legendLabel={t('common.chart_legend')}
-                  unnamedCategoryLabel={t('common.unnamed')}
                   onDataPointClick={chartClickHandler}
                   option={{ tooltip, legend: {} }}
                 />
@@ -328,7 +327,6 @@ export const UsageDistributionChart = memo(function UsageDistributionChart({
             className="h-80"
             data={frames[activePieIndex]?.data ?? []}
             legendLabel={t('common.chart_legend')}
-            unnamedCategoryLabel={t('common.unnamed')}
             loading={exploreTimelineLoading}
             loadingLabel={t('settings.usage.explore.loading')}
             onDataPointClick={chartClickHandler}

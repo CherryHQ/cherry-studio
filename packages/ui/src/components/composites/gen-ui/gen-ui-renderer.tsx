@@ -29,8 +29,6 @@ export interface GenUiRendererProps {
   imageComponent?: GenUiImageComponent
   /** Default accessible name for a Chart node's pie legend toggle group, used when the node omits `legendLabel`. */
   chartLegendLabel?: string
-  /** Display name for unnamed pie categories. */
-  chartUnnamedCategoryLabel?: string
   /** Shown until some element can render. */
   fallback?: ReactNode
   className?: string
@@ -48,7 +46,6 @@ export function GenUiRenderer({
   resolveImagePath,
   imageComponent,
   chartLegendLabel,
-  chartUnnamedCategoryLabel,
   fallback = null,
   className
 }: GenUiRendererProps) {
@@ -76,23 +73,11 @@ export function GenUiRenderer({
       resolveImagePath,
       fields: view?.fields ?? new Map(),
       chartLegendLabel,
-      chartUnnamedCategoryLabel,
       valueOf: (name) => values.get(name),
       setValue,
       send: onSend
     }),
-    [
-      interactive,
-      missingFieldHint,
-      imageComponent,
-      resolveImagePath,
-      view,
-      values,
-      setValue,
-      onSend,
-      chartLegendLabel,
-      chartUnnamedCategoryLabel
-    ]
+    [interactive, missingFieldHint, imageComponent, resolveImagePath, view, values, setValue, onSend, chartLegendLabel]
   )
 
   if (!spec) return fallback

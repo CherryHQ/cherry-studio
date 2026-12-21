@@ -2,11 +2,12 @@ import { AriaComponent } from 'echarts/components'
 import type { EChartsCoreOption, EChartsType, SetOptionOpts } from 'echarts/core'
 import * as echarts from 'echarts/core'
 import { CanvasRenderer } from 'echarts/renderers'
-import { useEffect, useRef } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 
 import { cn } from '@cherrystudio/ui/lib/utils'
 
 import type { CartesianChartProps, ChartClickParams } from '../types'
+import { PieLegendToggles } from './pie-legend-toggles'
 
 echarts.use([AriaComponent, CanvasRenderer])
 
@@ -14,46 +15,58 @@ interface EchartsProps {
   ariaLabel: string
   className?: string
   hoverLegendSeries?: CartesianChartProps['series']
-  /** When set, the ECharts instance is exposed here while mounted. */
-  chartInstanceRef?: { current: EChartsType | null }
+  /** When set on a pie, a keyboard toggle per category is rendered under this accessible name. */
+  legendLabel?: string
   loading: boolean | undefined
   loadingColor: string
   loadingLabel: string | undefined
   loadingTextColor: string
   onClick?: (params: ChartClickParams) => void
   onLegendAllDeselectedChange?: (allDeselected: boolean) => void
-  /** Fires on every legend selection change with the full selected map. */
-  onLegendSelectionChange?: (selected: Record<string, boolean>) => void
   onTimelineChange?: (currentIndex: number) => void
   option: EChartsCoreOption
   timelineIndex?: number
 }
 
-function isPieLegendAllDeselected(instance: EChartsType): boolean {
+interface PieLegendState {
+  names: string[]
+  selected: Record<string, boolean>
+}
+
+// Read from the live instance rather than the props: ECharts keeps legend
+// selection across timeline frames and clears it when the legend is replaced,
+// and the frame's categories can differ from the props' data.
+function readPieLegend(instance: EChartsType): PieLegendState {
   const { series, legend } = instance.getOption() as {
     series?: { data?: unknown[] }[]
     legend?: { selected?: Record<string, boolean> }[]
   }
   const data = series?.[0]?.data ?? []
-  const names = data.flatMap((item) =>
-    typeof item === 'object' && item !== null && 'name' in item && typeof item.name === 'string' ? [item.name] : []
-  )
-  const selected = legend?.[0]?.selected
-  return names.length > 0 && names.every((name) => selected?.[name] === false)
+  const names = [
+    ...new Set(
+      data.flatMap((item) =>
+        typeof item === 'object' && item !== null && 'name' in item && typeof item.name === 'string' ? [item.name] : []
+      )
+    )
+  ]
+  return { names, selected: legend?.[0]?.selected ?? {} }
+}
+
+function isPieLegendAllDeselected({ names, selected }: PieLegendState): boolean {
+  return names.length > 0 && names.every((name) => selected[name] === false)
 }
 
 export function Echarts({
   ariaLabel,
   className,
   hoverLegendSeries,
-  chartInstanceRef,
+  legendLabel,
   loading = false,
   loadingColor,
   loadingLabel,
   loadingTextColor,
   onClick,
   onLegendAllDeselectedChange,
-  onLegendSelectionChange,
   onTimelineChange,
   option,
   timelineIndex
@@ -67,10 +80,17 @@ export function Echarts({
   onTimelineChangeRef.current = onTimelineChange
   const onLegendAllDeselectedChangeRef = useRef(onLegendAllDeselectedChange)
   onLegendAllDeselectedChangeRef.current = onLegendAllDeselectedChange
-  const onLegendSelectionChangeRef = useRef(onLegendSelectionChange)
-  onLegendSelectionChangeRef.current = onLegendSelectionChange
   const timelineIndexRef = useRef(timelineIndex)
   timelineIndexRef.current = timelineIndex
+  const keyboardLegendRef = useRef(legendLabel !== undefined)
+  keyboardLegendRef.current = legendLabel !== undefined
+  const [pieLegend, setPieLegend] = useState<PieLegendState>({ names: [], selected: {} })
+
+  const syncPieLegend = useCallback(() => {
+    const instance = instanceRef.current
+    if (!instance || !keyboardLegendRef.current) return
+    setPieLegend(readPieLegend(instance))
+  }, [])
 
   useEffect(() => {
     const container = containerRef.current
@@ -78,7 +98,6 @@ export function Echarts({
 
     const instance = echarts.init(container, undefined, { renderer: 'canvas' })
     instanceRef.current = instance
-    if (chartInstanceRef) chartInstanceRef.current = instance
     const handleClick = (params: {
       componentType?: string
       seriesIndex?: number
@@ -104,13 +123,13 @@ export function Echarts({
       ) {
         timelineIndexRef.current = params.currentIndex
         onTimelineChangeRef.current?.(params.currentIndex)
-        onLegendAllDeselectedChangeRef.current?.(isPieLegendAllDeselected(instance))
+        onLegendAllDeselectedChangeRef.current?.(isPieLegendAllDeselected(readPieLegend(instance)))
+        syncPieLegend()
       }
     }
     // Legend selection changes arrive under a different event name per action:
     // clicks dispatch legendToggleSelect (legendselectchanged), while the
-    // programmatic select actions have their own events. All carry the
-    // selected map.
+    // programmatic select actions have their own events.
     const LEGEND_SELECT_EVENTS = [
       'legendselectchanged',
       'legendselected',
@@ -128,8 +147,7 @@ export function Echarts({
         const names = Object.keys(selected ?? {})
         allDeselectedHandler(names.length > 0 && names.every((name) => !selected?.[name]))
       }
-      const selectionHandler = onLegendSelectionChangeRef.current
-      if (selectionHandler && selected) selectionHandler(selected)
+      syncPieLegend()
     }
     instance.on?.('click', handleClick)
     instance.on?.('timelinechanged', handleTimelineChanged)
@@ -156,9 +174,8 @@ export function Echarts({
       resizeObserver.disconnect()
       instance.dispose()
       instanceRef.current = null
-      if (chartInstanceRef) chartInstanceRef.current = null
     }
-  }, [chartInstanceRef])
+  }, [syncPieLegend])
 
   useEffect(() => {
     const instance = instanceRef.current
@@ -177,8 +194,9 @@ export function Echarts({
     }
     appliedOptionRef.current = { option: nextOption, settings }
     instance.setOption(nextOption, settings)
-    onLegendAllDeselectedChangeRef.current?.(isPieLegendAllDeselected(instance))
-  }, [ariaLabel, loading, option])
+    onLegendAllDeselectedChangeRef.current?.(isPieLegendAllDeselected(readPieLegend(instance)))
+    syncPieLegend()
+  }, [ariaLabel, loading, option, syncPieLegend])
 
   useEffect(() => {
     const instance = instanceRef.current
@@ -223,12 +241,22 @@ export function Echarts({
   }, [loading, loadingColor, loadingLabel, loadingTextColor])
 
   return (
-    <div
-      ref={containerRef}
-      role="img"
-      aria-busy={loading}
-      aria-label={ariaLabel}
-      className={cn('h-64 w-full min-w-0', className)}
-    />
+    <>
+      <div
+        ref={containerRef}
+        role="img"
+        aria-busy={loading}
+        aria-label={ariaLabel}
+        className={cn('h-64 w-full min-w-0', className)}
+      />
+      {legendLabel !== undefined && (
+        <PieLegendToggles
+          label={legendLabel}
+          names={pieLegend.names}
+          selected={pieLegend.selected}
+          instanceRef={instanceRef}
+        />
+      )}
+    </>
   )
 }
