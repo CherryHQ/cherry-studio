@@ -1096,7 +1096,9 @@ export class CodexSession {
           input,
           ...(this.options.headless ? UNATTENDED_TURN_MODE : mode ? CODEX_TURN_MODE_PARAMS[mode] : {}),
           ...(approvalsReviewer && { approvalsReviewer }),
-          ...(this.effortOverride && { effort: this.effortOverride })
+          ...(this.effortOverride && { effort: this.effortOverride }),
+          ...(this.options.outputSchema !== undefined &&
+            !commandFeedback && { outputSchema: this.options.outputSchema })
         },
         ({ turn: native }) => this.bindTurn(turn, native.id)
       )
@@ -1111,6 +1113,7 @@ export class CodexSession {
       name: 'clear',
       aliases: ['new'],
       description: 'Start a new conversation with empty context',
+      requiresIdle: true,
       async run(session, turn) {
         await session.client.request('thread/start', session.thread.params, ({ thread }) =>
           session.switchThread(turn, thread.id, 'Started a new conversation with empty context.')
@@ -1301,13 +1304,14 @@ export class CodexSession {
   static listBuiltinCommands(session?: CodexSession): CodexCommand[] {
     return CodexSession.registry
       .filter((cmd) => !cmd.available || (session && cmd.available(session)))
-      .map(({ name, aliases, description, argumentHint, subcommands, goalStatus, submitAsMessage }) => ({
+      .map(({ name, aliases, description, argumentHint, subcommands, goalStatus, requiresIdle, submitAsMessage }) => ({
         name,
         description,
         argumentHint: argumentHint ?? '',
         ...(aliases && { aliases: [...aliases] }),
         ...(subcommands && { subcommands: [...subcommands] }),
         ...(goalStatus && { goalStatus }),
+        ...(requiresIdle && { requiresIdle }),
         ...(submitAsMessage && { submitAsMessage }),
         builtin: true
       }))

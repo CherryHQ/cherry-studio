@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next'
 
 import type { GenericToolCall, ToolContentBlock } from '@cherrystudio/agent-runtime/tools'
 import { Button, ScrollArea } from '@cherrystudio/ui'
+import { technical, StreamText } from '@renderer/components/StreamText'
 import { tryFileUrlToPath } from '@shared/utils/file'
 import { isPlainRecord, nonEmptyString } from '@shared/utils/type'
 
@@ -14,6 +15,7 @@ import { useOptionalMessageListActions } from '../../MessageListProvider'
 import type { ResolvedAgentToolPresentation } from '../shared/agentToolTypes'
 import { ArgsSectionTitle, formatArgValue } from '../shared/ArgsTable'
 import { ClickableFilePath } from '../shared/ClickableFilePath'
+import { ToolText, useIsStreaming } from '../shared/GenericTools'
 import { AgentFileDiffView } from './AgentFileDiffView'
 import { genericCategoryIcon } from './agentToolIcons'
 import { LazyTerminalOutput } from './LazyTerminalOutput'
@@ -170,7 +172,9 @@ function KeyValueGrid({ entries }: { entries: Array<[string, string | number | b
       {entries.map(([key, value]) => (
         <div key={key} className="contents">
           <dt className="font-mono font-medium whitespace-nowrap text-muted-foreground">{key}</dt>
-          <dd className="selectable min-w-0 font-mono break-all text-foreground">{formatArgValue(value)}</dd>
+          <dd className="selectable min-w-0 font-mono break-all text-foreground">
+            <ToolText text={formatArgValue(value)} />
+          </dd>
         </div>
       ))}
     </dl>
@@ -189,7 +193,7 @@ function StructuredValueSection({ title, value }: { title?: string; value: unkno
           className="max-h-64 rounded-md border border-border-subtle bg-background-subtle"
           contentProps={{ className: 'p-2.5' }}>
           <pre className="selectable whitespace-pre-wrap break-words font-sans text-xs leading-5 text-foreground">
-            {normalized}
+            <ToolText text={normalized} />
           </pre>
         </ScrollArea>
       </div>
@@ -215,7 +219,9 @@ function StructuredValueSection({ title, value }: { title?: string; value: unkno
       <ScrollArea
         className="max-h-64 rounded-md border border-border-subtle bg-background-subtle font-mono text-xs"
         contentProps={{ className: 'p-2.5' }}>
-        <pre className="selectable whitespace-pre-wrap break-words text-foreground">{formatPrettyJson(normalized)}</pre>
+        <pre className="selectable whitespace-pre-wrap break-words text-foreground">
+          <ToolText text={formatPrettyJson(normalized)} />
+        </pre>
       </ScrollArea>
     </div>
   )
@@ -281,7 +287,7 @@ function GenericArgsView({ args, title }: { args: unknown; title: string }) {
             className="max-h-48 rounded-md border border-border-subtle bg-background-subtle font-mono text-xs"
             contentProps={{ className: 'p-2.5' }}>
             <pre className="selectable whitespace-pre-wrap break-words text-foreground">
-              {typeof value === 'string' ? value : formatPrettyJson(value)}
+              <ToolText text={typeof value === 'string' ? value : formatPrettyJson(value)} />
             </pre>
           </ScrollArea>
         </div>
@@ -292,7 +298,14 @@ function GenericArgsView({ args, title }: { args: unknown; title: string }) {
 
 function ToolMarkdownBlock({ text }: { text: string }) {
   const id = useId()
-  return <ChatMarkdown block={{ id, content: text, status: 'success' }} linkifyFilePaths />
+  const live = useIsStreaming()
+  return (
+    <StreamText source={text} live={live} settings={technical} markdown>
+      {(shown, busy) => (
+        <ChatMarkdown block={{ id, content: shown, status: busy ? 'streaming' : 'success' }} linkifyFilePaths />
+      )}
+    </StreamText>
+  )
 }
 
 function ToolMediaBlock({ content }: { content: unknown }) {
@@ -403,14 +416,28 @@ export function presentGenericTool({ tool, output, toolCallId }: GenericToolProp
   }
 }
 
+function getDeletedDiffPaths(blocks: readonly ToolContentBlock[]): ReadonlySet<string> {
+  const byPath = Map.groupBy(
+    blocks.filter((block) => block.type === 'diff'),
+    (block) => block.path.trim()
+  )
+  const deleted = new Set<string>()
+  for (const [path, group] of byPath) {
+    if (group.every((block) => block.changeKind === 'deleted')) deleted.add(path)
+  }
+  return deleted
+}
+
 function GenericToolBlockView({
   block,
+  deletedDiffPaths,
   toolCallId,
   toolName,
   headerTitle,
   openAgentToolFlow
 }: {
   block: ToolContentBlock
+  deletedDiffPaths: ReadonlySet<string>
   toolCallId?: string
   toolName?: string
   headerTitle: string
@@ -428,16 +455,27 @@ function GenericToolBlockView({
           <pre className="selectable whitespace-pre-wrap break-words text-foreground">{block.code}</pre>
         </ScrollArea>
       )
-    case 'diff':
+    case 'diff': {
+      const interactive = !deletedDiffPaths.has(block.path.trim())
+      const filePath = <ClickableFilePath path={block.path} interactive={interactive} />
+      if (block.changeKind === 'unknown') return filePath
       return (
         <div className="space-y-1.5">
-          <ClickableFilePath path={block.path} />
+          {filePath}
           <AgentFileDiffView
             filePath={block.path}
-            hunks={[{ ...(block.oldText != null && { oldString: block.oldText }), newString: block.newText }]}
+            hunks={[
+              {
+                ...(block.oldText != null && { oldString: block.oldText }),
+                newString: block.newText,
+                ...(block.oldStartLine !== undefined && { oldStartLine: block.oldStartLine }),
+                ...(block.newStartLine !== undefined && { newStartLine: block.newStartLine })
+              }
+            ]}
           />
         </div>
       )
+    }
     case 'terminal':
       return (
         <div className="space-y-1">
@@ -486,6 +524,9 @@ function GenericToolDetails({
     argsEntries.length > 0 ? Object.fromEntries(argsEntries) : isPlainRecord(tool.args) ? undefined : tool.args
 
   const blocks = tool.blocks ?? []
+  const diffBlockPaths = new Set(blocks.filter((block) => block.type === 'diff').map((block) => block.path.trim()))
+  const deletedDiffPaths = getDeletedDiffPaths(blocks)
+  const visibleLocations = tool.locations?.filter((loc) => loc.line != null || !diffBlockPaths.has(loc.path.trim()))
   const hasBlocks = blocks.length > 0
   const hasContentBlock = blocks.some((block) => block.type !== 'subagent_link')
   const showRawOutput = !hasContentBlock && !isEmptyDisplayValue(normalizeDisplayOutput(output))
@@ -498,10 +539,15 @@ function GenericToolDetails({
           <LazyTerminalOutput content={command.command} commandMode />
         </div>
       )}
-      {tool.locations && tool.locations.length > 0 && (
+      {visibleLocations && visibleLocations.length > 0 && (
         <div className="flex flex-wrap gap-2">
-          {tool.locations.map((loc, idx) => (
-            <ClickableFilePath key={`${loc.path}:${loc.line ?? ''}:${idx}`} path={loc.path} line={loc.line} />
+          {visibleLocations.map((loc, idx) => (
+            <ClickableFilePath
+              key={`${loc.path}:${loc.line ?? ''}:${idx}`}
+              path={loc.path}
+              line={loc.line}
+              interactive={!deletedDiffPaths.has(loc.path.trim())}
+            />
           ))}
         </div>
       )}
@@ -512,6 +558,7 @@ function GenericToolDetails({
             <GenericToolBlockView
               key={`${block.type}:${index}`}
               block={block}
+              deletedDiffPaths={deletedDiffPaths}
               toolCallId={toolCallId}
               toolName={tool.name ?? tool.title}
               headerTitle={getHeaderTitle(tool)}

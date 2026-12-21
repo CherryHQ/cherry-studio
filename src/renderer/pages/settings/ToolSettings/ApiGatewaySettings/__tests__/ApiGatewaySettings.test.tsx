@@ -59,10 +59,6 @@ vi.mock('@renderer/components/CopyButton', () => ({
   }
 }))
 
-vi.mock('@renderer/components/icons/GatewayIcon', () => ({
-  GatewayIcon: () => <span />
-}))
-
 vi.mock('@renderer/components/SettingsPrimitives', async (importOriginal) => ({
   ...(await importOriginal<typeof SettingsPrimitives>()),
   SettingsContentColumn: ({ children }: PropsWithChildren) => <div>{children}</div>

@@ -994,20 +994,21 @@ export class ReplyLedger {
   }
 
   syncTaskPlan(
-    entries: LocalAgentPlanEntry[],
+    entries: LocalAgentPlanEntry[] | undefined,
     readSingleStored: (partId: MessagePartId) => Part | undefined
   ): AcceptedRootPart | undefined {
-    const next: HostDataPart = {
-      type: 'data-agent-plan',
-      id: SYNTHETIC_TASK_PLAN_DATA_ID,
-      data: { entries }
-    }
     const previous = this.extraOrder
       .map((id) => this.slots.get(id)!)
       .find((entry) => {
         const { type, dataId } = sourcePartFacts(entry)
         return type === 'data-agent-plan' && dataId === SYNTHETIC_TASK_PLAN_DATA_ID
       })
+    if (entries === undefined && !previous) return undefined
+    const next: HostDataPart = {
+      type: 'data-agent-plan',
+      id: SYNTHETIC_TASK_PLAN_DATA_ID,
+      data: entries === undefined ? {} : { entries }
+    }
     if (previous) {
       const current = previous.value.kind === 'live' ? previous.value.payload : readSingleStored(previous.partId)
       if (isDeepStrictEqual(current, next)) return undefined

@@ -11,6 +11,7 @@ import { toast } from '@renderer/services/toast'
 import { formatErrorMessageWithPrefix } from '@renderer/utils/error'
 import { extractHtmlTitle, getFileNameFromHtmlTitle } from '@renderer/utils/formats'
 
+import { HtmlArtifactCopyButton } from './HtmlArtifactCopyButton'
 const HtmlArtifactsPopup = lazy(() => import('./HtmlArtifactsPopup'))
 
 const logger = loggerService.withContext('HtmlArtifactsCard')
@@ -82,6 +83,10 @@ const HtmlArtifactsCard: FC<Props> = ({ html, onSave, editable = true, isStreami
 
         {!isStreaming && (
           <div className="mr-2 flex shrink-0 items-center gap-0.5">
+            <HtmlArtifactCopyButton
+              source={htmlContent}
+              className="size-7 text-muted-foreground opacity-70 hover:bg-background hover:text-foreground hover:opacity-100"
+            />
             <Tooltip content={t('chat.artifacts.button.openExternal')} delay={500}>
               <Button
                 type="button"
