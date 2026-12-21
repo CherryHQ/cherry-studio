@@ -1149,6 +1149,35 @@ describe('PluginsSettings lifecycle sync and Clear Data', () => {
     expect(screen.queryByText(/skill/i)).not.toBeInTheDocument()
   })
 
+  it.each<[string, RegExp]>([
+    ['en-us', /GitHub issue/i],
+    ['zh-cn', /GitHub 工单/],
+    ['ja-jp', /GitHub の Issue/]
+  ])('describes bundled role skills without source descriptions in %s', async (locale, expected) => {
+    await i18n.changeLanguage(locale)
+    const item = {
+      id: 'builtin.app',
+      version: '1.0.0',
+      builtin: true,
+      source: 'builtin',
+      installState: 'installed-enabled',
+      runtimeState: 'active',
+      generation: 1,
+      display: { displayName: 'App & Diagnostics' },
+      skills: [{ id: 'issue-reporter', name: 'issue-reporter', relativeDir: 'issue-reporter' }],
+      mcpServers: []
+    }
+    vi.mocked(ipcApi.request).mockImplementation((async (route: string) => {
+      if (route === 'plugin.get') return item
+      if (route === 'plugin.catalog') return [item]
+      if (route === 'plugin.access.get') return { disabledSkills: [], servers: {} }
+      return undefined
+    }) as typeof ipcApi.request)
+    renderWithSWR(<PluginSettingsDetail pluginId={item.id} registry={new UiPluginRegistry()} />)
+    expect(await screen.findByText('issue-reporter')).toBeVisible()
+    expect(screen.getByText(expected)).toBeVisible()
+  })
+
   it.each([
     ['it-it', '10 competenze', 'Competenze (10)', 'Atlas insieme alle competenze incluse'],
     ['en-us', '10 Skills', 'Skills (10)', 'Atlas along with its bundled skills']

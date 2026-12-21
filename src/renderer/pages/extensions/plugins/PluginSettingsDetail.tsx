@@ -65,6 +65,7 @@ import {
 } from '@renderer/services/plugins/uiPluginRegistry'
 import { toast } from '@renderer/services/toast'
 import { openExternalWebsite } from '@renderer/services/website'
+import { getPluginSkillDescriptionForDisplay } from '@renderer/utils/builtinSkillDescription'
 import { cn } from '@renderer/utils/style'
 import { builtinToolLabelKey } from '@shared/ai/tools/cherryToolIdentity'
 import type { ComponentChange, McpComponentAccess } from '@shared/data/types/mcpServer'
@@ -899,6 +900,7 @@ function PluginSettingsDetailContent({ pluginId, registry = uiPluginRegistry }: 
               <SettingDivider className={settingsFlatDividerClassName} />
               {visibleSkills.map((skill) => {
                 const targetSkillId = skill.installedSkillId
+                const skillDescription = getPluginSkillDescriptionForDisplay(Boolean(catalogItem?.builtin), skill, t)
                 return (
                   <div key={skill.id}>
                     <div className="flex items-center gap-3">
@@ -933,9 +935,9 @@ function PluginSettingsDetailContent({ pluginId, registry = uiPluginRegistry }: 
                         )}>
                         <div className="min-w-0 flex-1">
                           <SettingRowTitle className="truncate font-medium">{skill.name}</SettingRowTitle>
-                          {skill.description && (
+                          {skillDescription && (
                             <p className="mt-0.5 line-clamp-2 text-xs leading-4 text-muted-foreground">
-                              {skill.description}
+                              {skillDescription}
                             </p>
                           )}
                         </div>

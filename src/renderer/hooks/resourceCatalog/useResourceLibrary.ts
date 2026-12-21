@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next'
 import { useGroups } from '@renderer/hooks/useGroups'
 import type { AgentDetail, ResourceItem, ResourceType, SortKey } from '@renderer/types/resourceCatalog'
 import { getAgentAvatarFromConfiguration, getAgentDescriptionForDisplay } from '@renderer/utils/agent'
+import { getSkillDescriptionForDisplay } from '@renderer/utils/builtinSkillDescription'
 import type { InstalledSkill } from '@shared/data/types/agent'
 import type { Assistant } from '@shared/data/types/assistant'
 import type { Prompt } from '@shared/data/types/prompt'
@@ -117,21 +118,24 @@ export function useResourceLibrary({
     [t]
   )
 
-  const buildSkillItem = useCallback((s: InstalledSkill): ResourceItem => {
-    return {
-      id: s.id,
-      type: 'skill',
-      name: s.name,
-      description: s.description ?? '',
-      // No emoji on InstalledSkill — fall back to the lightning glyph.
-      avatar: '⚡',
-      // Skill metadata tags from SKILL.md live on `sourceTags`; assistant
-      // organization in the resource library uses Group rows instead.
-      createdAt: s.createdAt,
-      updatedAt: s.updatedAt,
-      raw: s
-    }
-  }, [])
+  const buildSkillItem = useCallback(
+    (s: InstalledSkill): ResourceItem => {
+      return {
+        id: s.id,
+        type: 'skill',
+        name: s.name,
+        description: getSkillDescriptionForDisplay(s, t),
+        // No emoji on InstalledSkill — fall back to the lightning glyph.
+        avatar: '⚡',
+        // Skill metadata tags from SKILL.md live on `sourceTags`; assistant
+        // organization in the resource library uses Group rows instead.
+        createdAt: s.createdAt,
+        updatedAt: s.updatedAt,
+        raw: s
+      }
+    },
+    [t]
+  )
 
   const buildPromptItem = useCallback((p: Prompt): ResourceItem => {
     return {
@@ -170,7 +174,20 @@ export function useResourceLibrary({
     [filteredAssistants.data, buildAssistantItem]
   )
   const agentItems = useMemo(() => agents.data.map(buildAgentItem), [agents.data, buildAgentItem])
-  const skillItems = useMemo(() => skills.data.map(buildSkillItem), [skills.data, buildSkillItem])
+  const skillItems = useMemo(() => {
+    const items = skills.data.map(buildSkillItem)
+    if (!isSkill || !trimmedSearch) return items
+
+    // The database only searches the original descriptions.
+    const query = trimmedSearch.toLowerCase()
+    const matched = new Set(items.map((item) => item.id))
+    for (const skill of baseSkills.data) {
+      if (skill.source !== 'builtin' || matched.has(skill.id)) continue
+      const item = buildSkillItem(skill)
+      if (item.name.toLowerCase().includes(query) || item.description.toLowerCase().includes(query)) items.push(item)
+    }
+    return items
+  }, [skills.data, buildSkillItem, isSkill, trimmedSearch, baseSkills.data])
   const promptItems = useMemo(() => prompts.data.map(buildPromptItem), [prompts.data, buildPromptItem])
 
   const resources = useMemo<ResourceItem[]>(() => {

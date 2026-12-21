@@ -103,6 +103,7 @@ vi.mock('react-i18next', () => ({
     t: (key: string) =>
       (
         ({
+          'settings.skills.builtin.cherry_computer.description': 'Requires OS permission.',
           'settings.skills.externalAgents': 'Available to external agents',
           'settings.skills.externalAgentsDescription':
             'Export this skill to ~/.agents/skills for use by external agents.'
@@ -237,6 +238,13 @@ describe('SkillDetails', () => {
     render(<SkillDetails skillId="skill-1" />)
     expect(screen.getByText('settings.skills.notFound')).toBeInTheDocument()
     expect(screen.queryByTestId('skill-file-browser')).not.toBeInTheDocument()
+  })
+
+  it('shows the translated builtin requirement above the file browser', () => {
+    mocks.query.data = createSkill({ folderName: 'cherry-computer' })
+    render(<SkillDetails skillId="skill-1" />)
+    expect(screen.getByText('Requires OS permission.')).toBeVisible()
+    expect(screen.getByTestId('skill-file-browser')).toBeInTheDocument()
   })
 
   it('keeps source and editability in the compact identity without repeating frontmatter tags', () => {
