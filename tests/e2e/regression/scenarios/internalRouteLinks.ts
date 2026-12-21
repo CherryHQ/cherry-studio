@@ -292,14 +292,14 @@ export async function internalRouteLinks(app: RegressionApp, page: Page, testInf
           },
           { type: 'text', text: marker, state: 'done' }
         ])
-        return { statuses: [user.status, assistant.status], messageId: MessageSchema.parse(assistant.data).id }
+        return { statuses: [user.status, assistant.status], messageData: assistant.data }
       },
       { topicId, taskId: createdTaskId, marker: REPLAY_MARKER }
     )
     expect(replay.statuses).toEqual([201, 201])
     await page.reload()
     await openTopic()
-    const replayMessage = message(replay.messageId)
+    const replayMessage = message(MessageSchema.parse(replay.messageData).id)
     await expect(replayMessage.getByText(REPLAY_MARKER, { exact: true })).toBeVisible()
     const messageList = chat.locator('[data-message-virtual-list-scroller]:visible').first()
     if (await messageList.count()) await revealVirtualized(page, messageList, replyMessage)
