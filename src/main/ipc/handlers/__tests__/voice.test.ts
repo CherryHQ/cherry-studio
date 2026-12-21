@@ -100,7 +100,7 @@ describe('Voice handlers through real IpcRouter', () => {
       sessionId,
       turns: [turn]
     }
-    boundary.startRealtime.mockResolvedValue({ sessionId, transport: 'ws', supportsWork: true })
+    boundary.startRealtime.mockResolvedValue({ sessionId, transport: 'ws' })
     boundary.controlRealtimeWork.mockResolvedValue({ ok: true, status: 'started' })
     boundary.endRealtime.mockResolvedValue({ persistedMessageId: 'msg-1' })
     await router.dispatch('ai.voice.realtime.start', start, { senderId: 'owner' })

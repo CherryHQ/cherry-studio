@@ -1,4 +1,4 @@
-import { VoiceDomainError } from './VoiceService'
+import { VoiceDomainError } from './voiceDomainError'
 
 export function createTimeoutAbort(parent: AbortSignal, ms: number): { signal: AbortSignal; dispose: () => void } {
   const controller = new AbortController()

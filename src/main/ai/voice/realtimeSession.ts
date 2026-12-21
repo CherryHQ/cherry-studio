@@ -107,11 +107,12 @@ export function createRealtimeSession(
   let previousBaseUrl: string | undefined
   if (!supportsCloudRealtime(target.model, target.vendorId)) throw new VoiceRuntimeError('unsupported')
   const transcript = createRealtimeTranscript((turn) => {
-    if (!bridge || connectedAt === undefined) return
+    if (!bridge || connectedAt === undefined) return false
     try {
-      bridge.recordVoiceTurn(turn, target.model.id, target.model.name)
+      return Boolean(bridge.recordVoiceTurn(turn, target.model.id, target.model.name))
     } catch (error) {
       logger.warn('Failed to persist realtime voice turn', { sessionId: bridge.binding.sessionId, error })
+      return false
     }
   })
   const startedAt = Date.now()
@@ -176,10 +177,10 @@ export function createRealtimeSession(
     })())
   }
 
-  async function persist(turns?: readonly VoiceRealtimeTurn[]): Promise<EndOutput> {
+  function persist(turns?: readonly VoiceRealtimeTurn[]): EndOutput {
     const record = finalize(turns)
     if (!record || persisted) return {}
-    const result = await persistRealtimeArchive(record)
+    const result = persistRealtimeArchive(record)
     persisted = !result.persistFailed
     return result
   }
@@ -236,7 +237,6 @@ export function createRealtimeSession(
         transcript.user(event)
         break
       case 'phase':
-        if (event.phase === 'closed' || event.phase === 'error') return
         if (awaitingTurnEnd && event.phase === 'speaking') return
         if (event.phase === 'speaking' || event.phase === 'thinking') responding = true
         break
@@ -263,7 +263,6 @@ export function createRealtimeSession(
     if (connecting) throw new VoiceRuntimeError('busy')
     connecting = true
     const { sessionId } = input
-    const identity = { sessionId, ...(bridge && { supportsWork: true }) }
     try {
       await disconnect()
       if (closed) throw new VoiceRuntimeError('aborted')
@@ -321,7 +320,7 @@ export function createRealtimeSession(
           if (value === credential.apiKey) throw new VoiceRuntimeError('operation_failed')
           recordStartMarker('webrtc')
           return {
-            ...identity,
+            sessionId,
             transport: 'webrtc',
             clientSecret: value,
             callsUrl: `${baseUrl}/realtime/calls`
@@ -394,7 +393,7 @@ export function createRealtimeSession(
         signal.removeEventListener('abort', abortReady)
       }
       recordStartMarker('ws')
-      return { ...identity, transport: 'ws' }
+      return { sessionId, transport: 'ws' }
     } catch (error) {
       resumeHandle = undefined
       await disconnect()

@@ -159,10 +159,8 @@ export class VoiceSessionService extends BaseService {
       archive: RealtimeArchive
       windowId: string
       webContentsId: number
-      retry?: Promise<OutputFor<'ai.voice.realtime.end'>>
     }
   >()
-  private readonly savingArchives = new Set<string>()
   private active?: ActiveOperation
   private lease?: Session
   private sleepHold?: Disposable
@@ -299,7 +297,7 @@ export class VoiceSessionService extends BaseService {
     this.requireOwner(owner)
     if (input.reconnect) return this.requireRealtime(owner, input.sessionId).connect(input.preferWebRtc)
     const epoch = this.powerEpoch
-    if (this.failedArchives.has(input.sessionId) || this.savingArchives.has(input.sessionId)) {
+    if (this.failedArchives.has(input.sessionId)) {
       throw new VoiceRuntimeError('invalid_request')
     }
     const session = this.createSession(owner, input.sessionId, 'realtime')
@@ -354,15 +352,11 @@ export class VoiceSessionService extends BaseService {
       this.requireOwner(owner)
       if (retry.windowId !== owner.windowId || retry.webContentsId !== owner.webContents.id)
         throw new VoiceRuntimeError('forbidden_owner')
-      if (!retry.retry) {
-        retry.retry = persistRealtimeArchive(retry.archive).then((result) => {
-          retry.retry = undefined
-          if (!result.persistFailed && this.failedArchives.get(sessionId) === retry)
-            this.failedArchives.delete(sessionId)
-          return result
-        })
+      const result = persistRealtimeArchive(retry.archive)
+      if (!result.persistFailed && this.failedArchives.get(sessionId) === retry) {
+        this.failedArchives.delete(sessionId)
       }
-      return retry.retry
+      return result
     }
     const session = this.requireLeaseSession(owner, sessionId)
     if (!session.realtime) throw new VoiceRuntimeError('invalid_request')
@@ -371,26 +365,21 @@ export class VoiceSessionService extends BaseService {
     return this.persistArchive(session, turns)
   }
 
-  private async persistArchive(
+  private persistArchive(
     { id, owner, realtime }: Session,
     turns?: InputFor<'ai.voice.realtime.end'>['turns']
-  ): Promise<OutputFor<'ai.voice.realtime.end'>> {
+  ): OutputFor<'ai.voice.realtime.end'> {
     if (!realtime) return {}
-    this.savingArchives.add(id)
-    try {
-      const result = await realtime.persist(turns)
-      if (result.persistFailed && realtime.archive) {
-        this.failedArchives.set(id, {
-          archive: realtime.archive,
-          windowId: owner.windowId,
-          webContentsId: owner.webContents.id
-        })
-        if (this.failedArchives.size > 5) this.failedArchives.delete(this.failedArchives.keys().next().value!)
-      }
-      return result
-    } finally {
-      this.savingArchives.delete(id)
+    const result = realtime.persist(turns)
+    if (result.persistFailed && realtime.archive) {
+      this.failedArchives.set(id, {
+        archive: realtime.archive,
+        windowId: owner.windowId,
+        webContentsId: owner.webContents.id
+      })
+      if (this.failedArchives.size > 5) this.failedArchives.delete(this.failedArchives.keys().next().value!)
     }
+    return result
   }
 
   private requireRealtime(owner: VoiceOwner, sessionId: string): RealtimeSession {
@@ -1430,7 +1419,7 @@ export class VoiceSessionService extends BaseService {
             .close()
             .catch((error) => logger.warn('Failed to close realtime connection', { sessionId: session.id, error }))
           if (!session.explicitEnd) {
-            const result = await this.persistArchive(session)
+            const result = this.persistArchive(session)
             if (result.persistFailed)
               logger.warn('Failed to persist realtime transcript during teardown', { sessionId: session.id })
           }

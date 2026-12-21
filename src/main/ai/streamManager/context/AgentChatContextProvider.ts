@@ -206,9 +206,6 @@ export class AgentChatContextProvider implements ChatContextProvider {
       throw new AgentSessionDeliveryRoutingError('TARGET_UNAVAILABLE', `Unsupported agent runtime type: ${agent.type}`)
     }
     const parentMessageId = agentSessionMessageService.captureHead(sessionId)
-    if (req.validateDispatchContext && !req.validateDispatchContext()) {
-      throw DataApiErrorFactory.resourceLocked('Session', sessionId, 'branch changed before dispatch')
-    }
     await driver.validateSession(session, { useAgentDefaultModel })
 
     const resendId = req.trigger === 'submit-message' ? req.resendUnsentMessageId : undefined
@@ -505,6 +502,9 @@ export class AgentChatContextProvider implements ChatContextProvider {
     }
 
     await runtime.prepareBranch(validated.sessionId, validated.deliveryMessage?.id ?? validated.parentMessageId)
+    if (req.validateDispatchContext && !req.validateDispatchContext()) {
+      throw DataApiErrorFactory.resourceLocked('Session', validated.sessionId, 'branch changed before dispatch')
+    }
     if (runtime.isSlashCommandPending(validated.sessionId))
       throw DataApiErrorFactory.resourceLocked('Agent session', validated.sessionId, 'a pending slash command')
 

@@ -72,7 +72,6 @@ type Call = {
   generation: number
   order: RealtimeTurnOrder
   waitingForBargeIn: boolean
-  userSpeaking: boolean
   chimePlayed: boolean
   pendingAnnouncement?: WorkAnnouncement
   pendingTurns: Map<string, VoiceRealtimeTurn>
@@ -143,7 +142,6 @@ export class RealtimeVoiceController {
       generation: 0,
       order: new RealtimeTurnOrder(),
       waitingForBargeIn: false,
-      userSpeaking: false,
       chimePlayed: false,
       pendingTurns: new Map(),
       pendingTurnSyncs: new Set()
@@ -191,7 +189,7 @@ export class RealtimeVoiceController {
           call.generation = 0
           this.publish({ phase: 'reconnecting' })
           stage = 'ws_fallback'
-          const fallback = await voiceService.startRealtime(
+          await voiceService.startRealtime(
             {
               ...call.input,
               preferWebRtc: false,
@@ -199,19 +197,14 @@ export class RealtimeVoiceController {
             },
             call.abort.signal
           )
-          if (call.abort.signal.aborted) {
-            await voiceService
-              .endRealtime({ sessionId })
-              .catch(() => voiceService.discardSession(sessionId).catch(() => undefined))
-            throw new VoiceDomainError('aborted')
-          }
+          call.abort.signal.throwIfAborted()
           stage = 'ws_audio'
-          await this.openWebSocket(call, Boolean(fallback.supportsWork))
+          await this.openWebSocket(call)
           return
         }
       }
       stage = 'ws_audio'
-      await this.openWebSocket(call, Boolean(setup.supportsWork))
+      await this.openWebSocket(call)
     } catch (error) {
       const failure = toVoiceDomainError(error)
       const logPayload = {
@@ -242,11 +235,15 @@ export class RealtimeVoiceController {
     const ending = call.admitted
       ? (async () => {
           const unsynced = await this.flushPendingTurns(call, REALTIME_END_MAX_TURNS)
-          const result = await voiceService.endRealtime({
+          if (unsynced.length > REALTIME_END_MAX_TURNS) {
+            logger.warn('Dropping overflow unsynced realtime turns after IPC sync failure', {
+              dropped: unsynced.length - REALTIME_END_MAX_TURNS
+            })
+          }
+          return voiceService.endRealtime({
             sessionId,
             ...(unsynced.length ? { turns: unsynced.slice(-REALTIME_END_MAX_TURNS) } : {})
           })
-          return unsynced.length > REALTIME_END_MAX_TURNS ? { ...result, persistFailed: true } : result
         })()
       : voiceService.discardSession(sessionId).then(() => ({}))
     this.ending = ending.finally(() => {
@@ -263,7 +260,6 @@ export class RealtimeVoiceController {
         .writeRealtimeAudio({ sessionId: this.call.input.sessionId, audioStreamEnd: true })
         .catch(() => undefined)
     }
-    if (muted && this.call) this.call.userSpeaking = false
     this.call?.mic.setMuted(muted)
     this.publish({ muted, ...(muted && this.snapshot.userSpeaking && { userSpeaking: false }) })
   }
@@ -340,7 +336,7 @@ export class RealtimeVoiceController {
       this.snapshot.phase !== 'listening' ||
       this.snapshot.userTranscript ||
       this.snapshot.assistantTranscript ||
-      call.userSpeaking ||
+      this.snapshot.userSpeaking ||
       call.waitingForBargeIn ||
       call.output?.playing
     )
@@ -376,7 +372,7 @@ export class RealtimeVoiceController {
     )
   }
 
-  private async openWebSocket(call: Call, supportsWork = false): Promise<void> {
+  private async openWebSocket(call: Call): Promise<void> {
     const { sessionId } = call.input
     call.abort.signal.throwIfAborted()
     const output = (call.output ??= new RealtimeAudioOutput())
@@ -419,7 +415,7 @@ export class RealtimeVoiceController {
       getOutputLevel: createAnalyserLevelReader(output.analyser),
       error: undefined
     })
-    logger.info('Realtime voice connected', { transport: 'ws', supportsWork })
+    logger.info('Realtime voice connected', { transport: 'ws' })
     this.notifyReady(call)
     this.flushAnnouncement(call)
   }
@@ -436,7 +432,6 @@ export class RealtimeVoiceController {
       call.outputDeviceId,
       call.abort.signal,
       (event) => this.receive(call, event),
-      () => call.generation,
       () => this.recover(call),
       async () => {
         if (this.call !== call) return
@@ -453,7 +448,7 @@ export class RealtimeVoiceController {
       getOutputLevel: rtc.getOutputLevel,
       error: undefined
     })
-    logger.info('Realtime voice connected', { transport: 'webrtc', supportsWork: Boolean(setup.supportsWork) })
+    logger.info('Realtime voice connected', { transport: 'webrtc' })
     this.notifyReady(call)
     this.flushAnnouncement(call)
   }
@@ -482,7 +477,6 @@ export class RealtimeVoiceController {
         break
       case 'phase':
         if (!call.link || call.recovering) break
-        if (event.phase === 'thinking' || event.phase === 'speaking') call.userSpeaking = false
         if (call.output) {
           const defer = event.phase === 'listening' && call.output.playing
           call.output.onDrained = defer
@@ -502,7 +496,6 @@ export class RealtimeVoiceController {
         this.flushAnnouncement(call)
         break
       case 'speech_started':
-        call.userSpeaking = true
         if (!this.snapshot.userSpeaking || this.snapshot.error) {
           this.publish({ userSpeaking: true, ...(this.snapshot.error && { error: undefined }) })
         }
@@ -541,12 +534,10 @@ export class RealtimeVoiceController {
         call.output?.completeTurn()
         break
       case 'input_committed':
-        call.userSpeaking = false
         if (this.snapshot.userSpeaking) this.publish({ userSpeaking: false })
         call.order.reserve(event.itemId)
         break
       case 'user_transcript':
-        if (event.final) call.userSpeaking = false
         this.publish({
           userTranscript: event.text,
           ...(event.final && this.snapshot.userSpeaking && { userSpeaking: false }),
@@ -583,7 +574,6 @@ export class RealtimeVoiceController {
     this.finishAssistant(call, true)
     this.closeLink(call)
     call.waitingForBargeIn = false
-    call.userSpeaking = false
     call.generation = 0
     this.publish({
       phase: 'reconnecting',
@@ -601,7 +591,7 @@ export class RealtimeVoiceController {
             // Main stops accepting renderer turns as soon as the socket takes ownership.
             if (call.pendingTurns.size) await this.flushPendingTurns(call, 0)
             if (call.abort.signal.aborted) return
-            const setup = await voiceService.startRealtime(
+            await voiceService.startRealtime(
               {
                 ...call.input,
                 preferWebRtc: false,
@@ -609,17 +599,12 @@ export class RealtimeVoiceController {
               },
               call.abort.signal
             )
-            if (call.abort.signal.aborted) {
-              await voiceService
-                .endRealtime({ sessionId: call.input.sessionId })
-                .catch(() => voiceService.discardSession(call.input.sessionId).catch(() => undefined))
-              return
-            }
+            if (call.abort.signal.aborted) return
             const releasePrimer = call.mic.hasLiveTrack
               ? undefined
               : await awaitWithSignal(primeAudioOutput(call.outputDeviceId), call.abort.signal)
             try {
-              await this.openWebSocket(call, Boolean(setup.supportsWork))
+              await this.openWebSocket(call)
             } finally {
               releasePrimer?.()
             }

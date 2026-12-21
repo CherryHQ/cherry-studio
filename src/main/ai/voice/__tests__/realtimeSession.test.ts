@@ -627,7 +627,7 @@ describe('Realtime Main transport', () => {
     const rtcEvents: VoiceRealtimeEvent[] = []
     const rtcSession = createRealtimeSession({ ...openai, topicId }, (event) => rtcEvents.push(event), 'win-1')
     const rtcStart = await rtcSession.connect()
-    expect(rtcStart).toMatchObject({ transport: 'webrtc', supportsWork: true })
+    expect(rtcStart).toMatchObject({ transport: 'webrtc' })
     const [[, init]] = vi.mocked(customFetch).mock.calls
     const rtcConfig = JSON.parse(init!.body as string).session
     expect(rtcConfig.instructions).toContain('Inspect repo first.')
@@ -642,7 +642,7 @@ describe('Realtime Main transport', () => {
     const wsSession = createRealtimeSession({ ...openai, topicId }, (event) => wsEvents.push(event), 'win-1')
     const connecting = wsSession.connect(false)
     const socket = await readySocket()
-    await expect(connecting).resolves.toMatchObject({ transport: 'ws', supportsWork: true })
+    await expect(connecting).resolves.toMatchObject({ transport: 'ws' })
 
     boundary.dispatchCommand
       .mockResolvedValueOnce({ mode: 'started', reservedMessages: [{ role: 'assistant', id: 'msg-1' }] })
@@ -759,8 +759,9 @@ describe('Realtime Main transport', () => {
     })
     socket.receive({ type: 'response.audio_transcript.delta', item_id: 'reply', delta: 'Sure, checking it now' })
     socket.receive({ type: 'input_audio_buffer.speech_started' })
-    const persisted = await wsSession.persist()
+    const persisted = wsSession.persist()
     expect(persisted).toEqual({ persistedMessageId: 'voice-msg-1' })
+    expect(boundary.recordVoiceTurn).toHaveBeenCalledTimes(2)
     expect(boundary.recordVoiceTurn).toHaveBeenCalledWith(
       expect.objectContaining({
         sessionId,
@@ -785,7 +786,7 @@ describe('Realtime Main transport', () => {
         status: 'stopped'
       })
     )
-    await expect(wsSession.persist()).resolves.toEqual({})
+    expect(wsSession.persist()).toEqual({})
     expect(boundary.recordVoiceSessionMarker).toHaveBeenCalledTimes(1)
 
     await wsSession.close()
@@ -869,12 +870,13 @@ describe('Realtime Main transport', () => {
     socket.receive({ type: 'response.output_audio_transcript.done', transcript: 'Full reply' })
     const stale = { id: 'stale', role: 'assistant' as const, text: 'Partial', timestamp: 1 }
     session.recordTurn(stale)
-    boundary.recordVoiceTurn.mockClear()
-    await session.persist([stale])
     expect(boundary.recordVoiceTurn.mock.calls.map(([arg]) => ({ role: arg.role, text: arg.text }))).toEqual([
       { role: 'user', text: 'First question' },
       { role: 'assistant', text: 'Full reply' }
     ])
+    boundary.recordVoiceTurn.mockClear()
+    session.persist([stale])
+    expect(boundary.recordVoiceTurn).not.toHaveBeenCalled()
     await session.close()
   })
 
@@ -908,21 +910,24 @@ describe('Realtime Main transport', () => {
       item_id: 'u-1',
       transcript: 'Check build status'
     })
-    boundary.recordVoiceTurn.mockClear()
-    boundary.recordVoiceSessionMarker.mockClear().mockReturnValue({ messageId: 'voice-msg-2' })
-    await expect(wsSession.persist()).resolves.toEqual({ persistedMessageId: 'voice-msg-2' })
-    expect(
-      boundary.recordVoiceTurn.mock.calls.map(([arg]) => ({
+    const liveTurnsById = new Map<string, { role: string; text: string; interrupted?: boolean }>()
+    for (const [arg] of boundary.recordVoiceTurn.mock.calls) {
+      liveTurnsById.set(arg.turnId, {
         role: arg.role,
         text: arg.text,
         ...(arg.interrupted && { interrupted: true })
-      }))
-    ).toEqual([
-      { role: 'user', text: 'Check build status' },
+      })
+    }
+    expect([...liveTurnsById.values()]).toEqual([
       { role: 'assistant', text: 'Working on it now' },
       { role: 'assistant', text: 'One moment', interrupted: true },
-      { role: 'assistant', text: 'Almost done', interrupted: true }
+      { role: 'assistant', text: 'Almost done', interrupted: true },
+      { role: 'user', text: 'Check build status' }
     ])
+    boundary.recordVoiceTurn.mockClear()
+    boundary.recordVoiceSessionMarker.mockClear().mockReturnValue({ messageId: 'voice-msg-2' })
+    expect(wsSession.persist()).toEqual({ persistedMessageId: 'voice-msg-2' })
+    expect(boundary.recordVoiceTurn).not.toHaveBeenCalled()
     expect(boundary.recordVoiceSessionMarker).toHaveBeenCalledWith(
       expect.objectContaining({
         sessionId,
@@ -960,14 +965,15 @@ describe('Realtime Main transport', () => {
     })
     await closing
     expect(boundary.abortAndDrain).not.toHaveBeenCalled()
-    boundary.recordVoiceTurn.mockClear()
-    await session.persist()
     expect(boundary.recordVoiceTurn.mock.calls.map(([arg]) => `${arg.role}: ${arg.text}`)).toEqual([
-      'user: First question',
       'assistant: First reply',
+      'user: First question',
       'user: Spoken follow-up',
       'assistant: Second reply'
     ])
+    boundary.recordVoiceTurn.mockClear()
+    session.persist()
+    expect(boundary.recordVoiceTurn).not.toHaveBeenCalled()
   })
 
   it('flushes user voice and realtime acknowledgment block before dispatching extracted task to pi-durable', async () => {
@@ -1004,7 +1010,7 @@ describe('Realtime Main transport', () => {
     await session.close()
   })
 
-  it('persists WebRTC synced turns on unexpected teardown and merges >200 turns cleanly without swallowing failures', async () => {
+  it('persists only unpersisted and split WebRTC turns on unexpected teardown and retries failures cleanly', async () => {
     const sessionId = 'agent-sess-crash'
     const rtcSession = createRealtimeSession(
       { ...openai, sessionId: 'rtc-crash-call', topicId: `agent-session:${sessionId}` },
@@ -1029,31 +1035,78 @@ describe('Realtime Main transport', () => {
       timestamp: 2
     })
 
+    // Simulate live DB write failure on the final turn and a multi-chunk split turn before teardown.
+    boundary.recordVoiceTurn.mockReturnValue(null)
     rtcSession.recordTurn({ id: 'rtc-206', role: 'user', text: 'Final question', timestamp: 206 })
+    rtcSession.recordTurn({ id: 'rtc-split', role: 'assistant', text: 'First half ', timestamp: 207 })
+    rtcSession.recordTurn({ id: 'rtc-split#1', role: 'assistant', text: 'second half', timestamp: 207 })
+
+    await rtcSession.close()
+    boundary.recordVoiceTurn.mockReturnValue({ messageId: 'voice-turn-retry' })
+
     // Writer unavailable returns persistFailed instead of masking failure as success, allowing retry.
     boundary.recordVoiceSessionMarker.mockReturnValueOnce(null)
-    await expect(rtcSession.persist()).resolves.toEqual({ persistFailed: true })
+    expect(rtcSession.persist()).toEqual({ persistFailed: true })
 
     // Writer rejection also returns persistFailed and keeps transcript retryable.
     boundary.recordVoiceSessionMarker.mockImplementationOnce(() => {
       throw new Error('SQLite busy')
     })
-    await expect(rtcSession.persist()).resolves.toEqual({ persistFailed: true })
+    expect(rtcSession.persist()).toEqual({ persistFailed: true })
 
-    // Retry uses the frozen archive, including the final turn.
+    // Retry writes only the unpersisted turns (including reassembled split chunks) without duplicating live turns.
     boundary.recordVoiceTurn.mockClear()
     boundary.recordVoiceSessionMarker.mockReturnValueOnce({ messageId: 'voice-msg-206' })
-    await expect(rtcSession.persist()).resolves.toEqual({ persistedMessageId: 'voice-msg-206' })
+    expect(rtcSession.persist()).toEqual({ persistedMessageId: 'voice-msg-206' })
 
-    expect(boundary.recordVoiceTurn).toHaveBeenCalledTimes(206)
-    expect(boundary.recordVoiceTurn.mock.calls[1][0]).toMatchObject({
-      role: 'assistant',
-      text: 'Turn 2',
-      interrupted: true
+    expect(boundary.recordVoiceTurn).toHaveBeenCalledTimes(2)
+    expect(boundary.recordVoiceTurn.mock.calls[0][0]).toMatchObject({
+      turnId: 'rtc-206',
+      role: 'user',
+      text: 'Final question'
     })
-    expect(boundary.recordVoiceTurn.mock.calls[0][0]).toMatchObject({ role: 'user', text: 'Turn 1' })
-    expect(boundary.recordVoiceTurn.mock.calls[205][0]).toMatchObject({ role: 'user', text: 'Final question' })
-    await rtcSession.close()
+    expect(boundary.recordVoiceTurn.mock.calls[1][0]).toMatchObject({
+      turnId: 'rtc-split',
+      role: 'assistant',
+      text: 'First half second half'
+    })
+  })
+
+  it('skips voice-only assistant replies when summarizing background agent status', async () => {
+    const sessionId = 'agent-sess-summary'
+    vi.spyOn(agentSessionMessageService, 'listSessionMessages').mockReturnValue({
+      items: [
+        {
+          id: 'voice-reply',
+          role: 'assistant',
+          data: {
+            parts: [
+              {
+                type: 'text',
+                text: 'Just voice chatter',
+                providerMetadata: { cherry: { voiceTurn: { callId: 'c1', turnId: 't1' } } }
+              }
+            ]
+          }
+        },
+        {
+          id: 'agent-reply',
+          role: 'assistant',
+          data: { parts: [{ type: 'text', text: 'Background refactor completed.' }] }
+        }
+      ]
+    } as unknown as ReturnType<typeof agentSessionMessageService.listSessionMessages>)
+    boundary.inspectSession.mockReturnValue({ status: 'idle', pendingMessageCount: 0, activeToolCount: 0 })
+    const session = createRealtimeSession(
+      { ...openai, sessionId: 'call-summary', topicId: `agent-session:${sessionId}` },
+      vi.fn()
+    )
+    await expect(session.work({ action: 'status' })).resolves.toMatchObject({
+      ok: true,
+      status: 'idle',
+      summary: 'Background refactor completed.'
+    })
+    await session.close()
   })
 
   it('keeps delegated Agent session work running after hanging up the realtime voice call', async () => {
@@ -1083,7 +1136,7 @@ describe('Realtime Main transport', () => {
 
     await session.close()
     boundary.recordVoiceSessionMarker.mockReturnValueOnce({ messageId: 'voice-msg-continue' })
-    await session.persist([{ id: 't1', role: 'user', text: 'Clean up stale processes', timestamp: 1 }])
+    session.persist([{ id: 't1', role: 'user', text: 'Clean up stale processes', timestamp: 1 }])
 
     expect(boundary.recordVoiceTurn).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -1132,7 +1185,7 @@ describe('Realtime Main transport', () => {
         instructions: 'Always reply in concise Chinese.'
       } as never)
       boundary.inspectSession.mockReturnValue({
-        status: 'running',
+        status: 'active',
         activeToolCount: 1,
         pendingMessageCount: 0
       })
@@ -1150,7 +1203,7 @@ describe('Realtime Main transport', () => {
       expect(startSessionPayload).toContain('"bot_name":"Cherry Helper"')
       expect(startSessionPayload).toContain('Active agent: Cherry Helper.')
       expect(startSessionPayload).toContain('Active session title: OTA Server Review.')
-      expect(startSessionPayload).toContain('Background agent status: running (1 active tool(s)).')
+      expect(startSessionPayload).toContain('Background agent status: active (1 active tool(s)).')
       expect(startSessionPayload).toContain('Git branch: feat/voice-ctx')
       expect(startSessionPayload).toContain('cherry-ota-server — Self-hosted Expo OTA service')
       expect(startSessionPayload).toContain('Manages OTA bundles for Cherry Mobile.')

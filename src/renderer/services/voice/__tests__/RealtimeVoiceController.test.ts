@@ -509,7 +509,6 @@ describe('RealtimeVoiceController', () => {
         return {
           sessionId,
           transport: 'webrtc',
-          supportsWork: true,
           callsUrl,
           clientSecret: 'ephemeral'
         }
@@ -712,7 +711,7 @@ describe('RealtimeVoiceController', () => {
     expect(controller.getSnapshot().phase).toBe('error')
   })
 
-  it('primes audio output before mic capture, plays a ready chime once via blob/data WAV, and supports output muting', async () => {
+  it('primes audio output before mic capture, plays a ready chime once via CSP-safe blob WAV, and supports output muting', async () => {
     const events: string[] = []
     const playMock = vi.fn(async () => {
       events.push('audio.play')
@@ -735,33 +734,38 @@ describe('RealtimeVoiceController', () => {
       }
     }
     vi.stubGlobal('Audio', FakeAudio)
+    const createObjectUrlSpy = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:mock-voice-wav')
     getUserMedia.mockImplementationOnce(async () => {
       events.push('getUserMedia')
       return mic
     })
 
-    await controller.start({ modelId })
-    // Startup primer (looped silent WAV) wakes output before getUserMedia, then pauses once connected.
-    const primers = createdAudios.filter((audio) => audio.loop)
-    const chimes = createdAudios.filter((audio) => !audio.loop)
-    expect(primers).toHaveLength(1)
-    expect(pauseMock).toHaveBeenCalledOnce()
-    expect(events.indexOf('audio.play')).toBeLessThan(events.indexOf('getUserMedia'))
-    expect(chimes).toHaveLength(1)
-    expect(/^(blob:|data:audio\/wav;base64,)/.test(chimes[0].src)).toBe(true)
+    try {
+      await controller.start({ modelId })
+      // Startup primer (looped silent WAV) wakes output before getUserMedia, then pauses once connected.
+      const primers = createdAudios.filter((audio) => audio.loop)
+      const chimes = createdAudios.filter((audio) => !audio.loop)
+      expect(primers).toHaveLength(1)
+      expect(pauseMock).toHaveBeenCalledOnce()
+      expect(events.indexOf('audio.play')).toBeLessThan(events.indexOf('getUserMedia'))
+      expect(chimes).toHaveLength(1)
+      expect(chimes[0].src.startsWith('blob:')).toBe(true)
 
-    controller.setOutputMuted(true)
-    expect(controller.getSnapshot().outputMuted).toBe(true)
-    expect(AudioGraph.latest.gain.gain.value).toBe(0)
+      controller.setOutputMuted(true)
+      expect(controller.getSnapshot().outputMuted).toBe(true)
+      expect(AudioGraph.latest.gain.gain.value).toBe(0)
 
-    controller.setOutputMuted(false)
-    expect(controller.getSnapshot().outputMuted).toBe(false)
-    expect(AudioGraph.latest.gain.gain.value).toBe(1)
+      controller.setOutputMuted(false)
+      expect(controller.getSnapshot().outputMuted).toBe(false)
+      expect(AudioGraph.latest.gain.gain.value).toBe(1)
 
-    // Reconnecting the same call with a live mic does not replay the initial ready chime.
-    emit({ type: 'error', reason: 'operation_failed', recoverable: true })
-    await vi.waitFor(() => expect(controller.getSnapshot().phase).toBe('listening'))
-    expect(createdAudios.filter((audio) => !audio.loop)).toHaveLength(1)
+      // Reconnecting the same call with a live mic does not replay the initial ready chime.
+      emit({ type: 'error', reason: 'operation_failed', recoverable: true })
+      await vi.waitFor(() => expect(controller.getSnapshot().phase).toBe('listening'))
+      expect(createdAudios.filter((audio) => !audio.loop)).toHaveLength(1)
+    } finally {
+      createObjectUrlSpy.mockRestore()
+    }
   })
 
   it('mounts hidden WebRTC audio for AEC, tolerates transient ICE disconnect, and ignores benign protocol races', async () => {
@@ -924,7 +928,7 @@ describe('RealtimeVoiceController', () => {
     )
     await controller.end()
 
-    startDeferred.resolve({ sessionId, transport: 'ws', supportsWork: true })
+    startDeferred.resolve({ sessionId, transport: 'ws' })
     await expect(starting).rejects.toMatchObject({ reason: 'aborted' })
     expect(mocks.request).toHaveBeenCalledWith('ai.voice.realtime.end', { sessionId })
   })
@@ -939,8 +943,7 @@ describe('RealtimeVoiceController', () => {
           sessionId,
           transport: 'webrtc',
           callsUrl: 'https://api.openai.com/v1/realtime/calls',
-          clientSecret: 'k',
-          supportsWork: true
+          clientSecret: 'k'
         }
       }
       if (name === 'ai.voice.realtime.turn') {
@@ -1030,7 +1033,6 @@ describe('RealtimeVoiceController', () => {
       'fetch',
       vi.fn(async () => new Response('remote-answer'))
     )
-    const origSetRemote = Peer.prototype.setRemoteDescription
     const customSetRemote = vi.fn(async function (this: Peer) {
       this.connectionState = 'connecting'
       this.iceConnectionState = 'connected'
@@ -1049,7 +1051,70 @@ describe('RealtimeVoiceController', () => {
       expect(controller.getSnapshot()).toMatchObject({ phase: 'listening', transport: 'webrtc' })
     } finally {
       vi.stubGlobal('RTCPeerConnection', BasePeer)
-      void origSetRemote
+    }
+  })
+
+  it('samples normalized WebRTC input and output audio levels via RTP getStats', async () => {
+    mocks.request.mockImplementation(async (name, input) => {
+      if (name === 'ai.voice.realtime.start') {
+        sessionId = input.sessionId
+        return {
+          sessionId,
+          transport: 'webrtc',
+          callsUrl: 'https://api.openai.com/v1/realtime/calls',
+          clientSecret: 'ephemeral'
+        }
+      }
+      return undefined
+    })
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => new Response('remote-answer'))
+    )
+    const BasePeer = Peer
+    class MeteredPeer extends BasePeer {
+      override addTrack = vi.fn(() => {
+        const sender = {
+          replaceTrack: vi.fn(async () => undefined),
+          getStats: vi.fn(
+            async () =>
+              new Map([
+                ['ms-1', { type: 'media-source', kind: 'audio', audioLevel: 0.25 }]
+              ]) as unknown as RTCStatsReport
+          )
+        }
+        this.sender = sender
+        return sender
+      })
+      override setRemoteDescription = vi.fn(async () => {
+        this.dispatchEvent(
+          Object.assign(new Event('track'), {
+            track: new Track('audio'),
+            receiver: {
+              getStats: vi.fn(
+                async () =>
+                  new Map([
+                    ['in-1', { type: 'inbound-rtp', kind: 'audio', audioLevel: 0.5 }]
+                  ]) as unknown as RTCStatsReport
+              )
+            }
+          })
+        )
+        this.connectionState = 'connected'
+        this.dispatchEvent(new Event('connectionstatechange'))
+        this.channel.readyState = 'open'
+        this.channel.dispatchEvent(new Event('open'))
+      })
+    }
+    vi.stubGlobal('RTCPeerConnection', MeteredPeer)
+    try {
+      await controller.start({ modelId })
+      await vi.waitFor(() => {
+        expect(controller.getSnapshot().getInputLevel?.()).toBeGreaterThan(0.5)
+        expect(controller.getSnapshot().getOutputLevel?.()).toBeGreaterThan(0.7)
+      })
+    } finally {
+      vi.stubGlobal('RTCPeerConnection', BasePeer)
     }
   })
 

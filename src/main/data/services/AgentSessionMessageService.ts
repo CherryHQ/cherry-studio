@@ -957,12 +957,10 @@ export class AgentSessionMessageService {
   }
 
   hasContextModelInput(sessionId: string, contextId: string): boolean {
-    return this.hasContextModelInputTx(application.get('DbService').getDb(), sessionId, contextId)
-  }
-
-  private hasContextModelInputTx(tx: DbOrTx, sessionId: string, contextId: string): boolean {
     return Boolean(
-      tx
+      application
+        .get('DbService')
+        .getDb()
         .select({ id: sessionMessagesTable.id })
         .from(sessionMessagesTable)
         .where(
@@ -1639,25 +1637,7 @@ export class AgentSessionMessageService {
     })
   }
 
-  hasClearAfterAnchorTx(
-    tx: DbOrTx,
-    sessionId: string,
-    head: string,
-    expectedHeadId: string | null | undefined
-  ): boolean {
-    const path = readAgentSessionPath(tx, sessionId, head)
-    const anchorIndex = expectedHeadId ? path.findIndex((row) => row.id === expectedHeadId) : -1
-    if (expectedHeadId && anchorIndex < 0) return true
-    for (let i = anchorIndex + 1; i < path.length; i += 1) {
-      if (path[i].data.parts?.some((part) => part.type === 'data-clear')) return true
-    }
-    return false
-  }
-
   isReferenceContextCompatibleTx(
-    tx: DbOrTx,
-    sessionId: string,
-    head: string,
     expectedHeadId: string | null | undefined,
     expectedContextId: string | null | undefined,
     contextId: string | null,
@@ -1666,9 +1646,10 @@ export class AgentSessionMessageService {
     if (staleAnchor) return false
     if (expectedContextId === undefined) return true
     if (contextId === expectedContextId) return true
-    // Allow a cold branch (null) to promote into its first context unless /clear happened after the anchor.
+    // Allow a cold branch (null) to promote into its first context: resolveBranchContextTx already
+    // terminates at data-clear boundaries, so staleAnchor === false guarantees no /clear after expectedHeadId.
     if (expectedContextId === null && contextId !== null) {
-      return !this.hasClearAfterAnchorTx(tx, sessionId, head, expectedHeadId)
+      return expectedHeadId !== undefined
     }
     return false
   }
@@ -1678,7 +1659,6 @@ export class AgentSessionMessageService {
     expectedContextId?: string | null
     expectedHeadId?: string | null
     message: SaveAgentSessionMessageDto
-    publish: boolean
     upsert?: boolean
   }) {
     const { sessionId, expectedContextId, expectedHeadId, message } = input
@@ -1695,9 +1675,6 @@ export class AgentSessionMessageService {
       const context = branchContext?.row
       if (
         !this.isReferenceContextCompatibleTx(
-          tx,
-          sessionId,
-          head,
           expectedHeadId,
           expectedContextId,
           context?.id ?? null,
@@ -1722,9 +1699,9 @@ export class AgentSessionMessageService {
             timestampMs: updatedAt
           })
           agentSessionService.touchUpdatedAtTx(tx, sessionId, updatedAt)
-          return { id: existing.id, status: existing.status, saved: undefined, updated: true }
+          return { id: existing.id, saved: undefined, updated: true }
         }
-        return { id: existing.id, status: existing.status, saved: undefined, updated: false }
+        return { id: existing.id, saved: undefined, updated: false }
       }
       // Timeline-only reference messages (e.g. realtime voice turns/markers) are never bound to a native context.
       const saved = this.saveMessageTx(tx, {
@@ -1733,10 +1710,10 @@ export class AgentSessionMessageService {
         contextId: undefined,
         message: { ...message, status: 'success' }
       })
-      return { id: saved.entity.id, parentId: head, status: saved.entity.status, saved, updated: false }
+      return { id: saved.entity.id, parentId: head, saved, updated: false }
     })
-    if (result?.saved) this.publishSavedMessage(sessionId, result.saved, input.publish)
-    else if (result?.updated && input.publish) {
+    if (result?.saved) this.publishSavedMessage(sessionId, result.saved, true)
+    else if (result?.updated) {
       notifyDataApiDataChange([
         {
           endpoint: '/agent-sessions/:sessionId/messages',

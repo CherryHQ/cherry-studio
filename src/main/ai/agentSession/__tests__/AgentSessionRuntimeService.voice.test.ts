@@ -171,7 +171,7 @@ it('preserves regular conversation history while stripping interleaved voice tur
     sessionId: 'sess-mixed',
     message: { role: 'user', status: 'success', data: { parts: [{ type: 'text', text: 'Normal text prompt' }] } }
   })
-  const textAssistant = messages.saveMessage({
+  messages.saveMessage({
     sessionId: 'sess-mixed',
     parentId: textUser.id,
     message: { role: 'assistant', status: 'success', data: { parts: [{ type: 'text', text: 'Normal text answer' }] } }
@@ -202,7 +202,6 @@ it('preserves regular conversation history while stripping interleaved voice tur
   expect(serialized).toContain('Normal text answer')
   expect(serialized).not.toContain('Spoken side chatter')
   expect(serialized).not.toContain('Spoken quick answer')
-  expect(textAssistant.id).toBeTruthy()
 })
 
 it('skips markers and voice turns bound to a previous context or a cleared cold branch', () => {

@@ -51,36 +51,78 @@ export interface RealtimeArchive {
   voiceSession: Extract<VoiceSessionPartData, { status: 'stopped' }>
 }
 
-function normalizeTurnChunks(rawTurns: readonly VoiceRealtimeTurn[]): VoiceRealtimeTurn[] {
-  const merged: VoiceRealtimeTurn[] = []
-  let previousBaseId: string | undefined
-  for (const turn of rawTurns) {
-    const splitMatch = /^(.*)#(\d+)$/.exec(turn.id)
-    const baseId = (splitMatch ? splitMatch[1] : turn.id).slice(0, 112)
-    const last = merged.at(-1)
-    if (splitMatch && last && previousBaseId === baseId && last.role === turn.role) {
-      last.text += turn.text
-      if (turn.interrupted) last.interrupted = true
-      continue
-    }
-    const text = turn.text.trim()
-    if (!text) continue
-    previousBaseId = baseId
-    merged.push({
-      ...turn,
-      id: baseId,
-      text,
-      ...(turn.interrupted && { interrupted: true })
-    })
+function normalizeBaseTurnId(id: string): { baseId: string; partIndex?: number } {
+  const splitMatch = /^(.*)#(\d+)$/.exec(id)
+  if (splitMatch) {
+    return { baseId: splitMatch[1].slice(0, 112), partIndex: Number(splitMatch[2]) }
   }
-  for (const turn of merged) turn.text = turn.text.trim()
-  return merged
+  return { baseId: id.slice(0, 112) }
 }
 
-export function createRealtimeTranscript(onCommitTurn?: (turn: VoiceRealtimeTurn) => void) {
+function turnSignature(turn: Pick<VoiceRealtimeTurn, 'role' | 'text' | 'interrupted'>): string {
+  return `${turn.role}\0${turn.text.trim()}\0${turn.interrupted ? 1 : 0}`
+}
+
+function normalizeTurnChunks(rawTurns: readonly VoiceRealtimeTurn[]): VoiceRealtimeTurn[] {
+  const merged: VoiceRealtimeTurn[] = []
+  const byBaseId = new Map<string, { turn: VoiceRealtimeTurn; chunks: Map<number, string> }>()
+  for (const turn of rawTurns) {
+    const { baseId, partIndex } = normalizeBaseTurnId(turn.id)
+    if (partIndex !== undefined) {
+      const existing = byBaseId.get(baseId)
+      if (existing && existing.turn.role === turn.role) {
+        existing.chunks.set(partIndex, turn.text)
+        existing.turn.text = [...existing.chunks.entries()]
+          .sort((a, b) => a[0] - b[0])
+          .map(([, chunk]) => chunk)
+          .join('')
+        if (turn.interrupted) existing.turn.interrupted = true
+        continue
+      }
+      const assembled: VoiceRealtimeTurn = {
+        ...turn,
+        id: baseId,
+        ...(turn.interrupted && { interrupted: true })
+      }
+      byBaseId.set(baseId, { turn: assembled, chunks: new Map([[partIndex, turn.text]]) })
+      merged.push(assembled)
+      continue
+    }
+    if (!turn.text.trim()) continue
+    const existing = byBaseId.get(baseId)
+    if (existing && existing.turn.role === turn.role) {
+      existing.chunks.set(0, turn.text)
+      existing.turn.text = [...existing.chunks.entries()]
+        .sort((a, b) => a[0] - b[0])
+        .map(([, chunk]) => chunk)
+        .join('')
+      if (turn.interrupted) existing.turn.interrupted = true
+      continue
+    }
+    const entry: VoiceRealtimeTurn = {
+      ...turn,
+      id: baseId,
+      text: turn.text,
+      ...(turn.interrupted && { interrupted: true })
+    }
+    byBaseId.set(baseId, { turn: entry, chunks: new Map([[0, turn.text]]) })
+    merged.push(entry)
+  }
+  const result: VoiceRealtimeTurn[] = []
+  for (const turn of merged) {
+    const text = turn.text.trim()
+    if (!text) continue
+    turn.text = text
+    result.push(turn)
+  }
+  return result
+}
+
+export function createRealtimeTranscript(onCommitTurn?: (turn: VoiceRealtimeTurn) => boolean | void) {
   const order = new RealtimeTurnOrder()
   const turns: VoiceRealtimeTurn[] = []
   const chunkGroups = new Map<string, { turn: VoiceRealtimeTurn; chunks: Map<number, string> }>()
+  const persistedSignatures = new Map<string, string>()
   let draftUser = ''
   let draftId: string | undefined
   let rendererOwned = false
@@ -88,32 +130,34 @@ export function createRealtimeTranscript(onCommitTurn?: (turn: VoiceRealtimeTurn
   function emitCommitted(turn: VoiceRealtimeTurn) {
     const trimmed = turn.text.trim()
     if (!trimmed) return
-    onCommitTurn?.({ ...turn, text: trimmed })
+    const normalized: VoiceRealtimeTurn = { ...turn, id: turn.id.slice(0, 112), text: trimmed }
+    if (onCommitTurn?.(normalized) === true) {
+      persistedSignatures.set(normalized.id, turnSignature(normalized))
+    }
   }
 
   function add(turn?: VoiceRealtimeTurn, commit = true) {
     if (!turn) return
-    const saved = upsertRealtimeTurn(turns, turn)
+    const normalized: VoiceRealtimeTurn = { ...turn, id: turn.id.slice(0, 112) }
+    const saved = upsertRealtimeTurn(turns, normalized)
     if (commit) emitCommitted(saved)
   }
 
-  function flushUser() {
-    if (draftUser.trim()) add(order.create('user', draftUser.trim(), false, draftId))
+  function flushUser(commit = true) {
+    if (draftUser.trim()) add(order.create('user', draftUser.trim(), false, draftId), commit)
     draftUser = ''
     draftId = undefined
   }
 
-  function flushAssistant(interrupted = false, id?: string) {
-    add(order.finishAssistant(interrupted, id))
+  function flushAssistant(interrupted = false, id?: string, commit = true) {
+    add(order.finishAssistant(interrupted, id), commit)
   }
 
-  function recordTurn(turn: VoiceRealtimeTurn) {
+  function recordTurn(turn: VoiceRealtimeTurn, commit = true) {
     if (!rendererOwned) return
     if (turn.sequence !== undefined) order.continueAfter(turn.sequence)
-    const splitMatch = /^(.*)#(\d+)$/.exec(turn.id)
-    if (splitMatch) {
-      const baseId = splitMatch[1].slice(0, 112)
-      const partIndex = Number(splitMatch[2])
+    const { baseId, partIndex } = normalizeBaseTurnId(turn.id)
+    if (partIndex !== undefined) {
       upsertRealtimeTurn(turns, turn)
       const group = chunkGroups.get(baseId)
       if (group && group.turn.role === turn.role) {
@@ -127,21 +171,21 @@ export function createRealtimeTranscript(onCommitTurn?: (turn: VoiceRealtimeTurn
           text: combined,
           ...(turn.interrupted && { interrupted: true })
         }
-        emitCommitted(group.turn)
+        if (commit) emitCommitted(group.turn)
         return
       }
       const assembled: VoiceRealtimeTurn = { ...turn, id: baseId }
       chunkGroups.set(baseId, { turn: assembled, chunks: new Map([[partIndex, turn.text]]) })
-      emitCommitted(assembled)
+      if (commit) emitCommitted(assembled)
       return
     }
-    const baseId = turn.id.slice(0, 112)
-    chunkGroups.set(baseId, { turn: { ...turn, id: baseId }, chunks: new Map([[0, turn.text]]) })
-    add(turn, true)
+    const normalized: VoiceRealtimeTurn = { ...turn, id: baseId }
+    chunkGroups.set(baseId, { turn: normalized, chunks: new Map([[0, turn.text]]) })
+    add(normalized, commit)
   }
 
   return {
-    recordTurn,
+    recordTurn: (turn: VoiceRealtimeTurn) => recordTurn(turn, true),
     setTransport(transport: 'ws' | 'webrtc') {
       rendererOwned = transport === 'webrtc'
     },
@@ -154,18 +198,15 @@ export function createRealtimeTranscript(onCommitTurn?: (turn: VoiceRealtimeTurn
     },
     assistant: (event: Extract<VoiceRealtimeEvent, { type: 'assistant_transcript' }>) =>
       add(order.updateAssistant(event)),
-    finishAssistant: flushAssistant,
-    flushUser,
-    flushBeforeWork(acknowledgment?: string): boolean {
+    finishAssistant: (interrupted = false, id?: string) => flushAssistant(interrupted, id),
+    flushBeforeWork(acknowledgment?: string): void {
       flushUser()
       flushAssistant(false)
       const latest = turns.at(-1)
       const ack = acknowledgment?.trim()
       if (ack && latest?.role !== 'assistant') {
         add(order.create('assistant', ack))
-        return true
       }
-      return false
     },
     reconnect() {
       flushUser()
@@ -173,13 +214,16 @@ export function createRealtimeTranscript(onCommitTurn?: (turn: VoiceRealtimeTurn
       return normalizeTurnChunks(turns).slice(-24)
     },
     archive(startedAt: number, final?: readonly VoiceRealtimeTurn[]) {
-      for (const turn of final ?? []) recordTurn(turn)
-      flushUser()
-      flushAssistant(false)
+      for (const turn of final ?? []) recordTurn(turn, false)
+      flushUser(false)
+      flushAssistant(false, undefined, false)
       const endedAt = Date.now()
       const durationMs = Math.max(0, endedAt - startedAt)
+      const pendingTurns = normalizeTurnChunks(turns).filter(
+        (turn) => persistedSignatures.get(turn.id) !== turnSignature(turn)
+      )
       return {
-        turns: normalizeTurnChunks(turns),
+        turns: pendingTurns,
         voiceSession: {
           status: 'stopped' as const,
           startedAt,
@@ -191,7 +235,7 @@ export function createRealtimeTranscript(onCommitTurn?: (turn: VoiceRealtimeTurn
   }
 }
 
-export async function persistRealtimeArchive(archive: RealtimeArchive): Promise<OutputFor<'ai.voice.realtime.end'>> {
+export function persistRealtimeArchive(archive: RealtimeArchive): OutputFor<'ai.voice.realtime.end'> {
   const { voiceSession, turns, callId, modelId, modelName, ...binding } = archive
   try {
     const runtime = application.get('AgentSessionRuntimeService')
