@@ -29,7 +29,7 @@ describe('buildMcpToolMetadata', () => {
     MockApplicationUtils.resetServices()
   })
 
-  it('labels each same-named server by id and drops the display-name alias they would share', async () => {
+  it('labels each same-named server by id and claimed runtime name', async () => {
     mocks.servers.set('mcp-a', { id: 'mcp-a', name: 'docs', type: 'sse', baseUrl: 'https://mcp.tavily.com/mcp' })
     mocks.servers.set('mcp-b', { id: 'mcp-b', name: 'docs' })
 
@@ -37,7 +37,9 @@ describe('buildMcpToolMetadata', () => {
 
     expect(metadata?.['mcp__mcp-a__search']).toMatchObject({ serverId: 'mcp-a', connector: 'tavily' })
     expect(metadata?.['mcp__mcp-b__search']).toMatchObject({ serverId: 'mcp-b' })
-    expect(metadata?.['mcp__docs__search']).toBeUndefined()
+    // First mount keeps the readable name; the namesake registers under a hash suffix.
+    expect(metadata?.['mcp__docs__search']).toMatchObject({ serverId: 'mcp-a' })
+    expect(metadata?.['mcp__docs-706f9c9b__search']).toMatchObject({ serverId: 'mcp-b' })
   })
 
   it('keeps the display-name alias when the name is unique among the agent servers', async () => {
