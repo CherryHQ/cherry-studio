@@ -21934,6 +21934,15 @@
       "ownedBy": "runway"
     },
     {
+      "capabilities": ["rerank"],
+      "contextWindow": 8192,
+      "id": "safeslice-v2",
+      "inputModalities": ["text"],
+      "metadata": {},
+      "name": "SafeSlice v2",
+      "ownedBy": "safeslice"
+    },
+    {
       "capabilities": ["function-call", "reasoning", "image-recognition", "structured-output", "file-input"],
       "contextWindow": 1000000,
       "family": "fugu-max",
@@ -26913,5 +26922,5 @@
       "ownedBy": "zhipu"
     }
   ],
-  "version": "c9103e6270ffe265"
+  "version": "d748eea5cb61a2ac"
 }

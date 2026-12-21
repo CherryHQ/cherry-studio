@@ -1185,6 +1185,28 @@
     },
     {
       "availableInEditions": ["global"],
+      "defaultChatEndpoint": null,
+      "description": "SafeSlice - AI model provider",
+      "endpointConfigs": {
+        "jina-rerank": {
+          "adapterFamily": "openai-compatible",
+          "baseUrl": "https://api.vitalfew.dev"
+        }
+      },
+      "id": "safeslice",
+      "metadata": {
+        "website": {
+          "apiKey": "https://vitalfew.dev/",
+          "docs": "https://api.vitalfew.dev/llms.txt",
+          "models": "https://api.vitalfew.dev/v1/models",
+          "official": "https://vitalfew.dev"
+        }
+      },
+      "modelListSource": "registry",
+      "name": "SafeSlice"
+    },
+    {
+      "availableInEditions": ["global"],
       "defaultChatEndpoint": "openai-responses",
       "description": "OpenAI - AI model provider",
       "endpointConfigs": {
@@ -3028,5 +3050,5 @@
       "name": "Command Code"
     }
   ],
-  "version": "4a5c189a267b8c77"
+  "version": "4f5c92145059698c"
 }

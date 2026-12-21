@@ -995,8 +995,8 @@
     }
   ],
   "providers": {
-    "version": "4a5c189a267b8c77",
-    "count": 70,
+    "version": "4f5c92145059698c",
+    "count": 71,
     "entries": [
       {
         "id": "cherryin",
@@ -1121,6 +1121,10 @@
       {
         "id": "rapid-mlx",
         "name": "Rapid-MLX"
+      },
+      {
+        "id": "safeslice",
+        "name": "SafeSlice"
       },
       {
         "id": "openai",
