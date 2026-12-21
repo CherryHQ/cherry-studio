@@ -112,8 +112,13 @@ export default function ScheduledTasksPage() {
     null
   )
   useMarkConversationRead('agent', isActiveTab ? conversation?.sessionId : undefined)
-  // A task notification can change the route while its conversation is open.
-  useEffect(() => setConversation(null), [taskId, runId])
+  // <Activity> re-runs effects when the tab returns, even without a route change.
+  const conversationRouteRef = useRef({ taskId, runId })
+  useEffect(() => {
+    if (conversationRouteRef.current.taskId === taskId && conversationRouteRef.current.runId === runId) return
+    conversationRouteRef.current = { taskId, runId }
+    setConversation(null)
+  }, [taskId, runId])
   const [paneOpen, setPaneOpen] = usePreference('topic.tab.show')
   const shell = useConversationShellPaneState({ persistedPaneOpen: paneOpen, setPersistedPaneOpen: setPaneOpen })
   useCommandHandler('app.sidebar.toggle', shell.toggleShellPane, { enabled: isActiveTab })
