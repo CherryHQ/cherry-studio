@@ -21,7 +21,13 @@ vi.mock('@renderer/components/VirtualList', () => ({
 }))
 const plans = vi.hoisted(() => ({
   isPlansReady: true,
-  activePaid: undefined as { id: string; plan: { display_name: string } } | undefined
+  activePaid: undefined as
+    | {
+        id: string
+        plan: { id: string; display_name: string }
+        quota_pools: { display_name: string; model_ids: string[]; windows: [] }[]
+      }
+    | undefined
 }))
 vi.mock('@renderer/hooks/useCherryCloudPlans', () => ({
   useCherryCloudPlans: () => ({
@@ -75,7 +81,11 @@ const freeCherryModel = model('cherryai', 'free-qwen')
 beforeEach(() => {
   vi.clearAllMocks()
   plans.isPlansReady = true
-  plans.activePaid = { id: 'pro', plan: { display_name: 'Pro' } }
+  plans.activePaid = {
+    id: 'pro',
+    plan: { id: 'pro', display_name: 'Pro' },
+    quota_pools: [{ display_name: 'Pro', model_ids: ['claude-sonnet', 'cloud-embedding'], windows: [] }]
+  }
   const providers = [
     provider('cherryai-subscription', 'CherryAI'),
     provider('cherryai', 'CherryAI'),
