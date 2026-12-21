@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { execFileSync } from 'node:child_process'
+import { execFileSync, execSync } from 'node:child_process'
 import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 
@@ -29,7 +29,9 @@ it('loads both entries from a fresh GitHub archive with the host SDK and no buil
   const root = mkdtempSync(join(process.cwd(), '.plugin-test-'))
   onTestFinished(() => rmSync(root, { recursive: true, force: true }))
   const build = join(root, 'build')
-  cli('build', 'plugins/github', build)
+  execSync('pnpm --dir plugins/github run build', {
+    env: { ...process.env, GITHUB_PLUGIN_OUT_DIR: build, NODE_ENV: 'production' }
+  })
   const packed = JSON.parse(cli('pack', build, root))
   expect(JSON.parse(cli('verify', packed.path, packed.sha256))).toMatchObject({
     unsigned: true,
