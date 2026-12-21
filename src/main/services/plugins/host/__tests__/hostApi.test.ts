@@ -271,9 +271,20 @@ describe('Host API runtime, transports, and domain parity', () => {
     // workspace.register & workspace.list share the exact same storage and summary whitelist
     const repoDir = makeTempDir('host-api-repo-')
     const registered = await serverApi.workspace.register(repoDir, 'Demo Repo')
-    expect(registered).toEqual({ id: expect.any(String), name: 'Demo Repo', path: repoDir })
+    expect(registered).toEqual({ id: expect.any(String), name: 'Demo Repo', path: repoDir, icon: null })
     expect(await rendererApi.workspace.list()).toEqual([registered])
     expect(await serverApi.workspace.list()).toEqual([registered])
+
+    const iconRepoDir = makeTempDir('host-api-repo-icon-')
+    const registeredWithIcon = await serverApi.workspace.register(iconRepoDir, 'Icon Repo', 'lucide:rocket')
+    expect(registeredWithIcon).toEqual({
+      id: expect.any(String),
+      name: 'Icon Repo',
+      path: iconRepoDir,
+      icon: 'lucide:rocket'
+    })
+    expect(await rendererApi.workspace.list()).toEqual([registeredWithIcon, registered])
+    expect(await serverApi.workspace.list()).toEqual([registeredWithIcon, registered])
 
     // agent.sessions.create & get return identical summaries on both sides
     const serverSession = await serverApi.agent.sessions.create({

@@ -418,6 +418,7 @@
   "setup.login_hint": "Το GitHub CLI είναι εγκατεστημένο αλλά δεν έχει γίνει ταυτοποίηση. Εκτελέστε `gh auth login` στο τερματικό σας και πατήστε Επανέλεγχος.",
   "setup.login_title": "Σύνδεση με GitHub CLI",
   "setup.open_docs": "Τεκμηρίωση gh CLI",
+  "sidebar.badge.pr_status.label": "Κατάσταση PR",
   "toast.action_failed": "Η ενέργεια GitHub απέτυχε",
   "toast.action_success": "Η ενέργεια ολοκληρώθηκε",
   "toast.agent_prompt_rejected": "Δεν ήταν δυνατή η αποστολή της εργασίας στον Agent",
@@ -433,5 +434,16 @@
   "toast.pr_reopened": "Το PR #{{number}} άνοιξε ξανά",
   "toast.pull_success": "Ο κλάδος ενημερώθηκε",
   "toast.review_submitted": "Η αξιολόγηση υποβλήθηκε",
-  "toast.sent_to_agent": "Η εργασία στάλθηκε στον Agent"
+  "toast.sent_to_agent": "Η εργασία στάλθηκε στον Agent",
+  "workspace.source.github_repo.added": "Προστέθηκε",
+  "workspace.source.github_repo.archived": "Αρχειοθετημένο",
+  "workspace.source.github_repo.cloned": "Κλωνοποιημένο",
+  "workspace.source.github_repo.empty": "Δεν βρέθηκαν αποθετήρια GitHub για αυτόν τον λογαριασμό.",
+  "workspace.source.github_repo.empty_search": "Δεν βρέθηκαν αντίστοιχα αποθετήρια.",
+  "workspace.source.github_repo.label": "GitHub",
+  "workspace.source.github_repo.load_more": "Φόρτωση περισσότερων",
+  "workspace.source.github_repo.private": "Ιδιωτικό",
+  "workspace.source.github_repo.search_placeholder": "Αναζήτηση στα αποθετήρια GitHub σας",
+  "workspace.source.github_repo.select_required": "Επιλέξτε πρώτα ένα αποθετήριο GitHub.",
+  "workspace.source.github_repo.truncated_hint": "Εμφανίζονται τα {{count}} πιο πρόσφατα ενημερωμένα αποθετήρια."
 }

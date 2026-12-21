@@ -15,7 +15,6 @@ import { v7 as uuid } from 'uuid'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { application } from '@application'
-import { TOOL_INTENT_GUIDE } from '@cherrystudio/agent-behavior'
 import { agentTable } from '@data/db/schemas/agent'
 import { agentSessionTable } from '@data/db/schemas/agentSession'
 import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
@@ -334,14 +333,14 @@ describe('Pi Durable subagent system prompt isolation', () => {
     expect(childSystemPrompt).not.toContain('<skills>')
     expect(childSystemPrompt).not.toContain(MCP_INSTRUCTIONS_MARKER)
     expect(childSystemPrompt).not.toContain('<mcp_instructions>')
-    expect(childSystemPrompt).not.toContain(TOOL_INTENT_GUIDE)
   })
 
-  it('retains tool_intent for isolated subagents running on DeepSeek models', async () => {
-    const { childSystemPrompt } = await runParentAndSubagent({ modelId: DEEPSEEK_MODEL_ID })
+  it('leaves the legacy intent guide out of DeepSeek parent and isolated subagent prompts', async () => {
+    const { parentSystemPrompt, childSystemPrompt } = await runParentAndSubagent({ modelId: DEEPSEEK_MODEL_ID })
 
     expect(childSystemPrompt).toContain(`<cwd>\n${workspaceDir.replaceAll('\\', '/')}\n</cwd>`)
-    expect(childSystemPrompt).toContain(TOOL_INTENT_GUIDE)
+    expect(parentSystemPrompt).not.toContain('Every tool call takes an `intent` argument')
+    expect(childSystemPrompt).not.toContain('Every tool call takes an `intent` argument')
     expect(childSystemPrompt).not.toContain(PARENT_INSTRUCTIONS)
     expect(childSystemPrompt).not.toContain(SOUL_MARKER)
     expect(childSystemPrompt).not.toContain(SKILL_MARKER)

@@ -1,3 +1,6 @@
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
+
 import { MockUsePreferenceUtils } from '@test-mocks/renderer/usePreference'
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
@@ -81,6 +84,58 @@ describe('Computer Use permission settings', () => {
     expect(screen.getByRole('switch', { name: 'Allow agents to control desktop applications' })).toBeChecked()
     expect(screen.queryByRole('switch', { name: 'Global input' })).not.toBeInTheDocument()
   })
+  it.each([true, false])('distinguishes unavailable macOS labels with desktop control enabled=%s', async (enabled) => {
+    platform.current = 'darwin'
+    MockUsePreferenceUtils.setPreferenceValue('app.computer_use.agent_control.enabled', enabled)
+    MockUsePreferenceUtils.setPreferenceValue('app.computer_use.agent_control.pointer_activity', false)
+    MockUsePreferenceUtils.setPreferenceValue('app.computer_use.agent_control.locked_use', false)
+    vi.mocked(ipcApi.request).mockResolvedValue({
+      permissions: [],
+      features: { pointerActivity: true, lockedUse: false }
+    })
+    showSettings()
+    await screen.findByRole('switch', { name: 'Monitor pointer activity' })
+
+    // The title supplies the label color. Tertiary text on the dark settings surface gave only 3.80:1.
+    function expectLabel(name: string, disabled: boolean) {
+      const title = screen.getByText(name).parentElement
+      expect(title).toHaveClass(disabled ? 'text-muted-foreground' : 'text-foreground')
+      expect(title).not.toHaveClass(disabled ? 'text-foreground' : 'text-muted-foreground')
+      expect(title).not.toHaveClass('text-foreground-tertiary')
+    }
+    expectLabel('Allow agents to control desktop applications', false)
+    expectLabel('Monitor pointer activity', !enabled)
+    expectLabel('Locked Use', true)
+  })
+
+  it.each(['light', 'dark'])('keeps disabled labels readable and distinct on the %s opaque surface', (theme) => {
+    const styles = join(import.meta.dirname, '../../../../../packages/ui/src/styles')
+    const css = ['shadcn.css', 'tokens/colors/primitive.css', 'tokens/colors/providers.css']
+      .map((file) => readFileSync(join(styles, file), 'utf8'))
+      .join('\n')
+    const tokens = new Map<string, string>()
+    for (const [, selector, body] of css.matchAll(/(:root|\.dark)\s*\{([^}]*)\}/g)) {
+      if (selector === '.dark' && theme === 'light') continue
+      for (const [, name, value] of body.matchAll(/(--[\w-]+):\s*([^;]+);/g)) tokens.set(name, value)
+    }
+    function luminance(name: string): number {
+      const value = tokens.get(name) ?? ''
+      const alias = value.match(/^var\((--[\w-]+)\)$/)
+      if (alias) return luminance(alias[1])
+      // Neutral OKLCH has Y = L³. The opaque shell under the background uses the same color.
+      const neutral = value.match(/^oklch\(([\d.]+) 0 0(?: \/ [\d.]+)?\)$/)
+      if (!neutral) throw new Error(`Expected neutral OKLCH for ${name}, got ${value}`)
+      return Number(neutral[1]) ** 3
+    }
+    const background = luminance('--background')
+    const enabled = luminance('--foreground')
+    const disabled = luminance('--muted-foreground')
+    expect(disabled).not.toBe(enabled)
+    for (const text of [enabled, disabled]) {
+      expect((Math.max(text, background) + 0.05) / (Math.min(text, background) + 0.05)).toBeGreaterThanOrEqual(4.5)
+    }
+  })
+
   it.each([true, false])(
     'allows opting out after macOS support is lost with desktop control enabled=%s',
     async (enabled) => {

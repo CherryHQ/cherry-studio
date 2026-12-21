@@ -7,13 +7,14 @@ import {
   type Storage
 } from '@earendil-works/pi-durable'
 
-import { projectGoalStatus } from '@cherrystudio/agent-behavior'
 import type { ThreadId } from '@cherrystudio/agent-runtime'
 
+import type { GoalStatus } from './behavior/core/decisions'
+import { projectGoalStatus } from './behavior/core/goal/goalStatus'
 import { conversationId, DurableFolds, readFacts } from './behavior/history'
 
 /** Read a saved goal without creating a Harness or running recovery. Takes ownership of the storage handle. */
-export async function readDurableGoalStatus(storage: Storage, thread: ThreadId) {
+export async function readDurableGoalStatus(storage: Storage, thread: ThreadId): Promise<GoalStatus | null> {
   const session = createSession(storage)
   async function readDocument<T extends JsonObject>({ definition }: ConversationDocToken<T>, id: ConversationId) {
     const address = await storage.findDocument(
