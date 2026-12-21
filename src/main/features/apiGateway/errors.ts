@@ -1,12 +1,16 @@
 import { UnsupportedFunctionalityError } from '@ai-sdk/provider'
 import { JSONRPC_VERSION, ProtocolErrorCode } from '@modelcontextprotocol/server'
-import { APICallError } from 'ai'
+import { APICallError, TypeValidationError } from 'ai'
 import { ElysiaCustomStatusResponse, type ErrorHandler, ValidationError } from 'elysia'
 
 import { loggerService } from '@logger'
 import { getTerminalModelError } from '@main/ai/utils/retryError'
 import { isDev } from '@main/core/platform'
-import { getSafeProviderErrorMessage, PROXY_413_ERROR_MESSAGE } from '@shared/ai/providerError'
+import {
+  extractProviderErrorFromValidationValue,
+  getSafeProviderErrorMessage,
+  PROXY_413_ERROR_MESSAGE
+} from '@shared/ai/providerError'
 import { DataApiError } from '@shared/data/api/errors'
 import type { SerializedError } from '@shared/types/error'
 import { GROK_SESSION_SUMMARY_PATH } from '@shared/utils/apiGateway'
@@ -56,6 +60,23 @@ function isNonJsonProxy413Error(api: unknown): boolean {
 /** Retain provider response details only for authenticated in-process runtime requests. */
 export function internalGatewayError(error: unknown, fallback: SerializedError): SerializedError {
   error = getTerminalModelError(error)
+  if (TypeValidationError.isInstance(error)) {
+    const providerError = extractProviderErrorFromValidationValue(error.value)
+    if (providerError) {
+      const errorBody: Record<string, unknown> = {
+        ...(providerError.type && { type: providerError.type }),
+        ...(providerError.code !== undefined && { code: providerError.code }),
+        message: providerError.message
+      }
+      return {
+        ...fallback,
+        ...(providerError.status !== undefined && { statusCode: providerError.status }),
+        message: providerError.message,
+        ...(providerError.category !== 'unknown' && { providerErrorCategory: providerError.category }),
+        [providerDetails]: { body: { error: errorBody }, error: errorBody, headers: {} }
+      }
+    }
+  }
   if (!(error instanceof Error) && !APICallError.isInstance(error)) return fallback
   const api = APICallError.isInstance(error) ? error : undefined
   const nonJsonProxy413 = isNonJsonProxy413Error(api)

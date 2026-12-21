@@ -418,6 +418,7 @@
   "setup.login_hint": "GitHub CLI가 설치되었지만 인증되지 않았습니다. 터미널에서 `gh auth login`을 실행한 후 다시 확인을 클릭하세요.",
   "setup.login_title": "GitHub CLI로 로그인",
   "setup.open_docs": "gh CLI 문서",
+  "sidebar.badge.pr_status.label": "PR 상태",
   "toast.action_failed": "GitHub 작업 실패",
   "toast.action_success": "작업 완료",
   "toast.agent_prompt_rejected": "Agent에 작업을 전송하지 못했습니다",

@@ -81,6 +81,8 @@
   "agent.session.workspace_status.unsupported_type": "Desteklenmeyen çalışma alanı türü: {{type}}",
   "agent.task.converted_heartbeat_name": "{{agentName}} durum denetimi",
   "agent.tools.to_markdown.unsupported_windows_arm64": "Birlikte gelen belge dönüştürücünün bu platform için yerel bir derlemesi olmadığından to_markdown, Windows ARM64 üzerinde desteklenmemektedir. Bağımlılıkları yeniden yüklemek bu sınırlamayı gidermez.",
+  "ai.image.error.empty_response": "Görsel sağlayıcısı başarılı bir yanıt döndürdü ancak kullanılabilir görsel verisi yok (sağlayıcı \"{{provider}}\", model \"{{model}}\"). İşlem yine de ücretlendirilmiş olabilir. Otomatik olarak yeniden denenmedi.",
+  "ai.image.error.unusable_response": "Görsel sağlayıcısının yanıtı işlenemedi (sağlayıcı \"{{provider}}\", model \"{{model}}\", HTTP 200). İşlem yine de ücretlendirilmiş olabilir. Otomatik olarak yeniden denenmedi.",
   "ai.tool_schema.skipped_message": "Gemini şu araçların şema başvurularını kullanamıyor: {{tools}}. Görüşme bu araçlar olmadan devam edecek.",
   "ai.tool_schema.skipped_title": "Bazı araçlar kullanılamıyor",
   "apiGateway.docs.description": "Cherry Studio için OpenAI, Anthropic ve Gemini uyumlu HTTP API'nin yanı sıra Cherry'ye özel uç noktalar (modeller, bilgi tabanları)",

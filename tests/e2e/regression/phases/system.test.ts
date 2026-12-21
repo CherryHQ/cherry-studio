@@ -235,7 +235,7 @@ test(...caseDefinition('MP-141'), async ({ app, mainWindow: page }, testInfo) =>
       port
     )
     expect(await devices()).toEqual([])
-    await openSettingsSection(page, 'Device Connections')
+    await openSettingsSection(page, 'Phone Remote')
     const settings = () => page.locator('[data-ui~="settings.view"]:visible')
     const connectionHelp =
       'Connect mobile devices over a local, company or VPN network. Connections are encrypted and bound to each paired device.'
@@ -346,7 +346,7 @@ test(...caseDefinition('MP-141'), async ({ app, mainWindow: page }, testInfo) =>
     expect(savedHost).toBe('127.0.0.1')
     await screenshot('MP-141 network access disabled and no paired devices')
     page = await app.restart()
-    await openSettingsSection(page, 'Device Connections')
+    await openSettingsSection(page, 'Phone Remote')
     expect(await page.evaluate(() => window.api.preference.get('feature.api_gateway.lan_http_enabled'))).toBe(false)
     await expect(settings().getByText('Paired devices', { exact: true })).toHaveCount(0)
     expect(await devices()).toEqual([])

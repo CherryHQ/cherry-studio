@@ -5,6 +5,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { TooltipProvider } from '@cherrystudio/ui'
 
 import { AgentSessionDetailsProvider, AgentSessionDetailsToggle } from '../AgentSessionDetails'
+import { OverviewSection } from '../OverviewSection'
 import { useAgentSessionDetails } from '../useAgentSessionDetails'
 
 vi.mock('@cherrystudio/ui', async (original) => original())
@@ -35,6 +36,9 @@ function Fixture({
           <BackToDetails />
           <AgentSessionDetailsToggle>
             <button type="button">Content {session}</button>
+            <OverviewSection id="running" title="Running" autoExpand>
+              Task
+            </OverviewSection>
           </AgentSessionDetailsToggle>
           <input aria-label="Composer" />
         </div>
@@ -124,4 +128,17 @@ describe('session details presentation', () => {
     expect(screen.queryByRole('dialog')).toBeNull()
     expect(toggle()).toHaveFocus()
   })
+})
+
+it('remembers a manual collapse across popup reopen only in the same session', async () => {
+  const user = userEvent.setup()
+  const view = render(<Fixture />)
+  await user.click(toggle())
+  await user.click(screen.getByRole('button', { name: 'Running' }))
+  await user.keyboard('{Escape}')
+  await user.click(toggle())
+  expect(screen.getByRole('button', { name: 'Running' })).toHaveAttribute('aria-expanded', 'false')
+  view.rerender(<Fixture session="b" />)
+  await user.click(toggle())
+  expect(screen.getByRole('button', { name: 'Running' })).toHaveAttribute('aria-expanded', 'true')
 })

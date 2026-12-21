@@ -400,7 +400,7 @@ export function RegistrySkillsCatalog({
       ) : (
         <MarketplaceGrid items={displayItems} renderItem={renderRegistryItem} />
       )}
-      {!keyword && (visibleCount < ranked.length || hasMore) ? <div ref={sentinel} className="h-8" /> : null}
+      {!keyword && (visibleCount < ranked.length || hasMore) ? <div ref={sentinel} className="h-2" /> : null}
       {!keyword && isValidating && !loading && visibleCount > ranked.length ? <MarketplaceSkeleton count={2} /> : null}
       {groupPresence.value && (
         <RepositorySkillsDialog

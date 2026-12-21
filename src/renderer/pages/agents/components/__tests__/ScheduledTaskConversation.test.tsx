@@ -1,4 +1,4 @@
-import { render, screen, within } from '@testing-library/react'
+import { act, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import i18next from 'i18next'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -13,6 +13,7 @@ import {
 } from '../AgentRightPane/SessionAutomationsSection'
 import { TaskConversationStatus } from '../ScheduledTaskConversation'
 import { formatRunWhen } from '../ScheduledTaskRuns'
+import { RecentRunsView } from '../ScheduledTaskViews'
 
 const NOW = new Date('2026-12-16T10:00:00Z').getTime()
 const minutesAgo = (minutes: number) => new Date(NOW - minutes * 60_000).toISOString()
@@ -52,6 +53,43 @@ describe('scheduled task conversation', () => {
   // A spinning icon signals execution even when the label says the task is queued (#28682).
   const spinner = 'svg[class*="animate-spin"]'
 
+  it('relabels the next run from tomorrow to today once midnight passes', () => {
+    vi.useFakeTimers({ now: new Date(2026, 11, 16, 23, 59) })
+    const next = {
+      ...task('idle', 'active', 'conv'),
+      nextRun: new Date(2026, 11, 17, 15, 0).toISOString(),
+      runSummary: null
+    }
+    render(
+      <>
+        <TaskConversationStatus bindings={[{ task: next }]} />
+        <SessionAutomationsList scheduledTasks={[{ task: next }]} />
+        <RecentRunsView
+          runs={[]}
+          upcoming={[next]}
+          agentLabels={new Map()}
+          tasks={new Map()}
+          hasMore={false}
+          loading={false}
+          onRetry={vi.fn()}
+          onLoadMore={vi.fn()}
+          onViewConversation={vi.fn()}
+          onViewProcess={vi.fn()}
+        />
+      </>
+    )
+    const tomorrow = i18next.t('scheduledTasks.when.tomorrow', { time: '15:00' })
+    const today = i18next.t('scheduledTasks.when.today', { time: '15:00' })
+    expect(screen.getAllByText(tomorrow, { exact: false })).toHaveLength(3)
+
+    act(() => {
+      vi.advanceTimersByTime(3 * 60_000)
+    })
+
+    expect(screen.queryAllByText(tomorrow, { exact: false })).toHaveLength(0)
+    expect(screen.getAllByText(today, { exact: false })).toHaveLength(3)
+  })
+
   it('shows a queued task without a running label or spinner in the sidebar', () => {
     render(<TaskConversationStatus bindings={[queued]} unread />)
     const status = screen.getByTestId('scheduled-task-conversation-status')
@@ -59,6 +97,15 @@ describe('scheduled task conversation', () => {
     expect(status).not.toHaveTextContent(i18next.t('agent.tasks.runSummary.running'))
     expect(status.querySelector(spinner)).toBeNull()
     expect(within(status).getByRole('img', { name: i18next.t('message.tools.status.done') })).toBeVisible()
+  })
+
+  it('uses the readable dark-theme foreground for the queued label', () => {
+    render(<TaskConversationStatus bindings={[queued]} />)
+    // The tertiary foreground falls below 4.5:1 on a selected dark conversation row (#28976).
+    expect(screen.getByText(i18next.t('scheduledTasks.conversation.queued'))).toHaveClass(
+      'text-foreground-tertiary',
+      'dark:text-foreground'
+    )
   })
 
   it('prioritizes running over queued and queued over the next scheduled run', () => {
@@ -96,6 +143,7 @@ describe('scheduled task conversation', () => {
       consecutiveAutoFires: 0,
       status: 'active',
       lastError: null,
+      lastErrorCode: null,
       lastFiredAt: null,
       createdAt: NOW,
       updatedAt: NOW

@@ -17,26 +17,48 @@ import {
   Spinner,
   ScrollArea
 } from '@cherrystudio/ui'
+import { settingsFlatDividerClassName } from '@renderer/components/settingsLayoutStyles'
+import { SettingDivider } from '@renderer/components/SettingsPrimitives'
 import { cn } from '@renderer/utils/style'
+
+export function MarketplaceFilterBar({ children }: { children: ReactNode }) {
+  return (
+    <div className="flex min-w-0 shrink-0 flex-col">
+      <div className="flex min-h-8 items-center">{children}</div>
+      <SettingDivider className={cn(settingsFlatDividerClassName, 'mt-2 mb-3')} />
+    </div>
+  )
+}
 
 export function MarketplaceCategoryFilter({
   categories,
   category,
   onCategoryChange,
-  categoryLabel
+  categoryLabel,
+  leading,
+  className
 }: {
   categories: string[]
   category: string
   onCategoryChange: (category: string) => void
   categoryLabel: (category: string) => string
+  /** Rendered before the pills, e.g. the source picker that scopes them. */
+  leading?: ReactNode
+  className?: string
 }) {
   const { t } = useTranslation()
   return (
-    <div role="group" className="mb-3 shrink-0 pr-4" aria-label={t('marketplace.categories')}>
+    <div role="group" className={cn('min-w-0 flex-1', className)} aria-label={t('marketplace.categories')}>
       <HorizontalScrollContainer
         gap="4px"
         scrollLeftLabel={t('settings.models.filter.scroll_left')}
         scrollRightLabel={t('settings.models.filter.scroll_right')}>
+        {leading ? (
+          <>
+            {leading}
+            <span aria-hidden className="mx-1.5 h-4 w-px shrink-0 self-center bg-border" />
+          </>
+        ) : null}
         {['', ...categories].map((group) => (
           <Button
             key={group}
@@ -384,7 +406,7 @@ export function MarketplaceVirtualSections<T extends { id: string }>({
     <ScrollArea
       viewportProps={{ ref: setElement }}
       className="-mt-[3px] -ml-[3px] min-h-0 flex-1"
-      contentProps={{ className: 'pt-[3px] pr-5 pb-4 pl-[3px]' }}
+      contentProps={{ className: 'pt-[3px] pr-4 pb-4 pl-[3px]' }}
       data-testid="marketplace-virtual-sections">
       {header}
       {virtualRows.length > 0 ? (

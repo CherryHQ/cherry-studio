@@ -683,8 +683,16 @@ vi.mock('../../ProviderQuotaNotice', () => ({
   ProviderQuotaNotice: () => <div data-testid="provider-quota-notice" />
 }))
 
+vi.mock('@renderer/hooks/useCherryCloudPlans', () => ({
+  useCherryCloudPlans: () => ({ plansQuery: { data: undefined } })
+}))
+
 vi.mock('@renderer/hooks/useCherryCloudQuotaExhaustion', () => ({
   useCherryCloudQuotaExhaustion: () => mocks.quotaExhaustion
+}))
+
+vi.mock('@renderer/hooks/cherryCloud/useHasCurrentPaidPlan', () => ({
+  useHasCurrentPaidPlan: (enabled: boolean) => enabled
 }))
 
 vi.mock('@renderer/hooks/command', () => ({
@@ -1035,6 +1043,58 @@ describe('ChatComposer', () => {
     expect(screen.getByRole('button', { name: 'settings.subscription.go_to_subscribe' })).toBeInTheDocument()
   })
 
+  it('switches the conversation to the subscription model picked from the provider-failure notice', async () => {
+    const cloudModel = { ...modelB, id: 'cherryai-subscription::cloud' as const, providerId: 'cherryai-subscription' }
+    mocks.selectedModel = cloudModel
+
+    render(<ChatComposer topic={topic} onSend={vi.fn()} suggestSubscriptionModel />)
+    render(<>{mocks.surfaceProps?.queueContent}</>)
+    const notice = screen.getByRole('status')
+    fireEvent.click(within(notice).getByRole('button', { name: 'chat.input.subscription_notice.switch' }))
+    fireEvent.click(await within(notice).findByText('select model 2'))
+
+    expect(mocks.setModel).toHaveBeenCalledWith(cloudModel, {})
+  })
+
+  it('switches the assistant model from the provider-failure notice while multi-select is on', async () => {
+    const cloudModel = { ...modelB, id: 'cherryai-subscription::cloud' as const, providerId: 'cherryai-subscription' }
+    mocks.selectedModel = cloudModel
+
+    render(<ChatComposer topic={topic} onSend={vi.fn()} useMentionedModelSelector suggestSubscriptionModel />)
+    fireEvent.click(screen.getByText('toggle model multi select'))
+    render(<>{mocks.surfaceProps?.queueContent}</>)
+    const notice = screen.getByRole('status')
+    fireEvent.click(within(notice).getByRole('button', { name: 'chat.input.subscription_notice.switch' }))
+    fireEvent.click(await within(notice).findByText('select model 2'))
+
+    expect(mocks.setModel).toHaveBeenCalledWith(cloudModel, {})
+  })
+
+  it('withholds the provider-failure notice while an edit locks the model selection', async () => {
+    const message = {
+      id: 'message-1',
+      role: 'user',
+      topicId: topic.id,
+      createdAt: '2026-01-01T00:00:00.000Z',
+      status: 'success'
+    } as const
+
+    render(
+      <MessageEditingProvider>
+        <StartEditingWithLockedModelsOnMount
+          message={message as any}
+          parts={[{ type: 'text', text: 'old prompt' }] as any[]}
+          lockedMentionedModels={[model, modelB]}
+        />
+        <ChatComposer topic={topic} onSend={vi.fn()} useMentionedModelSelector suggestSubscriptionModel />
+      </MessageEditingProvider>
+    )
+    await waitFor(() => expect(mocks.surfaceProps?.editingState?.messageId).toBe('message-1'))
+    render(<>{mocks.surfaceProps?.queueContent}</>)
+
+    expect(screen.queryByRole('status')).not.toBeInTheDocument()
+  })
+
   it('suggests a subscription after a provider ran out of quota, until the user sends or moves to Cherry Cloud', () => {
     const queueHasNotice = () => {
       const { unmount } = render(<>{mocks.surfaceProps?.queueContent}</>)
@@ -1059,6 +1119,7 @@ describe('ChatComposer', () => {
     rerender(<ChatComposer topic={topic} onSend={vi.fn()} providerQuotaExhausted />)
     expect(queueHasNotice()).toBe(false)
   })
+
   it('appends a screenshot and its message to the draft without sending', async () => {
     const onSend = vi.fn()
     const metadata = {
@@ -5176,40 +5237,160 @@ describe('ChatComposer', () => {
     expect(forkAndResend).not.toHaveBeenCalled()
   })
 
+  type ReopenedTopic = 'assistant' | 'unanswered'
+
+  async function startAstraEdit(original: string, parts: unknown[], reopened?: ReopenedTopic) {
+    const direct: Model = {
+      ...model,
+      id: 'openai::gpt-6.3-astra',
+      providerId: 'openai',
+      apiModelId: 'gpt-6.3-astra',
+      endpointTypes: [ENDPOINT_TYPE.OPENAI_RESPONSES],
+      capabilities: [MODEL_CAPABILITY.VIDEO_RECOGNITION, MODEL_CAPABILITY.AUDIO_RECOGNITION]
+    }
+    const gateway: Model = { ...direct, id: 'provider::gpt-6.3-astra', providerId: 'provider' }
+    mocks.providerPreset = 'aihubmix'
+    mocks.model = original === 'openai' ? gateway : direct
+    mocks.historicalModel = original === 'openai' ? direct : gateway
+    const editTopic = reopened === 'assistant' ? topic : unlinkedTopic
+    if (reopened) {
+      mocks.assistant = editTopic.assistantId ? { ...mocks.assistant, modelId: mocks.model.id } : undefined
+    }
+    const forkAndResend = vi.fn().mockResolvedValue(undefined)
+    const editMessage = vi.fn()
+    const onSend = vi.fn()
+    mocks.chatWrite = { pause: vi.fn(), editMessage, forkAndResend }
+    render(
+      <MessageEditingProvider>
+        <StartEditingWithLockedModelsOnMount
+          message={{
+            id: 'old-turn',
+            role: 'user',
+            topicId: editTopic.id,
+            status: 'success',
+            createdAt: '2026-01-01'
+          }}
+          parts={parts}
+          lockedMentionedModels={reopened === 'unanswered' ? [] : [{ ...mocks.historicalModel, capabilities: [] }]}
+        />
+        <ChatComposer
+          topic={editTopic}
+          onSend={onSend}
+          useMentionedModelSelector={!!reopened}
+          lastUsedModelId={reopened && mocks.historicalModel.id}
+        />
+      </MessageEditingProvider>
+    )
+    await waitFor(() => expect(mocks.surfaceProps?.editingState?.messageId).toBe('old-turn'))
+    return { forkAndResend, editMessage, onSend }
+  }
+
+  async function editRetainedMedia(
+    original: string,
+    {
+      audio = false,
+      snapshot = false,
+      reopened
+    }: { audio?: boolean; snapshot?: boolean; reopened?: ReopenedTopic } = {}
+  ) {
+    const ext = audio ? '.wav' : '.mp4'
+    const filename = 'clip' + ext
+    const file = {
+      type: 'file',
+      filename,
+      url: 'file:///tmp/' + filename,
+      mediaType: audio ? 'audio/wav' : 'video/mp4',
+      providerMetadata: { cherry: { fileEntryId: 'entry-1' } }
+    }
+    const token = {
+      id: 'file:entry-1',
+      kind: 'file',
+      label: filename,
+      index: 0,
+      textOffset: 0,
+      payload: { ext, size: 1024 }
+    }
+    const text = {
+      type: 'text',
+      text: 'old',
+      providerMetadata: snapshot ? { cherry: { composer: { version: 1, tokens: [token] } } } : undefined
+    }
+    const actions = await startAstraEdit(original, [text, file], reopened)
+    const retained = mocks.surfaceProps!.tokens.find((token) => token.kind === 'file')!
+    const draft = { text: 'old updated', tokens: [serializeComposerToken(retained)] }
+    return { ...actions, draft, file }
+  }
+
+  it.each([
+    { reopened: 'assistant', lastUsed: 'aihubmix', allowsVideo: true },
+    { reopened: 'assistant', lastUsed: 'openai', allowsVideo: false },
+    { reopened: 'unanswered', lastUsed: 'openai', allowsVideo: false }
+  ] as const)(
+    'checks retained Astra video against the resend target on reopening ($reopened, last used $lastUsed)',
+    async ({ reopened, lastUsed, allowsVideo }) => {
+      const { forkAndResend, draft, file } = await editRetainedMedia(lastUsed, { reopened })
+      expect.soft(mocks.derivedToolState?.extensions.includes('.mp4')).toBe(allowsVideo)
+      await act(async () => {
+        await mocks.surfaceProps?.onSendDraft(draft)
+      })
+
+      if (allowsVideo) {
+        expect.soft(toast.error).not.toHaveBeenCalled()
+        expect(forkAndResend.mock.calls[0]?.[1]).toMatchObject([{ type: 'text', text: draft.text }, file])
+      } else {
+        expect.soft(forkAndResend).not.toHaveBeenCalled()
+        expect(toast.error).toHaveBeenCalledWith('chat.input.file_not_supported')
+        expect(mocks.surfaceProps?.editingState?.messageId).toBe('old-turn')
+      }
+    }
+  )
+
+  it.each([true, false])('blocks retained AiHubMix Astra video until removed (snapshot=%s)', async (snapshot) => {
+    const { forkAndResend, editMessage, onSend, draft } = await editRetainedMedia('aihubmix', { snapshot })
+    await act(async () => {
+      await mocks.surfaceProps?.onSendDraft(draft)
+    })
+    expect(forkAndResend).not.toHaveBeenCalled()
+    expect(editMessage).not.toHaveBeenCalled()
+    expect(onSend).not.toHaveBeenCalled()
+    expect(toast.error).toHaveBeenCalledWith('chat.input.file_not_supported')
+    expect(mocks.surfaceProps?.editingState?.messageId).toBe('old-turn')
+
+    mocks.reconcileTokens.mockImplementationOnce(() => mocks.setFiles([]))
+    act(() => {
+      mocks.surfaceProps?.onTokensChange([])
+    })
+    await act(async () => {
+      await mocks.surfaceProps?.onSendDraft({ text: draft.text, tokens: [] })
+    })
+    expect(forkAndResend.mock.calls[0]?.slice(0, 2)).toEqual(['old-turn', [{ type: 'text', text: draft.text }]])
+    expect(mocks.surfaceProps?.editingState).toBeUndefined()
+  })
+
+  it.each([
+    { original: 'openai', audio: false },
+    { original: 'aihubmix', audio: true }
+  ])('resends retained $original Astra media (audio=$audio)', async ({ original, audio }) => {
+    const { forkAndResend, draft, file } = await editRetainedMedia(original, { audio })
+    await act(async () => {
+      await mocks.surfaceProps?.onSendDraft(draft)
+    })
+    expect(forkAndResend.mock.calls[0]?.[1]).toMatchObject([{ type: 'text', text: draft.text }, file])
+  })
+
+  it('saves retained AiHubMix Astra video in place without resending', async () => {
+    const { forkAndResend, editMessage, draft, file } = await editRetainedMedia('aihubmix')
+    await act(async () => {
+      await mocks.surfaceProps?.editingState?.onSave?.(draft)
+    })
+    expect(editMessage.mock.calls[0]?.[1]).toMatchObject([{ type: 'text', text: draft.text }, file])
+    expect(forkAndResend).not.toHaveBeenCalled()
+  })
+
   it.each(['openai', 'aihubmix'])(
     'uses the original Astra provider %s for video on assistant-free resends',
     async (original) => {
-      const direct: Model = {
-        ...model,
-        id: 'openai::gpt-6.3-astra',
-        providerId: 'openai',
-        apiModelId: 'gpt-6.3-astra',
-        endpointTypes: [ENDPOINT_TYPE.OPENAI_RESPONSES],
-        capabilities: [MODEL_CAPABILITY.VIDEO_RECOGNITION]
-      }
-      const gateway: Model = { ...direct, id: 'provider::gpt-6.3-astra', providerId: 'provider' }
-      mocks.providerPreset = 'aihubmix'
-      mocks.model = original === 'openai' ? gateway : direct
-      mocks.historicalModel = original === 'openai' ? direct : gateway
-      const forkAndResend = vi.fn().mockResolvedValue(undefined)
-      mocks.chatWrite = { pause: vi.fn(), editMessage: vi.fn(), forkAndResend }
-      render(
-        <MessageEditingProvider>
-          <StartEditingWithLockedModelsOnMount
-            message={{
-              id: 'old-turn',
-              role: 'user',
-              topicId: unlinkedTopic.id,
-              status: 'success',
-              createdAt: '2026-01-01'
-            }}
-            parts={[{ type: 'text', text: 'old' }]}
-            lockedMentionedModels={[{ ...mocks.historicalModel, capabilities: [] }]}
-          />
-          <ChatComposer topic={unlinkedTopic} onSend={vi.fn()} />
-        </MessageEditingProvider>
-      )
-      await waitFor(() => expect(mocks.surfaceProps?.editingState?.messageId).toBe('old-turn'))
+      const { forkAndResend } = await startAstraEdit(original, [{ type: 'text', text: 'old' }])
       expect(mocks.derivedToolState?.extensions.includes('.mp4')).toBe(original === 'openai')
       const file = {
         fileTokenSourceId: 'clip',

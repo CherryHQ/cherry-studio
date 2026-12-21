@@ -81,6 +81,8 @@
   "agent.session.workspace_status.unsupported_type": "不支持的工作区类型：{{type}}",
   "agent.task.converted_heartbeat_name": "{{agentName}} 的心跳",
   "agent.tools.to_markdown.unsupported_windows_arm64": "Windows ARM64 不支持 to_markdown，因为内置文档转换器没有适用于此平台的原生构建版本。重新安装依赖项无法解决此限制。",
+  "ai.image.error.empty_response": "图像服务商返回了成功响应，但没有可用的图像数据（服务商“{{provider}}”，模型“{{model}}”）。此次操作可能仍已计费，未自动重试。",
+  "ai.image.error.unusable_response": "图像服务商返回的响应无法处理（服务商“{{provider}}”，模型“{{model}}”，HTTP 200）。此次操作可能仍已计费，未自动重试。",
   "ai.tool_schema.skipped_message": "Gemini 无法使用这些工具的架构引用：{{tools}}。对话将不使用这些工具继续进行。",
   "ai.tool_schema.skipped_title": "部分工具不可用",
   "apiGateway.docs.description": "与 OpenAI、Anthropic、Gemini 兼容的 Cherry Studio HTTP API，另含 Cherry 专有接口（模型、知识库）",

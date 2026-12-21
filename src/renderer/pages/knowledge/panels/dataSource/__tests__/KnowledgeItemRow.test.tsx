@@ -6,6 +6,7 @@ import type { ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
+import csCz from '@renderer/i18n/locales/cs-cz.json'
 import enUs from '@renderer/i18n/locales/en-us.json'
 import ptPt from '@renderer/i18n/locales/pt-pt.json'
 import zhCn from '@renderer/i18n/locales/zh-cn.json'
@@ -523,6 +524,42 @@ describe('KnowledgeItemRow', () => {
     expect(screen.queryByRole('button', { name: '预览原文' })).not.toBeInTheDocument()
     // Chunks remain reachable as a separate advanced action once the note is indexed.
     expect(screen.getByRole('button', { name: '查看 Chunks' })).toBeInTheDocument()
+  })
+
+  it.each([
+    {
+      language: 'cs-CZ',
+      translation: csCz,
+      status: 'Připraveno',
+      item: createDirectoryItem({ id: 'folder-1', status: 'completed' })
+    },
+    {
+      language: 'en-US',
+      translation: enUs,
+      status: 'Processing',
+      item: createFileItem({ id: 'file-1', status: 'processing' })
+    }
+  ])('keeps $status inside the compact status column', async ({ language, translation, status, item }) => {
+    const { useTranslation: useRealTranslation } = await vi.importActual<{ useTranslation: typeof useTranslation }>(
+      'react-i18next'
+    )
+    const i18n = createInstance()
+    await i18n.init({ lng: language, keySeparator: false, resources: { [language]: { translation } } })
+
+    vi.mocked(useTranslation).withImplementation(
+      () => useRealTranslation(undefined, { i18n }),
+      () => {
+        render(<KnowledgeItemRow item={item} {...defaultHandlers} />)
+        const row = screen.getByRole('row')
+        const statusCell = within(row).getByRole('gridcell', { name: status })
+        const label = within(statusCell).getByText(status)
+
+        // A capped badge and ellipsized label keep long status text out of the updated-time column.
+        expect(row).toHaveClass('@max-2xl:grid-cols-[2rem_minmax(0,1fr)_minmax(0,1.5fr)_minmax(0,1.5fr)_2rem]')
+        expect(label.parentElement).toHaveClass('@max-2xl:max-w-full')
+        expect(label).toHaveClass('@max-2xl:truncate')
+      }
+    )
   })
 
   it('renders the reading status label for in-flight items', () => {

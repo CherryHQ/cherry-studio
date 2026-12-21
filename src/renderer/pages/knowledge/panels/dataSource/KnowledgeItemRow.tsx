@@ -91,14 +91,14 @@ const KnowledgeItemStatusBadge = ({
   const content = (
     <span
       className={cn(
-        'inline-flex shrink-0 items-center gap-1 text-xs',
+        'inline-flex shrink-0 items-center gap-1 text-xs @max-2xl:max-w-full @max-2xl:[&>svg]:shrink-0',
         failureReason && 'cursor-help',
         status.textClassName
       )}
       tabIndex={failureReason ? 0 : undefined}
       aria-label={failureReason ?? undefined}>
       {icon}
-      <span>{statusText}</span>
+      <span className="@max-2xl:truncate">{statusText}</span>
     </span>
   )
 
@@ -276,7 +276,9 @@ const KnowledgeItemRow = ({
             <Icon className={cn('size-3.5', icon.iconClassName)} />
           </span>
           <div className="flex min-w-0 flex-1 flex-col">
-            <span className="truncate text-sm text-foreground" title={fullTitle}>
+            <span
+              className={cn('text-sm text-foreground', item.type === 'directory' ? 'wrap-anywhere' : 'truncate')}
+              title={fullTitle}>
               {title}
             </span>
             {item.status === 'failed' ? (

@@ -318,7 +318,7 @@ function applyTaskLedgerPart(
     const status = normalizeTaskStatus(inputRecord.status)
     const explicitTitle = getTaskTitle(inputRecord)
     const explicitActiveText = getTaskActiveText(inputRecord)
-    if (!explicitId && !status && !explicitTitle && !explicitActiveText) return 'ignored'
+    if (!status && !explicitTitle && !explicitActiveText) return 'ignored'
     state.planMessageId ??= messageId
     // Description and spinner text can supply a missing title, but they do not rename a task.
     const titleSource = existing?.content ? { subject: inputRecord.subject, task: inputRecord.task } : inputRecord
