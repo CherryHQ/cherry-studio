@@ -177,6 +177,7 @@ export function useHomeMessageListProviderValue({
   const partsByMessageIdRef = useRef(partsByMessageId)
   const listRuntimeRef = useRef<MessageListRuntime | null>(null)
   const translationAbortControllersRef = useRef(new Map<string, AbortController>())
+  const translationWritesRef = useRef(new Map<AbortController, Promise<void>>())
   const [translatingMessageIds, setTranslatingMessageIds] = useState<ReadonlySet<string>>(() => new Set())
 
   const setMessageTranslating = useCallback((messageId: string, isTranslating: boolean) => {
@@ -557,7 +558,9 @@ export function useHomeMessageListProviderValue({
         }
       }
       if (baseParts.length === currentParts.length) {
-        await write.editMessage(messageId, [...baseParts, loadingPart])
+        const loadingWrite = write.editMessage(messageId, [...baseParts, loadingPart])
+        translationWritesRef.current.set(controller, loadingWrite)
+        await loadingWrite
       }
       if (!isCurrentTranslation()) return null
 
@@ -585,6 +588,7 @@ export function useHomeMessageListProviderValue({
           .catch((error) => {
             logger.error('Failed to update message translation:', error as Error, { messageId })
           })
+        translationWritesRef.current.set(controller, pendingUpdate)
       }
 
       return {
@@ -648,6 +652,7 @@ export function useHomeMessageListProviderValue({
           }
         }
       } finally {
+        translationWritesRef.current.delete(controller)
         if (translationAbortControllersRef.current.get(messageId) === controller) {
           translationAbortControllersRef.current.delete(messageId)
           setMessageTranslating(messageId, false)
@@ -669,10 +674,18 @@ export function useHomeMessageListProviderValue({
       const currentParts = messagePartsAt(partsByMessageIdRef.current, messageId)
       if (!currentParts) return
       const baseParts = currentParts.filter((part) => part.type !== 'data-translation')
-      if (baseParts.length === currentParts.length) return
+      const controller = translationAbortControllersRef.current.get(messageId)
+      translationAbortControllersRef.current.delete(messageId)
+      controller?.abort()
+      if (controller) {
+        await translationWritesRef.current.get(controller)
+        translationWritesRef.current.delete(controller)
+      }
+      setMessageTranslating(messageId, false)
+      if (baseParts.length === currentParts.length && !controller) return
       await requireChatWrite('removeMessageTranslation').editMessage(messageId, baseParts)
     },
-    [requireChatWrite]
+    [requireChatWrite, setMessageTranslating]
   )
 
   const getMessageSiblings = useCallback(

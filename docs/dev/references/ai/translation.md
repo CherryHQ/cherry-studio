@@ -101,7 +101,8 @@ Home chat owns the message projection through its existing chat write boundary:
 4. Completion, failure, and cancellation wait for pending writes. Cancellation
    preserves nonempty text already persisted. Failure or cancellation without
    persisted text restores the previous translation, or removes the translation
-   part if none existed, while the controller still owns it.
+   part if none existed, while the controller still owns it. Deleting the translation
+   invalidates and aborts its controller so a late response or failure cannot restore it.
 
 This keeps message persistence with the same owner as every other message edit.
 Callers without a message target keep their result locally. `translate.open`
