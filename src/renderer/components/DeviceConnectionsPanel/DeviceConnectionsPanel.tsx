@@ -998,7 +998,7 @@ export const DeviceConnectionsPanel: FC = () => {
               </div>
             )}
           </div>
-          <MobileAppShowcase isScanning={isShowingScan} className="@lg:-mt-12" />
+          <MobileAppShowcase isScanning={isShowingScan} />
         </div>
       )}
       {!devicesError && !isLoadingDevices && retiredDevices.length > 0 && (
