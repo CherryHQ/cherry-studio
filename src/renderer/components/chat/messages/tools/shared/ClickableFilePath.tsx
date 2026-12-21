@@ -30,6 +30,7 @@ import { AbsoluteFilePathSchema } from '@shared/types/file'
 import { createFilePathHandle } from '@shared/utils/file'
 
 import { useOptionalMessageListActions } from '../../MessageListProvider'
+import { TOOL_LINK_CLASS } from './toolActionStyles'
 
 interface ClickableFilePathProps {
   path: string
@@ -193,12 +194,15 @@ export const ClickableFilePath = memo(function ClickableFilePath({
             tabIndex={canOpen ? 0 : undefined}
             onClick={canOpen ? handleOpen : undefined}
             onKeyDown={canOpen ? handleKeyDown : undefined}
-            className={`break-all [table_&]:break-normal ${
-              canOpen
-                ? 'cursor-pointer text-link hover:underline focus-visible:underline focus-visible:outline-hidden'
-                : 'cursor-default text-muted-foreground'
+            className={`box-decoration-clone break-all [table_&]:break-normal ${
+              canOpen ? TOOL_LINK_CLASS : 'cursor-default text-muted-foreground'
             }`}>
-            <FileIcon path={displayPath} className="mr-1 inline-block align-text-top" style={{ fontSize: '1.1em' }} />
+            <FileIcon
+              aria-hidden="true"
+              path={displayPath}
+              className="mr-1 inline-block align-text-top"
+              style={{ fontSize: '1.1em' }}
+            />
             {displayName ?? displayPath}
             {line != null && !target.location && <span className="text-muted-foreground">:{line}</span>}
           </span>

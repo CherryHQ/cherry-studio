@@ -418,6 +418,7 @@
   "setup.login_hint": "GitHub CLI가 설치되었지만 인증되지 않았습니다. 터미널에서 `gh auth login`을 실행한 후 다시 확인을 클릭하세요.",
   "setup.login_title": "GitHub CLI로 로그인",
   "setup.open_docs": "gh CLI 문서",
+  "sidebar.badge.pr_status.label": "PR 상태",
   "toast.action_failed": "GitHub 작업 실패",
   "toast.action_success": "작업 완료",
   "toast.agent_prompt_rejected": "Agent에 작업을 전송하지 못했습니다",
@@ -433,5 +434,16 @@
   "toast.pr_reopened": "PR #{{number}} 다시 열림",
   "toast.pull_success": "브랜치가 업데이트되었습니다",
   "toast.review_submitted": "리뷰가 제출되었습니다",
-  "toast.sent_to_agent": "작업을 Agent에 보냈습니다"
+  "toast.sent_to_agent": "작업을 Agent에 보냈습니다",
+  "workspace.source.github_repo.added": "추가됨",
+  "workspace.source.github_repo.archived": "보관됨",
+  "workspace.source.github_repo.cloned": "복제됨",
+  "workspace.source.github_repo.empty": "이 계정에서 GitHub 저장소를 찾을 수 없습니다.",
+  "workspace.source.github_repo.empty_search": "일치하는 저장소가 없습니다.",
+  "workspace.source.github_repo.label": "GitHub",
+  "workspace.source.github_repo.load_more": "더 불러오기",
+  "workspace.source.github_repo.private": "비공개",
+  "workspace.source.github_repo.search_placeholder": "내 GitHub 저장소 검색",
+  "workspace.source.github_repo.select_required": "먼저 GitHub 저장소를 선택하세요.",
+  "workspace.source.github_repo.truncated_hint": "최근 업데이트된 리포지토리 {{count}}개를 표시하고 있습니다."
 }

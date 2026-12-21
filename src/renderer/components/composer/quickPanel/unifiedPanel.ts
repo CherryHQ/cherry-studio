@@ -273,6 +273,14 @@ function createUnifiedPanelListItem(
   }
 }
 
+function hasLoadingRootSearchItems(launcher: ComposerToolLauncher, ancestors?: ReadonlySet<string>): boolean {
+  if (launcher.disabled || ancestors?.has(launcher.id)) return false
+  if (launcher.rootSearchLoading) return true
+  if (!launcher.submenu?.length) return false
+  const seen = new Set(ancestors).add(launcher.id)
+  return getUnifiedChildren(launcher, seen).some((child) => hasLoadingRootSearchItems(child, seen))
+}
+
 function createUnifiedPanelRootSearchItems(
   launcher: ComposerToolLauncher,
   options: {
@@ -366,7 +374,8 @@ function createUnifiedSectionItems(
     getRootPanelOptions?: () => QuickPanelOpenOptions
   }
 ) {
-  return launchers.flatMap((launcher) => {
+  let isLoading = false
+  const items = launchers.flatMap((launcher) => {
     if (launcher.hidden || options.seenLauncherIds.has(launcher.id) || options.excludedLauncherIds?.has(launcher.id)) {
       return []
     }
@@ -377,6 +386,7 @@ function createUnifiedSectionItems(
     if (!supportsSource && children.length === 0) return []
 
     options.seenLauncherIds.add(launcher.id)
+    isLoading ||= hasLoadingRootSearchItems(launcher)
     const rootItem = createUnifiedPanelListItem(
       { ...launcher, submenu: getUnifiedChildren(launcher) },
       {
@@ -392,6 +402,7 @@ function createUnifiedSectionItems(
 
     return [rootItem, ...rootSearchItems]
   })
+  return { items, isLoading }
 }
 
 function hasUnifiedSectionItems(
@@ -483,15 +494,16 @@ export function createUnifiedQuickPanelOpenOptions(
     : options.leadingItems
   const list = [
     ...(leadingItems ?? []),
-    ...primaryItems,
-    ...commandItems,
+    ...primaryItems.items,
+    ...commandItems.items,
     ...(options.additionalItems ?? []),
-    ...trailingCommandItems
+    ...trailingCommandItems.items
   ].map((item, order) => ({ ...item, [COMPOSER_UNIFIED_PANEL_ORDER_SYMBOL]: order }))
 
   return {
     title: options.title,
     list,
+    ...(primaryItems.isLoading || commandItems.isLoading || trailingCommandItems.isLoading ? { isLoading: true } : {}),
     symbol: ComposerPanelSymbol.Root,
     queryAnchor: options.queryAnchor,
     triggerInfo: options.triggerInfo ?? { type: 'button' },

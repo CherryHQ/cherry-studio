@@ -90,10 +90,16 @@ export function scrollAgentMessageListToEnd(topicId: string): void {
   agentMessageListRuntimes.get(topicId)?.scrollToBottom()
 }
 
+function isVisibleFallbackPart(part: CherryMessagePart): boolean {
+  if (isHiddenPart(part)) return false
+  if (part.type === 'text' || part.type === 'reasoning') return part.text.trim().length > 0
+  return true
+}
+
 function withTerminalErrorFallback(
   messages: CherryUIMessage[],
   partsByMessageId: MessagePartRows,
-  noResponseMessage: string
+  fallbackMessages: { noContent: string; interrupted: string }
 ): MessagePartRows {
   const replacements = new Map<string, CherryMessagePart[]>()
 
@@ -104,7 +110,7 @@ function withTerminalErrorFallback(
     const resolvedParts = messageProjectionService.ownsRowParts(parts)
       ? messageProjectionService.readParts(parts)
       : parts
-    const hasVisiblePart = resolvedParts.some((part) => !isHiddenPart(part))
+    const hasVisiblePart = resolvedParts.some((part) => isVisibleFallbackPart(part))
     if (message.metadata?.provenance && hasVisiblePart) continue
     if (message.metadata?.importedHistory) {
       if (status === 'error' || !hasVisiblePart) {
@@ -115,16 +121,21 @@ function withTerminalErrorFallback(
       }
       continue
     }
-    const needsFallback =
-      (status === 'error' && !resolvedParts.some((part) => part.type === 'data-error')) ||
-      (status === 'success' && !hasVisiblePart)
-    if (!needsFallback) continue
+    const isEmptySuccess = status === 'success' && !hasVisiblePart
+    const isMissingErrorPart = status === 'error' && !resolvedParts.some((part) => part.type === 'data-error')
+    if (!isEmptySuccess && !isMissingErrorPart) continue
 
     replacements.set(message.id, [
       ...resolvedParts,
       {
         type: 'data-error',
-        data: { name: 'AgentRuntimeError', message: noResponseMessage, stack: null }
+        data: {
+          name: 'AgentRuntimeError',
+          message: isEmptySuccess ? fallbackMessages.noContent : fallbackMessages.interrupted,
+          stack: null,
+          i18nKey: isEmptySuccess ? 'turn.no_content' : 'turn.interrupted',
+          errorSource: 'local'
+        }
       }
     ])
   }
@@ -279,7 +290,11 @@ export function useAgentMessageListProviderValue({
     >()
   )
   const displayPartsByMessageId = useMemo(
-    () => withTerminalErrorFallback(messages, partsByMessageId, t('error.no_response')),
+    () =>
+      withTerminalErrorFallback(messages, partsByMessageId, {
+        noContent: t('error.turn.no_content'),
+        interrupted: t('error.turn.interrupted')
+      }),
     [messages, partsByMessageId, t]
   )
   const visibleMessages = useMemo(() => {

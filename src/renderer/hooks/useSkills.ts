@@ -9,12 +9,36 @@ import { searchSkills } from '@renderer/utils/skillSearch'
 import type {
   InstalledSkill,
   LocalSkill,
+  RepositorySkillRegistry,
   SkillCatalogEntry,
   SkillResult,
   SkillSearchResult,
   SkillSearchSource,
   SystemSkillCandidate
 } from '@shared/types/skill'
+
+export function useSkillMemberSelection() {
+  const [selected, setSelected] = useState(new Set<string>())
+  function toggle(ids: string[], checked: boolean) {
+    setSelected((previous) => {
+      const next = new Set(previous)
+      for (const id of ids) {
+        if (checked) next.add(id)
+        else next.delete(id)
+      }
+      return next
+    })
+  }
+  return { selected, toggle }
+}
+
+export function useSkillRepository(source: { registry: RepositorySkillRegistry; repository: string } | null) {
+  return useSWR(
+    source ? (['skill.marketplace.scan_repo', source.registry, source.repository.toLowerCase()] as const) : null,
+    ([, registry, repository]) => ipcApi.request('skill.marketplace.scan_repo', { repository, registry }),
+    { dedupingInterval: 60000, revalidateOnFocus: false, revalidateOnReconnect: false, shouldRetryOnError: false }
+  )
+}
 
 const logger = loggerService.withContext('useSkills')
 
@@ -384,24 +408,21 @@ export function useSkillInstall() {
   const invalidate = useInvalidateSkills()
   const installingKey = useMemo(() => installingCounts.keys().next().value ?? null, [installingCounts])
 
-  const beginInstalling = useCallback((key: string) => {
+  const beginInstalling = useCallback((keys: string | string[]) => {
     setInstallingCounts((current) => {
       const next = new Map(current)
-      next.set(key, (next.get(key) ?? 0) + 1)
+      for (const key of typeof keys === 'string' ? [keys] : keys) next.set(key, (next.get(key) ?? 0) + 1)
       return next
     })
   }, [])
 
-  const finishInstalling = useCallback((key: string) => {
+  const finishInstalling = useCallback((keys: string | string[]) => {
     setInstallingCounts((current) => {
-      const count = current.get(key) ?? 0
-      if (count <= 0) return current
-
       const next = new Map(current)
-      if (count === 1) {
-        next.delete(key)
-      } else {
-        next.set(key, count - 1)
+      for (const key of typeof keys === 'string' ? [keys] : keys) {
+        const count = next.get(key) ?? 0
+        if (count <= 1) next.delete(key)
+        else next.set(key, count - 1)
       }
       return next
     })
@@ -418,6 +439,23 @@ export function useSkillInstall() {
         return { skill: null, error: skillErrorMessage(err) }
       } finally {
         finishInstalling(installSource)
+      }
+    },
+    [beginInstalling, finishInstalling, invalidate]
+  )
+
+  const installRepository = useCallback(
+    async (installSources: string[]) => {
+      beginInstalling(installSources)
+      try {
+        const failures = await ipcApi.request('skill.marketplace.install_repo', { installSources })
+        if (failures.length < installSources.length) await refreshSkillsBestEffort(invalidate)
+        return new Map(failures.map(({ installSource, error }) => [installSource, error]))
+      } catch (error) {
+        const message = skillErrorMessage(error)
+        return new Map(installSources.map((id) => [id, message]))
+      } finally {
+        finishInstalling(installSources)
       }
     },
     [beginInstalling, finishInstalling, invalidate]
@@ -463,5 +501,5 @@ export function useSkillInstall() {
     [installingCounts]
   )
 
-  return { installingKey, isInstalling, install, installFromZip, installFromDirectory }
+  return { installingKey, isInstalling, install, installRepository, installFromZip, installFromDirectory }
 }

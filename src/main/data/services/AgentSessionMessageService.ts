@@ -46,7 +46,7 @@ import { agentWorkspaceEnvironmentTable } from '@data/db/schemas/agentWorkspaceE
 import { fileEntryTable } from '@data/db/schemas/file'
 import { agentSessionMessageFileRefTable } from '@data/db/schemas/fileRelations'
 import { userModelTable } from '@data/db/schemas/userModel'
-import { defaultHandlersFor, withSqliteErrors } from '@data/db/sqliteErrors'
+import { defaultHandlersFor, type SqliteErrorHandlers, withSqliteErrors } from '@data/db/sqliteErrors'
 import type { DbOrTx } from '@data/db/types'
 import { resolveAgentSessionRunHistory, type RunEditPlan } from '@data/services/agentSessionRunHistory'
 import {
@@ -58,12 +58,23 @@ import { agentTaskConversationService } from '@data/services/AgentTaskConversati
 import { agentTaskRunService } from '@data/services/AgentTaskRunService'
 import { registerDataService } from '@data/services/dataServiceRegistry'
 import { timestampToISO } from '@data/services/utils/rowMappers'
+import {
+  attachErrorPartIfMissing,
+  attachTerminalSentinelPart,
+  type TerminalSentinelKey
+} from '@data/services/utils/terminalSentinel'
 import { loggerService } from '@logger'
 import { Emitter } from '@main/core/lifecycle'
 import { orderAgentTimelineParts } from '@main/utils/agentTimelineOrder'
 import { normalizeStoredMessageParts, normalizeStoredMessagePartsWithIds } from '@main/utils/legacyPartNormalizer'
 import { projectMessagePartForRenderer, projectMessagePartsForRenderer } from '@main/utils/messageOutputProjection'
-import { asMessagePartId, MessagePartBody, type MessagePartId, newMessagePartId } from '@main/utils/MessagePartBody'
+import {
+  asMessagePartId,
+  MessagePartBody,
+  type MessagePartEntry,
+  type MessagePartId,
+  newMessagePartId
+} from '@main/utils/MessagePartBody'
 import { buildSearchSnippet } from '@main/utils/searchSnippet'
 import {
   hasTaskPlanToolPart,
@@ -102,7 +113,7 @@ import {
   toolResultValue,
   isPersistedToolOutput
 } from '@shared/ai/transport'
-import { DataApiErrorFactory } from '@shared/data/api/errors'
+import { DataApiErrorFactory, isDataApiResourceNotFoundError } from '@shared/data/api/errors'
 import type {
   AgentSessionMessageEntity,
   AgentSessionMessageReadQuery,
@@ -132,6 +143,7 @@ import {
   SCHEDULED_RUN_REPORT_PART_TYPE,
   ScheduledRunReportPartDataSchema
 } from '@shared/data/types/uiParts'
+import type { SerializedError } from '@shared/types/error'
 
 import { agentSessionContextService, type RootProjectionCheckpoint } from './AgentSessionContextService'
 import { AgentSessionEditError } from './AgentSessionEditError'
@@ -176,6 +188,16 @@ import { type SearchFetchContext, searchWithCursor } from './utils/ftsSearch'
 import { asNumericKey, decodeListCursor, encodeCursor, keysetOrdering } from './utils/keysetCursor'
 
 export type ExpectedAgent = string | { id: string; updatedAt: string; model: string | null; type: string }
+
+type MessageWriteReferences = Pick<AgentSessionMessageRow, 'sessionId' | 'parentId' | 'modelId' | 'contextId'>
+
+function missingReferenceDetails(sessionId: string, resource: string, id: string) {
+  return {
+    i18nKey: 'turn.persist_failed',
+    detailI18nKey: 'turn.persist_missing_reference',
+    detailI18nValues: { resource, id, sessionId }
+  }
+}
 
 type SessionMessageRow = AgentSessionMessageRow & { provenance?: MessageProvenance | null }
 
@@ -3182,7 +3204,8 @@ export class AgentSessionMessageService {
    */
   resolveCrashOrphanedMessages(
     messages: Array<{ id: string; data: AgentSessionMessageEntity['data'] }>,
-    sessionIds: string[] = []
+    sessionIds: string[] = [],
+    sentinelKey: TerminalSentinelKey = 'turn.orphaned_by_restart'
   ): void {
     if (messages.length === 0) return
     const reclaimed = application.get('DbService').withWriteTx((tx) => {
@@ -3201,7 +3224,8 @@ export class AgentSessionMessageService {
             .all()
         )
         if (!existing) continue
-        const incomingBody = MessagePartBody.fromFreshParts(message.data.parts ?? [])
+        const incomingParts = attachTerminalSentinelPart(message.data.parts, sentinelKey)
+        const incomingBody = MessagePartBody.fromFreshParts(incomingParts)
         const { storedBody, offloaded, retainedArchiveKeys } = this.extractMessageToolOutputs(
           existing.sessionId,
           message.id,
@@ -3253,11 +3277,37 @@ export class AgentSessionMessageService {
   }
 
   /** Best-effort terminalization after a live assistant persistence failure. */
-  markAssistantMessageTerminalError(sessionId: string, messageId: string): void {
+  markAssistantMessageTerminalError(
+    sessionId: string,
+    messageId: string,
+    reason: TerminalSentinelKey | SerializedError = 'turn.persist_failed'
+  ): void {
     const changed = application.get('DbService').withWriteTx((tx) => {
+      const [existing] = attachAgentSessionMessagePartsTx(
+        tx,
+        tx
+          .select({
+            id: sessionMessagesTable.id,
+            sessionId: sessionMessagesTable.sessionId,
+            data: sessionMessagesTable.data
+          })
+          .from(sessionMessagesTable)
+          .where(
+            and(
+              eq(sessionMessagesTable.sessionId, sessionId),
+              eq(sessionMessagesTable.id, messageId),
+              eq(sessionMessagesTable.role, 'assistant'),
+              eq(sessionMessagesTable.status, 'pending')
+            )
+          )
+          .all(),
+        true
+      )
+      if (!existing) return 0
+      const updatedAt = Date.now()
       const result = tx
         .update(sessionMessagesTable)
-        .set({ status: 'error', updatedAt: Date.now() })
+        .set({ status: 'error', updatedAt })
         .where(
           and(
             eq(sessionMessagesTable.sessionId, sessionId),
@@ -3267,9 +3317,25 @@ export class AgentSessionMessageService {
           )
         )
         .run()
-      return result
+      if (result.changes > 0) {
+        const nextParts = attachErrorPartIfMissing(existing.data.parts, reason)
+        if (nextParts.length !== existing.data.parts.length) {
+          const entries: MessagePartEntry[] = existing.data.parts.map((payload, index) => [
+            asMessagePartId(existing.partIds![index]),
+            { payload, pos: existing.partPositions?.[index] ?? null }
+          ])
+          entries.push([newMessagePartId(), { payload: nextParts.at(-1)!, pos: null }])
+          replaceAgentSessionMessagePartsTx(tx, {
+            sessionId,
+            messageId,
+            body: MessagePartBody.fromEntries(entries, { sessionId, messageId }),
+            timestampMs: updatedAt
+          })
+        }
+      }
+      return result.changes
     })
-    if (changed.changes > 0) this.publishDeliveryChange(sessionId, messageId, 'projection')
+    if (changed > 0) this.publishDeliveryChange(sessionId, messageId, 'projection')
   }
 
   protectNativeFollowupFiles(
@@ -3528,6 +3594,83 @@ export class AgentSessionMessageService {
     return attachAgentSessionMessagePartsTx(db, [row])[0]
   }
 
+  private resolveExistingModelIdTx(
+    db: DbOrTx,
+    modelId: string | null | undefined,
+    target: { sessionId: string; messageId: string }
+  ): string | null {
+    if (modelId == null) return null
+    if (db.select({ id: userModelTable.id }).from(userModelTable).where(eq(userModelTable.id, modelId)).get())
+      return modelId
+    logger.warn('Clearing dangling modelId while saving agent session message', { ...target, modelId })
+    return null
+  }
+
+  private resolveExistingContextIdTx(
+    db: DbOrTx,
+    sessionId: string,
+    contextId: string | null,
+    messageId: string
+  ): string | null {
+    if (contextId == null) return null
+    const context = db
+      .select({ id: agentSessionContextTable.id })
+      .from(agentSessionContextTable)
+      .where(and(eq(agentSessionContextTable.id, contextId), eq(agentSessionContextTable.sessionId, sessionId)))
+      .get()
+    if (context) return context.id
+    logger.warn('Clearing dangling contextId while saving agent session message', { sessionId, messageId, contextId })
+    return null
+  }
+
+  private buildForeignKeyReferenceErrorTx(
+    db: DbOrTx,
+    messageId: string,
+    { sessionId, parentId, modelId, contextId }: MessageWriteReferences
+  ) {
+    const missing = (resource: string, id: string) =>
+      Object.assign(
+        DataApiErrorFactory.dataInconsistent(
+          'AgentSessionMessage',
+          `Cannot save message '${messageId}' in session '${sessionId}': referenced ${resource} '${id}' not found`
+        ),
+        missingReferenceDetails(sessionId, resource, id)
+      )
+    if (!db.select({ id: sessionTable.id }).from(sessionTable).where(eq(sessionTable.id, sessionId)).get())
+      return missing('Session', sessionId)
+    if (
+      parentId != null &&
+      !db
+        .select({ id: sessionMessagesTable.id })
+        .from(sessionMessagesTable)
+        .where(and(eq(sessionMessagesTable.sessionId, sessionId), eq(sessionMessagesTable.id, parentId)))
+        .get()
+    )
+      return missing('Message parent', parentId)
+    if (
+      modelId != null &&
+      !db.select({ id: userModelTable.id }).from(userModelTable).where(eq(userModelTable.id, modelId)).get()
+    )
+      return missing('Model', modelId)
+    if (
+      contextId != null &&
+      !db
+        .select({ id: agentSessionContextTable.id })
+        .from(agentSessionContextTable)
+        .where(eq(agentSessionContextTable.id, contextId))
+        .get()
+    )
+      return missing('Agent session context', contextId)
+    return missing('Referenced record', 'unknown')
+  }
+
+  private messageWriteSqliteHandlers(db: DbOrTx, messageId: string, refs: MessageWriteReferences) {
+    return {
+      ...defaultHandlersFor('Message', messageId),
+      foreignKey: () => this.buildForeignKeyReferenceErrorTx(db, messageId, refs)
+    } satisfies SqliteErrorHandlers
+  }
+
   private upsertMessage(
     db: DbOrTx,
     params: SaveAgentSessionMessageParams,
@@ -3557,7 +3700,18 @@ export class AgentSessionMessageService {
 
     const resolvedContextId =
       existingRow?.contextId ??
-      ((message.role as string) === 'root' ? null : (params.contextId ?? params.nativeContextId ?? null))
+      this.resolveExistingContextIdTx(
+        db,
+        sessionId,
+        (message.role as string) === 'root' ? null : (params.contextId ?? params.nativeContextId ?? null),
+        messageId
+      )
+
+    // A stream can retain a model ID after ON DELETE SET NULL has cleared the placeholder.
+    const modelId =
+      existingRow && (message.modelId === undefined || message.modelId === existingRow.modelId)
+        ? existingRow.modelId
+        : this.resolveExistingModelIdTx(db, message.modelId, { sessionId, messageId })
 
     const incomingBody =
       params.partBody ??
@@ -3583,7 +3737,6 @@ export class AgentSessionMessageService {
         throw DataApiErrorFactory.resourceLocked('Message', messageId, 'native input binding')
       }
       const updatedAtMs = timestampMs
-      const modelId = message.modelId === undefined ? existingRow.modelId : message.modelId
       const messageSnapshot =
         message.messageSnapshot === undefined ? existingRow.messageSnapshot : message.messageSnapshot
       const stats = mergeMessageRuntimeStats(existingRow.stats, runtimeStats) ?? null
@@ -3627,7 +3780,12 @@ export class AgentSessionMessageService {
             })
             .where(eq(sessionMessagesTable.id, existingRow.id))
             .run(),
-        defaultHandlersFor('Message', String(existingRow.id))
+        this.messageWriteSqliteHandlers(db, messageId, {
+          sessionId,
+          parentId: existingRow.parentId,
+          modelId,
+          contextId: resolvedContextId
+        })
       )
       if (resolvedContextId && params.runtimeAnchor !== undefined) {
         if (existingRow.contextId && params.contextId && existingRow.contextId !== params.contextId) {
@@ -3674,8 +3832,19 @@ export class AgentSessionMessageService {
       }
     }
 
-    const parentId = params.parentId ?? getAgentSessionHead(db, sessionId) ?? ensureAgentSessionRootTx(db, sessionId)
-    validateAgentSessionParent(db, sessionId, parentId)
+    let parentId: string
+    try {
+      // Check the session first even when the caller supplies a parent.
+      const head = getAgentSessionHead(db, sessionId)
+      parentId = params.parentId ?? head ?? ensureAgentSessionRootTx(db, sessionId)
+      validateAgentSessionParent(db, sessionId, parentId)
+    } catch (error) {
+      if (isDataApiResourceNotFoundError(error, 'Session') || isDataApiResourceNotFoundError(error, 'Message parent')) {
+        const { resource, id } = error.details ?? {}
+        if (resource && id) Object.assign(error, missingReferenceDetails(sessionId, resource, id))
+      }
+      throw error
+    }
     const { storedBody, offloaded, retainedArchiveKeys, hasDeferredInput } = this.extractMessageToolOutputs(
       sessionId,
       messageId,
@@ -3690,7 +3859,7 @@ export class AgentSessionMessageService {
       contextId: resolvedContextId,
       status,
       data: params.stageFollowup ? { ...stored.data, stagedFollowup: true } : stored.data,
-      modelId: message.modelId,
+      modelId,
       messageSnapshot: message.messageSnapshot,
       stats: mergeMessageRuntimeStats(undefined, runtimeStats) ?? null,
       delivery: message.delivery,
@@ -3702,7 +3871,10 @@ export class AgentSessionMessageService {
       updatedAt: timestampMs
     }
 
-    const [saved] = db.insert(sessionMessagesTable).values(insertData).returning().all()
+    const [saved] = withSqliteErrors(
+      () => db.insert(sessionMessagesTable).values(insertData).returning().all(),
+      this.messageWriteSqliteHandlers(db, messageId, { sessionId, parentId, modelId, contextId: resolvedContextId })
+    )
     if (resolvedContextId && params.runtimeAnchor !== undefined) {
       agentSessionContextService.saveCheckpointTx(db, resolvedContextId, saved.id, params.runtimeAnchor)
     }

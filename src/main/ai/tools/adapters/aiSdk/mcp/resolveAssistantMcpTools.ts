@@ -6,8 +6,9 @@
 import { application } from '@application'
 import { assistantDataService } from '@data/services/AssistantService'
 import { loggerService } from '@logger'
+import { decideChatMcpTool } from '@main/ai/toolApproval/mcpAccess'
 import { mcpServerService } from '@main/data/services/McpServerService'
-import { isMcpToolDisabledBySource, isMcpToolForcePromptBySource } from '@shared/ai/tools/mcpSourcePolicy'
+import { isMcpToolDisabledBySource } from '@shared/ai/tools/mcpSourcePolicy'
 import type { Assistant, McpMode } from '@shared/data/types/assistant'
 import type { McpServer } from '@shared/data/types/mcpServer'
 import { getEffectiveMcpMode, isBrowserMcpServer } from '@shared/utils/mcp'
@@ -69,7 +70,7 @@ export function isMcpResourceAccessDisabled(server: McpServer): boolean {
 }
 
 export function isMcpResourceReadForcePrompt(server: McpServer): boolean {
-  return isMcpToolForcePromptBySource(server, RESOURCE_POLICY_SUBJECT)
+  return decideChatMcpTool(server, RESOURCE_POLICY_SUBJECT).kind !== 'allow'
 }
 
 /**

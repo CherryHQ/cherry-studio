@@ -276,7 +276,9 @@ const KnowledgeItemRow = ({
             <Icon className={cn('size-3.5', icon.iconClassName)} />
           </span>
           <div className="flex min-w-0 flex-1 flex-col">
-            <span className="truncate text-sm text-foreground" title={fullTitle}>
+            <span
+              className={cn('text-sm text-foreground', item.type === 'directory' ? 'wrap-anywhere' : 'truncate')}
+              title={fullTitle}>
               {title}
             </span>
             {item.status === 'failed' ? (
