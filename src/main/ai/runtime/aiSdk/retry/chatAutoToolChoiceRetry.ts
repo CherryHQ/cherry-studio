@@ -8,6 +8,7 @@ import { FS_READ_TOOL_NAME } from '@shared/ai/builtinTools'
 import { getSafeProviderErrorMessage, isAutoToolChoiceUnsupported } from '@shared/ai/providerError'
 import { ENDPOINT_TYPE, type Model } from '@shared/data/types/model'
 
+import { getCustomParameters } from '../../../utils/reasoning'
 import { getTerminalModelError } from '../../../utils/retryError'
 
 const AMBIENT_CHAT_BUILTIN_TOOL_NAMES = new Set([
@@ -38,9 +39,13 @@ export function canRepairAutoToolChoice(
   model: Pick<Model, 'customParameters'>
 ): boolean {
   // Custom body parameters are applied by fetch after the SDK captures requestBodyValues.
+  // Only parameters that survive serialization can conflict with the repair, so a placeholder
+  // that resolves to undefined must not keep the retry from dropping the rejected tools.
+  const customParameters = getCustomParameters(model)
   return (
     endpointType === ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS &&
-    !model.customParameters?.some(({ name }) => name === 'tool_choice' || name === 'tools')
+    customParameters.tool_choice === undefined &&
+    customParameters.tools === undefined
   )
 }
 

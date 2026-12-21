@@ -168,6 +168,34 @@ describe('AddMcpServerModal', () => {
     expect(mocks.patch).not.toHaveBeenCalled()
   })
 
+  it('keeps batch Kling diagnostics scrollable with both actions outside the scroll area', async () => {
+    const user = userEvent.setup()
+    const aliases = Array.from({ length: 8 }, (_, index) => `kling-${index + 1}`)
+    const mcpServers = Object.fromEntries(aliases.map((alias) => [alias, { name: '@cherry/kling', type: 'inMemory' }]))
+    const { onSuccess, onClose } = await importJson({ mcpServers })
+    const dialog = screen.getByRole('dialog')
+
+    const error = await screen.findByText(/built-in MCP preset that only supports the HTTP/)
+    expect(error.textContent?.split('\n').slice(1)).toEqual(
+      aliases.map(
+        (alias) =>
+          `mcpServers.${alias}: Server type is inMemory, but this is a built-in MCP preset that only supports the HTTP (streamableHttp) transport type`
+      )
+    )
+    expect(onSuccess).not.toHaveBeenCalled()
+
+    // #28451: jsdom cannot measure clipping, so check the viewport bound and scroll boundary.
+    expect(dialog).toHaveClass('flex', 'flex-col', 'max-h-[calc(100dvh-2rem)]')
+    expect(error.closest('[data-slot="scroll-area-viewport"]')).not.toBeNull()
+    const footer = dialog.querySelector('[data-slot="dialog-footer"]')
+    expect(footer?.parentElement).toBe(dialog)
+    const cancel = screen.getByRole('button', { name: 'common.cancel' })
+    expect(footer).toContainElement(cancel)
+    expect(footer).toContainElement(screen.getByRole('button', { name: 'common.confirm' }))
+    await user.keyboard('{Escape}')
+    expect(onClose).toHaveBeenCalled()
+  })
+
   it('shows the HTTP requirement instead of importing Kling as an in-memory server', async () => {
     const name = '@cherry/kling'
     const { onSuccess } = await importJson({ mcpServers: { [name]: { name, type: 'inMemory' } } })
@@ -246,6 +274,25 @@ describe('AddMcpServerModal', () => {
       expect.objectContaining({ name: 'github', env: { GITHUB_TOKEN: 'work' } }),
       expect.objectContaining({ name: 'github', env: { GITHUB_TOKEN: 'personal' } })
     ])
+  })
+
+  it('shows both working directories before declining trust for identical relative commands', async () => {
+    mocks.confirm.mockResolvedValue(false)
+    const server = { name: 'MCV-81a0b8-review', type: 'stdio', command: 'node', args: ['server.mjs'] }
+    await importJson({
+      mcpServers: {
+        one: { ...server, cwd: '/tmp/mcv-project-one' },
+        two: { ...server, cwd: '/tmp/mcv-project-two' }
+      }
+    })
+
+    await waitFor(() => expect(mocks.confirm).toHaveBeenCalledTimes(1))
+    render(mocks.confirm.mock.calls[0][0].content)
+    expect(screen.getAllByText('node server.mjs')).toHaveLength(2)
+    expect(screen.getByText('/tmp/mcv-project-one')).toBeVisible()
+    expect(screen.getByText('/tmp/mcv-project-two')).toBeVisible()
+    expect(mocks.patch).not.toHaveBeenCalled()
+    expect(mocks.ipcRequest).not.toHaveBeenCalled()
   })
 
   it('trusts and enables imported servers only after explicit trust confirmation', async () => {

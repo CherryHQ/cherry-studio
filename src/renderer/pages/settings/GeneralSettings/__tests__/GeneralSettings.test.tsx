@@ -220,6 +220,19 @@ describe('GeneralSettings', () => {
     ).toBeInTheDocument()
   })
 
+  it('turns off prompt prediction from its General search result', async () => {
+    const { entries } = await import('../general.search')
+    const entry = entries.find(({ titleKey }) => titleKey === 'agent.input.suggestions.label')
+    MockUsePreferenceUtils.setPreferenceValue('agent.input.suggestions.enabled', true)
+    render(<GeneralSettings />)
+    const row = document.getElementById(`setting-general-${entry?.anchorId}`)
+    expect(row).toBeVisible()
+    const toggle = within(row!).getByRole('switch', { name: 'agent.input.suggestions.label' })
+    expect(toggle).toBeChecked()
+    await userEvent.setup().click(toggle)
+    expect(MockUsePreferenceUtils.getPreferenceValue('agent.input.suggestions.enabled')).toBe(false)
+  })
+
   it('opens developer tools from its search target in General with developer mode off', async () => {
     const user = userEvent.setup()
     const { entries } = await import('../general.search')

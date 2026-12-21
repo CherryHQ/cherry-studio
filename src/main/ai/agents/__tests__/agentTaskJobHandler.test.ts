@@ -71,7 +71,7 @@ function makeSettled(overrides: Partial<JobSettledEvent<AgentTaskInput>>): JobSe
     status: 'failed',
     input: {
       agentId: 'a1',
-      prompt: '__heartbeat__',
+      prompt: 'run my report',
       timeoutMinutes: 30,
       workspace: WORKSPACE_SOURCE,
       reuseRevision: 0
@@ -107,7 +107,7 @@ describe('AgentTaskJobHandler', () => {
       .values({
         id: 's1',
         type: 'agent.task',
-        name: 'heartbeat',
+        name: 'daily-summary',
         trigger: { kind: 'interval', ms: 60_000 },
         jobInputTemplate: {},
         catchUpPolicy: { kind: 'skip-missed' }
@@ -217,17 +217,6 @@ describe('AgentTaskJobHandler', () => {
       expect(missed).toMatchObject({ taskId: 's1', agentId: 'a1', status: 'missed', missedCount: 7, jobId: null })
       expect(vi.mocked(agentTaskService.notifyRunChange).mock.calls).toEqual([['s1', missed.id, 'membership']])
       expect(runAgentTask).not.toHaveBeenCalled()
-    })
-
-    it('records no missed row for a heartbeat', async () => {
-      dbh.db
-        .update(jobScheduleTable)
-        .set({ jobInputTemplate: { agentId: 'a1', prompt: '__heartbeat__' } })
-        .run()
-
-      await agentTaskJobHandler.onMissed?.({ scheduleId: 's1', type: 'agent.task', missedCount: 7, lastFireAt: 1000 })
-
-      expect(audit()).toEqual([])
     })
   })
 
@@ -375,12 +364,16 @@ describe('AgentTaskJobHandler', () => {
       expect(jobScheduleService.getById('s1')?.enabled).toBe(true)
     })
 
-    it.each(['completed', 'failed', 'cancelled'] as const)('publishes one run-state change on %s', async (status) => {
-      vi.mocked(jobService.listRecentTerminalByScheduleId).mockReturnValueOnce([])
-      await agentTaskJobHandler.onSettled?.(makeSettled({ status }))
+    // Catches a settle published as a projection, which leaves a filtered run list without the run.
+    it.each(['completed', 'failed', 'cancelled'] as const)(
+      'publishes one run membership change on %s',
+      async (status) => {
+        vi.mocked(jobService.listRecentTerminalByScheduleId).mockReturnValueOnce([])
+        await agentTaskJobHandler.onSettled?.(makeSettled({ status }))
 
-      expect(vi.mocked(agentTaskService.notifyRunChange).mock.calls).toEqual([['s1', 'job-1', 'projection']])
-    })
+        expect(vi.mocked(agentTaskService.notifyRunChange).mock.calls).toEqual([['s1', 'job-1', 'membership']])
+      }
+    )
 
     // Catches a completed run's session waiting for the sweep, or a failed run's session lost before its 7 days.
     it.each([

@@ -25,7 +25,10 @@ const {
   resourceCatalogViewMock: vi.fn(),
   routerState: { search: {} },
   extensionsContextMock: {
-    value: null as { standaloneSkillWrapperIds: ReadonlySet<string> } | null
+    value: null as {
+      standaloneSkillWrapperIds: ReadonlySet<string>
+      localStandaloneSkillWrapperIds?: ReadonlySet<string>
+    } | null
   }
 }))
 
@@ -191,6 +194,70 @@ describe('SkillsSettings', () => {
         raw: { id: 'w1', source: 'plugin', sourcePluginId: 'cherryin-writer-1a2b3c4d' }
       } as ResourceItem)
     ).toBe(true)
+  })
+
+  it('groups a manifest skill under From Plugins and keeps only the system import in System', () => {
+    const pluginId = 'skill-system-mcv-plugin-deadbeef'
+    const systemId = 'skill-system-large-skill-1a2b3c4d'
+    extensionsContextMock.value = {
+      standaloneSkillWrapperIds: new Set([systemId]),
+      localStandaloneSkillWrapperIds: new Set([systemId])
+    }
+    const resource = (id: string, namespace: string) =>
+      ({
+        id,
+        type: 'skill',
+        raw: { source: 'plugin', sourcePluginId: id, namespace, scope: 'system', sourceUrl: null }
+      }) as ResourceItem
+    const plugin = resource(pluginId, pluginId)
+    const imported = resource(systemId, 'codex')
+    const view = render(<SkillsSettings />)
+    const catalog = () => resourceCatalogViewMock.mock.calls.at(-1)?.[0] as ResourceCatalogViewProps
+    expect(catalog().filterResource?.(plugin)).toBe(true)
+    expect(catalog().splitSecondarySection?.title).toBe('来自插件')
+    expect(catalog().splitSecondarySection?.predicate(plugin)).toBe(true)
+    expect(catalog().splitSecondarySection?.predicate(imported)).toBe(false)
+    for (const scope of ['system', 'marketplace', 'builtin']) {
+      routerState.search = { scope }
+      view.rerender(<SkillsSettings />)
+      expect(catalog().filterResource?.(plugin)).toBe(false)
+      expect(catalog().filterResource?.(imported)).toBe(scope === 'system')
+    }
+  })
+
+  it.each([
+    ['skill-mcv-origin-deadbeef', 'skill-mcv-origin-deadbeef'],
+    ['skill-system-mcv-origin-deadbeef', 'skill-system-mcv-origin-deadbeef'],
+    ['skill-system-large-skill-1a2b3c4d', 'codex']
+  ])('keeps standalone skill %s in its filesystem scope and out of Marketplace', (id, namespace) => {
+    extensionsContextMock.value = {
+      standaloneSkillWrapperIds: new Set([id]),
+      localStandaloneSkillWrapperIds: new Set([id])
+    }
+    const resource = {
+      id,
+      type: 'skill',
+      raw: {
+        source: 'plugin',
+        sourceUrl: 'file:///tmp/local-skill',
+        sourcePluginId: id,
+        namespace,
+        scope: 'system'
+      }
+    } as ResourceItem
+    routerState.search = { scope: 'all' }
+    const view = render(<SkillsSettings />)
+    const matches = () => {
+      const props = resourceCatalogViewMock.mock.calls.at(-1)?.[0] as ResourceCatalogViewProps
+      return props.filterResource?.(resource)
+    }
+    expect(matches()).toBe(true)
+    routerState.search = { scope: 'marketplace' }
+    view.rerender(<SkillsSettings />)
+    expect(matches()).toBe(false)
+    routerState.search = { scope: 'system' }
+    view.rerender(<SkillsSettings />)
+    expect(matches()).toBe(true)
   })
 
   it('restores the selected scope from the route search and carries it into the detail route', () => {

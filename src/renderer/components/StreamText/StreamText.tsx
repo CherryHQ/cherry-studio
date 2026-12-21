@@ -16,6 +16,7 @@ interface Props {
   settings?: Settings
   markdown?: boolean
   paced?: boolean
+  initialLength?: number
   wait?: boolean
   onSettled?: (settled: boolean) => void
   children?: (shown: string, busy: boolean) => ReactNode
@@ -27,6 +28,7 @@ export function StreamText({
   settings,
   markdown = false,
   paced = false,
+  initialLength = 0,
   wait = false,
   onSettled,
   children
@@ -35,7 +37,7 @@ export function StreamText({
   const config = settings ?? inherited
   const root = useRef<HTMLDivElement>(null)
   const paint = useRef<StreamPaint | null>(null)
-  const [display, setDisplay] = useState(live && !paced ? '' : source)
+  const [display, setDisplay] = useState(() => (live && !paced ? source.slice(0, initialLength) : source))
   const playing = useRef(live)
   const { update } = useSmoothStream({
     initialText: display,

@@ -56,7 +56,12 @@ describe('useAgentSessionStreamStatuses', () => {
       cacheService.setShared(KEY, makeEntry('streaming', 1))
     })
 
-    expect(result.current.get(SESSION_ID)).toEqual({ isPending: true, status: 'streaming' })
+    expect(result.current.get(SESSION_ID)).toEqual({
+      isPending: true,
+      isStreaming: true,
+      isAwaitingApproval: false,
+      status: 'streaming'
+    })
   })
 
   it('follows a recovered run on its original topic and switches back for the next admission', () => {
@@ -85,6 +90,61 @@ describe('useAgentSessionStreamStatuses', () => {
       cacheService.setShared(KEY, makeEntry('done', 3))
     })
 
-    expect(result.current.get(SESSION_ID)).toEqual({ isPending: false, status: 'done' })
+    expect(result.current.get(SESSION_ID)).toEqual({
+      isPending: false,
+      isStreaming: false,
+      isAwaitingApproval: false,
+      status: 'done'
+    })
+  })
+
+  it('tracks isAwaitingApproval for both terminal awaiting-approval status and mid-stream anchors', () => {
+    const { result } = renderHook(() => useAgentSessionStreamStatuses([SESSION_ID]))
+
+    act(() => {
+      cacheService.setShared(KEY, makeEntry('awaiting-approval', 1))
+    })
+    expect(result.current.get(SESSION_ID)).toEqual({
+      isPending: true,
+      isStreaming: false,
+      isAwaitingApproval: true,
+      status: 'awaiting-approval'
+    })
+
+    // Keep raw status fixed at 'streaming' so only isAwaitingApproval changes trigger updates.
+    act(() => {
+      cacheService.setShared(KEY, makeEntry('streaming', 1))
+    })
+    expect(result.current.get(SESSION_ID)).toEqual({
+      isPending: true,
+      isStreaming: true,
+      isAwaitingApproval: false,
+      status: 'streaming'
+    })
+
+    act(() => {
+      cacheService.setShared(KEY, {
+        status: 'streaming',
+        activeExecutions: [],
+        awaitingApprovalAnchors: [{ anchorMessageId: 'msg-1' } as never],
+        lastCompletedAt: 1
+      })
+    })
+    expect(result.current.get(SESSION_ID)).toEqual({
+      isPending: true,
+      isStreaming: true,
+      isAwaitingApproval: true,
+      status: 'streaming'
+    })
+
+    act(() => {
+      cacheService.setShared(KEY, makeEntry('streaming', 1))
+    })
+    expect(result.current.get(SESSION_ID)).toEqual({
+      isPending: true,
+      isStreaming: true,
+      isAwaitingApproval: false,
+      status: 'streaming'
+    })
   })
 })

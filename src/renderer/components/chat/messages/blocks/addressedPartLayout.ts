@@ -1,27 +1,16 @@
 import { concat, foldLayout, single, type Range } from '@renderer/utils/message/projectionRange'
 import type { CherryMessagePart } from '@shared/data/types/message'
 
+import { hasSessionHeaderTarget, isCherrySessionToolResponse } from '../tools/agent/sessionToolResult'
+import type { ToolCallView } from '../tools/model/toolCallView'
 import type { ToolRenderItem } from '../tools/toolResponse'
 import { joinRuns, type Runs } from './livePartRanges'
 import type { PlaceholderStatus } from './PlaceholderBlock'
-import {
-  digestToolItem,
-  hasToolIntent,
-  isExploreFoldableTool,
-  mergeToolGroupDigest,
-  type ToolGroupDigest
-} from './toolGroupDigest'
+import { digestToolItem, explorationKind, mergeToolGroupDigest, type ToolGroupDigest } from './toolGroupDigest'
 
 export interface AddressedEntry {
   key: string
   part: CherryMessagePart
-}
-export interface ToolFold {
-  key: string
-  title?: string
-  first: ToolRenderItem
-  last: ToolRenderItem
-  items: Range<ToolRenderItem>
 }
 export type ProcessDisplayUnit =
   | { kind: 'entry'; key: string; entry: AddressedEntry }
@@ -38,15 +27,6 @@ export interface HistoryRun {
   kind: 'process' | 'content' | 'images' | 'video' | 'barrier'
   entries: Range<AddressedEntry>
   end: AddressedEntry
-  toolCount?: number
-  startsWithTool?: boolean
-  firstTool?: ToolRenderItem
-  lastTool?: ToolRenderItem
-  waiting?: ToolRenderItem
-  running?: ToolRenderItem
-  hasIntent?: boolean
-  digest?: ToolGroupDigest
-  folds?: Runs<ToolFold>
   displayUnits?: Runs<ProcessDisplayUnit>
 }
 export type HistorySection =
@@ -55,6 +35,8 @@ export type HistorySection =
       kind: 'process'
       runs: Runs<HistoryRun>
       hasUnsettledPart: boolean
+      hasReasoning: boolean
+      shortcuts?: Range<ToolCallView>
       digest?: ToolGroupDigest
       lastThinkingEntry?: AddressedEntry
     }
@@ -70,16 +52,17 @@ export interface PartLayout {
   side?: Range<AddressedEntry>
   pending?: Range<string>
   visible?: boolean
+  waitingForInput?: boolean
   status?: PlaceholderStatus
 }
 
-export function joinToolFolds(left: ToolFold, right: ToolFold): ToolFold | undefined {
-  if (!left.title || left.title !== right.title) return
-  return { ...left, last: right.last, items: concat(left.items, right.items)! }
-}
-
 function joinDisplayUnits(left: ProcessDisplayUnit, right: ProcessDisplayUnit): ProcessDisplayUnit | undefined {
-  if (left.kind !== 'explore-fold' || right.kind !== 'explore-fold') return
+  if (
+    left.kind !== 'explore-fold' ||
+    right.kind !== 'explore-fold' ||
+    !!left.digest.webCount !== !!right.digest.webCount
+  )
+    return
   return {
     kind: 'explore-fold',
     key: left.key,
@@ -112,34 +95,23 @@ function joinHistory(left: HistoryRun, right: HistoryRun): HistoryRun | undefine
     ...left,
     entries: concat(left.entries, right.entries)!,
     end: right.end,
-    toolCount: (left.toolCount ?? 0) + (right.toolCount ?? 0),
-    firstTool: left.firstTool ?? right.firstTool,
-    lastTool: right.lastTool ?? left.lastTool,
-    waiting: right.waiting ?? left.waiting,
-    running: right.running ?? left.running,
-    hasIntent: left.hasIntent || right.hasIntent,
-    digest: mergeOptionalDigest(left.digest, right.digest),
-    folds: joinRuns(
-      left.folds,
-      right.folds,
-      right.startsWithTool && left.end.key === left.lastTool?.id ? joinToolFolds : () => undefined
-    ),
     displayUnits: joinRuns(left.displayUnits, right.displayUnits, joinDisplayUnits)
   }
 }
 
 const joinSections = (a?: Runs<HistorySection>, b?: Runs<HistorySection>) =>
-  joinRuns(a, b, (left, right) =>
-    left.kind === 'process' && right.kind === 'process'
-      ? {
-          ...left,
-          runs: joinRuns(left.runs, right.runs, joinHistory)!,
-          hasUnsettledPart: left.hasUnsettledPart || right.hasUnsettledPart,
-          digest: mergeOptionalDigest(left.digest, right.digest),
-          lastThinkingEntry: right.lastThinkingEntry
-        }
-      : undefined
-  )
+  joinRuns(a, b, (left, right) => {
+    if (left.kind !== 'process' || right.kind !== 'process') return
+    return {
+      ...left,
+      runs: joinRuns(left.runs, right.runs, joinHistory)!,
+      hasReasoning: left.hasReasoning || right.hasReasoning,
+      shortcuts: concat(left.shortcuts, right.shortcuts),
+      hasUnsettledPart: left.hasUnsettledPart || right.hasUnsettledPart,
+      digest: mergeOptionalDigest(left.digest, right.digest),
+      lastThinkingEntry: right.lastThinkingEntry
+    }
+  })
 
 export const EMPTY_LAYOUT: PartLayout = {}
 
@@ -163,7 +135,8 @@ export function joinPartLayout(left: PartLayout, right: PartLayout): PartLayout 
     side: concat(left.side, right.side),
     pending: concat(left.pending, right.pending),
     status: right.status ?? left.status,
-    visible: left.visible || right.visible
+    visible: left.visible || right.visible,
+    waitingForInput: left.waitingForInput || right.waitingForInput
   }
 }
 
@@ -172,16 +145,14 @@ export function layoutPart(
   kind: HistoryRun['kind'],
   keepInline: boolean,
   tool?: ToolRenderItem,
-  intentTitle?: string,
   sealAsProcess = false
 ): PartLayout {
   const { key, part } = entry
   const entries = single(key, entry)
   const hasUnsettledPart = isUnsettledProcessPart(part, tool)
   const digest = tool ? digestToolItem(tool) : undefined
-  const fold = tool && { key, title: intentTitle, first: tool, last: tool, items: single(key, tool) }
   const displayUnit: ProcessDisplayUnit =
-    tool && isExploreFoldableTool(tool, hasToolIntent)
+    tool && explorationKind(tool)
       ? { kind: 'explore-fold', key, digest: digest!, first: tool, last: tool, items: single(key, tool) }
       : { kind: 'entry', key, entry }
   const run: HistoryRun = {
@@ -189,15 +160,6 @@ export function layoutPart(
     kind,
     entries,
     end: entry,
-    toolCount: tool ? 1 : 0,
-    startsWithTool: !!tool,
-    firstTool: tool,
-    lastTool: tool,
-    waiting: tool && 'state' in part && part.state === 'approval-requested' ? tool : undefined,
-    running: hasUnsettledPart ? tool : undefined,
-    hasIntent: !!intentTitle,
-    digest,
-    folds: fold ? { first: fold } : undefined,
     displayUnits: { first: displayUnit }
   }
   const process = kind === 'process' || sealAsProcess
@@ -208,6 +170,11 @@ export function layoutPart(
         kind: 'process',
         runs: { first: run },
         hasUnsettledPart,
+        shortcuts:
+          tool && isCherrySessionToolResponse(tool.view) && hasSessionHeaderTarget(tool.view)
+            ? single(key, tool.view)
+            : undefined,
+        hasReasoning: part.type === 'reasoning',
         digest,
         lastThinkingEntry: part.type === 'reasoning' ? entry : undefined
       }

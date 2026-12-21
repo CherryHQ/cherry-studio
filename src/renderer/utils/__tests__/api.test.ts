@@ -79,6 +79,29 @@ describe('api', () => {
       'https://   /v1',
       'https://user:pass@example .com/v1',
       'http://[::1 ]/v1',
+      'https://exam\tple.test/v1',
+      'https:////exam\tple.test/v1',
+      'https:////example .com/v1',
+      'https:////example\n.com/v1',
+      'https:////example\r.com/v1',
+      'https:///exam\tple.test/v1',
+      'https:////user:pass@exam\tple.test/v1',
+      'https:////[::\t1]:8080/v1',
+      'https:////example.test:80\t80/v1',
+      'https:/exam\tple.test/v1',
+      'https:exam\tple.test/v1',
+      'https:\\\\exam\tple.test/v1',
+      'https://\\exam\tple.test/v1',
+      'ht\ttps://exam\tple.test/v1',
+      'https:\t//exam\tple.test/v1',
+      'https:/\t/exam\tple.test/v1',
+      '\u0001https://exam\tple.test/v1',
+      'https://user:pass@/v1',
+      'https:////example.test/v1',
+      'https:///example.test/v1',
+      'https:/example.test/v1',
+      'https:example.test/v1',
+      'https:\\\\example.test/v1',
       'abc',
       'ftp://x',
       '://example.com'
@@ -86,7 +109,7 @@ describe('api', () => {
       expect(validateApiHost(input)).toBe(false)
     })
 
-    it.each(['https://example .com/v1', 'https://example%20.com/v1'])(
+    it.each(['https://example .com/v1', 'https:////example .com/v1', 'https://example%20.com/v1'])(
       'rejects %s even when Chromium returns an encoded hostname',
       (input) => {
         vi.stubGlobal(
@@ -107,6 +130,7 @@ describe('api', () => {
     )
 
     it.each([
+      'HTTPS://api.example.com/v1',
       'http://localhost:11434',
       'https://api.example.com:8443/custom/v2/?a=1#',
       'http://127.0.0.1:8080/v1',
