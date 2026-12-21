@@ -960,6 +960,39 @@ describe('release publication state', () => {
     expect(bodyWithoutChanges).toContain('<summary>Release Notes</summary>\n\nEnglish notes\n\n</details>')
   })
 
+  it('keeps downloads, curated notes and contributor credits when generated changes overflow the draft', () => {
+    const contributors = '## New Contributors\n* @new made their first contribution'
+    const link = '**Full Changelog**: https://github.com/CherryHQ/cherry-studio/compare/v1.1.0...v1.2.0'
+    const body = composeReleaseBody({
+      previousTag: 'v1.1.0',
+      builderContent: builderYaml(releaseNotes('1.2.0', 'Curated fix')),
+      generatedNotes: `## What's Changed\n${'* Fix by @author\n'.repeat(8000)}\n${contributors}\n\n${link}`,
+      productName: 'Cherry Studio',
+      repository: 'CherryHQ/cherry-studio',
+      tag: 'v1.2.0'
+    })
+
+    expect(Buffer.byteLength(JSON.stringify(body))).toBeLessThanOrEqual(64 * 1024)
+    expect(body).toContain('## Downloads (v1.2.0)')
+    expect(body).toContain('Curated fix')
+    expect(body).toContain(contributors)
+    expect(body).toContain(link)
+  })
+
+  it('links the selected release range when contributor credits alone exceed the byte budget', () => {
+    const body = composeReleaseBody({
+      builderContent: builderYaml(releaseNotes('1.2.0', 'Curated fix')),
+      generatedNotes: `## New Contributors\n${'贡献者'.repeat(8000)}`,
+      productName: 'Cherry Studio',
+      repository: 'CherryHQ/cherry-studio',
+      previousTag: 'v1.1.0',
+      tag: 'v1.2.0'
+    })
+
+    expect(body).not.toContain('## New Contributors')
+    expect(body).toContain('https://github.com/CherryHQ/cherry-studio/compare/v1.1.0...v1.2.0')
+  })
+
   it.each([
     ['a missing Chinese marker', '<!--LANG:en-->\nEnglish notes\n<!--LANG:END-->', 'bilingual markers'],
     [

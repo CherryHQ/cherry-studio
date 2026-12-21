@@ -589,7 +589,8 @@ jobs:
             "$RUNNER_TEMP/release-body.md" \
             "$REPO" \
             "$TAG" \
-            "Cherry Studio"
+            "Cherry Studio" \
+            "$PREVIOUS_TAG"
           # PATCH without tag_name resets a draft to untagged-<sha>
           jq -Rs --arg tag "$TAG" '{tag_name: $tag, body: .}' < "$RUNNER_TEMP/release-body.md" > "$RUNNER_TEMP/release-body.json"
           RELEASE="$(gh api --method PATCH "repos/$REPO/releases/$RELEASE_ID" \
