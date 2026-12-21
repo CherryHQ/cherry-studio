@@ -1,3 +1,4 @@
+import { projectPiToolCall } from '@cherrystudio/agent-runtime-pi-durable/tools'
 import type { CanonicalToolCall, GenericToolCall } from '@cherrystudio/agent-runtime/tools'
 import {
   AGENT_DELEGATE_TOOL_NAME,
@@ -193,4 +194,14 @@ export function projectBuiltinToolCall(
     default:
       return undefined
   }
+}
+
+/** Resolve canonical tool for Pi Durable without letting `META_TOOL_NAMES` shadow `pi:codemode`. */
+export function projectPiCanonicalToolCall(toolName: string, input: unknown, output?: unknown): CanonicalToolCall {
+  if (!toolName.startsWith('mcp__')) {
+    const piProjected = projectPiToolCall(toolName, input, output)
+    if (piProjected.kind !== 'generic') return piProjected
+    return projectBuiltinToolCall(toolName, input, output) ?? piProjected
+  }
+  return projectBuiltinToolCall(toolName, input, output) ?? projectPiToolCall(toolName, input, output)
 }

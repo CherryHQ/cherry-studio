@@ -3,8 +3,10 @@ import { tmpdir } from 'node:os'
 import path from 'node:path'
 
 import { mockMainLoggerService } from '@test-mocks/MainLoggerService'
+import { net } from 'electron'
 import { afterEach, beforeEach, describe, expect, it, type Mock, vi } from 'vitest'
 
+import type * as BundleDownloadModule from '../../acquisition/bundleDownload'
 import type * as TarballArtifactModule from '../../acquisition/tarballArtifact'
 import type * as CatalogTypesModule from '../../catalog/types'
 import type { CapabilityHooks, PublishLocalModelStatus } from '../BundleInstaller'
@@ -34,6 +36,7 @@ vi.mock('../../acquisition/tarballArtifact', async (importOriginal) => ({
   ...(await importOriginal<typeof TarballArtifactModule>()),
   artifactRegistryOrder: (preference: 'china-first' | 'global-first') =>
     preference === 'china-first' ? ['npmmirror', 'npmjs'] : ['npmjs', 'npmmirror'],
+  isArtifactSupported: () => true,
   isArtifactInstalled: artifactInstalled,
   installArtifact,
   artifactEntryPath: () => '/binding.node',
@@ -41,12 +44,6 @@ vi.mock('../../acquisition/tarballArtifact', async (importOriginal) => ({
 }))
 
 vi.mock('../../acquisition/bundleDownload', () => ({ downloadBundleFiles }))
-
-// Pin the artifact support matrix to a supported platform; unsupported inference has its own test.
-vi.mock('../../catalog/types', async (importOriginal) => {
-  const actual = await importOriginal<typeof CatalogTypesModule>()
-  return { ...actual, currentPlatformKey: () => 'darwin-arm64' }
-})
 
 const { BundleInstaller } = await import('../BundleInstaller')
 
@@ -91,9 +88,9 @@ let publishStatus: Mock<PublishLocalModelStatus>
 let finalizeSharedArtifacts: Mock<() => Promise<void>>
 let manager: InstanceType<typeof BundleInstaller>
 
-function newManager() {
+function newManager(bundle = BUNDLE) {
   return new BundleInstaller(
-    BUNDLE,
+    bundle,
     {
       acquireRemovalGuard,
       terminateRuntimeThen: terminateRuntimeThen as CapabilityHooks['terminateRuntimeThen'],
@@ -136,6 +133,82 @@ beforeEach(() => {
 })
 
 afterEach(() => rmSync(rootDir, { recursive: true, force: true }))
+
+describe('Qwen3 TTS regional downloads', () => {
+  async function setupTts() {
+    const { getModelBundle } = await import('../../catalog/catalog')
+    const { localModelStorageService } = await import('../LocalModelStorageService')
+    const actual = await vi.importActual<typeof BundleDownloadModule>('../../acquisition/bundleDownload')
+    downloadBundleFiles.mockImplementation(actual.downloadBundleFiles)
+    const catalog = getModelBundle('qwen3-tts-0.6b-customvoice-8bit')
+    const bundle = {
+      ...catalog,
+      installDirKey: BUNDLE.installDirKey,
+      files: catalog.files.map((file) => ({
+        ...file,
+        minBytes: 25,
+        sizeBytes: 25,
+        sha256: 'fa90a2ff5342eae2188f54999f47de29dec613bc5bd55eb7b40094ebe357a9e9'
+      }))
+    }
+    const requests: string[] = []
+    let offline = false
+    vi.mocked(net.fetch).mockImplementation(async (input) => {
+      const url = String(input)
+      requests.push(url)
+      if (url.startsWith('https://github.com/')) return new Response(null, { status: 404 })
+      if (offline && url.endsWith('/model.safetensors')) throw new Error('net::ERR_ADDRESS_INVALID')
+      return new Response('verified regional weights')
+    })
+    return {
+      bundle,
+      requests,
+      scan: () => localModelStorageService.scanBundleFiles(bundle),
+      setOffline: (value: boolean) => {
+        offline = value
+      }
+    }
+  }
+
+  it('uses the verified mirror for the remaining files after one release 404', async () => {
+    const { bundle, requests, scan } = await setupTts()
+    const installer = newManager(bundle)
+    await expect(installer.download(GLOBAL_FIRST)).resolves.toBe('ready')
+    expect(scan().status).toBe('installed')
+    expect(installer.getStatus()).toBe('ready')
+    expect(requests.filter((url) => url.startsWith('https://github.com/'))).toHaveLength(1)
+    expect(requests.filter((url) => url.startsWith('https://www.modelscope.cn/'))).toHaveLength(bundle.files.length)
+  })
+
+  it('reports both weight failures, preserves verified files and retries only missing files', async () => {
+    const { bundle, requests, scan, setOffline } = await setupTts()
+    const installer = newManager(bundle)
+    setOffline(true)
+    await expect(installer.download(GLOBAL_FIRST)).rejects.toThrow('ERR_ADDRESS_INVALID')
+    expect(readdirSync(rootDir).sort()).toEqual(['config.json', 'generation_config.json', 'merges.txt'])
+    expect(scan().status).toBe('incomplete')
+    expect(newManager(bundle).getStatusInfo()).toEqual({ status: 'error', errorCode: 'incomplete_cache' })
+    const failure = {
+      status: 'error',
+      errorCode: 'download_failed',
+      errorDetail: {
+        target: bundle.id + '/model.safetensors',
+        attempts: [
+          { url: expect.stringContaining('modelscope.cn/'), reason: 'net::ERR_ADDRESS_INVALID' },
+          { url: expect.stringContaining('github.com/'), status: 404, reason: 'HTTP 404' }
+        ]
+      }
+    }
+    expect(publishStatus).toHaveBeenLastCalledWith({ ...failure, percent: 0 })
+    expect(installer.getStatusInfo()).toEqual(failure)
+    requests.length = 0
+    setOffline(false)
+    await expect(installer.download(GLOBAL_FIRST)).resolves.toBe('ready')
+    expect(requests[0]).toContain('github.com/')
+    expect(requests).toHaveLength(bundle.files.length - 3 + 1)
+    expect(installer.getStatusInfo()).toEqual({ status: 'ready' })
+  })
+})
 
 describe('status', () => {
   it('reports not_downloaded when nothing is on disk', () => {

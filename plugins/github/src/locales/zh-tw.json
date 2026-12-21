@@ -418,6 +418,7 @@
   "setup.login_hint": "已偵測到 GitHub CLI（gh），但尚未登入。請在終端機執行 `gh auth login`，再點擊重新偵測。",
   "setup.login_title": "登入 GitHub CLI",
   "setup.open_docs": "檢視 gh 文件",
+  "sidebar.badge.pr_status.label": "PR 狀態",
   "toast.action_failed": "GitHub 操作失敗",
   "toast.action_success": "操作已完成",
   "toast.agent_prompt_rejected": "無法將任務傳送給 Agent",

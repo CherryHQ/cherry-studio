@@ -23,8 +23,6 @@ import { openNodeSqliteDatabase, openNodeSqliteStorage } from '@earendil-works/p
 import { obj } from '@earendil-works/pi-schema'
 import { expect, it, onTestFinished } from 'vitest'
 
-import { encodeEntry } from '@cherrystudio/agent-behavior'
-import { createScriptedHost } from '@cherrystudio/agent-behavior/testing'
 import { runtimeId, type ObservationPayload, type OperationResult } from '@cherrystudio/agent-runtime'
 
 import {
@@ -34,7 +32,9 @@ import {
   recoveryIndex,
   type PiDurableThreadHandle
 } from '../src'
+import { encodeEntry } from '../src/behavior/core/entryCodec'
 import { conversationId } from '../src/behavior/history'
+import { createScriptedHost } from './fake/scriptedHost'
 
 function confirmed<T>(result: OperationResult<T>): T {
   if (result.status !== 'confirmed') throw new Error(result.error.message)
@@ -162,6 +162,8 @@ it('reads a completed goal from its saved native branch and never projects it in
     (tx) => tx.appendEntry(conversationId(active.thread.id), { ...record, data: copyJson(record.data) }),
     BACKGROUND_CONTEXT
   )
+  expect(await active.durable.hasGoal()).toBe(true)
+  expect(await other.durable.hasGoal()).toBe(false)
   confirmed(await runtime.shutdown())
 
   const openReadOnly = async () => SqliteStorage.openExisting(await openNodeSqliteDatabase(file, { mode: 'read-only' }))
@@ -788,7 +790,6 @@ it('reads child creation evidence without scanning the child history after it', 
             goalDefaults: { maxGoalRounds: 5, maxGoalRoundsCeiling: 10, blockedAfter: 2 },
             autonomy: 'auto',
             permissionMode: 'default',
-            attendance: 'stream',
             maxBackground: 2,
             offloadThreshold: 4000
           }

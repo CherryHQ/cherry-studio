@@ -19,8 +19,11 @@ import {
   type TaskState
 } from '@earendil-works/pi-durable'
 
-import { decodeEntry, needsReopen, type HistoryEntry } from '@cherrystudio/agent-behavior'
 import { runtimeId, type ThreadId } from '@cherrystudio/agent-runtime'
+
+import { needsReopen } from './behavior/core/driver/lifecycle'
+import { decodeEntry } from './behavior/core/entryCodec'
+import type { HistoryEntry } from './behavior/core/facts'
 
 const ctx = BACKGROUND_CONTEXT
 

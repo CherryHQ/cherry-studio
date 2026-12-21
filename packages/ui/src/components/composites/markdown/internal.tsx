@@ -8,7 +8,7 @@
  * the package stays provider-agnostic.
  */
 
-import { type ReactElement, useCallback, useMemo, useRef } from 'react'
+import { type ComponentType, type ReactElement, useCallback, useMemo, useRef } from 'react'
 import remarkDefinitionList, { defListHastHandlers } from 'remark-definition-list'
 import remarkAlert from 'remark-github-blockquote-alert'
 import { remarkMark } from 'remark-mark-highlight'
@@ -130,6 +130,7 @@ export interface MarkdownCoreProps {
   mode: 'static' | 'streaming'
   /** Repair half-typed markdown at the tail (only meaningful in streaming mode). */
   parseIncompleteMarkdown?: boolean
+  BlockComponent?: ComponentType<BlockProps>
   parseMarkdownIntoBlocksFn?: (source: string) => string[]
   className?: string
   disallowedElements?: readonly string[]
@@ -151,6 +152,7 @@ export function MarkdownCore({
   animated,
   mode,
   parseIncompleteMarkdown,
+  BlockComponent = MarkdownBlock,
   parseMarkdownIntoBlocksFn,
   className,
   disallowedElements = DISALLOWED_ELEMENTS,
@@ -255,7 +257,7 @@ export function MarkdownCore({
     <MarkdownBlockContext value={markdownCtx}>
       <div className={['markdown', className].filter(Boolean).join(' ')}>
         <Streamdown
-          BlockComponent={MarkdownBlock}
+          BlockComponent={BlockComponent}
           codeBlockMaxHeight={0}
           tableMaxHeight={0}
           mode={mode}

@@ -22,11 +22,17 @@ export type LocalModelErrorCode = (typeof LOCAL_MODEL_ERROR_CODES)[number]
 export const LOCAL_MODEL_STATUS_HINT_CODES = ['missing_shared_runtime'] as const
 export type LocalModelStatusHintCode = (typeof LOCAL_MODEL_STATUS_HINT_CODES)[number]
 
+export interface LocalModelDownloadFailureDetail {
+  target: string
+  attempts: { url: string; status?: number; reason: string }[]
+}
+
 /** Main-owned status projected to every renderer window through Shared Cache. */
 export interface LocalModelStatusSnapshot {
   status: LocalModelStatus
   percent: number
   errorCode?: LocalModelErrorCode
+  errorDetail?: LocalModelDownloadFailureDetail
   hintCode?: LocalModelStatusHintCode
 }
 

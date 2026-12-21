@@ -1,5 +1,5 @@
 import { isToolUIPart } from 'ai'
-import { createContext, type ReactNode, useMemo } from 'react'
+import { createContext, type ReactNode, use, useCallback, useMemo, useState } from 'react'
 
 import { useAgentSessionBackgroundTasks } from '@renderer/hooks/agent/useAgentSessionBackgroundTasks'
 import { useProjectedToolParts } from '@renderer/hooks/agent/useAgentToolParts'
@@ -7,10 +7,67 @@ import { messagePartsAt, type MessagePartRows } from '@renderer/utils/message/me
 import type { ProjectionTarget } from '@shared/ai/messageProjection'
 import type { CherryMessagePart } from '@shared/data/types/message'
 
+import { useOptionalMessageListGenerating } from '../MessageListProvider'
 import { readCachedCherryCallMeta } from '../tools/model/cherryMetaCache'
+import { PlaceholderShimmerText } from './PlaceholderShimmerText'
 
 const empty = new Set<string>()
 export const BackgroundShellContext = createContext<ReadonlySet<string>>(empty)
+const VisibleShellContext = createContext<string | undefined>(undefined)
+const TrackShellContext = createContext<(id: string, visible: boolean) => void>(() => {})
+
+export function BackgroundActivityProvider({ children }: { children: ReactNode }) {
+  const linked = use(BackgroundShellContext)
+  const [visible, setVisible] = useState(empty)
+  const track = useCallback((id: string, shown: boolean) => {
+    setVisible((current) => {
+      if (current.has(id) === shown) return current
+      const next = new Set(current)
+      if (shown) next.add(id)
+      else next.delete(id)
+      return next
+    })
+  }, [])
+  const owner = Array.from(linked).find((id) => visible.has(id))
+  return (
+    <TrackShellContext value={track}>
+      <VisibleShellContext value={owner}>{children}</VisibleShellContext>
+    </TrackShellContext>
+  )
+}
+
+function ActiveLabel({ children }: { children: ReactNode }) {
+  return useOptionalMessageListGenerating() ? children : <PlaceholderShimmerText>{children}</PlaceholderShimmerText>
+}
+
+export function BackgroundLabel({ id, children }: { id: string; children: ReactNode }) {
+  const track = use(TrackShellContext)
+  const active = use(VisibleShellContext) === id
+  const observe = useCallback(
+    (node: HTMLSpanElement | null) => {
+      if (!node) return
+      const observer =
+        typeof IntersectionObserver === 'undefined'
+          ? null
+          : new IntersectionObserver((entries) => {
+              const latest = entries.at(-1)
+              if (latest && node.isConnected) track(id, latest.isIntersecting)
+            })
+      if (observer) observer.observe(node)
+      else track(id, true)
+      return () => {
+        observer?.disconnect()
+        track(id, false)
+      }
+    },
+    [id, track]
+  )
+  return (
+    <span ref={observe} className="shrink-0 text-xs">
+      {active ? <ActiveLabel>{children}</ActiveLabel> : children}
+    </span>
+  )
+}
 
 export function BackgroundShellProvider({
   sessionId,
@@ -51,5 +108,9 @@ export function BackgroundShellProvider({
     }
     return ids
   }, [candidates, messageIds, projected, matches])
-  return <BackgroundShellContext value={linked}>{children}</BackgroundShellContext>
+  return (
+    <BackgroundShellContext value={linked}>
+      <BackgroundActivityProvider>{children}</BackgroundActivityProvider>
+    </BackgroundShellContext>
+  )
 }
