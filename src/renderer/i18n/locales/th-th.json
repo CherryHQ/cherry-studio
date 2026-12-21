@@ -4085,7 +4085,6 @@
   "onboarding.cloud.no_available_models": "ไม่มีโมเดลสำหรับบัญชีนี้ ตั้งค่าผู้ให้บริการอื่นเพื่อดำเนินการต่อ",
   "onboarding.privacy.accept_and_continue": "ยอมรับและดำเนินการต่อ",
   "onboarding.privacy.accept_policy": "ยอมรับนโยบายความเป็นส่วนตัว",
-  "onboarding.privacy.experiment": "อนุญาตให้รวบรวมสถิติการใช้งานและรายงานข้อผิดพลาดเพื่อช่วยเราปรับปรุงแอป",
   "onboarding.privacy.notice": "ฉันได้อ่านและยอมรับ",
   "onboarding.privacy.period": ".",
   "onboarding.privacy.policy": "นโยบายความเป็นส่วนตัว",

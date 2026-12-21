@@ -4085,7 +4085,6 @@
   "onboarding.cloud.no_available_models": "このアカウントで利用できるモデルがありません。続行するには別のプロバイダーを設定してください。",
   "onboarding.privacy.accept_and_continue": "同意して続行",
   "onboarding.privacy.accept_policy": "プライバシーポリシーに同意する",
-  "onboarding.privacy.experiment": "製品改善のため、利用統計とエラーレポートの収集を許可してください。",
   "onboarding.privacy.notice": "以下を読み、同意します：",
   "onboarding.privacy.period": "",
   "onboarding.privacy.policy": "プライバシーポリシー",
