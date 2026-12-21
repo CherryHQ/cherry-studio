@@ -69,7 +69,18 @@ describe('voice catalog', () => {
       'openai-compatible'
     ])
     expect(getVoiceVendor('openai').builtinModels.some((m) => m.id === 'gpt-realtime')).toBe(true)
-    expect(getVoiceVendor('volcengine').requiredCredentialFields).toEqual(['appId', 'accessToken'])
+    expect(getVoiceVendor('volcengine').requiredCredentialFields).toEqual(['apiKey'])
+    expect(getVoiceVendor('volcengine').builtinModels.map((m) => m.id)).toEqual([
+      'doubao-realtime',
+      'seed-tts-2.0',
+      'seed-tts-1.1'
+    ])
+    expect(getVoiceVendor('minimax').builtinModels.map((m) => m.id)).toEqual([
+      'speech-2.8-hd',
+      'speech-2.8-turbo',
+      'speech-2.6-hd',
+      'speech-2.6-turbo'
+    ])
   })
 
   it('matches enabled chat providers including MiniMax CN vs Global and loopback local servers', () => {

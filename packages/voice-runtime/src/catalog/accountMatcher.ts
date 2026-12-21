@@ -5,38 +5,11 @@ import type {
   VoiceRegion,
   VoiceVendorDescriptor
 } from '../contracts/vendors'
+import { isLoopbackHost, parseSafeBaseUrl } from '../internal/http'
 import { listVoiceVendors } from './vendors'
-
-const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '::1', '[::1]'])
-
-function parseSafeBaseUrl(rawBaseUrl: string): URL | null {
-  const trimmed = rawBaseUrl.trim()
-  if (!trimmed) return null
-  let parsed: URL
-  try {
-    parsed = new URL(trimmed)
-  } catch {
-    return null
-  }
-  if (parsed.username || parsed.password || parsed.search || parsed.hash) {
-    return null
-  }
-  const hostname = parsed.hostname.toLowerCase()
-  if (parsed.protocol === 'https:') {
-    return parsed
-  }
-  if (parsed.protocol === 'http:' && LOOPBACK_HOSTS.has(hostname)) {
-    return parsed
-  }
-  return null
-}
 
 function normalizeUrlString(url: URL): string {
   return url.toString().replace(/\/+$/, '')
-}
-
-function isLoopbackUrl(url: URL): boolean {
-  return LOOPBACK_HOSTS.has(url.hostname.toLowerCase())
 }
 
 function matchesRule(provider: ChatProviderSnapshot, parsedUrl: URL | null, rule: ChatAccountLinkRule): boolean {
@@ -48,14 +21,7 @@ function matchesRule(provider: ChatProviderSnapshot, parsedUrl: URL | null, rule
     return false
   }
   const host = parsedUrl.hostname.toLowerCase()
-  const hostMatched = rule.hosts.some((candidate) => candidate.toLowerCase() === host)
-  if (!hostMatched) {
-    return false
-  }
-  if (!rule.pathPrefixes?.length) {
-    return true
-  }
-  return rule.pathPrefixes.some((prefix) => parsedUrl.pathname.startsWith(prefix))
+  return rule.hosts.some((candidate) => candidate.toLowerCase() === host)
 }
 
 function matchVendorRule(
@@ -105,7 +71,7 @@ export function matchChatProvidersToVoiceVendors(providers: readonly ChatProvide
     const rawBaseUrl = provider.baseUrl.trim()
     const parsedUrl = rawBaseUrl ? parseSafeBaseUrl(rawBaseUrl) : null
     if (rawBaseUrl && !parsedUrl) continue
-    const hasLoopbackBase = parsedUrl !== null && isLoopbackUrl(parsedUrl)
+    const hasLoopbackBase = parsedUrl !== null && isLoopbackHost(parsedUrl.hostname)
     if (!provider.hasApiKey && !hasLoopbackBase) continue
 
     for (const vendor of vendors) {

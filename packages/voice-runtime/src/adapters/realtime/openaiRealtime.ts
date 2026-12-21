@@ -1,5 +1,5 @@
 import { getVoiceVendor } from '../../catalog/vendors'
-import { isAbortError, mapHttpStatusToVoiceErrorCode, VoiceRuntimeError } from '../../contracts/errors'
+import { VoiceRuntimeError } from '../../contracts/errors'
 import type {
   RealtimeToolDefinition,
   RealtimeVoiceEvent,
@@ -10,7 +10,7 @@ import type {
 } from '../../contracts/sessions'
 import type { VoiceCredential } from '../../contracts/vendors'
 import { decodeBase64, encodeBase64 } from '../../internal/base64'
-import { buildHeaders, readErrorNote, requireApiKey, resolveFetch, normalizeBaseUrl } from '../../internal/http'
+import { buildHeaders, normalizeBaseUrl, requestStreamResponse, requireApiKey } from '../../internal/http'
 import { canSendAudio, openWebSocket, resolveWebSocketFactory, toWebSocketUrl } from '../internal/wsHelper'
 
 export interface OpenAiRealtimeSessionOptions {
@@ -418,46 +418,20 @@ export async function createOpenAiWebRtcOfferExchange(
   const vendor = getVoiceVendor('openai')
   const apiKey = requireApiKey(credential, 'openai')
   const baseUrl = normalizeBaseUrl(credential.baseUrl, vendor.defaultBaseUrl, 'openai')
-  const fn = resolveFetch(deps?.fetch)
-  if (signal?.aborted) {
-    throw new VoiceRuntimeError('aborted', 'WebRTC offer exchange aborted.', {
-      vendorId: 'openai'
-    })
-  }
-
-  let response: Response
-  try {
-    const body = new FormData()
-    body.append('sdp', sdpOffer)
-    body.append('session', JSON.stringify({ type: 'realtime', model }))
-    response = await fn(`${baseUrl}/realtime/calls`, {
+  const body = new FormData()
+  body.append('sdp', sdpOffer)
+  body.append('session', JSON.stringify({ type: 'realtime', model }))
+  const response = await requestStreamResponse(
+    {
+      url: `${baseUrl}/realtime/calls`,
       method: 'POST',
       headers: buildHeaders({ Authorization: `Bearer ${apiKey}` }, credential.headers),
       body,
-      redirect: 'error',
-      signal
-    })
-  } catch (error) {
-    if (isAbortError(error) || signal?.aborted) {
-      throw new VoiceRuntimeError('aborted', 'WebRTC offer exchange aborted.', {
-        vendorId: 'openai',
-        cause: error
-      })
-    }
-    throw new VoiceRuntimeError('network', 'Failed to negotiate OpenAI Realtime WebRTC SDP.', {
       vendorId: 'openai',
-      cause: error
-    })
-  }
-
-  if (!response.ok) {
-    const note = await readErrorNote(response)
-    throw new VoiceRuntimeError(
-      mapHttpStatusToVoiceErrorCode(response.status),
-      note || `OpenAI Realtime WebRTC returned HTTP ${response.status}`,
-      { statusCode: response.status, vendorId: 'openai' }
-    )
-  }
+      signal
+    },
+    deps?.fetch
+  )
 
   return response.text()
 }

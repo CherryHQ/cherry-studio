@@ -115,7 +115,7 @@ export type RealtimeVoiceEvent =
     }
   | {
       readonly type: 'barge_in'
-      readonly stage: 'duck' | 'confirmed' | 'resumed'
+      readonly stage: 'confirmed'
       readonly responseId?: string
       readonly itemId?: string
       readonly truncateItemId?: string
