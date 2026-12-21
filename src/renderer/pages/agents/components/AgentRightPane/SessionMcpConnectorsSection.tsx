@@ -1,5 +1,5 @@
 import { AlertCircle, CheckCircle2, Loader2, X, XCircle } from 'lucide-react'
-import { createContext, type ReactNode, use, useEffect, useMemo, useRef, useState } from 'react'
+import { createContext, type ReactNode, use, useEffect, useEffectEvent, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Button } from '@cherrystudio/ui'
@@ -123,6 +123,18 @@ export function SessionMcpActivityProvider({
   useDataChange('/mcp-event-subscriptions', () => {
     if (queryEnabled) void refetchWatches()
   })
+  const refreshWatchesOnReveal = useEffectEvent(() => {
+    if (queryEnabled) void refetchWatches()
+  })
+  const detachedWatchQuery = useRef<string | null>(null)
+  useEffect(() => {
+    // Activity detaches change listeners while Work is hidden. Refresh on return.
+    if (queryEnabled && detachedWatchQuery.current === agentId) refreshWatchesOnReveal()
+    detachedWatchQuery.current = null
+    return () => {
+      detachedWatchQuery.current = queryEnabled ? (agentId ?? null) : null
+    }
+  }, [queryEnabled, agentId])
 
   const tasks = useMemo(
     () => (Array.isArray(activeTaskRows) ? activeTaskRows.filter((task) => isActiveTaskStatus(task.status)) : []),
