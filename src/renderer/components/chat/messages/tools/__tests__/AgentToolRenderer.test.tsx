@@ -236,7 +236,8 @@ describe('AgentExecutionTimeline', () => {
           return template.replace('{{count}}', String(options.count))
         }
         if (typeof options === 'object') {
-          const template = mockTranslations[key] ?? key
+          const template =
+            mockTranslations[key] ?? (typeof options.defaultValue === 'string' ? options.defaultValue : key)
           return Object.entries(options).reduce(
             (result, [name, value]) => result.replace(`{{${name}}}`, String(value)),
             template

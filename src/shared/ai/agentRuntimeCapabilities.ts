@@ -4,6 +4,7 @@ import { piBuiltinCommands } from '@cherrystudio/agent-runtime-pi-durable/comman
 import { claudeUserFacingTools } from '@shared/ai/claudecode/toolRegistry'
 import { PI_BUILTIN_TOOLS, PI_TOOL_RECALL_TOOL_NAME } from '@shared/ai/piBuiltinTools'
 import { isPiCompatibleModel } from '@shared/ai/piModelCompatibility'
+import { builtinToolLabelKey } from '@shared/ai/tools/cherryToolIdentity'
 import type { AgentPermissionMode } from '@shared/data/api/schemas/agents'
 import { isManagedCherryAiDefaultModel } from '@shared/data/presets/cherryai'
 import type { AgentType } from '@shared/data/types/agent'
@@ -104,9 +105,9 @@ export const AGENT_RUNTIME_CAPABILITIES = {
     builtinTools: () =>
       claudeUserFacingTools().map((tool) => ({
         id: tool.name,
-        labelKey: `agent.tools.builtin.${tool.key}.label`,
-        descriptionKey: `agent.tools.builtin.${tool.key}.description`,
-        labelFallback: tool.label,
+        labelKey: builtinToolLabelKey(tool.localName),
+        descriptionKey: `agent.tools.builtin.${tool.localName}.description`,
+        labelFallback: tool.localName,
         descriptionFallback: tool.description,
         category: tool.category
       }))
@@ -140,7 +141,7 @@ export const AGENT_RUNTIME_CAPABILITIES = {
           (platform === undefined || !('platform' in tool) || tool.platform === platform)
       ).map((tool) => ({
         id: tool.name,
-        labelKey: `agent.tools.builtin.${tool.name}.label`,
+        labelKey: builtinToolLabelKey(tool.name),
         descriptionKey: `agent.tools.builtin.${tool.name}.description`,
         category: tool.category
       }))

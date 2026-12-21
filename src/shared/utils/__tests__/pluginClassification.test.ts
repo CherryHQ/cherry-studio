@@ -148,6 +148,20 @@ describe('pluginClassification', () => {
     expect(isPluginManagedSkill(skill, context)).toBe(false)
   })
 
+  it.each(['skill-mcv-archive-deadbeef.zip', '/tmp/skill-mcv-archive-deadbeef.zip'])(
+    'keeps archive-installed wrapper skill %s out of Marketplace',
+    (sourceUrl) => {
+      const id = 'skill-mcv-archive-deadbeef'
+      const skill = { source: 'plugin' as const, sourcePluginId: id, sourceUrl, namespace: id }
+      const context = {
+        standaloneWrapperIds: new Set([id]),
+        localStandaloneWrapperIds: new Set<string>()
+      }
+      expect(resolveEffectiveSkillSource(skill, context)).toBe('local')
+      expect(isPluginManagedSkill(skill, context)).toBe(false)
+    }
+  )
+
   it.each(['qa-skill-1215', 'skill-mcv-origin-deadbeef', 'skill-system-mcv-origin-deadbeef', 'skill-system-ordinary'])(
     'keeps catalog-confirmed local folder skill %s local',
     (id) => {

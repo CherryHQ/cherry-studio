@@ -41,6 +41,8 @@ export const AgentSessionEntitySchema = z.strictObject({
   name: SessionNameEntitySchema,
   isNameManuallyEdited: z.boolean(),
   description: z.string().optional(),
+  /** List-only classification. A task link takes precedence over a channel association. */
+  linkedSource: z.enum(['scheduled', 'channel']).optional(),
   importMetadata: AgentSessionImportMetadataSchema.nullable().optional(),
   workspaceId: z.string(),
   workspace: AgentWorkspaceEntitySchema,
@@ -51,6 +53,8 @@ export const AgentSessionEntitySchema = z.strictObject({
   orderKey: z.string(),
   /** Last real conversation activity timestamp. */
   lastActivityAt: z.iso.datetime(),
+  /** Explicit user completion timestamp; null/missing means the session is active. */
+  completedAt: z.iso.datetime().nullable().optional(),
   createdAt: z.string(),
   updatedAt: z.string(),
   /** Read-only soft-delete timestamp, present only for trashed sessions. */
@@ -81,7 +85,8 @@ export const UpdateAgentSessionSchema = z.strictObject({
   isNameManuallyEdited: z.boolean().optional(),
   description: z.string().optional(),
   groupId: GroupIdSchema.nullable().optional(),
-  model: UniqueModelIdSchema.nullable().optional()
+  model: UniqueModelIdSchema.nullable().optional(),
+  completed: z.boolean().optional()
 })
 
 export type UpdateAgentSessionDto = z.infer<typeof UpdateAgentSessionSchema>

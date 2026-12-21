@@ -9,6 +9,7 @@ import { Button, ScrollArea, Sortable, Tooltip } from '@cherrystudio/ui'
 import { usePreference } from '@data/hooks/usePreference'
 import agentsIcon from '@renderer/assets/images/apps/launchpad-agents.svg'
 import apiGatewayIcon from '@renderer/assets/images/apps/launchpad-api-gateway.svg'
+import archiveIcon from '@renderer/assets/images/apps/launchpad-archive.svg'
 import assistantsIcon from '@renderer/assets/images/apps/launchpad-assistants.svg'
 import codeToolsIcon from '@renderer/assets/images/apps/launchpad-code-tools.svg'
 import filesIcon from '@renderer/assets/images/apps/launchpad-files.svg'
@@ -17,6 +18,7 @@ import marketplaceIcon from '@renderer/assets/images/apps/launchpad-marketplace.
 import miniAppIcon from '@renderer/assets/images/apps/launchpad-mini-app.svg'
 import notesIcon from '@renderer/assets/images/apps/launchpad-notes.svg'
 import paintingsIcon from '@renderer/assets/images/apps/launchpad-paintings.svg'
+import phoneRemoteIcon from '@renderer/assets/images/apps/launchpad-phone-remote.svg'
 import scheduledTasksIcon from '@renderer/assets/images/apps/launchpad-scheduled-tasks.svg'
 import translateIcon from '@renderer/assets/images/apps/launchpad-translate.svg'
 import usageIcon from '@renderer/assets/images/apps/launchpad-usage.svg'
@@ -69,7 +71,9 @@ const APP_ICON_SOURCES: Record<SidebarAppId, string> = {
   code_tools: codeToolsIcon,
   notes: notesIcon,
   api_gateway: apiGatewayIcon,
-  usage: usageIcon
+  phone_remote: phoneRemoteIcon,
+  usage: usageIcon,
+  archive: archiveIcon
 }
 
 function useLabelOverflow(text: string) {

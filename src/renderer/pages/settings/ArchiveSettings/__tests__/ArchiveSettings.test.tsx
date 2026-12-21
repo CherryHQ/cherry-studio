@@ -204,6 +204,14 @@ beforeEach(async () => {
 })
 
 describe('ArchiveSettings', () => {
+  it('allows the Empty Archive action to wrap when the header runs out of space', () => {
+    render(<ArchiveSettings />)
+
+    const action = screen.getByRole('button', { name: 'Empty Archive' })
+    // At 200% zoom, the vertical-only viewport clips the action if the header forces a single line.
+    expect(action.parentElement?.parentElement).toHaveClass('flex-wrap')
+  })
+
   it('defaults to All and returns to the combined list after filtering', async () => {
     const user = userEvent.setup()
     render(<ArchiveSettings />)

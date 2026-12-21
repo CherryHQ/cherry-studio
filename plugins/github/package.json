@@ -15,6 +15,7 @@
     }
   },
   "scripts": {
+    "build": "vite build --mode server && vite build --mode ui",
     "test": "pnpm --workspace-root test:plugins",
     "typecheck": "pnpm --workspace-root exec tsrs --noEmit -p plugins/github/tsconfig.server.json && pnpm --workspace-root exec tsrs --noEmit -p plugins/github/tsconfig.ui.json"
   },
@@ -24,11 +25,14 @@
     "zod": "4.6.6"
   },
   "devDependencies": {
+    "@cherrystudio/plugin-cli": "workspace:*",
+    "@tailwindcss/vite": "^4.3.3",
     "@types/node": "24.10.4",
     "@types/react": "^19.2.7",
     "@typescript/native": "npm:typescript@7.1.1-rc",
     "react": "^19.3.1",
     "typescript": "7.1.1-rc",
+    "vite": "8.4.1",
     "vitest": "^5.1.2"
   },
   "peerDependencies": {

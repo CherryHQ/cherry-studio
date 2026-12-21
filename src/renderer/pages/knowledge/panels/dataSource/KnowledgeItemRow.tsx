@@ -1,9 +1,9 @@
 import { BookOpen, Check, CircleAlert, Eye, LoaderCircle, RefreshCw, Trash2 } from 'lucide-react'
 import type { KeyboardEvent, ReactNode } from 'react'
-import { useMemo } from 'react'
+import { useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { Checkbox, NormalTooltip } from '@cherrystudio/ui'
+import { Checkbox, NormalTooltip, Tooltip } from '@cherrystudio/ui'
 import { cn } from '@cherrystudio/ui/lib/utils'
 import { CommandContextMenu, type MenuAction } from '@renderer/components/command'
 import { useSharedCacheValue } from '@renderer/data/hooks/useCache'
@@ -70,6 +70,28 @@ const KnowledgeDirectoryCopyStatus = ({ itemId }: { itemId: string }) => {
   return t('knowledge.data_source.status.copying', { percent: progress })
 }
 
+const TruncatedStatusLabel = ({ children }: { children: ReactNode }) => {
+  const labelRef = useRef<HTMLSpanElement>(null)
+  const [open, setOpen] = useState(false)
+
+  return (
+    <Tooltip
+      content={children}
+      placement="top"
+      delay={300}
+      isOpen={open}
+      onOpenChange={(nextOpen) => {
+        const label = labelRef.current
+        setOpen(nextOpen && !!label && label.scrollWidth > label.clientWidth)
+      }}
+      asChild>
+      <span ref={labelRef} className="@max-2xl:truncate">
+        {children}
+      </span>
+    </Tooltip>
+  )
+}
+
 const KnowledgeItemStatusBadge = ({
   failureReason,
   status,
@@ -91,14 +113,18 @@ const KnowledgeItemStatusBadge = ({
   const content = (
     <span
       className={cn(
-        'inline-flex shrink-0 items-center gap-1 text-xs',
+        'inline-flex shrink-0 items-center gap-1 text-xs @max-2xl:max-w-full @max-2xl:[&>svg]:shrink-0',
         failureReason && 'cursor-help',
         status.textClassName
       )}
       tabIndex={failureReason ? 0 : undefined}
       aria-label={failureReason ?? undefined}>
       {icon}
-      <span>{statusText}</span>
+      {failureReason ? (
+        <span className="@max-2xl:truncate">{statusText}</span>
+      ) : (
+        <TruncatedStatusLabel>{statusText}</TruncatedStatusLabel>
+      )}
     </span>
   )
 
@@ -135,6 +161,31 @@ const DirectoryStatus = ({
         {reason}
       </div>
     </div>
+  )
+}
+
+const TruncatedGridCell = ({ text, className }: { text: string; className: string }) => {
+  const [element, setElement] = useState<HTMLDivElement | null>(null)
+  const [overflowing, setOverflowing] = useState(false)
+
+  useLayoutEffect(() => {
+    if (!element) return undefined
+
+    const update = () => setOverflowing(element.scrollWidth > element.clientWidth)
+    update()
+
+    if (typeof ResizeObserver === 'undefined') return undefined
+    const observer = new ResizeObserver(update)
+    observer.observe(element)
+    return () => observer.disconnect()
+  }, [element, text])
+
+  return (
+    <Tooltip content={text} placement="top" delay={300} isDisabled={!overflowing} asChild>
+      <div role="gridcell" ref={setElement} className={cn('truncate', className)}>
+        {text}
+      </div>
+    </Tooltip>
   )
 }
 
@@ -286,9 +337,7 @@ const KnowledgeItemRow = ({
             ) : null}
           </div>
         </div>
-        <div role="gridcell" className="truncate text-xs text-muted-foreground">
-          {typeLabel}
-        </div>
+        <TruncatedGridCell text={typeLabel} className="text-xs text-muted-foreground" />
         <div role="gridcell">
           <Status
             itemId={item.id}
@@ -307,9 +356,7 @@ const KnowledgeItemRow = ({
             }
           />
         </div>
-        <div role="gridcell" className="truncate text-xs text-foreground-tertiary">
-          {updatedAt}
-        </div>
+        <TruncatedGridCell text={updatedAt} className="text-xs text-foreground-tertiary" />
         <div role="gridcell" className="flex items-center justify-center" onClick={(event) => event.stopPropagation()}>
           <KnowledgeRowActionsMenu resourceId={item.id} items={contextMenuItems} />
         </div>

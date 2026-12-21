@@ -46,6 +46,13 @@ the model attempt budget. Usage reporting can be absent on the repaired
 response. If the endpoint explicitly sets `streamOptions: false`, the first
 request already omits the field.
 
+When a Chat Completions request includes function tools and a non-empty
+`reasoning_effort` other than `none`, some relays reject the combination with
+HTTP 400. If the error explicitly recommends setting `reasoning_effort` to
+`none`, calls with request repair enabled retry once with that value within
+the existing attempt budget. The retry preserves the tools. Subsequent calls
+start with the configured effort, even for the same model and host.
+
 Authenticated Claude Code Responses requests can repair an explicit HTTP 400
 rejection of the `developer` role once on the same model and credential. See
 [the gateway's instruction placement rules](../api-gateway/README.md#streaming-response-commitment).

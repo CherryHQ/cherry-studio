@@ -813,6 +813,7 @@ describe('AgentJobsService', () => {
       expect(updated?.reuseSession).toBe(false)
       expect(updated?.reuseSessionId).toBeNull()
       expect(notifyDataApiDataChangeMock).toHaveBeenCalledWith([
+        { endpoint: '/agent-sessions', kind: 'projection' },
         { endpoint: '/agent-tasks', kind: 'projection', entityIds: [task.id] },
         { endpoint: '/agents/:agentId/tasks', kind: 'projection', entityIds: [task.id] },
         { endpoint: '/agent-tasks/:taskId', entityIds: [task.id] },

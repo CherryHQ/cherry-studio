@@ -240,6 +240,10 @@ export default defineConfig({
         resolve: {
           alias: [
             {
+              find: '@cherrystudio/plugin-sdk/build',
+              replacement: resolve(__dirname, 'packages/plugin-sdk/src/shared/hostImports.ts')
+            },
+            {
               find: '@cherrystudio/plugin-sdk/server/agent',
               replacement: resolve(__dirname, 'packages/plugin-sdk/src/server/agent/index.ts')
             },
@@ -274,6 +278,8 @@ export default defineConfig({
           name: 'plugins',
           environment: 'node',
           include: [
+            'packages/plugin-cli/tests/**/*.test.ts',
+            'plugins/*/tests/**/*.test.ts',
             'plugins/*/src/server/**/__tests__/**/*.test.ts',
             'plugins/*/src/ui/**/__tests__/**/*.test.{ts,tsx}'
           ]

@@ -16,8 +16,12 @@ import {
   moveSessionWorkdirGroupAfterDrop,
   normalizeSessionDropPayload,
   normalizeSessionWorkdirPath,
+  resolveAgentSessionStatusBucket,
   SESSION_NO_PROJECT_GROUP_ID,
   SESSION_PINNED_GROUP_ID,
+  SESSION_STATUS_ACTIVE_GROUP_ID,
+  SESSION_STATUS_DONE_GROUP_ID,
+  SESSION_STATUS_NEEDS_YOU_GROUP_ID,
   type SessionListItem,
   sortSessionsForDisplayGroups
 } from '../sessionListHelpers'
@@ -443,6 +447,26 @@ describe('deriveSessionListView', () => {
     { id: 'b1', agentId: 'agent-b', orderKey: 'a1', lastActivityAt: '2026-01-07T09:00:00Z' }
   ] as SessionListItem[]
 
+  it('combines source, live status and workspace filters before grouping, including pinned sessions', () => {
+    const sessions = [
+      createSession({ id: 'task', pinned: true, linkedSource: 'scheduled' }),
+      createSession({ id: 'channel', linkedSource: 'channel' }),
+      createSession({ id: 'done', completedAt: localIso(2026, 1, 1) }),
+      createSession({ id: 'system', workspace: makeWorkspace('system', { type: 'system' }) }),
+      createSession({ id: 'approval' }),
+      createSession({ id: 'visible' })
+    ]
+    const view = deriveSessionListView(sessions, {
+      ...options,
+      hiddenFilters: ['scheduled', 'channel', 'system', 'done', 'needs-you'],
+      streamStateBySessionId: new Map([
+        ['approval', { isAwaitingApproval: true, isPending: true, status: 'awaiting-approval' }]
+      ])
+    })
+    expect(view.items.map((session) => session.id)).toEqual(['visible'])
+    expect(deriveSessionListView(sessions, { ...options, hiddenFilters: [] }).items).toHaveLength(6)
+  })
+
   it('orders sessions by agent rank and groups them by agent', () => {
     const view = deriveSessionListView(items, options)
 
@@ -626,5 +650,96 @@ describe('deriveSessionListView', () => {
       }
     )
     expect(removedToRegular.items.find((item) => item.id === 's1')?.groupId).toBeNull()
+  })
+
+  it('classifies sessions into Needs you / Active / Done with strict precedence and disallows cross-status drops', () => {
+    const completedIso = '2026-12-19T12:00:00.000Z'
+
+    expect(
+      resolveAgentSessionStatusBucket(
+        { completedAt: completedIso },
+        { isPending: true, isStreaming: false, isAwaitingApproval: true, status: 'awaiting-approval' }
+      )
+    ).toBe('needs-you')
+    expect(
+      resolveAgentSessionStatusBucket(
+        { completedAt: completedIso },
+        { isPending: true, isStreaming: true, isAwaitingApproval: false, status: 'streaming' }
+      )
+    ).toBe('active')
+    expect(
+      resolveAgentSessionStatusBucket(
+        { completedAt: completedIso },
+        { isPending: false, isStreaming: false, isAwaitingApproval: false, status: 'error' }
+      )
+    ).toBe('done')
+    expect(
+      resolveAgentSessionStatusBucket(
+        { completedAt: null },
+        { isPending: false, isStreaming: false, isAwaitingApproval: false, status: 'error' }
+      )
+    ).toBe('needs-you')
+    expect(
+      resolveAgentSessionStatusBucket(
+        { completedAt: null },
+        { isPending: false, isStreaming: false, isAwaitingApproval: false, status: 'done' }
+      )
+    ).toBe('active')
+
+    const statusItems = [
+      createSession({ id: 'pinned', pinned: true, lastActivityAt: '2026-01-01T00:00:00.000Z' }),
+      createSession({ id: 'done-one', completedAt: completedIso, lastActivityAt: '2026-01-05T00:00:00.000Z' }),
+      createSession({ id: 'active-one', lastActivityAt: '2026-01-04T00:00:00.000Z' }),
+      createSession({ id: 'error-one', lastActivityAt: '2026-01-03T00:00:00.000Z' })
+    ]
+    const streamStateBySessionId = new Map([
+      ['error-one', { isPending: false, isStreaming: false, isAwaitingApproval: false, status: 'error' as const }]
+    ])
+
+    const view = deriveSessionListView(statusItems, {
+      agentById: new Map(),
+      agentRankById: new Map(),
+      labels: {
+        pinned: 'Pinned',
+        time: { today: 'Today', yesterday: 'Yesterday', 'this-week': 'This week', earlier: 'Earlier' },
+        agent: { unknown: 'Unknown' },
+        workdir: { none: 'No project' },
+        status: { 'needs-you': 'Needs you', active: 'Active', done: 'Done' }
+      },
+      mode: 'status',
+      now: new Date('2026-01-06T00:00:00.000Z'),
+      streamStateBySessionId,
+      visibleAgentId: undefined,
+      workspaces: []
+    })
+
+    expect(view.items.map((item) => item.id)).toEqual(['pinned', 'error-one', 'active-one', 'done-one'])
+    expect(view.groupBy(statusItems[0])?.id).toBe(SESSION_PINNED_GROUP_ID)
+    expect(view.groupBy(statusItems[3])?.id).toBe(SESSION_STATUS_NEEDS_YOU_GROUP_ID)
+    expect(view.groupBy(statusItems[2])?.id).toBe(SESSION_STATUS_ACTIVE_GROUP_ID)
+    expect(view.groupBy(statusItems[1])?.id).toBe(SESSION_STATUS_DONE_GROUP_ID)
+
+    expect(
+      canDropSessionItemInDisplayGroup({
+        mode: 'status',
+        sourceGroupId: SESSION_STATUS_ACTIVE_GROUP_ID,
+        targetGroupId: SESSION_STATUS_DONE_GROUP_ID
+      })
+    ).toBe(false)
+    expect(
+      canDropSessionItemInDisplayGroup({
+        mode: 'status',
+        sourceGroupId: SESSION_STATUS_ACTIVE_GROUP_ID,
+        targetGroupId: getSessionCustomGroupId('cg-1')
+      })
+    ).toBe(true)
+    expect(
+      canDropSessionItemInDisplayGroup({
+        mode: 'status',
+        manualOrder: true,
+        sourceGroupId: SESSION_STATUS_ACTIVE_GROUP_ID,
+        targetGroupId: SESSION_STATUS_ACTIVE_GROUP_ID
+      })
+    ).toBe(true)
   })
 })

@@ -1,5 +1,6 @@
 import type { InstalledSkill } from '@shared/data/types/agent'
 import type { PluginCatalogItem } from '@shared/ipc/schemas/plugin'
+import { isHttpUrl } from '@shared/utils/url'
 
 // Deterministic IDs emitted by deriveDeterministicPluginId() for standalone skill installs.
 const STANDALONE_SKILL_WRAPPER_ID_RE = /^(?:cherryin|sub|skill(?:-(?:zip|local|system))?)(?:-[a-z0-9-]+)?-[a-f0-9]{8}$/
@@ -77,12 +78,14 @@ export function resolveEffectiveSkillSource(
       return 'system'
     return 'local'
   }
-  // Only confirmed standalone wrappers can infer their source from the ID when a catalog is available.
-  if (ownership?.standaloneWrapperIds && !ownership.standaloneWrapperIds.has(pluginId)) return skill.source
-  if (isStandaloneSkillWrapperId(pluginId)) {
+  const isConfirmedWrapper = ownership?.standaloneWrapperIds?.has(pluginId)
+  if (isConfirmedWrapper === false) return skill.source
+  const hasWrapperId = isStandaloneSkillWrapperId(pluginId)
+  if (hasWrapperId) {
     if (pluginId.startsWith('skill-system-')) return 'system'
     if (pluginId.startsWith('skill-local-') || pluginId.startsWith('skill-zip-')) return 'local'
-    return 'marketplace'
   }
-  return skill.source
+  // Catalog-confirmed ZIP installs can use the skill name as their ID.
+  if ((isConfirmedWrapper || hasWrapperId) && skill.sourceUrl && !isHttpUrl(skill.sourceUrl)) return 'local'
+  return hasWrapperId ? 'marketplace' : skill.source
 }

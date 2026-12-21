@@ -167,6 +167,7 @@ export function isSubagentSessionMessagePart(part: CherryMessagePart): boolean {
 
 function isVisibleProcessPart(part: CherryMessagePart): boolean {
   return (
+    (part.type === 'data-compaction-anchor' && part.data.phase === 'in-loop' && part.data.status !== 'skipped') ||
     isVisibleReasoningPart(part) ||
     isProcessToolPart(part) ||
     isSubagentSessionMessagePart(part) ||

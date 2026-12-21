@@ -1,13 +1,20 @@
 import { act, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import i18next from 'i18next'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import type * as ReactI18next from 'react-i18next'
+import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 
 import { getPluginI18nNamespace } from '@cherrystudio/plugin-sdk/ui'
-import type { AgentSessionSidebarBadgeSlotContribution } from '@cherrystudio/plugin-sdk/ui/agent'
+import {
+  agentSessionSidebarBadgeSlot,
+  type AgentSessionSidebarBadgeSlotContribution
+} from '@cherrystudio/plugin-sdk/ui/agent'
 import type * as Ui from '@cherrystudio/ui'
+import enUS from '@renderer/i18n/locales/en-us.json'
+import zhCN from '@renderer/i18n/locales/zh-cn.json'
+import { getBuiltinUiPlugins } from '@renderer/services/plugins/registerBuiltinUiPlugins'
 import type { RegisteredExtension } from '@renderer/services/plugins/uiContributions'
-import type * as UiPluginRegistry from '@renderer/services/plugins/uiPluginRegistry'
+import * as PluginRegistry from '@renderer/services/plugins/uiPluginRegistry'
 import { DEFAULT_AGENT_SESSION_SHOW_CONFIG } from '@shared/data/types/conversationList'
 
 import { SessionListOptionsMenu } from '../SessionListOptionsMenu'
@@ -48,10 +55,11 @@ vi.mock('@cherrystudio/ui', async (importOriginal) => {
   }
 })
 
-vi.mock('react-i18next', () => ({
+vi.mock('react-i18next', async (importOriginal) => ({
+  ...(await importOriginal<typeof ReactI18next>()),
   useTranslation: () => ({
     i18n: testI18n,
-    t: (key: string) => key
+    t: testI18n.t
   })
 }))
 
@@ -69,7 +77,7 @@ vi.mock('@renderer/components/plugins/AgentSessionSidebarBadgeSlots', () => ({
 }))
 
 vi.mock('@renderer/services/plugins/uiPluginRegistry', async (importOriginal) => {
-  const actual = await importOriginal<typeof UiPluginRegistry>()
+  const actual = await importOriginal<typeof PluginRegistry>()
   return {
     ...actual,
     usePluginsI18nVersion: (pluginIds: readonly (string | undefined)[]) =>
@@ -97,6 +105,19 @@ describe('SessionListOptionsMenu', () => {
       fallbackLng: 'en-US',
       resources: { 'en-US': { translation: {} } }
     })
+  })
+
+  it('bounds the Filters submenu and enables scrolling so Reset can be reached on short viewports', async () => {
+    const user = userEvent.setup()
+    testI18n.addResourceBundle('en-US', 'translation', enUS)
+    render(<SessionListOptionsMenu mode="time" onChange={vi.fn()} />)
+
+    await user.click(screen.getByRole('button', { name: 'List options' }))
+    await user.hover(screen.getByRole('menuitem', { name: 'Filters' }))
+    const submenu = await screen.findByRole('menu', { name: 'Filters' })
+
+    // At high zoom, an unbounded submenu with hidden overflow strands Reset below the window.
+    expect(submenu).toHaveClass('max-h-(--radix-dropdown-menu-content-available-height)', 'overflow-y-auto')
   })
 
   it('preserves all rapid Show toggles while earlier preference writes remain queued', async () => {
@@ -160,5 +181,27 @@ describe('SessionListOptionsMenu', () => {
     })
 
     await waitFor(() => expect(screen.getByRole('menuitemcheckbox', { name: 'Live Status' })).toBeInTheDocument())
+  })
+
+  it('labels the built-in Git worktree toggle in Simplified Chinese', async () => {
+    const user = userEvent.setup()
+    testI18n.addResourceBundle('zh-CN', 'translation', zhCN)
+    await testI18n.changeLanguage('zh-CN')
+
+    const registry = new PluginRegistry.UiPluginRegistry()
+    const bridge = PluginRegistry.attachPluginI18nBridge(registry, testI18n)
+    const registrations = getBuiltinUiPlugins().map((plugin) => registry.registerPlugin(plugin))
+    onTestFinished(() => {
+      for (const registration of registrations) registration.dispose()
+      bridge.dispose()
+    })
+    badgeMocks.entries = [...registry.getExtensions(agentSessionSidebarBadgeSlot)]
+
+    render(<SessionListOptionsMenu mode="workdir" onChange={vi.fn()} />)
+    await user.click(screen.getByRole('button', { name: '列表选项' }))
+    await user.click(screen.getByRole('menuitem', { name: /^显示/ }))
+    await user.keyboard('{ArrowRight}')
+
+    expect(await screen.findByRole('menuitemcheckbox', { name: '工作树' })).toBeInTheDocument()
   })
 })

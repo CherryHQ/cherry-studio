@@ -43,13 +43,13 @@ vi.mock('@application', async () => {
   }
 })
 
-import { createDoctorServer } from '@main/ai/mcp/servers/doctor'
+import { createAppServer } from '@main/ai/mcp/servers/appServer'
 
 import { openDoctorReadablePath, resolveDoctorReadablePath } from '../doctorTools'
 import { applyWrite, undoWrite, writeRisk } from '../doctorWrites'
 
 async function connect(): Promise<Client> {
-  return connectMcpTestClient(() => createDoctorServer('session-1'))
+  return connectMcpTestClient(() => createAppServer({ sessionId: 'session-1', hostAppTools: [], doctor: true }))
 }
 
 function text(result: unknown): string {
@@ -284,6 +284,16 @@ describe('doctor doctor_fix tool', () => {
 })
 
 describe('doctor server binding', () => {
+  it('provides failure triage and bounded fix instructions without a filesystem tool', async () => {
+    const client = await connect()
+    try {
+      expect(client.getInstructions()).toContain('configChangedSinceError')
+      expect(client.getInstructions()).toContain('mcp__doctor__doctor_fix')
+      expect(client.getInstructions()).toContain('InvalidToolInputError')
+    } finally {
+      await client.close()
+    }
+  })
   it('refuses read and probe tools outside an active doctor analysis', async () => {
     mocks.reportBinding.mockImplementation(() => {
       throw new Error('This session is not an active doctor analysis')
