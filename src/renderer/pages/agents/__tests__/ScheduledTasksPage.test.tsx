@@ -263,6 +263,75 @@ it('toggles the task sidebar through the command only while its tab is active', 
   expect(pane()).toHaveAttribute('aria-expanded', 'false')
 })
 
+function renderBoundTask() {
+  state.selectedTask = {
+    id: 'task',
+    agentId: 'agent',
+    name: 'Inbox check',
+    prompt: 'Check inbox',
+    status: 'active',
+    trigger: { kind: 'interval', ms: 60_000 },
+    workspace: { type: 'system' },
+    reuseSession: true,
+    reuseSessionId: 'bound-session',
+    recentOutcomes: { completed: 1, failed: 0, missed: 0 }
+  }
+  queryData.set('/agent-task-runs', {
+    items: [run({ id: 'reported', report: 'relayed', reportSessionId: 'bound-session' })],
+    total: 1,
+    page: 1
+  })
+  render(
+    <TabIdContext value="task-tab">
+      <ScheduledTasksPage />
+    </TabIdContext>
+  )
+  return {
+    user: userEvent.setup(),
+    openSession: screen.getByRole('button', { name: i18next.t('scheduledTasks.detail.openConversation') }),
+    report: screen.getByRole('button', { name: new RegExp(`${i18next.t('scheduledTasks.run.viewConversation')}$`) })
+  }
+}
+
+it('returns keyboard focus to Open session and tabs onward to the run history', async () => {
+  const { user, openSession, report } = renderBoundTask()
+  openSession.focus()
+  await user.keyboard('{Enter}')
+  act(() => screen.getByRole('button', { name: i18next.t('common.back') }).focus())
+  await user.keyboard('{Enter}')
+  expect(openSession).toHaveFocus()
+  await user.tab()
+  expect(report).toHaveFocus()
+})
+
+it('returns keyboard focus to the same run when it opened the conversation', async () => {
+  const { user, report } = renderBoundTask()
+  act(() => report.focus())
+  await user.keyboard('{Enter}')
+  expect(report).not.toBeVisible()
+  act(() => screen.getByRole('button', { name: i18next.t('common.back') }).focus())
+  await user.keyboard('{Enter}')
+  expect(report).toHaveFocus()
+})
+
+it('does not focus Open session after clicking Back with the mouse', async () => {
+  const { user, openSession } = renderBoundTask()
+  await user.click(openSession)
+  await user.click(screen.getByRole('button', { name: i18next.t('common.back') }))
+  expect(openSession).toBeVisible()
+  expect(openSession).not.toHaveFocus()
+})
+
+it('keeps focus in the sidebar when leaving the conversation via Recent runs', async () => {
+  const { user, openSession } = renderBoundTask()
+  openSession.focus()
+  await user.keyboard('{Enter}')
+  expect(openSession).not.toBeVisible()
+  const recent = screen.getByRole('button', { name: i18next.t('scheduledTasks.recent.title') })
+  await user.click(recent)
+  expect(recent).toHaveFocus()
+})
+
 it('requests includeRunId when deep-linking to a run on the task page', () => {
   const scrollIntoView = vi.fn()
   const originalScrollIntoView = Element.prototype.scrollIntoView
