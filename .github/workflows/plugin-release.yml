@@ -39,6 +39,10 @@ jobs:
         with:
           persist-credentials: false
       - uses: ./.github/actions/setup-validation
+      - name: Require published schemas before building or signing a release
+        run: |
+          pnpm plugin:schemas "$RUNNER_TEMP/schemas"
+          bash scripts/official-plugins/publish.sh verify-schemas
       - name: Build from the dispatched commit and compare independent archives
         run: node --import tsx scripts/official-plugins/reproduce.ts "$PLUGIN_ID" "$RUNNER_TEMP/unsigned"
       - uses: actions/upload-artifact@v7

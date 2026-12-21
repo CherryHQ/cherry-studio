@@ -1,0 +1,44 @@
+# Publishing official plugins
+
+Run the workflows in `CherryHQ/cherry-studio`. The [distribution settings](../../src/main/features/plugins/package/official/distribution.json) name the public repository and schema tag. The publisher writes generated files to that repository. Plugin source and build workflows stay here.
+
+## Local npm package
+
+Run `node --import tsx scripts/official-plugins/cli.ts pack <build> <output>` (workspace shortcut: `pnpm plugin:pack <build> <output>`) on a completed plugin build. It writes `<output>/package.tgz` and prints the npm integrity and file inventory. Run `node --import tsx scripts/official-plugins/cli.ts verify <output>/package.tgz [integrity]` to inspect the same bytes offline. Local verification does not authorize installation. The host checks the signed catalog and stores the original tarball without running install scripts.
+
+## Before the first release
+
+Anyone may submit plugin source by pull request. Review the source, locked dependencies and build script together. Require the change to land on protected `CherryHQ/cherry-studio` main and use `plugin-release.yml`. A third-party URL, package name or manifest alone cannot add an official plugin.
+
+Require release approval on both GitHub environments and limit deployments to protected `main`. Configure [npm trusted publishing](https://docs.npmjs.com/trusted-publishers/) for each public distribution package under the organization's npm scope. Bind it to this repository, `plugin-release.yml` and the `official-plugin-npm` environment. Restrict other publishing methods. Confirm the scope and initial package setup with the npm owner before the first production run.
+
+| Location | Configuration |
+| --- | --- |
+| `official-plugin-npm` environment | The npm job requests an OIDC token. No long-lived npm token is supplied. |
+| `official-plugin-catalog` environment | Secret `PLUGIN_DISTRIBUTION_TOKEN` with Contents write access only to the distribution repository |
+| `official-plugin-catalog` environment | Secret `PLUGIN_CATALOG_SIGNING_KEY` for catalog signing |
+| Repository variable | `PLUGIN_CATALOG_PUBLIC_KEY`, the matching Ed25519 public key |
+
+The schema workflow uses only the distribution credential. Use PEM keys for the catalog. Confirm the host uses the approved catalog public key before rollout.
+
+## Publish schemas
+
+1. Run [Official plugin schemas](../../.github/workflows/plugin-schemas.yml) on `main`. Pull requests and the default `verify` operation run local checks and upload a workflow artifact without changing the distribution repository.
+2. For an empty repository choose `bootstrap`. The job creates empty `main` and `catalog` branches and the first schema tag in one atomic push. It leaves `catalog.json` absent until the first signed publication. For subsequent schema versions choose `publish`.
+3. Check the anonymous download results for all three schemas and both examples. If readback failed after the push, rerun the same revision. An identical snapshot can be verified again. If the contents differ, keep the published tag intact and change the schema tag and manifest references together. Protect published tags from deletion or movement and avoid branches with the same names.
+
+## Publish a package
+
+Run [Publish official plugin](../../.github/workflows/plugin-release.yml) on the approved `main` revision with `append`. Enter the exact `plugin.json` name in `plugin_id` (for example, `cherry.github`). Set its separate `bootstrap` flag only for the first signed catalog. The build checks the three public schema contracts before signing. A newer plugin version can reuse the same contracts without republishing the examples.
+
+To add a plugin, commit one unique `plugins/*/plugin.json` and a sibling `package.json` with a `build` script. CI runs `node --run build` in the selected directory. Include any setup and cleanup in `build` itself. Node skips `prebuild` and `postbuild`, and plugins should avoid relying on package manager environment variables. The directory name and npm package name can differ from the plugin ID. The script writes the original manifest and finished files to `CHERRY_PLUGIN_OUT_DIR`. It can use any local tool or request a fresh remote build pinned to `GITHUB_SHA`. Keep service integration and source checks in the reviewed package. The build job has no signing or publication credentials.
+
+Replay the unsigned step from the repository root with `node --import tsx scripts/official-plugins/reproduce.ts cherry.github /tmp/unsigned` using a fresh output directory. The workflow runs the package twice in separate output directories and checks for identical archives. The signing and publication jobs independently compare the archived manifest with the selected source before using the package. Never pass a command, directory or artifact URL as the ID.
+
+Protect the distribution repository’s `catalog` branch from deletion and force pushes. Allow only the publisher to update it. Each signed sequence advances with one change to `catalog.json`. If the sequence differs from the number of revisions, stop and investigate the branch history. A revert can restore an older signed file that omits revocations.
+
+CI derives the exact distribution name and version from the manifest. For example, `cherry.github` version `1.0.0` becomes `@cherrystudio/official-github@1.0.0`. The workspace package still owns build-time exports. CI uses `libnpmpack` offline with lifecycle scripts disabled in a clean directory containing generated `package.json`, the reviewed `plugin.json` and the built entry and resource files. Only the publication step needs the npm CLI. It runs `npm publish` with provenance and checks an anonymous download byte for byte. On retry, an existing version must match exactly. Use a new version for changed bytes. A concurrent catalog update requires a fresh read of the current branch.
+
+The signed catalog binds the tarball length and npm SHA-512 integrity to the approved source commit. The host downloads the exact tarball, verifies it in memory, and stores the original bytes as `package.tgz` for offline activation and rollback. It never resolves dist-tags, installs dependencies or executes npm lifecycle scripts.
+
+Use `renew` before the 30-day catalog expiry. Use `revoke` with a plugin ID and npm integrity value, or `floor` with a plugin ID and previously released version. These operations update discovery without building another package.
