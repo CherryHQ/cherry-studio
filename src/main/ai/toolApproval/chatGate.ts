@@ -104,6 +104,7 @@ export function chatTool(server: McpServer, tool: Pick<McpTool, 'name' | 'id'>) 
   return toolExposure(externalToolAccess(server, tool))
 }
 
+// Chat approvals are stateless persisted continuations checked at execution time without an in-flight revocation watcher.
 export function bindExternalChatTool({ serverId, name, id }: McpTool) {
   const access = () => liveExternalToolAccess(serverId, { name, id })
   return {
