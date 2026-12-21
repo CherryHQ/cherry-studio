@@ -25,7 +25,15 @@ Status: implemented
 - 启动台显示“手机遥控电脑”图块，使用基于 `MonitorSmartphone` 造型的独立资源 `launchpad-phone-remote.svg`；点击打开该应用，并可像其他应用图块一样固定或取消固定。
 - 面板位于 `src/renderer/components/DeviceConnectionsPanel/`。应用页 `src/renderer/pages/phoneRemote/PhoneRemotePage.tsx` 和设置路由 `src/renderer/routes/settings/device-connections.tsx` 都渲染该面板；原设置页目录已移除，页面之间互不导入，界面也不重复实现。面板共用的样式常量 `settingsSelectContentClassName` 移至 `components/settingsLayoutStyles.ts`，并由设置样式重新导出。
 - 两个入口读写同一个持久化的 `settings.device_connections.step`，因此引导进度共享。
-- 设置菜单项仍位于“自动化”分组，路由为 `/settings/device-connections`，使用 `MonitorSmartphone` 图标和新名称。
+- 每个已挂载的面板实例使用各自的 DOM id（`useId()`），因此一个实例中的保存按钮不会提交另一个实例的表单或其未保存的中继、端点草稿。
+
+### 单一配对槽位
+
+主进程只保存一个邀请和至多一个待确认的认领，创建邀请会同时替换两者。应用标签页、设置标签页和独立窗口都可能挂载面板，且外壳会用 React Activity 让隐藏的标签页保持挂载，因此面板明确体现这一槽位：
+
+- 面板只在用户开始扫码或点击“刷新二维码”时创建邀请。隐藏面板会结束其扫码，因此再次显示时回到空闲状态，不会创建邀请。
+- `RemoteAccessService.createInvitation()` 广播带有新邀请 id 的 `api_gateway.remote.invitation_created`。每个可见面板刷新其待确认认领；显示其他邀请的面板丢弃其二维码，显示 `deviceConnections.pairing.replaced`（“二维码已在其他标签页或窗口中重新生成”）和“刷新二维码”按钮。
+- 设置菜单项仍位于显示为“效率”（Efficiency，键 `settings.menuGroups.automation`）的分组，路由为 `/settings/device-connections`，使用 `MonitorSmartphone` 图标和新名称。
 
 ### 默认固定与升级
 
@@ -47,8 +55,9 @@ Status: implemented
 ## Consequences
 
 - 现有用户升级后，侧栏末尾会出现一次“手机遥控电脑”；移除后不会再出现。
-- 在移动端采用新名称之前，桌面端名称与移动端“设备互联”界面不同；配对提示保留移动端标签，确保操作指引准确。
-- 应用标签页和设置标签页可能同时挂载面板；每个实例保留各自的内存配对状态，同时共享持久化偏好和引导步骤。
+- 在移动端采用新名称之前，桌面端名称与移动端“设备互联”界面不同；桌面端配对提示保留移动端标签，确保操作指引准确。
+- 移动端应用（`CherryHQ/cherry-studio-app`）仍提示用户在电脑上打开“设备互联”。在该仓库的后续改动更新这段文案之前，这些用户可以通过未变的设置位置和 `MonitorSmartphone` 图标或侧栏找到入口。
+- 在一个面板中开始扫码会使其他所有面板的二维码失效；其他面板显示已替换状态，而不是静默失效的二维码。从显示二维码的标签页切走再切回后，需要重新开始扫码。
 - 开发参考 `docs/dev/references/api-gateway/README.md` 和 `docs/website/content/` 下的公开指南已描述新名称和入口；公开指南中的截图仍显示旧标题。
 - 同一变更移除 `.agents/notes/proposed/feature/2026-12-14-phone-remote-app.{md,zh.md,i18n.yaml}`。
 
@@ -60,3 +69,4 @@ Status: implemented
 - AC4 — `pnpm test:shared src/shared/data/preference/__tests__/preferenceSchemas.test.ts`：检查新安装默认值缺少“手机遥控电脑”快捷方式。
 - AC5 — `pnpm test:main src/main/data/db/seeding/seeders/__tests__/phoneRemoteShortcutSeeder.test.ts`：检查重排、重复已有固定项、创建缺失的偏好行以及取消固定后重新加入。
 - AC6 — `pnpm test:renderer src/renderer/components/chat/messages/markdown/__tests__/Link.test.tsx src/renderer/pages/settings/__tests__/SettingsPage.test.tsx`，以及 `pnpm build:builtin-knowledge:check`：检查助手链接把 `/app/phone-remote` 当作文件打开、设置入口缺失以及 Cherry Assistant 清单过期。
+- AC7 — `pnpm test:main src/main/services/remoteAccess/__tests__/RemoteAccessService.test.ts` 和 `pnpm test:renderer src/renderer/components/DeviceConnectionsPanel/__tests__/DeviceConnectionsPanel.test.tsx`：检查缺少 `invitation_created` 广播、面板保留已被替换的二维码、面板再次显示时创建邀请，以及保存中继时提交了另一个实例的草稿。

@@ -25,7 +25,15 @@ The feature owner decided on 2026-12-14, after the CherryIN product meeting, to 
 - The Launchpad shows a Phone Remote tile with its own `launchpad-phone-remote.svg` asset built on the `MonitorSmartphone` shape; it opens the app and can be pinned or unpinned like other app tiles.
 - The panel lives in `src/renderer/components/DeviceConnectionsPanel/`. The app page `src/renderer/pages/phoneRemote/PhoneRemotePage.tsx` and the Settings route `src/renderer/routes/settings/device-connections.tsx` both render it; the former Settings page directory is removed, no page imports another page and no UI is duplicated. The panel's shared style constant `settingsSelectContentClassName` moved to `components/settingsLayoutStyles.ts` and is re-exported from the Settings styles.
 - Both entries read and write the same persisted `settings.device_connections.step`, so onboarding progress is shared.
-- The Settings menu entry remains in the Automation group at `/settings/device-connections` with the `MonitorSmartphone` icon and the new name.
+- Each mounted panel instance uses its own DOM ids (`useId()`), so a Save button in one instance never submits another instance's form or its unsaved relay or endpoint draft.
+
+### Single pairing slot
+
+Main keeps one invitation and at most one pending claim, and creating an invitation replaces both. Because the app tab, a Settings tab and detached windows can each mount the panel, and the shell keeps hidden tabs mounted with React Activity, the panel makes that slot explicit:
+
+- A panel creates an invitation only when the user starts a scan or clicks Refresh QR code. Hiding a panel ends its scan, so showing it again returns to the idle state without creating an invitation.
+- `RemoteAccessService.createInvitation()` broadcasts `api_gateway.remote.invitation_created` with the new invitation id. Every visible panel refreshes its pending claims; a panel that shows a different invitation drops its QR code and shows `deviceConnections.pairing.replaced` ("QR code replaced in another tab or window") with the Refresh QR code button.
+- The Settings menu entry remains in the group labelled Efficiency (效率, key `settings.menuGroups.automation`) at `/settings/device-connections` with the `MonitorSmartphone` icon and the new name.
 
 ### Default pin and upgrade
 
@@ -47,8 +55,9 @@ The feature owner decided on 2026-12-14, after the CherryIN product meeting, to 
 ## Consequences
 
 - Existing users see Phone Remote appended once at the end of their sidebar after upgrading; removing it is permanent.
-- The desktop name differs from the mobile app's "Device Connections" screen until the mobile app adopts the new name; the pairing hint keeps the mobile label so instructions stay accurate.
-- The app tab and the Settings tab can mount the panel at the same time; each instance keeps its own in-memory pairing state while sharing persisted preferences and the onboarding step.
+- The desktop name differs from the mobile app's "Device Connections" screen until the mobile app adopts the new name; the desktop pairing hint keeps the mobile label so instructions stay accurate.
+- The mobile app (`CherryHQ/cherry-studio-app`) still tells users to open "Device Connections" on the computer. Until a follow-up there renames that copy, those users find the entry by its unchanged Settings position and `MonitorSmartphone` icon, or in the sidebar.
+- Starting a scan in one panel invalidates the QR code in every other panel; the other panels show the replaced state instead of a silently dead QR code. Switching away from a tab that shows a QR code and back requires starting the scan again.
 - The developer reference `docs/dev/references/api-gateway/README.md` and the public guides under `docs/website/content/` describe the new name and entry points; screenshots in the public guides still show the previous title.
 - The same change removes `.agents/notes/proposed/feature/2026-12-14-phone-remote-app.{md,zh.md,i18n.yaml}`.
 
@@ -60,3 +69,4 @@ The feature owner decided on 2026-12-14, after the CherryIN product meeting, to 
 - AC4 — `pnpm test:shared src/shared/data/preference/__tests__/preferenceSchemas.test.ts`: catches a new-install default without the Phone Remote shortcut.
 - AC5 — `pnpm test:main src/main/data/db/seeding/seeders/__tests__/phoneRemoteShortcutSeeder.test.ts`: catches reordering, duplicating an existing pin, creating a missing preference row and re-adding after unpin.
 - AC6 — `pnpm test:renderer src/renderer/components/chat/messages/markdown/__tests__/Link.test.tsx src/renderer/pages/settings/__tests__/SettingsPage.test.tsx` plus `pnpm build:builtin-knowledge:check`: catches an assistant link that opens `/app/phone-remote` as a file, a missing Settings entry and a stale Cherry Assistant manifest.
+- AC7 — `pnpm test:main src/main/services/remoteAccess/__tests__/RemoteAccessService.test.ts` and `pnpm test:renderer src/renderer/components/DeviceConnectionsPanel/__tests__/DeviceConnectionsPanel.test.tsx`: catches a missing `invitation_created` broadcast, a panel that keeps a replaced QR code, a panel that creates an invitation when shown again, and a relay Save that submits another instance's draft.
