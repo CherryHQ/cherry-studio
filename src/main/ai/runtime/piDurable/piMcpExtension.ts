@@ -47,12 +47,19 @@ export function isPiToolDisabled(
   const functionCallName = buildFunctionCallToolName(tool.serverName, tool.name)
   const serverToolName = `mcp__${serverId}__${tool.name}`
   const serverNamedTool = `mcp__${tool.serverName}__${tool.name}`
+  // Stored exclusions may carry the pre-readable-name runtime form, built from the server id
+  // with Pi sanitization (UUID hyphens become underscores); keep matching it after the rename.
+  const legacyRuntimeName = buildPiMcpToolName(serverId, tool.name, false, serverId)
+  const readableRuntimeName = buildPiMcpToolName(tool.serverName, tool.name, false, serverId)
   return (
     disabledTools.has(functionCallName) ||
     disabledTools.has(serverToolName) ||
+    disabledTools.has(legacyRuntimeName) ||
+    disabledTools.has(readableRuntimeName) ||
     disabledTools.has(`${LEGACY_DSH_TOOL_PREFIX}${functionCallName}`) ||
     disabledTools.has(`${LEGACY_DSH_TOOL_PREFIX}${serverToolName}`) ||
     disabledTools.has(`${LEGACY_DSH_TOOL_PREFIX}${serverNamedTool}`) ||
+    disabledTools.has(`${LEGACY_DSH_TOOL_PREFIX}${legacyRuntimeName}`) ||
     (serverId === CHERRY_MCP_SERVER.CHERRY_TOOLS &&
       (tool.name === KB_LIST_TOOL_NAME || tool.name === KB_READ_TOOL_NAME) &&
       disabledTools.has(toCherryBuiltinRuntimeName(KB_SEARCH_TOOL_NAME)))
