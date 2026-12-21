@@ -1042,6 +1042,15 @@ export class McpTaskService extends BaseService {
           : current.expiresAt
 
     if (detailed.status === 'working') {
+      const prevRemoteUpdatedAtMs = this.taskUpdateState.get(taskId)?.lastRemoteUpdatedAtMs
+      // Keep outstanding/fulfilled prompt identity until a strictly newer working snapshot confirms advancement.
+      if (
+        prevRemoteUpdatedAtMs !== undefined &&
+        (!Number.isFinite(remoteUpdatedAtMs) || remoteUpdatedAtMs <= prevRemoteUpdatedAtMs) &&
+        (current.status === 'input_required' || current.fulfilledInputKeys !== null)
+      ) {
+        return
+      }
       const monitorState = this.monitors.get(taskId)
       if (monitorState) {
         monitorState.fulfilledInputKeys.clear()
