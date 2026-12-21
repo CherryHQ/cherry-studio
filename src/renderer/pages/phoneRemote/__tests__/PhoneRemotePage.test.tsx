@@ -4,7 +4,11 @@ import { render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { assert, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { WindowFrameProvider } from '@renderer/components/chat/shell/WindowFrameContext'
 import enUS from '@renderer/i18n/locales/en-us.json'
+import { ipcApi } from '@renderer/ipc'
+import { toast } from '@renderer/services/toast'
+import { isMac } from '@renderer/utils/platform'
 
 import PhoneRemotePage from '../PhoneRemotePage'
 
@@ -41,6 +45,35 @@ describe('PhoneRemotePage', () => {
     expect(screen.getByText(enUS['deviceConnections.title'])).toBeInTheDocument()
     await userEvent.click(screen.getByRole('button', { name: enUS['deviceConnections.guide.continue'] }))
     expect(MockUseCacheUtils.getPersistCacheValue('settings.device_connections.step')).toBe('connect')
+  })
+
+  it('lets a detached window retry again after a failed identity recovery', async () => {
+    MockUseCacheUtils.setPersistCacheValue('settings.device_connections.step', 'connect')
+    MockUseCacheUtils.setSharedCacheValue('feature.remote_access.identity_failure', { status: 'retry' })
+    const route = 'api_gateway.remote.recover_identity'
+    const request = vi.mocked(ipcApi.request)
+    render(
+      <WindowFrameProvider value={{ mode: 'window' }}>
+        <PhoneRemotePage />
+      </WindowFrameProvider>
+    )
+    expect(request).toHaveBeenCalledWith(route, { action: 'check' })
+
+    const retry = screen.getByRole('button', { name: enUS['common.retry'] })
+    request.mockResolvedValueOnce(false)
+    await userEvent.click(retry)
+    expect(request).toHaveBeenLastCalledWith(route, { action: 'retry' })
+    expect(toast.error).toHaveBeenCalledWith(enUS['deviceConnections.identity.unavailable'])
+    const warning = isMac ? enUS['deviceConnections.identity.keychain'] : enUS['deviceConnections.identity.unavailable']
+    expect(screen.getByText(warning)).toBeVisible()
+    expect(retry).toBeVisible()
+    expect(retry).toBeEnabled()
+
+    request.mockResolvedValueOnce(true)
+    await userEvent.click(retry)
+    expect(request).toHaveBeenLastCalledWith(route, { action: 'retry' })
+    expect(toast.success).toHaveBeenCalledWith(enUS['common.success'])
+    expect(retry).toBeEnabled()
   })
 
   it('starts the pairing step at the top after scrolling down to continue', async () => {
