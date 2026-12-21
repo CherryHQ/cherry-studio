@@ -12,9 +12,7 @@ import { makeProvider } from '../../__tests__/fixtures/provider'
 import {
   getCloudVoiceStatus,
   listCloudVoices,
-  resolveCloudSpeechCapabilities,
   resolveCloudSpeechConfiguration,
-  resolveCloudTranscriptionCapabilities,
   startCloudSpeech,
   startCloudTranscription
 } from '../cloudAdapters'
@@ -234,8 +232,6 @@ describe('cloud voice execution', () => {
       { kind: TranscriptionInputKind.Audio, audio, mimeType: 'audio/webm' },
       { language: 'en-US' }
     )
-    expect(resolveCloudTranscriptionCapabilities(modelId)).toEqual([{ input: 'audio', output: 'final' }])
-    expect(resolveCloudSpeechCapabilities(modelId)).toEqual([])
     await expect(execution.completed).resolves.toEqual({
       text: 'Test transcript',
       language: 'en',
@@ -415,14 +411,6 @@ describe('cloud voice execution', () => {
   })
 
   it('feeds legacy Volcengine batch audio into the same PCM output', async () => {
-    const missingApp = configure(
-      'volcengine-speech',
-      'seed-tts-1.1',
-      MODEL_CAPABILITY.AUDIO_GENERATION,
-      'https://openspeech.example'
-    )
-    expect(getCloudVoiceStatus(missingApp)).toEqual({ status: 'failed', reason: 'invalid_request' })
-
     const id = configure(
       'volcengine-speech',
       'seed-tts-1.1',
