@@ -13,6 +13,7 @@ import {
   DialogTitle,
   Dropzone,
   Input,
+  ScrollArea,
   Tabs,
   TabsContent,
   TabsList,
@@ -23,13 +24,13 @@ import { useInvalidateSkills, useSkillInstall } from '@renderer/hooks/useSkills'
 import { ipcApi } from '@renderer/ipc'
 import { toast } from '@renderer/services/toast'
 import { safeValidateMcpConfig } from '@renderer/types/mcp'
-import { parseJSON } from '@renderer/utils/json'
+import { formatZodError } from '@renderer/utils/error'
 import type { PluginCatalogItem, PluginInstallPreview } from '@shared/ipc/schemas/plugin'
 import { AbsoluteFilePathSchema } from '@shared/types/file'
 import { createFilePathHandle } from '@shared/utils/file'
 import { parseSkillSourceUrl } from '@shared/utils/skillMarketplace'
 
-import { PluginInstallReviewContent } from './PluginInstallReviewDialog'
+import { PluginInstallReviewContent, PluginInstallReviewHeader } from './PluginInstallReviewDialog'
 
 export type InstallExtensionSourceTab = 'url' | 'local_dir' | 'zip'
 export type InstallExtensionScope = 'all' | 'skill'
@@ -70,6 +71,7 @@ export function InstallExtensionDialog({
   const [installing, setInstalling] = useState(false)
   const [errorMessage, setErrorMessage] = useState<string | null>(null)
   const [preview, setPreview] = useState<PluginInstallPreview | null>(null)
+  const isMissingRequiredSkills = isSkillScope && preview?.skills.length === 0
   const previewRef = useRef<PluginInstallPreview | null>(null)
   previewRef.current = preview
 
@@ -93,19 +95,26 @@ export function InstallExtensionDialog({
   }, [])
 
   const tryHandoffJsonContent = useCallback(
-    (content: string): boolean => {
-      const parsedJson = parseJSON(content)
-      const validated = parsedJson ? safeValidateMcpConfig(parsedJson) : { error: new Error('invalid') }
-      if (!validated.error && onHandoffMcpJson) {
-        void cancelActivePreview(previewRef.current)
-        resetState()
-        onOpenChange(false)
-        onHandoffMcpJson(content)
-        return true
+    (content: string): string | null => {
+      const invalidMessage = t('settings.mcp.addServer.importFrom.invalid')
+      let parsedJson: unknown
+      try {
+        parsedJson = JSON.parse(content.trim())
+      } catch {
+        return invalidMessage
       }
-      return false
+
+      const validated = safeValidateMcpConfig(parsedJson)
+      if (validated.error) return formatZodError(validated.error)
+      if (!onHandoffMcpJson) return invalidMessage
+
+      void cancelActivePreview(previewRef.current)
+      resetState()
+      onOpenChange(false)
+      onHandoffMcpJson(content)
+      return null
     },
-    [cancelActivePreview, onHandoffMcpJson, onOpenChange, resetState]
+    [cancelActivePreview, onHandoffMcpJson, onOpenChange, resetState, t]
   )
 
   const previewArchiveFile = useCallback(
@@ -114,8 +123,8 @@ export function InstallExtensionDialog({
       if (lowerName.endsWith('.json') && !isSkillScope) {
         try {
           const text = await file.text()
-          if (tryHandoffJsonContent(text)) return
-          setErrorMessage(t('settings.mcp.addServer.importFrom.invalid'))
+          const handoffError = tryHandoffJsonContent(text)
+          if (handoffError) setErrorMessage(handoffError)
         } catch (error) {
           setErrorMessage(error instanceof Error ? error.message : t('settings.mcp.addServer.importFrom.invalid'))
         }
@@ -241,8 +250,8 @@ export function InstallExtensionDialog({
       if (filePath.toLowerCase().endsWith('.json') && !isSkillScope) {
         try {
           const content = await ipcApi.request('file.read_text', { path: AbsoluteFilePathSchema.parse(filePath) })
-          if (tryHandoffJsonContent(content)) return
-          setErrorMessage(t('settings.mcp.addServer.importFrom.invalid'))
+          const handoffError = tryHandoffJsonContent(content)
+          if (handoffError) setErrorMessage(handoffError)
         } catch (error) {
           setErrorMessage(error instanceof Error ? error.message : t('settings.mcp.addServer.importFrom.invalid'))
         }
@@ -273,8 +282,8 @@ export function InstallExtensionDialog({
       setErrorMessage(null)
       try {
         const content = await ipcApi.request('file.read_text', { path: AbsoluteFilePathSchema.parse(trimmed) })
-        if (tryHandoffJsonContent(content)) return
-        setErrorMessage(t('settings.mcp.addServer.importFrom.invalid'))
+        const handoffError = tryHandoffJsonContent(content)
+        if (handoffError) setErrorMessage(handoffError)
       } catch (error) {
         setErrorMessage(error instanceof Error ? error.message : t('settings.mcp.addServer.importFrom.invalid'))
       } finally {
@@ -327,11 +336,14 @@ export function InstallExtensionDialog({
   }
 
   const handleConfirm = async () => {
-    if (!preview) return
+    if (!preview || isMissingRequiredSkills) return
     setInstalling(true)
     setErrorMessage(null)
     try {
-      const installed = await ipcApi.request('plugin.install.confirm', { previewId: preview.previewId })
+      const installed = await ipcApi.request('plugin.install.confirm', {
+        previewId: preview.previewId,
+        ...(isSkillScope && { requireSkills: true })
+      })
       await Promise.allSettled([
         invalidateCache('/mcp-servers'),
         installed.skills.length > 0 ? invalidateSkills() : Promise.resolve()
@@ -353,28 +365,34 @@ export function InstallExtensionDialog({
     <Dialog open={open} onOpenChange={handleOpenChange}>
       <DialogContent
         size="lg"
+        className="flex max-h-[calc(100dvh-2rem)] flex-col"
         closeLabel={t('common.close')}
         closeOnOverlayClick={!installing && !loading}
         data-testid="install-extension-dialog">
-        <DialogHeader>
-          <DialogTitle>
-            {preview
-              ? t('settings.plugins.installReviewTitle')
-              : isSkillScope
-                ? t('extensions.install.skill.title')
-                : t('extensions.install.title')}
-          </DialogTitle>
-          <DialogDescription>
-            {preview
-              ? t('settings.plugins.installReviewDescription')
-              : isSkillScope
-                ? t('extensions.install.skill.description')
-                : t('extensions.install.description')}
-          </DialogDescription>
-        </DialogHeader>
+        {isMissingRequiredSkills ? (
+          <DialogHeader>
+            <DialogTitle>{t('settings.skills.title')}</DialogTitle>
+            <DialogDescription role="alert" className="text-destructive">
+              {preview.mcpServers.length > 0
+                ? t('extensions.install.skill.no_skills_mcp_only')
+                : t('extensions.install.skill.no_skills')}
+            </DialogDescription>
+          </DialogHeader>
+        ) : preview ? (
+          <PluginInstallReviewHeader preview={preview} />
+        ) : (
+          <DialogHeader>
+            <DialogTitle>
+              {isSkillScope ? t('extensions.install.skill.title') : t('extensions.install.title')}
+            </DialogTitle>
+            <DialogDescription>
+              {isSkillScope ? t('extensions.install.skill.description') : t('extensions.install.description')}
+            </DialogDescription>
+          </DialogHeader>
+        )}
 
         {!preview ? (
-          <div className="flex flex-col gap-4">
+          <ScrollArea className="-m-1 min-h-0" contentProps={{ className: 'flex flex-col gap-4 p-1 pr-3' }}>
             <Tabs variant="line" value={sourceTab} onValueChange={handleTabChange}>
               <TabsList className="w-full border-b border-border-subtle">
                 <TabsTrigger value="url" className="gap-1.5">
@@ -529,8 +547,10 @@ export function InstallExtensionDialog({
               </TabsContent>
             </Tabs>
 
-            {errorMessage && <Alert type="error" showIcon description={errorMessage} />}
-          </div>
+            {errorMessage && (
+              <Alert type="error" showIcon className="whitespace-pre-line wrap-anywhere" description={errorMessage} />
+            )}
+          </ScrollArea>
         ) : (
           <PluginInstallReviewContent preview={preview} errorMessage={errorMessage} />
         )}
@@ -586,7 +606,7 @@ export function InstallExtensionDialog({
                 type="button"
                 size="sm"
                 className="h-8"
-                disabled={installing}
+                disabled={installing || isMissingRequiredSkills}
                 onClick={() => void handleConfirm()}>
                 {installing
                   ? t('settings.plugins.installing')

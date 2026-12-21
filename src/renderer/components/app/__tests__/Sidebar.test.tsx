@@ -9,6 +9,7 @@ import type * as UIModule from '@cherrystudio/ui'
 import { createSidebarShortcutId, type SidebarShortcutItem } from '@shared/data/preference/preferenceTypes'
 
 import { createSidebarShortcutTarget } from '../../../utils/sidebar'
+import type { ResolvedSidebarEntry } from '../../Sidebar'
 import type * as SidebarConstantsModule from '../../Sidebar/constants'
 import type * as SidebarFooterModule from '../../Sidebar/SidebarFooter'
 
@@ -107,15 +108,7 @@ vi.mock('../../Sidebar', async () => {
   const constants = await vi.importActual<typeof SidebarConstantsModule>('../../Sidebar/constants')
   const { SidebarFooter } = await vi.importActual<typeof SidebarFooterModule>('../../Sidebar/SidebarFooter')
 
-  type Entry = {
-    key: string
-    dataUi?: string
-    label: string
-    disabled?: boolean
-    onOpen: () => void
-    contextMenuItems: Array<{ id: string; label: string; enabled?: boolean; onSelect: () => void }>
-  }
-  const renderEntry = (entry: Entry) => (
+  const renderEntry = (entry: ResolvedSidebarEntry) => (
     <li key={entry.key} aria-label={entry.label}>
       <button
         type="button"
@@ -124,11 +117,13 @@ vi.mock('../../Sidebar', async () => {
         onClick={() => !entry.disabled && entry.onOpen()}>
         {entry.label}
       </button>
-      {entry.contextMenuItems.map((item) => (
-        <button key={item.id} type="button" disabled={item.enabled === false} onClick={item.onSelect}>
-          {item.label}
-        </button>
-      ))}
+      {entry.contextMenuItems
+        ?.filter((item) => item.type === 'command')
+        .map((item) => (
+          <button key={item.id} type="button" disabled={item.enabled === false} onClick={item.run}>
+            {item.label}
+          </button>
+        ))}
     </li>
   )
 
@@ -151,8 +146,8 @@ vi.mock('../../Sidebar', async () => {
       userAction
     }: {
       width?: number
-      entries: Entry[]
-      fixedEntry?: Entry
+      entries: ResolvedSidebarEntry[]
+      fixedEntry?: ResolvedSidebarEntry
       isFloating?: boolean
       floatingOpen?: boolean
       onEntriesReorder: (event: { oldIndex: number; newIndex: number }) => void

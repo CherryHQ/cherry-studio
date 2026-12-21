@@ -1,0 +1,86 @@
+diff --git a/dist/ext/tasks/index.cjs b/dist/ext/tasks/index.cjs
+index 603ef057b3b0c6b2664f471a830b6fd3cd376659..48dce49129362e37e871af16c7aae86077e9447c 100644
+--- a/dist/ext/tasks/index.cjs
++++ b/dist/ext/tasks/index.cjs
+@@ -29,6 +29,9 @@ var TasksClientExtension = class {
+ 	id = _modelcontextprotocol_core_ext_tasks.TASKS_EXTENSION_ID;
+ 	#client;
+ 	#outputChecks = /* @__PURE__ */ new Map();
++	releaseTaskOutputCheck(taskId) {
++		return this.#outputChecks.delete(taskId);
++	}
+ 	/**
+ 	* Binds this instance to the client and lets `tools/call` answer with a
+ 	* task handle. The client calls this for each entry in `extensions`.
+@@ -87,6 +90,7 @@ var TasksClientExtension = class {
+ 			params: { taskId }
+ 		}, _modelcontextprotocol_core_ext_tasks.DetailedTaskSchema, options);
+ 		const check = this.#outputChecks.get(taskId);
++		if (TERMINAL.has(task.status)) this.#outputChecks.delete(taskId);
+ 		if (task.status === "completed" && check !== void 0) {
+ 			const result = _modelcontextprotocol_core_internal.CallToolResultSchema.safeParse(task.result);
+ 			if (!result.success) throw new require_src.SdkError(require_src.SdkErrorCode.InvalidResult, `Task "${taskId}" completed with a result that is not a tool result`);
+@@ -97,7 +101,6 @@ var TasksClientExtension = class {
+ 				isError
+ 			});
+ 		}
+-		if (TERMINAL.has(task.status)) this.#outputChecks.delete(taskId);
+ 		return task;
+ 	}
+ 	/** `tasks/update`: answers outstanding input requests. Partial answers are accepted. */
+diff --git a/dist/ext/tasks/index.d.cts b/dist/ext/tasks/index.d.cts
+index 85e98424fb031b1467dfc219d42cec4c1c95682e..e3d6b925e8970bb3d72252b2684e24e878496f6a 100644
+--- a/dist/ext/tasks/index.d.cts
++++ b/dist/ext/tasks/index.d.cts
+@@ -53,6 +53,8 @@ type TerminalTask = Extract<DetailedTask$1, {
+ declare class TasksClientExtension implements ClientExtension {
+   #private;
+   readonly id = "io.modelcontextprotocol/tasks";
++  /** Drop the saved validator when the caller stops polling or receives a terminal notification. */
++  releaseTaskOutputCheck(taskId: string): boolean;
+   /**
+    * Binds this instance to the client and lets `tools/call` answer with a
+    * task handle. The client calls this for each entry in `extensions`.
+diff --git a/dist/ext/tasks/index.d.mts b/dist/ext/tasks/index.d.mts
+index 71def38dc23b64dac468c64e23c494b7f87efb28..71c28ffc7ebab6544636ae5ec5295f44a295e22e 100644
+--- a/dist/ext/tasks/index.d.mts
++++ b/dist/ext/tasks/index.d.mts
+@@ -53,6 +53,8 @@ type TerminalTask = Extract<DetailedTask$1, {
+ declare class TasksClientExtension implements ClientExtension {
+   #private;
+   readonly id = "io.modelcontextprotocol/tasks";
++  /** Drop the saved validator when the caller stops polling or receives a terminal notification. */
++  releaseTaskOutputCheck(taskId: string): boolean;
+   /**
+    * Binds this instance to the client and lets `tools/call` answer with a
+    * task handle. The client calls this for each entry in `extensions`.
+diff --git a/dist/ext/tasks/index.mjs b/dist/ext/tasks/index.mjs
+index fe085d6c4db49c45d0e6d0024bcd9c8a4316e9f9..9f278b25b3128ac7ceee8067afb8b00800d40e3d 100644
+--- a/dist/ext/tasks/index.mjs
++++ b/dist/ext/tasks/index.mjs
+@@ -26,6 +26,9 @@ var TasksClientExtension = class {
+ 	id = TASKS_EXTENSION_ID$1;
+ 	#client;
+ 	#outputChecks = /* @__PURE__ */ new Map();
++	releaseTaskOutputCheck(taskId) {
++		return this.#outputChecks.delete(taskId);
++	}
+ 	/**
+ 	* Binds this instance to the client and lets `tools/call` answer with a
+ 	* task handle. The client calls this for each entry in `extensions`.
+@@ -84,6 +87,7 @@ var TasksClientExtension = class {
+ 			params: { taskId }
+ 		}, DetailedTaskSchema, options);
+ 		const check = this.#outputChecks.get(taskId);
++		if (TERMINAL.has(task.status)) this.#outputChecks.delete(taskId);
+ 		if (task.status === "completed" && check !== void 0) {
+ 			const result = CallToolResultSchema.safeParse(task.result);
+ 			if (!result.success) throw new SdkError(SdkErrorCode.InvalidResult, `Task "${taskId}" completed with a result that is not a tool result`);
+@@ -94,7 +98,6 @@ var TasksClientExtension = class {
+ 				isError
+ 			});
+ 		}
+-		if (TERMINAL.has(task.status)) this.#outputChecks.delete(taskId);
+ 		return task;
+ 	}
+ 	/** `tasks/update`: answers outstanding input requests. Partial answers are accepted. */

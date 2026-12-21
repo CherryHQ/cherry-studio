@@ -98,9 +98,9 @@ describe('AvatarPicker', () => {
   it('keeps fixed w-80 popover width across Avatar and Emoji tabs and supports bottom color swatches', async () => {
     const user = userEvent.setup()
     const onPresetSelect = vi.fn()
-    render(
+    const picker = (emoji: string) => (
       <AvatarPicker
-        emoji="cherry-ip:sprout"
+        emoji={emoji}
         open
         onOpenChange={vi.fn()}
         onEmojiChange={vi.fn()}
@@ -112,6 +112,8 @@ describe('AvatarPicker', () => {
       />
     )
 
+    const { rerender } = render(picker('cherry-ip:sprout'))
+
     const popover = document.querySelector('[data-slot="popover-content"]')
     expect(popover?.className).toContain('w-80')
     expect(popover?.className).toContain('max-h-(--radix-popover-content-available-height)')
@@ -119,16 +121,32 @@ describe('AvatarPicker', () => {
 
     const selectedSwatch = screen.getByRole('button', { name: 'library.config.dialogs.create.avatar_colors.cherry' })
     expect(selectedSwatch.className).toContain('ring-2')
-    const unselectedSwatch = screen.getByRole('button', { name: 'library.config.dialogs.create.avatar_colors.ink' })
-    expect(unselectedSwatch).toHaveAttribute('aria-pressed', 'false')
-    expect(unselectedSwatch).toHaveClass('border', 'border-foreground/40', 'focus-visible:border-ring')
-
     // Click Cobalt swatch at the bottom -> calls onPresetSelect with keepOpen=true and color='cobalt'
     await user.click(screen.getByRole('button', { name: 'library.config.dialogs.create.avatar_colors.cobalt' }))
     expect(onPresetSelect).toHaveBeenCalledWith('sprout', true, 'cobalt')
 
+    rerender(picker('cherry-ip:sprout:cobalt'))
+    expect(screen.getByRole('button', { name: 'library.config.dialogs.create.avatar_colors.cobalt' })).toHaveAttribute(
+      'aria-pressed',
+      'true'
+    )
+    const unselectedSwatch = screen.getByRole('button', { name: 'library.config.dialogs.create.avatar_colors.ink' })
+    expect(unselectedSwatch).toHaveAttribute('aria-pressed', 'false')
+    expect(unselectedSwatch).toHaveClass(
+      'border',
+      'border-foreground/40',
+      'dark:border-foreground/65',
+      'focus-visible:border-ring',
+      'dark:focus-visible:border-ring'
+    )
+
     // Switch to Emoji tab -> popover keeps the exact same w-80 class
     await user.click(screen.getByRole('tab', { name: 'library.config.dialogs.create.avatar_emoji_tab' }))
     expect(document.querySelector('[data-slot="popover-content"]')?.className).toContain('w-80')
+
+    // Both wrappers must shrink when the outer scrollbar takes space from the emoji list.
+    const panel = screen.getByRole('tabpanel', { name: 'library.config.dialogs.create.avatar_emoji_tab' })
+    expect(panel.closest('fieldset')).toHaveClass('min-w-0')
+    expect(panel).toHaveClass('w-full', 'min-w-0')
   })
 })

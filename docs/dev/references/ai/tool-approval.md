@@ -16,6 +16,8 @@ sources:
   - src/main/ai/runtime/claudeCode/ToolApprovalRegistry.ts
   - src/main/ai/runtime/claudeCode/hooks.ts
   - src/main/ai/toolApproval/ToolApprovalRegistry.ts
+  - src/main/ai/toolApproval/toolDecision.ts
+  - src/main/ai/toolApproval/mcpAccess.ts
   - src/main/ai/toolApproval/builtinToolPolicyRegistry.ts
   - src/main/ai/toolApproval/commandPolicy/index.ts
   - src/main/ai/toolApproval/commandPolicy/checkCommand.ts
@@ -27,8 +29,12 @@ sources:
   - src/main/ai/toolApproval/commandPolicy/command-policy.json
   - src/main/ai/toolApproval/commandPolicy/builtinDestructiveDetector.ts
   - src/main/ai/runtime/piDurable/piApprovalFacts.ts
-  - packages/agent-behavior/src/orchestration/gate.ts
+  - packages/agent-runtime-pi-durable/src/behavior/orchestration/gate.ts
   - src/main/ai/toolApproval/builtinToolPolicy.ts
+  - src/main/ai/toolApproval/toolGuards.ts
+  - src/main/ai/toolApproval/dependencyGuard.ts
+  - src/main/ai/toolApproval/userDataSqliteGuard.ts
+  - src/main/ai/runtime/claudeCode/guardRules.ts
   - src/main/ai/mcp/createMcpBridgeServer.ts
   - src/main/ai/mcp/McpRuntimeService.ts
   - src/main/ai/mcp/mcpRequestOptions.ts
@@ -86,16 +92,16 @@ The normal permission mode and hard tool denials still apply.
 The composer identifies the requesting Agent or subagent. Child requests carry the
 spawning tool-call ID in provider metadata; the card uses that identity to show the
 matching task name and background status, with a link to the task in Agent sessions.
-Shell commands are shown in full in a scrollable, copyable preview. The optional
-rejection reason expands on demand. Opening task details or expanding the reason
-with Enter never submits an approval decision.
+Shell commands are shown in full in a scrollable, copyable preview. Write approvals
+include the proposed contents even when the completed tool row has no reliable diff.
+Questions and approvals appear above the composer. The normal draft stays mounted
+and its tools are disabled until the decision is complete. Provider-defined choices
+keep their option IDs. An adapter can also declare `acceptsDenialReason` when it
+can send feedback with a temporary denial. Local Claude Code returns that text in
+the `canUseTool` denial message. Requests limited to option IDs omit the editor.
 
-The composer identifies the requesting Agent or subagent. Child requests carry the
-spawning tool-call ID in provider metadata; the card uses that identity to show the
-matching task name and background status, with a link to the task in Agent sessions.
-Shell commands are shown in full in a scrollable, copyable preview. The optional
-rejection reason expands on demand. Opening task details or expanding the reason
-with Enter never submits an approval decision.
+Typing a reason removes the allow actions. Enter in the editor submits a non-empty
+rejection and does nothing when blank or during IME composition.
 
 For knowledge base imports, the approval card shows each write destination in
 input order. A batch item inherits the request folder unless the item specifies
@@ -156,6 +162,13 @@ it from persisted parts after reconnecting. A host refusal remains `output-denie
 a permitted call can still finish with a genuine execution error.
 
 ## Shell command policy
+
+Claude Code checks the effective mode in `system/init` before enabling approvals.
+A live switch must confirm the requested mode. While either check is pending,
+the guard and permission callback deny tool calls. A mismatch stops the session.
+The mandatory guard blocks execution on callback failure. Advisory callbacks
+run separately. Skill shell expansions use `PreSkillShellCommand` and the same
+guard rules. An expansion that needs approval cannot run inline.
 
 Claude Code, Pi and Pi Durable evaluate the complete shell invocation before execution.
 In `auto`, ordinary commands run without a first-use Shell grant. A matching risk rule or
@@ -299,6 +312,32 @@ and `dangerouslyDisableSandbox` runs the unwrapped tool on the host after `sandb
 `sandboxed`, which `decideApproval` allows outside plan mode unless a rule or the command policy
 requires approval.
 
+## Live tool access
+
+Main evaluates managed MCP access in `toolApproval/toolDecision.ts`. Claude Code
+checks it in both the pre-use hook and the permission callback. Pi Durable
+supplies the original call and current plan through `Approvals.authorize`.
+Chat maps the decision to AI SDK approval and checks access at execution.
+A missing or inactive server invalidates a bound handle. A remote Skill uses
+its server ID and Skill URI, independently of the wrapper tool's default.
+
+For ordinary external MCP tools, Auto Approve leaves the decision to the
+session. Interactive Default and Accept Edits still ask. Pi Auto can run
+these calls directly. Chat and remote Skills use their source settings.
+Manual tools ask in Default, Accept Edits and Auto. Full Access lifts ordinary
+manual approval. Disabled tools, explicit SDK asks and read-only restrictions
+still apply. Plan blocks external MCP calls whose read-only status is unknown.
+
+Claude Channel turns can run ordinary calls with Auto Approve without a Pi
+headless grant. A background child can still request consent by standalone
+message after the foreground stream ends. With no turn and no responder,
+a stale grant cannot authorize a call.
+
+A pending Pi approval keeps its original call key and thread. Main reads the
+current plan and restrictions on mode changes and after consent. A decision
+that still needs consent keeps the same card. The native answer memo survives
+replay. It cannot override a current block.
+
 ## Pi Durable headless tool approval
 
 Scheduled tasks (including Heartbeat) and validated cross-session deliveries grant
@@ -321,7 +360,7 @@ existing SDK and workspace rules.
 
 Pi Durable checks the calling root's own turn for `cron` mutations. External
 channels and other headless turns without the grant can use `cron list`
-but cannot create, update, or remove scheduled tasks through `cron`. This applies
+but cannot create, update, pause, resume, or remove scheduled tasks through `cron`. This applies
 even when the channel uses Full Access.
 
 ## Persistent decisions
@@ -395,7 +434,7 @@ carries only IDs, the card uses earlier streamed tool input, and a configured
 `src/main/ai/runtime/claudeCode/ClaudeCodeRuntimeDriver.ts`,
 `src/renderer/components/chat/messages/tools/model/projectToolCall.ts`,
 `src/main/ai/runtime/claudeCode/settingsBuilder.ts:335`). The pinned
-`@anthropic-ai/claude-agent-sdk` 0.3.311 (`package.json`) permits this through
+`@anthropic-ai/claude-agent-sdk` permits this through
 `PreToolUseHookSpecificOutput.updatedInput`. The renderer also
 cannot distinguish every JSON value type: the string `"false"` and boolean
 `false` render identically
@@ -471,13 +510,24 @@ The complete `allowedTools` list also includes `TaskCreate`, `TaskGet`,
 
 | Condition | Current behavior |
 |---|---|
-| `disabledAutoApproveTools` | Source policy forces listed tools to `approval: 'prompt'` before mode defaults, including `bypassPermissions` (`src/shared/ai/tools/mcpSourcePolicy.ts:35`, `src/main/ai/tools/adapters/claudeCode/agentTools.ts:76`, `src/shared/ai/claudecode/toolRules.ts:62`). That resolver result is not by itself a dialog: the callback must be reached and the background auto-allow must not apply; source-forced prompt alone does not set `requiresUserResponse` (`src/main/ai/runtime/claudeCode/settingsBuilder.ts:549`, `src/main/ai/runtime/claudeCode/settingsBuilder.ts:571`, `src/main/ai/runtime/claudeCode/settingsBuilder.ts:577`). |
-| `bypassPermissions` (Full Access) | Auto-approves unless source policy takes precedence in the resolver (`src/shared/ai/claudecode/toolRules.ts:76`). The SDK skips the callback on auto-approved paths, so the resolver alone does not guarantee per-call confirmation (`src/main/ai/runtime/claudeCode/hooks.ts:87`). |
-| `acceptEdits` | Auto-approves the built-in edit-tool set, not arbitrary external MCP tools (`src/shared/ai/claudecode/toolRules.ts:26`, `src/shared/ai/claudecode/toolRules.ts:80`). The SDK approves edits inside its working directories before the callback, so an edit callback that arrives in `acceptEdits` is an SDK escalation (outside those directories, or a sensitive file such as `.git/config`) and stays on the approval path; an out-of-workspace edit also holds through the `workspace-escape` guard (`src/main/ai/runtime/claudeCode/settingsBuilder.ts:607`, `src/main/ai/runtime/claudeCode/settingsBuilder.ts:807`). Bash stays on `prompt`: the SDK auto-approves its own path-checked filesystem commands before the callback, so a Bash call that reaches `canUseTool` is one the SDK escalated. |
+| `disabledAutoApproveTools` | The catalog records a manual preference. A managed call that still requires consent after mode evaluation must reach a responder, including calls from background children. |
+| `bypassPermissions` (Full Access) | The pre-use hook checks live access even when the SDK skips the permission callback. Ordinary manual approval is lifted. Disabled tools remain blocked. |
+| `acceptEdits` | Auto-approves the built-in edit-tool set. External MCP tools follow their own configuration (`src/shared/ai/claudecode/toolRules.ts:26`, `src/shared/ai/claudecode/toolRules.ts:80`). The SDK approves edits inside its working directories before the callback, so an edit callback that arrives in `acceptEdits` is an SDK escalation (outside those directories, or a sensitive file such as `.git/config`) and stays on the approval path; an out-of-workspace edit also holds through the `workspace-escape` guard (`src/main/ai/runtime/claudeCode/settingsBuilder.ts:607`, `src/main/ai/runtime/claudeCode/settingsBuilder.ts:807`). Bash stays on `prompt`: the SDK auto-approves its own path-checked filesystem commands before the callback, so a Bash call that reaches `canUseTool` is one the SDK escalated. |
 | No interactive responder | A call requiring a user response is denied when no responder is available; a missing approval emitter also denies. Ordinary background requests can auto-allow before these guards (`src/main/ai/runtime/claudeCode/settingsBuilder.ts:577`, `src/main/ai/runtime/claudeCode/settingsBuilder.ts:585`, `src/main/ai/runtime/claudeCode/settingsBuilder.ts:602`). |
 | `disabledTools` | Tools are omitted from exposure, and runtime calls are rejected; this is not an approval decision (`src/main/ai/tools/adapters/claudeCode/agentTools.ts:77`, `src/main/ai/mcp/McpRuntimeService.ts:728`). |
-| Explicit `updatedInput` from another caller | The decision adapter accepts replacement input; argument fidelity above describes this dialog, not every possible approval sender (`src/main/ai/runtime/claudeCode/ToolApprovalRegistry.ts:16`). |
+| Explicit `updatedInput` from another caller | For a managed MCP call, the grant must match the original arguments and source. A changed call needs fresh consent. |
 | OAuth authentication challenge | The URL transport can resend a request rejected before acceptance after credentials are reloaded or authorization completes, within the same approval (`src/main/ai/mcp/connections/ExternalMcpConnection.ts:260`). |
+
+## Shared built-in tool guards
+
+Claude Code and Pi Durable share the implementations for dependency-install checks
+and protection against writes to user SQLite data. Each runtime supplies its own
+invocation context to these checks; the rules run in-process, not as user shell hooks.
+
+| Check | Shared implementation | Claude Code adapter | Pi Durable adapter |
+|---|---|---|---|
+| Shared or global dependency installs and managed dependency changes | `toolApproval/dependencyGuard.ts` | `runtime/claudeCode/guardRules.ts` | `runtime/piDurable/piApprovalFacts.ts` |
+| User SQLite writes | `toolApproval/userDataSqliteGuard.ts` | `runtime/claudeCode/guardRules.ts` | `runtime/piDurable/piApprovalFacts.ts` |
 
 ## Why this design
 

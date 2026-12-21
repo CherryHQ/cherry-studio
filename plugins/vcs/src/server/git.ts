@@ -41,6 +41,20 @@ function sanitizeGitEnv(shellEnv: Readonly<Record<string, string>>): Record<stri
   return sanitized
 }
 
+/** Collapses terminal CR progress overwrites (`\r`) in captured Git stderr lines. */
+export function normalizeGitStderr(raw: string): string {
+  return raw
+    .replace(/\r\n/g, '\n')
+    .split('\n')
+    .map((line) => {
+      if (!line.includes('\r')) return line
+      const segments = line.split('\r').filter((segment) => segment.length > 0)
+      return segments.at(-1) ?? ''
+    })
+    .join('\n')
+    .trim()
+}
+
 export type GitUnavailableReason = 'not_found' | 'macos_clt_missing'
 
 export class GitUnavailableError extends Error {
@@ -55,15 +69,21 @@ export class GitUnavailableError extends Error {
 }
 
 export class GitCommandError extends Error {
+  readonly timedOut?: boolean
+
   constructor(
     message: string,
     readonly args: readonly string[],
     readonly exitCode: number | null,
     readonly stderr: string,
-    options?: { cause?: unknown }
+    readonly stdout: string = '',
+    options?: { cause?: unknown; timedOut?: boolean }
   ) {
     super(message, options)
     this.name = 'GitCommandError'
+    if (options?.timedOut !== undefined) {
+      this.timedOut = options.timedOut
+    }
   }
 }
 
@@ -71,11 +91,30 @@ export interface GitExecOptions {
   readonly cwd: string
   readonly signal?: AbortSignal
   readonly timeoutMs?: number
+  readonly env?: Readonly<Record<string, string>>
+  readonly skipHooks?: boolean
+  readonly onOutputLine?: (line: string) => void
+}
+
+export interface GitStreamOptions extends GitExecOptions {
+  readonly stallTimeoutMs?: number
+  readonly onStderrChunk?: (chunk: string) => void
+  readonly onStdoutChunk?: (chunk: string) => void
+}
+
+export interface GitEnvironmentStatus {
+  readonly installed: boolean
+  readonly reason?: GitUnavailableReason
+  readonly binaryPath: string | null
+  readonly version: string | null
 }
 
 export interface Git {
+  getEnvironmentStatus(signal?: AbortSignal): Promise<GitEnvironmentStatus>
   /** Runs `git` non-interactively and returns stdout; throws `GitCommandError` on a non-zero exit. */
   run(args: readonly string[], options: GitExecOptions): Promise<string>
+  /** Runs `git` streaming stderr/stdout chunks with stall timeout and full process-tree cleanup. */
+  runStreaming?(args: readonly string[], options: GitStreamOptions): Promise<string>
   /** Like `run`, but returns `false` instead of throwing when git exits non-zero. */
   succeeds(args: readonly string[], options: GitExecOptions): Promise<boolean>
   /** Streams NUL-delimited stdout records without buffering the entire output in memory. */
@@ -94,7 +133,8 @@ export interface CreateGitOptions {
  * Tools are installed, so a missing install never opens the OS install dialog.
  */
 export function createGit(system: System, platform: NodeJS.Platform = process.platform, opts?: CreateGitOptions): Git {
-  let resolved: Promise<string> | null = null
+  // In-flight discovery belongs to the caller and carries its cancellation signal.
+  let resolved: string | undefined
 
   async function guardMacOsShim(executable: string, signal?: AbortSignal): Promise<string> {
     if (platform === 'darwin' && (await isMacOsShim(executable))) {
@@ -118,20 +158,20 @@ export function createGit(system: System, platform: NodeJS.Platform = process.pl
     const override = (await opts?.getExecutableOverride?.())?.trim()
     const executablePromise = override
       ? guardMacOsShim(override, options.signal)
-      : (resolved ??= resolveExecutable(options.signal).catch((error: unknown) => {
-          resolved = null
-          throw error
-        }))
+      : (resolved ?? resolveExecutable(options.signal))
     const [executable, shellEnv] = await Promise.all([executablePromise, system.shellEnv(options.signal)])
     options.signal?.throwIfAborted()
+    if (!override) resolved ??= executable
     const finalArgs = platform === 'win32' ? ['-c', 'core.longpaths=true', ...args] : [...args]
-    return { executable, finalArgs, env: sanitizeGitEnv(shellEnv) }
+    if (options.skipHooks) finalArgs.unshift('-c', `core.hooksPath=${platform === 'win32' ? 'NUL' : '/dev/null'}`)
+    const baseEnv = sanitizeGitEnv(shellEnv)
+    return { executable, finalArgs, env: options.env ? { ...baseEnv, ...options.env } : baseEnv }
   }
 
   async function run(args: readonly string[], options: GitExecOptions): Promise<string> {
     const { executable, finalArgs, env } = await prepareExec(args, options)
     try {
-      const { stdout } = await execFileAsync(executable, finalArgs, {
+      const execution = execFileAsync(executable, finalArgs, {
         cwd: options.cwd,
         env,
         timeout: options.timeoutMs ?? DEFAULT_TIMEOUT_MS,
@@ -140,19 +180,287 @@ export function createGit(system: System, platform: NodeJS.Platform = process.pl
         windowsHide: true,
         encoding: 'utf8'
       })
-      return stdout
+      if (options.onOutputLine) {
+        const emit = options.onOutputLine
+        for (const stream of [execution.child.stdout, execution.child.stderr]) {
+          let pending = ''
+          stream?.on('data', (chunk: string | Buffer) => {
+            const lines = (pending + chunk.toString()).split(/[\r\n]+/)
+            pending = (lines.pop() ?? '').slice(0, 2048)
+            for (const line of lines) if (line) emit(line)
+          })
+          stream?.once('end', () => {
+            if (pending) emit(pending)
+          })
+        }
+      }
+      return (await execution).stdout
     } catch (error) {
       if (options.signal?.aborted) throw error
-      const failure = error as { code?: unknown; stderr?: unknown; message?: string }
-      const stderr = typeof failure.stderr === 'string' ? failure.stderr.trim() : ''
+      const failure = error as { code?: unknown; stderr?: unknown; stdout?: unknown; message?: string }
+      const stderr = typeof failure.stderr === 'string' ? normalizeGitStderr(failure.stderr) : ''
+      const stdout = typeof failure.stdout === 'string' ? failure.stdout : ''
       throw new GitCommandError(
         `git ${args.join(' ')} failed: ${stderr || failure.message || 'unknown error'}`,
         args,
         typeof failure.code === 'number' ? failure.code : null,
         stderr,
+        stdout,
         { cause: error }
       )
     }
+  }
+
+  async function runStreaming(args: readonly string[], options: GitStreamOptions): Promise<string> {
+    const { executable, finalArgs, env } = await prepareExec(args, options)
+
+    return await new Promise<string>((resolve, reject) => {
+      options.signal?.throwIfAborted()
+
+      const child = spawn(executable, finalArgs, {
+        cwd: options.cwd,
+        env,
+        windowsHide: true,
+        detached: process.platform !== 'win32',
+        stdio: ['ignore', 'pipe', 'pipe']
+      })
+
+      const stdoutDecoder = new StringDecoder('utf8')
+      const stderrDecoder = new StringDecoder('utf8')
+      let stdout = ''
+      let stderr = ''
+      let settled = false
+      let terminating = false
+      let aborted = false
+      let stallTimedOut = false
+      let totalTimedOut = false
+      let stallTimer: ReturnType<typeof setTimeout> | null = null
+      let totalTimer: ReturnType<typeof setTimeout> | null = null
+      let sigkillTimer: ReturnType<typeof setTimeout> | null = null
+      let reapFallbackTimer: ReturnType<typeof setTimeout> | null = null
+
+      const clearAllTimers = () => {
+        if (stallTimer !== null) {
+          clearTimeout(stallTimer)
+          stallTimer = null
+        }
+        if (totalTimer !== null) {
+          clearTimeout(totalTimer)
+          totalTimer = null
+        }
+        if (sigkillTimer !== null) {
+          clearTimeout(sigkillTimer)
+          sigkillTimer = null
+        }
+        if (reapFallbackTimer !== null) {
+          clearTimeout(reapFallbackTimer)
+          reapFallbackTimer = null
+        }
+      }
+
+      const abortError = (): unknown => {
+        try {
+          options.signal?.throwIfAborted()
+        } catch (err) {
+          return err
+        }
+        const err = new Error('The operation was aborted')
+        err.name = 'AbortError'
+        return err
+      }
+
+      const finish = (err?: unknown, output = '') => {
+        if (settled) return
+        settled = true
+        clearAllTimers()
+        options.signal?.removeEventListener('abort', onAbort)
+        if (err !== undefined) reject(err)
+        else resolve(output)
+      }
+
+      const buildFailureResult = () => {
+        const normalizedStderr = normalizeGitStderr(stderr)
+        if (aborted) return abortError()
+        if (stallTimedOut) {
+          return new GitCommandError(
+            `git ${args.join(' ')} failed: timed out after no output${normalizedStderr ? ` (${normalizedStderr})` : ''}`,
+            args,
+            null,
+            normalizedStderr,
+            stdout,
+            { timedOut: true }
+          )
+        }
+        return new GitCommandError(
+          `git ${args.join(' ')} failed: timed out${normalizedStderr ? ` (${normalizedStderr})` : ''}`,
+          args,
+          null,
+          normalizedStderr,
+          stdout,
+          { timedOut: true }
+        )
+      }
+
+      const terminateTree = () => {
+        if (terminating || settled) return
+        terminating = true
+        if (stallTimer !== null) {
+          clearTimeout(stallTimer)
+          stallTimer = null
+        }
+        if (totalTimer !== null) {
+          clearTimeout(totalTimer)
+          totalTimer = null
+        }
+
+        if (process.platform === 'win32' && child.pid) {
+          execFile('taskkill', ['/PID', String(child.pid), '/T', '/F'], { windowsHide: true }, (error) => {
+            if (error) child.kill()
+          })
+        } else if (child.pid) {
+          try {
+            process.kill(-child.pid, 'SIGTERM')
+          } catch {
+            child.kill('SIGTERM')
+          }
+          sigkillTimer = setTimeout(() => {
+            if (settled) return
+            if (child.pid) {
+              try {
+                process.kill(-child.pid, 'SIGKILL')
+              } catch {
+                child.kill('SIGKILL')
+              }
+            } else {
+              child.kill('SIGKILL')
+            }
+          }, 2_000)
+        } else {
+          child.kill('SIGTERM')
+        }
+
+        // Wait for child close so partial checkout directories are unlocked before cleanup, with a hard upper bound.
+        reapFallbackTimer = setTimeout(() => {
+          finish(buildFailureResult())
+        }, 5_000)
+      }
+
+      const onAbort = () => {
+        if (settled || aborted) return
+        aborted = true
+        terminateTree()
+      }
+
+      const resetStallTimer = () => {
+        if (!options.stallTimeoutMs || options.stallTimeoutMs <= 0 || terminating || settled) return
+        if (stallTimer !== null) clearTimeout(stallTimer)
+        stallTimer = setTimeout(() => {
+          if (terminating || settled || aborted) return
+          stallTimedOut = true
+          terminateTree()
+        }, options.stallTimeoutMs)
+      }
+
+      if (options.signal) {
+        if (options.signal.aborted) {
+          aborted = true
+          terminateTree()
+          return
+        }
+        options.signal.addEventListener('abort', onAbort, { once: true })
+      }
+
+      const overallTimeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS
+      if (overallTimeoutMs > 0) {
+        totalTimer = setTimeout(() => {
+          if (terminating || settled || aborted || stallTimedOut) return
+          totalTimedOut = true
+          terminateTree()
+        }, overallTimeoutMs)
+      }
+      resetStallTimer()
+
+      child.stdout.on('data', (chunk: Buffer) => {
+        if (settled) return
+        resetStallTimer()
+        const text = stdoutDecoder.write(chunk)
+        if (!text) return
+        if (stdout.length < MAX_BUFFER) {
+          stdout += text
+        }
+        options.onStdoutChunk?.(text)
+      })
+
+      child.stderr.on('data', (chunk: Buffer) => {
+        if (settled) return
+        resetStallTimer()
+        const text = stderrDecoder.write(chunk)
+        if (!text) return
+        stderr += text
+        if (stderr.length > MAX_STREAM_STDERR_BYTES * 2) {
+          stderr = stderr.slice(-MAX_STREAM_STDERR_BYTES)
+        }
+        options.onStderrChunk?.(text)
+      })
+
+      child.on('error', (error) => {
+        if (aborted) {
+          finish(abortError())
+          return
+        }
+        if (stallTimedOut || totalTimedOut) {
+          finish(buildFailureResult())
+          return
+        }
+        const message = error instanceof Error ? error.message : String(error)
+        finish(
+          new GitCommandError(
+            `git ${args.join(' ')} failed: ${message}`,
+            args,
+            null,
+            normalizeGitStderr(stderr),
+            stdout,
+            {
+              cause: error
+            }
+          )
+        )
+      })
+
+      child.on('close', (code, exitSignal) => {
+        if (settled) return
+        const remainingStdout = stdoutDecoder.end()
+        if (remainingStdout) {
+          if (stdout.length < MAX_BUFFER) stdout += remainingStdout
+          options.onStdoutChunk?.(remainingStdout)
+        }
+        const remainingStderr = stderrDecoder.end()
+        if (remainingStderr) {
+          stderr += remainingStderr
+          if (stderr.length > MAX_STREAM_STDERR_BYTES * 2) {
+            stderr = stderr.slice(-MAX_STREAM_STDERR_BYTES)
+          }
+          options.onStderrChunk?.(remainingStderr)
+        }
+
+        if (aborted) {
+          finish(abortError())
+          return
+        }
+        if (stallTimedOut || totalTimedOut) {
+          finish(buildFailureResult())
+          return
+        }
+
+        const normalizedStderr = normalizeGitStderr(stderr)
+        if (code !== 0 || exitSignal !== null) {
+          const reason = normalizedStderr || (exitSignal ? `killed by signal ${exitSignal}` : `exit code ${code}`)
+          finish(new GitCommandError(`git ${args.join(' ')} failed: ${reason}`, args, code, normalizedStderr, stdout))
+          return
+        }
+        finish(undefined, stdout)
+      })
+    })
   }
 
   async function forEachNulRecord(
@@ -253,7 +561,9 @@ export function createGit(system: System, platform: NodeJS.Platform = process.pl
         }
         const message = error instanceof Error ? error.message : String(error)
         finish(
-          new GitCommandError(`git ${args.join(' ')} failed: ${message}`, args, null, stderr.trim(), { cause: error })
+          new GitCommandError(`git ${args.join(' ')} failed: ${message}`, args, null, stderr.trim(), '', {
+            cause: error
+          })
         )
       })
 
@@ -312,7 +622,42 @@ export function createGit(system: System, platform: NodeJS.Platform = process.pl
     }
   }
 
-  return { run, succeeds, forEachNulRecord }
+  async function getEnvironmentStatus(signal?: AbortSignal): Promise<GitEnvironmentStatus> {
+    signal?.throwIfAborted()
+    const override = (await opts?.getExecutableOverride?.())?.trim()
+    let executable: string
+    try {
+      executable = override ? await guardMacOsShim(override, signal) : (resolved ?? (await resolveExecutable(signal)))
+    } catch (error) {
+      if (signal?.aborted) throw error
+      if (error instanceof GitUnavailableError) {
+        return { installed: false, reason: error.reason, binaryPath: null, version: null }
+      }
+      return { installed: false, reason: 'not_found', binaryPath: override || null, version: null }
+    }
+
+    try {
+      const shellEnv = await system.shellEnv(signal)
+      const { stdout } = await execFileAsync(executable, ['--version'], {
+        env: { ...shellEnv, LC_ALL: 'C' },
+        timeout: 5000,
+        signal,
+        windowsHide: true,
+        encoding: 'utf8'
+      })
+      const match = /git version\s+([^\s]+)/i.exec(stdout)
+      return {
+        installed: true,
+        binaryPath: executable,
+        version: match?.[1] ?? (stdout.trim() || null)
+      }
+    } catch (error) {
+      if (signal?.aborted) throw error
+      return { installed: false, reason: 'not_found', binaryPath: executable, version: null }
+    }
+  }
+
+  return { run, runStreaming, succeeds, forEachNulRecord, getEnvironmentStatus }
 }
 
 async function isMacOsShim(executable: string): Promise<boolean> {

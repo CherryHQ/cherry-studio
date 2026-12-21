@@ -1,5 +1,6 @@
 import * as z from 'zod'
 
+import type * as AgentProtocol from '@cherrystudio/protocol/domain/agent-session'
 import { AGENT_MEMORY_MAX_WRITE_CHARS } from '@shared/ai/agentMemory'
 import { AgentTypeSchema } from '@shared/data/api/schemas/agents'
 import { AgentSessionEntitySchema, SessionNameEntitySchema } from '@shared/data/api/schemas/agentSessions'
@@ -85,19 +86,21 @@ const IdSchema = z.string().min(1).max(200)
 const WorkspaceEnvironmentReleaseRiskSchema = z.object({
   messageKey: z.string(),
   params: z.record(z.string(), z.union([z.string(), z.number()])).optional()
-})
+}) satisfies z.ZodType<AgentProtocol.WorkspaceEnvironmentReleaseRisk>
 
 const WorkspaceEnvironmentReleaseOptionSchema = z.object({
   id: z.string(),
   labelKey: z.string(),
   defaultChecked: z.boolean()
-})
+}) satisfies z.ZodType<AgentProtocol.WorkspaceEnvironmentReleaseOption>
 
 export const WorkspaceEnvironmentProgressSchema = z.object({
   stageKey: z.string(),
+  logLine: z.string().max(512).optional(),
+  warningKey: z.string().optional(),
   completed: z.number().optional(),
   total: z.number().optional()
-})
+}) satisfies z.ZodType<AgentProtocol.WorkspaceEnvironmentProgress>
 export type WorkspaceEnvironmentProgress = z.infer<typeof WorkspaceEnvironmentProgressSchema>
 
 export const agentRequestSchemas = {

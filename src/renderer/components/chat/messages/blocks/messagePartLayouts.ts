@@ -2,6 +2,7 @@ import { getToolName, isToolUIPart } from 'ai'
 
 import { getDisplayComposerTokens } from '@renderer/utils/message/composerTokens'
 import { REPORT_ARTIFACTS_TOOL_NAME } from '@shared/ai/builtinTools'
+import { CHERRY_CUSTOM_TOOL_TYPE, stripCherryBuiltinPrefixes } from '@shared/ai/tools/cherryToolIdentity'
 import type { CherryMessagePart } from '@shared/data/types/message'
 
 import { agentInlineResultPresentationRegistry } from '../tools/agent/agentInlineResultPresentationRegistry'
@@ -123,12 +124,22 @@ function getPartToolName(part: CherryMessagePart): string {
 
 function isReportToolPart(part: CherryMessagePart): boolean {
   if (!isToolUIPart(part)) return false
+  const canonical = readCachedCherryMeta(part)?.canonicalTool
+  if (canonical?.kind === 'custom' && canonical.customType === CHERRY_CUSTOM_TOOL_TYPE.REPORT_ARTIFACTS) {
+    return true
+  }
   const toolName = getPartToolName(part)
-  return toolName === REPORT_ARTIFACTS_TOOL_NAME || toolName.endsWith(`__${REPORT_ARTIFACTS_TOOL_NAME}`)
+  return (
+    stripCherryBuiltinPrefixes(toolName) === REPORT_ARTIFACTS_TOOL_NAME ||
+    toolName.endsWith(`__${REPORT_ARTIFACTS_TOOL_NAME}`)
+  )
 }
 
-function isAskUserQuestionPart(part: CherryMessagePart): boolean {
-  return isToolUIPart(part) && isAskUserQuestionToolName(getCanonicalToolName(part))
+export function isAskUserQuestionPart(part: CherryMessagePart): boolean {
+  if (!isToolUIPart(part)) return false
+  const canonical = readCachedCherryMeta(part)?.canonicalTool
+  if (canonical?.kind === 'ask_user_question') return true
+  return isAskUserQuestionToolName(getCanonicalToolName(part))
 }
 
 function isInlineResultToolPart(part: CherryMessagePart): boolean {
@@ -208,6 +219,13 @@ function findInlineResultIntroductions(entries: readonly PartEntry[]): Set<PartE
   return introductions
 }
 
+function isOutputTruncationErrorPart(part: CherryMessagePart): boolean {
+  return (
+    part.type === 'data-error' &&
+    (part.data?.i18nKey === 'output_token_limit_reached' || part.data?.finishReason === 'length')
+  )
+}
+
 function projectOrderedMessageParts(
   entries: readonly PartEntry[],
   keepIntermediateAssistantText: boolean,
@@ -231,7 +249,8 @@ function projectOrderedMessageParts(
     inlineValue = associated || (part.type !== 'text' && isSubstantiveAnswerPart(part))
     const role = classifyMessagePart(part, { keepIntermediateAssistantText })
     if (
-      (position > lastProcessIndex && !(part.type === 'data-error' && process.length)) ||
+      (position > lastProcessIndex &&
+        (!process.length || part.type !== 'data-error' || isOutputTruncationErrorPart(part))) ||
       (visibleAnswer && position >= visibleAnswer.start && position <= visibleAnswer.end) ||
       associated ||
       role === 'inline' ||
@@ -349,7 +368,8 @@ export function projectCompletedMessageParts(
     return false
   })
   const lastNonReasoningPosition = content.findLastIndex(
-    ({ part }) => part.type !== 'reasoning' && part.type !== 'data-agent-session-fork'
+    ({ part }) =>
+      part.type !== 'reasoning' && part.type !== 'data-agent-session-fork' && !isOutputTruncationErrorPart(part)
   )
   const lastNonReasoningPart = content[lastNonReasoningPosition]?.part
   let visibleAnswer: { start: number; end: number } | undefined

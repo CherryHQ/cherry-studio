@@ -36,7 +36,7 @@ export function projectAgentTimeline(
   messages.forEach((message, index) => {
     const current = read(message)
     const ids = current.partIds
-    if (message.role === 'system' && current.parts.length === 1 && isTimelineMarkerPart(current.parts[0])) {
+    if (message.role !== 'assistant' && current.parts.length === 1 && isTimelineMarkerPart(current.parts[0])) {
       rows.push({
         row: { id: message.id, kind: 'marker', message, parts: current.parts, partIds: ids },
         anchor: index,

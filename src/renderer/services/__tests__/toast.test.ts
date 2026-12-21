@@ -1,6 +1,7 @@
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import enUS from '@renderer/i18n/locales/en-us.json'
+import esES from '@renderer/i18n/locales/es-es.json'
 import zhCN from '@renderer/i18n/locales/zh-cn.json'
 import i18n from '@renderer/i18n/resolver'
 
@@ -17,7 +18,7 @@ import { toast } from '../toast'
 beforeAll(async () => {
   await i18n.init({
     lng: 'en',
-    resources: { en: { translation: enUS }, zh: { translation: zhCN } },
+    resources: { en: { translation: enUS }, es: { translation: esES }, zh: { translation: zhCN } },
     keySeparator: false
   })
 })
@@ -67,6 +68,19 @@ required service tier.`
       action: undefined
     })
   })
+})
+
+it('warns only for tagged output limits and keeps the runtime message in details', () => {
+  const message = 'Incomplete response returned, reason: max_output_tokens'
+  const tagged = toast.errorFromException({ name: 'Error', message, i18nKey: 'output_token_limit_reached' })
+  const ordinary = toast.errorFromException({ name: 'Error', message })
+  const { toasts } = toast.getToastQueue()
+  expect(toasts.find((item) => item.key === tagged)).toMatchObject({
+    type: 'warning',
+    title: enUS['error.output_token_limit_reached'],
+    details: message
+  })
+  expect(toasts.find((item) => item.key === ordinary)).toMatchObject({ type: 'error', title: message })
 })
 
 it('keeps Cloud rate limits retryable even when their text mentions quota', async () => {
@@ -124,17 +138,20 @@ describe('provider sign-in toasts', () => {
 
     const shown = toast.getToastQueue().toasts.find((item) => item.key === key)!
     expect(shown.title).toBe(enUS['chat.input.quota_notice.sign_in_required'])
-    expect(shown.action?.label).toBe(enUS['toast.error.account'])
+    expect(shown.action?.label).toBe('Open Account settings')
     await shown.action!.onClick()
     expect(openSettingsTab).toHaveBeenCalledExactlyOnceWith('/settings/profile')
   })
 
-  it('localizes the Account settings action in Simplified Chinese', async () => {
-    await i18n.changeLanguage('zh')
+  it.each([
+    ['es', esES['settings.profile.title']],
+    ['zh', zhCN['settings.profile.title']]
+  ])('names the profile destination in the %s sign-in action', async (language, title) => {
+    await i18n.changeLanguage(language)
     const key = toast.errorFromException(signInRefusal('cherryai'), { provider: { id: 'cherryai', name: 'CherryAI' } })
 
     const shown = toast.getToastQueue().toasts.find((item) => item.key === key)!
-    expect(shown.action?.label).toBe(zhCN['toast.error.account'])
+    expect(shown.action?.label).toContain(title)
     await shown.action!.onClick()
     expect(openSettingsTab).toHaveBeenCalledExactlyOnceWith('/settings/profile')
   })

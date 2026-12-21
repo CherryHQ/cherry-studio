@@ -875,6 +875,24 @@ describe('local agent settings navigation', () => {
     )
   })
 
+  it.each([
+    ['package_resolution', 'npm error code ETARGET', /包版本.*ETARGET/],
+    ['incompatible_runtime', 'npm error code EBADENGINE', /运行时.*EBADENGINE/]
+  ] as const)('shows %s alongside the installer detail', async (reason, detail, message) => {
+    const presetId = 'deepseek-harness'
+    navigation.search = { id: presetId }
+    vi.mocked(ipcApi.request).mockImplementation(async (route) => {
+      if (route === 'ai.local_agents.detect') return [{ presetId, source: 'none' }] as never
+      if (route === 'ai.local_agents.install') return { ok: false, reason, detail }
+      return { models: [] }
+    })
+    const user = userEvent.setup()
+    render(<LocalAgentDirectory />)
+    await user.click(await screen.findByRole('button', { name: '安装' }))
+    expect(await screen.findByText(/npm error code/)).toHaveTextContent(message)
+    expect(screen.queryByText(/网络及安装目录权限/)).not.toBeInTheDocument()
+  })
+
   it.each(['retry', 'uninstall and reinstall'])(
     'can %s after discovery finds an unusable launcher',
     async (recovery) => {
@@ -1036,6 +1054,23 @@ describe('local agent settings navigation', () => {
     expect(tabs.some((tab) => tab.url.startsWith('/settings'))).toBe(false)
     expect(tabs).toHaveLength(2 + pins.length)
     expect(tabs.find((tab) => tab.id === 'unrelated')?.url).toBe('/app/chat')
+  })
+
+  it.each([
+    ['Codebuddy Code', 'WorkBuddy Code'],
+    ['CodeBuddy Code', 'WorkBuddy Code'],
+    ['My coding assistant', 'My coding assistant']
+  ])('uses the displayed name when canceling disable for %s', async (savedName, expectedName) => {
+    navigation.search = { id: 'codebuddy-code' }
+    publishAgent(localAgent(savedName, { presetId: 'codebuddy-code' }))
+    vi.mocked(popup.confirm).mockResolvedValueOnce(false)
+    render(<LocalAgentDirectory />)
+
+    const toggle = await screen.findByRole('switch', { name: '启用此智能体' })
+    await userEvent.click(toggle)
+    await waitFor(() => expect(toggle).toBeEnabled())
+    expect(vi.mocked(popup.confirm).mock.calls.at(-1)?.[0].title).toBe(`停用 ${expectedName} 并归档其对话？`)
+    expect(toggle).toBeChecked()
   })
 
   it.each([
@@ -1266,7 +1301,7 @@ describe('local agent settings navigation', () => {
     render(
       <LocalAgentDirectory
         getRowMenuItems={(id) =>
-          id === 'codex' ? [{ type: 'item', id: 'pin-codex', label: '固定 Codex', onSelect }] : []
+          id === 'codex' ? [{ type: 'command', id: 'pin-codex', label: '固定 Codex', run: onSelect }] : []
         }
       />
     )

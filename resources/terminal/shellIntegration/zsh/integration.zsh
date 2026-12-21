@@ -21,8 +21,10 @@ __cherry_zsh_prompt() {
     done
     __cherry_pending=0
   fi
+  local idle=
+  if zmodload zsh/parameter && (( ! ${#jobstates} )); then idle=';no-jobs'; fi
   (( __cherry_sequence++ ))
-  builtin printf '\033]633;Cherry;%s;%s;P;%s;%s\007' "$__cherry_token" "$__cherry_sequence" "$result" "$(builtin printf '%s' "$PWD" | base64 | tr -d '\r\n')"
+  builtin printf '\033]633;Cherry;%s;%s;P;%s;%s%s\007' "$__cherry_token" "$__cherry_sequence" "$result" "$(builtin printf '%s' "$PWD" | base64 | tr -d '\r\n')" "$idle"
   if [[ $percent == on ]]; then
     local start=$'%{\e]133;A;redraw=1\a%}' input=$'%{\e]133;B\a%}'
     local continuation=$'%{\e]133;P;k=c\a%}'
